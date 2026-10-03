@@ -3,7 +3,7 @@
   "created_utc": "2026-10-01T10:18:43.435958+00:00",
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
-    "version": "sha256:3753a37e2e0faedc3ef7b2437ef933667fa027b935574dad710dc88b34308fdd",
+    "version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
     "sha256": "50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
     "core_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606"
   },
@@ -11,9 +11,14 @@
     "library_file_id": "libfile_a8d8f88c2d888191ae74d9af0dde5125",
     "version": 7,
     "source_master_sha256": "23ea3944adf8393585a4be34d0d4159391fab90375a6a11dff1c1ae6aa99c2c1",
-    "status": "Stale: G01-G03 source corrections not delivered; same-identity Library replacement unavailable through this client. Earlier version retained as historical evidence.",
+    "status": "Stale: supported same-ID replacement remains unavailable. Complete prior content is current v11; v7/hash/time above remain historical confirmed-delivery evidence.",
     "automatic_client_authority": false,
-    "last_delivery_confirmed_utc": "2026-10-01T17:56:47.519818+00:00"
+    "last_delivery_confirmed_utc": "2026-10-01T17:56:47.519818+00:00",
+    "last_observed_version": 11,
+    "last_observed_utc": "2026-10-03T17:53:34.341739+00:00",
+    "last_observed_content": "Complete restoration of version 7; identical visible content to prior receipt; current master not delivered.",
+    "last_observed_visible_sha256": "aff938ae0296a7f241aeb34ddbb10a7b44c955ed5f077521e60ca44539efa216",
+    "pending_source_master_sha256": "50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3"
   },
   "adapters": [
     {
@@ -22,10 +27,10 @@
       "installed_version_observation": "extension CLI0.155.0-alpha.16.3; desktop0.147",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
       "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
-      "source_master_version": "sha256:3753a37e2e0faedc3ef7b2437ef933667fa027b935574dad710dc88b34308fdd",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Global plus ancestor/project/nested AGENTS within configured document budget; fresh profile/home may differ.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
-      "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
+      "effective_loading_proof": "Fresh desktop-bundled Codex CLI debug prompt-input contains exact current core/allocation block, exit 0. Offline loading only; account instructions separately saved/read back after reload. No model compliance, GUI hot reload or provider runtime proof.",
       "proof_receipts": [
         "startup-maintenance-verification.json",
         "D:/Temp/docs-repair-20261002/publication/codex-fresh-offline-loading.json"
@@ -37,9 +42,11 @@
       "current_amendment_receipt": "startup-maintenance-deployment.json",
       "current_amendment_loading_verified_utc": "2026-10-01T14:29:06.030495+00:00",
       "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
-      "proof_core_sha256": "c774e202b5d0cfb784928beb8b8ec712f1c3c5b714ec9a4e64f83eb412793671",
+      "proof_core_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
       "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
-      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately.",
+      "current_loading_receipt": "C:\\Users\\joshs\\.codex\\visualizations\\2026\\10\\03\\01a10234-4bf4-7aa1-ba82-249765d11fa0\\activation-20261004\\codex-offline-loading.json",
+      "current_loading_verified_utc": "2026-10-03T17:53:34.341739+00:00"
     },
     {
       "client": "Claude Code",
@@ -47,10 +54,10 @@
       "installed_version_observation": "2.1.250",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
       "shared_block_sha256": "aae40161e5329b2b3d1819d92ce71838599e9885e2ff7fbb4940ac9c83def096",
-      "source_master_version": "sha256:3753a37e2e0faedc3ef7b2437ef933667fa027b935574dad710dc88b34308fdd",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. User CLAUDE plus current project CLAUDE imports and scoped directory guidance; preserve legitimate @AGENTS.md wrappers for this version.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
-      "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
+      "effective_loading_proof": "Fresh Claude Code 2.1.250 /context lists global CLAUDE, current imported core and project CLAUDE/AGENTS; no model prompt. Existing auto-updater installed 2.1.288; updated-binary loading not tested. Account chat preferences separately saved/read back after reload. No model compliance, GUI hot reload or provider runtime proof.",
       "proof_receipts": [
         "design-mode-verification.json",
         "routing-refinements-verification.json"
@@ -65,7 +72,10 @@
       "import_target": "C:\\Users\\joshs\\ai-rules\\core.md",
       "native_import_source": "C:\\Users\\joshs\\ai-rules\\claude-core-import.md",
       "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
-      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately.",
+      "current_loading_receipt": "C:\\Users\\joshs\\.codex\\visualizations\\2026\\10\\03\\01a10234-4bf4-7aa1-ba82-249765d11fa0\\activation-20261004\\claude-context-loading.json",
+      "current_loading_verified_utc": "2026-10-03T17:53:34.341739+00:00",
+      "proof_core_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606"
     },
     {
       "client": "Gemini CLI",
@@ -73,7 +83,7 @@
       "installed_version_observation": "0.46.0",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
       "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
-      "source_master_version": "sha256:3753a37e2e0faedc3ef7b2437ef933667fa027b935574dad710dc88b34308fdd",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Global/environment/JIT GEMINI by default; context filenames can vary; inspected root project GEMINI absent. Actual affected session unknown.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -96,7 +106,7 @@
       "installed_version_observation": "1.18.18",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
       "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
-      "source_master_version": "sha256:3753a37e2e0faedc3ef7b2437ef933667fa027b935574dad710dc88b34308fdd",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Use native user AGENTS and current project/scoped instructions; preserved native user AGENTS prevents Claude-global fallback.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -120,7 +130,7 @@
       "installed_version_observation": "1.1.5 package metadata",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
       "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
-      "source_master_version": "sha256:3753a37e2e0faedc3ef7b2437ef933667fa027b935574dad710dc88b34308fdd",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Use current CLI host hierarchy and applicable repository/custom instructions; VS Code profiles have distinct extension routes.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -145,7 +155,7 @@
       "installed_version_observation": "3.5.104; framework1.107.1",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
       "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
-      "source_master_version": "sha256:3753a37e2e0faedc3ef7b2437ef933667fa027b935574dad710dc88b34308fdd",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Global user_rules adapter with retained metadata; applicable workspace/file rules retain scope.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -168,7 +178,7 @@
       "installed_version_observation": "CLI1.28.1; desktop0.1.44",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
       "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
-      "source_master_version": "sha256:3753a37e2e0faedc3ef7b2437ef933667fa027b935574dad710dc88b34308fdd",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Enterprise plus user then project/scoped memory; long reference is on-demand; no paid/main-model authority.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -190,7 +200,7 @@
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
       "additional_native_path": "C:\\Users\\joshs\\.gemini\\config\\GEMINI.md",
       "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
-      "source_master_version": "sha256:3753a37e2e0faedc3ef7b2437ef933667fa027b935574dad710dc88b34308fdd",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Current official docs support project AGENTS/GEMINI and scoped rules; 24KB single-file/aggregate budgets can affect large project chains. Native session/version confirmation pending.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -209,7 +219,7 @@
     {
       "client": "Cursor3.22.12",
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "source_master_version": "sha256:3753a37e2e0faedc3ef7b2437ef933667fa027b935574dad710dc88b34308fdd",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
       "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Supported User Rules UI plus project rules; Agent Chat scope, not Tab/Inline.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
@@ -227,7 +237,7 @@
     {
       "client": "OpenChamber npm1.18.2",
       "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
-      "source_master_version": "sha256:3753a37e2e0faedc3ef7b2437ef933667fa027b935574dad710dc88b34308fdd",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
       "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Reuse underlying OpenCode adapter after confirming actual runtime/home; desktop may bundle a different runtime.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
@@ -244,7 +254,7 @@
     {
       "client": "VS Code1.139.1",
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
-      "source_master_version": "sha256:3753a37e2e0faedc3ef7b2437ef933667fa027b935574dad710dc88b34308fdd",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
       "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Installed Codex extension uses Codex harness; no generic VS Code rule loader.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
@@ -399,9 +409,9 @@
     }
   ],
   "loading_gaps": [
-    "Fresh GUI/interactive compliance unverified on most platforms; open sessions may cache earlier rules",
+    "Fresh GUI/model compliance remains unverified on most platforms; current-core loading proved separately in Codex offline CLI and Claude Code /context. Open sessions may cache earlier rules.",
     "Cursor User Rules manual paste pending",
-    "Antigravity documented24KB project file limit needs installed-version/native proof for oversized roots",
+    "Antigravity global core and always-on protection bridge pass local source/syntax/size checks; fresh Hub and IDE Rules/context loading remains unobserved.",
     "Hermes actual home/profile belongs to separate setup owner; no adapter deployed",
     "Grok vendor/loader unverified; Qwen/Kimi/Zcode/MiniMax/Devin local or hosted identity/loader unverified",
     "IntelliJ2022.2.2 no identified compatible AI coding loader; no installation",
@@ -729,5 +739,23 @@
     "baseline": "One-week task observations not yet collected; measured savings unknown.",
     "ward": "Out-of-repository two-file slimming draft only; applicable ownership approval pending.",
     "native_loading": "Fresh Claude native context remains unobserved; existing Codex offline loading receipt unchanged."
+  },
+  "client_activation_20261004": {
+    "original_objective": "ward-policy-audit-20261003-9034",
+    "checked_utc": "2026-10-03T17:53:34.341739+00:00",
+    "source_master_sha256": "50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+    "core_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+    "evidence_folder": "C:\\Users\\joshs\\.codex\\visualizations\\2026\\10\\03\\01a10234-4bf4-7aa1-ba82-249765d11fa0\\activation-20261004",
+    "account_delivery_receipt": "C:\\Users\\joshs\\.codex\\visualizations\\2026\\10\\03\\01a10234-4bf4-7aa1-ba82-249765d11fa0\\activation-20261004\\activation-verification.json",
+    "account_results": "Codex current core and Claude current chat preferences saved, exact after reload; ChatGPT current preferences verified. Gemini requires user Google identity verification.",
+    "mirror_result": "Complete current v11 confirmed. Small reversible append produced no change; full replacement not retried. Current master not delivered; historical delivery metadata preserved.",
+    "remaining": [
+      "Gemini sign-in/preferences",
+      "Cursor GUI User Rules activation/context",
+      "Antigravity Hub/IDE context",
+      "Supported lossless same-ID Library replacement"
+    ],
+    "ledger_url": "https://app.notion.com/p/3ee7889e8a2281bbbc34c2717c0e8407",
+    "limits": "No model compliance or measured savings. Full app CI retained; no GitHub/CI, merge/deploy or provider runtime proof."
   }
 }
