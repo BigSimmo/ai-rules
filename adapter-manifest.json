@@ -4,7 +4,7 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "sha256:3753a37e2e0faedc3ef7b2437ef933667fa027b935574dad710dc88b34308fdd",
-    "sha256": "3753a37e2e0faedc3ef7b2437ef933667fa027b935574dad710dc88b34308fdd",
+    "sha256": "50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
     "core_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606"
   },
   "remote_mirror": {
@@ -267,7 +267,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "3753a37e2e0faedc3ef7b2437ef933667fa027b935574dad710dc88b34308fdd"
+      "sha256": "50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
@@ -275,11 +275,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "6d6c64c6ef9b2d0f9939e98c0ff038f97e8d702f9d7c89f8769f9ad646ef77f0"
+      "sha256": "6e33c2e2d95c0d524d5ad560ce26fa4c57373c47e795ac58cd199ae08f6b1668"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
-      "sha256": "f9d077542f75d9c9783908ddf99856b4273a9c4cf30a51fa51cbc93c0ac1d923"
+      "sha256": "833b33594c134db0c3926b94a7bcbd146d9d71b4b331f12939844d46ff896000"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\sync.sh",
@@ -287,7 +287,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\rule-crosswalk-2026-10-01.csv",
-      "sha256": "435d883d25a1f6148a984a7306fb1aa5e5570b2fe791b9c97184b299126d04d8"
+      "sha256": "1a434f7ee7a77451341e6733646f226f99d6c31f13981c7f6b0500ac5c5b67f5"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
@@ -327,7 +327,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
-      "sha256": "160527d69a1c813206b08e10736d52da8aa28d55978ecebeda51920f73141e17"
+      "sha256": "02dc0bd17e07d3c29e91e4d7a3b7caf2fa075c15e70677f2e4fb216c6a9eb2dd"
     },
     {
       "path": "D:\\Repos\\Caring-contacts\\AGENTS.md",
@@ -706,5 +706,9 @@
     "canonical_ledger": "unsynced; sanitized local handover only",
     "remote_delivery": "not attempted; recorded same-identity Library mirror remains stale",
     "excluded": "No config, permission, hook, scheduler, implementation-skill, product-repository or provider changes. Only the existing generated Gemini rules-reference block was synced."
+  },
+  "conservative_cleanup_20261004": {
+    "summary": "T1 dated section7 ledger history and Communication relocation detail moved verbatim to archive/rules-history-2026-10.md; T2 verbatim section4 tunnels duplicate replaced by pointer to the always-loaded core section; T3 README dated addenda moved verbatim to README-history.md; README start-here map added. Script check: no sentence lost except the two intended pointer lines.",
+    "source_master_sha256": "50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3"
   }
 }
