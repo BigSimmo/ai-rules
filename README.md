@@ -129,4 +129,6 @@ unclear. Web, phone and Cloud activation need their own supported settings or pu
 
 ## Current upkeep
 
-This folder has local Git history (byte-exact, no remote). `daily-rules-check.ps1` runs daily at 08:50 ("Josh AI rules daily check"): read-only, notifies only when copies drift or `chat-preferences.md` changes. Dated installation and verification notes are in [README-history.md](README-history.md).
+This folder has local Git history (byte-exact, no remote). `daily-rules-check.ps1` runs daily at 08:50 ("Josh AI rules daily check"). It reads local rule files, writes its local hash state/log and notifies when action is needed. It checks copy/hash drift, blocked checks, invalid imports, retired paths/references, malformed output and failed bookkeeping, plus changes to `chat-preferences.md`. A stale recorded Library mirror remains separately reported; the checker never contacts it. Native session loading and measured savings remain separate evidence.
+
+For a check with no state/log writes or notification, run `powershell.exe -NoProfile -File C:/Users/joshs/ai-rules/daily-rules-check.ps1 -CheckOnly`. Exit 0 means no local action detected; inspect `MirrorStale` separately. Exit 1 means `ATTENTION`. Run the offline regression cases with `powershell.exe -NoProfile -File C:/Users/joshs/ai-rules/test-daily-rules-check.ps1`; they use synthetic temporary files and no providers. No scheduler, hooks or model configuration were changed by the 4 October checker repair. Dated installation and verification notes are in [README-history.md](README-history.md).

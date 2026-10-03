@@ -1,0 +1,322 @@
+diff --git a/MAINTENANCE.md b/MAINTENANCE.md
+index f8043cf..cddcaf3 100644
+--- a/MAINTENANCE.md
++++ b/MAINTENANCE.md
+@@ -20,6 +20,8 @@ Official sources checked1October2026: [Claude memory/imports](https://code.claud
+ 
+ Run `python C:/Users/joshs/ai-rules/check-rules-freshness.py`. This checks only selected ordinary rule/document paths, source sections, managed blocks and exact native imports. No shell, network, model/provider or writes. Exit0 means equal with explicit loading gaps,1 drift,2 blocked/invalid structure. It checks recorded Library metadata only, not the remote file itself. `sync.sh --check` remains a separate supported maintained-generator check; this checker no longer depends on starting many Bash utilities on Windows.
+ 
++The separate daily PowerShell wrapper runs both checkers and captures native exit status before parsing JSON. Missing/invalid results, blocked files/checks, failed imports, retired-path violations and local state/log failures require attention; they must not produce an `ok` result. The approved mirror-only drift is informational, reported as `MirrorStale`, without querying or changing the mirror. Normal runs write only the wrapper's local hash state/log and may show a Windows notification. `-CheckOnly` disables those writes and notifications; `-NoNotification` retains bookkeeping. Neither route proves fresh native loading, GUI activation, compliance or token savings. Offline negative-path tests in `test-daily-rules-check.ps1` use Windows PowerShell 5.1, matching the existing scheduler. Keep the schedule and rule/configuration files unchanged unless separately authorised.
++
+ - **Remote Library mirror:** The recorded `remote_mirror.library_file_id` identifies the same-identity versioned mirror. Only after an explicitly authorised, supported replacement returns delivery evidence may its returned version, delivered `source_master_sha256` and confirmed delivery time be updated. Do not substitute a new upload/file ID or infer success from local sync. If same-identity replacement is unavailable, retain the prior metadata as historical evidence, mark the mirror stale/unavailable and report the owner's remaining supported delivery step. `check-rules-freshness.py` reports exit1 for genuine pending delivery; local edits cannot resolve remote state.
+ 
+ For an explicitly requested standing rule or checked stable important fact, follow the existing section7 lifecycle: resolve owner/scope/source, deduplicate/conflicts, preserve safeguards/concurrency, date/evidence/provenance, exact backup, affected native adapters, generation/import checks, manifest/crosswalk/changelog, honest delivery and guarded rollback. Uncertain facts are proposals; volatile state stays dated in the project ledger/docs. Permission-changing custom rules use the separate managed approval workflow and never create grants through memory or documentation.
+diff --git a/README.md b/README.md
+index 9b34b40..161311e 100644
+--- a/README.md
++++ b/README.md
+@@ -129,4 +129,6 @@ unclear. Web, phone and Cloud activation need their own supported settings or pu
+ 
+ ## Current upkeep
+ 
+-This folder has local Git history (byte-exact, no remote). `daily-rules-check.ps1` runs daily at 08:50 ("Josh AI rules daily check"): read-only, notifies only when copies drift or `chat-preferences.md` changes. Dated installation and verification notes are in [README-history.md](README-history.md).
++This folder has local Git history (byte-exact, no remote). `daily-rules-check.ps1` runs daily at 08:50 ("Josh AI rules daily check"). It reads local rule files, writes its local hash state/log and notifies when action is needed. It checks copy/hash drift, blocked checks, invalid imports, retired paths/references, malformed output and failed bookkeeping, plus changes to `chat-preferences.md`. A stale recorded Library mirror remains separately reported; the checker never contacts it. Native session loading and measured savings remain separate evidence.
++
++For a check with no state/log writes or notification, run `powershell.exe -NoProfile -File C:/Users/joshs/ai-rules/daily-rules-check.ps1 -CheckOnly`. Exit 0 means no local action detected; inspect `MirrorStale` separately. Exit 1 means `ATTENTION`. Run the offline regression cases with `powershell.exe -NoProfile -File C:/Users/joshs/ai-rules/test-daily-rules-check.ps1`; they use synthetic temporary files and no providers. No scheduler, hooks or model configuration were changed by the 4 October checker repair. Dated installation and verification notes are in [README-history.md](README-history.md).
+diff --git a/adapter-manifest.json b/adapter-manifest.json
+index eb25a1f..caa0054 100644
+--- a/adapter-manifest.json
++++ b/adapter-manifest.json
+@@ -279,7 +279,7 @@
+     },
+     {
+       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
+-      "sha256": "833b33594c134db0c3926b94a7bcbd146d9d71b4b331f12939844d46ff896000"
++      "sha256": "1d6e2f55d87442f78043cd763d8bc85705da5bf1faa913da28c6ff057602d31b"
+     },
+     {
+       "path": "C:\\Users\\joshs\\ai-rules\\sync.sh",
+@@ -287,7 +287,7 @@
+     },
+     {
+       "path": "C:\\Users\\joshs\\ai-rules\\rule-crosswalk-2026-10-01.csv",
+-      "sha256": "1a434f7ee7a77451341e6733646f226f99d6c31f13981c7f6b0500ac5c5b67f5"
++      "sha256": "b5982a0cb88806a1bad3f8d3b3ef18a6820ce8adb61a554761e9436b69eaa94a"
+     },
+     {
+       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
+@@ -295,7 +295,7 @@
+     },
+     {
+       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
+-      "sha256": "d0e52c7700cb40a4d743ca5a45abb95087463031bfe2f304fee63acfad5c4f37"
++      "sha256": "c84014e49985a786a0038d197acc4355a6358631a43d29bb8fbff2903fc4a36a"
+     },
+     {
+       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
+@@ -351,7 +351,7 @@
+     },
+     {
+       "path": "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md",
+-      "sha256": "3b19eee51e6273e2c0d01ab5ee07090cf3d2e84f21cd41b4364bc4a5376fc3f0"
++      "sha256": "635735748b5c910e47933ffd01e64a0e66b977779c58217f65a195a65e5498ab"
+     },
+     {
+       "path": "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\README.md",
+@@ -388,6 +388,14 @@
+     {
+       "path": "D:\\Repos\\Shared-AI\\docs\\repositories.md",
+       "sha256": "dcf11ae0b1fb54c15781a3e8e15bb2665a2715e9ebebc8380f28f1b94b00426e"
++    },
++    {
++      "path": "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1",
++      "sha256": "0626dca0f883c255049e756841fc21b543b6626d2b51b15515e90b35e27cd23e"
++    },
++    {
++      "path": "C:\\Users\\joshs\\ai-rules\\test-daily-rules-check.ps1",
++      "sha256": "d7ec4af3eef98b7ae279355cc9d2165964967fe4f8924a7eac9cec4dc061e38c"
+     }
+   ],
+   "loading_gaps": [
+@@ -710,5 +718,16 @@
+   "conservative_cleanup_20261004": {
+     "summary": "T1 dated section7 ledger history and Communication relocation detail moved verbatim to archive/rules-history-2026-10.md; T2 verbatim section4 tunnels duplicate replaced by pointer to the always-loaded core section; T3 README dated addenda moved verbatim to README-history.md; README start-here map added. Script check: no sentence lost except the two intended pointer lines.",
+     "source_master_sha256": "50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3"
++  },
++  "daily_health_repair_20261004": {
++    "task_id": "shared-rules-token-economy-review-20261003",
++    "checked_utc": "2026-10-03T17:10:35.860980+00:00",
++    "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-health-repair-20261003T170118Z",
++    "checkpoint": "C:/Users/joshs/Documents/Codex/handovers/20261004-shared-rules-health-repair.md",
++    "tests": "34 offline evaluator/process/hash cases; Windows PowerShell 5.1.26100.9549; includes intermediate-process launch",
++    "scope": "Daily checker/tests, exact two-path read-only freshness allowlist addition, maintenance docs and handover corrections; no master/core, config, permission, hooks, skills, scheduler, provider or publication changes.",
++    "baseline": "One-week task observations not yet collected; measured savings unknown.",
++    "ward": "Out-of-repository two-file slimming draft only; applicable ownership approval pending.",
++    "native_loading": "Fresh Claude native context remains unobserved; existing Codex offline loading receipt unchanged."
+   }
+ }
+diff --git a/check-rules-freshness.py b/check-rules-freshness.py
+index 24dd9a1..4eeae5e 100644
+--- a/check-rules-freshness.py
++++ b/check-rules-freshness.py
+@@ -41,7 +41,8 @@ try:
+     known = [root / n for n in ['global-rules.md', 'core.md', 'working-rules.md',
+         'README.md', 'sync.sh', 'rule-crosswalk-2026-10-01.csv',
+         'cursor-user-rules.txt', 'check-rules-freshness.py', 'claude-core-import.md',
+-        'MAINTENANCE.md', 'codex-subagent-rule.md']]
++        'MAINTENANCE.md', 'codex-subagent-rule.md',
++        'daily-rules-check.ps1', 'test-daily-rules-check.ps1']]
+     known += [home / n for n in ['.claude/CLAUDE.md', '.codex/AGENTS.md',
+         '.gemini/GEMINI.md', '.config/opencode/AGENTS.md',
+         '.copilot/copilot-instructions.md', '.trae/user_rules/josh-shared-core.md',
+diff --git a/daily-rules-check.ps1 b/daily-rules-check.ps1
+index 0afa2b0..cfd54b4 100644
+--- a/daily-rules-check.ps1
++++ b/daily-rules-check.ps1
+@@ -1,49 +1,157 @@
+-# Daily, read-only health check for Josh's shared AI rules. Approved by Josh 3 October 2026.
+-# Runs the existing checkers; never edits rules, syncs, calls a model or touches the network.
+-# Shows a Windows notification only when something needs attention; always appends one log line.
++# Local rules health check. Reads local rules only; normal runs write local state/log.
++# Approved scheduled check: Josh, 3 October 2026. Failure handling repaired 4 October.
++[CmdletBinding()]
++param([switch]$CheckOnly, [switch]$NoNotification, [switch]$FunctionsOnly)
+ 
+-$ErrorActionPreference = 'Continue'
+-$dir = 'C:\Users\joshs\ai-rules'
++function Get-LocalRuleHash {
++  param([string]$Path)
++  # Avoid Get-FileHash module auto-loading differences in PowerShell 5.1 child processes.
++  $hash = [Security.Cryptography.SHA256]::Create()
++  $stream = $null
++  try {
++    $stream = [IO.File]::OpenRead($Path)
++    [BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-', '')
++  } finally {
++    if ($null -ne $stream) { $stream.Dispose() }
++    $hash.Dispose()
++  }
++}
++
++# Pure evaluator, also used by offline regression fixtures. No files or providers touched.
++function Get-RulesFreshnessHealth {
++  param([string]$Json, [int]$ExitCode)
++  $problems = @()
++  $mirrorStale = $null
++  try {
++    $fresh = ConvertFrom-Json -InputObject $Json -ErrorAction Stop
++    if ($null -eq $fresh -or $fresh -is [System.Array] -or $fresh -isnot [pscustomobject]) {
++      throw 'expected a JSON object'
++    }
++  } catch {
++    return [pscustomobject]@{ Problems = @('freshness checker returned invalid JSON'); MirrorStale = $null }
++  }
++  if ($ExitCode -notin @(0, 1, 2)) { $problems += "freshness checker exited $ExitCode" }
++  $expectedStatus = @('equal-with-explicit-loading-gaps', 'drift-owner-action-required', 'blocked')
++  if ($ExitCode -in @(0, 1, 2) -and $fresh.status -cne $expectedStatus[$ExitCode]) {
++    $problems += 'freshness status and exit code disagree'
++  }
++  if ($fresh.status -eq 'blocked' -or $fresh.PSObject.Properties.Name -contains 'blocker') {
++    $problems += 'freshness checker is blocked'
++  }
++  $fields = [ordered]@{
++    files = @('matches_recorded_hash')
++    generation_checks = @('matches_source_section')
++    managed_blocks = @('matches_managed_source', 'marker_matches')
++    native_imports = @('syntax_valid', 'target_exists')
++    retired_paths = @('absent_from_old_path')
++  }
++  foreach ($collection in $fields.Keys) {
++    if ($fresh.PSObject.Properties.Name -notcontains $collection -or $fresh.$collection -isnot [System.Array]) {
++      $problems += "missing/invalid freshness collection: $collection"
++      continue
++    }
++    if ($collection -ne 'retired_paths' -and $fresh.$collection.Count -eq 0) {
++      $problems += "empty freshness collection: $collection"
++    }
++    foreach ($row in $fresh.$collection) {
++      if ($null -eq $row -or $row -isnot [pscustomobject] -or [string]::IsNullOrWhiteSpace($row.path)) {
++        $problems += "invalid freshness entry: $collection"
++        continue
++      }
++      $label = Split-Path -Path $row.path -Leaf
++      if ($row.PSObject.Properties.Name -contains 'blocked') {
++        $problems += "unreadable rule file: $label"
++        continue
++      }
++      foreach ($field in $fields[$collection]) {
++        if ($row.$field -isnot [bool]) { $problems += "missing/invalid $field for $label" }
++        elseif (-not $row.$field) { $problems += "$field failed for $label" }
++      }
++    }
++  }
++  if ($fresh.active_references_to_retired_paths -isnot [System.Array]) {
++    $problems += 'missing/invalid retired-reference results'
++  } elseif ($fresh.active_references_to_retired_paths.Count) {
++    $problems += 'active instructions reference retired rule paths'
++  }
++  if ($fresh.recorded_mirror.recorded_source_hash_matches_local_master -isnot [bool]) {
++    $problems += 'missing/invalid recorded mirror result'
++  } else {
++    $mirrorStale = -not $fresh.recorded_mirror.recorded_source_hash_matches_local_master
++  }
++  # Mirror-only drift remains informational, as previously agreed; it is never queried here.
++  if ($ExitCode -eq 0 -and ($problems.Count -or $mirrorStale -eq $true)) {
++    $problems += 'freshness exit 0 contradicts its results'
++  }
++  if ($ExitCode -eq 1 -and -not $problems.Count -and $mirrorStale -ne $true) {
++    $problems += 'freshness checker reported unexplained drift'
++  }
++  if ($ExitCode -eq 2 -and -not $problems.Count) { $problems += 'freshness checker failed' }
++  [pscustomobject]@{ Problems = @($problems); MirrorStale = $mirrorStale }
++}
++
++if ($FunctionsOnly) { return }
++$ErrorActionPreference = 'Stop'
++$dir = $PSScriptRoot
+ $log = Join-Path $dir 'daily-rules-check.log'
+ $state = Join-Path $dir '.daily-check-chat-preferences.sha256'
+ $bash = 'C:\Program Files\Git\bin\bash.exe'
+ $problems = @()
+ 
+-# 1. Every installed copy must match the generated rules.
+-$sync = & $bash "$dir/sync.sh" --check 2>&1
+-$notSame = @($sync | Where-Object { $_ -and ($_ -notmatch '^same\s') })
+-if ($LASTEXITCODE -ne 0 -or $notSame.Count -gt 0) { $problems += "copies out of step: $($notSame -join '; ')" }
+-
+-# 2. Recorded hashes, generated sections and managed blocks (the mirror is reported separately).
+-$mirrorStale = $false
+ try {
+-  $fresh = & python "$dir\check-rules-freshness.py" | ConvertFrom-Json
+-  $badFiles = @($fresh.files | Where-Object { $_.matches_recorded_hash -eq $false } | ForEach-Object { Split-Path $_.path -Leaf })
+-  $badGen = @($fresh.generation_checks | Where-Object { $_.matches_source_section -eq $false })
+-  $badBlocks = @($fresh.managed_blocks | Where-Object { $_.matches_managed_source -eq $false -or $_.marker_matches -eq $false })
+-  if ($badFiles.Count) { $problems += "changed since last recorded: $($badFiles -join ', ')" }
+-  if ($badGen.Count -or $badBlocks.Count) { $problems += 'generated rules or managed blocks differ from the master' }
+-  $mirrorStale = -not $fresh.recorded_mirror.recorded_source_hash_matches_local_master
+-} catch { $problems += "freshness checker could not run: $_" }
++  $sync = @(& $bash "$dir/sync.sh" --check 2>&1)
++  $syncExit = $LASTEXITCODE
++  $notSame = @($sync | Where-Object { $_ -and ($_ -notmatch '^same\s') })
++  $sameLines = @($sync | Where-Object { $_ -match '^same\s' })
++  if ($syncExit -ne 0 -or $notSame.Count -or -not $sameLines.Count) {
++    $problems += "copy check failed (exit $syncExit): $($notSame -join '; ')"
++  }
++} catch { $problems += 'copy checker could not run' }
+ 
+-# 3. Chat-app text changed since the last run -> Josh needs to re-paste it.
+-$chatHash = (Get-FileHash (Join-Path $dir 'chat-preferences.md') -Algorithm SHA256).Hash
+-$lastChat = if (Test-Path $state) { (Get-Content $state -Raw).Trim() } else { $chatHash }
+-if ($chatHash -ne $lastChat) { $problems += 'chat-preferences.md changed: re-paste it into claude.ai, ChatGPT and Gemini' }
+-Set-Content -Path $state -Value $chatHash -NoNewline
++$mirrorStale = $null
++try {
++  $freshOutput = @(& python "$dir/check-rules-freshness.py" 2>&1)
++  $freshExit = $LASTEXITCODE
++  $health = Get-RulesFreshnessHealth -Json ($freshOutput -join "`n") -ExitCode $freshExit
++  $problems += $health.Problems
++  $mirrorStale = $health.MirrorStale
++} catch { $problems += 'freshness checker could not run or be evaluated' }
+ 
+-$stamp = Get-Date -Format 'yyyy-MM-dd HH:mm'
+-$status = if ($problems.Count) { 'ATTENTION' } else { 'ok' }
+-Add-Content -Path $log -Value "$stamp $status mirror_stale=$mirrorStale $($problems -join ' | ')"
++try {
++  $chatHash = Get-LocalRuleHash -Path (Join-Path $dir 'chat-preferences.md')
++  $lastChat = if (Test-Path -LiteralPath $state) { (Get-Content -LiteralPath $state -Raw).Trim() } else { $chatHash }
++  if ($lastChat -notmatch '^[A-Fa-f0-9]{64}$') { $problems += 'chat-preferences state is invalid' }
++  elseif ($chatHash -ne $lastChat) { $problems += 'chat-preferences.md changed: re-paste it into claude.ai, ChatGPT and Gemini' }
++  if (-not $CheckOnly) { Set-Content -LiteralPath $state -Value $chatHash -NoNewline }
++} catch { $problems += "chat-preferences hash/state could not be read or saved ($($_.Exception.GetType().Name))" }
+ 
+-if ($problems.Count) {
+-  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+-  $n = New-Object System.Windows.Forms.NotifyIcon
+-  $n.Icon = [System.Drawing.SystemIcons]::Warning
+-  $n.Visible = $true
+-  $text = ($problems -join "`n")
+-  if ($text.Length -gt 250) { $text = $text.Substring(0, 247) + '...' }
+-  $n.ShowBalloonTip(15000, 'AI rules need attention', $text + "`nLog: $log", 'Warning')
+-  Start-Sleep -Seconds 16
+-  $n.Dispose()
++if (-not $CheckOnly) {
++  try {
++    $status = if ($problems.Count) { 'ATTENTION' } else { 'ok' }
++    $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm'
++    Add-Content -LiteralPath $log -Value "$stamp $status mirror_stale=$mirrorStale $($problems -join ' | ')"
++  } catch { $problems += 'daily health log could not be written' }
+ }
++
++if ($problems.Count -and -not $CheckOnly -and -not $NoNotification) {
++  $n = $null
++  try {
++    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
++    $n = New-Object System.Windows.Forms.NotifyIcon
++    $n.Icon = [System.Drawing.SystemIcons]::Warning
++    $n.Visible = $true
++    $message = $problems -join "`n"
++    if ($message.Length -gt 250) { $message = $message.Substring(0, 247) + '...' }
++    $n.ShowBalloonTip(15000, 'AI rules need attention', $message + "`nLog: $log", 'Warning')
++    Start-Sleep -Seconds 16
++  } catch { $problems += 'Windows notification could not be shown; inspect the check result/log' }
++  finally { if ($null -ne $n) { $n.Dispose() } }
++}
++[pscustomobject]@{
++  Status = if ($problems.Count) { 'ATTENTION' } else { 'ok' }
++  MirrorStale = $mirrorStale
++  CheckOnly = [bool]$CheckOnly
++  Problems = @($problems)
++} | ConvertTo-Json -Depth 5
++if ($problems.Count) { exit 1 }
++exit 0
+diff --git a/rule-crosswalk-2026-10-01.csv b/rule-crosswalk-2026-10-01.csv
+index 88e4eca..27528d5 100644
+--- a/rule-crosswalk-2026-10-01.csv
++++ b/rule-crosswalk-2026-10-01.csv
+@@ -220,3 +220,6 @@ TE11-20261003,Codex function output and measurement,clarified,Codex allocation s
+ TC01-20261004,Dated ledger history and Communication relocation detail,moved verbatim,archive/rules-history-2026-10.md,Dated evidence not standing rule; instructions kept in section 7.
+ TC02-20261004,Section 4 tunnels duplicate,replaced by pointer,core section Tunnels and remote previews,Verbatim duplicate of always-loaded core text.
+ TC03-20261004,README dated addenda,moved verbatim,README-history.md,Installation diary separated from current procedure.
++HC01-20261004,Daily wrapper ignored blocked/import/retired-path failures,repaired,daily-rules-check.ps1,Native exits captured before strict JSON validation; bookkeeping failures alert; mirror-only drift remains separately informational; no provider or scheduler changes.
++HC02-20261004,Daily checker failure coverage,added,test-daily-rules-check.ps1,34 offline evaluator/process cases on scheduled Windows PowerShell 5.1 runtime; synthetic temporary files and CheckOnly no-write evidence.
++HC03-20261004,Handover current-state claims,corrected,Documents/Codex/handovers/20261004-claude-complete-handover.md,Preserve original session history; correct commit count and bookkeeping wording; config drift attribution unknown; physical checkout sizes and scoped ownership distinguished.

@@ -1,0 +1,13 @@
+{
+  "source_path": "C:\\Users\\joshs\\.codex\\worktrees\\9034\\Ward-Flow\\AGENTS.md",
+  "source_sha256": "9b36dc0c20297e9dcb8efc81c8917033786d28c456f19c2be5b4035edc4e18a9",
+  "source_bytes": 30000,
+  "candidate_bytes": 21117,
+  "detail_bytes": 10516,
+  "source_head": "0e2d1a43cfa7e5b887568a0fba1916810bd4b711",
+  "status": "draft only; ownership approval required; newer primary policy not integrated",
+  "all_original_headings_retained_in_core_or_detail": true,
+  "all_core_markers_unchanged": true,
+  "relative_link_adjustments": "Moved verification-gates link resolved from docs/agents",
+  "missing_local_file_links": []
+}

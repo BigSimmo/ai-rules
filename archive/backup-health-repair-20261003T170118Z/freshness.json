@@ -1,0 +1,261 @@
+{
+  "checked_utc": "2026-10-03T17:22:43.321224+00:00",
+  "read_only": true,
+  "provider_called": false,
+  "network_called": false,
+  "writes_performed": false,
+  "shell_executed": false,
+  "files": [
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\core.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\README.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\sync.sh",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\rule-crosswalk-2026-10-01.csv",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.trae\\user_rules\\josh-shared-core.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.commandcode\\AGENTS.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "D:\\Repos\\Caring-contacts\\AGENTS.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "D:\\Repos\\Caring-contacts\\CLAUDE.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "D:\\Repos\\Caring-contacts\\GEMINI.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\claude-core-import.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.gemini\\config\\rules\\josh-protection-notes.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\README.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "D:\\Repos\\Shared-AI\\README.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "D:\\Repos\\Shared-AI\\AGENTS.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "D:\\Repos\\Shared-AI\\docs\\shared-rules.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "D:\\Repos\\Shared-AI\\workflows\\rule-maintenance.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "D:\\Repos\\Shared-AI\\templates\\task-brief.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "D:\\Repos\\Shared-AI\\templates\\project-config.example.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.gemini\\config\\GEMINI.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "D:\\Repos\\Shared-AI\\docs\\repositories.md",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1",
+      "matches_recorded_hash": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\test-daily-rules-check.ps1",
+      "matches_recorded_hash": true
+    }
+  ],
+  "generation_checks": [
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\core.md",
+      "matches_source_section": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
+      "matches_source_section": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
+      "matches_source_section": true,
+      "gui_applied": false
+    }
+  ],
+  "managed_blocks": [
+    {
+      "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
+      "name": "josh-rules-core",
+      "matches_managed_source": true,
+      "marker_matches": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
+      "name": "josh-rules-core",
+      "matches_managed_source": true,
+      "marker_matches": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
+      "name": "josh-rules-core",
+      "matches_managed_source": true,
+      "marker_matches": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
+      "name": "josh-rules-core",
+      "matches_managed_source": true,
+      "marker_matches": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
+      "name": "josh-rules-core",
+      "matches_managed_source": true,
+      "marker_matches": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.trae\\user_rules\\josh-shared-core.md",
+      "name": "josh-rules-core",
+      "matches_managed_source": true,
+      "marker_matches": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.commandcode\\AGENTS.md",
+      "name": "josh-rules-core",
+      "matches_managed_source": true,
+      "marker_matches": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
+      "name": "josh-rules-reference",
+      "matches_managed_source": true,
+      "marker_matches": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
+      "name": "codex-subagent-allocation",
+      "matches_managed_source": true,
+      "marker_matches": true
+    }
+  ],
+  "native_imports": [
+    {
+      "client": "Claude Code",
+      "path": "C:\\Users\\joshs\\ai-rules\\claude-core-import.md",
+      "target": "C:\\Users\\joshs\\ai-rules\\core.md",
+      "syntax_valid": true,
+      "target_exists": true,
+      "native_session_verified": false
+    },
+    {
+      "client": "Antigravity Hub / IDE",
+      "path": "C:\\Users\\joshs\\.gemini\\config\\rules\\josh-protection-notes.md",
+      "target": "C:\\Users\\joshs\\.gemini\\config\\GEMINI.md",
+      "syntax_valid": true,
+      "target_exists": true,
+      "expanded_bytes": 3079,
+      "native_session_verified": false
+    }
+  ],
+  "pending": [
+    "Fresh GUI/interactive compliance unverified on most platforms; open sessions may cache earlier rules",
+    "Cursor User Rules manual paste pending",
+    "Antigravity documented24KB project file limit needs installed-version/native proof for oversized roots",
+    "Hermes actual home/profile belongs to separate setup owner; no adapter deployed",
+    "Grok vendor/loader unverified; Qwen/Kimi/Zcode/MiniMax/Devin local or hosted identity/loader unverified",
+    "IntelliJ2022.2.2 no identified compatible AI coding loader; no installation",
+    "Cloud/web/phone sessions need their own supported instruction/publication step; local Library mirror does not activate them",
+    "Task8 activated Communication's five files uncommitted in its preserved canonical feature checkout and integrated Ward docs after current-base gates in the clean main worktree. Original Ward pr-12 root is unchanged and lacks the new receipt procedure. Fresh native GUI/session loading and live ledger synchronization remain unverified."
+  ],
+  "retired_paths": [
+    {
+      "path": "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\automatic-execution-policy-20260913.md",
+      "absent_from_old_path": true
+    },
+    {
+      "path": "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\contextual-judgment-playbook-20260913.md",
+      "absent_from_old_path": true
+    }
+  ],
+  "active_references_to_retired_paths": [],
+  "recorded_mirror": {
+    "library_file_id": "libfile_a8d8f88c2d888191ae74d9af0dde5125",
+    "version": 7,
+    "recorded_source_hash_matches_local_master": false,
+    "remote_queried": false
+  },
+  "adoption_policy": "Standing authorization covers explicit requested non-security rules and checked stable scoped facts; proposals/material conflicts/access changes still require owner decisions. Checker never adopts or writes.",
+  "status": "drift-owner-action-required"
+}

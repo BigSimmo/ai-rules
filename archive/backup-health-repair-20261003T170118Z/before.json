@@ -1,0 +1,37 @@
+[
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1",
+    "bytes": 2807,
+    "sha256": "F88905BE5EEAC5C646ADE7944CCA8533BA38FA55D82C82A16EF7765EBB11BE70"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\README.md",
+    "bytes": 10956,
+    "sha256": "833B33594C134DB0C3926B94A7BCBD146D9D71B4B331F12939844D46FF896000"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md",
+    "bytes": 6805,
+    "sha256": "3B19EEE51E6273E2C0D01AB5EE07090CF3D2E84F21CD41B4364BC4A5376FC3F0"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\adapter-manifest.json",
+    "bytes": 52880,
+    "sha256": "222D9BB03C0FF06F72B933F676B66C2D3B824B3F11EF4517490D5F03D5EA36D5"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\rule-crosswalk-2026-10-01.csv",
+    "bytes": 61402,
+    "sha256": "1A434F7EE7A77451341E6733646F226F99D6C31F13981C7F6B0500AC5C5B67F5"
+  },
+  {
+    "path": "C:\\Users\\joshs\\Documents\\Codex\\handovers\\20261004-claude-complete-handover.md",
+    "bytes": 6658,
+    "sha256": "46E0B1E50466D8E9834E4B92B660FCCA848523885972ACBEDECA5DECF9E9A100"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
+    "bytes": 9574,
+    "sha256": "D0E52C7700CB40A4D743CA5A45ABB95087463031BFE2F304FEE63ACFAD5C4F37"
+  }
+]

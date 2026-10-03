@@ -41,7 +41,8 @@ try:
     known = [root / n for n in ['global-rules.md', 'core.md', 'working-rules.md',
         'README.md', 'sync.sh', 'rule-crosswalk-2026-10-01.csv',
         'cursor-user-rules.txt', 'check-rules-freshness.py', 'claude-core-import.md',
-        'MAINTENANCE.md', 'codex-subagent-rule.md']]
+        'MAINTENANCE.md', 'codex-subagent-rule.md',
+        'daily-rules-check.ps1', 'test-daily-rules-check.ps1']]
     known += [home / n for n in ['.claude/CLAUDE.md', '.codex/AGENTS.md',
         '.gemini/GEMINI.md', '.config/opencode/AGENTS.md',
         '.copilot/copilot-instructions.md', '.trae/user_rules/josh-shared-core.md',

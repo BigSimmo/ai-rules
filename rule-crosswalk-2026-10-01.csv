@@ -220,3 +220,6 @@ TE11-20261003,Codex function output and measurement,clarified,Codex allocation s
 TC01-20261004,Dated ledger history and Communication relocation detail,moved verbatim,archive/rules-history-2026-10.md,Dated evidence not standing rule; instructions kept in section 7.
 TC02-20261004,Section 4 tunnels duplicate,replaced by pointer,core section Tunnels and remote previews,Verbatim duplicate of always-loaded core text.
 TC03-20261004,README dated addenda,moved verbatim,README-history.md,Installation diary separated from current procedure.
+HC01-20261004,Daily wrapper ignored blocked/import/retired-path failures,repaired,daily-rules-check.ps1,Native exits captured before strict JSON validation; bookkeeping failures alert; mirror-only drift remains separately informational; no provider or scheduler changes.
+HC02-20261004,Daily checker failure coverage,added,test-daily-rules-check.ps1,34 offline evaluator/process cases on scheduled Windows PowerShell 5.1 runtime; synthetic temporary files and CheckOnly no-write evidence.
+HC03-20261004,Handover current-state claims,corrected,Documents/Codex/handovers/20261004-claude-complete-handover.md,Preserve original session history; correct commit count and bookkeeping wording; config drift attribution unknown; physical checkout sizes and scoped ownership distinguished.

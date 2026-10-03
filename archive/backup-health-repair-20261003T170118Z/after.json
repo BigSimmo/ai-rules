@@ -1,0 +1,83 @@
+{
+  "task_id": "shared-rules-token-economy-review-20261003",
+  "checked_utc": "2026-10-03T17:24:18.537596+00:00",
+  "changed": [
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1",
+      "before_bytes": 2807,
+      "after_bytes": 7027,
+      "before_sha256": "F88905BE5EEAC5C646ADE7944CCA8533BA38FA55D82C82A16EF7765EBB11BE70",
+      "after_sha256": "0626dca0f883c255049e756841fc21b543b6626d2b51b15515e90b35e27cd23e"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\README.md",
+      "before_bytes": 10956,
+      "after_bytes": 11818,
+      "before_sha256": "833B33594C134DB0C3926B94A7BCBD146D9D71B4B331F12939844D46FF896000",
+      "after_sha256": "1d6e2f55d87442f78043cd763d8bc85705da5bf1faa913da28c6ff057602d31b"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md",
+      "before_bytes": 6805,
+      "after_bytes": 7690,
+      "before_sha256": "3B19EEE51E6273E2C0D01AB5EE07090CF3D2E84F21CD41B4364BC4A5376FC3F0",
+      "after_sha256": "635735748b5c910e47933ffd01e64a0e66b977779c58217f65a195a65e5498ab"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\adapter-manifest.json",
+      "before_bytes": 52880,
+      "after_bytes": 54235,
+      "before_sha256": "222D9BB03C0FF06F72B933F676B66C2D3B824B3F11EF4517490D5F03D5EA36D5",
+      "after_sha256": "d1f101dba9d4da461d1b1c2d1639b4acff6b9decaf37af9940bae7221403a5af"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\rule-crosswalk-2026-10-01.csv",
+      "before_bytes": 61402,
+      "after_bytes": 62182,
+      "before_sha256": "1A434F7EE7A77451341E6733646F226F99D6C31F13981C7F6B0500AC5C5B67F5",
+      "after_sha256": "b5982a0cb88806a1bad3f8d3b3ef18a6820ce8adb61a554761e9436b69eaa94a"
+    },
+    {
+      "path": "C:\\Users\\joshs\\Documents\\Codex\\handovers\\20261004-claude-complete-handover.md",
+      "before_bytes": 6658,
+      "after_bytes": 9250,
+      "before_sha256": "46E0B1E50466D8E9834E4B92B660FCCA848523885972ACBEDECA5DECF9E9A100",
+      "after_sha256": "cacb523c8cd8583b28969ffaad3c247416fe012943beb887fc205d3ab33cb5d8"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
+      "before_bytes": 9574,
+      "after_bytes": 9637,
+      "before_sha256": "D0E52C7700CB40A4D743CA5A45ABB95087463031BFE2F304FEE63ACFAD5C4F37",
+      "after_sha256": "c84014e49985a786a0038d197acc4355a6358631a43d29bb8fbff2903fc4a36a"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\test-daily-rules-check.ps1",
+      "before_bytes": null,
+      "after_bytes": 8592,
+      "after_sha256": "d7ec4af3eef98b7ae279355cc9d2165964967fe4f8924a7eac9cec4dc061e38c"
+    }
+  ],
+  "protected_files_unchanged": true,
+  "sync_same_targets": 12,
+  "tests_passed": 34,
+  "scheduled_runtime": "Windows PowerShell 5.1.26100.9549",
+  "actual_notification_delivery": "not rerun; existing notifier code kept; offline no-notification routes checked",
+  "actual_future_scheduled_run": "unobserved",
+  "native_Claude_loading": "unobserved",
+  "savings": "unknown",
+  "providers_called": false,
+  "master_or_config_changed": false,
+  "ward_status": "out-of-repo draft; exact ownership decision pending",
+  "live_check": {
+    "exit": 0,
+    "state_log_unchanged": true,
+    "matching_files": 33,
+    "freshness_exit": 1,
+    "mirror_only_drift": true
+  },
+  "resolved_diagnostic_failures": [
+    "Freshness rejected newly tracked script paths until exact allowlist entries were added.",
+    "Intermediate-process PowerShell 5.1 could not load Get-FileHash; replaced with disposable .NET SHA256 and verified known digest plus process fixtures."
+  ]
+}

@@ -1,0 +1,26 @@
+[
+  {
+    "path": "C:\\Users\\joshs\\.codex\\config.toml",
+    "sha256": "35A9D81E82117F931EAEEB3D8C5E864AB6DB20127168A0C508F7E1E69CD5808B"
+  },
+  {
+    "path": "C:\\Users\\joshs\\.codex\\rules\\default.rules",
+    "sha256": "9A1117E88F3E2A11804EA5460A62A4BA1270ADCAB6C4CB9F63672395947FBE7E"
+  },
+  {
+    "path": "C:\\Users\\joshs\\.codex\\hooks.json",
+    "sha256": "F9C712C6056785616A6A422FF145BDC8D8F4EF81A8B714BAFB769BD7809A3D4F"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
+    "sha256": "50FAE05B3B9DE7ECA672CE0167CC2E06D9801AF7B0E62AE6E24B7D2F3AA3D5A3"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\core.md",
+    "sha256": "798AE4EBD57BF13D597F84F392C705C3E9486523A97119C114FD787A8D983606"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
+    "sha256": "6E33C2E2D95C0D524D5AD560CE26FA4C57373C47E795AC58CD199AE08F6B1668"
+  }
+]

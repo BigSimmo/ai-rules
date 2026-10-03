@@ -279,7 +279,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
-      "sha256": "833b33594c134db0c3926b94a7bcbd146d9d71b4b331f12939844d46ff896000"
+      "sha256": "1d6e2f55d87442f78043cd763d8bc85705da5bf1faa913da28c6ff057602d31b"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\sync.sh",
@@ -287,7 +287,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\rule-crosswalk-2026-10-01.csv",
-      "sha256": "1a434f7ee7a77451341e6733646f226f99d6c31f13981c7f6b0500ac5c5b67f5"
+      "sha256": "b5982a0cb88806a1bad3f8d3b3ef18a6820ce8adb61a554761e9436b69eaa94a"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
@@ -295,7 +295,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
-      "sha256": "d0e52c7700cb40a4d743ca5a45abb95087463031bfe2f304fee63acfad5c4f37"
+      "sha256": "c84014e49985a786a0038d197acc4355a6358631a43d29bb8fbff2903fc4a36a"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
@@ -351,7 +351,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md",
-      "sha256": "3b19eee51e6273e2c0d01ab5ee07090cf3d2e84f21cd41b4364bc4a5376fc3f0"
+      "sha256": "635735748b5c910e47933ffd01e64a0e66b977779c58217f65a195a65e5498ab"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\README.md",
@@ -388,6 +388,14 @@
     {
       "path": "D:\\Repos\\Shared-AI\\docs\\repositories.md",
       "sha256": "dcf11ae0b1fb54c15781a3e8e15bb2665a2715e9ebebc8380f28f1b94b00426e"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1",
+      "sha256": "0626dca0f883c255049e756841fc21b543b6626d2b51b15515e90b35e27cd23e"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\test-daily-rules-check.ps1",
+      "sha256": "d7ec4af3eef98b7ae279355cc9d2165964967fe4f8924a7eac9cec4dc061e38c"
     }
   ],
   "loading_gaps": [
@@ -710,5 +718,16 @@
   "conservative_cleanup_20261004": {
     "summary": "T1 dated section7 ledger history and Communication relocation detail moved verbatim to archive/rules-history-2026-10.md; T2 verbatim section4 tunnels duplicate replaced by pointer to the always-loaded core section; T3 README dated addenda moved verbatim to README-history.md; README start-here map added. Script check: no sentence lost except the two intended pointer lines.",
     "source_master_sha256": "50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3"
+  },
+  "daily_health_repair_20261004": {
+    "task_id": "shared-rules-token-economy-review-20261003",
+    "checked_utc": "2026-10-03T17:10:35.860980+00:00",
+    "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-health-repair-20261003T170118Z",
+    "checkpoint": "C:/Users/joshs/Documents/Codex/handovers/20261004-shared-rules-health-repair.md",
+    "tests": "34 offline evaluator/process/hash cases; Windows PowerShell 5.1.26100.9549; includes intermediate-process launch",
+    "scope": "Daily checker/tests, exact two-path read-only freshness allowlist addition, maintenance docs and handover corrections; no master/core, config, permission, hooks, skills, scheduler, provider or publication changes.",
+    "baseline": "One-week task observations not yet collected; measured savings unknown.",
+    "ward": "Out-of-repository two-file slimming draft only; applicable ownership approval pending.",
+    "native_loading": "Fresh Claude native context remains unobserved; existing Codex offline loading receipt unchanged."
   }
 }
