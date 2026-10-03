@@ -204,3 +204,8 @@ Verified Communication relocation addendum: canonical `D:/Repos/Communication`; 
 ## Context and token economy - 3 October 2026
 
 Core rule6 gains one context-economy clause; the detail is the on-demand section7 subsection `Context and token economy`. Claude's `CLAUDE.md` has a short Context economy block; Codex's allocation §5 has a prompt-cache paragraph; `chat-preferences.md` adds a no-recap sentence (paste it again into chat apps). Backup: `archive/backup-token-economy-20261003T135509Z`. No hooks, settings, permissions, `config.toml` or repositories changed. Not activated: the private Library mirror, Cursor GUI paste, web/phone/cloud chats.
+
+
+## Upkeep added - 3 October 2026
+
+This folder now has local Git history (byte-exact; no remote). `daily-rules-check.ps1` runs daily at 08:50 via Task Scheduler ("Josh AI rules daily check"): read-only, no model or network, appends to `daily-rules-check.log` and shows a Windows notification only when copies drift or `chat-preferences.md` changed. Codex helpers now set model and effort explicitly per spawn.

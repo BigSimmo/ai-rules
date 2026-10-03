@@ -12,7 +12,8 @@ urgency affect scheduling; size or a clinical label alone does not require a lar
 Before the first useful delegation, read [Smart subagent allocation policy](C:/Users/joshs/ai-rules/codex-subagent-allocation.md);
 reuse it during the task unless relevant constraints change. It defines defaults, tie-breakers,
 token-efficient briefs, authority transfer, independent review, escalation and stopping.
-Use only model/effort combinations supported by the active tool. Preserve project-required
+Use only model/effort combinations supported by the active tool, and set them explicitly on
+each spawn where supported rather than inheriting the parent's. Preserve project-required
 floors, disclose unavailable routes, and distinguish requested settings from observed execution.
 Do not pass thread-specific approvals as a parent summary or put secrets in agent briefs.
 

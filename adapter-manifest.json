@@ -257,7 +257,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
-      "sha256": "c2137bfa82b417d75a9b97b71c47ab0926ea58f056360bbe30a83fefd8deaf16"
+      "sha256": "c308c6035c1e6f6d2aa8024fe5cddc9cbcbc2689717222af43caf7f03f138b0e"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\sync.sh",
@@ -277,11 +277,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
-      "sha256": "686f83b206629a97d713a5ea8b555f12f1d03b2616425c6e6757cf11db09c1fa"
+      "sha256": "b53583335d0643e45250bfb8b6cf45450aa1aa13e0b3498b852d8d5be897064d"
     },
     {
       "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
-      "sha256": "d8eda809882386a409c11862c78de444fcd4805778d4bcc5008553260c229a21"
+      "sha256": "46d4ad06be6b8c2ce6855db823dc66b0e985d4fd72caecceb372f263ef14c737"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
@@ -639,7 +639,9 @@
     "previous_core_sha256": "4ce7a21de00d1032760a4722afd57c140f6516ee81baa824784ee71714981693",
     "core_sha256": "50c7c376c786680479dba4590649de385461d1e9a0ce0e41fbfa3aebb0e5d061",
     "backup": "C:/Users/joshs/ai-rules/archive/backup-token-economy-20261003T135509Z",
-    "not_activated": "Remote Library mirror, Cursor GUI paste, claude.ai/ChatGPT/Gemini preference paste, cloud sessions; development-system.md section deferred (read blocked by classifier)."
+    "not_activated": "Remote Library mirror, Cursor GUI paste, claude.ai/ChatGPT/Gemini preference paste, cloud sessions.",
+    "second_batch": "B2 development-system.md section 10; E2 CLAUDE.md history sentence replaced by pointer (history already in development-system.md section 1); backup-work.sh folder fix plus Ward-Flow and ai-rules bundles; ai-rules local git; daily-rules-check.ps1 scheduled alert-only check.",
+    "codex_rule": "codex-subagent-rule.md: set model/effort explicitly per spawn rather than inheriting; scoped sync same; fresh codex debug prompt-input contains the rule-6 clause (offline)."
   },
   "codex_hook_launcher_20261003": {
     "authority": "Josh explicitly approved four existing Codex launcher/trust repairs in Ward Flow task 9034",
