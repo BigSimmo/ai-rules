@@ -1,0 +1,12 @@
+same             /c/Users/joshs/ai-rules/core.md
+same             /c/Users/joshs/ai-rules/working-rules.md
+same             /c/Users/joshs/ai-rules/cursor-user-rules.txt
+same             /c/Users/joshs/.claude/CLAUDE.md
+same             /c/Users/joshs/.codex/AGENTS.md
+same             /c/Users/joshs/.gemini/GEMINI.md
+same             /c/Users/joshs/.config/opencode/AGENTS.md
+same             /c/Users/joshs/.copilot/copilot-instructions.md
+same             /c/Users/joshs/.trae/user_rules/josh-shared-core.md
+same             /c/Users/joshs/.commandcode/AGENTS.md
+same             /c/Users/joshs/.gemini/config/skills/collaboration-policy/SKILL.md
+same             /c/Users/joshs/.codex/AGENTS.md

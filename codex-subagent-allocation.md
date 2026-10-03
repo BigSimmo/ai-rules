@@ -124,11 +124,26 @@ biased author context merely for token savings. Return outcome, changed files or
 decisive evidence, checks and material limitations, not a full transcript. The parent validates
 decisive claims and integrates without routinely repeating the child's entire exploration.
 
-Keep the prompt cache warm. Do not change model or reasoning effort mid-chat: OpenAI lists both,
-with tool-set changes and compaction, as prompt-cache breakers. Escalate by spawning a
-differently set subagent. Compact only at a task boundary after the checkpoint is written;
-`/status` shows context use. Filter long command output to the decisive lines before it enters
-the conversation.
+Prefer stable prompt prefixes and adequate task settings. Avoid unnecessary model/effort
+switches; cache effects depend on the model and client. OpenAI documents supported API effort
+updates that preserve the earlier prefix; this is not proof that a Codex setting change does so.
+Escalate through a differently set child only when delegation is permitted and worthwhile;
+otherwise use the supported task-appropriate route. Preserve required reasoning/review floors.
+Prefer manual compaction at a natural break, but allow it during a long task when needed.
+Checkpoint owned work and evidence first; keep the checkpoint current for automatic compaction.
+`/status` shows context use, not measured cache savings or total task cost.
+
+For Codex `functions.exec`, select needed fields, counts and decisive lines before calling
+`text()`; avoid printing entire result objects or tool inventories. Keep pass/fail evidence,
+exit status and enough real diagnostics to establish the cause; retain full logs when needed.
+Use bounded briefs/forks when explicit routing is needed and supported; full-history forks
+inherit settings in the current collaboration tool. Do not reset after a fixed failure count: diagnose
+first. Measure comparable accepted tasks, including child work, retries, elapsed time and checks,
+using available telemetry. Context bytes, cache reuse, billed cost and latency are distinct.
+
+Sources checked 3 October 2026: [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching),
+[Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and
+[configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference).
 
 ## 6. Escalation, reassessment and stopping
 

@@ -1,0 +1,127 @@
+{
+  "task_id": "shared-rules-token-economy-review-20261003",
+  "created_utc": "2026-10-03T15:48:32.438159+00:00",
+  "owning_project": "shared-rules",
+  "source_repo": "C:\\Users\\joshs\\ai-rules",
+  "branch": "main",
+  "base_head": "8db3fc924e3ca540a8f688368d7effd47a1388b9",
+  "files": [
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
+      "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\00-global-rules.md",
+      "bytes": 68165,
+      "sha256": "eb2c76728d4332bee6da073e8ecb13bec29c3bf41e5c4409a69da42675f99ab8"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\core.md",
+      "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\01-core.md",
+      "bytes": 10971,
+      "sha256": "50c7c376c786680479dba4590649de385461d1e9a0ce0e41fbfa3aebb0e5d061"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
+      "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\02-working-rules.md",
+      "bytes": 56703,
+      "sha256": "534313608070654a5f0c7cc10b2d1eb9adc7c451e0b5f025ca14e8dd62d8f9ad"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
+      "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\03-cursor-user-rules.txt",
+      "bytes": 10971,
+      "sha256": "50c7c376c786680479dba4590649de385461d1e9a0ce0e41fbfa3aebb0e5d061"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\codex-subagent-allocation.md",
+      "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\04-codex-subagent-allocation.md",
+      "bytes": 15202,
+      "sha256": "a4026d61d93ef8a892c596e4e171ea8d250f5ed160704d48cd599ee94513cc2c"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\codex-subagent-rule.md",
+      "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\05-codex-subagent-rule.md",
+      "bytes": 2223,
+      "sha256": "6e9cd70ce4c9f360ff7bb46b6c0c6fa7688f80fedbc4649e1998dab1d2c5fd13"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\README.md",
+      "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\06-README.md",
+      "bytes": 22865,
+      "sha256": "c308c6035c1e6f6d2aa8024fe5cddc9cbcbc2689717222af43caf7f03f138b0e"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\adapter-manifest.json",
+      "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\07-adapter-manifest.json",
+      "bytes": 47179,
+      "sha256": "aaf22f4cc550486040582d163b57882c98aeb77ca8671fe3c91574c6dba26080"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\rule-crosswalk-2026-10-01.csv",
+      "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\08-rule-crosswalk-2026-10-01.csv",
+      "bytes": 59486,
+      "sha256": "0aa957f23c52f6b7be76e20502a386695b6957045d15d6f0183107c119d98026"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
+      "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\09-CLAUDE.md",
+      "bytes": 6758,
+      "sha256": "46d4ad06be6b8c2ce6855db823dc66b0e985d4fd72caecceb372f263ef14c737"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
+      "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\10-AGENTS.md",
+      "bytes": 15996,
+      "sha256": "b53583335d0643e45250bfb8b6cf45450aa1aa13e0b3498b852d8d5be897064d"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
+      "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\11-GEMINI.md",
+      "bytes": 12194,
+      "sha256": "a000eb517d567f4652a15bee9eb8b6130329bfd38a283e62851c3b333ef9d5a0"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
+      "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\12-AGENTS.md",
+      "bytes": 11491,
+      "sha256": "01b5e898118cf99ab227468c7a7f5a7e013051e862a06c602b8870f616dba22e"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
+      "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\13-copilot-instructions.md",
+      "bytes": 11424,
+      "sha256": "5c25d45e50401dbb5886ecd59a2798be7fe413596cb2746bbcb3052cd05aad5d"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.trae\\user_rules\\josh-shared-core.md",
+      "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\14-josh-shared-core.md",
+      "bytes": 11477,
+      "sha256": "355bbf01042df9618fa32a6da633ec7031b2a5a203d1fbcfb960a6a246e1ea43"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.commandcode\\AGENTS.md",
+      "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\15-AGENTS.md",
+      "bytes": 11343,
+      "sha256": "b91faf951a3cce992f2cf926170887e73af3cb8a8106f078ae12e9a4f41a16f8"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
+      "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\16-SKILL.md",
+      "bytes": 57191,
+      "sha256": "ef00e9a463259e9c44593030e6e49de9ab21456299beae4e03c48e6a6c8d5130"
+    }
+  ],
+  "protected_files": [
+    {
+      "path": "C:\\Users\\joshs\\.codex\\config.toml",
+      "sha256": "d6a26af05898bc9aa386879d87c92674003dacbfa759a3da1a77a94bf0114194"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.codex\\rules\\default.rules",
+      "sha256": "9a1117e88f3e2a11804ea5460a62a4ba1270adcab6c4cb9f63672395947fbe7e"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.codex\\hooks.json",
+      "sha256": "f9c712c6056785616a6a422ff145bdc8d8f4ef81a8b714bafb769bd7809a3d4f"
+    }
+  ],
+  "canonical_ledger_status": "unsynced; local receipt only"
+}

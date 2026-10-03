@@ -1,0 +1,196 @@
+{
+  "task_id": "shared-rules-token-economy-review-20261003",
+  "owning_project": "shared-rules",
+  "last_verified_utc": "2026-10-03T16:01:20.222920+00:00",
+  "base_head": "8db3fc924e3ca540a8f688368d7effd47a1388b9",
+  "branch": "main",
+  "source_repo": "C:\\Users\\joshs\\ai-rules",
+  "status": "complete locally: rules edited, generated copies synced, offline loading and preservation checked; Claude handover prepared",
+  "changed_files": [
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
+      "before_bytes": 68165,
+      "after_bytes": 68920,
+      "before_sha256": "eb2c76728d4332bee6da073e8ecb13bec29c3bf41e5c4409a69da42675f99ab8",
+      "after_sha256": "3753a37e2e0faedc3ef7b2437ef933667fa027b935574dad710dc88b34308fdd"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\core.md",
+      "before_bytes": 10971,
+      "after_bytes": 11066,
+      "before_sha256": "50c7c376c786680479dba4590649de385461d1e9a0ce0e41fbfa3aebb0e5d061",
+      "after_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
+      "before_bytes": 56703,
+      "after_bytes": 57363,
+      "before_sha256": "534313608070654a5f0c7cc10b2d1eb9adc7c451e0b5f025ca14e8dd62d8f9ad",
+      "after_sha256": "6d6c64c6ef9b2d0f9939e98c0ff038f97e8d702f9d7c89f8769f9ad646ef77f0"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
+      "before_bytes": 10971,
+      "after_bytes": 11066,
+      "before_sha256": "50c7c376c786680479dba4590649de385461d1e9a0ce0e41fbfa3aebb0e5d061",
+      "after_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\codex-subagent-allocation.md",
+      "before_bytes": 15202,
+      "after_bytes": 16498,
+      "before_sha256": "a4026d61d93ef8a892c596e4e171ea8d250f5ed160704d48cd599ee94513cc2c",
+      "after_sha256": "a4970390ab55e051713e72d44120cc512cc2724536f7eb22fa80d8f568fb2e49"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\README.md",
+      "before_bytes": 22865,
+      "after_bytes": 24308,
+      "before_sha256": "c308c6035c1e6f6d2aa8024fe5cddc9cbcbc2689717222af43caf7f03f138b0e",
+      "after_sha256": "f9d077542f75d9c9783908ddf99856b4273a9c4cf30a51fa51cbc93c0ac1d923"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\adapter-manifest.json",
+      "before_bytes": 47179,
+      "after_bytes": 52350,
+      "before_sha256": "aaf22f4cc550486040582d163b57882c98aeb77ca8671fe3c91574c6dba26080",
+      "after_sha256": "f13c074e0a11059919a02c50978d2c1e12da736309572f44443d94904b99d5cf"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\rule-crosswalk-2026-10-01.csv",
+      "before_bytes": 59486,
+      "after_bytes": 60946,
+      "before_sha256": "0aa957f23c52f6b7be76e20502a386695b6957045d15d6f0183107c119d98026",
+      "after_sha256": "435d883d25a1f6148a984a7306fb1aa5e5570b2fe791b9c97184b299126d04d8"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
+      "before_bytes": 6758,
+      "after_bytes": 7034,
+      "before_sha256": "46d4ad06be6b8c2ce6855db823dc66b0e985d4fd72caecceb372f263ef14c737",
+      "after_sha256": "2348e646b377f5163208466d91dee929f03335576fce28ce5a494c4c5ea96223"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
+      "before_bytes": 15996,
+      "after_bytes": 16091,
+      "before_sha256": "b53583335d0643e45250bfb8b6cf45450aa1aa13e0b3498b852d8d5be897064d",
+      "after_sha256": "21d491218d333ee32053d0bd507a5ac3a805554c747b2e8abd7bf28dc979fa49"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
+      "before_bytes": 12194,
+      "after_bytes": 12289,
+      "before_sha256": "a000eb517d567f4652a15bee9eb8b6130329bfd38a283e62851c3b333ef9d5a0",
+      "after_sha256": "5bd0ee917d775dec521d02fbfc297558996836cd90da01966474d96cb622c070"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
+      "before_bytes": 11491,
+      "after_bytes": 11586,
+      "before_sha256": "01b5e898118cf99ab227468c7a7f5a7e013051e862a06c602b8870f616dba22e",
+      "after_sha256": "f5c741a57e9b3ea5442e0e094cc4ece3754aefbd544c8909a5b641229c27c91b"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
+      "before_bytes": 11424,
+      "after_bytes": 11519,
+      "before_sha256": "5c25d45e50401dbb5886ecd59a2798be7fe413596cb2746bbcb3052cd05aad5d",
+      "after_sha256": "f684d5bcb5d31be89b2fd980229d2f801e8610e052db9a94841f078f42e2a087"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.trae\\user_rules\\josh-shared-core.md",
+      "before_bytes": 11477,
+      "after_bytes": 11572,
+      "before_sha256": "355bbf01042df9618fa32a6da633ec7031b2a5a203d1fbcfb960a6a246e1ea43",
+      "after_sha256": "0a50ab8f6371eb3e0ee1761a3e397b7492f68fbd8d1b1255db74469b4a2e18cd"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.commandcode\\AGENTS.md",
+      "before_bytes": 11343,
+      "after_bytes": 11438,
+      "before_sha256": "b91faf951a3cce992f2cf926170887e73af3cb8a8106f078ae12e9a4f41a16f8",
+      "after_sha256": "1d2b9b4301daf9d287cb85407283a499f5e5ecac05c6e431add074e9cf575f11"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
+      "before_bytes": 57191,
+      "after_bytes": 57851,
+      "before_sha256": "ef00e9a463259e9c44593030e6e49de9ab21456299beae4e03c48e6a6c8d5130",
+      "after_sha256": "160527d69a1c813206b08e10736d52da8aa28d55978ecebeda51920f73141e17"
+    }
+  ],
+  "protected_files_unchanged": [
+    {
+      "path": "C:\\Users\\joshs\\.codex\\config.toml",
+      "sha256": "d6a26af05898bc9aa386879d87c92674003dacbfa759a3da1a77a94bf0114194"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.codex\\rules\\default.rules",
+      "sha256": "9a1117e88f3e2a11804ea5460a62a4ba1270adcab6c4cb9f63672395947fbe7e"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.codex\\hooks.json",
+      "sha256": "f9c712c6056785616a6a422ff145bdc8d8f4ef81a8b714bafb769bd7809a3d4f"
+    }
+  ],
+  "outside_managed_blocks_preserved": [
+    "C:\\Users\\joshs\\.codex\\AGENTS.md",
+    "C:\\Users\\joshs\\.gemini\\GEMINI.md",
+    "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
+    "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
+    "C:\\Users\\joshs\\.trae\\user_rules\\josh-shared-core.md",
+    "C:\\Users\\joshs\\.commandcode\\AGENTS.md",
+    "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md"
+  ],
+  "allocation_outside_section5_preserved": true,
+  "codex_short_rule_unchanged": true,
+  "crosswalk_new_rows_valid": true,
+  "canonical_ledger": "unsynced",
+  "savings": "unknown",
+  "next_action": "Deliver handover to Claude; inspect actual fresh local Claude Code context before claiming loading. Further config/MCP/project-slimming changes remain proposals.",
+  "checks": {
+    "sync_check": {
+      "exit": 0,
+      "same_targets": 12,
+      "evidence": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\sync-check.txt"
+    },
+    "subagent_sync_fixtures": {
+      "exit": 0,
+      "passed_groups": 6,
+      "retained_fixture_directory": "D:/Temp/codex-subagent-sync-xkoe2rsc"
+    },
+    "freshness": {
+      "exit": 1,
+      "mismatched_local_files": 0,
+      "generation_matches": 3,
+      "managed_blocks_match": 9,
+      "reason": "recorded private Library mirror stale; remote not queried",
+      "evidence": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\freshness.json"
+    },
+    "diff_check": {
+      "exit": 0,
+      "evidence": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\diff-check.txt"
+    },
+    "codex_loading": {
+      "ExitCode": 0,
+      "HasAbsoluteMap": true,
+      "HasQualifiedSettings": true,
+      "HasSubagentBlock": true,
+      "RenderedCharacters": 42042,
+      "ProofScope": "offline CLI prompt inclusion only; no model compliance or desktop loading proof"
+    }
+  },
+  "rejected_hypotheses": [
+    "Every effort change necessarily breaks cache",
+    "Delegation is always cheaper than changing parent settings",
+    "Compaction must wait until task completion",
+    "Two corrections require a context reset"
+  ],
+  "constraints": "No config, permissions, hooks, scheduler, implementation-skill, product repository or provider writes. Existing generated Gemini rules-reference block only.",
+  "handover": {
+    "path": "C:\\Users\\joshs\\Documents\\Codex\\handovers\\20261003-token-efficiency-claude.md",
+    "sha256": "205a56f20a93d8ac7ca271a5fb522241edb3d55d474dfcf9fdb76ba9b3b4c4c0",
+    "bytes": 9262
+  }
+}

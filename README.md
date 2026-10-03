@@ -209,3 +209,10 @@ Core rule6 gains one context-economy clause; the detail is the on-demand section
 ## Upkeep added - 3 October 2026
 
 This folder now has local Git history (byte-exact; no remote). `daily-rules-check.ps1` runs daily at 08:50 via Task Scheduler ("Josh AI rules daily check"): read-only, no model or network, appends to `daily-rules-check.log` and shows a Windows notification only when copies drift or `chat-preferences.md` changed. Codex helpers now set model and effort explicitly per spawn.
+
+
+## Token-economy review follow-up - 3 October 2026
+
+Josh approved the Codex review corrections: task-based model/effort adjustment, permitted useful delegation, compaction when needed with continuity preserved, diagnosis before context resets, supported completion waits and concise verification output. Shared core now uses absolute source-map/detail paths. Claude's outside-block notes retain its native import and current project authority while removing the contradictory Database fold-home grant. Codex allocation section5 adds bounded function output and honest total-task measurement. Backup/evidence: `archive/backup-token-economy-review-20261003T154754Z`. No configuration, permission, hook, scheduler, implementation skill or product-repository edits are authorised by this amendment. The existing generated Gemini rules-reference block is updated through the maintained sync.
+
+For local Claude Code, `.claude/CLAUDE.md` imports `core.md`; the long master and detailed reference are not automatically imported in full. Verify the actual session home/environment and loaded memory files in a fresh session before diagnosing a missing rule. Ordinary Chat, Cowork, WSL and remote/cloud environments have distinct access/loading routes. File equality and offline prompt rendering do not prove compliance, desktop hot reload, cache savings or remote activation. The private Library mirror and manual GUI/chat deliveries remain pending.

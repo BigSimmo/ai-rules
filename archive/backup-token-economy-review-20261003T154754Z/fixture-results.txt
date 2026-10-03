@@ -1,0 +1,8 @@
+Recorded from the completed test-subagent-sync.py tool result; exit 0.
+PASS: drift check is read-only and scoped
+PASS: sync changes only the dedicated block
+PASS: idempotence and either option order
+PASS: missing, duplicate and reversed markers fail without mutation
+PASS: missing, empty and whitespace-only source fail without mutation
+PASS: unknown options rejected; other tool files preserved
+Fixtures retained at D:/Temp/codex-subagent-sync-xkoe2rsc
