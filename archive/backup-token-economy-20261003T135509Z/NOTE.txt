@@ -1,0 +1,4 @@
+NOTE (3 Oct 2026): CLAUDE.md in this folder was overwritten by a later pre-edit copy (state before E2/B2).
+The ORIGINAL pre-change CLAUDE.md is CLAUDE.md.restored (its sha256 matches SHA256SUMS line for CLAUDE.md),
+also in ai-rules git commit b017016. CLAUDE.pre-E2.md = CLAUDE.md here. development-system.md = state before B2.
+backup-work.sh.orig = backup script before the 3 Oct fix.

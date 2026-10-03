@@ -64,6 +64,17 @@ its tier is indistinguishable from a vetted one. **And when you dispatch Opus on
 passed steps 1 and 2 as Sonnet, write one line saying which veto you invoked.** The tally is what
 makes the lean visible; a habit is not checkable.
 
+## Context economy
+
+Detail: `working-rules.md` section7 "Context and token economy". Binding even if that file is not read:
+- Choose model and effort at session start; escalate through a tiered subagent, not a mid-task
+  `/model` switch (each switch rebuilds the prompt cache).
+- Subagent briefs state a report length limit. Filter long command output to the decisive lines;
+  full output goes to a file.
+- Hooks and scripts you write print nothing on success.
+- Write the checkpoint before `/clear` or `/compact`. CLAUDE.md edits apply only after `/clear`,
+  `/compact` or a new session.
+
 ## Working alongside another chat
 
 Before starting anything while another chat is building: different worktree, different files, no
@@ -102,8 +113,5 @@ Follow the owning repository's task branch, ownership, verification and receipt 
 Commit coherent owned changes when authorised; report any remaining integration work.
 Do not merge into the former Database ward line or relocate work to `ward-lead`.
 
-The former 16 September fold-home procedure is preserved in the exact-byte backup for
-`WF-RULES-20261002`, outside active startup discovery. The advisory hook now runs only
-for an explicitly requested legacy report, after verifying the former repository.
-Session startup does not establish merge authority. No push, merge or provider action
-is granted by this correction. Existing backup and protected-deletion controls remain.
+The retired fold-home procedure is history only (backup `WF-RULES-20261002`); it grants no
+authority. Existing backup and protected-deletion controls remain.
