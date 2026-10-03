@@ -1,0 +1,52 @@
+[
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
+    "backup": "00-global-rules.md",
+    "sha256": "0712242fa9e77e24745e39014456a8dff84fe9d059480aa66b438c4ab4d4b89a"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\codex-subagent-rule.md",
+    "backup": "01-codex-subagent-rule.md",
+    "sha256": "ac616b98916c800f1f8dbe3011d439244312539cdc41db43645f2cca4237f587"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\README.md",
+    "backup": "02-README.md",
+    "sha256": "942f70e6e4cb45b0bb236cf50a4b123aea7622956803797b77d3e24ed1da6fb8"
+  },
+  {
+    "path": "C:\\Users\\joshs\\.agents\\skills\\choose-model\\SKILL.md",
+    "backup": "03-SKILL.md",
+    "sha256": "0ab65cb7eddcc7e4f2920fc14afe69a0978f605931c4c6ed7f47f8137ea99b0f"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\core.md",
+    "backup": "04-core.md",
+    "sha256": "d6ea3a2821ce59015c333c6234b7bede699371f7d3e6f2734518a3b0c753f55a"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
+    "backup": "05-working-rules.md",
+    "sha256": "65729f4c9ed34c3042909002a6a5a45b690827c81b9ddb7a7af80a65d3bcab6a"
+  },
+  {
+    "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
+    "backup": "06-AGENTS.md",
+    "sha256": "648ab0c169f034d9d19d3fec63318cb46e88176c1260010ccc8988fbf0ad354d"
+  },
+  {
+    "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
+    "backup": "07-CLAUDE.md",
+    "sha256": "2eb38793fca9a12136fedd0fa4d16d6a50843fde774e9289018dfa6f62c05286"
+  },
+  {
+    "path": "C:\\Users\\joshs\\.gemini\\config\\GEMINI.md",
+    "backup": "08-GEMINI.md",
+    "sha256": "9107ad45bc9253928431dad212bf95e4364d04d30480c933d5b626c039117669"
+  },
+  {
+    "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
+    "backup": "09-SKILL.md",
+    "sha256": "ddbe3cbbc2e122fd4b0a374b822d664bd1fb9ed0e63d7779fe7c93205ae788ae"
+  }
+]

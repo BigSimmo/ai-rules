@@ -1,0 +1,410 @@
+#!/usr/bin/env bash
+# Backup of local-only branches, project documents, Claude configuration and session history.
+#
+# Written 2026-08-29. Rewritten the same day after a safety review found three real defects in the
+# first version. All three are recorded here because each is a shape worth recognising again:
+#
+#   1. THE MANIFEST LIED. The first version resolved each branch tip twice — once to build the
+#      bundle, once to write the manifest — and a live session committed between the two. The
+#      manifest advertised a commit the bundle did not contain, and `git bundle verify` passed,
+#      because it verifies the bundle is internally sound, never that it holds the tip you think.
+#      A restore would have silently returned older work with the manifest vouching for it.
+#      FIX: the manifest is now read back OUT of the finished bundle (`git bundle list-heads`), so
+#      it cannot disagree with it. The live tips are recorded separately and compared, and a branch
+#      that moved mid-run is reported loudly.
+#   2. IT RAN FROM A WORKTREE IT WAS PROTECTING. `REPO` pointed at a linked worktree, so if that
+#      worktree were the thing deleted, the backup aborted — it stopped working at exactly the
+#      moment it was needed. FIX: it runs from the primary checkout, which owns the real .git.
+#   3. IT BACKED UP THREE BRANCHES BY HAND. There are 352 local branches here and roughly 25 hold
+#      commits that exist on no remote. Naming three of them protected three of them.
+#      FIX: one bundle containing EVERY local branch. Objects are shared inside a bundle, so all
+#      352 cost little more than one, and nothing can be forgotten.
+#
+# Usage:   bash ~/.claude/scripts/backup-work.sh
+# Restore: git clone -b <branch> <backup>/bundles/all-branches.bundle <folder>
+#
+# Fails loudly on an empty result. A backup script that silently copies nothing is precisely the
+# failure this project keeps meeting: an absent signal reading like a passing one.
+
+set -u
+
+STAMP="$(date -u '+%Y-%m-%dT%H%M%SZ')"
+ROOT="/c/Users/joshs/Backups/claude-work"
+DEST="${ROOT}/${STAMP}"
+REPO="/d/Repos/Database"                                          # primary checkout, owns .git
+WARD="/d/Repos/Database/.claude/worktrees/nostalgic-vaughan-7ee231"
+CLAUDE_HOME="/c/Users/joshs/.claude"
+KEEP=20                                                           # how many runs to retain
+
+# Branches whose loss would be unrecoverable. Every local branch is bundled regardless; these are
+# the ones whose presence is ASSERTED afterwards rather than assumed.
+# Branches verified BY NAME in the bundle. A branch missing here is a branch the script
+# reports success without having looked for. Corrected 2026-08-30: ward-flow-ward-board was
+# dead (0 ahead / 95 behind) while the two branches carrying every document that exists
+# nowhere else were absent. Add a branch here the moment it starts carrying unique work --
+# a hand check does not repeat itself on the next run.
+CRITICAL=(
+  "claude/ward-flow-phases-6-7-design"      # WAS the working line; the master line is now the
+                                            # codex/task-ward-flow-live-state entry below (2026-09-12)
+  "claude/Ward-design"                      # the DECISION REGISTER - exists nowhere else
+  "claude/Wardquestions"                    # custody, plans, rules - exist nowhere else
+  "claude/ward-flow-print-fixes"            # the board
+  "claude/ward-flow-wave1-referral-corrections"
+  "claude/ward-flow-setup-967aa0-wf"        # Ward Verifier - holds scripts/run-ward-tests.mjs
+  # Care Plan's PRODUCT is safe: PR #2383 squash-merged to main as e15b250cf, and GitHub holds it.
+  # What this branch holds that nothing else does is the 209-commit BUILD HISTORY the squash flattened
+  # -- every task's RED/GREEN steps and mutation controls -- and its remote was deleted on merge, so
+  # `origin` cannot give it back. Added 2026-09-01.
+  "claude/care-plan-stage-b-9-11"
+  "main"
+  # Added 2026-09-05. The 2026-09-04/05 Ward Flow run: one lead, three builders, one verifier.
+  # NONE of these were asserted before today, including the master line — every local branch is
+  # bundled regardless, so they were being SAVED, but a bundle that silently dropped one would
+  # have reported success. That is the same shape as the 2026-08-30 correction above: absence
+  # from a guard's output is not evidence when the guard never looked for the file.
+  "codex/task-ward-flow-live-state-20260831"  # THE MASTER LINE — everything folds here
+  "claude/ward-builder-two"                   # mixed locked/open ward, openedAt findings
+  "claude/ward-builder-three"                 # governance clause work, catchers
+  "claude/ward-builder-community-route"       # community route, contention model
+  "claude/ward-verifier-audit-2026-09-04"     # the sweep, the audits, mutation-run.mjs
+  # Added 2026-09-12. The 2026-09-11/12 run: four builder lanes, mockups, and the verifier.
+  # MEASURED at the moment of adding, not assumed -- four of these six carry commits that exist
+  # on NO other ref: lane-b 4, lane-c 2, mockups 6, phone-and-chrome 12. The other two were
+  # already folded into the master line and are listed anyway, because a folded lane keeps
+  # committing and "it was folded an hour ago" is not a property of a branch.
+  "ward/lane-a-command-delays-movement-capacity-20260910"
+  "ward/lane-b-ward-board-ed-community-20260910"
+  "ward/lane-c-search-patient-referral-20260910"
+  "ward/lane-d-statistics-20260911"
+  "ward/mockups-20260910"                     # the drawings -- outside every gate in the repo
+  "ward/phone-and-chrome-verify-20260908"     # Ward Verifier's current worktree
+)
+
+fail() { echo "BACKUP FAILED: $*" >&2; exit 1; }
+warn() { echo "  WARNING: $*"; }
+
+[ -d "${REPO}/.git" ] || fail "${REPO} is not the primary checkout"
+mkdir -p "${DEST}/bundles" "${DEST}/ward-flow" "${DEST}/claude-config" "${DEST}/history" || fail "cannot create ${DEST}"
+
+echo "Backup destination: ${DEST}"
+echo
+
+# ------------------------------------------------------- 1. one bundle, every local branch
+echo "== git bundle: every local branch, in one file =="
+cd "${REPO}" || fail "cannot enter ${REPO}"
+
+BRANCH_N="$(git for-each-ref --format='%(refname:short)' refs/heads | wc -l | tr -d ' ')"
+echo "  ${BRANCH_N} local branches"
+
+# Live tips BEFORE bundling, so a mid-run commit is detectable rather than silent.
+: > "${DEST}/live-tips-before.txt"
+# A CRITICAL branch that does not resolve used to be skipped in silence -- it never reached
+# the verification loop, so a renamed or deleted branch stopped being checked with no output
+# and no failure. Proved by planting a non-existent name: the run passed and said nothing.
+# Fail instead. A name in this list is a promise that the branch exists and is bundled.
+for B in "${CRITICAL[@]}"; do
+  SHA="$(git rev-parse --verify --quiet "${B}" || true)"
+  if [ -z "${SHA}" ]; then
+    fail "${B} is named in CRITICAL but does not exist -- rename it or remove it, never leave it unchecked"
+  fi
+  echo "${SHA} ${B}" >> "${DEST}/live-tips-before.txt"
+done
+
+OUT="${DEST}/bundles/all-branches.bundle"
+git bundle create "${OUT}" --branches >/dev/null 2>&1 || fail "bundle create failed"
+git bundle verify "${OUT}" >/dev/null 2>&1 || fail "bundle verify failed"
+
+# The manifest's source of truth is the bundle itself, never a second look at the live repo.
+git bundle list-heads "${OUT}" > "${DEST}/bundles/CONTENTS.txt" 2>/dev/null || fail "cannot list bundle heads"
+HEADS_N="$(wc -l < "${DEST}/bundles/CONTENTS.txt" | tr -d ' ')"
+SIZE="$(du -h "${OUT}" | cut -f1)"
+echo "  bundled ${HEADS_N} refs, ${SIZE}, verified"
+[ "${HEADS_N}" -gt 0 ] || fail "bundle contains no refs"
+
+# Assert every critical branch is present, and say so per branch. Never assume.
+echo "  critical branches:"
+MOVED=0
+while read -r SHA B; do
+  [ -z "${B:-}" ] && continue
+  IN_BUNDLE="$(grep -F "refs/heads/${B}" "${DEST}/bundles/CONTENTS.txt" | awk '{print $1}' | head -1)"
+  if [ -z "${IN_BUNDLE}" ]; then
+    fail "${B} is NOT in the bundle"
+  elif [ "${IN_BUNDLE}" = "${SHA}" ]; then
+    echo "    ok      ${B} @ ${IN_BUNDLE}"
+  else
+    MOVED=1
+    warn "${B} moved during the backup — bundle holds ${IN_BUNDLE}, live tip was ${SHA}. The bundle is intact and self-consistent; re-run to capture the newer commit."
+  fi
+done < "${DEST}/live-tips-before.txt"
+echo
+
+# ------------------------------------------------------- 2. ward flow documents and source
+echo "== Ward Flow documents and source (plain copies, readable without git) =="
+if [ -d "${WARD}" ]; then
+  cd "${WARD}" || fail "cannot enter ${WARD}"
+  mkdir -p "${DEST}/ward-flow/docs/superpowers/specs" "${DEST}/ward-flow/docs/superpowers/plans" \
+           "${DEST}/ward-flow/src" "${DEST}/ward-flow/tests"
+  cp -r docs/ward-flow-* "${DEST}/ward-flow/docs/" 2>/dev/null || true
+  cp docs/ward-management-*.md "${DEST}/ward-flow/docs/" 2>/dev/null || true
+  cp docs/superpowers/specs/*ward-flow* "${DEST}/ward-flow/docs/superpowers/specs/" 2>/dev/null || true
+  cp docs/superpowers/plans/*ward-flow* "${DEST}/ward-flow/docs/superpowers/plans/" 2>/dev/null || true
+  cp -r src/components/ward-management "${DEST}/ward-flow/src/" 2>/dev/null || true
+  cp src/lib/ward-output.ts "${DEST}/ward-flow/src/" 2>/dev/null || true
+  cp -r src/app/mockups/ward-flow "${DEST}/ward-flow/src/routes" 2>/dev/null || true
+  cp tests/ward-*.ts tests/ward-*.tsx tests/ui-ward-*.ts "${DEST}/ward-flow/tests/" 2>/dev/null || true
+  DOCS_N="$(find "${DEST}/ward-flow/docs" -type f | wc -l | tr -d ' ')"
+  SRC_N="$(find "${DEST}/ward-flow/src" -type f | wc -l | tr -d ' ')"
+  TEST_N="$(find "${DEST}/ward-flow/tests" -type f | wc -l | tr -d ' ')"
+  echo "  ${DOCS_N} documents, ${SRC_N} source files, ${TEST_N} test files"
+  [ "${DOCS_N}" -gt 0 ] || fail "copied zero Ward Flow documents — the source path is wrong"
+  [ "${SRC_N}" -gt 0 ] || fail "copied zero Ward Flow source files — the source path is wrong"
+else
+  warn "${WARD} does not exist — Ward Flow plain copies SKIPPED (the bundle still holds the branch)"
+fi
+
+# ---------------------------------- 2b. documents that live on a branch the copies above miss
+# The plain copies come from ONE worktree (the board). Every document that lives only on another
+# branch was therefore absent from the readable half of the backup -- and the decision register was
+# WORSE than absent: the working line carries a 908-byte POINTER at that path, so the backup held a
+# file with the right name and none of the content. A visible gap became an invisible one, which is
+# the failure shape this project keeps meeting. Added 2026-08-30.
+echo "== branch-only documents, taken from the branch that owns each =="
+cd "${REPO}" || fail "cannot enter ${REPO}"
+
+# The decision register. Owned by claude/Ward-design and existing nowhere else.
+LEDGER_DEST="${DEST}/ward-flow/docs/ward-flow-ledger.md"
+git show "claude/Ward-design:docs/ward-flow-ledger.md" > "${LEDGER_DEST}" 2>/dev/null   || fail "cannot read the decision register from claude/Ward-design"
+
+# Guard, and it must be able to fail: the register is ~193 KB of table. The pointer is ~0.9 KB.
+# Copying the pointer and calling it the register is the exact defect this block exists to fix,
+# so assert BOTH that it is large and that it is not the pointer's text.
+LEDGER_BYTES="$(wc -c < "${LEDGER_DEST}" | tr -d ' ')"
+if [ "${LEDGER_BYTES}" -lt 50000 ]; then
+  fail "the copied decision register is only ${LEDGER_BYTES} bytes -- that is the pointer, not the register"
+fi
+if grep -q "register of record is \*\*not\*\* in this branch" "${LEDGER_DEST}"; then
+  fail "the copied decision register is the POINTER text, not the register"
+fi
+echo "    ok      decision register @ ${LEDGER_BYTES} bytes (from claude/Ward-design)"
+
+# Every ward document that exists on claude/Wardquestions but not in the copies already made.
+WQ_ADDED=0
+for f in $(git ls-tree -r --name-only claude/Wardquestions -- docs | grep -E '^docs/ward-flow-.*\.md$'); do
+  base="$(basename "${f}")"
+  if [ ! -f "${DEST}/ward-flow/docs/${base}" ]; then
+    git show "claude/Wardquestions:${f}" > "${DEST}/ward-flow/docs/${base}" 2>/dev/null && WQ_ADDED=$((WQ_ADDED+1))
+  fi
+done
+echo "    ok      ${WQ_ADDED} document(s) recovered from claude/Wardquestions"
+
+# Every ward-related file that exists on EXACTLY ONE critical branch. A bundle holds it, but the
+# readable half did not: the sweep above walks `docs/ward-flow-*.md` only, so a branch-only SCRIPT
+# or SOURCE file was recoverable only by someone who knows to run `git bundle`. Found 2026-08-30 --
+# scripts/run-ward-tests.mjs lives on claude/ward-flow-setup-967aa0-wf and nowhere else, and it is
+# the wrapper that refuses a silently dropped test file. Same shape as the decision register above:
+# one branch, one disk, and absent from the half a human can read.
+echo "== ward files existing on exactly ONE branch =="
+SOLO_TMP="${DEST}/.solo-index"
+: > "${SOLO_TMP}"
+for b in "${CRITICAL[@]}"; do
+  git ls-tree -r --name-only "${b}" 2>/dev/null \
+    | grep -i 'ward' \
+    | grep -v -E '^docs/ward-flow-.*\.md$' \
+    | sed "s|^|${b}\t|" >> "${SOLO_TMP}"
+done
+SOLO_ADDED=0
+# A path whose name appears exactly once across every critical branch exists on one branch only.
+while IFS= read -r path; do
+  [ -n "${path}" ] || continue
+  owner="$(awk -F'\t' -v p="${path}" '$2 == p { print $1; exit }' "${SOLO_TMP}")"
+  [ -n "${owner}" ] || continue
+  dest="${DEST}/ward-flow/branch-only/$(echo "${path}" | tr '/' '_')"
+  mkdir -p "$(dirname "${dest}")"
+  if MSYS_NO_PATHCONV=1 git show "${owner}:${path}" > "${dest}" 2>/dev/null; then
+    SOLO_ADDED=$((SOLO_ADDED+1))
+    echo "    ok      ${path} (only on ${owner})"
+  else
+    fail "cannot read ${path} from ${owner} -- it exists on no other branch"
+  fi
+done <<SOLO_EOF
+$(cut -f2 "${SOLO_TMP}" | sort | uniq -u)
+SOLO_EOF
+rm -f "${SOLO_TMP}"
+echo "    ok      ${SOLO_ADDED} branch-only ward file(s) copied"
+
+# ---------------------------------- 2c. untracked operational records
+# A bundle holds COMMITTED history. An untracked file is in no branch, so it is in no bundle, and
+# the plain copies above only walk `docs/` inside one worktree. Found 2026-08-30: the Ward Flow
+# process audit -- the document this whole remediation is working from -- sat untracked at the
+# repository root, in no commit and in no backup, on one disk. P1-01's own falsifier names "required
+# untracked operational records" and the backup did not carry them.
+#
+# Deliberately NARROW: prose records only (.md/.txt), only at the repository root and under docs/,
+# and never anything whose name suggests a credential. A backup that sweeps untracked files
+# indiscriminately is how a secret ends up in an archive nobody thinks of as sensitive.
+echo "== untracked operational records (in no commit, therefore in no bundle) =="
+cd "${REPO}" || fail "cannot enter ${REPO}"
+mkdir -p "${DEST}/untracked"
+UNTRACKED_N=0
+while IFS= read -r f; do
+  [ -z "${f}" ] && continue
+  case "${f}" in
+    *.env|*.env.*|*secret*|*Secret*|*SECRET*|*token*|*Token*|*TOKEN*|*credential*|*Credential*|*.key|*.pem)
+      warn "skipped a credential-shaped untracked file (name withheld)"; continue ;;
+  esac
+  mkdir -p "${DEST}/untracked/$(dirname "${f}")"
+  cp "${f}" "${DEST}/untracked/${f}" 2>/dev/null && UNTRACKED_N=$((UNTRACKED_N+1))
+done <<EOF
+$(git ls-files --others --exclude-standard -- '*.md' '*.txt' 'docs/*.md' 'docs/*.txt' 2>/dev/null | grep -vE '^(node_modules|\.next|coverage)/')
+EOF
+echo "    ok      ${UNTRACKED_N} untracked record(s) copied"
+echo
+
+# ---------------------------------- 2d. the Care Plan handoff package
+# Found missing 2026-09-01: this folder sits deliberately OUTSIDE every worktree, so none of the
+# git-shaped steps above can see it, and it had never been backed up. It holds the raw transcripts
+# of all four build sessions and the fourteen review packages -- the parts its own index records as
+# existing nowhere else, because they are too large and too noisy to commit. The product itself is
+# safe on `main`; the record of how it was decided was not.
+#
+# An absent source is reported, not skipped silently: if the folder is gone, that is the thing this
+# step exists to tell you.
+echo "== Care Plan handoff package (outside every worktree, in no commit) =="
+CAREPLAN_SRC="/d/CarePlanHandoff"
+if [ -d "${CAREPLAN_SRC}" ]; then
+  mkdir -p "${DEST}/care-plan-handoff-package"
+  cp -r "${CAREPLAN_SRC}/." "${DEST}/care-plan-handoff-package/" 2>/dev/null || true
+  CAREPLAN_N="$(find "${DEST}/care-plan-handoff-package" -type f 2>/dev/null | wc -l | tr -d ' ')"
+  if [ "${CAREPLAN_N}" -gt 0 ]; then
+    echo "    ok      ${CAREPLAN_N} file(s) copied"
+  else
+    warn "${CAREPLAN_SRC} exists but copied nothing"
+  fi
+else
+  warn "${CAREPLAN_SRC} is MISSING -- the Care Plan transcripts and review diffs exist nowhere else"
+fi
+echo
+
+# ---------------------------------- 2e. the Ward Flow shared notes
+# Added 2026-09-26 after a clean-up emptied the old D:/Worktrees/Database/ward-flow-logs and no
+# backup held it. The notes now live in their own local git repository; copy its history as a
+# bundle and its current files as plain copies (caches are git-ignored and skipped).
+echo "== Ward Flow shared notes (D:/Repos/ward-flow-logs) =="
+NOTES_SRC="/d/Repos/ward-flow-logs"
+if [ -d "${NOTES_SRC}/.git" ]; then
+  mkdir -p "${DEST}/ward-flow-logs"
+  git -C "${NOTES_SRC}" bundle create "${DEST}/ward-flow-logs/history.bundle" --all >/dev/null 2>&1 \
+    || warn "could not bundle the notes history"
+  git -C "${NOTES_SRC}" ls-files -z | (cd "${NOTES_SRC}" && xargs -0 -I{} cp --parents "{}" "${DEST}/ward-flow-logs/") 2>/dev/null || true
+  [ -f "${DEST}/ward-flow-logs/fold-queue.md" ] || fail "the Ward Flow notes copy has no fold-queue.md"
+  echo "    ok      $(find "${DEST}/ward-flow-logs" -type f | wc -l | tr -d ' ') file(s), history bundled"
+else
+  warn "${NOTES_SRC} is MISSING or has no history -- the fold queue and sign-outs exist nowhere else"
+fi
+echo
+
+# ------------------------------------------------------- 3. claude configuration
+echo "== Claude configuration and standing rules =="
+for F in CLAUDE.md development-system.md worktree-ownership.md settings.json settings.local.json; do
+  cp "${CLAUDE_HOME}/${F}" "${DEST}/claude-config/" 2>/dev/null || true
+done
+for D in agents skills hooks scripts; do
+  cp -r "${CLAUDE_HOME}/${D}" "${DEST}/claude-config/" 2>/dev/null || true
+done
+# The primary store keeps its original path, so any existing restore instruction still works.
+cp -r "${CLAUDE_HOME}/projects/D--Repos-Database/memory" "${DEST}/claude-config/" 2>/dev/null || true
+
+# 🔴 AND EVERY OTHER MEMORY STORE, which the line above missed for the life of this script.
+# Same defect as the transcripts below, found in the same repair on 2026-09-10: memory is written
+# per PROJECT FOLDER, and seven exist under `projects/*/memory` while exactly one was being saved.
+# The largest miss was 928K in `C--Dev-Apps-Database/memory` — this same project at its former C:
+# drive location, i.e. the accumulated understanding from before the move to the Dev Drive.
+# ⚠️ Memory is the one thing here with NO other copy: source is in git and transcripts can be
+# re-read, but a lost note is gone. Cheap to include — all seven together are under 3 MB.
+mkdir -p "${DEST}/claude-config/memory-stores"
+MEM_STORES=0
+for MEM in "${CLAUDE_HOME}/projects/"*/memory; do
+  [ -d "${MEM}" ] || continue
+  MEM_OWNER="$(basename "$(dirname "${MEM}")")"
+  cp -r "${MEM}" "${DEST}/claude-config/memory-stores/${MEM_OWNER}" 2>/dev/null || true
+  MEM_STORES=$((MEM_STORES + 1))
+done
+MEM_N="$(find "${DEST}/claude-config/memory-stores" -type f | wc -l | tr -d ' ')"
+CFG_N="$(find "${DEST}/claude-config" -type f | wc -l | tr -d ' ')"
+echo "  ${CFG_N} files, including ${MEM_N} memory file(s) from ${MEM_STORES} store(s)"
+[ "${CFG_N}" -gt 0 ] || fail "copied zero configuration files"
+# A floor on the memory population specifically: the config count above stayed healthy for weeks
+# while the memory arm was saving one store of seven, because 600+ config files drowned it out.
+[ "${MEM_N}" -gt 0 ] || fail "copied zero memory files — the accumulated notes are the one thing with no second copy"
+echo
+
+# ------------------------------------------------------- 4. session history
+echo "== Session history and transcripts =="
+cp "${CLAUDE_HOME}/history.jsonl" "${DEST}/history/" 2>/dev/null || true
+
+# 🔴 EVERY Database project folder, not just the primary checkout's.
+#
+# Until 2026-09-10 this copied `projects/D--Repos-Database` alone. That folder's newest transcript
+# was 2026-09-06 while work was live, because **a session started in a linked worktree writes its
+# transcript to that WORKTREE's project folder, not the repo's**. Measured at the time of the fix:
+# 1 folder copied, 81 missed — 9 `D--Worktrees-Database-*` and 72 `D--Repos-Database--*`. The whole
+# Ward Flow programme runs in worktrees, so none of it was ever backed up.
+#
+# ⚠️ It failed in the direction that reports success: the copy exited 0, the file count was
+# non-zero, and the stale folder made the backup look complete. Nothing distinguished
+# "backed up the wrong scope" from "backed up everything" — see the manifest defect in the header,
+# which is the same shape one level up.
+mkdir -p "${DEST}/history/transcripts"
+TRANSCRIPT_DIRS=0
+for PROJ in "${CLAUDE_HOME}/projects/"D--Repos-Database "${CLAUDE_HOME}/projects/"D--Repos-Database--* \
+            "${CLAUDE_HOME}/projects/"D--Worktrees-Database-*; do
+  [ -d "${PROJ}" ] || continue
+  cp -r "${PROJ}" "${DEST}/history/transcripts/" 2>/dev/null || true
+  TRANSCRIPT_DIRS=$((TRANSCRIPT_DIRS + 1))
+done
+HIST_N="$(find "${DEST}/history" -type f | wc -l | tr -d ' ')"
+echo "  ${HIST_N} files from ${TRANSCRIPT_DIRS} project folders, $(du -sh "${DEST}/history" | cut -f1)"
+# Floor on the population, not just the byte count: a single stale folder used to satisfy any
+# count-based check. Fail loudly rather than advertise a backup that holds one folder of 82.
+[ "${TRANSCRIPT_DIRS}" -gt 1 ] || fail "copied ${TRANSCRIPT_DIRS} transcript folder(s) — the worktree sessions are missing"
+echo
+
+# ------------------------------------------------------- 5. manifest, read from the bundle
+{
+  echo "Backup taken ${STAMP} (UTC)"
+  echo
+  echo "RESTORE:"
+  echo "  git clone -b <branch> bundles/all-branches.bundle <new-folder>"
+  echo "  Every local branch is in that one bundle; bundles/CONTENTS.txt lists them all."
+  echo
+  echo "These commit ids were read back OUT of the finished bundle, not from the live"
+  echo "repository, so this manifest cannot advertise a commit the bundle does not hold."
+  echo
+  echo "Critical branches:"
+  while read -r SHA B; do
+    [ -z "${B:-}" ] && continue
+    IN="$(grep -F "refs/heads/${B}" "${DEST}/bundles/CONTENTS.txt" | awk '{print $1}' | head -1)"
+    echo "  ${B}  ${IN}"
+  done < "${DEST}/live-tips-before.txt"
+  [ "${MOVED}" = "1" ] && { echo; echo "NOTE: at least one branch moved during this run; see the WARNING in the run output."; }
+  echo
+  echo "Total refs in bundle: ${HEADS_N}"
+} > "${DEST}/MANIFEST.txt"
+
+# ------------------------------------------------------- 6. retention
+cd "${ROOT}" || fail "cannot enter ${ROOT}"
+OLD="$(ls -1d */ 2>/dev/null | sort | head -n -"${KEEP}" || true)"
+if [ -n "${OLD}" ]; then
+  echo "== Retention: keeping the newest ${KEEP} =="
+  printf '%s\n' "${OLD}" | while read -r D; do
+    [ -z "${D}" ] && continue
+    rm -rf "${ROOT:?}/${D}" && echo "  removed ${D}"
+  done
+  echo
+fi
+
+echo "== DONE =="
+echo "  $(find "${DEST}" -type f | wc -l | tr -d ' ') files, $(du -sh "${DEST}" | cut -f1), at ${DEST}"
+echo "  Manifest: ${DEST}/MANIFEST.txt"
+[ "${MOVED}" = "1" ] && echo "  Re-run to capture the branch that moved mid-backup."
+exit 0

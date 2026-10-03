@@ -1,0 +1,23 @@
+{
+  "timestamp": "20261001T171344Z",
+  "retired": [
+    {
+      "old_path": "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\automatic-execution-policy-20260913.md",
+      "before_sha256": "17d33beaf7079ff61b8fbf3042d18f1a26de43851422967399e014718ecdf986",
+      "archive_path": "C:\\Users\\joshs\\ai-rules\\archive\\retired-global-20261001T171344Z\\00-automatic-execution-policy-20260913.md",
+      "replacement": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
+      "reason": "Already explicitly superseded global policy/playbook; current meaning covered by the canonical source/crosswalk; no active native import to the old path found",
+      "moved": true
+    },
+    {
+      "old_path": "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\contextual-judgment-playbook-20260913.md",
+      "before_sha256": "3e3139f84e30775b2f3d7699c2a9eabcf565ae3d832884952ae5abd3614890b9",
+      "archive_path": "C:\\Users\\joshs\\ai-rules\\archive\\retired-global-20261001T171344Z\\01-contextual-judgment-playbook-20260913.md",
+      "replacement": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
+      "reason": "Already explicitly superseded global policy/playbook; current meaning covered by the canonical source/crosswalk; no active native import to the old path found",
+      "moved": true
+    }
+  ],
+  "deployment_receipt": "C:\\Users\\joshs\\Documents\\Codex\\2026-10-01\\task-3\\startup-maintenance-deployment.json",
+  "rollback": "C:\\Users\\joshs\\Documents\\Codex\\2026-10-01\\task-3\\rollback-startup-maintenance.py"
+}

@@ -1,0 +1,42 @@
+[
+  {
+    "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
+    "sha256": "136190c5f7c549095e1ef518b0b8ab70ec7ff61e3c38b3411580603a0103a581"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\core.md",
+    "sha256": "4509e2a42b6831b2a57d35174531556d778b5746f882b7ccfc4a7b5ec420d7ae"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
+    "sha256": "960f3d56ad290f586438078187fe8ddcc5e64b299d9d4dfcb7f4c6db8966ca23"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\README.md",
+    "sha256": "ed56a88f6a42b7ff2f44aea0ad9166316d6040bed169bec1ec3261cdbbabff31"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\sync.sh",
+    "sha256": "98a98f60913b9065baf1e1c5fa0512376e67269c2b325755f68b1dc13da7e9b6"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\chat-preferences.md",
+    "sha256": "6d02975ace9a9c396b23866d24088a60687b72101fb404b4d62ad75210ff000d"
+  },
+  {
+    "path": "C:\\Users\\joshs\\.agents\\skills\\choose-model\\SKILL.md",
+    "sha256": "0ab65cb7eddcc7e4f2920fc14afe69a0978f605931c4c6ed7f47f8137ea99b0f"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\codex-subagent-rule.md",
+    "sha256": "ac616b98916c800f1f8dbe3011d439244312539cdc41db43645f2cca4237f587"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\codex-subagent-allocation.md",
+    "sha256": "c734d8e5ecb2a4024a3d3771951b816d067979b7134f561bb3183ff6be966196"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\test-subagent-sync.py",
+    "sha256": "7beb52e96338b2bf148c8d674218d69782a9f14a89110fd74cc16ab5b726f20b"
+  }
+]

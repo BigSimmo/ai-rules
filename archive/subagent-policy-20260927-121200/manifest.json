@@ -1,0 +1,37 @@
+[
+  {
+    "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
+    "backup": "codex-AGENTS.md",
+    "sha256": "640C0B8B78DBB2B5FC2B2F7A9DAD08693B185484BEB9F2AD4F33FD62040788D3"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\core.md",
+    "backup": "core.md",
+    "sha256": "437AF6E98A2EA4DB34B27E3AA3A3A9D1AACA95E740C132203BC2DE4E4E1CBE4E"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
+    "backup": "working-rules.md",
+    "sha256": "AF674BC709806FECBCF4382838B262DF06D942537DAB321B61AB54EB33F6119D"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\README.md",
+    "backup": "README.md",
+    "sha256": "4A2427F74564AC24AA68FFADEA34A6AB755CAE04BDA856900E9F7FC42996B44C"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\sync.sh",
+    "backup": "sync.sh",
+    "sha256": "5FA9EBEABC901874778850131203FE786691DE94B92EBA5AEA7689688AF2161E"
+  },
+  {
+    "path": "C:\\Users\\joshs\\ai-rules\\chat-preferences.md",
+    "backup": "chat-preferences.md",
+    "sha256": "5F319E5E2BFB9881AED620F06525284FFA42BFB437DAAD1CB2F4EF643CD2AB6A"
+  },
+  {
+    "path": "C:\\Users\\joshs\\.agents\\skills\\choose-model\\SKILL.md",
+    "backup": "choose-model-SKILL.md",
+    "sha256": "9A25A240DA2936D9E41D104927563E5CDD2794E6A65620266B6262D8A6304BAB"
+  }
+]
