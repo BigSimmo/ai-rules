@@ -1,0 +1,157 @@
+# Local rules health check. Reads local rules only; normal runs write local state/log.
+# Approved scheduled check: Josh, 3 October 2026. Failure handling repaired 4 October.
+[CmdletBinding()]
+param([switch]$CheckOnly, [switch]$NoNotification, [switch]$FunctionsOnly)
+
+function Get-LocalRuleHash {
+  param([string]$Path)
+  # Avoid Get-FileHash module auto-loading differences in PowerShell 5.1 child processes.
+  $hash = [Security.Cryptography.SHA256]::Create()
+  $stream = $null
+  try {
+    $stream = [IO.File]::OpenRead($Path)
+    [BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-', '')
+  } finally {
+    if ($null -ne $stream) { $stream.Dispose() }
+    $hash.Dispose()
+  }
+}
+
+# Pure evaluator, also used by offline regression fixtures. No files or providers touched.
+function Get-RulesFreshnessHealth {
+  param([string]$Json, [int]$ExitCode)
+  $problems = @()
+  $mirrorStale = $null
+  try {
+    $fresh = ConvertFrom-Json -InputObject $Json -ErrorAction Stop
+    if ($null -eq $fresh -or $fresh -is [System.Array] -or $fresh -isnot [pscustomobject]) {
+      throw 'expected a JSON object'
+    }
+  } catch {
+    return [pscustomobject]@{ Problems = @('freshness checker returned invalid JSON'); MirrorStale = $null }
+  }
+  if ($ExitCode -notin @(0, 1, 2)) { $problems += "freshness checker exited $ExitCode" }
+  $expectedStatus = @('equal-with-explicit-loading-gaps', 'drift-owner-action-required', 'blocked')
+  if ($ExitCode -in @(0, 1, 2) -and $fresh.status -cne $expectedStatus[$ExitCode]) {
+    $problems += 'freshness status and exit code disagree'
+  }
+  if ($fresh.status -eq 'blocked' -or $fresh.PSObject.Properties.Name -contains 'blocker') {
+    $problems += 'freshness checker is blocked'
+  }
+  $fields = [ordered]@{
+    files = @('matches_recorded_hash')
+    generation_checks = @('matches_source_section')
+    managed_blocks = @('matches_managed_source', 'marker_matches')
+    native_imports = @('syntax_valid', 'target_exists')
+    retired_paths = @('absent_from_old_path')
+  }
+  foreach ($collection in $fields.Keys) {
+    if ($fresh.PSObject.Properties.Name -notcontains $collection -or $fresh.$collection -isnot [System.Array]) {
+      $problems += "missing/invalid freshness collection: $collection"
+      continue
+    }
+    if ($collection -ne 'retired_paths' -and $fresh.$collection.Count -eq 0) {
+      $problems += "empty freshness collection: $collection"
+    }
+    foreach ($row in $fresh.$collection) {
+      if ($null -eq $row -or $row -isnot [pscustomobject] -or [string]::IsNullOrWhiteSpace($row.path)) {
+        $problems += "invalid freshness entry: $collection"
+        continue
+      }
+      $label = Split-Path -Path $row.path -Leaf
+      if ($row.PSObject.Properties.Name -contains 'blocked') {
+        $problems += "unreadable rule file: $label"
+        continue
+      }
+      foreach ($field in $fields[$collection]) {
+        if ($row.$field -isnot [bool]) { $problems += "missing/invalid $field for $label" }
+        elseif (-not $row.$field) { $problems += "$field failed for $label" }
+      }
+    }
+  }
+  if ($fresh.active_references_to_retired_paths -isnot [System.Array]) {
+    $problems += 'missing/invalid retired-reference results'
+  } elseif ($fresh.active_references_to_retired_paths.Count) {
+    $problems += 'active instructions reference retired rule paths'
+  }
+  if ($fresh.recorded_mirror.recorded_source_hash_matches_local_master -isnot [bool]) {
+    $problems += 'missing/invalid recorded mirror result'
+  } else {
+    $mirrorStale = -not $fresh.recorded_mirror.recorded_source_hash_matches_local_master
+  }
+  # Mirror-only drift remains informational, as previously agreed; it is never queried here.
+  if ($ExitCode -eq 0 -and ($problems.Count -or $mirrorStale -eq $true)) {
+    $problems += 'freshness exit 0 contradicts its results'
+  }
+  if ($ExitCode -eq 1 -and -not $problems.Count -and $mirrorStale -ne $true) {
+    $problems += 'freshness checker reported unexplained drift'
+  }
+  if ($ExitCode -eq 2 -and -not $problems.Count) { $problems += 'freshness checker failed' }
+  [pscustomobject]@{ Problems = @($problems); MirrorStale = $mirrorStale }
+}
+
+if ($FunctionsOnly) { return }
+$ErrorActionPreference = 'Stop'
+$dir = $PSScriptRoot
+$log = Join-Path $dir 'daily-rules-check.log'
+$state = Join-Path $dir '.daily-check-chat-preferences.sha256'
+$bash = 'C:\Program Files\Git\bin\bash.exe'
+$problems = @()
+
+try {
+  $sync = @(& $bash "$dir/sync.sh" --check 2>&1)
+  $syncExit = $LASTEXITCODE
+  $notSame = @($sync | Where-Object { $_ -and ($_ -notmatch '^same\s') })
+  $sameLines = @($sync | Where-Object { $_ -match '^same\s' })
+  if ($syncExit -ne 0 -or $notSame.Count -or -not $sameLines.Count) {
+    $problems += "copy check failed (exit $syncExit): $($notSame -join '; ')"
+  }
+} catch { $problems += 'copy checker could not run' }
+
+$mirrorStale = $null
+try {
+  $freshOutput = @(& python "$dir/check-rules-freshness.py" 2>&1)
+  $freshExit = $LASTEXITCODE
+  $health = Get-RulesFreshnessHealth -Json ($freshOutput -join "`n") -ExitCode $freshExit
+  $problems += $health.Problems
+  $mirrorStale = $health.MirrorStale
+} catch { $problems += 'freshness checker could not run or be evaluated' }
+
+try {
+  $chatHash = Get-LocalRuleHash -Path (Join-Path $dir 'chat-preferences.md')
+  $lastChat = if (Test-Path -LiteralPath $state) { (Get-Content -LiteralPath $state -Raw).Trim() } else { $chatHash }
+  if ($lastChat -notmatch '^[A-Fa-f0-9]{64}$') { $problems += 'chat-preferences state is invalid' }
+  elseif ($chatHash -ne $lastChat) { $problems += 'chat-preferences.md changed: re-paste it into claude.ai, ChatGPT and Gemini' }
+  if (-not $CheckOnly) { Set-Content -LiteralPath $state -Value $chatHash -NoNewline }
+} catch { $problems += "chat-preferences hash/state could not be read or saved ($($_.Exception.GetType().Name))" }
+
+if (-not $CheckOnly) {
+  try {
+    $status = if ($problems.Count) { 'ATTENTION' } else { 'ok' }
+    $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm'
+    Add-Content -LiteralPath $log -Value "$stamp $status mirror_stale=$mirrorStale $($problems -join ' | ')"
+  } catch { $problems += 'daily health log could not be written' }
+}
+
+if ($problems.Count -and -not $CheckOnly -and -not $NoNotification) {
+  $n = $null
+  try {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $n = New-Object System.Windows.Forms.NotifyIcon
+    $n.Icon = [System.Drawing.SystemIcons]::Warning
+    $n.Visible = $true
+    $message = $problems -join "`n"
+    if ($message.Length -gt 250) { $message = $message.Substring(0, 247) + '...' }
+    $n.ShowBalloonTip(15000, 'AI rules need attention', $message + "`nLog: $log", 'Warning')
+    Start-Sleep -Seconds 16
+  } catch { $problems += 'Windows notification could not be shown; inspect the check result/log' }
+  finally { if ($null -ne $n) { $n.Dispose() } }
+}
+[pscustomobject]@{
+  Status = if ($problems.Count) { 'ATTENTION' } else { 'ok' }
+  MirrorStale = $mirrorStale
+  CheckOnly = [bool]$CheckOnly
+  Problems = @($problems)
+} | ConvertTo-Json -Depth 5
+if ($problems.Count) { exit 1 }
+exit 0

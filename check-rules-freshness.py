@@ -132,8 +132,12 @@ try:
                 bad.append({'file': str(path), 'retired_reference': old})
     result['active_references_to_retired_paths'] = bad
     mirror = manifest['remote_mirror']
-    result['recorded_mirror'] = {'library_file_id': mirror['library_file_id'], 'version': mirror['version'],
-        'recorded_source_hash_matches_local_master': mirror['source_master_sha256'] == sha(master), 'remote_queried': False}
+    if mirror.get('retired') is True:
+        result['recorded_mirror'] = {'library_file_id': mirror['library_file_id'], 'retired': True,
+            'retired_utc': mirror.get('retired_utc'), 'recorded_source_hash_matches_local_master': None, 'remote_queried': False}
+    else:
+        result['recorded_mirror'] = {'library_file_id': mirror['library_file_id'], 'version': mirror['version'],
+            'recorded_source_hash_matches_local_master': mirror['source_master_sha256'] == sha(master), 'remote_queried': False}
     result['pending'] = manifest['loading_gaps']
     result['adoption_policy'] = 'Standing authorization covers explicit requested non-security rules and checked stable scoped facts; proposals/material conflicts/access changes still require owner decisions. Checker never adopts or writes.'
     blocked = any('blocked' in r for r in result['files'])
@@ -141,7 +145,7 @@ try:
         not r['matches_source_section'] for r in result['generation_checks']) or any(
         not r['matches_managed_source'] or not r['marker_matches'] for r in result['managed_blocks']) or any(
         not r['syntax_valid'] or not r['target_exists'] for r in result['native_imports']) or any(
-        not r['absent_from_old_path'] for r in result['retired_paths']) or bool(bad) or not result['recorded_mirror']['recorded_source_hash_matches_local_master']
+        not r['absent_from_old_path'] for r in result['retired_paths']) or bool(bad) or result['recorded_mirror']['recorded_source_hash_matches_local_master'] is False
     code = 2 if blocked else 1 if drift else 0
     result['status'] = ['equal-with-explicit-loading-gaps', 'drift-owner-action-required', 'blocked'][code]
 except (OSError, ValueError, KeyError, UnicodeError) as exc:

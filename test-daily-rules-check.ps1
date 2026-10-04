@@ -28,6 +28,13 @@ $fixture.status = 'drift-owner-action-required'
 Assert-Health $fixture 1 $false 'mirror-only drift'
 Assert-Health $fixture 0 $true 'mirror drift with false green exit'
 $fixture = New-FreshFixture
+$fixture.recorded_mirror = @{retired = $true; recorded_source_hash_matches_local_master = $null}
+Assert-Health $fixture 0 $false 'retired mirror clean'
+$retired = Get-RulesFreshnessHealth -Json (ConvertTo-Json -InputObject $fixture -Depth 8) -ExitCode 0
+if ($retired.MirrorStale -ne $false) { throw 'retired mirror must not be flagged stale' }
+$script:passed++
+Assert-Health $fixture 1 $true 'retired mirror with unexplained drift exit'
+$fixture = New-FreshFixture
 $fixture.files = @(@{path = 'C:/fixture/core.md'; blocked = 'PermissionError'})
 $fixture.status = 'blocked'
 Assert-Health $fixture 2 $true 'unreadable file'

@@ -1,0 +1,129 @@
+# Offline regression tests. Run with the scheduler's Windows PowerShell 5.1 runtime.
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'daily-rules-check.ps1') -FunctionsOnly
+$script:passed = 0
+function New-FreshFixture {
+  @{
+    status = 'equal-with-explicit-loading-gaps'
+    files = @(@{path = 'C:/fixture/core.md'; matches_recorded_hash = $true})
+    generation_checks = @(@{path = 'C:/fixture/core.md'; matches_source_section = $true})
+    managed_blocks = @(@{path = 'C:/fixture/AGENTS.md'; matches_managed_source = $true; marker_matches = $true})
+    native_imports = @(@{path = 'C:/fixture/import.md'; syntax_valid = $true; target_exists = $true})
+    retired_paths = @(@{path = 'C:/fixture/old.md'; absent_from_old_path = $true})
+    active_references_to_retired_paths = @()
+    recorded_mirror = @{recorded_source_hash_matches_local_master = $true}
+  }
+}
+function Assert-Health {
+  param($Fixture, [int]$Code, [bool]$NeedsAttention, [string]$Name)
+  $json = if ($Fixture -is [string]) { $Fixture } else { ConvertTo-Json -InputObject $Fixture -Depth 8 }
+  $result = Get-RulesFreshnessHealth -Json $json -ExitCode $Code
+  if (($result.Problems.Count -gt 0) -ne $NeedsAttention) { throw "$Name failed: $($result | ConvertTo-Json -Compress)" }
+  $script:passed++
+}
+Assert-Health (New-FreshFixture) 0 $false 'clean'
+$fixture = New-FreshFixture
+$fixture.recorded_mirror.recorded_source_hash_matches_local_master = $false
+$fixture.status = 'drift-owner-action-required'
+Assert-Health $fixture 1 $false 'mirror-only drift'
+Assert-Health $fixture 0 $true 'mirror drift with false green exit'
+$fixture = New-FreshFixture
+$fixture.files = @(@{path = 'C:/fixture/core.md'; blocked = 'PermissionError'})
+$fixture.status = 'blocked'
+Assert-Health $fixture 2 $true 'unreadable file'
+Assert-Health @{status = 'blocked'; blocker = 'ValueError'} 2 $true 'blocked checker'
+foreach ($case in @(
+  @('files', 'matches_recorded_hash'), @('generation_checks', 'matches_source_section'),
+  @('managed_blocks', 'matches_managed_source'), @('managed_blocks', 'marker_matches'),
+  @('native_imports', 'syntax_valid'), @('native_imports', 'target_exists'),
+  @('retired_paths', 'absent_from_old_path')
+)) {
+  $fixture = New-FreshFixture
+  $fixture[$case[0]][0][$case[1]] = $false
+  $fixture.status = 'drift-owner-action-required'
+  Assert-Health $fixture 1 $true $case[1]
+}
+$fixture = New-FreshFixture
+$fixture.active_references_to_retired_paths = @(@{file = 'C:/fixture/AGENTS.md'; retired_reference = 'old.md'})
+$fixture.status = 'drift-owner-action-required'
+Assert-Health $fixture 1 $true 'retired reference'
+Assert-Health '{broken' 0 $true 'invalid JSON'
+Assert-Health '{}' 0 $true 'missing payload'
+Assert-Health 'null' 0 $true 'null payload'
+Assert-Health '[]' 0 $true 'array payload'
+Assert-Health (New-FreshFixture) 37 $true 'unexpected process exit'
+$fixture = New-FreshFixture
+$fixture.status = 'drift-owner-action-required'
+Assert-Health $fixture 1 $true 'unexplained drift'
+$fixture = New-FreshFixture
+$fixture.native_imports[0].syntax_valid = 'true'
+Assert-Health $fixture 0 $true 'wrong boolean type'
+$fixture = New-FreshFixture
+$fixture.files = @()
+Assert-Health $fixture 0 $true 'empty file coverage'
+$fixture = New-FreshFixture
+$fixture.files[0].Remove('matches_recorded_hash')
+Assert-Health $fixture 0 $true 'missing file result'
+
+# Exercise the complete process, including native exit capture and JSON parsing,
+# with synthetic local scripts. CheckOnly must not write state/log or notify.
+$tempParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+$fixtureRoot = Join-Path $tempParent ('josh-rules-check-' + [guid]::NewGuid().ToString('N'))
+$utf8 = New-Object Text.UTF8Encoding($false)
+try {
+  New-Item -ItemType Directory -Path $fixtureRoot | Out-Null
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'daily-rules-check.ps1') -Destination $fixtureRoot
+  [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf 'same fixture\n'`n", $utf8)
+  [IO.File]::WriteAllText((Join-Path $fixtureRoot 'chat-preferences.md'), 'synthetic preferences', $utf8)
+  # Known SHA256 checked independently with Python hashlib, including state-compatible casing.
+  if ((Get-LocalRuleHash (Join-Path $fixtureRoot 'chat-preferences.md')) -cne '81C0E29942B6AE627CC84CAA4554D512B0F7ABDEFAB74480237E0B9363A9589B') { throw 'SHA256 state compatibility failed' }
+  $script:passed++
+  $hostExe = Join-Path $PSHOME 'powershell.exe'
+  foreach ($case in @('clean', 'blocked', 'invalid-json', 'native-import', 'unexpected-exit', 'empty-sync', 'blank-sync', 'missing-chat', 'chat-state')) {
+    $fixture = New-FreshFixture
+    $code = 0
+    if ($case -eq 'blocked') { $fixture = @{status = 'blocked'; blocker = 'OSError'}; $code = 2 }
+    if ($case -eq 'native-import') { $fixture.native_imports[0].target_exists = $false; $fixture.status = 'drift-owner-action-required'; $code = 1 }
+    if ($case -eq 'unexpected-exit') { $code = 23 }
+    $json = if ($case -eq 'invalid-json') { '{broken' } else { ConvertTo-Json -InputObject $fixture -Depth 8 }
+    [IO.File]::WriteAllText((Join-Path $fixtureRoot 'payload.json'), $json, $utf8)
+    $python = "from pathlib import Path`nimport sys`nprint(Path(__file__).with_name('payload.json').read_text(encoding='utf-8'))`nsys.exit($code)`n"
+    [IO.File]::WriteAllText((Join-Path $fixtureRoot 'check-rules-freshness.py'), $python, $utf8)
+    if ($case -eq 'empty-sync') { [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "exit 0`n", $utf8) }
+    elseif ($case -eq 'blank-sync') { [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf '\n'`n", $utf8) }
+    else { [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf 'same fixture\n'`n", $utf8) }
+    if ($case -eq 'missing-chat') { Remove-Item -LiteralPath (Join-Path $fixtureRoot 'chat-preferences.md') }
+    else { [IO.File]::WriteAllText((Join-Path $fixtureRoot 'chat-preferences.md'), 'synthetic preferences', $utf8) }
+    if ($case -eq 'chat-state') { [IO.File]::WriteAllText((Join-Path $fixtureRoot '.daily-check-chat-preferences.sha256'), 'broken', $utf8) }
+    $output = @(& $hostExe -NoProfile -File (Join-Path $fixtureRoot 'daily-rules-check.ps1') -CheckOnly)
+    $exitCode = $LASTEXITCODE
+    $result = ConvertFrom-Json -InputObject ($output -join "`n") -ErrorAction Stop
+    $expectedExit = if ($case -eq 'clean') { 0 } else { 1 }
+    if ($exitCode -ne $expectedExit -or ($result.Status -eq 'ATTENTION') -ne ($expectedExit -eq 1)) { throw "process fixture $case failed" }
+    if (Test-Path -LiteralPath (Join-Path $fixtureRoot 'daily-rules-check.log')) { throw 'CheckOnly wrote a log' }
+    if ($case -ne 'chat-state' -and (Test-Path -LiteralPath (Join-Path $fixtureRoot '.daily-check-chat-preferences.sha256'))) { throw 'CheckOnly wrote state' }
+    if ($case -eq 'chat-state' -and (Get-Content -LiteralPath (Join-Path $fixtureRoot '.daily-check-chat-preferences.sha256') -Raw) -ne 'broken') { throw 'CheckOnly altered existing state' }
+    $script:passed++
+  }
+  # Normal scheduled runs must return a failure when bookkeeping cannot be saved.
+  Remove-Item -LiteralPath (Join-Path $fixtureRoot '.daily-check-chat-preferences.sha256')
+  foreach ($case in @('state-write', 'log-write')) {
+    $fixture = New-FreshFixture
+    [IO.File]::WriteAllText((Join-Path $fixtureRoot 'payload.json'), (ConvertTo-Json -InputObject $fixture -Depth 8), $utf8)
+    $blockedPath = Join-Path $fixtureRoot $(if ($case -eq 'state-write') { '.daily-check-chat-preferences.sha256' } else { 'daily-rules-check.log' })
+    if (Test-Path -LiteralPath $blockedPath) { Remove-Item -LiteralPath $blockedPath }
+    New-Item -ItemType Directory -Path $blockedPath | Out-Null
+    $output = @(& $hostExe -NoProfile -File (Join-Path $fixtureRoot 'daily-rules-check.ps1') -NoNotification)
+    $exitCode = $LASTEXITCODE
+    $result = ConvertFrom-Json -InputObject ($output -join "`n") -ErrorAction Stop
+    if ($exitCode -ne 1 -or $result.Status -ne 'ATTENTION') { throw "bookkeeping fixture $case failed" }
+    Remove-Item -LiteralPath $blockedPath
+    $script:passed++
+  }
+} finally {
+  $resolvedFixture = [IO.Path]::GetFullPath($fixtureRoot)
+  if (-not $resolvedFixture.StartsWith($tempParent, [StringComparison]::OrdinalIgnoreCase) -or
+      (Split-Path $resolvedFixture -Leaf) -notmatch '^josh-rules-check-[a-f0-9]{32}$') { throw 'unsafe fixture cleanup path' }
+  if (Test-Path -LiteralPath $resolvedFixture) { Remove-Item -LiteralPath $resolvedFixture -Recurse -Force }
+}
+"PASS: $script:passed offline cases; PowerShell $($PSVersionTable.PSVersion); no provider calls"

@@ -74,7 +74,10 @@ function Get-RulesFreshnessHealth {
   } elseif ($fresh.active_references_to_retired_paths.Count) {
     $problems += 'active instructions reference retired rule paths'
   }
-  if ($fresh.recorded_mirror.recorded_source_hash_matches_local_master -isnot [bool]) {
+  if ($fresh.recorded_mirror.retired -eq $true) {
+    # Retired by the owner (4 October 2026): no mirror comparison and no stale flag.
+    $mirrorStale = $false
+  } elseif ($fresh.recorded_mirror.recorded_source_hash_matches_local_master -isnot [bool]) {
     $problems += 'missing/invalid recorded mirror result'
   } else {
     $mirrorStale = -not $fresh.recorded_mirror.recorded_source_hash_matches_local_master

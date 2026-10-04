@@ -3,15 +3,18 @@
   "created_utc": "2026-10-01T10:18:43.435958+00:00",
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
-    "version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
-    "sha256": "50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+    "version": "sha256:a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
+    "sha256": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
     "core_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606"
   },
   "remote_mirror": {
     "library_file_id": "libfile_a8d8f88c2d888191ae74d9af0dde5125",
     "version": 7,
     "source_master_sha256": "23ea3944adf8393585a4be34d0d4159391fab90375a6a11dff1c1ae6aa99c2c1",
-    "status": "Stale: supported same-ID replacement remains unavailable. Complete prior content is current v11; v7/hash/time above remain historical confirmed-delivery evidence.",
+    "retired": true,
+    "retired_utc": "2026-10-04",
+    "retired_by": "Josh (owner approval, 4 October 2026)",
+    "status": "Retired: Josh approved retiring this private Library mirror from the shared-rules checks. It is no longer a delivery target and is not queried or reported as stale. The library file itself was not touched. Fields below are historical evidence only (last confirmed delivery v7; last observed v11).",
     "automatic_client_authority": false,
     "last_delivery_confirmed_utc": "2026-10-01T17:56:47.519818+00:00",
     "last_observed_version": 11,
@@ -277,7 +280,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3"
+      "sha256": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
@@ -285,11 +288,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "6e33c2e2d95c0d524d5ad560ce26fa4c57373c47e795ac58cd199ae08f6b1668"
+      "sha256": "0d71f00add88d01a6ab151da036c91d4edcea826282518d4258067fc3cfec3af"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
-      "sha256": "1d6e2f55d87442f78043cd763d8bc85705da5bf1faa913da28c6ff057602d31b"
+      "sha256": "bc82afa8b544d6b75aa0576db08344dd2f9d8c214c6b08223a62b33fd4369958"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\sync.sh",
@@ -305,7 +308,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
-      "sha256": "c84014e49985a786a0038d197acc4355a6358631a43d29bb8fbff2903fc4a36a"
+      "sha256": "eb5d6602c571fca5c69a22518ccecb5a3c0c9dc8dbd8b9f9d027ae769c277e7c"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
@@ -337,7 +340,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
-      "sha256": "02dc0bd17e07d3c29e91e4d7a3b7caf2fa075c15e70677f2e4fb216c6a9eb2dd"
+      "sha256": "6051eda02fa449912b8f5ea112e61a2bcb879511bc4f8f49ee4826ed321c9161"
     },
     {
       "path": "D:\\Repos\\Caring-contacts\\AGENTS.md",
@@ -361,7 +364,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md",
-      "sha256": "635735748b5c910e47933ffd01e64a0e66b977779c58217f65a195a65e5498ab"
+      "sha256": "6faf8009b5dc5cbeb56eb2a4e5482f585d3f41e0f9d656c7764c5734a05bb594"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\README.md",
@@ -401,11 +404,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1",
-      "sha256": "0626dca0f883c255049e756841fc21b543b6626d2b51b15515e90b35e27cd23e"
+      "sha256": "30227fac0462a5bf073c7e54e38ee20fd5065ee226eacec01e22879d76cd98a6"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-daily-rules-check.ps1",
-      "sha256": "d7ec4af3eef98b7ae279355cc9d2165964967fe4f8924a7eac9cec4dc061e38c"
+      "sha256": "baaa3141b3ebedb4e7996bc8f21f02b5028e31b852937d6f6205d292f9ec28ba"
     }
   ],
   "loading_gaps": [
