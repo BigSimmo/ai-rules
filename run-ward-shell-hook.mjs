@@ -64,6 +64,7 @@ async function main() {
     const protectDeny = protectDecision(raw);
     if (protectDeny) return emit("PreToolUse", { deny: protectDeny });
     if (target === "protect-ward-flow") return;
+    if (!/push|\bgh\b|railway|supabase|12005555-6729-45da-92ca-8f263eb3efc8|\\u|\\U/i.test(raw)) return;
     const permits = hostName === "codex" ? await codexPermits() : {};
     return emit("PreToolUse", { deny: (await host()).assessBoundary(payload, hostName, permits) });
   }
