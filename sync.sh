@@ -6,6 +6,9 @@
 #   bash C:/Users/joshs/ai-rules/sync.sh --codex-subagents [--check]
 #     update/check only Codex's dedicated subagent rule; preserve other tools and global prose
 #
+#   bash sync.sh --public [--check]
+#     generate/check only the approved public projection; never sync installed clients
+#
 # Each target holds the shared text between a BEGIN and an END marker line. Everything outside the
 # markers belongs to that tool (its own notes, Ward Flow rules, saved memories) and is never touched.
 # A target missing either marker is reported and skipped rather than guessed at. Exit 1 means at
@@ -20,10 +23,65 @@ scope="all"
 for arg in "$@"; do
   case "$arg" in
     --check) mode="--check" ;;
-    --codex-subagents) scope="codex-subagents" ;;
-    *) echo "Usage: sync.sh [--check] [--codex-subagents]" >&2; exit 2 ;;
+    --codex-subagents) [ "$scope" = "all" ] || { echo "Choose one scope" >&2; exit 2; }; scope="codex-subagents" ;;
+    --public) [ "$scope" = "all" ] || { echo "Choose one scope" >&2; exit 2; }; scope="public" ;;
+    --repos) [ "$scope" = "all" ] || { echo "Choose one scope" >&2; exit 2; }; scope="repos" ;;
+    *) echo "Usage: sync.sh [--check] [--codex-subagents | --public | --repos]" >&2; exit 2 ;;
   esac
 done
+
+if [ "$scope" = "public" ]; then
+  public_args=()
+  [ "$mode" != "--check" ] || public_args+=(--check)
+  exec python "$dir/generate-public-rules.py" "${public_args[@]}"
+fi
+
+if [ "$scope" = "repos" ]; then
+  pub_core="$dir/public/shared-working-rules.md"
+  pub_mem="$dir/public/shared-context-and-memory.md"
+  if [ ! -r "$pub_core" ] || [ ! -r "$pub_mem" ]; then
+    echo "SOURCE UNAVAILABLE $pub_core or $pub_mem" >&2; exit 1
+  fi
+  repo_status=0
+  for repo in /d/Repos/Database /d/Repos/Ward-Flow /d/Repos/Caring-contacts /d/Repos/Communication; do
+    ag="$repo/AGENTS.md"
+    if [ -f "$ag" ] && [ "$(grep -cFx '<!-- BEGIN:shared-cloud-working-rules -->' "$ag")" = 1 ] && [ "$(grep -cFx '<!-- END:shared-cloud-working-rules -->' "$ag")" = 1 ]; then
+      cur="$(awk '$0=="<!-- BEGIN:shared-cloud-working-rules -->"{inside=1;next} $0=="<!-- END:shared-cloud-working-rules -->"{inside=0} inside' "$ag" | tr -d '\r')"
+      want="$(tr -d '\r' < "$pub_core")"
+      if [ "$cur" = "$want" ]; then
+        echo "same             $ag"
+      elif [ "$mode" = "--check" ]; then
+        echo "DIFFERS          $ag"; repo_status=1
+      else
+        tmp="$ag.sync-tmp"
+        if awk -v src="$pub_core" '
+          $0=="<!-- BEGIN:shared-cloud-working-rules -->" { print; while ((getline line < src) > 0) { sub(/\r$/, "", line); print line }; close(src); skip=1; next }
+          $0=="<!-- END:shared-cloud-working-rules -->" { skip=0 }
+          !skip { print }
+        ' "$ag" > "$tmp" && mv "$tmp" "$ag"; then
+          echo "updated          $ag"
+        else
+          echo "UPDATE FAILED    $ag" >&2; repo_status=1
+        fi
+      fi
+    fi
+    mem="$repo/docs/agents/shared-context-and-memory.md"
+    if [ -f "$mem" ]; then
+      if [ "$(tr -d '\r' < "$mem")" = "$(tr -d '\r' < "$pub_mem")" ]; then
+        echo "same             $mem"
+      elif [ "$mode" = "--check" ]; then
+        echo "DIFFERS          $mem"; repo_status=1
+      else
+        if cp "$pub_mem" "$mem"; then
+          echo "updated          $mem"
+        else
+          echo "UPDATE FAILED    $mem" >&2; repo_status=1
+        fi
+      fi
+    fi
+  done
+  exit "$repo_status"
+fi
 
 master="$dir/global-rules.md"
 sync_generated() {

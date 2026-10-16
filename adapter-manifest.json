@@ -3,9 +3,11 @@
   "created_utc": "2026-10-01T10:18:43.435958+00:00",
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
-    "version": "sha256:a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
-    "sha256": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
-    "core_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606"
+    "version": "2026-10-16.1",
+    "sha256": "fe5a6b118c222c9c87f00024829ad4f9ff7d3ea30b0400d5aa540eeb1eb38010",
+    "core_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+    "last_verified": "2026-10-16T01:00:00Z",
+    "detail_sha256": "5ffd3009df244da224e3fc048e16335cfd7610d6f7523c2c0dfbeadb664ab646"
   },
   "remote_mirror": {
     "library_file_id": "libfile_a8d8f88c2d888191ae74d9af0dde5125",
@@ -29,8 +31,8 @@
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
       "installed_version_observation": "extension CLI0.155.0-alpha.16.3; desktop0.147",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
-      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
-      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "source_master_version": "2026-10-14.1",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Global plus ancestor/project/nested AGENTS within configured document budget; fresh profile/home may differ.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Fresh desktop-bundled Codex CLI debug prompt-input contains exact current core/allocation block, exit 0. Offline loading only; account instructions separately saved/read back after reload. No model compliance, GUI hot reload or provider runtime proof.",
@@ -49,15 +51,16 @@
       "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
       "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately.",
       "current_loading_receipt": "C:\\Users\\joshs\\.codex\\visualizations\\2026\\10\\03\\01a10234-4bf4-7aa1-ba82-249765d11fa0\\activation-20261004\\codex-offline-loading.json",
-      "current_loading_verified_utc": "2026-10-03T17:53:34.341739+00:00"
+      "current_loading_verified_utc": "2026-10-03T17:53:34.341739+00:00",
+      "last_verified": "2026-10-14T11:30:00Z"
     },
     {
       "client": "Claude Code",
       "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
       "installed_version_observation": "2.1.250",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
-      "shared_block_sha256": "aae40161e5329b2b3d1819d92ce71838599e9885e2ff7fbb4940ac9c83def096",
-      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "source_master_version": "2026-10-14.1",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. User CLAUDE plus current project CLAUDE imports and scoped directory guidance; preserve legitimate @AGENTS.md wrappers for this version.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Fresh Claude Code 2.1.250 /context lists global CLAUDE, current imported core and project CLAUDE/AGENTS; no model prompt. Existing auto-updater installed 2.1.288; updated-binary loading not tested. Account chat preferences separately saved/read back after reload. No model compliance, GUI hot reload or provider runtime proof.",
@@ -78,15 +81,16 @@
       "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately.",
       "current_loading_receipt": "C:\\Users\\joshs\\.codex\\visualizations\\2026\\10\\03\\01a10234-4bf4-7aa1-ba82-249765d11fa0\\activation-20261004\\claude-context-loading.json",
       "current_loading_verified_utc": "2026-10-03T17:53:34.341739+00:00",
-      "proof_core_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606"
+      "proof_core_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+      "last_verified": "2026-10-14T11:30:00Z"
     },
     {
       "client": "Gemini CLI",
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
       "installed_version_observation": "0.46.0",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
-      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
-      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "source_master_version": "2026-10-14.1",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Global/environment/JIT GEMINI by default; context filenames can vary; inspected root project GEMINI absent. Actual affected session unknown.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -101,15 +105,16 @@
       "current_amendment_loading_verified_utc": "2026-10-01T14:29:06.030495+00:00",
       "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
       "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
-      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately.",
+      "last_verified": "2026-10-14T11:30:00Z"
     },
     {
       "client": "OpenCode",
       "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
       "installed_version_observation": "1.18.18",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
-      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
-      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "source_master_version": "2026-10-14.1",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Use native user AGENTS and current project/scoped instructions; preserved native user AGENTS prevents Claude-global fallback.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -125,15 +130,16 @@
       "current_amendment_receipt": "startup-maintenance-deployment.json",
       "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
       "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
-      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately.",
+      "last_verified": "2026-10-14T11:30:00Z"
     },
     {
       "client": "Copilot CLI",
       "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
       "installed_version_observation": "1.1.5 package metadata",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
-      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
-      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "source_master_version": "2026-10-14.1",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Use current CLI host hierarchy and applicable repository/custom instructions; VS Code profiles have distinct extension routes.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -150,15 +156,16 @@
       "current_amendment_receipt": "startup-maintenance-deployment.json",
       "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
       "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
-      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately.",
+      "last_verified": "2026-10-14T11:30:00Z"
     },
     {
       "client": "TraeCode",
       "path": "C:\\Users\\joshs\\.trae\\user_rules\\josh-shared-core.md",
       "installed_version_observation": "3.5.104; framework1.107.1",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
-      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
-      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "source_master_version": "2026-10-14.1",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Global user_rules adapter with retained metadata; applicable workspace/file rules retain scope.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -173,15 +180,16 @@
       "current_amendment_receipt": "startup-maintenance-deployment.json",
       "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
       "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
-      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately.",
+      "last_verified": "2026-10-14T11:30:00Z"
     },
     {
       "client": "Command Code CLI",
       "path": "C:\\Users\\joshs\\.commandcode\\AGENTS.md",
       "installed_version_observation": "CLI1.28.1; desktop0.1.44",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
-      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
-      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "source_master_version": "2026-10-14.1",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Enterprise plus user then project/scoped memory; long reference is on-demand; no paid/main-model authority.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -196,14 +204,15 @@
       "current_amendment_loading_verified_utc": "2026-10-01T14:29:06.030495+00:00",
       "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
       "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
-      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately.",
+      "last_verified": "2026-10-14T11:30:00Z"
     },
     {
       "client": "Antigravity2.18.1 / IDE2.5.5",
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
       "additional_native_path": "C:\\Users\\joshs\\.gemini\\config\\GEMINI.md",
-      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
-      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "source_master_version": "2026-10-14.1",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Current official docs support project AGENTS/GEMINI and scoped rules; 24KB single-file/aggregate budgets can affect large project chains. Native session/version confirmation pending.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -217,13 +226,14 @@
       "protection_source": "C:\\Users\\joshs\\.gemini\\config\\GEMINI.md",
       "adapter_mode": "actual-core-text-in-shared-native-global-plus-always-on-protection-include",
       "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
-      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately.",
+      "last_verified": "2026-10-14T11:30:00Z"
     },
     {
       "client": "Cursor3.22.12",
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
-      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+      "source_master_version": "2026-10-14.1",
+      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Supported User Rules UI plus project rules; Agent Chat scope, not Tab/Inline.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -235,13 +245,14 @@
       "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
       "cli_route": "Installed cursor-agent2026.07.23-e383d2b: project/ancestor native rules; no supported universal global instruction-file route established",
       "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
-      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately.",
+      "last_verified": "2026-10-14T11:30:00Z"
     },
     {
       "client": "OpenChamber npm1.18.2",
       "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
-      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
-      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+      "source_master_version": "2026-10-14.1",
+      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Reuse underlying OpenCode adapter after confirming actual runtime/home; desktop may bundle a different runtime.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -252,13 +263,14 @@
       "current_amendment_receipt": "startup-maintenance-deployment.json",
       "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
       "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
-      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately.",
+      "last_verified": "2026-10-14T11:30:00Z"
     },
     {
       "client": "VS Code1.139.1",
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
-      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
-      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+      "source_master_version": "2026-10-14.1",
+      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Installed Codex extension uses Codex harness; no generic VS Code rule loader.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -274,77 +286,78 @@
       "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
       "proof_core_sha256": "900872dde5eba2f0862b9da43e46286ed97a1e891fd0fba929e57bcd6ff40e7b",
       "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
-      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately.",
+      "last_verified": "2026-10-14T11:30:00Z"
     }
   ],
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6"
+      "sha256": "cc51220ef6d0afe15e6f3209252dfff1a86a58097eb9c5845459cff5f94ca451"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606"
+      "sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "0d71f00add88d01a6ab151da036c91d4edcea826282518d4258067fc3cfec3af"
+      "sha256": "5ffd3009df244da224e3fc048e16335cfd7610d6f7523c2c0dfbeadb664ab646"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
-      "sha256": "bc82afa8b544d6b75aa0576db08344dd2f9d8c214c6b08223a62b33fd4369958"
+      "sha256": "f59086c4339c25177e0aebefc79ebe72e13138f56c159ccf0e0e18fd0a73ba65"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\sync.sh",
-      "sha256": "e9657e289e155425dfabdba75c23ea53f20516f53b3293e17fe6edf338957405"
+      "sha256": "8f81822aa661a40ec8558597e71d6890ac71ef79c86939a9c7ee8c13467b9b62"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\rule-crosswalk-2026-10-01.csv",
-      "sha256": "b5982a0cb88806a1bad3f8d3b3ef18a6820ce8adb61a554761e9436b69eaa94a"
+      "sha256": "6138cb07a597f385a74372e351101beac69004872fa5543b8b7b0d90af13533b"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606"
+      "sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
-      "sha256": "eb5d6602c571fca5c69a22518ccecb5a3c0c9dc8dbd8b9f9d027ae769c277e7c"
+      "sha256": "2ba3dded117b8d380485e40b8b4d8532737d6b4be395f392a87347a8572c9926"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
-      "sha256": "21d491218d333ee32053d0bd507a5ac3a805554c747b2e8abd7bf28dc979fa49"
+      "sha256": "9eb7b601b558e2fbcb4a38a8034c2513b45a249bd7eaf718b0bf3b2e78576ee6"
     },
     {
       "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
-      "sha256": "2348e646b377f5163208466d91dee929f03335576fce28ce5a494c4c5ea96223"
+      "sha256": "f964041a3cf2a02cfce3aeb64766965ff5bd151e0800f9e9a7148fa9db40f25e"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
-      "sha256": "5bd0ee917d775dec521d02fbfc297558996836cd90da01966474d96cb622c070"
+      "sha256": "0e0d1cbcd52ab4c0b487008a2b07bd56848e62d7f13ce134f39c69c795eed17d"
     },
     {
       "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
-      "sha256": "f5c741a57e9b3ea5442e0e094cc4ece3754aefbd544c8909a5b641229c27c91b"
+      "sha256": "ae5f95bab3951c4df816075ef437b9628b50168bd3254cd72701122fe9fcf71c"
     },
     {
       "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
-      "sha256": "f684d5bcb5d31be89b2fd980229d2f801e8610e052db9a94841f078f42e2a087"
+      "sha256": "fcf85aff2c39ecbcab670eb1088664e0ec7b6a84072ca72efc25f7f31ad04e9a"
     },
     {
       "path": "C:\\Users\\joshs\\.trae\\user_rules\\josh-shared-core.md",
-      "sha256": "0a50ab8f6371eb3e0ee1761a3e397b7492f68fbd8d1b1255db74469b4a2e18cd"
+      "sha256": "19ddce88c5051c562808a55fae39558f9c0e7a526c6354e841d6250cf0d7cafd"
     },
     {
       "path": "C:\\Users\\joshs\\.commandcode\\AGENTS.md",
-      "sha256": "1d2b9b4301daf9d287cb85407283a499f5e5ecac05c6e431add074e9cf575f11"
+      "sha256": "6f6cc0aa6fe6a3cda503422a472f016909182bd23cbb7796588d211e16b1f65c"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
-      "sha256": "6051eda02fa449912b8f5ea112e61a2bcb879511bc4f8f49ee4826ed321c9161"
+      "sha256": "9b2509dc5aaadbc9f953e57cc977ae7ffb532ed93caa414e86474a7a65e8a2e1"
     },
     {
       "path": "D:\\Repos\\Caring-contacts\\AGENTS.md",
-      "sha256": "b39cc93945254f439c19b33b288f864a8bf3e863055b9fa60aa04cbcc68e41a6"
+      "sha256": "a6218f7ac819cbca66fd4103ea589db7d87e6946a7e7e29abac0a31f5d6b49b2"
     },
     {
       "path": "D:\\Repos\\Caring-contacts\\CLAUDE.md",
@@ -360,11 +373,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\config\\rules\\josh-protection-notes.md",
-      "sha256": "2a9ec5ece71fbed5a7f80f211a4f6f6118ab405e1023b0626f4032dd92432640"
+      "sha256": "3f0e3eccd8a007cfd73d4f72d6dda6c2c16e2a84ff492e20a05baae6108de2eb"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md",
-      "sha256": "6faf8009b5dc5cbeb56eb2a4e5482f585d3f41e0f9d656c7764c5734a05bb594"
+      "sha256": "201eeba230bc49163cacdb32b2577e5889febaadd3928ca127a21989e03f5c6a"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\README.md",
@@ -372,7 +385,7 @@
     },
     {
       "path": "D:\\Repos\\Shared-AI\\README.md",
-      "sha256": "0981302822ef6d32a6796bde6d63df22699d5bef5efb008d10920010e6b28693"
+      "sha256": "395f437f7489bbf8e9ff01638f71e6ced39d60f12bd22d45029319642d3126cf"
     },
     {
       "path": "D:\\Repos\\Shared-AI\\AGENTS.md",
@@ -384,7 +397,7 @@
     },
     {
       "path": "D:\\Repos\\Shared-AI\\workflows\\rule-maintenance.md",
-      "sha256": "d184fd4cb644a57743f9debfff7914a0405ee76cb0d457235d3f183fc331e2d3"
+      "sha256": "72ac257b734606389c05c9d48a5983a758db199ed6b1fb55f5afe226286c8ab9"
     },
     {
       "path": "D:\\Repos\\Shared-AI\\templates\\task-brief.md",
@@ -400,7 +413,7 @@
     },
     {
       "path": "D:\\Repos\\Shared-AI\\docs\\repositories.md",
-      "sha256": "dcf11ae0b1fb54c15781a3e8e15bb2665a2715e9ebebc8380f28f1b94b00426e"
+      "sha256": "dcb16b999122b0f8333799499148cdbb519aab459736a1d7243b4c9b54bb3b6b"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1",
@@ -409,6 +422,42 @@
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-daily-rules-check.ps1",
       "sha256": "baaa3141b3ebedb4e7996bc8f21f02b5028e31b852937d6f6205d292f9ec28ba"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\generate-public-rules.py",
+      "sha256": "73619bce532547f6b189a26f12262d18d22a3a51e13427e8b9f43cdc28747380"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\test-public-rules.py",
+      "sha256": "7981228c89f1ea4a13a3d9ef4de5fea688e30db840706e4d1765d5150dd98cf5"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\public\\shared-working-rules.md",
+      "sha256": "7b9ac44d318eb3d2e2a4cc33f737c3ff900b16bfc80ee770082f994dafcaedcf"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\public\\shared-context-and-memory.md",
+      "sha256": "09e71ee91c78e355460373873956cf071e5831aee93db00315811da15540ca3f"
+    },
+    {
+      "path": "C:/Users/joshs/ai-rules/copy-manual-rules.ps1",
+      "role": "clipboard_helper",
+      "sha256": "63e6ca60ce9075498c43c9d7af6981fa46522673bdd5539244e8aa67e8416ea9"
+    },
+    {
+      "path": "D:/Repos/Caring-contacts/docs/agents/shared-context-and-memory.md",
+      "role": "repo_public_memory_reference",
+      "sha256": "09e71ee91c78e355460373873956cf071e5831aee93db00315811da15540ca3f"
+    },
+    {
+      "path": "D:/Repos/Communication/AGENTS.md",
+      "role": "repo_instructions",
+      "sha256": "dec42ab0225b943654ba77f5e33a676d61df8337ce4c16ba63c41d1fe37d2de6"
+    },
+    {
+      "path": "D:/Repos/Communication/docs/agents/shared-context-and-memory.md",
+      "role": "repo_public_memory_reference",
+      "sha256": "09e71ee91c78e355460373873956cf071e5831aee93db00315811da15540ca3f"
     }
   ],
   "loading_gaps": [
@@ -486,7 +535,7 @@
     {
       "project": "Caring Contacts",
       "path": "D:\\Repos\\Caring-contacts\\AGENTS.md",
-      "sha256": "b39cc93945254f439c19b33b288f864a8bf3e863055b9fa60aa04cbcc68e41a6",
+      "sha256": "a6218f7ac819cbca66fd4103ea589db7d87e6946a7e7e29abac0a31f5d6b49b2",
       "source": [
         "README.md",
         "docs/NEXT-STEPS.md"
@@ -662,7 +711,7 @@
     "canonical_reconciliation": "unsynced; no provider action",
     "host_hooks": {
       "canonical_source": "C:\\Users\\joshs\\ai-rules\\ward-host-hooks.mjs",
-      "canonical_sha256": "65b480643952ffc2ae2274f11598a258976984d645c8e9761c6a2b31a78c2560",
+      "canonical_sha256": "05a5b7c5bbfefe08671df08f4510d5a72fa15f39c32dbd94494d00810cb354a3",
       "packet_receipt": "C:\\Users\\joshs\\Documents\\Codex\\audits\\ward-flow-workflow-20261003-6181\\host-hooks-result.json",
       "fixture_receipt": "C:\\Users\\joshs\\Documents\\Codex\\audits\\ward-flow-workflow-20261003-6181\\host-hooks-fixtures.json",
       "offline_proof": "8 pure contract groups,4 URL/history cases and15 host adapter replay cases passed; input commands never executed",
@@ -760,5 +809,263 @@
     ],
     "ledger_url": "https://app.notion.com/p/3ee7889e8a2281bbbc34c2717c0e8407",
     "limits": "No model compliance or measured savings. Full app CI retained; no GitHub/CI, merge/deploy or provider runtime proof."
+  },
+  "public_projection": {
+    "schema_version": 1,
+    "status": "approved-local-only",
+    "generator": "sync.sh --public -> generate-public-rules.py",
+    "output": "public/shared-working-rules.md",
+    "approved_public_sha256": "7b9ac44d318eb3d2e2a4cc33f737c3ff900b16bfc80ee770082f994dafcaedcf",
+    "reviewed_private_sections_sha256": {
+      "core": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "detail": "34171aa40489c13e5fb246a61dfc127e9df1ce7558844505b46368b3d58d0781"
+    },
+    "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
+    "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
+    "source_sha256_after": "2834e6e2c5e83e98d0ebb4e704da258a980c1f143cc3c50bb22179ccb9eb12bf",
+    "cloud_activation": "not performed; repositories unchanged",
+    "freshness_scope": "Added only three exact public-projection file paths to the existing read-only checker allowlist.",
+    "references": [
+      {
+        "section": "cloud",
+        "output": "public/shared-context-and-memory.md",
+        "approved_sha256": "09e71ee91c78e355460373873956cf071e5831aee93db00315811da15540ca3f"
+      }
+    ]
+  },
+  "supermemory_guidance_repair_20261007": {
+    "source_task_id": "01a0fe58-6434-7205-8baa-61d50d5540db",
+    "approved_scope": "Two ordinary skill guidance corrections only",
+    "receipt": "C:\\Users\\joshs\\Documents\\Codex\\2026-10-01\\task-3\\supermemory-guidance-repair-20261007T103419Z\\deployment.json",
+    "skill_after_hashes": {
+      "C:\\Users\\joshs\\.codex\\skills\\supermemory-status\\SKILL.md": "75b6b97be6713a3fe6fdad19488e6a789e470873543c711149b3aa1eaed70bdd",
+      "C:\\Users\\joshs\\.codex\\skills\\supermemory-context\\SKILL.md": "55c1a6b68a2ebb3bbcef047816bd283682f7081c40506264b02a1e751c863536"
+    },
+    "verification": "Offline exposed names/configured allowlist and scoped-file validation only",
+    "skills_added_to_freshness_allowlist": false,
+    "runtime_authentication_or_persistence_verified": false,
+    "configuration_permissions_data_sharing_changed": false,
+    "legacy_status_wrapper": "Developer-API-only; OAuth MCP invocation unavailable here; unchanged"
+  },
+  "supermemory_entrypoint_repair_20261008": {
+    "source_task_id": "01a0fe58-6434-7205-8baa-61d50d5540db",
+    "receipt": "C:\\Users\\joshs\\Documents\\Codex\\2026-10-01\\task-3\\supermemory-entrypoint-repair-20261008T024624Z\\deployment.json",
+    "scope": "Existing global Codex instruction entrypoint only; original bytes retained as prefix",
+    "normal_model_session_recall_verified": false,
+    "native_discovery_unverified": true,
+    "skill_copies_or_native_junctions_created": false,
+    "credentials_permissions_capture_and_other_agent_settings_changed": false,
+    "global_override_absent_at_prepare": true
+  },
+  "cloud_rules_20261011": {
+    "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-cloud-rules-20261011T080945Z",
+    "approval": "Josh approved four repository deliveries and bounded hosted tests; then scoped Codex Cloud environment troubleshooting/setup. No main merge or app deployment performed by this chat.",
+    "source_sha256_before": "2834e6e2c5e83e98d0ebb4e704da258a980c1f143cc3c50bb22179ccb9eb12bf",
+    "activation": "Public instructions merged in four repositories by outside actors; Claude loading checks completed, Codex Communication completed, remaining Codex environment setup and cloud memory pending.",
+    "size_before": {
+      "global-rules.md": {
+        "sha256": "2834e6e2c5e83e98d0ebb4e704da258a980c1f143cc3c50bb22179ccb9eb12bf",
+        "bytes": 68026
+      },
+      "adapter-manifest.json": {
+        "sha256": "cc8702375754d2c6c428e4404d1e0e573a818db492f537ddaca6d2afe08f99d3",
+        "bytes": 60323
+      },
+      "generate-public-rules.py": {
+        "sha256": "6160f377f2bf6d3ebf58bb3845ce6213862322ade1162b96ee696a08f5de637e",
+        "bytes": 4494
+      },
+      "test-public-rules.py": {
+        "sha256": "c9b6494503fcc80bbec568807937b497a719dda36d6ac8f6a27e1e917a4b9af6",
+        "bytes": 4953
+      },
+      "README.md": {
+        "sha256": "bc82afa8b544d6b75aa0576db08344dd2f9d8c214c6b08223a62b33fd4369958",
+        "bytes": 11900
+      },
+      "PUBLIC-PROJECTION.md": {
+        "sha256": "81c406e063ace2a9c6eae168671d711ed617b1861e03c1be9cd76953071447c2",
+        "bytes": 1857
+      },
+      "rule-crosswalk-2026-10-01.csv": {
+        "sha256": "53be8cf6110001ea62c38501e21287e50a56b09dde4d451aca024df54f101d53",
+        "bytes": 63178
+      },
+      "core.md": {
+        "sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+        "bytes": 11066
+      },
+      "working-rules.md": {
+        "sha256": "0d71f00add88d01a6ab151da036c91d4edcea826282518d4258067fc3cfec3af",
+        "bytes": 54935
+      },
+      "public/shared-working-rules.md": {
+        "sha256": "8f67078920f92f78c31dfb08e3dcd7508a9bd448495930ad5231d674fe9390d7",
+        "bytes": 1227
+      }
+    },
+    "source_sha256_after": "0fdd5c59366a7d9e2e80d6b6b257dfeaa9d468477144da28ad19e0450b93b611",
+    "last_verified_utc": "2026-10-11T08:18:59.799322+00:00",
+    "size_after": {
+      "PUBLIC-PROJECTION.md": {
+        "bytes": 2634,
+        "sha256": "26b0f1bc262aba36c01363ecc2960666c5ae0ecf7ff8bef7c870692515a52b05"
+      },
+      "README.md": {
+        "bytes": 12500,
+        "sha256": "142f0a73693f9e62f57a8a203617796b40601948e43026521fccac7b19dd4691"
+      },
+      "generate-public-rules.py": {
+        "bytes": 5656,
+        "sha256": "73619bce532547f6b189a26f12262d18d22a3a51e13427e8b9f43cdc28747380"
+      },
+      "global-rules.md": {
+        "bytes": 75398,
+        "sha256": "0fdd5c59366a7d9e2e80d6b6b257dfeaa9d468477144da28ad19e0450b93b611"
+      },
+      "public/shared-context-and-memory.md": {
+        "bytes": 4810,
+        "sha256": "c13b27f9ba050da777ff959e8de417a685662385ad1ce75bfef37f9fb0f59fc8"
+      },
+      "public/shared-working-rules.md": {
+        "bytes": 2648,
+        "sha256": "484368e76da1b89ed0907e0da478ad9e06504fc52f99bd2d154ff13c3f4e5105"
+      },
+      "rule-crosswalk-2026-10-01.csv": {
+        "bytes": 63436,
+        "sha256": "6138cb07a597f385a74372e351101beac69004872fa5543b8b7b0d90af13533b"
+      },
+      "test-public-rules.py": {
+        "bytes": 6791,
+        "sha256": "7981228c89f1ea4a13a3d9ef4de5fea688e30db840706e4d1765d5150dd98cf5"
+      },
+      "working-rules.md": {
+        "bytes": 55960,
+        "sha256": "c83daa602460276083aa2229735c45c822910115ad12fb671ac809ca31859843"
+      }
+    },
+    "concurrent_native_bridge_observation": {
+      "source": "Current user-provided AGENTS.md and canonical coding-runtime guide on 11 October 2026",
+      "files": [
+        "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
+        "C:\\Users\\joshs\\.codex\\AGENTS.md",
+        "C:\\Users\\joshs\\.claude\\CLAUDE.md"
+      ],
+      "managed_core_unchanged": true,
+      "bridge_written_by_this_task": false,
+      "native_model_acceptance": "pending as reported by its owning receipt"
+    },
+    "publication_authority": "User explicitly approved four PRs in this chat after clarification on repository scope",
+    "local_tests": {
+      "public_generator_cases": 14,
+      "daily_checker_cases": 37,
+      "four_complete_offline_codex_loaders": true,
+      "existing_instruction_line_preservation": true,
+      "claude_relative_import_targets": true,
+      "hosted_compliance": "pending"
+    },
+    "native_memory_observation": "Approved-root local helper returned 1 Ward Flow, 2 PsychSift, 1 Caring Contacts checkpoints; new worktree paths and Communication fail closed. No notes or memory bodies saved by this task. This chat Supermemory identity, space listing and an explicitly scoped empty preferences search succeeded; native/cloud auth still distinct.",
+    "checked_utc": "2026-10-12T08:49:43.758910+00:00",
+    "publication": [
+      {
+        "project": "Ward-Flow",
+        "url": "https://github.com/BigSimmo/Ward-Flow/pull/250",
+        "published_by_this_chat": "f98bc6b7e066381466fa4113b6ac108c4f279ac0",
+        "final_pr_head": "e502625629fc09de2257354578f6aae18389bb16",
+        "fetched_main": "ee07fd680666701d07b3cea4b0a610a03ad3d0d2",
+        "state": "MERGED",
+        "merged_by": "app/gitar-bot",
+        "merged_at": "2026-10-11T14:53:48Z",
+        "merge_commit": "7d0f150b6d8b82b5fe7e23de808da139f599712b",
+        "merge_performed_by_this_chat": false,
+        "checks_failed": [],
+        "checks_pending": [],
+        "current_main_root_bytes": 25928,
+        "current_main_root_sha256": "65e9cc5502a2ed1ae5b049b29a5d920978e52adf72a7dbe09b2bebc608d1847b",
+        "current_main_continuation_bytes": 12422,
+        "shared_core_exact": true,
+        "reference_sha256": "c13b27f9ba050da777ff959e8de417a685662385ad1ce75bfef37f9fb0f59fc8",
+        "claude_relative_import": true,
+        "checked_utc": "2026-10-12T08:49:43.758910+00:00"
+      },
+      {
+        "project": "PsychSift",
+        "url": "https://github.com/BigSimmo/PsychSift/pull/3456",
+        "published_by_this_chat": "0066454fce87176a6e46c7c85ff7926841b7f4c7",
+        "final_pr_head": "33af51c0779f3cc45b9c73f4bf524313cbf14428",
+        "fetched_main": "047044ae49e5385ded7f09f81df713b365cfb1ae",
+        "state": "MERGED",
+        "merged_by": "app/gitar-bot",
+        "merged_at": "2026-10-11T15:00:51Z",
+        "merge_commit": "773df68ea605c556d554c0c539c781f7f786eb33",
+        "merge_performed_by_this_chat": false,
+        "checks_failed": [],
+        "checks_pending": [],
+        "current_main_root_bytes": 23977,
+        "current_main_root_sha256": "b45594142f2e5eb656b4b447c6e504391aab39930661262061c5db238d489fe9",
+        "current_main_continuation_bytes": 3623,
+        "shared_core_exact": true,
+        "reference_sha256": "c13b27f9ba050da777ff959e8de417a685662385ad1ce75bfef37f9fb0f59fc8",
+        "claude_relative_import": true,
+        "checked_utc": "2026-10-12T08:49:43.758910+00:00"
+      },
+      {
+        "project": "Caring-contacts",
+        "url": "https://github.com/BigSimmo/caring-contacts/pull/8",
+        "published_by_this_chat": "c37ea71139724ce303de49b603dc903922e43872",
+        "final_pr_head": "c37ea71139724ce303de49b603dc903922e43872",
+        "fetched_main": "6364ae713575162f45ca29fcf018f0664902c72d",
+        "state": "MERGED",
+        "merged_by": "BigSimmo",
+        "merged_at": "2026-10-11T08:51:26Z",
+        "merge_commit": "6364ae713575162f45ca29fcf018f0664902c72d",
+        "merge_performed_by_this_chat": false,
+        "checks_failed": [],
+        "checks_pending": [],
+        "current_main_root_bytes": 4517,
+        "current_main_root_sha256": "4270e31341742d96edc3a7aee3f3068eb617ff8e2118984ceafe94ec1072f6e9",
+        "current_main_continuation_bytes": 0,
+        "shared_core_exact": true,
+        "reference_sha256": "c13b27f9ba050da777ff959e8de417a685662385ad1ce75bfef37f9fb0f59fc8",
+        "claude_relative_import": true,
+        "checked_utc": "2026-10-12T08:49:43.758910+00:00"
+      },
+      {
+        "project": "Communication",
+        "url": "https://github.com/BigSimmo/Communication/pull/60",
+        "published_by_this_chat": "3ebda3f5ea2394b6267ef6ae12d3f3f2a7463f40",
+        "final_pr_head": "3ebda3f5ea2394b6267ef6ae12d3f3f2a7463f40",
+        "fetched_main": "54be0fe5db1d471acb160f39c7616d869accd7aa",
+        "state": "MERGED",
+        "merged_by": "BigSimmo",
+        "merged_at": "2026-10-11T08:51:44Z",
+        "merge_commit": "54be0fe5db1d471acb160f39c7616d869accd7aa",
+        "merge_performed_by_this_chat": false,
+        "checks_failed": [],
+        "checks_pending": [],
+        "current_main_root_bytes": 3444,
+        "current_main_root_sha256": "449f7ca746ec16a9c1fca0a84483654d7b8be3e7fb51df3dfcdebeec65ed81d0",
+        "current_main_continuation_bytes": 0,
+        "shared_core_exact": true,
+        "reference_sha256": "c13b27f9ba050da777ff959e8de417a685662385ad1ce75bfef37f9fb0f59fc8",
+        "claude_relative_import": true,
+        "checked_utc": "2026-10-12T08:49:43.758910+00:00"
+      }
+    ],
+    "hosted_evidence": "C:\\Users\\joshs\\Documents\\Codex\\handovers\\cloud-hosted-evidence-20261011.json",
+    "cloud_memory_verified": false,
+    "token_savings": "unknown; not measured",
+    "next_action": "User signs in to isolated Chrome; then inspect/create/reuse correct Cloud environments, review/publish and run three bounded tasks; configure memory only through supported project-scoped authenticated routes."
+  },
+  "last_updated": "2026-10-14",
+  "rules_review_upgrade_20261014": {
+    "completed_utc": "2026-10-14T11:30:00Z",
+    "backup_dir": "C:/Users/joshs/ai-rules/archive/backup-rules-review-20261014T111927Z",
+    "source_master_sha256": "fe5a6b118c222c9c87f00024829ad4f9ff7d3ea30b0400d5aa540eeb1eb38010",
+    "core_bytes_before": 12386,
+    "core_bytes_after": 11642,
+    "antigravity_protection_expanded_bytes_before": 3079,
+    "antigravity_protection_expanded_bytes_after": 660,
+    "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   }
 }

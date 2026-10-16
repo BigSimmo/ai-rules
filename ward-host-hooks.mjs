@@ -104,11 +104,12 @@ function boundaryInput(payload,host) {
   const shellKind=tool==='PowerShell'||/powershell|pwsh/i.test(input.shell||'')||(host==='codex'&&tool!=='Bash'&&!input.shell&&process.platform==='win32')?'powershell':'bash';
   return {tool,command,shell,shellKind,cwd:input.workdir??payload.cwd??process.cwd()};
 }
-export function assessBoundary(payload,host,{identity=wardIdentity,permitsRailway=()=>false}={}) {
+export function assessBoundary(payload,host,{identity=wardIdentity,permitsRailway=()=>false,permitsSupabase=()=>false}={}) {
   if(!payload)return null;const input=boundaryInput(payload,host);if(!input)return null;
   const dirs=[input.cwd];for(const m of input.command.matchAll(/(?:\bgit\s+-C|\bcd)\s+("[^"]+"|'[^']+'|\S+)/g)){if(dirs.length>=4)break;dirs.push(m[1].replace(/^["']|["']$/g,''));}
   const ward=()=>dirs.some(d=>identity(d).ward);
   if(input.tool.startsWith('mcp__')&&LIVE_TOOL.test(input.tool)) {
+    if(host==='codex'&&/supabase/i.test(input.tool)&&permitsSupabase(payload))return null;
     if(host==='codex'&&/railway/i.test(input.tool)&&!/supabase/i.test(input.tool)&&permitsRailway(payload))return null;
     if(ward())return 'BLOCKED: This Ward live-service call is outside the separately approved scope. Supabase remains blocked; Codex Railway requires the existing approved chat/repository/exact resource grant. Other hosts retain their conservative provider boundary. Verify the exact Ward resource and applicable authority; no general provider override is granted.';
     return null;
@@ -119,7 +120,7 @@ export function assessBoundary(payload,host,{identity=wardIdentity,permitsRailwa
   return null;
 }
 function emit(event,{deny,context}={}) {if(!deny&&!context)return;const output={hookEventName:event};if(deny){output.permissionDecision='deny';output.permissionDecisionReason=deny;}if(context)output.additionalContext=context;process.stdout.write(JSON.stringify({hookSpecificOutput:output})+'\n');}
-export function runBoundaryFromStdin(host,permitsRailway) {emit('PreToolUse',{deny:assessBoundary(stdin(),host,{permitsRailway})});}
+export function runBoundaryFromStdin(host,permitsRailway,permitsSupabase) {emit('PreToolUse',{deny:assessBoundary(stdin(),host,{permitsRailway,permitsSupabase})});}
 export function assessModel(payload,host,allowInherited=false) {
   if(!payload||typeof payload.tool_name!=='string'||!payload.tool_input||typeof payload.tool_input!=='object'||Array.isArray(payload.tool_input))return null;
   const input=payload.tool_input;

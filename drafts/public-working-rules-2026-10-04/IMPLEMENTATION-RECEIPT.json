@@ -1,0 +1,28 @@
+{
+  "status": "approved public projection implemented locally; rollout pending",
+  "public_output": "public/shared-working-rules.md",
+  "public_sha256": "8f67078920f92f78c31dfb08e3dcd7508a9bd448495930ad5231d674fe9390d7",
+  "public_bytes": 1227,
+  "backup": "archive/backup-public-projection-20261004T021624Z",
+  "private_master_prefix_exact": true,
+  "private_core_and_detail_unchanged": true,
+  "existing_manifest_metadata_preserved": true,
+  "tests": [
+    "10 public projection offline fixtures passed",
+    "existing scoped subagent sync fixtures passed",
+    "bash syntax passed",
+    "both public/check option orders passed",
+    "conflicting scopes rejected with exit 2",
+    "existing freshness checker exit 0; zero mismatches or blocked files; explicit loading gaps retained"
+  ],
+  "repository_inventory": {
+    "Ward-Flow": "Active instruction claims; defer",
+    "PsychSift": "Dirty working branch; open PR 3246 touches CLAUDE.md and agent policy documents; defer",
+    "Communication": "Seven existing dirty/untracked entries, including instructions; defer",
+    "Caring-contacts": "Clean main at 544530f; no open PRs; four other documentation worktrees have no uncommitted instruction changes. Best first candidate, with ownership rechecked before any write."
+  },
+  "repository_writes": false,
+  "commit_push_pr": false,
+  "cloud_activation": false,
+  "next_action": "Return to coordinator; handle one repository at a time after ownership preflight and obtain approval before each push or PR."
+}

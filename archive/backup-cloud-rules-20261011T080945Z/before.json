@@ -1,0 +1,42 @@
+{
+  "global-rules.md": {
+    "sha256": "2834e6e2c5e83e98d0ebb4e704da258a980c1f143cc3c50bb22179ccb9eb12bf",
+    "bytes": 68026
+  },
+  "adapter-manifest.json": {
+    "sha256": "cc8702375754d2c6c428e4404d1e0e573a818db492f537ddaca6d2afe08f99d3",
+    "bytes": 60323
+  },
+  "generate-public-rules.py": {
+    "sha256": "6160f377f2bf6d3ebf58bb3845ce6213862322ade1162b96ee696a08f5de637e",
+    "bytes": 4494
+  },
+  "test-public-rules.py": {
+    "sha256": "c9b6494503fcc80bbec568807937b497a719dda36d6ac8f6a27e1e917a4b9af6",
+    "bytes": 4953
+  },
+  "README.md": {
+    "sha256": "bc82afa8b544d6b75aa0576db08344dd2f9d8c214c6b08223a62b33fd4369958",
+    "bytes": 11900
+  },
+  "PUBLIC-PROJECTION.md": {
+    "sha256": "81c406e063ace2a9c6eae168671d711ed617b1861e03c1be9cd76953071447c2",
+    "bytes": 1857
+  },
+  "rule-crosswalk-2026-10-01.csv": {
+    "sha256": "53be8cf6110001ea62c38501e21287e50a56b09dde4d451aca024df54f101d53",
+    "bytes": 63178
+  },
+  "core.md": {
+    "sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+    "bytes": 11066
+  },
+  "working-rules.md": {
+    "sha256": "0d71f00add88d01a6ab151da036c91d4edcea826282518d4258067fc3cfec3af",
+    "bytes": 54935
+  },
+  "public/shared-working-rules.md": {
+    "sha256": "8f67078920f92f78c31dfb08e3dcd7508a9bd448495930ad5231d674fe9390d7",
+    "bytes": 1227
+  }
+}

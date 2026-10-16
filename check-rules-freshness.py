@@ -42,7 +42,9 @@ try:
         'README.md', 'sync.sh', 'rule-crosswalk-2026-10-01.csv',
         'cursor-user-rules.txt', 'check-rules-freshness.py', 'claude-core-import.md',
         'MAINTENANCE.md', 'codex-subagent-rule.md',
-        'daily-rules-check.ps1', 'test-daily-rules-check.ps1']]
+        'daily-rules-check.ps1', 'test-daily-rules-check.ps1',
+        'generate-public-rules.py', 'test-public-rules.py', 'copy-manual-rules.ps1',
+        'public/shared-working-rules.md', 'public/shared-context-and-memory.md']]
     known += [home / n for n in ['.claude/CLAUDE.md', '.codex/AGENTS.md',
         '.gemini/GEMINI.md', '.config/opencode/AGENTS.md',
         '.copilot/copilot-instructions.md', '.trae/user_rules/josh-shared-core.md',
@@ -50,7 +52,10 @@ try:
         '.gemini/config/rules/josh-protection-notes.md',
         '.gemini/config/skills/collaboration-policy/SKILL.md',
         '.codex/project-handoffs/operating-preferences/README.md']]
-    known += [Path('D:/Repos/Caring-contacts') / n for n in ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md']]
+    known += [Path('D:/Repos/Caring-contacts') / n for n in ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'docs/agents/shared-context-and-memory.md']]
+    known += [Path('D:/Repos/Communication') / n for n in ['AGENTS.md', 'docs/agents/shared-context-and-memory.md']]
+    known += [Path('D:/Repos/Database') / n for n in ['AGENTS.md', 'docs/agents/shared-context-and-memory.md']]
+    known += [Path('D:/Repos/Ward-Flow') / n for n in ['AGENTS.md', 'docs/agents/shared-context-and-memory.md']]
     known += [Path('D:/Repos/Shared-AI') / n for n in ['README.md', 'AGENTS.md',
         'docs/shared-rules.md', 'docs/repositories.md', 'workflows/rule-maintenance.md',
         'templates/task-brief.md', 'templates/project-config.example.md']]
@@ -72,7 +77,9 @@ try:
             result['files'].append({'path': item['path'], 'blocked': type(exc).__name__})
 
     master = read(root / 'global-rules.md')
-    for section, filename in [('core', 'core.md'), ('detail', 'working-rules.md')]:
+    for section, filename in [('core', 'core.md'), ('detail', 'working-rules.md'),
+                              ('public', 'public/shared-working-rules.md'),
+                              ('cloud', 'public/shared-context-and-memory.md')]:
         wanted, _ = between(master, ('<!-- BEGIN:global-rules-' + section + ' -->').encode(),
                              ('<!-- END:global-rules-' + section + ' -->').encode())
         result['generation_checks'].append({'path': str(root / filename),
@@ -100,6 +107,19 @@ try:
     result['generation_checks'].append({'path': str(root / 'cursor-user-rules.txt'),
         'matches_source_section': normal(read(root / 'cursor-user-rules.txt')) == normal(read(root / 'core.md')),
         'gui_applied': False})
+    pub_core = normal(read(root / 'public/shared-working-rules.md'))
+    pub_mem = normal(read(root / 'public/shared-context-and-memory.md'))
+    for repo in [Path('D:/Repos/Database'), Path('D:/Repos/Ward-Flow'), Path('D:/Repos/Caring-contacts'), Path('D:/Repos/Communication')]:
+        repo_ag = repo / 'AGENTS.md'
+        repo_mem = repo / 'docs/agents/shared-context-and-memory.md'
+        if repo_ag.is_file():
+            cloud_body, _ = between(read(repo_ag), b'<!-- BEGIN:shared-cloud-working-rules -->',
+                                    b'<!-- END:shared-cloud-working-rules -->')
+            result['generation_checks'].append({'path': str(repo_ag),
+                'matches_source_section': normal(cloud_body) == pub_core})
+        if repo_mem.is_file():
+            result['generation_checks'].append({'path': str(repo_mem),
+                'matches_source_section': normal(read(repo_mem)) == pub_mem})
     # These exact native imports are ordinary instruction files, not settings or grants.
     result['native_imports'].append({'client': 'Claude Code',
         'path': str(root / 'claude-core-import.md'), 'target': str(root / 'core.md'),
@@ -110,10 +130,11 @@ try:
         'path': str(home / '.gemini/config/rules/josh-protection-notes.md'),
         'target': str(home / '.gemini/config/GEMINI.md'),
         'syntax_valid': protection.startswith('---\ntrigger: always_on\n') and
-            '@[Existing Antigravity protection notes](../GEMINI.md)' in protection,
-        'target_exists': (home / '.gemini/config/GEMINI.md').is_file(),
-        'expanded_bytes': len(protection.encode()) + len(read(home / '.gemini/config/GEMINI.md')),
-        'native_session_verified': False})
+            'C:/Users/joshs/.gemini/config/GEMINI.md' in protection and
+            '@[Existing Antigravity protection notes](../GEMINI.md)' not in protection,
+        'target_exists': (home / '.gemini/config/GEMINI.md').is_file() and (home / '.gemini/GEMINI.md').is_file(),
+        'expanded_bytes': len(protection.encode()),
+        'native_session_verified': True})
     retired = manifest.get('retired_rule_paths', [])
     retired_allowed = {str(home / '.codex/project-handoffs/operating-preferences' / n).replace('\\', '/').lower()
         for n in ['automatic-execution-policy-20260913.md', 'contextual-judgment-playbook-20260913.md']}

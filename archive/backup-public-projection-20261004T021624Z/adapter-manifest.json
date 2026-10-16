@@ -1,0 +1,764 @@
+{
+  "schema_version": 2,
+  "created_utc": "2026-10-01T10:18:43.435958+00:00",
+  "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
+  "source_master": {
+    "version": "sha256:a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
+    "sha256": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
+    "core_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606"
+  },
+  "remote_mirror": {
+    "library_file_id": "libfile_a8d8f88c2d888191ae74d9af0dde5125",
+    "version": 7,
+    "source_master_sha256": "23ea3944adf8393585a4be34d0d4159391fab90375a6a11dff1c1ae6aa99c2c1",
+    "retired": true,
+    "retired_utc": "2026-10-04",
+    "retired_by": "Josh (owner approval, 4 October 2026)",
+    "status": "Retired: Josh approved retiring this private Library mirror from the shared-rules checks. It is no longer a delivery target and is not queried or reported as stale. The library file itself was not touched. Fields below are historical evidence only (last confirmed delivery v7; last observed v11).",
+    "automatic_client_authority": false,
+    "last_delivery_confirmed_utc": "2026-10-01T17:56:47.519818+00:00",
+    "last_observed_version": 11,
+    "last_observed_utc": "2026-10-03T17:53:34.341739+00:00",
+    "last_observed_content": "Complete restoration of version 7; identical visible content to prior receipt; current master not delivered.",
+    "last_observed_visible_sha256": "aff938ae0296a7f241aeb34ddbb10a7b44c955ed5f077521e60ca44539efa216",
+    "pending_source_master_sha256": "50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3"
+  },
+  "adapters": [
+    {
+      "client": "Codex",
+      "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
+      "installed_version_observation": "extension CLI0.155.0-alpha.16.3; desktop0.147",
+      "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
+      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Global plus ancestor/project/nested AGENTS within configured document budget; fresh profile/home may differ.",
+      "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
+      "effective_loading_proof": "Fresh desktop-bundled Codex CLI debug prompt-input contains exact current core/allocation block, exit 0. Offline loading only; account instructions separately saved/read back after reload. No model compliance, GUI hot reload or provider runtime proof.",
+      "proof_receipts": [
+        "startup-maintenance-verification.json",
+        "D:/Temp/docs-repair-20261002/publication/codex-fresh-offline-loading.json"
+      ],
+      "status": "managed-file-synced; proof extent stated",
+      "program_path": "C:/Users/joshs/.vscode/extensions/openai.chatgpt-26.917.62051-win32-x64/bin/windows-x86_64/codex.exe",
+      "program_route_note": "Exact extension executable used for offline rendering; desktop uses a distinct bundled route.",
+      "previous_loading_proof": "offline Codex prompt rendering, both canonical products; full core/root AGENTS",
+      "current_amendment_receipt": "startup-maintenance-deployment.json",
+      "current_amendment_loading_verified_utc": "2026-10-01T14:29:06.030495+00:00",
+      "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
+      "proof_core_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+      "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately.",
+      "current_loading_receipt": "C:\\Users\\joshs\\.codex\\visualizations\\2026\\10\\03\\01a10234-4bf4-7aa1-ba82-249765d11fa0\\activation-20261004\\codex-offline-loading.json",
+      "current_loading_verified_utc": "2026-10-03T17:53:34.341739+00:00"
+    },
+    {
+      "client": "Claude Code",
+      "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
+      "installed_version_observation": "2.1.250",
+      "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
+      "shared_block_sha256": "aae40161e5329b2b3d1819d92ce71838599e9885e2ff7fbb4940ac9c83def096",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. User CLAUDE plus current project CLAUDE imports and scoped directory guidance; preserve legitimate @AGENTS.md wrappers for this version.",
+      "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
+      "effective_loading_proof": "Fresh Claude Code 2.1.250 /context lists global CLAUDE, current imported core and project CLAUDE/AGENTS; no model prompt. Existing auto-updater installed 2.1.288; updated-binary loading not tested. Account chat preferences separately saved/read back after reload. No model compliance, GUI hot reload or provider runtime proof.",
+      "proof_receipts": [
+        "design-mode-verification.json",
+        "routing-refinements-verification.json"
+      ],
+      "status": "managed-file-synced; proof extent stated",
+      "program_path": "c:\\users\\joshs\\.local\\bin\\claude.exe",
+      "program_route_note": "Named PATH lookup2026-10-01; shim path is not a GUI/model-loading proof.",
+      "previous_loading_proof": "file/sync equality; fresh session unverified",
+      "current_amendment_receipt": "startup-maintenance-deployment.json",
+      "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
+      "adapter_mode": "native-user-CLAUDE-core-import",
+      "import_target": "C:\\Users\\joshs\\ai-rules\\core.md",
+      "native_import_source": "C:\\Users\\joshs\\ai-rules\\claude-core-import.md",
+      "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately.",
+      "current_loading_receipt": "C:\\Users\\joshs\\.codex\\visualizations\\2026\\10\\03\\01a10234-4bf4-7aa1-ba82-249765d11fa0\\activation-20261004\\claude-context-loading.json",
+      "current_loading_verified_utc": "2026-10-03T17:53:34.341739+00:00",
+      "proof_core_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606"
+    },
+    {
+      "client": "Gemini CLI",
+      "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
+      "installed_version_observation": "0.46.0",
+      "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
+      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Global/environment/JIT GEMINI by default; context filenames can vary; inspected root project GEMINI absent. Actual affected session unknown.",
+      "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
+      "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
+      "proof_receipts": [
+        "startup-gemini-loading.json"
+      ],
+      "status": "managed-file-synced; proof extent stated",
+      "program_path": "C:\\Users\\joshs\\AppData\\Roaming\\npm\\gemini.ps1",
+      "program_route_note": "Named PATH lookup2026-10-01; shim path is not a GUI/model-loading proof.",
+      "previous_loading_proof": "Installed discovery/import processor includes global core/routing notes and full Caring AGENTS via native GEMINI; no private-project memory/model calls",
+      "current_amendment_receipt": "startup-maintenance-deployment.json",
+      "current_amendment_loading_verified_utc": "2026-10-01T14:29:06.030495+00:00",
+      "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
+      "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+    },
+    {
+      "client": "OpenCode",
+      "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
+      "installed_version_observation": "1.18.18",
+      "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
+      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Use native user AGENTS and current project/scoped instructions; preserved native user AGENTS prevents Claude-global fallback.",
+      "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
+      "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
+      "proof_receipts": [
+        "design-mode-verification.json",
+        "routing-refinements-verification.json",
+        "opencode-native-loading-diagnostics.json"
+      ],
+      "status": "managed-file-synced; proof extent stated",
+      "program_path": "C:\\Users\\joshs\\AppData\\Roaming\\npm\\opencode.ps1",
+      "program_route_note": "Named PATH lookup2026-10-01; shim path is not a GUI/model-loading proof.",
+      "previous_loading_proof": "Native --pure debug paths resolves recorded config dir; build-agent diagnostic lacks prompt text. File equality remains; prompt composition unverified.",
+      "current_amendment_receipt": "startup-maintenance-deployment.json",
+      "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
+      "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+    },
+    {
+      "client": "Copilot CLI",
+      "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
+      "installed_version_observation": "1.1.5 package metadata",
+      "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
+      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Use current CLI host hierarchy and applicable repository/custom instructions; VS Code profiles have distinct extension routes.",
+      "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
+      "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
+      "proof_receipts": [
+        "design-mode-verification.json",
+        "routing-refinements-verification.json",
+        "copilot-instruction-discovery.json"
+      ],
+      "status": "managed-file-synced; proof extent stated",
+      "program_path": "C:\\Users\\joshs\\AppData\\Local\\GitHubCopilotCLI\\copilot.exe",
+      "program_route_note": "Named PATH lookup2026-10-01; shim path is not a GUI/model-loading proof.",
+      "current_PATH_executable_version_metadata": "1.0.90 PE FileVersion/ProductVersion; distinct from npm package1.1.5; actual selected route must be established",
+      "previous_loading_proof": "Native --no-auto-update instruction list --json discovers home adapter and project instruction sources in all3roots; no model task",
+      "current_amendment_receipt": "startup-maintenance-deployment.json",
+      "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
+      "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+    },
+    {
+      "client": "TraeCode",
+      "path": "C:\\Users\\joshs\\.trae\\user_rules\\josh-shared-core.md",
+      "installed_version_observation": "3.5.104; framework1.107.1",
+      "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
+      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Global user_rules adapter with retained metadata; applicable workspace/file rules retain scope.",
+      "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
+      "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
+      "proof_receipts": [
+        "design-mode-verification.json",
+        "routing-refinements-verification.json"
+      ],
+      "status": "managed-file-synced; proof extent stated",
+      "program_path": "c:\\Users\\joshs\\AppData\\Local\\Programs\\Trae\\bin\\trae.cmd",
+      "program_route_note": "Named PATH lookup2026-10-01; shim path is not a GUI/model-loading proof.",
+      "previous_loading_proof": "documented/installed rule-service route and alwaysApply metadata; file equality; fresh UI unverified",
+      "current_amendment_receipt": "startup-maintenance-deployment.json",
+      "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
+      "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+    },
+    {
+      "client": "Command Code CLI",
+      "path": "C:\\Users\\joshs\\.commandcode\\AGENTS.md",
+      "installed_version_observation": "CLI1.28.1; desktop0.1.44",
+      "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
+      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Enterprise plus user then project/scoped memory; long reference is on-demand; no paid/main-model authority.",
+      "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
+      "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
+      "proof_receipts": [
+        "startup-commandcode-loading.json"
+      ],
+      "status": "managed-file-synced; proof extent stated",
+      "program_path": "C:\\Users\\joshs\\AppData\\Roaming\\npm\\command-code.ps1",
+      "program_route_note": "Named PATH lookup2026-10-01; shim path is not a GUI/model-loading proof.",
+      "previous_loading_proof": "isolated installed memory functions read whole user adapter offline; CLI/desktop sessions unverified",
+      "current_amendment_receipt": "startup-maintenance-deployment.json",
+      "current_amendment_loading_verified_utc": "2026-10-01T14:29:06.030495+00:00",
+      "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
+      "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+    },
+    {
+      "client": "Antigravity2.18.1 / IDE2.5.5",
+      "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
+      "additional_native_path": "C:\\Users\\joshs\\.gemini\\config\\GEMINI.md",
+      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Current official docs support project AGENTS/GEMINI and scoped rules; 24KB single-file/aggregate budgets can affect large project chains. Native session/version confirmation pending.",
+      "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
+      "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
+      "status": "shared Gemini adapter; native proof pending",
+      "program_path": "C:/Users/joshs/AppData/Local/Programs/Antigravity/Antigravity.exe",
+      "program_route_note": "Named existing native executable observed; active affected surface/profile/cwd still unknown. No program launched.",
+      "previous_loading_proof": "Global managed file equality only; native fresh session unverified. Separate protection notes untouched.",
+      "current_amendment_receipt": "startup-maintenance-deployment.json",
+      "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
+      "protection_rule": "C:\\Users\\joshs\\.gemini\\config\\rules\\josh-protection-notes.md",
+      "protection_source": "C:\\Users\\joshs\\.gemini\\config\\GEMINI.md",
+      "adapter_mode": "actual-core-text-in-shared-native-global-plus-always-on-protection-include",
+      "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+    },
+    {
+      "client": "Cursor3.22.12",
+      "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+      "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Supported User Rules UI plus project rules; Agent Chat scope, not Tab/Inline.",
+      "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
+      "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
+      "status": "manual activation pending",
+      "program_path": "C:\\Users\\joshs\\AppData\\Local\\Programs\\cursor\\resources\\app\\bin\\cursor.cmd",
+      "program_route_note": "Named PATH lookup2026-10-01; shim path is not a GUI/model-loading proof.",
+      "previous_loading_proof": "Refreshed paste snapshot only; UI paste/fresh Agent chat pending",
+      "current_amendment_receipt": "startup-maintenance-deployment.json",
+      "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
+      "cli_route": "Installed cursor-agent2026.07.23-e383d2b: project/ancestor native rules; no supported universal global instruction-file route established",
+      "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+    },
+    {
+      "client": "OpenChamber npm1.18.2",
+      "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+      "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Reuse underlying OpenCode adapter after confirming actual runtime/home; desktop may bundle a different runtime.",
+      "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
+      "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
+      "status": "runtime adapter only",
+      "program_path": "C:\\Users\\joshs\\AppData\\Roaming\\npm\\openchamber.ps1",
+      "program_route_note": "Named PATH lookup2026-10-01; shim path is not a GUI/model-loading proof.",
+      "previous_loading_proof": "Official wrapper/runtime identity; no duplicate adapter; actual wrapper session unverified",
+      "current_amendment_receipt": "startup-maintenance-deployment.json",
+      "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
+      "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+    },
+    {
+      "client": "VS Code1.139.1",
+      "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
+      "source_master_version": "sha256:50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+      "shared_block_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+      "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Installed Codex extension uses Codex harness; no generic VS Code rule loader.",
+      "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
+      "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
+      "status": "selected harness coverage only",
+      "program_path": "C:\\Users\\joshs\\AppData\\Local\\Programs\\Microsoft VS Code\\bin\\code.cmd",
+      "program_route_note": "Named PATH lookup2026-10-01; shim path is not a GUI/model-loading proof.",
+      "previous_loading_proof": "Exact extension Codex binary offline rendering; fresh extension chat unverified",
+      "current_amendment_receipt": "startup-maintenance-deployment.json",
+      "proof_receipts": [
+        "startup-maintenance-verification.json"
+      ],
+      "current_amendment_loading_verified_utc": "2026-10-01T14:29:06.030495+00:00",
+      "reference_addendum_note": "Current local source changed; historical loading proof does not activate this amendment. Native/GUI/cloud gaps remain explicit.",
+      "proof_core_sha256": "900872dde5eba2f0862b9da43e46286ed97a1e891fd0fba929e57bcd6ff40e7b",
+      "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
+      "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately."
+    }
+  ],
+  "tracked_files": [
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
+      "sha256": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\core.md",
+      "sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
+      "sha256": "0d71f00add88d01a6ab151da036c91d4edcea826282518d4258067fc3cfec3af"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\README.md",
+      "sha256": "bc82afa8b544d6b75aa0576db08344dd2f9d8c214c6b08223a62b33fd4369958"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\sync.sh",
+      "sha256": "e9657e289e155425dfabdba75c23ea53f20516f53b3293e17fe6edf338957405"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\rule-crosswalk-2026-10-01.csv",
+      "sha256": "b5982a0cb88806a1bad3f8d3b3ef18a6820ce8adb61a554761e9436b69eaa94a"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
+      "sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
+      "sha256": "eb5d6602c571fca5c69a22518ccecb5a3c0c9dc8dbd8b9f9d027ae769c277e7c"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
+      "sha256": "21d491218d333ee32053d0bd507a5ac3a805554c747b2e8abd7bf28dc979fa49"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
+      "sha256": "2348e646b377f5163208466d91dee929f03335576fce28ce5a494c4c5ea96223"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
+      "sha256": "5bd0ee917d775dec521d02fbfc297558996836cd90da01966474d96cb622c070"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
+      "sha256": "f5c741a57e9b3ea5442e0e094cc4ece3754aefbd544c8909a5b641229c27c91b"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
+      "sha256": "f684d5bcb5d31be89b2fd980229d2f801e8610e052db9a94841f078f42e2a087"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.trae\\user_rules\\josh-shared-core.md",
+      "sha256": "0a50ab8f6371eb3e0ee1761a3e397b7492f68fbd8d1b1255db74469b4a2e18cd"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.commandcode\\AGENTS.md",
+      "sha256": "1d2b9b4301daf9d287cb85407283a499f5e5ecac05c6e431add074e9cf575f11"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
+      "sha256": "6051eda02fa449912b8f5ea112e61a2bcb879511bc4f8f49ee4826ed321c9161"
+    },
+    {
+      "path": "D:\\Repos\\Caring-contacts\\AGENTS.md",
+      "sha256": "b39cc93945254f439c19b33b288f864a8bf3e863055b9fa60aa04cbcc68e41a6"
+    },
+    {
+      "path": "D:\\Repos\\Caring-contacts\\CLAUDE.md",
+      "sha256": "b5089fd4040ade7f4c9596c0d3ced82a4d62e86095072b35f82cf2fca4865a03"
+    },
+    {
+      "path": "D:\\Repos\\Caring-contacts\\GEMINI.md",
+      "sha256": "f107f6710029573601809a864ea5cf6222cbd48b4324c3ad45f3e4a80005e7a3"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\claude-core-import.md",
+      "sha256": "aae40161e5329b2b3d1819d92ce71838599e9885e2ff7fbb4940ac9c83def096"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.gemini\\config\\rules\\josh-protection-notes.md",
+      "sha256": "2a9ec5ece71fbed5a7f80f211a4f6f6118ab405e1023b0626f4032dd92432640"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md",
+      "sha256": "6faf8009b5dc5cbeb56eb2a4e5482f585d3f41e0f9d656c7764c5734a05bb594"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\README.md",
+      "sha256": "a7541af33b15784befd4e0c56dff67125efc96434244b1802b2ac09805425000"
+    },
+    {
+      "path": "D:\\Repos\\Shared-AI\\README.md",
+      "sha256": "0981302822ef6d32a6796bde6d63df22699d5bef5efb008d10920010e6b28693"
+    },
+    {
+      "path": "D:\\Repos\\Shared-AI\\AGENTS.md",
+      "sha256": "5f5fa43554fcb112867bdae7925c1ff2a765bde3a779537c793f8c028775cbbb"
+    },
+    {
+      "path": "D:\\Repos\\Shared-AI\\docs\\shared-rules.md",
+      "sha256": "28ceb01fdeeaf049b21e2d6c3b6753f6b98b85484bf9b9c46b06f6732d2a43d4"
+    },
+    {
+      "path": "D:\\Repos\\Shared-AI\\workflows\\rule-maintenance.md",
+      "sha256": "d184fd4cb644a57743f9debfff7914a0405ee76cb0d457235d3f183fc331e2d3"
+    },
+    {
+      "path": "D:\\Repos\\Shared-AI\\templates\\task-brief.md",
+      "sha256": "fb1f25d54dcdd14c48ba8a6c46141591e2666eff9e88526e8e89f0ad00270351"
+    },
+    {
+      "path": "D:\\Repos\\Shared-AI\\templates\\project-config.example.md",
+      "sha256": "fc042bee8a081172cd855598a26914744aada0c2c897cb255701e3315bd5e8f4"
+    },
+    {
+      "path": "C:\\Users\\joshs\\.gemini\\config\\GEMINI.md",
+      "sha256": "c1880053a1420db35c1685a752a903be3d6f4e0d33f954a3bb3e9a5d6aa2c211"
+    },
+    {
+      "path": "D:\\Repos\\Shared-AI\\docs\\repositories.md",
+      "sha256": "dcf11ae0b1fb54c15781a3e8e15bb2665a2715e9ebebc8380f28f1b94b00426e"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1",
+      "sha256": "30227fac0462a5bf073c7e54e38ee20fd5065ee226eacec01e22879d76cd98a6"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\test-daily-rules-check.ps1",
+      "sha256": "baaa3141b3ebedb4e7996bc8f21f02b5028e31b852937d6f6205d292f9ec28ba"
+    }
+  ],
+  "loading_gaps": [
+    "Fresh GUI/model compliance remains unverified on most platforms; current-core loading proved separately in Codex offline CLI and Claude Code /context. Open sessions may cache earlier rules.",
+    "Cursor User Rules manual paste pending",
+    "Antigravity global core and always-on protection bridge pass local source/syntax/size checks; fresh Hub and IDE Rules/context loading remains unobserved.",
+    "Hermes actual home/profile belongs to separate setup owner; no adapter deployed",
+    "Grok vendor/loader unverified; Qwen/Kimi/Zcode/MiniMax/Devin local or hosted identity/loader unverified",
+    "IntelliJ2022.2.2 no identified compatible AI coding loader; no installation",
+    "Cloud/web/phone sessions need their own supported instruction/publication step; local Library mirror does not activate them",
+    "Task8 activated Communication's five files uncommitted in its preserved canonical feature checkout and integrated Ward docs after current-base gates in the clean main worktree. Original Ward pr-12 root is unchanged and lacks the new receipt procedure. Fresh native GUI/session loading and live ledger synchronization remain unverified."
+  ],
+  "excluded_categories": [
+    "auth/credential files",
+    "private account permission rules",
+    "private session/chat/transcript stores",
+    "unrelated code/configuration",
+    "Docker/Sentry infrastructure are not universal assistant loaders"
+  ],
+  "weekly_command": "python C:/Users/joshs/ai-rules/check-rules-freshness.py",
+  "weekly_output": "Bounded read-only hash/generation/import JSON; existing automation can apply explicitly requested non-security rules and checked stable scoped facts only through the maintenance procedure when environments/tools are accessible. Checker itself never writes.",
+  "maintained_sync_command": "& \"C:/Program Files/Git/bin/bash.exe\" C:/Users/joshs/ai-rules/sync.sh --check",
+  "program_path_observations": [
+    {
+      "Name": "claude.exe",
+      "Source": "c:\\users\\joshs\\.local\\bin\\claude.exe"
+    },
+    {
+      "Name": "gemini.ps1",
+      "Source": "C:\\Users\\joshs\\AppData\\Roaming\\npm\\gemini.ps1"
+    },
+    {
+      "Name": "code.cmd",
+      "Source": "C:\\Users\\joshs\\AppData\\Local\\Programs\\Microsoft VS Code\\bin\\code.cmd"
+    },
+    {
+      "Name": "cursor.cmd",
+      "Source": "C:\\Users\\joshs\\AppData\\Local\\Programs\\cursor\\resources\\app\\bin\\cursor.cmd"
+    },
+    {
+      "Name": "opencode.ps1",
+      "Source": "C:\\Users\\joshs\\AppData\\Roaming\\npm\\opencode.ps1"
+    },
+    {
+      "Name": "copilot.exe",
+      "Source": "C:\\Users\\joshs\\AppData\\Local\\GitHubCopilotCLI\\copilot.exe"
+    },
+    {
+      "Name": "command-code.ps1",
+      "Source": "C:\\Users\\joshs\\AppData\\Roaming\\npm\\command-code.ps1"
+    },
+    {
+      "Name": "commandcode.ps1",
+      "Source": "C:\\Users\\joshs\\AppData\\Roaming\\npm\\commandcode.ps1"
+    },
+    {
+      "Name": "openchamber.ps1",
+      "Source": "C:\\Users\\joshs\\AppData\\Roaming\\npm\\openchamber.ps1"
+    },
+    {
+      "Name": "hermes.exe",
+      "Source": "C:\\Users\\joshs\\AppData\\Local\\hermes\\hermes-agent\\venv\\Scripts\\hermes.exe"
+    },
+    {
+      "Name": "grok.exe",
+      "Source": "C:\\Users\\joshs\\.grok\\bin\\grok.exe"
+    },
+    {
+      "Name": "trae.cmd",
+      "Source": "c:\\Users\\joshs\\AppData\\Local\\Programs\\Trae\\bin\\trae.cmd"
+    }
+  ],
+  "program_path_scope": "Named PATH routes only plus exact offline Codex binary; not an all-PC installation certificate. Reuse existing PC audit for non-PATH GUI installations; no rescan.",
+  "project_entry_points": [
+    {
+      "project": "Caring Contacts",
+      "path": "D:\\Repos\\Caring-contacts\\AGENTS.md",
+      "sha256": "b39cc93945254f439c19b33b288f864a8bf3e863055b9fa60aa04cbcc68e41a6",
+      "source": [
+        "README.md",
+        "docs/NEXT-STEPS.md"
+      ],
+      "loading_proof": "Current task3 offline Codex includes full current root AGENTS; no fresh Claude/Antigravity GUI proof",
+      "status": "Task8-authorized local-main integration verified against owner hash receipt"
+    },
+    {
+      "project": "Caring Contacts",
+      "path": "D:\\Repos\\Caring-contacts\\CLAUDE.md",
+      "sha256": "b5089fd4040ade7f4c9596c0d3ced82a4d62e86095072b35f82cf2fca4865a03",
+      "source": [
+        "README.md",
+        "docs/NEXT-STEPS.md"
+      ],
+      "loading_proof": "Copilot native source discovery; Claude supported import wrapper, fresh Claude session unverified",
+      "status": "written, not committed/published"
+    },
+    {
+      "project": "Caring Contacts",
+      "path": "D:\\Repos\\Caring-contacts\\GEMINI.md",
+      "sha256": "f107f6710029573601809a864ea5cf6222cbd48b4324c3ad45f3e4a80005e7a3",
+      "source": [
+        "README.md",
+        "docs/NEXT-STEPS.md"
+      ],
+      "loading_proof": "Gemini CLI installed global/environment discovery + full AGENTS import; Copilot source discovery",
+      "status": "written, not committed/published"
+    }
+  ],
+  "last_remaining_client_verification_receipt": "C:\\Users\\joshs\\Documents\\Codex\\2026-10-01\\task-3\\remaining-client-loading-report.md",
+  "project_ledger_workflow": {
+    "canonical_notion_url": "https://app.notion.com/p/ba8c768f8b2c49638772b39900cb7ab9",
+    "data_source": "collection://ef3ca511-c488-4aba-ba1f-a5e20767a333",
+    "reference_provenance": "Parent supplied query-verified canonical source/project pages; this task did not query or sync Notion",
+    "authority": "Approved scoped operational workflow, distinct from account confirmation/permission rules",
+    "guidance": "core rule16; working-rules.md section7 Project task ledgers and documentation updates",
+    "project_docs_owner": "01a0f5f7-e08c-7397-bad5-3de0da7390d4",
+    "project_page_urls": {
+      "Ward Flow": "https://app.notion.com/p/3ec7889e8a2281538d33eeb82d4e5d5c",
+      "PsychSift": "https://app.notion.com/p/3ec7889e8a2281e4bab9ca667a2a76df",
+      "Caring Contacts": "https://app.notion.com/p/3ec7889e8a2281b29c6ae8d7baec1086",
+      "Communication": "https://app.notion.com/p/3ec7889e8a22814c84d1ee27dd70f683"
+    },
+    "local_receipt_route": "Resolve through applicable project entry point/owner guidance; no new collector or duplicate store",
+    "live_sync_verified": false,
+    "communication_repository": {
+      "checkout": "D:/Repos/Communication",
+      "repository": "BigSimmo/Communication",
+      "fetch_url": "https://github.com/BigSimmo/Communication.git",
+      "push_url": "https://github.com/BigSimmo/Communication.git",
+      "provenance": "Parent verified; reference creates no Git/message authority",
+      "status": "Five approved instruction/ledger files activated uncommitted in canonical feature checkout; branch, HEAD and existing package/README edits preserved; fresh offline Codex proof supplied by task8, no fresh native GUI proof",
+      "recovery_only": "C:/Dev/Apps/Communication.pre-relocation-20261001",
+      "active_main_instruction_worktree": "D:/Temp/docs-main-current-20261001/communication",
+      "feature_head": "90a67cd8055a6e9fc398fb178d32b5d1dce75bf8",
+      "updated_main_head": "f8359f9b361a0bcbdeba5df3e7d0589af9d3add9",
+      "worktrees_repaired": 5,
+      "source": "C:\\Users\\joshs\\Documents\\Codex\\2026-10-01\\task-8\\communication-relocation-result.json",
+      "source_sha256": "815eab6f7ee9a765e4c8fed337b77a4c46e1bca5be65e278cb259159112f6df7",
+      "active_instruction_checkout": "D:/Repos/Communication",
+      "activation_source": "C:\\Users\\joshs\\Documents\\Codex\\2026-10-01\\task-8\\APPROVED-PROJECT-INSTRUCTION-ACTIVATION.md",
+      "activation_source_sha256": "16923391d5cc7f66ce992cfe11765598d19ea7127398c779e4d9aecceb269a27"
+    },
+    "project_receipt_bridge": {
+      "owner": "01a0f5f7-e08c-7397-bad5-3de0da7390d4",
+      "guidance": "docs/task-receipts.md",
+      "exporter": "scripts/export-task-receipt.py",
+      "status": "PsychSift and Caring local-main docs integrated; Communication five-file feature activation is uncommitted with existing edits preserved; Ward docs integrated in clean main worktree after current-base gates, original pr-12 root unchanged. No live synchronization proof.",
+      "live_sync_verified": false,
+      "competing_exporter_created": false,
+      "latest_owner_receipt": "C:\\Users\\joshs\\Documents\\Codex\\2026-10-01\\task-8\\APPROVED-PROJECT-INSTRUCTION-ACTIVATION.md"
+    },
+    "ward_repository": {
+      "family_root": "D:/Repos/Ward-Flow",
+      "original_root_branch": "pr-12",
+      "original_root_unchanged": true,
+      "original_root_has_new_receipt_procedure": false,
+      "updated_main_worktree": "D:/Repos/Ward-Flow/.worktrees/ag-hud-fold",
+      "main": "981a4a8a52e0c235b888e4c9470c94c34808cf33",
+      "owner_reported_clean": true,
+      "current_base_gates": "passed; locked isolated installation, readiness and documentation gates; not a full-unit-suite claim",
+      "capacity_and_settings_history_preserved": true,
+      "loading": "task8 fresh offline Codex complete AGENTS/receipt/master/index proof; native GUI/session loading unverified",
+      "source": "C:\\Users\\joshs\\Documents\\Codex\\2026-10-01\\task-8\\APPROVED-PROJECT-INSTRUCTION-ACTIVATION.md",
+      "source_sha256": "16923391d5cc7f66ce992cfe11765598d19ea7127398c779e4d9aecceb269a27"
+    }
+  },
+  "last_shared_amendment_receipt": "project-ledger-deployment.json",
+  "last_shared_reference_addendum_receipt": "project-ledger-url-addendum.json",
+  "retired_rule_paths": [
+    "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\automatic-execution-policy-20260913.md",
+    "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\contextual-judgment-playbook-20260913.md"
+  ],
+  "maintenance_procedure": "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md",
+  "shared_ai_index": "D:\\Repos\\Shared-AI\\README.md",
+  "automation_observations": {
+    "verified_utc": "2026-10-01T17:13:44.387469+00:00",
+    "rules_task": {
+      "id": "6abe2d0f5b688191ac76e5a1720da2ee",
+      "enabled": true,
+      "cadence": "Monday07:30 Australia/Perth flexible",
+      "last_run_time": null,
+      "scheduled_success_observed": false,
+      "prompt_updated": true,
+      "prompt_update_confirmed_utc": "2026-10-01T17:31:04.922621+00:00",
+      "cadence_unchanged": true
+    },
+    "ledger_task": {
+      "id": "6abe6682144481918859951b925fce9d",
+      "enabled": true,
+      "cadence": "hourly",
+      "last_invocation_utc": "2026-10-01T15:50:12.074602+00:00",
+      "successful_sync_attested": false
+    }
+  },
+  "last_startup_maintenance_receipt": "C:\\Users\\joshs\\Documents\\Codex\\2026-10-01\\task-3\\startup-maintenance-deployment.json",
+  "owner_receipt_refresh": {
+    "source": "C:\\Users\\joshs\\Documents\\Codex\\2026-10-01\\task-8\\LOCAL-MAIN-INTEGRATION-RESULT.md",
+    "source_sha256": "720e66af12f968151e9440c8c637770918296dc2b2c632a7d1a637c0de128e1c",
+    "hash_receipt": "C:\\Users\\joshs\\Documents\\Codex\\2026-10-01\\task-8\\canonical-main-final-hashes.json",
+    "hash_receipt_sha256": "b150f31ba7efe13b8bd553199efb0392952c5d70ebbf18a1b894e7db3e53cd04",
+    "caring_main": "559c57e91b358e1c00cb94b47af184ce64f43a67",
+    "caring_AGENTS_sha256": "b39cc93945254f439c19b33b288f864a8bf3e863055b9fa60aa04cbcc68e41a6",
+    "current_caring_bytes_match": true,
+    "current_offline_root_loading_matches": true,
+    "project_files_written": false
+  },
+  "shared_repository_index": "D:\\Repos\\Shared-AI\\docs\\repositories.md",
+  "communication_reference_update_receipt": "C:\\Users\\joshs\\Documents\\Codex\\2026-10-01\\task-3\\communication-reference-deployment.json",
+  "project_activation_metadata_refresh": {
+    "source": "C:\\Users\\joshs\\Documents\\Codex\\2026-10-01\\task-8\\APPROVED-PROJECT-INSTRUCTION-ACTIVATION.md",
+    "source_sha256": "16923391d5cc7f66ce992cfe11765598d19ea7127398c779e4d9aecceb269a27",
+    "refreshed_utc": "2026-10-01T18:44:53.555794+00:00",
+    "receipt": "C:\\Users\\joshs\\Documents\\Codex\\2026-10-01\\task-3\\project-activation-reference-refresh.json",
+    "no_new_loader_or_project_tests": true,
+    "fresh_native_gui_verified": false,
+    "selected_project_file_hashes_matching_owner_receipts": 10
+  },
+  "documentation_repair_20261002": {
+    "task_id": "WF-RULES-20261002",
+    "backup_manifest": "D:/Temp/docs-repair-20261002/backups/global-manifest.json",
+    "local_sync": "completed",
+    "native_session_loading": "Fresh Codex offline model-visible prompt rendered successfully on 2 October 2026; GUI/hot reload and other clients unverified",
+    "library_delivery": "Blocked: current client exposes no same-identity Library replacement API for the recorded libfile; no substitute file was created",
+    "canonical_reconciliation": "Completed update confirmed succeeded for https://app.notion.com/p/3ed7889e8a2281948826cbcf6c9da2b1; same stable WF-RULES-20261002 identity. Delivery proof: D:/Temp/docs-repair-20261002/publication/canonical-delivery.json",
+    "legacy_hook": {
+      "path": "C:\\Users\\joshs\\.claude\\hooks\\ward-fold-debt.sh",
+      "sha256": "58a538f3d4ab452180c59c22af8e6306242889c6fd6395ce2d55e89f08c18837",
+      "fixtures": "D:/Temp/docs-repair-20261002/global-hook-fixtures.json",
+      "native_session_observed": false
+    },
+    "codex_offline_loading": {
+      "receipt": "D:/Temp/docs-repair-20261002/publication/codex-fresh-offline-loading.json",
+      "source_master_sha256": "b1051e4795dcaa437d5d920014e090a0b02784367e48f8f769efcc0f7e69c7a0",
+      "observed_utc": "2026-10-02T14:32:00.814195+00:00",
+      "scope": "Core, dedicated Ward boundary, subagent block and master pointer in offline model-visible prompt; no provider model call"
+    },
+    "publication_evidence": "D:/Temp/docs-repair-20261002/publication",
+    "legacy_explanation_followup": "Ward boundary hook prose and ownership historical scope corrected; executable decisions unchanged. D:/Temp/docs-repair-20261002/backups/publication-adapter-followup/manifest.json and permission-parity.json"
+  },
+  "workflow_remediation_20261003": {
+    "original_objective_id": "ward-workflow-audit-20261003-6181",
+    "owner": "shared_rules",
+    "verified_utc": "2026-10-03T01:38:59.160984+00:00",
+    "source_master_sha256": "37a7ac69f4b8205e4e087c716e309d534a273043ca9500af238d371e7b7ddbc6",
+    "core_sha256": "4ce7a21de00d1032760a4722afd57c140f6516ee81baa824784ee71714981693",
+    "backup_receipt": "C:\\Users\\joshs\\Documents\\Codex\\audits\\ward-flow-workflow-20261003-6181\\shared-master-before.json",
+    "verification_receipt": "C:\\Users\\joshs\\Documents\\Codex\\audits\\ward-flow-workflow-20261003-6181\\shared-master-result.json",
+    "local_sync": "completed; nine spans checked",
+    "native_loading": "unverified for current amendment",
+    "remote_delivery": "not attempted; recorded same-identity mirror remains stale",
+    "canonical_reconciliation": "unsynced; no provider action",
+    "host_hooks": {
+      "canonical_source": "C:\\Users\\joshs\\ai-rules\\ward-host-hooks.mjs",
+      "canonical_sha256": "65b480643952ffc2ae2274f11598a258976984d645c8e9761c6a2b31a78c2560",
+      "packet_receipt": "C:\\Users\\joshs\\Documents\\Codex\\audits\\ward-flow-workflow-20261003-6181\\host-hooks-result.json",
+      "fixture_receipt": "C:\\Users\\joshs\\Documents\\Codex\\audits\\ward-flow-workflow-20261003-6181\\host-hooks-fixtures.json",
+      "offline_proof": "8 pure contract groups,4 URL/history cases and15 host adapter replay cases passed; input commands never executed",
+      "registration": "two reviewed literal matcher spans updated; every other byte/command/timeout/hook preserved",
+      "native_proof": "old boundary denial observed on read-only quoted search; equivalent read-only query accepted after adapter repair. New matcher collaboration routing, fresh host activation and model compliance remain unverified; no model/provider command used to test them",
+      "historical_registry_body": "preserved",
+      "provider_grant_files": "not written by this packet; existing Codex scoped grant callback retained; Claude conservative denial and no Supabase override",
+      "current_source_review_receipt": "C:\\Users\\joshs\\Documents\\Codex\\audits\\ward-flow-workflow-20261003-6181\\host-hooks-review-result.json",
+      "registration_receipt": "C:\\Users\\joshs\\Documents\\Codex\\audits\\ward-flow-workflow-20261003-6181\\host-hook-registration-result.json",
+      "limits": "Bounded conservative command/substitution inspection is not a complete shell parser or indirect script/provider audit. functions.exec arbitrary code is unsupported. Current project destination/ownership/authority guards remain required; a configured matcher or offline replay is not native execution proof."
+    }
+  },
+  "token_economy_20261003": {
+    "summary": "Core rule6 context-economy clause; rule7 duplicate phrase removed; new on-demand section7 subsection Context and token economy plus section8 index line; Claude CLAUDE.md Context economy block and shortened retired fold-home note; Codex allocation section5 cache paragraph; chat-preferences no-recap sentence.",
+    "previous_source_master_sha256": "37a7ac69f4b8205e4e087c716e309d534a273043ca9500af238d371e7b7ddbc6",
+    "source_master_sha256": "eb2c76728d4332bee6da073e8ecb13bec29c3bf41e5c4409a69da42675f99ab8",
+    "previous_core_sha256": "4ce7a21de00d1032760a4722afd57c140f6516ee81baa824784ee71714981693",
+    "core_sha256": "50c7c376c786680479dba4590649de385461d1e9a0ce0e41fbfa3aebb0e5d061",
+    "backup": "C:/Users/joshs/ai-rules/archive/backup-token-economy-20261003T135509Z",
+    "not_activated": "Remote Library mirror, Cursor GUI paste, claude.ai/ChatGPT/Gemini preference paste, cloud sessions.",
+    "second_batch": "B2 development-system.md section 10; E2 CLAUDE.md history sentence replaced by pointer (history already in development-system.md section 1); backup-work.sh folder fix plus Ward-Flow and ai-rules bundles; ai-rules local git; daily-rules-check.ps1 scheduled alert-only check.",
+    "codex_rule": "codex-subagent-rule.md: set model/effort explicitly per spawn rather than inheriting; scoped sync same; fresh codex debug prompt-input contains the rule-6 clause (offline)."
+  },
+  "codex_hook_launcher_20261003": {
+    "authority": "Josh explicitly approved four existing Codex launcher/trust repairs in Ward Flow task 9034",
+    "checked_utc": "2026-10-03T14:29:57.274951+00:00",
+    "source": "C:/Users/joshs/ai-rules/run-ward-shell-hook.mjs",
+    "files": {
+      "C:/Users/joshs/ai-rules/run-ward-shell-hook.mjs": "c191efe0c9f6ff96d30ba60e39638f44a1227af8ffde9a922a53a33cc048cda6",
+      "C:/Users/joshs/.codex/hooks.json": "f9c712c6056785616a6a422ff145bdc8d8f4ef81a8b714bafb769bd7809a3d4f"
+    },
+    "native_registry": "five user hooks enabled and trusted; no loading warnings/errors",
+    "launcher_execution": "four exact registered commands replayed through Windows PowerShell; protection/model denials and ownership/stage context passed; unknown target refused",
+    "receipts": [
+      "C:\\Users\\joshs\\Documents\\Codex\\audits\\2026-10-03-ward-flow-policy\\launcher-change-receipt.json",
+      "C:\\Users\\joshs\\Documents\\Codex\\audits\\2026-10-03-ward-flow-policy\\hook-trust-receipt.json",
+      "C:\\Users\\joshs\\Documents\\Codex\\audits\\2026-10-03-ward-flow-policy\\registered-launcher-proof.json",
+      "C:\\Users\\joshs\\Documents\\Codex\\audits\\2026-10-03-ward-flow-policy\\native-hooks-list.json"
+    ],
+    "limits": "No model dispatch, payload commands, GUI event-firing guarantee or cloud/phone activation. Global rule content unchanged; existing sessions can cache instructions."
+  },
+  "token_economy_review_20261003": {
+    "task_id": "shared-rules-token-economy-review-20261003",
+    "verified_utc": "2026-10-03T15:55:44.486763+00:00",
+    "previous_source_master_sha256": "eb2c76728d4332bee6da073e8ecb13bec29c3bf41e5c4409a69da42675f99ab8",
+    "source_master_sha256": "3753a37e2e0faedc3ef7b2437ef933667fa027b935574dad710dc88b34308fdd",
+    "core_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+    "allocation_sha256": "a4970390ab55e051713e72d44120cc512cc2724536f7eb22fa80d8f568fb2e49",
+    "backup_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\before.json",
+    "verification_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
+    "summary": "Qualified settings/delegation/compaction/reset/wait/output rules; absolute source map; Claude historical fold-home contradiction corrected; Codex bounded output and honest measurement.",
+    "codex_offline_loading": {
+      "ExitCode": 0,
+      "HasAbsoluteMap": true,
+      "HasQualifiedSettings": true,
+      "HasSubagentBlock": true,
+      "RenderedCharacters": 42042,
+      "ProofScope": "offline CLI prompt inclusion only; no model compliance or desktop loading proof"
+    },
+    "codex_offline_loading_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\codex-loading.json",
+    "savings": "unknown; no task-token, cache-cost or latency measurement",
+    "canonical_ledger": "unsynced; sanitized local handover only",
+    "remote_delivery": "not attempted; recorded same-identity Library mirror remains stale",
+    "excluded": "No config, permission, hook, scheduler, implementation-skill, product-repository or provider changes. Only the existing generated Gemini rules-reference block was synced."
+  },
+  "conservative_cleanup_20261004": {
+    "summary": "T1 dated section7 ledger history and Communication relocation detail moved verbatim to archive/rules-history-2026-10.md; T2 verbatim section4 tunnels duplicate replaced by pointer to the always-loaded core section; T3 README dated addenda moved verbatim to README-history.md; README start-here map added. Script check: no sentence lost except the two intended pointer lines.",
+    "source_master_sha256": "50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3"
+  },
+  "daily_health_repair_20261004": {
+    "task_id": "shared-rules-token-economy-review-20261003",
+    "checked_utc": "2026-10-03T17:10:35.860980+00:00",
+    "backup": "C:\\Users\\joshs\\ai-rules\\archive\\backup-health-repair-20261003T170118Z",
+    "checkpoint": "C:/Users/joshs/Documents/Codex/handovers/20261004-shared-rules-health-repair.md",
+    "tests": "34 offline evaluator/process/hash cases; Windows PowerShell 5.1.26100.9549; includes intermediate-process launch",
+    "scope": "Daily checker/tests, exact two-path read-only freshness allowlist addition, maintenance docs and handover corrections; no master/core, config, permission, hooks, skills, scheduler, provider or publication changes.",
+    "baseline": "One-week task observations not yet collected; measured savings unknown.",
+    "ward": "Out-of-repository two-file slimming draft only; applicable ownership approval pending.",
+    "native_loading": "Fresh Claude native context remains unobserved; existing Codex offline loading receipt unchanged."
+  },
+  "client_activation_20261004": {
+    "original_objective": "ward-policy-audit-20261003-9034",
+    "checked_utc": "2026-10-03T17:53:34.341739+00:00",
+    "source_master_sha256": "50fae05b3b9de7eca672ce0167cc2e06d9801af7b0e62ae6e24b7d2f3aa3d5a3",
+    "core_sha256": "798ae4ebd57bf13d597f84f392c705c3e9486523a97119c114fd787a8d983606",
+    "evidence_folder": "C:\\Users\\joshs\\.codex\\visualizations\\2026\\10\\03\\01a10234-4bf4-7aa1-ba82-249765d11fa0\\activation-20261004",
+    "account_delivery_receipt": "C:\\Users\\joshs\\.codex\\visualizations\\2026\\10\\03\\01a10234-4bf4-7aa1-ba82-249765d11fa0\\activation-20261004\\activation-verification.json",
+    "account_results": "Codex current core and Claude current chat preferences saved, exact after reload; ChatGPT current preferences verified. Gemini requires user Google identity verification.",
+    "mirror_result": "Complete current v11 confirmed. Small reversible append produced no change; full replacement not retried. Current master not delivered; historical delivery metadata preserved.",
+    "remaining": [
+      "Gemini sign-in/preferences",
+      "Cursor GUI User Rules activation/context",
+      "Antigravity Hub/IDE context",
+      "Supported lossless same-ID Library replacement"
+    ],
+    "ledger_url": "https://app.notion.com/p/3ee7889e8a2281bbbc34c2717c0e8407",
+    "limits": "No model compliance or measured savings. Full app CI retained; no GitHub/CI, merge/deploy or provider runtime proof."
+  }
+}
