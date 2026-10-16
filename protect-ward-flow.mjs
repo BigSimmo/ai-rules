@@ -9,7 +9,7 @@
 // Fails OPEN on unreadable payloads, like the original. No command is executed; nothing is granted.
 
 const DESTRUCTIVE_STEM = /rm|shred|unlink|del|erase|remove|prune|branch|clean|reset|checkout|restore|push|update-ref|find|truncate|mv|move|rename|trash|purge|robocopy|rimraf|discard|uncommitted|(?:^|[^A-Za-z0-9])(?:rd|ri|ren|rni|mi)(?:[^A-Za-z0-9]|$)/i;
-const PROTECTED_STEM = /ward|worktree|nostalgic-vaughan|pr-2390-fix|care|development-system|claude-work|d--repos-database|outstanding-issues|backups|basicmemory|ai-rules/i;
+const PROTECTED_STEM = /ward|worktree|nostalgic-vaughan|pr-2390-fix|care|development-system|claude-work|d--repos-database|outstanding-issues|backups|basicmemory|ai-rules|global-rules|localnotes/i;
 
 // Every pattern is applied one line at a time, like grep and sed, so \s never meets a newline.
 const LEAD = String.raw`(^|[;&|\s"'(])`;
@@ -17,11 +17,14 @@ const DESTRUCTIVE = new RegExp([
   String.raw`${LEAD}(rm|rmdir|rd|ri|shred|unlink|del|erase|move|ren|rni|mi)(\s|$)`,
   'Remove-Item', 'Move-Item', 'Rename-Item', 'rm -rf', 'rm -fr',
   String.raw`git\s+worktree\s+(remove|prune|move)`,
-  String.raw`git\s+branch\s+(\S+\s+)*(-[a-zA-Z]*[dD]|--delete)`,
+  // Flag forms stay inside one command: `[^;&|\s]` stops a match at the next ; & or |.
+  String.raw`git\s+branch\s+([^;&|\s]+\s+)*(-[a-zA-Z]*[dD][a-zA-Z]*|--delete)(\s|$)`,
   String.raw`git\s+clean`, String.raw`git\s+reset\s+--hard`, String.raw`git\s+checkout\s+--`,
-  String.raw`git\s+restore`, String.raw`git\s+push\s+.*--delete`, String.raw`git\s+push(\s.*)?\s-d(\s|$)`,
+  String.raw`git\s+restore`, String.raw`git\s+push\s[^;&|]*--delete`, String.raw`git\s+push([^;&|]*)?\s-d(\s|$)`,
   String.raw`git\s+push\s[^;&|]*\s:\S`, String.raw`git\s+update-ref\s+-d`,
-  String.raw`find\s.*-delete`, String.raw`find\s.*-exec\s+rm`, String.raw`truncate\s+-s\s*0`,
+  String.raw`find\s[^;&|]*-delete`, String.raw`find\s[^;&|]*-exec\s+rm`, String.raw`truncate\s+-s\s*0`,
+  // Codex apply_patch deletes and renames files with these header lines.
+  String.raw`^\*\*\*\s+(Delete File|Move to):`,
   String.raw`(^|\s)mv\s`,
   String.raw`\[(System\.)?IO\.(Directory|File)\]::(Delete|Move)`, String.raw`robocopy[^;&|]*/(mir|purge|mov|move)(\s|$)`,
   'rimraf', 'rmtree', 'rmSync', 'rmdirSync', 'unlinkSync', 'renameSync',
@@ -30,11 +33,18 @@ const STRUCTURED_DESTRUCTIVE = /[Dd]elete|[Rr]emove|[Rr]ename|[Tt]rash|[Mm]ove([
 const GIT_OPTIONS = /git(\.exe)?(\s+(-C|-c|--git-dir|--work-tree|--namespace)(\s+|=)("[^"]*"|'[^']*'|\S+)|\s+(--no-pager|-P|-p|--paginate|--bare|--no-replace-objects|--literal-pathspecs))+\s+/gi;
 const PROTECTED = new RegExp([
   'ward-flow', 'ward_flow', 'wardflow', 'ward-management', 'ward-board', String.raw`claude[/\\]+ward`,
-  'wardquestions', 'ward-design', String.raw`([/\\]|^|\s)ward-`, String.raw`(^|[^a-z0-9])ward([-_/.]|$)`,
+  'wardquestions', 'ward-design', String.raw`([/\\]|^|\s)ward-`, String.raw`(^|[^a-z0-9])ward([-_/]|$)`,
   'nostalgic-vaughan', 'pr-2390-fix', 'care.?plan', 'CarePlanHandoff', String.raw`development-system\.md`,
-  String.raw`Backups[/\\]+claude-work`, String.raw`(^|[^a-z0-9])Backups([^a-z0-9]|$)`, 'D--Repos-Database',
-  'BasicMemory', String.raw`(^|[^a-z0-9])ai-rules([^a-z0-9]|$)`, 'outstanding-issues',
+  // Josh's own Backups folder, the Database project's Claude memory folder, the memory store and the
+  // rule master. Narrow on purpose: a project's own `backups/`, a Database scratchpad under
+  // D:/Temp/claude, or a generated file in ai-rules (git-tracked) must not ask every time.
+  String.raw`joshs[/\\]+Backups`, String.raw`\.claude[/\\]+projects[/\\]+D--Repos-Database[/\\]+memory`,
+  'BasicMemory', String.raw`global-rules\.md`, 'outstanding-issues',
 ].join('|'), 'i');
+// Whole folders that are protected only when the command NAMES them as a target, not merely because
+// it runs inside them: ai-rules is a git repository with no remote (deleting the folder loses its
+// history) but `git restore core.md` inside it is routine.
+const TARGET_ONLY = /joshs[/\\]+(ai-rules|LocalNotes)[/\\]*(["'\s;)]|$)|\.claude[/\\]+projects[/\\]+D--Repos-Database[/\\]*(["'\s;)]|$)/i;
 const WORKTREE = /\.claude[/\\]+worktrees|\.codex[/\\]+worktrees|D:[/\\]+Worktrees|\/d\/Worktrees|git\s+worktree\s+(remove|prune|move)/i;
 const SHELL_SHAPED = /[Pp]ower[Ss]hell|[Bb]ash|[Ss]hell|[Ee]xec|[Tt]erminal|[Cc]ommand|FileSystem|[Pp]rocess|[Cc]omputer|[Mm]ove_file|[Dd]elete_file|[Dd]elete_directory|[Rr]emove_directory|[Rr]ename_file|[Ww]orktree/;
 // Browser and computer-use tools act on pages and windows, never on this disk (computer-use cannot
@@ -42,13 +52,16 @@ const SHELL_SHAPED = /[Pp]ower[Ss]hell|[Bb]ash|[Ss]hell|[Ee]xec|[Tt]erminal|[Cc]
 // read as a deletion.
 const NOT_DISK = /Claude_Browser|claude-in-chrome|Control_Chrome|computer-use/;
 // `git commit -m "move helper"`, `grep -rn "Remove-Item" docs`: the quoted text is data, not a command.
+// A quoted region that itself contains the other quote character is never stripped: that is how
+// `grep 'commit -m "' . && rm -rf <x> && git log --format="%s"` hid a deletion inside "prose".
 const PROSE = [
-  /(^|[;&|\s])(echo|printf)(\s+-[A-Za-z]+)?\s+"[^"]*"/g, /(^|[;&|\s])(echo|printf)(\s+-[A-Za-z]+)?\s+'[^']*'/g,
-  /(^|\s)(-m|--message|-Pattern)\s+"[^"]*"/g, /(^|\s)(-m|--message|-Pattern)\s+'[^']*'/g,
-  /(^|[;&|\s])(grep|rg|findstr|Select-String)((\s+-[A-Za-z-]+)*)\s+"[^"]*"/g, /(^|[;&|\s])(grep|rg|findstr|Select-String)((\s+-[A-Za-z-]+)*)\s+'[^']*'/g,
+  /(^|[;&|\s])(echo|printf)(\s+-[A-Za-z]+)?\s+"[^"']*"/g, /(^|[;&|\s])(echo|printf)(\s+-[A-Za-z]+)?\s+'[^'"]*'/g,
+  /(^|\s)(-m|--message|-Pattern)\s+"[^"']*"/g, /(^|\s)(-m|--message|-Pattern)\s+'[^'"]*'/g,
+  /(^|[;&|\s])(grep|rg|findstr|Select-String)((\s+-[A-Za-z-]+)*)\s+"[^"']*"/g, /(^|[;&|\s])(grep|rg|findstr|Select-String)((\s+-[A-Za-z-]+)*)\s+'[^'"]*'/g,
 ];
-// ...unless that text is piped into a shell, where it IS the command.
-const PIPED_TO_SHELL = /\|\s*(bash|sh|zsh|pwsh|powershell|cmd|iex|Invoke-Expression)\b/i;
+// ...and nothing is stripped from a command with a pipe: piped text can become the command
+// (`echo "rm -rf <x>" | /bin/sh`, `| xargs sh -c`), and listing every shell name proved leaky.
+const PIPED = /\|/;
 // Reversible, version-controlled changes that read like deletions.
 const REVERSIBLE = [[/git\s+restore\s+--staged/g, 'git UNSTAGE-ONLY'], [/git\s+mv(\s)/g, 'git TRACKED-RENAME$1'], [/\b(npm|pnpm|yarn)\s+(rm|remove|uninstall|un|r)(\s|$)/g, '$1 PACKAGE-REMOVE$3']];
 // Anchored to the start of the whole command. The PowerShell form exists because `NAME=1 cmd` is a
@@ -85,6 +98,8 @@ export function protectDecision(raw) {
     for (const key of ['command', 'script', 'cmd', 'code', 'shell', 'powershell']) {
       if (present(input[key])) { commandText = jqText(input[key]); break; }
     }
+    // Windows-MCP `Type` can type into a terminal window, so its text is read as a command line.
+    if (!commandText && /^Windows-MCP$/.test(toolName.split('__')[1] ?? '') && toolName.endsWith('__Type') && present(input.text)) commandText = jqText(input.text);
     if (NOT_DISK.test(toolName)) return null;
     if (!commandText) {
       if (!SHELL_SHAPED.test(toolName.split('__').pop())) return null;
@@ -101,7 +116,7 @@ export function protectDecision(raw) {
   if (structured && /worktree/i.test(toolName) && /"discard_changes":true|"include_uncommitted":true|discard_kept/i.test(commandText)) return WORKTREE_REASON + OVERRIDE_NOTE;
 
   let scan = commandText;
-  if (!structured && !PIPED_TO_SHELL.test(scan)) {
+  if (!structured && !PIPED.test(scan)) {
     scan = perLine(scan, line => line.replace(/^\s*#.*$/, ''));
     for (const re of PROSE) scan = perLine(scan, line => line.replace(re, '$1$2 PROSE'));
   }
@@ -115,6 +130,6 @@ export function protectDecision(raw) {
 
   const scope = [commandText, gitNormalised, toolCwd, structured ? '' : sessionCwd].join('\n');
   if (anyLine(scope, WORKTREE)) return WORKTREE_REASON + OVERRIDE_NOTE;
-  if (anyLine(scope, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
+  if (anyLine(scope, PROTECTED) || anyLine(`${commandText}\n${gitNormalised}`, TARGET_ONLY)) return PROTECTED_REASON + OVERRIDE_NOTE;
   return null;
 }
