@@ -86,7 +86,7 @@ for (const hook of Object.values(gemini).flatMap(v => Object.values(v)).flat()) 
 for (const tool of ['Bash', 'PowerShell', 'ExitWorktree', 'mcp__Windows-MCP__PowerShell', 'mcp__plugin_desktop-commander_desktop-commander__start_process', 'mcp__plugin_desktop-commander_desktop-commander__move_file']) {
   check('config', `claude: deletion guard registered for ${tool}`, hooksFor('claude', 'PreToolUse', tool).some(h => /run-ward-shell-hook\.mjs" guard claude/.test(h.command)));
 }
-for (const tool of ['Bash', 'PowerShell', 'exec_command', 'mcp__Windows-MCP__PowerShell']) {
+for (const tool of ['Bash', 'PowerShell', 'exec_command', 'apply_patch', 'mcp__Windows-MCP__PowerShell']) {
   check('config', `codex: deletion guard reaches ${tool}`, hooksFor('codex', 'PreToolUse', tool).some(h => /protect-ward-flow|ward-boundary\.mjs/.test(h.command)));
 }
 check('config', 'claude: subagent-model hook registered for Agent', hooksFor('claude', 'PreToolUse', 'Agent').some(h => /require-subagent-model/.test(h.command)));
@@ -236,6 +236,14 @@ console.log('\n== Deletion guard expected results (in-process; includes the 2026
     g('allow', 'Bash', { command: 'git branch --show-current; powershell -Command "npm test"' }, WARD, 'branch flag match stops at ;'),
     g('allow', 'Bash', { command: 'git branch --list | Select-Object -First 3; docker compose up -d' }, WARD, 'branch flag match stops at |'),
     g('allow', 'Bash', { command: 'git push --dry-run x; docker run -d nginx' }, WARD, 'push -d match stops at ;'),
+    // Codex apply_patch (tool_input.command holds the patch): headers decide, bodies are content
+    g('deny', 'apply_patch', { command: '*** Begin Patch\n*** Delete File: D:/Repos/Ward-Flow/docs/handover.md\n*** End Patch' }, PLAIN, 'apply_patch deletes a Ward file'),
+    g('deny', 'apply_patch', { command: `*** Begin Patch\n*** Update File: ${WT}/x/a.ts\n*** Move to: D:/elsewhere/a.ts\n@@\n-a\n+a\n*** End Patch` }, PLAIN, 'apply_patch moves a worktree file'),
+    g('allow', 'apply_patch', { command: '*** Begin Patch\n*** Update File: src/board.ts\n@@\n-old\n+// move the card, then rm -rf the cache and delete the row\n*** End Patch' }, WARD, 'apply_patch edit whose CODE mentions move/rm/delete'),
+    g('allow', 'apply_patch', { command: '*** Begin Patch\n*** Add File: src/new.ts\n+export const remove = () => {};\n*** End Patch' }, WARD, 'apply_patch adds a file'),
+    g('allow', 'exec_command', { cmd: "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: src/a.ts\n@@\n+rm -rf is mentioned in a comment\n*** End Patch\nPATCH", workdir: 'D:/Repos/Ward-Flow' }, PLAIN, 'shell apply_patch here-document body is content'),
+    g('deny', 'exec_command', { cmd: "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: src/a.ts\n*** End Patch\nPATCH\nrm -rf " + WT + '/a' }, PLAIN, 'deletion after a shell apply_patch here-document'),
+    g('deny', 'Bash', { command: `echo x\n*** Begin Patch\nrm -rf ${WT}/a\n*** End Patch` }, PLAIN, 'fake patch block cannot hide a shell deletion'),
     // Kept on purpose: anything destructive run from inside a Ward checkout asks first
     g('deny', 'Bash', { command: 'rm -rf .next' }, WARD, 'deletion inside a Ward checkout still asks (by design)'),
   ];

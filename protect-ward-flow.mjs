@@ -73,6 +73,24 @@ const PROTECTED_REASON = 'BLOCKED: this command deletes or moves protected work 
 const OVERRIDE_NOTE = ' Ask the user before deleting any of this, and say exactly what would be lost. If they explicitly approve, re-run the command prefixed with CLAUDE_ALLOW_PROTECTED_DELETE=1 (in PowerShell: $env:CLAUDE_ALLOW_PROTECTED_DELETE=1; ) — never by editing or disabling this hook. THE OVERRIDE MUST BE THE VERY FIRST TOKEN OF THE COMMAND: the check is anchored, so a leading "cd ...;" defeats it and the refusal repeats. Use an absolute path instead of cd-ing first.';
 
 const lines = text => text.split(/\r?\n/);
+// A patch body is file CONTENT: code that mentions "move" or "delete" is not a deletion. Only the
+// `*** ...` header lines (Delete File, Move to, Update File) say what the patch does to files.
+// For Codex's apply_patch TOOL the whole input is a patch, so every body line goes. For a shell
+// command, only the body of an `apply_patch <<'WORD'` here-document goes (up to its WORD line):
+// a bare "*** Begin Patch" line in a shell script is not a patch, and stripping after it would let
+// a real deletion hide inside a fake patch.
+function stripPatchBodies(text, wholeIsPatch) {
+  let terminator = wholeIsPatch ? '\u0000never' : null;
+  return lines(text).map(line => {
+    if (terminator === null) {
+      const heredoc = /apply_patch\b.*<<-?\s*(["']?)([A-Za-z_][A-Za-z0-9_]*)\1/.exec(line);
+      if (heredoc) terminator = heredoc[2];
+      return line;
+    }
+    if (!wholeIsPatch && line.trim() === terminator) { terminator = null; return line; }
+    return /^\*\*\*\s/.test(line) ? line : '';
+  }).join('\n');
+}
 const perLine = (text, fn) => lines(text).map(fn).join('\n');
 const anyLine = (text, re) => lines(text).some(line => re.test(line));
 const jqText = value => (typeof value === 'string' ? value : JSON.stringify(value));
@@ -108,6 +126,7 @@ export function protectDecision(raw) {
     }
   }
   if (!commandText) commandText = raw;
+  if (!structured) commandText = stripPatchBodies(commandText, toolName === 'apply_patch');
 
   if (OVERRIDE.test(commandText)) return null;
 
