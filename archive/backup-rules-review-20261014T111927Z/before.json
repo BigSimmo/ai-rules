@@ -1,0 +1,90 @@
+{
+  "backup_dir": "C:\\Users\\joshs\\ai-rules\\archive\\backup-rules-review-20261014T111927Z",
+  "created_utc": "20261014T111927Z",
+  "files": {
+    "C:/Users/joshs/ai-rules/global-rules.md": {
+      "bytes": 76718,
+      "sha256": "1f0cd47eeaeca6978f3356af54a151bcb163c2bd7cae8f475aecfdbf8fccb7c7"
+    },
+    "C:/Users/joshs/ai-rules/core.md": {
+      "bytes": 12386,
+      "sha256": "daaec6098cfa145523f2088151be8d681a23bdf09e1fe900dfa05e85f785d5be"
+    },
+    "C:/Users/joshs/ai-rules/working-rules.md": {
+      "bytes": 55960,
+      "sha256": "c83daa602460276083aa2229735c45c822910115ad12fb671ac809ca31859843"
+    },
+    "C:/Users/joshs/ai-rules/cursor-user-rules.txt": {
+      "bytes": 12386,
+      "sha256": "daaec6098cfa145523f2088151be8d681a23bdf09e1fe900dfa05e85f785d5be"
+    },
+    "C:/Users/joshs/ai-rules/adapter-manifest.json": {
+      "bytes": 71364,
+      "sha256": "481a8aba24bf18116079610a4e1327ff1f9d54aee92bd15feb60e72e65fae0c0"
+    },
+    "C:/Users/joshs/ai-rules/check-rules-freshness.py": {
+      "bytes": 10071,
+      "sha256": "e778ad4193941ff82a9d6e9bfef5f73d0097cc32e84b8c56a2859b893f67e8a7"
+    },
+    "C:/Users/joshs/ai-rules/README.md": {
+      "bytes": 12501,
+      "sha256": "2d1fb3bc18a48541c0a75930e4d3d68457eaed8a27099bced0dbdd03ca3b0a6d"
+    },
+    "C:/Users/joshs/ai-rules/MAINTENANCE.md": {
+      "bytes": 8280,
+      "sha256": "6faf8009b5dc5cbeb56eb2a4e5482f585d3f41e0f9d656c7764c5734a05bb594"
+    },
+    "C:/Users/joshs/ai-rules/rule-crosswalk-2026-10-01.csv": {
+      "bytes": 63436,
+      "sha256": "6138cb07a597f385a74372e351101beac69004872fa5543b8b7b0d90af13533b"
+    },
+    "C:/Users/joshs/.claude/CLAUDE.md": {
+      "bytes": 8330,
+      "sha256": "55cb89a680f1cfdcc77f1931948340159e2a2f117b5c8207879130623a5ffe5b"
+    },
+    "C:/Users/joshs/.claude/development-system.md": {
+      "bytes": 46869,
+      "sha256": "e5b2aa0f5452af0c325b1931d8fe76e1e1286e3dca210fbaa22a3dbea3afba6e"
+    },
+    "C:/Users/joshs/.codex/AGENTS.md": {
+      "bytes": 19915,
+      "sha256": "3dd6166de34e0916c00ec0717084d44afd974956e3679a0268c8bc0f751be91f"
+    },
+    "C:/Users/joshs/.gemini/GEMINI.md": {
+      "bytes": 13609,
+      "sha256": "49dbdbd79423d3f53538685e9d21a49ea49fe0fe6332c9c2be9411d480379f88"
+    },
+    "C:/Users/joshs/.gemini/config/GEMINI.md": {
+      "bytes": 2561,
+      "sha256": "c1880053a1420db35c1685a752a903be3d6f4e0d33f954a3bb3e9a5d6aa2c211"
+    },
+    "C:/Users/joshs/.gemini/config/rules/josh-protection-notes.md": {
+      "bytes": 518,
+      "sha256": "2a9ec5ece71fbed5a7f80f211a4f6f6118ab405e1023b0626f4032dd92432640"
+    },
+    "C:/Users/joshs/.gemini/config/skills/collaboration-policy/SKILL.md": {
+      "bytes": 56448,
+      "sha256": "bcf568765c7d59273cbc55f4704e9396081dda19066795b734a80a6159103dcc"
+    },
+    "C:/Users/joshs/.config/opencode/AGENTS.md": {
+      "bytes": 12906,
+      "sha256": "974fd247e63c532aa32b5eeb3894455949e8c14dea154be6f83f4989df86d561"
+    },
+    "C:/Users/joshs/.copilot/copilot-instructions.md": {
+      "bytes": 12839,
+      "sha256": "2bdc65e1358a3fbe9ba78a43b0d9e138db950c516e3c61cabf4f587e3009ac2c"
+    },
+    "C:/Users/joshs/.trae/user_rules/josh-shared-core.md": {
+      "bytes": 12892,
+      "sha256": "c88e0602123c93dc3d4d694c5883ccbc790e147d9e3a293e7107f4f88485fa47"
+    },
+    "C:/Users/joshs/.commandcode/AGENTS.md": {
+      "bytes": 12758,
+      "sha256": "70b632cf7ddedcf97762a321d5e9594f56f0ee8b68152b6eabf10cd595ce4613"
+    },
+    "C:/Users/joshs/LocalNotes/BasicMemory/coding-runtime/MEMORY.md": {
+      "bytes": 4115,
+      "sha256": "b5a321e774784710fb3f2b4a37fe944718898f0f4701349a5196bcdb88ae0629"
+    }
+  }
+}

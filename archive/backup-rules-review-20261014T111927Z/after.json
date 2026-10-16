@@ -1,0 +1,110 @@
+{
+  "timestamp_utc": "2026-10-14T11:30:00Z",
+  "files": {
+    "C:/Users/joshs/ai-rules/global-rules.md": {
+      "bytes": 82148,
+      "sha256": "fe5a6b118c222c9c87f00024829ad4f9ff7d3ea30b0400d5aa540eeb1eb38010",
+      "delta_bytes": 5430
+    },
+    "C:/Users/joshs/ai-rules/core.md": {
+      "bytes": 11642,
+      "sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "delta_bytes": -744
+    },
+    "C:/Users/joshs/ai-rules/working-rules.md": {
+      "bytes": 61319,
+      "sha256": "5ffd3009df244da224e3fc048e16335cfd7610d6f7523c2c0dfbeadb664ab646",
+      "delta_bytes": 5359
+    },
+    "C:/Users/joshs/ai-rules/cursor-user-rules.txt": {
+      "bytes": 11642,
+      "sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "delta_bytes": -744
+    },
+    "C:/Users/joshs/ai-rules/adapter-manifest.json": {
+      "bytes": 72994,
+      "sha256": "fb621fe95831cfbcc177c6252f5da167bf37d4d6b6068a9222ccee864a4add28",
+      "delta_bytes": 1630
+    },
+    "C:/Users/joshs/ai-rules/check-rules-freshness.py": {
+      "bytes": 11470,
+      "sha256": "6a9dd66d7be0af5776b7de65337acf6692a0dc219a1df990c3e47861cbd4f92b",
+      "delta_bytes": 1399
+    },
+    "C:/Users/joshs/ai-rules/README.md": {
+      "bytes": 12753,
+      "sha256": "f59086c4339c25177e0aebefc79ebe72e13138f56c159ccf0e0e18fd0a73ba65",
+      "delta_bytes": 252
+    },
+    "C:/Users/joshs/ai-rules/MAINTENANCE.md": {
+      "bytes": 8192,
+      "sha256": "201eeba230bc49163cacdb32b2577e5889febaadd3928ca127a21989e03f5c6a",
+      "delta_bytes": -88
+    },
+    "C:/Users/joshs/ai-rules/rule-crosswalk-2026-10-01.csv": {
+      "bytes": 63436,
+      "sha256": "6138cb07a597f385a74372e351101beac69004872fa5543b8b7b0d90af13533b",
+      "delta_bytes": 0
+    },
+    "C:/Users/joshs/.claude/CLAUDE.md": {
+      "bytes": 7585,
+      "sha256": "f964041a3cf2a02cfce3aeb64766965ff5bd151e0800f9e9a7148fa9db40f25e",
+      "delta_bytes": -745
+    },
+    "C:/Users/joshs/.claude/development-system.md": {
+      "bytes": 47302,
+      "sha256": "bb073c131c23ab3941f77b3d7136703dc15ea7e3fe600b65bab9c1f510eb24ba",
+      "delta_bytes": 433
+    },
+    "C:/Users/joshs/.codex/AGENTS.md": {
+      "bytes": 17100,
+      "sha256": "9eb7b601b558e2fbcb4a38a8034c2513b45a249bd7eaf718b0bf3b2e78576ee6",
+      "delta_bytes": -2815
+    },
+    "C:/Users/joshs/.gemini/GEMINI.md": {
+      "bytes": 12865,
+      "sha256": "0e0d1cbcd52ab4c0b487008a2b07bd56848e62d7f13ce134f39c69c795eed17d",
+      "delta_bytes": -744
+    },
+    "C:/Users/joshs/.gemini/config/GEMINI.md": {
+      "bytes": 2561,
+      "sha256": "c1880053a1420db35c1685a752a903be3d6f4e0d33f954a3bb3e9a5d6aa2c211",
+      "delta_bytes": 0
+    },
+    "C:/Users/joshs/.gemini/config/rules/josh-protection-notes.md": {
+      "bytes": 660,
+      "sha256": "3f0e3eccd8a007cfd73d4f72d6dda6c2c16e2a84ff492e20a05baae6108de2eb",
+      "delta_bytes": 142
+    },
+    "C:/Users/joshs/.gemini/config/skills/collaboration-policy/SKILL.md": {
+      "bytes": 61807,
+      "sha256": "9b2509dc5aaadbc9f953e57cc977ae7ffb532ed93caa414e86474a7a65e8a2e1",
+      "delta_bytes": 5359
+    },
+    "C:/Users/joshs/.config/opencode/AGENTS.md": {
+      "bytes": 12162,
+      "sha256": "ae5f95bab3951c4df816075ef437b9628b50168bd3254cd72701122fe9fcf71c",
+      "delta_bytes": -744
+    },
+    "C:/Users/joshs/.copilot/copilot-instructions.md": {
+      "bytes": 12095,
+      "sha256": "fcf85aff2c39ecbcab670eb1088664e0ec7b6a84072ca72efc25f7f31ad04e9a",
+      "delta_bytes": -744
+    },
+    "C:/Users/joshs/.trae/user_rules/josh-shared-core.md": {
+      "bytes": 12148,
+      "sha256": "19ddce88c5051c562808a55fae39558f9c0e7a526c6354e841d6250cf0d7cafd",
+      "delta_bytes": -744
+    },
+    "C:/Users/joshs/.commandcode/AGENTS.md": {
+      "bytes": 12014,
+      "sha256": "6f6cc0aa6fe6a3cda503422a472f016909182bd23cbb7796588d211e16b1f65c",
+      "delta_bytes": -744
+    },
+    "C:/Users/joshs/LocalNotes/BasicMemory/coding-runtime/MEMORY.md": {
+      "bytes": 4945,
+      "sha256": "555cb5958c0f7e6189bba428570b8a41a8ece11a0b117c14291e5767121b8855",
+      "delta_bytes": 830
+    }
+  }
+}

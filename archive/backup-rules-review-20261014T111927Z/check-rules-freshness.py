@@ -1,0 +1,157 @@
+"""Read-only selected-rule hashes, generation, native adapters and import checks.
+
+No shell execution, network, model/provider calls, configuration reads or writes.
+Exit 0: equal with explicit loading gaps; 1: drift; 2: blocked/invalid structure.
+"""
+from pathlib import Path
+import datetime
+import hashlib
+import json
+import sys
+
+root = Path(__file__).resolve().parent
+home = Path('C:/Users/joshs')
+sha = lambda data: hashlib.sha256(data).hexdigest()
+result = {'checked_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+          'read_only': True, 'provider_called': False, 'network_called': False,
+          'writes_performed': False, 'shell_executed': False, 'files': [],
+          'generation_checks': [], 'managed_blocks': [], 'native_imports': [],
+          'pending': []}
+
+
+def normal(data):
+    return data.replace(b'\r\n', b'\n').rstrip(b'\n')
+
+
+def between(data, begin, end, prefix=False):
+    lines = data.replace(b'\r\n', b'\n').splitlines(keepends=True)
+    starts = [i for i, line in enumerate(lines)
+              if (line.startswith(begin) if prefix else line.rstrip(b'\n') == begin)]
+    finishes = [i for i, line in enumerate(lines) if line.rstrip(b'\n') == end]
+    if len(starts) != 1 or len(finishes) != 1 or starts[0] >= finishes[0]:
+        raise ValueError('Missing, repeated or reversed managed markers')
+    body = b''.join(lines[starts[0] + 1:finishes[0]])
+    if not body.strip():
+        raise ValueError('Empty managed section')
+    return body, lines[starts[0]].rstrip(b'\n')
+
+
+try:
+    manifest = json.loads((root / 'adapter-manifest.json').read_text(encoding='utf-8'))
+    known = [root / n for n in ['global-rules.md', 'core.md', 'working-rules.md',
+        'README.md', 'sync.sh', 'rule-crosswalk-2026-10-01.csv',
+        'cursor-user-rules.txt', 'check-rules-freshness.py', 'claude-core-import.md',
+        'MAINTENANCE.md', 'codex-subagent-rule.md',
+        'daily-rules-check.ps1', 'test-daily-rules-check.ps1',
+        'generate-public-rules.py', 'test-public-rules.py',
+        'public/shared-working-rules.md', 'public/shared-context-and-memory.md']]
+    known += [home / n for n in ['.claude/CLAUDE.md', '.codex/AGENTS.md',
+        '.gemini/GEMINI.md', '.config/opencode/AGENTS.md',
+        '.copilot/copilot-instructions.md', '.trae/user_rules/josh-shared-core.md',
+        '.commandcode/AGENTS.md', '.gemini/config/GEMINI.md',
+        '.gemini/config/rules/josh-protection-notes.md',
+        '.gemini/config/skills/collaboration-policy/SKILL.md',
+        '.codex/project-handoffs/operating-preferences/README.md']]
+    known += [Path('D:/Repos/Caring-contacts') / n for n in ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md']]
+    known += [Path('D:/Repos/Shared-AI') / n for n in ['README.md', 'AGENTS.md',
+        'docs/shared-rules.md', 'docs/repositories.md', 'workflows/rule-maintenance.md',
+        'templates/task-brief.md', 'templates/project-config.example.md']]
+    allowed = {str(p).replace('\\', '/').lower() for p in known}
+
+    def read(path):
+        path = Path(path)
+        if str(path).replace('\\', '/').lower() not in allowed:
+            raise ValueError('Outside selected ordinary instruction/document allowlist')
+        if path.stat().st_size > 2_000_000:
+            raise ValueError('Selected file exceeds bounded read size')
+        return path.read_bytes()
+
+    for item in manifest['tracked_files']:
+        try:
+            result['files'].append({'path': item['path'],
+                'matches_recorded_hash': sha(read(item['path'])) == item['sha256']})
+        except (OSError, ValueError) as exc:
+            result['files'].append({'path': item['path'], 'blocked': type(exc).__name__})
+
+    master = read(root / 'global-rules.md')
+    for section, filename in [('core', 'core.md'), ('detail', 'working-rules.md')]:
+        wanted, _ = between(master, ('<!-- BEGIN:global-rules-' + section + ' -->').encode(),
+                             ('<!-- END:global-rules-' + section + ' -->').encode())
+        result['generation_checks'].append({'path': str(root / filename),
+            'matches_source_section': normal(read(root / filename)) == normal(wanted)})
+    blocks = [('.claude/CLAUDE.md', 'josh-rules-core', 'claude-core-import.md'),
+        ('.codex/AGENTS.md', 'josh-rules-core', 'core.md'),
+        ('.gemini/GEMINI.md', 'josh-rules-core', 'core.md'),
+        ('.config/opencode/AGENTS.md', 'josh-rules-core', 'core.md'),
+        ('.copilot/copilot-instructions.md', 'josh-rules-core', 'core.md'),
+        ('.trae/user_rules/josh-shared-core.md', 'josh-rules-core', 'core.md'),
+        ('.commandcode/AGENTS.md', 'josh-rules-core', 'core.md'),
+        ('.gemini/config/skills/collaboration-policy/SKILL.md', 'josh-rules-reference', 'working-rules.md'),
+        ('.codex/AGENTS.md', 'codex-subagent-allocation', 'codex-subagent-rule.md')]
+    for target, name, source in blocks:
+        path = home / target
+        body, marker = between(read(path), ('<!-- BEGIN:' + name + ' ').encode(),
+                                ('<!-- END:' + name + ' -->').encode(), prefix=True)
+        if name.startswith('josh-rules-'):
+            expected = ('<!-- BEGIN:' + name + ' (generated from C:/Users/joshs/ai-rules/global-rules.md by sync.sh; edit that file, not this block) -->').encode()
+        else:
+            expected = ('<!-- BEGIN:' + name + ' (copied from C:/Users/joshs/ai-rules/' + source + ' by sync.sh; edit that file, not this block) -->').encode()
+        result['managed_blocks'].append({'path': str(path), 'name': name,
+            'matches_managed_source': normal(body) == normal(read(root / source)),
+            'marker_matches': marker == expected})
+    result['generation_checks'].append({'path': str(root / 'cursor-user-rules.txt'),
+        'matches_source_section': normal(read(root / 'cursor-user-rules.txt')) == normal(read(root / 'core.md')),
+        'gui_applied': False})
+    # These exact native imports are ordinary instruction files, not settings or grants.
+    result['native_imports'].append({'client': 'Claude Code',
+        'path': str(root / 'claude-core-import.md'), 'target': str(root / 'core.md'),
+        'syntax_valid': normal(read(root / 'claude-core-import.md')) == b'@C:/Users/joshs/ai-rules/core.md',
+        'target_exists': (root / 'core.md').is_file(), 'native_session_verified': False})
+    protection = read(home / '.gemini/config/rules/josh-protection-notes.md').decode('utf-8')
+    result['native_imports'].append({'client': 'Antigravity Hub / IDE',
+        'path': str(home / '.gemini/config/rules/josh-protection-notes.md'),
+        'target': str(home / '.gemini/config/GEMINI.md'),
+        'syntax_valid': protection.startswith('---\ntrigger: always_on\n') and
+            '@[Existing Antigravity protection notes](../GEMINI.md)' in protection,
+        'target_exists': (home / '.gemini/config/GEMINI.md').is_file(),
+        'expanded_bytes': len(protection.encode()) + len(read(home / '.gemini/config/GEMINI.md')),
+        'native_session_verified': False})
+    retired = manifest.get('retired_rule_paths', [])
+    retired_allowed = {str(home / '.codex/project-handoffs/operating-preferences' / n).replace('\\', '/').lower()
+        for n in ['automatic-execution-policy-20260913.md', 'contextual-judgment-playbook-20260913.md']}
+    if not isinstance(retired, list) or any(not isinstance(p, str) or
+        p.replace('\\', '/').lower() not in retired_allowed for p in retired):
+        raise ValueError('Retirement metadata outside the exact approved local-file allowlist')
+    result['retired_paths'] = [{'path': p, 'absent_from_old_path': not Path(p).exists()} for p in retired]
+    # Review old-path references only in known active native/global instructions.
+    scan_paths = [root / 'global-rules.md', root / 'core.md', root / 'working-rules.md']
+    scan_paths += [home / t for t, _, _ in blocks] + [home / '.gemini/config/GEMINI.md', home / '.gemini/config/rules/josh-protection-notes.md']
+    bad = []
+    for path in set(scan_paths):
+        text = read(path).decode('utf-8').replace('\\', '/').lower()
+        for old in retired:
+            if old.replace('\\', '/').lower() in text:
+                bad.append({'file': str(path), 'retired_reference': old})
+    result['active_references_to_retired_paths'] = bad
+    mirror = manifest['remote_mirror']
+    if mirror.get('retired') is True:
+        result['recorded_mirror'] = {'library_file_id': mirror['library_file_id'], 'retired': True,
+            'retired_utc': mirror.get('retired_utc'), 'recorded_source_hash_matches_local_master': None, 'remote_queried': False}
+    else:
+        result['recorded_mirror'] = {'library_file_id': mirror['library_file_id'], 'version': mirror['version'],
+            'recorded_source_hash_matches_local_master': mirror['source_master_sha256'] == sha(master), 'remote_queried': False}
+    result['pending'] = manifest['loading_gaps']
+    result['adoption_policy'] = 'Standing authorization covers explicit requested non-security rules and checked stable scoped facts; proposals/material conflicts/access changes still require owner decisions. Checker never adopts or writes.'
+    blocked = any('blocked' in r for r in result['files'])
+    drift = any(r.get('matches_recorded_hash') is False for r in result['files']) or any(
+        not r['matches_source_section'] for r in result['generation_checks']) or any(
+        not r['matches_managed_source'] or not r['marker_matches'] for r in result['managed_blocks']) or any(
+        not r['syntax_valid'] or not r['target_exists'] for r in result['native_imports']) or any(
+        not r['absent_from_old_path'] for r in result['retired_paths']) or bool(bad) or result['recorded_mirror']['recorded_source_hash_matches_local_master'] is False
+    code = 2 if blocked else 1 if drift else 0
+    result['status'] = ['equal-with-explicit-loading-gaps', 'drift-owner-action-required', 'blocked'][code]
+except (OSError, ValueError, KeyError, UnicodeError) as exc:
+    code = 2
+    result.update(status='blocked', blocker=type(exc).__name__)
+print(json.dumps(result, indent=2))
+sys.exit(code)
