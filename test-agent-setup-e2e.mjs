@@ -244,6 +244,14 @@ console.log('\n== Deletion guard expected results (in-process; includes the 2026
     g('allow', 'exec_command', { cmd: "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: src/a.ts\n@@\n+rm -rf is mentioned in a comment\n*** End Patch\nPATCH", workdir: 'D:/Repos/Ward-Flow' }, PLAIN, 'shell apply_patch here-document body is content'),
     g('deny', 'exec_command', { cmd: "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: src/a.ts\n*** End Patch\nPATCH\nrm -rf " + WT + '/a' }, PLAIN, 'deletion after a shell apply_patch here-document'),
     g('deny', 'Bash', { command: `echo x\n*** Begin Patch\nrm -rf ${WT}/a\n*** End Patch` }, PLAIN, 'fake patch block cannot hide a shell deletion'),
+    // Third review pass (here-document tricks)
+    g('deny', 'exec_command', { cmd: `apply_patch <<END-PATCH\n*** Begin Patch\n*** End Patch\nEND-PATCH\nrm -rf ${WT}/old` }, PLAIN, 'hyphenated heredoc terminator'),
+    g('deny', 'exec_command', { cmd: `apply_patch <<A ; bash <<B\n*** Begin Patch\n*** End Patch\nA\nrm -rf ${WT}/old\nB` }, PLAIN, 'two heredocs on one line'),
+    g('deny', 'exec_command', { cmd: `echo apply_patch; bash <<EOF\nrm -rf ${WT}/old\nEOF` }, PLAIN, 'apply_patch named but not the heredoc owner'),
+    g('deny', 'exec_command', { cmd: `: apply_patch && sh <<'EOF'\nrm -rf ${WT}/old\nEOF` }, PLAIN, 'apply_patch before another heredoc command'),
+    g('deny', 'apply_patch', { command: '*** Begin Patch\n  *** Delete File: D:/Repos/Ward-Flow/docs/handover.md\n*** End Patch' }, PLAIN, 'indented patch header'),
+    g('deny', 'apply_patch', { input: '*** Begin Patch\n*** Delete File: D:/Repos/Ward-Flow/docs/handover.md\n*** End Patch' }, PLAIN, 'patch under input, not command'),
+    g('deny', 'Bash', { command: 'git -C D:/Repos/Ward-Flow apply <<EOF\ndiff --git a/docs/h.md b/docs/h.md\ndeleted file mode 100644\nEOF' }, PLAIN, 'git apply deletion diff'),
     // Kept on purpose: anything destructive run from inside a Ward checkout asks first
     g('deny', 'Bash', { command: 'rm -rf .next' }, WARD, 'deletion inside a Ward checkout still asks (by design)'),
   ];

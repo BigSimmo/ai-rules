@@ -24,7 +24,9 @@ const DESTRUCTIVE = new RegExp([
   String.raw`git\s+push\s[^;&|]*\s:\S`, String.raw`git\s+update-ref\s+-d`,
   String.raw`find\s[^;&|]*-delete`, String.raw`find\s[^;&|]*-exec\s+rm`, String.raw`truncate\s+-s\s*0`,
   // Codex apply_patch deletes and renames files with these header lines.
-  String.raw`^\*\*\*\s+(Delete File|Move to):`,
+  String.raw`^\s*\*\*\*\s+(Delete File|Move to):`,
+  // `git apply` diffs say the same thing in git's own words.
+  String.raw`^\s*deleted file mode\s`, String.raw`^\s*rename (from|to)\s`,
   String.raw`(^|\s)mv\s`,
   String.raw`\[(System\.)?IO\.(Directory|File)\]::(Delete|Move)`, String.raw`robocopy[^;&|]*/(mir|purge|mov|move)(\s|$)`,
   'rimraf', 'rmtree', 'rmSync', 'rmdirSync', 'unlinkSync', 'renameSync',
@@ -83,12 +85,14 @@ function stripPatchBodies(text, wholeIsPatch) {
   let terminator = wholeIsPatch ? '\u0000never' : null;
   return lines(text).map(line => {
     if (terminator === null) {
-      const heredoc = /apply_patch\b.*<<-?\s*(["']?)([A-Za-z_][A-Za-z0-9_]*)\1/.exec(line);
-      if (heredoc) terminator = heredoc[2];
+      // apply_patch must be the command word that owns the here-document, the line must hold
+      // exactly one `<<`, and the WORD is everything up to whitespace or a quote (END-PATCH too).
+      const heredoc = line.split('<<').length === 2 && /(^|[;&|(]\s*)apply_patch\s*<<-?\s*(["']?)([^\s'"]+)\2/.exec(line);
+      if (heredoc) terminator = heredoc[3];
       return line;
     }
     if (!wholeIsPatch && line.trim() === terminator) { terminator = null; return line; }
-    return /^\*\*\*\s/.test(line) ? line : '';
+    return /^\s*\*\*\*\s/.test(line) ? line : '';
   }).join('\n');
 }
 const perLine = (text, fn) => lines(text).map(fn).join('\n');
@@ -113,7 +117,9 @@ export function protectDecision(raw) {
   let commandText = '';
   let structured = false;
   if (parsed) {
-    for (const key of ['command', 'script', 'cmd', 'code', 'shell', 'powershell']) {
+    // Codex documents the patch under `command`; `input` and `patch` are read too in case a version differs.
+    const keys = ['command', 'script', 'cmd', 'code', 'shell', 'powershell', ...(toolName === 'apply_patch' ? ['input', 'patch'] : [])];
+    for (const key of keys) {
       if (present(input[key])) { commandText = jqText(input[key]); break; }
     }
     // Windows-MCP `Type` can type into a terminal window, so its text is read as a command line.

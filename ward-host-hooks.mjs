@@ -13,7 +13,8 @@ export function parsePayload(raw) {
 }
 function stdin() { try { const raw = readFileSync(0, 'utf8'); return raw.length <= 2_000_000 ? parsePayload(raw) : null; } catch { return null; } }
 function git(dir, args) {
-  try { return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore','pipe','ignore'], timeout: 1200, maxBuffer: 128_000, env: {...process.env, GIT_OPTIONAL_LOCKS:'0'} }).trim(); } catch { return ''; }
+  // 2.5 s (was 1.2 s): on a fully loaded PC git took longer, and the context silently vanished.
+  try { return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore','pipe','ignore'], timeout: 2500, maxBuffer: 128_000, env: {...process.env, GIT_OPTIONAL_LOCKS:'0'} }).trim(); } catch { return ''; }
 }
 export function wardIdentity(dir) {
   if (!dir || typeof dir !== 'string') return {ward:false,dedicated:false};
@@ -22,7 +23,7 @@ export function wardIdentity(dir) {
   const dedicated = fetch.length>0 && push.length>0 && fetch.every(url=>WARD_URL.test(url)) && push.every(url=>WARD_URL.test(url));
   if (dedicated) {
     let historyVerified=false;
-    try { execFileSync('git',['-C',dir,'merge-base','--is-ancestor',WARD_HISTORY_ANCHOR,'HEAD'],{stdio:'ignore',timeout:1200,env:{...process.env,GIT_OPTIONAL_LOCKS:'0'}});historyVerified=true; } catch {}
+    try { execFileSync('git',['-C',dir,'merge-base','--is-ancestor',WARD_HISTORY_ANCHOR,'HEAD'],{stdio:'ignore',timeout:2500,env:{...process.env,GIT_OPTIONAL_LOCKS:'0'}});historyVerified=true; } catch {}
     return {ward:true,dedicated:true,historyVerified};
   }
   const top = git(dir,['rev-parse','--show-toplevel']);
@@ -135,9 +136,15 @@ export function assessModel(payload,host,allowInherited=false) {
   }
   return null; // Unsupported host/tool payload is not enforcement proof.
 }
+// One git call for folder, commit and branch (was three): each git start costs ~1 s on a busy PC.
+function headInfo(dir) {
+  const [top,sha,branch]=git(dir,['rev-parse','--show-toplevel','HEAD','--abbrev-ref','HEAD']).split(/\r?\n/);
+  if(top&&/^[0-9a-f]{40}$/.test(sha??''))return {top,sha:sha.slice(0,8),branch:branch||'unknown'};
+  const onlyTop=git(dir,['rev-parse','--show-toplevel']); // e.g. a repository with no commits yet
+  return {top:onlyTop,sha:'unknown',branch:'unknown'};
+}
 export function ownershipContext(payload) {
-  const cwd=typeof payload?.cwd==='string'?payload.cwd:process.cwd();const top=git(cwd,['rev-parse','--show-toplevel']);if(!top)return '';
-  const branch=git(cwd,['rev-parse','--abbrev-ref','HEAD'])||'unknown';const sha=git(cwd,['rev-parse','--short','HEAD'])||'unknown';
+  const cwd=typeof payload?.cwd==='string'?payload.cwd:process.cwd();const {top,branch,sha}=headInfo(cwd);if(!top)return '';
   let banner='';try{banner=readFileSync('C:/Users/joshs/.claude/worktree-ownership.md','utf8').split(/\r?\n/)[0];}catch{}
   return ['WORKTREE COORDINATION (read-only advisory; snapshot, not ownership proof)',`Worktree: ${top}; branch: ${branch} @ ${sha}.`,banner,'Check current project instructions, exact active file claims and relevant peer changes before writing. Mere file existence on another branch is not ownership or a conflict. Coordinate an owner release or scoped takeover for true overlap; preserve unrelated work/processes. Reuse the existing sign-out/receipt routes; create no competing registry.'].filter(Boolean).join('\n');
 }
@@ -153,7 +160,7 @@ export function wardContext(payload,manual=false) {
     const comparison=tip?`Historical line: ${line}; behind: ${git(cwd,['rev-list','--count',`HEAD..${line}`])||'unknown'}; ahead: ${git(cwd,['rev-list','--count',`${line}..HEAD`])||'unknown'}`:'Historical comparison line unavailable.';
     return `LEGACY DATABASE WARD COMPARISON (local, read-only)\nWorktree: ${top}; branch: ${branch}\n${comparison}\nNo merge or relocation is required by this report. Follow current owner/project instructions.`;
   }
-  const branch=git(cwd,['rev-parse','--abbrev-ref','HEAD'])||'unknown';const sha=git(cwd,['rev-parse','--short','HEAD'])||'unknown';
+  const {branch,sha}=headInfo(cwd);
   return `WARD FLOW DEDICATED REPOSITORY (local read-only snapshot)\nBranch: ${branch} @ ${sha}; all fetch/push URLs match BigSimmo/Ward-Flow; cached reviewed-history anchor ${id.historyVerified?'verified':'unverified (do not infer checkout/history readiness)'}.\nComplete the requested audit/preview/local stage with its required evidence. Integration, publication and providers need separate applicable authority/evidence. No retired Database fold or home-folder action is required.\nNative host loading/routing beyond this observed output remains unverified.`;
 }
 const direct=process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href;
