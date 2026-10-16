@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 daily-rules-check.log
 .daily-check-chat-preferences.sha256
+error.log

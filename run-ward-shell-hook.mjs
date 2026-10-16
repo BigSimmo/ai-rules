@@ -1,54 +1,85 @@
 #!/usr/bin/env node
-// Windows hook bridge: invoke the existing protection/advisory scripts through Git Bash.
+// One Node process per hook event for Claude Code and Codex on Windows.
 // Input remains data. No payload command is evaluated and no new permission is granted.
+//
+//   node run-ward-shell-hook.mjs guard   <claude|codex>   PreToolUse: deletion guard + Ward boundary
+//   node run-ward-shell-hook.mjs session <claude|codex>   SessionStart: ownership + Ward context
+//   node run-ward-shell-hook.mjs <legacy-target>          Codex targets kept for compatibility
+//
+// The deletion guard runs in-process (protect-ward-flow.mjs, ~1 ms). Its Bash reference copy,
+// ~/.claude/hooks/protect-ward-flow.sh, is no longer spawned: it took 2-7 s per checked command,
+// and bare `bash` on this PC is WSL's bash, which cannot read C:/ paths (a bare call fails open).
 import { readFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
-const scripts = new Set([
-  "protect-ward-flow",
-  "require-subagent-model",
-  "session-start-ownership",
-  "ward-fold-debt",
-]);
-const script = process.argv[2];
-if (!scripts.has(script) || process.argv.length !== 3) {
+import { protectDecision } from "file:///C:/Users/joshs/ai-rules/protect-ward-flow.mjs";
+
+// Loaded on demand, so a fault in the boundary module cannot take the deletion guard down with it.
+let hostHooks;
+async function host() {
+  hostHooks ??= await import("file:///C:/Users/joshs/ai-rules/ward-host-hooks.mjs");
+  return hostHooks;
+}
+const parsePayload = raw => {
+  try {
+    const value = JSON.parse(raw || "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+};
+
+async function codexPermits() {
+  try {
+    const mod = await import("file:///C:/Users/joshs/.codex/hooks/ward-boundary.mjs");
+    return { permitsRailway: mod.scopedRailway, permitsSupabase: mod.scopedSupabase };
+  } catch {
+    return {}; // No grant file or module: the conservative boundary applies.
+  }
+}
+
+function emit(event, { deny, context } = {}) {
+  if (!deny && !context) return;
+  const output = { hookEventName: event };
+  if (deny) {
+    output.permissionDecision = "deny";
+    output.permissionDecisionReason = deny;
+  }
+  if (context) output.additionalContext = context;
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: output }) + "\n");
+}
+
+async function main() {
+  const [target, hostArg] = process.argv.slice(2);
+  const raw = readFileSync(0, "utf8");
+  // A huge payload is a file write or a big MCP result, not a shell command: allow it rather than
+  // block every large edit (exit 2 used to block it).
+  if (Buffer.byteLength(raw) > 32 * 1024 * 1024) return;
+  const hostName = hostArg ?? "codex";
+  if (!["claude", "codex"].includes(hostName)) {
+    process.stderr.write("Unknown Ward hook host\n");
+    process.exit(2);
+  }
+  const payload = parsePayload(raw);
+
+  if (target === "guard" || target === "protect-ward-flow") {
+    const protectDeny = protectDecision(raw);
+    if (protectDeny) return emit("PreToolUse", { deny: protectDeny });
+    if (target === "protect-ward-flow") return;
+    const permits = hostName === "codex" ? await codexPermits() : {};
+    return emit("PreToolUse", { deny: (await host()).assessBoundary(payload, hostName, permits) });
+  }
+  const { assessModel, ownershipContext, wardContext } = await host();
+  if (target === "session") {
+    const context = [ownershipContext(payload), wardContext(payload)].filter(Boolean).join("\n\n");
+    return emit("SessionStart", { context });
+  }
+  if (target === "session-start-ownership") return emit("SessionStart", { context: ownershipContext(payload) });
+  if (target === "ward-fold-debt") return emit("SessionStart", { context: wardContext(payload) });
+  if (target === "require-subagent-model") {
+    return emit("PreToolUse", assessModel(payload, hostName, process.env.CLAUDE_ALLOW_INHERITED_MODEL === "1") || {});
+  }
   process.stderr.write("Unknown Ward hook bridge target\n");
   process.exit(2);
 }
-const input = readFileSync(0, "utf8");
-if (Buffer.byteLength(input) > 1024 * 1024) {
-  process.stderr.write("Ward hook payload exceeds the bounded bridge input\n");
-  process.exit(2);
-}
-const DESTRUCTIVE_STEMS =
-  /rm|shred|unlink|del|erase|remove|prune|branch|clean|reset|checkout|restore|push|update-ref|find|truncate|mv|move|rename|trash|purge/i;
-const PROTECTED_STEMS =
-  /ward|worktree|nostalgic-vaughan|pr-2390-fix|care|development-system|claude-work|d--repos-database|outstanding-issues/i;
-if (
-  script === "protect-ward-flow" &&
-  !input.includes("\\u") &&
-  !input.includes("\\U") &&
-  (!DESTRUCTIVE_STEMS.test(input) || !PROTECTED_STEMS.test(input))
-) {
-  process.exit(0);
-}
-const directAdapters = {
-  "require-subagent-model": "model",
-  "session-start-ownership": "ownership",
-  "ward-fold-debt": "ward-context",
-};
-const adapter = directAdapters[script];
-const result = adapter
-  ? spawnSync(
-      process.execPath,
-      ["C:/Users/joshs/ai-rules/ward-host-hooks.mjs", "--host", "codex", "--adapter", adapter],
-      { input, encoding: "utf8", timeout: 15_000, maxBuffer: 1024 * 1024, windowsHide: true },
-    )
-  : spawnSync(
-      "C:/Program Files/Git/bin/bash.exe",
-      [`C:/Users/joshs/.codex/hooks/${script}.sh`],
-      { input, encoding: "utf8", timeout: 15_000, maxBuffer: 1024 * 1024, windowsHide: true },
-    );
-if (result.stdout) process.stdout.write(result.stdout);
-if (result.stderr) process.stderr.write(result.stderr);
-if (result.error) process.stderr.write(`Ward hook launch failed: ${result.error.code ?? "unknown"}\n`);
-process.exit(result.status ?? 2);
+
+const direct = process.argv[1] && /run-ward-shell-hook\.mjs$/i.test(process.argv[1].replaceAll("\\", "/"));
+if (direct) await main();

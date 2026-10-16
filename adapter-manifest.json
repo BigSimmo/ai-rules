@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-16.1",
-    "sha256": "fe5a6b118c222c9c87f00024829ad4f9ff7d3ea30b0400d5aa540eeb1eb38010",
-    "core_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+    "sha256": "f1c9c58c98ea4889ea8507d4940f1a7751db61cb91310d0c3fb172100b9a8e05",
+    "core_sha256": "c98d0a9ef986c529095b1d7962fb4692493b5a388f270dfbd340ba74c8164786",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "5ffd3009df244da224e3fc048e16335cfd7610d6f7523c2c0dfbeadb664ab646"
+    "detail_sha256": "696f3a527883ffc6c8a1978876520ce4b7bffb5c7ec33d677a9f48b817dff137"
   },
   "remote_mirror": {
     "library_file_id": "libfile_a8d8f88c2d888191ae74d9af0dde5125",
@@ -31,7 +31,7 @@
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
       "installed_version_observation": "extension CLI0.155.0-alpha.16.3; desktop0.147",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
-      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "shared_block_sha256": "c98d0a9ef986c529095b1d7962fb4692493b5a388f270dfbd340ba74c8164786",
       "source_master_version": "2026-10-14.1",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Global plus ancestor/project/nested AGENTS within configured document budget; fresh profile/home may differ.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
@@ -59,7 +59,7 @@
       "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
       "installed_version_observation": "2.1.250",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
-      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "shared_block_sha256": "c98d0a9ef986c529095b1d7962fb4692493b5a388f270dfbd340ba74c8164786",
       "source_master_version": "2026-10-14.1",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. User CLAUDE plus current project CLAUDE imports and scoped directory guidance; preserve legitimate @AGENTS.md wrappers for this version.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
@@ -89,7 +89,7 @@
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
       "installed_version_observation": "0.46.0",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
-      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "shared_block_sha256": "c98d0a9ef986c529095b1d7962fb4692493b5a388f270dfbd340ba74c8164786",
       "source_master_version": "2026-10-14.1",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Global/environment/JIT GEMINI by default; context filenames can vary; inspected root project GEMINI absent. Actual affected session unknown.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
@@ -113,7 +113,7 @@
       "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
       "installed_version_observation": "1.18.18",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
-      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "shared_block_sha256": "c98d0a9ef986c529095b1d7962fb4692493b5a388f270dfbd340ba74c8164786",
       "source_master_version": "2026-10-14.1",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Use native user AGENTS and current project/scoped instructions; preserved native user AGENTS prevents Claude-global fallback.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
@@ -138,7 +138,7 @@
       "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
       "installed_version_observation": "1.1.5 package metadata",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
-      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "shared_block_sha256": "c98d0a9ef986c529095b1d7962fb4692493b5a388f270dfbd340ba74c8164786",
       "source_master_version": "2026-10-14.1",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Use current CLI host hierarchy and applicable repository/custom instructions; VS Code profiles have distinct extension routes.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
@@ -164,7 +164,7 @@
       "path": "C:\\Users\\joshs\\.trae\\user_rules\\josh-shared-core.md",
       "installed_version_observation": "3.5.104; framework1.107.1",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
-      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "shared_block_sha256": "c98d0a9ef986c529095b1d7962fb4692493b5a388f270dfbd340ba74c8164786",
       "source_master_version": "2026-10-14.1",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Global user_rules adapter with retained metadata; applicable workspace/file rules retain scope.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
@@ -188,7 +188,7 @@
       "path": "C:\\Users\\joshs\\.commandcode\\AGENTS.md",
       "installed_version_observation": "CLI1.28.1; desktop0.1.44",
       "version_provenance": "Bounded executable/package metadata observed 2026-10-01; not a fresh provider/GUI test",
-      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "shared_block_sha256": "c98d0a9ef986c529095b1d7962fb4692493b5a388f270dfbd340ba74c8164786",
       "source_master_version": "2026-10-14.1",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Enterprise plus user then project/scoped memory; long reference is on-demand; no paid/main-model authority.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
@@ -211,7 +211,7 @@
       "client": "Antigravity2.18.1 / IDE2.5.5",
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
       "additional_native_path": "C:\\Users\\joshs\\.gemini\\config\\GEMINI.md",
-      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "shared_block_sha256": "c98d0a9ef986c529095b1d7962fb4692493b5a388f270dfbd340ba74c8164786",
       "source_master_version": "2026-10-14.1",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Current official docs support project AGENTS/GEMINI and scoped rules; 24KB single-file/aggregate budgets can affect large project chains. Native session/version confirmation pending.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
@@ -233,7 +233,7 @@
       "client": "Cursor3.22.12",
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
       "source_master_version": "2026-10-14.1",
-      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "shared_block_sha256": "c98d0a9ef986c529095b1d7962fb4692493b5a388f270dfbd340ba74c8164786",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Supported User Rules UI plus project rules; Agent Chat scope, not Tab/Inline.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -252,7 +252,7 @@
       "client": "OpenChamber npm1.18.2",
       "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
       "source_master_version": "2026-10-14.1",
-      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "shared_block_sha256": "c98d0a9ef986c529095b1d7962fb4692493b5a388f270dfbd340ba74c8164786",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Reuse underlying OpenCode adapter after confirming actual runtime/home; desktop may bundle a different runtime.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -270,7 +270,7 @@
       "client": "VS Code1.139.1",
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
       "source_master_version": "2026-10-14.1",
-      "shared_block_sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
+      "shared_block_sha256": "c98d0a9ef986c529095b1d7962fb4692493b5a388f270dfbd340ba74c8164786",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Installed Codex extension uses Codex harness; no generic VS Code rule loader.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
       "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
@@ -293,15 +293,15 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "cc51220ef6d0afe15e6f3209252dfff1a86a58097eb9c5845459cff5f94ca451"
+      "sha256": "f1c9c58c98ea4889ea8507d4940f1a7751db61cb91310d0c3fb172100b9a8e05"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e"
+      "sha256": "c98d0a9ef986c529095b1d7962fb4692493b5a388f270dfbd340ba74c8164786"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "5ffd3009df244da224e3fc048e16335cfd7610d6f7523c2c0dfbeadb664ab646"
+      "sha256": "696f3a527883ffc6c8a1978876520ce4b7bffb5c7ec33d677a9f48b817dff137"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -317,7 +317,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "sha256": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e"
+      "sha256": "c98d0a9ef986c529095b1d7962fb4692493b5a388f270dfbd340ba74c8164786"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
@@ -325,35 +325,35 @@
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
-      "sha256": "9eb7b601b558e2fbcb4a38a8034c2513b45a249bd7eaf718b0bf3b2e78576ee6"
+      "sha256": "3de69bc0b79c111d4b9923d34c8fb0f45e9f8bf6da63021f1e5a5ba6475e6bfb"
     },
     {
       "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
-      "sha256": "f964041a3cf2a02cfce3aeb64766965ff5bd151e0800f9e9a7148fa9db40f25e"
+      "sha256": "a233b53db634970d2dedebbb7e9db719f84482fa5a9048d43591bb4a62da6b15"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
-      "sha256": "0e0d1cbcd52ab4c0b487008a2b07bd56848e62d7f13ce134f39c69c795eed17d"
+      "sha256": "1ce42126bf41a57e6b0452b7bb96af7f0d0d7f998fdb30b82f7d891bb33e249a"
     },
     {
       "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
-      "sha256": "ae5f95bab3951c4df816075ef437b9628b50168bd3254cd72701122fe9fcf71c"
+      "sha256": "c538608051fd0deb960e88f6116cb1284f349fff99522a419327e49ae6765663"
     },
     {
       "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
-      "sha256": "fcf85aff2c39ecbcab670eb1088664e0ec7b6a84072ca72efc25f7f31ad04e9a"
+      "sha256": "a10e9d1dd44f67165096f384ae6c308ea62104e3deff7ea3f8b06a5efe790477"
     },
     {
       "path": "C:\\Users\\joshs\\.trae\\user_rules\\josh-shared-core.md",
-      "sha256": "19ddce88c5051c562808a55fae39558f9c0e7a526c6354e841d6250cf0d7cafd"
+      "sha256": "2d9e495a5dfd945d58e65677c305124ba1e7a628c3b183eaf7a5d7b3ec454c98"
     },
     {
       "path": "C:\\Users\\joshs\\.commandcode\\AGENTS.md",
-      "sha256": "6f6cc0aa6fe6a3cda503422a472f016909182bd23cbb7796588d211e16b1f65c"
+      "sha256": "0e88e7b86552247529504864a36175fcb99e75381f61964d1d1df567149e2b35"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
-      "sha256": "9b2509dc5aaadbc9f953e57cc977ae7ffb532ed93caa414e86474a7a65e8a2e1"
+      "sha256": "6df5ece9a90db80e9ef87ab4279f70c06fc9707cdecf0244bc16fc9f530bddb1"
     },
     {
       "path": "D:\\Repos\\Caring-contacts\\AGENTS.md",
@@ -377,7 +377,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md",
-      "sha256": "201eeba230bc49163cacdb32b2577e5889febaadd3928ca127a21989e03f5c6a"
+      "sha256": "3401cb0410faebaf837516fe31ede43c141f76e61c5a166bce2b28a8d7ed0b17"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\README.md",
@@ -817,8 +817,8 @@
     "output": "public/shared-working-rules.md",
     "approved_public_sha256": "7b9ac44d318eb3d2e2a4cc33f737c3ff900b16bfc80ee770082f994dafcaedcf",
     "reviewed_private_sections_sha256": {
-      "core": "42da42e94eea63ccdaf606fc3c8ad3df5e139265442010f0bcb0c0b99bc3a58e",
-      "detail": "34171aa40489c13e5fb246a61dfc127e9df1ce7558844505b46368b3d58d0781"
+      "core": "c98d0a9ef986c529095b1d7962fb4692493b5a388f270dfbd340ba74c8164786",
+      "detail": "8cb48432346608ecbec333ca1e9779752857c688731b09047086da1e63e0e3c3"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1057,7 +1057,7 @@
     "token_savings": "unknown; not measured",
     "next_action": "User signs in to isolated Chrome; then inspect/create/reuse correct Cloud environments, review/publish and run three bounded tasks; configure memory only through supported project-scoped authenticated routes."
   },
-  "last_updated": "2026-10-14",
+  "last_updated": "2026-10-16",
   "rules_review_upgrade_20261014": {
     "completed_utc": "2026-10-14T11:30:00Z",
     "backup_dir": "C:/Users/joshs/ai-rules/archive/backup-rules-review-20261014T111927Z",
@@ -1067,5 +1067,13 @@
     "antigravity_protection_expanded_bytes_before": 3079,
     "antigravity_protection_expanded_bytes_after": 660,
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
+  },
+  "last_manifest_refresh": {
+    "utc": "2026-10-16T07:38:30Z",
+    "reviewed": "2026-10-16 fixes for the Opus adversarial review findings 1-9 (guard hardening, launcher, docs). Public sections unchanged.",
+    "recorded_changes": [
+      "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md: c042d8b2ed4e -> 3401cb0410fa"
+    ],
+    "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   }
 }
