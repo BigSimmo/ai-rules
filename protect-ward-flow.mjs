@@ -53,17 +53,30 @@ const SHELL_SHAPED = /[Pp]ower[Ss]hell|[Bb]ash|[Ss]hell|[Ee]xec|[Tt]erminal|[Cc]
 // type into a terminal). Without this, testing the Ward app ("Removes the card from the ward-board")
 // read as a deletion.
 const NOT_DISK = /Claude_Browser|claude-in-chrome|Control_Chrome|computer-use/;
-// `git commit -m "move helper"`, `grep -rn "Remove-Item" docs`: the quoted text is data, not a command.
-// A quoted region that itself contains the other quote character is never stripped: that is how
-// `grep 'commit -m "' . && rm -rf <x> && git log --format="%s"` hid a deletion inside "prose".
-const PROSE = [
-  /(^|[;&|\s])(echo|printf)(\s+-[A-Za-z]+)?\s+"[^"']*"/g, /(^|[;&|\s])(echo|printf)(\s+-[A-Za-z]+)?\s+'[^'"]*'/g,
-  /(^|\s)(-m|--message|-Pattern)\s+"[^"']*"/g, /(^|\s)(-m|--message|-Pattern)\s+'[^'"]*'/g,
-  /(^|[;&|\s])(grep|rg|findstr|Select-String)((\s+-[A-Za-z-]+)*)\s+"[^"']*"/g, /(^|[;&|\s])(grep|rg|findstr|Select-String)((\s+-[A-Za-z-]+)*)\s+'[^'"]*'/g,
-];
-// ...and nothing is stripped from a command with a pipe: piped text can become the command
-// (`echo "rm -rf <x>" | /bin/sh`, `| xargs sh -c`), and listing every shell name proved leaky.
-const PIPED = /\|/;
+// Identify actual quote spans rather than regex-matching across other quote types.
+// Only bounded prose/search argument positions are masked. Command substitutions
+// were extracted first; an actual pipeline retains its text because it can feed a shell.
+function stripProse(text, shell) {
+  let quote='', start=0, segment=0, piped=false;
+  const spans=[];
+  for(let i=0;i<text.length;i++) {
+    const c=text[i];
+    if((shell==='powershell'&&c==='`')||(shell!=='powershell'&&c==='\\'&&quote!=="'")){i++;continue;}
+    if(quote){if(c===quote){spans.push({start,end:i+1,prefix:text.slice(segment,start)});quote='';}continue;}
+    if(c==='"'||c==="'"){quote=c;start=i;continue;}
+    if(c==='|')piped=true;
+    if(/[;&\n]/.test(c))segment=i+1;
+  }
+  if(piped)return text;
+  const edits=spans.filter(({prefix})=>{
+    const p=prefix.trimStart();
+    return /^(?:echo|printf|Write-Output|Write-Host)(?:\s+-[A-Za-z]+)*\s+$/i.test(p)||
+      /^(?:grep|rg|findstr)(?:\s+-(?:[A-Za-z]+|-(?:fixed-strings|line-number|ignore-case|regexp)))*\s+$/i.test(p)||
+      /(?:^|\s)(?:-m|--message|-Pattern)\s+$/i.test(p);
+  });
+  for(const {start,end} of edits.reverse())text=text.slice(0,start)+'PROSE'+text.slice(end);
+  return text;
+}
 // Reversible, version-controlled changes that read like deletions.
 const REVERSIBLE = [[/git\s+restore\s+--staged/g, 'git UNSTAGE-ONLY'], [/git\s+mv(\s)/g, 'git TRACKED-RENAME$1'], [/\b(npm|pnpm|yarn)\s+(rm|remove|uninstall|un|r)(\s|$)/g, '$1 PACKAGE-REMOVE$3']];
 // Anchored to the start of the whole command. The PowerShell form exists because `NAME=1 cmd` is a
@@ -75,25 +88,70 @@ const PROTECTED_REASON = 'BLOCKED: this command deletes or moves protected work 
 const OVERRIDE_NOTE = ' Ask the user before deleting any of this, and say exactly what would be lost. If they explicitly approve, re-run the command prefixed with CLAUDE_ALLOW_PROTECTED_DELETE=1 (in PowerShell: $env:CLAUDE_ALLOW_PROTECTED_DELETE=1; ) — never by editing or disabling this hook. THE OVERRIDE MUST BE THE VERY FIRST TOKEN OF THE COMMAND: the check is anchored, so a leading "cd ...;" defeats it and the refusal repeats. Use an absolute path instead of cd-ing first.';
 
 const lines = text => text.split(/\r?\n/);
+// Bounded lexical inspection only: never evaluate a command. Inspect expansions BEFORE
+// removing prose/patch data. Single quotes suppress expansion in shell source; quotes in
+// an unquoted Bash heredoc body do not. PowerShell backticks are escapes, not commands.
+function substitutions(text, shell, heredoc = false) {
+  const found = []; let quote = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if ((shell === 'powershell' && c === '`') || (shell !== 'powershell' && c === '\\')) { i++; continue; }
+    if (!heredoc) {
+      if (quote === "'") { if (c === "'") quote = ''; continue; }
+      if (c === "'" && !quote) { quote = "'"; continue; }
+      if (c === '"') { quote = quote === '"' ? '' : '"'; continue; }
+    }
+    if (c === '`' && shell !== 'powershell') {
+      let j = i + 1;
+      for (; j < text.length; j++) { if (text[j] === '\\') { j++; continue; } if (text[j] === '`') break; }
+      if (j < text.length) { found.push(text.slice(i + 1, j)); i = j; }
+    } else if (c === '$' && text[i + 1] === '(') {
+      let j = i + 2, level = 1, inner = '';
+      for (; j < text.length; j++) {
+        const x = text[j];
+        if ((shell === 'powershell' && x === '`') || (shell !== 'powershell' && x === '\\')) { j++; continue; }
+        if (inner) { if (x === inner) inner = ''; continue; }
+        if (x === '"' || x === "'") { inner = x; continue; }
+        if (x === '(') level++;
+        if (x === ')' && --level === 0) break;
+      }
+      if (j < text.length) { found.push(text.slice(i + 2, j)); i = j; }
+    }
+  }
+  return found.join('\n');
+}
 // A patch body is file CONTENT: code that mentions "move" or "delete" is not a deletion. Only the
 // `*** ...` header lines (Delete File, Move to, Update File) say what the patch does to files.
 // For Codex's apply_patch TOOL the whole input is a patch, so every body line goes. For a shell
 // command, only the body of an `apply_patch <<'WORD'` here-document goes (up to its WORD line):
 // a bare "*** Begin Patch" line in a shell script is not a patch, and stripping after it would let
 // a real deletion hide inside a fake patch.
-function stripPatchBodies(text, wholeIsPatch) {
+function stripPatchBodies(text, wholeIsPatch, shell) {
   let terminator = wholeIsPatch ? '\u0000never' : null;
-  return lines(text).map(line => {
+  let expands = false;
+  const executable = [];
+  let expansionLines = [];
+  const flushExpansion = () => {
+    if (expansionLines.length) executable.push(substitutions(expansionLines.join('\n'), 'bash', true));
+    expansionLines = [];
+  };
+  const stripped = lines(text).map(line => {
     if (terminator === null) {
       // apply_patch must be the command word that owns the here-document, the line must hold
       // exactly one `<<`, and the WORD is everything up to whitespace or a quote (END-PATCH too).
       const heredoc = line.split('<<').length === 2 && /(^|[;&|(]\s*)apply_patch\s*<<-?\s*(["']?)([^\s'"]+)\2/.exec(line);
-      if (heredoc) terminator = heredoc[3];
+      // A recognized shell heredoc keeps the existing exec_command compatibility
+      // route even when the host's default shell is unspecified/PowerShell.
+      if (heredoc) { terminator = heredoc[3]; expands = !heredoc[2]; }
+      executable.push(substitutions(line, shell));
       return line;
     }
-    if (!wholeIsPatch && line.trim() === terminator) { terminator = null; return line; }
+    if (!wholeIsPatch && line.trim() === terminator) { flushExpansion(); terminator = null; return line; }
+    if (expands) expansionLines.push(line);
     return /^\s*\*\*\*\s/.test(line) ? line : '';
   }).join('\n');
+  flushExpansion();
+  return { stripped, executable: executable.join('\n') };
 }
 const perLine = (text, fn) => lines(text).map(fn).join('\n');
 const anyLine = (text, re) => lines(text).some(line => re.test(line));
@@ -108,8 +166,8 @@ export function protectDecision(raw) {
   let payload = null;
   try { payload = JSON.parse(raw); } catch {}
   const parsed = payload && typeof payload === 'object' && !Array.isArray(payload) && present(payload.tool_name) && payload.tool_name !== '';
-  const toolName = parsed ? jqText(payload.tool_name) : '';
-  const input = parsed && payload.tool_input && typeof payload.tool_input === 'object' && !Array.isArray(payload.tool_input) ? payload.tool_input : {};
+  const toolName = parsed ? jqText(payload.tool_name).replace(/^functions\.apply_patch$/, 'apply_patch') : '';
+  const input = parsed && toolName === 'apply_patch' && typeof payload.tool_input === 'string' ? {command:payload.tool_input} : parsed && payload.tool_input && typeof payload.tool_input === 'object' && !Array.isArray(payload.tool_input) ? payload.tool_input : {};
   // An MCP tool does not run in the session's folder, so the session cwd is not its scope.
   const sessionCwd = parsed && present(payload.cwd) && !toolName.startsWith('mcp__') ? jqText(payload.cwd) : '';
   // The tool's own working folder (Codex exec_command `workdir`, desktop-commander `cwd`) always is.
@@ -132,19 +190,27 @@ export function protectDecision(raw) {
     }
   }
   if (!commandText) commandText = raw;
-  if (!structured) commandText = stripPatchBodies(commandText, toolName === 'apply_patch');
-
   if (OVERRIDE.test(commandText)) return null;
+  let executable = '';
+  let shell = 'bash';
+  if (!structured) {
+    shell = /powershell/i.test(toolName) || /powershell|pwsh/i.test(input.shell || '') ||
+      (['exec_command', 'functions.exec_command'].includes(toolName) && !input.shell && process.platform === 'win32') ? 'powershell' : 'bash';
+    const prepared = stripPatchBodies(commandText, toolName === 'apply_patch', shell);
+    commandText = prepared.stripped; executable = prepared.executable;
+  }
 
   // Worktree tools (ExitWorktree, ccd clean_up/discard_kept_worktree) name no path: block the forms
   // that throw away uncommitted work.
   if (structured && /worktree/i.test(toolName) && /"discard_changes":true|"include_uncommitted":true|discard_kept/i.test(commandText)) return WORKTREE_REASON + OVERRIDE_NOTE;
 
   let scan = commandText;
-  if (!structured && !PIPED.test(scan)) {
+  if (!structured) {
     scan = perLine(scan, line => line.replace(/^\s*#.*$/, ''));
-    for (const re of PROSE) scan = perLine(scan, line => line.replace(re, '$1$2 PROSE'));
+    scan = stripProse(scan, shell);
   }
+  // These are executable source fragments, so do not pass them through prose stripping.
+  scan += '\n' + executable;
   scan = perLine(scan, line => line.replace(GIT_OPTIONS, 'git '));
   const gitNormalised = scan;
   for (const [re, to] of REVERSIBLE) {

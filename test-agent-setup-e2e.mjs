@@ -2,20 +2,24 @@
 // End-to-end test of Josh's agent setup (Claude Code, Codex, Antigravity). Local only: no network,
 // provider, Git write or notification. Exit 0 = every check passed; 1 = at least one failed.
 //
-//   node C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs [--quick]
+//   node C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs [--quick] [--offline]
 //
-// What "end to end" means here: each hook command is read from the host's own config file and run
+// Command-replay scope: each hook command is read from the host's own config file and run
 // exactly as registered, through the shell that host uses (Claude Code: Git Bash; Codex on Windows:
-// PowerShell), with real-shaped payloads. A configured matcher is not proof the hook runs; this is.
+// PowerShell), with real-shaped payloads. This proves command replay, not native event loading
+// or dispatch. Observe a fresh host event separately before claiming those properties.
 // --quick skips the slower rule-pipeline checks (sync.sh, Python checkers).
+// --offline excludes all lifecycle replay and live memory reads; retained synthetic fixtures
+// and static configuration checks are not proof of native dispatch, trust, or store health.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { protectDecision } from 'file:///C:/Users/joshs/ai-rules/protect-ward-flow.mjs';
 
 const QUICK = process.argv.includes('--quick');
+const OFFLINE = process.argv.includes('--offline');
 const HOME = 'C:/Users/joshs';
 const GIT_BASH = 'C:/Program Files/Git/bin/bash.exe';
 const NODE = 'C:/Program Files/nodejs/node.exe';
@@ -86,7 +90,7 @@ for (const hook of Object.values(gemini).flatMap(v => Object.values(v)).flat()) 
 for (const tool of ['Bash', 'PowerShell', 'ExitWorktree', 'mcp__Windows-MCP__PowerShell', 'mcp__plugin_desktop-commander_desktop-commander__start_process', 'mcp__plugin_desktop-commander_desktop-commander__move_file']) {
   check('config', `claude: deletion guard registered for ${tool}`, hooksFor('claude', 'PreToolUse', tool).some(h => /run-ward-shell-hook\.mjs" guard claude/.test(h.command)));
 }
-for (const tool of ['Bash', 'PowerShell', 'exec_command', 'apply_patch', 'mcp__Windows-MCP__PowerShell']) {
+for (const tool of ['Bash', 'PowerShell', 'exec_command', 'functions.exec_command', 'apply_patch', 'functions.apply_patch', 'mcp__Windows-MCP__PowerShell']) {
   check('config', `codex: deletion guard reaches ${tool}`, hooksFor('codex', 'PreToolUse', tool).some(h => /protect-ward-flow|ward-boundary\.mjs/.test(h.command)));
 }
 check('config', 'claude: subagent-model hook registered for Agent', hooksFor('claude', 'PreToolUse', 'Agent').some(h => /require-subagent-model/.test(h.command)));
@@ -145,7 +149,7 @@ for (const host of ['claude', 'codex']) {
 
 console.log('\n== SessionStart / Stop / PreCompact as registered');
 const sessionPayload = JSON.stringify({ session_id: 'e2e', hook_event_name: 'SessionStart', source: 'startup', cwd: WARD });
-for (const host of ['claude', 'codex']) {
+for (const host of (OFFLINE ? [] : ['claude', 'codex'])) {
   const hooks = hooksFor(host, 'SessionStart');
   const runs = await Promise.all(hooks.map(h => run(...hosts[host].shell(h.command, h.commandWindows), { input: sessionPayload, cwd: WARD, timeout: (h.timeout ?? 60) * 1000 })));
   const text = runs.map(r => r.stdout).join('\n');
@@ -279,6 +283,8 @@ console.log('\n== Guard speed (in-process)');
 
 console.log('\n== Memory');
 {
+  if (OFFLINE) console.log('SKIP  [offline] lifecycle replay, memory-status and live checkpoint reads');
+  if (!OFFLINE) {
   const status = await run(NODE, [`${RUNTIME}/memory-status.mjs`, '--json']);
   let report = null; try { report = JSON.parse(status.stdout); } catch {}
   check('memory', 'memory-status runs', status.code === 0 && Boolean(report));
@@ -288,6 +294,7 @@ console.log('\n== Memory');
   check('memory', 'checkpoint helper reads ward-flow from the Ward checkout', read.code === 0 && read.stdout.includes('"records"'));
   const wrong = await run(NODE, [`${RUNTIME}/shared-checkpoint-v2.mjs`, 'read', 'ward-flow', 'e2e-probe'], { cwd: PLAIN });
   check('memory', 'checkpoint helper refuses a non-repository folder', wrong.code !== 0 || !wrong.stdout.includes('"records":[{'));
+  }
   const files = [`${RUNTIME}/supermemory-policy.json`, `${RUNTIME}/MEMORY.md`, `${RUNTIME}/MEMORY-CLIENT-INTERFACE.md`, `${HOME}/.claude/MEMORY.md`, `${HOME}/ai-rules/global-rules.md`,
     `${HOME}/.gemini/config/rules/antigravity-engineering-memory.md`, `${HOME}/.claude/skills/supermemory-context/SKILL.md`];
   for (const f of files) {
@@ -323,5 +330,6 @@ for (const [k, v] of Object.entries(timings)) {
   const sorted = [...v].sort((a, b) => a - b);
   console.log(`  ${k.padEnd(20)} median ${Math.round(sorted[Math.floor(sorted.length / 2)])} ms, max ${Math.round(sorted.at(-1))} ms over ${v.length}`);
 }
-console.log(`\n${failures ? `${failures} FAILED` : 'ALL PASSED'} — ${results.length} checks${QUICK ? ' (quick: rule pipeline skipped)' : ''}`);
+console.log(`\n${failures ? `${failures} FAILED` : 'ALL PASSED'} — ${results.length} checks${QUICK ? ' (quick: rule pipeline skipped)' : ''}${OFFLINE ? ' (offline: lifecycle and live memory checks skipped)' : ''}`);
+if (!OFFLINE) try { rmSync(PLAIN, { recursive: true, force: true }); } catch {}
 process.exit(failures ? 1 : 0);

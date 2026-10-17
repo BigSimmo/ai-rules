@@ -37,50 +37,9 @@ if [ "$scope" = "public" ]; then
 fi
 
 if [ "$scope" = "repos" ]; then
-  pub_core="$dir/public/shared-working-rules.md"
-  pub_mem="$dir/public/shared-context-and-memory.md"
-  if [ ! -r "$pub_core" ] || [ ! -r "$pub_mem" ]; then
-    echo "SOURCE UNAVAILABLE $pub_core or $pub_mem" >&2; exit 1
-  fi
-  repo_status=0
-  for repo in /d/Repos/Database /d/Repos/Ward-Flow /d/Repos/Caring-contacts /d/Repos/Communication; do
-    ag="$repo/AGENTS.md"
-    if [ -f "$ag" ] && [ "$(grep -cFx '<!-- BEGIN:shared-cloud-working-rules -->' "$ag")" = 1 ] && [ "$(grep -cFx '<!-- END:shared-cloud-working-rules -->' "$ag")" = 1 ]; then
-      cur="$(awk '$0=="<!-- BEGIN:shared-cloud-working-rules -->"{inside=1;next} $0=="<!-- END:shared-cloud-working-rules -->"{inside=0} inside' "$ag" | tr -d '\r')"
-      want="$(tr -d '\r' < "$pub_core")"
-      if [ "$cur" = "$want" ]; then
-        echo "same             $ag"
-      elif [ "$mode" = "--check" ]; then
-        echo "DIFFERS          $ag"; repo_status=1
-      else
-        tmp="$ag.sync-tmp"
-        if awk -v src="$pub_core" '
-          $0=="<!-- BEGIN:shared-cloud-working-rules -->" { print; while ((getline line < src) > 0) { sub(/\r$/, "", line); print line }; close(src); skip=1; next }
-          $0=="<!-- END:shared-cloud-working-rules -->" { skip=0 }
-          !skip { print }
-        ' "$ag" > "$tmp" && mv "$tmp" "$ag"; then
-          echo "updated          $ag"
-        else
-          echo "UPDATE FAILED    $ag" >&2; repo_status=1
-        fi
-      fi
-    fi
-    mem="$repo/docs/agents/shared-context-and-memory.md"
-    if [ -f "$mem" ]; then
-      if [ "$(tr -d '\r' < "$mem")" = "$(tr -d '\r' < "$pub_mem")" ]; then
-        echo "same             $mem"
-      elif [ "$mode" = "--check" ]; then
-        echo "DIFFERS          $mem"; repo_status=1
-      else
-        if cp "$pub_mem" "$mem"; then
-          echo "updated          $mem"
-        else
-          echo "UPDATE FAILED    $mem" >&2; repo_status=1
-        fi
-      fi
-    fi
-  done
-  exit "$repo_status"
+  repo_args=()
+  [ "$mode" != "--check" ] || repo_args+=(--check)
+  exec python "$dir/repository_rule_targets.py" "${repo_args[@]}"
 fi
 
 master="$dir/global-rules.md"

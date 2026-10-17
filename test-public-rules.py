@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('public_rules', Path(__file__).with_name('generate-public-rules.py'))
 rules = importlib.util.module_from_spec(spec)
@@ -129,6 +130,189 @@ class PublicRulesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'approved projection'):
             self.run_projection()
         self.assertFalse((self.root/'public').exists())
+
+    def prepare_upgrade(self, reference=False):
+        if reference:
+            self.add_reference()
+        self.run_projection()
+        outputs = [self.policy['output']] + [r['output'] for r in self.policy.get('references', [])]
+        originals = {name: (self.root/name).read_bytes() for name in outputs}
+        self.policy['approved_previous_outputs_sha256'] = {name:rules.sha(data) for name,data in originals.items()}
+        self.raw = self.raw.replace(b'Preserve existing work', b'Preserve current work').replace(b'confirmed project scope', b'explicit project scope')
+        self.policy['approved_public_sha256'] = rules.sha(b'1. Preserve current work.\n')
+        if reference:
+            self.policy['references'][0]['approved_sha256'] = rules.sha(b'Supermemory and Basic Memory require explicit project scope.\n')
+        self.save()
+        return originals
+
+    def test_reviewed_old_output_upgrades_and_check_reports_pending(self):
+        self.prepare_upgrade(True)
+        with self.assertRaisesRegex(ValueError, 'upgrade pending'):
+            self.run_projection(True)
+        self.run_projection()
+        self.run_projection(True)
+        self.assertIn(b'current work', (self.root/self.policy['output']).read_bytes())
+
+    def test_old_output_without_reviewed_hash_is_preserved(self):
+        originals = self.prepare_upgrade()
+        self.policy.pop('approved_previous_outputs_sha256')
+        self.save()
+        with self.assertRaisesRegex(ValueError, 'output drift'):
+            self.run_projection()
+        self.assertEqual((self.root/self.policy['output']).read_bytes(), originals[self.policy['output']])
+
+    def test_concurrent_output_drift_during_staging_preserved(self):
+        self.prepare_upgrade()
+        original = rules.temporary_bytes
+        def change_output(target, data):
+            result = original(target, data)
+            target.write_bytes(b'synthetic concurrent work')
+            return result
+        with patch.object(rules, 'temporary_bytes', change_output), self.assertRaisesRegex(ValueError, 'output changed'):
+            self.run_projection()
+        self.assertEqual((self.root/self.policy['output']).read_bytes(), b'synthetic concurrent work')
+
+    def test_source_drift_during_staging_preserved(self):
+        originals = self.prepare_upgrade()
+        original = rules.temporary_bytes
+        def change_source(target, data):
+            result = original(target, data)
+            (self.root/'global-rules.md').write_bytes(self.raw + b'<!-- changed -->')
+            self.policy['status'] = 'unapproved'
+            self.save()
+            return result
+        with patch.object(rules, 'temporary_bytes', change_source), self.assertRaisesRegex(ValueError, 'source changed'):
+            self.run_projection()
+        self.assertEqual((self.root/self.policy['output']).read_bytes(), originals[self.policy['output']])
+
+    def test_second_replacement_failure_rolls_back_first(self):
+        originals = self.prepare_upgrade(True)
+        count = 0
+        def fail_second(source, destination):
+            nonlocal count
+            count += 1
+            if count == 2:
+                raise OSError('synthetic second replacement failure')
+            rules.os.replace(source, destination)
+        with self.assertRaisesRegex(OSError, 'synthetic second'):
+            rules.run(self.root, replace=fail_second)
+        for name, data in originals.items():
+            self.assertEqual((self.root/name).read_bytes(), data)
+        self.assertEqual(list((self.root/'public').glob('.public-rules-*')), [])
+
+    def test_unexpected_edit_is_not_approved_old_output(self):
+        self.prepare_upgrade()
+        target = self.root/self.policy['output']
+        target.write_bytes(b'synthetic owner edit')
+        with self.assertRaisesRegex(ValueError, 'output drift'):
+            self.run_projection()
+        self.assertEqual(target.read_bytes(), b'synthetic owner edit')
+
+    def test_prior_hash_allowlist_cannot_escape_destinations(self):
+        self.prepare_upgrade()
+        self.policy['approved_previous_outputs_sha256']['../other.md'] = 'a'*64
+        self.save()
+        with self.assertRaisesRegex(ValueError, 'prior-output'):
+            self.run_projection()
+
+    def test_rollback_preserves_later_edit_and_retains_recovery(self):
+        originals = self.prepare_upgrade(True)
+        count = 0
+        def fail_second_with_later_edit(source, destination):
+            nonlocal count
+            count += 1
+            if count == 2:
+                (self.root/self.policy['output']).write_bytes(b'synthetic later owner edit')
+                raise OSError('synthetic failure')
+            rules.os.replace(source, destination)
+        with self.assertRaisesRegex(ValueError, 'rollback incomplete'):
+            rules.run(self.root, replace=fail_second_with_later_edit)
+        self.assertEqual((self.root/self.policy['output']).read_bytes(), b'synthetic later owner edit')
+        recovery = list((self.root/'public').glob('.public-rules-*'))
+        self.assertEqual(len(recovery), 1)
+        self.assertEqual(recovery[0].read_bytes(), originals[self.policy['output']])
+
+
+class MaintenanceUpgradeTests(unittest.TestCase):
+    def test_real_refresh_retains_repository_lineage_across_two_local_upgrades(self):
+        import shutil
+        from repository_rule_targets import collect_targets, BEGIN, END
+        spec = importlib.util.spec_from_file_location('refresh', Path(__file__).with_name('refresh-manifest.py'))
+        refresh = importlib.util.module_from_spec(spec); spec.loader.exec_module(refresh)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); (root/'public').mkdir()
+            shutil.copyfile(Path(__file__).with_name('generate-public-rules.py'), root/'generate-public-rules.py')
+            core = b'synthetic private core\n'; detail = b'synthetic private detail\n'
+            public = b'synthetic public rules\n'
+            original, middle, latest = b'approved original context\n', b'approved middle context\n', b'approved latest context\n'
+            def source(context):
+                return b''.join(b'<!-- BEGIN:global-rules-'+name.encode()+b' -->\n'+body+b'<!-- END:global-rules-'+name.encode()+b' -->\n'
+                                for name,body in [('core',core),('detail',detail),('public',public),('cloud',context)])
+            (root/'core.md').write_bytes(core); (root/'working-rules.md').write_bytes(detail)
+            (root/'public/shared-working-rules.md').write_bytes(public)
+            (root/'public/shared-context-and-memory.md').write_bytes(original)
+            manifest = {'source_master': {}, 'tracked_files': [], 'public_projection': {
+                'schema_version': 1, 'status':'approved-local-only', 'output':'public/shared-working-rules.md',
+                'approved_public_sha256':rules.sha(public),
+                'reviewed_private_sections_sha256':{'core':rules.sha(core),'detail':rules.sha(detail)},
+                'references':[{'section':'cloud','output':'public/shared-context-and-memory.md','approved_sha256':rules.sha(original)}]}}
+            (root/'adapter-manifest.json').write_text(json.dumps(manifest),encoding='utf-8')
+            for context in [middle, latest]:
+                (root/'global-rules.md').write_bytes(source(context))
+                with patch.object(refresh,'ROOT',root), patch('sys.argv',['refresh-manifest.py','--write','--reviewed','synthetic review','--public-reviewed']), contextlib.redirect_stdout(io.StringIO()):
+                    refresh.main()
+                    rules.run(root)
+            manifest=json.loads((root/'adapter-manifest.json').read_text(encoding='utf-8'))
+            repo=root/'synthetic-repo'; (repo/'docs/agents').mkdir(parents=True)
+            (repo/'AGENTS.md').write_bytes(BEGIN+b'\n'+public+END+b'\n')
+            target=repo/'docs/agents/shared-context-and-memory.md'; target.write_bytes(original)
+            manifest['repository_targets']=[{'path':str(repo),'required':True}]
+            plans,_=collect_targets(manifest,public,latest,allowed=[repo])
+            self.assertEqual(plans[1]['wanted'],latest)
+            self.assertEqual(manifest['public_projection']['approved_repository_previous_outputs_sha256']['public/shared-context-and-memory.md'], [rules.sha(original),rules.sha(middle)])
+            target.write_bytes(b'unknown owner edit\n')
+            with self.assertRaisesRegex(ValueError,'unrecognized'):
+                collect_targets(manifest,public,latest,allowed=[repo])
+
+    def test_supported_refresh_binds_known_old_output_and_generator_upgrades(self):
+        spec = importlib.util.spec_from_file_location('refresh', Path(__file__).with_name('refresh-manifest.py'))
+        refresh = importlib.util.module_from_spec(spec); spec.loader.exec_module(refresh)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); (root/'public').mkdir()
+            old = b'known old public bytes\n'; new = b'reviewed new public bytes\n'
+            target = root/'public/shared-working-rules.md'; target.write_bytes(old)
+            previous = refresh.reviewed_output_upgrades(root, {}, [('public/shared-working-rules.md', rules.sha(old), rules.sha(new))])
+            self.assertEqual(previous, {'public/shared-working-rules.md': rules.sha(old)})
+            raw = b''
+            for name, body in [('core', b'synthetic core\n'), ('detail', b'synthetic detail\n'), ('public', new)]:
+                raw += b'<!-- BEGIN:global-rules-' + name.encode() + b' -->\n' + body + b'<!-- END:global-rules-' + name.encode() + b' -->\n'
+            policy = {'schema_version':1, 'status':'approved-local-only', 'output':'public/shared-working-rules.md',
+                      'approved_public_sha256':rules.sha(new), 'approved_previous_outputs_sha256':previous,
+                      'reviewed_private_sections_sha256':{name:rules.sha(rules.section(raw,name)) for name in ['core','detail']}}
+            (root/'global-rules.md').write_bytes(raw)
+            (root/'adapter-manifest.json').write_text(json.dumps({'public_projection':policy}))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rules.run(root), 0)
+            self.assertEqual(target.read_bytes(), new)
+            # A subsequent version must bind the newer installed bytes, not the stale older hash.
+            target.write_bytes(new)
+            later = refresh.reviewed_output_upgrades(root, {'approved_previous_outputs_sha256':previous}, [('public/shared-working-rules.md', rules.sha(new), rules.sha(b'later'))])
+            self.assertEqual(later['public/shared-working-rules.md'], rules.sha(new))
+            target.write_bytes(b'unreviewed owner edit')
+            with self.assertRaisesRegex(ValueError, 'unreviewed edits'):
+                refresh.reviewed_output_upgrades(root, {}, [('public/shared-working-rules.md', rules.sha(new), rules.sha(b'later'))])
+
+    def test_refresh_does_not_rewrite_missing_or_already_current_outputs(self):
+        spec = importlib.util.spec_from_file_location('refresh', Path(__file__).with_name('refresh-manifest.py'))
+        refresh = importlib.util.module_from_spec(spec); spec.loader.exec_module(refresh)
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); (root/'public').mkdir()
+            desired=[('public/shared-working-rules.md',rules.sha(b'old'),rules.sha(b'new'))]
+            self.assertEqual(refresh.reviewed_output_upgrades(root,{},desired),{})
+            (root/'public/shared-working-rules.md').write_bytes(b'new')
+            self.assertEqual(refresh.reviewed_output_upgrades(root,{},desired),{})
+            with self.assertRaisesRegex(ValueError,'Unexpected'):
+                refresh.reviewed_output_upgrades(root,{},[('../outside',rules.sha(b'old'),rules.sha(b'new'))])
 
 
 if __name__ == '__main__':

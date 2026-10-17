@@ -20,6 +20,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+from repository_rule_targets import CONTEXT_OUTPUT, repository_previous_hashes
 
 ROOT = Path('C:/Users/joshs/ai-rules')
 
@@ -33,6 +34,25 @@ def load_public_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def reviewed_output_upgrades(root, projection, desired):
+    """Bind an approved upgrade to known old bytes, never to an unknown edited output."""
+    previous = dict(projection.get('approved_previous_outputs_sha256', {}))
+    for destination, old_hash, new_hash in desired:
+        if destination not in ('public/shared-working-rules.md', 'public/shared-context-and-memory.md'):
+            raise ValueError('Unexpected public output destination')
+        target = root / destination
+        if target.is_symlink() or target.parent.is_symlink():
+            raise ValueError('Public output symlinks are unsupported')
+        if old_hash == new_hash or not target.exists():
+            continue
+        actual = sha_file(target)
+        if actual not in (old_hash, new_hash):
+            raise ValueError('Public output has unreviewed edits; preserve it before approving an upgrade')
+        if actual == old_hash:
+            previous[destination] = old_hash
+    return previous
 
 
 def main():
@@ -60,10 +80,9 @@ def main():
     put(master, 'sha256', sha_file(ROOT / 'global-rules.md'), 'source_master.sha256')
     put(master, 'core_sha256', sha_file(ROOT / 'core.md'), 'source_master.core_sha256')
     put(master, 'detail_sha256', sha_file(ROOT / 'working-rules.md'), 'source_master.detail_sha256')
-    core_hash = master['core_sha256']
-    for adapter in manifest['adapters']:
-        if adapter.get('shared_block_sha256'):
-            put(adapter, 'shared_block_sha256', core_hash, f"adapter {adapter.get('client')}.shared_block_sha256")
+    # Adapter block/version/loading fields belong to their dated receipts.
+    # A source-hash registration is not fresh installation or native-loading proof;
+    # keep those observations intact and record current source identity above.
     for item in manifest['tracked_files']:
         if Path(item['path']).is_file():
             put(item, 'sha256', sha_file(item['path']), item['path'])
@@ -77,12 +96,28 @@ def main():
             put(projection, 'reviewed_private_sections_sha256', private_now, 'public_projection.reviewed_private_sections')
         else:
             changes.append('PENDING private core/detail drift: review the public projection, then pass --private-change-reviewed')
-    public_now = pub.sha(pub.section(raw_master, 'public'))
-    cloud_now = pub.sha(pub.section(raw_master, 'cloud'))
+    def output_hash(section):
+        return pub.sha(pub.section(raw_master, section).decode('utf-8').replace('\r\n', '\n').strip('\n').encode('utf-8') + b'\n')
+    public_now = output_hash('public')
+    cloud_now = output_hash('cloud')
     refs = projection.get('references') or []
     public_changed = projection['approved_public_sha256'] != public_now or (refs and refs[0].get('approved_sha256') != cloud_now)
     if public_changed:
         if args.public_reviewed:
+            desired = [(projection['output'], projection['approved_public_sha256'], public_now)]
+            desired += [(ref['output'], ref['approved_sha256'], cloud_now) for ref in refs]
+            previous = reviewed_output_upgrades(ROOT, projection, desired)
+            put(projection, 'approved_previous_outputs_sha256', previous, 'public_projection.approved_previous_outputs')
+            # Repositories may still run an older reviewed projection after more
+            # than one local generation. Retain exact approved deployment lineage;
+            # never enroll arbitrary bytes from a repository or current output.
+            repository_previous = repository_previous_hashes(projection)
+            for destination, old_hash, new_hash in desired:
+                if destination == CONTEXT_OUTPUT and old_hash != new_hash and old_hash not in repository_previous:
+                    repository_previous.append(old_hash)
+            candidate = {CONTEXT_OUTPUT: repository_previous}
+            repository_previous_hashes({'approved_repository_previous_outputs_sha256': candidate})
+            put(projection, 'approved_repository_previous_outputs_sha256', candidate, 'public_projection.approved_repository_previous_outputs')
             put(projection, 'approved_public_sha256', public_now, 'public_projection.approved_public_sha256')
             if refs:
                 put(refs[0], 'approved_sha256', cloud_now, 'public_projection.references[0].approved_sha256')

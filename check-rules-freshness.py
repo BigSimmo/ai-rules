@@ -8,6 +8,7 @@ import datetime
 import hashlib
 import json
 import sys
+from repository_rule_targets import collect_targets, declared_repositories
 
 root = Path(__file__).resolve().parent
 home = Path('C:/Users/joshs')
@@ -38,14 +39,20 @@ def between(data, begin, end, prefix=False):
 
 try:
     manifest = json.loads((root / 'adapter-manifest.json').read_text(encoding='utf-8'))
+    optional_absent_roots = [Path(entry['path']) for entry in declared_repositories(manifest)
+                             if not entry['required'] and not Path(entry['path']).exists()]
     known = [root / n for n in ['global-rules.md', 'core.md', 'working-rules.md',
         'README.md', 'sync.sh', 'rule-crosswalk-2026-10-01.csv',
         'cursor-user-rules.txt', 'check-rules-freshness.py', 'claude-core-import.md',
-        'MAINTENANCE.md', 'codex-subagent-rule.md',
+        'MAINTENANCE.md', 'codex-subagent-rule.md', 'refresh-manifest.py', 'PUBLIC-PROJECTION.md',
+        'codex-subagent-allocation.md', 'protect-ward-flow.mjs',
+        'ward-host-hooks.mjs', 'run-ward-shell-hook.mjs',
         'daily-rules-check.ps1', 'test-daily-rules-check.ps1',
         'generate-public-rules.py', 'test-public-rules.py', 'copy-manual-rules.ps1',
+        'repository_rule_targets.py', 'test-repository-rule-targets.py', 'test-shared-safeguards.mjs',
+        'test-audit-repairs.mjs', 'test-unknown-context.mjs', 'test-explicit-publication.mjs',
         'public/shared-working-rules.md', 'public/shared-context-and-memory.md']]
-    known += [home / n for n in ['.claude/CLAUDE.md', '.codex/AGENTS.md',
+    known += [home / n for n in ['.claude/CLAUDE.md', '.claude/development-system.md', '.codex/AGENTS.md',
         '.gemini/GEMINI.md', '.config/opencode/AGENTS.md',
         '.copilot/copilot-instructions.md', '.trae/user_rules/josh-shared-core.md',
         '.commandcode/AGENTS.md', '.gemini/config/GEMINI.md',
@@ -70,6 +77,9 @@ try:
         return path.read_bytes()
 
     for item in manifest['tracked_files']:
+        if any(Path(item['path']).is_relative_to(repo) for repo in optional_absent_roots):
+            result['files'].append({'path': item['path'], 'skipped': 'declared optional repository absent'})
+            continue
         try:
             result['files'].append({'path': item['path'],
                 'matches_recorded_hash': sha(read(item['path'])) == item['sha256']})
@@ -109,17 +119,11 @@ try:
         'gui_applied': False})
     pub_core = normal(read(root / 'public/shared-working-rules.md'))
     pub_mem = normal(read(root / 'public/shared-context-and-memory.md'))
-    for repo in [Path('D:/Repos/Database'), Path('D:/Repos/Ward-Flow'), Path('D:/Repos/Caring-contacts'), Path('D:/Repos/Communication')]:
-        repo_ag = repo / 'AGENTS.md'
-        repo_mem = repo / 'docs/agents/shared-context-and-memory.md'
-        if repo_ag.is_file():
-            cloud_body, _ = between(read(repo_ag), b'<!-- BEGIN:shared-cloud-working-rules -->',
-                                    b'<!-- END:shared-cloud-working-rules -->')
-            result['generation_checks'].append({'path': str(repo_ag),
-                'matches_source_section': normal(cloud_body) == pub_core})
-        if repo_mem.is_file():
-            result['generation_checks'].append({'path': str(repo_mem),
-                'matches_source_section': normal(read(repo_mem)) == pub_mem})
+    repository_plans, optional_absent = collect_targets(manifest, pub_core, pub_mem, read=read)
+    result['optional_repositories_absent'] = optional_absent
+    for item in repository_plans:
+        result['generation_checks'].append({'path': str(item['path']),
+            'matches_source_section': item['matches']})
     # These exact native imports are ordinary instruction files, not settings or grants.
     result['native_imports'].append({'client': 'Claude Code',
         'path': str(root / 'claude-core-import.md'), 'target': str(root / 'core.md'),
@@ -134,7 +138,8 @@ try:
             '@[Existing Antigravity protection notes](../GEMINI.md)' not in protection,
         'target_exists': (home / '.gemini/config/GEMINI.md').is_file() and (home / '.gemini/GEMINI.md').is_file(),
         'expanded_bytes': len(protection.encode()),
-        'native_session_verified': True})
+        'native_session_verified': False,
+        'historical_observation': 'MAINTENANCE.md records 2026-10-14 loading; original hash-bound receipt unavailable to this repair; current amendment loading unverified'})
     retired = manifest.get('retired_rule_paths', [])
     retired_allowed = {str(home / '.codex/project-handoffs/operating-preferences' / n).replace('\\', '/').lower()
         for n in ['automatic-execution-policy-20260913.md', 'contextual-judgment-playbook-20260913.md']}

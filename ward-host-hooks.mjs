@@ -8,6 +8,37 @@ const WARD_HISTORY_ANCHOR = 'f113ee8fac4bc154fa89908f25e91401d559da7f'; // Revie
 const WARD_BRANCH = /^ward\/|^(codex|claude)\/.*ward|^backup\/.*ward/i;
 const WARD_TEXT = /\bward[-/_]|ward-flow|task-ward|ward-lead/i;
 const LIVE_TOOL = /railway|supabase|12005555-6729-45da-92ca-8f263eb3efc8/i;
+const WARD_SUPABASE_PROJECT = 'zakzoemeedfepxcstsou';
+// IDs are compared only in resource-selector fields, never in prose/query contents.
+function targetsWardResource(input) {
+  return input && typeof input === 'object' && !Array.isArray(input) &&
+    ['id','project_id','projectId','project_ref'].some(key => input[key] === WARD_SUPABASE_PROJECT);
+}
+function providerCommands(command, shell, depth = 0) {
+  if (typeof command !== 'string' || command.length > 64_000 || depth > 2) return [];
+  const calls = commandSubstitutions(command, shell).flatMap(text => providerCommands(text, shell, depth + 1));
+  for (const tokens of commandSegments(command)) {
+    let i = 0; while (/^\w+=/.test(tokens[i] || '') || ['then','do','if'].includes(tokens[i])) i++;
+    let program = path.win32.basename(path.posix.basename(tokens[i] || '')).toLowerCase().replace(/\.exe$/, '');
+    if (['npx','pnpm','npm'].includes(program)) {
+      i++; while (['exec','--yes','-y','--'].includes(tokens[i])) i++;
+      const packageSelector = tokens[i] || '';
+      // npm accepts dist-tags and ranges as well as numeric versions. Restrict
+      // normalization to these exact package names; prose stays tokenized data.
+      const providerPackage = /^(supabase|railway|@railway\/cli)(?:@[^\s]*)?$/.exec(packageSelector)?.[1];
+      program = providerPackage === '@railway/cli' ? 'railway' : providerPackage ?? packageSelector;
+    }
+    if (['supabase','railway'].includes(program)) calls.push({program, tokens:tokens.slice(i+1)});
+    if (['bash','sh','powershell','pwsh','cmd'].includes(program)) {
+      const at = tokens.findIndex((t,j) => j > i && ['-c','-Command','-command','/c'].includes(t));
+      if (at >= 0) calls.push(...providerCommands(tokens.slice(at+1).join(' '), ['powershell','pwsh'].includes(program) ? 'powershell' : 'bash', depth+1));
+    }
+  }
+  return calls;
+}
+const PUBLICATION_ASSERTION = /^\s*WARD_ALLOW_PUSH=1\s/;
+const POWERSHELL_PUBLICATION_ASSERTION = /^\s*\$env:WARD_ALLOW_PUSH\s*=\s*(?:1|"1"|'1')\s*;/;
+const PROVIDER_DENIAL = 'BLOCKED: This Ward live-service call is outside the separately approved scope. Verify the exact Ward resource, caller and applicable authority. Existing Codex MCP grants remain scoped to their supported chat/repository/resource operations; CLI commands and environment flags create no grant. Other hosts retain their conservative provider boundary.';
 export function parsePayload(raw) {
   try { const value = JSON.parse(raw || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : null; } catch { return null; }
 }
@@ -16,18 +47,46 @@ function git(dir, args) {
   // 2.5 s (was 1.2 s): on a fully loaded PC git took longer, and the context silently vanished.
   try { return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore','pipe','ignore'], timeout: 2500, maxBuffer: 128_000, env: {...process.env, GIT_OPTIONAL_LOCKS:'0'} }).trim(); } catch { return ''; }
 }
+const identityCache = new Map();
+const headCache = new Map();
+function githubRepository(value,remote=false) {
+  if(typeof value!=='string')return null;
+  if(remote&&!/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)/i.test(value))return null;
+  const match=/^(?:(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/|github\.com\/))?([A-Za-z0-9][A-Za-z0-9-]{0,38}\/[^\s/?#\\:]+?)?(?:\.git)?\/?$/.exec(value);
+  const repo=match?.[1];
+  return repo&&/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]{1,100}$/.test(repo)&&!repo.endsWith('/..')?repo:null;
+}
 export function wardIdentity(dir) {
-  if (!dir || typeof dir !== 'string') return {ward:false,dedicated:false};
+  if (!dir || typeof dir !== 'string') return {ward:false,dedicated:false,known:false};
+  if (identityCache.has(dir)) return identityCache.get(dir);
   const fetch = git(dir,['remote','get-url','--all','origin']).split(/\r?\n/).filter(Boolean);
   const push = git(dir,['remote','get-url','--push','--all','origin']).split(/\r?\n/).filter(Boolean);
+  const repositories=[...fetch,...push].map(value=>githubRepository(value,true));
+  const repository=fetch.length&&push.length&&repositories.every(value=>value&&value.toLowerCase()===repositories[0].toLowerCase())?repositories[0]:null;
   const dedicated = fetch.length>0 && push.length>0 && fetch.every(url=>WARD_URL.test(url)) && push.every(url=>WARD_URL.test(url));
   if (dedicated) {
     let historyVerified=false;
     try { execFileSync('git',['-C',dir,'merge-base','--is-ancestor',WARD_HISTORY_ANCHOR,'HEAD'],{stdio:'ignore',timeout:2500,env:{...process.env,GIT_OPTIONAL_LOCKS:'0'}});historyVerified=true; } catch {}
-    return {ward:true,dedicated:true,historyVerified};
+    const res = {ward:true,dedicated:true,known:true,historyVerified,repository};
+    identityCache.set(dir, res);
+    return res;
   }
-  const top = git(dir,['rev-parse','--show-toplevel']);
-  return {ward:!!top && (path.basename(top).toLowerCase().startsWith('ward-') || WARD_BRANCH.test(git(dir,['rev-parse','--abbrev-ref','HEAD']))),dedicated:false};
+  const { top, branch } = headInfo(dir);
+  const res = {ward:!!top && (path.basename(top).toLowerCase().startsWith('ward-') || WARD_BRANCH.test(branch)),dedicated:false,known:!!top,repository};
+  identityCache.set(dir, res);
+  return res;
+}
+function verifiedPublicationRepository(repository,cwd,identity) {
+  let directories=[cwd];
+  try {
+    const declared=JSON.parse(readFileSync(new URL('./adapter-manifest.json',import.meta.url),'utf8')).repository_targets;
+    if(Array.isArray(declared)&&declared.length<=128)directories.push(...declared.filter(row=>typeof row?.path==='string').map(row=>row.path));
+  } catch {} // An unreadable registry grants no additional verified targets.
+  for(const dir of new Set(directories)) {
+    const value=identity(dir);
+    if(value.known&&typeof value.repository==='string'&&value.repository.toLowerCase()===repository.toLowerCase())return value;
+  }
+  return {known:false,ward:false};
 }
 // Tokenise shell commands without treating separators inside quoted data as executable commands.
 // This bounded conservative adapter is not a shell parser or script/provider authority proof.
@@ -39,7 +98,7 @@ export function commandSegments(command) {
     if (c==='`' || (c==='\\' && quote!=="'")) {token+=c;escaped=true;continue;}
     if (quote) {if(c===quote){quote='';}else{token+=c;}continue;}
     if(c==='"'||c==="'"){quote=c;continue;}
-    if(/[;&|\n()]/.test(c)){flush();if(tokens.length){segments.push(tokens);tokens=[];}continue;}
+    if(/[;&|\n(){}]/.test(c)){flush();if(tokens.length){segments.push(tokens);tokens=[];}continue;}
     if(/\s/.test(c)){flush();continue;}token+=c;
   }
   flush();if(tokens.length)segments.push(tokens);return segments;
@@ -72,52 +131,143 @@ export function commandSubstitutions(command,shell='bash') {
   }
   return found;
 }
-export function publicationCommand(command,depth=0,shell='bash') {
-  if(typeof command!=='string'||command.length>64_000||depth>2)return false;
-  if(commandSubstitutions(command,shell).some(value=>publicationCommand(value,depth+1,shell)))return true;
+function publicationRecords(command,depth=0,shell='bash') {
+  if(typeof command!=='string'||command.length>64_000||depth>2)return [];
+  const records=commandSubstitutions(command,shell).flatMap(value=>publicationRecords(value,depth+1,shell));
   for(const tokens of commandSegments(command)) {
     let i=0;while(i<tokens.length&&(/^\w+=/.test(tokens[i])||['then','do','if'].includes(tokens[i])))i++;
     const program=path.basename(tokens[i]||'').toLowerCase().replace(/\.exe$/,'');
     if(program==='git') {
       i++;
+      let directory=null, alternateRepository=false, directories=0;
       while(tokens[i]?.startsWith('-')) {
         if(['--help','--version','-h','-v'].includes(tokens[i]))break;
-        if(['-C','-c','--git-dir','--work-tree','--namespace','--config-env','--exec-path'].includes(tokens[i]))i+=2;
+        if(tokens[i]==='-C') {
+          const value=tokens[i+1]||'';
+          directory=(path.win32.isAbsolute(value)||path.posix.isAbsolute(value))&&!/[$`%]/.test(value)?value:null;directories++;
+          i+=2;
+        }
+        else if(tokens[i].startsWith('-C')&&tokens[i].length>2) {
+          const value=tokens[i].slice(2);
+          directory=(path.win32.isAbsolute(value)||path.posix.isAbsolute(value))&&!/[$`%]/.test(value)?value:null;directories++;
+          i++;
+        }
+        else if(/^--(?:git-dir|work-tree)(?:=|$)/.test(tokens[i])) {
+          alternateRepository=true;
+          i+=tokens[i].includes('=')?1:2;
+        }
+        else if(['-c','--namespace','--config-env','--exec-path'].includes(tokens[i])){alternateRepository=true;i+=2;}
+        else if(/^(?:-c.|--(?:namespace|config-env|exec-path)=)/.test(tokens[i])){alternateRepository=true;i++;}
         else i++;
       }
-      if(tokens[i]==='push')return true;
+      if(tokens[i]==='push')records.push({kind:'git',directory,qualificationInvalid:alternateRepository||directories!==1});
     }
-    if(program==='gh'&&tokens[i+1]==='pr'&&['create','merge','edit','ready'].includes(tokens[i+2]))return true;
+    if(program==='gh') {
+      const arguments_=tokens.slice(i+1), selectors=[], positionals=[];
+      const pr=arguments_.indexOf('pr'), action=arguments_[pr+1];
+      const valueFlags={
+        create:['-a','--assignee','-B','--base','-b','--body','-F','--body-file','-H','--head','-l','--label','-m','--milestone','-p','--project','--recover','-r','--reviewer','-T','--template','-t','--title'],
+        merge:['-A','--author-email','-b','--body','-F','--body-file','--match-head-commit','-t','--subject'],
+        edit:['--add-assignee','--add-label','--add-project','--add-reviewer','-B','--base','-b','--body','-F','--body-file','-m','--milestone','--remove-assignee','--remove-label','--remove-project','--remove-reviewer','-t','--title'],
+        ready:[]};
+      const operation=action==='new'?'create':action;
+      let help=false, literal=false;
+      for(let at=0;at<arguments_.length;at++) {
+        const value=arguments_[at];
+        if(at===pr||at===pr+1)continue;
+        if(literal){positionals.push(value);continue;}
+        if(value==='--'){literal=true;continue;}
+        if(valueFlags[operation]?.includes(value)){at++;continue;}
+        if(value.startsWith('--')&&value.includes('=')) {
+          if(valueFlags[operation]?.includes(value.split('=',1)[0]))continue;
+        }
+        if(valueFlags[operation]?.some(flag=>flag.length===2&&value.startsWith(flag)&&value.length>2))continue;
+        if(['-R','--repo'].includes(value)){selectors.push(arguments_[++at]??'');continue;}
+        if(value.startsWith('--repo=')){selectors.push(value.slice(7));continue;}
+        if(value.startsWith('-R')&&value.length>2){selectors.push(value.slice(2));continue;}
+        if(['--help','-h'].includes(value)){help=true;continue;}
+        if(!value.startsWith('-'))positionals.push(value);
+      }
+      if(pr>=0&&Object.hasOwn(valueFlags,operation)&&!help) {
+        const hostQualified=typeof selectors[0]==='string'&&(selectors[0].startsWith('github.com/')||selectors[0].startsWith('https://github.com/'));
+        const repository=selectors.length===1&&hostQualified?githubRepository(selectors[0]):null;
+        // A PR URL can override a --repo selector. Reject conflicting or unparseable URLs.
+        const urlTargets=positionals.filter(value=>/^https?:\/\//i.test(value)).map(value=>/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/[0-9]+\/?$/.exec(value)?.[1]??null);
+        records.push({kind:'github',repository,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
+      }
+    }
     if(['bash','sh','powershell','pwsh','cmd'].includes(program)) {
       const at=tokens.findIndex((t,j)=>j>i&&['-c','-Command','-command','/c'].includes(t));
-      if(at>=0&&publicationCommand(tokens.slice(at+1).join(' '),depth+1,['powershell','pwsh'].includes(program)?'powershell':'bash'))return true;
+      if(at>=0)records.push(...publicationRecords(tokens.slice(at+1).join(' '),depth+1,['powershell','pwsh'].includes(program)?'powershell':'bash'));
     }
   }
-  return false;
+  // An explicit -C does not establish repository identity when a visible
+  // environment assignment supplies competing Git repository/config selectors.
+  // Inspect assignment positions, not quoted argument prose. This is deliberately
+  // conservative for every caller; session cwd cannot substitute for an explicit target.
+  const environmentSelector=commandSegments(command).some(tokens=>{
+    let i=0; while(['then','do','if','export','set'].includes(tokens[i]))i++;
+    for(;i<tokens.length;i++) {
+      if(/^(?:\$env:)?(?:GIT_(?:DIR|WORK_TREE|COMMON_DIR|NAMESPACE|CONFIG(?:_[A-Z0-9_]+)?)|GH_(?:HOST|REPO))(?:=|$)/i.test(tokens[i]))return true;
+      if(!/^(?:\$env:)?\w+=/.test(tokens[i]))break;
+    }
+    return false;
+  });
+  return environmentSelector?records.map(record=>({...record,qualificationInvalid:true})):records;
+}
+export function publicationCommand(command,depth=0,shell='bash') {
+  return publicationRecords(command,depth,shell).length>0;
 }
 function boundaryInput(payload,host) {
   const tool=payload.tool_name; const value=payload.tool_input;
   if(typeof tool!=='string')return null;
   const input=value&&typeof value==='object'&&!Array.isArray(value)?value:{};
-  const shell=['Bash','PowerShell'].includes(tool)||(host==='codex'&&['exec_command','functions.exec_command'].includes(tool));
+  // Only known shell adapters are normalized. Arbitrary MCP source and outer functions.exec
+  // are not shell commands; native nested-tool dispatch must be verified separately.
+  const desktop = /^mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__start_process$/.test(tool);
+  const windows = tool === 'mcp__Windows-MCP__PowerShell';
+  const shell=['Bash','PowerShell'].includes(tool)||(host==='codex'&&['exec_command','functions.exec_command'].includes(tool))||desktop||windows;
   const command=shell?(input.command??input.cmd):'';
-  if(shell&&typeof command!=='string')return null;
-  const shellKind=tool==='PowerShell'||/powershell|pwsh/i.test(input.shell||'')||(host==='codex'&&tool!=='Bash'&&!input.shell&&process.platform==='win32')?'powershell':'bash';
-  return {tool,command,shell,shellKind,cwd:input.workdir??payload.cwd??process.cwd()};
+  const unsupported=shell&&(typeof command!=='string'||command.length>64_000);
+  const shellKind=windows||tool==='PowerShell'||/powershell|pwsh/i.test(input.shell||'')||(host==='codex'&&tool!=='Bash'&&!input.shell&&process.platform==='win32')?'powershell':'bash';
+  // The local Desktop Commander default is configurable. When omitted on Windows, inspect
+  // both supported grammars rather than infer its shell from the calling agent's host.
+  const shellKinds=desktop&&!input.shell&&process.platform==='win32'?['bash','powershell']:[shellKind];
+  return {tool,command:unsupported?'':command,shell,shellKind,shellKinds,unsupported,cwd:input.workdir??input.cwd??payload.cwd??process.cwd()};
 }
-export function assessBoundary(payload,host,{identity=wardIdentity,permitsRailway=()=>false,permitsSupabase=()=>false}={}) {
+export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIdentity,environment=process.env,permitsRailway=()=>false,permitsSupabase=()=>false}={}) {
   if(!payload)return null;const input=boundaryInput(payload,host);if(!input)return null;
   const dirs=[input.cwd];for(const m of input.command.matchAll(/(?:\bgit\s+-C|\bcd)\s+("[^"]+"|'[^']+'|\S+)/g)){if(dirs.length>=4)break;dirs.push(m[1].replace(/^["']|["']$/g,''));}
   const ward=()=>dirs.some(d=>identity(d).ward);
+  if(input.unsupported){
+    if(ward()||targetsWardResource(payload.tool_input))return 'BLOCKED: This Ward shell payload is unsupported or exceeds the 64000-character inspection bound. Use a supported string command and explicit cwd, split oversized work into reviewable commands, and preserve the existing approval boundary.';
+    return null;
+  }
   if(input.tool.startsWith('mcp__')&&LIVE_TOOL.test(input.tool)) {
     if(host==='codex'&&/supabase/i.test(input.tool)&&permitsSupabase(payload))return null;
     if(host==='codex'&&/railway/i.test(input.tool)&&!/supabase/i.test(input.tool)&&permitsRailway(payload))return null;
-    if(ward())return 'BLOCKED: This Ward live-service call is outside the separately approved scope. Supabase remains blocked; Codex Railway requires the existing approved chat/repository/exact resource grant. Other hosts retain their conservative provider boundary. Verify the exact Ward resource and applicable authority; no general provider override is granted.';
+    if(targetsWardResource(payload.tool_input)||ward())return PROVIDER_DENIAL;
     return null;
   }
-  if(!input.shell||!publicationCommand(input.command,0,input.shellKind))return null;
-  if(/^\s*WARD_ALLOW_PUSH=1\s/.test(input.command))return null;
-  if(WARD_TEXT.test(input.command)||ward())return 'BLOCKED: Ward publication needs explicit authority for this exact action and a verified BigSimmo/Ward-Flow destination. The former Database fold line is historical. Preserve ownership, destination, armed auto-merge and selected readiness guards. For an explicitly authorised push/PR use the existing WARD_ALLOW_PUSH=1 first-token contract; that prefix creates no authority and bypasses no project guard.';
+  if(input.shell) {
+    const calls = input.shellKinds.flatMap(kind=>providerCommands(input.command, kind));
+    const targetsWard = calls.some(call => call.program === 'supabase' && call.tokens.some((token,index) =>
+      /^(?:--project-ref|--project-id|--project)=zakzoemeedfepxcstsou$/.test(token) ||
+      (['--project-ref','--project-id','--project'].includes(token) && call.tokens[index+1] === WARD_SUPABASE_PROJECT)));
+    if(calls.length && (targetsWard || ward())) return PROVIDER_DENIAL;
+  }
+  if(!input.shell)return null;
+  const publications=input.shellKinds.flatMap(kind=>publicationRecords(input.command,0,kind));
+  if(!publications.length)return null;
+  const known=value=>value?.known===true||(value?.known===undefined&&value?.ward===true);
+  const repositorySelectors=/^(?:GIT_(?:DIR|WORK_TREE|COMMON_DIR|NAMESPACE|CONFIG(?:_[A-Z0-9_]+)?)|GH_(?:HOST|REPO))$/i;
+  const inheritedSelector=Object.entries(environment).some(([key,value])=>value!==undefined&&value!==''&&repositorySelectors.test(key));
+  const githubTargets=publications.filter(record=>record.kind==='github').map(record=>({record,value:record.repository?(repositoryIdentity?repositoryIdentity(record.repository):verifiedPublicationRepository(record.repository,input.cwd,identity)):{known:false}}));
+  if(inheritedSelector||publications.some(record=>record.qualificationInvalid||(record.kind==='git'&&(!record.directory||!known(identity(record.directory)))))||githubTargets.some(target=>!known(target.value))) {
+    return 'BLOCKED: The hook cannot establish the execution repository for this publication. Every detected git push requires one literal verified absolute git -C checkout path; gh pr create/merge/edit/ready requires one literal host-qualified -R/--repo github.com/OWNER/REPO (or HTTPS URL) matching a locally verified GitHub repository. Competing Git configuration/environment selectors, conflicting PR URLs, unrelated commands, cd statements, quoted paths and WARD_ALLOW_PUSH assertions cannot establish that target. Host session cwd may omit the actual per-call workdir. Explicit targeting grants no provider/publication authority and bypasses no project guard.';
+  }
+  if(PUBLICATION_ASSERTION.test(input.command) || (input.shellKinds.every(kind=>kind==='powershell') && POWERSHELL_PUBLICATION_ASSERTION.test(input.command)))return null;
+  if(WARD_TEXT.test(input.command)||ward()||publications.some(record=>record.directory&&identity(record.directory).ward)||githubTargets.some(target=>target.value.ward))return 'BLOCKED: Ward publication needs explicit authority for this exact action and a verified BigSimmo/Ward-Flow destination. The former Database fold line is historical. Preserve ownership, destination, armed auto-merge and selected readiness guards. For an explicitly authorised push/PR use WARD_ALLOW_PUSH=1 as the first token (PowerShell: $env:WARD_ALLOW_PUSH=1; as the first statement). This assertion creates no authority and bypasses no project guard.';
   return null;
 }
 function emit(event,{deny,context}={}) {if(!deny&&!context)return;const output={hookEventName:event};if(deny){output.permissionDecision='deny';output.permissionDecisionReason=deny;}if(context)output.additionalContext=context;process.stdout.write(JSON.stringify({hookSpecificOutput:output})+'\n');}
@@ -138,10 +288,17 @@ export function assessModel(payload,host,allowInherited=false) {
 }
 // One git call for folder, commit and branch (was three): each git start costs ~1 s on a busy PC.
 function headInfo(dir) {
+  if (headCache.has(dir)) return headCache.get(dir);
   const [top,sha,branch]=git(dir,['rev-parse','--show-toplevel','HEAD','--abbrev-ref','HEAD']).split(/\r?\n/);
-  if(top&&/^[0-9a-f]{40}$/.test(sha??''))return {top,sha:sha.slice(0,8),branch:branch||'unknown'};
+  if(top&&/^[0-9a-f]{40}$/.test(sha??'')) {
+    const res = {top,sha:sha.slice(0,8),branch:branch||'unknown'};
+    headCache.set(dir, res);
+    return res;
+  }
   const onlyTop=git(dir,['rev-parse','--show-toplevel']); // e.g. a repository with no commits yet
-  return {top:onlyTop,sha:'unknown',branch:'unknown'};
+  const res = {top:onlyTop,sha:'unknown',branch:'unknown'};
+  headCache.set(dir, res);
+  return res;
 }
 export function ownershipContext(payload) {
   const cwd=typeof payload?.cwd==='string'?payload.cwd:process.cwd();const {top,branch,sha}=headInfo(cwd);if(!top)return '';

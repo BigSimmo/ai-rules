@@ -29,6 +29,7 @@
 - `test-subagent-sync.py` — offline fixtures for the narrowly scoped Codex sync.
 - `daily-rules-check.ps1` — read-only daily health check (Task Scheduler, 08:50); log in `daily-rules-check.log`.
 - `token-habits-cheat-sheet.md` — Josh's own habits for saving tokens; not loaded by any tool.
+- `HOOKS.md` — hook ownership, failure and evidence contract; `node inspect-hooks.mjs` prints a manual read-only registration inventory.
 - `README-history.md` — dated installation and verification notes moved out of this README.
 - `archive/` — history only, including the dated 126 KB compilation of old instruction copies.
 

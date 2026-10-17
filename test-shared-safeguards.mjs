@@ -1,0 +1,78 @@
+// Pure decision tests: commands are inert strings; no shell, provider or native hook runs.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {protectDecision} from './protect-ward-flow.mjs';
+import {assessBoundary} from './ward-host-hooks.mjs';
+const commandPayload = (command, tool='Bash') => ({tool_name:tool,cwd:'C:/synthetic/plain',tool_input:{command,cmd:command}});
+const deletion = 'rm -rf C:/Users/joshs/ai-rules/global-rules.md';
+const powershellDeletion = 'Remove-Item -LiteralPath C:/Users/joshs/ai-rules/global-rules.md';
+for (const [label, command, tool, denied] of [
+  ['direct deletion', deletion, 'Bash', true],
+  ['double quoted substitution', `echo "$(${deletion})"`, 'Bash', true],
+  ['single quoted literal', `echo '$(${deletion})'`, 'Bash', false],
+  ['backtick substitution', 'echo "`'+deletion+'`"', 'Bash', true],
+  ['escaped dollar', 'echo "\\$('+deletion+')"', 'Bash', false],
+  ['search expansion', `rg "$(${deletion})" .`, 'Bash', true],
+  ['commit message expansion', `git commit -m "$(${deletion})"`, 'Bash', true],
+  ['PowerShell expansion', `echo "$(${powershellDeletion})"`, 'PowerShell', true],
+  ['PowerShell single quoted literal', `echo '$(${powershellDeletion})'`, 'PowerShell', false],
+  ['PowerShell escaped dollar', 'echo "`$('+powershellDeletion+')"', 'PowerShell', false],
+  ['quoted patch heredoc literal', `apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: plain.txt\n+$(${deletion})\n*** End Patch\nPATCH`, 'Bash', false],
+  ['unquoted patch heredoc expansion', `apply_patch <<PATCH\n*** Begin Patch\n*** Update File: plain.txt\n+'$(${deletion})'\n*** End Patch\nPATCH`, 'Bash', true],
+  ['multiline unquoted patch expansion', `apply_patch <<PATCH\n*** Begin Patch\n*** Update File: plain.txt\n+$(\n${deletion}\n)\n*** End Patch\nPATCH`, 'Bash', true],
+  ['multiline quoted patch literal', `apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: plain.txt\n+$(\n${deletion}\n)\n*** End Patch\nPATCH`, 'Bash', false],
+  ['multiline escaped patch literal', `apply_patch <<PATCH\n*** Begin Patch\n*** Update File: plain.txt\n+\\$(\n${deletion}\n)\n*** End Patch\nPATCH`, 'Bash', false],
+  ['unquoted patch heredoc inert prose', `apply_patch <<PATCH\n*** Begin Patch\n*** Update File: plain.txt\n+${deletion}\n*** End Patch\nPATCH`, 'Bash', false],
+  ['deletion after quoted heredoc', `apply_patch <<'PATCH'\n*** Begin Patch\n*** End Patch\nPATCH\n${deletion}`, 'Bash', true],
+  ['literal patch tool body', `*** Begin Patch\n*** Update File: plain.txt\n+$(${deletion})\n*** End Patch`, 'apply_patch', false],
+  ['patch deletion header', '*** Begin Patch\n*** Delete File: ward-flow.ts\n*** End Patch', 'apply_patch', true],
+  ['reversible unstage', 'git restore --staged ward-flow.ts', 'Bash', false],
+  ['existing override assertion', 'CLAUDE_ALLOW_PROTECTED_DELETE=1 '+deletion, 'Bash', false],
+]) test(label, () => assert.equal(Boolean(protectDecision(JSON.stringify(commandPayload(command,tool)))), denied));
+
+const wardIdentity = () => ({ward:true,dedicated:true,known:true,historyVerified:true});
+const otherIdentity = () => ({ward:false,dedicated:false,known:true});
+for (const [label, command, tool, denied] of [
+  ['publication blocked', 'git push origin HEAD', 'Bash', true],
+  ['Bash first-token assertion and target', 'WARD_ALLOW_PUSH=1 git -C C:/synthetic/ward push origin HEAD', 'Bash', false],
+  ['PowerShell first-statement assertion and target', '$env:WARD_ALLOW_PUSH=1; git -C C:/synthetic/ward push origin HEAD', 'PowerShell', false],
+  ['PowerShell quoted assertion and target', '$env:WARD_ALLOW_PUSH="1"; git -C C:/synthetic/ward push origin HEAD', 'PowerShell', false],
+  ['PowerShell syntax is not a Bash assertion', '$env:WARD_ALLOW_PUSH=1; git push origin HEAD', 'Bash', true],
+  ['PowerShell assertion after command', 'git push origin HEAD; $env:WARD_ALLOW_PUSH=1;', 'PowerShell', true],
+  ['PowerShell assertion after cd', 'cd C:/synthetic/ward; $env:WARD_ALLOW_PUSH=1; git push origin HEAD', 'PowerShell', true],
+  ['invalid assertion value', '$env:WARD_ALLOW_PUSH=10; git push origin HEAD', 'PowerShell', true],
+  ['provider CLI from Ward', 'supabase db push', 'Bash', true],
+  ['provider CLI assertion grants nothing', 'WARD_ALLOW_PUSH=1 railway up', 'Bash', true],
+  ['wrapped provider CLI', 'npx --yes supabase db push', 'Bash', true],
+  ['tagged provider CLI', 'npx --yes supabase@latest db push', 'Bash', true],
+  ['ranged provider CLI', 'npm exec -- supabase@^2 db push', 'Bash', true],
+  ['tagged railway CLI', 'pnpm exec railway@next up', 'Bash', true],
+  ['scoped railway CLI package', 'npx --yes @railway/cli status', 'Bash', true],
+  ['tagged scoped railway CLI package', 'npx --yes @railway/cli@latest status', 'Bash', true],
+  ['scoped railway CLI prose', 'echo "npx --yes @railway/cli@latest status"', 'Bash', false],
+  ['tagged provider prose', 'echo "npx supabase@latest db push"', 'Bash', false],
+  ['provider CLI expansion', 'echo "$(railway up)"', 'Bash', true],
+  ['provider name in prose', 'echo "supabase db push"', 'Bash', false],
+  ['PowerShell true provider block', 'if ($true) { npx --yes supabase@latest link --project-ref zakzoemeedfepxcstsou }', 'PowerShell', true],
+  ['PowerShell false provider block', 'if ($false) { npx --yes supabase@latest link --project-ref zakzoemeedfepxcstsou }', 'PowerShell', true],
+  ['PowerShell true publication block', 'if ($true) { git push origin HEAD }', 'PowerShell', true],
+  ['PowerShell false publication block', 'if ($false) { git push origin HEAD }', 'PowerShell', true],
+  ['PowerShell provider block literal', "Write-Output 'if ($true) { npx --yes supabase@latest link --project-ref zakzoemeedfepxcstsou }'", 'PowerShell', false],
+  ['PowerShell publication block literal', 'Write-Output "if ($true) { git push origin HEAD }"', 'PowerShell', false],
+]) test(label, () => assert.equal(Boolean(assessBoundary(commandPayload(command,tool),'codex',{identity:wardIdentity})),denied));
+
+const providerPayload = (project_id, cwd='C:/synthetic/plain') => ({tool_name:'mcp__codex_apps__supabase_apply_migration',cwd,tool_input:{project_id,name:'inert',query:'-- inert'}});
+test('known target denied independently of caller location', () => {
+  for(const identity of [wardIdentity,otherIdentity]) assert.ok(assessBoundary(providerPayload('zakzoemeedfepxcstsou'),'codex',{identity,permitsSupabase:()=>false}));
+});
+test('existing exact MCP grant still honoured', () => assert.equal(assessBoundary(providerPayload('zakzoemeedfepxcstsou'),'codex',{identity:wardIdentity,permitsSupabase:()=>true}),null));
+test('unrelated project untouched outside Ward', () => assert.equal(assessBoundary(providerPayload('synthetic-other'),'codex',{identity:otherIdentity}),null));
+test('target selector is not query text', () => {
+  const payload=providerPayload('synthetic-other'); payload.tool_input.query='-- zakzoemeedfepxcstsou';
+  assert.equal(assessBoundary(payload,'codex',{identity:otherIdentity}),null);
+});
+test('CLI known target denied outside Ward', () => assert.ok(assessBoundary(commandPayload('supabase db push --project-ref zakzoemeedfepxcstsou'),'codex',{identity:otherIdentity})));
+test('tagged CLI known target denied outside Ward', () => assert.ok(assessBoundary(commandPayload('npx --yes supabase@latest link --project-ref zakzoemeedfepxcstsou'),'codex',{identity:otherIdentity})));
+test('tagged CLI unrelated target untouched outside Ward', () => assert.equal(assessBoundary(commandPayload('npx --yes supabase@latest link --project-ref synthetic-other'),'codex',{identity:otherIdentity}),null));
+test('CLI unrelated target untouched outside Ward', () => assert.equal(assessBoundary(commandPayload('supabase db push --project-ref synthetic-other'),'codex',{identity:otherIdentity}),null));
+test('unsupported MCP shell route is not silently treated as local', () => assert.equal(assessBoundary(commandPayload('git push origin HEAD','mcp__unverified__shell'),'codex',{identity:wardIdentity}),null));
