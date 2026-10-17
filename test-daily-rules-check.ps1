@@ -72,6 +72,31 @@ $fixture = New-FreshFixture
 $fixture.files[0].Remove('matches_recorded_hash')
 Assert-Health $fixture 0 $true 'missing file result'
 
+# Optional absence is a narrowly declared file result, never a validation bypass.
+$fixture = New-FreshFixture
+$fixture.optional_repositories_absent = @('C:/fixture/optional-repo')
+$fixture.files = @(@{path='C:/fixture/optional-repo/docs/rules.md'; skipped='declared optional repository absent'})
+Assert-Health $fixture 0 $false 'declared optional absence'
+foreach ($case in @('wrong-reason','boolean-skip','blocked','false-result','true-result','other-collection','unlisted','sibling','dotdot','relative-root','malformed-roots')) {
+  $fixture = New-FreshFixture
+  $fixture.optional_repositories_absent = @('C:/fixture/optional-repo')
+  $fixture.files = @(@{path='C:/fixture/optional-repo/docs/rules.md'; skipped='declared optional repository absent'})
+  switch ($case) {
+    'wrong-reason' { $fixture.files[0].skipped='unexpected' }
+    'boolean-skip' { $fixture.files[0].skipped=$false }
+    'blocked' { $fixture.files[0].blocked='PermissionError' }
+    'false-result' { $fixture.files[0].matches_recorded_hash=$false }
+    'true-result' { $fixture.files[0].matches_recorded_hash=$true }
+    'other-collection' { $fixture=New-FreshFixture; $fixture.generation_checks[0].matches_source_section=$false; $fixture.generation_checks[0].skipped='declared optional repository absent' }
+    'unlisted' { $fixture.files[0].path='C:/fixture/other/docs/rules.md' }
+    'sibling' { $fixture.files[0].path='C:/fixture/optional-repo-evil/docs/rules.md' }
+    'dotdot' { $fixture.files[0].path='C:/fixture/optional-repo/../other/rules.md' }
+    'relative-root' { $fixture.optional_repositories_absent=@('optional-repo') }
+    'malformed-roots' { $fixture.optional_repositories_absent=@('C:/fixture/optional-repo',42) }
+  }
+  Assert-Health $fixture 0 $true "skip refusal: $case"
+}
+
 # Exercise the complete process, including native exit capture and JSON parsing,
 # with synthetic local scripts. CheckOnly must not write state/log or notify.
 $tempParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'

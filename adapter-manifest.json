@@ -419,11 +419,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1",
-      "sha256": "30227fac0462a5bf073c7e54e38ee20fd5065ee226eacec01e22879d76cd98a6"
+      "sha256": "d095ce50c8a2ec115d7ee5d75d210f1ae3dbdafb9e323f0380164ed89a238a24"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-daily-rules-check.ps1",
-      "sha256": "baaa3141b3ebedb4e7996bc8f21f02b5028e31b852937d6f6205d292f9ec28ba"
+      "sha256": "0a5d75808180e575d1e58c8697a8e10dd40b9f6cd7a65e2ddbf5a77833bfa2ca"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\generate-public-rules.py",
@@ -431,7 +431,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-public-rules.py",
-      "sha256": "77826d46a645c6912afbb95d193bd89a49ec0ee891d1af076d1b3ebe022e9438"
+      "sha256": "88650d2e356812d342be6b8c3a1ffdfe50c7144e4c6ecd1111aa983de05118fb"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\public\\shared-working-rules.md",
@@ -1160,15 +1160,14 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-10-17T12:58:10Z",
-    "reviewed": "Synced public working rules and context projection across all 4 repositories",
+    "utc": "2026-10-17T17:56:17Z",
+    "reviewed": "2026-10-18 independent source review and red-green fixture checks for historical evidence preservation and optional-absence validation",
     "recorded_changes": [
-      "D:\\Repos\\Caring-contacts\\AGENTS.md: 3e75f3b8fa86 -> a1226a4935ec",
-      "D:/Repos/Caring-contacts/docs/agents/shared-context-and-memory.md: fd4bf2dfa6f4 -> 00450be1126a",
-      "D:/Repos/Communication/AGENTS.md: 2f51987735ca -> efee6ace8ae8",
-      "D:/Repos/Communication/docs/agents/shared-context-and-memory.md: fd4bf2dfa6f4 -> 00450be1126a"
+      "daily-rules-check.ps1: 30227fac0462 -> d095ce50c8a2",
+      "test-daily-rules-check.ps1: baaa3141b3eb -> 0a5d75808180",
+      "test-public-rules.py: 77826d46a645 -> 88650d2e3568"
     ],
-    "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
+    "note": "Source registration for exactly three maintained files in this private commit. Existing unrelated working-source changes are excluded. This does not certify native loading."
   },
   "repository_targets": [
     {

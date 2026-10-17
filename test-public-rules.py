@@ -315,5 +315,43 @@ class MaintenanceUpgradeTests(unittest.TestCase):
                 refresh.reviewed_output_upgrades(root,{},[('../outside',rules.sha(b'old'),rules.sha(b'new'))])
 
 
+class MaintenanceEvidenceTests(unittest.TestCase):
+    def test_source_refresh_preserves_dated_loading_evidence(self):
+        import copy
+        import shutil
+        spec = importlib.util.spec_from_file_location('refresh', Path(__file__).with_name('refresh-manifest.py'))
+        refresh = importlib.util.module_from_spec(spec); spec.loader.exec_module(refresh)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copyfile(Path(__file__).with_name('generate-public-rules.py'), root/'generate-public-rules.py')
+            sections = dict(core=b'current synthetic core\n', detail=b'current synthetic detail\n',
+                            public=b'public fixture\n', cloud=b'context fixture\n')
+            (root/'global-rules.md').write_bytes(b''.join(
+                b'<!-- BEGIN:global-rules-'+key.encode()+b' -->\n'+value+
+                b'<!-- END:global-rules-'+key.encode()+b' -->\n' for key,value in sections.items()))
+            (root/'core.md').write_bytes(sections['core']); (root/'working-rules.md').write_bytes(sections['detail'])
+            entry = root/'synthetic-entry.md'; entry.write_bytes(b'changed current entry\n')
+            historical = 'a'*64
+            manifest = {'source_master': {}, 'tracked_files': [{'path':str(entry),'sha256':historical}],
+                'adapters': [{'client':'synthetic client','id':'synthetic-client','managed_block_marker':'josh-rules-core',
+                              'shared_block_sha256':historical,'last_verified':'2000-01-01T00:00:00Z'}],
+                'project_entry_points': [{'project':'synthetic','path':str(entry),'sha256':historical,
+                                         'loading_proof':'Historical fixture loading observation','status':'historical'}],
+                'public_projection': {'schema_version':1,'status':'approved-local-only',
+                    'output':'public/shared-working-rules.md','approved_public_sha256':rules.sha(sections['public']),
+                    'reviewed_private_sections_sha256':{key:rules.sha(sections[key]) for key in ['core','detail']},
+                    'references':[{'section':'cloud','output':'public/shared-context-and-memory.md',
+                                   'approved_sha256':rules.sha(sections['cloud'])}]}}
+            before = copy.deepcopy(manifest)
+            path = root/'adapter-manifest.json'; path.write_text(json.dumps(manifest))
+            with patch.object(refresh,'ROOT',root), patch('sys.argv',['refresh-manifest.py','--write','--reviewed','synthetic source registration']), contextlib.redirect_stdout(io.StringIO()):
+                refresh.main()
+            after = json.loads(path.read_text())
+            self.assertEqual(after['source_master']['core_sha256'],rules.sha(sections['core']))
+            self.assertEqual(after['tracked_files'][0]['sha256'],rules.sha(entry.read_bytes()))
+            self.assertEqual(after['project_entry_points'],before['project_entry_points'])
+            self.assertEqual(after['adapters'],before['adapters'])
+
+
 if __name__ == '__main__':
     unittest.main()

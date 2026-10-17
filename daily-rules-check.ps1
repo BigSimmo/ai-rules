@@ -63,6 +63,29 @@ function Get-RulesFreshnessHealth {
         $problems += "unreadable rule file: $label"
         continue
       }
+      if ($row.PSObject.Properties.Name -contains 'skipped') {
+        $roots = $fresh.optional_repositories_absent
+        $validRoots = $roots -is [System.Array]
+        $underDeclaredRoot = $false
+        $resultFields = @('matches_recorded_hash','matches_source_section','matches_managed_source','marker_matches','syntax_valid','target_exists','absent_from_old_path')
+        $hasResult = @($resultFields | Where-Object { $row.PSObject.Properties.Name -contains $_ }).Count -gt 0
+        if ($validRoots) {
+          foreach ($optionalRoot in $roots) {
+            if ($optionalRoot -isnot [string] -or [string]::IsNullOrWhiteSpace($optionalRoot) -or
+                -not [IO.Path]::IsPathRooted($optionalRoot)) { $validRoots = $false; break }
+            try {
+              $fullRoot = [IO.Path]::GetFullPath($optionalRoot).TrimEnd([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+              if ([IO.Path]::IsPathRooted($row.path) -and
+                  [IO.Path]::GetFullPath($row.path).StartsWith($fullRoot,[StringComparison]::OrdinalIgnoreCase)) { $underDeclaredRoot = $true }
+            } catch { $validRoots = $false; break }
+          }
+        }
+        if ($collection -eq 'files' -and $row.skipped -is [string] -and
+            $row.skipped -ceq 'declared optional repository absent' -and
+            $validRoots -and $underDeclaredRoot -and -not $hasResult) { continue }
+        $problems += "invalid optional-absence result: $label"
+        continue
+      }
       foreach ($field in $fields[$collection]) {
         if ($row.$field -isnot [bool]) { $problems += "missing/invalid $field for $label" }
         elseif (-not $row.$field) { $problems += "$field failed for $label" }
