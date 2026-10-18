@@ -94,7 +94,7 @@ for (const tool of ['Bash', 'PowerShell', 'exec_command', 'functions.exec_comman
   check('config', `codex: deletion guard reaches ${tool}`, hooksFor('codex', 'PreToolUse', tool).some(h => /protect-ward-flow|ward-boundary\.mjs/.test(h.command)));
 }
 check('config', 'claude: subagent-model hook registered for Agent', hooksFor('claude', 'PreToolUse', 'Agent').some(h => /require-subagent-model/.test(h.command)));
-check('config', 'Claude and Codex frozen guard reference copies are byte-identical', sha(`${HOME}/.claude/hooks/protect-ward-flow.sh`) === sha(`${HOME}/.codex/hooks/protect-ward-flow.sh`));
+check('config', 'live deletion guard protect-ward-flow.mjs is present (retired .sh reference copies removed 18 Oct 2026)', sha(`${HOME}/ai-rules/protect-ward-flow.mjs`).length > 0);
 
 // --------------------------------------------------------------------------- PreToolUse cases
 const cases = [
