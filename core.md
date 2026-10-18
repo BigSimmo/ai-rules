@@ -42,6 +42,15 @@ For an explicitly authorized remote preview, preserve dev-server host and origin
 
 Every coding agent contributes concise updates through the section 7 ledger/receipt contract: stable task/source identity, one owning project, status, checked evidence, blocker, next action and Last verified. Update existing records and retain completed history. Use direct Notion tools onto the canonical ledger (https://app.notion.com/p/ba8c768f8b2c49638772b39900cb7ab9; project view links are in section 7) only when configured and authorized; otherwise hand the coordinator a sanitized receipt using the current project's `docs/task-receipts.md` and `scripts/export-task-receipt.py` when available. Report unsynced state; never create a competing ledger or infer access from these links. Reusable non-secret guidance is indexed at `D:/Repos/Shared-AI/README.md`; the authoritative shared master remains `C:/Users/joshs/ai-rules/global-rules.md` (maintenance in section 7 and `C:/Users/joshs/ai-rules/MAINTENANCE.md`). Documentation grants no permissions.
 
+## Git publication defaults
+
+- Never use Cursor cloud agents.
+- Never push to `main`, and never force-push.
+- Plain push only, after fetching and integrating the remote; never remove others' commits.
+- Use normal merges.
+- PsychSift migration PRs may auto-merge once their required checks pass.
+- Clinical sign-off is owner-only (Josh).
+
 ## Standing-rule requests
 
 When Josh says "make this a rule", update the authoritative source in the proper universal, tool or project scope, sync its affected copies and check them. Ask only if scope or consequences are materially unclear. Do not promote one-off instructions otherwise. Local files do not activate web, phone or cloud chats; report their remaining supported installation/publication step.

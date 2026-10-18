@@ -47,6 +47,15 @@ For an explicitly authorized remote preview, preserve dev-server host and origin
 
 Every coding agent contributes concise updates through the section 7 ledger/receipt contract: stable task/source identity, one owning project, status, checked evidence, blocker, next action and Last verified. Update existing records and retain completed history. Use direct Notion tools onto the canonical ledger (https://app.notion.com/p/ba8c768f8b2c49638772b39900cb7ab9; project view links are in section 7) only when configured and authorized; otherwise hand the coordinator a sanitized receipt using the current project's `docs/task-receipts.md` and `scripts/export-task-receipt.py` when available. Report unsynced state; never create a competing ledger or infer access from these links. Reusable non-secret guidance is indexed at `D:/Repos/Shared-AI/README.md`; the authoritative shared master remains `C:/Users/joshs/ai-rules/global-rules.md` (maintenance in section 7 and `C:/Users/joshs/ai-rules/MAINTENANCE.md`). Documentation grants no permissions.
 
+## Git publication defaults
+
+- Never use Cursor cloud agents.
+- Never push to `main`, and never force-push.
+- Plain push only, after fetching and integrating the remote; never remove others' commits.
+- Use normal merges.
+- PsychSift migration PRs may auto-merge once their required checks pass.
+- Clinical sign-off is owner-only (Josh).
+
 ## Standing-rule requests
 
 When Josh says "make this a rule", update the authoritative source in the proper universal, tool or project scope, sync its affected copies and check them. Ask only if scope or consequences are materially unclear. Do not promote one-off instructions otherwise. Local files do not activate web, phone or cloud chats; report their remaining supported installation/publication step.
@@ -484,7 +493,7 @@ Josh authorizes routine reversible maintenance of explicitly requested standing 
 5. **Deliver and record the limits.** Refresh `adapter-manifest.json` with source/master hash, adapter mode/version provenance, checked time, actual loading extent and gaps. The private Library mirror was retired by Josh on 4 October 2026: it is recorded as retired in `adapter-manifest.json`, is no longer a delivery target, and its history is kept as evidence. Do not deliver to it or report it stale unless Josh reinstates it. Send one concise existing-ledger/receipt contribution with evidence, blocker and next action. Direct Notion writes need configured authorized tools; otherwise send a sanitized handoff to the coordinator. No duplicate ledger/exporter, private-session scraping or continuous external-agent auto-sync claim.
 6. **Retire only genuine supersession and guard recovery.** Inspect active references first. Preserve required native AGENTS/CLAUDE/GEMINI adapters and useful project-specific safeguards; move genuinely superseded shared instruction bodies recoverably outside native discovery, update active references and record the replacement/archive mapping. Historical review evidence remains dated evidence. Restore only when requested, after verifying every current after-hash and backup hash; stop on later edits and restore newest stages first. Automation restoration is a separate operation; the Library mirror is retired.
 
-Run the existing `check-rules-freshness.py` for bounded read-only checks of recorded hashes, source sections, managed blocks and named native imports. It performs no shell execution, network/provider calls, writes, installs, settings edits or watcher. The existing weekly Shared rules freshness automation is enabled for Monday morning around 07:30 Australia/Perth; its first successful scheduled execution has not been observed. It can perform authorized maintenance only when the required environment/tools are actually accessible, using this procedure; inaccessible state retains its last verified time. The separate hourly ledger task reconciles accessible receipts; a recorded invocation is not proof of successful synchronization. Scheduling and written guidance are not universal enforcement or measured savings.
+Run the existing `check-rules-freshness.py` for bounded read-only checks of recorded hashes, source sections, managed blocks and named native imports. It performs no shell execution, network/provider calls, writes, installs, settings edits or watcher. No scheduled freshness job or hourly ledger task exists: run the check manually during rules maintenance and reconcile accessible receipts manually. Inaccessible state retains its last verified time. Scheduling and written guidance are not universal enforcement or measured savings.
 
 ### Portable hosts and scoped memory
 

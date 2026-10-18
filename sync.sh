@@ -98,6 +98,7 @@ targets=(
   "josh-rules-core|core.md|$HOME/.copilot/copilot-instructions.md"
   "josh-rules-core|core.md|$HOME/.trae/user_rules/josh-shared-core.md"
   "josh-rules-core|core.md|$HOME/.commandcode/AGENTS.md"
+  "josh-rules-core|core.md|$HOME/.cursor/rules/josh-core.mdc"
   "josh-rules-reference|working-rules.md|$HOME/.gemini/config/skills/collaboration-policy/SKILL.md"
   "codex-subagent-allocation|codex-subagent-rule.md|$HOME/.codex/AGENTS.md"
 )
