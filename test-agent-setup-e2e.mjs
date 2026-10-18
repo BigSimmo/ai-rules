@@ -307,7 +307,7 @@ console.log('\n== Memory');
 
 console.log('\n== Model names');
 for (const f of [`${HOME}/.claude/CLAUDE.md`, `${HOME}/.claude/development-system.md`, `${HOME}/ai-rules/core.md`, `${HOME}/ai-rules/working-rules.md`,
-  `${HOME}/ai-rules/global-rules.md`, `${HOME}/.claude/skills/choose-model/SKILL.md`, `${HOME}/.codex/AGENTS.md`, `${HOME}/.gemini/GEMINI.md`]) {
+  `${HOME}/ai-rules/global-rules.md`, `${HOME}/.claude/skills/smart-agent-allocation/references/merged/choose-model/ORIGINAL-SKILL.md`, `${HOME}/.codex/AGENTS.md`, `${HOME}/.gemini/GEMINI.md`]) {
   const stale = readFileSync(f, 'utf8').match(/\b(?:Opus|Sonnet) 5\b(?!\.\d)|\bHaiku 4\.5\b|\bOpus 4\.\d\b|claude-haiku-4-5|claude-opus-4-8/g);
   check('models', `current model names in ${path.basename(path.dirname(f))}/${path.basename(f)}`, !stale, stale?.slice(0, 3).join(', '));
 }
