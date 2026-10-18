@@ -82,7 +82,14 @@ function verifiedPublicationRepository(repository,cwd,identity) {
     const declared=JSON.parse(readFileSync(new URL('./adapter-manifest.json',import.meta.url),'utf8')).repository_targets;
     if(Array.isArray(declared)&&declared.length<=128)directories.push(...declared.filter(row=>typeof row?.path==='string').map(row=>row.path));
   } catch {} // An unreadable registry grants no additional verified targets.
-  for(const dir of new Set(directories)) {
+  const repoName=String(repository??'').split('/')[1]?.toLowerCase()??'';
+  const ordered=[...new Set(directories.filter(Boolean))].sort((a,b)=>{
+    const aBase=path.basename(a).toLowerCase(),bBase=path.basename(b).toLowerCase();
+    const aMatch=aBase===repoName||(repoName==='psychsift'&&aBase==='database')?0:1;
+    const bMatch=bBase===repoName||(repoName==='psychsift'&&bBase==='database')?0:1;
+    return aMatch-bMatch;
+  });
+  for(const dir of ordered) {
     const value=identity(dir);
     if(value.known&&typeof value.repository==='string'&&value.repository.toLowerCase()===repository.toLowerCase())return value;
   }

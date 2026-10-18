@@ -51,16 +51,21 @@ try:
         'generate-public-rules.py', 'test-public-rules.py', 'copy-manual-rules.ps1',
         'repository_rule_targets.py', 'test-repository-rule-targets.py', 'test-shared-safeguards.mjs',
         'test-audit-repairs.mjs', 'test-unknown-context.mjs', 'test-explicit-publication.mjs',
+        'chat-preferences.md', 'inspect-hooks.mjs', 'inspect-hooks.test.mjs',
+        'test-agent-setup-e2e.mjs', 'test-subagent-sync.py', 'test-target-contract.mjs',
+        'review-2026-10-01.md', 'token-habits-cheat-sheet.md',
         'public/shared-working-rules.md', 'public/shared-context-and-memory.md']]
-    known += [home / n for n in ['.claude/CLAUDE.md', '.claude/development-system.md', '.codex/AGENTS.md',
+    known += [home / n for n in ['.claude/CLAUDE.md', '.claude/development-system.md', '.claude/MEMORY.md',
+        '.codex/AGENTS.md', '.codex/MEMORY.md',
         '.gemini/GEMINI.md', '.config/opencode/AGENTS.md',
         '.copilot/copilot-instructions.md', '.trae/user_rules/josh-shared-core.md',
         '.commandcode/AGENTS.md', '.gemini/config/GEMINI.md',
         '.gemini/config/rules/josh-protection-notes.md',
+        '.gemini/config/rules/antigravity-engineering-memory.md',
         '.gemini/config/skills/collaboration-policy/SKILL.md',
         '.codex/project-handoffs/operating-preferences/README.md']]
     known += [Path('D:/Repos/Caring-contacts') / n for n in ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'docs/agents/shared-context-and-memory.md']]
-    known += [Path('D:/Repos/Communication') / n for n in ['AGENTS.md', 'docs/agents/shared-context-and-memory.md']]
+    known += [Path('D:/Repos/Communication') / n for n in ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'docs/agents/shared-context-and-memory.md']]
     known += [Path('D:/Repos/Database') / n for n in ['AGENTS.md', 'docs/agents/shared-context-and-memory.md']]
     known += [Path('D:/Repos/Ward-Flow') / n for n in ['AGENTS.md', 'docs/agents/shared-context-and-memory.md']]
     known += [Path('D:/Repos/Shared-AI') / n for n in ['README.md', 'AGENTS.md',
@@ -87,13 +92,27 @@ try:
             result['files'].append({'path': item['path'], 'blocked': type(exc).__name__})
 
     master = read(root / 'global-rules.md')
+    pub_gen_ok = True
+    if (root / 'generate-public-rules.py').is_file():
+        import contextlib, importlib.util, io
+        spec = importlib.util.spec_from_file_location('public_rules', root / 'generate-public-rules.py')
+        pub_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pub_mod)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                pub_mod.run(root, check=True)
+        except Exception:
+            pub_gen_ok = False
     for section, filename in [('core', 'core.md'), ('detail', 'working-rules.md'),
                               ('public', 'public/shared-working-rules.md'),
                               ('cloud', 'public/shared-context-and-memory.md')]:
         wanted, _ = between(master, ('<!-- BEGIN:global-rules-' + section + ' -->').encode(),
                              ('<!-- END:global-rules-' + section + ' -->').encode())
+        matches_sec = normal(read(root / filename)) == normal(wanted)
+        if section in ('public', 'cloud'):
+            matches_sec = matches_sec and pub_gen_ok
         result['generation_checks'].append({'path': str(root / filename),
-            'matches_source_section': normal(read(root / filename)) == normal(wanted)})
+            'matches_source_section': matches_sec})
     blocks = [('.claude/CLAUDE.md', 'josh-rules-core', 'claude-core-import.md'),
         ('.codex/AGENTS.md', 'josh-rules-core', 'core.md'),
         ('.gemini/GEMINI.md', 'josh-rules-core', 'core.md'),

@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-17.local-repair",
-    "sha256": "f28218e603f03d64e2a81ea6d3fb5a887b8a6545fe70b5d463c234f31e348423",
-    "core_sha256": "f5a74e04538621e928bcc32639a0e3a1a52ca2a34b0d094bae60df30860a6064",
+    "sha256": "d3b3aefa4353c346501856ba6c8e5c9e96e0e72a4d8b8e97a3a60d9ac2bbc1ee",
+    "core_sha256": "5f4810c539acea818189b3862cc223649d2562578d2b2a9a89f44101dd120e35",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "48ebafd4876f74c31251f31c5f0d1aa193e16b73d7e7594bb7bb5a64aa4350b5",
+    "detail_sha256": "e7cb062d84bb76243a26a4a169fae34e9a6e06c5949590b2be5b32225df71cb1",
     "last_source_hash_recorded_utc": "2026-10-17T11:04:58.275838+00:00",
     "last_verified_scope": "Prior last_verified is retained historical evidence. Current amendment records reviewed local source identity and separate scoped checks; no fresh native loading."
   },
@@ -295,15 +295,15 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "f28218e603f03d64e2a81ea6d3fb5a887b8a6545fe70b5d463c234f31e348423"
+      "sha256": "d3b3aefa4353c346501856ba6c8e5c9e96e0e72a4d8b8e97a3a60d9ac2bbc1ee"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "f5a74e04538621e928bcc32639a0e3a1a52ca2a34b0d094bae60df30860a6064"
+      "sha256": "5f4810c539acea818189b3862cc223649d2562578d2b2a9a89f44101dd120e35"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "48ebafd4876f74c31251f31c5f0d1aa193e16b73d7e7594bb7bb5a64aa4350b5"
+      "sha256": "e7cb062d84bb76243a26a4a169fae34e9a6e06c5949590b2be5b32225df71cb1"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -319,55 +319,55 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "sha256": "f5a74e04538621e928bcc32639a0e3a1a52ca2a34b0d094bae60df30860a6064"
+      "sha256": "5f4810c539acea818189b3862cc223649d2562578d2b2a9a89f44101dd120e35"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
-      "sha256": "d81d2cd783a0ec232eba03b647c4017f4ebf9a53fc81ba6cbf6fcee15d014076"
+      "sha256": "a66ad929dabd7796665b5b58c3f61bfeebc8b77e42449d0d0ca47db66261e5a3"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
-      "sha256": "26e83bb83cda24152d84388644033a3528f9b41415fecf578e7e85360932c561"
+      "sha256": "ec28c78507bca039205704c98ad2d65b7147f7c0c580115c9b3754a3954921d0"
     },
     {
       "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
-      "sha256": "075a6ad9389087cccfce347ee567715c789314a119628e15b99cee2f418fc63d"
+      "sha256": "6c1cff06079bf199fc005d20dece17385293e2dc7d3d1997e94557cf11fa843a"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
-      "sha256": "2a508e655c85106e91b6eae6b75f081eb4a3a4d38c820913bbf6a43786021f59"
+      "sha256": "31ee2f8953e92418ecc60f185171a566c8c07502dae088313e0a4038e8348bc9"
     },
     {
       "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
-      "sha256": "f6dfd28b79b5f81c51b7ff71280378010378f843c12751a45fc807e32e9718ca"
+      "sha256": "32ae8cb2632a68ca1db5416b47a789bf5d9754977e1af48a21e7d46fb09f66ea"
     },
     {
       "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
-      "sha256": "dd08e512b8247fa051faef1ff96f8a5b2f4a580c0723a5b7469d0bf02113f532"
+      "sha256": "b270ff823dd199347dbe3c2004cf1fa3dbc6cb3cdcafb6b2f4165b01a2beecdb"
     },
     {
       "path": "C:\\Users\\joshs\\.trae\\user_rules\\josh-shared-core.md",
-      "sha256": "53357851f5515d3dcd707704d1dda54e252df29cb297c615fa152bf26e83b5e9"
+      "sha256": "dc76d28658551625687a5d0f5676220c0acb7989430d03601c7da3aa4fef1973"
     },
     {
       "path": "C:\\Users\\joshs\\.commandcode\\AGENTS.md",
-      "sha256": "33eab5fa2705a3f8ca5356c0c22db2af74c3d4021138825e2500da3aaabd5644"
+      "sha256": "56b34f10bdf6b0f8cb5a932da704168ef27a2bb090b9760c64cc6fa895374b5b"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
-      "sha256": "fa68c07071a3eef65c07a69700e57b9c3a4c1d0f3197b505fb67e9d2429fc41c"
+      "sha256": "cf5ee0c89ad3a6670b53108cb1f97fdb24b458f430da01895ee314c5897ee51a"
     },
     {
       "path": "D:\\Repos\\Caring-contacts\\AGENTS.md",
-      "sha256": "a1226a4935ec16dede122bc6ff85f779afe10903a75e4982a7dba83d766d8696"
+      "sha256": "90519f7bf50360c93b6c5bb8aa5bbfd98164dce0b9f72337557731a79e14b386"
     },
     {
       "path": "D:\\Repos\\Caring-contacts\\CLAUDE.md",
-      "sha256": "b5089fd4040ade7f4c9596c0d3ced82a4d62e86095072b35f82cf2fca4865a03"
+      "sha256": "5b56521b122d1d85f1307e8018be17786d9c7f5f1f3dd529aad8562805397099"
     },
     {
       "path": "D:\\Repos\\Caring-contacts\\GEMINI.md",
-      "sha256": "f107f6710029573601809a864ea5cf6222cbd48b4324c3ad45f3e4a80005e7a3"
+      "sha256": "b2872e43c658a41ef03322fa6d81e5717e4f46549613f67abcf3f8c5e0ea5171"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\claude-core-import.md",
@@ -435,11 +435,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\public\\shared-working-rules.md",
-      "sha256": "3438efea4943e0e8efa1575997c12c36fbeb8b142dae5003112f9c3a2d147e85"
+      "sha256": "fb88c412bd099140febe5ae5ada6853380387c45aedabc5c23bc761445731fe5"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\public\\shared-context-and-memory.md",
-      "sha256": "00450be1126aecea9c02b6eb3348cf0ab5afa1c9e2562c8cf2bea0409134f762"
+      "sha256": "d0cac2b5df0327172ca46954d83d8f71c40adbc0aa4e36028f52ca832e86341a"
     },
     {
       "path": "C:/Users/joshs/ai-rules/copy-manual-rules.ps1",
@@ -449,17 +449,17 @@
     {
       "path": "D:/Repos/Caring-contacts/docs/agents/shared-context-and-memory.md",
       "role": "repo_public_memory_reference",
-      "sha256": "00450be1126aecea9c02b6eb3348cf0ab5afa1c9e2562c8cf2bea0409134f762"
+      "sha256": "bd1a8bfbfa83b70a7fa438e7cfddf29a6d72b00c9c848ff5d5b66ac0cff02435"
     },
     {
       "path": "D:/Repos/Communication/AGENTS.md",
       "role": "repo_instructions",
-      "sha256": "efee6ace8ae8ad46b2d41d10677bc84b7b1553dbd94a83d4adf6867e88fbe418"
+      "sha256": "7e3b66d335b42c340730d0ed7d18d70366a357eaa3196a7bf98e45909f95fc86"
     },
     {
       "path": "D:/Repos/Communication/docs/agents/shared-context-and-memory.md",
       "role": "repo_public_memory_reference",
-      "sha256": "00450be1126aecea9c02b6eb3348cf0ab5afa1c9e2562c8cf2bea0409134f762"
+      "sha256": "33286924af8a7a7a077285e441896dcc355e26ae1b969ce1352ca46638abe636"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\codex-subagent-allocation.md",
@@ -474,12 +474,12 @@
     {
       "path": "C:\\Users\\joshs\\ai-rules\\ward-host-hooks.mjs",
       "role": "reviewed_local_control_dependency",
-      "sha256": "dc240bbd8d9a4ec27993274a6339c392ab61de2f6c18dc13ff3ad7583134e370"
+      "sha256": "b730da5c4e16aaa2e3825bad545a6b453159c5d7a5e110aed20abca9b1d3cc45"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\run-ward-shell-hook.mjs",
       "role": "reviewed_local_control_dependency",
-      "sha256": "e7208d4b61cda392d09ccaacbc59279556927fa89319455ac84891e43aa2583d"
+      "sha256": "15843e7e316dd94efd66f2ea3589aeb07a5cc8cefdb252fcbc5c318adca3560e"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\repository_rule_targets.py",
@@ -525,6 +525,71 @@
       "path": "C:\\Users\\joshs\\ai-rules\\test-explicit-publication.mjs",
       "role": "reviewed_local_control_dependency",
       "sha256": "8df9a27fcba7923bea5a084f0511c708fa54314e74f3e9ab1e08a2a42c457150"
+    },
+    {
+      "path": "D:/Repos/Database/AGENTS.md",
+      "role": "repo_instructions",
+      "sha256": "bc03ff9452c87515fe5a2ca2cc905f934020f6edae8c1aacd19ea1104a9c0087"
+    },
+    {
+      "path": "D:/Repos/Database/docs/agents/shared-context-and-memory.md",
+      "role": "repo_public_memory_reference",
+      "sha256": "e1654fdfdeb55b74ffa1ef146cada7ffac6ddee1d1743ca0c6d83f7759fbee15"
+    },
+    {
+      "path": "D:/Repos/Ward-Flow/AGENTS.md",
+      "role": "repo_instructions",
+      "sha256": "a1164ac99dfee7314a83ee06c9c57dfd9189ad71b58d4f804d76bf9568f791c8"
+    },
+    {
+      "path": "D:/Repos/Ward-Flow/docs/agents/shared-context-and-memory.md",
+      "role": "repo_public_memory_reference",
+      "sha256": "fce90be005841d0b5189e3e09507075a36eb697d2bf9c1885c93683c6541f91d"
+    },
+    {
+      "path": "D:/Repos/Communication/CLAUDE.md",
+      "role": "repo_instructions",
+      "sha256": "5b56521b122d1d85f1307e8018be17786d9c7f5f1f3dd529aad8562805397099"
+    },
+    {
+      "path": "D:/Repos/Communication/GEMINI.md",
+      "role": "repo_instructions",
+      "sha256": "b2872e43c658a41ef03322fa6d81e5717e4f46549613f67abcf3f8c5e0ea5171"
+    },
+    {
+      "path": "C:/Users/joshs/.claude/MEMORY.md",
+      "role": "memory_pointer",
+      "sha256": "f5246f394b93f288d4228a3b3bc170f5f4d3812a25b84da0f28b3e68b922e5a3"
+    },
+    {
+      "path": "C:/Users/joshs/.codex/MEMORY.md",
+      "role": "memory_pointer",
+      "sha256": "89ed574ba3efbf5dde5eafe601d52605c5f6c2704c4cd187f3008deb8f136f0a"
+    },
+    {
+      "path": "C:/Users/joshs/.gemini/config/rules/antigravity-engineering-memory.md",
+      "role": "memory_rule",
+      "sha256": "89971a7dcdec3956d47368c4e7c5ab1c97b6f2d39b58302589a42625219ec551"
+    },
+    {
+      "path": "C:/Users/joshs/ai-rules/chat-preferences.md",
+      "role": "manual_chat_preferences",
+      "sha256": "46ee58a33f5c0e7211baa95eb9edc96f1a8f7379cd4a948b040d52c5a9370936"
+    },
+    {
+      "path": "C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "8cdce8939bb9b7f0fd8c9399d3e46f0adcf1a83618ec7aedbca76f0d9318841c"
+    },
+    {
+      "path": "C:/Users/joshs/ai-rules/test-subagent-sync.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "7beb52e96338b2bf148c8d674218d69782a9f14a89110fd74cc16ab5b726f20b"
+    },
+    {
+      "path": "C:/Users/joshs/ai-rules/test-target-contract.mjs",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "0564d79550ba29bf17530bd1fb01bfc9a9215209eb1c5f3ebc4fd1086f05f055"
     }
   ],
   "loading_gaps": [
@@ -882,10 +947,10 @@
     "status": "approved-local-only",
     "generator": "sync.sh --public -> generate-public-rules.py",
     "output": "public/shared-working-rules.md",
-    "approved_public_sha256": "3438efea4943e0e8efa1575997c12c36fbeb8b142dae5003112f9c3a2d147e85",
+    "approved_public_sha256": "fb88c412bd099140febe5ae5ada6853380387c45aedabc5c23bc761445731fe5",
     "reviewed_private_sections_sha256": {
-      "core": "f5a74e04538621e928bcc32639a0e3a1a52ca2a34b0d094bae60df30860a6064",
-      "detail": "b8ffb6841238069bae47bf3cb6847510b5dd60766705a9160a728ce2a706bd82"
+      "core": "5f4810c539acea818189b3862cc223649d2562578d2b2a9a89f44101dd120e35",
+      "detail": "4ca8d2e4246b7dea07e39ace9fca62383338d25afa490d2b85650dc9040b8983"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -896,12 +961,12 @@
       {
         "section": "cloud",
         "output": "public/shared-context-and-memory.md",
-        "approved_sha256": "00450be1126aecea9c02b6eb3348cf0ab5afa1c9e2562c8cf2bea0409134f762"
+        "approved_sha256": "d0cac2b5df0327172ca46954d83d8f71c40adbc0aa4e36028f52ca832e86341a"
       }
     ],
     "approved_previous_outputs_sha256": {
-      "public/shared-working-rules.md": "4ddace71d14922b8dc641063dd5117ec11c6244fdf032a4bcd21e83edae499b9",
-      "public/shared-context-and-memory.md": "ae7c989023c00d6aec8a31bcacad3d6982a318bd67dbb5b2d06ca866684551ed"
+      "public/shared-working-rules.md": "3438efea4943e0e8efa1575997c12c36fbeb8b142dae5003112f9c3a2d147e85",
+      "public/shared-context-and-memory.md": "00450be1126aecea9c02b6eb3348cf0ab5afa1c9e2562c8cf2bea0409134f762"
     },
     "repair_review_20261017": {
       "source_sha256": "a641be0c6ffa7f62684d399848496e4376767264b54261a13ebf8e3b3e74e043",
@@ -920,7 +985,10 @@
         "380eb4e511a79957bbb20aef173baa4b275fc0ee39b49f5d14cd4e30f4e25209",
         "fd4bf2dfa6f4e529a94cd303afe40ffe000779fb3b79592274c94444b6c0fc87",
         "4a8a080ce377519eaf473a98a4a10465a8ff769fa17c43d84b8b55822981b594",
-        "ae7c989023c00d6aec8a31bcacad3d6982a318bd67dbb5b2d06ca866684551ed"
+        "ae7c989023c00d6aec8a31bcacad3d6982a318bd67dbb5b2d06ca866684551ed",
+        "4637110e8a8b4f329f76de17ba644bdba42318da0b3914836c75a5c9e9009168",
+        "b90ef87d28a5b87d9163b78fbbba7903fb4a600d2941b945aa0afe9ac3d7671f",
+        "00450be1126aecea9c02b6eb3348cf0ab5afa1c9e2562c8cf2bea0409134f762"
       ]
     }
   },
@@ -1148,7 +1216,7 @@
     "token_savings": "unknown; not measured",
     "next_action": "User signs in to isolated Chrome; then inspect/create/reuse correct Cloud environments, review/publish and run three bounded tasks; configure memory only through supported project-scoped authenticated routes."
   },
-  "last_updated": "2026-10-17",
+  "last_updated": "2026-10-18",
   "rules_review_upgrade_20261014": {
     "completed_utc": "2026-10-14T11:30:00Z",
     "backup_dir": "C:/Users/joshs/ai-rules/archive/backup-rules-review-20261014T111927Z",
@@ -1160,14 +1228,20 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-10-17T17:56:17Z",
-    "reviewed": "2026-10-18 independent source review and red-green fixture checks for historical evidence preservation and optional-absence validation",
+    "utc": "2026-10-18T09:15:23Z",
+    "reviewed": "Directly approved Windows Supermemory USD20 allocation; bounded per-host ceiling and consumed-reservation-safe future cloud split independently reviewed; public projection suffix byte-preserved; generated private detail copies synchronized",
     "recorded_changes": [
-      "daily-rules-check.ps1: 30227fac0462 -> d095ce50c8a2",
-      "test-daily-rules-check.ps1: baaa3141b3eb -> 0a5d75808180",
-      "test-public-rules.py: 77826d46a645 -> 88650d2e3568"
+      "source_master.sha256: 06758c2705d7 -> d3b3aefa4353",
+      "source_master.detail_sha256: a28589422bef -> e7cb062d84bb",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 06758c2705d7 -> d3b3aefa4353",
+      "C:\\Users\\joshs\\ai-rules\\working-rules.md: a28589422bef -> e7cb062d84bb",
+      "C:\\Users\\joshs\\.codex\\AGENTS.md: b54b30854929 -> ec28c78507bc",
+      "C:\\Users\\joshs\\.claude\\CLAUDE.md: 075a6ad93890 -> 6c1cff06079b",
+      "C:\\Users\\joshs\\.gemini\\GEMINI.md: 224ae5e0839c -> 31ee2f8953e9",
+      "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md: 06da8a653f1d -> cf5ee0c89ad3",
+      "public_projection.reviewed_private_sections: {'core': '5f -> {'core': '5f"
     ],
-    "note": "Source registration for exactly three maintained files in this private commit. Existing unrelated working-source changes are excluded. This does not certify native loading."
+    "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
   "repository_targets": [
     {
