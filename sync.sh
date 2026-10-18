@@ -87,6 +87,7 @@ if [ "$scope" = "all" ]; then
   sync_generated core "$dir/core.md" || exit 1
   sync_generated detail "$dir/working-rules.md" || exit 1
   sync_generated core "$dir/cursor-user-rules.txt" || exit 1
+  sync_generated curated "$dir/curated-supermemory-saving.md" || exit 1
 fi
 
 # block name | source file in this folder | target file
@@ -101,6 +102,9 @@ targets=(
   "josh-rules-core|core.md|$HOME/.cursor/rules/josh-core.mdc"
   "josh-rules-reference|working-rules.md|$HOME/.gemini/config/skills/collaboration-policy/SKILL.md"
   "codex-subagent-allocation|codex-subagent-rule.md|$HOME/.codex/AGENTS.md"
+  "curated-supermemory-saving|curated-supermemory-saving.md|$HOME/.claude/CLAUDE.md"
+  "curated-supermemory-saving|curated-supermemory-saving.md|$HOME/.codex/AGENTS.md"
+  "curated-supermemory-saving|curated-supermemory-saving.md|$HOME/.gemini/GEMINI.md"
 )
 if [ "$scope" = "codex-subagents" ]; then
   targets=("codex-subagent-allocation|codex-subagent-rule.md|$HOME/.codex/AGENTS.md")
@@ -112,6 +116,8 @@ for entry in "${targets[@]}"; do
   begin_prefix="<!-- BEGIN:$name "
   if [ "$name" = "josh-rules-core" ]; then
     begin_line="<!-- BEGIN:$name (generated from C:/Users/joshs/ai-rules/global-rules.md by sync.sh; edit that file, not this block) -->"
+  elif [ "$name" = "curated-supermemory-saving" ]; then
+    begin_line="<!-- BEGIN:$name (generated from C:/Users/joshs/ai-rules/global-rules.md by sync.sh; approved by Josh 18 Oct 2026, 17:12 AWST; edit that file, not this block) -->"
   elif [ "$name" = "josh-rules-reference" ]; then
     begin_line="<!-- BEGIN:$name (generated from C:/Users/joshs/ai-rules/global-rules.md by sync.sh; edit that file, not this block) -->"
   else

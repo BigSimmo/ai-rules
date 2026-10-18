@@ -1,0 +1,7 @@
+### Curated Supermemory saving (standing approval)
+Approved by Josh 18 Oct 2026, 17:12 AWST. This is curated saving through the commissioned save-only adapter (`curated-save-only.save_curated_memory`), not blanket capture. Its caps stay in force. No transcript upload or auto-capture plugin.
+- **Proactive but curated.** At the end of each meaningful task, save through the adapter without asking each time. This is the approved standing exception, within the adapter's caps. Keep each save short: one fact per memory, tagged with the exact scope name: psychsift -> `psychsift_engineering`, ward-flow -> `wardflow_design`, caring-contacts -> `caring_contacts_engineering`, communication -> `communication_engineering`, general -> `josh_preferences` (preferences) or `codex_continuity` (setup).
+- **SAVE:** durable decisions; Josh's preferences and standing rules; project conventions; fixes for recurring problems; where things live; owners and roles of tools and bots.
+- **NEVER SAVE:** patient, clinical or health data, or clinical content; secrets, keys, tokens or credentials; raw code, diffs, logs or transcripts; one-off task chatter; anything already documented in the repo; anything Josh marks private.
+- **Before saving,** avoid duplicates: update an existing memory rather than adding a near-copy.
+- **No automatic recall.** Do not search memory at session start. Raw Supermemory searches and reads keep their normal approval rules.
