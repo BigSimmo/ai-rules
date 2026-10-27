@@ -4,7 +4,7 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat-followup",
-    "sha256": "fdb7a1235a9fe1a91174b2c817f8a3fd5209e269f8bd8420529c3a332ad5e8da",
+    "sha256": "1f2eb157c70ee92ddc05ba22f17fcb1689bbae590a03351f062305bfa2eafaff",
     "core_sha256": "478b0969b9138f5753b118727bb866c84e67d29757484b2294109e4c3cd1eff7",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "97deb61375ad4c72ab80586d056bfe3eea585ddb9e8ea5451dcf1516c0d76cb3",
@@ -295,7 +295,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "fdb7a1235a9fe1a91174b2c817f8a3fd5209e269f8bd8420529c3a332ad5e8da"
+      "sha256": "1f2eb157c70ee92ddc05ba22f17fcb1689bbae590a03351f062305bfa2eafaff"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
@@ -379,7 +379,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md",
-      "sha256": "ec107185b7a7601320332a2504343ce641c6b1d2e616e07259a667de7aa30274"
+      "sha256": "fd4ff5620e88938256fd49c44237889748a446b11660bf6c88a435cde58597d2"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\README.md",
@@ -435,7 +435,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\public\\shared-working-rules.md",
-      "sha256": "acf572f921c70db0ac76023da6f1ee3c32e0bcc1c5ef6cb41201229022b75681"
+      "sha256": "3b9b2cb1a02765c1090c6bafe155fe5eb2abeeb561c6714be0debd293a099b50"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\public\\shared-context-and-memory.md",
@@ -947,7 +947,7 @@
     "status": "approved-local-only",
     "generator": "sync.sh --public -> generate-public-rules.py",
     "output": "public/shared-working-rules.md",
-    "approved_public_sha256": "acf572f921c70db0ac76023da6f1ee3c32e0bcc1c5ef6cb41201229022b75681",
+    "approved_public_sha256": "3b9b2cb1a02765c1090c6bafe155fe5eb2abeeb561c6714be0debd293a099b50",
     "reviewed_private_sections_sha256": {
       "core": "478b0969b9138f5753b118727bb866c84e67d29757484b2294109e4c3cd1eff7",
       "detail": "936b2a2d917b120e6001fff4ba3c6e598d6edda1848aa46c7e1444ae44c5e001"
@@ -965,7 +965,7 @@
       }
     ],
     "approved_previous_outputs_sha256": {
-      "public/shared-working-rules.md": "fb88c412bd099140febe5ae5ada6853380387c45aedabc5c23bc761445731fe5",
+      "public/shared-working-rules.md": "acf572f921c70db0ac76023da6f1ee3c32e0bcc1c5ef6cb41201229022b75681",
       "public/shared-context-and-memory.md": "71d512a24290ef5e1360f9e0fdc1d991f3270d691b772e4d3ea7e249b7388d6f"
     },
     "repair_review_20261017": {
@@ -1002,6 +1002,11 @@
         "adf536ae0ef1247d90932cf8a376b3614c1376417866849ceacf4018aebf82e7",
         "17648e4bdd7de01434bac45ab01eff59e8f5167da0d5dcb3235ebd9a238331d8"
       ]
+    },
+    "startup_consumer_repair_20261027": {
+      "scope": "Only public rule 11; private startup/detail/curated/cloud bodies unchanged",
+      "reason": "Effective project AGENTS consumer must include every-chat, confirmed-projectless, unresolved-project and automatic eligible-save requirements",
+      "review": "Independent compact-wording and instruction-budget appraisal; scoped generation evidence is separate from native behaviour"
     }
   },
   "supermemory_guidance_repair_20261007": {
