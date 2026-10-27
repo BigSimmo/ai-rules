@@ -5,9 +5,9 @@ This manual inventory is the index for the approved hook repairs. Run `node insp
 | Owner | Scope | Failure contract |
 |---|---|---|
 | Shared AI guard owner | Protected deletion and recognized Ward provider/publication calls | Explicit violation denies; no assertion or saved grant creates human authority. Unsupported wrappers require native evidence. |
-| Curated coding-memory owner | Local explicit project checkpoints | Unknown routes return no context. Recall is bounded; exact record lookup must be independent of recall windows. No automatic transcript authoring or cloud send. |
+| Curated Supermemory owner | Commissioned Windows adapter locally; actually exposed official authenticated MCP in dot/cloud | One bounded scoped session recall and one curated durable task-end fact. Follow the single existing automatic writer; no transcript capture, alternate writer or unverified cloud route. Preserve privacy, combined retention, ledger, size, duplicate and no-uncertain-retry bounds under the canonical policy; credits are the only spending limit. |
 | Platform adapter owner | Cursor security-scan queue | Workspace/conversation scoped. Failure, missing trusted local rules or new concurrent edits remain pending; never claim a scan pass. |
-| Hermes setup owner | Effective-home memory/skill/cleanup policies, SOUL adapter, watchdog, PC bridge | Background model review off, durable writes require approval; read-only bridge excludes private paths; credential propagation removed. Running processes require verified activation. |
+| Hermes setup owner | Effective-home memory/skill/cleanup policies, SOUL adapter, watchdog, PC bridge | Background model review off; its existing summary-only memory provider remains the sole automatic writer under standing curated-content authority. The model-facing adapter is recall/status only. Other writes require applicable approval; read-only bridge excludes private paths; credential propagation removed. Running processes require verified activation. |
 | Machine-maintenance owner | Turbo | Read-only entrypoint; former scheduled intervention disabled. No process culling, cache rewriting/deletion or dependency replacement. |
 | Each project | Git and project hooks | Preserve product gates, actual checkout identity and destination. Essential checks unavailable means block; advisory information can fail open visibly. |
 

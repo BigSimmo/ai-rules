@@ -110,6 +110,8 @@ targets=(
   "josh-hermes-shared-core|core.md|$HOME/AppData/Local/hermes/profiles/supermemory-pilot/SOUL.md"
   "curated-supermemory-saving|curated-supermemory-saving.md|$HOME/AppData/Local/hermes/SOUL.md"
   "curated-supermemory-saving|curated-supermemory-saving.md|$HOME/AppData/Local/hermes/profiles/hermes-local/SOUL.md"
+  "curated-supermemory-saving|curated-supermemory-saving.md|$HOME/.cursor/rules/curated-supermemory-saving.mdc"
+  "curated-supermemory-saving|curated-supermemory-saving.md|$HOME/.gemini/config/rules/antigravity-engineering-memory.md"
 )
 if [ "$scope" = "codex-subagents" ]; then
   targets=("codex-subagent-allocation|codex-subagent-rule.md|$HOME/.codex/AGENTS.md")
