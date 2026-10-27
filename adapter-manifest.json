@@ -295,15 +295,15 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "78de0e784bf1667da9dd529c35406b4b2b06b100593b393f19c7cd2bb5dcfcc6"
+      "sha256": "69288e5c40cce9d60949099c165bc26e2e740d519c480a74a1f6dc86916ac016"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "153f4022456240af4c0b82650aa1666c8162f232eb8bc9281096843c34a109fd"
+      "sha256": "853339576b178b2894b7c5b0da217ab1082324a08b895837284c0245d138ce0c"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "ffd7a392191e981b82c699e1efa807816af12779c37ea6f992d2bb9693e3061e"
+      "sha256": "292012ef1b2b8998ea1e51bd49544a646dca6d46106d8a9df0f3f048d13981fe"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -319,7 +319,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "sha256": "153f4022456240af4c0b82650aa1666c8162f232eb8bc9281096843c34a109fd"
+      "sha256": "853339576b178b2894b7c5b0da217ab1082324a08b895837284c0245d138ce0c"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
@@ -435,11 +435,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\public\\shared-working-rules.md",
-      "sha256": "fb88c412bd099140febe5ae5ada6853380387c45aedabc5c23bc761445731fe5"
+      "sha256": "acf572f921c70db0ac76023da6f1ee3c32e0bcc1c5ef6cb41201229022b75681"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\public\\shared-context-and-memory.md",
-      "sha256": "d0cac2b5df0327172ca46954d83d8f71c40adbc0aa4e36028f52ca832e86341a"
+      "sha256": "71d512a24290ef5e1360f9e0fdc1d991f3270d691b772e4d3ea7e249b7388d6f"
     },
     {
       "path": "C:/Users/joshs/ai-rules/copy-manual-rules.ps1",
@@ -579,7 +579,7 @@
     {
       "path": "C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs",
       "role": "reviewed_local_control_dependency",
-      "sha256": "d8d899999dd3be3e3d1b8c4476002719e7fa8554b30e3b94460fec0ed0f17db5"
+      "sha256": "d4f1a789616c76111114c735d41900d39938be866141a42a9d210a3dca78e7af"
     },
     {
       "path": "C:/Users/joshs/ai-rules/test-subagent-sync.py",
