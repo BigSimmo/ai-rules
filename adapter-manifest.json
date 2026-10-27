@@ -3,12 +3,12 @@
   "created_utc": "2026-10-01T10:18:43.435958+00:00",
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
-    "version": "2026-10-27.memory-adoption-candidate",
-    "sha256": "69288e5c40cce9d60949099c165bc26e2e740d519c480a74a1f6dc86916ac016",
-    "core_sha256": "853339576b178b2894b7c5b0da217ab1082324a08b895837284c0245d138ce0c",
+    "version": "2026-10-27.credits-only.11-every-chat-followup",
+    "sha256": "fdb7a1235a9fe1a91174b2c817f8a3fd5209e269f8bd8420529c3a332ad5e8da",
+    "core_sha256": "478b0969b9138f5753b118727bb866c84e67d29757484b2294109e4c3cd1eff7",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "292012ef1b2b8998ea1e51bd49544a646dca6d46106d8a9df0f3f048d13981fe",
-    "last_source_hash_recorded_utc": "2026-10-17T11:04:58.275838+00:00",
+    "detail_sha256": "97deb61375ad4c72ab80586d056bfe3eea585ddb9e8ea5451dcf1516c0d76cb3",
+    "last_source_hash_recorded_utc": "2026-10-27T05:13:42.430197+00:00",
     "last_verified_scope": "Prior last_verified is retained historical evidence. Current amendment records reviewed local source identity and separate scoped checks; no fresh native loading."
   },
   "remote_mirror": {
@@ -295,15 +295,15 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "69288e5c40cce9d60949099c165bc26e2e740d519c480a74a1f6dc86916ac016"
+      "sha256": "fdb7a1235a9fe1a91174b2c817f8a3fd5209e269f8bd8420529c3a332ad5e8da"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "853339576b178b2894b7c5b0da217ab1082324a08b895837284c0245d138ce0c"
+      "sha256": "478b0969b9138f5753b118727bb866c84e67d29757484b2294109e4c3cd1eff7"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "292012ef1b2b8998ea1e51bd49544a646dca6d46106d8a9df0f3f048d13981fe"
+      "sha256": "97deb61375ad4c72ab80586d056bfe3eea585ddb9e8ea5451dcf1516c0d76cb3"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -311,7 +311,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\sync.sh",
-      "sha256": "2eea9a7fe0f0f481a3123a8ab24b62e7bd31bf7584c1a0f46463fbba9287956e"
+      "sha256": "f404c1b5a026a1915bedae48a57edbaed3c8d4f2b0afd3379451f782c1ecd0fb"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\rule-crosswalk-2026-10-01.csv",
@@ -319,7 +319,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "sha256": "853339576b178b2894b7c5b0da217ab1082324a08b895837284c0245d138ce0c"
+      "sha256": "478b0969b9138f5753b118727bb866c84e67d29757484b2294109e4c3cd1eff7"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
@@ -379,7 +379,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md",
-      "sha256": "c8bbc2a7f6f5f2fe916b8f26c29d15aafc8bd17bdf568921311b80b0393e7fd3"
+      "sha256": "ec107185b7a7601320332a2504343ce641c6b1d2e616e07259a667de7aa30274"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\README.md",
@@ -439,7 +439,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\public\\shared-context-and-memory.md",
-      "sha256": "71d512a24290ef5e1360f9e0fdc1d991f3270d691b772e4d3ea7e249b7388d6f"
+      "sha256": "c37b4246a296a98e6e281745456d4c909f13ac30f59112220c5fbcd2f3e1c470"
     },
     {
       "path": "C:/Users/joshs/ai-rules/copy-manual-rules.ps1",
@@ -949,8 +949,8 @@
     "output": "public/shared-working-rules.md",
     "approved_public_sha256": "acf572f921c70db0ac76023da6f1ee3c32e0bcc1c5ef6cb41201229022b75681",
     "reviewed_private_sections_sha256": {
-      "core": "853339576b178b2894b7c5b0da217ab1082324a08b895837284c0245d138ce0c",
-      "detail": "9c54150b68611bf32ac461a3eb20f5a28c33511f12f2d85ad205d441b203125a"
+      "core": "478b0969b9138f5753b118727bb866c84e67d29757484b2294109e4c3cd1eff7",
+      "detail": "936b2a2d917b120e6001fff4ba3c6e598d6edda1848aa46c7e1444ae44c5e001"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -961,12 +961,12 @@
       {
         "section": "cloud",
         "output": "public/shared-context-and-memory.md",
-        "approved_sha256": "71d512a24290ef5e1360f9e0fdc1d991f3270d691b772e4d3ea7e249b7388d6f"
+        "approved_sha256": "c37b4246a296a98e6e281745456d4c909f13ac30f59112220c5fbcd2f3e1c470"
       }
     ],
     "approved_previous_outputs_sha256": {
       "public/shared-working-rules.md": "fb88c412bd099140febe5ae5ada6853380387c45aedabc5c23bc761445731fe5",
-      "public/shared-context-and-memory.md": "d0cac2b5df0327172ca46954d83d8f71c40adbc0aa4e36028f52ca832e86341a"
+      "public/shared-context-and-memory.md": "71d512a24290ef5e1360f9e0fdc1d991f3270d691b772e4d3ea7e249b7388d6f"
     },
     "repair_review_20261017": {
       "source_sha256": "a641be0c6ffa7f62684d399848496e4376767264b54261a13ebf8e3b3e74e043",
@@ -989,7 +989,18 @@
         "4637110e8a8b4f329f76de17ba644bdba42318da0b3914836c75a5c9e9009168",
         "b90ef87d28a5b87d9163b78fbbba7903fb4a600d2941b945aa0afe9ac3d7671f",
         "00450be1126aecea9c02b6eb3348cf0ab5afa1c9e2562c8cf2bea0409134f762",
-        "d0cac2b5df0327172ca46954d83d8f71c40adbc0aa4e36028f52ca832e86341a"
+        "d0cac2b5df0327172ca46954d83d8f71c40adbc0aa4e36028f52ca832e86341a",
+        "71d512a24290ef5e1360f9e0fdc1d991f3270d691b772e4d3ea7e249b7388d6f",
+        "a9dc1313c718fadefbbbdc31887d9e820c5803d086cd96bf2b1f4b7cb6078784",
+        "083125770f227e82555c6888af01924b629ea73c4ee7327733414940f2ce0b64",
+        "2aa3f0a2bccf9237ed00649a0c4519c15d6fea2e4ad6ee5b649413db83b907ae",
+        "e48d63ffe895ca501d74ac7aaffed38017d23a6d72ccbb7c0147e50dd0ddca5e",
+        "c638ce4121d3bfc2888c6ce9e1a15c854100e510ae5c618eda805a109e3db93c",
+        "bae7bf338efd1d30a1a55e0779a9312f15c0a0c936a9482e204fa35a4a8e2422",
+        "b2c1d852e6577825fc55214f32590b05e15d2ba01a4fa53e6776c1c2adedce59",
+        "16cbe3abad631ea60488c91bffa66c3bf402a54ab87e582f7ec47804d8d86015",
+        "adf536ae0ef1247d90932cf8a376b3614c1376417866849ceacf4018aebf82e7",
+        "17648e4bdd7de01434bac45ab01eff59e8f5167da0d5dcb3235ebd9a238331d8"
       ]
     }
   },
