@@ -1,29 +1,33 @@
 #!/usr/bin/env node
-// End-to-end test of Josh's agent setup (Claude Code, Codex, Antigravity). Local only: no network,
-// provider, Git write or notification. Exit 0 = every check passed; 1 = at least one failed.
+// End-to-end test of Josh's agent setup (Claude Code, Codex, Antigravity).
+// Default offline mode excludes lifecycle replay and provider calls. Explicit
+// --replay-local-lifecycle runs registered hooks, may call providers and requires applicable
+// authority. The memory metadata checks themselves stay offline in either mode.
+// Exit 0 = every check passed; 1 = at least one failed.
 //
-//   node C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs [--quick] [--offline]
+//   node C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs [--quick] [--offline | --replay-local-lifecycle]
 //
 // Command-replay scope: each hook command is read from the host's own config file and run
 // exactly as registered, through the shell that host uses (Claude Code: Git Bash; Codex on Windows:
 // PowerShell), with real-shaped payloads. This proves command replay, not native event loading
 // or dispatch. Observe a fresh host event separately before claiming those properties.
 // --quick skips the slower rule-pipeline checks (sync.sh, Python checkers).
+// Offline is the default. --replay-local-lifecycle explicitly opts into local hook replay
+// only with separate applicable authority. Memory checks never call a provider in either mode.
 // --offline excludes all lifecycle replay and live memory reads; retained synthetic fixtures
 // and static configuration checks are not proof of native dispatch, trust, or store health.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { protectDecision } from 'file:///C:/Users/joshs/ai-rules/protect-ward-flow.mjs';
 
 const QUICK = process.argv.includes('--quick');
-const OFFLINE = process.argv.includes('--offline');
+const OFFLINE = !process.argv.includes('--replay-local-lifecycle') || process.argv.includes('--offline');
 const HOME = 'C:/Users/joshs';
 const GIT_BASH = 'C:/Program Files/Git/bin/bash.exe';
 const NODE = 'C:/Program Files/nodejs/node.exe';
-const RUNTIME = `${HOME}/LocalNotes/BasicMemory/coding-runtime`;
 const WARD = 'D:/Repos/Ward-Flow';
 const PLAIN = mkdtempSync(path.join(os.tmpdir(), 'agent-e2e-')).replaceAll('\\', '/'); // not a repo
 const WT = 'D:/Work' + 'trees'; // split so this file is not itself a "deletion" when edited by shell
@@ -158,7 +162,7 @@ for (const host of (OFFLINE ? [] : ['claude', 'codex'])) {
   check(`${host} session`, 'every output line is valid hook JSON', text.split('\n').filter(l => l.trim()).every(l => { try { return Boolean(JSON.parse(l).hookSpecificOutput); } catch { return false; } }));
   check(`${host} session`, 'ownership context present', text.includes('WORKTREE COORDINATION'));
   check(`${host} session`, 'Ward repository context present', text.includes('WARD FLOW DEDICATED REPOSITORY'));
-  check(`${host} session`, 'memory hook names the accepted short repository (save ward-flow)', /shared-checkpoint-v2\.mjs\\" save ward-flow /.test(text) && !/save \\"github\.com/.test(text));
+  check(`${host} session`, 'retired Basic Memory SessionStart hook is absent', !hooks.some(h => /coding-memory-hook\.mjs/.test(h.command)));
   timings[`${host} SessionStart`] = [wall];
   for (const event of ['Stop', 'PreCompact']) {
     const payload = JSON.stringify({ session_id: 'e2e', hook_event_name: event, cwd: PLAIN });
@@ -281,29 +285,67 @@ console.log('\n== Guard speed (in-process)');
   check('speed', 'deletion guard decision under 5 ms', per < 5, `${per.toFixed(3)} ms per call`);
 }
 
-console.log('\n== Memory');
+// BEGIN:commissioned-memory-contract
+console.log('\n== Memory (offline commissioning metadata only; no credential or provider call)');
 {
-  if (OFFLINE) console.log('SKIP  [offline] lifecycle replay, memory-status and live checkpoint reads');
-  if (!OFFLINE) {
-  const status = await run(NODE, [`${RUNTIME}/memory-status.mjs`, '--json']);
-  let report = null; try { report = JSON.parse(status.stdout); } catch {}
-  check('memory', 'memory-status runs', status.code === 0 && Boolean(report));
-  check('memory', 'all four project stores route', report?.projects?.length === 4 && report.projects.every(p => p.route_verified), report?.projects?.map(p => p.slug).join(', '));
-  check('memory', 'Supermemory scope names consistent (containerTag = namespace)', report?.supermemory_scope_names_consistent === true);
-  const read = await run(NODE, [`${RUNTIME}/shared-checkpoint-v2.mjs`, 'read', 'ward-flow', 'e2e-probe'], { cwd: WARD });
-  check('memory', 'checkpoint helper reads ward-flow from the Ward checkout', read.code === 0 && read.stdout.includes('"records"'));
-  const wrong = await run(NODE, [`${RUNTIME}/shared-checkpoint-v2.mjs`, 'read', 'ward-flow', 'e2e-probe'], { cwd: PLAIN });
-  check('memory', 'checkpoint helper refuses a non-repository folder', wrong.code !== 0 || !wrong.stdout.includes('"records":[{'));
+  const stateRoot = `${HOME}/LocalNotes/BasicMemory/curated-supermemory`;
+  const runtimeRoot = `${stateRoot}/runtime`;
+  const scopeNames = ['caring_contacts_engineering','codex_continuity','communication_engineering','josh_preferences','psychsift_engineering','wardflow_design'];
+  const runtimeFiles = ['admission.py','api_backend.py','credential_store.py','guard.py','server.py','secure_setup.py','memory_ops.py','lifecycle.py'];
+  const regular = file => {
+    try { const st=lstatSync(file); return st.isFile() && !st.isSymbolicLink(); } catch { return false; }
+  };
+  const metadata = file => {
+    try {
+      if (!regular(file) || lstatSync(file).size > 32768) return null;
+      return JSON.parse(readFileSync(file,'utf8'));
+    } catch { return null; }
+  };
+  const policyFile = `${stateRoot}/approved-policy.json`;
+  const receiptFile = `${stateRoot}/credential-verification-receipt.json`;
+  const policy = metadata(policyFile);
+  const receipt = metadata(receiptFile);
+  check('memory','commissioned route policy and receipt are available as bounded regular JSON files', Boolean(policy && receipt));
+  check('memory','standing commissioning is active (metadata only)', Boolean(policy && policy.enabled === true &&
+    policy.authority === 'explicit-human-standing-exception' && policy.approval_reference && policy.ledger_id &&
+    policy.commissioning_state === 'commissioned_and_active' && policy.credential_account_verified === true &&
+    policy.automatic_recall_enabled === true && policy.summary_capture_enabled === true));
+  check('memory','credits-only approval has no custom daily or monthly dollar cap', Boolean(policy &&
+    policy.provider_credit_limit_only === true && policy.provider_credit_limit_approval_reference &&
+    policy.day_cap_usd === null && policy.month_cap_usd === null));
+  const scopesMatch = value => JSON.stringify(value) === JSON.stringify(scopeNames);
+  check('memory','all six explicit namespaces match the commissioned policy', scopesMatch(policy?.namespaces));
+  check('memory','commissioning receipt hash is bound to the policy', Boolean(policy && receipt &&
+    policy.credential_verification_receipt === 'credential-verification-receipt.json' &&
+    sha(receiptFile) === policy.credential_verification_receipt_sha256));
+  check('memory','commissioning identity matches (does not verify live credentials or connectivity)', Boolean(policy && receipt &&
+    receipt.schema_version === 2 && receipt.state === 'CLOSED; PASS' && receipt.host === 'windows' &&
+    receipt.credential_account_verified === true && scopesMatch(receipt.namespaces) &&
+    typeof policy.account_fingerprint === 'string' && policy.account_fingerprint.length > 0 &&
+    receipt.account_fingerprint === policy.account_fingerprint && receipt.ledger_id === policy.ledger_id &&
+    receipt.approval_reference === policy.approval_reference && receipt.day_cap_usd === policy.day_cap_usd &&
+    receipt.month_cap_usd === policy.month_cap_usd));
+  const runtimePresent = runtimeFiles.every(name => regular(`${runtimeRoot}/${name}`));
+  check('memory','all commissioned runtime sources are present',runtimePresent);
+  check('memory','runtime source hashes match the commissioning receipt', Boolean(runtimePresent && receipt &&
+    runtimeFiles.every(name => receipt.runtime_sha256?.[name] === sha(`${runtimeRoot}/${name}`))));
+  check('memory','existing ledger is present (not opened, reset or replaced)',regular(`${stateRoot}/budget.sqlite`));
+  for (const host of ['claude','codex']) {
+    const groups = hosts[host]?.hooks ?? {};
+    const commands = event => (groups[event] ?? []).flatMap(group => group.hooks ?? []).map(hook => hook.command ?? '');
+    check('memory',`${host}: one existing lifecycle writer registration per startup/stop event`,
+      ['SessionStart','Stop'].every(event => commands(event).filter(cmd => /[\\/]lifecycle\.py(?:["'\s]|$)/.test(cmd)).length === 1));
+    check('memory',`${host}: retired SQLite checkpoint hook is absent`,
+      !JSON.stringify(groups).match(/coding-memory-hook\.mjs|shared-checkpoint-v2\.mjs/));
   }
-  const files = [`${RUNTIME}/supermemory-policy.json`, `${RUNTIME}/MEMORY.md`, `${RUNTIME}/MEMORY-CLIENT-INTERFACE.md`, `${HOME}/.claude/MEMORY.md`, `${HOME}/ai-rules/global-rules.md`,
-    `${HOME}/.gemini/config/rules/antigravity-engineering-memory.md`, `${HOME}/.claude/skills/supermemory-context/SKILL.md`];
-  for (const f of files) {
-    const text = readFileSync(f, 'utf8').replace(/former coding-engineering-\* [a-z ]+retired|\(such as `coding-engineering-\*`\)/g, '');
-    check('memory', `no retired scope spelling or "disabled" claim in ${path.basename(f)}`, !/coding-engineering-(psychsift|ward-flow|caring|communication)|Supermemory is disabled/.test(text));
-  }
-  const skillHashes = ['.claude', '.codex', '.gemini/config'].map(d => sha(`${HOME}/${d}/skills/supermemory-context/SKILL.md`));
-  check('memory', 'supermemory-context skill identical in Claude, Codex and Antigravity', new Set(skillHashes).size === 1);
+  check('memory','Antigravity retired Basic Memory recall hook is absent',!JSON.stringify(gemini).includes('recall-hook.mjs'));
+  const skillFiles = ['.claude','.codex','.gemini/config','.agents','.cursor'].map(dir => `${HOME}/${dir}/skills/supermemory-context/SKILL.md`);
+  const skillsPresent = skillFiles.every(regular);
+  check('memory','current scoped memory workflow is available in all five installed skill locations',skillsPresent);
+  check('memory','installed scoped memory workflows agree',skillsPresent && new Set(skillFiles.map(sha)).size === 1);
+  console.log('INFO  [memory] static metadata only; no key-store read, provider request, save, recall, ledger mutation or native lifecycle proof');
 }
+// END:commissioned-memory-contract
 
 console.log('\n== Model names');
 for (const f of [`${HOME}/.claude/CLAUDE.md`, `${HOME}/.claude/development-system.md`, `${HOME}/ai-rules/core.md`, `${HOME}/ai-rules/working-rules.md`,

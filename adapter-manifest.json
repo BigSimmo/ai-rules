@@ -3,11 +3,11 @@
   "created_utc": "2026-10-01T10:18:43.435958+00:00",
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
-    "version": "2026-10-17.local-repair",
-    "sha256": "78de0e784bf1667da9dd529c35406b4b2b06b100593b393f19c7cd2bb5dcfcc6",
-    "core_sha256": "153f4022456240af4c0b82650aa1666c8162f232eb8bc9281096843c34a109fd",
+    "version": "2026-10-27.memory-adoption-candidate",
+    "sha256": "69288e5c40cce9d60949099c165bc26e2e740d519c480a74a1f6dc86916ac016",
+    "core_sha256": "853339576b178b2894b7c5b0da217ab1082324a08b895837284c0245d138ce0c",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "ffd7a392191e981b82c699e1efa807816af12779c37ea6f992d2bb9693e3061e",
+    "detail_sha256": "292012ef1b2b8998ea1e51bd49544a646dca6d46106d8a9df0f3f048d13981fe",
     "last_source_hash_recorded_utc": "2026-10-17T11:04:58.275838+00:00",
     "last_verified_scope": "Prior last_verified is retained historical evidence. Current amendment records reviewed local source identity and separate scoped checks; no fresh native loading."
   },
@@ -947,10 +947,10 @@
     "status": "approved-local-only",
     "generator": "sync.sh --public -> generate-public-rules.py",
     "output": "public/shared-working-rules.md",
-    "approved_public_sha256": "fb88c412bd099140febe5ae5ada6853380387c45aedabc5c23bc761445731fe5",
+    "approved_public_sha256": "acf572f921c70db0ac76023da6f1ee3c32e0bcc1c5ef6cb41201229022b75681",
     "reviewed_private_sections_sha256": {
-      "core": "153f4022456240af4c0b82650aa1666c8162f232eb8bc9281096843c34a109fd",
-      "detail": "acf7d7d8bdc1d61afeca75d926ff2d1c5851138254eee4b83083e59acfaa618c"
+      "core": "853339576b178b2894b7c5b0da217ab1082324a08b895837284c0245d138ce0c",
+      "detail": "9c54150b68611bf32ac461a3eb20f5a28c33511f12f2d85ad205d441b203125a"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -961,12 +961,12 @@
       {
         "section": "cloud",
         "output": "public/shared-context-and-memory.md",
-        "approved_sha256": "d0cac2b5df0327172ca46954d83d8f71c40adbc0aa4e36028f52ca832e86341a"
+        "approved_sha256": "71d512a24290ef5e1360f9e0fdc1d991f3270d691b772e4d3ea7e249b7388d6f"
       }
     ],
     "approved_previous_outputs_sha256": {
-      "public/shared-working-rules.md": "3438efea4943e0e8efa1575997c12c36fbeb8b142dae5003112f9c3a2d147e85",
-      "public/shared-context-and-memory.md": "00450be1126aecea9c02b6eb3348cf0ab5afa1c9e2562c8cf2bea0409134f762"
+      "public/shared-working-rules.md": "fb88c412bd099140febe5ae5ada6853380387c45aedabc5c23bc761445731fe5",
+      "public/shared-context-and-memory.md": "d0cac2b5df0327172ca46954d83d8f71c40adbc0aa4e36028f52ca832e86341a"
     },
     "repair_review_20261017": {
       "source_sha256": "a641be0c6ffa7f62684d399848496e4376767264b54261a13ebf8e3b3e74e043",
@@ -988,7 +988,8 @@
         "ae7c989023c00d6aec8a31bcacad3d6982a318bd67dbb5b2d06ca866684551ed",
         "4637110e8a8b4f329f76de17ba644bdba42318da0b3914836c75a5c9e9009168",
         "b90ef87d28a5b87d9163b78fbbba7903fb4a600d2941b945aa0afe9ac3d7671f",
-        "00450be1126aecea9c02b6eb3348cf0ab5afa1c9e2562c8cf2bea0409134f762"
+        "00450be1126aecea9c02b6eb3348cf0ab5afa1c9e2562c8cf2bea0409134f762",
+        "d0cac2b5df0327172ca46954d83d8f71c40adbc0aa4e36028f52ca832e86341a"
       ]
     }
   },
