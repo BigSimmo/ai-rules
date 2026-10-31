@@ -311,7 +311,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\sync.sh",
-      "sha256": "cb7458cec9043ca3db254ead594011458913aa4d22f973788d869f7413c89e6f"
+      "sha256": "0fa2b5935697053dc3d4875a0f80202f04d5ec95b40585f24ef1905dd481fdf4"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\rule-crosswalk-2026-10-01.csv",
@@ -323,7 +323,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
-      "sha256": "c42d42a4622828a31df6b587511cbc4a4b22a548392e07347bf93c487cc6e598"
+      "sha256": "100d80d2e8984d82025b0ff0fc6b24455cab043af869075d79b68ec09eb420a0"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
@@ -604,14 +604,6 @@
       "sha256": "df288074b8a753923b5f08011cde76b1b75c37a3ecdde44eb3fb56c9835ce5c6"
     },
     {
-      "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\profiles\\hermes-local\\SOUL.md",
-      "sha256": "7328741a404440659a928346ea4324ed4f7795f01b7344355b095dc7010d82b9"
-    },
-    {
-      "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\profiles\\supermemory-pilot\\SOUL.md",
-      "sha256": "b92594c1eb84302541e295b47520039806132b6b4d69cc6af1bdee7d9192f88c"
-    },
-    {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
       "sha256": "cf035f1140291c5a1144a80288df8110db884703b85d0f9bca24b09a1ecb34b0"
     },
@@ -664,7 +656,7 @@
     "Fresh GUI/model compliance remains unverified on most platforms; current-core loading proved separately in Codex offline CLI and Claude Code /context. Open sessions may cache earlier rules.",
     "Cursor User Rules manual paste pending",
     "MAINTENANCE.md records an Antigravity native loading observation on 14 October 2026; the original hash-bound receipt was not available in this repair. Current amended source loading and compliance remain unverified.",
-    "Hermes root/hermes-local/supermemory-pilot SOUL adapters installed and core-equal; fresh native sessions and running-process activation remain unverified.",
+    "Hermes root SOUL adapter installed and core-equal; fresh native sessions and running-process activation remain unverified. The hermes-local and supermemory-pilot profiles were removed from sync and tracking on 31 Oct 2026 (unused); their SOUL.md copies are no longer maintained.",
     "Grok vendor/loader unverified; Qwen/Kimi/Zcode/MiniMax/Devin local or hosted identity/loader unverified",
     "IntelliJ2022.2.2 no identified compatible AI coding loader; no installation",
     "Cloud/web/phone sessions need their own supported instruction/publication step; local Library mirror does not activate them",
@@ -1316,10 +1308,11 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-10-31T11:52:02Z",
-    "reviewed": "Hermes 31 Oct 2026: e2e Codex hook timing uses Codex's real shell (bundled pwsh 7) and a sequential sample; requested by Josh",
+    "utc": "2026-10-31T12:01:48Z",
+    "reviewed": "Hermes 31 Oct 2026: register local 17:20 edit removing unused hermes-local/supermemory-pilot profiles from sync and checker; Josh approved removal",
     "recorded_changes": [
-      "C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs: 7db99e609581 -> 9fd7e1a2f77a"
+      "C:\\Users\\joshs\\ai-rules\\sync.sh: cb7458cec904 -> 0fa2b5935697",
+      "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py: c42d42a46228 -> 100d80d2e898"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
