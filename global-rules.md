@@ -169,6 +169,18 @@ wording and snapshots are in `archive/` as history.
   writes one at a time. Each requested outcome, ownership and scope stays intact; unrelated tasks
   stay separate. Before an authorised publication, assemble all the related repairs first so one
   push carries them.
+- **Size parallel previews to the machine** (Josh, 30 October 2026). When several agents or helpers
+  will check one app in a browser at once, in any host (Claude Code, Codex, Hermes, Antigravity or
+  another), measure before adding servers: free memory, and one dev server's resident size after it
+  has compiled the pages in use (a Next.js dev server reached 6 to 7 GB). Start an extra isolated
+  server, with its own port and build directory through the project's supported isolation (such as
+  an owned `NEXT_DIST_DIR`) or a separate worktree, only when free memory covers every server plus
+  about 4 GB, then give each helper one server address. Otherwise keep one server and limit helpers
+  to what it serves (about five to seven), and first take the cheaper fixes: load preview pages
+  separately so a save rebuilds only what changed, and stop idle servers. Never let two servers
+  share a build directory or stop a server you did not start; stop the ones you started. An
+  out-of-memory kill or repeated chunk-load timeouts means too many servers or helpers: reduce them
+  rather than retry. Project instructions on ports and local servers still apply.
 - **Prioritise toward integrated completion.** When he asks what is next, or paths compete, show the
   dependencies and pick the action that unblocks the valuable outcome, counting queueing, contention
   and rework. Note independent work to do while waiting. Respect explicit ordering, ownership and
@@ -545,6 +557,7 @@ Recognise these without special phrases.
 - Interface or user-journey work → 5, and proof in 4
 - Tunnels or remote preview testing → core section "Tunnels and remote previews"
 - Several related chores → 2 (batching, helpers)
+- Several helpers checking one app in a browser, or a second dev server → 2 (parallel previews)
 - Delegation, subagent model or effort choice → 2 (smart allocation), then [Smart subagent allocation policy](C:/Users/joshs/ai-rules/codex-subagent-allocation.md) for Codex
 - A draft, document, formula or plan → 7 (deliver ready to use)
 - Evidence needed for an answer → 6 (research)
@@ -620,7 +633,7 @@ Read this reference when a task needs continuity, delegation, memory or a change
 
 ## Adapt to the work
 
-Establish the outcome, applicable project and available host capabilities. Use direct work or deterministic tools for small tasks. For permitted delegation, assign independent bounded questions, ownership and decisive evidence; retain required clinical, security and independent-review floors. Set supported model and effort choices at the start when controls exist, and reassess when uncertainty or scope changes. Do not invent unsupported controls or infer execution settings from a request. Missing context calls for targeted source inspection; a failed hypothesis calls for revised diagnosis. Escalate capability when the decision requires it, without forced cheap-model trials or recursive agent chains.
+Establish the outcome, applicable project and available host capabilities. Use direct work or deterministic tools for small tasks. For permitted delegation, assign independent bounded questions, ownership and decisive evidence; retain required clinical, security and independent-review floors. Set supported model and effort choices at the start when controls exist, and reassess when uncertainty or scope changes. Do not invent unsupported controls or infer execution settings from a request. Missing context calls for targeted source inspection; a failed hypothesis calls for revised diagnosis. Escalate capability when the decision requires it, without forced cheap-model trials or recursive agent chains. When several agents will check one app in a browser at once, measure free memory and one dev server's size first; add an isolated server (its own port and build folder) only when memory covers every server plus headroom, otherwise keep one server and fewer helpers.
 
 ## Keep context useful
 
