@@ -107,3 +107,10 @@ For local Claude Code, `.claude/CLAUDE.md` imports `core.md`; the long master an
 ## Hook and behaviour repairs, 17 October 2026
 
 Josh authorised all recommendations from the cross-platform hook audit. The maintained manual inventory and ownership contract are `HOOKS.md` and `inspect-hooks.mjs`; no new watcher or automatic collector was added. Universal design guidance now defers volatile paths/counts to each current project. Episodic search guidance matches disabled automatic transcript ingestion. Local installation, synthetic checks and native activation limits are recorded separately in `C:/Users/joshs/Documents/Codex/2026-10-17/please-review-all-the-current-codex/repair/RESULTS.md`. Existing native-loading receipts remain historical; source sync does not refresh them.
+
+## README simplification, 31 October 2026
+
+The README was rewritten in plain English during the 31 October rules audit. Two dated notes moved here unchanged in meaning:
+
+- **Codex history files.** Codex's older policy files in `.codex/project-handoffs/operating-preferences/` have a current history-only index; genuinely superseded policy bodies are archived outside active native discovery. Required entrypoints and dated review evidence remain.
+- **Cloud rollout, 11 October 2026.** The explicit public core and on-demand context/memory reference are maintained in the master and generated with the scoped public sync. They cover adaptive task handling, bounded permitted delegation, continuity and explicit Supermemory project scope. Repository delivery uses the public files only and preserves project policy. No local service, notes, credentials or private instructions transfer automatically. Dated rollout and hosted evidence are in the private cloud handover. For PsychSift, the cloud documentation route is `AGENTS.md` -> `docs/agents/smart-agent-allocation.md`; a local draft is not cloud activation until published with Josh's approval and checked in a fresh cloud task.
