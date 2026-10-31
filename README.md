@@ -60,8 +60,9 @@ Josh can say "Make this a standing rule for all my AI chats: …" (or name a pro
 narrower rule). That request authorises the edit and the sync; agents ask only if the scope or
 consequences are unclear.
 
-1. Work on a branch or worktree of this repository; the commit is the backup. Back up installed
-   tool files only if you will edit text outside their managed blocks.
+1. Work on a branch or worktree of this repository; the commit is the backup. Run
+   `sync.sh --check` first: installed copies that say `same` are recoverable from Git; back up any
+   that differ, or that you will edit outside their managed blocks, before changing them.
 2. Edit the right section of `global-rules.md`. If the change affects how Josh wants to be spoken
    to, update `chat-preferences.md` too and ask him to paste it again.
 3. Generate and copy from the live folder (`C:/Users/joshs/ai-rules`, after the branch is checked
@@ -90,7 +91,8 @@ python C:/Users/joshs/ai-rules/check-rules-freshness.py                         
 node C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs --offline                  # hooks and rule pipeline (--quick skips the pipeline)
 ```
 
-All four are read-only and make no network or model calls. To confirm what Codex actually loads,
+None of these makes network or model calls. The first three only read; the end-to-end test also
+writes temporary fixtures and replays the registered guard commands against synthetic inputs. To confirm what Codex actually loads,
 run `codex debug prompt-input "check"` from a folder outside any repository and look for the
 `BEGIN:` markers; it renders the prompt without calling a model.
 

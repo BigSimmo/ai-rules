@@ -6,7 +6,7 @@ the Ward Flow/PsychSift boundary, publishing without an explicit repository targ
 Supabase calls. (2) A session-start banner showing which worktree and product you are in, and a
 reminder to name a subagent's model. (3) The Supermemory bridge, which recalls once at session
 start and saves at most one curated note at the end. Measured on 31 October 2026, the guard adds
-about 0.1 s per command in Claude Code and 0.4 s in Codex. Nothing here reads transcripts. To see
+about 0.15 s per command in Claude Code and 0.4 to 0.5 s in Codex. Nothing here reads transcripts. To see
 what is registered without running anything: `node C:/Users/joshs/ai-rules/inspect-hooks.mjs`.
 
 Details for maintainers follow. Everything that runs around Josh's coding tools on this machine. The rule they follow is in

@@ -13,8 +13,9 @@ and worthwhile. This rule doesn't authorise delegation by itself or change the m
   checks, rework); otherwise work directly. Give each subagent bounded context, clear ownership
   and decisive acceptance evidence. Parallelise independent work within real limits; keep coupled
   edits and shared checks serial. Keep required specialist and independent review.
-- Don't pass thread-specific approvals or secrets in briefs. No recursive delegation, forced
-  cheap-model trials, paid benchmarks, background monitoring or memory writes. Distinguish
+- Don't pass thread-specific approvals or secrets in briefs. This policy authorises no recursive
+  delegation, forced cheap-model trials, paid benchmarks, background monitoring or memory writes
+  (other rules may separately allow them). Distinguish
   requested settings from observed execution, and claim no savings without evidence.
 - For a non-routine routing, escalation or approval-transfer decision, open the relevant section
   of the [allocation policy](C:/Users/joshs/ai-rules/codex-subagent-allocation.md); ordinary
