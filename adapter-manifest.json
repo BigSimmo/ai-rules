@@ -4,7 +4,7 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "18b28646509e496ebdbbd10de8d2c77fa7a2e2a9630a9421df3b7e36257875a2",
+    "sha256": "25fe61dafb88c286668d96312ea026870a6f36120c2e013124bf48d4a7b8dfbb",
     "core_sha256": "2624131e780f6f4e950bffd768c3a41fa482d8648aa3929f5febc4cedcea5403",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "86f66d6aaaf22828f380c6069e5aac060378bed3678fb013e6512e7dd9193cb9",
@@ -295,7 +295,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "18b28646509e496ebdbbd10de8d2c77fa7a2e2a9630a9421df3b7e36257875a2"
+      "sha256": "25fe61dafb88c286668d96312ea026870a6f36120c2e013124bf48d4a7b8dfbb"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
@@ -327,15 +327,15 @@
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
-      "sha256": "07005bd61f8e1c6a454ed47ef61f55913132613d3e3858abf7a5f0f3d25a7913"
+      "sha256": "408197880c8929c9e146f7d3975335a108aff1ee6176f0f952c55b71be7208d3"
     },
     {
       "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
-      "sha256": "51f953f154bcf166b549f316af0c096c0f86b9e75a92664a5163a4447f0126ef"
+      "sha256": "b1fd2c92cbc47b8ee0bfd58932ae2442c57257d01abcb12af35e79067e5930dc"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
-      "sha256": "e158804a0d4919fdf0701f500e87fa374970e145b2d7c552972a41501a86dc10"
+      "sha256": "ff98ca44b04f25abad1c47a507d39ef83753c3cf1159cdbe9a63f0f9a2ee7f88"
     },
     {
       "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
@@ -379,7 +379,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md",
-      "sha256": "cd5485d513efb353307059fa67fbff655ef926198b7cf452acdeadebd2960dae"
+      "sha256": "007f1bf1e3205fb751de2aa127f24d100ec22d2c712ea4d56af1e22eb1f4ed97"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\README.md",
@@ -569,7 +569,7 @@
     {
       "path": "C:/Users/joshs/.gemini/config/rules/antigravity-engineering-memory.md",
       "role": "memory_rule",
-      "sha256": "b85d506ca47399fc6364124549f7e582896bda2ef2903aa16912da6606ca5918"
+      "sha256": "cb145deecf62cd37b7a80dcb59b89bb8ad7d10faa565607438df83deeaa47f63"
     },
     {
       "path": "C:/Users/joshs/ai-rules/chat-preferences.md",
@@ -579,7 +579,7 @@
     {
       "path": "C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs",
       "role": "reviewed_local_control_dependency",
-      "sha256": "7ff3eebc3110f69e0036feb1f5867a219d6fd902a12426d4ed4fde9145f36e4c"
+      "sha256": "7db99e609581708f02fcaecfd8ddce992b3dd72ebcb5ef1f7fb8490965125653"
     },
     {
       "path": "C:/Users/joshs/ai-rules/test-subagent-sync.py",
@@ -597,11 +597,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md",
-      "sha256": "6056a205529648b129780a0b57eaa89c26966c5f74d10a53fc199090cf978221"
+      "sha256": "784a21c51b0664a84fab97acff0c9232e461fd1ca23f9298d29c5133e659d290"
     },
     {
       "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md",
-      "sha256": "2cc3c69304c0e9b4c8115892060cfda336e9b3041572725365b326bf45c399bb"
+      "sha256": "df288074b8a753923b5f08011cde76b1b75c37a3ecdde44eb3fb56c9835ce5c6"
     },
     {
       "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\profiles\\hermes-local\\SOUL.md",
@@ -613,7 +613,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
-      "sha256": "ba0f50db550e5993242599328ae8e60a9f3079e39f2e93e69218deff6dfccb5d"
+      "sha256": "cf035f1140291c5a1144a80288df8110db884703b85d0f9bca24b09a1ecb34b0"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
@@ -1316,17 +1316,20 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-10-31T06:56:42Z",
-    "reviewed": "Full 32-item approved-guide coverage audit: explicit required-log/release semantics and Codex-only routine model preference. Reviewed private detail amendment; both public outputs remain byte-identical and need no new private projection. Preserve concurrent HOOKS documentation and its independent recorded hash.",
+    "utc": "2026-10-31T11:36:25Z",
+    "reviewed": "Hermes 31 Oct 2026: memory reliability rules + published-integration additions, reviewed at Josh's request",
     "recorded_changes": [
-      "source_master.sha256: 0e93e743389c -> 18b28646509e",
-      "source_master.detail_sha256: f004220262ac -> 86f66d6aaaf2",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 0e93e743389c -> 18b28646509e",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: f004220262ac -> 86f66d6aaaf2",
-      "C:\\Users\\joshs\\.codex\\AGENTS.md: bf03bdddc088 -> 07005bd61f8e",
-      "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md: 95f83b67b320 -> 0011d7a8b742",
-      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: 2aacd8a0a729 -> d21e0bef0082",
-      "public_projection.reviewed_private_sections: {'core': '26 -> {'core': '26"
+      "source_master.sha256: 18b28646509e -> 25fe61dafb88",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 18b28646509e -> 25fe61dafb88",
+      "C:\\Users\\joshs\\.codex\\AGENTS.md: 07005bd61f8e -> 408197880c89",
+      "C:\\Users\\joshs\\.claude\\CLAUDE.md: 51f953f154bc -> b1fd2c92cbc4",
+      "C:\\Users\\joshs\\.gemini\\GEMINI.md: e158804a0d49 -> ff98ca44b04f",
+      "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md: cd5485d513ef -> 007f1bf1e320",
+      "C:/Users/joshs/.gemini/config/rules/antigravity-engineering-memory.md: b85d506ca473 -> cb145deecf62",
+      "C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs: 7ff3eebc3110 -> 7db99e609581",
+      "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md: 6056a2055296 -> 784a21c51b06",
+      "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md: 2cc3c69304c0 -> df288074b8a7",
+      "C:\\Users\\joshs\\ai-rules\\HOOKS.md: ba0f50db550e -> cf035f114029"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
