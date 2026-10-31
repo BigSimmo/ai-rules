@@ -27,7 +27,7 @@
 - `codex-subagent-rule.md` — short global Codex subagent rule, synced as its own block.
 - [Smart subagent allocation policy](codex-subagent-allocation.md) — authoritative detailed Codex subagent procedure.
 - `test-subagent-sync.py` — offline fixtures for the narrowly scoped Codex sync.
-- `daily-rules-check.ps1` — read-only daily health check (Task Scheduler, 08:50); log in `daily-rules-check.log`.
+- `daily-rules-check.ps1` — daily health check (Task Scheduler, 08:50); target checks are read-only, while the wrapper writes its own local state/log. `-CheckOnly` also suppresses those writes and notifications.
 - `token-habits-cheat-sheet.md` — Josh's own habits for saving tokens; not loaded by any tool.
 - `HOOKS.md` — hook ownership, failure and evidence contract; `node inspect-hooks.mjs` prints a manual read-only registration inventory.
 - `README-history.md` — dated installation and verification notes moved out of this README.
@@ -129,7 +129,12 @@ unclear. Web, phone and Cloud activation need their own supported settings or pu
 
 ## Current upkeep
 
-This folder has local Git history (byte-exact, no remote). `daily-rules-check.ps1` runs daily at 08:50 ("Josh AI rules daily check"). It reads local rule files, writes its local hash state/log and notifies when action is needed. It checks copy/hash drift, blocked checks, invalid imports, retired paths/references, malformed output and failed bookkeeping, plus changes to `chat-preferences.md`. The private Library mirror was retired by Josh on 4 October 2026 and is recorded as retired, not stale; the checker never contacts it. Native session loading and measured savings remain separate evidence.
+For reviewed partial maintenance, repeat `--path <exact-reviewed-file>` with
+`refresh-manifest.py --write --reviewed "<scope>"`. This updates only declared selected
+source/tracked hashes; unreviewed drift remains visible. See `MAINTENANCE.md` before sign-off.
+The unscoped legacy sweep is for an explicitly reviewed complete scope, not a shortcut to green.
+
+This folder has Git history with origin `https://github.com/BigSimmo/ai-rules.git` (fetch and push URLs checked 27 October 2026; no remote request made). `daily-rules-check.ps1` runs daily at 08:50 ("Josh AI rules daily check"). It reads local rule files, writes its local hash state/log and notifies when action is needed. It checks copy/hash drift, blocked checks, invalid imports, retired paths/references, malformed output and failed bookkeeping, plus changes to `chat-preferences.md`. The private Library mirror was retired by Josh on 4 October 2026 and is recorded as retired, not stale; the checker never contacts it. Native session loading and measured savings remain separate evidence.
 
 For a check with no state/log writes or notification, run `powershell.exe -NoProfile -File C:/Users/joshs/ai-rules/daily-rules-check.ps1 -CheckOnly`. Exit 0 means no local action detected (`MirrorStale` is false: the mirror is retired). Exit 1 means `ATTENTION`. Run the offline regression cases with `powershell.exe -NoProfile -File C:/Users/joshs/ai-rules/test-daily-rules-check.ps1`; they use synthetic temporary files and no providers. No scheduler, hooks or model configuration were changed by the 4 October checker repair. Dated installation and verification notes are in [README-history.md](README-history.md).
 

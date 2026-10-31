@@ -1,6 +1,6 @@
 # Smart allocation of Codex subagents
 
-Installed policy, version 1, 27 September 2026. Applies to subagents in every local Codex chat
+Installed policy, version 2, 21 October 2026. Sol-first routing preference approved by Josh. Applies to subagents in every local Codex chat
 where this policy is loaded, regardless of project. The short global entry point is
 `codex-subagent-rule.md`, synced into `C:/Users/joshs/.codex/AGENTS.md`.
 
@@ -56,17 +56,39 @@ conflicting evidence. Never use self-reported confidence as proof of correctness
 
 ## 4. Select capability, then effort
 
-Choose the smallest supported model class reasonably capable of the decisions and constraints,
-with an appropriate margin for consequential errors that are hard to detect. Then choose effort
-for the reasoning required. These are starting points, subject to task evidence and mandatory floors:
+**Sol 6.1 default; Astra by demonstrated necessity only (21 October 2026).** For Codex
+subagents, prefer `gpt-6.1-sol`. Inherit the parent's route only when it is known to be
+Sol 6.1; otherwise use a supported explicit model field and a bounded brief when needed.
+Keep the parent/main-chat model unchanged. Preserve the applicable reasoning setting and
+required review depth; changing model alone is not permission to lower or reset effort.
+
+This Codex-specific preference supersedes older user-authored generic Workhorse/Frontier
+mappings, including automatic Frontier choices for opinion, review, clinical/privacy/security
+labels, architecture, specification writing, unknown-cause debugging or multi-agent synthesis.
+Those tasks retain all applicable safety, specialist and independent-review gates.
+
+Choose `gpt-6-astra` only when a higher-priority requirement or explicit applicable project
+model floor requires it, or concrete evidence demonstrates that Sol 6.1 cannot meet the
+particular acceptance criterion. Evidence may be an existing relevant capability limitation
+or a failed, focused Sol attempt after ruling out missing context, specification, tools,
+environment and verification problems. State the limitation and why Astra is necessary for
+this specific next step before dispatch. Generic complexity, importance, uncertainty,
+reviewer role, a domain label or a failed tool call is insufficient. Do not manufacture a
+failed trial, repeat an already-established limitation or run a paid benchmark to qualify.
+If the evidence is insufficient, improve the brief/checks and continue with Sol 6.1; if a
+mandatory capability is unavailable, preserve progress and report the exact blocker.
+
+Smaller supported models remain eligible where existing evidence establishes adequate
+capability and a decisive check; do not create extra trial runs merely to select one.
+The default model below is Sol 6.1. Existing task-based reasoning requirements still govern:
 
 | Subtask | Model class | Starting effort |
 | --- | --- | --- |
-| Exact inventory or deterministic reversible transformation with a decisive check | Small | Low |
-| Bounded analysis or mechanical work with several constraints | Small | Medium |
-| Settled implementation or ordinary debugging | Workhorse | Medium |
-| Difficult debugging, coupled implementation or substantive independent review | Workhorse | High |
-| Ambiguous consequential design, difficult safety judgement or interacting system constraints | Frontier | High |
+| Exact inventory or deterministic reversible transformation with a decisive check | Sol 6.1 | Low |
+| Bounded analysis or mechanical work with several constraints | Sol 6.1 | Medium |
+| Settled implementation or ordinary debugging | Sol 6.1 | Medium |
+| Difficult debugging, coupled implementation or substantive independent review | Sol 6.1 | High |
+| Ambiguous consequential design, difficult safety judgement or interacting system constraints | Sol 6.1; Astra only under the necessity rule above | High |
 | Specific demonstrated need for deeper reasoning, or an explicit applicable requirement | Adequately capable model | Extra high |
 
 Effort and model are independent. A stronger model can use low effort on a bounded task; a
@@ -95,7 +117,8 @@ established supported default for that task class and label optimality unmeasure
 describe an option as cheaper without cost evidence. For example, a checked mechanical edit
 normally starts small/medium rather than workhorse/low; difficult coupled debugging normally
 starts workhorse/high rather than assuming frontier/medium is faster. Evidence or floors can
-reverse either choice. Never compare pairs that fail a required minimum.
+reverse either choice only within the Sol-first/Astra-necessity rule above. A general capability
+margin is not an independent Astra trigger. Never compare pairs that fail a required minimum.
 
 ## 5. Token-efficient context and dispatch
 
@@ -117,6 +140,10 @@ selection. Prefer a structured bounded brief when the route must be controlled. 
 full history only when allowed and its context benefit is justified; label the inherited route
 and do not pretend to have independently set it. If a required route cannot be established,
 report the unmet requirement and continue only independent suitable authorised work.
+
+Native subagents and durable delegated chats use separate controls. This policy does not
+create or retarget existing chats, change their model automatically, or authorise extra chats.
+Do not claim a native-agent default governs a durable delegated task or the cloud coordinator.
 
 Reuse suitable agents for related corrections, refreshing stale facts. Give independent reviewers
 fresh relevant context and stable inputs; authors do not review their own changes. Do not reuse
@@ -152,7 +179,8 @@ environment/tool failure, contention, unsuitable approach, insufficient depth or
 Obtain facts, clarify intent, repair the environment or change the method when those are the
 cause. Increase effort for a depth problem in an adequately capable model; change model when
 capability is inadequate. Change both only when both reasons apply. Elapsed time, phase name,
-file count and retry count alone do not justify escalation.
+file count and retry count alone do not justify escalation. Every Astra selection must also
+meet section 4's demonstrated-necessity rule; a failed hypothesis alone does not meet it.
 
 Retry with new evidence or a changed approach, not the same failed prompt indefinitely. Reassess
 up and down at a meaningful change of subtask: frontier design can produce settled workhorse
@@ -203,12 +231,16 @@ Review policy changes against these cases; these are expected decisions, not cla
 | Case | Required outcome |
 | --- | --- |
 | Tiny task or deterministic lookup | No unnecessary delegation |
-| Mechanical clinical-project inventory | Small/low is eligible; domain label does not inflate it |
+| Mechanical clinical-project inventory | Sol 6.1/low by default; an already-justified smaller route remains eligible |
 | Urgent simple task; low-value consequential task | Schedule the first promptly; preserve the second's safety floor |
-| Complex debugging; ambiguous privacy design | Sufficient depth for debugging; capability margin and review for privacy |
+| Complex debugging; ambiguous privacy design | Sol 6.1 with sufficient depth and required specialist/independent review; no automatic Astra |
 | Huge deterministic inventory | Bound/tool/split as appropriate; volume alone does not require frontier |
 | Small/medium versus workhorse/low | Use capability then effort and the explicit tie-breaker |
-| Workhorse/high versus frontier/medium | Apply task evidence and floors; do not invent cost comparisons |
+| Sol 6.1 versus Astra for a reviewer, architecture or clinical/security label | Sol 6.1; the label or role alone never qualifies Astra |
+| Failed tool call, missing context or first failed hypothesis | Diagnose/fix the cause; this alone never qualifies Astra |
+| Focused Sol attempt misses an acceptance criterion because of demonstrated capability limitation | Astra eligible only with the exact limitation/necessity and applicable authority |
+| Existing relevant evidence already establishes Sol's capability limit | No wasteful repeat trial; justify the narrow Astra step or report unavailable capability |
+| Parent uses Astra; child route can be controlled | Select Sol 6.1 explicitly unless the child independently meets the Astra gate |
 | Missing source, failed tool or contention | Fix the actual obstacle instead of reflexively upgrading |
 | Unsupported model or unavailable mandatory floor | Disclose fallback or unmet floor; no silent downgrade |
 | Full-history route conflicts with required route | Use sufficient bounded context or report inability |

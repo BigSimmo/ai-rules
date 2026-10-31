@@ -9,9 +9,9 @@ export function inspectRegistration(file,host,owner,purpose){
   const bytes=fs.readFileSync(file);
   const config=JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/,''));
   const hooks=[];
-  const registries=config.hooks?[[null,config.hooks]]:host==='Antigravity'
-    ?Object.entries(config).filter(([,events])=>events&&typeof events==='object'&&!Array.isArray(events))
-    :[];
+  const registries=config.hooks?[[null,config.hooks]]:[];
+  if(host==='Antigravity') registries.push(...Object.entries(config).filter(([name,events])=>
+    !['hooks','plugins','enabledPlugins'].includes(name)&&events&&typeof events==='object'&&!Array.isArray(events)));
   for(const [registrationOwner,events] of registries){
   for(const [event,definition] of Object.entries(events)){
     const groups=Array.isArray(definition)?definition:definition&&typeof definition==='object'?[definition]:[];
@@ -34,9 +34,9 @@ export function inspectRegistration(file,host,owner,purpose){
 }
 export function inventory(){
   const entries=[
-    ['.codex/hooks.json','Codex','Shared AI guard and curated-memory owners','Protected work, Ward boundary, model routing, local checkpoint lifecycle'],
-    ['.claude/settings.json','Claude Code','Shared AI guard and curated-memory owners','Guard/model/ownership, local curated recall and notifications'],
-    ['.gemini/config/hooks.json','Antigravity','Curated-memory owner','Bounded local project recall'],
+    ['.codex/hooks.json','Codex','Shared AI guard owner','Protected work, Ward boundary, model routing, and session ownership'],
+    ['.claude/settings.json','Claude Code','Shared AI guard owner','Guard/model/ownership and notifications'],
+    ['.gemini/config/hooks.json','Antigravity','Shared AI guard owner','Named summary-policy startup registration; native dispatch separately evidenced'],
     ['.gemini/settings.json','Gemini CLI','User configuration','CLI hook registrations, separate from Antigravity'],
     ['.cursor/hooks.json','Cursor','User-owned platform adapter','Project/session queued local security scan lifecycle'],
     ['.cursor/settings.json','Cursor plugin policy','User configuration','Explicit plugin enablement flags'],

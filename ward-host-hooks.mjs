@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { executionCommandInput, inspectionShellKind, prepareCommandForInspection } from './protect-ward-flow.mjs';
 const WARD_URL = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)BigSimmo\/Ward-Flow(?:\.git)?\/?$/i;
 const WARD_HISTORY_ANCHOR = 'f113ee8fac4bc154fa89908f25e91401d559da7f'; // Reviewed cached public-main baseline; no fetch.
 const WARD_BRANCH = /^ward\/|^(codex|claude)\/.*ward|^backup\/.*ward/i;
@@ -226,38 +227,45 @@ export function publicationCommand(command,depth=0,shell='bash') {
   return publicationRecords(command,depth,shell).length>0;
 }
 function boundaryInput(payload,host) {
-  const tool=payload.tool_name; const value=payload.tool_input;
+  const tool=payload.tool_name??payload.toolName; const value=payload.tool_input??payload.toolInput;
   if(typeof tool!=='string')return null;
   const input=value&&typeof value==='object'&&!Array.isArray(value)?value:{};
   // Only known shell adapters are normalized. Arbitrary MCP source and outer functions.exec
   // are not shell commands; native nested-tool dispatch must be verified separately.
   const desktop = /^mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__start_process$/.test(tool);
   const windows = tool === 'mcp__Windows-MCP__PowerShell';
-  const shell=['Bash','PowerShell'].includes(tool)||(host==='codex'&&['exec_command','functions.exec_command'].includes(tool))||desktop||windows;
-  const command=shell?(input.command??input.cmd):'';
-  const unsupported=shell&&(typeof command!=='string'||command.length>64_000);
-  const shellKind=windows||tool==='PowerShell'||/powershell|pwsh/i.test(input.shell||'')||(host==='codex'&&tool!=='Bash'&&!input.shell&&process.platform==='win32')?'powershell':'bash';
+  const shell=['Bash','PowerShell','run_terminal_command'].includes(tool)||(host==='codex'&&['exec_command','functions.exec_command'].includes(tool))||desktop||windows;
+  const source=shell?executionCommandInput(input).command:'';
+  const shellKind=inspectionShellKind(tool,input);
   // The local Desktop Commander default is configurable. When omitted on Windows, inspect
   // both supported grammars rather than infer its shell from the calling agent's host.
   const shellKinds=desktop&&!input.shell&&process.platform==='win32'?['bash','powershell']:[shellKind];
+  // Normalize established literal patch bodies consistently with the deletion guard. Ambiguous
+  // Desktop Commander defaults retain conservative inspection under both shell grammars.
+  const prepared=typeof source==='string'&&shellKinds.length===1?prepareCommandForInspection(source,false,shellKind):null;
+  const command=prepared?[prepared.stripped,prepared.executable].filter(Boolean).join('\n'):source;
+  const unsupported=shell&&(typeof command!=='string'||command.length>64_000);
   return {tool,command:unsupported?'':command,shell,shellKind,shellKinds,unsupported,cwd:input.workdir??input.cwd??payload.cwd??process.cwd()};
 }
 export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIdentity,environment=process.env,permitsRailway=()=>false,permitsSupabase=()=>false}={}) {
   if(!payload)return null;const input=boundaryInput(payload,host);if(!input)return null;
+  const rawInput=payload.tool_input??payload.toolInput;
   const dirs=[input.cwd];for(const m of input.command.matchAll(/(?:\bgit\s+-C|\bcd)\s+("[^"]+"|'[^']+'|\S+)/g)){if(dirs.length>=4)break;dirs.push(m[1].replace(/^["']|["']$/g,''));}
   const ward=()=>dirs.some(d=>identity(d).ward);
   if(input.unsupported){
-    if(ward()||targetsWardResource(payload.tool_input))return 'BLOCKED: This Ward shell payload is unsupported or exceeds the 64000-character inspection bound. Use a supported string command and explicit cwd, split oversized work into reviewable commands, and preserve the existing approval boundary.';
+    if(ward()||targetsWardResource(rawInput))return 'BLOCKED: This Ward shell payload is unsupported or exceeds the 64000-character inspection bound. Use a supported string command and explicit cwd, split oversized work into reviewable commands, and preserve the existing approval boundary.';
     return null;
   }
   if(input.tool.startsWith('mcp__')&&LIVE_TOOL.test(input.tool)) {
     if(host==='codex'&&/supabase/i.test(input.tool)&&permitsSupabase(payload))return null;
     if(host==='codex'&&/railway/i.test(input.tool)&&!/supabase/i.test(input.tool)&&permitsRailway(payload))return null;
-    if(targetsWardResource(payload.tool_input)||ward())return PROVIDER_DENIAL;
+    if(targetsWardResource(rawInput)||ward())return PROVIDER_DENIAL;
     return null;
   }
   if(input.shell) {
-    const calls = input.shellKinds.flatMap(kind=>providerCommands(input.command, kind));
+    const rawCalls = input.shellKinds.flatMap(kind=>providerCommands(input.command, kind));
+    const readOnlySupabase = call => call.program === 'supabase' && ['--help','-h','--version','-v','status','migration'].includes(call.tokens[0]) && !call.tokens.some(t => ['up','repair','new','squash','delete','create','push','reset'].includes(t));
+    const calls = rawCalls.filter(call => !readOnlySupabase(call));
     const targetsWard = calls.some(call => call.program === 'supabase' && call.tokens.some((token,index) =>
       /^(?:--project-ref|--project-id|--project)=zakzoemeedfepxcstsou$/.test(token) ||
       (['--project-ref','--project-id','--project'].includes(token) && call.tokens[index+1] === WARD_SUPABASE_PROJECT)));
@@ -280,13 +288,14 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
 function emit(event,{deny,context}={}) {if(!deny&&!context)return;const output={hookEventName:event};if(deny){output.permissionDecision='deny';output.permissionDecisionReason=deny;}if(context)output.additionalContext=context;process.stdout.write(JSON.stringify({hookSpecificOutput:output})+'\n');}
 export function runBoundaryFromStdin(host,permitsRailway,permitsSupabase) {emit('PreToolUse',{deny:assessBoundary(stdin(),host,{permitsRailway,permitsSupabase})});}
 export function assessModel(payload,host,allowInherited=false) {
-  if(!payload||typeof payload.tool_name!=='string'||!payload.tool_input||typeof payload.tool_input!=='object'||Array.isArray(payload.tool_input))return null;
-  const input=payload.tool_input;
-  if(host==='claude'&&payload.tool_name==='Agent') {
+  const toolName=payload?.tool_name??payload?.toolName;
+  const input=payload?.tool_input??payload?.toolInput;
+  if(!payload||typeof toolName!=='string'||!input||typeof input!=='object'||Array.isArray(input))return null;
+  if(host==='claude'&&toolName==='Agent') {
     if(allowInherited||(typeof input.model==='string'&&input.model.trim()))return null;
     return {deny:'Choose a model through this Claude host\'s supported controls, preserving the actual capability and independent-review floors. No most-expensive-parent assumption or universal cheap-model rule applies. Deliberate inheritance uses the existing CLAUDE_ALLOW_INHERITED_MODEL=1 contract only when governing instructions permit it; this hook grants no delegation or paid-service authority.'};
   }
-  if(host==='codex'&&['collaboration.spawn_agent','spawn_agent'].includes(payload.tool_name)) {
+  if(host==='codex'&&['collaboration.spawn_agent','spawn_agent'].includes(toolName)) {
     const full=input.fork_turns===undefined||input.fork_turns==='all';
     if(full&&(input.model!==undefined||input.reasoning_effort!==undefined))return {deny:'Codex inherited full-history forks do not accept model/effort overrides. Omit those overrides or use a host-supported bounded/no-history fork with permitted routing. Preserve required capability/review floors; this does not grant delegation authority.'};
     return {context:'Use the current Codex allocation policy and supported host model/effort/fork controls. Inherited routing is allowed when suitable. Requested routing is not observed execution; no Claude model names or paid-service authority are imposed.'};

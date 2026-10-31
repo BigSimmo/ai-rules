@@ -7,6 +7,7 @@ test-public-rules.py and test-agent-setup-e2e.mjs.
 
   python refresh-manifest.py                          list what would change; write nothing
   python refresh-manifest.py --write --reviewed "why" record new hashes with the reviewer's note
+      --path <exact-file>           repeat to register only reviewed files; other rows stay unchanged
       [--private-change-reviewed]   also accept private core/detail drift as reviewed against the
                                     public projection (the public text was checked and needs no change)
       [--public-reviewed]           also accept a changed public/cloud section as reviewed
@@ -19,6 +20,7 @@ import datetime
 import hashlib
 import importlib.util
 import json
+import sys
 from pathlib import Path
 from repository_rule_targets import CONTEXT_OUTPUT, repository_previous_hashes
 
@@ -27,6 +29,13 @@ ROOT = Path('C:/Users/joshs/ai-rules')
 
 def sha_file(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def path_key(path):
+    value = Path(path)
+    if not value.is_absolute():
+        value = ROOT / value
+    return str(value.resolve()).casefold() if sys.platform == 'win32' else str(value.resolve())
 
 
 def load_public_module():
@@ -61,12 +70,29 @@ def main():
     parser.add_argument('--reviewed', default='')
     parser.add_argument('--private-change-reviewed', action='store_true')
     parser.add_argument('--public-reviewed', action='store_true')
+    parser.add_argument('--path', action='append', dest='paths',
+                        help='Exact reviewed file, relative to the rules folder or absolute; repeat as needed')
     args = parser.parse_args()
     if args.write and not args.reviewed.strip():
         parser.error('--write needs --reviewed "what was reviewed, by whom"')
 
     manifest_path = ROOT / 'adapter-manifest.json'
     manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    source_files = {'sha256': ROOT / 'global-rules.md', 'core_sha256': ROOT / 'core.md',
+                    'detail_sha256': ROOT / 'working-rules.md'}
+    selected = {path_key(value) for value in args.paths} if args.paths else None
+    if selected is not None:
+        known = {path_key(item['path']) for item in manifest['tracked_files']}
+        known.update(path_key(value) for value in source_files.values())
+        unknown = selected - known
+        if unknown:
+            parser.error('--path must name an exact declared source/tracked file: ' + ', '.join(sorted(unknown)))
+        if (args.private_change_reviewed or args.public_reviewed) and path_key(source_files['sha256']) not in selected:
+            parser.error('Reviewing public/private source sections also requires --path global-rules.md')
+
+    def owns(path):
+        return selected is None or path_key(path) in selected
+
     pub = load_public_module()
     raw_master = (ROOT / 'global-rules.md').read_bytes()
     changes = []
@@ -77,15 +103,20 @@ def main():
             container[key] = value
 
     master = manifest['source_master']
-    put(master, 'sha256', sha_file(ROOT / 'global-rules.md'), 'source_master.sha256')
-    put(master, 'core_sha256', sha_file(ROOT / 'core.md'), 'source_master.core_sha256')
-    put(master, 'detail_sha256', sha_file(ROOT / 'working-rules.md'), 'source_master.detail_sha256')
+    for key, source in source_files.items():
+        if owns(source):
+            put(master, key, sha_file(source), 'source_master.' + key)
     # Adapter block/version/loading fields belong to their dated receipts.
     # A source-hash registration is not fresh installation or native-loading proof;
     # keep those observations intact and record current source identity above.
     for item in manifest['tracked_files']:
-        if Path(item['path']).is_file():
-            put(item, 'sha256', sha_file(item['path']), item['path'])
+        if not owns(item['path']):
+            continue
+        tracked_path = Path(item['path'])
+        if not tracked_path.is_absolute():
+            tracked_path = ROOT / tracked_path
+        if tracked_path.is_file():
+            put(item, 'sha256', sha_file(tracked_path), item['path'])
         else:
             changes.append(f"MISSING tracked file {item['path']} (left as recorded)")
 

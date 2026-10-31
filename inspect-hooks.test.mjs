@@ -29,3 +29,18 @@ test('inventory includes Antigravity named-owner event registrations',()=>{
     assert.doesNotMatch(JSON.stringify(result),/synthetic-private-command/);
   }finally{fs.unlinkSync(file);fs.rmdirSync(dir);}
 });
+
+test('inventory retains named Antigravity hooks beside an empty generic registry',()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hook-inventory-mixed-fixture-'));
+  const file=path.join(dir,'hooks.json');
+  try{
+    fs.writeFileSync(file,JSON.stringify({hooks:{},'synthetic-owner':{SessionStart:[{type:'command',command:'synthetic-private-command',timeout:10}]},plugins:{test:{enabled:false,privateValue:'synthetic-private-plugin'}}}));
+    const result=inspectRegistration(file,'Antigravity','fixture','fixture');
+    assert.equal(result.hooks.length,1);
+    assert.equal(result.hooks[0].registrationOwner,'synthetic-owner');
+    assert.equal(result.hooks[0].event,'SessionStart');
+    assert.equal(result.hooks[0].timeout,10);
+    assert.deepEqual(result.pluginFlags,{test:false});
+    assert.doesNotMatch(JSON.stringify(result),/synthetic-private/);
+  }finally{fs.unlinkSync(file);fs.rmdirSync(dir);}
+});

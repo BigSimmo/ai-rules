@@ -84,7 +84,7 @@ for (const [host, h] of Object.entries(hosts)) {
 }
 const gemini = JSON.parse(readFileSync(`${HOME}/.gemini/config/hooks.json`, 'utf8'));
 for (const hook of Object.values(gemini).flatMap(v => Object.values(v)).flat()) {
-  const p = /"([^"]+\.mjs)"/.exec(hook.command)?.[1];
+  const p = /"([^"]+\.(?:mjs|py))"/.exec(hook.command)?.[1];
   check('config', `antigravity hook script exists ${p && path.basename(p)}`, Boolean(p && existsSync(p)));
 }
 for (const tool of ['Bash', 'PowerShell', 'ExitWorktree', 'mcp__Windows-MCP__PowerShell', 'mcp__plugin_desktop-commander_desktop-commander__start_process', 'mcp__plugin_desktop-commander_desktop-commander__move_file']) {
@@ -158,12 +158,13 @@ for (const host of (OFFLINE ? [] : ['claude', 'codex'])) {
   check(`${host} session`, 'every output line is valid hook JSON', text.split('\n').filter(l => l.trim()).every(l => { try { return Boolean(JSON.parse(l).hookSpecificOutput); } catch { return false; } }));
   check(`${host} session`, 'ownership context present', text.includes('WORKTREE COORDINATION'));
   check(`${host} session`, 'Ward repository context present', text.includes('WARD FLOW DEDICATED REPOSITORY'));
-  check(`${host} session`, 'memory hook names the accepted short repository (save ward-flow)', /shared-checkpoint-v2\.mjs\\" save ward-flow /.test(text) && !/save \\"github\.com/.test(text));
+  check(`${host} session`, 'retired Basic Memory hook not registered on SessionStart', !hooks.some(h => /coding-memory-hook\.mjs/.test(h.command)));
   timings[`${host} SessionStart`] = [wall];
   for (const event of ['Stop', 'PreCompact']) {
     const payload = JSON.stringify({ session_id: 'e2e', hook_event_name: event, cwd: PLAIN });
-    const eventRuns = await Promise.all(hooksFor(host, event).map(h => run(...hosts[host].shell(h.command, h.commandWindows), { input: payload, cwd: PLAIN, timeout: (h.timeout ?? 60) * 1000 })));
-    check(`${host} ${event}`, 'hooks exit 0 in time', eventRuns.every(r => r.code === 0 && !r.timedOut), `${Math.round(Math.max(0, ...eventRuns.map(r => r.ms)))} ms`);
+    const eventHooks = hooksFor(host, event);
+    const eventRuns = await Promise.all(eventHooks.map(h => run(...hosts[host].shell(h.command, h.commandWindows), { input: payload, cwd: PLAIN, timeout: (h.timeout ?? 60) * 1000 })));
+    check(`${host} ${event}`, 'hooks exit 0 in time and exclude retired Basic Memory hook', eventRuns.every(r => r.code === 0 && !r.timedOut) && !eventHooks.some(h => /coding-memory-hook\.mjs/.test(h.command)), `${Math.round(Math.max(0, ...eventRuns.map(r => r.ms)))} ms`);
   }
 }
 
@@ -258,7 +259,10 @@ console.log('\n== Deletion guard expected results (in-process; includes the 2026
     g('deny', 'Bash', { command: 'git -C D:/Repos/Ward-Flow apply <<EOF\ndiff --git a/docs/h.md b/docs/h.md\ndeleted file mode 100644\nEOF' }, PLAIN, 'git apply deletion diff'),
     // Kept on purpose: anything destructive run from inside a Ward checkout asks first
     g('deny', 'Bash', { command: 'rm -rf .next' }, WARD, 'deletion inside a Ward checkout still asks (by design)'),
+    g('deny', 'run_terminal_command', { command: `rm -rf ${WT}/old` }, PLAIN, 'Grok CLI run_terminal_command deletion'),
   ];
+  check('guard', 'DENY Grok CLI camelCase toolName/toolInput payload', Boolean(protectDecision(JSON.stringify({ toolName: 'run_terminal_command', toolInput: { command: `rm -rf ${WT}/old` }, cwd: PLAIN }))));
+  check('guard', 'ALLOW Grok CLI camelCase read-only command', !protectDecision(JSON.stringify({ toolName: 'run_terminal_command', toolInput: { command: 'git status' }, cwd: WARD })));
   // The original self-test cases, now with an unprotected cwd so the TARGET must be recognised
   // (with the old ward-lead cwd every case was denied because of the folder alone: finding 9).
   const tsv = readFileSync(`${HOME}/.claude/hooks/protect-ward-flow.cases.tsv`, 'utf8').split(/\r?\n/).filter(Boolean)
@@ -281,28 +285,24 @@ console.log('\n== Guard speed (in-process)');
   check('speed', 'deletion guard decision under 5 ms', per < 5, `${per.toFixed(3)} ms per call`);
 }
 
-console.log('\n== Memory');
+console.log('\n== Memory (Supermemory-only; Basic Memory hooks retired)');
 {
-  if (OFFLINE) console.log('SKIP  [offline] lifecycle replay, memory-status and live checkpoint reads');
-  if (!OFFLINE) {
-  const status = await run(NODE, [`${RUNTIME}/memory-status.mjs`, '--json']);
-  let report = null; try { report = JSON.parse(status.stdout); } catch {}
-  check('memory', 'memory-status runs', status.code === 0 && Boolean(report));
-  check('memory', 'all four project stores route', report?.projects?.length === 4 && report.projects.every(p => p.route_verified), report?.projects?.map(p => p.slug).join(', '));
-  check('memory', 'Supermemory scope names consistent (containerTag = namespace)', report?.supermemory_scope_names_consistent === true);
-  const read = await run(NODE, [`${RUNTIME}/shared-checkpoint-v2.mjs`, 'read', 'ward-flow', 'e2e-probe'], { cwd: WARD });
-  check('memory', 'checkpoint helper reads ward-flow from the Ward checkout', read.code === 0 && read.stdout.includes('"records"'));
-  const wrong = await run(NODE, [`${RUNTIME}/shared-checkpoint-v2.mjs`, 'read', 'ward-flow', 'e2e-probe'], { cwd: PLAIN });
-  check('memory', 'checkpoint helper refuses a non-repository folder', wrong.code !== 0 || !wrong.stdout.includes('"records":[{'));
-  }
-  const files = [`${RUNTIME}/supermemory-policy.json`, `${RUNTIME}/MEMORY.md`, `${RUNTIME}/MEMORY-CLIENT-INTERFACE.md`, `${HOME}/.claude/MEMORY.md`, `${HOME}/ai-rules/global-rules.md`,
+  const smPolicy = JSON.parse(readFileSync(`${RUNTIME}/supermemory-policy.json`, 'utf8'));
+  const scopeKeys = ['josh_preferences', 'codex_continuity', 'psychsift-engineering', 'ward-flow-engineering', 'caring-contacts-engineering', 'communication-engineering'];
+  check('memory', 'Supermemory MCP configured in supermemory-policy.json', Boolean(smPolicy.supermemory_enabled && smPolicy.mcp_url));
+  check('memory', 'Supermemory scope names consistent (containerTag = namespace)', scopeKeys.every(k => smPolicy.container_tags?.[k] && smPolicy.container_tags[k] === smPolicy.namespaces?.[k]));
+  check('memory', 'curated-save-only server.py and approved-policy.json exist', existsSync(`${HOME}/LocalNotes/BasicMemory/curated-supermemory/runtime/server.py`) && existsSync(`${HOME}/LocalNotes/BasicMemory/curated-supermemory/approved-policy.json`));
+  check('memory', 'Antigravity PreInvocation Basic Memory recall hook retired', !JSON.stringify(gemini).includes('recall-hook.mjs'));
+  const files = [`${RUNTIME}/supermemory-policy.json`, `${HOME}/.claude/MEMORY.md`, `${HOME}/.codex/MEMORY.md`, `${HOME}/ai-rules/global-rules.md`,
     `${HOME}/.gemini/config/rules/antigravity-engineering-memory.md`, `${HOME}/.claude/skills/supermemory-context/SKILL.md`];
   for (const f of files) {
     const text = readFileSync(f, 'utf8').replace(/former coding-engineering-\* [a-z ]+retired|\(such as `coding-engineering-\*`\)/g, '');
     check('memory', `no retired scope spelling or "disabled" claim in ${path.basename(f)}`, !/coding-engineering-(psychsift|ward-flow|caring|communication)|Supermemory is disabled/.test(text));
   }
-  const skillHashes = ['.claude', '.codex', '.gemini/config'].map(d => sha(`${HOME}/${d}/skills/supermemory-context/SKILL.md`));
-  check('memory', 'supermemory-context skill identical in Claude, Codex and Antigravity', new Set(skillHashes).size === 1);
+  const skillHashes = ['.claude', '.codex', '.gemini/config', '.agents', '.cursor'].map(d => sha(`${HOME}/${d}/skills/supermemory-context/SKILL.md`));
+  check('memory', 'supermemory-context skill identical in Claude, Codex, Antigravity, Agents and Cursor', new Set(skillHashes).size === 1);
+  const csoCheck = await run('python', ['-c', "import sys, json, unicodedata, hashlib; from pathlib import Path; st=Path('C:/Users/joshs/LocalNotes/BasicMemory/curated-supermemory'); rt=st/'runtime'; sys.path.insert(0,str(rt)); from admission import runtime_identity; from guard import candidate, Budget; p=json.loads((st/'approved-policy.json').read_text('utf-8')); Budget.validate_approval(p); receipt=(st/'credential-verification-receipt.json').read_bytes(); r=json.loads(receipt); assert hashlib.sha256(receipt).hexdigest()==p['credential_verification_receipt_sha256']; assert r['runtime_sha256']==runtime_identity(rt); assert r['ledger_id']==p['ledger_id']; assert r['account_fingerprint']==p['account_fingerprint']; note='Note \u2014 arrow \u2192 cafe\u0301'; _,_,b,_=candidate({'namespace':'codex_continuity','topic_key':'t1','content':note,'checked_nonclinical':True}); assert b == 'Topic key: t1\\n'+unicodedata.normalize('NFC',note); assert len(b.encode('utf-8')) <= 4096"]);
+  check('memory', 'curated-save-only metadata binding and Unicode valid; no credential read', csoCheck.code === 0, csoCheck.stderr.trim().slice(0, 120));
 }
 
 console.log('\n== Model names');

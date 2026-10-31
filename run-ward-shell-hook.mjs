@@ -10,12 +10,12 @@
 // ~/.claude/hooks/protect-ward-flow.sh, is no longer spawned: it took 2-7 s per checked command,
 // and bare `bash` on this PC is WSL's bash, which cannot read C:/ paths (a bare call fails open).
 import { readFileSync } from "node:fs";
-import { protectDecision } from "file:///C:/Users/joshs/ai-rules/protect-ward-flow.mjs";
+import { protectDecision } from "./protect-ward-flow.mjs";
 
 // Loaded on demand, so a fault in the boundary module cannot take the deletion guard down with it.
 let hostHooks;
 async function host() {
-  hostHooks ??= await import("file:///C:/Users/joshs/ai-rules/ward-host-hooks.mjs");
+  hostHooks ??= await import("./ward-host-hooks.mjs");
   return hostHooks;
 }
 const parsePayload = raw => {
@@ -51,9 +51,9 @@ function emit(event, { deny, context } = {}) {
 async function main() {
   const [target, hostArg] = process.argv.slice(2);
   const raw = readFileSync(0, "utf8");
-  // A huge payload is a file write or a big MCP result, not a shell command: allow it rather than
-  // block every large edit (exit 2 used to block it).
-  if (Buffer.byteLength(raw) > 32 * 1024 * 1024) return;
+  // Guard decisions inspect executable source rather than infer safety from whole-payload size.
+  // Literal file content may be large; an oversized executable request must not skip inspection.
+  if (!["guard", "protect-ward-flow"].includes(target) && Buffer.byteLength(raw) > 32 * 1024 * 1024) return;
   const hostName = hostArg ?? "codex";
   if (!["claude", "codex"].includes(hostName)) {
     process.stderr.write("Unknown Ward hook host\n");
