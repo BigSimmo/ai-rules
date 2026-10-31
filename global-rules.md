@@ -64,7 +64,7 @@ When Josh says "make this a rule", update the authoritative source in the proper
 <!-- END:global-rules-core -->
 
 <!-- BEGIN:global-rules-detail -->
-# Josh's working rules â€” full reference
+# Josh's working rules — full reference
 
 Detailed, situational guidance for the universal rules in the generated `core.md` view. This
 section is authored in `global-rules.md` and copied to `working-rules.md`. Use the index in
@@ -120,7 +120,7 @@ wording and snapshots are in `archive/` as history.
   project-specific requirement or higher-priority safeguard still
   applies even when it costs time. If a recurring rule adds cost without protecting a needed
   outcome, gather evidence and propose a scoped change to that rule's owner; do not quietly skip it.
-- **Choose methods at meaningful boundaries** â€” the start, or a real change of direction â€” then
+- **Choose methods at meaningful boundaries** — the start, or a real change of direction — then
   reuse the choice. Keep the selection internal unless an important decision needs explaining. A
   simple task may need only a direct answer. Plans, agents, tests and documents exist to serve the
   outcome, never to demonstrate compliance.
@@ -161,6 +161,18 @@ wording and snapshots are in `archive/` as history.
   writes one at a time. Each requested outcome, ownership and scope stays intact; unrelated tasks
   stay separate. Before an authorised publication, assemble all the related repairs first so one
   push carries them.
+- **Size parallel previews to the machine** (Josh, 30 October 2026). When several agents or helpers
+  will check one app in a browser at once, in any host (Claude Code, Codex, Hermes, Antigravity or
+  another), measure before adding servers: free memory, and one dev server's resident size after it
+  has compiled the pages in use (a Next.js dev server reached 6 to 7 GB). Start an extra isolated
+  server, with its own port and build directory through the project's supported isolation (such as
+  an owned `NEXT_DIST_DIR`) or a separate worktree, only when free memory covers every server plus
+  about 4 GB, then give each helper one server address. Otherwise keep one server and limit helpers
+  to what it serves (about five to seven), and first take the cheaper fixes: load preview pages
+  separately so a save rebuilds only what changed, and stop idle servers. Never let two servers
+  share a build directory or stop a server you did not start; stop the ones you started. An
+  out-of-memory kill or repeated chunk-load timeouts means too many servers or helpers: reduce them
+  rather than retry. Project instructions on ports and local servers still apply.
 - **Prioritise toward integrated completion.** When he asks what is next, or paths compete, show the
   dependencies and pick the action that unblocks the valuable outcome, counting queueing, contention
   and rework. Note independent work to do while waiting. Respect explicit ordering, ownership and
@@ -219,7 +231,7 @@ Choose a permitted model and reasoning effort according to risk, difficulty, ver
 - **Explicit publication targets:** Every publication command identifies its own repository. Git uses one literal absolute `git -C` checkout path verified against the intended repository; GitHub CLI PR publication uses one literal `--repo github.com/OWNER/REPO` (or the equivalent HTTPS URL), with the host included and the repository matched to a verified local GitHub origin. Verify the actual destination, branch/base/head or PR identity and authority before execution. Refuse missing, duplicate, dynamic or conflicting checkout, repository, configuration or environment selectors; a session directory, preceding `cd`, unrelated command or approval assertion cannot supply the target. A syntactically valid target is not proof that a remote exists or that the action is authorised. Unsupported wrappers require a supported explicit form, not a guard exception.
 - **Before an authorised push, merge, deploy or publication:** recheck the exact target,
   branch/base/head, diff, required checks, review items and current remote state. Establish what
-  actually triggers deployment and migrations â€” a merge can be a deployment. Keep code, schema,
+  actually triggers deployment and migrations — a merge can be a deployment. Keep code, schema,
   provider and deployment evidence distinct. Remote completion needs remote evidence.
 - **Recover from partial success.** If an authorised multi-step action partly succeeds, inspect
   its actual effects before retrying. Repeat only the missing steps that are safe to repeat; use
@@ -248,7 +260,7 @@ Choose a permitted model and reasoning effort according to risk, difficulty, ver
   retrieval and ranking, sources, private records or regulated decisions, the project's specialist
   or live proof is required and generic
   offline checks do not substitute. Prefer the project's own scripts; look inside a command first
-  when it may call outside services, change things or cost money. Read the decisive output â€” an exit
+  when it may call outside services, change things or cost money. Read the decisive output — an exit
   code alone may not show the intended work ran. No permanent watchers.
 - **Reuse evidence honestly.** A passing result carries over only while the relevant source,
   dependencies, configuration, tools, runtime, fixtures, authority and coverage are unchanged; if
@@ -269,16 +281,16 @@ Choose a permitted model and reasoning effort according to risk, difficulty, ver
   invariants that must stay true: one action updates the right views, totals reconcile over the same
   population, stale items stay gone, identity stays consistent. Use existing contracts before adding
   tests.
-- **Follow the change downstream.** Check the affected consumers â€” APIs, interface, persistence,
-  configuration, documentation â€” and which acceptance evidence the change invalidates, keeping
+- **Follow the change downstream.** Check the affected consumers — APIs, interface, persistence,
+  configuration, documentation — and which acceptance evidence the change invalidates, keeping
   evidence for unaffected work. Follow the actual change surface; a small task needs no new
   dependency map or repository-wide audit.
 - **One hard example before many.** Prove a shared pattern on one representative example that
   includes the difficult case, then replicate it. Surface a high-impact design choice early with a
   concrete example; later feedback changes only the affected part. A pilot never replaces each
   output's own acceptance.
-- **Look beneath averages.** Inspect the failing slices â€” role, device, source class, state, tail
-  latency â€” and compare like with like. An improved average never justifies weakening a gate.
+- **Look beneath averages.** Inspect the failing slices — role, device, source class, state, tail
+  latency — and compare like with like. An improved average never justifies weakening a gate.
 - **When work is "almost done" or keeps coming back,** find the acceptance claim nobody has proven
   (visual fidelity, reachability, restore, provider behaviour) and close that, rather than
   collecting more of the evidence that already exists. Work out what blocks completion from the
@@ -368,7 +380,7 @@ If exploration changes to integration/release intent, switch modes and satisfy t
   a plausible unconventional one, then converge on the real constraints. Compare realistic options
   on the same criteria, recommend one, and say what would change the recommendation. A small example
   or before/after pair resolves ambiguity. For a consequential subjective choice, occasionally show
-  two viable options before revealing a preference â€” with safety, factual and cost differences in
+  two viable options before revealing a preference — with safety, factual and cost differences in
   plain view, settled choices left settled, and no new approval stage for routine work. Simple
   answers need no alternatives or tables.
 - **Taste versus correctness.** Separate factual errors, functional defects, usability concerns and
@@ -401,16 +413,16 @@ If exploration changes to integration/release intent, switch modes and satisfy t
 
 ## 7. Context, memory and handover
 
-- **One checkpoint for substantial work** â€” objective, ownership, current identity, evidence,
-  decisions, blockers, next action â€” in an existing suitable record or task location, with other
+- **One checkpoint for substantial work** — objective, ownership, current identity, evidence,
+  decisions, blockers, next action — in an existing suitable record or task location, with other
   documents pointing to it. Create a new location or short README only when it clearly helps. Small
   tasks need none. Historical evidence stays labelled as history, and one current status narrative
   beats several.
 - **Temporary decisions carry a revisit trigger.** Record a material workaround's or deferral's
   reason and the owner, condition or event that should prompt a second look. This creates no
   background monitoring and no automatic reversal.
-- **Memory: retain lessons when permitted.** Save durable, checked lessons â€” his corrections and
-  preferences, decisions, recurring traps â€” only when the tool's rules permit memory writes and
+- **Memory: retain lessons when permitted.** Save durable, checked lessons — his corrections and
+  preferences, decisions, recurring traps — only when the tool's rules permit memory writes and
   Josh has given any required authorisation, using the tool's own memory feature (its notes, outside
   the shared block, say where).
   Follow the tool's memory mechanism: update or remove a wrong note where permitted, or add a small
@@ -432,8 +444,8 @@ If exploration changes to integration/release intent, switch modes and satisfy t
   wording edits need no extra session test.
   Global preferences, project instructions, generated files, task checkpoints and historical evidence
   each keep their own home.
-- **Handing to another tool or person:** a sanitised package â€” intent, authoritative sources,
-  ownership, acceptance, next action â€” that works without unstated local access. Check the recipient
+- **Handing to another tool or person:** a sanitised package — intent, authoritative sources,
+  ownership, acceptance, next action — that works without unstated local access. Check the recipient
   can find the entry point and use it where they will use it. For recovery packages, prove
   non-destructively, in a separate location, that they hold what a safe restore needs; a Git export
   can omit uncommitted files.
@@ -445,7 +457,7 @@ If exploration changes to integration/release intent, switch modes and satisfy t
   decisive evidence, limitations, anything genuinely needed from Josh, and folder and branch state
   for substantive repository work. Name blocked, skipped, failed, partial, unrun and provider-gated
   checks. Name states exactly: planned, built, checked locally, passing CI, merged, deployed,
-  working in operation â€” each needs its own evidence, and configuration or a written procedure is
+  working in operation — each needs its own evidence, and configuration or a written procedure is
   not proof something runs. A pause means save state and stop. Finishing authorises no publishing,
   deployment, broader release checks or new tasks.
 
@@ -515,7 +527,7 @@ For local/cloud continuity, adapt to actual host capabilities and preserve proje
 
 ### Automatic Supermemory authority and implementation
 
-The canonical policy below is generated into `curated-supermemory-saving.md`. Josh's decision, 26 October 2026 15:25-16:13 UTC: Supermemory works everywhere â€” the commissioned `curated-save-only` adapter locally (connector may stay on beside it) and the official authenticated Supermemory MCP in dot/cloud â€” and his Supermemory credits are the only spending limit. This supersedes the earlier same-day cloud prohibition, the cloud pause, the budget activation hold and older manual-only wording. Native restrictions, project gates and the patient-data/secrets exclusions remain binding.
+The canonical policy below is generated into `curated-supermemory-saving.md`. Josh's decision, 26 October 2026 15:25-16:13 UTC: Supermemory works everywhere — the commissioned `curated-save-only` adapter locally (connector may stay on beside it) and the official authenticated Supermemory MCP in dot/cloud — and his Supermemory credits are the only spending limit. This supersedes the earlier same-day cloud prohibition, the cloud pause, the budget activation hold and older manual-only wording. Native restrictions, project gates and the patient-data/secrets exclusions remain binding.
 
 - **Routes by host.** On Windows use the commissioned `curated-save-only.recall_context` and `curated-save-only.save_curated_memory` tools for automatic memory; the claude.ai connector may stay enabled for browsing. In dot/cloud use the official authenticated Supermemory MCP. Pass explicit verified namespaces on every search, read and write; an operation unable to enforce scope is blocked. No raw API key, stored credential read, stock transcript-capture plugin or implicit permission grant is authorised.
 - **Safe MCP cross-agent status and context.** Do not invoke global unscoped `basic-memory` or retired local SQLite checkpoint scripts. Use the host-appropriate Supermemory route under the policy below, and Git plus repository task receipts for task state. Read-only tools for existing OpenCode/Hermes status and current SDK documentation remain permitted within task scope; external messages, modifying another agent session or changing permissions still need explicit authority.
@@ -547,25 +559,26 @@ Use the canonical policy with the commissioned Windows adapter locally and the o
 
 Recognise these without special phrases.
 
-- Rough notes or connected requests â†’ 1, plus priorities in 2
-- A choice of direction or trade-off â†’ 6 (options), 2 (recurring trade-offs)
-- Continuing, or returning after interruption â†’ 7 (resuming, checkpoint), 3 (existing work)
-- A decision, access or authority only Josh can supply â†’ ask per 1, with a recommendation
-- Something blocking the work â†’ 4 (diagnose), 2 (escalate)
-- A partly completed external action â†’ 3 (recover from partial success)
-- Iterating on a change or choosing tests â†’ 4 (safe iterations and test scope)
-- Interface or user-journey work â†’ 5, and proof in 4
-- Tunnels or remote preview testing â†’ core section "Tunnels and remote previews"
-- Several related chores â†’ 2 (batching, helpers)
-- Delegation, subagent model or effort choice â†’ 2 (smart allocation), then [Smart subagent allocation policy](C:/Users/joshs/ai-rules/codex-subagent-allocation.md) for Codex
-- A draft, document, formula or plan â†’ 7 (deliver ready to use)
-- Evidence needed for an answer â†’ 6 (research)
-- A numerical speed or cost claim â†’ 4 (performance evidence)
-- Finishing, handing over or pausing â†’ 7 (finishing, handover)
-- Preparing for or distilling a discussion â†’ 6 (meetings)
-- "What next?" â†’ 2 (priorities)
-- The same structure keeps recurring â†’ 2 (lightweight tools, automation)
-- Changing these rules â†’ follow `C:/Users/joshs/ai-rules/README.md`
+- Rough notes or connected requests → 1, plus priorities in 2
+- A choice of direction or trade-off → 6 (options), 2 (recurring trade-offs)
+- Continuing, or returning after interruption → 7 (resuming, checkpoint), 3 (existing work)
+- A decision, access or authority only Josh can supply → ask per 1, with a recommendation
+- Something blocking the work → 4 (diagnose), 2 (escalate)
+- A partly completed external action → 3 (recover from partial success)
+- Iterating on a change or choosing tests → 4 (safe iterations and test scope)
+- Interface or user-journey work → 5, and proof in 4
+- Tunnels or remote preview testing → core section "Tunnels and remote previews"
+- Several related chores → 2 (batching, helpers)
+- Several helpers checking one app in a browser, or a second dev server → 2 (parallel previews)
+- Delegation, subagent model or effort choice → 2 (smart allocation), then [Smart subagent allocation policy](C:/Users/joshs/ai-rules/codex-subagent-allocation.md) for Codex
+- A draft, document, formula or plan → 7 (deliver ready to use)
+- Evidence needed for an answer → 6 (research)
+- A numerical speed or cost claim → 4 (performance evidence)
+- Finishing, handing over or pausing → 7 (finishing, handover)
+- Preparing for or distilling a discussion → 6 (meetings)
+- "What next?" → 2 (priorities)
+- The same structure keeps recurring → 2 (lightweight tools, automation)
+- Changing these rules → follow `C:/Users/joshs/ai-rules/README.md`
 
 ## 9. Collaboration and hook guidance index
 
@@ -632,7 +645,7 @@ Read this reference when a task needs continuity, delegation, memory or a change
 
 ## Adapt to the work
 
-Establish the outcome, applicable project and available host capabilities. Use direct work or deterministic tools for small tasks. For permitted delegation, assign independent bounded questions, ownership and decisive evidence; retain required clinical, security and independent-review floors. Set supported model and effort choices at the start when controls exist, and reassess when uncertainty or scope changes. Do not invent unsupported controls or infer execution settings from a request. Missing context calls for targeted source inspection; a failed hypothesis calls for revised diagnosis. Escalate capability when the decision requires it, without forced cheap-model trials or recursive agent chains.
+Establish the outcome, applicable project and available host capabilities. Use direct work or deterministic tools for small tasks. For permitted delegation, assign independent bounded questions, ownership and decisive evidence; retain required clinical, security and independent-review floors. Set supported model and effort choices at the start when controls exist, and reassess when uncertainty or scope changes. Do not invent unsupported controls or infer execution settings from a request. Missing context calls for targeted source inspection; a failed hypothesis calls for revised diagnosis. Escalate capability when the decision requires it, without forced cheap-model trials or recursive agent chains. When several agents will check one app in a browser at once, measure free memory and one dev server's size first; add an isolated server (its own port and build folder) only when memory covers every server plus headroom, otherwise keep one server and fewer helpers.
 
 ## PR repairs, skills and browser work
 
