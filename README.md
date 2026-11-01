@@ -69,7 +69,7 @@ consequences are unclear.
    out or merged there): `& 'C:/Program Files/Git/bin/bash.exe' C:/Users/joshs/ai-rules/sync.sh`.
    Use Git Bash by full path, because bare `bash` on this PC is WSL.
 4. Run the commands under "Checking".
-5. Register the reviewed hashes, again from the live folder:
+5. Register the reviewed hashes (this works from a branch worktree too):
    `python C:/Users/joshs/ai-rules/refresh-manifest.py --write --reviewed "<what changed, reviewed by whom>" --path global-rules.md --path <each other changed file>`.
    Add `--private-change-reviewed` when the core or detail section changed, after confirming the
    public projection still fits.
@@ -110,7 +110,10 @@ offline tests.
   hooks (tests in `test-*.mjs`).
 - `adapter-manifest.json` and `rule-crosswalk-2026-10-01.csv`: sign-off hashes, and the rule-by-rule
   record of where each rule lives.
-- `README-history.md` and `archive/`: dated history only. The private Library mirror was retired on
+- `test-guard-envelopes.mjs`, `test-refresh-manifest.py`: offline tests for the guard's input handling
+  and for hash registration.
+- `README-history.md` and `archive/`: dated history only. Local exact-byte backups (`*.bak-*`,
+  `archive/backup-*/`) stay on disk but are not versioned. The private Library mirror was retired on
   4 October 2026 and is never contacted.
 
 Origin: `https://github.com/BigSimmo/ai-rules` (private). Never push to `main`; changes go through a

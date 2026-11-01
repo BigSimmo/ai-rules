@@ -3,3 +3,7 @@ __pycache__/
 daily-rules-check.log
 .daily-check-chat-preferences.sha256
 error.log
+# Local exact-byte backups and helpers kept on disk but not versioned
+*.bak-*
+archive/backup-*/
+run-turbo-boost-hidden.vbs
