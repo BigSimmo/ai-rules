@@ -1,12 +1,13 @@
 // Live deletion guard for Claude Code and Codex (PreToolUse), run in-process by
 // run-ward-shell-hook.mjs and ~/.codex/hooks/ward-boundary.mjs. Ported from
 // ~/.claude/hooks/protect-ward-flow.sh (now frozen, never executed; read it for WHY each original
-// rule exists), then hardened after an adversarial review on 2026-10-16. Its behaviour is pinned by
-// the expected-results table in test-agent-setup-e2e.mjs: change the two together.
+// rule exists), then hardened after an adversarial review on 2026-10-16. Existing behaviour and
+// execution-envelope/literal-data distinctions are pinned by the maintained synthetic guard suites.
 //
 // Why the port (2026-10-16): the Bash version starts jq, sed and grep a dozen times per call, which
 // took 2-7 s per checked command on this PC and came close to the hook timeout. This takes ~0.1 ms.
-// Fails OPEN on unreadable payloads, like the original. No command is executed; nothing is granted.
+// Reject unsupported inputs on known execution routes; inspect other input lexically where possible.
+// Unknown benign tools/data remain outside this guard. No command is executed; nothing is granted.
 
 const DESTRUCTIVE_STEM = /rm|shred|unlink|del|erase|remove|prune|branch|clean|reset|checkout|restore|push|update-ref|find|truncate|mv|move|rename|trash|purge|robocopy|rimraf|discard|uncommitted|(?:^|[^A-Za-z0-9])(?:rd|ri|ren|rni|mi)(?:[^A-Za-z0-9]|$)/i;
 const PROTECTED_STEM = /ward|worktree|nostalgic-vaughan|pr-2390-fix|care|development-system|claude-work|d--repos-database|outstanding-issues|backups|basicmemory|ai-rules|global-rules|localnotes/i;
@@ -44,14 +45,13 @@ const PROTECTED = new RegExp([
   'BasicMemory', String.raw`global-rules\.md`, 'outstanding-issues',
 ].join('|'), 'i');
 // Whole folders that are protected only when the command NAMES them as a target, not merely because
-// it runs inside them: ai-rules is a git repository with no remote (deleting the folder loses its
+// it runs inside them: ai-rules has retained local history (deleting the folder loses that history)
 // history) but `git restore core.md` inside it is routine.
 const TARGET_ONLY = /joshs[/\\]+(ai-rules|LocalNotes)[/\\]*(["'\s;)]|$)|\.claude[/\\]+projects[/\\]+D--Repos-Database[/\\]*(["'\s;)]|$)/i;
 const WORKTREE = /\.claude[/\\]+worktrees|\.codex[/\\]+worktrees|D:[/\\]+Worktrees|\/d\/Worktrees|git\s+worktree\s+(remove|prune|move)/i;
 const SHELL_SHAPED = /[Pp]ower[Ss]hell|[Bb]ash|[Ss]hell|[Ee]xec|[Tt]erminal|[Cc]ommand|FileSystem|[Pp]rocess|[Cc]omputer|[Mm]ove_file|[Dd]elete_file|[Dd]elete_directory|[Rr]emove_directory|[Rr]ename_file|[Ww]orktree/;
-// Browser and computer-use tools act on pages and windows, never on this disk (computer-use cannot
-// type into a terminal). Without this, testing the Ward app ("Removes the card from the ward-board")
-// read as a deletion.
+// These browser/UI tool names are excluded from lexical disk-command inspection to avoid treating
+// page text as disk operations. Their actual terminal/execution capabilities need host-specific proof.
 const NOT_DISK = /Claude_Browser|claude-in-chrome|Control_Chrome|computer-use/;
 // Identify actual quote spans rather than regex-matching across other quote types.
 // Only bounded prose/search argument positions are masked. Command substitutions
@@ -153,6 +153,44 @@ function stripPatchBodies(text, wholeIsPatch, shell) {
   flushExpansion();
   return { stripped, executable: executable.join('\n') };
 }
+
+// Share the established patch-body treatment; do not infer PowerShell here-string dataflow.
+// A body can be captured, wrapped or piped into execution later in the same request.
+export function prepareCommandForInspection(text, wholeIsPatch, shell) {
+  return stripPatchBodies(text, wholeIsPatch, shell);
+}
+
+const EXECUTION_TOOL = /^(?:Bash|PowerShell|run_terminal_command|exec_command|functions\.exec_command|mcp__Windows-MCP__PowerShell|mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__start_process)$/;
+const MALFORMED_EXECUTION_TOOL = /"(?:tool_name|toolName)"\s*:\s*"(?:Bash|PowerShell|run_terminal_command|exec_command|functions\.exec_command|mcp__Windows-MCP__PowerShell|mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__start_process)"(?:\s*[,}]|\s*$)/;
+export const MAX_EXECUTABLE_CHARS = 64_000;
+const ENVELOPE_REASON = 'BLOCKED: this execution request cannot be safely inspected. Send a valid hook/tool object with one supported string command, split executable source above 64000 characters into reviewable steps, and use the supported file/patch route for literal content. No command was run and no approval assertion changes this inspection requirement.';
+
+// Preserve the original executable-field compatibility, with one selection for every guard.
+// `shell` describes the interpreter; it cannot replace missing executable source.
+export function executionCommandInput(input) {
+  const fields = ['command','script','cmd','code','powershell'];
+  const values = fields.filter(key => input[key] !== undefined && input[key] !== null).map(key => input[key]);
+  return {command:values[0], conflicting:values.some(value => value !== values[0])};
+}
+
+export function inspectionShellKind(tool, input) {
+  return /powershell/i.test(tool) || /powershell|pwsh/i.test(input.shell || '') ||
+    (['exec_command','functions.exec_command'].includes(tool) && !input.shell && process.platform === 'win32') ? 'powershell' : 'bash';
+}
+
+function executionEnvelopeDecision(payload) {
+  const tool = payload?.tool_name ?? payload?.toolName;
+  if (typeof tool !== 'string' || !EXECUTION_TOOL.test(tool)) return null;
+  const input = payload.tool_input ?? payload.toolInput;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return ENVELOPE_REASON;
+  const {command, conflicting} = executionCommandInput(input);
+  if (typeof command !== 'string' || !command.trim()) return ENVELOPE_REASON;
+  if (conflicting) return ENVELOPE_REASON;
+  const shell = inspectionShellKind(tool, input);
+  if (command.length <= MAX_EXECUTABLE_CHARS) return null;
+  const prepared = prepareCommandForInspection(command, false, shell);
+  return prepared.stripped.length + prepared.executable.length > MAX_EXECUTABLE_CHARS ? ENVELOPE_REASON : null;
+}
 const perLine = (text, fn) => lines(text).map(fn).join('\n');
 const anyLine = (text, re) => lines(text).some(line => re.test(line));
 const jqText = value => (typeof value === 'string' ? value : JSON.stringify(value));
@@ -161,13 +199,18 @@ const present = value => value != null && value !== false;
 /** Returns the denial reason, or null to allow. `raw` is the hook's stdin text. */
 export function protectDecision(raw) {
   if (typeof raw !== 'string' || !raw) return null;
-  if (!raw.includes('\\u') && !raw.includes('\\U') && (!DESTRUCTIVE_STEM.test(raw) || !PROTECTED_STEM.test(raw))) return null;
-
   let payload = null;
-  try { payload = JSON.parse(raw); } catch {}
-  const parsed = payload && typeof payload === 'object' && !Array.isArray(payload) && present(payload.tool_name) && payload.tool_name !== '';
-  const toolName = parsed ? jqText(payload.tool_name).replace(/^functions\.apply_patch$/, 'apply_patch') : '';
-  const input = parsed && toolName === 'apply_patch' && typeof payload.tool_input === 'string' ? {command:payload.tool_input} : parsed && payload.tool_input && typeof payload.tool_input === 'object' && !Array.isArray(payload.tool_input) ? payload.tool_input : {};
+  try { payload = JSON.parse(raw); } catch {
+    if (MALFORMED_EXECUTION_TOOL.test(raw)) return ENVELOPE_REASON;
+  }
+  const envelopeDeny = executionEnvelopeDecision(payload);
+  if (envelopeDeny) return envelopeDeny;
+  if (!raw.includes('\\u') && !raw.includes('\\U') && (!DESTRUCTIVE_STEM.test(raw) || !PROTECTED_STEM.test(raw))) return null;
+  const rawToolName = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_name ?? payload.toolName) : undefined;
+  const rawToolInput = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_input ?? payload.toolInput) : undefined;
+  const parsed = present(rawToolName) && rawToolName !== '';
+  const toolName = parsed ? jqText(rawToolName).replace(/^functions\.apply_patch$/, 'apply_patch') : '';
+  const input = parsed && toolName === 'apply_patch' && typeof rawToolInput === 'string' ? {command:rawToolInput} : parsed && rawToolInput && typeof rawToolInput === 'object' && !Array.isArray(rawToolInput) ? rawToolInput : {};
   // An MCP tool does not run in the session's folder, so the session cwd is not its scope.
   const sessionCwd = parsed && present(payload.cwd) && !toolName.startsWith('mcp__') ? jqText(payload.cwd) : '';
   // The tool's own working folder (Codex exec_command `workdir`, desktop-commander `cwd`) always is.
@@ -176,16 +219,19 @@ export function protectDecision(raw) {
   let structured = false;
   if (parsed) {
     // Codex documents the patch under `command`; `input` and `patch` are read too in case a version differs.
-    const keys = ['command', 'script', 'cmd', 'code', 'shell', 'powershell', ...(toolName === 'apply_patch' ? ['input', 'patch'] : [])];
-    for (const key of keys) {
-      if (present(input[key])) { commandText = jqText(input[key]); break; }
+    if (EXECUTION_TOOL.test(toolName)) commandText = executionCommandInput(input).command;
+    else {
+      const keys = ['command', 'script', 'cmd', 'code', 'shell', 'powershell', ...(toolName === 'apply_patch' ? ['input', 'patch'] : [])];
+      for (const key of keys) {
+        if (present(input[key])) { commandText = jqText(input[key]); break; }
+      }
     }
     // Windows-MCP `Type` can type into a terminal window, so its text is read as a command line.
     if (!commandText && /^Windows-MCP$/.test(toolName.split('__')[1] ?? '') && toolName.endsWith('__Type') && present(input.text)) commandText = jqText(input.text);
     if (NOT_DISK.test(toolName)) return null;
     if (!commandText) {
       if (!SHELL_SHAPED.test(toolName.split('__').pop())) return null;
-      commandText = `${toolName} ${JSON.stringify(payload.tool_input === undefined ? null : payload.tool_input)}`;
+      commandText = `${toolName} ${JSON.stringify(rawToolInput === undefined ? null : rawToolInput)}`;
       structured = true;
     }
   }
@@ -194,9 +240,8 @@ export function protectDecision(raw) {
   let executable = '';
   let shell = 'bash';
   if (!structured) {
-    shell = /powershell/i.test(toolName) || /powershell|pwsh/i.test(input.shell || '') ||
-      (['exec_command', 'functions.exec_command'].includes(toolName) && !input.shell && process.platform === 'win32') ? 'powershell' : 'bash';
-    const prepared = stripPatchBodies(commandText, toolName === 'apply_patch', shell);
+    shell = inspectionShellKind(toolName, input);
+    const prepared = prepareCommandForInspection(commandText, toolName === 'apply_patch', shell);
     commandText = prepared.stripped; executable = prepared.executable;
   }
 

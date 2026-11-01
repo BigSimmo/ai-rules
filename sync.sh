@@ -18,6 +18,14 @@ set -uo pipefail
 export PATH="/usr/bin:/bin:$PATH"
 
 dir="$(cd "$(dirname "$0")" && pwd)"
+# Native Windows Python cannot open an MSYS-style path (/c/Users/...) when MSYS
+# argument conversion is off (MSYS_NO_PATHCONV=1 or MSYS2_ARG_CONV_EXCL=*), which
+# makes it resolve to C:\c\Users\... . Convert for python calls only; bash keeps
+# using the MSYS paths it needs.
+py_dir="$dir"
+if command -v cygpath >/dev/null 2>&1; then
+  py_dir="$(cygpath -m "$dir")"
+fi
 mode="sync"
 scope="all"
 for arg in "$@"; do
@@ -33,13 +41,13 @@ done
 if [ "$scope" = "public" ]; then
   public_args=()
   [ "$mode" != "--check" ] || public_args+=(--check)
-  exec python "$dir/generate-public-rules.py" "${public_args[@]}"
+  exec python "$py_dir/generate-public-rules.py" "${public_args[@]}"
 fi
 
 if [ "$scope" = "repos" ]; then
   repo_args=()
   [ "$mode" != "--check" ] || repo_args+=(--check)
-  exec python "$dir/repository_rule_targets.py" "${repo_args[@]}"
+  exec python "$py_dir/repository_rule_targets.py" "${repo_args[@]}"
 fi
 
 master="$dir/global-rules.md"
@@ -100,16 +108,15 @@ targets=(
   "josh-rules-core|core.md|$HOME/.trae/user_rules/josh-shared-core.md"
   "josh-rules-core|core.md|$HOME/.commandcode/AGENTS.md"
   "josh-rules-core|core.md|$HOME/.cursor/rules/josh-core.mdc"
+  "josh-rules-core|core.md|$HOME/.grok/rules/josh-shared-core.md"
   "josh-rules-reference|working-rules.md|$HOME/.gemini/config/skills/collaboration-policy/SKILL.md"
   "codex-subagent-allocation|codex-subagent-rule.md|$HOME/.codex/AGENTS.md"
   "curated-supermemory-saving|curated-supermemory-saving.md|$HOME/.claude/CLAUDE.md"
   "curated-supermemory-saving|curated-supermemory-saving.md|$HOME/.codex/AGENTS.md"
   "curated-supermemory-saving|curated-supermemory-saving.md|$HOME/.gemini/GEMINI.md"
+  "curated-supermemory-saving|curated-supermemory-saving.md|$HOME/.grok/rules/josh-shared-core.md"
   "josh-hermes-shared-core|core.md|$HOME/AppData/Local/hermes/SOUL.md"
-  "josh-hermes-shared-core|core.md|$HOME/AppData/Local/hermes/profiles/hermes-local/SOUL.md"
-  "josh-hermes-shared-core|core.md|$HOME/AppData/Local/hermes/profiles/supermemory-pilot/SOUL.md"
   "curated-supermemory-saving|curated-supermemory-saving.md|$HOME/AppData/Local/hermes/SOUL.md"
-  "curated-supermemory-saving|curated-supermemory-saving.md|$HOME/AppData/Local/hermes/profiles/hermes-local/SOUL.md"
   "curated-supermemory-saving|curated-supermemory-saving.md|$HOME/.cursor/rules/curated-supermemory-saving.mdc"
   "curated-supermemory-saving|curated-supermemory-saving.md|$HOME/.gemini/config/rules/antigravity-engineering-memory.md"
 )

@@ -48,7 +48,9 @@ boundary. Private sources and the private adapter manifest are never repository
 delivery artifacts. Situational detail stays in separately reviewed optional
 project-owned references, outside startup imports.
 
-Repository rollout is pending. Preserve each repository's owned `AGENTS.md` and
+Repository delivery and fresh cloud loading are verified separately for each selected revision;
+the dated rollout amendment below records its authorised scope, not universal activation.
+Preserve each repository's owned `AGENTS.md` and
 `CLAUDE.md`. A Codex read directive is not a native import; verify that its referenced
 text was actually opened, or embed the small generated text. Claude can use relative
 native imports. Verify fresh cloud loading on the selected branch before claiming

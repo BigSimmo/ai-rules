@@ -28,6 +28,8 @@ const OFFLINE = !process.argv.includes('--replay-local-lifecycle') || process.ar
 const HOME = 'C:/Users/joshs';
 const GIT_BASH = 'C:/Program Files/Git/bin/bash.exe';
 const NODE = 'C:/Program Files/nodejs/node.exe';
+const CODEX_PWSH = [`${HOME}/.cache/codex-runtimes/codex-primary-runtime/dependencies/native/powershell/pwsh.exe`, 'C:/Program Files/PowerShell/7/pwsh.exe']
+  .find(p => existsSync(p)) ?? 'powershell.exe';
 const WARD = 'D:/Repos/Ward-Flow';
 const PLAIN = mkdtempSync(path.join(os.tmpdir(), 'agent-e2e-')).replaceAll('\\', '/'); // not a repo
 const WT = 'D:/Work' + 'trees'; // split so this file is not itself a "deletion" when edited by shell
@@ -67,7 +69,10 @@ const claudeSettings = JSON.parse(readFileSync(`${HOME}/.claude/settings.json`, 
 const codexHooks = JSON.parse(readFileSync(`${HOME}/.codex/hooks.json`, 'utf8'));
 const hosts = {
   claude: { hooks: claudeSettings.hooks, shell: cmd => [GIT_BASH, ['-c', cmd]], matcher: m => new RegExp(`^(?:${m})$`) },
-  codex: { hooks: codexHooks.hooks, shell: (cmd, win) => ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', win ?? cmd]], matcher: m => new RegExp(m.startsWith('^') ? m : `^(?:${m})$`) },
+  // Codex runs hooks through the session shell (codex-rs build_hooks_config -> derive_exec_args,
+  // non-login): its bundled PowerShell 7 with -NoProfile -Command. Windows PowerShell 5.1 starts
+  // ~0.5 s slower and made Codex look ~3x slower than it is (corrected 31 Oct 2026).
+  codex: { hooks: codexHooks.hooks, shell: (cmd, win) => [CODEX_PWSH, ['-NoProfile', '-Command', win ?? cmd]], matcher: m => new RegExp(m.startsWith('^') ? m : `^(?:${m})$`) },
 };
 function hooksFor(host, event, toolName) {
   const h = hosts[host];
@@ -88,7 +93,7 @@ for (const [host, h] of Object.entries(hosts)) {
 }
 const gemini = JSON.parse(readFileSync(`${HOME}/.gemini/config/hooks.json`, 'utf8'));
 for (const hook of Object.values(gemini).flatMap(v => Object.values(v)).flat()) {
-  const p = /"([^"]+\.mjs)"/.exec(hook.command)?.[1];
+  const p = /"([^"]+\.(?:mjs|py))"/.exec(hook.command)?.[1];
   check('config', `antigravity hook script exists ${p && path.basename(p)}`, Boolean(p && existsSync(p)));
 }
 for (const tool of ['Bash', 'PowerShell', 'ExitWorktree', 'mcp__Windows-MCP__PowerShell', 'mcp__plugin_desktop-commander_desktop-commander__start_process', 'mcp__plugin_desktop-commander_desktop-commander__move_file']) {
@@ -162,12 +167,13 @@ for (const host of (OFFLINE ? [] : ['claude', 'codex'])) {
   check(`${host} session`, 'every output line is valid hook JSON', text.split('\n').filter(l => l.trim()).every(l => { try { return Boolean(JSON.parse(l).hookSpecificOutput); } catch { return false; } }));
   check(`${host} session`, 'ownership context present', text.includes('WORKTREE COORDINATION'));
   check(`${host} session`, 'Ward repository context present', text.includes('WARD FLOW DEDICATED REPOSITORY'));
-  check(`${host} session`, 'retired Basic Memory SessionStart hook is absent', !hooks.some(h => /coding-memory-hook\.mjs/.test(h.command)));
+  check(`${host} session`, 'retired Basic Memory hook not registered on SessionStart', !hooks.some(h => /coding-memory-hook\.mjs/.test(h.command)));
   timings[`${host} SessionStart`] = [wall];
   for (const event of ['Stop', 'PreCompact']) {
     const payload = JSON.stringify({ session_id: 'e2e', hook_event_name: event, cwd: PLAIN });
-    const eventRuns = await Promise.all(hooksFor(host, event).map(h => run(...hosts[host].shell(h.command, h.commandWindows), { input: payload, cwd: PLAIN, timeout: (h.timeout ?? 60) * 1000 })));
-    check(`${host} ${event}`, 'hooks exit 0 in time', eventRuns.every(r => r.code === 0 && !r.timedOut), `${Math.round(Math.max(0, ...eventRuns.map(r => r.ms)))} ms`);
+    const eventHooks = hooksFor(host, event);
+    const eventRuns = await Promise.all(eventHooks.map(h => run(...hosts[host].shell(h.command, h.commandWindows), { input: payload, cwd: PLAIN, timeout: (h.timeout ?? 60) * 1000 })));
+    check(`${host} ${event}`, 'hooks exit 0 in time and exclude retired Basic Memory hook', eventRuns.every(r => r.code === 0 && !r.timedOut) && !eventHooks.some(h => /coding-memory-hook\.mjs/.test(h.command)), `${Math.round(Math.max(0, ...eventRuns.map(r => r.ms)))} ms`);
   }
 }
 
@@ -262,7 +268,10 @@ console.log('\n== Deletion guard expected results (in-process; includes the 2026
     g('deny', 'Bash', { command: 'git -C D:/Repos/Ward-Flow apply <<EOF\ndiff --git a/docs/h.md b/docs/h.md\ndeleted file mode 100644\nEOF' }, PLAIN, 'git apply deletion diff'),
     // Kept on purpose: anything destructive run from inside a Ward checkout asks first
     g('deny', 'Bash', { command: 'rm -rf .next' }, WARD, 'deletion inside a Ward checkout still asks (by design)'),
+    g('deny', 'run_terminal_command', { command: `rm -rf ${WT}/old` }, PLAIN, 'Grok CLI run_terminal_command deletion'),
   ];
+  check('guard', 'DENY Grok CLI camelCase toolName/toolInput payload', Boolean(protectDecision(JSON.stringify({ toolName: 'run_terminal_command', toolInput: { command: `rm -rf ${WT}/old` }, cwd: PLAIN }))));
+  check('guard', 'ALLOW Grok CLI camelCase read-only command', !protectDecision(JSON.stringify({ toolName: 'run_terminal_command', toolInput: { command: 'git status' }, cwd: WARD })));
   // The original self-test cases, now with an unprotected cwd so the TARGET must be recognised
   // (with the old ward-lead cwd every case was denied because of the folder alone: finding 9).
   const tsv = readFileSync(`${HOME}/.claude/hooks/protect-ward-flow.cases.tsv`, 'utf8').split(/\r?\n/).filter(Boolean)
@@ -367,7 +376,17 @@ if (!QUICK) for (const [name, cmd, args, ok] of [
   check('rules', name, ok(r), r.code === 0 ? '' : (r.stdout + r.stderr).trim().split('\n').slice(-2).join(' | ').slice(0, 200));
 }
 
-console.log('\n== Timings (whole event, wall clock)');
+// The pass/fail runs above go four at a time, which inflates wall clock through contention.
+// Time one ordinary allowed command sequentially, exactly as each host launches its hooks.
+const ordinary = cases.find(c => c[4] === 'status read');
+for (const host of ['claude', 'codex']) {
+  const hooks = hooksFor(host, 'PreToolUse', ordinary[1]);
+  for (let i = 0; i < 5; i++) {
+    const runs = await Promise.all(hooks.map(h => run(...hosts[host].shell(h.command, h.commandWindows), { input: payloadOf(ordinary), cwd: existsSync(ordinary[3]) ? ordinary[3] : PLAIN, timeout: (h.timeout ?? 60) * 1000 })));
+    (timings[`${host} PreToolUse`] = i ? timings[`${host} PreToolUse`] : []).push(Math.max(0, ...runs.map(r => r.ms)));
+  }
+}
+console.log(`\n== Timings (one ordinary command, sequential, whole event; codex shell ${path.basename(CODEX_PWSH)})`);
 for (const [k, v] of Object.entries(timings)) {
   const sorted = [...v].sort((a, b) => a - b);
   console.log(`  ${k.padEnd(20)} median ${Math.round(sorted[Math.floor(sorted.length / 2)])} ms, max ${Math.round(sorted.at(-1))} ms over ${v.length}`);

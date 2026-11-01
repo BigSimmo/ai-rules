@@ -1,6 +1,23 @@
-# Installed hook ownership and verification
+# Hooks and background tasks
 
-This manual inventory is the index for the approved hook repairs. Run `node inspect-hooks.mjs` to print current registration hashes and event/matcher metadata. It executes no hooks, starts no watcher and prints no command, transcript, tool-argument, environment or credential values. Configuration and native dispatch remain separate proof states.
+Everything that runs around Josh's coding tools on this machine. The rule they follow is in
+`global-rules.md` section 4 ("Design and maintain hooks"): keep each purpose narrow, test allowed,
+blocked, malformed and unexpected inputs, and decide failure handling explicitly. Shared guard
+adapters use one Node process per event; the under-50-ms target is not measured whole-event
+evidence. Identity/banner checks can spawn bounded Git subprocesses (up to 2.5 s each), and the
+separate memory bridge below uses Python/network. Call interpreters by absolute path because bare
+`bash` on this PC is WSL's.
+
+The deletion guard refuses malformed envelopes that identify a supported execution tool and
+unsupported, conflicting or oversized executable source on recognized shell routes. Other malformed
+text receives best-effort lexical checking; empty/unclassified benign inputs and ordinary unknown
+tools are not blanket-denied. The shared shell wrapper no longer skips guard inspection solely
+because the whole payload exceeds 32 MiB. Executable source is bounded at 64,000 characters after
+established literal patch bodies are distinguished. Ordinary large file/patch content remains
+usable. These are lexical safeguards, not a full shell/code interpreter or proof of human approval.
+The compatible executable fields `command`, `script`, `cmd`, `code` and `powershell` use one
+selector across deletion and boundary inspection; `shell` is interpreter metadata, not executable
+source. Existing nullish snake_case-before-camelCase envelope selection remains unchanged.
 
 | Owner | Scope | Failure contract |
 |---|---|---|
@@ -11,8 +28,79 @@ This manual inventory is the index for the approved hook repairs. Run `node insp
 | Machine-maintenance owner | Turbo | Read-only entrypoint; former scheduled intervention disabled. No process culling, cache rewriting/deletion or dependency replacement. |
 | Each project | Git and project hooks | Preserve product gates, actual checkout identity and destination. Essential checks unavailable means block; advisory information can fail open visibly. |
 
-For a changed hook, inspect the exact definition in the intended client's supported hook-review UI, then trust it only after review. Do not edit saved trust hashes or use trust-bypass flags. On 17 October 2026, the installed Codex app-server `hooks/list` confirmed six user hooks enabled and trusted, and four PsychSift project hooks enabled but modified. Listing is read-only; the available automation interface exposes no dedicated native trust-review action. Those four definitions still require native review. File installation and listing do not prove every event fires in existing chats. The current task also observed native refusals for inert deletion, provider and publication probes through its nested exec path; other tool routes and clients retain their stated native-evidence limits.
+The separately commissioned Supermemory lifecycle bridge uses the existing Python adapter,
+with bounded network operations under the shared ledger. It runs only at summary lifecycle
+events; guard timing targets do not describe its cloud round trip. It never reads transcripts.
 
-Use synthetic fixtures through supported tool names and payload shapes, including allow, deny, malformed, nested/freeform and other-project cases. Record only source/definition identity, host version, event, tool name, decision, error class and duration. No full payloads, command text, prompts, raw output, secrets or patient data. Reuse evidence only while those relevant inputs still match. This is a manual evidence contract, not permission to add a persistent collector or to run a provider-backed test.
+Read-only inventory command (never runs a hook or reads a transcript):
 
-The original read-only report is `audit/REVIEW.md` in the task workspace. `repair/RESULTS.md` will record final installation, tests and boundaries. These local receipts are unsynced to Notion.
+```powershell
+node C:/Users/joshs/ai-rules/inspect-hooks.mjs
+```
+
+---
+
+## Global agent hooks
+
+| Host | Config file | Event | What runs | Owner |
+| --- | --- | --- | --- | --- |
+| **Claude Code** | `C:/Users/joshs/.claude/settings.json` | `PreToolUse` (`Bash\|PowerShell\|ExitWorktree\|mcp__.*`) | `run-ward-shell-hook.mjs guard claude` — in-process deletion guard (`protect-ward-flow.mjs`), Ward Flow boundary, explicit publication target check, Supabase guard | Shared AI (`ai-rules/`) |
+| **Claude Code** | `C:/Users/joshs/.claude/settings.json` | `PreToolUse` (`Agent`) | `run-ward-shell-hook.mjs require-subagent-model claude` — requires a nonempty explicit `model`, unless the existing permitted-inheritance assertion is used; suitability, cost and review floors remain governing-policy decisions | Shared AI (`ai-rules/`) |
+| **Claude Code** | `C:/Users/joshs/.claude/settings.json` | `SessionStart` | `run-ward-shell-hook.mjs session claude` — injects worktree ownership and Ward Flow vs. Database boundary banner | Shared AI (`ai-rules/`) |
+| **Claude Code** | `C:/Users/joshs/.claude/settings.json` | `Notification` | `C:/Users/joshs/.shellular/hooks/shellular-notify.mjs claude-code` | Shellular |
+| **Codex** | `C:/Users/joshs/.codex/hooks.json` | `PreToolUse` (`Bash\|PowerShell\|exec_command\|apply_patch\|mcp__.*`) | `C:/Users/joshs/.codex/hooks/ward-boundary.mjs` — imports `protect-ward-flow.mjs` + `ward-host-hooks.mjs` in-process | Shared AI (`ai-rules/`) |
+| **Codex** | `C:/Users/joshs/.codex/hooks.json` | `PreToolUse` (`Agent\|spawn_agent`) | `run-ward-shell-hook.mjs require-subagent-model` — subagent model routing reminder (`gpt-6.1-sol` default, `gpt-6-astra` narrow exception) | Shared AI (`ai-rules/`) |
+| **Codex** | `C:/Users/joshs/.codex/hooks.json` | `SessionStart` | `run-ward-shell-hook.mjs session codex` — worktree & Ward boundary banner | Shared AI (`ai-rules/`) |
+| **Codex / Claude Code** | `C:/Users/joshs/.codex/hooks.json`; `C:/Users/joshs/.claude/settings.json` | `SessionStart`, `Stop`, `SessionEnd` | Existing adapter `runtime/lifecycle.py`: injects summary policy; submits only a curated `<supermemory-note>`; missing curation does not force an extra model turn. Explicit skip supported. Exact duplicate and shared budget checks precede upload. | Shared AI memory adapter |
+| **Grok CLI** | `C:/Users/joshs/.grok/config.toml` | *(none verified)* | Not configured for Supermemory hooks: `config.toml` has no `[compat.claude]` section (only `[compat.cursor] hooks = false`), and no Grok lifecycle events have been recorded. Grok uses the `curated-save-only` MCP tool once at task end. Sign-in still pending (26 Oct 2026). | Shared AI (`ai-rules/`) |
+| **Antigravity** | `C:/Users/joshs/.gemini/config/hooks.json` | Startup policy injection | Named `supermemory-summary-policy` hook. Documented Stop payload has no final response; proactive summary-tool use remains best-effort. Retired `recall-hook.mjs` is not restored. | Shared AI (`ai-rules/`) |
+| **Gemini CLI** | `C:/Users/joshs/.gemini/settings.json` | *(none)* | Separate from Antigravity; no hooks registered. The direct `supermemory` MCP (`mcp.supermemory.ai`) and its Antigravity permission grants were removed on 26 Oct 2026; only `curated-save-only` remains | User config |
+| **Cursor** | `C:/Users/joshs/.cursor/hooks.json` | `afterFileEdit`, `stop` | `C:/Users/joshs/.cursor/scripts/hooks/semgrep-queue.mjs` — `afterFileEdit` queues edited files; `stop` reports a deduplicated pending notice. Scanning remains an explicit local command. No Supermemory lifecycle hook: Cursor calls `save_curated_memory` once at task end. The stock `cursor-supermemory` plugin was removed on 26 Oct 2026 (moved to `.cursor/plugins-disabled-20261026/`). | Cursor adapter |
+
+**Retired hooks (26 Oct 2026):**
+- `coding-memory-hook.mjs` (`SessionStart`, `Stop`, `PreCompact` in Claude Code and Codex) and `recall-hook.mjs` (`PreInvocation` in Antigravity) are retired; Windows continuity uses the commissioned `curated-save-only` adapter through its approved lifecycle bridge or existing summary-only provider, with no stock transcript-capture plugin or alternate local save route. Dot/cloud uses the actually exposed official authenticated Supermemory MCP under the canonical policy. In-progress branch continuity uses Git plus repository task receipts (`docs/task-receipts.md`).
+- `trigger-tree@josh-windows-hooks` in `C:/Users/joshs/.codex/config.toml` is disabled (`enabled = false`) so Codex does not spawn Python after every tool call.
+
+Hermes uses one existing memory-provider plugin rather than these shell hooks. Its summary-only
+provider handles `prefetch`, `sync_turn`, `on_session_end` and `shutdown`; it discards raw user
+text/messages and queues only an agent-curated note. Native CLI reports this provider available.
+Live model/save/recall acceptance remains separate from provider registration and callback tests. Hermes's selected automatic writer is its existing summary-only memory provider; its model-facing adapter exposes recall/status only, with no second automatic writer. Codex and Claude Code use their installed lifecycle bridge and never also save the same fact manually. Other clients follow the canonical host-specific route.
+
+Shared memory status: use the adapter's `memory_status` tool. It reports metadata-only last
+successful save/recall, blocked reasons and the shared reservations. Accepted sources, processed
+facts and fresh-session retrieval are distinct. As checked 26 Oct 2026, native Codex and Claude
+Code passed automatic Stop capture and fresh recall; GUI clients and remote hosts were not proved.
+
+---
+
+## Core hook modules (`C:/Users/joshs/ai-rules/`)
+
+- `run-ward-shell-hook.mjs`: CLI entry point for the configured Claude Code/Codex registrations. Its accepted host arguments are `claude` and `codex`; compatible camelCase parsing does not prove a Grok registration. Uses relative imports of the adjacent maintained modules.
+- `ward-host-hooks.mjs`: Shared boundary, model/fork-shape and ownership/Ward-context decisions. The CLI exposes `guard`, `protect-ward-flow`, `require-subagent-model`, `session`, `session-start-ownership` and `ward-fold-debt`; there is no `compact` target. Model reminders do not prove actual model execution or spending approval.
+- `protect-ward-flow.mjs`: Pure-JS lexical deletion/worktree guard (`protectDecision()`). Protects the names/paths listed in its maintained patterns, including worktrees, Ward names, Care Plan/history names, outstanding issues, the master, selected memory and backup paths. It does not protect every Dev Drive/Temp path or inspect every script/interpreter body. Historical micro-timings are not current whole-event measurements.
+
+PowerShell here-string bodies retain conservative lexical inspection. A seemingly harmless output
+cmdlet can capture content or feed execution later through variables, script blocks or continued
+pipelines; this guard does not infer that dataflow. A here-string piped to Node/Python is executable
+source even when it contains inert shell examples, and literal examples can therefore be refused.
+Use the established task-owned file/patch workflow: maintain synthetic tests as ordinary reviewed
+test files and run their explicit test command. Do not encode, disable or override the guard to retry
+rejected inline source. Changing this conservative boundary is an owner policy decision, not a
+claimed false-positive fix in this implementation.
+
+Codex's outer `functions.exec` is not parsed or matched as a shell command. On 27 October 2026,
+this audit observed a protected-deletion refusal for an authorized inert test submitted through
+`functions.exec` -> nested `tools.exec_command`, confirming that route dispatch on this host.
+That observation does not prove every nested tool/host. Keep interpreter indirection, other
+nested transports, native trust and fresh loading as separate acceptance boundaries. Approval
+environment flags remain caller assertions and create no authority.
+
+---
+
+## Scheduled tasks and background services
+
+| Name | Where | What it does |
+| --- | --- | --- |
+| `Josh AI rules daily check` | Windows Task Scheduler → `C:/Users/joshs/ai-rules/daily-rules-check.ps1` | Runs `check-rules-freshness.py` once daily (read-only) and appends one summary line to `daily-rules-check.log`. |
+| `turbo_coding_boost.ps1` | `C:/Users/joshs/turbo_coding_boost.ps1` | Manual read-only health report (former scheduled task disabled). |
+| Repository `.githooks/` | `D:/Repos/PsychSift/.githooks`, `D:/Repos/Ward-Flow/.githooks` | `pre-commit` (staged safety/docs checks) and `pre-push` (`scripts/guard-push.mjs`: destination, auto-merge ownership, format, and static gate). |

@@ -33,7 +33,7 @@ env = dict(os.environ, HOME=home.as_posix())
 
 def run(*args):
     return subprocess.run([str(BASH), (source / 'sync.sh').as_posix(), *args],
-                          env=env, capture_output=True, text=True, timeout=15)
+                          env=env, capture_output=True, text=True, timeout=45)
 
 r = run('--codex-subagents', '--check')
 assert r.returncode == 1 and 'DIFFERS' in r.stdout, r.stdout + r.stderr

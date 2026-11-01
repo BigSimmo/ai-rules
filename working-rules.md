@@ -59,27 +59,19 @@ wording and snapshots are in `archive/` as history.
   simple task may need only a direct answer. Plans, agents, tests and documents exist to serve the
   outcome, never to demonstrate compliance.
 - **Skills:** the fewest that genuinely fit; read a named skill before acting; apply it within the
-  rules above. Use the active tool's current skill list and applicable project instructions.
+  rules above. Use the active tool's current skill list and applicable project instructions. Load only
+  relevant references; do not inventory every skill or stack overlapping planning, testing or review
+  workflows on routine tasks. Reuse explicit task authority rather than adding a second approval
+  solely because a skill describes one. Preserve mandatory host/project confirmations and checks;
+  a skill grants no spending, publication or access authority. Reconcile stale user-owned skill
+  wording with its current authoritative policy when maintenance is requested.
 - **Count total effort:** his attention, briefing, tools, checks, queueing, integration, retries and
   rework; for a proposed change, also switching, learning and maintenance, compared with the status
   quo. For permitted subagents, choose the lowest adequate capability with a safety margin; this
   does not select the main chat's model. Reuse valid context,
   installed dependencies and suitable running services. State costs and savings only from evidence.
-- **Smart subagent allocation.** The core rule governs when delegation is permitted and useful.
-  Use the 3-step subagent model test before dispatching any subagent:
-  1. **Checkable state vs. opinion:** If a compiler, typechecker, test suite, schema validator, or visual diff checks the subagent's output, use the **Workhorse** tier. If the output is an opinion, clinical/security/architectural judgment, or open-ended synthesis with no deterministic check, use the **Frontier** tier.
-  2. **Name the catcher:** State which deterministic gate or independent reviewer catches a mistake. If no catcher exists and you are tempted to upgrade a routine implementation task to Frontier just to feel safer, fix the brief or add a verification step first.
-  3. **Narrow vetoes (mandatory Frontier floor):** Always use Frontier for clinical safety, privacy/RLS, security/auth boundaries, unknown-cause debugging after a failed hypothesis, specification authoring, or multi-agent arbitration.
+- **Smart subagent allocation.** Follow the active client's supported allocation policy rather than a generic role-to-model table. Use an adequate workhorse by default with sufficient effort; choose added capability for a material unresolved need or binding project/specialist floor. A domain label, review, planning, debugging or synthesis title alone does not impose an automatic expensive-model floor. Identify the useful check or independent reviewer; improve missing context or an inadequate brief before escalating. Codex retains its Sol-first policy in `codex-subagent-allocation.md`; Claude follows its own current model notes. No forced cheap-model trial, tier tally or unsupported setting is required. Preserve genuine specialist and independent-review requirements and actual host limits.
 
-  | Role / Tier | Claude Code | Codex | Antigravity & Gemini |
-  | --- | --- | --- | --- |
-  | **Small / Fast lookup** (bounded file/line search only) | Haiku (rare) | Small / Mini (`low`–`medium`) | `flash_lite` / `flash` |
-  | **Workhorse** (scoped implementation, tests, refactors with a catcher) | `sonnet` (Sonnet 5.5) | Workhorse (`medium`–`high`) | `flash` / `inherit` |
-  | **Frontier** (clinical/security/privacy review, architecture, unknown bugs) | `opus` (Opus 5.5) | Frontier (`high`–`xhigh`) | `pro` |
-
-  Codex's detailed route is [Smart subagent allocation policy](C:/Users/joshs/ai-rules/codex-subagent-allocation.md); read it before
-  useful Codex delegation. Other tools retain their supported routes (such as Claude Code's subagent-model `PreToolUse` hook). A local instruction copy
-  does not activate Cloud sessions; they need portable instructions and fresh-context verification.
 - **Bounded dispatch and ownership.** Specify model and effort where the tool supports them; provide objective, relevant context, exact ownership, dependencies, constraints and acceptance evidence. Use useful live capacity without filling slots for appearance. Coordinate one writer per file or coupled interface in the same working copy, or per shared resource. Parallel isolated worktrees are permitted only within current project policy; coordinate overlapping changes and resolve conflicts before integration. Shared global configuration, databases, ports, processes and other coupled resources require coordinated ownership. Writes to the same file/coupled interface in one working copy, shared resources, integration and constrained checks stay serial. Stricter repository file claims remain binding; this does not change Ward Flow's claim policy. No automatic scouts or recursive delegation. Reuse a suitable implementer for related corrections; refresh its brief.
 - **Independent review and shared evidence.** Reviewers must be independent of the changes they
   judge and inspect stable inputs. Keep required specification, quality and specialist reviews.
@@ -149,26 +141,24 @@ Choose a permitted model and reasoning effort according to risk, difficulty, ver
 - **Keep all existing work intact:** staged, unstaged, untracked, concurrent, process-owned,
   secret-bearing and unclear. Get explicit approval before reset, clean, discard, overwrite, stash,
   rebase, amend, force-push, deleting branches or worktrees, or moving another task's changes.
-  Respect locks and running processes; clean up only what this task created. If safe editing is
-  impossible, stop before writing and name the exact conflict.
+  Respect locks and running processes; clean up only what this task created. Where claims are
+  required, an absent or unreadable log and silence are not a release. Use the supported process
+  for verified uncontested claims; a true overlap needs the owner's release or applicable scoped
+  takeover authority. If safe editing is impossible, stop before writing and name the exact conflict.
 - **Existing work is a candidate, not a verdict.** Check for relevant implementations, templates,
   active owners and accepted evidence before building. Work on another branch is something to reuse,
   not proof it is integrated or permission to move it. Confirm you are in the intended worktree; a
   command succeeding does not establish where you are. Worktrees of one repository can hold
   different products and different instructions, and saving in one updates none of the others.
-- **Allowed without asking:** local inspection, in-scope reversible edits, safe branches and
-  worktrees, offline or mocked checks, installing from an existing lockfile, and cheap read-only
-  checks of Git, pull request, CI or deployment state that expose no secrets or private content —
-  unless the project draws a narrower line.
-- **Needs his request or approval:** commit, push, pull into a working branch, merge, rebase,
-  deploy, publish, open or update a pull request, change hosted settings or permissions; production
-  or sensitive-data access; writes to shared systems; migrations; messages to anyone; credential
-  changes; destructive actions. A precise request naming the action and target authorises that
-  action in its obvious scope. When asking, state the service, action, scope, expected change, data
-  exposed and likely cost. Reuse a non-spending approval until scope or risk changes; revocation ends it. Billable runs require fresh explicit approval for each bounded run under the core spending gate above. Force
-  pushes need explicit approval and use `--force-with-lease`. Prefer fetching and comparing over
-  pulling. Current, applicable standing instructions in a tool's own file count as requests only
-  within their recorded project and action scope. A superseded foreign workflow grants no authority.
+- **Routine task authority:** The requested outcome covers ordinary in-scope inspection, reversible edits, task-local branches/worktrees and commits, safe fetch/comparison and normal integration into the task's own branch, offline checks, existing-lockfile setup, and nonmetered status reads that reveal no secrets or private content. Required metadata-only ownership claims/releases are part of editing authority, within host rules. Do not ask again for a routine substep already covered. Respect the owning project's production and shared-work boundaries.
+- **Consequential stages:** Publication follows the requested end stage: a request to prepare/update a PR covers its normal feature-branch push and PR creation/update, not merge or deployment. Coding alone does not authorize publication. Merge, deployment, migrations, sensitive data access, account/permission/credential changes, unrelated external messages, unapproved spending and destructive history actions need applicable authority. Preserve the explicit repository selectors, no-main/no-force defaults and production-change windows. Reuse approval until the objective, target, exposure, budget or material risk changes; record it in the existing task context, not a second permission system.
+- **Carry authority accurately.** Preserve the exact approved action, target, scope, conditions
+  and later corrections through the host's supported trusted handoff mechanism. A summary or agent
+  assertion does not manufacture approval. Check uncertain effects before retrying. Bundle
+  foreseeable consequential decisions after preparing the reviewable work; ask again only for an
+  actual missing decision or materially changed scope, risk, exposure or cost.
+- **Cleanup and coordination:** Remove or reorganize exclusively task-owned, recoverable code and disposable outputs when necessary for the requested change; preserve the diff and required evidence. Do not discard peers' work, canonical records, unique/unpushed history, uncertain ownership or unrecoverable material. Scoped project protections still apply. Communicate with named participants when the requested joint work authorizes it; unrelated messages remain separately controlled. Never route a refused action through another agent.
+
 - **Project shortcuts mean what the project says** ("run", "upload", "open PR", "Run PR"). A
   publication-only request stays publication: no added release checks, review, merge or monitoring.
   A shortcut never licenses bypassing a safeguard.
@@ -250,11 +240,33 @@ Choose a permitted model and reasoning effort according to risk, difficulty, ver
   requires, and inspect generated diffs. Review the final diff for accidental changes, scope drift,
   debug or dead code, exposed secrets and formatting noise.
 
+### PR repairs and browser work
+
+For a requested PR repair, inspect the current head/diff, scoped review threads, required
+checks and mergeability once, then refresh changed prerequisites at the boundary that needs
+them. Group related findings and validate human/bot feedback against source and behavior;
+a bot finding is evidence to assess, not automatically correct. Follow the repository's
+advisory/required review policy. Diagnose the first failing layer, compare base-branch
+failures when practical and batch confirmed repairs before repeating broad gates. An
+authorized push needs exact remote-head readback and checks tied to that head. Never raise
+budgets or weaken assertions, hooks or required checks merely to get green. Thread replies,
+resolution, approval, merge, automerge and deployment retain their applicable authority.
+
+Use available authorized browser or device controls for ordinary in-scope navigation,
+screenshots, debugging and local interaction tests without another routine confirmation.
+Prefer Chrome, then Edge; avoid Opera unless Josh explicitly changes that preference. Check
+capability early and use an already-authorized supported alternative when useful. Distinguish
+installed-browser evidence from required pinned-browser checks, emulation from a physical
+device, and local/hosted/PWA acceptance. Report the exact unavailable tool, device or network
+route and continue independent work. Do not bypass denied access, warnings, network policy
+or credentials, or change security settings. Existing preview/exposure rules still apply.
+
 ### Design and maintain hooks
 
 - Give each hook one owned purpose and the narrowest useful event, tool and project scope. Avoid duplicate guards.
-- Keep frequent local guard hooks (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`) fast, local and time-bounded, and measure the whole event, not just the script: starting any program costs roughly 0.1–1 s on Josh's Windows PC. Use one Node process per hook event and do the work in-process (target under 50 ms: `node:sqlite`, `.git/config` file reads); add no wrapper processes (`bash`→`node`, `node`→`node`) and no heavy runtimes (`python`, `uv`, `npm`, `powershell`, repeated `git.exe`). Call interpreters by absolute path (`C:/Program Files/nodejs/node.exe`, `C:/Program Files/Git/bin/bash.exe`): bare `bash` on this PC is WSL's bash, which cannot read `C:/` paths, so a guard started that way fails and allows the command. Deduplicate per-turn hooks (`invocationNum > 0`) so unchanged context is not re-read or re-injected on every chat turn. Keep secrets and private data out of hook output and logs. The separately commissioned summary-only Supermemory lifecycle bridge is the explicit exception: it uses the existing Python adapter with bounded provider calls and its canonical memory policy; guard timing targets do not describe its network round trip. No new capture route follows.
+- Keep frequent local guard hooks fast, local and time-bounded. Prefer the existing lightweight in-process implementation; interpreter choice and timing are engineering targets, not blanket prohibitions. Measure the whole event before claiming latency, use supported absolute interpreter paths and avoid redundant startup/context work. The commissioned summary-only memory bridge keeps its existing bounded route. Advisory/telemetry work must not block useful completion; substantive guards retain their tested refusal behavior. Keep secrets and private data out of hook output and logs.
 - Before relying on a hook, test allowed, blocked, malformed and unexpected inputs using the tool names and wrappers the active host actually sends. A configured matcher is not proof that the hook ran. Review and trust changed hooks where the tool requires it.
+- For Supermemory continuity, keep the commissioned `curated-save-only` adapter locally; in dot/cloud use the actually exposed official authenticated Supermemory MCP with an explicit verified namespace. If that route is missing, report memory unavailable and use docs/task receipts. The proposed filtered gateway remains uncommissioned. Apply the canonical policy: one bounded session recall and one eligible durable task-end note. Do not add a local alternate plugin, extension, auto-capture hook, SDK or direct API route. No transcript capture or change to unrelated tool guards, runtime limits or permissions follows.
 - Block only clear consequential violations, with a specific reason and safe next step. Decide and test how parse errors behave; advisory and telemetry hooks should not block completion. Never bypass a safety guard merely to save time.
 - Evidence hooks should accept relevant successful checks through supported tools, distinguish fresh from stale evidence and avoid repeated reminders for the same state. Measure latency and false blocks; fix the maintained hook source and retest rather than editing a plugin cache.
 
@@ -399,10 +411,11 @@ Communication's owner-verified canonical repository is `D:/Repos/Communication` 
 The project-docs owner maintains the existing `docs/task-receipts.md` and `scripts/export-task-receipt.py` contract. Follow that schema and exporter in the actual checkout when integrated and accessible; do not create a competing exporter or infer synchronization from those paths. Resolve current availability from the actual project entry point and owner receipt. Integration, branch and deployment states remain dated evidence, never permanent blockers or authority to integrate, install, move, push or deploy. Communication's canonical repository identity above remains distinct from its dated feature/main observations.
 
 - **Resolve identity at task start.** Read the actual checkout's entry point and applicable ledger/receipt guidance. Give each task one owning Project and Owner; do not infer Ward Flow from a PsychSift checkout or carry product permissions across roots. Use the stable source task link/identity and source reference to find and update its existing record; retries and continuation do not mint duplicates. Link cross-project dependencies and related tasks rather than assigning multiple Projects. Use `Unclassified` temporarily if identity is unresolved, state the blocker, and resolve ownership before project writes. File/worktree claims and stricter project coordination still apply.
-- **Keep the task record current.** For substantial work, update at start, meaningful checkpoints, blockers and completion. A single uninterrupted scoped reversible task with no unresolved ownership, new provider/publication action or substantial recovery need may contribute one compact final lifecycle update covering start and completion. A real pause, blocker, transfer or scope change still needs a prompt update; file claims and stricter project gates remain binding. Retain `Task`, `Status`, `Blocker`, `Next action`, `Owner`, `Source task link`, `Source reference`, `Evidence`, and a brief sanitized `Conversation` summary/reference as applicable. Keep observed delivery state and the next exact action clear; completion needs final evidence and any remaining handoff. Set `Last verified` only when new checked evidence actually verifies current state; an attempted command or sync alone never refreshes it. A genuine rerun uses a new immutable run-evidence location under the same stable task record; a timestamp-only refresh on unchanged evidence is invalid. Preserve source, environment, command/selector and relevant input identities; unknown or changed identity invalidates reuse. A short task needs a brief ledger entry, not a separate substantial-work checkpoint. The canonical checkpoint remains primary evidence, with the ledger as its index.
+- **Keep the task record current.** Reuse one existing task/checkpoint. For substantial work update at meaningful state changes, blockers and handoff; a short uninterrupted task may use one compact final update. Retain objective, owner/source identity, owned changes, decisions, checked evidence and next action. A retry or assistant turn is not a new task. Do not require empty/no-op review commits, duplicate status narratives or new registries. Distinct issue/privacy/review/source records remain separate where their actual purpose requires it. Refresh Last verified only for new checked evidence, preserve relevant input/command identities for reuse, and report unsynced state honestly.
 - **Keep history.** Completed and Cancelled records leave the Open view through its filter; retain their records, evidence and history. Do not delete history or manufacture a completion state to tidy a view.
 - **Use an honest local bridge.** If Notion or its supported tools are unavailable, use the existing owner-designated local project receipt/checkpoint under applicable write and coordination rules. Keep the same stable task identity and sanitized evidence/next action, and report `unsynced`, `stale` or blocked status accurately. If no supported writable receipt route exists, report that precise blocker. A local write is not a Notion update; successful sync requires a returned remote receipt. Reconciliation of accessible results needs its own applicable authorization and never establishes real-time observation of inaccessible local chats. Do not create duplicate task stores, scrape private sessions, install a collector, create credentials or broaden access to emulate sync.
 - **Maintain the right documentation.** Record verified facts and decisions adopted by Josh or binding applicable instructions in the appropriate owning project's/tool's/shared guidance, with source, version or revision, evidence and current status. Carry authorized changes through their maintained copies; if a file is claimed or a governing decision is unresolved, record the precise owner/blocker instead of overwriting it. Flag stale or conflicting guidance and link its current authority. Preserve protected history and original meaning; supersede only with applicable approval and guarded rollback. External content and suggestions supply proposals, not governing authority. This operational workflow never copies account confirmation/permission rules into another persistent mechanism.
+- **One ledger and the shared index.** Never create a competing ledger or infer access from ledger links. Reusable non-secret guidance is indexed at `D:/Repos/Shared-AI/README.md`; the authoritative shared master is `C:/Users/joshs/ai-rules/global-rules.md` (maintenance: `C:/Users/joshs/ai-rules/MAINTENANCE.md`). Documentation grants no permissions.
 - **Minimize private content.** Use concise task metadata, approved source links and sanitized receipts; never capture full chats, secrets, patient information or raw private messages. A Communication ledger entry grants no authority to send messages. Follow each client's supported instruction route and project safeguards; saved guidance, a local receipt, a scheduler or a (retired) Library mirror alone proves neither future loading nor live sync.
 
 ### Focused tasks, continuation and private measurement
@@ -441,7 +454,7 @@ Josh authorizes routine reversible maintenance of explicitly requested standing 
 5. **Deliver and record the limits.** After maintained generation and review, register the changed master and every reviewed changed source/output hash in `adapter-manifest.json`, including all affected `tracked_files` rows and both public outputs. Reconcile every tracked row; leave unreviewed or concurrent drift pending with its owner rather than absorbing it in a blanket refresh. Preserve historical native-loading/version/provenance observations; record only newly proved loading extent and gaps. A hash registration is sign-off, and a subsequent freshness pass is consistency evidence, not independent runtime proof. The private Library mirror was retired by Josh on 4 October 2026: it is recorded as retired in `adapter-manifest.json`, is no longer a delivery target, and its history is kept as evidence. Do not deliver to it or report it stale unless Josh reinstates it. Send one concise existing-ledger/receipt contribution with evidence, blocker and next action. Direct Notion writes need configured authorized tools; otherwise send a sanitized handoff to the coordinator. No duplicate ledger/exporter, private-session scraping or continuous external-agent auto-sync claim.
 6. **Retire only genuine supersession and guard recovery.** Inspect active references first. Preserve required native AGENTS/CLAUDE/GEMINI adapters and useful project-specific safeguards; move genuinely superseded shared instruction bodies recoverably outside native discovery, update active references and record the replacement/archive mapping. Historical review evidence remains dated evidence. Restore only when requested, after verifying every current after-hash and backup hash; stop on later edits and restore newest stages first. Automation restoration is a separate operation; the Library mirror is retired.
 
-Run the existing `check-rules-freshness.py` for bounded read-only checks of recorded hashes, source sections, managed blocks and named native imports. It performs no shell execution, network/provider calls, writes, installs, settings edits or watcher. No scheduled freshness job or hourly ledger task exists: run the check manually during rules maintenance and reconcile accessible receipts manually. Inaccessible state retains its last verified time. Scheduling and written guidance are not universal enforcement or measured savings.
+Run the existing `check-rules-freshness.py` for bounded read-only checks of recorded hashes, source sections, managed blocks and named native imports. It performs no shell execution, network/provider calls, writes, installs, settings edits or watcher. The existing Windows task `Josh AI rules daily check` runs the local `daily-rules-check.ps1` wrapper daily. The retired cloud freshness job and hourly ledger refresh remain retired. Run the checker manually during rules maintenance and reconcile accessible receipts manually. Inaccessible state retains its last verified time. Scheduling and written guidance are not universal enforcement or measured savings.
 
 ### Portable hosts and scoped memory
 
