@@ -1,6 +1,17 @@
 # Hooks and background tasks
 
-Everything that runs around Josh's coding tools on this machine. The rule they follow is in
+**In short:** three kinds of hook run around Josh's coding tools. (1) A fast safety guard before
+shell, patch and MCP calls in Claude Code and Codex: it refuses deleting protected work, crossing
+the Ward Flow/PsychSift boundary, publishing without an explicit repository target, and risky
+Supabase calls. (2) A session-start banner showing which worktree and product you are in, and a
+reminder to name a subagent's model. (3) The Supermemory bridge, which recalls once at session
+start and saves at most one curated note at the end. Measured on 31 October 2026, the guard adds
+about 0.15 s per command in Claude Code and 0.4 to 0.5 s in Codex. Most of Codex's extra time (about
+0.28 s) is PowerShell 7 starting up: on Windows, Codex always runs hook commands through PowerShell and
+has no setting to change that (openai/codex issue #49716), so it can't be trimmed from our side. Nothing here reads transcripts. To see
+what is registered without running anything: `node C:/Users/joshs/ai-rules/inspect-hooks.mjs`.
+
+Details for maintainers follow. Everything that runs around Josh's coding tools on this machine. The rule they follow is in
 `global-rules.md` section 4 ("Design and maintain hooks"): keep each purpose narrow, test allowed,
 blocked, malformed and unexpected inputs, and decide failure handling explicitly. Shared guard
 adapters use one Node process per event; the under-50-ms target is not measured whole-event

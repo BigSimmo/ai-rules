@@ -139,8 +139,10 @@ Choose a permitted model and reasoning effort according to risk, difficulty, ver
   worktrees and instruction files. Use a task branch or isolated worktree when the checkout is
   protected, shared, detached, substantially dirty or owned by another task, and only then.
 - **Keep all existing work intact:** staged, unstaged, untracked, concurrent, process-owned,
-  secret-bearing and unclear. Get explicit approval before reset, clean, discard, overwrite, stash,
-  rebase, amend, force-push, deleting branches or worktrees, or moving another task's changes.
+  secret-bearing and unclear work that this task did not create. Get explicit approval before
+  resetting, cleaning, discarding, overwriting, stashing, rebasing or amending it, force-pushing,
+  deleting branches or worktrees, or moving another task's changes. This task's own edits, commits
+  on its own branch and recoverable cleanup of its own outputs are ordinary editing.
   Respect locks and running processes; clean up only what this task created. Where claims are
   required, an absent or unreadable log and silence are not a release. Use the supported process
   for verified uncontested claims; a true overlap needs the owner's release or applicable scoped
@@ -162,6 +164,10 @@ Choose a permitted model and reasoning effort according to risk, difficulty, ver
 - **Project shortcuts mean what the project says** ("run", "upload", "open PR", "Run PR"). A
   publication-only request stays publication: no added release checks, review, merge or monitoring.
   A shortcut never licenses bypassing a safeguard.
+- **Product boundary detail.** Ward Flow has run on 100% synthetic data under its Prototype
+  Operating Mode since 3 October 2026; the former Database-repository local Ward line is history
+  only. Local integration, publication and deployment of either product remain separate actions with
+  their own authority, and each repository's own safeguards stay binding.
 - **Explicit publication targets:** Every publication command identifies its own repository. Git uses one literal absolute `git -C` checkout path verified against the intended repository; GitHub CLI PR publication uses one literal `--repo github.com/OWNER/REPO` (or the equivalent HTTPS URL), with the host included and the repository matched to a verified local GitHub origin. Verify the actual destination, branch/base/head or PR identity and authority before execution. Refuse missing, duplicate, dynamic or conflicting checkout, repository, configuration or environment selectors; a session directory, preceding `cd`, unrelated command or approval assertion cannot supply the target. A syntactically valid target is not proof that a remote exists or that the action is authorised. Unsupported wrappers require a supported explicit form, not a guard exception.
 - **Before an authorised push, merge, deploy or publication:** recheck the exact target,
   branch/base/head, diff, required checks, review items and current remote state. Establish what
@@ -231,7 +237,16 @@ Choose a permitted model and reasoning effort according to risk, difficulty, ver
   existing task and acceptance records instead of starting another status system.
 - **Runtime work:** confirm which application you are talking to and use the address the project's
   tooling prints. Keep emulation and a real device, local and hosted, test and production distinct.
-- **Tunnels and remote previews:** follow the always-loaded core section "Tunnels and remote previews"; it is the single source for this rule.
+- **Tunnels and remote previews.** The always-loaded core section "Remote previews and tunnels"
+  sets the boundary; this is the checklist. For an approved remote preview, keep dev-server host and
+  origin protections on and use the framework's supported allowlist restricted to the exact preview
+  host and origin. Then verify plain HTTP, client-side interactions and WebSocket (hot reload)
+  behaviour through the preview address. Creating public exposure, broadening access or changing an
+  access-control boundary needs explicit review and authority for the target, data exposure and
+  consequences. Never disable protections globally or use header rewriting to evade an access
+  boundary; an approved proxy must preserve authentication and the intended restrictions. Keep
+  private and clinical data out of public previews and use synthetic data. This rule creates no
+  authority to open a tunnel or change security settings.
 - **Support performance claims with measurements.** Before claiming a numerical speed or cost
   improvement, compare representative work under comparable conditions and check quality, retries
   and resource effects. Judge time to useful trustworthy output as well as full completion. Label
@@ -293,7 +308,7 @@ or credentials, or change security settings. Existing preview/exposure rules sti
 
 ### Design workflow: Fast Preview and Release Validation
 
-Apply the mode automatically when intent is clear. Fast Preview is the default for exploration and visual tweaks; Release Validation applies when integration or release is requested. If intent or a required gate's stage is ambiguous, ask Josh which mode before dependent work; continue only independent authorized work. A mode label grants no access, publication, model or gate-waiver authority.
+Apply the mode automatically. Fast Preview is the default for exploration and reversible visual tweaks; Release Validation applies when integration or release is requested. Ask Josh only when the unresolved distinction would change the work or its consequences, and satisfy release gates before crossing that boundary. A mode label grants no access, publication, model or gate-waiver authority.
 
 **Fast Preview**
 
@@ -397,7 +412,7 @@ If exploration changes to integration/release intent, switch modes and satisfy t
 
 ### Project task ledgers and documentation updates
 
-Use the [canonical task ledger](https://app.notion.com/p/ba8c768f8b2c49638772b39900cb7ab9) (data source `collection://ef3ca511-c488-4aba-ba1f-a5e20767a333`), with separate project views of that single source. Its exclusive Project values are `dot`, `Ward Flow`, `PsychSift`, `Caring Contacts`, `Communication`, and `Unclassified`; statuses are `In progress`, `Blocked`, `Needs you`, `Paused`, `Completed`, and `Cancelled`. The confirmed project views below use that same source with exclusive Project and Conversation filters; they do not create separate task databases.
+Use the [canonical task ledger](https://app.notion.com/p/ba8c768f8b2c49638772b39900cb7ab9) for substantial, interrupted or coordinated work; a short uninterrupted task needs only its completion message unless its project requires a receipt. The ledger's data source is `collection://ef3ca511-c488-4aba-ba1f-a5e20767a333`, with separate project views of that single source. Its exclusive Project values are `dot`, `Ward Flow`, `PsychSift`, `Caring Contacts`, `Communication`, and `Unclassified`; statuses are `In progress`, `Blocked`, `Needs you`, `Paused`, `Completed`, and `Cancelled`. The confirmed project views below use that same source with exclusive Project and Conversation filters; they do not create separate task databases.
 
 | Owning Project | Project ledger view |
 | --- | --- |
@@ -449,7 +464,7 @@ Josh authorizes routine reversible maintenance of explicitly requested standing 
 
 1. **Use the existing owner and source.** Shared coding rules belong in `C:/Users/joshs/ai-rules/global-rules.md`; its core/detail are generated views. Tool-only guidance belongs in that tool's ordinary instruction source, outside shared blocks. Project facts and safeguards belong in the owning repository documents and existing ledger/receipt contract. `D:/Repos/Shared-AI` indexes reusable non-secret guidance and templates; it is not another master. Follow the actual checkout's instruction hierarchy, file claims and integration owner. Never transfer PsychSift, Ward Flow, Caring Contacts or Communication clinical, provider, publishing or branch authority.
 2. **Reconcile before adopting.** Deduplicate by meaning, retain every qualification and check current priority/scope. Merge compatible repetition, scope situational detail on demand and preserve stricter repository safeguards. Material contradictions, clinical/security consequences, uncertain ownership or ambiguous unrelated instructions remain proposals with the exact affected text, evidence and decision needed. Account confirmation/permission rules use their separate managed approval workflow; never copy them into coding rules or memory, and never infer grants from documentation, tools, credentials or a scheduler.
-3. **Make the change recoverable and reviewable.** Check current source hashes/ownership, create timestamped exact-byte backups, and preserve concurrent edits. Record source/provenance, scope, rationale and kept/merged/scoped/removed disposition in the existing crosswalk. Record the master content hash/version, affected paths and changelog. Update only the approved ordinary instruction files or stable facts in their proper owner scope. Keep secrets, real environment files, credentials, patient information, raw chats/mail and uncertain facts out of shared documents, mirrors, memory and receipts; use clearly marked proposals or sanitized project-owned references instead.
+3. **Make the change recoverable and reviewable, in proportion.** Check current ownership and preserve concurrent edits. Inside this Git repository, a task branch and commit are the backup. For installed tool files outside it, run `sync.sh --check` first: copies that say `same` are recoverable from Git; take a timestamped exact-byte backup of any that differ, or that you will edit outside their managed blocks, before changing them. Record the reason and date in the commit message and `archive/rules-history-2026-10.md`. Update the crosswalk only when a rule is added, removed, merged or moved between files, not for wording edits. Update only the approved ordinary instruction files or stable facts in their proper owner scope. Keep secrets, real environment files, credentials, patient information, raw chats/mail and uncertain facts out of shared documents, mirrors, memory and receipts; use clearly marked proposals or sanitized project-owned references instead.
 4. **Carry it through actual native entrypoints.** Regenerate affected core/detail and supported managed adapters with the maintained sync. Preserve all text outside the intended managed span, platform notes, mandatory project gates and original meaning. Check generated-section equality, markers, imports, target existence, file limits and drift; then use available offline native loading evidence. A plain pointer is not an import. Unknown/manual GUI/cloud surfaces remain pending; don't edit app databases or security settings, create dummy adapters, or call paid models to imitate proof. A fresh session may be required; existing chats can retain old context.
 5. **Deliver and record the limits.** After maintained generation and review, register the changed master and every reviewed changed source/output hash in `adapter-manifest.json`, including all affected `tracked_files` rows and both public outputs. Reconcile every tracked row; leave unreviewed or concurrent drift pending with its owner rather than absorbing it in a blanket refresh. Preserve historical native-loading/version/provenance observations; record only newly proved loading extent and gaps. A hash registration is sign-off, and a subsequent freshness pass is consistency evidence, not independent runtime proof. The private Library mirror was retired by Josh on 4 October 2026: it is recorded as retired in `adapter-manifest.json`, is no longer a delivery target, and its history is kept as evidence. Do not deliver to it or report it stale unless Josh reinstates it. Send one concise existing-ledger/receipt contribution with evidence, blocker and next action. Direct Notion writes need configured authorized tools; otherwise send a sanitized handoff to the coordinator. No duplicate ledger/exporter, private-session scraping or continuous external-agent auto-sync claim.
 6. **Retire only genuine supersession and guard recovery.** Inspect active references first. Preserve required native AGENTS/CLAUDE/GEMINI adapters and useful project-specific safeguards; move genuinely superseded shared instruction bodies recoverably outside native discovery, update active references and record the replacement/archive mapping. Historical review evidence remains dated evidence. Restore only when requested, after verifying every current after-hash and backup hash; stop on later edits and restore newest stages first. Automation restoration is a separate operation; the Library mirror is retired.
@@ -462,7 +477,7 @@ For local/cloud continuity, adapt to actual host capabilities and preserve proje
 
 ### Automatic Supermemory authority and implementation
 
-The canonical policy below is generated into `curated-supermemory-saving.md`. Josh's decision, 26 October 2026 15:25-16:13 UTC: Supermemory works everywhere — the commissioned `curated-save-only` adapter locally (connector may stay on beside it) and the official authenticated Supermemory MCP in dot/cloud — and his Supermemory credits are the only spending limit. This supersedes the earlier same-day cloud prohibition, the cloud pause, the budget activation hold and older manual-only wording. Native restrictions, project gates and the patient-data/secrets exclusions remain binding.
+The canonical policy below is generated into `curated-supermemory-saving.md`. Josh's decision (26 October 2026): Supermemory works everywhere — the commissioned `curated-save-only` adapter locally (the connector may stay on beside it) and the official authenticated Supermemory MCP in dot/cloud — and his Supermemory credits are the only spending limit. Earlier caps, holds and manual-only wording are superseded; their history is in `archive/rules-history-2026-10.md`. Native restrictions, project gates and the patient-data/secrets exclusions remain binding.
 
 - **Routes by host.** On Windows use the commissioned `curated-save-only.recall_context` and `curated-save-only.save_curated_memory` tools for automatic memory; the claude.ai connector may stay enabled for browsing. In dot/cloud use the official authenticated Supermemory MCP. Pass explicit verified namespaces on every search, read and write; an operation unable to enforce scope is blocked. No raw API key, stored credential read, stock transcript-capture plugin or implicit permission grant is authorised.
 - **Safe MCP cross-agent status and context.** Do not invoke global unscoped `basic-memory` or retired local SQLite checkpoint scripts. Use the host-appropriate Supermemory route under the policy below, and Git plus repository task receipts for task state. Read-only tools for existing OpenCode/Hermes status and current SDK documentation remain permitted within task scope; external messages, modifying another agent session or changing permissions still need explicit authority.
@@ -502,7 +517,7 @@ Recognise these without special phrases.
 - A partly completed external action → 3 (recover from partial success)
 - Iterating on a change or choosing tests → 4 (safe iterations and test scope)
 - Interface or user-journey work → 5, and proof in 4
-- Tunnels or remote preview testing → core section "Tunnels and remote previews"
+- Tunnels or remote preview testing → core section "Remote previews and tunnels", checklist in 4
 - Several related chores → 2 (batching, helpers)
 - Several helpers checking one app in a browser, or a second dev server → 2 (parallel previews)
 - Delegation, subagent model or effort choice → 2 (smart allocation), then [Smart subagent allocation policy](C:/Users/joshs/ai-rules/codex-subagent-allocation.md) for Codex

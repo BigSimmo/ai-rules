@@ -24,7 +24,20 @@ import sys
 from pathlib import Path
 from repository_rule_targets import CONTEXT_OUTPUT, repository_previous_hashes
 
-ROOT = Path('C:/Users/joshs/ai-rules')
+# The manifest records paths in the live rules folder. ROOT is wherever this script runs from, so a
+# branch worktree can register its own reviewed files; live-folder paths are mapped onto ROOT.
+LIVE = Path('C:/Users/joshs/ai-rules')
+ROOT = Path(__file__).resolve().parent
+
+
+def local(path):
+    value = Path(path)
+    if not value.is_absolute():
+        return ROOT / value
+    try:
+        return ROOT / value.relative_to(LIVE)
+    except ValueError:
+        return value
 
 
 def sha_file(path):
@@ -32,9 +45,7 @@ def sha_file(path):
 
 
 def path_key(path):
-    value = Path(path)
-    if not value.is_absolute():
-        value = ROOT / value
+    value = local(path)
     return str(value.resolve()).casefold() if sys.platform == 'win32' else str(value.resolve())
 
 
@@ -112,9 +123,7 @@ def main():
     for item in manifest['tracked_files']:
         if not owns(item['path']):
             continue
-        tracked_path = Path(item['path'])
-        if not tracked_path.is_absolute():
-            tracked_path = ROOT / tracked_path
+        tracked_path = local(item['path'])
         if tracked_path.is_file():
             put(item, 'sha256', sha_file(tracked_path), item['path'])
         else:
