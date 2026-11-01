@@ -327,35 +327,35 @@
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
-      "sha256": "19aad3fdc3bfaf53a81b8c259e79522da64dc36ac11f5e2fabd52cb2ea40fba9"
+      "sha256": "27d2ab04bb236d09e3725065b449fb0568f4aea831134d82a324847fad49ce90"
     },
     {
       "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
-      "sha256": "aa7a4ae3fb6bdbfdb94b3ea695af73d2d1c3b27c6ccbc50949e5723fb34647cb"
+      "sha256": "e8c76f183d22c289c8244f26308277604274ef726cad11dab2684c8047410953"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
-      "sha256": "310dedddda0f5ee46b46029a887f52cc4c4d1f314dd8c8c80d34bb2e5233a63b"
+      "sha256": "e62b1f2ff7fe9474e4e72c2c805a79287cea4fcf9cdfbc053972b3de598142f0"
     },
     {
       "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
-      "sha256": "18bb2dcf5105844aa1e30186278527f3827b650bbf1c235eb62c4cd272e36061"
+      "sha256": "c12b9c3a18a2ebe6326946daa2251ab0fea3ce92c674158921065cb8fd8979ef"
     },
     {
       "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
-      "sha256": "1a228c7727503fc6c1fd9f430845290872dca3b277043539d1dbc73a7cda5f56"
+      "sha256": "5f98e8239c9ab5284adebb05c177830bb40f834111e4cb9c73221723e73f2ec1"
     },
     {
       "path": "C:\\Users\\joshs\\.trae\\user_rules\\josh-shared-core.md",
-      "sha256": "2e979c2bab0afb48ca0282482600a464140d9946bbef92cdb17cf2046aace691"
+      "sha256": "14149fccde8c990d42123da7b6bb7736e4c1c6a4652c7480bb914b2001ded585"
     },
     {
       "path": "C:\\Users\\joshs\\.commandcode\\AGENTS.md",
-      "sha256": "08e46f158d6fb1dc6e0d6711e19f6d131702faceb6570d7f326c748f3fc836c1"
+      "sha256": "df97448d611231f48925ee0f2eaf93f4a23359f4c712d4373ee983a831ddb44a"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
-      "sha256": "1f8a4678ea92893441f79bf654aabf9b20cd97cb81b7bfd43990924f13a4868d"
+      "sha256": "51181a89470c56f58986fc2126ae213e94107443075190f454b1607a529bd56b"
     },
     {
       "path": "D:\\Repos\\Caring-contacts\\AGENTS.md",
@@ -569,7 +569,7 @@
     {
       "path": "C:/Users/joshs/.gemini/config/rules/antigravity-engineering-memory.md",
       "role": "memory_rule",
-      "sha256": "ead47570e2fc16802d7694f5344ec13063297221dfe38b98ef84b6441945c16a"
+      "sha256": "ddf35ccb361319a74c497107cd6b53136b9f44372b71756471e6b40556783867"
     },
     {
       "path": "C:/Users/joshs/ai-rules/chat-preferences.md",
@@ -593,15 +593,15 @@
     },
     {
       "path": "C:\\Users\\joshs\\.cursor\\rules\\josh-core.mdc",
-      "sha256": "ffc6f9033d904a2d55f7ea6d3a859741c0e2ac5e6261dfa71b7a9f87a284459a"
+      "sha256": "a5cec3a07e39b0743503e7ddfcdbf9cdabbf2d6f230580ac9ab6d05298fc6f6d"
     },
     {
       "path": "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md",
-      "sha256": "0355383902dcd4264e8e01bf34a11bd8d7a5108de97473e81309a87b63b56a69"
+      "sha256": "8cf764510caca8fc84c7a1fc3312f35d7e81c3219bd6f77995c84e65ad499190"
     },
     {
       "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md",
-      "sha256": "eede848d109fa394f25732c8f3c7b48160e187959f0dc77954e2f2fba573d419"
+      "sha256": "6cc73fc75c6bf54bc962084805583084e2bc5b08f1b13854b730c57a9358f21c"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
@@ -1310,23 +1310,21 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-01T11:15:27Z",
-    "reviewed": "Rules audit (Hermes for Josh, 1 Nov 2026; Josh approved all recommended changes); two read-only Codex reviews; public projection checked, no change needed",
+    "utc": "2026-11-01T11:19:48Z",
+    "reviewed": "Installed audit rules on this PC (Hermes for Josh, 1 Nov 2026): sync.sh run from the live folder; Codex and Claude own-notes memory duplicates trimmed with Josh's approval; exact-byte backup in archive/backup-installed-before-audit-20261101T111549Z",
     "recorded_changes": [
-      "source_master.sha256: d287a4cd4624 -> 0401d0f2e9c4",
-      "source_master.core_sha256: cef8d7c76387 -> 36a4cafdf547",
-      "source_master.detail_sha256: 257b6fa71418 -> d1ab6b575830",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: d287a4cd4624 -> 0401d0f2e9c4",
-      "C:\\Users\\joshs\\ai-rules\\core.md: cef8d7c76387 -> 36a4cafdf547",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 257b6fa71418 -> d1ab6b575830",
-      "C:\\Users\\joshs\\ai-rules\\README.md: a6af2203cfde -> 3d314293f953",
-      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: cef8d7c76387 -> 36a4cafdf547",
-      "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md: 007f1bf1e320 -> 6f1e75fd36a6",
-      "C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs: cf54b71c4f0b -> 30026c86c774",
-      "C:\\Users\\joshs\\ai-rules\\refresh-manifest.py: c97d2faec0d1 -> f3f6e24ba3d2",
-      "C:\\Users\\joshs\\ai-rules\\HOOKS.md: cf035f114029 -> e96550ffa9b8",
-      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: d21e0bef0082 -> be80bd690159",
-      "public_projection.reviewed_private_sections: {'core': 'ce -> {'core': '36"
+      "C:\\Users\\joshs\\.codex\\AGENTS.md: 19aad3fdc3bf -> 27d2ab04bb23",
+      "C:\\Users\\joshs\\.claude\\CLAUDE.md: aa7a4ae3fb6b -> e8c76f183d22",
+      "C:\\Users\\joshs\\.gemini\\GEMINI.md: 310dedddda0f -> e62b1f2ff7fe",
+      "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md: 18bb2dcf5105 -> c12b9c3a18a2",
+      "C:\\Users\\joshs\\.copilot\\copilot-instructions.md: 1a228c772750 -> 5f98e8239c9a",
+      "C:\\Users\\joshs\\.trae\\user_rules\\josh-shared-core.md: 2e979c2bab0a -> 14149fccde8c",
+      "C:\\Users\\joshs\\.commandcode\\AGENTS.md: 08e46f158d6f -> df97448d6112",
+      "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md: 1f8a4678ea92 -> 51181a89470c",
+      "C:/Users/joshs/.gemini/config/rules/antigravity-engineering-memory.md: ead47570e2fc -> ddf35ccb3613",
+      "C:\\Users\\joshs\\.cursor\\rules\\josh-core.mdc: ffc6f9033d90 -> a5cec3a07e39",
+      "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md: 0355383902dc -> 8cf764510cac",
+      "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md: eede848d109f -> 6cc73fc75c6b"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
