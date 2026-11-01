@@ -42,7 +42,7 @@ For an explicitly authorized remote preview, preserve dev-server host and origin
 
 ## Task ledger routes
 
-Every coding agent contributes concise updates through the section 7 ledger/receipt contract: stable task/source identity, one owning project, status, checked evidence, blocker, next action and Last verified. Update existing records and retain completed history. Use direct Notion tools onto the canonical ledger (https://app.notion.com/p/ba8c768f8b2c49638772b39900cb7ab9; project view links are in section 7) only when configured and authorized; otherwise hand the coordinator a sanitized receipt using the current project's `docs/task-receipts.md` and `scripts/export-task-receipt.py` when available. Report unsynced state; never create a competing ledger or infer access from these links. Reusable non-secret guidance is indexed at `D:/Repos/Shared-AI/README.md`; the authoritative shared master remains `C:/Users/joshs/ai-rules/global-rules.md` (maintenance in section 7 and `C:/Users/joshs/ai-rules/MAINTENANCE.md`). Documentation grants no permissions.
+Every coding agent keeps one task record current through the section 7 ledger/receipt contract in the on-demand working rules: the canonical Notion ledger only when configured and authorized, otherwise a sanitized project receipt. Report unsynced state; never create a competing ledger. Documentation grants no permissions.
 
 ## Git publication defaults
 
