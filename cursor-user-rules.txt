@@ -37,8 +37,6 @@ Creating a tunnel or public preview, widening access or changing an access bound
 ## Task ledger
 
 Substantial, interrupted or coordinated work keeps one record in the canonical task ledger (https://app.notion.com/p/ba8c768f8b2c49638772b39900cb7ab9) when Notion tools are configured and authorized; otherwise use the project's `docs/task-receipts.md` route and say it is unsynced. Never create a competing ledger. Procedure: `working-rules.md` section 7. Reusable non-secret guidance: `D:/Repos/Shared-AI/README.md`.
-||||||| 8eb1d95
-Every coding agent contributes concise updates through the section 7 ledger/receipt contract: stable task/source identity, one owning project, status, checked evidence, blocker, next action and Last verified. Update existing records and retain completed history. Use direct Notion tools onto the canonical ledger (https://app.notion.com/p/ba8c768f8b2c49638772b39900cb7ab9; project view links are in section 7) only when configured and authorized; otherwise hand the coordinator a sanitized receipt using the current project's `docs/task-receipts.md` and `scripts/export-task-receipt.py` when available. Report unsynced state; never create a competing ledger or infer access from these links. Reusable non-secret guidance is indexed at `D:/Repos/Shared-AI/README.md`; the authoritative shared master remains `C:/Users/joshs/ai-rules/global-rules.md` (maintenance in section 7 and `C:/Users/joshs/ai-rules/MAINTENANCE.md`). Documentation grants no permissions.
 
 ## Git publication
 
