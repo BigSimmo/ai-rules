@@ -315,7 +315,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\rule-crosswalk-2026-10-01.csv",
-      "sha256": "838213301d408d432285f701fcfedb55e58d2f85b8a70755474af761fdc2a8bb"
+      "sha256": "0549bb15d05c2e0b4afdb0822eceadafd24d6345d60a18354d82253c408026b1"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
@@ -1347,11 +1347,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-03T16:48:12Z",
-    "reviewed": "Codex global-setup-audit-20261103: completed ff8948b peer source reviewed and preserved; merge exact checker enrollment with three reviewed installed files and neighboring-path refusal; preserve peer registration and history",
+    "utc": "2026-11-03T16:49:12Z",
+    "reviewed": "Codex global-setup-audit-20261103 final integration: completed peer and audit source reconciled; crosswalk row content identical, LF-only serialization fixes plain diff check; no unrelated hash sweep",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py: 2635f8991912 -> 341d79568c42",
-      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: 45c385ba0a68 -> fb4b37f6334e"
+      "C:\\Users\\joshs\\ai-rules\\rule-crosswalk-2026-10-01.csv: 838213301d40 -> 0549bb15d05c"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
