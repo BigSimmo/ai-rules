@@ -27,8 +27,11 @@ debugging and local interaction tests without another routine confirmation. Pref
 then Edge; avoid Opera. Check capability early and use an already-authorized supported
 alternative. Distinguish installed-browser from required pinned-browser evidence, emulation
 from physical devices, and local/hosted/PWA acceptance. Report the exact missing capability
-and continue independent work. Never bypass denied access, warnings, network policy or
-credentials, change security settings or infer preview/public-exposure authority.
+and continue independent work. Never bypass a host denial, required warning, network policy
+or authentication boundary. An explicitly requested access repair covers supported settings
+or repair workflows within that scope, subject to required host approvals. Reuse that
+authority; ask only for a genuinely missing consequential decision. Preview/public exposure
+still needs its applicable authority.
 
 ## Keep context useful
 
