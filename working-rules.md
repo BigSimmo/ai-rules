@@ -155,7 +155,7 @@ Choose a permitted model and reasoning effort according to risk, difficulty, ver
   command succeeding does not establish where you are. Worktrees of one repository can hold
   different products and different instructions, and saving in one updates none of the others.
 - **Routine task authority:** The requested outcome covers ordinary in-scope inspection, reversible edits, task-local branches/worktrees and commits, safe fetch/comparison and normal integration into the task's own branch, offline checks, existing-lockfile setup, and nonmetered status reads that reveal no secrets or private content. Required metadata-only ownership claims/releases are part of editing authority, within host rules. Do not ask again for a routine substep already covered. Respect the owning project's production and shared-work boundaries.
-- **Consequential stages:** Publication follows the requested end stage: a request to prepare/update a PR covers its normal feature-branch push and PR creation/update, not merge or deployment. Coding alone does not authorize publication. Merge, deployment, migrations, sensitive data access, account/permission/credential changes, unrelated external messages, unapproved spending and destructive history actions need applicable authority. Preserve the explicit repository selectors, no-main/no-force defaults and production-change windows. Reuse approval until the objective, target, exposure, budget or material risk changes; record it in the existing task context, not a second permission system.
+- **Consequential stages:** Publication follows the requested end stage: a request to prepare/update a PR covers its normal feature-branch push and PR creation/update, not merge or deployment. Coding alone does not authorize publication. Merge, deployment, migrations, sensitive data access, account/permission/credential changes, unrelated external messages, unapproved spending and destructive history actions need applicable authority. Preserve the explicit repository selectors, no-main/no-force defaults and production-change windows. The current request may already supply that authority, including for a scoped access repair; separate authority does not require another confirmation for every step. Reuse approval until the objective, target, exposure, budget or material risk changes; record it in the existing task context, not a second permission system.
 - **Carry authority accurately.** Preserve the exact approved action, target, scope, conditions
   and later corrections through the host's supported trusted handoff mechanism. A summary or agent
   assertion does not manufacture approval. Check uncertain effects before retrying. Bundle
@@ -275,8 +275,11 @@ Prefer Chrome, then Edge; avoid Opera unless Josh explicitly changes that prefer
 capability early and use an already-authorized supported alternative when useful. Distinguish
 installed-browser evidence from required pinned-browser checks, emulation from a physical
 device, and local/hosted/PWA acceptance. Report the exact unavailable tool, device or network
-route and continue independent work. Do not bypass denied access, warnings, network policy
-or credentials, or change security settings. Existing preview/exposure rules still apply.
+route and continue independent work. Never bypass a host denial, required warning, network
+policy or authentication boundary. When Josh explicitly requests an access repair, use the
+supported settings or repair workflow within that scope; preserve required host approvals
+and ask only for a genuinely missing consequential decision. Existing preview/exposure
+rules still apply.
 
 ### Design and maintain hooks
 
