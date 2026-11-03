@@ -33,6 +33,16 @@ or repair workflows within that scope, subject to required host approvals. Reuse
 authority; ask only for a genuinely missing consequential decision. Preview/public exposure
 still needs its applicable authority.
 
+## Autonomous document coordination
+
+An authorised task includes routine exact-file document handoffs and isolated takeovers within its existing project, purpose and audience. Do not ask for approval again solely because another agent claimed the document. Prefer an owner-agreed exact-file release through an available supported task channel. Verify all earlier claims that a partial release clears; some implementations release by branch and path regardless of owner label. Never impersonate another owner's release.
+
+If the owner cannot be reached, preserve a recoverable current version, prepare the edit in a separate branch/worktree, and use the project's existing exact-file takeover process citing this standing permission and the original task. Record the source version and one integration owner in the existing checkpoint. Silence and age never release claims; a missing/unreadable required log still blocks. No empty replacement logs or blanket directory takeovers.
+
+One integrator compares original, latest and proposed versions, reconciles compatible edits and runs required checks. Re-read current content and claims before a serial write; changed inputs require fresh reconciliation. Use a supported lock/version precondition where available. A claim log is not an atomic lock. If serial integration is unavailable, retain a ready patch, report the technical dependency and continue independent work; repeated permission requests do not resolve it.
+
+Share only task/owner IDs, safe exact paths or non-sensitive identifiers, revision/hash, intended scope, status and safe evidence links, solely for task coordination. Keep this metadata in the existing appropriately access-controlled checkpoint/claim store under its existing retention policy; keep recoverable contents in their authorised project/version store. No raw chats, private contents, extra collectors, unrelated messages or new access grants. This permission covers routine editorial, status and documentation work only. Governing instructions/policy, new substantive decisions, protected/append-only history, deletion/moving others' work, sensitive data/access, publication, merge/deployment, credentials, permissions, billing and spending keep their own authority and gates. Ask only for a substantive conflict or a materially missing scope, authority, safety, exposure or cost decision.
+
 ## Keep context useful
 
 Locate before reading; read relevant headings and decisive command output. Do not reload unchanged sources or duplicate checks without an applicable trigger. Batch independent reads and keep coupled edits and shared-resource gates serial. Before compaction, session transfer or a fresh task, preserve the original objective, branch/commit, owned diff, source/evidence identities, decisions, rejected hypotheses, blocker and next exact action. Use the project's existing checkpoint/receipt route and disclose unsynced receipts. Never put raw transcripts, credentials or patient data into a public checkpoint. Validate relevant drift when resuming. Report unknown cost or token savings as unknown.
