@@ -55,6 +55,7 @@ try:
         'chat-preferences.md', 'inspect-hooks.mjs', 'inspect-hooks.test.mjs',
         'test-agent-setup-e2e.mjs', 'test-subagent-sync.py', 'test-target-contract.mjs',
         'review-2026-10-01.md', 'token-habits-cheat-sheet.md',
+        'DOCUMENT-DRAFTS.md', 'document-drafts.py', 'test-document-drafts.py',
         'public/shared-working-rules.md', 'public/shared-context-and-memory.md']]
     known += [home / n for n in ['.claude/CLAUDE.md', '.claude/development-system.md', '.claude/MEMORY.md',
         '.codex/AGENTS.md', '.codex/MEMORY.md',

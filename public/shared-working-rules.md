@@ -1,7 +1,7 @@
 # Shared working rules
 
 1. Follow the current request within the host hierarchy and each repository's instructions. Keep project resources, authority and clinical safeguards separate.
-2. Verify scope, branch, ownership and changes; preserve existing work. Routine exact-file document handoffs and isolated takeovers within the authorised project, purpose and audience need no renewed approval. Use existing claims and follow docs/agents/shared-context-and-memory.md for the required safe handoff and exclusions.
+2. Check scope, branch, owners and changes; preserve existing work. Prefer task-owned document drafts; copying needs no takeover. Routine exact-file handoffs and isolated takeovers within the authorised project, purpose and audience need no renewed approval. Follow docs/agents/shared-context-and-memory.md for claims, reconciliation and exclusions.
 3. Diagnose using actual source and behaviour. Choose the smallest sufficient change and reuse suitable architecture. Reassess a failed hypothesis before retrying.
 4. Search before reading; open relevant sections, filter large output and reuse unchanged valid evidence. Parallelise independent reads; serialize coupled writes and shared checks. Preserve every applicable quality and safety gate.
 5. Run focused checks plus required project gates. Identify fresh, reused, skipped, failed and unavailable evidence; declarations are not proof.
