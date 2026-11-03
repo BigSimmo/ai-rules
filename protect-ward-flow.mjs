@@ -55,19 +55,22 @@ const SHELL_SHAPED = /[Pp]ower[Ss]hell|[Bb]ash|[Ss]hell|[Ee]xec|[Tt]erminal|[Cc]
 const NOT_DISK = /Claude_Browser|claude-in-chrome|Control_Chrome|computer-use/;
 // Identify actual quote spans rather than regex-matching across other quote types.
 // Only bounded prose/search argument positions are masked. Command substitutions
-// were extracted first; an actual pipeline retains its text because it can feed a shell.
+// were extracted first; pipelines retain their text unless every consumer is the
+// narrowly recognized module-qualified PowerShell output selector below.
 function stripProse(text, shell) {
-  let quote='', start=0, segment=0, piped=false;
-  const spans=[];
+  let quote='', start=0, segment=0;
+  const spans=[], pipes=[];
   for(let i=0;i<text.length;i++) {
     const c=text[i];
     if((shell==='powershell'&&c==='`')||(shell!=='powershell'&&c==='\\'&&quote!=="'")){i++;continue;}
     if(quote){if(c===quote){spans.push({start,end:i+1,prefix:text.slice(segment,start)});quote='';}continue;}
     if(c==='"'||c==="'"){quote=c;start=i;continue;}
-    if(c==='|')piped=true;
+    if(c==='|')pipes.push(i);
     if(/[;&\n]/.test(c))segment=i+1;
   }
-  if(piped)return text;
+  if(pipes.length && !(shell==='powershell' && pipes.every(i=>
+    /^\s*Microsoft\.PowerShell\.Utility\\Select-Object\s+-(?:First|Last)\s+\d{1,5}\s*$/i
+      .test(text.slice(i+1).split(/[;&\n]/,1)[0]))))return text;
   const edits=spans.filter(({prefix})=>{
     const p=prefix.trimStart();
     return /^(?:echo|printf|Write-Output|Write-Host)(?:\s+-[A-Za-z]+)*\s+$/i.test(p)||

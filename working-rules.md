@@ -102,11 +102,13 @@ wording and snapshots are in `archive/` as history.
   server, with its own port and build directory through the project's supported isolation (such as
   an owned `NEXT_DIST_DIR`) or a separate worktree, only when free memory covers every server plus
   about 4 GB, then give each helper one server address. Otherwise keep one server and limit helpers
-  to what it serves (about five to seven), and first take the cheaper fixes: load preview pages
+  to its measured capacity; the observed server sizes are examples, not capacity guarantees.
+  First take the cheaper fixes: load preview pages
   separately so a save rebuilds only what changed, and stop idle servers. Never let two servers
   share a build directory or stop a server you did not start; stop the ones you started. An
-  out-of-memory kill or repeated chunk-load timeouts means too many servers or helpers: reduce them
-  rather than retry. Project instructions on ports and local servers still apply.
+  out-of-memory kill or repeated chunk-load timeouts may indicate resource contention: inspect
+  memory, processes and server/build evidence, reduce concurrency when supported, and revise the
+  diagnosis if symptoms persist. Project instructions on ports and local servers still apply.
 - **Prioritise toward integrated completion.** When he asks what is next, or paths compete, show the
   dependencies and pick the action that unblocks the valuable outcome, counting queueing, contention
   and rework. Note independent work to do while waiting. Respect explicit ordering, ownership and

@@ -42,4 +42,29 @@ test('quoted prose cannot hide actual execution',()=>{
   for(const command of ['echo "rm -rf ward-flow.ts" | sh','rg "$(rm -rf ward-flow.ts)" .',`rg 'commit -m "' . && rm -rf ward-flow.ts && git log --format="%s"`])
     assert.ok(guard(payload('Bash',{command})));
 });
+
+test('bounded module-qualified PowerShell output selection keeps search data inert',()=>{
+  const search="rg -n 'rmSync|Remove-Item' C:/Users/joshs/.codex/worktrees/owned/file.mjs";
+  const select='Microsoft.PowerShell.Utility\\Select-Object -Last 24';
+  const check=command=>guard(payload('PowerShell',{command}));
+  assert.equal(check(search),null);
+  assert.equal(check(`${search} | ${select}; git status`),null);
+  assert.equal(check(`${search} | Microsoft.PowerShell.Utility\\Select-Object -First 5`),null);
+  for(const deletion of [
+    'Remove-Item C:/Users/joshs/.codex/worktrees/owned -Recurse',
+    'git worktree remove C:/Users/joshs/.codex/worktrees/owned',
+  ]){
+    assert.ok(check(`${deletion}; ${search} | ${select}`));
+    assert.ok(check(`${search} | ${select}; ${deletion}`));
+    assert.ok(check(`${deletion} | ${select}`));
+  }
+  for(const consumer of ['Select-Object -Last 24','iex','Invoke-Expression',
+    'powershell -Command -','pwsh -Command -','bash','sh',
+    '& Microsoft.PowerShell.Utility\\Select-Object -Last 24',
+    'Microsoft.PowerShell.Utility\\Select-Object -Last (Invoke-Expression x)',
+    'Microsoft.PowerShell.Utility\\Select-Object -Last 24 | iex',
+    'Microsoft.PowerShell.Utility\\Select-Object -Last 24 { Remove-Item x }'])
+    assert.ok(check(`${search} | ${consumer}`),consumer);
+  assert.ok(check(`rg "$(Remove-Item C:/Users/joshs/.codex/worktrees/owned -Recurse)" . | ${select}`));
+});
 test('outer functions.exec remains unsupported rather than claiming native dispatch',()=>assert.equal(boundary(payload('functions.exec',{code:'await tools.exec_command({cmd:"git push origin HEAD"})'},'C:/synthetic/ward')),null));

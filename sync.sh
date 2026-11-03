@@ -3,6 +3,8 @@
 #
 #   bash C:/Users/joshs/ai-rules/sync.sh           update every copy
 #   bash C:/Users/joshs/ai-rules/sync.sh --check   report copies that differ; change nothing
+#   bash C:/Users/joshs/ai-rules/sync.sh --local [--check]
+#     generate/check only this checkout's private derived files; never touch installed clients
 #   bash C:/Users/joshs/ai-rules/sync.sh --codex-subagents [--check]
 #     update/check only Codex's dedicated subagent rule; preserve other tools and global prose
 #
@@ -31,10 +33,11 @@ scope="all"
 for arg in "$@"; do
   case "$arg" in
     --check) mode="--check" ;;
+    --local) [ "$scope" = "all" ] || { echo "Choose one scope" >&2; exit 2; }; scope="local" ;;
     --codex-subagents) [ "$scope" = "all" ] || { echo "Choose one scope" >&2; exit 2; }; scope="codex-subagents" ;;
     --public) [ "$scope" = "all" ] || { echo "Choose one scope" >&2; exit 2; }; scope="public" ;;
     --repos) [ "$scope" = "all" ] || { echo "Choose one scope" >&2; exit 2; }; scope="repos" ;;
-    *) echo "Usage: sync.sh [--check] [--codex-subagents | --public | --repos]" >&2; exit 2 ;;
+    *) echo "Usage: sync.sh [--check] [--local | --codex-subagents | --public | --repos]" >&2; exit 2 ;;
   esac
 done
 
@@ -91,11 +94,15 @@ sync_generated() {
   fi
 }
 
-if [ "$scope" = "all" ]; then
+if [ "$scope" = "all" ] || [ "$scope" = "local" ]; then
   sync_generated core "$dir/core.md" || exit 1
   sync_generated detail "$dir/working-rules.md" || exit 1
   sync_generated core "$dir/cursor-user-rules.txt" || exit 1
   sync_generated curated "$dir/curated-supermemory-saving.md" || exit 1
+fi
+
+if [ "$scope" = "local" ]; then
+  exit 0
 fi
 
 # block name | source file in this folder | target file
