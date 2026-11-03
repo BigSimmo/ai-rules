@@ -323,7 +323,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
-      "sha256": "2635f899191277260c7d40535801e480b4c101aff7de0ac1b4ed5e138113b2bd"
+      "sha256": "341d79568c4219499e1eebfb0b5deae405cc5c8316f9ce1c67caa3d4489ea97d"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
@@ -609,7 +609,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
-      "sha256": "45c385ba0a6805ce2463db42dfc4ecca79a21444ebfaef7bb4acdc92caa17f3f"
+      "sha256": "fb4b37f6334e0c51beb11ada8e37ece8f66429ac516847a98023f6afc95c6f5c"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-guard-envelopes.mjs",
@@ -667,6 +667,21 @@
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-document-drafts.py",
       "sha256": "26815905088c7bd30a788c235bc1dcc01503aec9b74296decc71cad781523300"
+    },
+    {
+      "path": "C:/Users/joshs/.codex/skills/finishing-a-development-branch/SKILL.md",
+      "role": "reviewed_local_instruction",
+      "sha256": "6ac82efb66362b82eade727273428bc0d16999e2900f170b03944c9bbf4a09c0"
+    },
+    {
+      "path": "C:/Users/joshs/.agents/skills/finishing-a-development-branch/SKILL.md",
+      "role": "reviewed_local_instruction",
+      "sha256": "6ac82efb66362b82eade727273428bc0d16999e2900f170b03944c9bbf4a09c0"
+    },
+    {
+      "path": "C:/Users/joshs/.cursor/rules/curated-supermemory-saving.mdc",
+      "role": "reviewed_local_instruction",
+      "sha256": "de0cad3d3b7f6de83e0bbad0a2d12c3f8d3e7669474857d7e3fe880c5eeb36ee"
     }
   ],
   "loading_gaps": [
@@ -1332,10 +1347,11 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-03T16:42:12Z",
-    "reviewed": "Exact checker allowlist entries for reviewed draft helper/guide/test only; retained concurrent checker repairs and bounded path rules",
+    "utc": "2026-11-03T16:48:12Z",
+    "reviewed": "Codex global-setup-audit-20261103: completed ff8948b peer source reviewed and preserved; merge exact checker enrollment with three reviewed installed files and neighboring-path refusal; preserve peer registration and history",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py: dc5713567e17 -> 2635f8991912"
+      "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py: 2635f8991912 -> 341d79568c42",
+      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: 45c385ba0a68 -> fb4b37f6334e"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
