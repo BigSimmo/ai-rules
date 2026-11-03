@@ -11,6 +11,7 @@ version for chat apps.
 | Know what every chat follows | `core.md`, loaded automatically at startup (about 11 KB) |
 | Look up detail for one situation | `working-rules.md`; open only the heading you need (index in section 8) |
 | Change a shared rule | Edit `global-rules.md` only, then follow "Changing a rule" below |
+| Edit a busy document without taking it over | `DOCUMENT-DRAFTS.md`: exact draft copies, safe three-way reconciliation and guarded integration |
 | Understand the memory policy | `curated-supermemory-saving.md` (generated; loaded by most tools) |
 | See which hooks run and why | `HOOKS.md` |
 | Check everything is in step | "Checking" below (also runs daily at 08:50) |

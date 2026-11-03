@@ -43,7 +43,7 @@ try:
                              if not entry['required'] and not Path(entry['path']).exists()]
     known = [root / n for n in ['global-rules.md', 'core.md', 'working-rules.md',
         'README.md', 'sync.sh', 'rule-crosswalk-2026-10-01.csv',
-        'cursor-user-rules.txt', 'check-rules-freshness.py', 'claude-core-import.md',
+        'cursor-user-rules.txt', 'check-rules-freshness.py', 'curated-supermemory-saving.md', 'claude-core-import.md',
         'MAINTENANCE.md', 'HOOKS.md', 'codex-subagent-rule.md', 'refresh-manifest.py', 'PUBLIC-PROJECTION.md',
         'codex-subagent-allocation.md', 'protect-ward-flow.mjs',
         'ward-host-hooks.mjs', 'run-ward-shell-hook.mjs',
@@ -55,6 +55,7 @@ try:
         'chat-preferences.md', 'inspect-hooks.mjs', 'inspect-hooks.test.mjs',
         'test-agent-setup-e2e.mjs', 'test-subagent-sync.py', 'test-target-contract.mjs',
         'review-2026-10-01.md', 'token-habits-cheat-sheet.md',
+        'DOCUMENT-DRAFTS.md', 'document-drafts.py', 'test-document-drafts.py',
         'public/shared-working-rules.md', 'public/shared-context-and-memory.md']]
     known += [home / n for n in ['.claude/CLAUDE.md', '.claude/development-system.md', '.claude/MEMORY.md',
         '.codex/AGENTS.md', '.codex/MEMORY.md',
