@@ -449,7 +449,7 @@
     {
       "path": "D:/Repos/Caring-contacts/docs/agents/shared-context-and-memory.md",
       "role": "repo_public_memory_reference",
-      "sha256": "105b308ec4551fc7d1ff1403e7ddd51633111a22abf67255af0a0fbf7433df9d"
+      "sha256": "db7d6620451aebf9f54d88be4074fac3659c1b195d4b74a1e4013da28380a7d6"
     },
     {
       "path": "D:/Repos/Communication/AGENTS.md",
@@ -459,7 +459,7 @@
     {
       "path": "D:/Repos/Communication/docs/agents/shared-context-and-memory.md",
       "role": "repo_public_memory_reference",
-      "sha256": "7f630bfb7f569245c0269ef1b34ae12ca03e1a92153d37bf0e423a51ba611b22"
+      "sha256": "7a9f363a7e831d5ac7d9f2073761797000f72ca3b3dd1220e337e69f3fc546dd"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\codex-subagent-allocation.md",
@@ -534,7 +534,7 @@
     {
       "path": "D:/Repos/Database/docs/agents/shared-context-and-memory.md",
       "role": "repo_public_memory_reference",
-      "sha256": "5eae7a6046b6f3d3b7fc14d75364b16592c8cd561425ef5618e3c000cc3e4132"
+      "sha256": "f4eadefd1e84af9281954fee81bdb573d63f7768dd542ef6555f9e385012c828"
     },
     {
       "path": "D:/Repos/Ward-Flow/AGENTS.md",
@@ -544,7 +544,7 @@
     {
       "path": "D:/Repos/Ward-Flow/docs/agents/shared-context-and-memory.md",
       "role": "repo_public_memory_reference",
-      "sha256": "476d37f8b4f411afab9dae895f1b025b757fd79cf5591bbbdea5b5a90decf0ab"
+      "sha256": "2afda83c24586179b4b17eaacf9306fb0925b9162012aa95e90a2d41ac2772ec"
     },
     {
       "path": "D:/Repos/Communication/CLAUDE.md",
@@ -1348,17 +1348,13 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-03T17:26:14Z",
-    "reviewed": "Exact maintained client blocks installed from independently reviewed R4/R7/R8 commit aca803c; baseline copies matched and surrounding text preserved by sync",
+    "utc": "2026-11-03T17:31:23Z",
+    "reviewed": "R5 owner guarded/refreshed four canonical contexts to reviewed public source74d7506c; maintained equality independently checked; preserved project addenda",
     "recorded_changes": [
-      "C:\\Users\\joshs\\.codex\\AGENTS.md: 0066c0f99472 -> 41cce7482050",
-      "C:\\Users\\joshs\\.claude\\CLAUDE.md: 9b9e621f0ee4 -> 6413748cc99f",
-      "C:\\Users\\joshs\\.gemini\\GEMINI.md: d34ef0186f05 -> 72011d8b3dfb",
-      "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md: 0e97fa2bad3a -> aabbfa1d121a",
-      "C:/Users/joshs/.gemini/config/rules/antigravity-engineering-memory.md: 12484d18f6ef -> 95068747538e",
-      "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md: 575ef2b29fc8 -> 2cd9dbab8772",
-      "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md: 387b0eb669b2 -> 5d40f70ad875",
-      "C:/Users/joshs/.cursor/rules/curated-supermemory-saving.mdc: de0cad3d3b7f -> 54dd83d31dc8"
+      "D:/Repos/Caring-contacts/docs/agents/shared-context-and-memory.md: 105b308ec455 -> db7d6620451a",
+      "D:/Repos/Communication/docs/agents/shared-context-and-memory.md: 7f630bfb7f56 -> 7a9f363a7e83",
+      "D:/Repos/Database/docs/agents/shared-context-and-memory.md: 5eae7a6046b6 -> f4eadefd1e84",
+      "D:/Repos/Ward-Flow/docs/agents/shared-context-and-memory.md: 476d37f8b4f4 -> 2afda83c2458"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
