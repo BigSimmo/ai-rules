@@ -485,7 +485,7 @@ The canonical policy below is generated into `curated-supermemory-saving.md`. Jo
 
   | Store | Use it for | Scope |
   | --- | --- | --- |
-  | Supermemory (commissioned Windows adapter; official authenticated MCP in dot/cloud) | One bounded session recall; one dated durable task-end fact | Verified preferences plus current project for recall; exactly one approved namespace per save |
+  | Supermemory (commissioned Windows adapter; official authenticated MCP in dot/cloud) | One bounded session recall; one dated durable task-end fact (a digest of up to five after a long conversation) | Verified preferences plus current project for recall; exactly one approved namespace per save |
   | Git + repository task receipts (`docs/task-receipts.md`) | In-flight branch state, owned diff, test evidence and task handoffs | The active repository checkout/branch |
   | Host native memory (Claude Code's project `memory/` folder, Codex memories) | That host's own local notes when permitted by host rules | The host's project folder |
   | Episodic conversation search | Explicit, bounded manual lookup of a prior decision | Automatic transcript ingestion and background summarization disabled; existing archives retained; no automatic save |
@@ -494,7 +494,7 @@ The canonical policy below is generated into `curated-supermemory-saving.md`. Jo
 
 **Compact profile reminder (the same policy, not another writer):**
 
-Every coding chat: automatic, no reminder. Recall josh_preferences + verified project; projectless: codex_continuity; unknown project: preferences only. Once/start, <=2 calls; retain 3/6000 combined. Auto-save <=1 eligible dated deduped fact, topic_key, <=4096 UTF-8B via sole writer. Actual local/cloud tools only; absent: receipts. Filter first: no patient/clinical data, secrets, code/logs/prompts/transcripts. Credits only; no deletes/uncertain retries.
+Every coding chat: automatic, no reminder. Recall josh_preferences + verified project; projectless: codex_continuity; unknown project: preferences only. Once/start, <=2 calls; retain 3/6000 combined. Auto-save <=1 eligible dated deduped fact (long conversation: digest <=5 separate facts), topic_key, <=4096 UTF-8B via sole writer. Actual local/cloud tools only; absent: receipts. Filter first: no patient/clinical data, secrets, code/logs/prompts/transcripts. Credits only; no deletes/uncertain retries.
 
 Use the canonical policy with the commissioned Windows adapter locally and the official authenticated MCP in dot/cloud. Inspect actual tools; never assume the Windows filter transferred to cloud. Verify source facts and explicit namespace and filter before transmission. Missing capabilities mean an honest docs/receipts fallback, not a stock capture plugin, SDK, raw-key route or automatic bulk capture.
 
