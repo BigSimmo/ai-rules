@@ -5,7 +5,8 @@ shell, patch and MCP calls in Claude Code and Codex: it refuses deleting protect
 the Ward Flow/PsychSift boundary, publishing without an explicit repository target, and risky
 Supabase calls. (2) A session-start banner showing which worktree and product you are in, and a
 reminder to name a subagent's model. (3) The Supermemory bridge, which recalls once at session
-start and saves at most one curated note at the end. Measured on 31 October 2026, the guard adds
+start and saves one eligible curated note at the end, or up to five separate notes for the
+approved long-conversation digest. Measured on 31 October 2026, the guard adds
 about 0.15 s per command in Claude Code and 0.4 to 0.5 s in Codex. Most of Codex's extra time (about
 0.28 s) is PowerShell 7 starting up: on Windows, Codex always runs hook commands through PowerShell and
 has no setting to change that (openai/codex issue #49716), so it can't be trimmed from our side. Nothing here reads transcripts. To see
@@ -33,7 +34,7 @@ source. Existing nullish snake_case-before-camelCase envelope selection remains 
 | Owner | Scope | Failure contract |
 |---|---|---|
 | Shared AI guard owner | Protected deletion and recognized Ward provider/publication calls | Explicit violation denies; no assertion or saved grant creates human authority. Unsupported wrappers require native evidence. |
-| Curated Supermemory owner | Commissioned Windows adapter locally; actually exposed official authenticated MCP in dot/cloud | One bounded scoped session recall and one curated durable task-end fact. Follow the single existing automatic writer; no transcript capture, alternate writer or unverified cloud route. Preserve privacy, combined retention, ledger, size, duplicate and no-uncertain-retry bounds under the canonical policy; credits are the only spending limit. |
+| Curated Supermemory owner | Commissioned Windows adapter locally; actually exposed official authenticated MCP in dot/cloud | One bounded scoped session recall and one eligible durable task-end fact, or the approved digest of up to five separate facts after a long conversation. Follow the single existing automatic writer; no transcript capture, alternate writer or unverified cloud route. Preserve privacy, combined retention, ledger, size, duplicate and no-uncertain-retry bounds under the canonical policy; credits are the only spending limit. |
 | Platform adapter owner | Cursor security-scan queue | Workspace/conversation scoped. Failure, missing trusted local rules or new concurrent edits remain pending; never claim a scan pass. |
 | Hermes setup owner | Effective-home memory/skill/cleanup policies, SOUL adapter, watchdog, PC bridge | Background model review off; its existing summary-only memory provider remains the sole automatic writer under standing curated-content authority. The model-facing adapter is recall/status only. Other writes require applicable approval; read-only bridge excludes private paths; credential propagation removed. Running processes require verified activation. |
 | Machine-maintenance owner | Turbo | Read-only entrypoint; former scheduled intervention disabled. No process culling, cache rewriting/deletion or dependency replacement. |

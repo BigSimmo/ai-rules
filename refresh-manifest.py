@@ -181,7 +181,7 @@ def main():
             'recorded_changes': recorded,
             'note': 'Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification.',
         }
-        manifest_path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+        manifest_path.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
         print(f'Wrote {len(recorded)} recorded change(s).')
 
 
