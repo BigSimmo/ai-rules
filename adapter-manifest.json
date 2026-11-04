@@ -666,7 +666,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-document-drafts.py",
-      "sha256": "5c078d5652e75135b8c4b2cdfcfd265ab98aa0c2e83b1f9b3c08ee3dc792cc8b"
+      "sha256": "a5ed5ef26ef790903474f8547965bafb69a9940dae7ba26628bd44d17c725a78"
     },
     {
       "path": "C:/Users/joshs/.codex/skills/finishing-a-development-branch/SKILL.md",
@@ -1348,12 +1348,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-04T04:58:28Z",
-    "reviewed": "R5 candidate-edit preservation repair: independent Sol resolution_review; canonical_gate_check payload/before-image check; parent installed hashes and fresh 25-test pass. Only three helper/test/guide registrations.",
+    "utc": "2026-11-04T05:03:17Z",
+    "reviewed": "R5 fixture-only amendment: canonicalize the task-owned temporary root, exact one-line diff reviewed by parent; production helper83ea03fc unchanged; installed25tests pass. No macOS native run claimed.",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\DOCUMENT-DRAFTS.md: 40adc5aaf6f9 -> 2882365a922c",
-      "C:\\Users\\joshs\\ai-rules\\document-drafts.py: 44c310599947 -> 83ea03fc3430",
-      "C:\\Users\\joshs\\ai-rules\\test-document-drafts.py: 26815905088c -> 5c078d5652e7"
+      "C:\\Users\\joshs\\ai-rules\\test-document-drafts.py: 5c078d5652e7 -> a5ed5ef26ef7"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
