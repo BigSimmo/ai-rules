@@ -601,7 +601,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md",
-      "sha256": "5d40f70ad875c91ffedd8d36cd3080c8f98b6491f3be31d03ac2c2106460fc99"
+      "sha256": "1fc9c66385304b4a983394166a9f020e93812c1e7611f6147de9d8d2055b9f56"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
@@ -1348,11 +1348,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-04T07:24:23Z",
-    "reviewed": "Task4 exact-candidate independent review and Windows synthetic checks: preserve conflict explanation after later single-input changes; original25 pass, new2 fail on old helper, candidate and installed focused2/full27 pass. Only helper and test hashes registered; no loading claim.",
+    "utc": "2026-11-04T13:38:18Z",
+    "reviewed": "Cloud Hermes 2026-11-04: Josh-approved correction of stale cloud-commissioning sentence in the Hermes tool-specific role text outside generated blocks (commissioning established 4 Nov 2026, receipt coordination/cloud-activation-receipt.json); generated blocks unchanged.",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\document-drafts.py: 83ea03fc3430 -> f9f919523098",
-      "C:\\Users\\joshs\\ai-rules\\test-document-drafts.py: a5ed5ef26ef7 -> 98f58c942214"
+      "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md: 5d40f70ad875 -> 1fc9c6638530"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
