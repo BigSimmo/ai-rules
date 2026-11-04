@@ -662,11 +662,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\document-drafts.py",
-      "sha256": "83ea03fc3430b34207b95a0e0fca2aebdff42c1a9a32c2b8d59817513e31ef4c"
+      "sha256": "f9f919523098e8ac0a00d8082e593c0bfca969bb05163f5d1f957f31262c39fe"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-document-drafts.py",
-      "sha256": "a5ed5ef26ef790903474f8547965bafb69a9940dae7ba26628bd44d17c725a78"
+      "sha256": "98f58c9422149c8686e5635498682562f4d20f11412427bdc6cc79935f786faa"
     },
     {
       "path": "C:/Users/joshs/.codex/skills/finishing-a-development-branch/SKILL.md",
@@ -1348,10 +1348,11 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-04T05:03:17Z",
-    "reviewed": "R5 fixture-only amendment: canonicalize the task-owned temporary root, exact one-line diff reviewed by parent; production helper83ea03fc unchanged; installed25tests pass. No macOS native run claimed.",
+    "utc": "2026-11-04T07:24:23Z",
+    "reviewed": "Task4 exact-candidate independent review and Windows synthetic checks: preserve conflict explanation after later single-input changes; original25 pass, new2 fail on old helper, candidate and installed focused2/full27 pass. Only helper and test hashes registered; no loading claim.",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\test-document-drafts.py: 5c078d5652e7 -> a5ed5ef26ef7"
+      "C:\\Users\\joshs\\ai-rules\\document-drafts.py: 83ea03fc3430 -> f9f919523098",
+      "C:\\Users\\joshs\\ai-rules\\test-document-drafts.py: a5ed5ef26ef7 -> 98f58c942214"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
