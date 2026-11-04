@@ -2,7 +2,7 @@
 
 Use a task-owned draft copy for routine authorised document edits when the document can be checked independently. This lets work continue while another chat owns or edits the original. Copying needs no takeover, acquires no original ownership and never creates another canonical document. Use a repository worktree when checks need the repository, dependencies or coupled files.
 
-The shared rule is in `global-rules.md`, core rule 10 and detail section 3. The offline helper `document-drafts.py` keeps the baseline, draft and reconciliation evidence in one task-owned workspace outside the source checkout. It writes no originals and contacts no service. Python and Git are the only dependencies; Git is needed only when both original and draft changed.
+The shared rule is in `global-rules.md`, core rule 10 and detail section 3. The offline helper `document-drafts.py` keeps the baseline, draft and reconciliation evidence in one task-owned workspace outside the source checkout. It writes no originals and contacts no service. Python and Git are the only dependencies; Git is used for three-way reconciliation.
 
 ## Workflow for the agent
 
@@ -36,3 +36,5 @@ A manually edited clean candidate also needs an explicit review/resolution step 
 Supported files are UTF-8 `.md`, `.txt`, `.rst` and `.adoc`, with exact relative paths, at most 100 files and 10 MiB total. The helper rejects traversal, hidden/sensitive/configuration paths, symlinks/reparse points, modified baselines, stale reconciliations and busy workspace locks. Never remove an uncertain lock by age; preserve it and report the actual conflict. Filename filtering is a tripwire, not proof that a document contains no sensitive data.
 
 Different hosts can work on their own authorised source copies and coordinate metadata through available native task tools. A local draft path is not accessible to every chat. Use the supported coordinator send/read procedure for scoped requests and acknowledgements; keep source-file delivery, task acknowledgement and rule adoption distinct. No new collector, scheduler, registry, database or account access is part of this workflow.
+
+Each merge generation preserves hash-checked source and draft input snapshots beside its candidate. Reviewed candidate edits are carried forward when one input changes. When both inputs change, inspect the retained inputs and candidate and explicitly acknowledge the result before export, even if no conflict markers appear. Older workspaces can capture snapshots by reconciling while the inputs still match; if inputs have already changed without snapshots, preserve all earlier work and reconcile the reviewed content in a fresh task-owned workspace. Never discard the earlier candidate merely to resume.
