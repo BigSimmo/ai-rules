@@ -78,8 +78,8 @@ class Tests(unittest.TestCase):
             self.assertEqual(result,{'id':'synthetic_id'});self.assertEqual(count,1)
 
     def test_unknown_post_reservation_is_retained_and_not_retried(self):
-        # Exercise the installed guard without live admission, ledger or providers.
-        spec=importlib.util.spec_from_file_location('fixture_guard',r'C:\Users\joshs\LocalNotes\BasicMemory\curated-supermemory\runtime\guard.py')
+        # Exercise this versioned guard without live admission, ledger or providers.
+        spec=importlib.util.spec_from_file_location('fixture_guard',ROOT/'guard.py')
         guard=importlib.util.module_from_spec(spec);spec.loader.exec_module(guard)
         class Budget:
             state=None

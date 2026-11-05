@@ -719,7 +719,7 @@
     {
       "path": "C:\\Users\\joshs\\ai-rules\\.github\\workflows\\root-budget.yml",
       "role": "reviewed_local_control_dependency",
-      "sha256": "2ff5ef338b56d123ed3bf1a47da3b606db87023a6d26b5f0eb8d8ae14e91a49c"
+      "sha256": "4fa50d6a790cf4c8d2319de4b4a7daefb8ebe887e441d612f2ba06985e055487"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\approval_provenance.py",
@@ -799,7 +799,7 @@
     {
       "path": "C:\\Users\\joshs\\ai-rules\\curated-memory\\tests\\test_deadline.py",
       "role": "reviewed_local_control_dependency",
-      "sha256": "caddaa7f06454ecc2d68bd52eec01976875d3225c28c9076bb7b0e23e2074ba0"
+      "sha256": "a1db4932d6a0ba7d6b4567c08e02127735db4e92f66c3943124cfdc43636451a"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\curated-memory\\tests\\test_recall_scope.py",
