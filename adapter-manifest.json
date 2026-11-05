@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "3541e47b2854682c8a29acd2adbba75c410a2235390d95c2ee28345fa22c5aae",
+    "sha256": "007be9f43f99ce2235b1829e713de6b37e63afdcc2850c94ae37edf011b6ecee",
     "core_sha256": "e4ba144583e06b63f7a82fdb48555bbb9d31b92913158eda58a5d7e2978a6886",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "53af0f19b0e13fec4fa3a1b25a421fbdae6f071f6599493bceb1078033825062",
+    "detail_sha256": "f7328ad4757e816aefd3a50d68ecaf9bd645cef5b57adaa883e5b06231d454c1",
     "last_source_hash_recorded_utc": "2026-10-27T05:04:51.632855+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -238,8 +238,8 @@
       "shared_block_sha256": "c98d0a9ef986c529095b1d7962fb4692493b5a388f270dfbd340ba74c8164786",
       "project_override_policy": "Within host hierarchy and explicit request; applicable project safeguards and product-specific authority remain binding; no account/security permission rules copied into master. Supported User Rules UI plus project rules; Agent Chat scope, not Tab/Inline.",
       "last_file_sync_verified_utc": "2026-10-03T15:55:44.486763+00:00",
-      "effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
-      "status": "manual activation pending",
+      "effective_loading_proof": "5 November 2026: existing local User Rule saved and reopened; exact maintained source equality after terminal whitespace trimming. Fresh Agent/session loading and existing-chat adoption remain unverified.",
+      "status": "GUI User Rule saved and reopened; fresh Agent loading unverified",
       "program_path": "C:\\Users\\joshs\\AppData\\Local\\Programs\\cursor\\resources\\app\\bin\\cursor.cmd",
       "program_route_note": "Named PATH lookup2026-10-01; shim path is not a GUI/model-loading proof.",
       "previous_loading_proof": "Refreshed paste snapshot only; UI paste/fresh Agent chat pending",
@@ -248,7 +248,17 @@
       "cli_route": "Installed cursor-agent2026.07.23-e383d2b: project/ancestor native rules; no supported universal global instruction-file route established",
       "token_economy_review_receipt": "C:\\Users\\joshs\\ai-rules\\archive\\backup-token-economy-review-20261003T154754Z\\after.json",
       "token_economy_review_loading_scope": "File/generated-block equality only; fresh GUI/model loading unverified. Codex offline CLI proof is recorded separately.",
-      "last_verified": "2026-10-14T11:30:00Z"
+      "last_verified": "2026-11-05T02:44:19.072Z",
+      "previous_effective_loading_proof": "Current 3 October 2026 amendment: maintained local source/managed-file equality verified only. Earlier loading receipts remain dated evidence for their recorded source/core hashes; fresh native session loading/compliance and GUI activation of this amendment are unverified.",
+      "current_gui_installation": {
+        "verified_utc": "2026-11-05T02:44:19.072Z",
+        "source_file_sha256": "e4ba144583e06b63f7a82fdb48555bbb9d31b92913158eda58a5d7e2978a6886",
+        "observed_trimmed_sha256": "b22e8f865ba7bda1de57850ae976624112b01a8ee63c2e9bb522c8231ca07c25",
+        "text_equal_after_terminal_whitespace_trim": true,
+        "receipt": "C:\\Users\\joshs\\Documents\\Codex\\2026-11-03\\please-can-you-review-the-scoped\\evidence\\cursor-native-rule-install.json",
+        "fresh_agent_loading_verified": false,
+        "other_version_hash_fields": "Historical dated fields retained; this receipt binds the current GUI text"
+      }
     },
     {
       "client": "OpenChamber npm1.18.2",
@@ -295,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "3541e47b2854682c8a29acd2adbba75c410a2235390d95c2ee28345fa22c5aae"
+      "sha256": "007be9f43f99ce2235b1829e713de6b37e63afdcc2850c94ae37edf011b6ecee"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
@@ -303,7 +313,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "53af0f19b0e13fec4fa3a1b25a421fbdae6f071f6599493bceb1078033825062"
+      "sha256": "f7328ad4757e816aefd3a50d68ecaf9bd645cef5b57adaa883e5b06231d454c1"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -355,7 +365,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
-      "sha256": "aabbfa1d121a1fc7d18960b8c9005ef1b17b2ed309cf043a51d48e5fb33d0bb2"
+      "sha256": "3ae115e4e4a8ccb70afaa9f6bea9c572689b0ef5ce5fdf5aa71e8e4ee4cd18e1"
     },
     {
       "path": "D:\\Repos\\Caring-contacts\\AGENTS.md",
@@ -439,7 +449,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\public\\shared-context-and-memory.md",
-      "sha256": "74d7506c825e004c845176f53a0f981bea56f7616aee5c7baf0efd488ad48f85"
+      "sha256": "cc97941e23b0cd793511b841f3d2861855b9cd2e3b75e91e5ddbd0b69e3530c0"
     },
     {
       "path": "C:/Users/joshs/ai-rules/copy-manual-rules.ps1",
@@ -449,7 +459,7 @@
     {
       "path": "D:/Repos/Caring-contacts/docs/agents/shared-context-and-memory.md",
       "role": "repo_public_memory_reference",
-      "sha256": "db7d6620451aebf9f54d88be4074fac3659c1b195d4b74a1e4013da28380a7d6"
+      "sha256": "7b454bef2d716ceed4285420b6a30bddabaaa6ada85714f11c28bf281a86b4bf"
     },
     {
       "path": "D:/Repos/Communication/AGENTS.md",
@@ -459,7 +469,7 @@
     {
       "path": "D:/Repos/Communication/docs/agents/shared-context-and-memory.md",
       "role": "repo_public_memory_reference",
-      "sha256": "7a9f363a7e831d5ac7d9f2073761797000f72ca3b3dd1220e337e69f3fc546dd"
+      "sha256": "46d4c65fb3052bde3fa6e0dcd6c4cd47a3be7ad97f2e9cf5088c09c98b6c8f98"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\codex-subagent-allocation.md",
@@ -534,7 +544,7 @@
     {
       "path": "D:/Repos/Database/docs/agents/shared-context-and-memory.md",
       "role": "repo_public_memory_reference",
-      "sha256": "f4eadefd1e84af9281954fee81bdb573d63f7768dd542ef6555f9e385012c828"
+      "sha256": "23c4366c1fc3736efae98784c2ae009b0d04603bbc572be18aaa51bb1e9d1c20"
     },
     {
       "path": "D:/Repos/Ward-Flow/AGENTS.md",
@@ -544,7 +554,7 @@
     {
       "path": "D:/Repos/Ward-Flow/docs/agents/shared-context-and-memory.md",
       "role": "repo_public_memory_reference",
-      "sha256": "2afda83c24586179b4b17eaacf9306fb0925b9162012aa95e90a2d41ac2772ec"
+      "sha256": "72a23e7eb8ff100f0235e9cd724dfe6418d64d7464bff56889897350bea1b9d2"
     },
     {
       "path": "D:/Repos/Communication/CLAUDE.md",
@@ -609,7 +619,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
-      "sha256": "d7ef8b29183d6e0811679f6451dc028b201bbf85f836081fb99f23d1378c9901"
+      "sha256": "044c41b3e78c3f9b56bf3e005fc2dc2d19a9a15fc5fa1e2679b9c43113424c7d"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-guard-envelopes.mjs",
@@ -686,7 +696,7 @@
   ],
   "loading_gaps": [
     "Fresh GUI/model compliance remains unverified on most platforms; current-core loading proved separately in Codex offline CLI and Claude Code /context. Open sessions may cache earlier rules.",
-    "Cursor User Rules manual paste pending",
+    "Cursor User Rule saved/reopened 5 November 2026; fresh Agent loading and existing-chat adoption unverified",
     "MAINTENANCE.md records an Antigravity native loading observation on 14 October 2026; the original hash-bound receipt was not available in this repair. Current amended source loading and compliance remain unverified.",
     "Hermes root SOUL adapter installed and core-equal; fresh native sessions and running-process activation remain unverified. The hermes-local and supermemory-pilot profiles were removed from sync and tracking on 31 Oct 2026 (unused); their SOUL.md copies are no longer maintained.",
     "Grok vendor/loader unverified; Qwen/Kimi/Zcode/MiniMax/Devin local or hosted identity/loader unverified",
@@ -1043,7 +1053,7 @@
     "approved_public_sha256": "822379b8f63a3674e949684a5cbffec2ad5a0fd21b9fd6d3b193c517ac934883",
     "reviewed_private_sections_sha256": {
       "core": "e4ba144583e06b63f7a82fdb48555bbb9d31b92913158eda58a5d7e2978a6886",
-      "detail": "d804ce80bd75d80b5782517067ac4c5dcf6fdbee21c9681f1c896a9dd7611e03"
+      "detail": "55675c14e2277ecd8246029d45f5503bd118f8cb0af97b9abe7550a4636a7c7e"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1054,12 +1064,12 @@
       {
         "section": "cloud",
         "output": "public/shared-context-and-memory.md",
-        "approved_sha256": "74d7506c825e004c845176f53a0f981bea56f7616aee5c7baf0efd488ad48f85"
+        "approved_sha256": "cc97941e23b0cd793511b841f3d2861855b9cd2e3b75e91e5ddbd0b69e3530c0"
       }
     ],
     "approved_previous_outputs_sha256": {
       "public/shared-working-rules.md": "922594cbc5f75d86f28fba37b3de46258a1c7109eda49dd12986eec1e10b38d8",
-      "public/shared-context-and-memory.md": "5571b23dfcbe9852f5ab67521f1cb026c9900110c714f1891ac8d2220152115e"
+      "public/shared-context-and-memory.md": "74d7506c825e004c845176f53a0f981bea56f7616aee5c7baf0efd488ad48f85"
     },
     "repair_review_20261017": {
       "source_sha256": "a641be0c6ffa7f62684d399848496e4376767264b54261a13ebf8e3b3e74e043",
@@ -1103,7 +1113,8 @@
         "b707d2dbeef3d3e714e5221a6f118e66d20da86c3d75a0d35ba0294ff2fcd59b",
         "16610f934c9b776848bfd21d582f33102bae0e192f3a592aa54c119b2a2c85fb",
         "443f73b387eb7bdf07115e6d895cd6992a352890e660f0750217c746fa7130f5",
-        "5571b23dfcbe9852f5ab67521f1cb026c9900110c714f1891ac8d2220152115e"
+        "5571b23dfcbe9852f5ab67521f1cb026c9900110c714f1891ac8d2220152115e",
+        "74d7506c825e004c845176f53a0f981bea56f7616aee5c7baf0efd488ad48f85"
       ]
     },
     "startup_consumer_repair_20261027": {
@@ -1336,7 +1347,7 @@
     "token_savings": "unknown; not measured",
     "next_action": "User signs in to isolated Chrome; then inspect/create/reuse correct Cloud environments, review/publish and run three bounded tasks; configure memory only through supported project-scoped authenticated routes."
   },
-  "last_updated": "2026-11-04",
+  "last_updated": "2026-11-05",
   "rules_review_upgrade_20261014": {
     "completed_utc": "2026-10-14T11:30:00Z",
     "backup_dir": "C:/Users/joshs/ai-rules/archive/backup-rules-review-20261014T111927Z",
@@ -1348,10 +1359,13 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-04T13:38:18Z",
-    "reviewed": "Cloud Hermes 2026-11-04: Josh-approved correction of stale cloud-commissioning sentence in the Hermes tool-specific role text outside generated blocks (commissioning established 4 Nov 2026, receipt coordination/cloud-activation-receipt.json); generated blocks unchanged.",
+    "utc": "2026-11-05T02:37:00Z",
+    "reviewed": "Q374 source/context alignment: existing owner guarded8prefix upgrades; parent verified8before-images,afterhashes,publicprefixes and byte-identical project addenda. Selectively enroll only4canonical installation contexts.",
     "recorded_changes": [
-      "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md: 5d40f70ad875 -> 1fc9c6638530"
+      "D:/Repos/Caring-contacts/docs/agents/shared-context-and-memory.md: db7d6620451a -> 7b454bef2d71",
+      "D:/Repos/Communication/docs/agents/shared-context-and-memory.md: 7a9f363a7e83 -> 46d4c65fb305",
+      "D:/Repos/Database/docs/agents/shared-context-and-memory.md: f4eadefd1e84 -> 23c4366c1fc3",
+      "D:/Repos/Ward-Flow/docs/agents/shared-context-and-memory.md: 2afda83c2458 -> 72a23e7eb8ff"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
