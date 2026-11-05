@@ -151,8 +151,8 @@ These fresh observations close the discovery and body-loading gap. The precise
 service/cache invalidation that caused recovery was not observed. No repeat
 installation, task-initiated restart, new assistant session, app server, access
 change or package mutation was needed. The root path, scan bounds and exact
-package bytes are now independently verified; automatic model selection and
-helper execution were not tested.
+package bytes are now independently verified. The final current-session workflow
+check below separately exercised skill selection and helper execution.
 
 One non-blocking source issue remains: the reviewed `agents/openai.yaml` declares
 product `api`, whereas this running version's
@@ -166,3 +166,42 @@ tag is not a demonstrated cause of the earlier omission. The exact reviewed
 five-file package remains intact. Correcting its source metadata requires a
 separately reviewed package revision; it was not authorised by the read-only
 diagnostic continuation. The standalone installer CLI remains read-only.
+
+## Final current-session workflow check
+
+The user separately authorised the deferred invocation test. An existing reviewer
+received a synthetic producer/consumer compatibility request without a skill
+name, discovered the installed catalog through supported list/read operations,
+and selected `check-contract-drift`. It reported that its earlier context named
+the broader `api-review`, but had not supplied this skill's name. This is an
+existing-session selection canary, not a blind fresh-chat guarantee or proof
+that every future request will select the same skill.
+
+`test-skill-invocation.py` then executed the actual installed helper with existing
+Python against eight task-owned synthetic contracts. It pins the reviewed helper
+hash, holds all five installed files read-only, writes only a new evidence
+directory, checks verdicts as well as exit status, and confirms unchanged package
+bytes afterward. It does not install, alter settings or invoke an external model.
+
+| Synthetic case | Expected and observed verdict | Exit |
+| --- | --- | --- |
+| Unchanged supported contract | compatible-within-supported-subset | 0 |
+| Accepted request enum expanded | compatible-within-supported-subset | 0 |
+| Response enum expanded | breaking | 0 |
+| Both enums expanded | breaking, response direction only | 0 |
+| Required request field added | breaking | 0 |
+| Operation removed | breaking | 0 |
+| Unsupported pattern constraint | manual-review-required | 0 |
+| Invalid empty enum | error | 2 |
+
+All eight passed. Producer revisions were synthetic v1/v2 and the affected
+consumer was synthetic v1. The old request `queued` stays accepted; new response
+`active` violates the old consumer's `[queued]` enum. The test makes no transport,
+authentication, generated-client, real-service or deployment claim.
+
+To repeat deliberately, supply `--skill-root <absolute-installed-root>`,
+`--evidence <new-absolute-directory>` and `--expected-helper-sha256
+<reviewed-hash>` to `python -B test-skill-invocation.py`. Existing evidence is
+refused, so an uncertain run must be inspected rather than silently repeated.
+The authorised installed helper hash for this run was
+`91cb00faabce47a5af36503af0eb128bb435d66033f1a4ece963ffb824bd1b77`.
