@@ -1,10 +1,13 @@
 """Cooperative operator-attested Ward fetch admission; no network or credential access.
 
-The same-account store is trusted configuration, not authenticated human evidence.
-Registration records an operator's reviewed attestation; native metadata proves only
-primary-session placement. This module never derives permission from approval prose.
+Existing version 1 admissions remain trusted operator configuration. New version 2
+operator admissions require independently resolved direct native user evidence for
+an exact scope digest. Same-account native files and the store remain mutable; this
+is cooperative evidence binding, never signed or tamperproof authorization.
 """
 import argparse
+import hashlib
+from approval_provenance import verify as verify_native_approval
 from contextlib import closing
 import datetime as dt
 import json
@@ -159,12 +162,12 @@ def command_options(checkout):
 def validate(receipt, *, now=None, native=native_primary, inspect=repository):
     if not isinstance(receipt, dict) or set(receipt) != KEYS:
         raise ValueError('receipt schema')
-    if type(receipt['schemaVersion']) is not int or receipt['schemaVersion'] != 1 or receipt['kind'] != 'operator-attestation':
+    if type(receipt['schemaVersion']) is not int or receipt['schemaVersion'] not in {1, 2} or receipt['kind'] != 'operator-attestation':
         raise ValueError('receipt version')
     if not isinstance(receipt['actorSessionId'], str) or not UUID.fullmatch(receipt['actorSessionId']):
         raise ValueError('invalid actor session')
     reference = receipt['approvalReference']
-    if not isinstance(reference, str) or not 1 <= len(reference) <= 256 or any(ord(c) < 32 for c in reference):
+    if receipt['schemaVersion'] == 1 and (not isinstance(reference, str) or not 1 <= len(reference) <= 256 or any(ord(c) < 32 for c in reference)):
         raise ValueError('approval reference required')
     spending = receipt['spending']
     if not isinstance(spending, dict) or set(spending) != {'newBillableRunsApproved', 'maxAdditionalSpendUsd'} or spending['newBillableRunsApproved'] is not False or type(spending['maxAdditionalSpendUsd']) is not int or spending['maxAdditionalSpendUsd'] != 0:
@@ -207,17 +210,48 @@ def store_records(value):
     return value['approvals']
 
 
+def scope_digest(receipt):
+    """All admitted scope fields are pinned; the native reference is separate."""
+    scope = {key: value for key, value in receipt.items() if key != 'approvalReference'}
+    raw = json.dumps(scope, sort_keys=True, separators=(',', ':'), ensure_ascii=True)
+    return hashlib.sha256(raw.encode('utf-8')).hexdigest()
+
+
+def approval_text(receipt):
+    return 'Approve Ward Flow provider-read scope sha256:' + scope_digest(receipt) + '.'
+
+
+def review_approval(receipt, *, now=None, verify=None):
+    """Cooperative native evidence binding, not a signed authorization boundary."""
+    if receipt.get('schemaVersion') != 2 or receipt.get('kind') != 'operator-attestation':
+        raise ValueError('new operator registration requires version 2 evidence')
+    reference = receipt['approvalReference']
+    evidence = (verify or verify_native_approval)(reference)
+    now = now or dt.datetime.now(dt.timezone.utc)
+    issued, expires = timestamp(receipt['issuedAt']), timestamp(receipt['expiresAt'])
+    approved = timestamp(evidence.timestamp)
+    if evidence.session_id != receipt['actorSessionId']:
+        raise ValueError('native approving actor mismatch')
+    if evidence.text != approval_text(receipt):
+        raise ValueError('native approval does not bind this exact scope')
+    if not issued <= approved <= issued + dt.timedelta(minutes=20) or not approved <= now < expires:
+        raise ValueError('native approval outside scope window')
+    return evidence
+
+
 def register(receipt):
     validate(receipt)
-    if os.environ.get('CODEX_THREAD_ID') and os.environ['CODEX_THREAD_ID'] != receipt['actorSessionId']:
-        raise ValueError('actor host session mismatch')
+    # Resolve native evidence independently before any store/lock mutation.
+    review_approval(receipt)
+    if os.environ.get('CODEX_THREAD_ID') != receipt['actorSessionId']:
+        raise ValueError('current actor host session required')
     actor_native_cwd(receipt['actorSessionId'])
     def amend(previous):
         approvals = [row for row in previous if row.get('subjectSessionId') != receipt['subjectSessionId']]
         if len(approvals) >= 32:
             raise ValueError('store full')
         return approvals + [receipt]
-    update_store(amend)
+    update_store(amend, reject_scope=scope_digest(receipt))
 
 
 def revoke(subject, actor=None):
@@ -228,10 +262,51 @@ def revoke(subject, actor=None):
     if not actor or (host_actor and host_actor != actor):
         raise ValueError('current actor required')
     actor_native_cwd(actor)
-    update_store(lambda previous: [row for row in previous if row.get('subjectSessionId') != subject])
+    update_store(lambda previous: [row for row in previous if row.get('subjectSessionId') != subject], revoke_subject=subject)
 
 
-def update_store(amend):
+def revocation_path():
+    # Derived dynamically so isolated fixture stores never touch a live sidecar.
+    return STORE.with_name(STORE.stem + '.revoked-scopes.json')
+
+
+def revocations(*, now=None):
+    path = revocation_path()
+    value = load_json(path) if path.exists() or path.is_symlink() else {'schemaVersion': 1, 'revokedScopes': {}}
+    if not isinstance(value, dict) or set(value) != {'schemaVersion', 'revokedScopes'} or type(value['schemaVersion']) is not int or value['schemaVersion'] != 1:
+        raise ValueError('revocation sidecar schema')
+    revoked = value['revokedScopes']
+    if not isinstance(revoked, dict) or any(not isinstance(k, str) or not re.fullmatch('[0-9a-f]{64}', k) for k in revoked):
+        raise ValueError('revoked scope schema')
+    now = now or dt.datetime.now(dt.timezone.utc)
+    return {key: expires for key, expires in revoked.items() if timestamp(expires) > now}
+
+
+def atomic_json(path, value):
+    # Caller holds the existing global STORE lock. Existing paths cannot alias.
+    canonical(str(path.parent))
+    if path.exists() or path.is_symlink():
+        canonical(str(path))
+        if path.is_symlink() or not path.is_file():
+            raise ValueError('invalid destination')
+    raw = json.dumps(value, indent=2) + '\n'
+    if len(raw.encode('utf-8')) > MAX_BYTES:
+        raise ValueError('store too large')
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as target:
+            temporary = Path(target.name)
+            target.write(raw)
+            target.flush()
+            os.fsync(target.fileno())
+        os.replace(temporary, path)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def update_store(amend, *, reject_scope=None, revoke_subject=None):
     ancestor = STORE.parent
     while not ancestor.exists():
         ancestor = ancestor.parent
@@ -239,29 +314,31 @@ def update_store(amend):
     STORE.parent.mkdir(parents=True, exist_ok=True)
     canonical(str(STORE.parent))
     lock = STORE.with_suffix('.lock')
-    temporary = None
-    # Exclusive lock; never delete another process's lock or retry uncertain writes.
+    # Same global lock as the legacy helper; never retry uncertain writes.
     owned_lock = lock.open('x', encoding='utf-8')
     try:
-        previous = store_records(load_json(STORE)) if STORE.exists() else []
+        stored = load_json(STORE) if STORE.exists() else {'schemaVersion': 1, 'approvals': []}
+        previous = store_records(stored)
         if any(not isinstance(row, dict) for row in previous):
             raise ValueError('malformed existing approval')
+        revoked = revocations()
+        if reject_scope in revoked:
+            raise ValueError('scope previously revoked')
+        if revoke_subject is not None:
+            now = dt.datetime.now(dt.timezone.utc)
+            for row in previous:
+                if row.get('subjectSessionId') == revoke_subject and row.get('schemaVersion') == 2:
+                    expires = row.get('expiresAt')
+                    if timestamp(expires) > now:
+                        revoked[scope_digest(row)] = expires
         approvals = amend(previous)
         if len(approvals) > 32:
             raise ValueError('store full')
-        raw = json.dumps({'schemaVersion': 1, 'approvals': approvals}, indent=2) + '\n'
-        if len(raw.encode()) > MAX_BYTES:
-            raise ValueError('store too large')
-        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=STORE.parent, delete=False) as target:
-            temporary = Path(target.name)
-            target.write(raw)
-            target.flush()
-            os.fsync(target.fileno())
-        os.replace(temporary, STORE)
-        temporary = None
+        # Durable tombstones FIRST. A crash before grant removal still denies
+        # strong readers. Legacy top-level grant schema stays byte-compatible.
+        atomic_json(revocation_path(), {'schemaVersion': 1, 'revokedScopes': revoked})
+        atomic_json(STORE, {'schemaVersion': 1, 'approvals': approvals})
     finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
         owned_lock.close()
         lock.unlink()
 
@@ -303,6 +380,10 @@ def decide(payload, *, approvals=None, native=native_primary, inspect=repository
         if len(matching) != 1:
             return False
         receipt = validate(matching[0], now=now, native=native, inspect=inspect)
+        if receipt['schemaVersion'] == 2:
+            if scope_digest(receipt) in revocations(now=now):
+                return False
+            review_approval(receipt, now=now)
         return canonical(receipt['cwd']) == cwd and isinstance(command, str) and command in receipt['allowedCommands']
     except Exception:
         return False
@@ -312,6 +393,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='mode', required=True)
     sub.add_parser('decide')
+    prepare_parser = sub.add_parser('prepare')
+    prepare_parser.add_argument('--receipt', required=True)
     register_parser = sub.add_parser('register')
     register_parser.add_argument('--receipt', required=True)
     revoke_parser = sub.add_parser('revoke')
@@ -324,6 +407,16 @@ def main():
         except Exception:
             result = False
         print('true' if result else 'false')
+    elif args.mode == 'prepare':
+        try:
+            receipt = validate(load_json(args.receipt))
+            if receipt['schemaVersion'] != 2 or receipt['kind'] != 'operator-attestation':
+                raise ValueError('version 2 operator scope required')
+            print(json.dumps({'scope': {k: v for k, v in receipt.items() if k != 'approvalReference'},
+                              'scopeDigest': scope_digest(receipt), 'requiredNativeUserText': approval_text(receipt)}, indent=2))
+        except Exception:
+            print('Scope preparation refused; no store changes made.', file=sys.stderr)
+            return 1
     elif args.mode == 'revoke':
         try:
             revoke(args.subject_session, args.actor_session)
@@ -337,7 +430,7 @@ def main():
         except Exception:
             print('Registration refused; validate reviewed operator receipt and native metadata.', file=sys.stderr)
             return 1
-        print('Registered cooperative operator attestation; not native approval authentication.')
+        print('Registered exact native-user scope binding; cooperative, not signed authorization.')
     return 0
 
 
