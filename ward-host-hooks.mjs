@@ -169,6 +169,12 @@ function publicationRecords(command,depth=0,shell='bash') {
         else i++;
       }
       if(tokens[i]==='push')records.push({kind:'git',directory,qualificationInvalid:alternateRepository||directories!==1});
+      if(['fetch','pull','clone','ls-remote'].includes(tokens[i]) ||
+         (tokens[i]==='remote'&&tokens[i+1]==='update') ||
+         (tokens[i]==='submodule'&&tokens.slice(i+1).includes('update'))) {
+        const wardTarget=tokens.slice(i+1).some(value=>githubRepository(value,true)?.toLowerCase()==='bigsimmo/ward-flow');
+        records.push({kind:'git',read:true,wardTarget,directory,qualificationInvalid:alternateRepository||directories!==1});
+      }
     }
     if(program==='gh') {
       const arguments_=tokens.slice(i+1), selectors=[], positionals=[];
@@ -196,12 +202,21 @@ function publicationRecords(command,depth=0,shell='bash') {
         if(['--help','-h'].includes(value)){help=true;continue;}
         if(!value.startsWith('-'))positionals.push(value);
       }
-      if(pr>=0&&Object.hasOwn(valueFlags,operation)&&!help) {
+      const readOperation = (pr>=0&&['view','list','status','checks','diff'].includes(operation)) ||
+        (arguments_[0]==='issue'&&['view','list','status'].includes(arguments_[1])) ||
+        (arguments_[0]==='repo'&&arguments_[1]==='view') ||
+        (arguments_[0]==='run'&&['view','list','watch','download'].includes(arguments_[1]));
+      const publication=pr>=0&&Object.hasOwn(valueFlags,operation);
+      // Unsupported gh operations are provider contact, not an approved read.
+      // In particular api -X/--method and issue/repo writes cannot borrow a
+      // trusted read grant. The publication path keeps its existing checks.
+      if(!help) {
         const hostQualified=typeof selectors[0]==='string'&&(selectors[0].startsWith('github.com/')||selectors[0].startsWith('https://github.com/'));
         const repository=selectors.length===1&&hostQualified?githubRepository(selectors[0]):null;
         // A PR URL can override a --repo selector. Reject conflicting or unparseable URLs.
         const urlTargets=positionals.filter(value=>/^https?:\/\//i.test(value)).map(value=>/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/[0-9]+\/?$/.exec(value)?.[1]??null);
-        records.push({kind:'github',repository,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
+        const wardTarget=arguments_.some(value=>/^(?:\/)?repos\/BigSimmo\/Ward-Flow(?:\/|$)/i.test(value)||githubRepository(value,true)?.toLowerCase()==='bigsimmo/ward-flow');
+        records.push({kind:'github',...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
       }
     }
     if(['bash','sh','powershell','pwsh','cmd'].includes(program)) {
@@ -224,7 +239,7 @@ function publicationRecords(command,depth=0,shell='bash') {
   return environmentSelector?records.map(record=>({...record,qualificationInvalid:true})):records;
 }
 export function publicationCommand(command,depth=0,shell='bash') {
-  return publicationRecords(command,depth,shell).length>0;
+  return publicationRecords(command,depth,shell).some(record=>!record.read);
 }
 function boundaryInput(payload,host) {
   const tool=payload.tool_name??payload.toolName; const value=payload.tool_input??payload.toolInput;
@@ -247,7 +262,7 @@ function boundaryInput(payload,host) {
   const unsupported=shell&&(typeof command!=='string'||command.length>64_000);
   return {tool,command:unsupported?'':command,shell,shellKind,shellKinds,unsupported,cwd:input.workdir??input.cwd??payload.cwd??process.cwd()};
 }
-export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIdentity,environment=process.env,permitsRailway=()=>false,permitsSupabase=()=>false}={}) {
+export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIdentity,environment=process.env,permitsRailway=()=>false,permitsSupabase=()=>false,permitsProviderRead=()=>false}={}) {
   if(!payload)return null;const input=boundaryInput(payload,host);if(!input)return null;
   const rawInput=payload.tool_input??payload.toolInput;
   const dirs=[input.cwd];for(const m of input.command.matchAll(/(?:\bgit\s+-C|\bcd)\s+("[^"]+"|'[^']+'|\S+)/g)){if(dirs.length>=4)break;dirs.push(m[1].replace(/^["']|["']$/g,''));}
@@ -264,7 +279,13 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   }
   if(input.shell) {
     const rawCalls = input.shellKinds.flatMap(kind=>providerCommands(input.command, kind));
-    const readOnlySupabase = call => call.program === 'supabase' && ['--help','-h','--version','-v','status','migration'].includes(call.tokens[0]) && !call.tokens.some(t => ['up','repair','new','squash','delete','create','push','reset'].includes(t));
+    // Permission concerns provider contact, not merely mutation. A linked/remote
+    // migration list can be read-only and still require explicit authority.
+    const readOnlySupabase = call => call.program === 'supabase' && (
+      ['--help','-h','--version','-v'].includes(call.tokens[0]) ||
+      (!call.tokens.some(t => /^(?:--linked|--db-url|--project(?:-ref|-id)?)(?:=|$)/.test(t)) &&
+       (call.tokens[0]==='status' || (call.tokens[0]==='migration'&&call.tokens[1]==='list'&&call.tokens.includes('--local'))))
+    );
     const calls = rawCalls.filter(call => !readOnlySupabase(call));
     const targetsWard = calls.some(call => call.program === 'supabase' && call.tokens.some((token,index) =>
       /^(?:--project-ref|--project-id|--project)=zakzoemeedfepxcstsou$/.test(token) ||
@@ -272,7 +293,23 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
     if(calls.length && (targetsWard || ward())) return PROVIDER_DENIAL;
   }
   if(!input.shell)return null;
-  const publications=input.shellKinds.flatMap(kind=>publicationRecords(input.command,0,kind));
+  const operations=input.shellKinds.flatMap(kind=>publicationRecords(input.command,0,kind));
+  const reads=operations.filter(record=>record.read);
+  const wardReads=reads.filter(record=>record.wardTarget || ward() ||
+    (record.directory&&identity(record.directory).ward) ||
+    (record.repository&&record.repository.toLowerCase()==='bigsimmo/ward-flow'));
+  if(wardReads.length) {
+    const selectors=/^(?:GIT_(?:DIR|WORK_TREE|COMMON_DIR|NAMESPACE|CONFIG(?:_[A-Z0-9_]+)?)|GH_(?:HOST|REPO))$/i;
+    const competing=Object.entries(environment).some(([key,value])=>value!==undefined&&value!==''&&selectors.test(key));
+    const qualified=record=>record.grantable!==false && !record.qualificationInvalid && (record.kind==='git'
+      ? record.directory&&identity(record.directory).known
+      : record.repository&&(repositoryIdentity?repositoryIdentity(record.repository):verifiedPublicationRepository(record.repository,input.cwd,identity)).known);
+    // This trusted in-process callback has no model argument or environment-flag
+    // equivalent. No CLI read grant is installed by default. A publication
+    // assertion cannot grant separate provider-read authority.
+    if(competing||!wardReads.every(qualified)||!permitsProviderRead(payload,wardReads))return PROVIDER_DENIAL;
+  }
+  const publications=operations.filter(record=>!record.read);
   if(!publications.length)return null;
   const known=value=>value?.known===true||(value?.known===undefined&&value?.ward===true);
   const repositorySelectors=/^(?:GIT_(?:DIR|WORK_TREE|COMMON_DIR|NAMESPACE|CONFIG(?:_[A-Z0-9_]+)?)|GH_(?:HOST|REPO))$/i;

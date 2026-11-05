@@ -7,11 +7,14 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 BASH = Path('C:/Program Files/Git/bin/bash.exe')
-fixture = Path(tempfile.mkdtemp(prefix='codex-subagent-sync-'))
+fixture_base = ROOT / 'implementation/sync-fixtures'
+fixture_base.mkdir(parents=True, exist_ok=True)
+fixture = Path(tempfile.mkdtemp(prefix='codex-subagent-sync-', dir=fixture_base))
 source = fixture / 'rules'
 home = fixture / 'home'
 source.mkdir()
-shutil.copyfile(ROOT / 'sync.sh', source / 'sync.sh')
+for name in ('sync.sh', 'sync_delivery.py', 'sync-contract.json'):
+    shutil.copyfile(ROOT / name, source / name)
 (source / 'codex-subagent-rule.md').write_text('CANONICAL POLICY\n', encoding='utf-8')
 (source / 'core.md').write_text('SHARED CORE\n', encoding='utf-8')
 (source / 'working-rules.md').write_text('SHARED REFERENCE\n', encoding='utf-8')
