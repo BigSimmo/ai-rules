@@ -189,6 +189,58 @@ def publish_file_no_replace(stream, target):
         raise ctypes.WinError(error)
 
 
+class CoordinatedOwner:
+    """Hold a retained exact-target ownership record at the coordinator's path.
+
+    Cooperating callers must use the SAME record path, independently of scratch.
+    This is an ownership reservation, not authority or adversarial isolation.
+    """
+    def __init__(self, path, target, owner):
+        self.path, self.target = absolute(path), absolute(target)
+        if not isinstance(owner, str) or not owner.strip() or len(owner) > 200:
+            raise Rejected('explicit bounded coordinator owner required')
+        if self.path.is_relative_to(self.target):
+            raise Rejected('coordinator record must be outside the installation target')
+        self.owner = owner
+        self._stack = None
+
+    def __enter__(self):
+        if os.name != 'nt' or self._stack is not None:
+            raise Rejected('new Windows coordinator context required')
+        stack = ExitStack()
+        try:
+            pin_chain(self.path.parent, stack, {})
+            data = (json.dumps({'format': 'skill-owner-v1', 'owner': self.owner,
+                                'target': os.path.normcase(str(self.target)),
+                                'reservation': uuid.uuid4().hex}, sort_keys=True) + '\n').encode('utf-8')
+            with self.path.open('xb') as f:
+                f.write(data); f.flush(); os.fsync(f.fileno())
+            self._spec = {'sha256': digest(data), 'size': len(data)}
+            self._stream = locked_file(self.path, stack)
+            verified_read(self._stream, self._spec)
+            self._identity = identity(msvcrt.get_osfhandle(self._stream.fileno()))
+            self._stack = stack
+            self.check()
+            return self
+        except BaseException:
+            self._stack = None
+            stack.close()
+            raise
+
+    def check(self):
+        if self._stack is None:
+            raise Rejected('coordinator reservation is not held')
+        verified_read(self._stream, self._spec)
+        with ExitStack() as stack:
+            h = opened(self.path, stack, READ_ATTRIBUTES, SHARE_READ | SHARE_WRITE | SHARE_DELETE)
+            if identity(h) != self._identity:
+                raise Rejected('coordinator record pathname identity changed')
+
+    def __exit__(self, *exc):
+        stack, self._stack = self._stack, None
+        return stack.__exit__(*exc)
+
+
 def install(source, target, scratch, expected, owner, ownership_check, *, before_marker=None,
             before_publish=None, after_publish=None):
     if os.name != 'nt':

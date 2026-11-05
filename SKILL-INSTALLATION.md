@@ -1,4 +1,4 @@
-# Create-only Windows skill installer (proposed, not commissioned)
+# Create-only Windows skill installer (coordinated publication)
 
 `skill_install.py` prepares reviewed UTF-8/LF files in a **new** skill directory
 and publishes `SKILL.md` last by an ordinary no-replace **file** rename. It never
@@ -25,6 +25,12 @@ The stable claim coordinates users of the same scratch directory; it is not a
 global lock, a security boundary or proof that another task released its claim.
 The Python API requires an actual coordinator callback from its caller. The CLI
 cannot install: it has no integration with the live ownership coordinator.
+
+`CoordinatedOwner` exclusively creates a retained owner/target reservation at one
+coordinator-supplied path, independently of installer scratch. Its native handle
+pins the record bytes and identity through the transaction. Acquisition refuses
+an existing reservation, and `check()` refuses use after the context closes.
+Every cooperating installer must use the same record path for that target.
 
 An unexpected insertion before the last scan prevents publication. An insertion
 after that scan is detected only by the post-publication check. The receipt then
@@ -65,13 +71,26 @@ The manifest example is illustrative. The callback-based Python API requires an
 integrator to recheck its actual ownership coordinator immediately before
 publication. `before_marker` provides a bounded controller checkpoint while
 handles remain held; `before_publish` and `after_publish` support synthetic
-fault injection. The test suite supplies synthetic owners, never live claims.
+fault injection. Bind the actual installation to the reserved target and owner:
+
+```python
+with CoordinatedOwner(coordinator_record, target, owner) as reservation:
+    result = install(source, reservation.target, scratch, reviewed_manifest,
+                     reservation.owner, reservation.check,
+                     before_marker=inspect_before_publication)
+```
+
+The coordinator record is metadata, not a permission grant. Its path and owner
+must come from the existing task's authorised coordination, and not from a new
+claim inferred from another owner's silence. The tests supply synthetic owners;
+the approved local installation described below used its actual retained task
+reservation and rechecked it at each installation checkpoint.
 
 `python -B skill_install.py --inspect-contract` reports the unmet guarantees
 without writes. A plain invocation refuses installation. No command-line flag
 can substitute for the missing coordinator or grant task authority.
 
-## Verification and remaining commissioning gates
+## Verification and observed installation
 
 Run `python -B test-skill-install.py -v -f` on Windows. Tests use only disposable
 synthetic files under `TEMP`, retained for inspection. They do not execute a skill
@@ -79,6 +98,9 @@ or call Codex/models. They cover exact-byte creation, source/support/entrypoint
 locks, existing targets and racing entrypoints, competing owners, interruption,
 honest post-publication failure, unexpected insertions, identity pins, hashes,
 frontmatter, path aliases, overlap and native junction rejection.
+The 29-test suite also covers retained exact-target reservations, competing
+acquisition independently of scratch, held-record mutation/substitution refusal,
+invalid reservations and checks after release.
 
 Codex's installed package metadata reports `0.163.0`. In the public matching tag
 `rust-v0.163.0`, `codex-rs/ext/skills/src/loader/discovery.rs` selects files named
@@ -89,9 +111,32 @@ This supports the marker design at source level; it does not prove the running
 client's cache, discovery, implicit selection or helper execution. See the
 [matching source](https://github.com/openai/codex/blob/rust-v0.163.0/codex-rs/ext/skills/src/loader/discovery.rs).
 
-Before commissioning, resolve whether cooperating-owner coordination is accepted
-in place of adversarial directory isolation. Then independently verify native
-discovery before/after the marker and successful body loading using supported
-list/read operations. No fresh model session, app server or skill execution is
-needed or implied by this proposal. A cached registry is a reported loading gap,
-never a reason to reinstall or change access settings.
+On 5 November 2026 the user explicitly accepted cooperating-owner coordination
+and the possibility of detecting concurrent additions after marker publication.
+A task-owned controller then installed the one reviewed five-file
+`check-contract-drift` package from revision
+`9dad109c972b64b8ef723d82dbe409ca2103e7e9` (11,860 bytes) under the existing user
+skill root. All installed hashes matched the unchanged source. The controller
+derived its target and owner from the held reservation; no helper, model, app
+server, permission or unrelated skill/settings changes were used.
+
+Before publishing `SKILL.md`, the supported native registry omitted this package
+while the four support files were present. The first full post-publication scan
+still omitted it, and a direct supported skill read reported `skill package is
+not available`. This is a remaining catalog/body-loading gap, not proof that the
+installed files failed. No disabling skill-specific configuration was found.
+The existing app's supported Skills Refresh control was then used without
+starting a new session or changing settings. The Skills view remained on
+`Loading skills…` with Refresh disabled, while the sidebar reported
+`Failed to load plugins`. A subsequent complete 35-page registry read still had
+691 entries and no exact-name match. The direct body read was not repeated after
+`skill package is not available`; no new availability evidence justified it.
+The registry also reported three pre-existing missing plugin capability roots;
+their relationship to this loading failure is unproven. No plugin was removed,
+reinstalled or reconfigured. Detailed observations are in the local task receipt.
+
+Successful future loading must be observed separately; file hashes and the public
+loader source do not prove model selection or helper execution. The standalone
+CLI remains read-only. A cached or unavailable registry is never a reason to
+reinstall, add a duplicate root or change access settings. No fresh assistant
+session is requested by this installation.

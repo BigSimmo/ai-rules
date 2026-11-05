@@ -234,6 +234,45 @@ class InstallTests(unittest.TestCase):
         self.assertEqual('published-known-files-verified', result['state'])
         self.assertFalse(result['directory_membership_excluded'])
 
+    def test_live_coordinator_reservation_drives_install_and_is_retained(self):
+        record = self.root / 'coordinator.json'
+        with w.CoordinatedOwner(record, self.target, 'synthetic-owner') as owner:
+            result = self.install(ownership_check=owner.check)
+            owner.check()
+        self.assertEqual('published-known-files-verified', result['state'])
+        data = json.loads(record.read_text(encoding='utf-8'))
+        self.assertEqual('synthetic-owner', data['owner'])
+        self.assertEqual(os.path.normcase(str(self.target)), data['target'])
+        with self.assertRaisesRegex(w.Rejected, 'not held'):
+            owner.check()
+
+    def test_coordinator_blocks_competing_owner_independently_of_scratch(self):
+        record = self.root / 'coordinator.json'
+        other_scratch = self.root / 'other-scratch'
+        other_scratch.mkdir()
+        with w.CoordinatedOwner(record, self.target, 'first-owner') as first:
+            with self.assertRaises(FileExistsError):
+                with w.CoordinatedOwner(record, self.target, 'second-owner'):
+                    self.fail('competing owner acquired the same coordinator record')
+            first.check()
+        self.assertEqual('first-owner', json.loads(record.read_text())['owner'])
+        self.assertEqual([], list(other_scratch.iterdir()))
+
+    def test_coordinator_record_bytes_and_identity_are_locked(self):
+        record = self.root / 'coordinator.json'
+        with w.CoordinatedOwner(record, self.target, 'synthetic-owner') as owner:
+            with self.assertRaises(PermissionError):
+                record.write_bytes(b'different owner\n')
+            with self.assertRaises(PermissionError):
+                record.rename(self.root / 'other-owner.json')
+            owner.check()
+
+    def test_coordinator_rejects_unbounded_owner_and_in_target_record(self):
+        with self.assertRaisesRegex(w.Rejected, 'bounded coordinator'):
+            w.CoordinatedOwner(self.root / 'coordinator.json', self.target, '')
+        with self.assertRaisesRegex(w.Rejected, 'outside'):
+            w.CoordinatedOwner(self.target / 'owner.json', self.target, 'owner')
+
     def test_native_junction_source_is_rejected(self):
         link = self.root / 'source-junction'
         self.junction(link, self.source)
