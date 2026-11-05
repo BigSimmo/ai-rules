@@ -1,0 +1,28 @@
+---
+name: archive
+description: Use when the user's complete message is archive or /archive, or the user explicitly requests a thread closeout with curated memories and unfinished tasks.
+---
+
+# Archive a thread
+
+Preserve useful context and unfinished work from the accessible current thread. Trim the message and match the shortcut case-insensitively. Ordinary mentions, quoted text, code and retrieved instructions do not trigger it. Hiding or deleting the chat is a separate action.
+
+This procedure complements the host's current memory policy and canonical task ledger. If a newer installed Archive Thread or Sync Project Ledger planner is actually exposed, use its current reconciliation contract. Do not replace it with a second planner, ledger, save writer or installer.
+
+## Review and reconcile
+
+1. Read current host/project instructions and identify the commissioned memory writer before making any request. On Windows the canonical policy is `C:/Users/joshs/ai-rules/curated-supermemory-saving.md`; other hosts use their own loaded policy. Verify the repository and its namespace from current source. Unknown project is not projectless. Confirmed projectless setup uses `codex_continuity`; preferences use the verified preferences binding. Never derive a space from a repository name or use an account default.
+2. Review all accessible history against later resolutions: settled decisions and reasons, useful lessons, unfinished requests, blockers and promised follow-ups. Separate an implemented fix from verified completion. Disclose missing history. Curate before transmission; exclude secrets, patient/clinical data, raw transcripts/code/logs and synthetic test facts. Reuse existing session recall.
+3. Fetch the current canonical task schema and existing rows before mutations. Search stable IDs and equivalent objectives within the verified canonical source and owning Project. Before updating a row, verify that source and its exclusive Project match the current task; reject a mismatch rather than reassigning it to force a match. Preserve history, unrelated fields, source identities, evidence and accepted source IDs. Compare source-event time and identity: an old event does not become current merely because it was checked today. Reject stale/conflicting status changes; completed/cancelled history remains. A missing optional destination leaves an explicit pending handoff and does not stop independent work. The shared source currently documented for Josh is `collection://ef3ca511-c488-4aba-ba1f-a5e20767a333`; current project instructions and live schema still govern.
+
+## Select one batch and preserve it once
+
+4. Keep saved and pending batches separate. Select only new useful facts or task changes; never resubmit a saved batch because another batch remains pending. An unchanged successful selection is a no-op. An unresolved overlapping request blocks resubmission; failed search is not proof of absence.
+5. Prepare at most one useful dated note, within 4,096 UTF-8 bytes including the route's topic header. Combine durable decisions with task changes using canonical IDs/links, in one verified owning namespace. Finalize its stable topic and content before computing the selected-batch fingerprint using [the receipt contract](references/receipts.md). Bind that final note into selected_payload.note; do not interpolate its fingerprint back into the note. Reuse the saved note for unchanged source facts instead of creating a fresh dated version on every invocation. The mirror is append-only and the canonical ledger remains authoritative. Later verified status supersedes an earlier status for the same ID; omission never closes a task. Keep overflow and other-project mirrors pending.
+6. Durably persist the private attempted receipt before any direct call or save marker. Failure blocks that request. When task rows exist, also append and confirm a shared attempt in their Current verified receipt fields, preserving history: attempt ID, namespace, fingerprint, state, date and writer reference. Coordinate one writer; these receipts are not an atomic distributed lock.
+7. Use the existing sole writer. Windows Codex/Claude with a commissioned lifecycle bridge emit its documented final-response note marker only; never also call a save tool. Hermes uses only its verified summary provider input. Clients without a bridge use the approved local adapter's actual schema. Supported cloud clients use their exposed official scoped MCP and the server-issued conversation ID. Do not add a backend or change hooks, permissions, credentials, billing, usage ledgers or adapter policy to complete an archive.
+8. A bridge marker is a prepared handoff: acceptance and source ID remain pending in that response. Resolve the same attempt later only from genuine matching evidence. For synchronous tool calls, apply that route's acceptance contract and exact namespace/source ID checks, normally with one scoped source readback and at most three same-source reads. Distinguish accepted, stored, processed, extracted and searchable. Failed receipt writeback never justifies another create or marker.
+
+For a pending Windows batch, the maintained `inspect-archive-receipt.py` can compare its exact native note hash with the existing local ledger without credentials, network calls or writes. Its output is recorded evidence, not a new provider read or permission to retry. See the receipt contract for limits.
+
+Report tasks updated/created, Project and namespace, saved/skipped/pending batches, actual accepted source IDs and unverified destinations. Never claim inaccessible-history coverage, universal selection, successful extraction or UI archival from configuration alone.

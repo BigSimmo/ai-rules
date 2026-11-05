@@ -1,0 +1,54 @@
+#!/usr/bin/env node
+// Maintained source for ~/.codex/hooks/archive-trigger.mjs. No remote writes.
+// Exact user shortcuts only. A match selects a procedure, never grants authority.
+import {readFileSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
+
+const SHORTCUT = /^\s*(?:archive|archivise)(?:\s+(?:this|the|our)\s+(?:conversation|chat))?[.!]?\s*$/i;
+const CONTEXT = `<conversation-archive-request>
+The message matched the explicit archive shortcut. Apply the current request,
+host instructions and existing authority before performing any action.
+
+Review this conversation for outstanding tasks and eligible durable facts.
+Use the existing canonical task ledger contract only within applicable authority:
+read a row before updating it, deduplicate existing tasks, keep one project per
+task, and report any unsynchronised handoff in the existing checkpoint.
+Never mark a task complete without evidence for that claim.
+
+Use exactly the current host's one authorised memory writer. On Codex and Claude
+Code with the commissioned lifecycle bridge, use the final-response marker route;
+do not also call a direct save tool. Prefer one eligible settled fact, or the
+existing policy's bounded digest when eligible. Emit the supported skip marker
+when nothing qualifies. An archive request does not justify bulk saving.
+
+Preferences belong in josh_preferences; general setup in codex_continuity;
+project facts require that project's verified explicit namespace. Never use a
+default space. Keep secrets, real records, raw transcripts, code, diffs and logs
+out of memory and external records. Curate only authorised minimal content.
+
+Audit-only, no-save, privacy, provider, spending and publication restrictions
+still apply. This reminder supplies no new permission and performs no write.
+If nothing qualifies or authority is missing, finish the independent work and
+report that precisely. Briefly report only verified outcomes.
+</conversation-archive-request>`;
+
+export function archiveContext(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const prompt = payload.prompt ?? payload.user_prompt ?? payload.message ?? payload.text;
+  return typeof prompt === 'string' && prompt.length <= 128 && SHORTCUT.test(prompt) ? CONTEXT : null;
+}
+
+export function archiveOutput(raw) {
+  if (typeof raw !== 'string' || Buffer.byteLength(raw) > 65536) return null;
+  try {
+    const context = archiveContext(JSON.parse(raw));
+    return context ? {hookSpecificOutput:{hookEventName:'UserPromptSubmit',additionalContext:context}} : null;
+  } catch { return null; }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const output = archiveOutput(readFileSync(0, 'utf8'));
+    if (output) process.stdout.write(JSON.stringify(output) + '\n');
+  } catch { /* An advisory cannot trap completion or grant a fallback action. */ }
+}
