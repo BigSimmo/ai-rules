@@ -341,7 +341,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
-      "sha256": "af11ba0beaa81721ac661e24af33636323e5231cf58bf2e0c37d33cde8a0df6d"
+      "sha256": "9a91d93b4f0944f859f34aaf35df6ae0e0dead6a15865384c17753c9ab7eca76"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
@@ -1414,22 +1414,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-05T09:17:55Z",
-    "reviewed": "Archive repair: exact shortcut dispatch on eleven installed profiles; original bytes and managed blocks preserved, 26 trigger plus 28 inspector tests passed; reviewed by Codex",
+    "utc": "2026-11-05T09:21:23Z",
+    "reviewed": "Archive setup repair: move 2744 unchanged Claude delegation and coordination bytes into on-demand reference; protected controls preserved; installed import-expanded size 23556 bytes",
     "recorded_changes": [
-      "C:\\Users\\joshs\\.codex\\AGENTS.md: 41cce7482050 -> 9a882f4fb661",
-      "C:\\Users\\joshs\\.claude\\CLAUDE.md: 6413748cc99f -> af11ba0beaa8",
-      "C:\\Users\\joshs\\.gemini\\GEMINI.md: 72011d8b3dfb -> 2e2a02acf095",
-      "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md: 10e0359c74e6 -> 6042d1b9a1df",
-      "C:\\Users\\joshs\\.copilot\\copilot-instructions.md: f1378e220cf1 -> 5025aa06f073",
-      "C:\\Users\\joshs\\.trae\\user_rules\\josh-shared-core.md: b968f8215bbe -> 83f4b4dd853c",
-      "C:\\Users\\joshs\\.commandcode\\AGENTS.md: 1be8a701a80e -> d7e39f67bd92",
-      "C:\\Users\\joshs\\.gemini\\config\\GEMINI.md: 0157fb2bf897 -> 6e2bb30a1c09",
-      "C:\\Users\\joshs\\.cursor\\rules\\josh-core.mdc: c01da1552ba8 -> ee9506c6ba51",
-      "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md: 2cd9dbab8772 -> 26c14f47b178",
-      "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md: 1fc9c6638530 -> da8983f2fb02",
-      "C:/Users/joshs/ai-rules/codex-archive-trigger.mjs: f7e2d77a402d -> 577b865874e9",
-      "C:/Users/joshs/ai-rules/test-codex-archive-trigger.mjs: a09f282570d2 -> d57a8780c71d"
+      "C:\\Users\\joshs\\.claude\\CLAUDE.md: af11ba0beaa8 -> 9a91d93b4f09"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
