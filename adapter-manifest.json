@@ -731,12 +731,12 @@
     {
       "path": "C:/Users/joshs/ai-rules/diagnose-agent-config.py",
       "role": "reviewed_local_control_dependency",
-      "sha256": "5c0bc11974695daff06dcaeccc7f73c68c8c94568c677e18cacd9e9940bbcef4"
+      "sha256": "ed1fb1f0f19d5f31131386db038a59f929088e338036467a1afa205d65fb0c19"
     },
     {
       "path": "C:/Users/joshs/ai-rules/test-diagnose-agent-config.py",
       "role": "reviewed_local_control_dependency",
-      "sha256": "238f4323a867cf053a2232c507d02e6eef99759d565ca01befd2b2d2fb0aeed5"
+      "sha256": "53d7c204f6130b5ac7f593a5ead53914cea48dd4e9ed7ab25979b83b0dc2586e"
     },
     {
       "path": "C:/Users/joshs/ai-rules/test-global-setup-boundaries.mjs",
