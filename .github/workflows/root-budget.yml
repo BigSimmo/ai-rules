@@ -15,3 +15,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python check-root-budget.py
+      - name: Archive receipt diagnostics
+        run: python test-inspect-archive-receipt.py
+      - name: Archive shortcut boundaries
+        run: node --test test-codex-archive-trigger.mjs
