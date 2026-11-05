@@ -118,3 +118,20 @@ offline tests.
 
 Origin: `https://github.com/BigSimmo/ai-rules` (private). Never push to `main`; changes go through a
 branch and pull request.
+
+
+## Audited local delivery and admission
+
+`sync.sh` delegates to the maintained `sync_delivery.py` with the exact 19-block
+`sync-contract.json`. Check mode is read-only. Apply mode validates sources and
+destinations, serialises cooperating writes and rechecks expected bytes before
+changing managed spans; outside-block content and directory junctions are preserved.
+`inspect-rule-context.py` and `check-root-budget.py` read the same delivery contract.
+`check-rules-freshness.py` maps reviewed source paths into its actual rules checkout;
+hash enrollment is sign-off metadata, not independent native-loading proof.
+
+`diagnose-agent-config.py` reports selected structural configuration findings without
+printing values or credentials. The exact Ward read-registration boundary and its
+operator-attestation limitations are documented in [HOOKS.md](HOOKS.md).
+Installed machine configuration, private audit reports, memory runtime and approval
+receipts are separate local artefacts; this repository change does not deploy them.

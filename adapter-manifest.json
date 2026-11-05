@@ -307,11 +307,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
-      "sha256": "3d314293f9531e654713a8932923b7ac47e2d1f5506565f2cf71247c9d1c5d62"
+      "sha256": "88422f958dda110e9fe29f315b136d3b98152b002c7b9b38bad544434d1efd00"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\sync.sh",
-      "sha256": "0fa2b5935697053dc3d4875a0f80202f04d5ec95b40585f24ef1905dd481fdf4"
+      "sha256": "fae9ab39e189ec55bd4c8b8159fb5e88015b899a310439264cf70b251fa2ceab"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\rule-crosswalk-2026-10-01.csv",
@@ -323,7 +323,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
-      "sha256": "100d80d2e8984d82025b0ff0fc6b24455cab043af869075d79b68ec09eb420a0"
+      "sha256": "1f5dc77121fa96e294f93a1a4e3122cabaab65f51b3a895ec36864e2d2b52260"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
@@ -383,11 +383,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\README.md",
-      "sha256": "a7541af33b15784befd4e0c56dff67125efc96434244b1802b2ac09805425000"
+      "sha256": "88422f958dda110e9fe29f315b136d3b98152b002c7b9b38bad544434d1efd00"
     },
     {
       "path": "D:\\Repos\\Shared-AI\\README.md",
-      "sha256": "395f437f7489bbf8e9ff01638f71e6ced39d60f12bd22d45029319642d3126cf"
+      "sha256": "88422f958dda110e9fe29f315b136d3b98152b002c7b9b38bad544434d1efd00"
     },
     {
       "path": "D:\\Repos\\Shared-AI\\AGENTS.md",
@@ -469,17 +469,17 @@
     {
       "path": "C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs",
       "role": "reviewed_local_control_dependency",
-      "sha256": "30026c86c7741ccb4e589deb4aa56350f2809679917b80f03275409dbd6cfdec"
+      "sha256": "c9bd9b31f93e65e30b309bd491a2c5eccd931abfb62a59baae5c4413d85f4b43"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\ward-host-hooks.mjs",
       "role": "reviewed_local_control_dependency",
-      "sha256": "119df5d4baded580c478c84a3dcd6c2ee3afafcc8126fd9ba9e90683a1a75b49"
+      "sha256": "fc992edda84aa1ee6239ed9d538c625f3a66be5bfe22d0a3fedfd455f53564b9"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\run-ward-shell-hook.mjs",
       "role": "reviewed_local_control_dependency",
-      "sha256": "338a38b12c7c609cd28513231ce367d105d3c54b7a7b95efbf1607029a77e26c"
+      "sha256": "612f035aa00fa5db87232c768f6d4e5685b78bc3a1d829b94a14fa958e87e67e"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\repository_rule_targets.py",
@@ -514,7 +514,7 @@
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-audit-repairs.mjs",
       "role": "reviewed_local_control_dependency",
-      "sha256": "66bbb428a8cc67e0e760342067680faa02bcf86d78612b2cf26fb81e2306a05b"
+      "sha256": "cae5510a35b82aacd5306b737f89d20f869c57a4456b4d6cf06bae271af05bce"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-unknown-context.mjs",
@@ -584,7 +584,7 @@
     {
       "path": "C:/Users/joshs/ai-rules/test-subagent-sync.py",
       "role": "reviewed_local_control_dependency",
-      "sha256": "5e6d990a42bed3fecd8ee12517a1ee35fd63681cd43be16ddb8077b6ef77cc92"
+      "sha256": "b8b6ff2e0586085619047a7d8c29382271b5b95fe1b01a190e8d8c14f9b0a2c6"
     },
     {
       "path": "C:/Users/joshs/ai-rules/test-target-contract.mjs",
@@ -605,7 +605,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
-      "sha256": "e96550ffa9b8f161c12936494ff886377a260acc3c1c38bfa46880ddf4810fc1"
+      "sha256": "defe4d87ddfdf430b5c7013472042182945a28966401946ca0bb8cc730b84794"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
@@ -650,6 +650,71 @@
     {
       "path": "C:\\Users\\joshs\\.codex\\skills\\gh-fix-resolve-comments\\SKILL.md",
       "sha256": "afd7c557a2902488efd031ce3bd88562eb42152962015ae2704bd1de5c5f70f9"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\sync_delivery.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "28dc097e594522d68749b8891d5d61b51930db4227cbd776d74b854197b94ac4"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\sync-contract.json",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "691aa864e57d7a036510211334694366fc9d034d362ec7c56497805ea61bbbfc"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\test-sync-delivery.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "a2a2be9204ed02d75fe854b523a54c45183a4d887f20d1728eb437281778d21b"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\check-root-budget.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "3206523bb351d5a53d82419b7c2162757215a0212ca82700f078adaf613809e7"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\inspect-rule-context.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "0fa2ac82321406e17e05a38ba3409626d02c06cff11b0a86f1c96475f20e28e6"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\test-freshness-paths.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "76249ba22a96412aee0edad722cc2e6beb9558b437378a130f16ebdb92ec2141"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\diagnose-agent-config.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "5c0bc11974695daff06dcaeccc7f73c68c8c94568c677e18cacd9e9940bbcef4"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\test-diagnose-agent-config.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "238f4323a867cf053a2232c507d02e6eef99759d565ca01befd2b2d2fb0aeed5"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\ward_provider_reads.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "0851088107953dc6904ba0cd0a68b6feec611be2195346042c59cacb53e03cf6"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\test_ward_provider_reads.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "aafc71c5bd2d25125557f218dd0313afb43a3f7b7e5892eceae68dacd1e63ace"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\ward-provider-read-adapter.mjs",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "0ef350c364fbc8158b7d3e4ef8f44057c15979f4cbaf37bdf8315203b2115809"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\test-ward-native-shell.mjs",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "36874563f33b505fdd5b1c31851dffa68c8a3025f655339996bb939c4d4657de"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\test-global-setup-boundaries.mjs",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "0ae0d5d444a9f461daabe2de6934b9ef8ac7c854646bbfc9839a1c19f473b318"
     }
   ],
   "loading_gaps": [
