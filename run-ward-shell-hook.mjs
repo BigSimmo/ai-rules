@@ -31,7 +31,8 @@ async function codexPermits() {
   try {
     const mod = await import("file:///C:/Users/joshs/.codex/hooks/ward-boundary.mjs");
     await mod.ensureScopeModules?.();
-    return { permitsRailway: mod.scopedRailway, permitsSupabase: mod.scopedSupabase };
+    return { permitsRailway: mod.scopedRailway, permitsSupabase: mod.scopedSupabase,
+      permitsProviderRead: mod.scopedProviderRead };
   } catch {
     return {}; // No grant file or module: the conservative boundary applies.
   }
