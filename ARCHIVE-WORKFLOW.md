@@ -4,6 +4,8 @@ The archive shortcut preserves useful settled context and unfinished work from t
 
 The maintained payload is [skills/archive/SKILL.md](skills/archive/SKILL.md), with its [receipt contract](skills/archive/references/receipts.md). `codex-archive-trigger.mjs` is the matching maintained reminder source for a native UserPromptSubmit registration. It recognizes explicit shortcuts and emits context only; it does not save, alter a task or grant permission.
 
+Both `archive` and `/archive` are supported, ignoring surrounding whitespace and case. The hook directs the agent to read the full installed skill before ledger or memory actions. A reminder alone is not the receipt procedure. Keep independently installed Cursor and Antigravity archive skills aligned with the same receipt and sole-writer contract; discoverable older copies can otherwise select conflicting rules. Quoted commands and ordinary mentions remain inert.
+
 ## Existing delivery and ownership
 
 Use the current native client and the repository's existing reviewed delivery/maintenance route. Read [MAINTENANCE.md](MAINTENANCE.md) and the host's current memory policy before changing any installed copy. Reconcile original/current/proposed versions, back up affected installed files and preserve unrelated notes, hooks and active owners.
