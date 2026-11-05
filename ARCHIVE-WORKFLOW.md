@@ -10,7 +10,7 @@ Use the current native client and the repository's existing reviewed delivery/ma
 
 This source addition does not install or replace an existing native skill. A newer local Archive Thread / Sync Project Ledger package keeps its own planner and reconciliation contract. Differing same-name skills need source reconciliation, not a second shadowing copy. Cursor GUI and ordinary web/phone chat settings remain distinct from filesystem-based client configuration. A cloud environment needs its own supported persistent setup.
 
-The general installer proposal in draft PR #9 remains separately owned and on its commissioning hold. This change adds archive-specific source and diagnostics; it does not supply another installer or commission that proposal. Shared every-chat memory policy and cloud reminders already delivered by earlier PRs remain unchanged.
+The general installer in draft PR #9 remains separately owned; use its current reviewed delivery contract and explicit operating limits. This change adds archive-specific source and diagnostics; it does not supply another installer or commission that proposal. Shared every-chat memory policy and cloud reminders already delivered by earlier PRs remain unchanged.
 
 ## Diagnose a pending receipt without replay
 
