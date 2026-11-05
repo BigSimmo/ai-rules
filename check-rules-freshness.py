@@ -13,8 +13,17 @@ from sync_delivery import contract, marker as expected_marker
 
 root = Path(__file__).resolve().parent
 home = Path('C:/Users/joshs')
+LIVE_RULES = Path('C:/Users/joshs/ai-rules')
+
+def selected_checkout_path(path, checkout):
+    """Read a rules worktree's reviewed bytes, retaining exact external targets."""
+    value=Path(path)
+    try:return Path(checkout)/value.relative_to(LIVE_RULES)
+    except ValueError:return value
+
 sha = lambda data: hashlib.sha256(data).hexdigest()
 result = {'checked_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+          'source_root': str(root), 'manifest_rules_paths_resolve_to': str(root),
           'read_only': True, 'provider_called': False, 'network_called': False,
           'writes_performed': False, 'shell_executed': False, 'files': [],
           'generation_checks': [], 'managed_blocks': [], 'native_imports': [],
@@ -44,6 +53,9 @@ try:
                              if not entry['required'] and not Path(entry['path']).exists()]
     known = [root / n for n in ['global-rules.md', 'core.md', 'working-rules.md',
         'README.md', 'sync.sh', 'sync_delivery.py', 'sync-contract.json', 'test-sync-delivery.py', 'inspect-rule-context.py', 'rule-crosswalk-2026-10-01.csv',
+        'check-root-budget.py', 'codex-archive-trigger.mjs', 'test-codex-archive-trigger.mjs',
+        'diagnose-agent-config.py', 'test-diagnose-agent-config.py', 'test-global-setup-boundaries.mjs',
+        'test-freshness-paths.py',
         'cursor-user-rules.txt', 'check-rules-freshness.py', 'curated-supermemory-saving.md', 'claude-core-import.md',
         'MAINTENANCE.md', 'HOOKS.md', 'codex-subagent-rule.md', 'refresh-manifest.py', 'PUBLIC-PROJECTION.md',
         'codex-subagent-allocation.md', 'protect-ward-flow.mjs',
@@ -90,7 +102,7 @@ try:
     allowed = {str(p).replace('\\', '/').lower() for p in known}
 
     def read(path):
-        path = Path(path)
+        path = selected_checkout_path(path,root)
         if str(path).replace('\\', '/').lower() not in allowed:
             raise ValueError('Outside selected ordinary instruction/document allowlist')
         if path.stat().st_size > 2_000_000:
