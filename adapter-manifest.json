@@ -323,7 +323,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
-      "sha256": "1f5dc77121fa96e294f93a1a4e3122cabaab65f51b3a895ec36864e2d2b52260"
+      "sha256": "3bb16c8fb5e4b9be251d18631c4511f3a92ef454624f77451864ba53289370db"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
@@ -694,17 +694,17 @@
     {
       "path": "C:\\Users\\joshs\\ai-rules\\ward_provider_reads.py",
       "role": "reviewed_local_control_dependency",
-      "sha256": "0851088107953dc6904ba0cd0a68b6feec611be2195346042c59cacb53e03cf6"
+      "sha256": "ef004c147512ed41f2b3a7e587926597099f5078ea1859fe7afe214946626b2f"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test_ward_provider_reads.py",
       "role": "reviewed_local_control_dependency",
-      "sha256": "aafc71c5bd2d25125557f218dd0313afb43a3f7b7e5892eceae68dacd1e63ace"
+      "sha256": "ea5eb3c9ed0f64a75a743aca46c6cb790f4642f952e567a69911c9d72af57e96"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\ward-provider-read-adapter.mjs",
       "role": "reviewed_local_control_dependency",
-      "sha256": "0ef350c364fbc8158b7d3e4ef8f44057c15979f4cbaf37bdf8315203b2115809"
+      "sha256": "57706e0405ac8727bce4d47af3d65b385133373873ad45f970af28cebc43575b"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-ward-native-shell.mjs",
@@ -715,6 +715,96 @@
       "path": "C:\\Users\\joshs\\ai-rules\\test-global-setup-boundaries.mjs",
       "role": "reviewed_local_control_dependency",
       "sha256": "0ae0d5d444a9f461daabe2de6934b9ef8ac7c854646bbfc9839a1c19f473b318"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\.github\\workflows\\root-budget.yml",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "2ff5ef338b56d123ed3bf1a47da3b606db87023a6d26b5f0eb8d8ae14e91a49c"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\approval_provenance.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "a3c1fd6d885ba1134af46623edfbddec51bad80ffa3ee8019c0fe607b116c91d"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\test_approval_binding.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "3b8a2b4a9e03fb3510062989eb1c808b3fa6c3aef7b67989a04f9c6b6f66fa22"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\test_approval_provenance.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "7f9d759e438d0a5e7c6e6bb31a5105120138c3d4fd66b7932728139a15cf6325"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\native-memory-hook.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "f65b669e8fb6776677136b559b89869bbf6e0cedc92f8b9b31c82289a5888fba"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\test-native-provider-route.mjs",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "ee459f7d4d9d01b9173531c995da4e375b62cc2d3fcd970d4b1253f887084699"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\curated-memory\\README.md",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "011f9643ed0bad4e560ecb3821567b4309c74de11d9dc975957051bd75993d67"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\curated-memory\\runtime\\admission.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "78ab52fbe4725fec1363f0e4e9120c44e1d4d4ba22e77d1589f190220d1195d2"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\curated-memory\\runtime\\api_backend.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "0af77557792a1c6db0015d63f2ed5fd8a6a5e2b88511801f0b45864e7b42b1ad"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\curated-memory\\runtime\\credential_store.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "0f7bd421660ab9d66fa9ea759de4060421a187e677aceea905197f4503bbde60"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\curated-memory\\runtime\\guard.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "9817dcfc13b11bc0920bd4370e2b1f73cdfb45a9091612632373efcbb9036b06"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\curated-memory\\runtime\\lifecycle.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "09acc530949fcb7130dd1817abc79d4ad121a4d6373fc031c81bd4c00f7b67c3"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\curated-memory\\runtime\\memory_ops.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "2898da5ceba29c3099b82c8a52f248f3da4ea5b6b02a99f80a36adbebe90c8db"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\curated-memory\\runtime\\secure_setup.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "95228d1fcde71020ff53220141c71ea6244ef999eeaefb2a9e083792dce58ad0"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\curated-memory\\runtime\\server.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "bce85411127d405f50b39e2eb576097c711b458a7cfcddf35a40fede1a69447e"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\curated-memory\\tests\\test_bridge.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "1a7416e4bc6f12eca41a843920947c512bc0e0521aeb5971ce9649d64ab95ab5"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\curated-memory\\tests\\test_deadline.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "caddaa7f06454ecc2d68bd52eec01976875d3225c28c9076bb7b0e23e2074ba0"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\curated-memory\\tests\\test_recall_scope.py",
+      "role": "reviewed_local_control_dependency",
+      "sha256": "c93fd2b8e2041ede9d6e544cf18c53faa09a3c7758d0ea0844c5a8e320fcf7a7"
     }
   ],
   "loading_gaps": [
