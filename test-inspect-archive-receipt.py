@@ -1,5 +1,6 @@
 """Offline integration checks for the exact commissioned-ledger receipt inspector."""
 
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -46,7 +47,7 @@ def candidate(note):
                 "raise RuntimeError('FORBIDDEN_IMPORT_SENTINEL')\n"
             )
         self.database = self.adapter / "budget.sqlite"
-        with sqlite3.connect(self.database) as db:
+        with closing(sqlite3.connect(self.database)) as db, db:
             db.executescript('''
 CREATE TABLE budget_identity(singleton INTEGER PRIMARY KEY CHECK(singleton=1),ledger_id TEXT NOT NULL);
 CREATE TABLE reservations(id TEXT PRIMARY KEY,utc_day TEXT NOT NULL,utc_month TEXT NOT NULL,
@@ -78,7 +79,7 @@ INSERT INTO budget_identity VALUES(1,'fixture-ledger');
     def reserve(self, *, reservation_id="reservation-1", namespace="codex_continuity",
                 topic="release-note", body_hash=BODY_HASH, state="verified_source",
                 source_id="source-accepted", result_state="done"):
-        with sqlite3.connect(self.database) as db:
+        with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("INSERT INTO reservations VALUES(?,?,?,?,?,?,?,?,?,?)",
                        (reservation_id, "2026-11-03", "2026-11", namespace, topic,
                         body_hash, 50000, state, source_id, result_state))
@@ -236,7 +237,7 @@ INSERT INTO budget_identity VALUES(1,'fixture-ledger');
     def test_unknown_and_reserved_states_are_never_acceptance(self):
         for state in ("delivery_unknown", "reserved"):
             with self.subTest(state=state):
-                with sqlite3.connect(self.database) as db:
+                with closing(sqlite3.connect(self.database)) as db, db:
                     db.execute("DELETE FROM reservations")
                 self.reserve(state=state, source_id=None, result_state=None)
                 _, result = self.inspect()
@@ -260,7 +261,7 @@ INSERT INTO budget_identity VALUES(1,'fixture-ledger');
         self.reserve(reservation_id="reservation-2", source_id="different-source")
         _, result = self.inspect()
         self.assertEqual(result["status"], "conflict")
-        with sqlite3.connect(self.database) as db:
+        with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("DELETE FROM reservations WHERE id='reservation-2'")
         self.payload["source_id"] = "receipt-has-another-source"
         self.write_receipt()
@@ -284,7 +285,7 @@ INSERT INTO budget_identity VALUES(1,'fixture-ledger');
                                     ("accepted_unverified", None),
                                     ("ingestion_failed", "failed")):
             with self.subTest(state=state):
-                with sqlite3.connect(self.database) as db:
+                with closing(sqlite3.connect(self.database)) as db, db:
                     db.execute("DELETE FROM reservations")
                 self.reserve(state=state, result_state=result_state)
                 self.reserve(reservation_id="missing-source", state=state,
