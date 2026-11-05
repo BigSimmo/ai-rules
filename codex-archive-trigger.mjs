@@ -4,10 +4,16 @@
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
-const SHORTCUT = /^\s*(?:archive|archivise)(?:\s+(?:this|the|our)\s+(?:conversation|chat))?[.!]?\s*$/i;
+const SHORTCUT = /^\s*(?:\/archive|(?:archive|archivise)(?:\s+(?:this|the|our)\s+(?:conversation|chat))?[.!]?)\s*$/i;
 const CONTEXT = `<conversation-archive-request>
 The message matched the explicit archive shortcut. Apply the current request,
 host instructions and existing authority before performing any action.
+
+Before any ledger or memory action, read the current host's installed archive
+SKILL.md. Windows Codex uses C:/Users/joshs/.codex/skills/archive/SKILL.md;
+the cloud workspace uses ~/.agents/skills/archive/SKILL.md. Apply its full
+receipt, deduplication and handoff procedure. If the skill is inaccessible,
+report that gap and preserve a pending handoff; do not improvise a save.
 
 Review this conversation for outstanding tasks and eligible durable facts.
 Use the existing canonical task ledger contract only within applicable authority:
