@@ -13,6 +13,7 @@ reference the startup detail was moved to). The budget is fixed; never raise it 
 """
 import re, sys
 from pathlib import Path
+from sync_delivery import contract
 
 BUDGET = 24_000
 ON_DEMAND_BLOCKS = {"josh-rules-reference"}
@@ -29,8 +30,8 @@ def size(name):
 
 
 targets = {}
-for block, src, dest in re.findall(r'^\s*"([^"|]+)\|([^"|]+)\|([^"]+)"\s*$',
-                                    (root / "sync.sh").read_text(), re.M):
+for row in contract(root)['blocks']:
+    block, src, dest = row['name'], row['source'], '$HOME/' + row['target']
     if block not in ON_DEMAND_BLOCKS:
         targets.setdefault(dest, []).append(src)
 if not targets:

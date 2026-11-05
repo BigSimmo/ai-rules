@@ -7,11 +7,14 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 BASH = Path('C:/Program Files/Git/bin/bash.exe')
-fixture = Path(tempfile.mkdtemp(prefix='codex-subagent-sync-'))
+fixture_base = ROOT / 'implementation/sync-fixtures'
+fixture_base.mkdir(parents=True, exist_ok=True)
+fixture = Path(tempfile.mkdtemp(prefix='codex-subagent-sync-', dir=fixture_base))
 source = fixture / 'rules'
 home = fixture / 'home'
 source.mkdir()
-shutil.copyfile(ROOT / 'sync.sh', source / 'sync.sh')
+for name in ('sync.sh', 'sync_delivery.py', 'sync-contract.json'):
+    shutil.copyfile(ROOT / name, source / name)
 (source / 'codex-subagent-rule.md').write_text('CANONICAL POLICY\n', encoding='utf-8')
 (source / 'core.md').write_text('SHARED CORE\n', encoding='utf-8')
 (source / 'working-rules.md').write_text('SHARED REFERENCE\n', encoding='utf-8')
@@ -52,6 +55,40 @@ assert run('--codex-subagents').returncode == 0
 assert run('--check', '--codex-subagents').returncode == 0
 assert target.read_bytes() == before
 print('PASS: idempotence and either option order')
+
+# An isolated rules worktree must be able to generate its private outputs without
+# installing its snapshot over another task's live client instructions.
+sections = {'core': 'NEW CORE', 'detail': 'NEW DETAIL', 'curated': 'NEW MEMORY'}
+(source / 'global-rules.md').write_text('\n'.join(
+    f'<!-- BEGIN:global-rules-{key} -->\n{body}\n<!-- END:global-rules-{key} -->'
+    for key, body in sections.items()) + '\n', encoding='utf-8')
+(source / 'curated-supermemory-saving.md').write_text('OLD MEMORY\n', encoding='utf-8')
+(source / 'cursor-user-rules.txt').write_text('OLD CORE\n', encoding='utf-8')
+public = source / 'public/shared-working-rules.md'
+public.parent.mkdir()
+public.write_text('PRESERVE PUBLIC\n', encoding='utf-8')
+private = [source / name for name in ('core.md', 'working-rules.md',
+    'curated-supermemory-saving.md', 'cursor-user-rules.txt')]
+before_private = [p.read_bytes() for p in private]
+installed = [(p, p.read_bytes()) for p in home.rglob('*') if p.is_file()]
+r = run('--local', '--check')
+assert r.returncode == 1 and 'DIFFERS' in r.stdout, r.stdout + r.stderr
+assert [p.read_bytes() for p in private] == before_private, 'local check wrote private outputs'
+assert all(p.read_bytes() == b for p, b in installed), 'local check changed installed files'
+r = run('--local')
+assert r.returncode == 0, r.stdout + r.stderr
+assert [p.read_text(encoding='utf-8') for p in private] == [
+    'NEW CORE\n', 'NEW DETAIL\n', 'NEW MEMORY\n', 'NEW CORE\n']
+assert public.read_text(encoding='utf-8') == 'PRESERVE PUBLIC\n', 'local scope changed public output'
+assert all(p.read_bytes() == b for p, b in installed), 'local generation changed installed files'
+assert run('--check', '--local').returncode == 0
+print('PASS: local generation and read-only check preserve installed clients and public output')
+for args in [('--local', '--public'), ('--repos', '--local'),
+             ('--local', '--codex-subagents'), ('--local', '--unknown')]:
+    assert run(*args).returncode == 2, f'incompatible local scope accepted: {args}'
+assert all(p.read_bytes() == b for p, b in installed), 'invalid scope changed installed files'
+print('PASS: local scope rejects conflicting scopes before installation')
+
 for bad in ['NO MARKERS\n', begin + begin + end, end + begin]:
     target.write_text(bad, encoding='utf-8')
     before = target.read_bytes()

@@ -1,5 +1,36 @@
 # Hooks and background tasks
 
+## Narrow Ward Git-read registration (5 November 2026)
+
+Codex's native Windows hook currently reports shell execution as `Bash` with only
+`tool_input.command`, even when the execution tool requests PowerShell. A metadata-only
+inert probe confirmed this on the installed route. For authorised publication, align the
+actual interpreter with that reported grammar: use the installed Git Bash explicitly
+(not WSL), `login: false`, and the existing first-token `WARD_ALLOW_PUSH=1` assertion.
+The PowerShell assertion remains valid for genuinely identified PowerShell envelopes.
+Neither spelling creates authority or waives destination, ownership or repository guards.
+
+Separate remote Git reads default to refusal. `ward_provider_reads.py register --receipt
+<private-json>` registers a reviewed **operator attestation**, not authenticated native
+human approval. It verifies the primary native session, native cwd, exact canonical
+checkout/common Git directory, unanimous Ward origin URLs, safe fetch refspec/config,
+zero additional spending and a UTC lifetime of at most four hours. Only one or two exact
+quoted `git -C "<checkout>" fetch origin` / `fetch --dry-run origin` spellings may be
+registered. Tool arguments, an environment assertion and historical provider grants
+cannot create this registration. The native compatibility envelope is supported through
+verified primary placement and exact `-C` binding; its omitted workdir grants no scope.
+
+The fixed store is `C:/Users/joshs/.codex/hooks/ward-provider-read-approvals.json`.
+The receipt's exact schema is the helper's `KEYS`; its `approvalReference` must cite
+human authority actually observed by the operator. The CLI cannot authenticate that
+prose. This is a cooperative guard: software with this Windows account's full access
+can change its configuration. Re-registering replaces only the named subject, and
+expiry/revocation returns that subject to default refusal. Read registration never
+authorises pull, push, alternate remotes/refspecs, chaining, provider mutation or paid
+runs. Both installed Codex routes call the same maintained adapter; Claude retains its
+existing boundary. No hook registration/trust settings change is required.
+
+
 **In short:** three kinds of hook run around Josh's coding tools. (1) A fast safety guard before
 shell, patch and MCP calls in Claude Code and Codex: it refuses deleting protected work, crossing
 the Ward Flow/PsychSift boundary, publishing without an explicit repository target, and risky

@@ -31,7 +31,8 @@ async function codexPermits() {
   try {
     const mod = await import("file:///C:/Users/joshs/.codex/hooks/ward-boundary.mjs");
     await mod.ensureScopeModules?.();
-    return { permitsRailway: mod.scopedRailway, permitsSupabase: mod.scopedSupabase };
+    return { permitsRailway: mod.scopedRailway, permitsSupabase: mod.scopedSupabase,
+      permitsProviderRead: mod.scopedProviderRead };
   } catch {
     return {}; // No grant file or module: the conservative boundary applies.
   }
@@ -65,7 +66,7 @@ async function main() {
     const protectDeny = protectDecision(raw);
     if (protectDeny) return emit("PreToolUse", { deny: protectDeny });
     if (target === "protect-ward-flow") return;
-    if (!/push|\bgh\b|railway|supabase|12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})/i.test(raw)) return;
+    if (!/push|\bgh\b|railway|supabase|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})/i.test(raw)) return;
     const permits = hostName === "codex" ? await codexPermits() : {};
     return emit("PreToolUse", { deny: (await host()).assessBoundary(payload, hostName, permits) });
   }

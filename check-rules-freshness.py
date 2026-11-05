@@ -9,11 +9,21 @@ import hashlib
 import json
 import sys
 from repository_rule_targets import collect_targets, declared_repositories
+from sync_delivery import contract, marker as expected_marker
 
 root = Path(__file__).resolve().parent
 home = Path('C:/Users/joshs')
+LIVE_RULES = Path('C:/Users/joshs/ai-rules')
+
+def selected_checkout_path(path, checkout):
+    """Read a rules worktree's reviewed bytes, retaining exact external targets."""
+    value=Path(path)
+    try:return Path(checkout)/value.relative_to(LIVE_RULES)
+    except ValueError:return value
+
 sha = lambda data: hashlib.sha256(data).hexdigest()
 result = {'checked_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+          'source_root': str(root), 'manifest_rules_paths_resolve_to': str(root),
           'read_only': True, 'provider_called': False, 'network_called': False,
           'writes_performed': False, 'shell_executed': False, 'files': [],
           'generation_checks': [], 'managed_blocks': [], 'native_imports': [],
@@ -42,11 +52,15 @@ try:
     optional_absent_roots = [Path(entry['path']) for entry in declared_repositories(manifest)
                              if not entry['required'] and not Path(entry['path']).exists()]
     known = [root / n for n in ['global-rules.md', 'core.md', 'working-rules.md',
-        'README.md', 'sync.sh', 'rule-crosswalk-2026-10-01.csv',
-        'cursor-user-rules.txt', 'check-rules-freshness.py', 'claude-core-import.md',
+        'README.md', 'sync.sh', 'sync_delivery.py', 'sync-contract.json', 'test-sync-delivery.py', 'inspect-rule-context.py', 'rule-crosswalk-2026-10-01.csv',
+        'check-root-budget.py', 'codex-archive-trigger.mjs', 'test-codex-archive-trigger.mjs',
+        'diagnose-agent-config.py', 'test-diagnose-agent-config.py', 'test-global-setup-boundaries.mjs',
+        'test-freshness-paths.py',
+        'cursor-user-rules.txt', 'check-rules-freshness.py', 'curated-supermemory-saving.md', 'claude-core-import.md',
         'MAINTENANCE.md', 'HOOKS.md', 'codex-subagent-rule.md', 'refresh-manifest.py', 'PUBLIC-PROJECTION.md',
         'codex-subagent-allocation.md', 'protect-ward-flow.mjs',
-        'ward-host-hooks.mjs', 'run-ward-shell-hook.mjs',
+        'ward-host-hooks.mjs', 'run-ward-shell-hook.mjs', 'ward-provider-read-adapter.mjs',
+        'ward_provider_reads.py', 'test_ward_provider_reads.py', 'test-ward-native-shell.mjs',
         'daily-rules-check.ps1', 'test-daily-rules-check.ps1',
         'generate-public-rules.py', 'test-public-rules.py', 'copy-manual-rules.ps1',
         'repository_rule_targets.py', 'test-repository-rule-targets.py', 'test-shared-safeguards.mjs',
@@ -59,17 +73,20 @@ try:
     known += [home / n for n in ['.claude/CLAUDE.md', '.claude/development-system.md', '.claude/MEMORY.md',
         '.codex/AGENTS.md', '.codex/MEMORY.md',
         '.codex/skills/collaboration-policy/SKILL.md',
+        '.codex/skills/finishing-a-development-branch/SKILL.md',
         '.codex/skills/gates/SKILL.md',
         '.codex/skills/gh-fix-ci/SKILL.md',
         '.codex/skills/gh-fix-resolve-comments/SKILL.md',
         '.agents/skills/collaboration-policy/SKILL.md',
+        '.agents/skills/finishing-a-development-branch/SKILL.md',
         '.agents/skills/gates/SKILL.md',
         '.agents/skills/gh-fix-ci/SKILL.md',
         '.agents/skills/gh-fix-resolve-comments/SKILL.md',
         '.gemini/GEMINI.md', '.config/opencode/AGENTS.md',
         '.copilot/copilot-instructions.md', '.trae/user_rules/josh-shared-core.md',
         '.commandcode/AGENTS.md', '.gemini/config/GEMINI.md',
-        '.cursor/rules/josh-core.mdc', '.grok/rules/josh-shared-core.md',
+        '.cursor/rules/josh-core.mdc', '.cursor/rules/curated-supermemory-saving.mdc',
+        '.grok/rules/josh-shared-core.md',
         'AppData/Local/hermes/SOUL.md',
         '.gemini/config/rules/josh-protection-notes.md',
         '.gemini/config/rules/antigravity-engineering-memory.md',
@@ -85,7 +102,7 @@ try:
     allowed = {str(p).replace('\\', '/').lower() for p in known}
 
     def read(path):
-        path = Path(path)
+        path = selected_checkout_path(path,root)
         if str(path).replace('\\', '/').lower() not in allowed:
             raise ValueError('Outside selected ordinary instruction/document allowlist')
         if path.stat().st_size > 2_000_000:
@@ -114,7 +131,7 @@ try:
                 pub_mod.run(root, check=True)
         except Exception:
             pub_gen_ok = False
-    for section, filename in [('core', 'core.md'), ('detail', 'working-rules.md'),
+    for section, filename in [('core', 'core.md'), ('detail', 'working-rules.md'), ('curated', 'curated-supermemory-saving.md'),
                               ('public', 'public/shared-working-rules.md'),
                               ('cloud', 'public/shared-context-and-memory.md')]:
         wanted, _ = between(master, ('<!-- BEGIN:global-rules-' + section + ' -->').encode(),
@@ -124,23 +141,14 @@ try:
             matches_sec = matches_sec and pub_gen_ok
         result['generation_checks'].append({'path': str(root / filename),
             'matches_source_section': matches_sec})
-    blocks = [('.claude/CLAUDE.md', 'josh-rules-core', 'claude-core-import.md'),
-        ('.codex/AGENTS.md', 'josh-rules-core', 'core.md'),
-        ('.gemini/GEMINI.md', 'josh-rules-core', 'core.md'),
-        ('.config/opencode/AGENTS.md', 'josh-rules-core', 'core.md'),
-        ('.copilot/copilot-instructions.md', 'josh-rules-core', 'core.md'),
-        ('.trae/user_rules/josh-shared-core.md', 'josh-rules-core', 'core.md'),
-        ('.commandcode/AGENTS.md', 'josh-rules-core', 'core.md'),
-        ('.gemini/config/skills/collaboration-policy/SKILL.md', 'josh-rules-reference', 'working-rules.md'),
-        ('.codex/AGENTS.md', 'codex-subagent-allocation', 'codex-subagent-rule.md')]
+    delivery = contract(root, read(root / 'sync-contract.json'))
+    result.update(checked_contract_version=delivery['version'], expected_block_count=delivery['expected_block_count'], checked_block_count=len(delivery['blocks']), exclusions=['native loading and manual GUI adoption'])
+    blocks = [(r['target'], r['name'], r['source']) for r in delivery['blocks']]
     for target, name, source in blocks:
         path = home / target
         body, marker = between(read(path), ('<!-- BEGIN:' + name + ' ').encode(),
                                 ('<!-- END:' + name + ' -->').encode(), prefix=True)
-        if name.startswith('josh-rules-'):
-            expected = ('<!-- BEGIN:' + name + ' (generated from C:/Users/joshs/ai-rules/global-rules.md by sync.sh; edit that file, not this block) -->').encode()
-        else:
-            expected = ('<!-- BEGIN:' + name + ' (copied from C:/Users/joshs/ai-rules/' + source + ' by sync.sh; edit that file, not this block) -->').encode()
+        expected = expected_marker(name, source)
         result['managed_blocks'].append({'path': str(path), 'name': name,
             'matches_managed_source': normal(body) == normal(read(root / source)),
             'marker_matches': marker == expected})
