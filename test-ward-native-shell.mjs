@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assessBoundary } from './ward-host-hooks.mjs';
 const cwd='C:/synthetic/ward';
-const primary={session_id:'01a1a9d5-218b-7d93-89db-147d29fcc8ae',
-  turn_id:'01a1ab11-0568-77e0-9740-bc0d3c736185',hook_event_name:'PreToolUse',
+const primary={session_id:'33333333-3333-4333-8333-333333333333',
+  turn_id:'44444444-4444-4444-8444-444444444444',hook_event_name:'PreToolUse',
   cwd,tool_name:'Bash'};
 const identity=()=>({known:true,ward:true,dedicated:true});
 const decide=(command,changes={},host='codex')=>assessBoundary(
