@@ -1,3 +1,14 @@
+# Hooks — current state (8 Nov 2026 overhaul)
+
+What the shared hooks block now, and nothing else (proved by `node test-overhaul-guards.mjs`):
+- **Every repo:** a real push command that targets main/master or forces (`--force`, `--force-with-lease`, `+ref`). Feature-branch pushes and `gh pr create` pass.
+- **Ward Flow only:** the stricter literal-target publication check and its provider-read gates.
+- **Deletion guard:** deleting or moving `ai-rules`, `Backups`, the Claude memory store, BasicMemory, named Ward Flow paths, raw deletion of worktree folders, and forced worktree removal. Plain `git worktree remove`/`prune` pass. Override for an approved deletion: start the command with `CLAUDE_ALLOW_PROTECTED_DELETE=1`.
+- **Retired:** the Agent "explicit model" hook (Claude and Codex), bare-word "ward"/"care plan" matches, the repo-wide literal-target publication rule.
+- These hooks run only in **Claude Code and Codex**. Gemini, Cursor, Grok and OpenCode rely on the written rules.
+
+The text below is the earlier design record, kept for history; where it conflicts with this section, this section wins.
+
 # Hooks and background tasks
 
 ## Narrow Ward Git-read registration (5 November 2026)

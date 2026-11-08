@@ -1,0 +1,19 @@
+{
+  "state": "partial",
+  "error": "late failure",
+  "retained_backups": [
+    "C:\\Users\\joshs\\ai-rules\\implementation\\sync-fixtures\\tmpgr1ts_pd\\.rules-sync-dgnfuwmg"
+  ],
+  "targets": [
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\implementation\\sync-fixtures\\tmpgr1ts_pd\\a",
+      "before_sha256": "eda24220aaabb967c3198b14fad462ab6215f7fac85ae789a90a07e1ad77ec3f",
+      "after_sha256": "fbb6b30b41732026a9073fd355103e207f6b3c7c1adc086724df42e286417adf"
+    },
+    {
+      "path": "C:\\Users\\joshs\\ai-rules\\implementation\\sync-fixtures\\tmpgr1ts_pd\\b",
+      "before_sha256": "91b6a472439e5d3e1bbc69be3c736b08ad00ed8c04e04a73ec8b38b2ccc5b94d",
+      "after_sha256": "edb4e7dcf53a28bf272c6a678749c3d97e77f7d3f87bd23cb13004ad50fbef65"
+    }
+  ]
+}
