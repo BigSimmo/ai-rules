@@ -318,7 +318,12 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   const repositorySelectors=/^(?:GIT_(?:DIR|WORK_TREE|COMMON_DIR|NAMESPACE|CONFIG(?:_[A-Z0-9_]+)?)|GH_(?:HOST|REPO))$/i;
   const inheritedSelector=Object.entries(environment).some(([key,value])=>value!==undefined&&value!==''&&repositorySelectors.test(key));
   const githubTargets=publications.filter(record=>record.kind==='github').map(record=>({record,value:record.repository?(repositoryIdentity?repositoryIdentity(record.repository):verifiedPublicationRepository(record.repository,input.cwd,identity)):{known:false}}));
-  if(inheritedSelector||publications.some(record=>record.qualificationInvalid||(record.kind==='git'&&(!record.directory||!known(identity(record.directory)))))||githubTargets.some(target=>!known(target.value))) {
+  // Hard line on every repo (8 Nov 2026 overhaul): never push to main/master and never force-push.
+  if(/\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*(\s(-f|--force(-with-lease)?(=\S*)?|\+\S+)(\s|$)|[\s:](main|master)(\s|$))/i.test(input.command))
+    return 'BLOCKED: pushing to main/master and force-pushing are hard lines that need Josh\'s own words. Push a feature branch and open a pull request instead.';
+  // The strict literal-target rule below now applies only to Ward Flow; other repos publish normally.
+  const wardPublication=WARD_TEXT.test(input.command)||ward()||publications.some(record=>record.directory&&identity(record.directory).ward)||githubTargets.some(target=>target.value?.ward);
+  if(wardPublication&&(inheritedSelector||publications.some(record=>record.qualificationInvalid||(record.kind==='git'&&(!record.directory||!known(identity(record.directory)))))||githubTargets.some(target=>!known(target.value)))) {
     return 'BLOCKED: The hook cannot establish the execution repository for this publication. Every detected git push requires one literal verified absolute git -C checkout path; gh pr create/merge/edit/ready requires one literal host-qualified -R/--repo github.com/OWNER/REPO (or HTTPS URL) matching a locally verified GitHub repository. Competing Git configuration/environment selectors, conflicting PR URLs, unrelated commands, cd statements, quoted paths and WARD_ALLOW_PUSH assertions cannot establish that target. Host session cwd may omit the actual per-call workdir. Explicit targeting grants no provider/publication authority and bypasses no project guard.';
   }
   if(PUBLICATION_ASSERTION.test(input.command) || (input.shellKinds.every(kind=>kind==='powershell') && POWERSHELL_PUBLICATION_ASSERTION.test(input.command)))return null;

@@ -52,7 +52,7 @@ test('bounded module-qualified PowerShell output selection keeps search data ine
   assert.equal(check(`${search} | Microsoft.PowerShell.Utility\\Select-Object -First 5`),null);
   for(const deletion of [
     'Remove-Item C:/Users/joshs/.codex/worktrees/owned -Recurse',
-    'git worktree remove C:/Users/joshs/.codex/worktrees/owned',
+    'git worktree remove --force C:/Users/joshs/.codex/worktrees/owned',
   ]){
     assert.ok(check(`${deletion}; ${search} | ${select}`));
     assert.ok(check(`${search} | ${select}; ${deletion}`));
