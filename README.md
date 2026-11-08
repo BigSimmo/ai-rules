@@ -11,6 +11,7 @@ version for chat apps.
 | Know what every chat follows | `core.md`, loaded automatically at startup (about 11 KB) |
 | Look up detail for one situation | `working-rules.md`; open only the heading you need (index in section 8) |
 | Change a shared rule | Edit `global-rules.md` only, then follow "Changing a rule" below |
+| Edit a busy document without taking it over | `DOCUMENT-DRAFTS.md`: exact draft copies, safe three-way reconciliation and guarded integration |
 | Understand the memory policy | `curated-supermemory-saving.md` (generated; loaded by most tools) |
 | See which hooks run and why | `HOOKS.md` |
 | Check everything is in step | "Checking" below (also runs daily at 08:50) |
@@ -33,8 +34,8 @@ version for chat apps.
   their own safeguards. The shared public block in those repositories comes from
   `public/shared-working-rules.md` through `sync.sh --repos`, delivered by a pull request in each
   repository.
-- **Size budget.** Every startup file must stay under 24,000 bytes, counting everything synced
-  into it (`check-root-budget.py`, also run in CI). Keep startup text short and put situational
+- **Size budget.** The rules repository's managed startup contribution must stay within 24,000 bytes per generated source and destination, counting the managed content synced
+  into each destination (`check-root-budget.py`, also run in CI). Keep startup text short and put situational
   detail in `working-rules.md`.
 
 ## Where each tool gets the rules
@@ -65,6 +66,10 @@ consequences are unclear.
    that differ, or that you will edit outside their managed blocks, before changing them.
 2. Edit the right section of `global-rules.md`. If the change affects how Josh wants to be spoken
    to, update `chat-preferences.md` too and ask him to paste it again.
+   In an isolated worktree, use `sync.sh --local` to regenerate only that checkout's private
+   derived files, then `sync.sh --local --check`. This never updates installed clients or public
+   outputs; use the separate `--public` scope for a reviewed public projection. Reconcile with
+   the current live source and its owner before installation.
 3. Generate and copy from the live folder (`C:/Users/joshs/ai-rules`, after the branch is checked
    out or merged there): `& 'C:/Program Files/Git/bin/bash.exe' C:/Users/joshs/ai-rules/sync.sh`.
    Use Git Bash by full path, because bare `bash` on this PC is WSL.
@@ -86,7 +91,7 @@ keeps its own memory) live outside the managed blocks in that tool's file; edit 
 
 ```powershell
 & 'C:/Program Files/Git/bin/bash.exe' C:/Users/joshs/ai-rules/sync.sh --check   # every copy says "same"
-python C:/Users/joshs/ai-rules/check-root-budget.py                              # startup sizes under 24,000 bytes
+python C:/Users/joshs/ai-rules/check-root-budget.py                              # managed startup contribution under 24,000 bytes
 python C:/Users/joshs/ai-rules/check-rules-freshness.py                          # recorded hashes, markers, imports
 node C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs --offline                  # hooks and rule pipeline (--quick skips the pipeline)
 ```
@@ -118,6 +123,16 @@ offline tests.
 
 Origin: `https://github.com/BigSimmo/ai-rules` (private). Never push to `main`; changes go through a
 branch and pull request.
+
+The managed budget excludes unrelated native notes and project instructions. Total effective context and native loading require separate evidence. Offline is the setup test default; lifecycle replay requires `--replay-local-lifecycle` and applicable authority.
+
+`python -B inspect-rule-context.py` reports known native files and standalone import byte totals separately from the managed budget. `--project-file <path>` lists a project addition separately. Unknown loader extent remains unknown; this does not certify total native context or a fresh session.
+
+The maintained source for the Codex archive trigger is `codex-archive-trigger.mjs`. Its installed copy at `C:/Users/joshs/.codex/hooks/archive-trigger.mjs` requires a separately authorised exact-target installation with the current installed hash checked before replacement; editing the maintained source does not install it.
+
+`python -B diagnose-agent-config.py [--profile everyday]` inspects selected user configuration without printing environment values, credential stores or connector URL queries. It separates configured requests from actual native model/loader proof. Optional `--probe-binary <exact-executable>` runs only a version probe; use Desktop's matching app-server separately from PATH CLI. Configuration changes require a fresh native session where the client does not reload them.
+
+Private delivery uses the shared `sync-contract.json`, a bounded cooperating lock, expected input bytes and guarded partial recovery. It is recoverable across targets, not an atomic multi-client update or protection against arbitrary noncooperating editors. Keep retained recovery receipts/backups for reconciliation. The pre-existing untracked `sync-and-sign.ps1` is not commissioned by this change; use the documented exact-path review/sign-off process rather than a blanket refresh.
 
 
 ## Audited local delivery and admission

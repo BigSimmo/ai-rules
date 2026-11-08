@@ -69,6 +69,7 @@ try:
         'chat-preferences.md', 'inspect-hooks.mjs', 'inspect-hooks.test.mjs',
         'test-agent-setup-e2e.mjs', 'test-subagent-sync.py', 'test-target-contract.mjs',
         'review-2026-10-01.md', 'token-habits-cheat-sheet.md',
+        'DOCUMENT-DRAFTS.md', 'document-drafts.py', 'test-document-drafts.py',
         'public/shared-working-rules.md', 'public/shared-context-and-memory.md']]
     known += [root / n for n in ['.github/workflows/root-budget.yml', 'ward_provider_reads.py', 'test_ward_provider_reads.py', 'ward-provider-read-adapter.mjs', 'approval_provenance.py', 'test_approval_binding.py', 'test_approval_provenance.py', 'native-memory-hook.py', 'test-native-provider-route.mjs', 'curated-memory/README.md', 'curated-memory/runtime/admission.py', 'curated-memory/runtime/api_backend.py', 'curated-memory/runtime/credential_store.py', 'curated-memory/runtime/guard.py', 'curated-memory/runtime/lifecycle.py', 'curated-memory/runtime/memory_ops.py', 'curated-memory/runtime/secure_setup.py', 'curated-memory/runtime/server.py', 'curated-memory/tests/test_bridge.py', 'curated-memory/tests/test_deadline.py', 'curated-memory/tests/test_recall_scope.py']]
     known += [home / n for n in ['.claude/CLAUDE.md', '.claude/development-system.md', '.claude/MEMORY.md',
