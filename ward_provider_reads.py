@@ -27,6 +27,30 @@ SELECTOR = re.compile(r'^(?:GIT_(?:DIR|WORK_TREE|COMMON_DIR|NAMESPACE|CONFIG(?:_
 UUID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 
 
+
+CURRENT_SESSION = '01a1aa21-0f65-7400-9ebe-e7f225efc1a0'
+CURRENT_KIND = 'cloud-access-01a1aa21'
+CURRENT_COMMANDS = {
+    'gh --version',
+    'gh api --hostname github.com user --jq .login',
+    "gh api --hostname github.com repos/BigSimmo/Ward-Flow --jq '{full_name: .full_name, default_branch: .default_branch, permissions: .permissions}'",
+    'git -C D:/Repos/Ward-Flow ls-remote --exit-code origin HEAD',
+    'railway --version', 'railway whoami --json',
+    'railway login', 'railway login --browserless',
+    'railway login --help', 'railway list --help', 'railway list --json',
+}
+CURRENT_LINK = 'link_6a770a4f2e108191918c4dbec307e858'
+
+
+def current_mcp(payload):
+    # Exact exposed connector and arguments; no other account or provider operation.
+    return (payload.get('tool_name') in {
+        'mcp__railway__whoami', 'mcp__railway__list_projects',
+        'mcp__codex_apps__railway_whoami', 'mcp__codex_apps__railway_list_projects',
+        'mcp__codex_apps__railway__whoami', 'mcp__codex_apps__railway__list_projects',
+    } and payload.get('tool_input') == {'link_id': CURRENT_LINK})
+
+
 def canonical(value):
     if isinstance(value, str) and os.name == 'nt':
         if value.startswith('\\\\?\\'):
@@ -157,9 +181,9 @@ def command_options(checkout):
 
 
 def validate(receipt, *, now=None, native=native_primary, inspect=repository):
-    if not isinstance(receipt, dict) or set(receipt) != KEYS:
+    if not isinstance(receipt, dict) or set(receipt) != (KEYS | {'allowedMcpOperations'} if receipt.get('kind') == CURRENT_KIND else KEYS):
         raise ValueError('receipt schema')
-    if type(receipt['schemaVersion']) is not int or receipt['schemaVersion'] != 1 or receipt['kind'] != 'operator-attestation':
+    if type(receipt['schemaVersion']) is not int or receipt['schemaVersion'] != 1 or receipt['kind'] not in {'operator-attestation', CURRENT_KIND}:
         raise ValueError('receipt version')
     if not isinstance(receipt['actorSessionId'], str) or not UUID.fullmatch(receipt['actorSessionId']):
         raise ValueError('invalid actor session')
@@ -183,8 +207,15 @@ def validate(receipt, *, now=None, native=native_primary, inspect=repository):
     for key, observed in [('originFetchUrls', fetch), ('originPushUrls', push)]:
         if receipt[key] != observed or not observed or any(url not in WARD_URLS for url in observed):
             raise ValueError('origin mismatch')
+    current = receipt['kind'] == CURRENT_KIND
+    if current and (receipt['subjectSessionId'] != CURRENT_SESSION or receipt['actorSessionId'] != CURRENT_SESSION or canonical(receipt['checkoutPath']) != canonical('D:/Repos/Ward-Flow')):
+        raise ValueError('current task binding')
+    if current:
+        operations = receipt['allowedMcpOperations']
+        if not isinstance(operations, list) or len(set(operations)) != len(operations) or any(not isinstance(op, str) or op not in {'railway.whoami', 'railway.list_projects'} for op in operations):
+            raise ValueError('unsupported MCP operation')
     commands = receipt['allowedCommands']
-    if not isinstance(commands, list) or not 1 <= len(commands) <= 2 or len(set(commands)) != len(commands) or any(not isinstance(c, str) or c not in command_options(receipt['checkoutPath']) for c in commands):
+    if not isinstance(commands, list) or not 1 <= len(commands) <= (len(CURRENT_COMMANDS) if current else 2) or len(set(commands)) != len(commands) or any(not isinstance(c, str) or c not in (CURRENT_COMMANDS if current else command_options(receipt['checkoutPath'])) for c in commands):
         raise ValueError('unsupported command')
     return receipt
 
@@ -271,13 +302,14 @@ def decide(payload, *, approvals=None, native=native_primary, inspect=repository
         clean_environment(os.environ if environment is None else environment)
         if not isinstance(payload, dict) or set(payload) - {'session_id', 'thread_id', 'cwd', 'tool_name', 'tool_input', 'hook_event_name', 'turn_id'}:
             return False
+        mcp = current_mcp(payload)
         native_bash = payload.get('tool_name') == 'Bash'
         if native_bash:
             # Observed Windows Codex compatibility envelope omits the actual
             # shell and per-call workdir. Exact -C command binding still applies.
             if (platform or sys.platform) != 'win32' or payload.get('hook_event_name') != 'PreToolUse' or not isinstance(payload.get('turn_id'), str) or not UUID.fullmatch(payload['turn_id']):
                 return False
-        elif payload.get('tool_name') not in {'exec_command', 'functions.exec_command'}:
+        elif not mcp and payload.get('tool_name') not in {'exec_command', 'functions.exec_command'}:
             return False
         session = payload.get('session_id')
         if not session or ('thread_id' in payload and payload['thread_id'] != session):
@@ -290,7 +322,9 @@ def decide(payload, *, approvals=None, native=native_primary, inspect=repository
         data = payload.get('tool_input')
         if not isinstance(data, dict):
             return False
-        if native_bash:
+        if mcp:
+            pass
+        elif native_bash:
             if set(data) != {'command'}:
                 return False
         elif set(data) - {'command', 'cmd', 'workdir'} or ('cmd' in data) == ('command' in data) or 'workdir' not in data:
@@ -303,6 +337,8 @@ def decide(payload, *, approvals=None, native=native_primary, inspect=repository
         if len(matching) != 1:
             return False
         receipt = validate(matching[0], now=now, native=native, inspect=inspect)
+        if mcp:
+            return receipt['kind'] == CURRENT_KIND and canonical(receipt['cwd']) == cwd and ('railway.list_projects' if payload['tool_name'].endswith('list_projects') else 'railway.whoami') in receipt['allowedMcpOperations']
         return canonical(receipt['cwd']) == cwd and isinstance(command, str) and command in receipt['allowedCommands']
     except Exception:
         return False

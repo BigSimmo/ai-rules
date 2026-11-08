@@ -30,6 +30,37 @@ authorises pull, push, alternate remotes/refspecs, chaining, provider mutation o
 runs. Both installed Codex routes call the same maintained adapter; Claude retains its
 existing boundary. No hook registration/trust settings change is required.
 
+### Current cloud-access task admission
+
+Josh separately authorised the Ward Flow access repair in local task
+`01a1aa21-0f65-7400-9ebe-e7f225efc1a0`. The `cloud-access-01a1aa21`
+receipt kind binds both actor and subject to that primary session and the exact
+`D:/Repos/Ward-Flow` checkout. It reuses the same origin, native placement,
+four-hour expiry, atomic registration and zero additional-spend checks. It is
+operator attestation of the observed approval, not native human-authentication proof.
+
+Its command allowlist contains only the exact version/help, GitHub identity and
+Ward Flow repository metadata, origin HEAD read, Railway identity/project-list
+and supported Railway login spellings declared in `CURRENT_COMMANDS`.
+Appended flags, commands, selector overrides, alternate repositories and token
+injection are refused. Login syntax must be checked in the installed CLI help;
+the operator verifies the intended account after login before project selection.
+No token or credential value belongs in a receipt.
+
+Current-kind receipts also require explicit `allowedMcpOperations`; an empty
+list grants no connector calls. Only `railway.whoami` and
+`railway.list_projects` are recognised, bound to the existing profile named
+Railway and its exact link ID. Listing returns account-level project metadata;
+no project-scoped action, variables, secrets, deployment, publication, resource,
+billing or scheduled workload is admitted. Subsequent resource reads need their
+own exact scope after discovery. The old fetch-only receipt schema is unchanged.
+
+`test_cloud_access.py` and `test_boundary_bridge.mjs` verify the new allow/deny
+matrix alongside the unchanged fetch tests. The bridge uses the actual adapter
+and decision code with offline native/repository/store/clock fixtures; this does
+not prove installed native dispatch. Revoke this task's receipt when finished;
+other task receipts remain intact.
+
 **In short:** three kinds of hook run around Josh's coding tools. (1) A fast safety guard before
 shell, patch and MCP calls in Claude Code and Codex: it refuses deleting protected work, crossing
 the Ward Flow/PsychSift boundary, publishing without an explicit repository target, and risky

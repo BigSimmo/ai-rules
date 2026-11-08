@@ -271,6 +271,9 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
     if(ward()||targetsWardResource(rawInput))return 'BLOCKED: This Ward shell payload is unsupported or exceeds the 64000-character inspection bound. Use a supported string command and explicit cwd, split oversized work into reviewable commands, and preserve the existing approval boundary.';
     return null;
   }
+  // Exact current-task admission uses the same trusted native-envelope callback.
+  // It must independently validate the complete operation, never arbitrary commands.
+  if(host==='codex' && permitsProviderRead(payload)) return null;
   if(input.tool.startsWith('mcp__')&&LIVE_TOOL.test(input.tool)) {
     if(host==='codex'&&/supabase/i.test(input.tool)&&permitsSupabase(payload))return null;
     if(host==='codex'&&/railway/i.test(input.tool)&&!/supabase/i.test(input.tool)&&permitsRailway(payload))return null;
