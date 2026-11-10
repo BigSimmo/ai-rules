@@ -29,8 +29,15 @@ if ($Target -eq 'cursor') {
     throw "Missing chat-preferences.md at $path"
   }
   $raw = [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8)
-  $parts = $raw -split '(?m)^---\s*$'
-  $body = if ($parts.Count -ge 2) { ($parts[1..($parts.Count - 1)] -join "---`n").Trim() } else { $raw.Trim() }
+  $fences = [regex]::Matches($raw, '(?m)^```[^\r\n]*\r?$')
+  $boxes = [regex]::Matches($raw, '(?ms)^```(?:text)?[ \t]*\r?\n(?<body>.*?)^```[ \t]*(?:\r?\n|$)')
+  if ($fences.Count -ne 2 -or $boxes.Count -ne 1) {
+    throw 'Expected exactly one fenced paste-ready preference box; clipboard unchanged.'
+  }
+  $body = $boxes[0].Groups['body'].Value.Trim()
+  if ([string]::IsNullOrWhiteSpace($body)) {
+    throw 'The paste-ready preference box is empty; clipboard unchanged.'
+  }
   Set-Clipboard -Value $body
   Write-Output "Copied chat-preferences.md paste body ($($body.Length) chars) to clipboard. Paste into Claude.ai, ChatGPT or Gemini preferences."
 }
