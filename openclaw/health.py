@@ -34,15 +34,18 @@ def call_tool(name, arguments=None):
 
 def collect_checks(api=call_tool):
     checks = {}
+    native_browser_proxy_enabled = None
     try:
         status = api('app.status')
         checks['gateway_connection'] = status.get('connectionStatus') == 'Connected' and status.get('nodeConnected') is True
     except Exception:
         checks['gateway_connection'] = False
     try:
-        checks['browser_setting'] = api('app.settings.get', {'name': 'NodeBrowserProxyEnabled'}) is True
+        value = api('app.settings.get', {'name': 'NodeBrowserProxyEnabled'})
+        if type(value) is bool:
+            native_browser_proxy_enabled = value
     except Exception:
-        checks['browser_setting'] = False
+        pass
     try:
         nodes = api('app.nodes')
         def online(node_id, capability):
@@ -59,9 +62,11 @@ def collect_checks(api=call_tool):
                                      and execution.get('stdout', '').strip() == 'OPENCLAW_HEALTH_OK')
     except Exception:
         checks['local_execution'] = False
-    return {'ok': all(checks.values()), 'checks': checks, 'browser_action': 'not_exercised',
+    return {'ok': all(checks.values()), 'checks': checks,
+            'observations': {'native_browser_proxy_enabled': native_browser_proxy_enabled},
+            'browser_action': 'not_exercised',
             'cloud_originated_request': 'not_exercised',
-            'scope': 'Current local API, configured nodes, saved browser switch and fixed local command; no repair actions.'}
+            'scope': 'Current local API, configured nodes and fixed local command; optional desktop proxy state is informational; no repair actions.'}
 
 
 def main():

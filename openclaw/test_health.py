@@ -54,10 +54,22 @@ class HealthContract(unittest.TestCase):
         self.assertTrue(result['ok'])
         self.assertEqual(result['browser_action'], 'not_exercised')
 
-    def test_disabled_setting_is_detected(self):
+    def test_disabled_optional_desktop_proxy_does_not_fail_a_healthy_helper(self):
         def disabled(name, arguments=None):
             return False if name == 'app.settings.get' else self.api(name, arguments)
-        self.assertFalse(health.collect_checks(disabled)['checks']['browser_setting'])
+        result = health.collect_checks(disabled)
+        self.assertTrue(result['ok'])
+        self.assertIs(result['observations']['native_browser_proxy_enabled'], False)
+        self.assertNotIn('browser_setting', result['checks'])
+
+    def test_optional_proxy_read_failure_is_reported_as_unknown(self):
+        def unreadable(name, arguments=None):
+            if name == 'app.settings.get':
+                raise RuntimeError('unavailable')
+            return self.api(name, arguments)
+        result = health.collect_checks(unreadable)
+        self.assertTrue(result['ok'])
+        self.assertIsNone(result['observations']['native_browser_proxy_enabled'])
 
 
 if __name__ == '__main__':
