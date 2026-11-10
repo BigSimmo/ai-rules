@@ -34,6 +34,12 @@ class WorkflowContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             workflows.build_command('health', 'arbitrary command')
 
+    def test_alerts_routes_only_status_or_notification(self):
+        self.assertEqual(workflows.build_command('alerts', '--status', base=Path('C:/Tools')),
+                         [sys.executable, str(Path('C:/Tools/alerts.py')), '--status'])
+        with self.assertRaises(ValueError):
+            workflows.build_command('alerts', 'arbitrary command')
+
     def test_brief_preserves_canonical_policy_and_reports_its_sources(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

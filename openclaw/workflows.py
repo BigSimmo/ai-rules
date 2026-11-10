@@ -15,6 +15,10 @@ def build_command(kind, arg=None, limit=20, home=None, base=None):
     """Return argv for one supported job, with document roots fixed to the user's inbox."""
     home = OWNER_HOME if home is None else Path(home)
     base = Path(__file__).resolve().parent if base is None else Path(base)
+    if kind == "alerts":
+        if arg not in (None, '--status'):
+            raise ValueError("Alerts accepts only --status")
+        return [sys.executable, str(base / 'alerts.py')] + ([arg] if arg else [])
     if kind in {"digest", "health"}:
         if arg is not None:
             raise ValueError("This workflow accepts no arbitrary arguments")
@@ -68,12 +72,15 @@ def main(argv=None):
     sub.add_parser("digest", help="Read existing bounded project/check metadata")
     sub.add_parser("brief", help="Print a source-hashed snapshot of canonical operating policy")
     sub.add_parser("health", help="Check local OpenClaw and execute one fixed harmless command")
+    alerts = sub.add_parser("alerts", help="Send deduplicated local exception alerts; no scheduler installed")
+    alerts.add_argument('--status', action='store_true', help='Check without notification or cursor write')
     args = parser.parse_args(argv)
     try:
         if args.kind == "brief":
             print(render_brief(CANONICAL_ROOT), end="")
             return 0
-        argument = args.file if args.kind == "ingest" else args.query if args.kind == "search" else None
+        argument = (args.file if args.kind == "ingest" else args.query if args.kind == "search"
+                    else '--status' if args.kind == 'alerts' and args.status else None)
         command = build_command(args.kind, argument, getattr(args, "limit", 20))
         return subprocess.run(command, shell=False).returncode
     except (ValueError, OSError, UnicodeError):
