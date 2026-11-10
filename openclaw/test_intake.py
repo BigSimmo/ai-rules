@@ -16,6 +16,32 @@ BASE = Path(__file__).resolve().parent
 
 
 class IntakeChecks(unittest.TestCase):
+    def test_missing_source_does_not_hide_other_search_results(self):
+        with tempfile.TemporaryDirectory(prefix="missing-source-", dir=BASE) as directory:
+            folder = Path(directory)
+            inbox, output = folder / "inbox", folder / "converted"
+            inbox.mkdir()
+            output.mkdir()
+            documents = {}
+            for name in ("removed.txt", "retained.txt"):
+                body = "Synthetic aurora engineering note for " + name
+                (inbox / name).write_text(body, encoding="utf-8")
+                key = hashlib.sha256(name.encode()).hexdigest()[:24]
+                (output / (key + ".md")).write_bytes(body.encode())
+                documents[key] = {"source": name, "sha256": hashlib.sha256((inbox / name).read_bytes()).hexdigest(),
+                                  "markdown_sha256": hashlib.sha256(body.encode()).hexdigest(),
+                                  "converted_at": "2026-11-10T12:00:00+00:00"}
+            (output / "index.json").write_text(json.dumps({"schema": 1, "root": str(inbox.resolve()),
+                                                         "documents": documents}), encoding="utf-8")
+            (inbox / "removed.txt").unlink()
+            result = subprocess.run([sys.executable, str(BASE / "intake.py"), "--root", str(inbox),
+                                     "--output", str(output), "search", "aurora"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["missing_sources"], 1)
+            self.assertEqual([match["source"] for match in report["matches"]], ["retained.txt"])
+            self.assertEqual(report["missing_outputs"], 0)
+
     def test_malformed_manifest_is_refused_without_traceback_or_writes(self):
         with tempfile.TemporaryDirectory(prefix="manifest-", dir=BASE) as directory:
             folder = Path(directory)

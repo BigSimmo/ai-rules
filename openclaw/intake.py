@@ -176,8 +176,14 @@ def search(args, root, output, data):
         fail("Search requires 1-200 characters")
     matches = []
     missing = 0
+    missing_sources = 0
     for key, item in sorted(data["documents"].items()):
         target = converted_path(output, key)
+        # Keep path/reparse validation before treating an absent original as stale state.
+        source = safe_path(root / item["source"])
+        if not source.exists():
+            missing_sources += 1
+            continue
         source = eligible(root, item["source"])
         if not target.is_file() or target.stat().st_size > MAX_OUTPUT + 4096:
             missing += 1
@@ -195,7 +201,8 @@ def search(args, root, output, data):
                     break
         if len(matches) >= args.limit:
             break
-    print(json.dumps({"matches": matches, "missing_outputs": missing}, ensure_ascii=False))
+    print(json.dumps({"matches": matches, "missing_outputs": missing,
+                      "missing_sources": missing_sources}, ensure_ascii=False))
 
 
 def main():

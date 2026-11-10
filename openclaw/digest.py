@@ -17,11 +17,11 @@ def instant(value):
 
 def gh(args):
     try:
-        result = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=60)
+        result = subprocess.run(["gh", *args], capture_output=True, encoding="utf-8", timeout=60)
         if result.returncode:
             return None, "metadata_unavailable"
         return json.loads(result.stdout), None
-    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, UnicodeError):
         return None, "metadata_unavailable"
 
 def read_repo(repo):

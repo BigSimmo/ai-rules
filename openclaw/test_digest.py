@@ -14,6 +14,15 @@ def fixture():
     return {"BigSimmo/PsychSift": {"pulls": {"nodes": [pr, pr], "pageInfo": {"hasNextPage": True}}, "summaryIssues": [{"number": 2, "state": "OPEN", "updatedAt": "2026-11-09T00:00:00Z", "url": "https://example.invalid/issue"}]}, "BigSimmo/Communication": {"pulls": {"nodes": []}, "summaryIssues": [], "summaryError": "metadata_unavailable"}, "BigSimmo/caring-contacts": {"error": "metadata_unavailable"}}
 
 class DigestTests(unittest.TestCase):
+    def test_gh_uses_utf8_and_refuses_undecodable_metadata(self):
+        with patch("digest.subprocess.run") as runner:
+            runner.return_value.returncode = 0
+            runner.return_value.stdout = '{"label":"caf\u00e9"}'
+            self.assertEqual(digest.gh(["api"]), ({"label": "caf\u00e9"}, None))
+            self.assertEqual(runner.call_args.kwargs.get("encoding"), "utf-8")
+        with patch("digest.subprocess.run", side_effect=UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid")):
+            self.assertEqual(digest.gh(["api"]), (None, "metadata_unavailable"))
+
     def test_main_preserves_partial_report_and_marks_summary_failure(self):
         empty = {"pulls": {"nodes": []}, "summaryIssues": []}
         failed_summary = {**empty, "summaryError": "metadata_unavailable"}
