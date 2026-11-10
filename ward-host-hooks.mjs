@@ -57,24 +57,28 @@ function githubRepository(value,remote=false) {
   const repo=match?.[1];
   return repo&&/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]{1,100}$/.test(repo)&&!repo.endsWith('/..')?repo:null;
 }
+// Classify already-read Git metadata without running a command or granting authority.
+export function wardIdentityFromMetadata({fetch=[],push=[],top='',branch=''}) {
+  const repositories=[...fetch,...push].map(value=>githubRepository(value,true));
+  const repository=fetch.length&&push.length&&repositories.every(value=>value&&value.toLowerCase()===repositories[0].toLowerCase())?repositories[0]:null;
+  const dedicated=fetch.length>0&&push.length>0&&fetch.every(url=>WARD_URL.test(url))&&push.every(url=>WARD_URL.test(url));
+  if(dedicated)return {ward:true,dedicated:true,known:true,historyVerified:false,repository};
+  // A consistent, verified origin outranks checkout/branch naming. Missing or
+  // conflicting origin metadata retains the existing conservative name fallback.
+  const ward=repository ? repository.toLowerCase()==='bigsimmo/ward-flow'
+    : !!top&&(path.basename(top).toLowerCase().startsWith('ward-')||WARD_BRANCH.test(branch));
+  return {ward,dedicated:false,known:!!top,repository};
+}
 export function wardIdentity(dir) {
   if (!dir || typeof dir !== 'string') return {ward:false,dedicated:false,known:false};
   if (identityCache.has(dir)) return identityCache.get(dir);
   const fetch = git(dir,['remote','get-url','--all','origin']).split(/\r?\n/).filter(Boolean);
   const push = git(dir,['remote','get-url','--push','--all','origin']).split(/\r?\n/).filter(Boolean);
-  const repositories=[...fetch,...push].map(value=>githubRepository(value,true));
-  const repository=fetch.length&&push.length&&repositories.every(value=>value&&value.toLowerCase()===repositories[0].toLowerCase())?repositories[0]:null;
-  const dedicated = fetch.length>0 && push.length>0 && fetch.every(url=>WARD_URL.test(url)) && push.every(url=>WARD_URL.test(url));
-  if (dedicated) {
-    let historyVerified=false;
-    try { execFileSync('git',['-C',dir,'merge-base','--is-ancestor',WARD_HISTORY_ANCHOR,'HEAD'],{stdio:'ignore',timeout:2500,env:{...process.env,GIT_OPTIONAL_LOCKS:'0'}});historyVerified=true; } catch {}
-    const res = {ward:true,dedicated:true,known:true,historyVerified,repository};
-    identityCache.set(dir, res);
-    return res;
-  }
-  const { top, branch } = headInfo(dir);
-  const res = {ward:!!top && (path.basename(top).toLowerCase().startsWith('ward-') || WARD_BRANCH.test(branch)),dedicated:false,known:!!top,repository};
-  identityCache.set(dir, res);
+  let res=wardIdentityFromMetadata({fetch,push});
+  if(res.dedicated) {
+    try { execFileSync('git',['-C',dir,'merge-base','--is-ancestor',WARD_HISTORY_ANCHOR,'HEAD'],{stdio:'ignore',timeout:2500,env:{...process.env,GIT_OPTIONAL_LOCKS:'0'}});res.historyVerified=true; } catch {}
+  } else res=wardIdentityFromMetadata({fetch,push,...headInfo(dir)});
+  identityCache.set(dir,res);
   return res;
 }
 function verifiedPublicationRepository(repository,cwd,identity) {
