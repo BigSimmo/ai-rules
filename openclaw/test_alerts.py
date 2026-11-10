@@ -2,6 +2,7 @@ import copy
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import alerts
 
@@ -24,7 +25,25 @@ class AlertsContract(unittest.TestCase):
         self.report['checks']['browser_node'] = True
         self.report['observations'] = {'native_browser_proxy_enabled': False}
         self.assertEqual(set(alerts.assess(self.report)),
-                         {'supermemory_runtime', 'automatic_skill_application'})
+                         {'supermemory_runtime', 'automatic_skill_application',
+                          'hosted_gateway', 'supermemory_plugin', 'supermemory_provider', 'skills_catalogue', 'alert_schedule'})
+
+    def test_hosted_metadata_detects_breakage_without_certifying_automatic_behaviour(self):
+        self.report['hosted'] = {'gateway_ok': True, 'supermemory_active': True,
+                                 'supermemory_auto_capture': False, 'supermemory_auto_recall': False,
+                                 'eligible_skills': 38, 'supermemory_recall_ok': True}
+        self.report['schedule'] = {'enabled': True, 'action_matches': True}
+        issues = alerts.assess(self.report)
+        self.assertNotIn('supermemory_plugin', issues)
+        self.assertNotIn('skills_catalogue', issues)
+        self.assertEqual(issues['supermemory_runtime']['state'], 'unverified')
+        self.report['hosted']['supermemory_active'] = False
+        self.report['hosted']['supermemory_recall_ok'] = False
+        self.report['hosted']['eligible_skills'] = 0
+        issues = alerts.assess(self.report)
+        self.assertEqual(issues['supermemory_plugin']['state'], 'failed')
+        self.assertEqual(issues['supermemory_provider']['state'], 'failed')
+        self.assertEqual(issues['skills_catalogue']['state'], 'failed')
 
     def test_repeat_is_quiet_and_recovery_needs_observed_success(self):
         issues = alerts.assess(self.report)
@@ -81,6 +100,25 @@ class AlertsContract(unittest.TestCase):
             result = alerts.run(self.report, path, lambda *a: True, now=100)
             self.assertIn('alert_state', result['issues'])
             self.assertNotIn('private-broken-state', str(result))
+
+    def test_notifying_command_reports_assessment_success_separately_from_incidents(self):
+        with patch('alerts.health.collect_checks', return_value=self.report), \
+             patch('alerts.collect_hosted', return_value={}), \
+             patch('alerts.collect_schedule', return_value={}), \
+             patch('alerts.run', return_value={'issues': {'example': {}}, 'delivery': 'quiet'}), \
+             patch('builtins.print'):
+            self.assertEqual(alerts.main([]), 0)
+            self.assertEqual(alerts.main(['--status']), 1)
+
+    def test_enabled_task_without_future_trigger_or_with_failed_run_is_not_healthy(self):
+        report = {'schedule': {'enabled': True, 'action_matches': True,
+                               'repeat_matches': True, 'future_run': True, 'last_result': 0}}
+        self.assertEqual(alerts.scheduling(report), 'enabled')
+        report['schedule']['future_run'] = False
+        self.assertNotEqual(alerts.scheduling(report), 'enabled')
+        report['schedule']['future_run'] = True
+        report['schedule']['last_result'] = 2
+        self.assertEqual(alerts.scheduling(report), 'failed_last_run')
 
 
 if __name__ == '__main__':

@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+import subprocess
 
 import health
 
@@ -19,27 +20,95 @@ LABELS = {
     'supermemory_runtime': 'Supermemory automatic recall/save',
     'automatic_skill_application': 'Automatic skill application',
     'alert_state': 'Alert repeat-suppression state',
+    'hosted_gateway': 'Authenticated hosted gateway',
+    'supermemory_plugin': 'Supermemory plugin runtime',
+    'supermemory_provider': 'Supermemory retrieval check',
+    'skills_catalogue': 'Eligible skill catalogue',
+    'alert_schedule': 'Automatic alert schedule',
 }
 FEATURE_GAPS = {
     'supermemory_runtime': 'No hosted runtime receipt is accessible through this local health API.',
     'automatic_skill_application': 'No per-turn skill-selection/read receipt is accessible through this local health API.',
 }
 REMINDER_SECONDS = 86400
+LOCAL_CHECKS = ('gateway_connection', 'native_node', 'browser_node', 'local_execution')
+
+
+def collect_schedule():
+    command = r"""
+$ErrorActionPreference='Stop'
+$task=Get-ScheduledTask -TaskName 'OpenClaw Integration Health Alerts'
+$info=$task|Get-ScheduledTaskInfo
+$actions=@($task.Actions)
+$triggers=@($task.Triggers)
+$match=$actions.Count -eq 1 -and $actions[0].Execute -ieq 'C:\Users\joshs\AppData\Local\Programs\Python\Python312\pythonw.exe' -and $actions[0].Arguments -ceq '-B "C:\Users\joshs\Tools\OpenClaw\Integrations\workflows\alerts.py"'
+$repeat=$triggers.Count -eq 1 -and $triggers[0].Enabled -and $triggers[0].Repetition.Interval -ceq 'PT10M'
+[pscustomobject]@{enabled=$task.Settings.Enabled;action_matches=$match;repeat_matches=$repeat;future_run=($info.NextRunTime -gt (Get-Date));last_result=$info.LastTaskResult;state=$task.State.ToString()}|ConvertTo-Json -Compress
+"""
+    try:
+        result = subprocess.run(['C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+                                 '-NoProfile', '-NonInteractive', '-Command', command],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15,
+                                encoding='utf-8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        value = json.loads(result.stdout) if result.returncode == 0 else {}
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
+        return {}
+
+
+def collect_hosted():
+    try:
+        result = subprocess.run(
+            ['C:/Users/joshs/Tools/OpenClaw/BrowserNode/runtime/node.exe',
+             str(Path(__file__).with_name('hosted_health.mjs'))],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=85,
+            encoding='utf-8', errors='strict', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if result.returncode != 0 or len(result.stdout) > 8192:
+            return {}
+        value = json.loads(result.stdout)
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
+        return {}
+
+
+def scheduling(report):
+    schedule = report.get('schedule', {})
+    if not schedule:
+        return 'unverified'
+    if not all(schedule.get(key) is True for key in ('enabled', 'action_matches', 'repeat_matches', 'future_run')):
+        return 'disabled_or_misconfigured'
+    if schedule.get('last_result') == 267011:
+        return 'not_yet_run'
+    return 'enabled' if schedule.get('last_result') in (0, 267009) else 'failed_last_run'
 
 
 def assess(report):
     """Missing evidence stays visible. Local connectivity never certifies cloud features."""
-    checks = report.get('checks', {}) if isinstance(report, dict) else {}
+    report = report if isinstance(report, dict) else {}
+    checks = report.get('checks', {})
     issues = {}
-    for key in LABELS:
-        if key in FEATURE_GAPS or key == 'alert_state':
-            continue
+    for key in LOCAL_CHECKS:
         observed = checks.get(key)
         if observed is not True:
             issues[key] = {'state': 'failed' if observed is False else 'unverified',
                            'detail': 'Local check failed.' if observed is False else 'Local check unavailable.'}
     for key, detail in FEATURE_GAPS.items():
         issues[key] = {'state': 'unverified', 'detail': detail}
+    hosted = report.get('hosted', {})
+    for key, value in {
+        'hosted_gateway': hosted.get('gateway_ok'),
+        'supermemory_plugin': hosted.get('supermemory_active'),
+        'supermemory_provider': hosted.get('supermemory_recall_ok'),
+        'skills_catalogue': None if hosted.get('eligible_skills') is None else hosted['eligible_skills'] > 0,
+        'alert_schedule': None if not report.get('schedule') else scheduling(report) == 'enabled',
+    }.items():
+        if value is not True:
+            issues[key] = {'state': 'failed' if value is False else 'unverified',
+                           'detail': 'Hosted metadata check failed.' if value is False else 'Hosted metadata unavailable.'}
+    if hosted.get('supermemory_active') is True:
+        issues['supermemory_runtime']['detail'] = 'Plugin active; automatic curated save/recall receipts remain unavailable. Disabled vendor capture/recall is intentional.'
+    if isinstance(hosted.get('eligible_skills'), int) and hosted['eligible_skills'] > 0:
+        issues['automatic_skill_application']['detail'] = 'Eligible skills exist; per-turn selection/read receipts remain unavailable.'
     return issues
 
 
@@ -67,7 +136,7 @@ def notification_body(issues, recovered):
     lines = [f"{LABELS[key]}: {'FAILED' if value['state'] == 'failed' else 'UNVERIFIED'}"
              for key, value in issues.items()]
     lines.extend('Recovered: ' + LABELS[key] for key in recovered)
-    lines.append('Run workflows.py alerts --status for details. This is an on-demand check.')
+    lines.append('Run workflows.py alerts --status for details.')
     return '\n'.join(lines)
 
 
@@ -102,8 +171,8 @@ def run(report, path, sender, now=None):
         issues['alert_state'] = {'state': 'unverified', 'detail': 'Repeat-suppression state unreadable; no incidents assumed resolved.'}
     decision = plan(issues, previous, now)
     result = {'issues': issues, 'recovered': decision['recovered'], 'delivery': 'quiet',
-              'automatic_scheduling': 'not_installed',
-              'scope': 'Local checks plus explicit gaps in hosted feature monitoring. No memory/model calls or repair.'}
+              'automatic_scheduling': scheduling(report),
+              'scope': 'Local and authenticated hosted checks, one existing synthetic retrieval fixture; no save, model call or repair.'}
     if decision['notify']:
         try:
             if sender('OpenClaw health alert', notification_body(issues, decision['recovered'])) is not True:
@@ -131,15 +200,18 @@ def main(argv=None):
         print('Usage: alerts.py [--status]', file=sys.stderr)
         return 2
     report = health.collect_checks()
+    report['hosted'] = collect_hosted()
+    report['schedule'] = collect_schedule()
     if argv:
         result = {'issues': assess(report), 'delivery': 'not_requested',
-                  'automatic_scheduling': 'not_installed'}
+                  'automatic_scheduling': scheduling(report), 'observations': report['hosted'],
+                  'schedule': report['schedule']}
     else:
         result = run(report, STATE, send_notification)
     print(json.dumps(result, separators=(',', ':')))
     if result['delivery'] in ('failed', 'acknowledged_state_write_failed'):
         return 2
-    return 1 if result['issues'] else 0
+    return 1 if argv and result['issues'] else 0
 
 
 if __name__ == '__main__':
