@@ -63,6 +63,14 @@ async function main() {
   const payload = parsePayload(raw);
 
   if (target === "guard" || target === "protect-ward-flow") {
+    // Narrow exception (10 Nov 2026, Josh): already-merged Ward-Flow remote branch clean-up.
+    // True only when the WHOLE request is allowed fetch/ls-remote/push --delete; else both guards run unchanged.
+    if (target === "guard" && hostName === "claude" && payload && /\bgit\b/.test(raw) && /fetch|ls-remote|--delete/.test(raw)) {
+      try {
+        const { mergedBranchCleanupAllowed } = await import("./ward-merged-branch-cleanup.mjs");
+        if (mergedBranchCleanupAllowed(payload)) return;
+      } catch {}
+    }
     const protectDeny = protectDecision(raw);
     if (protectDeny) return emit("PreToolUse", { deny: protectDeny });
     if (target === "protect-ward-flow") return;
