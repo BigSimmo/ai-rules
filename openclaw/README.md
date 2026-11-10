@@ -1,0 +1,30 @@
+# OpenClaw local workflows
+
+These on-demand Windows tools reuse installed Python, MarkItDown, GitHub authentication and canonical rules. They add no Gateway, scheduler, daemon, memory writer or dependency. The local source is this directory; runtime copies belong under `C:/Users/joshs/Tools/OpenClaw/Integrations/workflows`.
+
+Invoke the installed `workflows.py` with Python 3.12:
+
+```powershell
+python C:/Users/joshs/Tools/OpenClaw/Integrations/workflows/workflows.py ingest --file 'design notes.docx'
+python C:/Users/joshs/Tools/OpenClaw/Integrations/workflows/workflows.py search 'retry' --limit 10
+python C:/Users/joshs/Tools/OpenClaw/Integrations/workflows/workflows.py digest
+python C:/Users/joshs/Tools/OpenClaw/Integrations/workflows/workflows.py brief
+```
+
+Document inputs are deliberately selected non-sensitive engineering files in `C:/Users/joshs/Documents/OpenClaw/Engineering-Inbox`. Conversion writes sibling `Engineering-Converted`; original files are preserved. These are fixed owner paths, including when invoked from an isolated caller; the CLI cannot select another home. Only a selected TXT, Markdown, DOCX or text PDF is converted. The manifest holds source/hash/provenance metadata; literal search reads local converted Markdown. No raw documents are sent to semantic memory. Filename/path checks are precautions, not automatic sensitivity classification. Do not place private conversations, credential files or real clinical material in the inbox.
+
+Intake rejects paths outside its nominated root, reparse points, hidden/sensitive names, unsupported formats, oversized files/Word archives, malformed manifests and externally changed outputs. An unchanged re-ingest is a no-op. Search reports changed sources explicitly. Use serial operations; no multiwriter, OCR, semantic search, malicious-document certification or page-level citation guarantee is provided. Converter diagnostics are suppressed rather than echoed.
+
+The digest reads bounded GitHub PR HEAD/check and existing summary-issue metadata for PsychSift, Communication and Caring Contacts. It requests no issue bodies, check logs, production endpoints or workflow dispatch. Ward is explicitly inaccessible in this implementation because its current guard refused that route; it must not be silently replaced or retried. Failure, pending, skipped, cancelled, stale metadata and unknown states remain distinct. Duplicate IDs are removed within a run. The tool has no persistent cursor, scheduled delivery or cross-run quieting; any later automation must use the existing OpenClaw scheduler and verify actual firing separately.
+
+`brief` renders `C:/Users/joshs/ai-rules/core.md` and `curated-supermemory-saving.md` with byte hashes and a pointer to the existing PC guide. It edits no canonical source and installs no startup file. Rendering proves neither automatic refresh nor native OpenClaw instruction loading. Controller authority and independently owned memory configuration remain unchanged.
+
+To install, first compare the intended target with any existing files and preserve unrelated work. Copy only `workflows.py`, `intake.py` and `digest.py`; create the two dedicated engineering folders; use a synthetic fixture to verify installed conversion/search and a real read-only digest. Record source revision/file hashes in the task receipt. Do not copy fixtures, logs, provider configuration, credentials or memory stores. Wire the command through the already selected Windows executor, and verify that route before claiming OpenClaw integration. No installation script or recurring job is added here.
+
+Focused checks:
+
+```powershell
+python -B -m unittest -v test_workflows test_digest test_intake
+```
+
+Tests use synthetic inputs and the already installed offline converter. They verify real TXT/Markdown/Word/PDF conversion, provenance/search, original preservation, idempotency, rejection paths, metadata classification and byte-preserving brief generation. Run them from this directory, then applicable repository gates. No test requires a production service or model call.
