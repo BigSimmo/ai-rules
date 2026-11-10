@@ -1,0 +1,85 @@
+// Fixed read-only metadata queries using the existing native operator identity.
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+
+const TRAY = 'C:/Users/joshs/AppData/Local/Packages/OpenClawFoundation.OpenClaw_rfcbke2p71se2/LocalCache/Roaming/OpenClawTray';
+const ROOT = 'C:/Users/joshs/Tools/OpenClaw';
+export function projectSnapshot({ health, config, plugins, skills, recall }) {
+  const p = plugins?.plugins?.find(p => p.id === 'openclaw-supermemory');
+  const c = config?.config?.plugins?.entries?.['openclaw-supermemory'];
+  const skillList = Array.isArray(skills?.skills) ? skills.skills : null;
+  return {
+    gateway_ok: typeof health?.ok === 'boolean' ? health.ok : null,
+    supermemory_active: plugins ? Boolean(p?.enabled && p?.runtime?.state === 'active') : null,
+    supermemory_auto_recall: typeof c?.config?.autoRecall === 'boolean' ? c.config.autoRecall : null,
+    supermemory_auto_capture: typeof c?.config?.autoCapture === 'boolean' ? c.config.autoCapture : null,
+    eligible_skills: skillList ? skillList.filter(s => s.eligible === true).length : null,
+    supermemory_recall_ok: recall ? Boolean(recall.ok && recall.output?.details?.memories?.some(m => typeof m.content === 'string' && m.content.includes('Cedar4827') && m.content.includes('violet sprockets'))) : null,
+  };
+}
+
+function existingIdentityOptions() {
+  const read = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  const settings = read(`${TRAY}/gateways.json`);
+  const gateway = settings.gateways.find(g => g.id === settings.activeId);
+  const dir = gateway?.identityDirName || gateway?.id;
+  if (gateway?.url !== 'ws://127.0.0.1:18889' || !/^[a-f0-9]{32}$/.test(dir)) throw Error();
+  if (read(`${ROOT}/CloudConnection/config.json`).upstream_host !== 'mediumvioletred-spoonbill-980697.hostingersite.com') throw Error();
+  const identity = read(`${TRAY}/gateways/${dir}/device-key-ed25519.json`);
+  if (!identity.DeviceTokenScopes?.includes('operator.admin') || !identity.DeviceToken) throw Error();
+  const raw = Buffer.from(identity.PrivateKeyBase64, 'base64');
+  const publicRaw = Buffer.from(identity.PublicKeyBase64, 'base64');
+  if (raw.length !== 32 || publicRaw.length !== 32) throw Error();
+  const key = crypto.createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), raw]), format: 'der', type: 'pkcs8' });
+  const pub = crypto.createPublicKey(key);
+  if (!pub.export({ format: 'der', type: 'spki' }).subarray(-32).equals(publicRaw) || crypto.createHash('sha256').update(publicRaw).digest('hex') !== identity.DeviceId) throw Error();
+  return {
+    url: gateway.url, sharedStateMode: 'read-only', clientName: 'cli', clientVersion: '2026.10.9',
+    mode: 'cli', platform: 'windows', deviceFamily: 'Windows', role: 'operator',
+    scopes: identity.DeviceTokenScopes, deviceToken: identity.DeviceToken,
+    deviceIdentity: { deviceId: identity.DeviceId, privateKeyPem: key.export({ format: 'pem', type: 'pkcs8' }).toString(), publicKeyPem: pub.export({ format: 'pem', type: 'spki' }).toString() },
+    requestTimeoutMs: 20000, preauthHandshakeTimeoutMs: 20000, connectChallengeTimeoutMs: 20000,
+    hostDeps: { logError() {}, logDebug() {} },
+  };
+}
+
+export async function collectHosted() {
+  let client, timer;
+  try {
+    const options = existingIdentityOptions();
+    const { GatewayClient } = await import(pathToFileURL(`${ROOT}/BrowserNode/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js`).href);
+    await new Promise((resolve, reject) => {
+      client = new GatewayClient({ ...options,
+        onHelloOk: resolve,
+        onConnectError: error => { if (error.code) reject(Error()); },
+      });
+      timer = setTimeout(() => reject(Error()), 55000);
+      client.start();
+    });
+    clearTimeout(timer);
+    const snapshot = {};
+    // Fixed metadata reads; never return raw responses, configuration or memory content.
+    await Promise.all(Object.entries({ health: 'health', plugins: 'plugins.list', config: 'config.get', skills: 'skills.status' }).map(async ([key, method]) => {
+      try { snapshot[key] = await client.request(method, {}); }
+      catch { /* Missing response projects to unknown, never success. */ }
+    }));
+    // Existing synthetic fixture only, in the verified OpenClaw space. No new save/writer.
+    if (snapshot.config?.config?.plugins?.entries?.['openclaw-supermemory']?.config?.containerTag === 'openclaw_josh') {
+      try {
+        snapshot.recall = await client.request('tools.invoke', { name: 'supermemory_search',
+          args: { query: 'Cedar4827 violet sprockets', limit: 3 }, agentId: 'main', idempotencyKey: crypto.randomUUID() });
+      } catch { snapshot.recall = { ok: false }; }
+    }
+    return projectSnapshot(snapshot);
+  } catch { return projectSnapshot({}); }
+  finally { clearTimeout(timer); if (client) await client.stopAndWait().catch(() => {}); }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  const emit = process.stdout.write.bind(process.stdout);
+  process.stdout.write = () => true;
+  process.stderr.write = () => true;
+  emit(JSON.stringify(await collectHosted()) + '\n');
+}
