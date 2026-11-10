@@ -9,6 +9,7 @@ python C:/Users/joshs/Tools/OpenClaw/Integrations/workflows/workflows.py ingest 
 python C:/Users/joshs/Tools/OpenClaw/Integrations/workflows/workflows.py search 'retry' --limit 10
 python C:/Users/joshs/Tools/OpenClaw/Integrations/workflows/workflows.py digest
 python C:/Users/joshs/Tools/OpenClaw/Integrations/workflows/workflows.py brief
+python C:/Users/joshs/Tools/OpenClaw/Integrations/workflows/workflows.py health
 ```
 
 Document inputs are deliberately selected non-sensitive engineering files in `C:/Users/joshs/Documents/OpenClaw/Engineering-Inbox`. Conversion writes sibling `Engineering-Converted`; original files are preserved. These are fixed owner paths, including when invoked from an isolated caller; the CLI cannot select another home. Only a selected TXT, Markdown, DOCX or text PDF is converted. The manifest holds source/hash/provenance metadata; literal search reads local converted Markdown. No raw documents are sent to semantic memory. Filename/path checks are precautions, not automatic sensitivity classification. Do not place private conversations, credential files or real clinical material in the inbox.
@@ -19,12 +20,14 @@ The digest reads bounded GitHub PR HEAD/check and existing summary-issue metadat
 
 `brief` renders `C:/Users/joshs/ai-rules/core.md` and `curated-supermemory-saving.md` with byte hashes and a pointer to the existing PC guide. It edits no canonical source and installs no startup file. Rendering proves neither automatic refresh nor native OpenClaw instruction loading. Controller authority and independently owned memory configuration remain unchanged.
 
-To install, first compare the intended target with any existing files and preserve unrelated work. Copy only `workflows.py`, `intake.py` and `digest.py`; create the two dedicated engineering folders; use a synthetic fixture to verify installed conversion/search and a real read-only digest. Record source revision/file hashes in the task receipt. Do not copy fixtures, logs, provider configuration, credentials or memory stores. Wire the command through the already selected Windows executor, and verify that route before claiming OpenClaw integration. No installation script or recurring job is added here.
+To install, first compare the intended target with any existing files and preserve unrelated work. Copy only `workflows.py`, `intake.py`, `digest.py` and `health.py`; create the two dedicated engineering folders; use a synthetic fixture to verify installed conversion/search and a real read-only digest. Record source revision/file hashes in the task receipt. Do not copy fixtures, logs, provider configuration, credentials or memory stores. Wire the command through the already selected Windows executor, and verify that route before claiming OpenClaw integration. No installation script or recurring job is added here.
 
 Focused checks:
 
 ```powershell
-python -B -m unittest -v test_workflows test_digest test_intake
+python -B -m unittest -v test_workflows test_digest test_intake test_health
 ```
 
 Tests use synthetic inputs and the already installed offline converter. They verify real TXT/Markdown/Word/PDF conversion, provenance/search, original preservation, idempotency, rejection paths, metadata classification and byte-preserving brief generation. Run them from this directory, then applicable repository gates. No test requires a production service or model call.
+
+`health` uses the existing authenticated loopback app API, checks the configured gateway and exact paired node IDs, verifies the saved browser switch, and executes one fixed harmless command through the local executor. It returns bounded booleans and exit code 1 on a failed check; it never prints credentials or raw errors, changes settings, restarts services, adds a scheduler or calls a model. Browser interaction and a cloud-originated request remain explicitly untested by this command. The separate Browser Use fallback at port 9333 was deliberately disabled; do not restore its background Chrome startup as a repair.

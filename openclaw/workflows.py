@@ -15,10 +15,10 @@ def build_command(kind, arg=None, limit=20, home=None, base=None):
     """Return argv for one supported job, with document roots fixed to the user's inbox."""
     home = OWNER_HOME if home is None else Path(home)
     base = Path(__file__).resolve().parent if base is None else Path(base)
-    if kind == "digest":
+    if kind in {"digest", "health"}:
         if arg is not None:
-            raise ValueError("Digest accepts no arbitrary arguments")
-        return [sys.executable, str(base / "digest.py")]
+            raise ValueError("This workflow accepts no arbitrary arguments")
+        return [sys.executable, str(base / (kind + ".py"))]
     if kind not in {"ingest", "search"}:
         raise ValueError("Unknown workflow")
     if not isinstance(arg, str) or not arg.strip():
@@ -67,6 +67,7 @@ def main(argv=None):
     search.add_argument("--limit", type=int, default=20, choices=range(1, 101), metavar="1..100")
     sub.add_parser("digest", help="Read existing bounded project/check metadata")
     sub.add_parser("brief", help="Print a source-hashed snapshot of canonical operating policy")
+    sub.add_parser("health", help="Check local OpenClaw and execute one fixed harmless command")
     args = parser.parse_args(argv)
     try:
         if args.kind == "brief":
