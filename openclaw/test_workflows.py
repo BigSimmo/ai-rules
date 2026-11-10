@@ -28,6 +28,18 @@ class WorkflowContract(unittest.TestCase):
         cmd = workflows.build_command('digest', home=Path('C:/Example'), base=Path('C:/Tools'))
         self.assertEqual(cmd, [sys.executable, str(Path('C:/Tools/digest.py'))])
 
+    def test_health_is_wired_to_fixed_local_check(self):
+        self.assertEqual(workflows.build_command('health', base=Path('C:/Tools')),
+                         [sys.executable, str(Path('C:/Tools/health.py'))])
+        with self.assertRaises(ValueError):
+            workflows.build_command('health', 'arbitrary command')
+
+    def test_alerts_routes_only_status_or_notification(self):
+        self.assertEqual(workflows.build_command('alerts', '--status', base=Path('C:/Tools')),
+                         [sys.executable, str(Path('C:/Tools/alerts.py')), '--status'])
+        with self.assertRaises(ValueError):
+            workflows.build_command('alerts', 'arbitrary command')
+
     def test_brief_preserves_canonical_policy_and_reports_its_sources(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
