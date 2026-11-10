@@ -6,7 +6,7 @@ $script = 'C:\Users\joshs\Tools\OpenClaw\Integrations\workflows\alerts.py'
 if (-not (Test-Path -LiteralPath $python) -or -not (Test-Path -LiteralPath $script)) { throw 'Install the fixed runtime files first.' }
 if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) { throw 'Task already exists; inspect its ownership and action before changing it.' }
 $action = New-ScheduledTaskAction -Execute $python -Argument ('-B "' + $script + '"') -WorkingDirectory (Split-Path -Parent $script)
-$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds(30) -RepetitionInterval (New-TimeSpan -Minutes 10)
+$trigger = New-ScheduledTaskTrigger -Daily -At '09:00'
 $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 4) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Fixed local and hosted OpenClaw checks; deduplicated desktop alerts. No model calls, repair or memory saves.' | Out-Null

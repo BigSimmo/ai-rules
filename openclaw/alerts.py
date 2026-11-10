@@ -42,7 +42,7 @@ $info=$task|Get-ScheduledTaskInfo
 $actions=@($task.Actions)
 $triggers=@($task.Triggers)
 $match=$actions.Count -eq 1 -and $actions[0].Execute -ieq 'C:\Users\joshs\AppData\Local\Programs\Python\Python312\pythonw.exe' -and $actions[0].Arguments -ceq '-B "C:\Users\joshs\Tools\OpenClaw\Integrations\workflows\alerts.py"'
-$repeat=$triggers.Count -eq 1 -and $triggers[0].Enabled -and $triggers[0].Repetition.Interval -ceq 'PT10M'
+$repeat=$triggers.Count -eq 1 -and $triggers[0].Enabled -and $triggers[0].CimClass.CimClassName -ceq 'MSFT_TaskDailyTrigger' -and $triggers[0].DaysInterval -eq 1 -and -not $triggers[0].Repetition.Interval
 [pscustomobject]@{enabled=$task.Settings.Enabled;action_matches=$match;repeat_matches=$repeat;future_run=($info.NextRunTime -gt (Get-Date));last_result=$info.LastTaskResult;state=$task.State.ToString()}|ConvertTo-Json -Compress
 """
     try:
