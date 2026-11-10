@@ -45,3 +45,28 @@ test('explicit Ward URL remains protected from a verified non-Ward checkout',()=
 test('the fix supplies no universal main or force-push exception',()=>{
  for(const command of ['git push origin main','git push --force origin feature/test'])assert.ok(decide(command,fixture()));
 });
+const fork='https://github.com/OtherOwner/Ward-Flow.git';
+test('a Ward-named fork remains protected without canonical-origin privileges',()=>{
+ const metadata=fixture({fetch:[fork],push:[fork],top:'C:/synthetic/ward-flow',branch:'codex/ward-task'});
+ const identity=wardIdentityFromMetadata(metadata);
+ assert.equal(identity.ward,true);
+ assert.equal(identity.dedicated,false);
+ assert.ok(decide('git fetch origin',metadata));
+ assert.ok(decide('git -C C:/synthetic/ward-flow push origin feature/test',metadata));
+});
+test('a renamed fork with verified Ward ancestry remains protected',()=>{
+ const renamed='https://github.com/OtherOwner/RenamedProject.git';
+ const metadata=fixture({fetch:[renamed],push:[renamed],top:'C:/synthetic/renamed',branch:'feature/plain',historyVerified:true});
+ const identity=wardIdentityFromMetadata(metadata);
+ assert.equal(identity.ward,true);
+ assert.equal(identity.dedicated,false);
+ assert.equal(identity.historyVerified,true);
+ assert.ok(decide('git fetch origin',metadata));
+ assert.ok(decide('git -C C:/synthetic/renamed push origin feature/test',metadata));
+});
+test('a similarly named but unrelated repository needs real Ward ancestry',()=>{
+ const unrelated='https://github.com/OtherOwner/ward-notes.git';
+ const metadata=fixture({fetch:[unrelated],push:[unrelated],top:'C:/synthetic/ward-notes',branch:'codex/ward-task',historyVerified:false});
+ assert.equal(wardIdentityFromMetadata(metadata).ward,false);
+ assert.equal(decide('git fetch origin',metadata),null);
+});
