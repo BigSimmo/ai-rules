@@ -110,14 +110,14 @@ or instruction to pick the newest version. `gpt-5.6-luna` was not supported by t
 Check again in the actual session and use prior comparable evidence where available.
 
 **Tie-breaker.** Prefer relevant evidence from comparable tasks, counting failures and rework.
-Without such evidence, for reversible work with strong error detection choose the smaller
-adequate model and adequate effort. For consequential, hard-to-detect errors, prefer a greater
-capability margin and the required verification. If equally adequate options remain, use the
-established supported default for that task class and label optimality unmeasured. Do not
-describe an option as cheaper without cost evidence. For example, a checked mechanical edit
-normally starts small/medium rather than workhorse/low; difficult coupled debugging normally
-starts workhorse/high rather than assuming frontier/medium is faster. Evidence or floors can
-reverse either choice only within the Sol-first/Astra-necessity rule above. A general capability
+Without such evidence, use Sol 6.1 at the task-appropriate effort in the table above. A smaller
+route needs existing relevant evidence of adequate capability and a decisive check. For
+consequential, hard-to-detect errors, preserve the required verification and apply the stated
+Astra necessity gate separately. If equally adequate options remain, use the established
+supported default for that task class and label optimality unmeasured. Do not describe an option
+as cheaper without cost evidence. A checked mechanical edit normally starts Sol 6.1/low;
+difficult coupled debugging normally starts Sol 6.1/high. Evidence or floors can reverse either
+choice only within the Sol-first/Astra-necessity rule above. A general capability
 margin is not an independent Astra trigger. Never compare pairs that fail a required minimum.
 
 ## 5. Token-efficient context and dispatch

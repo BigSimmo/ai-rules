@@ -53,6 +53,7 @@ class ScopedRefreshTests(unittest.TestCase):
         self.assertEqual(result['tracked_files'][0]['sha256'], self.sha((self.root / 'selected.txt').read_bytes()))
         self.assertEqual(result['tracked_files'][1], self.original['tracked_files'][1])
         self.assertEqual(result['source_master'], self.original['source_master'])
+        self.assertNotIn(b'\r\n', self.manifest.read_bytes(), 'sign-off must retain repository LF line endings')
 
     def test_master_selection_does_not_adopt_generated_or_unselected_rows(self):
         result = self.run_refresh('--write', '--reviewed', 'synthetic master', '--path', 'global-rules.md',
