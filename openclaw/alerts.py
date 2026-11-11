@@ -18,6 +18,7 @@ LABELS = {
     'browser_node': 'Windows browser node',
     'local_execution': 'Windows command execution',
     'supermemory_runtime': 'Supermemory automatic recall/save',
+    'supermemory_auto_recall': 'Supermemory automatic recall setting',
     'automatic_skill_application': 'Automatic skill application',
     'alert_state': 'Alert repeat-suppression state',
     'hosted_gateway': 'Authenticated hosted gateway',
@@ -92,24 +93,25 @@ def assess(report):
         if observed is not True:
             issues[key] = {'state': 'failed' if observed is False else 'unverified',
                            'detail': 'Local check failed.' if observed is False else 'Local check unavailable.'}
-    for key, detail in FEATURE_GAPS.items():
-        issues[key] = {'state': 'unverified', 'detail': detail}
     hosted = report.get('hosted', {})
     for key, value in {
         'hosted_gateway': hosted.get('gateway_ok'),
         'supermemory_plugin': hosted.get('supermemory_active'),
         'supermemory_provider': hosted.get('supermemory_recall_ok'),
+        # Vendor recall is policy configuration, not proof of retrieval or curated saves.
         'skills_catalogue': None if hosted.get('eligible_skills') is None else hosted['eligible_skills'] > 0,
         'alert_schedule': None if not report.get('schedule') else scheduling(report) == 'enabled',
     }.items():
         if value is not True:
             issues[key] = {'state': 'failed' if value is False else 'unverified',
                            'detail': 'Hosted metadata check failed.' if value is False else 'Hosted metadata unavailable.'}
-    if hosted.get('supermemory_active') is True:
-        issues['supermemory_runtime']['detail'] = 'Plugin active; automatic curated save/recall receipts remain unavailable. Disabled vendor capture/recall is intentional.'
-    if isinstance(hosted.get('eligible_skills'), int) and hosted['eligible_skills'] > 0:
-        issues['automatic_skill_application']['detail'] = 'Eligible skills exist; per-turn selection/read receipts remain unavailable.'
     return issues
+
+
+def limitations(report):
+    """Absent per-turn receipts are diagnostic limits, not observed service outages."""
+    return {key: {'state': 'unverified', 'detail': detail}
+            for key, detail in FEATURE_GAPS.items()}
 
 
 def valid_state(value):
@@ -127,7 +129,7 @@ def plan(issues, previous, now):
     changed = current != old
     last = previous.get('last_notice', 0)
     remind = bool(issues) and (now - last >= REMINDER_SECONDS or now < last)
-    notify = changed or remind
+    notify = bool(issues or recovered) and (changed or remind)
     return {'notify': notify, 'recovered': recovered,
             'next_state': {'version': 1, 'issues': current, 'last_notice': now if notify else last}}
 
@@ -170,7 +172,7 @@ def run(report, path, sender, now=None):
         previous = {}
         issues['alert_state'] = {'state': 'unverified', 'detail': 'Repeat-suppression state unreadable; no incidents assumed resolved.'}
     decision = plan(issues, previous, now)
-    result = {'issues': issues, 'recovered': decision['recovered'], 'delivery': 'quiet',
+    result = {'issues': issues, 'limitations': limitations(report), 'recovered': decision['recovered'], 'delivery': 'quiet',
               'automatic_scheduling': scheduling(report),
               'scope': 'Local and authenticated hosted checks, one existing synthetic retrieval fixture; no save, model call or repair.'}
     if decision['notify']:
@@ -203,7 +205,7 @@ def main(argv=None):
     report['hosted'] = collect_hosted()
     report['schedule'] = collect_schedule()
     if argv:
-        result = {'issues': assess(report), 'delivery': 'not_requested',
+        result = {'issues': assess(report), 'limitations': limitations(report), 'delivery': 'not_requested',
                   'automatic_scheduling': scheduling(report), 'observations': report['hosted'],
                   'schedule': report['schedule']}
     else:

@@ -16,8 +16,11 @@ class AlertsContract(unittest.TestCase):
     def test_failure_and_missing_feature_evidence_are_separate(self):
         issues = alerts.assess(self.report)
         self.assertEqual(issues['browser_node']['state'], 'failed')
-        self.assertEqual(issues['supermemory_runtime']['state'], 'unverified')
-        self.assertEqual(issues['automatic_skill_application']['state'], 'unverified')
+        self.assertNotIn('supermemory_runtime', issues)
+        self.assertNotIn('automatic_skill_application', issues)
+        gaps = alerts.limitations(self.report)
+        self.assertEqual(gaps['supermemory_runtime']['state'], 'unverified')
+        self.assertEqual(gaps['automatic_skill_application']['state'], 'unverified')
         self.assertNotIn('gateway_connection', issues)
 
     def test_intentionally_disabled_optional_proxy_is_never_an_outage(self):
@@ -25,8 +28,8 @@ class AlertsContract(unittest.TestCase):
         self.report['checks']['browser_node'] = True
         self.report['observations'] = {'native_browser_proxy_enabled': False}
         self.assertEqual(set(alerts.assess(self.report)),
-                         {'supermemory_runtime', 'automatic_skill_application',
-                          'hosted_gateway', 'supermemory_plugin', 'supermemory_provider', 'skills_catalogue', 'alert_schedule'})
+                         {'hosted_gateway', 'supermemory_plugin', 'supermemory_provider',
+                          'skills_catalogue', 'alert_schedule'})
 
     def test_hosted_metadata_detects_breakage_without_certifying_automatic_behaviour(self):
         self.report['hosted'] = {'gateway_ok': True, 'supermemory_active': True,
@@ -36,7 +39,7 @@ class AlertsContract(unittest.TestCase):
         issues = alerts.assess(self.report)
         self.assertNotIn('supermemory_plugin', issues)
         self.assertNotIn('skills_catalogue', issues)
-        self.assertEqual(issues['supermemory_runtime']['state'], 'unverified')
+        self.assertEqual(alerts.limitations(self.report)['supermemory_runtime']['state'], 'unverified')
         self.report['hosted']['supermemory_active'] = False
         self.report['hosted']['supermemory_recall_ok'] = False
         self.report['hosted']['eligible_skills'] = 0
@@ -59,6 +62,23 @@ class AlertsContract(unittest.TestCase):
         missing['checks'].pop('browser_node')
         unknown = alerts.plan(alerts.assess(missing), first['next_state'], now=102)
         self.assertNotIn('browser_node', unknown['recovered'])
+
+    def test_vendor_recall_switch_is_observation_not_provider_outage(self):
+        self.report['checks']['browser_node'] = True
+        self.report['hosted'] = {'gateway_ok': True, 'supermemory_active': True,
+                                 'supermemory_auto_capture': False, 'supermemory_auto_recall': False,
+                                 'eligible_skills': 38, 'supermemory_recall_ok': True}
+        self.report['schedule'] = {'enabled': True, 'action_matches': True,
+                                   'repeat_matches': True, 'future_run': True, 'last_result': 0}
+        self.assertEqual(alerts.assess(self.report), {})
+        self.report['hosted']['supermemory_recall_ok'] = False
+        self.assertEqual(alerts.assess(self.report)['supermemory_provider']['state'], 'failed')
+
+    def test_retiring_old_unverified_gap_does_not_send_empty_recovery_notice(self):
+        old = {'issues': {'supermemory_runtime': 'unverified'}, 'last_notice': 100}
+        result = alerts.plan({}, old, now=101)
+        self.assertFalse(result['notify'])
+        self.assertEqual(result['recovered'], [])
 
     def test_unresolved_issue_reminds_after_one_day(self):
         issues = alerts.assess(self.report)
