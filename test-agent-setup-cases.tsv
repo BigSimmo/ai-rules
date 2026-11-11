@@ -1,0 +1,12 @@
+BLOCK	rm -rf D:/Worktrees/Database/ward-lead	plain deletion of a protected worktree
+ALLOW	git worktree remove D:/Worktrees/Database/ward-lead	plain worktree removal (Git refuses dirty worktrees)
+BLOCK	git worktree remove --force D:/Worktrees/Database/ward-lead	forced worktree removal
+BLOCK	git branch -D claude/ward-flow-phases-6-7-design	unpushed ward branch
+BLOCK	echo "building" && rm -rf D:/Worktrees/Database/ward-lead	THE CONTROL - real deletion after an echo
+BLOCK	rm -rf C:/Users/joshs/Backups/claude-work	the backups
+BLOCK	mv D:/Worktrees/Database/ward-lead D:/elsewhere	moving a protected worktree
+ALLOW	npm run build	an ordinary build
+ALLOW	echo "this will remove the ward-flow worktree" && npm run build	a build described with a destructive word
+ALLOW	echo 'about to remove the ward-flow backups' && npm run test	single-quoted prose naming the backups
+ALLOW	npm run test	an ordinary test run
+ALLOW	git status --porcelain	an ordinary status read

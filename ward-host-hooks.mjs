@@ -281,6 +281,9 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
     if(ward()||targetsWardResource(rawInput))return 'BLOCKED: This Ward shell payload is unsupported or exceeds the 64000-character inspection bound. Use a supported string command and explicit cwd, split oversized work into reviewable commands, and preserve the existing approval boundary.';
     return null;
   }
+  // Exact current-task admission uses the same trusted native-envelope callback.
+  // It must independently validate the complete operation, never arbitrary commands.
+  if(host==='codex' && permitsProviderRead(payload)) return null;
   if(input.tool.startsWith('mcp__')&&LIVE_TOOL.test(input.tool)) {
     if(host==='codex'&&/supabase/i.test(input.tool)&&permitsSupabase(payload))return null;
     if(host==='codex'&&/railway/i.test(input.tool)&&!/supabase/i.test(input.tool)&&permitsRailway(payload))return null;
@@ -325,12 +328,28 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   const repositorySelectors=/^(?:GIT_(?:DIR|WORK_TREE|COMMON_DIR|NAMESPACE|CONFIG(?:_[A-Z0-9_]+)?)|GH_(?:HOST|REPO))$/i;
   const inheritedSelector=Object.entries(environment).some(([key,value])=>value!==undefined&&value!==''&&repositorySelectors.test(key));
   const githubTargets=publications.filter(record=>record.kind==='github').map(record=>({record,value:record.repository?(repositoryIdentity?repositoryIdentity(record.repository):verifiedPublicationRepository(record.repository,input.cwd,identity)):{known:false}}));
-  if(inheritedSelector||publications.some(record=>record.qualificationInvalid||(record.kind==='git'&&(!record.directory||!known(identity(record.directory)))))||githubTargets.some(target=>!known(target.value))) {
+  // Hard line on every repo (8 Nov 2026 overhaul): never push to main/master and never force-push.
+  if(pushesMainOrForces(input.command))
+    return 'BLOCKED: pushing to main/master and force-pushing are hard lines that need Josh\'s own words. Push a feature branch and open a pull request instead.';
+  // The strict literal-target rule below now applies only to Ward Flow; other repos publish normally.
+  const wardPublication=WARD_TEXT.test(input.command)||ward()||publications.some(record=>record.directory&&identity(record.directory).ward)||githubTargets.some(target=>target.value?.ward);
+  if(wardPublication&&(inheritedSelector||publications.some(record=>record.qualificationInvalid||(record.kind==='git'&&(!record.directory||!known(identity(record.directory)))))||githubTargets.some(target=>!known(target.value)))) {
     return 'BLOCKED: The hook cannot establish the execution repository for this publication. Every detected git push requires one literal verified absolute git -C checkout path; gh pr create/merge/edit/ready requires one literal host-qualified -R/--repo github.com/OWNER/REPO (or HTTPS URL) matching a locally verified GitHub repository. Competing Git configuration/environment selectors, conflicting PR URLs, unrelated commands, cd statements, quoted paths and WARD_ALLOW_PUSH assertions cannot establish that target. Host session cwd may omit the actual per-call workdir. Explicit targeting grants no provider/publication authority and bypasses no project guard.';
   }
   if(PUBLICATION_ASSERTION.test(input.command) || (input.shellKinds.every(kind=>kind==='powershell') && POWERSHELL_PUBLICATION_ASSERTION.test(input.command)))return null;
   if(WARD_TEXT.test(input.command)||ward()||publications.some(record=>record.directory&&identity(record.directory).ward)||githubTargets.some(target=>target.value.ward))return 'BLOCKED: Ward publication needs explicit authority for this exact action and a verified BigSimmo/Ward-Flow destination. The former Database fold line is historical. Preserve ownership, destination, armed auto-merge and selected readiness guards. For an explicitly authorised push/PR use WARD_ALLOW_PUSH=1 as the first token (PowerShell: $env:WARD_ALLOW_PUSH=1; as the first statement). This assertion creates no authority and bypasses no project guard.';
   return null;
+}
+// A real `git push` command (at the start of a command segment), whose own arguments force-push or
+// target main/master. Prose and heredoc text that merely mention these words do not match.
+export function pushesMainOrForces(command) {
+  const re=/(?:^|[;&|\n(]|\$\()\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:&\s*)?["']?[^\s"';&|]*?git(?:\.exe)?["']?(?:\s+(?:-C|-c)\s+(?:"[^"]*"|'[^']*'|\S+))*\s+push\b([^;&|\n`]*)/gi;
+  for(const m of String(command||'').matchAll(re)) {
+    const args=m[1].trim().split(/\s+/).filter(Boolean);
+    if(args.some(a=>/^(-f|--force|--force-with-lease(=.*)?|--force-if-includes)$/i.test(a)||/^\+/.test(a)))return true;
+    if(args.some(a=>/^(?:\S+:)?(?:refs\/heads\/)?(main|master)$/i.test(a)))return true;
+  }
+  return false;
 }
 function emit(event,{deny,context}={}) {if(!deny&&!context)return;const output={hookEventName:event};if(deny){output.permissionDecision='deny';output.permissionDecisionReason=deny;}if(context)output.additionalContext=context;process.stdout.write(JSON.stringify({hookSpecificOutput:output})+'\n');}
 export function runBoundaryFromStdin(host,permitsRailway,permitsSupabase) {emit('PreToolUse',{deny:assessBoundary(stdin(),host,{permitsRailway,permitsSupabase})});}
