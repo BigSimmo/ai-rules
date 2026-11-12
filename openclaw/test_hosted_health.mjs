@@ -32,3 +32,19 @@ test('retrieval recognises the existing marker without depending on sentence lay
     { content: 'Canary Cedar4827 has phrase violet sprockets.' }
   ] } } } }).supermemory_recall_ok, true);
 });
+
+test('projects exact paired node connectivity and keeps absent or ambiguous evidence unknown', () => {
+  const ids = { native: 'a'.repeat(64), browser: 'b'.repeat(64) };
+  const native = { nodeId: ids.native, paired: true, connected: true, caps: ['system'], displayName: 'PRIVATE_NODE' };
+  const browser = { nodeId: ids.browser, paired: true, connected: false, caps: ['browser'] };
+  const project = nodes => projectSnapshot({ nodes: { nodes } }, ids);
+  assert.equal(project([native, browser]).native_node, true);
+  assert.equal(project([native, browser]).browser_node, false);
+  assert.equal(project([native]).browser_node, null);
+  assert.equal(project([native, { ...native, connected: false }]).native_node, null);
+  assert.equal(project([{ ...native, connected: 'true' }]).native_node, null);
+  assert.equal(project([{ ...native, caps: ['browser'] }]).native_node, null);
+  assert.equal(project([{ ...native, paired: false }]).native_node, null);
+  assert.equal(projectSnapshot({ nodes: [] }, ids).native_node, null);
+  assert.doesNotMatch(JSON.stringify(project([native, browser])), /PRIVATE_NODE|nodeId|displayName/);
+});

@@ -32,7 +32,7 @@ FEATURE_GAPS = {
     'automatic_skill_application': 'No per-turn skill-selection/read receipt is accessible through this local health API.',
 }
 REMINDER_SECONDS = 86400
-LOCAL_CHECKS = ('gateway_connection', 'native_node', 'browser_node', 'local_execution')
+LOCAL_CHECKS = ('gateway_connection', 'local_execution')
 
 
 def collect_schedule():
@@ -61,7 +61,7 @@ def collect_hosted():
     try:
         result = subprocess.run(
             ['C:/Users/joshs/Tools/OpenClaw/BrowserNode/runtime/node.exe',
-             str(Path(__file__).with_name('hosted_health.mjs'))],
+             str(Path(__file__).with_name('hosted_health.mjs')), health.NATIVE_NODE, health.BROWSER_NODE],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=85,
             encoding='utf-8', errors='strict', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         if result.returncode != 0 or len(result.stdout) > 8192:
@@ -96,6 +96,8 @@ def assess(report):
     hosted = report.get('hosted', {})
     for key, value in {
         'hosted_gateway': hosted.get('gateway_ok'),
+        'native_node': hosted.get('native_node'),
+        'browser_node': hosted.get('browser_node'),
         'supermemory_plugin': hosted.get('supermemory_active'),
         'supermemory_provider': hosted.get('supermemory_recall_ok'),
         # Vendor recall is policy configuration, not proof of retrieval or curated saves.
