@@ -1,6 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { projectSnapshot } from './hosted_health.mjs';
+import { readFile } from 'node:fs/promises';
+
+test('SDK import failure reports a fixed reason before gateway connection', async () => {
+  const source = await readFile(new URL('./hosted_health.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('function existingIdentityOptions()');
+  const end = source.indexOf('export async function collectHosted', start);
+  assert.ok(start >= 0 && end > start);
+  const fixture = source.slice(0, start) + 'function existingIdentityOptions() { return {}; }\n' + source.slice(end);
+  const isolated = fixture.replace("const ROOT = 'C:/Users/joshs/Tools/OpenClaw';",
+    "const ROOT = 'C:/OPENCLAW_SDK_TEST_MISSING_89B22C';");
+  assert.notEqual(isolated, fixture);
+  const { collectHosted } = await import('data:text/javascript;base64,' + Buffer.from(isolated).toString('base64'));
+  const result = await collectHosted();
+  assert.equal(result.collector_error, 'sdk_import_failed');
+  assert.equal(result.gateway_ok, null);
+  assert.equal(result.supermemory_recall_ok, null);
+  assert.ok(!JSON.stringify(result).includes('OPENCLAW_SDK_TEST_MISSING'));
+});
 
 test('projects only fixed health metadata, never configuration secrets or skill text', () => {
   const result = projectSnapshot({

@@ -105,7 +105,12 @@ export async function collectHosted(ids = {}) {
   let client, timer;
   try {
     const options = existingIdentityOptions();
-    const { GatewayClient } = await import(pathToFileURL(`${ROOT}/BrowserNode/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js`).href);
+    let GatewayClient;
+    try {
+      ({ GatewayClient } = await import(pathToFileURL(`${ROOT}/BrowserNode/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js`).href));
+    } catch {
+      return { ...projectSnapshot({}), collector_error: 'sdk_import_failed' };
+    }
     await new Promise((resolve, reject) => {
       client = new GatewayClient({ ...options,
         onHelloOk: resolve,

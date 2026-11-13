@@ -41,6 +41,7 @@ REMINDER_SECONDS = 86400
 LOCAL_CHECKS = ('gateway_connection',)
 PERTH_TIME = timezone(timedelta(hours=8))
 RETIRED_CHECKS = {'local_execution'}  # Keep its label to accept existing state files.
+SDK_IMPORT_DETAIL = 'Local OpenClaw gateway SDK could not load.'
 
 
 def daily_trigger_at_nine_perth(boundary, local_zone):
@@ -157,6 +158,8 @@ def assess(report):
         if value is not True:
             issues[key] = {'state': 'failed' if value is False else 'unverified',
                            'detail': 'Hosted metadata check failed.' if value is False else 'Hosted metadata unavailable.'}
+    if 'hosted_gateway' in issues and hosted.get('gateway_ok') is None and hosted.get('collector_error') == 'sdk_import_failed':
+        issues['hosted_gateway']['detail'] = SDK_IMPORT_DETAIL
     schedule_status = scheduling(report)
     if schedule_status == 'unverified':
         issues['alert_schedule'] = {'state': 'unverified', 'detail': report.get('schedule', {}).get(
@@ -207,6 +210,8 @@ def notification_body(issues, recovered):
     lines = [f"{LABELS[key]}: {'FAILED' if value['state'] == 'failed' else 'UNVERIFIED'}"
              for key, value in issues.items()]
     lines.extend('Recovered: ' + LABELS[key] for key in recovered)
+    if issues.get('hosted_gateway', {}).get('detail') == SDK_IMPORT_DETAIL:
+        lines.append(SDK_IMPORT_DETAIL)
     lines.append('Run workflows.py alerts --status for details.')
     return '\n'.join(lines)
 

@@ -30,6 +30,22 @@ class AlertsContract(unittest.TestCase):
         self.assertEqual(gaps['automatic_skill_application']['state'], 'unverified')
         self.assertNotIn('gateway_connection', issues)
 
+    def test_status_explains_sdk_import_failure_without_claiming_an_outage(self):
+        schedule = {'enabled': True, 'action_matches': True, 'repeat_matches': True,
+                    'time_matches': True, 'future_run': True, 'last_result': 0}
+        with patch('alerts.health.collect_gateway_connection', return_value=True), \
+             patch('alerts.collect_hosted', return_value={'collector_error': 'sdk_import_failed'}), \
+             patch('alerts.collect_schedule', return_value=schedule), \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(alerts.main(['--status']), 1)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result['automatic_scheduling'], 'enabled')
+        self.assertNotIn('gateway_connection', result['issues'])
+        self.assertEqual(result['issues']['hosted_gateway'], {
+            'state': 'unverified', 'detail': 'Local OpenClaw gateway SDK could not load.'})
+        self.assertIn('Local OpenClaw gateway SDK could not load.',
+                      alerts.notification_body(result['issues'], []))
+
     def test_intentionally_disabled_optional_proxy_is_never_an_outage(self):
         self.report['checks'].pop('browser_setting')
         self.report['hosted']['browser_node'] = True
