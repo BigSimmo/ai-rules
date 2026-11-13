@@ -32,14 +32,18 @@ def call_tool(name, arguments=None):
     return json.loads(text)
 
 
+def collect_gateway_connection(api=call_tool):
+    try:
+        status = api('app.status')
+        return status.get('connectionStatus') == 'Connected' and status.get('nodeConnected') is True
+    except Exception:
+        return False
+
+
 def collect_checks(api=call_tool):
     checks = {}
     native_browser_proxy_enabled = None
-    try:
-        status = api('app.status')
-        checks['gateway_connection'] = status.get('connectionStatus') == 'Connected' and status.get('nodeConnected') is True
-    except Exception:
-        checks['gateway_connection'] = False
+    checks['gateway_connection'] = collect_gateway_connection(api)
     try:
         value = api('app.settings.get', {'name': 'NodeBrowserProxyEnabled'})
         if type(value) is bool:

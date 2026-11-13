@@ -16,6 +16,10 @@ LABELS = {
     'gateway_connection': 'Gateway connection',
     'native_node': 'Windows command node',
     'browser_node': 'Windows browser node',
+    'native_device_dispatch': 'Windows Tray device dispatch',
+    'pc_shell_prepare': 'Windows command host preparation',
+    'pc_browser_dispatch': 'Windows browser proxy dispatch',
+    'pc_browser_route': 'Windows browser routing',
     'local_execution': 'Windows command execution',
     'supermemory_runtime': 'Supermemory automatic recall/save',
     'supermemory_auto_recall': 'Supermemory automatic recall setting',
@@ -32,7 +36,8 @@ FEATURE_GAPS = {
     'automatic_skill_application': 'No per-turn skill-selection/read receipt is accessible through this local health API.',
 }
 REMINDER_SECONDS = 86400
-LOCAL_CHECKS = ('gateway_connection', 'local_execution')
+LOCAL_CHECKS = ('gateway_connection',)
+RETIRED_CHECKS = {'local_execution'}  # Keep its label to accept existing state files.
 
 
 def collect_schedule():
@@ -62,7 +67,7 @@ def collect_hosted():
         result = subprocess.run(
             ['C:/Users/joshs/Tools/OpenClaw/BrowserNode/runtime/node.exe',
              str(Path(__file__).with_name('hosted_health.mjs')), health.NATIVE_NODE, health.BROWSER_NODE],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=85,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120,
             encoding='utf-8', errors='strict', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         if result.returncode != 0 or len(result.stdout) > 8192:
             return {}
@@ -98,6 +103,10 @@ def assess(report):
         'hosted_gateway': hosted.get('gateway_ok'),
         'native_node': hosted.get('native_node'),
         'browser_node': hosted.get('browser_node'),
+        'native_device_dispatch': hosted.get('native_device_dispatch'),
+        'pc_shell_prepare': hosted.get('pc_shell_prepare'),
+        'pc_browser_dispatch': hosted.get('pc_browser_dispatch'),
+        'pc_browser_route': hosted.get('pc_browser_route'),
         'supermemory_plugin': hosted.get('supermemory_active'),
         'supermemory_provider': hosted.get('supermemory_recall_ok'),
         # Vendor recall is policy configuration, not proof of retrieval or curated saves.
@@ -127,7 +136,8 @@ def valid_state(value):
 def plan(issues, previous, now):
     old = previous.get('issues', {})
     current = {key: value['state'] for key, value in issues.items()}
-    recovered = [key for key, state in old.items() if state == 'failed' and key not in current]
+    recovered = [key for key, state in old.items()
+                 if state == 'failed' and key not in current and key not in RETIRED_CHECKS]
     changed = current != old
     last = previous.get('last_notice', 0)
     remind = bool(issues) and (now - last >= REMINDER_SECONDS or now < last)
@@ -185,10 +195,11 @@ def run(report, path, sender, now=None):
             result['delivery'] = 'failed'
             return result
         result['delivery'] = 'acknowledged'
+    if decision['notify'] or previous.get('issues', {}) != decision['next_state']['issues']:
         try:
             write_state(path, decision['next_state'])
         except (OSError, ValueError):
-            result['delivery'] = 'acknowledged_state_write_failed'
+            result['delivery'] = 'acknowledged_state_write_failed' if decision['notify'] else 'state_write_failed'
     return result
 
 
@@ -203,7 +214,7 @@ def main(argv=None):
     if argv not in ([], ['--status']):
         print('Usage: alerts.py [--status]', file=sys.stderr)
         return 2
-    report = health.collect_checks()
+    report = {'checks': {'gateway_connection': health.collect_gateway_connection()}}
     report['hosted'] = collect_hosted()
     report['schedule'] = collect_schedule()
     if argv:
@@ -213,7 +224,7 @@ def main(argv=None):
     else:
         result = run(report, STATE, send_notification)
     print(json.dumps(result, separators=(',', ':')))
-    if result['delivery'] in ('failed', 'acknowledged_state_write_failed'):
+    if result['delivery'] in ('failed', 'acknowledged_state_write_failed', 'state_write_failed'):
         return 2
     return 1 if argv and result['issues'] else 0
 

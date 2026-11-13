@@ -6,7 +6,9 @@ import path from 'node:path';
 
 const TRAY = 'C:/Users/joshs/AppData/Local/Packages/OpenClawFoundation.OpenClaw_rfcbke2p71se2/LocalCache/Roaming/OpenClawTray';
 const ROOT = 'C:/Users/joshs/Tools/OpenClaw';
-function nodeConnected(result, nodeId, capability) {
+const CMD = 'C:\\Windows\\System32\\cmd.exe';
+const COMMAND = [CMD, '/d', '/c', 'echo OPENCLAW_NODE_AUDIT'];
+function pairedNode(result, nodeId, capability) {
   if (!nodeId || !Array.isArray(result?.nodes)) return null;
   const matches = result.nodes.filter(node => node?.nodeId === nodeId);
   if (matches.length !== 1) return null;
@@ -14,17 +16,38 @@ function nodeConnected(result, nodeId, capability) {
   if (node.paired !== true || typeof node.connected !== 'boolean' ||
       !Array.isArray(node.caps) || !node.caps.every(cap => typeof cap === 'string') ||
       !node.caps.includes(capability)) return null;
-  return node.connected;
+  return node;
 }
 
-export function projectSnapshot({ health, config, plugins, skills, recall, nodes }, ids = {}) {
+function dispatch(node, command, receipt, verify) {
+  if (!node) return null;
+  if (!node.connected) return false;
+  if (!Array.isArray(node.commands) || !node.commands.every(c => typeof c === 'string')) return null;
+  if (!node.commands.includes(command) || receipt?.ok === false) return false;
+  return receipt?.ok === true ? verify(receipt.payload) : null;
+}
+
+export function projectSnapshot({ health, config, plugins, skills, recall, nodes, device, shell, browser }, ids = {}) {
   const p = plugins?.plugins?.find(p => p.id === 'openclaw-supermemory');
   const c = config?.config?.plugins?.entries?.['openclaw-supermemory'];
   const skillList = Array.isArray(skills?.skills) ? skills.skills : null;
+  const native = pairedNode(nodes, ids.native, 'system');
+  const helper = pairedNode(nodes, ids.browser, 'browser');
+  const route = config?.config?.gateway?.nodes?.browser;
   return {
     gateway_ok: typeof health?.ok === 'boolean' ? health.ok : null,
-    native_node: nodeConnected(nodes, ids.native, 'system'),
-    browser_node: nodeConnected(nodes, ids.browser, 'browser'),
+    native_node: native?.connected ?? null,
+    browser_node: helper?.connected ?? null,
+    native_device_dispatch: dispatch(native, 'device.info', device,
+      payload => typeof payload?.systemName === 'string' && /windows/i.test(payload.systemName)),
+    pc_shell_prepare: dispatch(helper, 'system.run.prepare', shell,
+      payload => Array.isArray(payload?.plan?.argv) && payload.plan.argv.length === COMMAND.length &&
+        payload.plan.argv.every((arg, index) => index === 0
+          ? typeof arg === 'string' && arg.toLowerCase() === CMD.toLowerCase() : arg === COMMAND[index])),
+    pc_browser_dispatch: dispatch(helper, 'browser.proxy', browser,
+      payload => Array.isArray(payload?.result?.profiles) && payload.result.profiles.some(profile => profile?.name === 'openclaw')),
+    pc_browser_route: config?.config && ids.browser
+      ? ['auto', 'manual'].includes(route?.mode) && route?.node === ids.browser : null,
     supermemory_active: plugins ? Boolean(p?.enabled && p?.runtime?.state === 'active') : null,
     supermemory_auto_recall: typeof c?.config?.autoRecall === 'boolean' ? c.config.autoRecall : null,
     supermemory_auto_capture: typeof c?.config?.autoCapture === 'boolean' ? c.config.autoCapture : null,
@@ -79,6 +102,29 @@ export async function collectHosted(ids = {}) {
     await Promise.all(Object.entries(methods).map(async ([key, method]) => {
       try { snapshot[key] = await client.request(method, {}); }
       catch { /* Missing response projects to unknown, never success. */ }
+    }));
+    const probes = [
+      ['device', ids.native, 'system', 'device.info', {}],
+      ['shell', ids.browser, 'browser', 'system.run.prepare', { command: COMMAND }],
+      ['browser', ids.browser, 'browser', 'browser.proxy', {}],
+    ];
+    await Promise.all(probes.map(async ([key, nodeId, cap, command, params]) => {
+      const node = pairedNode(snapshot.nodes, nodeId, cap);
+      if (!node?.connected || !Array.isArray(node.commands) || !node.commands.includes(command)) return;
+      try {
+        if (key === 'browser') {
+          const result = await client.request('browser.request', {
+            method: 'GET', path: '/profiles', target: 'node', node: nodeId,
+          });
+          snapshot[key] = { ok: true, payload: { result } };
+        } else {
+          snapshot[key] = await client.request('node.invoke', {
+            nodeId, command, params, timeoutMs: 8000, idempotencyKey: crypto.randomUUID(),
+          });
+        }
+      } catch (error) {
+        if (typeof error?.gatewayCode === 'string') snapshot[key] = { ok: false };
+      }
     }));
     // Existing synthetic fixture only, in the verified OpenClaw space. No new save/writer.
     if (snapshot.config?.config?.plugins?.entries?.['openclaw-supermemory']?.config?.containerTag === 'openclaw_josh') {

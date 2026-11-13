@@ -48,3 +48,33 @@ test('projects exact paired node connectivity and keeps absent or ambiguous evid
   assert.equal(projectSnapshot({ nodes: [] }, ids).native_node, null);
   assert.doesNotMatch(JSON.stringify(project([native, browser])), /PRIVATE_NODE|nodeId|displayName/);
 });
+
+test('connected Windows nodes do not mask a broken command, missing receipt, or wrong browser pin', () => {
+  const ids = { native: 'a'.repeat(64), browser: 'b'.repeat(64) };
+  const nodes = { nodes: [
+    { nodeId: ids.native, paired: true, connected: true, caps: ['system'], commands: ['device.info'] },
+    { nodeId: ids.browser, paired: true, connected: true, caps: ['browser'], commands: ['browser.proxy', 'system.run.prepare'] },
+  ] };
+  const config = { config: { gateway: { nodes: { browser: { mode: 'off', node: ids.native } } } } };
+  const browser = { ok: false };
+  const device = { ok: true, payload: { systemName: 'Windows', deviceName: 'PRIVATE_DEVICE' } };
+  const before = projectSnapshot({ nodes, config, browser, device }, ids);
+  assert.equal(before.native_node, true);
+  assert.equal(before.browser_node, true);
+  assert.equal(before.native_device_dispatch, true);
+  assert.equal(before.pc_shell_prepare, null);
+  assert.equal(before.pc_browser_dispatch, false);
+  assert.equal(before.pc_browser_route, false);
+  assert.doesNotMatch(JSON.stringify(before), /PRIVATE_DEVICE/);
+  config.config.gateway.nodes.browser = { mode: 'auto', node: ids.browser };
+  const shell = { ok: true, payload: { plan: { argv: ['C:\\Windows\\System32\\cmd.exe', '/d', '/c', 'echo OPENCLAW_NODE_AUDIT'] } } };
+  const goodBrowser = { ok: true, payload: { result: { profiles: [{ name: 'openclaw' }] } } };
+  const after = projectSnapshot({ nodes, config, browser: goodBrowser, device, shell }, ids);
+  assert.equal(after.pc_browser_route, true);
+  assert.equal(after.pc_browser_dispatch, true);
+  assert.equal(after.pc_shell_prepare, true);
+  shell.payload.plan.argv[3] = 'echo DIFFERENT_COMMAND';
+  assert.equal(projectSnapshot({ nodes, shell }, ids).pc_shell_prepare, false);
+  nodes.nodes[1].commands = [];
+  assert.equal(projectSnapshot({ nodes, browser: goodBrowser }, ids).pc_browser_dispatch, false);
+});
