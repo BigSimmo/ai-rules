@@ -3,21 +3,56 @@ import assert from 'node:assert/strict';
 import { projectSnapshot } from './hosted_health.mjs';
 import { readFile } from 'node:fs/promises';
 
-test('SDK import failure reports a fixed reason before gateway connection', async () => {
+async function isolatedCollector() {
   const source = await readFile(new URL('./hosted_health.mjs', import.meta.url), 'utf8');
   const start = source.indexOf('function existingIdentityOptions()');
   const end = source.indexOf('export async function collectHosted', start);
   assert.ok(start >= 0 && end > start);
-  const fixture = source.slice(0, start) + 'function existingIdentityOptions() { return {}; }\n' + source.slice(end);
+  return source.slice(0, start) + 'function existingIdentityOptions() { return {}; }\n' + source.slice(end);
+}
+
+const moduleUrl = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
+
+test('SDK import failure reports a fixed reason before gateway connection', async () => {
+  const fixture = await isolatedCollector();
   const isolated = fixture.replace("const ROOT = 'C:/Users/joshs/Tools/OpenClaw';",
     "const ROOT = 'C:/OPENCLAW_SDK_TEST_MISSING_89B22C';");
   assert.notEqual(isolated, fixture);
-  const { collectHosted } = await import('data:text/javascript;base64,' + Buffer.from(isolated).toString('base64'));
+  const { collectHosted } = await import(moduleUrl(isolated));
   const result = await collectHosted();
   assert.equal(result.collector_error, 'sdk_import_failed');
   assert.equal(result.gateway_ok, null);
   assert.equal(result.supermemory_recall_ok, null);
   assert.ok(!JSON.stringify(result).includes('OPENCLAW_SDK_TEST_MISSING'));
+});
+
+test('retrieval request rejection stays unknown and preserves independent health', async () => {
+  const fixture = await isolatedCollector();
+  for (const failedReply of [false, true]) {
+    const sdk = `export class GatewayClient {
+      constructor(options) { this.options = options; }
+      start() { this.options.onHelloOk(); }
+      async stopAndWait() {}
+      async request(method) {
+        if (method === 'health') return { ok: true };
+        if (method === 'config.get') return { config: { plugins: { entries: {
+          'openclaw-supermemory': { config: { containerTag: 'openclaw_josh' } }
+        } } } };
+        if (method === 'tools.invoke') {
+          if (${failedReply}) return { ok: false };
+          throw new Error('SYNTHETIC_PRIVATE_TRANSPORT_ERROR');
+        }
+      }
+    }`;
+    const isolated = fixture.replace(/import\(pathToFileURL\(\x60[^\x60]+\x60\)\.href\)/,
+      `import(${JSON.stringify(moduleUrl(sdk))})`);
+    assert.notEqual(isolated, fixture);
+    const { collectHosted } = await import(moduleUrl(isolated));
+    const result = await collectHosted();
+    assert.equal(result.gateway_ok, true);
+    assert.equal(result.supermemory_recall_ok, failedReply ? false : null);
+    assert.ok(!JSON.stringify(result).includes('SYNTHETIC_PRIVATE_TRANSPORT_ERROR'));
+  }
 });
 
 test('projects only fixed health metadata, never configuration secrets or skill text', () => {

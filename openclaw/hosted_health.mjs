@@ -156,7 +156,7 @@ export async function collectHosted(ids = {}) {
       try {
         snapshot.recall = await client.request('tools.invoke', { name: 'supermemory_search',
           args: { query: 'Cedar4827 violet sprockets', limit: 3 }, agentId: 'main', idempotencyKey: crypto.randomUUID() });
-      } catch { snapshot.recall = { ok: false }; }
+      } catch { /* No tool result was observed. Keep retrieval unknown. */ }
     }
     return projectSnapshot(snapshot, ids);
   } catch { return projectSnapshot({}); }
