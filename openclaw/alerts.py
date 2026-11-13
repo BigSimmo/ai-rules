@@ -206,7 +206,7 @@ def run(report, path, sender, now=None):
             previous = json.loads(Path(path).read_text(encoding='utf-8'))
             if not valid_state(previous):
                 raise ValueError('invalid state')
-    except (OSError, ValueError, UnicodeError):
+    except (OSError, ValueError, UnicodeError, OverflowError):
         previous = {}
         issues['alert_state'] = {'state': 'unverified', 'detail': 'Repeat-suppression state unreadable; no incidents assumed resolved.'}
     decision = plan(issues, previous, now)

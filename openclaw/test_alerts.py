@@ -146,6 +146,24 @@ class AlertsContract(unittest.TestCase):
             self.assertIn('alert_state', result['issues'])
             self.assertNotIn('private-broken-state', str(result))
 
+    def test_oversized_cursor_timestamp_uses_corrupt_state_recovery(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'state.json'
+            alerts.write_state(path, {'version': 1, 'issues': {}, 'last_notice': 10**309})
+            sent = []
+
+            def sender(title, body):
+                sent.append(body)
+                return True
+
+            result = alerts.run(self.report, path, sender, now=100)
+            self.assertEqual(result['issues']['alert_state']['state'], 'unverified')
+            self.assertEqual(result['delivery'], 'acknowledged')
+            self.assertEqual(len(sent), 1)
+            recovered = json.loads(path.read_text())
+            self.assertTrue(alerts.valid_state(recovered))
+            self.assertEqual(recovered['last_notice'], 100)
+
     def test_unverified_recovery_persists_so_a_recurrence_alerts_immediately(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'state.json'
