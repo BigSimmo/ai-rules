@@ -27,10 +27,29 @@ function dispatch(node, command, receipt, verify) {
   return receipt?.ok === true ? verify(receipt.payload) : null;
 }
 
+function supermemoryActive(plugins) {
+  const list = plugins?.plugins;
+  if (!Array.isArray(list) || !list.every(plugin => typeof plugin?.id === 'string')) return null;
+  const matches = list.filter(plugin => plugin.id === 'openclaw-supermemory');
+  if (matches.length === 0) return false;
+  if (matches.length !== 1) return null;
+  const [plugin] = matches;
+  if (plugin.enabled === false) return false;
+  return plugin.enabled === true && typeof plugin.runtime?.state === 'string'
+    ? plugin.runtime.state === 'active' : null;
+}
+
+function supermemoryRecallOk(recall) {
+  if (recall?.ok === false) return false;
+  const memories = recall?.output?.details?.memories;
+  if (recall?.ok !== true || !Array.isArray(memories) ||
+      !memories.every(memory => typeof memory?.content === 'string')) return null;
+  return memories.some(memory => memory.content.includes('Cedar4827') && memory.content.includes('violet sprockets'));
+}
+
 export function projectSnapshot({ health, config, plugins, skills, recall, nodes, device, shell, browser }, ids = {}) {
-  const p = plugins?.plugins?.find(p => p.id === 'openclaw-supermemory');
   const c = config?.config?.plugins?.entries?.['openclaw-supermemory'];
-  const skillList = Array.isArray(skills?.skills) ? skills.skills : null;
+  const skillList = skills?.skills;
   const native = pairedNode(nodes, ids.native, 'system');
   const helper = pairedNode(nodes, ids.browser, 'browser');
   const route = config?.config?.gateway?.nodes?.browser;
@@ -48,11 +67,12 @@ export function projectSnapshot({ health, config, plugins, skills, recall, nodes
       payload => Array.isArray(payload?.result?.profiles) && payload.result.profiles.some(profile => profile?.name === 'openclaw')),
     pc_browser_route: config?.config && ids.browser
       ? ['auto', 'manual'].includes(route?.mode) && route?.node === ids.browser : null,
-    supermemory_active: plugins ? Boolean(p?.enabled && p?.runtime?.state === 'active') : null,
+    supermemory_active: supermemoryActive(plugins),
     supermemory_auto_recall: typeof c?.config?.autoRecall === 'boolean' ? c.config.autoRecall : null,
     supermemory_auto_capture: typeof c?.config?.autoCapture === 'boolean' ? c.config.autoCapture : null,
-    eligible_skills: skillList ? skillList.filter(s => s.eligible === true).length : null,
-    supermemory_recall_ok: recall ? Boolean(recall.ok && recall.output?.details?.memories?.some(m => typeof m.content === 'string' && m.content.includes('Cedar4827') && m.content.includes('violet sprockets'))) : null,
+    eligible_skills: Array.isArray(skillList) && skillList.every(skill => typeof skill?.eligible === 'boolean')
+      ? skillList.filter(skill => skill.eligible).length : null,
+    supermemory_recall_ok: supermemoryRecallOk(recall),
   };
 }
 

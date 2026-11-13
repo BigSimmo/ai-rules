@@ -24,6 +24,7 @@ LABELS = {
     'local_execution': 'Windows command execution',
     'supermemory_runtime': 'Supermemory automatic recall/save',
     'supermemory_auto_recall': 'Supermemory automatic recall setting',
+    'supermemory_auto_capture': 'Supermemory automatic capture setting',
     'automatic_skill_application': 'Automatic skill application',
     'alert_state': 'Alert repeat-suppression state',
     'hosted_gateway': 'Authenticated hosted gateway',
@@ -65,21 +66,43 @@ $actions=@($task.Actions)
 $triggers=@($task.Triggers)
 $match=$actions.Count -eq 1 -and $actions[0].Execute -ieq 'C:\Users\joshs\AppData\Local\Programs\Python\Python312\pythonw.exe' -and $actions[0].Arguments -ceq '-B "C:\Users\joshs\Tools\OpenClaw\Integrations\workflows\alerts.py"'
 $repeat=$triggers.Count -eq 1 -and $triggers[0].Enabled -and $triggers[0].CimClass.CimClassName -ceq 'MSFT_TaskDailyTrigger' -and $triggers[0].DaysInterval -eq 1 -and -not $triggers[0].Repetition.Interval
-[pscustomobject]@{enabled=$task.Settings.Enabled;action_matches=$match;repeat_matches=$repeat;start_boundary=$triggers[0].StartBoundary;local_time_zone=[TimeZoneInfo]::Local.Id;future_run=($info.NextRunTime -gt (Get-Date));last_result=$info.LastTaskResult;state=$task.State.ToString()}|ConvertTo-Json -Compress
+$delay=$triggers[0].RandomDelay
+$noDelay=[string]::IsNullOrEmpty($delay)
+if (-not $noDelay) {
+    try { $noDelay=[System.Xml.XmlConvert]::ToTimeSpan($delay) -eq [TimeSpan]::Zero }
+    catch { $noDelay=$false }
+}
+[pscustomobject]@{enabled=$task.Settings.Enabled;action_matches=$match;repeat_matches=$repeat;start_boundary=$triggers[0].StartBoundary;no_random_delay=$noDelay;local_time_zone=[TimeZoneInfo]::Local.Id;future_run=($info.NextRunTime -gt (Get-Date));last_result=$info.LastTaskResult;state=$task.State.ToString()}|ConvertTo-Json -Compress
 """
-    try:
-        result = subprocess.run(['C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
-                                 '-NoProfile', '-NonInteractive', '-Command', command],
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15,
-                                encoding='utf-8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        value = json.loads(result.stdout) if result.returncode == 0 else {}
-        if not isinstance(value, dict) or not value:
-            return {}
-        value['time_matches'] = daily_trigger_at_nine_perth(
+    for _ in range(2):
+        try:
+            result = subprocess.run(['C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+                                     '-NoProfile', '-NonInteractive', '-Command', command],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15,
+                                    encoding='utf-8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            if result.returncode != 0:
+                detail = 'Windows Task Scheduler query failed.'
+                continue
+            value = json.loads(result.stdout)
+        except subprocess.TimeoutExpired:
+            detail = 'Windows Task Scheduler query timed out.'
+            continue
+        except OSError:
+            detail = 'Windows Task Scheduler query could not start.'
+            continue
+        except ValueError:
+            detail = 'Windows Task Scheduler returned invalid metadata.'
+            continue
+        flags = ('enabled', 'action_matches', 'repeat_matches', 'future_run', 'no_random_delay')
+        if (not isinstance(value, dict) or not all(type(value.get(key)) is bool for key in flags)
+                or type(value.get('last_result')) is not int or 'start_boundary' not in value):
+            detail = 'Windows Task Scheduler returned invalid metadata.'
+            continue
+        at_nine = daily_trigger_at_nine_perth(
             value.pop('start_boundary', None), value.pop('local_time_zone', None))
+        value['time_matches'] = value.pop('no_random_delay', None) is True and at_nine
         return value
-    except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
-        return {}
+    return {'error': detail}
 
 
 def collect_hosted():
@@ -99,7 +122,7 @@ def collect_hosted():
 
 def scheduling(report):
     schedule = report.get('schedule', {})
-    if not schedule:
+    if not schedule or schedule.get('error'):
         return 'unverified'
     if not all(schedule.get(key) is True for key in ('enabled', 'action_matches', 'repeat_matches', 'time_matches', 'future_run')):
         return 'disabled_or_misconfigured'
@@ -129,13 +152,23 @@ def assess(report):
         'pc_browser_route': hosted.get('pc_browser_route'),
         'supermemory_plugin': hosted.get('supermemory_active'),
         'supermemory_provider': hosted.get('supermemory_recall_ok'),
-        # Vendor recall is policy configuration, not proof of retrieval or curated saves.
         'skills_catalogue': None if hosted.get('eligible_skills') is None else hosted['eligible_skills'] > 0,
-        'alert_schedule': None if not report.get('schedule') else scheduling(report) == 'enabled',
     }.items():
         if value is not True:
             issues[key] = {'state': 'failed' if value is False else 'unverified',
                            'detail': 'Hosted metadata check failed.' if value is False else 'Hosted metadata unavailable.'}
+    schedule_status = scheduling(report)
+    if schedule_status == 'unverified':
+        issues['alert_schedule'] = {'state': 'unverified', 'detail': report.get('schedule', {}).get(
+            'error', 'Windows Task Scheduler metadata unavailable.')}
+    elif schedule_status != 'enabled':
+        issues['alert_schedule'] = {'state': 'failed', 'detail': 'Windows Task Scheduler check failed.'}
+    for key in ('supermemory_auto_capture', 'supermemory_auto_recall'):
+        value = hosted.get(key)
+        if value is not True:
+            issues[key] = {'state': 'failed' if value is False else 'unverified',
+                           'detail': 'Expected setting is disabled.' if value is False
+                           else 'Current setting could not be verified.'}
     return issues
 
 
@@ -156,6 +189,10 @@ def valid_state(value):
 def plan(issues, previous, now):
     old = previous.get('issues', {})
     current = {key: value['state'] for key, value in issues.items()}
+    # Keep a confirmed failure open while the current reading is unverified.
+    for key, state in old.items():
+        if state == 'failed' and current.get(key) == 'unverified':
+            current[key] = state
     recovered = [key for key, state in old.items()
                  if state == 'failed' and key not in current and key not in RETIRED_CHECKS]
     changed = current != old
@@ -200,7 +237,7 @@ def run(report, path, sender, now=None):
             previous = json.loads(Path(path).read_text(encoding='utf-8'))
             if not valid_state(previous):
                 raise ValueError('invalid state')
-    except (OSError, ValueError, UnicodeError):
+    except (OSError, ValueError, UnicodeError, OverflowError):
         previous = {}
         issues['alert_state'] = {'state': 'unverified', 'detail': 'Repeat-suppression state unreadable; no incidents assumed resolved.'}
     decision = plan(issues, previous, now)
