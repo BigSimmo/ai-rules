@@ -24,6 +24,7 @@ LABELS = {
     'local_execution': 'Windows command execution',
     'supermemory_runtime': 'Supermemory automatic recall/save',
     'supermemory_auto_recall': 'Supermemory automatic recall setting',
+    'supermemory_auto_capture': 'Supermemory automatic capture setting',
     'automatic_skill_application': 'Automatic skill application',
     'alert_state': 'Alert repeat-suppression state',
     'hosted_gateway': 'Authenticated hosted gateway',
@@ -129,13 +130,18 @@ def assess(report):
         'pc_browser_route': hosted.get('pc_browser_route'),
         'supermemory_plugin': hosted.get('supermemory_active'),
         'supermemory_provider': hosted.get('supermemory_recall_ok'),
-        # Vendor recall is policy configuration, not proof of retrieval or curated saves.
         'skills_catalogue': None if hosted.get('eligible_skills') is None else hosted['eligible_skills'] > 0,
         'alert_schedule': None if not report.get('schedule') else scheduling(report) == 'enabled',
     }.items():
         if value is not True:
             issues[key] = {'state': 'failed' if value is False else 'unverified',
                            'detail': 'Hosted metadata check failed.' if value is False else 'Hosted metadata unavailable.'}
+    for key in ('supermemory_auto_capture', 'supermemory_auto_recall'):
+        value = hosted.get(key)
+        if value is not True:
+            issues[key] = {'state': 'failed' if value is False else 'unverified',
+                           'detail': 'Expected setting is disabled.' if value is False
+                           else 'Current setting could not be verified.'}
     return issues
 
 

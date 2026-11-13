@@ -15,7 +15,8 @@ class AlertsContract(unittest.TestCase):
                                  'local_execution': True},
                        'hosted': {'native_node': True, 'browser_node': False,
                                   'native_device_dispatch': True, 'pc_shell_prepare': True,
-                                  'pc_browser_dispatch': True, 'pc_browser_route': True}}
+                                  'pc_browser_dispatch': True, 'pc_browser_route': True,
+                                  'supermemory_auto_capture': True, 'supermemory_auto_recall': True}}
 
     def test_failure_and_missing_feature_evidence_are_separate(self):
         issues = alerts.assess(self.report)
@@ -67,16 +68,34 @@ class AlertsContract(unittest.TestCase):
         unknown = alerts.plan(alerts.assess(missing), first['next_state'], now=102)
         self.assertNotIn('browser_node', unknown['recovered'])
 
-    def test_vendor_recall_switch_is_observation_not_provider_outage(self):
+    def test_automatic_memory_settings_report_disabled_and_unverified_separately(self):
         self.report['hosted'] = {'gateway_ok': True, 'supermemory_active': True,
                                  'native_node': True, 'browser_node': True,
                                  'native_device_dispatch': True, 'pc_shell_prepare': True,
                                  'pc_browser_dispatch': True, 'pc_browser_route': True,
-                                 'supermemory_auto_capture': False, 'supermemory_auto_recall': False,
+                                 'supermemory_auto_capture': True, 'supermemory_auto_recall': True,
                                  'eligible_skills': 38, 'supermemory_recall_ok': True}
         self.report['schedule'] = {'enabled': True, 'action_matches': True,
                                    'repeat_matches': True, 'time_matches': True, 'future_run': True, 'last_result': 0}
         self.assertEqual(alerts.assess(self.report), {})
+        for key in ('supermemory_auto_capture', 'supermemory_auto_recall'):
+            with self.subTest(key=key):
+                self.report['hosted'][key] = False
+                issues = alerts.assess(self.report)
+                self.assertEqual(set(issues), {key})
+                self.assertEqual(issues[key]['state'], 'failed')
+                first = alerts.plan(issues, {}, now=100)
+                self.assertTrue(first['notify'])
+                self.assertFalse(alerts.plan(issues, first['next_state'], now=101)['notify'])
+                del self.report['hosted'][key]
+                missing = alerts.assess(self.report)
+                self.assertEqual(missing[key]['state'], 'unverified')
+                self.assertNotIn(key, alerts.plan(missing, first['next_state'], now=102)['recovered'])
+                for value in (None, 'false'):
+                    self.report['hosted'][key] = value
+                    self.assertEqual(alerts.assess(self.report)[key]['state'], 'unverified')
+                self.report['hosted'][key] = True
+                self.assertIn(key, alerts.plan(alerts.assess(self.report), first['next_state'], now=103)['recovered'])
         self.report['hosted']['supermemory_recall_ok'] = False
         self.assertEqual(alerts.assess(self.report)['supermemory_provider']['state'], 'failed')
 
