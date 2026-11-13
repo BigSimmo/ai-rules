@@ -1,4 +1,5 @@
 """On-demand exception alerts through the existing OpenClaw Windows notification API."""
+from datetime import datetime, time as clock_time, timedelta, timezone
 import json
 import math
 import os
@@ -37,7 +38,22 @@ FEATURE_GAPS = {
 }
 REMINDER_SECONDS = 86400
 LOCAL_CHECKS = ('gateway_connection',)
+PERTH_TIME = timezone(timedelta(hours=8))
 RETIRED_CHECKS = {'local_execution'}  # Keep its label to accept existing state files.
+
+
+def daily_trigger_at_nine_perth(boundary, local_zone):
+    if not isinstance(boundary, str):
+        return False
+    try:
+        start = datetime.fromisoformat(boundary)
+        if start.tzinfo is None:
+            if local_zone != 'W. Australia Standard Time':
+                return False
+            start = start.replace(tzinfo=PERTH_TIME)
+        return start.astimezone(PERTH_TIME).time() == clock_time(9)
+    except (ValueError, OverflowError):
+        return False
 
 
 def collect_schedule():
@@ -49,7 +65,7 @@ $actions=@($task.Actions)
 $triggers=@($task.Triggers)
 $match=$actions.Count -eq 1 -and $actions[0].Execute -ieq 'C:\Users\joshs\AppData\Local\Programs\Python\Python312\pythonw.exe' -and $actions[0].Arguments -ceq '-B "C:\Users\joshs\Tools\OpenClaw\Integrations\workflows\alerts.py"'
 $repeat=$triggers.Count -eq 1 -and $triggers[0].Enabled -and $triggers[0].CimClass.CimClassName -ceq 'MSFT_TaskDailyTrigger' -and $triggers[0].DaysInterval -eq 1 -and -not $triggers[0].Repetition.Interval
-[pscustomobject]@{enabled=$task.Settings.Enabled;action_matches=$match;repeat_matches=$repeat;future_run=($info.NextRunTime -gt (Get-Date));last_result=$info.LastTaskResult;state=$task.State.ToString()}|ConvertTo-Json -Compress
+[pscustomobject]@{enabled=$task.Settings.Enabled;action_matches=$match;repeat_matches=$repeat;start_boundary=$triggers[0].StartBoundary;local_time_zone=[TimeZoneInfo]::Local.Id;future_run=($info.NextRunTime -gt (Get-Date));last_result=$info.LastTaskResult;state=$task.State.ToString()}|ConvertTo-Json -Compress
 """
     try:
         result = subprocess.run(['C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
@@ -57,7 +73,11 @@ $repeat=$triggers.Count -eq 1 -and $triggers[0].Enabled -and $triggers[0].CimCla
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15,
                                 encoding='utf-8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         value = json.loads(result.stdout) if result.returncode == 0 else {}
-        return value if isinstance(value, dict) else {}
+        if not isinstance(value, dict) or not value:
+            return {}
+        value['time_matches'] = daily_trigger_at_nine_perth(
+            value.pop('start_boundary', None), value.pop('local_time_zone', None))
+        return value
     except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
         return {}
 
@@ -81,7 +101,7 @@ def scheduling(report):
     schedule = report.get('schedule', {})
     if not schedule:
         return 'unverified'
-    if not all(schedule.get(key) is True for key in ('enabled', 'action_matches', 'repeat_matches', 'future_run')):
+    if not all(schedule.get(key) is True for key in ('enabled', 'action_matches', 'repeat_matches', 'time_matches', 'future_run')):
         return 'disabled_or_misconfigured'
     if schedule.get('last_result') == 267011:
         return 'not_yet_run'

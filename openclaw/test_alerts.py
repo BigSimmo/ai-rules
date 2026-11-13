@@ -1,4 +1,6 @@
 import copy
+import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -73,7 +75,7 @@ class AlertsContract(unittest.TestCase):
                                  'supermemory_auto_capture': False, 'supermemory_auto_recall': False,
                                  'eligible_skills': 38, 'supermemory_recall_ok': True}
         self.report['schedule'] = {'enabled': True, 'action_matches': True,
-                                   'repeat_matches': True, 'future_run': True, 'last_result': 0}
+                                   'repeat_matches': True, 'time_matches': True, 'future_run': True, 'last_result': 0}
         self.assertEqual(alerts.assess(self.report), {})
         self.report['hosted']['supermemory_recall_ok'] = False
         self.assertEqual(alerts.assess(self.report)['supermemory_provider']['state'], 'failed')
@@ -151,13 +153,36 @@ class AlertsContract(unittest.TestCase):
 
     def test_enabled_task_without_future_trigger_or_with_failed_run_is_not_healthy(self):
         report = {'schedule': {'enabled': True, 'action_matches': True,
-                               'repeat_matches': True, 'future_run': True, 'last_result': 0}}
+                               'repeat_matches': True, 'time_matches': True, 'future_run': True, 'last_result': 0}}
         self.assertEqual(alerts.scheduling(report), 'enabled')
         report['schedule']['future_run'] = False
         self.assertNotEqual(alerts.scheduling(report), 'enabled')
         report['schedule']['future_run'] = True
         report['schedule']['last_result'] = 2
         self.assertEqual(alerts.scheduling(report), 'failed_last_run')
+
+    def test_daily_trigger_requires_nine_am_perth(self):
+        schedule = {'enabled': True, 'action_matches': True, 'repeat_matches': True,
+                    'future_run': True, 'last_result': 0}
+        cases = [
+            ('2026-11-10T10:00:00+08:00', 'W. Australia Standard Time', False),
+            ('2026-11-10T09:00:00+08:00', 'W. Australia Standard Time', True),
+            ('2026-11-10T01:00:00Z', 'UTC', True),
+            ('2026-11-10T09:00:00Z', 'UTC', False),
+            ('2026-11-10T09:00:00', 'W. Australia Standard Time', True),
+            ('2026-11-10T09:00:00', 'UTC', False),
+            ('invalid', 'W. Australia Standard Time', False),
+            (None, 'W. Australia Standard Time', False),
+        ]
+        for boundary, zone, expected in cases:
+            with self.subTest(boundary=boundary, zone=zone):
+                raw = {**schedule, 'start_boundary': boundary, 'local_time_zone': zone}
+                result = subprocess.CompletedProcess([], 0, stdout=json.dumps(raw))
+                with patch('alerts.subprocess.run', return_value=result):
+                    collected = alerts.collect_schedule()
+                expected_state = 'enabled' if expected else 'disabled_or_misconfigured'
+                self.assertEqual(alerts.scheduling({'schedule': collected}), expected_state)
+                self.assertNotIn('start_boundary', collected)
 
     def test_gateway_node_evidence_overrides_desktop_inventory(self):
         self.report['checks'].update(native_node=False, browser_node=True)
