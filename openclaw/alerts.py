@@ -66,7 +66,13 @@ $actions=@($task.Actions)
 $triggers=@($task.Triggers)
 $match=$actions.Count -eq 1 -and $actions[0].Execute -ieq 'C:\Users\joshs\AppData\Local\Programs\Python\Python312\pythonw.exe' -and $actions[0].Arguments -ceq '-B "C:\Users\joshs\Tools\OpenClaw\Integrations\workflows\alerts.py"'
 $repeat=$triggers.Count -eq 1 -and $triggers[0].Enabled -and $triggers[0].CimClass.CimClassName -ceq 'MSFT_TaskDailyTrigger' -and $triggers[0].DaysInterval -eq 1 -and -not $triggers[0].Repetition.Interval
-[pscustomobject]@{enabled=$task.Settings.Enabled;action_matches=$match;repeat_matches=$repeat;start_boundary=$triggers[0].StartBoundary;local_time_zone=[TimeZoneInfo]::Local.Id;future_run=($info.NextRunTime -gt (Get-Date));last_result=$info.LastTaskResult;state=$task.State.ToString()}|ConvertTo-Json -Compress
+$delay=$triggers[0].RandomDelay
+$noDelay=[string]::IsNullOrEmpty($delay)
+if (-not $noDelay) {
+    try { $noDelay=[System.Xml.XmlConvert]::ToTimeSpan($delay) -eq [TimeSpan]::Zero }
+    catch { $noDelay=$false }
+}
+[pscustomobject]@{enabled=$task.Settings.Enabled;action_matches=$match;repeat_matches=$repeat;start_boundary=$triggers[0].StartBoundary;no_random_delay=$noDelay;local_time_zone=[TimeZoneInfo]::Local.Id;future_run=($info.NextRunTime -gt (Get-Date));last_result=$info.LastTaskResult;state=$task.State.ToString()}|ConvertTo-Json -Compress
 """
     try:
         result = subprocess.run(['C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
@@ -76,8 +82,9 @@ $repeat=$triggers.Count -eq 1 -and $triggers[0].Enabled -and $triggers[0].CimCla
         value = json.loads(result.stdout) if result.returncode == 0 else {}
         if not isinstance(value, dict) or not value:
             return {}
-        value['time_matches'] = daily_trigger_at_nine_perth(
+        at_nine = daily_trigger_at_nine_perth(
             value.pop('start_boundary', None), value.pop('local_time_zone', None))
+        value['time_matches'] = value.pop('no_random_delay', None) is True and at_nine
         return value
     except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
         return {}
@@ -162,6 +169,10 @@ def valid_state(value):
 def plan(issues, previous, now):
     old = previous.get('issues', {})
     current = {key: value['state'] for key, value in issues.items()}
+    # Keep a confirmed failure open while the current reading is unverified.
+    for key, state in old.items():
+        if state == 'failed' and current.get(key) == 'unverified':
+            current[key] = state
     recovered = [key for key, state in old.items()
                  if state == 'failed' and key not in current and key not in RETIRED_CHECKS]
     changed = current != old

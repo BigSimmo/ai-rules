@@ -90,12 +90,16 @@ class AlertsContract(unittest.TestCase):
                 del self.report['hosted'][key]
                 missing = alerts.assess(self.report)
                 self.assertEqual(missing[key]['state'], 'unverified')
-                self.assertNotIn(key, alerts.plan(missing, first['next_state'], now=102)['recovered'])
+                interim = alerts.plan(missing, first['next_state'], now=102)
+                self.assertNotIn(key, interim['recovered'])
+                self.assertFalse(interim['notify'])
                 for value in (None, 'false'):
                     self.report['hosted'][key] = value
                     self.assertEqual(alerts.assess(self.report)[key]['state'], 'unverified')
                 self.report['hosted'][key] = True
-                self.assertIn(key, alerts.plan(alerts.assess(self.report), first['next_state'], now=103)['recovered'])
+                recovery = alerts.plan(alerts.assess(self.report), interim['next_state'], now=103)
+                self.assertIn(key, recovery['recovered'])
+                self.assertTrue(recovery['notify'])
         self.report['hosted']['supermemory_recall_ok'] = False
         self.assertEqual(alerts.assess(self.report)['supermemory_provider']['state'], 'failed')
 
@@ -200,7 +204,7 @@ class AlertsContract(unittest.TestCase):
 
     def test_daily_trigger_requires_nine_am_perth(self):
         schedule = {'enabled': True, 'action_matches': True, 'repeat_matches': True,
-                    'future_run': True, 'last_result': 0}
+                    'future_run': True, 'last_result': 0, 'no_random_delay': True}
         cases = [
             ('2026-11-10T10:00:00+08:00', 'W. Australia Standard Time', False),
             ('2026-11-10T09:00:00+08:00', 'W. Australia Standard Time', True),
@@ -220,6 +224,12 @@ class AlertsContract(unittest.TestCase):
                 expected_state = 'enabled' if expected else 'disabled_or_misconfigured'
                 self.assertEqual(alerts.scheduling({'schedule': collected}), expected_state)
                 self.assertNotIn('start_boundary', collected)
+
+        raw = {**schedule, 'start_boundary': '2026-11-10T09:00:00+08:00', 'no_random_delay': False}
+        result = subprocess.CompletedProcess([], 0, stdout=json.dumps(raw))
+        with patch('alerts.subprocess.run', return_value=result):
+            collected = alerts.collect_schedule()
+        self.assertEqual(alerts.scheduling({'schedule': collected}), 'disabled_or_misconfigured')
 
     def test_gateway_node_evidence_overrides_desktop_inventory(self):
         self.report['checks'].update(native_node=False, browser_node=True)
