@@ -74,20 +74,35 @@ if (-not $noDelay) {
 }
 [pscustomobject]@{enabled=$task.Settings.Enabled;action_matches=$match;repeat_matches=$repeat;start_boundary=$triggers[0].StartBoundary;no_random_delay=$noDelay;local_time_zone=[TimeZoneInfo]::Local.Id;future_run=($info.NextRunTime -gt (Get-Date));last_result=$info.LastTaskResult;state=$task.State.ToString()}|ConvertTo-Json -Compress
 """
-    try:
-        result = subprocess.run(['C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
-                                 '-NoProfile', '-NonInteractive', '-Command', command],
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15,
-                                encoding='utf-8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        value = json.loads(result.stdout) if result.returncode == 0 else {}
-        if not isinstance(value, dict) or not value:
-            return {}
+    for _ in range(2):
+        try:
+            result = subprocess.run(['C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+                                     '-NoProfile', '-NonInteractive', '-Command', command],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15,
+                                    encoding='utf-8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            if result.returncode != 0:
+                detail = 'Windows Task Scheduler query failed.'
+                continue
+            value = json.loads(result.stdout)
+        except subprocess.TimeoutExpired:
+            detail = 'Windows Task Scheduler query timed out.'
+            continue
+        except OSError:
+            detail = 'Windows Task Scheduler query could not start.'
+            continue
+        except ValueError:
+            detail = 'Windows Task Scheduler returned invalid metadata.'
+            continue
+        flags = ('enabled', 'action_matches', 'repeat_matches', 'future_run', 'no_random_delay')
+        if (not isinstance(value, dict) or not all(type(value.get(key)) is bool for key in flags)
+                or type(value.get('last_result')) is not int or 'start_boundary' not in value):
+            detail = 'Windows Task Scheduler returned invalid metadata.'
+            continue
         at_nine = daily_trigger_at_nine_perth(
             value.pop('start_boundary', None), value.pop('local_time_zone', None))
         value['time_matches'] = value.pop('no_random_delay', None) is True and at_nine
         return value
-    except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
-        return {}
+    return {'error': detail}
 
 
 def collect_hosted():
@@ -107,7 +122,7 @@ def collect_hosted():
 
 def scheduling(report):
     schedule = report.get('schedule', {})
-    if not schedule:
+    if not schedule or schedule.get('error'):
         return 'unverified'
     if not all(schedule.get(key) is True for key in ('enabled', 'action_matches', 'repeat_matches', 'time_matches', 'future_run')):
         return 'disabled_or_misconfigured'
@@ -138,11 +153,16 @@ def assess(report):
         'supermemory_plugin': hosted.get('supermemory_active'),
         'supermemory_provider': hosted.get('supermemory_recall_ok'),
         'skills_catalogue': None if hosted.get('eligible_skills') is None else hosted['eligible_skills'] > 0,
-        'alert_schedule': None if not report.get('schedule') else scheduling(report) == 'enabled',
     }.items():
         if value is not True:
             issues[key] = {'state': 'failed' if value is False else 'unverified',
                            'detail': 'Hosted metadata check failed.' if value is False else 'Hosted metadata unavailable.'}
+    schedule_status = scheduling(report)
+    if schedule_status == 'unverified':
+        issues['alert_schedule'] = {'state': 'unverified', 'detail': report.get('schedule', {}).get(
+            'error', 'Windows Task Scheduler metadata unavailable.')}
+    elif schedule_status != 'enabled':
+        issues['alert_schedule'] = {'state': 'failed', 'detail': 'Windows Task Scheduler check failed.'}
     for key in ('supermemory_auto_capture', 'supermemory_auto_recall'):
         value = hosted.get(key)
         if value is not True:

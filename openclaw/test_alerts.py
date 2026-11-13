@@ -1,4 +1,6 @@
 import copy
+from contextlib import redirect_stdout
+import io
 import json
 import subprocess
 import tempfile
@@ -202,6 +204,35 @@ class AlertsContract(unittest.TestCase):
         report['schedule']['last_result'] = 2
         self.assertEqual(alerts.scheduling(report), 'failed_last_run')
 
+    def test_status_recovers_schedule_after_one_transient_read(self):
+        raw = {'enabled': True, 'action_matches': True, 'repeat_matches': True,
+               'future_run': True, 'last_result': 0, 'no_random_delay': True,
+               'start_boundary': '2026-11-13T09:00:00+08:00'}
+        healthy = subprocess.CompletedProcess([], 0, stdout=json.dumps(raw))
+        hosted = {**self.report['hosted'], 'browser_node': True, 'gateway_ok': True,
+                  'supermemory_active': True, 'supermemory_recall_ok': True, 'eligible_skills': 1}
+        cases = [subprocess.TimeoutExpired('powershell.exe', 15),
+                 subprocess.CompletedProcess([], 1, stdout=''),
+                 subprocess.CompletedProcess([], 0, stdout='{"enabled":true}')]
+        for first in cases:
+            with self.subTest(first=first), \
+                 patch('alerts.health.collect_gateway_connection', return_value=True), \
+                 patch('alerts.collect_hosted', return_value=hosted), \
+                 patch('alerts.subprocess.run', side_effect=[first, healthy]) as query, \
+                 redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(alerts.main(['--status']), 0)
+                self.assertEqual(json.loads(output.getvalue())['issues'], {})
+                self.assertEqual(query.call_count, 2)
+
+    def test_schedule_reports_unavailable_after_bounded_attempts(self):
+        failed = subprocess.CompletedProcess([], 1, stdout='')
+        with patch('alerts.subprocess.run', return_value=failed) as query:
+            report = {'schedule': alerts.collect_schedule()}
+        self.assertEqual(query.call_count, 2)
+        self.assertEqual(alerts.scheduling(report), 'unverified')
+        self.assertEqual(alerts.assess(report)['alert_schedule'], {
+            'state': 'unverified', 'detail': 'Windows Task Scheduler query failed.'})
+
     def test_daily_trigger_requires_nine_am_perth(self):
         schedule = {'enabled': True, 'action_matches': True, 'repeat_matches': True,
                     'future_run': True, 'last_result': 0, 'no_random_delay': True}
@@ -227,9 +258,10 @@ class AlertsContract(unittest.TestCase):
 
         raw = {**schedule, 'start_boundary': '2026-11-10T09:00:00+08:00', 'no_random_delay': False}
         result = subprocess.CompletedProcess([], 0, stdout=json.dumps(raw))
-        with patch('alerts.subprocess.run', return_value=result):
+        with patch('alerts.subprocess.run', return_value=result) as query:
             collected = alerts.collect_schedule()
         self.assertEqual(alerts.scheduling({'schedule': collected}), 'disabled_or_misconfigured')
+        query.assert_called_once()
 
     def test_gateway_node_evidence_overrides_desktop_inventory(self):
         self.report['checks'].update(native_node=False, browser_node=True)
