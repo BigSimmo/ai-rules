@@ -11,7 +11,9 @@ class AlertsContract(unittest.TestCase):
     def setUp(self):
         self.report = {'checks': {'gateway_connection': True, 'browser_setting': True,
                                  'local_execution': True},
-                       'hosted': {'native_node': True, 'browser_node': False}}
+                       'hosted': {'native_node': True, 'browser_node': False,
+                                  'native_device_dispatch': True, 'pc_shell_prepare': True,
+                                  'pc_browser_dispatch': True, 'pc_browser_route': True}}
 
     def test_failure_and_missing_feature_evidence_are_separate(self):
         issues = alerts.assess(self.report)
@@ -66,6 +68,8 @@ class AlertsContract(unittest.TestCase):
     def test_vendor_recall_switch_is_observation_not_provider_outage(self):
         self.report['hosted'] = {'gateway_ok': True, 'supermemory_active': True,
                                  'native_node': True, 'browser_node': True,
+                                 'native_device_dispatch': True, 'pc_shell_prepare': True,
+                                 'pc_browser_dispatch': True, 'pc_browser_route': True,
                                  'supermemory_auto_capture': False, 'supermemory_auto_recall': False,
                                  'eligible_skills': 38, 'supermemory_recall_ok': True}
         self.report['schedule'] = {'enabled': True, 'action_matches': True,
@@ -75,7 +79,7 @@ class AlertsContract(unittest.TestCase):
         self.assertEqual(alerts.assess(self.report)['supermemory_provider']['state'], 'failed')
 
     def test_retiring_old_unverified_gap_does_not_send_empty_recovery_notice(self):
-        old = {'issues': {'supermemory_runtime': 'unverified'}, 'last_notice': 100}
+        old = {'issues': {'supermemory_runtime': 'unverified', 'local_execution': 'failed'}, 'last_notice': 100}
         result = alerts.plan({}, old, now=101)
         self.assertFalse(result['notify'])
         self.assertEqual(result['recovered'], [])
@@ -121,14 +125,29 @@ class AlertsContract(unittest.TestCase):
             self.assertIn('alert_state', result['issues'])
             self.assertNotIn('private-broken-state', str(result))
 
+    def test_unverified_recovery_persists_so_a_recurrence_alerts_immediately(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'state.json'
+            alerts.write_state(path, {'version': 1, 'issues': {'pc_browser_dispatch': 'unverified'}, 'last_notice': 100})
+            with patch.object(alerts, 'assess', side_effect=[{}, {'pc_browser_dispatch': {'state': 'unverified'}}]):
+                sent = []
+                def send(*args):
+                    sent.append(args)
+                    return True
+                self.assertEqual(alerts.run({}, path, send, now=101)['delivery'], 'quiet')
+                self.assertEqual(alerts.run({}, path, send, now=102)['delivery'], 'acknowledged')
+                self.assertEqual(len(sent), 1)
+
     def test_notifying_command_reports_assessment_success_separately_from_incidents(self):
-        with patch('alerts.health.collect_checks', return_value=self.report), \
+        with patch('alerts.health.collect_gateway_connection', return_value=True), \
+             patch('alerts.health.collect_checks', side_effect=AssertionError('daily alerts must not execute a shell')) as local_execution, \
              patch('alerts.collect_hosted', return_value={}), \
              patch('alerts.collect_schedule', return_value={}), \
              patch('alerts.run', return_value={'issues': {'example': {}}, 'delivery': 'quiet'}), \
              patch('builtins.print'):
             self.assertEqual(alerts.main([]), 0)
             self.assertEqual(alerts.main(['--status']), 1)
+            local_execution.assert_not_called()
 
     def test_enabled_task_without_future_trigger_or_with_failed_run_is_not_healthy(self):
         report = {'schedule': {'enabled': True, 'action_matches': True,
