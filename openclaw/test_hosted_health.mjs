@@ -33,6 +33,28 @@ test('retrieval recognises the existing marker without depending on sentence lay
   ] } } } }).supermemory_recall_ok, true);
 });
 
+test('malformed hosted envelopes remain unknown without discarding valid results', () => {
+  const project = (plugins, skills, memories) => projectSnapshot({
+    health: { ok: true }, plugins, skills, recall: { ok: true, output: { details: { memories } } },
+  });
+  const malformed = project({ plugins: {} }, { skills: [null] }, {});
+  assert.equal(malformed.gateway_ok, true);
+  assert.equal(malformed.supermemory_active, null);
+  assert.equal(malformed.eligible_skills, null);
+  assert.equal(malformed.supermemory_recall_ok, null);
+
+  const empty = project({ plugins: [] }, { skills: [] }, []);
+  assert.equal(empty.supermemory_active, false);
+  assert.equal(empty.eligible_skills, 0);
+  assert.equal(empty.supermemory_recall_ok, false);
+
+  const malformedEntries = project({ plugins: [null] }, { skills: [{ eligible: 'true' }] }, [null]);
+  assert.equal(malformedEntries.supermemory_active, null);
+  assert.equal(malformedEntries.eligible_skills, null);
+  assert.equal(malformedEntries.supermemory_recall_ok, null);
+  assert.equal(projectSnapshot({ recall: { ok: false } }).supermemory_recall_ok, false);
+});
+
 test('projects exact paired node connectivity and keeps absent or ambiguous evidence unknown', () => {
   const ids = { native: 'a'.repeat(64), browser: 'b'.repeat(64) };
   const native = { nodeId: ids.native, paired: true, connected: true, caps: ['system'], displayName: 'PRIVATE_NODE' };
