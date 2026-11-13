@@ -75,6 +75,12 @@ def summarize(raw, now, stale_hours=48):
             item["checks"] = []
             nodes = pr.get("commits", {}).get("nodes", [])
             commit = nodes[-1].get("commit", {}) if nodes else {}
+            item["headVerified"] = bool(pr["headRefOid"]) and commit.get("oid") == pr["headRefOid"]
+            if not item["headVerified"]:
+                item["checksTruncated"] = False
+                item["states"] = ["unknown"]
+                project["pullRequests"].append(item)
+                continue
             rollup = commit.get("statusCheckRollup") or {}
             contexts = rollup.get("contexts") or {}
             item["checksTruncated"] = bool(contexts.get("pageInfo", {}).get("hasNextPage"))
@@ -87,9 +93,6 @@ def summarize(raw, now, stale_hours=48):
                 item["checks"].append({"id": ident, "state": check_state(check), "status": check.get("status") or check.get("state"), "conclusion": check.get("conclusion"), "timestamp": check.get("completedAt") or check.get("startedAt") or check.get("createdAt"), "url": check.get("detailsUrl") or check.get("targetUrl")})
             states = {c["state"] for c in item["checks"]}
             item["states"] = sorted(states or {"unknown"})
-            item["headVerified"] = commit.get("oid") == pr["headRefOid"]
-            if not item["headVerified"]:
-                item["states"] = ["unknown"]
             project["pullRequests"].append(item)
         project["summaryState"] = "unknown" if source.get("summaryError") else "observed"
         for issue in source.get("summaryIssues") or []:

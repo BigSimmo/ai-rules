@@ -67,7 +67,13 @@ class DigestTests(unittest.TestCase):
         raw = fixture()
         pr = raw["BigSimmo/PsychSift"]["pulls"]["nodes"][0]
         pr["commits"]["nodes"][0]["commit"]["oid"] = "old-head"
-        self.assertEqual(digest.summarize(raw, NOW)["projects"][0]["pullRequests"][0]["states"], ["unknown"])
+        report = digest.summarize(raw, NOW)
+        item = report["projects"][0]["pullRequests"][0]
+        self.assertEqual(item["states"], ["unknown"])
+        self.assertFalse(item["headVerified"])
+        self.assertFalse(item["checksTruncated"])
+        self.assertEqual(item["checks"], [])
+        self.assertNotIn("Check 1:", digest.markdown(report))
         pr["commits"] = {"nodes": []}
         pr["updatedAt"] = None
         item = digest.summarize(raw, NOW)["projects"][0]["pullRequests"][0]
