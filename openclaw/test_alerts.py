@@ -10,8 +10,8 @@ import alerts
 class AlertsContract(unittest.TestCase):
     def setUp(self):
         self.report = {'checks': {'gateway_connection': True, 'browser_setting': True,
-                                 'native_node': True, 'browser_node': False,
-                                 'local_execution': True}}
+                                 'local_execution': True},
+                       'hosted': {'native_node': True, 'browser_node': False}}
 
     def test_failure_and_missing_feature_evidence_are_separate(self):
         issues = alerts.assess(self.report)
@@ -25,7 +25,7 @@ class AlertsContract(unittest.TestCase):
 
     def test_intentionally_disabled_optional_proxy_is_never_an_outage(self):
         self.report['checks'].pop('browser_setting')
-        self.report['checks']['browser_node'] = True
+        self.report['hosted']['browser_node'] = True
         self.report['observations'] = {'native_browser_proxy_enabled': False}
         self.assertEqual(set(alerts.assess(self.report)),
                          {'hosted_gateway', 'supermemory_plugin', 'supermemory_provider',
@@ -54,18 +54,18 @@ class AlertsContract(unittest.TestCase):
         self.assertTrue(first['notify'])
         self.assertFalse(alerts.plan(issues, first['next_state'], now=101)['notify'])
         report = copy.deepcopy(self.report)
-        report['checks']['browser_node'] = True
+        report['hosted']['browser_node'] = True
         recovered = alerts.plan(alerts.assess(report), first['next_state'], now=102)
         self.assertIn('browser_node', recovered['recovered'])
         self.assertTrue(recovered['notify'])
         missing = copy.deepcopy(self.report)
-        missing['checks'].pop('browser_node')
+        missing['hosted'].pop('browser_node')
         unknown = alerts.plan(alerts.assess(missing), first['next_state'], now=102)
         self.assertNotIn('browser_node', unknown['recovered'])
 
     def test_vendor_recall_switch_is_observation_not_provider_outage(self):
-        self.report['checks']['browser_node'] = True
         self.report['hosted'] = {'gateway_ok': True, 'supermemory_active': True,
+                                 'native_node': True, 'browser_node': True,
                                  'supermemory_auto_capture': False, 'supermemory_auto_recall': False,
                                  'eligible_skills': 38, 'supermemory_recall_ok': True}
         self.report['schedule'] = {'enabled': True, 'action_matches': True,
@@ -108,7 +108,7 @@ class AlertsContract(unittest.TestCase):
                 return True
             self.assertEqual(alerts.run(self.report, path, delivery, now=100)['delivery'], 'acknowledged')
             self.assertEqual(alerts.run(self.report, path, delivery, now=101)['delivery'], 'quiet')
-            self.report['checks']['browser_node'] = True
+            self.report['hosted']['browser_node'] = True
             self.assertEqual(alerts.run(self.report, path, delivery, now=102)['delivery'], 'acknowledged')
             self.assertEqual(len(sent), 2)
             self.assertIn('Recovered', sent[-1][1])
@@ -139,6 +139,16 @@ class AlertsContract(unittest.TestCase):
         report['schedule']['future_run'] = True
         report['schedule']['last_result'] = 2
         self.assertEqual(alerts.scheduling(report), 'failed_last_run')
+
+    def test_gateway_node_evidence_overrides_desktop_inventory(self):
+        self.report['checks'].update(native_node=False, browser_node=True)
+        issues = alerts.assess(self.report)
+        self.assertNotIn('native_node', issues)
+        self.assertEqual(issues['browser_node']['state'], 'failed')
+        self.report['hosted'] = {}
+        issues = alerts.assess(self.report)
+        self.assertEqual(issues['native_node']['state'], 'unverified')
+        self.assertEqual(issues['browser_node']['state'], 'unverified')
 
 
 if __name__ == '__main__':

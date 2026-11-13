@@ -6,12 +6,25 @@ import path from 'node:path';
 
 const TRAY = 'C:/Users/joshs/AppData/Local/Packages/OpenClawFoundation.OpenClaw_rfcbke2p71se2/LocalCache/Roaming/OpenClawTray';
 const ROOT = 'C:/Users/joshs/Tools/OpenClaw';
-export function projectSnapshot({ health, config, plugins, skills, recall }) {
+function nodeConnected(result, nodeId, capability) {
+  if (!nodeId || !Array.isArray(result?.nodes)) return null;
+  const matches = result.nodes.filter(node => node?.nodeId === nodeId);
+  if (matches.length !== 1) return null;
+  const [node] = matches;
+  if (node.paired !== true || typeof node.connected !== 'boolean' ||
+      !Array.isArray(node.caps) || !node.caps.every(cap => typeof cap === 'string') ||
+      !node.caps.includes(capability)) return null;
+  return node.connected;
+}
+
+export function projectSnapshot({ health, config, plugins, skills, recall, nodes }, ids = {}) {
   const p = plugins?.plugins?.find(p => p.id === 'openclaw-supermemory');
   const c = config?.config?.plugins?.entries?.['openclaw-supermemory'];
   const skillList = Array.isArray(skills?.skills) ? skills.skills : null;
   return {
     gateway_ok: typeof health?.ok === 'boolean' ? health.ok : null,
+    native_node: nodeConnected(nodes, ids.native, 'system'),
+    browser_node: nodeConnected(nodes, ids.browser, 'browser'),
     supermemory_active: plugins ? Boolean(p?.enabled && p?.runtime?.state === 'active') : null,
     supermemory_auto_recall: typeof c?.config?.autoRecall === 'boolean' ? c.config.autoRecall : null,
     supermemory_auto_capture: typeof c?.config?.autoCapture === 'boolean' ? c.config.autoCapture : null,
@@ -45,7 +58,7 @@ function existingIdentityOptions() {
   };
 }
 
-export async function collectHosted() {
+export async function collectHosted(ids = {}) {
   let client, timer;
   try {
     const options = existingIdentityOptions();
@@ -61,7 +74,9 @@ export async function collectHosted() {
     clearTimeout(timer);
     const snapshot = {};
     // Fixed metadata reads; never return raw responses, configuration or memory content.
-    await Promise.all(Object.entries({ health: 'health', plugins: 'plugins.list', config: 'config.get', skills: 'skills.status' }).map(async ([key, method]) => {
+    const methods = { health: 'health', plugins: 'plugins.list', config: 'config.get', skills: 'skills.status' };
+    if (ids.native && ids.browser) methods.nodes = 'node.list';
+    await Promise.all(Object.entries(methods).map(async ([key, method]) => {
       try { snapshot[key] = await client.request(method, {}); }
       catch { /* Missing response projects to unknown, never success. */ }
     }));
@@ -72,7 +87,7 @@ export async function collectHosted() {
           args: { query: 'Cedar4827 violet sprockets', limit: 3 }, agentId: 'main', idempotencyKey: crypto.randomUUID() });
       } catch { snapshot.recall = { ok: false }; }
     }
-    return projectSnapshot(snapshot);
+    return projectSnapshot(snapshot, ids);
   } catch { return projectSnapshot({}); }
   finally { clearTimeout(timer); if (client) await client.stopAndWait().catch(() => {}); }
 }
@@ -81,5 +96,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   const emit = process.stdout.write.bind(process.stdout);
   process.stdout.write = () => true;
   process.stderr.write = () => true;
-  emit(JSON.stringify(await collectHosted()) + '\n');
+  const [native, browser] = process.argv.slice(2);
+  const ids = native !== browser && [native, browser].every(id => /^[a-f0-9]{64}$/.test(id))
+    ? { native, browser } : {};
+  emit(JSON.stringify(await collectHosted(ids)) + '\n');
 }
