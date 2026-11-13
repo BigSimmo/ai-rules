@@ -16,6 +16,7 @@ class AlertsContract(unittest.TestCase):
         self.report = {'checks': {'gateway_connection': True, 'browser_setting': True,
                                  'local_execution': True},
                        'hosted': {'native_node': True, 'browser_node': False,
+                                  'global_model_chain_ok': True,
                                   'native_device_dispatch': True, 'pc_shell_prepare': True,
                                   'pc_browser_dispatch': True, 'pc_browser_route': True,
                                   'supermemory_auto_capture': True, 'supermemory_auto_recall': True}}
@@ -29,6 +30,39 @@ class AlertsContract(unittest.TestCase):
         self.assertEqual(gaps['supermemory_runtime']['state'], 'unverified')
         self.assertEqual(gaps['automatic_skill_application']['state'], 'unverified')
         self.assertNotIn('gateway_connection', issues)
+
+    def test_status_explains_sdk_import_failure_without_claiming_an_outage(self):
+        schedule = {'enabled': True, 'action_matches': True, 'repeat_matches': True,
+                    'time_matches': True, 'future_run': True, 'last_result': 0}
+        with patch('alerts.health.collect_gateway_connection', return_value=True), \
+             patch('alerts.collect_hosted', return_value={'collector_error': 'sdk_import_failed'}), \
+             patch('alerts.collect_schedule', return_value=schedule), \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(alerts.main(['--status']), 1)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result['automatic_scheduling'], 'enabled')
+        self.assertNotIn('gateway_connection', result['issues'])
+        self.assertEqual(result['issues']['hosted_gateway'], {
+            'state': 'unverified', 'detail': 'Local OpenClaw gateway SDK could not load.'})
+        self.assertIn('Local OpenClaw gateway SDK could not load.',
+                      alerts.notification_body(result['issues'], []))
+
+    def test_global_model_drift_notifies_then_recovers_on_verified_config(self):
+        self.report['hosted']['global_model_chain_ok'] = False
+        sent = []
+        def send(title, body):
+            sent.append(body)
+            return True
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder) / 'state.json'
+            first = alerts.run(self.report, state, send, now=100)
+            self.assertEqual(first['issues']['global_model_chain']['state'], 'failed')
+            self.assertIn('Global model chain', sent[-1])
+            self.report['hosted']['global_model_chain_ok'] = None
+            self.assertEqual(alerts.run(self.report, state, send, now=101)['delivery'], 'quiet')
+            self.report['hosted']['global_model_chain_ok'] = True
+            self.assertIn('global_model_chain', alerts.run(self.report, state, send, now=102)['recovered'])
+            self.assertIn('Recovered: Global model chain', sent[-1])
 
     def test_intentionally_disabled_optional_proxy_is_never_an_outage(self):
         self.report['checks'].pop('browser_setting')
@@ -77,6 +111,7 @@ class AlertsContract(unittest.TestCase):
                                  'pc_browser_dispatch': True, 'pc_browser_route': True,
                                  'supermemory_auto_capture': True, 'supermemory_auto_recall': True,
                                  'eligible_skills': 38, 'supermemory_recall_ok': True}
+        self.report['hosted']['global_model_chain_ok'] = True
         self.report['schedule'] = {'enabled': True, 'action_matches': True,
                                    'repeat_matches': True, 'time_matches': True, 'future_run': True, 'last_result': 0}
         self.assertEqual(alerts.assess(self.report), {})

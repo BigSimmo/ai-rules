@@ -47,6 +47,22 @@ function supermemoryRecallOk(recall) {
   return memories.some(memory => memory.content.includes('Cedar4827') && memory.content.includes('violet sprockets'));
 }
 
+function globalModelChainOk(defaults) {
+  const primary = 'openai/gpt-6.1-terra';
+  const fallbacks = ['openai/gpt-6-luna', 'openrouter/auto'];
+  const model = defaults?.model;
+  if (typeof model === 'string') return false; // A primary alone cannot match the ordered chain.
+  if (typeof model?.primary !== 'string') return null;
+  if (model.fallbacks !== undefined && (!Array.isArray(model.fallbacks) ||
+      !model.fallbacks.every(fallback => typeof fallback === 'string'))) return null;
+  if (model.primary !== primary || model.fallbacks?.length !== fallbacks.length ||
+      !fallbacks.every((fallback, index) => model.fallbacks[index] === fallback)) return false;
+  const models = defaults.models;
+  if (models === undefined) return false;
+  if (!models || typeof models !== 'object' || Array.isArray(models)) return null;
+  return Object.hasOwn(models, primary) && Object.hasOwn(models, fallbacks[0]);
+}
+
 export function projectSnapshot({ health, config, plugins, skills, recall, nodes, device, shell, browser }, ids = {}) {
   const c = config?.config?.plugins?.entries?.['openclaw-supermemory'];
   const skillList = skills?.skills;
@@ -55,6 +71,7 @@ export function projectSnapshot({ health, config, plugins, skills, recall, nodes
   const route = config?.config?.gateway?.nodes?.browser;
   return {
     gateway_ok: typeof health?.ok === 'boolean' ? health.ok : null,
+    global_model_chain_ok: globalModelChainOk(config?.config?.agents?.defaults),
     native_node: native?.connected ?? null,
     browser_node: helper?.connected ?? null,
     native_device_dispatch: dispatch(native, 'device.info', device,
@@ -105,7 +122,12 @@ export async function collectHosted(ids = {}) {
   let client, timer;
   try {
     const options = existingIdentityOptions();
-    const { GatewayClient } = await import(pathToFileURL(`${ROOT}/BrowserNode/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js`).href);
+    let GatewayClient;
+    try {
+      ({ GatewayClient } = await import(pathToFileURL(`${ROOT}/BrowserNode/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js`).href));
+    } catch {
+      return { ...projectSnapshot({}), collector_error: 'sdk_import_failed' };
+    }
     await new Promise((resolve, reject) => {
       client = new GatewayClient({ ...options,
         onHelloOk: resolve,
@@ -151,7 +173,7 @@ export async function collectHosted(ids = {}) {
       try {
         snapshot.recall = await client.request('tools.invoke', { name: 'supermemory_search',
           args: { query: 'Cedar4827 violet sprockets', limit: 3 }, agentId: 'main', idempotencyKey: crypto.randomUUID() });
-      } catch { snapshot.recall = { ok: false }; }
+      } catch { /* No tool result was observed. Keep retrieval unknown. */ }
     }
     return projectSnapshot(snapshot, ids);
   } catch { return projectSnapshot({}); }
