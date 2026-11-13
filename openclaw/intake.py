@@ -1,5 +1,6 @@
 """On-demand, local engineering-document conversion and search. No watcher or network API."""
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -9,7 +10,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 CONVERTER = Path(r"C:\Users\joshs\.local\bin\markitdown.exe")
@@ -17,6 +20,7 @@ ALLOWED = {".txt", ".md", ".docx", ".pdf"}
 MAX_BYTES = 20 * 1024 * 1024
 MAX_DOCUMENTS = 200
 MAX_OUTPUT = 8 * 1024 * 1024
+INDEX_LOCK_SECONDS = 10
 
 
 class IntakeError(Exception):
@@ -51,6 +55,37 @@ def atomic_text(path, value):
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+@contextmanager
+def index_lock(output):
+    # Keep the lock file in place so all writers lock the same filesystem object.
+    lock = safe_path(output / ".index.lock")
+    with lock.open("a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+
+            def acquire():
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            def acquire():
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        deadline = time.monotonic() + INDEX_LOCK_SECONDS
+        while True:
+            try:
+                acquire()
+                break
+            except OSError as error:
+                if error.errno not in {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK}:
+                    raise
+                if time.monotonic() >= deadline:
+                    fail("Intake index is busy; retry once the current operation completes")
+                time.sleep(0.05)
+        yield
 
 
 def read_index(output, root):
@@ -120,28 +155,37 @@ def eligible(root, name):
     return source
 
 
-def converted_path(output, key):
+def converted_path(output, key, pending=False):
     if not re.fullmatch(r"[0-9a-f]{24}", key):
         fail("Invalid index document key")
-    return safe_path(output / (key + ".md"))
+    return safe_path(output / (key + (".pending" if pending else ".md")))
 
 
-def ingest(args, root, output, data):
+def matching_payload(path, digest):
+    return (path.is_file() and path.stat().st_size <= MAX_OUTPUT + 4096
+            and hashlib.sha256(path.read_bytes()).hexdigest() == digest)
+
+
+def ingest(args, root, output):
     source = eligible(root, args.file)
     relative = source.relative_to(root).as_posix()
     key = hashlib.sha256(relative.encode()).hexdigest()[:24]
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     target = converted_path(output, key)
-    previous = data["documents"].get(key)
-    if previous and previous.get("sha256") == digest and target.exists():
-        if hashlib.sha256(target.read_bytes()).hexdigest() == previous.get("markdown_sha256"):
+    pending = converted_path(output, key, pending=True)
+    output.mkdir(parents=True, exist_ok=True)
+    with index_lock(output):
+        data = read_index(output, root)
+        previous = data["documents"].get(key)
+        if previous and matching_payload(pending, previous["markdown_sha256"]):
+            os.replace(pending, target)
+        if previous and previous["sha256"] == digest and matching_payload(target, previous["markdown_sha256"]):
             print(json.dumps({"status": "unchanged", "source": relative, "output": str(target)}))
             return
-    if key not in data["documents"] and len(data["documents"]) >= MAX_DOCUMENTS:
-        fail("Inbox index reached 200 documents")
+        if previous is None and len(data["documents"]) >= MAX_DOCUMENTS:
+            fail("Inbox index reached 200 documents")
     if not CONVERTER.is_file():
         fail("Existing local MarkItDown executable is unavailable")
-    output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="conversion-", dir=output) as scratch:
         temporary = Path(scratch) / "converted.md"
         # Fixed arguments: no URL, Azure mode, model client or plugin option accepted.
@@ -153,8 +197,6 @@ def ingest(args, root, output, data):
         if temporary.stat().st_size > MAX_OUTPUT:
             fail("Converted document exceeds 8 MiB bound")
         body = temporary.read_text(encoding="utf-8")
-    if hashlib.sha256(source.read_bytes()).hexdigest() != digest:
-        fail("Source changed during conversion; retry only after source is stable")
     if not body.strip():
         fail("No text extracted; scanned/image-only documents require a separate approved route")
     # URI percent-encodes spaces and Markdown punctuation. No HTML execution surface is created.
@@ -162,11 +204,28 @@ def ingest(args, root, output, data):
     rendered = (f"# {title}\n\nSource: [original document]({source.as_uri()})\n\n"
                 f"Source SHA-256: `{digest}`\n\n"
                 "Converted locally with existing MarkItDown. No semantic-memory upload.\n\n---\n\n" + body)
-    atomic_text(target, rendered)
-    data["documents"][key] = {"source": relative, "sha256": digest,
-                              "markdown_sha256": hashlib.sha256(rendered.encode("utf-8")).hexdigest(),
-                              "converted_at": datetime.now(timezone.utc).isoformat()}
-    atomic_json(output / "index.json", data)
+    item = {"source": relative, "sha256": digest,
+            "markdown_sha256": hashlib.sha256(rendered.encode("utf-8")).hexdigest(),
+            "converted_at": datetime.now(timezone.utc).isoformat()}
+    with index_lock(output):
+        data = read_index(output, root)
+        if key not in data["documents"] and len(data["documents"]) >= MAX_DOCUMENTS:
+            fail("Inbox index reached 200 documents")
+        if hashlib.sha256(source.read_bytes()).hexdigest() != digest:
+            fail("Source changed during conversion; retry only after source is stable")
+        previous = data["documents"].get(key)
+        if previous and matching_payload(pending, previous["markdown_sha256"]):
+            os.replace(pending, target)
+        # The manifest is the commit point. Search can read the staged payload
+        # if an interruption occurs before the final rename.
+        atomic_text(pending, rendered)
+        data["documents"][key] = item
+        try:
+            atomic_json(output / "index.json", data)
+        except OSError:
+            pending.unlink(missing_ok=True)
+            raise
+        os.replace(pending, target)
     print(json.dumps({"status": "converted", "source": relative, "output": str(target)}))
 
 
@@ -185,11 +244,15 @@ def search(args, root, output, data):
             missing_sources += 1
             continue
         source = eligible(root, item["source"])
-        if not target.is_file() or target.stat().st_size > MAX_OUTPUT + 4096:
-            missing += 1
-            continue
-        if hashlib.sha256(target.read_bytes()).hexdigest() != item.get("markdown_sha256"):
-            fail("Converted output changed outside intake; re-ingest the source")
+        if not matching_payload(target, item["markdown_sha256"]):
+            pending = converted_path(output, key, pending=True)
+            if matching_payload(pending, item["markdown_sha256"]):
+                os.replace(pending, target)
+            elif not target.is_file() or target.stat().st_size > MAX_OUTPUT + 4096:
+                missing += 1
+                continue
+            else:
+                fail("Converted output changed outside intake; re-ingest the source")
         stale = hashlib.sha256(source.read_bytes()).hexdigest() != item["sha256"]
         lines = target.read_text(encoding="utf-8").splitlines()
         for number, line in enumerate(lines, 1):
@@ -222,11 +285,13 @@ def main():
             fail("Nominated inbox must already exist; it is never created automatically")
         if output == root or output.is_relative_to(root) or root.is_relative_to(output):
             fail("Inbox and output must be separate, non-nested directories")
-        data = read_index(output, root)
         if args.command == "ingest":
-            ingest(args, root, output, data)
+            ingest(args, root, output)
+        elif output.is_dir():
+            with index_lock(output):
+                search(args, root, output, read_index(output, root))
         else:
-            search(args, root, output, data)
+            search(args, root, output, read_index(output, root))
         return 0
     except IntakeError as error:
         print(str(error), file=sys.stderr)
