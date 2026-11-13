@@ -55,6 +55,26 @@ test('retrieval request rejection stays unknown and preserves independent health
   }
 });
 
+test('global model check detects the startup drift and ignores an agent override', () => {
+  const primary = 'openai/gpt-6.1-terra';
+  const luna = 'openai/gpt-6-luna';
+  const openrouter = 'openrouter/auto';
+  const intended = { model: { primary, fallbacks: [luna, openrouter] },
+    models: { [primary]: {}, [luna]: {} } };
+  const project = defaults => projectSnapshot({ health: { ok: true }, config: { config: {
+    agents: { defaults, list: [{ id: 'main', model: intended.model }] },
+  } } });
+  const drifted = project({ model: { primary: 'openai/gpt-5.6-luna', fallbacks: [openrouter] } });
+  assert.equal(drifted.gateway_ok, true);
+  assert.equal(drifted.global_model_chain_ok, false);
+  assert.equal(project(intended).global_model_chain_ok, true);
+  assert.equal(project({ ...intended, models: { [primary]: {} } }).global_model_chain_ok, false);
+  assert.equal(project({ ...intended, model: { primary, fallbacks: [openrouter, luna] } }).global_model_chain_ok, false);
+  assert.equal(project({ ...intended, model: primary }).global_model_chain_ok, false);
+  assert.equal(project({ ...intended, model: { primary, fallbacks: [null] } }).global_model_chain_ok, null);
+  assert.equal(project(undefined).global_model_chain_ok, null);
+});
+
 test('projects only fixed health metadata, never configuration secrets or skill text', () => {
   const result = projectSnapshot({
     health: { ok: true },

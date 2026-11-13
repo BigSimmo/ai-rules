@@ -28,6 +28,7 @@ LABELS = {
     'automatic_skill_application': 'Automatic skill application',
     'alert_state': 'Alert repeat-suppression state',
     'hosted_gateway': 'Authenticated hosted gateway',
+    'global_model_chain': 'Global model chain',
     'supermemory_plugin': 'Supermemory plugin runtime',
     'supermemory_provider': 'Supermemory retrieval check',
     'skills_catalogue': 'Eligible skill catalogue',
@@ -160,6 +161,13 @@ def assess(report):
                            'detail': 'Hosted metadata check failed.' if value is False else 'Hosted metadata unavailable.'}
     if 'hosted_gateway' in issues and hosted.get('gateway_ok') is None and hosted.get('collector_error') == 'sdk_import_failed':
         issues['hosted_gateway']['detail'] = SDK_IMPORT_DETAIL
+    model_chain = hosted.get('global_model_chain_ok')
+    if model_chain is not True:
+        issues['global_model_chain'] = {
+            'state': 'failed' if model_chain is False else 'unverified',
+            'detail': 'Configured global primary, fallbacks or allowlist differ from the expected chain.'
+            if model_chain is False else 'Global model configuration could not be verified.',
+        }
     schedule_status = scheduling(report)
     if schedule_status == 'unverified':
         issues['alert_schedule'] = {'state': 'unverified', 'detail': report.get('schedule', {}).get(
