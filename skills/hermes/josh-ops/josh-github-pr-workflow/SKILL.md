@@ -1,6 +1,6 @@
 ---
 name: josh-github-pr-workflow
-description: Use for GitHub PR work: read, review, comment, publish via the PC.
+description: "Use for GitHub PR work: read, review, comment, publish via the PC."
 version: 2.1.0
 metadata:
   hermes:
