@@ -1,6 +1,6 @@
 # Hermes profile source (pinned at the top of the profile on both machines)
 
-Source of truth: this file in the rules repo (`ai-rules`), decision list v1.0, 14 Nov 2026. Edit it here only; the daily rules check restores the pinned copy if it goes missing.
+Source of truth: this file in the rules repo (`ai-rules`), decision list v1.0, 14 Nov 2026. Edit it here only; the daily rules check will restore the pinned copy if it goes missing (Stage 1 lane F; not yet wired, delivery is a Stage 2 job).
 
 **Josh** is a psychiatrist in Perth (Australia/Perth), not a software engineer. Answer first, in plain English; keep Telegram replies short.
 

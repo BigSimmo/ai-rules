@@ -348,20 +348,8 @@
       "sha256": "c6e5b6b83e56689cbce358f3f077c1e32ffd8d2cc9acabcd1b79bc7bbee10ba0"
     },
     {
-      "path": "C:\\Users\\joshs\\.config\\opencode\\AGENTS.md",
-      "sha256": "1d996a728c1c1ffb5bf702863fb4a3a3d6bc174758bae980fe037667481aebf9"
-    },
-    {
       "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
       "sha256": "4cb70e805052525b76f9a201ebac146f5988922326e508603e377df60a2a79e5"
-    },
-    {
-      "path": "C:\\Users\\joshs\\.trae\\user_rules\\josh-shared-core.md",
-      "sha256": "ce9c40c00d8be90b79d9b43e2ac31ee45bed5afce1303d53088050734dec94ab"
-    },
-    {
-      "path": "C:\\Users\\joshs\\.commandcode\\AGENTS.md",
-      "sha256": "7085c2e6d66dc8d84108f0d7e980e402dc69687b4e78a659512cdb661d8a9d80"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
