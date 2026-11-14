@@ -8,6 +8,8 @@ What the shared hooks block now, and nothing else (proved by `node test-overhaul
 - **Retired:** the Agent "explicit model" hook (Claude and Codex), bare-word "ward"/"care plan" matches, the repo-wide literal-target publication rule.
 - These hooks run only in **Claude Code and Codex**. Gemini, Cursor and Grok rely on the written rules.
 
+**Stage 1 changes (14 Nov 2026, lanes D and F):** the Claude guard now fails closed: a crash in the guard or its deletion module refuses the call (JSON deny, exit 2) instead of letting it through; the Codex boundary hook is unchanged. Protected names now match from a whole-name edge ("reward-flow" no longer matches "ward-flow"). `D:/secrets`, `D:/Backups` and `D:/Ward Flow` are protected deletion targets (the last two added under Josh's standing yes). The dead `development-system` entry was dropped from the pre-filter. Tests: `node test-lane-d-hook-fixes.mjs` and `node test-lane-f-protected-targets.mjs`. The rules watch (`check-rules-freshness.py`) also covers `claude-operating-reference.md` and the Hermes and cloud-mirror `AGENTS.md` and `SOUL.md` files.
+
 The text below is the earlier design record, kept for history; where it conflicts with this section, this section wins.
 
 # Hooks and background tasks

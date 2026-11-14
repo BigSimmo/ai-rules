@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process';
-const hook = 'C:/Users/joshs/ai-rules/run-ward-shell-hook.mjs';
+import { fileURLToPath } from 'node:url';
+// The hook next to this test file, so a checkout or copy tests its own hook (same file in ai-rules).
+const hook = fileURLToPath(new URL('./run-ward-shell-hook.mjs', import.meta.url));
 const cases = [
   ['git worktree remove D:/Worktrees/wf-x', 'allow'],
   ['git worktree prune', 'allow'],

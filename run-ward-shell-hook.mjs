@@ -9,8 +9,16 @@
 // The deletion guard runs in-process (protect-ward-flow.mjs, ~1 ms). Its Bash reference copy,
 // ~/.claude/hooks/protect-ward-flow.sh, is no longer spawned: it took 2-7 s per checked command,
 // and bare `bash` on this PC is WSL's bash, which cannot read C:/ paths (a bare call fails open).
+//
+// Fail closed (Stage 1, lane D): Claude Code treats any exit code other than 2 as "allow", so a guard
+// that crashed used to let the tool call through. The `guard` and `protect-ward-flow` targets now turn
+// any failure (a broken import, an exception, unreadable input) into a deny: a JSON deny on stdout,
+// the reason on stderr and exit code 2. The deletion guard is imported inside that protection for the
+// same reason. `session` and the other advisory targets keep their old fail-open behaviour.
 import { readFileSync } from "node:fs";
-import { protectDecision } from "./protect-ward-flow.mjs";
+
+const GUARD_TARGETS = ["guard", "protect-ward-flow"];
+const CRASH_REASON = "BLOCKED: the safety guard hook failed before it could check this tool call, so the call was refused. Nothing was run. Tell the user the guard needs repair (run the hook's tests in C:/Users/joshs/ai-rules); do not retry, disable or bypass the guard.";
 
 // Loaded on demand, so a fault in the boundary module cannot take the deletion guard down with it.
 let hostHooks;
@@ -71,6 +79,7 @@ async function main() {
         if (mergedBranchCleanupAllowed(payload)) return;
       } catch {}
     }
+    const { protectDecision } = await import("./protect-ward-flow.mjs");
     const protectDeny = protectDecision(raw);
     if (protectDeny) return emit("PreToolUse", { deny: protectDeny });
     if (target === "protect-ward-flow") return;
@@ -93,4 +102,16 @@ async function main() {
 }
 
 const direct = process.argv[1] && /run-ward-shell-hook\.mjs$/i.test(process.argv[1].replaceAll("\\", "/"));
-if (direct) await main();
+// Exported for the lane D tests, which inject a failing step to prove the guard fails closed.
+export async function runGuarded(run, target = process.argv[2]) {
+  try {
+    await run();
+  } catch (error) {
+    if (!GUARD_TARGETS.includes(target)) throw error;
+    try { process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse",
+      permissionDecision: "deny", permissionDecisionReason: CRASH_REASON } }) + "\n"); } catch {}
+    try { process.stderr.write(`${CRASH_REASON} (${String(error?.message ?? error).slice(0, 200)})\n`); } catch {}
+    process.exitCode = 2;
+  }
+}
+if (direct) await runGuarded(main);
