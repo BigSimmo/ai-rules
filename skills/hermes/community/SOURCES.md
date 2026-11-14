@@ -11,7 +11,7 @@ Pinned-source copies. Each was read by an Opus reviewer (docs/run/stage2/tierB-r
 | detecting-dependency-confusion | same | 54a7988 | scripts/ removed | clean |
 | auditing-mcp-servers-for-tool-poisoning | same | 54a7988 | scripts/ removed; use mcp-scan inspect (local) mode only, never default scan | clean |
 | literature-review | https://github.com/K-Dense-AI/scientific-agent-skills (skills/) | 2d2065f | removed scripts/generate_schematic.py and generate_schematic_ai.py (send prompts to OpenRouter). Text still mentions schematic and parallel-cli steps: do not use them; set no OPENROUTER key | clean |
-| citation-management | same | 2d2065f | none | 6 medium (network lookups to DOI/PubMed/OpenAlex, expected) |
+| citation-management | same | 2d2065f | removed scripts/search_google_scholar.py (Google Scholar scraper with a free public proxy option; references still mention it, do not use) | 6 medium (network lookups to DOI/PubMed/OpenAlex, expected) |
 | clinical-reports | same | 2d2065f | none. Synthetic or de-identified input only; Josh reviews every output | clean |
 
 "Anthropic" Cybersecurity Skills is not made by Anthropic. K-Dense skills go to the cloud Researcher only; security skills read-only on Reviewer and Tester roles.
