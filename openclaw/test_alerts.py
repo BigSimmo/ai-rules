@@ -1,0 +1,313 @@
+import copy
+from contextlib import redirect_stdout
+import io
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import alerts
+
+
+class AlertsContract(unittest.TestCase):
+    def setUp(self):
+        self.report = {'checks': {'gateway_connection': True, 'browser_setting': True,
+                                 'local_execution': True},
+                       'hosted': {'native_node': True, 'browser_node': False,
+                                  'global_model_chain_ok': True,
+                                  'native_device_dispatch': True, 'pc_shell_prepare': True,
+                                  'pc_browser_dispatch': True, 'pc_browser_route': True,
+                                  'supermemory_auto_capture': True, 'supermemory_auto_recall': True}}
+
+    def test_failure_and_missing_feature_evidence_are_separate(self):
+        issues = alerts.assess(self.report)
+        self.assertEqual(issues['browser_node']['state'], 'failed')
+        self.assertNotIn('supermemory_runtime', issues)
+        self.assertNotIn('automatic_skill_application', issues)
+        gaps = alerts.limitations(self.report)
+        self.assertEqual(gaps['supermemory_runtime']['state'], 'unverified')
+        self.assertEqual(gaps['automatic_skill_application']['state'], 'unverified')
+        self.assertNotIn('gateway_connection', issues)
+
+    def test_status_explains_sdk_import_failure_without_claiming_an_outage(self):
+        schedule = {'enabled': True, 'action_matches': True, 'repeat_matches': True,
+                    'time_matches': True, 'future_run': True, 'last_result': 0}
+        with patch('alerts.health.collect_gateway_connection', return_value=True), \
+             patch('alerts.collect_hosted', return_value={'collector_error': 'sdk_import_failed'}), \
+             patch('alerts.collect_schedule', return_value=schedule), \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(alerts.main(['--status']), 1)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result['automatic_scheduling'], 'enabled')
+        self.assertNotIn('gateway_connection', result['issues'])
+        self.assertEqual(result['issues']['hosted_gateway'], {
+            'state': 'unverified', 'detail': 'Local OpenClaw gateway SDK could not load.'})
+        self.assertIn('Local OpenClaw gateway SDK could not load.',
+                      alerts.notification_body(result['issues'], []))
+
+    def test_global_model_drift_notifies_then_recovers_on_verified_config(self):
+        self.report['hosted']['global_model_chain_ok'] = False
+        sent = []
+        def send(title, body):
+            sent.append(body)
+            return True
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder) / 'state.json'
+            first = alerts.run(self.report, state, send, now=100)
+            self.assertEqual(first['issues']['global_model_chain']['state'], 'failed')
+            self.assertIn('Global model chain', sent[-1])
+            self.report['hosted']['global_model_chain_ok'] = None
+            self.assertEqual(alerts.run(self.report, state, send, now=101)['delivery'], 'quiet')
+            self.report['hosted']['global_model_chain_ok'] = True
+            self.assertIn('global_model_chain', alerts.run(self.report, state, send, now=102)['recovered'])
+            self.assertIn('Recovered: Global model chain', sent[-1])
+
+    def test_intentionally_disabled_optional_proxy_is_never_an_outage(self):
+        self.report['checks'].pop('browser_setting')
+        self.report['hosted']['browser_node'] = True
+        self.report['observations'] = {'native_browser_proxy_enabled': False}
+        self.assertEqual(set(alerts.assess(self.report)),
+                         {'hosted_gateway', 'supermemory_plugin', 'supermemory_provider',
+                          'skills_catalogue', 'alert_schedule'})
+
+    def test_hosted_metadata_detects_breakage_without_certifying_automatic_behaviour(self):
+        self.report['hosted'] = {'gateway_ok': True, 'supermemory_active': True,
+                                 'supermemory_auto_capture': False, 'supermemory_auto_recall': False,
+                                 'eligible_skills': 38, 'supermemory_recall_ok': True}
+        self.report['schedule'] = {'enabled': True, 'action_matches': True}
+        issues = alerts.assess(self.report)
+        self.assertNotIn('supermemory_plugin', issues)
+        self.assertNotIn('skills_catalogue', issues)
+        self.assertEqual(alerts.limitations(self.report)['supermemory_runtime']['state'], 'unverified')
+        self.report['hosted']['supermemory_active'] = False
+        self.report['hosted']['supermemory_recall_ok'] = False
+        self.report['hosted']['eligible_skills'] = 0
+        issues = alerts.assess(self.report)
+        self.assertEqual(issues['supermemory_plugin']['state'], 'failed')
+        self.assertEqual(issues['supermemory_provider']['state'], 'failed')
+        self.assertEqual(issues['skills_catalogue']['state'], 'failed')
+
+    def test_repeat_is_quiet_and_recovery_needs_observed_success(self):
+        issues = alerts.assess(self.report)
+        first = alerts.plan(issues, {}, now=100)
+        self.assertTrue(first['notify'])
+        self.assertFalse(alerts.plan(issues, first['next_state'], now=101)['notify'])
+        report = copy.deepcopy(self.report)
+        report['hosted']['browser_node'] = True
+        recovered = alerts.plan(alerts.assess(report), first['next_state'], now=102)
+        self.assertIn('browser_node', recovered['recovered'])
+        self.assertTrue(recovered['notify'])
+        missing = copy.deepcopy(self.report)
+        missing['hosted'].pop('browser_node')
+        unknown = alerts.plan(alerts.assess(missing), first['next_state'], now=102)
+        self.assertNotIn('browser_node', unknown['recovered'])
+
+    def test_automatic_memory_settings_report_disabled_and_unverified_separately(self):
+        self.report['hosted'] = {'gateway_ok': True, 'supermemory_active': True,
+                                 'native_node': True, 'browser_node': True,
+                                 'native_device_dispatch': True, 'pc_shell_prepare': True,
+                                 'pc_browser_dispatch': True, 'pc_browser_route': True,
+                                 'supermemory_auto_capture': True, 'supermemory_auto_recall': True,
+                                 'eligible_skills': 38, 'supermemory_recall_ok': True}
+        self.report['hosted']['global_model_chain_ok'] = True
+        self.report['schedule'] = {'enabled': True, 'action_matches': True,
+                                   'repeat_matches': True, 'time_matches': True, 'future_run': True, 'last_result': 0}
+        self.assertEqual(alerts.assess(self.report), {})
+        for key in ('supermemory_auto_capture', 'supermemory_auto_recall'):
+            with self.subTest(key=key):
+                self.report['hosted'][key] = False
+                issues = alerts.assess(self.report)
+                self.assertEqual(set(issues), {key})
+                self.assertEqual(issues[key]['state'], 'failed')
+                first = alerts.plan(issues, {}, now=100)
+                self.assertTrue(first['notify'])
+                self.assertFalse(alerts.plan(issues, first['next_state'], now=101)['notify'])
+                del self.report['hosted'][key]
+                missing = alerts.assess(self.report)
+                self.assertEqual(missing[key]['state'], 'unverified')
+                interim = alerts.plan(missing, first['next_state'], now=102)
+                self.assertNotIn(key, interim['recovered'])
+                self.assertFalse(interim['notify'])
+                for value in (None, 'false'):
+                    self.report['hosted'][key] = value
+                    self.assertEqual(alerts.assess(self.report)[key]['state'], 'unverified')
+                self.report['hosted'][key] = True
+                recovery = alerts.plan(alerts.assess(self.report), interim['next_state'], now=103)
+                self.assertIn(key, recovery['recovered'])
+                self.assertTrue(recovery['notify'])
+        self.report['hosted']['supermemory_recall_ok'] = False
+        self.assertEqual(alerts.assess(self.report)['supermemory_provider']['state'], 'failed')
+
+    def test_retiring_old_unverified_gap_does_not_send_empty_recovery_notice(self):
+        old = {'issues': {'supermemory_runtime': 'unverified', 'local_execution': 'failed'}, 'last_notice': 100}
+        result = alerts.plan({}, old, now=101)
+        self.assertFalse(result['notify'])
+        self.assertEqual(result['recovered'], [])
+
+    def test_unresolved_issue_reminds_after_one_day(self):
+        issues = alerts.assess(self.report)
+        first = alerts.plan(issues, {}, now=100)
+        self.assertTrue(alerts.plan(issues, first['next_state'], now=86500)['notify'])
+
+    def test_failed_delivery_never_acknowledges_or_hides_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'state.json'
+            sent = []
+            def unavailable(title, body):
+                sent.append(body)
+                raise RuntimeError('private error never returned')
+            result = alerts.run(self.report, path, unavailable, now=100)
+            self.assertEqual(result['delivery'], 'failed')
+            self.assertFalse(path.exists())
+            self.assertNotIn('private error', str(result))
+            result = alerts.run(self.report, path, unavailable, now=101)
+            self.assertEqual(len(sent), 2)
+
+    def test_real_delivery_contract_deduplicates_and_sends_recovery(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'state.json'
+            sent = []
+            def delivery(title, body):
+                sent.append((title, body))
+                return True
+            self.assertEqual(alerts.run(self.report, path, delivery, now=100)['delivery'], 'acknowledged')
+            self.assertEqual(alerts.run(self.report, path, delivery, now=101)['delivery'], 'quiet')
+            self.report['hosted']['browser_node'] = True
+            self.assertEqual(alerts.run(self.report, path, delivery, now=102)['delivery'], 'acknowledged')
+            self.assertEqual(len(sent), 2)
+            self.assertIn('Recovered', sent[-1][1])
+
+    def test_corrupt_state_is_visible_without_leaking_content(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'state.json'
+            path.write_text('{private-broken-state')
+            result = alerts.run(self.report, path, lambda *a: True, now=100)
+            self.assertIn('alert_state', result['issues'])
+            self.assertNotIn('private-broken-state', str(result))
+
+    def test_oversized_cursor_timestamp_uses_corrupt_state_recovery(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'state.json'
+            alerts.write_state(path, {'version': 1, 'issues': {}, 'last_notice': 10**309})
+            sent = []
+
+            def sender(title, body):
+                sent.append(body)
+                return True
+
+            result = alerts.run(self.report, path, sender, now=100)
+            self.assertEqual(result['issues']['alert_state']['state'], 'unverified')
+            self.assertEqual(result['delivery'], 'acknowledged')
+            self.assertEqual(len(sent), 1)
+            recovered = json.loads(path.read_text())
+            self.assertTrue(alerts.valid_state(recovered))
+            self.assertEqual(recovered['last_notice'], 100)
+
+    def test_unverified_recovery_persists_so_a_recurrence_alerts_immediately(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'state.json'
+            alerts.write_state(path, {'version': 1, 'issues': {'pc_browser_dispatch': 'unverified'}, 'last_notice': 100})
+            with patch.object(alerts, 'assess', side_effect=[{}, {'pc_browser_dispatch': {'state': 'unverified'}}]):
+                sent = []
+                def send(*args):
+                    sent.append(args)
+                    return True
+                self.assertEqual(alerts.run({}, path, send, now=101)['delivery'], 'quiet')
+                self.assertEqual(alerts.run({}, path, send, now=102)['delivery'], 'acknowledged')
+                self.assertEqual(len(sent), 1)
+
+    def test_notifying_command_reports_assessment_success_separately_from_incidents(self):
+        with patch('alerts.health.collect_gateway_connection', return_value=True), \
+             patch('alerts.health.collect_checks', side_effect=AssertionError('daily alerts must not execute a shell')) as local_execution, \
+             patch('alerts.collect_hosted', return_value={}), \
+             patch('alerts.collect_schedule', return_value={}), \
+             patch('alerts.run', return_value={'issues': {'example': {}}, 'delivery': 'quiet'}), \
+             patch('builtins.print'):
+            self.assertEqual(alerts.main([]), 0)
+            self.assertEqual(alerts.main(['--status']), 1)
+            local_execution.assert_not_called()
+
+    def test_enabled_task_without_future_trigger_or_with_failed_run_is_not_healthy(self):
+        report = {'schedule': {'enabled': True, 'action_matches': True,
+                               'repeat_matches': True, 'time_matches': True, 'future_run': True, 'last_result': 0}}
+        self.assertEqual(alerts.scheduling(report), 'enabled')
+        report['schedule']['future_run'] = False
+        self.assertNotEqual(alerts.scheduling(report), 'enabled')
+        report['schedule']['future_run'] = True
+        report['schedule']['last_result'] = 2
+        self.assertEqual(alerts.scheduling(report), 'failed_last_run')
+
+    def test_status_recovers_schedule_after_one_transient_read(self):
+        raw = {'enabled': True, 'action_matches': True, 'repeat_matches': True,
+               'future_run': True, 'last_result': 0, 'no_random_delay': True,
+               'start_boundary': '2026-11-13T09:00:00+08:00'}
+        healthy = subprocess.CompletedProcess([], 0, stdout=json.dumps(raw))
+        hosted = {**self.report['hosted'], 'browser_node': True, 'gateway_ok': True,
+                  'supermemory_active': True, 'supermemory_recall_ok': True, 'eligible_skills': 1}
+        cases = [subprocess.TimeoutExpired('powershell.exe', 15),
+                 subprocess.CompletedProcess([], 1, stdout=''),
+                 subprocess.CompletedProcess([], 0, stdout='{"enabled":true}')]
+        for first in cases:
+            with self.subTest(first=first), \
+                 patch('alerts.health.collect_gateway_connection', return_value=True), \
+                 patch('alerts.collect_hosted', return_value=hosted), \
+                 patch('alerts.subprocess.run', side_effect=[first, healthy]) as query, \
+                 redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(alerts.main(['--status']), 0)
+                self.assertEqual(json.loads(output.getvalue())['issues'], {})
+                self.assertEqual(query.call_count, 2)
+
+    def test_schedule_reports_unavailable_after_bounded_attempts(self):
+        failed = subprocess.CompletedProcess([], 1, stdout='')
+        with patch('alerts.subprocess.run', return_value=failed) as query:
+            report = {'schedule': alerts.collect_schedule()}
+        self.assertEqual(query.call_count, 2)
+        self.assertEqual(alerts.scheduling(report), 'unverified')
+        self.assertEqual(alerts.assess(report)['alert_schedule'], {
+            'state': 'unverified', 'detail': 'Windows Task Scheduler query failed.'})
+
+    def test_daily_trigger_requires_nine_am_perth(self):
+        schedule = {'enabled': True, 'action_matches': True, 'repeat_matches': True,
+                    'future_run': True, 'last_result': 0, 'no_random_delay': True}
+        cases = [
+            ('2026-11-10T10:00:00+08:00', 'W. Australia Standard Time', False),
+            ('2026-11-10T09:00:00+08:00', 'W. Australia Standard Time', True),
+            ('2026-11-10T01:00:00Z', 'UTC', True),
+            ('2026-11-10T09:00:00Z', 'UTC', False),
+            ('2026-11-10T09:00:00', 'W. Australia Standard Time', True),
+            ('2026-11-10T09:00:00', 'UTC', False),
+            ('invalid', 'W. Australia Standard Time', False),
+            (None, 'W. Australia Standard Time', False),
+        ]
+        for boundary, zone, expected in cases:
+            with self.subTest(boundary=boundary, zone=zone):
+                raw = {**schedule, 'start_boundary': boundary, 'local_time_zone': zone}
+                result = subprocess.CompletedProcess([], 0, stdout=json.dumps(raw))
+                with patch('alerts.subprocess.run', return_value=result):
+                    collected = alerts.collect_schedule()
+                expected_state = 'enabled' if expected else 'disabled_or_misconfigured'
+                self.assertEqual(alerts.scheduling({'schedule': collected}), expected_state)
+                self.assertNotIn('start_boundary', collected)
+
+        raw = {**schedule, 'start_boundary': '2026-11-10T09:00:00+08:00', 'no_random_delay': False}
+        result = subprocess.CompletedProcess([], 0, stdout=json.dumps(raw))
+        with patch('alerts.subprocess.run', return_value=result) as query:
+            collected = alerts.collect_schedule()
+        self.assertEqual(alerts.scheduling({'schedule': collected}), 'disabled_or_misconfigured')
+        query.assert_called_once()
+
+    def test_gateway_node_evidence_overrides_desktop_inventory(self):
+        self.report['checks'].update(native_node=False, browser_node=True)
+        issues = alerts.assess(self.report)
+        self.assertNotIn('native_node', issues)
+        self.assertEqual(issues['browser_node']['state'], 'failed')
+        self.report['hosted'] = {}
+        issues = alerts.assess(self.report)
+        self.assertEqual(issues['native_node']['state'], 'unverified')
+        self.assertEqual(issues['browser_node']['state'], 'unverified')
+
+
+if __name__ == '__main__':
+    unittest.main()

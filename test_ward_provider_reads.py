@@ -13,8 +13,8 @@ from unittest.mock import patch
 
 import ward_provider_reads as guard
 
-SUBJECT = '01a1a9d1-88ca-7331-bb45-71a3cca44d70'
-ACTOR = '01a1a9cc-26f3-7771-9658-b56e8caf17e6'
+SUBJECT = '11111111-1111-4111-8111-111111111111'
+ACTOR = '22222222-2222-4222-8222-222222222222'
 NOW = dt.datetime(2026, 11, 5, 7, tzinfo=dt.timezone.utc)
 
 
@@ -197,16 +197,23 @@ class AdmissionTests(unittest.TestCase):
 
     def test_registration_atomic_store_and_owned_lock(self):
         store = Path(self.cwd) / 'hooks' / 'ward-provider-read-approvals.json'
-        with patch.object(guard, 'STORE', store), patch.object(guard, 'validate', return_value=self.receipt), patch.object(guard, 'actor_native_cwd', return_value=self.cwd), patch.dict(os.environ, {}, clear=True):
-            guard.register(self.receipt)
-            self.assertEqual(guard.load_json(store)['approvals'], [self.receipt])
-            guard.register(self.receipt)
+        receipt = {**self.receipt, 'schemaVersion': 2}
+        with patch.object(guard, 'STORE', store), patch.object(guard, 'validate', return_value=receipt), patch.object(guard, 'review_approval'), patch.object(guard, 'actor_native_cwd', return_value=self.cwd), patch.dict(os.environ, {'CODEX_THREAD_ID': ACTOR}, clear=True):
+            guard.register(receipt)
+            self.assertEqual(guard.load_json(store)['approvals'], [receipt])
+            guard.register(receipt)
             self.assertEqual(len(guard.load_json(store)['approvals']), 1)
             lock = store.with_suffix('.lock')
             lock.write_text('peer lock', encoding='utf-8')
             with self.assertRaises(FileExistsError):
-                guard.register(self.receipt)
+                guard.register(receipt)
             self.assertEqual(lock.read_text(encoding='utf-8'), 'peer lock')
+
+    def test_new_legacy_registration_is_refused_without_store_write(self):
+        with patch.object(guard, 'validate', return_value=self.receipt), patch.object(guard, 'update_store') as write:
+            with self.assertRaises(ValueError):
+                guard.register(self.receipt)
+            write.assert_not_called()
 
     def test_revoke_preserves_peer_and_requires_native_actor(self):
         store = Path(self.cwd) / 'hooks' / 'ward-provider-read-approvals.json'

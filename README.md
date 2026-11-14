@@ -133,3 +133,20 @@ The maintained source for the Codex archive trigger is `codex-archive-trigger.mj
 `python -B diagnose-agent-config.py [--profile everyday]` inspects selected user configuration without printing environment values, credential stores or connector URL queries. It separates configured requests from actual native model/loader proof. Optional `--probe-binary <exact-executable>` runs only a version probe; use Desktop's matching app-server separately from PATH CLI. Configuration changes require a fresh native session where the client does not reload them.
 
 Private delivery uses the shared `sync-contract.json`, a bounded cooperating lock, expected input bytes and guarded partial recovery. It is recoverable across targets, not an atomic multi-client update or protection against arbitrary noncooperating editors. Keep retained recovery receipts/backups for reconciliation. The pre-existing untracked `sync-and-sign.ps1` is not commissioned by this change; use the documented exact-path review/sign-off process rather than a blanket refresh.
+
+
+## Audited local delivery and admission
+
+`sync.sh` delegates to the maintained `sync_delivery.py` with the exact 19-block
+`sync-contract.json`. Check mode is read-only. Apply mode validates sources and
+destinations, serialises cooperating writes and rechecks expected bytes before
+changing managed spans; outside-block content and directory junctions are preserved.
+`inspect-rule-context.py` and `check-root-budget.py` read the same delivery contract.
+`check-rules-freshness.py` maps reviewed source paths into its actual rules checkout;
+hash enrollment is sign-off metadata, not independent native-loading proof.
+
+`diagnose-agent-config.py` reports selected structural configuration findings without
+printing values or credentials. The exact Ward read-registration boundary and its
+operator-attestation limitations are documented in [HOOKS.md](HOOKS.md).
+Installed machine configuration, private audit reports, memory runtime and approval
+receipts are separate local artefacts; this repository change does not deploy them.

@@ -8,7 +8,7 @@ permissions:
 jobs:
   root-budget:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
@@ -19,3 +19,23 @@ jobs:
         run: python test-inspect-archive-receipt.py
       - name: Archive shortcut boundaries
         run: node --test test-codex-archive-trigger.mjs
+      - name: OpenClaw alert command and recovery
+        working-directory: openclaw
+        run: python -B -m unittest -q test_alerts
+      - name: OpenClaw hosted health projection
+        working-directory: openclaw
+        run: node --test test_hosted_health.mjs
+  native-memory-boundaries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Native scope and transport boundaries
+        run: python -B -m unittest discover -s curated-memory/tests -q
+      - name: Exact native user approval binding
+        run: python -B -m unittest test_ward_provider_reads test_approval_provenance test_approval_binding -q
+      - name: Native provider adapter isolation
+        run: node --test test-native-provider-route.mjs

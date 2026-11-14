@@ -1,0 +1,191 @@
+// Fixed read-only metadata queries using the existing native operator identity.
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+
+const TRAY = 'C:/Users/joshs/AppData/Local/Packages/OpenClawFoundation.OpenClaw_rfcbke2p71se2/LocalCache/Roaming/OpenClawTray';
+const ROOT = 'C:/Users/joshs/Tools/OpenClaw';
+const CMD = 'C:\\Windows\\System32\\cmd.exe';
+const COMMAND = [CMD, '/d', '/c', 'echo OPENCLAW_NODE_AUDIT'];
+function pairedNode(result, nodeId, capability) {
+  if (!nodeId || !Array.isArray(result?.nodes)) return null;
+  const matches = result.nodes.filter(node => node?.nodeId === nodeId);
+  if (matches.length !== 1) return null;
+  const [node] = matches;
+  if (node.paired !== true || typeof node.connected !== 'boolean' ||
+      !Array.isArray(node.caps) || !node.caps.every(cap => typeof cap === 'string') ||
+      !node.caps.includes(capability)) return null;
+  return node;
+}
+
+function dispatch(node, command, receipt, verify) {
+  if (!node) return null;
+  if (!node.connected) return false;
+  if (!Array.isArray(node.commands) || !node.commands.every(c => typeof c === 'string')) return null;
+  if (!node.commands.includes(command) || receipt?.ok === false) return false;
+  return receipt?.ok === true ? verify(receipt.payload) : null;
+}
+
+function supermemoryActive(plugins) {
+  const list = plugins?.plugins;
+  if (!Array.isArray(list) || !list.every(plugin => typeof plugin?.id === 'string')) return null;
+  const matches = list.filter(plugin => plugin.id === 'openclaw-supermemory');
+  if (matches.length === 0) return false;
+  if (matches.length !== 1) return null;
+  const [plugin] = matches;
+  if (plugin.enabled === false) return false;
+  return plugin.enabled === true && typeof plugin.runtime?.state === 'string'
+    ? plugin.runtime.state === 'active' : null;
+}
+
+function supermemoryRecallOk(recall) {
+  if (recall?.ok === false) return false;
+  const memories = recall?.output?.details?.memories;
+  if (recall?.ok !== true || !Array.isArray(memories) ||
+      !memories.every(memory => typeof memory?.content === 'string')) return null;
+  return memories.some(memory => memory.content.includes('Cedar4827') && memory.content.includes('violet sprockets'));
+}
+
+function globalModelChainOk(defaults) {
+  const primary = 'openai/gpt-6.1-terra';
+  const fallbacks = ['openai/gpt-6-luna', 'openrouter/auto'];
+  const model = defaults?.model;
+  if (typeof model === 'string') return false; // A primary alone cannot match the ordered chain.
+  if (typeof model?.primary !== 'string') return null;
+  if (model.fallbacks !== undefined && (!Array.isArray(model.fallbacks) ||
+      !model.fallbacks.every(fallback => typeof fallback === 'string'))) return null;
+  if (model.primary !== primary || model.fallbacks?.length !== fallbacks.length ||
+      !fallbacks.every((fallback, index) => model.fallbacks[index] === fallback)) return false;
+  const models = defaults.models;
+  if (models === undefined) return false;
+  if (!models || typeof models !== 'object' || Array.isArray(models)) return null;
+  return Object.hasOwn(models, primary) && Object.hasOwn(models, fallbacks[0]);
+}
+
+export function projectSnapshot({ health, config, plugins, skills, recall, nodes, device, shell, browser }, ids = {}) {
+  const c = config?.config?.plugins?.entries?.['openclaw-supermemory'];
+  const skillList = skills?.skills;
+  const native = pairedNode(nodes, ids.native, 'system');
+  const helper = pairedNode(nodes, ids.browser, 'browser');
+  const route = config?.config?.gateway?.nodes?.browser;
+  return {
+    gateway_ok: typeof health?.ok === 'boolean' ? health.ok : null,
+    global_model_chain_ok: globalModelChainOk(config?.config?.agents?.defaults),
+    native_node: native?.connected ?? null,
+    browser_node: helper?.connected ?? null,
+    native_device_dispatch: dispatch(native, 'device.info', device,
+      payload => typeof payload?.systemName === 'string' && /windows/i.test(payload.systemName)),
+    pc_shell_prepare: dispatch(helper, 'system.run.prepare', shell,
+      payload => Array.isArray(payload?.plan?.argv) && payload.plan.argv.length === COMMAND.length &&
+        payload.plan.argv.every((arg, index) => index === 0
+          ? typeof arg === 'string' && arg.toLowerCase() === CMD.toLowerCase() : arg === COMMAND[index])),
+    pc_browser_dispatch: dispatch(helper, 'browser.proxy', browser,
+      payload => Array.isArray(payload?.result?.profiles) && payload.result.profiles.some(profile => profile?.name === 'openclaw')),
+    pc_browser_route: config?.config && ids.browser
+      ? ['auto', 'manual'].includes(route?.mode) && route?.node === ids.browser : null,
+    supermemory_active: supermemoryActive(plugins),
+    supermemory_auto_recall: typeof c?.config?.autoRecall === 'boolean' ? c.config.autoRecall : null,
+    supermemory_auto_capture: typeof c?.config?.autoCapture === 'boolean' ? c.config.autoCapture : null,
+    eligible_skills: Array.isArray(skillList) && skillList.every(skill => typeof skill?.eligible === 'boolean')
+      ? skillList.filter(skill => skill.eligible).length : null,
+    supermemory_recall_ok: supermemoryRecallOk(recall),
+  };
+}
+
+function existingIdentityOptions() {
+  const read = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  const settings = read(`${TRAY}/gateways.json`);
+  const gateway = settings.gateways.find(g => g.id === settings.activeId);
+  const dir = gateway?.identityDirName || gateway?.id;
+  if (gateway?.url !== 'ws://127.0.0.1:18889' || !/^[a-f0-9]{32}$/.test(dir)) throw Error();
+  if (read(`${ROOT}/CloudConnection/config.json`).upstream_host !== 'mediumvioletred-spoonbill-980697.hostingersite.com') throw Error();
+  const identity = read(`${TRAY}/gateways/${dir}/device-key-ed25519.json`);
+  if (!identity.DeviceTokenScopes?.includes('operator.admin') || !identity.DeviceToken) throw Error();
+  const raw = Buffer.from(identity.PrivateKeyBase64, 'base64');
+  const publicRaw = Buffer.from(identity.PublicKeyBase64, 'base64');
+  if (raw.length !== 32 || publicRaw.length !== 32) throw Error();
+  const key = crypto.createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), raw]), format: 'der', type: 'pkcs8' });
+  const pub = crypto.createPublicKey(key);
+  if (!pub.export({ format: 'der', type: 'spki' }).subarray(-32).equals(publicRaw) || crypto.createHash('sha256').update(publicRaw).digest('hex') !== identity.DeviceId) throw Error();
+  return {
+    url: gateway.url, sharedStateMode: 'read-only', clientName: 'cli', clientVersion: '2026.10.9',
+    mode: 'cli', platform: 'windows', deviceFamily: 'Windows', role: 'operator',
+    scopes: identity.DeviceTokenScopes, deviceToken: identity.DeviceToken,
+    deviceIdentity: { deviceId: identity.DeviceId, privateKeyPem: key.export({ format: 'pem', type: 'pkcs8' }).toString(), publicKeyPem: pub.export({ format: 'pem', type: 'spki' }).toString() },
+    requestTimeoutMs: 20000, preauthHandshakeTimeoutMs: 20000, connectChallengeTimeoutMs: 20000,
+    hostDeps: { logError() {}, logDebug() {} },
+  };
+}
+
+export async function collectHosted(ids = {}) {
+  let client, timer;
+  try {
+    const options = existingIdentityOptions();
+    let GatewayClient;
+    try {
+      ({ GatewayClient } = await import(pathToFileURL(`${ROOT}/BrowserNode/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js`).href));
+    } catch {
+      return { ...projectSnapshot({}), collector_error: 'sdk_import_failed' };
+    }
+    await new Promise((resolve, reject) => {
+      client = new GatewayClient({ ...options,
+        onHelloOk: resolve,
+        onConnectError: error => { if (error.code) reject(Error()); },
+      });
+      timer = setTimeout(() => reject(Error()), 55000);
+      client.start();
+    });
+    clearTimeout(timer);
+    const snapshot = {};
+    // Fixed metadata reads; never return raw responses, configuration or memory content.
+    const methods = { health: 'health', plugins: 'plugins.list', config: 'config.get', skills: 'skills.status' };
+    if (ids.native && ids.browser) methods.nodes = 'node.list';
+    await Promise.all(Object.entries(methods).map(async ([key, method]) => {
+      try { snapshot[key] = await client.request(method, {}); }
+      catch { /* Missing response projects to unknown, never success. */ }
+    }));
+    const probes = [
+      ['device', ids.native, 'system', 'device.info', {}],
+      ['shell', ids.browser, 'browser', 'system.run.prepare', { command: COMMAND }],
+      ['browser', ids.browser, 'browser', 'browser.proxy', {}],
+    ];
+    await Promise.all(probes.map(async ([key, nodeId, cap, command, params]) => {
+      const node = pairedNode(snapshot.nodes, nodeId, cap);
+      if (!node?.connected || !Array.isArray(node.commands) || !node.commands.includes(command)) return;
+      try {
+        if (key === 'browser') {
+          const result = await client.request('browser.request', {
+            method: 'GET', path: '/profiles', target: 'node', node: nodeId,
+          });
+          snapshot[key] = { ok: true, payload: { result } };
+        } else {
+          snapshot[key] = await client.request('node.invoke', {
+            nodeId, command, params, timeoutMs: 8000, idempotencyKey: crypto.randomUUID(),
+          });
+        }
+      } catch (error) {
+        if (typeof error?.gatewayCode === 'string') snapshot[key] = { ok: false };
+      }
+    }));
+    // Existing synthetic fixture only, in the verified OpenClaw space. No new save/writer.
+    if (snapshot.config?.config?.plugins?.entries?.['openclaw-supermemory']?.config?.containerTag === 'openclaw_josh') {
+      try {
+        snapshot.recall = await client.request('tools.invoke', { name: 'supermemory_search',
+          args: { query: 'Cedar4827 violet sprockets', limit: 3 }, agentId: 'main', idempotencyKey: crypto.randomUUID() });
+      } catch { /* No tool result was observed. Keep retrieval unknown. */ }
+    }
+    return projectSnapshot(snapshot, ids);
+  } catch { return projectSnapshot({}); }
+  finally { clearTimeout(timer); if (client) await client.stopAndWait().catch(() => {}); }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  const emit = process.stdout.write.bind(process.stdout);
+  process.stdout.write = () => true;
+  process.stderr.write = () => true;
+  const [native, browser] = process.argv.slice(2);
+  const ids = native !== browser && [native, browser].every(id => /^[a-f0-9]{64}$/.test(id))
+    ? { native, browser } : {};
+  emit(JSON.stringify(await collectHosted(ids)) + '\n');
+}

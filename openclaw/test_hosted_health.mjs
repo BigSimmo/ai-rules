@@ -1,0 +1,175 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { projectSnapshot } from './hosted_health.mjs';
+import { readFile } from 'node:fs/promises';
+
+async function isolatedCollector() {
+  const source = await readFile(new URL('./hosted_health.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('function existingIdentityOptions()');
+  const end = source.indexOf('export async function collectHosted', start);
+  assert.ok(start >= 0 && end > start);
+  return source.slice(0, start) + 'function existingIdentityOptions() { return {}; }\n' + source.slice(end);
+}
+
+const moduleUrl = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
+
+test('SDK import failure reports a fixed reason before gateway connection', async () => {
+  const fixture = await isolatedCollector();
+  const isolated = fixture.replace("const ROOT = 'C:/Users/joshs/Tools/OpenClaw';",
+    "const ROOT = 'C:/OPENCLAW_SDK_TEST_MISSING_89B22C';");
+  assert.notEqual(isolated, fixture);
+  const { collectHosted } = await import(moduleUrl(isolated));
+  const result = await collectHosted();
+  assert.equal(result.collector_error, 'sdk_import_failed');
+  assert.equal(result.gateway_ok, null);
+  assert.equal(result.supermemory_recall_ok, null);
+  assert.ok(!JSON.stringify(result).includes('OPENCLAW_SDK_TEST_MISSING'));
+});
+
+test('retrieval request rejection stays unknown and preserves independent health', async () => {
+  const fixture = await isolatedCollector();
+  for (const failedReply of [false, true]) {
+    const sdk = `export class GatewayClient {
+      constructor(options) { this.options = options; }
+      start() { this.options.onHelloOk(); }
+      async stopAndWait() {}
+      async request(method) {
+        if (method === 'health') return { ok: true };
+        if (method === 'config.get') return { config: { plugins: { entries: {
+          'openclaw-supermemory': { config: { containerTag: 'openclaw_josh' } }
+        } } } };
+        if (method === 'tools.invoke') {
+          if (${failedReply}) return { ok: false };
+          throw new Error('SYNTHETIC_PRIVATE_TRANSPORT_ERROR');
+        }
+      }
+    }`;
+    const isolated = fixture.replace(/import\(pathToFileURL\(\x60[^\x60]+\x60\)\.href\)/,
+      `import(${JSON.stringify(moduleUrl(sdk))})`);
+    assert.notEqual(isolated, fixture);
+    const { collectHosted } = await import(moduleUrl(isolated));
+    const result = await collectHosted();
+    assert.equal(result.gateway_ok, true);
+    assert.equal(result.supermemory_recall_ok, failedReply ? false : null);
+    assert.ok(!JSON.stringify(result).includes('SYNTHETIC_PRIVATE_TRANSPORT_ERROR'));
+  }
+});
+
+test('global model check detects the startup drift and ignores an agent override', () => {
+  const primary = 'openai/gpt-6.1-terra';
+  const luna = 'openai/gpt-6-luna';
+  const openrouter = 'openrouter/auto';
+  const intended = { model: { primary, fallbacks: [luna, openrouter] },
+    models: { [primary]: {}, [luna]: {} } };
+  const project = defaults => projectSnapshot({ health: { ok: true }, config: { config: {
+    agents: { defaults, list: [{ id: 'main', model: intended.model }] },
+  } } });
+  const drifted = project({ model: { primary: 'openai/gpt-5.6-luna', fallbacks: [openrouter] } });
+  assert.equal(drifted.gateway_ok, true);
+  assert.equal(drifted.global_model_chain_ok, false);
+  assert.equal(project(intended).global_model_chain_ok, true);
+  assert.equal(project({ ...intended, models: { [primary]: {} } }).global_model_chain_ok, false);
+  assert.equal(project({ ...intended, model: { primary, fallbacks: [openrouter, luna] } }).global_model_chain_ok, false);
+  assert.equal(project({ ...intended, model: primary }).global_model_chain_ok, false);
+  assert.equal(project({ ...intended, model: { primary, fallbacks: [null] } }).global_model_chain_ok, null);
+  assert.equal(project(undefined).global_model_chain_ok, null);
+});
+
+test('projects only fixed health metadata, never configuration secrets or skill text', () => {
+  const result = projectSnapshot({
+    health: { ok: true },
+    config: { config: { plugins: { entries: { 'openclaw-supermemory': {
+      enabled: true, config: { apiKey: 'PRIVATE_FIXTURE', autoRecall: false, autoCapture: false }
+    } } } } },
+    plugins: { plugins: [{ id: 'openclaw-supermemory', enabled: true, runtime: { state: 'active' }, version: '2.1.19' }] },
+    skills: { skills: [{ eligible: true, description: 'PRIVATE_FIXTURE' }] },
+    recall: { ok: true, output: { details: { memories: [{ content: 'Cedar4827 violet sprockets PRIVATE_FIXTURE' }] } } }
+  });
+  assert.equal(result.gateway_ok, true);
+  assert.equal(result.supermemory_active, true);
+  assert.equal(result.supermemory_auto_capture, false);
+  assert.equal(result.eligible_skills, 1);
+  assert.equal(result.supermemory_recall_ok, true);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE_FIXTURE|apiKey|description/);
+});
+
+test('unavailable responses stay unknown; disabled and empty stay observable', () => {
+  assert.equal(projectSnapshot({}).supermemory_active, null);
+  assert.equal(projectSnapshot({ plugins: { plugins: [] } }).supermemory_active, false);
+  assert.equal(projectSnapshot({ skills: { skills: [] } }).eligible_skills, 0);
+  assert.equal(projectSnapshot({}).eligible_skills, null);
+});
+
+test('retrieval recognises the existing marker without depending on sentence layout', () => {
+  assert.equal(projectSnapshot({ recall: { ok: true, output: { details: { memories: [
+    { content: 'Canary Cedar4827 has phrase violet sprockets.' }
+  ] } } } }).supermemory_recall_ok, true);
+});
+
+test('malformed hosted envelopes remain unknown without discarding valid results', () => {
+  const project = (plugins, skills, memories) => projectSnapshot({
+    health: { ok: true }, plugins, skills, recall: { ok: true, output: { details: { memories } } },
+  });
+  const malformed = project({ plugins: {} }, { skills: [null] }, {});
+  assert.equal(malformed.gateway_ok, true);
+  assert.equal(malformed.supermemory_active, null);
+  assert.equal(malformed.eligible_skills, null);
+  assert.equal(malformed.supermemory_recall_ok, null);
+
+  const empty = project({ plugins: [] }, { skills: [] }, []);
+  assert.equal(empty.supermemory_active, false);
+  assert.equal(empty.eligible_skills, 0);
+  assert.equal(empty.supermemory_recall_ok, false);
+
+  const malformedEntries = project({ plugins: [null] }, { skills: [{ eligible: 'true' }] }, [null]);
+  assert.equal(malformedEntries.supermemory_active, null);
+  assert.equal(malformedEntries.eligible_skills, null);
+  assert.equal(malformedEntries.supermemory_recall_ok, null);
+  assert.equal(projectSnapshot({ recall: { ok: false } }).supermemory_recall_ok, false);
+});
+
+test('projects exact paired node connectivity and keeps absent or ambiguous evidence unknown', () => {
+  const ids = { native: 'a'.repeat(64), browser: 'b'.repeat(64) };
+  const native = { nodeId: ids.native, paired: true, connected: true, caps: ['system'], displayName: 'PRIVATE_NODE' };
+  const browser = { nodeId: ids.browser, paired: true, connected: false, caps: ['browser'] };
+  const project = nodes => projectSnapshot({ nodes: { nodes } }, ids);
+  assert.equal(project([native, browser]).native_node, true);
+  assert.equal(project([native, browser]).browser_node, false);
+  assert.equal(project([native]).browser_node, null);
+  assert.equal(project([native, { ...native, connected: false }]).native_node, null);
+  assert.equal(project([{ ...native, connected: 'true' }]).native_node, null);
+  assert.equal(project([{ ...native, caps: ['browser'] }]).native_node, null);
+  assert.equal(project([{ ...native, paired: false }]).native_node, null);
+  assert.equal(projectSnapshot({ nodes: [] }, ids).native_node, null);
+  assert.doesNotMatch(JSON.stringify(project([native, browser])), /PRIVATE_NODE|nodeId|displayName/);
+});
+
+test('connected Windows nodes do not mask a broken command, missing receipt, or wrong browser pin', () => {
+  const ids = { native: 'a'.repeat(64), browser: 'b'.repeat(64) };
+  const nodes = { nodes: [
+    { nodeId: ids.native, paired: true, connected: true, caps: ['system'], commands: ['device.info'] },
+    { nodeId: ids.browser, paired: true, connected: true, caps: ['browser'], commands: ['browser.proxy', 'system.run.prepare'] },
+  ] };
+  const config = { config: { gateway: { nodes: { browser: { mode: 'off', node: ids.native } } } } };
+  const browser = { ok: false };
+  const device = { ok: true, payload: { systemName: 'Windows', deviceName: 'PRIVATE_DEVICE' } };
+  const before = projectSnapshot({ nodes, config, browser, device }, ids);
+  assert.equal(before.native_node, true);
+  assert.equal(before.browser_node, true);
+  assert.equal(before.native_device_dispatch, true);
+  assert.equal(before.pc_shell_prepare, null);
+  assert.equal(before.pc_browser_dispatch, false);
+  assert.equal(before.pc_browser_route, false);
+  assert.doesNotMatch(JSON.stringify(before), /PRIVATE_DEVICE/);
+  config.config.gateway.nodes.browser = { mode: 'auto', node: ids.browser };
+  const shell = { ok: true, payload: { plan: { argv: ['C:\\Windows\\System32\\cmd.exe', '/d', '/c', 'echo OPENCLAW_NODE_AUDIT'] } } };
+  const goodBrowser = { ok: true, payload: { result: { profiles: [{ name: 'openclaw' }] } } };
+  const after = projectSnapshot({ nodes, config, browser: goodBrowser, device, shell }, ids);
+  assert.equal(after.pc_browser_route, true);
+  assert.equal(after.pc_browser_dispatch, true);
+  assert.equal(after.pc_shell_prepare, true);
+  shell.payload.plan.argv[3] = 'echo DIFFERENT_COMMAND';
+  assert.equal(projectSnapshot({ nodes, shell }, ids).pc_shell_prepare, false);
+  nodes.nodes[1].commands = [];
+  assert.equal(projectSnapshot({ nodes, browser: goodBrowser }, ids).pc_browser_dispatch, false);
+});
