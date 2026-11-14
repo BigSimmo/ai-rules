@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "expected_block_count": 19,
+  "expected_block_count": 17,
   "blocks": [
     {
       "name": "josh-rules-core",
@@ -36,11 +36,6 @@
       "name": "josh-rules-core",
       "source": "core.md",
       "target": ".commandcode/AGENTS.md"
-    },
-    {
-      "name": "josh-rules-core",
-      "source": "core.md",
-      "target": ".cursor/rules/josh-core.mdc"
     },
     {
       "name": "josh-rules-core",
@@ -86,11 +81,6 @@
       "name": "curated-supermemory-saving",
       "source": "curated-supermemory-saving.md",
       "target": "AppData/Local/hermes/SOUL.md"
-    },
-    {
-      "name": "curated-supermemory-saving",
-      "source": "curated-supermemory-saving.md",
-      "target": ".cursor/rules/curated-supermemory-saving.mdc"
     },
     {
       "name": "curated-supermemory-saving",

@@ -27,11 +27,12 @@ Josh, and **cloud Hermes (Insurgent Hologram), his master controller**. Cloud He
 - **Status comes from live checks** (a command), not hand-written status documents.
 - **Holds expire.** Any freeze, hold, kill switch or time window has an automatic expiry and a tested one-line release.
 - **Hooks only guard the hard lines,** scoped to the repository they protect, and say how to proceed.
+- **Subagent caps never block the main thread.** Subagent concurrency limits (3 Cloud / 5 Local) apply only to child workers; never count or block the parent conversation thread so it keeps talking.
 - **One backup place:** `C:\Users\joshs\Backups\claude-work\<task>`; no loose `.bak` files beside live files.
 - **Rules stay short.** This core stays under about 5,000 characters; a new rule replaces or merges an old one.
 
 ## Memory and records
-Use the Supermemory block below. Task tracking is optional: use the Notion task ledger for long or multi-session work, and never start a second ledger.
+Use the Supermemory block below. Task tracking is optional: use the Notion task ledger for long or multi-session work, and never start a second ledger. Reusable prompts ("store this prompt", `/store-prompt`): use the `prompt-library` skill if present, else follow this contract. Notion Prompt Vault (`collection://4187889e-8a22-8105-9aed-000bae39807a`, hub `4187889e8a22817d843dfe25cdd44bf4`): (1) strip PHI/secrets into `{{PLACEHOLDERS}}`; (2) recall Vault + Supermemory first, update matches in place; (3) perfect & compact; (4) `🎯` callout, copy box, gray toggles; (5) one `< 1 KB` Supermemory `josh_preferences` (or verified project) index, no prompt body.
 
 ## Changing these rules
 When Josh says "make this a rule", edit `C:/Users/joshs/ai-rules/global-rules.md`, run `bash C:/Users/joshs/ai-rules/sync.sh`, then `sync.sh --check`.

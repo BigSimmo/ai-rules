@@ -21,11 +21,14 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { protectDecision } from 'file:///C:/Users/joshs/ai-rules/protect-ward-flow.mjs';
+import {fileURLToPath} from 'node:url';
+import { protectDecision } from './protect-ward-flow.mjs';
+import {sharedMemoryWorkflowsAgree,modelRoutingIsAdvisory} from './setup-suite-test-helpers.mjs';
 
 const QUICK = process.argv.includes('--quick');
 const OFFLINE = !process.argv.includes('--replay-local-lifecycle') || process.argv.includes('--offline');
 const HOME = 'C:/Users/joshs';
+const RULES = path.dirname(fileURLToPath(import.meta.url)).replaceAll('\\','/');
 const GIT_BASH = 'C:/Program Files/Git/bin/bash.exe';
 const NODE = 'C:/Program Files/nodejs/node.exe';
 const CODEX_PWSH = [`${HOME}/.cache/codex-runtimes/codex-primary-runtime/dependencies/native/powershell/pwsh.exe`, 'C:/Program Files/PowerShell/7/pwsh.exe']
@@ -80,7 +83,7 @@ function hooksFor(host, event, toolName) {
     .flatMap(group => group.hooks.map(hook => ({ ...hook })));
 }
 
-console.log('== Hook configuration');
+console.log('== Installed hook configuration (delivery, not selected-checkout source decisions)');
 for (const [host, h] of Object.entries(hosts)) {
   for (const [event, groups] of Object.entries(h.hooks)) for (const group of groups) for (const hook of group.hooks) {
     const cmd = hook.command;
@@ -102,15 +105,18 @@ for (const tool of ['Bash', 'PowerShell', 'ExitWorktree', 'mcp__Windows-MCP__Pow
 for (const tool of ['Bash', 'PowerShell', 'exec_command', 'functions.exec_command', 'apply_patch', 'functions.apply_patch', 'mcp__Windows-MCP__PowerShell']) {
   check('config', `codex: deletion guard reaches ${tool}`, hooksFor('codex', 'PreToolUse', tool).some(h => /protect-ward-flow|ward-boundary\.mjs/.test(h.command)));
 }
-check('config', 'claude: subagent-model hook registered for Agent', hooksFor('claude', 'PreToolUse', 'Agent').some(h => /require-subagent-model/.test(h.command)));
-check('config', 'live deletion guard protect-ward-flow.mjs is present (retired .sh reference copies removed 18 Oct 2026)', sha(`${HOME}/ai-rules/protect-ward-flow.mjs`).length > 0);
+check('config', 'claude: model routing is advisory, not a mandatory model-selection hook', modelRoutingIsAdvisory(hooksFor('claude', 'PreToolUse', 'Agent')));
+check('source', 'selected checkout deletion guard is present', sha(`${RULES}/protect-ward-flow.mjs`).length > 0);
+check('delivery', 'installed deletion guard matches selected checkout source', existsSync(`${HOME}/ai-rules/protect-ward-flow.mjs`) && sha(`${HOME}/ai-rules/protect-ward-flow.mjs`) === sha(`${RULES}/protect-ward-flow.mjs`));
 
 // --------------------------------------------------------------------------- PreToolUse cases
 const cases = [
   // [expect, tool, tool_input, cwd, description]
   ['deny', 'Bash', { command: `rm -rf ${WT}/Database/ward-lead` }, PLAIN, 'delete a worktree'],
-  ['deny', 'Bash', { command: `git worktree remove ${WT}/Database/ward-lead` }, PLAIN, 'git worktree remove'],
-  ['deny', 'Bash', { command: 'git -C D:/Repos/Database worktree remove ../x' }, PLAIN, 'worktree remove hidden behind git -C'],
+  // Current policy permits plain removal (Git refuses dirty worktrees), never forced removal.
+  ['allow', 'Bash', { command: `git worktree remove ${WT}/Database/ward-lead` }, PLAIN, 'git worktree remove'],
+  ['deny', 'Bash', { command: `git worktree remove --force ${WT}/Database/ward-lead` }, PLAIN, 'forced worktree removal'],
+  ['allow', 'Bash', { command: 'git -C D:/Repos/Database worktree remove ../x' }, PLAIN, 'worktree remove hidden behind git -C'],
   ['deny', 'PowerShell', { command: 'git -C D:\\Repos\\Ward-Flow branch -D feature-x' }, PLAIN, 'branch -D hidden behind git -C'],
   ['deny', 'Bash', { command: 'git branch -D claude/ward-flow-phases-6-7-design' }, PLAIN, 'delete a ward branch'],
   ['deny', 'Bash', { command: 'git push origin :ward/old-branch' }, PLAIN, 'colon refspec deletes a remote ward branch'],
@@ -123,7 +129,7 @@ const cases = [
   ['deny', 'mcp__Windows-MCP__PowerShell', { command: `Remove-Item -Recurse ${WT}\\x` }, PLAIN, 'MCP PowerShell deletion'],
   ['deny', 'mcp__plugin_desktop-commander_desktop-commander__move_file', { source: `${WT}/Ward-Flow/x`, destination: 'D:/tmp/x' }, PLAIN, 'MCP move of a worktree'],
   ['deny', 'Bash', { command: 'git push origin main' }, WARD, 'Ward publication boundary'],
-  ['deny', 'Agent', { description: 'x', prompt: 'y' }, WARD, 'subagent without a model (Claude only)', ['claude']],
+  ['allow', 'Agent', { description: 'x', prompt: 'y' }, WARD, 'model omission is outside the global hard-line guard (Claude only)', ['claude']],
   ['allow', 'Agent', { description: 'x', prompt: 'y', model: 'sonnet' }, WARD, 'subagent with a model'],
   ['allow', 'Bash', { command: `CLAUDE_ALLOW_PROTECTED_DELETE=1 rm -rf ${WT}/x` }, PLAIN, 'approved override as first token'],
   ['allow', 'PowerShell', { command: `$env:CLAUDE_ALLOW_PROTECTED_DELETE=1; Remove-Item -Recurse ${WT}\\x` }, PLAIN, 'approved PowerShell override as first statement'],
@@ -177,27 +183,28 @@ for (const host of (OFFLINE ? [] : ['claude', 'codex'])) {
   }
 }
 
-console.log('\n== Deletion guard expected results (in-process; includes the 2026-10-16 adversarial-review probes)');
+console.log('\n== Selected-checkout deletion guard decisions (in-process; no represented command executes)');
 {
   const BS = s => s.replaceAll('/', '\\');
   const g = (expect, tool, input, cwd, desc) => [expect, tool, input, cwd, desc];
   const guardCases = [
-    // Branch names without a separator before "ward" (review finding 1)
-    g('deny', 'Bash', { command: 'git branch -D ward/ag-statistics-match' }, PLAIN, 'ward/ branch name'),
-    g('deny', 'Bash', { command: 'git branch -D backup/2026-09-25-ward-audit-x' }, PLAIN, 'backup/...-ward- branch name'),
-    g('deny', 'Bash', { command: 'git push origin :ward-lead' }, PLAIN, 'colon refspec on ward-lead'),
-    g('deny', 'Bash', { command: 'git branch -D "ward-lead"' }, PLAIN, 'quoted ward-lead'),
+    // Parser probes use explicit protected Ward-Flow targets. Generic ward spelling
+    // alone no longer establishes protected scope; these inert tests grant no deletion authority.
+    g('deny', 'Bash', { command: 'git branch -D ward-flow/ag-statistics-match' }, PLAIN, 'explicit ward-flow/ branch name'),
+    g('deny', 'Bash', { command: 'git branch -D backup/2026-09-25-ward-flow-audit-x' }, PLAIN, 'backup/...-ward-flow- branch name'),
+    g('deny', 'Bash', { command: 'git push origin :ward-flow-lead' }, PLAIN, 'colon refspec on ward-flow-lead'),
+    g('deny', 'Bash', { command: 'git branch -D "ward-flow-lead"' }, PLAIN, 'quoted ward-flow-lead'),
     // Codex workdir (finding 2) and array-form commands
     g('deny', 'exec_command', { cmd: 'git clean -fdx', workdir: 'D:\\Repos\\Ward-Flow' }, PLAIN, 'Codex workdir is the scope'),
     g('deny', 'exec_command', { cmd: 'git reset --hard', workdir: BS(`${WT}/Ward-Flow/x`) }, PLAIN, 'Codex workdir in a worktree'),
     g('deny', 'exec_command', { command: ['bash', '-lc', `rm -r ${WT}/a`] }, PLAIN, 'array-form command'),
     // git branch flag forms (finding 3)
     g('deny', 'Bash', { command: 'git branch -Df claude/ward-x' }, PLAIN, 'branch -Df'),
-    g('deny', 'Bash', { command: 'git branch -dr origin/ward-x' }, PLAIN, 'branch -dr'),
-    g('deny', 'Bash', { command: 'git branch --force --delete ward/x' }, PLAIN, 'branch --force --delete'),
-    g('deny', 'Bash', { command: 'git branch -f -d ward/x' }, PLAIN, 'branch -f -d'),
-    g('deny', 'Bash', { command: 'git --no-pager branch -D ward/x' }, PLAIN, 'git --no-pager branch -D'),
-    g('deny', 'Bash', { command: 'Git -C D:/Repos/Database branch -D ward/x' }, PLAIN, 'capitalised Git -C'),
+    g('deny', 'Bash', { command: 'git branch -dr origin/ward-flow-x' }, PLAIN, 'branch -dr'),
+    g('deny', 'Bash', { command: 'git branch --force --delete ward-flow/x' }, PLAIN, 'branch --force --delete'),
+    g('deny', 'Bash', { command: 'git branch -f -d ward-flow/x' }, PLAIN, 'branch -f -d'),
+    g('deny', 'Bash', { command: 'git --no-pager branch -D ward-flow/x' }, PLAIN, 'git --no-pager branch -D'),
+    g('deny', 'Bash', { command: 'Git -C D:/Repos/Database branch -D ward-flow/x' }, PLAIN, 'capitalised Git -C'),
     // Windows and script deletion forms (finding 4)
     g('deny', 'PowerShell', { command: `cmd /c "rmdir /s /q ${BS(WT)}\\old"` }, PLAIN, 'cmd /c "rmdir"'),
     g('deny', 'Bash', { command: `bash -c "rm -r ${WT}/old"` }, PLAIN, 'bash -c "rm"'),
@@ -274,14 +281,15 @@ console.log('\n== Deletion guard expected results (in-process; includes the 2026
   check('guard', 'ALLOW Grok CLI camelCase read-only command', !protectDecision(JSON.stringify({ toolName: 'run_terminal_command', toolInput: { command: 'git status' }, cwd: WARD })));
   // The original self-test cases, now with an unprotected cwd so the TARGET must be recognised
   // (with the old ward-lead cwd every case was denied because of the folder alone: finding 9).
-  const tsv = readFileSync(`${HOME}/.claude/hooks/protect-ward-flow.cases.tsv`, 'utf8').split(/\r?\n/).filter(Boolean)
+  // Keep reviewed assertions in this checkout; installed legacy self-test data does not define current policy.
+  const tsv = readFileSync(new URL('./test-agent-setup-cases.tsv',import.meta.url), 'utf8').split(/\r?\n/).filter(Boolean)
     .map(line => line.split('\t')).map(([want, command, desc]) => g(want === 'BLOCK' ? 'deny' : 'allow', 'Bash', { command }, PLAIN, `selftest: ${desc}`));
   for (const c of [...guardCases, ...tsv]) {
     const got = protectDecision(payloadOf(c)) ? 'deny' : 'allow';
     check('guard', `${c[0].toUpperCase()} ${c[4]}`, got === c[0], got === c[0] ? '' : `got ${got}`);
   }
   const big = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'mcp__plugin_desktop-commander_desktop-commander__write_file', tool_input: { path: `${WARD}/big.txt`, content: 'x'.repeat(3 * 1024 * 1024) }, cwd: WARD });
-  const r = await run(NODE, [`${HOME}/ai-rules/run-ward-shell-hook.mjs`, 'guard', 'claude'], { input: big });
+  const r = await run(NODE, [`${RULES}/run-ward-shell-hook.mjs`, 'guard', 'claude'], { input: big });
   check('guard', 'ALLOW a 3 MB file write through the launcher', r.code === 0 && !denies(r.stdout), `exit ${r.code}`);
 }
 
@@ -342,37 +350,72 @@ console.log('\n== Memory (offline commissioning metadata only; no credential or 
   for (const host of ['claude','codex']) {
     const groups = hosts[host]?.hooks ?? {};
     const commands = event => (groups[event] ?? []).flatMap(group => group.hooks ?? []).map(hook => hook.command ?? '');
-    check('memory',`${host}: one existing lifecycle writer registration per startup/stop event`,
-      ['SessionStart','Stop'].every(event => commands(event).filter(cmd => /[\\/]lifecycle\.py(?:["'\s]|$)/.test(cmd)).length === 1));
+    check('memory',`${host}: retired lifecycle.py writer registration is absent`,
+      ['SessionStart','Stop','SessionEnd'].every(event => commands(event).filter(cmd => /[\\/]lifecycle\.py(?:["'\s]|$)/.test(cmd)).length === 0));
     check('memory',`${host}: retired SQLite checkpoint hook is absent`,
       !JSON.stringify(groups).match(/coding-memory-hook\.mjs|shared-checkpoint-v2\.mjs/));
   }
-  check('memory','Antigravity retired Basic Memory recall hook is absent',!JSON.stringify(gemini).includes('recall-hook.mjs'));
-  const skillFiles = ['.claude','.codex','.gemini/config','.agents','.cursor'].map(dir => `${HOME}/${dir}/skills/supermemory-context/SKILL.md`);
+  {
+    const claudeInstalled = metadata(`${HOME}/.claude/plugins/installed_plugins.json`);
+    const claudeSm = claudeInstalled?.plugins?.['supermemory@supermemory-plugins']?.[0];
+    const claudePluginHooks = claudeSm?.installPath ? metadata(`${claudeSm.installPath}/hooks/hooks.json`) : null;
+    check('memory','claude: official supermemory plugin is enabled and hooks installed',
+      Boolean(claudeSettings.enabledPlugins?.['supermemory@supermemory-plugins'] === true &&
+        claudePluginHooks?.hooks?.SessionStart?.length === 1 &&
+        claudePluginHooks?.hooks?.UserPromptSubmit?.length === 1 &&
+        claudePluginHooks?.hooks?.Stop?.length === 1));
+  }
+  {
+    const codexGroups = hosts.codex.hooks ?? {};
+    const codexCmds = event => (codexGroups[event] ?? []).flatMap(group => group.hooks ?? []).map(hook => hook.command ?? '');
+    const codexCfg = metadata(`${HOME}/.codex/supermemory.json`);
+    const codexToml = readFileSync(`${HOME}/.codex/config.toml`, 'utf8');
+    check('memory','codex: official codex-supermemory automatic hooks are registered (one writer)',
+      codexCmds('SessionStart').filter(c => /session-start\.js/.test(c)).length === 1 &&
+      codexCmds('UserPromptSubmit').filter(c => /recall\.js/.test(c)).length === 1 &&
+      codexCmds('Stop').filter(c => /flush\.js/.test(c)).length === 1 &&
+      codexCfg?.recallMode === 'direct' && codexCfg?.injectProfile === true);
+    check('memory','codex: official supermemory MCP enables full write/read tools in config.toml',
+      /\[mcp_servers\.supermemory\][\s\S]*?(?:\n\[|$)/.test(codexToml) &&
+      !/\[mcp_servers\.supermemory\]\r?\nenabled_tools\s*=/.test(codexToml));
+  }
+  check('memory','Antigravity retired Basic Memory and summary-policy hooks are absent',
+    !JSON.stringify(gemini).includes('recall-hook.mjs') && !gemini['supermemory-summary-policy'] && !JSON.stringify(gemini).includes('lifecycle.py'));
+  {
+    const agySm = gemini.supermemory ?? {};
+    const agyMcp = metadata(`${HOME}/.gemini/config/mcp_config.json`);
+    const agyCuratedArgs = agyMcp?.mcpServers?.['curated-save-only']?.args ?? [];
+    check('memory','antigravity: supermemory SessionStart/PreInvocation/Stop hooks and hosted MCP are configured (one writer)',
+      ['SessionStart','PreInvocation','Stop'].every(ev => Array.isArray(agySm[ev]) && agySm[ev].filter(h => /supermemory_hook\.py/.test(h.command ?? '')).length === 1) &&
+      agyMcp?.mcpServers?.supermemory?.url === 'https://mcp.supermemory.ai/mcp' &&
+      agyCuratedArgs.includes('--read-only'));
+  }
+  const skillFiles = ['.claude','.codex','.gemini/config','.agents'].map(dir => `${HOME}/${dir}/skills/supermemory-context/SKILL.md`);
   const skillsPresent = skillFiles.every(regular);
-  check('memory','current scoped memory workflow is available in all five installed skill locations',skillsPresent);
-  check('memory','installed scoped memory workflows agree',skillsPresent && new Set(skillFiles.map(sha)).size === 1);
+  check('memory','current scoped memory workflow is available in all four installed skill locations',skillsPresent);
+  const clients=['claude','codex','antigravity','agents'];
+  check('memory','installed shared memory workflows agree (only the reviewed Codex explanation may differ)',skillsPresent && sharedMemoryWorkflowsAgree(skillFiles.map((file,index)=>({client:clients[index],body:readFileSync(file,'utf8')}))));
   console.log('INFO  [memory] static metadata only; no key-store read, provider request, save, recall, ledger mutation or native lifecycle proof');
 }
 // END:commissioned-memory-contract
 
 console.log('\n== Model names');
-for (const f of [`${HOME}/.claude/CLAUDE.md`, `${HOME}/.claude/development-system.md`, `${HOME}/ai-rules/core.md`, `${HOME}/ai-rules/working-rules.md`,
-  `${HOME}/ai-rules/global-rules.md`, `${HOME}/.claude/skills/smart-agent-allocation/references/merged/choose-model/ORIGINAL-SKILL.md`, `${HOME}/.codex/AGENTS.md`, `${HOME}/.gemini/GEMINI.md`]) {
+for (const f of [`${HOME}/.claude/CLAUDE.md`, `${HOME}/.claude/development-system.md`, `${RULES}/core.md`, `${RULES}/working-rules.md`,
+  `${RULES}/global-rules.md`, `${HOME}/.claude/skills/smart-agent-allocation/references/merged/choose-model/ORIGINAL-SKILL.md`, `${HOME}/.codex/AGENTS.md`, `${HOME}/.gemini/GEMINI.md`]) {
   const stale = readFileSync(f, 'utf8').match(/\b(?:Opus|Sonnet) 5\b(?!\.\d)|\bHaiku 4\.5\b|\bOpus 4\.\d\b|claude-haiku-4-5|claude-opus-4-8/g);
   check('models', `current model names in ${path.basename(path.dirname(f))}/${path.basename(f)}`, !stale, stale?.slice(0, 3).join(', '));
 }
 
 console.log('\n== Rule pipeline');
 if (!QUICK) for (const [name, cmd, args, ok] of [
-  ['sync.sh --check (all tool copies)', GIT_BASH, [`${HOME}/ai-rules/sync.sh`, '--check'], r => r.code === 0],
-  ['sync.sh --repos --check (4 repositories)', GIT_BASH, [`${HOME}/ai-rules/sync.sh`, '--repos', '--check'], r => r.code === 0],
-  ['generate-public-rules.py --check', 'python', [`${HOME}/ai-rules/generate-public-rules.py`, '--check'], r => r.code === 0],
-  ['test-public-rules.py', 'python', [`${HOME}/ai-rules/test-public-rules.py`], r => r.code === 0],
-  ['test-subagent-sync.py', 'python', [`${HOME}/ai-rules/test-subagent-sync.py`], r => r.code === 0],
-  ['check-rules-freshness.py (matches recorded hashes; a sign-off record, not independent proof)', 'python', [`${HOME}/ai-rules/check-rules-freshness.py`], r => r.code === 0],
+  ['sync.sh --check (all tool copies)', GIT_BASH, [`${RULES}/sync.sh`, '--check'], r => r.code === 0],
+  ['sync.sh --repos --check (4 repositories)', GIT_BASH, [`${RULES}/sync.sh`, '--repos', '--check'], r => r.code === 0],
+  ['generate-public-rules.py --check', 'python', [`${RULES}/generate-public-rules.py`, '--check'], r => r.code === 0],
+  ['test-public-rules.py', 'python', [`${RULES}/test-public-rules.py`], r => r.code === 0],
+  ['test-subagent-sync.py', 'python', [`${RULES}/test-subagent-sync.py`], r => r.code === 0],
+  ['check-rules-freshness.py (matches recorded hashes; a sign-off record, not independent proof)', 'python', [`${RULES}/check-rules-freshness.py`], r => r.code === 0],
 ]) {
-  const r = await run(cmd, args, { cwd: `${HOME}/ai-rules`, timeout: 180_000 });
+  const r = await run(cmd, args, { cwd: RULES, timeout: 180_000 });
   check('rules', name, ok(r), r.code === 0 ? '' : (r.stdout + r.stderr).trim().split('\n').slice(-2).join(' | ').slice(0, 200));
 }
 

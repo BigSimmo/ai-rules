@@ -7,3 +7,4 @@ error.log
 *.bak-*
 archive/backup-*/
 run-turbo-boost-hidden.vbs
+implementation/sync-fixtures/

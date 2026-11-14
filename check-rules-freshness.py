@@ -86,7 +86,6 @@ try:
         '.gemini/GEMINI.md', '.config/opencode/AGENTS.md',
         '.copilot/copilot-instructions.md', '.trae/user_rules/josh-shared-core.md',
         '.commandcode/AGENTS.md', '.gemini/config/GEMINI.md',
-        '.cursor/rules/josh-core.mdc', '.cursor/rules/curated-supermemory-saving.mdc',
         '.grok/rules/josh-shared-core.md',
         'AppData/Local/hermes/SOUL.md',
         '.gemini/config/rules/josh-protection-notes.md',
