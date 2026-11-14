@@ -1,7 +1,7 @@
 # Josh's AI rules
 
 One set of working rules for every AI coding tool on this PC (Codex, Claude Code, Cursor,
-Antigravity/Gemini, Hermes, OpenCode, Copilot CLI, Trae, Command Code, Grok CLI), plus a short
+Antigravity/Gemini, Hermes, Copilot CLI, Grok CLI; OpenCode, Trae and Command Code stopped receiving rules on 14 Nov 2026), plus a short
 version for chat apps.
 
 ## Start here
@@ -47,7 +47,7 @@ version for chat apps.
 | Antigravity / Gemini | `~/.gemini/GEMINI.md` and `~/.gemini/config/GEMINI.md` | The `collaboration-policy` skill holds `working-rules.md` on demand |
 | Hermes | `~/AppData/Local/hermes/SOUL.md` | Core and memory policy |
 | Cursor | `~/.cursor/rules/*.mdc`; GUI User Rules need a manual paste of `cursor-user-rules.txt` | |
-| OpenCode, Copilot CLI, Trae, Command Code, Grok CLI | Their own global files (listed in `sync.sh`) | Core only (Grok also gets the memory policy) |
+| Copilot CLI, Grok CLI | Their own global files (listed in `sync-contract.json`) | Core only (Grok also gets the memory policy) |
 | Chat apps (Claude, ChatGPT, Gemini on web or phone) | `chat-preferences.md`, pasted into settings | |
 | Cloud sessions (Claude Code on the web, Codex Cloud) | The selected repository's own `AGENTS.md` | Local files don't reach the cloud; the repository's public block does |
 

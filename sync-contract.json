@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "expected_block_count": 17,
+  "expected_block_count": 14,
   "blocks": [
     {
       "name": "josh-rules-core",
@@ -20,22 +20,7 @@
     {
       "name": "josh-rules-core",
       "source": "core.md",
-      "target": ".config/opencode/AGENTS.md"
-    },
-    {
-      "name": "josh-rules-core",
-      "source": "core.md",
       "target": ".copilot/copilot-instructions.md"
-    },
-    {
-      "name": "josh-rules-core",
-      "source": "core.md",
-      "target": ".trae/user_rules/josh-shared-core.md"
-    },
-    {
-      "name": "josh-rules-core",
-      "source": "core.md",
-      "target": ".commandcode/AGENTS.md"
     },
     {
       "name": "josh-rules-core",
