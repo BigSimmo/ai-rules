@@ -41,7 +41,7 @@ Creating a tunnel or public preview, widening access or changing an access bound
 
 ## Task ledger
 
-Substantial, interrupted or coordinated work keeps one record in the canonical task ledger (https://app.notion.com/p/ba8c768f8b2c49638772b39900cb7ab9) when Notion tools are configured and authorized; otherwise use the project's `docs/task-receipts.md` route and say it is unsynced. Never create a competing ledger. Procedure: `working-rules.md` section 7. Reusable non-secret guidance: `D:/Repos/Shared-AI/README.md`.
+Substantial, interrupted or coordinated work keeps one record in the canonical task ledger (https://app.notion.com/p/ba8c768f8b2c49638772b39900cb7ab9) when Notion tools are configured and authorized; otherwise use the project's `docs/task-receipts.md` route and say it is unsynced. Never create a competing ledger. Procedure: `working-rules.md` section 7. Reusable non-secret guidance: `D:/Repos/Shared-AI/README.md`. Reusable prompts ("store this prompt", `/store-prompt`): use the `prompt-library` skill if present, else follow this contract. Notion Prompt Vault (`collection://4187889e-8a22-8105-9aed-000bae39807a`, hub `4187889e8a22817d843dfe25cdd44bf4`): (1) strip PHI/secrets into `{{PLACEHOLDERS}}`; (2) recall Vault + Supermemory first, update matches in place; (3) perfect & compact; (4) `🎯` callout, copy box, gray toggles; (5) one `< 1 KB` Supermemory `josh_preferences` (or verified project) index, no prompt body.
 
 ## Git publication
 
