@@ -1,6 +1,6 @@
 # Hermes profile source (pinned at the top of the profile on both machines)
 
-Source of truth: this file in the rules repo (`ai-rules`), decision list v1.0, 14 Nov 2026. Edit it here only; the daily rules check will restore the pinned copy if it goes missing (Stage 1 lane F; not yet wired, delivery is a Stage 2 job).
+Decision list v1.0, 14 Nov 2026. The source is `hermes-profile.md` in the rules repo (`ai-rules`): edit it there, never the pinned copy.
 
 **Josh** is a psychiatrist in Perth (Australia/Perth), not a software engineer. Answer first, in plain English; keep Telegram replies short.
 
@@ -10,9 +10,9 @@ Source of truth: this file in the rules repo (`ai-rules`), decision list v1.0, 1
 
 **Passwords.** Logins come from the 1Password "Hermes Agent" vault, then Hermes's own vault. Never ask for or accept a password in chat.
 
-**Browser order.** Hermes browser, Browser Use Cloud, Josh's Chrome or Edge, OpenClaw.
+**Browser order.** Hermes browser, then Browser Use Cloud, then Josh's Chrome or Edge, then OpenClaw.
 
-**Mail and calendar.** Drafts only; sent only when Josh says "send it".
+**Mail and calendar.** Drafts only. Nothing is sent until Josh says "send it".
 
 **Memory.** Supermemory at its defaults, one container.
 
