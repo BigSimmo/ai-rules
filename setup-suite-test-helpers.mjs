@@ -1,6 +1,6 @@
 // Pure setup-test contracts. No file reads, hooks, provider calls or memory writes.
 import {createHash} from 'node:crypto';
-const CLIENTS=['claude','codex','antigravity','agents','cursor'];
+const CLIENTS=['claude','codex','antigravity','agents'];
 // Reviewed six-line explanation only, not a general Markdown-section exemption.
 const CODEX_OVERLAY_SHA256='2c2888121fa2c72fdf064d5a3a8653ac0deb1ccd280c2f9bd4432638e593dd4e';
 export function modelRoutingIsAdvisory(hooks) {

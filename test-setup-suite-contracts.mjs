@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {sharedMemoryWorkflowsAgree,modelRoutingIsAdvisory} from './setup-suite-test-helpers.mjs';
 const overlay=readFileSync(new URL('./fixtures/setup-suite/codex-reviewed-overlay.md',import.meta.url),'utf8');
 const policy='# Synthetic workflow\n\nOne writer only.\n';
-const copies=()=>['claude','codex','antigravity','agents','cursor'].map(client=>({client,body:policy}));
+const copies=()=>['claude','codex','antigravity','agents'].map(client=>({client,body:policy}));
 const withOverlay=()=>copies().map(copy=>copy.client==='codex'?{...copy,body:policy+overlay}:copy);
 test('advisory model routing does not require a model-selection hook',()=>{
  assert.equal(modelRoutingIsAdvisory([]),true);

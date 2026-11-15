@@ -350,16 +350,50 @@ console.log('\n== Memory (offline commissioning metadata only; no credential or 
   for (const host of ['claude','codex']) {
     const groups = hosts[host]?.hooks ?? {};
     const commands = event => (groups[event] ?? []).flatMap(group => group.hooks ?? []).map(hook => hook.command ?? '');
-    check('memory',`${host}: one existing lifecycle writer registration per startup/stop event`,
-      ['SessionStart','Stop'].every(event => commands(event).filter(cmd => /[\\/]lifecycle\.py(?:["'\s]|$)/.test(cmd)).length === 1));
+    check('memory',`${host}: retired lifecycle.py writer registration is absent`,
+      ['SessionStart','Stop','SessionEnd'].every(event => commands(event).filter(cmd => /[\\/]lifecycle\.py(?:["'\s]|$)/.test(cmd)).length === 0));
     check('memory',`${host}: retired SQLite checkpoint hook is absent`,
       !JSON.stringify(groups).match(/coding-memory-hook\.mjs|shared-checkpoint-v2\.mjs/));
   }
-  check('memory','Antigravity retired Basic Memory recall hook is absent',!JSON.stringify(gemini).includes('recall-hook.mjs'));
-  const skillFiles = ['.claude','.codex','.gemini/config','.agents','.cursor'].map(dir => `${HOME}/${dir}/skills/supermemory-context/SKILL.md`);
+  {
+    const claudeInstalled = metadata(`${HOME}/.claude/plugins/installed_plugins.json`);
+    const claudeSm = claudeInstalled?.plugins?.['supermemory@supermemory-plugins']?.[0];
+    const claudePluginHooks = claudeSm?.installPath ? metadata(`${claudeSm.installPath}/hooks/hooks.json`) : null;
+    check('memory','claude: official supermemory plugin is enabled and hooks installed',
+      Boolean(claudeSettings.enabledPlugins?.['supermemory@supermemory-plugins'] === true &&
+        claudePluginHooks?.hooks?.SessionStart?.length === 1 &&
+        claudePluginHooks?.hooks?.UserPromptSubmit?.length === 1 &&
+        claudePluginHooks?.hooks?.Stop?.length === 1));
+  }
+  {
+    const codexGroups = hosts.codex.hooks ?? {};
+    const codexCmds = event => (codexGroups[event] ?? []).flatMap(group => group.hooks ?? []).map(hook => hook.command ?? '');
+    const codexCfg = metadata(`${HOME}/.codex/supermemory.json`);
+    const codexToml = readFileSync(`${HOME}/.codex/config.toml`, 'utf8');
+    check('memory','codex: official codex-supermemory automatic hooks are registered (one writer)',
+      codexCmds('SessionStart').filter(c => /session-start\.js/.test(c)).length === 1 &&
+      codexCmds('UserPromptSubmit').filter(c => /recall\.js/.test(c)).length === 1 &&
+      codexCmds('Stop').filter(c => /flush\.js/.test(c)).length === 1 &&
+      codexCfg?.recallMode === 'direct' && codexCfg?.injectProfile === true);
+    check('memory','codex: official supermemory MCP enables full write/read tools in config.toml',
+      /\[mcp_servers\.supermemory\][\s\S]*?(?:\n\[|$)/.test(codexToml) &&
+      !/\[mcp_servers\.supermemory\]\r?\nenabled_tools\s*=/.test(codexToml));
+  }
+  check('memory','Antigravity retired Basic Memory and summary-policy hooks are absent',
+    !JSON.stringify(gemini).includes('recall-hook.mjs') && !gemini['supermemory-summary-policy'] && !JSON.stringify(gemini).includes('lifecycle.py'));
+  {
+    const agySm = gemini.supermemory ?? {};
+    const agyMcp = metadata(`${HOME}/.gemini/config/mcp_config.json`);
+    const agyCuratedArgs = agyMcp?.mcpServers?.['curated-save-only']?.args ?? [];
+    check('memory','antigravity: supermemory SessionStart/PreInvocation/Stop hooks and hosted MCP are configured (one writer)',
+      ['SessionStart','PreInvocation','Stop'].every(ev => Array.isArray(agySm[ev]) && agySm[ev].filter(h => /supermemory_hook\.py/.test(h.command ?? '')).length === 1) &&
+      agyMcp?.mcpServers?.supermemory?.url === 'https://mcp.supermemory.ai/mcp' &&
+      agyCuratedArgs.includes('--read-only'));
+  }
+  const skillFiles = ['.claude','.codex','.gemini/config','.agents'].map(dir => `${HOME}/${dir}/skills/supermemory-context/SKILL.md`);
   const skillsPresent = skillFiles.every(regular);
-  check('memory','current scoped memory workflow is available in all five installed skill locations',skillsPresent);
-  const clients=['claude','codex','antigravity','agents','cursor'];
+  check('memory','current scoped memory workflow is available in all four installed skill locations',skillsPresent);
+  const clients=['claude','codex','antigravity','agents'];
   check('memory','installed shared memory workflows agree (only the reviewed Codex explanation may differ)',skillsPresent && sharedMemoryWorkflowsAgree(skillFiles.map((file,index)=>({client:clients[index],body:readFileSync(file,'utf8')}))));
   console.log('INFO  [memory] static metadata only; no key-store read, provider request, save, recall, ledger mutation or native lifecycle proof');
 }

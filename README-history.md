@@ -114,3 +114,40 @@ The README was rewritten in plain English during the 31 October rules audit. Two
 
 - **Codex history files.** Codex's older policy files in `.codex/project-handoffs/operating-preferences/` have a current history-only index; genuinely superseded policy bodies are archived outside active native discovery. Required entrypoints and dated review evidence remain.
 - **Cloud rollout, 11 October 2026.** The explicit public core and on-demand context/memory reference are maintained in the master and generated with the scoped public sync. They cover adaptive task handling, bounded permitted delegation, continuity and explicit Supermemory project scope. Repository delivery uses the public files only and preserves project policy. No local service, notes, credentials or private instructions transfer automatically. Dated rollout and hosted evidence are in the private cloud handover. For PsychSift, the cloud documentation route is `AGENTS.md` -> `docs/agents/smart-agent-allocation.md`; a local draft is not cloud activation until published with Josh's approval and checked in a fresh cloud task.
+
+## Moved 14 November 2026 (rules tidy)
+
+### From HOOKS.md: cloud-access task admission (task 01a1aa21, expired 5 November 2026)
+
+Josh separately authorised the Ward Flow access repair in local task
+`01a1aa21-0f65-7400-9ebe-e7f225efc1a0`. The `cloud-access-01a1aa21`
+receipt kind binds both actor and subject to that primary session and the exact
+`D:/Repos/Ward-Flow` checkout. It reuses the same origin, native placement,
+four-hour expiry, atomic registration and zero additional-spend checks. It is
+operator attestation of the observed approval, not native human-authentication proof.
+
+Its command allowlist contains only the exact version/help, GitHub identity and
+Ward Flow repository metadata, origin HEAD read, Railway identity/project-list
+and supported Railway login spellings declared in `CURRENT_COMMANDS`.
+Appended flags, commands, selector overrides, alternate repositories and token
+injection are refused. Login syntax must be checked in the installed CLI help;
+the operator verifies the intended account after login before project selection.
+No token or credential value belongs in a receipt.
+
+Current-kind receipts also require explicit `allowedMcpOperations`; an empty
+list grants no connector calls. Only `railway.whoami` and
+`railway.list_projects` are recognised, bound to the existing profile named
+Railway and its exact link ID. Listing returns account-level project metadata;
+no project-scoped action, variables, secrets, deployment, publication, resource,
+billing or scheduled workload is admitted. Subsequent resource reads need their
+own exact scope after discovery. The old fetch-only receipt schema is unchanged.
+
+`test_cloud_access.py` and `test_boundary_bridge.mjs` verify the new allow/deny
+matrix alongside the unchanged fetch tests. The bridge uses the actual adapter
+and decision code with offline native/repository/store/clock fixtures; this does
+not prove installed native dispatch. Revoke this task's receipt when finished;
+other task receipts remain intact.
+
+### From MAINTENANCE.md: Supermemory repair checkpoint remaining gap (27 October 2026)
+
+- Remaining gap: classification of general-setup saves (`codex_continuity`) still trusts the caller. The prepared stricter admission needs a supported session-purpose contract before activation; keep legitimate setup saves working meanwhile. (On 31 October Josh approved Hermes saving settled setup facts to `codex_continuity` from its own home folder.)
