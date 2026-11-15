@@ -18,7 +18,7 @@ Josh reports something broken ("the PC bot is silent"), a watchdog alert fires, 
 ## Steps
 1. **Doctor:** run `hermes doctor` on the affected machine. Note failures, not the whole output.
 2. **Logs:** read the recent log lines around the fault time (Perth time). Look for the first error, not the last.
-3. **Bundle:** make the redacted debug bundle with Hermes's own local command, writing to a local folder.
+3. **Bundle:** make the debug bundle with `hermes dump > bundle-dump.txt` (local, no upload), in a local working folder. Redact it before it moves: `hermes dump` lists API keys as set or not set, but scan it for key-like strings anyway.
 4. **Pass it over the link:** move the bundle to the other machine over the held-open Tailscale SSH route (cloud to PC with `ssh pc`, PC to cloud with the peer link or `ask-cloud.ps1`). Leave it in a working folder, not in a repo.
 5. **Explain:** tell Josh in plain English what is wrong, the evidence (one or two log lines), and the fix options.
 
