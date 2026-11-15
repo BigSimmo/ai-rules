@@ -1,7 +1,7 @@
 ---
 name: delegation
 description: Use when handing work to a helper or another role. The one routing table, hand-off and result formats, and the no-bounce rules.
-version: 1.0.1
+version: 1.1.0
 metadata:
   hermes:
     tags: [delegation, routing, roles, handoff, review]
@@ -43,7 +43,7 @@ Cloud work goes to a cloud role directly. PC work goes through `send-to-local`.
 5. Hard lines that apply
 6. Deadline
 
-A hand-off missing any of the six is not sent.
+A hand-off missing any of the six is not sent, and one that arrives missing any of the six is not started (section 6).
 
 ## 3. Result: always three things
 1. Status (done, partly done, failed)
@@ -61,3 +61,37 @@ A hand-off missing any of the six is not sent.
 Cloud: 5 sessions (main chat plus 4 helpers), 3 subagents each. PC: 10 sessions, 5 subagents each.
 
 **When every background slot is busy, do not delegate.** On Hermes 0.23 a delegation made while the background pool is full is not queued: it runs inside the chat's own turn and blocks the chat. So before delegating, check the pool. If it is full, put the task on the kanban board instead (with the six hand-off items), tell Josh it is queued and roughly when it will start, and carry on talking. The kanban dispatcher starts it when a slot frees.
+
+## 6. PC roles: how the Local lead runs them
+The seven PC roles are skill sets inside one Hermes (one memory container), not separate profiles. The Local lead plans nothing. For each hand-off from the Coordinator it does exactly this:
+1. **Check the six items.** If any is missing, start no work. Return the result block (section 3) with Status `failed`, Evidence `none`, Not done `hand-off incomplete: missing <item names>`.
+2. **Pick one role** from the table in section 1. If the task needs two roles, or touches both PsychSift and Ward Flow, or needs a plan, do not split or guess: return `failed` with Not done `needs the Coordinator to split or plan`.
+3. **Make one `delegate_task` call.** Its goal carries all six items, the line `Role: <name> (PC). Leaf worker: never plan, never delegate, never send anything to the cloud`, the skills below, and the instruction to finish with the three-item result.
+4. **Return the child's result** in the block below, with the same Task ID. A child that fails or times out is reported as `failed`; never retried silently.
+
+| PC role | Name these skills in its goal | It never uses |
+|---|---|---|
+| PsychSift coder | `psychsift-preset`, `josh-github-pr-workflow`, `test-driven-development` | Ward Flow code, data or services |
+| Ward Flow coder | `wardflow-preset`, `ward-flow-dev-loop`, `josh-github-pr-workflow`, `test-driven-development` | PsychSift code, data or services; any Railway or Supabase command or connector (section 7) |
+| General coder | `josh-github-pr-workflow`, `pc-worktree-hygiene`, `test-driven-development` | PsychSift or Ward Flow repos |
+| Tester and checker | `local-test-harness-on-pc`, `test-driven-development`, `implementing-secret-scanning-with-gitleaks` | Editing the code it checks; checking its own work (section 8) |
+| Browser and desktop operator | `browser-fallback`, `vault-rule`, `browser-login` | Passwords in chat; sign-ins the hand-off did not name |
+| Documents | `ocr-and-documents`, `nano-pdf` | Installs or downloads the hand-off did not name |
+
+**Result block** (the Local lead always sends exactly these lines, nothing missing even when empty):
+```
+Task ID: <same ID>
+Role: <PC role that did the work>
+Status: done | partly done | failed
+Evidence: <what was run or checked, and what it showed>
+Not done: <what was not done, or "nothing">
+```
+
+## 7. Ward Flow and PsychSift stay apart
+Ward Flow work uses no Supabase or Railway at all: no connector, no `railway` or `supabase` command, no reading of `.railway`, `mcp-tokens` or any token file. The PC has Josh's Railway login on it, so this rule is the only thing between a Ward Flow task and PsychSift's production. If a Ward Flow task seems to need either service, stop and return `failed` with the reason; Josh decides. PsychSift's read-only Supabase connector (branch project only) belongs to the PsychSift coder alone.
+
+## 8. The Tester never checks its own work
+The Tester checks work written by a coder, under a different task ID from its own. If one hand-off asks the Tester to write something and also approve it, or to review a report the Tester produced, do not let it: have a coder (not the Tester) write it and the Tester check it, or return `partly done` with the Tester's output marked `unchecked` and say who must check it. The Tester's Evidence always names the task ID and role that wrote what it checked.
+
+## 9. A cloud task never goes back to the cloud
+A task that came from the Coordinator is answered on the PC or fails on the PC. Never use `ask-cloud.ps1`, the cloud inbox folder, the `hermes-cloud` connector, `ssh` to the cloud or any other route to send it, or part of it, back as a new task, and never ask the cloud for information the hand-off should have carried. If the PC cannot finish it (it needs a plan, or cloud-only data), return `failed` or `partly done` with Not done saying exactly what the Coordinator must supply. The `ask-cloud.ps1` route in the PC's `AGENTS.md` is only for work that started on the PC.
