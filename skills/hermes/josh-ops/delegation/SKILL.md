@@ -1,7 +1,7 @@
 ---
 name: delegation
 description: Use when handing work to a helper or another role. The one routing table, hand-off and result formats, and the no-bounce rules.
-version: 1.0.0
+version: 1.0.1
 metadata:
   hermes:
     tags: [delegation, routing, roles, handoff, review]
@@ -58,4 +58,6 @@ A hand-off missing any of the six is not sent.
 - Hard lines (patient data, protected deletes, spending, pushes to main, deploys, live databases) stay Josh's call whatever the role.
 
 ## 5. Limits
-Cloud: 5 sessions (main chat plus 4 helpers), 3 subagents each. PC: 10 sessions, 5 subagents each. Extra work queues automatically; the main chat is never blocked.
+Cloud: 5 sessions (main chat plus 4 helpers), 3 subagents each. PC: 10 sessions, 5 subagents each.
+
+**When every background slot is busy, do not delegate.** On Hermes 0.23 a delegation made while the background pool is full is not queued: it runs inside the chat's own turn and blocks the chat. So before delegating, check the pool. If it is full, put the task on the kanban board instead (with the six hand-off items), tell Josh it is queued and roughly when it will start, and carry on talking. The kanban dispatcher starts it when a slot frees.
