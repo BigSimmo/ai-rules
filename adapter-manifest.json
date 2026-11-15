@@ -580,7 +580,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md",
-      "sha256": "17398c2a0888cf7d47bfed131ddffa6ba3ec3211a3b90c686ec7d5b32d64d7c3"
+      "sha256": "9e05485ba6d29023b6259ef21dbe957ab5f88c4c3364a814528a4cbde4b502b0"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
@@ -1488,10 +1488,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-15T08:26:33Z",
-    "reviewed": "Lane G pinned josh-hermes-profile block in Hermes SOUL.md (L2G-12), reviewed by Josh's Hermes plan",
+    "utc": "2026-11-15T09:34:14Z",
+    "reviewed": "SOUL review 15 Nov 2026 (LSOUL-1): Hermes-owned parts of PC SOUL.md tidied (persona wording, local role states cloud is master and only planner, local role moved under persona, blank lines); hermes-profile.md status line refreshed",
     "recorded_changes": [
-      "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md: a142c2614b23 -> 17398c2a0888"
+      "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md: 17398c2a0888 -> 9e05485ba6d2"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
