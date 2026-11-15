@@ -35,6 +35,14 @@ The enabled Windows task `Josh AI rules daily check` runs `daily-rules-check.ps1
 Rollback uses the newest task 3 deployment receipt and guarded script before any older stage; all current after-hashes and backup/archive hashes must match first. Preserve later edits. Restoring automation prompts is separate; the Library mirror is retired. Existing sessions may retain old context after restoration or deployment; begin a fresh session for startup changes.
 
 
+## Stage 1 changes (14 to 15 Nov 2026)
+
+- **Retired targets.** OpenCode, Trae and Command Code no longer receive rules: they were removed from `sync-contract.json` and the freshness watch. Their older entries in `adapter-manifest.json` are historical receipts and are not rewritten.
+- **Protection.** The Claude guard fails closed, and `D:/secrets`, `D:/Backups` and `D:/Ward Flow` are protected deletion targets (detail in `HOOKS.md`; tests `test-lane-d-hook-fixes.mjs`, `test-lane-f-protected-targets.mjs`).
+- **Memory routes.** Grok follows its Supermemory route once confirmed working, otherwise the Cursor curated-save lines; Gemini CLI and Antigravity are unchanged (single Antigravity hook writer).
+- **Hermes.** `hermes-profile.md` is the profile source of truth, and `skills/hermes/` holds the reviewed skill copies; neither is installed by `sync.sh`. The freshness watch also covers `claude-operating-reference.md` and the Hermes and cloud-mirror `AGENTS.md`/`SOUL.md`.
+- **Reading `drift-owner-action-required`.** Two kinds of drift appear. (1) Sources that changed after their hash was last registered (this repository's docs and scripts). (2) Installed adapter files whose managed block is current (`sync.sh --check` says `same`) but whose text outside the block changed. Neither is fixed by regeneration. Registration (`refresh-manifest.py --write`) is sign-off and refuses while the private core/detail change and the stale public projection await Josh's review; run it only after that review.
+
 ## Explicit publication targets and native context
 
 The written publication policy requires a verified target; it does not establish universal hook enforcement. The 8 November 2026 hook scope recorded in the canonical `HOOKS.md` makes the stricter literal-target publication check and provider-read gates Ward Flow only, and retires the all-repository literal-target hook rule. Preserve that scope when reconciling older source snapshots; do not infer another host or repository's protection from this document.

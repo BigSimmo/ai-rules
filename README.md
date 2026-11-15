@@ -45,9 +45,10 @@ version for chat apps.
 | Claude Code (desktop Code tab and terminal) | `~/.claude/CLAUDE.md` | Imports `core.md` natively (`@C:/Users/joshs/ai-rules/core.md`), then Claude's own notes and the memory policy |
 | Codex (desktop and CLI) | `~/.codex/AGENTS.md` | Core, Codex's own notes, the subagent rule and the memory policy |
 | Antigravity / Gemini | `~/.gemini/GEMINI.md` and `~/.gemini/config/GEMINI.md` | The `collaboration-policy` skill holds `working-rules.md` on demand |
-| Hermes | `~/AppData/Local/hermes/SOUL.md` | Core and memory policy |
+| Hermes | `~/AppData/Local/hermes/SOUL.md` | Core, memory policy and the pinned `hermes-profile.md` block |
 | Cursor | `~/.cursor/rules/*.mdc`; GUI User Rules need a manual paste of `cursor-user-rules.txt` | |
 | Copilot CLI, Grok CLI | Their own global files (listed in `sync-contract.json`) | Core only (Grok also gets the memory policy) |
+| OpenCode, Trae, Command Code | None | Retired on 14 Nov 2026: no longer synced, tracked or checked |
 | Chat apps (Claude, ChatGPT, Gemini on web or phone) | `chat-preferences.md`, pasted into settings | |
 | Cloud sessions (Claude Code on the web, Codex Cloud) | The selected repository's own `AGENTS.md` | Local files don't reach the cloud; the repository's public block does |
 
@@ -108,7 +109,8 @@ offline tests.
 
 ## What else is here
 
-- `HOOKS.md`: every hook and background task, who owns it, and what happens when it fails.
+- `HOOKS.md`: every hook and background task, who owns it, and what happens when it fails. Since 14 Nov 2026
+  the Claude guard fails closed and also protects `D:/secrets`, `D:/Backups` and `D:/Ward Flow` from deletion.
 - `MAINTENANCE.md`: startup coverage per tool, upkeep detail and recovery.
 - `PUBLIC-PROJECTION.md`: how the public block for repositories and cloud sessions is approved.
 - `protect-ward-flow.mjs`, `ward-host-hooks.mjs`, `run-ward-shell-hook.mjs`: the shared guard
@@ -117,6 +119,12 @@ offline tests.
   record of where each rule lives.
 - `test-guard-envelopes.mjs`, `test-refresh-manifest.py`: offline tests for the guard's input handling
   and for hash registration.
+- `hermes-profile.md`: source of truth for the Hermes profile text (Josh's role, roles, hard lines,
+  browser order, delegation). Edit it only here. It is a tracked source, not generated; delivery of the
+  pinned copy to the Hermes profile is a later job, not wired yet.
+- `skills/hermes/`: reviewed Hermes skill copies (`josh-ops/`, `security/`, `web/`, `community/`), with
+  `RENAMES.md` for name clashes and `community/SOURCES.md` for pinned upstream commits. They are
+  repository copies; installing them into the live Hermes skills folder is a separate delivery step.
 - `README-history.md` and `archive/`: dated history only. Local exact-byte backups (`*.bak-*`,
   `archive/backup-*/`) stay on disk but are not versioned. The private Library mirror was retired on
   4 October 2026 and is never contacted.
