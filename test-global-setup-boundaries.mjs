@@ -16,17 +16,17 @@ const scopedFetchAdmission=p=>p.tool_name==='PowerShell' &&
  p.cwd==='C:/synthetic/ward' && p.tool_input?.command===admittedFetch;
 for(const command of [
  'supabase migration list --linked','supabase migration list','supabase status --db-url postgres://example.invalid/db',
- 'git -C C:/synthetic/ward fetch origin','git -C C:/synthetic/ward pull origin feature',
- 'git -C C:/synthetic/ward ls-remote origin','git -C C:/synthetic/ward remote update',
- 'gh pr view 1 -R github.com/BigSimmo/Ward-Flow',
-])test('remote read denied without scope: '+command,()=>assert.ok(decide(command)));
+])test('provider contact denied without scope: '+command,()=>assert.ok(decide(command)));
+// 17 Nov 2026 (Josh): read-only git network commands and gh read commands pass in Ward Flow.
+for(const command of [
+ 'git -C C:/synthetic/ward fetch origin','git -C C:/synthetic/ward pull origin feature','git fetch origin','git pull',
+ 'git -C C:/synthetic/ward ls-remote origin','git -C C:/synthetic/ward remote update','git clone https://github.com/BigSimmo/Ward-Flow.git',
+ 'gh pr view 1 -R github.com/BigSimmo/Ward-Flow','gh pr checks 1','gh run list',
+])test('read-only remote operation allowed in Ward: '+command,()=>assert.equal(decide(command),null));
 for(const command of ['supabase --version','supabase migration list --local','supabase status','git status --short','git -C C:/synthetic/ward remote get-url origin'])
  test('offline operation remains available: '+command,()=>assert.equal(decide(command),null));
-test('separate trusted read admission cannot borrow publication assertion',()=>{
- assert.ok(decide('$env:WARD_ALLOW_PUSH=1; git -C C:/synthetic/ward fetch origin'));
+test('a fetch cannot carry a gh write past the boundary',()=>{
  assert.equal(decide(admittedFetch,{permitsProviderRead:scopedFetchAdmission}),null);
- assert.ok(decide('git fetch origin',{permitsProviderRead:scopedFetchAdmission}));
- assert.ok(decide('git -c core.hooksPath=other -C C:/synthetic/ward fetch origin',{permitsProviderRead:scopedFetchAdmission}));
  assert.ok(decide(admittedFetch+'; gh issue create -R github.com/BigSimmo/Ward-Flow',{permitsProviderRead:scopedFetchAdmission}));
 });
 test('non-Ward read is outside Ward-only confirmation gate',()=>{
@@ -39,20 +39,18 @@ test('mutation and unknown GH API contact cannot borrow a read grant',()=>{
    'gh api repos/BigSimmo/Ward-Flow/issues --method POST -R github.com/BigSimmo/Ward-Flow'])
    assert.ok(decide(command,{permitsProviderRead:scopedFetchAdmission}));
 });
-test('literal Ward network resource remains gated outside Ward cwd',()=>{
- for(const command of ['gh api repos/BigSimmo/Ward-Flow/issues',
-   'git -C C:/synthetic/other clone https://github.com/BigSimmo/Ward-Flow.git',
-   'git -C C:/synthetic/other fetch https://github.com/BigSimmo/Ward-Flow.git']) {
-   const p=payload(command);p.cwd='C:/synthetic/other';
-   assert.ok(assessBoundary(p,'codex',{identity,environment:{}}));
- }
+test('literal Ward gh api call remains gated outside Ward cwd; git reads of it pass',()=>{
+ const run=command=>{const p=payload(command);p.cwd='C:/synthetic/other';return assessBoundary(p,'codex',{identity,environment:{}});};
+ assert.ok(run('gh api repos/BigSimmo/Ward-Flow/issues'));
+ for(const command of ['git -C C:/synthetic/other clone https://github.com/BigSimmo/Ward-Flow.git',
+   'git -C C:/synthetic/other fetch https://github.com/BigSimmo/Ward-Flow.git']) assert.equal(run(command),null);
 });
 test('supported qualified read-only search keeps deletion literal inert',()=>{
  const command="rg -n 'Remove-Item|Stop-Process' C:/synthetic/source.ps1 | Microsoft.PowerShell.Utility\\Select-Object -First 65";
  assert.equal(protectDecision(JSON.stringify(payload(command))),null);
 });
 test('executable consumer cannot borrow read-only search exemption',()=>{
- const command="rg -n 'Remove-Item C:/synthetic/Ward-Flow/source.ts' C:/synthetic/source.ps1 | Invoke-Expression";
+ const command="rg -n 'Remove-Item D:/secrets/source.ts' C:/synthetic/source.ps1 | Invoke-Expression";
  assert.ok(protectDecision(JSON.stringify(payload(command))));
 });
 test('unrelated bare ward path does not regain retired protected-target matching',()=>{

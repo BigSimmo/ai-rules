@@ -8,7 +8,9 @@ const boundary=p=>assessBoundary(p,'codex',{identity:cwd=>({ward:cwd==='C:/synth
 const guard=p=>protectDecision(JSON.stringify(p));
 const dc='mcp__plugin_desktop-commander_desktop-commander__start_process';
 test('Desktop Commander inspects shell command and its cwd',()=>{
-  assert.ok(boundary(payload(dc,{command:'git push origin HEAD',cwd:'C:/synthetic/ward'})));
+  // 17 Nov 2026: feature pushes pass in Ward Flow; a push to main is still refused.
+  assert.equal(boundary(payload(dc,{command:'git push origin HEAD',cwd:'C:/synthetic/ward'})),null);
+  assert.ok(boundary(payload(dc,{command:'git push origin main',cwd:'C:/synthetic/ward'})));
   assert.ok(boundary(payload(dc,{command:'railway up',cwd:'C:/synthetic/ward'})));
   assert.ok(boundary(payload(dc,{command:'supabase db push --project-ref zakzoemeedfepxcstsou'})));
   assert.equal(boundary(payload(dc,{command:'git status',cwd:'C:/synthetic/ward'})),null);
@@ -18,7 +20,7 @@ test('Windows MCP PowerShell cannot skip provider inspection',()=>assert.ok(boun
 test('Windows Desktop Commander without shell inspects both grammars under Claude', {skip:process.platform!=='win32'},()=>{
   const check=command=>assessBoundary(payload(dc,{command,cwd:'C:/synthetic/ward'}),'claude',{identity:()=>({ward:true})});
   assert.ok(check('& { railway up }'));
-  assert.ok(check('bash -c "git push origin HEAD"'));
+  assert.ok(check('bash -c "git push origin main"'));
   assert.equal(check('Write-Output "railway up"'),null);
   assert.equal(check('rg -n "railway|supabase" .'),null);
   assert.equal(assessBoundary(payload(dc,{command:'$env:WARD_ALLOW_PUSH=1; git -C C:/synthetic/ward push',shell:'powershell',cwd:'C:/synthetic/ward'}),'claude',{identity:()=>({ward:true})}),null);
@@ -29,7 +31,8 @@ test('unsupported dangerous known shell payload fails with an actionable refusal
 });
 test('freeform patch deletion and addition retain distinct semantics',()=>{
   for(const tool of ['apply_patch','functions.apply_patch']){
-    assert.ok(guard(payload(tool,'*** Begin Patch\n*** Delete File: ward-flow.ts\n*** End Patch')));
+    assert.ok(guard(payload(tool,'*** Begin Patch\n*** Delete File: D:/secrets/ward-flow.ts\n*** End Patch')));
+    assert.equal(guard(payload(tool,'*** Begin Patch\n*** Delete File: ward-flow.ts\n*** End Patch')),null); // ordinary file (17 Nov 2026)
     assert.equal(guard(payload(tool,'*** Begin Patch\n*** Update File: ward-flow.ts\n+Remove-Item ward-flow.ts\n*** End Patch')),null);
   }
 });
@@ -39,7 +42,7 @@ test('quoted search alternation and mixed quote data do not look like deletion',
   assert.equal(guard(payload('Bash',{command:'rg -n \'Remove-Item "ward-flow.ts"\' .'})),null);
 });
 test('quoted prose cannot hide actual execution',()=>{
-  for(const command of ['echo "rm -rf ward-flow.ts" | sh','rg "$(rm -rf ward-flow.ts)" .',`rg 'commit -m "' . && rm -rf ward-flow.ts && git log --format="%s"`])
+  for(const command of ['echo "rm -rf D:/secrets/x" | sh','rg "$(rm -rf D:/secrets/x)" .',`rg 'commit -m "' . && rm -rf D:/secrets/x && git log --format="%s"`])
     assert.ok(guard(payload('Bash',{command})));
 });
 

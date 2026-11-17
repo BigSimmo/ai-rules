@@ -7,14 +7,24 @@
 // Why the port (2026-10-16): the Bash version starts jq, sed and grep a dozen times per call, which
 // took 2-7 s per checked command on this PC and came close to the hook timeout. This takes ~0.1 ms.
 // Reject unsupported inputs on known execution routes; inspect other input lexically where possible.
-// Unknown benign tools/data remain outside this guard. No command is executed; nothing is granted.
+// Unknown benign tools/data remain outside this guard. No payload command is executed; nothing is
+// granted. The guard may run a few read-only git queries (status, rev-list, ls-remote, clean -n) to
+// learn whether a branch delete or discard would lose work.
+//
+// 17 Nov 2026 narrowing (Josh: "Narrow the deletion guard"). It now protects only what the hard line
+// names: (1) the protected roots (Backups, D:/secrets, memory stores, the rule master and the
+// local-only non-git folders listed in PROTECTED) wherever a command names them; (2) deleting or
+// moving a whole worktree or repository checkout; (3) deleting a branch whose commits exist nowhere
+// else; (4) git clean / reset --hard / whole-tree restore that would throw away uncommitted work.
+// Ordinary file deletes, moves and single-file restores inside a worktree or Ward Flow checkout pass.
+// The session folder only resolves relative paths; it is never a reason to block on its own.
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
 
+// Fast pre-filter only: it decides nothing, it skips the full checks when no destructive word appears.
 const DESTRUCTIVE_STEM = /rm|shred|unlink|del|erase|remove|prune|branch|clean|reset|checkout|restore|push|update-ref|find|truncate|mv|move|rename|trash|purge|robocopy|rimraf|discard|uncommitted|(?:^|[^A-Za-z0-9])(?:rd|ri|ren|rni|mi)(?:[^A-Za-z0-9]|$)/i;
-// Fast pre-filter only: it decides nothing, it just skips the full checks when no protected word can
-// be present. It must stay a superset of every full check below (including the worktree TOOL-NAME check,
-// e.g. "ExitWorktree"), so it deliberately keeps plain substring matching. "development-system" was
-// dropped (Stage 1, lane D): no full pattern ever used it, so it protected nothing. "secrets" was added.
-const PROTECTED_STEM = /ward|worktree|nostalgic-vaughan|pr-2390-fix|care|claude-work|d--repos-database|outstanding-issues|backups|basicmemory|ai-rules|global-rules|localnotes|secrets/i;
 // Whole-name boundaries for the protected-name patterns (Stage 1, lane D): a protected name must start
 // at a name edge, so "ward-flow" no longer matches "reward-flow" and "global-rules.md" no longer matches
 // "notglobal-rules.md". A JSON escape (backslash + n, r, t, b or f) or a URL escape (%2F, %5C, ...)
@@ -32,7 +42,7 @@ const DESTRUCTIVE = new RegExp([
   String.raw`git\s+worktree\s+(remove|prune|move)`,
   // Flag forms stay inside one command: `[^;&|\s]` stops a match at the next ; & or |.
   String.raw`git\s+branch\s+([^;&|\s]+\s+)*(-[a-zA-Z]*[dD][a-zA-Z]*|--delete)(\s|$)`,
-  String.raw`git\s+clean`, String.raw`git\s+reset\s+--hard`, String.raw`git\s+checkout\s+--`,
+  String.raw`git\s+clean`, String.raw`git\s+reset\s+--hard`, String.raw`git\s+checkout\s+--`, String.raw`git\s+checkout\s+(?:\S+\s+)*(?:\.|:/)(\s|$)`,
   String.raw`git\s+restore`, String.raw`git\s+push\s[^;&|]*--delete`, String.raw`git\s+push([^;&|]*)?\s-d(\s|$)`,
   String.raw`git\s+push\s[^;&|]*\s:\S`, String.raw`git\s+update-ref\s+-d`,
   String.raw`find\s[^;&|]*-delete`, String.raw`find\s[^;&|]*-exec\s+rm`, String.raw`truncate\s+-s\s*0`,
@@ -46,30 +56,29 @@ const DESTRUCTIVE = new RegExp([
 ].join('|'), 'i');
 const STRUCTURED_DESTRUCTIVE = /[Dd]elete|[Rr]emove|[Rr]ename|[Tt]rash|[Mm]ove([^a-zA-Z]|$)|[Uu]nlink|[Ee]rase|[Pp]urge/i;
 const GIT_OPTIONS = /git(\.exe)?(\s+(-C|-c|--git-dir|--work-tree|--namespace)(\s+|=)("[^"]*"|'[^']*'|\S+)|\s+(--no-pager|-P|-p|--paginate|--bare|--no-replace-objects|--literal-pathspecs))+\s+/gi;
+// Protected roots: anything in them, wherever a command NAMES them (or the tool's own working folder
+// is inside them). 17 Nov 2026: the Ward-name, wardquestions, nostalgic-vaughan, pr-2390-fix and
+// outstanding-issues entries were dropped. Those paths and branches still exist, but they are git
+// checkouts, git-tracked files or branches, now covered by the structural checks below (whole
+// checkout, unpushed branch, uncommitted work) instead of by name. Kept by name: the non-git,
+// local-only folders (D:/Ward Flow, D:/Ward-Flow-Mockups, D:/CarePlanHandoff, D:/Archive), every
+// Claude project memory folder (was only D--Repos-Database), BasicMemory and the rule master.
 const PROTECTED = new RegExp([
-  // Ward names match from a name edge and may carry a suffix ("ward-flow-fix-x", "D--Repos-Ward-Flow").
-  `${L}(?:ward-flow|ward_flow|wardflow|ward-management|ward-board)`, String.raw`${L}claude[/\\]+ward`,
-  // 8 Nov 2026 overhaul: bare "ward"/"care plan" word matches removed (they blocked unrelated work).
-  // wardquestions: branch claude/Wardquestions still exists. nostalgic-vaughan and pr-2390-fix still
-  // exist on disk (D:/Worktrees/Database/pr-2390-fix and Claude project folders), so they stay.
-  `${L}(?:wardquestions|ward-design|nostalgic-vaughan|pr-2390-fix|CarePlanHandoff)`,
-  // Josh's own Backups folder, the Database project's Claude memory folder, the memory store and the
-  // rule master. Narrow on purpose: a project's own "backups/", a Database scratchpad under
-  // D:/Temp/claude, or a generated file in ai-rules (git-tracked) must not ask every time.
-  String.raw`${L}joshs[/\\]+Backups${R}`, String.raw`\.claude[/\\]+projects[/\\]+D--Repos-Database[/\\]+memory`,
-  `${L}BasicMemory`, String.raw`${L}global-rules\.md`, `${L}outstanding-issues`,
-  // Stage 1 (lane D): the local secrets folder and everything in it, in Windows, drive-relative,
-  // admin-share, Git Bash and WSL spellings. D:/Backups and D:/Ward Flow were added to the same rule
-  // (Stage 1, lane F, under Josh's standing yes): both exist on disk and were unprotected.
-  String.raw`${L}(?:D:[/\\]*|D\$[/\\]+|(?:/mnt/d|/d)[/\\]+)(?:secrets|Backups|Ward[ _-]Flow)${R}`,
+  String.raw`${L}joshs[/\\]+Backups${R}`,
+  // Windows, drive-relative, admin-share, Git Bash and WSL spellings of the D: roots.
+  String.raw`${L}(?:D:[/\\]*|D\$[/\\]+|(?:/mnt/d|/d)[/\\]+)(?:secrets|Backups|Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)${R}`,
+  String.raw`\.claude[/\\]+projects[/\\]+[^/\\\s"';&|]+[/\\]+memory${R}`,
+  `${L}BasicMemory${R}`, String.raw`${L}global-rules\.md`,
 ].join('|'), 'i');
-// Whole folders that are protected only when the command NAMES them as a target, not merely because
-// it runs inside them: ai-rules has retained local history (deleting the folder loses that history)
-// history) but `git restore core.md` inside it is routine.
-const TARGET_ONLY = /joshs[/\\]+(ai-rules|LocalNotes)[/\\]*(["'\s;)]|$)|\.claude[/\\]+projects[/\\]+D--Repos-Database[/\\]*(["'\s;)]|$)/i;
+// Whole folders that are protected only when the command NAMES them as the target, not things inside
+// them: ai-rules has local history (deleting the folder loses it) but `git restore core.md` inside it is
+// routine. A Claude project folder holds that project's memory and transcripts.
+// Checked against each resolved deletion target (not the raw text), so `cd ~/ai-rules && rm x` passes.
+const HOME = homedir().replaceAll('\\', '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const TARGET_ONLY = new RegExp(String.raw`^${HOME}/(?:ai-rules|LocalNotes|\.claude|\.codex)$|/\.claude/projects(?:/[^/]+)?$`, 'i');
 // 8 Nov 2026 overhaul: plain `git worktree remove`/`prune` are allowed (git refuses a dirty worktree and
-// the branch keeps its commits). Forced removal, moves and raw deletion of worktree folders stay blocked.
-const WORKTREE = /\.claude[/\\]+worktrees|\.codex[/\\]+worktrees|D:[/\\]+Worktrees|\/d\/Worktrees|git\s+worktree\s+(move|remove\s+[^;&|\n]*(-f\b|--force))/i;
+// the branch keeps its commits). Forced removal and moves stay blocked.
+const WORKTREE_GIT = /git\s+worktree\s+(move|remove\s+[^;&|\n]*(-f\b|--force))/i;
 const SHELL_SHAPED = /[Pp]ower[Ss]hell|[Bb]ash|[Ss]hell|[Ee]xec|[Tt]erminal|[Cc]ommand|FileSystem|[Pp]rocess|[Cc]omputer|[Mm]ove_file|[Dd]elete_file|[Dd]elete_directory|[Rr]emove_directory|[Rr]ename_file|[Ww]orktree/;
 // These browser/UI tool names are excluded from lexical disk-command inspection to avoid treating
 // page text as disk operations. Their actual terminal/execution capabilities need host-specific proof.
@@ -107,8 +116,10 @@ const REVERSIBLE = [[/git\s+worktree\s+(remove|prune)(?![^;&|\n]*(\s-f\b|--force
 // syntax error there, which made the advertised override unusable from the PowerShell tool.
 const OVERRIDE = /^\s*(CLAUDE_ALLOW_PROTECTED_DELETE=1\s|\$env:CLAUDE_ALLOW_PROTECTED_DELETE\s*=\s*["']?1["']?\s*;)/;
 
-const WORKTREE_REASON = 'BLOCKED: this command deletes or moves a git worktree. Worktree removal has destroyed in-use work on this machine twice (2026-08-21), because a sweeping session cannot tell which worktrees other live chats are holding. A worktree can hold unpushed branches or uncommitted work that exists nowhere else.';
-const PROTECTED_REASON = 'BLOCKED: this command deletes or moves protected work — Ward Flow source, tests, branches, handover and decision documents, Care Plan material, the standing rules, the memory store, or the backups. Unpushed branches and local-only documents have no remote copy to restore from. Older handover documents are protected too: they are the cold-start record of every decision the owner has made.';
+const WORKTREE_REASON = 'BLOCKED: this command deletes or moves a whole git worktree or repository checkout (or a folder of them), or force-removes a worktree. Worktree removal has destroyed in-use work on this machine twice (2026-08-21), because a sweeping session cannot tell which worktrees other live chats are holding. A worktree can hold unpushed branches or uncommitted work that exists nowhere else. Deleting or moving individual files inside a checkout is allowed; plain `git worktree remove <path>` is allowed (git refuses a dirty worktree).';
+const PROTECTED_REASON = 'BLOCKED: this command deletes or moves a protected root: Josh\'s Backups, D:/secrets, D:/Backups, D:/Archive, a Claude memory folder, BasicMemory, the rule master (ai-rules, global-rules.md), or a local-only folder with no git copy (D:/Ward Flow, D:/Ward-Flow-Mockups, D:/CarePlanHandoff). These have no remote copy to restore from.';
+const BRANCH_REASON = 'BLOCKED: this deletes a branch whose commits exist on no other branch or remote (or the hook could not confirm that they do). Unpushed commits deleted with the branch are unrecoverable in practice. Push the branch first, or for a remote branch run `git fetch` and make sure its commits are on another branch.';
+const DISCARD_REASON = 'BLOCKED: this git command would throw away uncommitted work (git clean with files to remove, reset --hard with local changes, or a whole-folder checkout/restore over modified files), or the hook could not check. Commit, stash or back up the changes first. Restoring a single named file is allowed.';
 const OVERRIDE_NOTE = ' Ask the user before deleting any of this, and say exactly what would be lost. If they explicitly approve, re-run the command prefixed with CLAUDE_ALLOW_PROTECTED_DELETE=1 (in PowerShell: $env:CLAUDE_ALLOW_PROTECTED_DELETE=1; ) — never by editing or disabling this hook. THE OVERRIDE MUST BE THE VERY FIRST TOKEN OF THE COMMAND: the check is anchored, so a leading "cd ...;" defeats it and the refusal repeats. Use an absolute path instead of cd-ing first. If this is inert test or example text rather than a real deletion, save it in a test file and run that file instead of passing it inline; do not use the override for that.';
 
 const lines = text => text.split(/\r?\n/);
@@ -229,7 +240,7 @@ export function protectDecision(raw) {
   }
   const envelopeDeny = executionEnvelopeDecision(payload);
   if (envelopeDeny) return envelopeDeny;
-  if (!raw.includes('\\u') && !raw.includes('\\U') && (!DESTRUCTIVE_STEM.test(raw) || !PROTECTED_STEM.test(raw))) return null;
+  if (!raw.includes('\\u') && !raw.includes('\\U') && !DESTRUCTIVE_STEM.test(raw)) return null;
   const rawToolName = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_name ?? payload.toolName) : undefined;
   const rawToolInput = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_input ?? payload.toolInput) : undefined;
   const parsed = present(rawToolName) && rawToolName !== '';
@@ -280,6 +291,8 @@ export function protectDecision(raw) {
   }
   // These are executable source fragments, so do not pass them through prose stripping.
   scan += '\n' + executable;
+  // The structural checks need git's own -C folder, so they read the text before option normalising.
+  const scanForStructure = scan;
   scan = perLine(scan, line => line.replace(GIT_OPTIONS, 'git '));
   const gitNormalised = scan;
   for (const [re, to] of REVERSIBLE) {
@@ -288,8 +301,285 @@ export function protectDecision(raw) {
   }
   if (!anyLine(scan, DESTRUCTIVE) && !(structured && anyLine(scan, STRUCTURED_DESTRUCTIVE))) return null;
 
-  const scope = [commandText, gitNormalised, toolCwd, structured ? '' : sessionCwd].join('\n');
-  if (anyLine(scope, WORKTREE)) return WORKTREE_REASON + OVERRIDE_NOTE;
-  if (anyLine(scope, PROTECTED) || anyLine(`${commandText}\n${gitNormalised}`, TARGET_ONLY)) return PROTECTED_REASON + OVERRIDE_NOTE;
+  if (anyLine(gitNormalised, WORKTREE_GIT)) return WORKTREE_REASON + OVERRIDE_NOTE;
+  // Protected roots count when the command names them or the tool's own folder is inside them.
+  // The session folder alone never makes a command protected (17 Nov 2026).
+  const named = [commandText, gitNormalised, toolCwd].join('\n');
+  if (anyLine(named, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
+  // Relative paths resolve against the tool's folder, else the session folder.
+  const base = toolCwd.split('\n')[0] || sessionCwd;
+  if (structured) {
+    for (const value of stringValues(rawToolInput)) {
+      const deny = targetDecision(value, base);
+      if (deny) return deny + OVERRIDE_NOTE;
+    }
+    return null;
+  }
+  const deny = structuralDecision(scanForStructure, base, shell, 0);
+  return deny ? deny + OVERRIDE_NOTE : null;
+}
+
+// ---- Structural checks (17 Nov 2026) -------------------------------------------------------------
+// Tokenise one shell command line into segments without evaluating anything. Quotes group words;
+// separators inside quotes are data. In Bash a backslash escapes the next character except before a
+// letter or digit (kept literal so a Windows path such as D:\Worktrees\x stays recognisable).
+function segments(text, shell) {
+  // Each segment records whether it reads a pipe from the previous one (`a | b`, not `a || b`).
+  const out = []; let tokens = [], token = '', quote = '', has = false, piped = false;
+  const flush = () => { if (has) { tokens.push(token); token = ''; has = false; } };
+  const end = () => { flush(); if (tokens.length) { tokens.piped = piped; out.push(tokens); tokens = []; } };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (shell === 'powershell' && c === '`' && quote !== "'") { token += text[++i] ?? ''; has = true; continue; }
+    if (shell !== 'powershell' && c === '\\' && quote !== "'") {
+      const next = text[i + 1] ?? '';
+      if (/[A-Za-z0-9]/.test(next) || (quote === '"' && !/[$`"\\]/.test(next))) { token += c; has = true; continue; }
+      token += next; i++; has = true; continue;
+    }
+    if (quote) { if (c === quote) quote = ''; else token += c; continue; }
+    if (c === '"' || c === "'") { quote = c; has = true; continue; }
+    if (/[;&|\n(){}]/.test(c)) { end(); piped = c === '|' && text[i + 1] !== '|' && text[i - 1] !== '|'; continue; }
+    if (/\s/.test(c)) { flush(); continue; }
+    token += c; has = true;
+  }
+  end();
+  return out;
+}
+
+const WRAPPERS = new Set(['sudo', 'command', 'exec', 'then', 'do', 'if', 'else', 'elif', 'time', 'nohup', 'env', '&', '.', 'call']);
+const CD = new Set(['cd', 'set-location', 'sl', 'pushd', 'chdir', 'push-location']);
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'powershell', 'pwsh', 'cmd']);
+
+function structuralDecision(text, base, shell, depth) {
+  if (depth > 2) return null;
+  // Delete calls written as code ([IO.Directory]::Delete('x'), shutil.rmtree, fs.rmSync) can span
+  // several shell segments, so their whole line is searched for absolute paths.
+  for (const line of lines(text)) {
+    if (!CODE_DELETE.test(line)) continue;
+    for (const candidate of line.match(EMBEDDED_PATH) ?? []) { const deny = targetDecision(candidate, base); if (deny) return deny; }
+  }
+  let cwd = base, pipeline = [];
+  for (const tokens of segments(text, shell)) {
+    // Paths named earlier in the same pipeline reach a later deleting command (`ls x | xargs rm -rf`).
+    if (!tokens.piped) pipeline = [];
+    const upstream = pipeline;
+    pipeline = [...pipeline, ...tokens.filter(t => !t.startsWith('-')), ...(tokens.join(' ').match(EMBEDDED_PATH) ?? [])].slice(-64);
+    let i = 0;
+    while (i < tokens.length && (WRAPPERS.has(tokens[i].toLowerCase()) || /^\w+=/.test(tokens[i]) || /^\$env:\w+=/i.test(tokens[i]))) i++;
+    if (i >= tokens.length) continue;
+    const program = path.win32.basename(path.posix.basename(tokens[i])).toLowerCase().replace(/\.exe$/, '');
+    const args = tokens.slice(i + 1);
+    if (CD.has(program)) { const target = args.find(t => !t.startsWith('-')); if (target) cwd = absolutePath(target, cwd) ?? cwd; continue; }
+    if (program === 'git') { const deny = gitDecision(args, cwd); if (deny) return deny; continue; }
+    if (SHELLS.has(program)) {
+      const at = args.findIndex(t => ['-c', '-command', '/c', '/k'].includes(t.toLowerCase()));
+      if (at >= 0) {
+        const deny = structuralDecision(args.slice(at + 1).join(' '), cwd, ['powershell', 'pwsh'].includes(program) ? 'powershell' : 'bash', depth + 1);
+        if (deny) return deny;
+        continue;
+      }
+    }
+    const line = tokens.slice(i).join(' ');
+    if (!DESTRUCTIVE.test(line)) continue;
+    const targets = deletionTargets(program, args, line);
+    if (tokens.piped) targets.push(...upstream);
+    // A target held in a variable cannot be resolved: consider every absolute path in the request.
+    if (args.some(a => /\$|%\w+%|\{\}/.test(a))) targets.push(...(text.match(EMBEDDED_PATH) ?? []));
+    for (const candidate of targets) {
+      const deny = targetDecision(candidate, cwd);
+      if (deny) return deny;
+    }
+  }
+  return null;
+}
+
+function targetDecision(candidate, cwd) {
+  const p = absolutePath(candidate, cwd)?.replace(/\/+$/, '');
+  // A relative target (`cd D:/secrets && rm a.txt`) is checked after it is resolved, too.
+  if (p && (TARGET_ONLY.test(p) || PROTECTED.test(p))) return PROTECTED_REASON;
+  return isCheckoutRoot(candidate, cwd) ? WORKTREE_REASON : null;
+}
+
+// Paths a deleting/moving command may act on: its plain arguments plus absolute paths written inside
+// code (e.g. node -e "fs.rmSync('D:/Worktrees/x')"). `find` acts on its start folder only when no
+// filter narrows what it deletes.
+const EMBEDDED_PATH = /(?:[A-Za-z]:[\\/]|\/(?:mnt\/)?[a-z]\/|~[\\/])[^\s"'`;&|,()<>[\]{}]*|\.(?:claude|codex)[\\/]+worktrees[^\s"'`;&|,()<>[\]{}]*/g;
+const CODE_DELETE = /\[(?:System\.)?IO\.(?:Directory|File)\]::(?:Delete|Move)|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|rimraf|shutil\.move|os\.(?:remove|rename|unlink|rmdir)/i;
+function deletionTargets(program, args, line) {
+  let plain = args.filter(a => a && !/^-/.test(a));
+  if (program === 'find') {
+    if (args.some(a => /^-(?:i?name|i?path|i?regex|type|mtime|mmin|newer|size|empty|wholename)$/.test(a))) return [];
+    plain = args.slice(0, Math.max(0, args.findIndex(a => a.startsWith('-')))).filter(Boolean);
+    if (!args.some(a => a.startsWith('-'))) plain = args;
+  }
+  return [...new Set([...plain, ...(line.match(EMBEDDED_PATH) ?? [])])].slice(0, 64);
+}
+
+function stringValues(value, out = [], depth = 0) {
+  if (depth > 6 || out.length > 64) return out;
+  if (typeof value === 'string') out.push(value);
+  else if (value && typeof value === 'object') for (const item of Object.values(value)) stringValues(item, out, depth + 1);
+  return out;
+}
+
+const TEMP_PATH = /(?:^|\/)(?:temp|tmp)(?:\/|$)/i;
+// A worktree container (D:/Worktrees, D:/Repos, ~/.claude/worktrees, ~/.codex/worktrees) or a folder
+// directly inside one. Matched even when the path does not exist, so the check needs no disk state.
+// Codex keeps each checkout one level deeper (~/.codex/worktrees/<id>/<repo>).
+const ROOT_SHAPE = /^[A-Za-z]:\/(?:Worktrees|Repos)(?:\/[^/]+)?$|\/\.claude\/worktrees(?:\/[^/]+)?$|\/\.codex\/worktrees(?:\/[^/]+){0,2}$/i;
+
+// Resolve a literal path argument to an absolute Windows path with forward slashes, or null when it
+// is not a plain literal (variables, substitutions) or a relative path has no folder to resolve from.
+function absolutePath(value, cwd) {
+  if (typeof value !== 'string' || !value || value.length > 1024) return null;
+  let p = value.trim();
+  if (/%[0-9A-Fa-f]{2}/.test(p)) { try { p = decodeURIComponent(p); } catch {} }
+  const home = homedir().replaceAll('\\', '/');
+  p = p.replace(/^(?:~|\$HOME|\$env:USERPROFILE|%USERPROFILE%)(?=[\\/]|$)/i, home);
+  if (/[$`%]/.test(p) || p.includes('\n')) return null;
+  p = p.replaceAll('\\', '/');
+  const mount = /^\/(?:mnt\/)?([a-zA-Z])(?:\/|$)(.*)$/.exec(p);
+  if (mount) p = `${mount[1].toUpperCase()}:/${mount[2]}`;
+  if (/^[A-Za-z]:\//.test(p)) return path.win32.resolve(p).replaceAll('\\', '/');
+  if (/^[A-Za-z]:/.test(p) || p.startsWith('/')) return null; // drive-relative or unknown POSIX root
+  const from = absolutePath(cwd, null);
+  return from ? path.win32.resolve(from, p).replaceAll('\\', '/') : null;
+}
+
+const hasGit = dir => { try { return existsSync(`${dir}/.git`); } catch { return false; } };
+// True when the path is a whole checkout (it holds .git), a folder of checkouts, or a worktree container.
+function isCheckoutRoot(value, cwd) {
+  let candidate = value;
+  // A bare "everything" glob acts on the folder itself.
+  if (/(?:^|[\\/])(?:\*|\.\*|\*\.\*)$/.test(candidate)) candidate = candidate.replace(/[\\/]?(?:\*|\.\*|\*\.\*)$/, '') || '.';
+  if (/[*?[]/.test(candidate)) return false;
+  const p = absolutePath(candidate, cwd)?.replace(/\/+$/, '');
+  if (!p || /^[A-Za-z]:$/.test(p)) return !!p; // a whole drive
+  let stat = null;
+  try { stat = statSync(p); } catch {}
+  if (ROOT_SHAPE.test(p) && !stat?.isFile()) return true;
+  if (!stat?.isDirectory() || TEMP_PATH.test(p)) return false;
+  if (hasGit(p)) return true;
+  try {
+    let seen = 0;
+    for (const entry of readdirSync(p, { withFileTypes: true })) {
+      if (++seen > 500) break;
+      if (entry.isDirectory() && hasGit(`${p}/${entry.name}`)) return true;
+    }
+  } catch {}
+  return false;
+}
+
+function gitRead(dir, args, timeout = 5000) {
+  try {
+    return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout, maxBuffer: 1_000_000,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' } });
+  } catch { return null; }
+}
+
+// Commits on the branch that no other local branch and no remote-tracking ref holds.
+function localBranchAtRisk(dir, name) {
+  if (!dir || gitRead(dir, ['rev-parse', '--git-dir']) === null) return true;
+  const branch = name.replace(/^refs\/heads\//, '');
+  if (gitRead(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]) === null) return false; // nothing to lose
+  const count = gitRead(dir, ['rev-list', '--count', `refs/heads/${branch}`, '--not', '--remotes', `--exclude=${branch}`, '--branches']); // --exclude takes the name without refs/heads/
+  return count === null || Number(count.trim()) !== 0;
+}
+
+// The remote branch's CURRENT tip (one live ls-remote) must be held locally and reachable from another
+// branch or remote-tracking ref. A branch already gone from the remote has nothing to lose.
+function remoteBranchAtRisk(dir, remote, name) {
+  if (!dir || !remote) return true;
+  const branch = name.replace(/^refs\/heads\//, '');
+  const listing = gitRead(dir, ['ls-remote', remote, `refs/heads/${branch}`], 20000);
+  if (listing === null) return true;
+  const sha = listing.split(/\r?\n/).map(l => l.split('\t')).find(([, ref]) => ref === `refs/heads/${branch}`)?.[0];
+  if (!sha) return false;
+  if (!/^[0-9a-f]{40}$/.test(sha) || gitRead(dir, ['cat-file', '-e', `${sha}^{commit}`]) === null) return true;
+  const count = gitRead(dir, ['rev-list', '--count', sha, '--not', `--exclude=${remote}/${branch}`, '--remotes', '--branches']);
+  return count === null || Number(count.trim()) !== 0;
+}
+
+// A checkout/restore over a folder, glob or the whole tree, when those paths have modified files.
+function pathspecDiscards(dir, specs) {
+  if (!dir) return true;
+  const wide = specs.some(s => /^(?:\.|\.\/|:\/|:\/\*|\*)$/.test(s) || /[*?[]/.test(s) || s.startsWith(':(') ||
+    (() => { try { return statSync(absolutePath(s, dir) ?? '').isDirectory(); } catch { return false; } })());
+  if (!wide) return false;
+  const status = gitRead(dir, ['status', '--porcelain', '--untracked-files=no', '--', ...specs]);
+  return status === null || status.trim() !== '';
+}
+
+const SHORT_FLAGS = f => /^-[A-Za-z]+$/.test(f);
+function gitDecision(args, cwd) {
+  let i = 0, dir = cwd;
+  while (i < args.length && args[i].startsWith('-')) {
+    const a = args[i];
+    if (a === '-C') { dir = absolutePath(args[i + 1] ?? '', dir); i += 2; continue; }
+    if (a.startsWith('-C') && a.length > 2) { dir = absolutePath(a.slice(2), dir); i++; continue; }
+    if (['-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--exec-path'].includes(a)) { i += 2; continue; }
+    i++;
+  }
+  const sub = args[i], rest = args.slice(i + 1);
+  const flags = rest.filter(a => a.startsWith('-')), plain = rest.filter(a => !a.startsWith('-'));
+  if (sub === 'worktree') {
+    if (rest[0] === 'move' || (rest[0] === 'remove' && rest.some(a => a === '--force' || (SHORT_FLAGS(a) && a.includes('f'))))) return WORKTREE_REASON;
+    return null;
+  }
+  if (sub === 'branch') {
+    const deleting = flags.some(f => f === '--delete' || (SHORT_FLAGS(f) && /[dD]/.test(f)));
+    if (!deleting || flags.some(f => f === '--remotes' || (SHORT_FLAGS(f) && f.includes('r')))) return null; // -r: tracking refs only
+    return plain.some(name => localBranchAtRisk(dir, name)) ? BRANCH_REASON : null;
+  }
+  if (sub === 'update-ref' && rest.includes('-d')) {
+    const ref = plain[0] ?? '';
+    return ref.startsWith('refs/heads/') && localBranchAtRisk(dir, ref) ? BRANCH_REASON : null;
+  }
+  if (sub === 'push') {
+    const deleting = flags.some(f => f === '--delete' || f === '-d');
+    const colon = plain.slice(1).filter(a => a.startsWith(':') && a.length > 1);
+    if (!deleting && !colon.length) return null;
+    const [remote, ...refs] = plain;
+    const branches = deleting ? refs : colon.map(a => a.slice(1));
+    if (!branches.length) return null;
+    return branches.some(b => remoteBranchAtRisk(dir, remote, b)) ? BRANCH_REASON : null;
+  }
+  if (sub === 'clean') {
+    if (!flags.some(f => f === '--force' || (SHORT_FLAGS(f) && f.includes('f')))) return null;
+    if (!dir) return DISCARD_REASON;
+    const dry = ['clean', '-n'];
+    for (let k = 0; k < rest.length; k++) {
+      const a = rest[k];
+      if (a === '-e' || a === '--exclude') { dry.push(a, rest[++k] ?? ''); continue; }
+      if (a.startsWith('--exclude=')) { dry.push(a); continue; }
+      if (SHORT_FLAGS(a)) { for (const letter of a.slice(1)) if ('dxX'.includes(letter)) dry.push(`-${letter}`); continue; }
+      if (a.startsWith('-')) continue;
+      dry.push(a);
+    }
+    const out = gitRead(dir, dry); // dry run: lists exactly what clean would remove
+    return out === null || out.trim() !== '' ? DISCARD_REASON : null;
+  }
+  if (sub === 'reset') {
+    if (!rest.includes('--hard')) return null;
+    if (!dir) return DISCARD_REASON;
+    const status = gitRead(dir, ['status', '--porcelain', '--untracked-files=no']);
+    return status === null || status.trim() !== '' ? DISCARD_REASON : null;
+  }
+  if (sub === 'checkout') {
+    const dash = rest.indexOf('--');
+    const specs = dash >= 0 ? rest.slice(dash + 1) : (plain.length && plain.every(a => a === '.' || a === ':/') ? plain : null);
+    return specs?.length && pathspecDiscards(dir, specs) ? DISCARD_REASON : null;
+  }
+  if (sub === 'restore') {
+    if (rest.some(a => a === '--staged' || a === '-S') && !rest.some(a => a === '--worktree' || a === '-W')) return null;
+    const specs = [];
+    for (let k = 0; k < rest.length; k++) {
+      const a = rest[k];
+      if (a === '-s' || a === '--source') { k++; continue; }
+      if (a.startsWith('-')) continue;
+      specs.push(a);
+    }
+    return specs.length && pathspecDiscards(dir, specs) ? DISCARD_REASON : null;
+  }
   return null;
 }

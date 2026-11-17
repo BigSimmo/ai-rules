@@ -28,7 +28,7 @@ Prefer a short excerpt or a link over a full log. If the work has changed since 
 
 ## Never
 - Invent or tidy output to fit a template. No receipt means "not verified".
-- Include patient data, secrets, full sign-in status output, unrelated mail or bulk logs. If removing them destroys the meaning, say safe evidence cannot be shared and give a minimal status.
+- Include secrets, full sign-in status output, unrelated mail or bulk logs. If removing them destroys the meaning, say safe evidence cannot be shared and give a minimal status.
 - Create a new ledger or exporter. Keep proof in the existing task folder.
 - Treat an old green check as current, or a rendered report as delivered.
 

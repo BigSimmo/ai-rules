@@ -10,7 +10,8 @@ const {protectDecision}=await import(pathToFileURL(path.join(root,'protect-ward-
 const {assessBoundary}=await import(pathToFileURL(path.join(root,'ward-host-hooks.mjs')));
 const payload=(tool,input)=>({tool_name:tool,tool_input:input,cwd:'C:/synthetic/ward-flow'});
 const guard=input=>protectDecision(typeof input==='string'?input:JSON.stringify(input));
-const deletion='Remove-Item -LiteralPath C:/synthetic/ward-flow/source.ts';
+// 17 Nov 2026: a file inside a Ward checkout is no longer protected, so the fixture names a protected root.
+const deletion='Remove-Item -LiteralPath D:/secrets/synthetic-source.ts';
 const shell=cmd=>payload('exec_command',{cmd});
 const identity=()=>({known:true,ward:true,dedicated:true});
 const boundary=cmd=>assessBoundary(shell(cmd),'codex',{identity,environment:{}});
@@ -29,7 +30,7 @@ test('known execution retains matching command aliases',()=>assert.equal(guard(p
 for(const field of ['command','script','cmd','code','powershell']) test('compatible executable field '+field+' remains inspected',()=>{
  assert.equal(guard(payload('PowerShell',{[field]:'Get-Location',shell:'powershell'})),null);
  assert.ok(guard(payload('PowerShell',{[field]:deletion,shell:'powershell'})));
- assert.ok(assessBoundary(payload('PowerShell',{[field]:'git push origin HEAD',shell:'powershell'}),'codex',{identity,environment:{}}));
+ assert.ok(assessBoundary(payload('PowerShell',{[field]:'git push origin main',shell:'powershell'}),'codex',{identity,environment:{}}));
 });
 test('shell metadata alone cannot replace executable source',()=>assert.ok(guard(payload('exec_command',{shell:'powershell'}))));
 test('snake_case tool and input retain existing nullish priority',()=>{

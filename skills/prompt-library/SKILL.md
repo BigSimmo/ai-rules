@@ -1,6 +1,6 @@
 ---
 name: prompt-library
-description: Use when the user asks to store a prompt, save a prompt, add to prompt library, perfect and save a prompt, update a saved prompt, find or recall a saved prompt, or invokes /store-prompt, including messy clinical, coding, or cross-agent prompts, or when tempted to save prompts to ad-hoc pages or skip sanitization.
+description: Use when the user asks to store a prompt, save a prompt, add to prompt library, perfect and save a prompt, update a saved prompt, find or recall a saved prompt, or invokes /store-prompt, including messy clinical, coding, or cross-agent prompts, or when tempted to save prompts to ad-hoc pages or skip secret stripping.
 ---
 
 # Prompt Library
@@ -25,10 +25,10 @@ If the user asks to save a named prompt without pasting its body (e.g., *"Save m
 
 ## The 5-Stage Capture Pipeline
 
-### Stage 1: Sanitize PHI & Secrets (Hard Gate)
-1. Scan input for patient identifiers (names, UMRNs, DOBs, addresses, patient-linked hospital sites), API keys, tokens, passwords, and private URLs/credentials.
-2. Replace clinical/private specifics with explicit `{{PLACEHOLDER}}` variables or synthetic examples. Strip credentials completely (never leave real or sample keys inside stored prompts or comments).
-3. If the user insists on storing unredacted PHI or live secrets, **refuse storage and stop**.
+### Stage 1: Strip Secrets (Hard Gate)
+1. Scan input for API keys, tokens, passwords and credentials. Clinical and patient content may be stored as Josh provides it.
+2. Use `{{PLACEHOLDER}}` variables where they make the prompt reusable. Strip credentials completely (never leave real or sample keys inside stored prompts or comments).
+3. If the user insists on storing live secrets, **refuse storage and stop**.
 4. Run a final pre-write scan on both the Notion payload and Supermemory card before any write tool executes.
 
 ### Stage 2: Recall Notion + Supermemory
@@ -84,7 +84,7 @@ Set the page title in the `Prompt` database property; do not repeat `# Title` in
 
 ## Red Flags — STOP and Fix Before Writing
 
-- Real patient name, UMRN, DOB, address, or API key (`sk-...`, token) anywhere in the payload
+- An API key (`sk-...`) or token anywhere in the payload
 - Full prompt text or code snippet inside the Supermemory payload
 - Triple-backtick outer fence wrapping a prompt that contains ` ``` `
 - HTML `<details>` or `# Title` heading inside the Notion page body

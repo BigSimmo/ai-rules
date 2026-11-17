@@ -1,0 +1,134 @@
+// 17 Nov 2026 narrowing of the deletion guard and the Ward Flow fetch/push blocks.
+//   node --test test-hook-narrowing.mjs
+// Synthetic data only. Commands below are inert strings handed to the guard; the only git commands
+// run are this file's own set-up of throwaway repositories in the system temp folder.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { protectDecision } from './protect-ward-flow.mjs';
+import { assessBoundary } from './ward-host-hooks.mjs';
+
+const hook = fileURLToPath(new URL('./run-ward-shell-hook.mjs', import.meta.url));
+const guard = (command, cwd = 'C:/Temp', tool = 'Bash') => protectDecision(JSON.stringify({ tool_name: tool, tool_input: { command }, cwd })) ? 'deny' : 'allow';
+const wardIdentity = () => ({ ward: true, dedicated: true, known: true, repository: 'BigSimmo/Ward-Flow' });
+const boundary = (command, host = 'claude', tool = 'Bash') => assessBoundary({ tool_name: tool, tool_input: { command }, cwd: 'C:/synthetic/ward' }, host, { identity: wardIdentity, repositoryIdentity: wardIdentity, environment: {} }) ? 'deny' : 'allow';
+
+// ---- deletion guard: paths ---------------------------------------------------------------------
+test('ordinary file deletes inside a worktree pass; whole worktrees do not', () => {
+  for (const [command, want, cwd] of [
+    ['rm D:/Worktrees/x/file.txt', 'allow'],
+    ['rm -f notes.md', 'allow', 'D:/Worktrees/x'],
+    ['Remove-Item D:\\Worktrees\\x\\a.ts', 'allow'],
+    ['mv D:/Worktrees/x/a.ts D:/Worktrees/x/b.ts', 'allow'],
+    ['rm -rf D:/Worktrees/x', 'deny'],
+    ['rm -rf D:/Worktrees/x/', 'deny'],
+    ['rm -rf /d/Worktrees/x', 'deny'],
+    ['Remove-Item -Recurse -Force D:\\Worktrees\\x', 'deny'],
+    ['mv D:/Worktrees/x D:/Elsewhere/x', 'deny'],
+    ['rm -rf C:/Users/joshs/.claude/worktrees/x', 'deny'],
+    ['git worktree remove --force D:/Worktrees/x', 'deny'],
+    ['git worktree move D:/Worktrees/x D:/Worktrees/y', 'deny'],
+    ['git worktree remove D:/Worktrees/x', 'allow'],
+    ['rm -rf D:/Worktrees', 'deny'],
+    ['printf "%s" D:/Worktrees/x | xargs rm -rf', 'deny'],
+    ['for d in D:/Worktrees/*; do rm -rf "$d"; done', 'deny'],
+  ]) assert.equal(guard(command, cwd, /^Remove-Item/.test(command) ? 'PowerShell' : 'Bash'), want, command);
+});
+test('protected roots stay blocked by name, never by session folder alone', () => {
+  for (const command of ['rm -rf C:/Users/joshs/Backups/claude-work/x', 'rm D:/secrets/a.env', 'rm -rf C:/Users/joshs/ai-rules',
+    'rm C:/Users/joshs/.claude/projects/C--Dev-Apps-Forms/memory/MEMORY.md', 'rm -rf C:/Users/joshs/LocalNotes/BasicMemory',
+    'rm C:/Users/joshs/ai-rules/global-rules.md', 'rm -rf "D:/Ward Flow"', 'rm -rf D:/CarePlanHandoff', 'rm -rf D:/Archive/x'])
+    assert.equal(guard(command), 'deny', command);
+  assert.equal(guard('rm a.env', 'D:/secrets'), 'deny', 'relative target resolved into D:/secrets');
+  assert.equal(guard('rm tmp-output.txt', 'C:/Users/joshs/ai-rules'), 'allow', 'ordinary file in ai-rules');
+  assert.equal(guard('cd C:/Users/joshs/ai-rules && rm tmp-output.txt'), 'allow', 'cd into ai-rules is not a target');
+});
+
+// ---- deletion guard: git state -----------------------------------------------------------------
+const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+  env: { ...process.env, GIT_AUTHOR_NAME: 'Synthetic', GIT_AUTHOR_EMAIL: 'synthetic@example.invalid', GIT_COMMITTER_NAME: 'Synthetic', GIT_COMMITTER_EMAIL: 'synthetic@example.invalid' } });
+function fixture(t) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'hook-narrowing-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const remote = path.join(root, 'remote.git'), repo = path.join(root, 'repo');
+  execFileSync('git', ['init', '-q', '--bare', remote]);
+  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+  writeFileSync(path.join(repo, 'a.txt'), 'one\n');
+  git(repo, 'add', 'a.txt'); git(repo, 'commit', '-q', '-m', 'one');
+  git(repo, 'remote', 'add', 'origin', remote); git(repo, 'push', '-q', 'origin', 'main');
+  return { repo: repo.replaceAll('\\', '/'), remote };
+}
+test('branch deletion is blocked only when the branch holds commits found nowhere else', t => {
+  const { repo } = fixture(t);
+  git(repo, 'branch', 'merged');
+  git(repo, 'checkout', '-q', '-b', 'unpushed');
+  writeFileSync(path.join(repo, 'b.txt'), 'two\n'); git(repo, 'add', 'b.txt'); git(repo, 'commit', '-q', '-m', 'two');
+  git(repo, 'checkout', '-q', 'main');
+  assert.equal(guard('git branch -D merged', repo), 'allow');
+  assert.equal(guard('git branch -d merged', repo), 'allow');
+  assert.equal(guard('git branch -D missing-branch', repo), 'allow');
+  assert.equal(guard('git branch -D unpushed', repo), 'deny');
+  assert.equal(guard(`git -C ${repo} branch -D unpushed`), 'deny');
+  git(repo, 'push', '-q', 'origin', 'unpushed');
+  assert.equal(guard('git branch -D unpushed', repo), 'allow', 'pushed now');
+});
+test('remote branch deletion is blocked only when its live tip is held nowhere else', t => {
+  const { repo } = fixture(t);
+  git(repo, 'push', '-q', 'origin', 'main:merged-remote');
+  git(repo, 'checkout', '-q', '-b', 'solo');
+  writeFileSync(path.join(repo, 'c.txt'), 'three\n'); git(repo, 'add', 'c.txt'); git(repo, 'commit', '-q', '-m', 'three');
+  git(repo, 'push', '-q', 'origin', 'solo');
+  git(repo, 'checkout', '-q', 'main'); git(repo, 'branch', '-D', 'solo'); git(repo, 'fetch', '-q', 'origin');
+  assert.equal(guard('git push origin --delete merged-remote', repo), 'allow');
+  assert.equal(guard('git push origin :merged-remote', repo), 'allow');
+  assert.equal(guard('git push origin --delete gone-already', repo), 'allow');
+  assert.equal(guard('git push origin --delete solo', repo), 'deny');
+});
+test('clean / reset --hard / whole-tree restore are blocked only when they would discard work', t => {
+  const { repo } = fixture(t);
+  for (const command of ['git reset --hard', 'git clean -fd', 'git restore .', 'git checkout -- .']) assert.equal(guard(command, repo), 'allow', `clean tree: ${command}`);
+  writeFileSync(path.join(repo, 'untracked.txt'), 'x\n');
+  assert.equal(guard('git clean -fd', repo), 'deny');
+  assert.equal(guard('git clean -fdx', repo), 'deny');
+  assert.equal(guard('git reset --hard', repo), 'allow', 'untracked files survive reset --hard');
+  writeFileSync(path.join(repo, 'a.txt'), 'changed\n');
+  for (const command of ['git reset --hard', 'git restore .', 'git checkout -- .', 'git checkout .']) assert.equal(guard(command, repo), 'deny', command);
+  assert.equal(guard('git restore a.txt', repo), 'allow', 'restoring one named file');
+  assert.equal(guard('git restore --staged .', repo), 'allow', 'unstaging only');
+});
+
+// ---- Ward boundary -----------------------------------------------------------------------------
+test('Ward Flow: reads, feature pushes and PR creation pass; main, force and merge stay blocked', () => {
+  for (const host of ['claude', 'codex']) {
+    for (const [command, want] of [
+      ['git fetch origin', 'allow'], ['git pull', 'allow'], ['git ls-remote origin', 'allow'], ['git remote update', 'allow'],
+      ['git clone https://github.com/BigSimmo/Ward-Flow.git', 'allow'], ['gh pr view 3', 'allow'], ['gh pr checks 3', 'allow'],
+      ['git push origin feature/x', 'allow'], ['git push -u origin HEAD', 'allow'], ['gh pr create --fill', 'allow'], ['gh pr ready 3', 'allow'],
+      ['git push origin main', 'deny'], ['git push origin HEAD:master', 'deny'], ['git push --force origin feature/x', 'deny'],
+      ['git push --force-with-lease origin feature/x', 'deny'], ['git push origin +feature/x', 'deny'], ['bash -c "git push origin main"', 'deny'],
+      ['gh pr merge 3 --squash', 'deny'], ['WARD_ALLOW_PUSH=1 gh pr merge 3 --squash', 'allow'], ['gh api repos/BigSimmo/Ward-Flow/issues', 'deny'],
+      ['supabase db push', 'deny'], ['railway up', 'deny'], ['supabase db push --project-ref zakzoemeedfepxcstsou', 'deny'],
+    ]) assert.equal(boundary(command, host), want, `${host}: ${command}`);
+    assert.equal(assessBoundary({ tool_name: 'mcp__supabase__execute_sql', tool_input: { project_id: 'zakzoemeedfepxcstsou', query: 'select 1' }, cwd: 'C:/Temp' }, host, { identity: () => ({ ward: false }) }) ? 'deny' : 'allow', 'deny', `${host}: Supabase MCP on the Ward project`);
+  }
+});
+
+// ---- live entry point used by ~/.claude/settings.json ------------------------------------------
+test('the configured Claude hook command gives the same answers end to end', () => {
+  const run = (command, cwd, tool = 'Bash') => {
+    const r = spawnSync(process.execPath, [hook, 'guard', 'claude'], { input: JSON.stringify({ tool_name: tool, tool_input: { command }, cwd }), encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return /"permissionDecision":"deny"/.test(r.stdout) ? 'deny' : 'allow';
+  };
+  assert.equal(run('rm D:/Worktrees/x/file.txt', 'C:/Temp'), 'allow');
+  assert.equal(run('rm -rf D:/Worktrees/x', 'C:/Temp'), 'deny');
+  assert.equal(run('git fetch origin', 'D:/Repos/Ward-Flow'), 'allow');
+  assert.equal(run('git push origin feature/narrowing-test', 'D:/Repos/Ward-Flow'), 'allow');
+  assert.equal(run('git push origin main', 'D:/Repos/Ward-Flow'), 'deny');
+  assert.equal(run('git push --force origin feature/x', 'D:/Repos/Ward-Flow'), 'deny');
+  assert.equal(run('supabase db push', 'D:/Repos/Ward-Flow'), 'deny');
+});
