@@ -19,6 +19,14 @@ def build_command(kind, arg=None, limit=20, home=None, base=None):
         if arg not in (None, '--status'):
             raise ValueError("Alerts accepts only --status")
         return [sys.executable, str(base / 'alerts.py')] + ([arg] if arg else [])
+    if kind == "e2e-chat":
+        if arg is not None:
+            raise ValueError("This workflow accepts no arbitrary arguments")
+        return [
+            "C:/Users/joshs/Tools/OpenClaw/BrowserNode/runtime/node.exe",
+            str(base / "hosted_health.mjs"),
+            "--e2e-chat",
+        ]
     if kind in {"digest", "health"}:
         if arg is not None:
             raise ValueError("This workflow accepts no arbitrary arguments")
@@ -72,6 +80,7 @@ def main(argv=None):
     sub.add_parser("digest", help="Read existing bounded project/check metadata")
     sub.add_parser("brief", help="Print a source-hashed snapshot of canonical operating policy")
     sub.add_parser("health", help="Check local OpenClaw and execute one fixed harmless command")
+    sub.add_parser("e2e-chat", help="Opt-in synthetic Gateway chat round-trip probe (explicit manual run only)")
     alerts = sub.add_parser("alerts", help="Send deduplicated local exception alerts; no scheduler installed")
     alerts.add_argument('--status', action='store_true', help='Check without notification or cursor write')
     args = parser.parse_args(argv)
