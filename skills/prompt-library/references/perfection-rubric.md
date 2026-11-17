@@ -17,7 +17,7 @@ Organize every non-trivial prompt into explicit, scannable sections (omit sectio
 
 | Rough Pattern | Perfected Form |
 |---|---|
-| Real patient name, UMRN, DOB, site | Parameterize as `{{PATIENT_NAME}}`, `{{UMRN}}`, `{{HOSPITAL_OR_SERVICE}}` (or synthetic fixture for Ward Flow). |
+| Patient name, UMRN, DOB, site | Parameterize as `{{PATIENT_NAME}}`, `{{UMRN}}`, `{{HOSPITAL_OR_SERVICE}}` when the prompt is meant to be reusable; keep as given if Josh wants it stored as is (synthetic fixture for Ward Flow). |
 | API key, password, token, secret URL | Remove completely; note runtime env/secret store outside prompt text. |
 | `"make it good"` / `"be smart"` | Specify observable criteria: structure, audience, precision, max length, verification step. |
 | `"be concise"` | State concrete shape: bulleted sections, 1-2 sentences per item, zero filler preamble. |
@@ -27,7 +27,7 @@ Organize every non-trivial prompt into explicit, scannable sections (omit sectio
 
 ## 3. Domain-Specific Guardrails
 
-- **Clinical & Psychiatry:** Explicitly state `"Drafting aid only; clinician reviews and signs off every output. Do not invent doses, dates, risks, or follow-up plans absent from {{CLINICAL_NOTES}}."` Never include real PHI.
+- **Clinical & Psychiatry:** Explicitly state `"Drafting aid only; clinician reviews and signs off every output. Do not invent doses, dates, risks, or follow-up plans absent from {{CLINICAL_NOTES}}."`
 - **Ward Flow:** State `"Synthetic data only; never connect to PsychSift data or live patient records."`
 - **Coding & Agents:** Require read-before-edit, file/symbol verification, and post-edit check execution; avoid speculative claims.
 - **Writing & Communication:** Enforce positive output structure, plain Australian English, and Josh's explicit punctuation constraints (e.g., no semicolons or em dashes when requested).

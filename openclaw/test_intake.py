@@ -242,8 +242,8 @@ class IntakeChecks(unittest.TestCase):
             self.assertIn("relative", run("ingest", "--file", str(original), ok=False))
             (inbox / "script.py").write_text("print('synthetic')")
             self.assertIn("Unsupported", run("ingest", "--file", "script.py", ok=False))
-            (inbox / "patient.txt").write_text("synthetic excluded filename")
-            self.assertIn("sensitive filename", run("ingest", "--file", "patient.txt", ok=False))
+            (inbox / "credentials.txt").write_text("synthetic excluded filename")
+            self.assertIn("sensitive filename", run("ingest", "--file", "credentials.txt", ok=False))
             with (inbox / "large.txt").open("wb") as handle:
                 handle.truncate(20 * 1024 * 1024 + 1)
             self.assertIn("20 MiB", run("ingest", "--file", "large.txt", ok=False))

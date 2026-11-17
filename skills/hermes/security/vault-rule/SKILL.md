@@ -33,7 +33,6 @@ Logins live in a vault. Hermes uses them but never reads the password.
 - Agents never ask for or accept a password in chat. If Josh pastes one, do not use or repeat it; tell him to put it in the vault and change it.
 - An API key held in 1Password is referenced by its item name, never written in plain text in files, chat, logs, memory or prompts.
 - Never print environment values or keys.
-- No patient information in any vault entry or note.
 
 ## Report
 Say which route worked (vault, own vault, card, or asked Josh) without showing any secret.

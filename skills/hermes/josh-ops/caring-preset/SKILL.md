@@ -20,7 +20,7 @@ Josh starts a message with `/caring`, or names Caring Contacts as the project fo
 2. **Read first:** the repo's own instructions before editing.
 3. **Memory:** the Caring Contacts namespace (`caring_contacts_engineering`) only.
 4. **Helpers:** brief any subagent with "Caring Contacts only" and the repo path.
-5. **Data:** no real patient or contact information in code, tests, prompts, logs or chat. Synthetic examples only.
+5. **Data:** keep real patient or contact data out of committed code, tests and fixtures (use synthetic examples there). Working with real data at Josh's request is fine.
 
 ## Separation
 - Keep PsychSift, Ward Flow and Caring Contacts apart: no shared keys, files, branches or memory notes.

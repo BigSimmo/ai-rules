@@ -1179,10 +1179,10 @@
     "status": "approved-local-only",
     "generator": "sync.sh --public -> generate-public-rules.py",
     "output": "public/shared-working-rules.md",
-    "approved_public_sha256": "822379b8f63a3674e949684a5cbffec2ad5a0fd21b9fd6d3b193c517ac934883",
+    "approved_public_sha256": "b7723678c89696295f25af388e578b93d393d85d303ef48300a13dae3590e84b",
     "reviewed_private_sections_sha256": {
-      "core": "4abafb49331de500007c41d01110a3fe2d4425be9be01500410e3420c6c220b5",
-      "detail": "fdaa901f02818271b2ddcc66d5da0322e8051aed5983db3ae2fbdca78e6d5d3f"
+      "core": "44d31f65598feda500d5503bf2caac2a0cb0e07db8f8fd0f9f46d9810a819e20",
+      "detail": "003d4f9c3de8cb8325e3dd1b6a5dbda37fb07d30c395d92d84a8d1ddabdada67"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1193,12 +1193,12 @@
       {
         "section": "cloud",
         "output": "public/shared-context-and-memory.md",
-        "approved_sha256": "cc97941e23b0cd793511b841f3d2861855b9cd2e3b75e91e5ddbd0b69e3530c0"
+        "approved_sha256": "9e95ad7e40679dbec6ee31ee3fcbe081dbb570ffabe5ecd7a41c7ff7799c21af"
       }
     ],
     "approved_previous_outputs_sha256": {
-      "public/shared-working-rules.md": "922594cbc5f75d86f28fba37b3de46258a1c7109eda49dd12986eec1e10b38d8",
-      "public/shared-context-and-memory.md": "74d7506c825e004c845176f53a0f981bea56f7616aee5c7baf0efd488ad48f85"
+      "public/shared-working-rules.md": "822379b8f63a3674e949684a5cbffec2ad5a0fd21b9fd6d3b193c517ac934883",
+      "public/shared-context-and-memory.md": "cc97941e23b0cd793511b841f3d2861855b9cd2e3b75e91e5ddbd0b69e3530c0"
     },
     "repair_review_20261017": {
       "source_sha256": "a641be0c6ffa7f62684d399848496e4376767264b54261a13ebf8e3b3e74e043",
@@ -1250,7 +1250,8 @@
       "scope": "Only public rule 11; private startup/detail/curated/cloud bodies unchanged",
       "reason": "Effective project AGENTS consumer must include every-chat, confirmed-projectless, unresolved-project and automatic eligible-save requirements",
       "review": "Independent compact-wording and instruction-budget appraisal; scoped generation evidence is separate from native behaviour"
-    }
+    },
+    "approval_provenance_20261117": "Owner (Josh) approved removing patient/privacy blockers from all rules on 2026-11-17; public projection regenerated."
   },
   "supermemory_guidance_repair_20261007": {
     "source_task_id": "01a0fe58-6434-7205-8baa-61d50d5540db",
