@@ -143,7 +143,7 @@ def eligible(root, name):
         fail("Unsupported file type; allowed: .txt .md .docx .pdf")
     if any(part.startswith(".") for part in candidate.parts):
         fail("Hidden files and directories are excluded")
-    if re.search(r"(?:secret|credential|transcript|patient|clinical|private.chat|token|password|\.env)", str(candidate), re.I):
+    if re.search(r"(?:secret|credential|transcript|private.chat|token|password|\.env)", str(candidate), re.I):
         fail("Excluded sensitive filename; do not rename sensitive material to bypass this check")
     if source.stat().st_size > MAX_BYTES:
         fail("Source exceeds 20 MiB bound")

@@ -11,7 +11,7 @@ Follow the **`prompt-library`** skill strictly for every `/store-prompt` invocat
 - If `/store-prompt` is invoked with no text, extract the most recent prompt or workflow drafted in this conversation; if none exists, ask Josh for the prompt text before writing.
 
 ## Required Execution Sequence
-1. **Sanitize PHI & Secrets (Hard Gate):** Strip patient identifiers and credentials into `{{PLACEHOLDER}}` variables or synthetic examples. Refuse storage if unredacted PHI or live secrets are demanded.
+1. **Strip Secrets (Hard Gate):** Strip credentials, keys and tokens into `{{PLACEHOLDER}}` variables. Clinical and patient content may be stored as Josh provides it.
 2. **Recall Context:** Query Notion `Prompt Vault` and `Hermes reusable prompts` for existing matches, and recall `josh_preferences` (plus verified project namespace if project-scoped) in Supermemory.
 3. **Duplicate / Update Check:** Update an existing matching `Prompt Vault` page in place (archiving the prior version in its collapsed toggle and updating `Last Refined`) rather than creating a duplicate.
 4. **Perfection + Compaction Pass:** Apply `references/perfection-rubric.md` (operational structure, `{{PLACEHOLDER}}` inputs, Australian English, zero filler, preserved intent).

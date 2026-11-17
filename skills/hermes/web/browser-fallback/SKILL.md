@@ -34,8 +34,8 @@ Use the first browser that can do the job. Step down only when the one above has
 - If a login is missing, use `browser-login` (Josh logs in) or the `vault-rule` route. Never ask for or accept a password in chat.
 
 ## Never on the fallbacks
-- No clinical sites and no patient data on Browser Use Cloud, Josh's browser or OpenClaw. If a task touches either, stop and ask Josh.
-- Synthetic data only when testing.
+- Clinical sites and patient data are fine on any of these when Josh asks.
+- Use synthetic data for automated tests.
 
 ## Report
 Say which step you used and why you left the one above, in one line. If you stopped at a cap or a rule, say that plainly.

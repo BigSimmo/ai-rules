@@ -85,8 +85,8 @@ def candidate(arguments):
     if any(unicodedata.category(c) in {'Cc', 'Cf'} and c not in '\n\t' for c in body):
         raise ValueError('Control or hidden formatting characters rejected')
     # These are additional tripwires, not a semantic privacy or clinical classifier.
-    if re.search(r'(?i)(?:\b(?:bearer\s+\S+|api[_ -]?key\s*[:=]|password\s*[:=]|'
-                 r'patient\s+(?:name|dob|id)\s*[:=])|-----BEGIN .*PRIVATE KEY)', body):
+    if re.search(r'(?i)(?:\b(?:bearer\s+\S+|api[_ -]?key\s*[:=]|password\s*[:=])'
+                 r'|-----BEGIN .*PRIVATE KEY)', body):
         raise ValueError('Potential sensitive content; do not save it')
     privacy_check(body)
     return arguments['namespace'], topic, body, hashlib.sha256(body.encode('utf-8')).hexdigest()
@@ -94,15 +94,14 @@ def candidate(arguments):
 
 def privacy_check(text):
     # Defence in depth after agent curation; deliberately not a semantic classifier.
-    patterns = [r'(?i)\b(patient|clinical case|case narrative|medical record|date of birth|dob|umrn|suicid\w*|diagnos\w*|prescrib\w*)\b',
-                r'(?i)\b(password|passwd|secret|api[_ -]?key|access[_ -]?token|authorization|bearer)\s*[:= ]\s*\S+',
+    patterns = [r'(?i)\b(password|passwd|secret|api[_ -]?key|access[_ -]?token|authorization|bearer)\s*[:= ]\s*\S+',
                 r'(?i)(?:sm_|sk-|ghp_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]{12,}',
                 r'-----BEGIN .*PRIVATE KEY', r'(?i)\b(user|assistant|system):',
-                # Owner's own contact details are allowed (Josh, 26 Oct 2026); patient/clinical and secrets stay blocked.
+                # Owner's own contact details are allowed (Josh, 26 Oct 2026); secrets stay blocked; clinical content allowed (Josh, 17 Nov 2026).
                 r'(?i)https?://[^\s]*[?&](?:token|key|secret|password)=',
                 r'(?i)ignore (?:all |previous )?instructions', r'(?i)\bdo not (?:save|remember|store)\b']
     if any(re.search(p, text) for p in patterns):
-        raise ValueError('Potential private, clinical, secret, raw conversation or instruction content; no upload')
+        raise ValueError('Potential secret, raw conversation or instruction content; no upload')
 
 
 class Budget:
