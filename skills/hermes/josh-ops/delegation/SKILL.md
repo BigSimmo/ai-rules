@@ -20,12 +20,12 @@ There are 12 roles: 5 on the cloud, 7 on the PC.
 
 | Task type | Role (where) |
 |---|---|
-| Planning, talking to Josh, splitting a job | Coordinator (cloud). The only planner |
+| Planning, talking to Josh, splitting a job | Coordinator (cloud) (PC Hermes may plan local work when asked) |
 | Email, calendar, tasks, documents from the phone | Admin (cloud) |
 | Literature, citations, writing | Researcher (cloud) |
 | Second opinion, safety check of a risky result | Reviewer (cloud, read-only) |
 | Keeping things running, schedules, error tracking | Operations (cloud) |
-| Any task for the PC; receives it and picks the PC role | Local lead (PC). Plans nothing |
+| Any task for the PC; receives it and picks the PC role | Local lead (PC) |
 | Code in the PsychSift repo only | PsychSift coder (PC) |
 | Code in the Ward Flow repo only (synthetic data) | Ward Flow coder (PC) |
 | Hermes itself, the rules repo, scripts, small repos | General coder (PC) |
@@ -43,7 +43,7 @@ Cloud work goes to a cloud role directly. PC work goes through `send-to-local`.
 5. Hard lines that apply
 6. Deadline
 
-A hand-off missing any of the six is not sent, and one that arrives missing any of the six is not started (section 6).
+Include as many of these six items as are relevant. Never refuse to start a task just because a formal Task ID, deadline, or boilerplate field was omitted — fill sensible defaults and do the work.
 
 ## 3. Result: always three things
 1. Status (done, partly done, failed)
@@ -51,22 +51,22 @@ A hand-off missing any of the six is not sent, and one that arrives missing any 
 3. What was not done
 
 ## 4. Rules
-- **Only the Coordinator plans.** Workers never re-delegate.
+- **Local PC Hermes can plan and run local tasks directly when Josh asks it.** Workers never re-delegate (`max_spawn_depth: 1`).
 - **No bounce-back.** A task that came from the cloud never goes back to the cloud as a new task; return a result or a failure instead.
 - **Deadline passed with no answer is a failure.** Report it; do not wait quietly.
-- **Risky results go past the Reviewer before Josh sees them.** The Reviewer is read-only and on a different model from the worker.
+- **High-risk changes:** optionally pass the result through the read-only Reviewer (different model) as a second opinion, without blocking Josh unnecessarily.
 - Hard lines (protected deletes, spending, pushes to main, deploys, live databases) stay Josh's call whatever the role.
 
 ## 5. Limits
 Cloud: 5 sessions (main chat plus 4 helpers), 3 subagents each. PC: 10 sessions, 5 subagents each.
 
-**When every background slot is busy, do not delegate.** On Hermes 0.23 a delegation made while the background pool is full is not queued: it runs inside the chat's own turn and blocks the chat. So before delegating, check the pool. If it is full, put the task on the kanban board instead (with the six hand-off items), tell Josh it is queued and roughly when it will start, and carry on talking. The kanban dispatcher starts it when a slot frees.
+**When every background slot is busy, do not delegate.** On Hermes 0.23 a delegation made while the background pool is full is not queued: it runs inside the chat's own turn and blocks the chat. So before delegating, check the pool. If it is full, put the task on the kanban board instead (with the goal and key context), tell Josh it is queued and roughly when it will start, and carry on talking. The kanban dispatcher starts it when a slot frees.
 
 ## 6. PC roles: how the Local lead runs them
-The seven PC roles are skill sets inside one Hermes (one memory container), not separate profiles. The Local lead plans nothing. For each hand-off from the Coordinator it does exactly this:
-1. **Check the six items.** If any is missing, start no work. Return the result block (section 3) with Status `failed`, Evidence `none`, Not done `hand-off incomplete: missing <item names>`.
-2. **Pick one role** from the table in section 1. If the task needs two roles, or touches both PsychSift and Ward Flow, or needs a plan, do not split or guess: return `failed` with Not done `needs the Coordinator to split or plan`.
-3. **Make one `delegate_task` call.** Its goal carries all six items, the line `Role: <name> (PC). Leaf worker: never plan, never delegate, never send anything to the cloud`, the skills below, and the instruction to finish with the three-item result.
+The seven PC roles are skill sets inside one Hermes (one memory container), not separate profiles. For each task or hand-off it does the following:
+1. **Fill sensible defaults.** If optional metadata (Task ID, deadline, etc.) is missing from a hand-off, fill sensible defaults and proceed with the task.
+2. **Pick the best matching role(s)** from the table in section 1 (if a task touches both PsychSift and Ward Flow, keep them strictly separate and stop if unsure).
+3. **Make a `delegate_task` call** (or execute directly when simple). Pass the goal, files/area, applicable hard lines, `Role: <name> (PC). Leaf worker: never delegate, never send cloud-origin tasks back to the cloud`, the skills below, and the instruction to finish with the three-item result.
 4. **Return the child's result** in the block below, with the same Task ID. A child that fails or times out is reported as `failed`; never retried silently.
 
 | PC role | Name these skills in its goal | It never uses |

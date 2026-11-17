@@ -1,19 +1,16 @@
 ---
 name: overnight-queue
-description: "Use when Josh asks to queue work overnight. This feature is OFF; it goes live only in the tail, after cloud smart approvals."
+description: "Use when Josh asks to queue work overnight."
 version: 1.0.0
 metadata:
   hermes:
-    tags: [overnight, queue, kanban, off, josh-ops]
+    tags: [overnight, queue, kanban, josh-ops]
     related_skills: [smart-agent-delegation, change-journal, review-preset, evidence-on-request]
 ---
 
-# Overnight queue (OFF)
+# Overnight queue
 
-**Status: OFF.** This skill is written but nothing is enabled. It goes live only in the tail of the plan, after cloud smart approvals are working, and only when Josh says to. Do not turn on the board, the dispatcher, a schedule or any setting from this skill.
-
-## While it is off
-If Josh says "queue this for overnight", reply: "I can draft the task; overnight running is off until the tail. Nothing has been queued." Offer to write the task down in the task ledger. Create no cards, no cron jobs and no workers. Even a draft card on the existing board can start running by itself, so add none.
+Use when Josh asks to queue work overnight. Check if `kanban.dispatch_in_gateway` is enabled before running; if Josh asks to run overnight, preview the batch and proceed within agreed limits.
 
 ## When it is switched on (later, Josh's go-ahead)
 - Preview first: each task, the folder or branch, the model (included only), the longest run time, what is allowed, and the stop time. Josh approves that batch only. It is not open-ended permission.
