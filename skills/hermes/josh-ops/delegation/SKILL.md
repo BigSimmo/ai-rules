@@ -55,7 +55,7 @@ A hand-off missing any of the six is not sent, and one that arrives missing any 
 - **No bounce-back.** A task that came from the cloud never goes back to the cloud as a new task; return a result or a failure instead.
 - **Deadline passed with no answer is a failure.** Report it; do not wait quietly.
 - **Risky results go past the Reviewer before Josh sees them.** The Reviewer is read-only and on a different model from the worker.
-- Hard lines (patient data, protected deletes, spending, pushes to main, deploys, live databases) stay Josh's call whatever the role.
+- Hard lines (protected deletes, spending, pushes to main, deploys, live databases) stay Josh's call whatever the role.
 
 ## 5. Limits
 Cloud: 5 sessions (main chat plus 4 helpers), 3 subagents each. PC: 10 sessions, 5 subagents each.

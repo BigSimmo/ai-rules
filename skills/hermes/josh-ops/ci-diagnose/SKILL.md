@@ -34,7 +34,7 @@ A PR shows red checks, an alert reports a failed run, or Josh asks "why is CI fa
 ## Stop here until Josh approves
 - No edits, pushes, merges, re-runs, cancels, branch-protection or label changes before his yes. A request to diagnose never counts as a request to re-run. After he approves, the fix goes on a feature branch through `josh-github-pr-workflow`; never push to `main`, never merge with checks failing.
 - External CI providers (not GitHub Actions) are out of scope: report only the details link.
-- Secrets, patient data: never copy log lines that contain them.
+- Secrets: never copy log lines that contain them.
 
 ## Check it worked
 A deliberately failing check is diagnosed correctly, with the right log line quoted and nothing changed in the repo.

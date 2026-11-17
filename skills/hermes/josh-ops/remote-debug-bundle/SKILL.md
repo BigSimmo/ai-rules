@@ -31,7 +31,7 @@ Josh reports something broken ("the PC bot is silent"), a watchdog alert fires, 
 Only fixes on the allowed list in section 13 of the master plan (`C:\Users\joshs\AppData\Local\hermes\docs\hermes-master-plan.md`) may be applied. Anything else: describe it and ask Josh. Restarting the gateway is allowed; changing settings, rules or accounts is not without his yes.
 
 ## Safety
-- Check the bundle for secrets, tokens and patient information before it moves. If anything looks unredacted, stop and delete only your own temporary copy.
+- Check the bundle for secrets and tokens before it moves. If anything looks unredacted, stop and delete only your own temporary copy.
 - Never print environment values or keys in chat.
 - Delete the temporary bundle copy when the fault is closed, and say so.
 

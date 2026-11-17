@@ -136,20 +136,26 @@ test('3 allow: names that only contain a protected word inside another word', ()
   ]) assert.equal(decide(command), 'allow', command);
 });
 // Real names and paths found on this PC on 2026-11-14 (D:/, C:/Users/joshs, Claude project folders,
-// worktrees and branch names). Each one was blocked before the change and must stay blocked.
+// worktrees and branch names). 17 Nov 2026 narrowing: whole checkouts, protected roots, memory and
+// local-only folders stay blocked; files and folders INSIDE a git checkout are now ordinary work.
 const REAL_PROTECTED = [
   'D:/Repos/Ward-Flow', 'D:/Repos/Ward-Flow-ultrareview', 'D:/Repos/ward-flow-logs', 'D:/Ward-Flow-Mockups',
   'D:/Worktrees/WardFlow', 'D:/Worktrees/WardFlow-remove-key', 'D:/Worktrees/Database/pr-2390-fix',
-  'D:/Repos/Ward-Flow/src/components/ward-management', 'D:/Repos/Ward-Flow/tests/ward-board-card-line.test.ts',
   'D:/Archive/ward-flow/2026-09-26/git-worktree-records/ward-design-elevation',
   'D:/Archive/ward-flow/2026-09-26/git-worktree-records/nostalgic-vaughan-7ee231',
   'C:/Users/joshs/.claude/projects/D--Repos-Ward-Flow', 'C:/Users/joshs/.claude/projects/D--Repos-Database--claude-worktrees-nostalgic-vaughan-7ee231',
   'C:/Users/joshs/.claude/projects/D--Repos-Database/memory/x.md', 'C:/Users/joshs/.claude/projects/D--Repos-Database',
+  'C:/Users/joshs/.claude/projects/C--Dev-Apps-Forms/memory',
   'D:/CarePlanHandoff', 'D:/CarePlanHandoff/spec/2026-08-20-care-plan-design.md',
-  'D:/Repos/Database/docs/outstanding-issues.md', 'D:/Repos/Database/docs/outstanding-issues-inbox',
   'C:/Users/joshs/ai-rules', 'C:/Users/joshs/ai-rules/global-rules.md', 'C:/Users/joshs/LocalNotes',
   'C:/Users/joshs/LocalNotes/BasicMemory', 'C:/Users/joshs/Backups', 'C:/Users/joshs/Backups/claude-work/x',
-  'C:/Users/joshs/.claude/worktrees/x', 'C:/Users/joshs/.codex/worktrees/x', 'D:/Worktrees/x',
+  'C:/Users/joshs/.claude/worktrees/x', 'C:/Users/joshs/.codex/worktrees/x', 'C:/Users/joshs/.codex/worktrees/x/Ward-Flow',
+  'D:/Worktrees/x', 'D:/Worktrees', 'D:/Repos',
+];
+const NOW_ORDINARY = [
+  'D:/Repos/Ward-Flow/src/components/ward-management', 'D:/Repos/Ward-Flow/tests/ward-board-card-line.test.ts',
+  'D:/Repos/Database/docs/outstanding-issues.md', 'D:/Repos/Database/docs/outstanding-issues-inbox',
+  'D:/Worktrees/x/file.txt', 'C:/Temp/nostalgic-vaughan-7ee231',
 ];
 test('3 block: every real protected path from the disk sweep stays blocked (Bash and PowerShell)', () => {
   for (const p of REAL_PROTECTED) {
@@ -157,28 +163,41 @@ test('3 block: every real protected path from the disk sweep stays blocked (Bash
     assert.equal(decide(`Remove-Item -Recurse -Force "${p.replaceAll('/', '\\')}"`, { tool: 'PowerShell' }), 'deny', p);
   }
   for (const [command, cwd] of [
-    ['git branch -D claude/Wardquestions', 'D:/Repos/Database'],
-    ['git branch -D claude/ward-merged-branch-cleanup-hook', 'C:/Users/joshs/ai-rules'],
-    ['git branch -D ward-flow-fix-x', 'D:/Repos/Database'],
+    ['git branch -D claude/Wardquestions', 'D:/Repos/Database'], // 222 commits on no remote
     ['rm -rf ward-flow-fix-x', 'D:/Worktrees'],
-    ['echo start\nrm -rf ward-flow-fix-x', 'C:/Temp'],
-    ['rm outstanding-issues-2026-11.md', 'C:/Temp'],
-    ['rm x.txt', 'D:/Repos/Ward-Flow'],
+    ['rm -rf .', 'D:/Repos/Ward-Flow'],
+    ['rm -rf ../Ward-Flow', 'D:/Repos/Ward-Flow'],
   ]) assert.equal(decide(command, { cwd }), 'deny', command);
   assert.ok(denied(runHook(hook, ['guard', 'claude'], envelope('rm -rf D:/Worktrees/ward-flow-fix-x'))));
   // Structured tools: the pre-filter must still let the worktree tool-name check run.
   const tool = (tool_name, tool_input) => protectDecision(JSON.stringify({ tool_name, tool_input, cwd: 'C:/Temp' })) ? 'deny' : 'allow';
   assert.equal(tool('ExitWorktree', { action: 'remove', discard_changes: true }), 'deny');
   assert.equal(tool('mcp__ccd_host__discard_kept_worktree', { id: 'x' }), 'deny');
-  assert.equal(tool('mcp__Windows-MCP__FileSystem', { mode: 'delete', path: 'D:\\Repos\\Ward-Flow\\src' }), 'deny');
   assert.equal(tool('mcp__Windows-MCP__FileSystem', { mode: 'delete', path: 'D%3A%5CRepos%5CWard-Flow' }), 'deny');
+  assert.equal(tool('mcp__Windows-MCP__FileSystem', { mode: 'delete', path: 'D:\\Repos\\Ward-Flow\\src' }), 'allow');
+});
+test('3 allow: ordinary files and folders inside a checkout, whatever their name (17 Nov 2026)', () => {
+  for (const p of NOW_ORDINARY) {
+    assert.equal(decide(`rm -rf "${p}"`), 'allow', p);
+    assert.equal(decide(`Remove-Item -Recurse -Force "${p.replaceAll('/', '\\')}"`, { tool: 'PowerShell' }), 'allow', p);
+  }
+  for (const [command, cwd] of [
+    ['git branch -D claude/ward-merged-branch-cleanup-hook', 'C:/Users/joshs/ai-rules'], // its commits are on another branch
+    ['git branch -D ward-flow-fix-x', 'D:/Repos/Database'], // no such branch: nothing to lose
+    ['echo start\nrm -rf ward-flow-fix-x', 'C:/Temp'],
+    ['rm outstanding-issues-2026-11.md', 'C:/Temp'],
+    ['rm x.txt', 'D:/Repos/Ward-Flow'],
+    ['git restore src/a.ts', 'D:/Repos/Ward-Flow'],
+    ['mv src/a.ts src/b.ts', 'D:/Repos/Ward-Flow'],
+  ]) assert.equal(decide(command, { cwd }), 'allow', command);
 });
 
 // ---- 4. Dead entries ---------------------------------------------------------------------------
 test('4 allow: dropping the unused "development-system" pre-filter word changes no decision', () => {
   assert.equal(decide('rm D:/Temp/airules-head/archive/development-system.md'), 'allow');
 });
-test('4 block: entries that still exist on disk were kept (pr-2390-fix, nostalgic-vaughan, wardquestions)', () => {
-  for (const command of ['rm -rf D:/Worktrees/Database/pr-2390-fix', 'rm -rf C:/Temp/nostalgic-vaughan-7ee231', 'git branch -D claude/Wardquestions'])
+test('4 block: pr-2390-fix and wardquestions stay protected structurally, not by name (17 Nov 2026)', () => {
+  for (const command of ['rm -rf D:/Worktrees/Database/pr-2390-fix', 'git -C D:/Repos/Database branch -D claude/Wardquestions'])
     assert.equal(decide(command), 'deny', command);
+  assert.equal(decide('rm -rf C:/Temp/nostalgic-vaughan-7ee231'), 'allow');
 });

@@ -19,7 +19,7 @@ OpenClaw is a small extra tool. Hermes stays in charge and hands it a task; it i
 
 ## How to hand it a task
 - Use the single script `openclaw-task` (script name to be confirmed by the lane that builds it; do not guess another route).
-- Give one clear task, the data it may touch, and what "done" looks like. Synthetic data only; no patient information, no passwords or keys.
+- Give one clear task, the data it may touch, and what "done" looks like. No passwords or keys.
 - Wait for its answer and check it before reporting.
 
 ## What it may do

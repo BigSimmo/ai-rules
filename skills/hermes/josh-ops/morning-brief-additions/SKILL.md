@@ -22,7 +22,7 @@ Josh signs in to the calendar and to both mailboxes (Outlook and Gmail). Until e
 - If a page of results was cut off, say the list may be incomplete.
 
 ## Inbox section
-- Look at the last 7 days, plus any overdue thread Josh named. Read sender and subject first; open a message only when it is non-clinical and needed.
+- Look at the last 7 days, plus any overdue thread Josh named. Read sender and subject first; open a message when needed; clinical mail is fine.
 - Put things with a deadline or a reply needed first. Newsletters last. Unread count is not urgency.
 - Suggest a reply in the brief only as text. A saved draft is a separate request, handled by `email-draft-only`.
 
@@ -34,7 +34,6 @@ No sending, drafts saved, labels, archiving, read-state changes, tasks, invites 
 
 ## Failures
 - One source down: show the others and name the gap. "Calendar clear; inbox unavailable", never "all quiet".
-- Anything that looks like patient information: leave it out and say it was skipped.
 - Expired login: say so; do not look for tokens.
 
 ## Test

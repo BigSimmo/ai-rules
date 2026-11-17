@@ -226,7 +226,7 @@ function publicationRecords(command,depth=0,shell='bash') {
         // A PR URL can override a --repo selector. Reject conflicting or unparseable URLs.
         const urlTargets=positionals.filter(value=>/^https?:\/\//i.test(value)).map(value=>/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/[0-9]+\/?$/.exec(value)?.[1]??null);
         const wardTarget=arguments_.some(value=>/^(?:\/)?repos\/BigSimmo\/Ward-Flow(?:\/|$)/i.test(value)||githubRepository(value,true)?.toLowerCase()==='bigsimmo/ward-flow');
-        records.push({kind:'github',...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
+        records.push({kind:'github',operation:pr>=0?operation:arguments_[0],...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
       }
     }
     if(['bash','sh','powershell','pwsh','cmd'].includes(program)) {
@@ -307,42 +307,60 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   }
   if(!input.shell)return null;
   const operations=input.shellKinds.flatMap(kind=>publicationRecords(input.command,0,kind));
-  const reads=operations.filter(record=>record.read);
-  const wardReads=reads.filter(record=>record.wardTarget || ward() ||
+  const isWard=record=>record.wardTarget || ward() ||
     (record.directory&&identity(record.directory).ward) ||
-    (record.repository&&record.repository.toLowerCase()==='bigsimmo/ward-flow'));
-  if(wardReads.length) {
-    const selectors=/^(?:GIT_(?:DIR|WORK_TREE|COMMON_DIR|NAMESPACE|CONFIG(?:_[A-Z0-9_]+)?)|GH_(?:HOST|REPO))$/i;
-    const competing=Object.entries(environment).some(([key,value])=>value!==undefined&&value!==''&&selectors.test(key));
-    const qualified=record=>record.grantable!==false && !record.qualificationInvalid && (record.kind==='git'
-      ? record.directory&&identity(record.directory).known
-      : record.repository&&(repositoryIdentity?repositoryIdentity(record.repository):verifiedPublicationRepository(record.repository,input.cwd,identity)).known);
-    // This trusted in-process callback has no model argument or environment-flag
-    // equivalent. No CLI read grant is installed by default. A publication
-    // assertion cannot grant separate provider-read authority.
-    if(competing||!wardReads.every(qualified)||!permitsProviderRead(payload,wardReads))return PROVIDER_DENIAL;
-  }
+    (record.repository&&record.repository.toLowerCase()==='bigsimmo/ward-flow');
+  // 17 Nov 2026 (Josh): git fetch/pull/clone/ls-remote/remote update and gh read commands (pr/issue
+  // view/list/status/checks/diff, repo view, run view/list/watch/download) are ordinary read-only
+  // work and pass in Ward Flow too. Other gh commands on Ward Flow (gh api, issue create, repo edit
+  // and similar) keep the earlier provider boundary: a trusted Codex read grant can still admit them.
+  const wardProviderCalls=operations.filter(record=>record.read&&record.kind==='github'&&record.grantable===false&&isWard(record));
+  if(wardProviderCalls.length&&!permitsProviderRead(payload,wardProviderCalls))return PROVIDER_DENIAL;
   const publications=operations.filter(record=>!record.read);
   if(!publications.length)return null;
-  const known=value=>value?.known===true||(value?.known===undefined&&value?.ward===true);
-  const repositorySelectors=/^(?:GIT_(?:DIR|WORK_TREE|COMMON_DIR|NAMESPACE|CONFIG(?:_[A-Z0-9_]+)?)|GH_(?:HOST|REPO))$/i;
-  const inheritedSelector=Object.entries(environment).some(([key,value])=>value!==undefined&&value!==''&&repositorySelectors.test(key));
-  const githubTargets=publications.filter(record=>record.kind==='github').map(record=>({record,value:record.repository?(repositoryIdentity?repositoryIdentity(record.repository):verifiedPublicationRepository(record.repository,input.cwd,identity)):{known:false}}));
   // Hard line on every repo (8 Nov 2026 overhaul): never push to main/master and never force-push.
   if(pushesMainOrForces(input.command))
     return 'BLOCKED: pushing to main/master and force-pushing are hard lines that need Josh\'s own words. Push a feature branch and open a pull request instead.';
-  // The strict literal-target rule below now applies only to Ward Flow; other repos publish normally.
-  const wardPublication=WARD_TEXT.test(input.command)||ward()||publications.some(record=>record.directory&&identity(record.directory).ward)||githubTargets.some(target=>target.value?.ward);
-  if(wardPublication&&(inheritedSelector||publications.some(record=>record.qualificationInvalid||(record.kind==='git'&&(!record.directory||!known(identity(record.directory)))))||githubTargets.some(target=>!known(target.value)))) {
-    return 'BLOCKED: The hook cannot establish the execution repository for this publication. Every detected git push requires one literal verified absolute git -C checkout path; gh pr create/merge/edit/ready requires one literal host-qualified -R/--repo github.com/OWNER/REPO (or HTTPS URL) matching a locally verified GitHub repository. Competing Git configuration/environment selectors, conflicting PR URLs, unrelated commands, cd statements, quoted paths and WARD_ALLOW_PUSH assertions cannot establish that target. Host session cwd may omit the actual per-call workdir. Explicit targeting grants no provider/publication authority and bypasses no project guard.';
+  // 17 Nov 2026 (Josh): the Ward-only literal-target (git -C / --repo) and WARD_ALLOW_PUSH ceremony for
+  // pushes and gh pr create/edit/ready was removed; Ward Flow's own pre-push hook still checks the
+  // destination and auto-merge ownership. Merging stays a hard line: `gh pr merge` (including --auto)
+  // on Ward Flow needs Josh's own words, recorded by starting the command with WARD_ALLOW_PUSH=1.
+  const merges=publications.filter(record=>record.kind==='github'&&record.operation==='merge');
+  if(merges.length) {
+    const wardMerge=WARD_TEXT.test(input.command)||ward()||merges.some(record=>record.repository&&(record.repository.toLowerCase()==='bigsimmo/ward-flow'||
+      (repositoryIdentity?repositoryIdentity(record.repository):verifiedPublicationRepository(record.repository,input.cwd,identity)).ward));
+    const asserted=PUBLICATION_ASSERTION.test(input.command)||(input.shellKinds.every(kind=>kind==='powershell')&&POWERSHELL_PUBLICATION_ASSERTION.test(input.command));
+    if(wardMerge&&!asserted)return 'BLOCKED: merging a Ward Flow pull request (gh pr merge, including --auto) is a hard line that needs Josh\'s own words. Ask Josh first. If he has approved this exact merge, start the command with WARD_ALLOW_PUSH=1 (PowerShell: $env:WARD_ALLOW_PUSH=1; as the first statement). Pushing feature branches and gh pr create/edit/ready need no assertion.';
   }
-  if(PUBLICATION_ASSERTION.test(input.command) || (input.shellKinds.every(kind=>kind==='powershell') && POWERSHELL_PUBLICATION_ASSERTION.test(input.command)))return null;
-  if(WARD_TEXT.test(input.command)||ward()||publications.some(record=>record.directory&&identity(record.directory).ward)||githubTargets.some(target=>target.value.ward))return 'BLOCKED: Ward publication needs explicit authority for this exact action and a verified BigSimmo/Ward-Flow destination. The former Database fold line is historical. Preserve ownership, destination, armed auto-merge and selected readiness guards. For an explicitly authorised push/PR use WARD_ALLOW_PUSH=1 as the first token (PowerShell: $env:WARD_ALLOW_PUSH=1; as the first statement). This assertion creates no authority and bypasses no project guard.';
   return null;
 }
 // A real `git push` command (at the start of a command segment), whose own arguments force-push or
 // target main/master. Prose and heredoc text that merely mention these words do not match.
 export function pushesMainOrForces(command) {
+  return pushesMainOrForcesText(command)||nestedPushesMainOrForces(command,0);
+}
+const forcedOrMain=args=>args.some(a=>/^(-f|--force|--force-with-lease(=.*)?|--force-if-includes)$/i.test(a)||/^\+/.test(a))||
+  args.some(a=>/^(?:\S+:)?(?:refs\/heads\/)?(main|master)$/i.test(a));
+// Token-level pass for pushes the line regex cannot see: inside bash -c "...", sh -c, pwsh -Command,
+// cmd /c and $(...) substitutions (17 Nov 2026, once the Ward-only push ceremony was removed).
+function nestedPushesMainOrForces(command,depth) {
+  if(typeof command!=='string'||depth>2||command.length>64_000)return false;
+  if(commandSubstitutions(command).some(inner=>nestedPushesMainOrForces(inner,depth+1)))return true;
+  for(const tokens of commandSegments(command)) {
+    let i=0;while(i<tokens.length&&(/^\w+=/.test(tokens[i])||['then','do','if','env','command','exec'].includes(tokens[i])))i++;
+    const program=path.win32.basename(path.posix.basename(tokens[i]||'')).toLowerCase().replace(/\.exe$/,'');
+    if(program==='git') {
+      let j=i+1;while(tokens[j]?.startsWith('-')){j+=['-C','-c','--git-dir','--work-tree','--namespace'].includes(tokens[j])?2:1;}
+      if(tokens[j]==='push'&&forcedOrMain(tokens.slice(j+1)))return true;
+    }
+    if(['bash','sh','zsh','powershell','pwsh','cmd'].includes(program)) {
+      const at=tokens.findIndex((t,k)=>k>i&&['-c','-command','/c','/k'].includes(t.toLowerCase()));
+      if(at>=0&&nestedPushesMainOrForces(tokens.slice(at+1).join(' '),depth+1))return true;
+    }
+  }
+  return false;
+}
+function pushesMainOrForcesText(command) {
   const re=/(?:^|[;&|\n(]|\$\()\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:&\s*)?["']?[^\s"';&|]*?git(?:\.exe)?["']?(?:\s+(?:-C|-c)\s+(?:"[^"]*"|'[^']*'|\S+))*\s+push\b([^;&|\n`]*)/gi;
   for(const m of String(command||'').matchAll(re)) {
     const args=m[1].trim().split(/\s+/).filter(Boolean);

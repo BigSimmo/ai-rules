@@ -20,7 +20,7 @@ A second, different model looks over a plan or change and reports concerns. Buil
 - This is a request for a review only. Do not change model settings, defaults or presets to do it.
 
 ## What to send
-A small, non-clinical diff or plan, the acceptance criteria and the commit. No secrets, no raw logs, no patient data, no whole repositories.
+A small diff or plan, the acceptance criteria and the commit. No secrets, no raw logs, no whole repositories.
 
 ## What comes back
 Concrete concerns with file, line, reason and a suggested test. The reviewer cannot edit, push, merge, deploy or sign off clinically.
