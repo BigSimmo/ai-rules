@@ -8,15 +8,6 @@ const TRAY = 'C:/Users/joshs/AppData/Local/Packages/OpenClawFoundation.OpenClaw_
 const ROOT = 'C:/Users/joshs/Tools/OpenClaw';
 const CMD = 'C:\\Windows\\System32\\cmd.exe';
 const COMMAND = [CMD, '/d', '/c', 'echo OPENCLAW_NODE_AUDIT'];
-const HEALTH_EXEC_COMMAND = [CMD, '/d', '/s', '/c', 'echo OPENCLAW_HEALTH_OK'];
-const REQUIRED_BROWSER_COMMANDS = [
-  'mcp.tools.call.v1',
-  'computer.act',
-  'screen.snapshot',
-  'system.run',
-  'browser.proxy',
-];
-
 function pairedNode(result, nodeId, capability) {
   if (!nodeId || !Array.isArray(result?.nodes)) return null;
   const matches = result.nodes.filter(node => node?.nodeId === nodeId);
@@ -34,13 +25,6 @@ function dispatch(node, command, receipt, verify) {
   if (!Array.isArray(node.commands) || !node.commands.every(c => typeof c === 'string')) return null;
   if (!node.commands.includes(command) || receipt?.ok === false) return false;
   return receipt?.ok === true ? verify(receipt.payload) : null;
-}
-
-function expandedCommandsOk(node) {
-  if (!node) return null;
-  if (!node.connected) return false;
-  if (!Array.isArray(node.commands) || !node.commands.every(c => typeof c === 'string')) return null;
-  return REQUIRED_BROWSER_COMMANDS.every(cmd => node.commands.includes(cmd));
 }
 
 function supermemoryActive(plugins) {
@@ -65,7 +49,7 @@ function supermemoryRecallOk(recall) {
 
 function globalModelChainOk(defaults) {
   const primary = 'openai/gpt-6.1-terra';
-  const fallbacks = ['openai/gpt-6-luna'];
+  const fallbacks = ['openai/gpt-6-luna', 'openrouter/auto'];
   const model = defaults?.model;
   if (typeof model === 'string') return false; // A primary alone cannot match the ordered chain.
   if (typeof model?.primary !== 'string') return null;
@@ -89,7 +73,6 @@ export function projectSnapshot({ health, config, plugins, skills, recall, nodes
     gateway_ok: typeof health?.ok === 'boolean' ? health.ok : null,
     global_model_chain_ok: globalModelChainOk(config?.config?.agents?.defaults),
     native_node: native?.connected ?? null,
-    native_node_retired: true,
     browser_node: helper?.connected ?? null,
     native_device_dispatch: dispatch(native, 'device.info', device,
       payload => typeof payload?.systemName === 'string' && /windows/i.test(payload.systemName)),
@@ -101,7 +84,6 @@ export function projectSnapshot({ health, config, plugins, skills, recall, nodes
       payload => Array.isArray(payload?.result?.profiles) && payload.result.profiles.some(profile => profile?.name === 'openclaw')),
     pc_browser_route: config?.config && ids.browser
       ? ['auto', 'manual'].includes(route?.mode) && route?.node === ids.browser : null,
-    pc_expanded_commands: expandedCommandsOk(helper),
     supermemory_active: supermemoryActive(plugins),
     supermemory_auto_recall: typeof c?.config?.autoRecall === 'boolean' ? c.config.autoRecall : null,
     supermemory_auto_capture: typeof c?.config?.autoCapture === 'boolean' ? c.config.autoCapture : null,
@@ -158,12 +140,13 @@ export async function collectHosted(ids = {}) {
     const snapshot = {};
     // Fixed metadata reads; never return raw responses, configuration or memory content.
     const methods = { health: 'health', plugins: 'plugins.list', config: 'config.get', skills: 'skills.status' };
-    if (ids.browser || ids.native) methods.nodes = 'node.list';
+    if (ids.native && ids.browser) methods.nodes = 'node.list';
     await Promise.all(Object.entries(methods).map(async ([key, method]) => {
       try { snapshot[key] = await client.request(method, {}); }
       catch { /* Missing response projects to unknown, never success. */ }
     }));
     const probes = [
+      ['device', ids.native, 'system', 'device.info', {}],
       ['shell', ids.browser, 'browser', 'system.run.prepare', { command: COMMAND }],
       ['browser', ids.browser, 'browser', 'browser.proxy', {}],
     ];
@@ -197,189 +180,12 @@ export async function collectHosted(ids = {}) {
   finally { clearTimeout(timer); if (client) await client.stopAndWait().catch(() => {}); }
 }
 
-export async function runNodeHealth(nodeId) {
-  const result = { browser_node: false, local_execution: false };
-  if (!/^[a-f0-9]{64}$/.test(nodeId || '')) return result;
-  let client, timer;
-  try {
-    const options = existingIdentityOptions();
-    const { GatewayClient } = await import(pathToFileURL(`${ROOT}/BrowserNode/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js`).href);
-    await new Promise((resolve, reject) => {
-      client = new GatewayClient({
-        ...options,
-        onHelloOk: resolve,
-        onConnectError: error => { if (error?.code) reject(Error()); },
-      });
-      timer = setTimeout(() => reject(Error()), 20000);
-      client.start();
-    });
-    clearTimeout(timer);
-    const nodes = await client.request('node.list', {});
-    const node = pairedNode(nodes, nodeId, 'browser');
-    if (!node?.connected) return result;
-    result.browser_node = true;
-    if (!Array.isArray(node.commands) || !node.commands.includes('system.run')) return result;
-    const invoke = await client.request('node.invoke', {
-      nodeId,
-      command: 'system.run',
-      params: { command: HEALTH_EXEC_COMMAND, timeoutMs: 5000 },
-      timeoutMs: 10000,
-      idempotencyKey: crypto.randomUUID(),
-    });
-    const p = invoke?.payload;
-    result.local_execution = Boolean(
-      invoke?.ok === true && p?.exitCode === 0 && p?.success === true &&
-      p?.timedOut === false && typeof p?.stdout === 'string' && p.stdout.trim() === 'OPENCLAW_HEALTH_OK'
-    );
-    return result;
-  } catch {
-    return result;
-  } finally {
-    clearTimeout(timer);
-    if (client) await client.stopAndWait().catch(() => {});
-  }
-}
-
-export async function runE2eChatProbe() {
-  const startMs = Date.now();
-  const runId = crypto.randomUUID();
-  const sessionKey = `agent:main:e2e-probe-${runId.slice(0, 8)}`;
-  const result = {
-    ok: false,
-    runIdPrefix: runId.slice(0, 8),
-    chatState: null,
-    markerMatched: false,
-    chatEvents: 0,
-    agentEvents: 0,
-    agentEventsMissingSessionKey: 0,
-    unrelatedAgentEventsMissingSessionKey: 0,
-    elapsedMs: 0,
-    cleanupOk: false,
-  };
-  let client, connectTimer, runTimer;
-  let acceptedRunId = runId;
-  let settled = false;
-  let resolveDone;
-  const donePromise = new Promise(resolve => { resolveDone = resolve; });
-
-  function extractText(msg) {
-    if (!msg) return '';
-    if (typeof msg === 'string') return msg;
-    if (typeof msg.text === 'string') return msg.text;
-    if (Array.isArray(msg.content)) {
-      return msg.content.filter(c => typeof c?.text === 'string').map(c => c.text).join('');
-    }
-    return '';
-  }
-
-  function finish(state, markerMatched) {
-    if (settled) return;
-    settled = true;
-    result.chatState = state;
-    result.markerMatched = Boolean(markerMatched);
-    result.ok = state === 'final' && result.markerMatched && result.agentEventsMissingSessionKey === 0;
-    resolveDone();
-  }
-
-  try {
-    const options = existingIdentityOptions();
-    const { GatewayClient } = await import(pathToFileURL(`${ROOT}/BrowserNode/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js`).href);
-    await new Promise((resolve, reject) => {
-      client = new GatewayClient({
-        ...options,
-        onEvent(event) {
-          const p = event?.payload;
-          if (!p || typeof p !== 'object') return;
-          if (event.event === 'agent') {
-            const matchesRun = p.runId === acceptedRunId || p.runId === runId;
-            const matchesSession = p.sessionKey === sessionKey;
-            const missingKey = typeof p.sessionKey !== 'string' || !p.sessionKey.trim();
-            if (matchesRun || matchesSession) {
-              result.agentEvents += 1;
-              if (missingKey) result.agentEventsMissingSessionKey += 1;
-            } else if (missingKey) {
-              result.unrelatedAgentEventsMissingSessionKey += 1;
-            }
-            return;
-          }
-          if (event.event === 'chat' && p.sessionKey === sessionKey && (p.runId === acceptedRunId || p.runId === runId)) {
-            result.chatEvents += 1;
-            if (p.state === 'final') {
-              finish('final', extractText(p.message).includes('E2E_PROBE_OK'));
-            } else if (p.state === 'aborted' || p.state === 'error') {
-              finish(p.state, false);
-            }
-          }
-        },
-        onHelloOk: resolve,
-        onConnectError: error => { if (error?.code) reject(new Error(error.code)); },
-      });
-      connectTimer = setTimeout(() => reject(new Error('connect_timeout')), 20000);
-      client.start();
-    });
-    clearTimeout(connectTimer);
-    await client.request('sessions.subscribe', {});
-    const sendRes = await client.request('chat.send', {
-      sessionKey,
-      message: 'Reply with exact token E2E_PROBE_OK and nothing else.',
-      deliver: false,
-      timeoutMs: 25000,
-      idempotencyKey: runId,
-    });
-    if (typeof sendRes?.runId === 'string' && sendRes.runId) acceptedRunId = sendRes.runId;
-    runTimer = setTimeout(() => finish('timeout', false), 30000);
-    await donePromise;
-    clearTimeout(runTimer);
-    if (result.chatState === 'timeout') {
-      await client.request('chat.abort', { sessionKey, runId: acceptedRunId }).catch(() => {});
-    }
-    if (result.chatState === 'final' && !result.markerMatched) {
-      try {
-        const hist = await client.request('chat.history', { sessionKey, limit: 4 });
-        const msgs = Array.isArray(hist?.messages) ? hist.messages : [];
-        result.markerMatched = msgs.some(m => m?.role === 'assistant' && extractText(m).includes('E2E_PROBE_OK'));
-        result.ok = result.chatState === 'final' && result.markerMatched && result.agentEventsMissingSessionKey === 0;
-      } catch {}
-    }
-  } catch (error) {
-    result.chatState = result.chatState || String(error?.message || 'probe_error').slice(0, 64);
-  } finally {
-    clearTimeout(connectTimer);
-    clearTimeout(runTimer);
-    if (client) {
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        try {
-          await client.request('sessions.delete', { key: sessionKey, deleteTranscript: true, emitLifecycleHooks: false });
-          result.cleanupOk = true;
-          break;
-        } catch {
-          if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 750));
-        }
-      }
-      await client.stopAndWait().catch(() => {});
-    }
-    result.elapsedMs = Date.now() - startMs;
-  }
-  return result;
-}
-
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const emit = process.stdout.write.bind(process.stdout);
   process.stdout.write = () => true;
   process.stderr.write = () => true;
-  const argv = process.argv.slice(2);
-  if (argv.includes('--e2e-chat')) {
-    const probe = await runE2eChatProbe();
-    process.exitCode = probe.ok ? 0 : 1;
-    emit(JSON.stringify(probe) + '\n');
-  } else if (argv[0] === '--node-health') {
-    const nodeRes = await runNodeHealth(argv[1]);
-    process.exitCode = (nodeRes.browser_node && nodeRes.local_execution) ? 0 : 1;
-    emit(JSON.stringify(nodeRes) + '\n');
-  } else {
-    const [native, browser] = argv;
-    const ids = native !== browser && [native, browser].every(id => /^[a-f0-9]{64}$/.test(id))
-      ? { native, browser } : {};
-    emit(JSON.stringify(await collectHosted(ids)) + '\n');
-  }
+  const [native, browser] = process.argv.slice(2);
+  const ids = native !== browser && [native, browser].every(id => /^[a-f0-9]{64}$/.test(id))
+    ? { native, browser } : {};
+  emit(JSON.stringify(await collectHosted(ids)) + '\n');
 }

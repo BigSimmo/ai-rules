@@ -40,13 +40,6 @@ class WorkflowContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             workflows.build_command('alerts', 'arbitrary command')
 
-    def test_e2e_chat_routes_only_without_arguments(self):
-        self.assertEqual(workflows.build_command('e2e-chat', base=Path('C:/Tools')),
-                         ["C:/Users/joshs/Tools/OpenClaw/BrowserNode/runtime/node.exe",
-                          str(Path('C:/Tools/hosted_health.mjs')), '--e2e-chat'])
-        with self.assertRaises(ValueError):
-            workflows.build_command('e2e-chat', 'extra')
-
     def test_brief_preserves_canonical_policy_and_reports_its_sources(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

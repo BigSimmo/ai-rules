@@ -55,11 +55,11 @@ test('retrieval request rejection stays unknown and preserves independent health
   }
 });
 
-test('global model check detects the startup drift and rejects paid openrouter fallback', () => {
+test('global model check detects the startup drift and ignores an agent override', () => {
   const primary = 'openai/gpt-6.1-terra';
   const luna = 'openai/gpt-6-luna';
   const openrouter = 'openrouter/auto';
-  const intended = { model: { primary, fallbacks: [luna] },
+  const intended = { model: { primary, fallbacks: [luna, openrouter] },
     models: { [primary]: {}, [luna]: {} } };
   const project = defaults => projectSnapshot({ health: { ok: true }, config: { config: {
     agents: { defaults, list: [{ id: 'main', model: intended.model }] },
@@ -69,7 +69,7 @@ test('global model check detects the startup drift and rejects paid openrouter f
   assert.equal(drifted.global_model_chain_ok, false);
   assert.equal(project(intended).global_model_chain_ok, true);
   assert.equal(project({ ...intended, models: { [primary]: {} } }).global_model_chain_ok, false);
-  assert.equal(project({ ...intended, model: { primary, fallbacks: [luna, openrouter] } }).global_model_chain_ok, false);
+  assert.equal(project({ ...intended, model: { primary, fallbacks: [openrouter, luna] } }).global_model_chain_ok, false);
   assert.equal(project({ ...intended, model: primary }).global_model_chain_ok, false);
   assert.equal(project({ ...intended, model: { primary, fallbacks: [null] } }).global_model_chain_ok, null);
   assert.equal(project(undefined).global_model_chain_ok, null);
@@ -155,15 +155,12 @@ test('connected Windows nodes do not mask a broken command, missing receipt, or 
   const device = { ok: true, payload: { systemName: 'Windows', deviceName: 'PRIVATE_DEVICE' } };
   const before = projectSnapshot({ nodes, config, browser, device }, ids);
   assert.equal(before.native_node, true);
-  assert.equal(before.native_node_retired, true);
   assert.equal(before.browser_node, true);
   assert.equal(before.native_device_dispatch, true);
   assert.equal(before.pc_shell_prepare, null);
   assert.equal(before.pc_browser_dispatch, false);
   assert.equal(before.pc_browser_route, false);
-  assert.equal(before.pc_expanded_commands, false);
   assert.doesNotMatch(JSON.stringify(before), /PRIVATE_DEVICE/);
-  nodes.nodes[1].commands = ['mcp.tools.call.v1', 'computer.act', 'screen.snapshot', 'system.run', 'system.run.prepare', 'browser.proxy'];
   config.config.gateway.nodes.browser = { mode: 'auto', node: ids.browser };
   const shell = { ok: true, payload: { plan: { argv: ['C:\\Windows\\System32\\cmd.exe', '/d', '/c', 'echo OPENCLAW_NODE_AUDIT'] } } };
   const goodBrowser = { ok: true, payload: { result: { profiles: [{ name: 'openclaw' }] } } };
@@ -171,7 +168,6 @@ test('connected Windows nodes do not mask a broken command, missing receipt, or 
   assert.equal(after.pc_browser_route, true);
   assert.equal(after.pc_browser_dispatch, true);
   assert.equal(after.pc_shell_prepare, true);
-  assert.equal(after.pc_expanded_commands, true);
   shell.payload.plan.argv[3] = 'echo DIFFERENT_COMMAND';
   assert.equal(projectSnapshot({ nodes, shell }, ids).pc_shell_prepare, false);
   nodes.nodes[1].commands = [];

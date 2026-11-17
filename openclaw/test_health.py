@@ -1,31 +1,6 @@
-import io
-import json
-import subprocess
 import unittest
-from unittest.mock import patch
 
 import health
-
-
-class FakeResponse(io.BytesIO):
-    def __init__(self, status, body):
-        super().__init__(body)
-        self.status = status
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        return False
-
-
-class FakeOpener:
-    def __init__(self, status, body):
-        self.status = status
-        self.body = body
-
-    def open(self, request, timeout=None):
-        return FakeResponse(self.status, self.body)
 
 
 class HealthContract(unittest.TestCase):
@@ -33,46 +8,68 @@ class HealthContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             health.LocalOnlyRedirects().redirect_request(None, None, 302, '', {}, 'https://example.invalid')
 
-    def test_relay_health_requires_exact_marker(self):
-        self.assertTrue(health.collect_gateway_connection(FakeOpener(200, health.RELAY_MARKER)))
-        self.assertFalse(health.collect_gateway_connection(FakeOpener(200, b'wrong-marker\n')))
-        self.assertFalse(health.collect_gateway_connection(FakeOpener(503, health.RELAY_MARKER)))
+    def api(self, name, arguments=None):
+        if name == 'app.status':
+            return {'connectionStatus': 'Connected', 'nodeConnected': True}
+        if name == 'app.settings.get':
+            return True
+        if name == 'app.nodes':
+            return [
+                {'NodeId': health.NATIVE_NODE, 'IsOnline': True, 'Capabilities': ['system', 'browser']},
+                {'NodeId': health.BROWSER_NODE, 'IsOnline': True, 'Capabilities': ['browser']},
+            ]
+        if name == 'system.run':
+            self.assertEqual(arguments['command'][-1], 'echo OPENCLAW_HEALTH_OK')
+            return {'exitCode': 0, 'stdout': 'OPENCLAW_HEALTH_OK\r\n', 'timedOut': False, 'success': True}
+        raise AssertionError(name)
 
-    def test_phone_health_requires_all_four_checks_true(self):
-        good = subprocess.CompletedProcess([], 0, stdout=json.dumps({
-            'local': True, 'private_route': True, 'tailnet_http': True, 'tailnet_ws': True}))
-        degraded = subprocess.CompletedProcess([], 0, stdout=json.dumps({
-            'local': True, 'private_route': True, 'tailnet_http': True, 'tailnet_ws': False}))
-        self.assertTrue(health.collect_phone_health(lambda *a, **kw: good))
-        self.assertFalse(health.collect_phone_health(lambda *a, **kw: degraded))
-        self.assertFalse(health.collect_phone_health(lambda *a, **kw: subprocess.CompletedProcess([], 1, stdout='')))
-
-    def test_browser_node_health_parses_bounded_json(self):
-        ok = subprocess.CompletedProcess([], 0, stdout=json.dumps({'browser_node': True, 'local_execution': True}))
-        no_exec = subprocess.CompletedProcess([], 0, stdout=json.dumps({'browser_node': True, 'local_execution': False}))
-        self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: ok), (True, True))
-        self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: no_exec), (True, False))
-        self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: subprocess.CompletedProcess([], 1, stdout='')), (False, False))
-
-    def test_real_execution_is_required_even_when_relay_and_phone_are_green(self):
-        result = health.collect_checks(relay_fn=lambda: True, phone_fn=lambda: True, node_fn=lambda: (True, False))
+    def test_real_execution_is_required_even_when_every_status_is_green(self):
+        def broken(name, arguments=None):
+            if name == 'system.run':
+                return {'exitCode': 1, 'stdout': '', 'timedOut': False, 'success': False}
+            return self.api(name, arguments)
+        result = health.collect_checks(broken)
         self.assertFalse(result['ok'])
         self.assertFalse(result['checks']['local_execution'])
-        self.assertTrue(result['observations']['native_node_retired'])
 
-    def test_unavailable_check_never_leaks_exception_details(self):
-        def broken():
+    def test_offline_expected_browser_node_cannot_be_replaced_by_another_node(self):
+        def wrong_node(name, arguments=None):
+            value = self.api(name, arguments)
+            if name == 'app.nodes':
+                value[1]['NodeId'] = 'different-node'
+            return value
+        result = health.collect_checks(wrong_node)
+        self.assertFalse(result['ok'])
+        self.assertFalse(result['checks']['browser_node'])
+
+    def test_unavailable_api_returns_only_fixed_failure_categories(self):
+        def unavailable(*args):
             raise RuntimeError('synthetic private detail must not be returned')
-        with patch('health.build_opener', side_effect=broken):
-            self.assertFalse(health.collect_gateway_connection())
-        self.assertFalse(health.collect_phone_health(lambda *a, **kw: broken()))
-        self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: broken()), (False, False))
+        result = health.collect_checks(unavailable)
+        self.assertFalse(result['ok'])
+        self.assertNotIn('synthetic private detail', str(result))
 
     def test_success_is_explicit_about_browser_action_boundary(self):
-        result = health.collect_checks(relay_fn=lambda: True, phone_fn=lambda: True, node_fn=lambda: (True, True))
+        result = health.collect_checks(self.api)
         self.assertTrue(result['ok'])
         self.assertEqual(result['browser_action'], 'not_exercised')
-        self.assertEqual(result['cloud_originated_request'], 'exercised_via_node_invoke')
+
+    def test_disabled_optional_desktop_proxy_does_not_fail_a_healthy_helper(self):
+        def disabled(name, arguments=None):
+            return False if name == 'app.settings.get' else self.api(name, arguments)
+        result = health.collect_checks(disabled)
+        self.assertTrue(result['ok'])
+        self.assertIs(result['observations']['native_browser_proxy_enabled'], False)
+        self.assertNotIn('browser_setting', result['checks'])
+
+    def test_optional_proxy_read_failure_is_reported_as_unknown(self):
+        def unreadable(name, arguments=None):
+            if name == 'app.settings.get':
+                raise RuntimeError('unavailable')
+            return self.api(name, arguments)
+        result = health.collect_checks(unreadable)
+        self.assertTrue(result['ok'])
+        self.assertIsNone(result['observations']['native_browser_proxy_enabled'])
 
 
 if __name__ == '__main__':

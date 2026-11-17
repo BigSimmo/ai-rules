@@ -1,16 +1,12 @@
 """On-demand local OpenClaw checks; no restart, settings write, scheduler or model call."""
 import json
 from pathlib import Path
-import subprocess
 import sys
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+APP_STATE = Path('C:/Users/joshs/AppData/Local/Packages/OpenClawFoundation.OpenClaw_rfcbke2p71se2/LocalCache/Roaming/OpenClawTray')
 NATIVE_NODE = '0e37b0da43c185137e66b357b6eba9c8d0d32d5f3580a8a7619b7a19c5e91d2b'
 BROWSER_NODE = '8f4c0d755088672249e3309f3e8d194e9d36a47526f7056507524ae0bee5b45c'
-RELAY_HEALTH_URL = 'http://127.0.0.1:18889/healthz'
-RELAY_MARKER = b'josh-cloud-ws-relay-v1\n'
-PHONE_HEALTH = Path('C:/Users/joshs/Tools/OpenClaw/CloudConnection/phone_health.py')
-NODE_EXE = Path('C:/Users/joshs/Tools/OpenClaw/BrowserNode/runtime/node.exe')
 
 
 class LocalOnlyRedirects(HTTPRedirectHandler):
@@ -18,71 +14,63 @@ class LocalOnlyRedirects(HTTPRedirectHandler):
         raise ValueError('Local API redirects are refused')
 
 
-def collect_gateway_connection(opener=None):
+def call_tool(name, arguments=None):
+    token = (APP_STATE / 'mcp-token.txt').read_text(encoding='utf-8-sig').strip()
+    body = json.dumps({'jsonrpc': '2.0', 'id': 'local-health', 'method': 'tools/call',
+                       'params': {'name': name, 'arguments': arguments or {}}}).encode()
+    request = Request('http://127.0.0.1:8765/', data=body, method='POST',
+                      headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
+    opener = build_opener(ProxyHandler({}), LocalOnlyRedirects())
+    with opener.open(request, timeout=8) as response:
+        raw = response.read(262145)
+    if len(raw) > 262144:
+        raise ValueError('Response too large')
+    result = json.loads(raw)
+    if result.get('error') or result.get('result', {}).get('isError'):
+        raise ValueError('API tool unavailable')
+    text = ''.join(item['text'] for item in result['result']['content'] if item.get('type') == 'text')
+    return json.loads(text)
+
+
+def collect_gateway_connection(api=call_tool):
     try:
-        client = opener or build_opener(ProxyHandler({}), LocalOnlyRedirects())
-        request = Request(RELAY_HEALTH_URL, method='GET')
-        with client.open(request, timeout=5) as response:
-            body = response.read(len(RELAY_MARKER) + 1)
-            return response.status == 200 and body == RELAY_MARKER
+        status = api('app.status')
+        return status.get('connectionStatus') == 'Connected' and status.get('nodeConnected') is True
     except Exception:
         return False
 
 
-def collect_phone_health(runner=subprocess.run):
+def collect_checks(api=call_tool):
+    checks = {}
+    native_browser_proxy_enabled = None
+    checks['gateway_connection'] = collect_gateway_connection(api)
     try:
-        result = runner(
-            [sys.executable, '-B', str(PHONE_HEALTH), '--status'],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60,
-            encoding='utf-8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
-        )
-        if result.returncode != 0:
-            return False
-        data = json.loads(result.stdout)
-        return (isinstance(data, dict)
-                and all(data.get(k) is True for k in ('local', 'private_route', 'tailnet_http', 'tailnet_ws')))
+        value = api('app.settings.get', {'name': 'NodeBrowserProxyEnabled'})
+        if type(value) is bool:
+            native_browser_proxy_enabled = value
     except Exception:
-        return False
-
-
-def collect_browser_node_health(node_id=BROWSER_NODE, runner=subprocess.run):
+        pass
     try:
-        script = Path(__file__).resolve().with_name('hosted_health.mjs')
-        result = runner(
-            [str(NODE_EXE), str(script), '--node-health', node_id],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=35,
-            encoding='utf-8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
-        )
-        if result.returncode != 0 or len(result.stdout) > 4096:
-            return False, False
-        data = json.loads(result.stdout)
-        if not isinstance(data, dict):
-            return False, False
-        return data.get('browser_node') is True, data.get('local_execution') is True
+        nodes = api('app.nodes')
+        def online(node_id, capability):
+            return any(n.get('NodeId') == node_id and n.get('IsOnline') is True
+                       and capability in n.get('Capabilities', []) for n in nodes)
+        checks['native_node'] = online(NATIVE_NODE, 'system')
+        checks['browser_node'] = online(BROWSER_NODE, 'browser')
     except Exception:
-        return False, False
-
-
-def collect_checks(relay_fn=collect_gateway_connection,
-                   phone_fn=collect_phone_health,
-                   node_fn=collect_browser_node_health):
-    checks = {
-        'gateway_connection': bool(relay_fn()),
-        'phone_gateway': bool(phone_fn()),
-    }
-    browser_ok, exec_ok = node_fn()
-    checks['browser_node'] = bool(browser_ok)
-    checks['local_execution'] = bool(exec_ok)
-    return {
-        'ok': all(checks.values()),
-        'checks': checks,
-        'observations': {'native_node_retired': True},
-        'browser_action': 'not_exercised',
-        'cloud_originated_request': 'exercised_via_node_invoke',
-        'scope': ('Local relay (/healthz), private tailnet route (phone_health --status), '
-                  'Windows Browser (JOSH) registration and fixed system.run probe; '
-                  'retired Store Tray app excluded; no repair actions.'),
-    }
+        checks['native_node'] = checks['browser_node'] = False
+    try:
+        execution = api('system.run', {'command': ['C:\\Windows\\System32\\cmd.exe', '/d', '/s', '/c', 'echo OPENCLAW_HEALTH_OK'], 'timeoutMs': 5000})
+        checks['local_execution'] = (execution.get('exitCode') == 0 and execution.get('success') is True
+                                     and execution.get('timedOut') is False
+                                     and execution.get('stdout', '').strip() == 'OPENCLAW_HEALTH_OK')
+    except Exception:
+        checks['local_execution'] = False
+    return {'ok': all(checks.values()), 'checks': checks,
+            'observations': {'native_browser_proxy_enabled': native_browser_proxy_enabled},
+            'browser_action': 'not_exercised',
+            'cloud_originated_request': 'not_exercised',
+            'scope': 'Current local API, configured nodes and fixed local command; optional desktop proxy state is informational; no repair actions.'}
 
 
 def main():

@@ -1,30 +1,26 @@
-"""On-demand exception alerts with Windows toast / Telegram fallback notification."""
+"""On-demand exception alerts through the existing OpenClaw Windows notification API."""
+from datetime import datetime, time as clock_time, timedelta, timezone
 import json
 import math
 import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import time
+import subprocess
 
 import health
 
 
 STATE = Path('C:/Users/joshs/Tools/OpenClaw/Integrations/workflows/alerts-state.json')
-NOTIFY_JOSH = Path('C:/Users/joshs/AppData/Local/hermes/pc-control/notify-josh.ps1')
-WATCHDOG_GW = Path('C:/Users/joshs/Tools/OpenClaw/CloudConnection/watchdog_gw.py')
-WATCHDOG_TARGET = Path('C:/Users/joshs/Tools/OpenClaw/CloudConnection/watchdog_telegram_target.txt')
 LABELS = {
     'gateway_connection': 'Gateway connection',
-    'phone_gateway': 'Tailnet phone gateway',
     'native_node': 'Windows command node',
     'browser_node': 'Windows browser node',
     'native_device_dispatch': 'Windows Tray device dispatch',
     'pc_shell_prepare': 'Windows command host preparation',
     'pc_browser_dispatch': 'Windows browser proxy dispatch',
     'pc_browser_route': 'Windows browser routing',
-    'pc_expanded_commands': 'Windows browser node commands',
     'local_execution': 'Windows command execution',
     'supermemory_runtime': 'Supermemory automatic recall/save',
     'supermemory_auto_recall': 'Supermemory automatic recall setting',
@@ -43,31 +39,42 @@ FEATURE_GAPS = {
     'automatic_skill_application': 'No per-turn skill-selection/read receipt is accessible through this local health API.',
 }
 REMINDER_SECONDS = 86400
-LOCAL_CHECKS = ('gateway_connection', 'phone_gateway')
-RETIRED_CHECKS = {'local_execution', 'native_node', 'native_device_dispatch'}
+LOCAL_CHECKS = ('gateway_connection',)
+PERTH_TIME = timezone(timedelta(hours=8))
+RETIRED_CHECKS = {'local_execution'}  # Keep its label to accept existing state files.
 SDK_IMPORT_DETAIL = 'Local OpenClaw gateway SDK could not load.'
+
+
+def daily_trigger_at_nine_perth(boundary, local_zone):
+    if not isinstance(boundary, str):
+        return False
+    try:
+        start = datetime.fromisoformat(boundary)
+        if start.tzinfo is None:
+            if local_zone != 'W. Australia Standard Time':
+                return False
+            start = start.replace(tzinfo=PERTH_TIME)
+        return start.astimezone(PERTH_TIME).time() == clock_time(9)
+    except (ValueError, OverflowError):
+        return False
 
 
 def collect_schedule():
     command = r"""
 $ErrorActionPreference='Stop'
-$task=Get-ScheduledTask -TaskName 'Hermes-Always-On-Watchdog'
+$task=Get-ScheduledTask -TaskName 'OpenClaw Integration Health Alerts'
 $info=$task|Get-ScheduledTaskInfo
 $actions=@($task.Actions)
 $triggers=@($task.Triggers)
-$match=$actions.Count -eq 1 -and $actions[0].Execute -ieq 'C:\Windows\System32\wscript.exe' -and $actions[0].Arguments -like '*Run-HiddenPs1.vbs*watchdog.ps1*'
-$timeTrigger=$triggers | Where-Object { $_.Enabled -and $_.CimClass.CimClassName -ceq 'MSFT_TaskTimeTrigger' -and $_.Repetition.Interval -ceq 'PT5M' } | Select-Object -First 1
-$repeat=$null -ne $timeTrigger
-$noDelay=$false
-if ($repeat) {
-    $delay=$timeTrigger.RandomDelay
-    $noDelay=[string]::IsNullOrEmpty($delay)
-    if (-not $noDelay) {
-        try { $noDelay=[System.Xml.XmlConvert]::ToTimeSpan($delay) -eq [TimeSpan]::Zero }
-        catch { $noDelay=$false }
-    }
+$match=$actions.Count -eq 1 -and $actions[0].Execute -ieq 'C:\Users\joshs\AppData\Local\Programs\Python\Python312\pythonw.exe' -and $actions[0].Arguments -ceq '-B "C:\Users\joshs\Tools\OpenClaw\Integrations\workflows\alerts.py"'
+$repeat=$triggers.Count -eq 1 -and $triggers[0].Enabled -and $triggers[0].CimClass.CimClassName -ceq 'MSFT_TaskDailyTrigger' -and $triggers[0].DaysInterval -eq 1 -and -not $triggers[0].Repetition.Interval
+$delay=$triggers[0].RandomDelay
+$noDelay=[string]::IsNullOrEmpty($delay)
+if (-not $noDelay) {
+    try { $noDelay=[System.Xml.XmlConvert]::ToTimeSpan($delay) -eq [TimeSpan]::Zero }
+    catch { $noDelay=$false }
 }
-[pscustomobject]@{enabled=[bool]$task.Settings.Enabled;action_matches=[bool]$match;repeat_matches=[bool]$repeat;time_matches=[bool]$noDelay;future_run=($info.NextRunTime -gt (Get-Date));last_result=[int]$info.LastTaskResult;state=$task.State.ToString()}|ConvertTo-Json -Compress
+[pscustomobject]@{enabled=$task.Settings.Enabled;action_matches=$match;repeat_matches=$repeat;start_boundary=$triggers[0].StartBoundary;no_random_delay=$noDelay;local_time_zone=[TimeZoneInfo]::Local.Id;future_run=($info.NextRunTime -gt (Get-Date));last_result=$info.LastTaskResult;state=$task.State.ToString()}|ConvertTo-Json -Compress
 """
     for _ in range(2):
         try:
@@ -88,11 +95,14 @@ if ($repeat) {
         except ValueError:
             detail = 'Windows Task Scheduler returned invalid metadata.'
             continue
-        flags = ('enabled', 'action_matches', 'repeat_matches', 'time_matches', 'future_run')
+        flags = ('enabled', 'action_matches', 'repeat_matches', 'future_run', 'no_random_delay')
         if (not isinstance(value, dict) or not all(type(value.get(key)) is bool for key in flags)
-                or type(value.get('last_result')) is not int):
+                or type(value.get('last_result')) is not int or 'start_boundary' not in value):
             detail = 'Windows Task Scheduler returned invalid metadata.'
             continue
+        at_nine = daily_trigger_at_nine_perth(
+            value.pop('start_boundary', None), value.pop('local_time_zone', None))
+        value['time_matches'] = value.pop('no_random_delay', None) is True and at_nine
         return value
     return {'error': detail}
 
@@ -120,7 +130,7 @@ def scheduling(report):
         return 'disabled_or_misconfigured'
     if schedule.get('last_result') == 267011:
         return 'not_yet_run'
-    return 'enabled' if schedule.get('last_result') in (0, 1, 267009) else 'failed_last_run'
+    return 'enabled' if schedule.get('last_result') in (0, 267009) else 'failed_last_run'
 
 
 def assess(report):
@@ -136,11 +146,12 @@ def assess(report):
     hosted = report.get('hosted', {})
     for key, value in {
         'hosted_gateway': hosted.get('gateway_ok'),
+        'native_node': hosted.get('native_node'),
         'browser_node': hosted.get('browser_node'),
+        'native_device_dispatch': hosted.get('native_device_dispatch'),
         'pc_shell_prepare': hosted.get('pc_shell_prepare'),
         'pc_browser_dispatch': hosted.get('pc_browser_dispatch'),
         'pc_browser_route': hosted.get('pc_browser_route'),
-        'pc_expanded_commands': hosted.get('pc_expanded_commands'),
         'supermemory_plugin': hosted.get('supermemory_active'),
         'supermemory_provider': hosted.get('supermemory_recall_ok'),
         'skills_catalogue': None if hosted.get('eligible_skills') is None else hosted['eligible_skills'] > 0,
@@ -245,7 +256,7 @@ def run(report, path, sender, now=None):
     decision = plan(issues, previous, now)
     result = {'issues': issues, 'limitations': limitations(report), 'recovered': decision['recovered'], 'delivery': 'quiet',
               'automatic_scheduling': scheduling(report),
-              'scope': 'Local relay/phone and authenticated hosted checks, one existing synthetic retrieval fixture; no save, model call or repair.'}
+              'scope': 'Local and authenticated hosted checks, one existing synthetic retrieval fixture; no save, model call or repair.'}
     if decision['notify']:
         try:
             if sender('OpenClaw health alert', notification_body(issues, decision['recovered'])) is not True:
@@ -262,63 +273,10 @@ def run(report, path, sender, now=None):
     return result
 
 
-def send_toast(title, body, runner=subprocess.run):
-    ps = (
-        "$ErrorActionPreference='Stop';"
-        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null;"
-        "$x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent("
-        "[Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
-        "$t = $x.GetElementsByTagName('text');"
-        "$t.Item(0).AppendChild($x.CreateTextNode($env:OPENCLAW_ALERT_TITLE)) | Out-Null;"
-        "$t.Item(1).AppendChild($x.CreateTextNode($env:OPENCLAW_ALERT_BODY)) | Out-Null;"
-        "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("
-        "'{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show("
-        "[Windows.UI.Notifications.ToastNotification]::new($x))"
-    )
-    env = {**os.environ, 'OPENCLAW_ALERT_TITLE': str(title)[:200], 'OPENCLAW_ALERT_BODY': str(body)[:1000]}
-    result = runner(
-        ['C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
-         '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, env=env,
-        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
-    )
-    return result.returncode == 0
-
-
-def send_telegram_fallback(title, body, runner=subprocess.run):
-    message = f'{title}\n{body}'
-    if NOTIFY_JOSH.is_file():
-        result = runner(
-            ['C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
-             '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
-             '-File', str(NOTIFY_JOSH), message],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=65,
-            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
-        )
-        if result.returncode == 0:
-            return True
-    target = WATCHDOG_TARGET.read_text(encoding='utf-8').strip() if WATCHDOG_TARGET.is_file() else ''
-    if target and WATCHDOG_GW.is_file():
-        result = runner(
-            [sys.executable, '-B', str(WATCHDOG_GW), '--send-stdin'],
-            input=json.dumps([target, message]), text=True,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
-            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
-        )
-        return result.returncode == 0
-    return False
-
-
 def send_notification(title, body):
-    try:
-        if send_toast(title, body):
-            return True
-    except Exception:
-        pass
-    try:
-        return bool(send_telegram_fallback(title, body))
-    except Exception:
-        return False
+    # Existing app route; an acknowledgement does not prove the toast was seen.
+    result = health.call_tool('system.notify', {'title': title, 'body': body, 'sound': True})
+    return isinstance(result, dict) and result.get('sent') is True
 
 
 def main(argv=None):
@@ -326,8 +284,7 @@ def main(argv=None):
     if argv not in ([], ['--status']):
         print('Usage: alerts.py [--status]', file=sys.stderr)
         return 2
-    report = {'checks': {'gateway_connection': health.collect_gateway_connection(),
-                         'phone_gateway': health.collect_phone_health()}}
+    report = {'checks': {'gateway_connection': health.collect_gateway_connection()}}
     report['hosted'] = collect_hosted()
     report['schedule'] = collect_schedule()
     if argv:
