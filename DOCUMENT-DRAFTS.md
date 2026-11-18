@@ -2,7 +2,7 @@
 
 Use a task-owned draft copy for routine authorised document edits when the document can be checked independently. This lets work continue while another chat owns or edits the original. Copying needs no takeover, acquires no original ownership and never creates another canonical document. Use a repository worktree when checks need the repository, dependencies or coupled files.
 
-The shared rule is in `global-rules.md`, core rule 10 and detail section 3. The offline helper `document-drafts.py` keeps the baseline, draft and reconciliation evidence in one task-owned workspace outside the source checkout. It writes no originals and contacts no service. Python and Git are the only dependencies; Git is used for three-way reconciliation.
+The shared rule is in `global-rules.md`, public reference heading "Autonomous document coordination" (portable scope), with private detail heading "3. Git and parallel work". The offline helper `document-drafts.py` keeps the baseline, draft and reconciliation evidence in one task-owned workspace outside the source checkout. It writes no originals and contacts no service. Python and Git are the only dependencies; Git is used for three-way reconciliation.
 
 ## Workflow for the agent
 

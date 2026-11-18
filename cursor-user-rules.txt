@@ -35,4 +35,4 @@ Josh, and **cloud Hermes (Insurgent Hologram), his master controller**. Cloud He
 Use the Supermemory block below. Task tracking is optional: use the Notion task ledger for long or multi-session work, and never start a second ledger. Reusable prompts ("store this prompt", `/store-prompt`): use the `prompt-library` skill if present, else follow this contract. Notion Prompt Vault (`collection://4187889e-8a22-8105-9aed-000bae39807a`, hub `4187889e8a22817d843dfe25cdd44bf4`): (1) strip secrets into `{{PLACEHOLDERS}}`; (2) recall Vault + Supermemory first, update matches in place; (3) perfect & compact; (4) `🎯` callout, copy box, gray toggles; (5) one `< 1 KB` Supermemory `josh_preferences` (or verified project) index, no prompt body.
 
 ## Changing these rules
-When Josh says "make this a rule", edit `C:/Users/joshs/ai-rules/global-rules.md`, run `bash C:/Users/joshs/ai-rules/sync.sh`, then `sync.sh --check`.
+When Josh says "make this a rule", edit `C:/Users/joshs/ai-rules/global-rules.md`, run PowerShell `& 'C:/Program Files/Git/bin/bash.exe' C:/Users/joshs/ai-rules/sync.sh`, then the same command with `--check`.

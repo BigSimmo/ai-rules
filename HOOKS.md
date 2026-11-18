@@ -75,7 +75,7 @@ can't be trimmed from our side. To see what is registered without running anythi
 `node C:/Users/joshs/ai-rules/inspect-hooks.mjs`.
 
 Details for maintainers follow. Everything that runs around Josh's coding tools on this machine. The rule they follow is in
-`global-rules.md` section 4 ("Design and maintain hooks"): keep each purpose narrow, test allowed,
+`global-rules.md` core heading "Keep the system healthy" and detail heading "4. Building and checking": keep each purpose narrow, test allowed,
 blocked, malformed and unexpected inputs, and decide failure handling explicitly. Shared guard
 adapters use one Node process per event; the under-50-ms target is not measured whole-event
 evidence. Identity/banner checks can spawn bounded Git subprocesses (up to 2.5 s each), and the
@@ -97,7 +97,7 @@ source. Existing nullish snake_case-before-camelCase envelope selection remains 
 |---|---|---|
 | Shared AI guard owner | Protected deletion and recognized Ward provider/publication calls | Explicit violation denies; no assertion or saved grant creates human authority. Unsupported wrappers require native evidence. |
 | Supermemory hooks owner | Native `claude-supermemory`, `codex-supermemory`, and Antigravity `supermemory_hook.py` | Automatic `SessionStart` profile injection, per-turn recall, and `Stop` turn capture (one active automatic writer per client), plus hosted Supermemory MCP (`https://mcp.supermemory.ai/mcp`). Keep secret redaction active, exclude credentials/logs, keep PsychSift/Ward Flow/Caring Contacts separate, and preserve credits-only operation. Legacy `lifecycle.py` hooks retired on Claude Code, Codex, and Antigravity; `curated-save-only` stays read-only there and is retired on Grok (hosted Supermemory MCP, 14 Nov 2026). Cursor, the last curated-only client, is not installed on this PC. |
-| Hermes setup owner | Effective-home memory/skill/cleanup policies, SOUL adapter, gateway watchdog (scheduled task `Hermes-Always-On-Watchdog` running `%LOCALAPPDATA%\hermes\pc-bridge\watchdog.ps1`) | Background model review off; its existing summary-only memory provider remains the sole automatic writer under standing curated-content authority. The model-facing adapter is recall/status only. Other writes require applicable approval; read-only bridge excludes private paths; credential propagation removed. Running processes require verified activation. |
+| Hermes setup owner | Effective-home memory/skill/cleanup policies, SOUL adapter, gateway watchdog (scheduled task `Hermes-Always-On-Watchdog` running `%LOCALAPPDATA%\hermes\pc-bridge\watchdog.ps1`) | Background model review off; the commissioned native `supermemory` provider is the sole automatic writer (`auto_recall` and `auto_capture` on `hermes`), with explicit `supermemory_*` tools under the current memory policy. Other writes retain applicable authority; read-only bridge excludes private paths; credential propagation removed. Running processes require verified activation. |
 | Machine-maintenance owner | Turbo | Read-only entrypoint; former scheduled intervention disabled. No process culling, cache rewriting/deletion or dependency replacement. |
 | Each project | Git and project hooks | Preserve product gates, actual checkout identity and destination. Essential checks unavailable means block; advisory information can fail open visibly. |
 
