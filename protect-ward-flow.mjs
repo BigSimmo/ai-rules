@@ -19,7 +19,7 @@
 // Ordinary file deletes, moves and single-file restores inside a worktree or Ward Flow checkout pass.
 // The session folder only resolves relative paths; it is never a reason to block on its own.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -304,7 +304,8 @@ export function protectDecision(raw) {
   if (anyLine(gitNormalised, WORKTREE_GIT)) return WORKTREE_REASON + OVERRIDE_NOTE;
   // Protected roots count when the command names them or the tool's own folder is inside them.
   // The session folder alone never makes a command protected (17 Nov 2026).
-  const named = [commandText, gitNormalised, toolCwd].join('\n');
+  const archiveSource = !structured ? literalArchiveSource(commandText, shell) : null;
+  const named = [archiveSource ?? commandText, archiveSource ?? gitNormalised, toolCwd].join('\n');
   if (anyLine(named, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
   // Relative paths resolve against the tool's folder, else the session folder.
   const base = toolCwd.split('\n')[0] || sessionCwd;
@@ -315,7 +316,11 @@ export function protectDecision(raw) {
     }
     return null;
   }
-  const deny = structuralDecision(scanForStructure, base, shell, 0);
+  // Only this proven one-command archive drops its new destination from deletion targets.
+  // Source/checkouts still go through the same structural checks; other guards see the original.
+  const deny = archiveSource === null
+    ? structuralDecision(scanForStructure, base, shell, 0)
+    : targetDecision(archiveSource, base);
   return deny ? deny + OVERRIDE_NOTE : null;
 }
 
@@ -398,6 +403,21 @@ function targetDecision(candidate, cwd) {
   // A relative target (`cd D:/secrets && rm a.txt`) is checked after it is resolved, too.
   if (p && (TARGET_ONLY.test(p) || PROTECTED.test(p))) return PROTECTED_REASON;
   return isCheckoutRoot(candidate, cwd) ? WORKTREE_REASON : null;
+}
+
+function literalArchiveSource(command, shell) {
+  if (shell !== 'powershell' || /[$`%*?\[\]{}();|&\r\n#]/.test(command)) return null;
+  // Exactly the two named operands: no wrappers, switches, wildcard expansion or overwrite flags.
+  const literal = String.raw`(?:'[^']*'|"[^"]*"|[^\s'"]+)`;
+  const match = new RegExp(String.raw`^\s*(?:Move-Item|Microsoft\.PowerShell\.Management\\Move-Item)\s+-LiteralPath\s+(${literal})\s+-Destination\s+(${literal})\s*$`, 'i').exec(command);
+  if (!match) return null;
+  const operands = match.slice(1).map(value => /^["']/.test(value) ? value.slice(1, -1) : value);
+  if (operands.some(value => !/^[A-Za-z]:[\\/]/.test(value) || /:/.test(value.slice(2)))) return null;
+  const destination = absolutePath(operands[1], null);
+  if (!/^(?:C:\/Users\/joshs|D:)\/Backups\/.+/i.test(destination ?? '')) return null;
+  // A present/unknown destination could replace protected work or move into an existing folder.
+  try { lstatSync(destination); return null; } catch (error) { if (error.code !== 'ENOENT') return null; }
+  return operands[0];
 }
 
 // Paths a deleting/moving command may act on: its plain arguments plus absolute paths written inside

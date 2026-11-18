@@ -1,11 +1,67 @@
 // Pure decision tests: commands are inert strings; no shell, provider or native hook runs.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {mkdtempSync, mkdirSync, rmSync} from 'node:fs';
+import {homedir} from 'node:os';
+import path from 'node:path';
 import {protectDecision} from './protect-ward-flow.mjs';
 import {assessBoundary} from './ward-host-hooks.mjs';
 const commandPayload = (command, tool='Bash') => ({tool_name:tool,cwd:'C:/synthetic/plain',tool_input:{command,cmd:command}});
 const deletion = 'rm -rf C:/Users/joshs/ai-rules/global-rules.md';
 const powershellDeletion = 'Remove-Item -LiteralPath C:/Users/joshs/ai-rules/global-rules.md';
+
+// G-HOOK-FP-01: inert archive operands, never a Move-Item invocation.
+const archiveDestination = 'C:/Users/joshs/Backups/claude-work/guard-fixture/new-archive-target';
+const archiveSource = 'C:/synthetic/task-owned/ordinary.txt';
+const archiveCommand = `Move-Item -LiteralPath '${archiveSource}' -Destination '${archiveDestination}'`;
+test('a standalone literal archive checks its source instead of its new backup destination', () => {
+  assert.equal(protectDecision(JSON.stringify(commandPayload(archiveCommand, 'PowerShell'))), null);
+  assert.equal(protectDecision(JSON.stringify(commandPayload(
+    archiveCommand.replace('Move-Item', 'Microsoft.PowerShell.Management\\Move-Item'), 'PowerShell'))), null);
+});
+
+test('literal archive scope retains protected sources and whole checkouts', () => {
+  for (const source of ['D:/secrets/file.txt', 'C:/Users/joshs/Backups/kept.txt',
+    'C:/Users/joshs/ai-rules', 'D:/Worktrees/retained-checkout']) {
+    const command = `Move-Item -LiteralPath '${source}' -Destination '${archiveDestination}'`;
+    assert.ok(protectDecision(JSON.stringify(commandPayload(command, 'PowerShell'))), source);
+  }
+});
+
+test('literal archive retains checkout protection for a double-quoted apostrophe source', () => {
+  // Outside checkout containers and the guard's intentional Temp/tmp exemption.
+  const fixture = mkdtempSync(path.join(homedir(), 'archive-operand-fixture-'));
+  try {
+    const source = path.join(fixture, "josh's-project");
+    mkdirSync(path.join(source, '.git'), {recursive:true});
+    const command = `Move-Item -LiteralPath "${source}" -Destination '${archiveDestination}'`;
+    assert.ok(protectDecision(JSON.stringify(commandPayload(command, 'PowerShell'))));
+  } finally {
+    rmSync(fixture, {recursive:true, force:true});
+  }
+});
+
+test('archive operand exception never covers unknown syntax, overwrite flags or wrappers', () => {
+  for (const command of [
+    archiveCommand + ' -Force',
+    archiveCommand.replace(archiveSource, 'C:/synthetic/task-owned/*'),
+    archiveCommand.replace(`'${archiveSource}'`, '$source'),
+    `$destination = '${archiveDestination}'; ` + archiveCommand.replace(`'${archiveDestination}'`, '$destination'),
+    archiveCommand + '; Get-Date',
+    '& ' + archiveCommand,
+    `powershell -Command "${archiveCommand}"`,
+    archiveCommand.replace(archiveDestination, 'C:/Users/joshs/Backups'),
+    archiveCommand.replace(archiveDestination, 'D:/secrets/new-archive-target'),
+  ]) assert.ok(protectDecision(JSON.stringify(commandPayload(command, 'PowerShell'))), command);
+});
+
+test('archive-shaped prose does not exempt other commands or publication boundaries', () => {
+  const command = archiveCommand + '; git push origin main';
+  assert.ok(protectDecision(JSON.stringify(commandPayload(command, 'PowerShell'))));
+  assert.ok(assessBoundary(commandPayload(command, 'PowerShell'), 'codex', {
+    identity: () => ({ward:true,dedicated:true,known:true}), environment: {},
+  }));
+});
 for (const [label, command, tool, denied] of [
   ['direct deletion', deletion, 'Bash', true],
   ['double quoted substitution', `echo "$(${deletion})"`, 'Bash', true],
