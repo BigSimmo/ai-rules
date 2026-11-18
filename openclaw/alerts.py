@@ -33,6 +33,7 @@ LABELS = {
     'alert_state': 'Alert repeat-suppression state',
     'hosted_gateway': 'Authenticated hosted gateway',
     'global_model_chain': 'Global model chain',
+    'openai_sign_in': 'OpenClaw ChatGPT sign-in',
     'supermemory_plugin': 'Supermemory plugin runtime',
     'supermemory_provider': 'Supermemory retrieval check',
     'skills_catalogue': 'Eligible skill catalogue',
@@ -156,6 +157,13 @@ def assess(report):
             'state': 'failed' if model_chain is False else 'unverified',
             'detail': 'Configured global primary, fallbacks or allowlist differ from the expected chain.'
             if model_chain is False else 'Global model configuration could not be verified.',
+        }
+    auth = hosted.get('openai_auth_ok')
+    if auth is not True:
+        issues['openai_sign_in'] = {
+            'state': 'failed' if auth is False else 'unverified',
+            'detail': 'OpenClaw ChatGPT sign-in has failed or expires within 3 days; sign in again from the OpenClaw app.'
+            if auth is False else 'OpenClaw ChatGPT sign-in status could not be verified.',
         }
     schedule_status = scheduling(report)
     if schedule_status == 'unverified':

@@ -15,11 +15,18 @@ class AlertsContract(unittest.TestCase):
     def setUp(self):
         self.report = {'checks': {'gateway_connection': True, 'phone_gateway': True},
                        'hosted': {'native_node': False, 'browser_node': False,
-                                  'global_model_chain_ok': True,
+                                  'global_model_chain_ok': True, 'openai_auth_ok': True,
                                   'native_device_dispatch': None, 'pc_shell_prepare': True,
                                   'pc_browser_dispatch': True, 'pc_browser_route': True,
                                   'pc_expanded_commands': True,
                                   'supermemory_auto_capture': True, 'supermemory_auto_recall': True}}
+
+    def test_openai_sign_in_expiry_is_reported(self):
+        self.assertNotIn('openai_sign_in', alerts.assess(self.report))
+        self.report['hosted']['openai_auth_ok'] = False
+        self.assertEqual(alerts.assess(self.report)['openai_sign_in']['state'], 'failed')
+        self.report['hosted']['openai_auth_ok'] = None
+        self.assertEqual(alerts.assess(self.report)['openai_sign_in']['state'], 'unverified')
 
     def test_failure_and_missing_feature_evidence_are_separate(self):
         issues = alerts.assess(self.report)
@@ -110,6 +117,7 @@ class AlertsContract(unittest.TestCase):
                                  'supermemory_auto_capture': True, 'supermemory_auto_recall': True,
                                  'eligible_skills': 38, 'supermemory_recall_ok': True}
         self.report['hosted']['global_model_chain_ok'] = True
+        self.report['hosted']['openai_auth_ok'] = True
         self.report['schedule'] = {'enabled': True, 'action_matches': True,
                                    'repeat_matches': True, 'time_matches': True, 'future_run': True, 'last_result': 0}
         self.assertEqual(alerts.assess(self.report), {})
