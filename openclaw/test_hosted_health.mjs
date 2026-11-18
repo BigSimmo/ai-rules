@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { projectSnapshot } from './hosted_health.mjs';
 import { readFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
 
 async function isolatedCollector() {
   const source = await readFile(new URL('./hosted_health.mjs', import.meta.url), 'utf8');
@@ -188,4 +189,50 @@ test('connected Windows nodes do not mask a broken command, missing receipt, or 
   assert.equal(projectSnapshot({ nodes, shell }, ids).pc_shell_prepare, false);
   nodes.nodes[1].commands = [];
   assert.equal(projectSnapshot({ nodes, browser: goodBrowser }, ids).pc_browser_dispatch, false);
+});
+
+
+test('chat success requires owned session cleanup for overall success', async () => {
+  const fixture = await isolatedCollector();
+  for (const cleanupFails of [true, false]) {
+    const sdk = `export class GatewayClient {
+      constructor(options) { this.options = options; }
+      start() { this.options.onHelloOk(); }
+      async stopAndWait() {}
+      async request(method, payload) {
+        if (method === 'chat.send') {
+          setTimeout(() => this.options.onEvent({ event: 'chat', payload: {
+            sessionKey: payload.sessionKey, runId: payload.idempotencyKey,
+            state: 'final', message: 'E2E_PROBE_OK'
+          } }), 0);
+          return { runId: payload.idempotencyKey };
+        }
+        if (method === 'sessions.delete') {
+          if (${cleanupFails}) throw new Error('SYNTHETIC_CLEANUP_FAILURE');
+        }
+        return {};
+      }
+    }`;
+    const isolated = fixture.replace(/import\(pathToFileURL\(\x60[^\x60]+\x60\)\.href\)/g,
+      `import(${JSON.stringify(moduleUrl(sdk))})`);
+    assert.notEqual(isolated, fixture);
+    const { runE2eChatProbe } = await import(moduleUrl(isolated));
+    const result = await runE2eChatProbe();
+    assert.equal(result.ok, !cleanupFails);
+    assert.equal(result.functionalOk, true);
+    assert.equal(result.cleanupOk, !cleanupFails);
+    assert.equal(result.cleanupSessionKey, `agent:main:e2e-probe-${result.runIdPrefix}`);
+    assert.doesNotMatch(JSON.stringify(result), /SYNTHETIC_CLEANUP_FAILURE/);
+    const cliFixture = isolated.replace(
+      'if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href)',
+      'if (true)').replace('const argv = process.argv.slice(2);', "const argv = ['--e2e-chat'];");
+    assert.notEqual(cliFixture, isolated);
+    const cli = spawnSync(process.execPath, ['--input-type=module', '--eval', cliFixture],
+      { encoding: 'utf8', timeout: 10000 });
+    assert.equal(cli.status, cleanupFails ? 1 : 0);
+    const output = JSON.parse(cli.stdout);
+    assert.equal(output.functionalOk, true);
+    assert.equal(output.cleanupOk, !cleanupFails);
+    assert.equal(output.ok, !cleanupFails);
+  }
 });

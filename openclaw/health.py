@@ -78,7 +78,8 @@ def collect_checks(relay_fn=collect_gateway_connection,
         'checks': checks,
         'observations': {'native_node_retired': True},
         'browser_action': 'not_exercised',
-        'cloud_originated_request': 'exercised_via_node_invoke',
+        'cloud_originated_request': 'not_exercised',
+        'pc_originated_gateway_round_trip': ('exercised_via_node_invoke' if exec_ok else 'unverified'),
         'scope': ('Local relay (/healthz), private tailnet route (phone_health --status), '
                   'Windows Browser (JOSH) registration and fixed system.run probe; '
                   'retired Store Tray app excluded; no repair actions.'),

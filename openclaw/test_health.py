@@ -68,11 +68,18 @@ class HealthContract(unittest.TestCase):
         self.assertFalse(health.collect_phone_health(lambda *a, **kw: broken()))
         self.assertEqual(health.collect_browser_node_health(runner=lambda *a, **kw: broken()), (False, False))
 
+    def test_failed_invocation_does_not_claim_execution(self):
+        for node in ((False, False), (True, False)):
+            result = health.collect_checks(lambda: False, lambda: False, lambda: node)
+            self.assertEqual(result['cloud_originated_request'], 'not_exercised')
+            self.assertEqual(result['pc_originated_gateway_round_trip'], 'unverified')
+
     def test_success_is_explicit_about_browser_action_boundary(self):
         result = health.collect_checks(relay_fn=lambda: True, phone_fn=lambda: True, node_fn=lambda: (True, True))
         self.assertTrue(result['ok'])
         self.assertEqual(result['browser_action'], 'not_exercised')
-        self.assertEqual(result['cloud_originated_request'], 'exercised_via_node_invoke')
+        self.assertEqual(result['cloud_originated_request'], 'not_exercised')
+        self.assertEqual(result['pc_originated_gateway_round_trip'], 'exercised_via_node_invoke')
 
 
 if __name__ == '__main__':

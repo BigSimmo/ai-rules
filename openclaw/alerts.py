@@ -37,7 +37,7 @@ LABELS = {
     'supermemory_plugin': 'Supermemory plugin runtime',
     'supermemory_provider': 'Supermemory retrieval check',
     'skills_catalogue': 'Eligible skill catalogue',
-    'alert_schedule': 'Automatic alert schedule',
+    'alert_schedule': 'Local watchdog schedule',
 }
 FEATURE_GAPS = {
     'supermemory_runtime': 'No hosted runtime receipt is accessible through this local health API.',
@@ -122,6 +122,16 @@ def scheduling(report):
     if schedule.get('last_result') == 267011:
         return 'not_yet_run'
     return 'enabled' if schedule.get('last_result') in (0, 1, 267009) else 'failed_last_run'
+
+
+def scheduling_coverage(report):
+    """Watchdog metadata certifies only its narrower local monitoring route."""
+    return {
+        'automatic_scheduling': 'on_demand',
+        'hosted_integration_scheduling': 'on_demand',
+        'watchdog_scheduling': scheduling(report),
+        'scheduled_coverage': ['local_relay', 'desktop_after_gateway_task', 'tailscale_service'],
+    }
 
 
 def assess(report):
@@ -252,7 +262,7 @@ def run(report, path, sender, now=None):
         issues['alert_state'] = {'state': 'unverified', 'detail': 'Repeat-suppression state unreadable; no incidents assumed resolved.'}
     decision = plan(issues, previous, now)
     result = {'issues': issues, 'limitations': limitations(report), 'recovered': decision['recovered'], 'delivery': 'quiet',
-              'automatic_scheduling': scheduling(report),
+              **scheduling_coverage(report),
               'scope': 'Local relay/phone and authenticated hosted checks, one existing synthetic retrieval fixture; no save, model call or repair.'}
     if decision['notify']:
         try:
@@ -340,7 +350,7 @@ def main(argv=None):
     report['schedule'] = collect_schedule()
     if argv:
         result = {'issues': assess(report), 'limitations': limitations(report), 'delivery': 'not_requested',
-                  'automatic_scheduling': scheduling(report), 'observations': report['hosted'],
+                  **scheduling_coverage(report), 'observations': report['hosted'],
                   'schedule': report['schedule']}
     else:
         result = run(report, STATE, send_notification)
