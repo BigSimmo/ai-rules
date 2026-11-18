@@ -357,7 +357,7 @@
     },
     {
       "path": "D:\\Repos\\Caring-contacts\\AGENTS.md",
-      "sha256": "b8916e8ce2c1985af2abcb199dd70946fcd1de704ffc645d4be8c6c9b3c96065"
+      "sha256": "17c8393df01b0f5985140a1e32e2a1f3105ddeb4625eded92a30a48542f3f6e6"
     },
     {
       "path": "D:\\Repos\\Caring-contacts\\CLAUDE.md",
@@ -447,17 +447,17 @@
     {
       "path": "D:/Repos/Caring-contacts/docs/agents/shared-context-and-memory.md",
       "role": "repo_public_memory_reference",
-      "sha256": "7b454bef2d716ceed4285420b6a30bddabaaa6ada85714f11c28bf281a86b4bf"
+      "sha256": "e0bc4b126b321a7cbd79e660a3e67e1322a7a33790fe9d6471cb4ef0b74831a9"
     },
     {
       "path": "D:/Repos/Communication/AGENTS.md",
       "role": "repo_instructions",
-      "sha256": "de2bb2dd476d2074720d398be693c71843a701d1de0cfeeb54d751926391285d"
+      "sha256": "c105836be22fe5c641f4fbaa5dead2e32be7abae95ca84825e61e04085c4a939"
     },
     {
       "path": "D:/Repos/Communication/docs/agents/shared-context-and-memory.md",
       "role": "repo_public_memory_reference",
-      "sha256": "46d4c65fb3052bde3fa6e0dcd6c4cd47a3be7ad97f2e9cf5088c09c98b6c8f98"
+      "sha256": "1b6300d073c86ef8030a78522ceaa768bce9948e7d6201f1de81f9f03e23f7a9"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\codex-subagent-allocation.md",
@@ -517,12 +517,12 @@
     {
       "path": "D:/Repos/Database/AGENTS.md",
       "role": "repo_instructions",
-      "sha256": "675b1ec624dede5ab392b4d971862a9595f813a4ed4b64e054e3714a35ff3c0d"
+      "sha256": "0a9f2bd435d00bda2990de1a2744b2fc74901cf348ecd3a21b21a8a487f39f42"
     },
     {
       "path": "D:/Repos/Database/docs/agents/shared-context-and-memory.md",
       "role": "repo_public_memory_reference",
-      "sha256": "23c4366c1fc3736efae98784c2ae009b0d04603bbc572be18aaa51bb1e9d1c20"
+      "sha256": "b1a4c40f4218efb22cebdb23ac32868d571eea250985d3647d195e8fc4c21e05"
     },
     {
       "path": "D:/Repos/Ward-Flow/AGENTS.md",
@@ -1495,15 +1495,15 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-18T15:00:20Z",
-    "reviewed": "Codex independently verified PR49 installed delivery: all14managed blocks equal source and sync check passed; receipt-only exact6installed hashes, not native loading proof",
+    "utc": "2026-11-18T16:26:06Z",
+    "reviewed": "Codex Nov19: independently validated6historical local project deliveries through maintained generator; exact preimage/addendum/index backups recorded; receipt-only6hashes; Ward2drift preserved; no native loading claim",
     "recorded_changes": [
-      "C:\\Users\\joshs\\.codex\\AGENTS.md: 932788d79e77 -> ca30237bc2cc",
-      "C:\\Users\\joshs\\.claude\\CLAUDE.md: 55d92e047071 -> 65e90f6b9d8d",
-      "C:\\Users\\joshs\\.gemini\\GEMINI.md: 427c808eaab8 -> 6d43dc0fc719",
-      "C:/Users/joshs/.gemini/config/rules/antigravity-engineering-memory.md: a09e70c848f6 -> 88772f0dbe5f",
-      "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md: 1fe653a63b37 -> ed288b60ad0e",
-      "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md: 9ca9d1da016d -> c4b70a8f730e"
+      "D:\\Repos\\Caring-contacts\\AGENTS.md: b8916e8ce2c1 -> 17c8393df01b",
+      "D:/Repos/Caring-contacts/docs/agents/shared-context-and-memory.md: 7b454bef2d71 -> e0bc4b126b32",
+      "D:/Repos/Communication/AGENTS.md: de2bb2dd476d -> c105836be22f",
+      "D:/Repos/Communication/docs/agents/shared-context-and-memory.md: 46d4c65fb305 -> 1b6300d073c8",
+      "D:/Repos/Database/AGENTS.md: 675b1ec624de -> 0a9f2bd435d0",
+      "D:/Repos/Database/docs/agents/shared-context-and-memory.md: 23c4366c1fc3 -> b1a4c40f4218"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
