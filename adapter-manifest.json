@@ -437,7 +437,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\public\\shared-context-and-memory.md",
-      "sha256": "6c9f2c978073d9b52a9045f39d919ed39b0a4fb540b421672d9b5e33fe084db1"
+      "sha256": "7e97d3b17c664c172f92f6bac02acd790fb2d4ba023feb88f69427f4a7b2c62d"
     },
     {
       "path": "C:/Users/joshs/ai-rules/copy-manual-rules.ps1",
@@ -588,7 +588,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
-      "sha256": "3a0f1b72c54f051e69b574e0e961143de086ffe32b9b966ec1538c1f77272420"
+      "sha256": "845bf9c3f6aec20e17df1d5ea34ef6272eab476f71e77107d9df2cd9793bdcbe"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-guard-envelopes.mjs",
@@ -1495,12 +1495,11 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-18T12:54:19Z",
-    "reviewed": "Parent independently reviewed G-HOOK-FP-01 literal archive operand scope and direct targetDecision apostrophe fix; local 139 regression cases passed; receipt only, not independent proof.",
+    "utc": "2026-11-18T12:56:47Z",
+    "reviewed": "Parent reviewed 668d32e..57d1b3d: public shared-context Host route table padding only; 18 November historical appendix documents that formatting/review only. Exact two baseline paths; receipt, not independent proof.",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs: 705691e556f8 -> c6e0dc170581",
-      "C:\\Users\\joshs\\ai-rules\\test-shared-safeguards.mjs: 7d764ef3d021 -> 648464598907",
-      "C:\\Users\\joshs\\ai-rules\\HOOKS.md: 6d7a3275bf06 -> ecc2ff342791"
+      "C:\\Users\\joshs\\ai-rules\\public\\shared-context-and-memory.md: 6c9f2c978073 -> 7e97d3b17c66",
+      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: 3a0f1b72c54f -> 845bf9c3f6ae"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
