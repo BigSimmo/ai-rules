@@ -48,6 +48,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Private delivery conflict and rollback fixtures
         run: python -B test-sync-delivery.py
       - name: Public projection privacy and lineage fixtures
