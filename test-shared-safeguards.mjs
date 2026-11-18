@@ -1,6 +1,9 @@
 // Pure decision tests: commands are inert strings; no shell, provider or native hook runs.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {mkdtempSync, mkdirSync, rmSync} from 'node:fs';
+import {homedir} from 'node:os';
+import path from 'node:path';
 import {protectDecision} from './protect-ward-flow.mjs';
 import {assessBoundary} from './ward-host-hooks.mjs';
 const commandPayload = (command, tool='Bash') => ({tool_name:tool,cwd:'C:/synthetic/plain',tool_input:{command,cmd:command}});
@@ -22,6 +25,19 @@ test('literal archive scope retains protected sources and whole checkouts', () =
     'C:/Users/joshs/ai-rules', 'D:/Worktrees/retained-checkout']) {
     const command = `Move-Item -LiteralPath '${source}' -Destination '${archiveDestination}'`;
     assert.ok(protectDecision(JSON.stringify(commandPayload(command, 'PowerShell'))), source);
+  }
+});
+
+test('literal archive retains checkout protection for a double-quoted apostrophe source', () => {
+  // Outside checkout containers and the guard's intentional Temp/tmp exemption.
+  const fixture = mkdtempSync(path.join(homedir(), 'archive-operand-fixture-'));
+  try {
+    const source = path.join(fixture, "josh's-project");
+    mkdirSync(path.join(source, '.git'), {recursive:true});
+    const command = `Move-Item -LiteralPath "${source}" -Destination '${archiveDestination}'`;
+    assert.ok(protectDecision(JSON.stringify(commandPayload(command, 'PowerShell'))));
+  } finally {
+    rmSync(fixture, {recursive:true, force:true});
   }
 });
 

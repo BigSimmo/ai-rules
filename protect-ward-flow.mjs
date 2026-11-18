@@ -318,8 +318,9 @@ export function protectDecision(raw) {
   }
   // Only this proven one-command archive drops its new destination from deletion targets.
   // Source/checkouts still go through the same structural checks; other guards see the original.
-  const structuralInput = archiveSource === null ? scanForStructure : `Move-Item -LiteralPath '${archiveSource}'`;
-  const deny = structuralDecision(structuralInput, base, shell, 0);
+  const deny = archiveSource === null
+    ? structuralDecision(scanForStructure, base, shell, 0)
+    : targetDecision(archiveSource, base);
   return deny ? deny + OVERRIDE_NOTE : null;
 }
 
