@@ -75,6 +75,18 @@ test('global model check detects the startup drift and rejects paid openrouter f
   assert.equal(project(undefined).global_model_chain_ok, null);
 });
 
+test('OpenAI sign-in check warns within 3 days of expiry', () => {
+  const day = 24 * 60 * 60 * 1000;
+  const status = (s, ms) => ({ providers: [{ provider: 'openai', status: s, expiry: { remainingMs: ms } }] });
+  const auth = authStatus => projectSnapshot({ authStatus }).openai_auth_ok;
+  assert.equal(auth(status('ok', 10 * day)), true);
+  assert.equal(auth(status('ok', 2 * day)), false);
+  assert.equal(auth(status('expired', 10 * day)), false);
+  assert.equal(auth({ providers: [] }), false);
+  assert.equal(auth(status('ok', undefined)), null);
+  assert.equal(auth(undefined), null);
+});
+
 test('projects only fixed health metadata, never configuration secrets or skill text', () => {
   const result = projectSnapshot({
     health: { ok: true },

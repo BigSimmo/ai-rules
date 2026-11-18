@@ -79,7 +79,20 @@ function globalModelChainOk(defaults) {
   return Object.hasOwn(models, primary) && Object.hasOwn(models, fallbacks[0]);
 }
 
-export function projectSnapshot({ health, config, plugins, skills, recall, nodes, device, shell, browser }, ids = {}) {
+const AUTH_WARN_MS = 3 * 24 * 60 * 60 * 1000;
+// OpenAI (ChatGPT/Codex) sign-in: false when not ok or expiring within 3 days; null when unknown.
+function openaiAuthOk(authStatus) {
+  const providers = authStatus?.providers;
+  if (!Array.isArray(providers)) return null;
+  const openai = providers.find(p => p?.provider === 'openai');
+  if (!openai) return false;
+  if (openai.status !== 'ok') return false;
+  const remaining = openai.expiry?.remainingMs;
+  if (typeof remaining !== 'number') return null;
+  return remaining > AUTH_WARN_MS;
+}
+
+export function projectSnapshot({ health, config, plugins, skills, recall, nodes, device, shell, browser, authStatus }, ids = {}) {
   const c = config?.config?.plugins?.entries?.['openclaw-supermemory'];
   const skillList = skills?.skills;
   const native = pairedNode(nodes, ids.native, 'system');
@@ -88,6 +101,7 @@ export function projectSnapshot({ health, config, plugins, skills, recall, nodes
   return {
     gateway_ok: typeof health?.ok === 'boolean' ? health.ok : null,
     global_model_chain_ok: globalModelChainOk(config?.config?.agents?.defaults),
+    openai_auth_ok: openaiAuthOk(authStatus),
     native_node: native?.connected ?? null,
     native_node_retired: true,
     browser_node: helper?.connected ?? null,
@@ -157,7 +171,7 @@ export async function collectHosted(ids = {}) {
     clearTimeout(timer);
     const snapshot = {};
     // Fixed metadata reads; never return raw responses, configuration or memory content.
-    const methods = { health: 'health', plugins: 'plugins.list', config: 'config.get', skills: 'skills.status' };
+    const methods = { health: 'health', plugins: 'plugins.list', config: 'config.get', skills: 'skills.status', authStatus: 'models.authStatus' };
     if (ids.browser || ids.native) methods.nodes = 'node.list';
     await Promise.all(Object.entries(methods).map(async ([key, method]) => {
       try { snapshot[key] = await client.request(method, {}); }
