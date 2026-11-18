@@ -121,7 +121,7 @@ offline tests.
   and for hash registration.
 - `hermes-profile.md`: source of truth for the Hermes profile text (Josh's role, roles, hard lines,
   browser order, delegation). Edit it only here. It is a tracked source, not generated; delivery of the
-  pinned copy to the Hermes profile is a later job, not wired yet.
+  local pinned copy is delivered separately by `%LOCALAPPDATA%/hermes/docs/run/attachments/PLAN-S2-G-PROFILE/pin-profile.py`, outside `sync.sh`. Installed local bytes were compared during the 18 November audit; this does not prove current native loading or cloud delivery.
 - `skills/hermes/`: reviewed Hermes skill copies (`josh-ops/`, `security/`, `web/`, `community/`), with
   `RENAMES.md` for name clashes and `community/SOURCES.md` for pinned upstream commits. They are
   repository copies; installing them into the live Hermes skills folder is a separate delivery step.
@@ -145,7 +145,7 @@ Private delivery uses the shared `sync-contract.json`, a bounded cooperating loc
 
 ## Audited local delivery and admission
 
-`sync.sh` delegates to the maintained `sync_delivery.py` with the exact 19-block
+`sync.sh` delegates to the maintained `sync_delivery.py` with the exact 14-block
 `sync-contract.json`. Check mode is read-only. Apply mode validates sources and
 destinations, serialises cooperating writes and rechecks expected bytes before
 changing managed spans; outside-block content and directory junctions are preserved.

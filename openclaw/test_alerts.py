@@ -51,7 +51,8 @@ class AlertsContract(unittest.TestCase):
              redirect_stdout(io.StringIO()) as output:
             self.assertEqual(alerts.main(['--status']), 1)
         result = json.loads(output.getvalue())
-        self.assertEqual(result['automatic_scheduling'], 'enabled')
+        self.assertEqual(result['automatic_scheduling'], 'on_demand')
+        self.assertEqual(result['watchdog_scheduling'], 'enabled')
         self.assertNotIn('gateway_connection', result['issues'])
         self.assertNotIn('phone_gateway', result['issues'])
         self.assertEqual(result['issues']['hosted_gateway'], {
@@ -246,6 +247,18 @@ class AlertsContract(unittest.TestCase):
             self.assertEqual(alerts.main([]), 0)
             self.assertEqual(alerts.main(['--status']), 1)
             local_execution.assert_not_called()
+
+    def test_healthy_watchdog_does_not_certify_hosted_automatic_monitoring(self):
+        report = {'schedule': {'enabled': True, 'action_matches': True,
+                               'repeat_matches': True, 'time_matches': True,
+                               'future_run': True, 'last_result': 0}}
+        with tempfile.TemporaryDirectory() as tmp:
+            result = alerts.run(report, Path(tmp) / 'state.json', lambda *a: True, now=100)
+        self.assertEqual(result['automatic_scheduling'], 'on_demand')
+        self.assertEqual(result['watchdog_scheduling'], 'enabled')
+        self.assertEqual(result['scheduled_coverage'],
+                         ['local_relay', 'desktop_after_gateway_task', 'tailscale_service'])
+        self.assertEqual(result['hosted_integration_scheduling'], 'on_demand')
 
     def test_watchdog_schedule_accepts_zero_or_one_and_flags_two(self):
         report = {'schedule': {'enabled': True, 'action_matches': True,

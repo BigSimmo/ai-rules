@@ -39,19 +39,15 @@ Rollback uses the newest task 3 deployment receipt and guarded script before any
 
 - **Retired targets.** OpenCode, Trae and Command Code no longer receive rules: they were removed from `sync-contract.json` and the freshness watch. Their older entries in `adapter-manifest.json` are historical receipts and are not rewritten.
 - **Protection.** The Claude guard fails closed, and `D:/secrets`, `D:/Backups` and `D:/Ward Flow` are protected deletion targets (detail in `HOOKS.md`; tests `test-lane-d-hook-fixes.mjs`, `test-lane-f-protected-targets.mjs`).
-- **Memory routes.** Grok follows its Supermemory route once confirmed working, otherwise the Cursor curated-save lines; Gemini CLI and Antigravity are unchanged (single Antigravity hook writer).
+- **Memory routes.** Grok follows its Supermemory route once confirmed working, otherwise explicit scoped hosted MCP with bounded completion saves; Gemini CLI and Antigravity are unchanged (single Antigravity hook writer).
 - **Hermes.** `hermes-profile.md` is the profile source of truth, and `skills/hermes/` holds the reviewed skill copies; neither is installed by `sync.sh`. The freshness watch also covers `claude-operating-reference.md` and the Hermes and cloud-mirror `AGENTS.md`/`SOUL.md`.
 - **Reading `drift-owner-action-required`.** Two kinds of drift appear. (1) Sources that changed after their hash was last registered (this repository's docs and scripts). (2) Installed adapter files whose managed block is current (`sync.sh --check` says `same`) but whose text outside the block changed. Neither is fixed by regeneration. Registration (`refresh-manifest.py --write`) is sign-off and refuses while the private core/detail change and the stale public projection await Josh's review; run it only after that review.
 
 ## Explicit publication targets and native context
 
-The written publication policy requires a verified target; it does not establish universal hook enforcement. The 8 November 2026 hook scope recorded in the canonical `HOOKS.md` makes the stricter literal-target publication check and provider-read gates Ward Flow only, and retires the all-repository literal-target hook rule. Preserve that scope when reconciling older source snapshots; do not infer another host or repository's protection from this document.
+The written policy in `global-rules.md` under "Name publication targets explicitly" requires a verified explicit target. It is distinct from implemented parser admission. The current `HOOKS.md` scope allows fetch/pull and ordinary feature pushes and PR commands, including Ward Flow, while blocking main/master and forced pushes. The former Ward literal-target publication hook and provider-read gates are retired; do not describe them as active enforcement.
 
-Within the supported Ward publication forms, Git requires one verified absolute `-C` checkout; GitHub CLI PR publication requires one literal host-qualified `--repo github.com/OWNER/REPO` or HTTPS URL, matched to a verified local GitHub origin. Duplicate/dynamic selectors and detected competing Git/GitHub environment/configuration selectors refuse before approval assertions. Target identity and qualifier validity remain separate, preserving Ward destination checks.
-
-The guard validates supported input forms and local checkout identity; a canonical GitHub target matched to a local origin is not hosted proof that it exists or authority to act. Actual remote, revision and permission checks remain mandatory. Supported Desktop Commander spellings include the exact configured `mcp__Desktop_Commander__start_process`; configuration alone is not native dispatch evidence.
-
-Some hosts omit per-call workdir. Ward's mandatory targets remove reliance on known-session compatibility for its recognized publication forms. Arbitrary scripts, aliases, encodings and outer/freeform wrappers remain outside this bounded parser; use supported forms and preserve project guards. No universal enforcement or running-session hot-reload claim follows. Native refusal probes use permanently unreachable branches and literal controls; never execute a protected operation to test its refusal.
+The bounded guard still protects hard lines and project isolation. `test-hook-narrowing.mjs` and `test-overhaul-guards.mjs` cover synthetic allowed/denied forms. They do not prove native event dispatch, remote target existence, permission, or current session adoption. Preserve project safeguards and verify destinations before actual publication.
 
 ## Memory maintenance when useful
 
@@ -66,3 +62,7 @@ Review metadata when stale/conflicting guidance, a failed operation or an actual
 - Superseded gap note (general-setup save classification, 27 October) moved to `README-history.md`.
 - Native Codex cloud (Ward environment), Claude Code cloud and Hermes cloud each completed observed automatic save, processing, extraction and fresh-session retrieval on 27 October 2026. These are scenario results, not universal compliance. Because some consumers open only the startup summary, the public startup text must itself carry the every-chat, confirmed-projectless, unresolved-project and eligible-save duties.
 - These are local and scenario checks; they don't commission cloud clients or an internet gateway, and no new key, billing change, raw-session plugin or second writer is needed. Source receipt: `C:/Users/joshs/.codex/task-evidence/supermemory-automatic-20261026/`.
+
+## Antigravity memory inclusion boundary (18 November 2026)
+
+The maintained contract delivers memory text in both the global Gemini file and the Antigravity `always_on` engineering-memory rule. The installed rule metadata confirms candidate inclusion, and the dated native receipt confirms global rules loading; neither proves both memory copies are included together in a current session. Keep both delivery routes until a fresh native context identifies simultaneous inclusion and Gemini CLI requirements. Then retain one effective startup copy through the existing owner; file presence alone does not authorise removal. No startup route was removed in this repair.

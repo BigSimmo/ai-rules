@@ -13,6 +13,7 @@ import { protectDecision } from './protect-ward-flow.mjs';
 import { assessBoundary } from './ward-host-hooks.mjs';
 
 const hook = fileURLToPath(new URL('./run-ward-shell-hook.mjs', import.meta.url));
+const profileRules = `${os.homedir().replaceAll('\\', '/')}/ai-rules`;
 const guard = (command, cwd = 'C:/Temp', tool = 'Bash') => protectDecision(JSON.stringify({ tool_name: tool, tool_input: { command }, cwd })) ? 'deny' : 'allow';
 const wardIdentity = () => ({ ward: true, dedicated: true, known: true, repository: 'BigSimmo/Ward-Flow' });
 const boundary = (command, host = 'claude', tool = 'Bash') => assessBoundary({ tool_name: tool, tool_input: { command }, cwd: 'C:/synthetic/ward' }, host, { identity: wardIdentity, repositoryIdentity: wardIdentity, environment: {} }) ? 'deny' : 'allow';
@@ -39,13 +40,13 @@ test('ordinary file deletes inside a worktree pass; whole worktrees do not', () 
   ]) assert.equal(guard(command, cwd, /^Remove-Item/.test(command) ? 'PowerShell' : 'Bash'), want, command);
 });
 test('protected roots stay blocked by name, never by session folder alone', () => {
-  for (const command of ['rm -rf C:/Users/joshs/Backups/claude-work/x', 'rm D:/secrets/a.env', 'rm -rf C:/Users/joshs/ai-rules',
+  for (const command of ['rm -rf C:/Users/joshs/Backups/claude-work/x', 'rm D:/secrets/a.env', `rm -rf "${profileRules}"`,
     'rm C:/Users/joshs/.claude/projects/C--Dev-Apps-Forms/memory/MEMORY.md', 'rm -rf C:/Users/joshs/LocalNotes/BasicMemory',
-    'rm C:/Users/joshs/ai-rules/global-rules.md', 'rm -rf "D:/Ward Flow"', 'rm -rf D:/CarePlanHandoff', 'rm -rf D:/Archive/x'])
+    `rm "${profileRules}/global-rules.md"`, 'rm -rf "D:/Ward Flow"', 'rm -rf D:/CarePlanHandoff', 'rm -rf D:/Archive/x'])
     assert.equal(guard(command), 'deny', command);
   assert.equal(guard('rm a.env', 'D:/secrets'), 'deny', 'relative target resolved into D:/secrets');
-  assert.equal(guard('rm tmp-output.txt', 'C:/Users/joshs/ai-rules'), 'allow', 'ordinary file in ai-rules');
-  assert.equal(guard('cd C:/Users/joshs/ai-rules && rm tmp-output.txt'), 'allow', 'cd into ai-rules is not a target');
+  assert.equal(guard('rm tmp-output.txt', profileRules), 'allow', 'ordinary file in ai-rules');
+  assert.equal(guard(`cd "${profileRules}" && rm tmp-output.txt`), 'allow', 'cd into ai-rules is not a target');
 });
 
 // ---- deletion guard: git state -----------------------------------------------------------------
@@ -118,7 +119,10 @@ test('Ward Flow: reads, feature pushes and PR creation pass; main, force and mer
 });
 
 // ---- live entry point used by ~/.claude/settings.json ------------------------------------------
-test('the configured Claude hook command gives the same answers end to end', () => {
+test('the configured Claude hook command gives the same answers end to end', t => {
+  const { repo } = fixture(t);
+  // Identity is read from this synthetic local repository. No remote operation follows this change.
+  git(repo, 'remote', 'set-url', 'origin', 'https://github.com/BigSimmo/Ward-Flow.git');
   const run = (command, cwd, tool = 'Bash') => {
     const r = spawnSync(process.execPath, [hook, 'guard', 'claude'], { input: JSON.stringify({ tool_name: tool, tool_input: { command }, cwd }), encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
@@ -126,9 +130,9 @@ test('the configured Claude hook command gives the same answers end to end', () 
   };
   assert.equal(run('rm D:/Worktrees/x/file.txt', 'C:/Temp'), 'allow');
   assert.equal(run('rm -rf D:/Worktrees/x', 'C:/Temp'), 'deny');
-  assert.equal(run('git fetch origin', 'D:/Repos/Ward-Flow'), 'allow');
-  assert.equal(run('git push origin feature/narrowing-test', 'D:/Repos/Ward-Flow'), 'allow');
-  assert.equal(run('git push origin main', 'D:/Repos/Ward-Flow'), 'deny');
-  assert.equal(run('git push --force origin feature/x', 'D:/Repos/Ward-Flow'), 'deny');
-  assert.equal(run('supabase db push', 'D:/Repos/Ward-Flow'), 'deny');
+  assert.equal(run('git fetch origin', repo), 'allow');
+  assert.equal(run('git push origin feature/narrowing-test', repo), 'allow');
+  assert.equal(run('git push origin main', repo), 'deny');
+  assert.equal(run('git push --force origin feature/x', repo), 'deny');
+  assert.equal(run('supabase db push', repo), 'deny');
 });

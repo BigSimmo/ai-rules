@@ -260,6 +260,8 @@ export async function runE2eChatProbe() {
   const sessionKey = `agent:main:e2e-probe-${runId.slice(0, 8)}`;
   const result = {
     ok: false,
+    functionalOk: false,
+    cleanupSessionKey: sessionKey,
     runIdPrefix: runId.slice(0, 8),
     chatState: null,
     markerMatched: false,
@@ -291,7 +293,7 @@ export async function runE2eChatProbe() {
     settled = true;
     result.chatState = state;
     result.markerMatched = Boolean(markerMatched);
-    result.ok = state === 'final' && result.markerMatched && result.agentEventsMissingSessionKey === 0;
+    result.functionalOk = state === 'final' && result.markerMatched && result.agentEventsMissingSessionKey === 0;
     resolveDone();
   }
 
@@ -352,7 +354,7 @@ export async function runE2eChatProbe() {
         const hist = await client.request('chat.history', { sessionKey, limit: 4 });
         const msgs = Array.isArray(hist?.messages) ? hist.messages : [];
         result.markerMatched = msgs.some(m => m?.role === 'assistant' && extractText(m).includes('E2E_PROBE_OK'));
-        result.ok = result.chatState === 'final' && result.markerMatched && result.agentEventsMissingSessionKey === 0;
+        result.functionalOk = result.chatState === 'final' && result.markerMatched && result.agentEventsMissingSessionKey === 0;
       } catch {}
     }
   } catch (error) {
@@ -372,6 +374,7 @@ export async function runE2eChatProbe() {
       }
       await client.stopAndWait().catch(() => {});
     }
+    result.ok = result.functionalOk && result.cleanupOk;
     result.elapsedMs = Date.now() - startMs;
   }
   return result;
