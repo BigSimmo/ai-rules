@@ -65,7 +65,7 @@ function supermemoryRecallOk(recall) {
 
 function globalModelChainOk(defaults) {
   const primary = 'openai/gpt-6.1-terra';
-  const fallbacks = ['openai/gpt-6-luna'];
+  const fallbacks = ['openai/gpt-6-luna', 'openrouter/auto']; // openrouter kept as third fallback (decided 2026-11-20)
   const model = defaults?.model;
   if (typeof model === 'string') return false; // A primary alone cannot match the ordered chain.
   if (typeof model?.primary !== 'string') return null;
@@ -76,7 +76,7 @@ function globalModelChainOk(defaults) {
   const models = defaults.models;
   if (models === undefined) return false;
   if (!models || typeof models !== 'object' || Array.isArray(models)) return null;
-  return Object.hasOwn(models, primary) && Object.hasOwn(models, fallbacks[0]);
+  return [primary, ...fallbacks].every(id => Object.hasOwn(models, id));
 }
 
 const AUTH_WARN_MS = 3 * 24 * 60 * 60 * 1000;
@@ -92,7 +92,43 @@ function openaiAuthOk(authStatus) {
   return remaining > AUTH_WARN_MS;
 }
 
-export function projectSnapshot({ health, config, plugins, skills, recall, nodes, device, shell, browser, authStatus }, ids = {}) {
+// Whole days of OpenAI sign-in left (small number only); null when unknown.
+function openaiAuthDaysLeft(authStatus) {
+  const providers = authStatus?.providers;
+  const remaining = Array.isArray(providers)
+    ? providers.find(p => p?.provider === 'openai')?.expiry?.remainingMs : undefined;
+  return typeof remaining === 'number' && Number.isFinite(remaining)
+    ? Math.max(0, Math.floor(remaining / (24 * 60 * 60 * 1000))) : null;
+}
+
+// Highest OpenAI usage window as a rounded percentage; null when unknown. Never the account or billing fields.
+function openaiUsagePercent(usage) {
+  const providers = usage?.providers;
+  if (!Array.isArray(providers)) return null;
+  const windows = providers.find(p => p?.provider === 'openai')?.windows;
+  if (!Array.isArray(windows) || windows.length === 0 ||
+      !windows.every(w => typeof w?.usedPercent === 'number' && Number.isFinite(w.usedPercent))) return null;
+  return Math.round(Math.max(...windows.map(w => w.usedPercent)));
+}
+
+// Paired iPhone node: connection flag and whole hours since last seen. Observation only, never an alert.
+function iphoneNode(nodes, now) {
+  const phones = Array.isArray(nodes?.nodes)
+    ? nodes.nodes.filter(node => node?.deviceFamily === 'iPhone' && node.paired === true) : [];
+  if (phones.length === 0 || !phones.every(node => typeof node.connected === 'boolean')) {
+    return { connected: null, hours: null };
+  }
+  if (phones.some(node => node.connected)) return { connected: true, hours: 0 };
+  const seen = phones.map(node => node.lastSeenAtMs).filter(ms => typeof ms === 'number' && Number.isFinite(ms));
+  return { connected: false,
+    hours: seen.length ? Math.max(0, Math.round((now - Math.max(...seen)) / 3600000)) : null };
+}
+
+export const USAGE_WARN_PERCENT = 80;
+
+export function projectSnapshot({ health, config, plugins, skills, recall, nodes, device, shell, browser, authStatus, usage }, ids = {}, now = Date.now()) {
+  const usagePercent = openaiUsagePercent(usage);
+  const iphone = iphoneNode(nodes, now);
   const c = config?.config?.plugins?.entries?.['openclaw-supermemory'];
   const skillList = skills?.skills;
   const native = pairedNode(nodes, ids.native, 'system');
@@ -102,6 +138,11 @@ export function projectSnapshot({ health, config, plugins, skills, recall, nodes
     gateway_ok: typeof health?.ok === 'boolean' ? health.ok : null,
     global_model_chain_ok: globalModelChainOk(config?.config?.agents?.defaults),
     openai_auth_ok: openaiAuthOk(authStatus),
+    openai_auth_days_left: openaiAuthDaysLeft(authStatus),
+    openai_usage_percent: usagePercent,
+    openai_usage_ok: usagePercent === null ? null : usagePercent < USAGE_WARN_PERCENT,
+    iphone_node: iphone.connected,
+    iphone_last_seen_hours: iphone.hours,
     native_node: native?.connected ?? null,
     native_node_retired: true,
     browser_node: helper?.connected ?? null,
@@ -125,7 +166,7 @@ export function projectSnapshot({ health, config, plugins, skills, recall, nodes
   };
 }
 
-function existingIdentityOptions() {
+export function existingIdentityOptions() {
   const read = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
   const settings = read(`${TRAY}/gateways.json`);
   const gateway = settings.gateways.find(g => g.id === settings.activeId);
@@ -171,7 +212,7 @@ export async function collectHosted(ids = {}) {
     clearTimeout(timer);
     const snapshot = {};
     // Fixed metadata reads; never return raw responses, configuration or memory content.
-    const methods = { health: 'health', plugins: 'plugins.list', config: 'config.get', skills: 'skills.status', authStatus: 'models.authStatus' };
+    const methods = { health: 'health', plugins: 'plugins.list', config: 'config.get', skills: 'skills.status', authStatus: 'models.authStatus', usage: 'usage.status' };
     if (ids.browser || ids.native) methods.nodes = 'node.list';
     await Promise.all(Object.entries(methods).map(async ([key, method]) => {
       try { snapshot[key] = await client.request(method, {}); }

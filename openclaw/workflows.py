@@ -1,6 +1,7 @@
 """Fixed on-demand OpenClaw workflows; no shell runner, scheduler or memory writer."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -69,6 +70,63 @@ def render_brief(canonical_root):
     return "".join(sections)
 
 
+def run_json(command, timeout, runner=subprocess.run):
+    """Run one fixed check command and return its JSON object, or {} when it gave none."""
+    try:
+        result = runner(command, shell=False, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                        timeout=timeout, encoding='utf-8')
+        value = json.loads(result.stdout)
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
+        return {}
+
+
+def status_lines(health_result, alerts_result, labels):
+    """One plain line per check from `health` and `alerts --status`; the worse reading wins. Returns (lines, all_pass)."""
+    rank = {'ok': 0, 'unverified': 1, 'failed': 2}
+    states = {}
+    health_checks = health_result.get('checks') if isinstance(health_result, dict) else None
+    alert_checks = alerts_result.get('checks') if isinstance(alerts_result, dict) else None
+    readings = [(key, 'ok' if value is True else 'failed')
+                for key, value in (health_checks.items() if isinstance(health_checks, dict) else [])]
+    readings += [(key, state if state in rank else 'unverified')
+                 for key, state in (alert_checks.items() if isinstance(alert_checks, dict) else [])]
+    for key, state in readings:
+        if key not in states or rank[state] > rank[states[key]]:
+            states[key] = state
+    words = {'ok': 'PASS', 'unverified': 'UNKNOWN', 'failed': 'FAIL'}
+    lines = [f"{words[state]:<8}{labels.get(key, key)}" for key, state in states.items()]
+    for name, checks in (('health', health_checks), ('alerts --status', alert_checks)):
+        if not isinstance(checks, dict) or not checks:
+            lines.append(f"{'FAIL':<8}The `{name}` check returned no result")
+    seen = alerts_result.get('observations') if isinstance(alerts_result, dict) else None
+    seen = seen if isinstance(seen, dict) else {}
+    if seen.get('iphone_node') is False:
+        hours = seen.get('iphone_last_seen_hours')
+        ago = f", last seen about {hours} h ago" if type(hours) is int else ''
+        lines.append(f"{'NOTE':<8}iPhone node is offline{ago} (not alerted)")
+    elif seen.get('iphone_node') is True:
+        lines.append(f"{'NOTE':<8}iPhone node is connected")
+    if type(seen.get('openai_auth_days_left')) is int:
+        lines.append(f"{'NOTE':<8}OpenAI sign-in has {seen['openai_auth_days_left']} day(s) left")
+    if type(seen.get('openai_usage_percent')) is int:
+        lines.append(f"{'NOTE':<8}OpenAI usage window is at {seen['openai_usage_percent']}%")
+    bad = sum(1 for line in lines if line.startswith(('FAIL', 'UNKNOWN')))
+    lines.append('ALL PASS' if not bad else f'{bad} check(s) not passing')
+    return lines, not bad
+
+
+def status(base=None, runner=subprocess.run):
+    import alerts
+    base = Path(__file__).resolve().parent if base is None else Path(base)
+    lines, ok = status_lines(run_json(build_command('health', base=base), 150, runner),
+                             run_json(build_command('alerts', '--status', base=base), 330, runner),
+                             alerts.LABELS)
+    for line in lines:
+        print(line)
+    return 0 if ok else 1
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="kind", required=True)
@@ -80,6 +138,7 @@ def main(argv=None):
     sub.add_parser("digest", help="Read existing bounded project/check metadata")
     sub.add_parser("brief", help="Print a source-hashed snapshot of canonical operating policy")
     sub.add_parser("health", help="Check local OpenClaw and execute one fixed harmless command")
+    sub.add_parser("status", help="Run health and alerts --status; one plain pass/fail line per check")
     sub.add_parser("e2e-chat", help="Opt-in synthetic Gateway chat round-trip probe (explicit manual run only)")
     alerts = sub.add_parser("alerts", help="Send deduplicated local exception alerts; no scheduler installed")
     alerts.add_argument('--status', action='store_true', help='Check without notification or cursor write')
@@ -88,6 +147,8 @@ def main(argv=None):
         if args.kind == "brief":
             print(render_brief(CANONICAL_ROOT), end="")
             return 0
+        if args.kind == "status":
+            return status()
         argument = (args.file if args.kind == "ingest" else args.query if args.kind == "search"
                     else '--status' if args.kind == 'alerts' and args.status else None)
         command = build_command(args.kind, argument, getattr(args, "limit", 20))

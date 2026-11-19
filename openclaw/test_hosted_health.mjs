@@ -56,12 +56,12 @@ test('retrieval request rejection stays unknown and preserves independent health
   }
 });
 
-test('global model check detects the startup drift and rejects paid openrouter fallback', () => {
+test('global model check expects terra, luna, then the kept paid openrouter fallback', () => {
   const primary = 'openai/gpt-6.1-terra';
   const luna = 'openai/gpt-6-luna';
   const openrouter = 'openrouter/auto';
-  const intended = { model: { primary, fallbacks: [luna] },
-    models: { [primary]: {}, [luna]: {} } };
+  const intended = { model: { primary, fallbacks: [luna, openrouter] },
+    models: { [primary]: {}, [luna]: {}, [openrouter]: {} } };
   const project = defaults => projectSnapshot({ health: { ok: true }, config: { config: {
     agents: { defaults, list: [{ id: 'main', model: intended.model }] },
   } } });
@@ -69,11 +69,45 @@ test('global model check detects the startup drift and rejects paid openrouter f
   assert.equal(drifted.gateway_ok, true);
   assert.equal(drifted.global_model_chain_ok, false);
   assert.equal(project(intended).global_model_chain_ok, true);
-  assert.equal(project({ ...intended, models: { [primary]: {} } }).global_model_chain_ok, false);
-  assert.equal(project({ ...intended, model: { primary, fallbacks: [luna, openrouter] } }).global_model_chain_ok, false);
+  assert.equal(project({ ...intended, models: { [primary]: {}, [luna]: {} } }).global_model_chain_ok, false);
+  assert.equal(project({ ...intended, model: { primary, fallbacks: [luna] } }).global_model_chain_ok, false);
+  assert.equal(project({ ...intended, model: { primary, fallbacks: [openrouter, luna] } }).global_model_chain_ok, false);
   assert.equal(project({ ...intended, model: primary }).global_model_chain_ok, false);
   assert.equal(project({ ...intended, model: { primary, fallbacks: [null] } }).global_model_chain_ok, null);
   assert.equal(project(undefined).global_model_chain_ok, null);
+});
+
+test('OpenAI usage reports the highest window and warns at 80 percent', () => {
+  const usage = windows => projectSnapshot({ usage: { providers: [
+    { provider: 'other', windows: [{ usedPercent: 99 }] }, { provider: 'openai', windows }] } });
+  assert.equal(usage([{ usedPercent: 12.4 }, { usedPercent: 79.4 }]).openai_usage_percent, 79);
+  assert.equal(usage([{ usedPercent: 79.4 }]).openai_usage_ok, true);
+  assert.equal(usage([{ usedPercent: 10 }, { usedPercent: 80 }]).openai_usage_ok, false);
+  assert.equal(usage([]).openai_usage_ok, null);
+  assert.equal(usage([{ usedPercent: 'high' }]).openai_usage_percent, null);
+  assert.equal(projectSnapshot({}).openai_usage_ok, null);
+});
+
+test('OpenAI sign-in days left is a small whole number or unknown', () => {
+  const day = 24 * 60 * 60 * 1000;
+  const auth = remainingMs => projectSnapshot({ authStatus: { providers: [{ provider: 'openai', expiry: { remainingMs } }] } });
+  assert.equal(auth(8.5 * day).openai_auth_days_left, 8);
+  assert.equal(auth(-5).openai_auth_days_left, 0);
+  assert.equal(auth('soon').openai_auth_days_left, null);
+});
+
+test('iPhone node is an observation: connected, offline with hours, or unknown', () => {
+  const now = 10 * 3600000;
+  const snap = nodes => projectSnapshot({ nodes: { nodes } }, {}, now);
+  const phone = extra => ({ deviceFamily: 'iPhone', paired: true, ...extra });
+  assert.equal(snap([phone({ connected: true })]).iphone_node, true);
+  const off = snap([phone({ connected: false, lastSeenAtMs: now - 3 * 3600000 })]);
+  assert.equal(off.iphone_node, false);
+  assert.equal(off.iphone_last_seen_hours, 3);
+  assert.equal(snap([phone({ connected: false })]).iphone_last_seen_hours, null);
+  assert.equal(snap([]).iphone_node, null);
+  assert.equal(snap([phone({})]).iphone_node, null);
+  assert.equal(snap([{ deviceFamily: 'iPhone', paired: false, connected: true }]).iphone_node, null);
 });
 
 test('OpenAI sign-in check warns within 3 days of expiry', () => {

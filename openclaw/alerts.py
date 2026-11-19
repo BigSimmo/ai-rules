@@ -38,26 +38,49 @@ LABELS = {
     'supermemory_provider': 'Supermemory retrieval check',
     'skills_catalogue': 'Eligible skill catalogue',
     'alert_schedule': 'Local watchdog schedule',
+    'alert_task_schedule': 'Integration alert schedule (every 6 hours)',
+    'openai_usage': 'OpenAI usage window',
+    'pc_exec_mode': 'Windows node local exec mode',
 }
 FEATURE_GAPS = {
     'supermemory_runtime': 'No hosted runtime receipt is accessible through this local health API.',
     'automatic_skill_application': 'No per-turn skill-selection/read receipt is accessible through this local health API.',
 }
 REMINDER_SECONDS = 86400
-LOCAL_CHECKS = ('gateway_connection', 'phone_gateway')
-RETIRED_CHECKS = {'local_execution', 'native_node', 'native_device_dispatch'}
+LOCAL_CHECKS = ('gateway_connection', 'phone_gateway', 'local_execution', 'pc_exec_mode')
+LOCAL_DETAILS = {
+    'local_execution': ('Fixed harmless command did not run on the Windows node.',
+                        'Windows node command probe unavailable.'),
+    'pc_exec_mode': ("Windows node local exec mode is not 'full'.",
+                     'Windows node local settings file could not be read.'),
+}
+RETIRED_CHECKS = {'native_node', 'native_device_dispatch'}
+# Every check assess() can report, in display order (alert_state is raised only by run()).
+ASSESSED = LOCAL_CHECKS + (
+    'hosted_gateway', 'browser_node', 'pc_shell_prepare', 'pc_browser_dispatch', 'pc_browser_route',
+    'pc_expanded_commands', 'supermemory_plugin', 'supermemory_provider', 'skills_catalogue',
+    'global_model_chain', 'openai_sign_in', 'openai_usage', 'alert_schedule', 'alert_task_schedule',
+    'supermemory_auto_capture', 'supermemory_auto_recall')
+# Task name, expected program, expected argument pattern, expected repeat interval.
+WATCHDOG_TASK = ('Hermes-Always-On-Watchdog', r'C:\Windows\System32\wscript.exe',
+                 '*Run-HiddenPs1.vbs*watchdog.ps1*', 'PT5M')
+ALERT_TASK = ('OpenClaw Integration Health Alerts',
+              r'C:\Users\joshs\AppData\Local\Programs\Python\Python312\pythonw.exe',
+              r'*\Integrations\workflows\alerts.py*', 'PT6H')
 SDK_IMPORT_DETAIL = 'Local OpenClaw gateway SDK could not load.'
 
 
-def collect_schedule():
+def collect_schedule(spec=WATCHDOG_TASK):
+    """Read one fixed task: enabled, expected action, expected repeat interval, no random delay, future run."""
+    name, execute, arguments, interval = spec
     command = r"""
 $ErrorActionPreference='Stop'
-$task=Get-ScheduledTask -TaskName 'Hermes-Always-On-Watchdog'
+$task=Get-ScheduledTask -TaskName '__NAME__'
 $info=$task|Get-ScheduledTaskInfo
 $actions=@($task.Actions)
 $triggers=@($task.Triggers)
-$match=$actions.Count -eq 1 -and $actions[0].Execute -ieq 'C:\Windows\System32\wscript.exe' -and $actions[0].Arguments -like '*Run-HiddenPs1.vbs*watchdog.ps1*'
-$timeTrigger=$triggers | Where-Object { $_.Enabled -and $_.CimClass.CimClassName -ceq 'MSFT_TaskTimeTrigger' -and $_.Repetition.Interval -ceq 'PT5M' } | Select-Object -First 1
+$match=$actions.Count -eq 1 -and $actions[0].Execute -ieq '__EXECUTE__' -and $actions[0].Arguments -like '__ARGUMENTS__'
+$timeTrigger=$triggers | Where-Object { $_.Enabled -and $_.CimClass.CimClassName -ceq 'MSFT_TaskTimeTrigger' -and $_.Repetition.Interval -ceq '__INTERVAL__' } | Select-Object -First 1
 $repeat=$null -ne $timeTrigger
 $noDelay=$false
 if ($repeat) {
@@ -69,7 +92,7 @@ if ($repeat) {
     }
 }
 [pscustomobject]@{enabled=[bool]$task.Settings.Enabled;action_matches=[bool]$match;repeat_matches=[bool]$repeat;time_matches=[bool]$noDelay;future_run=($info.NextRunTime -gt (Get-Date));last_result=[int]$info.LastTaskResult;state=$task.State.ToString()}|ConvertTo-Json -Compress
-"""
+""".replace('__NAME__', name).replace('__EXECUTE__', execute).replace('__ARGUMENTS__', arguments).replace('__INTERVAL__', interval)
     for _ in range(2):
         try:
             result = subprocess.run(['C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
@@ -113,8 +136,8 @@ def collect_hosted():
         return {}
 
 
-def scheduling(report):
-    schedule = report.get('schedule', {})
+def scheduling(report, key='schedule'):
+    schedule = report.get(key, {})
     if not schedule or schedule.get('error'):
         return 'unverified'
     if not all(schedule.get(key) is True for key in ('enabled', 'action_matches', 'repeat_matches', 'time_matches', 'future_run')):
@@ -125,10 +148,10 @@ def scheduling(report):
 
 
 def scheduling_coverage(report):
-    """Watchdog metadata certifies only its narrower local monitoring route."""
+    """Watchdog metadata certifies only its narrower local route; the 6-hourly alert task is read separately."""
     return {
         'automatic_scheduling': 'on_demand',
-        'hosted_integration_scheduling': 'on_demand',
+        'hosted_integration_scheduling': scheduling(report, 'alert_task'),
         'watchdog_scheduling': scheduling(report),
         'scheduled_coverage': ['local_relay', 'desktop_after_gateway_task', 'tailscale_service'],
     }
@@ -142,8 +165,9 @@ def assess(report):
     for key in LOCAL_CHECKS:
         observed = checks.get(key)
         if observed is not True:
+            failed, unknown = LOCAL_DETAILS.get(key, ('Local check failed.', 'Local check unavailable.'))
             issues[key] = {'state': 'failed' if observed is False else 'unverified',
-                           'detail': 'Local check failed.' if observed is False else 'Local check unavailable.'}
+                           'detail': failed if observed is False else unknown}
     hosted = report.get('hosted', {})
     for key, value in {
         'hosted_gateway': hosted.get('gateway_ok'),
@@ -175,12 +199,16 @@ def assess(report):
             'detail': 'OpenClaw ChatGPT sign-in has failed or expires within 3 days; sign in again from the OpenClaw app.'
             if auth is False else 'OpenClaw ChatGPT sign-in status could not be verified.',
         }
-    schedule_status = scheduling(report)
-    if schedule_status == 'unverified':
-        issues['alert_schedule'] = {'state': 'unverified', 'detail': report.get('schedule', {}).get(
-            'error', 'Windows Task Scheduler metadata unavailable.')}
-    elif schedule_status != 'enabled':
-        issues['alert_schedule'] = {'state': 'failed', 'detail': 'Windows Task Scheduler check failed.'}
+    # Unknown usage is shown under observations but never alerts: the usage read is too irregular to page on.
+    if hosted.get('openai_usage_ok') is False:
+        issues['openai_usage'] = {'state': 'failed', 'detail': 'An OpenAI usage window is at or above 80%.'}
+    for issue, key in (('alert_schedule', 'schedule'), ('alert_task_schedule', 'alert_task')):
+        schedule_status = scheduling(report, key)
+        if schedule_status == 'unverified':
+            issues[issue] = {'state': 'unverified', 'detail': report.get(key, {}).get(
+                'error', 'Windows Task Scheduler metadata unavailable.')}
+        elif schedule_status != 'enabled':
+            issues[issue] = {'state': 'failed', 'detail': 'Windows Task Scheduler check failed.'}
     for key in ('supermemory_auto_capture', 'supermemory_auto_recall'):
         value = hosted.get(key)
         if value is not True:
@@ -263,7 +291,7 @@ def run(report, path, sender, now=None):
     decision = plan(issues, previous, now)
     result = {'issues': issues, 'limitations': limitations(report), 'recovered': decision['recovered'], 'delivery': 'quiet',
               **scheduling_coverage(report),
-              'scope': 'Local relay/phone and authenticated hosted checks, one existing synthetic retrieval fixture; no save, model call or repair.'}
+              'scope': 'Local relay/phone, one fixed harmless Windows node command, authenticated hosted checks, one existing synthetic retrieval fixture; no save, model call or repair.'}
     if decision['notify']:
         try:
             if sender('OpenClaw health alert', notification_body(issues, decision['recovered'])) is not True:
@@ -345,13 +373,19 @@ def main(argv=None):
         print('Usage: alerts.py [--status]', file=sys.stderr)
         return 2
     report = {'checks': {'gateway_connection': health.collect_gateway_connection(),
-                         'phone_gateway': health.collect_phone_health()}}
+                         'phone_gateway': health.collect_phone_health(),
+                         # The real system.run probe: a blocked command must not go unnoticed between manual checks.
+                         'local_execution': health.collect_browser_node_health()[1],
+                         'pc_exec_mode': health.collect_pc_exec_mode()}}
     report['hosted'] = collect_hosted()
     report['schedule'] = collect_schedule()
+    report['alert_task'] = collect_schedule(ALERT_TASK)
     if argv:
-        result = {'issues': assess(report), 'limitations': limitations(report), 'delivery': 'not_requested',
+        issues = assess(report)
+        result = {'issues': issues, 'limitations': limitations(report), 'delivery': 'not_requested',
+                  'checks': {key: issues[key]['state'] if key in issues else 'ok' for key in ASSESSED},
                   **scheduling_coverage(report), 'observations': report['hosted'],
-                  'schedule': report['schedule']}
+                  'schedule': report['schedule'], 'alert_task': report['alert_task']}
     else:
         result = run(report, STATE, send_notification)
     print(json.dumps(result, separators=(',', ':')))
