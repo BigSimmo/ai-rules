@@ -76,7 +76,10 @@ def run_json(command, timeout, runner=subprocess.run):
         result = runner(command, shell=False, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                         timeout=timeout, encoding='utf-8')
         value = json.loads(result.stdout)
-        return value if isinstance(value, dict) else {}
+        if not isinstance(value, dict):
+            return {}
+        value["_workflow_exit_code"] = result.returncode
+        return value
     except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
         return {}
 
@@ -96,9 +99,15 @@ def status_lines(health_result, alerts_result, labels):
             states[key] = state
     words = {'ok': 'PASS', 'unverified': 'UNKNOWN', 'failed': 'FAIL'}
     lines = [f"{words[state]:<8}{labels.get(key, key)}" for key, state in states.items()]
-    for name, checks in (('health', health_checks), ('alerts --status', alert_checks)):
+    for name, report, checks in (('health', health_result, health_checks),
+                                 ('alerts --status', alerts_result, alert_checks)):
         if not isinstance(checks, dict) or not checks:
             lines.append(f"{'FAIL':<8}The `{name}` check returned no result")
+            continue
+        code = report.get('_workflow_exit_code', 0)
+        expected = True if name == 'health' else 'ok'
+        if code != 0 and (code != 1 or all(value == expected for value in checks.values())):
+            lines.append(f"{'FAIL':<8}The `{name}` command exited with status {code}")
     seen = alerts_result.get('observations') if isinstance(alerts_result, dict) else None
     seen = seen if isinstance(seen, dict) else {}
     if seen.get('iphone_node') is False:
