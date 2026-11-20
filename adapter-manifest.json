@@ -337,7 +337,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
-      "sha256": "ca30237bc2cceeb53465dfd666142b50a6a957a9f9865b3ce8c1bf337bc0dce5"
+      "sha256": "6de1106c477c7efd20c5d7b215546029c842f7916c73c915fcd6ab8b6c8e0c99"
     },
     {
       "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
@@ -345,15 +345,15 @@
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
-      "sha256": "6d43dc0fc7196425e35f61cebb431a38adb8d8a1bb19a4bf7f8f0429f9a154e2"
+      "sha256": "a6171765615159412202b3be07a53231cbfa6f2d880a6d31d565684b078810dd"
     },
     {
       "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
-      "sha256": "e6e78951c66aa8293f10f342f08893b7b1c6f3d7ff3576b28cc2f541406ec4fb"
+      "sha256": "43fa66e6e69a0df5e3958939ae7969d70e2b647d51fa40f6942fd0788c0b80b4"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
-      "sha256": "17f99175f4e1c937365e9eeefeb613f3bb0e631f37ddcda3bc03df200c0ebf36"
+      "sha256": "5457cac2dc5b8c10e95f54a54d0203d3968ca6250d6f288c10174d884edfeb32"
     },
     {
       "path": "D:\\Repos\\Caring-contacts\\AGENTS.md",
@@ -576,11 +576,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md",
-      "sha256": "ed288b60ad0e22c4bdc6841792d8e398bade58341b79cd111a67a0d0f8d656f9"
+      "sha256": "55ee7212ee6f9474c8fc95e37755a1ebe9afd5fa2a3d1628e5b0bdb32c470a7d"
     },
     {
       "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md",
-      "sha256": "c4b70a8f730eeb5f108dc66dd23d99d6fe4e4f893e709fc8f29881a127212856"
+      "sha256": "7828457f5f43cbddfbaded4b67eab2bef9edc0dd116bed4e001fdd2bd71e7e3b"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
@@ -1496,11 +1496,15 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-20T10:00:05Z",
-    "reviewed": "Reconciled two preserved Ward Flow historical Windows delivery receipt rows against exact local file hashes on 2026-11-20; isolated review before canonical sync",
+    "utc": "2026-11-20T10:06:46Z",
+    "reviewed": "Verified six Windows managed adapter deliveries from merged ai-rules exact canonical source and backed-up prior full bytes on 2026-11-20. No fresh native/GUI adoption claim.",
     "recorded_changes": [
-      "D:/Repos/Ward-Flow/AGENTS.md: e617e4f5b9f4 -> 06b7b44ec2ec",
-      "D:/Repos/Ward-Flow/docs/agents/shared-context-and-memory.md: 72a23e7eb8ff -> 6e16de3ce761"
+      "C:\\Users\\joshs\\.codex\\AGENTS.md: ca30237bc2cc -> 6de1106c477c",
+      "C:\\Users\\joshs\\.gemini\\GEMINI.md: 6d43dc0fc719 -> a61717656151",
+      "C:\\Users\\joshs\\.copilot\\copilot-instructions.md: e6e78951c66a -> 43fa66e6e69a",
+      "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md: 17f99175f4e1 -> 5457cac2dc5b",
+      "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md: ed288b60ad0e -> 55ee7212ee6f",
+      "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md: c4b70a8f730e -> 7828457f5f43"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
