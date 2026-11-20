@@ -27,7 +27,7 @@ Josh, and **cloud Hermes (Insurgent Hologram), his master controller**. Cloud He
 - PsychSift and Ward Flow stay separate: Ward Flow uses only synthetic data and never touches PsychSift's Supabase or Railway.
 
 ## Keep the system healthy
-- **Finish or remove.** Anything new (route, gate, script, scheduled task, ledger, status file) is wired end to end and tested once for real in the same task, or deleted before the task ends. No "candidate", "phase B" or "pending activation" leftovers.
+- **Finish active changes.** Wire and test new routes, gates, scripts, scheduled tasks, ledgers and status files end to end before calling them operational. Remove abandoned task-owned temporary artifacts when safe. Preserve inactive, recoverable preparation in its existing task checkpoint when activation or verification is blocked, with the blocker recorded.
 - **One route per job.** Reuse or retire the existing mechanism before adding another.
 - **Status comes from live checks** (a command), not hand-written status documents.
 - **Holds expire.** Any freeze, hold, kill switch or time window has an automatic expiry and a tested one-line release.
@@ -54,7 +54,7 @@ Tell discussion, review and doing apart. For a real trade-off that is Josh's to 
 ## 2. Delegation and models
 Use subagents for independent work or an independent review, not for small tasks. Brief each one with the goal, the files it owns, the constraints and what proves it is done; when verifying, ask for raw output, not agreement. In Claude, prefer Sonnet for mechanical work and Opus for review, planning and risky changes (advice, not a gate). Codex follows `codex-subagent-allocation.md`. Two writers never edit the same files at once. Subagent concurrency limits (3 Cloud / 5 Local) govern only child workers: never count the parent/main thread against the subagent limit, and never block, refuse, or force synchronous waiting in the main thread while subagents run; dispatch children asynchronously so the main thread keeps talking and communicating.
 
-Session limits (decision list v1.0): cloud Hermes has 5 sessions (the main chat, always free for Josh, plus 4 threads) with 3 subagents each; the PC has 10 (one always free for Josh, plus 9) with 5 subagents each. Work over the limit queues automatically with smart allocation. At most 20 chats are active: archive at 2 days, delete at 30 with an export first, whichever limit comes first.
+Session limits (decision list v1.0): cloud Hermes has 5 sessions (the main chat, always free for Josh, plus 4 threads) with 3 subagents each; the PC has 10 (one always free for Josh, plus 9) with 5 subagents each. Use the host queue for overflow when available, or leave excess work undispatched. The retention policy caps active chats at 20, calls for archiving at 2 days or when the cap is reached, and sets deletion at 30 days after verifying export under the existing retention authority. Verify host support and the actual outcome before reporting work as queued or a chat as archived, exported or deleted.
 
 ## 3. Git and parallel work
 Use a worktree under `D:\Worktrees` for parallel or long work, commit as you go, push the feature branch and open a pull request. Never push to `main` or force-push. Merging is Josh's call unless he has delegated it for that task. Preserve other people's uncommitted work: commit it as a labelled snapshot or leave it; never discard or stash it. Plain `git worktree remove` is fine (git refuses a dirty worktree); forced removal is not.
@@ -216,7 +216,7 @@ Cloud without official MCP reports memory unavailable and continues from reposit
 
 ## Name publication targets explicitly
 
-Every publication command names its own repository: Git uses one verified literal absolute `git -C` checkout path; GitHub CLI PR publication uses one literal `--repo github.com/OWNER/REPO` or its HTTPS URL, matched to a verified local GitHub origin. Verify actual destination and branch/base/head or PR identity before execution. Refuse missing, duplicate, dynamic or conflicting repository/configuration/environment selectors even in a known session. A preceding command, session directory or approval assertion supplies neither the target nor permission. Bounded guard checks do not prove remote existence or universal wrapper coverage.
+Before publication, verify the exact checkout, remote repository and visibility, and the branch, base/head or PR identity as applicable. Bind the action to those targets using the current tool’s supported fields or flags. For Git, use a verified absolute `git -C` path or the execution tool’s verified checkout directory, and name the remote and feature ref. For GitHub CLI PR publication, pass `--repo` for the verified GitHub repository. Resolve ambiguous or conflicting selectors before acting. The verified target and permission are separate checks. Follow any stricter repository or tool rules.
 
 ## Check the actual host
 

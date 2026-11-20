@@ -22,7 +22,7 @@ Josh, and **cloud Hermes (Insurgent Hologram), his master controller**. Cloud He
 - PsychSift and Ward Flow stay separate: Ward Flow uses only synthetic data and never touches PsychSift's Supabase or Railway.
 
 ## Keep the system healthy
-- **Finish or remove.** Anything new (route, gate, script, scheduled task, ledger, status file) is wired end to end and tested once for real in the same task, or deleted before the task ends. No "candidate", "phase B" or "pending activation" leftovers.
+- **Finish active changes.** Wire and test new routes, gates, scripts, scheduled tasks, ledgers and status files end to end before calling them operational. Remove abandoned task-owned temporary artifacts when safe. Preserve inactive, recoverable preparation in its existing task checkpoint when activation or verification is blocked, with the blocker recorded.
 - **One route per job.** Reuse or retire the existing mechanism before adding another.
 - **Status comes from live checks** (a command), not hand-written status documents.
 - **Holds expire.** Any freeze, hold, kill switch or time window has an automatic expiry and a tested one-line release.
