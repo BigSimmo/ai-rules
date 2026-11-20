@@ -527,12 +527,12 @@
     {
       "path": "D:/Repos/Ward-Flow/AGENTS.md",
       "role": "repo_instructions",
-      "sha256": "e617e4f5b9f42f2662eb191fe66f00e1ba2968d13e1321f75d7c267e624002dd"
+      "sha256": "06b7b44ec2ecb93f138cc314706837084772fa001bb384483bb854086033ab39"
     },
     {
       "path": "D:/Repos/Ward-Flow/docs/agents/shared-context-and-memory.md",
       "role": "repo_public_memory_reference",
-      "sha256": "72a23e7eb8ff100f0235e9cd724dfe6418d64d7464bff56889897350bea1b9d2"
+      "sha256": "6e16de3ce7618a0a72db6eb5364c08ef2ec6e12ece504e289a1e689b6d469da4"
     },
     {
       "path": "D:/Repos/Communication/CLAUDE.md",
@@ -1484,7 +1484,7 @@
     "token_savings": "unknown; not measured",
     "next_action": "User signs in to isolated Chrome; then inspect/create/reuse correct Cloud environments, review/publish and run three bounded tasks; configure memory only through supported project-scoped authenticated routes."
   },
-  "last_updated": "2026-11-19",
+  "last_updated": "2026-11-20",
   "rules_review_upgrade_20261014": {
     "completed_utc": "2026-10-14T11:30:00Z",
     "backup_dir": "C:/Users/joshs/ai-rules/archive/backup-rules-review-20261014T111927Z",
@@ -1496,10 +1496,11 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-19T18:13:46Z",
-    "reviewed": "Verified generated private and portable publication policy files, 2026-11-20",
+    "utc": "2026-11-20T10:00:05Z",
+    "reviewed": "Reconciled two preserved Ward Flow historical Windows delivery receipt rows against exact local file hashes on 2026-11-20; isolated review before canonical sync",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\public\\shared-context-and-memory.md: 7e97d3b17c66 -> f45fc66c71cc"
+      "D:/Repos/Ward-Flow/AGENTS.md: e617e4f5b9f4 -> 06b7b44ec2ec",
+      "D:/Repos/Ward-Flow/docs/agents/shared-context-and-memory.md: 72a23e7eb8ff -> 6e16de3ce761"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
