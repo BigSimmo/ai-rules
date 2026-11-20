@@ -21,7 +21,7 @@ jobs:
         run: node --test test-codex-archive-trigger.mjs
       - name: OpenClaw alert command and recovery
         working-directory: openclaw
-        run: python -B -m unittest -q test_alerts
+        run: python -B -m unittest -q test_alerts test_health test_tray_alerts
       - name: OpenClaw hosted health projection
         working-directory: openclaw
         run: node --test test_hosted_health.mjs

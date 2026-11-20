@@ -12,6 +12,10 @@ import health
 
 
 STATE = Path('C:/Users/joshs/Tools/OpenClaw/Integrations/workflows/alerts-state.json')
+TRAY_SETTINGS = Path.home() / (
+    'AppData/Local/Packages/OpenClawFoundation.OpenClaw_rfcbke2p71se2/'
+    'LocalCache/Roaming/OpenClawTray/settings.json'
+)
 NOTIFY_JOSH = Path('C:/Users/joshs/AppData/Local/hermes/pc-control/notify-josh.ps1')
 WATCHDOG_GW = Path('C:/Users/joshs/Tools/OpenClaw/CloudConnection/watchdog_gw.py')
 WATCHDOG_TARGET = Path('C:/Users/joshs/Tools/OpenClaw/CloudConnection/watchdog_telegram_target.txt')
@@ -19,6 +23,7 @@ LABELS = {
     'gateway_connection': 'Gateway connection',
     'phone_gateway': 'Tailnet phone gateway',
     'native_node': 'Windows command node',
+    'tray_node_mode': 'Windows Tray Node Mode',
     'browser_node': 'Windows browser node',
     'native_device_dispatch': 'Windows Tray device dispatch',
     'pc_shell_prepare': 'Windows command host preparation',
@@ -57,6 +62,7 @@ LOCAL_DETAILS = {
 RETIRED_CHECKS = {'native_node', 'native_device_dispatch'}
 # Every check assess() can report, in display order (alert_state is raised only by run()).
 ASSESSED = LOCAL_CHECKS + (
+    'tray_node_mode',
     'hosted_gateway', 'browser_node', 'pc_shell_prepare', 'pc_browser_dispatch', 'pc_browser_route',
     'pc_expanded_commands', 'supermemory_plugin', 'supermemory_provider', 'skills_catalogue',
     'global_model_chain', 'openai_sign_in', 'openai_usage', 'alert_schedule', 'alert_task_schedule',
@@ -157,6 +163,15 @@ def scheduling_coverage(report):
     }
 
 
+def collect_tray_node_mode(path=TRAY_SETTINGS):
+    try:
+        settings = json.loads(path.read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError):
+        return None
+    enabled = settings.get('EnableNodeMode') if isinstance(settings, dict) else None
+    return enabled if isinstance(enabled, bool) else None
+
+
 def assess(report):
     """Missing evidence stays visible. Local connectivity never certifies cloud features."""
     report = report if isinstance(report, dict) else {}
@@ -169,6 +184,19 @@ def assess(report):
             issues[key] = {'state': 'failed' if observed is False else 'unverified',
                            'detail': failed if observed is False else unknown}
     hosted = report.get('hosted', {})
+    tray_mode = checks.get('tray_node_mode_enabled')
+    tray_connected = hosted.get('native_node')
+    if tray_connected is True or tray_mode is True:
+        issues['tray_node_mode'] = {
+            'state': 'failed',
+            'detail': 'Windows Tray is connected as a node.' if tray_connected is True
+            else 'Windows Tray Node Mode is enabled in the saved settings.',
+        }
+    elif tray_mode is not False or tray_connected is not False:
+        issues['tray_node_mode'] = {
+            'state': 'unverified',
+            'detail': 'Could not verify both the saved Tray setting and its gateway connection.',
+        }
     for key, value in {
         'hosted_gateway': hosted.get('gateway_ok'),
         'browser_node': hosted.get('browser_node'),
@@ -376,7 +404,8 @@ def main(argv=None):
                          'phone_gateway': health.collect_phone_health(),
                          # The real system.run probe: a blocked command must not go unnoticed between manual checks.
                          'local_execution': health.collect_browser_node_health()[1],
-                         'pc_exec_mode': health.collect_pc_exec_mode()}}
+                         'pc_exec_mode': health.collect_pc_exec_mode(),
+                         'tray_node_mode_enabled': collect_tray_node_mode()}}
     report['hosted'] = collect_hosted()
     report['schedule'] = collect_schedule()
     report['alert_task'] = collect_schedule(ALERT_TASK)

@@ -1,5 +1,7 @@
 # OpenClaw local workflows
 
+The Tray Node Mode alert uses two independent signals: the saved `EnableNodeMode` boolean and the exact hosted Tray connection. Either enabled or connected is a failure. Both must be explicitly false to pass; missing evidence stays unverified. This alert only reports and deduplicates: it never changes Tray settings or dispatches a device command. Its parser, reconnect and recovery fixtures run in the existing CI alert job. Preserve the separately maintained installed Telegram sender when applying source changes.
+
 These Windows tools reuse installed Python, Node, MarkItDown, GitHub authentication, the native OpenClaw identity and Windows Task Scheduler. The existing five-minute Windows watchdog monitors local relay, desktop task and Tailscale health. Hosted integration checks also have their existing daily 09:00 Perth alert task; the separate watchdog does not schedule them. No Gateway, daemon, memory writer or dependency is added. The local source is this directory; runtime copies belong under `C:/Users/joshs/Tools/OpenClaw/Integrations/workflows`.
 
 Invoke the installed `workflows.py` with Python 3.12:

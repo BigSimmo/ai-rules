@@ -14,8 +14,11 @@ import alerts
 
 class AlertsContract(unittest.TestCase):
     def setUp(self):
+        tray = patch('alerts.collect_tray_node_mode', return_value=False)
+        tray.start()
+        self.addCleanup(tray.stop)
         self.report = {'checks': {'gateway_connection': True, 'phone_gateway': True,
-                                  'local_execution': True, 'pc_exec_mode': True},
+                                  'local_execution': True, 'pc_exec_mode': True, 'tray_node_mode_enabled': False},
                        'hosted': {'native_node': False, 'browser_node': False,
                                   'global_model_chain_ok': True, 'openai_auth_ok': True,
                                   'native_device_dispatch': None, 'pc_shell_prepare': True,
