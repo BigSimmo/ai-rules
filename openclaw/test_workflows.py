@@ -92,6 +92,16 @@ class WorkflowContract(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(lines[-1], 'ALL PASS')
 
+    def test_status_rejects_successful_json_from_failed_child(self):
+        import subprocess
+        for code in (1, 17):
+            with self.subTest(code=code):
+                result = subprocess.CompletedProcess([], code, '{"checks":{"relay":true}}')
+                report = workflows.run_json([], 1, lambda *a, **kw: result)
+                lines, ok = workflows.status_lines(report, {"checks": {"relay": "ok"}}, {})
+                self.assertFalse(ok)
+                self.assertTrue(any(f"exited with status {code}" in line for line in lines))
+
     def test_status_fails_when_a_check_returns_nothing(self):
         lines, ok = workflows.status_lines({}, {'checks': {'a': 'ok'}}, {})
         self.assertFalse(ok)
