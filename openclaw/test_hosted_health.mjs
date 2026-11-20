@@ -185,10 +185,20 @@ test('projects exact paired node connectivity and keeps absent or ambiguous evid
   assert.equal(project([native]).browser_node, null);
   assert.equal(project([native, { ...native, connected: false }]).native_node, null);
   assert.equal(project([{ ...native, connected: 'true' }]).native_node, null);
-  assert.equal(project([{ ...native, caps: ['browser'] }]).native_node, null);
+  assert.equal(project([{ ...native, caps: ['browser'] }]).native_node, true);
   assert.equal(project([{ ...native, paired: false }]).native_node, null);
   assert.equal(projectSnapshot({ nodes: [] }, ids).native_node, null);
   assert.doesNotMatch(JSON.stringify(project([native, browser])), /PRIVATE_NODE|nodeId|displayName/);
+});
+
+test('reports a connected Tray waiting for command approval without attributing a device action', () => {
+  const ids = { native: 'a'.repeat(64) };
+  const tray = { nodeId: ids.native, paired: true, connected: true, caps: [], commands: [], approvalState: 'pending-approval' };
+  const result = projectSnapshot({ nodes: { nodes: [tray] } }, ids);
+  assert.equal(result.native_node, true);
+  assert.equal(result.native_command_approval, 'pending-approval');
+  assert.equal(result.native_device_dispatch, null);
+  assert.equal(projectSnapshot({ nodes: { nodes: [] } }, ids).native_command_approval, null);
 });
 
 test('connected Windows nodes do not mask a broken command, missing receipt, or wrong browser pin', () => {
@@ -202,7 +212,7 @@ test('connected Windows nodes do not mask a broken command, missing receipt, or 
   const device = { ok: true, payload: { systemName: 'Windows', deviceName: 'PRIVATE_DEVICE' } };
   const before = projectSnapshot({ nodes, config, browser, device }, ids);
   assert.equal(before.native_node, true);
-  assert.equal(before.native_node_retired, true);
+  assert.equal(before.native_command_approval, null);
   assert.equal(before.browser_node, true);
   assert.equal(before.native_device_dispatch, true);
   assert.equal(before.pc_shell_prepare, null);

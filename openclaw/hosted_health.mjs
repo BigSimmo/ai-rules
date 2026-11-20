@@ -22,9 +22,9 @@ function pairedNode(result, nodeId, capability) {
   const matches = result.nodes.filter(node => node?.nodeId === nodeId);
   if (matches.length !== 1) return null;
   const [node] = matches;
-  if (node.paired !== true || typeof node.connected !== 'boolean' ||
-      !Array.isArray(node.caps) || !node.caps.every(cap => typeof cap === 'string') ||
-      !node.caps.includes(capability)) return null;
+  if (node.paired !== true || typeof node.connected !== 'boolean') return null;
+  if (capability && (!Array.isArray(node.caps) ||
+      !node.caps.every(cap => typeof cap === 'string') || !node.caps.includes(capability))) return null;
   return node;
 }
 
@@ -131,6 +131,7 @@ export function projectSnapshot({ health, config, plugins, skills, recall, nodes
   const iphone = iphoneNode(nodes, now);
   const c = config?.config?.plugins?.entries?.['openclaw-supermemory'];
   const skillList = skills?.skills;
+  const tray = pairedNode(nodes, ids.native);
   const native = pairedNode(nodes, ids.native, 'system');
   const helper = pairedNode(nodes, ids.browser, 'browser');
   const route = config?.config?.gateway?.nodes?.browser;
@@ -143,8 +144,9 @@ export function projectSnapshot({ health, config, plugins, skills, recall, nodes
     openai_usage_ok: usagePercent === null ? null : usagePercent < USAGE_WARN_PERCENT,
     iphone_node: iphone.connected,
     iphone_last_seen_hours: iphone.hours,
-    native_node: native?.connected ?? null,
-    native_node_retired: true,
+    native_node: tray?.connected ?? null,
+    native_command_approval: ['approved', 'pending-approval'].includes(tray?.approvalState)
+      ? tray.approvalState : null,
     browser_node: helper?.connected ?? null,
     native_device_dispatch: dispatch(native, 'device.info', device,
       payload => typeof payload?.systemName === 'string' && /windows/i.test(payload.systemName)),
