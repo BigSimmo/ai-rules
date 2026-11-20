@@ -11,6 +11,7 @@ RELAY_HEALTH_URL = 'http://127.0.0.1:18889/healthz'
 RELAY_MARKER = b'josh-cloud-ws-relay-v1\n'
 PHONE_HEALTH = Path('C:/Users/joshs/Tools/OpenClaw/CloudConnection/phone_health.py')
 NODE_EXE = Path('C:/Users/joshs/Tools/OpenClaw/BrowserNode/runtime/node.exe')
+PC_NODE_CONFIG = Path('C:/Users/joshs/.openclaw-windows-browser/openclaw.json')
 
 
 class LocalOnlyRedirects(HTTPRedirectHandler):
@@ -61,6 +62,18 @@ def collect_browser_node_health(node_id=BROWSER_NODE, runner=subprocess.run):
         return data.get('browser_node') is True, data.get('local_execution') is True
     except Exception:
         return False, False
+
+
+def collect_pc_exec_mode(path=PC_NODE_CONFIG):
+    """True when the PC node's local exec mode is 'full', False otherwise, None when unreadable. Reads one field only."""
+    try:
+        path = Path(path)
+        if path.stat().st_size > 1024 * 1024:
+            return None
+        mode = json.loads(path.read_text(encoding='utf-8-sig'))['tools']['exec']['mode']
+        return mode == 'full' if isinstance(mode, str) else None
+    except (OSError, ValueError, UnicodeError, KeyError, TypeError):
+        return None
 
 
 def collect_checks(relay_fn=collect_gateway_connection,

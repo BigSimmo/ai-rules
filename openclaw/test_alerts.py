@@ -13,7 +13,8 @@ import alerts
 
 class AlertsContract(unittest.TestCase):
     def setUp(self):
-        self.report = {'checks': {'gateway_connection': True, 'phone_gateway': True},
+        self.report = {'checks': {'gateway_connection': True, 'phone_gateway': True,
+                                  'local_execution': True, 'pc_exec_mode': True},
                        'hosted': {'native_node': False, 'browser_node': False,
                                   'global_model_chain_ok': True, 'openai_auth_ok': True,
                                   'native_device_dispatch': None, 'pc_shell_prepare': True,
@@ -46,6 +47,8 @@ class AlertsContract(unittest.TestCase):
                     'time_matches': True, 'future_run': True, 'last_result': 0}
         with patch('alerts.health.collect_gateway_connection', return_value=True), \
              patch('alerts.health.collect_phone_health', return_value=True), \
+             patch('alerts.health.collect_browser_node_health', return_value=(True, True)), \
+             patch('alerts.health.collect_pc_exec_mode', return_value=True), \
              patch('alerts.collect_hosted', return_value={'collector_error': 'sdk_import_failed'}), \
              patch('alerts.collect_schedule', return_value=schedule), \
              redirect_stdout(io.StringIO()) as output:
@@ -121,6 +124,7 @@ class AlertsContract(unittest.TestCase):
         self.report['hosted']['openai_auth_ok'] = True
         self.report['schedule'] = {'enabled': True, 'action_matches': True,
                                    'repeat_matches': True, 'time_matches': True, 'future_run': True, 'last_result': 0}
+        self.report['alert_task'] = dict(self.report['schedule'])
         self.assertEqual(alerts.assess(self.report), {})
         for key in ('supermemory_auto_capture', 'supermemory_auto_recall'):
             with self.subTest(key=key):
@@ -148,11 +152,36 @@ class AlertsContract(unittest.TestCase):
         self.assertEqual(alerts.assess(self.report)['supermemory_provider']['state'], 'failed')
 
     def test_retiring_old_tray_checks_does_not_send_spurious_recovery_notice(self):
-        old = {'issues': {'supermemory_runtime': 'unverified', 'local_execution': 'failed',
+        old = {'issues': {'supermemory_runtime': 'unverified',
                           'native_node': 'failed', 'native_device_dispatch': 'failed'}, 'last_notice': 100}
         result = alerts.plan({}, old, now=101)
         self.assertFalse(result['notify'])
         self.assertEqual(result['recovered'], [])
+
+    def test_local_execution_probe_is_alerted_again(self):
+        self.assertNotIn('local_execution', alerts.RETIRED_CHECKS)
+        for key in ('local_execution', 'pc_exec_mode'):
+            with self.subTest(key=key):
+                self.report['checks'][key] = False
+                self.assertEqual(alerts.assess(self.report)[key]['state'], 'failed')
+                self.report['checks'][key] = None
+                self.assertEqual(alerts.assess(self.report)[key]['state'], 'unverified')
+                self.report['checks'][key] = True
+                self.assertNotIn(key, alerts.assess(self.report))
+        result = alerts.plan({}, {'issues': {'local_execution': 'failed'}, 'last_notice': 100}, now=101)
+        self.assertTrue(result['notify'])
+        self.assertEqual(result['recovered'], ['local_execution'])
+
+    def test_openai_usage_alerts_only_when_known_high(self):
+        self.assertNotIn('openai_usage', alerts.assess(self.report))
+        self.report['hosted']['openai_usage_ok'] = None
+        self.assertNotIn('openai_usage', alerts.assess(self.report))
+        self.report['hosted']['openai_usage_ok'] = False
+        self.assertEqual(alerts.assess(self.report)['openai_usage']['state'], 'failed')
+
+    def test_iphone_offline_is_never_an_alert(self):
+        self.report['hosted'].update({'iphone_node': False, 'iphone_last_seen_hours': 30})
+        self.assertFalse(any('iphone' in key for key in alerts.assess(self.report)))
 
     def test_unresolved_issue_reminds_after_one_day(self):
         issues = alerts.assess(self.report)
@@ -239,7 +268,9 @@ class AlertsContract(unittest.TestCase):
     def test_notifying_command_reports_assessment_success_separately_from_incidents(self):
         with patch('alerts.health.collect_gateway_connection', return_value=True), \
              patch('alerts.health.collect_phone_health', return_value=True), \
-             patch('alerts.health.collect_checks', side_effect=AssertionError('daily alerts must not execute a shell')) as local_execution, \
+             patch('alerts.health.collect_checks', side_effect=AssertionError('alerts use only the fixed node probe')) as local_execution, \
+             patch('alerts.health.collect_browser_node_health', return_value=(True, True)) as probe, \
+             patch('alerts.health.collect_pc_exec_mode', return_value=True), \
              patch('alerts.collect_hosted', return_value={}), \
              patch('alerts.collect_schedule', return_value={}), \
              patch('alerts.run', return_value={'issues': {'example': {}}, 'delivery': 'quiet'}), \
@@ -247,6 +278,7 @@ class AlertsContract(unittest.TestCase):
             self.assertEqual(alerts.main([]), 0)
             self.assertEqual(alerts.main(['--status']), 1)
             local_execution.assert_not_called()
+            self.assertEqual(probe.call_count, 2)
 
     def test_healthy_watchdog_does_not_certify_hosted_automatic_monitoring(self):
         report = {'schedule': {'enabled': True, 'action_matches': True,
@@ -258,7 +290,11 @@ class AlertsContract(unittest.TestCase):
         self.assertEqual(result['watchdog_scheduling'], 'enabled')
         self.assertEqual(result['scheduled_coverage'],
                          ['local_relay', 'desktop_after_gateway_task', 'tailscale_service'])
-        self.assertEqual(result['hosted_integration_scheduling'], 'on_demand')
+        self.assertEqual(result['hosted_integration_scheduling'], 'unverified')
+        report['alert_task'] = dict(report['schedule'])
+        with tempfile.TemporaryDirectory() as tmp:
+            result = alerts.run(report, Path(tmp) / 'state.json', lambda *a: True, now=100)
+        self.assertEqual(result['hosted_integration_scheduling'], 'enabled')
 
     def test_watchdog_schedule_accepts_zero_or_one_and_flags_two(self):
         report = {'schedule': {'enabled': True, 'action_matches': True,
@@ -285,12 +321,14 @@ class AlertsContract(unittest.TestCase):
             with self.subTest(first=first), \
                  patch('alerts.health.collect_gateway_connection', return_value=True), \
                  patch('alerts.health.collect_phone_health', return_value=True), \
+                 patch('alerts.health.collect_browser_node_health', return_value=(True, True)), \
+                 patch('alerts.health.collect_pc_exec_mode', return_value=True), \
                  patch('alerts.collect_hosted', return_value=hosted), \
-                 patch('alerts.subprocess.run', side_effect=[first, healthy]) as query, \
+                 patch('alerts.subprocess.run', side_effect=[first, healthy, healthy]) as query, \
                  redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(alerts.main(['--status']), 0)
                 self.assertEqual(json.loads(output.getvalue())['issues'], {})
-                self.assertEqual(query.call_count, 2)
+                self.assertEqual(query.call_count, 3)
 
     def test_schedule_reports_unavailable_after_bounded_attempts(self):
         failed = subprocess.CompletedProcess([], 1, stdout='')

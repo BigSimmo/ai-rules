@@ -82,5 +82,18 @@ class HealthContract(unittest.TestCase):
         self.assertEqual(result['pc_originated_gateway_round_trip'], 'exercised_via_node_invoke')
 
 
+    def test_pc_exec_mode_reads_only_the_mode_field(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'openclaw.json'
+            for body, expected in (('{"tools":{"exec":{"mode":"full"}},"token":"x"}', True),
+                                   ('{"tools":{"exec":{"mode":"ask"}}}', False),
+                                   ('{"tools":{}}', None), ('not json', None), ('{"tools":{"exec":{"mode":3}}}', None)):
+                with self.subTest(body=body):
+                    path.write_text(body, encoding='utf-8')
+                    self.assertIs(health.collect_pc_exec_mode(path), expected)
+            self.assertIsNone(health.collect_pc_exec_mode(Path(folder) / 'missing.json'))
+
 if __name__ == '__main__':
     unittest.main()

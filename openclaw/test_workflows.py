@@ -76,5 +76,27 @@ class WorkflowContract(unittest.TestCase):
             self.assertIn(hashlib.sha256(policy).hexdigest(), actual)
 
 
+    def test_status_prints_one_line_per_check_and_worst_reading_wins(self):
+        lines, ok = workflows.status_lines(
+            {'checks': {'gateway_connection': True, 'local_execution': True}},
+            {'checks': {'gateway_connection': 'ok', 'local_execution': 'failed', 'openai_usage': 'ok'},
+             'observations': {'iphone_node': False, 'iphone_last_seen_hours': 3,
+                              'openai_auth_days_left': 8, 'openai_usage_percent': 0}},
+            {'local_execution': 'Local execution'})
+        self.assertFalse(ok)
+        self.assertIn('FAIL    Local execution', lines)
+        self.assertIn('PASS    gateway_connection', lines)
+        self.assertIn('NOTE    iPhone node is offline, last seen about 3 h ago (not alerted)', lines)
+        self.assertEqual(lines[-1], '1 check(s) not passing')
+        lines, ok = workflows.status_lines({'checks': {'a': True}}, {'checks': {'a': 'ok'}}, {})
+        self.assertTrue(ok)
+        self.assertEqual(lines[-1], 'ALL PASS')
+
+    def test_status_fails_when_a_check_returns_nothing(self):
+        lines, ok = workflows.status_lines({}, {'checks': {'a': 'ok'}}, {})
+        self.assertFalse(ok)
+        self.assertTrue(any('`health` check returned no result' in line for line in lines))
+        self.assertEqual(workflows.run_json(['x'], 1, runner=lambda *a, **k: (_ for _ in ()).throw(OSError())), {})
+
 if __name__ == '__main__':
     unittest.main()
