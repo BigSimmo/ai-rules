@@ -38,7 +38,7 @@ LABELS = {
     'supermemory_provider': 'Supermemory retrieval check',
     'skills_catalogue': 'Eligible skill catalogue',
     'alert_schedule': 'Local watchdog schedule',
-    'alert_task_schedule': 'Integration alert schedule (every 6 hours)',
+    'alert_task_schedule': 'Integration alert schedule (daily at 09:00 Perth)',
     'openai_usage': 'OpenAI usage window',
     'pc_exec_mode': 'Windows node local exec mode',
 }
@@ -66,7 +66,7 @@ WATCHDOG_TASK = ('Hermes-Always-On-Watchdog', r'C:\Windows\System32\wscript.exe'
                  '*Run-HiddenPs1.vbs*watchdog.ps1*', 'PT5M')
 ALERT_TASK = ('OpenClaw Integration Health Alerts',
               r'C:\Users\joshs\AppData\Local\Programs\Python\Python312\pythonw.exe',
-              r'*\Integrations\workflows\alerts.py*', 'PT6H')
+              r'*\Integrations\workflows\alerts.py*', 'P1D')
 SDK_IMPORT_DETAIL = 'Local OpenClaw gateway SDK could not load.'
 
 
@@ -148,7 +148,7 @@ def scheduling(report, key='schedule'):
 
 
 def scheduling_coverage(report):
-    """Watchdog metadata certifies only its narrower local route; the 6-hourly alert task is read separately."""
+    """Watchdog metadata certifies only its narrower local route; the daily alert task is read separately."""
     return {
         'automatic_scheduling': 'on_demand',
         'hosted_integration_scheduling': scheduling(report, 'alert_task'),
