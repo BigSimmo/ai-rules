@@ -12,7 +12,7 @@ Also:
   --status          warn (does not fail) on hand-written lines that claim live state without a pointer to a live command
   --stale FILE      warn (does not fail) on phrases a decision has replaced; FILE lines are `phrase => what replaced it`; lines with history words (was, formerly, retired, removed...) are skipped, so this is a guard, not a full audit
   --map FROM=TO     map a path prefix, e.g. C:/Users/joshs=/home/hermes/josh, so the same documents can be checked on another machine
-  --skills ROOT...  check skill folders: SKILL.md present, front matter, name equals folder, same name with different bytes across roots
+  --skills ROOT...  check skill folders: SKILL.md present, front matter, name equals folder, same name with different bytes across roots; warns (does not fail) on a skill folder that ships its own install, deploy or setup script (the delivery step in the rules repository is the one route)
 
 Usage:
   python check-doc-links.py [--list FILE] [--base DIR] [--onedrive] [--status] [--map FROM=TO] [--json] [--allow FILE] PATH...
@@ -157,6 +157,9 @@ def skill_front(text):
     return out
 
 
+INSTALLER = re.compile(r'^(install|deploy|setup)[\w.\-]*\.(ps1|sh|bat|cmd|py|mjs|js)$', re.I)
+
+
 def scan_skills(roots):
     """Returns (where, kind, detail). Skips Claude's session-synced copies and non-skill sub-folders."""
     problems, seen, real_seen = [], {}, set()
@@ -193,6 +196,9 @@ def scan_skills(roots):
                     problems.append((str(f), 'name-differs-from-folder', name))
                 if not fm.get('description'):
                     problems.append((str(f), 'no-description', name))
+            for extra in sorted(f.parent.rglob('*')):
+                if extra.is_file() and INSTALLER.match(extra.name) and 'merged' not in extra.relative_to(f.parent).parts and 'references' not in extra.relative_to(f.parent).parts:
+                    problems.append((str(f), 'warn-skill-ships-installer', extra.relative_to(f.parent).as_posix()))
             seen.setdefault(name, []).append((str(f), hashlib.sha1(raw).hexdigest()[:8]))
     for name, items in sorted(seen.items()):
         if len({h for _, h in items}) > 1:
@@ -269,8 +275,9 @@ def main(argv=None):
         else:
             for r in res:
                 print(f"{r['kind']}: {r['doc']} {r['ref']}".rstrip())
-            print(f"{len(res)} problem(s)")
-        return 1 if res else 0
+            fails = [r for r in res if not r['kind'].startswith('warn-')]
+            print(f"{len(fails)} problem(s)" + (f", {len(res) - len(fails)} warning(s)" if len(fails) != len(res) else ''))
+        return 1 if any(not r['kind'].startswith('warn-') for r in res) else 0
     stale = []
     if a.stale:
         try:

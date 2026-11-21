@@ -193,6 +193,20 @@ class T(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(cdl.main([self.doc('x'), '--stale', str(self.root / 'nope.txt')]), 2)
 
+    def test_skill_that_ships_an_installer_is_a_warning_not_a_failure(self):
+        r = self.root / 'ins'
+        (r / 'tidy' / 'scripts').mkdir(parents=True)
+        (r / 'tidy' / 'SKILL.md').write_text('---\nname: tidy\ndescription: Use it\n---\n')
+        (r / 'tidy' / 'scripts' / 'deploy-everywhere.ps1').write_text('x')
+        (r / 'tidy' / 'scripts' / 'helper.py').write_text('x')
+        code, out = run(['--skills', str(r), '--json'])
+        res = __import__('json').loads(out)
+        self.assertEqual(code, 0)  # warn-only
+        self.assertEqual([(x['kind'], x['ref']) for x in res], [('warn-skill-ships-installer', 'scripts/deploy-everywhere.ps1')])
+        al = self.root / 'al2.txt'
+        al.write_text('skill::tidy::warn-skill-ships-installer\n')
+        self.assertEqual(__import__('json').loads(run(['--skills', str(r), '--allow', str(al), '--json'])[1]), [])
+
 
 if __name__ == '__main__':
     unittest.main()
