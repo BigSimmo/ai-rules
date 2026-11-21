@@ -16,18 +16,18 @@ Josh, and **cloud Hermes (Insurgent Hologram), his master controller**. Cloud He
 ## Hard lines (ask Josh first; for everything else, act)
 - No secrets anywhere. Never print environment values or keys.
 - Deleting protected or unrecoverable work: unpushed branches, `ai-rules`, `Backups`, memory stores, `D:\secrets`. Archive rather than delete when unsure.
-- Spending beyond included subscriptions, or changing billing.
-- Pushing to `main`, force-pushing, merging, deploying, changing a live database or production settings, or exposing anything to the public internet.
-- Clinical sign-off is Josh's alone. Never use Cursor cloud agents.
+- Spending beyond included subscriptions and the standing allowances (working rules 8), or changing billing.
+- Pushing to `main`, force-pushing, merging (one exception: working rules 3), deploying, changing a live database or production settings, or exposing anything to the public internet.
+- Clinical sign-off is Josh's alone. No email, forward or invitation is sent until Josh confirms the exact message. Never use Cursor cloud agents.
 - PsychSift and Ward Flow stay separate: Ward Flow uses only synthetic data and never touches PsychSift's Supabase or Railway.
 
 ## Keep the system healthy
 - **Finish active changes.** Wire and test new routes, gates, scripts, scheduled tasks, ledgers and status files end to end before calling them operational. Remove abandoned task-owned temporary artifacts when safe. Preserve inactive, recoverable preparation in its existing task checkpoint when activation or verification is blocked, with the blocker recorded.
-- **One route per job.** Reuse or retire the existing mechanism before adding another.
+- **One primary route per job, one named fallback.** Reuse or retire the existing mechanism before adding another.
 - **Status comes from live checks** (a command), not hand-written status documents.
 - **Holds expire.** Any freeze, hold, kill switch or time window has an automatic expiry and a tested one-line release.
 - **Hooks only guard the hard lines,** scoped to the repository they protect, and say how to proceed.
-- **Subagent caps never block the main thread.** Subagent concurrency limits (3 Cloud / 5 Local) apply only to child workers; never count or block the parent conversation thread so it keeps talking.
+- **Subagent caps (3 Cloud / 5 Local) cover child workers only;** never count or block the parent thread.
 - **One backup place:** `C:\Users\joshs\Backups\claude-work\<task>`; no loose `.bak` files beside live files.
 - **Rules stay short.** This core stays under about 5,000 characters; a new rule replaces or merges an old one.
 
