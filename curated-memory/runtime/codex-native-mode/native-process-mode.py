@@ -26,6 +26,10 @@ def classify_ancestors(parent_pid, processes, arguments):
             args = arguments(pid)
             if not args or '--ephemeral' in args:
                 return 'PRIVATE'
+            # A multiplexed app-server/mcp-server has no per-chat mode proof.
+            # Only default interactive CLI or explicit single-chat commands attest.
+            if len(args) > 1 and args[1] not in ('exec', 'resume', 'fork'):
+                return 'PRIVATE'
             regular_codex = True
         pid = parent
     return 'PRIVATE'
