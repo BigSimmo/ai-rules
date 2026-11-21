@@ -217,7 +217,9 @@ if ($problems.Count -and -not $CheckOnly -and -not $NoNotification) {
   $notify = 'C:\Users\joshs\AppData\Local\hermes\pc-control\notify-josh.ps1'
   if (Test-Path -LiteralPath $notify) {
     try {
-      & $notify ('AI rules check found ' + $problems.Count + ' problem(s): ' + $message + ' | Log: ' + $log) | Out-Null
+      # Lane J format (22 Nov 2026): one message under 400 characters, four parts.
+      $first = ($problems -join '; '); if ($first.Length -gt 200) { $first = $first.Substring(0, 197) + '...' }
+      & $notify ("AMBER: AI rules check found $($problems.Count) problem(s): $first. Where: daily rules check on the PC. Since: $(Get-Date -Format 'HH:mm'). What to do: read the log at $log.") | Out-Null
     } catch { }
   }
 }
