@@ -79,7 +79,9 @@ function Get-GuardPart($g) {
       foreach ($l in $lines) {
         if ($l -match '^([A-Za-z_][\w-]*):') { $on = ($g.Select -contains $Matches[1]) }
         elseif ($l -match '^\S' -and $l -notmatch '^#') { $on = $false }
-        if ($on) { $picked.Add($l.TrimEnd()) }
+        # Blank and comment-only lines are not settings (lane B, 22 Nov): rewriting a file with an extra trailing
+        # newline used to count as a change to the guarded section.
+        if ($on -and $l -notmatch '^\s*(#|$)') { $picked.Add($l.TrimEnd()) }
       }
     }
     'md' {
