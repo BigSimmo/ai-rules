@@ -80,7 +80,10 @@ async function main() {
     const { protectDecision, guardFileDecision } = await import("./protect-ward-flow.mjs");
     // Stage 1.7 (21 Nov 2026, Josh approved the guard list): a change to a guard file, or a whole-file
     // overwrite inside Backups, asks Josh in Claude Code; Codex cannot ask, so it is refused there.
-    const gate = reason => (hostName === "claude" ? { ask: reason } : { deny: reason });
+    // Bypass-permissions mode skips "ask" answers (seen live, 21 Nov 2026), so there the gate refuses instead.
+    const bypass = /^(?:bypassPermissions|dontAsk)$/.test(String(payload?.permission_mode ?? ""));
+    const gate = reason => (hostName === "claude" && !bypass ? { ask: reason }
+      : { deny: reason + (bypass ? " This session is in bypass-permissions mode, which skips approval prompts, so it is refused. Switch the session out of bypass mode and ask Josh." : "") });
     if (/^(?:Write|Edit|MultiEdit|NotebookEdit)$/.test(String(payload?.tool_name ?? ""))) {
       const guarded = guardFileDecision(raw);
       return guarded ? emit("PreToolUse", gate(guarded.reason)) : undefined;
