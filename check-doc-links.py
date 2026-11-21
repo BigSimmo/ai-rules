@@ -10,7 +10,7 @@ and reports the ones that do not exist. Placeholders (<task>, *, %VAR%, $VAR, {x
 
 Also:
   --status          warn (does not fail) on hand-written lines that claim live state without a pointer to a live command
-  --stale FILE      warn (does not fail) on phrases a decision has replaced; FILE lines are `phrase => what replaced it`
+  --stale FILE      warn (does not fail) on phrases a decision has replaced; FILE lines are `phrase => what replaced it`; lines with history words (was, formerly, retired, removed...) are skipped, so this is a guard, not a full audit
   --map FROM=TO     map a path prefix, e.g. C:/Users/joshs=/home/hermes/josh, so the same documents can be checked on another machine
   --skills ROOT...  check skill folders: SKILL.md present, front matter, name equals folder, same name with different bytes across roots
 
@@ -83,6 +83,8 @@ def load_stale(path):
         if not line.strip() or line.lstrip().startswith('#') or '=>' not in line:
             continue
         phrase, _, why = line.partition('=>')
+        if not phrase.strip():
+            continue  # an empty phrase would match every line
         out.append((phrase.strip().lower(), why.strip()))
     return out
 

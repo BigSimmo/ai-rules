@@ -181,7 +181,7 @@ class T(unittest.TestCase):
         self.assertEqual(run(['--skills', str(real), str(alias)])[0], 0)
     def test_stale_wording_warns_and_history_lines_are_skipped(self):
         sw = self.root / 'stale.txt'
-        sw.write_text('# comment\nexcluded work account => v9 D7\nbadline without arrow\n', encoding='utf-8')
+        sw.write_text('# comment\nexcluded work account => v9 D7\nbadline without arrow\n => empty phrase\n', encoding='utf-8')
         d = self.doc('The Excluded Work Account is untouched.\nThe excluded work account was retired in v9.\n')
         code, out = run([d, '--stale', str(sw), '--json'])
         res = __import__('json').loads(out)
