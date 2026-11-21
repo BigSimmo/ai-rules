@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { projectSnapshot } from './hosted_health.mjs';
+import { projectSnapshot, existingIdentityOptions } from './hosted_health.mjs';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 
@@ -13,6 +15,38 @@ async function isolatedCollector() {
 }
 
 const moduleUrl = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
+
+test('paired identity accepts the verified replacement endpoint and rejects stale endpoints', t => {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
+  const privateRaw = privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32);
+  const publicRaw = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32);
+  const dir = 'a'.repeat(32);
+  let upstream = 'joshsimpson.me';
+  const root = 'C:/Users/joshs/Tools/OpenClaw';
+  const identity = {
+    DeviceTokenScopes: ['operator.admin'],
+    DeviceToken: 'synthetic-fixture-device-token',
+    PrivateKeyBase64: privateRaw.toString('base64'),
+    PublicKeyBase64: publicRaw.toString('base64'),
+    DeviceId: crypto.createHash('sha256').update(publicRaw).digest('hex'),
+  };
+  t.mock.method(fs, 'readFileSync', file => {
+    if (String(file).endsWith('/gateways.json')) {
+      return JSON.stringify({ activeId: dir, gateways: [{ id: dir, url: 'ws://127.0.0.1:18889' }] });
+    }
+    if (file === `${root}/CloudConnection/config.json`) return JSON.stringify({ upstream_host: upstream });
+    if (String(file).endsWith(`/gateways/${dir}/device-key-ed25519.json`)) return JSON.stringify(identity);
+    throw new Error('Unexpected fixture read');
+  });
+  const result = existingIdentityOptions();
+  assert.equal(result.url, 'ws://127.0.0.1:18889');
+  assert.equal(result.deviceIdentity.deviceId, identity.DeviceId);
+  assert.equal(result.deviceToken, identity.DeviceToken);
+  upstream = 'mediumvioletred-spoonbill-980697.hostingersite.com';
+  assert.throws(() => existingIdentityOptions());
+  upstream = 'unrelated.example';
+  assert.throws(() => existingIdentityOptions());
+});
 
 test('SDK import failure reports a fixed reason before gateway connection', async () => {
   const fixture = await isolatedCollector();
