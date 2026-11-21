@@ -1,16 +1,17 @@
 # OpenClaw local workflows
 
-The current verified Hostinger preview endpoint is
-`minimal-lightseagreen-goldfinch-91.hostingersite.com`. On 21 November 2026 the
-previous preview hostname reset HTTPS connections while the custom domain
-returned a parked page. The replacement completed an authenticated WebSocket
-upgrade and reconnected the existing paired Windows helper. The collector pins
-this verified endpoint in `existingIdentityOptions`. When the managed endpoint
-changes, confirm the address for the same application in hPanel, test it with the
-existing identity, then update both the relay configuration and collector pin.
-Preserve the existing local configuration for rollback and restart the existing
-relay task. Verify signed gateway health, actual Windows command and browser
-dispatch, and the private phone route after reconnection.
+The verified permanent Hostinger endpoint is `joshsimpson.me`. On 21 November
+2026 the old preview hostname reset HTTPS connections and the custom domain
+returned a parked page. A replacement preview restored the existing paired node;
+Hostinger then confirmed the root/www CDN targets. Josh approved correcting only
+those Cloudflare records, preserving mail. Public HTTPS and an authenticated
+WebSocket upgrade passed for the repaired domain. The relay and collector now
+pin the permanent domain, avoiding dependence on a rotating preview hostname.
+For any future endpoint change, verify the same app in hPanel and the exact DNS
+mapping, test with the existing identity, then update both the relay config and
+collector pin. Preserve rollback copies and restart only the existing relay task.
+Verify signed health, actual Windows command and browser dispatch, and the
+private phone route after reconnection.
 
 For browser diagnostics, carry the returned `suggestedTargetId` or stable `tabId`
 into subsequent actions. Raw Chromium targets can change during navigation.

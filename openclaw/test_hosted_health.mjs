@@ -21,7 +21,7 @@ test('paired identity accepts the verified replacement endpoint and rejects stal
   const privateRaw = privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32);
   const publicRaw = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32);
   const dir = 'a'.repeat(32);
-  let upstream = 'minimal-lightseagreen-goldfinch-91.hostingersite.com';
+  let upstream = 'joshsimpson.me';
   const root = 'C:/Users/joshs/Tools/OpenClaw';
   const identity = {
     DeviceTokenScopes: ['operator.admin'],

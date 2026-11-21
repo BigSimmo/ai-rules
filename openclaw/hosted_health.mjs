@@ -174,7 +174,7 @@ export function existingIdentityOptions() {
   const gateway = settings.gateways.find(g => g.id === settings.activeId);
   const dir = gateway?.identityDirName || gateway?.id;
   if (gateway?.url !== 'ws://127.0.0.1:18889' || !/^[a-f0-9]{32}$/.test(dir)) throw Error();
-  if (read(`${ROOT}/CloudConnection/config.json`).upstream_host !== 'minimal-lightseagreen-goldfinch-91.hostingersite.com') throw Error();
+  if (read(`${ROOT}/CloudConnection/config.json`).upstream_host !== 'joshsimpson.me') throw Error();
   const identity = read(`${TRAY}/gateways/${dir}/device-key-ed25519.json`);
   if (!identity.DeviceTokenScopes?.includes('operator.admin') || !identity.DeviceToken) throw Error();
   const raw = Buffer.from(identity.PrivateKeyBase64, 'base64');
