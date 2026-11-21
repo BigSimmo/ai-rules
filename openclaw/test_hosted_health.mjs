@@ -90,24 +90,26 @@ test('retrieval request rejection stays unknown and preserves independent health
   }
 });
 
-test('global model check expects terra, luna, then the kept paid openrouter fallback', () => {
+test('global model check: terra, luna, then optional minimax only; openrouter fails everywhere', () => {
   const primary = 'openai/gpt-6.1-terra';
   const luna = 'openai/gpt-6-luna';
+  const minimax = 'minimax/m-test';
   const openrouter = 'openrouter/auto';
-  const intended = { model: { primary, fallbacks: [luna, openrouter] },
-    models: { [primary]: {}, [luna]: {}, [openrouter]: {} } };
-  const project = defaults => projectSnapshot({ health: { ok: true }, config: { config: {
-    agents: { defaults, list: [{ id: 'main', model: intended.model }] },
+  const chain = (...fallbacks) => ({ primary, fallbacks });
+  const allow = (...ids) => Object.fromEntries(ids.map(id => [id, {}]));
+  const project = (defaults, list = []) => projectSnapshot({ health: { ok: true }, config: { config: {
+    agents: { defaults, list },
   } } });
-  const drifted = project({ model: { primary: 'openai/gpt-5.6-luna', fallbacks: [openrouter] } });
-  assert.equal(drifted.gateway_ok, true);
-  assert.equal(drifted.global_model_chain_ok, false);
-  assert.equal(project(intended).global_model_chain_ok, true);
-  assert.equal(project({ ...intended, models: { [primary]: {}, [luna]: {} } }).global_model_chain_ok, false);
-  assert.equal(project({ ...intended, model: { primary, fallbacks: [luna] } }).global_model_chain_ok, false);
-  assert.equal(project({ ...intended, model: { primary, fallbacks: [openrouter, luna] } }).global_model_chain_ok, false);
-  assert.equal(project({ ...intended, model: primary }).global_model_chain_ok, false);
-  assert.equal(project({ ...intended, model: { primary, fallbacks: [null] } }).global_model_chain_ok, null);
+  // the live config before 22 Nov (luna + openrouter) must now fail
+  assert.equal(project({ model: chain(luna, openrouter), models: allow(primary, luna, openrouter) }).global_model_chain_ok, false);
+  assert.equal(project({ model: chain(luna), models: allow(primary, luna) }).global_model_chain_ok, true);
+  assert.equal(project({ model: chain(luna, minimax), models: allow(primary, luna, minimax) }).global_model_chain_ok, true);
+  // openrouter only in a per-agent override
+  assert.equal(project({ model: chain(luna), models: allow(primary, luna) }, [{ id: 'main', model: chain(luna, openrouter) }]).global_model_chain_ok, false);
+  // openrouter only in the allowlist
+  assert.equal(project({ model: chain(luna), models: allow(primary, luna, openrouter) }).global_model_chain_ok, false);
+  assert.equal(project({ model: { primary: 'openai/gpt-5.6-luna', fallbacks: [luna] }, models: allow(primary, luna) }).global_model_chain_ok, false);
+  assert.equal(project({ model: chain(luna), models: allow(primary) }).global_model_chain_ok, false);
   assert.equal(project(undefined).global_model_chain_ok, null);
 });
 

@@ -63,20 +63,33 @@ function supermemoryRecallOk(recall) {
   return memories.some(memory => memory.content.includes('Cedar4827') && memory.content.includes('violet sprockets'));
 }
 
-function globalModelChainOk(defaults) {
-  const primary = 'openai/gpt-6.1-terra';
-  const fallbacks = ['openai/gpt-6-luna', 'openrouter/auto']; // openrouter kept as third fallback (decided 2026-11-20)
-  const model = defaults?.model;
+// Josh D12 (21 Nov 2026, replaces the 20 Nov OpenRouter decision): no OpenRouter anywhere;
+// MiniMax is the only paid fallback allowed. Required: terra, then luna, then optional minimax/* only.
+const PAID_ALLOWED = /^minimax\//i;
+function chainOk(model) {
   if (typeof model === 'string') return false; // A primary alone cannot match the ordered chain.
   if (typeof model?.primary !== 'string') return null;
   if (model.fallbacks !== undefined && (!Array.isArray(model.fallbacks) ||
       !model.fallbacks.every(fallback => typeof fallback === 'string'))) return null;
-  if (model.primary !== primary || model.fallbacks?.length !== fallbacks.length ||
-      !fallbacks.every((fallback, index) => model.fallbacks[index] === fallback)) return false;
+  const fallbacks = model.fallbacks ?? [];
+  if (model.primary !== 'openai/gpt-6.1-terra' || fallbacks[0] !== 'openai/gpt-6-luna') return false;
+  return fallbacks.slice(1).every(id => PAID_ALLOWED.test(id));
+}
+function globalModelChainOk(agents) {
+  const defaults = agents?.defaults;
+  const first = chainOk(defaults?.model);
+  if (first !== true) return first;
   const models = defaults.models;
   if (models === undefined) return false;
   if (!models || typeof models !== 'object' || Array.isArray(models)) return null;
-  return [primary, ...fallbacks].every(id => Object.hasOwn(models, id));
+  if (Object.keys(models).some(id => /openrouter/i.test(id))) return false;
+  if (![defaults.model.primary, ...defaults.model.fallbacks].every(id => Object.hasOwn(models, id))) return false;
+  // Per-agent overrides survive container restarts, so they must obey the same rule.
+  for (const entry of Object.values(agents?.entries ?? agents?.list ?? {})) {
+    if (entry?.model === undefined) continue;
+    if (/openrouter/i.test(JSON.stringify(entry.model))) return false;
+  }
+  return true;
 }
 
 const AUTH_WARN_MS = 3 * 24 * 60 * 60 * 1000;
@@ -137,7 +150,7 @@ export function projectSnapshot({ health, config, plugins, skills, recall, nodes
   const route = config?.config?.gateway?.nodes?.browser;
   return {
     gateway_ok: typeof health?.ok === 'boolean' ? health.ok : null,
-    global_model_chain_ok: globalModelChainOk(config?.config?.agents?.defaults),
+    global_model_chain_ok: globalModelChainOk(config?.config?.agents),
     openai_auth_ok: openaiAuthOk(authStatus),
     openai_auth_days_left: openaiAuthDaysLeft(authStatus),
     openai_usage_percent: usagePercent,
@@ -279,8 +292,9 @@ export async function runNodeHealth(nodeId) {
     const invoke = await client.request('node.invoke', {
       nodeId,
       command: 'system.run',
-      params: { command: HEALTH_EXEC_COMMAND, timeoutMs: 5000 },
-      timeoutMs: 10000,
+      // Lane E 22 Nov 2026: the round trip measured 2-6 s on this PC under load; 10 s gave false failures.
+      params: { command: HEALTH_EXEC_COMMAND, timeoutMs: 15000 },
+      timeoutMs: 30000,
       idempotencyKey: crypto.randomUUID(),
     });
     const p = invoke?.payload;
