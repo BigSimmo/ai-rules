@@ -180,7 +180,7 @@ class Alignment(unittest.TestCase):
     def test_writers_over_budget_are_skipped_and_noted_and_a_note_keeps_green_from_being_overall_green(self):
         ticks = iter([0, 0, 1000, 1000])
         notes = al.run_writers([('x', ['a']), ('y', ['b'])], lambda c: 0, clock=lambda: next(ticks))
-        self.assertEqual(notes, ['y writer skipped (writers over 780 s); old file kept'])
+        self.assertEqual(notes, ['y writer skipped (writers over 540 s); old file kept'])
         r = al.aggregate(self.dir, False, runner(), NOW, writers=[('x', ['a'])], writer_runner=lambda c: 'timeout')
         self.assertEqual(r['overall'], 'amber')
 

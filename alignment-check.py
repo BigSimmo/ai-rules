@@ -21,7 +21,7 @@ BASH = 'C:/Program Files/Git/bin/bash.exe'
 EXTERNAL = ['plugin_pins', 'agent_parity', 'doc_links', 'hooks']
 EST = 'C:/Users/joshs/Backups/claude-work/agent-estate'
 # Area writers (lanes G and Q): each writes its own area file plus its own report files in the estate folder
-# (nothing outside it); run in this order, 5 minutes each, 13 minutes together.
+# (nothing outside it); run in this order, 5 minutes each; no new writer starts after 9 minutes (worst case about 14 minutes plus the base run).
 # A failure or timeout leaves the old file (it goes amber after 26 hours), never silent green.
 WRITERS = [
     ('plugin_pins', ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', EST + '/rules-tooling/write-plugin-pins-status.ps1']),
@@ -30,7 +30,7 @@ WRITERS = [
     ('doc_links', [sys.executable, '-I', str(ROOT / 'alignment-doc-links.py')]),
 ]
 WRITER_TIMEOUT = 300
-WRITERS_BUDGET = 780  # seconds for all writers together; later ones are skipped and noted (the task limit must exceed this plus the base run)
+WRITERS_BUDGET = 540  # seconds for all writers together; later ones are skipped and noted (the task limit must exceed this plus the base run)
 STALE_AFTER = timedelta(hours=26)
 RANK = {'green': 0, 'amber': 1, 'red': 2}
 
