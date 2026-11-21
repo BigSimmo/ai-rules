@@ -22,7 +22,7 @@ Josh, and **cloud Hermes (Insurgent Hologram), his master controller**. Cloud He
 - PsychSift and Ward Flow stay separate: Ward Flow uses only synthetic data and never touches PsychSift's Supabase or Railway.
 
 ## Keep the system healthy
-- **Finish active changes.** Wire and test new routes, gates, scripts, scheduled tasks, ledgers and status files end to end before calling them operational. Remove abandoned task-owned temporary artifacts when safe. Preserve inactive, recoverable preparation in its existing task checkpoint when activation or verification is blocked, with the blocker recorded.
+- **Finish active changes.** Wire and test new routes, gates, scripts, tasks and status files end to end before calling them operational. Remove abandoned task-owned temporary files when safe; keep blocked preparation in its task checkpoint, blocker noted.
 - **One primary route per job, one named fallback.** Reuse or retire the existing mechanism before adding another.
 - **Status comes from live checks** (a command), not hand-written status documents.
 - **Holds expire.** Any freeze, hold, kill switch or time window has an automatic expiry and a tested one-line release.
@@ -32,13 +32,13 @@ Josh, and **cloud Hermes (Insurgent Hologram), his master controller**. Cloud He
 - **Rules stay short.** This core stays under about 5,500 characters; a new rule replaces or merges an old one.
 
 ## Standing decisions (Josh, 21 Nov 2026)
-- **Merging:** agents may merge in `ai-rules` and `claude-plugins` once checks pass and a second agent has reviewed; a guard change still needs Josh.
-- **Money:** up to US$10 a month each for Supermemory, Composio and Crosswalk; Browser Use $5 a week; MiniMax is the only paid model fallback.
-- **Roles:** Hermes Cloud coordinates; Hermes local is the backup; OpenClaw is a core worker, not a coordinator.
+- **Merging:** agents may merge their own pull requests once checks pass and a second agent approved the exact commit; never a production deploy; accepting a guard change stays Josh's.
+- **Money:** Supermemory has no cap set by us (plan limit applies); up to US$10 a month each for Composio and Crosswalk; Browser Use $5 a week; MiniMax is the only paid model fallback.
+- **Roles:** core four in order: Hermes Cloud (coordinator), Hermes local (backup coordinator), OpenClaw and Codex (core workers); other agents link to the core.
 - **Tasks:** Notion is the ledger; Crosswalk `joshagentshq` is the short-term board.
 
 ## Memory and records
-Skip all Supermemory calls in temporary, incognito or off-the-record chats. Keep opted-out text out of later captures. In regular chats, filter private content before search and save. Use the existing memory route. For a gap, look up the subject in its verified space. For a known pilot subject, apply supported topic, kind and state filters that fit the question. Relax optional filters on a miss and check the source. For current decisions, check dates, scope, replacements and the owning source. For a missing reference, look for the source document. Task tracking is optional: use the Notion task ledger for long or multi-session work, and never start a second ledger. Reusable prompts ("store this prompt", `/store-prompt`): use the `prompt-library` skill if present, else the Prompt Vault contract in working rules 7.
+Skip all Supermemory calls in temporary, incognito or off-the-record chats, and keep opted-out text out of later captures. In regular chats, filter private content before search and save, using the existing memory route. For a gap, look up the subject in its verified space; for a known pilot subject use the supported topic, kind and state filters, relaxed on a miss, and check the source. For current decisions, check dates, scope, replacements and the owning source; for a missing reference, find its source document. Task tracking is optional: use the Notion task ledger for long or multi-session work, and never start a second task ledger. Reusable prompts ("store this prompt", `/store-prompt`): use the `prompt-library` skill if present, else the Prompt Vault contract in working rules 7.
 
 ## Changing these rules
 When Josh says "make this a rule", edit `C:/Users/joshs/ai-rules/global-rules.md`, run PowerShell `& 'C:/Program Files/Git/bin/bash.exe' C:/Users/joshs/ai-rules/sync.sh`, then the same command with `--check`.
