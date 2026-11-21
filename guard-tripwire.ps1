@@ -79,7 +79,9 @@ function Get-GuardPart($g) {
       foreach ($l in $lines) {
         if ($l -match '^([A-Za-z_][\w-]*):') { $on = ($g.Select -contains $Matches[1]) }
         elseif ($l -match '^\S' -and $l -notmatch '^#') { $on = $false }
-        if ($on) { $picked.Add($l.TrimEnd()) }
+        # Blank and comment-only lines are not settings (lane B, 22 Nov): rewriting a file with an extra trailing
+        # newline used to count as a change to the guarded section.
+        if ($on -and $l -notmatch '^\s*(#|$)') { $picked.Add($l.TrimEnd()) }
       }
     }
     'md' {
@@ -116,14 +118,23 @@ function Get-LiveClaim([string]$path) {
   $null
 }
 
+# Message shape (lane J format, 22 Nov 2026): "<RED|AMBER|OK>: <what>. Where: ... Since: ... What to do: ...", under 400 characters.
+function Format-TripText([string]$colour, [string]$what, [string]$next) {
+  if ($what.Length -gt 230) { $what = $what.Substring(0, 227) + '...' }
+  "${colour}: $($what.TrimEnd('.')). Where: guard tripwire on the PC. Since: $(Get-Date -Format 'HH:mm'). What to do: $next"
+}
 function Send-TripAlert([string]$colour, [string]$what, [string]$did, [string]$next) {
-  $text = "$colour guard tripwire`n$what`n$did $next"
+  $text = Format-TripText $colour "$($what.TrimEnd('.')). $did" $next
   Write-TripLog ("ALERT " + ($text -replace "`n", ' | '))
   if ($NoNotification -or $ReportOnly) { return }
   if (Test-Path -LiteralPath $Notifier) { try { & $Notifier $text | Out-Null } catch { Write-TripLog 'alert could not be queued' } }
 }
 
 New-Item -ItemType Directory -Force $Root, $goodDir, $quarDir, $claimsDir | Out-Null
+# Overlap safety (lane B, 22 Nov 2026): a scheduled run that began before an -Accept used to save its older
+# baseline over the accepted one. A normal run now never saves its whole baseline: it re-reads the file at the
+# end and applies only its own refreshes (see $refreshes). No lock, so one hung run cannot block the others.
+$refreshes = @{}
 if (-not (Test-Path -LiteralPath $guardsFile)) { throw "guard list missing: $guardsFile" }
 $baseline = ConvertTo-Table (Read-JsonFile $baseFile $null)
 $state = ConvertTo-Table (Read-JsonFile $stateFile $null)
@@ -135,7 +146,7 @@ function Send-ControlAlert([string]$what) {
   Write-TripLog ("ALERT CONTROL " + $what)
   $n = if ($liveRoot) { 'C:\Users\joshs\AppData\Local\hermes\pc-control\notify-josh.ps1' } else { $Notifier }
   if (-not $liveRoot -and $NoNotification) { return }
-  if (Test-Path -LiteralPath $n) { try { & $n "AMBER guard tripwire`n$what`nIf this was not you or approved by you, reply to Claude Code or Hermes." | Out-Null } catch { Write-TripLog 'control alert could not be queued' } }
+  if (Test-Path -LiteralPath $n) { try { & $n (Format-TripText 'AMBER' $what 'nothing if you did or approved this; otherwise reply to Claude Code or Hermes.') | Out-Null } catch { Write-TripLog 'control alert could not be queued' } }
 }
 
 # Review fix: the guard list is checked against its own baseline BEFORE it is trusted. An unclaimed
@@ -202,6 +213,7 @@ foreach ($g in $guards) {
     if ($now.File -ne $base.File -and -not $ReportOnly) {
       if (-not $g.NoCopy) { Copy-Item -LiteralPath $path -Destination $good -Force }
       $baseline[$path] = [pscustomobject]@{ Part = $base.Part; File = $now.File; Approved = $base.Approved; At = $base.At }
+      $refreshes[$path] = $baseline[$path]
     }
     if ($state['alerted'].ContainsKey($path)) { $state['alerted'].Remove($path) | Out-Null }
     continue
@@ -244,6 +256,15 @@ foreach ($g in $guards) {
  }
 }
 
+# Claim files the tripwire cannot read (lane B, 22 Nov: four lanes' claims were invalid JSON and silently ignored,
+# so their guard edits would have counted as unclaimed). Reported as a problem, never alerted on its own.
+if (Test-Path -LiteralPath $claimsDir) {
+  foreach ($f in (Get-ChildItem -LiteralPath $claimsDir -Filter *.json -File)) {
+    try { $c = Read-JsonFile $f.FullName $null; if ($null -eq $c -or -not $c.agent -or -not $c.task -or -not $c.expires) { throw 'incomplete' }; [void][datetime]$c.expires }
+    catch { $problems.Add("claim file unreadable or incomplete (fix its JSON: paths with \\ or /): $($f.Name)") }
+  }
+}
+
 # Backups file count: alert on a drop of more than 20 files since the last run. (Review fix, 21 Nov:
 # the old extra "and 1 percent" rule let about 2,100 files go unnoticed at today's 211,000.)
 try {
@@ -272,7 +293,11 @@ try {
 
 if (-not $ReportOnly) {
   $state['lastRun'] = (Get-Date).ToString('s'); $state['lastProblems'] = @($problems)
-  Save-JsonFile $baseFile $baseline; Save-JsonFile $stateFile $state
+  # Merge, never overwrite: an -Accept made while this run was working stays in force.
+  $onDisk = ConvertTo-Table (Read-JsonFile $baseFile $null)
+  foreach ($k in $refreshes.Keys) { if ($onDisk.ContainsKey($k) -and $onDisk[$k].Part -eq $refreshes[$k].Part) { $onDisk[$k] = $refreshes[$k] } }
+  if ($refreshes.Count) { Save-JsonFile $baseFile $onDisk }
+  Save-JsonFile $stateFile $state
   Write-TripLog ("run guards=$($guards.Count) problems=$($problems.Count) backups=$count" + $(if ($paused) { ' PAUSED' } else { '' }))
 }
 [pscustomobject]@{ Guards = $guards.Count; Paused = $paused; BackupsFiles = $count; Problems = @($problems) } | ConvertTo-Json -Depth 4

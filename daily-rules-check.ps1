@@ -157,6 +157,33 @@ try {
   $trip = (& (Join-Path $dir 'guard-tripwire.ps1') -ReportOnly | Out-String | ConvertFrom-Json)
   foreach ($p in @($trip.Problems)) { $problems += "guard tripwire: $p" }
 } catch { $problems += 'guard tripwire could not run' }
+# Documentation link check (lane H, plan v8 stage 6.3): dead paths/commands and OneDrive save instructions.
+try {
+  $docOut = @(& python "$dir/check-doc-links.py" --list "$dir/doc-link-targets.txt" --allow "$dir/doc-link-allow.txt" --onedrive 2>&1)
+  if ($LASTEXITCODE -ne 0) {
+    $bad = @($docOut | Where-Object { $_ -and ($_ -notmatch '^\d+ problem') })
+    $problems += "documentation links: $($bad.Count) dead or OneDrive reference(s); first: $($bad | Select-Object -First 1)"
+  }
+} catch { $problems += 'documentation link checker could not run' }
+# Third-party skills check (lane G, APM adopted by Josh 22 Nov): pinned skills unchanged, no unapproved executables.
+$apmCheck = 'C:\Users\joshs\Backups\claude-work\agent-estate\rules-tooling\apm-adoption\apm-check.ps1'
+if ($env:RULES_CHECK_APM_SCRIPT) { $apmCheck = $env:RULES_CHECK_APM_SCRIPT }  # tests only
+try {
+  if (Test-Path -LiteralPath $apmCheck) {
+    $apmOut = (& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $apmCheck 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) { $problems += "third-party skills: $apmOut" }
+  } else { $problems += 'third-party skills check missing (apm-check.ps1)' }
+} catch { $problems += 'third-party skills check could not run' }
+# Control routes (lane M): silent today; reports "REOPENED ..." if a desktop or browser control route closed on
+# 22 Nov opens again (for example a skip-permissions flag coming back).
+$controlCheck = 'C:\Users\joshs\Backups\claude-work\agent-estate\control\check-control-routes.ps1'
+if ($env:RULES_CHECK_CONTROL_SCRIPT) { $controlCheck = $env:RULES_CHECK_CONTROL_SCRIPT }  # tests only
+try {
+  if (Test-Path -LiteralPath $controlCheck) {
+    $ctlOut = (& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $controlCheck -Watch 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) { $problems += "control routes: $(($ctlOut -split "`r?`n" | Where-Object { $_ -match 'REOPENED' } | Select-Object -First 2) -join '; ')" }
+  } else { $problems += 'control-routes check missing (check-control-routes.ps1)' }
+} catch { $problems += 'control-routes check could not run' }
 # Lane B review (21 Nov 2026): a tripwire that has stopped cannot report itself, so this daily run checks
 # that its 15-minute run is still happening (last run within 45 minutes).
 try {
@@ -190,7 +217,9 @@ if ($problems.Count -and -not $CheckOnly -and -not $NoNotification) {
   $notify = 'C:\Users\joshs\AppData\Local\hermes\pc-control\notify-josh.ps1'
   if (Test-Path -LiteralPath $notify) {
     try {
-      & $notify ('AI rules check found ' + $problems.Count + ' problem(s): ' + $message + ' | Log: ' + $log) | Out-Null
+      # Lane J format (22 Nov 2026): one message under 400 characters, four parts.
+      $first = ($problems -join '; '); if ($first.Length -gt 200) { $first = $first.Substring(0, 197) + '...' }
+      & $notify ("AMBER: AI rules check found $($problems.Count) problem(s): $first. Where: daily rules check on the PC. Since: $(Get-Date -Format 'HH:mm'). What to do: read the log at $log.") | Out-Null
     } catch { }
   }
 }
