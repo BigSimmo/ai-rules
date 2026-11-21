@@ -88,7 +88,8 @@ def skills_plan(root,home,read,target,outputs):
     for sk in spec['skills']:
         src,name=sk['source'],sk['name']
         for rel in [src]+list(sk['targets']):
-            if Path(rel).is_absolute() or '..' in Path(rel).parts or ':' in rel: raise ValueError('unsafe skills path')
+            if Path(rel).is_absolute() or Path(rel).anchor or rel[:1] in '/\\' or '..' in Path(rel).parts or ':' in rel: raise ValueError('unsafe skills path')
+        if len(set(sk['targets']))!=len(sk['targets']): raise ValueError('duplicate skills target')
         wanted=normal(read(root/src))+NL
         if not wanted.strip(): raise ValueError('SKILL SOURCE EMPTY')
         want=sha(wanted)
@@ -177,12 +178,13 @@ def run(root,home,scope,check=False):
         for n in notes:
             if n[0]=='CONFLICT': print(f'SKILL CONFLICT   {n[1]}: {n[2]} differs from the repository and from its last delivered copy; not overwritten')
             elif n[0]=='deliver' and check: print(f'SKILL DIFFERS    {n[1]}: {n[2]}')
-        if check: return int(any(old!=data for _,old,data in items))
+        conflicts=any(n[0]=='CONFLICT' for n in notes)
+        if check: return int(any(old!=data for _,old,data in items) or conflicts)
         apply(sources,items)
         for p,old,data in items:
             if old!=data: print(f'updated          {p}')
         if any(n[0] in ('current','deliver') for n in notes): record_skills(root,notes)
-        return 0
+        return 1 if conflicts else 0
     if check: return execute()
     with lock(root/'.rules-sync-lock'):
         if scope=='local': return execute()

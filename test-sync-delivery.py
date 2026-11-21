@@ -160,7 +160,7 @@ class SkillsDelivery(unittest.TestCase):
     def run_skills(self): return d.run(self.root,self.home,'skills')
     def test_known_previous_is_updated_unknown_is_conflict_absent_skipped(self):
         self.t1.write_bytes(b'v1'+NL); self.t2.write_bytes(b'agents own newer improvement'+NL)
-        self.assertEqual(self.run_skills(),0)
+        self.assertEqual(self.run_skills(),1)
         self.assertEqual(self.t1.read_bytes(),b'v2'+NL)
         self.assertEqual(self.t2.read_bytes(),b'agents own newer improvement'+NL)
         self.assertFalse((self.home/'c').exists())
@@ -178,5 +178,32 @@ class SkillsDelivery(unittest.TestCase):
     def test_unsafe_path_refused(self):
         self.contract['skills'][0]['targets']=['../evil/SKILL.md']; (self.root/'skills-contract.json').write_text(json.dumps(self.contract))
         with self.assertRaisesRegex(ValueError,'unsafe'): self.run_skills()
+    def test_rooted_and_drive_paths_refused_and_duplicates_refused(self):
+        for bad in ('/abs/SKILL.md','C:/x/SKILL.md','a/../../x/SKILL.md'):
+            self.contract['skills'][0]['targets']=[bad]; (self.root/'skills-contract.json').write_text(json.dumps(self.contract))
+            with self.assertRaisesRegex(ValueError,'unsafe'): self.run_skills()
+        self.contract['skills'][0]['targets']=['a/skills/x/SKILL.md','a/skills/x/SKILL.md']; (self.root/'skills-contract.json').write_text(json.dumps(self.contract))
+        with self.assertRaisesRegex(ValueError,'duplicate'): self.run_skills()
+    def test_conflict_makes_check_and_sync_exit_nonzero_but_still_updates_the_rest(self):
+        self.t1.write_bytes(b'v1'+NL); self.t2.write_bytes(b'agents own newer improvement'+NL)
+        self.assertEqual(d.run(self.root,self.home,'skills',True),1)
+        self.assertEqual(self.t1.read_bytes(),b'v1'+NL)
+        self.assertEqual(self.run_skills(),1)
+        self.assertEqual(self.t1.read_bytes(),b'v2'+NL); self.assertEqual(self.t2.read_bytes(),b'agents own newer improvement'+NL)
+    def test_crlf_target_keeps_crlf(self):
+        self.t1.write_bytes(b'v1'+bytes([13,10])); self.t2.write_bytes(b'v2'+NL)
+        self.assertEqual(self.run_skills(),0)
+        self.assertEqual(self.t1.read_bytes(),b'v2'+bytes([13,10]))
+    def test_failed_apply_records_no_state(self):
+        self.t1.write_bytes(b'v1'+NL); self.t2.write_bytes(b'v1'+NL)
+        calls=[]
+        real=d.apply
+        def failing(sources,items): raise OSError('late failure')
+        d.apply=failing
+        try:
+            with self.assertRaises(OSError): self.run_skills()
+        finally: d.apply=real
+        self.assertFalse((self.root/'skills-delivery-state.json').exists())
+        self.assertEqual(self.t1.read_bytes(),b'v1'+NL)
 
 if __name__=='__main__': unittest.main()
