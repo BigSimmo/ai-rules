@@ -20,5 +20,13 @@ Check 'changed skill is reported' ($bad -match 'third-party skills: PROBLEM  fro
 $missing = Run-Check "$t\does-not-exist.ps1"
 Check 'missing skills check is reported' ($missing -match 'third-party skills check missing')
 Check 'link checker ran without crashing' ($ok -notmatch 'documentation link checker could not run')
+# Control-routes watch: quiet when closed routes stay closed; names the route when one reopens.
+[IO.File]::WriteAllText("$t\ctl-ok.ps1", "param([switch]`$Watch); exit 0")
+[IO.File]::WriteAllText("$t\ctl-bad.ps1", "param([switch]`$Watch); 'REOPENED A1 Antigravity skip-permissions flag'; exit 1")
+$env:RULES_CHECK_CONTROL_SCRIPT = "$t\ctl-ok.ps1"; $c1 = Run-Check "$t\apm-ok.ps1"
+$env:RULES_CHECK_CONTROL_SCRIPT = "$t\ctl-bad.ps1"; $c2 = Run-Check "$t\apm-ok.ps1"
+Remove-Item Env:RULES_CHECK_CONTROL_SCRIPT
+Check 'closed control routes add no problem' ($c1 -notmatch 'control routes')
+Check 'a reopened control route is reported' ($c2 -match 'control routes: REOPENED A1')
 [IO.Directory]::Delete($t, $true)
 if ($fail) { "$fail check(s) failed"; exit 1 } else { 'all daily-check addition tests passed'; exit 0 }

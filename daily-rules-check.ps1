@@ -174,6 +174,16 @@ try {
     if ($LASTEXITCODE -ne 0) { $problems += "third-party skills: $apmOut" }
   } else { $problems += 'third-party skills check missing (apm-check.ps1)' }
 } catch { $problems += 'third-party skills check could not run' }
+# Control routes (lane M): silent today; reports "REOPENED ..." if a desktop or browser control route closed on
+# 22 Nov opens again (for example a skip-permissions flag coming back).
+$controlCheck = 'C:\Users\joshs\Backups\claude-work\agent-estate\control\check-control-routes.ps1'
+if ($env:RULES_CHECK_CONTROL_SCRIPT) { $controlCheck = $env:RULES_CHECK_CONTROL_SCRIPT }  # tests only
+try {
+  if (Test-Path -LiteralPath $controlCheck) {
+    $ctlOut = (& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $controlCheck -Watch 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) { $problems += "control routes: $(($ctlOut -split "`r?`n" | Where-Object { $_ -match 'REOPENED' } | Select-Object -First 2) -join '; ')" }
+  } else { $problems += 'control-routes check missing (check-control-routes.ps1)' }
+} catch { $problems += 'control-routes check could not run' }
 # Lane B review (21 Nov 2026): a tripwire that has stopped cannot report itself, so this daily run checks
 # that its 15-minute run is still happening (last run within 45 minutes).
 try {
