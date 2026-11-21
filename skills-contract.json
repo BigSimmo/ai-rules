@@ -24,6 +24,36 @@
         ".codex/skills/archive/SKILL.md"
       ],
       "known_previous_sha256": []
+    },
+    {
+      "name": "remember",
+      "source": "skills/remember/SKILL.md",
+      "targets": [
+        ".agents/skills/remember/SKILL.md",
+        ".claude/skills/remember/SKILL.md",
+        ".codex/skills/remember/SKILL.md",
+        ".gemini/config/skills/remember/SKILL.md",
+        "AppData/Local/hermes/skills/remember/SKILL.md",
+        "hermes-cloud-mirror/skills/remember/SKILL.md"
+      ],
+      "known_previous_sha256": [
+        "6668a2b44a242603e8920a702e8e2ac2f6cbfe716a158319bf4c1b5ccfcb3451"
+      ]
+    },
+    {
+      "name": "remember-batch-export-runner",
+      "source": "skills/remember/references/batch-export-runner.md",
+      "targets": [
+        ".agents/skills/remember/references/batch-export-runner.md",
+        ".claude/skills/remember/references/batch-export-runner.md",
+        ".codex/skills/remember/references/batch-export-runner.md",
+        ".gemini/config/skills/remember/references/batch-export-runner.md",
+        "AppData/Local/hermes/skills/remember/references/batch-export-runner.md",
+        "hermes-cloud-mirror/skills/remember/references/batch-export-runner.md"
+      ],
+      "known_previous_sha256": [
+        "dbfe9f170fc89cd8562c6c536548af263b80d89455a8e197927bc688297917a6"
+      ]
     }
   ]
 }
