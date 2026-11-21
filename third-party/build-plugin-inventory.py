@@ -15,6 +15,11 @@ def add(agent, kind, name, source="", version="", enabled="", notes=""):
     rows.append([agent, kind, name, source, version, enabled, notes])
 
 
+def nm(x):
+    """Only plain strings are written; anything else could carry a value."""
+    return x if isinstance(x, str) else "(non-string entry)"
+
+
 def jload(p):
     try:
         return json.loads(Path(p).read_text(encoding="utf-8-sig"))
@@ -47,7 +52,7 @@ cj = jload(H / ".claude.json") or {}
 for k in (cj.get("mcpServers") or {}):
     add("Claude Code", "mcp", k, ".claude.json (user)", "", "true")
 for k in (cj.get("_disabledMcpServers") or cj.get("_disabled_mcpServers") or []):
-    add("Claude Code", "mcp", str(k), ".claude.json (user)", "", "false", "listed as disabled")
+    add("Claude Code", "mcp", nm(k), ".claude.json (user)", "", "false", "listed as disabled")
 skills("Claude Code", H / ".claude/skills")
 
 # ---- Codex: headers + enabled lines only
@@ -61,7 +66,7 @@ if cfg.exists():
             kind = {"plugins": "plugin", "mcp_servers": "mcp", "marketplaces": "marketplace"}[m.group(1)]
             name = m.group(2).strip('"')
             cur = [kind, name]
-            if (kind == "plugin" and ".mcp_servers." in name) or (kind == "mcp" and name.endswith(".env")):
+            if (kind == "plugin" and ".mcp_servers." in name) or (kind == "mcp" and "." in name):
                 cur = None  # nested plugin tool server: part of its plugin
                 continue
             rows.append(["Codex", kind, name, name.split("@")[-1] if kind == "plugin" else "config.toml", "", "(default)", ""])
@@ -124,9 +129,9 @@ try:
         add("Hermes local", "mcp", k, "config.yaml", "", "(default)")
     pl = (y or {}).get("plugins") or {}
     for k in (pl.get("enabled") or []):
-        add("Hermes local", "plugin", str(k), "config.yaml plugins.enabled", "", "true")
+        add("Hermes local", "plugin", nm(k), "config.yaml plugins.enabled", "", "true")
     for k in (pl.get("disabled") or []):
-        add("Hermes local", "plugin", str(k), "config.yaml plugins.disabled", "", "false")
+        add("Hermes local", "plugin", nm(k), "config.yaml plugins.disabled", "", "false")
 except Exception as e:
     add("Hermes local", "note", "config.yaml not parsed", "", "", "", type(e).__name__)
 hp = H / "AppData/Local/hermes/plugins"
