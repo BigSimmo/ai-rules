@@ -11,7 +11,7 @@ wrong afterwards (a real conflict). Default is report only. Result: <dir>/alignm
 line appended to <dir>/alignment-history.jsonl. Times are the PC clock. Exit 0 green, 1 amber, 2 red, 3 could not write the result.
 Usage: python alignment-check.py [--fix] [--fast] [--dir PATH]  (--fast skips the area writers)
 """
-import argparse, json, os, subprocess, sys
+import argparse, json, os, subprocess, sys, time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -20,7 +20,8 @@ DEFAULT_DIR = Path('C:/Users/joshs/Backups/claude-work/agent-estate/alignment')
 BASH = 'C:/Program Files/Git/bin/bash.exe'
 EXTERNAL = ['plugin_pins', 'agent_parity', 'doc_links', 'hooks']
 EST = 'C:/Users/joshs/Backups/claude-work/agent-estate'
-# Area writers (lanes G and Q): each rewrites only its own area file; run in this order, 5 minutes each.
+# Area writers (lanes G and Q): each writes its own area file plus its own report files in the estate folder
+# (nothing outside it); run in this order, 5 minutes each, 13 minutes together.
 # A failure or timeout leaves the old file (it goes amber after 26 hours), never silent green.
 WRITERS = [
     ('plugin_pins', ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', EST + '/rules-tooling/write-plugin-pins-status.ps1']),
@@ -28,6 +29,7 @@ WRITERS = [
     ('hooks', [sys.executable, '-I', EST + '/hooks/hooks_alignment.py']),
 ]
 WRITER_TIMEOUT = 300
+WRITERS_BUDGET = 780  # seconds for all writers together; later ones are skipped and noted (the task limit must exceed this plus the base run)
 STALE_AFTER = timedelta(hours=26)
 RANK = {'green': 0, 'amber': 1, 'red': 2}
 
@@ -39,15 +41,19 @@ def run(cmd):
 
 def run_writer(cmd):
     try:
-        p = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace', timeout=WRITER_TIMEOUT)
+        p = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace', timeout=WRITER_TIMEOUT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         return p.returncode
     except subprocess.TimeoutExpired:
         return 'timeout'
 
 
-def run_writers(writers, writer_runner):
+def run_writers(writers, writer_runner, clock=time.monotonic):
     notes = []
+    start = clock()
     for name, cmd in writers:
+        if clock() - start > WRITERS_BUDGET:
+            notes.append(f'{name} writer skipped (writers over {WRITERS_BUDGET} s); old file kept')
+            continue
         try:
             rc = writer_runner(cmd)
         except Exception as exc:
@@ -150,8 +156,9 @@ def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner
     areas = [rs, sk, safe('rules_freshness', lambda: freshness(runner, now))]
     areas += [safe(n, lambda n=n: external(adir, n, now)) for n in EXTERNAL]
     overall = max((a['state'] for a in areas), key=lambda s: RANK[s])
+    if writer_notes and overall == 'green': overall = 'amber'
     reds = [a['area'] for a in areas if a['state'] == 'red']; ambers = [a['area'] for a in areas if a['state'] == 'amber']
-    headline = {'green': 'all areas aligned', 'amber': 'watch: ' + ', '.join(ambers), 'red': 'attention: ' + ', '.join(reds)}[overall]
+    headline = {'green': 'all areas aligned', 'amber': 'watch: ' + ', '.join(ambers + (['area writers'] if writer_notes else [])), 'red': 'attention: ' + ', '.join(reds)}[overall]
     result = {'schema': 1, 'checked_at': now.isoformat(timespec='seconds'), 'clock': 'PC clock', 'overall': overall, 'headline': headline, 'areas': areas, 'writer_notes': writer_notes}
     tmp = adir / 'alignment-latest.json.tmp'
     tmp.write_text(json.dumps(result, indent=2), encoding='utf-8')

@@ -1,5 +1,5 @@
 """Offline tests for alignment-check.py: fake runner, temp folder, no installed files touched."""
-import importlib.util, json, shutil, subprocess, tempfile, unittest
+import importlib.util, json, sys, shutil, subprocess, tempfile, unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent
@@ -166,6 +166,23 @@ class Alignment(unittest.TestCase):
     def test_default_has_no_writers_and_agent_parity_is_an_area(self):
         self.assertEqual(al.aggregate(self.dir, False, runner(), NOW)['writer_notes'], [])
         self.assertIn('agent_parity', al.EXTERNAL)
+
+    def test_run_writer_timeout_and_unknown_exit_codes(self):
+        old = al.WRITER_TIMEOUT
+        try:
+            al.WRITER_TIMEOUT = 1
+            self.assertEqual(al.run_writer([sys.executable, '-c', 'import time; time.sleep(5)']), 'timeout')
+        finally:
+            al.WRITER_TIMEOUT = old
+        self.assertEqual(al.run_writer([sys.executable, '-c', 'raise SystemExit(3)']), 3)
+        self.assertEqual(al.run_writers([('x', ['a'])], lambda c: 3), ['x writer failed (3); old file kept'])
+
+    def test_writers_over_budget_are_skipped_and_noted_and_a_note_keeps_green_from_being_overall_green(self):
+        ticks = iter([0, 0, 1000, 1000])
+        notes = al.run_writers([('x', ['a']), ('y', ['b'])], lambda c: 0, clock=lambda: next(ticks))
+        self.assertEqual(notes, ['y writer skipped (writers over 780 s); old file kept'])
+        r = al.aggregate(self.dir, False, runner(), NOW, writers=[('x', ['a'])], writer_runner=lambda c: 'timeout')
+        self.assertEqual(r['overall'], 'amber')
 
 if __name__ == '__main__':
     unittest.main()
