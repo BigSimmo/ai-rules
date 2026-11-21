@@ -18,14 +18,14 @@ Where a repository has its own rule, that wins: the PsychSift repository's `D:\R
 |---|---|---|
 | Claude Code | Context7 through the claude.ai connector; built-in web search and fetch | Use web fetch on the official docs |
 | Claude desktop | The same connectors, plus its browser | Same |
-| OpenCode | `context7` tool server (connected) | Official docs through its fetch tool |
+| OpenCode | `context7` local tool server (connected; it starts a process per session) | Official docs through its fetch tool |
 | Copilot CLI | `context7` over HTTP; `microsoft-docs` plugin | Official docs |
 | Hermes local | `context7` and `deepwiki` servers | Its web route |
-| Codex | `openaiDeveloperDocs`, `microsoft-docs` plugin, built-in web | Official docs; no Context7 yet |
+| Codex | `openaiDeveloperDocs`, `microsoft-docs` plugin, built-in web | Official docs; no Context7 configured locally (a ChatGPT-hosted connector may exist; check the tools you can actually call) |
 | Grok CLI | built-in web | Official docs; no Context7 yet |
 | Antigravity | built-in browser and search | Official docs; no Context7 yet |
 | OpenClaw | its browser route (owned by lane E) | Official docs |
 
 ## Adding Context7 to an agent that lacks it
 
-Context7 needs an API key or an OAuth sign-in (its own documentation; a free team space has a monthly request quota). That is Josh's account, so an agent does not add it by itself. The steps are a request to the agent's owner lane, with the key handed over by 1Password reference, never pasted. Use the remote form (`https://mcp.context7.com/mcp`): it starts no process on the PC, so it does not add to the per-thread memory cost. A new tool server also needs Josh's recorded approval and a pinned version (lane G's rule).
+Context7 works best with an API key or an OAuth sign-in (higher limits; its own documentation also describes a free team space with a monthly request quota), and keyless use may be limited: check Context7's current rules. The key and sign-in are Josh's account, so an agent does not add it by itself. The steps are a request to the agent's owner lane, with the key handed over by 1Password reference, never pasted. Use the remote form (`https://mcp.context7.com/mcp`): it starts no process on the PC, so it does not add to the per-thread memory cost. A new tool server also needs Josh's recorded approval and a pinned version (lane G's rule).
