@@ -256,6 +256,15 @@ foreach ($g in $guards) {
  }
 }
 
+# Claim files the tripwire cannot read (lane B, 22 Nov: four lanes' claims were invalid JSON and silently ignored,
+# so their guard edits would have counted as unclaimed). Reported as a problem, never alerted on its own.
+if (Test-Path -LiteralPath $claimsDir) {
+  foreach ($f in (Get-ChildItem -LiteralPath $claimsDir -Filter *.json -File)) {
+    try { $c = Read-JsonFile $f.FullName $null; if ($null -eq $c -or -not $c.agent -or -not $c.task -or -not $c.expires) { throw 'incomplete' }; [void][datetime]$c.expires }
+    catch { $problems.Add("claim file unreadable or incomplete (fix its JSON: paths with \\ or /): $($f.Name)") }
+  }
+}
+
 # Backups file count: alert on a drop of more than 20 files since the last run. (Review fix, 21 Nov:
 # the old extra "and 1 percent" rule let about 2,100 files go unnoticed at today's 211,000.)
 try {
