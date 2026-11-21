@@ -1,6 +1,6 @@
 ---
 name: browser-fallback
-description: Use when the Hermes browser is blocked or fails and you must choose the next browser step.
+description: Use when a browser step is blocked or fails and you must choose the next rung of the browser ladder.
 version: 1.0.0
 metadata:
   hermes:
@@ -8,7 +8,7 @@ metadata:
     related_skills: [browser-login, hermes-browser-operations, blocked-page-recovery]
 ---
 
-# Browser fallback order
+# Browser ladder
 
 Use the first browser that can do the job. Step down only when the one above has really failed, not at the first hiccup.
 
@@ -20,7 +20,7 @@ Use the first browser that can do the job. Step down only when the one above has
 4. The same browser with its window, on Josh's request or for his take-over.
 5. Browser Use Cloud when rungs 1 to 4 are blocked by the site.
 6. Stop and put it on Josh's list.
-Never attach to Josh's own Chrome or Edge, never copy their cookies, never fill a login from a vault. Two agents never drive the desktop at once: take the desktop claim first.
+Never attach to Josh's own Chrome or Edge, never copy their cookies, never fill a login from a vault. Two agents never drive the desktop at once.
 
 ## When to step down
 - Blocked by a bot wall, WAF, 403/429 or CAPTCHA that `blocked-page-recovery` did not fix: go to the next rung.

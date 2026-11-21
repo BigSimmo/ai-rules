@@ -18,7 +18,7 @@ Logins live in a vault. Hermes uses them but never reads the password.
 - Hermes sees a **label** (for example "Outlook login"), never the password itself.
 
 ## What happens
-- **Autofill is full.** Hermes asks for the label and the browser fills username and password.
+- **No login autofill by agents.** Agents never fill a login from the vault; Josh signs in himself in the agent browser profile. The vault supplies personal details (not logins).
 - **Authenticator codes are automatic** when the key is stored in the 1Password item.
 - **SMS codes need Josh.** Ask him for that one step; suggest moving the site to an authenticator.
 - **Payment cards are never filled.** Stop and hand the payment step to Josh.
@@ -27,7 +27,7 @@ Logins live in a vault. Hermes uses them but never reads the password.
 1. "Hermes Agent" vault in 1Password.
 2. Hermes's own vault.
 3. The desktop password card.
-4. Ask Josh to add the login to the vault. Then wait; do not improvise.
+4. Write the sign-in you need to the needs-Josh list and carry on; do not improvise.
 
 ## Never
 - Agents never ask for or accept a password in chat. If Josh pastes one, do not use or repeat it; tell him to put it in the vault and change it.
