@@ -29,7 +29,7 @@ Josh, and **cloud Hermes (Insurgent Hologram), his master controller**. Cloud He
 - **Hooks only guard the hard lines,** scoped to the repository they protect, and say how to proceed.
 - **Subagent caps (3 Cloud / 5 Local) cover child workers only;** never count or block the parent thread.
 - **One backup place:** `C:\Users\joshs\Backups\claude-work\<task>`; no loose `.bak` files beside live files.
-- **Rules stay short.** This core stays under about 5,000 characters; a new rule replaces or merges an old one.
+- **Rules stay short.** This core stays under about 5,500 characters; a new rule replaces or merges an old one.
 
 ## Standing decisions (Josh, 21 Nov 2026)
 - **Merging:** agents may merge in `ai-rules` and `claude-plugins` once checks pass and a second agent has reviewed; a guard change still needs Josh.

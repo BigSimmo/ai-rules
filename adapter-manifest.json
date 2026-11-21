@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "6991cb5d7f598c06bae7bbc1cc96ec692b1c83cb46049c611f089e78a1ecaa2a",
-    "core_sha256": "eadab6d02cf7ff928a4688779e5a94be221ca89aa38fc3d8ccfe7de4accc00fe",
+    "sha256": "6f54644516726ad31cbefe114039326658e6dffd26a3a4653baea7e25aa939fc",
+    "core_sha256": "c8a6efcb879af73f4dea13a8da607b8652f514ef2fb899ffa2eb6d074849b2b7",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "3fd1902a768ee3d4b334ee70db47493acdcc5a7fe8449d2f149d9fdd56a13c60",
+    "detail_sha256": "7e69c0622f03831e1182af6b00a91c7fabfbc013cc6c03d4b38835316d2068c4",
     "last_source_hash_recorded_utc": "2026-10-27T05:04:51.632855+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,15 +305,15 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "6991cb5d7f598c06bae7bbc1cc96ec692b1c83cb46049c611f089e78a1ecaa2a"
+      "sha256": "6f54644516726ad31cbefe114039326658e6dffd26a3a4653baea7e25aa939fc"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "eadab6d02cf7ff928a4688779e5a94be221ca89aa38fc3d8ccfe7de4accc00fe"
+      "sha256": "c8a6efcb879af73f4dea13a8da607b8652f514ef2fb899ffa2eb6d074849b2b7"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "3fd1902a768ee3d4b334ee70db47493acdcc5a7fe8449d2f149d9fdd56a13c60"
+      "sha256": "7e69c0622f03831e1182af6b00a91c7fabfbc013cc6c03d4b38835316d2068c4"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -329,7 +329,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "sha256": "eadab6d02cf7ff928a4688779e5a94be221ca89aa38fc3d8ccfe7de4accc00fe"
+      "sha256": "c8a6efcb879af73f4dea13a8da607b8652f514ef2fb899ffa2eb6d074849b2b7"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
@@ -337,7 +337,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
-      "sha256": "f49bfd06795b80f268de53ec900cf955737c421baf16dc26af98c185595435e8"
+      "sha256": "d2eee344dacce97aa905ff35a059a2a9244e02126a4223d4ff6772dd56fcdc59"
     },
     {
       "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
@@ -345,15 +345,15 @@
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
-      "sha256": "0fb39b213f7297ed931787d524353d283b018f2a644b982bd61fe0ccaff2e190"
+      "sha256": "7e3c264b5bc79e90f17056d01b8da8a5bb8d3262a8f9c27591e2dc26f1ef5697"
     },
     {
       "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
-      "sha256": "b632ad777a266512f103878350f85927c92ca528dcc56d8f9fe88bdc09de6a15"
+      "sha256": "f8ee85b13c99b525cdfb05b7e7a88fff717c755280a5ff8e6c30c8bd738cb487"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
-      "sha256": "af87e2483427134bfdf129213a96e2c663644d1e67c557420dfc6af3425f1048"
+      "sha256": "0599dd90cac8cc68e9497649b625363d7633e9bcf256959edf258d08d910140f"
     },
     {
       "path": "D:\\Repos\\Caring-contacts\\AGENTS.md",
@@ -576,11 +576,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md",
-      "sha256": "24000922a94fd1ea4a656e2bc0347b314302ff4fa36b8fec183689d359d1e809"
+      "sha256": "2d98b67adb7c99af027fb64654fc0d880cc809088aa6ebdaf2a685bca85d4fe2"
     },
     {
       "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md",
-      "sha256": "dd0681500b309b4b449bb511f1936936ba6f8df9685e7fb523c97ac1930fcbab"
+      "sha256": "cbfb3df35ce48a7437d19db9aeb49816557ddf90e6249001e42348682fca46e0"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
@@ -1181,8 +1181,8 @@
     "output": "public/shared-working-rules.md",
     "approved_public_sha256": "18cc509e96fad30d3a70556789cc4dab20d68da5dcc9503298256322501e1293",
     "reviewed_private_sections_sha256": {
-      "core": "eadab6d02cf7ff928a4688779e5a94be221ca89aa38fc3d8ccfe7de4accc00fe",
-      "detail": "3fd1902a768ee3d4b334ee70db47493acdcc5a7fe8449d2f149d9fdd56a13c60"
+      "core": "c8a6efcb879af73f4dea13a8da607b8652f514ef2fb899ffa2eb6d074849b2b7",
+      "detail": "7e69c0622f03831e1182af6b00a91c7fabfbc013cc6c03d4b38835316d2068c4"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1498,10 +1498,23 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-21T15:36:47Z",
-    "reviewed": "Lane C 21 Nov 2026: records lane B commit 61f8b73 hash",
+    "utc": "2026-11-21T16:34:38Z",
+    "reviewed": "Lane C 22 Nov 2026: WA Health follow-up (alerts without patient names, learned notes never in shared memory, core length sentence 5,500; Josh confirmed the WA Health rule is his)",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\run-ward-shell-hook.mjs: 53feff76fe74 -> 72412966b85e"
+      "source_master.sha256: 6991cb5d7f59 -> 6f5464451672",
+      "source_master.core_sha256: eadab6d02cf7 -> c8a6efcb879a",
+      "source_master.detail_sha256: 3fd1902a768e -> 7e69c0622f03",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 6991cb5d7f59 -> 6f5464451672",
+      "C:\\Users\\joshs\\ai-rules\\core.md: eadab6d02cf7 -> c8a6efcb879a",
+      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 3fd1902a768e -> 7e69c0622f03",
+      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: eadab6d02cf7 -> c8a6efcb879a",
+      "C:\\Users\\joshs\\.codex\\AGENTS.md: f49bfd06795b -> d2eee344dacc",
+      "C:\\Users\\joshs\\.gemini\\GEMINI.md: 0fb39b213f72 -> 7e3c264b5bc7",
+      "C:\\Users\\joshs\\.copilot\\copilot-instructions.md: b632ad777a26 -> f8ee85b13c99",
+      "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md: af87e2483427 -> 0599dd90cac8",
+      "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md: 24000922a94f -> 2d98b67adb7c",
+      "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md: dd0681500b30 -> cbfb3df35ce4",
+      "public_projection.reviewed_private_sections: {'core': 'ea -> {'core': 'c8"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
