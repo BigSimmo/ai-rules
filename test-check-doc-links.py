@@ -64,6 +64,49 @@ class T(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(cdl.main([]), 2)
 
+    def test_history_words_like_archive_no_longer_hide_dead_links(self):
+        d = self.doc("See [r](archive/nope.md) until later and `python scripts/gone.py`.\nThe old file C:\\gone\\was.txt was removed.\n")
+        code, out = run([d, '--json'])
+        kinds = sorted(r['kind'] for r in __import__('json').loads(out))
+        self.assertEqual(kinds, ['dead-command', 'dead-link'])
+
+    def test_missing_list_or_allow_file_is_usage_error(self):
+        d = self.doc('x')
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cdl.main([d, '--allow', str(self.root / 'nope.txt')]), 2)
+            self.assertEqual(cdl.main(['--list', str(self.root / 'nope.txt')]), 2)
+
+    def test_folder_named_like_a_document_is_ignored(self):
+        (self.root / 'sub').mkdir()
+        (self.root / 'sub' / 'x.md').mkdir()
+        (self.root / 'sub' / 'ok.md').write_text('fine')
+        self.assertEqual(run([str(self.root / 'sub')])[0], 0)
+
+    def test_scoped_allow_applies_to_one_document_only(self):
+        a = self.root / 'a.md'
+        b = self.root / 'b.md'
+        a.write_text('See C:\\gone\\x.txt\n')
+        b.write_text('See C:\\gone\\x.txt\n')
+        al = self.root / 'allow.txt'
+        al.write_text('# comment\na.md::C:\\gone\\x.txt\n')
+        code, out = run([str(a), str(b), '--allow', str(al), '--json'])
+        docs = [Path(r['doc']).name for r in __import__('json').loads(out)]
+        self.assertEqual(docs, ['b.md'])
+
+    def test_path_with_spaces(self):
+        (self.root / 'Program Files').mkdir()
+        d = self.doc(f"Tool at {self.root}{chr(92)}Program Files is here.\n")
+        self.assertEqual(run([d])[0], 0)
+
+    def test_result_does_not_depend_on_current_folder(self):
+        import os
+        d = self.doc('See [x](scripts/ok.py)\n')  # resolves from the document's folder, not from cwd
+        old = os.getcwd()
+        os.chdir(tempfile.gettempdir())
+        try:
+            self.assertEqual(run([d])[0], 0)
+        finally:
+            os.chdir(old)
 
 if __name__ == '__main__':
     unittest.main()

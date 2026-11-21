@@ -1,17 +1,23 @@
-# References the link check accepts on purpose (one per line, exactly as the checker prints them).
-# Guard-protected local-only folder named in README, MAINTENANCE and the deletion guard; it does not exist now.
-D:/Ward
-# Relative to skills/hermes/, to the Gemini config folder, to the Hermes docs folder and to other repositories.
-community/SOURCES.md
-../GEMINI.md
-docs/task-receipts.md
-scripts/guard-push.mjs
-docs/agents/shared-context-and-memory.md
-node_modules/next/dist/server/lib/generate-agent-files.js
-agents/openai.yaml
+# Accepted references. `ref` applies to every document; `document-name::ref` to that document only.
+# Guard-protected local-only folder named by the deletion guard (does not exist now).
+README.md::D:/Ward
+MAINTENANCE.md::D:/Ward
+# Relative to skills/hermes/, to other repositories, to the Hermes docs folder, to the OpenClaw folder.
+README.md::community/SOURCES.md
+MAINTENANCE.md::../GEMINI.md
+HOOKS.md::docs/task-receipts.md
+HOOKS.md::scripts/guard-push.mjs
+global-rules.md::docs/agents/shared-context-and-memory.md
+README-history.md::docs/agents/smart-agent-allocation.md
+SKILL-INSTALLATION.md::agents/openai.yaml
+README.md::CloudConnection/alert_delivery.py
+CLAUDE.md::scripts/run-vitest.mjs
+AGENTS.md::ai-rules/global-rules.md
+AGENTS.md::node_modules/next/dist/server/lib/generate-agent-files.js
+hermes-master-plan.md::local/patches-0.23.1
 # Examples and placeholders inside documents.
-C:/Work/Example
-C:/Work/TaskScratch/document-draft
-draft/docs/example.md
-C:\path\app.exe
-local/patches-0.23.1
+DOCUMENT-DRAFTS.md::C:/Work/Example
+DOCUMENT-DRAFTS.md::C:/Work/TaskScratch/document-draft
+DOCUMENT-DRAFTS.md::draft/docs/example.md
+AGENTS.md::C:\path\app.exe
+HOOKS.md::D:/Ward

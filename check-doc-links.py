@@ -21,7 +21,7 @@ MD_LINK = re.compile(r'\]\(([^)\s#]+)(?:#[^)]*)?\)')
 CMD = re.compile(r'`\s*(?:&\s*)?(?:python3?|py|node|bash|sh|pwsh|powershell(?:\.exe)?)(?:\s+-\w+)*\s+(?:-File\s+)?[\'"]?([^\s`\'"]+\.(?:py|mjs|js|ps1|sh|cmd))')
 REPO_PATH = re.compile(r'`([A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+\.[A-Za-z0-9]{1,5})`')
 PLACEHOLDER = re.compile(r'[<>*%$]|\{|\}|\.\.\.|YYYY|\bNNN\b|<task>', re.I)
-HISTORY = re.compile(r'\b(was|were|formerly|previously|old|retired|history|archived?|legacy|no longer|deleted|removed|until)\b', re.I)
+HISTORY = re.compile(r'\b(was|were|formerly|previously|retired|no longer|deleted|removed)\b', re.I)
 ONEDRIVE_SAVE = re.compile(r'onedrive', re.I)
 SAVE_WORD = re.compile(r'\b(save|saves|write|writes|store|stores|put|output|outputs|place|drop|working files?|scratch|log|logs)\b', re.I)
 NEGATION = re.compile(r"\b(not|never|don't|do not|out of|avoid|stop|instead of|rather than|keep[^.]* out|no )\b", re.I)
@@ -38,10 +38,17 @@ def is_placeholder(p):
     return bool(PLACEHOLDER.search(p))
 
 
+HOME_DOTDIRS = ('.claude/', '.codex/', '.gemini/', '.grok/', '.copilot/', '.config/', '.agents/')
+
+
 def exists(p, base):
+    if p.replace('\\', '/').startswith(HOME_DOTDIRS) and (Path.home() / p).exists():
+        return True
     p = os.path.expandvars(os.path.expanduser(p.replace('/', os.sep)))
     q = Path(p)
     if not q.is_absolute():
+        if base is None:
+            return False
         q = Path(base) / p
     return q.exists()
 
@@ -53,10 +60,7 @@ def scan(doc, base, onedrive, repo_root):
     except OSError as e:
         return [(0, 'unreadable', str(doc), str(e))]
     docdir = Path(doc).parent
-    in_fence = False
     for n, line in enumerate(text.splitlines(), 1):
-        if line.strip().startswith('```'):
-            in_fence = not in_fence
         hist = bool(HISTORY.search(line))
         refs = []
         for rx in (ABS_WIN, TILDE):
@@ -85,7 +89,7 @@ def scan(doc, base, onedrive, repo_root):
             if is_placeholder(ref) or hist:
                 continue
             if kind in ('link', 'command', 'repo-path') and not re.match(r'^([A-Za-z]:|~)', ref):
-                ok = exists(ref, docdir) or exists(ref, repo_root) or exists(ref, base) or exists(ref, Path.home())
+                ok = exists(ref, docdir) or exists(ref, repo_root) or exists(ref, base)
             else:
                 ok = exists(ref, base)
             if not ok:
@@ -100,7 +104,7 @@ def collect(paths):
     for p in paths:
         q = Path(p)
         if q.is_dir():
-            docs += sorted(x for x in q.rglob('*') if x.suffix.lower() in ('.md', '.txt') and '.git' not in x.parts and 'node_modules' not in x.parts)
+            docs += sorted(x for x in q.rglob('*') if x.is_file() and x.suffix.lower() in ('.md', '.txt') and '.git' not in x.parts and 'node_modules' not in x.parts)
         elif q.exists():
             docs.append(q)
         else:
@@ -112,27 +116,39 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('paths', nargs='*')
     ap.add_argument('--list', help='file with one document or folder per line')
-    ap.add_argument('--base', default='.', help='folder for relative references that match nowhere else')
+    ap.add_argument('--base', default=None, help='optional extra folder for relative references (default: none, so results do not depend on the current folder)')
     ap.add_argument('--onedrive', action='store_true', help='also flag instructions that save working files under OneDrive')
     ap.add_argument('--json', action='store_true')
-    ap.add_argument('--allow', help='file of references (one per line) that are known and accepted')
+    ap.add_argument('--allow', help='file of accepted references, one per line: `ref` (any document) or `document-name::ref` (that document only); # starts a comment')
     a = ap.parse_args(argv)
+    try:
+        sys.stdout.reconfigure(errors='replace')
+    except Exception:
+        pass
     paths = list(a.paths)
     if a.list:
-        paths += [l.strip() for l in Path(a.list).read_text(encoding='utf-8').splitlines() if l.strip() and not l.startswith('#')]
+        try:
+            paths += [l.strip() for l in Path(a.list).read_text(encoding='utf-8').splitlines() if l.strip() and not l.startswith('#')]
+        except OSError as e:
+            print(f'cannot read --list file: {e}', file=sys.stderr)
+            return 2
     if not paths:
         ap.print_usage(sys.stderr)
         return 2
     allow = set()
     if a.allow:
-        allow = {l.strip() for l in Path(a.allow).read_text(encoding='utf-8').splitlines() if l.strip()}
+        try:
+            allow = {l.strip() for l in Path(a.allow).read_text(encoding='utf-8').splitlines() if l.strip() and not l.lstrip().startswith('#')}
+        except OSError as e:
+            print(f'cannot read --allow file: {e}', file=sys.stderr)
+            return 2
     results = []
     for d in collect(paths):
         repo_root = d.parent
         while repo_root != repo_root.parent and not (repo_root / '.git').exists():
             repo_root = repo_root.parent
         for n, kind, ref, ctx in scan(d, a.base, a.onedrive, repo_root):
-            if ref in allow:
+            if ref in allow or f'{d.name}::{ref}' in allow:
                 continue
             results.append({'doc': str(d), 'line': n, 'kind': kind, 'ref': ref, 'context': ctx})
     if a.json:
