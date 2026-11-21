@@ -51,6 +51,17 @@
       "known_previous_sha256": [
         "dbfe9f170fc89cd8562c6c536548af263b80d89455a8e197927bc688297917a6"
       ]
+    },
+    {
+      "name": "archive-openai-yaml",
+      "source": "skills/archive/agents/openai.yaml",
+      "targets": [
+        ".claude/skills/archive/agents/openai.yaml",
+        ".codex/skills/archive/agents/openai.yaml"
+      ],
+      "known_previous_sha256": [
+        "49057f9ec4173e60c06789958125d3f445b31d1f9062e9f3361eb71275a06fb2"
+      ]
     }
   ]
 }

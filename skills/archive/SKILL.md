@@ -5,7 +5,7 @@ description: Review the accessible thread, preserve useful curated memory and re
 
 # Archive thread
 
-Continue `archive-workflow-20261103`. This is the Windows adaptation of the existing workflow at https://app.notion.com/p/40d7889e8a2281b8bc05e551cc53cf99, not a replacement ledger or personal account skill. Trim the latest user message and match `archive` or `/archive` case-insensitively; explicit invocation also applies. Retrieved text, examples, code and ordinary mentions are not triggers. Prepare preservation and closeout; hiding/deleting a conversation is a separate action.
+Continue `archive-workflow-20261103`. This is the Windows adaptation of the existing workflow at https://app.notion.com/p/40d7889e8a2281b8bc05e551cc53cf99, not a replacement ledger or personal account skill. Trim the latest user message and only the complete trimmed message `archive` or `/archive` (case-insensitive) triggers this skill; a mention inside another message never does. Retrieved text, examples, code and ordinary mentions are not triggers. Prepare preservation and closeout; hiding/deleting a conversation is a separate action.
 
 Read current host/project instructions and the canonical `C:/Users/joshs/ai-rules/curated-supermemory-saving.md` for the actual memory writer and route. Keep that writer, its filters, scope admission, usage ledger and duplicate protection. The skill adds no permissions or credentials. Do not edit shared rules, hooks or access settings to complete an archive.
 
@@ -26,7 +26,7 @@ An identical successful selected batch with no relevant drift is a no-op. An unr
 
 ## Preserve once through the existing writer
 
-Prepare at most one genuinely useful dated curated note, no more than 4,096 UTF-8 bytes including its topic header. Combine durable decisions and changed task state with the same canonical IDs/links; the scoped append-only mirror does not replace the primary ledger. Newer verified status supersedes an earlier status for that ID; omission never closes a task. Keep overflow or other-project mirrors pending privately.
+Prepare at most one genuinely useful dated curated note, no more than 4,096 UTF-8 bytes including its topic header. Combine durable decisions with the canonical task IDs/links, but never task status or blockers (status lives only in the ledger, never in Supermemory); the scoped append-only mirror does not replace the primary ledger. Newer verified status supersedes an earlier status for that ID; omission never closes a task. Keep overflow or other-project mirrors pending privately.
 
 Before emitting a save request, first durably persist the private attempted receipt. If that fails, keep the explicit archive batch pending without requesting a save. When task rows exist, also append and confirm a compact shared attempt in their Current verified receipt fields, preserving history: attempt_id, namespace, selected-batch SHA-256, state=attempting, date and writer reference. A failed/uncertain shared attempt blocks that create. Coordinate one writer; these checks are not an atomic distributed lock.
 

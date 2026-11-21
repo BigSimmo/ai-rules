@@ -3,4 +3,4 @@ interface:
   short_description: "Preserve curated memory and reconcile existing tasks"
   default_prompt: "Use $archive to review this thread and reconcile useful memory and unfinished work."
 policy:
-  allow_implicit_invocation: true
+  allow_implicit_invocation: false
