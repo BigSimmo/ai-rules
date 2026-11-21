@@ -97,13 +97,13 @@ if ($repeat) {
         catch { $noDelay=$false }
     }
 }
-[pscustomobject]@{enabled=[bool]$task.Settings.Enabled;action_matches=[bool]$match;repeat_matches=[bool]$repeat;time_matches=[bool]$noDelay;future_run=($info.NextRunTime -gt (Get-Date));last_result=[int]$info.LastTaskResult;state=$task.State.ToString()}|ConvertTo-Json -Compress
+[pscustomobject]@{enabled=[bool]$task.Settings.Enabled;action_matches=[bool]$match;repeat_matches=[bool]$repeat;time_matches=[bool]$noDelay;future_run=($info.NextRunTime -gt (Get-Date));last_result=[int64]$info.LastTaskResult;state=$task.State.ToString()}|ConvertTo-Json -Compress
 """.replace('__NAME__', name).replace('__EXECUTE__', execute).replace('__ARGUMENTS__', arguments).replace('__INTERVAL__', interval)
     for _ in range(2):
         try:
             result = subprocess.run(['C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
                                      '-NoProfile', '-NonInteractive', '-Command', command],
-                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=45,  # lane E 22 Nov: PowerShell start can exceed 15 s here
                                     encoding='utf-8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             if result.returncode != 0:
                 detail = 'Windows Task Scheduler query failed.'
@@ -150,7 +150,7 @@ def scheduling(report, key='schedule'):
         return 'disabled_or_misconfigured'
     if schedule.get('last_result') == 267011:
         return 'not_yet_run'
-    return 'enabled' if schedule.get('last_result') in (0, 1, 267009) else 'failed_last_run'
+    return 'enabled' if schedule.get('last_result') in (0, 1, 267009, 2147946720) else 'failed_last_run'  # 0x800710E0: skipped, previous instance still running (lane E 22 Nov)
 
 
 def scheduling_coverage(report):

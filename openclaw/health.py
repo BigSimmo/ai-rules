@@ -34,7 +34,7 @@ def collect_phone_health(runner=subprocess.run):
     try:
         result = runner(
             [sys.executable, '-B', str(PHONE_HEALTH), '--status'],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120,  # lane E 22 Nov: serve budget 35 s + probe 50 s
             encoding='utf-8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
         )
         if result.returncode != 0:
@@ -51,7 +51,7 @@ def collect_browser_node_health(node_id=BROWSER_NODE, runner=subprocess.run):
         script = Path(__file__).resolve().with_name('hosted_health.mjs')
         result = runner(
             [str(NODE_EXE), str(script), '--node-health', node_id],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=35,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=75,  # lane E 22 Nov: node import + 30 s exec probe
             encoding='utf-8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
         )
         if result.returncode != 0 or len(result.stdout) > 4096:
