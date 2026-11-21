@@ -1,0 +1,192 @@
+[
+ {
+  "path": "C:\\Users\\joshs\\ai-rules",
+  "depth": 1,
+  "owner": "ai-rules (Josh; lane C for rules text)",
+  "prune": [
+   ".github",
+   "__pycache__",
+   "archive",
+   "curated-memory",
+   "drafts",
+   "fixtures",
+   "implementation",
+   "skills"
+  ]
+ },
+ {
+  "path": "C:\\Users\\joshs\\ai-rules\\openclaw",
+  "depth": 2,
+  "owner": "ai-rules/OpenClaw (lane E)",
+  "prune": []
+ },
+ {
+  "path": "C:\\Users\\joshs\\ai-rules\\public",
+  "depth": 2,
+  "owner": "ai-rules public projection (lane C)",
+  "prune": []
+ },
+ {
+  "path": "C:\\Users\\joshs\\AppData\\Local\\hermes",
+  "depth": 0,
+  "owner": "Hermes local",
+  "prune": []
+ },
+ {
+  "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\docs",
+  "depth": 3,
+  "owner": "Hermes local",
+  "prune": [
+   "run"
+  ]
+ },
+ {
+  "path": "C:\\Users\\joshs\\Tools\\OpenClaw\\docs",
+  "depth": 3,
+  "owner": "OpenClaw (lane E)",
+  "prune": []
+ },
+ {
+  "path": "C:\\Users\\joshs\\.claude",
+  "depth": 0,
+  "owner": "Claude Code",
+  "prune": []
+ },
+ {
+  "path": "C:\\Users\\joshs\\.claude\\commands",
+  "depth": 1,
+  "owner": "Claude Code",
+  "prune": []
+ },
+ {
+  "path": "C:\\Users\\joshs\\.codex",
+  "depth": 0,
+  "owner": "Codex",
+  "prune": []
+ },
+ {
+  "path": "C:\\Users\\joshs\\.codex\\rules",
+  "depth": 1,
+  "owner": "Codex",
+  "prune": []
+ },
+ {
+  "path": "C:\\Users\\joshs\\.gemini",
+  "depth": 0,
+  "owner": "Antigravity",
+  "prune": []
+ },
+ {
+  "path": "C:\\Users\\joshs\\.gemini\\config",
+  "depth": 2,
+  "owner": "Antigravity",
+  "prune": [
+   "plugins",
+   "skills"
+  ]
+ },
+ {
+  "path": "C:\\Users\\joshs\\.grok",
+  "depth": 0,
+  "owner": "Grok CLI",
+  "prune": []
+ },
+ {
+  "path": "C:\\Users\\joshs\\.grok\\rules",
+  "depth": 1,
+  "owner": "Grok CLI",
+  "prune": []
+ },
+ {
+  "path": "C:\\Users\\joshs\\.grok\\commands",
+  "depth": 1,
+  "owner": "Grok CLI",
+  "prune": []
+ },
+ {
+  "path": "C:\\Users\\joshs\\.copilot",
+  "depth": 0,
+  "owner": "Copilot CLI",
+  "prune": []
+ },
+ {
+  "path": "C:\\Users\\joshs\\.config\\opencode",
+  "depth": 0,
+  "owner": "OpenCode",
+  "prune": [
+   "node_modules"
+  ]
+ },
+ {
+  "path": "C:\\Users\\joshs\\.config\\opencode\\command",
+  "depth": 1,
+  "owner": "OpenCode",
+  "prune": []
+ },
+ {
+  "path": "C:\\Users\\joshs\\.agents",
+  "depth": 0,
+  "owner": "Shared skills",
+  "prune": []
+ },
+ {
+  "path": "C:\\Users\\joshs\\Backups\\claude-work\\agent-estate\\docs\\agents",
+  "depth": 1,
+  "owner": "Lane H (one page per agent)",
+  "prune": []
+ },
+ {
+  "path": "C:\\Users\\joshs\\Backups\\claude-work\\agent-estate\\learning",
+  "depth": 2,
+  "owner": "Lane P learning loop (agent-estate/learning)",
+  "prune": []
+ },
+ {
+  "path": "D:\\Repos\\Database",
+  "depth": 0,
+  "owner": "Database repo (Josh)",
+  "prune": []
+ },
+ {
+  "path": "D:\\Repos\\Database\\docs\\agents",
+  "depth": 2,
+  "owner": "Database repo (Josh)",
+  "prune": []
+ },
+ {
+  "path": "D:\\Repos\\PsychSift",
+  "depth": 0,
+  "owner": "PsychSift repo (Josh)",
+  "prune": []
+ },
+ {
+  "path": "D:\\Repos\\PsychSift\\docs\\agents",
+  "depth": 2,
+  "owner": "PsychSift repo (Josh)",
+  "prune": []
+ },
+ {
+  "path": "D:\\Repos\\Ward-Flow",
+  "depth": 0,
+  "owner": "Ward Flow repo (Josh)",
+  "prune": []
+ },
+ {
+  "path": "D:\\Repos\\Ward-Flow\\docs\\agents",
+  "depth": 2,
+  "owner": "Ward Flow repo (Josh)",
+  "prune": []
+ },
+ {
+  "path": "D:\\Repos\\Caring-contacts",
+  "depth": 0,
+  "owner": "Caring Contacts repo (Josh)",
+  "prune": []
+ },
+ {
+  "path": "D:\\Repos\\Caring-contacts\\docs\\agents",
+  "depth": 2,
+  "owner": "Caring Contacts repo (Josh)",
+  "prune": []
+ }
+]
