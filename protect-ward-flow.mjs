@@ -355,6 +355,9 @@ const READ_ONLY = new Set(['grep', 'rg', 'findstr', 'select-string', 'sls', 'get
   'head', 'tail', 'wc', 'echo', 'write-output', 'write-host', 'get-item', 'gi', 'resolve-path', 'get-filehash',
   'format-table', 'ft', 'format-list', 'fl', 'out-string', 'tree', 'stat', 'less', 'more', 'du', 'join-path',
   'split-path', 'get-date', 'out-null', 'compare-object', 'sha256sum', 'md5sum', 'printf']);
+// Programs that only write text into a file or the console (22 Nov 2026, lane B): a delete or move word inside
+// their text is data ("lane F can move the token" in a log line). They cannot delete or move anything themselves.
+const TEXT_WRITERS = new Set(['add-content', 'ac', 'set-content', 'out-file', 'write-output', 'write-host', 'echo', 'printf', 'tee-object']);
 const MOVERS = new Set(['mv', 'move', 'move-item', 'mi', 'ren', 'rename', 'rename-item', 'rni']);
 // Content stays inside these roots when a move starts and ends in the same one.
 const MOVE_ROOTS = () => [`${homedir().replaceAll('\\', '/')}/Backups`, 'D:/Backups', 'D:/secrets', 'D:/Archive'];
@@ -420,7 +423,7 @@ function namedProtectedDecision(text, shell, cwd) {
     const normal = stmt.replace(GIT_OPTIONS, 'git ');
     if (!(DESTRUCTIVE.test(stmt) || DESTRUCTIVE.test(normal)) || !PROTECTED.test(stmt)) continue;
     const segs = segments(stmt, shell).map(programOf).filter(Boolean);
-    if (segs.length && segs.every(s => READ_ONLY.has(s.program))) continue;
+    if (segs.length && segs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;
     if (segs.length === 1 && moveWithinProtected(segs[0].program, segs[0].args, cwd)) continue;
     return true;
   }
@@ -617,6 +620,7 @@ function structuralDecision(text, base, shell, depth) {
     // 21 Nov 2026 (lane B): a read-only program's delete word is an argument, and a move that stays
     // inside one protected root onto a new name loses nothing. Neither is a deletion target.
     if (READ_ONLY.has(program) && !args.some(a => /\$|%\w+%|\{\}/.test(a))) continue;
+    if (TEXT_WRITERS.has(program)) continue;
     if (moveWithinProtected(program, args, cwd)) continue;
     const targets = deletionTargets(program, args, line);
     // Paths from earlier in a pipeline reach only a program that acts on its input (`ls x | rm`), not a
