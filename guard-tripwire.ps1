@@ -129,6 +129,13 @@ function Send-TripAlert([string]$colour, [string]$what, [string]$did, [string]$n
 }
 
 New-Item -ItemType Directory -Force $Root, $goodDir, $quarDir, $claimsDir | Out-Null
+# One run at a time (lane B, 22 Nov 2026): a scheduled run that began before an -Accept used to save its
+# older baseline over the accepted one. Every run, accept and pause now holds this lock (waits up to 5 min).
+$lockName = 'Global\JoshGuardTripwire_' + (Get-ShaText $Root.ToLowerInvariant()).Substring(0, 16)
+$tripLock = New-Object System.Threading.Mutex($false, $lockName)
+$haveLock = $false
+try { $haveLock = $tripLock.WaitOne([TimeSpan]::FromMinutes(5)) } catch [System.Threading.AbandonedMutexException] { $haveLock = $true }
+if (-not $haveLock) { Write-TripLog 'skipped: another tripwire run held the lock for 5 minutes'; 'another tripwire run is in progress; try again'; exit 1 }
 if (-not (Test-Path -LiteralPath $guardsFile)) { throw "guard list missing: $guardsFile" }
 $baseline = ConvertTo-Table (Read-JsonFile $baseFile $null)
 $state = ConvertTo-Table (Read-JsonFile $stateFile $null)
