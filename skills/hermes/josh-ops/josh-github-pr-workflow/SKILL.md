@@ -5,12 +5,12 @@ version: 2.1.0
 metadata:
   hermes:
     tags: [github, pull-requests, josh-ops]
-    related_skills: [github-pr-workflow, pc-control, ci-diagnose]
+    related_skills: [github-pr-workflow, ci-diagnose]
 ---
 
 # Josh GitHub PR workflow
 
-Do GitHub work on the PC with `pc` (skill `pc-control`), in the right repo, using the PC's own `gh` and git. Do not copy tokens or use cloud GitHub credentials.
+Do GitHub work on the PC with `pc` (host guidance: `C:/Users/joshs/AppData/Local/hermes/AGENTS.md`), in the right repo, using the PC's own `gh` and git. Do not copy tokens or use cloud GitHub credentials.
 
 Canonical repos: `BigSimmo/PsychSift`, `BigSimmo/Ward-Flow`, Caring Contacts at `D:/Repos/Caring-contacts`, Communication at `D:/Repos/Communication`. Verify the actual remote before publishing.
 
