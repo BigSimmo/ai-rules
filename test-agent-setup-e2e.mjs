@@ -95,7 +95,17 @@ for (const [host, h] of Object.entries(hosts)) {
   }
 }
 const gemini = JSON.parse(readFileSync(`${HOME}/.gemini/config/hooks.json`, 'utf8'));
-for (const hook of Object.values(gemini).flatMap(v => Object.values(v)).flat()) {
+function antigravityCommands(entries) {
+  return (entries ?? []).flatMap(entry => Array.isArray(entry.hooks) ? entry.hooks : [entry]);
+}
+function usesPrivacyModule(directory, moduleFile, entryPoints) {
+  return existsSync(path.join(directory, moduleFile)) && entryPoints.every(name => {
+    const script = path.join(directory, name);
+    const modulePath = './' + moduleFile.replace(/\.js$/, '');
+    return existsSync(script) && readFileSync(script, 'utf8').includes(modulePath);
+  });
+}
+for (const hook of Object.values(gemini).flatMap(v => Object.values(v)).flatMap(antigravityCommands)) {
   const p = /"([^"]+\.(?:mjs|py))"/.exec(hook.command)?.[1];
   check('config', `antigravity hook script exists ${p && path.basename(p)}`, Boolean(p && existsSync(p)));
 }
@@ -371,6 +381,9 @@ console.log('\n== Memory (offline commissioning metadata only; no credential or 
     const claudeInstalled = metadata(`${HOME}/.claude/plugins/installed_plugins.json`);
     const claudeSm = claudeInstalled?.plugins?.['supermemory@supermemory-plugins']?.[0];
     const claudePluginHooks = claudeSm?.installPath ? metadata(`${claudeSm.installPath}/hooks/hooks.json`) : null;
+    check('memory','claude: the active plugin loads the reviewed privacy module on each transport path',
+      Boolean(claudeSm?.installPath && usesPrivacyModule(path.join(claudeSm.installPath, 'hooks'), 'lib/privacy.js',
+        ['session-start.js', 'recall-directive.js', 'capture.js', 'mcp-proxy.js'])));
     check('memory','claude: official supermemory plugin is enabled and hooks installed',
       Boolean(claudeSettings.enabledPlugins?.['supermemory@supermemory-plugins'] === true &&
         claudePluginHooks?.hooks?.SessionStart?.length === 1 &&
@@ -381,6 +394,9 @@ console.log('\n== Memory (offline commissioning metadata only; no credential or 
     const codexGroups = hosts.codex.hooks ?? {};
     const codexCmds = event => (codexGroups[event] ?? []).flatMap(group => group.hooks ?? []).map(hook => hook.command ?? '');
     const codexCfg = metadata(`${HOME}/.codex/supermemory.json`);
+    check('memory','codex: installed profile, recall, capture, approval and MCP paths load the privacy module',
+      usesPrivacyModule(`${HOME}/.codex/supermemory`, 'privacy-policy.cjs',
+        ['session-start.js', 'recall.js', 'flush.js', 'recall-approve.js', 'mcp-proxy.js']));
     const codexToml = readFileSync(`${HOME}/.codex/config.toml`, 'utf8');
     check('memory','codex: official codex-supermemory automatic hooks are registered (one writer)',
       codexCmds('SessionStart').filter(c => /session-start\.js/.test(c)).length === 1 &&
@@ -396,11 +412,12 @@ console.log('\n== Memory (offline commissioning metadata only; no credential or 
   {
     const agySm = gemini.supermemory ?? {};
     const agyMcp = metadata(`${HOME}/.gemini/config/mcp_config.json`);
-    const agyCuratedArgs = agyMcp?.mcpServers?.['curated-save-only']?.args ?? [];
-    check('memory','antigravity: supermemory SessionStart/PreInvocation/Stop hooks and hosted MCP are configured (one writer)',
-      ['SessionStart','PreInvocation','Stop'].every(ev => Array.isArray(agySm[ev]) && agySm[ev].filter(h => /supermemory_hook\.py/.test(h.command ?? '')).length === 1) &&
+    const curated = agyMcp?.mcpServers?.['curated-save-only'];
+    check('memory','antigravity: recall, capture, MCP privacy guard and hosted MCP are configured (one writer)',
+      ['SessionStart','PreInvocation','Stop','PreToolUse'].every(ev => Array.isArray(agySm[ev]) && antigravityCommands(agySm[ev]).filter(h => /supermemory_hook\.py/.test(h.command ?? '')).length === 1) &&
       agyMcp?.mcpServers?.supermemory?.url === 'https://mcp.supermemory.ai/mcp' &&
-      agyCuratedArgs.includes('--read-only'));
+      agyMcp.mcpServers.supermemory.disabled !== true &&
+      (!curated || curated.disabled === true || curated.args?.includes('--read-only') === true));
   }
   const skillFiles = ['.claude','.codex','.gemini/config','.agents'].map(dir => `${HOME}/${dir}/skills/supermemory-context/SKILL.md`);
   const skillsPresent = skillFiles.every(regular);
