@@ -118,10 +118,19 @@ class Alignment(unittest.TestCase):
 
     def test_a_skill_conflict_does_not_also_make_rules_sync_red(self):
         self.all_external()
-        rn = runner(sync_check=1, sync_out='DIFFERS x' + NL, skills_check=1, skills_out='SKILL CONFLICT   x: a differs' + NL)
+        rn = runner(sync_check=1, sync_out='DIFFERS   C:/h/.claude/skills/x/SKILL.md' + NL, skills_check=1, skills_out='SKILL CONFLICT   x: a differs' + NL)
         r = al.aggregate(self.dir, True, rn, NOW)
         st = {a['area']: a['state'] for a in r['areas']}
         self.assertEqual((st['skills'], st['rules_sync']), ('red', 'amber'))
+        rn2 = runner(sync_check=1, sync_out='DIFFERS   C:/h/.claude/CLAUDE.md' + NL + 'DIFFERS   C:/h/.claude/skills/x/SKILL.md' + NL, skills_check=1, skills_out='SKILL CONFLICT   x: a differs' + NL)
+        r2 = al.aggregate(self.dir, True, rn2, NOW)
+        st2 = {a['area']: a['state'] for a in r2['areas']}
+        self.assertEqual((st2['skills'], st2['rules_sync']), ('red', 'red'))
+
+    def test_unusable_result_folder_raises_instead_of_silently_passing(self):
+        self.all_external()
+        blocker = self.dir / 'afile'; blocker.write_text('x')
+        with self.assertRaises(OSError): al.aggregate(blocker, False, runner(), NOW)
 
     def test_history_line_has_overall_and_each_area(self):
         self.all_external(); al.aggregate(self.dir, False, runner(), NOW)
