@@ -586,7 +586,10 @@ function structuralDecision(text, base, shell, depth) {
   // several shell segments, so their whole line is searched for absolute paths.
   for (const line of lines(text)) {
     if (!CODE_DELETE.test(line)) continue;
-    for (const candidate of line.match(EMBEDDED_PATH) ?? []) { const deny = targetDecision(candidate, base); if (deny) return deny; }
+    // 22 Nov 2026 (lane B): a code-delete word inside a search or read (`Select-String -Pattern "rmtree"`)
+    // is text, not code. Only statements that are not wholly read-only programs are scanned.
+    const live = statements(line, shell).filter(stmt => CODE_DELETE.test(stmt) && !segments(stmt, shell).map(programOf).filter(Boolean).every(s => READ_ONLY.has(s.program)));
+    for (const stmt of live) for (const candidate of stmt.match(EMBEDDED_PATH) ?? []) { const deny = targetDecision(candidate, base); if (deny) return deny; }
   }
   let cwd = base, pipeline = [];
   for (const tokens of segments(text, shell)) {
