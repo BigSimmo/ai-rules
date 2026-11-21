@@ -129,13 +129,10 @@ function Send-TripAlert([string]$colour, [string]$what, [string]$did, [string]$n
 }
 
 New-Item -ItemType Directory -Force $Root, $goodDir, $quarDir, $claimsDir | Out-Null
-# One run at a time (lane B, 22 Nov 2026): a scheduled run that began before an -Accept used to save its
-# older baseline over the accepted one. Every run, accept and pause now holds this lock (waits up to 5 min).
-$lockName = 'Global\JoshGuardTripwire_' + (Get-ShaText $Root.ToLowerInvariant()).Substring(0, 16)
-$tripLock = New-Object System.Threading.Mutex($false, $lockName)
-$haveLock = $false
-try { $haveLock = $tripLock.WaitOne([TimeSpan]::FromMinutes(5)) } catch [System.Threading.AbandonedMutexException] { $haveLock = $true }
-if (-not $haveLock) { Write-TripLog 'skipped: another tripwire run held the lock for 5 minutes'; 'another tripwire run is in progress; try again'; exit 1 }
+# Overlap safety (lane B, 22 Nov 2026): a scheduled run that began before an -Accept used to save its older
+# baseline over the accepted one. A normal run now never saves its whole baseline: it re-reads the file at the
+# end and applies only its own refreshes (see $refreshes). No lock, so one hung run cannot block the others.
+$refreshes = @{}
 if (-not (Test-Path -LiteralPath $guardsFile)) { throw "guard list missing: $guardsFile" }
 $baseline = ConvertTo-Table (Read-JsonFile $baseFile $null)
 $state = ConvertTo-Table (Read-JsonFile $stateFile $null)
@@ -214,6 +211,7 @@ foreach ($g in $guards) {
     if ($now.File -ne $base.File -and -not $ReportOnly) {
       if (-not $g.NoCopy) { Copy-Item -LiteralPath $path -Destination $good -Force }
       $baseline[$path] = [pscustomobject]@{ Part = $base.Part; File = $now.File; Approved = $base.Approved; At = $base.At }
+      $refreshes[$path] = $baseline[$path]
     }
     if ($state['alerted'].ContainsKey($path)) { $state['alerted'].Remove($path) | Out-Null }
     continue
@@ -284,7 +282,11 @@ try {
 
 if (-not $ReportOnly) {
   $state['lastRun'] = (Get-Date).ToString('s'); $state['lastProblems'] = @($problems)
-  Save-JsonFile $baseFile $baseline; Save-JsonFile $stateFile $state
+  # Merge, never overwrite: an -Accept made while this run was working stays in force.
+  $onDisk = ConvertTo-Table (Read-JsonFile $baseFile $null)
+  foreach ($k in $refreshes.Keys) { if ($onDisk.ContainsKey($k) -and $onDisk[$k].Part -eq $refreshes[$k].Part) { $onDisk[$k] = $refreshes[$k] } }
+  if ($refreshes.Count) { Save-JsonFile $baseFile $onDisk }
+  Save-JsonFile $stateFile $state
   Write-TripLog ("run guards=$($guards.Count) problems=$($problems.Count) backups=$count" + $(if ($paused) { ' PAUSED' } else { '' }))
 }
 [pscustomobject]@{ Guards = $guards.Count; Paused = $paused; BackupsFiles = $count; Problems = @($problems) } | ConvertTo-Json -Depth 4
