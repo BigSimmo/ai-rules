@@ -1,5 +1,25 @@
 # OpenClaw local workflows
 
+The current verified Hostinger preview endpoint is
+`minimal-lightseagreen-goldfinch-91.hostingersite.com`. On 21 November 2026 the
+previous preview hostname reset HTTPS connections while the custom domain
+returned a parked page. The replacement completed an authenticated WebSocket
+upgrade and reconnected the existing paired Windows helper. The collector pins
+this verified endpoint in `existingIdentityOptions`. When the managed endpoint
+changes, confirm the address for the same application in hPanel, test it with the
+existing identity, then update both the relay configuration and collector pin.
+Preserve the existing local configuration for rollback and restart the existing
+relay task. Verify signed gateway health, actual Windows command and browser
+dispatch, and the private phone route after reconnection.
+
+For browser diagnostics, carry the returned `suggestedTargetId` or stable `tabId`
+into subsequent actions. Raw Chromium targets can change during navigation.
+Screenshot processing can outlast the collector's 20-second metadata deadline.
+For a diagnostic `GatewayClient` screenshot request, use an explicit bounded
+90-second RPC timeout and focus the owned tab first. The 21 November check
+completed three sequential captures and closed the owned tab. This checks the
+current route without establishing the cause of every earlier timeout.
+
 The Tray Node Mode alert uses two independent signals: the saved `EnableNodeMode` boolean and the exact hosted Tray connection. Either enabled or connected is a failure. Both must be explicitly false to pass; missing evidence stays unverified. This alert only reports and deduplicates: it never changes Tray settings or dispatches a device command. Its parser, reconnect and recovery fixtures run in the existing CI alert job. Preserve the separately maintained installed Telegram sender when applying source changes.
 
 These Windows tools reuse installed Python, Node, MarkItDown, GitHub authentication, the native OpenClaw identity and Windows Task Scheduler. The existing five-minute Windows watchdog monitors local relay, desktop task and Tailscale health. Hosted integration checks also have their existing daily 09:00 Perth alert task; the separate watchdog does not schedule them. No Gateway, daemon, memory writer or dependency is added. The local source is this directory; runtime copies belong under `C:/Users/joshs/Tools/OpenClaw/Integrations/workflows`.
