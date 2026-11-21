@@ -85,7 +85,7 @@ for k, v in (ep.items() if isinstance(ep, dict) else [(x, True) for x in ep]):
     add("Copilot CLI", "plugin", k, k.split("@")[-1], "", str(v).lower())
 mc = jload(H / ".copilot/mcp-config.json") or {}
 for k, v in (mc.get("mcpServers") or mc).items():
-    add("Copilot CLI", "mcp", k, "mcp-config.json", "", "true", v.get("type", "") if isinstance(v, dict) else "")
+    add("Copilot CLI", "mcp", k, "mcp-config.json", "", "true", nm(v.get("type", "")) if isinstance(v, dict) and isinstance(v.get("type", ""), str) else "")
 ip = H / ".copilot/installed-plugins"
 if ip.is_dir():
     for mk in ip.iterdir():
@@ -100,6 +100,7 @@ oc = jload(H / ".config/opencode/opencode.json") or {}
 for k, v in (oc.get("mcp") or {}).items():
     add("OpenCode", "mcp", k, "opencode.json", "", str(v.get("enabled", True)).lower(), v.get("type", ""))
 for p in oc.get("plugin") or []:
+    p = nm(p)  # an entry can be [name, {options}]: never write the options
     add("OpenCode", "plugin", p, "opencode.json", p.rsplit("@", 1)[-1] if "@" in p[1:] else "", "true")
 skills("OpenCode", H / ".config/opencode/skills")
 
@@ -112,7 +113,7 @@ if g.exists():
             add("Grok CLI", "mcp", m.group(1).strip('"'), "config.toml", "", "(default)")
 reg = jload(H / ".grok/installed-plugins/registry.json") or {}
 for k in (reg.get("repos") or {}):
-    add("Grok CLI", "plugin", str(k), "installed-plugins/registry.json")
+    add("Grok CLI", "plugin", nm(k), "installed-plugins/registry.json")
 skills("Grok CLI", H / ".grok/skills")
 
 # ---- Antigravity / Gemini
@@ -126,7 +127,7 @@ try:
     import yaml  # type: ignore
     y = yaml.safe_load((H / "AppData/Local/hermes/config.yaml").read_text(encoding="utf-8"))
     for k in ((y or {}).get("mcp_servers") or {}):
-        add("Hermes local", "mcp", k, "config.yaml", "", "(default)")
+        add("Hermes local", "mcp", nm(k), "config.yaml", "", "(default)")
     pl = (y or {}).get("plugins") or {}
     for k in (pl.get("enabled") or []):
         add("Hermes local", "plugin", nm(k), "config.yaml plugins.enabled", "", "true")
