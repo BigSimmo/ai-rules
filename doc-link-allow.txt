@@ -21,3 +21,8 @@ DOCUMENT-DRAFTS.md::C:/Work/TaskScratch/document-draft
 DOCUMENT-DRAFTS.md::draft/docs/example.md
 AGENTS.md::C:\path\app.exe
 HOOKS.md::D:/Ward
+# Skills whose name: differs from the folder on purpose (vendor naming; --skills mode).
+skill::vllm
+skill::audiocraft
+skill::segment-anything
+skill::lm-evaluation-harness
