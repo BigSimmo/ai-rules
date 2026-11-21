@@ -5,7 +5,7 @@ version: 1.0.0
 metadata:
   hermes:
     tags: [debug, doctor, logs, bundle, tailscale]
-    related_skills: [self-healing-and-watchdogs, incident-response-runbook, pc-control]
+    related_skills: [self-healing-and-watchdogs, incident-response-runbook]
 ---
 
 # Remote debug bundle

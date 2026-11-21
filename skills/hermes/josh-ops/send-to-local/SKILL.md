@@ -5,7 +5,7 @@ version: 1.0.0
 metadata:
   hermes:
     tags: [pc, handoff, ssh, tailscale, link, coordinator]
-    related_skills: [delegation, pc-control]
+    related_skills: [delegation]
 ---
 
 # Send to local
