@@ -3,13 +3,13 @@
 Areas this script computes itself: rules_sync (rules sync check), skills (skills delivery check),
 rules_freshness (read-only freshness check). Other lanes write their own area file
 (<dir>/areas/<area>.json, same shape) and the aggregator reads them: plugin_pins (lane G),
-doc_links (lane H), hooks (lane Q). A missing or stale (over 26 hours) area file is amber, never silent.
+doc_links (lane H), hooks (lane Q), agent_parity (lane G). A missing or stale (over 26 hours) area file is amber, never silent.
 
 States: green (aligned), amber (drift or no recent report), red (a real conflict or a failing check).
 --fix regenerates drifted generated files first (the rules sync) and alerts only on what is still
 wrong afterwards (a real conflict). Default is report only. Result: <dir>/alignment-latest.json and one
 line appended to <dir>/alignment-history.jsonl. Times are the PC clock. Exit 0 green, 1 amber, 2 red, 3 could not write the result.
-Usage: python alignment-check.py [--fix] [--dir PATH]
+Usage: python alignment-check.py [--fix] [--fast] [--dir PATH]  (--fast skips the area writers)
 """
 import argparse, json, os, subprocess, sys
 from datetime import datetime, timedelta
@@ -18,7 +18,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 DEFAULT_DIR = Path('C:/Users/joshs/Backups/claude-work/agent-estate/alignment')
 BASH = 'C:/Program Files/Git/bin/bash.exe'
-EXTERNAL = ['plugin_pins', 'doc_links', 'hooks']
+EXTERNAL = ['plugin_pins', 'agent_parity', 'doc_links', 'hooks']
+EST = 'C:/Users/joshs/Backups/claude-work/agent-estate'
+# Area writers (lanes G and Q): each rewrites only its own area file; run in this order, 5 minutes each.
+# A failure or timeout leaves the old file (it goes amber after 26 hours), never silent green.
+WRITERS = [
+    ('plugin_pins', ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', EST + '/rules-tooling/write-plugin-pins-status.ps1']),
+    ('agent_parity', [sys.executable, '-I', EST + '/rules-tooling/manifest/manifest_parity.py']),
+    ('hooks', [sys.executable, '-I', EST + '/hooks/hooks_alignment.py']),
+]
+WRITER_TIMEOUT = 300
 STALE_AFTER = timedelta(hours=26)
 RANK = {'green': 0, 'amber': 1, 'red': 2}
 
@@ -26,6 +35,27 @@ RANK = {'green': 0, 'amber': 1, 'red': 2}
 def run(cmd):
     p = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace', timeout=600)
     return p.returncode, p.stdout
+
+
+def run_writer(cmd):
+    try:
+        p = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace', timeout=WRITER_TIMEOUT)
+        return p.returncode
+    except subprocess.TimeoutExpired:
+        return 'timeout'
+
+
+def run_writers(writers, writer_runner):
+    notes = []
+    for name, cmd in writers:
+        try:
+            rc = writer_runner(cmd)
+        except Exception as exc:
+            rc = type(exc).__name__
+        # the writers exit 0/1/2 for green/amber/red; anything else is a failed writer
+        if rc not in (0, 1, 2):
+            notes.append(f'{name} writer failed ({rc}); old file kept')
+    return notes
 
 
 def area(name, state, line, source, now):
@@ -106,9 +136,10 @@ def external(adir, name, now):
     return {'area': name, 'state': state, 'line': str(d.get('line', ''))[:160], 'source': str(d.get('source', 'areas/' + name + '.json')), 'updated_at': updated.isoformat(timespec='seconds')}
 
 
-def aggregate(adir, fix=False, runner=run, now=None):
+def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner=run_writer):
     now = now or datetime.now()
     adir = Path(adir); (adir / 'areas').mkdir(parents=True, exist_ok=True)
+    writer_notes = run_writers(writers, writer_runner) if writers else []
     def safe(name, fn):
         try:
             return fn()
@@ -121,7 +152,7 @@ def aggregate(adir, fix=False, runner=run, now=None):
     overall = max((a['state'] for a in areas), key=lambda s: RANK[s])
     reds = [a['area'] for a in areas if a['state'] == 'red']; ambers = [a['area'] for a in areas if a['state'] == 'amber']
     headline = {'green': 'all areas aligned', 'amber': 'watch: ' + ', '.join(ambers), 'red': 'attention: ' + ', '.join(reds)}[overall]
-    result = {'schema': 1, 'checked_at': now.isoformat(timespec='seconds'), 'clock': 'PC clock', 'overall': overall, 'headline': headline, 'areas': areas}
+    result = {'schema': 1, 'checked_at': now.isoformat(timespec='seconds'), 'clock': 'PC clock', 'overall': overall, 'headline': headline, 'areas': areas, 'writer_notes': writer_notes}
     tmp = adir / 'alignment-latest.json.tmp'
     tmp.write_text(json.dumps(result, indent=2), encoding='utf-8')
     os.replace(tmp, adir / 'alignment-latest.json')
@@ -131,13 +162,14 @@ def aggregate(adir, fix=False, runner=run, now=None):
 
 
 if __name__ == '__main__':
-    ap = argparse.ArgumentParser(); ap.add_argument('--fix', action='store_true'); ap.add_argument('--dir', default=str(DEFAULT_DIR))
+    ap = argparse.ArgumentParser(); ap.add_argument('--fix', action='store_true'); ap.add_argument('--dir', default=str(DEFAULT_DIR)); ap.add_argument('--fast', action='store_true', help='skip the area writers')
     a = ap.parse_args()
     try:
-        r = aggregate(a.dir, a.fix)
+        r = aggregate(a.dir, a.fix, writers=None if a.fast else WRITERS)
     except Exception as exc:
         print(f'alignment check could not write its result: {type(exc).__name__}: {exc}')
         sys.exit(3)
     for x in r['areas']: print(f"{x['state']:6} {x['area']:16} {x['line']}")
+    for n in r.get('writer_notes', []): print('note   ' + n)
     print(f"overall {r['overall']}: {r['headline']}")
     sys.exit(RANK[r['overall']])

@@ -37,7 +37,7 @@ class Alignment(unittest.TestCase):
     def test_all_green(self):
         self.all_external()
         r = al.aggregate(self.dir, False, runner(), NOW)
-        self.assertEqual(r['overall'], 'green'); self.assertEqual(len(r['areas']), 6)
+        self.assertEqual(r['overall'], 'green'); self.assertEqual(len(r['areas']), 7)
         self.assertTrue((self.dir / 'alignment-latest.json').exists())
         self.assertEqual(len((self.dir / 'alignment-history.jsonl').read_text().splitlines()), 1)
 
@@ -146,8 +146,26 @@ class Alignment(unittest.TestCase):
     def test_history_line_has_overall_and_each_area(self):
         self.all_external(); al.aggregate(self.dir, False, runner(), NOW)
         h = json.loads((self.dir / 'alignment-history.jsonl').read_text().splitlines()[0])
-        self.assertEqual(h['overall'], 'green'); self.assertEqual(set(h['areas']), {'rules_sync', 'skills', 'rules_freshness', 'plugin_pins', 'doc_links', 'hooks'})
+        self.assertEqual(h['overall'], 'green'); self.assertEqual(set(h['areas']), {'rules_sync', 'skills', 'rules_freshness', 'plugin_pins', 'agent_parity', 'doc_links', 'hooks'})
 
+
+    def test_writers_run_in_order_and_a_failed_one_is_noted_not_green(self):
+        seen = []
+        def wr(cmd):
+            seen.append(cmd[0]); return {'a': 0, 'b': 'timeout', 'c': 2}[cmd[0]]
+        r = al.aggregate(self.dir, False, runner(), NOW, writers=[('x', ['a']), ('y', ['b']), ('z', ['c'])], writer_runner=wr)
+        self.assertEqual(seen, ['a', 'b', 'c'])
+        self.assertEqual(r['writer_notes'], ['y writer failed (timeout); old file kept'])
+
+    def test_a_crashing_writer_does_not_stop_the_check(self):
+        def wr(cmd): raise OSError('x')
+        r = al.aggregate(self.dir, False, runner(), NOW, writers=[('x', ['a'])], writer_runner=wr)
+        self.assertEqual(r['writer_notes'], ['x writer failed (OSError); old file kept'])
+        self.assertTrue((self.dir / 'alignment-latest.json').exists())
+
+    def test_default_has_no_writers_and_agent_parity_is_an_area(self):
+        self.assertEqual(al.aggregate(self.dir, False, runner(), NOW)['writer_notes'], [])
+        self.assertIn('agent_parity', al.EXTERNAL)
 
 if __name__ == '__main__':
     unittest.main()
