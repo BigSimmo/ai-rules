@@ -123,3 +123,5 @@ Josh approved carrying out R1-R8 in task01a1a13b-64fa-72d1-8485-b63c0fdf6a91. Ad
 - 20 November 2026: Clarified preservation of inactive preparation, verified publication targets and host-specific queue/retention evidence. Replaced the old manifest-review warning with current review instructions.
 
 - 21 November 2026: Josh approved shared retrieval guidance. Look up the subject or topic key in the verified project, check dates and replacements against the owning source, and open source documents when extracted recall misses a reference.
+
+- 21 November 2026: Added temporary-chat exclusion before Supermemory requests and a portable retrieval rule for cloud coding agents.

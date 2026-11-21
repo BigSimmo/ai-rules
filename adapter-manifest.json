@@ -4,8 +4,8 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "86b4a75170dbb8442611f3a7277c7338949cb2771cc5fb2dc94770caae89b53c",
-    "core_sha256": "8c23edb21bccadd5b811a55380d41445d893004d3a40dc4dc3715347fb32a879",
+    "sha256": "626eb6015cc008f07c624ca7e1ddda06156dab8b22b10c1061d593d4dfda659d",
+    "core_sha256": "de903cc39b5a69f73df27ebf526a2b10c263cdf2effb9d741e755046a5d916dc",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "26c6a7c9e913fee1065c0694bb2d5f7da927544c82ed2549d777c4cf6c6fd077",
     "last_source_hash_recorded_utc": "2026-10-27T05:04:51.632855+00:00",
@@ -305,11 +305,11 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "86b4a75170dbb8442611f3a7277c7338949cb2771cc5fb2dc94770caae89b53c"
+      "sha256": "626eb6015cc008f07c624ca7e1ddda06156dab8b22b10c1061d593d4dfda659d"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "8c23edb21bccadd5b811a55380d41445d893004d3a40dc4dc3715347fb32a879"
+      "sha256": "de903cc39b5a69f73df27ebf526a2b10c263cdf2effb9d741e755046a5d916dc"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
@@ -329,7 +329,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "sha256": "8c23edb21bccadd5b811a55380d41445d893004d3a40dc4dc3715347fb32a879"
+      "sha256": "de903cc39b5a69f73df27ebf526a2b10c263cdf2effb9d741e755046a5d916dc"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
@@ -337,7 +337,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
-      "sha256": "23b8312237b4c9db8b2d4514cdff2ce3d57a50224bf6a1d618d4c555f44683d3"
+      "sha256": "cec94c3ca4bba467504416cbcedabca410c50a6530544978d88a47b7fe998650"
     },
     {
       "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
@@ -345,11 +345,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
-      "sha256": "b9006eeb6c47448fd3349192684781353af3d161fdda9dc2d6e032e200c14a3c"
+      "sha256": "5edf5b8232d475619e4db60afdd749165b7a918181b82432dfc17e42091448fe"
     },
     {
       "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
-      "sha256": "f0af03078f621b8fe9db4341b230677554d764b503ca08e738b9ba84a9f46c23"
+      "sha256": "7ebde77c045d03dde051ce2d0a2208a86671bae304efab694cdbbfefe3dd51f5"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
@@ -433,7 +433,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\public\\shared-working-rules.md",
-      "sha256": "257d0148e63cac6fa1dc5c298bcc24b3f2fcd45a4ce14225fbfdcf2bf4e26d5c"
+      "sha256": "b0f1bd9206af512a79d0795deee4e1ae8db4f0118de5c0fe0abf86bdf91d257f"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\public\\shared-context-and-memory.md",
@@ -576,11 +576,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md",
-      "sha256": "0e1c31d537509d48426b620f53064847f94e5fe0da5a0649a1e4bbac94241772"
+      "sha256": "c155bfeb4a3c99b1876611a4e5a2fab828ebc92e2b436c45997c82a9020df96c"
     },
     {
       "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md",
-      "sha256": "37422b3f2f4b1d94b5bea29798763b00e5aa8ed69016fe5163d39e19df6f1368"
+      "sha256": "fd9aef352ed892b070b7f906c02cda5c6579053af3efe9de4cf314c2231459f7"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
@@ -588,7 +588,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
-      "sha256": "4bbd09dc1e7f35be167463f1fb21d57ad3f1a4031bf1beea4dbf76927fd2da45"
+      "sha256": "b66fc4803d722032de6edc3c4de7b93e7e2bd4bdf7116b3b061ace0aa9ca03bf"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-guard-envelopes.mjs",
@@ -1179,9 +1179,9 @@
     "status": "approved-local-only",
     "generator": "sync.sh --public -> generate-public-rules.py",
     "output": "public/shared-working-rules.md",
-    "approved_public_sha256": "257d0148e63cac6fa1dc5c298bcc24b3f2fcd45a4ce14225fbfdcf2bf4e26d5c",
+    "approved_public_sha256": "b0f1bd9206af512a79d0795deee4e1ae8db4f0118de5c0fe0abf86bdf91d257f",
     "reviewed_private_sections_sha256": {
-      "core": "8c23edb21bccadd5b811a55380d41445d893004d3a40dc4dc3715347fb32a879",
+      "core": "de903cc39b5a69f73df27ebf526a2b10c263cdf2effb9d741e755046a5d916dc",
       "detail": "26c6a7c9e913fee1065c0694bb2d5f7da927544c82ed2549d777c4cf6c6fd077"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
@@ -1197,7 +1197,7 @@
       }
     ],
     "approved_previous_outputs_sha256": {
-      "public/shared-working-rules.md": "fcad45be68b74d224c52e956686571a6b084268be56da90afba2b14526442abe",
+      "public/shared-working-rules.md": "257d0148e63cac6fa1dc5c298bcc24b3f2fcd45a4ce14225fbfdcf2bf4e26d5c",
       "public/shared-context-and-memory.md": "bb05026f79f30f3596904b705b472f33097fd43d60866ae04dca96b5ee34b6c0"
     },
     "repair_review_20261017": {
@@ -1498,10 +1498,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-21T06:20:21Z",
-    "reviewed": "Verified the generated portable retrieval paragraph against its reviewed source. Public check passed; hosted installation is a separate step.",
+    "utc": "2026-11-21T06:38:08Z",
+    "reviewed": "Checked generated generic privacy and retrieval paragraph for public repositories.",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\public\\shared-context-and-memory.md: bb05026f79f3 -> 0fcb6e1fe815"
+      "C:\\Users\\joshs\\ai-rules\\public\\shared-working-rules.md: 257d0148e63c -> b0f1bd9206af"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
