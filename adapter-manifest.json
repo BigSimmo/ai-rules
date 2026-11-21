@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "30d37db023a6fdf14a678d7546c94a11d987a4ab14ce30d126a8d34cebf49f14",
-    "core_sha256": "b856d3ed4972eecbfedf394be43edb227814075fa6846ece62a2c3ad8ee0587a",
+    "sha256": "ad4e96cb2a311d742c194fb3a786f4324f92e98871071054b085352e0a40abec",
+    "core_sha256": "0e9cc8753009a5d4b69b7561cfb9f757fd16e0dc35eb6a56638535ea0dc46e49",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "cb9a3c7874c334d216b2e5e4e987cb6e10e9674af2af7a79e511b60442087ea1",
+    "detail_sha256": "d0668ca37f782a745af74b407863f54b098905e67da4a6232534eb9d1de2c758",
     "last_source_hash_recorded_utc": "2026-10-27T05:04:51.632855+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,15 +305,15 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "30d37db023a6fdf14a678d7546c94a11d987a4ab14ce30d126a8d34cebf49f14"
+      "sha256": "ad4e96cb2a311d742c194fb3a786f4324f92e98871071054b085352e0a40abec"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "b856d3ed4972eecbfedf394be43edb227814075fa6846ece62a2c3ad8ee0587a"
+      "sha256": "0e9cc8753009a5d4b69b7561cfb9f757fd16e0dc35eb6a56638535ea0dc46e49"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "cb9a3c7874c334d216b2e5e4e987cb6e10e9674af2af7a79e511b60442087ea1"
+      "sha256": "d0668ca37f782a745af74b407863f54b098905e67da4a6232534eb9d1de2c758"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -1179,10 +1179,10 @@
     "status": "approved-local-only",
     "generator": "sync.sh --public -> generate-public-rules.py",
     "output": "public/shared-working-rules.md",
-    "approved_public_sha256": "4680a2350806a727135773afa7a11a6320005cc19ce80359f9f389a555d64372",
+    "approved_public_sha256": "05e647a416129b573773736c69475696950f59a14d416496b520978db544d065",
     "reviewed_private_sections_sha256": {
-      "core": "b856d3ed4972eecbfedf394be43edb227814075fa6846ece62a2c3ad8ee0587a",
-      "detail": "cb9a3c7874c334d216b2e5e4e987cb6e10e9674af2af7a79e511b60442087ea1"
+      "core": "0e9cc8753009a5d4b69b7561cfb9f757fd16e0dc35eb6a56638535ea0dc46e49",
+      "detail": "d0668ca37f782a745af74b407863f54b098905e67da4a6232534eb9d1de2c758"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1197,7 +1197,7 @@
       }
     ],
     "approved_previous_outputs_sha256": {
-      "public/shared-working-rules.md": "18cc509e96fad30d3a70556789cc4dab20d68da5dcc9503298256322501e1293",
+      "public/shared-working-rules.md": "4680a2350806a727135773afa7a11a6320005cc19ce80359f9f389a555d64372",
       "public/shared-context-and-memory.md": "bb05026f79f30f3596904b705b472f33097fd43d60866ae04dca96b5ee34b6c0"
     },
     "repair_review_20261017": {
@@ -1498,18 +1498,18 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-21T19:07:21Z",
-    "reviewed": "Core: Merging (own PRs, second agent approves exact commit, never production deploy), Money (Supermemory no cap set by us), Roles (core four), second task ledger; trimmed to stay under 5,500; Josh yes 22 Nov (\"Yes to all recommendations\"); lane C",
+    "utc": "2026-11-21T19:10:22Z",
+    "reviewed": "Core PR fixes after Opus: working rules 8 Supermemory, core four in section 6 and hermes-profile, 6a merge gate, merge that deploys, optional filters; core 5,493; lane C",
     "recorded_changes": [
-      "source_master.sha256: 229c43e64f5f -> 30d37db023a6",
-      "source_master.core_sha256: c8a6efcb879a -> b856d3ed4972",
-      "source_master.detail_sha256: 1a76f46f6de7 -> cb9a3c7874c3",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 229c43e64f5f -> 30d37db023a6",
-      "C:\\Users\\joshs\\ai-rules\\core.md: c8a6efcb879a -> b856d3ed4972",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 1a76f46f6de7 -> cb9a3c7874c3",
-      "public_projection.reviewed_private_sections: {'core': 'c8 -> {'core': 'b8",
+      "source_master.sha256: 30d37db023a6 -> ad4e96cb2a31",
+      "source_master.core_sha256: b856d3ed4972 -> 0e9cc8753009",
+      "source_master.detail_sha256: cb9a3c7874c3 -> d0668ca37f78",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 30d37db023a6 -> ad4e96cb2a31",
+      "C:\\Users\\joshs\\ai-rules\\core.md: b856d3ed4972 -> 0e9cc8753009",
+      "C:\\Users\\joshs\\ai-rules\\working-rules.md: cb9a3c7874c3 -> d0668ca37f78",
+      "public_projection.reviewed_private_sections: {'core': 'b8 -> {'core': '0e",
       "public_projection.approved_previous_outputs: {'public/sha -> {'public/sha",
-      "public_projection.approved_public_sha256: 18cc509e96fa -> 4680a2350806"
+      "public_projection.approved_public_sha256: 4680a2350806 -> 05e647a41612"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
