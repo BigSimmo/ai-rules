@@ -27,6 +27,7 @@ WRITERS = [
     ('plugin_pins', ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', EST + '/rules-tooling/write-plugin-pins-status.ps1']),
     ('agent_parity', [sys.executable, '-I', EST + '/rules-tooling/manifest/manifest_parity.py']),
     ('hooks', [sys.executable, '-I', EST + '/hooks/hooks_alignment.py']),
+    ('doc_links', [sys.executable, '-I', str(ROOT / 'alignment-doc-links.py')]),
 ]
 WRITER_TIMEOUT = 300
 WRITERS_BUDGET = 780  # seconds for all writers together; later ones are skipped and noted (the task limit must exceed this plus the base run)
