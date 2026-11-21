@@ -107,6 +107,78 @@ class T(unittest.TestCase):
             self.assertEqual(run([d])[0], 0)
         finally:
             os.chdir(old)
+    def test_status_claim_warns_but_does_not_fail(self):
+        d = self.doc('The relay is running and currently healthy.\n')
+        code, out = run([d, '--status', '--json'])
+        self.assertEqual(code, 0)
+        self.assertEqual([r['kind'] for r in __import__('json').loads(out)], ['warn-status-claim'])
+        d2 = self.doc('Live status: run status.ps1.\nThe relay is running.\n')
+        self.assertEqual(__import__('json').loads(run([d2, '--status', '--json'])[1]), [])
+
+    def test_map_lets_windows_paths_resolve_elsewhere(self):
+        d = self.doc('See C:\\Users\\nobody\\scripts\\ok.py now.\n')
+        self.assertEqual(run([d])[0], 1)
+        try:
+            code, out = run([d, '--map', 'C:/Users/nobody=' + str(self.root)])
+        finally:
+            cdl.MAPS.clear()
+        self.assertEqual(code, 0, out)
+
+    def test_bad_map_is_usage_error(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cdl.main([self.doc('x'), '--map', 'nonsense']), 2)
+
+    def test_skills_mode(self):
+        for root, body in (('a', 'old'), ('b', 'new')):
+            (self.root / root / 'pr').mkdir(parents=True)
+            (self.root / root / 'pr' / 'SKILL.md').write_text(f'---\nname: pr\ndescription: Use it\n---\n{body}\n')
+        (self.root / 'a' / 'shell').mkdir()
+        (self.root / 'a' / 'synced' / 'x').mkdir(parents=True)
+        (self.root / 'a' / 'synced' / 'x' / 'SKILL.md').write_text('no front matter')
+        code, out = run(['--skills', str(self.root / 'a'), str(self.root / 'b'), '--json'])
+        self.assertEqual(code, 1)
+        self.assertEqual(sorted(r['kind'] for r in __import__('json').loads(out)), ['collision-different-bytes', 'no-skill-md'])
+    def test_map_requires_folder_boundary(self):
+        d = self.doc('See C:\\Users\\joshs\\scripts\\ok.py now.\n')
+        try:
+            code, _ = run([d, '--map', 'C:/Users/jo=' + str(self.root)])
+        finally:
+            cdl.MAPS.clear()
+        self.assertEqual(code, 1)  # 'jo' must not match 'joshs'
+
+    def test_maps_do_not_leak_between_calls(self):
+        d = self.doc('See C:\\Users\\nobody\\scripts\\ok.py now.\n')
+        self.assertEqual(run([d, '--map', 'C:/Users/nobody=' + str(self.root)])[0], 0)
+        self.assertEqual(run([d])[0], 1)
+
+    def test_skills_front_matter_nested_and_kind_specific_allow(self):
+        r = self.root / 'k'
+        (r / 'cat' / 'vllm').mkdir(parents=True)
+        (r / 'cat' / 'vllm' / 'SKILL.md').write_text('---\nname: serving-llms\ndescription: Use it\n---\n')
+        (r / 'nofm').mkdir()
+        (r / 'nofm' / 'SKILL.md').write_text('plain')
+        code, out = run(['--skills', str(r), '--json'])
+        self.assertEqual(sorted(x['kind'] for x in __import__('json').loads(out)), ['name-differs-from-folder', 'no-front-matter'])
+        al = self.root / 'al.txt'
+        al.write_text('skill::vllm::name-differs-from-folder\nskill::nofm::no-description\n')
+        code, out = run(['--skills', str(r), '--allow', str(al), '--json'])
+        self.assertEqual([x['kind'] for x in __import__('json').loads(out)], ['no-front-matter'])  # only the named kind is hidden
+
+    def test_junction_alias_is_one_skill_not_a_collision(self):
+        import os, subprocess
+        real = self.root / 'real'
+        (real / 'pr').mkdir(parents=True)
+        (real / 'pr' / 'SKILL.md').write_text('---\nname: pr\ndescription: Use it\n---\nbody\n')
+        alias = self.root / 'alias'
+        try:
+            if os.name == 'nt':
+                subprocess.run(['cmd', '/c', 'mklink', '/J', str(alias), str(real)], check=True, capture_output=True)
+            else:
+                os.symlink(real, alias)
+        except Exception:
+            self.skipTest('cannot create a junction or symlink here')
+        (real / 'pr' / 'SKILL.md').write_text('---\nname: pr\ndescription: Use it\n---\nbody\n')
+        self.assertEqual(run(['--skills', str(real), str(alias)])[0], 0)
 
 if __name__ == '__main__':
     unittest.main()

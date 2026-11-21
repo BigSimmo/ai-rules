@@ -8,11 +8,17 @@ Offline and read-only. For each document it finds:
   * lines that tell an agent to save working files under OneDrive (--onedrive)
 and reports the ones that do not exist. Placeholders (<task>, *, %VAR%, $VAR, {x}, ...) are skipped.
 
+Also:
+  --status          warn (does not fail) on hand-written lines that claim live state without a pointer to a live command
+  --map FROM=TO     map a path prefix, e.g. C:/Users/joshs=/home/hermes/josh, so the same documents can be checked on another machine
+  --skills ROOT...  check skill folders: SKILL.md present, front matter, name equals folder, same name with different bytes across roots
+
 Usage:
-  python check-doc-links.py [--list FILE] [--base DIR] [--onedrive] [--json] [--allow FILE] PATH...
+  python check-doc-links.py [--list FILE] [--base DIR] [--onedrive] [--status] [--map FROM=TO] [--json] [--allow FILE] PATH...
+  python check-doc-links.py --skills ROOT [ROOT...]
 Exit 0 = nothing dead, 1 = at least one dead reference, 2 = usage error.
 """
-import argparse, json, os, re, sys
+import argparse, hashlib, json, os, re, sys
 from pathlib import Path
 
 ABS_WIN = re.compile(r'(?<![A-Za-z0-9])([A-Za-z]:[\\/][^\s`\'"<>|*?()\[\]{},;]+)')
@@ -26,6 +32,9 @@ ONEDRIVE_SAVE = re.compile(r'onedrive', re.I)
 SAVE_WORD = re.compile(r'\b(save|saves|write|writes|store|stores|put|output|outputs|place|drop|working files?|scratch|log|logs)\b', re.I)
 NEGATION = re.compile(r"\b(not|never|don't|do not|out of|avoid|stop|instead of|rather than|keep[^.]* out|no )\b", re.I)
 
+STATUS_CLAIM = re.compile(r'\b(currently|as at|is running|is live|is enabled|is down|now (?:runs|uses))\b', re.I)
+LIVE_POINTER = re.compile(r'status\.ps1|--status|status command|live status', re.I)
+
 TRAIL = '.,;:!?)]}\'"`'
 
 
@@ -38,10 +47,24 @@ def is_placeholder(p):
     return bool(PLACEHOLDER.search(p))
 
 
+MAPS = []  # (normalised prefix, replacement) pairs from --map
+
 HOME_DOTDIRS = ('.claude/', '.codex/', '.gemini/', '.grok/', '.copilot/', '.config/', '.agents/')
 
 
+def apply_maps(p):
+    norm = p.replace('\\', '/')
+    for frm, to in MAPS:
+        f = frm.rstrip('/')
+        if norm.lower().startswith(f.lower()) and (len(norm) == len(f) or norm[len(f)] == '/'):
+            return to + norm[len(f):]
+    return p
+
+
 def exists(p, base):
+    p = apply_maps(p)
+    if os.sep == '/':
+        p = p.replace('\\', '/')
     if p.replace('\\', '/').startswith(HOME_DOTDIRS) and (Path.home() / p).exists():
         return True
     p = os.path.expandvars(os.path.expanduser(p.replace('/', os.sep)))
@@ -53,13 +76,14 @@ def exists(p, base):
     return q.exists()
 
 
-def scan(doc, base, onedrive, repo_root):
+def scan(doc, base, onedrive, repo_root, status=False):
     findings = []
     try:
         text = Path(doc).read_text(encoding='utf-8', errors='replace')
     except OSError as e:
         return [(0, 'unreadable', str(doc), str(e))]
     docdir = Path(doc).parent
+    has_pointer = bool(LIVE_POINTER.search(text))
     for n, line in enumerate(text.splitlines(), 1):
         hist = bool(HISTORY.search(line))
         refs = []
@@ -96,11 +120,71 @@ def scan(doc, base, onedrive, repo_root):
                 findings.append((n, 'dead-' + kind, ref, line.strip()[:140]))
         if onedrive and ONEDRIVE_SAVE.search(line) and SAVE_WORD.search(line) and not NEGATION.search(line):
             findings.append((n, 'onedrive-save', '', line.strip()[:140]))
+        if status and not has_pointer and STATUS_CLAIM.search(line):
+            findings.append((n, 'warn-status-claim', '', line.strip()[:140]))
     return findings
 
 
+FM = re.compile(r'\A\ufeff?---\r?\n(.*?)\r?\n---', re.S)
+
+
+def skill_front(text):
+    m = FM.match(text)
+    if not m:
+        return None
+    out = {}
+    for line in m.group(1).splitlines():
+        k, sep, v = line.partition(':')
+        if sep and not line.startswith((' ', '\t')):
+            out[k.strip()] = v.strip().strip('"\'')
+    return out
+
+
+def scan_skills(roots):
+    """Returns (where, kind, detail). Skips Claude's session-synced copies and non-skill sub-folders."""
+    problems, seen, real_seen = [], {}, set()
+    for root in roots:
+        r = Path(root)
+        if not r.is_dir():
+            problems.append((str(r), 'missing-root', ''))
+            continue
+        files = [f for f in sorted(r.rglob('SKILL.md')) if 'synced' not in f.relative_to(r).parts]
+        dirs = {f.parent for f in files}
+        for d in sorted(x for x in r.iterdir() if x.is_dir() and not x.name.startswith(('.', '_')) and x.name != 'synced'):
+            if not (d / 'SKILL.md').exists() and not any(s.is_relative_to(d) for s in dirs):
+                problems.append((str(d), 'no-skill-md', 'folder has no SKILL.md'))
+        for f in files:
+            if any(part.startswith('.') or part in ('references', 'merged') for part in f.relative_to(r).parts[:-1]):
+                continue
+            rp = os.path.realpath(f)
+            if rp in real_seen:
+                continue  # same file reached through a junction or symlink: one skill, two names
+            real_seen.add(rp)
+            try:
+                raw = f.read_bytes()
+            except OSError as e:
+                problems.append((str(f), 'unreadable', str(e)))
+                continue
+            fm = skill_front(raw.decode('utf-8', errors='replace'))
+            name = f.parent.name
+            if fm is None:
+                problems.append((str(f), 'no-front-matter', name))
+            else:
+                if not fm.get('name'):
+                    problems.append((str(f), 'no-name', name))
+                elif fm['name'] != name:
+                    problems.append((str(f), 'name-differs-from-folder', name))
+                if not fm.get('description'):
+                    problems.append((str(f), 'no-description', name))
+            seen.setdefault(name, []).append((str(f), hashlib.sha1(raw).hexdigest()[:8]))
+    for name, items in sorted(seen.items()):
+        if len({h for _, h in items}) > 1:
+            problems.append((name, 'collision-different-bytes', '; '.join(f'{p} [{h}]' for p, h in items)))
+    return problems
+
+
 def collect(paths):
-    docs = []
+    docs, real = [], set()
     for p in paths:
         q = Path(p)
         if q.is_dir():
@@ -109,7 +193,14 @@ def collect(paths):
             docs.append(q)
         else:
             docs.append(q)  # reported as unreadable
-    return docs
+    out = []
+    for d in docs:
+        rp = os.path.realpath(d)
+        if rp in real:
+            continue  # junction or symlink alias of a document already listed
+        real.add(rp)
+        out.append(d)
+    return out
 
 
 def main(argv=None):
@@ -119,12 +210,22 @@ def main(argv=None):
     ap.add_argument('--base', default=None, help='optional extra folder for relative references (default: none, so results do not depend on the current folder)')
     ap.add_argument('--onedrive', action='store_true', help='also flag instructions that save working files under OneDrive')
     ap.add_argument('--json', action='store_true')
+    ap.add_argument('--status', action='store_true', help='warn on live-state claims with no pointer to a live command (warnings do not fail the run)')
+    ap.add_argument('--map', action='append', default=[], metavar='FROM=TO', help='map a path prefix to another location (repeatable)')
+    ap.add_argument('--skills', action='store_true', help='treat PATHs as skills roots and check the skill folders')
     ap.add_argument('--allow', help='file of accepted references, one per line: `ref` (any document) or `document-name::ref` (that document only); # starts a comment')
     a = ap.parse_args(argv)
     try:
         sys.stdout.reconfigure(errors='replace')
     except Exception:
         pass
+    MAPS.clear()
+    for m in a.map:
+        frm, sep, to = m.partition('=')
+        if not sep or not frm:
+            print(f'bad --map value: {m}', file=sys.stderr)
+            return 2
+        MAPS.append((frm.replace('\\', '/'), to))
     paths = list(a.paths)
     if a.list:
         try:
@@ -142,12 +243,22 @@ def main(argv=None):
         except OSError as e:
             print(f'cannot read --allow file: {e}', file=sys.stderr)
             return 2
+    if a.skills:
+        res = [{'doc': w, 'line': 0, 'kind': k, 'ref': d, 'context': ''} for w, k, d in scan_skills(paths)
+               if f'skill::{Path(w).parent.name if Path(w).name == "SKILL.md" else Path(w).name}::{k}' not in allow]
+        if a.json:
+            print(json.dumps(res, indent=2))
+        else:
+            for r in res:
+                print(f"{r['kind']}: {r['doc']} {r['ref']}".rstrip())
+            print(f"{len(res)} problem(s)")
+        return 1 if res else 0
     results = []
     for d in collect(paths):
         repo_root = d.parent
         while repo_root != repo_root.parent and not (repo_root / '.git').exists():
             repo_root = repo_root.parent
-        for n, kind, ref, ctx in scan(d, a.base, a.onedrive, repo_root):
+        for n, kind, ref, ctx in scan(d, a.base, a.onedrive, repo_root, a.status):
             if ref in allow or f'{d.name}::{ref}' in allow:
                 continue
             results.append({'doc': str(d), 'line': n, 'kind': kind, 'ref': ref, 'context': ctx})
@@ -156,8 +267,9 @@ def main(argv=None):
     else:
         for r in results:
             print(f"{r['doc']}:{r['line']}: {r['kind']}: {r['ref'] or r['context']}")
-        print(f"{len(results)} problem(s)")
-    return 1 if results else 0
+        fails = [r for r in results if not r['kind'].startswith('warn-')]
+        print(f"{len(fails)} problem(s)" + (f", {len(results) - len(fails)} warning(s)" if len(fails) != len(results) else ''))
+    return 1 if any(not r['kind'].startswith('warn-') for r in results) else 0
 
 
 if __name__ == '__main__':
