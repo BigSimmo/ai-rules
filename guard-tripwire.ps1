@@ -123,14 +123,43 @@ function Send-TripAlert([string]$colour, [string]$what, [string]$did, [string]$n
 
 New-Item -ItemType Directory -Force $Root, $goodDir, $quarDir, $claimsDir | Out-Null
 if (-not (Test-Path -LiteralPath $guardsFile)) { throw "guard list missing: $guardsFile" }
-$guards = @(Read-JsonFile $guardsFile @())
 $baseline = ConvertTo-Table (Read-JsonFile $baseFile $null)
 $state = ConvertTo-Table (Read-JsonFile $stateFile $null)
 if (-not $state.ContainsKey('alerted')) { $state['alerted'] = @{} } else { $state['alerted'] = ConvertTo-Table $state['alerted'] }
+# Review fix (lane B, 21 Nov 2026): on the live tripwire, -Accept, -Init and -PauseHours always tell Josh,
+# whatever -NoNotification or -Notifier say, so an agent cannot quietly bless its own change or pause the watch.
+$liveRoot = ($Root.TrimEnd('\') -ieq 'C:\Users\joshs\Backups\claude-work\agent-estate\tripwire')
+function Send-ControlAlert([string]$what) {
+  Write-TripLog ("ALERT CONTROL " + $what)
+  $n = if ($liveRoot) { 'C:\Users\joshs\AppData\Local\hermes\pc-control\notify-josh.ps1' } else { $Notifier }
+  if (-not $liveRoot -and $NoNotification) { return }
+  if (Test-Path -LiteralPath $n) { try { & $n "AMBER guard tripwire`n$what`nIf this was not you or approved by you, reply to Claude Code or Hermes." | Out-Null } catch { Write-TripLog 'control alert could not be queued' } }
+}
+
+# Review fix: the guard list is checked against its own baseline BEFORE it is trusted. An unclaimed
+# edit (for example one that deletes entries, its own included) is restored first, then the list is read.
+if (-not ($Init -or $Accept) -and $PauseHours -lt 0) {
+  $gl = [IO.Path]::GetFullPath($guardsFile)
+  $glKey = @($baseline.Keys | Where-Object { $_ -ieq $gl })[0]
+  $glGood = Join-Path $goodDir (Get-SafeName $gl)
+  if ($glKey -and (Test-Path -LiteralPath $glGood)) {
+    $glNow = Get-Sha ([IO.File]::ReadAllBytes($gl))
+    if ($glNow -ne $baseline[$glKey].File -and $glNow -ne $baseline[$glKey].Part -and -not (Get-LiveClaim $gl)) {
+      $paused0 = $false; if ($state['pausedUntil']) { try { $paused0 = ([datetime]$state['pausedUntil']) -gt (Get-Date) } catch {} }
+      if (-not $paused0 -and -not $ReportOnly) {
+        Copy-Item -LiteralPath $gl -Destination (Join-Path $quarDir ((Get-Date -Format 'yyyyMMdd-HHmmss') + '_' + (Get-SafeName $gl))) -Force
+        Copy-Item -LiteralPath $glGood -Destination $gl -Force
+        Send-TripAlert 'RED' 'guards.json (the guard list) changed with no claim.' 'Restored the approved list before checking; the changed one is in quarantine.' 'Reply to Claude Code or Hermes to accept or investigate.'
+      }
+    }
+  }
+}
+$guards = @(Read-JsonFile $guardsFile @())
 
 if ($PauseHours -ge 0) {
   $state['pausedUntil'] = (Get-Date).AddHours([Math]::Min($PauseHours, 24)).ToString('s')
   Save-JsonFile $stateFile $state; Write-TripLog "paused until $($state['pausedUntil'])"
+  Send-ControlAlert ("Tripwire paused until $($state['pausedUntil']) by $env:USERNAME" + $(if ($ApprovedBy) { " ($ApprovedBy)" } else { '' }) + '. Restores are held until then.')
   "tripwire paused until $($state['pausedUntil']) (lifts by itself; -PauseHours 0 lifts now)"; exit 0
 }
 
@@ -149,6 +178,7 @@ if ($Init -or $Accept) {
   if ($Accept -and $n -eq 0) { throw "not on the guard list: $Accept" }
   Save-JsonFile $baseFile $baseline; Save-JsonFile $stateFile $state
   Write-TripLog "baseline set for $n guard(s); approved by: $ApprovedBy"
+  Send-ControlAlert ("Baseline accepted for " + $(if ($Accept) { Split-Path -Leaf $Accept } else { "all $n guards (-Init)" }) + " by $env:USERNAME, citing: $ApprovedBy")
   "baseline set for $n guard(s)"; exit 0
 }
 
@@ -157,6 +187,8 @@ $paused = $false
 if ($state.ContainsKey('pausedUntil') -and $state['pausedUntil']) { try { $paused = ([datetime]$state['pausedUntil']) -gt (Get-Date) } catch { $paused = $false } }
 
 foreach ($g in $guards) {
+ # Review fix: one locked or unreadable file no longer aborts the run and leaves the other guards unchecked.
+ try {
   $path = $g.Path
   $good = Join-Path $goodDir (Get-SafeName $path)
   if (-not $baseline.ContainsKey($path)) { $problems.Add("no baseline: $path"); continue }
@@ -201,14 +233,22 @@ foreach ($g in $guards) {
     Send-TripAlert 'RED' "$leaf changed with no claim ($(if ($missing) { 'file missing' } else { 'guard part differs' }))." $did 'Reply to Claude Code or Hermes to accept or investigate.'
     $state['alerted'][$path] = "red:$seen"
   }
+ } catch {
+  $problems.Add("check failed: $($g.Path) ($($_.Exception.GetType().Name))")
+  if ($state['alerted'][$g.Path] -ne 'error' -and -not $ReportOnly) {
+    Send-TripAlert 'RED' "$(Split-Path -Leaf $g.Path) could not be checked or restored ($($_.Exception.GetType().Name))." 'Nothing changed.' 'It will be tried again in 15 minutes.'
+    $state['alerted'][$g.Path] = 'error'
+  }
+ }
 }
 
-# Backups file count: alert on a drop of more than 20 files and 1 percent since the last run.
+# Backups file count: alert on a drop of more than 20 files since the last run. (Review fix, 21 Nov:
+# the old extra "and 1 percent" rule let about 2,100 files go unnoticed at today's 211,000.)
 try {
   $count = 0
   foreach ($d in [IO.Directory]::EnumerateFiles($BackupsRoot, '*', [IO.SearchOption]::AllDirectories)) { $count++ }
   $last = 0; if ($state.ContainsKey('backupsCount')) { $last = [int]$state['backupsCount'] }
-  if ($last -gt 0 -and ($last - $count) -gt 20 -and ($last - $count) -gt ($last * 0.01)) {
+  if ($last -gt 0 -and ($last - $count) -gt 20) {
     $problems.Add("Backups file count fell from $last to $count")
     if (-not $paused) { Send-TripAlert 'RED' "Backups file count fell from $last to $count." 'Nothing restored automatically.' 'Check what was deleted before the next offsite copy.' }
   }

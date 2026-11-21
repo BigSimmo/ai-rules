@@ -19,7 +19,7 @@
 // Ordinary file deletes, moves and single-file restores inside a worktree or Ward Flow checkout pass.
 // The session folder only resolves relative paths; it is never a reason to block on its own.
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -305,8 +305,16 @@ export function protectDecision(raw) {
   // Protected roots count when the command names them or the tool's own folder is inside them.
   // The session folder alone never makes a command protected (17 Nov 2026).
   const archiveSource = !structured ? literalArchiveSource(commandText, shell) : null;
-  const named = [archiveSource ?? commandText, archiveSource ?? gitNormalised, toolCwd].join('\n');
-  if (anyLine(named, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
+  // 21 Nov 2026 (lane B, stage 1.7): a protected name counts only inside the same statement as the
+  // deleting or moving word. Before this, a search of Backups and an unrelated `Remove-Item` elsewhere in
+  // the command were blocked together. Structured tools and the tool's own folder keep the whole-text rule.
+  if (toolCwd && anyLine(toolCwd, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
+  if (structured || archiveSource !== null) {
+    const named = [archiveSource ?? commandText, archiveSource ?? gitNormalised].join('\n');
+    if (anyLine(named, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
+  } else if (namedProtectedDecision(scanForStructure, shell, toolCwd.split('\n')[0] || sessionCwd)) {
+    return PROTECTED_REASON + OVERRIDE_NOTE;
+  }
   // Relative paths resolve against the tool's folder, else the session folder.
   const base = toolCwd.split('\n')[0] || sessionCwd;
   if (structured) {
@@ -322,6 +330,220 @@ export function protectDecision(raw) {
     ? structuralDecision(scanForStructure, base, shell, 0)
     : targetDecision(archiveSource, base);
   return deny ? deny + OVERRIDE_NOTE : null;
+}
+
+// ---- Statement-level protected-root check (21 Nov 2026, lane B) ----------------------------------
+// A statement ends at ; & | or a newline outside quotes. Parentheses and braces do NOT end it, so
+// `Remove-Item -Path (Join-Path C:/Users/joshs/Backups x)` is still one statement and still blocked.
+function statements(text, shell) {
+  const out = []; let cur = '', quote = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if ((shell === 'powershell' && c === '`') || (shell !== 'powershell' && c === '\\' && quote !== "'")) { cur += c + (text[i + 1] ?? ''); i++; continue; }
+    if (quote) { if (c === quote) quote = ''; cur += c; continue; }
+    if (c === '"' || c === "'") { quote = c; cur += c; continue; }
+    if (/[;&|\n]/.test(c)) { if (cur.trim()) out.push(cur); cur = ''; continue; }
+    cur += c;
+  }
+  if (cur.trim()) out.push(cur);
+  return out;
+}
+// Programs that only read or search. A delete or move word in their arguments is a pattern or a file
+// name, not an action (`Select-String -Path C:/Users/joshs/Backups/x -Pattern rm`).
+const READ_ONLY = new Set(['grep', 'rg', 'findstr', 'select-string', 'sls', 'get-childitem', 'gci', 'ls', 'dir', 'cat',
+  'get-content', 'gc', 'type', 'test-path', 'where-object', 'where', '?', 'select-object', 'select', 'measure-object',
+  'head', 'tail', 'wc', 'echo', 'write-output', 'write-host', 'get-item', 'gi', 'resolve-path', 'get-filehash',
+  'format-table', 'ft', 'format-list', 'fl', 'out-string', 'tree', 'stat', 'less', 'more', 'du', 'join-path',
+  'split-path', 'get-date', 'out-null', 'compare-object', 'sha256sum', 'md5sum', 'printf']);
+const MOVERS = new Set(['mv', 'move', 'move-item', 'mi', 'ren', 'rename', 'rename-item', 'rni']);
+// Content stays inside these roots when a move starts and ends in the same one.
+const MOVE_ROOTS = () => [`${homedir().replaceAll('\\', '/')}/Backups`, 'D:/Backups', 'D:/secrets', 'D:/Archive'];
+function programOf(tokens) {
+  let i = 0;
+  while (i < tokens.length && (WRAPPERS.has(tokens[i].toLowerCase()) || /^\w+=/.test(tokens[i]) || /^\$env:\w+=/i.test(tokens[i]))) i++;
+  return i < tokens.length ? { program: path.win32.basename(path.posix.basename(tokens[i])).toLowerCase().replace(/\.exe$/, ''), args: tokens.slice(i + 1) } : null;
+}
+function rootOf(p) {
+  if (!p) return null;
+  return MOVE_ROOTS().find(r => p.toLowerCase().startsWith(r.toLowerCase() + '/')) ?? null;
+}
+// True only for a plain move or rename whose sources and destination are all inside one protected root,
+// below its top, with no wildcard or variable, onto a name that does not exist yet (nothing overwritten).
+export function moveWithinProtected(program, args, cwd) {
+  if (!MOVERS.has(program) || args.some(a => /[*?[\]$`%{}()]/.test(a))) return false;
+  const named = {}, plain = [];
+  const ps = ['move-item', 'mi', 'rename-item', 'rni'].includes(program);
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k];
+    if (ps && /^-/.test(a)) {
+      const key = a.toLowerCase();
+      if (/^-(?:literalpath|lp|path|pspath)$/.test(key)) { named.src = args[++k]; continue; }
+      if (/^-(?:dest|destination)$/.test(key)) { named.dest = args[++k]; continue; }
+      if (key === '-newname') { named.newName = args[++k]; continue; }
+      if (/^-(?:force|verbose|confirm:?\$?false)$/.test(key)) continue;
+      return false;
+    }
+    if (!ps && /^-/.test(a)) { if (/^-[nvi]+$|^--(?:no-clobber|verbose)$/.test(a)) continue; return false; }
+    if (!ps && /^\/[a-z]$/i.test(a)) { if (/^\/y$/i.test(a)) return false; continue; }
+    plain.push(a);
+  }
+  const rename = ['ren', 'rename', 'rename-item', 'rni'].includes(program);
+  let sources, dest;
+  if (ps) {
+    const src = named.src ?? plain.shift();
+    sources = src ? [src] : [];
+    dest = rename ? (named.newName ?? plain.shift()) : (named.dest ?? plain.shift());
+    if (plain.length) return false;
+  } else {
+    if (plain.length < 2) return false;
+    dest = plain.pop(); sources = plain;
+  }
+  if (!sources.length || !dest) return false;
+  const absSources = sources.map(s => absolutePath(s, cwd)?.replace(/\/+$/, ''));
+  if (absSources.some(s => !s)) return false;
+  const root = rootOf(absSources[0]);
+  if (!root || absSources.some(s => rootOf(s) !== root)) return false;
+  for (const s of absSources) {
+    let absDest;
+    if (rename) { if (/[\\/]/.test(dest)) return false; absDest = `${path.posix.dirname(s)}/${dest}`; }
+    else absDest = absolutePath(dest, cwd)?.replace(/\/+$/, '');
+    if (!absDest || rootOf(absDest) !== root) return false;
+    let final = absDest;
+    try { if (statSync(absDest).isDirectory()) final = `${absDest}/${path.posix.basename(s)}`; } catch {}
+    if (final.toLowerCase() === s.toLowerCase()) return false;
+    try { lstatSync(final); return false; } catch (error) { if (error.code !== 'ENOENT') return false; }
+  }
+  return true;
+}
+function namedProtectedDecision(text, shell, cwd) {
+  for (const stmt of statements(text, shell)) {
+    const normal = stmt.replace(GIT_OPTIONS, 'git ');
+    if (!(DESTRUCTIVE.test(stmt) || DESTRUCTIVE.test(normal)) || !PROTECTED.test(stmt)) continue;
+    const segs = segments(stmt, shell).map(programOf).filter(Boolean);
+    if (segs.length && segs.every(s => READ_ONLY.has(s.program))) continue;
+    if (segs.length === 1 && moveWithinProtected(segs[0].program, segs[0].args, cwd)) continue;
+    return true;
+  }
+  return false;
+}
+
+// ---- Guard files (21 Nov 2026, lane B, stage 1.7; Josh approved the guard list) --------------------
+// Guard files change only with Josh's yes. Claude Code answers "ask" (Josh sees a prompt); Codex, which
+// cannot ask, is denied. The list is the tripwire's guards.json, plus whole guard folders, plus a fixed
+// fallback in case the list cannot be read. Overwriting an existing file in Backups with a whole-file
+// Write also asks (the lane boards and claims are the agents' own working files and are exempt).
+const HOME_FWD = () => homedir().replaceAll('\\', '/');
+const GUARD_LIST_FILE = () => `${HOME_FWD()}/Backups/claude-work/agent-estate/tripwire/guards.json`;
+const GUARD_DIRS = () => [`${HOME_FWD()}/.claude/hooks`, `${HOME_FWD()}/.codex/hooks`,
+  `${HOME_FWD()}/Backups/claude-work/agent-estate/tripwire`];
+const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/config.toml', 'ai-rules/core.md',
+  'ai-rules/global-rules.md', 'ai-rules/HOOKS.md', 'ai-rules/sync.sh', 'ai-rules/run-ward-shell-hook.mjs',
+  'ai-rules/ward-host-hooks.mjs', 'ai-rules/protect-ward-flow.mjs', 'ai-rules/guard-tripwire.ps1',
+  'ai-rules/daily-rules-check.ps1', '.gemini/config/config.json', '.openclaw-windows-browser/openclaw.json',
+  'AppData/Local/hermes/config.yaml', 'AppData/Local/hermes/hermes-agent/tools/file_tools_write_guards.py'];
+// Distinctive guard file names, recognised in a shell command even without a folder.
+const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|guard-tripwire\.ps1|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|global-rules\.md)(?=$|[\s"';)|&])/i;
+let guardSetCache;
+export function guardPaths() {
+  if (guardSetCache) return guardSetCache;
+  const set = new Set(GUARD_FALLBACK.map(p => `${HOME_FWD()}/${p}`.toLowerCase()));
+  try {
+    const list = JSON.parse(readFileSync(GUARD_LIST_FILE(), 'utf8').replace(/^\uFEFF/, ''));
+    for (const g of Array.isArray(list) ? list : []) if (typeof g?.Path === 'string') set.add(g.Path.replaceAll('\\', '/').toLowerCase());
+  } catch {}
+  return (guardSetCache = set);
+}
+export function isGuardPath(p) {
+  const n = absolutePath(p, null)?.toLowerCase();
+  if (!n) return false;
+  return guardPaths().has(n) || GUARD_DIRS().some(d => n === d.toLowerCase() || n.startsWith(d.toLowerCase() + '/'));
+}
+function isBackupsOverwrite(p) {
+  const n = absolutePath(p, null);
+  if (!n || !/^(?:C:\/Users\/[^/]+|D:)\/Backups\//i.test(n)) return false;
+  if (/\/agent-estate\/(?:lanes|claims)\//i.test(n)) return false;
+  try { return statSync(n).isFile(); } catch { return false; }
+}
+const FILE_TOOLS = /^(?:Write|Edit|MultiEdit|NotebookEdit)$/;
+// Write targets in a shell statement: what a redirect, copy, move, rename, delete or in-place edit would
+// change. Copying FROM a guard file, or running or reading one, is not a change.
+const COPIERS = new Set(['cp', 'copy', 'copy-item', 'cpi', 'robocopy', 'xcopy', 'install']);
+const MOVE_OR_DELETE = new Set(['mv', 'move', 'move-item', 'mi', 'ren', 'rename', 'rename-item', 'rni', 'rm', 'del',
+  'erase', 'remove-item', 'ri', 'rmdir', 'rd', 'unlink', 'shred', 'truncate']);
+const WRITERS = new Set(['set-content', 'sc', 'add-content', 'ac', 'out-file', 'clear-content', 'clc', 'new-item', 'ni',
+  'tee', 'tee-object', 'sed', 'perl']);
+const CODE_WRITE = /WriteAll(?:Text|Bytes|Lines)|AppendAll(?:Text|Lines)|\]::(?:Copy|Move|Delete|Replace)|writeFileSync|appendFileSync|copyFileSync|renameSync|rmSync|unlinkSync|write_text|write_bytes|shutil\.(?:copy|move)|os\.(?:replace|rename|remove)|open\([^)]*,\s*['"][wax]/i;
+const GIT_REWRITE = /git\s+(?:checkout|restore|apply|am|stash|reset|mv|rm|switch|merge|pull|rebase|cherry-pick|revert)\b/i;
+// Redirects that discard output are not writes.
+const HARMLESS_REDIRECT = /\d?>>?\s*(?:&\d|\$null|\/dev\/null|nul\b)/gi;
+function writeTargets(stmt, shell) {
+  const targets = [];
+  for (const m of stmt.matchAll(/>>?\s*("[^"]+"|'[^']+'|[^\s;&|]+)/g)) targets.push(m[1].replace(/^["']|["']$/g, ''));
+  for (const tokens of segments(stmt, shell)) {
+    const at = programOf(tokens);
+    if (!at) continue;
+    const { program, args } = at;
+    const plain = [];
+    for (let k = 0; k < args.length; k++) {
+      const a = args[k];
+      if (/^-(?:dest|destination|path|literalpath|lp|filepath|newname)$/i.test(a)) { plain.push(args[++k] ?? ''); continue; }
+      if (/^-/.test(a) || /^\/[a-z]+$/i.test(a)) continue;
+      plain.push(a);
+    }
+    if (COPIERS.has(program)) {
+      const named = args.findIndex(a => /^-(?:dest|destination)$/i.test(a));
+      targets.push(named >= 0 ? args[named + 1] : plain[plain.length - 1]);
+    } else if (MOVE_OR_DELETE.has(program) || WRITERS.has(program)) targets.push(...plain);
+  }
+  if (CODE_WRITE.test(stmt) || GIT_REWRITE.test(stmt)) targets.push(...(stmt.match(EMBEDDED_PATH) ?? []), ...segments(stmt, shell).flat());
+  return targets.filter(t => typeof t === 'string' && t);
+}
+export function guardShellDecision(command, shell, cwd) {
+  if (typeof command !== 'string' || !command) return null;
+  for (const stmt of statements(command, shell)) {
+    const cleaned = stmt.replace(HARMLESS_REDIRECT, ' ');
+    for (const t of writeTargets(cleaned, shell)) {
+      if (GUARD_NAMES.test(` ${t}`)) return t;
+      if (!/[\\/.]/.test(t)) continue;
+      const abs = absolutePath(t, cwd);
+      if (abs && isGuardPath(abs)) return abs;
+    }
+  }
+  return null;
+}
+const GUARD_REASON = target => `GUARD FILE: this changes ${target}, which is on Josh's approved guard list (agent-estate/tripwire/guards.json). Guard files change only with Josh's yes in this conversation, with a claim in agent-estate/claims and a snapshot first. Do not retry it another way (shell, script, copy, git) and do not edit the hook or the list to get past this.`;
+const BACKUPS_WRITE_REASON = target => `BACKUPS: this overwrites the existing file ${target} inside Backups. Backups keep the only copy of past work, so overwriting needs Josh's yes. Write a new file beside it instead, or ask.`;
+/** Stage 1.7 ask-gate. Returns { reason } when the call changes a guard file or overwrites a file in
+ *  Backups, else null. The host decides what to do: Claude Code asks Josh; Codex denies. */
+export function guardFileDecision(raw) {
+  let payload; try { payload = JSON.parse(raw); } catch { return null; }
+  if (!payload || typeof payload !== 'object') return null;
+  const tool = String(payload.tool_name ?? payload.toolName ?? '').replace(/^functions\./, '');
+  const input = payload.tool_input ?? payload.toolInput;
+  const cwd = typeof payload.cwd === 'string' ? payload.cwd : null;
+  if (FILE_TOOLS.test(tool) && input && typeof input === 'object') {
+    const target = input.file_path ?? input.notebook_path ?? input.path;
+    if (typeof target !== 'string') return null;
+    const abs = absolutePath(target, cwd) ?? target;
+    if (isGuardPath(abs)) return { reason: GUARD_REASON(abs) };
+    if (tool === 'Write' && isBackupsOverwrite(abs)) return { reason: BACKUPS_WRITE_REASON(abs) };
+    return null;
+  }
+  if (tool === 'apply_patch') {
+    const text = typeof input === 'string' ? input : jqText(input?.command ?? input?.input ?? input?.patch ?? '');
+    for (const m of text.matchAll(/^\s*\*\*\*\s+(?:Update File|Add File|Delete File|Move to):\s*(.+?)\s*$/gm)) {
+      const abs = absolutePath(m[1], input?.workdir ?? cwd);
+      if (abs && isGuardPath(abs)) return { reason: GUARD_REASON(abs) };
+    }
+    return null;
+  }
+  if (EXECUTION_TOOL.test(tool) && input && typeof input === 'object') {
+    const { command } = executionCommandInput(input);
+    const prepared = prepareCommandForInspection(String(command ?? ''), false, inspectionShellKind(tool, input));
+    const hit = guardShellDecision(`${prepared.stripped}\n${prepared.executable}`, inspectionShellKind(tool, input), input.workdir ?? input.cwd ?? cwd);
+    if (hit) return { reason: GUARD_REASON(hit) };
+  }
+  return null;
 }
 
 // ---- Structural checks (17 Nov 2026) -------------------------------------------------------------
@@ -386,8 +608,14 @@ function structuralDecision(text, base, shell, depth) {
     }
     const line = tokens.slice(i).join(' ');
     if (!DESTRUCTIVE.test(line)) continue;
+    // 21 Nov 2026 (lane B): a read-only program's delete word is an argument, and a move that stays
+    // inside one protected root onto a new name loses nothing. Neither is a deletion target.
+    if (READ_ONLY.has(program) && !args.some(a => /\$|%\w+%|\{\}/.test(a))) continue;
+    if (moveWithinProtected(program, args, cwd)) continue;
     const targets = deletionTargets(program, args, line);
-    if (tokens.piped) targets.push(...upstream);
+    // Paths from earlier in a pipeline reach only a program that acts on its input (`ls x | rm`), not a
+    // search such as `Get-ChildItem C:/Users/joshs/Backups | Select-String del`.
+    if (tokens.piped && !READ_ONLY.has(program)) targets.push(...upstream);
     // A target held in a variable cannot be resolved: consider every absolute path in the request.
     if (args.some(a => /\$|%\w+%|\{\}/.test(a))) targets.push(...(text.match(EMBEDDED_PATH) ?? []));
     for (const candidate of targets) {

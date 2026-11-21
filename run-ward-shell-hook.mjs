@@ -46,12 +46,15 @@ async function codexPermits() {
   }
 }
 
-function emit(event, { deny, context } = {}) {
-  if (!deny && !context) return;
+function emit(event, { deny, ask, context } = {}) {
+  if (!deny && !ask && !context) return;
   const output = { hookEventName: event };
   if (deny) {
     output.permissionDecision = "deny";
     output.permissionDecisionReason = deny;
+  } else if (ask) {
+    output.permissionDecision = "ask";
+    output.permissionDecisionReason = ask;
   }
   if (context) output.additionalContext = context;
   process.stdout.write(JSON.stringify({ hookSpecificOutput: output }) + "\n");
@@ -74,9 +77,18 @@ async function main() {
     // 17 Nov 2026: the merged-branch clean-up exception (ward-merged-branch-cleanup.mjs) was retired.
     // The deletion guard now allows any remote branch delete whose live tip is held by another branch,
     // and the boundary allows git fetch/ls-remote everywhere, so the exception had nothing left to do.
-    const { protectDecision } = await import("./protect-ward-flow.mjs");
+    const { protectDecision, guardFileDecision } = await import("./protect-ward-flow.mjs");
+    // Stage 1.7 (21 Nov 2026, Josh approved the guard list): a change to a guard file, or a whole-file
+    // overwrite inside Backups, asks Josh in Claude Code; Codex cannot ask, so it is refused there.
+    const gate = reason => (hostName === "claude" ? { ask: reason } : { deny: reason });
+    if (/^(?:Write|Edit|MultiEdit|NotebookEdit)$/.test(String(payload?.tool_name ?? ""))) {
+      const guarded = guardFileDecision(raw);
+      return guarded ? emit("PreToolUse", gate(guarded.reason)) : undefined;
+    }
     const protectDeny = protectDecision(raw);
     if (protectDeny) return emit("PreToolUse", { deny: protectDeny });
+    const guarded = guardFileDecision(raw);
+    if (guarded) return emit("PreToolUse", gate(guarded.reason));
     if (target === "protect-ward-flow") return;
     if (!/push|\bgh\b|railway|supabase|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})/i.test(raw)) return;
     const permits = hostName === "codex" ? await codexPermits() : {};
