@@ -67,6 +67,7 @@ def freshness(runner, now):
     code, out = runner([sys.executable, str(ROOT / 'check-rules-freshness.py')])
     try:
         d = json.loads(out)
+        if not isinstance(d, dict): raise ValueError('not an object')
     except ValueError:
         return area('rules_freshness', 'red', 'the freshness check could not run', 'check-rules-freshness.py', now)
     status = d.get('status', '')
@@ -85,11 +86,15 @@ def external(adir, name, now):
         return area(name, 'amber', 'no report from the owning lane yet', 'areas/' + name + '.json', now)
     try:
         d = json.loads(p.read_text(encoding='utf-8'))
+        if not isinstance(d, dict): raise ValueError('not an object')
         state = d['state']
         if state not in RANK: raise ValueError('state')
         updated = datetime.fromisoformat(d['updated_at'])
-    except (ValueError, KeyError, OSError):
+        if updated.tzinfo is not None: updated = updated.astimezone().replace(tzinfo=None)
+    except (ValueError, KeyError, OSError, TypeError, AttributeError):
         return area(name, 'amber', 'the area file is unreadable or malformed', 'areas/' + name + '.json', now)
+    if updated > now + timedelta(minutes=5):
+        return area(name, 'amber', 'last report is dated in the future: check the owning lane clock', 'areas/' + name + '.json', now)
     if now - updated > STALE_AFTER:
         return area(name, 'amber', 'last report is older than 26 hours: ' + str(d.get('line', ''))[:100], 'areas/' + name + '.json', now)
     return {'area': name, 'state': state, 'line': str(d.get('line', ''))[:160], 'source': str(d.get('source', 'areas/' + name + '.json')), 'updated_at': updated.isoformat(timespec='seconds')}
@@ -98,8 +103,17 @@ def external(adir, name, now):
 def aggregate(adir, fix=False, runner=run, now=None):
     now = now or datetime.now()
     adir = Path(adir); (adir / 'areas').mkdir(parents=True, exist_ok=True)
-    areas = [rules_sync(runner, fix, now), skills(runner, fix, now), freshness(runner, now)]
-    areas += [external(adir, n, now) for n in EXTERNAL]
+    def safe(name, fn):
+        try:
+            return fn()
+        except Exception as exc:
+            return area(name, 'red', f'check could not run: {type(exc).__name__}', 'alignment-check.py', now)
+    sk = safe('skills', lambda: skills(runner, fix, now))
+    rs = safe('rules_sync', lambda: rules_sync(runner, fix, now))
+    if rs['state'] == 'red' and sk['state'] == 'red' and 'skill' in sk['line']:
+        rs = area('rules_sync', 'amber', 'still differs only because of a skill conflict (see skills)', 'sync.sh', now)
+    areas = [rs, sk, safe('rules_freshness', lambda: freshness(runner, now))]
+    areas += [safe(n, lambda n=n: external(adir, n, now)) for n in EXTERNAL]
     overall = max((a['state'] for a in areas), key=lambda s: RANK[s])
     reds = [a['area'] for a in areas if a['state'] == 'red']; ambers = [a['area'] for a in areas if a['state'] == 'amber']
     headline = {'green': 'all areas aligned', 'amber': 'watch: ' + ', '.join(ambers), 'red': 'attention: ' + ', '.join(reds)}[overall]

@@ -1,5 +1,5 @@
 """Offline tests for alignment-check.py: fake runner, temp folder, no installed files touched."""
-import importlib.util, json, tempfile, unittest
+import importlib.util, json, shutil, subprocess, tempfile, unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent
@@ -24,7 +24,8 @@ def runner(sync_check=0, sync_out='', skills_check=0, skills_out='', fresh=(0, F
 
 class Alignment(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp(dir=ROOT / 'implementation' / 'sync-fixtures')) if (ROOT / 'implementation' / 'sync-fixtures').exists() else Path(tempfile.mkdtemp())
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
 
     def put(self, name, state='green', updated=NOW, line='ok'):
         (self.dir / 'areas').mkdir(parents=True, exist_ok=True)
@@ -89,6 +90,43 @@ class Alignment(unittest.TestCase):
         self.assertEqual([a['state'] for a in al.aggregate(self.dir, False, runner(fresh=(2, blocked)), NOW)['areas'] if a['area'] == 'rules_freshness'], ['red'])
         drift = json.dumps({'status': 'drift-owner-action-required', 'files': [{'path': 'a', 'matches_recorded_hash': False}], 'generation_checks': []})
         self.assertEqual([a['state'] for a in al.aggregate(self.dir, False, runner(fresh=(1, drift)), NOW)['areas'] if a['area'] == 'rules_freshness'], ['amber'])
+
+    def test_a_crashing_check_becomes_red_and_the_result_file_is_still_written(self):
+        self.all_external()
+        def boom(cmd):
+            if 'sync.sh' in ' '.join(map(str, cmd)): raise subprocess.TimeoutExpired(cmd, 1)
+            return runner()(cmd)
+        r = al.aggregate(self.dir, False, boom, NOW)
+        states = {a['area']: a for a in r['areas']}
+        self.assertEqual(states['rules_sync']['state'], 'red'); self.assertIn('TimeoutExpired', states['rules_sync']['line'])
+        self.assertTrue((self.dir / 'alignment-latest.json').exists())
+
+    def test_odd_area_files_are_amber_not_crashes(self):
+        for n in al.EXTERNAL: self.put(n)
+        (self.dir / 'areas' / 'hooks.json').write_text('[]')
+        self.put('doc_links', updated=NOW + timedelta(hours=3))
+        (self.dir / 'areas' / 'plugin_pins.json').write_text(json.dumps({'state': 'green', 'line': 'x', 'updated_at': '2026-11-22T03:00:00+08:00'}))
+        r = al.aggregate(self.dir, False, runner(), datetime(2026, 11, 22, 3, 0, 0))
+        st = {a['area']: a['state'] for a in r['areas']}
+        self.assertEqual((st['hooks'], st['doc_links']), ('amber', 'amber'))
+        self.assertIn(st['plugin_pins'], ('green', 'amber'))
+
+    def test_freshness_json_that_is_not_an_object_is_red(self):
+        self.all_external()
+        r = al.aggregate(self.dir, False, runner(fresh=(0, '[]')), NOW)
+        self.assertEqual([a['state'] for a in r['areas'] if a['area'] == 'rules_freshness'], ['red'])
+
+    def test_a_skill_conflict_does_not_also_make_rules_sync_red(self):
+        self.all_external()
+        rn = runner(sync_check=1, sync_out='DIFFERS x' + NL, skills_check=1, skills_out='SKILL CONFLICT   x: a differs' + NL)
+        r = al.aggregate(self.dir, True, rn, NOW)
+        st = {a['area']: a['state'] for a in r['areas']}
+        self.assertEqual((st['skills'], st['rules_sync']), ('red', 'amber'))
+
+    def test_history_line_has_overall_and_each_area(self):
+        self.all_external(); al.aggregate(self.dir, False, runner(), NOW)
+        h = json.loads((self.dir / 'alignment-history.jsonl').read_text().splitlines()[0])
+        self.assertEqual(h['overall'], 'green'); self.assertEqual(set(h['areas']), {'rules_sync', 'skills', 'rules_freshness', 'plugin_pins', 'doc_links', 'hooks'})
 
 
 if __name__ == '__main__':
