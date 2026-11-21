@@ -16,7 +16,10 @@ $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().Compute
 if ($Check) {
   if (-not (Test-Path -LiteralPath $state)) { "DIFFERS  cloud copy never confirmed (expected $sha)"; exit 1 }
   $s = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
-  if ($s.confirmed_sha256 -eq $sha) { "same     Hermes Cloud and OpenClaw Cloud (confirmed $($s.confirmed_at))"; exit 0 }
+  if ($s.confirmed_sha256 -eq $sha) {
+    if ($s.openclaw_delivered) { "same     Hermes Cloud and OpenClaw Cloud (confirmed $($s.confirmed_at))"; exit 0 }
+    "PARTIAL  Hermes Cloud matches (confirmed $($s.confirmed_at)); OpenClaw Cloud NOT delivered. $($s.note)"; exit 1
+  }
   "DIFFERS  cloud copy confirmed at $($s.confirmed_at) is older than core.md"; exit 1
 }
 $id = 'RULES-SYNC-' + (Get-Date -Format 'yyyyMMdd-HHmm')
@@ -24,7 +27,7 @@ $task = @"
 Rules delivery from the PC rules master (ai-rules/core.md). Josh approved this route on 21 Nov 2026 (estate plan v6, stage 1.6).
 Do exactly this and nothing else:
 1. Save a copy of the current /opt/data/SOUL.md first.
-2. In /opt/data/SOUL.md, replace the text between the lines '<!-- BEGIN:josh-hermes-shared-core -->' and '<!-- END:josh-hermes-shared-core -->' with the RULES TEXT below, byte for byte, LF line endings. If the markers are missing, add them and the text at the end. Change nothing outside the markers.
+2. In /opt/data/SOUL.md, replace the text between the lines '<!-- BEGIN:josh-hermes-shared-core -->' and '<!-- END:josh-hermes-shared-core -->' with the RULES TEXT below, byte for byte, LF line endings. The BEGIN line may carry extra words after the marker name (an annotated marker): treat a line that starts with '<!-- BEGIN:josh-hermes-shared-core' as the BEGIN marker, and write the exact marker line in its place. Only if no such BEGIN line exists, add both exact markers and the text at the end. If the file already holds more than one such block, change nothing and report the line numbers. Change nothing outside the markers.
 3. Deliver the same RULES TEXT to OpenClaw Cloud by your existing route to it, between the same two marker lines in its rules file. If you have no working route, say so; do not improvise one.
 4. Do not touch any guard file: the rollback script, hook scripts, usage-limit script, or the approval and scheduler settings.
 5. Report: the SHA-256 of the text now between the markers on Hermes Cloud (expected $sha), the same for OpenClaw Cloud or 'not delivered' with the reason, and the path of the saved copy.
@@ -39,6 +42,20 @@ if ($busy) { "HELD: the cloud inbox has $busy job(s) waiting or running. Try aga
 $out = & 'C:\Users\joshs\AppData\Local\hermes\pc-control\ask-cloud.ps1' -Task $task -PlanId $id -Wait -TimeoutMin $TimeoutMin -From 'rules sync (ai-rules/sync-cloud-rules.ps1)'
 $out
 $joined = ($out | Out-String).ToLowerInvariant()
+# The waiter can crash while the report is still being written (sharing violation). The finished report sits in
+# the inbox 'done' folder: read it with shared access and retries, so the confirmation is not lost.
+if (-not $joined.Contains($sha)) {
+  $report = Join-Path $inbox "done\PLAN-$id-report.md"
+  for ($i = 0; $i -lt 10 -and -not $joined.Contains($sha); $i++) {
+    Start-Sleep -Seconds 3
+    if (Test-Path -LiteralPath $report) {
+      try {
+        $fs = [IO.File]::Open($report, 'Open', 'Read', 'ReadWrite')
+        try { $joined += (New-Object IO.StreamReader($fs)).ReadToEnd().ToLowerInvariant() } finally { $fs.Dispose() }
+      } catch { }
+    }
+  }
+}
 $hermes = $joined.Contains($sha)
 [IO.File]::WriteAllText($state, (@{ job = "PLAN-$id"; expected_sha256 = $sha; confirmed_sha256 = $(if ($hermes) { $sha } else { $null }); confirmed_at = (Get-Date).ToString('s'); openclaw_delivered = ($joined -notmatch 'not delivered') -and $hermes } | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
 if ($hermes) { 'cloud reported the expected fingerprint'; exit 0 } else { 'cloud did NOT report the expected fingerprint'; exit 1 }
