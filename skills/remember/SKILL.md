@@ -17,7 +17,7 @@ description: >-
 
 # Remember (`/remember`)
 
-Perform a thorough, **generous** review of the current thread — or an assigned conversation / supplied export — harvesting all child-agent progress, filtering or superseding contradicted stale claims, and saving **every** distinct useful addition as an atomic record in this run.
+Perform a thorough, **generous** review of the current thread — or an assigned conversation / supplied export — harvesting all child-agent progress, filtering or superseding contradicted stale claims, and saving every distinct useful addition (within the standing limits below) as an atomic record in this run.
 
 ## Core Philosophy: Default to Saving (Generous Capture, Accurate Labels)
 
@@ -27,7 +27,7 @@ Perform a thorough, **generous** review of the current thread — or an assigned
   - Only skip a claim as `stale — skipped` when it is **actively contradicted or superseded** by a later turn in the thread or by a newer verified state.
   - If a claim from an older chat cannot be live-checked right now (or is a historical lesson from an earlier setup), **do not throw it away** — save it anchored to its date and scope (`As of YYYY-MM-DD: ...` or `Historical lesson (YYYY-MM-DD): ...`).
   - Save where active work left off, what was tried, what was ruled out, and what remains open so the next session can resume seamlessly without Josh re-explaining.
-- **No per-chat quota (atomic decomposition):** decompose themes into separate atomic notes, but stay inside the standing save limits in `supermemory-context` and `curated-supermemory-saving.md`: an explicit save targets one verified namespace, and cloud/dot sessions save at most 1–5 facts (Josh may lift this in his own words; until then it holds). Decompose distinct themes into **separate atomic notes** (`1 distinct theme = 1 dedicated Supermemory note with its own specific topic_key`).
+- **Atomic decomposition inside the standing limits:** decompose themes into separate atomic notes, but stay inside the standing save limits in `supermemory-context` and `curated-supermemory-saving.md`: **one verified namespace per `/remember` run** (the project's; a preference that belongs in `josh_preferences` is listed as `pending` unless Josh names that namespace for this run), and cloud/dot sessions save at most 1–5 facts. These limits override every note-count and "save every" statement below until Josh lifts them in his own words. Decompose distinct themes into **separate atomic notes** (`1 distinct theme = 1 dedicated Supermemory note with its own specific topic_key`).
 - **Zero wasted agent progress:** if the thread launched subagents, swarm workers, or background tasks — even if a worker paused, timed out, or failed to report back — harvest their transcripts, task logs, and scratch/artifact files and save their findings.
 
 ## Modes, Scope, and Authority
@@ -69,7 +69,7 @@ Perform a thorough, **generous** review of the current thread — or an assigned
   7. **Reusable prompts for Notion `Prompt Vault` & Hermes Prompt Library:** scan user turns, assistant-authored prompts, and referenced `.md` prompt files for workflows Josh would reuse across tasks or repos. Skip ephemeral greetings, raw debugging chatter, and one-off task briefs hardcoded to single-run IDs/bugs. Route qualifying reusable prompts through `prompt-library` Stages 1–5: strip secrets, parameterise `{{UPPER_SNAKE_CASE}}`, deduplicate in `Prompt Vault` (`collection://4187889e-8a22-8105-9aed-000bae39807a`), apply Perfection + Compaction Pass, write a copy-ready page with valid `Hermes Key` (`/^[a-z0-9][a-z0-9._-]{0,79}$/`) and a `prompt-enhancer`-compatible `Hermes JSON Mirror` toggle, verify with `notion-fetch`, and save `< 1 KB` metadata index card sequentially to Supermemory + `get_document` read-back.
 - **Ban omnibus bundling (`1 distinct theme = 1 atomic note`):**
   - Never stuff 5–10 separate findings into 1 or 2 giant "thread summary" notes — omnibus documents cause Supermemory's background chunker and summarizer to blur topics together and drop facts from semantic search.
-  - Scale note count generously with thread depth: a short 2-turn Q&A may yield 1–4 notes, whereas a deep 20–60 turn audit/debugging thread should typically yield **6–15 focused, self-contained atomic notes** (each ~300–1,200 characters with its own specific `topic_key`).
+  - Scale note count with thread depth, never past the standing limits (cloud/dot sessions: at most 1–5 facts): a short 2-turn Q&A may yield 1–4 notes, whereas a deep 20–60 turn audit/debugging thread on a local session may yield **6–15 focused, self-contained atomic notes** (each ~300–1,200 characters with its own specific `topic_key`).
 - Distinguish clearly between **requested**, **proposed**, **adopted**, **attempted**, and **verified**.
 - A question, fictional/hypothetical example, or synthetic smoke-test premise alone establishes no personal fact, **but** any real tooling lesson, workflow quirk, or reusable proposal discovered during that turn **should** be saved (with proposals labelled `Proposed (YYYY-MM-DD): ...`).
 
