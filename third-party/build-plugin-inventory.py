@@ -20,6 +20,16 @@ def nm(x):
     return x if isinstance(x, str) else "(non-string entry)"
 
 
+def flag(v):
+    """Booleans only; anything else is not written."""
+    return str(v).lower() if isinstance(v, bool) else "(not a flag)"
+
+
+def tname(v):
+    """A tool-server type field: a plain string or nothing."""
+    return v if isinstance(v, str) else ""
+
+
 def jload(p):
     try:
         return json.loads(Path(p).read_text(encoding="utf-8-sig"))
@@ -45,7 +55,7 @@ for k, v in (s.get("enabledPlugins") or {}).items():
     ent = (inst.get("plugins") or {}).get(k)
     if ent:
         ver = ent[0].get("version", "")
-    add("Claude Code", "plugin", k, k.split("@")[-1], ver, str(v).lower())
+    add("Claude Code", "plugin", k, k.split("@")[-1], ver, flag(v))
 for k in (s.get("extraKnownMarketplaces") or {}):
     add("Claude Code", "marketplace", k)
 cj = jload(H / ".claude.json") or {}
@@ -82,7 +92,7 @@ skills("Codex", H / ".codex/skills")
 s = jload(H / ".copilot/settings.json") or {}
 ep = s.get("enabledPlugins") or {}
 for k, v in (ep.items() if isinstance(ep, dict) else [(x, True) for x in ep]):
-    add("Copilot CLI", "plugin", k, k.split("@")[-1], "", str(v).lower())
+    add("Copilot CLI", "plugin", k, k.split("@")[-1], "", flag(v))
 mc = jload(H / ".copilot/mcp-config.json") or {}
 for k, v in (mc.get("mcpServers") or mc).items():
     add("Copilot CLI", "mcp", k, "mcp-config.json", "", "true", nm(v.get("type", "")) if isinstance(v, dict) and isinstance(v.get("type", ""), str) else "")
@@ -98,7 +108,7 @@ skills("Copilot CLI", H / ".copilot/skills")
 # ---- OpenCode
 oc = jload(H / ".config/opencode/opencode.json") or {}
 for k, v in (oc.get("mcp") or {}).items():
-    add("OpenCode", "mcp", k, "opencode.json", "", str(v.get("enabled", True)).lower(), v.get("type", ""))
+    add("OpenCode", "mcp", k, "opencode.json", "", flag(v.get("enabled", True)) if isinstance(v, dict) else "(not a flag)", tname(v.get("type", "")) if isinstance(v, dict) else "")
 for p in oc.get("plugin") or []:
     p = nm(p)  # an entry can be [name, {options}]: never write the options
     add("OpenCode", "plugin", p, "opencode.json", p.rsplit("@", 1)[-1] if "@" in p[1:] else "", "true")
