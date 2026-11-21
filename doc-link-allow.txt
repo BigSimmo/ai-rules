@@ -1,0 +1,17 @@
+# References the link check accepts on purpose (one per line, exactly as the checker prints them).
+# Guard-protected local-only folder named in README, MAINTENANCE and the deletion guard; it does not exist now.
+D:/Ward
+# Relative to skills/hermes/, to the Gemini config folder, to the Hermes docs folder and to other repositories.
+community/SOURCES.md
+../GEMINI.md
+docs/task-receipts.md
+scripts/guard-push.mjs
+docs/agents/shared-context-and-memory.md
+node_modules/next/dist/server/lib/generate-agent-files.js
+agents/openai.yaml
+# Examples and placeholders inside documents.
+C:/Work/Example
+C:/Work/TaskScratch/document-draft
+draft/docs/example.md
+C:\path\app.exe
+local/patches-0.23.1

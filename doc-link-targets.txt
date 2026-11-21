@@ -1,0 +1,29 @@
+# Documents the daily check scans for dead paths and commands (lane H, plan v8 stage 6.3).
+# One file or folder per line. Third-party and vendor copies are left out on purpose.
+C:\Users\joshs\ai-rules\README.md
+C:\Users\joshs\ai-rules\MAINTENANCE.md
+C:\Users\joshs\ai-rules\HOOKS.md
+C:\Users\joshs\ai-rules\README-history.md
+C:\Users\joshs\ai-rules\SKILL-INSTALLATION.md
+C:\Users\joshs\ai-rules\DOCUMENT-DRAFTS.md
+C:\Users\joshs\ai-rules\ARCHIVE-WORKFLOW.md
+C:\Users\joshs\ai-rules\PUBLIC-PROJECTION.md
+C:\Users\joshs\ai-rules\core.md
+C:\Users\joshs\ai-rules\working-rules.md
+C:\Users\joshs\ai-rules\global-rules.md
+C:\Users\joshs\ai-rules\hermes-profile.md
+C:\Users\joshs\ai-rules\openclaw\README.md
+C:\Users\joshs\.claude\CLAUDE.md
+C:\Users\joshs\.codex\AGENTS.md
+C:\Users\joshs\.gemini\GEMINI.md
+C:\Users\joshs\.copilot\copilot-instructions.md
+C:\Users\joshs\.grok\rules\josh-shared-core.md
+C:\Users\joshs\.config\opencode\AGENTS.md
+C:\Users\joshs\AppData\Local\hermes\AGENTS.md
+C:\Users\joshs\AppData\Local\hermes\SOUL.md
+C:\Users\joshs\AppData\Local\hermes\docs\how-it-works-now.md
+C:\Users\joshs\AppData\Local\hermes\docs\hermes-master-plan.md
+C:\Users\joshs\Tools\OpenClaw\docs\RUNBOOK.md
+D:\Repos\PsychSift\AGENTS.md
+D:\Repos\Ward-Flow\AGENTS.md
+D:\Repos\Caring-contacts\AGENTS.md
