@@ -1,0 +1,13 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const file=process.argv[2]||require('path').join(__dirname,'../privacy-policy.cjs'),source=fs.readFileSync(file,'utf8');
+let assertions=0;
+function policy(output,error,runtimeMissing=false){const calls=[];const module={exports:{}};vm.runInNewContext(source,{module,exports:module.exports,process:{platform:'win32',ppid:100,env:{}},__dirname:require('path').dirname(require('path').resolve(file)),require(name){if(name==='node:fs')return {readFileSync(){return JSON.stringify({python:'C:/Program Files/WindowsApps/OpenAI.CodexPrimaryRuntime.fixture/dependencies/python/python.exe'})},statSync(){if(runtimeMissing)throw Object.assign(Error('synthetic runtime removal'),{code:'ENOENT'});return {isFile(){return true}}}};if(name==='node:child_process')return{execFileSync(...args){calls.push(args);if(error)throw error;return output;}};return require(name);}});return{policy:module.exports,calls};}
+for(const flag of ['ephemeral','temporary','temporary_chat','is_temporary','incognito','private','privacy_mode']){const p=policy('REGULAR');assert.equal(p.policy.isPrivateSession({[flag]:true}),true);assert.equal(p.calls.length,0);assertions+=2;}
+for(const text of ['Do not remember this','Off the record: synthetic']){const p=policy('REGULAR');assert.equal(p.policy.isPrivateSession({prompt:text}),true);assert.equal(p.calls.length,0);assertions+=2;}
+assert.equal(policy('REGULAR').policy.isPrivateSession({}),false);assertions++;
+for(const out of ['PRIVATE','','unrecognized']){assert.equal(policy(out).policy.isPrivateSession({}),true,'Unknown or private subprocess output must fail closed');assertions++;}
+for(const code of ['ETIMEDOUT','ENOENT','EACCES']){const error=Object.assign(Error('synthetic diagnostic error'),{code});assert.equal(policy(null,error).policy.isPrivateSession({}),true);assertions++;}
+const absent=policy('REGULAR',null,true);assert.equal(absent.policy.isPrivateSession({}),true);assert.equal(absent.calls.length,0);assertions+=2;
+console.log(JSON.stringify({assertions,networkRequests:0,privateFlags:7,unknownOutputFailsClosed:true}));
+
+

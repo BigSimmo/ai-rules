@@ -13,7 +13,7 @@ import sys
 sys.dont_write_bytecode = True
 RUNTIME = Path(__file__).resolve().parent
 SESSION_ROOT = Path("C:/Users/joshs/.codex/sessions")
-PRIVACY_POLICY = Path("C:/Users/joshs/.codex/supermemory/privacy-policy.cjs")
+PRIVACY_POLICY = Path("C:/Users/joshs/.codex/supermemory/pilot-privacy-policy.cjs")
 sys.path.insert(0, str(RUNTIME))
 from api_backend import ApiBackend
 from credential_store import load_api_key
