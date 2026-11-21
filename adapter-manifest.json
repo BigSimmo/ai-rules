@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "6991cb5d7f598c06bae7bbc1cc96ec692b1c83cb46049c611f089e78a1ecaa2a",
+    "sha256": "7f6b7fe12cf33eff199cf9cd6b067a7dc43efcad543df5456642e8d5b5437274",
     "core_sha256": "3ed57eb3b6c6f6db220d988e49d782787bfac40e49e884c65040399e73a9e31c",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "801db1d908c44ade6a5b1aac4828271357fb592ee2ab93d91879a10b37fa6fc0",
+    "detail_sha256": "3fd1902a768ee3d4b334ee70db47493acdcc5a7fe8449d2f149d9fdd56a13c60",
     "last_source_hash_recorded_utc": "2026-10-27T05:04:51.632855+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "6991cb5d7f598c06bae7bbc1cc96ec692b1c83cb46049c611f089e78a1ecaa2a"
+      "sha256": "7f6b7fe12cf33eff199cf9cd6b067a7dc43efcad543df5456642e8d5b5437274"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
@@ -313,7 +313,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "801db1d908c44ade6a5b1aac4828271357fb592ee2ab93d91879a10b37fa6fc0"
+      "sha256": "3fd1902a768ee3d4b334ee70db47493acdcc5a7fe8449d2f149d9fdd56a13c60"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -341,11 +341,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
-      "sha256": "5ca838ba0f5c816f9e24b6791c5a0aaf5bc3715e3d3b02796dda118bcf169175"
+      "sha256": "44a026c7db900c69d4f4a3d996858c558172249dfaa046927cac041c3c60d9f7"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
-      "sha256": "0fb39b213f7297ed931787d524353d283b018f2a644b982bd61fe0ccaff2e190"
+      "sha256": "8323b8f262c322f7ee94724785660e75e092c9e83628a5fc22df8f592f41b560"
     },
     {
       "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
@@ -557,7 +557,7 @@
     {
       "path": "C:/Users/joshs/.gemini/config/rules/antigravity-engineering-memory.md",
       "role": "memory_rule",
-      "sha256": "14579cec5fbce272f9d4bd07052cea1ac9f046aac52b5e573fcfb2fb7a0744d7"
+      "sha256": "c9d6891d7afec7efc410353fb07b1492ec9197c85a0c92f5a5e1b1f43cede28c"
     },
     {
       "path": "C:/Users/joshs/ai-rules/chat-preferences.md",
@@ -580,7 +580,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md",
-      "sha256": "dd0681500b309b4b449bb511f1936936ba6f8df9685e7fb523c97ac1930fcbab"
+      "sha256": "57857d15076fbc71a1d6461477017a6e905d0098b8ce0538bcb4f053b8660861"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
@@ -1182,7 +1182,7 @@
     "approved_public_sha256": "18cc509e96fad30d3a70556789cc4dab20d68da5dcc9503298256322501e1293",
     "reviewed_private_sections_sha256": {
       "core": "3ed57eb3b6c6f6db220d988e49d782787bfac40e49e884c65040399e73a9e31c",
-      "detail": "801db1d908c44ade6a5b1aac4828271357fb592ee2ab93d91879a10b37fa6fc0"
+      "detail": "3fd1902a768ee3d4b334ee70db47493acdcc5a7fe8449d2f149d9fdd56a13c60"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1498,10 +1498,18 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-21T15:36:47Z",
-    "reviewed": "Lane C 21 Nov 2026: records lane B commit 61f8b73 hash",
+    "utc": "2026-11-21T16:23:14Z",
+    "reviewed": "Lane C 22 Nov 2026: WA Health mail rule (Josh's decision, 21 Nov, WA Health verbal permission; never send to or from the account)",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\run-ward-shell-hook.mjs: 53feff76fe74 -> 72412966b85e"
+      "source_master.sha256: 6991cb5d7f59 -> 7f6b7fe12cf3",
+      "source_master.detail_sha256: 801db1d908c4 -> 3fd1902a768e",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 6991cb5d7f59 -> 7f6b7fe12cf3",
+      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 801db1d908c4 -> 3fd1902a768e",
+      "C:\\Users\\joshs\\.claude\\CLAUDE.md: 5ca838ba0f5c -> 44a026c7db90",
+      "C:\\Users\\joshs\\.gemini\\GEMINI.md: 0fb39b213f72 -> 8323b8f262c3",
+      "C:/Users/joshs/.gemini/config/rules/antigravity-engineering-memory.md: 14579cec5fbc -> c9d6891d7afe",
+      "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md: dd0681500b30 -> 57857d15076f",
+      "public_projection.reviewed_private_sections: {'core': '3e -> {'core': '3e"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
