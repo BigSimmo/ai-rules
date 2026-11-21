@@ -2,6 +2,7 @@ import copy
 from contextlib import redirect_stdout
 import io
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -13,8 +14,11 @@ import alerts
 
 class AlertsContract(unittest.TestCase):
     def setUp(self):
+        tray = patch('alerts.collect_tray_node_mode', return_value=False)
+        tray.start()
+        self.addCleanup(tray.stop)
         self.report = {'checks': {'gateway_connection': True, 'phone_gateway': True,
-                                  'local_execution': True, 'pc_exec_mode': True},
+                                  'local_execution': True, 'pc_exec_mode': True, 'tray_node_mode_enabled': False},
                        'hosted': {'native_node': False, 'browser_node': False,
                                   'global_model_chain_ok': True, 'openai_auth_ok': True,
                                   'native_device_dispatch': None, 'pc_shell_prepare': True,
@@ -338,6 +342,57 @@ class AlertsContract(unittest.TestCase):
         self.assertEqual(alerts.scheduling(report), 'unverified')
         self.assertEqual(alerts.assess(report)['alert_schedule'], {
             'state': 'unverified', 'detail': 'Windows Task Scheduler query failed.'})
+
+    def test_outage_checks_and_delivery_fit_the_scheduled_task_deadline(self):
+        # Exercise normal main/run/notification flow without real waits, sends or cursor writes.
+        installer = Path(__file__).with_name('install_alert_task.ps1').read_text(encoding='utf-8')
+        limit = int(re.search(r'-ExecutionTimeLimit \(New-TimeSpan -Minutes (\d+)\)', installer)[1]) * 60
+        elapsed = 0
+        delivery_started = []
+
+        def unavailable(*args, **kwargs):
+            nonlocal elapsed
+            elapsed += kwargs['timeout']
+            raise subprocess.TimeoutExpired('synthetic-probe', kwargs['timeout'])
+
+        def gateway():
+            nonlocal elapsed
+            elapsed += 5
+            return False
+
+        def failed_delivery(*args, **kwargs):
+            nonlocal elapsed
+            delivery_started.append(elapsed)
+            elapsed += kwargs['timeout']
+            return subprocess.CompletedProcess([], 1)
+
+        phone = alerts.health.collect_phone_health
+        node = alerts.health.collect_browser_node_health
+        toast = alerts.send_toast
+        telegram = alerts.send_telegram_fallback
+        with tempfile.TemporaryDirectory() as folder, \
+             patch('alerts.STATE', Path(folder) / 'state.json'), \
+             patch('alerts.health.collect_gateway_connection', side_effect=gateway), \
+             patch('alerts.health.collect_phone_health', side_effect=lambda: phone(runner=unavailable)), \
+             patch('alerts.health.collect_browser_node_health', side_effect=lambda: node(runner=unavailable)), \
+             patch('alerts.health.collect_pc_exec_mode', return_value=True), \
+             patch('alerts.subprocess.run', side_effect=unavailable), \
+             patch('alerts.send_toast', side_effect=lambda *args: toast(*args, runner=failed_delivery)), \
+             patch('alerts.send_telegram_fallback', side_effect=lambda *args: telegram(*args, runner=failed_delivery)), \
+             patch('alerts.Path.is_file', return_value=True), \
+             patch('alerts.Path.read_text', return_value='synthetic-destination'), \
+             patch('alerts.write_state', side_effect=AssertionError('failed sends must not advance the cursor')), \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(alerts.main([]), 2)
+        self.assertEqual(json.loads(output.getvalue())['delivery'], 'failed')
+        self.assertEqual(len(delivery_started), 3)
+        self.assertGreater(delivery_started[0], 240)
+        self.assertLess(elapsed, limit, 'Windows must allow outage checks and all delivery fallbacks to finish')
+
+    def test_integration_alerts_keep_joshs_daily_cadence(self):
+        self.assertEqual(alerts.ALERT_TASK[3], 'P1D')
+        installer = Path(__file__).with_name('install_alert_task.ps1').read_text(encoding='utf-8')
+        self.assertIn("-At '09:00' -RepetitionInterval (New-TimeSpan -Days 1)", installer)
 
     def test_retired_tray_node_never_fails_alerts_even_when_disconnected(self):
         self.report['hosted']['browser_node'] = True

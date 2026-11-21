@@ -58,7 +58,7 @@ class HealthContract(unittest.TestCase):
         result = health.collect_checks(relay_fn=lambda: True, phone_fn=lambda: True, node_fn=lambda: (True, False))
         self.assertFalse(result['ok'])
         self.assertFalse(result['checks']['local_execution'])
-        self.assertTrue(result['observations']['native_node_retired'])
+        self.assertFalse(result['observations']['native_dispatch_checked'])
 
     def test_unavailable_check_never_leaks_exception_details(self):
         def broken():
