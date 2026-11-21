@@ -1,0 +1,13 @@
+# Wording that a later decision replaced (plan version 9, 22 Nov 2026). Format: phrase => what replaced it.
+# Used by check-doc-links.py --stale. Lines in a document that mention history words (was, formerly, retired...) are skipped.
+out of scope entirely => v9 D7: work (WA Health) mailbox AI review, tagging and drafts are approved; never any send
+account is out of scope => v9 D7 (work mailbox: review and drafts allowed, never any send)
+excluded work account => v9 D7 (work mailbox: review and drafts allowed, never any send)
+outlook tool left untouched => v9 D7: it now has a send block for the work mailbox
+rules and plugins repositories only => v9 D11: any of Josh's repositories except production and live-database merges
+merge in the rules and plugin repositories => v9 D11: any of Josh's repositories except production and live-database merges
+onedrive for working files => v9 D21: agent working files never go in OneDrive
+kept as third fallback => v9 D12: no OpenRouter, MiniMax is the only paid fallback
+master plan v8 => use master plan version 9 (version 8 is the record)
+plan v8 is the plan of record => version 9 is the working plan
+duplicate clones => v9 D25: PsychSift is a junction to Database (one folder)

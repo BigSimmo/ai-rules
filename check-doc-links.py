@@ -10,6 +10,7 @@ and reports the ones that do not exist. Placeholders (<task>, *, %VAR%, $VAR, {x
 
 Also:
   --status          warn (does not fail) on hand-written lines that claim live state without a pointer to a live command
+  --stale FILE      warn (does not fail) on phrases a decision has replaced; FILE lines are `phrase => what replaced it`
   --map FROM=TO     map a path prefix, e.g. C:/Users/joshs=/home/hermes/josh, so the same documents can be checked on another machine
   --skills ROOT...  check skill folders: SKILL.md present, front matter, name equals folder, same name with different bytes across roots
 
@@ -76,7 +77,17 @@ def exists(p, base):
     return q.exists()
 
 
-def scan(doc, base, onedrive, repo_root, status=False):
+def load_stale(path):
+    out = []
+    for line in Path(path).read_text(encoding='utf-8').splitlines():
+        if not line.strip() or line.lstrip().startswith('#') or '=>' not in line:
+            continue
+        phrase, _, why = line.partition('=>')
+        out.append((phrase.strip().lower(), why.strip()))
+    return out
+
+
+def scan(doc, base, onedrive, repo_root, status=False, stale=()):
     findings = []
     try:
         text = Path(doc).read_text(encoding='utf-8', errors='replace')
@@ -120,6 +131,10 @@ def scan(doc, base, onedrive, repo_root, status=False):
                 findings.append((n, 'dead-' + kind, ref, line.strip()[:140]))
         if onedrive and ONEDRIVE_SAVE.search(line) and SAVE_WORD.search(line) and not NEGATION.search(line):
             findings.append((n, 'onedrive-save', '', line.strip()[:140]))
+        low = line.lower()
+        for phrase, why in stale:
+            if phrase in low and not HISTORY.search(line):
+                findings.append((n, 'warn-stale-wording', phrase, why))
         if status and not has_pointer and STATUS_CLAIM.search(line):
             findings.append((n, 'warn-status-claim', '', line.strip()[:140]))
     return findings
@@ -212,6 +227,7 @@ def main(argv=None):
     ap.add_argument('--json', action='store_true')
     ap.add_argument('--status', action='store_true', help='warn on live-state claims with no pointer to a live command (warnings do not fail the run)')
     ap.add_argument('--map', action='append', default=[], metavar='FROM=TO', help='map a path prefix to another location (repeatable)')
+    ap.add_argument('--stale', metavar='FILE', help='warn on wording a later decision has replaced (lines: phrase => replacement)')
     ap.add_argument('--skills', action='store_true', help='treat PATHs as skills roots and check the skill folders')
     ap.add_argument('--allow', help='file of accepted references, one per line: `ref` (any document) or `document-name::ref` (that document only); # starts a comment')
     a = ap.parse_args(argv)
@@ -253,12 +269,19 @@ def main(argv=None):
                 print(f"{r['kind']}: {r['doc']} {r['ref']}".rstrip())
             print(f"{len(res)} problem(s)")
         return 1 if res else 0
+    stale = []
+    if a.stale:
+        try:
+            stale = load_stale(a.stale)
+        except OSError as e:
+            print(f'cannot read --stale file: {e}', file=sys.stderr)
+            return 2
     results = []
     for d in collect(paths):
         repo_root = d.parent
         while repo_root != repo_root.parent and not (repo_root / '.git').exists():
             repo_root = repo_root.parent
-        for n, kind, ref, ctx in scan(d, a.base, a.onedrive, repo_root, a.status):
+        for n, kind, ref, ctx in scan(d, a.base, a.onedrive, repo_root, a.status, stale):
             if ref in allow or f'{d.name}::{ref}' in allow:
                 continue
             results.append({'doc': str(d), 'line': n, 'kind': kind, 'ref': ref, 'context': ctx})
