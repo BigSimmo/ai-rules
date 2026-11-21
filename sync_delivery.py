@@ -1,6 +1,6 @@
 """Private managed delivery. No providers; cooperating lock plus expected-byte recovery."""
 from pathlib import Path
-import argparse, contextlib, json, os, stat, tempfile, time
+import argparse, contextlib, hashlib, json, os, stat, tempfile, time
 
 def contract(root, data=None):
     value=json.loads((root/'sync-contract.json').read_bytes() if data is None else data)
@@ -53,7 +53,7 @@ def plan(root,home,scope):
             wanted=normal(b''.join(lines[a+1:b]))+b'\n'
             if not wanted.strip(): raise ValueError('SECTION EMPTY')
             p=root/filename; target(p); outputs[p]=wanted
-    if scope!='local':
+    if scope not in ('local','skills'):
         mapping=contract(root, read(root/'sync-contract.json'))
         for row in mapping['blocks']:
             name,source=row['name'],row['source']
@@ -67,7 +67,52 @@ def plan(root,home,scope):
             if normal(body)==normal(wanted) and lines[a].rstrip(b'\r\n')==marker(name,source): continue
             newline=b'\r\n' if lines[a].endswith(b'\r\n') else b'\n'
             outputs[p]=b''.join(lines[:a])+marker(name,source)+newline+normal(wanted).replace(b'\n',newline)+newline+b''.join(lines[b:])
-    return sources,[(p,old[p],data) for p,data in outputs.items()]
+    notes=[]
+    if scope in ('all','skills'):
+        notes=skills_plan(root,home,read,target,outputs)
+    return sources,[(p,old[p],data) for p,data in outputs.items()],notes
+
+NL=bytes([10]); CRLF=bytes([13,10])
+
+def sha(b): return hashlib.sha256(normal(b)).hexdigest()
+
+def skills_plan(root,home,read,target,outputs):
+    """Skills step. Update existing targets only; never overwrite a copy that changed since it was last delivered."""
+    cpath=root/'skills-contract.json'
+    if not cpath.exists(): return []
+    spec=json.loads(read(cpath))
+    if spec.get('version')!=1: raise ValueError('invalid skills contract version')
+    spath=root/'skills-delivery-state.json'
+    state=json.loads(spath.read_bytes()) if spath.exists() else {}
+    notes=[]
+    for sk in spec['skills']:
+        src,name=sk['source'],sk['name']
+        for rel in [src]+list(sk['targets']):
+            if Path(rel).is_absolute() or '..' in Path(rel).parts or ':' in rel: raise ValueError('unsafe skills path')
+        wanted=normal(read(root/src))+NL
+        if not wanted.strip(): raise ValueError('SKILL SOURCE EMPTY')
+        want=sha(wanted)
+        for rel in sk['targets']:
+            p=home/rel
+            if not p.exists(): notes.append(('absent',name,rel)); continue
+            data=target(p); have=sha(data)
+            key=name+'|'+rel
+            if have==want:
+                notes.append(('current',name,rel,key,want)); continue
+            if have==state.get(key) or have in sk.get('known_previous_sha256',[]):
+                outputs[p]=wanted.replace(NL,CRLF) if CRLF in data else wanted
+                notes.append(('deliver',name,rel,key,want)); continue
+            notes.append(('CONFLICT',name,rel,key,have))
+    return notes
+
+def record_skills(root,notes):
+    """After a successful apply: remember what was delivered or found current."""
+    spath=root/'skills-delivery-state.json'
+    state=json.loads(spath.read_bytes()) if spath.exists() else {}
+    for n in notes:
+        if n[0] in ('current','deliver'): state[n[3]]=n[4]
+    tmp=temporary(spath,json.dumps(state,indent=2,sort_keys=True).encode()+NL)
+    os.replace(tmp,spath)
 
 def temporary(p,data):
     safe_path(p)
@@ -127,12 +172,16 @@ def apply(sources,items,replace=os.replace):
 
 def run(root,home,scope,check=False):
     def execute():
-        sources,items=plan(root,home,scope)
+        sources,items,notes=plan(root,home,scope)
         for p,old,data in items: print(('same' if old==data else 'DIFFERS' if check else 'planned')+f'             {p}')
+        for n in notes:
+            if n[0]=='CONFLICT': print(f'SKILL CONFLICT   {n[1]}: {n[2]} differs from the repository and from its last delivered copy; not overwritten')
+            elif n[0]=='deliver' and check: print(f'SKILL DIFFERS    {n[1]}: {n[2]}')
         if check: return int(any(old!=data for _,old,data in items))
         apply(sources,items)
         for p,old,data in items:
             if old!=data: print(f'updated          {p}')
+        if any(n[0] in ('current','deliver') for n in notes): record_skills(root,notes)
         return 0
     if check: return execute()
     with lock(root/'.rules-sync-lock'):
@@ -140,7 +189,7 @@ def run(root,home,scope,check=False):
         with lock(home/'.rules-sync-lock'): return execute()
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(); parser.add_argument('--scope',choices=['all','local','codex-subagents'],default='all'); parser.add_argument('mode',choices=['sync','--check'],nargs='?',default='sync'); parser.add_argument('--check',action='store_true')
+    parser=argparse.ArgumentParser(); parser.add_argument('--scope',choices=['all','local','codex-subagents','skills'],default='all'); parser.add_argument('mode',choices=['sync','--check'],nargs='?',default='sync'); parser.add_argument('--check',action='store_true')
     args=parser.parse_args()
     try: raise SystemExit(run(Path(__file__).resolve().parent,Path(os.environ.get('HOME',Path.home())),args.scope,args.check or args.mode=='--check'))
     except (ValueError,OSError,KeyError) as e: print(f'UPDATE FAILED    {e}'); raise SystemExit(1)

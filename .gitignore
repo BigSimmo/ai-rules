@@ -8,3 +8,4 @@ error.log
 archive/backup-*/
 run-turbo-boost-hidden.vbs
 implementation/sync-fixtures/
+skills-delivery-state.json
