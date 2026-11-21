@@ -1,4 +1,0 @@
-interface:
-  display_name: "Audit"
-  short_description: "Perform a deep evidence-backed Database repository audit and ..."
-  default_prompt: "Use $audit for this task."

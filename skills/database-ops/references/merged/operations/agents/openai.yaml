@@ -1,4 +1,0 @@
-interface:
-  display_name: "Operations"
-  short_description: "Turn pending Database operator, provisioning, configuration, ..."
-  default_prompt: "Use $operations for this task."

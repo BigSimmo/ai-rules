@@ -1,4 +1,0 @@
-interface:
-  display_name: "Deploy"
-  short_description: "Review Database deployment configuration, environment parity,..."
-  default_prompt: "Use $deploy for this task."

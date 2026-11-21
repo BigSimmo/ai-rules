@@ -1,4 +1,0 @@
-interface:
-  display_name: "Newtask"
-  short_description: "Bootstrap a clean session for new work in this repo — create ..."
-  default_prompt: "Use $newtask for this task."

@@ -1,4 +1,0 @@
-interface:
-  display_name: "Incident"
-  short_description: "Triage recurring Database canary, CI, runtime, scheduled-task..."
-  default_prompt: "Use $incident for this task."

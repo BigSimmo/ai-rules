@@ -1,4 +1,0 @@
-interface:
-  display_name: "Api"
-  short_description: "Review Database route and function contracts for validation, ..."
-  default_prompt: "Use $api for this task."

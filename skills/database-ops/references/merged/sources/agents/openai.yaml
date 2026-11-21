@@ -1,4 +1,0 @@
-interface:
-  display_name: "Sources"
-  short_description: "Audit Database source metadata, citations, approvals, labels,..."
-  default_prompt: "Use $sources for this task."

@@ -1,4 +1,0 @@
-interface:
-  display_name: "Release"
-  short_description: "Assemble Database release-readiness evidence, risk-scoped loc..."
-  default_prompt: "Use $release for this task."

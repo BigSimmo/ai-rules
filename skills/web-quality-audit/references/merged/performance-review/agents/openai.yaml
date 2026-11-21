@@ -1,4 +1,0 @@
-interface:
-  display_name: "Performance Review"
-  short_description: "Reviews model latency/cost, cache policies, duplicate query c..."
-  default_prompt: "Use $performance-review for this task."

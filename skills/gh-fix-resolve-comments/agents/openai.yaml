@@ -1,4 +1,0 @@
-interface:
-  display_name: "GH Fix & Resolve Comments"
-  short_description: "Fix PR review comments and resolve threads"
-  default_prompt: "Use $gh-fix-resolve-comments to fix all actionable review comments on my current GitHub PR and resolve the addressed threads."

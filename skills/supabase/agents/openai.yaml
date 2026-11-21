@@ -1,4 +1,0 @@
-interface:
-  display_name: "Supabase"
-  short_description: "\"Use when doing ANY task involving Supabase"
-  default_prompt: "Use $supabase for this task."

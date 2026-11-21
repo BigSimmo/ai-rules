@@ -1,4 +1,0 @@
-interface:
-  display_name: "Issues"
-  short_description: "Track and recall all outstanding tasks, recommendations, and ..."
-  default_prompt: "Use $issues for this task."

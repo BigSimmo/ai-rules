@@ -1,4 +1,0 @@
-interface:
-  display_name: "Api Review"
-  short_description: "Reviews API routes for routing contracts, input schema valida..."
-  default_prompt: "Use $api-review for this task."

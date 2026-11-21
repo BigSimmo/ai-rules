@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "expected_block_count": 14,
+  "expected_block_count": 15,
   "blocks": [
     {
       "name": "josh-rules-core",
@@ -71,6 +71,11 @@
       "name": "curated-supermemory-saving",
       "source": "curated-supermemory-saving.md",
       "target": "AppData/Local/hermes/SOUL.md"
+    },
+    {
+      "name": "curated-supermemory-saving",
+      "source": "curated-supermemory-saving.md",
+      "target": ".gemini/config/rules/antigravity-engineering-memory.md"
     }
   ]
 }

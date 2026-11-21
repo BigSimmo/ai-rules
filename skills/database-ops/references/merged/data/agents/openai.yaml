@@ -1,4 +1,0 @@
-interface:
-  display_name: "Data"
-  short_description: "Validate Database imports, seeds, transformations, reconcilia..."
-  default_prompt: "Use $data for this task."

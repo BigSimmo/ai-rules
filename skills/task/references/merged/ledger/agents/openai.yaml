@@ -1,4 +1,0 @@
-interface:
-  display_name: "Ledger"
-  short_description: "Sweep the current session, repo/task context, local task file..."
-  default_prompt: "Use $ledger for this task."

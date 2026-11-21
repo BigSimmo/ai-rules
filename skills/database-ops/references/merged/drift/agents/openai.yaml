@@ -1,4 +1,0 @@
-interface:
-  display_name: "Drift"
-  short_description: "Detect Database schema, migration, type, environment, and gen..."
-  default_prompt: "Use $drift for this task."
