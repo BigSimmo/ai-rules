@@ -106,6 +106,8 @@ try {
   New-Item -ItemType Directory -Path $fixtureRoot | Out-Null
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'daily-rules-check.ps1') -Destination $fixtureRoot
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf 'same fixture\n'`n", $utf8)
+  # Synthetic guard tripwire: reports no problems and touches nothing (the real one has test-guard-tripwire.ps1).
+  [IO.File]::WriteAllText((Join-Path $fixtureRoot 'guard-tripwire.ps1'), "param([switch]`$ReportOnly)`n'{`"Problems`":[]}'`n", $utf8)
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'chat-preferences.md'), 'synthetic preferences', $utf8)
   # Known SHA256 checked independently with Python hashlib, including state-compatible casing.
   if ((Get-LocalRuleHash (Join-Path $fixtureRoot 'chat-preferences.md')) -cne '81C0E29942B6AE627CC84CAA4554D512B0F7ABDEFAB74480237E0B9363A9589B') { throw 'SHA256 state compatibility failed' }

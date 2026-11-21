@@ -1,7 +1,7 @@
 # Local rules health check. Reads local rules only; normal runs write local state/log.
 # Approved scheduled check: Josh, 3 October 2026. Failure handling repaired 4 October.
 [CmdletBinding()]
-param([switch]$CheckOnly, [switch]$NoNotification, [switch]$FunctionsOnly)
+param([switch]$CheckOnly, [switch]$NoNotification, [switch]$FunctionsOnly, [switch]$Tripwire)
 
 function Get-LocalRuleHash {
   param([string]$Path)
@@ -117,6 +117,8 @@ function Get-RulesFreshnessHealth {
 }
 
 if ($FunctionsOnly) { return }
+# Guard tripwire (agent estate plan v6, stage 1.4): the 15-minute trigger runs only this part.
+if ($Tripwire) { & (Join-Path $PSScriptRoot 'guard-tripwire.ps1') -NoNotification:$NoNotification; exit $LASTEXITCODE }
 $ErrorActionPreference = 'Stop'
 $dir = $PSScriptRoot
 $log = Join-Path $dir 'daily-rules-check.log'
@@ -150,6 +152,11 @@ try {
   elseif ($chatHash -ne $lastChat) { $problems += 'chat-preferences.md changed: re-paste it into claude.ai, ChatGPT and Gemini' }
   if (-not $CheckOnly) { Set-Content -LiteralPath $state -Value $chatHash -NoNewline }
 } catch { $problems += "chat-preferences hash/state could not be read or saved ($($_.Exception.GetType().Name))" }
+
+try {
+  $trip = (& (Join-Path $dir 'guard-tripwire.ps1') -ReportOnly | Out-String | ConvertFrom-Json)
+  foreach ($p in @($trip.Problems)) { $problems += "guard tripwire: $p" }
+} catch { $problems += 'guard tripwire could not run' }
 
 if (-not $CheckOnly) {
   try {
