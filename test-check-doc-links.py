@@ -179,6 +179,20 @@ class T(unittest.TestCase):
             self.skipTest('cannot create a junction or symlink here')
         (real / 'pr' / 'SKILL.md').write_text('---\nname: pr\ndescription: Use it\n---\nbody\n')
         self.assertEqual(run(['--skills', str(real), str(alias)])[0], 0)
+    def test_stale_wording_warns_and_history_lines_are_skipped(self):
+        sw = self.root / 'stale.txt'
+        sw.write_text('# comment\nexcluded work account => v9 D7\nbadline without arrow\n => empty phrase\n', encoding='utf-8')
+        d = self.doc('The Excluded Work Account is untouched.\nThe excluded work account was retired in v9.\n')
+        code, out = run([d, '--stale', str(sw), '--json'])
+        res = __import__('json').loads(out)
+        self.assertEqual(code, 0)  # warn-only
+        self.assertEqual([(r['kind'], r['line']) for r in res], [('warn-stale-wording', 1)])
+        self.assertEqual(res[0]['context'], 'v9 D7')
+
+    def test_missing_stale_file_is_usage_error(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cdl.main([self.doc('x'), '--stale', str(self.root / 'nope.txt')]), 2)
+
 
 if __name__ == '__main__':
     unittest.main()
