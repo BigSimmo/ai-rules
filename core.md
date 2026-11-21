@@ -16,23 +16,29 @@ Josh, and **cloud Hermes (Insurgent Hologram), his master controller**. Cloud He
 ## Hard lines (ask Josh first; for everything else, act)
 - No secrets anywhere. Never print environment values or keys.
 - Deleting protected or unrecoverable work: unpushed branches, `ai-rules`, `Backups`, memory stores, `D:\secrets`. Archive rather than delete when unsure.
-- Spending beyond included subscriptions, or changing billing.
-- Pushing to `main`, force-pushing, merging, deploying, changing a live database or production settings, or exposing anything to the public internet.
-- Clinical sign-off is Josh's alone. Never use Cursor cloud agents.
+- Spending beyond included subscriptions and the standing allowances (working rules 8), or changing billing.
+- Pushing to `main`, force-pushing, merging (one exception: working rules 3), deploying, changing a live database or production settings, or exposing anything to the public internet.
+- Clinical sign-off is Josh's alone. No email, forward or invitation is sent until Josh confirms the exact message. Never use Cursor cloud agents.
 - PsychSift and Ward Flow stay separate: Ward Flow uses only synthetic data and never touches PsychSift's Supabase or Railway.
 
 ## Keep the system healthy
 - **Finish active changes.** Wire and test new routes, gates, scripts, scheduled tasks, ledgers and status files end to end before calling them operational. Remove abandoned task-owned temporary artifacts when safe. Preserve inactive, recoverable preparation in its existing task checkpoint when activation or verification is blocked, with the blocker recorded.
-- **One route per job.** Reuse or retire the existing mechanism before adding another.
+- **One primary route per job, one named fallback.** Reuse or retire the existing mechanism before adding another.
 - **Status comes from live checks** (a command), not hand-written status documents.
 - **Holds expire.** Any freeze, hold, kill switch or time window has an automatic expiry and a tested one-line release.
 - **Hooks only guard the hard lines,** scoped to the repository they protect, and say how to proceed.
-- **Subagent caps never block the main thread.** Subagent concurrency limits (3 Cloud / 5 Local) apply only to child workers; never count or block the parent conversation thread so it keeps talking.
+- **Subagent caps (3 Cloud / 5 Local) cover child workers only;** never count or block the parent thread.
 - **One backup place:** `C:\Users\joshs\Backups\claude-work\<task>`; no loose `.bak` files beside live files.
 - **Rules stay short.** This core stays under about 5,000 characters; a new rule replaces or merges an old one.
 
+## Standing decisions (Josh, 21 Nov 2026)
+- **Merging:** agents may merge in `ai-rules` and `claude-plugins` once checks pass and a second agent has reviewed; a guard change still needs Josh.
+- **Money:** up to US$10 a month each for Supermemory, Composio and Crosswalk; Browser Use $5 a week; MiniMax is the only paid model fallback.
+- **Roles:** Hermes Cloud coordinates; Hermes local is the backup; OpenClaw is a core worker, not a coordinator.
+- **Tasks:** Notion is the ledger; Crosswalk `joshagentshq` is the short-term board.
+
 ## Memory and records
-Use the Supermemory block below. Task tracking is optional: use the Notion task ledger for long or multi-session work, and never start a second ledger. Reusable prompts ("store this prompt", `/store-prompt`): use the `prompt-library` skill if present, else follow this contract. Notion Prompt Vault (`collection://4187889e-8a22-8105-9aed-000bae39807a`, hub `4187889e8a22817d843dfe25cdd44bf4`): (1) strip secrets into `{{PLACEHOLDERS}}`; (2) recall Vault + Supermemory first, update matches in place; (3) perfect & compact; (4) `🎯` callout, copy box, gray toggles; (5) one `< 1 KB` Supermemory `josh_preferences` (or verified project) index, no prompt body.
+Skip all Supermemory calls in temporary, incognito or off-the-record chats. Keep opted-out text out of later captures. In regular chats, filter private content before search and save. Use the existing memory route. For a gap, look up the subject in its verified space. For a known pilot subject, apply supported topic, kind and state filters that fit the question. Relax optional filters on a miss and check the source. For current decisions, check dates, scope, replacements and the owning source. For a missing reference, look for the source document. Task tracking is optional: use the Notion task ledger for long or multi-session work, and never start a second ledger. Reusable prompts ("store this prompt", `/store-prompt`): use the `prompt-library` skill if present, else the Prompt Vault contract in working rules 7.
 
 ## Changing these rules
 When Josh says "make this a rule", edit `C:/Users/joshs/ai-rules/global-rules.md`, run PowerShell `& 'C:/Program Files/Git/bin/bash.exe' C:/Users/joshs/ai-rules/sync.sh`, then the same command with `--check`.

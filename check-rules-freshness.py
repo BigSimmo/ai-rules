@@ -86,7 +86,7 @@ try:
         '.agents/skills/gh-fix-resolve-comments/SKILL.md',
         '.gemini/GEMINI.md',
         '.copilot/copilot-instructions.md', '.gemini/config/GEMINI.md',
-        '.grok/rules/josh-shared-core.md',
+        '.grok/rules/josh-shared-core.md', '.config/opencode/AGENTS.md',
         'AppData/Local/hermes/SOUL.md', 'AppData/Local/hermes/AGENTS.md', 'hermes-cloud-mirror/AGENTS.md', 'hermes-cloud-mirror/SOUL.md',
         '.gemini/config/rules/josh-protection-notes.md',
         '.gemini/config/rules/antigravity-engineering-memory.md',

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "expected_block_count": 14,
+  "expected_block_count": 15,
   "blocks": [
     {
       "name": "josh-rules-core",
@@ -26,6 +26,11 @@
       "name": "josh-rules-core",
       "source": "core.md",
       "target": ".grok/rules/josh-shared-core.md"
+    },
+    {
+      "name": "josh-rules-core",
+      "source": "core.md",
+      "target": ".config/opencode/AGENTS.md"
     },
     {
       "name": "josh-rules-reference",

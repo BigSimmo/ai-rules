@@ -1,7 +1,7 @@
 # Local rules health check. Reads local rules only; normal runs write local state/log.
 # Approved scheduled check: Josh, 3 October 2026. Failure handling repaired 4 October.
 [CmdletBinding()]
-param([switch]$CheckOnly, [switch]$NoNotification, [switch]$FunctionsOnly)
+param([switch]$CheckOnly, [switch]$NoNotification, [switch]$FunctionsOnly, [switch]$Tripwire)
 
 function Get-LocalRuleHash {
   param([string]$Path)
@@ -117,6 +117,8 @@ function Get-RulesFreshnessHealth {
 }
 
 if ($FunctionsOnly) { return }
+# Guard tripwire (agent estate plan v6, stage 1.4): the 15-minute trigger runs only this part.
+if ($Tripwire) { & (Join-Path $PSScriptRoot 'guard-tripwire.ps1') -NoNotification:$NoNotification; exit $LASTEXITCODE }
 $ErrorActionPreference = 'Stop'
 $dir = $PSScriptRoot
 $log = Join-Path $dir 'daily-rules-check.log'
@@ -151,6 +153,18 @@ try {
   if (-not $CheckOnly) { Set-Content -LiteralPath $state -Value $chatHash -NoNewline }
 } catch { $problems += "chat-preferences hash/state could not be read or saved ($($_.Exception.GetType().Name))" }
 
+try {
+  $trip = (& (Join-Path $dir 'guard-tripwire.ps1') -ReportOnly | Out-String | ConvertFrom-Json)
+  foreach ($p in @($trip.Problems)) { $problems += "guard tripwire: $p" }
+} catch { $problems += 'guard tripwire could not run' }
+# Lane B review (21 Nov 2026): a tripwire that has stopped cannot report itself, so this daily run checks
+# that its 15-minute run is still happening (last run within 45 minutes).
+try {
+  $tripState = Get-Content -LiteralPath 'C:\Users\joshs\Backups\claude-work\agent-estate\tripwire\state.json' -Raw | ConvertFrom-Json
+  $tripLast = [datetime]$tripState.lastRun
+  if ($tripLast -lt (Get-Date).AddMinutes(-45)) { $problems += "guard tripwire has not run since $($tripLast.ToString('d MMM HH:mm')); check the 'Josh AI rules guard tripwire' scheduled task" }
+} catch { $problems += 'guard tripwire last-run time could not be read' }
+
 if (-not $CheckOnly) {
   try {
     $status = if ($problems.Count) { 'ATTENTION' } else { 'ok' }
@@ -161,17 +175,24 @@ if (-not $CheckOnly) {
 
 if ($problems.Count -and -not $CheckOnly -and -not $NoNotification) {
   $n = $null
+  $message = $problems -join "`n"
   try {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $n = New-Object System.Windows.Forms.NotifyIcon
     $n.Icon = [System.Drawing.SystemIcons]::Warning
     $n.Visible = $true
-    $message = $problems -join "`n"
-    if ($message.Length -gt 250) { $message = $message.Substring(0, 247) + '...' }
-    $n.ShowBalloonTip(15000, 'AI rules need attention', $message + "`nLog: $log", 'Warning')
+    $balloonMessage = if ($message.Length -gt 250) { $message.Substring(0, 247) + '...' } else { $message }
+    $n.ShowBalloonTip(15000, 'AI rules need attention', $balloonMessage + "`nLog: $log", 'Warning')
     Start-Sleep -Seconds 16
   } catch { $problems += 'Windows notification could not be shown; inspect the check result/log' }
   finally { if ($null -ne $n) { $n.Dispose() } }
+
+  $notify = 'C:\Users\joshs\AppData\Local\hermes\pc-control\notify-josh.ps1'
+  if (Test-Path -LiteralPath $notify) {
+    try {
+      & $notify ('AI rules check found ' + $problems.Count + ' problem(s): ' + $message + ' | Log: ' + $log) | Out-Null
+    } catch { }
+  }
 }
 [pscustomobject]@{
   Status = if ($problems.Count) { 'ATTENTION' } else { 'ok' }
