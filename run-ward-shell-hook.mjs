@@ -62,7 +62,8 @@ function emit(event, { deny, ask, context } = {}) {
 
 async function main() {
   const [target, hostArg] = process.argv.slice(2);
-  const raw = readFileSync(0, "utf8");
+  // A leading byte-order mark would make the input unreadable, and the mail check would be skipped (lane B, 22 Nov).
+  const raw = readFileSync(0, "utf8").replace(/^﻿/, "");
   // Guard decisions inspect executable source rather than infer safety from whole-payload size.
   // Literal file content may be large; an oversized executable request must not skip inspection.
   if (!["guard", "protect-ward-flow"].includes(target) && Buffer.byteLength(raw) > 32 * 1024 * 1024) return;
