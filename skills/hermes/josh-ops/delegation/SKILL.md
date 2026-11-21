@@ -30,7 +30,7 @@ There are 12 roles: 5 on the cloud, 7 on the PC.
 | Code in the Ward Flow repo only (synthetic data) | Ward Flow coder (PC) |
 | Hermes itself, the rules repo, scripts, small repos | General coder (PC) |
 | Run tests, review the coders' work | Tester and checker (PC). Never checks its own work |
-| Hermes browser, autofill, Windows apps | Browser and desktop operator (PC) |
+| Agent browser (OpenClaw), Windows apps | Browser and desktop operator (PC) |
 | Heavy documents, OCR | Documents (PC) |
 
 Cloud work goes to a cloud role directly. PC work goes through `send-to-local`.

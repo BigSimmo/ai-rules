@@ -1,6 +1,6 @@
 ---
 name: openclaw-control
-description: Use when handing a task to OpenClaw, the small last-resort tool. One script, one skill.
+description: Use when handing a task to OpenClaw, the core worker that runs the one agent browser. One script, one skill.
 version: 1.0.0
 metadata:
   hermes:
@@ -10,10 +10,10 @@ metadata:
 
 # OpenClaw control
 
-OpenClaw is a small extra tool. Hermes stays in charge and hands it a task; it is not a second planner.
+OpenClaw is a core worker, not a coordinator. Hermes stays in charge and hands it a task; it is not a second planner.
 
 ## When to use
-- Last in the browser order (see `browser-fallback`), after the Hermes browser, Browser Use Cloud and Josh's Chrome or Edge.
+- Rung 3 and 4 of the browser ladder (see `browser-fallback`): the one agent browser, headless or with its window.
 - Last fallback for sending work to the PC, only when held-open SSH and a fresh SSH connection both fail.
 - Not for anything the main tools can do.
 
