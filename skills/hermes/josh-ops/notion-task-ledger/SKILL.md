@@ -57,7 +57,7 @@ Maintain the canonical task ledger for Josh's dot conversation and the four proj
 ## Allowed values
 
 - Set `Status` to exactly one of: `In progress`, `Blocked`, `Needs you`, `Paused`, `Completed`, `Cancelled`.
-- Set `Project` to exactly one of: `dot`, `Ward Flow`, `PsychSift`, `Caring Contacts`, `Communication`, `Unclassified`.
+- Set `Project` to exactly one of: `dot`, `Ward Flow`, `PsychSift`, `Caring Contacts`, `Communication`, `Unclassified`, and `Estate` (agent-estate build work) once the fetched schema shows it.
 - Use `dot` only for cross-project assistant and setup work.
 - Give every task exactly one project owner; never split a task across two `Project` values and never leave `Project` blank.
 - Never invent a new `Status` or `Project` option.
@@ -125,6 +125,16 @@ misses the existing row and the task is created a second time.
 Normalise before matching: strip `[label](url)` down to `label`, remove
 emphasis and backticks, collapse whitespace, compare case-insensitively.
 `notion_ledger_sync.py` has `norm_title` for exactly this.
+
+## Estate conventions (22 Nov 2026, from lane L's design)
+
+- **Never create a database, data source or property.** The schema is fixed; a missing option or column goes to MASTER as a question, not a schema change.
+- **Owner is one name per row, from this list:** Josh; Hermes Cloud; Hermes local; OpenClaw; Codex; Claude Code (MASTER); Claude Code lane B..M (one name per lane); Claude desktop; Antigravity; Grok Bot; dots; Notion agent. Never "Unassigned", "Suggested: ...", two names in one cell, or a blank on an open row: if nobody has it, the owner is MASTER until claimed.
+- **Status words are exactly the six options.** There is no "not started": use `Paused` (it means it will not move until someone starts it), keep the words "not started" in `Next action`, not in the title, and move to `In progress` when work begins.
+- **Row title:** verb plus outcome, under 80 characters, plain English. Estate work uses `Project` = `Estate` once that option exists in the fetched schema (check the schema first; never assume an option).
+- **Source reference is one key, never prose:** a Crosswalk task id, `needs-josh:<date>-<lane>-<n>`, `estate:<lane>-<n>`, or `v9:<line>` for a plan line. Match existing rows by that key first, then by normalised title; one row per plan line.
+- **Evidence is a path, link or receipt id**, never a pasted log. No secrets, tokens, patient names or mailbox content in any title or body: titles are searched by every agent.
+- **Read-back rule:** after every write, re-fetch the row and check Status, Owner, Project and the key fields match what you wrote; report a mismatch instead of writing again. A `needs-josh.md` line is closed in the file first, then the row is updated.
 
 ## Find before you write
 
