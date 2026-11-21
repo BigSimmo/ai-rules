@@ -11,7 +11,7 @@ loading Claude-specific models/hooks. GitHub Copilot CLI uses `~/.copilot/copilo
 The unscoped sync checks these six hosts plus the Antigravity reference and Codex subagent block.
 Codex's `config.toml` custom instruction string is a short routing note, not a repeated rule list.
 
-See [review and decisions](review-2026-10-01.md) and [complete source crosswalk](rule-crosswalk-2026-10-01.csv).
+See [review and decisions](archive/review-2026-10-01.md) and [complete source crosswalk](rule-crosswalk-2026-10-01.csv).
 [Cursor paste text](cursor-user-rules.txt) is a generated delivery snapshot, not a live synced Cursor
 setting. In Cursor use Customize → Rules → User Rules and verify a fresh Agent chat. Refresh that
 snapshot from `core.md` before a future paste. VS Code's installed Codex extension uses Codex rules;

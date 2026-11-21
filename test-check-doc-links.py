@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Offline test for check-doc-links.py. Run: python test-check-doc-links.py"""
+import importlib.util, io, contextlib, tempfile, unittest
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location('cdl', Path(__file__).with_name('check-doc-links.py'))
+cdl = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cdl)
+
+
+def run(args):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = cdl.main(args)
+    return code, out.getvalue()
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / 'scripts').mkdir()
+        (self.root / 'scripts' / 'ok.py').write_text('print(1)')
+        (self.root / 'other.md').write_text('hi')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def doc(self, text):
+        p = self.root / 'doc.md'
+        p.write_text(text, encoding='utf-8')
+        return str(p)
+
+    def test_clean_doc_passes(self):
+        d = self.doc(f"See [other](other.md) and `python scripts/ok.py` and `{self.root}`.\n")
+        code, out = run([d])
+        self.assertEqual(code, 0, out)
+
+    def test_dead_link_path_and_command(self):
+        d = self.doc("[x](gone.md)\nRun `python scripts/missing.py`.\nSee C:\\no\\such\\folder\\file.txt now.\n")
+        code, out = run([d, '--json'])
+        self.assertEqual(code, 1)
+        kinds = sorted(r['kind'] for r in __import__('json').loads(out))
+        self.assertEqual(kinds, ['dead-command', 'dead-link', 'dead-path'])
+
+    def test_placeholders_and_history_skipped(self):
+        d = self.doc("Save to C:\\Backups\\claude-work\\<task>\\x.md and C:\\logs\\*.log\n"
+                     "The old path C:\\gone\\before.txt was removed.\n")
+        self.assertEqual(run([d])[0], 0)
+
+    def test_onedrive_instruction_flagged_but_negation_ok(self):
+        d = self.doc("Save working files to OneDrive.\nNever write working files to OneDrive.\n")
+        code, out = run([d, '--onedrive', '--json'])
+        res = __import__('json').loads(out)
+        self.assertEqual([r['line'] for r in res], [1])
+
+    def test_allowlist(self):
+        d = self.doc("See C:\\gone\\x.txt\n")
+        a = self.root / 'allow.txt'
+        a.write_text('C:\\gone\\x.txt\n')
+        self.assertEqual(run([d, '--allow', str(a)])[0], 0)
+
+    def test_no_args_is_usage_error(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cdl.main([]), 2)
+
+    def test_history_words_like_archive_no_longer_hide_dead_links(self):
+        d = self.doc("See [r](archive/nope.md) until later and `python scripts/gone.py`.\nThe old file C:\\gone\\was.txt was removed.\n")
+        code, out = run([d, '--json'])
+        kinds = sorted(r['kind'] for r in __import__('json').loads(out))
+        self.assertEqual(kinds, ['dead-command', 'dead-link'])
+
+    def test_missing_list_or_allow_file_is_usage_error(self):
+        d = self.doc('x')
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cdl.main([d, '--allow', str(self.root / 'nope.txt')]), 2)
+            self.assertEqual(cdl.main(['--list', str(self.root / 'nope.txt')]), 2)
+
+    def test_folder_named_like_a_document_is_ignored(self):
+        (self.root / 'sub').mkdir()
+        (self.root / 'sub' / 'x.md').mkdir()
+        (self.root / 'sub' / 'ok.md').write_text('fine')
+        self.assertEqual(run([str(self.root / 'sub')])[0], 0)
+
+    def test_scoped_allow_applies_to_one_document_only(self):
+        a = self.root / 'a.md'
+        b = self.root / 'b.md'
+        a.write_text('See C:\\gone\\x.txt\n')
+        b.write_text('See C:\\gone\\x.txt\n')
+        al = self.root / 'allow.txt'
+        al.write_text('# comment\na.md::C:\\gone\\x.txt\n')
+        code, out = run([str(a), str(b), '--allow', str(al), '--json'])
+        docs = [Path(r['doc']).name for r in __import__('json').loads(out)]
+        self.assertEqual(docs, ['b.md'])
+
+    def test_path_with_spaces(self):
+        (self.root / 'Program Files').mkdir()
+        d = self.doc(f"Tool at {self.root}{chr(92)}Program Files is here.\n")
+        self.assertEqual(run([d])[0], 0)
+
+    def test_result_does_not_depend_on_current_folder(self):
+        import os
+        d = self.doc('See [x](scripts/ok.py)\n')  # resolves from the document's folder, not from cwd
+        old = os.getcwd()
+        os.chdir(tempfile.gettempdir())
+        try:
+            self.assertEqual(run([d])[0], 0)
+        finally:
+            os.chdir(old)
+
+if __name__ == '__main__':
+    unittest.main()
