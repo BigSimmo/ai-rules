@@ -68,6 +68,12 @@ class T(unittest.TestCase):
         code, area, _ = self.run_it()
         self.assertEqual((code, area["state"]), (1, "amber"))
 
+    def test_failed_review_check_is_amber_not_green(self):
+        self.roots.write_text("not json", encoding="utf-8")
+        code, area, _ = self.run_it()
+        self.assertEqual((code, area["state"]), (1, "amber"), area)
+        self.assertIn("did not run", area["line"])
+
 
 if __name__ == "__main__":
     unittest.main()

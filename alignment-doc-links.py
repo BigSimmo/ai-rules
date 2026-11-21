@@ -44,18 +44,28 @@ def main():
     stale = [r for r in res if r["kind"] == "warn-stale-wording"]
     warns = [r for r in res if r["kind"].startswith("warn-") and r["kind"] != "warn-stale-wording"]
     overdue = []
+    mapfail = False
     mapper = RULES / "doc-map.py"
     if mapper.exists():
         tmp = Path(tempfile.gettempdir()) / f"doc-map-alignment-{os.getpid()}.csv"
         margs = [str(mapper), str(tmp)]
         if os.environ.get("DOC_MAP_ROOTS"):
             margs += ["--roots", os.environ["DOC_MAP_ROOTS"]]
-        c2, o2, e2 = run(margs)
-        if c2 == 0 and tmp.exists():
-            for row in csv.DictReader(open(tmp, encoding="utf-8")):
-                if "review overdue" in row["problems"]:
-                    overdue.append((row["path"], row["review_by"], row["owner"]))
+        try:
+            c2, o2, e2 = run(margs)
+            if c2 == 0 and tmp.exists():
+                with open(tmp, encoding="utf-8", newline="") as fh:
+                    for row in csv.DictReader(fh):
+                        if "review overdue" in row["problems"]:
+                            overdue.append((row["path"], row["review_by"], row["owner"]))
+            else:
+                mapfail = True
+        except Exception:
+            mapfail = True
+        finally:
             tmp.unlink(missing_ok=True)
+    else:
+        mapfail = True
     parts = []
     if dead:
         parts.append(f"{len(dead)} dead reference(s), first {Path(dead[0]['doc']).name}:{dead[0]['line']}")
@@ -63,9 +73,11 @@ def main():
         parts.append(f"{len(stale)} stale wording line(s)")
     if overdue:
         parts.append(f"{len(overdue)} document(s) past review-by")
+    if mapfail:
+        parts.append("review-by check did not run")
     if warns:
         parts.append(f"{len(warns)} status-claim warning(s)")
-    state = "red" if dead else ("amber" if (stale or overdue) else "green")
+    state = "red" if dead else ("amber" if (stale or overdue or mapfail) else "green")
     line = "; ".join(parts) if parts else "all key documents resolve; no document past its review-by date"
     return finish(state, line, overdue)
 

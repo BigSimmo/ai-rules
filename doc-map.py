@@ -15,7 +15,7 @@ EXT = {".md", ".txt"}
 NAMES_ROOT_ONLY = {"AGENTS.md", "SOUL.md", "CLAUDE.md", "GEMINI.md", "MEMORY.md", "README.md", "copilot-instructions.md"}
 SKIP_NAME = re.compile(r"^(CHANGELOG|LICENSE|history|daily-rules-check)", re.I)
 
-V8 = [  # (pattern, note) contradictions with plan v8 section 2 / amendments
+V8 = [  # (pattern, note) contradictions with the current estate plan (v9) and its amendments
     (re.compile(r"curated-save-only", re.I), "mentions curated-save-only (retired lifecycle writer per CLAUDE.md/D32): check if described as active"),
     (re.compile(r"\bquestions\b.{0,40}profile|profile.{0,40}\bquestions\b", re.I), "mentions the `questions` Hermes profile (archived, D18)"),
     (re.compile(r"OpenRouter", re.I), "mentions OpenRouter (D12: no OpenRouter, MiniMax only)"),
@@ -103,7 +103,7 @@ def add(p, owner):
             flags.append(f"{k} line {n}: {ref}")
     for rx, note in V8:
         if rx.search(text):
-            flags.append("v8 check: " + note)
+            flags.append("plan check: " + note)
     if STATUS.search(text) and gen != "generated":
         flags.append("status-style claims (should point at a live command)")
     k = kind_of(p, owner)
@@ -154,7 +154,10 @@ for label, d, owner in [
         rows.append([str(d), "skill index", f"{label}: {n} skills", owner, "mixed (copies from ai-rules skills or vendor)",
                      datetime.datetime.fromtimestamp(newest).strftime("%Y-%m-%d %H:%M"), n, "", ""])
 
-out = Path([a for a in sys.argv[1:] if not a.startswith("--") and a != sys.argv[sys.argv.index("--roots") + 1 if "--roots" in sys.argv else 0]][0])
+_pos = [a for a in sys.argv[1:] if not a.startswith("--") and a != (sys.argv[sys.argv.index("--roots") + 1] if "--roots" in sys.argv else None)]
+if not _pos:
+    sys.exit("usage: python doc-map.py OUT.csv [--roots FILE]")
+out = Path(_pos[0])
 with out.open("w", newline="", encoding="utf-8") as f:
     w = csv.writer(f)
     w.writerow(["path", "kind", "what_it_is", "owner", "generated_or_hand_written", "last_changed", "size_bytes_or_count", "problems", "review_by"])
