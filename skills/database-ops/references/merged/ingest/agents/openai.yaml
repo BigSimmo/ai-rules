@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ingest"
+  short_description: "Triage and verify Database document ingestion, extraction, qu..."
+  default_prompt: "Use $ingest for this task."

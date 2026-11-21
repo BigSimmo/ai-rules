@@ -1,0 +1,4 @@
+interface:
+  display_name: "Dependencies"
+  short_description: "Maintain Database dependencies safely by checking compatible ..."
+  default_prompt: "Use $dependencies for this task."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Task"
+  short_description: "Manage Database task lifecycle transitions safely, including ..."
+  default_prompt: "Use $task for this task."

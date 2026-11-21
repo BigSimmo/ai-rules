@@ -1,0 +1,4 @@
+interface:
+  display_name: "Fix"
+  short_description: "Diagnose and repair a local Database verification failure usi..."
+  default_prompt: "Use $fix for this task."

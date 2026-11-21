@@ -1,0 +1,4 @@
+interface:
+  display_name: "Run"
+  short_description: "Start or verify the correct local Database application with r..."
+  default_prompt: "Use $run for this task."

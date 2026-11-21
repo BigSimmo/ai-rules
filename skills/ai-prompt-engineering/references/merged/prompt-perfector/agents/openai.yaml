@@ -1,0 +1,4 @@
+interface:
+  display_name: "Prompt Perfector"
+  short_description: "Refine or evaluate LLM and agent prompts while preserving int..."
+  default_prompt: "Use $prompt-perfector for this task."

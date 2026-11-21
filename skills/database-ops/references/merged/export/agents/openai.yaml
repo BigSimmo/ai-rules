@@ -1,0 +1,4 @@
+interface:
+  display_name: "Export"
+  short_description: "Create a review-safe Database codebase archive with a manifes..."
+  default_prompt: "Use $export for this task."

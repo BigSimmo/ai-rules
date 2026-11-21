@@ -1,0 +1,4 @@
+interface:
+  display_name: "Reindex"
+  short_description: "Plan and verify Database index generations, backfills, promot..."
+  default_prompt: "Use $reindex for this task."

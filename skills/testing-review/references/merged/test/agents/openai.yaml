@@ -1,0 +1,4 @@
+interface:
+  display_name: "Test"
+  short_description: "Choose and run the smallest relevant local Database test, rep..."
+  default_prompt: "Use $test for this task."

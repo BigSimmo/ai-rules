@@ -161,17 +161,24 @@ if (-not $CheckOnly) {
 
 if ($problems.Count -and -not $CheckOnly -and -not $NoNotification) {
   $n = $null
+  $message = $problems -join "`n"
   try {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $n = New-Object System.Windows.Forms.NotifyIcon
     $n.Icon = [System.Drawing.SystemIcons]::Warning
     $n.Visible = $true
-    $message = $problems -join "`n"
-    if ($message.Length -gt 250) { $message = $message.Substring(0, 247) + '...' }
-    $n.ShowBalloonTip(15000, 'AI rules need attention', $message + "`nLog: $log", 'Warning')
+    $balloonMessage = if ($message.Length -gt 250) { $message.Substring(0, 247) + '...' } else { $message }
+    $n.ShowBalloonTip(15000, 'AI rules need attention', $balloonMessage + "`nLog: $log", 'Warning')
     Start-Sleep -Seconds 16
   } catch { $problems += 'Windows notification could not be shown; inspect the check result/log' }
   finally { if ($null -ne $n) { $n.Dispose() } }
+
+  $notify = 'C:\Users\joshs\AppData\Local\hermes\pc-control\notify-josh.ps1'
+  if (Test-Path -LiteralPath $notify) {
+    try {
+      & $notify ('AI rules check found ' + $problems.Count + ' problem(s): ' + $message + ' | Log: ' + $log) | Out-Null
+    } catch { }
+  }
 }
 [pscustomobject]@{
   Status = if ($problems.Count) { 'ATTENTION' } else { 'ok' }

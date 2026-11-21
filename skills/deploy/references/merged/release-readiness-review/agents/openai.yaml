@@ -1,0 +1,4 @@
+interface:
+  display_name: "Release Readiness Review"
+  short_description: "Reviews build validation, linting/type-checking, target datab..."
+  default_prompt: "Use $release-readiness-review for this task."

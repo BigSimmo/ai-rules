@@ -1,0 +1,4 @@
+interface:
+  display_name: "Skills"
+  short_description: "List every unique Database-specific skill with a clear explan..."
+  default_prompt: "Use $skills for this task."

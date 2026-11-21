@@ -1,0 +1,4 @@
+interface:
+  display_name: "Plan"
+  short_description: "Plan safe risk-scoped Database work by inspecting the current..."
+  default_prompt: "Use $plan for this task."

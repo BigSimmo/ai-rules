@@ -1,0 +1,4 @@
+interface:
+  display_name: "Testing Review"
+  short_description: "Reviews unit/integration/E2E coverage, checks for fragile/fla..."
+  default_prompt: "Use $testing-review for this task."

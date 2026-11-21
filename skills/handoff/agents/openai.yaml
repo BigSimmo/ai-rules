@@ -1,0 +1,4 @@
+interface:
+  display_name: "Handoff"
+  short_description: "Safely commit, verify, and push completed work on a feature b..."
+  default_prompt: "Use $handoff for this task."

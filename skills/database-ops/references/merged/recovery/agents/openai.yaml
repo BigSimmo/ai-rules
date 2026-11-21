@@ -1,0 +1,4 @@
+interface:
+  display_name: "Recovery"
+  short_description: "Plan Database restore, rollback, queue recovery, reconciliati..."
+  default_prompt: "Use $recovery for this task."

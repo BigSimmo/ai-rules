@@ -1,0 +1,4 @@
+interface:
+  display_name: "Access"
+  short_description: "Verify Database authentication, authorization, ownership, ten..."
+  default_prompt: "Use $access for this task."

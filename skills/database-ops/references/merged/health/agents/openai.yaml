@@ -1,0 +1,4 @@
+interface:
+  display_name: "Health"
+  short_description: "Assess local Database repository health quickly with offline ..."
+  default_prompt: "Use $health for this task."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Code Quality Review"
+  short_description: "Reviews code quality, naming structures, control flow pattern..."
+  default_prompt: "Use $code-quality-review for this task."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Migrate"
+  short_description: "Review and prepare Database schema migrations for safety, rev..."
+  default_prompt: "Use $migrate for this task."

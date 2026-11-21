@@ -1,0 +1,4 @@
+interface:
+  display_name: "Gates"
+  short_description: "Pick the smallest correct verification gate for a change in t..."
+  default_prompt: "Use $gates for this task."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Repo Auditor"
+  short_description: "Reviews module dependencies, broken imports, unused files, an..."
+  default_prompt: "Use $repo-auditor for this task."

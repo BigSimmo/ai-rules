@@ -1,0 +1,4 @@
+interface:
+  display_name: "Generative Ui"
+  short_description: "How to render rich interactive HTML widgets inline in the cha..."
+  default_prompt: "Use $generative_ui for this task."

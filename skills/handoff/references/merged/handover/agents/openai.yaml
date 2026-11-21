@@ -1,0 +1,4 @@
+interface:
+  display_name: "Handover"
+  short_description: "Prepare a concise evidence-backed Database handover without a..."
+  default_prompt: "Use $handover for this task."
