@@ -383,7 +383,7 @@ console.log('\n== Memory (offline commissioning metadata only; no credential or 
     const claudePluginHooks = claudeSm?.installPath ? metadata(`${claudeSm.installPath}/hooks/hooks.json`) : null;
     check('memory','claude: the active plugin loads the reviewed privacy module on each transport path',
       Boolean(claudeSm?.installPath && usesPrivacyModule(path.join(claudeSm.installPath, 'hooks'), 'lib/privacy.js',
-        ['session-start.js', 'recall-directive.js', 'capture.js', 'mcp-proxy.js'])));
+        ['session-start.js', 'recall-directive.js', 'capture.js', 'recall-approve.js', 'mcp-proxy.js'])));
     check('memory','claude: official supermemory plugin is enabled and hooks installed',
       Boolean(claudeSettings.enabledPlugins?.['supermemory@supermemory-plugins'] === true &&
         claudePluginHooks?.hooks?.SessionStart?.length === 1 &&
