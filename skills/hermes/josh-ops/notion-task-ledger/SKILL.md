@@ -135,6 +135,10 @@ emphasis and backticks, collapse whitespace, compare case-insensitively.
 - **Source reference is one key, never prose:** a Crosswalk task id, `needs-josh:<date>-<lane>-<n>`, `estate:<lane>-<n>`, or `v9:<line>` for a plan line. Match existing rows by that key first, then by normalised title; one row per plan line.
 - **Evidence is a path, link or receipt id**, never a pasted log. No secrets, tokens, patient names or mailbox content in any title or body: titles are searched by every agent.
 - **Read-back rule:** after every write, re-fetch the row and check Status, Owner, Project and the key fields match what you wrote; report a mismatch instead of writing again. A `needs-josh.md` line is closed in the file first, then the row is updated.
+- **Direction is files to Notion:** `lanes\needs-josh.md`, the lane boards and the plan lines are the working record; the ledger follows them, never the reverse. If they disagree, the file wins and the row is corrected.
+- **Only the row's owner updates it**, one exact row at a time, then reads it back. A multi-day Crosswalk task has one row (Source reference = its id).
+- **Do not open Josh's clinical or personal pages, and do not use Notion custom agents** (they use credits).
+- **Weekly check (read only, report counts to the coordinator, change nothing):** open rows whose Owner is empty, starts "Unassigned" or "Suggested", or contains "+", ";" or "/"; open rows with no Source reference older than 7 days.
 
 ## Find before you write
 
