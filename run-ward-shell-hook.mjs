@@ -62,7 +62,8 @@ function emit(event, { deny, ask, context } = {}) {
 
 async function main() {
   const [target, hostArg] = process.argv.slice(2);
-  const raw = readFileSync(0, "utf8");
+  // A leading byte-order mark would make the input unreadable, and the mail check would be skipped (lane B, 22 Nov).
+  const raw = readFileSync(0, "utf8").replace(/^﻿/, "");
   // Guard decisions inspect executable source rather than infer safety from whole-payload size.
   // Literal file content may be large; an oversized executable request must not skip inspection.
   if (!["guard", "protect-ward-flow"].includes(target) && Buffer.byteLength(raw) > 32 * 1024 * 1024) return;
@@ -87,6 +88,13 @@ async function main() {
     if (/^(?:Write|Edit|MultiEdit|NotebookEdit)$/.test(String(payload?.tool_name ?? ""))) {
       const guarded = guardFileDecision(raw);
       return guarded ? emit("PreToolUse", gate(guarded.reason)) : undefined;
+    }
+    // Lane Q, 22 Nov 2026: the shared mail guard runs here, in the same fail-closed process, for both hosts.
+    // Claude Code asks Josh (refuses in bypass mode); Codex cannot ask, so it refuses. Hard lines H1/H2.
+    if (/^mcp__/.test(String(payload?.tool_name ?? ""))) {
+      const { mailDecision } = await import("./mail-guard.mjs");
+      const mail = mailDecision(payload, { refused: hostName !== "claude" || bypass });
+      if (mail) return emit("PreToolUse", hostName === "claude" && !bypass ? { ask: mail.message } : { deny: mail.message });
     }
     const protectDeny = protectDecision(raw);
     if (protectDeny) return emit("PreToolUse", { deny: protectDeny });

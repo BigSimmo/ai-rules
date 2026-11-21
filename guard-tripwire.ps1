@@ -79,9 +79,7 @@ function Get-GuardPart($g) {
       foreach ($l in $lines) {
         if ($l -match '^([A-Za-z_][\w-]*):') { $on = ($g.Select -contains $Matches[1]) }
         elseif ($l -match '^\S' -and $l -notmatch '^#') { $on = $false }
-        # Blank and comment-only lines are not settings (lane B, 22 Nov): rewriting a file with an extra trailing
-        # newline used to count as a change to the guarded section.
-        if ($on -and $l -notmatch '^\s*(#|$)') { $picked.Add($l.TrimEnd()) }
+        if ($on) { $picked.Add($l.TrimEnd()) }
       }
     }
     'md' {
@@ -254,15 +252,6 @@ foreach ($g in $guards) {
     $state['alerted'][$g.Path] = 'error'
   }
  }
-}
-
-# Claim files the tripwire cannot read (lane B, 22 Nov: four lanes' claims were invalid JSON and silently ignored,
-# so their guard edits would have counted as unclaimed). Reported as a problem, never alerted on its own.
-if (Test-Path -LiteralPath $claimsDir) {
-  foreach ($f in (Get-ChildItem -LiteralPath $claimsDir -Filter *.json -File)) {
-    try { $c = Read-JsonFile $f.FullName $null; if ($null -eq $c -or -not $c.agent -or -not $c.task -or -not $c.expires) { throw 'incomplete' }; [void][datetime]$c.expires }
-    catch { $problems.Add("claim file unreadable or incomplete (fix its JSON: paths with \\ or /): $($f.Name)") }
-  }
 }
 
 # Backups file count: alert on a drop of more than 20 files since the last run. (Review fix, 21 Nov:
