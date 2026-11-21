@@ -127,6 +127,17 @@ class Alignment(unittest.TestCase):
         st2 = {a['area']: a['state'] for a in r2['areas']}
         self.assertEqual((st2['skills'], st2['rules_sync']), ('red', 'red'))
 
+    def test_failing_sync_with_no_differs_lines_stays_red(self):
+        self.all_external()
+        r = al.aggregate(self.dir, True, runner(sync_check=1, sync_out='bash: command not found' + NL), NOW)
+        self.assertEqual([x['state'] for x in r['areas'] if x['area'] == 'rules_sync'], ['red'])
+
+    def test_a_non_skill_file_with_skills_in_its_name_is_not_treated_as_a_skill_copy(self):
+        self.all_external()
+        rn = runner(sync_check=1, sync_out='DIFFERS   C:/h/.claude/skills-notes.md' + NL, skills_check=1, skills_out='SKILL CONFLICT   x: a differs' + NL)
+        r = al.aggregate(self.dir, True, rn, NOW)
+        self.assertEqual([x['state'] for x in r['areas'] if x['area'] == 'rules_sync'], ['red'])
+
     def test_unusable_result_folder_raises_instead_of_silently_passing(self):
         self.all_external()
         blocker = self.dir / 'afile'; blocker.write_text('x')
