@@ -498,9 +498,12 @@ function writeTargets(stmt, shell) {
   if (CODE_WRITE.test(stmt) || GIT_REWRITE.test(stmt)) targets.push(...(stmt.match(EMBEDDED_PATH) ?? []), ...segments(stmt, shell).flat());
   return targets.filter(t => typeof t === 'string' && t);
 }
+// Accepting a change, re-baselining or pausing the tripwire is Josh's decision (lane B review, 21 Nov 2026).
+const TRIPWIRE_CONTROL = /guard-tripwire(?:\.ps1)?\b[^;&|\n]*\s-(?:Accept|Init|PauseHours)\b/i;
 export function guardShellDecision(command, shell, cwd) {
   if (typeof command !== 'string' || !command) return null;
   for (const stmt of statements(command, shell)) {
+    if (TRIPWIRE_CONTROL.test(stmt)) return 'the tripwire baseline or pause (guard-tripwire.ps1 -Accept, -Init or -PauseHours)';
     const cleaned = stmt.replace(HARMLESS_REDIRECT, ' ');
     for (const t of writeTargets(cleaned, shell)) {
       if (GUARD_NAMES.test(` ${t}`)) return t;

@@ -106,8 +106,10 @@ function Get-LiveClaim([string]$path) {
       $c = Read-JsonFile $f.FullName $null
       if ($null -eq $c -or [string]::IsNullOrWhiteSpace($c.agent) -or [string]::IsNullOrWhiteSpace($c.task)) { continue }
       $exp = [datetime]$c.expires
-      # A claim lasts 48 hours at most, whatever it says.
-      if ($exp -lt (Get-Date) -or $exp -gt $f.LastWriteTime.AddHours(48)) { continue }
+      # A claim lasts 12 hours at most from when its file was first made, whatever it says (lane B review,
+      # 21 Nov 2026: was 48 hours from the last save, so re-saving a claim renewed it for ever).
+      $born = if ($f.CreationTime -lt $f.LastWriteTime) { $f.CreationTime } else { $f.LastWriteTime }
+      if ($exp -lt (Get-Date) -or (Get-Date) -gt $born.AddHours(12)) { continue }
       foreach ($p in @($c.paths)) { if ($p -and ($p -replace '/', '\') -ieq $path) { return $c } }
     } catch { continue }
   }
@@ -252,7 +254,20 @@ try {
     $problems.Add("Backups file count fell from $last to $count")
     if (-not $paused) { Send-TripAlert 'RED' "Backups file count fell from $last to $count." 'Nothing restored automatically.' 'Check what was deleted before the next offsite copy.' }
   }
-  if (-not $ReportOnly) { $state['backupsCount'] = $count }
+  # Slow leaks (lane B review): also compare with the highest count seen in the last 24 hours, so 20 files
+  # every 15 minutes is noticed. One alert per peak; the peak restarts once a day.
+  $peak = 0; if ($state.ContainsKey('backupsPeak')) { $peak = [int]$state['backupsPeak'] }
+  $peakAt = $null; if ($state['backupsPeakSince']) { try { $peakAt = [datetime]$state['backupsPeakSince'] } catch {} }
+  if (-not $peakAt -or $peakAt -lt (Get-Date).AddHours(-24)) { $peak = $count; $peakAt = Get-Date; $state['alerted'].Remove('backups-peak') | Out-Null }
+  if ($count -gt $peak -or ($last - $count) -gt 20) { $peak = $count }  # a drop already alerted above starts a new peak
+  if (($peak - $count) -gt 20 -and ($last - $count) -le 20) {
+    $problems.Add("Backups file count is $count, down from $peak earlier today")
+    if (-not $paused -and $state['alerted']['backups-peak'] -ne "$peak") {
+      Send-TripAlert 'RED' "Backups file count is $count, down $($peak - $count) from $peak earlier today (small steps)." 'Nothing restored automatically.' 'Check what was deleted before the next offsite copy.'
+      if (-not $ReportOnly) { $state['alerted']['backups-peak'] = "$peak" }
+    }
+  }
+  if (-not $ReportOnly) { $state['backupsCount'] = $count; $state['backupsPeak'] = $peak; $state['backupsPeakSince'] = $peakAt.ToString('s') }
 } catch { $problems.Add('Backups file count could not be read') }
 
 if (-not $ReportOnly) {
