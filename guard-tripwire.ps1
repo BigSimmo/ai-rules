@@ -116,8 +116,13 @@ function Get-LiveClaim([string]$path) {
   $null
 }
 
+# Message shape (lane J format, 22 Nov 2026): "<RED|AMBER|OK>: <what>. Where: ... Since: ... What to do: ...", under 400 characters.
+function Format-TripText([string]$colour, [string]$what, [string]$next) {
+  if ($what.Length -gt 230) { $what = $what.Substring(0, 227) + '...' }
+  "${colour}: $($what.TrimEnd('.')). Where: guard tripwire on the PC. Since: $(Get-Date -Format 'HH:mm'). What to do: $next"
+}
 function Send-TripAlert([string]$colour, [string]$what, [string]$did, [string]$next) {
-  $text = "$colour guard tripwire`n$what`n$did $next"
+  $text = Format-TripText $colour "$($what.TrimEnd('.')). $did" $next
   Write-TripLog ("ALERT " + ($text -replace "`n", ' | '))
   if ($NoNotification -or $ReportOnly) { return }
   if (Test-Path -LiteralPath $Notifier) { try { & $Notifier $text | Out-Null } catch { Write-TripLog 'alert could not be queued' } }
@@ -135,7 +140,7 @@ function Send-ControlAlert([string]$what) {
   Write-TripLog ("ALERT CONTROL " + $what)
   $n = if ($liveRoot) { 'C:\Users\joshs\AppData\Local\hermes\pc-control\notify-josh.ps1' } else { $Notifier }
   if (-not $liveRoot -and $NoNotification) { return }
-  if (Test-Path -LiteralPath $n) { try { & $n "AMBER guard tripwire`n$what`nIf this was not you or approved by you, reply to Claude Code or Hermes." | Out-Null } catch { Write-TripLog 'control alert could not be queued' } }
+  if (Test-Path -LiteralPath $n) { try { & $n (Format-TripText 'AMBER' $what 'nothing if you did or approved this; otherwise reply to Claude Code or Hermes.') | Out-Null } catch { Write-TripLog 'control alert could not be queued' } }
 }
 
 # Review fix: the guard list is checked against its own baseline BEFORE it is trusted. An unclaimed
