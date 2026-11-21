@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "note": "Skills delivered from this repository by sync_delivery.py (scope skills, also part of the all-tool sync). Update only: a target that does not exist is skipped (skill_install.py creates). A target that differs from the repository and is not the last-delivered copy or a listed earlier approved version is a CONFLICT: reported, never overwritten. Only SKILL.md is compared.",
+  "skills": [
+    {
+      "name": "supermemory-context",
+      "source": "skills/supermemory-context/SKILL.md",
+      "targets": [
+        ".agents/skills/supermemory-context/SKILL.md",
+        ".claude/skills/supermemory-context/SKILL.md",
+        ".codex/skills/supermemory-context/SKILL.md",
+        ".gemini/config/skills/supermemory-context/SKILL.md",
+        "AppData/Local/hermes/skills/supermemory-context/SKILL.md"
+      ],
+      "known_previous_sha256": [
+        "4c0b88d1169433f797829def47858655aece49c9f665679b02d9324265fedde3"
+      ]
+    },
+    {
+      "name": "archive",
+      "source": "skills/archive/SKILL.md",
+      "targets": [
+        ".claude/skills/archive/SKILL.md",
+        ".codex/skills/archive/SKILL.md"
+      ],
+      "known_previous_sha256": []
+    }
+  ]
+}
