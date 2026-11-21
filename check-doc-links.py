@@ -55,8 +55,9 @@ HOME_DOTDIRS = ('.claude/', '.codex/', '.gemini/', '.grok/', '.copilot/', '.conf
 def apply_maps(p):
     norm = p.replace('\\', '/')
     for frm, to in MAPS:
-        if norm.lower().startswith(frm.lower()):
-            return to + norm[len(frm):]
+        f = frm.rstrip('/')
+        if norm.lower().startswith(f.lower()) and (len(norm) == len(f) or norm[len(f)] == '/'):
+            return to + norm[len(f):]
     return p
 
 
@@ -141,7 +142,7 @@ def skill_front(text):
 
 def scan_skills(roots):
     """Returns (where, kind, detail). Skips Claude's session-synced copies and non-skill sub-folders."""
-    problems, seen = [], {}
+    problems, seen, real_seen = [], {}, set()
     for root in roots:
         r = Path(root)
         if not r.is_dir():
@@ -155,6 +156,10 @@ def scan_skills(roots):
         for f in files:
             if any(part.startswith('.') or part in ('references', 'merged') for part in f.relative_to(r).parts[:-1]):
                 continue
+            rp = os.path.realpath(f)
+            if rp in real_seen:
+                continue  # same file reached through a junction or symlink: one skill, two names
+            real_seen.add(rp)
             try:
                 raw = f.read_bytes()
             except OSError as e:
@@ -179,7 +184,7 @@ def scan_skills(roots):
 
 
 def collect(paths):
-    docs = []
+    docs, real = [], set()
     for p in paths:
         q = Path(p)
         if q.is_dir():
@@ -188,7 +193,14 @@ def collect(paths):
             docs.append(q)
         else:
             docs.append(q)  # reported as unreadable
-    return docs
+    out = []
+    for d in docs:
+        rp = os.path.realpath(d)
+        if rp in real:
+            continue  # junction or symlink alias of a document already listed
+        real.add(rp)
+        out.append(d)
+    return out
 
 
 def main(argv=None):
@@ -207,6 +219,7 @@ def main(argv=None):
         sys.stdout.reconfigure(errors='replace')
     except Exception:
         pass
+    MAPS.clear()
     for m in a.map:
         frm, sep, to = m.partition('=')
         if not sep or not frm:
@@ -232,7 +245,7 @@ def main(argv=None):
             return 2
     if a.skills:
         res = [{'doc': w, 'line': 0, 'kind': k, 'ref': d, 'context': ''} for w, k, d in scan_skills(paths)
-               if f'skill::{Path(w).parent.name if Path(w).name == "SKILL.md" else Path(w).name}' not in allow]
+               if f'skill::{Path(w).parent.name if Path(w).name == "SKILL.md" else Path(w).name}::{k}' not in allow]
         if a.json:
             print(json.dumps(res, indent=2))
         else:
