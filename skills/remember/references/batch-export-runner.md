@@ -4,6 +4,8 @@ Load this reference whenever `/remember` is run against a ChatGPT export, transc
 
 **Work mail first:** if an export or transcript contains work-mailbox (WA Health) mail or patient content, the work-mail clause in `SKILL.md` governs every step here: never save that content, its attachments or a paraphrase of it to any destination; "when in doubt, save it" and attachment extraction never apply to it.
 
+**Standing limits govern every batch too:** the limits in `SKILL.md` apply to each run over an export: one verified namespace per run (items belonging to other projects, `josh_preferences` items and Prompt Vault index cards for another namespace are listed as `pending`, never written), and at most 1–5 facts in cloud/dot sessions. "When in doubt, save it" and "never compress into omnibus notes" below never override these limits.
+
 ## 1. Indexing, Chronology, and Resuming
 - Index the supplied export once, **read-only**, using per-line fault-tolerant JSONL parsing (`try/except` per line) so a single malformed line in a transcript never aborts the file. Count the unique conversations actually found.
 - **Extract and sort by conversation event timestamps (`create_time` / `update_time`)**: knowing the chronological order across the archive prevents older chats from overwriting or polluting newer decisions.
