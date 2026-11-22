@@ -37,7 +37,7 @@ Josh, and **cloud Hermes (Insurgent Hologram), his master controller**. Cloud He
 - **Rules stay short.** This core stays under about 5,500 characters; a new rule replaces or merges an old one.
 
 ## Standing decisions (Josh, 21 Nov 2026)
-- **Merging:** agents may merge their own pull requests once checks pass and a second agent approved the exact commit; never a merge that deploys; accepting a guard change stays Josh's.
+- **Merging:** agents may merge their own pull requests once checks pass and a second agent approved the exact commit. Exceptions stay Josh's: a deploying merge, and accepting a guard change.
 - **Money:** Supermemory has no cap set by us (plan limit applies); up to US$10 a month each for Composio and Crosswalk; Browser Use $5 a week; MiniMax is the only paid model fallback.
 - **Roles:** core four in order: Hermes Cloud (coordinator), Hermes local (backup coordinator), OpenClaw and Codex (core workers); others link to the core.
 - **Tasks:** Notion is the ledger; Crosswalk `joshagentshq` is the short-term board.
@@ -129,7 +129,7 @@ This explicitly public selection is maintained separately from the private core/
 
 ## Standing decisions
 
-- **Merging:** an agent may merge its own pull requests after checks pass and a second agent approved the exact commit; never a merge that deploys; accepting a change to a guard stays the owner's.
+- **Merging:** an agent may merge its own pull requests after checks pass and a second agent approved the exact commit. Exceptions stay the owner's: a deploying merge, and accepting a change to a guard.
 - **Money:** spend only within the owner's standing monthly or weekly allowances for each service; one named paid model fallback exists and no other. Never change billing.
 - **Roles and tasks:** one coordinator agent directs the others, with a backup coordinator; the rest are workers or link to the core. One task ledger holds long-running work and one short-term board holds the rest.
 
