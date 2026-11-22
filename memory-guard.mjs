@@ -2,7 +2,7 @@
 // (core.md: "Deleting protected or unrecoverable work: ... memory stores"). Forgetting or deleting a memory
 // through an MCP tool asks Josh in Claude Code; a host that cannot ask (Codex, bypass mode) refuses.
 // Searching, listing, reading and saving memories pass.
-const MEMORY_SERVER = /supermemory|memory|mem0|zep|letta|cad11b2d/i;
+const MEMORY_SERVER = /supermemory|memory|mem0|(^|[-_])zep([-_]|$)|letta|cad11b2d/i; // zep as a word, not zeplin
 const DELETE_NAME = /(forget|delete|remove|purge|wipe|clear|erase)[-_]?(memor(y|ies)|documents?|spaces?|all|entities|observations|relations)?$|^(memor(y|ies)|documents?)[-_]?(delete|remove|forget|purge)$/i;
 const SLUG_DELETE = /^(SUPERMEMORY|MEM0|ZEP|LETTA)_.*(DELETE|FORGET|REMOVE|PURGE)/i;
 
@@ -19,11 +19,21 @@ export function memoryReasons(toolName, toolInput) {
     for (const s of slugs) if (typeof s === 'string' && SLUG_DELETE.test(s)) reasons.push(`${s} deletes from a memory store`);
     return reasons;
   }
-  // Lane Q's P8 cases (22 Nov): the memory server name may sit in the tool name (Codex's app proxy:
-  // codex_apps__supermemory_forget_memory); BasicMemory deletes notes; one `memory` tool may take action: forget.
+  // Lane Q's P8 cases and the PR 103 review (22 Nov): the memory server name may sit in the tool name (Codex's app
+  // proxy: codex_apps__supermemory_forget_memory); a delete verb counts as a whole word anywhere in the name
+  // (delete_all_memories, documents_delete_bulk, delete_project, delete_note); and an action-style tool counts when
+  // its action, operation or mode (trimmed; lists too) starts with a delete verb. 'clear' counts only in the name.
   const memoryish = MEMORY_SERVER.test(server) || MEMORY_SERVER.test(base);
-  if (memoryish && (DELETE_NAME.test(base) || /(forget|delete|remove|purge)[-_]?notes?$/i.test(base))) reasons.push(`${base} deletes from a memory store`);
-  else if (memoryish && /^(forget|delete|remove|purge|wipe|clear|erase)$/i.test(String(input.action ?? ''))) reasons.push(`${base} (action ${input.action}) deletes from a memory store`);
+  const VERB = /(^|[-_])(forget|delete|remove|purge|wipe|erase|reset)([-_]|$)|^(forget|delete|remove|purge|reset)[A-Z]/i;
+  if (memoryish && (DELETE_NAME.test(base) || VERB.test(base))) { reasons.push(`${base} deletes from a memory store`); return reasons; }
+  if (memoryish) {
+    const values = [];
+    const take = v => { if (typeof v === 'string') values.push(v.trim()); else if (Array.isArray(v)) v.forEach(take); };
+    for (const k of ['action', 'operation', 'mode']) take(input[k]);
+    if (Array.isArray(input.actions)) for (const a of input.actions) if (a && typeof a === 'object') for (const k of ['action', 'operation', 'mode']) take(a[k]);
+    const hit = values.find(v => /^(forget|delete|remove|purge|wipe|erase)([-_]|$)/i.test(v));
+    if (hit) reasons.push(`${base} (action ${hit}) deletes from a memory store`);
+  }
   return reasons;
 }
 
