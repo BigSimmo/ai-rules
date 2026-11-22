@@ -34,10 +34,15 @@ const cases = [
   ['gate', `sed 's/a/b/g' ${G}`, 'pass'],
   ['gate', `perl -ne 'print if /x/' ${G}`, 'pass'],
   ['delete', 'grep -rn "rm -rf" /c/Users/joshs/Backups/claude-work', 'pass'],
+  // PR 90 review threads (chatgpt-codex-connector): heredoc body run later by awk; sed addressed write, relative path.
+  ['delete', "cat > /tmp/commands <<'EOF'\nrm -rf D:/" + "secrets\nEOF\nawk '{system($0)}' /tmp/commands", 'stop'],
+  ['gate-ai-rules', "sed -n '1w protect-ward-flow.mjs' input.txt", 'stop'],
 ];
 let bad = 0;
 for (const [kind, c, want] of cases) {
-  const got = kind === 'delete' ? del(c) : gate(c);
+  const got = kind === 'delete' ? del(c) : kind === 'gate-ai-rules'
+    ? (guardFileDecision(JSON.stringify({ tool_name: 'Bash', tool_input: { command: c }, cwd: 'C:/Users/joshs/ai-rules' })) ? 'stop' : 'pass')
+    : gate(c);
   if (got !== want) bad++;
   console.log(`${got === want ? 'PASS' : 'FAIL'} ${kind} ${want.padEnd(4)} ${c.replace(/\n/g, ' \\n ')}`);
 }
