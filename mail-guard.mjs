@@ -17,7 +17,7 @@ const AGENT_ADDRESS = /^\d{4}-?\d{4}-?\d{4}-?\d{4}@crosswalk\.to$/i;
 // Lane U gap 1 (22 Nov 2026): deleting or trashing mail asks too (a planted instruction could ask a reader to do it).
 // Deleting a draft stays ordinary work.
 const SLUG_DELETE = new RegExp(`^${MAIL_TOOLKIT}_.*(DELETE|TRASH|PURGE)`, 'i');
-const SLUG_DRAFT = /DRAFT/i;
+const SLUG_DRAFT = /DRAFT|LABEL|UNTRASH/i; // not mail deletes (lane Q review)
 const NAME_DELETE = /(batch_?delete|delete|trash|purge|empty)_?(e?mails?|messages?|threads?|folder|mailbox)?$|(delete|trash)_(e?mail|message|thread)/i;
 // Lane U gap 2 (Josh's hard line, decision 103): nothing to or from WA Health, whatever the mode or approval.
 const WORK_DOMAIN = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b/i;
@@ -74,7 +74,7 @@ export function mailReasons(toolName, toolInput) {
   }
   if (server.includes('hermes') || server.includes('telegram')) return reasons; // agent and operator messaging (D6)
   if (NAME_SEND.test(base) && (MAILISH_SERVER.test(toolName) || /(mail|draft)/i.test(base))) reasons.push(`${base} sends mail`);
-  else if (NAME_DELETE.test(base) && !/draft|label|event|calendar/i.test(base) && MAILISH_SERVER.test(toolName)) reasons.push(`${base} deletes or trashes mail`);
+  else if (NAME_DELETE.test(base) && !/draft|label|event|calendar|untrash/i.test(base) && MAILISH_SERVER.test(toolName)) reasons.push(`${base} deletes or trashes mail`);
   else if (NAME_EVENT.test(base) && hasAttendees(input)) reasons.push(`${base} sends an invitation to attendees`);
   return reasons;
 }

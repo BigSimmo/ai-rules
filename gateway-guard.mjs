@@ -53,7 +53,13 @@ function stmtRefused(stmt, pid, depth) {
       .join(' ').replace(/,/g, ' ');
     return refused(inner, pid, depth + 1);
   }
-  if (p === 'hermes' && low[0] === 'gateway' && /^(restart|stop)$/.test(low[1] ?? '')) return true;
+  if (p === 'hermes') {
+    // Global options may come first: `hermes --profile default gateway restart` (lane Q review, 22 Nov).
+    const i = low.indexOf('gateway');
+    if (i >= 0 && low.slice(0, i).every(a => a.startsWith('-') || !/^(gateway|status|start)$/.test(a)) && /^(restart|stop)$/.test(low[i + 1] ?? '')) return true;
+  }
+  // Kills by name: Stop-Process -Name hermes, taskkill /IM hermes.exe (not python in general).
+  if (/^(stop-process|spps|taskkill|kill|pkill)$/.test(p) && low.some(a => /^hermes(\.exe)?$/.test(a))) return true;
   if (/^python(3(\.\d+)?)?$|^py$/.test(p) && low.includes('-m') && low.some(a => /^hermes_cli(\.main)?$/.test(a))) {
     const i = low.indexOf('gateway'); if (i >= 0 && /^(restart|stop)$/.test(low[i + 1] ?? '')) return true;
   }
@@ -65,7 +71,11 @@ function stmtRefused(stmt, pid, depth) {
 }
 
 function refused(text, pid, depth = 0) {
-  return statements(text).some(s => stmtRefused(s, pid, depth));
+  const parts = statements(text);
+  if (parts.some(s => stmtRefused(s, pid, depth))) return true;
+  // `Get-Process hermes | Stop-Process`: a hermes process lookup followed by a bare stop (lane Q review, 22 Nov).
+  const lookup = parts.findIndex(s => { const w = words(s); return w.length && /^(get-process|gps|ps)$/.test(prog(w[0])) && w.slice(1).some(a => /^hermes(\.exe)?$/i.test(unquote(a))); });
+  return lookup >= 0 && parts.slice(lookup + 1).some(s => { const w = words(s); return w.length && /^(stop-process|spps|kill)$/.test(prog(w[0])); });
 }
 
 /** Returns the refusal reason or null. `raw` is the hook's stdin JSON text. */
