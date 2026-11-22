@@ -7,6 +7,12 @@ const cases = [
   ['mcp__supermemory__delete_document', {}, 'stop'],
   ['mcp__memory__delete_entities', {}, 'stop'],
   ['mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'SUPERMEMORY_DELETE_MEMORY' }] }, 'stop'],
+  // Lane Q's P8 cases (22 Nov): proxy-routed name, BasicMemory notes, action-style tool.
+  ['mcp__codex_apps__supermemory_forget_memory', { id: 'x' }, 'stop'],
+  ['mcp__basic-memory__delete_note', { id: 'x' }, 'stop'],
+  ['mcp__supermemory__memory', { action: 'forget', id: 'x' }, 'stop'],
+  ['mcp__supermemory__memory', { action: 'add', content: 'x' }, 'pass'],
+  ['mcp__basic-memory__read_note', { id: 'x' }, 'pass'],
   ['mcp__plugin_supermemory_supermemory__search_memory', {}, 'pass'],
   ['mcp__plugin_supermemory_supermemory__add_memory', {}, 'pass'],
   ['mcp__plugin_supermemory_supermemory__list_memories', {}, 'pass'],
