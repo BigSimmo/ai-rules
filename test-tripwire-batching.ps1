@@ -40,6 +40,14 @@ $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $trip -Root $root
 Check 'case 2: blank -Accept is refused' ($o -match 'nothing accepted')
 Run @()
 Check 'case 2: and the tampered file is still restored' ([IO.File]::ReadAllText("$files\d.py") -eq "print('d.py')`n")
+# Codex review of PR 100: a listed guard whose file is missing refuses the whole batch.
+[IO.File]::WriteAllText("$files\d.py", "print('tampered 3')`n", $enc)
+Move-Item -LiteralPath "$files\c.py" -Destination "$files\c.py.away"
+$o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $trip -Root $root -BackupsRoot $bk -NoNotification -Accept "$files\d.py;$files\c.py" -ApprovedBy x 2>&1 | Out-String
+Move-Item -LiteralPath "$files\c.py.away" -Destination "$files\c.py"
+Check 'missing listed file: whole batch refused' ($o -match 'file missing \(nothing accepted\)')
+Run @()
+Check 'missing listed file: tampered d.py not blessed (restored)' ([IO.File]::ReadAllText("$files\d.py") -eq "print('d.py')`n")
 $amberBefore = Count 'ALERT AMBER'
 Run @('-PauseHours', '1')
 [IO.File]::WriteAllText("$claims\t2.json", ([ordered]@{ agent = 'pause agent'; task = 'pause test'; paths = @("$files\a.py"); expires = (Get-Date).AddHours(2).ToString('s') } | ConvertTo-Json), $enc)

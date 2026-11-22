@@ -189,6 +189,9 @@ if ($Init -or $Accept) {
   $listed = @($guards | ForEach-Object { $_.Path.ToLowerInvariant() })
   $notFound = @($wanted | Where-Object { $listed -notcontains $_ })
   if ($notFound.Count) { throw "not on the guard list (nothing accepted): $($notFound -join ', ')" }
+  # A named guard whose file is missing also refuses the whole batch (Codex review of PR 100); -Init still skips it.
+  $absent = @($Accept | Where-Object { -not (Test-Path -LiteralPath $_) })
+  if ($absent.Count) { throw "file missing (nothing accepted): $($absent -join ', ')" }
   $done = New-Object System.Collections.Generic.List[string]
   foreach ($g in $guards) {
     if ($wanted.Count -and ($wanted -notcontains $g.Path.ToLowerInvariant())) { continue }
