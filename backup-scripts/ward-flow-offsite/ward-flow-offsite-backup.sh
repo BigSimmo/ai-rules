@@ -1,20 +1,35 @@
 #!/usr/bin/env bash
 # Scheduled local Ward Flow bundle backup; OneDrive upload is a separate service.
-# Required sources: historical Ward/backup branches in PsychSift/Database, and
-# all local branches in the dedicated BigSimmo/Ward-Flow repository.
+# Required sources: historical Ward/backup branches in the PsychSift/Database
+# repository, and all local branches in the dedicated Ward-Flow repository.
 # No fetch/push, repository mutation, dirty/untracked-file backup, or cloud call.
 # DRY_RUN=1 builds, restores and locally copy-checks BOTH sources, writes local
 # staging/logs, and never creates/writes/prunes the destination.
-# Manual paths: SOURCE_REPO, DEDICATED_REPO, BACKUP_HOME, BACKUP_DEST. Git identity
-# and path separation are enforced for overrides as well as defaults.
+# Settings (environment, or KEY=value lines in BACKUP_SETTINGS, default settings.env
+# beside this script): SOURCE_REPO, DEDICATED_REPO and BACKUP_DEST are required;
+# BACKUP_HOME (staging, log, lock) defaults to $HOME/.ward-flow-offsite; ALLOWED_OWNER,
+# if set, must match the GitHub owner of both origins. Git identity and path
+# separation are enforced for every value.
 # Restore: (cd <destination> && sha256sum --check <bundle>.sha256)
 #          git clone <destination>/<bundle> <new-restore-directory>
 set -uo pipefail
 
-SOURCE_REPO="${SOURCE_REPO:-D:/Worktrees/Database/ward-lead}"
-DEDICATED_REPO="${DEDICATED_REPO:-D:/Repos/Ward-Flow}"
-DEST="${BACKUP_DEST:-$HOME/OneDrive/Backups/Ward Flow}"
-HERE="${BACKUP_HOME:-$HOME/Backups/ward-flow-offsite}"
+SETTINGS="${BACKUP_SETTINGS:-$(dirname -- "$0")/settings.env}"
+if [[ -f "$SETTINGS" ]]; then
+  # Only plain KEY=value lines for the known keys are read; nothing is executed.
+  while IFS='=' read -r key value; do
+    case "$key" in
+      SOURCE_REPO|DEDICATED_REPO|BACKUP_DEST|BACKUP_HOME|ALLOWED_OWNER)
+        [[ -n "${!key:-}" ]] || printf -v "$key" '%s' "${value%$'\r'}" ;;
+    esac
+  done < "$SETTINGS"
+fi
+for key in SOURCE_REPO DEDICATED_REPO BACKUP_DEST; do
+  [[ -n "${!key:-}" ]] || { echo "FAIL: set $key (environment or $SETTINGS)"; exit 2; }
+done
+DEST="$BACKUP_DEST"
+HERE="${BACKUP_HOME:-$HOME/.ward-flow-offsite}"
+ALLOWED_OWNER="${ALLOWED_OWNER:-}"
 KEEP=7
 DRY_RUN="${DRY_RUN:-0}"
 [[ "$DRY_RUN" == 0 || "$DRY_RUN" == 1 ]] || { echo 'FAIL: DRY_RUN must be 0 or 1'; exit 2; }
@@ -83,8 +98,6 @@ acquire_lock() {
 release_lock() { rm -f -- "$1/owner"; rmdir -- "$1" 2>/dev/null; }
 LOCK="$HERE/backup.lock"
 acquire_lock "$LOCK" || { echo 'FAIL: another run or a recent lock; a lock older than 6 hours with no live owner is cleared automatically'; exit 75; }
-# tidy leftover staging run folders older than 1 day (this script's own artifacts only)
-find "$HERE/staging" -maxdepth 1 -type d -name 'run.*' -mtime +1 -exec rm -rf {} + 2>/dev/null
 RUN=''
 DEST_LOCKED=0
 cleanup() {
@@ -99,6 +112,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# Tidy leftover staging run folders older than 1 day (this script's own artifacts only). Done after the EXIT trap is
+# set, so a kill here still releases the lock, and before this run's own folder exists.
+find "$HERE/staging" -maxdepth 1 -type d -name 'run.*' -mtime +1 -exec rm -rf {} + 2>/dev/null
 RUN="$(mktemp -d "$HERE/staging/run.XXXXXXXX")" || exit 1
 RUN="$(realpath -- "$RUN")" || exit 1
 RUN_ID="$(basename "$RUN")"
@@ -121,9 +137,13 @@ backup_source() {
   top="$(realpath -- "$top")"
   [[ "${top,,}" == "${repo,,}" ]] || fail 'source is not its own Git worktree root'
   origin="$(git -C "$repo" config --get remote.origin.url)"
-  case "$source:$origin" in
-    dedicated:https://github.com/BigSimmo/Ward-Flow|dedicated:https://github.com/BigSimmo/Ward-Flow.git|dedicated:git@github.com:BigSimmo/Ward-Flow|dedicated:git@github.com:BigSimmo/Ward-Flow.git) ;;
-    legacy:https://github.com/BigSimmo/PsychSift|legacy:https://github.com/BigSimmo/PsychSift.git|legacy:git@github.com:BigSimmo/PsychSift.git|legacy:https://github.com/BigSimmo/Database.git|legacy:git@github.com:BigSimmo/Database.git) ;;
+  # Identity: a GitHub origin whose repository name fits the source; the owner must equal ALLOWED_OWNER when set.
+  [[ "$origin" =~ ^(https://github\.com/|git@github\.com:)([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)$ ]] ||
+    fail 'unexpected repository identity (origin value withheld)'
+  local owner="${BASH_REMATCH[2]}" name="${BASH_REMATCH[3]%.git}"
+  [[ -z "$ALLOWED_OWNER" || "${owner,,}" == "${ALLOWED_OWNER,,}" ]] || fail 'unexpected repository owner (value withheld)'
+  case "$source:$name" in
+    dedicated:Ward-Flow|legacy:PsychSift|legacy:Database) ;;
     *) fail 'unexpected repository identity (origin value withheld)' ;;
   esac
   phase=refs
@@ -145,11 +165,20 @@ backup_source() {
   git init --bare -q "$dir/view.git"
   printf '%s\n' "$objects" > "$dir/view.git/objects/info/alternates"
   awk '{print "create " $2 " " $1}' "$refs" | git -C "$dir/view.git" update-ref --stdin
+  # Give the bundle a HEAD that names a selected branch (main, then master, else the first one), so the documented
+  # `git clone <bundle> <dir>` checks out a branch instead of stopping on an unborn HEAD.
+  local head_ref
+  head_ref="$(awk '$2=="refs/heads/main"{print $2; exit}' "$refs")"
+  [[ -n "$head_ref" ]] || head_ref="$(awk '$2=="refs/heads/master"{print $2; exit}' "$refs")"
+  [[ -n "$head_ref" ]] || head_ref="$(awk 'NR==1{print $2}' "$refs")"
+  git -C "$dir/view.git" symbolic-ref HEAD "$head_ref"
   bundle="$dir/$prefix-$STAMP.bundle"
-  git -C "$dir/view.git" bundle create "$bundle" --branches
+  git -C "$dir/view.git" bundle create "$bundle" HEAD --branches
   phase=restore
   check="$dir/restore.git"
   git clone -q --bare "$bundle" "$check"
+  [[ "$(git -C "$check" symbolic-ref HEAD)" == "$head_ref" ]] || fail 'restored HEAD does not name the selected branch'
+  git -C "$check" rev-parse --verify -q HEAD >/dev/null || fail 'restored HEAD does not resolve'
   git -C "$check" fsck --full --no-reflogs
   git -C "$check" for-each-ref --format='%(objectname) %(refname)' refs/heads > "$dir/restored-refs.txt"
   cmp -- "$refs" "$dir/restored-refs.txt"
@@ -211,8 +240,9 @@ for source in legacy dedicated; do
   [[ "$status" == 0 ]] || overall=1
 done
 echo "=== done status=$overall"
-if ps -W 2>/dev/null | grep -qi "OneDrive.exe"; then
-  if timeout 20 cmd.exe /c "attrib \"$DEST\"" 2>/dev/null | grep -q "U"; then
+# Informational only, and time-limited: on 22 Nov a `cmd.exe /c tasklist` here hung for 11 minutes.
+if timeout 20 ps -W 2>/dev/null | grep -qi "OneDrive.exe"; then
+  if timeout 20 cmd.exe /c "attrib \"$(cygpath -w "$DEST")\"" 2>/dev/null | grep -q "U"; then
     echo "=== onedrive: OneDrive.exe running (some local files still Unpinned/uploading)"
   else
     echo "=== onedrive: OneDrive.exe running"
