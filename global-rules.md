@@ -27,11 +27,11 @@ Josh, and **cloud Hermes (Insurgent Hologram), his master controller**. Cloud He
 - PsychSift and Ward Flow stay separate: Ward Flow uses only synthetic data and never touches PsychSift's Supabase or Railway.
 
 ## Keep the system healthy
-- **Finish active changes.** Test new routes, gates, scripts, tasks and status files end to end before calling them working. Remove abandoned task temp files when safe; keep blocked preparation in its task checkpoint, blocker noted.
+- **Finish active changes.** Test new routes, gates, scripts, tasks and status files end to end before calling them working. Remove abandoned temp files when safe; keep blocked work in its checkpoint, blocker noted.
 - **One primary route per job, one named fallback.** Reuse or retire the existing mechanism before adding another.
 - **Status comes from live checks** (a command), not hand-written status documents.
 - **Holds expire.** Any freeze, hold, kill switch or time window has an automatic expiry and a tested one-line release.
-- **Hooks only guard the hard lines,** scoped to the repository they protect, and say how to proceed.
+- **Hooks only guard the hard lines,** scoped to their repository, and say how to proceed.
 - **Subagent caps (3 Cloud / 5 Local) cover child workers only;** never count or block the parent thread.
 - **One backup place:** `C:\Users\joshs\Backups\claude-work\<task>`; no loose `.bak` files beside live files.
 - **Rules stay short.** This core stays under about 5,500 characters; a new rule replaces or merges an old one.
@@ -43,7 +43,7 @@ Josh, and **cloud Hermes (Insurgent Hologram), his master controller**. Cloud He
 - **Tasks:** Notion is the ledger for long or multi-session work (never a second task ledger); Crosswalk `joshagentshq` is the short-term board.
 
 ## Memory and records
-Skip all Supermemory calls in temporary, incognito or off-the-record chats, and keep opted-out text out of later captures. In regular chats, filter private content before search and save, using the existing memory route. For a gap, look up the subject in its verified space and check the source. For current decisions, check dates, scope, replacements and the owning source; for a missing reference, find its source document. On "Lesson:", a no to what you just did, or a repeated instruction: fix the work, add his exact words to Crosswalk table `lessons` and carry on without asking. Reusable prompts (`/store-prompt`): `prompt-library` skill, else working rules 7.
+Skip all Supermemory calls in temporary, incognito or off-the-record chats, and keep opted-out text out of later captures. In regular chats, filter private content before search and save, using the existing memory route. For a gap, look up the subject in its verified space and check the source. For current decisions, check dates, scope, replacements and the owning source; for a missing reference, find its source document. On "Lesson:", a no to your last step, or a repeated instruction: fix the work, add Josh's exact words (no patient or work-mail text) to Crosswalk `lessons` and carry on without asking. Reusable prompts (`/store-prompt`): `prompt-library` skill, else working rules 7.
 
 ## Changing these rules
 When Josh says "make this a rule", edit `C:/Users/joshs/ai-rules/global-rules.md`, run PowerShell `& 'C:/Program Files/Git/bin/bash.exe' C:/Users/joshs/ai-rules/sync.sh`, then the same command with `--check`.
