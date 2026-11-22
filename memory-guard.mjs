@@ -19,7 +19,11 @@ export function memoryReasons(toolName, toolInput) {
     for (const s of slugs) if (typeof s === 'string' && SLUG_DELETE.test(s)) reasons.push(`${s} deletes from a memory store`);
     return reasons;
   }
-  if (MEMORY_SERVER.test(server) && DELETE_NAME.test(base)) reasons.push(`${base} deletes from a memory store`);
+  // Lane Q's P8 cases (22 Nov): the memory server name may sit in the tool name (Codex's app proxy:
+  // codex_apps__supermemory_forget_memory); BasicMemory deletes notes; one `memory` tool may take action: forget.
+  const memoryish = MEMORY_SERVER.test(server) || MEMORY_SERVER.test(base);
+  if (memoryish && (DELETE_NAME.test(base) || /(forget|delete|remove|purge)[-_]?notes?$/i.test(base))) reasons.push(`${base} deletes from a memory store`);
+  else if (memoryish && /^(forget|delete|remove|purge|wipe|clear|erase)$/i.test(String(input.action ?? ''))) reasons.push(`${base} (action ${input.action}) deletes from a memory store`);
   return reasons;
 }
 
