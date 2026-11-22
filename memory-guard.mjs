@@ -29,9 +29,9 @@ export function memoryReasons(toolName, toolInput) {
   if (memoryish) {
     const values = [];
     const take = v => { if (typeof v === 'string') values.push(v.trim()); else if (Array.isArray(v)) v.forEach(take); };
-    for (const k of ['action', 'operation', 'mode']) take(input[k]);
+    for (const k of ['action', 'operation', 'mode', 'actions']) take(input[k]);
     if (Array.isArray(input.actions)) for (const a of input.actions) if (a && typeof a === 'object') for (const k of ['action', 'operation', 'mode']) take(a[k]);
-    const hit = values.find(v => /^(forget|delete|remove|purge|wipe|erase)([-_]|$)/i.test(v));
+    const hit = values.find(v => /^(forget|delete|remove|purge|wipe|erase|reset)([-_]|$)|^(forget|delete|remove|purge|reset)[A-Z]/i.test(v));
     if (hit) reasons.push(`${base} (action ${hit}) deletes from a memory store`);
   }
   return reasons;
