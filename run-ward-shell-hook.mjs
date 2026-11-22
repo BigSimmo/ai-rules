@@ -103,6 +103,10 @@ async function main() {
       const mail = mailDecision(payload, { refused: hostName !== "claude" || bypass });
       // A WA Health send (mail.hard) is refused even where Claude Code could ask: no approval may allow it.
       if (mail) return emit("PreToolUse", hostName === "claude" && !bypass && !mail.hard ? { ask: mail.message } : { deny: mail.message });
+      // Decision 26 (Josh, 22 Nov 2026): deleting from a memory store asks (refused where the host cannot ask).
+      const { memoryDecision } = await import("./memory-guard.mjs");
+      const memory = memoryDecision(payload, { refused: hostName !== "claude" || bypass });
+      if (memory) return emit("PreToolUse", hostName === "claude" && !bypass ? { ask: memory.message } : { deny: memory.message });
     }
     const guarded = guardFileDecision(raw);
     if (guarded) return emit("PreToolUse", gate(guarded.reason));
