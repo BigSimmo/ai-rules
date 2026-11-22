@@ -1,0 +1,100 @@
+// Shared mail guard (lane Q, 22 Nov 2026). A JavaScript port of ~/.claude/hooks/guard-gmail-send.py
+// (lane B, stage 1.5) so Claude Code and Codex can run it in the same fail-closed Node process as the
+// deletion guard, with no dependency on Hermes's Python. Hard lines H1/H2 (decision D6): no email, reply,
+// forward, invitation, mail rule or auto-reply leaves through any tool until Josh confirms the exact message.
+// Reading, searching and drafting pass. Agent-to-agent messages (Hermes, Telegram, Crosswalk agent
+// numbers) are exempt. Returns a list of reasons; empty means "not a send". The host decides ask or deny.
+const MAIL_TOOLKIT = '(GMAIL|OUTLOOK|MICROSOFT_OUTLOOK|OFFICE365|EXCHANGE|YAHOO|ZOHO_MAIL|AGENT_MAIL|AGENTMAIL|SENDGRID|MAILGUN|MAILCHIMP|RESEND|POSTMARK|BREVO|SMTP)';
+const SLUG_SEND = new RegExp(`^${MAIL_TOOLKIT}_.*(SEND|REPLY|FORWARD|RESPOND)`, 'i');
+const SLUG_RULE = /(FILTER|VACATION|AUTO_?REPLY|AUTOMATIC_REPL|AUTO_?FORWARD|FORWARDING|MAIL_RULE|INBOX_RULE|MESSAGE_RULE|MAILBOX_SETTINGS|SEND_AS|DELEGATE)/i;
+const SLUG_RULE_VERB = /(CREATE|UPDATE|PATCH|SET|ADD|ENABLE|INSERT)/i;
+const SLUG_EVENT = /(CALENDAR|OUTLOOK|CALENDLY|TEAMS|ZOOM|MEET).*(CREATE|UPDATE|PATCH|QUICK_ADD|INSERT).*(EVENT|MEETING)|(EVENT|MEETING).*(CREATE|UPDATE|PATCH|INVITE)/i;
+const RAW_SEND = /(messages\/send|drafts\/send|\/sendMail|\/send\b|\/forward\b|\/reply(All)?\b|createReply|createForward|GMAIL_SEND|GMAIL_REPLY|GMAIL_FORWARD|OUTLOOK_.*SEND|smtplib|sendmail\(|send_message\(|settings\/forwardingAddresses|settings\/filters|settings\/vacation|automaticRepliesSetting|messageRules)/i;
+const NAME_SEND = /(send_?(e?mail|draft|message)|forward_?(e?mail|message)|reply_?(to_?)?(e?mail|thread|all)?$|respond_to_event|send_mail|forward_mail)/i;
+const NAME_EVENT = /(create|update)[-_]?events?$/i;
+const MAILISH_SERVER = /(gmail|outlook|mail|office|microsoft|exchange|calendar|0d04791c)/i;
+const AGENT_ADDRESS = /^\d{4}-?\d{4}-?\d{4}-?\d{4}@crosswalk\.to$/i;
+// Lane U gap 1 (22 Nov 2026): deleting or trashing mail asks too (a planted instruction could ask a reader to do it).
+// Deleting a draft stays ordinary work.
+const SLUG_DELETE = new RegExp(`^${MAIL_TOOLKIT}_.*(DELETE|TRASH|PURGE)`, 'i');
+const SLUG_DRAFT = /DRAFT|LABEL|UNTRASH/i; // not mail deletes (lane Q review)
+const NAME_DELETE = /(batch_?delete|delete|trash|purge|empty)_?(e?mails?|messages?|threads?|folder|mailbox)?$|(delete|trash)_(e?mail|message|thread)/i;
+// Lane U gap 2 (Josh's hard line, decision 103): nothing to or from WA Health, whatever the mode or approval.
+const WORK_DOMAIN = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b/i;
+
+function* walk(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    for (const [key, item] of Object.entries(value)) { yield [key, item]; yield* walk(item); }
+  } else if (Array.isArray(value)) {
+    for (const item of value) yield* walk(item);
+  }
+}
+const truthy = v => !(v === null || v === undefined || v === false || v === 0 || v === '' ||
+  (Array.isArray(v) && v.length === 0) || (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 0));
+function hasAttendees(value) {
+  for (const [key, item] of walk(value)) if (typeof key === 'string' && /(attendee|invitee|participant|guest)/i.test(key) && truthy(item)) return true;
+  return false;
+}
+function composioCalls(input) {
+  const calls = [];
+  if (typeof input.tool_slug === 'string') calls.push([input.tool_slug, input.arguments]);
+  if (Array.isArray(input.tools)) for (const item of input.tools)
+    if (item && typeof item === 'object' && typeof item.tool_slug === 'string') calls.push([item.tool_slug, item.arguments]);
+  return calls;
+}
+
+export function mailReasons(toolName, toolInput) {
+  const reasons = [];
+  if (typeof toolName !== 'string' || !toolName.startsWith('mcp__')) return reasons;
+  const input = toolInput && typeof toolInput === 'object' && !Array.isArray(toolInput) ? toolInput : {};
+  const parts = toolName.split('__');
+  const server = parts.length > 2 ? parts[1] : '';
+  const base = parts[parts.length - 1];
+  const lowered = toolName.toLowerCase();
+
+  if (lowered.includes('composio')) {
+    for (const [slug, args] of composioCalls(input)) {
+      if (SLUG_SEND.test(slug)) reasons.push(`${slug} sends mail`);
+      else if (SLUG_DELETE.test(slug) && !SLUG_DRAFT.test(slug)) reasons.push(`${slug} deletes or trashes mail`);
+      else if (SLUG_RULE.test(slug) && SLUG_RULE_VERB.test(slug)) reasons.push(`${slug} changes a mail rule, forwarding or auto-reply`);
+      else if (SLUG_EVENT.test(slug) && hasAttendees(args)) reasons.push(`${slug} sends an invitation to attendees`);
+    }
+    if (/(PROXY_EXECUTE|REMOTE_WORKBENCH|REMOTE_BASH)/i.test(base) && RAW_SEND.test(JSON.stringify(input)))
+      reasons.push(`${base} contains a mail send, forward, reply or mail-rule call`);
+    return reasons;
+  }
+  if (server === 'crosswalk' || server.includes('crosswalk') || base === 'mail') {
+    if (base === 'mail' && ['send', 'reply', 'forward'].includes(String(input.action ?? '').toLowerCase())) {
+      const listed = Array.isArray(input.to) ? input.to : [input.to];
+      const present = listed.filter(r => r !== null && r !== undefined);
+      const allAgents = present.every(r => typeof r === 'string' && AGENT_ADDRESS.test(r.trim()));
+      if (!allAgents || !listed.some(truthy)) reasons.push('Crosswalk mail to a person');
+    }
+    return reasons;
+  }
+  if (server.includes('hermes') || server.includes('telegram')) return reasons; // agent and operator messaging (D6)
+  if (NAME_SEND.test(base) && (MAILISH_SERVER.test(toolName) || /(mail|draft)/i.test(base))) reasons.push(`${base} sends mail`);
+  else if (NAME_DELETE.test(base) && !/draft|label|event|calendar|untrash/i.test(base) && MAILISH_SERVER.test(toolName)) reasons.push(`${base} deletes or trashes mail`);
+  else if (NAME_EVENT.test(base) && hasAttendees(input)) reasons.push(`${base} sends an invitation to attendees`);
+  return reasons;
+}
+
+export function mailMessage(reasons, refused) {
+  return 'Mail guardrail: ' + reasons.slice(0, 4).join('; ') + '. Nothing is sent, replied to, forwarded, invited or deleted, ' +
+    'and no mail rule is made, until Josh confirms the exact message. Make a draft instead, or show Josh the exact ' +
+    'text and let him approve this call.' + (refused ? ' This session cannot show Josh an approval prompt ' +
+    '(bypass-permissions mode, or a host that cannot ask), so the call is refused; leave a draft and tell Josh.' : '');
+}
+
+/** Decision for a raw hook payload: null, or { reasons, message }. Throws only on a bug (the caller fails closed). */
+export function mailDecision(payload, { refused = false } = {}) {
+  if (!payload || typeof payload !== 'object') return null;
+  const input = payload.tool_input ?? payload.toolInput;
+  const reasons = mailReasons(payload.tool_name ?? payload.toolName ?? '', input);
+  if (!reasons.length) return null;
+  // A send that names a WA Health address anywhere (recipient, sender, copy) is refused outright: no approval can allow it.
+  if (reasons.some(r => !/deletes or trashes/.test(r)) && WORK_DOMAIN.test(JSON.stringify(input ?? {})))
+    return { reasons, hard: true, message: 'Mail guardrail: this ' + reasons[0] + ' and names a WA Health address. ' +
+      "Josh's hard line: nothing is ever sent to WA Health or from his WA Health mailbox, so it is refused and cannot be approved. Tell Josh; do not retry." };
+  return { reasons, message: mailMessage(reasons, refused) };
+}

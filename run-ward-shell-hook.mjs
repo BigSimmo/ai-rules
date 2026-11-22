@@ -62,7 +62,8 @@ function emit(event, { deny, ask, context } = {}) {
 
 async function main() {
   const [target, hostArg] = process.argv.slice(2);
-  const raw = readFileSync(0, "utf8");
+  // A leading byte-order mark would make the input unreadable, and the mail check would be skipped (lane B, 22 Nov).
+  const raw = readFileSync(0, "utf8").replace(/^﻿/, "");
   // Guard decisions inspect executable source rather than infer safety from whole-payload size.
   // Literal file content may be large; an oversized executable request must not skip inspection.
   if (!["guard", "protect-ward-flow"].includes(target) && Buffer.byteLength(raw) > 32 * 1024 * 1024) return;
@@ -88,8 +89,25 @@ async function main() {
       const guarded = guardFileDecision(raw);
       return guarded ? emit("PreToolUse", gate(guarded.reason)) : undefined;
     }
+    // Lane Q, 22 Nov 2026: the shared mail guard runs here, in the same fail-closed process, for both hosts.
+    // Claude Code asks Josh (refuses in bypass mode); Codex cannot ask, so it refuses. Hard lines H1/H2.
+    // The deletion guard runs first, so a call that is both a protected delete and a mail send is refused, not asked.
     const protectDeny = protectDecision(raw);
     if (protectDeny) return emit("PreToolUse", { deny: protectDeny });
+    // Decision 25 (Josh, 22 Nov 2026): the Hermes local gateway restarts only through its safe script.
+    const { gatewayDecision } = await import("./gateway-guard.mjs");
+    const gatewayDeny = gatewayDecision(raw);
+    if (gatewayDeny) return emit("PreToolUse", { deny: gatewayDeny });
+    if (/^mcp__/.test(String(payload?.tool_name ?? ""))) {
+      const { mailDecision } = await import("./mail-guard.mjs");
+      const mail = mailDecision(payload, { refused: hostName !== "claude" || bypass });
+      // A WA Health send (mail.hard) is refused even where Claude Code could ask: no approval may allow it.
+      if (mail) return emit("PreToolUse", hostName === "claude" && !bypass && !mail.hard ? { ask: mail.message } : { deny: mail.message });
+      // Decision 26 (Josh, 22 Nov 2026): deleting from a memory store asks (refused where the host cannot ask).
+      const { memoryDecision } = await import("./memory-guard.mjs");
+      const memory = memoryDecision(payload, { refused: hostName !== "claude" || bypass });
+      if (memory) return emit("PreToolUse", hostName === "claude" && !bypass ? { ask: memory.message } : { deny: memory.message });
+    }
     const guarded = guardFileDecision(raw);
     if (guarded) return emit("PreToolUse", gate(guarded.reason));
     if (target === "protect-ward-flow") return;

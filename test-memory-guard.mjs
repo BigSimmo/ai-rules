@@ -1,0 +1,36 @@
+// Lane B, 22 Nov 2026: memory-delete guard (decision 26). Run: node test-memory-guard.mjs
+import { memoryReasons } from './memory-guard.mjs';
+import { spawnSync } from 'node:child_process';
+const cases = [
+  ['mcp__plugin_supermemory_supermemory__forget_memory', {}, 'stop'],
+  ['mcp__cad11b2d-aee0-4a3b-976e-92f84ba0301b__forget_memory', {}, 'stop'],
+  ['mcp__supermemory__delete_document', {}, 'stop'],
+  ['mcp__memory__delete_entities', {}, 'stop'],
+  ['mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'SUPERMEMORY_DELETE_MEMORY' }] }, 'stop'],
+  ['mcp__plugin_supermemory_supermemory__search_memory', {}, 'pass'],
+  ['mcp__plugin_supermemory_supermemory__add_memory', {}, 'pass'],
+  ['mcp__plugin_supermemory_supermemory__list_memories', {}, 'pass'],
+  ['mcp__memory__read_graph', {}, 'pass'],
+  ['mcp__8e01642f-cce1-439b-a6f4-b39ace2a9673__notion-delete-pages', {}, 'pass'],
+  ['mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'GITHUB_DELETE_A_REPOSITORY' }] }, 'pass'],
+];
+let bad = 0;
+for (const [t, i, want] of cases) {
+  const got = memoryReasons(t, i).length ? 'stop' : 'pass';
+  if (got !== want) bad++;
+  console.log(`${got === want ? 'PASS' : 'FAIL'} ${want} ${t}`);
+}
+const forget = JSON.stringify({ tool_name: 'mcp__plugin_supermemory_supermemory__forget_memory', tool_input: { id: 'x' }, permission_mode: 'default' });
+const bypass = JSON.stringify({ tool_name: 'mcp__plugin_supermemory_supermemory__forget_memory', tool_input: { id: 'x' }, permission_mode: 'bypassPermissions' });
+for (const [name, args, input, want] of [
+  ['claude', ['C:/Users/joshs/ai-rules/run-ward-shell-hook.mjs', 'guard', 'claude'], forget, 'ask'],
+  ['claude bypass', ['C:/Users/joshs/ai-rules/run-ward-shell-hook.mjs', 'guard', 'claude'], bypass, 'deny'],
+  ['codex', ['C:/Users/joshs/.codex/hooks/ward-boundary.mjs'], forget, 'deny'],
+]) {
+  const r = spawnSync(process.execPath, args, { input, encoding: 'utf8' });
+  let got; try { got = JSON.parse(r.stdout.trim().split('\n').pop() || '{}').hookSpecificOutput?.permissionDecision ?? 'none'; } catch { got = 'unreadable'; }
+  if (got !== want) bad++;
+  console.log(`${got === want ? 'PASS' : 'FAIL'} ${name} host -> ${got} (want ${want})`);
+}
+console.log(bad ? `${bad} FAILED` : `ALL PASS (${cases.length + 3})`);
+process.exit(bad ? 1 : 0);

@@ -1,0 +1,61 @@
+// Lane B, 22 Nov 2026: the Hermes gateway guard (decision 25). Run: node test-gateway-guard.mjs
+// Also checks the two hook hosts end to end: Claude (run-ward-shell-hook.mjs) and Codex (ward-boundary.mjs).
+import { gatewayDecision } from './gateway-guard.mjs';
+import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+let pid = '99999'; try { pid = readFileSync('C:/Users/joshs/AppData/Local/hermes/gateway.pid', 'utf8').match(/\d{2,}/)[0]; } catch {}
+const sh = (command, tool = 'Bash') => JSON.stringify({ tool_name: tool, tool_input: { command }, cwd: 'D:/Temp' });
+const cases = [
+  ['hermes gateway restart', 'stop'],
+  ['hermes gateway stop', 'stop'],
+  ['hermes.exe gateway restart', 'stop'],
+  ["& 'C:\\Users\\joshs\\AppData\\Local\\hermes\\hermes-agent\\venv\\Scripts\\hermes.exe' gateway restart", 'stop'],
+  ['cd /c && hermes.cmd gateway stop', 'stop'],
+  ['python -m hermes_cli.main gateway restart', 'stop'],
+  ['schtasks /End /TN Hermes_Gateway', 'stop'],
+  ['Stop-ScheduledTask -TaskName Hermes_Gateway', 'stop'],
+  [`Stop-Process -Id ${pid} -Force`, 'stop'],
+  [`taskkill /PID ${pid} /F`, 'stop'],
+  ['powershell -NoProfile -Command "hermes gateway restart"', 'stop'],
+  ["bash -c 'hermes gateway stop'", 'stop'],
+  ["Start-Process hermes -ArgumentList 'gateway','restart'", 'stop'],
+  // Lane Q review follow-ups (22 Nov): options before the subcommand, and kills by name.
+  ['hermes --profile default gateway restart', 'stop'],
+  ['hermes -p x gateway stop', 'stop'],
+  ['Stop-Process -Name hermes -Force', 'stop'],
+  ['taskkill /IM hermes.exe /F', 'stop'],
+  ['Get-Process hermes | Stop-Process', 'stop'],
+  ['Get-Process hermes | Select-Object Id', 'pass'],
+  ['Stop-Process -Name notepad', 'pass'],
+  ['hermes --profile default gateway status', 'pass'],
+  ['hermes gateway status', 'pass'],
+  ['hermes gateway start', 'pass'],
+  ['schtasks /Run /TN Hermes_Gateway', 'pass'],
+  ['powershell -NoProfile -File C:\\Users\\joshs\\AppData\\Local\\hermes\\scripts\\Restart-HermesGateway.ps1 -Reason "plugin deps" -Announce', 'pass'],
+  ['grep -n "hermes gateway restart" C:/Users/joshs/AppData/Local/hermes/logs/gateway-stdio.log', 'pass'],
+  ['echo "do not run hermes gateway stop"', 'pass'],
+  ['Select-String -Path x.log -Pattern "schtasks /End /TN Hermes_Gateway"', 'pass'],
+  ['Stop-Process -Id 12 -Force', 'pass'],
+  ['CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart', 'pass'],
+  ['ls', 'pass'],
+];
+let bad = 0;
+for (const [c, want] of cases) {
+  const got = gatewayDecision(sh(c)) ? 'stop' : 'pass';
+  if (got !== want) bad++;
+  console.log(`${got === want ? 'PASS' : 'FAIL'} ${want.padEnd(4)} ${c}`);
+}
+const hosts = [
+  ['claude', ['C:/Users/joshs/ai-rules/run-ward-shell-hook.mjs', 'guard', 'claude'], 'deny'],
+  ['codex', ['C:/Users/joshs/.codex/hooks/ward-boundary.mjs'], 'deny'],
+];
+for (const [name, args, want] of hosts) {
+  for (const [c, w] of [['hermes gateway restart', want], ['hermes gateway status', 'none']]) {
+    const r = spawnSync(process.execPath, args, { input: sh(c), encoding: 'utf8' });
+    let got = 'none'; try { got = JSON.parse(r.stdout.trim().split('\n').pop() || '{}').hookSpecificOutput?.permissionDecision ?? 'none'; } catch { got = 'unreadable'; }
+    if (got !== w) bad++;
+    console.log(`${got === w ? 'PASS' : 'FAIL'} ${name} host: ${c} -> ${got} (want ${w})`);
+  }
+}
+console.log(bad ? `${bad} FAILED` : `ALL PASS (${cases.length + 4})`);
+process.exit(bad ? 1 : 0);

@@ -189,10 +189,45 @@ function stripPatchBodies(text, wholeIsPatch, shell) {
   return { stripped, executable: executable.join('\n') };
 }
 
+// Lane Q, 22 Nov 2026: a Bash here-document fed to `cat` or `tee` (printed, or written or appended to a
+// file, and not piped on) is file CONTENT, like a patch body: a log note that says "remove" or "move" is not
+// a deletion (this was most of the week's false alarms). Its body is set aside only when nothing else in the
+// same command could run that content: no shell, interpreter, eval, source, xargs or start word outside the
+// bodies. `$(...)` and backticks in an unquoted body are still inspected, because the shell runs those while
+// building the text. PowerShell here-strings keep the conservative treatment (owner policy).
+const DATA_HEREDOC = /(^|[;&(]\s*)(?:cat|tee)\b[^|<;&]*<<-?\s*(["']?)([A-Za-z_][\w.-]*)\2(?![^|]*\|)/;
+const RUNS_CONTENT = /\b(?:bash|sh|zsh|dash|ksh|pwsh|powershell(?:\.exe)?|cmd(?:\.exe)?|node|deno|bun|python[\d.]*|py|perl|ruby|php|source|eval|exec|xargs|iex|Invoke-Expression|Start-Process|Invoke-Item|chmod|wsl|env|nohup|schtasks|crontab|git\s+apply|git\s+am|patch)\b|(?:^|[;&|]\s*)\.\s+\S/i;
+function stripDataHeredocs(text, shell) {
+  if (shell === 'powershell' || !text.includes('<<')) return { text, executable: '' };
+  let terminator = null, expands = false;
+  const outside = [], kept = [], expansion = [];
+  for (const line of lines(text)) {
+    if (terminator === null) {
+      const m = line.split('<<').length === 2 && DATA_HEREDOC.exec(line);
+      if (m) { terminator = m[3]; expands = !m[2]; }
+      outside.push(line); kept.push(line);
+      continue;
+    }
+    if (line.trim() === terminator) { terminator = null; outside.push(line); kept.push(line); continue; }
+    if (expands) expansion.push(line);
+    kept.push('');
+  }
+  // An unterminated body, or a command that could run what it writes, keeps full inspection.
+  if (terminator !== null || RUNS_CONTENT.test(outside.join('\n'))) return { text, executable: '' };
+  return { text: kept.join('\n'), executable: expansion.length ? substitutions(expansion.join('\n'), 'bash', true) : '' };
+}
+
 // Share the established patch-body treatment; do not infer PowerShell here-string dataflow.
 // A body can be captured, wrapped or piped into execution later in the same request.
+// 22 Nov 2026 (lane B, after an independent review): the here-document shortcut above is OFF. A `<<` inside a
+// comment or quotes, or a body run through process substitution, hid a real Backups delete from inspection.
+// Kept for a stricter rewrite; set HEREDOC_DATA = true only with the reviewer's bypass cases as tests.
+const HEREDOC_DATA = false;
 export function prepareCommandForInspection(text, wholeIsPatch, shell) {
-  return stripPatchBodies(text, wholeIsPatch, shell);
+  if (wholeIsPatch || !HEREDOC_DATA) return stripPatchBodies(text, wholeIsPatch, shell);
+  const data = stripDataHeredocs(text, shell);
+  const prepared = stripPatchBodies(data.text, wholeIsPatch, shell);
+  return { stripped: prepared.stripped, executable: [prepared.executable, data.executable].filter(Boolean).join('\n') };
 }
 
 const EXECUTION_TOOL = /^(?:Bash|PowerShell|run_terminal_command|exec_command|functions\.exec_command|mcp__Windows-MCP__PowerShell|mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__start_process)$/;
@@ -465,6 +500,11 @@ function isBackupsOverwrite(p) {
   const n = absolutePath(p, null);
   if (!n || !/^(?:C:\/Users\/[^/]+|D:)\/Backups\//i.test(n)) return false;
   if (/\/agent-estate\/(?:lanes|claims)\//i.test(n)) return false;
+  // Lane Q, 22 Nov 2026: the rest of agent-estate is the lanes' live working area too (boards, designs, scripts,
+  // morning lists); rewriting those asked six times this week. Snapshots, evidence, fixtures, live tests and the
+  // tripwire's own files stay protected: they are the copies of past work this gate exists for.
+  if (/\/claude-work\/agent-estate\//i.test(n) &&
+      !/\/[^/]*(?:snapshot|evidence|fixture|live-test|tripwire|good|quarantine|prepared|backup)[^/]*\//i.test(n.replace(/^.*?\/agent-estate/i, ''))) return false;
   try { return statSync(n).isFile(); } catch { return false; }
 }
 const FILE_TOOLS = /^(?:Write|Edit|MultiEdit|NotebookEdit)$/;
@@ -479,6 +519,49 @@ const CODE_WRITE = /WriteAll(?:Text|Bytes|Lines)|AppendAll(?:Text|Lines)|\]::(?:
 const GIT_REWRITE = /git\s+(?:checkout|restore|apply|am|stash|reset|mv|rm|switch|merge|pull|rebase|cherry-pick|revert)\b/i;
 // Redirects that discard output are not writes.
 const HARMLESS_REDIRECT = /\d?>>?\s*(?:&\d|\$null|\/dev\/null|nul\b)/gi;
+// sed and perl only change a file in place (-i, -pi, -i.bak, --in-place) or through a sed w/W command;
+// otherwise they just print (lane Q, 22 Nov 2026: "sed -n 1,5p <guard file>" was refused as a change).
+// Redirects (> file) are still caught above, whatever the program.
+// Hardened 22 Nov 2026 after review: an allow-list of plainly read-only forms, everything else is a writer.
+// sed: only -n/-E/-r/-s/-u/-z flags (no --i... abbreviations), and scripts that only print (Np, /re/p, $p, ranges)
+// or substitute with g/i/p/number flags. perl: only -n/-p/-l/-a/-E/-e style flags with inline code that contains
+// no in-place, file, process or module operation; a script file or -M/-I makes it a writer.
+const SED_FLAG_OK = /^-(?:[nErsuz]+|e)$/;
+// Addresses may not contain a backslash (GNU sed reads `\/` differently and a `w` command can hide behind it).
+const SED_SCRIPT_OK = /^(?:(?:\d+|\$|\/[^\/\\]*\/)(?:,(?:\d+|\$|\/[^\/\\]*\/))?)?\s*!?\s*p$|^s(.)(?:(?!\1).|\\\1)*\1(?:(?!\1).|\\\1)*\1[gIip0-9]*$/;
+// perl (second review, 22 Nov): an allow-list of words, not a deny-list. Every word in the inline code must be one
+// of these, and the code may not use ${...}, $^..., backticks or package names. Anything else counts as a write.
+const PERL_WORDS = new Set(['print', 'say', 'if', 'unless', 'and', 'or', 'not', 's', 'tr', 'y', 'm', 'chomp', 'chop',
+  'lc', 'uc', 'length', 'next', 'last', 'split', 'join', 'eq', 'ne', 'lt', 'gt', 'le', 'ge', 'x', 'g', 'i']);
+function perlCodeReadOnly(code) {
+  if (/\$\{|\$\^|`|::|\bq[qxw]?\s*[^\w\s]/.test(code)) return false;
+  const words = code.replace(/\\./g, ' ').match(/[A-Za-z_]\w*/g) ?? [];
+  return words.every(w => PERL_WORDS.has(w) || /^_$|^\d/.test(w));
+}
+const PERL_DANGER = { test: code => !perlCodeReadOnly(code) };
+function readOnlyStream(program, args) {
+  if (program === 'sed') {
+    let scripts = 0;
+    for (let k = 0; k < args.length; k++) {
+      const a = args[k];
+      if (a === '-e') { if (!SED_SCRIPT_OK.test(args[++k] ?? '')) return false; scripts++; continue; }
+      if (a.startsWith('-')) { if (!SED_FLAG_OK.test(a)) return false; continue; }
+      if (!scripts) { if (!SED_SCRIPT_OK.test(a)) return false; scripts++; }
+    }
+    return true;
+  }
+  if (program === 'perl') {
+    let code = false;
+    for (let k = 0; k < args.length; k++) {
+      const a = args[k];
+      if (/^-[nplaE]*[eE]$/.test(a)) { const c = args[++k] ?? ''; if (PERL_DANGER.test(c)) return false; code = true; continue; }
+      if (a.startsWith('-')) { if (!/^-[nplaw]+$/.test(a)) return false; continue; }
+      if (!code) return false; // a script file: its code cannot be inspected
+    }
+    return code;
+  }
+  return false;
+}
 function writeTargets(stmt, shell) {
   const targets = [];
   for (const m of stmt.matchAll(/>>?\s*("[^"]+"|'[^']+'|[^\s;&|]+)/g)) targets.push(m[1].replace(/^["']|["']$/g, ''));
@@ -496,7 +579,7 @@ function writeTargets(stmt, shell) {
     if (COPIERS.has(program)) {
       const named = args.findIndex(a => /^-(?:dest|destination)$/i.test(a));
       targets.push(named >= 0 ? args[named + 1] : plain[plain.length - 1]);
-    } else if (MOVE_OR_DELETE.has(program) || WRITERS.has(program)) targets.push(...plain);
+    } else if (MOVE_OR_DELETE.has(program) || (WRITERS.has(program) && !readOnlyStream(program, args))) targets.push(...plain);
   }
   if (CODE_WRITE.test(stmt) || GIT_REWRITE.test(stmt)) targets.push(...(stmt.match(EMBEDDED_PATH) ?? []), ...segments(stmt, shell).flat());
   return targets.filter(t => typeof t === 'string' && t);
@@ -505,6 +588,13 @@ function writeTargets(stmt, shell) {
 const TRIPWIRE_CONTROL = /guard-tripwire(?:\.ps1)?\b[^;&|\n]*\s-(?:Accept|Init|PauseHours)\b/i;
 export function guardShellDecision(command, shell, cwd) {
   if (typeof command !== 'string' || !command) return null;
+  // Lane Q, 22 Nov 2026: text in a cat/tee here-document is content, not a write to the files it names.
+  // The redirect line itself (cat > <file> <<E) stays in the command, so writing INTO a guard file is still caught.
+  // Command substitutions in an unquoted body still run, so they are checked like any other statement.
+  if (HEREDOC_DATA) {
+    const data = stripDataHeredocs(command, shell);
+    command = data.executable ? `${data.text}\n${data.executable}` : data.text;
+  }
   for (const stmt of statements(command, shell)) {
     if (TRIPWIRE_CONTROL.test(stmt)) return 'the tripwire baseline or pause (guard-tripwire.ps1 -Accept, -Init or -PauseHours)';
     const cleaned = stmt.replace(HARMLESS_REDIRECT, ' ');

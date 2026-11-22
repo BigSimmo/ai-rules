@@ -15,7 +15,7 @@
 param(
   [string]$Root = 'C:\Users\joshs\Backups\claude-work\agent-estate\tripwire',
   [string]$BackupsRoot = 'C:\Users\joshs\Backups',
-  [switch]$Init, [string]$Accept, [string]$ApprovedBy,
+  [switch]$Init, [string[]]$Accept, [string]$ApprovedBy,
   [double]$PauseHours = -1, [switch]$ReportOnly, [switch]$NoNotification,
   [string]$Notifier = 'C:\Users\joshs\AppData\Local\hermes\pc-control\notify-josh.ps1'
 )
@@ -25,7 +25,7 @@ if ($PSVersionTable.PSEdition -eq 'Core') {
   $pass = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath)
   foreach ($k in $PSBoundParameters.Keys) {
     $v = $PSBoundParameters[$k]
-    if ($v -is [switch]) { if ($v) { $pass += "-$k" } } else { $pass += "-$k"; $pass += [string]$v }
+    if ($v -is [switch]) { if ($v) { $pass += "-$k" } } elseif ($v -is [array]) { $pass += "-$k"; $pass += ($v -join ';') } else { $pass += "-$k"; $pass += [string]$v }
   }
   & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" @pass
   exit $LASTEXITCODE
@@ -179,23 +179,33 @@ if ($PauseHours -ge 0) {
 if ($Init -or $Accept) {
   if ([string]::IsNullOrWhiteSpace($ApprovedBy)) { throw 'say who approved this with -ApprovedBy' }
   $n = 0
+  # Several files may be accepted in one call, with one message to Josh (lane J, 22 Nov 2026: fewer alerts).
+  # A list may also come as one string separated by ';' (how powershell -File passes it).
+  $Accept = @($Accept | ForEach-Object { $_ -split ';' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+  $wanted = @($Accept | ForEach-Object { ($_ -replace '/', '\').ToLowerInvariant() })
+  $done = New-Object System.Collections.Generic.List[string]
   foreach ($g in $guards) {
-    if ($Accept -and ($g.Path -ine ($Accept -replace '/', '\'))) { continue }
+    if ($wanted.Count -and ($wanted -notcontains $g.Path.ToLowerInvariant())) { continue }
     if (-not (Test-Path -LiteralPath $g.Path)) { Write-TripLog "baseline skipped, missing: $($g.Path)"; continue }
     $now = Get-GuardPart $g
     $baseline[$g.Path] = [pscustomobject]@{ Part = $now.Part; File = $now.File; Approved = $ApprovedBy; At = (Get-Date).ToString('s') }
     if (-not $g.NoCopy) { Copy-Item -LiteralPath $g.Path -Destination (Join-Path $goodDir (Get-SafeName $g.Path)) -Force }
     $state['alerted'].Remove($g.Path) | Out-Null
+    $done.Add($g.Path.ToLowerInvariant())
     $n++
   }
-  if ($Accept -and $n -eq 0) { throw "not on the guard list: $Accept" }
+  $notFound = @($wanted | Where-Object { $done -notcontains $_ })
+  if ($notFound.Count) { throw "not on the guard list (nothing accepted): $($notFound -join ', ')" }
   Save-JsonFile $baseFile $baseline; Save-JsonFile $stateFile $state
   Write-TripLog "baseline set for $n guard(s); approved by: $ApprovedBy"
-  Send-ControlAlert ("Baseline accepted for " + $(if ($Accept) { Split-Path -Leaf $Accept } else { "all $n guards (-Init)" }) + " by $env:USERNAME, citing: $ApprovedBy")
+  $names = @($Accept | Where-Object { $_ } | ForEach-Object { Split-Path -Leaf $_ })
+  $list = if ($names.Count -le 3) { $names -join ', ' } else { (($names[0..2]) -join ', ') + " +$($names.Count - 3)" }
+  Send-ControlAlert ($(if ($wanted.Count) { "Guards accepted: $n ($list)" } else { "Guards accepted: all $n (-Init)" }) + " by $env:USERNAME, citing: $ApprovedBy")
   "baseline set for $n guard(s)"; exit 0
 }
 
 $problems = New-Object System.Collections.Generic.List[string]
+$amberNew = New-Object System.Collections.Generic.List[object]
 $paused = $false
 if ($state.ContainsKey('pausedUntil') -and $state['pausedUntil']) { try { $paused = ([datetime]$state['pausedUntil']) -gt (Get-Date) } catch { $paused = $false } }
 
@@ -224,7 +234,8 @@ foreach ($g in $guards) {
   if ($claim) {
     $problems.Add("claimed change (amber): $path by $($claim.agent)")
     if ($state['alerted'][$path] -ne "amber:$seen") {
-      Send-TripAlert 'AMBER' "$leaf changed under a claim by $($claim.agent): $($claim.task)" 'Nothing restored.' "Needs Josh's yes before $([datetime]$claim.expires | Get-Date -Format 'd MMM HH:mm')."
+      # Collected and sent as ONE message after the loop (lane J, 22 Nov 2026: one alert per run, not per file).
+      $amberNew.Add([pscustomobject]@{ Leaf = $leaf; Agent = [string]$claim.agent; Expires = [datetime]$claim.expires })
       if (-not $ReportOnly) { $state['alerted'][$path] = "amber:$seen" }
     }
     continue
@@ -265,15 +276,32 @@ if (Test-Path -LiteralPath $claimsDir) {
   }
 }
 
+# One AMBER message for every new claimed change found in this run (lane J, 22 Nov 2026).
+if ($amberNew.Count -and -not $paused) {
+  $leaves = @($amberNew | ForEach-Object { $_.Leaf })
+  $shown = if ($leaves.Count -le 3) { $leaves -join ', ' } else { (($leaves[0..2]) -join ', ') + " +$($leaves.Count - 3)" }
+  $agents = (@($amberNew | ForEach-Object { $_.Agent } | Select-Object -Unique) -join '; ')
+  $first = ($amberNew | Sort-Object Expires | Select-Object -First 1).Expires
+  Send-TripAlert 'AMBER' "Guard files changed under a claim: $($leaves.Count) ($shown) by $agents" 'Nothing restored.' "Needs Josh's yes before $($first | Get-Date -Format 'd MMM HH:mm')."
+}
+
 # Backups file count: alert on a drop of more than 20 files since the last run. (Review fix, 21 Nov:
 # the old extra "and 1 percent" rule let about 2,100 files go unnoticed at today's 211,000.)
 try {
   $count = 0
-  foreach ($d in [IO.Directory]::EnumerateFiles($BackupsRoot, '*', [IO.SearchOption]::AllDirectories)) { $count++ }
+  # Lane I (22 Nov 2026): the Ward Flow backup's own temporary staging folder and lock folders come and go every
+  # run (about 1,300 files at 03:17), so they are not counted. Everything else still counts.
+  $skipStaging = (Join-Path $BackupsRoot 'ward-flow-offsite\staging\').ToLowerInvariant()
+  foreach ($d in [IO.Directory]::EnumerateFiles($BackupsRoot, '*', [IO.SearchOption]::AllDirectories)) {
+    $low = $d.ToLowerInvariant()
+    if ($low.StartsWith($skipStaging) -or $low -match '\.lock\\') { continue }
+    $count++
+  }
   $last = 0; if ($state.ContainsKey('backupsCount')) { $last = [int]$state['backupsCount'] }
   if ($last -gt 0 -and ($last - $count) -gt 20) {
     $problems.Add("Backups file count fell from $last to $count")
-    if (-not $paused) { Send-TripAlert 'RED' "Backups file count fell from $last to $count." 'Nothing restored automatically.' 'Check what was deleted before the next offsite copy.' }
+    # A report-only run does not save the count, so alerting there repeated the same drop (lane I, 22 Nov).
+    if (-not $paused -and -not $ReportOnly) { Send-TripAlert 'RED' "Backups file count fell from $last to $count." 'Nothing restored automatically.' 'Check what was deleted before the next offsite copy.' }
   }
   # Slow leaks (lane B review): also compare with the highest count seen in the last 24 hours, so 20 files
   # every 15 minutes is noticed. One alert per peak; the peak restarts once a day.
@@ -283,7 +311,7 @@ try {
   if ($count -gt $peak -or ($last - $count) -gt 20) { $peak = $count }  # a drop already alerted above starts a new peak
   if (($peak - $count) -gt 20 -and ($last - $count) -le 20) {
     $problems.Add("Backups file count is $count, down from $peak earlier today")
-    if (-not $paused -and $state['alerted']['backups-peak'] -ne "$peak") {
+    if (-not $paused -and -not $ReportOnly -and $state['alerted']['backups-peak'] -ne "$peak") {
       Send-TripAlert 'RED' "Backups file count is $count, down $($peak - $count) from $peak earlier today (small steps)." 'Nothing restored automatically.' 'Check what was deleted before the next offsite copy.'
       if (-not $ReportOnly) { $state['alerted']['backups-peak'] = "$peak" }
     }
