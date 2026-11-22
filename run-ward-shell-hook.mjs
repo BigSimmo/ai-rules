@@ -97,7 +97,8 @@ async function main() {
     if (/^mcp__/.test(String(payload?.tool_name ?? ""))) {
       const { mailDecision } = await import("./mail-guard.mjs");
       const mail = mailDecision(payload, { refused: hostName !== "claude" || bypass });
-      if (mail) return emit("PreToolUse", hostName === "claude" && !bypass ? { ask: mail.message } : { deny: mail.message });
+      // A WA Health send (mail.hard) is refused even where Claude Code could ask: no approval may allow it.
+      if (mail) return emit("PreToolUse", hostName === "claude" && !bypass && !mail.hard ? { ask: mail.message } : { deny: mail.message });
     }
     const guarded = guardFileDecision(raw);
     if (guarded) return emit("PreToolUse", gate(guarded.reason));

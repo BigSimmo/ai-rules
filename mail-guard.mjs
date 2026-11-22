@@ -14,6 +14,13 @@ const NAME_SEND = /(send_?(e?mail|draft|message)|forward_?(e?mail|message)|reply
 const NAME_EVENT = /(create|update)[-_]?events?$/i;
 const MAILISH_SERVER = /(gmail|outlook|mail|office|microsoft|exchange|calendar|0d04791c)/i;
 const AGENT_ADDRESS = /^\d{4}-?\d{4}-?\d{4}-?\d{4}@crosswalk\.to$/i;
+// Lane U gap 1 (22 Nov 2026): deleting or trashing mail asks too (a planted instruction could ask a reader to do it).
+// Deleting a draft stays ordinary work.
+const SLUG_DELETE = new RegExp(`^${MAIL_TOOLKIT}_.*(DELETE|TRASH|PURGE)`, 'i');
+const SLUG_DRAFT = /DRAFT/i;
+const NAME_DELETE = /(batch_?delete|delete|trash|purge|empty)_?(e?mails?|messages?|threads?|folder|mailbox)?$|(delete|trash)_(e?mail|message|thread)/i;
+// Lane U gap 2 (Josh's hard line, decision 103): nothing to or from WA Health, whatever the mode or approval.
+const WORK_DOMAIN = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b/i;
 
 function* walk(value) {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -48,6 +55,7 @@ export function mailReasons(toolName, toolInput) {
   if (lowered.includes('composio')) {
     for (const [slug, args] of composioCalls(input)) {
       if (SLUG_SEND.test(slug)) reasons.push(`${slug} sends mail`);
+      else if (SLUG_DELETE.test(slug) && !SLUG_DRAFT.test(slug)) reasons.push(`${slug} deletes or trashes mail`);
       else if (SLUG_RULE.test(slug) && SLUG_RULE_VERB.test(slug)) reasons.push(`${slug} changes a mail rule, forwarding or auto-reply`);
       else if (SLUG_EVENT.test(slug) && hasAttendees(args)) reasons.push(`${slug} sends an invitation to attendees`);
     }
@@ -66,12 +74,13 @@ export function mailReasons(toolName, toolInput) {
   }
   if (server.includes('hermes') || server.includes('telegram')) return reasons; // agent and operator messaging (D6)
   if (NAME_SEND.test(base) && (MAILISH_SERVER.test(toolName) || /(mail|draft)/i.test(base))) reasons.push(`${base} sends mail`);
+  else if (NAME_DELETE.test(base) && !/draft|label|event|calendar/i.test(base) && MAILISH_SERVER.test(toolName)) reasons.push(`${base} deletes or trashes mail`);
   else if (NAME_EVENT.test(base) && hasAttendees(input)) reasons.push(`${base} sends an invitation to attendees`);
   return reasons;
 }
 
 export function mailMessage(reasons, refused) {
-  return 'Mail guardrail: ' + reasons.slice(0, 4).join('; ') + '. Nothing is sent, replied to, forwarded or invited, ' +
+  return 'Mail guardrail: ' + reasons.slice(0, 4).join('; ') + '. Nothing is sent, replied to, forwarded, invited or deleted, ' +
     'and no mail rule is made, until Josh confirms the exact message. Make a draft instead, or show Josh the exact ' +
     'text and let him approve this call.' + (refused ? ' This session cannot show Josh an approval prompt ' +
     '(bypass-permissions mode, or a host that cannot ask), so the call is refused; leave a draft and tell Josh.' : '');
@@ -80,6 +89,12 @@ export function mailMessage(reasons, refused) {
 /** Decision for a raw hook payload: null, or { reasons, message }. Throws only on a bug (the caller fails closed). */
 export function mailDecision(payload, { refused = false } = {}) {
   if (!payload || typeof payload !== 'object') return null;
-  const reasons = mailReasons(payload.tool_name ?? payload.toolName ?? '', payload.tool_input ?? payload.toolInput);
-  return reasons.length ? { reasons, message: mailMessage(reasons, refused) } : null;
+  const input = payload.tool_input ?? payload.toolInput;
+  const reasons = mailReasons(payload.tool_name ?? payload.toolName ?? '', input);
+  if (!reasons.length) return null;
+  // A send that names a WA Health address anywhere (recipient, sender, copy) is refused outright: no approval can allow it.
+  if (reasons.some(r => !/deletes or trashes/.test(r)) && WORK_DOMAIN.test(JSON.stringify(input ?? {})))
+    return { reasons, hard: true, message: 'Mail guardrail: this ' + reasons[0] + ' and names a WA Health address. ' +
+      "Josh's hard line: nothing is ever sent to WA Health or from his WA Health mailbox, so it is refused and cannot be approved. Tell Josh; do not retry." };
+  return { reasons, message: mailMessage(reasons, refused) };
 }
