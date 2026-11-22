@@ -35,10 +35,10 @@ Josh, and **cloud Hermes (Insurgent Hologram), his master controller**. Cloud He
 - **Merging:** agents may merge their own pull requests once checks pass and a second agent approved the exact commit. Exceptions stay Josh's: a deploying merge, and accepting a guard change.
 - **Money:** Supermemory has no cap set by us; up to US$10 a month each for Composio and Crosswalk; Browser Use $5 a week; MiniMax is the only paid model fallback.
 - **Roles:** core four in order: Hermes Cloud (coordinator), Hermes local (backup coordinator), OpenClaw and Codex (core workers); others link to the core.
-- **Tasks:** Notion is the ledger; Crosswalk `joshagentshq` is the short-term board.
+- **Tasks:** Notion is the ledger for long or multi-session work (never a second task ledger); Crosswalk `joshagentshq` is the short-term board.
 
 ## Memory and records
-Skip all Supermemory calls in temporary, incognito or off-the-record chats, and keep opted-out text out of later captures. In regular chats, filter private content before search and save, using the existing memory route. For a gap, look up the subject in its verified space; for a known pilot subject use the supported topic, kind and state filters, with optional filters relaxed on a miss, and check the source. For current decisions, check dates, scope, replacements and the owning source; for a missing reference, find its source document. Use the Notion task ledger for long or multi-session work; never start a second task ledger. Reusable prompts (`/store-prompt`): `prompt-library` skill, else working rules 7.
+Skip all Supermemory calls in temporary, incognito or off-the-record chats, and keep opted-out text out of later captures. In regular chats, filter private content before search and save, using the existing memory route. For a gap, look up the subject in its verified space and check the source. For current decisions, check dates, scope, replacements and the owning source; for a missing reference, find its source document. On "Lesson:", a no to what you just did, or a repeated instruction: fix the work, add his exact words to Crosswalk table `lessons` and carry on without asking. Reusable prompts (`/store-prompt`): `prompt-library` skill, else working rules 7.
 
 ## Changing these rules
 When Josh says "make this a rule", edit `C:/Users/joshs/ai-rules/global-rules.md`, run PowerShell `& 'C:/Program Files/Git/bin/bash.exe' C:/Users/joshs/ai-rules/sync.sh`, then the same command with `--check`.
