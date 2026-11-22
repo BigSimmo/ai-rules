@@ -269,11 +269,19 @@ if (Test-Path -LiteralPath $claimsDir) {
 # the old extra "and 1 percent" rule let about 2,100 files go unnoticed at today's 211,000.)
 try {
   $count = 0
-  foreach ($d in [IO.Directory]::EnumerateFiles($BackupsRoot, '*', [IO.SearchOption]::AllDirectories)) { $count++ }
+  # Lane I (22 Nov 2026): the Ward Flow backup's own temporary staging folder and lock folders come and go every
+  # run (about 1,300 files at 03:17), so they are not counted. Everything else still counts.
+  $skipStaging = (Join-Path $BackupsRoot 'ward-flow-offsite\staging\').ToLowerInvariant()
+  foreach ($d in [IO.Directory]::EnumerateFiles($BackupsRoot, '*', [IO.SearchOption]::AllDirectories)) {
+    $low = $d.ToLowerInvariant()
+    if ($low.StartsWith($skipStaging) -or $low -match '\.lock\\') { continue }
+    $count++
+  }
   $last = 0; if ($state.ContainsKey('backupsCount')) { $last = [int]$state['backupsCount'] }
   if ($last -gt 0 -and ($last - $count) -gt 20) {
     $problems.Add("Backups file count fell from $last to $count")
-    if (-not $paused) { Send-TripAlert 'RED' "Backups file count fell from $last to $count." 'Nothing restored automatically.' 'Check what was deleted before the next offsite copy.' }
+    # A report-only run does not save the count, so alerting there repeated the same drop (lane I, 22 Nov).
+    if (-not $paused -and -not $ReportOnly) { Send-TripAlert 'RED' "Backups file count fell from $last to $count." 'Nothing restored automatically.' 'Check what was deleted before the next offsite copy.' }
   }
   # Slow leaks (lane B review): also compare with the highest count seen in the last 24 hours, so 20 files
   # every 15 minutes is noticed. One alert per peak; the peak restarts once a day.
@@ -283,7 +291,7 @@ try {
   if ($count -gt $peak -or ($last - $count) -gt 20) { $peak = $count }  # a drop already alerted above starts a new peak
   if (($peak - $count) -gt 20 -and ($last - $count) -le 20) {
     $problems.Add("Backups file count is $count, down from $peak earlier today")
-    if (-not $paused -and $state['alerted']['backups-peak'] -ne "$peak") {
+    if (-not $paused -and -not $ReportOnly -and $state['alerted']['backups-peak'] -ne "$peak") {
       Send-TripAlert 'RED' "Backups file count is $count, down $($peak - $count) from $peak earlier today (small steps)." 'Nothing restored automatically.' 'Check what was deleted before the next offsite copy.'
       if (-not $ReportOnly) { $state['alerted']['backups-peak'] = "$peak" }
     }
