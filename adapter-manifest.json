@@ -329,7 +329,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "sha256": "9972ac7492b68f7a6771ef5cb995695f1a28748417c8dcf6bf77866d79966536"
+      "sha256": "d24b3ba6fd6c09041f48b115763aca082fb54e43d28df81389fdddb6daed40df"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
@@ -337,7 +337,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
-      "sha256": "d033f46029554e6a2037cffd39ee488f4d142c690017afa4004e13c008a14d4e"
+      "sha256": "3c2f130ba4249eba9e5c9cc2a9b6cd28a325671fe02b99200b41bc6866dc0e64"
     },
     {
       "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
@@ -345,15 +345,15 @@
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
-      "sha256": "22eacf124e42c9636d3e8c38101d0a0867184c81935a51b211ff274207d25e5d"
+      "sha256": "72899b0eee2889f86c6127c3f9825a538b72b428bba971c7a2bef327c708a004"
     },
     {
       "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
-      "sha256": "e82afe01a22416ab6bb68db7da58e56a4930c3e5afa178c40396a957bfa1dccd"
+      "sha256": "e76507c38f88283b537d0befa30df985a5b6e636b3d0cd4266d65ff8d81cdffa"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
-      "sha256": "dbedc5f448047d17d919b35c2ef0096e8eab1b593180062aeee2dd49afadb904"
+      "sha256": "55b770a10b265ad77b4415292d6cbd0fbb8313efe9be8359854e8186bac2dabf"
     },
     {
       "path": "D:\\Repos\\Caring-contacts\\AGENTS.md",
@@ -576,11 +576,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md",
-      "sha256": "7895fcf0ab07a10c81c48656fcde221f0e2fe8a5ee8f72527e1ae089396cdbe1"
+      "sha256": "d8f86bf03f2204c574fd8386f893c3f5cf42e2b425877bf2b29a97a295422403"
     },
     {
       "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md",
-      "sha256": "5a8e81f15b5765f4a574c38b5c6fa9ad413517d5578d12c3deb3ceed165f95e8"
+      "sha256": "3bb04386701902fd4cece0a5ae66795e8681fc0acd625704ccfde2e8a608ecef"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
@@ -1498,14 +1498,16 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-22T05:48:44Z",
-    "reviewed": "R6: own abandoned temp files only (Opus finding); lane C",
+    "utc": "2026-11-22T05:50:31Z",
+    "reviewed": "Sign-off of the generated and installed rule copies after PR 101 (sync.sh output from the reviewed master; sync --check all same); lane C",
     "recorded_changes": [
-      "source_master.sha256: a16ec3562724 -> b7aa6a4ee73a",
-      "source_master.core_sha256: 96cd14ef3e36 -> d24b3ba6fd6c",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: a16ec3562724 -> b7aa6a4ee73a",
-      "C:\\Users\\joshs\\ai-rules\\core.md: 96cd14ef3e36 -> d24b3ba6fd6c",
-      "public_projection.reviewed_private_sections: {'core': '96 -> {'core': 'd2"
+      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: 9972ac7492b6 -> d24b3ba6fd6c",
+      "C:\\Users\\joshs\\.codex\\AGENTS.md: d033f4602955 -> 3c2f130ba424",
+      "C:\\Users\\joshs\\.gemini\\GEMINI.md: 22eacf124e42 -> 72899b0eee28",
+      "C:\\Users\\joshs\\.copilot\\copilot-instructions.md: e82afe01a224 -> e76507c38f88",
+      "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md: dbedc5f44804 -> 55b770a10b26",
+      "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md: 7895fcf0ab07 -> d8f86bf03f22",
+      "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md: 5a8e81f15b57 -> 3bb043867019"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
