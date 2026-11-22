@@ -90,7 +90,7 @@ test('1 block: Codex adapter with a deletion module that will not import exits 2
 });
 test('1 allow and block: working Codex adapter passes a harmless command and still refuses a protected deletion', t => {
   if (!codexFixed()) return t.skip(`${codexHook} predates the lane D fix; set CODEX_BOUNDARY_HOOK to the reviewed copy`);
-  const files = Object.fromEntries(['protect-ward-flow.mjs', 'ward-provider-read-adapter.mjs', 'ward-host-hooks.mjs']
+  const files = Object.fromEntries(['protect-ward-flow.mjs', 'ward-provider-read-adapter.mjs', 'ward-host-hooks.mjs', 'mail-guard.mjs']
     .map(f => [f, readFileSync(path.join(here, f), 'utf8')]));
   const file = codexCopy(t, files);
   const ok = runHook(file, [], envelope('ls C:/Temp'));

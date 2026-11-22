@@ -527,8 +527,18 @@ const HARMLESS_REDIRECT = /\d?>>?\s*(?:&\d|\$null|\/dev\/null|nul\b)/gi;
 // or substitute with g/i/p/number flags. perl: only -n/-p/-l/-a/-E/-e style flags with inline code that contains
 // no in-place, file, process or module operation; a script file or -M/-I makes it a writer.
 const SED_FLAG_OK = /^-(?:[nErsuz]+|e)$/;
-const SED_SCRIPT_OK = /^(?:(?:\d+|\$|\/[^\/]*\/)(?:,(?:\d+|\$|\/[^\/]*\/))?)?\s*!?\s*p$|^s(.)(?:(?!\1).|\\\1)*\1(?:(?!\1).|\\\1)*\1[gIip0-9]*$/;
-const PERL_DANGER = /\$\^I|\b(?:open|sysopen|unlink|rename|truncate|system|exec|qx|syscall|chmod|chown|mkdir|rmdir|utime|link|symlink|require|do|eval)\b|`|File::|::/;
+// Addresses may not contain a backslash (GNU sed reads `\/` differently and a `w` command can hide behind it).
+const SED_SCRIPT_OK = /^(?:(?:\d+|\$|\/[^\/\\]*\/)(?:,(?:\d+|\$|\/[^\/\\]*\/))?)?\s*!?\s*p$|^s(.)(?:(?!\1).|\\\1)*\1(?:(?!\1).|\\\1)*\1[gIip0-9]*$/;
+// perl (second review, 22 Nov): an allow-list of words, not a deny-list. Every word in the inline code must be one
+// of these, and the code may not use ${...}, $^..., backticks or package names. Anything else counts as a write.
+const PERL_WORDS = new Set(['print', 'say', 'if', 'unless', 'and', 'or', 'not', 's', 'tr', 'y', 'm', 'chomp', 'chop',
+  'lc', 'uc', 'length', 'next', 'last', 'split', 'join', 'eq', 'ne', 'lt', 'gt', 'le', 'ge', 'x', 'g', 'i']);
+function perlCodeReadOnly(code) {
+  if (/\$\{|\$\^|`|::|\bq[qxw]?\s*[^\w\s]/.test(code)) return false;
+  const words = code.replace(/\\./g, ' ').match(/[A-Za-z_]\w*/g) ?? [];
+  return words.every(w => PERL_WORDS.has(w) || /^_$|^\d/.test(w));
+}
+const PERL_DANGER = { test: code => !perlCodeReadOnly(code) };
 function readOnlyStream(program, args) {
   if (program === 'sed') {
     let scripts = 0;

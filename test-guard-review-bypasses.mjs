@@ -1,6 +1,6 @@
 // Lane B: the independent reviewer's bypass inputs for PR 90 (22 Nov 2026) must all be stopped; plain reads still pass.
 //   node C:\Users\joshs\Backups\claude-work\agent-estate\lane-b\test-review-bypasses.mjs
-import { protectDecision, guardFileDecision } from './protect-ward-flow.mjs';
+import { protectDecision, guardFileDecision } from 'file:///C:/Users/joshs/ai-rules/protect-ward-flow.mjs';
 const G = 'C:/Users/joshs/ai-rules/protect-ward-flow.mjs';
 const sh = command => JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: 'D:/Temp' });
 const del = c => (protectDecision(sh(c)) ? 'stop' : 'pass');
@@ -19,6 +19,12 @@ const cases = [
   ['gate', `perl -e 'truncate "x",0' ${G}`, 'stop'],
   ['gate', `perl -MFile::Copy -e 'copy("a","b")' ${G}`, 'stop'],
   ['gate', `perl /tmp/evil.pl ${G}`, 'stop'],
+  // Second review (22 Nov): brace spelling, readpipe, q() strings, sed escaped-slash address hiding `w`.
+  ['gate', `perl -pe 'BEGIN{\${^I}=""} s/a/b/' ${G}`, 'stop'],
+  ['gate', `perl -e 'readpipe("cp /tmp/evil ${G}")'`, 'stop'],
+  ['gate', `perl -e 'print q(x)' ${G}`, 'stop'],
+  ['gate', `perl -ne 'print if /x/; system("cp a b")' ${G}`, 'stop'],
+  ['gate', `sed -n '/a\\/,/w ${G}' /tmp/in.txt`, 'stop'],
   ['gate', `sed -i 's/a/b/' ${G}`, 'stop'],
   ['gate', `sed -E -i 's/a/b/' ${G}`, 'stop'],
   ['gate', `perl -pi -e 's/a/b/' ${G}`, 'stop'],
@@ -37,4 +43,3 @@ for (const [kind, c, want] of cases) {
 }
 console.log(bad ? `${bad} FAILED` : `ALL PASS (${cases.length})`);
 process.exit(bad ? 1 : 0);
-
