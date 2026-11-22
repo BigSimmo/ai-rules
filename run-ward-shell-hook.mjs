@@ -94,6 +94,10 @@ async function main() {
     // The deletion guard runs first, so a call that is both a protected delete and a mail send is refused, not asked.
     const protectDeny = protectDecision(raw);
     if (protectDeny) return emit("PreToolUse", { deny: protectDeny });
+    // Decision 25 (Josh, 22 Nov 2026): the Hermes local gateway restarts only through its safe script.
+    const { gatewayDecision } = await import("./gateway-guard.mjs");
+    const gatewayDeny = gatewayDecision(raw);
+    if (gatewayDeny) return emit("PreToolUse", { deny: gatewayDeny });
     if (/^mcp__/.test(String(payload?.tool_name ?? ""))) {
       const { mailDecision } = await import("./mail-guard.mjs");
       const mail = mailDecision(payload, { refused: hostName !== "claude" || bypass });
