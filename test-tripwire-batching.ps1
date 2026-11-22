@@ -29,5 +29,24 @@ $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $trip -Root $root
 Check 'unknown path: refused, nothing accepted' ($o -match 'nothing accepted' -and (Count 'Guards accepted') -eq 2)
 Run @()
 Check 'clean after accept: no new alerts' ((Count 'ALERT AMBER') -eq 1 -and (Count 'ALERT RED') -eq 0)
+# Lane Q review of f71b393, cases 1-3.
+Remove-Item -LiteralPath "$claims\t.json" -Force
+[IO.File]::WriteAllText("$files\d.py", "print('tampered')`n", $enc)
+$o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $trip -Root $root -BackupsRoot $bk -NoNotification -Accept "$files\d.py;$files\nope.py" -ApprovedBy x 2>&1 | Out-String
+Run @()
+Check 'case 1: refused mixed accept does not bless the tampered file (restored)' ([IO.File]::ReadAllText("$files\d.py") -eq "print('d.py')`n")
+[IO.File]::WriteAllText("$files\d.py", "print('tampered again')`n", $enc)
+$o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $trip -Root $root -BackupsRoot $bk -NoNotification -Accept ' ; ' -ApprovedBy x 2>&1 | Out-String
+Check 'case 2: blank -Accept is refused' ($o -match 'nothing accepted')
+Run @()
+Check 'case 2: and the tampered file is still restored' ([IO.File]::ReadAllText("$files\d.py") -eq "print('d.py')`n")
+$amberBefore = Count 'ALERT AMBER'
+Run @('-PauseHours', '1')
+[IO.File]::WriteAllText("$claims\t2.json", ([ordered]@{ agent = 'pause agent'; task = 'pause test'; paths = @("$files\a.py"); expires = (Get-Date).AddHours(2).ToString('s') } | ConvertTo-Json), $enc)
+[IO.File]::WriteAllText("$files\a.py", "print('changed in pause')`n", $enc)
+Run @()
+Check 'case 3: amber raised during a pause is sent' ((Count 'ALERT AMBER') -eq $amberBefore + 1)
+Run @('-PauseHours', '0'); Run @()
+Check 'case 3: and not repeated after the pause' ((Count 'ALERT AMBER') -eq $amberBefore + 1)
 [IO.Directory]::Delete($t, $true)
 if ($fail) { "$fail FAILED"; exit 1 } else { 'ALL PASS' }

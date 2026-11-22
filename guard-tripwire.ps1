@@ -183,6 +183,12 @@ if ($Init -or $Accept) {
   # A list may also come as one string separated by ';' (how powershell -File passes it).
   $Accept = @($Accept | ForEach-Object { $_ -split ';' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
   $wanted = @($Accept | ForEach-Object { ($_ -replace '/', '\').ToLowerInvariant() })
+  # Lane Q review of f71b393: check the whole list BEFORE anything is copied or written, so a refused call changes
+  # nothing; and a blank -Accept (' ; ') is refused instead of accepting every guard like -Init.
+  if ($PSBoundParameters.ContainsKey('Accept') -and $wanted.Count -eq 0) { throw 'no file named after -Accept (nothing accepted); use -Init to accept every guard' }
+  $listed = @($guards | ForEach-Object { $_.Path.ToLowerInvariant() })
+  $notFound = @($wanted | Where-Object { $listed -notcontains $_ })
+  if ($notFound.Count) { throw "not on the guard list (nothing accepted): $($notFound -join ', ')" }
   $done = New-Object System.Collections.Generic.List[string]
   foreach ($g in $guards) {
     if ($wanted.Count -and ($wanted -notcontains $g.Path.ToLowerInvariant())) { continue }
@@ -194,8 +200,6 @@ if ($Init -or $Accept) {
     $done.Add($g.Path.ToLowerInvariant())
     $n++
   }
-  $notFound = @($wanted | Where-Object { $done -notcontains $_ })
-  if ($notFound.Count) { throw "not on the guard list (nothing accepted): $($notFound -join ', ')" }
   Save-JsonFile $baseFile $baseline; Save-JsonFile $stateFile $state
   Write-TripLog "baseline set for $n guard(s); approved by: $ApprovedBy"
   $names = @($Accept | Where-Object { $_ } | ForEach-Object { Split-Path -Leaf $_ })
@@ -235,8 +239,8 @@ foreach ($g in $guards) {
     $problems.Add("claimed change (amber): $path by $($claim.agent)")
     if ($state['alerted'][$path] -ne "amber:$seen") {
       # Collected and sent as ONE message after the loop (lane J, 22 Nov 2026: one alert per run, not per file).
-      $amberNew.Add([pscustomobject]@{ Leaf = $leaf; Agent = [string]$claim.agent; Expires = [datetime]$claim.expires })
-      if (-not $ReportOnly) { $state['alerted'][$path] = "amber:$seen" }
+      # The "already alerted" mark is written after the message is sent (below), never before.
+      $amberNew.Add([pscustomobject]@{ Leaf = $leaf; Agent = [string]$claim.agent; Expires = [datetime]$claim.expires; Path = $path; Mark = "amber:$seen" })
     }
     continue
   }
@@ -277,12 +281,14 @@ if (Test-Path -LiteralPath $claimsDir) {
 }
 
 # One AMBER message for every new claimed change found in this run (lane J, 22 Nov 2026).
-if ($amberNew.Count -and -not $paused) {
+# Sent during a pause too (a pause holds restores, not warnings), as before the batching change (lane Q review).
+if ($amberNew.Count) {
   $leaves = @($amberNew | ForEach-Object { $_.Leaf })
   $shown = if ($leaves.Count -le 3) { $leaves -join ', ' } else { (($leaves[0..2]) -join ', ') + " +$($leaves.Count - 3)" }
   $agents = (@($amberNew | ForEach-Object { $_.Agent } | Select-Object -Unique) -join '; ')
   $first = ($amberNew | Sort-Object Expires | Select-Object -First 1).Expires
   Send-TripAlert 'AMBER' "Guard files changed under a claim: $($leaves.Count) ($shown) by $agents" 'Nothing restored.' "Needs Josh's yes before $($first | Get-Date -Format 'd MMM HH:mm')."
+  if (-not $ReportOnly) { foreach ($a in $amberNew) { $state['alerted'][$a.Path] = $a.Mark } }
 }
 
 # Backups file count: alert on a drop of more than 20 files since the last run. (Review fix, 21 Nov:
