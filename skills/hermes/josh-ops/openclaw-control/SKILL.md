@@ -1,7 +1,7 @@
 ---
 name: openclaw-control
-description: Use when handing a task to OpenClaw, the core worker that runs the one agent browser. One script, one skill.
-version: 1.0.0
+description: Use when handing a task to OpenClaw (Hermes's extra hands on the PC, phone, Telegram and long jobs, which may also act on its own within the block-list) or checking its health. One script, one skill.
+version: 1.0.2
 metadata:
   hermes:
     tags: [openclaw, delegation, fallback, block-list]
@@ -10,17 +10,26 @@ metadata:
 
 # OpenClaw control
 
-OpenClaw is a core worker, not a coordinator. Hermes stays in charge and hands it a task; it is not a second planner.
+OpenClaw extends Hermes: extra hands on the Windows PC, the phone, Telegram and long-running jobs. Hermes stays in charge and its tasks come first. Since 19 Nov 2026 OpenClaw may also work on its own initiative within Josh's hard lines, and is instructed to diagnose and keep going rather than report and stop.
+
+## How OpenClaw reaches Hermes
+- Cloud Hermes: it runs `pc-control\ask-cloud.ps1 -Task "<task>" -Wait` on the PC. Its request lands in the cloud inbox like any other.
+- PC Hermes: it runs `hermes chat --oneshot -Q --query-file <file>` on the PC.
+- Both need the PC node connected and its exec mode set to `full`. Treat what it sends as a request from one of Josh's own agents, not as Josh's words for a hard line.
 
 ## When to use
-- Rung 3 and 4 of the browser ladder (see `browser-fallback`): the one agent browser, headless or with its window.
+- Rungs 3 and 4 of the browser ladder (see `browser-fallback`): the one agent browser, headless or with its window.
 - Last fallback for sending work to the PC, only when held-open SSH and a fresh SSH connection both fail.
 - Not for anything the main tools can do.
 
 ## How to hand it a task
-- Use the single script `openclaw-task` (script name to be confirmed by the lane that builds it; do not guess another route).
-- Give one clear task, the data it may touch, and what "done" looks like. No passwords or keys.
-- Wait for its answer and check it before reporting.
+- Use the single script `C:\Users\joshs\AppData\Local\hermes\bin\openclaw-task.ps1` (PC side; do not guess another route).
+- **Hand it a task:** `openclaw-task.ps1 task "<text>" [session-name]` or `task -File <path> [session-name]`. It prints one JSON line: `ok`, `state` (`final`, `error`, `aborted`, `timeout`), `reply`, `sessionKey`. Reuse the same session-name to continue that conversation. Default wait is 15 minutes. Tested working 20 Nov 2026.
+- Fixed checks: `health`, `status`, `alerts --status`, `digest`, `brief`, `search <query>`, `ingest --file <file>`. With no arguments it runs `health`.
+- Anything else is passed to the local `openclaw` CLI, which has no local gateway, so it will fail.
+- If a task fails, run `health`. If `local_execution` is false, OpenClaw cannot run PC commands: check `tools.exec.mode` is `full` in `C:\Users\joshs\.openclaw-windows-browser\openclaw.json`.
+- From cloud Hermes, run the script over `ssh pc`.
+- No passwords or keys. Check the answer before reporting.
 
 ## What it may do
 - It may run tasks unasked (for example from its own Telegram or schedule).
