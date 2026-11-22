@@ -1,7 +1,7 @@
 ---
 name: openclaw-control
 description: Use when handing a task to OpenClaw (Hermes's extra hands on the PC, phone, Telegram and long jobs, which may also act on its own within the block-list) or checking its health. One script, one skill.
-version: 1.0.2
+version: 1.0.3
 metadata:
   hermes:
     tags: [openclaw, delegation, fallback, block-list]
@@ -37,7 +37,7 @@ OpenClaw extends Hermes: extra hands on the Windows PC, the phone, Telegram and 
   - merges
   - deploys
   - live databases
-  - deletions
+  - deletions of protected or unrecoverable work (its own temporary files are fine)
   - spending
 - If a task needs one of those, stop and ask Josh. Do not route around the block-list.
 
