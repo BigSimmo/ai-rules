@@ -91,13 +91,14 @@ async function main() {
     }
     // Lane Q, 22 Nov 2026: the shared mail guard runs here, in the same fail-closed process, for both hosts.
     // Claude Code asks Josh (refuses in bypass mode); Codex cannot ask, so it refuses. Hard lines H1/H2.
+    // The deletion guard runs first, so a call that is both a protected delete and a mail send is refused, not asked.
+    const protectDeny = protectDecision(raw);
+    if (protectDeny) return emit("PreToolUse", { deny: protectDeny });
     if (/^mcp__/.test(String(payload?.tool_name ?? ""))) {
       const { mailDecision } = await import("./mail-guard.mjs");
       const mail = mailDecision(payload, { refused: hostName !== "claude" || bypass });
       if (mail) return emit("PreToolUse", hostName === "claude" && !bypass ? { ask: mail.message } : { deny: mail.message });
     }
-    const protectDeny = protectDecision(raw);
-    if (protectDeny) return emit("PreToolUse", { deny: protectDeny });
     const guarded = guardFileDecision(raw);
     if (guarded) return emit("PreToolUse", gate(guarded.reason));
     if (target === "protect-ward-flow") return;

@@ -219,8 +219,12 @@ function stripDataHeredocs(text, shell) {
 
 // Share the established patch-body treatment; do not infer PowerShell here-string dataflow.
 // A body can be captured, wrapped or piped into execution later in the same request.
+// 22 Nov 2026 (lane B, after an independent review): the here-document shortcut above is OFF. A `<<` inside a
+// comment or quotes, or a body run through process substitution, hid a real Backups delete from inspection.
+// Kept for a stricter rewrite; set HEREDOC_DATA = true only with the reviewer's bypass cases as tests.
+const HEREDOC_DATA = false;
 export function prepareCommandForInspection(text, wholeIsPatch, shell) {
-  if (wholeIsPatch) return stripPatchBodies(text, wholeIsPatch, shell);
+  if (wholeIsPatch || !HEREDOC_DATA) return stripPatchBodies(text, wholeIsPatch, shell);
   const data = stripDataHeredocs(text, shell);
   const prepared = stripPatchBodies(data.text, wholeIsPatch, shell);
   return { stripped: prepared.stripped, executable: [prepared.executable, data.executable].filter(Boolean).join('\n') };
@@ -500,7 +504,7 @@ function isBackupsOverwrite(p) {
   // morning lists); rewriting those asked six times this week. Snapshots, evidence, fixtures, live tests and the
   // tripwire's own files stay protected: they are the copies of past work this gate exists for.
   if (/\/claude-work\/agent-estate\//i.test(n) &&
-      !/\/(?:snapshots?[^/]*|evidence|fixtures?|live-test|tripwire|good|quarantine|prepared|backups?)\//i.test(n.replace(/^.*?\/agent-estate/i, ''))) return false;
+      !/\/[^/]*(?:snapshot|evidence|fixture|live-test|tripwire|good|quarantine|prepared|backup)[^/]*\//i.test(n.replace(/^.*?\/agent-estate/i, ''))) return false;
   try { return statSync(n).isFile(); } catch { return false; }
 }
 const FILE_TOOLS = /^(?:Write|Edit|MultiEdit|NotebookEdit)$/;
@@ -518,12 +522,35 @@ const HARMLESS_REDIRECT = /\d?>>?\s*(?:&\d|\$null|\/dev\/null|nul\b)/gi;
 // sed and perl only change a file in place (-i, -pi, -i.bak, --in-place) or through a sed w/W command;
 // otherwise they just print (lane Q, 22 Nov 2026: "sed -n 1,5p <guard file>" was refused as a change).
 // Redirects (> file) are still caught above, whatever the program.
+// Hardened 22 Nov 2026 after review: an allow-list of plainly read-only forms, everything else is a writer.
+// sed: only -n/-E/-r/-s/-u/-z flags (no --i... abbreviations), and scripts that only print (Np, /re/p, $p, ranges)
+// or substitute with g/i/p/number flags. perl: only -n/-p/-l/-a/-E/-e style flags with inline code that contains
+// no in-place, file, process or module operation; a script file or -M/-I makes it a writer.
+const SED_FLAG_OK = /^-(?:[nErsuz]+|e)$/;
+const SED_SCRIPT_OK = /^(?:(?:\d+|\$|\/[^\/]*\/)(?:,(?:\d+|\$|\/[^\/]*\/))?)?\s*!?\s*p$|^s(.)(?:(?!\1).|\\\1)*\1(?:(?!\1).|\\\1)*\1[gIip0-9]*$/;
+const PERL_DANGER = /\$\^I|\b(?:open|sysopen|unlink|rename|truncate|system|exec|qx|syscall|chmod|chown|mkdir|rmdir|utime|link|symlink|require|do|eval)\b|`|File::|::/;
 function readOnlyStream(program, args) {
-  if (program !== 'sed' && program !== 'perl') return false;
-  if (args.some(a => /^-[A-Za-z0-9]*i/.test(a) || /^--in-place/.test(a))) return false;
-  if (program === 'sed' && args.some(a => /(?:^|[;{}\s\/])[wW]\s*\S/.test(a) || /(?:^|[;{}\s])e(?:\s|$)/.test(a))) return false;
-  if (program === 'perl' && args.some(a => /\b(?:open|unlink|rename|system|exec)\b|`/.test(a))) return false;
-  return true;
+  if (program === 'sed') {
+    let scripts = 0;
+    for (let k = 0; k < args.length; k++) {
+      const a = args[k];
+      if (a === '-e') { if (!SED_SCRIPT_OK.test(args[++k] ?? '')) return false; scripts++; continue; }
+      if (a.startsWith('-')) { if (!SED_FLAG_OK.test(a)) return false; continue; }
+      if (!scripts) { if (!SED_SCRIPT_OK.test(a)) return false; scripts++; }
+    }
+    return true;
+  }
+  if (program === 'perl') {
+    let code = false;
+    for (let k = 0; k < args.length; k++) {
+      const a = args[k];
+      if (/^-[nplaE]*[eE]$/.test(a)) { const c = args[++k] ?? ''; if (PERL_DANGER.test(c)) return false; code = true; continue; }
+      if (a.startsWith('-')) { if (!/^-[nplaw]+$/.test(a)) return false; continue; }
+      if (!code) return false; // a script file: its code cannot be inspected
+    }
+    return code;
+  }
+  return false;
 }
 function writeTargets(stmt, shell) {
   const targets = [];
@@ -554,8 +581,10 @@ export function guardShellDecision(command, shell, cwd) {
   // Lane Q, 22 Nov 2026: text in a cat/tee here-document is content, not a write to the files it names.
   // The redirect line itself (cat > <file> <<E) stays in the command, so writing INTO a guard file is still caught.
   // Command substitutions in an unquoted body still run, so they are checked like any other statement.
-  const data = stripDataHeredocs(command, shell);
-  command = data.executable ? `${data.text}\n${data.executable}` : data.text;
+  if (HEREDOC_DATA) {
+    const data = stripDataHeredocs(command, shell);
+    command = data.executable ? `${data.text}\n${data.executable}` : data.text;
+  }
   for (const stmt of statements(command, shell)) {
     if (TRIPWIRE_CONTROL.test(stmt)) return 'the tripwire baseline or pause (guard-tripwire.ps1 -Accept, -Init or -PauseHours)';
     const cleaned = stmt.replace(HARMLESS_REDIRECT, ' ');
