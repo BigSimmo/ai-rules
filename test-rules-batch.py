@@ -31,7 +31,7 @@ class Batch(unittest.TestCase):
                           RULES_BATCH_NEEDS=str(self.tmp / 'needs.md'))
         spec = importlib.util.spec_from_file_location('rb', HERE / 'rules-batch.py')
         self.rb = importlib.util.module_from_spec(spec); spec.loader.exec_module(self.rb)
-        self.rb.open_batch_prs = lambda: []
+        self.real_open_prs, self.rb.open_batch_prs = self.rb.open_batch_prs, lambda: []
         self.rb.send = lambda text, dry: text
 
     def reply(self, text, offset=60, typed=True, kind=None, summary=0):
@@ -185,6 +185,31 @@ class Batch(unittest.TestCase):
         self.rb.open_batch_prs = lambda: ['https://example.invalid/pr/1']
         proposal(self.props, 'a', ['One.'], ['Uno.'])
         self.assertIn('still open', self.rb.build())
+
+    def test_waits_for_any_open_rules_pr_and_when_github_cannot_be_asked(self):
+        proposal(self.props, 'a', ['One.'], ['Uno.']); self.rb.build(); self.reply('approve all'); self.rb.collect()
+        started = []
+        def run(out, code=0):
+            def fake(cmd, **k):
+                if cmd[0] != 'gh': started.append(cmd)
+                return type('R', (), {'returncode': code, 'stdout': out, 'stderr': ''})()
+            return fake
+        def pr(head, *files):
+            return json.dumps([{'headRefName': head, 'url': 'u', 'files': [{'path': f} for f in files]}])
+        self.rb.open_batch_prs = self.real_open_prs
+        keep = self.rb.subprocess.run
+        self.addCleanup(setattr, self.rb.subprocess, 'run', keep)
+        for out in (pr('safety-fix/x'), pr('rules-batch/y'), pr('feature/z', 'core.md'), pr('feature/z', 'global-rules.md'),
+                    pr('feature/z', *[f'f{i}' for i in range(100)])):
+            self.rb.subprocess.run = run(out)
+            self.assertIn('already open', self.rb.apply())
+        for out, code in (('', 1), ('', 0), ('not json', 0)):
+            self.rb.subprocess.run = run(out, code)
+            self.assertIn('could not be asked', self.rb.apply())
+        self.assertEqual(started, [])
+        self.assertEqual(self.rb.current()['status'], 'answered')
+        self.rb.subprocess.run = run(pr('feature/z', 'README.md'))
+        self.assertEqual(self.rb.open_batch_prs(), [])
 
 
 if __name__ == '__main__':
