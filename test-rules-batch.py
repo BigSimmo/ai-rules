@@ -156,6 +156,19 @@ class Batch(unittest.TestCase):
         self.assertIn('Uno.', str(self.rb.current()['items'])); self.assertNotIn('Dos.', str(self.rb.current()['items']))
         self.assertNotIn('2. ', msg)
 
+    def test_numbers_never_change_within_a_batch(self):
+        for k in 'abc':
+            proposal(self.props, k, [k + ' old.'], [k + ' new.'])
+        self.rb.build()
+        (self.props / 'a.md').rename(self.tmp / 'a-gone.md')       # item 1 drops out
+        self.rb.build()
+        nums = [i['n'] for i in self.rb.current()['items']]
+        self.assertEqual(sorted(nums), [2, 3])            # gap at 1, no renumbering
+        self.reply('approve 2'); self.rb.collect()
+        b = self.rb.current()
+        self.assertEqual([i['decision'] for i in b['items'] if i['n'] == 2], ['approved'])
+        self.assertIn('b new.', str([i for i in b['items'] if i['n'] == 2]))
+
     def test_open_batch_pr_holds_new_batches(self):
         self.rb.open_batch_prs = lambda: ['https://example.invalid/pr/1']
         proposal(self.props, 'a', ['One.'], ['Uno.'])

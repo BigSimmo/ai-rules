@@ -172,8 +172,8 @@ def build(dry=False):
     still_waiting = {q.name for q in waiting()}
     # Keep decided items; an undecided item whose proposal has expired or been set aside leaves the batch.
     items = [i for i in batch['items'] if i.get('decision') or any(f in still_waiting for f in i['files'])] if batch else []
-    for k, i in enumerate(sorted(items, key=lambda x: x['n']), start=1):
-        i['n'] = k
+    # Numbers never change within a batch (gaps are fine): a reply to an older message must mean the same item.
+    next_n = max([i['n'] for i in batch['items']], default=0) + 1 if batch else 1
     known = {i['key'] for i in items}
     for q in waiting():
         p = parse(q)
@@ -182,8 +182,9 @@ def build(dry=False):
         if key in known:
             next(i for i in items if i['key'] == key)['files'].append(p['name']); continue
         known.add(key)
-        items.append(dict(n=len(items) + 1, key=key, summary=summary(p), files=[p['name']], source=p['source'],
+        items.append(dict(n=next_n, key=key, summary=summary(p), files=[p['name']], source=p['source'],
                           removed=p['removed'], added=p['added'], decision=None))
+        next_n += 1
     open_items = [i for i in items if not i.get('decision')]
     if not open_items:
         return 'no rules changes this week' + ('; ' + '; '.join(notes) if notes else '')
