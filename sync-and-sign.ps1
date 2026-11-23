@@ -137,5 +137,12 @@ if (-not $SkipTests) {
     }
 }
 
+# After each rules sync: re-run the alignment check and let the alert watch send any red (or day-long amber) to the Alerts route.
+if (-not $CheckOnly) {
+    python "$RuleDir/alignment-check.py" --fast | Out-Host
+    $watch = "C:/Users/joshs/Backups/claude-work/agent-estate/alerts/alignment-watch.ps1"
+    if (Test-Path $watch) { powershell -NoProfile -ExecutionPolicy Bypass -File $watch | Out-Null }
+}
+
 Write-Host "`n=== Sync and sign completed successfully ===" -ForegroundColor Green
 exit 0

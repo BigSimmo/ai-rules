@@ -9,13 +9,14 @@ NL = chr(10)
 FRESH_OK = json.dumps({'status': 'equal-with-explicit-loading-gaps', 'files': [], 'generation_checks': []})
 
 
-def runner(sync_check=0, sync_out='', skills_check=0, skills_out='', fresh=(0, FRESH_OK), cloud=(0, 'same     Hermes Cloud and OpenClaw Cloud')):
+def runner(sync_check=0, sync_out='', skills_check=0, skills_out='', fresh=(0, FRESH_OK), cloud=(0, 'same     Hermes Cloud and OpenClaw Cloud'), watch=(0, 'green every shared rules part equals its source')):
     calls = []
     def r(cmd):
         calls.append(cmd)
         joined = ' '.join(str(c) for c in cmd)
         if 'check-rules-freshness' in joined: return fresh
         if 'sync-cloud-rules' in joined: return cloud
+        if joined.endswith(('rules-watch.py', 'rules-watch.py --check')): return watch
         if 'sync_delivery' in joined: return (skills_check, skills_out) if '--check' in joined else (0, '')
         if 'sync.sh' in joined: return (sync_check, sync_out) if '--check' in joined else (0, '')
         raise AssertionError(joined)
@@ -27,6 +28,32 @@ class Alignment(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir, True)
+        self.estate = self.dir / 'estate-copy-state.json'; self.notion = self.dir / 'notion-state.json'
+        self.estate.write_text(json.dumps({'result': 'pushed', 'line': 'pushed', 'checked_at': NOW.isoformat()}))
+        self.notion.write_text(json.dumps({'generated_at': NOW.isoformat()}))
+        self._saved = (al.ESTATE_COPY_STATE, al.NOTION_STATE)
+        al.ESTATE_COPY_STATE, al.NOTION_STATE = self.estate, self.notion
+        self.addCleanup(lambda: setattr(al, 'ESTATE_COPY_STATE', self._saved[0]) or setattr(al, 'NOTION_STATE', self._saved[1]))
+
+    def area_of(self, r, name):
+        return [a for a in r['areas'] if a['area'] == name][0]
+
+    def test_estate_copy_green_when_both_fresh_amber_when_old_blocked_or_missing(self):
+        self.assertEqual(self.area_of(al.aggregate(self.dir, runner=runner(), now=NOW), 'estate_copy')['state'], 'green')
+        self.estate.write_text(json.dumps({'result': 'blocked', 'line': 'secret scan found something', 'checked_at': NOW.isoformat()}))
+        a = self.area_of(al.aggregate(self.dir, runner=runner(), now=NOW), 'estate_copy')
+        self.assertEqual(a['state'], 'amber'); self.assertIn('secret scan', a['line'])
+        self.estate.unlink(); self.notion.write_text(json.dumps({'generated_at': '2026-11-19T03:00:00'}))
+        a = self.area_of(al.aggregate(self.dir, runner=runner(), now=NOW), 'estate_copy')
+        self.assertIn('no push recorded', a['line']); self.assertIn('Notion settings page 72 h old', a['line'])
+
+    def test_rules_watch_states(self):
+        r = al.aggregate(self.dir, runner=runner(watch=(1, 'EDITED           .codex/AGENTS.md (josh-rules-core)')), now=NOW)
+        self.assertEqual(self.area_of(r, 'rules_watch')['state'], 'amber')
+        r = al.aggregate(self.dir, fix=True, runner=runner(watch=(1, 'AMBER 1 agent edit(s) to the shared rules saved as proposals and restored: .codex/AGENTS.md')), now=NOW)
+        self.assertIn('saved as proposals', self.area_of(r, 'rules_watch')['line'])
+        r = al.aggregate(self.dir, runner=runner(watch=(2, 'RED   1 shared rules part(s) edited; restore FAILED for 1: x')), now=NOW)
+        self.assertEqual(self.area_of(r, 'rules_watch')['state'], 'red')
 
     def test_rules_sync_with_only_skill_conflicts_says_so(self):
         out = 'same x' + chr(10) + 'SKILL CONFLICT   remember: .codex/skills/remember/SKILL.md differs'
@@ -57,7 +84,7 @@ class Alignment(unittest.TestCase):
     def test_all_green(self):
         self.all_external()
         r = al.aggregate(self.dir, False, runner(), NOW)
-        self.assertEqual(r['overall'], 'green'); self.assertEqual(len(r['areas']), 8)
+        self.assertEqual(r['overall'], 'green'); self.assertEqual(len(r['areas']), 10)
         self.assertTrue((self.dir / 'alignment-latest.json').exists())
         self.assertEqual(len((self.dir / 'alignment-history.jsonl').read_text().splitlines()), 1)
 
@@ -166,7 +193,7 @@ class Alignment(unittest.TestCase):
     def test_history_line_has_overall_and_each_area(self):
         self.all_external(); al.aggregate(self.dir, False, runner(), NOW)
         h = json.loads((self.dir / 'alignment-history.jsonl').read_text().splitlines()[0])
-        self.assertEqual(h['overall'], 'green'); self.assertEqual(set(h['areas']), {'rules_sync', 'skills', 'rules_freshness', 'cloud_rules', 'plugin_pins', 'agent_parity', 'doc_links', 'hooks'})
+        self.assertEqual(h['overall'], 'green'); self.assertEqual(set(h['areas']), {'rules_sync', 'skills', 'rules_freshness', 'cloud_rules', 'rules_watch', 'estate_copy', 'plugin_pins', 'agent_parity', 'doc_links', 'hooks'})
 
 
     def test_writers_run_in_order_and_a_failed_one_is_noted_not_green(self):

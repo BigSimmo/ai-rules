@@ -9,3 +9,7 @@ archive/backup-*/
 run-turbo-boost-hidden.vbs
 implementation/sync-fixtures/
 skills-delivery-state.json
+
+# rules-watch proposals wait locally until the weekly review PR (rules-proposals-weekly.ps1)
+proposals/*
+!proposals/README.md
