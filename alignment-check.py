@@ -1,7 +1,7 @@
 """One daily alignment check, one line per area, one machine-readable result file (plan v9 6.21-6.23).
 
 Areas this script computes itself: rules_sync (rules sync check), skills (skills delivery check),
-rules_freshness (read-only freshness check). Other lanes write their own area file
+rules_freshness (read-only freshness check; project repositories compared at their origin/main), cloud_rules (read-only: core.md vs the fingerprint Hermes Cloud last reported). Other lanes write their own area file
 (<dir>/areas/<area>.json, same shape) and the aggregator reads them: plugin_pins (lane G),
 doc_links (lane H), hooks (lane Q), agent_parity (lane G). A missing or stale (over 26 hours) area file is amber, never silent.
 
@@ -86,7 +86,19 @@ def rules_sync(runner, fix, now):
             return area('rules_sync', 'amber', 'still differs only in skill copies (see skills)', 'sync.sh', now)
         return area('rules_sync', 'red', 'still differs after regenerating: an edit conflicts with the source', 'sync.sh', now)
     n = sum(1 for l in out.splitlines() if l.startswith('DIFFERS'))
+    other = [l for l in out.splitlines() if l.strip() and not l.startswith(('same ', 'OPTIONAL ABSENT'))]
+    if other and all(l.startswith('SKILL ') for l in other):
+        return area('rules_sync', 'amber', 'rules copies equal; only skill copies differ (see skills)', 'sync.sh --check', now)
     return area('rules_sync', 'amber', f'{n} generated copies differ from the repository (the sync regenerates them)', 'sync.sh --check', now)
+
+
+def cloud_rules(runner, now):
+    # Read-only: compares core.md with the fingerprint Hermes Cloud last reported (sync-cloud-rules.ps1 -Check reads a local state file).
+    code, out = runner(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'sync-cloud-rules.ps1'), '-Check'])
+    line = (out.strip().splitlines() or ['no output'])[-1].strip()
+    if code == 0:
+        return area('cloud_rules', 'green', line[:160], 'sync-cloud-rules.ps1 -Check', now)
+    return area('cloud_rules', 'amber', (line + ' (deliver with sync-cloud-rules.ps1 -Send)')[:160], 'sync-cloud-rules.ps1 -Check', now)
 
 
 def skills(runner, fix, now):
@@ -154,7 +166,7 @@ def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner
             return area(name, 'red', f'check could not run: {type(exc).__name__}', 'alignment-check.py', now)
     sk = safe('skills', lambda: skills(runner, fix, now))
     rs = safe('rules_sync', lambda: rules_sync(runner, fix, now))
-    areas = [rs, sk, safe('rules_freshness', lambda: freshness(runner, now))]
+    areas = [rs, sk, safe('rules_freshness', lambda: freshness(runner, now)), safe('cloud_rules', lambda: cloud_rules(runner, now))]
     areas += [safe(n, lambda n=n: external(adir, n, now)) for n in EXTERNAL]
     overall = max((a['state'] for a in areas), key=lambda s: RANK[s])
     if writer_notes and overall == 'green': overall = 'amber'

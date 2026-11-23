@@ -8,7 +8,8 @@ import datetime
 import hashlib
 import json
 import sys
-from repository_rule_targets import collect_targets, declared_repositories
+import subprocess
+from repository_rule_targets import REPOSITORIES, collect_targets, declared_repositories
 from sync_delivery import contract, marker as expected_marker
 
 root = Path(__file__).resolve().parent
@@ -28,6 +29,24 @@ result = {'checked_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(
           'writes_performed': False, 'shell_executed': False, 'files': [],
           'generation_checks': [], 'managed_blocks': [], 'native_imports': [],
           'pending': []}
+
+
+def published_read(read, ref='origin/main', fallbacks=None):
+    """Read project-repository files at the local `ref` (no network). If the ref lacks the file, read the
+    working file but record the path in `fallbacks` so the caller reports it as not published."""
+    def inner(path):
+        text = str(path).replace(chr(92), '/')
+        for repo in REPOSITORIES:
+            if text.lower().startswith(repo.lower() + '/'):
+                rel = text[len(repo) + 1:]
+                out = subprocess.run(['git', '-C', repo, 'show', f'{ref}:{rel}'], capture_output=True, timeout=30)
+                if out.returncode == 0:
+                    return out.stdout
+                if fallbacks is not None:
+                    fallbacks.add(str(path))
+                break
+        return read(path)
+    return inner
 
 
 def normal(data):
@@ -157,11 +176,18 @@ try:
         'gui_applied': False})
     pub_core = normal(read(root / 'public/shared-working-rules.md'))
     pub_mem = normal(read(root / 'public/shared-context-and-memory.md'))
-    repository_plans, optional_absent = collect_targets(manifest, pub_core, pub_mem, read=read)
+    # Compare each project's published copy (its local origin/main ref; no fetch), not the working checkout,
+    # which may sit on a feature branch or carry someone's uncommitted edits.
+    unpublished = set()
+    repository_plans, optional_absent = collect_targets(manifest, pub_core, pub_mem, read=published_read(read, fallbacks=unpublished))
     result['optional_repositories_absent'] = optional_absent
     for item in repository_plans:
+        if str(item['path']) in unpublished:
+            result['generation_checks'].append({'path': str(item['path']), 'matches_source_section': False,
+                'read_from': 'working copy: not found at origin/main (not published)'})
+            continue
         result['generation_checks'].append({'path': str(item['path']),
-            'matches_source_section': item['matches']})
+            'matches_source_section': item['matches'], 'read_from': 'origin/main'})
     # These exact native imports are ordinary instruction files, not settings or grants.
     result['native_imports'].append({'client': 'Claude Code',
         'path': str(root / 'claude-core-import.md'), 'target': str(root / 'core.md'),
@@ -212,7 +238,7 @@ try:
         not r['absent_from_old_path'] for r in result['retired_paths']) or bool(bad) or result['recorded_mirror']['recorded_source_hash_matches_local_master'] is False
     code = 2 if blocked else 1 if drift else 0
     result['status'] = ['equal-with-explicit-loading-gaps', 'drift-owner-action-required', 'blocked'][code]
-except (OSError, ValueError, KeyError, UnicodeError) as exc:
+except (OSError, ValueError, KeyError, UnicodeError, subprocess.TimeoutExpired) as exc:
     code = 2
     result.update(status='blocked', blocker=type(exc).__name__)
 print(json.dumps(result, indent=2))

@@ -333,7 +333,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
-      "sha256": "4040f31c97dee41718799b5ce303d302bc591ef92d703da83471d2a0f20ad3df"
+      "sha256": "0f5a1831840c8f3fe40711c37f2c829af34fca6c7ebc4a171253f4fcdd153a35"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
@@ -580,7 +580,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md",
-      "sha256": "3bb04386701902fd4cece0a5ae66795e8681fc0acd625704ccfde2e8a608ecef"
+      "sha256": "7b7891882f4242b41d9ed52a7577df00f0b2840a2392e147d4f365ed9950901e"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
@@ -1486,7 +1486,7 @@
     "token_savings": "unknown; not measured",
     "next_action": "User signs in to isolated Chrome; then inspect/create/reuse correct Cloud environments, review/publish and run three bounded tasks; configure memory only through supported project-scoped authenticated routes."
   },
-  "last_updated": "2026-11-22",
+  "last_updated": "2026-11-23",
   "rules_review_upgrade_20261014": {
     "completed_utc": "2026-10-14T11:30:00Z",
     "backup_dir": "C:/Users/joshs/ai-rules/archive/backup-rules-review-20261014T111927Z",
@@ -1498,16 +1498,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-22T05:50:31Z",
-    "reviewed": "Sign-off of the generated and installed rule copies after PR 101 (sync.sh output from the reviewed master; sync --check all same); lane C",
+    "utc": "2026-11-23T13:44:34Z",
+    "reviewed": "Lane B 23 Nov: review fixes (unpublished fallback reported, timeout handled)",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: 9972ac7492b6 -> d24b3ba6fd6c",
-      "C:\\Users\\joshs\\.codex\\AGENTS.md: d033f4602955 -> 3c2f130ba424",
-      "C:\\Users\\joshs\\.gemini\\GEMINI.md: 22eacf124e42 -> 72899b0eee28",
-      "C:\\Users\\joshs\\.copilot\\copilot-instructions.md: e82afe01a224 -> e76507c38f88",
-      "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md: dbedc5f44804 -> 55b770a10b26",
-      "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md: 7895fcf0ab07 -> d8f86bf03f22",
-      "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md: 5a8e81f15b57 -> 3bb043867019"
+      "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py: 6da0e3ddb636 -> 0f5a1831840c"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
