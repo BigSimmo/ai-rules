@@ -9,12 +9,13 @@ NL = chr(10)
 FRESH_OK = json.dumps({'status': 'equal-with-explicit-loading-gaps', 'files': [], 'generation_checks': []})
 
 
-def runner(sync_check=0, sync_out='', skills_check=0, skills_out='', fresh=(0, FRESH_OK)):
+def runner(sync_check=0, sync_out='', skills_check=0, skills_out='', fresh=(0, FRESH_OK), cloud=(0, 'same     Hermes Cloud and OpenClaw Cloud')):
     calls = []
     def r(cmd):
         calls.append(cmd)
         joined = ' '.join(str(c) for c in cmd)
         if 'check-rules-freshness' in joined: return fresh
+        if 'sync-cloud-rules' in joined: return cloud
         if 'sync_delivery' in joined: return (skills_check, skills_out) if '--check' in joined else (0, '')
         if 'sync.sh' in joined: return (sync_check, sync_out) if '--check' in joined else (0, '')
         raise AssertionError(joined)
@@ -27,6 +28,19 @@ class Alignment(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir, True)
 
+    def test_rules_sync_with_only_skill_conflicts_says_so(self):
+        out = 'same x' + chr(10) + 'SKILL CONFLICT   remember: .codex/skills/remember/SKILL.md differs'
+        r = al.aggregate(self.dir, runner=runner(sync_check=1, sync_out=out), now=NOW)
+        rs = [a for a in r['areas'] if a['area'] == 'rules_sync'][0]
+        self.assertEqual(rs['state'], 'amber')
+        self.assertIn('only skill copies differ', rs['line'])
+
+    def test_stale_cloud_rules_copy_is_amber_with_the_fix(self):
+        r = al.aggregate(self.dir, runner=runner(cloud=(1, 'DIFFERS  cloud copy confirmed at X is older than core.md')), now=NOW)
+        cr = [a for a in r['areas'] if a['area'] == 'cloud_rules'][0]
+        self.assertEqual(cr['state'], 'amber')
+        self.assertIn('-Send', cr['line'])
+
     def put(self, name, state='green', updated=NOW, line='ok'):
         (self.dir / 'areas').mkdir(parents=True, exist_ok=True)
         (self.dir / 'areas' / f'{name}.json').write_text(json.dumps({'state': state, 'line': line, 'updated_at': updated.isoformat(), 'source': 'test'}))
@@ -37,7 +51,7 @@ class Alignment(unittest.TestCase):
     def test_all_green(self):
         self.all_external()
         r = al.aggregate(self.dir, False, runner(), NOW)
-        self.assertEqual(r['overall'], 'green'); self.assertEqual(len(r['areas']), 7)
+        self.assertEqual(r['overall'], 'green'); self.assertEqual(len(r['areas']), 8)
         self.assertTrue((self.dir / 'alignment-latest.json').exists())
         self.assertEqual(len((self.dir / 'alignment-history.jsonl').read_text().splitlines()), 1)
 
@@ -146,7 +160,7 @@ class Alignment(unittest.TestCase):
     def test_history_line_has_overall_and_each_area(self):
         self.all_external(); al.aggregate(self.dir, False, runner(), NOW)
         h = json.loads((self.dir / 'alignment-history.jsonl').read_text().splitlines()[0])
-        self.assertEqual(h['overall'], 'green'); self.assertEqual(set(h['areas']), {'rules_sync', 'skills', 'rules_freshness', 'plugin_pins', 'agent_parity', 'doc_links', 'hooks'})
+        self.assertEqual(h['overall'], 'green'); self.assertEqual(set(h['areas']), {'rules_sync', 'skills', 'rules_freshness', 'cloud_rules', 'plugin_pins', 'agent_parity', 'doc_links', 'hooks'})
 
 
     def test_writers_run_in_order_and_a_failed_one_is_noted_not_green(self):

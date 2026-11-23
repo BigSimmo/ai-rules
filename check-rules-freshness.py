@@ -8,7 +8,8 @@ import datetime
 import hashlib
 import json
 import sys
-from repository_rule_targets import collect_targets, declared_repositories
+import subprocess
+from repository_rule_targets import REPOSITORIES, collect_targets, declared_repositories
 from sync_delivery import contract, marker as expected_marker
 
 root = Path(__file__).resolve().parent
@@ -28,6 +29,21 @@ result = {'checked_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(
           'writes_performed': False, 'shell_executed': False, 'files': [],
           'generation_checks': [], 'managed_blocks': [], 'native_imports': [],
           'pending': []}
+
+
+def published_read(read, ref='origin/main'):
+    """Read project-repository files at the local `ref` (no network); fall back to the working file."""
+    def inner(path):
+        text = str(path).replace(chr(92), '/')
+        for repo in REPOSITORIES:
+            if text.lower().startswith(repo.lower() + '/'):
+                rel = text[len(repo) + 1:]
+                out = subprocess.run(['git', '-C', repo, 'show', f'{ref}:{rel}'], capture_output=True, timeout=30)
+                if out.returncode == 0:
+                    return out.stdout
+                break
+        return read(path)
+    return inner
 
 
 def normal(data):
@@ -157,7 +173,9 @@ try:
         'gui_applied': False})
     pub_core = normal(read(root / 'public/shared-working-rules.md'))
     pub_mem = normal(read(root / 'public/shared-context-and-memory.md'))
-    repository_plans, optional_absent = collect_targets(manifest, pub_core, pub_mem, read=read)
+    # Compare each project's published copy (its local origin/main ref; no fetch), not the working checkout,
+    # which may sit on a feature branch or carry someone's uncommitted edits.
+    repository_plans, optional_absent = collect_targets(manifest, pub_core, pub_mem, read=published_read(read))
     result['optional_repositories_absent'] = optional_absent
     for item in repository_plans:
         result['generation_checks'].append({'path': str(item['path']),
