@@ -173,7 +173,7 @@ def build(dry=False):
     # Keep decided items; an undecided item whose proposal has expired or been set aside leaves the batch.
     items = [i for i in batch['items'] if i.get('decision') or any(f in still_waiting for f in i['files'])] if batch else []
     # Numbers never change within a batch (gaps are fine): a reply to an older message must mean the same item.
-    next_n = max([i['n'] for i in batch['items']], default=0) + 1 if batch else 1
+    next_n = max([batch.get('next_n', 1)] + [i['n'] + 1 for i in batch['items']]) if batch else 1  # high-water mark, never lowered
     known = {i['key'] for i in items}
     for q in waiting():
         p = parse(q)
@@ -190,6 +190,7 @@ def build(dry=False):
         return 'no rules changes this week' + ('; ' + '; '.join(notes) if notes else '')
     first = not batch
     batch = batch or dict(id=t.strftime('%Y%m%d'), created=t.isoformat(timespec='seconds'), weeks=0)
+    batch['next_n'] = next_n
     batch.update(items=items, status='sent', sent_at=t.isoformat(timespec='seconds'), weeks=batch.get('weeks', 0) + (0 if first else 1))
     head = f"Rules batch {batch['id']} ({len(open_items)} change{'s' if len(open_items) != 1 else ''} to decide)"
     if batch['weeks']:

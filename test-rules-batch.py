@@ -169,6 +169,18 @@ class Batch(unittest.TestCase):
         self.assertEqual([i['decision'] for i in b['items'] if i['n'] == 2], ['approved'])
         self.assertIn('b new.', str([i for i in b['items'] if i['n'] == 2]))
 
+    def test_a_dropped_number_is_never_reused_in_a_later_build(self):
+        for k in 'abc':
+            proposal(self.props, k, [k + ' old.'], [k + ' new.'])
+        self.rb.build()                                             # 1, 2, 3
+        (self.props / 'c.md').rename(self.tmp / 'c-gone.md')
+        self.rb.build()                                             # 3 drops out
+        proposal(self.props, 'd', ['d old.'], ['d new.'])
+        self.rb.build()                                             # the new item must be 4, not 3
+        nums = {i['n']: i['summary'] for i in self.rb.current()['items']}
+        self.assertNotIn(3, nums)
+        self.assertIn('d new.', nums[4])
+
     def test_open_batch_pr_holds_new_batches(self):
         self.rb.open_batch_prs = lambda: ['https://example.invalid/pr/1']
         proposal(self.props, 'a', ['One.'], ['Uno.'])
