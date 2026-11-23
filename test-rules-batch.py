@@ -1,0 +1,97 @@
+"""rules-batch.py in temporary folders with a fake Hermes store; nothing is sent, pushed or merged."""
+import importlib.util, json, os, shutil, sqlite3, tempfile, time, unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+NL = chr(10)
+
+
+def proposal(folder, name, removed, added, detected='23 Nov 2026 23:00', summary=''):
+    diff = NL.join(['--- a', '+++ b', '@@'] + ['-' + l for l in removed] + ['+' + l for l in added])
+    lines = ['# Rules proposal from .codex/AGENTS.md', '', f'- Detected: {detected} (PC clock)',
+             '- Block: josh-rules-core (source `core.md`)', f'- Edit id: {name}']
+    if summary:
+        lines.append(f'- Summary: {summary}')
+    (folder / f'{name}.md').write_text(NL.join(lines + ['', '```diff', diff, '```', '']), encoding='utf-8')
+
+
+class Batch(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.props = self.tmp / 'proposals'; self.props.mkdir()
+        self.db = self.tmp / 'state.db'
+        con = sqlite3.connect(self.db)
+        con.execute('create table sessions (id text, source text, user_id text)')
+        con.execute('create table messages (id integer primary key, session_id text, role text, content text, timestamp real)')
+        con.execute("insert into sessions values ('s1', 'telegram', '1234567890')")
+        con.commit(); con.close()
+        os.environ.update(RULES_BATCH_PROPOSALS=str(self.props), HERMES_STATE_DB=str(self.db),
+                          RULES_BATCH_NEEDS=str(self.tmp / 'needs.md'))
+        spec = importlib.util.spec_from_file_location('rb', HERE / 'rules-batch.py')
+        self.rb = importlib.util.module_from_spec(spec); spec.loader.exec_module(self.rb)
+        self.rb.open_batch_prs = lambda: []
+        self.rb.send = lambda text, dry: text
+
+    def reply(self, text, offset=60):
+        con = sqlite3.connect(self.db)
+        con.execute('insert into messages (session_id, role, content, timestamp) values (?, ?, ?, ?)',
+                    ('s1', 'user', text, time.time() + offset))
+        con.commit(); con.close()
+
+    def test_build_numbers_dedupes_and_sets_aside(self):
+        proposal(self.props, 'a', ['Old rule.'], ['New rule.'], summary='Make the rule new')
+        proposal(self.props, 'b', ['Old rule.'], ['New rule.'])                  # same change from another agent
+        proposal(self.props, 'c', ['Keep it short.'], ['Keep it short!'])        # wording only
+        proposal(self.props, 'd', ['Ancient.'], ['Older.'], detected='01 Oct 2026 10:00')  # over 4 weeks
+        msg = self.rb.build()
+        self.assertIn('1. ', msg); self.assertNotIn('2. ', msg)
+        self.assertIn('Make the rule new', msg)
+        self.assertTrue((self.props / 'monthly' / 'c.md').exists())
+        self.assertTrue((self.props / 'expired' / 'd.md').exists())
+        self.assertIn('[rules-batch]', (self.tmp / 'needs.md').read_text(encoding='utf-8'))
+
+    def test_only_josh_exact_reply_decides_and_unanswered_rolls_over(self):
+        proposal(self.props, 'a', ['One.'], ['Uno.']); proposal(self.props, 'b', ['Two.'], ['Dos.'])
+        self.rb.build()
+        self.assertIn('no reply', self.rb.collect())
+        self.reply('sounds good')                         # not an approval
+        self.reply('approve 1')
+        self.assertIn('1/2 decided', self.rb.collect())
+        b = self.rb.current()
+        self.assertEqual(b['items'][0]['decision'], 'approved'); self.assertEqual(b['items'][0]['josh_words'], 'approve 1')
+        self.assertIsNone(b['items'][1]['decision'])
+        self.assertEqual(b['status'], 'sent')             # still waiting for item 2
+        msg = self.rb.build()                             # next week: the same batch rolls over
+        self.assertIn('waiting 1 week', msg)
+
+    def test_a_reply_before_the_batch_was_sent_does_not_count(self):
+        proposal(self.props, 'a', ['One.'], ['Uno.'])
+        self.reply('approve all', offset=-3600)
+        self.rb.build()
+        self.assertIn('no reply', self.rb.collect())
+
+    def test_two_telegram_users_refuses(self):
+        con = sqlite3.connect(self.db); con.execute("insert into sessions values ('s2', 'telegram', '999')"); con.commit(); con.close()
+        proposal(self.props, 'a', ['One.'], ['Uno.']); self.rb.build()
+        with self.assertRaises(SystemExit):
+            self.rb.collect()
+
+    def test_apply_dry_run_quotes_josh_and_places_the_hunk(self):
+        root = self.tmp / 'root'; root.mkdir()
+        (root / 'global-rules.md').write_text('Intro.' + NL + 'One.' + NL, encoding='utf-8')
+        self.rb.ROOT = root
+        proposal(self.props, 'a', ['One.'], ['Uno.'])
+        self.rb.build(); self.reply('approve all'); self.rb.collect()
+        body = self.rb.apply(dry=True)
+        self.assertIn("Josh approved: 'approve all'", body)
+        self.assertIn('(applied)', body)
+
+    def test_open_batch_pr_holds_new_batches(self):
+        self.rb.open_batch_prs = lambda: ['https://example.invalid/pr/1']
+        proposal(self.props, 'a', ['One.'], ['Uno.'])
+        self.assertIn('still open', self.rb.build())
+
+
+if __name__ == '__main__':
+    unittest.main()

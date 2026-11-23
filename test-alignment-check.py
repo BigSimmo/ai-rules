@@ -17,6 +17,8 @@ def runner(sync_check=0, sync_out='', skills_check=0, skills_out='', fresh=(0, F
         if 'check-rules-freshness' in joined: return fresh
         if 'sync-cloud-rules' in joined: return cloud
         if joined.endswith(('rules-watch.py', 'rules-watch.py --check')): return watch
+        if joined.endswith('rules-batch.py status'): return (0, '0 proposal(s) waiting for the next weekly batch')
+        if joined.startswith('gh pr list'): return (0, '[]')
         if 'sync_delivery' in joined: return (skills_check, skills_out) if '--check' in joined else (0, '')
         if 'sync.sh' in joined: return (sync_check, sync_out) if '--check' in joined else (0, '')
         raise AssertionError(joined)
@@ -84,7 +86,7 @@ class Alignment(unittest.TestCase):
     def test_all_green(self):
         self.all_external()
         r = al.aggregate(self.dir, False, runner(), NOW)
-        self.assertEqual(r['overall'], 'green'); self.assertEqual(len(r['areas']), 10)
+        self.assertEqual(r['overall'], 'green'); self.assertEqual(len(r['areas']), 11)
         self.assertTrue((self.dir / 'alignment-latest.json').exists())
         self.assertEqual(len((self.dir / 'alignment-history.jsonl').read_text().splitlines()), 1)
 
@@ -193,7 +195,7 @@ class Alignment(unittest.TestCase):
     def test_history_line_has_overall_and_each_area(self):
         self.all_external(); al.aggregate(self.dir, False, runner(), NOW)
         h = json.loads((self.dir / 'alignment-history.jsonl').read_text().splitlines()[0])
-        self.assertEqual(h['overall'], 'green'); self.assertEqual(set(h['areas']), {'rules_sync', 'skills', 'rules_freshness', 'cloud_rules', 'rules_watch', 'estate_copy', 'plugin_pins', 'agent_parity', 'doc_links', 'hooks'})
+        self.assertEqual(h['overall'], 'green'); self.assertEqual(set(h['areas']), {'rules_sync', 'skills', 'rules_freshness', 'cloud_rules', 'rules_watch', 'estate_copy', 'rules_batch', 'plugin_pins', 'agent_parity', 'doc_links', 'hooks'})
 
 
     def test_writers_run_in_order_and_a_failed_one_is_noted_not_green(self):
