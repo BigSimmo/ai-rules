@@ -199,10 +199,11 @@ def run(root,home,scope,check=False):
         if any(n[0] in ('current','deliver') for n in notes): record_skills(root,notes)
         return 1 if conflicts else 0
     if check: return execute()
-    if scope=='all': capture_agent_edits(root,home)
     with lock(root/'.rules-sync-lock'):
         if scope=='local': return execute()
-        with lock(home/'.rules-sync-lock'): return execute()
+        with lock(home/'.rules-sync-lock'):
+            if scope=='all': capture_agent_edits(root,home)  # under both locks, just before the write
+            return execute()
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('--scope',choices=['all','local','codex-subagents','skills'],default='all'); parser.add_argument('mode',choices=['sync','--check'],nargs='?',default='sync'); parser.add_argument('--check',action='store_true')

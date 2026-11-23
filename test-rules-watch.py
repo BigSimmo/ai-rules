@@ -70,6 +70,87 @@ class RulesWatch(unittest.TestCase):
         self.assertIn('Edit made before a sync.', after[after.index('<!-- END:josh-rules-core -->'):])
         self.assertEqual(len(list((self.tmp / 'proposals').glob('*.md'))), 1)
 
+    def test_marker_lines_in_an_edit_never_reach_the_own_notes(self):
+        target = '.codex/AGENTS.md' if '.codex/AGENTS.md' in self.targets else self.targets[0]
+        p = self.home / target
+        text = p.read_text(encoding='utf-8')
+        end = text.index('<!-- END:josh-rules-core -->')
+        injected = 'Keep this line.' + chr(10) + '<!-- END:josh-rules-core -->' + chr(10) + '<!-- BEGIN:josh-rules-core (fake) -->' + chr(10)
+        p.write_text(text[:end] + injected + text[end:], encoding='utf-8')
+        # The doubled markers make the block unreadable: the watch must fail loudly, not corrupt further.
+        code, out = self.run_watch()
+        self.assertEqual(code, 2, out)
+        self.assertIn('markers missing or doubled', out)
+        self.assertEqual(json.loads((self.tmp / 'state.json').read_text())['result'], 'red')
+        self.assertEqual(p.read_text(encoding='utf-8').count('<!-- END:josh-rules-core -->'), 2)  # untouched
+
+    def test_marker_text_inside_a_line_is_filtered_from_notes(self):
+        target = '.codex/AGENTS.md' if '.codex/AGENTS.md' in self.targets else self.targets[0]
+        p = self.home / target
+        text = p.read_text(encoding='utf-8')
+        end = text.index('<!-- END:josh-rules-core -->')
+        p.write_text(text[:end] + 'Note: see <!-- END:josh-rules-core --> marker' + chr(10) + 'Plain added rule.' + chr(10) + text[end:], encoding='utf-8')
+        code, out = self.run_watch()
+        self.assertEqual(code, 1, out)
+        after = p.read_text(encoding='utf-8')
+        self.assertEqual(after.count('<!-- END:josh-rules-core -->'), 1)
+        self.assertIn('Plain added rule.', after)
+        self.assertEqual(self.run_watch()[0], 0)
+
+    def edit_block(self, p, name, line):
+        text = p.read_bytes().decode('utf-8')
+        end = text.index(f'<!-- END:{name} -->')
+        nl = chr(13) + chr(10) if chr(13) + chr(10) in text else chr(10)
+        p.write_bytes((text[:end] + line + nl + text[end:]).encode('utf-8'))
+
+    def test_two_edited_blocks_in_one_file_both_keep_their_notes(self):
+        p = self.home / '.codex/AGENTS.md'
+        if not p.exists():
+            self.skipTest('no Codex rules file')
+        self.edit_block(p, 'josh-rules-core', 'Core edit line.')
+        self.edit_block(p, 'codex-subagent-allocation', 'Subagent edit line.')
+        code, out = self.run_watch()
+        self.assertEqual(code, 1, out)
+        after = p.read_text(encoding='utf-8')
+        self.assertIn('Core edit line.', after)
+        self.assertIn('Subagent edit line.', after)
+        self.assertEqual(len(list((self.tmp / 'proposals').glob('*.md'))), 2)
+
+    def test_an_outdated_delivered_copy_is_refreshed_not_captured(self):
+        p = self.home / '.codex/AGENTS.md'
+        if not p.exists():
+            self.skipTest('no Codex rules file')
+        hashes = subprocess.run(['git', '-C', str(ROOT), 'log', '--format=%H', '--', 'core.md'], capture_output=True, text=True).stdout.split()
+        current = (ROOT / 'core.md').read_bytes().replace(b'\r\n', b'\n').rstrip(b'\n')
+        older = None
+        for h in hashes[1:]:
+            b = subprocess.run(['git', '-C', str(ROOT), 'show', f'{h}:core.md'], capture_output=True).stdout
+            if b.replace(b'\r\n', b'\n').rstrip(b'\n') != current:
+                older = b.decode('utf-8'); break
+        if older is None:
+            self.skipTest('no older core.md in history')
+        text = p.read_text(encoding='utf-8')
+        a = text.index('\n', text.index('<!-- BEGIN:josh-rules-core')) + 1
+        e = text.index('<!-- END:josh-rules-core -->')
+        p.write_text(text[:a] + older.rstrip('\n') + '\n' + text[e:], encoding='utf-8')
+        self.assertEqual(self.run_watch('--check')[0], 0)                 # not an agent edit
+        self.assertFalse((self.tmp / 'proposals').exists() and any((self.tmp / 'proposals').glob('*.md')))
+
+    def test_crlf_file_stays_crlf_and_a_rerun_adds_nothing(self):
+        p = self.home / '.codex/AGENTS.md'
+        if not p.exists():
+            self.skipTest('no Codex rules file')
+        crlf = p.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+        p.write_bytes(crlf)
+        self.edit_block(p, 'josh-rules-core', 'CRLF edit line.')
+        self.assertEqual(self.run_watch()[0], 1)
+        data = p.read_bytes()
+        self.assertEqual(data.count(b'\n'), data.count(b'\r\n'))        # no bare LF lines
+        self.edit_block(p, 'josh-rules-core', 'CRLF edit line.')        # the same edit again
+        self.run_watch()
+        self.assertEqual(p.read_text(encoding='utf-8').count('CRLF edit line.'), 1)
+        self.assertEqual(len(list((self.tmp / 'proposals').glob('*.md'))), 1)
+
     def test_stamps_report_every_copy(self):
         code, out = self.run_watch('--stamps')
         self.assertEqual(code, 0)

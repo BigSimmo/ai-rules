@@ -6,8 +6,8 @@ BEGIN/END markers, and the agent's own notes, everything outside the block. When
   1. the edit is saved as a proposal in ai-rules/proposals/ (a diff against the source);
   2. the lines the agent added are appended to that file's own notes, so the agent keeps what it wrote;
   3. the shared part is restored from the source by the normal sync (sync_delivery.py).
-A weekly review (rules-proposals-weekly.ps1) turns the proposals into one pull request; good ones are promoted into
-global-rules.md by that PR. Hard-line files (global-rules.md, core.md, the guards) stay on the tripwire, alert-on-edit.
+Proposals wait for the weekly rules batch (plan Amendment 12): Josh approves or rejects each change; only approved
+ones are promoted into global-rules.md. Hard-line files (global-rules.md, core.md, the guards) stay on the tripwire, alert-on-edit.
 
   python rules-watch.py            capture, move, restore; prints one line per captured file
   python rules-watch.py --check    report only (exit 1 if any shared part was edited)
@@ -24,6 +24,7 @@ from sync_delivery import contract, normal, span  # noqa: E402
 HOME = Path(os.environ.get('HOME', Path.home()))
 STATE = Path(os.environ.get('RULES_WATCH_STATE', 'C:/Users/joshs/Backups/claude-work/agent-estate/alignment/rules-watch-state.json'))
 PROPOSALS = Path(os.environ.get('RULES_WATCH_PROPOSALS', ROOT / 'proposals'))
+INVALID = set()
 NOTES_HEADING = '## Own notes (moved from the shared rules block by rules-watch)'
 
 
@@ -42,40 +43,76 @@ def blocks(root=ROOT, home=HOME):
         if not path.exists():
             continue
         data = path.read_bytes()
-        lines, a, b = span(data, f"<!-- BEGIN:{row['name']} ".encode(), f"<!-- END:{row['name']} -->".encode(), True)
+        try:
+            lines, a, b = span(data, f"<!-- BEGIN:{row['name']} ".encode(), f"<!-- END:{row['name']} -->".encode(), True)
+        except ValueError:
+            INVALID.add(row['target'])  # missing or doubled markers: never guessed at, reported red
+            continue
         body = b''.join(lines[a + 1:b])
         wanted = (root / row['source']).read_bytes()
         yield row, path, data, lines, a, b, body, wanted
 
 
+_PUBLISHED = {}
+
+
+def published_versions(root, source):
+    """Every committed version of a source file (normalised). A copy equal to one of them is an outdated delivered
+    copy, which the sync simply refreshes; it is not an agent edit."""
+    key = (str(root), source)
+    if key not in _PUBLISHED:
+        seen = set()
+        try:
+            out = subprocess.run(['git', '-C', str(root), 'log', '--format=%H', '--', source], capture_output=True, text=True, timeout=30)
+            for h in out.stdout.split():
+                r = subprocess.run(['git', '-C', str(root), 'show', f'{h}:{source}'], capture_output=True, timeout=30)
+                if r.returncode == 0:
+                    seen.add(normal(r.stdout))
+        except (OSError, subprocess.SubprocessError):
+            pass
+        _PUBLISHED[key] = seen
+    return _PUBLISHED[key]
+
+
 def edited(root=ROOT, home=HOME):
-    return [x for x in blocks(root, home) if normal(x[6]) != normal(x[7])]
+    return [x for x in blocks(root, home)
+            if normal(x[6]) != normal(x[7]) and normal(x[6]) not in published_versions(root, x[0]['source'])]
 
 
 def capture(item, now, root=ROOT):
-    """Save the proposal and move the agent's added lines into its own notes. Returns the proposal path."""
-    row, path, data, lines, a, b, body, wanted = item
-    old = normal(wanted).decode('utf-8', 'replace').split('\n')
-    new = normal(body).decode('utf-8', 'replace').split('\n')
-    diff = '\n'.join(difflib.unified_diff(old, new, f"{row['source']} (source)", f"{row['target']} (agent edit)", lineterm=''))
-    added = [l for l in new if l.strip() and l not in set(old)]
+    """Save the proposal and keep the agent's added lines in its own notes. Returns the proposal path.
+    Idempotent: the same edit is never proposed or noted twice (edit id), and the file is re-read before writing so
+    several edited blocks in one file all keep their notes; the file's own line endings are kept."""
+    row, path, _data, lines, a, b, body, wanted = item
+    NL = chr(10)
+    old = normal(wanted).decode('utf-8', 'replace').split(NL)
+    new = normal(body).decode('utf-8', 'replace').split(NL)
+    diff = NL.join(difflib.unified_diff(old, new, f"{row['source']} (source)", f"{row['target']} (agent edit)", lineterm=''))
+    # Marker lines are never moved into the own notes (a second BEGIN/END would make every later restore fail);
+    # they stay visible in the proposal's diff.
+    added = [l for l in new if l.strip() and l not in set(old) and '<!-- BEGIN:' not in l and '<!-- END:' not in l]
+    edit_id = f"{short(body)}-{slug(row['target'])}-{slug(row['name'])}"
     PROPOSALS.mkdir(parents=True, exist_ok=True)
-    stamp = now.strftime('%Y%m%d-%H%M%S')
-    prop = PROPOSALS / f"{stamp}-{slug(row['target'])}.md"
-    prop.write_text(
-        f"# Rules proposal from {row['target']}\n\n"
-        f"- Detected: {now.strftime('%d %b %Y %H:%M')} (PC clock)\n- Block: {row['name']} (source `{row['source']}`)\n"
-        f"- Source version: {short(wanted)}; edited copy: {short(body)}\n"
-        f"- Status: captured; the agent's added lines were moved into its own notes and the shared part restored.\n\n"
-        f"Review: promote into global-rules.md through a pull request, or close as not adopted.\n\n```diff\n{diff}\n```\n",
-        encoding='utf-8', newline='\n')
-    if added:
-        nl = b'\r\n' if b'\r\n' in data else b'\n'
-        text = data.decode('utf-8', 'replace')
-        block = (f"\n{NOTES_HEADING}\n" if NOTES_HEADING not in text else '\n')
-        block += f"<!-- {now.strftime('%d %b %Y %H:%M')}: from the shared block; proposal proposals/{prop.name} -->\n"
-        block += '\n'.join(added) + '\n'
-        out = normal(data) + nl + block.replace('\n', nl.decode()).encode('utf-8')
+    prop = next((q for q in PROPOSALS.rglob('*.md') if f'Edit id: {edit_id}' in q.read_text(encoding='utf-8', errors='replace')), None)
+    if prop is None:
+        prop = PROPOSALS / f"{now.strftime('%Y%m%d-%H%M%S')}-{slug(row['target'])}-{slug(row['name'])}.md"
+        prop.write_text(NL.join([
+            f"# Rules proposal from {row['target']}", '',
+            f"- Detected: {now.strftime('%d %b %Y %H:%M')} (PC clock)",
+            f"- Block: {row['name']} (source `{row['source']}`)",
+            f"- Edit id: {edit_id}",
+            f"- Source version: {short(wanted)}; edited copy: {short(body)}",
+            "- Status: captured; the agent's added lines were kept in its own notes and the shared part restored.", '',
+            'Review: in the weekly rules batch (Josh approves each change).', '',
+            '```diff', diff, '```', '']), encoding='utf-8', newline=NL)
+    data = path.read_bytes()  # re-read: an earlier capture in this run may have added notes to the same file
+    text = data.decode('utf-8', 'replace')
+    notes = text[text.index(NOTES_HEADING):] if NOTES_HEADING in text else ''
+    fresh = [l for l in added if l not in notes]
+    if fresh:
+        nl = chr(13) + chr(10) if b'\r\n' in data else NL
+        block = ([NOTES_HEADING] if not notes else []) + [f"<!-- {now.strftime('%d %b %Y %H:%M')}: from the {row['name']} block; proposal {prop.name} -->"] + fresh
+        out = data.rstrip(b'\r\n') + (nl + nl + nl.join(block) + nl).encode('utf-8')
         path.write_bytes(out)
     return prop
 
@@ -122,6 +159,11 @@ def main(argv=None):
                 print(f"  behind: {r['target']} ({r['block']} v{r['copy_version']}, source v{r['source_version']})")
         return 0
     found = edited()
+    if INVALID:
+        line = 'markers missing or doubled (fix by hand, then run the sync): ' + ', '.join(sorted(INVALID))
+        write_state('red', line, stamps(), now)
+        print('RED   ' + line)
+        return 2
     if a.check:
         for x in found:
             print(f"EDITED           {x[0]['target']} ({x[0]['name']})")
