@@ -580,7 +580,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md",
-      "sha256": "7b7891882f4242b41d9ed52a7577df00f0b2840a2392e147d4f365ed9950901e"
+      "sha256": "40b2b0969a8e6124c836f5cd89f04de11f05e9bf6dd14b40f61934e45cec74a6"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
@@ -1498,10 +1498,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-23T14:40:39Z",
-    "reviewed": "Lane B 23 Nov: PR 107 review fixes (capture under the sync locks)",
+    "utc": "2026-11-23T14:42:19Z",
+    "reviewed": "Lane B 23 Nov 22:50: Hermes SOUL.md own section (outside the shared block) now names Crosswalk handoff and lane-K-only cloud inbox, matching hermes AGENTS.md",
     "recorded_changes": [
-      "C:/Users/joshs/ai-rules/sync_delivery.py: 9af71523f172 -> a2f0ab08e023"
+      "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md: 7b7891882f42 -> 40b2b0969a8e"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
