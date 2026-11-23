@@ -333,7 +333,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
-      "sha256": "6da0e3ddb6363d5b48513e2a94ff1856708eb2ae803283677140ee26b86f5901"
+      "sha256": "0f5a1831840c8f3fe40711c37f2c829af34fca6c7ebc4a171253f4fcdd153a35"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
@@ -1498,11 +1498,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-23T13:41:24Z",
-    "reviewed": "Lane B 23 Nov: freshness check reads project repos at origin/main; Hermes SOUL.md = managed-core resync plus Hermes-owned role/password/browser lines matching Josh's 21-22 Nov decisions",
+    "utc": "2026-11-23T13:44:34Z",
+    "reviewed": "Lane B 23 Nov: review fixes (unpublished fallback reported, timeout handled)",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py: 4040f31c97de -> 6da0e3ddb636",
-      "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md: 3bb043867019 -> 7b7891882f42"
+      "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py: 6da0e3ddb636 -> 0f5a1831840c"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },

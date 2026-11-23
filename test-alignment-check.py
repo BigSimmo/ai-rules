@@ -35,6 +35,12 @@ class Alignment(unittest.TestCase):
         self.assertEqual(rs['state'], 'amber')
         self.assertIn('only skill copies differ', rs['line'])
 
+    def test_skill_line_plus_blocked_repository_rules_is_not_called_equal(self):
+        out = 'SKILL CONFLICT   remember: x' + chr(10) + 'REPOSITORY RULES BLOCKED: y'
+        r = al.aggregate(self.dir, runner=runner(sync_check=1, sync_out=out), now=NOW)
+        rs = [a for a in r['areas'] if a['area'] == 'rules_sync'][0]
+        self.assertNotIn('rules copies equal', rs['line'])
+
     def test_stale_cloud_rules_copy_is_amber_with_the_fix(self):
         r = al.aggregate(self.dir, runner=runner(cloud=(1, 'DIFFERS  cloud copy confirmed at X is older than core.md')), now=NOW)
         cr = [a for a in r['areas'] if a['area'] == 'cloud_rules'][0]

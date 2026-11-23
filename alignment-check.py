@@ -86,7 +86,8 @@ def rules_sync(runner, fix, now):
             return area('rules_sync', 'amber', 'still differs only in skill copies (see skills)', 'sync.sh', now)
         return area('rules_sync', 'red', 'still differs after regenerating: an edit conflicts with the source', 'sync.sh', now)
     n = sum(1 for l in out.splitlines() if l.startswith('DIFFERS'))
-    if n == 0 and any(l.startswith('SKILL ') for l in out.splitlines()):
+    other = [l for l in out.splitlines() if l.strip() and not l.startswith(('same ', 'OPTIONAL ABSENT'))]
+    if other and all(l.startswith('SKILL ') for l in other):
         return area('rules_sync', 'amber', 'rules copies equal; only skill copies differ (see skills)', 'sync.sh --check', now)
     return area('rules_sync', 'amber', f'{n} generated copies differ from the repository (the sync regenerates them)', 'sync.sh --check', now)
 
