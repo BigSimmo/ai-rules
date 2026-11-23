@@ -30,13 +30,32 @@
       "targets": [
         ".agents/skills/remember/SKILL.md",
         ".claude/skills/remember/SKILL.md",
-        ".codex/skills/remember/SKILL.md",
         ".gemini/config/skills/remember/SKILL.md",
         "hermes-cloud-mirror/skills/remember/SKILL.md"
       ],
       "known_previous_sha256": [
         "6668a2b44a242603e8920a702e8e2ac2f6cbfe716a158319bf4c1b5ccfcb3451"
       ]
+    },
+    {
+      "name": "remember-codex",
+      "source": "skills/remember-codex/SKILL.md",
+      "targets": [
+        ".codex/skills/remember/SKILL.md"
+      ],
+      "known_previous_sha256": [
+        "6668a2b44a242603e8920a702e8e2ac2f6cbfe716a158319bf4c1b5ccfcb3451",
+        "7369c0912ff384a7130b7b374e41c20d54530f06d52281f79090ac71f7bae0c9"
+      ],
+      "note": "Codex-only $remember v4 (explicit invocation only), written in Josh's Local Codex chat 23 Nov 2026 21:04 and adopted as an intentional override (lane B, Josh: 'Go ahead with all recommendations'). Other agents keep skills/remember."
+    },
+    {
+      "name": "remember-codex-openai-yaml",
+      "source": "skills/remember-codex/agents/openai.yaml",
+      "targets": [
+        ".codex/skills/remember/agents/openai.yaml"
+      ],
+      "known_previous_sha256": []
     },
     {
       "name": "remember-batch-export-runner",
