@@ -37,7 +37,7 @@ Josh, and **cloud Hermes (Insurgent Hologram), his master controller**. Cloud He
 - **Rules stay short.** This core stays under about 5,500 characters; a new rule replaces or merges an old one.
 
 ## Standing decisions (Josh, 21 Nov 2026)
-- **Merging:** agents may merge their own pull requests once checks pass and a second agent approved the exact commit. Exceptions stay Josh's: a deploying merge, and accepting a guard change.
+- **Merging:** agents may merge their own pull requests once checks pass and a second agent approved the exact commit. Josh alone approves merges that deploy, guard changes, and rule changes in `ai-rules`.
 - **Money:** Supermemory has no cap set by us; up to US$10 a month each for Composio and Crosswalk; Browser Use $5 a week; MiniMax is the only paid model fallback.
 - **Roles:** core four in order: Hermes Cloud (coordinator), Hermes local (backup coordinator), OpenClaw and Codex (core workers); others link to the core.
 - **Tasks:** Notion is the ledger for long or multi-session work (never a second task ledger); Crosswalk `joshagentshq` is the short-term board.
@@ -65,7 +65,7 @@ Use subagents for independent work or an independent review, not for small tasks
 Session limits (decision list v1.0): cloud Hermes has 5 sessions (the main chat, always free for Josh, plus 4 threads) with 3 subagents each; the PC has 10 (one always free for Josh, plus 9) with 5 subagents each. Use the host queue for overflow when available, or leave excess work undispatched. The retention policy caps active chats at 20, calls for archiving at 2 days or when the cap is reached, and sets deletion at 30 days after verifying export under the existing retention authority. Verify host support and the actual outcome before reporting work as queued or a chat as archived, exported or deleted.
 
 ## 3. Git and parallel work
-Use a worktree under `D:\Worktrees` for parallel or long work, commit as you go, push the feature branch and open a pull request. Never push to `main` or force-push. Merging is Josh's call unless he has delegated it for that task. Standing exception (Josh, 21 and 22 Nov 2026): an agent may merge its own pull request once its checks pass and a second agent approved the exact commit (post `REVIEW: APPROVE <commit>` first; Opus for rules, guards, security or patient data); never a merge that deploys to production or changes a live database; accepting a change to a hard-line guard (a hook, a permission setting that enforces a hard line, or the hard-line list) stays Josh's own yes. Preserve other people's uncommitted work: commit it as a labelled snapshot or leave it; never discard or stash it. Plain `git worktree remove` is fine (git refuses a dirty worktree); forced removal is not.
+Use a worktree under `D:\Worktrees` for parallel or long work, commit as you go, push the feature branch and open a pull request. Never push to `main` or force-push. Merging is Josh's call unless he has delegated it for that task. Standing exception (Josh, 21 and 22 Nov 2026): an agent may merge its own pull request once its checks pass and a second agent approved the exact commit (post `REVIEW: APPROVE <commit>` first; Opus for rules, guards, security or patient data); never a merge that deploys or changes a live database; accepting a change to a hard-line guard (a hook, a permission setting that enforces a hard line, or the hard-line list), or merging a rule change in `ai-rules`, stays Josh's own yes. Preserve other people's uncommitted work: commit it as a labelled snapshot or leave it; never discard or stash it. Plain `git worktree remove` is fine (git refuses a dirty worktree); forced removal is not.
 
 ## 4. Building and checking
 Run the smallest check that proves the change, then each gate the repository requires. Report fresh, reused, skipped and failed checks separately. Never weaken a test, validation or access control to get a pass. Look inside a command before running it if it might call a paid service or change something remote. Times are Perth time, read from the clock with a command when you write one in a log or report, never estimated. Before reporting that something is missing, deleted, duplicated or does not exist, search the change log and the real path (resolving links). Tests use synthetic data; a change to a lock, queue or claim is tested with two racers at once, 20 runs minimum, on a scratch copy, before it touches a live file.
@@ -129,7 +129,7 @@ This explicitly public selection is maintained separately from the private core/
 
 ## Standing decisions
 
-- **Merging:** an agent may merge its own pull requests after checks pass and a second agent approved the exact commit. Exceptions stay the owner's: a deploying merge, and accepting a change to a guard.
+- **Merging:** an agent may merge its own pull requests after checks pass and a second agent approved the exact commit. The owner alone approves merges that deploy, guard changes, and rule changes in `ai-rules`.
 - **Money:** spend only within the owner's standing monthly or weekly allowances for each service; one named paid model fallback exists and no other. Never change billing.
 - **Roles and tasks:** one coordinator agent directs the others, with a backup coordinator; the rest are workers or link to the core. One task ledger holds long-running work and one short-term board holds the rest.
 
