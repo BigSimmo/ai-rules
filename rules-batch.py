@@ -115,11 +115,19 @@ def save(batch):
 
 
 def open_batch_prs():
-    r = subprocess.run(['gh', 'pr', 'list', '--repo', 'BigSimmo/ai-rules', '--state', 'open', '--json', 'headRefName,url'],
-                       capture_output=True, text=True, timeout=60)
-    if r.returncode:
+    """Open pull requests a batch must wait for: another batch, a safety fix, or any change to the files a batch edits.
+    None = GitHub could not be asked."""
+    try:
+        r = subprocess.run(['gh', 'pr', 'list', '--repo', 'BigSimmo/ai-rules', '--state', 'open', '--limit', '200', '--json', 'headRefName,url,files'],
+                           capture_output=True, text=True, encoding='utf-8', timeout=60)
+        prs = json.loads(r.stdout) if not r.returncode else None
+    except (OSError, subprocess.SubprocessError, ValueError):
         return None
-    return [p['url'] for p in json.loads(r.stdout or '[]') if p['headRefName'].startswith('rules-batch/')]
+    if prs is None:
+        return None
+    edits = set(APPLY_TARGETS) | set(APPLY_TARGETS.values())
+    return [p['url'] for p in prs if p['headRefName'].startswith(('rules-batch/', 'safety-fix/'))
+            or len(p['files']) >= 100 or any(f['path'] in edits for f in p['files'])]
 
 
 def send(text, dry):
@@ -277,8 +285,11 @@ def apply(dry=False):
         if all(i.get('decision') for i in batch['items']):
             batch['status'] = 'applied'; save(batch); needs_line(None)
         return 'nothing approved to apply; rejected proposals filed'
-    if open_batch_prs():
-        return 'a rules batch PR is already open'
+    prs = open_batch_prs()
+    if prs is None:
+        return 'GitHub could not be asked about open rules pull requests; nothing applied, approvals kept'
+    if prs:
+        return 'a rules pull request is already open (' + ', '.join(prs) + '); nothing applied, approvals kept'
     approved = [i for i in batch['items'] if i.get('decision') == 'approved']
     wt = Path(f"D:/Worktrees/ai-rules-rules-batch-{batch['id']}")
     branch = f"rules-batch/{batch['id']}"
