@@ -3,24 +3,53 @@
 # without -Send; the default prints what would go and the fingerprint the cloud must report back.
 #   powershell -File sync-cloud-rules.ps1            show the job and the expected fingerprint
 #   powershell -File sync-cloud-rules.ps1 -Send      queue it and wait for the cloud's report
-#   powershell -File sync-cloud-rules.ps1 -Check     compare the cloud's last reported fingerprint with core.md
+#   powershell -File sync-cloud-rules.ps1 -Check     compare what the cloud itself last reported with core.md (reads local files only)
+#     exit 1 differs, or only Hermes Cloud proven; 3 unknown (no reading, or it is missing, old, damaged or ambiguous). There is no
+#     "all matched" result yet, because OpenClaw Cloud reports no fingerprint; that needs its own reading first.
+#     A record that we SENT the rules is never taken as proof: a delivery can be rolled back after it was reported (23 Nov 2026).
 # Built 21 Nov 2026 by Claude Code (estate coordinator). The cloud keeps the text between its own markers; its
 # guard files (rollback script, hook scripts, approval settings) are not part of this job and must not be touched.
-param([switch]$Send, [switch]$Check, [int]$TimeoutMin = 30)
+[CmdletBinding(PositionalBinding = $false)]
+param([switch]$Send, [switch]$Check, [int]$TimeoutMin = 30, [string]$TestCore, [string]$TestSnapshot, [string]$TestState, [string]$TestNow)
+if (-not $Check -and ($TestCore -or $TestSnapshot -or $TestState -or $TestNow)) { 'REFUSED: the Test options work only with -Check'; exit 4 }
+if ($Check -and $Send) { 'REFUSED: use -Check or -Send, not both'; exit 4 }
 $ErrorActionPreference = 'Stop'
-$core = Join-Path $PSScriptRoot 'core.md'
+$core = if ($TestCore) { $TestCore } else { Join-Path $PSScriptRoot 'core.md' }
 $inbox = 'C:\Users\joshs\hermes-cloud-inbox'
-$state = 'C:\Users\joshs\Backups\claude-work\agent-estate\cloud-rules-sync.json'
+$state = if ($TestState) { $TestState } else { 'C:\Users\joshs\Backups\claude-work\agent-estate\cloud-rules-sync.json' }
+$snapshot = if ($TestSnapshot) { $TestSnapshot } else { 'C:\Users\joshs\hermes-cloud-inbox\status\cloud-snapshot.json' }
 $text = [IO.File]::ReadAllText($core).Replace("`r`n", "`n").TrimEnd("`n") + "`n"
 $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($text))).Replace('-', '').ToLowerInvariant()
 if ($Check) {
-  if (-not (Test-Path -LiteralPath $state)) { "DIFFERS  cloud copy never confirmed (expected $sha)"; exit 1 }
-  $s = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
-  if ($s.confirmed_sha256 -eq $sha) {
-    if ($s.openclaw_delivered) { "same     Hermes Cloud and OpenClaw Cloud (confirmed $($s.confirmed_at))"; exit 0 }
-    "PARTIAL  Hermes Cloud matches (confirmed $($s.confirmed_at)); OpenClaw Cloud NOT delivered. $($s.note)"; exit 1
+  function Unknown([string]$why) { "UNKNOWN  Hermes Cloud rules copy: $why"; exit 3 }
+  $iso = '\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)\z'
+  $inv = [Globalization.CultureInfo]::InvariantCulture
+  $utcNow = if ($TestNow) { [DateTimeOffset]::Parse($TestNow, $inv) } else { [DateTimeOffset]::UtcNow }
+  if (-not (Test-Path -LiteralPath $snapshot)) { Unknown 'the cloud has sent no status snapshot' }
+  try { $raw = [IO.File]::ReadAllText($snapshot); $snap = $raw | ConvertFrom-Json } catch { Unknown 'the status snapshot cannot be read' }
+  if ($snap -isnot [pscustomobject]) { Unknown 'the status snapshot is not in the expected form' }
+  $when = $snap.time.utc
+  if ($when -is [DateTime]) { $taken = [DateTimeOffset]$when.ToUniversalTime() }
+  elseif ($when -is [string] -and $when -match $iso) { try { $taken = [DateTimeOffset]::Parse($when, $inv) } catch { Unknown 'the status snapshot carries no readable time' } }
+  else { Unknown 'the status snapshot carries no readable time' }
+  $age = ($utcNow - $taken).TotalMinutes
+  if ($age -lt -5) { Unknown 'the status snapshot is dated in the future' }
+  if ($age -gt 60) { Unknown ('the last status snapshot is {0:n0} min old' -f $age) }   # they arrive about every 10 minutes
+  $read = $taken.ToOffset([TimeSpan]::FromHours(8)).ToString('dd MMM HH:mm', $inv)
+  if ($raw -match 'MULTIPLE_BLOCKS') { Unknown "the cloud reports more than one rules block (read $read)" }
+  # Only the top-level HERMES_SHA256 counts: the cloud computes it from the block it is running. The same words deeper in the
+  # snapshot (an expected value, a request, an error text) prove nothing.
+  $field = @($snap.PSObject.Properties | Where-Object { $_.Name -ceq 'HERMES_SHA256' })
+  if (-not $field.Count) {
+    $note = ''
+    try { $sent = [IO.File]::ReadAllText($state) | ConvertFrom-Json; if ($sent.job -and $snap.transaction.status -eq 'reverted' -and $snap.transaction.task_id -eq $sent.job) { $note = "; it rolled back $($sent.job)" } } catch { }
+    Unknown "the cloud does not report its rules fingerprint (read $read$note)"
   }
-  "DIFFERS  cloud copy confirmed at $($s.confirmed_at) is older than core.md"; exit 1
+  $value = $field[0].Value
+  if ($value -isnot [string] -or $value -notmatch '\A[0-9a-fA-F]{64}\z') { Unknown "the cloud reports no usable rules fingerprint (read $read)" }
+  $value = $value.ToLowerInvariant()
+  if ($value -ne $sha) { "DIFFERS  Hermes Cloud reports $($value.Substring(0, 8)), core.md is $($sha.Substring(0, 8)) (read $read)"; exit 1 }
+  "PARTIAL  Hermes Cloud reports the current rules (read $read); OpenClaw Cloud unknown (it reports no fingerprint)"; exit 1
 }
 $id = 'RULES-SYNC-' + (Get-Date -Format 'yyyyMMdd-HHmm')
 $task = @"
