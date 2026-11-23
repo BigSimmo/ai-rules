@@ -135,6 +135,27 @@ class Batch(unittest.TestCase):
         self.assertIn('could not be placed automatically', body)
         self.assertEqual((self.tmp / 'evil.txt').read_text(encoding='utf-8'), 'One.' + NL)
 
+    def test_all_rejected_batch_is_closed_and_filed_without_a_pr(self):
+        proposal(self.props, 'a', ['One.'], ['Uno.'])
+        self.rb.build(); self.reply('reject all'); self.rb.collect()
+        self.assertIn('rejected proposals filed', self.rb.apply())
+        self.assertEqual(self.rb.current()['status'], 'applied')
+        self.assertTrue((self.props / 'rejected' / 'a.md').exists())
+
+    def test_dry_run_build_moves_nothing(self):
+        proposal(self.props, 'c', ['Keep it short.'], ['Keep it short!'])
+        proposal(self.props, 'd', ['Ancient.'], ['Older.'], detected='01 Oct 2026 10:00')
+        self.rb.build(dry=True)
+        self.assertTrue((self.props / 'c.md').exists()); self.assertTrue((self.props / 'd.md').exists())
+
+    def test_an_expired_undecided_item_leaves_the_rolled_batch(self):
+        proposal(self.props, 'a', ['One.'], ['Uno.']); proposal(self.props, 'b', ['Two.'], ['Dos.'])
+        self.rb.build()
+        (self.props / 'b.md').rename(self.tmp / 'b-gone.md')   # as if expired and filed away
+        msg = self.rb.build()
+        self.assertIn('Uno.', str(self.rb.current()['items'])); self.assertNotIn('Dos.', str(self.rb.current()['items']))
+        self.assertNotIn('2. ', msg)
+
     def test_open_batch_pr_holds_new_batches(self):
         self.rb.open_batch_prs = lambda: ['https://example.invalid/pr/1']
         proposal(self.props, 'a', ['One.'], ['Uno.'])

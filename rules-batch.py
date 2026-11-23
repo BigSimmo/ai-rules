@@ -156,16 +156,24 @@ def build(dry=False):
     for q in waiting():
         p = parse(q)
         if (t - datetime.datetime.fromisoformat(p['detected'])).days > EXPIRE_DAYS:
-            move(q, 'expired'); notes.append(f"dropped after 4 weeks unanswered: {q.name}")
+            if not dry:
+                move(q, 'expired')
+            notes.append(f"dropped after 4 weeks unanswered: {q.name}")
         elif wording_only(p):
-            move(q, 'monthly'); notes.append(f"wording-only, kept for the monthly tidy: {q.name}")
+            if not dry:
+                move(q, 'monthly')
+            notes.append(f"wording-only, kept for the monthly tidy: {q.name}")
     prs = open_batch_prs()
     if prs:
         return f"rules batch PR still open ({prs[0]}); new proposals wait for next week" + ('; ' + '; '.join(notes) if notes else '')
     batch = current()
     if batch and batch.get('status') == 'applied':
         batch = None
-    items = list(batch['items']) if batch else []
+    still_waiting = {q.name for q in waiting()}
+    # Keep decided items; an undecided item whose proposal has expired or been set aside leaves the batch.
+    items = [i for i in batch['items'] if i.get('decision') or any(f in still_waiting for f in i['files'])] if batch else []
+    for k, i in enumerate(sorted(items, key=lambda x: x['n']), start=1):
+        i['n'] = k
     known = {i['key'] for i in items}
     for q in waiting():
         p = parse(q)
@@ -253,8 +261,20 @@ def apply_hunk(text, removed, added):
 
 def apply(dry=False):
     batch = current()
-    if not batch or not any(i.get('decision') == 'approved' for i in batch['items']):
-        return 'nothing approved to apply'
+    if not batch or batch.get('status') == 'applied':
+        return 'nothing to apply'
+    if not any(i.get('decision') == 'approved' for i in batch['items']):
+        # Nothing approved: file the rejected proposals and, if every item is decided, close the batch. No PR.
+        if dry:
+            return 'nothing approved to apply'
+        for i in batch['items']:
+            if i.get('decision') == 'rejected':
+                for f in i['files']:
+                    if (PROPOSALS / f).exists():
+                        move(PROPOSALS / f, 'rejected')
+        if all(i.get('decision') for i in batch['items']):
+            batch['status'] = 'applied'; save(batch); needs_line(None)
+        return 'nothing approved to apply; rejected proposals filed'
     if open_batch_prs():
         return 'a rules batch PR is already open'
     approved = [i for i in batch['items'] if i.get('decision') == 'approved']
