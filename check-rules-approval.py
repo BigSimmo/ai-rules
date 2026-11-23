@@ -7,7 +7,7 @@ Blocks (exit 1) only two things; everything else passes, so ordinary tooling wor
   * hard-line guard files: allowed on any branch, but only with that same line.
 Inputs (environment): BASE_SHA, HEAD_SHA, HEAD_REF, PR_BODY. Local use: python check-rules-approval.py --files a b ...
 """
-import argparse, fnmatch, os, re, subprocess, sys
+import argparse, fnmatch, os, re, subprocess, sys, unicodedata
 
 RULE_TEXT = ['global-rules.md', 'core.md', 'working-rules.md', 'curated-supermemory-saving.md', 'codex-subagent-rule.md',
              'claude-core-import.md', 'cursor-user-rules.txt', 'public/shared-working-rules.md',
@@ -49,9 +49,11 @@ def main():
     files = a.files
     if files is None:
         base, head = os.environ['BASE_SHA'], os.environ['HEAD_SHA']
-        # --no-renames: a renamed guard or rules file shows both its old and its new path
-        out = subprocess.run(['git', 'diff', '--no-renames', '--name-only', f'{base}...{head}'], capture_output=True, text=True, check=True)
-        files = [l.strip() for l in out.stdout.splitlines() if l.strip()]
+        # --no-renames: a renamed guard or rules file shows both its old and its new path.
+        # -z and quotePath off: paths come back raw and NUL-separated, so odd characters cannot disguise a name.
+        out = subprocess.run(['git', '-c', 'core.quotePath=false', 'diff', '-z', '--no-renames', '--name-only', f'{base}...{head}'],
+                             capture_output=True, check=True)
+        files = [unicodedata.normalize('NFC', p.decode('utf-8', 'replace')) for p in out.stdout.split(b'\0') if p]
     problems = verdict(files, os.environ.get('HEAD_REF', ''), os.environ.get('PR_BODY', ''))
     for p in problems:
         print('BLOCKED: ' + p)

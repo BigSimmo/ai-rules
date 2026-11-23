@@ -1,6 +1,9 @@
 name: Rules approval (plan Amendment 12)
+# pull_request_target: this workflow file and the gate script always come from the BASE branch, so a pull request
+# cannot change or remove the gate that judges it. The pull request's head is fetched only as data for `git diff`;
+# nothing from the head is ever run. No secrets are used and permissions are read-only.
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened, edited]
 permissions:
   contents: read
@@ -9,11 +12,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      # The gate runs as it is on the BASE commit, so a pull request cannot loosen the gate that judges it.
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -23,12 +26,8 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
-          git fetch -q origin "$HEAD_SHA"
-          if [ -f check-rules-approval.py ]; then
-            python check-rules-approval.py
-          else
-            # First introduction only: the base has no gate yet, so the PR's copy is used once (second-agent reviewed).
-            git show "$HEAD_SHA:check-rules-approval.py" > "$RUNNER_TEMP/gate.py"
-            python "$RUNNER_TEMP/gate.py"
-          fi
+          test -f check-rules-approval.py || { echo "BLOCKED: no gate on the base branch"; exit 1; }
+          git fetch -q "$REPO_URL" "$HEAD_SHA"
+          python check-rules-approval.py

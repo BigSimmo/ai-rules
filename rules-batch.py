@@ -217,14 +217,15 @@ def collect():
     replies = [(c.strip(), ts) for c, ts in rows if c and REPLY.match(c.strip())]
     if not replies:
         return f"batch {batch['id']}: no reply from Josh yet"
-    n_all = [i['n'] for i in batch['items'] if not i.get('decision')]
+    every = [i['n'] for i in batch['items']]
     ignored = []
     for text, ts in replies:
         low = text.lower()
         listed = [int(x) for x in re.findall(r'\d+', low)]
-        if any(n not in n_all for n in listed):
+        if any(n not in every for n in listed):
             ignored.append(text); continue  # a number this batch does not have: the whole reply is set aside
-        nums = n_all if 'all' in low else listed
+        open_now = [i['n'] for i in batch['items'] if not i.get('decision')]
+        nums = open_now if 'all' in low else [n for n in listed if n in open_now]  # already decided: first answer stands
         for i in batch['items']:
             if i['n'] in nums and not i.get('decision'):
                 i['decision'] = 'approved' if low.startswith('approve') else 'rejected'
