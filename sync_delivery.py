@@ -171,6 +171,19 @@ def apply(sources,items,replace=os.replace):
             tmp.unlink(missing_ok=True)
             if str(backup) not in retained: backup.unlink(missing_ok=True)
 
+def capture_agent_edits(root,home):
+    """Before a full sync overwrites shared rules blocks: save any agent edit as a proposal and keep its lines in that
+    agent's own notes (rules-watch.py, Josh 23 Nov 2026 'Capture and promote'). Absent watcher (fixtures) = no-op.
+    A failing capture stops the sync, so an edit is never overwritten unsaved."""
+    w=root/'rules-watch.py'
+    if os.environ.get('RULES_WATCH_INNER') or not w.exists(): return
+    import importlib.util, datetime
+    spec=importlib.util.spec_from_file_location('rules_watch',w); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    now=datetime.datetime.now()
+    for item in m.edited(root,home):
+        print(f'captured         {m.capture(item,now,root).name} (agent edit kept in its own notes; shared part restored by this sync)')
+
+
 def run(root,home,scope,check=False):
     def execute():
         sources,items,notes=plan(root,home,scope)
@@ -188,7 +201,9 @@ def run(root,home,scope,check=False):
     if check: return execute()
     with lock(root/'.rules-sync-lock'):
         if scope=='local': return execute()
-        with lock(home/'.rules-sync-lock'): return execute()
+        with lock(home/'.rules-sync-lock'):
+            if scope=='all': capture_agent_edits(root,home)  # under both locks, just before the write
+            return execute()
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('--scope',choices=['all','local','codex-subagents','skills'],default='all'); parser.add_argument('mode',choices=['sync','--check'],nargs='?',default='sync'); parser.add_argument('--check',action='store_true')

@@ -135,6 +135,51 @@ def freshness(runner, now):
     return area('rules_freshness', 'amber', f'{len(bad)} files differ from their recorded hash, {len(gen)} generated sections behind', 'check-rules-freshness.py', now)
 
 
+ESTATE_COPY_STATE = Path(EST) / 'alignment' / 'estate-copy-state.json'
+NOTION_STATE = Path(EST) / 'notion' / 'estate-settings-state.json'
+
+
+def rules_watch(runner, fix, now):
+    # Agent edits to the shared part of a generated rules file: captured as proposals and restored (--fix), else reported.
+    code, out = runner([sys.executable, str(ROOT / 'rules-watch.py')] + ([] if fix else ['--check']))
+    last = (out.strip().splitlines() or [''])[-1]
+    if code == 0:
+        return area('rules_watch', 'green', 'every shared rules part equals its source', 'rules-watch.py', now)
+    if code == 1 and fix:
+        return area('rules_watch', 'amber', last.replace('AMBER ', '')[:160], 'rules-watch.py', now)
+    if code == 1:
+        n = sum(1 for l in out.splitlines() if l.startswith('EDITED'))
+        return area('rules_watch', 'amber', f'{n} shared rules part(s) edited by an agent (rules-watch.py captures and restores)', 'rules-watch.py --check', now)
+    return area('rules_watch', 'red', (last.replace('RED   ', '') or 'rules watch failed')[:160], 'rules-watch.py', now)
+
+
+def _age_hours(path, key, now):
+    d = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+    return (now - datetime.fromisoformat(str(d[key]))).total_seconds() / 3600, d
+
+
+def estate_copy(now, estate_state=None, notion_state=None):
+    # Estate records pushed to the private GitHub repository, and the Notion settings page regenerated, within 26 hours.
+    problems = []
+    try:
+        h, d = _age_hours(estate_state or ESTATE_COPY_STATE, 'checked_at', now)
+        if d.get('result') not in ('pushed', 'unchanged'):
+            problems.append('GitHub copy: ' + str(d.get('line', d.get('result')))[:80])
+        elif h > 26:
+            problems.append(f'GitHub copy last pushed {int(h)} h ago')
+    except (OSError, ValueError, KeyError):
+        problems.append('GitHub copy: no push recorded yet')
+    try:
+        h, d = _age_hours(notion_state or NOTION_STATE, 'generated_at', now)
+        if h > 26:
+            problems.append(f'Notion settings page {int(h)} h old')
+    except (OSError, ValueError, KeyError):
+        problems.append('Notion settings page: not generated yet')
+    if not problems:
+        return area('estate_copy', 'green', 'estate records pushed and Notion settings page regenerated within 26 hours', 'estate-push.ps1 + notion/estate-settings', now)
+    return area('estate_copy', 'amber', '; '.join(problems)[:160], 'estate-push.ps1 + notion/estate-settings', now)
+
+
 def external(adir, name, now):
     p = adir / 'areas' / f'{name}.json'
     if not p.exists():
@@ -155,7 +200,7 @@ def external(adir, name, now):
     return {'area': name, 'state': state, 'line': str(d.get('line', ''))[:160], 'source': str(d.get('source', 'areas/' + name + '.json')), 'updated_at': updated.isoformat(timespec='seconds')}
 
 
-def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner=run_writer):
+def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner=run_writer, estate_state=None, notion_state=None):
     now = now or datetime.now()
     adir = Path(adir); (adir / 'areas').mkdir(parents=True, exist_ok=True)
     writer_notes = run_writers(writers, writer_runner) if writers else []
@@ -166,7 +211,8 @@ def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner
             return area(name, 'red', f'check could not run: {type(exc).__name__}', 'alignment-check.py', now)
     sk = safe('skills', lambda: skills(runner, fix, now))
     rs = safe('rules_sync', lambda: rules_sync(runner, fix, now))
-    areas = [rs, sk, safe('rules_freshness', lambda: freshness(runner, now)), safe('cloud_rules', lambda: cloud_rules(runner, now))]
+    areas = [rs, sk, safe('rules_freshness', lambda: freshness(runner, now)), safe('cloud_rules', lambda: cloud_rules(runner, now)),
+             safe('rules_watch', lambda: rules_watch(runner, fix, now)), safe('estate_copy', lambda: estate_copy(now, estate_state, notion_state))]
     areas += [safe(n, lambda n=n: external(adir, n, now)) for n in EXTERNAL]
     overall = max((a['state'] for a in areas), key=lambda s: RANK[s])
     if writer_notes and overall == 'green': overall = 'amber'
