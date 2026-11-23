@@ -30,7 +30,6 @@
       "targets": [
         ".agents/skills/remember/SKILL.md",
         ".claude/skills/remember/SKILL.md",
-        ".codex/skills/remember/SKILL.md",
         ".gemini/config/skills/remember/SKILL.md",
         "hermes-cloud-mirror/skills/remember/SKILL.md"
       ],
@@ -39,12 +38,29 @@
       ]
     },
     {
+      "name": "codex-remember",
+      "source": ".agents/skills/remember/SKILL.md",
+      "targets": [
+        ".codex/skills/remember/SKILL.md"
+      ],
+      "known_previous_sha256": [
+        "7369c0912ff384a7130b7b374e41c20d54530f06d52281f79090ac71f7bae0c9"
+      ]
+    },
+    {
+      "name": "codex-remember-policy",
+      "source": ".agents/skills/remember/agents/openai.yaml",
+      "targets": [
+        ".codex/skills/remember/agents/openai.yaml"
+      ],
+      "known_previous_sha256": []
+    },
+    {
       "name": "remember-batch-export-runner",
       "source": "skills/remember/references/batch-export-runner.md",
       "targets": [
         ".agents/skills/remember/references/batch-export-runner.md",
         ".claude/skills/remember/references/batch-export-runner.md",
-        ".codex/skills/remember/references/batch-export-runner.md",
         ".gemini/config/skills/remember/references/batch-export-runner.md",
         "hermes-cloud-mirror/skills/remember/references/batch-export-runner.md"
       ],
