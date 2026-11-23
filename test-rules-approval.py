@@ -37,5 +37,13 @@ class Gate(unittest.TestCase):
         self.assertTrue(gate.verdict(['mail-guard.mjs'], 'feat/x', 'Josh approved: yes'))
 
 
+    def test_guard_moved_into_a_folder_or_renamed_is_still_caught(self):
+        self.assertTrue(gate.verdict(['old/mail-guard.mjs'], 'feat/x', ''))
+        self.assertTrue(gate.verdict(['mail-guard.mjs', 'mail-guard2.mjs'], 'feat/x', ''))   # --no-renames lists both
+
+    def test_contracts_that_route_rule_text_are_rule_text(self):
+        self.assertTrue(gate.verdict(['sync-contract.json'], 'feat/x', ''))
+        self.assertTrue(gate.verdict(['skills-contract.json'], 'feat/x', ''))
+
 if __name__ == '__main__':
     unittest.main()

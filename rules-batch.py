@@ -31,7 +31,11 @@ EXPIRE_DAYS = 28
 NL = chr(10)
 AGENTS = [('.claude', 'Claude Code'), ('.codex', 'Codex'), ('.gemini', 'Antigravity'), ('.copilot', 'Copilot'),
           ('.grok', 'Grok'), ('opencode', 'OpenCode'), ('hermes', 'Hermes local'), ('global-rules', 'an agent')]
-REPLY = re.compile(r'^\s*(approve\s+all|approve\s+[\d\s,and]+|reject\s+[\d\s,and]+)\s*[.!]?\s*$', re.I)
+REPLY = re.compile(r'^\s*(approve|reject)\s+(all|\d+(?:\s*(?:,|and|&)\s*\d+)*)\s*[.!]?\s*$', re.I)
+# The only files an approved item may change, by proposal source (everything generated from global-rules.md maps to it).
+APPLY_TARGETS = {'core.md': 'global-rules.md', 'working-rules.md': 'global-rules.md', 'curated-supermemory-saving.md': 'global-rules.md',
+                 'global-rules.md': 'global-rules.md', 'codex-subagent-rule.md': 'codex-subagent-rule.md',
+                 'claude-core-import.md': 'claude-core-import.md'}
 
 
 def now():
@@ -65,19 +69,25 @@ def words(lines):
     return sorted(w for l in lines for w in re.findall(r'[a-z0-9]+', l.lower()))
 
 
+def word_sequence(lines):
+    return [w for l in lines for w in re.findall(r'[a-z0-9]+', l.lower())]
+
+
 def wording_only(p):
-    """Same words, only punctuation, case, spacing or line breaks changed: no change of meaning."""
-    return bool(p['removed'] or p['added']) and words(p['removed']) == words(p['added'])
+    """The same words in the same order: only punctuation, case, spacing or line breaks changed. Reordered words
+    can change meaning ("agents may merge; Josh must not"), so they always go to Josh."""
+    return bool(p['removed'] or p['added']) and word_sequence(p['removed']) == word_sequence(p['added'])
 
 
 def summary(p):
+    where = f" [{APPLY_TARGETS.get(p['source'], p['source'] or '?')}]"
     if p.get('plain'):
-        return f"{p.get('by') or p['agent']}: {p['plain']}"
+        return f"{p.get('by') or p['agent']}: {p['plain']}{where}"
     verb = 'add' if p['added'] and not p['removed'] else 'remove' if p['removed'] and not p['added'] else 'change'
     line = next((l.strip() for l in (p['added'] or p['removed']) if l.strip()), '(blank lines)')
     line = (line[:87] + '...') if len(line) > 90 else line
     extra = len([l for l in p['added'] + p['removed'] if l.strip()]) - 1
-    return f"{p['agent']} wants to {verb}: \"{line}\"" + (f" (+{extra} more lines)" if extra > 0 else '')
+    return f"{p['agent']} wants to {verb}: \"{line}\"" + (f" (+{extra} more lines)" if extra > 0 else '') + where
 
 
 def waiting():
@@ -139,6 +149,10 @@ def needs_line(batch):
 def build(dry=False):
     t = now()
     notes = []
+    if not dry and (current() or {}).get('status') == 'sent':
+        collect()  # take in any reply first, so a rollover never drops what Josh already said
+    if (current() or {}).get('status') == 'answered':
+        return 'last batch is fully answered: run rules-batch.py apply (an agent, then a second-agent review) first'
     for q in waiting():
         p = parse(q)
         if (t - datetime.datetime.fromisoformat(p['detected'])).days > EXPIRE_DAYS:
@@ -162,15 +176,16 @@ def build(dry=False):
         known.add(key)
         items.append(dict(n=len(items) + 1, key=key, summary=summary(p), files=[p['name']], source=p['source'],
                           removed=p['removed'], added=p['added'], decision=None))
-    if not items:
+    open_items = [i for i in items if not i.get('decision')]
+    if not open_items:
         return 'no rules changes this week' + ('; ' + '; '.join(notes) if notes else '')
     first = not batch
     batch = batch or dict(id=t.strftime('%Y%m%d'), created=t.isoformat(timespec='seconds'), weeks=0)
     batch.update(items=items, status='sent', sent_at=t.isoformat(timespec='seconds'), weeks=batch.get('weeks', 0) + (0 if first else 1))
-    head = f"Rules batch {batch['id']} ({len(items)} change{'s' if len(items) != 1 else ''})"
+    head = f"Rules batch {batch['id']} ({len(open_items)} change{'s' if len(open_items) != 1 else ''} to decide)"
     if batch['weeks']:
         head += f", waiting {batch['weeks']} week(s)"
-    msg = [head + '. Reply: approve all / approve 1,3 / reject 2'] + [f"{i['n']}. {i['summary']}" for i in items]
+    msg = [head + '. Reply: approve all / approve 1,3 / reject 2 / reject all'] + [f"{i['n']}. {i['summary']}" for i in open_items]
     if notes:
         msg.append(f"({len(notes)} older or wording-only proposal(s) set aside)")
     if not dry:
@@ -193,18 +208,25 @@ def collect():
         return 'no batch waiting for a reply'
     uid, con = josh_user_id()
     since = datetime.datetime.fromisoformat(batch['sent_at']).timestamp()
+    # Only messages Josh typed in Telegram: they carry a Telegram message id; Hermes's own notifications, steering
+    # text and compressed summaries are also stored as role 'user' and must never count as his reply.
     rows = con.execute("select m.content, m.timestamp from messages m join sessions s on s.id = m.session_id "
                        "where s.source = 'telegram' and s.user_id = ? and m.role = 'user' and m.timestamp > ? "
-                       "order by m.timestamp", (uid, since)).fetchall()
+                       "and m.platform_message_id is not null and m.display_kind is null "
+                       "and coalesce(m._compressed_summary, 0) = 0 order by m.timestamp", (uid, since)).fetchall()
     replies = [(c.strip(), ts) for c, ts in rows if c and REPLY.match(c.strip())]
     if not replies:
         return f"batch {batch['id']}: no reply from Josh yet"
-    n_all = [i['n'] for i in batch['items']]
+    n_all = [i['n'] for i in batch['items'] if not i.get('decision')]
+    ignored = []
     for text, ts in replies:
         low = text.lower()
-        nums = n_all if 'all' in low else [int(x) for x in re.findall(r'\d+', low) if int(x) in n_all]
+        listed = [int(x) for x in re.findall(r'\d+', low)]
+        if any(n not in n_all for n in listed):
+            ignored.append(text); continue  # a number this batch does not have: the whole reply is set aside
+        nums = n_all if 'all' in low else listed
         for i in batch['items']:
-            if i['n'] in nums:
+            if i['n'] in nums and not i.get('decision'):
                 i['decision'] = 'approved' if low.startswith('approve') else 'rejected'
                 i['josh_words'] = text
                 i['josh_at'] = datetime.datetime.fromtimestamp(ts).isoformat(timespec='seconds')
@@ -213,7 +235,8 @@ def collect():
     if batch['status'] == 'answered':
         needs_line(None)
     done = sum(1 for i in batch['items'] if i['decision'])
-    return f"batch {batch['id']}: {done}/{len(batch['items'])} decided by Josh"
+    note = f"; set aside (number not in this batch): {', '.join(repr(t) for t in ignored)}" if ignored else ''
+    return f"batch {batch['id']}: {done}/{len(batch['items'])} decided by Josh{note}"
 
 
 def apply_hunk(text, removed, added):
@@ -244,7 +267,10 @@ def apply(dry=False):
     base = wt if not dry else ROOT
     placed, manual = [], []
     for i in approved:
-        target = base / ('global-rules.md' if i['source'] in ('core.md', 'working-rules.md', 'curated-supermemory-saving.md', 'global-rules.md', '') else i['source'])
+        name = APPLY_TARGETS.get(i['source'])
+        target = (base / name).resolve() if name else None
+        if target is None or target.parent != base.resolve() or not target.exists():
+            manual.append(i); continue  # unknown source: never written automatically
         text = target.read_text(encoding='utf-8')
         new = apply_hunk(text, i['removed'], i['added'])
         if new is None:
@@ -260,14 +286,20 @@ def apply(dry=False):
     body += ['', 'Needs a second-agent review of the exact commit before merge.', '', '🤖 Generated with [Claude Code](https://claude.com/claude-code)']
     if dry:
         return NL.join(body)
-    subprocess.run(['C:/Program Files/Git/bin/bash.exe', str(wt / 'sync.sh'), '--local'], cwd=str(wt), capture_output=True, timeout=300)
-    subprocess.run(['git', '-C', str(wt), 'add', '-A'], timeout=60)
-    subprocess.run(['git', '-C', str(wt), '-c', 'user.name=rules batch', '-c', 'user.email=noreply@anthropic.com', 'commit', '-q',
-                    '-m', f"Rules batch {batch['id']}: {len(placed)} approved change(s) applied" + NL + NL + f"Josh approved: {words_line}"], timeout=60)
-    subprocess.run(['git', '-C', str(wt), 'push', '-q', '-u', 'origin', branch], timeout=120)
-    r = subprocess.run(['gh', 'pr', 'create', '--title', f"Rules batch {batch['id']} (Josh approved {len(approved)})", '--body', NL.join(body)],
-                       cwd=str(wt), capture_output=True, text=True, timeout=120)
-    url = (r.stdout or '').strip()
+    steps = [
+        (['C:/Program Files/Git/bin/bash.exe', str(wt / 'sync.sh'), '--local'], 'regenerate'),
+        (['git', '-C', str(wt), 'add', '-A'], 'stage'),
+        (['git', '-C', str(wt), '-c', 'user.name=rules batch', '-c', 'user.email=noreply@anthropic.com', 'commit', '-q', '--allow-empty',
+          '-m', f"Rules batch {batch['id']}: {len(placed)} approved change(s) applied" + NL + NL + f"Josh approved: {words_line}"], 'commit'),
+        (['git', '-C', str(wt), 'push', '-q', '-u', 'origin', branch], 'push'),
+        (['gh', 'pr', 'create', '--title', f"Rules batch {batch['id']} (Josh approved {len(approved)})", '--body', NL.join(body)], 'open the PR')]
+    url = ''
+    for cmd, what in steps:
+        r = subprocess.run(cmd, cwd=str(wt), capture_output=True, text=True, timeout=300)
+        if r.returncode:
+            # Nothing is moved and the batch stays answered: the approvals are kept for the next attempt.
+            return f"rules batch {batch['id']}: could not {what} ({(r.stderr or r.stdout).strip()[:160]}); approvals kept, branch {branch}"
+        url = (r.stdout or '').strip() or url
     for i in batch['items']:
         if not i.get('decision'):
             continue  # undecided: stays waiting and rolls into next week's batch

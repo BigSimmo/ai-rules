@@ -11,10 +11,13 @@ import argparse, fnmatch, os, re, subprocess, sys
 
 RULE_TEXT = ['global-rules.md', 'core.md', 'working-rules.md', 'curated-supermemory-saving.md', 'codex-subagent-rule.md',
              'claude-core-import.md', 'cursor-user-rules.txt', 'public/shared-working-rules.md',
-             'public/shared-context-and-memory.md', 'skills/*/SKILL.md', 'skills/*/*/SKILL.md', 'HOOKS.md']
+             'public/shared-context-and-memory.md', 'skills/*/SKILL.md', 'skills/*/*/SKILL.md', 'HOOKS.md',
+             # what decides which text reaches which agent is rule meaning too
+             'sync-contract.json', 'skills-contract.json']
 HARD_LINE_GUARDS = ['protect-ward-flow.mjs', 'mail-guard.mjs', 'gateway-guard.mjs', 'memory-guard.mjs',
                     'run-ward-shell-hook.mjs', 'ward-host-hooks.mjs', 'guard-tripwire.ps1', 'check-rules-approval.py',
-                    '.github/workflows/rules-approval.yml']
+                    'rules-approval.yml', 'sync.sh']
+# Guard files are matched by file name wherever they sit, so a copy moved into a folder is still caught.
 APPROVAL = re.compile(r"^Josh approved: ['\"‘“].+['\"’”]", re.M)
 
 
@@ -22,9 +25,13 @@ def matches(path, patterns):
     return any(fnmatch.fnmatchcase(path, p) for p in patterns)
 
 
+def is_guard(path):
+    return path.rsplit('/', 1)[-1] in HARD_LINE_GUARDS
+
+
 def verdict(files, head_ref, body):
     rules = [f for f in files if matches(f, RULE_TEXT)]
-    guards = [f for f in files if matches(f, HARD_LINE_GUARDS)]
+    guards = [f for f in files if is_guard(f)]
     approved = bool(APPROVAL.search(body or ''))
     problems = []
     if rules and not (head_ref.startswith(('rules-batch/', 'safety-fix/')) and approved):
@@ -42,7 +49,8 @@ def main():
     files = a.files
     if files is None:
         base, head = os.environ['BASE_SHA'], os.environ['HEAD_SHA']
-        out = subprocess.run(['git', 'diff', '--name-only', f'{base}...{head}'], capture_output=True, text=True, check=True)
+        # --no-renames: a renamed guard or rules file shows both its old and its new path
+        out = subprocess.run(['git', 'diff', '--no-renames', '--name-only', f'{base}...{head}'], capture_output=True, text=True, check=True)
         files = [l.strip() for l in out.stdout.splitlines() if l.strip()]
     problems = verdict(files, os.environ.get('HEAD_REF', ''), os.environ.get('PR_BODY', ''))
     for p in problems:

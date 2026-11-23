@@ -9,8 +9,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
+      # The gate runs as it is on the BASE commit, so a pull request cannot loosen the gate that judges it.
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
       - uses: actions/setup-python@v6
         with:
@@ -21,6 +23,12 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: python check-rules-approval.py
-      - name: Gate tests
-        run: python test-rules-approval.py
+        run: |
+          git fetch -q origin "$HEAD_SHA"
+          if [ -f check-rules-approval.py ]; then
+            python check-rules-approval.py
+          else
+            # First introduction only: the base has no gate yet, so the PR's copy is used once (second-agent reviewed).
+            git show "$HEAD_SHA:check-rules-approval.py" > "$RUNNER_TEMP/gate.py"
+            python "$RUNNER_TEMP/gate.py"
+          fi

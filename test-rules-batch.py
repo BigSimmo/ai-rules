@@ -23,7 +23,8 @@ class Batch(unittest.TestCase):
         self.db = self.tmp / 'state.db'
         con = sqlite3.connect(self.db)
         con.execute('create table sessions (id text, source text, user_id text)')
-        con.execute('create table messages (id integer primary key, session_id text, role text, content text, timestamp real)')
+        con.execute('create table messages (id integer primary key, session_id text, role text, content text, timestamp real, '
+                    'platform_message_id text, display_kind text, _compressed_summary integer not null default 0)')
         con.execute("insert into sessions values ('s1', 'telegram', '1234567890')")
         con.commit(); con.close()
         os.environ.update(RULES_BATCH_PROPOSALS=str(self.props), HERMES_STATE_DB=str(self.db),
@@ -33,10 +34,10 @@ class Batch(unittest.TestCase):
         self.rb.open_batch_prs = lambda: []
         self.rb.send = lambda text, dry: text
 
-    def reply(self, text, offset=60):
+    def reply(self, text, offset=60, typed=True, kind=None, summary=0):
         con = sqlite3.connect(self.db)
-        con.execute('insert into messages (session_id, role, content, timestamp) values (?, ?, ?, ?)',
-                    ('s1', 'user', text, time.time() + offset))
+        con.execute('insert into messages (session_id, role, content, timestamp, platform_message_id, display_kind, _compressed_summary) '
+                    'values (?, ?, ?, ?, ?, ?, ?)', ('s1', 'user', text, time.time() + offset, '42' if typed else None, kind, summary))
         con.commit(); con.close()
 
     def test_build_numbers_dedupes_and_sets_aside(self):
@@ -86,6 +87,53 @@ class Batch(unittest.TestCase):
         body = self.rb.apply(dry=True)
         self.assertIn("Josh approved: 'approve all'", body)
         self.assertIn('(applied)', body)
+
+    def test_hermes_notifications_steering_and_summaries_never_count(self):
+        proposal(self.props, 'a', ['One.'], ['Uno.'])
+        self.rb.build()
+        self.reply('approve all', typed=False)                       # no Telegram message id
+        self.reply('approve all', kind='internal_notification')
+        self.reply('approve all', summary=1)
+        self.assertIn('no reply', self.rb.collect())
+
+    def test_a_number_not_in_the_batch_sets_the_whole_reply_aside(self):
+        proposal(self.props, 'a', ['One.'], ['Uno.']); proposal(self.props, 'b', ['Two.'], ['Dos.'])
+        self.rb.build(); self.reply('approve 1,12')
+        out = self.rb.collect()
+        self.assertIn('set aside', out)
+        self.assertTrue(all(i['decision'] is None for i in self.rb.current()['items']))
+
+    def test_reject_all_and_dan_is_not_a_reply(self):
+        proposal(self.props, 'a', ['One.'], ['Uno.'])
+        self.rb.build(); self.reply('approve dan')
+        self.assertIn('no reply', self.rb.collect())
+        self.reply('reject all')
+        self.rb.collect()
+        self.assertEqual(self.rb.current()['items'][0]['decision'], 'rejected')
+
+    def test_a_reply_given_before_the_rollover_is_kept(self):
+        proposal(self.props, 'a', ['One.'], ['Uno.']); proposal(self.props, 'b', ['Two.'], ['Dos.'])
+        self.rb.build(); self.reply('approve 1', offset=5)
+        self.rb.build()                                              # next week, collect not run in between
+        b = self.rb.current()
+        self.assertEqual(b['items'][0]['decision'], 'approved')
+
+    def test_reordered_words_are_a_meaning_change_not_wording(self):
+        proposal(self.props, 'a', ['agents may merge; Josh must not'], ['Josh may merge; agents must not'])
+        self.assertIn('1. ', self.rb.build())
+        self.assertFalse((self.props / 'monthly').exists())
+
+    def test_apply_never_writes_an_unknown_source(self):
+        root = self.tmp / 'root'; root.mkdir(); (root / 'global-rules.md').write_text('One.' + NL, encoding='utf-8')
+        (self.tmp / 'evil.txt').write_text('One.' + NL, encoding='utf-8')
+        self.rb.ROOT = root
+        text = (self.props / 'x.md')
+        proposal(self.props, 'x', ['One.'], ['Uno.'])
+        text.write_text(text.read_text(encoding='utf-8').replace('source `core.md`', 'source `../evil.txt`'), encoding='utf-8')
+        self.rb.build(); self.reply('approve all'); self.rb.collect()
+        body = self.rb.apply(dry=True)
+        self.assertIn('could not be placed automatically', body)
+        self.assertEqual((self.tmp / 'evil.txt').read_text(encoding='utf-8'), 'One.' + NL)
 
     def test_open_batch_pr_holds_new_batches(self):
         self.rb.open_batch_prs = lambda: ['https://example.invalid/pr/1']
