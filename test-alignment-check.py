@@ -70,6 +70,11 @@ class Alignment(unittest.TestCase):
         rs = [a for a in r['areas'] if a['area'] == 'rules_sync'][0]
         self.assertNotIn('rules copies equal', rs['line'])
 
+    def test_unknown_cloud_rules_reading_is_amber_and_does_not_advise_sending(self):
+        r = al.aggregate(self.dir, runner=runner(cloud=(3, 'UNKNOWN  Hermes Cloud rules copy: the last status snapshot is 9 h old')), now=NOW)
+        cr = self.area_of(r, 'cloud_rules')
+        self.assertEqual(cr['state'], 'amber'); self.assertIn('UNKNOWN', cr['line']); self.assertNotIn('-Send', cr['line'])
+
     def test_stale_cloud_rules_copy_is_amber_with_the_fix(self):
         r = al.aggregate(self.dir, runner=runner(cloud=(1, 'DIFFERS  cloud copy confirmed at X is older than core.md')), now=NOW)
         cr = [a for a in r['areas'] if a['area'] == 'cloud_rules'][0]

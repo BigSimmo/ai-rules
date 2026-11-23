@@ -3,24 +3,53 @@
 # without -Send; the default prints what would go and the fingerprint the cloud must report back.
 #   powershell -File sync-cloud-rules.ps1            show the job and the expected fingerprint
 #   powershell -File sync-cloud-rules.ps1 -Send      queue it and wait for the cloud's report
-#   powershell -File sync-cloud-rules.ps1 -Check     compare the cloud's last reported fingerprint with core.md
+#   powershell -File sync-cloud-rules.ps1 -Check     compare what the cloud itself last reported with core.md (reads local files only)
+#     exit 0 same; 1 differs, rolled back or only part proven; 3 unknown (no reading, or the reading is missing, old or damaged).
+#     A record that we SENT the rules is never taken as proof: a delivery can be rolled back after it was reported (23 Nov 2026).
 # Built 21 Nov 2026 by Claude Code (estate coordinator). The cloud keeps the text between its own markers; its
 # guard files (rollback script, hook scripts, approval settings) are not part of this job and must not be touched.
-param([switch]$Send, [switch]$Check, [int]$TimeoutMin = 30)
+param([switch]$Send, [switch]$Check, [int]$TimeoutMin = 30,
+      [string]$CorePath, [string]$SnapshotPath = 'C:\Users\joshs\hermes-cloud-inbox\status\cloud-snapshot.json',
+      [string]$StatePath = 'C:\Users\joshs\Backups\claude-work\agent-estate\cloud-rules-sync.json', [double]$MaxAgeHours = 3, [string]$Now)
 $ErrorActionPreference = 'Stop'
-$core = Join-Path $PSScriptRoot 'core.md'
+$core = if ($CorePath) { $CorePath } else { Join-Path $PSScriptRoot 'core.md' }
 $inbox = 'C:\Users\joshs\hermes-cloud-inbox'
-$state = 'C:\Users\joshs\Backups\claude-work\agent-estate\cloud-rules-sync.json'
+$state = $StatePath
 $text = [IO.File]::ReadAllText($core).Replace("`r`n", "`n").TrimEnd("`n") + "`n"
 $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($text))).Replace('-', '').ToLowerInvariant()
 if ($Check) {
-  if (-not (Test-Path -LiteralPath $state)) { "DIFFERS  cloud copy never confirmed (expected $sha)"; exit 1 }
-  $s = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
-  if ($s.confirmed_sha256 -eq $sha) {
-    if ($s.openclaw_delivered) { "same     Hermes Cloud and OpenClaw Cloud (confirmed $($s.confirmed_at))"; exit 0 }
-    "PARTIAL  Hermes Cloud matches (confirmed $($s.confirmed_at)); OpenClaw Cloud NOT delivered. $($s.note)"; exit 1
+  function Unknown([string]$why) { "UNKNOWN  Hermes Cloud rules copy: $why"; exit 3 }
+  $utcNow = if ($Now) { [DateTimeOffset]::Parse($Now, [Globalization.CultureInfo]::InvariantCulture) } else { [DateTimeOffset]::UtcNow }
+  if (-not (Test-Path -LiteralPath $SnapshotPath)) { Unknown 'the cloud has sent no status snapshot' }
+  try { $snap = [IO.File]::ReadAllText($SnapshotPath) | ConvertFrom-Json } catch { Unknown 'the status snapshot cannot be read' }
+  $taken = [DateTimeOffset]::MinValue
+  $rawTime = $snap.time.utc
+  if ($rawTime -is [DateTime]) { $taken = [DateTimeOffset]$rawTime.ToUniversalTime() }
+  elseif (-not [DateTimeOffset]::TryParse([string]$rawTime, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$taken)) { Unknown 'the status snapshot carries no readable time' }
+  $age = ($utcNow - $taken).TotalHours
+  if ($age -lt -0.25) { Unknown 'the status snapshot is dated in the future' }
+  if ($age -gt $MaxAgeHours) { Unknown ('the last status snapshot is {0:n0} h old' -f $age) }
+  $read = $taken.ToOffset([TimeSpan]::FromHours(8)).ToString('dd MMM HH:mm')
+  # HERMES_SHA256 is written by the cloud from the rules block it is running now; take it wherever the snapshot puts it.
+  $values = New-Object Collections.ArrayList
+  function Find-Key($node) {
+    if ($node -is [Collections.IEnumerable] -and $node -isnot [string]) { foreach ($x in $node) { Find-Key $x } }
+    elseif ($node -is [pscustomobject]) { foreach ($q in $node.PSObject.Properties) { if ($q.Name -eq 'HERMES_SHA256') { [void]$values.Add([string]$q.Value) } else { Find-Key $q.Value } } }
   }
-  "DIFFERS  cloud copy confirmed at $($s.confirmed_at) is older than core.md"; exit 1
+  Find-Key $snap
+  $distinct = @($values | Sort-Object -Unique)
+  if (-not $distinct.Count) {
+    $sent = $null; if (Test-Path -LiteralPath $state) { try { $sent = [IO.File]::ReadAllText($state) | ConvertFrom-Json } catch { } }
+    if ($sent -and $sent.expected_sha256 -eq $sha -and $snap.transaction.status -eq 'reverted' -and $snap.transaction.task_id -and $snap.transaction.task_id -eq $sent.job) {
+      "DIFFERS  Hermes Cloud rolled back its last rules delivery ($($sent.job)); read $read"; exit 1
+    }
+    Unknown "the cloud does not report its rules fingerprint yet (snapshot read $read)"
+  }
+  if ($distinct.Count -gt 1) { Unknown "the snapshot holds more than one rules fingerprint (read $read)" }
+  if ($distinct[0] -notmatch '^[0-9a-fA-F]{64}$') { Unknown "the cloud reports no usable rules fingerprint (read $read)" }
+  if ($distinct[0].ToLowerInvariant() -ne $sha) { "DIFFERS  Hermes Cloud reports $($distinct[0].Substring(0, 8).ToLowerInvariant()), core.md is $($sha.Substring(0, 8)) (read $read)"; exit 1 }
+  # OpenClaw Cloud reports no fingerprint, so nothing here can prove its copy; a past delivery is not proof.
+  "PARTIAL  Hermes Cloud reports the current rules (read $read); OpenClaw Cloud unknown (it reports no fingerprint)"; exit 1
 }
 $id = 'RULES-SYNC-' + (Get-Date -Format 'yyyyMMdd-HHmm')
 $task = @"

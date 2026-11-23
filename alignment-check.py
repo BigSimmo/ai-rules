@@ -93,12 +93,13 @@ def rules_sync(runner, fix, now):
 
 
 def cloud_rules(runner, now):
-    # Read-only: compares core.md with the fingerprint Hermes Cloud last reported (sync-cloud-rules.ps1 -Check reads a local state file).
+    # Read-only: compares core.md with the fingerprint Hermes Cloud last reported in its status snapshot; no reading = UNKNOWN, never green.
     code, out = runner(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'sync-cloud-rules.ps1'), '-Check'])
     line = (out.strip().splitlines() or ['no output'])[-1].strip()
     if code == 0:
         return area('cloud_rules', 'green', line[:160], 'sync-cloud-rules.ps1 -Check', now)
-    return area('cloud_rules', 'amber', (line + ' (deliver with sync-cloud-rules.ps1 -Send)')[:160], 'sync-cloud-rules.ps1 -Check', now)
+    hint = ' (deliver with sync-cloud-rules.ps1 -Send)' if line.startswith('DIFFERS') else ''
+    return area('cloud_rules', 'amber', (line + hint)[:160], 'sync-cloud-rules.ps1 -Check', now)
 
 
 def skills(runner, fix, now):
