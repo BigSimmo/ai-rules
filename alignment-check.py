@@ -11,7 +11,7 @@ wrong afterwards (a real conflict). Default is report only. Result: <dir>/alignm
 line appended to <dir>/alignment-history.jsonl. Times are the PC clock. Exit 0 green, 1 amber, 2 red, 3 could not write the result.
 Usage: python alignment-check.py [--fix] [--fast] [--dir PATH]  (--fast skips the area writers)
 """
-import argparse, json, os, subprocess, sys, time
+import argparse, json, os, re, subprocess, sys, time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -158,6 +158,25 @@ def _age_hours(path, key, now):
     return (now - datetime.fromisoformat(str(d[key]))).total_seconds() / 3600, d
 
 
+def rules_batch(runner, now):
+    # Plan Amendment 12: Josh's weekly rules batch, and how many pull requests ai-rules saw in 7 days (amber over 10).
+    code, out = runner([sys.executable, str(ROOT / 'rules-batch.py'), 'status'])
+    line = (out.strip().splitlines() or ['no status'])[-1]
+    if code:
+        return area('rules_batch', 'amber', ('rules batch status failed: ' + line)[:160], 'rules-batch.py status', now)
+    since = (now - timedelta(days=7)).strftime('%Y-%m-%d')
+    c2, prs = runner(['gh', 'pr', 'list', '--repo', 'BigSimmo/ai-rules', '--state', 'all', '--search', f'created:>={since}',
+                      '--limit', '200', '--json', 'number'])
+    try:
+        n = len(json.loads(prs)) if c2 == 0 else None
+    except ValueError:
+        n = None
+    count = f'; {n} ai-rules PR(s) in 7 days' if n is not None else '; PR count unavailable'
+    waiting_long = re.search(r'waiting for Josh .*?(\d+) day', line)
+    state = 'amber' if (n is not None and n > 10) or (waiting_long and int(waiting_long.group(1)) > 7) else 'green'
+    return area('rules_batch', state, (line + count)[:160], 'rules-batch.py status + gh pr list', now)
+
+
 def estate_copy(now, estate_state=None, notion_state=None):
     # Estate records pushed to the private GitHub repository, and the Notion settings page regenerated, within 26 hours.
     problems = []
@@ -212,7 +231,8 @@ def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner
     sk = safe('skills', lambda: skills(runner, fix, now))
     rs = safe('rules_sync', lambda: rules_sync(runner, fix, now))
     areas = [rs, sk, safe('rules_freshness', lambda: freshness(runner, now)), safe('cloud_rules', lambda: cloud_rules(runner, now)),
-             safe('rules_watch', lambda: rules_watch(runner, fix, now)), safe('estate_copy', lambda: estate_copy(now, estate_state, notion_state))]
+             safe('rules_watch', lambda: rules_watch(runner, fix, now)), safe('estate_copy', lambda: estate_copy(now, estate_state, notion_state)),
+             safe('rules_batch', lambda: rules_batch(runner, now))]
     areas += [safe(n, lambda n=n: external(adir, n, now)) for n in EXTERNAL]
     overall = max((a['state'] for a in areas), key=lambda s: RANK[s])
     if writer_notes and overall == 'green': overall = 'amber'
