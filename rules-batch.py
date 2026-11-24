@@ -220,6 +220,20 @@ def josh_user_id():
     return ids[0], con
 
 
+STEER = re.compile(r'\A\[OUT-OF-BAND USER MESSAGE [^\]\n]*\]\n.*?\n\n(.*)\n\[/OUT-OF-BAND USER MESSAGE\]\s*\Z', re.S)
+
+
+def busy_replies(con, uid, since):
+    """A note, never a decision. A reply sent while Hermes is mid-turn is stored as a 'steer' row with no Telegram message id of its own;
+    its origin line is ordinary text in the row. Any local tool can send the same text through Hermes's own steer command (session.steer
+    passes it on unchanged), so such a row cannot be told from one an agent wrote and must not count. Saying it was seen stops it being
+    reported as "no reply", and Josh can send the same words again once Hermes is idle."""
+    rows = con.execute("select distinct m.content from messages m join sessions s on s.id = m.session_id where s.source = 'telegram' and s.user_id = ? "
+                       "and m.role = 'user' and m.timestamp > ? and m.display_kind = 'steer'", (uid, since)).fetchall()
+    n = sum(1 for (t,) in rows if t and (b := STEER.match(t)) and REPLY.match(b.group(1).strip()))
+    return f"; {n} message(s) that look like a reply arrived while Hermes was busy and are NOT counted (they cannot be told from text an agent could send): Josh sends the reply again when Hermes is idle" if n else ''
+
+
 def collect():
     batch = current()
     if not batch or batch.get('status') != 'sent':
@@ -233,8 +247,9 @@ def collect():
                        "and m.platform_message_id is not null and m.display_kind is null "
                        "and coalesce(m._compressed_summary, 0) = 0 order by m.timestamp", (uid, since)).fetchall()
     replies = [(c.strip(), ts) for c, ts in rows if c and REPLY.match(c.strip())]
+    busy = busy_replies(con, uid, since)
     if not replies:
-        return f"batch {batch['id']}: no reply from Josh yet"
+        return f"batch {batch['id']}: no reply from Josh yet" + busy
     every = [i['n'] for i in batch['items']]
     ignored = []
     for text, ts in replies:
@@ -255,7 +270,7 @@ def collect():
         needs_line(None)
     done = sum(1 for i in batch['items'] if i['decision'])
     note = f"; set aside (number not in this batch): {', '.join(repr(t) for t in ignored)}" if ignored else ''
-    return f"batch {batch['id']}: {done}/{len(batch['items'])} decided by Josh{note}"
+    return f"batch {batch['id']}: {done}/{len(batch['items'])} decided by Josh{note}" + (busy if done < len(batch['items']) else '')
 
 
 def apply_hunk(text, removed, added):
