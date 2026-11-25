@@ -64,6 +64,7 @@ class EmergencyStopHoldTests(unittest.TestCase):
         self.assertEqual(rec["expires_at"], "2026-11-25T18:20:00+08:00")
         self.assertEqual(rec["paused_routines"], ["fx-a", "fx-b"])
         self.assertEqual(rec["skipped_already_paused"], ["fx-pre"])
+        self.assertEqual(rec["skipped_held_by"], {})
         self.assertEqual(rec["status"], "active")
         self.assertEqual(
             {r["id"]: r["state"] for r in fresh_reg.list_routines()},
@@ -165,8 +166,11 @@ class EmergencyStopHoldTests(unittest.TestCase):
         )
 
         self.assertEqual(hold_a["paused_routines"], ["fx-shared"])
+        self.assertEqual(hold_a["skipped_already_paused"], ["fx-pre"])
+        self.assertEqual(hold_a["skipped_held_by"], {})
         self.assertEqual(hold_b["paused_routines"], ["fx-only-b"])
-        self.assertEqual(hold_b["skipped_already_paused"], ["fx-pre", "fx-shared"])
+        self.assertEqual(hold_b["skipped_already_paused"], ["fx-pre"])
+        self.assertEqual(hold_b["skipped_held_by"], {"fx-shared": "hold-a"})
 
         # Releasing hold-b must resume only fx-only-b; fx-shared stays paused under hold-a, fx-pre stays paused.
         rel_b = holds_mod.release_hold(fresh_state, fresh_reg, "hold-b", now="2026-11-25T17:10:00+08:00")
@@ -203,15 +207,16 @@ class EmergencyStopHoldTests(unittest.TestCase):
         payload = json.loads(res.stdout)
         self.assertEqual(payload["id"], "fx-hold-active-1")
         self.assertEqual(payload["status"], "released")
-        self.assertEqual(payload["resumed_routines"], ["fx-routine-overlap-a"])
+        self.assertEqual(payload["resumed_routines"], [])
+        self.assertEqual(payload["transferred_routines"], {"fx-routine-overlap-a": ["fx-hold-active-2"]})
 
-        # Auto-expiry also swept fx-hold-expired; fx-hold-active-2 and fx-pre-paused remain paused.
+        # Auto-expiry swept fx-hold-expired. overlap-a is transferred to active-2 and stays paused.
         self.assertEqual(
             self.states(),
             {
                 "fx-pre-paused": "paused",
                 "fx-routine-expired-only": "enabled",
-                "fx-routine-overlap-a": "enabled",
+                "fx-routine-overlap-a": "paused",
                 "fx-routine-active-2": "paused",
                 "fx-routine-free": "enabled",
             },
@@ -233,8 +238,13 @@ class EmergencyStopHoldTests(unittest.TestCase):
                 check=True,
             )
             wrap_payload = json.loads(res_wrap.stdout)
-            self.assertEqual(wrap_payload["resumed_routines"], ["fx-routine-active-2"])
+            self.assertEqual(
+                wrap_payload["resumed_routines"],
+                ["fx-routine-active-2", "fx-routine-overlap-a"],
+            )
             self.assertEqual(self.states()["fx-pre-paused"], "paused")
+            self.assertEqual(self.states()["fx-routine-overlap-a"], "enabled")
+            self.assertEqual(self.states()["fx-routine-active-2"], "enabled")
 
     def test_validation_and_unknown_hold_errors(self) -> None:
         with self.assertRaises(ValueError):
@@ -327,6 +337,7 @@ class EmergencyStopHoldTests(unittest.TestCase):
         created = json.loads(create_res.stdout)
         self.assertEqual(created["paused_routines"], ["fx-routine-free"])
         self.assertEqual(created["skipped_already_paused"], ["fx-pre-paused"])
+        self.assertEqual(created["skipped_held_by"], {})
         self.assertEqual(created["expires_at"], "2026-11-25T18:05:00+08:00")
 
         # At 18:10, expire-holds releases fx-cli-hold (resuming fx-routine-free) while keeping fx-pre-paused paused
@@ -357,6 +368,203 @@ class EmergencyStopHoldTests(unittest.TestCase):
                 "fx-routine-free": "enabled",
             },
         )
+    def _ab_overlap_setup(self):
+        """Fresh A-then-B fixture: A pauses R, B requests R (already held) plus its own routine.
+
+        Routines: fx-pre (user pre-paused), fx-r (paused by A, requested by B), fx-b (paused by B).
+        """
+        state = holds_mod.HoldStore(self.tmp / "ab-holds.json")
+        reg_path = self.tmp / "ab-registry.json"
+        reg_path.write_text(
+            json.dumps(
+                {
+                    "routines": [
+                        {"id": "fx-pre", "state": "paused"},
+                        {"id": "fx-r", "state": "enabled"},
+                        {"id": "fx-b", "state": "enabled"},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        registry = holds_mod.JsonFileRegistry(reg_path)
+        hold_a = holds_mod.create_hold(
+            state,
+            registry,
+            owner="Claw",
+            reason="Hold A",
+            duration_minutes=60,
+            routine_ids=["fx-pre", "fx-r"],
+            hold_id="hold-a",
+            now="2026-11-25T17:00:00+08:00",
+        )
+        hold_b = holds_mod.create_hold(
+            state,
+            registry,
+            owner="Rules",
+            reason="Hold B",
+            duration_minutes=120,
+            routine_ids=["fx-pre", "fx-r", "fx-b"],
+            hold_id="hold-b",
+            now="2026-11-25T17:10:00+08:00",
+        )
+        self.assertEqual(hold_a["paused_routines"], ["fx-r"])
+        self.assertEqual(hold_a["skipped_already_paused"], ["fx-pre"])
+        self.assertEqual(hold_a["skipped_held_by"], {})
+        self.assertEqual(hold_b["paused_routines"], ["fx-b"])
+        self.assertEqual(hold_b["skipped_already_paused"], ["fx-pre"])
+        self.assertEqual(hold_b["skipped_held_by"], {"fx-r": "hold-a"})
+        return state, registry
+
+    def _ab_states(self, registry) -> dict[str, str]:
+        return {r["id"]: r["state"] for r in registry.list_routines()}
+
+    def test_earlier_hold_expiry_transfers_shared_routine_to_later_hold(self) -> None:
+        # A-then-B: A expires first. R must stay paused and move into B's paused_routines.
+        state, registry = self._ab_overlap_setup()
+        receipts = holds_mod.expire_holds(state, registry, now="2026-11-25T18:01:00+08:00")
+        self.assertEqual([x["id"] for x in receipts], ["hold-a"])
+        self.assertEqual(receipts[0]["resumed_routines"], [])
+        self.assertEqual(receipts[0]["transferred_routines"], {"fx-r": ["hold-b"]})
+        self.assertEqual(self._ab_states(registry), {"fx-pre": "paused", "fx-r": "paused", "fx-b": "paused"})
+
+        by_id = {h["id"]: h for h in state.list_holds()}
+        self.assertEqual(by_id["hold-a"]["status"], "expired")
+        self.assertEqual(by_id["hold-b"]["status"], "active")
+        self.assertEqual(by_id["hold-b"]["paused_routines"], ["fx-b", "fx-r"])
+        self.assertEqual(by_id["hold-b"]["skipped_held_by"], {})
+        self.assertEqual(by_id["hold-b"]["skipped_already_paused"], ["fx-pre"])
+
+        # B later expires and is the last covering hold, so it resumes R (and fx-b). fx-pre stays paused.
+        later = holds_mod.expire_holds(state, registry, now="2026-11-25T19:15:00+08:00")
+        self.assertEqual([x["id"] for x in later], ["hold-b"])
+        self.assertEqual(later[0]["resumed_routines"], ["fx-b", "fx-r"])
+        self.assertEqual(self._ab_states(registry), {"fx-pre": "paused", "fx-r": "enabled", "fx-b": "enabled"})
+
+    def test_manual_release_of_earlier_hold_transfers_shared_routine_to_later_hold(self) -> None:
+        state, registry = self._ab_overlap_setup()
+        rel_a = holds_mod.release_hold(
+            state,
+            registry,
+            "hold-a",
+            now="2026-11-25T17:20:00+08:00",
+            auto_expire_first=False,
+        )
+        self.assertEqual(rel_a["status"], "released")
+        self.assertEqual(rel_a["resumed_routines"], [])
+        self.assertEqual(rel_a["transferred_routines"], {"fx-r": ["hold-b"]})
+        self.assertEqual(self._ab_states(registry), {"fx-pre": "paused", "fx-r": "paused", "fx-b": "paused"})
+
+        by_id = {h["id"]: h for h in state.list_holds()}
+        self.assertEqual(by_id["hold-b"]["paused_routines"], ["fx-b", "fx-r"])
+        self.assertEqual(by_id["hold-b"]["skipped_held_by"], {})
+
+        rel_b = holds_mod.release_hold(
+            state,
+            registry,
+            "hold-b",
+            now="2026-11-25T17:21:00+08:00",
+            auto_expire_first=False,
+        )
+        self.assertEqual(rel_b["resumed_routines"], ["fx-b", "fx-r"])
+        self.assertEqual(self._ab_states(registry), {"fx-pre": "paused", "fx-r": "enabled", "fx-b": "enabled"})
+
+    def test_later_hold_released_first_then_earlier_resumes_shared_routine_only_at_the_end(self) -> None:
+        state, registry = self._ab_overlap_setup()
+        rel_b = holds_mod.release_hold(
+            state,
+            registry,
+            "hold-b",
+            now="2026-11-25T17:20:00+08:00",
+            auto_expire_first=False,
+        )
+        self.assertEqual(rel_b["resumed_routines"], ["fx-b"])
+        self.assertEqual(rel_b["transferred_routines"], {})
+        self.assertEqual(self._ab_states(registry), {"fx-pre": "paused", "fx-r": "paused", "fx-b": "enabled"})
+
+        by_id = {h["id"]: h for h in state.list_holds()}
+        self.assertEqual(by_id["hold-a"]["paused_routines"], ["fx-r"])
+        self.assertEqual(by_id["hold-a"]["status"], "active")
+
+        rel_a = holds_mod.release_hold(
+            state,
+            registry,
+            "hold-a",
+            now="2026-11-25T17:21:00+08:00",
+            auto_expire_first=False,
+        )
+        self.assertEqual(rel_a["resumed_routines"], ["fx-r"])
+        self.assertEqual(rel_a["transferred_routines"], {})
+        self.assertEqual(self._ab_states(registry), {"fx-pre": "paused", "fx-r": "enabled", "fx-b": "enabled"})
+
+    def test_pre_paused_routine_stays_paused_throughout_overlapping_holds(self) -> None:
+        state, registry = self._ab_overlap_setup()
+        self.assertEqual(self._ab_states(registry)["fx-pre"], "paused")
+
+        holds_mod.release_hold(
+            state,
+            registry,
+            "hold-b",
+            now="2026-11-25T17:20:00+08:00",
+            auto_expire_first=False,
+        )
+        self.assertEqual(self._ab_states(registry)["fx-pre"], "paused")
+
+        holds_mod.expire_holds(state, registry, now="2026-11-25T18:01:00+08:00")
+        self.assertEqual(self._ab_states(registry), {"fx-pre": "paused", "fx-r": "enabled", "fx-b": "enabled"})
+
+        # A second pass after both holds are gone still leaves the user pre-paused routine paused.
+        again = holds_mod.expire_holds(state, registry, now="2026-11-25T19:30:00+08:00")
+        self.assertEqual(again, [])
+        self.assertEqual(self._ab_states(registry)["fx-pre"], "paused")
+
+    def test_three_overlapping_holds_transfer_until_last_release(self) -> None:
+        state = holds_mod.HoldStore(self.tmp / "abc-holds.json")
+        reg_path = self.tmp / "abc-registry.json"
+        reg_path.write_text(
+            json.dumps({"routines": [{"id": "fx-r", "state": "enabled"}]}),
+            encoding="utf-8",
+        )
+        registry = holds_mod.JsonFileRegistry(reg_path)
+        holds_mod.create_hold(
+            state, registry, owner="A", reason="A", duration_minutes=30,
+            routine_ids=["fx-r"], hold_id="hold-a", now="2026-11-25T17:00:00+08:00",
+        )
+        holds_mod.create_hold(
+            state, registry, owner="B", reason="B", duration_minutes=60,
+            routine_ids=["fx-r"], hold_id="hold-b", now="2026-11-25T17:05:00+08:00",
+        )
+        holds_mod.create_hold(
+            state, registry, owner="C", reason="C", duration_minutes=90,
+            routine_ids=["fx-r"], hold_id="hold-c", now="2026-11-25T17:10:00+08:00",
+        )
+        by_id = {h["id"]: h for h in state.list_holds()}
+        self.assertEqual(by_id["hold-a"]["paused_routines"], ["fx-r"])
+        self.assertEqual(by_id["hold-b"]["skipped_held_by"], {"fx-r": "hold-a"})
+        self.assertEqual(by_id["hold-c"]["skipped_held_by"], {"fx-r": "hold-a"})
+
+        exp_a = holds_mod.expire_holds(state, registry, now="2026-11-25T17:31:00+08:00")
+        self.assertEqual(exp_a[0]["resumed_routines"], [])
+        self.assertEqual(sorted(exp_a[0]["transferred_routines"]["fx-r"]), ["hold-b", "hold-c"])
+        self.assertEqual(registry.get_state("fx-r"), "paused")
+        by_id = {h["id"]: h for h in state.list_holds()}
+        self.assertEqual(by_id["hold-b"]["paused_routines"], ["fx-r"])
+        self.assertEqual(by_id["hold-c"]["paused_routines"], ["fx-r"])
+
+        rel_b = holds_mod.release_hold(
+            state, registry, "hold-b", now="2026-11-25T17:32:00+08:00", auto_expire_first=False
+        )
+        self.assertEqual(rel_b["resumed_routines"], [])
+        self.assertEqual(rel_b["transferred_routines"], {"fx-r": ["hold-c"]})
+        self.assertEqual(registry.get_state("fx-r"), "paused")
+
+        rel_c = holds_mod.release_hold(
+            state, registry, "hold-c", now="2026-11-25T17:33:00+08:00", auto_expire_first=False
+        )
+        self.assertEqual(rel_c["resumed_routines"], ["fx-r"])
+        self.assertEqual(registry.get_state("fx-r"), "enabled")
+
+
 
 if __name__ == "__main__":
     unittest.main()

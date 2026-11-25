@@ -4,6 +4,15 @@
 Operates strictly on explicit JSON hold-state and routine-registry files (or in-memory
 registries in tests). Never discovers or modifies live Grok Bot, OpenClaw, Hermes, or PC
 Task Scheduler state.
+
+Expiry is enforced on every hold command (`create-hold`, `release-hold`, `list-holds`) and
+by the explicit `expire-holds` sweep. There is no live scheduled job; a periodic sweep can
+be turned on only with Josh's explicit OK.
+
+Routines skipped at create time are split into `skipped_already_paused` (paused before any
+hold, never resumed by this tool) and `skipped_held_by` (already paused by an earlier
+active hold). On release or expiry, a still-covered routine is transferred into the later
+hold's `paused_routines` and stays paused until the last covering hold is released.
 """
 from __future__ import annotations
 
@@ -149,6 +158,54 @@ def _validate_hold_id(hold_id: str) -> str:
     return hold_id
 
 
+def _skipped_held_by(hold: dict) -> dict:
+    raw = hold.get("skipped_held_by") or {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"hold {hold.get('id')!r} has invalid skipped_held_by")
+    return raw
+
+
+def _covers_routine(hold: dict, routine_id: str) -> bool:
+    """True if this hold currently owns or still claims the routine."""
+    return routine_id in (hold.get("paused_routines") or []) or routine_id in _skipped_held_by(hold)
+
+
+def _pause_owner_id(holds: list[dict], routine_id: str) -> str | None:
+    """Return the active hold that currently owns the pause for routine_id, if any."""
+    for hold in holds:
+        if hold.get("status") != "active":
+            continue
+        if routine_id in (hold.get("paused_routines") or []):
+            return hold["id"]
+    return None
+
+
+def _eligible_holders(
+    holds: list[dict],
+    *,
+    current_id: str,
+    eligible_holders: list[dict] | None = None,
+) -> list[dict]:
+    if eligible_holders is not None:
+        return [h for h in eligible_holders if h.get("id") != current_id]
+    return [h for h in holds if h.get("id") != current_id and h.get("status") == "active"]
+
+
+def _transfer_routine_to_holders(routine_id: str, holders: list[dict]) -> list[str]:
+    """Move a still-covered routine into later holds' paused_routines and keep it paused."""
+    dest_ids: list[str] = []
+    for other in holders:
+        paused = other.setdefault("paused_routines", [])
+        if routine_id not in paused:
+            paused.append(routine_id)
+        skipped = _skipped_held_by(other)
+        if routine_id in skipped:
+            del skipped[routine_id]
+            other["skipped_held_by"] = skipped
+        dest_ids.append(other["id"])
+    return dest_ids
+
+
 def _release_record(
     hold: dict,
     *,
@@ -157,23 +214,27 @@ def _release_record(
     now_dt: dt.datetime,
     new_status: str,
     release_reason: str,
-    protected_ids: set[str] | None = None,
+    eligible_holders: list[dict] | None = None,
 ) -> dict:
-    if protected_ids is None:
-        protected_ids = {
-            rid
-            for other in holds
-            if other["id"] != hold["id"] and other.get("status") == "active"
-            for rid in other.get("paused_routines", [])
-        }
+    """Release one hold, transferring still-covered routines instead of resuming them early.
+
+    A routine is still covered when another eligible (active, unexpired) hold lists it in
+    `paused_routines` or in `skipped_held_by` (requested after an earlier hold paused it).
+    Those routines are transferred into the later hold's `paused_routines` and stay paused.
+    Truly pre-paused routines are never in this hold's `paused_routines` and are never resumed.
+    """
+    holders = _eligible_holders(holds, current_id=hold["id"], eligible_holders=eligible_holders)
     known_ids = {r["id"] for r in registry.list_routines()}
     resumed: list[str] = []
     skipped_other_hold: list[str] = []
     skipped_already_enabled: list[str] = []
     missing: list[str] = []
+    transferred: dict[str, list[str]] = {}
 
     for rid in hold.get("paused_routines", []):
-        if rid in protected_ids:
+        covering = [other for other in holders if _covers_routine(other, rid)]
+        if covering:
+            transferred[rid] = _transfer_routine_to_holders(rid, covering)
             skipped_other_hold.append(rid)
             continue
         if rid not in known_ids:
@@ -194,6 +255,7 @@ def _release_record(
         "release_reason": release_reason,
         "released_at": hold["released_at"],
         "resumed_routines": resumed,
+        "transferred_routines": transferred,
         "skipped_held_by_other_hold": skipped_other_hold,
         "skipped_already_enabled": skipped_already_enabled,
         "missing_routines": missing,
@@ -212,7 +274,7 @@ def expire_holds(
     holds = data["holds"]
 
     due_ids: set[str] = set()
-    unexpired_protected: set[str] = set()
+    unexpired: list[dict] = []
     for h in holds:
         if h.get("status") != "active":
             continue
@@ -220,7 +282,7 @@ def expire_holds(
         if exp_dt <= now_dt:
             due_ids.add(h["id"])
         else:
-            unexpired_protected.update(h.get("paused_routines", []))
+            unexpired.append(h)
 
     receipts: list[dict] = []
     if not due_ids:
@@ -236,7 +298,7 @@ def expire_holds(
             now_dt=now_dt,
             new_status="expired",
             release_reason="auto-expired",
-            protected_ids=unexpired_protected,
+            eligible_holders=unexpired,
         )
         receipts.append(receipt)
 
@@ -256,7 +318,12 @@ def create_hold(
     hold_id: str | None = None,
     now: dt.datetime | str | None = None,
 ) -> dict:
-    """Create a temporary Emergency stop hold, pausing only enabled target routines."""
+    """Create a temporary Emergency stop hold, pausing only enabled target routines.
+
+    Already-paused targets are recorded in `skipped_held_by` (routine -> earlier hold id)
+    when an active hold owns the pause, or in `skipped_already_paused` when the routine
+    was paused before any hold.
+    """
     if not isinstance(owner, str) or not owner.strip():
         raise ValueError("owner is required")
     if not isinstance(reason, str) or not reason.strip():
@@ -306,11 +373,18 @@ def create_hold(
 
     paused_by_this_hold: list[str] = []
     skipped_already_paused: list[str] = []
+    skipped_held_by: dict[str, str] = {}
     for rid in targets:
         if registry.get_state(rid) == "enabled":
             registry.pause_routine(rid)
             paused_by_this_hold.append(rid)
+            continue
+        owner_id = _pause_owner_id(holds, rid)
+        if owner_id:
+            # Already paused by an earlier active hold — later release must transfer, not resume.
+            skipped_held_by[rid] = owner_id
         else:
+            # Paused before any hold (user / pre-paused). Never resume on release.
             skipped_already_paused.append(rid)
 
     record = {
@@ -321,6 +395,7 @@ def create_hold(
         "expires_at": fmt_awst(exp_dt),
         "paused_routines": paused_by_this_hold,
         "skipped_already_paused": skipped_already_paused,
+        "skipped_held_by": skipped_held_by,
         "status": "active",
         "released_at": None,
         "release_reason": None,

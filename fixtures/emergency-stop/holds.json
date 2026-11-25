@@ -13,6 +13,7 @@
       "skipped_already_paused": [
         "fx-pre-paused"
       ],
+      "skipped_held_by": {},
       "status": "active",
       "released_at": null,
       "release_reason": null
@@ -29,6 +30,7 @@
       "skipped_already_paused": [
         "fx-pre-paused"
       ],
+      "skipped_held_by": {},
       "status": "active",
       "released_at": null,
       "release_reason": null
@@ -43,9 +45,11 @@
         "fx-routine-active-2"
       ],
       "skipped_already_paused": [
-        "fx-pre-paused",
-        "fx-routine-overlap-a"
+        "fx-pre-paused"
       ],
+      "skipped_held_by": {
+        "fx-routine-overlap-a": "fx-hold-active-1"
+      },
       "status": "active",
       "released_at": null,
       "release_reason": null
