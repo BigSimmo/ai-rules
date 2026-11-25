@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "holds": [
+    {
+      "id": "fx-hold-expired",
+      "owner": "Rules",
+      "reason": "Synthetic expired hold fixture",
+      "created_at": "2026-11-25T15:30:00+08:00",
+      "expires_at": "2026-11-25T16:30:00+08:00",
+      "paused_routines": [
+        "fx-routine-expired-only"
+      ],
+      "skipped_already_paused": [
+        "fx-pre-paused"
+      ],
+      "status": "active",
+      "released_at": null,
+      "release_reason": null
+    },
+    {
+      "id": "fx-hold-active-1",
+      "owner": "Claw",
+      "reason": "Synthetic unexpired hold 1",
+      "created_at": "2026-11-25T17:00:00+08:00",
+      "expires_at": "2026-11-25T19:00:00+08:00",
+      "paused_routines": [
+        "fx-routine-overlap-a"
+      ],
+      "skipped_already_paused": [
+        "fx-pre-paused"
+      ],
+      "status": "active",
+      "released_at": null,
+      "release_reason": null
+    },
+    {
+      "id": "fx-hold-active-2",
+      "owner": "Passwords",
+      "reason": "Synthetic overlapping unexpired hold 2",
+      "created_at": "2026-11-25T17:15:00+08:00",
+      "expires_at": "2026-11-25T20:00:00+08:00",
+      "paused_routines": [
+        "fx-routine-active-2"
+      ],
+      "skipped_already_paused": [
+        "fx-pre-paused",
+        "fx-routine-overlap-a"
+      ],
+      "status": "active",
+      "released_at": null,
+      "release_reason": null
+    }
+  ]
+}
