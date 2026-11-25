@@ -22,7 +22,8 @@ item. Repeat `--proposal` for a selected group. For a hand-prepared exact single
 `preview --revision SHA`. `--dry-run` shows the complete diff without publishing a preview branch.
 The preview lists the exact changed files and provides a private GitHub link. The preview may
 include generated copies. For public projection changes, the reviewed manifest transition must be
-part of the preview and must pass the existing generator's checks.
+part of the preview. Both preview and release check the exact committed bytes with the trusted
+generator from `main`; existing drift on `main` blocks projection changes until separately resolved.
 
 Either chat can present the same link and decision. Run `python rules-batch.py owner-review --revision SHA`
 in the owner checkout. It shows the full diff and asks for `approve-pr-now` or `reject`. The key
@@ -31,6 +32,8 @@ the command shows it. The signed approval permits one PR opening
 for the exact commit. Any merge needs its ordinary authority, required checks and independent
 review of the exact head. Follow the existing merge-commit policy. Guard acceptance, deploying
 merges, publishing copies outside this repository and other hard lines keep their own approval.
+For a signed guard change, only the owner uses `python rules-batch.py owner-accept-guard --revision SHA`
+and explicitly chooses `accept-guard`. CI checks this separate signature as well as the PR-opening decision.
 
 Codex Local can ask Hermes Cloud to coordinate the release using the SHA. Hermes Cloud can pass
 the same SHA to Codex Local over the existing PC handoff. The Windows rules worker runs

@@ -42,7 +42,7 @@ class RulesRelease(unittest.TestCase):
         self.signers = f'josh namespaces="git" {" ".join(public)}\n'
         release.git(self.owner, 'config', 'user.signingkey', str(self.key))
         (self.worker / release.SIGNERS).write_text(self.signers, encoding='utf-8')
-        (self.worker / 'global-rules.md').write_text('Old rule.\n', encoding='utf-8')
+        (self.worker / 'core.md').write_text('Old rule.\n', encoding='utf-8')
         release.git(self.worker, 'add', '.')
         self.base = self.commit(self.worker, 'base')
         release.git(self.worker, 'push', 'origin', 'HEAD:refs/heads/main')
@@ -62,14 +62,14 @@ class RulesRelease(unittest.TestCase):
 
     def new_preview(self, wording):
         release.git(self.worker, 'checkout', '--detach', self.base)
-        (self.worker / 'global-rules.md').write_text(wording, encoding='utf-8')
+        (self.worker / 'core.md').write_text(wording, encoding='utf-8')
         head = self.commit(self.worker, 'preview')
         release.publish(self.worker, head, release.PREVIEW + head)
         return head
 
-    def sign(self, head=None, action='approve-pr-now', *, key=None, text=None, target=None):
+    def sign(self, head=None, action='approve-pr-now', *, key=None, text=None, target=None, guard=False):
         head = head or self.head
-        tag = release.TAG + head
+        tag = (release.GUARD_TAG if guard else release.TAG) + head
         release.git(self.owner, 'fetch', 'origin', f'refs/heads/{release.PREVIEW}{head}')
         release.git(self.owner, '-c', 'gpg.format=ssh', '-c', 'user.signingkey=' + str(key or self.key),
                     'tag', '-s', tag, target or head, '-m', text or release.decision_text(head, action))
@@ -107,6 +107,34 @@ class RulesRelease(unittest.TestCase):
             with patch.object(gate, '__file__', str(self.worker / 'check-rules-approval.py')), redirect_stdout(output):
                 status = gate.main()
         return status, output.getvalue()
+
+    def test_guard_acceptance_is_a_separate_signed_decision(self):
+        self.sign()
+        with self.assertRaises(release.NoDecision):
+            release.trusted_decision(self.worker, self.head, self.signers, guard=True)
+        self.sign(action='accept-guard', guard=True)
+        self.assertEqual(release.trusted_decision(self.worker, self.head, self.signers, guard=True)[0], 'accept-guard')
+
+    def test_projection_change_cannot_skip_missing_baseline(self):
+        (self.worker / 'global-rules.md').write_text('Unexpected projection.\n', encoding='utf-8')
+        release.git(self.worker, 'add', 'global-rules.md')
+        head = self.commit(self.worker, 'hand prepared')
+        changed = release.PROJECTION_FILES[:1]
+        with self.assertRaisesRegex(release.Blocked, 'regular projection file'):
+            release.validate_projection(self.worker, self.head, head, set(changed))
+
+    def test_direct_rejection_clears_only_the_handled_weekly_entry(self):
+        self.sign(action='reject')
+        other = {'revision': 'b' * 40}
+        args = type('Args', (), dict(action='release', revision=self.head, dry_run=False))
+        with patch.object(batch_worker, 'ROOT', self.worker), \
+                patch.object(batch_worker, 'weekly_previews', return_value=[{'revision': self.head}, other]), \
+                patch.object(batch_worker, 'file_verified_proposals') as filed, \
+                patch.object(batch_worker, 'save') as saved:
+            self.assertIn('rejected', batch_worker.verified_command(args))
+            filed.assert_called_once_with(self.head, 'rejected')
+            saved.assert_called_once_with([other], batch_worker.WEEKLY_PREVIEW)
+        self.assertEqual(0, self.request_count)
 
     def test_two_directions_and_lost_response_reconcile_exactly_one_release(self):
         for origin in ('Codex Local', 'Hermes Cloud'):

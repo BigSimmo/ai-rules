@@ -32,11 +32,13 @@ def is_guard(path):
     return path.rsplit('/', 1)[-1] in HARD_LINE_GUARDS
 
 
-def verdict(files, head_ref, body, *, require_signed=False, signed_approval=False):
+def verdict(files, head_ref, body, *, require_signed=False, signed_approval=False, guard_accepted=False):
     rules = [f for f in files if matches(f, RULE_TEXT)]
     guards = [f for f in files if is_guard(f)]
     if head_ref.startswith(verified.RELEASE) or (require_signed and (rules or guards)):
-        return [] if signed_approval else ['exact owner-signed approval required for this revision']
+        if not signed_approval:
+            return ['exact owner-signed approval required for this revision']
+        return ['separate owner-signed guard acceptance required for this revision'] if guards and not guard_accepted else []
     approved = bool(APPROVAL.search(body or ''))
     problems = []
     if rules and not (head_ref.startswith(('rules-batch/', 'safety-fix/')) and approved):
@@ -53,6 +55,7 @@ def main():
     a = ap.parse_args()
     files = a.files
     signed_approval = False
+    guard_accepted = False
     signers = Path(__file__).with_name(verified.SIGNERS).read_text(encoding='utf-8')
     require_signed = verified.enrolled(signers)
     head_ref = os.environ.get('HEAD_REF', '')
@@ -72,13 +75,17 @@ def main():
                 action, _ = verified.trusted_decision(Path.cwd(), head, signers)
                 if action != 'approve-pr-now':
                     raise verified.Blocked('the owner rejected this exact revision')
-                verified.compatible_base(Path.cwd(), base, head)
+                changed = verified.compatible_base(Path.cwd(), base, head)
+                verified.validate_projection(Path.cwd(), base, head, changed)
                 signed_approval = True
+                if any(is_guard(p) for p in files):
+                    verified.trusted_decision(Path.cwd(), head, signers, guard=True)
+                    guard_accepted = True
             except verified.Blocked as error:
                 print(f'BLOCKED: {error}')
                 return 1
     problems = verdict(files, head_ref, os.environ.get('PR_BODY', ''),
-                       require_signed=require_signed, signed_approval=signed_approval)
+                       require_signed=require_signed, signed_approval=signed_approval, guard_accepted=guard_accepted)
     for p in problems:
         print('BLOCKED: ' + p)
     if not problems:

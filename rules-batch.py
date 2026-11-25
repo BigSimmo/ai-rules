@@ -397,12 +397,21 @@ def verified_command(args, base=None):
     if args.action == 'release':
         if args.dry_run:
             raise verified.Blocked('use decision or show to check the release without opening a PR')
-        return verified.release(ROOT, args.revision, open_batch_prs, file_verified_proposals)
+        def file_and_clear(head, disposition):
+            # The release lock covers both filing and queue reconciliation.
+            file_verified_proposals(head, disposition)
+            live = weekly_previews()
+            remaining = [item for item in live if item['revision'] != head]
+            if remaining != live:
+                save(remaining, WEEKLY_PREVIEW)
+
+        return verified.release(ROOT, args.revision, open_batch_prs, file_and_clear)
     with verified.release_lock(ROOT):
         base = base or verified.official_main(ROOT)
         signers = verified.signers_at(ROOT, base)
-        if args.action == 'owner-review':
-            return verified.owner_review(ROOT, base, args.revision, signers)
+        if args.action in ('owner-review', 'owner-accept-guard'):
+            return verified.owner_review(ROOT, base, args.revision, signers,
+                                         guard=args.action == 'owner-accept-guard')
         if args.action == 'decision':
             return verified.trusted_decision(ROOT, args.revision, signers)[1]
         if args.action == 'show':
@@ -560,15 +569,15 @@ def verified_weekly_status(batches):
 def main():
     ap = argparse.ArgumentParser(description='Weekly rules batch and verified single-proposal release.')
     ap.add_argument('action', choices=['build', 'collect', 'apply', 'status', 'prepare', 'preview', 'show',
-                                       'decision', 'release', 'owner-review'])
+                                       'decision', 'release', 'owner-review', 'owner-accept-guard'])
     ap.add_argument('--dry-run', action='store_true')
     ap.add_argument('--proposal', action='append', default=[])
     ap.add_argument('--revision')
     a = ap.parse_args()
     try:
-        if a.action in ('preview', 'show', 'decision', 'release', 'owner-review'):
+        if a.action in ('preview', 'show', 'decision', 'release', 'owner-review', 'owner-accept-guard'):
             a.revision = verified.revision(a.revision or '')
-        if a.action == 'owner-review' and a.dry_run:
+        if a.action in ('owner-review', 'owner-accept-guard') and a.dry_run:
             raise verified.Blocked('use show to review without recording a decision')
         if a.action not in ('build', 'collect', 'apply', 'status'):
             print(verified_command(a))
@@ -576,6 +585,10 @@ def main():
         if a.action == 'status':
             batches = weekly_previews()
             print(verified_weekly_status(batches) if batches else status())
+            return 0
+        if a.action == 'collect' and not weekly_previews() and current():
+            # Recording an existing legacy receipt locally grants no release authority.
+            print(collect())
             return 0
         base = verified.official_main(ROOT)
         if verified.enrolled(verified.signers_at(ROOT, base)):
@@ -590,11 +603,7 @@ def main():
                 a.revision = verified.revision(batch['revision'])
                 a.action = 'decision' if a.action == 'collect' or a.dry_run else 'release'
             result = verified_command(a, base)
-            if a.action == 'release':
-                # Only a verified, handled decision removes a preview from the weekly queue.
-                with verified.release_lock(ROOT):
-                    live = weekly_previews()
-                    save([item for item in live if item['revision'] != a.revision], WEEKLY_PREVIEW)
+
             print(result)
         else:
             print({'build': lambda: build(a.dry_run), 'collect': collect, 'apply': lambda: apply(a.dry_run)}[a.action]())

@@ -8,6 +8,12 @@ YES = "Weekly rules batch.\n\nJosh approved: 'approve 1,3' (2026-11-30T08:41:02)
 
 
 class Gate(unittest.TestCase):
+    def test_signed_submission_only_clears_rule_text(self):
+        branch = gate.verified.RELEASE + 'a' * 40
+        self.assertFalse(gate.verdict(['global-rules.md'], branch, '', signed_approval=True))
+        self.assertTrue(gate.verdict(['check-rules-approval.py'], branch, '', signed_approval=True))
+        self.assertFalse(gate.verdict(['check-rules-approval.py'], branch, '', signed_approval=True, guard_accepted=True))
+
     def test_tooling_only_passes_anywhere(self):
         self.assertEqual(gate.verdict(['sync_delivery.py', 'rules-watch.py', 'test-x.py'], 'feat/x', ''), [])
 

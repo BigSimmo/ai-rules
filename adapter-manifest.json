@@ -4,7 +4,7 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "500a7c47bbf21e9cbe52de475174297fa5dc867488d780952c49826a703780f5",
+    "sha256": "3991636777914a4ae76cdd3fd59740c0ff14c148ef6504414f197ccbc667b631",
     "core_sha256": "d24b3ba6fd6c09041f48b115763aca082fb54e43d28df81389fdddb6daed40df",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "5a29d9d36446506cdf7ec0afe18bb3e6ee5062e92eabf5e4d95d477a55c71ff9",
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "500a7c47bbf21e9cbe52de475174297fa5dc867488d780952c49826a703780f5"
+      "sha256": "3991636777914a4ae76cdd3fd59740c0ff14c148ef6504414f197ccbc667b631"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
@@ -1501,9 +1501,9 @@
     "utc": "2026-11-25T04:37:02Z",
     "reviewed": "Tighten public shared-working-rules wording and drop duplicate pointers so PsychSift/Database AGENTS.md has headroom under the 24,000-byte cap; no rules removed (Rules bot, 25 Nov 2026 AWST)",
     "recorded_changes": [
-      "source_master.sha256: b7aa6a4ee73a -> 500a7c47bbf2",
+      "source_master.sha256: b7aa6a4ee73a -> 399163677791",
       "public_projection.approved_public_sha256: 2d499f71b6d7 -> e265e3e8f5fa",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: b7aa6a4ee73a -> 500a7c47bbf2",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: b7aa6a4ee73a -> 399163677791",
       "C:\\Users\\joshs\\ai-rules\\public\\shared-working-rules.md: 2d499f71b6d7 -> e265e3e8f5fa",
       "public_projection.approved_previous_outputs: 05e647a41612 -> 2d499f71b6d7"
     ],

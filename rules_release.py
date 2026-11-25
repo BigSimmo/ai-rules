@@ -14,6 +14,10 @@ SHA = re.compile(r'[0-9a-f]{40}')
 PREVIEW = 'rules-proposal/'
 RELEASE = 'rules-batch/verified-'
 TAG = 'rules-decision/'
+GUARD_TAG = 'rules-guard-acceptance/'
+PROJECTION_FILES = ('global-rules.md', 'adapter-manifest.json',
+                    'public/shared-working-rules.md', 'public/shared-context-and-memory.md')
+PROJECTION_GENERATOR = 'generate-public-rules.py'
 
 
 class Blocked(Exception):
@@ -65,12 +69,12 @@ def signers_at(root, base):
     return git(root, 'show', f'{base}:{SIGNERS}')
 
 
-def trusted_decision(root, head, signers):
+def trusted_decision(root, head, signers, *, guard=False):
     """Fetch the exact tag anew. Returned text has been signed by the enrolled owner."""
     revision(head)
     if not enrolled(signers):
         raise Blocked('the owner signing key has not been enrolled')
-    tag = f'{TAG}{head}'
+    tag = f'{GUARD_TAG if guard else TAG}{head}'
     ref = f'refs/tags/{tag}'
     try:
         remote = git(root, 'ls-remote', '--refs', 'origin', ref)
@@ -80,7 +84,7 @@ def trusted_decision(root, head, signers):
         raise NoDecision('no signed decision is available for this revision')
     try:
         # Use a private local ref rather than a possibly stale local tag or FETCH_HEAD.
-        local = f'refs/rules-decisions/{head}'
+        local = f'refs/rules-decisions/{tag}'
         git(root, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', f'+{ref}:{local}')
         obj = revision(git(root, 'rev-parse', '--verify', local))
     except Blocked as error:
@@ -89,10 +93,10 @@ def trusted_decision(root, head, signers):
         raise Blocked('the decision ref changed during verification')
     if git(root, 'cat-file', '-t', obj) != 'tag':
         raise InvalidDecision('the decision ref does not name a signed tag')
-    return verify_decision(root, head, signers, obj)
+    return verify_decision(root, head, signers, obj, guard=guard)
 
 
-def verify_decision(root, head, signers, obj):
+def verify_decision(root, head, signers, obj, *, guard=False):
     ssh_keygen = 'C:/Windows/System32/OpenSSH/ssh-keygen.exe' if os.name == 'nt' else '/usr/bin/ssh-keygen'
     if not os.access(ssh_keygen, os.X_OK):
         raise Blocked('the system SSH signature verifier is unavailable')
@@ -107,9 +111,9 @@ def verify_decision(root, head, signers, obj):
     headers, _, body = git(root, 'cat-file', 'tag', obj).partition('\n\n')
     first = headers.splitlines()[:3]
     text, marker, _ = body.partition('\n-----BEGIN SSH SIGNATURE-----')
-    if first != [f'object {head}', 'type commit', f'tag {TAG}{head}'] or not marker:
+    if first != [f'object {head}', 'type commit', f'tag {GUARD_TAG if guard else TAG}{head}'] or not marker:
         raise InvalidDecision('the signed decision does not identify this exact proposal')
-    for action in ('approve-pr-now', 'reject'):
+    for action in (('accept-guard',) if guard else ('approve-pr-now', 'reject')):
         if text == decision_text(head, action):
             return action, text
     raise InvalidDecision('the signed decision does not permit this repository and action')
@@ -128,6 +132,40 @@ def compatible_base(root, base, head):
     if not changed or changed & upstream:
         raise StalePreview('the proposal is empty or its affected files changed on main')
     return changed
+
+
+def validate_projection(root, base, head, changed):
+    paths = {*PROJECTION_FILES, PROJECTION_GENERATOR}
+    if not changed & paths:
+        return
+    if PROJECTION_GENERATOR in changed:
+        raise Blocked('review projection generator changes separately')
+    parent = git(root, 'merge-base', base, head)
+    if git(root, 'diff', '--name-only', '--no-renames', parent, base, '--', *sorted(paths)):
+        raise StalePreview('projection inputs changed on main; prepare a new preview')
+
+    def copy_blob(tree, path, target):
+        if not git(root, 'ls-tree', tree, '--', path).startswith(('100644 blob ', '100755 blob ')):
+            raise Blocked(f'expected a regular projection file: {path}')
+        try:
+            data = subprocess.check_output(['git', 'cat-file', 'blob', f'{tree}:{path}'], cwd=root, timeout=90)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise Blocked(f'could not read projection file: {path}') from error
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+    with tempfile.TemporaryDirectory() as directory:
+        scratch = Path(directory)
+        generator = scratch / PROJECTION_GENERATOR
+        copy_blob(base, PROJECTION_GENERATOR, generator)
+        for label, tree in (('base', base), ('preview', head)):
+            target = scratch / label
+            for path in PROJECTION_FILES:
+                copy_blob(tree, path, target / path)
+            try:
+                run(root, sys.executable, '-I', str(generator), '--check', '--root', str(target))
+            except Blocked as error:
+                raise Blocked(f'{label} public projection did not pass the trusted generator check') from error
 
 
 @contextmanager
@@ -208,6 +246,7 @@ def release(root, head, open_batch_prs, file_proposals):
         if git(root, 'ls-remote', '--refs', 'origin', preview) != f'{head}\t{preview}':
             raise Blocked('the published preview no longer identifies the approved revision')
         changed = compatible_base(root, base, head)
+        validate_projection(root, base, head, changed)
         pending = open_batch_prs(changed)
         if pending is None:
             raise Blocked('GitHub could not confirm whether a rules pull request is already open')
@@ -232,21 +271,24 @@ def release(root, head, open_batch_prs, file_proposals):
 
 def show(root, base, head, *, published=True):
     revision(head)
-    compatible_base(root, base, head)
+    validate_projection(root, base, head, compatible_base(root, base, head))
     patch = git(root, 'show', '--format=short', '--stat', '--patch', '--binary', '--no-ext-diff',
                 '--no-textconv', '--ignore-submodules=none', head)
     return f'{patch}\n\n{card(head, published=published)}'
 
 
-def owner_review(root, base, head, signers):
+def owner_review(root, base, head, signers, *, guard=False):
     """Run from the owner's own interactive Git checkout and signing device."""
     if not sys.stdin.isatty():
         raise Blocked('owner review needs an interactive terminal on the owner device')
     if not enrolled(signers):
         raise Blocked('the owner signing key has not been enrolled')
-    ref = f'refs/tags/{TAG}{head}'
+    tag = (GUARD_TAG if guard else TAG) + head
+    ref = f'refs/tags/{tag}'
+    if guard and trusted_decision(root, head, signers)[0] != 'approve-pr-now':
+        raise Blocked('guard acceptance requires a separate approval to open the PR first')
     if git(root, 'ls-remote', '--refs', 'origin', ref):
-        return trusted_decision(root, head, signers)[1]
+        return trusted_decision(root, head, signers, guard=guard)[1]
     preview = f'refs/heads/{PREVIEW}{head}'
     git(root, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', preview)
     if git(root, 'ls-remote', '--refs', 'origin', preview) != f'{head}\t{preview}':
@@ -254,18 +296,19 @@ def owner_review(root, base, head, signers):
     # A successfully signed local tag survives a failed push. Retry the same decision.
     if not git(root, 'for-each-ref', '--format=%(objectname)', ref):
         print(show(root, base, head))
-        choice = input('Type approve-pr-now or reject, or press Enter to leave it pending: ').strip()
-        if choice not in ('approve-pr-now', 'reject'):
+        choices = ('accept-guard',) if guard else ('approve-pr-now', 'reject')
+        choice = input(f'Type {" or ".join(choices)}, or press Enter to leave it pending: ').strip()
+        if choice not in choices:
             return 'no decision recorded'
-        git(root, '-c', 'gpg.format=ssh', 'tag', '-s', TAG + head, head, '-m', decision_text(head, choice))
+        git(root, '-c', 'gpg.format=ssh', 'tag', '-s', tag, head, '-m', decision_text(head, choice))
     obj = revision(git(root, 'rev-parse', '--verify', f'{ref}^{{tag}}'))
-    verify_decision(root, head, signers, obj)
+    verify_decision(root, head, signers, obj, guard=guard)
     try:
         git(root, 'push', 'origin', ref)
     except Blocked:
         if git(root, 'ls-remote', '--refs', 'origin', ref) != f'{obj}\t{ref}':
             raise
-    return trusted_decision(root, head, signers)[1]
+    return trusted_decision(root, head, signers, guard=guard)[1]
 
 
 def card(head, *, published=True):
