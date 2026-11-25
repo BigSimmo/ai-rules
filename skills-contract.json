@@ -9,7 +9,8 @@
         ".agents/skills/supermemory-context/SKILL.md",
         ".claude/skills/supermemory-context/SKILL.md",
         ".codex/skills/supermemory-context/SKILL.md",
-        ".gemini/config/skills/supermemory-context/SKILL.md"
+        ".gemini/config/skills/supermemory-context/SKILL.md",
+        ".grok/skills/supermemory-context/SKILL.md"
       ],
       "known_previous_sha256": [
         "4c0b88d1169433f797829def47858655aece49c9f665679b02d9324265fedde3"
@@ -20,7 +21,8 @@
       "source": "skills/archive/SKILL.md",
       "targets": [
         ".claude/skills/archive/SKILL.md",
-        ".codex/skills/archive/SKILL.md"
+        ".codex/skills/archive/SKILL.md",
+        ".grok/skills/archive/SKILL.md"
       ],
       "known_previous_sha256": []
     },
@@ -31,6 +33,7 @@
         ".agents/skills/remember/SKILL.md",
         ".claude/skills/remember/SKILL.md",
         ".gemini/config/skills/remember/SKILL.md",
+        ".grok/skills/remember/SKILL.md",
         "hermes-cloud-mirror/skills/remember/SKILL.md"
       ],
       "known_previous_sha256": [
@@ -65,6 +68,7 @@
         ".claude/skills/remember/references/batch-export-runner.md",
         ".codex/skills/remember/references/batch-export-runner.md",
         ".gemini/config/skills/remember/references/batch-export-runner.md",
+        ".grok/skills/remember/references/batch-export-runner.md",
         "hermes-cloud-mirror/skills/remember/references/batch-export-runner.md"
       ],
       "known_previous_sha256": [
@@ -81,6 +85,18 @@
       "known_previous_sha256": [
         "49057f9ec4173e60c06789958125d3f445b31d1f9062e9f3361eb71275a06fb2"
       ]
+    },
+    {
+      "name": "paperclip-handoff",
+      "source": "skills/paperclip-handoff/SKILL.md",
+      "targets": [
+        ".agents/skills/paperclip-handoff/SKILL.md",
+        ".claude/skills/paperclip-handoff/SKILL.md",
+        ".codex/skills/paperclip-handoff/SKILL.md",
+        ".gemini/config/skills/paperclip-handoff/SKILL.md",
+        ".grok/skills/paperclip-handoff/SKILL.md"
+      ],
+      "known_previous_sha256": []
     }
   ]
 }
