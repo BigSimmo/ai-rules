@@ -8,6 +8,11 @@ YES = "Weekly rules batch.\n\nJosh approved: 'approve 1,3' (2026-11-30T08:41:02)
 
 
 class Gate(unittest.TestCase):
+    def test_all_projection_paths_require_signed_approval(self):
+        for path in gate.verified.PROJECTION_PATHS:
+            with self.subTest(path=path):
+                self.assertTrue(gate.verdict([path], 'topic', '', require_signed=True))
+
     def test_signed_submission_only_clears_rule_text(self):
         branch = gate.verified.RELEASE + 'a' * 40
         self.assertFalse(gate.verdict(['global-rules.md'], branch, '', signed_approval=True))

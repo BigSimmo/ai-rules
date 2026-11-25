@@ -32,8 +32,12 @@ def is_guard(path):
     return path.rsplit('/', 1)[-1] in HARD_LINE_GUARDS
 
 
+def is_rule(path):
+    return path in verified.PROJECTION_PATHS or matches(path, RULE_TEXT)
+
+
 def verdict(files, head_ref, body, *, require_signed=False, signed_approval=False, guard_accepted=False):
-    rules = [f for f in files if matches(f, RULE_TEXT)]
+    rules = [f for f in files if is_rule(f)]
     guards = [f for f in files if is_guard(f)]
     if head_ref.startswith(verified.RELEASE) or (require_signed and (rules or guards)):
         if not signed_approval:
@@ -66,7 +70,7 @@ def main():
         out = subprocess.run(['git', '-c', 'core.quotePath=false', 'diff', '-z', '--no-renames', '--name-only', f'{base}...{head}'],
                              capture_output=True, check=True)
         files = [unicodedata.normalize('NFC', p.decode('utf-8', 'replace')) for p in out.stdout.split(b'\0') if p]
-        protected = any(matches(p, RULE_TEXT) or is_guard(p) for p in files)
+        protected = any(is_rule(p) or is_guard(p) for p in files)
         if head_ref.startswith(verified.RELEASE) or (require_signed and protected):
             try:
                 if (os.environ.get('TARGET_REPO') != verified.REPO or os.environ.get('HEAD_REPO') != verified.REPO

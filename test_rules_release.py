@@ -1,5 +1,6 @@
 """Exercise real Git signatures and refs with an isolated remote and a simulated PR API."""
 import importlib.util
+import hashlib
 import json
 import io
 import os
@@ -21,6 +22,50 @@ spec.loader.exec_module(gate)
 batch_spec = importlib.util.spec_from_file_location('rules_batch', Path(__file__).with_name('rules-batch.py'))
 batch_worker = importlib.util.module_from_spec(batch_spec)
 batch_spec.loader.exec_module(batch_worker)
+
+
+class ProjectionAndFiling(unittest.TestCase):
+    def test_projection_policy_preserves_coverage_and_private_approvals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / 'manifest.json'
+            policy = {'reviewed_private_sections_sha256': {'core': 'a' * 64, 'detail': 'b' * 64},
+                      'references': [{'section': 'cloud', 'output': 'public/shared-context-and-memory.md',
+                                      'approved_sha256': 'c' * 64}], 'approved_public_sha256': 'd' * 64}
+
+            def stable():
+                manifest.write_text(json.dumps({'public_projection': policy}), encoding='utf-8')
+                return release.stable_projection_policy(release.projection_policy(manifest))
+
+            baseline = stable()
+            policy['approved_public_sha256'] = 'e' * 64
+            self.assertEqual(baseline, stable())
+            policy['reviewed_private_sections_sha256']['core'] = 'f' * 64
+            self.assertNotEqual(baseline, stable())
+            policy['references'].clear()
+            with self.assertRaises(release.Blocked):
+                stable()
+
+    def test_filing_collision_retains_weekly_entry_and_both_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proposals = Path(tmp)
+            name = '20261125-200000-example.md'
+            source = proposals / name
+            dest = proposals / 'rejected' / name
+            dest.parent.mkdir()
+            source.write_bytes(b'pending')
+            dest.write_bytes(b'previously filed')
+            head = 'a' * 40
+            message = f'Proposal-Fingerprint: {hashlib.sha256(b"pending").hexdigest()} {name}'
+            args = type('Args', (), dict(action='release', revision=head, dry_run=False))
+            with patch.object(batch_worker, 'PROPOSALS', proposals), \
+                    patch.object(release, 'git', return_value=message), \
+                    patch.object(release, 'release', side_effect=lambda _r, h, _o, file: file(h, 'rejected')), \
+                    patch.object(batch_worker, 'save') as saved:
+                with self.assertRaisesRegex(release.Blocked, 'filing collision'):
+                    batch_worker.verified_command(args)
+                saved.assert_not_called()
+            self.assertEqual(source.read_bytes(), b'pending')
+            self.assertEqual(dest.read_bytes(), b'previously filed')
 
 
 class RulesRelease(unittest.TestCase):

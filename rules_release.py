@@ -18,6 +18,7 @@ GUARD_TAG = 'rules-guard-acceptance/'
 PROJECTION_FILES = ('global-rules.md', 'adapter-manifest.json',
                     'public/shared-working-rules.md', 'public/shared-context-and-memory.md')
 PROJECTION_GENERATOR = 'generate-public-rules.py'
+PROJECTION_PATHS = frozenset((*PROJECTION_FILES, PROJECTION_GENERATOR))
 
 
 class Blocked(Exception):
@@ -134,8 +135,38 @@ def compatible_base(root, base, head):
     return changed
 
 
+def projection_policy(manifest):
+    try:
+        def unique(pairs):
+            obj = dict(pairs)
+            if len(obj) != len(pairs):
+                raise ValueError('duplicate manifest key')
+            return obj
+
+        policy = json.loads(manifest.read_bytes(), object_pairs_hook=unique)['public_projection']
+        private = policy['reviewed_private_sections_sha256']
+        references = policy['references']
+        if (not isinstance(private, dict) or set(private) != {'core', 'detail'}
+                or not isinstance(references, list) or len(references) != 1
+                or references[0]['section'] != 'cloud'
+                or references[0]['output'] != 'public/shared-context-and-memory.md'):
+            raise ValueError('incomplete projection coverage')
+        return policy
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise Blocked('invalid or incomplete public projection policy') from error
+
+
+def stable_projection_policy(policy):
+    # Only the hashes for signed output bytes or their prior versions may change here.
+    stable = {k: v for k, v in policy.items() if k not in
+              ('approved_public_sha256', 'approved_previous_outputs_sha256', 'references')}
+    stable['references'] = [{k: v for k, v in ref.items() if k != 'approved_sha256'}
+                            for ref in policy['references']]
+    return stable
+
+
 def validate_projection(root, base, head, changed):
-    paths = {*PROJECTION_FILES, PROJECTION_GENERATOR}
+    paths = PROJECTION_PATHS
     if not changed & paths:
         return
     if PROJECTION_GENERATOR in changed:
@@ -158,10 +189,16 @@ def validate_projection(root, base, head, changed):
         scratch = Path(directory)
         generator = scratch / PROJECTION_GENERATOR
         copy_blob(base, PROJECTION_GENERATOR, generator)
+        baseline = None
         for label, tree in (('base', base), ('preview', head)):
             target = scratch / label
             for path in PROJECTION_FILES:
                 copy_blob(tree, path, target / path)
+            policy = stable_projection_policy(projection_policy(target / 'adapter-manifest.json'))
+            if baseline is None:
+                baseline = policy
+            elif policy != baseline:
+                raise Blocked('projection policy or private approvals changed; review separately')
             try:
                 run(root, sys.executable, '-I', str(generator), '--check', '--root', str(target))
             except Blocked as error:

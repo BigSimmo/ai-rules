@@ -309,12 +309,17 @@ def place(base, item, *, write):
 
 def file_verified_proposals(head, sub):
     message = verified.git(ROOT, 'show', '-s', '--format=%B', head)
+    ready = set()
     for fingerprint, name in FINGERPRINT.findall(message):
         path = PROPOSALS / name
         destination = PROPOSALS / sub / name
-        if name != 'README.md' and not path.is_symlink() and path.is_file() and not destination.exists():
+        if name != 'README.md' and not path.is_symlink() and path.is_file():
             if hashlib.sha256(path.read_bytes()).hexdigest() == fingerprint:
-                move(path, sub)
+                if destination.exists() or destination.is_symlink():
+                    raise verified.Blocked(f'filing collision for {name}; weekly entry retained')
+                ready.add(path)
+    for path in sorted(ready):
+        move(path, sub)
 
 
 def prepare_projection(wt, original):
