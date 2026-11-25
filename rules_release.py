@@ -70,11 +70,13 @@ def trusted_decision(root, head, signers):
 
 
 def verify_decision(root, head, signers, obj):
+    ssh_keygen = 'C:/Windows/System32/OpenSSH/ssh-keygen.exe' if os.name == 'nt' else '/usr/bin/ssh-keygen'
     with tempfile.TemporaryDirectory() as directory:
         allowed = Path(directory) / 'allowed_signers'
         allowed.write_text(signers, encoding='utf-8')
         try:
-            git(root, '-c', 'gpg.format=ssh', '-c', f'gpg.ssh.allowedSignersFile={allowed}', 'verify-tag', obj)
+            git(root, '-c', 'gpg.format=ssh', '-c', f'gpg.ssh.program={ssh_keygen}',
+                '-c', 'gpg.minTrustLevel=fully', '-c', f'gpg.ssh.allowedSignersFile={allowed}', 'verify-tag', obj)
         except Blocked as error:
             raise Blocked('the decision is not signed by the enrolled owner') from error
     headers, _, body = git(root, 'cat-file', 'tag', obj).partition('\n\n')
@@ -95,10 +97,12 @@ def compatible_base(root, base, head):
     if family != [head, parent]:
         raise Blocked('the proposal was rewritten or is behind changes to its own history')
     # Bytes and file modes for every changed path must still have the preview baseline.
-    changed = set(git(root, 'diff', '--name-only', '--no-renames', parent, head).splitlines())
-    upstream = set(git(root, 'diff', '--name-only', '--no-renames', parent, base).splitlines())
+    diff = ('diff', '--name-only', '--no-renames', '--ignore-submodules=none')
+    changed = set(git(root, *diff, parent, head).splitlines())
+    upstream = set(git(root, *diff, parent, base).splitlines())
     if not changed or changed & upstream:
         raise Blocked('the proposal is empty or its affected files changed on main')
+    return changed
 
 
 @contextmanager
@@ -178,33 +182,35 @@ def release(root, head, open_batch_prs, file_proposals):
         preview = f'refs/heads/{PREVIEW}{head}'
         if git(root, 'ls-remote', '--refs', 'origin', preview) != f'{head}\t{preview}':
             raise Blocked('the published preview no longer identifies the approved revision')
-        compatible_base(root, base, head)
-        pending = open_batch_prs()
+        changed = compatible_base(root, base, head)
+        pending = open_batch_prs(changed)
         if pending is None:
             raise Blocked('GitHub could not confirm whether a rules pull request is already open')
         if pending:
             raise Blocked(f'a rules pull request is already open ({pending[0]})')
         publish(root, head, branch, object_is_remote=True)
+        creation_error = None
         try:
-            url = run(root, 'gh', 'pr', 'create', '--repo', REPO, '--base', 'main', '--head', branch,
-                      '--title', f'Rules batch {head[:12]} (owner approved)',
-                      '--body', f'{text}\n\nSigned decision: `{TAG}{head}`.\n'
-                      'Required CI and independent approval of this exact commit precede any merge. '
-                      'Guard acceptance and deploying merges still require Josh directly.')
-        except Blocked:
-            existing = current_pr(root, head, branch)
-            if not existing:
-                raise
-            url = existing['url']
+            run(root, 'gh', 'pr', 'create', '--repo', REPO, '--base', 'main', '--head', branch,
+                '--title', f'Rules batch {head[:12]} (owner approved)',
+                '--body', f'{text}\n\nSigned decision: `{TAG}{head}`.\n'
+                'Required CI and independent approval of this exact commit precede any merge. '
+                'Guard acceptance and deploying merges still require Josh directly.')
+        except Blocked as error:
+            creation_error = error
+        existing = current_pr(root, head, branch)
+        if not existing:
+            raise Blocked('GitHub has not confirmed the exact PR; check again before retrying') from creation_error
         file_proposals(head, f'submitted/{head}')
-        return url
+        return existing['url']
 
 
 def show(root, base, head):
     revision(head)
     compatible_base(root, base, head)
-    return (f'{git(root, "show", "--format=short", "--stat", "--patch", head)}\n\n'
-            f'{card(head)}')
+    patch = git(root, 'show', '--format=short', '--stat', '--patch', '--binary', '--no-ext-diff',
+                '--no-textconv', '--ignore-submodules=none', head)
+    return f'{patch}\n\n{card(head)}'
 
 
 def owner_review(root, base, head, signers):

@@ -46,6 +46,7 @@ class RulesRelease(unittest.TestCase):
         self.prs = {}
         self.request_count = 0
         self.lose_response = False
+        self.wrong_pr_head = False
         self.real_run = release.run
         self.addCleanup(patch.stopall)
         patch.object(release, 'official_main', side_effect=lambda _root: self.base).start()
@@ -85,13 +86,13 @@ class RulesRelease(unittest.TestCase):
         if self.prs.get(branch):
             raise release.Blocked('duplicate simulated API call')
         self.prs[branch] = [dict(url='https://example.invalid/pull/1', state='OPEN',
-                                 headRefOid=branch.removeprefix(release.RELEASE),
+                                 headRefOid=self.base if self.wrong_pr_head else branch.removeprefix(release.RELEASE),
                                  isCrossRepository=False, baseRefName='main')]
         if self.lose_response:
             raise release.Blocked('simulated lost response after creation')
         return self.prs[branch][0]['url']
 
-    def run_release(self, head=None, pending=lambda: []):
+    def run_release(self, head=None, pending=lambda _: []):
         return release.release(self.worker, head or self.head, pending, lambda *_: None)
 
     def run_gate(self, head, branch, body='', head_repo=release.REPO):
@@ -123,11 +124,22 @@ class RulesRelease(unittest.TestCase):
         self.assertEqual(2, self.request_count)
 
     def test_simultaneous_attempts_make_one_pr(self):
-        self.sign()
         with ThreadPoolExecutor(max_workers=2) as agents:
-            outcomes = list(agents.map(lambda _: self.run_release(), range(2)))
-        self.assertEqual(1, self.request_count)
-        self.assertEqual(1, sum('existing release' in result for result in outcomes))
+            for number in range(20):
+                with self.subTest(race=number):
+                    head = self.new_preview(f'Race {number}.\n')
+                    self.sign(head)
+                    outcomes = list(agents.map(lambda _: self.run_release(head), range(2)))
+                    self.assertEqual(number + 1, self.request_count)
+                    self.assertEqual(1, sum('existing release' in result for result in outcomes))
+
+    def test_wrong_pr_head_never_files_the_proposal(self):
+        self.sign()
+        self.wrong_pr_head = True
+        filed = []
+        with self.assertRaisesRegex(release.Blocked, 'needs reconciliation'):
+            release.release(self.worker, self.head, lambda _: [], lambda *args: filed.append(args))
+        self.assertEqual([], filed)
 
     def test_changed_revision_and_pasted_text_fail(self):
         self.sign()
@@ -172,9 +184,9 @@ class RulesRelease(unittest.TestCase):
     def test_main_overlap_fails_and_busy_pr_holds_without_consuming_approval(self):
         self.sign()
         with self.assertRaisesRegex(release.Blocked, 'already open'):
-            self.run_release(pending=lambda: ['https://example.invalid/pull/115'])
+            self.run_release(pending=lambda _: ['https://example.invalid/pull/115'])
         with self.assertRaisesRegex(release.Blocked, 'could not confirm'):
-            self.run_release(pending=lambda: None)
+            self.run_release(pending=lambda _: None)
         self.base = self.new_preview('Main changed the same rule.\n')
         with self.assertRaisesRegex(release.Blocked, 'affected files changed'):
             self.run_release()

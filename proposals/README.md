@@ -10,9 +10,10 @@ Use Amendment 12 for the workflow and signer-enrollment change. The new path sta
 the protected main branch contains Josh's approval-only public SSH key in `rules-approval-signers`.
 Josh keeps the signing key on a device that agents cannot operate. Arrange an owner-controlled Git
 checkout of this private repository on that device and configure Git's `user.signingKey` for the
-approval key there. Protect `rules-decision/**` on GitHub against
-updates and deletion, with new tags allowed, so a recorded decision stays put. Finish the active
-legacy batch before enrollment. The legacy collector and PR gate apply until then.
+approval key there. Before enrollment, finish the active legacy batch and update the Windows
+batch worker to this version. Protect the tags under `rules-decision/**` and the branches under
+`rules-batch/verified-*` on GitHub against updates and deletion, with creation allowed. The legacy
+collector and PR gate apply until enrollment.
 
 ## Reviewing from Codex Local or Insurgent Hologram
 
@@ -39,11 +40,13 @@ revision to check. Chat messages, forwarded approvals, transcripts and local bat
 no release authority. Use `decision --revision SHA` to check the recorded choice without opening
 a PR. A retry of `release` returns the existing PR after checking its exact revision and repository.
 
-The weekly `build` command can still send one bulk preview through Hermes local Telegram. An
-owner can ask either client to prepare a smaller selection. After enrollment the Telegram fallback
-delivers the preview and decision instructions. A numbered reply can select items for a preview,
-while the signed decision authorises release. If GitHub or the signer is unavailable, wait for
-the verified route to return. Report a decision, a blocker or a result in the initiating chat.
+The weekly `build` command can still send one bulk preview through Hermes local Telegram. Tell
+either client which numbered items to include if you want a smaller preview. After enrollment
+the Telegram fallback delivers the preview and signing instructions. A new approval still
+requires the owner signer. If GitHub or the signer is unavailable, wait for the verified route
+to return. The weekly `collect` and `apply` commands use the latest weekly preview revision and
+the same remote decision verifier. The local preview pointer stores no approval. Report a
+decision, a blocker or a result in the initiating chat.
 
 The worker stops if another rules PR is open or if main has changed an affected file since
 preview. Resolve the open PR or rebuild the affected preview, respectively. Check the live base,

@@ -39,6 +39,7 @@ APPLY_TARGETS = {'core.md': 'global-rules.md', 'working-rules.md': 'global-rules
                  'claude-core-import.md': 'claude-core-import.md'}
 PROPOSAL_NAME = r'[A-Za-z0-9][A-Za-z0-9_.-]*\.md'
 FINGERPRINT = re.compile(rf'^Proposal-Fingerprint: ([0-9a-f]{{64}}) ({PROPOSAL_NAME})$', re.M)
+WEEKLY_PREVIEW = 'weekly-preview.json'
 
 
 def now():
@@ -105,19 +106,19 @@ def move(path, sub):
     return dest
 
 
-def current():
-    f = BATCHES / 'current.json'
+def current(name='current.json'):
+    f = BATCHES / name
     return json.loads(f.read_text(encoding='utf-8')) if f.exists() else None
 
 
-def save(batch):
+def save(batch, name='current.json'):
     BATCHES.mkdir(parents=True, exist_ok=True)
-    tmp = BATCHES / 'current.json.tmp'
+    tmp = BATCHES / f'{name}.tmp'
     tmp.write_text(json.dumps(batch, indent=2), encoding='utf-8')
-    os.replace(tmp, BATCHES / 'current.json')
+    os.replace(tmp, BATCHES / name)
 
 
-def open_batch_prs():
+def open_batch_prs(extra_paths=()):
     """Open pull requests a batch must wait for: another batch, a safety fix, or any change to the files a batch edits.
     None = GitHub could not be asked."""
     try:
@@ -128,7 +129,7 @@ def open_batch_prs():
         return None
     if prs is None:
         return None
-    edits = set(APPLY_TARGETS) | set(APPLY_TARGETS.values())
+    edits = set(APPLY_TARGETS) | set(APPLY_TARGETS.values()) | set(extra_paths)
     return [p['url'] for p in prs if p['headRefName'].startswith(('rules-batch/', 'safety-fix/'))
             or len(p['files']) >= 100 or any(f['path'] in edits for f in p['files'])]
 
@@ -359,13 +360,13 @@ def prepare_verified(base, paths, dry):
     return head, result
 
 
-def verified_command(args):
+def verified_command(args, base=None):
     if args.action == 'release':
         if args.dry_run:
             raise verified.Blocked('use decision or show to check the release without opening a PR')
         return verified.release(ROOT, args.revision, open_batch_prs, file_verified_proposals)
     with verified.release_lock(ROOT):
-        base = verified.official_main(ROOT)
+        base = base or verified.official_main(ROOT)
         signers = verified.signers_at(ROOT, base)
         if args.action == 'owner-review':
             return verified.owner_review(ROOT, base, args.revision, signers)
@@ -383,6 +384,11 @@ def verified_command(args):
                 verified.publish(ROOT, args.revision, verified.PREVIEW + args.revision)
             return result
         if args.action == 'build':
+            prs = open_batch_prs()
+            if prs is None:
+                raise verified.Blocked('GitHub could not confirm whether a rules pull request is already open')
+            if prs:
+                raise verified.Blocked(f'a rules pull request is already open ({prs[0]})')
             pending, summaries = [], []
             for path in waiting():
                 item = parse(path)
@@ -401,8 +407,11 @@ def verified_command(args):
             head, result = prepare_verified(base, pending, args.dry_run)
             if not args.dry_run:
                 listing = NL.join(f'{number}. {line}' for number, line in enumerate(summaries, start=1))
-                return send(f'Weekly rules batch ({len(pending)} proposal files).\n'
-                            f'{verified.card(head)}\n{listing}', False, require_delivery=True)
+                message = send(f'Weekly rules batch ({len(pending)} proposal files).\n'
+                               f'{verified.card(head)}\n{listing}', False, require_delivery=True)
+                save(dict(revision=head, sent_at=now().isoformat(timespec='seconds'),
+                          count=len(pending)), WEEKLY_PREVIEW)
+                return message
             return result
         if any(not re.fullmatch(PROPOSAL_NAME, name) for name in args.proposal):
             raise verified.Blocked('select waiting proposals by filename only')
@@ -487,6 +496,20 @@ def status():
     return f"{w} proposal(s) waiting for the next weekly batch"
 
 
+def verified_weekly_status(batch):
+    head = verified.revision(batch['revision'])
+    age = (now() - datetime.datetime.fromisoformat(batch['sent_at'])).days
+    base = verified.official_main(ROOT)
+    try:
+        action, _ = verified.trusted_decision(ROOT, head, verified.signers_at(ROOT, base))
+    except verified.Blocked as error:
+        return f"batch {head[:12]} waiting for Josh ({batch['count']} item(s), {age} day(s)); {error}"
+    if action == 'reject':
+        return f'batch {head[:12]} rejected by owner'
+    pr = verified.current_pr(ROOT, head, verified.RELEASE + head)
+    return f"batch {head[:12]}: {pr['state']} {pr['url']}" if pr else f'batch {head[:12]} approved; ready to apply'
+
+
 def main():
     ap = argparse.ArgumentParser(description='Weekly rules batch and verified single-proposal release.')
     ap.add_argument('action', choices=['build', 'collect', 'apply', 'status', 'prepare', 'preview', 'show',
@@ -500,17 +523,24 @@ def main():
             a.revision = verified.revision(a.revision or '')
         if a.action == 'owner-review' and a.dry_run:
             raise verified.Blocked('use show to review without recording a decision')
-        signers = ROOT / verified.SIGNERS
-        active = signers.is_file() and verified.enrolled(signers.read_text(encoding='utf-8'))
-        if a.action not in ('build', 'collect', 'apply', 'status') or (active and a.action == 'build'):
+        if a.action not in ('build', 'collect', 'apply', 'status'):
             print(verified_command(a))
-        elif active and a.action == 'status':
-            print(f'{len(waiting())} proposal file(s) waiting. Use decision --revision SHA to check a signed preview.')
-        elif active and a.action in ('collect', 'apply'):
-            raise verified.Blocked('use decision or release with the exact preview revision shown in the weekly message')
+            return 0
+        if a.action == 'status':
+            batch = current(WEEKLY_PREVIEW)
+            print(verified_weekly_status(batch) if batch else status())
+            return 0
+        base = verified.official_main(ROOT)
+        if verified.enrolled(verified.signers_at(ROOT, base)):
+            if a.action in ('collect', 'apply'):
+                batch = current(WEEKLY_PREVIEW)
+                if not batch:
+                    raise verified.Blocked('no signed weekly preview is recorded')
+                a.revision = verified.revision(batch['revision'])
+                a.action = 'decision' if a.action == 'collect' or a.dry_run else 'release'
+            print(verified_command(a, base))
         else:
-            print({'build': lambda: build(a.dry_run), 'collect': collect, 'apply': lambda: apply(a.dry_run),
-                   'status': status}[a.action]())
+            print({'build': lambda: build(a.dry_run), 'collect': collect, 'apply': lambda: apply(a.dry_run)}[a.action]())
     except (verified.Blocked, OSError, ValueError, EOFError, subprocess.TimeoutExpired) as error:
         print(f'BLOCKED: {error}', file=sys.stderr)
         return 1
