@@ -18,8 +18,9 @@ Machine upkeep that changes no rule meaning (regenerated copies, syncs, version 
 source) never comes here: it runs daily and directly. A same-day safety fix to a hard line or a broken guard still
 needs Josh's own yes and goes on a safety-fix/ branch with his words in the PR body.
 """
-import argparse, datetime, json, os, re, shutil, sqlite3, subprocess, sys
+import argparse, datetime, hashlib, json, os, re, runpy, shutil, sqlite3, subprocess, sys, tempfile
 from pathlib import Path
+import rules_release as verified
 
 ROOT = Path(__file__).resolve().parent
 PROPOSALS = Path(os.environ.get('RULES_BATCH_PROPOSALS', ROOT / 'proposals'))
@@ -36,6 +37,9 @@ REPLY = re.compile(r'^\s*(approve|reject)\s+(all|\d+(?:\s*(?:,|and|&)\s*\d+)*)\s
 APPLY_TARGETS = {'core.md': 'global-rules.md', 'working-rules.md': 'global-rules.md', 'curated-supermemory-saving.md': 'global-rules.md',
                  'global-rules.md': 'global-rules.md', 'codex-subagent-rule.md': 'codex-subagent-rule.md',
                  'claude-core-import.md': 'claude-core-import.md'}
+PROPOSAL_NAME = r'[A-Za-z0-9][A-Za-z0-9_.-]*\.md'
+FINGERPRINT = re.compile(rf'^Proposal-Fingerprint: ([0-9a-f]{{64}}) ({PROPOSAL_NAME})$', re.M)
+WEEKLY_PREVIEW = 'weekly-preview.json'
 
 
 def now():
@@ -102,19 +106,19 @@ def move(path, sub):
     return dest
 
 
-def current():
-    f = BATCHES / 'current.json'
+def current(name='current.json'):
+    f = BATCHES / name
     return json.loads(f.read_text(encoding='utf-8')) if f.exists() else None
 
 
-def save(batch):
+def save(batch, name='current.json'):
     BATCHES.mkdir(parents=True, exist_ok=True)
-    tmp = BATCHES / 'current.json.tmp'
+    tmp = BATCHES / f'{name}.tmp'
     tmp.write_text(json.dumps(batch, indent=2), encoding='utf-8')
-    os.replace(tmp, BATCHES / 'current.json')
+    os.replace(tmp, BATCHES / name)
 
 
-def open_batch_prs():
+def open_batch_prs(extra_paths=()):
     """Open pull requests a batch must wait for: another batch, a safety fix, or any change to the files a batch edits.
     None = GitHub could not be asked."""
     try:
@@ -125,19 +129,25 @@ def open_batch_prs():
         return None
     if prs is None:
         return None
-    edits = set(APPLY_TARGETS) | set(APPLY_TARGETS.values())
+    edits = set(APPLY_TARGETS) | set(APPLY_TARGETS.values()) | set(extra_paths)
     return [p['url'] for p in prs if p['headRefName'].startswith(('rules-batch/', 'safety-fix/'))
             or len(p['files']) >= 100 or any(f['path'] in edits for f in p['files'])]
 
 
-def send(text, dry):
+def send(text, dry, *, require_delivery=False):
     f = BATCHES / 'message.txt'
     BATCHES.mkdir(parents=True, exist_ok=True)
     f.write_text(text, encoding='utf-8')
-    if dry or not SEND.exists():
+    if dry:
         return text
-    subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(SEND), '-File', str(f), '-Raw'],
-                   capture_output=True, timeout=120)
+    if not SEND.exists():
+        if require_delivery:
+            raise verified.Blocked('the Hermes local Telegram delivery script is unavailable')
+        return text
+    sent = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(SEND),
+                           '-File', str(f), '-Raw'], capture_output=True, timeout=120)
+    if require_delivery and sent.returncode:
+        raise verified.Blocked('the Hermes local Telegram preview could not be sent')
     return text
 
 
@@ -284,6 +294,168 @@ def apply_hunk(text, removed, added):
     return None
 
 
+def place(base, item, *, write):
+    name = APPLY_TARGETS.get(item['source'])
+    target = (base / name).resolve() if name else None
+    if target is None or target.parent != base.resolve() or not target.is_file():
+        return False
+    new = apply_hunk(target.read_text(encoding='utf-8'), item['removed'], item['added'])
+    if new is None:
+        return False
+    if write:
+        target.write_bytes(new.encode('utf-8'))
+    return True
+
+
+def file_verified_proposals(head, sub):
+    message = verified.git(ROOT, 'show', '-s', '--format=%B', head)
+    for fingerprint, name in FINGERPRINT.findall(message):
+        path = PROPOSALS / name
+        destination = PROPOSALS / sub / name
+        if name != 'README.md' and not path.is_symlink() and path.is_file() and not destination.exists():
+            if hashlib.sha256(path.read_bytes()).hexdigest() == fingerprint:
+                move(path, sub)
+
+
+def prepare_projection(wt, original):
+    """Propose the private-source hashes only after proving both public sections unchanged."""
+    generator = runpy.run_path(str(wt / 'generate-public-rules.py'))
+    section = generator['section']
+    master = (wt / 'global-rules.md').read_bytes()
+    if any(section(original, name) != section(master, name) for name in ('public', 'cloud')):
+        raise verified.Blocked('public projection changes need a complete hand-prepared preview')
+    manifest = wt / 'adapter-manifest.json'
+    data = json.loads(manifest.read_text(encoding='utf-8'))
+    hashes = data['public_projection']['reviewed_private_sections_sha256']
+    updated = {name: generator['sha'](section(master, name)) for name in hashes}
+    if updated != hashes:
+        hashes.update(updated)
+        manifest.write_text(json.dumps(data, indent=2) + NL, encoding='utf-8', newline=NL)
+    verified.run(wt, sys.executable, 'generate-public-rules.py', '--check')
+
+
+def prepare_verified(base, paths, dry):
+    if not paths:
+        raise verified.Blocked('no proposal selected')
+    fingerprints = []
+    changes = {}
+    for path in sorted(set(paths)):
+        if path.is_symlink() or not path.is_file() or not re.fullmatch(PROPOSAL_NAME, path.name) or path.name == 'README.md':
+            raise verified.Blocked('select a waiting proposal by its filename')
+        contents = path.read_bytes()
+        item = parse(path)
+        if contents != path.read_bytes():
+            raise verified.Blocked(f'{path.name} changed during preparation')
+        fingerprints.append(f'Proposal-Fingerprint: {hashlib.sha256(contents).hexdigest()} {path.name}')
+        key = (APPLY_TARGETS.get(item['source']), tuple(item['removed']), tuple(item['added']))
+        changes[key] = item
+    wt = Path(tempfile.mkdtemp(prefix='ai-rules-proposal-'))
+    verified.git(ROOT, 'worktree', 'add', '--detach', str(wt), base)
+    try:
+        verified.run(wt, sys.executable, 'generate-public-rules.py', '--check')
+        original = (wt / 'global-rules.md').read_bytes()
+        for item in changes.values():
+            if not place(wt, item, write=True):
+                raise verified.Blocked(f"{item['name']} needs manual placement in a separate preview")
+        verified.run(wt, sys.executable, 'sync_delivery.py', '--scope', 'local', 'sync')
+        prepare_projection(wt, original)
+        verified.git(wt, 'add', '-u')
+        # The same proposal on the same base produces the same commit and remote names on retries.
+        stamp = verified.git(wt, 'show', '-s', '--format=%cI', base)
+        verified.run(wt, 'git', '-c', 'user.name=rules batch', '-c', 'user.email=rules-batch@users.noreply.github.com',
+                     '-c', 'commit.gpgSign=false', 'commit', '-m', 'Prepare rules proposal\n\n' + NL.join(fingerprints),
+                     env={**os.environ, 'GIT_AUTHOR_DATE': stamp, 'GIT_COMMITTER_DATE': stamp})
+        head = verified.revision(verified.git(wt, 'rev-parse', 'HEAD'))
+        result = verified.show(wt, base, head, published=not dry)
+        if not dry:
+            verified.publish(wt, head, verified.PREVIEW + head)
+    except (OSError, ValueError, KeyError, verified.Blocked) as error:
+        raise verified.Blocked(f'{error}. Preview worktree preserved at {wt}') from error
+    verified.git(ROOT, 'worktree', 'remove', str(wt))
+    return head, result
+
+
+def weekly_previews():
+    return current(WEEKLY_PREVIEW) or []
+
+
+def weekly_ready(base, batches):
+    signers = verified.signers_at(ROOT, base)
+    for batch in batches:
+        head = verified.revision(batch['revision'])
+        try:
+            action, _ = verified.trusted_decision(ROOT, head, signers)
+            if action == 'approve-pr-now' and not verified.current_pr(ROOT, head, verified.RELEASE + head):
+                verified.compatible_base(ROOT, base, head)
+        except (verified.NoDecision, verified.InvalidDecision, verified.StalePreview):
+            continue
+        return batch
+    return None
+
+
+def verified_command(args, base=None):
+    if args.action == 'release':
+        if args.dry_run:
+            raise verified.Blocked('use decision or show to check the release without opening a PR')
+        return verified.release(ROOT, args.revision, open_batch_prs, file_verified_proposals)
+    with verified.release_lock(ROOT):
+        base = base or verified.official_main(ROOT)
+        signers = verified.signers_at(ROOT, base)
+        if args.action == 'owner-review':
+            return verified.owner_review(ROOT, base, args.revision, signers)
+        if args.action == 'decision':
+            return verified.trusted_decision(ROOT, args.revision, signers)[1]
+        if args.action == 'show':
+            head = args.revision
+            verified.git(ROOT, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', head)
+            return verified.show(ROOT, base, head)
+        if not args.dry_run and not verified.enrolled(signers):
+            raise verified.Blocked('owner signing is not enrolled on main')
+        if args.action == 'preview':
+            result = verified.show(ROOT, base, args.revision, published=not args.dry_run)
+            if not args.dry_run:
+                verified.publish(ROOT, args.revision, verified.PREVIEW + args.revision)
+            return result
+        if args.action == 'build':
+            batches = weekly_previews()
+            if weekly_ready(base, batches):
+                return 'a weekly preview has an owner decision; run rules-batch.py apply first'
+            prs = open_batch_prs()
+            if prs is None:
+                raise verified.Blocked('GitHub could not confirm whether a rules pull request is already open')
+            if prs:
+                raise verified.Blocked(f'a rules pull request is already open ({prs[0]})')
+            pending, summaries = [], []
+            for path in waiting():
+                item = parse(path)
+                if (now() - datetime.datetime.fromisoformat(item['detected'])).days > EXPIRE_DAYS:
+                    if not args.dry_run:
+                        move(path, 'expired')
+                elif wording_only(item):
+                    if not args.dry_run:
+                        move(path, 'monthly')
+                else:
+                    pending.append(path)
+                    item['agent'] = agent_of(item['target'])
+                    summaries.append(summary(item))
+            if not pending:
+                return 'no rules changes this week'
+            head, result = prepare_verified(base, pending, args.dry_run)
+            if not args.dry_run:
+                if any(batch['revision'] == head for batch in batches):
+                    return f'weekly preview {head} is already recorded; check it with collect'
+                listing = NL.join(f'{number}. {line}' for number, line in enumerate(summaries, start=1))
+                message = send(f'Weekly rules batch ({len(pending)} proposal files).\n'
+                               f'{verified.card(head)}\n{listing}', False, require_delivery=True)
+                batches.append(dict(revision=head, sent_at=now().isoformat(timespec='seconds'), count=len(pending)))
+                save(batches, WEEKLY_PREVIEW)
+                return message
+            return result
+        if any(not re.fullmatch(PROPOSAL_NAME, name) for name in args.proposal):
+            raise verified.Blocked('select waiting proposals by filename only')
+        return prepare_verified(base, [PROPOSALS / name for name in args.proposal], args.dry_run)[1]
+
+
 def apply(dry=False):
     batch = current()
     if not batch or batch.get('status') == 'applied':
@@ -316,17 +488,7 @@ def apply(dry=False):
     base = wt if not dry else ROOT
     placed, manual = [], []
     for i in approved:
-        name = APPLY_TARGETS.get(i['source'])
-        target = (base / name).resolve() if name else None
-        if target is None or target.parent != base.resolve() or not target.exists():
-            manual.append(i); continue  # unknown source: never written automatically
-        text = target.read_text(encoding='utf-8')
-        new = apply_hunk(text, i['removed'], i['added'])
-        if new is None:
-            manual.append(i); continue
-        if not dry:
-            target.write_bytes(new.encode('utf-8'))
-        placed.append(i)
+        (placed if place(base, i, write=not dry) else manual).append(i)
     words_line = '; '.join(sorted({f"'{i['josh_words']}' ({i['josh_at']})" for i in approved}))
     body = [f"Weekly rules batch {batch['id']}.", '', f"Josh approved: {words_line}",
             '(his own reply in his Telegram chat with Hermes local, read from Hermes local by rules-batch.py collect)', '']
@@ -372,10 +534,75 @@ def status():
     return f"{w} proposal(s) waiting for the next weekly batch"
 
 
-if __name__ == '__main__':
-    ap = argparse.ArgumentParser(description='Weekly rules batch (plan Amendment 12).')
-    ap.add_argument('action', choices=['build', 'collect', 'apply', 'status'])
+def verified_weekly_status(batches):
+    base = verified.official_main(ROOT)
+    batch = weekly_ready(base, batches) or batches[-1]
+    head = verified.revision(batch['revision'])
+    age = (now() - datetime.datetime.fromisoformat(batch['sent_at'])).days
+    try:
+        action, _ = verified.trusted_decision(ROOT, head, verified.signers_at(ROOT, base))
+    except verified.NoDecision as error:
+        return f"batch {head[:12]} waiting for Josh ({batch['count']} item(s), {age} day(s)); {error}"
+    except verified.InvalidDecision as error:
+        raise verified.Blocked(f'batch {head[:12]} has an invalid decision ({error})') from error
+    if action == 'reject':
+        return f'batch {head[:12]} rejected by owner'
+    pr = verified.current_pr(ROOT, head, verified.RELEASE + head)
+    if pr:
+        return f"batch {head[:12]}: {pr['state']} {pr['url']}"
+    try:
+        verified.compatible_base(ROOT, base, head)
+    except verified.StalePreview as error:
+        raise verified.Blocked(f'batch {head[:12]} needs a new preview ({error})') from error
+    return f'batch {head[:12]} approved; ready to apply'
+
+
+def main():
+    ap = argparse.ArgumentParser(description='Weekly rules batch and verified single-proposal release.')
+    ap.add_argument('action', choices=['build', 'collect', 'apply', 'status', 'prepare', 'preview', 'show',
+                                       'decision', 'release', 'owner-review'])
     ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--proposal', action='append', default=[])
+    ap.add_argument('--revision')
     a = ap.parse_args()
-    out = {'build': lambda: build(a.dry_run), 'collect': collect, 'apply': lambda: apply(a.dry_run), 'status': status}[a.action]()
-    print(out)
+    try:
+        if a.action in ('preview', 'show', 'decision', 'release', 'owner-review'):
+            a.revision = verified.revision(a.revision or '')
+        if a.action == 'owner-review' and a.dry_run:
+            raise verified.Blocked('use show to review without recording a decision')
+        if a.action not in ('build', 'collect', 'apply', 'status'):
+            print(verified_command(a))
+            return 0
+        if a.action == 'status':
+            batches = weekly_previews()
+            print(verified_weekly_status(batches) if batches else status())
+            return 0
+        base = verified.official_main(ROOT)
+        if verified.enrolled(verified.signers_at(ROOT, base)):
+            if a.action in ('collect', 'apply'):
+                batches = weekly_previews()
+                if not batches:
+                    raise verified.Blocked('no signed weekly preview is recorded')
+                batch = weekly_ready(base, batches)
+                if not batch:
+                    print(verified_weekly_status(batches))
+                    return 0
+                a.revision = verified.revision(batch['revision'])
+                a.action = 'decision' if a.action == 'collect' or a.dry_run else 'release'
+            result = verified_command(a, base)
+            if a.action == 'release':
+                # Only a verified, handled decision removes a preview from the weekly queue.
+                with verified.release_lock(ROOT):
+                    live = weekly_previews()
+                    save([item for item in live if item['revision'] != a.revision], WEEKLY_PREVIEW)
+            print(result)
+        else:
+            print({'build': lambda: build(a.dry_run), 'collect': collect, 'apply': lambda: apply(a.dry_run)}[a.action]())
+    except (verified.Blocked, OSError, ValueError, EOFError, subprocess.TimeoutExpired) as error:
+        print(f'BLOCKED: {error}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

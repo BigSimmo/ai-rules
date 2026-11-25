@@ -37,6 +37,11 @@ jobs:
         run: python -B -m unittest discover -s curated-memory/tests -q
       - name: Exact native user approval binding
         run: python -B -m unittest test_ward_provider_reads test_approval_provenance test_approval_binding -q
+      - name: Shared rules signed decision and release fixtures
+        run: |
+          python -B test-rules-approval.py
+          python -B test-rules-batch.py
+          python -B -m unittest -q test_rules_release
       - name: Native provider adapter isolation
         run: node --test test-native-provider-route.mjs
 

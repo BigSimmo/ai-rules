@@ -1,0 +1,2 @@
+# OpenSSH allowed_signers. Enroll Josh's approval-only public key with a guard approval.
+# Keep the signing key on an owner-controlled device outside agent execution.
