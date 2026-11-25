@@ -155,6 +155,25 @@ class RulesRelease(unittest.TestCase):
         self.assertIn('/pull/1', self.run_release(chosen['revision']))
         self.assertEqual(1, self.request_count)
 
+    def test_stale_signed_preview_does_not_block_new_weekly_decision(self):
+        self.sign()
+        self.base = self.new_preview('Main updated an affected rule.\n')
+        next_head = self.new_preview('Ready on the new base.\n')
+        self.sign(next_head)
+        pending = [dict(revision=self.head), dict(revision=next_head)]
+        with patch.object(batch_worker, 'ROOT', self.worker):
+            self.assertEqual(next_head, batch_worker.weekly_ready(self.base, pending)['revision'])
+
+    def test_invalid_immutable_ref_does_not_block_new_weekly_decision(self):
+        release.git(self.worker, 'push', 'origin', f'{self.head}:refs/tags/{release.TAG}{self.head}')
+        next_head = self.new_preview('A separately approved proposal.\n')
+        self.sign(next_head)
+        pending = [dict(revision=self.head), dict(revision=next_head)]
+        with self.assertRaisesRegex(release.InvalidDecision, 'does not name a signed tag'):
+            self.run_release(self.head)
+        with patch.object(batch_worker, 'ROOT', self.worker):
+            self.assertEqual(next_head, batch_worker.weekly_ready(self.base, pending)['revision'])
+
     def test_changed_revision_and_pasted_text_fail(self):
         self.sign()
         changed = self.new_preview('Changed after approval.\n')

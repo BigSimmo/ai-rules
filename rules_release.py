@@ -24,6 +24,14 @@ class NoDecision(Blocked):
     """The canonical approval channel responded without a decision for this revision."""
 
 
+class InvalidDecision(Blocked):
+    """A decision ref exists but fails authentication or scope checks."""
+
+
+class StalePreview(Blocked):
+    """The approved revision no longer matches the baseline for its files."""
+
+
 def run(root, *args, env=None):
     try:
         return subprocess.run(args, cwd=root, check=True, capture_output=True, encoding='utf-8',
@@ -74,11 +82,13 @@ def trusted_decision(root, head, signers):
         # Use a private local ref rather than a possibly stale local tag or FETCH_HEAD.
         local = f'refs/rules-decisions/{head}'
         git(root, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', f'+{ref}:{local}')
-        obj = revision(git(root, 'rev-parse', '--verify', f'{local}^{{tag}}'))
+        obj = revision(git(root, 'rev-parse', '--verify', local))
     except Blocked as error:
         raise Blocked('the approval channel did not provide a readable signed tag') from error
     if remote != f'{obj}\t{ref}':
         raise Blocked('the decision ref changed during verification')
+    if git(root, 'cat-file', '-t', obj) != 'tag':
+        raise InvalidDecision('the decision ref does not name a signed tag')
     return verify_decision(root, head, signers, obj)
 
 
@@ -91,16 +101,16 @@ def verify_decision(root, head, signers, obj):
             git(root, '-c', 'gpg.format=ssh', '-c', f'gpg.ssh.program={ssh_keygen}',
                 '-c', 'gpg.minTrustLevel=fully', '-c', f'gpg.ssh.allowedSignersFile={allowed}', 'verify-tag', obj)
         except Blocked as error:
-            raise Blocked('the decision is not signed by the enrolled owner') from error
+            raise InvalidDecision('the decision is not signed by the enrolled owner') from error
     headers, _, body = git(root, 'cat-file', 'tag', obj).partition('\n\n')
     first = headers.splitlines()[:3]
     text, marker, _ = body.partition('\n-----BEGIN SSH SIGNATURE-----')
     if first != [f'object {head}', 'type commit', f'tag {TAG}{head}'] or not marker:
-        raise Blocked('the signed decision does not identify this exact proposal')
+        raise InvalidDecision('the signed decision does not identify this exact proposal')
     for action in ('approve-pr-now', 'reject'):
         if text == decision_text(head, action):
             return action, text
-    raise Blocked('the signed decision does not permit this repository and action')
+    raise InvalidDecision('the signed decision does not permit this repository and action')
 
 
 def compatible_base(root, base, head):
@@ -108,13 +118,13 @@ def compatible_base(root, base, head):
     family = git(root, 'rev-list', '--parents', '-n', '1', head).split()
     parent = git(root, 'merge-base', base, head)
     if family != [head, parent]:
-        raise Blocked('the proposal was rewritten or is behind changes to its own history')
+        raise StalePreview('the proposal was rewritten or is behind changes to its own history')
     # Bytes and file modes for every changed path must still have the preview baseline.
     diff = ('diff', '--name-only', '--no-renames', '--ignore-submodules=none')
     changed = set(git(root, *diff, parent, head).splitlines())
     upstream = set(git(root, *diff, parent, base).splitlines())
     if not changed or changed & upstream:
-        raise Blocked('the proposal is empty or its affected files changed on main')
+        raise StalePreview('the proposal is empty or its affected files changed on main')
     return changed
 
 

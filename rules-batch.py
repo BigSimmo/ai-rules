@@ -384,8 +384,10 @@ def weekly_ready(base, batches):
     for batch in batches:
         head = verified.revision(batch['revision'])
         try:
-            verified.trusted_decision(ROOT, head, signers)
-        except verified.NoDecision:
+            action, _ = verified.trusted_decision(ROOT, head, signers)
+            if action == 'approve-pr-now' and not verified.current_pr(ROOT, head, verified.RELEASE + head):
+                verified.compatible_base(ROOT, base, head)
+        except (verified.NoDecision, verified.InvalidDecision, verified.StalePreview):
             continue
         return batch
     return None
@@ -541,10 +543,18 @@ def verified_weekly_status(batches):
         action, _ = verified.trusted_decision(ROOT, head, verified.signers_at(ROOT, base))
     except verified.NoDecision as error:
         return f"batch {head[:12]} waiting for Josh ({batch['count']} item(s), {age} day(s)); {error}"
+    except verified.InvalidDecision as error:
+        return f'BLOCKED: batch {head[:12]} has an invalid decision ({error})'
     if action == 'reject':
         return f'batch {head[:12]} rejected by owner'
     pr = verified.current_pr(ROOT, head, verified.RELEASE + head)
-    return f"batch {head[:12]}: {pr['state']} {pr['url']}" if pr else f'batch {head[:12]} approved; ready to apply'
+    if pr:
+        return f"batch {head[:12]}: {pr['state']} {pr['url']}"
+    try:
+        verified.compatible_base(ROOT, base, head)
+    except verified.StalePreview as error:
+        return f'BLOCKED: batch {head[:12]} needs a new preview ({error})'
+    return f'batch {head[:12]} approved; ready to apply'
 
 
 def main():
