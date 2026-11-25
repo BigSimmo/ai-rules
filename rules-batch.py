@@ -18,7 +18,7 @@ Machine upkeep that changes no rule meaning (regenerated copies, syncs, version 
 source) never comes here: it runs daily and directly. A same-day safety fix to a hard line or a broken guard still
 needs Josh's own yes and goes on a safety-fix/ branch with his words in the PR body.
 """
-import argparse, datetime, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, tempfile
+import argparse, datetime, hashlib, json, os, re, runpy, shutil, sqlite3, subprocess, sys, tempfile
 from pathlib import Path
 import rules_release as verified
 
@@ -317,6 +317,23 @@ def file_verified_proposals(head, sub):
                 move(path, sub)
 
 
+def prepare_projection(wt, original):
+    """Propose the private-source hashes only after proving both public sections unchanged."""
+    generator = runpy.run_path(str(wt / 'generate-public-rules.py'))
+    section = generator['section']
+    master = (wt / 'global-rules.md').read_bytes()
+    if any(section(original, name) != section(master, name) for name in ('public', 'cloud')):
+        raise verified.Blocked('public projection changes need a complete hand-prepared preview')
+    manifest = wt / 'adapter-manifest.json'
+    data = json.loads(manifest.read_text(encoding='utf-8'))
+    hashes = data['public_projection']['reviewed_private_sections_sha256']
+    updated = {name: generator['sha'](section(master, name)) for name in hashes}
+    if updated != hashes:
+        hashes.update(updated)
+        manifest.write_text(json.dumps(data, indent=2) + NL, encoding='utf-8', newline=NL)
+    verified.run(wt, sys.executable, 'generate-public-rules.py', '--check')
+
+
 def prepare_verified(base, paths, dry):
     if not paths:
         raise verified.Blocked('no proposal selected')
@@ -335,15 +352,13 @@ def prepare_verified(base, paths, dry):
     wt = Path(tempfile.mkdtemp(prefix='ai-rules-proposal-'))
     verified.git(ROOT, 'worktree', 'add', '--detach', str(wt), base)
     try:
+        verified.run(wt, sys.executable, 'generate-public-rules.py', '--check')
+        original = (wt / 'global-rules.md').read_bytes()
         for item in changes.values():
             if not place(wt, item, write=True):
                 raise verified.Blocked(f"{item['name']} needs manual placement in a separate preview")
-        for script in (['sync_delivery.py', '--scope', 'local', 'sync'], ['generate-public-rules.py']):
-            try:
-                verified.run(wt, sys.executable, *script)
-            except verified.Blocked as error:
-                raise verified.Blocked(f'{script[0]} could not regenerate the preview. Preserve any projection '
-                                       'hash gate and prepare the complete revision separately') from error
+        verified.run(wt, sys.executable, 'sync_delivery.py', '--scope', 'local', 'sync')
+        prepare_projection(wt, original)
         verified.git(wt, 'add', '-u')
         # The same proposal on the same base produces the same commit and remote names on retries.
         stamp = verified.git(wt, 'show', '-s', '--format=%cI', base)
@@ -351,13 +366,29 @@ def prepare_verified(base, paths, dry):
                      '-c', 'commit.gpgSign=false', 'commit', '-m', 'Prepare rules proposal\n\n' + NL.join(fingerprints),
                      env={**os.environ, 'GIT_AUTHOR_DATE': stamp, 'GIT_COMMITTER_DATE': stamp})
         head = verified.revision(verified.git(wt, 'rev-parse', 'HEAD'))
-        result = verified.show(wt, base, head)
+        result = verified.show(wt, base, head, published=not dry)
         if not dry:
             verified.publish(wt, head, verified.PREVIEW + head)
-    except (OSError, verified.Blocked) as error:
+    except (OSError, ValueError, KeyError, verified.Blocked) as error:
         raise verified.Blocked(f'{error}. Preview worktree preserved at {wt}') from error
     verified.git(ROOT, 'worktree', 'remove', str(wt))
     return head, result
+
+
+def weekly_previews():
+    return current(WEEKLY_PREVIEW) or []
+
+
+def weekly_ready(base, batches):
+    signers = verified.signers_at(ROOT, base)
+    for batch in batches:
+        head = verified.revision(batch['revision'])
+        try:
+            verified.trusted_decision(ROOT, head, signers)
+        except verified.NoDecision:
+            continue
+        return batch
+    return None
 
 
 def verified_command(args, base=None):
@@ -379,11 +410,14 @@ def verified_command(args, base=None):
         if not args.dry_run and not verified.enrolled(signers):
             raise verified.Blocked('owner signing is not enrolled on main')
         if args.action == 'preview':
-            result = verified.show(ROOT, base, args.revision)
+            result = verified.show(ROOT, base, args.revision, published=not args.dry_run)
             if not args.dry_run:
                 verified.publish(ROOT, args.revision, verified.PREVIEW + args.revision)
             return result
         if args.action == 'build':
+            batches = weekly_previews()
+            if weekly_ready(base, batches):
+                return 'a weekly preview has an owner decision; run rules-batch.py apply first'
             prs = open_batch_prs()
             if prs is None:
                 raise verified.Blocked('GitHub could not confirm whether a rules pull request is already open')
@@ -406,11 +440,13 @@ def verified_command(args, base=None):
                 return 'no rules changes this week'
             head, result = prepare_verified(base, pending, args.dry_run)
             if not args.dry_run:
+                if any(batch['revision'] == head for batch in batches):
+                    return f'weekly preview {head} is already recorded; check it with collect'
                 listing = NL.join(f'{number}. {line}' for number, line in enumerate(summaries, start=1))
                 message = send(f'Weekly rules batch ({len(pending)} proposal files).\n'
                                f'{verified.card(head)}\n{listing}', False, require_delivery=True)
-                save(dict(revision=head, sent_at=now().isoformat(timespec='seconds'),
-                          count=len(pending)), WEEKLY_PREVIEW)
+                batches.append(dict(revision=head, sent_at=now().isoformat(timespec='seconds'), count=len(pending)))
+                save(batches, WEEKLY_PREVIEW)
                 return message
             return result
         if any(not re.fullmatch(PROPOSAL_NAME, name) for name in args.proposal):
@@ -496,13 +532,14 @@ def status():
     return f"{w} proposal(s) waiting for the next weekly batch"
 
 
-def verified_weekly_status(batch):
+def verified_weekly_status(batches):
+    base = verified.official_main(ROOT)
+    batch = weekly_ready(base, batches) or batches[-1]
     head = verified.revision(batch['revision'])
     age = (now() - datetime.datetime.fromisoformat(batch['sent_at'])).days
-    base = verified.official_main(ROOT)
     try:
         action, _ = verified.trusted_decision(ROOT, head, verified.signers_at(ROOT, base))
-    except verified.Blocked as error:
+    except verified.NoDecision as error:
         return f"batch {head[:12]} waiting for Josh ({batch['count']} item(s), {age} day(s)); {error}"
     if action == 'reject':
         return f'batch {head[:12]} rejected by owner'
@@ -527,18 +564,28 @@ def main():
             print(verified_command(a))
             return 0
         if a.action == 'status':
-            batch = current(WEEKLY_PREVIEW)
-            print(verified_weekly_status(batch) if batch else status())
+            batches = weekly_previews()
+            print(verified_weekly_status(batches) if batches else status())
             return 0
         base = verified.official_main(ROOT)
         if verified.enrolled(verified.signers_at(ROOT, base)):
             if a.action in ('collect', 'apply'):
-                batch = current(WEEKLY_PREVIEW)
-                if not batch:
+                batches = weekly_previews()
+                if not batches:
                     raise verified.Blocked('no signed weekly preview is recorded')
+                batch = weekly_ready(base, batches)
+                if not batch:
+                    print(verified_weekly_status(batches))
+                    return 0
                 a.revision = verified.revision(batch['revision'])
                 a.action = 'decision' if a.action == 'collect' or a.dry_run else 'release'
-            print(verified_command(a, base))
+            result = verified_command(a, base)
+            if a.action == 'release':
+                # Only a verified, handled decision removes a preview from the weekly queue.
+                with verified.release_lock(ROOT):
+                    live = weekly_previews()
+                    save([item for item in live if item['revision'] != a.revision], WEEKLY_PREVIEW)
+            print(result)
         else:
             print({'build': lambda: build(a.dry_run), 'collect': collect, 'apply': lambda: apply(a.dry_run)}[a.action]())
     except (verified.Blocked, OSError, ValueError, EOFError, subprocess.TimeoutExpired) as error:

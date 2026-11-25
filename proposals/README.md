@@ -44,8 +44,8 @@ The weekly `build` command can still send one bulk preview through Hermes local 
 either client which numbered items to include if you want a smaller preview. After enrollment
 the Telegram fallback delivers the preview and signing instructions. A new approval still
 requires the owner signer. If GitHub or the signer is unavailable, wait for the verified route
-to return. The weekly `collect` and `apply` commands use the latest weekly preview revision and
-the same remote decision verifier. The local preview pointer stores no approval. Report a
+to return. The weekly `collect` and `apply` commands pick up signed decisions for outstanding
+weekly previews, including earlier revisions. Local preview references store no approval. Report a
 decision, a blocker or a result in the initiating chat.
 
 The worker stops if another rules PR is open or if main has changed an affected file since

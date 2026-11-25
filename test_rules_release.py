@@ -18,6 +18,10 @@ spec = importlib.util.spec_from_file_location('rules_gate', Path(__file__).with_
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 
+batch_spec = importlib.util.spec_from_file_location('rules_batch', Path(__file__).with_name('rules-batch.py'))
+batch_worker = importlib.util.module_from_spec(batch_spec)
+batch_spec.loader.exec_module(batch_worker)
+
 
 class RulesRelease(unittest.TestCase):
     def setUp(self):
@@ -140,6 +144,16 @@ class RulesRelease(unittest.TestCase):
         with self.assertRaisesRegex(release.Blocked, 'needs reconciliation'):
             release.release(self.worker, self.head, lambda _: [], lambda *args: filed.append(args))
         self.assertEqual([], filed)
+
+    def test_weekly_rollover_keeps_earlier_signed_revision_available(self):
+        next_head = self.new_preview('Another proposal arrived.\n')
+        self.sign()
+        pending = [dict(revision=self.head), dict(revision=next_head)]
+        with patch.object(batch_worker, 'ROOT', self.worker):
+            chosen = batch_worker.weekly_ready(self.base, pending)
+        self.assertEqual(self.head, chosen['revision'])
+        self.assertIn('/pull/1', self.run_release(chosen['revision']))
+        self.assertEqual(1, self.request_count)
 
     def test_changed_revision_and_pasted_text_fail(self):
         self.sign()

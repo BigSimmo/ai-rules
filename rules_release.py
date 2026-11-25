@@ -20,6 +20,10 @@ class Blocked(Exception):
     """A release cannot safely proceed."""
 
 
+class NoDecision(Blocked):
+    """The canonical approval channel responded without a decision for this revision."""
+
+
 def run(root, *args, env=None):
     try:
         return subprocess.run(args, cwd=root, check=True, capture_output=True, encoding='utf-8',
@@ -59,13 +63,22 @@ def trusted_decision(root, head, signers):
     if not enrolled(signers):
         raise Blocked('the owner signing key has not been enrolled')
     tag = f'{TAG}{head}'
+    ref = f'refs/tags/{tag}'
+    try:
+        remote = git(root, 'ls-remote', '--refs', 'origin', ref)
+    except Blocked as error:
+        raise Blocked('the approval channel is unavailable') from error
+    if not remote:
+        raise NoDecision('no signed decision is available for this revision')
     try:
         # Use a private local ref rather than a possibly stale local tag or FETCH_HEAD.
         local = f'refs/rules-decisions/{head}'
-        git(root, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', f'+refs/tags/{tag}:{local}')
+        git(root, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', f'+{ref}:{local}')
         obj = revision(git(root, 'rev-parse', '--verify', f'{local}^{{tag}}'))
     except Blocked as error:
-        raise Blocked('no signed decision is available, or the approval channel is unavailable') from error
+        raise Blocked('the approval channel did not provide a readable signed tag') from error
+    if remote != f'{obj}\t{ref}':
+        raise Blocked('the decision ref changed during verification')
     return verify_decision(root, head, signers, obj)
 
 
@@ -205,12 +218,12 @@ def release(root, head, open_batch_prs, file_proposals):
         return existing['url']
 
 
-def show(root, base, head):
+def show(root, base, head, *, published=True):
     revision(head)
     compatible_base(root, base, head)
     patch = git(root, 'show', '--format=short', '--stat', '--patch', '--binary', '--no-ext-diff',
                 '--no-textconv', '--ignore-submodules=none', head)
-    return f'{patch}\n\n{card(head)}'
+    return f'{patch}\n\n{card(head, published=published)}'
 
 
 def owner_review(root, base, head, signers):
@@ -243,8 +256,9 @@ def owner_review(root, base, head, signers):
     return trusted_decision(root, head, signers)[1]
 
 
-def card(head):
-    return (f'Exact proposal and affected files: https://github.com/{REPO}/commit/{head}\n'
+def card(head, *, published=True):
+    location = f'https://github.com/{REPO}/commit/{head}' if published else f'{head} (local preview)'
+    return (f'Exact proposal and affected files: {location}\n'
             'Approval opens one rules-batch PR for this exact revision now. '
             'Required checks, independent review and separate hard-line decisions still apply.\n'
             f'Approve: {decision_text(head, "approve-pr-now")}\n'
