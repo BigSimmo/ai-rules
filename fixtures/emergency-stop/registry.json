@@ -1,0 +1,36 @@
+{
+  "fixture": true,
+  "description": "Synthetic routine registry fixture for Emergency stop temporary hold tests. Never represents live routines.",
+  "routines": [
+    {
+      "id": "fx-pre-paused",
+      "name": "Fixture pre-paused routine",
+      "owner": "Rules",
+      "state": "paused"
+    },
+    {
+      "id": "fx-routine-expired-only",
+      "name": "Fixture routine held by expired hold",
+      "owner": "Claw",
+      "state": "paused"
+    },
+    {
+      "id": "fx-routine-overlap-a",
+      "name": "Fixture routine held by active hold 1 and requested by active hold 2",
+      "owner": "Helper 5",
+      "state": "paused"
+    },
+    {
+      "id": "fx-routine-active-2",
+      "name": "Fixture routine held only by active hold 2",
+      "owner": "Helper 6",
+      "state": "paused"
+    },
+    {
+      "id": "fx-routine-free",
+      "name": "Fixture routine still enabled",
+      "owner": "Sub",
+      "state": "enabled"
+    }
+  ]
+}
