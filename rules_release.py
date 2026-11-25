@@ -94,6 +94,8 @@ def trusted_decision(root, head, signers):
 
 def verify_decision(root, head, signers, obj):
     ssh_keygen = 'C:/Windows/System32/OpenSSH/ssh-keygen.exe' if os.name == 'nt' else '/usr/bin/ssh-keygen'
+    if not os.access(ssh_keygen, os.X_OK):
+        raise Blocked('the system SSH signature verifier is unavailable')
     with tempfile.TemporaryDirectory() as directory:
         allowed = Path(directory) / 'allowed_signers'
         allowed.write_text(signers, encoding='utf-8')

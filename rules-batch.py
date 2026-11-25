@@ -544,7 +544,7 @@ def verified_weekly_status(batches):
     except verified.NoDecision as error:
         return f"batch {head[:12]} waiting for Josh ({batch['count']} item(s), {age} day(s)); {error}"
     except verified.InvalidDecision as error:
-        return f'BLOCKED: batch {head[:12]} has an invalid decision ({error})'
+        raise verified.Blocked(f'batch {head[:12]} has an invalid decision ({error})') from error
     if action == 'reject':
         return f'batch {head[:12]} rejected by owner'
     pr = verified.current_pr(ROOT, head, verified.RELEASE + head)
@@ -553,7 +553,7 @@ def verified_weekly_status(batches):
     try:
         verified.compatible_base(ROOT, base, head)
     except verified.StalePreview as error:
-        return f'BLOCKED: batch {head[:12]} needs a new preview ({error})'
+        raise verified.Blocked(f'batch {head[:12]} needs a new preview ({error})') from error
     return f'batch {head[:12]} approved; ready to apply'
 
 

@@ -173,6 +173,17 @@ class RulesRelease(unittest.TestCase):
             self.run_release(self.head)
         with patch.object(batch_worker, 'ROOT', self.worker):
             self.assertEqual(next_head, batch_worker.weekly_ready(self.base, pending)['revision'])
+            with self.assertRaisesRegex(release.Blocked, 'invalid decision'):
+                batch_worker.verified_weekly_status([
+                    dict(revision=self.head, sent_at='2026-11-25T12:00:00', count=1)])
+
+    def test_missing_ssh_verifier_is_an_outage(self):
+        self.sign()
+        with patch.object(release.os, 'access', return_value=False):
+            with self.assertRaisesRegex(release.Blocked, 'verifier is unavailable') as blocked:
+                self.run_release()
+        self.assertIs(type(blocked.exception), release.Blocked)
+        self.assertEqual(0, self.request_count)
 
     def test_changed_revision_and_pasted_text_fail(self):
         self.sign()
