@@ -1,0 +1,245 @@
+"""Verify the owner's signed Git decision, then open one exact-revision rules PR."""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+REPO = 'BigSimmo/ai-rules'
+SIGNERS = 'rules-approval-signers'
+SHA = re.compile(r'[0-9a-f]{40}')
+PREVIEW = 'rules-proposal/'
+RELEASE = 'rules-batch/verified-'
+TAG = 'rules-decision/'
+
+
+class Blocked(Exception):
+    """A release cannot safely proceed."""
+
+
+def run(root, *args, env=None):
+    try:
+        return subprocess.run(args, cwd=root, check=True, capture_output=True, encoding='utf-8',
+                              timeout=90, env=env).stdout.strip()
+    except (OSError, subprocess.SubprocessError, UnicodeError) as error:
+        raise Blocked(f'{args[0]} {args[1]} failed or could not be reached') from error
+
+
+def git(root, *args):
+    return run(root, 'git', *args)
+
+
+def revision(value):
+    if not SHA.fullmatch(value):
+        raise Blocked('provide the full 40-character proposal commit')
+    return value
+
+
+def decision_text(head, action):
+    return f'Rules decision v1: {action} {REPO} {head}'
+
+
+def enrolled(signers):
+    return any(line.strip() and not line.lstrip().startswith('#') for line in signers.splitlines())
+
+
+def signers_at(root, base):
+    # Older trusted bases predate owner signing. An unreadable Git tree still fails closed.
+    if not git(root, 'ls-tree', base, '--', SIGNERS):
+        return ''
+    return git(root, 'show', f'{base}:{SIGNERS}')
+
+
+def trusted_decision(root, head, signers):
+    """Fetch the exact tag anew. Returned text has been signed by the enrolled owner."""
+    revision(head)
+    if not enrolled(signers):
+        raise Blocked('the owner signing key has not been enrolled')
+    tag = f'{TAG}{head}'
+    try:
+        # Use a private local ref rather than a possibly stale local tag or FETCH_HEAD.
+        local = f'refs/rules-decisions/{head}'
+        git(root, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', f'+refs/tags/{tag}:{local}')
+        obj = revision(git(root, 'rev-parse', '--verify', f'{local}^{{tag}}'))
+    except Blocked as error:
+        raise Blocked('no signed decision is available, or the approval channel is unavailable') from error
+    return verify_decision(root, head, signers, obj)
+
+
+def verify_decision(root, head, signers, obj):
+    with tempfile.TemporaryDirectory() as directory:
+        allowed = Path(directory) / 'allowed_signers'
+        allowed.write_text(signers, encoding='utf-8')
+        try:
+            git(root, '-c', 'gpg.format=ssh', '-c', f'gpg.ssh.allowedSignersFile={allowed}', 'verify-tag', obj)
+        except Blocked as error:
+            raise Blocked('the decision is not signed by the enrolled owner') from error
+    headers, _, body = git(root, 'cat-file', 'tag', obj).partition('\n\n')
+    first = headers.splitlines()[:3]
+    text, marker, _ = body.partition('\n-----BEGIN SSH SIGNATURE-----')
+    if first != [f'object {head}', 'type commit', f'tag {TAG}{head}'] or not marker:
+        raise Blocked('the signed decision does not identify this exact proposal')
+    for action in ('approve-pr-now', 'reject'):
+        if text == decision_text(head, action):
+            return action, text
+    raise Blocked('the signed decision does not permit this repository and action')
+
+
+def compatible_base(root, base, head):
+    """Only accept a single prepared revision and an unchanged baseline for its paths."""
+    family = git(root, 'rev-list', '--parents', '-n', '1', head).split()
+    parent = git(root, 'merge-base', base, head)
+    if family != [head, parent]:
+        raise Blocked('the proposal was rewritten or is behind changes to its own history')
+    # Bytes and file modes for every changed path must still have the preview baseline.
+    changed = set(git(root, 'diff', '--name-only', '--no-renames', parent, head).splitlines())
+    upstream = set(git(root, 'diff', '--name-only', '--no-renames', parent, base).splitlines())
+    if not changed or changed & upstream:
+        raise Blocked('the proposal is empty or its affected files changed on main')
+
+
+@contextmanager
+def release_lock(root):
+    """Coordinate on the one release PC. The OS releases the lock when a process exits."""
+    common = Path(git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+    with (common / 'rules-release.lock').open('a+b') as handle:
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX)
+        except OSError as error:
+            raise Blocked('a release is in progress; retry after checking its result') from error
+        yield
+
+
+def official_main(root):
+    urls = {f'https://github.com/{REPO}', f'https://github.com/{REPO}.git',
+            f'git@github.com:{REPO}.git'}
+    for options in ((), ('--push',)):
+        if set(git(root, 'remote', 'get-url', '--all', *options, 'origin').splitlines()) - urls:
+            raise Blocked(f'origin must be the private {REPO} repository')
+    repo = json.loads(run(root, 'gh', 'repo', 'view', REPO, '--json', 'nameWithOwner,visibility'))
+    if repo != {'nameWithOwner': REPO, 'visibility': 'PRIVATE'}:
+        raise Blocked(f'expected the private {REPO} repository')
+    git(root, 'fetch', '--no-tags', 'origin', 'refs/heads/main:refs/remotes/origin/main')
+    return revision(git(root, 'rev-parse', 'refs/remotes/origin/main'))
+
+
+def publish(root, head, branch, *, object_is_remote=False):
+    """Create a deterministic branch and reconcile uncertain or simultaneous results."""
+    ref = f'refs/heads/{branch}'
+    existing = git(root, 'ls-remote', '--refs', 'origin', ref)
+    if not existing:
+        try:
+            if object_is_remote:
+                run(root, 'gh', 'api', f'repos/{REPO}/git/refs', '-X', 'POST', '-f', f'ref={ref}',
+                    '-f', f'sha={head}')
+            else:
+                git(root, 'push', 'origin', f'{head}:{ref}')
+        except Blocked:
+            # A lost response or concurrent identical push may already have created it.
+            if git(root, 'ls-remote', '--refs', 'origin', ref) != f'{head}\t{ref}':
+                raise
+    elif existing != f'{head}\t{ref}':
+        raise Blocked(f'the existing {branch} branch points to a different revision')
+
+
+def current_pr(root, head, branch):
+    rows = json.loads(run(root, 'gh', 'pr', 'list', '--repo', REPO, '--state', 'all', '--head', branch,
+                          '--limit', '2', '--json', 'url,state,headRefOid,isCrossRepository,baseRefName'))
+    if not rows:
+        return None
+    if len(rows) != 1 or rows[0]['headRefOid'] != head or rows[0]['baseRefName'] != 'main' or rows[0]['isCrossRepository']:
+        raise Blocked('an existing pull request needs reconciliation')
+    return rows[0]
+
+
+def release(root, head, open_batch_prs, file_proposals):
+    """Reconcile before retrying. Only this command creates the verified batch PR."""
+    revision(head)
+    branch = RELEASE + head
+    with release_lock(root):
+        base = official_main(root)
+        signers = signers_at(root, base)
+        action, text = trusted_decision(root, head, signers)
+        if action == 'reject':
+            file_proposals(head, 'rejected')
+            return 'rejected by owner; no pull request opened'
+        existing = current_pr(root, head, branch)
+        if existing:
+            file_proposals(head, f'submitted/{head}')
+            return f"{existing['url']} ({existing['state']}; existing release)"
+        preview = f'refs/heads/{PREVIEW}{head}'
+        if git(root, 'ls-remote', '--refs', 'origin', preview) != f'{head}\t{preview}':
+            raise Blocked('the published preview no longer identifies the approved revision')
+        compatible_base(root, base, head)
+        pending = open_batch_prs()
+        if pending is None:
+            raise Blocked('GitHub could not confirm whether a rules pull request is already open')
+        if pending:
+            raise Blocked(f'a rules pull request is already open ({pending[0]})')
+        publish(root, head, branch, object_is_remote=True)
+        try:
+            url = run(root, 'gh', 'pr', 'create', '--repo', REPO, '--base', 'main', '--head', branch,
+                      '--title', f'Rules batch {head[:12]} (owner approved)',
+                      '--body', f'{text}\n\nSigned decision: `{TAG}{head}`.\n'
+                      'Required CI and independent approval of this exact commit precede any merge. '
+                      'Guard acceptance and deploying merges still require Josh directly.')
+        except Blocked:
+            existing = current_pr(root, head, branch)
+            if not existing:
+                raise
+            url = existing['url']
+        file_proposals(head, f'submitted/{head}')
+        return url
+
+
+def show(root, base, head):
+    revision(head)
+    compatible_base(root, base, head)
+    return (f'{git(root, "show", "--format=short", "--stat", "--patch", head)}\n\n'
+            f'{card(head)}')
+
+
+def owner_review(root, base, head, signers):
+    """Run from the owner's own interactive Git checkout and signing device."""
+    if not sys.stdin.isatty():
+        raise Blocked('owner review needs an interactive terminal on the owner device')
+    if not enrolled(signers):
+        raise Blocked('the owner signing key has not been enrolled')
+    ref = f'refs/tags/{TAG}{head}'
+    if git(root, 'ls-remote', '--refs', 'origin', ref):
+        return trusted_decision(root, head, signers)[1]
+    preview = f'refs/heads/{PREVIEW}{head}'
+    git(root, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', preview)
+    if git(root, 'ls-remote', '--refs', 'origin', preview) != f'{head}\t{preview}':
+        raise Blocked('the preview no longer matches the requested revision')
+    # A successfully signed local tag survives a failed push. Retry the same decision.
+    if not git(root, 'for-each-ref', '--format=%(objectname)', ref):
+        print(show(root, base, head))
+        choice = input('Type approve-pr-now or reject, or press Enter to leave it pending: ').strip()
+        if choice not in ('approve-pr-now', 'reject'):
+            return 'no decision recorded'
+        git(root, '-c', 'gpg.format=ssh', 'tag', '-s', TAG + head, head, '-m', decision_text(head, choice))
+    obj = revision(git(root, 'rev-parse', '--verify', f'{ref}^{{tag}}'))
+    verify_decision(root, head, signers, obj)
+    try:
+        git(root, 'push', 'origin', ref)
+    except Blocked:
+        if git(root, 'ls-remote', '--refs', 'origin', ref) != f'{obj}\t{ref}':
+            raise
+    return trusted_decision(root, head, signers)[1]
+
+
+def card(head):
+    return (f'Exact proposal and affected files: https://github.com/{REPO}/commit/{head}\n'
+            'Approval opens one rules-batch PR for this exact revision now. '
+            'Required checks, independent review and separate hard-line decisions still apply.\n'
+            f'Approve: {decision_text(head, "approve-pr-now")}\n'
+            f'Reject: {decision_text(head, "reject")}')
