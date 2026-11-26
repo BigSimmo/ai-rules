@@ -34,6 +34,7 @@
         ".claude/skills/remember/SKILL.md",
         ".gemini/config/skills/remember/SKILL.md",
         ".grok/skills/remember/SKILL.md",
+        "AppData/Local/hermes/skills/remember/SKILL.md",
         "hermes-cloud-mirror/skills/remember/SKILL.md"
       ],
       "known_previous_sha256": [
@@ -71,6 +72,7 @@
         ".codex/skills/remember/references/batch-export-runner.md",
         ".gemini/config/skills/remember/references/batch-export-runner.md",
         ".grok/skills/remember/references/batch-export-runner.md",
+        "AppData/Local/hermes/skills/remember/references/batch-export-runner.md",
         "hermes-cloud-mirror/skills/remember/references/batch-export-runner.md"
       ],
       "known_previous_sha256": [
