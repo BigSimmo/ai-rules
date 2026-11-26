@@ -129,3 +129,5 @@ Josh approved carrying out R1-R8 in task01a1a13b-64fa-72d1-8485-b63c0fdf6a91. Ad
 - 25 November 2026: Josh selected Sol 6.2 for the Codex routine model preference and default subagent route. The desktop selection and task-specific reasoning levels still take precedence.
 
 - 26 November 2026: Proposed automatic use of helpful approved capabilities and an evidence-based Paperclip release workflow.
+
+- 2026-11-27: Proposed a single coordinator handoff for cross-platform standing rule changes; platform-only changes stay local, and approved releases are verified per affected target.
