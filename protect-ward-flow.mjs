@@ -344,6 +344,18 @@ export function protectDecision(raw) {
   // deleting or moving word. Before this, a search of Backups and an unrelated `Remove-Item` elsewhere in
   // the command were blocked together. Structured tools and the tool's own folder keep the whole-text rule.
   if (toolCwd && anyLine(toolCwd, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
+  // 26 Nov 2026 (Josh's yes, lane C1 + PR #121 Codex P2 fix): check each `git apply`/`git am` diff entry's
+  // own header and deletion/rename lines together so unrelated patch-body text in another entry cannot trigger a false block.
+  if (!structured && /git\s+(?:apply|am)\b/.test(gitNormalised)) {
+    let curHeader = '';
+    for (const ln of lines(scanForStructure)) {
+      if (/^diff\s+--git\s+/i.test(ln)) { curHeader = ln; continue; }
+      if (/^(?:---\s+a\/|\+\+\+\s+b\/)/.test(ln)) { curHeader += '\n' + ln; continue; }
+      if (/^\s*(?:deleted file mode|rename (?:from|to))\s/.test(ln) && PROTECTED.test(curHeader + '\n' + ln)) {
+        return PROTECTED_REASON + OVERRIDE_NOTE;
+      }
+    }
+  }
   if (structured || archiveSource !== null) {
     const named = [archiveSource ?? commandText, archiveSource ?? gitNormalised].join('\n');
     if (anyLine(named, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
@@ -475,8 +487,9 @@ const GUARD_LIST_FILE = () => `${HOME_FWD()}/Backups/claude-work/agent-estate/tr
 const GUARD_DIRS = () => [`${HOME_FWD()}/.claude/hooks`, `${HOME_FWD()}/.codex/hooks`,
   `${HOME_FWD()}/Backups/claude-work/agent-estate/tripwire`];
 const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/config.toml', 'ai-rules/core.md',
-  'ai-rules/global-rules.md', 'ai-rules/HOOKS.md', 'ai-rules/sync.sh', 'ai-rules/run-ward-shell-hook.mjs',
-  'ai-rules/ward-host-hooks.mjs', 'ai-rules/protect-ward-flow.mjs', 'ai-rules/guard-tripwire.ps1',
+  'ai-rules/global-rules.md', 'ai-rules/sync.sh', 'ai-rules/run-ward-shell-hook.mjs',
+  'ai-rules/ward-host-hooks.mjs', 'ai-rules/protect-ward-flow.mjs', 'ai-rules/shared-guard-adapter.mjs',
+  'ai-rules/hermes-mail-guard-adapter.mjs', 'ai-rules/guard-tripwire.ps1',
   'ai-rules/daily-rules-check.ps1', '.gemini/config/config.json', '.openclaw-windows-browser/openclaw.json',
   'AppData/Local/hermes/config.yaml', 'AppData/Local/hermes/hermes-agent/tools/file_tools_write_guards.py'];
 // Distinctive guard file names, recognised in a shell command even without a folder.
@@ -702,6 +715,16 @@ function structuralDecision(text, base, shell, depth) {
       if (at >= 0) {
         const deny = structuralDecision(args.slice(at + 1).join(' '), cwd, ['powershell', 'pwsh'].includes(program) ? 'powershell' : 'bash', depth + 1);
         if (deny) return deny;
+        continue;
+      }
+      // 26 Nov 2026 (Josh's yes, lane C1): text piped into a shell with no -c is executed by it, so earlier
+      // multi-word pipeline text (`echo "rm -rf X" | bash`) is inspected as a command.
+      if (tokens.piped) {
+        for (const text of upstream) {
+          if (!/\s/.test(text)) continue;
+          const deny = structuralDecision(text, cwd, shell, depth + 1);
+          if (deny) return deny;
+        }
         continue;
       }
     }

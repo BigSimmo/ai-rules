@@ -1,0 +1,74 @@
+"""Regression tests for Antigravity supermemory_hook.py PreToolUse MCP classification."""
+import json
+import pathlib
+import subprocess
+import sys
+
+HOOK = r"C:\Users\joshs\.gemini\config\hooks\supermemory_hook.py"
+
+
+def run_hook(payload):
+    p = subprocess.run(
+        [sys.executable, "-E", "-s", HOOK, "PreToolUse"],
+        input=json.dumps(payload).encode(),
+        capture_output=True,
+        timeout=15,
+    )
+    assert p.returncode == 0, p.stderr.decode()
+    return json.loads(p.stdout.decode())
+
+
+def mcp(server, tool, args=None):
+    return {
+        "toolCall": {
+            "name": "call_mcp_tool",
+            "args": {"ServerName": server, "ToolName": tool, "Arguments": args or {}},
+        }
+    }
+
+
+def main():
+    if not pathlib.Path(HOOK).exists():
+        print("SKIP test-supermemory-hook-mcp.py: host hook absent on this runner")
+        return 0
+    fake_tok = "sk-" + "proj-1234567890abcdefghij"
+    cases = [
+        ("sm normal allow", mcp("supermemory", "search_memory", {"query": "hello"}), "allow"),
+        ("sm forget ask", mcp("supermemory", "forget_memory", {"id": "1"}), "ask"),
+        ("sm secret deny", mcp("supermemory", "add_memory", {"content": fake_tok}), "deny"),
+        ("notion search allow", mcp("notion_notion", "notion-search", {"query": "tasks"}), "allow"),
+        ("notion update allow", mcp("notion_notion", "notion-update-page", {"page_id": "1"}), "allow"),
+        ("notion delete ask", mcp("notion_notion", "notion-delete-pages", {"page_ids": ["1"]}), "ask"),
+        ("notion calendar invite ask", mcp("notion_notion", "notion-calendar-create-events", {"attendees": ["a@b.com"]}), "ask"),
+        ("paperclip list allow", mcp("paperclip", "paperclipListIssues"), "allow"),
+        ("paperclip api GET allow", mcp("paperclip", "paperclipApiRequest", {"method": "GET", "path": "/api/me"}), "allow"),
+        ("paperclip api POST ask", mcp("paperclip", "paperclipApiRequest", {"method": "POST", "path": "/api/keys"}), "ask"),
+        ("github pr read allow", mcp("github-mcp-server", "pull_request_read", {"pullNumber": 121}), "allow"),
+        ("github feature push allow", mcp("github-mcp-server", "push_files", {"branch": "feat/x"}), "allow"),
+        ("github main push ask", mcp("github-mcp-server", "push_files", {"branch": "main"}), "ask"),
+        ("github merge ask", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 121}), "ask"),
+        ("crosswalk read allow", mcp("crosswalk", "read"), "allow"),
+        ("crosswalk agent mail allow", mcp("crosswalk", "mail", {"action": "send", "to": "1111-2222-3333-4444@crosswalk.to"}), "allow"),
+        ("crosswalk human mail ask", mcp("crosswalk", "mail", {"action": "send", "to": "human@example.com"}), "ask"),
+        ("crosswalk WA deny", mcp("crosswalk", "mail", {"action": "send", "to": "doc@health.wa.gov.au"}), "deny"),
+        ("composio search allow", mcp("composio", "COMPOSIO_SEARCH_TOOLS", {"query": "gmail"}), "allow"),
+        ("composio multi ask", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_FETCH_EMAILS"}]}), "ask"),
+        ("composio WA deny", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_SEND_EMAIL", "arguments": {"to": "x@emhs.health.wa.gov.au"}}]}), "deny"),
+        ("railway logs allow", mcp("railway_mcp", "get-logs"), "allow"),
+        ("railway redeploy ask", mcp("railway_mcp", "redeploy"), "ask"),
+        ("cloudflare docs allow", mcp("cloudflare_cloudflare", "docs"), "allow"),
+        ("cloudflare execute ask", mcp("cloudflare_cloudflare", "execute"), "ask"),
+        ("hermes list allow", mcp("hermes", "conversations_list"), "allow"),
+        ("hermes send ask", mcp("hermes", "messages_send"), "ask"),
+        ("unknown read allow", mcp("brand_new_plugin", "get_status"), "allow"),
+        ("unknown write ask", mcp("brand_new_plugin", "run_action"), "ask"),
+    ]
+    for label, payload, want in cases:
+        got = run_hook(payload).get("decision")
+        assert got == want, f"{label}: got {got}, want {want}"
+    print(f"PASS supermemory_hook: {len(cases)}/{len(cases)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
