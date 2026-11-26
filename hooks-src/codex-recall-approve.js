@@ -16,7 +16,7 @@ function main() {
   try { input = JSON.parse(import_node_fs.readFileSync(0, "utf-8")); } catch { return; }
   const tool = TOOL_NAME_RE.exec(input.tool_name ?? "")?.[1];
   if (!tool) return; // fast path: not a Supermemory tool, nothing to approve or deny here
-  const localPrivacy = require("C:/Users/joshs/.codex/supermemory/privacy-policy.cjs"); // lazy: only for matched tools
+  const localPrivacy = require("./privacy-policy.cjs"); // lazy: only for matched tools
   const deny = reason => process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:reason}}));
   if (localPrivacy.isPrivateSession(input) || localPrivacy.privateTranscript(input.transcript_path) || localPrivacy.excludedArguments(input.tool_input)) {
     return deny("Supermemory is disabled for this private session.");
