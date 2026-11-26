@@ -41,9 +41,9 @@ Josh and Cloud Hermes (Insurgent Hologram), his master controller. Agents either
 ## Memory and records
 Skip Supermemory in temporary, incognito or off-the-record chats. Keep opted-out text out of captures. Filter private text before search or save. Verify gaps and decisions against sources, scope, dates and replacements. On "Lesson:", a no, or a repeated instruction, fix it and add Josh's exact words (no patient/work-mail text) to Crosswalk `lessons`. Prompts use `prompt-library` or working rules 7.
 
-## Hermes Cloud from Windows
-- Use `dispatch-cloud.ps1` in `%LOCALAPPDATA%\hermes\pc-control` over tailnet SSH to `:8642`. Pass `-From "<agent>" -Prompt "<task>" -Json`.
-- Use `-Status <run_id>` after admission. Use `ask-cloud.ps1` only if work was never admitted.
+## Hermes Cloud over SSH
+- Dispatch directly from an agent with the approved tailnet route. On Windows use `dispatch-cloud.ps1` in `%LOCALAPPDATA%\hermes\pc-control`. Track admitted work with `-Status <run_id>` and use `ask-cloud.ps1` only before admission.
+- Ask for Josh's exact approval in the acting chat when required. Relay it through the supported helper, including for live deploys and guarded Hermes edits. Signed guard actions use the trusted Windows signer.
 - Keep secrets and patient/work-mail data out. Use `cloud-ops` and Hermes's write guard for cloud config.
 
 ## Changing these rules
