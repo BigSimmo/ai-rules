@@ -12,7 +12,7 @@ Load this reference whenever `/remember` is run against a ChatGPT export, transc
 - Prefer processing conversations **chronologically — or resolving the archive's latest decision on a topic before committing an older chat's claim** — so contradicted historical states are caught immediately and either skipped (`stale — skipped`) or saved as dated historical lessons (`Historical lesson (YYYY-MM-DD): ...`) when still useful.
 - For a damaged or partial archive, process the available validated conversation parts and record missing or unverified material explicitly.
 - Resume from an existing review inventory only when source, version, boundary, and prior work match. Never trust an earlier run's failed or `pending` receipt as completed coverage.
-- A prior content review proves only what it covered. Track **write receipts** and **verification receipts** separately.
+- A prior content review proves only what it covered. Track write receipts and exact read-back separately. On rerun, match each useful item to its earlier outcome and reconcile uncertain submissions before writing.
 
 ## 2. Generous Atomic Decomposition, Child-Agent Harvesting, Batching, and Chunking
 - **Default to saving & decompose atomically (`1 distinct theme = 1 dedicated note`):** when in doubt between saving and skipping a non-contradicted detail, **save it** (anchored to its `YYYY-MM-DD` date). Never compress a 30-turn multi-topic conversation into 1–2 omnibus summary notes, and never treat a vague/partial existing match as `already covered` if the conversation adds concrete reasons, commands, file paths, steps, or caveats.
@@ -21,7 +21,7 @@ Load this reference whenever `/remember` is run against a ChatGPT export, transc
 - Batch short conversations to fit both **input and output** capacity.
 - Keep source IDs, event dates, speakers, and permissions strictly isolated per conversation inside every batch.
 - Chunk long conversations at clean message boundaries and carry open candidates, mid-thread corrections, and unresolved references forward across chunks so early turns are never saved before final-turn overrides are read.
-- Reuse attachment extractions by content version within the same access scope.
+- Reuse attachment extractions by content version within the same access scope. Before filing a chunked conversation, compare its combined list with the early, middle and final source sections. Recover tool-only findings and reconsider useful takeaways that did not qualify for a document, task or prompt.
 - On reruns, retry only incomplete work (never re-run deterministic schema errors without a fix).
 
 ## 3. Caching, Concurrency, and Staleness Guardrails
@@ -47,4 +47,4 @@ Load this reference whenever `/remember` is run against a ChatGPT export, transc
 - If later conversations in the export introduce newer evidence that makes an earlier write from the same run stale, recheck **only the affected topics** and issue an authorised `Supersedes YYYY-MM-DD note:` update (or ledger status update) through the canonical destination, retaining the updated receipt.
 - Group qualifying flagged chats by **decision** in Josh's manual-review shortlist.
 - Collect any obviously obsolete competing memory IDs observed during the batch into an **Optional Prune Shortlist** (`memory_id` / `doc_id`, namespace, reason) for Josh's explicit approval (never calling `forget_memory` silently).
-- Report **useful unsaved items**, **filtered stale items**, and **coverage gaps** separately so none hides the others.
+- Account for each useful candidate with its safe label, destination, and verified result, specific blocker, or unconfirmed submission. Report unread or truncated source portions separately. A conversation with zero saves can still have material open items.
