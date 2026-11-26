@@ -18,6 +18,50 @@ const guard = (command, cwd = 'C:/Temp', tool = 'Bash') => protectDecision(JSON.
 const wardIdentity = () => ({ ward: true, dedicated: true, known: true, repository: 'BigSimmo/Ward-Flow' });
 const boundary = (command, host = 'claude', tool = 'Bash') => assessBoundary({ tool_name: tool, tool_input: { command }, cwd: 'C:/synthetic/ward' }, host, { identity: wardIdentity, repositoryIdentity: wardIdentity, environment: {} }) ? 'deny' : 'allow';
 
+// ---- Hermes Outlook guard ---------------------------------------------------------------------
+const hermesMailGuard = fileURLToPath(new URL('./hermes-mail-guard-adapter.mjs', import.meta.url));
+const mailGuard = (tool_name, tool_input) => spawnSync(process.execPath, [hermesMailGuard], {
+  input: JSON.stringify({ tool_name, tool_input }), encoding: 'utf8',
+});
+
+test('Hermes lets outlook-local sends/draft-sends/replies/forwards (all 6 mailboxes) reach Telegram confirmation', () => {
+  const wa = 'colleague@' + 'health.wa.gov.au';
+  for (const server of ['outlook_local', 'outlook-local']) {
+    for (const [tool, input] of [
+      ['outlook_send', { to: [wa], subject: 's', body: 'b' }],
+      ['outlook_send_draft', { draft_id: 'test-draft' }],
+      ['outlook_reply', { id: '1', body: 'b' }],
+      ['outlook_forward', { id: '1', to: [wa] }],
+    ]) {
+      const result = mailGuard(`mcp__${server}__${tool}`, input);
+      assert.equal(result.status, 0, `${server}:${tool}`);
+      assert.deepEqual(JSON.parse(result.stdout), {}, `${server}:${tool}`);
+    }
+  }
+});
+
+test('Hermes still hard-blocks WA Health IT/privacy/email-admin sends and blocks non-Outlook sends or mail deletes', () => {
+  for (const addr of ['privacy@' + 'health.wa.gov.au', 'servicedesk@' + 'health.wa.gov.au']) {
+    const res = mailGuard('mcp__outlook_local__outlook_send', { to: [addr], subject: 's', body: 'b' });
+    assert.equal(res.status, 2, addr);
+    assert.equal(JSON.parse(res.stdout).action, 'block', addr);
+  }
+  const composio = mailGuard('mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', {
+    tools: [{ tool_slug: 'GMAIL_SEND_EMAIL', arguments: { to: 'person@example.test' } }],
+  });
+  assert.equal(composio.status, 2);
+  assert.equal(JSON.parse(composio.stdout).action, 'block');
+  const del = mailGuard('mcp__outlook_local__outlook_delete_email', { id: '1' });
+  assert.equal(del.status, 2);
+  assert.equal(JSON.parse(del.stdout).action, 'block');
+});
+
+test('Hermes still allows saving an unsent Outlook draft', () => {
+  const result = mailGuard('mcp__outlook_local__outlook_draft', { to: ['person@example.test'] });
+  assert.equal(result.status, 0);
+  assert.deepEqual(JSON.parse(result.stdout), {});
+});
+
 // ---- deletion guard: paths ---------------------------------------------------------------------
 test('ordinary file deletes inside a worktree pass; whole worktrees do not', () => {
   for (const [command, want, cwd] of [

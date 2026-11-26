@@ -10,7 +10,7 @@ const SLUG_RULE = /(FILTER|VACATION|AUTO_?REPLY|AUTOMATIC_REPL|AUTO_?FORWARD|FOR
 const SLUG_RULE_VERB = /(CREATE|UPDATE|PATCH|SET|ADD|ENABLE|INSERT)/i;
 const SLUG_EVENT = /(CALENDAR|OUTLOOK|CALENDLY|TEAMS|ZOOM|MEET).*(CREATE|UPDATE|PATCH|QUICK_ADD|INSERT).*(EVENT|MEETING)|(EVENT|MEETING).*(CREATE|UPDATE|PATCH|INVITE)/i;
 const RAW_SEND = /(messages\/send|drafts\/send|\/sendMail|\/send\b|\/forward\b|\/reply(All)?\b|createReply|createForward|GMAIL_SEND|GMAIL_REPLY|GMAIL_FORWARD|OUTLOOK_.*SEND|smtplib|sendmail\(|send_message\(|settings\/forwardingAddresses|settings\/filters|settings\/vacation|automaticRepliesSetting|messageRules)/i;
-const NAME_SEND = /(send_?(e?mail|draft|message)|forward_?(e?mail|message)|reply_?(to_?)?(e?mail|thread|all)?$|respond_to_event|send_mail|forward_mail)/i;
+const NAME_SEND = /(send_?(e?mail|draft|message)?$|forward_?(e?mail|message)?$|reply_?(to_?)?(e?mail|thread|all)?$|respond_to_event|send_mail|forward_mail)/i;
 const NAME_EVENT = /(create|update)[-_]?events?$/i;
 const MAILISH_SERVER = /(gmail|outlook|mail|office|microsoft|exchange|calendar|0d04791c)/i;
 const AGENT_ADDRESS = /^\d{4}-?\d{4}-?\d{4}-?\d{4}@crosswalk\.to$/i;
@@ -19,9 +19,10 @@ const AGENT_ADDRESS = /^\d{4}-?\d{4}-?\d{4}-?\d{4}@crosswalk\.to$/i;
 const SLUG_DELETE = new RegExp(`^${MAIL_TOOLKIT}_.*(DELETE|TRASH|PURGE)`, 'i');
 const SLUG_DRAFT = /DRAFT|LABEL|UNTRASH/i; // not mail deletes (lane Q review)
 const NAME_DELETE = /(batch_?delete|delete|trash|purge|empty)_?(e?mails?|messages?|threads?|folder|mailbox)?$|(delete|trash)_(e?mail|message|thread)/i;
-// A send that names a WA Health address anywhere (recipient, sender, copy, or Exchange DN) is refused outright: no approval can allow it.
-const WORK_DOMAIN = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b/i;
-const EXCHANGE_DN = /\/o=/i;
+// Hard line (Josh, 26-27 Nov 2026, Option A): sending on all 6 mailboxes (including WA Health) requires
+// Josh's explicit confirmation. Emailing WA Health IT, email administrators, privacy, governance or management
+// about this setup is refused outright: no approval can allow it.
+const WA_HEALTH_ADMIN = /\b(?:it|ict|servicedesk|service[-_.]?desk|helpdesk|help[-_.]?desk|privacy|foi|governance|infogov|postmaster|mailadmin|mail[-_.]?admin|email[-_.]?admin|email[-_.]?management|security|cybersecurity|cyber[-_.]?security|cio|ciso|exchange[-_.]?admin)[a-z0-9._-]*@(?:[\w-]+\.)*health\.wa\.gov\.au\b/i;
 
 function* walk(value) {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -95,13 +96,12 @@ export function mailDecision(payload, { refused = false } = {}) {
   const reasons = mailReasons(toolName, input);
   if (!reasons.length) return null;
   const serialized = JSON.stringify(input ?? {});
-  const isOutlookLocal = /^mcp__outlook[-_]local__/i.test(toolName);
-  // A send that names a WA Health address anywhere (recipient, sender, copy, or Exchange DN on outlook_local) is refused outright: no approval can allow it.
+  // A send that names a WA Health IT, privacy, governance or email-admin address is refused outright: no approval can allow it.
   if (
     reasons.some(r => !/deletes or trashes/.test(r)) &&
-    (WORK_DOMAIN.test(serialized) || (isOutlookLocal && EXCHANGE_DN.test(serialized)))
+    WA_HEALTH_ADMIN.test(serialized)
   )
-    return { reasons, hard: true, message: 'Mail guardrail: this ' + reasons[0] + ' and names a WA Health address. ' +
-      "Josh's hard line: nothing is ever sent to WA Health or from his WA Health mailbox, so it is refused and cannot be approved. Tell Josh; do not retry." };
+    return { reasons, hard: true, message: 'Mail guardrail: this ' + reasons[0] + ' and names a WA Health IT, privacy, governance or email-admin address. ' +
+      "Josh's hard line: never email WA Health IT, privacy or email management about this setup, so it is refused and cannot be approved. Tell Josh; do not retry." };
   return { reasons, message: mailMessage(reasons, refused) };
 }
