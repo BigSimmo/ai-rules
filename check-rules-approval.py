@@ -17,9 +17,10 @@ RULE_TEXT = ['global-rules.md', 'core.md', 'working-rules.md', 'curated-supermem
 HARD_LINE_GUARDS = ['protect-ward-flow.mjs', 'mail-guard.mjs', 'gateway-guard.mjs', 'memory-guard.mjs',
                     'run-ward-shell-hook.mjs', 'ward-host-hooks.mjs', 'shared-guard-adapter.mjs',
                     'hermes-mail-guard-adapter.mjs', 'guard-tripwire.ps1', 'check-rules-approval.py',
-                    'rules-approval.yml', 'sync.sh']
+                    'rules-approval.yml', 'rules-approval-review-notify.yml', 'sync.sh']
 # Guard files are matched by file name wherever they sit, so a copy moved into a folder is still caught.
 APPROVAL = re.compile(r"^Josh approved: ['\"‘“].+['\"’”]", re.M)
+NEXT_LINK_RE = re.compile(r'<([^>]+)>;\s*rel="next"')
 OWNER_LOGIN = 'bigsimmo'
 
 
@@ -47,24 +48,86 @@ def latest_bigsimmo_review_approves(reviews, head_sha):
     return str(latest.get('state') or '').upper() == 'APPROVED' and latest.get('commit_id') == head_sha
 
 
+def fetch_paginated_github_json(url, token, max_pages=50):
+    """Fetch all GitHub JSON list pages following Link rel='next', failing closed on untrusted links or page caps."""
+    items = []
+    next_url = url
+    for _ in range(max_pages):
+        if not next_url:
+            return items
+        if not next_url.startswith('https://api.github.com/'):
+            raise ValueError(f'Untrusted GitHub pagination URL: {next_url}')
+        req = urllib.request.Request(
+            next_url,
+            headers={
+                'Authorization': f'Bearer {token}',
+                'Accept': 'application/vnd.github+json',
+                'X-GitHub-Api-Version': '2022-11-28',
+            },
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            page = json.loads(resp.read().decode('utf-8'))
+            if not isinstance(page, list):
+                raise ValueError('Expected JSON array page from GitHub API')
+            items.extend(page)
+            link_header = resp.headers.get('Link', '') if resp.headers else ''
+        m = NEXT_LINK_RE.search(link_header or '')
+        next_url = m.group(1) if m else ''
+    if next_url:
+        raise RuntimeError('GitHub pagination exceeded max_pages')
+    return items
+
+
 def has_bigsimmo_review_approval(repo, pr_number, head_sha, token):
     if not (repo and pr_number and head_sha and token):
         return False
     url = f'https://api.github.com/repos/{repo}/pulls/{pr_number}/reviews?per_page=100'
-    req = urllib.request.Request(
-        url,
-        headers={
-            'Authorization': f'Bearer {token}',
-            'Accept': 'application/vnd.github+json',
-            'X-GitHub-Api-Version': '2022-11-28',
-        },
-    )
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            reviews = json.loads(resp.read().decode('utf-8'))
+        reviews = fetch_paginated_github_json(url, token)
         return latest_bigsimmo_review_approves(reviews, head_sha)
     except Exception:
         return False
+
+
+def diff_files_between(base, head):
+    # --no-renames: a renamed guard or rules file shows both its old and its new path.
+    # -z and quotePath off: paths come back raw and NUL-separated, so odd characters cannot disguise a name.
+    out = subprocess.run(['git', '-c', 'core.quotePath=false', 'diff', '-z', '--no-renames', '--name-only', f'{base}...{head}'],
+                         capture_output=True, check=True)
+    return [unicodedata.normalize('NFC', p.decode('utf-8', 'replace')) for p in out.stdout.split(b'\0') if p]
+
+
+def resolve_open_prs_for_head(repo, head_sha, token):
+    """Return open pull requests matching head_sha, or None on lookup failure."""
+    if not (repo and head_sha and token):
+        return None
+    url = f'https://api.github.com/repos/{repo}/pulls?state=open&per_page=100'
+    try:
+        prs = fetch_paginated_github_json(url, token)
+        return [pr for pr in prs if isinstance(pr, dict) and ((pr.get('head') or {}).get('sha') == head_sha)]
+    except Exception:
+        return None
+
+
+def evaluate_workflow_run_prs(prs, repo, head_sha, token, diff_fn=diff_files_between):
+    """Evaluate all open pull requests matching workflow_run head_sha, failing closed if none match."""
+    if not prs:
+        return ([f'could not resolve an open pull request for workflow_run head {head_sha}'], 0)
+    problems = []
+    total_files = 0
+    for pr in prs:
+        base_sha = (pr.get('base') or {}).get('sha') or ''
+        pr_number = str(pr.get('number') or '')
+        head_ref = (pr.get('head') or {}).get('ref') or ''
+        body = pr.get('body') or ''
+        if not base_sha:
+            problems.append(f'missing base sha for pull request #{pr_number or "unknown"}')
+            continue
+        files = diff_fn(base_sha, head_sha)
+        total_files += len(files)
+        bigsimmo_approved = bool(APPROVAL.search(body)) or has_bigsimmo_review_approval(repo, pr_number, head_sha, token)
+        problems.extend(verdict(files, head_ref, body, bigsimmo_approved=bigsimmo_approved))
+    return (problems, total_files)
 
 
 def verdict(files, head_ref='', body='', bigsimmo_approved=False):
@@ -87,13 +150,20 @@ def main():
     a = ap.parse_args()
     files = a.files
     head_sha = os.environ.get('HEAD_SHA', '')
+    if files is None and os.environ.get('GITHUB_EVENT_NAME') == 'workflow_run':
+        repo = os.environ.get('GITHUB_REPOSITORY', '')
+        token = os.environ.get('GITHUB_TOKEN', '')
+        prs = resolve_open_prs_for_head(repo, head_sha, token)
+        problems, file_count = evaluate_workflow_run_prs(prs, repo, head_sha, token)
+        for p in problems:
+            print('BLOCKED: ' + p)
+        if not problems:
+            print(f'ok: {file_count} changed file(s); no unapproved rule text or hard-line guard change')
+        return 1 if problems else 0
+
     if files is None:
         base, head = os.environ['BASE_SHA'], head_sha
-        # --no-renames: a renamed guard or rules file shows both its old and its new path.
-        # -z and quotePath off: paths come back raw and NUL-separated, so odd characters cannot disguise a name.
-        out = subprocess.run(['git', '-c', 'core.quotePath=false', 'diff', '-z', '--no-renames', '--name-only', f'{base}...{head}'],
-                             capture_output=True, check=True)
-        files = [unicodedata.normalize('NFC', p.decode('utf-8', 'replace')) for p in out.stdout.split(b'\0') if p]
+        files = diff_files_between(base, head)
     body = os.environ.get('PR_BODY', '')
     bigsimmo_approved = False
     if not APPROVAL.search(body):

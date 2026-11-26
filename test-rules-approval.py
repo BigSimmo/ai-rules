@@ -1,6 +1,7 @@
 """check-rules-approval.py verdicts (no git, no network)."""
-import importlib.util, unittest
+import importlib.util, json, unittest
 from pathlib import Path
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location('gate', Path(__file__).with_name('check-rules-approval.py'))
 gate = importlib.util.module_from_spec(spec); spec.loader.exec_module(gate)
@@ -69,6 +70,111 @@ class Gate(unittest.TestCase):
     def test_contracts_that_route_rule_text_are_rule_text(self):
         self.assertTrue(gate.verdict(['sync-contract.json'], 'feat/x', ''))
         self.assertTrue(gate.verdict(['skills-contract.json'], 'feat/x', ''))
+
+    def _fake_resp(self, payload, link=''):
+        resp = mock.MagicMock()
+        resp.read.return_value = json.dumps(payload).encode('utf-8')
+        resp.headers = {'Link': link} if link else {}
+        resp.__enter__.return_value = resp
+        resp.__exit__.return_value = False
+        return resp
+
+    def test_paginated_reviews_fetches_all_pages_and_respects_later_changes_requested(self):
+        sha = 'head123'
+        page1_url = 'https://api.github.com/repos/BigSimmo/ai-rules/pulls/122/reviews?per_page=100'
+        page2_url = 'https://api.github.com/repos/BigSimmo/ai-rules/pulls/122/reviews?per_page=100&page=2'
+        page1 = [{'user': {'login': 'other'}, 'state': 'COMMENTED', 'commit_id': sha} for _ in range(99)]
+        page1.append({'user': {'login': 'BigSimmo'}, 'state': 'APPROVED', 'commit_id': sha})
+        page2 = [{'user': {'login': 'BigSimmo'}, 'state': 'CHANGES_REQUESTED', 'commit_id': sha}]
+        seen_urls = []
+
+        def fake_urlopen(req, timeout=15):
+            seen_urls.append(req.full_url)
+            if req.full_url == page1_url:
+                return self._fake_resp(page1, f'<{page2_url}>; rel="next"')
+            if req.full_url == page2_url:
+                return self._fake_resp(page2)
+            raise AssertionError(f'Unexpected URL: {req.full_url}')
+
+        with mock.patch('urllib.request.urlopen', side_effect=fake_urlopen):
+            self.assertFalse(gate.has_bigsimmo_review_approval('BigSimmo/ai-rules', '122', sha, 'tok'))
+        self.assertEqual(seen_urls, [page1_url, page2_url])
+
+    def test_paginated_reviews_finds_approval_on_later_page(self):
+        sha = 'head123'
+        page2_url = 'https://api.github.com/repos/BigSimmo/ai-rules/pulls/122/reviews?per_page=100&page=2'
+        page1 = [{'user': {'login': 'other'}, 'state': 'COMMENTED', 'commit_id': sha} for _ in range(100)]
+        page2 = [{'user': {'login': 'BigSimmo'}, 'state': 'APPROVED', 'commit_id': sha}]
+
+        def fake_urlopen(req, timeout=15):
+            if req.full_url == page2_url:
+                return self._fake_resp(page2)
+            return self._fake_resp(page1, f'<{page2_url}>; rel="next"')
+
+        with mock.patch('urllib.request.urlopen', side_effect=fake_urlopen):
+            self.assertTrue(gate.has_bigsimmo_review_approval('BigSimmo/ai-rules', '122', sha, 'tok'))
+
+    def test_paginated_reviews_fails_closed_on_page_error_or_untrusted_link_or_cap(self):
+        sha = 'head123'
+        page2_url = 'https://api.github.com/repos/BigSimmo/ai-rules/pulls/122/reviews?per_page=100&page=2'
+
+        def err_on_page2(req, timeout=15):
+            if req.full_url == page2_url:
+                raise OSError('network down')
+            return self._fake_resp([{'user': {'login': 'BigSimmo'}, 'state': 'APPROVED', 'commit_id': sha}],
+                                   f'<{page2_url}>; rel="next"')
+
+        with mock.patch('urllib.request.urlopen', side_effect=err_on_page2):
+            self.assertFalse(gate.has_bigsimmo_review_approval('BigSimmo/ai-rules', '122', sha, 'tok'))
+
+        def untrusted_link(req, timeout=15):
+            return self._fake_resp([{'user': {'login': 'BigSimmo'}, 'state': 'APPROVED', 'commit_id': sha}],
+                                   '<https://evil.example/reviews?page=2>; rel="next"')
+
+        with mock.patch('urllib.request.urlopen', side_effect=untrusted_link):
+            self.assertFalse(gate.has_bigsimmo_review_approval('BigSimmo/ai-rules', '122', sha, 'tok'))
+
+        def endless_links(req, timeout=15):
+            return self._fake_resp([{'user': {'login': 'BigSimmo'}, 'state': 'APPROVED', 'commit_id': sha}],
+                                   f'<{page2_url}>; rel="next"')
+
+        with mock.patch('urllib.request.urlopen', side_effect=endless_links):
+            self.assertFalse(gate.has_bigsimmo_review_approval('BigSimmo/ai-rules', '122', sha, 'tok'))
+
+    def test_workflow_run_pr_resolution_and_guard_list(self):
+        self.assertTrue(gate.is_guard('.github/workflows/rules-approval-review-notify.yml'))
+        sha = 'head123'
+        pulls_p1 = [{'number': 121, 'head': {'sha': 'other', 'ref': 'feat/old'}, 'base': {'sha': 'base0'}, 'body': ''}]
+        pulls_p2 = [{'number': 122, 'head': {'sha': sha, 'ref': 'safety-fix/x'}, 'base': {'sha': 'base1'}, 'body': ''}]
+        page2_url = 'https://api.github.com/repos/BigSimmo/ai-rules/pulls?state=open&per_page=100&page=2'
+
+        def fake_pulls(req, timeout=15):
+            if req.full_url == page2_url:
+                return self._fake_resp(pulls_p2)
+            return self._fake_resp(pulls_p1, f'<{page2_url}>; rel="next"')
+
+        with mock.patch('urllib.request.urlopen', side_effect=fake_pulls):
+            matched = gate.resolve_open_prs_for_head('BigSimmo/ai-rules', sha, 'tok')
+        self.assertEqual([pr['number'] for pr in matched], [122])
+
+        unmatched_problems, total = gate.evaluate_workflow_run_prs([], 'BigSimmo/ai-rules', sha, 'tok', diff_fn=lambda b, h: [])
+        self.assertEqual(total, 0)
+        self.assertTrue(unmatched_problems)
+        self.assertIn('could not resolve an open pull request for workflow_run head', unmatched_problems[0])
+
+        with mock.patch.object(gate, 'has_bigsimmo_review_approval', return_value=False):
+            blocked, total_blocked = gate.evaluate_workflow_run_prs(
+                matched, 'BigSimmo/ai-rules', sha, 'tok', diff_fn=lambda b, h: ['mail-guard.mjs']
+            )
+        self.assertEqual(total_blocked, 1)
+        self.assertTrue(blocked)
+
+        with mock.patch.object(gate, 'has_bigsimmo_review_approval', return_value=True):
+            allowed, total_allowed = gate.evaluate_workflow_run_prs(
+                matched, 'BigSimmo/ai-rules', sha, 'tok', diff_fn=lambda b, h: ['mail-guard.mjs']
+            )
+        self.assertEqual(total_allowed, 1)
+        self.assertEqual(allowed, [])
 
 if __name__ == '__main__':
     unittest.main()
