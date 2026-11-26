@@ -15,4 +15,5 @@ jobs:
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REVIEW_ACTION: ${{ github.event.action }}
-        run: echo "Review event (${REVIEW_ACTION}) recorded for PR #${PR_NUMBER}"
+        run: |
+          echo "Review event (${REVIEW_ACTION}) recorded for PR #${PR_NUMBER}"
