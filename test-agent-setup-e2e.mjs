@@ -318,9 +318,11 @@ console.log('\n== Selected-checkout deletion guard decisions (in-process; no rep
 console.log('\n== Guard speed (in-process)');
 {
   const payloads = cases.map(payloadOf);
-  const t = performance.now();
-  for (let i = 0; i < 50; i++) for (const p of payloads) protectDecision(p);
-  const per = (performance.now() - t) / (50 * payloads.length);
+  // Median of 3 timed passes after a warm-up pass: a busy PC or cold JIT must not fail one noisy run,
+  // while a real slowdown still shows in every pass.
+  const pass = () => { const t = performance.now(); for (let i = 0; i < 50; i++) for (const p of payloads) protectDecision(p); return (performance.now() - t) / (50 * payloads.length); };
+  for (const p of payloads) protectDecision(p);
+  const per = [pass(), pass(), pass()].sort((a, b) => a - b)[1];
   check('speed', 'deletion guard decision under 5 ms', per < 5, `${per.toFixed(3)} ms per call`);
 }
 
