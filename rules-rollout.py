@@ -40,26 +40,45 @@ def local_row(name, row):
 
 def cloud_rows(code, output):
     status = "Unknown"
+    reason = "Cloud checker unavailable"
     if code == 1 and output.startswith("PARTIAL  Hermes Cloud reports the current rules"):
         status = "Matches core"
+        reason = "Matched at scan time (cloud observation valid for up to 60 minutes)"
     elif code == 1 and output.startswith("DIFFERS  Hermes Cloud reports"):
         status = "Differs"
+        reason = "Reported core differs at scan time"
+    elif code == 3:
+        if "fingerprint" in output:
+            reason = "Current fingerprint missing or unusable"
+        elif "snapshot is" in output and "old" in output:
+            reason = "Cloud snapshot expired"
+        elif "more than one" in output:
+            reason = "Multiple rules blocks"
+        else:
+            reason = "No usable cloud snapshot"
     return [
-        ("Hermes Cloud", status, "Unverified", "Existing cloud fingerprint check"),
+        ("Hermes Cloud", status, "Unverified", reason),
         ("OpenClaw Cloud", "Unknown", "Unverified", "No separate fingerprint through the cloud check"),
     ]
 
 
 def contains_core(value, core):
-    if isinstance(value, str):
-        for block in re.findall(r"<!-- BEGIN:josh-rules-core[^>]*-->\s*(.*?)\s*<!-- END:josh-rules-core -->", value, re.S):
-            if block.strip() == core.strip():
-                return True
-    elif isinstance(value, dict):
-        return any(contains_core(entry, core) for entry in value.values())
-    elif isinstance(value, list):
-        return any(contains_core(entry, core) for entry in value)
-    return False
+    if not isinstance(value, list):
+        return False
+    parts = [item.get("text", "") for message in value
+             if isinstance(message, dict) and message.get("type") == "message"
+             and message.get("role") in ("user", "developer")
+             and isinstance(message.get("content"), list)
+             for item in message["content"]
+             if isinstance(item, dict) and item.get("type") == "input_text"]
+    parts = [part.replace("\r\n", "\n") for part in parts if isinstance(part, str)]
+    blocks = [block for part in parts for block in re.findall(
+        r"^<!-- BEGIN:josh-rules-core(?: [^>\n]+)? -->\n(.*?)^<!-- END:josh-rules-core -->$",
+        part, re.S | re.M)]
+    return (len(blocks) == 1
+            and sum(part.count("<!-- BEGIN:josh-rules-core") for part in parts) == 1
+            and sum(part.count("<!-- END:josh-rules-core") for part in parts) == 1
+            and blocks[0] == core)
 
 
 def codex_loaded(core):
@@ -77,10 +96,20 @@ def collect():
     core = RULES / "core.md"
     core_text = core.read_text(encoding="utf-8").rstrip("\n") + "\n"
     fingerprint = hashlib.sha256(core_text.encode()).hexdigest()
-    freshness = command([sys.executable, "-B", str(RULES / "check-rules-freshness.py")], RULES)
+    published_match = None
     try:
+        published = command(["git", "show", "refs/remotes/origin/main:core.md"], RULES)
+        if published.returncode == 0 and published.stdout:
+            published_match = published.stdout.rstrip("\n") == core_text.rstrip("\n")
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    try:
+        freshness = command([sys.executable, "-B", str(RULES / "check-rules-freshness.py")], RULES)
         data = json.loads(freshness.stdout)
-    except ValueError:
+        states = {0: "equal-with-explicit-loading-gaps", 1: "drift-owner-action-required", 2: "blocked"}
+        if freshness.returncode not in states or not isinstance(data, dict) or data.get("status") != states[freshness.returncode]:
+            data = {}
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         data = {}
     blocks = {}
     for row in data.get("managed_blocks", []):
@@ -88,22 +117,30 @@ def collect():
             path = row.get("path", "").replace("\\", "/").lower()
             for suffix in LOCAL_TARGETS:
                 if path.endswith("/" + suffix):
-                    blocks[suffix] = row
-    rows = [local_row(name, blocks.get(path)) for path, name in LOCAL_TARGETS.items()]
+                    blocks.setdefault(suffix, []).append(row)
+    rows = [local_row(name, blocks[path][0] if len(blocks.get(path, [])) == 1 else None)
+            for path, name in LOCAL_TARGETS.items()]
     if codex_loaded(core_text):
         index = list(LOCAL_TARGETS).index(".codex/agents.md")
         name, delivered, _, _ = rows[index]
         rows[index] = name, delivered, "Offline prompt match", "Exact core in a newly rendered CLI prompt"
-    cloud = command(["powershell.exe", "-NoProfile", "-File", str(RULES / "sync-cloud-rules.ps1"), "-Check"], RULES)
-    rows.extend(cloud_rows(cloud.returncode, cloud.stdout.strip()))
+    try:
+        cloud = command(["powershell.exe", "-NoProfile", "-File", str(RULES / "sync-cloud-rules.ps1"), "-Check"], RULES)
+        rows.extend(cloud_rows(cloud.returncode, cloud.stdout.strip()))
+    except (OSError, subprocess.TimeoutExpired):
+        rows.extend(cloud_rows(4, ""))
     rows.extend((name, "Unknown", "Unverified", "Needs its own supported receipt") for name in OTHER_TARGETS)
     generation = {Path(row.get("path", "")).name: row.get("matches_source_section")
                   for row in data.get("generation_checks", []) if Path(row.get("path", "")).parent == RULES}
     generated = all(generation.get(name) is True for name in
                     ("core.md", "working-rules.md", "curated-supermemory-saving.md", "cursor-user-rules.txt"))
+    if core.read_text(encoding="utf-8").rstrip("\n") + "\n" != core_text:
+        raise RuntimeError("Core changed during the rollout scan")
     return {
         "checked_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "core_sha256": fingerprint,
+        "core_characters": len(core_text),
+        "last_fetched_main_matches": published_match,
         "freshness": data.get("status") if data.get("status") in {
             "blocked", "drift-owner-action-required", "equal-with-explicit-loading-gaps"
         } else "unknown",
@@ -112,34 +149,65 @@ def collect():
     }
 
 
-def generated_page(page):
+def generated_page(page, legacy_digest=None):
     body = re.search(r"<content>\s*(.*?)\s*</content>", page.get("text", ""), re.S)
     if not body:
         return False
-    contents = body.group(1)
-    return contents.splitlines()[:1] == [MARKER] and not re.search(r"<(?:page|database)\b", contents)
+    contents = body.group(1).replace(r"\:", ":")
+    lines = contents.splitlines()
+    if lines == [MARKER, "", "The first live check is pending."]:
+        return True
+    if len(lines) < 14 or any(lines[index] for index in (1, 3, 5, 10)):
+        return False
+    receipt, _, digest = lines[2].rpartition(" ")
+    checked_body = "\n".join([*lines[:2], receipt, *lines[3:]])
+    if hashlib.sha256(checked_body.encode()).hexdigest()[:16] != digest:
+        if not legacy_digest or hashlib.sha256(contents.encode()).hexdigest() != legacy_digest:
+            return False
+    return (
+        len(lines) >= 14 and lines[0] == MARKER
+        and re.fullmatch(r"Receipt [0-9T:+-]+ [0-9a-f]{16}(?: [0-9a-f]{16})?", lines[2])
+        and lines[4] == "## Current evidence"
+        and lines[6].startswith("- Local generated copies match the source: ")
+        and lines[7].startswith("- Wider freshness check: ")
+        and lines[8] == "- A matching file shows delivery. Fresh-session loading needs evidence from that runtime."
+        and lines[9] == "- Treat this page as stale if the check time is over 26 hours old."
+        and lines[11] == "| Agent or surface | Delivered copy | Fresh-session loading | Evidence |"
+        and lines[12] == "| --- | --- | --- | --- |"
+        and all(re.fullmatch(r"\| [^|<>\n]+ \| (?:Matches core|Differs|Unknown) \| "
+                             r"(?:Unverified|Offline prompt match) \| [^|<>\n]+ \|", line)
+                for line in lines[13:])
+    )
 
 
 def matching_receipt(page, receipt):
-    return generated_page(page) and receipt in page["text"].replace(r"\:", ":").splitlines()
+    if not generated_page(page):
+        return False
+    body = re.search(r"<content>\s*(.*?)\s*</content>", page["text"], re.S).group(1)
+    return body.replace(r"\:", ":").splitlines()[2] == receipt
 
 
 def render(report):
     checked = report["checked_utc"]
     digest = report["core_sha256"]
     receipt = f"Receipt {checked} {digest[:16]}"
+    comparison = {True: "matches", False: "differs", None: "unavailable"}[report.get("last_fetched_main_matches")]
+    core_size = report.get("core_characters", "unknown")
     lines = [MARKER, "", receipt, "", "## Current evidence", "",
-             f"- Local generated copies match the source: {'yes' if report['generated_copies_match'] else 'unconfirmed'}.",
+             f"- Local generated copies match the source: {'yes' if report['generated_copies_match'] else 'unconfirmed'}. "
+             f"Installed core: {core_size} characters. Comparison to last fetched main: {comparison}.",
              f"- Wider freshness check: {report['freshness']}.",
              "- A matching file shows delivery. Fresh-session loading needs evidence from that runtime.",
              "- Treat this page as stale if the check time is over 26 hours old.", "",
              "| Agent or surface | Delivered copy | Fresh-session loading | Evidence |",
              "| --- | --- | --- | --- |"]
     lines.extend("| " + " | ".join(row) + " |" for row in report["targets"])
+    receipt += " " + hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16]
+    lines[2] = receipt
     return receipt, "\n".join(lines)
 
 
-def publish(page_id, report):
+def publish(page_id, report, legacy_digest=None):
     spec = importlib.util.spec_from_file_location("notion_rollout_bridge", BRIDGE)
     if spec is None or spec.loader is None:
         raise RuntimeError("Notion bridge unavailable")
@@ -151,26 +219,36 @@ def publish(page_id, report):
         return bridge.notion_call_tool(token, session, sequence, name, args)
 
     current = call(50, "notion-fetch", {"id": page_id})
-    if not generated_page(current):
+    if not generated_page(current, legacy_digest):
         raise RuntimeError("Expected generated page marker or content missing")
     receipt, markdown = render(report)
-    call(51, "notion-update-page", {
-        "page_id": page_id, "command": "replace_content", "new_str": markdown,
-    })
-    if not matching_receipt(call(52, "notion-fetch", {"id": page_id}), receipt):
+    old_body = re.search(r"<content>\s*(.*?)\s*</content>", current["text"], re.S).group(1)
+    if "\n\n" in old_body:
+        call(51, "notion-update-page", {
+            "page_id": page_id, "command": "update_content",
+            "content_updates": [{"old_str": old_body, "new_str": markdown}],
+        })
+    else:
+        raise RuntimeError("Generated content boundaries missing")
+    readback = call(52, "notion-fetch", {"id": page_id})
+    new_body = re.search(r"<content>\s*(.*?)\s*</content>", readback.get("text", ""), re.S)
+    if not matching_receipt(readback, receipt) or new_body.group(1).replace(r"\:", ":") != markdown:
         raise RuntimeError("The generated page did not return the current receipt")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--notion-page", help="Publish to the explicitly selected generated-only tracking page.")
+    parser.add_argument("--legacy-body-sha256", help="Review and migrate one exact previous report body.")
     args = parser.parse_args()
     if args.notion_page and not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", args.notion_page):
         parser.error("Expected a Notion page UUID")
+    if args.legacy_body_sha256 and (not args.notion_page or not re.fullmatch(r"[0-9a-f]{64}", args.legacy_body_sha256)):
+        parser.error("A legacy digest requires the explicitly selected Notion page and a full SHA-256")
     try:
         report = collect()
         if args.notion_page:
-            publish(args.notion_page, report)
+            publish(args.notion_page, report, args.legacy_body_sha256)
         report["notion_readback"] = bool(args.notion_page)
         print(json.dumps(report))
         return 0

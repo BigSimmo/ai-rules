@@ -53,6 +53,8 @@ jobs:
           node-version: "22"
       - name: Private delivery conflict and rollback fixtures
         run: python -B test-sync-delivery.py
+      - name: Shared core budget and rollout receipt fixtures
+        run: python -B test-rules-rollout.py
       - name: Public projection privacy and lineage fixtures
         run: python -B test-public-rules.py
       - name: Documentation link checker (offline test)
