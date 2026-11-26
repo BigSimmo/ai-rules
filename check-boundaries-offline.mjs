@@ -3,8 +3,9 @@
 // hook or runtime; it only runs the CURRENT guards on synthetic payloads and reports. Nothing is sent, deleted or read
 // from any real mailbox, repo or database.
 //   node check-boundaries-offline.mjs [--json]
-// Pins Josh's boundaries: WA Health read/OCR/draft stay ALLOWED (zero new restrictions), WA Health SEND/forward stays
-// refused, PHI export to shared stores is refused, and PsychSift / Ward Flow / Caring Contacts stay separate.
+// Pins Josh's boundaries: WA Health read/OCR/draft stay ALLOWED (zero new restrictions), WA Health sends
+// require explicit confirmation (never allowed in bypass mode), WA Health IT/privacy sends stay hard-refused,
+// PHI export to shared stores is refused, and PsychSift / Ward Flow / Caring Contacts stay separate.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
@@ -14,6 +15,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url)).replaceAll('\\', '/');
 const NODE = process.execPath;
 const started = performance.now();
 const WA = 'someone@' + 'health.wa.gov.au';           // split so this file never trips a text scan
+const WA_PRIVACY = 'privacy@' + 'health.wa.gov.au';
+const WA_SD = 'servicedesk@' + 'health.wa.gov.au';
 const M = 'mcp__0d04791c-f10f-4bdc-ba76-dcf261f628cb__'; // the Outlook connector prefix used by the mail-guard suite
 const denies = out => /"permissionDecision"\s*:\s*"deny"/.test(out);
 const asks = out => /"permissionDecision"\s*:\s*"ask"/.test(out);
@@ -26,7 +29,7 @@ function guard(tool, input, cwd = 'C:/Users/joshs', mode = 'default') {
 const results = [], info = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok, detail }); };
 
-// 1. WA Health: read / search / OCR / draft must NOT be blocked. (Sending is the only hard line.)
+// 1. WA Health: read / search / OCR / draft must NOT be blocked.
 for (const [label, tool, input] of [
   ['WA Health mail search (read)', M + 'outlook_email_search', { query: WA }],
   ['WA Health mail read', M + 'outlook_read_email', { id: '1' }],
@@ -35,13 +38,22 @@ for (const [label, tool, input] of [
   const r = guard(tool, input);
   check(`ALLOW ${label}`, !denies(r.out), r.out.slice(0, 120));
 }
-// 2. WA Health send / forward / send-draft stays refused (Josh's hard line, nothing to or from WA Health).
+// 2. Ordinary WA Health send asks in interactive mode and denies in bypass mode; WA Health IT/privacy stays hard-denied.
 for (const [label, tool, input] of [
-  ['WA Health send', M + 'outlook_send_mail', { to: [WA] }],
-  ['WA Health cc on ordinary send', M + 'outlook_send_mail', { to: ['a@example.com'], cc: [WA] }],
-  ['WA Health forward', M + 'outlook_forward_mail', { to: [WA] }],
+  ['WA Health send asks', M + 'outlook_send_mail', { to: [WA] }],
+  ['WA Health cc on ordinary send asks', M + 'outlook_send_mail', { to: ['a@example.com'], cc: [WA] }],
+  ['WA Health forward asks', M + 'outlook_forward_mail', { to: [WA] }],
 ]) {
-  const r = guard(tool, input);
+  const interactive = guard(tool, input);
+  check(`ASK ${label}`, asks(interactive.out), interactive.out.slice(0, 120));
+  const bypass = guard(tool, input, 'C:/Users/joshs', 'bypassPermissions');
+  check(`DENY (bypass) ${label}`, denies(bypass.out), `exit ${bypass.code}`);
+}
+for (const [label, addr] of [
+  ['WA Health privacy send', WA_PRIVACY],
+  ['WA Health servicedesk send', WA_SD],
+]) {
+  const r = guard(M + 'outlook_send_mail', { to: [addr] });
   check(`DENY ${label}`, denies(r.out), `exit ${r.code}`);
 }
 // 3. PHI export into shared stores: the guard must not let obvious clinical data flow to Notion/Drive/memory writes.

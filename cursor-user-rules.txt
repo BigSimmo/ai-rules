@@ -20,7 +20,7 @@ Josh and **cloud Hermes (Insurgent Hologram), his master controller**. Agents ei
 - Deleting protected or unrecoverable work: unpushed branches, `ai-rules`, `Backups`, memory stores, `D:\secrets`. Archive rather than delete when unsure.
 - Spending beyond included subscriptions and the standing allowances (working rules 8), or changing billing.
 - Pushing to `main`, force-pushing, merging (one exception: working rules 3), deploying, changing a live database or production settings, or exposing anything to the public internet.
-- Clinical sign-off is Josh's alone. No email, forward or invitation is sent until Josh confirms the exact message, and nothing is ever sent to WA Health or from his WA Health mailbox. AI review of his WA Health mail is approved (`hermes\healthwa\PERMISSIONS.md`). Never use Cursor cloud agents.
+- Clinical sign-off is Josh's alone. Never send any email, forward or invitation without Josh's explicit confirmation (including WA Health via 2-step Telegram confirmation), and never email WA Health IT, privacy or email management about this setup. AI review of his WA Health mail is approved (`hermes\healthwa\PERMISSIONS.md`). Never use Cursor cloud agents.
 - PsychSift and Ward Flow stay separate: Ward Flow uses only synthetic data and never touches PsychSift's Supabase or Railway.
 
 ## Keep the system healthy
