@@ -30,6 +30,35 @@ Paperclip enforces an exclusive checkout lock while an issue is checked out by a
 - **Peer handoff:** `@mention` only the next acting peer in your comment (for example `@codex`, `@antigravity`, `@claude-cli`, `@hermes-local`, `@openclaw-local`, `@openclaw-cloud`) so wakeups stay targeted.
 - **Blockers & hard lines:** `@mention` `@hermes-cloud` (CEO / Master Controller) when blocked, when scope spans projects or needs architecture resolution, or when Josh's explicit approval is required for a hard line.
 
+### Broadcast an approved rules release (Windows)
+
+Use Josh's Windows PC with Node.js on `PATH` and the existing helper at
+`$HOME/.paperclip/scripts/paperclip-broadcast.mjs`. The helper is installed on
+that PC, not in this repository. Run from the checkout of the approved revision
+so `--files` resolves to the exact release files. For example, in PowerShell:
+
+```powershell
+# Example only: substitute the full approved SHA, affected agents, and files.
+$revision = 'ce0d1b807d585e7eb53f141988247c2d9e6edbd6'
+$helper = Join-Path $HOME '.paperclip/scripts/paperclip-broadcast.mjs'
+$release = @('--slug', "rules-$revision", '--title', 'Approved shared rule update',
+  '--summary', "Shared capability guidance updated; approved ai-rules revision: $revision.",
+  '--agents', 'hermes-cloud,hermes-local', '--files', 'core.md')
+node $helper publish @release --dry-run --json
+```
+
+A successful preview validates the plan and hashes files with LF line endings;
+it uses a built-in mock roster and does not contact Paperclip or wake agents.
+Check the target count and separately verify the exact live recipient names and
+routes in Agent Ops. Live publishing requires a reachable Paperclip API, the
+configured company ID and authorized agent credentials already provisioned on
+the PC. Do not copy or display credentials. Only after approval, guarded sync,
+and recipient checks, run `node $helper publish @release --json` from that same
+checkout. Record the returned parent issue and inspect it with
+`node $helper status <parent-issue-id> --json` (replace the placeholder).
+If the helper is unavailable, use the private fallback in the [rollout
+procedure](../../README.md#publish-an-approved-rule-change-to-agents).
+
 ## 4. Mirror Tasks >24h to Notion `dot Task Ledger`
 
 - Tasks open longer than **24 hours** (or multi-session / estate-tracked work) must be mirrored to Notion `dot Task Ledger` (`collection://ef3ca511-c488-4aba-ba1f-a5e20767a333`) following `notion-task-ledger` (or the Notion sync bridge) so Notion stays authoritative without duplicate rows.
