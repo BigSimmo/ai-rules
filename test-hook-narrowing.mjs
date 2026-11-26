@@ -18,6 +18,26 @@ const guard = (command, cwd = 'C:/Temp', tool = 'Bash') => protectDecision(JSON.
 const wardIdentity = () => ({ ward: true, dedicated: true, known: true, repository: 'BigSimmo/Ward-Flow' });
 const boundary = (command, host = 'claude', tool = 'Bash') => assessBoundary({ tool_name: tool, tool_input: { command }, cwd: 'C:/synthetic/ward' }, host, { identity: wardIdentity, repositoryIdentity: wardIdentity, environment: {} }) ? 'deny' : 'allow';
 
+// ---- Hermes Outlook guard ---------------------------------------------------------------------
+const hermesMailGuard = fileURLToPath(new URL('./hermes-mail-guard-adapter.mjs', import.meta.url));
+const mailGuard = (tool_name, tool_input) => spawnSync(process.execPath, [hermesMailGuard], {
+  input: JSON.stringify({ tool_name, tool_input }), encoding: 'utf8',
+});
+
+test('Hermes blocks saved-draft sends when the hook cannot verify the stored addresses', () => {
+  for (const server of ['outlook_local', 'outlook-local']) {
+    const result = mailGuard(`mcp__${server}__outlook_send_draft`, { draft_id: 'test-draft' });
+    assert.equal(result.status, 2, server);
+    assert.equal(JSON.parse(result.stdout).action, 'block', server);
+  }
+});
+
+test('Hermes still allows saving an unsent Outlook draft', () => {
+  const result = mailGuard('mcp__outlook_local__outlook_draft', { to: ['person@example.test'] });
+  assert.equal(result.status, 0);
+  assert.deepEqual(JSON.parse(result.stdout), {});
+});
+
 // ---- deletion guard: paths ---------------------------------------------------------------------
 test('ordinary file deletes inside a worktree pass; whole worktrees do not', () => {
   for (const [command, want, cwd] of [

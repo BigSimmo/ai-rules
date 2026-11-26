@@ -30,7 +30,13 @@ try {
       v => v && typeof v === 'object' && !Array.isArray(v),
     ) || {};
     const decision = mailDecision({ tool_name: toolName, tool_input: toolInput }, { refused: true });
-    if (decision && !decision.hard && /^mcp__outlook[-_]local__outlook_(?:send|send_draft|reply|forward)$/i.test(toolName)) {
+    // A saved draft's sender and recipients live in Outlook, not in the hook payload.
+    // Telegram approval cannot override the hard mail block, so fail closed on this route.
+    if (decision?.hard) {
+      block(decision.message);
+    } else if (/^mcp__outlook[-_]local__outlook_send_draft$/i.test(toolName)) {
+      block('Mail guardrail: this hook cannot verify the saved draft’s sender and recipients. Nothing was sent; leave the draft unsent.');
+    } else if (decision && /^mcp__outlook[-_]local__outlook_(?:send|reply|forward)$/i.test(toolName)) {
       process.stdout.write('{}\n');
     } else if (decision) {
       block(decision.message);
