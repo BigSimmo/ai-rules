@@ -88,6 +88,18 @@ needed), run `python test-subagent-sync.py`, then `sync.sh --codex-subagents` an
 Tool-specific notes (Codex's task-start script, Claude's model and Ward Flow notes, where each tool
 keeps its own memory) live outside the managed blocks in that tool's file; edit them there.
 
+### Publish an approved rule change to agents
+
+Cloud Hermes coordinates approved shared-rule releases from the canonical private `ai-rules` source. Hand off a change once with its source, revision, intended scope, and a sanitized summary. Keep platform and project settings in their native scope. Flag conflicting rules, uncertain authority, and unreachable targets in the rollout record.
+
+1. Stage the smallest change. Record its exact revision, affected targets and a sanitized summary. For a draft, an unassigned Paperclip Agent Ops issue may track review, but do not wake workers or label the draft active.
+2. After the required approval, preview routing with `publish --dry-run` as documented in `skills/paperclip-handoff/SKILL.md`. Check enrollment and explicit private visibility before sending each work item. Use a stable release and target key across transports, an exact approved reference, and verified included-cost routes. Use private Crosswalk when Paperclip is unavailable and non-delivery is confirmed. Stop on uncertain delivery, authorization failure, or integrity failure.
+3. Each affected owner checks the exact reference, applies the change through the supported native route, and reports evidence or a blocker. Record **notified**, **synced**, and **verified** separately. A matching installed copy and a fresh runtime observation need distinct receipts. Keep unsupported or missed targets pending with a reason, and send Josh one rollup.
+
+For a guarded cloud update, bind release approval and transaction confirmation to their exact records. Once the transaction reaches verified-pending, surface its exact confirmation and deadline to Josh through the existing route. After confirmation, check the retained copy and fresh loading for each affected runtime. Record rollback, absent fingerprints, and unsupported runtime checks separately. See `RULES-ROLLOUT.md` for the checker and Notion receipt.
+
+First canary: in a fresh session with the rule loaded, ask a read-only task that needs a known installed skill and enabled tool without naming either. Verify their actual calls. Then use a trivial prompt that needs neither, and a synthetic case where a useful tool would need access or approval the agent does not have. Expect no unnecessary calls and no protected action. Repeat per supported target before claiming ecosystem-wide adoption.
+
 ## Checking
 
 ```powershell
