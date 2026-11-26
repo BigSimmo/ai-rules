@@ -68,15 +68,17 @@ def contains_core(value, core):
     parts = [item.get("text", "") for message in value
              if isinstance(message, dict) and message.get("type") == "message"
              and message.get("role") in ("user", "developer")
-             for item in message.get("content", [])
+             and isinstance(message.get("content"), list)
+             for item in message["content"]
              if isinstance(item, dict) and item.get("type") == "input_text"]
-    parts = [part for part in parts if isinstance(part, str)]
+    parts = [part.replace("\r\n", "\n") for part in parts if isinstance(part, str)]
     blocks = [block for part in parts for block in re.findall(
-        r"<!-- BEGIN:josh-rules-core(?: [^>]+)? -->\s*(.*?)\s*<!-- END:josh-rules-core -->", part, re.S)]
+        r"^<!-- BEGIN:josh-rules-core(?: [^>\n]+)? -->\n(.*?)^<!-- END:josh-rules-core -->$",
+        part, re.S | re.M)]
     return (len(blocks) == 1
             and sum(part.count("<!-- BEGIN:josh-rules-core") for part in parts) == 1
             and sum(part.count("<!-- END:josh-rules-core") for part in parts) == 1
-            and blocks[0].strip() == core.strip())
+            and blocks[0] == core)
 
 
 def codex_loaded(core):
@@ -132,6 +134,8 @@ def collect():
                   for row in data.get("generation_checks", []) if Path(row.get("path", "")).parent == RULES}
     generated = all(generation.get(name) is True for name in
                     ("core.md", "working-rules.md", "curated-supermemory-saving.md", "cursor-user-rules.txt"))
+    if core.read_text(encoding="utf-8").rstrip("\n") + "\n" != core_text:
+        raise RuntimeError("Core changed during the rollout scan")
     return {
         "checked_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "core_sha256": fingerprint,

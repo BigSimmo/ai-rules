@@ -47,16 +47,13 @@ $release = @('--slug', "rules-$revision", '--title', 'Approved shared rule updat
 node $helper publish @release --dry-run --json
 ```
 
-A successful preview validates the plan and hashes files with LF line endings;
-it uses a built-in mock roster and does not contact Paperclip or wake agents.
-Check the target count and separately verify the exact live recipient names and
-routes in Agent Ops. Live publishing requires a reachable Paperclip API, the
-configured company ID and authorized agent credentials already provisioned on
-the PC. Do not copy or display credentials. Only after approval, guarded sync,
-and recipient checks, run `node $helper publish @release --json` from that same
-checkout. Record the returned parent issue and inspect it with
-`node $helper status <parent-issue-id> --json` (replace the placeholder).
-If the helper is unavailable, use the private fallback in the [rollout
+A successful preview validates the plan and file hashes using a mock roster.
+Verify the actual target names and routes separately in Agent Ops. The current
+helper omits explicit private visibility on both parent and child issue
+requests, so use it for previews only. After approval and guarded sync, send
+work items through the authorized Paperclip route only when private visibility
+can be set and read back. If that route is unavailable and no work item was
+delivered, use the private fallback in the [rollout
 procedure](../../README.md#publish-an-approved-rule-change-to-agents).
 
 ## 4. Mirror Tasks >24h to Notion `dot Task Ledger`

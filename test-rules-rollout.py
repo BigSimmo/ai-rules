@@ -1,11 +1,34 @@
 from pathlib import Path
 from runpy import run_path
+from subprocess import CompletedProcess
+from tempfile import TemporaryDirectory
 from unittest import TestCase, main
+from unittest.mock import patch
 
 rollout = run_path(str(Path(__file__).with_name("rules-rollout.py")))
 
 
 class RolloutTests(TestCase):
+    def test_shared_core_fits_the_standing_budget(self):
+        core = Path(__file__).with_name("core.md").read_text(encoding="utf-8")
+        self.assertLess(len(core), 5500)
+
+    def test_report_refuses_a_core_changed_during_probes(self):
+        collect = rollout["collect"]
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            core = root / "core.md"
+            core.write_text("Before\n", encoding="utf-8")
+
+            def change_during_probe(*_):
+                core.write_text("After\n", encoding="utf-8")
+                return CompletedProcess([], 3, "", "")
+
+            with patch.dict(collect.__globals__, {"RULES": root, "command": change_during_probe,
+                                                  "codex_loaded": lambda _: False}):
+                with self.assertRaisesRegex(RuntimeError, "Core changed during the rollout scan"):
+                    collect()
+
     def test_matching_file_and_current_runtime_are_distinct(self):
         row = rollout["local_row"]("Codex", {"matches_managed_source": True, "marker_matches": True})
         self.assertEqual(row[1:], ("Matches core", "Unverified", "Managed file check"))
@@ -29,6 +52,9 @@ class RolloutTests(TestCase):
         self.assertFalse(check([{"metadata": text}], "Current rules"))
         clone = dict(prompt, content=[{"type": "input_text", "text": text.replace("Current", "Old")}])
         self.assertFalse(check([prompt, clone], "Current rules"))
+        self.assertFalse(check([{"type": "message", "role": "user", "content": None}], "Current rules\n"))
+        indented = dict(prompt, content=[{"type": "input_text", "text": text.replace("Current", " Current")}])
+        self.assertFalse(check([indented], "Current rules\n"))
         self.assertFalse(check(["Current rules"], "Current rules"))
 
     def test_notion_refuses_manual_or_nested_pages(self):
