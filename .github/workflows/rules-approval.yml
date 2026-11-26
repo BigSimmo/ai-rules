@@ -5,8 +5,11 @@ name: Rules approval (plan Amendment 12)
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, edited]
+  pull_request_review:
+    types: [submitted, dismissed]
 permissions:
   contents: read
+  pull-requests: read
 jobs:
   rules-approval:
     runs-on: ubuntu-latest
@@ -25,6 +28,9 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           test -f check-rules-approval.py || { echo "BLOCKED: no gate on the base branch"; exit 1; }
           git fetch -q origin "$HEAD_SHA"   # read-only checkout token; the head is data only

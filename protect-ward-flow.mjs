@@ -487,8 +487,9 @@ const GUARD_LIST_FILE = () => `${HOME_FWD()}/Backups/claude-work/agent-estate/tr
 const GUARD_DIRS = () => [`${HOME_FWD()}/.claude/hooks`, `${HOME_FWD()}/.codex/hooks`,
   `${HOME_FWD()}/Backups/claude-work/agent-estate/tripwire`];
 const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/config.toml', 'ai-rules/core.md',
-  'ai-rules/global-rules.md', 'ai-rules/HOOKS.md', 'ai-rules/sync.sh', 'ai-rules/run-ward-shell-hook.mjs',
-  'ai-rules/ward-host-hooks.mjs', 'ai-rules/protect-ward-flow.mjs', 'ai-rules/guard-tripwire.ps1',
+  'ai-rules/global-rules.md', 'ai-rules/sync.sh', 'ai-rules/run-ward-shell-hook.mjs',
+  'ai-rules/ward-host-hooks.mjs', 'ai-rules/protect-ward-flow.mjs', 'ai-rules/shared-guard-adapter.mjs',
+  'ai-rules/hermes-mail-guard-adapter.mjs', 'ai-rules/guard-tripwire.ps1',
   'ai-rules/daily-rules-check.ps1', '.gemini/config/config.json', '.openclaw-windows-browser/openclaw.json',
   'AppData/Local/hermes/config.yaml', 'AppData/Local/hermes/hermes-agent/tools/file_tools_write_guards.py'];
 // Distinctive guard file names, recognised in a shell command even without a folder.
