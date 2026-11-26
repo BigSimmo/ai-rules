@@ -16,4 +16,4 @@ Decision list v1.0, 14 Nov 2026. The source is `hermes-profile.md` in the rules 
 
 **Memory.** Supermemory at its defaults, one container.
 
-**Delegation.** Skill `delegation`: workers never re-delegate; hand-offs state the goal, files/area and what "done" means; results state status, evidence and what was not done.
+**Delegation.** Skill `delegation`: keep your coordinator model, delegate only when it cuts total work, and pick the lightest capable helper model and reasoning effort for each subtask; leaf workers never re-delegate; hand-offs state the goal, files/area and what "done" means; results state status, evidence and what was not done.

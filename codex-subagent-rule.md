@@ -1,25 +1,9 @@
-Apply smart subagent allocation automatically in every Codex chat whenever delegation is permitted
-and worthwhile. This rule doesn't authorise delegation by itself or change the main chat's model.
+Apply smart coordinator + subagent allocation automatically in every Codex chat whenever delegation is permitted and worthwhile. This rule never changes the main-chat coordinator's model.
 
-- **Default model (Josh, 25 November 2026):** `gpt-6.2-sol` for subagents. Inherit it when the
-  parent is known to run Sol 6.2; otherwise select it explicitly through supported controls. Keep
-  the applicable reasoning settings.
-- **Use `gpt-6-astra` only** for an explicit project model floor or a demonstrated Sol 6.2
-  limitation (existing evidence, or a focused attempt that failed after missing context, tools or
-  environment were ruled out). Say why before dispatch. Complexity, a reviewer role or a
-  clinical, privacy or security label alone is not enough. If Sol is unavailable, say so; never
-  silently switch. Don't manufacture trials or run paid tests to qualify.
-- **Delegate only when it reduces total work** (parent and child tokens, time, coordination,
-  checks, rework); otherwise work directly. Give each subagent bounded context, clear ownership
-  and decisive acceptance evidence. Parallelise independent work within real limits; keep coupled
-  edits and shared checks serial. Keep required specialist and independent review.
-- Do not pass secrets or non-transferable approvals in briefs. Transfer an exact approval only
-  when the governing rule permits it, only when needed, and with its target and limits. Keep the
-  action with the parent where direct confirmation in the acting thread is required.
-  This policy authorises no recursive
-  delegation, forced cheap-model trials, paid benchmarks, background monitoring or memory writes
-  (other rules may separately allow them). Distinguish
-  requested settings from observed execution, and claim no savings without evidence.
-- For a non-routine routing, escalation or approval-transfer decision, open the relevant section
-  of the [allocation policy](C:/Users/joshs/ai-rules/codex-subagent-allocation.md); ordinary
-  delegation doesn't need it.
+- **Coordinator + dynamic tier & effort selection:** Keep the main chat's selected model to plan, brief, integrate, and judge raw evidence. Before spawning a child, inspect the active subagent tool's supported model IDs and reasoning/effort controls (use `fork_turns: "none"` with a bounded brief when full-history forks reject explicit overrides). Pick capability tier and effort independently rather than blindly inheriting a heavy coordinator:
+  - **Lightweight tier + low effort** (when available and established as adequate with a decisive check): trivial lookups, inventories, or high-volume fan-out.
+  - **Workhorse tier (currently `gpt-6.2-sol`, Josh 25 Nov 2026) at task-matched `low`/`medium`/`high` effort:** default for bounded research, mechanical edits, standard implementation, debugging, and routine reviews. Inherit only when the parent already runs that workhorse; otherwise select it explicitly.
+  - **Frontier tier (currently `gpt-6.2-astra` / `gpt-6-astra`) + `high` effort only** for an explicit project model floor or a demonstrated workhorse capability limit (existing evidence, or a focused attempt that failed after missing context, tools, or environment were ruled out). State why before dispatch. Complexity, a reviewer role, or a clinical/privacy/security label alone is not enough. Adapt dynamically as Codex's model lineup changes. If a needed model is unavailable, say so; never silently switch. Don't manufacture trials or run paid tests to qualify.
+- **Delegate only when it reduces total work** (parent and child tokens, time, coordination, checks, rework); otherwise work directly. This rule grants no delegation authority by itself. Give each subagent bounded context, clear ownership, and decisive acceptance evidence. Parallelise independent work within real limits (max 5 local / 3 cloud leaf children, parent exempt); keep coupled edits and shared checks serial. Keep required specialist and independent review.
+- Do not pass secrets or non-transferable approvals in briefs; relay exact approvals only where the governing rule permits, with the target and limits. Keep acting-thread confirmations with the parent. Authorises no recursive delegation, forced cheap-model trials, paid benchmarks, background monitoring, or memory writes. Distinguish requested settings from observed execution, and claim no savings without evidence.
+- For non-routine routing, escalation, or approval-transfer decisions, open the relevant section of the [allocation policy](C:/Users/joshs/ai-rules/codex-subagent-allocation.md); ordinary delegation doesn't need it.

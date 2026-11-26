@@ -67,16 +67,7 @@ mappings, including automatic Frontier choices for opinion, review, clinical/pri
 labels, architecture, specification writing, unknown-cause debugging or multi-agent synthesis.
 Those tasks retain all applicable safety, specialist and independent-review gates.
 
-Choose `gpt-6-astra` only when a higher-priority requirement or explicit applicable project
-model floor requires it, or concrete evidence demonstrates that Sol 6.2 cannot meet the
-particular acceptance criterion. Evidence may be an existing relevant capability limitation
-or a failed, focused Sol attempt after ruling out missing context, specification, tools,
-environment and verification problems. State the limitation and why Astra is necessary for
-this specific next step before dispatch. Generic complexity, importance, uncertainty,
-reviewer role, a domain label or a failed tool call is insufficient. Do not manufacture a
-failed trial, repeat an already-established limitation or run a paid benchmark to qualify.
-If the evidence is insufficient, improve the brief/checks and continue with Sol 6.2; if a
-mandatory capability is unavailable, preserve progress and report the exact blocker.
+Choose `gpt-6.2-astra` / `gpt-6-astra` (or the current frontier tier exposed by the subagent tool) only when a higher-priority requirement or explicit applicable project model floor requires it, or concrete evidence demonstrates that Sol 6.2 (or the active workhorse) cannot meet the particular acceptance criterion. Evidence may be an existing relevant capability limitation or a failed, focused workhorse attempt after ruling out missing context, specification, tools, environment and verification problems. State the limitation and why the frontier tier is necessary for this specific next step before dispatch. Generic complexity, importance, uncertainty, reviewer role, a domain label or a failed tool call is insufficient. Do not manufacture a failed trial, repeat an already-established limitation or run a paid benchmark to qualify. As Codex's supported lineup evolves, inspect the live subagent schema and map lightweight / workhorse / frontier tiers dynamically under these same necessity and independent-effort rules. If the evidence is insufficient, improve the brief/checks and continue with the workhorse; if a mandatory capability is unavailable, preserve progress and report the exact blocker.
 
 Smaller supported models remain eligible where existing evidence establishes adequate
 capability and a decisive check; do not create extra trial runs merely to select one.
