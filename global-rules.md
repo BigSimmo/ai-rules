@@ -48,7 +48,7 @@ Josh, and **cloud Hermes (Insurgent Hologram), his master controller**. Cloud He
 Skip all Supermemory calls in temporary, incognito or off-the-record chats, and keep opted-out text out of later captures. In regular chats, filter private content before search and save, using the existing memory route. For a gap, look up the subject in its verified space and check the source. For current decisions, check dates, scope, replacements and the owning source; for a missing reference, find its source document. On "Lesson:", a no to your last step, or a repeated instruction: fix the work, add Josh's exact words (no patient or work-mail text) to Crosswalk `lessons` and carry on without asking. Reusable prompts (`/store-prompt`): `prompt-library` skill, else working rules 7.
 
 ## Changing these rules
-When Josh changes standing agent rules anywhere, send one sanitized handoff to Cloud Hermes. Record shared intent in private `ai-rules`; keep platform-only changes local. Cloud Hermes delegates approved shared updates to affected agent owners via Paperclip (Crosswalk fallback), tracks verification, and never bypasses approval. See the rules README.
+When Josh says "make this a rule", edit `C:/Users/joshs/ai-rules/global-rules.md`, run PowerShell `& 'C:/Program Files/Git/bin/bash.exe' C:/Users/joshs/ai-rules/sync.sh`, then repeat with `--check`.
 <!-- END:global-rules-core -->
 
 <!-- BEGIN:global-rules-detail -->
