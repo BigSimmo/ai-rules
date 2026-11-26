@@ -19,8 +19,9 @@ const AGENT_ADDRESS = /^\d{4}-?\d{4}-?\d{4}-?\d{4}@crosswalk\.to$/i;
 const SLUG_DELETE = new RegExp(`^${MAIL_TOOLKIT}_.*(DELETE|TRASH|PURGE)`, 'i');
 const SLUG_DRAFT = /DRAFT|LABEL|UNTRASH/i; // not mail deletes (lane Q review)
 const NAME_DELETE = /(batch_?delete|delete|trash|purge|empty)_?(e?mails?|messages?|threads?|folder|mailbox)?$|(delete|trash)_(e?mail|message|thread)/i;
-// Lane U gap 2 (Josh's hard line, decision 103): nothing to or from WA Health, whatever the mode or approval.
+// A send that names a WA Health address anywhere (recipient, sender, copy, or Exchange DN) is refused outright: no approval can allow it.
 const WORK_DOMAIN = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b/i;
+const EXCHANGE_DN = /\/o=/i;
 
 function* walk(value) {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -89,11 +90,17 @@ export function mailMessage(reasons, refused) {
 /** Decision for a raw hook payload: null, or { reasons, message }. Throws only on a bug (the caller fails closed). */
 export function mailDecision(payload, { refused = false } = {}) {
   if (!payload || typeof payload !== 'object') return null;
+  const toolName = String(payload.tool_name ?? payload.toolName ?? '');
   const input = payload.tool_input ?? payload.toolInput;
-  const reasons = mailReasons(payload.tool_name ?? payload.toolName ?? '', input);
+  const reasons = mailReasons(toolName, input);
   if (!reasons.length) return null;
-  // A send that names a WA Health address anywhere (recipient, sender, copy) is refused outright: no approval can allow it.
-  if (reasons.some(r => !/deletes or trashes/.test(r)) && WORK_DOMAIN.test(JSON.stringify(input ?? {})))
+  const serialized = JSON.stringify(input ?? {});
+  const isOutlookLocal = /^mcp__outlook[-_]local__/i.test(toolName);
+  // A send that names a WA Health address anywhere (recipient, sender, copy, or Exchange DN on outlook_local) is refused outright: no approval can allow it.
+  if (
+    reasons.some(r => !/deletes or trashes/.test(r)) &&
+    (WORK_DOMAIN.test(serialized) || (isOutlookLocal && EXCHANGE_DN.test(serialized)))
+  )
     return { reasons, hard: true, message: 'Mail guardrail: this ' + reasons[0] + ' and names a WA Health address. ' +
       "Josh's hard line: nothing is ever sent to WA Health or from his WA Health mailbox, so it is refused and cannot be approved. Tell Josh; do not retry." };
   return { reasons, message: mailMessage(reasons, refused) };

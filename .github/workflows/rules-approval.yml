@@ -1,30 +1,41 @@
 name: Rules approval (plan Amendment 12)
-# pull_request_target: this workflow file and the gate script always come from the BASE branch, so a pull request
-# cannot change or remove the gate that judges it. The pull request's head is fetched only as data for `git diff`;
-# nothing from the head is ever run. No secrets; the checkout token is read-only (contents: read).
+# pull_request_target + workflow_run: this workflow file and the gate script always execute from the BASE/default
+# branch (`main`), never from an unmerged PR ref — even when re-evaluated after a submitted or dismissed review
+# (via the zero-permission `Rules approval review event` relay). The PR head commit is fetched only as data for
+# `git diff`; nothing from the PR head is ever executed. Tokens have read-only permissions (`contents: read`,
+# `pull-requests: read`).
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, edited]
+  workflow_run:
+    workflows: ["Rules approval review event"]
+    types: [completed]
 permissions:
   contents: read
+  pull-requests: read
 jobs:
   rules-approval:
+    if: github.event_name == 'pull_request_target' || github.event.workflow_run.event == 'pull_request_review'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.sha || github.sha }}
           fetch-depth: 0
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Rule text and hard-line guards need Josh's recorded approval
         env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           test -f check-rules-approval.py || { echo "BLOCKED: no gate on the base branch"; exit 1; }
           git fetch -q origin "$HEAD_SHA"   # read-only checkout token; the head is data only

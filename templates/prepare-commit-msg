@@ -1,0 +1,11 @@
+#!/bin/sh
+# [R59] Optional git hook: adds an "Agent:" trailer to every commit message. No GitHub access, no network.
+# Install per repo (copy, do not symlink):  cp templates/prepare-commit-msg .git/hooks/prepare-commit-msg
+# Set AGENT_NAME (e.g. codex, claude, antigravity, hermes) in the session; falls back to "unknown-agent".
+# Never blocks a commit: every failure path exits 0.
+MSG_FILE="$1"
+[ -n "$MSG_FILE" ] && [ -f "$MSG_FILE" ] || exit 0
+AGENT="${AGENT_NAME:-unknown-agent}"
+grep -q '^Agent: ' "$MSG_FILE" 2>/dev/null && exit 0
+printf '\nAgent: %s\n' "$AGENT" >> "$MSG_FILE" 2>/dev/null
+exit 0

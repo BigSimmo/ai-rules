@@ -26,3 +26,8 @@ skill::vllm::name-differs-from-folder
 skill::audiocraft::name-differs-from-folder
 skill::segment-anything::name-differs-from-folder
 skill::lm-evaluation-harness::name-differs-from-folder
+# 25 Nov 2026 (phase 2 pkg 1): historical or retired-tool references that are intentionally kept
+HOOKS.md::C:/Users/joshs/.shellular/hooks/shellular-notify.mjs
+README-history.md::~/.trae/user_rules/josh-shared-core.md
+README-history.md::~/.trae/user_rules
+README-history.md::C:/Users/joshs/.commandcode/AGENTS.md

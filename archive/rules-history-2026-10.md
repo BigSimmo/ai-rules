@@ -126,4 +126,7 @@ Josh approved carrying out R1-R8 in task01a1a13b-64fa-72d1-8485-b63c0fdf6a91. Ad
 
 - 21 November 2026: Added temporary-chat exclusion before Supermemory requests and a portable retrieval rule for cloud coding agents.
 
+- 25 November 2026: Josh selected Sol 6.2 for the Codex routine model preference and default subagent route. The desktop selection and task-specific reasoning levels still take precedence.
+
+- 26 November 2026: Proposed automatic use of helpful approved capabilities and an evidence-based Paperclip release workflow.
 - 26 November 2026: Josh requested universal smart coordinator and model-agnostic subagent allocation across all PC agents and rules. Updated shared core/detail rules, Codex/Claude/Antigravity/Grok/Copilot/Hermes/Paperclip guidance, and the synced smart-agent-allocation skill so coordinators keep their selected model and dynamically pick the lightest adequate child model tier and effort exposed by each tool.
