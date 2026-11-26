@@ -8,4 +8,6 @@ Run `python -B rules-rollout.py` for current machine-readable status. The checke
 
 The existing Windows estate status task can run `pythonw.exe -B rules-rollout.py --notion-page <approved-generated-page-id>` as a second action. This uses the existing Notion bridge and updates one generated page underneath Rules. It confirms the page's marker before replacing its content and reads back the exact new receipt. Keep the existing action and trigger. The live rules and authority remain in their existing sources.
 
+The task runs under Josh's signed-in Windows session and starts when available. Record a manual trigger and the next automatic run separately. A cloud observation applies at the displayed scan time. The cloud checker rejects snapshots over 60 minutes old.
+
 For an approved revision, use Paperclip on its existing authenticated route and private Crosswalk as its fallback. Tell each affected owner where to obtain the exact revision. Ask for a native receipt only on surfaces that cannot provide one automatically. Track one overall result and record failures that need attention.
