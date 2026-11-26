@@ -30,8 +30,13 @@ try {
       v => v && typeof v === 'object' && !Array.isArray(v),
     ) || {};
     const decision = mailDecision({ tool_name: toolName, tool_input: toolInput }, { refused: true });
-    if (decision) block(decision.message);
-    else process.stdout.write('{}\n');
+    if (decision && !decision.hard && /^mcp__outlook[-_]local__outlook_(?:send|send_draft|reply|forward)$/i.test(toolName)) {
+      process.stdout.write('{}\n');
+    } else if (decision) {
+      block(decision.message);
+    } else {
+      process.stdout.write('{}\n');
+    }
   }
 } catch (error) {
   try { process.stderr.write(`${CRASH} (${String(error?.message ?? error).slice(0, 200)})\n`); } catch {}
