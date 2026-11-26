@@ -88,6 +88,16 @@ needed), run `python test-subagent-sync.py`, then `sync.sh --codex-subagents` an
 Tool-specific notes (Codex's task-start script, Claude's model and Ward Flow notes, where each tool
 keeps its own memory) live outside the managed blocks in that tool's file; edit them there.
 
+### Publish an approved rule change to agents
+
+When Josh asks to make or change a rule, Cloud Hermes coordinates this workflow. Use the canonical private `ai-rules` source and the existing review and sync instructions above. A Paperclip ticket is not approval and does not install anything.
+
+1. Stage the smallest change. Record its exact revision, affected targets and a sanitized summary. For a draft, an unassigned Paperclip Agent Ops issue may track review, but do not wake workers or label the draft active.
+2. After the required approval and sync, use the existing Paperclip broadcast helper documented in `skills/paperclip-handoff/SKILL.md`. Preview with `publish --dry-run`; target only affected, authorized agents and use a stable slug tied to the revision. Use verified included-cost routes only. Send a short summary, approved reference and file hashes, not the rule text or sensitive data. If Paperclip is unavailable, use the existing private Crosswalk board for affected targets only; reconcile an uncertain Paperclip send before retrying on either route.
+3. Record per target: **notified** (delivery evidence), **synced** (live file/version evidence), and **verified** (fresh session observes the expected behavior). Keep unsupported or missed targets pending with a reason; do not count an ACK, issue closure or a staged file as a behavior check. Report one rollup to Josh rather than one message per agent.
+
+First canary: in a fresh session with the rule loaded, ask a read-only task that needs a known installed skill and enabled tool without naming either. Verify their actual calls. Then use a trivial prompt that needs neither, and a synthetic case where a useful tool would need access or approval the agent does not have. Expect no unnecessary calls and no protected action. Repeat per supported target before claiming ecosystem-wide adoption.
+
 ## Checking
 
 ```powershell
