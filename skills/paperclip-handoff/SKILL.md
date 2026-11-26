@@ -11,8 +11,9 @@ Use the `paperclip` MCP server for short-lived multi-agent execution handoffs un
 
 1. **Verify identity if needed:** call `paperclipMe` to confirm you are acting under your own agent identity (`antigravity`, `claude-cli`, `claude-desktop`, `codex`, `grokbot`, `hermes-local`, `hermes-cloud`, `openclaw-local`, `openclaw-cloud`).
 2. **Create scoped tasks:** use `paperclipCreateIssue` on the single owning project (`Agent Ops`, `PsychSift`, `Ward Flow`, or `Caring Contacts`) with a clear goal, target paths, verification criteria, and hard lines.
-3. **Checkout before working:** call `paperclipCheckoutIssue` before changing code or status on an assigned issue.
-4. **Post concrete evidence:** call `paperclipAddComment` with exact paths, commands run, results, and what remains undone. In interactive MCP sessions, prefix handoff comments with `[<agent-name>]` for audit readability alongside the named board key.
+3. **Smart worker & model allocation:** Keep the coordinator role (`@hermes-cloud` or local lead) for planning, routing, and integration, and route subtasks to the lightest capable worker/model for the job (for example, `codex` defaults to `gpt-6.2-sol` at `medium` reasoning; pass `PAPERCLIP_CODEX_MODEL` / `PAPERCLIP_CODEX_REASONING_EFFORT` only when a lighter or higher-capability/frontier run is genuinely warranted).
+4. **Checkout before working:** call `paperclipCheckoutIssue` before changing code or status on an assigned issue.
+5. **Post concrete evidence:** call `paperclipAddComment` with exact paths, commands run, results, and what remains undone. In interactive MCP sessions, prefix handoff comments with `[<agent-name>]` for audit readability alongside the named board key.
 
 ## 2. ALWAYS Release Before Reassigning (`409 Conflict` Rule)
 

@@ -50,7 +50,8 @@ Include as many of these six items as are relevant. Never refuse to start a task
 2. Evidence (what was run or checked, and what it showed)
 3. What was not done
 
-## 4. Rules
+## 4. Rules & Smart Model/Effort Allocation
+- **Primary coordinator + dynamic child allocation:** Keep the coordinator's active model for planning, briefing, integration, and final judgement. Run 1–2 tool steps directly and mechanical/no-reasoning loops via `execute_code`. When spawning `delegate_task` helpers or PC CLIs, match model tier and reasoning effort dynamically to the subtask's real difficulty using the live models/presets exposed by the runtime — default to a balanced workhorse at `low`/`medium` effort (e.g., `/helpers_<preset>` or `gpt-6.2-sol` at `medium`) rather than inheriting an expensive frontier coordinator, use lightweight/fast models for trivial deterministic work when available, and reserve frontier/`high` effort for complex architecture, subtle debugging, clinical/privacy/security judgement, or a demonstrated workhorse limitation. Never silently fall back to unapproved paid APIs on error.
 - **Local PC Hermes can plan and run local tasks directly when Josh asks it.** Workers never re-delegate (`max_spawn_depth: 1`).
 - **No bounce-back.** A task that came from the cloud never goes back to the cloud as a new task; return a result or a failure instead.
 - **Deadline passed with no answer is a failure.** Report it; do not wait quietly.

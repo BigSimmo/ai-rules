@@ -99,7 +99,23 @@
         ".gemini/config/skills/paperclip-handoff/SKILL.md",
         ".grok/skills/paperclip-handoff/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "c86deed8c9893920debf3e2aed2c083164b410830df2e642c8d03d743549e761"
+      ]
+    },
+    {
+      "name": "smart-agent-allocation",
+      "source": "skills/smart-agent-allocation/SKILL.md",
+      "targets": [
+        ".agents/skills/smart-agent-allocation/SKILL.md",
+        ".claude/skills/smart-agent-allocation/SKILL.md",
+        ".codex/skills/smart-agent-allocation/SKILL.md",
+        ".gemini/config/skills/smart-agent-allocation/SKILL.md",
+        ".grok/skills/smart-agent-allocation/SKILL.md"
+      ],
+      "known_previous_sha256": [
+        "153f8a17b842f54b7ed8f55aebd04b702b5ab7bf8c8d9e5d7e08e7486632305e"
+      ]
     }
   ]
 }

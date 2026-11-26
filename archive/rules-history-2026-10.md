@@ -125,3 +125,5 @@ Josh approved carrying out R1-R8 in task01a1a13b-64fa-72d1-8485-b63c0fdf6a91. Ad
 - 21 November 2026: Josh approved shared retrieval guidance. Look up the subject or topic key in the verified project, check dates and replacements against the owning source, and open source documents when extracted recall misses a reference.
 
 - 21 November 2026: Added temporary-chat exclusion before Supermemory requests and a portable retrieval rule for cloud coding agents.
+
+- 26 November 2026: Josh requested universal smart coordinator and model-agnostic subagent allocation across all PC agents and rules. Updated shared core/detail rules, Codex/Claude/Antigravity/Grok/Copilot/Hermes/Paperclip guidance, and the synced smart-agent-allocation skill so coordinators keep their selected model and dynamically pick the lightest adequate child model tier and effort exposed by each tool.
