@@ -9,7 +9,8 @@
         ".agents/skills/supermemory-context/SKILL.md",
         ".claude/skills/supermemory-context/SKILL.md",
         ".codex/skills/supermemory-context/SKILL.md",
-        ".gemini/config/skills/supermemory-context/SKILL.md"
+        ".gemini/config/skills/supermemory-context/SKILL.md",
+        ".grok/skills/supermemory-context/SKILL.md"
       ],
       "known_previous_sha256": [
         "4c0b88d1169433f797829def47858655aece49c9f665679b02d9324265fedde3"
@@ -20,7 +21,8 @@
       "source": "skills/archive/SKILL.md",
       "targets": [
         ".claude/skills/archive/SKILL.md",
-        ".codex/skills/archive/SKILL.md"
+        ".codex/skills/archive/SKILL.md",
+        ".grok/skills/archive/SKILL.md"
       ],
       "known_previous_sha256": []
     },
@@ -31,10 +33,12 @@
         ".agents/skills/remember/SKILL.md",
         ".claude/skills/remember/SKILL.md",
         ".gemini/config/skills/remember/SKILL.md",
+        ".grok/skills/remember/SKILL.md",
         "hermes-cloud-mirror/skills/remember/SKILL.md"
       ],
       "known_previous_sha256": [
-        "6668a2b44a242603e8920a702e8e2ac2f6cbfe716a158319bf4c1b5ccfcb3451"
+        "6668a2b44a242603e8920a702e8e2ac2f6cbfe716a158319bf4c1b5ccfcb3451",
+        "e19638a8fc5c9cc534ef5c3f5cd40a3f6d6c741befb441d9aceb19bf6790c676"
       ]
     },
     {
@@ -45,7 +49,8 @@
       ],
       "known_previous_sha256": [
         "6668a2b44a242603e8920a702e8e2ac2f6cbfe716a158319bf4c1b5ccfcb3451",
-        "7369c0912ff384a7130b7b374e41c20d54530f06d52281f79090ac71f7bae0c9"
+        "7369c0912ff384a7130b7b374e41c20d54530f06d52281f79090ac71f7bae0c9",
+        "d9f4aec1f73ab9b97ac8fd29c88b121ac8e1c84a7e55159619a4491780234e5c"
       ],
       "note": "Codex-only $remember v4 (explicit invocation only), written in Josh's Local Codex chat 23 Nov 2026 21:04 and adopted as an intentional override (lane B, Josh: 'Go ahead with all recommendations'). Other agents keep skills/remember."
     },
@@ -65,10 +70,12 @@
         ".claude/skills/remember/references/batch-export-runner.md",
         ".codex/skills/remember/references/batch-export-runner.md",
         ".gemini/config/skills/remember/references/batch-export-runner.md",
+        ".grok/skills/remember/references/batch-export-runner.md",
         "hermes-cloud-mirror/skills/remember/references/batch-export-runner.md"
       ],
       "known_previous_sha256": [
-        "dbfe9f170fc89cd8562c6c536548af263b80d89455a8e197927bc688297917a6"
+        "dbfe9f170fc89cd8562c6c536548af263b80d89455a8e197927bc688297917a6",
+        "eb7ffdae8fad7c4ace1db9362fb3f4f37264b71f66b54679471fde5f1301a664"
       ]
     },
     {
@@ -81,6 +88,18 @@
       "known_previous_sha256": [
         "49057f9ec4173e60c06789958125d3f445b31d1f9062e9f3361eb71275a06fb2"
       ]
+    },
+    {
+      "name": "paperclip-handoff",
+      "source": "skills/paperclip-handoff/SKILL.md",
+      "targets": [
+        ".agents/skills/paperclip-handoff/SKILL.md",
+        ".claude/skills/paperclip-handoff/SKILL.md",
+        ".codex/skills/paperclip-handoff/SKILL.md",
+        ".gemini/config/skills/paperclip-handoff/SKILL.md",
+        ".grok/skills/paperclip-handoff/SKILL.md"
+      ],
+      "known_previous_sha256": []
     }
   ]
 }

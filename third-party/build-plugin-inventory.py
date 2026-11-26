@@ -129,7 +129,26 @@ skills("Grok CLI", H / ".grok/skills")
 # ---- Antigravity / Gemini
 gs = jload(H / ".gemini/settings.json") or {}
 for k in (gs.get("mcpServers") or {}):
-    add("Antigravity", "mcp", k, ".gemini/settings.json", "", "true")
+    add("Antigravity", "mcp", nm(k), ".gemini/settings.json", "", "true")
+gmc = jload(H / ".gemini/config/mcp_config.json") or {}
+for k, v in (gmc.get("mcpServers") or {}).items():
+    if isinstance(v, dict) and v.get("disabled") is True:
+        continue
+    add("Antigravity", "mcp", nm(k), ".gemini/config/mcp_config.json", "", "true")
+gp = H / ".gemini/config/plugins"
+if gp.is_dir():
+    for d in sorted(gp.iterdir()):
+        if d.is_dir() and not d.name.startswith("."):
+            pj = jload(d / "plugin.json") or {}
+            ver = nm(pj.get("version", "")) if isinstance(pj, dict) and pj.get("version") else ""
+            add("Antigravity", "plugin", d.name, ".gemini/config/plugins", ver, "true")
+            pm = jload(d / "mcp_config.json") or {}
+            for mk, mv in (pm.get("mcpServers") or {}).items():
+                if isinstance(mv, dict) and mv.get("disabled") is True:
+                    continue
+                add("Antigravity", "mcp", nm(mk), f".gemini/config/plugins/{d.name}/mcp_config.json", ver, "true")
+            skills("Antigravity", d / "skills")
+skills("Antigravity", H / ".gemini/config/skills")
 skills("Antigravity", H / ".gemini/antigravity/skills")
 
 # ---- Hermes local: key names only
