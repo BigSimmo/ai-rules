@@ -7,7 +7,7 @@
 // is refused. Any failure refuses too (fail closed). Non-shell tools pass untouched.
 //
 // Phase 2 / Pkg 1 (25 Nov 2026) changes vs the 22 Nov vendored copy:
-//  - boundary pre-filter was /push|.../ (matched "pushd", "pushover", file names); now /\bgit\s+push\b|\bgh\b|railway|supabase/i.
+//  - boundary pre-filter was /push|.../ (matched "pushd", "pushover", file names); now /\bpush\b|\bgh\b|railway|supabase/i (preserves `git -C ... push`).
 //  - shared-guard.log rotates once it passes 512 KB (kept as shared-guard.log.1, one generation).
 import { readFileSync, appendFileSync, statSync, renameSync } from 'node:fs';
 // Hosts: hermes and openclaw share the {"action":"block"} output; antigravity uses {"decision":"deny"}.
@@ -63,7 +63,7 @@ try {
         const rawShaped = JSON.stringify(shaped);
         reason = protectDecision(rawShaped) || guardFileDecision(rawShaped)?.reason?.replace('Guard files change only',
           'This agent cannot ask from a hook, so this is refused. Tell Josh what you wanted to change. Guard files change only') || null;
-        if (!reason && /\bgit\s+push\b|\bgh\b|railway|supabase/i.test(command)) reason = assessBoundary(shaped, 'codex', {}) || null;
+        if (!reason && /\bpush\b|\bgh\b|railway|supabase/i.test(command)) reason = assessBoundary(shaped, 'codex', {}) || null;
         if (reason) break;
       }
       if (reason) refuse(reason); else receipt('allow');

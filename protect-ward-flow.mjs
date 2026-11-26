@@ -344,11 +344,18 @@ export function protectDecision(raw) {
   // deleting or moving word. Before this, a search of Backups and an unrelated `Remove-Item` elsewhere in
   // the command were blocked together. Structured tools and the tool's own folder keep the whole-text rule.
   if (toolCwd && anyLine(toolCwd, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
-  // 26 Nov 2026 (Josh's yes, lane C1): a `git apply`/`git am` diff that deletes or renames a file and names a
-  // protected root (the rule master) is a deletion of it. The per-statement check misses this because the
-  // `deleted file mode` line and the `diff --git a/global-rules.md` line are separate statements.
-  if (!structured && anyLine(scanForStructure, /^\s*(?:deleted file mode|rename (?:from|to))\s/) &&
-      /git\s+(?:apply|am)\b/.test(gitNormalised) && PROTECTED.test(scanForStructure)) return PROTECTED_REASON + OVERRIDE_NOTE;
+  // 26 Nov 2026 (Josh's yes, lane C1 + PR #121 Codex P2 fix): check each `git apply`/`git am` diff entry's
+  // own header and deletion/rename lines together so unrelated patch-body text in another entry cannot trigger a false block.
+  if (!structured && /git\s+(?:apply|am)\b/.test(gitNormalised)) {
+    let curHeader = '';
+    for (const ln of lines(scanForStructure)) {
+      if (/^diff\s+--git\s+/i.test(ln)) { curHeader = ln; continue; }
+      if (/^(?:---\s+a\/|\+\+\+\s+b\/)/.test(ln)) { curHeader += '\n' + ln; continue; }
+      if (/^\s*(?:deleted file mode|rename (?:from|to))\s/.test(ln) && PROTECTED.test(curHeader + '\n' + ln)) {
+        return PROTECTED_REASON + OVERRIDE_NOTE;
+      }
+    }
+  }
   if (structured || archiveSource !== null) {
     const named = [archiveSource ?? commandText, archiveSource ?? gitNormalised].join('\n');
     if (anyLine(named, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
