@@ -125,3 +125,5 @@ Josh approved carrying out R1-R8 in task01a1a13b-64fa-72d1-8485-b63c0fdf6a91. Ad
 - 21 November 2026: Josh approved shared retrieval guidance. Look up the subject or topic key in the verified project, check dates and replacements against the owning source, and open source documents when extracted recall misses a reference.
 
 - 21 November 2026: Added temporary-chat exclusion before Supermemory requests and a portable retrieval rule for cloud coding agents.
+
+- 25 November 2026: Josh selected Sol 6.2 for the Codex routine model preference and default subagent route. The desktop selection and task-specific reasoning levels still take precedence.

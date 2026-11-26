@@ -1,10 +1,10 @@
 Apply smart subagent allocation automatically in every Codex chat whenever delegation is permitted
 and worthwhile. This rule doesn't authorise delegation by itself or change the main chat's model.
 
-- **Default model (Josh, 21 October 2026):** `gpt-6.1-sol` for subagents. Inherit it when the
-  parent is known to run Sol 6.1; otherwise select it explicitly through supported controls. Keep
+- **Default model (Josh, 25 November 2026):** `gpt-6.2-sol` for subagents. Inherit it when the
+  parent is known to run Sol 6.2; otherwise select it explicitly through supported controls. Keep
   the applicable reasoning settings.
-- **Use `gpt-6-astra` only** for an explicit project model floor or a demonstrated Sol 6.1
+- **Use `gpt-6-astra` only** for an explicit project model floor or a demonstrated Sol 6.2
   limitation (existing evidence, or a focused attempt that failed after missing context, tools or
   environment were ruled out). Say why before dispatch. Complexity, a reviewer role or a
   clinical, privacy or security label alone is not enough. If Sol is unavailable, say so; never
