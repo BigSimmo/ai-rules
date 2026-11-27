@@ -132,6 +132,20 @@
         "hermes-cloud-mirror/skills/adversarial-review/SKILL.md"
       ],
       "known_previous_sha256": []
+    },
+    {
+      "name": "auto-capabilities",
+      "source": "skills/auto-capabilities/SKILL.md",
+      "targets": [
+        ".agents/skills/auto-capabilities/SKILL.md",
+        ".claude/skills/auto-capabilities/SKILL.md",
+        ".codex/skills/auto-capabilities/SKILL.md",
+        ".gemini/config/skills/auto-capabilities/SKILL.md",
+        ".grok/skills/auto-capabilities/SKILL.md",
+        "AppData/Local/hermes/skills/auto-capabilities/SKILL.md",
+        "hermes-cloud-mirror/skills/auto-capabilities/SKILL.md"
+      ],
+      "known_previous_sha256": []
     }
   ]
 }
