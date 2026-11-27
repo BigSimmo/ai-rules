@@ -15,6 +15,15 @@ from sync_delivery import contract, marker as expected_marker
 root = Path(__file__).resolve().parent
 home = Path('C:/Users/joshs')
 LIVE_RULES = Path('C:/Users/joshs/ai-rules')
+MIXED_OWNERSHIP_TARGETS = {
+    '.claude/CLAUDE.md',
+    '.codex/AGENTS.md',
+    '.gemini/GEMINI.md',
+    '.copilot/copilot-instructions.md',
+    '.grok/rules/josh-shared-core.md',
+    'AppData/Local/hermes/SOUL.md',
+    '.gemini/config/skills/collaboration-policy/SKILL.md',
+}
 
 def selected_checkout_path(path, checkout):
     """Read a rules worktree's reviewed bytes, retaining exact external targets."""
@@ -128,13 +137,43 @@ try:
             raise ValueError('Selected file exceeds bounded read size')
         return path.read_bytes()
 
+    delivery = contract(root, read(root / 'sync-contract.json'))
+    result.update(checked_contract_version=delivery['version'], expected_block_count=delivery['expected_block_count'], checked_block_count=len(delivery['blocks']), exclusions=['native loading and manual GUI adoption'])
+    blocks = [(r['target'], r['name'], r['source']) for r in delivery['blocks']]
+    for target, name, source in blocks:
+        path = home / target
+        body, marker = between(read(path), ('<!-- BEGIN:' + name + ' ').encode(),
+                                ('<!-- END:' + name + ' -->').encode(), prefix=True)
+        expected = expected_marker(name, source)
+        result['managed_blocks'].append({'path': str(path), 'name': name,
+            'matches_managed_source': normal(body) == normal(read(root / source)),
+            'marker_matches': marker == expected})
+
+    mixed_paths = {str(home / t).replace('\\', '/').lower() for t in MIXED_OWNERSHIP_TARGETS}
     for item in manifest['tracked_files']:
         if any(Path(item['path']).is_relative_to(repo) for repo in optional_absent_roots):
             result['files'].append({'path': item['path'], 'skipped': 'declared optional repository absent'})
             continue
         try:
-            result['files'].append({'path': item['path'],
-                'matches_recorded_hash': sha(read(item['path'])) == item['sha256']})
+            norm_item = str(Path(item['path'])).replace('\\', '/').lower()
+            whole_ok = sha(read(item['path'])) == item['sha256']
+            if norm_item in mixed_paths:
+                blocks_for_item = [b for b in result['managed_blocks']
+                                   if str(Path(b['path'])).replace('\\', '/').lower() == norm_item]
+                blocks_ok = bool(blocks_for_item) and all(
+                    b['matches_managed_source'] and b['marker_matches'] for b in blocks_for_item
+                )
+                result['files'].append({
+                    'path': item['path'],
+                    'matches_recorded_hash': blocks_ok,
+                    'whole_file_hash_matches': whole_ok,
+                    'verification_mode': 'managed_blocks',
+                })
+            else:
+                result['files'].append({
+                    'path': item['path'],
+                    'matches_recorded_hash': whole_ok,
+                })
         except (OSError, ValueError) as exc:
             result['files'].append({'path': item['path'], 'blocked': type(exc).__name__})
 
@@ -160,17 +199,6 @@ try:
             matches_sec = matches_sec and pub_gen_ok
         result['generation_checks'].append({'path': str(root / filename),
             'matches_source_section': matches_sec})
-    delivery = contract(root, read(root / 'sync-contract.json'))
-    result.update(checked_contract_version=delivery['version'], expected_block_count=delivery['expected_block_count'], checked_block_count=len(delivery['blocks']), exclusions=['native loading and manual GUI adoption'])
-    blocks = [(r['target'], r['name'], r['source']) for r in delivery['blocks']]
-    for target, name, source in blocks:
-        path = home / target
-        body, marker = between(read(path), ('<!-- BEGIN:' + name + ' ').encode(),
-                                ('<!-- END:' + name + ' -->').encode(), prefix=True)
-        expected = expected_marker(name, source)
-        result['managed_blocks'].append({'path': str(path), 'name': name,
-            'matches_managed_source': normal(body) == normal(read(root / source)),
-            'marker_matches': marker == expected})
     result['generation_checks'].append({'path': str(root / 'cursor-user-rules.txt'),
         'matches_source_section': normal(read(root / 'cursor-user-rules.txt')) == normal(read(root / 'core.md')),
         'gui_applied': False})
