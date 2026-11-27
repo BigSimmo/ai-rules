@@ -330,23 +330,37 @@ try {
     $corePath = Join-Path $tempWorktree 'core.md'
     $coreSha = Get-NormalizedTextSha256Hex -Path $corePath
     if ($IncludeCloud) {
-        $cloudInfo = [ordered]@{ route = 'none'; hermes_status = 'unknown'; openclaw_triggered = $false; check_output = '' }
+        $cloudInfo = [ordered]@{
+            route                      = 'none'
+            hermes_status              = 'unknown'
+            openclaw_triggered         = $false
+            live_ssh_sha256            = $null
+            live_ssh_matches_core      = $false
+            snapshot_stale_after_deploy = $false
+            check_output               = ''
+        }
         $approvePs1 = 'C:\Users\joshs\AppData\Local\hermes\pc-control\approve-cloud.ps1'
         $dispatchPs1 = 'C:\Users\joshs\AppData\Local\hermes\pc-control\dispatch-cloud.ps1'
         $syncCloudPs1 = Join-Path $tempWorktree 'sync-cloud-rules.ps1'
 
-        # Check current Hermes Cloud SOUL.md managed block read-only via SSH
+        # Check current Hermes Cloud SOUL.md managed block read-only via SSH stdin (avoids PowerShell/sh -c quoting loss).
         $sshAvailable = $false
         $hermesBlockSha = $null
+        $probeScript = @'
+import hashlib, pathlib, re
+t = pathlib.Path('/opt/data/SOUL.md').read_text('utf-8').replace('\r\n', '\n')
+m = re.findall(r'^<!-- BEGIN:josh-hermes-shared-core(?: [^>\n]+)? -->\n(.*?)^<!-- END:josh-hermes-shared-core -->$', t, re.S | re.M)
+print(hashlib.sha256((m[0].rstrip('\n') + '\n').encode()).hexdigest() if len(m) == 1 else 'MISSING')
+'@
         if (Get-Command ssh -ErrorAction SilentlyContinue) {
             $prevErr = $ErrorActionPreference
             try {
                 $ErrorActionPreference = 'Continue'
-                $probeScript = "import hashlib, pathlib, re; t = pathlib.Path('/opt/data/SOUL.md').read_text('utf-8').replace('\r\n','\n'); m = re.findall(r'^<!-- BEGIN:josh-hermes-shared-core(?: [^>\n]+)? -->\n(.*?)^<!-- END:josh-hermes-shared-core -->$', t, re.S|re.M); print(hashlib.sha256((m[0].rstrip('\n')+'\n').encode()).hexdigest() if len(m)==1 else 'MISSING')"
-                $sshOut = & ssh -o BatchMode=yes -o ConnectTimeout=5 hermes-cloud "/opt/hermes/.venv/bin/python -c `"$probeScript`"" 2>$null
+                $sshOut = $probeScript | & ssh -o BatchMode=yes -o ConnectTimeout=5 hermes-cloud "/opt/hermes/.venv/bin/python -" 2>$null
                 if ($LASTEXITCODE -eq 0 -and $sshOut) {
                     $sshAvailable = $true
                     $hermesBlockSha = ($sshOut | Select-Object -Last 1).Trim()
+                    $cloudInfo.live_ssh_sha256 = $hermesBlockSha
                 }
             } finally {
                 $ErrorActionPreference = $prevErr
@@ -357,9 +371,10 @@ try {
         if ($sshAvailable -and $hermesBlockSha -eq $coreSha) {
             $cloudInfo.route = 'ssh-already-current'
             $cloudInfo.hermes_status = 'already-current'
+            $cloudInfo.live_ssh_matches_core = $true
             $hermesSynced = $true
         } elseif ($sshAvailable -and (Test-Path -LiteralPath $approvePs1) -and (Test-Path -LiteralPath 'D:\secrets\hermes-cloud-approver.ed25519')) {
-            # Stage candidate SOUL.md + manifest via SSH and invoke approve-cloud.ps1 -Rule
+            # Stage candidate SOUL.md + manifest via SSH stdin and invoke approve-cloud.ps1 -Rule
             $taskId = 'PLAN-RULES-RELEASE-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
             $coreText = [IO.File]::ReadAllText($corePath, [Text.Encoding]::UTF8).Replace("`r`n", "`n").TrimEnd("`n") + "`n"
             $coreB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($coreText))
@@ -386,10 +401,9 @@ manifest.write_text(json.dumps([{'path': 'SOUL.md', 'before': before_sha, 'after
 expect_sha = hashlib.sha256(manifest.read_bytes()).hexdigest()
 print(json.dumps({'manifest': str(manifest), 'candidate': str(cand), 'expect_sha': expect_sha, 'candidate_sha': after_sha}))
 "@
-            $stageB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($stagePy))
             $prevErr = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
-            $stageOut = & ssh -o BatchMode=yes -o ConnectTimeout=5 hermes-cloud "/opt/hermes/.venv/bin/python -c `"import base64; exec(base64.b64decode('$stageB64'))`"" 2>&1
+            $stageOut = $stagePy | & ssh -o BatchMode=yes -o ConnectTimeout=5 hermes-cloud "/opt/hermes/.venv/bin/python -" 2>&1
             $stageRc = $LASTEXITCODE
             $ErrorActionPreference = $prevErr
             if ($stageRc -eq 0) {
@@ -406,6 +420,22 @@ print(json.dumps({'manifest': str(manifest), 'candidate': str(cand), 'expect_sha
                         $cloudInfo.route = 'approve-cloud-rule'
                         $cloudInfo.hermes_status = 'deployed-or-verified-pending'
                         $hermesSynced = $true
+                        # Re-probe live SOUL.md over SSH stdin so stale local cloud-snapshot.json does not cause a false DIFFERS failure.
+                        $prevProbeErr = $ErrorActionPreference
+                        try {
+                            $ErrorActionPreference = 'Continue'
+                            $postOut = $probeScript | & ssh -o BatchMode=yes -o ConnectTimeout=5 hermes-cloud "/opt/hermes/.venv/bin/python -" 2>$null
+                            if ($LASTEXITCODE -eq 0 -and $postOut) {
+                                $postSha = ($postOut | Select-Object -Last 1).Trim()
+                                $cloudInfo.live_ssh_sha256 = $postSha
+                                $cloudInfo.live_ssh_matches_core = ($postSha -ceq $coreSha)
+                                if ($cloudInfo.live_ssh_matches_core) {
+                                    $cloudInfo.hermes_status = 'verified-live-ssh'
+                                }
+                            }
+                        } finally {
+                            $ErrorActionPreference = $prevProbeErr
+                        }
                     }
                 }
             }
@@ -444,7 +474,11 @@ print(json.dumps({'manifest': str(manifest), 'candidate': str(cand), 'expect_sha
                 $chkText = (($chkOut | ForEach-Object { "$_" }) -join ' ').Trim()
                 $cloudInfo.check_output = $chkText
                 if ($chkRc -eq 1 -and $chkText -like 'DIFFERS*') {
-                    throw "Cloud readback reported DIFFERS: $chkText"
+                    if ($cloudInfo.live_ssh_matches_core) {
+                        $cloudInfo.snapshot_stale_after_deploy = $true
+                    } else {
+                        throw "Cloud readback reported DIFFERS: $chkText"
+                    }
                 }
             } finally {
                 $ErrorActionPreference = $prevErr
