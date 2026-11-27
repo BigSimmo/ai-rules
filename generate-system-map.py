@@ -68,15 +68,17 @@ def scan_skill_dir(path):
     if not os.path.isdir(path):
         return None
     out = {}
+    skip_dirs = {".git", "__pycache__", "node_modules", "references", "scripts", "assets", "agents"}
     try:
-        entries = sorted(os.listdir(path))
+        for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in skip_dirs)
+            if "SKILL.md" in filenames:
+                rel = os.path.relpath(dirpath, path).replace("\\", "/")
+                name = os.path.basename(dirpath) if rel != "." else os.path.basename(path)
+                key = name if name not in out else rel
+                out[key] = yaml_description(os.path.join(dirpath, "SKILL.md"))
     except OSError:
         return None
-    for name in entries:
-        full = os.path.join(path, name)
-        if os.path.isdir(full):
-            desc = yaml_description(os.path.join(full, "SKILL.md"))
-            out[name] = desc
     return out
 
 
@@ -184,7 +186,7 @@ def build_map(include_tasks=True):
         if found is None:
             lines.append(f"- **{label}**: directory not found at `{root}`")
             continue
-        lines.append(f"- **{label}**: {len(found)} skill folder(s) at `{root}`")
+        lines.append(f"- **{label}**: {len(found)} skill(s) at `{root}`")
         for sname in found:
             by_skill.setdefault(sname, []).append(label)
     shared = [(s, owners) for s, owners in sorted(by_skill.items()) if len(owners) >= 2]
