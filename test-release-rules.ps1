@@ -77,8 +77,9 @@ try {
 import os, pathlib, sys
 root = pathlib.Path(__file__).resolve().parent
 core = (root / 'core.md').read_text(encoding='utf-8').strip()
+watch_dir = os.environ.get('RULES_WATCH_PROPOSALS', '')
 with open(r'$($logFile.Replace('\','\\'))', 'a', encoding='utf-8') as fh:
-    fh.write(f'sync:{core}\n')
+    fh.write(f'sync:{core}|watch:{watch_dir}\n')
 print('sync ok')
 "@
     $okPy = @'
@@ -131,25 +132,49 @@ Write-Output "Mock copied `$Target"
     $badMode = Run-Release @('-DryRun', '-Apply', '-RepoRoot', $mainRepo)
     Assert-Check 'mutually exclusive flags rejected' ($badMode.returncode -eq 2) $badMode.raw
 
-    # 3. -Apply clean-worktree isolation + initial clipboard trigger
+    # 3. -Apply clean-worktree isolation + persistent RULES_WATCH_PROPOSALS + non-overwriting clipboard + Claude @import warning
     $apply1 = Run-Release @('-Apply', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
     Assert-Check 'apply1 exits 0' ($apply1.returncode -eq 0) $apply1.raw
     Assert-Check 'apply1 uses clean origin/main not dirty checkout' (
         $apply1.json.mode -eq 'apply' -and
         $apply1.json.origin_main_sha -eq $commitV1 -and
         $apply1.json.rollout_report.core_seen -eq 'CLEAN_ORIGIN_CORE_V1' -and
+        $apply1.json.claude_import_current -eq $false -and
+        ($apply1.json.claude_import_note -match 'WARNING') -and
         -not (Test-Path -LiteralPath $apply1.json.worktree_used)
     ) $apply1.raw
     $syncSeen = (Get-Content -LiteralPath $logFile -Raw)
-    Assert-Check 'apply1 sync never saw dirty checkout' ($syncSeen -match 'sync:CLEAN_ORIGIN_CORE_V1' -and $syncSeen -notmatch 'DIRTY_MAIN_CHECKOUT') $syncSeen
+    $expectedWatch = (Join-Path $mainRepo 'proposals')
+    Assert-Check 'apply1 sync never saw dirty checkout and persisted RULES_WATCH_PROPOSALS' (
+        ($syncSeen -match 'sync:CLEAN_ORIGIN_CORE_V1') -and
+        ($syncSeen -notmatch 'DIRTY_MAIN_CHECKOUT') -and
+        ($syncSeen.Contains("watch:$expectedWatch"))
+    ) $syncSeen
     $clip1 = @(Get-Content -LiteralPath $clipboardLog)
-    Assert-Check 'apply1 copied chat and cursor on initial release' (($clip1 -join ',') -eq 'chat,cursor') ($clip1 -join ',')
+    Assert-Check 'apply1 copies only chat first (no clobber) and marks cursor pending' (
+        (($clip1 -join ',') -eq 'chat') -and
+        (($apply1.json.clipboard_copied -join ',') -eq 'chat') -and
+        (($apply1.json.clipboard_pending -join ',') -eq 'cursor') -and
+        ($apply1.json.next_clipboard_command -match '-ClipboardTarget cursor')
+    ) ($apply1.raw + ' | clip=' + ($clip1 -join ','))
     Assert-Check 'dirty checkout files untouched after apply1' (
         ([IO.File]::ReadAllText((Join-Path $mainRepo 'core.md')) -match 'DIRTY_MAIN_CHECKOUT') -and
         (Test-Path -LiteralPath (Join-Path $mainRepo 'untracked-dirty.txt'))
     ) 'dirty checkout altered'
 
-    # 4. Second -Apply with unchanged manual hashes skips clipboard
+    # 3b. Second -Apply copies pending cursor without touching chat
+    Remove-Item -LiteralPath $clipboardLog -Force
+    $applyCursor = Run-Release @('-Apply', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
+    $clipCursor = @(Get-Content -LiteralPath $clipboardLog)
+    Assert-Check 'applyCursor copies pending cursor cleanly' (
+        $applyCursor.returncode -eq 0 -and
+        $applyCursor.json.chat_changed -eq $false -and
+        $applyCursor.json.cursor_changed -eq $true -and
+        (($clipCursor -join ',') -eq 'cursor') -and
+        (@($applyCursor.json.clipboard_pending).Count -eq 0)
+    ) ($applyCursor.raw + ' | clip=' + ($clipCursor -join ','))
+
+    # 4. Next -Apply with unchanged manual hashes skips clipboard
     Remove-Item -LiteralPath $clipboardLog -Force
     $apply2 = Run-Release @('-Apply', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
     Assert-Check 'apply2 exits 0 and skips unchanged clipboard' (
@@ -171,31 +196,40 @@ Write-Output "Mock copied `$Target"
     $null = Invoke-Git -C $pushClone -GitArgs @('push', 'origin', 'main')
     $commitV2 = Invoke-Git -C $pushClone -GitArgs @('rev-parse', 'HEAD')
 
-    # With -SkipClipboard: skips clipboard even though chat-preferences changed
+    # With -SkipClipboard: skips clipboard AND keeps chat pending (does not mark it copied!)
     $applySkip = Run-Release @('-Apply', '-SkipClipboard', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
-    Assert-Check 'apply with -SkipClipboard skips clipboard' (
+    Assert-Check 'apply with -SkipClipboard skips clipboard and keeps chat pending' (
         $applySkip.returncode -eq 0 -and
         $applySkip.json.chat_changed -eq $true -and
         @($applySkip.json.clipboard_copied).Count -eq 0 -and
+        (($applySkip.json.clipboard_pending -join ',') -eq 'chat') -and
         -not (Test-Path -LiteralPath $clipboardLog)
     ) $applySkip.raw
 
-    # Update cursor-user-rules.txt in origin/main and run -Apply without -SkipClipboard
+    # Update cursor-user-rules.txt in origin/main and run -Apply -ClipboardTarget cursor
     [IO.File]::WriteAllText((Join-Path $pushClone 'cursor-user-rules.txt'), "Cursor V2`n", [Text.UTF8Encoding]::new($false))
     $null = Invoke-Git -C $pushClone -GitArgs @('add', 'cursor-user-rules.txt')
     $null = Invoke-Git -C $pushClone -GitArgs @('commit', '-m', 'Update cursor rules v2')
     $null = Invoke-Git -C $pushClone -GitArgs @('push', 'origin', 'main')
     $commitV3 = Invoke-Git -C $pushClone -GitArgs @('rev-parse', 'HEAD')
 
-    $apply3 = Run-Release @('-Apply', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
+    $apply3 = Run-Release @('-Apply', '-ClipboardTarget', 'cursor', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
     $clip3 = @(Get-Content -LiteralPath $clipboardLog)
-    Assert-Check 'apply3 copies only cursor when cursor changed and chat already recorded' (
+    Assert-Check 'apply3 with -ClipboardTarget cursor copies only cursor and keeps chat pending' (
         $apply3.returncode -eq 0 -and
         $apply3.json.origin_main_sha -eq $commitV3 -and
-        $apply3.json.chat_changed -eq $false -and
+        $apply3.json.chat_changed -eq $true -and
         $apply3.json.cursor_changed -eq $true -and
-        (($clip3 -join ',') -eq 'cursor')
+        (($clip3 -join ',') -eq 'cursor') -and
+        (($apply3.json.clipboard_pending -join ',') -eq 'chat')
     ) ($apply3.raw + ' | clip=' + ($clip3 -join ','))
+
+    # 5b. Clean main checkout fast-forwards automatically so claude_import_current becomes true
+    $applyClean = Run-Release @('-Apply', '-SkipClipboard', '-RepoRoot', $pushClone, '-StateFile', (Join-Path $caseRoot 'state\clean-state.json'))
+    Assert-Check 'clean main checkout fast-forwards for Claude @import' (
+        $applyClean.returncode -eq 0 -and
+        $applyClean.json.claude_import_current -eq $true
+    ) $applyClean.raw
 
     # 6. -Rollback preview test (valid commit & invalid commit)
     $rb = Run-Release @('-Rollback', $commitV2.Substring(0, 10), '-RepoRoot', $mainRepo)

@@ -20,6 +20,8 @@ param(
     [string]$LedgerNotionPage = '',
     [string]$Reviewed = 'Release rules sync and verification',
     [switch]$SkipClipboard,
+    [ValidateSet('auto', 'chat', 'cursor')]
+    [string]$ClipboardTarget = 'auto',
     [string]$RepoRoot = 'C:\Users\joshs\ai-rules',
     [string]$StateFile = 'C:\Users\joshs\Backups\claude-work\agent-estate\last-rules-release.json'
 )
@@ -285,16 +287,30 @@ try {
     }
 
     # Step 1: Local sync and projection verification from clean worktree
-    foreach ($pair in @(
-        @{ file = 'sync_delivery.py'; args = @('-B', (Join-Path $tempWorktree 'sync_delivery.py'), '--scope', 'all'); label = 'sync_delivery' },
-        @{ file = 'generate-public-rules.py'; args = @('-B', (Join-Path $tempWorktree 'generate-public-rules.py')); label = 'generate-public-rules' },
-        @{ file = 'repository_rule_targets.py'; args = @('-B', (Join-Path $tempWorktree 'repository_rule_targets.py')); label = 'repository_rule_targets' },
-        @{ file = 'refresh-manifest.py'; args = @('-B', (Join-Path $tempWorktree 'refresh-manifest.py')); label = 'refresh-manifest-check' }
-    )) {
-        $scriptPath = Join-Path $tempWorktree $pair.file
-        if (Test-Path -LiteralPath $scriptPath -PathType Leaf) {
-            $res = Invoke-CheckedCommand -Label $pair.label -Exe $pythonExe -CmdArgs $pair.args -WorkDir $tempWorktree
-            $stepsRun.Add(@{ step = $pair.label; status = 'ok' })
+    # Preserve any captured rules-watch proposals in persistent $RepoRoot\proposals rather than the disposable worktree.
+    $hadWatchProposalsEnv = Test-Path Env:RULES_WATCH_PROPOSALS
+    $prevWatchProposalsEnv = $env:RULES_WATCH_PROPOSALS
+    try {
+        if (-not $hadWatchProposalsEnv -or [string]::IsNullOrWhiteSpace($prevWatchProposalsEnv)) {
+            $env:RULES_WATCH_PROPOSALS = (Join-Path $RepoRoot 'proposals')
+        }
+        foreach ($pair in @(
+            @{ file = 'sync_delivery.py'; args = @('-B', (Join-Path $tempWorktree 'sync_delivery.py'), '--scope', 'all'); label = 'sync_delivery' },
+            @{ file = 'generate-public-rules.py'; args = @('-B', (Join-Path $tempWorktree 'generate-public-rules.py')); label = 'generate-public-rules' },
+            @{ file = 'repository_rule_targets.py'; args = @('-B', (Join-Path $tempWorktree 'repository_rule_targets.py')); label = 'repository_rule_targets' },
+            @{ file = 'refresh-manifest.py'; args = @('-B', (Join-Path $tempWorktree 'refresh-manifest.py')); label = 'refresh-manifest-check' }
+        )) {
+            $scriptPath = Join-Path $tempWorktree $pair.file
+            if (Test-Path -LiteralPath $scriptPath -PathType Leaf) {
+                $res = Invoke-CheckedCommand -Label $pair.label -Exe $pythonExe -CmdArgs $pair.args -WorkDir $tempWorktree
+                $stepsRun.Add(@{ step = $pair.label; status = 'ok' })
+            }
+        }
+    } finally {
+        if ($hadWatchProposalsEnv) {
+            $env:RULES_WATCH_PROPOSALS = $prevWatchProposalsEnv
+        } else {
+            Remove-Item Env:RULES_WATCH_PROPOSALS -ErrorAction SilentlyContinue
         }
     }
 
@@ -459,39 +475,90 @@ print(json.dumps({'manifest': str(manifest), 'candidate': str(cand), 'expect_sha
         $stepsRun.Add(@{ step = 'rule_ledger_notion_render'; status = 'ok' })
     }
 
-    # Step 5: Conditional clipboard copy & StateFile update
+    # Step 5: Conditional clipboard copy (at most one target per run), Claude @import check & StateFile update
+    $coreSha = Get-NormalizedTextSha256Hex -Path $corePath
+    $repoDirtyRes = Get-GitOutput -Repo $RepoRoot -GitArgs @('status', '--porcelain')
+    $repoBranchRes = Get-GitOutput -Repo $RepoRoot -GitArgs @('rev-parse', '--abbrev-ref', 'HEAD')
+    if ($repoDirtyRes.returncode -eq 0 -and [string]::IsNullOrWhiteSpace($repoDirtyRes.output) -and
+        $repoBranchRes.returncode -eq 0 -and $repoBranchRes.output -eq 'main') {
+        $ffRes = Get-GitOutput -Repo $RepoRoot -GitArgs @('merge', '--ff-only', $originSha)
+        $stepsRun.Add(@{ step = 'repo_root_ff_only'; status = $(if ($ffRes.returncode -eq 0) { 'ok' } else { 'skipped' }) })
+    }
+    $repoCoreSha = Get-NormalizedTextSha256Hex -Path (Join-Path $RepoRoot 'core.md')
+    $claudeImportCurrent = ($null -ne $repoCoreSha) -and ($repoCoreSha -ceq $coreSha)
+    $claudeImportNote = if ($claudeImportCurrent) {
+        'RepoRoot core.md matches released origin/main core.'
+    } else {
+        "WARNING: $RepoRoot\core.md differs from released origin/main ($originSha) because RepoRoot is dirty or not on main; Claude Code @import continues reading RepoRoot\core.md until merged/checked out."
+    }
+
     $chatPath = Join-Path $tempWorktree 'chat-preferences.md'
     $cursorPath = Join-Path $tempWorktree 'cursor-user-rules.txt'
     $chatSha = Get-FileSha256Hex -Path $chatPath
     $cursorSha = Get-FileSha256Hex -Path $cursorPath
     $prevState = Read-JsonState -Path $StateFile
-    $chatChanged = ($null -ne $chatSha) -and (($null -eq $prevState) -or ($prevState.chat_preferences_sha256 -cne $chatSha))
-    $cursorChanged = ($null -ne $cursorSha) -and (($null -eq $prevState) -or ($prevState.cursor_user_rules_sha256 -cne $cursorSha))
+    $prevChatSha = if ($prevState -and ($prevState.PSObject.Properties.Name -contains 'chat_preferences_sha256')) { $prevState.chat_preferences_sha256 } else { $null }
+    $prevCursorSha = if ($prevState -and ($prevState.PSObject.Properties.Name -contains 'cursor_user_rules_sha256')) { $prevState.cursor_user_rules_sha256 } else { $null }
+    $chatChanged = ($null -ne $chatSha) -and ($prevChatSha -cne $chatSha)
+    $cursorChanged = ($null -ne $cursorSha) -and ($prevCursorSha -cne $cursorSha)
+
+    $savedChatSha = $prevChatSha
+    $savedCursorSha = $prevCursorSha
+    $clipboardPending = [System.Collections.Generic.List[string]]::new()
 
     $copyScript = Join-Path $tempWorktree 'copy-manual-rules.ps1'
     if (-not $SkipClipboard -and (Test-Path -LiteralPath $copyScript -PathType Leaf)) {
-        if ($chatChanged) {
-            $null = Invoke-CheckedCommand -Label 'copy_manual_chat' -Exe 'powershell.exe' -CmdArgs @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $copyScript, '-Target', 'chat') -WorkDir $tempWorktree
-            $clipboardCopied.Add('chat')
+        if ($ClipboardTarget -eq 'chat') {
+            if ($chatChanged) {
+                $null = Invoke-CheckedCommand -Label 'copy_manual_chat' -Exe 'powershell.exe' -CmdArgs @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $copyScript, '-Target', 'chat') -WorkDir $tempWorktree
+                $clipboardCopied.Add('chat')
+                $savedChatSha = $chatSha
+            }
+            if ($cursorChanged) { $clipboardPending.Add('cursor') }
+        } elseif ($ClipboardTarget -eq 'cursor') {
+            if ($cursorChanged) {
+                $null = Invoke-CheckedCommand -Label 'copy_manual_cursor' -Exe 'powershell.exe' -CmdArgs @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $copyScript, '-Target', 'cursor') -WorkDir $tempWorktree
+                $clipboardCopied.Add('cursor')
+                $savedCursorSha = $cursorSha
+            }
+            if ($chatChanged) { $clipboardPending.Add('chat') }
+        } else {
+            if ($chatChanged) {
+                $null = Invoke-CheckedCommand -Label 'copy_manual_chat' -Exe 'powershell.exe' -CmdArgs @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $copyScript, '-Target', 'chat') -WorkDir $tempWorktree
+                $clipboardCopied.Add('chat')
+                $savedChatSha = $chatSha
+                if ($cursorChanged) { $clipboardPending.Add('cursor') }
+            } elseif ($cursorChanged) {
+                $null = Invoke-CheckedCommand -Label 'copy_manual_cursor' -Exe 'powershell.exe' -CmdArgs @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $copyScript, '-Target', 'cursor') -WorkDir $tempWorktree
+                $clipboardCopied.Add('cursor')
+                $savedCursorSha = $cursorSha
+            }
         }
-        if ($cursorChanged) {
-            $null = Invoke-CheckedCommand -Label 'copy_manual_cursor' -Exe 'powershell.exe' -CmdArgs @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $copyScript, '-Target', 'cursor') -WorkDir $tempWorktree
-            $clipboardCopied.Add('cursor')
-        }
+    } else {
+        if ($chatChanged) { $clipboardPending.Add('chat') }
+        if ($cursorChanged) { $clipboardPending.Add('cursor') }
+    }
+
+    $nextClipboardCommand = if ($clipboardPending.Count -gt 0) {
+        "powershell -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Apply -ClipboardTarget $($clipboardPending[0])"
+    } else {
+        $null
     }
 
     $newState = [ordered]@{
         released_utc               = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
         origin_main_sha            = $originSha
         core_sha256                = $coreSha
-        chat_preferences_sha256    = $chatSha
-        cursor_user_rules_sha256   = $cursorSha
+        claude_import_current      = $claudeImportCurrent
+        chat_preferences_sha256    = $savedChatSha
+        cursor_user_rules_sha256   = $savedCursorSha
         reviewed                   = $Reviewed
         include_cloud              = [bool]$IncludeCloud
         clipboard_copied           = @($clipboardCopied)
+        clipboard_pending          = @($clipboardPending)
     }
     Save-JsonState -Path $StateFile -Object $newState
-    $stepsRun.Add(@{ step = 'state_saved'; status = 'ok'; clipboard_copied = @($clipboardCopied) })
+    $stepsRun.Add(@{ step = 'state_saved'; status = 'ok'; clipboard_copied = @($clipboardCopied); clipboard_pending = @($clipboardPending) })
 
     [pscustomobject]@{
         status                   = 'ok'
@@ -500,9 +567,13 @@ print(json.dumps({'manifest': str(manifest), 'candidate': str(cand), 'expect_sha
         origin_main_sha          = $originSha
         worktree_used            = $tempWorktree
         state_file               = $StateFile
+        claude_import_current    = $claudeImportCurrent
+        claude_import_note       = $claudeImportNote
         chat_changed             = $chatChanged
         cursor_changed           = $cursorChanged
         clipboard_copied         = @($clipboardCopied)
+        clipboard_pending        = @($clipboardPending)
+        next_clipboard_command   = $nextClipboardCommand
         cloud                    = $cloudResult
         steps                    = @($stepsRun)
         rollout_report           = $rolloutReport
