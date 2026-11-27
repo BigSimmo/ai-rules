@@ -244,13 +244,21 @@ Write-Output "Mock copied `$Target"
     $rbBad = Run-Release @('-Rollback', 'deadbeefcafe', '-RepoRoot', $mainRepo)
     Assert-Check 'rollback rejects nonexistent commit' ($rbBad.returncode -eq 2) $rbBad.raw
 
-    # 7. SSH stdin safety & stale-snapshot regression check
+    # 7. SSH stdin safety, canonical selected_recovery_digest parity, & confirmation_challenge tracking
     $relText = [IO.File]::ReadAllText($releaseScript, [Text.Encoding]::UTF8)
     Assert-Check 'release-rules pipes SSH python scripts over stdin rather than raw python -c' (
         ($relText -match '/opt/hermes/\.venv/bin/python -') -and
         ($relText -notmatch '/opt/hermes/\.venv/bin/python -c') -and
         ($relText -match 'live_ssh_matches_core')
     ) 'Missing stdin ssh python - or live_ssh_matches_core guard'
+    Assert-Check 'release-rules computes canonical selected_recovery_digest and captures confirmation_challenge' (
+        ($relText -match "sort_keys=True,\s*separators=\(',',\s*':'\),\s*allow_nan=False") -and
+        ($relText -notmatch 'hashlib\.sha256\(manifest\.read_bytes\(\)\)') -and
+        ($relText -match 'confirmation_challenge') -and
+        ($relText -match 'next_confirm_command')
+    ) 'Missing canonical selected_recovery_digest or confirmation_challenge extraction'
+    $digestCheck = python -c "import hashlib, json; e=[{'path':'SOUL.md','before':'a'*64,'after':'b'*64}]; c=hashlib.sha256(json.dumps(e,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest(); p=hashlib.sha256(json.dumps(e,indent=2).encode()).hexdigest(); print('OK' if len(c)==64 and c!=p else 'BAD')"
+    Assert-Check 'canonical selected_recovery_digest differs from pretty manifest bytes' ($digestCheck.Trim() -eq 'OK') $digestCheck
 
     [pscustomobject]@{
         Passed              = $passed
