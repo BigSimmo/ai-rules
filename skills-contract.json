@@ -118,6 +118,20 @@
       "known_previous_sha256": [
         "153f8a17b842f54b7ed8f55aebd04b702b5ab7bf8c8d9e5d7e08e7486632305e"
       ]
+    },
+    {
+      "name": "auto-capabilities",
+      "source": "skills/auto-capabilities/SKILL.md",
+      "targets": [
+        ".agents/skills/auto-capabilities/SKILL.md",
+        ".claude/skills/auto-capabilities/SKILL.md",
+        ".codex/skills/auto-capabilities/SKILL.md",
+        ".gemini/config/skills/auto-capabilities/SKILL.md",
+        ".grok/skills/auto-capabilities/SKILL.md",
+        "AppData/Local/hermes/skills/auto-capabilities/SKILL.md",
+        "hermes-cloud-mirror/skills/auto-capabilities/SKILL.md"
+      ],
+      "known_previous_sha256": []
     }
   ]
 }

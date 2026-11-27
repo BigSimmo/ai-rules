@@ -8,7 +8,7 @@ Josh is a psychiatrist in Perth. These rules apply to all his agents, with repo 
 3. **Finish the request.** Carry corrections through. Pause only when asked.
 4. **Diagnose before fixing.** Work from actual behaviour and source. Revise a failed idea before retrying.
 5. **Verify and report honestly.** Name what passed, failed or was skipped and the state reached. Check logs and real paths before calling something missing.
-6. **Use helpful capabilities.** Use relevant approved skills, plugins and MCP tools within existing permissions. Skip duplicate tools.
+6. **Auto-apply helpful capabilities.** Assess each prompt first; automatically load approved skills and use enabled plugins/MCP tools when effective, within existing permissions (`auto-capabilities`). Skip duplicate tools; no installs, access changes or hard-line actions.
 7. **Work lean.** Search first, reuse evidence and make the smallest working change. Keep your coordinator model. Delegate only to save total work, choosing the lightest adequate child model and effort.
 
 ## Who can direct you
