@@ -1,15 +1,24 @@
-# Shared rules delivery and verification
+# Shared rules delivery, permissions, and ledgers
 
-Keep shared rules in `global-rules.md`. Review an exact revision once through the existing owner-approval workflow. Use the existing generator and sync commands for Windows copies. The daily alignment task already reconciles its configured Windows copies. Keep project-specific safeguards and unsupported targets on their documented routes.
+Shared rules live in `global-rules.md`. Keep changes moving through three clear approval lanes so routine upkeep needs zero extra prompts while high-risk guard and permission boundaries stay strictly owner-gated.
 
-After approval, Cloud Hermes uses the existing `sync-cloud-rules.ps1 -Send` route where its prerequisites are met. Check `-Check` afterwards. A delivery confirmation or matching cloud fingerprint proves only the observed copy. Use the supported fresh-session check for each target that provides one. Keep missing, drifted or unsupported paths visible.
+## Three-lane approval model
 
-The sender queues work through the existing cloud inbox. The worker report records any guarded transaction and its deadline. If the report says `verified-pending`, use the owner confirmation named there. Check the retained revision after confirmation, then verify native loading. A sender exit code supplies delivery evidence only.
+| Lane | Scope | Approval needed | Execution route |
+| --- | --- | --- | --- |
+| **Lane 0: Auto-upkeep** | Sync already-approved rules to Windows clients, refresh manifests, and verify freshness | None (standing approval) | Daily check (`daily-rules-check.ps1`) and `sync_delivery.py` |
+| **Lane 1: One-approval fanout** | Rule/doc changes reviewed and approved by Josh once on a PR or diff | Single owner approval on the exact PR/commit | `release-rules.ps1 -Apply` from a clean `origin/main` worktree (syncs Windows, deploys Hermes Cloud `SOUL.md` if `-IncludeCloud`, checks permissions/ledger, and updates Notion readback) |
+| **Lane 2: Strict owner-present** | Changing or accepting hook guards, write-guards, guard-tripwire baselines, or hard-line permissions | Josh's exact words in the acting chat (plus signed guard token where required) | Never auto-applied by background tasks; staged for explicit owner review and `approve-cloud.ps1` / `guard-tripwire` acceptance |
 
-Run `python -B rules-rollout.py` for current machine-readable status. The checker reports local managed copies, the existing cloud fingerprint result, and an offline Codex prompt match when the CLI can render the exact core. The offline probe makes no model call. Open sessions may retain earlier instructions.
+## Unified permissions matrix and auditor
 
-The existing Windows estate status task can run `pythonw.exe -B rules-rollout.py --notion-page <approved-generated-page-id>` as a second action. This uses the existing Notion bridge and updates one generated page underneath Rules. It confirms the page's marker before replacing its content and reads back the exact new receipt. Keep the existing action and trigger. The live rules and authority remain in their existing sources.
+- `permissions-matrix.json` (schema v1) is the machine-readable inventory of Josh's standing permissions and hard lines (including WA Health strictly Draft-Only, 2-step Telegram confirmation on the other 5 Outlook mailboxes, self-merge rules, Lane 1 fanout, Lane 2 guard gates, Supermemory PHI/secret bans, standing allowances, and PsychSift/Ward Flow isolation).
+- Run `python -B audit-permissions.py --check` (or `--json`) to validate the matrix schema, verify mandatory hard-line invariants, confirm `%LOCALAPPDATA%\hermes\healthwa\PERMISSIONS.md` matches without contradiction, and check syntax of runtime configs (`.claude/settings.json`, `.codex/config.toml`, `.gemini/config/config.json`, `%LOCALAPPDATA%\hermes\config.yaml`) without ever printing secrets.
 
-The task runs under Josh's signed-in Windows session and starts when available. Record a manual trigger and the next automatic run separately. A cloud observation applies at the displayed scan time. The cloud checker rejects snapshots over 60 minutes old.
+## Dual ledgers and tracking surfaces
 
-For an approved revision, use Paperclip on its existing authenticated route and private Crosswalk as its fallback. Tell each affected owner where to obtain the exact revision. Ask for a native receipt only on surfaces that cannot provide one automatically. Track one overall result and record failures that need attention.
+- **Rule & behaviour ledger (`rule_ledger.py`):** Appends, queries, validates, and deterministically renders `ledger/rule-ledger.jsonl` into `ledger/RULES-LEDGER.md` (with optional `--notion-page <uuid>` marker-checked mirror). Every rule or permission change records `approved_words`, `approval_surface`, `git_commit`, `core_sha256`, and `supersedes_id`.
+- **Rollout status (`rules-rollout.py`):** Run `python -B rules-rollout.py` for live machine-readable delivery status across Windows managed copies, Hermes Cloud, OpenClaw Cloud native receipts, and the offline Codex prompt check. Rejects stale (>60 min) or `MULTIPLE_BLOCKS` cloud snapshots.
+- **Crosswalk (`joshagentshq` `lessons`):** Serves as the Lesson-to-Rule inbox for corrections ("Lesson:", a no, or a repeated instruction) and the cloud fallback when Paperclip is unavailable.
+- **Paperclip (`JOSA-67` and Agent Ops):** Dispatches and coordinates live coding/rollout work across agents.
+- **Notion:** Serves as the durable task ledger and read-only generated mirror for rollout receipts and the rule ledger (markers verified before update and exact receipts read back afterward). Open sessions keep what they loaded until started fresh.
