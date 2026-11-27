@@ -24,14 +24,14 @@ const mailGuard = (tool_name, tool_input) => spawnSync(process.execPath, [hermes
   input: JSON.stringify({ tool_name, tool_input }), encoding: 'utf8',
 });
 
-test('Hermes lets outlook-local sends/draft-sends/replies/forwards (all 6 mailboxes) reach Telegram confirmation', () => {
-  const wa = 'colleague@' + 'health.wa.gov.au';
+test('Hermes lets non-WA outlook-local sends/draft-sends/replies/forwards reach Telegram confirmation', () => {
+  const other = 'colleague@example.test';
   for (const server of ['outlook_local', 'outlook-local']) {
     for (const [tool, input] of [
-      ['outlook_send', { to: [wa], subject: 's', body: 'b' }],
+      ['outlook_send', { to: [other], subject: 's', body: 'b' }],
       ['outlook_send_draft', { draft_id: 'test-draft' }],
       ['outlook_reply', { id: '1', body: 'b' }],
-      ['outlook_forward', { id: '1', to: [wa] }],
+      ['outlook_forward', { id: '1', to: [other] }],
     ]) {
       const result = mailGuard(`mcp__${server}__${tool}`, input);
       assert.equal(result.status, 0, `${server}:${tool}`);
@@ -40,11 +40,17 @@ test('Hermes lets outlook-local sends/draft-sends/replies/forwards (all 6 mailbo
   }
 });
 
-test('Hermes still hard-blocks WA Health IT/privacy/email-admin sends and blocks non-Outlook sends or mail deletes', () => {
-  for (const addr of ['privacy@' + 'health.wa.gov.au', 'servicedesk@' + 'health.wa.gov.au']) {
-    const res = mailGuard('mcp__outlook_local__outlook_send', { to: [addr], subject: 's', body: 'b' });
-    assert.equal(res.status, 2, addr);
-    assert.equal(JSON.parse(res.stdout).action, 'block', addr);
+test('Hermes hard-blocks all WA Health sends (Draft-Only) and blocks non-Outlook sends or mail deletes', () => {
+  for (const [tool, input, label] of [
+    ['outlook_send', { to: ['colleague@' + 'health.wa.gov.au'], subject: 's', body: 'b' }, 'wa colleague'],
+    ['outlook_forward', { id: '1', to: ['colleague@' + 'health.wa.gov.au'] }, 'wa forward'],
+    ['outlook_send', { to: ['privacy@' + 'health.wa.gov.au'], subject: 's', body: 'b' }, 'wa privacy'],
+    ['outlook_send', { to: ['servicedesk@' + 'health.wa.gov.au'], subject: 's', body: 'b' }, 'wa servicedesk'],
+    ['outlook_send', { to: ['/o=HealthWA/ou=Exchange'], subject: 's', body: 'b' }, 'exchange dn'],
+  ]) {
+    const res = mailGuard(`mcp__outlook_local__${tool}`, input);
+    assert.equal(res.status, 2, label);
+    assert.equal(JSON.parse(res.stdout).action, 'block', label);
   }
   const composio = mailGuard('mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', {
     tools: [{ tool_slug: 'GMAIL_SEND_EMAIL', arguments: { to: 'person@example.test' } }],

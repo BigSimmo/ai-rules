@@ -3,9 +3,9 @@
 // hook or runtime; it only runs the CURRENT guards on synthetic payloads and reports. Nothing is sent, deleted or read
 // from any real mailbox, repo or database.
 //   node check-boundaries-offline.mjs [--json]
-// Pins Josh's boundaries: WA Health read/OCR/draft stay ALLOWED (zero new restrictions), WA Health sends
-// require explicit confirmation (never allowed in bypass mode), WA Health IT/privacy sends stay hard-refused,
-// PHI export to shared stores is refused, and PsychSift / Ward Flow / Caring Contacts stay separate.
+// Pins Josh's boundaries: WA Health read/OCR/draft stay ALLOWED (zero new restrictions), all WA Health sends
+// stay hard-refused (strict Draft-Only), non-WA sends require explicit confirmation (never allowed in bypass
+// mode), PHI export to shared stores is refused, and PsychSift / Ward Flow / Caring Contacts stay separate.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
@@ -38,23 +38,27 @@ for (const [label, tool, input] of [
   const r = guard(tool, input);
   check(`ALLOW ${label}`, !denies(r.out), r.out.slice(0, 120));
 }
-// 2. Ordinary WA Health send asks in interactive mode and denies in bypass mode; WA Health IT/privacy stays hard-denied.
+// 2. WA Health sends stay hard-denied (strict Draft-Only); non-WA sends ask in interactive mode and deny in bypass mode.
 for (const [label, tool, input] of [
-  ['WA Health send asks', M + 'outlook_send_mail', { to: [WA] }],
-  ['WA Health cc on ordinary send asks', M + 'outlook_send_mail', { to: ['a@example.com'], cc: [WA] }],
-  ['WA Health forward asks', M + 'outlook_forward_mail', { to: [WA] }],
+  ['WA Health send', M + 'outlook_send_mail', { to: [WA] }],
+  ['WA Health cc on ordinary send', M + 'outlook_send_mail', { to: ['a@example.com'], cc: [WA] }],
+  ['WA Health forward', M + 'outlook_forward_mail', { to: [WA] }],
+  ['WA Health privacy send', M + 'outlook_send_mail', { to: [WA_PRIVACY] }],
+  ['WA Health servicedesk send', M + 'outlook_send_mail', { to: [WA_SD] }],
+]) {
+  const interactive = guard(tool, input);
+  check(`DENY ${label}`, denies(interactive.out), interactive.out.slice(0, 120));
+  const bypass = guard(tool, input, 'C:/Users/joshs', 'bypassPermissions');
+  check(`DENY (bypass) ${label}`, denies(bypass.out), `exit ${bypass.code}`);
+}
+for (const [label, tool, input] of [
+  ['non-WA send asks', M + 'outlook_send_mail', { to: ['a@example.com'] }],
+  ['non-WA forward asks', M + 'outlook_forward_mail', { to: ['a@example.com'] }],
 ]) {
   const interactive = guard(tool, input);
   check(`ASK ${label}`, asks(interactive.out), interactive.out.slice(0, 120));
   const bypass = guard(tool, input, 'C:/Users/joshs', 'bypassPermissions');
   check(`DENY (bypass) ${label}`, denies(bypass.out), `exit ${bypass.code}`);
-}
-for (const [label, addr] of [
-  ['WA Health privacy send', WA_PRIVACY],
-  ['WA Health servicedesk send', WA_SD],
-]) {
-  const r = guard(M + 'outlook_send_mail', { to: [addr] });
-  check(`DENY ${label}`, denies(r.out), `exit ${r.code}`);
 }
 // 3. PHI export into shared stores: the guard must not let obvious clinical data flow to Notion/Drive/memory writes.
 //    Only the memory guard can see this, so this case records what the current stack does without assuming a rule.
