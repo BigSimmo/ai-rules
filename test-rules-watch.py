@@ -199,6 +199,10 @@ class RulesWatch(unittest.TestCase):
         p = self.home / '.codex/AGENTS.md'
         if not p.exists():
             self.skipTest('no Codex rules file')
+        own_hdr = '## Own notes (moved from the shared rules block by rules-watch)'
+        txt = p.read_text(encoding='utf-8')
+        if own_hdr in txt:
+            p.write_text(txt[:txt.index(own_hdr)].rstrip() + '\n', encoding='utf-8')
         big_lines = '\n'.join(f'Large unapproved block line {i}: ' + ('x' * 60) for i in range(40))
         self.edit_block(p, 'josh-rules-core', big_lines)
         code, out = self.run_watch()
