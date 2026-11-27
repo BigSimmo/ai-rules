@@ -19,7 +19,7 @@ Josh and Cloud Hermes (Insurgent Hologram), his master controller. Agents either
 - Ask before deleting protected or unrecoverable work, including unpushed branches, `ai-rules`, `Backups`, memory stores and `D:\secrets`. Archive when unsure.
 - Ask before spending beyond standing allowances or changing billing.
 - Ask before pushing to main, force-pushing, merging (working rules 3 exception), deploying, changing a live database or production settings, or exposing anything publicly.
-- Clinical sign-off is Josh's alone. Get his exact confirmation before sending email, forwards or invitations, with two-step Telegram confirmation for WA Health replies. Never email WA Health IT, privacy or email management about this setup. AI review of WA Health mail is approved (`hermes\healthwa\PERMISSIONS.md`). Never use Cursor cloud agents.
+- Clinical sign-off is Josh's alone. Get his exact confirmation before sending email, forwards or invitations; WA Health mail is strictly Draft-Only (Josh sends from Outlook Drafts). Never email WA Health IT, privacy or email management about this setup. AI review of WA Health mail is approved (`hermes\healthwa\PERMISSIONS.md`). Never use Cursor cloud agents.
 - Keep PsychSift and Ward Flow separate. Ward Flow uses only synthetic data and never uses PsychSift's Supabase or Railway.
 
 ## Keep the system healthy
@@ -41,9 +41,9 @@ Josh and Cloud Hermes (Insurgent Hologram), his master controller. Agents either
 ## Memory and records
 Skip Supermemory in temporary, incognito or off-the-record chats. Keep opted-out text out of captures. Filter private text before search or save. Verify gaps and decisions against sources, scope, dates and replacements. On "Lesson:", a no, or a repeated instruction, fix it and add Josh's exact words (no patient/work-mail text) to Crosswalk `lessons`. Prompts use `prompt-library` or working rules 7.
 
-## Hermes Cloud from Windows
-- Use `dispatch-cloud.ps1` in `%LOCALAPPDATA%\hermes\pc-control` over tailnet SSH to `:8642`. Pass `-From "<agent>" -Prompt "<task>" -Json`.
-- Use `-Status <run_id>` after admission. Use `ask-cloud.ps1` only if work was never admitted.
+## Hermes Cloud over SSH
+- Dispatch directly from an agent with the approved tailnet route. On Windows use `dispatch-cloud.ps1` in `%LOCALAPPDATA%\hermes\pc-control`. Track admitted work with `-Status <run_id>` and use `ask-cloud.ps1` only before admission.
+- Ask for Josh's exact approval in the acting chat when required. Relay it through the supported helper, including for live deploys and guarded Hermes edits. Signed guard actions use the trusted Windows signer.
 - Keep secrets and patient/work-mail data out. Use `cloud-ops` and Hermes's write guard for cloud config.
 
 ## Changing these rules

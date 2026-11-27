@@ -24,6 +24,8 @@ from sync_delivery import contract, normal, span  # noqa: E402
 HOME = Path(os.environ.get('HOME', Path.home()))
 STATE = Path(os.environ.get('RULES_WATCH_STATE', 'C:/Users/joshs/Backups/claude-work/agent-estate/alignment/rules-watch-state.json'))
 PROPOSALS = Path(os.environ.get('RULES_WATCH_PROPOSALS', ROOT / 'proposals'))
+DEFAULT_DELIVERED_HASHES = 'C:/Users/joshs/Backups/claude-work/agent-estate/alignment/delivered-hashes.json'
+LARGE_DIFF_LIMIT = 2000
 INVALID = set()
 NOTES_HEADING = '## Own notes (moved from the shared rules block by rules-watch)'
 
@@ -56,27 +58,75 @@ def blocks(root=ROOT, home=HOME):
 _PUBLISHED = {}
 
 
+def _canon(data):
+    return normal(data).lstrip(b'\n')
+
+
+def _sha_norm(data):
+    return hashlib.sha256(_canon(data)).hexdigest()
+
+
+def delivered_hashes(source):
+    """Read locally delivered normalized SHA-256 hashes for `source` (best-effort)."""
+    raw = os.environ.get('RULES_DELIVERED_HASHES', DEFAULT_DELIVERED_HASHES).strip()
+    if not raw:
+        return set()
+    p = Path(raw)
+    if not p.is_file():
+        return set()
+    try:
+        data = json.loads(p.read_text(encoding='utf-8'))
+        if isinstance(data, dict):
+            return {h for h in data.get(source, []) if isinstance(h, str)}
+    except (OSError, ValueError, json.JSONDecodeError):
+        pass
+    return set()
+
+
+def _git_file_blobs(root, hashes, source):
+    """Fetch `h:source` contents for all `hashes` in a single `git cat-file --batch` call."""
+    if not hashes:
+        return []
+    req = ''.join(f'{h}:{source}\n' for h in hashes).encode('utf-8')
+    r = subprocess.run(['git', '-C', str(root), 'cat-file', '--batch'], input=req, capture_output=True, timeout=30)
+    if r.returncode != 0:
+        return []
+    out = r.stdout
+    blobs = []
+    pos = 0
+    n = len(out)
+    while pos < n:
+        nl = out.find(b'\n', pos)
+        if nl == -1:
+            break
+        hdr = out[pos:nl].split()
+        pos = nl + 1
+        if len(hdr) >= 3 and hdr[1] == b'blob':
+            size = int(hdr[2])
+            blobs.append(out[pos:pos + size])
+            pos += size + 1  # skip trailing LF after blob payload
+    return blobs
+
+
 def published_versions(root, source):
-    """Every committed version of a source file (normalised). A copy equal to one of them is an outdated delivered
-    copy, which the sync simply refreshes; it is not an agent edit."""
+    """Every committed version of a source file across all branches plus delivered-hashes ring buffer.
+    A copy equal to one of them is an outdated delivered copy, which the sync simply refreshes; it is not an agent edit."""
     key = (str(root), source)
     if key not in _PUBLISHED:
         seen = set()
         try:
-            out = subprocess.run(['git', '-C', str(root), 'log', '--format=%H', '--', source], capture_output=True, text=True, timeout=30)
-            for h in out.stdout.split():
-                r = subprocess.run(['git', '-C', str(root), 'show', f'{h}:{source}'], capture_output=True, timeout=30)
-                if r.returncode == 0:
-                    seen.add(normal(r.stdout))
-        except (OSError, subprocess.SubprocessError):
+            out = subprocess.run(['git', '-C', str(root), 'log', '--all', '--format=%H', '--', source], capture_output=True, text=True, timeout=30)
+            for blob in _git_file_blobs(root, out.stdout.split(), source):
+                seen.add(_sha_norm(blob))
+        except (OSError, subprocess.SubprocessError, ValueError):
             pass
         _PUBLISHED[key] = seen
-    return _PUBLISHED[key]
+    return _PUBLISHED[key] | delivered_hashes(source)
 
 
 def edited(root=ROOT, home=HOME):
     return [x for x in blocks(root, home)
-            if normal(x[6]) != normal(x[7]) and normal(x[6]) not in published_versions(root, x[0]['source'])]
+            if _canon(x[6]) != _canon(x[7]) and _sha_norm(x[6]) not in published_versions(root, x[0]['source'])]
 
 
 def capture(item, now, root=ROOT):
@@ -108,12 +158,19 @@ def capture(item, now, root=ROOT):
     data = path.read_bytes()  # re-read: an earlier capture in this run may have added notes to the same file
     text = data.decode('utf-8', 'replace')
     notes = text[text.index(NOTES_HEADING):] if NOTES_HEADING in text else ''
-    fresh = [l for l in added if l not in notes]
-    if fresh:
-        nl = chr(13) + chr(10) if b'\r\n' in data else NL
-        block = ([NOTES_HEADING] if not notes else []) + [f"<!-- {now.strftime('%d %b %Y %H:%M')}: from the {row['name']} block; proposal {prop.name} -->"] + fresh
-        out = data.rstrip(b'\r\n') + (nl + nl + nl.join(block) + nl).encode('utf-8')
-        path.write_bytes(out)
+    nl = chr(13) + chr(10) if b'\r\n' in data else NL
+    if len(diff) > LARGE_DIFF_LIMIT:
+        if prop.name not in notes:
+            pointer = f"<!-- {now.strftime('%d %b %Y %H:%M')}: large diff ({len(diff)} chars) from the {row['name']} block; see proposals/{prop.name} -->"
+            block = ([NOTES_HEADING] if not notes else []) + [pointer]
+            out = data.rstrip(b'\r\n') + (nl + nl + nl.join(block) + nl).encode('utf-8')
+            path.write_bytes(out)
+    else:
+        fresh = [l for l in added if l not in notes]
+        if fresh:
+            block = ([NOTES_HEADING] if not notes else []) + [f"<!-- {now.strftime('%d %b %Y %H:%M')}: from the {row['name']} block; proposal {prop.name} -->"] + fresh
+            out = data.rstrip(b'\r\n') + (nl + nl + nl.join(block) + nl).encode('utf-8')
+            path.write_bytes(out)
     return prop
 
 
