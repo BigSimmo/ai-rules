@@ -157,7 +157,7 @@ Private delivery uses the shared `sync-contract.json`, a bounded cooperating loc
 
 ## Audited local delivery and admission
 
-`sync.sh` delegates to the maintained `sync_delivery.py` with the exact 14-block
+`sync.sh` delegates to the maintained `sync_delivery.py` with the exact 13-block
 `sync-contract.json`. Check mode is read-only. Apply mode validates sources and
 destinations, serialises cooperating writes and rechecks expected bytes before
 changing managed spans; outside-block content and directory junctions are preserved.
