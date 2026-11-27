@@ -1,0 +1,43 @@
+---
+name: adversarial-review
+description: Lightweight, efficient adversarial self-review before finishing non-trivial tasks, reviews, plans, or skill runs. Pokes holes in logic, assumptions, edge cases, regressions, and evidence; fixes confirmed issues within a bounded loop without bloat or invented findings.
+---
+
+# Adversarial Self-Review
+
+Actively try to break your own output, plan, review, or skill result before calling it done. Catch real defects, blind spots, and false confidence cheaply without turning simple work into bureaucracy.
+
+## 1. Adaptive Effort Tiers (Stay Lean)
+
+Pick the lightest tier that matches real risk:
+
+- **Tier 0 — Skip:** Trivial factual lookups, simple Q&A, or obvious one-line formatting/typo edits with a direct deterministic check.
+- **Tier 1 — Fast Inline Red-Team (Default):** Ordinary coding tasks, edits, plans, reviews, drafts, and skill runs. Run one brief, focused self-challenge across the 5 lenses below before finalizing. Zero extra subagents or ceremony.
+- **Tier 2 — Independent Fresh-Context Challenger:** High-stakes, multi-file, clinical/privacy/security, guard/rule, or audit tasks where delegation is permitted. Spawn one bounded read-only reviewer subagent (workhorse tier by default per `smart-agent-allocation`, e.g., `flash`, `sonnet`, or `gpt-6.2-sol`; frontier tier only when clinical, privacy, security, guard, or complex architecture risk justifies it). Pass only the goal, diff/artifact, and raw evidence — **not** your justification narrative — to avoid confirmation bias.
+
+## 2. The 5 Hole-Poking Lenses
+
+Challenge your work against each relevant lens:
+
+1. **Goal & Contract Fit:** Did this actually solve the user's request and boundary inputs, or quietly answer an easier proxy?
+2. **Logic & Failure Modes:** Hunt concrete counterexamples — null/empty/missing data, ordering or state bugs, partial failure/retries, stale state, path/encoding/OS quirks, bad defaults, rollback gaps.
+3. **Assumptions & Evidence Integrity:** Separate directly observed facts (source, command output) from inferences. Could tests or checks pass vacuously (mocked out, wrong branch/file, stale output, unexercised changed path)?
+4. **Blast Radius, Regressions & Hard Lines:** Could this break existing callers, peers' uncommitted work, size/cost budgets, privacy/PHI boundaries, secrets hygiene, or protected/live systems?
+5. **Signal & Simplicity:** Cut dead complexity or unrequested scope. When performing a review or audit, challenge your own findings — drop speculative nits and keep only defensible defects with concrete failure mechanics.
+
+## 3. Triage & Bounded Fix Loop
+
+Classify every issue surfaced by the challenge:
+
+- **Confirmed defect** (backed by exact source, logic, or reproduction) → fix immediately within task authority, then re-verify only the affected check.
+- **Verification gap / unverified assumption** → run one cheap read-only check if available; otherwise state it explicitly as unverified/unrun.
+- **Speculative / cosmetic nit** → discard. Never invent flaws or churn clean work.
+
+**Hard cap:** Maximum **2 fix-and-recheck passes** (usually 1). If a structural flaw persists after pass 2, stop patching symptoms and re-diagnose root cause or report the blocker plainly.
+
+## 4. Reporting & Integration
+
+- Add **no review theatre** when the self-check finds nothing wrong.
+- When real defects were caught and fixed, note the key catch briefly in plain English (e.g., "Caught and fixed X during self-check").
+- Add **no extra user confirmation prompts** unless a hard line is hit.
+- Integrates with (never duplicates) `verification-before-completion`, `code-review`, and `smart-agent-allocation`.

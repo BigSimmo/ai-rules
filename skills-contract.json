@@ -118,6 +118,20 @@
       "known_previous_sha256": [
         "153f8a17b842f54b7ed8f55aebd04b702b5ab7bf8c8d9e5d7e08e7486632305e"
       ]
+    },
+    {
+      "name": "adversarial-review",
+      "source": "skills/adversarial-review/SKILL.md",
+      "targets": [
+        ".agents/skills/adversarial-review/SKILL.md",
+        ".claude/skills/adversarial-review/SKILL.md",
+        ".codex/skills/adversarial-review/SKILL.md",
+        ".gemini/config/skills/adversarial-review/SKILL.md",
+        ".grok/skills/adversarial-review/SKILL.md",
+        "AppData/Local/hermes/skills/adversarial-review/SKILL.md",
+        "hermes-cloud-mirror/skills/adversarial-review/SKILL.md"
+      ],
+      "known_previous_sha256": []
     }
   ]
 }
