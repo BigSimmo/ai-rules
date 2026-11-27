@@ -333,6 +333,9 @@ try {
         $cloudInfo = [ordered]@{
             route                      = 'none'
             hermes_status              = 'unknown'
+            task_id                    = $null
+            confirmation_challenge     = $null
+            next_confirm_command       = $null
             openclaw_triggered         = $false
             live_ssh_sha256            = $null
             live_ssh_matches_core      = $false
@@ -396,9 +399,12 @@ cand = stage_dir / 'SOUL.md'
 cand.write_bytes(after_bytes)
 before_sha = hashlib.sha256(before_bytes).hexdigest()
 after_sha = hashlib.sha256(after_bytes).hexdigest()
+entries = [{'path': 'SOUL.md', 'before': before_sha, 'after': after_sha}]
 manifest = stage_dir / 'manifest.json'
-manifest.write_text(json.dumps([{'path': 'SOUL.md', 'before': before_sha, 'after': after_sha}], indent=2), encoding='utf-8')
-expect_sha = hashlib.sha256(manifest.read_bytes()).hexdigest()
+manifest.write_text(json.dumps(entries, indent=2), encoding='utf-8')
+expect_sha = hashlib.sha256(
+    json.dumps(entries, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
+).hexdigest()
 print(json.dumps({'manifest': str(manifest), 'candidate': str(cand), 'expect_sha': expect_sha, 'candidate_sha': after_sha}))
 "@
             $prevErr = $ErrorActionPreference
@@ -418,7 +424,22 @@ print(json.dumps({'manifest': str(manifest), 'candidate': str(cand), 'expect_sha
                     $ErrorActionPreference = $prevErr
                     if ($depRc -eq 0) {
                         $cloudInfo.route = 'approve-cloud-rule'
+                        $cloudInfo.task_id = $taskId
                         $cloudInfo.hermes_status = 'deployed-or-verified-pending'
+                        $depLine = ($depOut | ForEach-Object { "$_" } | Where-Object { $_.Trim() -match '^\{.*\}$' } | Select-Object -Last 1)
+                        if ($depLine) {
+                            try {
+                                $depJson = $depLine | ConvertFrom-Json
+                                $parsedStatus = if ($depJson.result -and $depJson.result.status) { $depJson.result.status } elseif ($depJson.status) { $depJson.status } else { $null }
+                                if ($parsedStatus) { $cloudInfo.hermes_status = [string]$parsedStatus }
+                                $challenge = if ($depJson.result -and $depJson.result.confirmation_challenge) { $depJson.result.confirmation_challenge } elseif ($depJson.confirmation_challenge) { $depJson.confirmation_challenge } else { $null }
+                                if ($challenge) {
+                                    $cloudInfo.confirmation_challenge = [string]$challenge
+                                    $cloudInfo.next_confirm_command = "powershell -NoProfile -ExecutionPolicy Bypass -File $approvePs1 -ConfirmDeploy $taskId -Rule -ExpectSha $($meta.expect_sha) -CandidateSha $($meta.candidate_sha) -Challenge $challenge -From release-rules -Words `"Confirm live deploy $taskId $($meta.candidate_sha) $($meta.expect_sha)`" -Json"
+                                }
+                            } catch {
+                            }
+                        }
                         $hermesSynced = $true
                         # Re-probe live SOUL.md over SSH stdin so stale local cloud-snapshot.json does not cause a false DIFFERS failure.
                         $prevProbeErr = $ErrorActionPreference
