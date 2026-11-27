@@ -206,4 +206,42 @@ class SkillsDelivery(unittest.TestCase):
         self.assertFalse((self.root/'skills-delivery-state.json').exists())
         self.assertEqual(self.t1.read_bytes(),b'v1'+NL)
 
+class DeliveredHashesTests(unittest.TestCase):
+    def setUp(self):
+        self.p=Path(tempfile.mkdtemp(dir=BASE)); self.root=self.p/'rules'; self.home=self.p/'home'
+        self.root.mkdir(); self.home.mkdir()
+        mapping=d.contract(ROOT); (self.root/'sync-contract.json').write_text(json.dumps(mapping))
+        for source in {r['source'] for r in mapping['blocks']}:
+            (self.root/source).write_bytes(b'CONTENT '+source.encode()+NL)
+        (self.root/'global-rules.md').write_bytes(b'<!-- BEGIN:global-rules-core -->\nCORE\n<!-- END:global-rules-core -->\n<!-- BEGIN:global-rules-detail -->\nDETAIL\n<!-- END:global-rules-detail -->\n<!-- BEGIN:global-rules-curated -->\nCURATED\n<!-- END:global-rules-curated -->\n')
+        (self.root/'cursor-user-rules.txt').write_bytes((self.root/'core.md').read_bytes())
+        for row in mapping['blocks']:
+            target=self.home/row['target']; target.parent.mkdir(parents=True,exist_ok=True)
+            prev=target.read_bytes() if target.exists() else b''
+            target.write_bytes(prev+d.marker(row['name'],row['source'])+NL+b'OLD'+NL+f"<!-- END:{row['name']} -->".encode()+NL)
+    def test_delivered_hashes_ring_buffer_recorded_and_capped_at_50(self):
+        dh=self.p/'delivered-hashes.json'
+        dh.write_text(json.dumps({'core.md':[f'{i:064x}' for i in range(50)]}))
+        prev=os.environ.get('RULES_DELIVERED_HASHES')
+        os.environ['RULES_DELIVERED_HASHES']=str(dh)
+        try:
+            self.assertEqual(d.run(self.root,self.home,'all'),0)
+        finally:
+            if prev is None: os.environ.pop('RULES_DELIVERED_HASHES',None)
+            else: os.environ['RULES_DELIVERED_HASHES']=prev
+        recorded=json.loads(dh.read_text())
+        self.assertEqual(len(recorded['core.md']),50)
+        self.assertEqual(recorded['core.md'][-1],d.sha((self.root/'core.md').read_bytes()))
+        self.assertNotIn(f'{0:064x}',recorded['core.md'])
+    def test_delivered_hashes_empty_or_unwritable_skips_silently(self):
+        prev=os.environ.get('RULES_DELIVERED_HASHES')
+        try:
+            os.environ['RULES_DELIVERED_HASHES']=''
+            self.assertEqual(d.run(self.root,self.home,'all'),0)
+            os.environ['RULES_DELIVERED_HASHES']=str(self.p)
+            self.assertEqual(d.run(self.root,self.home,'all'),0)
+        finally:
+            if prev is None: os.environ.pop('RULES_DELIVERED_HASHES',None)
+            else: os.environ['RULES_DELIVERED_HASHES']=prev
+
 if __name__=='__main__': unittest.main()

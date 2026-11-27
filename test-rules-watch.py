@@ -22,9 +22,11 @@ class RulesWatch(unittest.TestCase):
                 shutil.copyfile(src, dst)
                 self.targets.append(row['target'])
         self.env = dict(os.environ, HOME=str(self.home), RULES_WATCH_STATE=str(self.tmp / 'state.json'),
-                        RULES_WATCH_PROPOSALS=str(self.tmp / 'proposals'), PYTHONIOENCODING='utf-8')
+                        RULES_WATCH_PROPOSALS=str(self.tmp / 'proposals'),
+                        RULES_DELIVERED_HASHES=str(self.tmp / 'delivered-hashes.json'), PYTHONIOENCODING='utf-8')
         # Start from a clean, current copy (the sync only writes inside the temporary HOME and identical ROOT outputs).
-        subprocess.run([sys.executable, str(ROOT / 'sync_delivery.py'), '--scope', 'all'], env=self.env, capture_output=True)
+        subprocess.run([sys.executable, str(ROOT / 'sync_delivery.py'), '--scope', 'all'],
+                       env=dict(self.env, RULES_WATCH_INNER='1'), capture_output=True)
 
     def run_watch(self, *args):
         r = subprocess.run([sys.executable, str(ROOT / 'rules-watch.py'), *args], env=self.env, capture_output=True, text=True)
@@ -155,6 +157,62 @@ class RulesWatch(unittest.TestCase):
         code, out = self.run_watch('--stamps')
         self.assertEqual(code, 0)
         self.assertIn(f'{len(self.targets)}/{len(self.targets)} copies current', out)
+
+    def test_delivered_hashes_ring_buffer_prevents_false_capture(self):
+        import hashlib
+        p = self.home / '.codex/AGENTS.md'
+        if not p.exists():
+            self.skipTest('no Codex rules file')
+        uncommitted = 'Custom branch-synced core text not in git.\nLine 2.'
+        digest = hashlib.sha256(uncommitted.encode('utf-8')).hexdigest()
+        (self.tmp / 'delivered-hashes.json').write_text(json.dumps({'core.md': [digest]}), encoding='utf-8')
+        text = p.read_text(encoding='utf-8')
+        a = text.index('\n', text.index('<!-- BEGIN:josh-rules-core')) + 1
+        e = text.index('<!-- END:josh-rules-core -->')
+        p.write_text(text[:a] + uncommitted + '\n' + text[e:], encoding='utf-8')
+        self.assertEqual(self.run_watch('--check')[0], 0)
+        self.assertFalse((self.tmp / 'proposals').exists() and any((self.tmp / 'proposals').glob('*.md')))
+
+    def test_git_all_branches_version_is_recognized(self):
+        import hashlib, importlib.util
+        spec = importlib.util.spec_from_file_location('rw_mod', ROOT / 'rules-watch.py')
+        rw = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rw)
+        repo = self.tmp / 'git-repo'
+        repo.mkdir()
+        git = lambda *a: subprocess.run(['git', '-C', str(repo), *a], check=True, capture_output=True, text=True)
+        git('init')
+        git('config', 'user.email', 'test@example.com')
+        git('config', 'user.name', 'Test')
+        (repo / 'core.md').write_text('base core\n', encoding='utf-8')
+        git('add', 'core.md')
+        git('commit', '-m', 'base')
+        git('checkout', '-b', 'feature-branch')
+        (repo / 'core.md').write_text('feature branch core\n', encoding='utf-8')
+        git('add', 'core.md')
+        git('commit', '-m', 'feature')
+        git('checkout', 'master' if subprocess.run(['git', '-C', str(repo), 'rev-parse', '--verify', 'master'], capture_output=True).returncode == 0 else 'main')
+        feature_digest = hashlib.sha256(b'feature branch core').hexdigest()
+        self.assertIn(feature_digest, rw.published_versions(repo, 'core.md'))
+
+    def test_large_diff_does_not_dump_block_into_own_notes(self):
+        p = self.home / '.codex/AGENTS.md'
+        if not p.exists():
+            self.skipTest('no Codex rules file')
+        big_lines = '\n'.join(f'Large unapproved block line {i}: ' + ('x' * 60) for i in range(40))
+        self.edit_block(p, 'josh-rules-core', big_lines)
+        code, out = self.run_watch()
+        self.assertEqual(code, 1, out)
+        props = list((self.tmp / 'proposals').glob('*.md'))
+        self.assertEqual(len(props), 1)
+        prop_text = props[0].read_text(encoding='utf-8')
+        self.assertIn('Large unapproved block line 0:', prop_text)
+        after = p.read_text(encoding='utf-8')
+        notes = after[after.index('## Own notes (moved from the shared rules block by rules-watch)'):]
+        self.assertIn(props[0].name, notes)
+        self.assertNotIn('Large unapproved block line 0:', notes)
+        self.assertEqual(len(notes.splitlines()), 2)
+        self.assertEqual(self.run_watch()[0], 0)
 
 
 if __name__ == '__main__':

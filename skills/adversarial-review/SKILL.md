@@ -13,7 +13,7 @@ Pick the lightest tier that matches real risk:
 
 - **Tier 0 — Skip:** Trivial factual lookups, simple Q&A, or obvious one-line formatting/typo edits with a direct deterministic check.
 - **Tier 1 — Fast Inline Red-Team (Default):** Ordinary coding tasks, edits, plans, reviews, drafts, and skill runs. Run one brief, focused self-challenge across the 5 lenses below before finalizing. Zero extra subagents or ceremony.
-- **Tier 2 — Independent Fresh-Context Challenger:** High-stakes, multi-file, clinical/privacy/security, guard/rule, or audit tasks where delegation is permitted. Spawn one bounded read-only reviewer subagent (workhorse tier by default per `smart-agent-allocation`, e.g., `flash`, `sonnet`, or `gpt-6.2-sol`; frontier tier only when clinical, privacy, security, guard, or complex architecture risk justifies it). Pass only the goal, diff/artifact, and raw evidence — **not** your justification narrative — to avoid confirmation bias.
+- **Tier 2 — Independent Fresh-Context Challenger:** High-stakes, multi-file, clinical/privacy/security, guard/rule, or audit tasks where delegation is permitted. Spawn one bounded read-only reviewer subagent (workhorse tier by default per `smart-agent-allocation`, e.g., `flash`, `sonnet`, or `gpt-6.2-sol`; frontier tier only when clinical, privacy, security, guard, or complex architecture risk justifies it). Pass **only the minimum sanitized goal, diff/artifact, and evidence** (never secrets, PHI/WA Health mail text, raw sensitive logs, or your justification narrative) to avoid exposure and confirmation bias.
 
 ## 2. The 5 Hole-Poking Lenses
 
@@ -29,7 +29,7 @@ Challenge your work against each relevant lens:
 
 Classify every issue surfaced by the challenge:
 
-- **Confirmed defect** (backed by exact source, logic, or reproduction) → fix immediately within task authority, then re-verify only the affected check.
+- **Confirmed defect** (backed by exact source, logic, or reproduction) → **only when the task authorizes edits**, fix immediately within scope and re-verify only the affected check. A **review-only or read-only request never authorizes edits** — report confirmed defects with evidence instead of modifying files.
 - **Verification gap / unverified assumption** → run one cheap read-only check if available; otherwise state it explicitly as unverified/unrun.
 - **Speculative / cosmetic nit** → discard. Never invent flaws or churn clean work.
 

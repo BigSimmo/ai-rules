@@ -11,7 +11,7 @@ Out of scope by design: global-rules.md (the master, never imported whole), work
 (on-demand josh-rules-reference skill) and public/shared-context-and-memory.md (the shared
 reference the startup detail was moved to). The budget is fixed; never raise it or exempt files.
 """
-import re, sys
+import argparse, os, re, sys
 from pathlib import Path
 from sync_delivery import contract
 
@@ -20,8 +20,8 @@ ON_DEMAND_BLOCKS = {"josh-rules-reference"}
 root = Path(__file__).resolve().parent
 
 
-def size(name):
-    data = (root / name).read_bytes()
+def expanded_len(path):
+    data = path.read_bytes()
     # Claude's managed block is a native @import of core.md; count the expanded bytes.
     for imp in re.findall(rb"^@\S*?([\w.-]+\.md)\s*$", data, re.M):
         if (root / imp.decode()).is_file():
@@ -29,21 +29,49 @@ def size(name):
     return len(data)
 
 
-targets = {}
-for row in contract(root)['blocks']:
-    block, src, dest = row['name'], row['source'], '$HOME/' + row['target']
-    if block not in ON_DEMAND_BLOCKS:
-        targets.setdefault(dest, []).append(src)
-if not targets:
-    sys.exit("check-root-budget: no sync.sh targets parsed; refusing to pass")
+def size(name):
+    return expanded_len(root / name)
 
-rows = {s: size(s) for srcs in targets.values() for s in srcs}
-rows["public/shared-working-rules.md"] = size("public/shared-working-rules.md")
-rows.update({f"[aggregate] {d}": sum(size(s) for s in srcs) for d, srcs in targets.items()})
 
-over = 0
-for name, n in sorted(rows.items()):
-    ok = n <= BUDGET
-    over += not ok
-    print(f"{'OK  ' if ok else 'OVER'} {n:>7} / {BUDGET} {name}")
-sys.exit(f"{over} root file(s) over the {BUDGET}-byte budget" if over else 0)
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('--installed', action='store_true',
+                    help='Also check live installed root instruction files under HOME against the 24,000-byte budget.')
+    args = ap.parse_args(argv)
+
+    targets = {}
+    for row in contract(root)['blocks']:
+        block, src, dest = row['name'], row['source'], '$HOME/' + row['target']
+        if block not in ON_DEMAND_BLOCKS:
+            targets.setdefault(dest, []).append(src)
+    if not targets:
+        sys.exit("check-root-budget: no sync.sh targets parsed; refusing to pass")
+
+    rows = {s: size(s) for srcs in targets.values() for s in srcs}
+    rows["public/shared-working-rules.md"] = size("public/shared-working-rules.md")
+    rows.update({f"[aggregate] {d}": sum(size(s) for s in srcs) for d, srcs in targets.items()})
+
+    missing = []
+    if args.installed:
+        home = Path(os.environ.get('HOME', Path.home()))
+        for dest in targets:
+            rel = dest.removeprefix('$HOME/')
+            p = home / rel
+            if not p.is_file():
+                missing.append(f"[installed] {dest}")
+            else:
+                rows[f"[installed] {dest}"] = expanded_len(p)
+
+    over = 0
+    for name, n in sorted(rows.items()):
+        ok = n <= BUDGET
+        over += not ok
+        print(f"{'OK  ' if ok else 'OVER'} {n:>7} / {BUDGET} {name}")
+    for name in missing:
+        over += 1
+        print(f"MISS       - / {BUDGET} {name}")
+    sys.exit(f"{over} root file(s) over the {BUDGET}-byte budget" if over else 0)
+
+
+if __name__ == '__main__':
+    main()

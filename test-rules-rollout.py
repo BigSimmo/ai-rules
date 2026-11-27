@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+import json
 from pathlib import Path
 from runpy import run_path
 from subprocess import CompletedProcess
@@ -43,6 +45,138 @@ class RolloutTests(TestCase):
         self.assertEqual(rollout["cloud_rows"](3, "UNKNOWN  Hermes Cloud rules copy")[0][1], "Unknown")
         self.assertEqual(rollout["cloud_rows"](0, "Unexpected report")[1][1], "Unknown")
 
+    def test_cloud_proofs_are_independent_current_and_revision_bound(self):
+        check = rollout["native_cloud_rows"]
+        rows = rollout["cloud_rows"](3, "UNKNOWN  Hermes Cloud rules copy")
+        now = datetime(2026, 11, 27, 1, tzinfo=timezone.utc)
+        revision, digest = "a" * 40, "b" * 64
+        hermes = {
+            "platform": "Hermes Cloud", "source_runtime": "hermes-cloud",
+            "native_run_id": "run_2026-11-27_01", "revision": revision,
+            "observed_at": "2026-11-27T00:45:00Z",
+            "installed_core_sha256": digest, "loaded_core_sha256": digest,
+        }
+        openclaw = dict(hermes, platform="OpenClaw Cloud", source_runtime="openclaw-cloud", native_run_id="run_2")
+
+        def states(*proofs, expected_revision=revision, snapshot_extra=None, cloud_code=None, cloud_output=""):
+            snapshot = {"time": {"utc": "2026-11-27T00:50:00Z"}, "rules_rollout_receipts": list(proofs)}
+            if snapshot_extra:
+                snapshot.update(snapshot_extra)
+            return [row[2] for row in check(rows, snapshot, expected_revision, digest, now,
+                                             cloud_code=cloud_code, cloud_output=cloud_output)]
+
+        matched, unknown = "Native prompt match", "Unverified"
+        self.assertEqual(states(hermes, openclaw), [matched, matched])
+        self.assertEqual(states(hermes), [matched, unknown])
+        self.assertEqual(states(hermes, hermes, openclaw), [unknown, matched])
+        self.assertEqual(states(hermes, expected_revision=None), [unknown, unknown])
+        for patch_item in (
+            {"revision": "c" * 40}, {"installed_core_sha256": "c" * 64},
+            {"loaded_core_sha256": "c" * 64}, {"native_run_id": ""},
+            {"native_run_id": "a" * 32}, {"native_run_id": "run-" + ("x" * 65)},
+            {"source_runtime": ""}, {"source_runtime": "local-pc"},
+            {"observed_at": "2026-11-26T23:55:00Z"},
+            {"observed_at": "2026-11-27T01:00:01Z"},
+            {"observed_at": "2026-11-27T00:30:00"}, {"observed_at": None},
+        ):
+            with self.subTest(patch=patch_item):
+                self.assertEqual(states(hermes, dict(openclaw, **patch_item)), [matched, unknown])
+
+    def test_native_receipts_reject_stale_multiple_blocks_and_corrupt_cloud(self):
+        check = rollout["native_cloud_rows"]
+        rows = rollout["cloud_rows"](3, "UNKNOWN  Hermes Cloud rules copy")
+        now = datetime(2026, 11, 27, 1, tzinfo=timezone.utc)
+        revision, digest = "a" * 40, "b" * 64
+        receipt = {
+            "platform": "Hermes Cloud", "source_runtime": "hermes-cloud",
+            "native_run_id": "run_ok-1", "revision": revision,
+            "observed_at": "2026-11-27T00:45:00Z",
+            "installed_core_sha256": digest, "loaded_core_sha256": digest,
+        }
+        base_snap = {"time": {"utc": "2026-11-27T00:50:00Z"}, "rules_rollout_receipts": [receipt]}
+
+        # Stale (> 60 min), missing, naive, or invalid top-level time.utc
+        for bad_time in (
+            {}, {"utc": ""}, {"utc": "not-a-time"},
+            {"utc": "2026-11-27T00:50:00"},
+            {"utc": "2026-11-26T23:49:00Z"},
+            {"utc": "2026-11-27T01:06:00Z"},
+        ):
+            snap = dict(base_snap, time=bad_time)
+            self.assertEqual(check(rows, snap, revision, digest, now), rows)
+
+        # Missing time key completely
+        self.assertEqual(check(rows, {"rules_rollout_receipts": [receipt]}, revision, digest, now), rows)
+
+        # MULTIPLE_BLOCKS anywhere in snapshot
+        self.assertEqual(
+            check(rows, dict(base_snap, HERMES_SHA256="MULTIPLE_BLOCKS"), revision, digest, now),
+            rows,
+        )
+        self.assertEqual(
+            check(rows, dict(base_snap, MULTIPLE_BLOCKS=True), revision, digest, now),
+            rows,
+        )
+
+        # cloud.returncode == 3 with expired/corrupt status
+        self.assertEqual(
+            check(rows, base_snap, revision, digest, now,
+                  cloud_code=3, cloud_output="UNKNOWN  Hermes Cloud rules copy: the last status snapshot is 75 min old"),
+            rows,
+        )
+        self.assertEqual(
+            check(rows, base_snap, revision, digest, now,
+                  cloud_code=3, cloud_output="UNKNOWN  Hermes Cloud rules copy: the status snapshot cannot be read"),
+            rows,
+        )
+
+        # Missing source_runtime and opaque 32-char run ID rejected
+        missing_rt = dict(receipt)
+        del missing_rt["source_runtime"]
+        self.assertEqual(
+            check(rows, dict(base_snap, rules_rollout_receipts=[missing_rt]), revision, digest, now),
+            rows,
+        )
+        opaque_id = dict(receipt, native_run_id="AbCdEf1234567890AbCdEf1234567890")
+        self.assertEqual(
+            check(rows, dict(base_snap, rules_rollout_receipts=[opaque_id]), revision, digest, now),
+            rows,
+        )
+
+    def test_optional_audit_and_ledger_summaries(self):
+        collect = rollout["collect"]
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "core.md").write_text("Shared core\n", encoding="utf-8")
+
+            def fake_cmd(argv, cwd):
+                if any("audit-permissions.py" in part for part in argv):
+                    return CompletedProcess(argv, 0, json.dumps({
+                        "status": "ok", "matrix_valid": True, "matrix_entries": 13,
+                        "permissions_md": {"draft_only_confirmed": True}, "errors": [],
+                    }), "")
+                if any("rule_ledger.py" in part for part in argv):
+                    return CompletedProcess(argv, 0, json.dumps({
+                        "status": "ok", "entries": 6, "errors": [],
+                    }), "")
+                return CompletedProcess(argv, 3, "", "")
+
+            with patch.dict(collect.__globals__, {"RULES": root, "command": fake_cmd,
+                                                  "codex_loaded": lambda _: False,
+                                                  "CLOUD_STATUS": root / "missing.json"}):
+                absent = collect()
+                self.assertIsNone(absent["permissions_audit"])
+                self.assertIsNone(absent["ledger_status"])
+
+                (root / "audit-permissions.py").write_text("# stub\n", encoding="utf-8")
+                (root / "rule_ledger.py").write_text("# stub\n", encoding="utf-8")
+                present = collect()
+                self.assertEqual(present["permissions_audit"]["status"], "ok")
+                self.assertEqual(present["permissions_audit"]["matrix_entries"], 13)
+                self.assertTrue(present["permissions_audit"]["draft_only_confirmed"])
+                self.assertEqual(present["ledger_status"]["status"], "ok")
+                self.assertEqual(present["ledger_status"]["entries"], 6)
+
     def test_offline_prompt_requires_an_exact_managed_block(self):
         check = rollout["contains_core"]
         text = "<!-- BEGIN:josh-rules-core -->\nCurrent rules\n<!-- END:josh-rules-core -->"
@@ -69,7 +203,8 @@ class RolloutTests(TestCase):
         report = {
             "checked_utc": "2026-11-27T00:00:00+00:00", "core_sha256": "b" * 64,
             "freshness": "blocked", "generated_copies_match": True,
-            "targets": [("Hermes Cloud", "Unknown", "Unverified", "Existing cloud fingerprint check")],
+            "targets": [("Hermes Cloud", "Matches core", "Native prompt match", "Exact release in fresh run"),
+                        ("OpenClaw Cloud", "Unknown", "Unverified", "No separate receipt")],
         }
         receipt, markdown = rollout["render"](report)
         self.assertFalse(check({"text": receipt + "\n<content>Generated by the shared rules rollout checker.\n</content>"}, receipt))

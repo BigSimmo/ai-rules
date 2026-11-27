@@ -73,8 +73,38 @@ def plan(root,home,scope):
     return sources,[(p,old[p],data) for p,data in outputs.items()],notes
 
 NL=bytes([10]); CRLF=bytes([13,10])
+DEFAULT_DELIVERED_HASHES='C:/Users/joshs/Backups/claude-work/agent-estate/alignment/delivered-hashes.json'
 
 def sha(b): return hashlib.sha256(normal(b)).hexdigest()
+
+def delivered_hashes_path():
+    raw=os.environ.get('RULES_DELIVERED_HASHES',DEFAULT_DELIVERED_HASHES).strip()
+    return Path(raw) if raw else None
+
+def record_delivered_hashes(root,scope):
+    """Best-effort ring buffer (last 50 normalized SHA-256 hashes per source) after apply()."""
+    if scope not in ('all','codex-subagents'): return
+    dh_path=delivered_hashes_path()
+    if dh_path is None: return
+    try:
+        mapping=contract(root)
+        sources=sorted({r['source'] for r in mapping['blocks'] if scope=='all' or r['name']=='codex-subagent-allocation'})
+        dh_path.parent.mkdir(parents=True,exist_ok=True)
+        existing={}
+        if dh_path.is_file():
+            loaded=json.loads(dh_path.read_bytes())
+            if isinstance(loaded,dict): existing=loaded
+        for source in sources:
+            sp=root/source
+            if not sp.is_file(): continue
+            digest=sha(sp.read_bytes())
+            ring=[h for h in existing.get(source,[]) if isinstance(h,str) and h!=digest]
+            ring.append(digest)
+            existing[source]=ring[-50:]
+        tmp=temporary(dh_path,json.dumps(existing,indent=2,sort_keys=True).encode()+NL)
+        os.replace(tmp,dh_path)
+    except (OSError,ValueError,KeyError,json.JSONDecodeError):
+        return
 
 def skills_plan(root,home,read,target,outputs):
     """Skills step. Update existing targets only; never overwrite a copy that changed since it was last delivered."""
@@ -194,6 +224,7 @@ def run(root,home,scope,check=False):
         conflicts=any(n[0]=='CONFLICT' for n in notes)
         if check: return int(any(old!=data for _,old,data in items) or conflicts)
         apply(sources,items)
+        record_delivered_hashes(root,scope)
         for p,old,data in items:
             if old!=data: print(f'updated          {p}')
         if any(n[0] in ('current','deliver') for n in notes): record_skills(root,notes)
