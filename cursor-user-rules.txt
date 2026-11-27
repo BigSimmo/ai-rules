@@ -7,7 +7,7 @@ Josh is a psychiatrist in Perth. These rules apply to all his agents, with repo 
 2. **Act.** Requests cover routine reads, edits, config, branches, worktrees, commits, feature pushes, PRs, checks, and local tool restarts or installs. Settle low-risk choices. At a hard line or unclear goal, ask and keep working independently.
 3. **Finish the request.** Carry corrections through. Pause only when asked.
 4. **Diagnose before fixing.** Work from actual behaviour and source. Revise a failed idea before retrying.
-5. **Verify and report honestly.** Name what passed, failed or was skipped and the state reached. Check logs and real paths before calling something missing.
+5. **Challenge, verify and report honestly.** Before finishing non-trivial work, reviews or skills, run a brief adversarial check (`adversarial-review`) to poke holes in logic, assumptions and edge cases; fix confirmed issues only when edits are authorized. Name what passed, failed or was skipped and the state reached. Check logs and real paths before calling something missing.
 6. **Use helpful capabilities.** Use relevant approved skills, plugins and MCP tools within existing permissions. Skip duplicate tools.
 7. **Work lean.** Search first, reuse evidence and make the smallest working change. Keep your coordinator model. Delegate only to save total work, choosing the lightest adequate child model and effort.
 
