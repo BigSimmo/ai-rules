@@ -337,7 +337,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
-      "sha256": "bdffefa3e7086f05b2f378d8b02617e22fbf500969291f4ec523f8fd80fde20a"
+      "sha256": "ba950acb0b8f007ab45a4815b567c16bf534410dd5e37efb2b84a1745098b5d1"
     },
     {
       "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
@@ -345,15 +345,15 @@
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
-      "sha256": "208fa0d8e00b9b750b933a6f94e84d2c346d6a8f2d6d8b485d05ffa17f55d458"
+      "sha256": "bb0bffe3eabe9a2eeffbe98f89503a3517c45573d8d2624b650053a932980a21"
     },
     {
       "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
-      "sha256": "1a4f29c9ffab1249586c2888e9a5acd5d18aa57d2e85dd55126328861979334e"
+      "sha256": "508c037bb3d4b6fc9ee464bb6bf8ad3835957f94c8cea8c312a47802484acf1f"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
-      "sha256": "427a27171ed3bcfa64100610247c111839049047538735c2eacf041994a0de2f"
+      "sha256": "0542d57b5e7ef18a9bd5cebe4ec522a75e1ddbcd0a00396840d3ae8d285f373f"
     },
     {
       "path": "D:\\Repos\\Caring-contacts\\AGENTS.md",
@@ -421,7 +421,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-daily-rules-check.ps1",
-      "sha256": "4abbd6e5b6f0f53083ccbbaf598c9d9b270e2140f8e3590418f4c0fa6e92f7f4"
+      "sha256": "a8cbe17491b5971c99f50d5c99435aabfb8a1026bba43da9764c78357dc14500"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\generate-public-rules.py",
@@ -576,11 +576,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md",
-      "sha256": "849a55f0a71f357b17d632bdb898f50e38ea94abce4d8fa4bc198bf5d96bf8d8"
+      "sha256": "b7b7935311c0d3507cfc4617bce8b4881f65ee5e3b6b85b19ed0822d50fb5849"
     },
     {
       "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md",
-      "sha256": "bbe52d10a273ef20e58fe5ff01a29290f9fcaaed735aeb3cda6feef79293cf5b"
+      "sha256": "88d560732c6730c8f402922a6559a7ac166e355019f519a34ba88a055fecb4ba"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
@@ -1477,10 +1477,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-27T15:37:29Z",
-    "reviewed": "Updated test-sync-delivery.py with delivered-hashes coverage.",
+    "utc": "2026-11-27T16:17:25Z",
+    "reviewed": "Streamlined shared rules, permissions matrix, dual ledgers, and rules-watch/freshness fixes (Josh approved 27 Nov 2026 23:19 AWST)",
     "recorded_changes": [
-      "C:/Users/joshs/ai-rules/test-sync-delivery.py: 2af13d1e95a1 -> e402d3a1c34b"
+      "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md: 86738f4d23ad -> 88d560732c67"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
