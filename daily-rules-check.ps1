@@ -186,8 +186,10 @@ try {
 } catch { $problems += 'control-routes check could not run' }
 # Lane B review (21 Nov 2026): a tripwire that has stopped cannot report itself, so this daily run checks
 # that its 15-minute run is still happening (last run within 45 minutes).
+$tripStatePath = 'C:\Users\joshs\Backups\claude-work\agent-estate\tripwire\state.json'
+if ($env:RULES_CHECK_TRIPWIRE_STATE) { $tripStatePath = $env:RULES_CHECK_TRIPWIRE_STATE }  # tests only
 try {
-  $tripState = Get-Content -LiteralPath 'C:\Users\joshs\Backups\claude-work\agent-estate\tripwire\state.json' -Raw | ConvertFrom-Json
+  $tripState = Get-Content -LiteralPath $tripStatePath -Raw | ConvertFrom-Json
   $tripLast = [datetime]$tripState.lastRun
   if ($tripLast -lt (Get-Date).AddMinutes(-45)) { $problems += "guard tripwire has not run since $($tripLast.ToString('d MMM HH:mm')); check the 'Josh AI rules guard tripwire' scheduled task" }
 } catch { $problems += 'guard tripwire last-run time could not be read' }
