@@ -104,18 +104,21 @@ $fixtureRoot = Join-Path $tempParent ('josh-rules-check-' + [guid]::NewGuid().To
 $utf8 = New-Object Text.UTF8Encoding($false)
 $prevApm = $env:RULES_CHECK_APM_SCRIPT
 $prevCtl = $env:RULES_CHECK_CONTROL_SCRIPT
+$prevTrip = $env:RULES_CHECK_TRIPWIRE_STATE
 try {
   New-Item -ItemType Directory -Path $fixtureRoot | Out-Null
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'daily-rules-check.ps1') -Destination $fixtureRoot
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf 'same fixture\n'`n", $utf8)
   # Synthetic guard tripwire: reports no problems and touches nothing (the real one has test-guard-tripwire.ps1).
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'guard-tripwire.ps1'), "param([switch]`$ReportOnly)`n'{`"Problems`":[]}'`n", $utf8)
-  # Synthetic doc-links, APM skills, and control-routes stubs keep offline tests independent of live agent-estate files.
+  # Synthetic doc-links, APM skills, control-routes, and tripwire-state stubs keep offline tests independent of live agent-estate files.
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'check-doc-links.py'), "print('0 problems')`n", $utf8)
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'apm-check.ps1'), "Write-Output 'ok synthetic'`nexit 0`n", $utf8)
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'check-control-routes.ps1'), "param([switch]`$Watch)`nWrite-Output 'ok synthetic'`nexit 0`n", $utf8)
+  [IO.File]::WriteAllText((Join-Path $fixtureRoot 'tripwire-state.json'), (ConvertTo-Json @{ lastRun = (Get-Date).ToString('s') }), $utf8)
   $env:RULES_CHECK_APM_SCRIPT = Join-Path $fixtureRoot 'apm-check.ps1'
   $env:RULES_CHECK_CONTROL_SCRIPT = Join-Path $fixtureRoot 'check-control-routes.ps1'
+  $env:RULES_CHECK_TRIPWIRE_STATE = Join-Path $fixtureRoot 'tripwire-state.json'
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'chat-preferences.md'), 'synthetic preferences', $utf8)
   # Known SHA256 checked independently with Python hashlib, including state-compatible casing.
   if ((Get-LocalRuleHash (Join-Path $fixtureRoot 'chat-preferences.md')) -cne '81C0E29942B6AE627CC84CAA4554D512B0F7ABDEFAB74480237E0B9363A9589B') { throw 'SHA256 state compatibility failed' }
@@ -165,6 +168,7 @@ try {
 } finally {
   if ([string]::IsNullOrEmpty($prevApm)) { Remove-Item Env:RULES_CHECK_APM_SCRIPT -ErrorAction SilentlyContinue } else { $env:RULES_CHECK_APM_SCRIPT = $prevApm }
   if ([string]::IsNullOrEmpty($prevCtl)) { Remove-Item Env:RULES_CHECK_CONTROL_SCRIPT -ErrorAction SilentlyContinue } else { $env:RULES_CHECK_CONTROL_SCRIPT = $prevCtl }
+  if ([string]::IsNullOrEmpty($prevTrip)) { Remove-Item Env:RULES_CHECK_TRIPWIRE_STATE -ErrorAction SilentlyContinue } else { $env:RULES_CHECK_TRIPWIRE_STATE = $prevTrip }
   $resolvedFixture = [IO.Path]::GetFullPath($fixtureRoot)
   if (-not $resolvedFixture.StartsWith($tempParent, [StringComparison]::OrdinalIgnoreCase) -or
       (Split-Path $resolvedFixture -Leaf) -notmatch '^josh-rules-check-[a-f0-9]{32}$') { throw 'unsafe fixture cleanup path' }
