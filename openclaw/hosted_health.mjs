@@ -437,6 +437,68 @@ export async function runE2eChatProbe() {
   return result;
 }
 
+export function extractSharedCoreSha256(text) {
+  if (typeof text !== 'string') return { sha256: null, multiple_blocks: false };
+  const norm = text.replace(/\r\n/g, '\n');
+  const beginCount = (norm.match(/<!-- BEGIN:josh-hermes-shared-core/g) || []).length;
+  const endCount = (norm.match(/<!-- END:josh-hermes-shared-core/g) || []).length;
+  const blocks = [...norm.matchAll(
+    /^<!-- BEGIN:josh-hermes-shared-core(?: [^>\n]+)? -->\n([\s\S]*?)^<!-- END:josh-hermes-shared-core -->$/gm
+  )].map(m => m[1]);
+  if (blocks.length > 1 || beginCount > 1 || endCount > 1 || (blocks.length === 1 && (beginCount !== 1 || endCount !== 1))) {
+    return { sha256: null, multiple_blocks: true };
+  }
+  if (blocks.length !== 1) return { sha256: null, multiple_blocks: false };
+  const body = blocks[0].replace(/\n+$/, '') + '\n';
+  if (!body.trim()) return { sha256: null, multiple_blocks: false };
+  return {
+    sha256: crypto.createHash('sha256').update(body, 'utf8').digest('hex'),
+    multiple_blocks: false,
+  };
+}
+
+export async function readHostedRulesSha() {
+  let client, timer;
+  try {
+    const options = existingIdentityOptions();
+    let GatewayClient;
+    try {
+      ({ GatewayClient } = await import(pathToFileURL(`${ROOT}/BrowserNode/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js`).href));
+    } catch {
+      return { ok: false, sha256: null, multiple_blocks: false, updated_at_ms: null, error: 'sdk_import_failed' };
+    }
+    await new Promise((resolve, reject) => {
+      client = new GatewayClient({
+        ...options,
+        onHelloOk: resolve,
+        onConnectError: error => { if (error?.code) reject(new Error(error.code)); },
+      });
+      timer = setTimeout(() => reject(new Error('connect_timeout')), 20000);
+      client.start();
+    });
+    clearTimeout(timer);
+    const res = await client.request('agents.workspace.get', { agentId: 'main', path: 'SOUL.md' });
+    const parsed = extractSharedCoreSha256(res?.file?.content);
+    return {
+      ok: Boolean(parsed.sha256 && !parsed.multiple_blocks),
+      sha256: parsed.sha256,
+      multiple_blocks: parsed.multiple_blocks,
+      updated_at_ms: typeof res?.file?.updatedAtMs === 'number' ? res.file.updatedAtMs : null,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      sha256: null,
+      multiple_blocks: false,
+      updated_at_ms: null,
+      error: String(error?.message || 'probe_error').slice(0, 64),
+    };
+  } finally {
+    clearTimeout(timer);
+    if (client) await client.stopAndWait().catch(() => {});
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const emit = process.stdout.write.bind(process.stdout);
   process.stdout.write = () => true;
@@ -446,6 +508,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     const probe = await runE2eChatProbe();
     process.exitCode = probe.ok ? 0 : 1;
     emit(JSON.stringify(probe) + '\n');
+  } else if (argv.includes('--rules-sha')) {
+    const res = await readHostedRulesSha();
+    process.exitCode = res.ok ? 0 : 1;
+    emit(JSON.stringify(res) + '\n');
   } else if (argv[0] === '--node-health') {
     const nodeRes = await runNodeHealth(argv[1]);
     process.exitCode = (nodeRes.browser_node && nodeRes.local_execution) ? 0 : 1;

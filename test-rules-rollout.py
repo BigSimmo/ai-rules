@@ -221,19 +221,6 @@ class RolloutTests(TestCase):
         other = "c" * 64
         revision = "d" * 40
         now = datetime(2026, 11, 28, 14, 30, tzinfo=timezone.utc)
-
-        matched = apply_probe(base_rows, fingerprint, fingerprint)
-        self.assertEqual(matched[0], base_rows[0])
-        self.assertEqual(
-            matched[1],
-            ("OpenClaw Cloud", "Matches core", "Unverified", "Read-only OpenClaw gateway SOUL.md check"),
-        )
-
-        differs = apply_probe(base_rows, other, fingerprint)
-        self.assertEqual(
-            differs[1],
-            ("OpenClaw Cloud", "Differs", "Unverified", "OpenClaw gateway reports cccccccc, expected aaaaaaaa"),
-        )
         snap = {
             "time": {"utc": "2026-11-28T14:25:00Z"},
             "rules_rollout_receipts": [{
@@ -243,23 +230,49 @@ class RolloutTests(TestCase):
                 "installed_core_sha256": fingerprint, "loaded_core_sha256": fingerprint,
             }],
         }
-        after_native = native_rows(differs, snap, revision, fingerprint, now)
-        self.assertEqual(after_native[1], differs[1])
+        after_native = native_rows(base_rows, snap, revision, fingerprint, now)
 
-        multi = apply_probe(base_rows, "MULTIPLE_BLOCKS", fingerprint)
-        self.assertEqual(multi[1][1], "Unknown")
-        self.assertIn("Multiple rules blocks", multi[1][3])
+        # 1. Matching probe without receipt -> Matches core / Unverified
+        matched_no_receipt = apply_probe(base_rows, fingerprint, fingerprint)
+        self.assertEqual(matched_no_receipt[0], base_rows[0])
+        self.assertEqual(
+            matched_no_receipt[1],
+            ("OpenClaw Cloud", "Matches core", "Unverified", "Read-only OpenClaw gateway SOUL.md check"),
+        )
 
+        # 2. Matching probe with valid matching receipt -> preserves Native prompt match
+        matched_with_receipt = apply_probe(after_native, fingerprint, fingerprint)
+        self.assertEqual(
+            matched_with_receipt[1],
+            ("OpenClaw Cloud", "Matches core", "Native prompt match", f"Exact release {revision[:12]} in fresh run run_oc_1"),
+        )
+
+        # 3. Differing probe with valid matching receipt -> Differs / Unverified overrides cached receipt
+        differs = apply_probe(after_native, other, fingerprint)
+        self.assertEqual(
+            differs[1],
+            ("OpenClaw Cloud", "Differs", "Unverified", "OpenClaw gateway reports cccccccc, expected aaaaaaaa"),
+        )
+
+        # 4. Live MULTIPLE_BLOCKS with valid matching receipt -> Unknown overrides cached receipt
+        multi = apply_probe(after_native, "MULTIPLE_BLOCKS", fingerprint)
+        self.assertEqual(
+            multi[1],
+            ("OpenClaw Cloud", "Unknown", "Unverified", "Multiple rules blocks in OpenClaw Cloud SOUL.md"),
+        )
+
+        # 5. Unavailable/malformed probe -> preserves prior state (including Native prompt match)
         for bad in (None, "", "not-a-sha", "A" * 64, "a" * 63):
             with self.subTest(probe=bad):
                 self.assertEqual(apply_probe(base_rows, bad, fingerprint), base_rows)
+                self.assertEqual(apply_probe(after_native, bad, fingerprint), after_native)
 
         report = {
             "checked_utc": "2026-11-28T14:30:00+00:00",
             "core_sha256": fingerprint,
             "freshness": "equal-with-explicit-loading-gaps",
             "generated_copies_match": True,
-            "targets": matched,
+            "targets": matched_no_receipt,
         }
         receipt, markdown = rollout["render"](report)
         self.assertTrue(rollout["matching_receipt"]({"text": "<content>\n" + markdown + "\n</content>"}, receipt))

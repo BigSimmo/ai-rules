@@ -98,7 +98,10 @@ def apply_openclaw_cloud_probe(rows, probe_sha, fingerprint):
             updated.append(("OpenClaw Cloud", "Unknown", "Unverified", "Multiple rules blocks in OpenClaw Cloud SOUL.md"))
         elif isinstance(probe_sha, str) and re.fullmatch(r"[0-9a-f]{64}", probe_sha):
             if probe_sha == fingerprint:
-                updated.append(("OpenClaw Cloud", "Matches core", "Unverified", "Read-only OpenClaw gateway SOUL.md check"))
+                if row[1] == "Matches core" and row[2] == "Native prompt match":
+                    updated.append(row)
+                else:
+                    updated.append(("OpenClaw Cloud", "Matches core", "Unverified", "Read-only OpenClaw gateway SOUL.md check"))
             else:
                 updated.append((
                     "OpenClaw Cloud",
@@ -296,11 +299,11 @@ def collect():
         snapshot = json.loads(CLOUD_STATUS.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         snapshot = None
-    cloud_targets = apply_openclaw_cloud_probe(cloud_targets, openclaw_cloud_sha256(), fingerprint)
-    rows.extend(native_cloud_rows(
+    cloud_targets = native_cloud_rows(
         cloud_targets, snapshot, matching_revision, fingerprint, datetime.now(timezone.utc),
         cloud_code=cloud_code, cloud_output=cloud_output,
-    ))
+    )
+    rows.extend(apply_openclaw_cloud_probe(cloud_targets, openclaw_cloud_sha256(), fingerprint))
     rows.extend((name, "Unknown", "Unverified", "Needs its own supported receipt") for name in OTHER_TARGETS)
     generation = {Path(row.get("path", "")).name: row.get("matches_source_section")
                   for row in data.get("generation_checks", []) if Path(row.get("path", "")).parent == RULES}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { projectSnapshot, existingIdentityOptions } from './hosted_health.mjs';
+import { projectSnapshot, existingIdentityOptions, extractSharedCoreSha256 } from './hosted_health.mjs';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -314,5 +314,74 @@ test('chat success requires owned session cleanup for overall success', async ()
     assert.equal(output.functionalOk, true);
     assert.equal(output.cleanupOk, !cleanupFails);
     assert.equal(output.ok, !cleanupFails);
+  }
+});
+
+test('extractSharedCoreSha256 normalizes line endings and flags empty, missing, duplicate, or orphan blocks', () => {
+  const begin = '<!-- BEGIN:josh-hermes-shared-core -->';
+  const annotated = '<!-- BEGIN:josh-hermes-shared-core (source: canonical) -->';
+  const end = '<!-- END:josh-hermes-shared-core -->';
+  const body = '# Rules\nline two\n';
+  const expected = crypto.createHash('sha256').update(body, 'utf8').digest('hex');
+  const wrap = (b = body, s = begin, e = end) => `${s}\n${b}${e}\n`;
+
+  assert.deepEqual(extractSharedCoreSha256(`Header\n${wrap()}Footer\n`), { sha256: expected, multiple_blocks: false });
+  assert.deepEqual(
+    extractSharedCoreSha256(`Header\n${wrap(`${body}\n\n`, annotated)}Footer\n`.replace(/\n/g, '\r\n')),
+    { sha256: expected, multiple_blocks: false }
+  );
+  assert.deepEqual(extractSharedCoreSha256(wrap().replace(/\n$/, '')), { sha256: expected, multiple_blocks: false });
+
+  for (const input of [null, undefined, 123, '', 'no markers', wrap('\n'), wrap(' \t\n'), `${end}\n${begin}\n`, `${begin}\n${body}`]) {
+    assert.deepEqual(extractSharedCoreSha256(input), { sha256: null, multiple_blocks: false });
+  }
+  for (const input of [`${wrap()}${wrap()}`, `${begin}\n${wrap()}`, `${wrap()}${end}\n`, `${begin}\n${begin}\n`, `${end}\n${end}\n`, `${wrap()}inline ${begin}\n`]) {
+    assert.deepEqual(extractSharedCoreSha256(input), { sha256: null, multiple_blocks: true });
+  }
+});
+
+test('readHostedRulesSha returns normalized SOUL.md hash, flags duplicate blocks, and handles SDK import failure', async () => {
+  const fixture = await isolatedCollector();
+  const missingSdkFixture = fixture.replace(
+    "const ROOT = 'C:/Users/joshs/Tools/OpenClaw';",
+    "const ROOT = 'C:/OPENCLAW_SDK_TEST_MISSING_89B22C';"
+  );
+  const { readHostedRulesSha: readMissing } = await import(moduleUrl(missingSdkFixture));
+  const missingRes = await readMissing();
+  assert.equal(missingRes.ok, false);
+  assert.equal(missingRes.sha256, null);
+  assert.equal(missingRes.multiple_blocks, false);
+  assert.equal(missingRes.error, 'sdk_import_failed');
+
+  const body = 'Shared rules\n';
+  const expected = crypto.createHash('sha256').update(body, 'utf8').digest('hex');
+  const validContent = `Header\n<!-- BEGIN:josh-hermes-shared-core -->\n${body}<!-- END:josh-hermes-shared-core -->\n`;
+  const duplicateContent = `${validContent}${validContent}`;
+
+  for (const [label, content, expectOk, expectMulti, expectSha] of [
+    ['valid', validContent, true, false, expected],
+    ['duplicate', duplicateContent, false, true, null],
+  ]) {
+    const sdk = `export class GatewayClient {
+      constructor(options) { this.options = options; }
+      start() { this.options.onHelloOk(); }
+      async stopAndWait() {}
+      async request(method, params) {
+        if (method === 'agents.workspace.get' && params?.path === 'SOUL.md') {
+          return { file: { content: ${JSON.stringify(content)}, updatedAtMs: 1795800000000 } };
+        }
+        throw new Error('UNEXPECTED_METHOD_' + method);
+      }
+    }`;
+    const isolated = fixture.replace(/import\(pathToFileURL\(\x60[^\x60]+\x60\)\.href\)/g,
+      `import(${JSON.stringify(moduleUrl(sdk))})`);
+    assert.notEqual(isolated, fixture, label);
+    const { readHostedRulesSha } = await import(moduleUrl(isolated));
+    const res = await readHostedRulesSha();
+    assert.equal(res.ok, expectOk, label);
+    assert.equal(res.multiple_blocks, expectMulti, label);
+    assert.equal(res.sha256, expectSha, label);
+    assert.equal(res.updated_at_ms, 1795800000000, label);
+    assert.ok(!JSON.stringify(res).includes('Shared rules'), label);
   }
 });
