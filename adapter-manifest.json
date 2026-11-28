@@ -417,11 +417,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1",
-      "sha256": "f1a9d0c4351d8ecfca664497a1c0dc72281365d6c5be10c9c85d0f0faf6f8d82"
+      "sha256": "15a90e3cca4ae1fe9c5457721cc74121dddd7e4c7b5c282517d4f397403129cf"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-daily-rules-check.ps1",
-      "sha256": "a8cbe17491b5971c99f50d5c99435aabfb8a1026bba43da9764c78357dc14500"
+      "sha256": "ef5862cee1ec85fd7e2e9fb516647b665fe5c54b5225ff3ac332bd93ee3f5512"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\generate-public-rules.py",
@@ -1466,7 +1466,7 @@
     "token_savings": "unknown; not measured",
     "next_action": "User signs in to isolated Chrome; then inspect/create/reuse correct Cloud environments, review/publish and run three bounded tasks; configure memory only through supported project-scoped authenticated routes."
   },
-  "last_updated": "2026-11-27",
+  "last_updated": "2026-11-28",
   "rules_review_upgrade_20261014": {
     "completed_utc": "2026-10-14T11:30:00Z",
     "backup_dir": "C:/Users/joshs/ai-rules/archive/backup-rules-review-20261014T111927Z",
@@ -1478,24 +1478,11 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-27T17:43:13Z",
-    "reviewed": "Merge origin/main (PR #136 d697a20) into feat/auto-capabilities-20261128 (28 Nov 2026)",
+    "utc": "2026-11-28T14:45:30Z",
+    "reviewed": "Align daily-rules-check.ps1 tripwire freshness threshold to hourly PT1H cadence (-180 min) and add offline threshold tests (PR #141; Josh approved 28 Nov 2026)",
     "recorded_changes": [
-      "source_master.sha256: 18863ed40f41 -> 7eefbcb4cd85",
-      "source_master.core_sha256: 8808591c8218 -> 4d8d9e325677",
-      "source_master.detail_sha256: bb53ef8e4dbf -> b5b1729b75ce",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 18863ed40f41 -> 7eefbcb4cd85",
-      "C:\\Users\\joshs\\ai-rules\\core.md: 8808591c8218 -> 4d8d9e325677",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: bb53ef8e4dbf -> b5b1729b75ce",
-      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: 8808591c8218 -> 4d8d9e325677",
-      "C:\\Users\\joshs\\ai-rules\\public\\shared-working-rules.md: 2d499f71b6d7 -> 6a6db0b3f10b",
-      "C:\\Users\\joshs\\ai-rules\\public\\shared-context-and-memory.md: 0fcb6e1fe815 -> 11aa41daccaa",
-      "C:/Users/joshs/ai-rules/chat-preferences.md: 97280ed3d123 -> ed4ff06082fd",
-      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: be528c04eb65 -> 3a2e7ab79755",
-      "public_projection.reviewed_private_sections: {'core': '88 -> {'core': '4d",
-      "public_projection.approved_repository_previous_outputs: {'public/sha -> {'public/sha",
-      "public_projection.approved_public_sha256: 2d499f71b6d7 -> 6a6db0b3f10b",
-      "public_projection.references[0].approved_sha256: 0fcb6e1fe815 -> 11aa41daccaa"
+      "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1: e132be228139 -> 15a90e3cca4a",
+      "C:\\Users\\joshs\\ai-rules\\test-daily-rules-check.ps1: f7e499b33681 -> ef5862cee1ec"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },

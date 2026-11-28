@@ -104,25 +104,27 @@ $fixtureRoot = Join-Path $tempParent ('josh-rules-check-' + [guid]::NewGuid().To
 $utf8 = New-Object Text.UTF8Encoding($false)
 $prevApm = $env:RULES_CHECK_APM_SCRIPT
 $prevCtl = $env:RULES_CHECK_CONTROL_SCRIPT
+$prevTrip = $env:RULES_CHECK_TRIPWIRE_STATE
 try {
   New-Item -ItemType Directory -Path $fixtureRoot | Out-Null
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'daily-rules-check.ps1') -Destination $fixtureRoot
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf 'same fixture\n'`n", $utf8)
   # Synthetic guard tripwire: reports no problems and touches nothing (the real one has test-guard-tripwire.ps1).
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'guard-tripwire.ps1'), "param([switch]`$ReportOnly)`n'{`"Problems`":[]}'`n", $utf8)
-  # Synthetic doc-links stub: daily-rules-check.ps1 invokes check-doc-links.py relative to PSScriptRoot.
+  # Synthetic doc-links, APM skills, control-routes, and tripwire-state stubs keep offline tests independent of live agent-estate files.
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'check-doc-links.py'), "print('0 problems')`n", $utf8)
-  # Synthetic offline stubs for external estate scripts so the fixture stays decoupled from host state.
-  [IO.File]::WriteAllText((Join-Path $fixtureRoot 'apm-check.ps1'), "exit 0`n", $utf8)
-  [IO.File]::WriteAllText((Join-Path $fixtureRoot 'check-control-routes.ps1'), "param([switch]`$Watch)`nexit 0`n", $utf8)
+  [IO.File]::WriteAllText((Join-Path $fixtureRoot 'apm-check.ps1'), "Write-Output 'ok synthetic'`nexit 0`n", $utf8)
+  [IO.File]::WriteAllText((Join-Path $fixtureRoot 'check-control-routes.ps1'), "param([switch]`$Watch)`nWrite-Output 'ok synthetic'`nexit 0`n", $utf8)
+  [IO.File]::WriteAllText((Join-Path $fixtureRoot 'tripwire-state.json'), (ConvertTo-Json @{ lastRun = (Get-Date).ToString('s') }), $utf8)
   $env:RULES_CHECK_APM_SCRIPT = Join-Path $fixtureRoot 'apm-check.ps1'
   $env:RULES_CHECK_CONTROL_SCRIPT = Join-Path $fixtureRoot 'check-control-routes.ps1'
+  $env:RULES_CHECK_TRIPWIRE_STATE = Join-Path $fixtureRoot 'tripwire-state.json'
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'chat-preferences.md'), 'synthetic preferences', $utf8)
   # Known SHA256 checked independently with Python hashlib, including state-compatible casing.
   if ((Get-LocalRuleHash (Join-Path $fixtureRoot 'chat-preferences.md')) -cne '81C0E29942B6AE627CC84CAA4554D512B0F7ABDEFAB74480237E0B9363A9589B') { throw 'SHA256 state compatibility failed' }
   $script:passed++
   $hostExe = Join-Path $PSHOME 'powershell.exe'
-  foreach ($case in @('clean', 'blocked', 'invalid-json', 'native-import', 'unexpected-exit', 'empty-sync', 'blank-sync', 'missing-chat', 'chat-state')) {
+  foreach ($case in @('clean', 'tripwire-hourly-ok', 'tripwire-stale', 'blocked', 'invalid-json', 'native-import', 'unexpected-exit', 'empty-sync', 'blank-sync', 'missing-chat', 'chat-state')) {
     $fixture = New-FreshFixture
     $code = 0
     if ($case -eq 'blocked') { $fixture = @{status = 'blocked'; blocker = 'OSError'}; $code = 2 }
@@ -138,10 +140,12 @@ try {
     if ($case -eq 'missing-chat') { Remove-Item -LiteralPath (Join-Path $fixtureRoot 'chat-preferences.md') }
     else { [IO.File]::WriteAllText((Join-Path $fixtureRoot 'chat-preferences.md'), 'synthetic preferences', $utf8) }
     if ($case -eq 'chat-state') { [IO.File]::WriteAllText((Join-Path $fixtureRoot '.daily-check-chat-preferences.sha256'), 'broken', $utf8) }
+    $tripRun = if ($case -eq 'tripwire-hourly-ok') { (Get-Date).AddMinutes(-120).ToString('s') } elseif ($case -eq 'tripwire-stale') { (Get-Date).AddMinutes(-190).ToString('s') } else { (Get-Date).ToString('s') }
+    [IO.File]::WriteAllText((Join-Path $fixtureRoot 'tripwire-state.json'), (ConvertTo-Json @{ lastRun = $tripRun }), $utf8)
     $output = @(& $hostExe -NoProfile -File (Join-Path $fixtureRoot 'daily-rules-check.ps1') -CheckOnly)
     $exitCode = $LASTEXITCODE
     $result = ConvertFrom-Json -InputObject ($output -join "`n") -ErrorAction Stop
-    $expectedExit = if ($case -eq 'clean') { 0 } else { 1 }
+    $expectedExit = if ($case -in @('clean', 'tripwire-hourly-ok')) { 0 } else { 1 }
     if ($exitCode -ne $expectedExit -or ($result.Status -eq 'ATTENTION') -ne ($expectedExit -eq 1)) { throw "process fixture $case failed" }
     if (Test-Path -LiteralPath (Join-Path $fixtureRoot 'daily-rules-check.log')) { throw 'CheckOnly wrote a log' }
     if ($case -ne 'chat-state' -and (Test-Path -LiteralPath (Join-Path $fixtureRoot '.daily-check-chat-preferences.sha256'))) { throw 'CheckOnly wrote state' }
@@ -164,8 +168,9 @@ try {
     $script:passed++
   }
 } finally {
-  if ($null -eq $prevApm) { Remove-Item Env:RULES_CHECK_APM_SCRIPT -ErrorAction SilentlyContinue } else { $env:RULES_CHECK_APM_SCRIPT = $prevApm }
-  if ($null -eq $prevCtl) { Remove-Item Env:RULES_CHECK_CONTROL_SCRIPT -ErrorAction SilentlyContinue } else { $env:RULES_CHECK_CONTROL_SCRIPT = $prevCtl }
+  if ([string]::IsNullOrEmpty($prevApm)) { Remove-Item Env:RULES_CHECK_APM_SCRIPT -ErrorAction SilentlyContinue } else { $env:RULES_CHECK_APM_SCRIPT = $prevApm }
+  if ([string]::IsNullOrEmpty($prevCtl)) { Remove-Item Env:RULES_CHECK_CONTROL_SCRIPT -ErrorAction SilentlyContinue } else { $env:RULES_CHECK_CONTROL_SCRIPT = $prevCtl }
+  if ([string]::IsNullOrEmpty($prevTrip)) { Remove-Item Env:RULES_CHECK_TRIPWIRE_STATE -ErrorAction SilentlyContinue } else { $env:RULES_CHECK_TRIPWIRE_STATE = $prevTrip }
   $resolvedFixture = [IO.Path]::GetFullPath($fixtureRoot)
   if (-not $resolvedFixture.StartsWith($tempParent, [StringComparison]::OrdinalIgnoreCase) -or
       (Split-Path $resolvedFixture -Leaf) -notmatch '^josh-rules-check-[a-f0-9]{32}$') { throw 'unsafe fixture cleanup path' }
