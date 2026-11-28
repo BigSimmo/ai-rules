@@ -185,11 +185,11 @@ try {
   } else { $problems += 'control-routes check missing (check-control-routes.ps1)' }
 } catch { $problems += 'control-routes check could not run' }
 # Lane B review (21 Nov 2026): a tripwire that has stopped cannot report itself, so this daily run checks
-# that its 15-minute run is still happening (last run within 45 minutes).
+# that its hourly run is still happening (last run within 180 minutes, matching PT1H + slack).
 try {
   $tripState = Get-Content -LiteralPath 'C:\Users\joshs\Backups\claude-work\agent-estate\tripwire\state.json' -Raw | ConvertFrom-Json
   $tripLast = [datetime]$tripState.lastRun
-  if ($tripLast -lt (Get-Date).AddMinutes(-45)) { $problems += "guard tripwire has not run since $($tripLast.ToString('d MMM HH:mm')); check the 'Josh AI rules guard tripwire' scheduled task" }
+  if ($tripLast -lt (Get-Date).AddMinutes(-180)) { $problems += "guard tripwire has not run since $($tripLast.ToString('d MMM HH:mm')); check the 'Josh AI rules guard tripwire' scheduled task" }
 } catch { $problems += 'guard tripwire last-run time could not be read' }
 
 if (-not $CheckOnly) {

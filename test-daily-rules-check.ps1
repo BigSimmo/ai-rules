@@ -102,6 +102,8 @@ foreach ($case in @('wrong-reason','boolean-skip','blocked','false-result','true
 $tempParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
 $fixtureRoot = Join-Path $tempParent ('josh-rules-check-' + [guid]::NewGuid().ToString('N'))
 $utf8 = New-Object Text.UTF8Encoding($false)
+$prevApm = $env:RULES_CHECK_APM_SCRIPT
+$prevCtl = $env:RULES_CHECK_CONTROL_SCRIPT
 try {
   New-Item -ItemType Directory -Path $fixtureRoot | Out-Null
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'daily-rules-check.ps1') -Destination $fixtureRoot
@@ -110,6 +112,11 @@ try {
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'guard-tripwire.ps1'), "param([switch]`$ReportOnly)`n'{`"Problems`":[]}'`n", $utf8)
   # Synthetic doc-links stub: daily-rules-check.ps1 invokes check-doc-links.py relative to PSScriptRoot.
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'check-doc-links.py'), "print('0 problems')`n", $utf8)
+  # Synthetic offline stubs for external estate scripts so the fixture stays decoupled from host state.
+  [IO.File]::WriteAllText((Join-Path $fixtureRoot 'apm-check.ps1'), "exit 0`n", $utf8)
+  [IO.File]::WriteAllText((Join-Path $fixtureRoot 'check-control-routes.ps1'), "param([switch]`$Watch)`nexit 0`n", $utf8)
+  $env:RULES_CHECK_APM_SCRIPT = Join-Path $fixtureRoot 'apm-check.ps1'
+  $env:RULES_CHECK_CONTROL_SCRIPT = Join-Path $fixtureRoot 'check-control-routes.ps1'
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'chat-preferences.md'), 'synthetic preferences', $utf8)
   # Known SHA256 checked independently with Python hashlib, including state-compatible casing.
   if ((Get-LocalRuleHash (Join-Path $fixtureRoot 'chat-preferences.md')) -cne '81C0E29942B6AE627CC84CAA4554D512B0F7ABDEFAB74480237E0B9363A9589B') { throw 'SHA256 state compatibility failed' }
@@ -157,6 +164,8 @@ try {
     $script:passed++
   }
 } finally {
+  if ($null -eq $prevApm) { Remove-Item Env:RULES_CHECK_APM_SCRIPT -ErrorAction SilentlyContinue } else { $env:RULES_CHECK_APM_SCRIPT = $prevApm }
+  if ($null -eq $prevCtl) { Remove-Item Env:RULES_CHECK_CONTROL_SCRIPT -ErrorAction SilentlyContinue } else { $env:RULES_CHECK_CONTROL_SCRIPT = $prevCtl }
   $resolvedFixture = [IO.Path]::GetFullPath($fixtureRoot)
   if (-not $resolvedFixture.StartsWith($tempParent, [StringComparison]::OrdinalIgnoreCase) -or
       (Split-Path $resolvedFixture -Leaf) -notmatch '^josh-rules-check-[a-f0-9]{32}$') { throw 'unsafe fixture cleanup path' }
