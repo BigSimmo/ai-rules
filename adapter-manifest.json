@@ -417,11 +417,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1",
-      "sha256": "e132be228139d5356eb42278cd30f1685c21aaeb5db784a0e5117613b538d2e7"
+      "sha256": "15a90e3cca4ae1fe9c5457721cc74121dddd7e4c7b5c282517d4f397403129cf"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-daily-rules-check.ps1",
-      "sha256": "f7e499b336817dfdd5072704e55cc5feec29b84f6699c27092694e98e6bb8980"
+      "sha256": "ef5862cee1ec85fd7e2e9fb516647b665fe5c54b5225ff3ac332bd93ee3f5512"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\generate-public-rules.py",
@@ -1478,11 +1478,11 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-28T06:40:03Z",
-    "reviewed": "Inject RULES_CHECK_TRIPWIRE_STATE for hermetic offline testing in daily-rules-check.ps1 and test-daily-rules-check.ps1 (Josh approved 28 Nov 2026)",
+    "utc": "2026-11-28T14:45:30Z",
+    "reviewed": "Align daily-rules-check.ps1 tripwire freshness threshold to hourly PT1H cadence (-180 min) and add offline threshold tests (PR #141; Josh approved 28 Nov 2026)",
     "recorded_changes": [
-      "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1: f1a9d0c4351d -> e132be228139",
-      "C:\\Users\\joshs\\ai-rules\\test-daily-rules-check.ps1: 1afa93b5f55d -> f7e499b33681"
+      "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1: e132be228139 -> 15a90e3cca4a",
+      "C:\\Users\\joshs\\ai-rules\\test-daily-rules-check.ps1: f7e499b33681 -> ef5862cee1ec"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
