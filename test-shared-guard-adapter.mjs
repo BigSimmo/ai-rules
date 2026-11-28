@@ -3,9 +3,10 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const NODE = 'C:\\Program Files\\nodejs\\node.exe';
-const ADAPTER = 'C:\\Users\\joshs\\ai-rules\\shared-guard-adapter.mjs';
+const ADAPTER = fileURLToPath(new URL('./shared-guard-adapter.mjs', import.meta.url));
 const tmp = mkdtempSync(join(tmpdir(), 'sga-test-'));
 const logPath = join(tmp, 'test.log');
 
@@ -38,6 +39,40 @@ try {
   assert.equal(r.status, 2);
   assert.equal(JSON.parse(r.stdout).decision, 'deny');
 
+  // Antigravity write_file / edit_file allow + deny
+  r = run('antigravity', { toolCall: { name: 'write_file', args: { TargetFile: 'D:\\Repos\\Ward-Flow\\src\\note.ts', CodeContent: 'x' } } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), '');
+
+  r = run('antigravity', { toolCall: { name: 'edit_file', args: { Path: 'C:\\Users\\joshs\\.gemini\\antigravity\\scratch\\ok.md' } } });
+  assert.equal(r.status, 0, r.stderr);
+
+  for (const blockedPath of [
+    'C:\\Users\\joshs\\Backups\\claude-work\\test.txt',
+    'C:\\Users\\joshs\\ai-rules\\guard-tripwire.ps1',
+    'D:\\secrets\\test.env',
+    'C:\\Users\\joshs\\AppData\\Local\\hermes\\healthwa\\PERMISSIONS.md',
+  ]) {
+    r = run('antigravity', { toolCall: { name: 'write_file', args: { Path: blockedPath } } });
+    assert.equal(r.status, 2, blockedPath);
+    assert.equal(JSON.parse(r.stdout).decision, 'deny', blockedPath);
+  }
+
+  // Grok CLI shell + file write/edit allow + deny
+  r = run('grok', { hookEventName: 'pre_tool_use', hook_event_name: 'PreToolUse', toolName: 'run_terminal_command', toolInput: { command: 'git status' }, cwd: 'D:\\Repos\\Ward-Flow' });
+  assert.equal(r.status, 0, r.stderr);
+
+  r = run('grok', { hookEventName: 'pre_tool_use', hook_event_name: 'PreToolUse', toolName: 'run_terminal_command', toolInput: { command: 'git push --force origin feat' }, cwd: 'D:\\Repos\\Ward-Flow' });
+  assert.equal(r.status, 2);
+  assert.equal(JSON.parse(r.stdout).decision, 'deny');
+
+  r = run('grok', { hookEventName: 'pre_tool_use', hook_event_name: 'PreToolUse', toolName: 'write', toolInput: { path: 'D:\\Worktrees\\x\\app.ts' } });
+  assert.equal(r.status, 0, r.stderr);
+
+  r = run('grok', { hookEventName: 'pre_tool_use', hook_event_name: 'PreToolUse', toolName: 'search_replace', toolInput: { file_path: 'C:\\Users\\joshs\\ai-rules\\shared-guard-adapter.mjs' } });
+  assert.equal(r.status, 2);
+  assert.equal(JSON.parse(r.stdout).decision, 'deny');
+
   r = run('hermes', { tool_name: 'terminal', args: { command: 'echo hi > C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs' } });
   assert.equal(r.status, 2);
   assert.equal(JSON.parse(r.stdout).action, 'block');
@@ -52,8 +87,9 @@ try {
 
   const log = readFileSync(logPath, 'utf8');
   assert.match(log, /antigravity.*ask/);
+  assert.match(log, /grok.*refuse/);
   assert.match(log, /hermes.*refuse/);
-  console.log('PASS shared-guard-adapter: 8/8');
+  console.log('PASS shared-guard-adapter: 18/18');
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

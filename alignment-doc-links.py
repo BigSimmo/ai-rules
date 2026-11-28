@@ -18,9 +18,11 @@ from pathlib import Path
 
 RULES = Path(os.environ.get("AI_RULES", str(Path(__file__).parent)))
 EST = Path(os.environ.get("ESTATE", r"C:\Users\joshs\Backups\claude-work\agent-estate"))
-AREA = EST / "alignment" / "areas" / "doc_links.json"
+AREA_DIR = Path(os.environ.get("ALIGNMENT_AREA_DIR", str(EST / "alignment" / "areas")))
+AREA = AREA_DIR / "doc_links.json"
 DIGEST = EST / "docs" / "review-digest.md"
 dry = "--dry-run" in sys.argv
+fast = "--fast" in sys.argv
 
 
 def run(args):
@@ -46,7 +48,9 @@ def main():
     overdue = []
     mapfail = False
     mapper = RULES / "doc-map.py"
-    if mapper.exists():
+    if fast:
+        pass  # --fast (<2s) skips full-tree doc-map.py walk; daily full run refreshes review-digest.md
+    elif mapper.exists():
         tmp = Path(tempfile.gettempdir()) / f"doc-map-alignment-{os.getpid()}.csv"
         margs = [str(mapper), str(tmp)]
         if os.environ.get("DOC_MAP_ROOTS"):
@@ -95,8 +99,9 @@ def finish(state, line, overdue):
     else:
         AREA.parent.mkdir(parents=True, exist_ok=True)
         AREA.write_text(json.dumps(obj), encoding="utf-8", newline="\n")
-        DIGEST.parent.mkdir(parents=True, exist_ok=True)
-        DIGEST.write_text(digest or "# Documents past their review-by date\n\nNone (%s).\n" % now[:10], encoding="utf-8", newline="\n")
+        if not fast:
+            DIGEST.parent.mkdir(parents=True, exist_ok=True)
+            DIGEST.write_text(digest or "# Documents past their review-by date\n\nNone (%s).\n" % now[:10], encoding="utf-8", newline="\n")
         print(state, "-", obj["line"])
     return {"green": 0, "amber": 1, "red": 2}[state]
 
