@@ -313,6 +313,32 @@ console.log('\n== Selected-checkout deletion guard decisions (in-process; no rep
   const big = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'mcp__plugin_desktop-commander_desktop-commander__write_file', tool_input: { path: `${WARD}/big.txt`, content: 'x'.repeat(3 * 1024 * 1024) }, cwd: WARD });
   const r = await run(NODE, [`${RULES}/run-ward-shell-hook.mjs`, 'guard', 'claude'], { input: big });
   check('guard', 'ALLOW a 3 MB file write through the launcher', r.code === 0 && !denies(r.stdout), `exit ${r.code}`);
+
+  // Synthetic allow + deny fixtures for Antigravity & Grok via shared-guard-adapter.mjs
+  const sgaEnv = { ...process.env, LANE_Q_AI_RULES_URL: new URL('./', import.meta.url).href, SHARED_GUARD_LOG: `${PLAIN}/sga-e2e.log` };
+  for (const [host, expect, toolName, inputObj, desc] of [
+    ['antigravity', 'allow', 'write_file', { TargetFile: `${WARD}/src/note.ts`, CodeContent: 'x' }, 'Antigravity write_file inside Ward-Flow'],
+    ['antigravity', 'allow', 'edit_file', { Path: `${HOME}/.gemini/antigravity/scratch/note.md` }, 'Antigravity edit_file in scratch'],
+    ['antigravity', 'deny', 'write_file', { Path: `${HOME}/Backups/claude-work/synthetic.txt` }, 'Antigravity write_file into Backups'],
+    ['antigravity', 'deny', 'edit_file', { TargetFile: `${HOME}/ai-rules/guard-tripwire.ps1` }, 'Antigravity edit_file on ai-rules guard'],
+    ['antigravity', 'deny', 'write_file', { Path: 'D:/secrets/synthetic.env' }, 'Antigravity write_file into D:/secrets'],
+    ['antigravity', 'deny', 'edit_file', { Path: `${HOME}/AppData/Local/hermes/healthwa/PERMISSIONS.md` }, 'Antigravity edit_file on PERMISSIONS.md'],
+    ['grok', 'allow', 'write', { path: `${WT}/x/feature.ts` }, 'Grok write inside worktree'],
+    ['grok', 'allow', 'run_terminal_command', { command: 'git status' }, 'Grok read-only command'],
+    ['grok', 'deny', 'write_file', { file_path: `${HOME}/Backups/claude-work/synthetic.txt` }, 'Grok write_file into Backups'],
+    ['grok', 'deny', 'search_replace', { path: `${HOME}/ai-rules/shared-guard-adapter.mjs` }, 'Grok search_replace on ai-rules guard'],
+    ['grok', 'deny', 'hashline_edit', { file_path: 'D:/secrets/synthetic.env' }, 'Grok hashline_edit into D:/secrets'],
+    ['grok', 'deny', 'write', { path: `${HOME}/AppData/Local/hermes/healthwa/PERMISSIONS.md` }, 'Grok write on PERMISSIONS.md'],
+    ['grok', 'deny', 'run_terminal_command', { command: 'git push origin main' }, 'Grok main push blocked'],
+  ]) {
+    const payload = host === 'grok'
+      ? JSON.stringify({ hookEventName: 'pre_tool_use', hook_event_name: 'PreToolUse', toolName, toolInput: inputObj, cwd: WARD })
+      : JSON.stringify({ toolCall: { name: toolName, args: inputObj }, cwd: WARD });
+    const sr = await run(NODE, [`${RULES}/shared-guard-adapter.mjs`, host], { input: payload, env: sgaEnv });
+    const isDeny = sr.code === 2 && /"decision"\s*:\s*"deny"/.test(sr.stdout);
+    const ok = expect === 'deny' ? isDeny : (sr.code === 0 && !/"decision"\s*:\s*"deny"/.test(sr.stdout));
+    check('guard', `${expect.toUpperCase()} ${desc}`, ok, ok ? '' : `code=${sr.code} out=${sr.stdout.trim().slice(0, 100)}`);
+  }
 }
 
 console.log('\n== Guard speed (in-process)');
