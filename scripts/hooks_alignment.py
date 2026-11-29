@@ -127,13 +127,14 @@ def main() -> int:
             if not norm.exists():
                 missing_scripts.append(f'{label}:{norm.name}')
 
-    # Validate required active safety-guard registrations across all 5 hosts.
+    # Validate required active safety-guard registrations across all hosts individually.
     guard_checks: list[tuple[str, list[Path], str]] = [
         ('Claude', [home / '.claude/settings.json'], 'run-ward-shell-hook.mjs'),
         ('Codex', [home / '.codex/hooks.json'], 'ward-boundary.mjs'),
         ('Antigravity', [home / '.gemini/config/hooks.json'], 'shared-guard-adapter.mjs'),
         ('Grok', ([home / '.grok/hooks.json', *sorted((home / '.grok/hooks').glob('*.json'))] if (home / '.grok/hooks').is_dir() else [home / '.grok/hooks.json']), 'shared-guard-adapter.mjs'),
-        ('Hermes', [home / 'AppData/Local/hermes/config.yaml', home / 'AppData/Local/hermes/profiles/joshmail/config.yaml'], 'shared-guard-adapter.mjs'),
+        ('Hermes-default', [home / 'AppData/Local/hermes/config.yaml'], 'shared-guard-adapter.mjs'),
+        ('Hermes-joshmail', [home / 'AppData/Local/hermes/profiles/joshmail/config.yaml'], 'shared-guard-adapter.mjs'),
     ]
     for host_name, paths, marker in guard_checks:
         combined = '\n'.join(p.read_text(encoding='utf-8', errors='replace') for p in paths if p.is_file())

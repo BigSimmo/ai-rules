@@ -20,7 +20,9 @@ $apmCheck = Join-Path $apmDir 'apm-check.ps1'
 if (-not (Test-Path -LiteralPath $apmYml) -or -not (Test-Path -LiteralPath $apmLock)) {
   $issues.Add('APM manifest or lockfile missing')
 } elseif (Test-Path -LiteralPath $apmCheck) {
+  $prevEap = $ErrorActionPreference
   try {
+    $ErrorActionPreference = 'Continue'
     $apmOut = & powershell -NoProfile -ExecutionPolicy Bypass -File $apmCheck 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) {
       $msg = ($apmOut -replace '\s+', ' ').Trim()
@@ -30,6 +32,8 @@ if (-not (Test-Path -LiteralPath $apmYml) -or -not (Test-Path -LiteralPath $apmL
     }
   } catch {
     $issues.Add('apm-check.ps1 execution failed')
+  } finally {
+    $ErrorActionPreference = $prevEap
   }
 } else {
   $checked++

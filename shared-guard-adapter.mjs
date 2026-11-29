@@ -5,7 +5,7 @@
 //   node shared-guard-adapter.mjs grok         Grok CLI PreToolUse         -> {"decision":"deny"} + exit 2
 //   node shared-guard-adapter.mjs openclaw     OpenClaw pre_tool_call      -> {"action":"block"} + exit 2
 // Runs protect-ward-flow.mjs + gateway-guard.mjs + ward-host-hooks.mjs in-process, failing closed on error.
-import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync, existsSync, realpathSync } from 'node:fs';
+import { readFileSync, appendFileSync, statSync, lstatSync, renameSync, mkdirSync, existsSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -88,7 +88,9 @@ function canonicalizeWithSymlinks(absWinPath) {
   let cur = path.win32.resolve(absWinPath);
   const tail = [];
   while (cur) {
-    if (existsSync(cur)) {
+    let isLink = false;
+    try { isLink = lstatSync(cur).isSymbolicLink(); } catch {}
+    if (existsSync(cur) || isLink) {
       try {
         const real = (realpathSync.native ? realpathSync.native(cur) : realpathSync(cur)).replace(/^\\\\\?\\/, '');
         const joined = tail.length ? path.win32.join(real, ...tail.reverse()) : real;

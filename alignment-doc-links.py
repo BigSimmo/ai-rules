@@ -13,7 +13,7 @@ Environment (for tests): AI_RULES = folder holding the checker files (default: t
 ESTATE = the agent-estate folder (default C:\\Users\\joshs\\Backups\\claude-work\\agent-estate),
 DOC_MAP_ROOTS = an alternative roots file for doc-map.py.
 """
-import csv, datetime, json, os, subprocess, sys, tempfile
+import csv, datetime, json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 
 RULES = Path(os.environ.get("AI_RULES", str(Path(__file__).parent)))
@@ -50,28 +50,28 @@ def main():
     fast_note = ""
     mapper = RULES / "doc-map.py"
     if fast:
-        # Preserve prior full-scan review-by results instead of letting --fast clear an overdue warning.
+        # Preserve prior full-scan review-by results using DIGEST mtime (which only full scans write)
+        # so consecutive --fast runs never refresh staleness or flip amber -> false green.
         prior_fresh = False
         prior_overdue_count = 0
+        if DIGEST.is_file():
+            try:
+                digest_age_s = time.time() - DIGEST.stat().st_mtime
+                if 0 <= digest_age_s <= 26 * 3600:
+                    prior_fresh = True
+                    d_lines = [ln for ln in DIGEST.read_text(encoding="utf-8", errors="replace").splitlines() if ln.startswith("- ")]
+                    prior_overdue_count = len(d_lines)
+            except Exception:
+                mapfail = True
         if AREA.is_file():
             try:
                 prev = json.loads(AREA.read_text(encoding="utf-8"))
-                prev_dt = datetime.datetime.fromisoformat(str(prev.get("updated_at", "")))
-                if (datetime.datetime.now() - prev_dt) <= datetime.timedelta(hours=26):
-                    prev_line = str(prev.get("line", ""))
-                    if "review-by check did not run" in prev_line:
-                        mapfail = True
-                    else:
-                        prior_fresh = True
-                        if "past review-by" in prev_line:
-                            prior_overdue_count = 1
-                            if DIGEST.is_file():
-                                d_lines = [ln for ln in DIGEST.read_text(encoding="utf-8", errors="replace").splitlines() if ln.startswith("- ")]
-                                if d_lines:
-                                    prior_overdue_count = len(d_lines)
+                prev_line = str(prev.get("line", ""))
+                if "review-by check did not run" in prev_line and not prior_fresh:
+                    mapfail = True
             except Exception:
-                mapfail = True
-        if not prior_fresh and not mapfail:
+                pass
+        if not prior_fresh:
             mapfail = True
             fast_note = "review-by check skipped in --fast mode (no fresh full scan)"
         elif prior_overdue_count:
