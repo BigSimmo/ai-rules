@@ -124,8 +124,8 @@ function Format-TripText([string]$colour, [string]$what, [string]$next) {
   if ($what.Length -gt 230) { $what = $what.Substring(0, 227) + '...' }
   "${colour}: $($what.TrimEnd('.')). Where: guard tripwire on the PC. Since: $(Get-Date -Format 'HH:mm'). What to do: $next"
 }
-function Send-TripAlert([string]$colour, [string]$what, [string]$did, [string]$next) {
-  $fp = Get-ShaText "$colour|$what"
+function Send-TripAlert([string]$colour, [string]$what, [string]$did, [string]$next, [string]$Key = '') {
+  $fp = Get-ShaText "$colour|$Key|$what"
   if (-not $ReportOnly -and $null -ne $script:state -and $script:state.ContainsKey('alertFingerprints')) {
     $prevAt = $script:state['alertFingerprints'][$fp]
     if ($prevAt) {
@@ -161,7 +161,7 @@ try {
   if (-not $mutexHeld) {
     if ($isControl) { throw "tripwire mutex '$mutexName' held by another run; retry shortly" }
     Write-TripLog 'skipped: mutex held by another guard-tripwire run'
-    [pscustomobject]@{ Guards = 0; Paused = $false; BackupsFiles = 0; Problems = @(); Skipped = 'mutex-held' } | ConvertTo-Json -Depth 4
+    [pscustomobject]@{ Guards = 0; Paused = $false; BackupsFiles = 0; Problems = $(if ($ReportOnly) { @('scan skipped: mutex-held') } else { @() }); Skipped = 'mutex-held' } | ConvertTo-Json -Depth 4
     $exitCode = 0
   } else {
 $refreshes = @{}
@@ -198,7 +198,7 @@ if (-not ($Init -or $Accept) -and $PauseHours -lt 0) {
         Copy-Item -LiteralPath $gl -Destination (Join-Path $quarDir ((Get-Date -Format 'yyyyMMdd-HHmmss') + '_' + (Get-SafeName $gl))) -Force
         Copy-Item -LiteralPath $glGood -Destination $gl -Force
         if ($state['alerted'][$gl] -ne "red:$glNow") {
-          Send-TripAlert 'RED' 'guards.json (the guard list) changed with no claim.' 'Restored the approved list before checking; the changed one is in quarantine.' 'Reply to Claude Code or Hermes to accept or investigate.'
+          Send-TripAlert 'RED' "guards.json (the guard list) changed with no claim ($glNow)." 'Restored the approved list before checking; the changed one is in quarantine.' 'Reply to Claude Code or Hermes to accept or investigate.' -Key $gl
           $state['alerted'][$gl] = "red:$glNow"
         }
       }
@@ -301,13 +301,13 @@ foreach ($g in $guards) {
   }
   $problems.Add("unclaimed change: $path ($did)")
   if ($state['alerted'][$path] -ne "red:$seen") {
-    Send-TripAlert 'RED' "$leaf changed with no claim ($(if ($missing) { 'file missing' } else { 'guard part differs' }))." $did 'Reply to Claude Code or Hermes to accept or investigate.'
+    Send-TripAlert 'RED' "$leaf changed with no claim ($(if ($missing) { 'file missing' } else { 'guard part differs' }))." $did 'Reply to Claude Code or Hermes to accept or investigate.' -Key $path
     $state['alerted'][$path] = "red:$seen"
   }
  } catch {
   $problems.Add("check failed: $($g.Path) ($($_.Exception.GetType().Name))")
   if ($state['alerted'][$g.Path] -ne 'error' -and -not $ReportOnly) {
-    Send-TripAlert 'RED' "$(Split-Path -Leaf $g.Path) could not be checked or restored ($($_.Exception.GetType().Name))." 'Nothing changed.' 'It will be tried again in 15 minutes.'
+    Send-TripAlert 'RED' "$(Split-Path -Leaf $g.Path) could not be checked or restored ($($_.Exception.GetType().Name))." 'Nothing changed.' 'It will be tried again in 15 minutes.' -Key $g.Path
     $state['alerted'][$g.Path] = 'error'
   }
  }
@@ -337,7 +337,7 @@ if ($amberNew.Count) {
 # the old extra "and 1 percent" rule let about 2,100 files go unnoticed at today's 211,000.)
 # Hourly runs on the live tripwire reuse the cached count if walked within 20 hours (daily full walk).
 $skipBackupsWalk = $false
-if (-not $FullBackupsCheck -and $state.ContainsKey('backupsCount') -and ([int]$state['backupsCount']) -gt 0) {
+if (-not $FullBackupsCheck -and $state.ContainsKey('backupsCount') -and (($state['backupsCount'] -as [int]) -gt 0)) {
   if ($Fast) { $skipBackupsWalk = $true }
   elseif ($liveRoot -and $state.ContainsKey('lastBackupsCheck') -and $state['lastBackupsCheck']) {
     try { if (([datetime]$state['lastBackupsCheck']) -gt (Get-Date).AddHours(-20)) { $skipBackupsWalk = $true } } catch {}

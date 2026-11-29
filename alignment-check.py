@@ -231,7 +231,7 @@ def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner
     adir = Path(adir); (adir / 'areas').mkdir(parents=True, exist_ok=True)
     effective_runner = writer_runner
     if writers and writer_runner is run_writer:
-        writer_env = dict(os.environ, ALIGNMENT_AREA_DIR=str(adir / 'areas'))
+        writer_env = dict(os.environ, ALIGNMENT_AREA_DIR=str((adir / 'areas').resolve()))
         effective_runner = lambda cmd: run_writer(cmd, env=writer_env)
     writer_notes = run_writers(writers, effective_runner) if writers else []
     def safe(name, fn):

@@ -15,7 +15,7 @@ Use this protocol whenever dispatched as a Tier-3 Surgeon from a Repair Ticket (
    - Never use Windows PowerShell 5.1-illegal `&&` or PS 7-only operators (`??`, ternary) in `.ps1` scripts or commands.
 
 2. **Verify `run\heal-locks\` Claim & Enforce Anti-Loop (`hop == 1`)**
-   - Confirm the active lock file exists in `C:\Users\joshs\AppData\Local\hermes\run\heal-locks\heal-<fault_key>.json` (never write/move/delete inside `C:\Users\joshs\Backups\`).
+   - Resolve the ticket's `lock_path`, require it to match the canonical lock `C:\Users\joshs\AppData\Local\hermes\run\heal-locks\heal-<fault_key>.json` for this ticket's `fault_id`, and verify the lock record binds both `ticket_id` and `fault_id` (never write/move/delete inside `C:\Users\joshs\Backups\`).
    - Read `C:\Users\joshs\Backups\claude-work\agent-estate\claims\*.json` **strictly read-only**: if an unexpired peer claim covers any target file, stop (`DEFERRED_ACTIVE_CLAIM`; fire immediate `RED` alert if the fault is `RED`).
    - Enforce anti-loop: accept only `hop == 1` with `origin_agent != surgeon_agent`. If `hop >= 2` or re-escalation is requested back to the origin agent, **refuse immediately** (`REFUSED_MAX_HOP` / `Hop: 2` `bounce-guard.ps1` refusal). Never exceed `1` Tier-3 run per fault / 12h or `3` per estate / 24h.
 
@@ -30,8 +30,8 @@ Use this protocol whenever dispatched as a Tier-3 Surgeon from a Repair Ticket (
 
 5. **Decisive Live Verification or Auto-Rollback**
    - Run the ticket's decisive `verify_cmd` (fail-closed `[bool]$true`, never trusting `exit 0` or Task `Ready` alone).
-   - If verification **fails**, immediately restore from the snapshot (`tar.exe -xf "<backup.tar>" -C C:\; if ($LASTEXITCODE -ne 0) { exit 4 }`) and remove any `-CreatedPaths`, then escalate once to Josh (`RED` if rollback failed or fault is `RED`).
-   - If verification **passes**, record exact evidence on the ticket/issue and release `%LOCALAPPDATA%\hermes\run\heal-locks\heal-<fault_key>.json` cleanly.
+   - If verification **fails**, restore using the rollback mechanism matching the selected pre-edit snapshot (`tar.exe -xf "<backup.tar>" -C "<recorded_root>"; if ($LASTEXITCODE -ne 0) { exit 4 }`) or isolated Git worktree (`git restore` / drop branch), applying files only to their recorded original paths and verifying the restore before removing any `-CreatedPaths`, then escalate once to Josh (`RED` if rollback failed or fault is `RED`).
+   - If verification **passes**, record exact evidence on the ticket/issue and release the verified `lock_path` cleanly.
 
 ## Hard-Line Stop Wall (Stop & Stage for Josh Instead of Applying Live)
 

@@ -315,7 +315,7 @@ console.log('\n== Selected-checkout deletion guard decisions (in-process; no rep
   check('guard', 'ALLOW a 3 MB file write through the launcher', r.code === 0 && !denies(r.stdout), `exit ${r.code}`);
 
   // Synthetic allow + deny fixtures for Antigravity & Grok via shared-guard-adapter.mjs
-  const sgaEnv = { ...process.env, SHARED_GUARD_LOG: `${PLAIN}/sga-e2e.log` };
+  const sgaEnv = { ...process.env, LANE_Q_AI_RULES_URL: new URL('./', import.meta.url).href, SHARED_GUARD_LOG: `${PLAIN}/sga-e2e.log` };
   for (const [host, expect, toolName, inputObj, desc] of [
     ['antigravity', 'allow', 'write_file', { TargetFile: `${WARD}/src/note.ts`, CodeContent: 'x' }, 'Antigravity write_file inside Ward-Flow'],
     ['antigravity', 'allow', 'edit_file', { Path: `${HOME}/.gemini/antigravity/scratch/note.md` }, 'Antigravity edit_file in scratch'],

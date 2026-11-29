@@ -23,13 +23,19 @@ def _load_json(path: Path) -> dict | list:
 
 def _check_onepassword_disabled(home: Path) -> list[str]:
     enabled_in: list[str] = []
-    # Antigravity & Claude JSON configs
-    for label, rel, key in (
-        ('antigravity', '.gemini/config/mcp_config.json', 'mcpServers'),
-        ('claude-cli', '.claude.json', 'mcpServers'),
-        ('claude-desktop', 'AppData/Roaming/Claude/claude_desktop_config.json', 'mcpServers'),
-    ):
-        p = home / rel
+    # Antigravity (root + settings + plugin mcp_config.json) & Claude JSON configs
+    json_targets: list[tuple[str, Path, str]] = [
+        ('antigravity', home / '.gemini/config/mcp_config.json', 'mcpServers'),
+        ('antigravity-settings', home / '.gemini/settings.json', 'mcpServers'),
+        ('claude-cli', home / '.claude.json', 'mcpServers'),
+        ('claude-desktop', home / 'AppData/Roaming/Claude/claude_desktop_config.json', 'mcpServers'),
+    ]
+    plugins_dir = home / '.gemini/config/plugins'
+    if plugins_dir.is_dir():
+        for p_mcp in sorted(plugins_dir.glob('*/mcp_config.json')):
+            json_targets.append((f'antigravity-plugin:{p_mcp.parent.name}', p_mcp, 'mcpServers'))
+
+    for label, p, key in json_targets:
         if not p.is_file():
             continue
         try:
@@ -51,8 +57,9 @@ def _check_onepassword_disabled(home: Path) -> list[str]:
         if not p.is_file():
             continue
         try:
-            text = p.read_text(encoding='utf-8', errors='replace')
-        except OSError:
+            text = p.read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):
+            enabled_in.append(f'{label}(unreadable)')
             continue
         m = re.search(r'(?ms)^mcp_servers:\s*\n(.*?)(?=^\S|\Z)', text)
         if not m:

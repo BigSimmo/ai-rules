@@ -47,9 +47,35 @@ def main():
     warns = [r for r in res if r["kind"].startswith("warn-") and r["kind"] != "warn-stale-wording"]
     overdue = []
     mapfail = False
+    fast_note = ""
     mapper = RULES / "doc-map.py"
     if fast:
-        pass  # --fast (<2s) skips full-tree doc-map.py walk; daily full run refreshes review-digest.md
+        # Preserve prior full-scan review-by results instead of letting --fast clear an overdue warning.
+        prior_fresh = False
+        prior_overdue_count = 0
+        if AREA.is_file():
+            try:
+                prev = json.loads(AREA.read_text(encoding="utf-8"))
+                prev_dt = datetime.datetime.fromisoformat(str(prev.get("updated_at", "")))
+                if (datetime.datetime.now() - prev_dt) <= datetime.timedelta(hours=26):
+                    prev_line = str(prev.get("line", ""))
+                    if "review-by check did not run" in prev_line:
+                        mapfail = True
+                    else:
+                        prior_fresh = True
+                        if "past review-by" in prev_line:
+                            prior_overdue_count = 1
+                            if DIGEST.is_file():
+                                d_lines = [ln for ln in DIGEST.read_text(encoding="utf-8", errors="replace").splitlines() if ln.startswith("- ")]
+                                if d_lines:
+                                    prior_overdue_count = len(d_lines)
+            except Exception:
+                mapfail = True
+        if not prior_fresh and not mapfail:
+            mapfail = True
+            fast_note = "review-by check skipped in --fast mode (no fresh full scan)"
+        elif prior_overdue_count:
+            fast_note = f"{prior_overdue_count} document(s) past review-by (from last full scan)"
     elif mapper.exists():
         tmp = Path(tempfile.gettempdir()) / f"doc-map-alignment-{os.getpid()}.csv"
         margs = [str(mapper), str(tmp)]
@@ -77,11 +103,13 @@ def main():
         parts.append(f"{len(stale)} stale wording line(s)")
     if overdue:
         parts.append(f"{len(overdue)} document(s) past review-by")
-    if mapfail:
+    if fast_note:
+        parts.append(fast_note)
+    if mapfail and not fast_note:
         parts.append("review-by check did not run")
     if warns:
         parts.append(f"{len(warns)} status-claim warning(s)")
-    state = "red" if dead else ("amber" if (stale or overdue or mapfail) else "green")
+    state = "red" if dead else ("amber" if (stale or overdue or mapfail or fast_note) else "green")
     line = "; ".join(parts) if parts else "all key documents resolve; no document past its review-by date"
     return finish(state, line, overdue)
 

@@ -74,6 +74,23 @@ class T(unittest.TestCase):
         self.assertEqual((code, area["state"]), (1, "amber"), area)
         self.assertIn("did not run", area["line"])
 
+    def test_fast_preserves_overdue_review_by_and_requires_prior_scan(self):
+        env = dict(os.environ, AI_RULES=str(self.rules), ESTATE=str(self.est), DOC_MAP_ROOTS=str(self.roots))
+        # Without a fresh full scan, --fast stays amber (never false green)
+        p0 = subprocess.run([sys.executable, str(self.rules / "alignment-doc-links.py"), "--fast"], env=env, capture_output=True, text=True, timeout=60)
+        area0 = json.loads((self.est / "alignment" / "areas" / "doc_links.json").read_text(encoding="utf-8"))
+        self.assertEqual((p0.returncode, area0["state"]), (1, "amber"), area0)
+        # After a full scan finds an overdue doc, --fast preserves amber
+        old = self.docs / "old.md"
+        old.write_text("Old doc.\n", encoding="utf-8")
+        t = time.time() - 400 * 86400
+        os.utime(old, (t, t))
+        self.run_it()
+        p1 = subprocess.run([sys.executable, str(self.rules / "alignment-doc-links.py"), "--fast"], env=env, capture_output=True, text=True, timeout=60)
+        area1 = json.loads((self.est / "alignment" / "areas" / "doc_links.json").read_text(encoding="utf-8"))
+        self.assertEqual((p1.returncode, area1["state"]), (1, "amber"), area1)
+        self.assertIn("past review-by", area1["line"])
+
 
 if __name__ == "__main__":
     unittest.main()

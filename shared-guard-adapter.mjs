@@ -5,7 +5,7 @@
 //   node shared-guard-adapter.mjs grok         Grok CLI PreToolUse         -> {"decision":"deny"} + exit 2
 //   node shared-guard-adapter.mjs openclaw     OpenClaw pre_tool_call      -> {"action":"block"} + exit 2
 // Runs protect-ward-flow.mjs + gateway-guard.mjs + ward-host-hooks.mjs in-process, failing closed on error.
-import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync } from 'node:fs';
+import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync, existsSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -84,6 +84,28 @@ function fileTargetOf(toolName, input) {
     .find(v => typeof v === 'string' && v.trim()) || null;
 }
 
+function canonicalizeWithSymlinks(absWinPath) {
+  let cur = path.win32.resolve(absWinPath);
+  const tail = [];
+  while (cur) {
+    if (existsSync(cur)) {
+      try {
+        const real = (realpathSync.native ? realpathSync.native(cur) : realpathSync(cur)).replace(/^\\\\\?\\/, '');
+        const joined = tail.length ? path.win32.join(real, ...tail.reverse()) : real;
+        return joined.replaceAll('\\', '/');
+      } catch {
+        return null;
+      }
+    }
+    const parent = path.win32.dirname(cur);
+    if (!parent || parent === cur) break;
+    const base = path.win32.basename(cur);
+    if (base) tail.push(base);
+    cur = parent;
+  }
+  return absWinPath.replaceAll('\\', '/');
+}
+
 function resolveTargetPath(target, cwd) {
   if (typeof target !== 'string' || !target.trim()) return null;
   let p = target.trim();
@@ -92,10 +114,10 @@ function resolveTargetPath(target, cwd) {
   p = p.replaceAll('\\', '/');
   const mount = /^\/(?:mnt\/)?([a-zA-Z])(?:\/|$)(.*)$/.exec(p);
   if (mount) p = `${mount[1].toUpperCase()}:/${mount[2]}`;
-  if (/^[A-Za-z]:\//.test(p)) return path.win32.resolve(p).replaceAll('\\', '/');
+  if (/^[A-Za-z]:\//.test(p)) return canonicalizeWithSymlinks(path.win32.resolve(p));
   if (/^[A-Za-z]:/.test(p) || p.startsWith('/')) return null;
   const base = typeof cwd === 'string' && cwd.trim() ? resolveTargetPath(cwd, null) : null;
-  return base ? path.win32.resolve(base, p).replaceAll('\\', '/') : null;
+  return base ? canonicalizeWithSymlinks(path.win32.resolve(base, p)) : null;
 }
 
 function fileWriteDenyReason(target, cwd, isGuardPath) {

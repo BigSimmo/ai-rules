@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -85,11 +85,18 @@ try {
   assert.equal(r.status, 2);
   assert.equal(JSON.parse(r.stdout).decision, 'deny');
 
+  // Symlink / junction escape into Backups must still be denied
+  const junc = join(tmp, 'backups-alias');
+  symlinkSync('C:\\Users\\joshs\\Backups\\claude-work', junc, 'junction');
+  r = run('antigravity', { toolCall: { name: 'write_file', args: { Path: join(junc, 'escape.txt') } } });
+  assert.equal(r.status, 2);
+  assert.equal(JSON.parse(r.stdout).decision, 'deny');
+
   const log = readFileSync(logPath, 'utf8');
   assert.match(log, /antigravity.*ask/);
   assert.match(log, /grok.*refuse/);
   assert.match(log, /hermes.*refuse/);
-  console.log('PASS shared-guard-adapter: 18/18');
+  console.log('PASS shared-guard-adapter: 19/19');
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

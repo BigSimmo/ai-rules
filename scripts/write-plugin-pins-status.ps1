@@ -12,12 +12,25 @@ $issues = New-Object System.Collections.Generic.List[string]
 $critical = $false
 $checked = 0
 
-# 1. APM manifest & lockfile
+# 1. APM manifest, lockfile & live apm-check.ps1 validation
 $apmDir = Join-Path $estateDir 'rules-tooling\apm-adoption'
 $apmYml = Join-Path $apmDir 'apm.yml'
 $apmLock = Join-Path $apmDir 'apm.lock.yaml'
+$apmCheck = Join-Path $apmDir 'apm-check.ps1'
 if (-not (Test-Path -LiteralPath $apmYml) -or -not (Test-Path -LiteralPath $apmLock)) {
   $issues.Add('APM manifest or lockfile missing')
+} elseif (Test-Path -LiteralPath $apmCheck) {
+  try {
+    $apmOut = & powershell -NoProfile -ExecutionPolicy Bypass -File $apmCheck 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) {
+      $msg = ($apmOut -replace '\s+', ' ').Trim()
+      $issues.Add($(if ($msg) { $msg } else { "apm-check.ps1 exited $LASTEXITCODE" }))
+    } else {
+      $checked++
+    }
+  } catch {
+    $issues.Add('apm-check.ps1 execution failed')
+  }
 } else {
   $checked++
 }
@@ -56,26 +69,46 @@ if (Test-Path -LiteralPath $claudeSettings) {
   }
 }
 
-# 3. Antigravity plugins config
+# 3. Antigravity plugins config vs installed plugin.json
 $geminiCfg = Join-Path $homeDir '.gemini\config\config.json'
+$geminiPluginsDir = Join-Path $homeDir '.gemini\config\plugins'
 if (Test-Path -LiteralPath $geminiCfg) {
   try {
     $gc = Get-Content -LiteralPath $geminiCfg -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($gc.plugins) { $checked += @($gc.plugins.PSObject.Properties).Count }
+    if ($gc.plugins) {
+      $missingGemini = 0
+      foreach ($p in $gc.plugins.PSObject.Properties) {
+        if ($p.Value -and ($p.Value.PSObject.Properties.Name -contains 'enabled') -and ($p.Value.enabled -eq $false)) { continue }
+        # Built-in plugins (like swarm) have no installedFrom marketplace source; only require plugins/<name>/plugin.json for installed marketplace plugins or dirs present on disk.
+        $hasSource = $p.Value -and ($p.Value.PSObject.Properties.Name -contains 'installedFrom') -and $null -ne $p.Value.installedFrom
+        $pJson = Join-Path $geminiPluginsDir "$($p.Name)\plugin.json"
+        if (-not $hasSource -and -not (Test-Path -LiteralPath (Join-Path $geminiPluginsDir $p.Name))) { $checked++; continue }
+        if (-not (Test-Path -LiteralPath $pJson)) { $missingGemini++ } else { $checked++ }
+      }
+      if ($missingGemini -gt 0) { $issues.Add("$missingGemini enabled Antigravity plugin(s) missing plugin.json") }
+    }
   } catch {
     $issues.Add('Antigravity config.json unreadable')
     $critical = $true
   }
 }
 
-# 4. Grok CLI config.toml
-$grokCfg = Join-Path $homeDir '.grok\config.toml'
-if (Test-Path -LiteralPath $grokCfg) {
+# 4. Grok CLI installed plugins registry
+$grokRegistry = Join-Path $homeDir '.grok\installed-plugins\registry.json'
+if (Test-Path -LiteralPath $grokRegistry) {
   try {
-    $raw = Get-Content -LiteralPath $grokCfg -Raw -Encoding UTF8
-    if ($raw -match '\[plugins\]') { $checked++ }
+    $gr = Get-Content -LiteralPath $grokRegistry -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($gr.repos) {
+      foreach ($r in $gr.repos.PSObject.Properties) {
+        if ($r.Value -and $r.Value.path -and -not (Test-Path -LiteralPath $r.Value.path)) {
+          $issues.Add("Grok plugin path missing: $($r.Name)")
+        } elseif ($r.Value -and $r.Value.plugins) {
+          $checked += @($r.Value.plugins.PSObject.Properties).Count
+        }
+      }
+    }
   } catch {
-    $issues.Add('Grok config.toml unreadable')
+    $issues.Add('Grok plugin registry.json unreadable')
   }
 }
 
