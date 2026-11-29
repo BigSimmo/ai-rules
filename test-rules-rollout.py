@@ -277,6 +277,36 @@ class RolloutTests(TestCase):
         receipt, markdown = rollout["render"](report)
         self.assertTrue(rollout["matching_receipt"]({"text": "<content>\n" + markdown + "\n</content>"}, receipt))
 
+    def test_notion_autolinked_filenames_normalize_on_readback(self):
+        report = {
+            "checked_utc": "2026-11-29T07:42:09+00:00",
+            "core_sha256": "a" * 64,
+            "core_characters": 5460,
+            "last_fetched_main_matches": True,
+            "freshness": "equal-with-explicit-loading-gaps",
+            "generated_copies_match": True,
+            "targets": [
+                ("Hermes Cloud", "Matches core", "Unverified", "Matched at scan time"),
+                ("OpenClaw Cloud", "Matches core", "Unverified", "Read-only OpenClaw gateway SOUL.md check"),
+            ],
+        }
+        receipt, markdown = rollout["render"](report)
+        for autolink in ("[SOUL.md](http://SOUL.md)", "[SOUL.md](http://soul.md)", "[SOUL.md](https://SOUL.md)"):
+            page = {"text": "<content>\n" + markdown.replace("SOUL.md", autolink).replace(":", "\\:") + "\n</content>"}
+            with self.subTest(autolink=autolink):
+                self.assertTrue(rollout["generated_page"](page))
+                self.assertTrue(rollout["matching_receipt"](page, receipt))
+                body = rollout["_normalize_notion_body"](markdown.replace("SOUL.md", autolink).replace(":", "\\:"))
+                self.assertEqual(body, markdown)
+
+        tampered = {"text": "<content>\n" + markdown.replace("SOUL.md", "[SOUL.md](https://evil.example)").replace(":", "\\:") + "\n</content>"}
+        self.assertFalse(rollout["generated_page"](tampered))
+        self.assertFalse(rollout["matching_receipt"](tampered, receipt))
+        self.assertEqual(
+            rollout["_normalize_notion_body"]("See [docs](https://example.com) and [SOUL.md](http://SOUL.md) at 12\\:30"),
+            "See [docs](https://example.com) and SOUL.md at 12:30",
+        )
+
 
 if __name__ == "__main__":
     main()
