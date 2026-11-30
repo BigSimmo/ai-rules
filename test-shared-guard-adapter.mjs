@@ -1,21 +1,21 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const HOME = homedir();
-const NODE = 'C:\\Program Files\\nodejs\\node.exe';
+const NODE = process.execPath;
 const ADAPTER = fileURLToPath(new URL('./shared-guard-adapter.mjs', import.meta.url));
 const tmp = mkdtempSync(join(tmpdir(), 'sga-test-'));
 const logPath = join(tmp, 'test.log');
+const HOME = process.platform === 'win32' ? join(tmp, 'home') : 'C:/Users/fixture-agent';
 
 function run(host, payload) {
   return spawnSync(NODE, [ADAPTER, host], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
-    env: { ...process.env, SHARED_GUARD_LOG: logPath },
+    env: { ...process.env, HOME, USERPROFILE: HOME, SHARED_GUARD_LOG: logPath },
   });
 }
 
@@ -24,7 +24,7 @@ try {
   assert.equal(r.status, 0);
   assert.equal(r.stdout.trim(), '');
 
-  r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: `echo hi > ${join(HOME, 'ai-rules', 'protect-ward-flow.mjs')}` } });
+  r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: `echo hi > "${join(HOME, 'ai-rules', 'protect-ward-flow.mjs')}"` } });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse(r.stdout).decision, 'ask');
 
@@ -49,7 +49,7 @@ try {
   assert.equal(r.status, 0, r.stderr);
 
   for (const blockedPath of [
-    join(HOME, 'Backups', 'claude-work', 'test.txt'),
+    'C:/Users/fixture-agent/Backups/claude-work/test.txt',
     join(HOME, 'ai-rules', 'guard-tripwire.ps1'),
     'D:\\secrets\\test.env',
     join(HOME, 'AppData', 'Local', 'hermes', 'healthwa', 'PERMISSIONS.md'),
@@ -86,18 +86,22 @@ try {
   assert.equal(r.status, 2);
   assert.equal(JSON.parse(r.stdout).decision, 'deny');
 
-  // Symlink / junction escape into Backups must still be denied
-  const junc = join(tmp, 'backups-alias');
-  symlinkSync('C:\\Users\\joshs\\Backups\\claude-work', junc, 'junction');
-  r = run('antigravity', { toolCall: { name: 'write_file', args: { Path: join(junc, 'escape.txt') } } });
-  assert.equal(r.status, 2);
-  assert.equal(JSON.parse(r.stdout).decision, 'deny');
+  // Resolve junctions before classifying their real targets on Windows.
+  if (process.platform === 'win32') {
+    const guardDir = join(HOME, '.claude', 'hooks');
+    mkdirSync(guardDir, { recursive: true });
+    const junc = join(tmp, 'guard-alias');
+    symlinkSync(guardDir, junc, 'junction');
+    r = run('antigravity', { toolCall: { name: 'write_file', args: { Path: join(junc, 'escape.txt') } } });
+    assert.equal(r.status, 2);
+    assert.equal(JSON.parse(r.stdout).decision, 'deny');
+  }
 
   const log = readFileSync(logPath, 'utf8');
   assert.match(log, /antigravity.*ask/);
   assert.match(log, /grok.*refuse/);
   assert.match(log, /hermes.*refuse/);
-  console.log('PASS shared-guard-adapter: 19/19');
+  console.log('PASS shared-guard-adapter fixtures');
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

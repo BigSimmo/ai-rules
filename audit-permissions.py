@@ -321,11 +321,16 @@ def run_audit(matrix_path: Path, home_dir: Path, permissions_md_path: Path, *, m
 
 
 def format_text_report(report: dict[str, Any]) -> str:
+    permissions = report["permissions_md"]
+    permissions_status = (
+        "SKIPPED (--matrix-only)" if permissions.get("skipped") else
+        "OK (Draft-Only confirmed)" if permissions["draft_only_confirmed"] else "FAIL"
+    )
     lines = [
         f"Permissions Audit: {report['status'].upper()}",
         f"- Matrix ({report['matrix_path']}): {'OK' if report['matrix_valid'] else 'FAIL'} ({report['matrix_entries']} entries)",
         f"- WA Health PERMISSIONS.md ({report['permissions_md']['path']}): "
-        f"{'OK (Draft-Only confirmed)' if report['permissions_md']['draft_only_confirmed'] else 'FAIL'}",
+        f"{permissions_status}",
     ]
     for cfg in report["runtime_configs"]:
         state = "OK" if cfg["parseable"] else f"FAIL ({cfg['error_type']})"

@@ -232,13 +232,15 @@ export function prepareCommandForInspection(text, wholeIsPatch, shell) {
 
 const EXECUTION_TOOL = /^(?:Bash|PowerShell|run_terminal_command|exec_command|functions\.exec_command|mcp__Windows-MCP__PowerShell|mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__start_process)$/;
 const MALFORMED_EXECUTION_TOOL = /"(?:tool_name|toolName)"\s*:\s*"(?:Bash|PowerShell|run_terminal_command|exec_command|functions\.exec_command|mcp__Windows-MCP__PowerShell|mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__start_process)"(?:\s*[,}]|\s*$)/;
+// Desktop Commander's interactive endpoint carries process text in its own field.
+export const DESKTOP_PROCESS_INPUT = /^mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__interact_with_process$/;
 export const MAX_EXECUTABLE_CHARS = 64_000;
 const ENVELOPE_REASON = 'BLOCKED: this execution request cannot be safely inspected. Send a valid hook/tool object with one supported string command, split executable source above 64000 characters into reviewable steps, and use the supported file/patch route for literal content. No command was run and no approval assertion changes this inspection requirement.';
 
 // Preserve the original executable-field compatibility, with one selection for every guard.
 // `shell` describes the interpreter; it cannot replace missing executable source.
-export function executionCommandInput(input) {
-  const fields = ['command','script','cmd','code','powershell'];
+export function executionCommandInput(input, {processInput = false} = {}) {
+  const fields = processInput ? ['input','command','script','cmd','code','powershell'] : ['command','script','cmd','code','powershell'];
   const values = fields.filter(key => input[key] !== undefined && input[key] !== null).map(key => input[key]);
   return {command:values[0], conflicting:values.some(value => value !== values[0])};
 }
@@ -250,10 +252,10 @@ export function inspectionShellKind(tool, input) {
 
 function executionEnvelopeDecision(payload) {
   const tool = payload?.tool_name ?? payload?.toolName;
-  if (typeof tool !== 'string' || !EXECUTION_TOOL.test(tool)) return null;
+  if (typeof tool !== 'string' || !(EXECUTION_TOOL.test(tool) || DESKTOP_PROCESS_INPUT.test(tool))) return null;
   const input = payload.tool_input ?? payload.toolInput;
   if (!input || typeof input !== 'object' || Array.isArray(input)) return ENVELOPE_REASON;
-  const {command, conflicting} = executionCommandInput(input);
+  const {command, conflicting} = executionCommandInput(input, {processInput: DESKTOP_PROCESS_INPUT.test(tool)});
   if (typeof command !== 'string' || !command.trim()) return ENVELOPE_REASON;
   if (conflicting) return ENVELOPE_REASON;
   const shell = inspectionShellKind(tool, input);
@@ -289,7 +291,9 @@ export function protectDecision(raw) {
   let structured = false;
   if (parsed) {
     // Codex documents the patch under `command`; `input` and `patch` are read too in case a version differs.
-    if (EXECUTION_TOOL.test(toolName)) commandText = executionCommandInput(input).command;
+    if (EXECUTION_TOOL.test(toolName) || DESKTOP_PROCESS_INPUT.test(toolName)) {
+      commandText = executionCommandInput(input, {processInput: DESKTOP_PROCESS_INPUT.test(toolName)}).command;
+    }
     else {
       const keys = ['command', 'script', 'cmd', 'code', 'shell', 'powershell', ...(toolName === 'apply_patch' ? ['input', 'patch'] : [])];
       for (const key of keys) {
@@ -632,12 +636,13 @@ export function guardFileDecision(raw) {
   const tool = String(payload.tool_name ?? payload.toolName ?? '').replace(/^functions\./, '');
   const input = payload.tool_input ?? payload.toolInput;
   const cwd = typeof payload.cwd === 'string' ? payload.cwd : null;
-  if (FILE_TOOLS.test(tool) && input && typeof input === 'object') {
+  const fileTool = tool.startsWith('mcp__') ? tool.split('__').at(-1) : tool;
+  if (FILE_TOOLS.test(fileTool) && input && typeof input === 'object') {
     const target = input.TargetFile ?? input.target_file ?? input.Path ?? input.file_path ?? input.notebook_path ?? input.path ?? input.file;
     if (typeof target !== 'string') return null;
     const abs = absolutePath(target, cwd) ?? target;
     if (isGuardPath(abs)) return { reason: GUARD_REASON(abs) };
-    if (/^(?:write|write_file|write_to_file)$/i.test(tool) && isBackupsOverwrite(abs)) return { reason: BACKUPS_WRITE_REASON(abs) };
+    if (/^(?:write|write_file|write_to_file)$/i.test(fileTool) && isBackupsOverwrite(abs)) return { reason: BACKUPS_WRITE_REASON(abs) };
     return null;
   }
   if (tool === 'apply_patch') {
@@ -648,8 +653,8 @@ export function guardFileDecision(raw) {
     }
     return null;
   }
-  if (EXECUTION_TOOL.test(tool) && input && typeof input === 'object') {
-    const { command } = executionCommandInput(input);
+  if ((EXECUTION_TOOL.test(tool) || DESKTOP_PROCESS_INPUT.test(tool)) && input && typeof input === 'object') {
+    const { command } = executionCommandInput(input, {processInput: DESKTOP_PROCESS_INPUT.test(tool)});
     const prepared = prepareCommandForInspection(String(command ?? ''), false, inspectionShellKind(tool, input));
     const hit = guardShellDecision(`${prepared.stripped}\n${prepared.executable}`, inspectionShellKind(tool, input), input.workdir ?? input.cwd ?? cwd);
     if (hit) return { reason: GUARD_REASON(hit) };

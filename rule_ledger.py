@@ -164,6 +164,20 @@ def render_rollout_summary(rollout: dict[str, Any]) -> list[str]:
     return lines
 
 
+ROLLOUT_HEADER = "\n\n## Client Rollout Summary\n"
+
+
+def read_rollout_section(md_path: Path) -> str:
+    if not md_path.is_file():
+        return ""
+    _, marker, body = md_path.read_text(encoding="utf-8").partition(ROLLOUT_HEADER)
+    if marker and not body.lstrip().startswith("- Checked UTC:"):
+        raise ValueError("Existing Client Rollout Summary is malformed")
+    if marker and re.search(r"^## ", body, re.M):
+        raise ValueError("Client Rollout Summary must be the final section")
+    return marker + body.rstrip("\n") + "\n" if marker else ""
+
+
 def render_markdown(entries: list[dict[str, Any]], rollout: dict[str, Any] | None = None) -> str:
     active = [e for e in entries if e.get("status") == "active"]
     history = [e for e in entries if e.get("status") != "active"]
@@ -334,13 +348,17 @@ def append_entry(
     if collection_errors:
         raise ValueError("; ".join(collection_errors))
 
+    existing_rollout = read_rollout_section(md_path) if md_path is not None else ""
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
     serialized = "\n".join(json.dumps(item, ensure_ascii=False) for item in candidate) + "\n"
     ledger_path.write_text(serialized, encoding="utf-8")
 
     if md_path is not None:
         md_path.parent.mkdir(parents=True, exist_ok=True)
-        md_path.write_text(render_markdown(candidate), encoding="utf-8")
+        markdown = render_markdown(candidate)
+        if existing_rollout:
+            markdown = markdown.rstrip("\n") + existing_rollout
+        md_path.write_text(markdown, encoding="utf-8")
 
     return {"action": "appended", "id": entry["id"], "total": len(candidate)}
 
@@ -381,7 +399,13 @@ def check_ledger(ledger_path: Path, md_path: Path) -> tuple[bool, dict[str, Any]
     elif not errors:
         expected = render_markdown(entries)
         actual = md_path.read_text(encoding="utf-8").replace("\r\n", "\n")
-        actual_core = re.sub(r"\n+## Client Rollout Summary\n[\s\S]*$", "\n", actual)
+        try:
+            read_rollout_section(md_path)
+        except ValueError as error:
+            errors.append(str(error))
+        actual_core, marker, _ = actual.partition(ROLLOUT_HEADER)
+        if marker:
+            actual_core += "\n"
         if actual_core != expected:
             errors.append(f"Rendered markdown out of sync with {ledger_path.name}; run 'rule_ledger.py render'")
     return not errors, {
@@ -482,13 +506,22 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"status": "failed", "errors": errors}), file=sys.stderr)
             return 1
         rollout_data = None
-        if args.rollout_json and args.rollout_json.is_file():
-            raw_bytes = args.rollout_json.read_bytes()
-            raw_text = raw_bytes.decode("utf-16" if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
-            loaded_rollout = json.loads(raw_text)
-            if isinstance(loaded_rollout, dict):
-                rollout_data = loaded_rollout
+        existing_rollout = ""
+        try:
+            if args.rollout_json is not None:
+                raw_bytes = args.rollout_json.read_bytes()
+                raw_text = raw_bytes.decode("utf-16" if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
+                rollout_data = json.loads(raw_text)
+                if not isinstance(rollout_data, dict):
+                    raise ValueError("Expected a JSON object for --rollout-json")
+            else:
+                existing_rollout = read_rollout_section(args.md)
+        except (OSError, ValueError) as error:
+            print(json.dumps({"status": "failed", "errors": [str(error)]}), file=sys.stderr)
+            return 1
         markdown = render_markdown(entries, rollout=rollout_data)
+        if existing_rollout:
+            markdown = markdown.rstrip("\n") + existing_rollout
         args.md.parent.mkdir(parents=True, exist_ok=True)
         args.md.write_text(markdown, encoding="utf-8")
         notion_receipt = None

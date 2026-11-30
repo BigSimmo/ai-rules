@@ -63,6 +63,14 @@ class Gate(unittest.TestCase):
         ], sha))
 
 
+    def test_exact_host_guard_paths_require_owner_approval(self):
+        for path in ('.gemini/settings.json', '.codex/browser/config.toml'):
+            with self.subTest(path=path):
+                self.assertTrue(gate.verdict([path], 'feat/guard', ''))
+                self.assertEqual(gate.verdict([path], 'feat/guard', YES), [])
+        self.assertFalse(gate.is_guard('tests/fixtures/settings.json'))
+        self.assertFalse(gate.is_guard('tests/fixtures/config.toml'))
+
     def test_guard_moved_into_a_folder_or_renamed_is_still_caught(self):
         self.assertTrue(gate.verdict(['old/mail-guard.mjs'], 'feat/x', ''))
         self.assertTrue(gate.verdict(['mail-guard.mjs', 'mail-guard2.mjs'], 'feat/x', ''))   # --no-renames lists both

@@ -170,7 +170,9 @@ for (const host of ['claude', 'codex']) {
     if (onlyHosts && !onlyHosts.includes(host)) return;
     const hooks = hooksFor(host, 'PreToolUse', tool);
     if (tool === 'Agent' && host === 'codex') return; // Codex has no Agent tool
-    const runs = await Promise.all(hooks.map(h => run(...hosts[host].shell(h.command, h.commandWindows), { input: payloadOf(c), cwd: existsSync(cwd) ? cwd : PLAIN, timeout: (h.timeout ?? 60) * 1000 })));
+    const env = { ...process.env };
+    if (host === 'claude' && tool === 'Agent') delete env.CLAUDE_ALLOW_INHERITED_MODEL;
+    const runs = await Promise.all(hooks.map(h => run(...hosts[host].shell(h.command, h.commandWindows), { input: payloadOf(c), cwd: existsSync(cwd) ? cwd : PLAIN, timeout: (h.timeout ?? 60) * 1000, env })));
     const denied = runs.some(r => denies(r.stdout) || r.code === 2);
     const crashed = runs.find(r => r.timedOut || (r.code !== 0 && r.code !== 2));
     const wall = Math.max(0, ...runs.map(r => r.ms));
