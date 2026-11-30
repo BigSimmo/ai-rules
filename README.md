@@ -127,8 +127,8 @@ offline tests.
 - `PUBLIC-PROJECTION.md`: how the public block for repositories and cloud sessions is approved.
 - `protect-ward-flow.mjs`, `ward-host-hooks.mjs`, `run-ward-shell-hook.mjs`: the shared guard
   hooks (tests in `test-*.mjs`).
-- `adapter-manifest.json` and `rule-crosswalk-2026-10-01.csv`: sign-off hashes, and the rule-by-rule
-  record of where each rule lives.
+- `adapter-manifest.json` and `archive/rule-crosswalk-2026-10-01.csv`: sign-off hashes, and the archived rule-by-rule
+  record of where each rule lives (`ledger/RULES-LEDGER.md` is the active unified ledger).
 - `test-guard-envelopes.mjs`, `test-refresh-manifest.py`: offline tests for the guard's input handling
   and for hash registration.
 - `hermes-profile.md`: source of truth for the Hermes profile text (Josh's role, roles, hard lines,
@@ -152,7 +152,7 @@ The maintained source for the Codex archive trigger is `codex-archive-trigger.mj
 
 `python -B diagnose-agent-config.py [--profile everyday]` inspects selected user configuration without printing environment values, credential stores or connector URL queries. It separates configured requests from actual native model/loader proof. Optional `--probe-binary <exact-executable>` runs only a version probe; use Desktop's matching app-server separately from PATH CLI. Configuration changes require a fresh native session where the client does not reload them.
 
-Private delivery uses the shared `sync-contract.json`, a bounded cooperating lock, expected input bytes and guarded partial recovery. It is recoverable across targets, not an atomic multi-client update or protection against arbitrary noncooperating editors. Keep retained recovery receipts/backups for reconciliation. The pre-existing untracked `sync-and-sign.ps1` is not commissioned by this change; use the documented exact-path review/sign-off process rather than a blanket refresh.
+Private delivery uses the shared `sync-contract.json`, a bounded cooperating lock, expected input bytes and guarded partial recovery. It is recoverable across targets, not an atomic multi-client update or protection against arbitrary noncooperating editors. Keep retained recovery receipts/backups for reconciliation. Legacy `archive/sync-and-sign.ps1` is archived; use `release-rules.ps1` and the documented exact-path review/sign-off process (`refresh-manifest.py`) rather than a blanket refresh.
 
 
 ## Audited local delivery and admission

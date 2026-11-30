@@ -80,7 +80,7 @@ try:
     optional_absent_roots = [Path(entry['path']) for entry in declared_repositories(manifest)
                              if not entry['required'] and not Path(entry['path']).exists()]
     known = [root / n for n in ['global-rules.md', 'core.md', 'working-rules.md',
-        'README.md', 'sync.sh', 'sync_delivery.py', 'sync-contract.json', 'test-sync-delivery.py', 'inspect-rule-context.py', 'rule-crosswalk-2026-10-01.csv',
+        'README.md', 'sync.sh', 'sync_delivery.py', 'sync-contract.json', 'test-sync-delivery.py', 'inspect-rule-context.py', 'archive/rule-crosswalk-2026-10-01.csv',
         'check-root-budget.py', 'codex-archive-trigger.mjs', 'test-codex-archive-trigger.mjs',
         'diagnose-agent-config.py', 'test-diagnose-agent-config.py', 'test-global-setup-boundaries.mjs',
         'test-freshness-paths.py',

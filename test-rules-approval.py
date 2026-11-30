@@ -10,7 +10,7 @@ YES = "Weekly rules batch.\n\nJosh approved: 'approve 1,3' (2026-11-30T08:41:02)
 
 class Gate(unittest.TestCase):
     def test_tooling_only_passes_anywhere(self):
-        self.assertEqual(gate.verdict(['sync_delivery.py', 'rules-watch.py', 'test-x.py'], 'feat/x', ''), [])
+        self.assertEqual(gate.verdict(['doc-map.py', 'rules-watch.py', 'test-x.py'], 'feat/x', ''), [])
 
     def test_rule_text_on_a_feature_branch_passes_with_approval_and_blocks_without(self):
         self.assertTrue(gate.verdict(['global-rules.md', 'core.md'], 'feat/x', ''))
@@ -62,6 +62,14 @@ class Gate(unittest.TestCase):
             {'user': {'login': 'BigSimmo'}, 'state': 'CHANGES_REQUESTED', 'commit_id': sha},
         ], sha))
 
+
+    def test_exact_host_guard_paths_require_owner_approval(self):
+        for path in ('.gemini/settings.json', '.codex/browser/config.toml'):
+            with self.subTest(path=path):
+                self.assertTrue(gate.verdict([path], 'feat/guard', ''))
+                self.assertEqual(gate.verdict([path], 'feat/guard', YES), [])
+        self.assertFalse(gate.is_guard('tests/fixtures/settings.json'))
+        self.assertFalse(gate.is_guard('tests/fixtures/config.toml'))
 
     def test_guard_moved_into_a_folder_or_renamed_is_still_caught(self):
         self.assertTrue(gate.verdict(['old/mail-guard.mjs'], 'feat/x', ''))

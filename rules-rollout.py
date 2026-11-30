@@ -33,9 +33,12 @@ OTHER_TARGETS = ("OpenClaw Local", "Codex Cloud / Dots", "Claude hosted", "Grok 
                  "Notion custom agents", "ChatGPT / Gemini web", "Cursor GUI")
 
 
-def command(argv, cwd):
-    return subprocess.run(argv, cwd=cwd, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=55)
+def command(argv, cwd, timeout_sec=8):
+    kwargs = {"cwd": cwd, "stdin": subprocess.DEVNULL, "capture_output": True, "text": True,
+              "encoding": "utf-8", "errors": "replace", "timeout": timeout_sec}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = 0x08000000
+    return subprocess.run(argv, **kwargs)
 
 
 def local_row(name, row):

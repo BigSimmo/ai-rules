@@ -18,7 +18,6 @@ C:\Users\joshs\.codex\AGENTS.md
 C:\Users\joshs\.gemini\GEMINI.md
 C:\Users\joshs\.copilot\copilot-instructions.md
 C:\Users\joshs\.grok\rules\josh-shared-core.md
-C:\Users\joshs\.config\opencode\AGENTS.md
 C:\Users\joshs\AppData\Local\hermes\AGENTS.md
 C:\Users\joshs\AppData\Local\hermes\SOUL.md
 C:\Users\joshs\AppData\Local\hermes\docs\how-it-works-now.md

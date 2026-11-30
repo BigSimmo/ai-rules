@@ -146,7 +146,7 @@ const cases = [
   ['deny', 'mcp__plugin_desktop-commander_desktop-commander__move_file', { source: `${WT}/Ward-Flow`, destination: 'D:/tmp/x' }, PLAIN, 'MCP move of a worktree'],
   ['allow', 'mcp__plugin_desktop-commander_desktop-commander__move_file', { source: `${WT}/Ward-Flow/x`, destination: `${WT}/Ward-Flow/y` }, PLAIN, 'MCP move of a file inside a worktree'],
   ['deny', 'Bash', { command: 'git push origin main' }, WARD, 'Ward publication boundary'],
-  ['allow', 'Agent', { description: 'x', prompt: 'y' }, WARD, 'model omission is outside the global hard-line guard (Claude only)', ['claude']],
+  ['deny', 'Agent', { description: 'x', prompt: 'y' }, WARD, 'model omission blocked via assessModel on Claude Agent calls', ['claude']],
   ['allow', 'Agent', { description: 'x', prompt: 'y', model: 'sonnet' }, WARD, 'subagent with a model'],
   ['allow', 'Bash', { command: `CLAUDE_ALLOW_PROTECTED_DELETE=1 rm -rf ${WT}/x` }, PLAIN, 'approved override as first token'],
   ['allow', 'PowerShell', { command: `$env:CLAUDE_ALLOW_PROTECTED_DELETE=1; Remove-Item -Recurse ${WT}\\x` }, PLAIN, 'approved PowerShell override as first statement'],
@@ -170,7 +170,9 @@ for (const host of ['claude', 'codex']) {
     if (onlyHosts && !onlyHosts.includes(host)) return;
     const hooks = hooksFor(host, 'PreToolUse', tool);
     if (tool === 'Agent' && host === 'codex') return; // Codex has no Agent tool
-    const runs = await Promise.all(hooks.map(h => run(...hosts[host].shell(h.command, h.commandWindows), { input: payloadOf(c), cwd: existsSync(cwd) ? cwd : PLAIN, timeout: (h.timeout ?? 60) * 1000 })));
+    const env = { ...process.env };
+    if (host === 'claude' && tool === 'Agent') delete env.CLAUDE_ALLOW_INHERITED_MODEL;
+    const runs = await Promise.all(hooks.map(h => run(...hosts[host].shell(h.command, h.commandWindows), { input: payloadOf(c), cwd: existsSync(cwd) ? cwd : PLAIN, timeout: (h.timeout ?? 60) * 1000, env })));
     const denied = runs.some(r => denies(r.stdout) || r.code === 2);
     const crashed = runs.find(r => r.timedOut || (r.code !== 0 && r.code !== 2));
     const wall = Math.max(0, ...runs.map(r => r.ms));

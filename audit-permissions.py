@@ -158,6 +158,76 @@ def check_permissions_md(permissions_md_path: Path, entries_by_id: dict[str, dic
     }, errors
 
 
+def _parse_yaml_stdlib(raw: str) -> tuple[bool, str | None]:
+    """Minimal stdlib YAML mapping syntax check used when PyYAML is absent."""
+    stripped = raw.strip()
+    if not stripped:
+        return False, "ExpectedYAMLMapping"
+
+    bracket_depth = 0
+    brace_depth = 0
+    saw_mapping = False
+    saw_top_item = False
+    for line in raw.splitlines():
+        if "\t" in line[: len(line) - len(line.lstrip(" \t"))]:
+            return False, "YAMLDecodeError"
+        in_single = False
+        in_double = False
+        escape = False
+        cleaned: list[str] = []
+        for ch in line:
+            if escape:
+                escape = False
+                cleaned.append(ch)
+                continue
+            if in_double:
+                if ch == "\\":
+                    escape = True
+                elif ch == '"':
+                    in_double = False
+                cleaned.append(ch)
+            elif in_single:
+                if ch == "'":
+                    in_single = False
+                cleaned.append(ch)
+            else:
+                if ch == "#":
+                    break
+                if ch == '"':
+                    in_double = True
+                elif ch == "'":
+                    in_single = True
+                elif ch == "[":
+                    bracket_depth += 1
+                elif ch == "]":
+                    bracket_depth -= 1
+                    if bracket_depth < 0:
+                        return False, "YAMLDecodeError"
+                elif ch == "{":
+                    brace_depth += 1
+                elif ch == "}":
+                    brace_depth -= 1
+                    if brace_depth < 0:
+                        return False, "YAMLDecodeError"
+                cleaned.append(ch)
+        if in_single or in_double:
+            return False, "YAMLDecodeError"
+
+        body = "".join(cleaned).strip()
+        if not body or body in ("---", "..."):
+            continue
+        if not saw_top_item and bracket_depth == 0:
+            saw_top_item = True
+            if body.startswith("- ") or body == "-":
+                return False, "ExpectedYAMLMapping"
+        if ":" in body or body.startswith("{"):
+            saw_mapping = True
+
+    if bracket_depth != 0 or brace_depth != 0:
+        return False, "YAMLDecodeError"
+    return (True, None) if saw_mapping else (False, "ExpectedYAMLMapping")
+
+
 def parse_config_syntax(path: Path, fmt: str) -> tuple[bool, str | None]:
     """Parse syntax only without exposing raw contents or any secret strings."""
     try:
@@ -181,7 +251,7 @@ def parse_config_syntax(path: Path, fmt: str) -> tuple[bool, str | None]:
 
     if fmt == "yaml":
         if yaml is None:
-            return False, "PyYAMLUnavailable"
+            return _parse_yaml_stdlib(raw)
         try:
             parsed = yaml.safe_load(raw)
         except Exception as exc:
@@ -226,11 +296,17 @@ def check_runtime_configs(home_dir: Path) -> tuple[list[dict[str, Any]], list[st
     return results, errors
 
 
-def run_audit(matrix_path: Path, home_dir: Path, permissions_md_path: Path) -> dict[str, Any]:
+def run_audit(matrix_path: Path, home_dir: Path, permissions_md_path: Path, *, matrix_only: bool = False) -> dict[str, Any]:
     matrix_summary, matrix_errors = validate_matrix(matrix_path)
     entries_by_id = matrix_summary["entries_by_id"] if matrix_summary else None
-    perm_summary, perm_errors = check_permissions_md(permissions_md_path, entries_by_id)
-    config_results, config_errors = check_runtime_configs(home_dir)
+    if matrix_only:
+        perm_summary = {"path": str(permissions_md_path), "draft_only_confirmed": None, "skipped": True}
+        perm_errors: list[str] = []
+        config_results: list[dict[str, Any]] = []
+        config_errors: list[str] = []
+    else:
+        perm_summary, perm_errors = check_permissions_md(permissions_md_path, entries_by_id)
+        config_results, config_errors = check_runtime_configs(home_dir)
 
     all_errors = [*matrix_errors, *perm_errors, *config_errors]
     return {
@@ -245,11 +321,16 @@ def run_audit(matrix_path: Path, home_dir: Path, permissions_md_path: Path) -> d
 
 
 def format_text_report(report: dict[str, Any]) -> str:
+    permissions = report["permissions_md"]
+    permissions_status = (
+        "SKIPPED (--matrix-only)" if permissions.get("skipped") else
+        "OK (Draft-Only confirmed)" if permissions["draft_only_confirmed"] else "FAIL"
+    )
     lines = [
         f"Permissions Audit: {report['status'].upper()}",
         f"- Matrix ({report['matrix_path']}): {'OK' if report['matrix_valid'] else 'FAIL'} ({report['matrix_entries']} entries)",
         f"- WA Health PERMISSIONS.md ({report['permissions_md']['path']}): "
-        f"{'OK (Draft-Only confirmed)' if report['permissions_md']['draft_only_confirmed'] else 'FAIL'}",
+        f"{permissions_status}",
     ]
     for cfg in report["runtime_configs"]:
         state = "OK" if cfg["parseable"] else f"FAIL ({cfg['error_type']})"
@@ -271,12 +352,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="Override path to WA Health PERMISSIONS.md")
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON report")
     parser.add_argument("--check", action="store_true", help="Exit non-zero if any audit check fails")
+    parser.add_argument("--matrix-only", action="store_true", help="Validate permissions-matrix.json only (CI-safe, skips local home configs)")
     args = parser.parse_args(argv)
 
     home_dir = args.home
     permissions_md = args.permissions_md or (home_dir / "AppData" / "Local" / "hermes" / "healthwa" / "PERMISSIONS.md")
 
-    report = run_audit(args.matrix, home_dir, permissions_md)
+    report = run_audit(args.matrix, home_dir, permissions_md, matrix_only=args.matrix_only)
     if args.json:
         print(json.dumps(report, indent=2))
     else:

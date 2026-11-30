@@ -85,6 +85,12 @@ async function main() {
     const bypass = /^(?:bypassPermissions|dontAsk)$/.test(String(payload?.permission_mode ?? ""));
     const gate = reason => (hostName === "claude" && !bypass ? { ask: reason }
       : { deny: reason + (bypass ? " This session is in bypass-permissions mode, which skips approval prompts, so it is refused. Switch the session out of bypass mode and ask Josh." : "") });
+    if (String(payload?.tool_name ?? "") === "Agent") {
+      const { assessModel } = await host();
+      const modelVerdict = assessModel(payload, hostName, process.env.CLAUDE_ALLOW_INHERITED_MODEL === "1");
+      if (modelVerdict) return emit("PreToolUse", modelVerdict);
+      return;
+    }
     if (/^(?:Write|Edit|MultiEdit|NotebookEdit)$/.test(String(payload?.tool_name ?? ""))) {
       const guarded = guardFileDecision(raw);
       return guarded ? emit("PreToolUse", gate(guarded.reason)) : undefined;

@@ -3,28 +3,31 @@
 //   node shared-guard-adapter.mjs hermes       Hermes local pre_tool_call  -> {"action":"block"} + exit 2
 //   node shared-guard-adapter.mjs antigravity  Antigravity PreToolUse      -> {"decision":"deny"} + exit 2 (or "ask" + exit 0 for soft run_command guard-file edits)
 //   node shared-guard-adapter.mjs grok         Grok CLI PreToolUse         -> {"decision":"deny"} + exit 2
+//   node shared-guard-adapter.mjs gemini       Gemini CLI BeforeTool       -> {"decision":"deny"} + exit 2 / {"decision":"allow"} + exit 0
 //   node shared-guard-adapter.mjs openclaw     OpenClaw pre_tool_call      -> {"action":"block"} + exit 2
 // Runs protect-ward-flow.mjs + gateway-guard.mjs + ward-host-hooks.mjs in-process, failing closed on error.
-import { readFileSync, appendFileSync, statSync, lstatSync, renameSync, mkdirSync, existsSync, realpathSync } from 'node:fs';
+import { readFileSync, appendFileSync, statSync, lstatSync, renameSync, mkdirSync, existsSync, realpathSync, openSync, closeSync, unlinkSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const path = require('node:path');
 const os = require('node:os');
 
-const HOST = ['antigravity', 'openclaw', 'grok'].includes(process.argv[2]) ? process.argv[2] : 'hermes';
+const HOST = ['antigravity', 'openclaw', 'grok', 'gemini'].includes(process.argv[2]) ? process.argv[2] : 'hermes';
 const AI_RULES = process.env.LANE_Q_AI_RULES_URL || new URL('./', import.meta.url).href;
 const CRASH = 'BLOCKED: the shared safety guard failed before it could check this command, so it was refused. Nothing was run. Tell Josh the guard needs repair; do not retry, disable or bypass it.';
 const LOG_LIMIT = 512 * 1024;
 const TRIPWIRE_CONTROL_RE = /tripwire baseline or pause|guard-tripwire\.ps1\s+-(?:Accept|Init|PauseHours)/i;
-const FILE_TOOL_RE = /^(?:write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|write|create_file|search_replace|hashline_edit|str_replace_editor|Write|Edit|MultiEdit|NotebookEdit)$/i;
+const FILE_TOOL_RE = /^(?:write_file|edit_file|replace|write_to_file|replace_file_content|multi_replace_file_content|write|create_file|search_replace|hashline_edit|str_replace_editor|Write|Edit|MultiEdit|NotebookEdit)$/i;
 
 function defaultLogTargets() {
   const home = os.homedir();
   const hostDefault = HOST === 'antigravity'
     ? path.join(home, '.gemini', 'config', 'hooks', 'shared-guard.log')
-    : HOST === 'grok'
-      ? path.join(home, '.grok', 'hooks', 'shared-guard.log')
+    : HOST === 'gemini'
+      ? path.join(home, '.gemini', 'shared-guard.log')
+      : HOST === 'grok'
+        ? path.join(home, '.grok', 'hooks', 'shared-guard.log')
       : HOST === 'hermes'
         ? path.join(home, 'AppData', 'Local', 'hermes', 'agent-hooks', 'shared-guard.log')
         : null;
@@ -32,9 +35,39 @@ function defaultLogTargets() {
 }
 
 function rotateIfLarge(target) {
+  let size = 0;
   try {
-    if (statSync(target).size > LOG_LIMIT) renameSync(target, String(target) + '.1');
-  } catch {}
+    size = statSync(target).size;
+  } catch {
+    return;
+  }
+  if (size <= LOG_LIMIT) return;
+
+  const lockPath = `${target}.rotate.lock`;
+  let lockFd = null;
+  try {
+    try {
+      const lockStat = statSync(lockPath);
+      if (Date.now() - lockStat.mtimeMs > 10_000) unlinkSync(lockPath);
+    } catch {}
+    lockFd = openSync(lockPath, 'wx');
+  } catch {
+    return;
+  }
+
+  try {
+    if (statSync(target).size > LOG_LIMIT) {
+      const backup = `${target}.1`;
+      try { unlinkSync(backup); } catch {}
+      try {
+        renameSync(target, backup);
+      } catch {}
+    }
+  } catch {
+  } finally {
+    try { if (lockFd !== null) closeSync(lockFd); } catch {}
+    try { unlinkSync(lockPath); } catch {}
+  }
 }
 
 let tool = '?';
@@ -46,14 +79,19 @@ const receipt = decision => {
       rotateIfLarge(target);
       appendFileSync(target, line);
       return;
-    } catch {}
+    } catch {
+      try {
+        appendFileSync(target, line);
+        return;
+      } catch {}
+    }
   }
 };
 
 const refuse = (message, code = 2) => {
   receipt('refuse');
   try { process.stderr.write(message + '\n'); } catch {}
-  const body = ['antigravity', 'grok'].includes(HOST)
+  const body = ['antigravity', 'grok', 'gemini'].includes(HOST)
     ? { decision: 'deny', reason: message }
     : { action: 'block', message };
   process.stdout.write(JSON.stringify(body) + '\n');
@@ -63,6 +101,14 @@ const refuse = (message, code = 2) => {
 const askAntigravity = reason => {
   receipt('ask');
   process.stdout.write(JSON.stringify({ decision: 'ask', reason }) + '\n');
+  process.exitCode = 0;
+};
+
+const allowHost = (tag = 'allow') => {
+  receipt(tag);
+  if (HOST === 'gemini') {
+    process.stdout.write(JSON.stringify({ decision: 'allow' }) + '\n');
+  }
   process.exitCode = 0;
 };
 
@@ -122,12 +168,12 @@ function resolveTargetPath(target, cwd) {
   return base ? canonicalizeWithSymlinks(path.win32.resolve(base, p)) : null;
 }
 
-function fileWriteDenyReason(target, cwd, isGuardPath) {
+function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome) {
   const abs = resolveTargetPath(target, cwd);
   if (!abs) {
     return 'BLOCKED: file-write target path could not be resolved safely. Provide a plain path.';
   }
-  const homeEsc = os.homedir().replaceAll('\\', '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const homeEsc = canonicalGuardHome().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (/^D:\/secrets(?:\/|$)/i.test(abs)) {
     return `BLOCKED: ${abs} is inside D:/secrets (protected secrets store). Ask Josh explicitly before modifying secrets.`;
   }
@@ -193,12 +239,12 @@ try {
       }
       if (denyReason) refuse(denyReason);
       else if (askReason) askAntigravity(askReason);
-      else receipt('allow');
+      else allowHost('allow');
     } else if (fileTarget) {
-      const { isGuardPath } = await import(AI_RULES + 'protect-ward-flow.mjs');
-      const denyReason = fileWriteDenyReason(fileTarget, cwd, isGuardPath);
+      const { isGuardPath, canonicalGuardHome } = await import(AI_RULES + 'protect-ward-flow.mjs');
+      const denyReason = fileWriteDenyReason(fileTarget, cwd, isGuardPath, canonicalGuardHome);
       if (denyReason) refuse(denyReason);
-      else receipt('allow');
+      else allowHost('allow');
     } else if (tool.includes('__')) {
       const [{ protectDecision }, { assessBoundary }] = await Promise.all([
         import(AI_RULES + 'protect-ward-flow.mjs'),
@@ -208,9 +254,9 @@ try {
       const shaped = { hook_event_name: 'PreToolUse', tool_name: mcpTool, tool_input: input, cwd, session_id: String(payload.session_id ?? HOST) };
       const denyReason = protectDecision(JSON.stringify(shaped)) || assessBoundary(shaped, 'codex', {}) || null;
       if (denyReason) refuse(denyReason);
-      else receipt('allow');
+      else allowHost('allow');
     } else {
-      receipt('pass-no-command');
+      allowHost('pass-no-command');
     }
   }
 } catch (error) {
