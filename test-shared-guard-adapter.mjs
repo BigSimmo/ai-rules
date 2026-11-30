@@ -7,9 +7,12 @@ import { fileURLToPath } from 'node:url';
 
 const NODE = process.execPath;
 const ADAPTER = fileURLToPath(new URL('./shared-guard-adapter.mjs', import.meta.url));
+// Do not canonicalize the fixture home here: the adapter should match the target's
+// normalized identity itself even when the runner reports an aliased temp path.
 const tmp = mkdtempSync(join(tmpdir(), 'sga-test-'));
 const logPath = join(tmp, 'test.log');
 const HOME = process.platform === 'win32' ? join(tmp, 'home') : 'C:/Users/fixture-agent';
+if (process.platform === 'win32') mkdirSync(HOME);
 
 function run(host, payload) {
   return spawnSync(NODE, [ADAPTER, host], {

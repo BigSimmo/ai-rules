@@ -168,12 +168,12 @@ function resolveTargetPath(target, cwd) {
   return base ? canonicalizeWithSymlinks(path.win32.resolve(base, p)) : null;
 }
 
-function fileWriteDenyReason(target, cwd, isGuardPath) {
+function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome) {
   const abs = resolveTargetPath(target, cwd);
   if (!abs) {
     return 'BLOCKED: file-write target path could not be resolved safely. Provide a plain path.';
   }
-  const homeEsc = os.homedir().replaceAll('\\', '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const homeEsc = canonicalGuardHome().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (/^D:\/secrets(?:\/|$)/i.test(abs)) {
     return `BLOCKED: ${abs} is inside D:/secrets (protected secrets store). Ask Josh explicitly before modifying secrets.`;
   }
@@ -241,8 +241,8 @@ try {
       else if (askReason) askAntigravity(askReason);
       else allowHost('allow');
     } else if (fileTarget) {
-      const { isGuardPath } = await import(AI_RULES + 'protect-ward-flow.mjs');
-      const denyReason = fileWriteDenyReason(fileTarget, cwd, isGuardPath);
+      const { isGuardPath, canonicalGuardHome } = await import(AI_RULES + 'protect-ward-flow.mjs');
+      const denyReason = fileWriteDenyReason(fileTarget, cwd, isGuardPath, canonicalGuardHome);
       if (denyReason) refuse(denyReason);
       else allowHost('allow');
     } else if (tool.includes('__')) {

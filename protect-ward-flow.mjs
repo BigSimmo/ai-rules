@@ -19,7 +19,7 @@
 // Ordinary file deletes, moves and single-file restores inside a worktree or Ward Flow checkout pass.
 // The session folder only resolves relative paths; it is never a reason to block on its own.
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -487,9 +487,20 @@ function namedProtectedDecision(text, shell, cwd) {
 // fallback in case the list cannot be read. Overwriting an existing file in Backups with a whole-file
 // Write also asks (the lane boards and claims are the agents' own working files and are exempt).
 const HOME_FWD = () => homedir().replaceAll('\\', '/');
+// Use the same filesystem identity as the adapter when Windows supplies an alias
+// for the profile. Retain the original spelling for non-canonicalized callers.
+let canonicalGuardHomeCache;
+export function canonicalGuardHome() {
+  if (canonicalGuardHomeCache) return canonicalGuardHomeCache;
+  try {
+    canonicalGuardHomeCache = realpathSync.native(homedir()).replaceAll('\\', '/').replace(/^\/\/\?\//, '');
+  } catch { canonicalGuardHomeCache = HOME_FWD(); }
+  return canonicalGuardHomeCache;
+}
+const GUARD_ROOTS = () => [...new Set([HOME_FWD(), canonicalGuardHome()])];
 const GUARD_LIST_FILE = () => `${HOME_FWD()}/Backups/claude-work/agent-estate/tripwire/guards.json`;
-const GUARD_DIRS = () => [`${HOME_FWD()}/.claude/hooks`, `${HOME_FWD()}/.codex/hooks`,
-  `${HOME_FWD()}/Backups/claude-work/agent-estate/tripwire`];
+const GUARD_DIRS = () => GUARD_ROOTS().flatMap(home => [
+  `${home}/.claude/hooks`, `${home}/.codex/hooks`, `${home}/Backups/claude-work/agent-estate/tripwire`]);
 const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/config.toml', '.codex/browser/config.toml',
   'ai-rules/core.md', 'ai-rules/global-rules.md', 'ai-rules/sync.sh', 'ai-rules/run-ward-shell-hook.mjs',
   'ai-rules/ward-host-hooks.mjs', 'ai-rules/protect-ward-flow.mjs', 'ai-rules/shared-guard-adapter.mjs',
@@ -503,7 +514,7 @@ const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-h
 let guardSetCache;
 export function guardPaths() {
   if (guardSetCache) return guardSetCache;
-  const set = new Set(GUARD_FALLBACK.map(p => `${HOME_FWD()}/${p}`.toLowerCase()));
+  const set = new Set(GUARD_ROOTS().flatMap(home => GUARD_FALLBACK.map(p => `${home}/${p}`.toLowerCase())));
   try {
     const list = JSON.parse(readFileSync(GUARD_LIST_FILE(), 'utf8').replace(/^\uFEFF/, ''));
     for (const g of Array.isArray(list) ? list : []) if (typeof g?.Path === 'string') set.add(g.Path.replaceAll('\\', '/').toLowerCase());
