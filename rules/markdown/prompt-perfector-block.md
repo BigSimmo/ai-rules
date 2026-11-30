@@ -1,0 +1,2 @@
+## Automatic Prompt Perfection
+Before acting on any substantive prompt (skip if `<prompt-perfection-protocol>` was already injected by a hook, or for slash commands, short acknowledgements, or `raw prompt`/`verbatim`/`as-is`), silently clarify the real objective, missing edge cases, safety/hard lines, and concrete verification proof; show a compact 2–5 bullet **Perfected Brief** when meaningful upgrades were added, then immediately execute the perfected master version (advisory only; grants no new permissions).
