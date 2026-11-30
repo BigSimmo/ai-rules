@@ -127,7 +127,7 @@ def measure_antigravity(home: Path, workspace: Path | None) -> tuple[dict[str, o
     if cfg_path.is_file():
         cfg = json.loads(cfg_path.read_text(encoding="utf-8", errors="replace"))
         for pname, pval in sorted(cfg.get("plugins", {}).items()):
-            is_enabled = not (isinstance(pval, dict) and pval.get("enabled") is False)
+            is_enabled = pval if isinstance(pval, bool) else not (isinstance(pval, dict) and pval.get("enabled") is False)
             plugin_states[pname] = is_enabled
             if is_enabled:
                 enabled_plugins.append(pname)
@@ -191,17 +191,22 @@ def measure_antigravity(home: Path, workspace: Path | None) -> tuple[dict[str, o
 
     # Parity signals for Antigravity
     mcp_cfg_path = home / ".gemini/config/mcp_config.json"
-    mcp_has_supermemory = False
+    supermemory_state = "absent"
     if mcp_cfg_path.is_file():
         try:
             mcp_cfg = json.loads(mcp_cfg_path.read_text(encoding="utf-8", errors="replace"))
-            mcp_has_supermemory = "supermemory" in mcp_cfg.get("mcpServers", {})
+            servers = mcp_cfg.get("mcpServers", {})
+            entry = servers.get("supermemory") if isinstance(servers, dict) else None
+            if isinstance(entry, dict):
+                supermemory_state = "disabled (MCP)" if entry.get("disabled") is True or entry.get("enabled") is False else "enabled (hooks+MCP)"
+            elif entry is False:
+                supermemory_state = "disabled (MCP)"
         except Exception:
             pass
     parity = {
         "superpowers": "enabled" if plugin_states.get("superpowers") else "disabled/absent",
         "cloudflare": "enabled (plugin)" if plugin_states.get("cloudflare") else "disabled/absent",
-        "supermemory": "enabled (hooks+MCP)" if mcp_has_supermemory else "absent",
+        "supermemory": supermemory_state,
     }
     return report, parity
 
@@ -500,9 +505,9 @@ def compute_parity_mismatches(parity_map: dict[str, dict[str, str]]) -> list[dic
             "detail": f"Full Cloudflare plugin enabled in {len(enabled_cf_plugins)} clients ({', '.join(enabled_cf_plugins)})",
             "states": cf,
         })
-    # supermemory: flag if any client is absent
+    # Supermemory: absent or explicitly disabled routes are not usable.
     sm = {c: v["supermemory"] for c, v in parity_map.items()}
-    if any(s == "absent" for s in sm.values()):
+    if any(s.split(" ", 1)[0] in {"absent", "disabled"} for s in sm.values()):
         mismatches.append({
             "plugin": "supermemory",
             "severity": "WARN",

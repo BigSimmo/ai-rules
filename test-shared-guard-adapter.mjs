@@ -1,19 +1,24 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const NODE = 'C:\\Program Files\\nodejs\\node.exe';
-const ADAPTER = 'C:\\Users\\joshs\\ai-rules\\shared-guard-adapter.mjs';
+const NODE = process.execPath;
+const ADAPTER = fileURLToPath(new URL('./shared-guard-adapter.mjs', import.meta.url));
+// Do not canonicalize the fixture home here: the adapter should match the target's
+// normalized identity itself even when the runner reports an aliased temp path.
 const tmp = mkdtempSync(join(tmpdir(), 'sga-test-'));
 const logPath = join(tmp, 'test.log');
+const HOME = process.platform === 'win32' ? join(tmp, 'home') : 'C:/Users/fixture-agent';
+if (process.platform === 'win32') mkdirSync(HOME);
 
 function run(host, payload) {
   return spawnSync(NODE, [ADAPTER, host], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
-    env: { ...process.env, SHARED_GUARD_LOG: logPath },
+    env: { ...process.env, HOME, USERPROFILE: HOME, SHARED_GUARD_LOG: logPath },
   });
 }
 
@@ -22,7 +27,7 @@ try {
   assert.equal(r.status, 0);
   assert.equal(r.stdout.trim(), '');
 
-  r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'echo hi > C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs' } });
+  r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: `echo hi > "${join(HOME, 'ai-rules', 'protect-ward-flow.mjs')}"` } });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse(r.stdout).decision, 'ask');
 
@@ -38,6 +43,40 @@ try {
   assert.equal(r.status, 2);
   assert.equal(JSON.parse(r.stdout).decision, 'deny');
 
+  // Antigravity write_file / edit_file allow + deny
+  r = run('antigravity', { toolCall: { name: 'write_file', args: { TargetFile: 'D:\\Repos\\Ward-Flow\\src\\note.ts', CodeContent: 'x' } } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), '');
+
+  r = run('antigravity', { toolCall: { name: 'edit_file', args: { Path: 'C:\\Users\\joshs\\.gemini\\antigravity\\scratch\\ok.md' } } });
+  assert.equal(r.status, 0, r.stderr);
+
+  for (const blockedPath of [
+    'C:/Users/fixture-agent/Backups/claude-work/test.txt',
+    join(HOME, 'ai-rules', 'guard-tripwire.ps1'),
+    'D:\\secrets\\test.env',
+    join(HOME, 'AppData', 'Local', 'hermes', 'healthwa', 'PERMISSIONS.md'),
+  ]) {
+    r = run('antigravity', { toolCall: { name: 'write_file', args: { Path: blockedPath } } });
+    assert.equal(r.status, 2, blockedPath);
+    assert.equal(JSON.parse(r.stdout).decision, 'deny', blockedPath);
+  }
+
+  // Grok CLI shell + file write/edit allow + deny
+  r = run('grok', { hookEventName: 'pre_tool_use', hook_event_name: 'PreToolUse', toolName: 'run_terminal_command', toolInput: { command: 'git status' }, cwd: 'D:\\Repos\\Ward-Flow' });
+  assert.equal(r.status, 0, r.stderr);
+
+  r = run('grok', { hookEventName: 'pre_tool_use', hook_event_name: 'PreToolUse', toolName: 'run_terminal_command', toolInput: { command: 'git push --force origin feat' }, cwd: 'D:\\Repos\\Ward-Flow' });
+  assert.equal(r.status, 2);
+  assert.equal(JSON.parse(r.stdout).decision, 'deny');
+
+  r = run('grok', { hookEventName: 'pre_tool_use', hook_event_name: 'PreToolUse', toolName: 'write', toolInput: { path: 'D:\\Worktrees\\x\\app.ts' } });
+  assert.equal(r.status, 0, r.stderr);
+
+  r = run('grok', { hookEventName: 'pre_tool_use', hook_event_name: 'PreToolUse', toolName: 'search_replace', toolInput: { file_path: join(HOME, 'ai-rules', 'shared-guard-adapter.mjs') } });
+  assert.equal(r.status, 2);
+  assert.equal(JSON.parse(r.stdout).decision, 'deny');
+
   r = run('hermes', { tool_name: 'terminal', args: { command: 'echo hi > C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs' } });
   assert.equal(r.status, 2);
   assert.equal(JSON.parse(r.stdout).action, 'block');
@@ -50,10 +89,22 @@ try {
   assert.equal(r.status, 2);
   assert.equal(JSON.parse(r.stdout).decision, 'deny');
 
+  // Resolve junctions before classifying their real targets on Windows.
+  if (process.platform === 'win32') {
+    const guardDir = join(HOME, '.claude', 'hooks');
+    mkdirSync(guardDir, { recursive: true });
+    const junc = join(tmp, 'guard-alias');
+    symlinkSync(guardDir, junc, 'junction');
+    r = run('antigravity', { toolCall: { name: 'write_file', args: { Path: join(junc, 'escape.txt') } } });
+    assert.equal(r.status, 2);
+    assert.equal(JSON.parse(r.stdout).decision, 'deny');
+  }
+
   const log = readFileSync(logPath, 'utf8');
   assert.match(log, /antigravity.*ask/);
+  assert.match(log, /grok.*refuse/);
   assert.match(log, /hermes.*refuse/);
-  console.log('PASS shared-guard-adapter: 8/8');
+  console.log('PASS shared-guard-adapter fixtures');
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

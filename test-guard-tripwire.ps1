@@ -71,6 +71,20 @@ $r = Run @(); Check 'pause lifted: restored' ([IO.File]::ReadAllText("$files\hoo
 1..25 | ForEach-Object { [IO.File]::Delete("$bk\f$_.txt") }
 $r = Run @(); Check 'backups drop alerted' ($r.Out -match 'Backups file count fell from 30 to 5')
 
+# mutex contention: holding the scoped mutex forces concurrent run to exit 0 with Skipped=mutex-held
+$shaObj = [Security.Cryptography.SHA256]::Create()
+try { $rootHash = [BitConverter]::ToString($shaObj.ComputeHash([Text.Encoding]::UTF8.GetBytes($root.TrimEnd('\').ToLowerInvariant()))).Replace('-', '').Substring(0, 12) } finally { $shaObj.Dispose() }
+$mName = "Global\JoshGuardTripwire_$rootHash"
+$m = New-Object System.Threading.Mutex($false, $mName)
+$held = $m.WaitOne(0)
+try {
+  $r = Run @('-ReportOnly')
+  Check 'mutex held: concurrent run skips cleanly with exit 0' ($r.Code -eq 0 -and $r.Out -match 'mutex-held')
+} finally {
+  if ($held) { $m.ReleaseMutex() }
+  $m.Dispose()
+}
+
 [IO.Directory]::Delete($t, $true)
 if ($fail) { "$fail check(s) failed"; exit 1 }
 'all tripwire checks passed'; exit 0

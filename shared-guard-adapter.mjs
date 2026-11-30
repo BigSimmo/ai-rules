@@ -6,7 +6,7 @@
 //   node shared-guard-adapter.mjs gemini       Gemini CLI BeforeTool       -> {"decision":"deny"} + exit 2 / {"decision":"allow"} + exit 0 (no ask)
 //   node shared-guard-adapter.mjs openclaw     OpenClaw pre_tool_call      -> {"action":"block"} + exit 2
 // Runs protect-ward-flow.mjs + gateway-guard.mjs + browser-secret-guard.mjs + ward-host-hooks.mjs in-process, failing closed on error.
-import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync, openSync, closeSync, unlinkSync } from 'node:fs';
+import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync, openSync, closeSync, unlinkSync, lstatSync, existsSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -117,7 +117,7 @@ const allowHost = (tag = 'allow') => {
   process.exitCode = 0;
 };
 
-const FILE_TOOL_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|search_replace|hashline_edit)$/i;
+const FILE_TOOL_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|create_file|search_replace|hashline_edit|str_replace_editor)$/i;
 
 function inputOf(payload) {
   const call = payload.toolCall && typeof payload.toolCall === 'object' ? payload.toolCall : {};
@@ -180,16 +180,72 @@ function selectGrammars(rawTool, command, input) {
 
 function fileTargetOf(payload) {
   const input = inputOf(payload);
-  return [input.TargetFile, input.target_file, input.Path, input.file_path, input.notebook_path, input.path, input.file].find(v => typeof v === 'string');
+  return [input.TargetFile, input.target_file, input.Path, input.path, input.file_path, input.filePath, input.notebook_path, input.destination, input.dest, input.file]
+    .find(v => typeof v === 'string' && v.trim()) || null;
 }
 
-function normalizedAbs(target, cwd) {
-  try {
-    const resolved = path.isAbsolute(target) ? path.resolve(target) : path.resolve(cwd || process.cwd(), target);
-    return resolved.replaceAll('\\', '/');
-  } catch {
-    return String(target || '').replaceAll('\\', '/');
+function canonicalizeWithSymlinks(absWinPath) {
+  let cur = path.win32.resolve(absWinPath);
+  const tail = [];
+  while (cur) {
+    let isLink = false;
+    try { isLink = lstatSync(cur).isSymbolicLink(); } catch {}
+    if (existsSync(cur) || isLink) {
+      try {
+        const real = (realpathSync.native ? realpathSync.native(cur) : realpathSync(cur)).replace(/^\\\\\?\\/, '');
+        const joined = tail.length ? path.win32.join(real, ...tail.reverse()) : real;
+        return joined.replaceAll('\\', '/');
+      } catch {
+        return null;
+      }
+    }
+    const parent = path.win32.dirname(cur);
+    if (!parent || parent === cur) break;
+    const base = path.win32.basename(cur);
+    if (base) tail.push(base);
+    cur = parent;
   }
+  return absWinPath.replaceAll('\\', '/');
+}
+
+function resolveTargetPath(target, cwd) {
+  if (typeof target !== 'string' || !target.trim()) return null;
+  let p = target.trim();
+  const home = os.homedir().replaceAll('\\', '/');
+  p = p.replace(/^(?:~|\$HOME|\$env:USERPROFILE|%USERPROFILE%)(?=[\\/]|$)/i, home);
+  p = p.replaceAll('\\', '/');
+  const mount = /^\/(?:mnt\/)?([a-zA-Z])(?:\/|$)(.*)$/.exec(p);
+  if (mount) p = `${mount[1].toUpperCase()}:/${mount[2]}`;
+  if (/^[A-Za-z]:\//.test(p)) return canonicalizeWithSymlinks(path.win32.resolve(p));
+  if (/^[A-Za-z]:/.test(p) || p.startsWith('/')) return null;
+  const base = typeof cwd === 'string' && cwd.trim() ? resolveTargetPath(cwd, null) : null;
+  return base ? canonicalizeWithSymlinks(path.win32.resolve(base, p)) : null;
+}
+
+function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome) {
+  const abs = resolveTargetPath(target, cwd);
+  if (!abs) {
+    return 'BLOCKED: file-write target path could not be resolved safely. Provide a plain path.';
+  }
+  const homeEsc = canonicalGuardHome().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (/^D:\/secrets(?:\/|$)/i.test(abs)) {
+    return `BLOCKED: ${abs} is inside D:/secrets (protected secrets store). Ask Josh explicitly before modifying secrets.`;
+  }
+  if (/(?:^|\/)healthwa\/PERMISSIONS\.md$/i.test(abs)) {
+    return `BLOCKED: ${abs} is the WA Health permissions record (PERMISSIONS.md), which cannot be modified without Josh's explicit approval.`;
+  }
+  if (/^(?:C:\/Users\/[^/]+|D:)\/Backups(?:\/|$)/i.test(abs) && !/\/agent-estate\/(?:lanes|claims)\//i.test(abs)) {
+    return `BLOCKED: ${abs} is inside Backups, which keeps the only copy of past work. Write new files outside Backups or use an approved snapshot tool.`;
+  }
+  if (/^D:\/(?:Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)(?:\/|$)/i.test(abs) ||
+      new RegExp(`^${homeEsc}/(?:LocalNotes/BasicMemory|\\.grok/hooks)(?:/|$)`, 'i').test(abs) ||
+      /\.claude\/projects\/[^/]+\/memory(?:\/|$)/i.test(abs)) {
+    return `BLOCKED: ${abs} is a protected local store/folder. Ask Josh explicitly before modifying it.`;
+  }
+  if (isGuardPath(abs)) {
+    return `BLOCKED: ${abs} is a protected guard or rule file (guards.json). Guard and rule files change only with Josh's explicit approval and a branch/PR.`;
+  }
+  return null;
 }
 
 try {
@@ -206,29 +262,9 @@ try {
     const targetFile = FILE_TOOL_RE.test(rawTool) ? fileTargetOf(payload) : null;
 
     if (!command && targetFile) {
-      let denyReason = null;
-      let askReason = null;
-      const abs = normalizedAbs(targetFile, cwd);
-      if (/^d:\/secrets(?:\/|$)/i.test(abs)) {
-        denyReason = `BLOCKED: editing or writing inside D:/secrets (${abs}) is forbidden without Josh's explicit approval.`;
-      } else if (/\/hermes\/healthwa\/permissions\.md$/i.test(abs)) {
-        denyReason = `BLOCKED: ${abs} is Josh's canonical WA Health permissions boundary and must not be modified by an agent.`;
-      } else {
-        const { guardFileDecision } = await import('./protect-ward-flow.mjs');
-        const gf = guardFileDecision(JSON.stringify({ tool_name: rawTool, tool_input: { file_path: targetFile }, cwd }));
-        if (gf?.reason) {
-          if (TRIPWIRE_CONTROL_RE.test(gf.reason) || !CAN_ASK) {
-            denyReason = gf.reason.replace(
-              'Guard files change only',
-              'This agent cannot ask from a hook, so this is refused. Tell Josh what you wanted to change. Guard files change only',
-            );
-          } else {
-            askReason = gf.reason;
-          }
-        }
-      }
+      const { isGuardPath, canonicalGuardHome } = await import('./protect-ward-flow.mjs');
+      const denyReason = fileWriteDenyReason(targetFile, cwd, isGuardPath, canonicalGuardHome);
       if (denyReason) refuse(denyReason);
-      else if (askReason) askHost(askReason);
       else allowHost('allow-file');
     } else if (!command) {
       let denyReason = null;

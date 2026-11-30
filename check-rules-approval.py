@@ -24,6 +24,7 @@ HARD_LINE_GUARDS = ['protect-ward-flow.mjs', 'mail-guard.mjs', 'gateway-guard.mj
                     'rules-approval.yml', 'rules-approval-review-notify.yml', 'sync.sh']
 # Host-local configs also tracked in tripwire guards.json: .grok/hooks/supermemory.json, .grok/hooks/supermemory_hook.py, .gemini/settings.json, .codex/browser/config.toml
 # Guard files are matched by file name wherever they sit, so a copy moved into a folder is still caught.
+HARD_LINE_GUARD_PATHS = frozenset({'.gemini/settings.json', '.codex/browser/config.toml'})
 APPROVAL = re.compile(r"^Josh approved: ['\"‘“].+['\"’”]", re.M)
 NEXT_LINK_RE = re.compile(r'<([^>]+)>;\s*rel="next"')
 OWNER_LOGIN = 'bigsimmo'
@@ -34,7 +35,7 @@ def matches(path, patterns):
 
 
 def is_guard(path):
-    return path.rsplit('/', 1)[-1] in HARD_LINE_GUARDS
+    return path in HARD_LINE_GUARD_PATHS or path.rsplit('/', 1)[-1] in HARD_LINE_GUARDS
 
 
 def latest_bigsimmo_review_approves(reviews, head_sha):
