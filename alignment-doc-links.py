@@ -13,14 +13,16 @@ Environment (for tests): AI_RULES = folder holding the checker files (default: t
 ESTATE = the agent-estate folder (default C:\\Users\\joshs\\Backups\\claude-work\\agent-estate),
 DOC_MAP_ROOTS = an alternative roots file for doc-map.py.
 """
-import csv, datetime, json, os, subprocess, sys, tempfile
+import csv, datetime, json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 
 RULES = Path(os.environ.get("AI_RULES", str(Path(__file__).parent)))
 EST = Path(os.environ.get("ESTATE", r"C:\Users\joshs\Backups\claude-work\agent-estate"))
-AREA = EST / "alignment" / "areas" / "doc_links.json"
+AREA_DIR = Path(os.environ.get("ALIGNMENT_AREA_DIR", str(EST / "alignment" / "areas")))
+AREA = AREA_DIR / "doc_links.json"
 DIGEST = EST / "docs" / "review-digest.md"
 dry = "--dry-run" in sys.argv
+fast = "--fast" in sys.argv
 
 
 def run(args):
@@ -45,8 +47,36 @@ def main():
     warns = [r for r in res if r["kind"].startswith("warn-") and r["kind"] != "warn-stale-wording"]
     overdue = []
     mapfail = False
+    fast_note = ""
     mapper = RULES / "doc-map.py"
-    if mapper.exists():
+    if fast:
+        # Preserve prior full-scan review-by results using DIGEST mtime (which only full scans write)
+        # so consecutive --fast runs never refresh staleness or flip amber -> false green.
+        prior_fresh = False
+        prior_overdue_count = 0
+        if DIGEST.is_file():
+            try:
+                digest_age_s = time.time() - DIGEST.stat().st_mtime
+                if 0 <= digest_age_s <= 26 * 3600:
+                    prior_fresh = True
+                    d_lines = [ln for ln in DIGEST.read_text(encoding="utf-8", errors="replace").splitlines() if ln.startswith("- ")]
+                    prior_overdue_count = len(d_lines)
+            except Exception:
+                mapfail = True
+        if AREA.is_file():
+            try:
+                prev = json.loads(AREA.read_text(encoding="utf-8"))
+                prev_line = str(prev.get("line", ""))
+                if "review-by check did not run" in prev_line and not prior_fresh:
+                    mapfail = True
+            except Exception:
+                pass
+        if not prior_fresh:
+            mapfail = True
+            fast_note = "review-by check skipped in --fast mode (no fresh full scan)"
+        elif prior_overdue_count:
+            fast_note = f"{prior_overdue_count} document(s) past review-by (from last full scan)"
+    elif mapper.exists():
         tmp = Path(tempfile.gettempdir()) / f"doc-map-alignment-{os.getpid()}.csv"
         margs = [str(mapper), str(tmp)]
         if os.environ.get("DOC_MAP_ROOTS"):
@@ -73,11 +103,13 @@ def main():
         parts.append(f"{len(stale)} stale wording line(s)")
     if overdue:
         parts.append(f"{len(overdue)} document(s) past review-by")
-    if mapfail:
+    if fast_note:
+        parts.append(fast_note)
+    if mapfail and not fast_note:
         parts.append("review-by check did not run")
     if warns:
         parts.append(f"{len(warns)} status-claim warning(s)")
-    state = "red" if dead else ("amber" if (stale or overdue or mapfail) else "green")
+    state = "red" if dead else ("amber" if (stale or overdue or mapfail or fast_note) else "green")
     line = "; ".join(parts) if parts else "all key documents resolve; no document past its review-by date"
     return finish(state, line, overdue)
 
@@ -95,8 +127,9 @@ def finish(state, line, overdue):
     else:
         AREA.parent.mkdir(parents=True, exist_ok=True)
         AREA.write_text(json.dumps(obj), encoding="utf-8", newline="\n")
-        DIGEST.parent.mkdir(parents=True, exist_ok=True)
-        DIGEST.write_text(digest or "# Documents past their review-by date\n\nNone (%s).\n" % now[:10], encoding="utf-8", newline="\n")
+        if not fast:
+            DIGEST.parent.mkdir(parents=True, exist_ok=True)
+            DIGEST.write_text(digest or "# Documents past their review-by date\n\nNone (%s).\n" % now[:10], encoding="utf-8", newline="\n")
         print(state, "-", obj["line"])
     return {"green": 0, "amber": 1, "red": 2}[state]
 

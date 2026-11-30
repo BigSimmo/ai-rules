@@ -40,7 +40,10 @@ RUNTIME_CONFIG_SPECS = (
     ("claude", ".claude/settings.json", "json"),
     ("codex", ".codex/config.toml", "toml"),
     ("gemini", ".gemini/config/config.json", "json"),
+    ("grok", ".grok/config.toml", "toml"),
     ("hermes", "AppData/Local/hermes/config.yaml", "yaml"),
+    ("hermes_joshmail", "AppData/Local/hermes/profiles/joshmail/config.yaml", "yaml"),
+    ("hermes_questions", "AppData/Local/hermes/profiles/questions/config.yaml", "yaml"),
 )
 
 # Positive send authorization patterns that would contradict WA Health Draft-Only policy.

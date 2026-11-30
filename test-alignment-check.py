@@ -238,5 +238,14 @@ class Alignment(unittest.TestCase):
         r = al.aggregate(self.dir, False, runner(), NOW, writers=[('x', ['a'])], writer_runner=lambda c: 'timeout')
         self.assertEqual(r['overall'], 'amber')
 
+    def test_declared_writers_and_fast_writers_exist_on_disk(self):
+        for name, cmd in al.WRITERS:
+            script = Path(cmd[-1])
+            self.assertTrue(script.is_file(), f'missing writer script for {name}: {script}')
+        fast_map = dict(al.FAST_WRITERS)
+        self.assertEqual(set(fast_map), set(al.EXTERNAL))
+        self.assertIn('--fast', fast_map['doc_links'])
+
+
 if __name__ == '__main__':
     unittest.main()

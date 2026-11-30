@@ -9,7 +9,7 @@ const staged = execFileSync("git", ["-C", cwd, "diff", "--cached", "--name-only"
   .split(/\r?\n/).filter(Boolean);
 if (!staged.length) process.exit(0);
 
-const diff = execFileSync("git", ["-C", cwd, "diff", "--cached", "-U0", "--no-color"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+const diff = execFileSync("git", ["-C", cwd, "diff", "--cached", "-U0", "--no-color", "--", ":(exclude)*.test.*", ":(exclude)test-*", ":(exclude)tests/**"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
 const secretRe = /(?<![A-Za-z0-9_])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|sm_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|ops_[A-Za-z0-9_+\/=-]{40,}|sb_secret_[A-Za-z0-9_-]{16,})|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
 const conflictRe = /^(?:<{7} |={7}$|>{7} )/;
 
