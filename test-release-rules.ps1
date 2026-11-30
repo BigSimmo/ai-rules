@@ -66,7 +66,7 @@ try {
     $clipboardLog = Join-Path $caseRoot 'clipboard-calls.log'
 
     New-Item -ItemType Directory -Force -Path $bareRemote, $mainRepo | Out-Null
-    $null = Invoke-Git -C $bareRemote -GitArgs @('init', '--bare')
+    $null = Invoke-Git -C $bareRemote -GitArgs @('init', '--bare', '--initial-branch=main')
     $null = Invoke-Git -C $caseRoot -GitArgs @('clone', $bareRemote, 'ai-rules-main')
     $null = Invoke-Git -C $mainRepo -GitArgs @('checkout', '-b', 'main')
     $null = Invoke-Git -C $mainRepo -GitArgs @('config', 'user.email', 'test@example.invalid')
@@ -132,12 +132,25 @@ Write-Output "Mock copied `$Target"
     $badMode = Run-Release @('-DryRun', '-Apply', '-RepoRoot', $mainRepo)
     Assert-Check 'mutually exclusive flags rejected' ($badMode.returncode -eq 2) $badMode.raw
 
+    $missingRevision = Run-Release @('-Apply', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
+    Assert-Check 'apply requires a full approved revision before any release writes' (
+        $missingRevision.returncode -eq 2 -and $missingRevision.raw -match 'ExpectedRevision' -and
+        -not (Test-Path -LiteralPath $stateFile) -and -not (Test-Path -LiteralPath $logFile)
+    ) $missingRevision.raw
+    $shortRevision = Run-Release @('-Apply', '-ExpectedRevision', $commitV1.Substring(0, 8), '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
+    Assert-Check 'apply rejects abbreviated revisions before any release writes' (
+        $shortRevision.returncode -eq 2 -and $shortRevision.raw -match 'ExpectedRevision' -and
+        -not (Test-Path -LiteralPath $stateFile) -and -not (Test-Path -LiteralPath $logFile)
+    ) $shortRevision.raw
+
     # 3. -Apply clean-worktree isolation + persistent RULES_WATCH_PROPOSALS + non-overwriting clipboard + Claude @import warning
-    $apply1 = Run-Release @('-Apply', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
+    $apply1 = Run-Release @('-Apply', '-ExpectedRevision', $commitV1, '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
     Assert-Check 'apply1 exits 0' ($apply1.returncode -eq 0) $apply1.raw
     Assert-Check 'apply1 uses clean origin/main not dirty checkout' (
         $apply1.json.mode -eq 'apply' -and
         $apply1.json.origin_main_sha -eq $commitV1 -and
+        $apply1.json.expected_revision -eq $commitV1 -and
+        $apply1.json.runtime_verification -eq 'target_receipts_required' -and
         $apply1.json.rollout_report.core_seen -eq 'CLEAN_ORIGIN_CORE_V1' -and
         $apply1.json.claude_import_current -eq $false -and
         ($apply1.json.claude_import_note -match 'WARNING') -and
@@ -155,7 +168,9 @@ Write-Output "Mock copied `$Target"
         (($clip1 -join ',') -eq 'chat') -and
         (($apply1.json.clipboard_copied -join ',') -eq 'chat') -and
         (($apply1.json.clipboard_pending -join ',') -eq 'cursor') -and
-        ($apply1.json.next_clipboard_command -match '-ClipboardTarget cursor')
+        ($apply1.json.next_clipboard_command -match "-ExpectedRevision $commitV1 -ClipboardTarget cursor") -and
+        ([string]$apply1.json.next_clipboard_command).Contains("-RepoRoot '$mainRepo'") -and
+        ([string]$apply1.json.next_clipboard_command).Contains("-StateFile '$stateFile'")
     ) ($apply1.raw + ' | clip=' + ($clip1 -join ','))
     Assert-Check 'dirty checkout files untouched after apply1' (
         ([IO.File]::ReadAllText((Join-Path $mainRepo 'core.md')) -match 'DIRTY_MAIN_CHECKOUT') -and
@@ -164,7 +179,7 @@ Write-Output "Mock copied `$Target"
 
     # 3b. Second -Apply copies pending cursor without touching chat
     Remove-Item -LiteralPath $clipboardLog -Force
-    $applyCursor = Run-Release @('-Apply', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
+    $applyCursor = Run-Release @('-Apply', '-ExpectedRevision', $commitV1, '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
     $clipCursor = @(Get-Content -LiteralPath $clipboardLog)
     Assert-Check 'applyCursor copies pending cursor cleanly' (
         $applyCursor.returncode -eq 0 -and
@@ -176,7 +191,7 @@ Write-Output "Mock copied `$Target"
 
     # 4. Next -Apply with unchanged manual hashes skips clipboard
     Remove-Item -LiteralPath $clipboardLog -Force
-    $apply2 = Run-Release @('-Apply', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
+    $apply2 = Run-Release @('-Apply', '-ExpectedRevision', $commitV1, '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
     Assert-Check 'apply2 exits 0 and skips unchanged clipboard' (
         $apply2.returncode -eq 0 -and
         $apply2.json.chat_changed -eq $false -and
@@ -196,8 +211,16 @@ Write-Output "Mock copied `$Target"
     $null = Invoke-Git -C $pushClone -GitArgs @('push', 'origin', 'main')
     $commitV2 = Invoke-Git -C $pushClone -GitArgs @('rev-parse', 'HEAD')
 
+    $beforeStale = @($logFile, $stateFile) | ForEach-Object { [Convert]::ToBase64String([IO.File]::ReadAllBytes($_)) }
+    $staleApply = Run-Release @('-Apply', '-ExpectedRevision', $commitV1, '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
+    $afterStale = @($logFile, $stateFile) | ForEach-Object { [Convert]::ToBase64String([IO.File]::ReadAllBytes($_)) }
+    Assert-Check 'remote advance rejects stale approval before sync, clipboard or state writes' (
+        $staleApply.returncode -eq 3 -and $staleApply.raw -match 'does not match approved revision' -and
+        ($beforeStale -join ',') -eq ($afterStale -join ',') -and -not (Test-Path -LiteralPath $clipboardLog)
+    ) $staleApply.raw
+
     # With -SkipClipboard: skips clipboard AND keeps chat pending (does not mark it copied!)
-    $applySkip = Run-Release @('-Apply', '-SkipClipboard', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
+    $applySkip = Run-Release @('-Apply', '-ExpectedRevision', $commitV2, '-SkipClipboard', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
     Assert-Check 'apply with -SkipClipboard skips clipboard and keeps chat pending' (
         $applySkip.returncode -eq 0 -and
         $applySkip.json.chat_changed -eq $true -and
@@ -213,7 +236,7 @@ Write-Output "Mock copied `$Target"
     $null = Invoke-Git -C $pushClone -GitArgs @('push', 'origin', 'main')
     $commitV3 = Invoke-Git -C $pushClone -GitArgs @('rev-parse', 'HEAD')
 
-    $apply3 = Run-Release @('-Apply', '-ClipboardTarget', 'cursor', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
+    $apply3 = Run-Release @('-Apply', '-ExpectedRevision', $commitV3, '-ClipboardTarget', 'cursor', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
     $clip3 = @(Get-Content -LiteralPath $clipboardLog)
     Assert-Check 'apply3 with -ClipboardTarget cursor copies only cursor and keeps chat pending' (
         $apply3.returncode -eq 0 -and
@@ -225,7 +248,7 @@ Write-Output "Mock copied `$Target"
     ) ($apply3.raw + ' | clip=' + ($clip3 -join ','))
 
     # 5b. Clean main checkout fast-forwards automatically so claude_import_current becomes true
-    $applyClean = Run-Release @('-Apply', '-SkipClipboard', '-RepoRoot', $pushClone, '-StateFile', (Join-Path $caseRoot 'state\clean-state.json'))
+    $applyClean = Run-Release @('-Apply', '-ExpectedRevision', $commitV3, '-SkipClipboard', '-RepoRoot', $pushClone, '-StateFile', (Join-Path $caseRoot 'state\clean-state.json'))
     Assert-Check 'clean main checkout fast-forwards for Claude @import' (
         $applyClean.returncode -eq 0 -and
         $applyClean.json.claude_import_current -eq $true

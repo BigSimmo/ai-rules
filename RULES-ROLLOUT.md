@@ -7,7 +7,7 @@ Shared rules live in `global-rules.md`. Keep changes moving through three clear 
 | Lane | Scope | Approval needed | Execution route |
 | --- | --- | --- | --- |
 | **Lane 0: Auto-upkeep** | Sync already-approved rules to Windows clients, refresh manifests, and verify freshness | None (standing approval) | Daily check (`daily-rules-check.ps1`) and `sync_delivery.py` |
-| **Lane 1: One-approval fanout** | Rule/doc changes reviewed and approved by Josh once on a PR or diff | Single owner approval on the exact PR/commit | `release-rules.ps1 -Apply` from a clean `origin/main` worktree (syncs Windows, deploys Hermes Cloud `SOUL.md` if `-IncludeCloud`, checks permissions/ledger, and updates Notion readback) |
+| **Lane 1: One-approval fanout** | Rule/doc changes reviewed and approved by Josh once on a PR or diff | Single owner approval on the exact PR/commit | `release-rules.ps1 -Apply -ExpectedRevision <full approved commit SHA>` checks freshly fetched `origin/main` before creating the detached release worktree. Cloud changes and Notion updates use their explicit routes. |
 | **Lane 2: Strict owner-present** | Changing or accepting hook guards, write-guards, guard-tripwire baselines, or hard-line permissions | Josh's exact words in the acting chat (plus signed guard token where required) | Never auto-applied by background tasks; staged for explicit owner review and `approve-cloud.ps1` / `guard-tripwire` acceptance |
 
 ## Unified permissions matrix and auditor
@@ -16,6 +16,10 @@ Shared rules live in `global-rules.md`. Keep changes moving through three clear 
 - Run `python -B audit-permissions.py --check` (or `--json`) to validate the matrix schema, verify mandatory hard-line invariants, confirm `%LOCALAPPDATA%\hermes\healthwa\PERMISSIONS.md` matches without contradiction, and check syntax of runtime configs (`.claude/settings.json`, `.codex/config.toml`, `.gemini/config/config.json`, `%LOCALAPPDATA%\hermes\config.yaml`) without ever printing secrets.
 
 ## Dual ledgers and tracking surfaces
+
+- A successful apply reports `runtime_verification: target_receipts_required`. Check installed fingerprints and fresh native runtime receipts for each affected target before widening. The rollout report can complete while targets remain unverified and includes hosted probes. Use offline fixtures for rehearsal.
+- The generated clipboard follow-up reuses the same revision, repository and state file. It reruns the local release path. If the fetched revision advances, review and authorise the new revision before applying it.
+- `-Rollback` previews a Git revert. Before activation, capture the prior target fingerprints and rehearse restoration through their supported routes. On failure, pause expansion and reconcile partial delivery or peer edits before restoring. Verify recovery in a fresh session.
 
 - **Rule & behaviour ledger (`rule_ledger.py`):** Appends, queries, validates, and deterministically renders `ledger/rule-ledger.jsonl` into `ledger/RULES-LEDGER.md` (with optional `--notion-page <uuid>` marker-checked mirror). Every rule or permission change records `approved_words`, `approval_surface`, `git_commit`, `core_sha256`, and `supersedes_id`.
 - **Rollout status (`rules-rollout.py`):** Run `python -B rules-rollout.py` for live machine-readable delivery status across Windows managed copies, Hermes Cloud, OpenClaw Cloud native receipts, and the offline Codex prompt check. Rejects stale (>60 min) or `MULTIPLE_BLOCKS` cloud snapshots.
