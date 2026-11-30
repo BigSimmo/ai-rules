@@ -1,0 +1,6 @@
+name: prompt-perfector
+version: 0.1.0
+description: Fast local pre_llm_call prompt review and master-prompt optimization directive (zero writes, zero network)
+kind: standalone
+provides_hooks:
+  - pre_llm_call
