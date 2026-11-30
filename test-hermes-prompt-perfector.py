@@ -90,6 +90,11 @@ class HermesPromptPerfectorTests(unittest.TestCase):
                         else:
                             self.assertIsNone(hook_res)
 
+    def test_keyword_boundary_matches_javascript_next_to_unicode_letters(self) -> None:
+        gate = self.mod.evaluate_gate("Please compare caféCodex with GitHub based on reliability")
+        self.assertEqual(gate["score"], 2)
+        self.assertEqual(gate["signals"], ["multi_system"])
+
     def test_skips_subagents_background_sentinel_and_invalid(self) -> None:
         cases = [
             {"user_message": "Design a unified architecture across Antigravity, Codex, Claude, and Hermes.", "parent_session_id": "p1"},

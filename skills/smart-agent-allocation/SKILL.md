@@ -1,6 +1,6 @@
 ---
 name: smart-agent-allocation
-description: Delegate only when it cuts total work; choose the lightest adequate subagent model and effort.
+description: Delegate when it cuts total work or required independent review applies; choose the lightest adequate subagent model and effort.
 ---
 
 # Smart Agent Allocation

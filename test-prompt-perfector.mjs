@@ -30,6 +30,11 @@ function check(fn) {
 }
 
 try {
+  check(() => {
+    const gate = evaluateGate('Please compare caféCodex with GitHub based on reliability');
+    assert.equal(gate.score, 2);
+    assert.deepEqual(gate.signals, ['multi_system']);
+  });
   // 1. 20-prompt parity suite: evaluateGate + async handleEvent across claude, codex, antigravity (+ unsupported gemini)
   for (const c of fixture.cases) {
     check(() => {

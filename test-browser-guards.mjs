@@ -54,21 +54,21 @@ function check(label, fn) {
   }
 }
 
-function runNode(script, args, payload) {
+function runNode(script, args, payload, { headless = false } = {}) {
   return spawnSync(NODE, [script, ...args], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
-    env: { ...process.env, HERMES_HEADLESS_NO_ASK: "0", SHARED_GUARD_LOG: logPath },
+    env: { ...process.env, HERMES_HEADLESS_NO_ASK: headless ? "1" : "0", SHARED_GUARD_LOG: logPath },
     windowsHide: true,
   });
 }
 
-function runPy(script, args, payload) {
+function runPy(script, args, payload, { headless = false } = {}) {
   return spawnSync(PYTHON, ['-E', '-s', script, ...args], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
     windowsHide: true,
-    env: { ...process.env, HERMES_HEADLESS_NO_ASK: '0' },
+    env: { ...process.env, HERMES_HEADLESS_NO_ASK: headless ? '1' : '0' },
   });
 }
 
@@ -269,6 +269,23 @@ try {
     });
     assert.equal(res.status, 0, res.stderr);
     assert.equal(JSON.parse(res.stdout).decision, 'allow', res.stdout);
+  });
+
+  check('explicit interactive and headless modes control confirmation capability', () => {
+    const payload = {
+      tool_name: 'mcp__1password__get_item',
+      tool_input: { item: 'synthetic-fixture' },
+    };
+    const sourcePyHook = path.join(ROOT, 'hooks-src', 'supermemory_hook.py');
+    for (const [headless, want] of [[false, 'ask'], [true, 'deny']]) {
+      const nodeResult = runNode(ADAPTER, ['grok'], payload, { headless });
+      assert.equal(decisionFor('grok', nodeResult), want);
+      const pyResult = runPy(sourcePyHook, ['PreToolUse'], {
+        toolName: payload.tool_name, toolInput: payload.tool_input,
+      }, { headless });
+      assert.equal(JSON.parse(pyResult.stdout).decision, want);
+      assert.equal(pyResult.status, headless ? 2 : 0);
+    }
   });
 
   // 4. Verify Claude bypassPermissions converts 1password ask -> deny
