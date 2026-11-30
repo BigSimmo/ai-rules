@@ -15,7 +15,7 @@ const MAX_STATE_FILES = 100;
 
 const ACK_RE = /^(?:y|yes|yeah|yep|ok|okay|sure|thanks|thank you|thx|proceed|go ahead|continue|approved|approve|done|looks good|lgtm|no|nope|cancel|stop)\W*$/i;
 const OPTOUT_RE = /\b(?:raw prompt|verbatim|as-is|skip prompt perfection|no prompt review)\b/i;
-const ACTION_VERB_RE = /\b(?:add|build|check|create|debug|deploy|draft|edit|explain|fix|implement|inspect|list|make|migrate|optimi[sz]e|plan|refactor|remove|review|run|search|show|summarise|summarize|test|update|upgrade|verify|write)\b/i;
+const ACTION_VERB_RE = /\b(?:add|build|change|check|compare|create|debug|delete|deploy|draft|edit|explain|fix|implement|improve|inspect|list|make|migrate|optimi[sz]e|plan|refactor|remove|review|run|search|show|summarise|summarize|test|update|upgrade|verify|write)\b/i;
 
 const GAP_LABELS = {
   'vague-scope': 'vague-scope (sharpen open-ended terms like "etc"/"improve"/"fix it" into concrete targets)',
@@ -67,7 +67,7 @@ export function analyzePromptGaps(text) {
     push('missing-constraints');
   }
   if (
-    /\b(?:explain|draft|review|analys[es]|compare|summari[sz]e|report|write)\b/i.test(s) &&
+    /\b(?:explain|draft|review|analy[sz]e(?:s)?|analys(?:is|es)|compare|summari[sz]e|report|write)\b/i.test(s) &&
     !/\b(?:bullet|table|json|markdown|word|paragraph|concise|short|format)\b/i.test(s)
   ) {
     push('missing-output-shape');

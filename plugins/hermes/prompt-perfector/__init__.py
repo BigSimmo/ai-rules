@@ -17,7 +17,7 @@ _OPTOUT_RE = re.compile(
     re.I,
 )
 _ACTION_VERB_RE = re.compile(
-    r"\b(?:add|build|check|create|debug|deploy|draft|edit|explain|fix|implement|inspect|list|make|migrate|optimi[sz]e|plan|refactor|remove|review|run|search|show|summarise|summarize|test|update|upgrade|verify|write)\b",
+    r"\b(?:add|build|change|check|compare|create|debug|delete|deploy|draft|edit|explain|fix|implement|improve|inspect|list|make|migrate|optimi[sz]e|plan|refactor|remove|review|run|search|show|summarise|summarize|test|update|upgrade|verify|write)\b",
     re.I,
 )
 
@@ -74,7 +74,7 @@ def analyze_prompt_gaps(text: str) -> list[str]:
     ):
         push("missing-constraints")
     if (
-        re.search(r"\b(?:explain|draft|review|analys[es]|compare|summari[sz]e|report|write)\b", s, re.I)
+        re.search(r"\b(?:explain|draft|review|analy[sz]e(?:s)?|analys(?:is|es)|compare|summari[sz]e|report|write)\b", s, re.I)
         and not re.search(r"\b(?:bullet|table|json|markdown|word|paragraph|concise|short|format)\b", s, re.I)
     ):
         push("missing-output-shape")

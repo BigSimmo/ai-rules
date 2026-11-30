@@ -146,32 +146,64 @@ def _edit_hermes_config_yaml(raw_bytes: bytes, plugin_name: str, enable: bool) -
             return raw_bytes
         raise ValueError("Could not find 'plugins.enabled:' section in Hermes config.yaml")
 
+    code_part, hash_sep, comment_raw = lines[enabled_idx].partition("#")
+    comment_suffix = f" #{comment_raw}" if hash_sep else ""
+    after_colon = code_part.split("enabled:", 1)[1].strip()
+    if after_colon.startswith("[") and after_colon.endswith("]"):
+        inner = after_colon[1:-1].strip()
+        flow_items = (
+            [item.strip().strip("\"'") for item in inner.split(",") if item.strip().strip("\"'")]
+            if inner
+            else []
+        )
+        new_lines = list(lines)
+        if enable:
+            if plugin_name in flow_items:
+                return raw_bytes
+            new_items = list(flow_items)
+            insert_pos = len(new_items)
+            for pos, val in enumerate(new_items):
+                if plugin_name.lower() < val.lower():
+                    insert_pos = pos
+                    break
+            new_items.insert(insert_pos, plugin_name)
+            new_lines[enabled_idx] = f"{enabled_indent}enabled:{comment_suffix}"
+            for offset, val in enumerate(new_items, start=1):
+                new_lines.insert(enabled_idx + offset, f"{enabled_indent}  - {val}")
+        else:
+            remaining = [val for val in flow_items if val != plugin_name]
+            if len(remaining) == len(flow_items):
+                return raw_bytes
+            new_lines[enabled_idx] = f"{enabled_indent}enabled: [{', '.join(remaining)}]{comment_suffix}"
+        out_text = nl.join(new_lines) + (nl if had_trailing_nl else "")
+        _validate_yaml_syntax(out_text, Path("config.yaml"))
+        return out_text.encode("utf-8")
+
     item_start = enabled_idx + 1
-    item_end = item_start
     item_indent = enabled_indent + "  "
     existing_items: list[tuple[int, str]] = []
 
     for idx in range(item_start, plugins_end):
         line = lines[idx]
         if not line.strip() or line.lstrip().startswith("#"):
-            item_end = idx + 1
             continue
         indent_len = len(line) - len(line.lstrip())
-        if indent_len <= len(enabled_indent):
-            break
         stripped = line.lstrip()
+        if indent_len < len(enabled_indent):
+            break
+        if indent_len == len(enabled_indent) and not stripped.startswith("- "):
+            break
         if stripped.startswith("- "):
             item_indent = line[:indent_len]
             val = stripped[2:].split("#", 1)[0].strip().strip("\"'")
             existing_items.append((idx, val))
-            item_end = idx + 1
         else:
             break
 
     if enable:
         if any(val == plugin_name for _, val in existing_items):
             return raw_bytes
-        insert_at = item_end
+        insert_at = (existing_items[-1][0] + 1) if existing_items else item_start
         for idx, val in existing_items:
             if plugin_name.lower() < val.lower():
                 insert_at = idx
@@ -413,26 +445,68 @@ def _load_guarded_paths(guards_file: Path) -> set[str]:
     return {_norm_win(Path(r["Path"])).lower() for r in rows if isinstance(r, dict) and r.get("Path")}
 
 
+def _parse_claim_expires(raw_exp: Any) -> datetime.datetime | None:
+    if not isinstance(raw_exp, str) or not raw_exp.strip():
+        return None
+    text = raw_exp.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        return datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+
+
 def _write_live_claim(
     claims_dir: Path, feature_name: str, feature_version: str, guarded_targets: list[Path]
 ) -> Path:
     claims_dir.mkdir(parents=True, exist_ok=True)
-    for old in claims_dir.glob(f"shared-feature-{feature_name}*.json"):
-        try:
-            old.unlink()
-        except OSError:
-            pass
-    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    old_claims = list(claims_dir.glob(f"shared-feature-{feature_name}*.json"))
+    merged_paths: list[str] = []
+    seen: set[str] = set()
+    for old in old_claims:
+        data = _read_json(old, None)
+        if not isinstance(data, dict):
+            continue
+        exp_dt = _parse_claim_expires(data.get("expires"))
+        if exp_dt is None:
+            continue
+        now = datetime.datetime.now(exp_dt.tzinfo) if exp_dt.tzinfo else datetime.datetime.now()
+        if exp_dt <= now:
+            continue
+        for raw_p in data.get("paths") or []:
+            if not isinstance(raw_p, str) or not raw_p.strip():
+                continue
+            normed = _norm_win(Path(raw_p))
+            key = normed.lower()
+            if key not in seen:
+                seen.add(key)
+                merged_paths.append(normed)
+    for p in guarded_targets:
+        normed = _norm_win(p)
+        key = normed.lower()
+        if key not in seen:
+            seen.add(key)
+            merged_paths.append(normed)
+
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     claim_path = claims_dir / f"shared-feature-{feature_name}-{stamp}.json"
     expires = (datetime.datetime.now() + datetime.timedelta(hours=11)).isoformat(timespec="seconds")
     payload = {
         "agent": "antigravity (shared-feature-deploy)",
         "task": f"Deploy shared feature {feature_name} ({feature_version})",
         "expires": expires,
-        "paths": [_norm_win(p) for p in guarded_targets],
+        "paths": merged_paths,
         "reason": f"Deployed {feature_name} via shared-feature-deploy.py; pending Josh guard-tripwire -Accept",
     }
     _atomic_write_bytes(claim_path, _dump_json_bytes(payload))
+    for old in old_claims:
+        if old.resolve() == claim_path.resolve():
+            continue
+        try:
+            old.unlink()
+        except OSError:
+            pass
     return claim_path
 
 
@@ -644,9 +718,11 @@ def plan_uninstall(
         sk_name = skill["name"]
         for rel in skill.get("targets", []):
             p = home / rel
+            _safe_path(p)
             if p.is_file():
                 delete_files.append(p)
         contract_path = repo_root / "skills-contract.json"
+        _safe_path(contract_path)
         if contract_path.is_file():
             contract = _read_json(contract_path, {"version": 1, "skills": []})
             filtered = [s for s in contract.get("skills", []) if s.get("name") != sk_name]
@@ -654,6 +730,7 @@ def plan_uninstall(
                 contract["skills"] = filtered
                 writes.append((contract_path, _dump_json_bytes(contract)))
         state_path = repo_root / "skills-delivery-state.json"
+        _safe_path(state_path)
         if state_path.is_file():
             state = _read_json(state_path, {}) or {}
             new_state = {k: v for k, v in state.items() if not k.startswith(f"{sk_name}|")}
@@ -668,6 +745,7 @@ def plan_uninstall(
         src_leaf = src_path.name
         for host, hcfg in hook.get("hosts", {}).items():
             cfg_path = home / hcfg["config"]
+            _safe_path(cfg_path)
             if not cfg_path.is_file():
                 continue
             cur_obj = _read_json(cfg_path, {})
@@ -684,6 +762,7 @@ def plan_uninstall(
     hp = manifest.get("hermes_plugin")
     if hp:
         cfg_yaml = home / hp["config_yaml"]
+        _safe_path(cfg_yaml)
         if cfg_yaml.is_file():
             cur_yaml = cfg_yaml.read_bytes()
             new_yaml = _edit_hermes_config_yaml(cur_yaml, hp["name"], enable=False)
@@ -692,32 +771,38 @@ def plan_uninstall(
         for key in ("local_target", "cloud_mirror_target"):
             if hp.get(key):
                 d = home / hp[key]
+                _safe_path(d)
                 if d.is_dir():
                     delete_dirs.append(d)
 
     for ef in manifest.get("extra_files", []):
         target = home / ef["target"]
+        _safe_path(target)
         if target.is_file():
             delete_files.append(target)
 
     if hp:
         for prof in manifest.get("hermes_profiles", []):
             cfg_yaml = home / prof["config_yaml"]
+            _safe_path(cfg_yaml)
             if cfg_yaml.is_file():
                 cur_yaml = cfg_yaml.read_bytes()
                 new_yaml = _edit_hermes_config_yaml(cur_yaml, hp["name"], enable=False)
                 if new_yaml != cur_yaml:
                     writes.append((cfg_yaml, new_yaml))
             pd = home / prof["plugin_target"]
+            _safe_path(pd)
             if pd.is_dir():
                 delete_dirs.append(pd)
             if prof.get("skill_target"):
                 st = home / prof["skill_target"]
+                _safe_path(st)
                 if st.is_file():
                     delete_files.append(st)
 
     for mb in manifest.get("markdown_blocks", []):
         target = home / mb["target"]
+        _safe_path(target)
         if target.is_file():
             cur_md = target.read_bytes()
             new_md = _edit_markdown_block(cur_md, mb["id"], b"", enable=False)
@@ -875,9 +960,20 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.uninstall:
         writes, delete_files, delete_dirs = plan_uninstall(manifest, repo_root, home)
-        dir_files = [f for d in delete_dirs for f in d.rglob("*") if f.is_file()]
+        for p, _ in writes:
+            _safe_path(p)
+        for p in delete_files:
+            _safe_path(p)
+        for d in delete_dirs:
+            _safe_path(d)
+        dir_entries: list[Path] = []
+        for d in delete_dirs:
+            for entry in d.rglob("*"):
+                _safe_path(entry)
+                dir_entries.append(entry)
+        dir_files = [e for e in dir_entries if e.is_file()]
         touched_paths = [p for p, _ in writes] + delete_files + dir_files
-        guarded_hits = [p for p in [p for p, _ in writes] + delete_files if _norm_win(p).lower() in guarded_set]
+        guarded_hits = [p for p in touched_paths if _norm_win(p).lower() in guarded_set]
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         backup_dir = Path(args.backup_root) / f"shared-feature-{feature_name}-uninstall-{stamp}"
         backed_up = _backup_existing(touched_paths, home, repo_root, backup_dir)
@@ -887,8 +983,10 @@ def main(argv: list[str] | None = None) -> int:
         for p, data in writes:
             _atomic_write_bytes(p, data)
         for p in delete_files:
+            _safe_path(p)
             p.unlink(missing_ok=True)
         for d in delete_dirs:
+            _safe_path(d)
             shutil.rmtree(d, ignore_errors=True)
         summary = {
             "feature": feature_name,

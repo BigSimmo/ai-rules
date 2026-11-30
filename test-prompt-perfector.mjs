@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   analyzePromptGaps,
   buildPerfectionDirective,
@@ -11,7 +12,7 @@ import {
   shouldSkipPrompt,
 } from './hooks-src/prompt-perfector.mjs';
 
-const hookScript = join(process.cwd(), 'hooks-src', 'prompt-perfector.mjs');
+const hookScript = join(dirname(fileURLToPath(import.meta.url)), 'hooks-src', 'prompt-perfector.mjs');
 const stateDir = mkdtempSync(join(tmpdir(), 'pp-test-state-'));
 process.env.PROMPT_PERFECTOR_STATE_DIR = stateDir;
 
@@ -27,6 +28,10 @@ try {
   assert.equal(shouldSkipPrompt('Please run verbatim / raw prompt on this file'), true);
   assert.equal(shouldSkipPrompt('skip prompt perfection and fix typo'), true);
   assert.equal(shouldSkipPrompt('Fix it?'), false);
+  assert.equal(shouldSkipPrompt('improve it'), false);
+  assert.equal(shouldSkipPrompt('Change it'), false);
+  assert.equal(shouldSkipPrompt('Delete it'), false);
+  assert.equal(shouldSkipPrompt('Compare it'), false);
   assert.equal(shouldSkipPrompt('Build a new hook for shared agents', { isSubagent: true }), true);
   assert.equal(shouldSkipPrompt('can you improve my script and add tests etc'), false);
 
@@ -35,6 +40,9 @@ try {
   assert.ok(roughGaps.includes('vague-scope'), `expected vague-scope in ${roughGaps}`);
   assert.ok(roughGaps.includes('missing-verification'), `expected missing-verification in ${roughGaps}`);
   assert.ok(roughGaps.includes('domain-coding'), `expected domain-coding in ${roughGaps}`);
+
+  assert.ok(analyzePromptGaps('Analyze this log').includes('missing-output-shape'));
+  assert.ok(analyzePromptGaps('Give an analysis of this log').includes('missing-output-shape'));
 
   const clinicalGaps = analyzePromptGaps('Draft a clinical letter for this patient admission');
   assert.ok(clinicalGaps.includes('domain-clinical'));

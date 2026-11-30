@@ -21,11 +21,11 @@ Mentally structure the request using the `prompt-library` rubric:
 - **Inputs & Context**: Verified paths, schemas, and constraints.
 - **Rules & Hard Lines**: Privacy, secrets, clinical/Ward Flow boundaries, and tool limits.
 - **Execution Order**: Ordered, atomic steps with explicit dependencies.
-- **Output Contract**: Plain Australian English, answer-first, concise, zero filler.
+- **Output Contract**: Preserve requested format, tone, language, length, and formatting constraints; default to plain Australian English, answer-first, concise, zero filler when unspecified.
 - **Verification**: Concrete checks proving the result works end-to-end.
 
 ## 4. Surface a Compact Perfected Brief & Act
-- When meaningful improvements or additions were made, present a short **Perfected Brief** (2–5 plain-English bullets) summarising what was sharpened or added, then immediately execute that perfected master version.
+- When meaningful improvements or additions were made and the requested output contract permits it, present a short **Perfected Brief** (2–5 plain-English bullets) summarising what was sharpened or added, then immediately execute that perfected master version (if asked only to draft or review a prompt, return the perfected prompt without executing it).
 - Pause to ask only if a hard line or material ambiguity blocks safe execution.
 
 ## 5. Skip / Opt-Out Rules

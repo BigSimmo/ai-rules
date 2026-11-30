@@ -36,7 +36,7 @@ class HermesPromptPerfectorTests(unittest.TestCase):
         self.assertEqual([h[0] for h in ctx.hooks], ["pre_llm_call"])
         self.assertEqual(ctx.providers, [])
 
-    def test_fires_on_rough_prompt(self) -> None:
+    def test_fires_on_rough_and_short_verb_prompts(self) -> None:
         mod = load_plugin()
         res = mod.prompt_perfector_hook(
             session_id="s1",
@@ -47,6 +47,18 @@ class HermesPromptPerfectorTests(unittest.TestCase):
         self.assertIn("<prompt-perfection-protocol>", res["context"])
         self.assertIn("vague-scope", res["context"])
         self.assertIn("missing-verification", res["context"])
+
+        for short_prompt in ("Change it", "Delete it", "Improve it", "Compare it"):
+            with self.subTest(short_prompt=short_prompt):
+                short_res = mod.prompt_perfector_hook(session_id="s1", user_message=short_prompt)
+                self.assertIsNotNone(short_res)
+
+        for analysis_prompt in ("Analyze this log", "Write an analysis of these findings"):
+            with self.subTest(analysis_prompt=analysis_prompt):
+                a_res = mod.prompt_perfector_hook(session_id="s1", user_message=analysis_prompt)
+                self.assertIsNotNone(a_res)
+                assert a_res is not None
+                self.assertIn("missing-output-shape", a_res["context"])
 
     def test_skips_subagents_background_acks_and_optouts(self) -> None:
         mod = load_plugin()

@@ -2,6 +2,7 @@
 """Offline tests for shared-feature-deploy.py using isolated temp directories."""
 from __future__ import annotations
 
+import datetime
 import importlib.util
 import json
 import os
@@ -9,6 +10,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 
 def load_deployer():
@@ -117,10 +119,26 @@ class SharedFeatureDeployTests(unittest.TestCase):
         ]
 
     def test_dry_run_apply_check_idempotent_conflict_and_uninstall(self) -> None:
-        # 1. Dry-run makes zero writes
+        # 1. Dry-run makes zero writes anywhere under temp root
+        before_files = {
+            p.relative_to(self.tmp): p.read_bytes()
+            for p in self.tmp.rglob("*")
+            if p.is_file()
+        }
+        before_dirs = {
+            p.relative_to(self.tmp)
+            for p in self.tmp.rglob("*")
+            if p.is_dir()
+        }
         self.assertEqual(self.mod.main(self._base_args("--dry-run")), 0)
-        self.assertFalse((self.home / ".grok/rules/prompt-perfector.md").exists())
-        self.assertEqual(list(self.claims_dir.glob("*.json")) if self.claims_dir.exists() else [], [])
+        self.assertEqual(
+            {p.relative_to(self.tmp): p.read_bytes() for p in self.tmp.rglob("*") if p.is_file()},
+            before_files,
+        )
+        self.assertEqual(
+            {p.relative_to(self.tmp) for p in self.tmp.rglob("*") if p.is_dir()},
+            before_dirs,
+        )
 
         # 2. Apply deploys everything cleanly, backs up, and writes valid claim
         self.assertEqual(self.mod.main(self._base_args("--apply")), 0)
@@ -191,6 +209,89 @@ class SharedFeatureDeployTests(unittest.TestCase):
         )
         codex_after = json.loads((self.home / ".codex/hooks.json").read_text(encoding="utf-8"))
         self.assertEqual(len(codex_after["hooks"]["UserPromptSubmit"]), 1)
+
+    def test_yaml_flow_and_indentless_lists(self) -> None:
+        # Empty flow list -> block list, then uninstall restores empty flow list
+        flow_empty = b"plugins:\n  enabled: [] # keep comment\n  disabled:\n    - spotify\n"
+        added = self.mod._edit_hermes_config_yaml(flow_empty, "prompt-perfector", enable=True)
+        self.assertEqual(
+            added,
+            b"plugins:\n  enabled: # keep comment\n    - prompt-perfector\n  disabled:\n    - spotify\n",
+        )
+        # Non-empty flow list preserves existing items and inserts alphabetically
+        flow_nonempty = b"plugins:\n  enabled: [accent-picker, zotero]\n"
+        added_ne = self.mod._edit_hermes_config_yaml(flow_nonempty, "prompt-perfector", enable=True)
+        self.assertEqual(
+            added_ne,
+            b"plugins:\n  enabled:\n    - accent-picker\n    - prompt-perfector\n    - zotero\n",
+        )
+        removed_ne = self.mod._edit_hermes_config_yaml(flow_nonempty, "zotero", enable=False)
+        self.assertEqual(removed_ne, b"plugins:\n  enabled: [accent-picker]\n")
+
+        # Indentless sequence items under plugins.enabled
+        indentless = b"plugins:\n  enabled:\n  - zotero\n  disabled:\n  - spotify\n"
+        added_ind = self.mod._edit_hermes_config_yaml(indentless, "prompt-perfector", enable=True)
+        self.assertEqual(
+            added_ind,
+            b"plugins:\n  enabled:\n  - prompt-perfector\n  - zotero\n  disabled:\n  - spotify\n",
+        )
+        removed_ind = self.mod._edit_hermes_config_yaml(added_ind, "prompt-perfector", enable=False)
+        self.assertEqual(removed_ind, indentless)
+
+    def test_live_claim_merges_unexpired_paths_and_drops_expired(self) -> None:
+        self.claims_dir.mkdir(parents=True, exist_ok=True)
+        future = (datetime.datetime.now() + datetime.timedelta(hours=5)).isoformat(timespec="seconds")
+        past = (datetime.datetime.now() - datetime.timedelta(hours=5)).isoformat(timespec="seconds")
+        kept_path = self.home / ".codex/hooks.json"
+        new_path = self.home / ".claude/settings.json"
+        expired_path = self.home / ".gemini/GEMINI.md"
+
+        (self.claims_dir / "shared-feature-prompt-perfector-20260101-000001.json").write_text(
+            json.dumps({"expires": future, "paths": [str(kept_path)]}),
+            encoding="utf-8",
+        )
+        (self.claims_dir / "shared-feature-prompt-perfector-20260101-000000.json").write_text(
+            json.dumps({"expires": past, "paths": [str(expired_path)]}),
+            encoding="utf-8",
+        )
+        claim_path = self.mod._write_live_claim(self.claims_dir, "prompt-perfector", "1.0.0", [new_path])
+        claims = list(self.claims_dir.glob("shared-feature-prompt-perfector-*.json"))
+        self.assertEqual(claims, [claim_path])
+        data = json.loads(claim_path.read_text(encoding="utf-8"))
+        low_paths = {p.lower() for p in data["paths"]}
+        self.assertIn(self.mod._norm_win(kept_path).lower(), low_paths)
+        self.assertIn(self.mod._norm_win(new_path).lower(), low_paths)
+        self.assertNotIn(self.mod._norm_win(expired_path).lower(), low_paths)
+
+    def test_uninstall_claims_guarded_dir_files_and_checks_safe_path(self) -> None:
+        self.assertEqual(self.mod.main(self._base_args("--apply")), 0)
+        guarded_plugin_file = self.home / "AppData/Local/hermes/plugins/prompt-perfector/__init__.py"
+        guards = json.loads(self.guards_file.read_text(encoding="utf-8"))
+        guards.append({"Path": str(guarded_plugin_file), "Mode": "file", "OnChange": "restore"})
+        self.guards_file.write_text(json.dumps(guards, indent=2) + "\n", encoding="utf-8")
+
+        # Validate _safe_path refuses reparse/symlink target BEFORE any backup or deletion
+        real_safe_path = self.mod._safe_path
+        def fake_safe_path(p: Path) -> None:
+            if p.name == "prompt-perfector" and "plugins" in p.parts:
+                raise ValueError(f"Reparse point or symlink refused: {p}")
+            real_safe_path(p)
+
+        with mock.patch.object(self.mod, "_safe_path", side_effect=fake_safe_path):
+            with self.assertRaises(ValueError):
+                self.mod.main(self._base_args("--uninstall"))
+        self.assertTrue(guarded_plugin_file.exists())
+
+        # Normal uninstall must include guarded_plugin_file inside claim before rmtree
+        self.assertEqual(self.mod.main(self._base_args("--uninstall")), 0)
+        self.assertFalse(guarded_plugin_file.exists())
+        claims = list(self.claims_dir.glob("shared-feature-prompt-perfector-*.json"))
+        self.assertEqual(len(claims), 1)
+        claim_data = json.loads(claims[0].read_text(encoding="utf-8"))
+        self.assertIn(
+            self.mod._norm_win(guarded_plugin_file).lower(),
+            {p.lower() for p in claim_data["paths"]},
+        )
 
 
 if __name__ == "__main__":
