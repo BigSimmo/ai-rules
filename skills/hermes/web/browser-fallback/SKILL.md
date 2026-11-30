@@ -37,7 +37,8 @@ Never attach to Josh's own Chrome or Edge, never copy their cookies, never fill 
 - If a sign-in is missing, put it on Josh's list (`browser-login`: Josh signs in himself). Never ask for or accept a password in chat.
 
 ## Never on the fallbacks
-- Clinical sites and patient data are fine on any of these when Josh asks.
+- Browser Use Cloud may be used for public or synthetic clinical material when the task and route are otherwise permitted.
+- Never send patient data, WA Health material, banking data or personal sign-in data to Browser Use Cloud. If a task needs that information, use only a separately authorised route or stop and tell Josh.
 - Use synthetic data for automated tests.
 
 ## Report
