@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const HOME = homedir();
 const NODE = 'C:\\Program Files\\nodejs\\node.exe';
 const ADAPTER = fileURLToPath(new URL('./shared-guard-adapter.mjs', import.meta.url));
 const tmp = mkdtempSync(join(tmpdir(), 'sga-test-'));
@@ -23,7 +24,7 @@ try {
   assert.equal(r.status, 0);
   assert.equal(r.stdout.trim(), '');
 
-  r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'echo hi > C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs' } });
+  r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: `echo hi > ${join(HOME, 'ai-rules', 'protect-ward-flow.mjs')}` } });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse(r.stdout).decision, 'ask');
 
@@ -48,10 +49,10 @@ try {
   assert.equal(r.status, 0, r.stderr);
 
   for (const blockedPath of [
-    'C:\\Users\\joshs\\Backups\\claude-work\\test.txt',
-    'C:\\Users\\joshs\\ai-rules\\guard-tripwire.ps1',
+    join(HOME, 'Backups', 'claude-work', 'test.txt'),
+    join(HOME, 'ai-rules', 'guard-tripwire.ps1'),
     'D:\\secrets\\test.env',
-    'C:\\Users\\joshs\\AppData\\Local\\hermes\\healthwa\\PERMISSIONS.md',
+    join(HOME, 'AppData', 'Local', 'hermes', 'healthwa', 'PERMISSIONS.md'),
   ]) {
     r = run('antigravity', { toolCall: { name: 'write_file', args: { Path: blockedPath } } });
     assert.equal(r.status, 2, blockedPath);
@@ -69,7 +70,7 @@ try {
   r = run('grok', { hookEventName: 'pre_tool_use', hook_event_name: 'PreToolUse', toolName: 'write', toolInput: { path: 'D:\\Worktrees\\x\\app.ts' } });
   assert.equal(r.status, 0, r.stderr);
 
-  r = run('grok', { hookEventName: 'pre_tool_use', hook_event_name: 'PreToolUse', toolName: 'search_replace', toolInput: { file_path: 'C:\\Users\\joshs\\ai-rules\\shared-guard-adapter.mjs' } });
+  r = run('grok', { hookEventName: 'pre_tool_use', hook_event_name: 'PreToolUse', toolName: 'search_replace', toolInput: { file_path: join(HOME, 'ai-rules', 'shared-guard-adapter.mjs') } });
   assert.equal(r.status, 2);
   assert.equal(JSON.parse(r.stdout).decision, 'deny');
 
