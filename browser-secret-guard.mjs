@@ -15,7 +15,7 @@ const DEFAULT_SHELL_PATTERNS = {
   personal_browser_profiles_regex:
     '(?:Google[\\\\/]+Chrome[\\\\/]+User\\s+Data|Microsoft[\\\\/]+Edge[\\\\/]+User\\s+Data)',
   onepassword_cli_secret_regex:
-    '(?:^|[\\s;&|(`"\'=])(?:[A-Za-z]:[\\\\/][^\\s"\'`]*[\\\\/])?op(?:\\.exe)?["\']?\\s+(?:(?:--?[A-Za-z0-9_-]+(?:=[^\\s]+|\\s+[^\\s-]+)?\\s+)*)(?:read|inject|run|item\\s+get|document\\s+get)\\b',
+    '(?:^|[\\s;&|(`"\'=])(?:"(?:[^"\\r\\n]*[\\\\/])?op(?:\\.exe)?"|\'(?:[^\'\\r\\n]*[\\\\/])?op(?:\\.exe)?\'|(?:[A-Za-z]:[\\\\/][^\\s"\'`]*[\\\\/])?op(?:\\.exe)?["\']?)\\s+(?:(?:--?[A-Za-z0-9_-]+(?:=[^\\s]+|\\s+[^\\s-]+)?\\s+)*)(?:read|inject|run|item\\s+get|document\\s+get)\\b',
 };
 
 const DEFAULT_SENSITIVE_ORIGINS = {
@@ -197,7 +197,7 @@ function getToolContext(payload) {
 }
 
 function isSensitiveHost(host) {
-  const h = String(host || '').trim().toLowerCase().replace(/^\.+/, '').split(':', 1)[0];
+  const h = String(host || '').trim().toLowerCase().replace(/^\.+/, '').split(':', 1)[0].replace(/\.+$/, '');
   if (!h) return false;
   for (const dom of CONFIG.exactOrSubdomain) {
     if (h === dom || h.endsWith('.' + dom)) return true;
@@ -340,6 +340,18 @@ export function browserGuardDecision(rawOrPayload, { canAsk = false } = {}) {
   );
 
   if (isBrowserOrUrlCall) {
+    const hitsProtectedEndpoint = [...walkStrings(ctx.input)].some(([key, value]) => {
+      if (CONFIG.cdp.test(value)) return true;
+      if (!URL_ARG_KEY_RE.test(key)) return false;
+      try { return new URL(value).port === '9222'; } catch { return false; }
+    });
+    if (hitsProtectedEndpoint) {
+      return {
+        decision: 'deny',
+        category: 'cdp',
+        reason: 'BLOCKED: browser access to the protected remote-debugging port is forbidden.',
+      };
+    }
     const matchedOrigin = findSensitiveOrigin(ctx.input);
     if (matchedOrigin) {
       return {

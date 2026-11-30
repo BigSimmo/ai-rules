@@ -2111,6 +2111,7 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
     if (
         any(is_excluded_turn(t) or bool(re.search(r'<\/?private\b', t, re.I)) or redact_secrets(t) != t for t in texts)
         or is_excluded_turn(combined_text)
+        or is_excluded_turn(raw)
         or redact_secrets(raw) != raw
     ):
         return {'decision': 'deny', 'reason': 'Sensitive or excluded memory input was blocked locally.'}

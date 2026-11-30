@@ -311,6 +311,8 @@ try {
       };
       const { protectDecision, guardFileDecision } = await import('./protect-ward-flow.mjs');
       const { browserGuardDecision } = await import('./browser-secret-guard.mjs');
+      // Check the original MCP envelope as well as each normalised shell grammar.
+      applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }));
       const needGateway = /hermes|hermes_gateway|stop-process|taskkill|kill|spps/i.test(command);
       const needBoundary = /12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|\bpush\b|\bgh\b|railway|supabase/i.test(command);
       const { gatewayDecision } = needGateway ? await import('./gateway-guard.mjs') : { gatewayDecision: null };
@@ -318,6 +320,7 @@ try {
 
       const grammars = selectGrammars(rawTool, command, inputOf(payload));
       for (const tool_name of grammars) {
+        if (denyReason) break;
         const shaped = { hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, cwd, session_id: String(payload.session_id ?? HOST) };
         const rawShaped = JSON.stringify(shaped);
         applyVerdict(protectDecision(rawShaped, { overrideMode }));

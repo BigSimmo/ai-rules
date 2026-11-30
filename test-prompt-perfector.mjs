@@ -23,10 +23,10 @@ assert.equal(fixture.cases.length, 20, 'Expected 20 cases in tests/prompt-perfec
 const stateDir = mkdtempSync(join(tmpdir(), 'pp-test-state-'));
 process.env.PROMPT_PERFECTOR_STATE_DIR = stateDir;
 
-let passedAssertions = 0;
+let passedChecks = 0;
 function check(fn) {
   fn();
-  passedAssertions += 1;
+  passedChecks += 1;
 }
 
 try {
@@ -205,14 +205,16 @@ try {
   }
   const perPromptMs = [];
   for (const c of fixture.cases) {
-    const t0 = performance.now();
-    const g = evaluateGate(c.prompt);
-    if (g.trigger) {
-      const gaps = analyzePromptGaps(g.body || c.prompt);
-      buildPerfectionDirective(gaps, g.reason);
-    }
-    const t1 = performance.now();
-    perPromptMs.push(t1 - t0);
+    const samples = Array.from({ length: 5 }, () => {
+      const t0 = performance.now();
+      const g = evaluateGate(c.prompt);
+      if (g.trigger) {
+        const gaps = analyzePromptGaps(g.body || c.prompt);
+        buildPerfectionDirective(gaps, g.reason);
+      }
+      return performance.now() - t0;
+    }).sort((a, b) => a - b);
+    perPromptMs.push(samples[2]); // One scheduler pause does not set the gate result.
   }
   const totalMs = perPromptMs.reduce((a, b) => a + b, 0);
   const avgMs = totalMs / perPromptMs.length;
@@ -223,9 +225,9 @@ try {
   });
 
   console.log(
-    `BENCHMARK 20 prompts: total=${totalMs.toFixed(4)}ms avg=${avgMs.toFixed(4)}ms max=${maxMs.toFixed(4)}ms`,
+    `BENCHMARK 20 prompt medians: total=${totalMs.toFixed(4)}ms avg=${avgMs.toFixed(4)}ms max=${maxMs.toFixed(4)}ms`,
   );
-  console.log(`PASS: ${passedAssertions} assertions across 20-prompt fixture + host/CLI/benchmark checks`);
+  console.log(`PASS: ${passedChecks} checks across 20-prompt fixture + host/CLI/benchmark checks`);
 } finally {
   rmSync(stateDir, { recursive: true, force: true });
 }

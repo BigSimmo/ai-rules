@@ -57,7 +57,7 @@ def _safe_path(path: Path) -> None:
 
 def _validate_rel(rel: str) -> None:
     p = Path(rel)
-    if not rel or p.is_absolute() or p.anchor or rel[:1] in ("/", "\\") or ".." in p.parts or ":" in rel:
+    if not rel or p == Path(".") or p.is_absolute() or p.anchor or rel[:1] in ("/", "\\") or ".." in p.parts or ":" in rel:
         raise ValueError(f"Unsafe relative path: {rel!r}")
 
 
@@ -558,6 +558,29 @@ def plan_apply(
     skill_state_updates: dict[str, str] = {}
     conflicts: list[str] = []
 
+    for pf in manifest.get("parity_files", []):
+        src = repo_root / pf["source"]
+        target = repo_root / pf["target"]
+        _safe_path(target)
+        data = src.read_bytes()
+        if not target.is_file() or target.read_bytes() != data:
+            writes[target] = data
+
+    def plugin_plan(source_dir: Path) -> list[tuple[str, bytes]]:
+        # The same apply must deliver the canonical bytes it plans to write in the
+        # repository. Do not require a second run to copy the repaired file.
+        files = {src: rel for src, rel in _collect_hermes_plugin_files(source_dir)}
+        for pf in manifest.get("parity_files", []):
+            target = repo_root / pf["target"]
+            if target.is_relative_to(source_dir):
+                files[target] = target.relative_to(source_dir).as_posix()
+        result = []
+        for source_path, rel in files.items():
+            _safe_path(source_path)
+            data = writes[source_path] if source_path in writes else source_path.read_bytes()
+            result.append((rel, data))
+        return result
+
     skill = manifest.get("skill")
     if skill:
         sk_name = skill["name"]
@@ -652,15 +675,14 @@ def plan_apply(
     if hp:
         p_name = hp["name"]
         src_dir = repo_root / hp["source_dir"]
-        files = _collect_hermes_plugin_files(src_dir)
+        files = plugin_plan(src_dir)
         dest_roots = [home / hp["local_target"]]
         if hp.get("cloud_mirror_target"):
             dest_roots.append(home / hp["cloud_mirror_target"])
         for dest_root in dest_roots:
-            for src_file, rel in files:
+            for rel, data in files:
                 target = dest_root / rel
                 _safe_path(target)
-                data = src_file.read_bytes()
                 if not target.is_file() or target.read_bytes() != data:
                     writes[target] = data
         cfg_yaml = home / hp["config_yaml"]
@@ -682,14 +704,13 @@ def plan_apply(
 
     if hp and manifest.get("hermes_profiles"):
         p_name = hp["name"]
-        files = _collect_hermes_plugin_files(repo_root / hp["source_dir"])
+        files = plugin_plan(repo_root / hp["source_dir"])
         sk_bytes_lf = (_normal((repo_root / skill["source"]).read_bytes()) + b"\n") if skill else None
         for prof in manifest.get("hermes_profiles", []):
             p_root = home / prof["plugin_target"]
-            for src_file, rel in files:
+            for rel, data in files:
                 target = p_root / rel
                 _safe_path(target)
-                data = src_file.read_bytes()
                 if not target.is_file() or target.read_bytes() != data:
                     writes[target] = data
             if prof.get("skill_target") and sk_bytes_lf is not None:
@@ -726,13 +747,6 @@ def plan_apply(
             if new_md != cur_md:
                 writes[target] = new_md
 
-    for pf in manifest.get("parity_files", []):
-        src = repo_root / pf["source"]
-        target = repo_root / pf["target"]
-        _safe_path(target)
-        data = src.read_bytes()
-        if not target.is_file() or target.read_bytes() != data:
-            writes[target] = data
 
     if hp:
         p_name = hp["name"]

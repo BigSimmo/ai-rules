@@ -357,7 +357,7 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   if(merges.length) {
     const envGhRepo=githubRepository(environment?.GH_REPO,false)?.toLowerCase()??null;
     const inlineGhRepo=(()=>{
-      const m=/\bGH_REPO=(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/i.exec(input.command);
+      const m=/\bGH_REPO\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/i.exec(input.command);
       return githubRepository(m?.[1]??m?.[2]??m?.[3],false)?.toLowerCase()??null;
     })();
     const protectedMerge=WARD_TEXT.test(input.command)

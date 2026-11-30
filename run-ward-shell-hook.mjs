@@ -100,35 +100,49 @@ async function main() {
     // Lane Q, 22 Nov 2026: the shared mail guard runs here, in the same fail-closed process, for both hosts.
     // Claude Code asks Josh (refuses in bypass mode); Codex cannot ask, so it refuses. Hard lines H1/H2.
     // The deletion guard runs first, so a call that is both a protected delete and a mail send is refused, not asked.
-    const protectVerdict = verdictOf(protectDecision(raw, { overrideMode }));
-    if (protectVerdict) return emit("PreToolUse", protectVerdict);
+    const pendingAsks = new Set();
+    const check = verdict => {
+      if (!verdict) return false;
+      if (verdict.deny) {
+        emit("PreToolUse", verdict);
+        return true;
+      }
+      if (verdict.ask) pendingAsks.add(verdict.ask);
+      return false;
+    };
+    const finish = () => {
+      if (pendingAsks.size > 1) {
+        return emit("PreToolUse", { deny: "BLOCKED: separate independently gated actions into individual requests for approval." });
+      }
+      if (pendingAsks.size) return emit("PreToolUse", { ask: [...pendingAsks][0] });
+    };
+    if (check(verdictOf(protectDecision(raw, { overrideMode })))) return;
     // Decision 25 (Josh, 22 Nov 2026): the Hermes local gateway restarts only through its safe script.
     const { gatewayDecision } = await import("./gateway-guard.mjs");
     const gatewayVerdict = verdictOf(gatewayDecision(raw, { overrideMode }));
-    if (gatewayVerdict) return emit("PreToolUse", gatewayVerdict);
+    if (check(gatewayVerdict)) return;
     // Phase 2 Bucket B8 (30 Nov 2026): block CDP :9222, personal Chrome/Edge profiles, op secret CLI, sensitive origins, and 1Password MCP.
     const { browserGuardDecision } = await import("./browser-secret-guard.mjs");
     const browserHit = browserGuardDecision(payload ?? raw, { canAsk: hostName === "claude" && !bypass });
-    if (browserHit) {
-      return emit("PreToolUse", browserHit.decision === "ask" ? { ask: browserHit.reason } : { deny: browserHit.reason });
-    }
+    if (check(verdictOf(browserHit))) return;
     if (/^mcp__/.test(String(payload?.tool_name ?? ""))) {
       const { mailDecision } = await import("./mail-guard.mjs");
       const mail = mailDecision(payload, { refused: hostName !== "claude" || bypass });
       // A WA Health send (mail.hard) is refused even where Claude Code could ask: no approval may allow it.
-      if (mail) return emit("PreToolUse", hostName === "claude" && !bypass && !mail.hard ? { ask: mail.message } : { deny: mail.message });
+      if (mail && check(hostName === "claude" && !bypass && !mail.hard ? { ask: mail.message } : { deny: mail.message })) return;
       // Decision 26 (Josh, 22 Nov 2026): deleting from a memory store asks (refused where the host cannot ask).
       const { memoryDecision } = await import("./memory-guard.mjs");
       const memory = memoryDecision(payload, { refused: hostName !== "claude" || bypass });
-      if (memory) return emit("PreToolUse", hostName === "claude" && !bypass ? { ask: memory.message } : { deny: memory.message });
+      if (memory && check(hostName === "claude" && !bypass ? { ask: memory.message } : { deny: memory.message })) return;
     }
     const guarded = guardFileDecision(raw);
-    if (guarded) return emit("PreToolUse", gate(guarded.reason));
-    if (target === "protect-ward-flow") return;
-    if (!/push|\bgh\b|railway|supabase|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})/i.test(raw)) return;
+    if (guarded && check(gate(guarded.reason))) return;
+    if (target === "protect-ward-flow") return finish();
+    if (!/push|\bgh\b|railway|supabase|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})/i.test(raw)) return finish();
     const permits = hostName === "codex" ? await codexPermits() : {};
     const boundaryVerdict = verdictOf((await host()).assessBoundary(payload, hostName, { ...permits, overrideMode }));
-    return emit("PreToolUse", boundaryVerdict || {});
+    if (check(boundaryVerdict)) return;
+    return finish();
   }
   const { assessModel, ownershipContext, wardContext } = await host();
   if (target === "session") {
