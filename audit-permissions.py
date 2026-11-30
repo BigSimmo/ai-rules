@@ -223,11 +223,17 @@ def check_runtime_configs(home_dir: Path) -> tuple[list[dict[str, Any]], list[st
     return results, errors
 
 
-def run_audit(matrix_path: Path, home_dir: Path, permissions_md_path: Path) -> dict[str, Any]:
+def run_audit(matrix_path: Path, home_dir: Path, permissions_md_path: Path, *, matrix_only: bool = False) -> dict[str, Any]:
     matrix_summary, matrix_errors = validate_matrix(matrix_path)
     entries_by_id = matrix_summary["entries_by_id"] if matrix_summary else None
-    perm_summary, perm_errors = check_permissions_md(permissions_md_path, entries_by_id)
-    config_results, config_errors = check_runtime_configs(home_dir)
+    if matrix_only:
+        perm_summary = {"path": str(permissions_md_path), "draft_only_confirmed": None, "skipped": True}
+        perm_errors: list[str] = []
+        config_results: list[dict[str, Any]] = []
+        config_errors: list[str] = []
+    else:
+        perm_summary, perm_errors = check_permissions_md(permissions_md_path, entries_by_id)
+        config_results, config_errors = check_runtime_configs(home_dir)
 
     all_errors = [*matrix_errors, *perm_errors, *config_errors]
     return {
@@ -268,12 +274,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="Override path to WA Health PERMISSIONS.md")
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON report")
     parser.add_argument("--check", action="store_true", help="Exit non-zero if any audit check fails")
+    parser.add_argument("--matrix-only", action="store_true", help="Validate permissions-matrix.json only (CI-safe, skips local home configs)")
     args = parser.parse_args(argv)
 
     home_dir = args.home
     permissions_md = args.permissions_md or (home_dir / "AppData" / "Local" / "hermes" / "healthwa" / "PERMISSIONS.md")
 
-    report = run_audit(args.matrix, home_dir, permissions_md)
+    report = run_audit(args.matrix, home_dir, permissions_md, matrix_only=args.matrix_only)
     if args.json:
         print(json.dumps(report, indent=2))
     else:

@@ -1,0 +1,38 @@
+#!/bin/sh
+# Fast (<500ms) staged safety pre-commit guard for ai-rules.
+# Checks staged added lines for secrets/private keys/conflict markers and staged JSON syntax.
+REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+exec node -e '
+const { execFileSync } = require("node:child_process");
+const cwd = process.argv[1];
+const staged = execFileSync("git", ["-C", cwd, "diff", "--cached", "--name-only", "--diff-filter=ACMR"], { encoding: "utf8" })
+  .split(/\r?\n/).filter(Boolean);
+if (!staged.length) process.exit(0);
+
+const diff = execFileSync("git", ["-C", cwd, "diff", "--cached", "-U0", "--no-color"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+const secretRe = /(?<![A-Za-z0-9_])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|sm_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|ops_[A-Za-z0-9_+\/=-]{40,}|sb_secret_[A-Za-z0-9_-]{16,})|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
+const conflictRe = /^(?:<{7} |={7}$|>{7} )/;
+
+for (const line of diff.split(/\r?\n/)) {
+  if (!line.startsWith("+") || line.startsWith("+++")) continue;
+  const content = line.slice(1);
+  if (secretRe.test(content)) {
+    console.error("[pre-commit] BLOCKED: staged change contains a secret/private-key pattern.");
+    process.exit(1);
+  }
+  if (conflictRe.test(content)) {
+    console.error("[pre-commit] BLOCKED: staged change contains git conflict markers.");
+    process.exit(1);
+  }
+}
+for (const file of staged) {
+  if (!file.endsWith(".json")) continue;
+  try {
+    const raw = execFileSync("git", ["-C", cwd, "show", ":" + file], { encoding: "utf8" }).replace(/^\uFEFF/, "");
+    JSON.parse(raw);
+  } catch (err) {
+    console.error("[pre-commit] BLOCKED: invalid staged JSON in " + file + ": " + err.message);
+    process.exit(1);
+  }
+}
+' "$REPO_DIR"

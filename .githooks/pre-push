@@ -1,0 +1,37 @@
+#!/bin/sh
+# Lane Q pre-push guard (22 Nov 2026). Josh's hard line: no push to main or master and no force-push, by any
+# agent. Agent hooks enforce this only in Claude Code, Codex and (partly) Hermes; this git hook covers every
+# agent that pushes from this checkout (Antigravity, OpenClaw, Grok, OpenCode, Copilot, scripts).
+# Refuses: an update of refs/heads/main or refs/heads/master (including deleting it), and any update that is
+# not a fast-forward (a force-push). Feature-branch pushes, new branches and pull requests are unaffected;
+# merges into main happen on GitHub after review.
+# Josh's own override, only with his words: CONFIRM_PUSH_TO_MAIN=I_CONFIRM_PUSH_TO_MAIN git push ...
+# Installed as .git/hooks/pre-push (untracked). Undo: delete that file. Owner: lane Q; listed in lanes/CHANGES.md.
+zero=0000000000000000000000000000000000000000
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "$remote_ref" ] && continue
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/master)
+      if [ "${CONFIRM_PUSH_TO_MAIN:-}" != "I_CONFIRM_PUSH_TO_MAIN" ]; then
+        echo "[pre-push] BLOCKED: this pushes to ${remote_ref#refs/heads/}. Pushing to main or master needs Josh's own words. Push a feature branch and open a pull request instead (git push origin <branch>; gh pr create)." >&2
+        status=1
+        continue
+      fi ;;
+  esac
+  # Deleting a non-main branch, or creating a new one, is not a force-push.
+  [ "$local_sha" = "$zero" ] && continue
+  [ "$remote_sha" = "$zero" ] && continue
+  if ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    echo "[pre-push] BLOCKED: cannot check whether this rewrites ${remote_ref#refs/heads/} (its remote tip is not in this checkout). Run git fetch first, then push again without --force." >&2
+    status=1
+    continue
+  fi
+  if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+    if [ "${CONFIRM_PUSH_TO_MAIN:-}" != "I_CONFIRM_PUSH_TO_MAIN" ]; then
+      echo "[pre-push] BLOCKED: this rewrites ${remote_ref#refs/heads/} (a force-push). Force-pushing needs Josh's own words. Make a new commit on top instead, or push to a new branch name." >&2
+      status=1
+    fi
+  fi
+done
+exit $status

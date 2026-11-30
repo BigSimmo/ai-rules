@@ -10,7 +10,7 @@ YES = "Weekly rules batch.\n\nJosh approved: 'approve 1,3' (2026-11-30T08:41:02)
 
 class Gate(unittest.TestCase):
     def test_tooling_only_passes_anywhere(self):
-        self.assertEqual(gate.verdict(['sync_delivery.py', 'rules-watch.py', 'test-x.py'], 'feat/x', ''), [])
+        self.assertEqual(gate.verdict(['doc-map.py', 'rules-watch.py', 'test-x.py'], 'feat/x', ''), [])
 
     def test_rule_text_on_a_feature_branch_passes_with_approval_and_blocks_without(self):
         self.assertTrue(gate.verdict(['global-rules.md', 'core.md'], 'feat/x', ''))

@@ -33,9 +33,12 @@ OTHER_TARGETS = ("OpenClaw Local", "Codex Cloud / Dots", "Claude hosted", "Grok 
                  "Notion custom agents", "ChatGPT / Gemini web", "Cursor GUI")
 
 
-def command(argv, cwd):
-    return subprocess.run(argv, cwd=cwd, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=55)
+def command(argv, cwd, timeout_sec=8):
+    kwargs = {"cwd": cwd, "stdin": subprocess.DEVNULL, "capture_output": True, "text": True,
+              "encoding": "utf-8", "errors": "replace", "timeout": timeout_sec}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = 0x08000000
+    return subprocess.run(argv, **kwargs)
 
 
 def local_row(name, row):
@@ -328,11 +331,23 @@ def collect():
     }
 
 
+NOTION_AUTOLINK_RE = re.compile(r"\[([A-Za-z0-9._-]+)\]\(https?://([A-Za-z0-9._-]+)\)")
+
+
+def _normalize_notion_body(text):
+    """Unwrap Notion's automatic filename hyperlinks (e.g. [SOUL.md](http://SOUL.md)) on readback."""
+    def _unwrap(match):
+        label, target = match.group(1), match.group(2)
+        return label if label.lower() == target.lower() else match.group(0)
+
+    return NOTION_AUTOLINK_RE.sub(_unwrap, text.replace(r"\:", ":"))
+
+
 def generated_page(page, legacy_digest=None):
     body = re.search(r"<content>\s*(.*?)\s*</content>", page.get("text", ""), re.S)
     if not body:
         return False
-    contents = body.group(1).replace(r"\:", ":")
+    contents = _normalize_notion_body(body.group(1))
     lines = contents.splitlines()
     if lines == [MARKER, "", "The first live check is pending."]:
         return True
@@ -363,7 +378,7 @@ def matching_receipt(page, receipt):
     if not generated_page(page):
         return False
     body = re.search(r"<content>\s*(.*?)\s*</content>", page["text"], re.S).group(1)
-    return body.replace(r"\:", ":").splitlines()[2] == receipt
+    return _normalize_notion_body(body).splitlines()[2] == receipt
 
 
 def render(report):
@@ -411,7 +426,7 @@ def publish(page_id, report, legacy_digest=None):
         raise RuntimeError("Generated content boundaries missing")
     readback = call(52, "notion-fetch", {"id": page_id})
     new_body = re.search(r"<content>\s*(.*?)\s*</content>", readback.get("text", ""), re.S)
-    if not matching_receipt(readback, receipt) or new_body.group(1).replace(r"\:", ":") != markdown:
+    if not matching_receipt(readback, receipt) or _normalize_notion_body(new_body.group(1)) != markdown:
         raise RuntimeError("The generated page did not return the current receipt")
 
 

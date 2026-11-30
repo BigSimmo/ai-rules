@@ -17,3 +17,25 @@ Entries: 6 total (5 active, 1 superseded/retired). Ledger SHA-256 prefix: `efee9
 | ID | Date (AWST) | Status | Supersedes | Category | Plain Summary | Commit |
 | --- | --- | --- | --- | --- | --- | --- |
 | 2026-11-26-mail-option-a-6mailbox | 2026-11-26T20:00:00+08:00 | superseded | - | mail-security | Option A full 6-mailbox read and draft access with explicit send confirmation across Outlook mailboxes. | 06cd2c3a0153 |
+
+## Client Rollout Summary
+
+- Checked UTC: 2026-11-30T09:37:34+00:00 | Core SHA-256: `03590e0f6e3a` | Freshness: drift-owner-action-required
+
+| Agent / Surface | Delivered | Fresh-Session Loading | Evidence |
+| --- | --- | --- | --- |
+| Claude Code (Windows) | Matches core | Unverified | Managed file check |
+| Codex (Windows) | Matches core | Unverified | Managed file check |
+| Gemini / Antigravity (Windows) | Matches core | Unverified | Managed file check |
+| Copilot (Windows) | Matches core | Unverified | Managed file check |
+| Grok CLI (Windows) | Matches core | Unverified | Managed file check |
+| Hermes Local | Matches core | Unverified | Managed file check |
+| Hermes Cloud | Differs | Unverified | Reported core differs at scan time |
+| OpenClaw Cloud | Unknown | Unverified | No separate fingerprint through the cloud check |
+| OpenClaw Local | Unknown | Unverified | Needs its own supported receipt |
+| Codex Cloud / Dots | Unknown | Unverified | Needs its own supported receipt |
+| Claude hosted | Unknown | Unverified | Needs its own supported receipt |
+| Grok Bot | Unknown | Unverified | Needs its own supported receipt |
+| Notion custom agents | Unknown | Unverified | Needs its own supported receipt |
+| ChatGPT / Gemini web | Unknown | Unverified | Needs its own supported receipt |
+| Cursor GUI | Unknown | Unverified | Needs its own supported receipt |

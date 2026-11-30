@@ -509,8 +509,9 @@ print(json.dumps({'manifest': str(manifest), 'candidate': str(cand), 'expect_sha
         $stepsRun.Add(@{ step = 'cloud_rollout'; status = 'ok'; route = $cloudInfo.route })
     }
 
-    # Step 4: Run rules-rollout.py (and optional Notion updates)
+    # Step 4: Run rules-rollout.py and render unified ledger/RULES-LEDGER.md (and optional Notion updates)
     $rolloutPy = Join-Path $tempWorktree 'rules-rollout.py'
+    $rolloutJsonTmp = $null
     if (Test-Path -LiteralPath $rolloutPy -PathType Leaf) {
         $rolloutArgs = @('-B', $rolloutPy, '--root', $tempWorktree)
         if ($UpdateNotion) {
@@ -519,15 +520,27 @@ print(json.dumps({'manifest': str(manifest), 'candidate': str(cand), 'expect_sha
         $rolloutExec = Invoke-CheckedCommand -Label 'rules_rollout' -Exe $pythonExe -CmdArgs $rolloutArgs -WorkDir $tempWorktree
         try {
             $rolloutReport = $rolloutExec.output | ConvertFrom-Json
+            $rolloutJsonTmp = Join-Path ([IO.Path]::GetTempPath()) ("rollout-" + [guid]::NewGuid().ToString('N').Substring(0, 8) + ".json")
+            [IO.File]::WriteAllText($rolloutJsonTmp, $rolloutExec.output, [Text.UTF8Encoding]::new($false))
         } catch {
             $rolloutReport = $rolloutExec.output
         }
         $stepsRun.Add(@{ step = 'rules_rollout'; status = 'ok'; notion_updated = [bool]$UpdateNotion })
     }
 
-    if ($LedgerNotionPage -and (Test-Path -LiteralPath $ledgerPy -PathType Leaf)) {
-        $null = Invoke-CheckedCommand -Label 'rule_ledger_notion_render' -Exe $pythonExe -CmdArgs @('-B', $ledgerPy, 'render', '--notion-page', $LedgerNotionPage) -WorkDir $tempWorktree
-        $stepsRun.Add(@{ step = 'rule_ledger_notion_render'; status = 'ok' })
+    if (Test-Path -LiteralPath $ledgerPy -PathType Leaf) {
+        $renderArgs = @('-B', $ledgerPy, 'render')
+        if ($rolloutJsonTmp -and (Test-Path -LiteralPath $rolloutJsonTmp -PathType Leaf)) {
+            $renderArgs += @('--rollout-json', $rolloutJsonTmp)
+        }
+        if ($LedgerNotionPage) {
+            $renderArgs += @('--notion-page', $LedgerNotionPage)
+        }
+        $null = Invoke-CheckedCommand -Label 'rule_ledger_render' -Exe $pythonExe -CmdArgs $renderArgs -WorkDir $tempWorktree
+        if ($rolloutJsonTmp -and (Test-Path -LiteralPath $rolloutJsonTmp)) {
+            Remove-Item -LiteralPath $rolloutJsonTmp -Force -ErrorAction SilentlyContinue
+        }
+        $stepsRun.Add(@{ step = 'rule_ledger_render'; status = 'ok'; unified_md = $true; notion_updated = [bool]$LedgerNotionPage })
     }
 
     # Step 5: Conditional clipboard copy (at most one target per run), Claude @import check & StateFile update
