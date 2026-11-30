@@ -4,9 +4,9 @@
 
 .DESCRIPTION
     Defaults to -DryRun when neither -Apply nor -Rollback is specified.
-    -Apply fetches origin/main and runs all sync, validation, optional cloud rollout,
-    Notion readback, and clipboard steps from a disposable clean git worktree at the
-    exact origin/main SHA so dirty files in the main checkout never contaminate a release.
+    -Apply requires -ExpectedRevision with the full approved commit SHA. It fetches
+    origin/main and stops if it differs before applying from a detached worktree.
+    Runtime acceptance requires fresh target receipts after the apply completes.
     -Rollback <commit> validates a commit on origin/main and prints a clean-worktree
     revert branch and PR preview (never force-pushes main).
 #>
@@ -14,6 +14,7 @@
 param(
     [switch]$DryRun,
     [switch]$Apply,
+    [string]$ExpectedRevision = '',
     [string]$Rollback = '',
     [switch]$IncludeCloud,
     [string]$UpdateNotion = '',
@@ -130,6 +131,10 @@ if ($modeCount -gt 1) {
     exit 2
 }
 $mode = if ($Apply) { 'apply' } elseif (-not [string]::IsNullOrWhiteSpace($Rollback)) { 'rollback' } else { 'dry-run' }
+if ($Apply -and $ExpectedRevision -notmatch '\A[0-9a-f]{40}\z') {
+    [Console]::Error.WriteLine('-Apply requires -ExpectedRevision with the full approved commit SHA.')
+    exit 2
+}
 
 if ($UpdateNotion -and $UpdateNotion -notmatch $uuidPattern) {
     [Console]::Error.WriteLine('Expected -UpdateNotion to be a lowercase Notion page UUID.')
@@ -144,6 +149,10 @@ if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
     exit 2
 }
 $gitCheck = Get-GitOutput -Repo $RepoRoot -GitArgs @('rev-parse', '--is-inside-work-tree')
+if ($gitCheck.returncode -ne 0 -and $gitCheck.output -match 'missing config key GIT_CONFIG_KEY_[0-9]+') {
+    [Console]::Error.WriteLine('Git inherited an incomplete command-line configuration. Reopen the release in a normally configured shell and retry the exact revision.')
+    exit 1
+}
 if ($gitCheck.returncode -ne 0 -or $gitCheck.output -ne 'true') {
     [Console]::Error.WriteLine("RepoRoot is not a git work tree: $RepoRoot")
     exit 2
@@ -225,7 +234,7 @@ if ($mode -eq 'dry-run') {
     $cursorChanged = ($null -ne $cursorSha) -and (($null -eq $prevState) -or ($prevState.cursor_user_rules_sha256 -cne $cursorSha))
 
     $plannedSteps = [System.Collections.Generic.List[string]]::new()
-    $plannedSteps.Add('git fetch origin main + create disposable detached temp worktree at exact origin/main SHA')
+    $plannedSteps.Add('Fetch origin/main, verify it matches -ExpectedRevision, and create a detached worktree at that revision')
     $plannedSteps.Add('sync_delivery.py --scope all, generate-public-rules.py, repository_rule_targets.py, refresh-manifest.py (check)')
     $plannedSteps.Add('rule_ledger.py check and audit-permissions.py --check (if present)')
     if ($IncludeCloud) {
@@ -274,6 +283,10 @@ if ($originShaRes.returncode -ne 0) {
     exit 1
 }
 $originSha = $originShaRes.output
+if ($originSha -ine $ExpectedRevision) {
+    [Console]::Error.WriteLine("Fetched origin/main revision $originSha does not match approved revision $ExpectedRevision. No release steps ran.")
+    exit 3
+}
 $tempWorktree = Join-Path ([IO.Path]::GetTempPath()) ("ai-rules-release-" + [guid]::NewGuid().ToString('N').Substring(0, 10))
 $stepsRun = [System.Collections.Generic.List[object]]::new()
 $clipboardCopied = [System.Collections.Generic.List[string]]::new()
@@ -595,7 +608,10 @@ print(json.dumps({'manifest': str(manifest), 'candidate': str(cand), 'expect_sha
     }
 
     $nextClipboardCommand = if ($clipboardPending.Count -gt 0) {
-        "powershell -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Apply -ClipboardTarget $($clipboardPending[0])"
+        $scriptLiteral = $PSCommandPath.Replace("'", "''")
+        $repoLiteral = $RepoRoot.Replace("'", "''")
+        $stateLiteral = $StateFile.Replace("'", "''")
+        "powershell -NoProfile -ExecutionPolicy Bypass -File '$scriptLiteral' -Apply -ExpectedRevision $originSha -ClipboardTarget $($clipboardPending[0]) -RepoRoot '$repoLiteral' -StateFile '$stateLiteral'"
     } else {
         $null
     }
@@ -618,6 +634,8 @@ print(json.dumps({'manifest': str(manifest), 'candidate': str(cand), 'expect_sha
     [pscustomobject]@{
         status                   = 'ok'
         mode                     = 'apply'
+        expected_revision        = $originSha
+        runtime_verification     = 'target_receipts_required'
         repo_root                = $RepoRoot
         origin_main_sha          = $originSha
         worktree_used            = $tempWorktree
