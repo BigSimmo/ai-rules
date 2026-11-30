@@ -1,0 +1,2 @@
+## Automatic Prompt Perfection (Fallback)
+Only on complex, multi-step, architectural, ambiguous, or high-risk tasks (or `perfect this:`/`perfector:`): silently clarify goal, hard lines, edge cases, and verification; lead with a 2–5 bullet plain-English **Perfected Brief** if material clarity was added, then execute immediately (draft/review-only asks return text only). **Skip completely** (no brief) on simple questions, short edits, slash commands, acknowledgements, or `raw`/`verbatim`/`as-is` opt-outs. Advisory only; zero new permissions.

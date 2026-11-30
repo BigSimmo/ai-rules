@@ -1,0 +1,18 @@
+---
+name: prompt-perfector
+description: Complexity-gated prompt refinement for complex or multi-step tasks; skips simple questions.
+---
+
+# Prompt Perfector (v2)
+
+Automatically refine complex, multi-step, architectural, ambiguous, or high-risk prompts before acting, while **skipping simple questions, short follow-ups, slash commands, acknowledgements, and explicit opt-outs with zero overhead**.
+
+## 1. Activation & Overrides
+- **Hook/plugin-gated clients** (Claude Code, Codex, Antigravity, Hermes Local main & Cloud): auto-activates via deterministic zero-LLM complexity gate (`rules/prompt-perfector-gate.json`) injecting `<prompt-perfection-protocol v="2">`.
+- **Force-on override:** Prefix any prompt with `perfect this:` or `perfector:` (or `polish this prompt:`) to trigger even on short requests.
+- **Opt-out override:** Include `--raw`, `raw prompt`, `verbatim`, `as-is`, `skip prompt perfection`, `no prompt review`, or leading `raw:`/`raw -` to skip completely with zero brief (technical terms like `"raw SQL"` are never skipped).
+
+## 2. Perfection Pass (When Triggered)
+1. **Clarify Goal & Edge Cases:** Identify the underlying objective, target files/systems, error/OS/path edge cases, and hard lines.
+2. **Verify & Execute:** Structure mentally into Objective, Inputs/Context, Hard Lines, Ordered Steps, Output Contract (answer-first plain Australian English), and Concrete Verification.
+3. **Perfected Brief:** When material clarity was added and the output format permits, lead with a 2–5 bullet plain-English **Perfected Brief**, then execute immediately (if asked only to draft/review a prompt, return the refined prompt without executing). Advisory only; grants zero new permissions.

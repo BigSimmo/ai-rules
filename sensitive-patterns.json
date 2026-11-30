@@ -1,0 +1,150 @@
+{
+  "version": "1.0.0",
+  "updated": "2026-11-29",
+  "description": "Canonical shared sensitive-pattern specification for WA Health/PHI, secret tokens, opt-out handling, sensitive browser/mail origins, and agent shell browser/1Password guards.",
+  "phi_and_wa_health": {
+    "wa_health_email_regex": "@(?:[\\w-]+\\.)*health\\.wa\\.gov\\.au\\b",
+    "wa_health_domain_regex": "(?:^|[^\\w.-])(?:[\\w-]+\\.)*health\\.wa\\.gov\\.au\\b",
+    "wa_health_exchange_dn_regex": "/o=HealthWA\\b",
+    "wa_health_keywords": [
+      "health.wa.gov.au",
+      "healthwa",
+      "/o=HealthWA"
+    ],
+    "record_number_regex": "\\b(?:UMRN|MRN|URN)\\s*[:#]?\\s*\\d{5,}\\b",
+    "record_label_regex": "\\b(?:UMRN|MRN|DOB)\\b",
+    "dob_phrase_regex": "\\bdate\\s+of\\s+birth\\b",
+    "patient_clinical_context_regex": "\\bpatient\\b.{0,100}\\b(?:has|was|is|symptoms|diagnosis|history|medication|presented|admitted|referred|prescribed|assessment|treatment|discharge)\\b",
+    "clinical_record_regex": "\\b(?:clinical\\s+(?:note|record|data)|medical\\s+record|diagnos(?:is|ed)\\s+of)\\b"
+  },
+  "secret_tokens": {
+    "provider_tokens": [
+      {
+        "name": "openai_or_anthropic_key",
+        "regex": "sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}"
+      },
+      {
+        "name": "supermemory_key",
+        "regex": "sm_[A-Za-z0-9_-]{20,}"
+      },
+      {
+        "name": "github_token",
+        "regex": "gh[pousr]_[A-Za-z0-9_]{20,}"
+      },
+      {
+        "name": "github_fine_grained_pat",
+        "regex": "github_pat_[A-Za-z0-9_]{20,}"
+      },
+      {
+        "name": "slack_token",
+        "regex": "xox[baprs]-[A-Za-z0-9-]{10,}"
+      },
+      {
+        "name": "slack_app_token",
+        "regex": "xapp-[A-Za-z0-9-]{10,}"
+      },
+      {
+        "name": "aws_access_key",
+        "regex": "(?:AKIA|ASIA)[A-Z0-9]{16}"
+      },
+      {
+        "name": "google_api_key",
+        "regex": "AIza[0-9A-Za-z_-]{35}"
+      },
+      {
+        "name": "onepassword_service_account",
+        "regex": "ops_[A-Za-z0-9_+/=-]{40,}"
+      },
+      {
+        "name": "supabase_secret_key",
+        "regex": "sb_secret_[A-Za-z0-9_-]{16,}"
+      },
+      {
+        "name": "stripe_key",
+        "regex": "(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"
+      },
+      {
+        "name": "gitlab_pat",
+        "regex": "glpat-[A-Za-z0-9_-]{20,}"
+      },
+      {
+        "name": "huggingface_token",
+        "regex": "hf_[A-Za-z0-9]{20,}"
+      },
+      {
+        "name": "npm_token",
+        "regex": "npm_[A-Za-z0-9]{30,}"
+      },
+      {
+        "name": "pypi_token",
+        "regex": "pypi-[A-Za-z0-9_-]{30,}"
+      }
+    ],
+    "cli_secret_flag_regex": "(--(?:password|passwd|token|api[-_]?key|access[-_]?token|auth[-_]?token|secret|client[-_]?secret|private[-_]?key))(\\s*=\\s*|\\s+)(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|[^\\s,;\"'`<>]+)"
+  },
+  "sensitive_origins": {
+    "exact_or_subdomain": [
+      "health.wa.gov.au",
+      "outlook.office.com",
+      "outlook.office365.com",
+      "outlook.live.com",
+      "mail.google.com",
+      "login.microsoftonline.com",
+      "1password.com",
+      "1password.ca",
+      "1password.eu",
+      "nab.com.au",
+      "commbank.com.au",
+      "anz.com",
+      "anz.com.au",
+      "westpac.com.au",
+      "macquarie.com",
+      "macquarie.com.au",
+      "ing.com.au",
+      "bendigobank.com.au",
+      "suncorp.com.au",
+      "bankwest.com.au",
+      "stgeorge.com.au",
+      "hsbc.com.au",
+      "boq.com.au",
+      "ubank.com.au",
+      "bankofmelbourne.com.au",
+      "banksa.com.au",
+      "my.gov.au",
+      "mygov.au",
+      "ato.gov.au",
+      "medicare.gov.au",
+      "servicesaustralia.gov.au",
+      "ahpra.gov.au"
+    ],
+    "sensitive_host_labels": [
+      "1password",
+      "bank",
+      "banking",
+      "commbank",
+      "westpac",
+      "bankwest",
+      "bendigobank",
+      "ubank"
+    ],
+    "sensitive_host_label_prefixes": [
+      "bankof",
+      "onlinebank",
+      "netbank"
+    ]
+  },
+  "browser_and_secret_shell_guards": {
+    "cdp_port_9222_regex": "(?:--remote-debugging-port(?:=|\\s+)9222\\b|(?:https?|wss?)://(?:localhost|127\\.0\\.0\\.1|\\[::1\\]):9222(?:[/?#\\s\"']|$)|(?:localhost|127\\.0\\.0\\.1):9222\\b)",
+    "personal_browser_profiles_regex": "(?:Google[\\\\/]+Chrome[\\\\/]+User\\s+Data|Microsoft[\\\\/]+Edge[\\\\/]+User\\s+Data)",
+    "onepassword_cli_secret_regex": "(?:^|[\\s;&|(`\"'=])(?:[A-Za-z]:[\\\\/][^\\s\"'`]*[\\\\/])?op(?:\\.exe)?[\"']?\\s+(?:(?:--?[A-Za-z0-9_-]+(?:=[^\\s]+|\\s+[^\\s-]+)?\\s+)*)(?:read|inject|run|item\\s+get|document\\s+get)\\b"
+  },
+  "memory_policy": {
+    "excluded_default_coding_namespaces": [
+      "healthwa_documents"
+    ],
+    "always_ask_mcp_servers": [
+      "1password",
+      "onepassword"
+    ]
+  }
+}

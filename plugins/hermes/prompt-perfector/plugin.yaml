@@ -1,0 +1,6 @@
+name: prompt-perfector
+version: 2.0.0
+description: Deterministic zero-LLM complexity-gated prompt review directive (zero writes, zero network)
+kind: standalone
+provides_hooks:
+  - pre_llm_call

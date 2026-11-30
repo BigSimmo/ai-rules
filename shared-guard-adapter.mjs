@@ -14,7 +14,7 @@ const HOST = ['antigravity', 'grok', 'openclaw', 'gemini'].includes(process.argv
 const CRASH = 'BLOCKED: the shared safety guard failed before it could check this command, so it was refused. Nothing was run. Tell Josh the guard needs repair; do not retry, disable or bypass it.';
 const LOG_LIMIT = 512 * 1024;
 const TRIPWIRE_CONTROL_RE = /tripwire baseline or pause|guard-tripwire\.ps1\s+-(?:Accept|Init|PauseHours)/i;
-const CAN_ASK = HOST === 'antigravity' || HOST === 'grok';
+const CAN_ASK = (HOST === 'antigravity' || HOST === 'grok') && process.env.HERMES_HEADLESS_NO_ASK !== '1';
 
 function defaultLogTargets() {
   const home = os.homedir();
@@ -126,7 +126,56 @@ function inputOf(payload) {
 
 function commandOf(payload) {
   const input = inputOf(payload);
-  return [input.command, input.CommandLine, input.commandLine, input.cmd, input.code, input.script].find(v => typeof v === 'string');
+  return [input.command, input.CommandLine, input.commandLine, input.cmd, input.code, input.script, input.powershell].find(v => typeof v === 'string');
+}
+
+function mcpEnvelope(payload, rawTool) {
+  const outer = inputOf(payload);
+  const serverName = String(outer.ServerName ?? outer.serverName ?? outer.server_name ?? '').trim();
+  const mcpToolName = String(outer.ToolName ?? outer.toolName ?? outer.tool_name ?? '').trim();
+  let actualInput = outer;
+  if ('Arguments' in outer) {
+    const rawInner = outer.Arguments;
+    if (typeof rawInner === 'string') {
+      try {
+        const parsedInner = JSON.parse(rawInner);
+        actualInput = parsedInner && typeof parsedInner === 'object' ? parsedInner : { _raw: rawInner };
+      } catch {
+        actualInput = { _raw: rawInner };
+      }
+    } else if (rawInner && typeof rawInner === 'object') {
+      actualInput = rawInner;
+    }
+  }
+  let toolName = rawTool;
+  if (!toolName.startsWith('mcp__')) {
+    if (serverName && mcpToolName) {
+      toolName = `mcp__${serverName}__${mcpToolName}`;
+    } else if (toolName.startsWith('mcp_')) {
+      const localMatch = /^mcp_(outlook[-_]local)_(.+)$/i.exec(toolName);
+      if (localMatch) {
+        toolName = `mcp__${localMatch[1]}__${localMatch[2]}`;
+      } else {
+        const rest = toolName.slice(4);
+        const idx = rest.indexOf('_');
+        if (idx > 0) toolName = `mcp__${rest.slice(0, idx)}__${rest.slice(idx + 1)}`;
+      }
+    }
+  }
+  return { tool_name: toolName, tool_input: actualInput };
+}
+
+function selectGrammars(rawTool, command, input) {
+  const shellHint = String(input?.shell ?? '').trim();
+  if (/^(?:powershell|pwsh)$/i.test(shellHint)) return ['PowerShell'];
+  if (/^(?:bash|sh|zsh)$/i.test(shellHint)) return ['Bash'];
+  if (/powershell/i.test(rawTool)) return ['PowerShell'];
+  if (/^bash$/i.test(rawTool)) return ['Bash'];
+  const hasPs = /\$env:|(?:^|[\s;|&])(?:Remove-Item|Move-Item|Rename-Item|Get-Content|Get-ChildItem|Select-String|Select-Object|Write-Output|Write-Host|Stop-Process|Set-Location)\b|\[(?:System\.)?IO\.|\s-(?:LiteralPath|Destination|Recurse|Pattern|NoProfile|ExecutionPolicy|WindowStyle|Passthru|Command|FilePath|ArgumentList|Wait|NoNewWindow|Confirm|ErrorAction)\b/i.test(command);
+  const hasBash = /^\s*[A-Za-z_][A-Za-z0-9_]*=\S*\s+|<<[-']|\$\(/.test(command);
+  if (hasPs && !hasBash) return ['PowerShell'];
+  if (hasBash && !hasPs) return ['Bash'];
+  return ['PowerShell', 'Bash'];
 }
 
 function fileTargetOf(payload) {
@@ -168,7 +217,7 @@ try {
         const { guardFileDecision } = await import('./protect-ward-flow.mjs');
         const gf = guardFileDecision(JSON.stringify({ tool_name: rawTool, tool_input: { file_path: targetFile }, cwd }));
         if (gf?.reason) {
-          if (TRIPWIRE_CONTROL_RE.test(gf.reason) || HOST !== 'antigravity') {
+          if (TRIPWIRE_CONTROL_RE.test(gf.reason) || !CAN_ASK) {
             denyReason = gf.reason.replace(
               'Guard files change only',
               'This agent cannot ask from a hook, so this is refused. Tell Josh what you wanted to change. Guard files change only',
@@ -182,41 +231,76 @@ try {
       else if (askReason) askHost(askReason);
       else allowHost('allow-file');
     } else if (!command) {
+      let denyReason = null;
+      let askReason = null;
       const { browserGuardDecision } = await import('./browser-secret-guard.mjs');
       const browserHit = browserGuardDecision(payload, { canAsk: CAN_ASK });
       if (browserHit) {
-        if (browserHit.decision === 'ask' && CAN_ASK) askHost(browserHit.reason);
-        else refuse(browserHit.reason);
-      } else {
-        allowHost('allow-mcp');
+        if (browserHit.decision === 'ask' && CAN_ASK) askReason ??= browserHit.reason;
+        else denyReason = browserHit.reason;
       }
+      const mcpPayload = mcpEnvelope(payload, rawTool);
+      if (!denyReason && mcpPayload.tool_name.startsWith('mcp__')) {
+        const { mailDecision } = await import('./mail-guard.mjs');
+        const mail = mailDecision(mcpPayload, { refused: !CAN_ASK });
+        if (mail && !(HOST === 'hermes' && !mail.hard && /^mcp__outlook[-_]?local__/i.test(mcpPayload.tool_name))) {
+          if (mail.hard || !CAN_ASK) denyReason = mail.message;
+          else askReason ??= mail.message;
+        }
+        if (!denyReason) {
+          const { memoryDecision } = await import('./memory-guard.mjs');
+          const memory = memoryDecision(mcpPayload, { refused: !CAN_ASK });
+          if (memory) {
+            if (!CAN_ASK) denyReason = memory.message;
+            else askReason ??= memory.message;
+          }
+        }
+      }
+      if (denyReason) refuse(denyReason);
+      else if (askReason) askHost(askReason);
+      else allowHost('allow-mcp');
     } else {
       let denyReason = null;
       let askReason = null;
+      const overrideMode = CAN_ASK ? 'ask' : 'deny';
+      const applyVerdict = verdict => {
+        if (!verdict) return;
+        if (typeof verdict === 'string') {
+          denyReason ??= verdict;
+        } else if (verdict.decision === 'ask' && CAN_ASK) {
+          askReason ??= verdict.reason;
+        } else {
+          denyReason ??= verdict.reason;
+        }
+      };
       const { protectDecision, guardFileDecision } = await import('./protect-ward-flow.mjs');
       const { browserGuardDecision } = await import('./browser-secret-guard.mjs');
       const needGateway = /hermes|hermes_gateway|stop-process|taskkill|kill|spps/i.test(command);
-      const needBoundary = /\bpush\b|\bgh\b|railway|supabase/i.test(command);
+      const needBoundary = /12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|\bpush\b|\bgh\b|railway|supabase/i.test(command);
       const { gatewayDecision } = needGateway ? await import('./gateway-guard.mjs') : { gatewayDecision: null };
       const { assessBoundary } = needBoundary ? await import('./ward-host-hooks.mjs') : { assessBoundary: null };
 
-      // The command may run in PowerShell or Git Bash on Windows: check both grammars.
-      for (const tool_name of ['PowerShell', 'Bash']) {
+      const grammars = selectGrammars(rawTool, command, inputOf(payload));
+      for (const tool_name of grammars) {
         const shaped = { hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, cwd, session_id: String(payload.session_id ?? HOST) };
         const rawShaped = JSON.stringify(shaped);
-        const browserHit = browserGuardDecision(rawShaped, { canAsk: CAN_ASK });
-        denyReason = protectDecision(rawShaped)
-          || (gatewayDecision ? gatewayDecision(rawShaped) : null)
-          || (browserHit?.decision === 'deny' ? browserHit.reason : null)
-          || null;
+        applyVerdict(protectDecision(rawShaped, { overrideMode }));
         if (denyReason) break;
-        if (browserHit?.decision === 'ask') {
-          if (CAN_ASK) askReason ??= browserHit.reason;
-          else { denyReason = browserHit.reason; break; }
+        if (gatewayDecision) {
+          applyVerdict(gatewayDecision(rawShaped, { overrideMode }));
+          if (denyReason) break;
+        }
+        const browserHit = browserGuardDecision(rawShaped, { canAsk: CAN_ASK });
+        if (browserHit) {
+          if (browserHit.decision === 'deny') { denyReason = browserHit.reason; break; }
+          if (browserHit.decision === 'ask') {
+            if (CAN_ASK) askReason ??= browserHit.reason;
+            else { denyReason = browserHit.reason; break; }
+          }
         }
         const gf = guardFileDecision(rawShaped);
         if (gf?.reason) {
-          if (TRIPWIRE_CONTROL_RE.test(gf.reason) || HOST !== 'antigravity') {
+          if (TRIPWIRE_CONTROL_RE.test(gf.reason) || !CAN_ASK) {
             denyReason = gf.reason.replace(
               'Guard files change only',
               'This agent cannot ask from a hook, so this is refused. Tell Josh what you wanted to change. Guard files change only',
@@ -226,7 +310,7 @@ try {
           askReason ??= gf.reason;
         }
         if (assessBoundary) {
-          denyReason = assessBoundary(shaped, 'codex', {}) || null;
+          applyVerdict(assessBoundary(shaped, 'codex', { overrideMode }));
           if (denyReason) break;
         }
       }

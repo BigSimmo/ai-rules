@@ -224,9 +224,10 @@ function publicationRecords(command,depth=0,shell='bash') {
         const hostQualified=typeof selectors[0]==='string'&&(selectors[0].startsWith('github.com/')||selectors[0].startsWith('https://github.com/'));
         const repository=selectors.length===1&&hostQualified?githubRepository(selectors[0]):null;
         // A PR URL can override a --repo selector. Reject conflicting or unparseable URLs.
-        const urlTargets=positionals.filter(value=>/^https?:\/\//i.test(value)).map(value=>/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/[0-9]+\/?$/.exec(value)?.[1]??null);
+        const urlTargets=positionals.filter(value=>/^https?:\/\//i.test(value)).map(value=>/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/[0-9]+(?:[/?#].*)?$/i.exec(value)?.[1]??null);
+        const explicitRepos=[...selectors.map(value=>githubRepository(value,false)),...urlTargets.map(value=>githubRepository(value,false))].filter(Boolean);
         const wardTarget=arguments_.some(value=>/^(?:\/)?repos\/BigSimmo\/Ward-Flow(?:\/|$)/i.test(value)||githubRepository(value,true)?.toLowerCase()==='bigsimmo/ward-flow');
-        records.push({kind:'github',operation:pr>=0?operation:arguments_[0],...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
+        records.push({kind:'github',operation:pr>=0?operation:arguments_[0],...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,explicitRepos,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
       }
     }
     if(['bash','sh','powershell','pwsh','cmd'].includes(program)) {
@@ -272,7 +273,32 @@ function boundaryInput(payload,host) {
   const unsupported=shell&&(typeof command!=='string'||command.length>64_000);
   return {tool,command:unsupported?'':command,shell,shellKind,shellKinds,unsupported,cwd:input.workdir??input.cwd??payload.cwd??process.cwd()};
 }
-export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIdentity,environment=process.env,permitsRailway=()=>false,permitsSupabase=()=>false,permitsProviderRead=()=>false}={}) {
+const PROTECTED_MERGE_REPOS = new Set([
+  'bigsimmo/ward-flow',
+  'bigsimmo/database',
+  'bigsimmo/psychsift',
+  'bigsimmo/ai-rules',
+]);
+function dirProtectedRepo(dir, identity) {
+  if (!dir || typeof dir !== 'string') return false;
+  const id = identity(dir);
+  if (id?.ward) return true;
+  if (typeof id?.repository === 'string' && PROTECTED_MERGE_REPOS.has(id.repository.toLowerCase())) return true;
+  if (identity === wardIdentity && existsSync(dir)) {
+    for (const remote of ['origin', 'upstream']) {
+      const urls = [
+        ...git(dir, ['remote', 'get-url', '--all', remote]).split(/\r?\n/),
+        ...git(dir, ['remote', 'get-url', '--push', '--all', remote]).split(/\r?\n/),
+      ].filter(Boolean);
+      for (const url of urls) {
+        const repo = githubRepository(url, true)?.toLowerCase();
+        if (repo && PROTECTED_MERGE_REPOS.has(repo)) return true;
+      }
+    }
+  }
+  return false;
+}
+export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIdentity,environment=process.env,permitsRailway=()=>false,permitsSupabase=()=>false,permitsProviderRead=()=>false,overrideMode='allow'}={}) {
   if(!payload)return null;const input=boundaryInput(payload,host);if(!input)return null;
   const rawInput=payload.tool_input??payload.toolInput;
   const dirs=[input.cwd];for(const m of input.command.matchAll(/(?:\bgit\s+-C|\bcd)\s+("[^"]+"|'[^']+'|\S+)/g)){if(dirs.length>=4)break;dirs.push(m[1].replace(/^["']|["']$/g,''));}
@@ -324,13 +350,34 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   // 17 Nov 2026 (Josh): the Ward-only literal-target (git -C / --repo) and WARD_ALLOW_PUSH ceremony for
   // pushes and gh pr create/edit/ready was removed; Ward Flow's own pre-push hook still checks the
   // destination and auto-merge ownership. Merging stays a hard line: `gh pr merge` (including --auto)
-  // on Ward Flow needs Josh's own words, recorded by starting the command with WARD_ALLOW_PUSH=1.
+  // across all 4 protected repos needs Josh's own words, recorded by starting the command with WARD_ALLOW_PUSH=1.
   const merges=publications.filter(record=>record.kind==='github'&&record.operation==='merge');
   if(merges.length) {
-    const wardMerge=WARD_TEXT.test(input.command)||ward()||merges.some(record=>record.repository&&(record.repository.toLowerCase()==='bigsimmo/ward-flow'||
-      (repositoryIdentity?repositoryIdentity(record.repository):verifiedPublicationRepository(record.repository,input.cwd,identity)).ward));
+    const envGhRepo=githubRepository(environment?.GH_REPO,false)?.toLowerCase()??null;
+    const inlineGhRepo=(()=>{
+      const m=/\bGH_REPO=(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/i.exec(input.command);
+      return githubRepository(m?.[1]??m?.[2]??m?.[3],false)?.toLowerCase()??null;
+    })();
+    const protectedMerge=WARD_TEXT.test(input.command)
+      ||dirs.some(d=>dirProtectedRepo(d,identity))
+      ||(envGhRepo&&PROTECTED_MERGE_REPOS.has(envGhRepo))
+      ||(inlineGhRepo&&PROTECTED_MERGE_REPOS.has(inlineGhRepo))
+      ||merges.some(record=>
+        (record.explicitRepos??[]).some(r=>PROTECTED_MERGE_REPOS.has(r.toLowerCase()))
+        ||(record.repository&&(PROTECTED_MERGE_REPOS.has(record.repository.toLowerCase())||(repositoryIdentity?repositoryIdentity(record.repository):verifiedPublicationRepository(record.repository,input.cwd,identity)).ward))
+      );
     const asserted=PUBLICATION_ASSERTION.test(input.command)||(input.shellKinds.every(kind=>kind==='powershell')&&POWERSHELL_PUBLICATION_ASSERTION.test(input.command));
-    if(wardMerge&&!asserted)return 'BLOCKED: merging a Ward Flow pull request (gh pr merge, including --auto) is a hard line that needs Josh\'s own words. Ask Josh first. If he has approved this exact merge, start the command with WARD_ALLOW_PUSH=1 (PowerShell: $env:WARD_ALLOW_PUSH=1; as the first statement). Pushing feature branches and gh pr create/edit/ready need no assertion.';
+    if(protectedMerge) {
+      if(!asserted) {
+        return 'BLOCKED: merging a pull request on a protected repository (Ward-Flow, Database, PsychSift, ai-rules) via gh pr merge (including --auto) is a hard line that needs Josh\'s own words. Ask Josh first. If he has approved this exact merge, start the command with WARD_ALLOW_PUSH=1 (PowerShell: $env:WARD_ALLOW_PUSH=1; as the first statement). Pushing feature branches and gh pr create/edit/ready need no assertion.';
+      }
+      if(overrideMode==='ask') {
+        return {decision:'ask',reason:'CONFIRM MERGE: merging a pull request on a protected repository (Ward-Flow, Database, PsychSift, ai-rules) requires Josh\'s explicit confirmation of this exact merge.'};
+      }
+      if(overrideMode!=='allow') {
+        return {decision:'deny',reason:'BLOCKED: merging a pull request on a protected repository (Ward-Flow, Database, PsychSift, ai-rules) cannot be approved from this host/mode; ask Josh first and run where explicit confirmation applies.'};
+      }
+    }
   }
   return null;
 }

@@ -22,6 +22,7 @@ const NAME_DELETE = /(batch_?delete|delete|trash|purge|empty)_?(e?mails?|message
 // A send that names a WA Health address anywhere (recipient, sender, copy, or Exchange DN) is refused outright: no approval can allow it.
 const WORK_DOMAIN = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b/i;
 const EXCHANGE_DN = /\/o=/i;
+const AGENTMAIL_DOMAIN = /@agentmail\.to\b/i;
 
 function* walk(value) {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -96,12 +97,27 @@ export function mailDecision(payload, { refused = false } = {}) {
   if (!reasons.length) return null;
   const serialized = JSON.stringify(input ?? {});
   const isOutlookLocal = /^mcp__outlook[-_]local__/i.test(toolName);
-  // A send that names a WA Health address anywhere (recipient, sender, copy, or Exchange DN on outlook_local) is refused outright: no approval can allow it.
+  const isOutlookLocalSend = /^mcp__outlook[-_]local__outlook_send$/i.test(toolName);
+  const storeVal = input && typeof input === 'object' ? input.store : undefined;
+  const omittedStoreOnSend = isOutlookLocalSend && !(typeof storeVal === 'string' && storeVal.trim().length > 0);
+  // A send that names a WA Health address anywhere (recipient, sender, copy, or Exchange DN on outlook_local)
+  // — or omits `store` on outlook_local outlook_send (which defaults to WA Health DEFAULT_STORE) —
+  // is refused outright: no approval can allow it.
   if (
     reasons.some(r => !/deletes or trashes/.test(r)) &&
-    (WORK_DOMAIN.test(serialized) || (isOutlookLocal && EXCHANGE_DN.test(serialized)))
+    (WORK_DOMAIN.test(serialized) || (isOutlookLocal && EXCHANGE_DN.test(serialized)) || omittedStoreOnSend || AGENTMAIL_DOMAIN.test(serialized))
   )
-    return { reasons, hard: true, message: 'Mail guardrail: this ' + reasons[0] + ' and names a WA Health address. ' +
-      "Josh's hard line: nothing is ever sent to WA Health or from his WA Health mailbox, so it is refused and cannot be approved. Tell Josh; do not retry." };
+    return {
+      reasons,
+      hard: true,
+      message: omittedStoreOnSend
+        ? 'Mail guardrail: this ' + reasons[0] + ' omits `store`, which defaults to Josh\'s WA Health mailbox. ' +
+          "Josh's hard line: nothing is ever sent to WA Health or from his WA Health mailbox, so it is refused and cannot be approved. Specify an explicit non-WA `store` or tell Josh; do not retry."
+        : AGENTMAIL_DOMAIN.test(serialized) && !WORK_DOMAIN.test(serialized) && !(isOutlookLocal && EXCHANGE_DN.test(serialized))
+          ? 'Mail guardrail: this ' + reasons[0] + ' names an agentmail.to address. ' +
+            "Josh's hard line (PERMISSIONS.md): nothing is ever sent to agentmail.to, so it is refused and cannot be approved. Tell Josh; do not retry."
+          : 'Mail guardrail: this ' + reasons[0] + ' and names a WA Health address. ' +
+            "Josh's hard line: nothing is ever sent to WA Health or from his WA Health mailbox, so it is refused and cannot be approved. Tell Josh; do not retry.",
+    };
   return { reasons, message: mailMessage(reasons, refused) };
 }

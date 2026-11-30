@@ -21,11 +21,13 @@ read a row before updating it, deduplicate existing tasks, keep one project per
 task, and report any unsynchronised handoff in the existing checkpoint.
 Never mark a task complete without evidence for that claim.
 
-Use exactly the current host's one authorised memory writer. On Codex and Claude
-Code with the commissioned lifecycle bridge, use the final-response marker route;
-do not also call a direct save tool. Prefer one eligible settled fact, or the
-existing policy's bounded digest when eligible. Emit the supported skip marker
-when nothing qualifies. An archive request does not justify bulk saving.
+Use exactly the current host's one authorised memory writer. Windows Codex and
+Claude Code use their official native Supermemory plugins for automatic
+capture/recall; the legacy lifecycle bridge and final-response save markers are
+retired. Do not emit legacy save or skip markers or create a second automatic
+writer. For a separately needed explicit curated archive save, use only the
+current client's supported scoped Supermemory tool after receipt prerequisites
+and duplicate checks. An archive request does not justify bulk saving.
 
 Preferences belong in josh_preferences; general setup in codex_continuity;
 project facts require that project's verified explicit namespace. Never use a
@@ -52,7 +54,7 @@ export function archiveOutput(raw) {
   } catch { return null; }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url.toLowerCase() === pathToFileURL(process.argv[1]).href.toLowerCase()) {
   try {
     const output = archiveOutput(readFileSync(0, 'utf8'));
     if (output) process.stdout.write(JSON.stringify(output) + '\n');

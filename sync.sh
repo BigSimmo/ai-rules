@@ -53,4 +53,9 @@ if [ "$scope" = "repos" ]; then
   exec python "$py_dir/repository_rule_targets.py" "${repo_args[@]}"
 fi
 
+if [ "$scope" = "all" ] && [ "$mode" = "--check" ]; then
+  python "$py_dir/sync_delivery.py" --scope "$scope" "$mode" || exit $?
+  exec python "$py_dir/shared-feature-deploy.py" --feature prompt-perfector --check
+fi
+
 exec python "$py_dir/sync_delivery.py" --scope "$scope" "$mode"

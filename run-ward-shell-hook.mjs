@@ -83,6 +83,8 @@ async function main() {
     // overwrite inside Backups, asks Josh in Claude Code; Codex cannot ask, so it is refused there.
     // Bypass-permissions mode skips "ask" answers (seen live, 21 Nov 2026), so there the gate refuses instead.
     const bypass = /^(?:bypassPermissions|dontAsk)$/.test(String(payload?.permission_mode ?? ""));
+    const overrideMode = hostName === "claude" && !bypass ? "ask" : "deny";
+    const verdictOf = res => (!res ? null : typeof res === "string" ? { deny: res } : { [res.decision === "ask" ? "ask" : "deny"]: res.reason });
     const gate = reason => (hostName === "claude" && !bypass ? { ask: reason }
       : { deny: reason + (bypass ? " This session is in bypass-permissions mode, which skips approval prompts, so it is refused. Switch the session out of bypass mode and ask Josh." : "") });
     if (String(payload?.tool_name ?? "") === "Agent") {
@@ -98,12 +100,12 @@ async function main() {
     // Lane Q, 22 Nov 2026: the shared mail guard runs here, in the same fail-closed process, for both hosts.
     // Claude Code asks Josh (refuses in bypass mode); Codex cannot ask, so it refuses. Hard lines H1/H2.
     // The deletion guard runs first, so a call that is both a protected delete and a mail send is refused, not asked.
-    const protectDeny = protectDecision(raw);
-    if (protectDeny) return emit("PreToolUse", { deny: protectDeny });
+    const protectVerdict = verdictOf(protectDecision(raw, { overrideMode }));
+    if (protectVerdict) return emit("PreToolUse", protectVerdict);
     // Decision 25 (Josh, 22 Nov 2026): the Hermes local gateway restarts only through its safe script.
     const { gatewayDecision } = await import("./gateway-guard.mjs");
-    const gatewayDeny = gatewayDecision(raw);
-    if (gatewayDeny) return emit("PreToolUse", { deny: gatewayDeny });
+    const gatewayVerdict = verdictOf(gatewayDecision(raw, { overrideMode }));
+    if (gatewayVerdict) return emit("PreToolUse", gatewayVerdict);
     // Phase 2 Bucket B8 (30 Nov 2026): block CDP :9222, personal Chrome/Edge profiles, op secret CLI, sensitive origins, and 1Password MCP.
     const { browserGuardDecision } = await import("./browser-secret-guard.mjs");
     const browserHit = browserGuardDecision(payload ?? raw, { canAsk: hostName === "claude" && !bypass });
@@ -125,7 +127,8 @@ async function main() {
     if (target === "protect-ward-flow") return;
     if (!/push|\bgh\b|railway|supabase|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})/i.test(raw)) return;
     const permits = hostName === "codex" ? await codexPermits() : {};
-    return emit("PreToolUse", { deny: (await host()).assessBoundary(payload, hostName, permits) });
+    const boundaryVerdict = verdictOf((await host()).assessBoundary(payload, hostName, { ...permits, overrideMode }));
+    return emit("PreToolUse", boundaryVerdict || {});
   }
   const { assessModel, ownershipContext, wardContext } = await host();
   if (target === "session") {

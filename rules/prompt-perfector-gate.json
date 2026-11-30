@@ -1,0 +1,58 @@
+{
+  "schema_version": 2,
+  "max_raw_bytes": 65536,
+  "threshold": 4,
+  "sentinel": "<prompt-perfection-protocol",
+  "limits": {
+    "short_utterance_max_words": 5,
+    "simple_question_max_words": 14,
+    "simple_question_penalty_max_words": 16,
+    "short_tactical_penalty_max_words": 7,
+    "vague_min_words": 8,
+    "max_gaps": 3
+  },
+  "weights": {
+    "len_med_min_words": 18,
+    "len_med": 1,
+    "len_long_min_words": 35,
+    "len_long": 2,
+    "len_xl_min_words": 80,
+    "len_xl": 3,
+    "structured_multi": 2,
+    "multi_clause": 2,
+    "arch_design": 2,
+    "multi_system": 2,
+    "high_risk": 2,
+    "vague_scope": 1,
+    "deliverable": 1,
+    "simple_question_penalty": -3,
+    "short_tactical_penalty": -3
+  },
+  "patterns": {
+    "command_prefix": "^[/!#]",
+    "opt_out_phrase": "(?:^|[\\s(\\[{\"'`])(?:--raw|raw prompt|verbatim|as-is|skip prompt perfection|no prompt review|no perfector)(?=$|[\\s.,;:!?)\\]}\"'`])",
+    "opt_out_raw_directive": "(?:^raw(?:\\s*[:\\-]\\s*|\\s*$)|(?:\\(raw\\)|\\[raw\\])\\s*$)",
+    "force_on": "^(?:perfect(?:\\s+this)?|perfector|polish\\s+this\\s+prompt)\\s*:\\s*\\S",
+    "force_on_strip": "^(?:perfect(?:\\s+this)?|perfector|polish\\s+this\\s+prompt)\\s*:\\s*",
+    "ack": "^(?:y|yes|yeah|yep|yup|ok|okay|k|kk|sure|great|cool|nice|awesome|perfect|sounds good|looks good|lgtm|got it|understood|makes sense|thanks|thank you|thx|ty|cheers|do it|go ahead|proceed|continue|keep going|carry on|approved|approve|yes please|go for it|ship it|merge it|done|no|nope|nah|cancel|stop|wait|hold on|never ?mind|hi|hello|hey|good morning|morning)(?:[\\s,!.;-]+(?:and\\s+)?(?:y|yes|yeah|yep|yup|ok|okay|k|kk|sure|great|cool|nice|awesome|perfect|sounds good|looks good|lgtm|got it|understood|makes sense|thanks|thank you|thx|ty|cheers|do it|go ahead|proceed|continue|keep going|carry on|approved|approve|yes please|go for it|ship it|merge it|done|no|nope|nah|cancel|stop|wait|hold on|never ?mind|hi|hello|hey|good morning|morning))?[\\s!.,?]*$",
+    "simple_q_start": "^(?:what(?:'s| is| are| was| were)?|who(?:'s| is| are)?|when(?:'s| is| did| was)?|where(?:'s| is| are)?|which|how (?:many|much|do i check|old|long)|is|are|was|were|did|does|do|can you (?:tell me|check|show|list))\\b",
+    "complex_verb": "\\b(?:architect|design|redesign|refactor|migrat(?:e|ion)|consolidat(?:e|ion)|implement|build|audit|overhaul|deploy|integrat(?:e|ion)|orchestrat(?:e|ion)|benchmark|restructur(?:e|ing))\\b",
+    "substantive_verb": "\\b(?:add|architect|audit|build|compare|consolidate|create|debug|deploy|design|draft|evaluate|fix|implement|improve|integrate|investigate|migrate|optimise|optimize|plan|propose|redesign|refactor|remove|replace|review|rewrite|spec|specify|test|upgrade|verify|write)\\b",
+    "sequencing": "\\b(?:first\\b[\\s\\S]*\\bthen|step\\s*1|after that|as well as|along with|followed by|in addition|plus\\b|then\\s+(?:also|verify|test|deploy|update|migrate))\\b",
+    "arch_design": "\\b(?:architect(?:ure)?|design|redesign|consolidat(?:e|ion)|migrat(?:e|ion)|refactor(?:ing)?|overhaul|audit|spec(?:ification)?|roadmap|pipeline|framework|end[- ]to[- ]end|cross[- ](?:agent|system|client|repo)|schema|workflow|strategy|trade[- ]?offs?|root[- ]cause)\\b",
+    "systems": "\\b(?:antigravity|claude(?:\\s+code)?|codex|gemini|hermes(?:\\s+(?:local|cloud))?|openclaw|grok|copilot|notion|paperclip|crosswalk|supermemory|supabase|railway|cloudflare|github|outlook|telegram|psychsift|ward\\s*flow|caring\\s*contacts|ai-rules|hooks?|plugins?|mcp)\\b",
+    "paths": "(?:[A-Za-z]:\\\\[^\\s]+|[\\w.-]+/[\\w./-]+|\\b[\\w-]+\\.(?:py|mjs|js|ts|tsx|json|ya?ml|sql|md|sh|ps1)\\b)",
+    "high_risk": "\\b(?:clinical|patient|psychiatr\\w*|medication|dosing|wa\\s+health|phi|privacy|security|auth(?:entication|orization)?|rls|secret|credential|vault|production|prod\\b|live\\s+database|billing|deploy(?:ment)?|guard(?:rail)?|rollback|destructive|draft[- ]only|send\\s+email)\\b",
+    "vague_scope": "\\b(?:etc\\.?|and stuff|and more|make it (?:good|better|cleaner|faster)|improve it|optimi[sz]e|clean (?:it )?up|sort out|figure out|handle everything|best approach)\\b",
+    "deliverable": "\\b(?:proposal|report|plan|rubric|matrix|test\\s+suite|verification\\s+plan|post-?mortem|rfc|prd|adr|policy|template|handover|clinical\\s+letter|discharge\\s+summary|manuscript|literature\\s+review|meta-analysis|checklist)\\b",
+    "list_item": "(?:^|\\n)\\s*(?:\\d+[.)]|[-*•])\\s+",
+    "sentence_break": "[.!?]\\s+[A-Z0-9]"
+  },
+  "gap_tags": {
+    "vague-scope": "sharpen vague targets into concrete criteria",
+    "missing-verification": "add concrete end-to-end verification",
+    "missing-constraints": "check hard lines, edge cases & rollback",
+    "missing-output-shape": "use answer-first plain English structure",
+    "domain-clinical": "AU English, clinician sign-off, zero fabricated facts"
+  }
+}

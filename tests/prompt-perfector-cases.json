@@ -1,0 +1,155 @@
+{
+  "schema_version": 2,
+  "description": "20-prompt Prompt Perfector v2 parity fixture (S01-S10 simple skips, C01-C08 complex triggers, E01-E02 overrides)",
+  "cases": [
+    {
+      "id": "S01",
+      "category": "simple_skip",
+      "prompt": "yes",
+      "expect_trigger": false,
+      "expected_reason": "skip:acknowledgement"
+    },
+    {
+      "id": "S02",
+      "category": "simple_skip",
+      "prompt": "Looks good, go ahead!",
+      "expect_trigger": false,
+      "expected_reason": "skip:acknowledgement"
+    },
+    {
+      "id": "S03",
+      "category": "simple_skip",
+      "prompt": "/compact",
+      "expect_trigger": false,
+      "expected_reason": "skip:command_prefix"
+    },
+    {
+      "id": "S04",
+      "category": "simple_skip",
+      "prompt": "/swarm status",
+      "expect_trigger": false,
+      "expected_reason": "skip:command_prefix"
+    },
+    {
+      "id": "S05",
+      "category": "simple_skip",
+      "prompt": "Fix that typo in README.md",
+      "expect_trigger": false,
+      "expected_reason": "skip:short_utterance"
+    },
+    {
+      "id": "S06",
+      "category": "simple_skip",
+      "prompt": "What is the current git branch?",
+      "expect_trigger": false,
+      "expected_reason": "skip:simple_question"
+    },
+    {
+      "id": "S07",
+      "category": "simple_skip",
+      "prompt": "How many plugins are enabled in Hermes?",
+      "expect_trigger": false,
+      "expected_reason": "skip:simple_question"
+    },
+    {
+      "id": "S08",
+      "category": "simple_skip",
+      "prompt": "Is the production database healthy right now?",
+      "expect_trigger": false,
+      "expected_reason": "skip:simple_question"
+    },
+    {
+      "id": "S09",
+      "category": "simple_skip",
+      "prompt": "Show me the last 20 lines of gateway.log",
+      "expect_trigger": false,
+      "expected_reason": "skip:below_threshold"
+    },
+    {
+      "id": "S10",
+      "category": "simple_skip",
+      "prompt": "Can you check why the unit test failed?",
+      "expect_trigger": false,
+      "expected_reason": "skip:simple_question"
+    },
+    {
+      "id": "C01",
+      "category": "complex_trigger",
+      "prompt": "Design a unified Prompt Perfector architecture across Antigravity, Codex, Claude Code, and Hermes with a zero-LLM complexity gate and test suite.",
+      "expect_trigger": true,
+      "expected_reason": "trigger:complex",
+      "expected_min_score": 4
+    },
+    {
+      "id": "C02",
+      "category": "complex_trigger",
+      "prompt": "Refactor our PsychSift Supabase RLS policies, add reversible migrations, and write regression tests before we open a PR.",
+      "expect_trigger": true,
+      "expected_reason": "trigger:complex",
+      "expected_min_score": 4
+    },
+    {
+      "id": "C03",
+      "category": "complex_trigger",
+      "prompt": "Audit all hooks across local and cloud clients, identify latency bottlenecks and duplicate triggers, and propose a prioritized fix plan.",
+      "expect_trigger": true,
+      "expected_reason": "trigger:complex",
+      "expected_min_score": 4
+    },
+    {
+      "id": "C04",
+      "category": "complex_trigger",
+      "prompt": "Draft a clinical handover template for acute psychiatry triage that enforces WA Health privacy boundaries and uses synthetic data only.",
+      "expect_trigger": true,
+      "expected_reason": "trigger:complex",
+      "expected_min_score": 4
+    },
+    {
+      "id": "C05",
+      "category": "complex_trigger",
+      "prompt": "Compare Cloudflare Workers vs Railway for hosting our webhook relay, evaluate cold starts, cost, and security trade-offs, and recommend one.",
+      "expect_trigger": true,
+      "expected_reason": "trigger:complex",
+      "expected_min_score": 4
+    },
+    {
+      "id": "C06",
+      "category": "complex_trigger",
+      "prompt": "Build an automated backup verification pipeline:\n1. Snapshot SQLite read-only\n2. Verify checksums\n3. Report failures without leaking secrets",
+      "expect_trigger": true,
+      "expected_reason": "trigger:complex",
+      "expected_min_score": 4
+    },
+    {
+      "id": "C07",
+      "category": "complex_trigger",
+      "prompt": "Improve the auth middleware and error handling across the API routes and worker jobs etc so edge cases do not fail silently.",
+      "expect_trigger": true,
+      "expected_reason": "trigger:complex",
+      "expected_min_score": 4
+    },
+    {
+      "id": "C08",
+      "category": "complex_trigger",
+      "prompt": "Migrate the legacy raw SQL query helper in PsychSift into a typed repository module and verify zero regressions across billing and patient endpoints.",
+      "expect_trigger": true,
+      "expected_reason": "trigger:complex",
+      "expected_min_score": 4
+    },
+    {
+      "id": "E01",
+      "category": "edge_opt_out",
+      "prompt": "raw prompt: Design a unified Prompt Perfector architecture across Antigravity, Codex, Claude Code, and Hermes with a zero-LLM complexity gate and test suite.",
+      "expect_trigger": false,
+      "expected_reason": "skip:explicit_opt_out"
+    },
+    {
+      "id": "E02",
+      "category": "edge_force_on",
+      "prompt": "perfect this: write a welcome email",
+      "expect_trigger": true,
+      "expected_reason": "trigger:force_override",
+      "expected_score": 100
+    }
+  ]
+}

@@ -19,7 +19,7 @@
 // Ordinary file deletes, moves and single-file restores inside a worktree or Ward Flow checkout pass.
 // The session folder only resolves relative paths; it is never a reason to block on its own.
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -266,8 +266,8 @@ const anyLine = (text, re) => lines(text).some(line => re.test(line));
 const jqText = value => (typeof value === 'string' ? value : JSON.stringify(value));
 const present = value => value != null && value !== false;
 
-/** Returns the denial reason, or null to allow. `raw` is the hook's stdin text. */
-export function protectDecision(raw) {
+/** Returns the denial reason (or { decision, reason } when an override assertion is present and overrideMode !== 'allow'), or null to allow. `raw` is the hook's stdin text. */
+export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
   if (typeof raw !== 'string' || !raw) return null;
   let payload = null;
   try { payload = JSON.parse(raw); } catch {
@@ -306,77 +306,88 @@ export function protectDecision(raw) {
     }
   }
   if (!commandText) commandText = raw;
-  if (OVERRIDE.test(commandText)) return null;
-  let executable = '';
-  let shell = 'bash';
-  if (!structured) {
-    shell = inspectionShellKind(toolName, input);
-    const prepared = prepareCommandForInspection(commandText, toolName === 'apply_patch', shell);
-    commandText = prepared.stripped; executable = prepared.executable;
-  }
+  const hasOverride = OVERRIDE.test(commandText);
+  if (hasOverride && overrideMode === 'allow') return null;
 
-  // Worktree tools (ExitWorktree, ccd clean_up/discard_kept_worktree) name no path: block the forms
-  // that throw away uncommitted work.
-  if (structured && /worktree/i.test(toolName) && /"discard_changes":true|"include_uncommitted":true|discard_kept/i.test(commandText)) return WORKTREE_REASON + OVERRIDE_NOTE;
+  const computeReason = () => {
+    let executable = '';
+    let shell = 'bash';
+    if (!structured) {
+      shell = inspectionShellKind(toolName, input);
+      const prepared = prepareCommandForInspection(commandText, toolName === 'apply_patch', shell);
+      commandText = prepared.stripped; executable = prepared.executable;
+    }
 
-  let scan = commandText;
-  if (!structured) {
-    scan = perLine(scan, line => line.replace(/^\s*#.*$/, ''));
-    scan = stripProse(scan, shell);
-  }
-  // These are executable source fragments, so do not pass them through prose stripping.
-  scan += '\n' + executable;
-  // The structural checks need git's own -C folder, so they read the text before option normalising.
-  const scanForStructure = scan;
-  scan = perLine(scan, line => line.replace(GIT_OPTIONS, 'git '));
-  const gitNormalised = scan;
-  for (const [re, to] of REVERSIBLE) {
-    if (re.source.includes('restore') && scan.includes('--worktree')) continue;
-    scan = perLine(scan, line => line.replace(re, to));
-  }
-  if (!anyLine(scan, DESTRUCTIVE) && !(structured && anyLine(scan, STRUCTURED_DESTRUCTIVE))) return null;
+    // Worktree tools (ExitWorktree, ccd clean_up/discard_kept_worktree) name no path: block the forms
+    // that throw away uncommitted work.
+    if (structured && /worktree/i.test(toolName) && /"discard_changes":true|"include_uncommitted":true|discard_kept/i.test(commandText)) return WORKTREE_REASON + OVERRIDE_NOTE;
 
-  if (anyLine(gitNormalised, WORKTREE_GIT)) return WORKTREE_REASON + OVERRIDE_NOTE;
-  // Protected roots count when the command names them or the tool's own folder is inside them.
-  // The session folder alone never makes a command protected (17 Nov 2026).
-  const archiveSource = !structured ? literalArchiveSource(commandText, shell) : null;
-  // 21 Nov 2026 (lane B, stage 1.7): a protected name counts only inside the same statement as the
-  // deleting or moving word. Before this, a search of Backups and an unrelated `Remove-Item` elsewhere in
-  // the command were blocked together. Structured tools and the tool's own folder keep the whole-text rule.
-  if (toolCwd && anyLine(toolCwd, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
-  // 26 Nov 2026 (Josh's yes, lane C1 + PR #121 Codex P2 fix): check each `git apply`/`git am` diff entry's
-  // own header and deletion/rename lines together so unrelated patch-body text in another entry cannot trigger a false block.
-  if (!structured && /git\s+(?:apply|am)\b/.test(gitNormalised)) {
-    let curHeader = '';
-    for (const ln of lines(scanForStructure)) {
-      if (/^diff\s+--git\s+/i.test(ln)) { curHeader = ln; continue; }
-      if (/^(?:---\s+a\/|\+\+\+\s+b\/)/.test(ln)) { curHeader += '\n' + ln; continue; }
-      if (/^\s*(?:deleted file mode|rename (?:from|to))\s/.test(ln) && PROTECTED.test(curHeader + '\n' + ln)) {
-        return PROTECTED_REASON + OVERRIDE_NOTE;
+    let scan = commandText;
+    if (!structured) {
+      scan = perLine(scan, line => line.replace(/^\s*#.*$/, ''));
+      scan = stripProse(scan, shell);
+    }
+    // These are executable source fragments, so do not pass them through prose stripping.
+    scan += '\n' + executable;
+    // The structural checks need git's own -C folder, so they read the text before option normalising.
+    const scanForStructure = scan;
+    scan = perLine(scan, line => line.replace(GIT_OPTIONS, 'git '));
+    const gitNormalised = scan;
+    for (const [re, to] of REVERSIBLE) {
+      if (re.source.includes('restore') && scan.includes('--worktree')) continue;
+      scan = perLine(scan, line => line.replace(re, to));
+    }
+    if (!anyLine(scan, DESTRUCTIVE) && !(structured && anyLine(scan, STRUCTURED_DESTRUCTIVE))) return null;
+
+    if (anyLine(gitNormalised, WORKTREE_GIT)) return WORKTREE_REASON + OVERRIDE_NOTE;
+    // Protected roots count when the command names them or the tool's own folder is inside them.
+    // The session folder alone never makes a command protected (17 Nov 2026).
+    const archiveSource = !structured ? literalArchiveSource(commandText, shell) : null;
+    // 21 Nov 2026 (lane B, stage 1.7): a protected name counts only inside the same statement as the
+    // deleting or moving word. Before this, a search of Backups and an unrelated `Remove-Item` elsewhere in
+    // the command were blocked together. Structured tools and the tool's own folder keep the whole-text rule.
+    if (toolCwd && anyLine(toolCwd, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
+    // 26 Nov 2026 (Josh's yes, lane C1 + PR #121 Codex P2 fix): check each `git apply`/`git am` diff entry's
+    // own header and deletion/rename lines together so unrelated patch-body text in another entry cannot trigger a false block.
+    if (!structured && /git\s+(?:apply|am)\b/.test(gitNormalised)) {
+      let curHeader = '';
+      for (const ln of lines(scanForStructure)) {
+        if (/^diff\s+--git\s+/i.test(ln)) { curHeader = ln; continue; }
+        if (/^(?:---\s+a\/|\+\+\+\s+b\/)/.test(ln)) { curHeader += '\n' + ln; continue; }
+        if (/^\s*(?:deleted file mode|rename (?:from|to))\s/.test(ln) && PROTECTED.test(curHeader + '\n' + ln)) {
+          return PROTECTED_REASON + OVERRIDE_NOTE;
+        }
       }
     }
-  }
-  if (structured || archiveSource !== null) {
-    const named = [archiveSource ?? commandText, archiveSource ?? gitNormalised].join('\n');
-    if (anyLine(named, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
-  } else if (namedProtectedDecision(scanForStructure, shell, toolCwd.split('\n')[0] || sessionCwd)) {
-    return PROTECTED_REASON + OVERRIDE_NOTE;
-  }
-  // Relative paths resolve against the tool's folder, else the session folder.
-  const base = toolCwd.split('\n')[0] || sessionCwd;
-  if (structured) {
-    for (const value of stringValues(rawToolInput)) {
-      const deny = targetDecision(value, base);
-      if (deny) return deny + OVERRIDE_NOTE;
+    if (structured || archiveSource !== null) {
+      const named = [archiveSource ?? commandText, archiveSource ?? gitNormalised].join('\n');
+      if (anyLine(named, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
+    } else if (namedProtectedDecision(scanForStructure, shell, toolCwd.split('\n')[0] || sessionCwd)) {
+      return PROTECTED_REASON + OVERRIDE_NOTE;
     }
-    return null;
+    // Relative paths resolve against the tool's folder, else the session folder.
+    const base = toolCwd.split('\n')[0] || sessionCwd;
+    if (structured) {
+      for (const value of stringValues(rawToolInput)) {
+        const deny = targetDecision(value, base);
+        if (deny) return deny + OVERRIDE_NOTE;
+      }
+      return null;
+    }
+    // Only this proven one-command archive drops its new destination from deletion targets.
+    // Source/checkouts still go through the same structural checks; other guards see the original.
+    const deny = archiveSource === null
+      ? structuralDecision(scanForStructure, base, shell, 0)
+      : targetDecision(archiveSource, base);
+    return deny ? deny + OVERRIDE_NOTE : null;
+  };
+
+  const reason = computeReason();
+  if (!reason) return null;
+  if (hasOverride) {
+    return { decision: overrideMode === 'ask' ? 'ask' : 'deny', reason };
   }
-  // Only this proven one-command archive drops its new destination from deletion targets.
-  // Source/checkouts still go through the same structural checks; other guards see the original.
-  const deny = archiveSource === null
-    ? structuralDecision(scanForStructure, base, shell, 0)
-    : targetDecision(archiveSource, base);
-  return deny ? deny + OVERRIDE_NOTE : null;
+  return reason;
 }
 
 // ---- Statement-level protected-root check (21 Nov 2026, lane B) ----------------------------------
@@ -751,11 +762,37 @@ function structuralDecision(text, base, shell, depth) {
   return null;
 }
 
+function realPathFor(p) {
+  if (!p) return null;
+  const norm = s => s.replaceAll('\\', '/').replace(/\/+$/, '');
+  try {
+    return norm(realpathSync(p));
+  } catch {
+    let cur = p;
+    const tail = [];
+    for (let i = 0; i < 32; i++) {
+      const parent = path.posix.dirname(cur);
+      if (!parent || parent === cur) break;
+      tail.unshift(path.posix.basename(cur));
+      cur = parent;
+      try {
+        const base = norm(realpathSync(cur));
+        return base ? `${base}/${tail.join('/')}` : null;
+      } catch {}
+    }
+    return null;
+  }
+}
+
 function targetDecision(candidate, cwd) {
   const p = absolutePath(candidate, cwd)?.replace(/\/+$/, '');
+  const realP = realPathFor(p);
   // A relative target (`cd D:/secrets && rm a.txt`) is checked after it is resolved, too.
   if (p && (TARGET_ONLY.test(p) || PROTECTED.test(p))) return PROTECTED_REASON;
-  return isCheckoutRoot(candidate, cwd) ? WORKTREE_REASON : null;
+  if (realP && realP !== p && (TARGET_ONLY.test(realP) || PROTECTED.test(realP))) return PROTECTED_REASON;
+  if (isCheckoutRoot(candidate, cwd)) return WORKTREE_REASON;
+  if (realP && realP !== p && isCheckoutRoot(realP, cwd)) return WORKTREE_REASON;
+  return null;
 }
 
 function literalArchiveSource(command, shell) {

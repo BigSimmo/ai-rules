@@ -1,0 +1,79 @@
+{
+  "name": "prompt-perfector",
+  "version": "2.0.0",
+  "description": "Deterministic zero-LLM complexity-gated prompt optimization across shared agents",
+  "skill": {
+    "name": "prompt-perfector",
+    "source": "skills/prompt-perfector/SKILL.md",
+    "targets": [
+      ".agents/skills/prompt-perfector/SKILL.md",
+      ".claude/skills/prompt-perfector/SKILL.md",
+      ".gemini/config/skills/prompt-perfector/SKILL.md",
+      ".grok/skills/prompt-perfector/SKILL.md",
+      "hermes-cloud-mirror/skills/prompt-perfector/SKILL.md"
+    ]
+  },
+  "hook": {
+    "id": "prompt-perfector",
+    "source": "hooks-src/prompt-perfector.mjs",
+    "timeout": 10,
+    "hosts": {
+      "antigravity": {
+        "event": "PreInvocation",
+        "config": ".gemini/config/hooks.json"
+      },
+      "codex": {
+        "event": "UserPromptSubmit",
+        "config": ".codex/hooks.json"
+      },
+      "claude": {
+        "event": "UserPromptSubmit",
+        "config": ".claude/settings.json"
+      }
+    }
+  },
+  "hermes_plugin": {
+    "name": "prompt-perfector",
+    "source_dir": "plugins/hermes/prompt-perfector",
+    "local_target": "AppData/Local/hermes/plugins/prompt-perfector",
+    "cloud_mirror_target": "hermes-cloud-mirror/plugins/prompt-perfector",
+    "config_yaml": "AppData/Local/hermes/config.yaml"
+  },
+  "disabled_hermes_profiles": [
+    {
+      "name": "joshmail",
+      "plugin_target": "AppData/Local/hermes/profiles/joshmail/plugins/prompt-perfector",
+      "config_yaml": "AppData/Local/hermes/profiles/joshmail/config.yaml"
+    },
+    {
+      "name": "questions",
+      "plugin_target": "AppData/Local/hermes/profiles/questions/plugins/prompt-perfector",
+      "config_yaml": "AppData/Local/hermes/profiles/questions/config.yaml"
+    }
+  ],
+  "extra_files": [
+    {
+      "source": "rules/markdown/prompt-perfector-fallback.md",
+      "target": ".grok/rules/prompt-perfector.md"
+    }
+  ],
+  "parity_files": [
+    {
+      "source": "rules/prompt-perfector-gate.json",
+      "target": "plugins/hermes/prompt-perfector/gate.json"
+    }
+  ],
+  "markdown_blocks": [
+    {
+      "id": "prompt-perfector",
+      "source": "rules/markdown/prompt-perfector-fallback.md",
+      "target": ".copilot/copilot-instructions.md"
+    }
+  ],
+  "forbidden_markdown_blocks": [
+    {
+      "id": "prompt-perfector",
+      "target": ".gemini/GEMINI.md"
+    }
+  ]
+}

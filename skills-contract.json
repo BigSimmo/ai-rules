@@ -8,7 +8,6 @@
       "targets": [
         ".agents/skills/supermemory-context/SKILL.md",
         ".claude/skills/supermemory-context/SKILL.md",
-        ".codex/skills/supermemory-context/SKILL.md",
         ".gemini/config/skills/supermemory-context/SKILL.md",
         ".grok/skills/supermemory-context/SKILL.md"
       ],
@@ -34,7 +33,6 @@
         ".claude/skills/remember/SKILL.md",
         ".gemini/config/skills/remember/SKILL.md",
         ".grok/skills/remember/SKILL.md",
-        "AppData/Local/hermes/skills/remember/SKILL.md",
         "hermes-cloud-mirror/skills/remember/SKILL.md"
       ],
       "known_previous_sha256": [
@@ -72,7 +70,6 @@
         ".codex/skills/remember/references/batch-export-runner.md",
         ".gemini/config/skills/remember/references/batch-export-runner.md",
         ".grok/skills/remember/references/batch-export-runner.md",
-        "AppData/Local/hermes/skills/remember/references/batch-export-runner.md",
         "hermes-cloud-mirror/skills/remember/references/batch-export-runner.md"
       ],
       "known_previous_sha256": [
@@ -97,7 +94,6 @@
       "targets": [
         ".agents/skills/paperclip-handoff/SKILL.md",
         ".claude/skills/paperclip-handoff/SKILL.md",
-        ".codex/skills/paperclip-handoff/SKILL.md",
         ".gemini/config/skills/paperclip-handoff/SKILL.md",
         ".grok/skills/paperclip-handoff/SKILL.md"
       ],
@@ -111,7 +107,6 @@
       "targets": [
         ".agents/skills/smart-agent-allocation/SKILL.md",
         ".claude/skills/smart-agent-allocation/SKILL.md",
-        ".codex/skills/smart-agent-allocation/SKILL.md",
         ".gemini/config/skills/smart-agent-allocation/SKILL.md",
         ".grok/skills/smart-agent-allocation/SKILL.md"
       ],
@@ -125,10 +120,8 @@
       "targets": [
         ".agents/skills/adversarial-review/SKILL.md",
         ".claude/skills/adversarial-review/SKILL.md",
-        ".codex/skills/adversarial-review/SKILL.md",
         ".gemini/config/skills/adversarial-review/SKILL.md",
         ".grok/skills/adversarial-review/SKILL.md",
-        "AppData/Local/hermes/skills/adversarial-review/SKILL.md",
         "hermes-cloud-mirror/skills/adversarial-review/SKILL.md"
       ],
       "known_previous_sha256": []
@@ -139,11 +132,21 @@
       "targets": [
         ".agents/skills/auto-capabilities/SKILL.md",
         ".claude/skills/auto-capabilities/SKILL.md",
-        ".codex/skills/auto-capabilities/SKILL.md",
         ".gemini/config/skills/auto-capabilities/SKILL.md",
         ".grok/skills/auto-capabilities/SKILL.md",
-        "AppData/Local/hermes/skills/auto-capabilities/SKILL.md",
         "hermes-cloud-mirror/skills/auto-capabilities/SKILL.md"
+      ],
+      "known_previous_sha256": []
+    },
+    {
+      "name": "prompt-perfector",
+      "source": "skills/prompt-perfector/SKILL.md",
+      "targets": [
+        ".agents/skills/prompt-perfector/SKILL.md",
+        ".claude/skills/prompt-perfector/SKILL.md",
+        ".gemini/config/skills/prompt-perfector/SKILL.md",
+        ".grok/skills/prompt-perfector/SKILL.md",
+        "hermes-cloud-mirror/skills/prompt-perfector/SKILL.md"
       ],
       "known_previous_sha256": []
     }
