@@ -146,7 +146,7 @@ const cases = [
   ['deny', 'mcp__plugin_desktop-commander_desktop-commander__move_file', { source: `${WT}/Ward-Flow`, destination: 'D:/tmp/x' }, PLAIN, 'MCP move of a worktree'],
   ['allow', 'mcp__plugin_desktop-commander_desktop-commander__move_file', { source: `${WT}/Ward-Flow/x`, destination: `${WT}/Ward-Flow/y` }, PLAIN, 'MCP move of a file inside a worktree'],
   ['deny', 'Bash', { command: 'git push origin main' }, WARD, 'Ward publication boundary'],
-  ['allow', 'Agent', { description: 'x', prompt: 'y' }, WARD, 'model omission is outside the global hard-line guard (Claude only)', ['claude']],
+  ['deny', 'Agent', { description: 'x', prompt: 'y' }, WARD, 'model omission blocked via assessModel on Claude Agent calls', ['claude']],
   ['allow', 'Agent', { description: 'x', prompt: 'y', model: 'sonnet' }, WARD, 'subagent with a model'],
   ['allow', 'Bash', { command: `CLAUDE_ALLOW_PROTECTED_DELETE=1 rm -rf ${WT}/x` }, PLAIN, 'approved override as first token'],
   ['allow', 'PowerShell', { command: `$env:CLAUDE_ALLOW_PROTECTED_DELETE=1; Remove-Item -Recurse ${WT}\\x` }, PLAIN, 'approved PowerShell override as first statement'],

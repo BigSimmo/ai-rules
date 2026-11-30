@@ -257,8 +257,8 @@ function boundaryInput(payload,host) {
   const input=value&&typeof value==='object'&&!Array.isArray(value)?value:{};
   // Only known shell adapters are normalized. Arbitrary MCP source and outer functions.exec
   // are not shell commands; native nested-tool dispatch must be verified separately.
-  const desktop = /^mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__start_process$/.test(tool);
-  const windows = tool === 'mcp__Windows-MCP__PowerShell';
+  const desktop = /^mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__(?:start_process|interact_with_process)$/.test(tool);
+  const windows = tool === 'mcp__Windows-MCP__PowerShell' || tool === 'mcp__Windows-MCP__Shell';
   const shell=['Bash','PowerShell','run_terminal_command'].includes(tool)||(host==='codex'&&['exec_command','functions.exec_command'].includes(tool))||desktop||windows;
   const source=shell?executionCommandInput(input).command:'';
   const shellKind=inspectionShellKind(tool,input);

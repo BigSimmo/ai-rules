@@ -1,36 +1,77 @@
 #!/usr/bin/env node
 // Canonical shared-guard adapter for agents whose hooks speak another dialect.
 //   node shared-guard-adapter.mjs hermes       Hermes local pre_tool_call  -> {"action":"block"} + exit 2
-//   node shared-guard-adapter.mjs antigravity  Antigravity PreToolUse      -> {"decision":"deny"} + exit 2 (or "ask" + exit 0 for soft guard-file edits)
+//   node shared-guard-adapter.mjs antigravity  Antigravity PreToolUse      -> {"decision":"deny"} + exit 2 (or "ask" + exit 0)
+//   node shared-guard-adapter.mjs grok         Grok CLI PreToolUse         -> {"decision":"deny"} + exit 2 (or "ask" + exit 0)
+//   node shared-guard-adapter.mjs gemini       Gemini CLI BeforeTool       -> {"decision":"deny"} + exit 2 / {"decision":"allow"} + exit 0 (no ask)
 //   node shared-guard-adapter.mjs openclaw     OpenClaw pre_tool_call      -> {"action":"block"} + exit 2
-// Runs protect-ward-flow.mjs + gateway-guard.mjs + ward-host-hooks.mjs in-process, failing closed on error.
-import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync } from 'node:fs';
-import { createRequire } from 'node:module';
+// Runs protect-ward-flow.mjs + gateway-guard.mjs + browser-secret-guard.mjs + ward-host-hooks.mjs in-process, failing closed on error.
+import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync, openSync, closeSync, unlinkSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
-const require = createRequire(import.meta.url);
-const path = require('node:path');
-const os = require('node:os');
-
-const HOST = ['antigravity', 'openclaw'].includes(process.argv[2]) ? process.argv[2] : 'hermes';
-const AI_RULES = process.env.LANE_Q_AI_RULES_URL || new URL('./', import.meta.url).href;
+const HOST = ['antigravity', 'grok', 'openclaw', 'gemini'].includes(process.argv[2]) ? process.argv[2] : 'hermes';
 const CRASH = 'BLOCKED: the shared safety guard failed before it could check this command, so it was refused. Nothing was run. Tell Josh the guard needs repair; do not retry, disable or bypass it.';
 const LOG_LIMIT = 512 * 1024;
 const TRIPWIRE_CONTROL_RE = /tripwire baseline or pause|guard-tripwire\.ps1\s+-(?:Accept|Init|PauseHours)/i;
+const CAN_ASK = HOST === 'antigravity' || HOST === 'grok';
 
 function defaultLogTargets() {
   const home = os.homedir();
   const hostDefault = HOST === 'antigravity'
     ? path.join(home, '.gemini', 'config', 'hooks', 'shared-guard.log')
-    : HOST === 'hermes'
-      ? path.join(home, 'AppData', 'Local', 'hermes', 'agent-hooks', 'shared-guard.log')
-      : null;
+    : HOST === 'gemini'
+      ? path.join(home, '.gemini', 'shared-guard.log')
+      : HOST === 'grok'
+        ? path.join(home, '.grok', 'hooks', 'shared-guard.log')
+        : HOST === 'hermes'
+          ? path.join(home, 'AppData', 'Local', 'hermes', 'agent-hooks', 'shared-guard.log')
+          : null;
   return [process.env.SHARED_GUARD_LOG, hostDefault, path.join(os.tmpdir(), 'shared-guard.log')].filter(Boolean);
 }
 
+// Lock/EPERM-safe log rotation for concurrent Windows runs: never throws, never fails closed,
+// uses an exclusive lockfile so only one process rotates at a time and skips quietly on contention.
 function rotateIfLarge(target) {
+  let size = 0;
   try {
-    if (statSync(target).size > LOG_LIMIT) renameSync(target, String(target) + '.1');
-  } catch {}
+    size = statSync(target).size;
+  } catch {
+    return;
+  }
+  if (size <= LOG_LIMIT) return;
+
+  const lockPath = `${target}.rotate.lock`;
+  let lockFd = null;
+  try {
+    // Reap stale lock older than 10s so a crashed rotator never blocks future rotation.
+    try {
+      const lockStat = statSync(lockPath);
+      if (Date.now() - lockStat.mtimeMs > 10_000) unlinkSync(lockPath);
+    } catch {}
+    lockFd = openSync(lockPath, 'wx');
+  } catch {
+    // Another concurrent process is rotating right now; skip rotation safely.
+    return;
+  }
+
+  try {
+    // Re-check size after acquiring the lock.
+    if (statSync(target).size > LOG_LIMIT) {
+      const backup = `${target}.1`;
+      try { unlinkSync(backup); } catch {}
+      try {
+        renameSync(target, backup);
+      } catch {
+        // On Windows, EPERM/EBUSY when another process holds an append handle is non-fatal; skip rotation.
+      }
+    }
+  } catch {
+    // Best-effort only.
+  } finally {
+    try { if (lockFd !== null) closeSync(lockFd); } catch {}
+    try { unlinkSync(lockPath); } catch {}
+  }
 }
 
 let tool = '?';
@@ -42,27 +83,64 @@ const receipt = decision => {
       rotateIfLarge(target);
       appendFileSync(target, line);
       return;
-    } catch {}
+    } catch {
+      // Transient Windows EBUSY/EPERM during rotation: retry once, else try next fallback target.
+      try {
+        appendFileSync(target, line);
+        return;
+      } catch {}
+    }
   }
 };
 
 const refuse = (message, code = 2) => {
   receipt('refuse');
   try { process.stderr.write(message + '\n'); } catch {}
-  process.stdout.write(JSON.stringify(HOST !== 'antigravity' ? { action: 'block', message } : { decision: 'deny', reason: message }) + '\n');
+  const body = (HOST === 'antigravity' || HOST === 'grok' || HOST === 'gemini')
+    ? { decision: 'deny', reason: message }
+    : { action: 'block', message };
+  process.stdout.write(JSON.stringify(body) + '\n');
   process.exitCode = code;
 };
 
-const askAntigravity = reason => {
+const askHost = reason => {
   receipt('ask');
   process.stdout.write(JSON.stringify({ decision: 'ask', reason }) + '\n');
   process.exitCode = 0;
 };
 
-function commandOf(payload) {
+const allowHost = (tag = 'allow') => {
+  receipt(tag);
+  if (HOST === 'gemini') {
+    process.stdout.write(JSON.stringify({ decision: 'allow' }) + '\n');
+  }
+  process.exitCode = 0;
+};
+
+const FILE_TOOL_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|search_replace|hashline_edit)$/i;
+
+function inputOf(payload) {
   const call = payload.toolCall && typeof payload.toolCall === 'object' ? payload.toolCall : {};
-  const input = [payload.tool_input, call.args, payload.args].find(v => v && typeof v === 'object') || {};
+  return [payload.tool_input, payload.toolInput, call.args, payload.args].find(v => v && typeof v === 'object') || {};
+}
+
+function commandOf(payload) {
+  const input = inputOf(payload);
   return [input.command, input.CommandLine, input.commandLine, input.cmd, input.code, input.script].find(v => typeof v === 'string');
+}
+
+function fileTargetOf(payload) {
+  const input = inputOf(payload);
+  return [input.TargetFile, input.target_file, input.Path, input.file_path, input.notebook_path, input.path, input.file].find(v => typeof v === 'string');
+}
+
+function normalizedAbs(target, cwd) {
+  try {
+    const resolved = path.isAbsolute(target) ? path.resolve(target) : path.resolve(cwd || process.cwd(), target);
+    return resolved.replaceAll('\\', '/');
+  } catch {
+    return String(target || '').replaceAll('\\', '/');
+  }
 }
 
 try {
@@ -72,24 +150,70 @@ try {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     refuse('BLOCKED: malformed hook payload; the shared guard refused it.');
   } else {
-    tool = String(payload.tool_name ?? payload.toolCall?.name ?? payload.toolName ?? '?').replace(/\s+/g, '_').slice(0, 60);
+    const rawTool = String(payload.tool_name ?? payload.toolCall?.name ?? payload.toolName ?? '?').replace(/^functions\./, '');
+    tool = rawTool.replace(/\s+/g, '_').slice(0, 60);
+    const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd].find(v => typeof v === 'string');
     const command = commandOf(payload);
-    if (!command) receipt('pass-no-command');
-    if (command) {
-      const [{ protectDecision, guardFileDecision }, { gatewayDecision }, { assessBoundary }] = await Promise.all([
-        import(AI_RULES + 'protect-ward-flow.mjs'),
-        import(AI_RULES + 'gateway-guard.mjs'),
-        import(AI_RULES + 'ward-host-hooks.mjs'),
-      ]);
-      const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd].find(v => typeof v === 'string');
+    const targetFile = FILE_TOOL_RE.test(rawTool) ? fileTargetOf(payload) : null;
+
+    if (!command && targetFile) {
       let denyReason = null;
       let askReason = null;
+      const abs = normalizedAbs(targetFile, cwd);
+      if (/^d:\/secrets(?:\/|$)/i.test(abs)) {
+        denyReason = `BLOCKED: editing or writing inside D:/secrets (${abs}) is forbidden without Josh's explicit approval.`;
+      } else if (/\/hermes\/healthwa\/permissions\.md$/i.test(abs)) {
+        denyReason = `BLOCKED: ${abs} is Josh's canonical WA Health permissions boundary and must not be modified by an agent.`;
+      } else {
+        const { guardFileDecision } = await import('./protect-ward-flow.mjs');
+        const gf = guardFileDecision(JSON.stringify({ tool_name: rawTool, tool_input: { file_path: targetFile }, cwd }));
+        if (gf?.reason) {
+          if (TRIPWIRE_CONTROL_RE.test(gf.reason) || HOST !== 'antigravity') {
+            denyReason = gf.reason.replace(
+              'Guard files change only',
+              'This agent cannot ask from a hook, so this is refused. Tell Josh what you wanted to change. Guard files change only',
+            );
+          } else {
+            askReason = gf.reason;
+          }
+        }
+      }
+      if (denyReason) refuse(denyReason);
+      else if (askReason) askHost(askReason);
+      else allowHost('allow-file');
+    } else if (!command) {
+      const { browserGuardDecision } = await import('./browser-secret-guard.mjs');
+      const browserHit = browserGuardDecision(payload, { canAsk: CAN_ASK });
+      if (browserHit) {
+        if (browserHit.decision === 'ask' && CAN_ASK) askHost(browserHit.reason);
+        else refuse(browserHit.reason);
+      } else {
+        allowHost('allow-mcp');
+      }
+    } else {
+      let denyReason = null;
+      let askReason = null;
+      const { protectDecision, guardFileDecision } = await import('./protect-ward-flow.mjs');
+      const { browserGuardDecision } = await import('./browser-secret-guard.mjs');
+      const needGateway = /hermes|hermes_gateway|stop-process|taskkill|kill|spps/i.test(command);
+      const needBoundary = /\bpush\b|\bgh\b|railway|supabase/i.test(command);
+      const { gatewayDecision } = needGateway ? await import('./gateway-guard.mjs') : { gatewayDecision: null };
+      const { assessBoundary } = needBoundary ? await import('./ward-host-hooks.mjs') : { assessBoundary: null };
+
       // The command may run in PowerShell or Git Bash on Windows: check both grammars.
       for (const tool_name of ['PowerShell', 'Bash']) {
         const shaped = { hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, cwd, session_id: String(payload.session_id ?? HOST) };
         const rawShaped = JSON.stringify(shaped);
-        denyReason = protectDecision(rawShaped) || gatewayDecision(rawShaped) || null;
+        const browserHit = browserGuardDecision(rawShaped, { canAsk: CAN_ASK });
+        denyReason = protectDecision(rawShaped)
+          || (gatewayDecision ? gatewayDecision(rawShaped) : null)
+          || (browserHit?.decision === 'deny' ? browserHit.reason : null)
+          || null;
         if (denyReason) break;
+        if (browserHit?.decision === 'ask') {
+          if (CAN_ASK) askReason ??= browserHit.reason;
+          else { denyReason = browserHit.reason; break; }
+        }
         const gf = guardFileDecision(rawShaped);
         if (gf?.reason) {
           if (TRIPWIRE_CONTROL_RE.test(gf.reason) || HOST !== 'antigravity') {
@@ -101,14 +225,14 @@ try {
           }
           askReason ??= gf.reason;
         }
-        if (/\bpush\b|\bgh\b|railway|supabase/i.test(command)) {
+        if (assessBoundary) {
           denyReason = assessBoundary(shaped, 'codex', {}) || null;
           if (denyReason) break;
         }
       }
       if (denyReason) refuse(denyReason);
-      else if (askReason) askAntigravity(askReason);
-      else receipt('allow');
+      else if (askReason) askHost(askReason);
+      else allowHost('allow');
     }
   }
 } catch (error) {

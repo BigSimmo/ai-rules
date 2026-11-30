@@ -486,14 +486,16 @@ const HOME_FWD = () => homedir().replaceAll('\\', '/');
 const GUARD_LIST_FILE = () => `${HOME_FWD()}/Backups/claude-work/agent-estate/tripwire/guards.json`;
 const GUARD_DIRS = () => [`${HOME_FWD()}/.claude/hooks`, `${HOME_FWD()}/.codex/hooks`,
   `${HOME_FWD()}/Backups/claude-work/agent-estate/tripwire`];
-const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/config.toml', 'ai-rules/core.md',
-  'ai-rules/global-rules.md', 'ai-rules/sync.sh', 'ai-rules/run-ward-shell-hook.mjs',
+const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/config.toml', '.codex/browser/config.toml',
+  'ai-rules/core.md', 'ai-rules/global-rules.md', 'ai-rules/sync.sh', 'ai-rules/run-ward-shell-hook.mjs',
   'ai-rules/ward-host-hooks.mjs', 'ai-rules/protect-ward-flow.mjs', 'ai-rules/shared-guard-adapter.mjs',
+  'ai-rules/browser-secret-guard.mjs', 'ai-rules/sensitive-patterns.json',
   'ai-rules/hermes-mail-guard-adapter.mjs', 'ai-rules/guard-tripwire.ps1',
-  'ai-rules/daily-rules-check.ps1', '.gemini/config/config.json', '.openclaw-windows-browser/openclaw.json',
+  'ai-rules/daily-rules-check.ps1', '.gemini/settings.json', '.gemini/config/config.json',
+  '.grok/hooks/supermemory.json', '.grok/hooks/supermemory_hook.py', '.openclaw-windows-browser/openclaw.json',
   'AppData/Local/hermes/config.yaml', 'AppData/Local/hermes/hermes-agent/tools/file_tools_write_guards.py'];
 // Distinctive guard file names, recognised in a shell command even without a folder.
-const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|guard-tripwire\.ps1|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|global-rules\.md)(?=$|[\s"';)|&])/i;
+const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|global-rules\.md)(?=$|[\s"';)|&])/i;
 let guardSetCache;
 export function guardPaths() {
   if (guardSetCache) return guardSetCache;
@@ -520,7 +522,7 @@ function isBackupsOverwrite(p) {
       !/\/[^/]*(?:snapshot|evidence|fixture|live-test|tripwire|good|quarantine|prepared|backup)[^/]*\//i.test(n.replace(/^.*?\/agent-estate/i, ''))) return false;
   try { return statSync(n).isFile(); } catch { return false; }
 }
-const FILE_TOOLS = /^(?:Write|Edit|MultiEdit|NotebookEdit)$/;
+const FILE_TOOLS = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|search_replace|hashline_edit)$/i;
 // Write targets in a shell statement: what a redirect, copy, move, rename, delete or in-place edit would
 // change. Copying FROM a guard file, or running or reading one, is not a change.
 const COPIERS = new Set(['cp', 'copy', 'copy-item', 'cpi', 'robocopy', 'xcopy', 'install']);
@@ -631,11 +633,11 @@ export function guardFileDecision(raw) {
   const input = payload.tool_input ?? payload.toolInput;
   const cwd = typeof payload.cwd === 'string' ? payload.cwd : null;
   if (FILE_TOOLS.test(tool) && input && typeof input === 'object') {
-    const target = input.file_path ?? input.notebook_path ?? input.path;
+    const target = input.TargetFile ?? input.target_file ?? input.Path ?? input.file_path ?? input.notebook_path ?? input.path ?? input.file;
     if (typeof target !== 'string') return null;
     const abs = absolutePath(target, cwd) ?? target;
     if (isGuardPath(abs)) return { reason: GUARD_REASON(abs) };
-    if (tool === 'Write' && isBackupsOverwrite(abs)) return { reason: BACKUPS_WRITE_REASON(abs) };
+    if (/^(?:write|write_file|write_to_file)$/i.test(tool) && isBackupsOverwrite(abs)) return { reason: BACKUPS_WRITE_REASON(abs) };
     return null;
   }
   if (tool === 'apply_patch') {
