@@ -6,12 +6,12 @@ Moved verbatim from `README.md` on 4 October 2026. Dated records of what was ins
 
 The shared core is now in `~/.gemini/GEMINI.md` for both Gemini CLI and Antigravity;
 `~/.gemini/config/GEMINI.md` keeps Antigravity's own protection rules without a duplicate core.
-OpenCode uses `~/.config/opencode/AGENTS.md`, preventing the Claude-global fallback from
+OpenCode formerly used `~/.config/opencode/AGENTS.md` (retired), preventing the Claude-global fallback from
 loading Claude-specific models/hooks. GitHub Copilot CLI uses `~/.copilot/copilot-instructions.md`.
 The unscoped sync checks these six hosts plus the Antigravity reference and Codex subagent block.
 Codex's `config.toml` custom instruction string is a short routing note, not a repeated rule list.
 
-See [review and decisions](archive/review-2026-10-01.md) and [complete source crosswalk](rule-crosswalk-2026-10-01.csv).
+See [review and decisions](archive/review-2026-10-01.md) and [complete source crosswalk](archive/rule-crosswalk-2026-10-01.csv).
 [Cursor paste text](cursor-user-rules.txt) is a generated delivery snapshot, not a live synced Cursor
 setting. In Cursor use Customize → Rules → User Rules and verify a fresh Agent chat. Refresh that
 snapshot from `core.md` before a future paste. VS Code's installed Codex extension uses Codex rules;
