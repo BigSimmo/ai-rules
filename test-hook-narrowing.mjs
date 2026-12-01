@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { protectDecision } from './protect-ward-flow.mjs';
+import { gatewayDecision } from './gateway-guard.mjs';
 import { assessBoundary } from './ward-host-hooks.mjs';
 
 const hook = fileURLToPath(new URL('./run-ward-shell-hook.mjs', import.meta.url));
@@ -98,6 +99,8 @@ test('protected roots stay blocked by name, never by session folder alone', () =
   assert.equal(guard('rm a.env', 'D:/secrets'), 'deny', 'relative target resolved into D:/secrets');
   assert.equal(guard('rm tmp-output.txt', profileRules), 'allow', 'ordinary file in ai-rules');
   assert.equal(guard(`cd "${profileRules}" && rm tmp-output.txt`), 'allow', 'cd into ai-rules is not a target');
+  assert.equal(guard('for d in C:/Users/joshs/Backups; do echo done; rm -rf "$d"; done'), 'deny', 'echo done does not pop loopStack early');
+  assert.equal(guard('for d in C:/Users/joshs/Backups; do echo \\; done; rm -rf "$d"; done'), 'deny', 'escaped semicolon + done does not pop loopStack early');
 });
 
 // ---- deletion guard: git state -----------------------------------------------------------------
@@ -186,4 +189,26 @@ test('the configured Claude hook command gives the same answers end to end', t =
   assert.equal(run('git push origin main', repo), 'deny');
   assert.equal(run('git push --force origin feature/x', repo), 'deny');
   assert.equal(run('supabase db push', repo), 'deny');
+});
+
+test('gateway guard keeps PowerShell pipeline across newline after |', () => {
+  assert.ok(gatewayDecision(JSON.stringify({ tool_name: 'PowerShell', tool_input: { command: 'Get-Process hermes |\nStop-Process' } })));
+  assert.ok(gatewayDecision(JSON.stringify({ tool_name: 'PowerShell', tool_input: { command: 'Get-Process hermes |\r\n  Stop-Process' } })));
+  assert.equal(gatewayDecision(JSON.stringify({ tool_name: 'PowerShell', tool_input: { command: 'Get-Process hermes\nGet-Process other | Stop-Process' } })), null);
+});
+
+test('git -C does not establish cwd for a subsequent gh pr merge target', () => {
+  const identity = d => d === 'D:/Repos/safe'
+    ? { ward: false, known: true, repository: 'Other/Safe' }
+    : { ward: false, known: false };
+  assert.ok(assessBoundary({
+    tool_name: 'Bash',
+    tool_input: { command: 'git -C D:/Repos/safe status && gh pr merge 12 # ward-flow' },
+    cwd: 'C:/unverified',
+  }, 'claude', { identity, environment: {} }));
+  assert.equal(assessBoundary({
+    tool_name: 'Bash',
+    tool_input: { command: 'cd D:/Repos/safe && gh pr merge 12 # ward-flow' },
+    cwd: 'C:/unverified',
+  }, 'claude', { identity, environment: {} }), null);
 });

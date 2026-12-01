@@ -19,18 +19,24 @@ function gatewayPid() {
   try { const m = readFileSync(PID_FILE, 'utf8').match(/\d{2,}/); return m ? m[0] : null; } catch { return null; }
 }
 
-// Split into simple statements on ; & | && || newlines, outside quotes.
-function statements(text) {
-  const out = []; let cur = ''; let q = null;
+// Split into statement sequences (; & && || newlines), and within each statement split pipeline stages on single |.
+function splitPipelines(text) {
+  const stmts = [];
+  let pipe = [], cur = '', q = null;
+  const pushStage = () => { if (cur.trim()) pipe.push(cur.trim()); cur = ''; };
+  const endStmt = () => { pushStage(); if (pipe.length) stmts.push(pipe); pipe = []; };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (q) { cur += c; if (c === q) q = null; continue; }
     if (c === '"' || c === "'") { q = c; cur += c; continue; }
-    if (c === ';' || c === '&' || c === '|' || c === '\n' || c === '\r') { if (cur.trim()) out.push(cur.trim()); cur = ''; continue; }
+    if (c === '|' && text[i + 1] !== '|' && text[i - 1] !== '|') { pushStage(); continue; }
+    if (c === '|' && text[i + 1] === '|') { endStmt(); i++; continue; }
+    if ((c === '\n' || c === '\r') && pipe.length && !cur.trim()) continue;
+    if (c === ';' || c === '&' || c === '\n' || c === '\r') { endStmt(); continue; }
     cur += c;
   }
-  if (cur.trim()) out.push(cur.trim());
-  return out;
+  endStmt();
+  return stmts;
 }
 function words(stmt) {
   return (stmt.match(/"[^"]*"|'[^']*'|\S+/g) ?? []);
@@ -71,11 +77,13 @@ function stmtRefused(stmt, pid, depth) {
 }
 
 function refused(text, pid, depth = 0) {
-  const parts = statements(text);
-  if (parts.some(s => stmtRefused(s, pid, depth))) return true;
-  // `Get-Process hermes | Stop-Process`: a hermes process lookup followed by a bare stop (lane Q review, 22 Nov).
-  const lookup = parts.findIndex(s => { const w = words(s); return w.length && /^(get-process|gps|ps)$/.test(prog(w[0])) && w.slice(1).some(a => /^hermes(\.exe)?$/i.test(unquote(a))); });
-  return lookup >= 0 && parts.slice(lookup + 1).some(s => { const w = words(s); return w.length && /^(stop-process|spps|kill)$/.test(prog(w[0])); });
+  for (const stages of splitPipelines(text)) {
+    if (stages.some(s => stmtRefused(s, pid, depth))) return true;
+    // `Get-Process hermes | Stop-Process`: a hermes process lookup piped into a bare stop (lane Q review, 22 Nov).
+    const lookup = stages.findIndex(s => { const w = words(s); return w.length && /^(get-process|gps|ps)$/.test(prog(w[0])) && w.slice(1).some(a => /^hermes(\.exe)?$/i.test(unquote(a))); });
+    if (lookup >= 0 && stages.slice(lookup + 1).some(s => { const w = words(s); return w.length && /^(stop-process|spps|kill)$/.test(prog(w[0])); })) return true;
+  }
+  return false;
 }
 
 /** Returns the refusal reason (or { decision, reason } when override is present and overrideMode !== 'allow'), or null. `raw` is the hook's stdin JSON text. */

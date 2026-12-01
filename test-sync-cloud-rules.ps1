@@ -35,6 +35,17 @@ Snap $good -utc '"2026-11-23T17:50:00+00:00"'; $x = Run; Check 'a future snapsho
 [IO.File]::WriteAllText($snap, '[]'); $x = Run; Check 'a list snapshot is unknown' ($x[0] -eq 3)
 Snap $good; $fs = [IO.File]::Open($snap, 'Open', 'ReadWrite', 'None'); $x = Run; $fs.Dispose(); Check 'a locked snapshot is unknown' ($x[0] -eq 3)
 [IO.File]::WriteAllText($state, 'not json'); Snap ''; $x = Run; Check 'a damaged send record does not crash the check' ($x[0] -eq 3)
+$oc = "$d\oc.json"
+Snap $good
+[IO.File]::WriteAllText($oc, "{`"ok`":true,`"sha256`":`"$sha`",`"multiple_blocks`":false}")
+$x = Raw @('-Check', '-TestCore', $core, '-TestSnapshot', $snap, '-TestState', $state, '-TestNow', '2026-11-23T17:40:00+00:00', '-TestOpenClawJson', $oc)
+Check 'matching Hermes and OpenClaw SHA-256 returns MATCH and exit 0' ($x[0] -eq 0 -and $x[1] -like 'MATCH*both report the current rules*')
+[IO.File]::WriteAllText($oc, "{`"ok`":true,`"sha256`":`"$other`",`"multiple_blocks`":false}")
+$x = Raw @('-Check', '-TestCore', $core, '-TestSnapshot', $snap, '-TestState', $state, '-TestNow', '2026-11-23T17:40:00+00:00', '-TestOpenClawJson', $oc)
+Check 'differing OpenClaw SHA-256 returns DIFFERS and exit 1' ($x[0] -eq 1 -and $x[1] -like 'DIFFERS*OpenClaw Cloud reports cccccccc*')
+[IO.File]::WriteAllText($oc, '{"ok":false,"sha256":null,"multiple_blocks":false}')
+$x = Raw @('-Check', '-TestCore', $core, '-TestSnapshot', $snap, '-TestState', $state, '-TestNow', '2026-11-23T17:40:00+00:00', '-TestOpenClawJson', $oc)
+Check 'unusable OpenClaw probe returns PARTIAL and exit 1' ($x[0] -eq 1 -and $x[1] -like 'PARTIAL*OpenClaw Cloud unknown*')
 [IO.File]::Delete($core); Snap $good; $x = Run; Check 'a missing core.md never matches' ($x[0] -ne 0 -and $x[1] -notlike 'PARTIAL*')
 $x = Raw @('-TestCore', "$d\x.md"); Check 'test options are refused without -Check' ($x[0] -eq 4)
 $x = Raw @('-TestState', "$d\x.json", '-TimeoutMin', '1'); Check 'the send record cannot be moved' ($x[0] -eq 4)

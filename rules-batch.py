@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parent
 PROPOSALS = Path(os.environ.get('RULES_BATCH_PROPOSALS', ROOT / 'proposals'))
 BATCHES = PROPOSALS / 'batches'
 STATE_DB = Path(os.environ.get('HERMES_STATE_DB', 'C:/Users/joshs/AppData/Local/hermes/state.db'))
+WORKTREE_ROOT = Path(os.environ.get('RULES_BATCH_WORKTREES', 'D:/Worktrees'))
 SEND = Path('C:/Users/joshs/Backups/claude-work/agent-estate/alerts/send-digest.ps1')
 NEEDS = Path(os.environ.get('RULES_BATCH_NEEDS', 'C:/Users/joshs/Backups/claude-work/agent-estate/lanes/needs-josh.md'))
 EXPIRE_DAYS = 28
@@ -54,14 +55,35 @@ def parse(path):
     block = field('Block').split(' (')[0]
     source = (re.search(r'source `([^`]+)`', text) or [None, ''])[1]
     diff = text.split('```diff', 1)[1].split('```', 1)[0] if '```diff' in text else ''
-    removed = [l[1:] for l in diff.split(NL) if l.startswith('-') and not l.startswith('---')]
-    added = [l[1:] for l in diff.split(NL) if l.startswith('+') and not l.startswith('+++')]
+    diff_lines = diff.split(NL)
+    removed = [l[1:] for l in diff_lines if l.startswith('-') and not l.startswith('---')]
+    added = [l[1:] for l in diff_lines if l.startswith('+') and not l.startswith('+++')]
+    before = []
+    if added and not removed:
+        hunk_count = sum(1 for l in diff_lines if l.startswith('@@'))
+        if hunk_count <= 1:
+            ctx, seen_add, ended_add = [], False, False
+            for l in diff_lines:
+                if l.startswith('+') and not l.startswith('+++'):
+                    if ended_add:
+                        before = []
+                        break
+                    if not seen_add:
+                        before = ctx[:]
+                        seen_add = True
+                elif l.startswith(' '):
+                    if seen_add:
+                        ended_add = True
+                    else:
+                        ctx.append(l[1:])
+                elif l.startswith('@@'):
+                    ctx = []
     try:
         detected = datetime.datetime.strptime(field('Detected').split(' (')[0], '%d %b %Y %H:%M')
     except ValueError:
         detected = datetime.datetime.fromtimestamp(path.stat().st_mtime)
     return dict(path=str(path), name=path.name, target=target, block=block, source=source, edit_id=field('Edit id'),
-                detected=detected.isoformat(timespec='minutes'), removed=removed, added=added, diff=diff.strip(NL),
+                detected=detected.isoformat(timespec='minutes'), removed=removed, added=added, before=before, diff=diff.strip(NL),
                 plain=field('Summary'), by=field('Proposed by').split(' (')[0])
 
 
@@ -147,8 +169,16 @@ def needs_line(batch):
         lines = NEEDS.read_text(encoding='utf-8').split(NL) if NEEDS.exists() else []
         lines = [l for l in lines if '[rules-batch]' not in l]
         if batch and batch.get('status') == 'sent':
-            lines.append(f"- [rules-batch] Rules batch {batch['id']}: {len(batch['items'])} change(s) wait for your reply in Telegram "
-                         f"(approve all / approve 1,3 / reject 2). Recommendation: approve item 1 (the rule for rules changes).")
+            pending = [i for i in batch.get('items', []) if not i.get('decision')] or batch.get('items', [])
+            if len(pending) == 1:
+                rec = f"Recommendation: review item {pending[0]['n']} ({pending[0]['summary'][:80]})."
+            elif pending:
+                nums = ', '.join(str(i['n']) for i in pending)
+                rec = f"Recommendation: review {len(pending)} pending item(s) ({nums}) and reply in Telegram."
+            else:
+                rec = "Recommendation: review waiting items in Telegram."
+            lines.append(f"- [rules-batch] Rules batch {batch['id']}: {len(pending)} change(s) wait for your reply in Telegram "
+                         f"(approve all / approve 1,3 / reject 2). {rec}")
         NEEDS.write_text(NL.join(lines).rstrip(NL) + NL, encoding='utf-8')
     except OSError:
         pass
@@ -186,12 +216,17 @@ def build(dry=False):
     for q in waiting():
         p = parse(q)
         p['agent'] = agent_of(p['target'])
-        key = json.dumps([words(p['removed']), words(p['added']), p['source']])
+        key = json.dumps([words(p['removed']), words(p['added']), p['source'], [] if p['removed'] else words(p.get('before', []))])
         if key in known:
-            next(i for i in items if i['key'] == key)['files'].append(p['name']); continue
+            existing = next(i for i in items if i['key'] == key)
+            if p['name'] not in existing['files']:
+                existing['files'].append(p['name'])
+            if not existing.get('before') and p.get('before'):
+                existing['before'] = p['before']
+            continue
         known.add(key)
         items.append(dict(n=next_n, key=key, summary=summary(p), files=[p['name']], source=p['source'],
-                          removed=p['removed'], added=p['added'], decision=None))
+                          removed=p['removed'], added=p['added'], before=p.get('before', []), decision=None))
         next_n += 1
     open_items = [i for i in items if not i.get('decision')]
     if not open_items:
@@ -273,15 +308,60 @@ def collect():
     return f"batch {batch['id']}: {done}/{len(batch['items'])} decided by Josh{note}" + (busy if done < len(batch['items']) else '')
 
 
-def apply_hunk(text, removed, added):
-    """Replace the removed lines (in order, contiguous) with the added ones; a pure addition goes after the line
-    that preceded it in the proposal, else it cannot be placed automatically."""
+def _unique_line_match(raw_lines, target):
+    """Return the sole starting line index where raw_lines matches target line-by-line, else None."""
+    n = len(target)
+    if not n:
+        return None
+    matches = [idx for idx in range(len(raw_lines) - n + 1)
+               if [ln.rstrip('\r\n') for ln in raw_lines[idx:idx + n]] == target]
+    return matches[0] if len(matches) == 1 else None
+
+
+def apply_hunk(text, removed, added, before=None):
+    """Replace the removed lines (in order, contiguous) with the added ones; a pure addition goes after the line(s)
+    that preceded it in the proposal when that anchor appears uniquely, else it cannot be placed automatically."""
+    sep = '\r\n' if '\r\n' in text else '\n'
+    raw_lines = text.splitlines(keepends=True)
     if removed:
-        old = NL.join(removed)
-        if text.count(old) != 1:
+        idx = _unique_line_match(raw_lines, removed)
+        if idx is None:
             return None
-        return text.replace(old, NL.join(added))
+        n = len(removed)
+        last = raw_lines[idx + n - 1]
+        tail_end = last[len(last.rstrip('\r\n')):]
+        middle = sep.join(added) + tail_end if added else ''
+        return ''.join(raw_lines[:idx]) + middle + ''.join(raw_lines[idx + n:])
+    if added and before:
+        idx = _unique_line_match(raw_lines, before)
+        if idx is None:
+            return None
+        end_idx = idx + len(before)
+        if raw_lines[end_idx - 1].endswith(('\n', '\r')):
+            insert = ''.join(ln + sep for ln in added)
+        else:
+            insert = ''.join(sep + ln for ln in added)
+        return ''.join(raw_lines[:end_idx]) + insert + ''.join(raw_lines[end_idx:])
     return None
+
+
+def known_manifest_rel_paths(manifest_path):
+    """Repo-relative POSIX paths declared in adapter-manifest.json (plus source_files)."""
+    known = {'global-rules.md', 'core.md', 'working-rules.md'}
+    if not manifest_path.exists():
+        return known
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    live = Path('C:/Users/joshs/ai-rules')
+    for item in manifest.get('tracked_files', []):
+        p = Path(item['path'])
+        if not p.is_absolute():
+            known.add(p.as_posix())
+            continue
+        try:
+            known.add(p.relative_to(live).as_posix())
+        except ValueError:
+            continue
+    return known
 
 
 def apply(dry=False):
@@ -306,7 +386,7 @@ def apply(dry=False):
     if prs:
         return 'a rules pull request is already open (' + ', '.join(prs) + '); nothing applied, approvals kept'
     approved = [i for i in batch['items'] if i.get('decision') == 'approved']
-    wt = Path(f"D:/Worktrees/ai-rules-rules-batch-{batch['id']}")
+    wt = WORKTREE_ROOT / f"ai-rules-rules-batch-{batch['id']}"
     branch = f"rules-batch/{batch['id']}"
     if not dry:
         subprocess.run(['git', '-C', str(ROOT), 'fetch', '-q', 'origin'], timeout=120)
@@ -321,7 +401,7 @@ def apply(dry=False):
         if target is None or target.parent != base.resolve() or not target.exists():
             manual.append(i); continue  # unknown source: never written automatically
         text = target.read_text(encoding='utf-8')
-        new = apply_hunk(text, i['removed'], i['added'])
+        new = apply_hunk(text, i['removed'], i['added'], i.get('before'))
         if new is None:
             manual.append(i); continue
         if not dry:
@@ -335,20 +415,46 @@ def apply(dry=False):
     body += ['', 'Needs a second-agent review of the exact commit before merge.', '', '🤖 Generated with [Claude Code](https://claude.com/claude-code)']
     if dry:
         return NL.join(body)
-    steps = [
+    def run_steps(steps):
+        out = ''
+        for cmd, what in steps:
+            r = subprocess.run(cmd, cwd=str(wt), capture_output=True, text=True, timeout=300)
+            if r.returncode:
+                # Nothing is moved and the batch stays answered: the approvals are kept for the next attempt.
+                return None, f"rules batch {batch['id']}: could not {what} ({(r.stderr or r.stdout).strip()[:160]}); approvals kept, branch {branch}"
+            out = (r.stdout or '').strip() or out
+        return out, None
+
+    pre_steps = [
         (['C:/Program Files/Git/bin/bash.exe', str(wt / 'sync.sh'), '--local'], 'regenerate'),
+    ]
+    if (wt / 'check-root-budget.py').exists():
+        pre_steps.append(([sys.executable, str(wt / 'check-root-budget.py')], 'check root budget'))
+    url, err = run_steps(pre_steps)
+    if err:
+        return err
+    post_steps = []
+    if (wt / 'refresh-manifest.py').exists() and placed:
+        r = subprocess.run(['git', '-C', str(wt), 'diff', '--name-only'], cwd=str(wt), capture_output=True, text=True, timeout=300)
+        if r.returncode:
+            return f"rules batch {batch['id']}: could not list changed files ({(r.stderr or r.stdout).strip()[:160]}); approvals kept, branch {branch}"
+        known_cf = {k.casefold(): k for k in known_manifest_rel_paths(wt / 'adapter-manifest.json')}
+        changed = sorted({known_cf[line.strip().casefold()] for line in (r.stdout or '').splitlines()
+                          if line.strip() and line.strip().casefold() in known_cf})
+        if changed:
+            path_args = [arg for p in changed for arg in ('--path', p)]
+            post_steps.append(([sys.executable, str(wt / 'refresh-manifest.py'), '--write', '--reviewed',
+                                f"Weekly rules batch {batch['id']}: Josh approved {words_line}", *path_args], 'refresh manifest'))
+    post_steps += [
         (['git', '-C', str(wt), 'add', '-A'], 'stage'),
         (['git', '-C', str(wt), '-c', 'user.name=rules batch', '-c', 'user.email=noreply@anthropic.com', 'commit', '-q', '--allow-empty',
           '-m', f"Rules batch {batch['id']}: {len(placed)} approved change(s) applied" + NL + NL + f"Josh approved: {words_line}"], 'commit'),
         (['git', '-C', str(wt), 'push', '-q', '-u', 'origin', branch], 'push'),
         (['gh', 'pr', 'create', '--title', f"Rules batch {batch['id']} (Josh approved {len(approved)})", '--body', NL.join(body)], 'open the PR')]
-    url = ''
-    for cmd, what in steps:
-        r = subprocess.run(cmd, cwd=str(wt), capture_output=True, text=True, timeout=300)
-        if r.returncode:
-            # Nothing is moved and the batch stays answered: the approvals are kept for the next attempt.
-            return f"rules batch {batch['id']}: could not {what} ({(r.stderr or r.stdout).strip()[:160]}); approvals kept, branch {branch}"
-        url = (r.stdout or '').strip() or url
+    out, err = run_steps(post_steps)
+    if err:
+        return err
+    url = out or url
     for i in batch['items']:
         if not i.get('decision'):
             continue  # undecided: stays waiting and rolls into next week's batch

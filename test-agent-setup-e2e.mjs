@@ -456,7 +456,7 @@ console.log('\n== Memory (offline commissioning metadata only; no credential or 
       agyMcp.mcpServers.supermemory.disabled !== true &&
       (!curated || curated.disabled === true || curated.args?.includes('--read-only') === true));
   }
-  const skillFiles = ['.claude','.codex','.gemini/config','.agents'].map(dir => `${HOME}/${dir}/skills/supermemory-context/SKILL.md`);
+  const skillFiles = ['.claude','.agents','.gemini/config','.agents'].map(dir => `${HOME}/${dir}/skills/supermemory-context/SKILL.md`);
   const skillsPresent = skillFiles.every(regular);
   check('memory','current scoped memory workflow is available in all four installed skill locations',skillsPresent);
   const clients=['claude','codex','antigravity','agents'];

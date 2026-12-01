@@ -33,7 +33,7 @@ OTHER_TARGETS = ("OpenClaw Local", "Codex Cloud / Dots", "Claude hosted", "Grok 
                  "Notion custom agents", "ChatGPT / Gemini web", "Cursor GUI")
 
 
-def command(argv, cwd, timeout_sec=8):
+def command(argv, cwd, timeout_sec=30):
     kwargs = {"cwd": cwd, "stdin": subprocess.DEVNULL, "capture_output": True, "text": True,
               "encoding": "utf-8", "errors": "replace", "timeout": timeout_sec}
     if sys.platform == "win32":
@@ -50,9 +50,24 @@ def local_row(name, row):
 def cloud_rows(code, output):
     status = "Unknown"
     reason = "Cloud checker unavailable"
+    if code == 0 and output.startswith("MATCH    Hermes Cloud and OpenClaw Cloud"):
+        return [
+            ("Hermes Cloud", "Matches core", "Unverified", "Matched at scan time (cloud observation valid for up to 60 minutes)"),
+            ("OpenClaw Cloud", "Matches core", "Unverified", "Matched via OpenClaw gateway SOUL.md check"),
+        ]
     if code == 1 and output.startswith("PARTIAL  Hermes Cloud reports the current rules"):
         status = "Matches core"
         reason = "Matched at scan time (cloud observation valid for up to 60 minutes)"
+        if "more than one rules block" in output:
+            return [
+                ("Hermes Cloud", status, "Unverified", reason),
+                ("OpenClaw Cloud", "Unknown", "Unverified", "Multiple rules blocks in OpenClaw Cloud SOUL.md"),
+            ]
+    elif code == 1 and output.startswith("DIFFERS  Hermes Cloud reports current rules") and "OpenClaw Cloud reports" in output:
+        return [
+            ("Hermes Cloud", "Matches core", "Unverified", "Matched at scan time (cloud observation valid for up to 60 minutes)"),
+            ("OpenClaw Cloud", "Differs", "Unverified", "Reported OpenClaw core differs at gateway check"),
+        ]
     elif code == 1 and output.startswith("DIFFERS  Hermes Cloud reports"):
         status = "Differs"
         reason = "Reported core differs at scan time"

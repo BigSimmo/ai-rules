@@ -129,8 +129,8 @@ $problems = @()
 try {
   $sync = @(& $bash "$dir/sync.sh" --check 2>&1)
   $syncExit = $LASTEXITCODE
-  $notSame = @($sync | Where-Object { $_ -and ($_ -notmatch '^same\s') })
-  $sameLines = @($sync | Where-Object { $_ -match '^same\s' })
+  $notSame = @($sync | Where-Object { $_ -and ($_ -notmatch '^(same|OK)\s') })
+  $sameLines = @($sync | Where-Object { $_ -match '^(same|OK)\s' })
   if ($syncExit -ne 0 -or $notSame.Count -or -not $sameLines.Count) {
     $problems += "copy check failed (exit $syncExit): $($notSame -join '; ')"
   }

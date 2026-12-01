@@ -1,45 +1,50 @@
 ---
 name: browser-fallback
-description: Use when a browser step is blocked or fails and you must choose the next rung of the browser ladder.
-version: 1.0.0
+description: Use when a browser step is blocked or fails and you must choose the next rung of the unified 7-rung browser ladder.
+version: 2.0.0
 metadata:
   hermes:
-    tags: [browser, fallback, browser-use, cost-cap, privacy]
-    related_skills: [browser-login, hermes-browser-operations, blocked-page-recovery]
+    tags: [browser, fallback, browser-use, mobile-handover, cost-cap, privacy]
+    related_skills: [browser-login, hermes-browser-operations, blocked-page-recovery, vault-rule]
 ---
 
-# Browser ladder
+# Browser ladder (unified 7 rungs)
 
-Use the first browser that can do the job. Step down only when the one above has really failed, not at the first hiccup.
+Use the first rung that can finish the task. Step down only when the rung above genuinely failed or cannot serve the requirement.
 
-## The ladder (rules section 5; start at the top, stop at the first rung that works)
-0. A connector for the service.
-1. Your own plain fetch or search.
-2. Your own throwaway browser for a public page that needs clicking (empty profile, no sign-ins).
-3. The one agent browser on this machine (OpenClaw's), headless, for sign-ins Josh chose or longer jobs. Hand it the task through the `openclaw-control` skill.
-4. The same browser with its window, on Josh's request or for his take-over.
-5. Browser Use Cloud when rungs 1 to 4 are blocked by the site.
-6. Stop and put it on Josh's list.
-Never attach to Josh's own Chrome or Edge, never copy their cookies, never fill a login from a vault. Two agents never drive the desktop at once.
+## The unified 7-rung ladder (start at 0, stop at the first rung that works)
+0. **Connector:** Use an approved MCP/API connector for the service (no browser needed).
+1. **Plain fetch / search:** Use `web_search` / `web_extract` or plain HTTP fetch for public static pages.
+2. **Isolated headless throwaway browser (`chrome-devtools-mcp --isolated --headless`):** For public pages that need JS rendering or clicking without sign-ins (also Claude's built-in pane, Codex's in-app browser, or isolated Playwright). Holds zero cookies/sign-ins.
+3. **Local persistent agent browser (headless):**
+   - Hermes Local: `%LOCALAPPDATA%\hermes\agent-browser-profile` (coordinated via `browser_launcher_holders.py`).
+   - OpenClaw Local: `%USERPROFILE%\.openclaw-windows-browser` (`openclaw` headless default / `visible` headed).
+   - Used for longer workflows and Josh-chosen non-sensitive sign-ins only. **Never** holds mailbox, bank, payment, personal password-manager, or WA Health sessions.
+4. **Human takeover / mobile handover (`agent-browser-live.py`):**
+   - **Desktop local:** `%LOCALAPPDATA%\hermes\pc-control\agent-browser-live.py start --headed-local` (CDP paused HTTP 423 while Josh signs in).
+   - **Phone / remote handover:** `%LOCALAPPDATA%\hermes\pc-control\agent-browser-live.py start` via **Tailscale Serve HTTPS `:8448`** (`https://josh.tail24aece.ts.net:8448/#t=<secret>`, tailnet-only, never `tailscale funnel`). Features sticky `[You have control]` / `[Tabs (N)]` / `[I'm Done — Hand Back]` bar, WebSocket screencast, multi-tab OAuth popup switcher, Wi-Fi-drop lock retention, and masked HTTPS password input (`Input.insertText`, zero plaintext logging) so Josh's phone native 1Password keyboard autofill works safely.
+   - **Passkeys & CAPTCHAs:** Platform Passkeys (Face ID / Windows Hello) do not cross a remote browser stream — use cross-device QR hybrid passkey, TOTP/email fallback, or desktop `--headed-local`. Agents **never** solve or bypass CAPTCHAs; hand control to Josh.
+5. **Budget-gated Browser Use Cloud (`browser-use.com`):**
+   - Serves as **both** fallback (when rungs 1–4 are WAF/bot-blocked) **and** cloud browser alternative both locally (through Hermes Local's broker) and off-PC (Cloud Hermes / OpenClaw Cloud ahead of Hostinger Chromium).
+   - Must return `liveUrl` cleanly without logging it; every session or error cleanup must call `PATCH /browsers/{id} {"action":"stop"}` and append a redacted entry to `cloud-browser-spend.jsonl`.
+6. **Stop and put it on Josh's list:** If blocked by policy, spending cap, missing sign-in, or unsupported auth.
 
-## When to step down
-- Blocked by a bot wall, WAF, 403/429 or CAPTCHA that `blocked-page-recovery` did not fix: go to the next rung.
-- Browser Use Cloud fails, is capped out, or the site refuses it: rung 6 (tell Josh).
-- A broken browser (crashed, stale session) is fixed with `hermes-browser-operations` first; that is a repair, not a step down.
+## Hard lines & hook scope
+- Never attach to Josh's personal Chrome (`Google\Chrome\User Data`) or Edge (`Microsoft\Edge\User Data`) profiles or port `9222`, never copy their cookies, and keep `claudeInChromeDefaultEnabled` off. **Single standing exception (Josh, 22 Nov 2026):** Codex's bundled `chrome@openai-bundled` plugin stays on.
+- Never open `sensitive_origins` (WA Health `health.wa.gov.au`, webmail, AU banks, `my.gov.au`/gov portals, `1password.com`) in agent browser automation.
+- Two agents never drive the desktop at once.
+- **Honest hook scope:** Shared `PreToolUse` / `BeforeTool` guards enforce `:9222`, personal `User Data`, `op` secret commands, `sensitive_origins`, and `1password` MCP across all 6 local CLIs/adapters (Antigravity, Claude Code, Codex, Gemini CLI, Grok CLI, Hermes). Antigravity's built-in `browser_subagent` and Codex's standing Chrome exception sit outside CLI matchers and rely on policy/prompt discipline.
 
 ## Browser Use Cloud limits
-- At most **$5 a week** in total. **No automatic top-up**, ever.
+- **US$5/week hard cap** across all agents: **AMBER warning at $4.00/wk**, **hard block at >= $5.00/wk** or active `spend-hold.json`. **No automatic top-up**, ever; existing prepaid balance does not raise the $5/wk cap.
 - Set a **cost cap on every job** before it starts. Check the week's spend first; if the cap is reached, go to rung 6 and say so.
-- Never raise the cap or top up. Tell Josh instead.
+- Browser Use Cloud may be used for public or synthetic clinical material when the task and route are otherwise permitted.
+- Never send patient data, WA Health material, banking data, or personal sign-in data to Rung 5 (Browser Use Cloud). If a task needs that information, use only a separately authorised route or stop and tell Josh.
+- Use synthetic data for automated tests.
 
 ## Stay on the agent browser
 - Any site that needs Josh's sign-ins stays on the agent browser (rung 3 or 4). Do not move a signed-in job to Browser Use Cloud.
 - If a sign-in is missing, put it on Josh's list (`browser-login`: Josh signs in himself). Never ask for or accept a password in chat.
 
-## Never on the fallbacks
-- Browser Use Cloud may be used for public or synthetic clinical material when the task and route are otherwise permitted.
-- Never send patient data, WA Health material, banking data or personal sign-in data to Browser Use Cloud. If a task needs that information, use only a separately authorised route or stop and tell Josh.
-- Use synthetic data for automated tests.
-
 ## Report
-Say which step you used and why you left the one above, in one line. If you stopped at a cap or a rule, say that plainly.
+State the rung used, why you stepped down from the rung above (if applicable), and any cap or guard stop plainly without printing URLs/tokens/secrets.

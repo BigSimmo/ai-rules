@@ -162,7 +162,10 @@ def rules_watch(runner, fix, now):
 
 def _age_hours(path, key, now):
     d = json.loads(Path(path).read_text(encoding='utf-8-sig'))
-    return (now - datetime.fromisoformat(str(d[key]))).total_seconds() / 3600, d
+    dt = datetime.fromisoformat(str(d[key]))
+    if dt.tzinfo is not None:
+        dt = dt.astimezone().replace(tzinfo=None)
+    return (now - dt).total_seconds() / 3600, d
 
 
 def rules_batch(runner, now):
@@ -185,12 +188,16 @@ def rules_batch(runner, now):
 
 
 def estate_copy(now, estate_state=None, notion_state=None):
-    # Estate records pushed to the private GitHub repository, and the Notion settings page regenerated, within 26 hours.
+    # Estate records pushed to the private GitHub repository (or intentionally retired), and the Notion settings page regenerated, within 26 hours.
     problems = []
+    retired = False
     try:
         h, d = _age_hours(estate_state or ESTATE_COPY_STATE, 'checked_at', now)
-        if d.get('result') not in ('pushed', 'unchanged'):
-            problems.append('GitHub copy: ' + str(d.get('line', d.get('result')))[:80])
+        res = d.get('result')
+        if res in ('retired', 'disabled'):
+            retired = True
+        elif res not in ('pushed', 'unchanged'):
+            problems.append('GitHub copy: ' + str(d.get('line', res))[:80])
         elif h > 26:
             problems.append(f'GitHub copy last pushed {int(h)} h ago')
     except (OSError, ValueError, KeyError):
@@ -202,6 +209,8 @@ def estate_copy(now, estate_state=None, notion_state=None):
     except (OSError, ValueError, KeyError):
         problems.append('Notion settings page: not generated yet')
     if not problems:
+        if retired:
+            return area('estate_copy', 'green', 'GitHub copy intentionally retired (24 Nov secret-scan safety); Notion settings page regenerated within 26 hours', 'estate-copy-state + notion/estate-settings', now)
         return area('estate_copy', 'green', 'estate records pushed and Notion settings page regenerated within 26 hours', 'estate-push.ps1 + notion/estate-settings', now)
     return area('estate_copy', 'amber', '; '.join(problems)[:160], 'estate-push.ps1 + notion/estate-settings', now)
 

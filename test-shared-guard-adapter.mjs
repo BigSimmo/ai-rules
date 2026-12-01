@@ -85,6 +85,15 @@ try {
   assert.equal(r.status, 2);
   assert.equal(JSON.parse(r.stdout).action, 'block');
 
+  // Derive MCP operation suffix when ServerName is supplied without ToolName.
+  r = run('antigravity', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout).decision, 'ask');
+
+  r = run('hermes', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } });
+  assert.equal(r.status, 2);
+  assert.equal(JSON.parse(r.stdout).action, 'block');
+
   r = run('antigravity', '{bad json');
   assert.equal(r.status, 2);
   assert.equal(JSON.parse(r.stdout).decision, 'deny');

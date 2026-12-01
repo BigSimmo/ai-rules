@@ -1,16 +1,16 @@
 ---
 name: delegation
-description: Use when handing work to a helper or another role. The one routing table, hand-off and result formats, and the no-bounce rules.
-version: 1.1.0
+description: Use when delegating work. Routing table and handoff rules.
+version: 1.2.0
 metadata:
   hermes:
     tags: [delegation, routing, roles, handoff, review]
-    related_skills: [send-to-local, smart-agent-delegation, subagent-delegation-rules]
+    related_skills: [send-to-local, subagent-delegation-rules]
 ---
 
 # Delegation
 
-The single source for who does what. It supersedes `smart-agent-delegation` and `subagent-delegation-rules`; keep those as mechanics references (how `delegate_task` works, model tiers) but do not route from them.
+The single source for who does what. It supersedes `subagent-delegation-rules` (and the archived `smart-agent-delegation`); keep `subagent-delegation-rules` as a mechanics reference for `delegate_task`, but do not route from it.
 
 ## When to use
 Any task with more than a few steps, any parallel work, any PC work, or when Josh says "use helpers". Trivial one-or-two-call jobs: just do them.
@@ -30,7 +30,7 @@ There are 12 roles: 5 on the cloud, 7 on the PC.
 | Code in the Ward Flow repo only (synthetic data) | Ward Flow coder (PC) |
 | Hermes itself, the rules repo, scripts, small repos | General coder (PC) |
 | Run tests, review the coders' work | Tester and checker (PC). Never checks its own work |
-| Agent browser (OpenClaw), Windows apps | Browser and desktop operator (PC) |
+| Hermes browser, autofill, Windows apps | Browser and desktop operator (PC) |
 | Heavy documents, OCR | Documents (PC) |
 
 Cloud work goes to a cloud role directly. PC work goes through `send-to-local`.
@@ -95,4 +95,4 @@ Ward Flow work uses no Supabase or Railway at all: no connector, no `railway` or
 The Tester checks work written by a coder, under a different task ID from its own. If one hand-off asks the Tester to write something and also approve it, or to review a report the Tester produced, do not let it: have a coder (not the Tester) write it and the Tester check it, or return `partly done` with the Tester's output marked `unchecked` and say who must check it. The Tester's Evidence always names the task ID and role that wrote what it checked.
 
 ## 9. A cloud task never goes back to the cloud
-A task that came from the Coordinator is answered on the PC or fails on the PC. Never use `ask-cloud.ps1`, the cloud inbox folder, the `hermes-cloud` connector, `ssh` to the cloud or any other route to send it, or part of it, back as a new task, and never ask the cloud for information the hand-off should have carried. If the PC cannot finish it (it needs a plan, or cloud-only data), return `failed` or `partly done` with Not done saying exactly what the Coordinator must supply. The `ask-cloud.ps1` route in the PC's `AGENTS.md` is only for work that started on the PC.
+A task that came from the Coordinator is answered on the PC or fails on the PC. Never use `dispatch-cloud.ps1`, `ask-cloud.ps1`, the cloud inbox folder, the `hermes-cloud` connector, `ssh` to the cloud or any other route to send it, or part of it, back as a new task, and never ask the cloud for information the hand-off should have carried. If the PC cannot finish it (it needs a plan, or cloud-only data), return `failed` or `partly done` with Not done saying exactly what the Coordinator must supply. Work that started on the PC goes to the cloud via `dispatch-cloud.ps1` (primary) or as a Crosswalk task for "Hermes Cloud" (see the PC's `AGENTS.md`); use `ask-cloud.ps1` only as a backup before admission.
