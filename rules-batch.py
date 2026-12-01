@@ -59,15 +59,24 @@ def parse(path):
     added = [l[1:] for l in diff_lines if l.startswith('+') and not l.startswith('+++')]
     before = []
     if added and not removed:
-        ctx = []
-        for l in diff_lines:
-            if l.startswith('+') and not l.startswith('+++'):
-                before = ctx[:]
-                break
-            elif l.startswith(' '):
-                ctx.append(l[1:])
-            elif l.startswith('@@'):
-                ctx = []
+        hunk_count = sum(1 for l in diff_lines if l.startswith('@@'))
+        if hunk_count <= 1:
+            ctx, seen_add, ended_add = [], False, False
+            for l in diff_lines:
+                if l.startswith('+') and not l.startswith('+++'):
+                    if ended_add:
+                        before = []
+                        break
+                    if not seen_add:
+                        before = ctx[:]
+                        seen_add = True
+                elif l.startswith(' '):
+                    if seen_add:
+                        ended_add = True
+                    else:
+                        ctx.append(l[1:])
+                elif l.startswith('@@'):
+                    ctx = []
     try:
         detected = datetime.datetime.strptime(field('Detected').split(' (')[0], '%d %b %Y %H:%M')
     except ValueError:

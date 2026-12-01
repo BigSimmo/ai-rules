@@ -45,6 +45,9 @@ class RolloutTests(TestCase):
         self.assertEqual(rollout["cloud_rows"](1, "PARTIAL  Hermes Cloud reports the current rules (read today)")[0][1:3], ("Matches core", "Unverified"))
         self.assertEqual(rollout["cloud_rows"](0, "MATCH    Hermes Cloud and OpenClaw Cloud both report the current rules")[0][1:3], ("Matches core", "Unverified"))
         self.assertEqual(rollout["cloud_rows"](0, "MATCH    Hermes Cloud and OpenClaw Cloud both report the current rules")[1][1:3], ("Matches core", "Unverified"))
+        openclaw_differs = rollout["cloud_rows"](1, "DIFFERS  Hermes Cloud reports current rules (read today), OpenClaw Cloud reports deadbeef vs cafebabe")
+        self.assertEqual(openclaw_differs[0][1:3], ("Matches core", "Unverified"))
+        self.assertEqual(openclaw_differs[1][1:3], ("Differs", "Unverified"))
         self.assertEqual(rollout["cloud_rows"](3, "UNKNOWN  Hermes Cloud rules copy")[0][1], "Unknown")
         self.assertEqual(rollout["cloud_rows"](0, "Unexpected report")[1][1], "Unknown")
 

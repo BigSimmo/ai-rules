@@ -83,7 +83,12 @@ function isPrivateSession(payload = {}) {
 }
 function optedOut(text) {
   if (typeof text !== "string") return false;
-  return /(?<!\b(?:I|they|he|she|it|who|which|that|agents?|Hermes|Codex|Claude|it\s+)\s+)\b(?:please\s+)?(?:(?:you|please(?:\s+(?:make|be)\s+sure)?|(?:make|be)\s+sure(?:\s+you)?)\s+(?:to\s+not|not\s+to)|do\s+not|don['\u2019]t|never)\s+(?:(?:remember|record|keep)\s+(?:a\s+(?:record|copy|note)\s+of\s+)?(?:any\s+of\s+)?(?:this|that|it\b|these|those|anything|what\s+(?:I|we)\b|our\b|my\b|me\b|the\s+(?:chat|conversation|session|message|thread|above|following|last|next)\b)|(?:store|save|capture)\s+(?:this\b(?!\s+(?:file|document|change|edit|code)\b)|(?:our|this|the)\s+(?:chat|conversation|session|message|information|data)\b|(?:it|anything)\s+(?:in|to)\s+(?:your\s+)?memory\b|(?:a\s+(?:record|copy|note)\s+of\s+)?(?:any\s+of\s+)?(?:that|it\b|these|those|anything|what\s+(?:I|we)\b|our\b|my\b|me\b|the\s+(?:chat|conversation|session|message|thread|above|following|last|next)\b)))|(?:^|[.!?\n]\s*|\bplease\s+)(?:do\s+not|don['\u2019]t)\s+(?:save|remember|store)\s*(?:[.!]|$)/i.test(text) || /^\s*(?:(?:this\s+(?:is|(?:chat|conversation)\s+is)|keep\s+this)\s+)?off\s+the\s+record\b/i.test(text);
+  const targetRef = String.raw`(?:(?:a\s+(?:record|copy|note)\s+of|(?:any\s+)?(?:details|notes|facts|parts|excerpts|information|data|context)\s+(?:from|of|in|about)|any\s+of)\s+)?(?:(?:our|this|the)\s+(?:chat|conversation|session|message|thread|above|following|last|next)\b|this\b(?!\s+(?:file|document|change|edit|code)\b)|what\s+(?:I|we)\b|that|it\b|these|those|anything|our\b|my\b|me\b)|(?:(?:our|this|the)\s+)?(?:chat|conversation|session|message|thread)(?:['\u2019]s)?\s+(?:details|notes|facts|information|data|context|content)\b|(?:(?:any|these|those)\s+)?(?:details|information|data)\s*(?:[.!]|$)`;
+  const directDirective = new RegExp(
+    String.raw`(?<!\b(?:I|they|he|she|it|who|which|that|agents?|Hermes|Codex|Claude|it\s+)\s+)\b(?:please\s+)?(?:(?:you|please(?:\s+(?:make|be)\s+sure)?|(?:make|be)\s+sure(?:\s+you)?)\s+(?:to\s+not|not\s+to)|do\s+not|don['\u2019]t|never)\s+(?:(?:remember|record|keep)\s+(?:this\b|${targetRef})|(?:store|save|capture)\s+(?:this\b(?!\s+(?:file|document|change|edit|code)\b)|(?:our|this|the)\s+(?:chat|conversation|session|message|information|data)\b|(?:it|anything)\s+(?:in|to)\s+(?:your\s+)?memory\b|${targetRef}))`,
+    "i"
+  );
+  return directDirective.test(text) || /(?:^|[.!?\n]\s*|\bplease\s+)(?:do\s+not|don['\u2019]t)\s+(?:save|remember|store)\s*(?:[.!]|$)/i.test(text) || /^\s*(?:(?:this\s+(?:is|(?:chat|conversation)\s+is)|keep\s+this)\s+)?off\s+the\s+record\b/i.test(text);
 }
 function excludedArguments(value) {
   if (typeof value === "string") return optedOut(value) || excludedContent(value);
