@@ -747,7 +747,7 @@ function structuralDecision(text, base, shell, depth) {
     const trimmedStmt = stmt.trim();
     const stmtPaths = stmt.match(EMBEDDED_PATH) ?? [];
     const opensLoop = /^(?:for|foreach|while|until)\b|\|\s*(?:for|foreach|while|until)\b/i.test(trimmedStmt);
-    const closesLoop = /\bdone\b|\}\s*$/i.test(trimmedStmt);
+    const closesLoop = /^(?:done(?:\s*;)?|\}\s*)$/i.test(trimmedStmt) || /;\s*done\b(?:\s*;)?$/i.test(trimmedStmt);
     if (opensLoop && !closesLoop) {
       loopStack.push(stmtPaths);
     } else if (/^(?:(?:export|local|declare|readonly|typeset|set)\s+)?(?:\$env:|\$)?[A-Za-z_]\w*\s*=[^=]/i.test(trimmedStmt)) {

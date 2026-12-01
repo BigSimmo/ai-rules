@@ -56,16 +56,30 @@ function hasEphemeralAncestor() {
   return ephemeralAncestor;
 }
 
-function stripInjectedWrappers(text) {
-  if (typeof text !== "string") return "";
-  return text
-    .replace(/<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>/gi, "")
-    .replace(/<supermemory-(?:context|recall|containers)\b[^>]*>[\s\S]*?<\/supermemory-(?:context|recall|containers)>/gi, "")
-    .replace(/<environment_context\b[^>]*>[\s\S]*?<\/environment_context>/gi, "")
-    .replace(/<INSTRUCTIONS\b[^>]*>[\s\S]*?<\/INSTRUCTIONS>/gi, "")
-    .replace(/<(?:cwd|shell|permissions instructions|collaboration_mode|turn_aborted|subagents)\b[^>]*>[\s\S]*?<\/(?:cwd|shell|permissions instructions|collaboration_mode|turn_aborted|subagents)>/gi, "")
-    .replace(/<!--\s*BEGIN:[^>]*-->[\s\S]*?<!--\s*END:[^>]*-->/gi, "")
-    .replace(/^\s*#\s*AGENTS\.md instructions[^\n]*\n*/gim, "");
+const CODEX_WRAPPER_TAG_RE = /^<(INSTRUCTIONS|environment_context|permissions instructions|collaboration_mode|turn_aborted|supermemory-(?:context|recall|containers)|cwd|shell|subagents)(?:\s[^>]*)?>/i;
+function isHostInjectedBlock(text) {
+  if (typeof text !== "string") return false;
+  let rest = text.trim();
+  while (rest.length > 0) {
+    const agentsHeader = /^#\s*AGENTS\.md instructions[^\n]*\n+\s*(?=<INSTRUCTIONS(?:\s[^>]*)?>)/i.exec(rest);
+    if (agentsHeader) { rest = rest.slice(agentsHeader[0].length); continue; }
+    const tagMatch = CODEX_WRAPPER_TAG_RE.exec(rest);
+    if (tagMatch) {
+      const closeMatch = new RegExp("</" + tagMatch[1] + "\\s*>", "i").exec(rest.slice(tagMatch[0].length));
+      if (!closeMatch) return false;
+      rest = rest.slice(tagMatch[0].length + closeMatch.index + closeMatch[0].length).trimStart();
+      continue;
+    }
+    const commentOpen = /^<!--\s*BEGIN:[^>]*-->/i.exec(rest);
+    if (commentOpen) {
+      const commentClose = /<!--\s*END:[^>]*-->/i.exec(rest.slice(commentOpen[0].length));
+      if (!commentClose) return false;
+      rest = rest.slice(commentOpen[0].length + commentClose.index + commentClose[0].length).trimStart();
+      continue;
+    }
+    return false;
+  }
+  return true;
 }
 function stripQuotedCode(text) {
   if (typeof text !== "string") return "";
@@ -73,13 +87,13 @@ function stripQuotedCode(text) {
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`[^`\n]{1,200}`/g, " ");
 }
-function hasPrivateTag(text) {
-  return /<\s*private\b/i.test(stripQuotedCode(stripInjectedWrappers(text)));
+function hasPrivateTagRaw(text) {
+  return /<\s*private\b/i.test(stripQuotedCode(text));
 }
 function isPrivateSession(payload = {}) {
   const enabled = value => value === true || value === 1 || /^(true|1|yes|on)$/i.test(String(value));
   const objects = [payload, payload.session, payload.metadata, payload.session_meta].filter(x => x && typeof x === "object");
-  return objects.some(x => optedOut(stripQuotedCode(stripInjectedWrappers(x.prompt || x.input || "")))) || objects.some(x => ["ephemeral", "temporary", "temporary_chat", "is_temporary", "incognito", "private", "privacy_mode"].some(k => enabled(x[k]))) || enabled(process.env.SUPERMEMORY_DISABLED) || hasEphemeralAncestor();
+  return objects.some(x => { const raw = x.prompt || x.input || ""; return optedOut(stripQuotedCode(raw)) || hasPrivateTagRaw(raw); }) || objects.some(x => ["ephemeral", "temporary", "temporary_chat", "is_temporary", "incognito", "private", "privacy_mode"].some(k => enabled(x[k]))) || enabled(process.env.SUPERMEMORY_DISABLED) || hasEphemeralAncestor();
 }
 function optedOut(text) {
   if (typeof text !== "string") return false;
@@ -109,8 +123,8 @@ function privateTranscript(path) {
     return require("node:fs").readFileSync(path, "utf8").split(/\r?\n/).some(line => {
       try { const row = JSON.parse(line); if (row.type === "session_meta" && isPrivateSession(row.payload || row)) return true;
         const payload = row.payload || {};
-        if (row.type === "event_msg" && payload.type === "user_message") { const visible = stripInjectedWrappers(payload.message || ""); return optedOut(stripQuotedCode(visible)) || hasPrivateTag(visible); }
-        if (row.type === "response_item" && payload.role === "user") { const raw = (payload.content || []).map(x=>x.text||"").join(""); const visible = stripInjectedWrappers(raw); return optedOut(stripQuotedCode(visible)) || hasPrivateTag(visible); }
+        if (row.type === "event_msg" && payload.type === "user_message") { const raw = payload.message || ""; return optedOut(stripQuotedCode(raw)) || hasPrivateTagRaw(raw); }
+        if (row.type === "response_item" && payload.role === "user") { const parts = Array.isArray(payload.content) ? payload.content : []; return parts.some(x => { const raw = x && typeof x.text === "string" ? x.text : ""; if (!raw || isHostInjectedBlock(raw)) return false; return optedOut(stripQuotedCode(raw)) || hasPrivateTagRaw(raw); }); }
         return false; } catch { return false; }
     });
   } catch { return true; }

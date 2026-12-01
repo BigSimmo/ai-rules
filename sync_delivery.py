@@ -220,7 +220,7 @@ def run(root,home,scope,check=False):
         for p,old,data in items: print(('same' if old==data else 'DIFFERS' if check else 'planned')+f'             {p}')
         for n in notes:
             if n[0]=='CONFLICT': print(f'SKILL CONFLICT   {n[1]}: {n[2]} differs from the repository and from its last delivered copy; not overwritten')
-            elif n[0]=='absent': print(f'SKILL ABSENT     {n[1]}: {n[2]} target missing (not created by sync_delivery; install via skill_install.py)')
+            elif n[0]=='absent': print(f'SKILL ABSENT     {n[1]}: {n[2]} target missing (not created by sync_delivery; installation requires a coordinated installer integration)')
             elif n[0]=='deliver' and check: print(f'SKILL DIFFERS    {n[1]}: {n[2]}')
         conflicts=any(n[0]=='CONFLICT' for n in notes)
         if check: return int(any(old!=data for _,old,data in items) or conflicts)

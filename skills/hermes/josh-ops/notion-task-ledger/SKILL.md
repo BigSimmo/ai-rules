@@ -133,7 +133,7 @@ emphasis and backticks, collapse whitespace, compare case-insensitively.
 - **Status words are strictly the six options.** There is no `"not started"`: use `Paused`, keep `"not started"` in `Next action` (not the title), and move to `In progress` when work begins.
 - **Row title:** verb plus outcome, under 80 characters, plain English. Estate work uses `Project` = `Estate` (verify against the fetched schema first).
 - **Source reference is one key, never prose.** Match existing rows by that key first, then by normalised title.
-- **Evidence is a path, link, or receipt id**, never a pasted log. No secrets, tokens, patient names, or WA Health mailbox content in any title or body.
+- **Evidence is a path, link, or receipt id**, never a pasted log. No secrets, tokens, patient names, or mailbox content in any title or body.
 - **Read-back rule:** after every write, re-fetch the row and confirm `Status`, `Owner`, `Project`, and key fields match what you wrote; report a mismatch instead of blindly retrying.
 - **Only the row's owner (or Hermes Cloud coordinator for Josh-owned/unclaimed rows after Josh's explicit answer) updates it**, one exact row at a time, then reads it back.
 - **Do not open Josh's clinical or personal pages, and do not use Notion custom agents** (they consume credits).

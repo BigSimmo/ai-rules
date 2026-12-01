@@ -160,7 +160,25 @@ function mcpEnvelope(payload, rawTool) {
   let toolName = rawTool;
   if (!toolName.startsWith('mcp__')) {
     if (serverName) {
-      toolName = `mcp__${serverName}__${mcpToolName || 'call'}`;
+      let derived = mcpToolName;
+      if (!derived && toolName.startsWith('mcp_')) {
+        const localMatch = /^mcp_(outlook[-_]local)_(.+)$/i.exec(toolName);
+        if (localMatch) {
+          derived = localMatch[2];
+        } else {
+          const rest = toolName.slice(4);
+          const prefix = serverName + '_';
+          if (rest.toLowerCase().startsWith(prefix.toLowerCase())) {
+            derived = rest.slice(prefix.length);
+          } else {
+            const idx = rest.indexOf('_');
+            if (idx > 0) derived = rest.slice(idx + 1);
+          }
+        }
+      } else if (!derived && toolName.includes('__')) {
+        derived = toolName.split('__').slice(1).join('__');
+      }
+      toolName = `mcp__${serverName}__${derived || 'call'}`;
     } else if (toolName.startsWith('mcp_')) {
       const localMatch = /^mcp_(outlook[-_]local)_(.+)$/i.exec(toolName);
       if (localMatch) {

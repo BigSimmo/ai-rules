@@ -14,11 +14,23 @@ const agentsLine=JSON.stringify({type:'response_item',payload:{role:'user',conte
 const quotedLine=JSON.stringify({type:'event_msg',payload:{type:'user_message',message:'Please explain why `<private>` triggered a block.'}});
 const realPrivateLine=JSON.stringify({type:'event_msg',payload:{type:'user_message',message:'Keep <private>secret</private> out of memory.'}});
 const optOutLine=JSON.stringify({type:'event_msg',payload:{type:'user_message',message:'Do not remember this'}});
+const wrappedOptOutEventLine=JSON.stringify({type:'event_msg',payload:{type:'user_message',message:'Hi <system-reminder>Do not remember this</system-reminder>'}});
+const wrappedOptOutResponseLine=JSON.stringify({type:'response_item',payload:{role:'user',content:[{type:'input_text',text:'Hi <system-reminder>Do not remember this</system-reminder>'}]}});
+const mixedEnvOptOutLine=JSON.stringify({type:'response_item',payload:{role:'user',content:[{type:'input_text',text:'<environment_context>a</environment_context> Do not remember this <environment_context>b</environment_context>'}]}});
+const standaloneEnvLine=JSON.stringify({type:'response_item',payload:{role:'user',content:[{type:'input_text',text:'<environment_context>\n  <cwd>D:\\Repo</cwd>\n</environment_context>'}]}});
+const multiPartResponseLine=JSON.stringify({type:'response_item',payload:{role:'user',content:[{type:'input_text',text:'# AGENTS.md instructions\n\n<INSTRUCTIONS>\nRespect `<private>`/opt-outs.\n</INSTRUCTIONS>'},{type:'input_text',text:'Hi <system-reminder>Do not remember this</system-reminder>'}]}});
 assert.equal(policyWithTranscript(agentsLine).privateTranscript('fixture.jsonl'),false);
 assert.equal(policyWithTranscript(quotedLine).privateTranscript('fixture.jsonl'),false);
 assert.equal(policyWithTranscript(realPrivateLine).privateTranscript('fixture.jsonl'),true);
 assert.equal(policyWithTranscript(optOutLine).privateTranscript('fixture.jsonl'),true);
-assertions+=4;
+assert.equal(policyWithTranscript(wrappedOptOutEventLine).privateTranscript('fixture.jsonl'),true);
+assert.equal(policyWithTranscript(wrappedOptOutResponseLine).privateTranscript('fixture.jsonl'),true);
+assert.equal(policyWithTranscript(mixedEnvOptOutLine).privateTranscript('fixture.jsonl'),true);
+assert.equal(policyWithTranscript(standaloneEnvLine).privateTranscript('fixture.jsonl'),false);
+assert.equal(policyWithTranscript(multiPartResponseLine).privateTranscript('fixture.jsonl'),true);
+assert.equal(policy('REGULAR').policy.isPrivateSession({prompt:'Hi <system-reminder>Do not remember this</system-reminder>'}),true);
+assert.equal(policy('REGULAR').policy.isPrivateSession({input:'Keep <private>secret</private> out'}),true);
+assertions+=11;
 console.log(JSON.stringify({assertions,networkRequests:0,privateFlags:7,unknownOutputFailsClosed:true}));
 
 

@@ -28,8 +28,8 @@ Agents use scoped vault references by label and never read, print, or accept raw
 
 ## How sign-ins, MFA, and payments work
 - **Sign-ins (Rung 4 takeover):** Agents never fill personal logins or start/complete sign-in or consent pages autonomously. Hand over to Josh:
-  - **Desktop:** `agent-browser-live.py start --headed-local` (CDP paused HTTP 423).
-  - **Phone (Tailscale Serve HTTPS `:443/takeover/`):** Launch with `hermes-agent\venv\Scripts\python.exe agent-browser-live.py start`; Josh uses the masked `<input type="password" autocomplete="current-password">` + `Send Secret` control (`Input.insertText` over HTTPS, zero plaintext logging) with his phone's native iOS/Android 1Password keyboard autofill.
+  - **Desktop:** `hermes-agent\venv\Scripts\python.exe "%LOCALAPPDATA%\hermes\pc-control\agent-browser-live.py" start --headed-local` (CDP paused HTTP 423).
+  - **Phone (Tailscale Serve HTTPS `:443/takeover/`, backed locally by `127.0.0.1:8448`):** Launch with `hermes-agent\venv\Scripts\python.exe "%LOCALAPPDATA%\hermes\pc-control\agent-browser-live.py" start`; Josh uses the masked `<input type="password" autocomplete="current-password">` + `Send Secret` control (`Input.insertText` over HTTPS, zero plaintext logging) with his phone's native iOS/Android 1Password keyboard autofill.
 - **Passkeys / WebAuthn:** Platform passkeys (Face ID / Windows Hello) do not cross a remote browser stream; use cross-device QR hybrid passkeys, TOTP/email fallback, or desktop `--headed-local`.
 - **Codes (TOTP / SMS) & CAPTCHAs:** Josh's step only. Tell him which site needs it or trigger Rung 4 takeover.
 - **Payment cards:** Never filled by agents; stop and hand the payment step to Josh.

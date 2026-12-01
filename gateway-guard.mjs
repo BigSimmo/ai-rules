@@ -31,6 +31,7 @@ function splitPipelines(text) {
     if (c === '"' || c === "'") { q = c; cur += c; continue; }
     if (c === '|' && text[i + 1] !== '|' && text[i - 1] !== '|') { pushStage(); continue; }
     if (c === '|' && text[i + 1] === '|') { endStmt(); i++; continue; }
+    if ((c === '\n' || c === '\r') && pipe.length && !cur.trim()) continue;
     if (c === ';' || c === '&' || c === '\n' || c === '\r') { endStmt(); continue; }
     cur += c;
   }

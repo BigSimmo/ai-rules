@@ -250,6 +250,102 @@ class Batch(unittest.TestCase):
         self.assertIn('could not be placed automatically', body)
         self.assertNotIn('(applied)', body)
 
+    def test_pure_additions_with_different_before_anchors_do_not_collapse(self):
+        def add_proposal(name, anchor):
+            diff = NL.join(['--- a', '+++ b', '@@ -1 +1,2 @@', f' {anchor}', '+Shared addition.'])
+            (self.props / f'{name}.md').write_text(NL.join([
+                '# Rules proposal from .codex/AGENTS.md', '', '- Detected: 23 Nov 2026 23:00 (PC clock)',
+                '- Block: josh-rules-core (source `core.md`)', f'- Edit id: {name}', '', '```diff', diff, '```', ''
+            ]), encoding='utf-8')
+        add_proposal('a', 'Anchor A.')
+        add_proposal('b', 'Anchor B.')
+        add_proposal('c', 'Anchor A.')
+        msg = self.rb.build()
+        self.assertIn('1. ', msg); self.assertIn('2. ', msg); self.assertNotIn('3. ', msg)
+        self.assertEqual(len(self.rb.current()['items']), 2)
+
+    def test_apply_hunk_matches_complete_lines_only(self):
+        self.assertIsNone(self.rb.apply_hunk('Foo bar\nBaz\n', [], ['Added.'], before=['Foo']))
+        self.assertIsNone(self.rb.apply_hunk('Foo bar\nBaz\n', ['Foo'], ['Bar']))
+        self.assertEqual(self.rb.apply_hunk('Foo bar\nFoo\n', ['Foo'], ['Bar']), 'Foo bar\nBar\n')
+        self.assertEqual(self.rb.apply_hunk('Intro.\r\nOne.\r\n', ['One.'], ['Uno.']), 'Intro.\r\nUno.\r\n')
+        self.assertEqual(self.rb.apply_hunk('Intro.\nOne.', [], ['Two.'], before=['One.']), 'Intro.\nOne.\nTwo.')
+        root = self.tmp / 'root'; root.mkdir()
+        (root / 'global-rules.md').write_text('Foo bar' + NL + 'Baz.' + NL, encoding='utf-8')
+        self.rb.ROOT = root
+        diff = NL.join(['--- a', '+++ b', '@@ -1 +1,2 @@', ' Foo', '+Added line.'])
+        (self.props / 'prefix.md').write_text(NL.join([
+            '# Rules proposal from .codex/AGENTS.md', '', '- Detected: 23 Nov 2026 23:00 (PC clock)',
+            '- Block: josh-rules-core (source `core.md`)', '- Edit id: prefix', '', '```diff', diff, '```', ''
+        ]), encoding='utf-8')
+        self.rb.build(); self.reply('approve all'); self.rb.collect()
+        body = self.rb.apply(dry=True)
+        self.assertIn('could not be placed automatically', body)
+        self.assertNotIn('(applied)', body)
+
+    def test_apply_refreshes_manifest_only_with_changed_declared_paths(self):
+        wt_root = self.tmp / 'wtroot'; wt_root.mkdir()
+        self.rb.WORKTREE_ROOT = wt_root
+        proposal(self.props, 'a', ['One.'], ['Uno.'])
+        self.rb.build(); self.reply('approve all'); self.rb.collect()
+        wt = wt_root / f"ai-rules-rules-batch-{self.rb.current()['id']}"
+        wt.mkdir()
+        (wt / 'global-rules.md').write_text('Intro.' + NL + 'One.' + NL, encoding='utf-8')
+        (wt / 'refresh-manifest.py').write_text('# stub', encoding='utf-8')
+        (wt / 'adapter-manifest.json').write_text(json.dumps({
+            'tracked_files': [
+                {'path': r'C:\Users\joshs\ai-rules\global-rules.md'},
+                {'path': r'C:\Users\joshs\ai-rules\core.md'},
+                {'path': r'C:\Users\joshs\.codex\AGENTS.md'},
+                {'path': r'D:\Repos\Database\AGENTS.md'},
+            ]
+        }), encoding='utf-8')
+        cmds = []
+        keep = self.rb.subprocess.run
+        self.addCleanup(setattr, self.rb.subprocess, 'run', keep)
+        def fake_run(cmd, **kw):
+            cmds.append(list(cmd))
+            if 'diff' in cmd and '--name-only' in cmd:
+                return type('R', (), {'returncode': 0, 'stdout': 'global-rules.md\ncore.md\ncodex-subagent-rule.md\nREADME.md\n', 'stderr': ''})()
+            if cmd[0] == 'gh' and 'create' in cmd:
+                return type('R', (), {'returncode': 0, 'stdout': 'https://example.invalid/pr/99\n', 'stderr': ''})()
+            return type('R', (), {'returncode': 0, 'stdout': '', 'stderr': ''})()
+        self.rb.subprocess.run = fake_run
+        out = self.rb.apply()
+        self.assertIn('PR https://example.invalid/pr/99', out)
+        refresh_cmds = [c for c in cmds if any('refresh-manifest.py' in str(part) for part in c)]
+        self.assertEqual(len(refresh_cmds), 1)
+        rc = refresh_cmds[0]
+        self.assertIn('--path', rc)
+        paths = [rc[i + 1] for i, tok in enumerate(rc) if tok == '--path']
+        self.assertEqual(paths, ['core.md', 'global-rules.md'])
+
+    def test_apply_skips_refresh_manifest_when_no_declared_paths_changed(self):
+        wt_root = self.tmp / 'wtroot2'; wt_root.mkdir()
+        self.rb.WORKTREE_ROOT = wt_root
+        proposal(self.props, 'a', ['One.'], ['Uno.'])
+        self.rb.build(); self.reply('approve all'); self.rb.collect()
+        wt = wt_root / f"ai-rules-rules-batch-{self.rb.current()['id']}"
+        wt.mkdir()
+        (wt / 'global-rules.md').write_text('Intro.' + NL + 'One.' + NL, encoding='utf-8')
+        (wt / 'refresh-manifest.py').write_text('# stub', encoding='utf-8')
+        (wt / 'adapter-manifest.json').write_text(json.dumps({'tracked_files': [{'path': r'C:\Users\joshs\ai-rules\global-rules.md'}]}), encoding='utf-8')
+        cmds = []
+        keep = self.rb.subprocess.run
+        self.addCleanup(setattr, self.rb.subprocess, 'run', keep)
+        def fake_run(cmd, **kw):
+            cmds.append(list(cmd))
+            if 'diff' in cmd and '--name-only' in cmd:
+                return type('R', (), {'returncode': 0, 'stdout': 'README.md\n', 'stderr': ''})()
+            if cmd[0] == 'gh' and 'create' in cmd:
+                return type('R', (), {'returncode': 0, 'stdout': 'https://example.invalid/pr/100\n', 'stderr': ''})()
+            return type('R', (), {'returncode': 0, 'stdout': '', 'stderr': ''})()
+        self.rb.subprocess.run = fake_run
+        out = self.rb.apply()
+        self.assertIn('PR https://example.invalid/pr/100', out)
+        refresh_cmds = [c for c in cmds if any('refresh-manifest.py' in str(part) for part in c)]
+        self.assertEqual(refresh_cmds, [])
+
 
 if __name__ == '__main__':
     unittest.main()

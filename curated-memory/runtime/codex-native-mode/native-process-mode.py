@@ -26,8 +26,8 @@ def classify_ancestors(parent_pid, processes, arguments):
             args = arguments(pid)
             if not args or '--ephemeral' in args or any(a.startswith('--ephemeral=') and a.split('=', 1)[1].lower() not in ('false', '0') for a in args):
                 return 'PRIVATE'
-            # Allow Codex Desktop app-server sessions as well as interactive CLI (keep --ephemeral PRIVATE).
-            if len(args) > 1 and args[1] not in ('exec', 'resume', 'fork', 'app-server'):
+            # Only default interactive CLI or explicit single-chat commands attest; app-server multiplexes chats.
+            if len(args) > 1 and args[1] not in ('exec', 'resume', 'fork'):
                 return 'PRIVATE'
             regular_codex = True
         pid = parent

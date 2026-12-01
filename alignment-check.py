@@ -210,7 +210,7 @@ def estate_copy(now, estate_state=None, notion_state=None):
         problems.append('Notion settings page: not generated yet')
     if not problems:
         if retired:
-            return area('estate_copy', 'green', 'GitHub copy intentionally retired (24 Nov secret-scan safety); local/Drive + Notion settings active', 'estate-copy-state + notion/estate-settings', now)
+            return area('estate_copy', 'green', 'GitHub copy intentionally retired (24 Nov secret-scan safety); Notion settings page regenerated within 26 hours', 'estate-copy-state + notion/estate-settings', now)
         return area('estate_copy', 'green', 'estate records pushed and Notion settings page regenerated within 26 hours', 'estate-push.ps1 + notion/estate-settings', now)
     return area('estate_copy', 'amber', '; '.join(problems)[:160], 'estate-push.ps1 + notion/estate-settings', now)
 
