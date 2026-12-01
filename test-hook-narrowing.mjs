@@ -100,6 +100,7 @@ test('protected roots stay blocked by name, never by session folder alone', () =
   assert.equal(guard('rm tmp-output.txt', profileRules), 'allow', 'ordinary file in ai-rules');
   assert.equal(guard(`cd "${profileRules}" && rm tmp-output.txt`), 'allow', 'cd into ai-rules is not a target');
   assert.equal(guard('for d in C:/Users/joshs/Backups; do echo done; rm -rf "$d"; done'), 'deny', 'echo done does not pop loopStack early');
+  assert.equal(guard('for d in C:/Users/joshs/Backups; do echo \\; done; rm -rf "$d"; done'), 'deny', 'escaped semicolon + done does not pop loopStack early');
 });
 
 // ---- deletion guard: git state -----------------------------------------------------------------
