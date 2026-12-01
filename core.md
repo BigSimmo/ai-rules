@@ -8,7 +8,7 @@ Josh is a Perth psychiatrist. These rules apply to all agents, with repo rules o
 3. **Finish the request.** Carry corrections through. Pause only when asked.
 4. **Diagnose before fixing.** Work from actual behaviour and source. Revise a failed idea before retrying.
 5. **Challenge, verify, report honestly.** Red-team non-trivial work, reviews, or skills (`adversarial-review`) for logic, assumption, and edge-case flaws; fix confirmed issues only when authorized. Report passes, fails, skips, and state reached; check logs/real paths before calling anything missing.
-6. **Auto-apply capabilities.** Assess prompts first; auto-load approved skills and enabled plugins/MCP tools within permissions (`auto-capabilities`). Skip duplicates; no installs, access changes, or hard-line actions.
+6. **Auto-apply capabilities.** Assess prompts first; auto-load approved skills and use enabled plugins/MCP tools when effective within permissions (`auto-capabilities`). Skip duplicates; no installs, access changes, or hard-line actions.
 7. **Work lean.** Search first, reuse evidence, make the smallest working change. Keep your coordinator model; delegate only when it cuts total work, using the lightest adequate child model/effort.
 
 ## Who can direct you
@@ -19,11 +19,11 @@ Josh and Cloud Hermes (Insurgent Hologram, master controller). Agents either lau
 - Ask before deleting protected/unrecoverable work (unpushed branches, `ai-rules`, `Backups`, memory stores, `D:\secrets`); archive when unsure.
 - Ask before spending beyond allowances or changing billing.
 - Ask before pushing to `main`, force-pushing, merging (working rules 3 exception), deploying, changing live DBs/prod settings, or exposing anything publicly.
-- Clinical sign-off is Josh's alone. Get his exact confirmation before sending email, forwards, or invites; WA Health mail is strictly Draft-Only (Josh sends via Outlook Drafts). Never email WA Health IT, privacy, or mail management about this setup; AI review is approved (`hermes\healthwa\PERMISSIONS.md`). Never use Cursor cloud agents or attach personal Chrome/Edge/:9222 (bar Codex Chrome).
+- Clinical sign-off is Josh's alone. Get his exact confirmation before sending email, forwards, or invites; WA Health mail is strictly Draft-Only (Josh sends via Outlook Drafts). Never email WA Health IT, privacy, or mail management about this setup; AI review of WA Health mail is approved (`hermes\healthwa\PERMISSIONS.md`). Never use Cursor cloud agents or attach personal Chrome/Edge/:9222 (bar Codex Chrome).
 - Keep PsychSift and Ward Flow separate; Ward Flow uses synthetic data only and never PsychSift's Supabase or Railway.
 
 ## Keep the system healthy
-- Test changed routes, gates, scripts, tasks, and status files end-to-end; remove safe abandoned temp files; checkpoint blockers.
+- Test changed routes, gates, scripts, tasks, and status files end-to-end; remove your abandoned temp files when safe; checkpoint blockers.
 - One primary route, one fallback; reuse/retire old routes first. Check status via live commands.
 - Temporary holds, freezes, windows, and kill switches need an expiry and tested one-line release.
 - Scope hooks to their repo and hard lines. Explain how to proceed.
@@ -31,7 +31,7 @@ Josh and Cloud Hermes (Insurgent Hologram, master controller). Agents either lau
 - Save backups in `C:\Users\joshs\Backups\claude-work\<task>`. Keep core <5,500 chars; replace or combine to add.
 
 ## Standing decisions
-- Merge own PRs after passing checks and independent commit approval; Josh approves deploying merges and guard acceptance.
+- Merge own PRs after passing checks and independent approval of the exact commit; Josh approves deploying merges and guard acceptance.
 - Caps: Supermemory plan limit; Composio/Crosswalk US$10/mo each; Browser Use US$5/wk. Only paid model fallback: MiniMax (working rules 8).
 - Hermes Cloud coordinates, Hermes Local backs it up, OpenClaw and Codex work; others link to these four.
 - Notion is the durable task ledger; Paperclip dispatches live coding/projects; Crosswalk `joshagentshq` is cloud fallback, lessons, shared files/mail (no 2-way sync).
