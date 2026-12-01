@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { evaluateRouting, handleEvent } from './hooks-src/paperclip-router.mjs';
+
+// 1. Positive triggers
+for (const text of [
+  'Please ask Codex to review this diff when done',
+  'Hand this over to hermes-cloud for deployment verification',
+  'Can we get a second opinion from Claude Code on this bug?',
+  'Check Paperclip status for open issues',
+  '/paperclip list my open tasks',
+  'I am stuck and need help from another agent on this timeout',
+  'Run parallel agents to audit both services',
+]) {
+  const res = evaluateRouting(text, {});
+  assert.equal(res.trigger, true, `Expected trigger for: ${text} (got ${res.reason})`);
+}
+
+// 2. Non-triggers (normal tasks, short acks, slash commands, opt-out)
+for (const text of [
+  'ok',
+  'thanks',
+  '/compact',
+  'Fix the typo in README.md and run tests',
+  'Do not use paperclip for this quick edit',
+  'What is the capital of Australia?',
+]) {
+  const res = evaluateRouting(text, {});
+  assert.equal(res.trigger, false, `Expected skip for: ${text} (got ${res.reason})`);
+}
+
+// 3. WA Health / PHI suppression even if peer/paperclip mentioned
+for (const text of [
+  'Ask codex to summarize this WA Health patient referral note',
+  'Check UMRN 123456 in Outlook Drafts and ask hermes',
+  'Use paperclip for health.wa.gov.au clinical note cleanup',
+]) {
+  const res = evaluateRouting(text, {});
+  assert.equal(res.trigger, false, `Expected PHI/WA Health skip for: ${text}`);
+  assert.equal(res.reason, 'skip:wa_health_or_phi');
+}
+
+// 4. Subagent & sentinel suppression
+assert.equal(evaluateRouting('Ask codex to review', { isSubagent: true }).trigger, false);
+assert.equal(evaluateRouting('Ask codex to review', { existingContext: '<paperclip-routing v="1">' }).trigger, false);
+
+// 5. Host formatting & fail-open on malformed JSON
+const agyOut = await handleEvent('antigravity', JSON.stringify({ lastUserInput: 'Ask Codex to check this' }));
+assert.ok(agyOut.injectSteps?.[0]?.systemMessage?.systemMessage?.includes('<paperclip-routing'));
+
+const claudeOut = await handleEvent('claude', JSON.stringify({ prompt: 'Delegate this to openclaw-local' }));
+assert.equal(claudeOut.hookSpecificOutput?.hookEventName, 'UserPromptSubmit');
+assert.ok(claudeOut.hookSpecificOutput?.additionalContext?.includes('paperclip-handoff.mjs'));
+
+const claudeSkip = await handleEvent('claude', JSON.stringify({ prompt: 'Fix README typo' }));
+assert.deepEqual(claudeSkip, { continue: true, suppressOutput: true });
+
+const codexOut = await handleEvent('codex', JSON.stringify({ prompt: 'Get a second opinion on this PR' }));
+assert.equal(codexOut.hookSpecificOutput?.hookEventName, 'UserPromptSubmit');
+
+const codexSkip = await handleEvent('codex', JSON.stringify({ prompt: 'Run unit tests' }));
+assert.equal(codexSkip, null);
+
+const badJsonAgy = await handleEvent('antigravity', '{bad json');
+assert.deepEqual(badJsonAgy, {});
+
+console.log(JSON.stringify({ ok: true, tests: 'paperclip-router', status: 'passed' }));
