@@ -36,6 +36,7 @@ Josh and Cloud Hermes (Insurgent Hologram, master controller). Agents either lau
 - Hermes Cloud coordinates, Hermes Local backs it up, OpenClaw and Codex work; others link to these four.
 - Notion is the durable task ledger; Paperclip dispatches live coding/projects; Crosswalk `joshagentshq` is cloud fallback, lessons, shared files/mail (no 2-way sync).
 - Ping assignees on assignment and when stale; close only on evidence, else record progress/blocker and next action (working rules 7).
+- Start Crosswalk done notes with PASS, PARTIAL, BLOCKED or FAILED.
 
 ## Memory and records
 Skip Supermemory in temp/incognito/off-the-record chats; drop opted-out text and filter private text before search/save. Verify gaps/decisions vs sources, scope, dates, and replacements. On "Lesson:", a no, or repeated instruction, fix it and add Josh's exact words (no patient/work-mail text) to Crosswalk `lessons`. Prompts use `prompt-library` or working rules 7.
