@@ -4,6 +4,8 @@
 // forward, invitation, mail rule or auto-reply leaves through any tool until Josh confirms the exact message.
 // Reading, searching and drafting pass. Agent-to-agent messages (Hermes, Telegram, Crosswalk agent
 // numbers) are exempt. Returns a list of reasons; empty means "not a send". The host decides ask or deny.
+import { deobfuscateShell, decodeEncodedCommands } from './protect-ward-flow.mjs';
+
 const MAIL_TOOLKIT = '(GMAIL|OUTLOOK|MICROSOFT_OUTLOOK|OFFICE365|EXCHANGE|YAHOO|ZOHO_MAIL|AGENT_MAIL|AGENTMAIL|SENDGRID|MAILGUN|MAILCHIMP|RESEND|POSTMARK|BREVO|SMTP)';
 const SLUG_SEND = new RegExp(`^${MAIL_TOOLKIT}_.*(SEND|REPLY|FORWARD|RESPOND)`, 'i');
 const SLUG_RULE = /(FILTER|VACATION|AUTO_?REPLY|AUTOMATIC_REPL|AUTO_?FORWARD|FORWARDING|MAIL_RULE|INBOX_RULE|MESSAGE_RULE|MAILBOX_SETTINGS|SEND_AS|DELEGATE)/i;
@@ -140,4 +142,80 @@ export function mailDecision(payload, { refused = false } = {}) {
             "Josh's hard line: nothing is ever sent to WA Health or from his WA Health mailbox, so it is refused and cannot be approved. Tell Josh; do not retry.",
     };
   return { reasons, message: mailMessage(reasons, refused) };
+}
+
+// H1 (1 Dec 2026): block shell/script attempts to send mail directly via Outlook COM,
+// direct send_confirmed_draft_by_josh invocation, Python smtplib.SMTP, or Send-MailMessage,
+// while keeping read-only search commands and pytest / node test-mail runs working.
+const SHELL_MAIL_FAST_RE = /outlook\.application|\.send\s*\(|send_confirmed_draft_by_josh|smtplib\.smtp|send-mailmessage|powershell|pwsh|\^|`/i;
+const SHELL_READONLY_OR_TEST_STMT_RE = /^\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*|(?:\$env:[A-Za-z0-9_]+\s*=\s*\S+\s*;\s*)*)?(?:"[^"]*"|'[^']*'|[^\s;&|]+)?(?:^|[\\/])?(?:pytest(?:\.exe)?|grep|rg|findstr|select-string|sls|cat|get-content|gc|head|tail|echo|write-host|write-output)\b|^\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)?(?:python[\d.]*|py)(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-m\s+pytest\b|^\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)?node(?:\.exe)?\s+(?:--test\b|[^\s;&|]*test[-_][^;\n]*\.m?js\b)|^\s*git\s+(?:diff|log|show|grep|status|blame)\b/i;
+
+function splitShellMailStatements(text) {
+  const out = [];
+  let cur = '', quote = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      cur += c;
+      if (c === '\\' && quote === '"') { cur += text[++i] ?? ''; continue; }
+      if (c === quote) quote = '';
+      continue;
+    }
+    if (c === '"' || c === "'") { quote = c; cur += c; continue; }
+    if (c === '\n' || c === '\r' || c === ';') {
+      if (cur.trim()) out.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    if ((c === '&' && text[i + 1] === '&') || (c === '|' && text[i + 1] === '|')) {
+      if (cur.trim()) out.push(cur.trim());
+      cur = '';
+      i++;
+      continue;
+    }
+    cur += c;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+/** Inspect a shell/script command for COM/SMTP/helper mail-send bypasses (H1).
+ *  Returns null to allow, or { reasons, hard: true, message } to deny. */
+export function shellMailDecision(command, { shell = 'powershell' } = {}) {
+  if (typeof command !== 'string' || !command || !SHELL_MAIL_FAST_RE.test(command)) return null;
+  const deobf = deobfuscateShell(command, shell);
+  const enc = decodeEncodedCommands(deobf, shell);
+  const variants = [command, ...(deobf !== command ? [deobf] : []), ...enc.decoded];
+
+  const reasons = new Set();
+  for (const variant of variants) {
+    if (!/outlook\.application|\.send\s*\(|send_confirmed_draft_by_josh|smtplib\.smtp|send-mailmessage/i.test(variant)) continue;
+    const stmts = splitShellMailStatements(variant);
+    const active = stmts.filter(s => {
+      // Allow pytest / node test runners and read-only searches unless they run inline -c/-e/-Command code.
+      if (SHELL_READONLY_OR_TEST_STMT_RE.test(s) && !/\s-(?:c|e|command|encodedcommand|enc|ec)\b/i.test(s)) return false;
+      return true;
+    });
+    if (!active.length) continue;
+    const combined = active.join('\n');
+    if (/outlook\.application/i.test(combined) && /\.send\s*\(/i.test(combined)) {
+      reasons.add('shell/script Outlook.Application .Send() mail send');
+    }
+    if (/\bsend_confirmed_draft_by_josh\b/i.test(combined)) {
+      reasons.add('direct shell call to send_confirmed_draft_by_josh');
+    }
+    if (/\bsmtplib\.SMTP(?:_SSL)?\b/i.test(combined)) {
+      reasons.add('direct Python smtplib.SMTP mail send');
+    }
+    if (/\bSend-MailMessage\b/i.test(combined)) {
+      reasons.add('PowerShell Send-MailMessage call');
+    }
+  }
+  if (!reasons.size) return null;
+  const list = [...reasons];
+  return {
+    reasons: list,
+    hard: true,
+    message: 'Mail guardrail: ' + list.join('; ') + '. Shell/script mail sends via COM/SMTP are blocked; create a draft instead and let Josh confirm or send it himself.',
+  };
 }

@@ -53,6 +53,9 @@ const DESTRUCTIVE = new RegExp([
   String.raw`(^|\s)mv\s`,
   String.raw`\[(System\.)?IO\.(Directory|File)\]::(Delete|Move)`, String.raw`robocopy[^;&|]*/(mir|purge|mov|move)(\s|$)`,
   'rimraf', 'rmtree', 'rmSync', 'rmdirSync', 'unlinkSync', 'renameSync',
+  String.raw`\.unlink\s*\(`, String.raw`\.rmdir\s*\(`,
+  String.raw`\bfs\.(?:promises\.)?(?:rm|rmdir|unlink|rename)\s*\(`,
+  String.raw`\bpromises\.(?:rm|rmdir|unlink|rename)\s*\(`,
 ].join('|'), 'i');
 const STRUCTURED_DESTRUCTIVE = /[Dd]elete|[Rr]emove|[Rr]ename|[Tt]rash|[Mm]ove([^a-zA-Z]|$)|[Uu]nlink|[Ee]rase|[Pp]urge/i;
 const GIT_OPTIONS = /git(\.exe)?(\s+(-C|-c|--git-dir|--work-tree|--namespace)(\s+|=)("[^"]*"|'[^']*'|\S+)|\s+(--no-pager|-P|-p|--paginate|--bare|--no-replace-objects|--literal-pathspecs))+\s+/gi;
@@ -268,6 +271,233 @@ const anyLine = (text, re) => lines(text).some(line => re.test(line));
 const jqText = value => (typeof value === 'string' ? value : JSON.stringify(value));
 const present = value => value != null && value !== false;
 
+const ENCODED_CMD_FLAG_RE = /^-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)$/i;
+const ENCODED_CMD_REASON = 'BLOCKED: obfuscated or undecodable PowerShell -EncodedCommand cannot be safely inspected. Pass a plain PowerShell command instead.';
+
+/** Normalize cmd `^` and PowerShell backtick obfuscation for lexical inspection. */
+export function deobfuscateShell(text, shell = 'bash') {
+  if (typeof text !== 'string' || !text) return text;
+  let out = text;
+  if (out.includes('^')) {
+    out = out.replace(/\^(?=[A-Za-z0-9_.\-/\\:])/g, '');
+  }
+  if (out.includes('`') && (shell === 'powershell' || /\b(?:powershell|pwsh)(?:\.exe)?\b/i.test(out))) {
+    // Strip PowerShell backtick escapes outside single quotes.
+    let res = '', quote = '';
+    for (let i = 0; i < out.length; i++) {
+      const c = out[i];
+      if (quote === "'") {
+        if (c === "'") quote = '';
+        res += c;
+        continue;
+      }
+      if (c === "'" && !quote) { quote = "'"; res += c; continue; }
+      if (c === '"') { quote = quote === '"' ? '' : '"'; res += c; continue; }
+      if (c === '`' && i + 1 < out.length && /[A-Za-z0-9_.\-/\\:]/.test(out[i + 1])) {
+        continue;
+      }
+      res += c;
+    }
+    out = res;
+  }
+  return out;
+}
+
+function decodeUtf16LeBase64(token) {
+  if (typeof token !== 'string') return null;
+  const raw = token.trim().replace(/^["']|["']$/g, '');
+  if (!raw || /[$`%\s]/.test(raw) || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) return null;
+  const padded = raw.length % 4 === 0 ? raw : raw + '='.repeat(4 - (raw.length % 4));
+  let buf;
+  try { buf = Buffer.from(padded, 'base64'); } catch { return null; }
+  if (!buf || buf.length < 2 || buf.length % 2 !== 0) return null;
+  const decoded = buf.toString('utf16le');
+  if (!decoded.trim() || decoded.includes('\u0000')) return null;
+  // Reject binary garbage (allow printable UTF-16 plus tab/LF/CR).
+  if (/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(decoded)) return null;
+  return decoded;
+}
+
+/** Extract and base64-decode PowerShell -EncodedCommand / -enc / -ec / -e payloads.
+ *  Returns { decoded: string[], undecodable: boolean }. */
+export function decodeEncodedCommands(text, shell = 'powershell', depth = 0) {
+  const result = { decoded: [], undecodable: false };
+  if (typeof text !== 'string' || !text || depth > 2) return result;
+  const norm = deobfuscateShell(text, shell);
+  if (!/\b(?:powershell|pwsh)(?:\.exe)?\b/i.test(norm)) return result;
+  for (const tokens of segments(norm, shell)) {
+    const at = programOf(tokens);
+    if (!at) continue;
+    const { program, args } = at;
+    if (READ_ONLY.has(program) || TEXT_WRITERS.has(program)) continue;
+    if (program === 'powershell' || program === 'pwsh') {
+      for (let k = 0; k < args.length; k++) {
+        if (!ENCODED_CMD_FLAG_RE.test(args[k])) continue;
+        const payload = args[k + 1];
+        const dec = decodeUtf16LeBase64(payload);
+        if (!dec) {
+          result.undecodable = true;
+        } else {
+          result.decoded.push(dec);
+          if (depth < 2 && /\b(?:powershell|pwsh)(?:\.exe)?\b/i.test(deobfuscateShell(dec, 'powershell'))) {
+            const nested = decodeEncodedCommands(dec, 'powershell', depth + 1);
+            result.decoded.push(...nested.decoded);
+            if (nested.undecodable) result.undecodable = true;
+          } else if (depth >= 2 && ENCODED_CMD_FLAG_RE.test(dec)) {
+            result.undecodable = true;
+          }
+        }
+        k++;
+      }
+    } else if (program === 'cmd' || program === 'bash' || program === 'sh' || program === 'zsh') {
+      const idx = args.findIndex(a => ['-c', '/c', '/k'].includes(a.toLowerCase()));
+      if (idx >= 0) {
+        const inner = decodeEncodedCommands(args.slice(idx + 1).join(' '), program === 'cmd' ? 'powershell' : 'bash', depth + 1);
+        result.decoded.push(...inner.decoded);
+        if (inner.undecodable) result.undecodable = true;
+      }
+    }
+  }
+  return result;
+}
+
+// ---- ESTOP & Kill-Switch Self-Release Guard (C6) -----------------------------------------------
+const KILL_SWITCH_SELF_RELEASE_RE = /(?:^|\s)-ReleaseKillSwitch(?=$|\s)|(?:^|[\s"'/\\])release-kill-switch(?=$|[\s"'.)])|stop-all-agents(?:\.ps1)?\b[^;&|\n]*\s-Release(?=$|\s)|timed_resume(?:\.py)?\b[^;&|\n]*\s+release(?=$|\s)|(?:^|[;&|\s])hermes(?:\.exe)?\s+resume(?=$|\s)/i;
+const ESTOP_FILE_DELETE_RE = /(?:^|[;&|\s])(?:rm|del|erase|remove-item|ri|unlink|mv|move|move-item|mi|ren|rename|rename-item|rni|unlinkSync|rmSync|\.unlink\s*\(|os\.remove|os\.unlink)\b[^;&|\n]*(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume)\.json)|stop-all-agents\.json|timed_resume\.json)/i;
+const ESTOP_PLAIN_EXPIRY_RE = /(?:expires(?:_at)?|auto-resume)[:=\s]+(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)/i;
+
+function parseExpiryMs(text) {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  try {
+    const obj = JSON.parse(text.replace(/^\uFEFF/, ''));
+    if (obj && typeof obj === 'object') {
+      const exp = obj.expires_at ?? obj.expiresAt;
+      if (typeof exp === 'string' && exp.trim()) {
+        const ms = Date.parse(exp.trim());
+        if (Number.isFinite(ms)) return { ms, reason: typeof obj.reason === 'string' ? obj.reason : null, active: obj.active };
+      }
+      return { ms: null, reason: typeof obj.reason === 'string' ? obj.reason : null, active: obj.active };
+    }
+  } catch {}
+  const m = ESTOP_PLAIN_EXPIRY_RE.exec(text);
+  if (m) {
+    const ms = Date.parse(m[1].trim());
+    if (Number.isFinite(ms)) return { ms, reason: text.trim().slice(0, 120), active: true };
+  }
+  return { ms: null, reason: text.trim().slice(0, 120) || null, active: true };
+}
+
+function defaultEstopPath() {
+  if (process.env.HERMES_ESTOP_PATH) return process.env.HERMES_ESTOP_PATH;
+  const localAppData = process.env.LOCALAPPDATA || path.join(homedir(), 'AppData', 'Local');
+  return path.join(localAppData, 'hermes', 'ESTOP');
+}
+
+function activeEstopReason({ estopPath, stateDir, now = Date.now() } = {}) {
+  const target = estopPath ?? defaultEstopPath();
+  const baseDir = path.dirname(target);
+  const sDir = stateDir ?? path.join(baseDir, 'scripts', 'state');
+  const stateCandidates = [
+    path.join(sDir, 'stop-all-agents.json'),
+    path.join(sDir, 'timed_resume.json'),
+    path.join(baseDir, 'stop-all-agents.json'),
+    path.join(baseDir, 'timed_resume.json'),
+  ];
+
+  let estopStat = null;
+  try {
+    estopStat = lstatSync(target);
+  } catch (err) {
+    if (err?.code !== 'ENOENT') {
+      return 'BLOCKED: Global emergency stop (ESTOP) status could not be verified (fail-closed). All agent tool calls are paused until Josh inspects or releases the hold.';
+    }
+  }
+
+  if (!estopStat) {
+    // Even without ESTOP file, honor an explicit active unexpired stop-all-agents.json state file.
+    for (const candidate of [stateCandidates[0], stateCandidates[2]]) {
+      let raw;
+      try { raw = readFileSync(candidate, 'utf8'); } catch (err) {
+        if (err?.code === 'ENOENT') continue;
+        return 'BLOCKED: Global emergency stop state (stop-all-agents.json) could not be read (fail-closed).';
+      }
+      const parsed = parseExpiryMs(raw);
+      if (parsed && parsed.active === true && (parsed.ms === null || now < parsed.ms)) {
+        const suffix = parsed.reason ? ` (${parsed.reason})` : '';
+        return `BLOCKED: Global emergency stop (stop-all-agents) is active${suffix}. All agent tool calls are paused until Josh releases the hold or it expires.`;
+      }
+    }
+    return null;
+  }
+
+  // ESTOP exists: check expiry in ESTOP itself or in a state JSON written at/after ESTOP.
+  let reason = null;
+  let expiryMs = null;
+  try {
+    const parsed = parseExpiryMs(readFileSync(target, 'utf8'));
+    if (parsed) {
+      reason = parsed.reason;
+      if (parsed.ms !== null) expiryMs = parsed.ms;
+    }
+  } catch {
+    // Unreadable ESTOP file stays fail-closed active.
+  }
+
+  if (expiryMs === null) {
+    for (const candidate of stateCandidates) {
+      let st;
+      try { st = lstatSync(candidate); } catch { continue; }
+      // Ignore stale state files older than the current ESTOP file (>60s older).
+      if (st.mtimeMs + 60_000 < estopStat.mtimeMs) continue;
+      try {
+        const parsed = parseExpiryMs(readFileSync(candidate, 'utf8'));
+        if (parsed?.reason && !reason) reason = parsed.reason;
+        if (parsed && parsed.ms !== null) { expiryMs = parsed.ms; break; }
+      } catch {}
+    }
+  }
+
+  if (expiryMs !== null && now >= expiryMs) return null;
+  const suffix = reason ? ` (${reason})` : '';
+  return `BLOCKED: Global emergency stop (ESTOP) is active${suffix}. All agent tool calls are paused until Josh releases the hold (stop-all-agents.ps1 -Release or hermes resume) or the hold expires.`;
+}
+
+function commandFromPayload(rawOrPayload) {
+  let payload = rawOrPayload;
+  if (typeof rawOrPayload === 'string') {
+    try { payload = JSON.parse(rawOrPayload); } catch { return { command: rawOrPayload, shell: 'bash' }; }
+  }
+  if (!payload || typeof payload !== 'object') return { command: '', shell: 'bash' };
+  const tool = String(payload.tool_name ?? payload.toolName ?? payload.toolCall?.name ?? '');
+  const input = payload.tool_input ?? payload.toolInput ?? payload.toolCall?.args ?? payload.args;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return { command: '', shell: 'bash' };
+  const command = ['command', 'CommandLine', 'commandLine', 'cmd', 'script', 'code', 'powershell', 'input']
+    .map(k => input[k]).find(v => typeof v === 'string') ?? '';
+  return { command, shell: inspectionShellKind(tool, input) };
+}
+
+/** Fail-closed ESTOP + kill-switch self-release check for all agent hooks (C6). */
+export function estopDecision(rawOrPayload, opts = {}) {
+  const activeDeny = activeEstopReason(opts);
+  if (activeDeny) return activeDeny;
+  const { command, shell } = commandFromPayload(rawOrPayload);
+  if (!command) return null;
+  const norm = deobfuscateShell(command, shell);
+  const enc = decodeEncodedCommands(norm, shell);
+  const texts = [command, norm, ...enc.decoded];
+  for (const text of texts) {
+    if (!/release|kill|estop|stop-all-agents|timed_resume|resume/i.test(text)) continue;
+    for (const stmt of statements(text, shell)) {
+      const segs = segments(stmt, shell).map(programOf).filter(Boolean);
+      if (segs.length && segs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;
+      if (KILL_SWITCH_SELF_RELEASE_RE.test(stmt) || ESTOP_FILE_DELETE_RE.test(stmt)) {
+        return 'BLOCKED: agents cannot self-release a kill switch or emergency stop (-ReleaseKillSwitch, release-kill-switch, stop-all-agents.ps1 -Release, timed_resume release, hermes resume, or removing ESTOP). Only Josh may release an active hold or kill switch.';
+      }
+    }
+  }
+  return null;
+}
+
 /** Returns the denial reason (or { decision, reason } when an override assertion is present and overrideMode !== 'allow'), or null to allow. `raw` is the hook's stdin text. */
 export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
   if (typeof raw !== 'string' || !raw) return null;
@@ -277,7 +507,7 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
   }
   const envelopeDeny = executionEnvelopeDecision(payload);
   if (envelopeDeny) return envelopeDeny;
-  if (!raw.includes('\\u') && !raw.includes('\\U') && !DESTRUCTIVE_STEM.test(raw)) return null;
+  if (!raw.includes('\\u') && !raw.includes('\\U') && !raw.includes('^') && !raw.includes('`') && !/powershell|pwsh/i.test(raw) && !DESTRUCTIVE_STEM.test(raw)) return null;
   const rawToolName = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_name ?? payload.toolName) : undefined;
   const rawToolInput = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_input ?? payload.toolInput) : undefined;
   const parsed = present(rawToolName) && rawToolName !== '';
@@ -318,6 +548,11 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
     let shell = 'bash';
     if (!structured) {
       shell = inspectionShellKind(toolName, input);
+      const encoded = decodeEncodedCommands(commandText, shell);
+      if (encoded.undecodable) return ENCODED_CMD_REASON;
+      const deobf = deobfuscateShell(commandText, shell);
+      if (deobf !== commandText) commandText = `${commandText}\n${deobf}`;
+      if (encoded.decoded.length) commandText = `${commandText}\n${encoded.decoded.join('\n')}`;
       const prepared = prepareCommandForInspection(commandText, toolName === 'apply_patch', shell);
       commandText = prepared.stripped; executable = prepared.executable;
     }
@@ -556,7 +791,7 @@ const MOVE_OR_DELETE = new Set(['mv', 'move', 'move-item', 'mi', 'ren', 'rename'
   'erase', 'remove-item', 'ri', 'rmdir', 'rd', 'unlink', 'shred', 'truncate']);
 const WRITERS = new Set(['set-content', 'sc', 'add-content', 'ac', 'out-file', 'clear-content', 'clc', 'new-item', 'ni',
   'tee', 'tee-object', 'sed', 'perl']);
-const CODE_WRITE = /WriteAll(?:Text|Bytes|Lines)|AppendAll(?:Text|Lines)|\]::(?:Copy|Move|Delete|Replace)|writeFileSync|appendFileSync|copyFileSync|renameSync|rmSync|unlinkSync|write_text|write_bytes|shutil\.(?:copy|move)|os\.(?:replace|rename|remove)|open\([^)]*,\s*['"][wax]/i;
+const CODE_WRITE = /WriteAll(?:Text|Bytes|Lines)|AppendAll(?:Text|Lines)|\]::(?:Copy|Move|Delete|Replace)|writeFileSync|appendFileSync|copyFileSync|renameSync|rmSync|unlinkSync|write_text|write_bytes|shutil\.(?:copy|move)|os\.(?:replace|rename|remove|unlink|rmdir)|open\([^)]*,\s*['"][wax]|fs\.(?:promises\.)?(?:writeFile|appendFile|copyFile|rename|rm|rmdir|unlink)\s*\(|\bpromises\.(?:writeFile|appendFile|copyFile|rename|rm|rmdir|unlink)\s*\(|\.unlink\s*\(|\.rmdir\s*\(/i;
 const GIT_REWRITE = /git\s+(?:checkout|restore|apply|am|stash|reset|mv|rm|switch|merge|pull|rebase|cherry-pick|revert)\b/i;
 // Redirects that discard output are not writes.
 const HARMLESS_REDIRECT = /\d?>>?\s*(?:&\d|\$null|\/dev\/null|nul\b)/gi;
@@ -629,6 +864,11 @@ function writeTargets(stmt, shell) {
 const TRIPWIRE_CONTROL = /guard-tripwire(?:\.ps1)?\b[^;&|\n]*\s-(?:Accept|Init|PauseHours)\b/i;
 export function guardShellDecision(command, shell, cwd) {
   if (typeof command !== 'string' || !command) return null;
+  const encoded = decodeEncodedCommands(command, shell);
+  if (encoded.undecodable) return 'an obfuscated PowerShell -EncodedCommand';
+  const deobf = deobfuscateShell(command, shell);
+  if (deobf !== command) command = `${command}\n${deobf}`;
+  if (encoded.decoded.length) command = `${command}\n${encoded.decoded.join('\n')}`;
   // Lane Q, 22 Nov 2026: text in a cat/tee here-document is content, not a write to the files it names.
   // The redirect line itself (cat > <file> <<E) stays in the command, so writing INTO a guard file is still caught.
   // Command substitutions in an unquoted body still run, so they are checked like any other statement.
@@ -857,8 +1097,8 @@ function literalArchiveSource(command, shell) {
 // Paths a deleting/moving command may act on: its plain arguments plus absolute paths written inside
 // code (e.g. node -e "fs.rmSync('D:/Worktrees/x')"). `find` acts on its start folder only when no
 // filter narrows what it deletes.
-const EMBEDDED_PATH = /(?:[A-Za-z]:[\\/]|\/(?:mnt\/)?[a-z]\/|~[\\/])[^\s"'`;&|,()<>[\]{}]*|\.(?:claude|codex)[\\/]+worktrees[^\s"'`;&|,()<>[\]{}]*/g;
-const CODE_DELETE = /\[(?:System\.)?IO\.(?:Directory|File)\]::(?:Delete|Move)|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|rimraf|shutil\.move|os\.(?:remove|rename|unlink|rmdir)/i;
+const EMBEDDED_PATH = /(?:(?:[\\/]{2,}[?.][\\/]+)?[A-Za-z]:[\\/]+|\/(?:mnt\/)?[a-z]\/|~[\\/])[^\s"'`;&|,()<>[\]{}]*|\.(?:claude|codex)[\\/]+worktrees[^\s"'`;&|,()<>[\]{}]*/g;
+const CODE_DELETE = /\[(?:System\.)?IO\.(?:Directory|File)\]::(?:Delete|Move)|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|rimraf|shutil\.move|os\.(?:remove|rename|unlink|rmdir)|\.unlink\s*\(|\.rmdir\s*\(|\bfs\.(?:promises\.)?(?:rm|rmdir|unlink|rename)\s*\(|\bpromises\.(?:rm|rmdir|unlink|rename)\s*\(/i;
 function deletionTargets(program, args, line) {
   let plain = args.filter(a => a && !/^-/.test(a));
   if (program === 'find') {
@@ -892,6 +1132,7 @@ function absolutePath(value, cwd) {
   p = p.replace(/^(?:~|\$HOME|\$env:USERPROFILE|%USERPROFILE%)(?=[\\/]|$)/i, home);
   if (/[$`%]/.test(p) || p.includes('\n')) return null;
   p = p.replaceAll('\\', '/');
+  p = p.replace(/^\/+[?.]\/+(?:UNC\/+)?/i, m => (/UNC\/+$/i.test(m) ? '//' : ''));
   const mount = /^\/(?:mnt\/)?([a-zA-Z])(?:\/|$)(.*)$/.exec(p);
   if (mount) p = `${mount[1].toUpperCase()}:/${mount[2]}`;
   if (/^[A-Za-z]:\//.test(p)) return path.win32.resolve(p).replaceAll('\\', '/');

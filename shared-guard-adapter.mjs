@@ -340,6 +340,7 @@ function resolveTargetPath(target, cwd) {
   const home = os.homedir().replaceAll('\\', '/');
   p = p.replace(/^(?:~|\$HOME|\$env:USERPROFILE|%USERPROFILE%)(?=[\\/]|$)/i, home);
   p = p.replaceAll('\\', '/');
+  p = p.replace(/^\/+[?.]\/+(?:UNC\/+)?/i, m => (/UNC\/+$/i.test(m) ? '//' : ''));
   const mount = /^\/(?:mnt\/)?([a-zA-Z])(?:\/|$)(.*)$/.exec(p);
   if (mount) p = `${mount[1].toUpperCase()}:/${mount[2]}`;
   if (/^[A-Za-z]:\//.test(p)) return canonicalizeWithSymlinks(path.win32.resolve(p));
@@ -386,8 +387,12 @@ try {
     const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd].find(v => typeof v === 'string');
     const command = commandOf(payload);
     const targetFile = FILE_TOOL_RE.test(rawTool) ? fileTargetOf(payload) : null;
+    const { estopDecision } = await import('./protect-ward-flow.mjs');
+    const estopDeny = estopDecision(payload);
 
-    if (!command && targetFile) {
+    if (estopDeny) {
+      refuse(estopDeny);
+    } else if (!command && targetFile) {
       const { isGuardPath, canonicalGuardHome } = await import('./protect-ward-flow.mjs');
       const denyReason = fileWriteDenyReason(targetFile, cwd, isGuardPath, canonicalGuardHome);
       if (denyReason) refuse(denyReason);
@@ -441,10 +446,15 @@ try {
       };
       const { protectDecision, guardFileDecision } = await import('./protect-ward-flow.mjs');
       const { browserGuardDecision } = await import('./browser-secret-guard.mjs');
+      const { shellMailDecision } = await import('./mail-guard.mjs');
       // Check the original MCP envelope as well as each normalised shell grammar.
       applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }));
-      const needGateway = /hermes|hermes_gateway|stop-process|taskkill|kill|spps/i.test(command);
-      const needBoundary = /12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|\bpush\b|\bgh\b|railway|supabase/i.test(command);
+      if (!denyReason) {
+        const shellMail = shellMailDecision(command);
+        if (shellMail) denyReason = shellMail.message;
+      }
+      const needGateway = /hermes|hermes_gateway|stop-process|taskkill|kill|spps|\^|`|powershell|pwsh/i.test(command);
+      const needBoundary = /12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|\bpush\b|\bgh\b|railway|supabase|\^|`|powershell|pwsh/i.test(command);
       const { gatewayDecision } = needGateway ? await import('./gateway-guard.mjs') : { gatewayDecision: null };
       const { assessBoundary } = needBoundary ? await import('./ward-host-hooks.mjs') : { assessBoundary: null };
 
