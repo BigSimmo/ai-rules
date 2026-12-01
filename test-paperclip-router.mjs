@@ -16,6 +16,10 @@ for (const text of [
   'Have Codex review this PR',
   'Can we have Hermes Cloud check the tunnel?',
   'Do not ask Codex to work on this. Ask Claude Code instead.',
+  'Ask grokbot to research this API',
+  'Ask Grok to review this',
+  'Ask Grok CLI to research this',
+  'Have grokbot check the docs',
 ]) {
   const res = evaluateRouting(text, {});
   assert.equal(res.trigger, true, `Expected trigger for: ${text} (got ${res.reason})`);
@@ -30,9 +34,12 @@ for (const text of [
   'Do not use paperclip for this quick edit',
   'Do not route this through Paperclip',
   'Do not ask Codex to work on this',
+  'Do not ask grokbot to handle this',
   'Do not have Codex review this',
   "Don't send this to Hermes Cloud",
   'I have Codex installed but it is not working',
+  'I have grokbot installed locally',
+  'I grok the issue, please send me the report',
   'What is the capital of Australia?',
 ]) {
   const res = evaluateRouting(text, {});
@@ -67,6 +74,8 @@ assert.deepEqual(claudeSkip, { continue: true, suppressOutput: true });
 
 const codexOut = await handleEvent('codex', JSON.stringify({ prompt: 'Get a second opinion on this PR' }));
 assert.equal(codexOut.hookSpecificOutput?.hookEventName, 'UserPromptSubmit');
+assert.ok(codexOut.hookSpecificOutput?.additionalContext?.includes('grokbot (research)'));
+assert.ok(!codexOut.hookSpecificOutput?.additionalContext?.includes('skip paused grokbot'));
 
 const codexSkip = await handleEvent('codex', JSON.stringify({ prompt: 'Run unit tests' }));
 assert.equal(codexSkip, null);

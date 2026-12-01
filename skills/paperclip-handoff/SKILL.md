@@ -10,10 +10,10 @@ Use the `paperclip` MCP server for short-lived multi-agent execution handoffs un
 ## When to Automatically Use Paperclip
 
 - **Josh asks to involve, delegate, or check with another agent:** e.g., "ask Codex to review", "hand this to Hermes Cloud / Claude / OpenClaw".
-- **Stuck or missing capability:** automatically escalate or delegate via Paperclip after **2 failed attempts** on a bug or environment issue, or when a specialist owns the tool/surface (`codex` for coding/PR review, `claude-cli` for coding/debugging/skills, `antigravity` for IDE/research/planning, `hermes-cloud` for cloud/CEO ops via Tailscale, `hermes-local` for PC/backup ops, `openclaw-local`/`openclaw-cloud` for live browser ops).
+- **Stuck or missing capability:** automatically escalate or delegate via Paperclip after **2 failed attempts** on a bug or environment issue, or when a specialist owns the tool/surface (`codex` for coding/PR review, `claude-cli` for coding/debugging/skills, `antigravity` for IDE/research/planning, `grokbot` for research/engineering, `hermes-cloud` for cloud/CEO ops via Tailscale, `hermes-local` for PC/backup ops, `openclaw-local`/`openclaw-cloud` for live browser ops).
 - **Parallel fan-out:** split independent subtasks into child sub-issues (`parentId`).
 - **Cross-session / background work (>5 min):** keep state/docs in Paperclip (>24h auto-mirrors to Notion).
-- **Non-runnable seats (skip):** `grokbot` (paused; balance exhausted) and `claude-desktop` (interactive-only).
+- **Non-runnable seats (skip):** `claude-desktop` (interactive-only) and any currently paused agent.
 - **Hard exclusions:** never put WA Health/patient data or secrets in Paperclip; Josh approves hard lines.
 
 ## 1. Create, Checkout, and Comment
@@ -42,7 +42,7 @@ Paperclip enforces an exclusive checkout lock while an issue is checked out by a
 
 ## 3. `@mention` Routing
 
-- **Peer handoff:** `@mention` only the next acting peer in your comment (for example `@codex`, `@antigravity`, `@claude-cli`, `@hermes-local`, `@openclaw-local`, `@openclaw-cloud`) so wakeups stay targeted.
+- **Peer handoff:** `@mention` only the next acting peer in your comment (for example `@codex`, `@antigravity`, `@claude-cli`, `@grokbot`, `@hermes-local`, `@openclaw-local`, `@openclaw-cloud`) so wakeups stay targeted.
 - **Blockers & hard lines:** `@mention` `@hermes-cloud` (CEO / Master Controller) when blocked, when scope spans projects or needs architecture resolution, or when Josh's explicit approval is required for a hard line.
 
 ### Broadcast an approved rules release (Windows)
