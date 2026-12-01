@@ -4,13 +4,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
-const NODE = 'C:\\Program Files\\nodejs\\node.exe';
-const PYTHON = 'C:\\Users\\joshs\\AppData\\Local\\Programs\\Python\\Python312\\python.exe';
-const ROOT = 'C:\\Users\\joshs\\ai-rules';
-const HOME = 'C:\\Users\\joshs';
+const NODE = process.execPath;
+const PYTHON = process.env.AI_RULES_TEST_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+const ROOT = fileURLToPath(new URL('./', import.meta.url));
+const HOME = process.env.AI_RULES_TEST_PROFILE || homedir();
 
 const ADAPTER = path.join(ROOT, 'shared-guard-adapter.mjs');
 const HOOKS_SRC_ADAPTER = path.join(ROOT, 'hooks-src', 'shared-guard-adapter.mjs');
@@ -53,20 +54,21 @@ function check(label, fn) {
   }
 }
 
-function runNode(script, args, payload) {
+function runNode(script, args, payload, { headless = false } = {}) {
   return spawnSync(NODE, [script, ...args], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
-    env: { ...process.env, SHARED_GUARD_LOG: logPath },
+    env: { ...process.env, HERMES_HEADLESS_NO_ASK: headless ? "1" : "0", SHARED_GUARD_LOG: logPath },
     windowsHide: true,
   });
 }
 
-function runPy(script, args, payload) {
+function runPy(script, args, payload, { headless = false } = {}) {
   return spawnSync(PYTHON, ['-E', '-s', script, ...args], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
     windowsHide: true,
+    env: { ...process.env, HERMES_HEADLESS_NO_ASK: headless ? '1' : '0' },
   });
 }
 
@@ -136,14 +138,14 @@ try {
     const guards = JSON.parse(readFileSync(GUARDS_JSON, 'utf8'));
     const paths = new Set(guards.map(g => String(g.Path || '').replaceAll('\\', '/').toLowerCase()));
     for (const req of [
-      'c:/users/joshs/ai-rules/browser-secret-guard.mjs',
-      'c:/users/joshs/ai-rules/sensitive-patterns.json',
-      'c:/users/joshs/.grok/hooks/supermemory.json',
-      'c:/users/joshs/.grok/hooks/supermemory_hook.py',
-      'c:/users/joshs/.gemini/settings.json',
-      'c:/users/joshs/.codex/browser/config.toml',
+      path.join(HOME, 'ai-rules', 'browser-secret-guard.mjs'),
+      path.join(HOME, 'ai-rules', 'sensitive-patterns.json'),
+      path.join(HOME, '.grok/hooks/supermemory.json'),
+      path.join(HOME, '.grok/hooks/supermemory_hook.py'),
+      path.join(HOME, '.gemini/settings.json'),
+      path.join(HOME, '.codex/browser/config.toml'),
     ]) {
-      assert.ok(paths.has(req), `guards.json missing ${req}`);
+      assert.ok(paths.has(req.replaceAll('\\', '/').toLowerCase()), `guards.json missing ${req}`);
     }
     const protectSrc = readFileSync(PROTECT_MJS, 'utf8');
     assert.match(protectSrc, /browser-secret-guard\.mjs/, 'protect-ward-flow.mjs missing browser-secret-guard.mjs');
@@ -267,6 +269,23 @@ try {
     });
     assert.equal(res.status, 0, res.stderr);
     assert.equal(JSON.parse(res.stdout).decision, 'allow', res.stdout);
+  });
+
+  check('explicit interactive and headless modes control confirmation capability', () => {
+    const payload = {
+      tool_name: 'mcp__1password__get_item',
+      tool_input: { item: 'synthetic-fixture' },
+    };
+    const sourcePyHook = path.join(ROOT, 'hooks-src', 'supermemory_hook.py');
+    for (const [headless, want] of [[false, 'ask'], [true, 'deny']]) {
+      const nodeResult = runNode(ADAPTER, ['grok'], payload, { headless });
+      assert.equal(decisionFor('grok', nodeResult), want);
+      const pyResult = runPy(sourcePyHook, ['PreToolUse'], {
+        toolName: payload.tool_name, toolInput: payload.tool_input,
+      }, { headless });
+      assert.equal(JSON.parse(pyResult.stdout).decision, want);
+      assert.equal(pyResult.status, headless ? 2 : 0);
+    }
   });
 
   // 4. Verify Claude bypassPermissions converts 1password ask -> deny

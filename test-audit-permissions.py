@@ -26,8 +26,12 @@ def write_valid_home(home: Path, permissions_md_text: str = VALID_PERMISSIONS_MD
     (home / ".claude").mkdir(parents=True, exist_ok=True)
     (home / ".codex").mkdir(parents=True, exist_ok=True)
     (home / ".gemini" / "config").mkdir(parents=True, exist_ok=True)
-    hermes_healthwa = home / "AppData" / "Local" / "hermes" / "healthwa"
+    (home / ".grok").mkdir(parents=True, exist_ok=True)
+    hermes_root = home / "AppData" / "Local" / "hermes"
+    hermes_healthwa = hermes_root / "healthwa"
     hermes_healthwa.mkdir(parents=True, exist_ok=True)
+    (hermes_root / "profiles" / "joshmail").mkdir(parents=True, exist_ok=True)
+    (hermes_root / "profiles" / "questions").mkdir(parents=True, exist_ok=True)
 
     (home / ".claude" / "settings.json").write_text(
         json.dumps({"permissions": {"allow": ["Read"]}, "env": {"TEST_KEY": secret_canary}}),
@@ -41,7 +45,19 @@ def write_valid_home(home: Path, permissions_md_text: str = VALID_PERMISSIONS_MD
         json.dumps({"apiKey": secret_canary, "approvalMode": "default"}),
         encoding="utf-8",
     )
-    (home / "AppData" / "Local" / "hermes" / "config.yaml").write_text(
+    (home / ".grok" / "config.toml").write_text(
+        f'permission_mode = "default"\n[env]\ntoken = "{secret_canary}"\n',
+        encoding="utf-8",
+    )
+    (hermes_root / "config.yaml").write_text(
+        f"model: default\napi_key: '{secret_canary}'\n",
+        encoding="utf-8",
+    )
+    (hermes_root / "profiles" / "joshmail" / "config.yaml").write_text(
+        f"model: default\napi_key: '{secret_canary}'\n",
+        encoding="utf-8",
+    )
+    (hermes_root / "profiles" / "questions" / "config.yaml").write_text(
         f"model: default\napi_key: '{secret_canary}'\n",
         encoding="utf-8",
     )
@@ -74,7 +90,7 @@ class AuditPermissionsTests(TestCase):
             self.assertEqual(report["status"], "ok")
             self.assertTrue(report["matrix_valid"])
             self.assertTrue(report["permissions_md"]["draft_only_confirmed"])
-            self.assertEqual(len(report["runtime_configs"]), 4)
+            self.assertEqual(len(report["runtime_configs"]), 7)
             self.assertTrue(all(cfg["parseable"] for cfg in report["runtime_configs"]))
 
     def test_catches_draft_only_contradiction_in_matrix(self) -> None:
@@ -125,7 +141,9 @@ class AuditPermissionsTests(TestCase):
             perm_md = write_valid_home(home)
             (home / ".claude" / "settings.json").unlink()
             (home / ".codex" / "config.toml").write_text("broken = [unterminated", encoding="utf-8")
+            (home / ".grok" / "config.toml").write_text("broken = [unterminated", encoding="utf-8")
             (home / "AppData" / "Local" / "hermes" / "config.yaml").write_text("a: [1, 2", encoding="utf-8")
+            (home / "AppData" / "Local" / "hermes" / "profiles" / "joshmail" / "config.yaml").unlink()
 
             proc = self.run_auditor(
                 "--matrix", str(REAL_MATRIX),
@@ -138,7 +156,10 @@ class AuditPermissionsTests(TestCase):
             by_runtime = {cfg["runtime"]: cfg for cfg in report["runtime_configs"]}
             self.assertFalse(by_runtime["claude"]["exists"])
             self.assertFalse(by_runtime["codex"]["parseable"])
+            self.assertFalse(by_runtime["grok"]["parseable"])
             self.assertFalse(by_runtime["hermes"]["parseable"])
+            self.assertFalse(by_runtime["hermes_joshmail"]["exists"])
+            self.assertTrue(by_runtime["hermes_questions"]["parseable"])
             self.assertTrue(by_runtime["gemini"]["parseable"])
 
     def test_zero_secrets_leaked_in_valid_or_corrupt_output(self) -> None:

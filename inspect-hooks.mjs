@@ -32,26 +32,72 @@ export function inspectRegistration(file,host,owner,purpose){
     pluginFlags:Object.fromEntries(Object.entries(config.enabledPlugins??config.plugins??{}).map(([name,value])=>[
       name,typeof value==='boolean'?value:typeof value?.enabled==='boolean'?value.enabled:null]))};
 }
+export function inspectHermesHooks(file,host,owner,purpose){
+  const bytes=fs.readFileSync(file);
+  const text=bytes.toString('utf8').replace(/^\uFEFF/,'');
+  const lines=text.split(/\r?\n/);
+  const hooks=[];
+  let inHooks=false, currentEvent=null, item=null;
+  const flush=()=>{
+    if(!item||!currentEvent)return;
+    hooks.push({event:currentEvent,registrationOwner:null,groupIndex:0,handlerIndex:hooks.length,
+      matcher:item.matcher??null,type:'host-command',timeout:item.timeout??null,
+      hasWindowsOverride:false,
+      definitionSha256:crypto.createHash('sha256').update(JSON.stringify(item)).digest('hex')});
+    item=null;
+  };
+  for(const line of lines){
+    if(!inHooks){
+      if(/^hooks:\s*(?:#.*)?$/.test(line))inHooks=true;
+      continue;
+    }
+    if(/^\S/.test(line)&&!/^#/.test(line)){flush();break;}
+    const ev=/^  ([A-Za-z0-9_]+):\s*(?:#.*)?$/.exec(line);
+    if(ev){flush();currentEvent=ev[1];continue;}
+    const start=/^    -\s+([A-Za-z0-9_]+):\s*(.*)$/.exec(line);
+    if(start){flush();item={[start[1]]:start[2].trim().replace(/^["']|["']$/g,'')};continue;}
+    const prop=/^      ([A-Za-z0-9_]+):\s*(.*)$/.exec(line);
+    if(prop&&item){
+      const k=prop[1], v=prop[2].trim().replace(/^["']|["']$/g,'');
+      item[k]=k==='timeout'&&/^\d+$/.test(v)?Number(v):v;
+    }
+  }
+  flush();
+  return {host,owner,purpose,source:file,sourceSha256:crypto.createHash('sha256').update(bytes).digest('hex'),
+    status:'configured; native trust and dispatch not established',hooks,pluginFlags:{}};
+}
 export function inventory(){
   const entries=[
     ['.codex/hooks.json','Codex','Shared AI guard owner','Protected work, Ward boundary, model routing, and session ownership'],
     ['.claude/settings.json','Claude Code','Shared AI guard owner','Guard/model/ownership and notifications'],
     ['.gemini/config/hooks.json','Antigravity','Shared AI guard owner','Named summary-policy startup registration; native dispatch separately evidenced'],
     ['.gemini/settings.json','Gemini CLI','User configuration','CLI hook registrations, separate from Antigravity'],
-    ['.cursor/hooks.json','Cursor','User-owned platform adapter','Project/session queued local security scan lifecycle'],
-    ['.cursor/settings.json','Cursor plugin policy','User configuration','Explicit plugin enablement flags'],
+    ['.grok/hooks/supermemory.json','Grok CLI','Shared AI guard owner','Grok CLI Supermemory lifecycle and PreToolUse safety hooks'],
+    ...(fs.existsSync(path.join(home,'.grok/hooks.json'))?[['.grok/hooks.json','Grok CLI (hooks.json)','Shared AI guard owner','Grok CLI root hook registrations']]:[]),
+    ...(fs.existsSync(path.join(home,'.grok/hooks/guards.json'))?[['.grok/hooks/guards.json','Grok CLI (guards)','Shared AI guard owner','Grok CLI PreToolUse safety guard']]:[]),
+  ];
+  const hermesEntries=[
+    ['AppData/Local/hermes/config.yaml','Hermes Local (default)','Hermes setup owner','Hermes default profile pre_tool_call safety, cloud-limit, and mail guards'],
+    ['AppData/Local/hermes/profiles/joshmail/config.yaml','Hermes Local (joshmail)','Hermes setup owner','Hermes joshmail profile pre_tool_call safety, cloud-limit, and mail guards'],
   ];
   return {schema:1,checkedUtc:new Date().toISOString(),readOnly:true,handlersExecuted:0,
     privacy:'No command text, tool arguments, transcript, environment or credential values included',
-    registrations:entries.map(([relative,host,owner,purpose])=>{
-      const file=path.join(home,relative).replaceAll('\\','/');
-      try{return inspectRegistration(file,host,owner,purpose);}
-      catch(error){return {host,source:file,status:'unavailable',errorType:error.name};}
-    }),
+    registrations:[
+      ...entries.map(([relative,host,owner,purpose])=>{
+        const file=path.join(home,relative).replaceAll('\\','/');
+        try{return inspectRegistration(file,host,owner,purpose);}
+        catch(error){return {host,source:file,status:'unavailable',errorType:error.name};}
+      }),
+      ...hermesEntries.map(([relative,host,owner,purpose])=>{
+        const file=path.join(home,relative).replaceAll('\\','/');
+        try{return inspectHermesHooks(file,host,owner,purpose);}
+        catch(error){return {host,source:file,status:'unavailable',errorType:error.name};}
+      }),
+    ],
     otherControls:[
       {host:'Hermes',source:home+'/AppData/Local/hermes/config.yaml',owner:'Hermes setup owner',purpose:'Explicit profile memory, skill, provider and cleanup policies; inspect via sanitized repair receipt'},
       {host:'Windows Turbo',source:home+'/turbo_coding_boost.ps1',owner:'Shared AI machine-maintenance owner',purpose:'Manual read-only health report; former automatic task disabled'},
-      {host:'Hermes watchdog',source:home+'/AppData/Local/hermes/pc-bridge/watchdog.ps1',owner:'Hermes setup owner',purpose:'Separate service and power supervision; no credential propagation'},
+      {host:'Hermes watchdog',source:home+'/AppData/Local/hermes/pc-control/watchdog/watchdog.ps1',owner:'Hermes setup owner',purpose:'Separate service and power supervision; no credential propagation'},
       {host:'Repository Git hooks',owner:'Each repository',purpose:'Staged content and push guards; checkout-specific source and wiring must be checked'},
     ]};
 }

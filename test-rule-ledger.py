@@ -77,6 +77,39 @@ class RuleLedgerTests(TestCase):
             p4 = self.run_cli("append", "--ledger", str(jsonl), "--md", str(md), "--json", json.dumps(entry_conflict))
             self.assertEqual(p4.returncode, 1)
 
+    def test_append_and_render_preserve_rollout_and_reject_bad_override(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ledger = root / "rule-ledger.jsonl"
+            md = root / "RULES-LEDGER.md"
+            rollout = root / "rollout.json"
+            args = ("--ledger", str(ledger), "--md", str(md))
+            first = make_entry("rollout-1", git_commit="1" * 40)
+            outcome = self.run_cli("append", *args, "--json", json.dumps(first))
+            self.assertEqual(outcome.returncode, 0, outcome.stderr)
+            rollout.write_text(json.dumps({
+                "checked_utc": "2026-11-30",
+                "targets": [["Fixture", "Delivered", "Unknown", "Synthetic"]],
+            }), encoding="utf-8")
+            outcome = self.run_cli("render", *args, "--rollout-json", str(rollout))
+            self.assertEqual(outcome.returncode, 0, outcome.stderr)
+            summary = md.read_text(encoding="utf-8").split("## Client Rollout Summary", 1)[1]
+
+            second = make_entry("rollout-2", git_commit="2" * 40)
+            outcome = self.run_cli("append", *args, "--json", json.dumps(second))
+            self.assertEqual(outcome.returncode, 0, outcome.stderr)
+            self.assertTrue(md.read_text(encoding="utf-8").endswith(summary))
+            self.assertEqual(self.run_cli("check", *args).returncode, 0)
+            original = md.read_bytes()
+            self.assertEqual(self.run_cli("render", *args).returncode, 0)
+            self.assertEqual(md.read_bytes(), original)
+            invalid = root / "missing.json"
+            self.assertNotEqual(self.run_cli("render", *args, "--rollout-json", str(invalid)).returncode, 0)
+            self.assertEqual(md.read_bytes(), original)
+            rollout.write_text("[]", encoding="utf-8")
+            self.assertNotEqual(self.run_cli("render", *args, "--rollout-json", str(rollout)).returncode, 0)
+            self.assertEqual(md.read_bytes(), original)
+
     def test_supersedes_id_validation(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

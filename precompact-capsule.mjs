@@ -4,12 +4,11 @@
 // <1,500-char sanitized state capsule. ZERO disk writes, ZERO Supermemory writes,
 // ZERO secrets, ZERO PHI.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const MAX_CAPSULE_CHARS = 1480;
-const MAX_TASK_FILE_BYTES = 32768;
 const TASK_MARKER_FILES = ['task_plan.md', 'progress.md', 'findings.md', 'TODO.md'];
 
 const SECRET_RE = [
@@ -46,6 +45,7 @@ function runGit(cwd, args) {
       encoding: 'utf8',
       timeout: 1500,
       windowsHide: true,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trimEnd();
   } catch {
@@ -94,22 +94,10 @@ function readTaskMarkers(cwd) {
   for (const fname of TASK_MARKER_FILES) {
     const fp = join(cwd, fname);
     try {
-      if (!existsSync(fp)) continue;
-      const st = statSync(fp);
-      if (!st.isFile() || st.size > MAX_TASK_FILE_BYTES) continue;
-      const raw = readFileSync(fp, 'utf8');
-      const openTodos = [];
-      const headings = [];
-      for (const ln of raw.split(/\r?\n/)) {
-        const t = ln.trim();
-        if (/^-\s*\[\s*\]\s+/.test(t) && openTodos.length < 3) {
-          openTodos.push(sanitizeText(t.replace(/^-\s*\[\s*\]\s+/, '')).slice(0, 90));
-        } else if (/^#{1,2}\s+/.test(t) && headings.length < 2) {
-          headings.push(sanitizeText(t.replace(/^#{1,2}\s+/, '')).slice(0, 70));
-        }
-      }
-      const bits = openTodos.length ? `open: ${openTodos.join('; ')}` : headings.join(' / ');
-      if (bits) markers.push(`${fname}: ${bits}`);
+      // Marker text is not classified here. Report only fixed allowlisted
+      // filenames without opening marker contents.
+      const st = lstatSync(fp);
+      if (st.isFile() && !st.isSymbolicLink()) markers.push(`${fname} (present; contents not read)`);
     } catch {
       // Read-only best effort
     }

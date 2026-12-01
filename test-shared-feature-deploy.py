@@ -210,9 +210,10 @@ class SharedFeatureDeployTests(unittest.TestCase):
         plugin_gate = self.repo / "plugins/hermes/prompt-perfector/gate.json"
         plugin_gate.write_text('{"drifted": true}\n', encoding="utf-8")
         self.assertEqual(self.mod.main(self._base_args("--check")), 1)
-        # First --apply restores parity_files target; second --apply propagates healed file to hermes_plugin targets
         self.assertEqual(self.mod.main(self._base_args("--apply")), 0)
-        self.assertEqual(self.mod.main(self._base_args("--apply")), 0)
+        self.assertEqual(plugin_gate.read_bytes(), canonical_gate)
+        self.assertEqual((self.home / "AppData/Local/hermes/plugins/prompt-perfector/gate.json").read_bytes(), canonical_gate)
+        self.assertEqual((self.home / "hermes-cloud-mirror/plugins/prompt-perfector/gate.json").read_bytes(), canonical_gate)
         self.assertEqual(self.mod.main(self._base_args("--check")), 0)
 
         (self.home / ".gemini/GEMINI.md").write_text(self.gemini_with_forbidden, encoding="utf-8")
@@ -256,6 +257,11 @@ class SharedFeatureDeployTests(unittest.TestCase):
         )
         codex_after = json.loads((self.home / ".codex/hooks.json").read_text(encoding="utf-8"))
         self.assertEqual(len(codex_after["hooks"]["UserPromptSubmit"]), 1)
+
+    def test_feature_paths_must_name_a_child(self) -> None:
+        with self.assertRaises(ValueError):
+            self.mod._validate_rel(".")
+        self.mod._validate_rel("profiles/prompt-perfector")
 
     def test_yaml_flow_and_indentless_lists(self) -> None:
         flow_empty = b"plugins:\n  enabled: [] # keep comment\n  disabled:\n    - spotify\n"

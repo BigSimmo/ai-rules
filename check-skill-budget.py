@@ -19,6 +19,7 @@ import json
 import os
 import re
 import sys
+import tomllib
 from collections import defaultdict
 from pathlib import Path
 
@@ -111,6 +112,34 @@ def resolve_home_path(raw: str, home: Path) -> Path:
     return Path(s)
 
 
+def plugin_flag(states: dict[str, bool], name: str) -> str:
+    value = states.get(name)
+    if value is True:
+        return "enabled"
+    if value is False:
+        return "disabled"
+    return "absent"
+
+
+def antigravity_supermemory_state(path: Path) -> str:
+    if not path.is_file():
+        return "absent"
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "unverified (MCP configuration unreadable)"
+    if not isinstance(config, dict) or not isinstance(config.get("mcpServers", {}), dict):
+        return "unverified (unexpected MCP configuration shape)"
+    servers = config.get("mcpServers", {})
+    if "supermemory" not in servers:
+        return "absent"
+    entry = servers["supermemory"]
+    if entry is False or (isinstance(entry, dict) and (entry.get("disabled") is True or entry.get("enabled") is False)):
+        return "disabled (MCP)"
+    # The MCP object is registration evidence, not proof of required hooks or a loaded session.
+    return "unverified (MCP entry present; hook activation not established)"
+
+
 def measure_antigravity(home: Path, workspace: Path | None) -> tuple[dict[str, object], dict[str, object]]:
     user_dir = home / ".gemini/config/skills"
     builtin_dir = home / ".gemini/antigravity/builtin/skills"
@@ -127,7 +156,7 @@ def measure_antigravity(home: Path, workspace: Path | None) -> tuple[dict[str, o
     if cfg_path.is_file():
         cfg = json.loads(cfg_path.read_text(encoding="utf-8", errors="replace"))
         for pname, pval in sorted(cfg.get("plugins", {}).items()):
-            is_enabled = not (isinstance(pval, dict) and pval.get("enabled") is False)
+            is_enabled = pval if isinstance(pval, bool) else not (isinstance(pval, dict) and pval.get("enabled") is False)
             plugin_states[pname] = is_enabled
             if is_enabled:
                 enabled_plugins.append(pname)
@@ -189,19 +218,11 @@ def measure_antigravity(home: Path, workspace: Path | None) -> tuple[dict[str, o
         ],
     }
 
-    # Parity signals for Antigravity
-    mcp_cfg_path = home / ".gemini/config/mcp_config.json"
-    mcp_has_supermemory = False
-    if mcp_cfg_path.is_file():
-        try:
-            mcp_cfg = json.loads(mcp_cfg_path.read_text(encoding="utf-8", errors="replace"))
-            mcp_has_supermemory = "supermemory" in mcp_cfg.get("mcpServers", {})
-        except Exception:
-            pass
+    cloudflare_state = plugin_flag(plugin_states, "cloudflare")
     parity = {
-        "superpowers": "enabled" if plugin_states.get("superpowers") else "disabled/absent",
-        "cloudflare": "enabled (plugin)" if plugin_states.get("cloudflare") else "disabled/absent",
-        "supermemory": "enabled (hooks+MCP)" if mcp_has_supermemory else "absent",
+        "superpowers": plugin_flag(plugin_states, "superpowers"),
+        "cloudflare": cloudflare_state if cloudflare_state == "absent" else f"{cloudflare_state} (plugin)",
+        "supermemory": antigravity_supermemory_state(home / ".gemini/config/mcp_config.json"),
     }
     return report, parity
 
@@ -305,6 +326,34 @@ def parse_codex_plugins(toml_path: Path) -> dict[str, bool]:
     return states
 
 
+def codex_supermemory_state(toml_path: Path, legacy_dir: Path) -> str:
+    legacy_present = legacy_dir.is_dir()
+    if not toml_path.is_file():
+        return "unverified (local files only)" if legacy_present else "absent"
+    try:
+        with toml_path.open("rb") as config_file:
+            config = tomllib.load(config_file)
+    except (OSError, ValueError):
+        return "unverified (configuration unreadable)"
+    plugins, servers = config.get("plugins", {}), config.get("mcp_servers", {})
+    if not isinstance(plugins, dict) or not isinstance(servers, dict):
+        return "unverified (unexpected configuration shape)"
+    records = [
+        value for key, value in plugins.items()
+        if key.lower().split("@", 1)[0] in {"supermemory", "codex-supermemory"}
+    ]
+    if "supermemory" in servers:
+        records.append(servers["supermemory"])
+    if records:
+        if not legacy_present and all(
+            isinstance(record, dict) and (record.get("enabled") is False or record.get("disabled") is True)
+            for record in records
+        ):
+            return "disabled (local config)"
+        return "unverified (local registration; hook activation not established)"
+    return "unverified (local files only)" if legacy_present else "absent"
+
+
 def measure_codex(home: Path) -> tuple[dict[str, object], dict[str, object]]:
     codex_dir = home / ".codex/skills"
     agents_dir = home / ".agents/skills"
@@ -361,12 +410,11 @@ def measure_codex(home: Path) -> tuple[dict[str, object], dict[str, object]]:
     }
 
     has_cf_shared = any(s["name"] in ("cloudflare", "cf-cli") for s in shared_skills)
-    has_sm_dir = (home / ".codex/supermemory").is_dir()
     sp_state = plugin_states.get("superpowers@superpowers-marketplace")
     parity = {
         "superpowers": "enabled" if sp_state else ("disabled" if sp_state is False else "absent"),
         "cloudflare": "umbrella+cf-cli (.agents/skills+MCP)" if has_cf_shared else "MCP-only/absent",
-        "supermemory": "enabled (plugin/hooks)" if has_sm_dir else "absent",
+        "supermemory": codex_supermemory_state(toml_path, home / ".codex/supermemory"),
     }
     return report, parity
 
@@ -500,13 +548,13 @@ def compute_parity_mismatches(parity_map: dict[str, dict[str, str]]) -> list[dic
             "detail": f"Full Cloudflare plugin enabled in {len(enabled_cf_plugins)} clients ({', '.join(enabled_cf_plugins)})",
             "states": cf,
         })
-    # supermemory: flag if any client is absent
+    # Supermemory: surface missing, disabled and unverified routes separately in the states.
     sm = {c: v["supermemory"] for c, v in parity_map.items()}
-    if any(s == "absent" for s in sm.values()):
+    if any(s.split(" ", 1)[0] in {"absent", "disabled", "unverified"} for s in sm.values()):
         mismatches.append({
             "plugin": "supermemory",
             "severity": "WARN",
-            "detail": "Supermemory route missing on one or more clients",
+            "detail": "Supermemory route missing, disabled or unverified on one or more clients",
             "states": sm,
         })
     return mismatches

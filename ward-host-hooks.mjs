@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { executionCommandInput, inspectionShellKind, prepareCommandForInspection } from './protect-ward-flow.mjs';
+import { DESKTOP_PROCESS_INPUT, executionCommandInput, inspectionShellKind, prepareCommandForInspection } from './protect-ward-flow.mjs';
 const WARD_URL = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)BigSimmo\/Ward-Flow(?:\.git)?\/?$/i;
 const WARD_HISTORY_ANCHOR = 'f113ee8fac4bc154fa89908f25e91401d559da7f'; // Reviewed cached public-main baseline; no fetch.
 const WARD_BRANCH = /^ward\/|^(codex|claude)\/.*ward|^backup\/.*ward/i;
@@ -261,7 +261,9 @@ function boundaryInput(payload,host) {
   const desktop = /^mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__(?:start_process|interact_with_process)$/.test(tool);
   const windows = tool === 'mcp__Windows-MCP__PowerShell' || tool === 'mcp__Windows-MCP__Shell';
   const shell=['Bash','PowerShell','run_terminal_command'].includes(tool)||(host==='codex'&&['exec_command','functions.exec_command'].includes(tool))||desktop||windows;
-  const source=shell?executionCommandInput(input).command:'';
+  const interactive = DESKTOP_PROCESS_INPUT.test(tool);
+  const selected = shell ? executionCommandInput(input, {processInput: interactive}) : {command: ''};
+  const source = selected.command;
   const shellKind=inspectionShellKind(tool,input);
   // The local Desktop Commander default is configurable. When omitted on Windows, inspect
   // both supported grammars rather than infer its shell from the calling agent's host.
@@ -270,8 +272,8 @@ function boundaryInput(payload,host) {
   // Desktop Commander defaults retain conservative inspection under both shell grammars.
   const prepared=typeof source==='string'&&shellKinds.length===1?prepareCommandForInspection(source,false,shellKind):null;
   const command=prepared?[prepared.stripped,prepared.executable].filter(Boolean).join('\n'):source;
-  const unsupported=shell&&(typeof command!=='string'||command.length>64_000);
-  return {tool,command:unsupported?'':command,shell,shellKind,shellKinds,unsupported,cwd:input.workdir??input.cwd??payload.cwd??process.cwd()};
+  const unsupported=shell&&(selected.conflicting||typeof command!=='string'||command.length>64_000||(interactive&&!command.trim()));
+  return {tool,command:unsupported?'':command,shell,shellKind,shellKinds,unsupported,interactive,cwd:input.workdir??input.cwd??payload.cwd??process.cwd()};
 }
 const PROTECTED_MERGE_REPOS = new Set([
   'bigsimmo/ward-flow',
@@ -304,7 +306,7 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   const dirs=[input.cwd];for(const m of input.command.matchAll(/(?:\bgit\s+-C|\bcd)\s+("[^"]+"|'[^']+'|\S+)/g)){if(dirs.length>=4)break;dirs.push(m[1].replace(/^["']|["']$/g,''));}
   const ward=()=>dirs.some(d=>identity(d).ward);
   if(input.unsupported){
-    if(ward()||targetsWardResource(rawInput))return 'BLOCKED: This Ward shell payload is unsupported or exceeds the 64000-character inspection bound. Use a supported string command and explicit cwd, split oversized work into reviewable commands, and preserve the existing approval boundary.';
+    if(input.interactive||ward()||targetsWardResource(rawInput))return 'BLOCKED: This shell payload is unsupported or exceeds the 64000-character inspection bound. Use a supported string command and explicit cwd, split oversized work into reviewable commands, and preserve the existing approval boundary.';
     return null;
   }
   // Exact current-task admission uses the same trusted native-envelope callback.
@@ -355,7 +357,7 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   if(merges.length) {
     const envGhRepo=githubRepository(environment?.GH_REPO,false)?.toLowerCase()??null;
     const inlineGhRepo=(()=>{
-      const m=/\bGH_REPO=(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/i.exec(input.command);
+      const m=/\bGH_REPO\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/i.exec(input.command);
       return githubRepository(m?.[1]??m?.[2]??m?.[3],false)?.toLowerCase()??null;
     })();
     const repoIsProtected=repo=>{

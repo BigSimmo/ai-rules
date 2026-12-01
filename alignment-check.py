@@ -24,10 +24,16 @@ EST = 'C:/Users/joshs/Backups/claude-work/agent-estate'
 # (nothing outside it); run in this order, 5 minutes each; no new writer starts after 9 minutes (worst case about 14 minutes plus the base run).
 # A failure or timeout leaves the old file (it goes amber after 26 hours), never silent green.
 WRITERS = [
-    ('plugin_pins', ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', EST + '/rules-tooling/write-plugin-pins-status.ps1']),
-    ('agent_parity', [sys.executable, '-I', EST + '/rules-tooling/manifest/manifest_parity.py']),
-    ('hooks', [sys.executable, '-I', EST + '/hooks/hooks_alignment.py']),
+    ('plugin_pins', ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'scripts' / 'write-plugin-pins-status.ps1')]),
+    ('agent_parity', [sys.executable, '-I', str(ROOT / 'scripts' / 'manifest_parity.py')]),
+    ('hooks', [sys.executable, '-I', str(ROOT / 'scripts' / 'hooks_alignment.py')]),
     ('doc_links', [sys.executable, '-I', str(ROOT / 'alignment-doc-links.py')]),
+]
+FAST_WRITERS = [
+    ('plugin_pins', ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'scripts' / 'write-plugin-pins-status.ps1')]),
+    ('agent_parity', [sys.executable, '-I', str(ROOT / 'scripts' / 'manifest_parity.py')]),
+    ('hooks', [sys.executable, '-I', str(ROOT / 'scripts' / 'hooks_alignment.py')]),
+    ('doc_links', [sys.executable, '-I', str(ROOT / 'alignment-doc-links.py'), '--fast']),
 ]
 WRITER_TIMEOUT = 300
 WRITERS_BUDGET = 540  # seconds for all writers together; later ones are skipped and noted (the task limit must exceed this plus the base run)
@@ -40,9 +46,9 @@ def run(cmd):
     return p.returncode, p.stdout
 
 
-def run_writer(cmd):
+def run_writer(cmd, env=None):
     try:
-        p = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace', timeout=WRITER_TIMEOUT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        p = subprocess.run(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace', timeout=WRITER_TIMEOUT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         return p.returncode
     except subprocess.TimeoutExpired:
         return 'timeout'
@@ -223,7 +229,11 @@ def external(adir, name, now):
 def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner=run_writer, estate_state=None, notion_state=None):
     now = now or datetime.now()
     adir = Path(adir); (adir / 'areas').mkdir(parents=True, exist_ok=True)
-    writer_notes = run_writers(writers, writer_runner) if writers else []
+    effective_runner = writer_runner
+    if writers and writer_runner is run_writer:
+        writer_env = dict(os.environ, ALIGNMENT_AREA_DIR=str((adir / 'areas').resolve()))
+        effective_runner = lambda cmd: run_writer(cmd, env=writer_env)
+    writer_notes = run_writers(writers, effective_runner) if writers else []
     def safe(name, fn):
         try:
             return fn()
@@ -249,10 +259,10 @@ def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner
 
 
 if __name__ == '__main__':
-    ap = argparse.ArgumentParser(); ap.add_argument('--fix', action='store_true'); ap.add_argument('--dir', default=str(DEFAULT_DIR)); ap.add_argument('--fast', action='store_true', help='skip the area writers')
+    ap = argparse.ArgumentParser(); ap.add_argument('--fix', action='store_true'); ap.add_argument('--dir', default=str(DEFAULT_DIR)); ap.add_argument('--fast', action='store_true', help='run fast (<2s) area writers instead of full walks')
     a = ap.parse_args()
     try:
-        r = aggregate(a.dir, a.fix, writers=None if a.fast else WRITERS)
+        r = aggregate(a.dir, a.fix, writers=FAST_WRITERS if a.fast else WRITERS)
     except Exception as exc:
         print(f'alignment check could not write its result: {type(exc).__name__}: {exc}')
         sys.exit(3)

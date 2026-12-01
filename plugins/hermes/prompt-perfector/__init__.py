@@ -25,24 +25,32 @@ _WEIGHTS = _GATE.get("weights", {})
 _GAP_LABELS = _GATE.get("gap_tags", {})
 
 _PAT = _GATE["patterns"]
-_RE_COMMAND_PREFIX = re.compile(_PAT["command_prefix"])
-_RE_OPT_OUT_PHRASE = re.compile(_PAT["opt_out_phrase"], re.I)
-_RE_OPT_OUT_RAW_DIR = re.compile(_PAT["opt_out_raw_directive"], re.I)
-_RE_FORCE_ON = re.compile(_PAT["force_on"], re.I)
-_RE_FORCE_ON_STRIP = re.compile(_PAT["force_on_strip"], re.I)
-_RE_ACK = re.compile(_PAT["ack"], re.I)
-_RE_SIMPLE_Q_START = re.compile(_PAT["simple_q_start"], re.I)
-_RE_COMPLEX_VERB = re.compile(_PAT["complex_verb"], re.I)
-_RE_SUBSTANTIVE_VERB = re.compile(_PAT["substantive_verb"], re.I)
-_RE_SEQUENCING = re.compile(_PAT["sequencing"], re.I)
-_RE_ARCH_DESIGN = re.compile(_PAT["arch_design"], re.I)
-_RE_SYSTEMS = re.compile(_PAT["systems"], re.I)
-_RE_PATHS = re.compile(_PAT["paths"])
-_RE_HIGH_RISK = re.compile(_PAT["high_risk"], re.I)
-_RE_VAGUE_SCOPE = re.compile(_PAT["vague_scope"], re.I)
-_RE_DELIVERABLE = re.compile(_PAT["deliverable"], re.I)
-_RE_LIST_ITEM = re.compile(_PAT["list_item"], re.M)
-_RE_SENTENCE_BREAK = re.compile(_PAT["sentence_break"])
+
+
+def _compile_gate(pattern: str, flags: int = 0) -> re.Pattern[str]:
+    # JavaScript's shared patterns use ASCII word boundaries. Scope the mode
+    # to `\b` only so Unicode spacing outside those boundaries is preserved.
+    return re.compile(pattern.replace(r"\b", r"(?a:\b)"), flags)
+
+
+_RE_COMMAND_PREFIX = _compile_gate(_PAT["command_prefix"])
+_RE_OPT_OUT_PHRASE = _compile_gate(_PAT["opt_out_phrase"], re.I)
+_RE_OPT_OUT_RAW_DIR = _compile_gate(_PAT["opt_out_raw_directive"], re.I)
+_RE_FORCE_ON = _compile_gate(_PAT["force_on"], re.I)
+_RE_FORCE_ON_STRIP = _compile_gate(_PAT["force_on_strip"], re.I)
+_RE_ACK = _compile_gate(_PAT["ack"], re.I)
+_RE_SIMPLE_Q_START = _compile_gate(_PAT["simple_q_start"], re.I)
+_RE_COMPLEX_VERB = _compile_gate(_PAT["complex_verb"], re.I)
+_RE_SUBSTANTIVE_VERB = _compile_gate(_PAT["substantive_verb"], re.I)
+_RE_SEQUENCING = _compile_gate(_PAT["sequencing"], re.I)
+_RE_ARCH_DESIGN = _compile_gate(_PAT["arch_design"], re.I)
+_RE_SYSTEMS = _compile_gate(_PAT["systems"], re.I)
+_RE_PATHS = _compile_gate(_PAT["paths"])
+_RE_HIGH_RISK = _compile_gate(_PAT["high_risk"], re.I)
+_RE_VAGUE_SCOPE = _compile_gate(_PAT["vague_scope"], re.I)
+_RE_DELIVERABLE = _compile_gate(_PAT["deliverable"], re.I)
+_RE_LIST_ITEM = _compile_gate(_PAT["list_item"], re.M)
+_RE_SENTENCE_BREAK = _compile_gate(_PAT["sentence_break"])
 
 _GAP_VERIF_VERB = re.compile(
     r"\b(?:build|create|add|fix|implement|change|update|deploy|refactor|migrate|consolidate|hook|feature|script)\b",

@@ -139,6 +139,20 @@
       "known_previous_sha256": []
     },
     {
+      "name": "self-heal-surgeon",
+      "source": "skills/self-heal-surgeon/SKILL.md",
+      "targets": [
+        ".agents/skills/self-heal-surgeon/SKILL.md",
+        ".claude/skills/self-heal-surgeon/SKILL.md",
+        ".codex/skills/self-heal-surgeon/SKILL.md",
+        ".gemini/config/skills/self-heal-surgeon/SKILL.md",
+        ".grok/skills/self-heal-surgeon/SKILL.md",
+        "AppData/Local/hermes/skills/self-heal-surgeon/SKILL.md",
+        "hermes-cloud-mirror/skills/self-heal-surgeon/SKILL.md"
+      ],
+      "known_previous_sha256": []
+    },
+    {
       "name": "prompt-perfector",
       "source": "skills/prompt-perfector/SKILL.md",
       "targets": [

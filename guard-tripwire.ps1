@@ -17,6 +17,7 @@ param(
   [string]$BackupsRoot = 'C:\Users\joshs\Backups',
   [switch]$Init, [string[]]$Accept, [string]$ApprovedBy,
   [double]$PauseHours = -1, [switch]$ReportOnly, [switch]$NoNotification,
+  [switch]$Fast, [switch]$FullBackupsCheck,
   [string]$Notifier = 'C:\Users\joshs\AppData\Local\hermes\pc-control\notify-josh.ps1'
 )
 $ErrorActionPreference = 'Stop'
@@ -173,25 +174,59 @@ function Format-TripText([string]$colour, [string]$what, [string]$next) {
   if ($what.Length -gt 230) { $what = $what.Substring(0, 227) + '...' }
   "${colour}: $($what.TrimEnd('.')). Where: guard tripwire on the PC. Since: $(Get-Date -Format 'HH:mm'). What to do: $next"
 }
-function Send-TripAlert([string]$colour, [string]$what, [string]$did, [string]$next) {
+function Send-TripAlert([string]$colour, [string]$what, [string]$did, [string]$next, [string]$Key = '') {
+  $fp = Get-ShaText "$colour|$Key|$what"
+  if (-not $ReportOnly -and $null -ne $script:state -and $script:state.ContainsKey('alertFingerprints')) {
+    $prevAt = $script:state['alertFingerprints'][$fp]
+    if ($prevAt) {
+      try {
+        if (([datetime]$prevAt) -gt (Get-Date).AddHours(-6)) { return }
+      } catch {}
+    }
+  }
   $text = Format-TripText $colour "$($what.TrimEnd('.')). $did" $next
   Write-TripLog ("ALERT " + ($text -replace "`n", ' | '))
+  if (-not $ReportOnly -and $null -ne $script:state -and $script:state.ContainsKey('alertFingerprints')) {
+    $script:state['alertFingerprints'][$fp] = (Get-Date).ToString('s')
+  }
   if ($NoNotification -or $ReportOnly) { return }
   if (Test-Path -LiteralPath $Notifier) { try { & $Notifier $text | Out-Null } catch { Write-TripLog 'alert could not be queued' } }
 }
 
 New-Item -ItemType Directory -Force $Root, $goodDir, $quarDir, $claimsDir | Out-Null
-# Overlap safety (lane B, 22 Nov 2026): a scheduled run that began before an -Accept used to save its older
-# baseline over the accepted one. A normal run now never saves its whole baseline: it re-reads the file at the
-# end and applies only its own refreshes (see $refreshes). No lock, so one hung run cannot block the others.
+$liveRoot = ($Root.TrimEnd('\') -ieq 'C:\Users\joshs\Backups\claude-work\agent-estate\tripwire')
+$mutexName = if ($liveRoot) { 'Global\JoshGuardTripwire' } else { 'Global\JoshGuardTripwire_' + (Get-ShaText ($Root.TrimEnd('\').ToLowerInvariant())).Substring(0, 12) }
+$isControl = ($Init -or $Accept -or ($PauseHours -ge 0))
+$tripMutex = New-Object System.Threading.Mutex($false, $mutexName)
+$mutexHeld = $false
+$exitCode = 0
+try {
+  try {
+    $waitMs = if ($isControl) { 10000 } else { 0 }
+    $mutexHeld = $tripMutex.WaitOne($waitMs)
+  } catch [System.Threading.AbandonedMutexException] {
+    $mutexHeld = $true
+    Write-TripLog 'recovered abandoned tripwire mutex'
+  }
+  if (-not $mutexHeld) {
+    if ($isControl) { throw "tripwire mutex '$mutexName' held by another run; retry shortly" }
+    Write-TripLog 'skipped: mutex held by another guard-tripwire run'
+    [pscustomobject]@{ Guards = 0; Paused = $false; BackupsFiles = 0; Problems = $(if ($ReportOnly) { @('scan skipped: mutex-held') } else { @() }); Skipped = 'mutex-held' } | ConvertTo-Json -Depth 4
+    $exitCode = 0
+  } else {
 $refreshes = @{}
 if (-not (Test-Path -LiteralPath $guardsFile)) { throw "guard list missing: $guardsFile" }
 $baseline = ConvertTo-Table (Read-JsonFile $baseFile $null)
 $state = ConvertTo-Table (Read-JsonFile $stateFile $null)
 if (-not $state.ContainsKey('alerted')) { $state['alerted'] = @{} } else { $state['alerted'] = ConvertTo-Table $state['alerted'] }
+if (-not $state.ContainsKey('alertFingerprints')) { $state['alertFingerprints'] = @{} } else { $state['alertFingerprints'] = ConvertTo-Table $state['alertFingerprints'] }
+# Prune stale alert fingerprints older than 24 hours.
+foreach ($fk in @($state['alertFingerprints'].Keys)) {
+  try { if (([datetime]$state['alertFingerprints'][$fk]) -lt (Get-Date).AddHours(-24)) { $state['alertFingerprints'].Remove($fk) | Out-Null } }
+  catch { $state['alertFingerprints'].Remove($fk) | Out-Null }
+}
 # Review fix (lane B, 21 Nov 2026): on the live tripwire, -Accept, -Init and -PauseHours always tell Josh,
 # whatever -NoNotification or -Notifier say, so an agent cannot quietly bless its own change or pause the watch.
-$liveRoot = ($Root.TrimEnd('\') -ieq 'C:\Users\joshs\Backups\claude-work\agent-estate\tripwire')
 function Send-ControlAlert([string]$what) {
   Write-TripLog ("ALERT CONTROL " + $what)
   $n = if ($liveRoot) { 'C:\Users\joshs\AppData\Local\hermes\pc-control\notify-josh.ps1' } else { $Notifier }
@@ -212,7 +247,10 @@ if (-not ($Init -or $Accept) -and $PauseHours -lt 0) {
       if (-not $paused0 -and -not $ReportOnly) {
         Copy-Item -LiteralPath $gl -Destination (Join-Path $quarDir ((Get-Date -Format 'yyyyMMdd-HHmmss') + '_' + (Get-SafeName $gl))) -Force
         Copy-Item -LiteralPath $glGood -Destination $gl -Force
-        Send-TripAlert 'RED' 'guards.json (the guard list) changed with no claim.' 'Restored the approved list before checking; the changed one is in quarantine.' 'Reply to Claude Code or Hermes to accept or investigate.'
+        if ($state['alerted'][$gl] -ne "red:$glNow") {
+          Send-TripAlert 'RED' "guards.json (the guard list) changed with no claim ($glNow)." 'Restored the approved list before checking; the changed one is in quarantine.' 'Reply to Claude Code or Hermes to accept or investigate.' -Key $gl
+          $state['alerted'][$gl] = "red:$glNow"
+        }
       }
     }
   }
@@ -223,10 +261,9 @@ if ($PauseHours -ge 0) {
   $state['pausedUntil'] = (Get-Date).AddHours([Math]::Min($PauseHours, 24)).ToString('s')
   Save-JsonFile $stateFile $state; Write-TripLog "paused until $($state['pausedUntil'])"
   Send-ControlAlert ("Tripwire paused until $($state['pausedUntil']) by $env:USERNAME" + $(if ($ApprovedBy) { " ($ApprovedBy)" } else { '' }) + '. Restores are held until then.')
-  "tripwire paused until $($state['pausedUntil']) (lifts by itself; -PauseHours 0 lifts now)"; exit 0
-}
-
-if ($Init -or $Accept) {
+  "tripwire paused until $($state['pausedUntil']) (lifts by itself; -PauseHours 0 lifts now)"
+  $exitCode = 0
+} elseif ($Init -or $Accept) {
   if ([string]::IsNullOrWhiteSpace($ApprovedBy)) { throw 'say who approved this with -ApprovedBy' }
   $n = 0
   # Several files may be accepted in one call, with one message to Josh (lane J, 22 Nov 2026: fewer alerts).
@@ -253,13 +290,15 @@ if ($Init -or $Accept) {
     $done.Add($g.Path.ToLowerInvariant())
     $n++
   }
+  $state['alertFingerprints'] = @{}
   Save-JsonFile $baseFile $baseline; Save-JsonFile $stateFile $state
   Write-TripLog "baseline set for $n guard(s); approved by: $ApprovedBy"
   $names = @($Accept | Where-Object { $_ } | ForEach-Object { Split-Path -Leaf $_ })
   $list = if ($names.Count -le 3) { $names -join ', ' } else { (($names[0..2]) -join ', ') + " +$($names.Count - 3)" }
   Send-ControlAlert ($(if ($wanted.Count) { "Guards accepted: $n ($list)" } else { "Guards accepted: all $n (-Init)" }) + " by $env:USERNAME, citing: $ApprovedBy")
-  "baseline set for $n guard(s)"; exit 0
-}
+  "baseline set for $n guard(s)"
+  $exitCode = 0
+} else {
 
 $problems = New-Object System.Collections.Generic.List[string]
 $amberNew = New-Object System.Collections.Generic.List[object]
@@ -316,13 +355,13 @@ foreach ($g in $guards) {
   }
   $problems.Add("unclaimed change: $path ($did)")
   if ($state['alerted'][$path] -ne "red:$seen") {
-    Send-TripAlert 'RED' "$leaf changed with no claim ($(if ($missing) { 'file missing' } else { 'guard part differs' }))." $did 'Reply to Claude Code or Hermes to accept or investigate.'
+    Send-TripAlert 'RED' "$leaf changed with no claim ($(if ($missing) { 'file missing' } else { 'guard part differs' }))." $did 'Reply to Claude Code or Hermes to accept or investigate.' -Key $path
     $state['alerted'][$path] = "red:$seen"
   }
  } catch {
   $problems.Add("check failed: $($g.Path) ($($_.Exception.GetType().Name))")
   if ($state['alerted'][$g.Path] -ne 'error' -and -not $ReportOnly) {
-    Send-TripAlert 'RED' "$(Split-Path -Leaf $g.Path) could not be checked or restored ($($_.Exception.GetType().Name))." 'Nothing changed.' 'It will be tried again in 15 minutes.'
+    Send-TripAlert 'RED' "$(Split-Path -Leaf $g.Path) could not be checked or restored ($($_.Exception.GetType().Name))." 'Nothing changed.' 'It will be tried again in 15 minutes.' -Key $g.Path
     $state['alerted'][$g.Path] = 'error'
   }
  }
@@ -350,47 +389,71 @@ if ($amberNew.Count) {
 
 # Backups file count: alert on a drop of more than 20 files since the last run. (Review fix, 21 Nov:
 # the old extra "and 1 percent" rule let about 2,100 files go unnoticed at today's 211,000.)
-try {
-  $count = 0
-  # Lane I (22 Nov 2026): the Ward Flow backup's own temporary staging folder and lock folders come and go every
-  # run (about 1,300 files at 03:17), so they are not counted. Everything else still counts.
-  $skipStaging = (Join-Path $BackupsRoot 'ward-flow-offsite\staging\').ToLowerInvariant()
-  foreach ($d in [IO.Directory]::EnumerateFiles($BackupsRoot, '*', [IO.SearchOption]::AllDirectories)) {
-    $low = $d.ToLowerInvariant()
-    if ($low.StartsWith($skipStaging) -or $low -match '\.lock\\') { continue }
-    $count++
+# Hourly runs on the live tripwire reuse the cached count if walked within 20 hours (daily full walk).
+$skipBackupsWalk = $false
+if (-not $FullBackupsCheck -and $state.ContainsKey('backupsCount') -and (($state['backupsCount'] -as [int]) -gt 0)) {
+  if ($Fast) { $skipBackupsWalk = $true }
+  elseif ($liveRoot -and $state.ContainsKey('lastBackupsCheck') -and $state['lastBackupsCheck']) {
+    try { if (([datetime]$state['lastBackupsCheck']) -gt (Get-Date).AddHours(-20)) { $skipBackupsWalk = $true } } catch {}
   }
-  $last = 0; if ($state.ContainsKey('backupsCount')) { $last = [int]$state['backupsCount'] }
-  if ($last -gt 0 -and ($last - $count) -gt 20) {
-    $problems.Add("Backups file count fell from $last to $count")
-    # A report-only run does not save the count, so alerting there repeated the same drop (lane I, 22 Nov).
-    if (-not $paused -and -not $ReportOnly) { Send-TripAlert 'RED' "Backups file count fell from $last to $count." 'Nothing restored automatically.' 'Check what was deleted before the next offsite copy.' }
-  }
-  # Slow leaks (lane B review): also compare with the highest count seen in the last 24 hours, so 20 files
-  # every 15 minutes is noticed. One alert per peak; the peak restarts once a day.
-  $peak = 0; if ($state.ContainsKey('backupsPeak')) { $peak = [int]$state['backupsPeak'] }
-  $peakAt = $null; if ($state['backupsPeakSince']) { try { $peakAt = [datetime]$state['backupsPeakSince'] } catch {} }
-  if (-not $peakAt -or $peakAt -lt (Get-Date).AddHours(-24)) { $peak = $count; $peakAt = Get-Date; $state['alerted'].Remove('backups-peak') | Out-Null }
-  if ($count -gt $peak -or ($last - $count) -gt 20) { $peak = $count }  # a drop already alerted above starts a new peak
-  if (($peak - $count) -gt 20 -and ($last - $count) -le 20) {
-    $problems.Add("Backups file count is $count, down from $peak earlier today")
-    if (-not $paused -and -not $ReportOnly -and $state['alerted']['backups-peak'] -ne "$peak") {
-      Send-TripAlert 'RED' "Backups file count is $count, down $($peak - $count) from $peak earlier today (small steps)." 'Nothing restored automatically.' 'Check what was deleted before the next offsite copy.'
-      if (-not $ReportOnly) { $state['alerted']['backups-peak'] = "$peak" }
+}
+if ($skipBackupsWalk) {
+  $count = [int]$state['backupsCount']
+} else {
+  try {
+    $count = 0
+    # Lane I (22 Nov 2026): the Ward Flow backup's own temporary staging folder and lock folders come and go every
+    # run (about 1,300 files at 03:17), so they are not counted. Everything else still counts.
+    $skipStaging = (Join-Path $BackupsRoot 'ward-flow-offsite\staging\').ToLowerInvariant()
+    foreach ($d in [IO.Directory]::EnumerateFiles($BackupsRoot, '*', [IO.SearchOption]::AllDirectories)) {
+      $low = $d.ToLowerInvariant()
+      if ($low.StartsWith($skipStaging) -or $low -match '\.lock\\') { continue }
+      $count++
     }
-  }
-  if (-not $ReportOnly) { $state['backupsCount'] = $count; $state['backupsPeak'] = $peak; $state['backupsPeakSince'] = $peakAt.ToString('s') }
-} catch { $problems.Add('Backups file count could not be read') }
+    $last = 0; if ($state.ContainsKey('backupsCount')) { $last = [int]$state['backupsCount'] }
+    if ($last -gt 0 -and ($last - $count) -gt 20) {
+      $problems.Add("Backups file count fell from $last to $count")
+      # A report-only run does not save the count, so alerting there repeated the same drop (lane I, 22 Nov).
+      if (-not $paused -and -not $ReportOnly) { Send-TripAlert 'RED' "Backups file count fell from $last to $count." 'Nothing restored automatically.' 'Check what was deleted before the next offsite copy.' }
+    }
+    # Slow leaks (lane B review): also compare with the highest count seen in the last 24 hours, so 20 files
+    # every 15 minutes is noticed. One alert per peak; the peak restarts once a day.
+    $peak = 0; if ($state.ContainsKey('backupsPeak')) { $peak = [int]$state['backupsPeak'] }
+    $peakAt = $null; if ($state['backupsPeakSince']) { try { $peakAt = [datetime]$state['backupsPeakSince'] } catch {} }
+    if (-not $peakAt -or $peakAt -lt (Get-Date).AddHours(-24)) { $peak = $count; $peakAt = Get-Date; $state['alerted'].Remove('backups-peak') | Out-Null }
+    if ($count -gt $peak -or ($last - $count) -gt 20) { $peak = $count }  # a drop already alerted above starts a new peak
+    if (($peak - $count) -gt 20 -and ($last - $count) -le 20) {
+      $problems.Add("Backups file count is $count, down from $peak earlier today")
+      if (-not $paused -and -not $ReportOnly -and $state['alerted']['backups-peak'] -ne "$peak") {
+        Send-TripAlert 'RED' "Backups file count is $count, down $($peak - $count) from $peak earlier today (small steps)." 'Nothing restored automatically.' 'Check what was deleted before the next offsite copy.'
+        if (-not $ReportOnly) { $state['alerted']['backups-peak'] = "$peak" }
+      }
+    }
+    if (-not $ReportOnly) {
+      $state['backupsCount'] = $count
+      $state['backupsPeak'] = $peak
+      $state['backupsPeakSince'] = $peakAt.ToString('s')
+      $state['lastBackupsCheck'] = (Get-Date).ToString('s')
+    }
+  } catch { $problems.Add('Backups file count could not be read') }
+}
 
 if (-not $ReportOnly) {
   $state['lastRun'] = (Get-Date).ToString('s'); $state['lastProblems'] = @($problems)
+  if ($problems.Count -eq 0) { $state['alertFingerprints'] = @{} }
   # Merge, never overwrite: an -Accept made while this run was working stays in force.
   $onDisk = ConvertTo-Table (Read-JsonFile $baseFile $null)
   foreach ($k in $refreshes.Keys) { if ($onDisk.ContainsKey($k) -and $onDisk[$k].Part -eq $refreshes[$k].Part) { $onDisk[$k] = $refreshes[$k] } }
   if ($refreshes.Count) { Save-JsonFile $baseFile $onDisk }
   Save-JsonFile $stateFile $state
-  Write-TripLog ("run guards=$($guards.Count) problems=$($problems.Count) backups=$count" + $(if ($paused) { ' PAUSED' } else { '' }))
+  Write-TripLog ("run guards=$($guards.Count) problems=$($problems.Count) backups=$count walk=$(if ($skipBackupsWalk) { 'cached' } else { 'full' })" + $(if ($paused) { ' PAUSED' } else { '' }))
 }
-[pscustomobject]@{ Guards = $guards.Count; Paused = $paused; BackupsFiles = $count; Problems = @($problems) } | ConvertTo-Json -Depth 4
-if ($problems.Count) { exit 1 }
-exit 0
+[pscustomobject]@{ Guards = $guards.Count; Paused = $paused; BackupsFiles = $count; BackupsWalk = $(if ($skipBackupsWalk) { 'cached' } else { 'full' }); Problems = @($problems) } | ConvertTo-Json -Depth 4
+if ($problems.Count) { $exitCode = 1 } else { $exitCode = 0 }
+}
+  }
+} finally {
+  if ($mutexHeld) { try { $tripMutex.ReleaseMutex() } catch {} }
+  $tripMutex.Dispose()
+}
+exit $exitCode

@@ -37,7 +37,14 @@ Use the first rung that can finish the task. Step down only when the rung above 
 
 ## Browser Use Cloud limits
 - **US$5/week hard cap** across all agents: **AMBER warning at $4.00/wk**, **hard block at >= $5.00/wk** or active `spend-hold.json`. **No automatic top-up**, ever; existing prepaid balance does not raise the $5/wk cap.
-- Never send clinical, patient-identifiable, WA Health, banking, or personal sign-in jobs to Rung 5 (Browser Use Cloud). Public/non-confidential sites only; synthetic data for tests.
+- Set a **cost cap on every job** before it starts. Check the week's spend first; if the cap is reached, go to rung 6 and say so.
+- Browser Use Cloud may be used for public or synthetic clinical material when the task and route are otherwise permitted.
+- Never send patient data, WA Health material, banking data, or personal sign-in data to Rung 5 (Browser Use Cloud). If a task needs that information, use only a separately authorised route or stop and tell Josh.
+- Use synthetic data for automated tests.
+
+## Stay on the agent browser
+- Any site that needs Josh's sign-ins stays on the agent browser (rung 3 or 4). Do not move a signed-in job to Browser Use Cloud.
+- If a sign-in is missing, put it on Josh's list (`browser-login`: Josh signs in himself). Never ask for or accept a password in chat.
 
 ## Report
 State the rung used, why you stepped down from the rung above (if applicable), and any cap or guard stop plainly without printing URLs/tokens/secrets.

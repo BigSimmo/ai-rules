@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Maintained source for ~/.codex/hooks/archive-trigger.mjs. No remote writes.
 // Exact user shortcuts only. A match selects a procedure, never grants authority.
-import {readFileSync} from 'node:fs';
-import {pathToFileURL} from 'node:url';
+import {readFileSync, realpathSync} from 'node:fs';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const SHORTCUT = /^\s*(?:\/archive|(?:archive|archivise)(?:\s+(?:this|the|our)\s+(?:conversation|chat))?[.!]?)\s*$/i;
 const CONTEXT = `<conversation-archive-request>
@@ -54,7 +54,18 @@ export function archiveOutput(raw) {
   } catch { return null; }
 }
 
-if (process.argv[1] && import.meta.url.toLowerCase() === pathToFileURL(process.argv[1]).href.toLowerCase()) {
+function isDirectEntry() {
+  if (!process.argv[1]) return false;
+  if (import.meta.url === pathToFileURL(process.argv[1]).href) return true;
+  if (process.platform !== 'win32') return false;
+  try {
+    // Let the filesystem resolve path spelling, including case-sensitive directories.
+    return realpathSync.native(fileURLToPath(import.meta.url)) === realpathSync.native(process.argv[1]);
+  } catch {
+    return false;
+  }
+}
+if (isDirectEntry()) {
   try {
     const output = archiveOutput(readFileSync(0, 'utf8'));
     if (output) process.stdout.write(JSON.stringify(output) + '\n');
