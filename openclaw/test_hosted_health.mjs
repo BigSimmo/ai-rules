@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { projectSnapshot, existingIdentityOptions, extractSharedCoreSha256 } from './hosted_health.mjs';
+import { projectSnapshot, existingIdentityOptions, extractSharedCoreSha256, hostedMemory, hostedEstate, GUARD_EXPECTED } from './hosted_health.mjs';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -16,7 +16,12 @@ async function isolatedCollector() {
 
 const moduleUrl = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
 
-test('paired identity accepts the verified replacement endpoint and rejects stale endpoints', t => {
+test('paired identity uses Roaming OpenClawTray (not Store LocalCache), accepts replacement endpoint, and rejects stale endpoints', async t => {
+  const source = await readFile(new URL('./hosted_health.mjs', import.meta.url), 'utf8');
+  assert.ok(source.includes('AppData/Roaming/OpenClawTray'));
+  assert.ok(source.includes('.openclaw/OpenClawTray'));
+  assert.ok(source.includes('existsSync'));
+  assert.ok(!source.includes('LocalCache/Roaming/OpenClawTray'));
   const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
   const privateRaw = privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32);
   const publicRaw = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32);
@@ -90,8 +95,9 @@ test('retrieval request rejection stays unknown and preserves independent health
   }
 });
 
-test('global model check: terra, luna, then optional minimax only; openrouter fails everywhere', () => {
-  const primary = 'openai/gpt-6.1-terra';
+test('global model check: Sol primary (6.2 or 6.1), luna, then optional minimax only; openrouter fails everywhere', () => {
+  const primary = 'openai/gpt-6.2-sol';
+  const primaryFallback = 'openai/gpt-6.1-sol';
   const luna = 'openai/gpt-6-luna';
   const minimax = 'minimax/m-test';
   const openrouter = 'openrouter/auto';
@@ -103,11 +109,13 @@ test('global model check: terra, luna, then optional minimax only; openrouter fa
   // the live config before 22 Nov (luna + openrouter) must now fail
   assert.equal(project({ model: chain(luna, openrouter), models: allow(primary, luna, openrouter) }).global_model_chain_ok, false);
   assert.equal(project({ model: chain(luna), models: allow(primary, luna) }).global_model_chain_ok, true);
+  assert.equal(project({ model: { primary: primaryFallback, fallbacks: [luna] }, models: allow(primaryFallback, luna) }).global_model_chain_ok, true);
   assert.equal(project({ model: chain(luna, minimax), models: allow(primary, luna, minimax) }).global_model_chain_ok, true);
   // openrouter only in a per-agent override
   assert.equal(project({ model: chain(luna), models: allow(primary, luna) }, [{ id: 'main', model: chain(luna, openrouter) }]).global_model_chain_ok, false);
   // openrouter only in the allowlist
   assert.equal(project({ model: chain(luna), models: allow(primary, luna, openrouter) }).global_model_chain_ok, false);
+  assert.equal(project({ model: { primary: 'openai/gpt-6.1-terra', fallbacks: [luna] }, models: allow('openai/gpt-6.1-terra', luna) }).global_model_chain_ok, false);
   assert.equal(project({ model: { primary: 'openai/gpt-5.6-luna', fallbacks: [luna] }, models: allow(primary, luna) }).global_model_chain_ok, false);
   assert.equal(project({ model: chain(luna), models: allow(primary) }).global_model_chain_ok, false);
   assert.equal(project(undefined).global_model_chain_ok, null);
@@ -384,4 +392,136 @@ test('readHostedRulesSha returns normalized SOUL.md hash, flags duplicate blocks
     assert.equal(res.updated_at_ms, 1795800000000, label);
     assert.ok(!JSON.stringify(res).includes('Shared rules'), label);
   }
+});
+
+test('hostedMemory & hostedEstate project memory, disk, guard, and offsite fields accurately', () => {
+  const GIB = 1073741824;
+  const now = Date.parse('2026-12-01T12:00:00.000Z');
+  const memory = {
+    file: {
+      content: JSON.stringify({
+        ts: new Date(now - 5 * 60000).toISOString(),
+        max: 4 * GIB,
+        current: 2 * GIB,
+        used: 1.5 * GIB,
+        swap: 0,
+        gatewayRss: 256 * 1048576,
+        diskUsedPercent: 42,
+        diskAvailBytes: 12.4 * GIB,
+      }),
+    },
+  };
+  const estate = {
+    file: {
+      content: JSON.stringify({
+        ts: new Date(now - 5 * 60000).toISOString(),
+        guard: { ...GUARD_EXPECTED },
+        offsiteLastAt: new Date(now - 2 * 864e5).toISOString(),
+      }),
+    },
+  };
+  const config = { config: { plugins: { entries: { 'shared-guard': { enabled: true } } } } };
+
+  const okSnap = projectSnapshot({ memory, estate, config }, {}, now);
+  assert.equal(okSnap.hosted_memory_ok, true);
+  assert.equal(okSnap.hosted_disk_ok, true);
+  assert.equal(okSnap.hosted_guard_ok, true);
+  assert.deepEqual(okSnap.hosted_guard_drift, []);
+  assert.equal(okSnap.hosted_offsite_ok, true);
+
+  const badEstate = {
+    file: {
+      content: JSON.stringify({
+        ts: new Date(now - 5 * 60000).toISOString(),
+        guard: { ...GUARD_EXPECTED, 'index.mjs': '0'.repeat(64) },
+        offsiteLastAt: new Date(now - 9 * 864e5).toISOString(),
+      }),
+    },
+  };
+  const badMem = {
+    file: {
+      content: JSON.stringify({
+        ts: new Date(now - 5 * 60000).toISOString(),
+        max: 4 * GIB,
+        current: 3.6 * GIB,
+        used: 3.5 * GIB,
+        swap: 1.2 * GIB,
+        diskUsedPercent: 86,
+        diskAvailBytes: 2.5 * GIB,
+      }),
+    },
+  };
+  const badSnap = projectSnapshot({ memory: badMem, estate: badEstate, config }, {}, now);
+  assert.equal(badSnap.hosted_memory_ok, false);
+  assert.equal(badSnap.hosted_disk_ok, false);
+  assert.equal(badSnap.hosted_guard_ok, false);
+  assert.deepEqual(badSnap.hosted_guard_drift, ['index.mjs']);
+  assert.equal(badSnap.hosted_offsite_ok, false);
+
+  const staleMem = hostedMemory({ file: { content: JSON.stringify({ ts: new Date(now - 46 * 60000).toISOString(), max: 100, current: 10 }) } }, now);
+  assert.equal(staleMem.ok, null);
+  const staleEst = hostedEstate({ file: { content: JSON.stringify({ ts: new Date(now - 46 * 60000).toISOString() }) } }, config, now);
+  assert.equal(staleEst.guardOk, null);
+  assert.equal(staleEst.offsiteOk, null);
+
+  const missingTs = hostedMemory({ file: { content: JSON.stringify({ max: 100, current: 10 }) } }, now);
+  assert.equal(missingTs.ok, null);
+  const badTs = hostedMemory({ file: { content: JSON.stringify({ ts: 'not-a-date', max: 100, current: 10 }) } }, now);
+  assert.equal(badTs.ok, null);
+  const missingEstateTs = hostedEstate({ file: { content: JSON.stringify({ guard: { ...GUARD_EXPECTED } }) } }, config, now);
+  assert.equal(missingEstateTs.guardOk, null);
+  assert.equal(missingEstateTs.offsiteOk, null);
+
+  // Thresholds must use raw values; rounding is display-only.
+  const nearMem = hostedMemory({
+    file: {
+      content: JSON.stringify({
+        ts: new Date(now - 5 * 60000).toISOString(),
+        max: 1000,
+        current: 846,
+        used: 846,
+        swap: 0.95 * GIB,
+        diskUsedPercent: 84.6,
+        diskAvailBytes: 2.95 * GIB,
+      }),
+    },
+  }, now);
+  assert.equal(nearMem.ok, true);
+  assert.equal(nearMem.percent, 85);
+  assert.equal(nearMem.swapGb, 1);
+  assert.equal(nearMem.diskOk, false);
+  assert.equal(nearMem.diskAvailGb, 3);
+
+  const almostWeek = hostedEstate({
+    file: {
+      content: JSON.stringify({
+        ts: new Date(now - 5 * 60000).toISOString(),
+        guard: { ...GUARD_EXPECTED },
+        offsiteLastAt: new Date(now - 7.96 * 864e5).toISOString(),
+      }),
+    },
+  }, config, now);
+  assert.equal(almostWeek.offsiteOk, true);
+  assert.equal(almostWeek.offsiteDays, 8);
+
+  const invalidOffsite = hostedEstate({
+    file: {
+      content: JSON.stringify({
+        ts: new Date(now - 5 * 60000).toISOString(),
+        guard: { ...GUARD_EXPECTED },
+        offsiteLastAt: 'not-a-date',
+      }),
+    },
+  }, config, now);
+  assert.equal(invalidOffsite.offsiteOk, null);
+  const futureOffsite = hostedEstate({
+    file: {
+      content: JSON.stringify({
+        ts: new Date(now - 5 * 60000).toISOString(),
+        guard: { ...GUARD_EXPECTED },
+        offsiteLastAt: new Date(now + 864e5).toISOString(),
+      }),
+    },
+  }, config, now);
+  assert.equal(futureOffsite.offsiteOk, null);
 });

@@ -5,7 +5,7 @@ import subprocess
 import sys
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-NATIVE_NODE = '0e37b0da43c185137e66b357b6eba9c8d0d32d5f3580a8a7619b7a19c5e91d2b'
+NATIVE_NODE = 'f1deb025c0f1b66aa3a1c25601e932919c7da8381df1b7cd8255c97d1f432269'
 BROWSER_NODE = '8f4c0d755088672249e3309f3e8d194e9d36a47526f7056507524ae0bee5b45c'
 RELAY_HEALTH_URL = 'http://127.0.0.1:18889/healthz'
 RELAY_MARKER = b'josh-cloud-ws-relay-v1\n'
@@ -73,6 +73,27 @@ def collect_pc_exec_mode(path=PC_NODE_CONFIG):
         mode = json.loads(path.read_text(encoding='utf-8-sig'))['tools']['exec']['mode']
         return mode == 'full' if isinstance(mode, str) else None
     except (OSError, ValueError, UnicodeError, KeyError, TypeError):
+        return None
+
+
+def collect_agent_browser_hidden(runner=subprocess.run, config_path=PC_NODE_CONFIG):
+    """Lane E 22 Nov 2026 (Josh: OpenClaw's browser runs in the background, no pop-ups).
+    True when every Chrome running on OpenClaw's agent 'openclaw' profile is headless; False when one shows a
+    window; None when unknown. The 'visible' profile is allowed (it opens only on request)."""
+    script = ("$ErrorActionPreference='Stop'; $p=Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | Where-Object { $_.CommandLine -match "
+              "'openclaw-windows-browser.browser.openclaw.user-data' -and $_.CommandLine -notmatch '--type=' }; "
+              "@{count=@($p).Count; visible=@($p | Where-Object { $_.CommandLine -notmatch '--headless' }).Count} | ConvertTo-Json -Compress")
+    try:
+        result = runner(['C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
+                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60, encoding='utf-8',
+                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if result.returncode != 0:
+            return None
+        data = json.loads(result.stdout)
+        cfg = json.loads(Path(config_path).read_text(encoding='utf-8-sig')).get('browser', {})
+        default_hidden = cfg.get('headless') is True and cfg.get('profiles', {}).get('openclaw', {}).get('headless', True) is True
+        return bool(default_hidden and int(data.get('visible', 0)) == 0)
+    except Exception:
         return None
 
 
