@@ -4,7 +4,11 @@ import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 
-const TRAY = 'C:/Users/joshs/AppData/Roaming/OpenClawTray';
+const TRAY_ROAMING = 'C:/Users/joshs/AppData/Roaming/OpenClawTray';
+const TRAY_LEGACY = 'C:/Users/joshs/.openclaw/OpenClawTray';
+function trayDir() {
+  return fs.existsSync(`${TRAY_ROAMING}/gateways.json`) ? TRAY_ROAMING : TRAY_LEGACY;
+}
 const ROOT = 'C:/Users/joshs/Tools/OpenClaw';
 const CMD = 'C:\\Windows\\System32\\cmd.exe';
 const COMMAND = [CMD, '/d', '/c', 'echo OPENCLAW_NODE_AUDIT'];
@@ -139,6 +143,11 @@ function iphoneNode(nodes, now) {
     hours: seen.length ? Math.max(0, Math.round((now - Math.max(...seen)) / 3600000)) : null };
 }
 
+function parsedTime(value) {
+  const ts = Date.parse(value);
+  return Number.isFinite(ts) ? ts : null;
+}
+
 export const USAGE_WARN_PERCENT = 80;
 
 export const MEMORY_WARN_PERCENT = 85;
@@ -147,17 +156,21 @@ export function hostedMemory(memory, now = Date.now()) {
   try {
     const m = JSON.parse(memory?.file?.content ?? 'null');
     if (!m || !(m.max > 0) || !(m.current >= 0)) return { ok: null, percent: null };
-    if (now - Date.parse(m.ts) > 45 * 60000) return { ok: null, percent: null, stale: true };
+    const ts = parsedTime(m.ts);
+    if (ts === null || now - ts > 45 * 60000) return { ok: null, percent: null, stale: true };
     // v2 (lane E 22 Nov 03:20): 'used' = anon + kernel (cache excluded); swap over 1 GiB also counts as pressure.
     const used = typeof m.used === 'number' ? m.used : m.current;
-    const percent = Math.round(100 * used / m.max);
-    const swapGb = typeof m.swap === 'number' ? Math.round(m.swap / 1073741824 * 10) / 10 : null;
+    const rawPercent = 100 * used / m.max;
+    const percent = Math.round(rawPercent);
+    const rawSwapGb = typeof m.swap === 'number' ? m.swap / 1073741824 : null;
+    const swapGb = rawSwapGb !== null ? Math.round(rawSwapGb * 10) / 10 : null;
     const diskUsedPercent = typeof m.diskUsedPercent === 'number' && Number.isFinite(m.diskUsedPercent) ? m.diskUsedPercent : null;
-    const diskAvailGb = typeof m.diskAvailBytes === 'number' && Number.isFinite(m.diskAvailBytes)
-      ? Math.round(m.diskAvailBytes / 1073741824 * 10) / 10 : null;
-    const diskOk = diskUsedPercent !== null && diskAvailGb !== null
-      ? (diskUsedPercent < 85 && diskAvailGb >= 3) : null;
-    return { ok: percent < MEMORY_WARN_PERCENT && !(swapGb >= 1), percent, swapGb, limitHits: m.limitHits ?? null,
+    const rawDiskAvailGb = typeof m.diskAvailBytes === 'number' && Number.isFinite(m.diskAvailBytes)
+      ? m.diskAvailBytes / 1073741824 : null;
+    const diskAvailGb = rawDiskAvailGb !== null ? Math.round(rawDiskAvailGb * 10) / 10 : null;
+    const diskOk = diskUsedPercent !== null && rawDiskAvailGb !== null
+      ? (diskUsedPercent < 85 && rawDiskAvailGb >= 3) : null;
+    return { ok: rawPercent < MEMORY_WARN_PERCENT && !(rawSwapGb >= 1), percent, swapGb, limitHits: m.limitHits ?? null,
       gatewayRssMb: Math.round((m.gatewayRss || 0) / 1048576), oomKills: m.oomKills ?? null,
       diskOk, diskUsedPercent, diskAvailGb };
   } catch { return { ok: null, percent: null }; }
@@ -177,15 +190,18 @@ export const GUARD_EXPECTED = {
 export function hostedEstate(estate, config, now = Date.now()) {
   try {
     const s = JSON.parse(estate?.file?.content ?? 'null');
-    if (!s || now - Date.parse(s.ts) > 45 * 60000) return { guardOk: null, offsiteOk: null, stale: true };
+    const ts = parsedTime(s?.ts);
+    if (!s || ts === null || now - ts > 45 * 60000) return { guardOk: null, offsiteOk: null, stale: true };
     const entry = config?.config?.plugins?.entries?.['shared-guard'];
     const enabled = config?.config ? entry?.enabled === true : null;
     const files = s.guard || {};
     const drift = Object.entries(GUARD_EXPECTED).filter(([f, h]) => files[f] !== h).map(([f]) => f);
     const guardOk = enabled === null ? null : enabled && drift.length === 0;
-    const last = Date.parse(s.offsiteLastAt || '');
-    const offsiteDays = Number.isFinite(last) ? Math.round((now - last) / 864e5 * 10) / 10 : null;
-    return { guardOk, guardDrift: drift, offsiteOk: offsiteDays === null ? false : offsiteDays < 8, offsiteDays };
+    const last = parsedTime(s.offsiteLastAt);
+    // Invalid or future timestamps stay unverified; compare the raw age and round only for display.
+    const rawOffsiteDays = last === null || last > now ? null : (now - last) / 864e5;
+    const offsiteDays = rawOffsiteDays === null ? null : Math.round(rawOffsiteDays * 10) / 10;
+    return { guardOk, guardDrift: drift, offsiteOk: rawOffsiteDays === null ? null : rawOffsiteDays < 8, offsiteDays };
   } catch { return { guardOk: null, offsiteOk: null }; }
 }
 
@@ -260,12 +276,12 @@ function assertPinnedUpstreamHost() {
 
 export function existingIdentityOptions() {
   const read = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-  const settings = read(`${TRAY}/gateways.json`);
+  const settings = read(`${trayDir()}/gateways.json`);
   const gateway = settings.gateways.find(g => g.id === settings.activeId);
   const dir = gateway?.identityDirName || gateway?.id;
   if (gateway?.url !== 'ws://127.0.0.1:18889' || !/^[a-f0-9]{32}$/.test(dir)) throw Error();
   if (read(`${ROOT}/CloudConnection/config.json`).upstream_host !== 'joshsimpson.me') throw Error();
-  const identity = read(`${TRAY}/gateways/${dir}/device-key-ed25519.json`);
+  const identity = read(`${trayDir()}/gateways/${dir}/device-key-ed25519.json`);
   if (!identity.DeviceTokenScopes?.includes('operator.admin') || !identity.DeviceToken) throw Error();
   const raw = Buffer.from(identity.PrivateKeyBase64, 'base64');
   const publicRaw = Buffer.from(identity.PublicKeyBase64, 'base64');

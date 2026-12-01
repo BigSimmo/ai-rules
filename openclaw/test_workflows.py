@@ -122,5 +122,9 @@ class WorkflowContract(unittest.TestCase):
             self.assertEqual(workflows.main(['pc-record', '--window', 'App', '--seconds', '7']), 0)
         self.assertEqual(calls, [('status',), ('notify', 'T', 'M'), ('record', 'App', 7)])
 
+    def test_pc_actions_unavailable_returns_workflow_error(self):
+        with patch.dict(sys.modules, {'pc_actions': None}):
+            self.assertEqual(workflows.main(['pc-status']), 2)
+
 if __name__ == '__main__':
     unittest.main()

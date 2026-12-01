@@ -19,6 +19,8 @@ const moduleUrl = source => 'data:text/javascript;base64,' + Buffer.from(source)
 test('paired identity uses Roaming OpenClawTray (not Store LocalCache), accepts replacement endpoint, and rejects stale endpoints', async t => {
   const source = await readFile(new URL('./hosted_health.mjs', import.meta.url), 'utf8');
   assert.ok(source.includes('AppData/Roaming/OpenClawTray'));
+  assert.ok(source.includes('.openclaw/OpenClawTray'));
+  assert.ok(source.includes('existsSync'));
   assert.ok(!source.includes('LocalCache/Roaming/OpenClawTray'));
   const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
   const privateRaw = privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32);
@@ -461,4 +463,65 @@ test('hostedMemory & hostedEstate project memory, disk, guard, and offsite field
   const staleEst = hostedEstate({ file: { content: JSON.stringify({ ts: new Date(now - 46 * 60000).toISOString() }) } }, config, now);
   assert.equal(staleEst.guardOk, null);
   assert.equal(staleEst.offsiteOk, null);
+
+  const missingTs = hostedMemory({ file: { content: JSON.stringify({ max: 100, current: 10 }) } }, now);
+  assert.equal(missingTs.ok, null);
+  const badTs = hostedMemory({ file: { content: JSON.stringify({ ts: 'not-a-date', max: 100, current: 10 }) } }, now);
+  assert.equal(badTs.ok, null);
+  const missingEstateTs = hostedEstate({ file: { content: JSON.stringify({ guard: { ...GUARD_EXPECTED } }) } }, config, now);
+  assert.equal(missingEstateTs.guardOk, null);
+  assert.equal(missingEstateTs.offsiteOk, null);
+
+  // Thresholds must use raw values; rounding is display-only.
+  const nearMem = hostedMemory({
+    file: {
+      content: JSON.stringify({
+        ts: new Date(now - 5 * 60000).toISOString(),
+        max: 1000,
+        current: 846,
+        used: 846,
+        swap: 0.95 * GIB,
+        diskUsedPercent: 84.6,
+        diskAvailBytes: 2.95 * GIB,
+      }),
+    },
+  }, now);
+  assert.equal(nearMem.ok, true);
+  assert.equal(nearMem.percent, 85);
+  assert.equal(nearMem.swapGb, 1);
+  assert.equal(nearMem.diskOk, false);
+  assert.equal(nearMem.diskAvailGb, 3);
+
+  const almostWeek = hostedEstate({
+    file: {
+      content: JSON.stringify({
+        ts: new Date(now - 5 * 60000).toISOString(),
+        guard: { ...GUARD_EXPECTED },
+        offsiteLastAt: new Date(now - 7.96 * 864e5).toISOString(),
+      }),
+    },
+  }, config, now);
+  assert.equal(almostWeek.offsiteOk, true);
+  assert.equal(almostWeek.offsiteDays, 8);
+
+  const invalidOffsite = hostedEstate({
+    file: {
+      content: JSON.stringify({
+        ts: new Date(now - 5 * 60000).toISOString(),
+        guard: { ...GUARD_EXPECTED },
+        offsiteLastAt: 'not-a-date',
+      }),
+    },
+  }, config, now);
+  assert.equal(invalidOffsite.offsiteOk, null);
+  const futureOffsite = hostedEstate({
+    file: {
+      content: JSON.stringify({
+        ts: new Date(now - 5 * 60000).toISOString(),
+        guard: { ...GUARD_EXPECTED },
+        offsiteLastAt: new Date(now + 864e5).toISOString(),
+      }),
+    },
+  }, config, now);
+  assert.equal(futureOffsite.offsiteOk, null);
 });

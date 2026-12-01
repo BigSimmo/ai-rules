@@ -179,7 +179,7 @@ def main(argv=None):
                     else '--status' if args.kind == 'alerts' and args.status else None)
         command = build_command(args.kind, argument, getattr(args, "limit", 20))
         return subprocess.run(command, shell=False).returncode
-    except (ValueError, OSError, UnicodeError):
+    except (ValueError, OSError, UnicodeError, ImportError):
         print("Workflow unavailable: check the selected input, installed local tools and canonical policy sources.", file=sys.stderr)
         return 2
 

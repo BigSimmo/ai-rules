@@ -80,7 +80,7 @@ def collect_agent_browser_hidden(runner=subprocess.run, config_path=PC_NODE_CONF
     """Lane E 22 Nov 2026 (Josh: OpenClaw's browser runs in the background, no pop-ups).
     True when every Chrome running on OpenClaw's agent 'openclaw' profile is headless; False when one shows a
     window; None when unknown. The 'visible' profile is allowed (it opens only on request)."""
-    script = ("$p=Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | Where-Object { $_.CommandLine -match "
+    script = ("$ErrorActionPreference='Stop'; $p=Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | Where-Object { $_.CommandLine -match "
               "'openclaw-windows-browser.browser.openclaw.user-data' -and $_.CommandLine -notmatch '--type=' }; "
               "@{count=@($p).Count; visible=@($p | Where-Object { $_.CommandLine -notmatch '--headless' }).Count} | ConvertTo-Json -Compress")
     try:

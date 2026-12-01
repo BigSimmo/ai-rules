@@ -24,7 +24,7 @@ class TrayAlerts(unittest.TestCase):
         self.assertNotIn('LocalCache/Roaming/OpenClawTray', path_posix)
         self.assertTrue(path_posix.endswith('OpenClawTray/settings.json'))
 
-    def test_matching_state_is_healthy_and_mismatch_fails(self):
+    def test_disabled_or_mismatched_tray_mode_fails(self):
         for saved in (False, True, None):
             for connected in (False, True, None):
                 with self.subTest(saved=saved, connected=connected):
@@ -33,7 +33,13 @@ class TrayAlerts(unittest.TestCase):
                     issue = alerts.assess(report).get('tray_node_mode')
                     if not isinstance(saved, bool) or not isinstance(connected, bool):
                         self.assertEqual(issue['state'], 'unverified')
-                    elif saved != connected:
+                    elif saved is False:
+                        self.assertEqual(issue['state'], 'failed')
+                        if connected is True:
+                            self.assertIn('connected as a node while Node Mode is disabled', issue['detail'])
+                        else:
+                            self.assertEqual(issue['detail'], 'Windows Tray Node Mode is disabled.')
+                    elif connected is False:
                         self.assertEqual(issue['state'], 'failed')
                     else:
                         self.assertIsNone(issue)

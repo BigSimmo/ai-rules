@@ -431,6 +431,25 @@ class AlertsContract(unittest.TestCase):
         self.assertIn('2.1 GB free', issues['hosted_disk']['detail'])
         self.assertEqual(alerts.status_checks(self.report, issues)['hosted_disk'], 'failed')
 
+        previous = {'version': 1, 'issues': {'hosted_disk': 'failed'}, 'last_notice': 100}
+        # assess() still omits the optional check when telemetry is unavailable...
+        missing = {'checks': {**self.report['checks'], 'agent_browser_hidden': True},
+                   'hosted': {k: v for k, v in self.report['hosted'].items()
+                              if k not in ('hosted_disk_ok', 'hosted_disk_percent', 'hosted_disk_avail_gb')},
+                   'schedule': self.report['schedule'], 'alert_task': self.report['alert_task']}
+        missing['hosted'].update({'hosted_memory_ok': True, 'hosted_guard_ok': True, 'hosted_offsite_ok': True})
+        self.assertNotIn('hosted_disk', alerts.assess(missing))
+        self.assertNotIn('hosted_disk', alerts.status_checks(missing))
+        # ...but plan() must keep the confirmed incident open rather than report recovery.
+        pending = alerts.plan(alerts.assess(missing), previous, now=101, report=missing)
+        self.assertEqual(pending['recovered'], [])
+        self.assertEqual(pending['next_state']['issues']['hosted_disk'], 'failed')
+        healthy = {'checks': missing['checks'], 'hosted': {**missing['hosted'],
+                   'hosted_disk_ok': True, 'hosted_disk_percent': 42, 'hosted_disk_avail_gb': 12.4},
+                   'schedule': missing['schedule'], 'alert_task': missing['alert_task']}
+        recovered = alerts.plan(alerts.assess(healthy), pending['next_state'], now=102, report=healthy)
+        self.assertEqual(recovered['recovered'], ['hosted_disk'])
+
 
 if __name__ == '__main__':
     unittest.main()

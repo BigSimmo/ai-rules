@@ -112,6 +112,7 @@ class HealthContract(unittest.TestCase):
             self.assertIs(health.collect_agent_browser_hidden(lambda *a, **kw: hidden_proc, cfg), False)
             failed_proc = subprocess.CompletedProcess([], 1, stdout='')
             self.assertIsNone(health.collect_agent_browser_hidden(lambda *a, **kw: failed_proc, cfg))
+            self.assertIn("$ErrorActionPreference='Stop'", Path(health.__file__).read_text(encoding='utf-8'))
 
 if __name__ == '__main__':
     unittest.main()

@@ -209,10 +209,11 @@ def assess(report):
             'state': 'failed',
             'detail': 'Windows Tray Node Mode is enabled, but Windows Node (JOSH) is disconnected.',
         }
-    elif tray_mode is False and tray_connected is True:
+    elif tray_mode is False:
         issues['tray_node_mode'] = {
             'state': 'failed',
-            'detail': 'Windows Tray is connected as a node while Node Mode is disabled.',
+            'detail': 'Windows Tray is connected as a node while Node Mode is disabled.'
+            if tray_connected is True else 'Windows Tray Node Mode is disabled.',
         }
     for key, value in {
         'hosted_gateway': hosted.get('gateway_ok'),
@@ -291,9 +292,17 @@ def valid_state(value):
             and math.isfinite(value['last_notice']) and value['last_notice'] >= 0)
 
 
-def plan(issues, previous, now):
+def plan(issues, previous, now, report=None):
     old = previous.get('issues', {})
     current = {key: value['state'] for key, value in issues.items()}
+    # Optional /data disk telemetry is omitted when healthy or never observed.
+    # After a known incident, only an explicit successful reading is recovery;
+    # a missing or null reading stays unverified.
+    if 'hosted_disk' in old and 'hosted_disk' not in current:
+        hosted = report.get('hosted') if isinstance(report, dict) else None
+        disk_ok = hosted.get('hosted_disk_ok') if isinstance(hosted, dict) else None
+        if disk_ok is not True:
+            current['hosted_disk'] = 'unverified'
     # Keep a confirmed failure open while the current reading is unverified.
     for key, state in old.items():
         if state == 'failed' and current.get(key) == 'unverified':
@@ -347,7 +356,7 @@ def run(report, path, sender, now=None):
     except (OSError, ValueError, UnicodeError, OverflowError):
         previous = {}
         issues['alert_state'] = {'state': 'unverified', 'detail': 'Repeat-suppression state unreadable; no incidents assumed resolved.'}
-    decision = plan(issues, previous, now)
+    decision = plan(issues, previous, now, report=report)
     result = {'issues': issues, 'limitations': limitations(report), 'recovered': decision['recovered'], 'delivery': 'quiet',
               **scheduling_coverage(report),
               'scope': 'Local relay/phone, one fixed harmless Windows node command, authenticated hosted checks, one existing synthetic retrieval fixture; no save, model call or repair.'}
