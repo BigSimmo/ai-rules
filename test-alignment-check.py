@@ -50,7 +50,7 @@ class Alignment(unittest.TestCase):
         self.assertIn('no push recorded', a['line']); self.assertIn('Notion settings page 72 h old', a['line'])
 
     def test_estate_copy_retired_github_is_green_when_notion_fresh_and_amber_when_notion_stale(self):
-        self.estate.write_text(json.dumps({'result': 'retired', 'line': 'BigSimmo/agent-estate retired', 'checked_at': (NOW - timedelta(days=7)).isoformat()}))
+        self.estate.write_text(json.dumps({'result': 'retired', 'line': 'BigSimmo/agent-estate retired', 'checked_at': (NOW - timedelta(days=7)).isoformat() + '+08:00'}))
         a = self.area_of(al.aggregate(self.dir, runner=runner(), now=NOW), 'estate_copy')
         self.assertEqual(a['state'], 'green'); self.assertIn('intentionally retired', a['line'])
         self.notion.write_text(json.dumps({'generated_at': (NOW - timedelta(hours=30)).isoformat()}))

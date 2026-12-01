@@ -162,7 +162,10 @@ def rules_watch(runner, fix, now):
 
 def _age_hours(path, key, now):
     d = json.loads(Path(path).read_text(encoding='utf-8-sig'))
-    return (now - datetime.fromisoformat(str(d[key]))).total_seconds() / 3600, d
+    dt = datetime.fromisoformat(str(d[key]))
+    if dt.tzinfo is not None:
+        dt = dt.astimezone().replace(tzinfo=None)
+    return (now - dt).total_seconds() / 3600, d
 
 
 def rules_batch(runner, now):
