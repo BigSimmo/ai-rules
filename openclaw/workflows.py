@@ -147,12 +147,29 @@ def main(argv=None):
     sub.add_parser("digest", help="Read existing bounded project/check metadata")
     sub.add_parser("brief", help="Print a source-hashed snapshot of canonical operating policy")
     sub.add_parser("health", help="Check local OpenClaw and execute one fixed harmless command")
+    sub.add_parser("pc-status", help="Read local Windows version, uptime and disk space")
+    popup = sub.add_parser("pc-notify", help="Show one local Windows notification")
+    popup.add_argument("--title", required=True)
+    popup.add_argument("--message", required=True)
+    recording = sub.add_parser("pc-record", help="Record one named Windows window to a local MP4")
+    recording.add_argument("--window", required=True)
+    recording.add_argument("--seconds", type=int, default=5, choices=range(1, 21), metavar="1..20")
     sub.add_parser("status", help="Run health and alerts --status; one plain pass/fail line per check")
     sub.add_parser("e2e-chat", help="Opt-in synthetic Gateway chat round-trip probe (explicit manual run only)")
     alerts = sub.add_parser("alerts", help="Send deduplicated local exception alerts; no scheduler installed")
     alerts.add_argument('--status', action='store_true', help='Check without notification or cursor write')
     args = parser.parse_args(argv)
     try:
+        if args.kind in {"pc-status", "pc-notify", "pc-record"}:
+            import pc_actions
+
+            if args.kind == "pc-status":
+                pc_actions.status()
+            elif args.kind == "pc-notify":
+                pc_actions.notify(args.title, args.message)
+            else:
+                pc_actions.record(args.window, args.seconds)
+            return 0
         if args.kind == "brief":
             print(render_brief(CANONICAL_ROOT), end="")
             return 0
@@ -162,7 +179,7 @@ def main(argv=None):
                     else '--status' if args.kind == 'alerts' and args.status else None)
         command = build_command(args.kind, argument, getattr(args, "limit", 20))
         return subprocess.run(command, shell=False).returncode
-    except (ValueError, OSError, UnicodeError):
+    except (ValueError, OSError, UnicodeError, ImportError):
         print("Workflow unavailable: check the selected input, installed local tools and canonical policy sources.", file=sys.stderr)
         return 2
 

@@ -19,25 +19,37 @@ class TrayAlerts(unittest.TestCase):
                 path.write_text(text, encoding='utf-8')
                 self.assertIsNone(alerts.collect_tray_node_mode(path))
 
-    def test_disabled_disconnected_only_is_healthy(self):
+    def test_tray_settings_path_uses_roaming_not_deleted_store_localcache(self):
+        path_posix = alerts.TRAY_SETTINGS.as_posix()
+        self.assertNotIn('LocalCache/Roaming/OpenClawTray', path_posix)
+        self.assertTrue(path_posix.endswith('OpenClawTray/settings.json'))
+
+    def test_disabled_or_mismatched_tray_mode_fails(self):
         for saved in (False, True, None):
             for connected in (False, True, None):
                 with self.subTest(saved=saved, connected=connected):
                     report = {'checks': {'tray_node_mode_enabled': saved},
                               'hosted': {'native_node': connected}}
                     issue = alerts.assess(report).get('tray_node_mode')
-                    if saved is True or connected is True:
-                        self.assertEqual(issue['state'], 'failed')
-                    elif saved is False and connected is False:
-                        self.assertIsNone(issue)
-                    else:
+                    if not isinstance(saved, bool) or not isinstance(connected, bool):
                         self.assertEqual(issue['state'], 'unverified')
+                    elif saved is False:
+                        self.assertEqual(issue['state'], 'failed')
+                        if connected is True:
+                            self.assertIn('connected as a node while Node Mode is disabled', issue['detail'])
+                        else:
+                            self.assertEqual(issue['detail'], 'Windows Tray Node Mode is disabled.')
+                    elif connected is False:
+                        self.assertEqual(issue['state'], 'failed')
+                    else:
+                        self.assertIsNone(issue)
 
-    def test_reconnect_notifies_once_and_observed_disable_recovers(self):
-        healthy = {'checks': {'tray_node_mode_enabled': False}, 'hosted': {'native_node': False}}
-        reconnected = copy.deepcopy(healthy)
-        reconnected['hosted']['native_node'] = True
-        issues = {'tray_node_mode': alerts.assess(reconnected)['tray_node_mode']}
+    def test_mismatch_notifies_once_and_observed_parity_recovers(self):
+        healthy = {'checks': {'tray_node_mode_enabled': True}, 'hosted': {'native_node': True}}
+        disconnected = copy.deepcopy(healthy)
+        disconnected['hosted']['native_node'] = False
+        issues = {'tray_node_mode': alerts.assess(disconnected)['tray_node_mode']}
+        self.assertEqual(issues['tray_node_mode']['state'], 'failed')
         first = alerts.plan(issues, {}, now=100)
         self.assertTrue(first['notify'])
         self.assertFalse(alerts.plan(issues, first['next_state'], now=101)['notify'])

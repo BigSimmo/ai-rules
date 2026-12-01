@@ -12,9 +12,15 @@ import health
 
 
 STATE = Path('C:/Users/joshs/Tools/OpenClaw/Integrations/workflows/alerts-state.json')
-TRAY_SETTINGS = Path.home() / (
-    'AppData/Local/Packages/OpenClawFoundation.OpenClaw_rfcbke2p71se2/'
-    'LocalCache/Roaming/OpenClawTray/settings.json'
+_ROAMING_TRAY_SETTINGS = (
+    Path(os.environ.get('APPDATA') or str(Path.home() / 'AppData/Roaming'))
+    / 'OpenClawTray/settings.json'
+)
+_LEGACY_TRAY_SETTINGS = Path.home() / '.openclaw/OpenClawTray/settings.json'
+TRAY_SETTINGS = (
+    _LEGACY_TRAY_SETTINGS
+    if (not _ROAMING_TRAY_SETTINGS.exists() and _LEGACY_TRAY_SETTINGS.exists())
+    else _ROAMING_TRAY_SETTINGS
 )
 NOTIFY_JOSH = Path('C:/Users/joshs/AppData/Local/hermes/pc-control/notify-josh.ps1')
 WATCHDOG_GW = Path('C:/Users/joshs/Tools/OpenClaw/CloudConnection/watchdog_gw.py')
@@ -46,18 +52,25 @@ LABELS = {
     'alert_task_schedule': 'Integration alert schedule (daily at 09:00 Perth)',
     'openai_usage': 'OpenAI usage window',
     'pc_exec_mode': 'Windows node local exec mode',
+    'hosted_memory': 'OpenClaw cloud memory (in use under 85 percent, swap under 1 GB)',
+    'hosted_disk': 'OpenClaw cloud disk (/data under 85 percent and at least 3 GB free)',
+    'hosted_guard': 'OpenClaw safety guard enabled and its files unchanged',
+    'hosted_offsite': 'OpenClaw weekly encrypted copy reached the PC in the last 8 days',
+    'agent_browser_hidden': 'OpenClaw agent browser runs hidden',
 }
 FEATURE_GAPS = {
     'supermemory_runtime': 'No hosted runtime receipt is accessible through this local health API.',
     'automatic_skill_application': 'No per-turn skill-selection/read receipt is accessible through this local health API.',
 }
 REMINDER_SECONDS = 86400
-LOCAL_CHECKS = ('gateway_connection', 'phone_gateway', 'local_execution', 'pc_exec_mode')
+LOCAL_CHECKS = ('gateway_connection', 'phone_gateway', 'local_execution', 'pc_exec_mode', 'agent_browser_hidden')
 LOCAL_DETAILS = {
     'local_execution': ('Fixed harmless command did not run on the Windows node.',
                         'Windows node command probe unavailable.'),
     'pc_exec_mode': ("Windows node local exec mode is not 'full'.",
                      'Windows node local settings file could not be read.'),
+    'agent_browser_hidden': ("OpenClaw's agent browser is showing a window or is not set to run hidden.",
+                             "Could not check whether OpenClaw's agent browser is hidden."),
 }
 RETIRED_CHECKS = {'native_node', 'native_device_dispatch'}
 # Every check assess() can report, in display order (alert_state is raised only by run()).
@@ -66,7 +79,7 @@ ASSESSED = LOCAL_CHECKS + (
     'hosted_gateway', 'browser_node', 'pc_shell_prepare', 'pc_browser_dispatch', 'pc_browser_route',
     'pc_expanded_commands', 'supermemory_plugin', 'supermemory_provider', 'skills_catalogue',
     'global_model_chain', 'openai_sign_in', 'openai_usage', 'alert_schedule', 'alert_task_schedule',
-    'supermemory_auto_capture', 'supermemory_auto_recall')
+    'supermemory_auto_capture', 'supermemory_auto_recall', 'hosted_memory', 'hosted_guard', 'hosted_offsite')
 # Task name, expected program, expected argument pattern, expected repeat interval.
 WATCHDOG_TASK = ('Hermes-Always-On-Watchdog', r'C:\Windows\System32\wscript.exe',
                  '*Run-HiddenPs1.vbs*watchdog.ps1*', 'PT5M')
@@ -165,7 +178,7 @@ def scheduling_coverage(report):
 
 def collect_tray_node_mode(path=TRAY_SETTINGS):
     try:
-        settings = json.loads(path.read_text(encoding='utf-8-sig'))
+        settings = json.loads(Path(path).read_text(encoding='utf-8-sig'))
     except (OSError, ValueError):
         return None
     enabled = settings.get('EnableNodeMode') if isinstance(settings, dict) else None
@@ -186,16 +199,21 @@ def assess(report):
     hosted = report.get('hosted', {})
     tray_mode = checks.get('tray_node_mode_enabled')
     tray_connected = hosted.get('native_node')
-    if tray_connected is True or tray_mode is True:
-        issues['tray_node_mode'] = {
-            'state': 'failed',
-            'detail': 'Windows Tray is connected as a node.' if tray_connected is True
-            else 'Windows Tray Node Mode is enabled in the saved settings.',
-        }
-    elif tray_mode is not False or tray_connected is not False:
+    if not isinstance(tray_mode, bool) or not isinstance(tray_connected, bool):
         issues['tray_node_mode'] = {
             'state': 'unverified',
             'detail': 'Could not verify both the saved Tray setting and its gateway connection.',
+        }
+    elif tray_mode is True and tray_connected is False:
+        issues['tray_node_mode'] = {
+            'state': 'failed',
+            'detail': 'Windows Tray Node Mode is enabled, but Windows Node (JOSH) is disconnected.',
+        }
+    elif tray_mode is False:
+        issues['tray_node_mode'] = {
+            'state': 'failed',
+            'detail': 'Windows Tray is connected as a node while Node Mode is disabled.'
+            if tray_connected is True else 'Windows Tray Node Mode is disabled.',
         }
     for key, value in {
         'hosted_gateway': hosted.get('gateway_ok'),
@@ -207,6 +225,9 @@ def assess(report):
         'supermemory_plugin': hosted.get('supermemory_active'),
         'supermemory_provider': hosted.get('supermemory_recall_ok'),
         'skills_catalogue': None if hosted.get('eligible_skills') is None else hosted['eligible_skills'] > 0,
+        'hosted_memory': hosted.get('hosted_memory_ok'),
+        'hosted_guard': hosted.get('hosted_guard_ok'),
+        'hosted_offsite': hosted.get('hosted_offsite_ok'),
     }.items():
         if value is not True:
             issues[key] = {'state': 'failed' if value is False else 'unverified',
@@ -230,6 +251,17 @@ def assess(report):
     # Unknown usage is shown under observations but never alerts: the usage read is too irregular to page on.
     if hosted.get('openai_usage_ok') is False:
         issues['openai_usage'] = {'state': 'failed', 'detail': 'An OpenAI usage window is at or above 80%.'}
+    # Optional /data disk telemetry: omit cleanly when None (backward-compatible before telemetry update).
+    if hosted.get('hosted_disk_ok') is False:
+        pct = hosted.get('hosted_disk_percent')
+        avail = hosted.get('hosted_disk_avail_gb')
+        metrics = []
+        if isinstance(pct, (int, float)) and not isinstance(pct, bool):
+            metrics.append(f'{pct}% used')
+        if isinstance(avail, (int, float)) and not isinstance(avail, bool):
+            metrics.append(f'{avail} GB free')
+        suffix = f" ({', '.join(metrics)})." if metrics else '.'
+        issues['hosted_disk'] = {'state': 'failed', 'detail': f'OpenClaw cloud /data disk threshold breached{suffix}'}
     for issue, key in (('alert_schedule', 'schedule'), ('alert_task_schedule', 'alert_task')):
         schedule_status = scheduling(report, key)
         if schedule_status == 'unverified':
@@ -260,9 +292,17 @@ def valid_state(value):
             and math.isfinite(value['last_notice']) and value['last_notice'] >= 0)
 
 
-def plan(issues, previous, now):
+def plan(issues, previous, now, report=None):
     old = previous.get('issues', {})
     current = {key: value['state'] for key, value in issues.items()}
+    # Optional /data disk telemetry is omitted when healthy or never observed.
+    # After a known incident, only an explicit successful reading is recovery;
+    # a missing or null reading stays unverified.
+    if 'hosted_disk' in old and 'hosted_disk' not in current:
+        hosted = report.get('hosted') if isinstance(report, dict) else None
+        disk_ok = hosted.get('hosted_disk_ok') if isinstance(hosted, dict) else None
+        if disk_ok is not True:
+            current['hosted_disk'] = 'unverified'
     # Keep a confirmed failure open while the current reading is unverified.
     for key, state in old.items():
         if state == 'failed' and current.get(key) == 'unverified':
@@ -316,7 +356,7 @@ def run(report, path, sender, now=None):
     except (OSError, ValueError, UnicodeError, OverflowError):
         previous = {}
         issues['alert_state'] = {'state': 'unverified', 'detail': 'Repeat-suppression state unreadable; no incidents assumed resolved.'}
-    decision = plan(issues, previous, now)
+    decision = plan(issues, previous, now, report=report)
     result = {'issues': issues, 'limitations': limitations(report), 'recovered': decision['recovered'], 'delivery': 'quiet',
               **scheduling_coverage(report),
               'scope': 'Local relay/phone, one fixed harmless Windows node command, authenticated hosted checks, one existing synthetic retrieval fixture; no save, model call or repair.'}
@@ -395,6 +435,16 @@ def send_notification(title, body):
         return False
 
 
+def status_checks(report, issues=None):
+    issues = assess(report) if issues is None else issues
+    checks = {key: issues[key]['state'] if key in issues else 'ok' for key in ASSESSED}
+    hosted = report.get('hosted') if isinstance(report, dict) else None
+    disk_ok = hosted.get('hosted_disk_ok') if isinstance(hosted, dict) else None
+    if isinstance(disk_ok, bool):
+        checks['hosted_disk'] = issues['hosted_disk']['state'] if 'hosted_disk' in issues else ('ok' if disk_ok else 'failed')
+    return checks
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv not in ([], ['--status']):
@@ -405,19 +455,21 @@ def main(argv=None):
                          # The real system.run probe: a blocked command must not go unnoticed between manual checks.
                          'local_execution': health.collect_browser_node_health()[1],
                          'pc_exec_mode': health.collect_pc_exec_mode(),
-                         'tray_node_mode_enabled': collect_tray_node_mode()}}
+                         'tray_node_mode_enabled': collect_tray_node_mode(),
+                         'agent_browser_hidden': health.collect_agent_browser_hidden()}}
     report['hosted'] = collect_hosted()
     report['schedule'] = collect_schedule()
     report['alert_task'] = collect_schedule(ALERT_TASK)
     if argv:
         issues = assess(report)
         result = {'issues': issues, 'limitations': limitations(report), 'delivery': 'not_requested',
-                  'checks': {key: issues[key]['state'] if key in issues else 'ok' for key in ASSESSED},
+                  'checks': status_checks(report, issues),
                   **scheduling_coverage(report), 'observations': report['hosted'],
                   'schedule': report['schedule'], 'alert_task': report['alert_task']}
     else:
         result = run(report, STATE, send_notification)
-    print(json.dumps(result, separators=(',', ':')))
+    if sys.stdout is not None:
+        print(json.dumps(result, separators=(',', ':')))
     if result['delivery'] in ('failed', 'acknowledged_state_write_failed', 'state_write_failed'):
         return 2
     return 1 if argv and result['issues'] else 0

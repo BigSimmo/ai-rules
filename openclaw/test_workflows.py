@@ -108,5 +108,23 @@ class WorkflowContract(unittest.TestCase):
         self.assertTrue(any('`health` check returned no result' in line for line in lines))
         self.assertEqual(workflows.run_json(['x'], 1, runner=lambda *a, **k: (_ for _ in ()).throw(OSError())), {})
 
+    def test_pc_actions_commands_delegate_lazily(self):
+        import types
+        calls = []
+        fake_pc = types.SimpleNamespace(
+            status=lambda: calls.append(('status',)),
+            notify=lambda title, msg: calls.append(('notify', title, msg)),
+            record=lambda window, seconds: calls.append(('record', window, seconds)),
+        )
+        with patch.dict(sys.modules, {'pc_actions': fake_pc}):
+            self.assertEqual(workflows.main(['pc-status']), 0)
+            self.assertEqual(workflows.main(['pc-notify', '--title', 'T', '--message', 'M']), 0)
+            self.assertEqual(workflows.main(['pc-record', '--window', 'App', '--seconds', '7']), 0)
+        self.assertEqual(calls, [('status',), ('notify', 'T', 'M'), ('record', 'App', 7)])
+
+    def test_pc_actions_unavailable_returns_workflow_error(self):
+        with patch.dict(sys.modules, {'pc_actions': None}):
+            self.assertEqual(workflows.main(['pc-status']), 2)
+
 if __name__ == '__main__':
     unittest.main()

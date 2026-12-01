@@ -1,10 +1,14 @@
-// Fixed read-only metadata queries using the existing native operator identity.
+// Fixed read-only metadata queries using the existing native operator identity (or ../gateway/gateway_identity.mjs DPAPI fallback when present).
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 
-const TRAY = 'C:/Users/joshs/AppData/Local/Packages/OpenClawFoundation.OpenClaw_rfcbke2p71se2/LocalCache/Roaming/OpenClawTray';
+const TRAY_ROAMING = 'C:/Users/joshs/AppData/Roaming/OpenClawTray';
+const TRAY_LEGACY = 'C:/Users/joshs/.openclaw/OpenClawTray';
+function trayDir() {
+  return fs.existsSync(`${TRAY_ROAMING}/gateways.json`) ? TRAY_ROAMING : TRAY_LEGACY;
+}
 const ROOT = 'C:/Users/joshs/Tools/OpenClaw';
 const CMD = 'C:\\Windows\\System32\\cmd.exe';
 const COMMAND = [CMD, '/d', '/c', 'echo OPENCLAW_NODE_AUDIT'];
@@ -64,15 +68,17 @@ function supermemoryRecallOk(recall) {
 }
 
 // Josh D12 (21 Nov 2026, replaces the 20 Nov OpenRouter decision): no OpenRouter anywhere;
-// MiniMax is the only paid fallback allowed. Required: terra, then luna, then optional minimax/* only.
+// MiniMax is the only paid fallback allowed. Required: Sol primary, then luna, then optional minimax/* only.
 const PAID_ALLOWED = /^minimax\//i;
+const PRIMARY_ALLOWED = ['openai/gpt-6.2-sol', 'openai/gpt-6.1-sol'];
 function chainOk(model) {
   if (typeof model === 'string') return false; // A primary alone cannot match the ordered chain.
   if (typeof model?.primary !== 'string') return null;
   if (model.fallbacks !== undefined && (!Array.isArray(model.fallbacks) ||
       !model.fallbacks.every(fallback => typeof fallback === 'string'))) return null;
   const fallbacks = model.fallbacks ?? [];
-  if (model.primary !== 'openai/gpt-6.1-terra' || fallbacks[0] !== 'openai/gpt-6-luna') return false;
+  // Josh 22 Nov 2026: Sol at medium is the default chat model (6.2 once the OpenClaw build supports it, 6.1 until then).
+  if (!PRIMARY_ALLOWED.includes(model.primary) || fallbacks[0] !== 'openai/gpt-6-luna') return false;
   return fallbacks.slice(1).every(id => PAID_ALLOWED.test(id));
 }
 function globalModelChainOk(agents) {
@@ -137,9 +143,71 @@ function iphoneNode(nodes, now) {
     hours: seen.length ? Math.max(0, Math.round((now - Math.max(...seen)) / 3600000)) : null };
 }
 
+function parsedTime(value) {
+  const ts = Date.parse(value);
+  return Number.isFinite(ts) ? ts : null;
+}
+
 export const USAGE_WARN_PERCENT = 80;
 
-export function projectSnapshot({ health, config, plugins, skills, recall, nodes, device, shell, browser, authStatus, usage }, ids = {}, now = Date.now()) {
+export const MEMORY_WARN_PERCENT = 85;
+// Container memory: true below 85 percent of the limit, false at or above it, null if missing or older than 45 minutes.
+export function hostedMemory(memory, now = Date.now()) {
+  try {
+    const m = JSON.parse(memory?.file?.content ?? 'null');
+    if (!m || !(m.max > 0) || !(m.current >= 0)) return { ok: null, percent: null };
+    const ts = parsedTime(m.ts);
+    if (ts === null || now - ts > 45 * 60000) return { ok: null, percent: null, stale: true };
+    // v2 (lane E 22 Nov 03:20): 'used' = anon + kernel (cache excluded); swap over 1 GiB also counts as pressure.
+    const used = typeof m.used === 'number' ? m.used : m.current;
+    const rawPercent = 100 * used / m.max;
+    const percent = Math.round(rawPercent);
+    const rawSwapGb = typeof m.swap === 'number' ? m.swap / 1073741824 : null;
+    const swapGb = rawSwapGb !== null ? Math.round(rawSwapGb * 10) / 10 : null;
+    const diskUsedPercent = typeof m.diskUsedPercent === 'number' && Number.isFinite(m.diskUsedPercent) ? m.diskUsedPercent : null;
+    const rawDiskAvailGb = typeof m.diskAvailBytes === 'number' && Number.isFinite(m.diskAvailBytes)
+      ? m.diskAvailBytes / 1073741824 : null;
+    const diskAvailGb = rawDiskAvailGb !== null ? Math.round(rawDiskAvailGb * 10) / 10 : null;
+    const diskOk = diskUsedPercent !== null && rawDiskAvailGb !== null
+      ? (diskUsedPercent < 85 && rawDiskAvailGb >= 3) : null;
+    return { ok: rawPercent < MEMORY_WARN_PERCENT && !(rawSwapGb >= 1), percent, swapGb, limitHits: m.limitHits ?? null,
+      gatewayRssMb: Math.round((m.gatewayRss || 0) / 1048576), oomKills: m.oomKills ?? null,
+      diskOk, diskUsedPercent, diskAvailGb };
+  } catch { return { ok: null, percent: null }; }
+}
+
+// Lane E 22 Nov 2026: the hosted shared-guard plugin's files (v4). Change these together with any guard redeploy.
+export const GUARD_EXPECTED = {
+  'index.mjs': '3165471821fa93c8aeabc02419a8c80ae4bf89b926081d75ce8c87a3e932b5d6',
+  'guard-core.mjs': '3dbda04ff90084c01d8f86a2fa48d1e0f06fd6711d3826b75ea51aa7e03d8eb2',
+  'pc-path-rule.mjs': '12bf1aef235e1e66f9b1b778e0dd0f180130d39b187b432ec97a23ef4e0d64a3',
+  'vendor/shared-guard-adapter.mjs': '2396aae8db5be6404c6c19987a0284bd8a9df69dddc573b31e9ad4259959f97c',
+  'vendor/protect-ward-flow.mjs': '0fcb88184048d9568eea374368dc9ff0dfa268921b3436e8bc23564306179538',
+  'vendor/ward-host-hooks.mjs': 'e9f2eeccf54b1d77fb5c6873fa4b3d5a91c75a8acc64ea234bf4f5e5cb131d71',
+  'vendor/adapter-manifest.json': 'c1229e2cbe9a84d82caaeaf5cec295c222dbf62654b6fd7a5079f92ff08c6d08',
+};
+// Guard and weekly off-server copy, from state/estate-status.json (written every 15 min by memory-watch.sh v3).
+export function hostedEstate(estate, config, now = Date.now()) {
+  try {
+    const s = JSON.parse(estate?.file?.content ?? 'null');
+    const ts = parsedTime(s?.ts);
+    if (!s || ts === null || now - ts > 45 * 60000) return { guardOk: null, offsiteOk: null, stale: true };
+    const entry = config?.config?.plugins?.entries?.['shared-guard'];
+    const enabled = config?.config ? entry?.enabled === true : null;
+    const files = s.guard || {};
+    const drift = Object.entries(GUARD_EXPECTED).filter(([f, h]) => files[f] !== h).map(([f]) => f);
+    const guardOk = enabled === null ? null : enabled && drift.length === 0;
+    const last = parsedTime(s.offsiteLastAt);
+    // Invalid or future timestamps stay unverified; compare the raw age and round only for display.
+    const rawOffsiteDays = last === null || last > now ? null : (now - last) / 864e5;
+    const offsiteDays = rawOffsiteDays === null ? null : Math.round(rawOffsiteDays * 10) / 10;
+    return { guardOk, guardDrift: drift, offsiteOk: rawOffsiteDays === null ? null : rawOffsiteDays < 8, offsiteDays };
+  } catch { return { guardOk: null, offsiteOk: null }; }
+}
+
+export function projectSnapshot({ health, config, plugins, skills, recall, nodes, device, shell, browser, authStatus, usage, memory, estate }, ids = {}, now = Date.now()) {
+  const mem = hostedMemory(memory, now);
+  const est = hostedEstate(estate, config, now);
   const usagePercent = openaiUsagePercent(usage);
   const iphone = iphoneNode(nodes, now);
   const c = config?.config?.plugins?.entries?.['openclaw-supermemory'];
@@ -150,6 +218,17 @@ export function projectSnapshot({ health, config, plugins, skills, recall, nodes
   const route = config?.config?.gateway?.nodes?.browser;
   return {
     gateway_ok: typeof health?.ok === 'boolean' ? health.ok : null,
+    hosted_memory_ok: mem.ok,
+    hosted_memory_percent: mem.percent,
+    hosted_memory_swap_gb: mem.swapGb ?? null,
+    hosted_gateway_rss_mb: mem.gatewayRssMb ?? null,
+    hosted_disk_ok: mem.diskOk ?? null,
+    hosted_disk_percent: mem.diskUsedPercent ?? null,
+    hosted_disk_avail_gb: mem.diskAvailGb ?? null,
+    hosted_guard_ok: est.guardOk,
+    hosted_guard_drift: est.guardDrift ?? null,
+    hosted_offsite_ok: est.offsiteOk,
+    hosted_offsite_days: est.offsiteDays ?? null,
     global_model_chain_ok: globalModelChainOk(config?.config?.agents),
     openai_auth_ok: openaiAuthOk(authStatus),
     openai_auth_days_left: openaiAuthDaysLeft(authStatus),
@@ -181,14 +260,28 @@ export function projectSnapshot({ health, config, plugins, skills, recall, nodes
   };
 }
 
+async function loadGatewayHelper() {
+  if (ROOT !== 'C:/Users/joshs/Tools/OpenClaw' || !import.meta.url.startsWith('file:')) return null;
+  try {
+    return await import(new URL('../gateway/gateway_identity.mjs', import.meta.url).href);
+  } catch {
+    return null;
+  }
+}
+
+function assertPinnedUpstreamHost() {
+  const cfg = JSON.parse(fs.readFileSync(`${ROOT}/CloudConnection/config.json`, 'utf8').replace(/^\uFEFF/, ''));
+  if (cfg.upstream_host !== 'joshsimpson.me') throw Error();
+}
+
 export function existingIdentityOptions() {
   const read = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-  const settings = read(`${TRAY}/gateways.json`);
+  const settings = read(`${trayDir()}/gateways.json`);
   const gateway = settings.gateways.find(g => g.id === settings.activeId);
   const dir = gateway?.identityDirName || gateway?.id;
   if (gateway?.url !== 'ws://127.0.0.1:18889' || !/^[a-f0-9]{32}$/.test(dir)) throw Error();
   if (read(`${ROOT}/CloudConnection/config.json`).upstream_host !== 'joshsimpson.me') throw Error();
-  const identity = read(`${TRAY}/gateways/${dir}/device-key-ed25519.json`);
+  const identity = read(`${trayDir()}/gateways/${dir}/device-key-ed25519.json`);
   if (!identity.DeviceTokenScopes?.includes('operator.admin') || !identity.DeviceToken) throw Error();
   const raw = Buffer.from(identity.PrivateKeyBase64, 'base64');
   const publicRaw = Buffer.from(identity.PublicKeyBase64, 'base64');
@@ -209,22 +302,40 @@ export function existingIdentityOptions() {
 export async function collectHosted(ids = {}) {
   let client, timer;
   try {
-    const options = existingIdentityOptions();
-    let GatewayClient;
-    try {
-      ({ GatewayClient } = await import(pathToFileURL(`${ROOT}/BrowserNode/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js`).href));
-    } catch {
-      return { ...projectSnapshot({}), collector_error: 'sdk_import_failed' };
-    }
-    await new Promise((resolve, reject) => {
-      client = new GatewayClient({ ...options,
-        onHelloOk: resolve,
-        onConnectError: error => { if (error.code) reject(Error()); },
+    const helper = await loadGatewayHelper();
+    if (helper) {
+      assertPinnedUpstreamHost();
+      try {
+        client = await helper.connectOpenClawGateway({
+          sharedStateMode: 'read-only',
+          requestTimeoutMs: 20000,
+          connectTimeoutMs: 35000,
+          attempts: 3,
+        });
+      } catch (err) {
+        if (err?.code === 'SDK_IMPORT_FAILED') {
+          return { ...projectSnapshot({}), collector_error: 'sdk_import_failed' };
+        }
+        throw err;
+      }
+    } else {
+      const options = existingIdentityOptions();
+      let GatewayClient;
+      try {
+        ({ GatewayClient } = await import(pathToFileURL(`${ROOT}/BrowserNode/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js`).href));
+      } catch {
+        return { ...projectSnapshot({}), collector_error: 'sdk_import_failed' };
+      }
+      await new Promise((resolve, reject) => {
+        client = new GatewayClient({ ...options,
+          onHelloOk: resolve,
+          onConnectError: error => { if (error.code) reject(Error()); },
+        });
+        timer = setTimeout(() => reject(Error()), 55000);
+        client.start();
       });
-      timer = setTimeout(() => reject(Error()), 55000);
-      client.start();
-    });
-    clearTimeout(timer);
+      clearTimeout(timer);
+    }
     const snapshot = {};
     // Fixed metadata reads; never return raw responses, configuration or memory content.
     const methods = { health: 'health', plugins: 'plugins.list', config: 'config.get', skills: 'skills.status', authStatus: 'models.authStatus', usage: 'usage.status' };
@@ -262,6 +373,9 @@ export async function collectHosted(ids = {}) {
           args: { query: 'Cedar4827 violet sprockets', limit: 3 }, agentId: 'main', idempotencyKey: crypto.randomUUID() });
       } catch { /* No tool result was observed. Keep retrieval unknown. */ }
     }
+    // Lane E 22 Nov 2026: container memory recorded every 15 min by the hosted cron job 'memory-watch'.
+    try { snapshot.memory = await client.request('agents.workspace.get', { agentId: 'main', path: 'state/memory-status.json' }); } catch {}
+    try { snapshot.estate = await client.request('agents.workspace.get', { agentId: 'main', path: 'state/estate-status.json' }); } catch {}
     return projectSnapshot(snapshot, ids);
   } catch { return projectSnapshot({}); }
   finally { clearTimeout(timer); if (client) await client.stopAndWait().catch(() => {}); }
@@ -272,18 +386,29 @@ export async function runNodeHealth(nodeId) {
   if (!/^[a-f0-9]{64}$/.test(nodeId || '')) return result;
   let client, timer;
   try {
-    const options = existingIdentityOptions();
-    const { GatewayClient } = await import(pathToFileURL(`${ROOT}/BrowserNode/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js`).href);
-    await new Promise((resolve, reject) => {
-      client = new GatewayClient({
-        ...options,
-        onHelloOk: resolve,
-        onConnectError: error => { if (error?.code) reject(Error()); },
+    const helper = await loadGatewayHelper();
+    if (helper) {
+      assertPinnedUpstreamHost();
+      client = await helper.connectOpenClawGateway({
+        sharedStateMode: 'read-only',
+        requestTimeoutMs: 20000,
+        connectTimeoutMs: 25000,
+        attempts: 3,
       });
-      timer = setTimeout(() => reject(Error()), 20000);
-      client.start();
-    });
-    clearTimeout(timer);
+    } else {
+      const options = existingIdentityOptions();
+      const { GatewayClient } = await import(pathToFileURL(`${ROOT}/BrowserNode/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js`).href);
+      await new Promise((resolve, reject) => {
+        client = new GatewayClient({
+          ...options,
+          onHelloOk: resolve,
+          onConnectError: error => { if (error?.code) reject(Error()); },
+        });
+        timer = setTimeout(() => reject(Error()), 20000);
+        client.start();
+      });
+      clearTimeout(timer);
+    }
     const nodes = await client.request('node.list', {});
     const node = pairedNode(nodes, nodeId, 'browser');
     if (!node?.connected) return result;
@@ -355,42 +480,55 @@ export async function runE2eChatProbe() {
   }
 
   try {
-    const options = existingIdentityOptions();
-    const { GatewayClient } = await import(pathToFileURL(`${ROOT}/BrowserNode/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js`).href);
-    await new Promise((resolve, reject) => {
-      client = new GatewayClient({
-        ...options,
-        onEvent(event) {
-          const p = event?.payload;
-          if (!p || typeof p !== 'object') return;
-          if (event.event === 'agent') {
-            const matchesRun = p.runId === acceptedRunId || p.runId === runId;
-            const matchesSession = p.sessionKey === sessionKey;
-            const missingKey = typeof p.sessionKey !== 'string' || !p.sessionKey.trim();
-            if (matchesRun || matchesSession) {
-              result.agentEvents += 1;
-              if (missingKey) result.agentEventsMissingSessionKey += 1;
-            } else if (missingKey) {
-              result.unrelatedAgentEventsMissingSessionKey += 1;
-            }
-            return;
-          }
-          if (event.event === 'chat' && p.sessionKey === sessionKey && (p.runId === acceptedRunId || p.runId === runId)) {
-            result.chatEvents += 1;
-            if (p.state === 'final') {
-              finish('final', extractText(p.message).includes('E2E_PROBE_OK'));
-            } else if (p.state === 'aborted' || p.state === 'error') {
-              finish(p.state, false);
-            }
-          }
-        },
-        onHelloOk: resolve,
-        onConnectError: error => { if (error?.code) reject(new Error(error.code)); },
+    const onEvent = event => {
+      const p = event?.payload;
+      if (!p || typeof p !== 'object') return;
+      if (event.event === 'agent') {
+        const matchesRun = p.runId === acceptedRunId || p.runId === runId;
+        const matchesSession = p.sessionKey === sessionKey;
+        const missingKey = typeof p.sessionKey !== 'string' || !p.sessionKey.trim();
+        if (matchesRun || matchesSession) {
+          result.agentEvents += 1;
+          if (missingKey) result.agentEventsMissingSessionKey += 1;
+        } else if (missingKey) {
+          result.unrelatedAgentEventsMissingSessionKey += 1;
+        }
+        return;
+      }
+      if (event.event === 'chat' && p.sessionKey === sessionKey && (p.runId === acceptedRunId || p.runId === runId)) {
+        result.chatEvents += 1;
+        if (p.state === 'final') {
+          finish('final', extractText(p.message).includes('E2E_PROBE_OK'));
+        } else if (p.state === 'aborted' || p.state === 'error') {
+          finish(p.state, false);
+        }
+      }
+    };
+    const helper = await loadGatewayHelper();
+    if (helper) {
+      assertPinnedUpstreamHost();
+      client = await helper.connectOpenClawGateway({
+        sharedStateMode: 'read-only',
+        requestTimeoutMs: 20000,
+        connectTimeoutMs: 25000,
+        attempts: 3,
+        onEvent,
       });
-      connectTimer = setTimeout(() => reject(new Error('connect_timeout')), 20000);
-      client.start();
-    });
-    clearTimeout(connectTimer);
+    } else {
+      const options = existingIdentityOptions();
+      const { GatewayClient } = await import(pathToFileURL(`${ROOT}/BrowserNode/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js`).href);
+      await new Promise((resolve, reject) => {
+        client = new GatewayClient({
+          ...options,
+          onEvent,
+          onHelloOk: resolve,
+          onConnectError: error => { if (error?.code) reject(new Error(error.code)); },
+        });
+        connectTimer = setTimeout(() => reject(new Error('connect_timeout')), 20000);
+        client.start();
+      });
+      clearTimeout(connectTimer);
+    }
     await client.request('sessions.subscribe', {});
     const sendRes = await client.request('chat.send', {
       sessionKey,
@@ -460,23 +598,41 @@ export function extractSharedCoreSha256(text) {
 export async function readHostedRulesSha() {
   let client, timer;
   try {
-    const options = existingIdentityOptions();
-    let GatewayClient;
-    try {
-      ({ GatewayClient } = await import(pathToFileURL(`${ROOT}/BrowserNode/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js`).href));
-    } catch {
-      return { ok: false, sha256: null, multiple_blocks: false, updated_at_ms: null, error: 'sdk_import_failed' };
-    }
-    await new Promise((resolve, reject) => {
-      client = new GatewayClient({
-        ...options,
-        onHelloOk: resolve,
-        onConnectError: error => { if (error?.code) reject(new Error(error.code)); },
+    const helper = await loadGatewayHelper();
+    if (helper) {
+      assertPinnedUpstreamHost();
+      try {
+        client = await helper.connectOpenClawGateway({
+          sharedStateMode: 'read-only',
+          requestTimeoutMs: 15000,
+          connectTimeoutMs: 20000,
+          attempts: 2,
+        });
+      } catch (err) {
+        if (err?.code === 'SDK_IMPORT_FAILED') {
+          return { ok: false, sha256: null, multiple_blocks: false, updated_at_ms: null, error: 'sdk_import_failed' };
+        }
+        throw err;
+      }
+    } else {
+      const options = existingIdentityOptions();
+      let GatewayClient;
+      try {
+        ({ GatewayClient } = await import(pathToFileURL(`${ROOT}/BrowserNode/node_modules/openclaw/dist/plugin-sdk/gateway-runtime.js`).href));
+      } catch {
+        return { ok: false, sha256: null, multiple_blocks: false, updated_at_ms: null, error: 'sdk_import_failed' };
+      }
+      await new Promise((resolve, reject) => {
+        client = new GatewayClient({
+          ...options,
+          onHelloOk: resolve,
+          onConnectError: error => { if (error?.code) reject(new Error(error.code)); },
+        });
+        timer = setTimeout(() => reject(new Error('connect_timeout')), 20000);
+        client.start();
       });
-      timer = setTimeout(() => reject(new Error('connect_timeout')), 20000);
-      client.start();
-    });
-    clearTimeout(timer);
+      clearTimeout(timer);
+    }
     const res = await client.request('agents.workspace.get', { agentId: 'main', path: 'SOUL.md' });
     const parsed = extractSharedCoreSha256(res?.file?.content);
     return {

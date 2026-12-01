@@ -95,5 +95,24 @@ class HealthContract(unittest.TestCase):
                     self.assertIs(health.collect_pc_exec_mode(path), expected)
             self.assertIsNone(health.collect_pc_exec_mode(Path(folder) / 'missing.json'))
 
+    def test_native_node_matches_live_tray_identity(self):
+        self.assertEqual(health.NATIVE_NODE, 'f1deb025c0f1b66aa3a1c25601e932919c7da8381df1b7cd8255c97d1f432269')
+
+    def test_agent_browser_hidden_checks_process_and_config(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            cfg = Path(folder) / 'openclaw.json'
+            cfg.write_text('{"browser":{"headless":true,"profiles":{"openclaw":{"headless":true}}}}', encoding='utf-8')
+            hidden_proc = subprocess.CompletedProcess([], 0, stdout='{"count":1,"visible":0}')
+            visible_proc = subprocess.CompletedProcess([], 0, stdout='{"count":1,"visible":1}')
+            self.assertIs(health.collect_agent_browser_hidden(lambda *a, **kw: hidden_proc, cfg), True)
+            self.assertIs(health.collect_agent_browser_hidden(lambda *a, **kw: visible_proc, cfg), False)
+            cfg.write_text('{"browser":{"headless":false}}', encoding='utf-8')
+            self.assertIs(health.collect_agent_browser_hidden(lambda *a, **kw: hidden_proc, cfg), False)
+            failed_proc = subprocess.CompletedProcess([], 1, stdout='')
+            self.assertIsNone(health.collect_agent_browser_hidden(lambda *a, **kw: failed_proc, cfg))
+            self.assertIn("$ErrorActionPreference='Stop'", Path(health.__file__).read_text(encoding='utf-8'))
+
 if __name__ == '__main__':
     unittest.main()
