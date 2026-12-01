@@ -14,17 +14,19 @@ import alerts
 
 class AlertsContract(unittest.TestCase):
     def setUp(self):
-        tray = patch('alerts.collect_tray_node_mode', return_value=False)
+        tray = patch('alerts.collect_tray_node_mode', return_value=True)
         tray.start()
         self.addCleanup(tray.stop)
         self.report = {'checks': {'gateway_connection': True, 'phone_gateway': True,
-                                  'local_execution': True, 'pc_exec_mode': True, 'tray_node_mode_enabled': False},
-                       'hosted': {'native_node': False, 'browser_node': False,
+                                  'local_execution': True, 'pc_exec_mode': True,
+                                  'tray_node_mode_enabled': True, 'agent_browser_hidden': True},
+                       'hosted': {'native_node': True, 'browser_node': False,
                                   'global_model_chain_ok': True, 'openai_auth_ok': True,
                                   'native_device_dispatch': None, 'pc_shell_prepare': True,
                                   'pc_browser_dispatch': True, 'pc_browser_route': True,
                                   'pc_expanded_commands': True,
-                                  'supermemory_auto_capture': True, 'supermemory_auto_recall': True}}
+                                  'supermemory_auto_capture': True, 'supermemory_auto_recall': True,
+                                  'hosted_memory_ok': True, 'hosted_guard_ok': True, 'hosted_offsite_ok': True}}
 
     def test_openai_sign_in_expiry_is_reported(self):
         self.assertNotIn('openai_sign_in', alerts.assess(self.report))
@@ -53,6 +55,7 @@ class AlertsContract(unittest.TestCase):
              patch('alerts.health.collect_phone_health', return_value=True), \
              patch('alerts.health.collect_browser_node_health', return_value=(True, True)), \
              patch('alerts.health.collect_pc_exec_mode', return_value=True), \
+             patch('alerts.health.collect_agent_browser_hidden', return_value=True), \
              patch('alerts.collect_hosted', return_value={'collector_error': 'sdk_import_failed'}), \
              patch('alerts.collect_schedule', return_value=schedule), \
              redirect_stdout(io.StringIO()) as output:
@@ -118,11 +121,12 @@ class AlertsContract(unittest.TestCase):
 
     def test_automatic_memory_settings_report_disabled_and_unverified_separately(self):
         self.report['hosted'] = {'gateway_ok': True, 'supermemory_active': True,
-                                 'native_node': False, 'browser_node': True,
+                                 'native_node': True, 'browser_node': True,
                                  'native_device_dispatch': None, 'pc_shell_prepare': True,
                                  'pc_browser_dispatch': True, 'pc_browser_route': True,
                                  'pc_expanded_commands': True,
                                  'supermemory_auto_capture': True, 'supermemory_auto_recall': True,
+                                 'hosted_memory_ok': True, 'hosted_guard_ok': True, 'hosted_offsite_ok': True,
                                  'eligible_skills': 38, 'supermemory_recall_ok': True}
         self.report['hosted']['global_model_chain_ok'] = True
         self.report['hosted']['openai_auth_ok'] = True
@@ -275,6 +279,7 @@ class AlertsContract(unittest.TestCase):
              patch('alerts.health.collect_checks', side_effect=AssertionError('alerts use only the fixed node probe')) as local_execution, \
              patch('alerts.health.collect_browser_node_health', return_value=(True, True)) as probe, \
              patch('alerts.health.collect_pc_exec_mode', return_value=True), \
+             patch('alerts.health.collect_agent_browser_hidden', return_value=True), \
              patch('alerts.collect_hosted', return_value={}), \
              patch('alerts.collect_schedule', return_value={}), \
              patch('alerts.run', return_value={'issues': {'example': {}}, 'delivery': 'quiet'}), \
@@ -327,6 +332,7 @@ class AlertsContract(unittest.TestCase):
                  patch('alerts.health.collect_phone_health', return_value=True), \
                  patch('alerts.health.collect_browser_node_health', return_value=(True, True)), \
                  patch('alerts.health.collect_pc_exec_mode', return_value=True), \
+                 patch('alerts.health.collect_agent_browser_hidden', return_value=True), \
                  patch('alerts.collect_hosted', return_value=hosted), \
                  patch('alerts.subprocess.run', side_effect=[first, healthy, healthy]) as query, \
                  redirect_stdout(io.StringIO()) as output:
@@ -376,6 +382,7 @@ class AlertsContract(unittest.TestCase):
              patch('alerts.health.collect_phone_health', side_effect=lambda: phone(runner=unavailable)), \
              patch('alerts.health.collect_browser_node_health', side_effect=lambda: node(runner=unavailable)), \
              patch('alerts.health.collect_pc_exec_mode', return_value=True), \
+             patch('alerts.health.collect_agent_browser_hidden', return_value=True), \
              patch('alerts.subprocess.run', side_effect=unavailable), \
              patch('alerts.send_toast', side_effect=lambda *args: toast(*args, runner=failed_delivery)), \
              patch('alerts.send_telegram_fallback', side_effect=lambda *args: telegram(*args, runner=failed_delivery)), \
@@ -399,6 +406,30 @@ class AlertsContract(unittest.TestCase):
         issues = alerts.assess(self.report)
         self.assertNotIn('native_node', issues)
         self.assertNotIn('native_device_dispatch', issues)
+
+    def test_hosted_estate_and_optional_disk_checks(self):
+        ok_sched = {'enabled': True, 'action_matches': True, 'repeat_matches': True,
+                    'time_matches': True, 'future_run': True, 'last_result': 0}
+        self.report['hosted'].update({'gateway_ok': True, 'browser_node': True,
+                                      'supermemory_active': True, 'supermemory_recall_ok': True,
+                                      'eligible_skills': 5})
+        self.report['schedule'] = ok_sched
+        self.report['alert_task'] = ok_sched
+        self.assertEqual(alerts.assess(self.report), {})
+        self.assertNotIn('hosted_disk', alerts.status_checks(self.report))
+
+        self.report['hosted'].update({'hosted_disk_ok': True, 'hosted_disk_percent': 42, 'hosted_disk_avail_gb': 12.4})
+        self.assertEqual(alerts.status_checks(self.report)['hosted_disk'], 'ok')
+
+        self.report['hosted'].update({'hosted_disk_ok': False, 'hosted_disk_percent': 91, 'hosted_disk_avail_gb': 2.1,
+                                      'hosted_memory_ok': False, 'hosted_guard_ok': False, 'hosted_offsite_ok': False})
+        self.report['checks']['agent_browser_hidden'] = False
+        issues = alerts.assess(self.report)
+        for key in ('hosted_disk', 'hosted_memory', 'hosted_guard', 'hosted_offsite', 'agent_browser_hidden'):
+            self.assertEqual(issues[key]['state'], 'failed')
+        self.assertIn('91% used', issues['hosted_disk']['detail'])
+        self.assertIn('2.1 GB free', issues['hosted_disk']['detail'])
+        self.assertEqual(alerts.status_checks(self.report, issues)['hosted_disk'], 'failed')
 
 
 if __name__ == '__main__':
