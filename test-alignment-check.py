@@ -49,6 +49,14 @@ class Alignment(unittest.TestCase):
         a = self.area_of(al.aggregate(self.dir, runner=runner(), now=NOW), 'estate_copy')
         self.assertIn('no push recorded', a['line']); self.assertIn('Notion settings page 72 h old', a['line'])
 
+    def test_estate_copy_retired_github_is_green_when_notion_fresh_and_amber_when_notion_stale(self):
+        self.estate.write_text(json.dumps({'result': 'retired', 'line': 'BigSimmo/agent-estate retired', 'checked_at': (NOW - timedelta(days=7)).isoformat()}))
+        a = self.area_of(al.aggregate(self.dir, runner=runner(), now=NOW), 'estate_copy')
+        self.assertEqual(a['state'], 'green'); self.assertIn('intentionally retired', a['line'])
+        self.notion.write_text(json.dumps({'generated_at': (NOW - timedelta(hours=30)).isoformat()}))
+        a2 = self.area_of(al.aggregate(self.dir, runner=runner(), now=NOW), 'estate_copy')
+        self.assertEqual(a2['state'], 'amber'); self.assertIn('Notion settings page 30 h old', a2['line'])
+
     def test_rules_watch_states(self):
         r = al.aggregate(self.dir, runner=runner(watch=(1, 'EDITED           .codex/AGENTS.md (josh-rules-core)')), now=NOW)
         self.assertEqual(self.area_of(r, 'rules_watch')['state'], 'amber')

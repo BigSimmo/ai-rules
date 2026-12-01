@@ -3,15 +3,14 @@
 # without -Send; the default prints what would go and the fingerprint the cloud must report back.
 #   powershell -File sync-cloud-rules.ps1            show the job and the expected fingerprint
 #   powershell -File sync-cloud-rules.ps1 -Send      queue it and wait for the cloud's report
-#   powershell -File sync-cloud-rules.ps1 -Check     compare what the cloud itself last reported with core.md (reads local files only)
-#     exit 1 differs, or only Hermes Cloud proven; 3 unknown (no reading, or it is missing, old, damaged or ambiguous). There is no
-#     "all matched" result yet, because OpenClaw Cloud reports no fingerprint; that needs its own reading first.
+#   powershell -File sync-cloud-rules.ps1 -Check     compare what Hermes Cloud last reported and OpenClaw Cloud gateway SOUL.md SHA-256 with core.md
+#     exit 0 all matched; 1 differs or only Hermes Cloud proven; 3 unknown (no reading, or it is missing, old, damaged or ambiguous).
 #     A record that we SENT the rules is never taken as proof: a delivery can be rolled back after it was reported (23 Nov 2026).
 # Built 21 Nov 2026 by Claude Code (estate coordinator). The cloud keeps the text between its own markers; its
 # guard files (rollback script, hook scripts, approval settings) are not part of this job and must not be touched.
 [CmdletBinding(PositionalBinding = $false)]
-param([switch]$Send, [switch]$Check, [int]$TimeoutMin = 30, [string]$TestCore, [string]$TestSnapshot, [string]$TestState, [string]$TestNow)
-if (-not $Check -and ($TestCore -or $TestSnapshot -or $TestState -or $TestNow)) { 'REFUSED: the Test options work only with -Check'; exit 4 }
+param([switch]$Send, [switch]$Check, [int]$TimeoutMin = 30, [string]$TestCore, [string]$TestSnapshot, [string]$TestState, [string]$TestNow, [string]$TestOpenClawJson)
+if (-not $Check -and ($TestCore -or $TestSnapshot -or $TestState -or $TestNow -or $TestOpenClawJson)) { 'REFUSED: the Test options work only with -Check'; exit 4 }
 if ($Check -and $Send) { 'REFUSED: use -Check or -Send, not both'; exit 4 }
 $ErrorActionPreference = 'Stop'
 $core = if ($TestCore) { $TestCore } else { Join-Path $PSScriptRoot 'core.md' }
@@ -49,6 +48,36 @@ if ($Check) {
   if ($value -isnot [string] -or $value -notmatch '\A[0-9a-fA-F]{64}\z') { Unknown "the cloud reports no usable rules fingerprint (read $read)" }
   $value = $value.ToLowerInvariant()
   if ($value -ne $sha) { "DIFFERS  Hermes Cloud reports $($value.Substring(0, 8)), core.md is $($sha.Substring(0, 8)) (read $read)"; exit 1 }
+  $isTest = [bool]($TestCore -or $TestSnapshot -or $TestState -or $TestNow)
+  if ($isTest -and -not $TestOpenClawJson) {
+    "PARTIAL  Hermes Cloud reports the current rules (read $read); OpenClaw Cloud unknown (it reports no fingerprint)"; exit 1
+  }
+  $ocRaw = $null
+  if ($TestOpenClawJson) {
+    try { $ocRaw = [IO.File]::ReadAllText($TestOpenClawJson) } catch { $ocRaw = $null }
+  } else {
+    $ocNode = 'C:\Users\joshs\Tools\OpenClaw\BrowserNode\runtime\node.exe'
+    if (-not (Test-Path -LiteralPath $ocNode)) { $ocNode = 'node' }
+    $ocScript = 'C:\Users\joshs\Tools\OpenClaw\Integrations\workflows\hosted_health.mjs'
+    if (Test-Path -LiteralPath $ocScript) {
+      try { $ocRaw = (& $ocNode $ocScript --rules-sha 2>$null | Out-String).Trim() } catch { $ocRaw = $null }
+    }
+  }
+  if ($ocRaw) {
+    try {
+      $oc = $ocRaw | ConvertFrom-Json
+      if ($oc.multiple_blocks -eq $true) {
+        "PARTIAL  Hermes Cloud reports the current rules (read $read); OpenClaw Cloud reports more than one rules block"; exit 1
+      }
+      if ($oc.ok -eq $true -and ($oc.sha256 -is [string]) -and $oc.sha256 -match '\A[0-9a-fA-F]{64}\z') {
+        $ocSha = $oc.sha256.ToLowerInvariant()
+        if ($ocSha -eq $sha) {
+          "MATCH    Hermes Cloud and OpenClaw Cloud both report the current rules ($($sha.Substring(0, 8)), read $read)"; exit 0
+        }
+        "DIFFERS  Hermes Cloud reports current rules (read $read), OpenClaw Cloud reports $($ocSha.Substring(0, 8)) vs $($sha.Substring(0, 8))"; exit 1
+      }
+    } catch { }
+  }
   "PARTIAL  Hermes Cloud reports the current rules (read $read); OpenClaw Cloud unknown (it reports no fingerprint)"; exit 1
 }
 $id = 'RULES-SYNC-' + (Get-Date -Format 'yyyyMMdd-HHmm')
