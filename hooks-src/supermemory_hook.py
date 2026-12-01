@@ -58,7 +58,7 @@ TURN_ADVISORY_HINT = (
     'or writing a session-handover to keep context focused.]'
 )
 
-EXCLUDED_DEFAULT_NAMESPACES = frozenset({'healthwa_documents'})
+EXCLUDED_DEFAULT_NAMESPACES = frozenset()
 
 _VERIFIED_REPOS = {
     'github.com/bigsimmo/psychsift': ('psychsift_engineering', 'PsychSift'),
@@ -244,19 +244,13 @@ _PROVIDER_TOKEN_RE = re.compile(
 )
 _JWT_RE = re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b')
 
-# F24 (PHI / WA Health / UMRN / MRN / URN / DOB / clinical record) + Traceback exclusion.
+# F24 (WA Health mail domains / UMRN patient flag) + Traceback exclusion (Josh 2026-12-01: UMRN only, no DOB/clinical note/clinical data blocks).
 _PHI_SENSITIVE_RE = re.compile(
     r"""(?ix)
     @(?:[\w-]+\.)*health\.wa\.gov\.au\b
     |(?<![\w.-])(?:[\w-]+\.)*health\.wa\.gov\.au\b
     |/o=HealthWA\b
-    |\b(?:UMRN|MRN|URN)\s*[:#]?\s*\d{5,}\b
-    |\b(?:UMRN|MRN|DOB)\b
-    |\bdate\s+of\s+birth\b
-    |\bpatient\b.{0,100}\b(?:has|was|is|symptoms|diagnosis|history|medication|presented|admitted|referred|prescribed|assessment|treatment|discharge)\b
-    |\bclinical\s+(?:note|record|data)\b
-    |\bmedical\s+record\b
-    |\bdiagnos(?:is|ed)\s+of\b
+    |\bUMRN\b
     |Traceback\ \(most\ recent\ call\ last\):
     """
 )
@@ -443,9 +437,15 @@ def _is_automated_probe(text: str) -> bool:
 def clean_text(text: str) -> str:
     if not isinstance(text, str):
         return ''
-    out = _strip_wrappers(strip_private(text))
+    out = strip_private(_strip_wrappers(text))
     lines = [ln for ln in out.splitlines() if not _LOG_LINE_RE.match(ln)]
     return redact_secrets('\n'.join(lines)).strip()
+
+
+def _has_unquoted_private_tag(text: str) -> bool:
+    if not isinstance(text, str) or not text:
+        return False
+    return bool(re.search(r'<\/?private\b', _strip_quoted_examples(_strip_wrappers(text)), re.I))
 
 
 def _is_phi_or_optout(text: str) -> bool:
@@ -472,6 +472,27 @@ def is_excluded_turn(text: str) -> bool:
     return _is_phi_or_optout(text) or _is_mostly_logs(text)
 
 
+def _read_credential_key(cred_path: pathlib.Path) -> str | None:
+    if not cred_path.is_file():
+        return None
+    try:
+        data = json.loads(cred_path.read_text(encoding='utf-8'))
+        if not isinstance(data, dict):
+            return None
+        api_key = str(data.get('apiKey') or '').strip()
+        if api_key:
+            return api_key
+        access_token = str(data.get('accessToken') or '').strip()
+        if not access_token:
+            return None
+        expires_at = data.get('expiresAt')
+        if isinstance(expires_at, (int, float)) and expires_at <= (time.time() * 1000 + 60_000):
+            return None
+        return access_token
+    except Exception:
+        return None
+
+
 def load_api_key(client: str = 'antigravity') -> str | None:
     env_names = ('SUPERMEMORY_GROK_API_KEY', 'SUPERMEMORY_API_KEY') if client == 'grok' else (
         'SUPERMEMORY_AGY_API_KEY', 'SUPERMEMORY_API_KEY'
@@ -480,27 +501,22 @@ def load_api_key(client: str = 'antigravity') -> str | None:
         val = os.environ.get(env_name, '').strip()
         if val:
             return val
-    cred_paths = (
-        (GROK_CONFIG_DIR / 'credentials.json', CLAUDE_CREDENTIALS_FILE)
-        if client == 'grok'
-        else (ANTIGRAVITY_CONFIG_DIR / 'credentials.json',)
-    )
-    for cred_path in cred_paths:
-        if cred_path.is_file():
-            try:
-                data = json.loads(cred_path.read_text(encoding='utf-8'))
-                key = (data.get('apiKey') or data.get('accessToken') or '').strip()
-                if key:
-                    return key
-            except Exception:
-                pass
+    local_cred = (GROK_CONFIG_DIR if client == 'grok' else ANTIGRAVITY_CONFIG_DIR) / 'credentials.json'
+    local_key = _read_credential_key(local_cred)
+    if local_key:
+        return local_key
     try:
         if RUNTIME_DIR not in sys.path:
             sys.path.insert(0, RUNTIME_DIR)
         from credential_store import WindowsCredentialStore
-        return WindowsCredentialStore().load()
+        stored_key = WindowsCredentialStore().load()
+        if stored_key:
+            return stored_key
     except Exception:
-        return None
+        pass
+    if client == 'grok':
+        return _read_credential_key(CLAUDE_CREDENTIALS_FILE)
+    return None
 
 
 def _git_output(cwd: str, args: list[str]) -> str | None:
@@ -875,7 +891,7 @@ def resolve_capture_namespace(namespace: str) -> str:
 
 
 def resolve_recall_spaces(primary_ns: str, client: str = 'antigravity') -> list[str]:
-    """Return scoped 2-3 recall namespaces (never healthwa_documents in default coding fan-out)."""
+    """Return scoped 2-3 recall namespaces (Josh authorized full read access across all spaces on 2026-11-30)."""
     candidates = [primary_ns, 'josh_preferences']
     if primary_ns == 'codex_continuity':
         candidates.append('grok_bot' if client == 'grok' else 'repo_antigravity_personal')
@@ -1390,7 +1406,7 @@ def _handle_stop_grok(payload: dict) -> dict:
             except Exception:
                 continue
             role, text = _extract_grok_entry(obj)
-            if role and re.search(r'<\/?private\b', text, re.I):
+            if role and _has_unquoted_private_tag(text):
                 log_event('Stop', sid, payload, status='aborted_private_tag')
                 return {}
 
@@ -1409,7 +1425,7 @@ def _handle_stop_grok(payload: dict) -> dict:
             max_seen_line = max(max_seen_line, idx)
             if not role or not raw_text.strip():
                 continue
-            visible = _strip_wrappers(strip_private(raw_text))
+            visible = strip_private(_strip_wrappers(raw_text))
             if _is_phi_or_optout(visible):
                 log_event('Stop', sid, payload, status='aborted_phi_or_optout')
                 return {}
@@ -1448,10 +1464,10 @@ def _handle_stop_grok(payload: dict) -> dict:
             new_user_hash = uh
 
     if fallback_msg:
-        if re.search(r'<\/?private\b', fallback_msg, re.I):
+        if _has_unquoted_private_tag(fallback_msg):
             log_event('Stop', sid, payload, status='aborted_private_tag')
             return {}
-        visible_fb = _strip_wrappers(strip_private(fallback_msg))
+        visible_fb = strip_private(_strip_wrappers(fallback_msg))
         if _is_phi_or_optout(visible_fb):
             log_event('Stop', sid, payload, status='aborted_phi_or_optout')
             return {}
@@ -1549,16 +1565,25 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     if not transcript_path.is_file():
         return {}
 
+    full_map: dict[int, str] | None = None
     try:
         for line in transcript_path.read_text(encoding='utf-8', errors='replace').splitlines():
-            if not line.strip():
+            if not line.strip() or not re.search(r'<\/?private\b', line, re.I):
                 continue
-            if re.search(r'<\/?private\b', line, re.I):
-                try:
-                    item = json.loads(line)
-                    if re.search(r'<\/?private\b', str(item.get('content') or ''), re.I):
-                        return {}
-                except Exception:
+            try:
+                item = json.loads(line)
+            except Exception:
+                continue
+            stype = item.get('type')
+            if stype == 'USER_INPUT' or (stype == 'PLANNER_RESPONSE' and item.get('source') == 'MODEL' and not item.get('tool_calls')):
+                item_content = item.get('content')
+                if 'content' in (item.get('truncated_fields') or []):
+                    if full_map is None:
+                        full_map = _load_full_map(transcript_path)
+                    idx = item.get('step_index')
+                    if isinstance(idx, int):
+                        item_content = full_map.get(idx, item_content)
+                if isinstance(item_content, str) and _has_unquoted_private_tag(item_content):
                     return {}
     except Exception:
         return {}
@@ -1567,7 +1592,6 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     state_dir = _state_dir_for('antigravity')
     state = load_state(conv_id, state_dir, client='antigravity')
     last_step = int(state.get('lastCapturedStep', -1))
-    full_map: dict[int, str] | None = None
     captured_turns: list[str] = []
     max_seen_step = last_step
     has_user_input = False
@@ -1602,9 +1626,9 @@ def _handle_stop_antigravity(payload: dict) -> dict:
                     content = full_map.get(idx, content)
                 if not isinstance(content, str) or not content.strip():
                     continue
-                if re.search(r'<\/?private\b', content, re.I):
+                if _has_unquoted_private_tag(content):
                     return {}
-                visible = _strip_wrappers(strip_private(content))
+                visible = strip_private(_strip_wrappers(content))
                 if _is_phi_or_optout(visible):
                     return {}
                 cleaned = clean_text(content)
