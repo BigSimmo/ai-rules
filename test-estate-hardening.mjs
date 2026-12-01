@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -16,14 +16,14 @@ const WARD_HOOK = fileURLToPath(new URL('./run-ward-shell-hook.mjs', import.meta
 
 const tmp = mkdtempSync(join(tmpdir(), 'estate-hardening-'));
 const logPath = join(tmp, 'shared-guard.log');
-const HOME = process.platform === 'win32' ? join(tmp, 'home') : '/tmp/fixture-home';
+const HOME = process.platform === 'win32' ? join(tmp, 'home') : 'C:/Users/fixture-agent';
 if (process.platform === 'win32') mkdirSync(HOME, { recursive: true });
 
 function runAdapter(host, payload, extraEnv = {}) {
   return spawnSync(NODE, [ADAPTER, host], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
-    env: { ...process.env, HOME, USERPROFILE: HOME, SHARED_GUARD_LOG: logPath, ...extraEnv },
+    env: { ...process.env, HERMES_HEADLESS_NO_ASK: '0', HOME, USERPROFILE: HOME, SHARED_GUARD_LOG: logPath, ...extraEnv },
   });
 }
 
@@ -162,18 +162,23 @@ test('C3/H14 copilot host mode emits permissionDecision with exit 0 and passes H
 });
 
 test('H6 PERMISSIONS.md blocked on Write/Edit and shell, and mcp__Windows-MCP__Shell inspected', () => {
-  const realPermPath = join(homedir(), 'AppData', 'Local', 'hermes', 'healthwa', 'PERMISSIONS.md');
-  const gf = guardFileDecision(JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: realPermPath } }));
+  const permPath = `${String(HOME).replaceAll('\\', '/')}/AppData/Local/hermes/healthwa/PERMISSIONS.md`;
+  const gf = guardFileDecision(JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: permPath } }));
   assert.ok(gf?.reason);
 
   const shellGf = guardFileDecision(JSON.stringify({
     tool_name: 'Bash',
-    tool_input: { command: `echo overwrite > "${realPermPath.replaceAll('\\', '/')}"` },
+    tool_input: { command: `echo overwrite > "${permPath}"` },
   }));
   assert.ok(shellGf?.reason);
 
+  const envShellGf = guardFileDecision(JSON.stringify({
+    tool_name: 'PowerShell',
+    tool_input: { command: 'Set-Content -Path $env:LOCALAPPDATA\\hermes\\healthwa\\PERMISSIONS.md -Value x' },
+  }));
+  assert.ok(envShellGf?.reason);
+
   // Also verify subprocess adapter blocks PERMISSIONS.md via both file edit and shell redirect
-  const permPath = join(HOME, 'AppData', 'Local', 'hermes', 'healthwa', 'PERMISSIONS.md');
   const sgaEdit = runAdapter('antigravity', { toolCall: { name: 'edit_file', args: { Path: permPath } } });
   assert.equal(sgaEdit.status, 2);
   assert.equal(JSON.parse(sgaEdit.stdout).decision, 'deny');
@@ -206,7 +211,55 @@ test('H6 PERMISSIONS.md blocked on Write/Edit and shell, and mcp__Windows-MCP__S
   }), null);
 });
 
+test('command-bearing MCP envelopes still receive MCP policy', () => {
+  const gcloud = runAdapter('antigravity', {
+    tool_name: 'mcp__gcloud-mcp__run_gcloud_command',
+    tool_input: { command: 'services enable run.googleapis.com' },
+  });
+  assert.equal(gcloud.status, 0, gcloud.stderr);
+  assert.equal(JSON.parse(gcloud.stdout).decision, 'ask');
+
+  const cf = runAdapter('antigravity', {
+    tool_name: 'mcp__cloudflare_cloudflare__execute',
+    tool_input: { code: 'await env.KV.put("k", "v")' },
+  });
+  assert.equal(cf.status, 0, cf.stderr);
+  assert.equal(JSON.parse(cf.stdout).decision, 'ask');
+});
+
+test('PowerShell backtick-escaped gmail send is hard-denied and RSVP requires confirmation', () => {
+  const psSend = 'gmail mutate se`nd --to doc@health.wa.gov.au --body hi';
+  const helper = cliMailCalendarDecision(psSend, { canAsk: true, shell: 'powershell' });
+  assert.equal(helper?.decision, 'deny');
+  assert.equal(helper?.hard, true);
+
+  const hermes = runAdapter('hermes', { tool_name: 'PowerShell', tool_input: { command: psSend } });
+  assert.equal(hermes.status, 2, hermes.stderr);
+  assert.equal(JSON.parse(hermes.stdout).action, 'block');
+
+  const askHost = runAdapter('antigravity', { tool_name: 'PowerShell', tool_input: { command: psSend } });
+  assert.equal(askHost.status, 2, askHost.stderr);
+  assert.equal(JSON.parse(askHost.stdout).decision, 'deny');
+
+  const rsvp = cliMailCalendarDecision('gcalendar mutate rsvp --event id1 --status accepted', { canAsk: true });
+  assert.equal(rsvp?.decision, 'ask');
+  const rsvpDeny = cliMailCalendarDecision('gcalendar mutate rsvp --event id1 --status accepted', { canAsk: false });
+  assert.equal(rsvpDeny?.decision, 'deny');
+});
+
+test('MCP file writers hard-deny PERMISSIONS.md even on interactive Claude', () => {
+  const permPath = `${String(HOME).replaceAll('\\', '/')}/AppData/Local/hermes/healthwa/PERMISSIONS.md`;
+  const mcpWrite = runWardHook(['guard', 'claude'], {
+    hook_event_name: 'PreToolUse',
+    tool_name: 'mcp__filesystem__write_file',
+    tool_input: { path: permPath, contents: 'x' },
+  });
+  assert.equal(mcpWrite.status, 0, mcpWrite.stderr);
+  assert.equal(JSON.parse(mcpWrite.stdout).hookSpecificOutput.permissionDecision, 'deny');
+});
+
 test('cleanup temp directory check', () => {
+
   const log = readFileSync(logPath, 'utf8');
   assert.match(log, /copilot\s+\S+\s+(refuse|ask|allow)/);
   rmSync(tmp, { recursive: true, force: true });

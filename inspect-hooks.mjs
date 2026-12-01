@@ -96,7 +96,7 @@ export function inventory(){
     ],
     otherControls:[
       {host:'Hermes',source:home+'/AppData/Local/hermes/config.yaml',owner:'Hermes setup owner',purpose:'Explicit profile memory, skill, provider and cleanup policies; inspect via sanitized repair receipt'},
-      {host:'Windows Turbo',source:home+'/turbo_coding_boost.ps1',owner:'Shared AI machine-maintenance owner',purpose:'Manual read-only health report; former automatic task disabled'},
+      {host:'Windows Turbo',source:home+'/turbo_coding_boost.ps1',owner:'Shared AI machine-maintenance owner',purpose:'Scheduled task \\TurboCodingAutoBoost (Ready/active) runs a read-only health/boost report; no process culling, cache rewriting/deletion or dependency replacement'},
       {host:'Hermes watchdog',source:home+'/AppData/Local/hermes/pc-control/watchdog/watchdog.ps1',owner:'Hermes setup owner',purpose:'Separate service and power supervision; no credential propagation'},
       {host:'Repository Git hooks',owner:'Each repository',purpose:'Staged content and push guards; checkout-specific source and wiring must be checked'},
     ]};

@@ -95,12 +95,15 @@ async function main() {
       if (modelVerdict) return emit("PreToolUse", modelVerdict);
       return;
     }
-    if (/^(?:Write|Edit|MultiEdit|NotebookEdit)$/.test(String(payload?.tool_name ?? ""))) {
+    const hookToolName = String(payload?.tool_name ?? "");
+    const hookToolSuffix = hookToolName.startsWith("mcp__") ? hookToolName.split("__").at(-1) : hookToolName;
+    if (/^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|create_file|search_replace|hashline_edit|str_replace_editor)$/i.test(hookToolSuffix)) {
       const input = payload?.tool_input ?? payload?.toolInput ?? {};
       const target = [input.TargetFile, input.target_file, input.Path, input.path, input.file_path, input.filePath, input.notebook_path, input.file]
         .find(v => typeof v === "string" && v.trim());
       if (target) {
-        let p = target.trim().replace(/^(?:~|\$HOME|\$env:USERPROFILE|%USERPROFILE%)(?=[\\/]|$)/i, os.homedir()).replaceAll("\\", "/");
+        let p = target.trim().replace(/^(?:~|\$HOME|\$env:USERPROFILE|%USERPROFILE%)(?=[\\/]|$)/i, os.homedir());
+        p = p.replace(/^(?:\$env:LOCALAPPDATA|%LOCALAPPDATA%)(?=[\\/]|$)/i, `${os.homedir()}/AppData/Local`).replaceAll("\\", "/");
         const mount = /^\/(?:mnt\/)?([a-zA-Z])(?:\/|$)(.*)$/.exec(p);
         if (mount) p = `${mount[1].toUpperCase()}:/${mount[2]}`;
         const base = typeof payload?.cwd === "string" && payload.cwd.trim() ? payload.cwd.trim() : process.cwd();
