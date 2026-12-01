@@ -60,6 +60,27 @@ TURN_ADVISORY_HINT = (
 
 EXCLUDED_DEFAULT_NAMESPACES = frozenset()
 
+ISOLATED_PROJECT_NAMESPACES = frozenset({
+    'psychsift_engineering',
+    'wardflow_design',
+    'caring_contacts_engineering',
+    'communication_engineering',
+})
+ISOLATED_CLINICAL_NAMESPACES = frozenset({
+    'clinical_notes',
+    'healthwa_documents',
+    'wa_health',
+})
+ISOLATED_NAMESPACES = ISOLATED_PROJECT_NAMESPACES | ISOLATED_CLINICAL_NAMESPACES
+SHARED_CONTINUITY_SPACES = (
+    'josh_preferences',
+    'codex_continuity',
+    'hermes',
+    'repo_antigravity_personal',
+    'grok_bot',
+    'openclaw_josh',
+)
+
 _VERIFIED_REPOS = {
     'github.com/bigsimmo/psychsift': ('psychsift_engineering', 'PsychSift'),
     'github.com/bigsimmo/ward-flow': ('wardflow_design', 'Ward-Flow'),
@@ -884,21 +905,25 @@ def prune_old_state(state_dir: pathlib.Path, max_age_days: int = 7) -> None:
         pass
 
 
-def resolve_capture_namespace(namespace: str) -> str:
-    """Isolate Antigravity automatic Stop-hook captures off shared codex_continuity."""
+def resolve_capture_namespace(namespace: str, client: str = 'antigravity') -> str:
+    """Isolate Antigravity and Grok automatic Stop-hook captures off shared codex_continuity."""
     if namespace == 'codex_continuity':
-        return 'repo_antigravity_personal'
+        return 'grok_bot' if client == 'grok' else 'repo_antigravity_personal'
     return namespace
 
 
 def resolve_recall_spaces(primary_ns: str, client: str = 'antigravity') -> list[str]:
-    """Return scoped 2-3 recall namespaces (Josh authorized full read access across all spaces on 2026-11-30)."""
-    candidates = [primary_ns, 'josh_preferences']
-    if primary_ns == 'codex_continuity':
-        candidates.append('grok_bot' if client == 'grok' else 'repo_antigravity_personal')
+    """Return deduplicated recall spaces while strictly isolating project and clinical namespaces."""
+    if primary_ns in ISOLATED_NAMESPACES:
+        candidates = [primary_ns, 'josh_preferences']
+        return [
+            ns for ns in dict.fromkeys(candidates)
+            if ns and ns not in EXCLUDED_DEFAULT_NAMESPACES
+        ]
+    candidates = [primary_ns, *SHARED_CONTINUITY_SPACES]
     return [
         ns for ns in dict.fromkeys(candidates)
-        if ns and ns not in EXCLUDED_DEFAULT_NAMESPACES
+        if ns and ns not in EXCLUDED_DEFAULT_NAMESPACES and ns not in ISOLATED_NAMESPACES
     ]
 
 
@@ -1010,61 +1035,20 @@ def _search_all_spaces(
     return kept, counts
 
 
-def handle_session_start(payload: dict, client: str = 'antigravity') -> dict:
-    if client == 'grok':
-        sid = get_session_id(payload)
-        state_dir = _state_dir_for('grok')
-        prune_old_state(state_dir)
-        if temporary(payload, 'grok'):
-            log_event('SessionStart', sid, payload, status='privacy_blocked')
-            return {}
-        api_key = load_api_key('grok')
-        if not api_key:
-            log_event('SessionStart', sid, payload, status='missing_api_key')
-            return {}
-        namespace, project_name, _ = resolve_scope(get_cwd(payload), client='grok')
-        ns_esc = urllib.parse.quote(namespace, safe='')
-        prof = api_post(api_key, f'/ns/{ns_esc}/profile', {}, source='grok-cli')
-        p_data = prof.get('profile') or {} if isinstance(prof, dict) else {}
-        static_items = [t for x in (p_data.get('static') or []) if (t := _extract_profile_text(x))][:MAX_PROFILE_ITEMS]
-        dynamic_items = [t for x in (p_data.get('dynamic') or []) if (t := _extract_profile_text(x))][:MAX_PROFILE_ITEMS]
-        pref_items: list[str] = []
-        if namespace != 'josh_preferences':
-            pref_prof = api_post(api_key, '/ns/josh_preferences/profile', {}, source='grok-cli')
-            if isinstance(pref_prof, dict):
-                pref_data = pref_prof.get('profile') or {}
-                pref_items = [t for x in (pref_data.get('static') or []) if (t := _extract_profile_text(x))][:MAX_PREF_PROFILE_ITEMS]
-        if not static_items and not dynamic_items and not pref_items:
-            log_event('SessionStart', sid, payload, ns=namespace, status='empty')
-            return {}
-        parts = [f'<supermemory-context namespace="{namespace}" project="{project_name}">']
-        if pref_items:
-            parts.append('Preferences:\n- ' + '\n- '.join(pref_items))
-        if static_items:
-            parts.append('Static profile:\n- ' + '\n- '.join(static_items))
-        if dynamic_items:
-            parts.append('Recent focus:\n- ' + '\n- '.join(dynamic_items))
-        parts.append('</supermemory-context>')
-        write_slot(sid, 'profile', '\n'.join(parts), state_dir)
-        total = len(pref_items) + len(static_items) + len(dynamic_items)
-        log_event('SessionStart', sid, payload, ns=namespace, status='cached', profile_items=total)
-        return {}
-
-    prune_old_state(_state_dir_for('antigravity'))
-    if temporary(payload, 'antigravity'):
-        return {}
-    api_key = load_api_key('antigravity')
-    if not api_key:
-        return {}
-    namespace, project_name, _ = resolve_scope(payload.get('workspacePaths'))
-    capture_ns = resolve_capture_namespace(namespace)
+def _build_session_context_block(
+    api_key: str,
+    namespace: str,
+    capture_ns: str,
+    project_name: str,
+    source: str,
+) -> tuple[str | None, int]:
     ns_esc = urllib.parse.quote(namespace, safe='')
     results: dict[str, dict | None] = {}
     lock = threading.Lock()
 
     def _fetch_profile(key_name: str, path: str) -> None:
         try:
-            resp = api_post(api_key, path, {}, timeout=SESSION_START_HTTP_TIMEOUT_SEC, source='antigravity')
+            resp = api_post(api_key, path, {}, timeout=SESSION_START_HTTP_TIMEOUT_SEC, source=source)
             with lock:
                 results[key_name] = resp
         except Exception:
@@ -1118,7 +1102,7 @@ def handle_session_start(payload: dict, client: str = 'antigravity') -> dict:
         pref_data = pref_prof.get('profile') or {}
         pref_items = [t for x in (pref_data.get('static') or []) if (t := _extract_profile_text(x))][:MAX_PREF_PROFILE_ITEMS]
     if not static_items and not dynamic_items and not pref_items:
-        return {}
+        return None, 0
     ns_attr = f'{namespace},{capture_ns}' if capture_ns != namespace else namespace
     parts = [f'<supermemory-context namespace="{ns_attr}" project="{project_name}">']
     if pref_items:
@@ -1128,7 +1112,43 @@ def handle_session_start(payload: dict, client: str = 'antigravity') -> dict:
     if dynamic_items:
         parts.append('Recent focus:\n- ' + '\n- '.join(dynamic_items))
     parts.append('</supermemory-context>')
-    return inject_system('\n'.join(parts))
+    return '\n'.join(parts), len(pref_items) + len(static_items) + len(dynamic_items)
+
+
+def handle_session_start(payload: dict, client: str = 'antigravity') -> dict:
+    if client == 'grok':
+        sid = get_session_id(payload)
+        state_dir = _state_dir_for('grok')
+        prune_old_state(state_dir)
+        if temporary(payload, 'grok'):
+            log_event('SessionStart', sid, payload, status='privacy_blocked')
+            return {}
+        api_key = load_api_key('grok')
+        if not api_key:
+            log_event('SessionStart', sid, payload, status='missing_api_key')
+            return {}
+        namespace, project_name, _ = resolve_scope(get_cwd(payload), client='grok')
+        capture_ns = resolve_capture_namespace(namespace, client='grok')
+        ctx_block, total = _build_session_context_block(api_key, namespace, capture_ns, project_name, source='grok-cli')
+        if not ctx_block:
+            log_event('SessionStart', sid, payload, ns=capture_ns, status='empty')
+            return {}
+        write_slot(sid, 'profile', ctx_block, state_dir)
+        log_event('SessionStart', sid, payload, ns=capture_ns, status='cached', profile_items=total)
+        return {}
+
+    prune_old_state(_state_dir_for('antigravity'))
+    if temporary(payload, 'antigravity'):
+        return {}
+    api_key = load_api_key('antigravity')
+    if not api_key:
+        return {}
+    namespace, project_name, _ = resolve_scope(payload.get('workspacePaths'))
+    capture_ns = resolve_capture_namespace(namespace, client='antigravity')
+    ctx_block, _ = _build_session_context_block(api_key, namespace, capture_ns, project_name, source='antigravity')
+    if not ctx_block:
+        return {}
+    return inject_system(ctx_block)
 
 
 def handle_pre_invocation(payload: dict) -> dict:
@@ -1497,11 +1517,12 @@ def _handle_stop_grok(payload: dict) -> dict:
         return {}
 
     namespace, project_name, project_id = resolve_scope(get_cwd(payload), client='grok')
-    ns_esc = urllib.parse.quote(namespace, safe='')
+    capture_ns = resolve_capture_namespace(namespace, client='grok')
+    ns_esc = urllib.parse.quote(capture_ns, safe='')
     content = redact_secrets(f'[Session {sid}]\n' + '\n\n'.join(captured_turns))[:12000]
 
     if dry_run:
-        log_event('Stop', sid, payload, ns=namespace, status='dry_run_ok', turns=len(captured_turns), chars=len(content))
+        log_event('Stop', sid, payload, ns=capture_ns, status='dry_run_ok', turns=len(captured_turns), chars=len(content))
         return {}
 
     api_key = load_api_key('grok')
@@ -1541,13 +1562,13 @@ def _handle_stop_grok(payload: dict) -> dict:
         if new_assistant_hash:
             state['lastAssistantHash'] = new_assistant_hash
         save_state(sid, state, state_dir)
-        log_event('Stop', sid, payload, ns=namespace, status='saved', http_status=http_status, turns=len(captured_turns), chars=len(content))
+        log_event('Stop', sid, payload, ns=capture_ns, status='saved', http_status=http_status, turns=len(captured_turns), chars=len(content))
     else:
         log_event(
             'Stop',
             sid,
             payload,
-            ns=namespace,
+            ns=capture_ns,
             status='post_failed',
             http_status=http_status,
             error_kind=err_kind or 'unexpected_response',
