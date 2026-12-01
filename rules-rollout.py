@@ -33,7 +33,9 @@ OTHER_TARGETS = ("OpenClaw Local", "Codex Cloud / Dots", "Claude hosted", "Grok 
                  "Notion custom agents", "ChatGPT / Gemini web", "Cursor GUI")
 
 
-def command(argv, cwd, timeout_sec=8):
+def command(argv, cwd, timeout_sec=None):
+    if timeout_sec is None:
+        timeout_sec = 30 if any("check-rules-freshness.py" in str(part) for part in argv) else 8
     kwargs = {"cwd": cwd, "stdin": subprocess.DEVNULL, "capture_output": True, "text": True,
               "encoding": "utf-8", "errors": "replace", "timeout": timeout_sec}
     if sys.platform == "win32":
@@ -41,10 +43,10 @@ def command(argv, cwd, timeout_sec=8):
     return subprocess.run(argv, **kwargs)
 
 
-def local_row(name, row):
+def local_row(name, row, evidence="Managed file check"):
     flags = (row or {}).get("matches_managed_source"), (row or {}).get("marker_matches")
     state = ("Differs" if False in flags else "Unknown") if flags != (True, True) else "Matches core"
-    return name, state, "Unverified", "Managed file check"
+    return name, state, "Unverified", evidence
 
 
 def cloud_rows(code, output):
@@ -269,13 +271,17 @@ def collect():
                     matching_revision = revision
     except (OSError, subprocess.TimeoutExpired):
         pass
+    freshness_timed_out = False
     try:
         freshness = command([sys.executable, "-B", str(RULES / "check-rules-freshness.py")], RULES)
         data = json.loads(freshness.stdout)
         states = {0: "equal-with-explicit-loading-gaps", 1: "drift-owner-action-required", 2: "blocked"}
         if freshness.returncode not in states or not isinstance(data, dict) or data.get("status") != states[freshness.returncode]:
             data = {}
-    except (OSError, ValueError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        freshness_timed_out = True
+        data = {}
+    except (OSError, ValueError):
         data = {}
     blocks = {}
     for row in data.get("managed_blocks", []):
@@ -284,7 +290,8 @@ def collect():
             for suffix in LOCAL_TARGETS:
                 if path.endswith("/" + suffix):
                     blocks.setdefault(suffix, []).append(row)
-    rows = [local_row(name, blocks[path][0] if len(blocks.get(path, [])) == 1 else None)
+    evidence = "Freshness check timed out" if freshness_timed_out else "Managed file check"
+    rows = [local_row(name, blocks[path][0] if len(blocks.get(path, [])) == 1 else None, evidence=evidence)
             for path, name in LOCAL_TARGETS.items()]
     if codex_loaded(core_text):
         index = list(LOCAL_TARGETS).index(".codex/agents.md")
@@ -322,9 +329,11 @@ def collect():
         "core_sha256": fingerprint,
         "core_characters": len(core_text),
         "last_fetched_main_matches": published_match,
-        "freshness": data.get("status") if data.get("status") in {
-            "blocked", "drift-owner-action-required", "equal-with-explicit-loading-gaps"
-        } else "unknown",
+        "freshness": "timeout" if freshness_timed_out else (
+            data.get("status") if data.get("status") in {
+                "blocked", "drift-owner-action-required", "equal-with-explicit-loading-gaps"
+            } else "unknown"
+        ),
         "generated_copies_match": generated,
         "permissions_audit": permissions_audit,
         "ledger_status": ledger_status,

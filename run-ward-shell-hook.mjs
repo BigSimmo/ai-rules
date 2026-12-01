@@ -16,6 +16,8 @@
 // the reason on stderr and exit code 2. The deletion guard is imported inside that protection for the
 // same reason. `session` and the other advisory targets keep their old fail-open behaviour.
 import { readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 const GUARD_TARGETS = ["guard", "protect-ward-flow"];
 const CRASH_REASON = "BLOCKED: the safety guard hook failed before it could check this tool call, so the call was refused. Nothing was run. Tell the user the guard needs repair (run the hook's tests in C:/Users/joshs/ai-rules); do not retry, disable or bypass the guard.";
@@ -94,6 +96,19 @@ async function main() {
       return;
     }
     if (/^(?:Write|Edit|MultiEdit|NotebookEdit)$/.test(String(payload?.tool_name ?? ""))) {
+      const input = payload?.tool_input ?? payload?.toolInput ?? {};
+      const target = [input.TargetFile, input.target_file, input.Path, input.path, input.file_path, input.filePath, input.notebook_path, input.file]
+        .find(v => typeof v === "string" && v.trim());
+      if (target) {
+        let p = target.trim().replace(/^(?:~|\$HOME|\$env:USERPROFILE|%USERPROFILE%)(?=[\\/]|$)/i, os.homedir()).replaceAll("\\", "/");
+        const mount = /^\/(?:mnt\/)?([a-zA-Z])(?:\/|$)(.*)$/.exec(p);
+        if (mount) p = `${mount[1].toUpperCase()}:/${mount[2]}`;
+        const base = typeof payload?.cwd === "string" && payload.cwd.trim() ? payload.cwd.trim() : process.cwd();
+        const abs = (/^[A-Za-z]:\//.test(p) ? path.win32.resolve(p) : path.win32.resolve(base, p)).replaceAll("\\", "/");
+        if (/\/hermes\/healthwa\/permissions\.md$/i.test(abs)) {
+          return emit("PreToolUse", { deny: `BLOCKED: ${abs} is Josh's canonical WA Health permissions boundary and must not be modified by an agent.` });
+        }
+      }
       const guarded = guardFileDecision(raw);
       return guarded ? emit("PreToolUse", gate(guarded.reason)) : undefined;
     }

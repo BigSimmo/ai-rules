@@ -556,21 +556,22 @@ def _normalize_remote(remote: str) -> str:
 
 
 def resolve_scope(workspace_or_cwd: list[str] | str | None, client: str = 'antigravity') -> tuple[str, str, str]:
-    """Map exact verified Git origins to project namespaces; default to codex_continuity."""
+    """Map exact verified Git origins to project namespaces; default to grok_bot (Grok) or codex_continuity."""
+    fallback_ns = 'grok_bot' if client == 'grok' else 'codex_continuity'
     default_label = 'grok-cli-personal' if client == 'grok' else 'antigravity-personal'
-    default_seed = b'codex_continuity:grok-cli-personal' if client == 'grok' else b'codex_continuity:personal'
+    default_seed = b'grok_bot:grok-cli-personal' if client == 'grok' else b'codex_continuity:personal'
     if isinstance(workspace_or_cwd, list):
         valid = [p for p in workspace_or_cwd if isinstance(p, str) and p.strip()]
         if not valid:
-            return 'codex_continuity', default_label, hashlib.sha256(default_seed).hexdigest()[:16]
+            return fallback_ns, default_label, hashlib.sha256(default_seed).hexdigest()[:16]
         cwd = valid[0]
     elif isinstance(workspace_or_cwd, str) and workspace_or_cwd.strip():
         cwd_path = pathlib.Path(workspace_or_cwd.strip()).resolve()
         if cwd_path == pathlib.Path.home().resolve():
-            return 'codex_continuity', default_label, hashlib.sha256(default_seed).hexdigest()[:16]
+            return fallback_ns, default_label, hashlib.sha256(default_seed).hexdigest()[:16]
         cwd = str(cwd_path)
     else:
-        return 'codex_continuity', default_label, hashlib.sha256(default_seed).hexdigest()[:16]
+        return fallback_ns, default_label, hashlib.sha256(default_seed).hexdigest()[:16]
 
     root = _git_output(cwd, ['rev-parse', '--show-toplevel']) or str(pathlib.Path(cwd).resolve())
     remote = _git_output(root, ['remote', 'get-url', 'origin'])
@@ -581,12 +582,12 @@ def resolve_scope(workspace_or_cwd: list[str] | str | None, client: str = 'antig
         if norm in _VERIFIED_REPOS:
             ns, display = _VERIFIED_REPOS[norm]
             return ns, display, ident
-        return 'codex_continuity', repo_name, ident
+        return fallback_ns, repo_name, ident
 
     real = str(pathlib.Path(root).resolve())
     ident = hashlib.sha256(f'path:{real}'.encode('utf-8')).hexdigest()[:16]
     repo_name = pathlib.Path(root).name or 'workspace'
-    return 'codex_continuity', repo_name, ident
+    return fallback_ns, repo_name, ident
 
 
 def api_post_with_status(
@@ -1033,6 +1034,7 @@ def handle_session_start(payload: dict, client: str = 'antigravity') -> dict:
         log_event('SessionStart', sid, payload, ns=namespace, status='cached', profile_items=total)
         return {}
 
+    prune_old_state(_state_dir_for('antigravity'))
     if temporary(payload, 'antigravity'):
         return {}
     api_key = load_api_key('antigravity')

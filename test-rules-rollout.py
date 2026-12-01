@@ -320,6 +320,48 @@ class RolloutTests(TestCase):
             "See [docs](https://example.com) and SOUL.md at 12:30",
         )
 
+    def test_freshness_command_uses_30s_timeout_and_surfaces_timeout_state(self):
+        import subprocess
+        cmd_fn = rollout["command"]
+        seen_timeouts = []
+
+        def fake_run(argv, **kwargs):
+            seen_timeouts.append((argv, kwargs.get("timeout")))
+            return CompletedProcess(argv, 0, "", "")
+
+        with patch.object(subprocess, "run", side_effect=fake_run):
+            cmd_fn(["python", "-B", "C:/fixture/check-rules-freshness.py"], Path("."))
+            cmd_fn(["git", "status"], Path("."))
+
+        self.assertEqual(seen_timeouts[0][1], 30)
+        self.assertEqual(seen_timeouts[1][1], 8)
+
+        collect = rollout["collect"]
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "core.md").write_text("Shared core\n", encoding="utf-8")
+
+            def timeout_cmd(argv, cwd):
+                if any("check-rules-freshness.py" in str(part) for part in argv):
+                    raise subprocess.TimeoutExpired(argv, 30)
+                return CompletedProcess(argv, 3, "", "")
+
+            with patch.dict(collect.__globals__, {"RULES": root, "command": timeout_cmd,
+                                                  "codex_loaded": lambda _: False,
+                                                  "openclaw_cloud_sha256": lambda: None,
+                                                  "CLOUD_STATUS": root / "missing.json"}):
+                report = collect()
+
+        self.assertEqual(report["freshness"], "timeout")
+        local_rows = [r for r in report["targets"] if r[0] in rollout["LOCAL_TARGETS"].values()]
+        self.assertTrue(local_rows)
+        for row in local_rows:
+            self.assertEqual(row[1], "Unknown")
+            self.assertEqual(row[3], "Freshness check timed out")
+        _, markdown = rollout["render"](report)
+        self.assertIn("- Wider freshness check: timeout.", markdown)
+        self.assertTrue(rollout["generated_page"]({"text": f"<content>\n{markdown}\n</content>"}))
+
 
 if __name__ == "__main__":
     main()
