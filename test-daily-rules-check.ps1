@@ -124,7 +124,7 @@ try {
   if ((Get-LocalRuleHash (Join-Path $fixtureRoot 'chat-preferences.md')) -cne '81C0E29942B6AE627CC84CAA4554D512B0F7ABDEFAB74480237E0B9363A9589B') { throw 'SHA256 state compatibility failed' }
   $script:passed++
   $hostExe = Join-Path $PSHOME 'powershell.exe'
-  foreach ($case in @('clean', 'tripwire-hourly-ok', 'tripwire-stale', 'blocked', 'invalid-json', 'native-import', 'unexpected-exit', 'empty-sync', 'blank-sync', 'missing-chat', 'chat-state')) {
+  foreach ($case in @('clean', 'ok-feature-sync', 'tripwire-hourly-ok', 'tripwire-stale', 'blocked', 'invalid-json', 'native-import', 'unexpected-exit', 'empty-sync', 'blank-sync', 'missing-chat', 'chat-state')) {
     $fixture = New-FreshFixture
     $code = 0
     if ($case -eq 'blocked') { $fixture = @{status = 'blocked'; blocker = 'OSError'}; $code = 2 }
@@ -136,6 +136,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $fixtureRoot 'check-rules-freshness.py'), $python, $utf8)
     if ($case -eq 'empty-sync') { [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "exit 0`n", $utf8) }
     elseif ($case -eq 'blank-sync') { [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf '\n'`n", $utf8) }
+    elseif ($case -eq 'ok-feature-sync') { [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf 'same fixture\nOK   codex:prompt-perfector\nSKILL ABSENT grok:optional\n'`n", $utf8) }
     else { [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf 'same fixture\n'`n", $utf8) }
     if ($case -eq 'missing-chat') { Remove-Item -LiteralPath (Join-Path $fixtureRoot 'chat-preferences.md') }
     else { [IO.File]::WriteAllText((Join-Path $fixtureRoot 'chat-preferences.md'), 'synthetic preferences', $utf8) }
@@ -145,7 +146,7 @@ try {
     $output = @(& $hostExe -NoProfile -File (Join-Path $fixtureRoot 'daily-rules-check.ps1') -CheckOnly)
     $exitCode = $LASTEXITCODE
     $result = ConvertFrom-Json -InputObject ($output -join "`n") -ErrorAction Stop
-    $expectedExit = if ($case -in @('clean', 'tripwire-hourly-ok')) { 0 } else { 1 }
+    $expectedExit = if ($case -in @('clean', 'ok-feature-sync', 'tripwire-hourly-ok')) { 0 } else { 1 }
     if ($exitCode -ne $expectedExit -or ($result.Status -eq 'ATTENTION') -ne ($expectedExit -eq 1)) { throw "process fixture $case failed" }
     if (Test-Path -LiteralPath (Join-Path $fixtureRoot 'daily-rules-check.log')) { throw 'CheckOnly wrote a log' }
     if ($case -ne 'chat-state' -and (Test-Path -LiteralPath (Join-Path $fixtureRoot '.daily-check-chat-preferences.sha256'))) { throw 'CheckOnly wrote state' }

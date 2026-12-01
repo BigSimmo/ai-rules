@@ -18,7 +18,6 @@ Where a repository has its own rule, that wins: the PsychSift repository's `D:\R
 |---|---|---|
 | Claude Code | Context7 through the claude.ai connector; built-in web search and fetch | Use web fetch on the official docs |
 | Claude desktop | The same connectors, plus its browser | Same |
-| OpenCode | `context7` local tool server (connected; it starts a process per session) | Official docs through its fetch tool |
 | Copilot CLI | `context7` over HTTP; `microsoft-docs` plugin | Official docs |
 | Hermes local | `context7` and `deepwiki` servers | Its web route |
 | Codex | `openaiDeveloperDocs`, `microsoft-docs` plugin, built-in web | Official docs; no Context7 configured locally (a ChatGPT-hosted connector may exist; check the tools you can actually call) |
@@ -30,4 +29,4 @@ Where a repository has its own rule, that wins: the PsychSift repository's `D:\R
 
 Context7 works best with an API key or an OAuth sign-in (higher limits; its own documentation also describes a free team space with a monthly request quota), and keyless use may be limited: check Context7's current rules. The key and sign-in are Josh's account, so an agent does not add it by itself. The steps are a request to the agent's owner lane, with the key handed over by 1Password reference, never pasted. Use the remote form (`https://mcp.context7.com/mcp`): it starts no process on the PC, so it does not add to the per-thread memory cost (Copilot CLI and Hermes already work this way; Hermes connects only when used). A new tool server also needs Josh's recorded approval and a pinned version (lane G's rule).
 
-Cheaper still, for agents whose tool lists are already long (Grok CLI, Antigravity): no tool server at all, but a short on-demand skill that tells the agent to fetch the library's documentation page when needed. Lane G recommends this for those two and the remote entry for Codex and OpenCode; the owners decide. Request: `agent-estate\lanes\requests\H-to-owners-context7-connection.md`.
+Cheaper still, for agents whose tool lists are already long (Grok CLI, Antigravity): no tool server at all, but a short on-demand skill that tells the agent to fetch the library's documentation page when needed. Lane G recommends this for those two and the remote entry for Codex; the owners decide. Request: `agent-estate\lanes\requests\H-to-owners-context7-connection.md`.
