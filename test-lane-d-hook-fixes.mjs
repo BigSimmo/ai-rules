@@ -237,26 +237,21 @@ test('5a C4: Codex ward-boundary allows first-token approved overrides and denie
   }
 });
 
-test('5b C6: ESTOP fail-closed enforcement and expiry across Claude, Codex, and shared-guard-adapter', t => {
+test('5b C6: ESTOP fail-closed enforcement and expiry across Claude and shared-guard-adapter', t => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'estop-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const estopFile = path.join(dir, 'ESTOP');
   const logFile = path.join(dir, 'guard.log');
-  const codexFile = codexFixed() ? codexCopy(t, codexAllFiles()) : null;
 
   // Absent ESTOP -> harmless command allowed
   let r = runHookEnv(hook, ['guard', 'claude'], envelope('ls C:/Temp'), { HERMES_ESTOP_PATH: estopFile });
   assert.equal(r.status, 0); assert.equal(denied(r), false);
 
-  // Active ESTOP (future expiry JSON) -> denied on Claude, Codex, and shared-guard-adapter
+  // Active ESTOP (future expiry JSON) -> denied on Claude and shared-guard-adapter
   const future = new Date(Date.now() + 30 * 60_000).toISOString();
   writeFileSync(estopFile, JSON.stringify({ reason: 'maintenance hold', expires_at: future }));
   r = runHookEnv(hook, ['guard', 'claude'], envelope('ls C:/Temp'), { HERMES_ESTOP_PATH: estopFile });
   assert.ok(denied(r), 'Claude must deny when ESTOP active');
-  if (codexFile) {
-    const cr = runHookEnv(codexFile, [], envelope('ls C:/Temp'), { HERMES_ESTOP_PATH: estopFile });
-    assert.ok(denied(cr), 'Codex must deny when ESTOP active');
-  }
   const ar = runHookEnv(adapterHook, ['antigravity'], JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'git status' } }), { HERMES_ESTOP_PATH: estopFile, SHARED_GUARD_LOG: logFile });
   assert.equal(ar.status, 2); assert.equal(JSON.parse(ar.stdout).decision, 'deny');
 
@@ -270,6 +265,18 @@ test('5b C6: ESTOP fail-closed enforcement and expiry across Claude, Codex, and 
   writeFileSync(estopFile, `stop-all-agents: test (expires ${past})`);
   r = runHookEnv(hook, ['guard', 'claude'], envelope('ls C:/Temp'), { HERMES_ESTOP_PATH: estopFile });
   assert.equal(denied(r), false, 'Expired ESTOP should allow');
+});
+
+test('5b C6: ESTOP fail-closed enforcement on Codex', t => {
+  if (!codexFixed()) return t.skip(`${codexHook} predates the lane D fix; set CODEX_BOUNDARY_HOOK to the reviewed copy`);
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'estop-codex-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const estopFile = path.join(dir, 'ESTOP');
+  const future = new Date(Date.now() + 30 * 60_000).toISOString();
+  writeFileSync(estopFile, JSON.stringify({ reason: 'maintenance hold', expires_at: future }));
+  const file = codexCopy(t, codexAllFiles());
+  const cr = runHookEnv(file, [], envelope('ls C:/Temp'), { HERMES_ESTOP_PATH: estopFile });
+  assert.ok(denied(cr), 'Codex must deny when ESTOP active');
 });
 
 test('5c C6: self-release kill-switch commands denied, read-only searches allowed', t => {
@@ -358,4 +365,60 @@ test('5e H3: -EncodedCommand, cmd ^ / PS backtick obfuscation, extended paths, a
   }
   const guardWrite = runHookEnv(hook, ['guard', 'claude'], envelope('node -e "import fs from \'node:fs\'; fs.promises.writeFile(\'C:/Users/joshs/ai-rules/protect-ward-flow.mjs\', \'x\')"', { tool: 'Bash' }), { HERMES_ESTOP_PATH: estopFile });
   assert.match(guardWrite.stdout, /"permissionDecision":"ask"/, 'fs.promises.writeFile to guard file must trigger guard gate');
+});
+
+test('5f: inspect variants independently so a sub-64k main-push is still denied when joining would exceed the bound', t => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'bound-join-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const estopFile = path.join(dir, 'ESTOP');
+  const cmd = 'git push origin main # ^a' + 'x'.repeat(33_000);
+  const r = runHookEnv(hook, ['guard', 'claude'], envelope(cmd, { tool: 'Bash' }), { HERMES_ESTOP_PATH: estopFile });
+  assert.ok(denied(r), 'Original inspectable main-push must stay denied after deobfuscation expands past 64k');
+});
+
+test('5g H1: shell mail inspection covers MCP process tools, commandLine, SMTP aliases, and pipeline prefixes', async t => {
+  const { shellMailDecision } = await import('./mail-guard.mjs');
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'mail-mcp-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const estopFile = path.join(dir, 'ESTOP');
+  const smtp = "python -c \"import smtplib; s = smtplib.SMTP('smtp.example.com'); s.sendmail('a','b','c')\"";
+  const alias = "python -c \"from smtplib import SMTP as Mailer; Mailer('smtp.example.com').sendmail('a','b','c')\"";
+  const piped = 'Get-Content draft.txt | ForEach-Object { $o = New-Object -ComObject Outlook.Application; $m = $o.CreateItem(0); $m.Send() }';
+  assert.ok(shellMailDecision(alias), 'Imported SMTP alias send must be denied');
+  assert.ok(shellMailDecision(piped), 'Read-only prefix before a pipeline mail send must be denied');
+  const mcp = runHookEnv(hook, ['guard', 'claude'], JSON.stringify({
+    tool_name: 'mcp__desktop-commander__start_process',
+    tool_input: { command: smtp },
+    cwd: 'C:/Temp',
+  }), { HERMES_ESTOP_PATH: estopFile });
+  assert.ok(denied(mcp), 'Desktop Commander start_process SMTP send must be denied');
+  const cli = runHookEnv(hook, ['guard', 'claude'], JSON.stringify({
+    tool_name: 'PowerShell',
+    tool_input: { commandLine: smtp },
+    cwd: 'C:/Temp',
+  }), { HERMES_ESTOP_PATH: estopFile });
+  assert.ok(denied(cli), 'commandLine field SMTP send must be denied');
+});
+
+test('5h H3: nested PowerShell -Command encoded deletes and recursion-limit encoded commands are denied', () => {
+  const inner = psB64('Remove-Item -Recurse -Force D:\\secrets\\a.txt');
+  const nested = `powershell -Command "powershell -EncodedCommand ${inner}"`;
+  assert.equal(decide(nested, { tool: 'PowerShell' }), 'deny', 'Nested -Command encoded deletion must be denied');
+  let deep = 'Remove-Item -Recurse -Force D:\\secrets\\a.txt';
+  for (let i = 0; i < 3; i++) deep = `powershell -EncodedCommand ${psB64(deep)}`;
+  assert.equal(decide(deep, { tool: 'PowerShell' }), 'deny', 'EncodedCommand past the recursion limit must be denied as undecodable');
+});
+
+test('5i C6: fs.unlink/rm/rmdir cannot remove ESTOP', t => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'estop-fs-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const estopFile = path.join(dir, 'ESTOP');
+  for (const cmd of [
+    "node -e \"import fs from 'node:fs'; fs.unlink('C:/Users/joshs/AppData/Local/hermes/ESTOP', () => {})\"",
+    "node -e \"import fs from 'node:fs'; fs.rm('C:/Users/joshs/AppData/Local/hermes/ESTOP')\"",
+    "node -e \"import fs from 'node:fs'; fs.rm('C:/Users/joshs/AppData/Local/hermes/scripts/state/stop-all-agents.json')\"",
+  ]) {
+    const r = runHookEnv(hook, ['guard', 'claude'], envelope(cmd, { tool: 'Bash' }), { HERMES_ESTOP_PATH: estopFile });
+    assert.ok(denied(r), `Must block ESTOP removal via ${cmd}`);
+  }
 });

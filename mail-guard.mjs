@@ -147,7 +147,7 @@ export function mailDecision(payload, { refused = false } = {}) {
 // H1 (1 Dec 2026): block shell/script attempts to send mail directly via Outlook COM,
 // direct send_confirmed_draft_by_josh invocation, Python smtplib.SMTP, or Send-MailMessage,
 // while keeping read-only search commands and pytest / node test-mail runs working.
-const SHELL_MAIL_FAST_RE = /outlook\.application|\.send\s*\(|send_confirmed_draft_by_josh|smtplib\.smtp|send-mailmessage|powershell|pwsh|\^|`/i;
+const SHELL_MAIL_FAST_RE = /outlook\.application|\.send\s*\(|send_confirmed_draft_by_josh|\bsmtplib\b|send-mailmessage|powershell|pwsh|\^|`/i;
 const SHELL_READONLY_OR_TEST_STMT_RE = /^\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*|(?:\$env:[A-Za-z0-9_]+\s*=\s*\S+\s*;\s*)*)?(?:"[^"]*"|'[^']*'|[^\s;&|]+)?(?:^|[\\/])?(?:pytest(?:\.exe)?|grep|rg|findstr|select-string|sls|cat|get-content|gc|head|tail|echo|write-host|write-output)\b|^\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)?(?:python[\d.]*|py)(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-m\s+pytest\b|^\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)?node(?:\.exe)?\s+(?:--test\b|[^\s;&|]*test[-_][^;\n]*\.m?js\b)|^\s*git\s+(?:diff|log|show|grep|status|blame)\b/i;
 
 function splitShellMailStatements(text) {
@@ -179,6 +179,30 @@ function splitShellMailStatements(text) {
   return out;
 }
 
+
+function pythonSmtpAliasSend(text) {
+  const aliases = new Set();
+  for (const m of text.matchAll(/\bimport\s+smtplib(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?/gi)) {
+    const mod = m[1] || 'smtplib';
+    aliases.add(mod + '.SMTP');
+    aliases.add(mod + '.SMTP_SSL');
+  }
+  for (const m of text.matchAll(/\bfrom\s+smtplib\s+import\s+([^\n;]+)/gi)) {
+    for (const part of m[1].split(',')) {
+      const mm = /^\s*(SMTP(?:_SSL)?)\s*(?:as\s+([A-Za-z_][A-Za-z0-9_]*))?/i.exec(part);
+      if (mm) aliases.add(mm[2] || mm[1]);
+    }
+  }
+  if (!aliases.size || !/\.send(?:mail|_message)\s*\(/i.test(text)) return false;
+  for (const alias of aliases) {
+    const esc = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp('\\b' + esc + '\\s*\\(').test(text) || new RegExp('\\b' + esc + '\\s*\\.\\s*send(?:mail|_message)\\s*\\(').test(text)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Inspect a shell/script command for COM/SMTP/helper mail-send bypasses (H1).
  *  Returns null to allow, or { reasons, hard: true, message } to deny. */
 export function shellMailDecision(command, { shell = 'powershell' } = {}) {
@@ -189,11 +213,11 @@ export function shellMailDecision(command, { shell = 'powershell' } = {}) {
 
   const reasons = new Set();
   for (const variant of variants) {
-    if (!/outlook\.application|\.send\s*\(|send_confirmed_draft_by_josh|smtplib\.smtp|send-mailmessage/i.test(variant)) continue;
+    if (!/outlook\.application|\.send(?:mail|_message)?\s*\(|send_confirmed_draft_by_josh|\bsmtplib\b|send-mailmessage/i.test(variant)) continue;
     const stmts = splitShellMailStatements(variant);
     const active = stmts.filter(s => {
       // Allow pytest / node test runners and read-only searches unless they run inline -c/-e/-Command code.
-      if (SHELL_READONLY_OR_TEST_STMT_RE.test(s) && !/\s-(?:c|e|command|encodedcommand|enc|ec)\b/i.test(s)) return false;
+      if (SHELL_READONLY_OR_TEST_STMT_RE.test(s) && !/[|&]/.test(s) && !/\s-(?:c|e|command|encodedcommand|enc|ec)\b/i.test(s)) return false;
       return true;
     });
     if (!active.length) continue;
@@ -204,7 +228,7 @@ export function shellMailDecision(command, { shell = 'powershell' } = {}) {
     if (/\bsend_confirmed_draft_by_josh\b/i.test(combined)) {
       reasons.add('direct shell call to send_confirmed_draft_by_josh');
     }
-    if (/\bsmtplib\.SMTP(?:_SSL)?\b/i.test(combined)) {
+    if (/\bsmtplib\.SMTP(?:_SSL)?\b/i.test(combined) || pythonSmtpAliasSend(combined)) {
       reasons.add('direct Python smtplib.SMTP mail send');
     }
     if (/\bSend-MailMessage\b/i.test(combined)) {

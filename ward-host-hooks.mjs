@@ -274,9 +274,27 @@ function boundaryInput(payload,host) {
   const rawCommand=prepared?[prepared.stripped,prepared.executable].filter(Boolean).join('\n'):source;
   const encoded=shell&&typeof rawCommand==='string'?decodeEncodedCommands(rawCommand,shellKind):{decoded:[],undecodable:false};
   const deobf=shell&&typeof rawCommand==='string'?deobfuscateShell(rawCommand,shellKind):rawCommand;
-  const command=typeof rawCommand==='string'?[rawCommand,deobf!==rawCommand?deobf:'',...encoded.decoded].filter(Boolean).join('\n'):rawCommand;
-  const unsupported=shell&&(selected.conflicting||typeof command!=='string'||command.length>64_000||(interactive&&!command.trim()));
-  return {tool,command:unsupported?'':command,shell,shellKind,shellKinds,unsupported,encodedUndecodable:encoded.undecodable,interactive,cwd:input.workdir??input.cwd??payload.cwd??process.cwd()};
+  const commandVariants=[];
+  let oversize=false;
+  if(typeof rawCommand==='string'){
+    if(rawCommand.length>64_000) oversize=true;
+    else {
+      commandVariants.push(rawCommand);
+      for(const extra of [deobf!==rawCommand?deobf:'',...(encoded.decoded||[])].filter(Boolean)){
+        if(typeof extra!=='string') continue;
+        if(extra.length>64_000) oversize=true;
+        else if(!commandVariants.includes(extra)) commandVariants.push(extra);
+      }
+    }
+  }
+  const joined=commandVariants.join('\n');
+  const command=oversize?'':(joined.length<=64_000?joined:(commandVariants[0]||''));
+  const unsupported=shell&&(selected.conflicting||typeof rawCommand!=='string'||oversize||(interactive&&!(rawCommand||'').trim()));
+  return {tool,command:unsupported?'':command,commandVariants:unsupported?[]:commandVariants,oversize,shell,shellKind,shellKinds,unsupported,encodedUndecodable:encoded.undecodable,interactive,cwd:input.workdir??input.cwd??payload.cwd??process.cwd()};
+}
+function inspectableCommands(input){
+  const list=Array.isArray(input.commandVariants)&&input.commandVariants.length?input.commandVariants:(typeof input.command==='string'?[input.command]:[]);
+  return list.filter(s=>typeof s==='string'&&s.length<=64_000);
 }
 const PROTECTED_MERGE_REPOS = new Set([
   'bigsimmo/ward-flow',
@@ -306,14 +324,16 @@ function dirProtectedRepo(dir, identity) {
 export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIdentity,environment=process.env,permitsRailway=()=>false,permitsSupabase=()=>false,permitsProviderRead=()=>false,overrideMode='allow'}={}) {
   if(!payload)return null;const input=boundaryInput(payload,host);if(!input)return null;
   const rawInput=payload.tool_input??payload.toolInput;
-  const cwdDirs=[input.cwd];for(const m of input.command.matchAll(/\bcd\s+("[^"]+"|'[^']+'|\S+)/g)){if(cwdDirs.length>=4)break;cwdDirs.push(m[1].replace(/^["']|["']$/g,''));}
-  const dirs=[...cwdDirs];for(const m of input.command.matchAll(/\bgit\s+-C\s+("[^"]+"|'[^']+'|\S+)/g)){if(dirs.length>=4)break;dirs.push(m[1].replace(/^["']|["']$/g,''));}
+  const sources=inspectableCommands(input);
+  const scanned=sources.join('\n');
+  const cwdDirs=[input.cwd];for(const m of scanned.matchAll(/\bcd\s+("[^"]+"|'[^']+'|\S+)/g)){if(cwdDirs.length>=4)break;cwdDirs.push(m[1].replace(/^["']|["']$/g,''));}
+  const dirs=[...cwdDirs];for(const m of scanned.matchAll(/\bgit\s+-C\s+("[^"]+"|'[^']+'|\S+)/g)){if(dirs.length>=4)break;dirs.push(m[1].replace(/^["']|["']$/g,''));}
   const ward=()=>dirs.some(d=>identity(d).ward);
   if(input.encodedUndecodable){
     return 'BLOCKED: obfuscated or undecodable PowerShell -EncodedCommand cannot be safely inspected. Pass a plain PowerShell command instead.';
   }
   if(input.unsupported){
-    if(input.interactive||ward()||targetsWardResource(rawInput))return 'BLOCKED: This shell payload is unsupported or exceeds the 64000-character inspection bound. Use a supported string command and explicit cwd, split oversized work into reviewable commands, and preserve the existing approval boundary.';
+    if(input.oversize||input.interactive||ward()||targetsWardResource(rawInput))return 'BLOCKED: This shell payload is unsupported or exceeds the 64000-character inspection bound. Use a supported string command and explicit cwd, split oversized work into reviewable commands, and preserve the existing approval boundary.';
     return null;
   }
   // Exact current-task admission uses the same trusted native-envelope callback.
@@ -326,7 +346,7 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
     return null;
   }
   if(input.shell) {
-    const rawCalls = input.shellKinds.flatMap(kind=>providerCommands(input.command, kind));
+    const rawCalls = input.shellKinds.flatMap(kind=>sources.flatMap(src=>providerCommands(src, kind)));
     // Permission concerns provider contact, not merely mutation. A linked/remote
     // migration list can be read-only and still require explicit authority.
     const readOnlySupabase = call => call.program === 'supabase' && (
@@ -341,7 +361,7 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
     if(calls.length && (targetsWard || ward())) return PROVIDER_DENIAL;
   }
   if(!input.shell)return null;
-  const operations=input.shellKinds.flatMap(kind=>publicationRecords(input.command,0,kind));
+  const operations=input.shellKinds.flatMap(kind=>sources.flatMap(src=>publicationRecords(src,0,kind)));
   const isWard=record=>record.wardTarget || ward() ||
     (record.directory&&identity(record.directory).ward) ||
     (record.repository&&record.repository.toLowerCase()==='bigsimmo/ward-flow');
@@ -354,7 +374,7 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   const publications=operations.filter(record=>!record.read);
   if(!publications.length)return null;
   // Hard line on every repo (8 Nov 2026 overhaul): never push to main/master and never force-push.
-  if(pushesMainOrForces(input.command))
+  if(sources.some(src=>pushesMainOrForces(src)))
     return 'BLOCKED: pushing to main/master and force-pushing are hard lines that need Josh\'s own words. Push a feature branch and open a pull request instead.';
   // 17 Nov 2026 (Josh): the Ward-only literal-target (git -C / --repo) and WARD_ALLOW_PUSH ceremony for
   // pushes and gh pr create/edit/ready was removed; Ward Flow's own pre-push hook still checks the
@@ -364,7 +384,7 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   if(merges.length) {
     const envGhRepo=githubRepository(environment?.GH_REPO,false)?.toLowerCase()??null;
     const inlineGhRepo=(()=>{
-      const m=/\bGH_REPO\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/i.exec(input.command);
+      const m=/\bGH_REPO\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/i.exec(sources.find(src=>/\bGH_REPO\s*=/i.test(src))??'');
       return githubRepository(m?.[1]??m?.[2]??m?.[3],false)?.toLowerCase()??null;
     })();
     const repoIsProtected=repo=>{
@@ -393,8 +413,8 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
     );
     const protectedMerge=dirProtected
       ||explicitMergeProtected
-      ||(!confirmedNonProtectedTarget&&WARD_TEXT.test(input.command));
-    const asserted=PUBLICATION_ASSERTION.test(input.command)||(input.shellKinds.every(kind=>kind==='powershell')&&POWERSHELL_PUBLICATION_ASSERTION.test(input.command));
+      ||(!confirmedNonProtectedTarget&&sources.some(src=>WARD_TEXT.test(src)));
+    const asserted=sources.some(src=>PUBLICATION_ASSERTION.test(src))||(input.shellKinds.every(kind=>kind==='powershell')&&sources.some(src=>POWERSHELL_PUBLICATION_ASSERTION.test(src)));
     if(protectedMerge) {
       if(!asserted) {
         return 'BLOCKED: merging a pull request on a protected repository (Ward-Flow, Database, PsychSift, ai-rules) via gh pr merge (including --auto) is a hard line that needs Josh\'s own words. Ask Josh first. If he has approved this exact merge, start the command with WARD_ALLOW_PUSH=1 (PowerShell: $env:WARD_ALLOW_PUSH=1; as the first statement). Pushing feature branches and gh pr create/edit/ready need no assertion.';

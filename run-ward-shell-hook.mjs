@@ -80,7 +80,7 @@ async function main() {
     // 17 Nov 2026: the merged-branch clean-up exception (ward-merged-branch-cleanup.mjs) was retired.
     // The deletion guard now allows any remote branch delete whose live tip is held by another branch,
     // and the boundary allows git fetch/ls-remote everywhere, so the exception had nothing left to do.
-    const { protectDecision, guardFileDecision, estopDecision } = await import("./protect-ward-flow.mjs");
+    const { protectDecision, guardFileDecision, estopDecision, executionCommandInput, DESKTOP_PROCESS_INPUT } = await import("./protect-ward-flow.mjs");
     const estopDeny = estopDecision(payload ?? raw);
     if (estopDeny) return emit("PreToolUse", { deny: estopDeny });
     // Stage 1.7 (21 Nov 2026, Josh approved the guard list): a change to a guard file, or a whole-file
@@ -145,7 +145,16 @@ async function main() {
     const { browserGuardDecision } = await import("./browser-secret-guard.mjs");
     const browserHit = browserGuardDecision(payload ?? raw, { canAsk: hostName === "claude" && !bypass });
     if (check(verdictOf(browserHit))) return;
-    if (/^mcp__/.test(String(payload?.tool_name ?? ""))) {
+    const toolName = String(payload?.tool_name ?? "");
+    const cmdInput = payload?.tool_input ?? payload?.toolInput;
+    let shellCmd = "";
+    if (cmdInput && typeof cmdInput === "object" && !Array.isArray(cmdInput)) {
+      const selected = executionCommandInput(cmdInput, { processInput: DESKTOP_PROCESS_INPUT.test(toolName) });
+      shellCmd = typeof selected.command === "string" && selected.command
+        ? selected.command
+        : (["command", "CommandLine", "commandLine", "script", "cmd", "code", "powershell", "input"].map(k => cmdInput[k]).find(v => typeof v === "string") ?? "");
+    }
+    if (/^mcp__/.test(toolName)) {
       const { mailDecision } = await import("./mail-guard.mjs");
       const mail = mailDecision(payload, { refused: hostName !== "claude" || bypass });
       // A WA Health send (mail.hard) is refused even where Claude Code could ask: no approval may allow it.
@@ -154,16 +163,11 @@ async function main() {
       const { memoryDecision } = await import("./memory-guard.mjs");
       const memory = memoryDecision(payload, { refused: hostName !== "claude" || bypass });
       if (memory && check(hostName === "claude" && !bypass ? { ask: memory.message } : { deny: memory.message })) return;
-    } else {
-      const cmdInput = payload?.tool_input ?? payload?.toolInput;
-      const shellCmd = cmdInput && typeof cmdInput === "object"
-        ? ["command", "CommandLine", "script", "cmd", "code", "powershell"].map(k => cmdInput[k]).find(v => typeof v === "string")
-        : "";
-      if (shellCmd) {
-        const { shellMailDecision } = await import("./mail-guard.mjs");
-        const shellMail = shellMailDecision(shellCmd);
-        if (shellMail && check({ deny: shellMail.message })) return;
-      }
+    }
+    if (shellCmd) {
+      const { shellMailDecision } = await import("./mail-guard.mjs");
+      const shellMail = shellMailDecision(shellCmd);
+      if (shellMail && check({ deny: shellMail.message })) return;
     }
     const guarded = guardFileDecision(raw);
     if (guarded && check(gate(guarded.reason))) return;

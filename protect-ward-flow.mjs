@@ -243,7 +243,7 @@ const ENVELOPE_REASON = 'BLOCKED: this execution request cannot be safely inspec
 // Preserve the original executable-field compatibility, with one selection for every guard.
 // `shell` describes the interpreter; it cannot replace missing executable source.
 export function executionCommandInput(input, {processInput = false} = {}) {
-  const fields = processInput ? ['input','command','script','cmd','code','powershell'] : ['command','script','cmd','code','powershell'];
+  const fields = processInput ? ['input','command','CommandLine','commandLine','script','cmd','code','powershell'] : ['command','CommandLine','commandLine','script','cmd','code','powershell'];
   const values = fields.filter(key => input[key] !== undefined && input[key] !== null).map(key => input[key]);
   return {command:values[0], conflicting:values.some(value => value !== values[0])};
 }
@@ -272,6 +272,7 @@ const jqText = value => (typeof value === 'string' ? value : JSON.stringify(valu
 const present = value => value != null && value !== false;
 
 const ENCODED_CMD_FLAG_RE = /^-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)$/i;
+const PS_COMMAND_FLAG_RE = /^-(?:c|co|com|comm|comma|comman|command)$/i;
 const ENCODED_CMD_REASON = 'BLOCKED: obfuscated or undecodable PowerShell -EncodedCommand cannot be safely inspected. Pass a plain PowerShell command instead.';
 
 /** Normalize cmd `^` and PowerShell backtick obfuscation for lexical inspection. */
@@ -301,6 +302,13 @@ export function deobfuscateShell(text, shell = 'bash') {
     out = res;
   }
   return out;
+}
+
+
+function hasEncodedCommandFlag(text) {
+  if (typeof text !== 'string' || !text) return false;
+  const norm = deobfuscateShell(text, 'powershell');
+  return segments(norm, 'powershell').some(tokens => tokens.some(token => ENCODED_CMD_FLAG_RE.test(token)));
 }
 
 function decodeUtf16LeBase64(token) {
@@ -343,9 +351,25 @@ export function decodeEncodedCommands(text, shell = 'powershell', depth = 0) {
             const nested = decodeEncodedCommands(dec, 'powershell', depth + 1);
             result.decoded.push(...nested.decoded);
             if (nested.undecodable) result.undecodable = true;
-          } else if (depth >= 2 && ENCODED_CMD_FLAG_RE.test(dec)) {
+          } else if (depth >= 2 && hasEncodedCommandFlag(dec)) {
             result.undecodable = true;
           }
+        }
+        k++;
+      }
+      for (let k = 0; k < args.length; k++) {
+        if (!PS_COMMAND_FLAG_RE.test(args[k])) continue;
+        const inner = args[k + 1];
+        if (typeof inner !== 'string' || !inner) {
+          result.undecodable = true;
+          continue;
+        }
+        if (depth < 2) {
+          const nested = decodeEncodedCommands(inner, 'powershell', depth + 1);
+          result.decoded.push(...nested.decoded);
+          if (nested.undecodable) result.undecodable = true;
+        } else if (hasEncodedCommandFlag(inner)) {
+          result.undecodable = true;
         }
         k++;
       }
@@ -363,7 +387,7 @@ export function decodeEncodedCommands(text, shell = 'powershell', depth = 0) {
 
 // ---- ESTOP & Kill-Switch Self-Release Guard (C6) -----------------------------------------------
 const KILL_SWITCH_SELF_RELEASE_RE = /(?:^|\s)-ReleaseKillSwitch(?=$|\s)|(?:^|[\s"'/\\])release-kill-switch(?=$|[\s"'.)])|stop-all-agents(?:\.ps1)?\b[^;&|\n]*\s-Release(?=$|\s)|timed_resume(?:\.py)?\b[^;&|\n]*\s+release(?=$|\s)|(?:^|[;&|\s])hermes(?:\.exe)?\s+resume(?=$|\s)/i;
-const ESTOP_FILE_DELETE_RE = /(?:^|[;&|\s])(?:rm|del|erase|remove-item|ri|unlink|mv|move|move-item|mi|ren|rename|rename-item|rni|unlinkSync|rmSync|\.unlink\s*\(|os\.remove|os\.unlink)\b[^;&|\n]*(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume)\.json)|stop-all-agents\.json|timed_resume\.json)/i;
+const ESTOP_FILE_DELETE_RE = /(?:^|[;&|\s])(?:(?:rm|del|erase|remove-item|ri|unlink|mv|move|move-item|mi|ren|rename|rename-item|rni|rmdir|unlinkSync|rmSync|rmdirSync)\b|(?:\w+\.)*(?:promises\.)?(?:unlink|rmdir|rm|unlinkSync|rmSync|rmdirSync)\s*\(|os\.(?:remove|unlink|rmdir)|(?:pathlib\.)?Path\s*\([^;&|\n)]*\)\s*\.(?:unlink|rmdir|rmtree))[^;&|\n]*(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume)\.json)|stop-all-agents\.json|timed_resume\.json)/i;
 const ESTOP_PLAIN_EXPIRY_RE = /(?:expires(?:_at)?|auto-resume)[:=\s]+(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)/i;
 
 function parseExpiryMs(text) {

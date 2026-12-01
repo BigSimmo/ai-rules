@@ -740,7 +740,7 @@ def slot_path_for(session_id: str, slot: str, state_dir: pathlib.Path | None = N
     return base / f'{_safe_id(session_id)}.{slot}.txt'
 
 
-def _atomic_write_text(p: pathlib.Path, text: str) -> None:
+def _atomic_write_text(p: pathlib.Path, text: str) -> bool:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(f'{p.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp')
     try:
@@ -748,7 +748,7 @@ def _atomic_write_text(p: pathlib.Path, text: str) -> None:
         for attempt in range(3):
             try:
                 tmp.replace(p)
-                return
+                return True
             except PermissionError:
                 if attempt < 2:
                     time.sleep(0.02 * (attempt + 1))
@@ -760,6 +760,7 @@ def _atomic_write_text(p: pathlib.Path, text: str) -> None:
                 tmp.unlink()
         except OSError:
             pass
+    return False
 
 
 def write_slot(session_id: str, slot: str, text: str, state_dir: pathlib.Path | None = None) -> None:
@@ -822,15 +823,24 @@ def _prune_state_files(
                     entries.append((entry.stat(follow_symlinks=False).st_mtime, pathlib.Path(entry.path)))
                 except OSError:
                     continue
-        if len(entries) <= max_files:
-            return 0
         entries.sort(key=lambda item: item[0])
-        excess = len(entries) - max_files
+        ordinary: list[pathlib.Path] = []
+        keep_priv = None
         for _, path in entries:
+            if _state_has_privacy_marker(path):
+                continue
+            if keep_resolved and str(path.resolve()).lower() == keep_resolved:
+                keep_priv = path
+                continue
+            ordinary.append(path)
+        # Privacy-blocked session files are kept independently of the ordinary cap.
+        ordinary_total = len(ordinary) + (1 if keep_priv is not None else 0)
+        if ordinary_total <= max_files:
+            return 0
+        excess = ordinary_total - max_files
+        for path in ordinary:
             if removed >= excess:
                 break
-            if keep_resolved and str(path.resolve()).lower() == keep_resolved:
-                continue
             try:
                 path.unlink(missing_ok=True)
                 removed += 1
@@ -841,10 +851,18 @@ def _prune_state_files(
     return removed
 
 
+def _state_has_privacy_marker(path: pathlib.Path) -> bool:
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError, UnicodeError):
+        return False
+    return isinstance(data, dict) and bool(data.get('privacyBlocked'))
+
+
 def save_state(session_id: str, state: dict, state_dir: pathlib.Path | None = None) -> None:
     target = state_path_for(session_id, state_dir)
-    _atomic_write_text(target, json.dumps(state, indent=2))
-    _prune_state_files(target.parent, keep_path=target)
+    if _atomic_write_text(target, json.dumps(state, indent=2)):
+        _prune_state_files(target.parent, keep_path=target)
 
 
 def log_event(event: str, session_id: str, payload: dict, **extra: object) -> None:
