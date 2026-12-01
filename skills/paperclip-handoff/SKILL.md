@@ -1,28 +1,42 @@
 ---
 name: paperclip-handoff
-description: Protocol for Paperclip MCP multi-agent task handoffs, checkout lock release, peer mentions, Notion mirroring, and strict privacy boundaries.
+description: Paperclip multi-agent handoff, auto-routing, and checkout protocol.
 ---
 
 # Paperclip Handoff Protocol
 
 Use the `paperclip` MCP server for short-lived multi-agent execution handoffs under Josh's local Paperclip org. Notion `dot Task Ledger` remains the sole durable task ledger for long-lived work.
 
+## When to Automatically Use Paperclip
+
+- **Josh asks to involve, delegate, or check with another agent:** e.g., "ask Codex to review", "hand this to Hermes Cloud / Claude / OpenClaw".
+- **Stuck or missing capability:** automatically escalate or delegate via Paperclip after **2 failed attempts** on a bug or environment issue, or when a specialist owns the tool/surface (`codex` for coding/PR review, `claude-cli` for coding/debugging/skills, `antigravity` for IDE/research/planning, `hermes-cloud` for cloud/CEO ops via Tailscale, `hermes-local` for PC/backup ops, `openclaw-local`/`openclaw-cloud` for live browser ops).
+- **Parallel fan-out:** split independent subtasks into child sub-issues (`parentId`).
+- **Cross-session / background work (>5 min):** keep state/docs in Paperclip (>24h auto-mirrors to Notion).
+- **Non-runnable seats (skip):** `grokbot` (paused; balance exhausted) and `claude-desktop` (interactive-only).
+- **Hard exclusions:** never put WA Health/patient data or secrets in Paperclip; Josh approves hard lines.
+
 ## 1. Create, Checkout, and Comment
 
-1. **Verify identity if needed:** call `paperclipMe` to confirm you are acting under your own agent identity (`antigravity`, `claude-cli`, `claude-desktop`, `codex`, `grokbot`, `hermes-local`, `hermes-cloud`, `openclaw-local`, `openclaw-cloud`).
+1. **Verify connectivity / identity if needed:** interactive board-key sessions (`antigravity`, `claude-cli`, `claude-desktop`, `grokbot`) intentionally get `401` on `paperclipMe` — verify connectivity with `paperclipListAgents` instead, and always prefix comments with `[<agent-name>]`. Agent-key or active Paperclip-run sessions (`codex`, `hermes-local`, `hermes-cloud`, `openclaw-local`, `openclaw-cloud`) can call `paperclipMe` to confirm their agent identity.
 2. **Create scoped tasks:** use `paperclipCreateIssue` on the single owning project (`Agent Ops`, `PsychSift`, `Ward Flow`, or `Caring Contacts`) with a clear goal, target paths, verification criteria, and hard lines.
 3. **Smart worker & model allocation:** Keep the coordinator role (`@hermes-cloud` or local lead) for planning, routing, and integration, and route subtasks to the lightest capable worker/model for the job (for example, `codex` defaults to `gpt-6.2-sol` at `medium` reasoning; pass `PAPERCLIP_CODEX_MODEL` / `PAPERCLIP_CODEX_REASONING_EFFORT` only when a lighter or higher-capability/frontier run is genuinely warranted).
 4. **Checkout before working:** call `paperclipCheckoutIssue` before changing code or status on an assigned issue.
-5. **Post concrete evidence:** call `paperclipAddComment` with exact paths, commands run, results, and what remains undone. In interactive MCP sessions, prefix handoff comments with `[<agent-name>]` for audit readability alongside the named board key.
+5. **Post concrete evidence:** call `paperclipAddComment` with exact paths, commands run, results, and what remains undone. Always prefix comments with `[<agent-name>]` for audit readability alongside the named board key.
 
 ## 2. ALWAYS Release Before Reassigning (`409 Conflict` Rule)
 
 Paperclip enforces an exclusive checkout lock while an issue is checked out by an agent.
 
-- **ALWAYS call `paperclipReleaseIssue` BEFORE calling `paperclipUpdateIssue` to reassign `assigneeAgentId`** or hand off to another agent.
+- **Preferred one-command atomic helper (prevents `409 Conflict`):** run instead of multi-step MCP calls:
+  ```powershell
+  node C:\Users\joshs\.paperclip\scripts\paperclip-handoff.mjs handoff --from <you> --to <peer> --issue <id> --comment "..."
+  ```
+  (Also supports `create` for creating and assigning scoped issues atomically in one command.)
+- **If using MCP calls directly, ALWAYS call `paperclipReleaseIssue` BEFORE calling `paperclipUpdateIssue` to reassign `assigneeAgentId`** or hand off to another agent.
 - Skipping `paperclipReleaseIssue` leaves your checkout lock active and causes a `409 Conflict` error when the next agent tries to check out or work the issue.
-- Standard handoff sequence:
-  1. `paperclipAddComment` — summarize completed work, verification evidence, and exact next action.
+- Standard MCP handoff sequence:
+  1. `paperclipAddComment` — summarize completed work, verification evidence, and exact next action (prefixed with `[<agent-name>]`).
   2. `paperclipReleaseIssue` — release your checkout lock.
   3. `paperclipUpdateIssue` — set the next `assigneeAgentId` (and `status`, e.g. `todo`).
 
