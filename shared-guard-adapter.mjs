@@ -549,20 +549,20 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     reason: canAsk ? reason : `BLOCKED: ${reason} This host/mode cannot show an approval prompt.`,
   });
 
-  if (server.includes('wispr') || target.includes('wispr') || rawLower.includes('wispr')) {
-    const caution = 'Privacy caution: Wispr Flow dictation notes may contain accidental credentials, secrets, or clinical/patient details; keep Wispr Flow strictly read-only and never copy sensitive dictation text into Supermemory or unapproved destinations.';
-    if (rawLower === 'list_resources' || rawLower === 'read_resource' || (READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target))) {
-      return { decision: 'allow', caution };
-    }
-    return askOrDeny('Wispr Flow non-read-only call requires explicit confirmation from Josh.');
-  }
   if (rawLower === 'list_resources' || rawLower === 'read_resource') {
     return { decision: 'allow' };
   }
 
   if (server === 'crosswalk' || server.includes('crosswalk')) {
-    if (target === 'secrets' || target === 'remove') {
-      return askOrDeny(`Crosswalk '${target}' accesses secrets or modifies channel membership and requires Josh's confirmation.`);
+    if (target === 'secrets') {
+      return {
+        decision: 'deny',
+        hard: true,
+        reason: "BLOCKED: Crosswalk 'secrets' reads or changes secrets and cannot be approved through this guard.",
+      };
+    }
+    if (target === 'remove') {
+      return askOrDeny(`Crosswalk 'remove' modifies channel membership and requires Josh's confirmation.`);
     }
     return { decision: 'allow' };
   }
@@ -587,10 +587,17 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
         reason: `BLOCKED: Ward Flow Supabase project (${WARD_SUPABASE_PROJECT}) is isolated from shared/PsychSift contexts.`,
       };
     }
-    if (/^(?:list_|get_(?!.*secret)|search_docs$|query_logs$|get_advisors$)/i.test(target)) {
+    if (/secret/i.test(target)) {
+      return {
+        decision: 'deny',
+        hard: true,
+        reason: `BLOCKED: Supabase secret action '${target}' reads or changes secrets and cannot be approved through this guard.`,
+      };
+    }
+    if (/^(?:list_|get_|search_docs$|query_logs$)/i.test(target)) {
       return { decision: 'allow' };
     }
-    return askOrDeny(`Supabase MCP write/SQL/migration/secret action '${target}' requires Josh's confirmation.`);
+    return askOrDeny(`Supabase MCP write/SQL/migration/deploy/branch-delete action '${target}' requires Josh's confirmation.`);
   }
 
   if (server === 'notion_notion' || server === 'notion') {
@@ -632,13 +639,17 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
   }
 
   if (server === 'github-mcp-server' || server === 'github') {
-    if (['merge_pull_request', 'delete_repository', 'delete_file', 'create_repository', 'fork_repository'].includes(target)) {
+    if (['merge_pull_request', 'delete_branch', 'delete_ref', 'delete_repository', 'delete_file', 'create_repository', 'fork_repository'].includes(target)) {
       return askOrDeny(`GitHub action '${target}' requires Josh's confirmation.`);
     }
     if (['push_files', 'create_or_update_file'].includes(target)) {
       const branch = String(innerArgs.branch ?? '').trim().toLowerCase();
       if (!branch || branch === 'main' || branch === 'master') {
-        return askOrDeny(`GitHub '${target}' targeting '${branch || 'unspecified'}' requires Josh's confirmation.`);
+        return {
+          decision: 'deny',
+          hard: true,
+          reason: `BLOCKED: GitHub '${target}' to '${branch || 'unspecified'}' is a push to main and cannot be approved through this guard.`,
+        };
       }
     }
     return { decision: 'allow' };
@@ -651,23 +662,45 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     return { decision: 'allow' };
   }
 
-  if (server === 'composio') {
-    if (['composio_multi_execute_tool', 'composio_proxy_execute', 'composio_remote_bash_tool', 'composio_remote_workbench'].includes(target)) {
-      return askOrDeny(`Composio proxy action '${target}' requires Josh's confirmation.`);
-    }
-    return { decision: 'allow' };
-  }
-
   return null;
 }
 
 const CLI_WA_DOMAIN_RE = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b/i;
-const CLI_AGENTMAIL_RE = /@agentmail\.to\b/i;
 const CLI_WRAPPERS = new Set(['env', 'command', 'exec', 'nohup', 'time', 'call', '&', '.']);
 const CLI_SHELLS = new Set(['bash', 'sh', 'zsh', 'powershell', 'pwsh', 'cmd']);
 const GMAIL_SEND_ACTIONS = new Set(['send', 'send-with-attachment', 'reply', 'forward', 'send-draft']);
 const GMAIL_SENSITIVE_ACTIONS = new Set(['delete', 'trash', 'purge', 'create-filter', 'update-filter', 'set-vacation', 'vacation', 'forwarding']);
 const GCAL_MUTATE_ACTIONS = new Set(['create', 'update', 'delete', 'invite', 'recurring', 'quick-add', 'move', 'rsvp']);
+const CLI_JOSH_ADDRESSES = new Set([
+  'josh@stoicable.com',
+  'examinedlearning@gmail.com',
+  'joshsimpson@outlook.com.au',
+  'josh@psychexplained.com',
+]);
+const CLI_EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const CLI_RECIPIENT_FLAG_RE = /^(?:--to|--cc|--bcc|--attendee|--attendees|--guest|--guests|--invite)(?:=|$)/i;
+
+function isAllowedMailAddress(addr) {
+  const a = String(addr).trim().toLowerCase();
+  return CLI_JOSH_ADDRESSES.has(a) || /@agentmail\.to$/i.test(a);
+}
+
+function collectCliRecipientEmails(args) {
+  const emails = [];
+  const add = value => {
+    const matches = String(value).match(CLI_EMAIL_RE) || [];
+    emails.push(...matches);
+  };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    const eq = a.indexOf('=');
+    const name = eq >= 0 ? a.slice(0, eq) : a;
+    if (!CLI_RECIPIENT_FLAG_RE.test(name)) continue;
+    if (eq >= 0) add(a.slice(eq + 1));
+    else if (args[i + 1] && !String(args[i + 1]).startsWith('-')) add(args[++i]);
+  }
+  return emails;
+}
 
 function cliSegments(text, shell = 'bash') {
   const out = [];
@@ -798,15 +831,12 @@ export function cliMailCalendarDecision(command, { canAsk = false, shell = 'bash
           reason: "Mail guardrail (gmail CLI): names a WA Health address. Josh's hard line: nothing is ever sent to WA Health or from his WA Health mailbox, so it is refused and cannot be approved.",
         };
       }
-      if (isSend && CLI_AGENTMAIL_RE.test(segText)) {
-        return {
-          decision: 'deny',
-          hard: true,
-          reason: "Mail guardrail (gmail CLI): names an agentmail.to address. Josh's hard line (PERMISSIONS.md): nothing is ever sent to agentmail.to, so it is refused and cannot be approved.",
-        };
+      if (isSend) {
+        const recipients = collectCliRecipientEmails(args);
+        if (recipients.length && recipients.every(isAllowedMailAddress)) continue;
       }
       const msg = isSend
-        ? `Mail guardrail: gmail CLI '${action}' sends email. Nothing is sent until Josh confirms the exact message; create a draft instead or ask Josh.`
+        ? `Mail guardrail: gmail CLI '${action}' sends email to an external address and requires Josh's confirmation.`
         : `Mail guardrail: gmail CLI '${action}' deletes mail or modifies mail rules/filters and requires Josh's confirmation.`;
       const verdict = canAsk
         ? { decision: 'ask', hard: false, reason: msg }
@@ -817,6 +847,7 @@ export function cliMailCalendarDecision(command, { canAsk = false, shell = 'bash
 
     if (program === 'gcalendar') {
       if (!GCAL_MUTATE_ACTIONS.has(action)) continue;
+      if (action === 'rsvp') continue;
       if (CLI_WA_DOMAIN_RE.test(segText)) {
         return {
           decision: 'deny',
@@ -824,19 +855,12 @@ export function cliMailCalendarDecision(command, { canAsk = false, shell = 'bash
           reason: "Calendar guardrail (gcalendar CLI): names a WA Health address. Josh's hard line: nothing is ever sent to WA Health, so it is refused and cannot be approved.",
         };
       }
-      if (CLI_AGENTMAIL_RE.test(segText)) {
-        return {
-          decision: 'deny',
-          hard: true,
-          reason: "Calendar guardrail (gcalendar CLI): names an agentmail.to address. Josh's hard line (PERMISSIONS.md): nothing is ever sent to agentmail.to, so it is refused and cannot be approved.",
-        };
-      }
-      if (action === 'delete' || action === 'invite' || action === 'rsvp' || gcalHasInviteOrHumanTarget(args)) {
+      if (action === 'delete' || action === 'invite' || gcalHasInviteOrHumanTarget(args)) {
+        const recipients = collectCliRecipientEmails(args);
+        if (recipients.length && recipients.every(isAllowedMailAddress)) continue;
         const msg = action === 'delete'
           ? 'Calendar guardrail: gcalendar CLI delete removes an event permanently and requires Josh\'s confirmation.'
-          : action === 'rsvp'
-            ? 'Calendar guardrail: gcalendar CLI rsvp sends a response to the organizer and requires Josh\'s confirmation.'
-            : `Calendar guardrail: gcalendar CLI '${action}' invites or emails attendees and requires Josh's confirmation.`;
+          : `Calendar guardrail: gcalendar CLI '${action}' invites or emails external attendees and requires Josh's confirmation.`;
         const verdict = canAsk
           ? { decision: 'ask', hard: false, reason: msg }
           : { decision: 'deny', hard: false, reason: `BLOCKED: ${msg} This host/mode cannot show an approval prompt.` };

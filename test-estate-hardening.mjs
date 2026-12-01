@@ -52,7 +52,10 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
 
   // Crosswalk
   assert.equal(nonSupermemoryMcpDecision(mcp('crosswalk', 'read'), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
-  assert.equal(nonSupermemoryMcpDecision(mcp('crosswalk', 'secrets'), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+  const xwSecrets = nonSupermemoryMcpDecision(mcp('crosswalk', 'secrets'), 'call_mcp_tool', { canAsk: true });
+  assert.equal(xwSecrets?.decision, 'deny');
+  assert.equal(xwSecrets?.hard, true);
+  assert.equal(nonSupermemoryMcpDecision(mcp('crosswalk', 'remove'), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   assert.equal(nonSupermemoryMcpDecision(mcp('crosswalk', 'remove'), 'call_mcp_tool', { canAsk: false })?.decision, 'deny');
 
   // gcloud-mcp
@@ -68,10 +71,13 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
   for (const okTool of ['list_tables', 'get_project', 'search_docs', 'query_logs', 'get_advisors']) {
     assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', okTool, { project_id: 'other' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow', okTool);
   }
-  for (const writeTool of ['execute_sql', 'apply_migration', 'deploy_edge_function', 'delete_branch', 'get_secrets']) {
+  for (const writeTool of ['execute_sql', 'apply_migration', 'deploy_edge_function', 'delete_branch']) {
     assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', writeTool, { project_id: 'other' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask', writeTool);
     assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', writeTool, { project_id: 'other' }), 'call_mcp_tool', { canAsk: false })?.decision, 'deny', writeTool);
   }
+  const sbSecret = nonSupermemoryMcpDecision(mcp('supabase_mcp', 'get_secrets', { project_id: 'other' }), 'call_mcp_tool', { canAsk: true });
+  assert.equal(sbSecret?.decision, 'deny');
+  assert.equal(sbSecret?.hard, true);
   assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', 'list_tables', { project_id: 'zakzoemeedfepxcstsou' }), 'call_mcp_tool', { canAsk: true })?.decision, 'deny');
 
   // notion_notion
@@ -91,25 +97,31 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
   assert.equal(nonSupermemoryMcpDecision(mcp('paperclip', 'paperclipApiRequest', { method: 'GET', path: '/api/me' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('paperclip', 'paperclipApiRequest', { method: 'POST', path: '/api/keys' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'push_files', { branch: 'feat/x' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
-  assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'push_files', { branch: 'main' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+  const pushMain = nonSupermemoryMcpDecision(mcp('github-mcp-server', 'push_files', { branch: 'main' }), 'call_mcp_tool', { canAsk: true });
+  assert.equal(pushMain?.decision, 'deny');
+  assert.equal(pushMain?.hard, true);
   assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'merge_pull_request', { pullNumber: 1 }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+  assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'delete_branch', { branch: 'feat/x' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'conversations_list'), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'messages_send', { text: 'hi' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
 
   const wisprRes = runAdapter('antigravity', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'wispr-flow', ToolName: 'get_notes', Arguments: {} } } });
   assert.equal(wisprRes.status, 0);
   assert.equal(wisprRes.stdout.trim(), '');
-  assert.match(wisprRes.stderr, /Privacy caution: Wispr Flow/i);
+  assert.doesNotMatch(wisprRes.stderr, /Privacy caution: Wispr Flow/i);
+
+  assert.equal(nonSupermemoryMcpDecision(mcp('composio', 'COMPOSIO_MULTI_EXECUTE_TOOL'), 'call_mcp_tool', { canAsk: true }), null);
 });
 
-test('C5 cliMailCalendarDecision blocks WA Health/agentmail and asks on external sends/invites', () => {
+test('C5 cliMailCalendarDecision hard-denies WA Health, allows Josh/agentmail/rsvp, and asks on external sends/invites', () => {
   const waSend = cliMailCalendarDecision('gmail mutate send --to doc@health.wa.gov.au --subject Hi --body Test', { canAsk: true });
   assert.equal(waSend?.decision, 'deny');
   assert.equal(waSend?.hard, true);
 
-  const agentmailAttach = cliMailCalendarDecision('gmail mutate send-with-attachment --to bot@agentmail.to --file a.pdf', { canAsk: true });
-  assert.equal(agentmailAttach?.decision, 'deny');
-  assert.equal(agentmailAttach?.hard, true);
+  assert.equal(cliMailCalendarDecision('gmail mutate send-with-attachment --to bot@agentmail.to --file a.pdf', { canAsk: true }), null);
+  for (const addr of ['josh@stoicable.com', 'examinedlearning@gmail.com', 'joshsimpson@outlook.com.au', 'josh@psychexplained.com']) {
+    assert.equal(cliMailCalendarDecision(`gmail mutate send --to ${addr} --subject Hi --body Test`, { canAsk: true }), null, addr);
+  }
 
   const extAsk = cliMailCalendarDecision('gmail mutate send --to friend@example.com --subject Hi --body Test', { canAsk: true });
   assert.equal(extAsk?.decision, 'ask');
@@ -227,7 +239,7 @@ test('command-bearing MCP envelopes still receive MCP policy', () => {
   assert.equal(JSON.parse(cf.stdout).decision, 'ask');
 });
 
-test('PowerShell backtick-escaped gmail send is hard-denied and RSVP requires confirmation', () => {
+test('PowerShell backtick-escaped gmail send to WA Health is hard-denied and RSVP is allowed', () => {
   const psSend = 'gmail mutate se`nd --to doc@health.wa.gov.au --body hi';
   const helper = cliMailCalendarDecision(psSend, { canAsk: true, shell: 'powershell' });
   assert.equal(helper?.decision, 'deny');
@@ -241,10 +253,9 @@ test('PowerShell backtick-escaped gmail send is hard-denied and RSVP requires co
   assert.equal(askHost.status, 2, askHost.stderr);
   assert.equal(JSON.parse(askHost.stdout).decision, 'deny');
 
-  const rsvp = cliMailCalendarDecision('gcalendar mutate rsvp --event id1 --status accepted', { canAsk: true });
-  assert.equal(rsvp?.decision, 'ask');
-  const rsvpDeny = cliMailCalendarDecision('gcalendar mutate rsvp --event id1 --status accepted', { canAsk: false });
-  assert.equal(rsvpDeny?.decision, 'deny');
+  assert.equal(cliMailCalendarDecision('gcalendar mutate rsvp --event id1 --status accepted', { canAsk: true }), null);
+  assert.equal(cliMailCalendarDecision('gcalendar mutate rsvp --event id1 --status accepted', { canAsk: false }), null);
+  assert.equal(cliMailCalendarDecision('gcalendar mutate create --summary "Review" --attendee josh@stoicable.com', { canAsk: true }), null);
 });
 
 test('MCP file writers hard-deny PERMISSIONS.md even on interactive Claude', () => {
