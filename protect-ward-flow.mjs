@@ -233,8 +233,8 @@ export function prepareCommandForInspection(text, wholeIsPatch, shell) {
   return { stripped: prepared.stripped, executable: [prepared.executable, data.executable].filter(Boolean).join('\n') };
 }
 
-const EXECUTION_TOOL = /^(?:Bash|PowerShell|run_terminal_command|exec_command|functions\.exec_command|mcp__Windows-MCP__PowerShell|mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__start_process)$/;
-const MALFORMED_EXECUTION_TOOL = /"(?:tool_name|toolName)"\s*:\s*"(?:Bash|PowerShell|run_terminal_command|exec_command|functions\.exec_command|mcp__Windows-MCP__PowerShell|mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__start_process)"(?:\s*[,}]|\s*$)/;
+const EXECUTION_TOOL = /^(?:Bash|PowerShell|run_terminal_command|exec_command|functions\.exec_command|mcp__Windows-MCP__PowerShell|mcp__Windows-MCP__Shell|mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__start_process)$/;
+const MALFORMED_EXECUTION_TOOL = /"(?:tool_name|toolName)"\s*:\s*"(?:Bash|PowerShell|run_terminal_command|exec_command|functions\.exec_command|mcp__Windows-MCP__PowerShell|mcp__Windows-MCP__Shell|mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__start_process)"(?:\s*[,}]|\s*$)/;
 // Desktop Commander's interactive endpoint carries process text in its own field.
 export const DESKTOP_PROCESS_INPUT = /^mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__interact_with_process$/;
 export const MAX_EXECUTABLE_CHARS = 64_000;
@@ -250,7 +250,7 @@ export function executionCommandInput(input, {processInput = false} = {}) {
 
 export function inspectionShellKind(tool, input) {
   return /powershell/i.test(tool) || /powershell|pwsh/i.test(input.shell || '') ||
-    (['exec_command','functions.exec_command'].includes(tool) && !input.shell && process.platform === 'win32') ? 'powershell' : 'bash';
+    (['exec_command', 'functions.exec_command', 'mcp__Windows-MCP__Shell'].includes(tool) && !input.shell && process.platform === 'win32') ? 'powershell' : 'bash';
 }
 
 function executionEnvelopeDecision(payload) {
@@ -754,9 +754,9 @@ const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/co
   'ai-rules/hermes-mail-guard-adapter.mjs', 'ai-rules/guard-tripwire.ps1',
   'ai-rules/daily-rules-check.ps1', '.gemini/settings.json', '.gemini/config/config.json',
   '.grok/hooks/supermemory.json', '.grok/hooks/supermemory_hook.py', '.openclaw-windows-browser/openclaw.json',
-  'AppData/Local/hermes/config.yaml', 'AppData/Local/hermes/hermes-agent/tools/file_tools_write_guards.py'];
+  'AppData/Local/hermes/config.yaml', 'AppData/Local/hermes/healthwa/PERMISSIONS.md', 'AppData/Local/hermes/hermes-agent/tools/file_tools_write_guards.py'];
 // Distinctive guard file names, recognised in a shell command even without a folder.
-const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|global-rules\.md)(?=$|[\s"';)|&])/i;
+const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|global-rules\.md|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
 let guardSetCache;
 export function guardPaths() {
   if (guardSetCache) return guardSetCache;
@@ -904,6 +904,10 @@ export function guardFileDecision(raw) {
     if (typeof target !== 'string') return null;
     const abs = absolutePath(target, cwd) ?? target;
     if (isGuardPath(abs)) return { reason: GUARD_REASON(abs) };
+    if (/(?:^|[\\/])healthwa[\\/]PERMISSIONS\.md$/i.test(String(target).replaceAll('\\', '/')) ||
+        /(?:^|[\\/])healthwa[\\/]PERMISSIONS\.md$/i.test(String(abs).replaceAll('\\', '/'))) {
+      return { reason: GUARD_REASON(abs) };
+    }
     if (/^(?:write|write_file|write_to_file)$/i.test(fileTool) && isBackupsOverwrite(abs)) return { reason: BACKUPS_WRITE_REASON(abs) };
     return null;
   }
@@ -1130,6 +1134,7 @@ function absolutePath(value, cwd) {
   if (/%[0-9A-Fa-f]{2}/.test(p)) { try { p = decodeURIComponent(p); } catch {} }
   const home = homedir().replaceAll('\\', '/');
   p = p.replace(/^(?:~|\$HOME|\$env:USERPROFILE|%USERPROFILE%)(?=[\\/]|$)/i, home);
+  p = p.replace(/^(?:\$env:LOCALAPPDATA|%LOCALAPPDATA%)(?=[\\/]|$)/i, `${home}/AppData/Local`);
   if (/[$`%]/.test(p) || p.includes('\n')) return null;
   p = p.replaceAll('\\', '/');
   p = p.replace(/^\/+[?.]\/+(?:UNC\/+)?/i, m => (/UNC\/+$/i.test(m) ? '//' : ''));

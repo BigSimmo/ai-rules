@@ -32,7 +32,7 @@ If the user asks to save a named prompt without pasting its body (e.g., *"Save m
 4. Run a final pre-write scan on both the Notion payload and Supermemory card before any write tool executes.
 
 ### Stage 2: Recall Notion + Supermemory
-1. Query Notion `Prompt Vault` (`collection://4187889e-8a22-8105-9aed-000bae39807a`) and `Hermes reusable prompts` (`4187889e8a22818e8918cad746a49dae`) for existing prompts with the same purpose or `Hermes Key`.
+1. Query Notion `Prompt Vault` (`collection://4187889e-8a22-8105-9aed-000bae39807a`) exclusively for existing prompts with the same purpose or `Hermes Key`. *(Legacy `Hermes reusable prompts` is retired and must not be targeted.)*
 2. Recall Supermemory `josh_preferences` (plus the single verified project namespace if project-scoped) for durable style and domain constraints (Australian English, any active punctuation preferences such as zero semicolons/em dashes when requested, synthetic-only Ward Flow rules).
 
 ### Stage 3: Duplicate & Update Guard
