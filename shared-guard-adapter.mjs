@@ -93,12 +93,22 @@ const receipt = decision => {
   }
 };
 
+function stripUnsupportedOverrideHints(message) {
+  if (CAN_ASK || typeof message !== 'string') return message;
+  return message
+    .replace(/\s*If they explicitly approve, re-run the command prefixed with CLAUDE_ALLOW_PROTECTED_DELETE=1[\s\S]*?(?=\s*If this is inert|$)/g, ' This host/mode cannot accept an inline override prefix.')
+    .replace(/\s*If Josh explicitly approves a direct restart, prefix the command with CLAUDE_ALLOW_GATEWAY_RESTART=1; never edit or disable this hook\./g, ' Never edit or disable this hook; this host/mode cannot accept an inline override prefix.')
+    .replace(/\s*If he has approved this exact merge, start the command with WARD_ALLOW_PUSH=1[^.]*\./g, ' This host/mode cannot accept an inline override prefix.')
+    .replace(/\b(?:CLAUDE_ALLOW_[A-Z0-9_]+|WARD_ALLOW_PUSH)\b/g, 'an explicit host approval');
+}
+
 const refuse = (message, code = 2) => {
+  const cleanMessage = stripUnsupportedOverrideHints(message);
   receipt('refuse');
-  try { process.stderr.write(message + '\n'); } catch {}
+  try { process.stderr.write(cleanMessage + '\n'); } catch {}
   const body = (HOST === 'antigravity' || HOST === 'grok' || HOST === 'gemini')
-    ? { decision: 'deny', reason: message }
-    : { action: 'block', message };
+    ? { decision: 'deny', reason: cleanMessage }
+    : { action: 'block', message: cleanMessage };
   process.stdout.write(JSON.stringify(body) + '\n');
   process.exitCode = code;
 };
@@ -149,8 +159,8 @@ function mcpEnvelope(payload, rawTool) {
   }
   let toolName = rawTool;
   if (!toolName.startsWith('mcp__')) {
-    if (serverName && mcpToolName) {
-      toolName = `mcp__${serverName}__${mcpToolName}`;
+    if (serverName) {
+      toolName = `mcp__${serverName}__${mcpToolName || 'call'}`;
     } else if (toolName.startsWith('mcp_')) {
       const localMatch = /^mcp_(outlook[-_]local)_(.+)$/i.exec(toolName);
       if (localMatch) {
@@ -160,6 +170,8 @@ function mcpEnvelope(payload, rawTool) {
         const idx = rest.indexOf('_');
         if (idx > 0) toolName = `mcp__${rest.slice(0, idx)}__${rest.slice(idx + 1)}`;
       }
+    } else if (toolName.includes('__')) {
+      toolName = `mcp__${toolName}`;
     }
   }
   return { tool_name: toolName, tool_input: actualInput };
@@ -172,10 +184,106 @@ function selectGrammars(rawTool, command, input) {
   if (/powershell/i.test(rawTool)) return ['PowerShell'];
   if (/^bash$/i.test(rawTool)) return ['Bash'];
   const hasPs = /\$env:|(?:^|[\s;|&])(?:Remove-Item|Move-Item|Rename-Item|Get-Content|Get-ChildItem|Select-String|Select-Object|Write-Output|Write-Host|Stop-Process|Set-Location)\b|\[(?:System\.)?IO\.|\s-(?:LiteralPath|Destination|Recurse|Pattern|NoProfile|ExecutionPolicy|WindowStyle|Passthru|Command|FilePath|ArgumentList|Wait|NoNewWindow|Confirm|ErrorAction)\b/i.test(command);
-  const hasBash = /^\s*[A-Za-z_][A-Za-z0-9_]*=\S*\s+|<<[-']|\$\(/.test(command);
+  const hasBash = /^\s*[A-Za-z_][A-Za-z0-9_]*=\S*\s+|<<[-']/.test(command);
   if (hasPs && !hasBash) return ['PowerShell'];
   if (hasBash && !hasPs) return ['Bash'];
   return ['PowerShell', 'Bash'];
+}
+
+function* walkMcpStrings(value, depth = 0) {
+  if (depth > 8 || value === null || value === undefined) return;
+  if (typeof value === 'string') yield value;
+  else if (Array.isArray(value)) {
+    for (const item of value) yield* walkMcpStrings(item, depth + 1);
+  } else if (typeof value === 'object') {
+    for (const v of Object.values(value)) yield* walkMcpStrings(v, depth + 1);
+  }
+}
+
+const SM_PHI_RE = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b|(?<![\w.-])(?:[\w-]+\.)*health\.wa\.gov\.au\b|\/o=HealthWA\b|\bUMRN\b|Traceback \(most recent call last\):/i;
+const SM_PLACEHOLDER_RE = /^(?:\[REDACTED(?::[^\]]+)?\]|<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|\$[A-Z_][A-Z0-9_]*|(?:your|example|placeholder|replace|insert|changeme|redacted)(?:[-_ ].*)?|password|token|api[-_]?key|secret|dummy|\*+|\.+)$/i;
+const SM_PROVIDER_TOKEN_RE = /(?<![A-Za-z0-9_])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|sm_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|ops_[A-Za-z0-9_+/=-]{40,}|sb_secret_[A-Za-z0-9_-]{16,}|(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,}|pypi-[A-Za-z0-9_-]{30,})(?![A-Za-z0-9_-])/;
+const SM_JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b/;
+const SM_PEM_RE = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
+const SM_BEARER_RE = /\bBearer\s+([A-Za-z0-9._~+/=-]{16,})(?![A-Za-z0-9._~+/=-])/gi;
+const SM_URL_CRED_RE = /\b[a-z][a-z0-9+.-]*:\/\/([^\s/<>"'`]*:[^\s/<>"'`]*?)@/gi;
+const SM_CRED_ASSIGN_RE = /\b(?:[A-Z][A-Z0-9]*_)*(?:API_?KEY|ACCESS_?KEY_?ID|SECRET_?ACCESS_?KEY|ACCESS_?TOKEN|AUTH_?TOKEN|TOKEN|PASSWORD|PASSWD|SECRET|CLIENT_?SECRET|PRIVATE_?KEY)["']?\s*[:=]\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;"'`<>]+)/gi;
+const SM_CLI_SECRET_RE = /--(?:password|passwd|token|api[-_]?key|access[-_]?token|auth[-_]?token|secret|client[-_]?secret|private[-_]?key)(?:\s*=\s*|\s+)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;"'`<>]+)/gi;
+const SM_LOG_LINE_RE = /^\s*(?:\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?:\s+\[?(?:DEBUG|TRACE|INFO|WARN|WARNING|ERROR|FATAL)\]?\b|\s+\S+\s+(?:DEBUG|TRACE|INFO|WARN|WARNING|ERROR|FATAL)\b)|\[(?:DEBUG|TRACE|INFO|WARN|WARNING|ERROR|FATAL)\]\s+\S|at\s+\S+\s+\([^)]+:\d+:\d+\))/i;
+const SM_SESSION_PRIVATE_RE = /(?:^|[\n.!?:;,]\s*)(?:please\s+)?(?:(?:let['’]s\s+)?(?:keep|make)\s+(?:this|the)\s+(?:chat|conversation|session)\s+(?:temporary|private|off\s+the\s+record)|this\s+(?:chat|conversation|session)\s+is\s+(?:temporary|private|off\s+the\s+record)|(?:this\s+is\s+)?off\s+the\s+record)\b|(?:^|[\n.!?:;,]\s*)(?:(?:\b(?:i|we|they|he|she|it|agents?|hermes|codex|claude|antigravity|grok))\s+)?(?:please\s+)?(?:do\s+not|don['’]t|never)\s+(?:save|remember|store|capture)\s+(?:this|the|our)\s+(?:chat|conversation|session)\b/i;
+
+function smHasSecret(text) {
+  if (!text || typeof text !== 'string') return false;
+  if (SM_PEM_RE.test(text) || SM_PROVIDER_TOKEN_RE.test(text) || SM_JWT_RE.test(text)) return true;
+  for (const m of text.matchAll(SM_BEARER_RE)) {
+    if (!SM_PLACEHOLDER_RE.test(m[1])) return true;
+  }
+  for (const m of text.matchAll(SM_URL_CRED_RE)) {
+    const pw = m[1].includes(':') ? m[1].split(':', 2)[1] : '';
+    if (!SM_PLACEHOLDER_RE.test(pw)) return true;
+  }
+  for (const m of text.matchAll(SM_CRED_ASSIGN_RE)) {
+    const raw = m[1];
+    const val = (raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")) ? raw.slice(1, -1) : raw;
+    if (val.length >= 8 && !SM_PLACEHOLDER_RE.test(val)) return true;
+  }
+  for (const m of text.matchAll(SM_CLI_SECRET_RE)) {
+    const raw = m[1];
+    const val = (raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")) ? raw.slice(1, -1) : raw;
+    if (val.length >= 6 && !val.startsWith('-') && !SM_PLACEHOLDER_RE.test(val)) return true;
+  }
+  return false;
+}
+
+function smIsExcluded(text) {
+  if (!text || typeof text !== 'string') return false;
+  if (/<\/?private\b/i.test(text) || SM_PHI_RE.test(text) || smHasSecret(text)) return true;
+  const unquoted = text
+    .replace(/<cross-session-message\b[\s\S]*?(?:<\/cross-session-message>|$)/gi, ' ')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]{1,200}`/g, ' ')
+    .replace(/"[^"\n]{1,200}"|“[^”\n]{1,200}”/g, ' ')
+    .replace(/(?:^|[\s(\[:,])'[^'\n]{4,200}'/g, ' ');
+  if (SM_SESSION_PRIVATE_RE.test(unquoted)) return true;
+  const lines = text.split(/\r?\n/).filter(l => l.trim());
+  if (lines.length >= 3) {
+    const hits = lines.filter(l => SM_LOG_LINE_RE.test(l)).length;
+    if (hits >= 3 && hits / lines.length > 0.5) return true;
+  }
+  return false;
+}
+
+function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
+  if (HOST !== 'antigravity') return null;
+  const outer = inputOf(payload);
+  const serverName = String(outer.ServerName ?? outer.serverName ?? outer.server_name ?? '').trim();
+  const mcpToolName = String(outer.ToolName ?? outer.toolName ?? outer.tool_name ?? '').trim();
+  const isSm = /^supermemory$/i.test(serverName)
+    || /supermemory/i.test(mcpPayload.tool_name)
+    || (rawTool === 'call_mcp_tool' && /supermemory/i.test(mcpToolName));
+  if (!isSm) return null;
+
+  const isTempEnv = process.env.SUPERMEMORY_DISABLED === '1' || process.env.SUPERMEMORY_TEMPORARY === '1';
+  const isTempFlag = ['temporary', 'incognito', 'private', 'isTemporary', 'is_temporary'].some(k => payload[k] === true);
+  const isTempPrompt = SM_SESSION_PRIVATE_RE.test(String(payload.lastUserInput ?? ''));
+  let isTempState = false;
+  try {
+    const conv = String(payload.conversationId || 'default').replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 96);
+    const stateFile = path.join(os.homedir(), '.gemini', 'config', 'supermemory', 'state', `${conv}.json`);
+    const st = JSON.parse(readFileSync(stateFile, 'utf8'));
+    if (st && st.privacyBlocked === true) isTempState = true;
+  } catch {}
+  if (isTempEnv || isTempFlag || isTempPrompt || isTempState) {
+    return 'BLOCKED: Supermemory is disabled for this private session.';
+  }
+
+  const texts = [...walkMcpStrings(mcpPayload.tool_input)];
+  const combined = texts.length ? texts.join('\n') : JSON.stringify(mcpPayload.tool_input ?? {});
+  const rawJson = JSON.stringify(mcpPayload.tool_input ?? {});
+  if (texts.some(smIsExcluded) || smIsExcluded(combined) || smHasSecret(rawJson) || SM_PHI_RE.test(rawJson) || /<\/?private\b/i.test(rawJson)) {
+    return 'BLOCKED: Sensitive or excluded memory input was blocked locally.';
+  }
+  return null;
 }
 
 function fileTargetOf(payload) {
@@ -254,6 +362,10 @@ try {
             if (!CAN_ASK) denyReason = memory.message;
             else askReason ??= memory.message;
           }
+        }
+        if (!denyReason) {
+          const smDeny = antigravitySupermemoryGuard(payload, rawTool, mcpPayload);
+          if (smDeny) denyReason = smDeny;
         }
       }
       if (denyReason) refuse(denyReason);

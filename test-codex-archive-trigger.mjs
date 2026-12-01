@@ -35,7 +35,8 @@ test('supported aliases and event shape',()=>{
 test('procedure preserves current authority, sole writer and namespace split',()=>{
   const context=archiveContext({prompt:'archive'});
   assert.match(context,/supplies no new permission/);
-  assert.match(context,/do not also call a direct save tool/);
+  assert.match(context,/legacy lifecycle bridge and final-response save markers are\nretired/);
+  assert.doesNotMatch(context,/final-response marker route/);
   assert.match(context,/general setup in codex_continuity/);
   assert.match(context,/Audit-only, no-save/);
   assert.doesNotMatch(context,/The user asked to ARCHIVE/);

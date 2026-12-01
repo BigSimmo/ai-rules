@@ -54,14 +54,26 @@ def parse(path):
     block = field('Block').split(' (')[0]
     source = (re.search(r'source `([^`]+)`', text) or [None, ''])[1]
     diff = text.split('```diff', 1)[1].split('```', 1)[0] if '```diff' in text else ''
-    removed = [l[1:] for l in diff.split(NL) if l.startswith('-') and not l.startswith('---')]
-    added = [l[1:] for l in diff.split(NL) if l.startswith('+') and not l.startswith('+++')]
+    diff_lines = diff.split(NL)
+    removed = [l[1:] for l in diff_lines if l.startswith('-') and not l.startswith('---')]
+    added = [l[1:] for l in diff_lines if l.startswith('+') and not l.startswith('+++')]
+    before = []
+    if added and not removed:
+        ctx = []
+        for l in diff_lines:
+            if l.startswith('+') and not l.startswith('+++'):
+                before = ctx[:]
+                break
+            elif l.startswith(' '):
+                ctx.append(l[1:])
+            elif l.startswith('@@'):
+                ctx = []
     try:
         detected = datetime.datetime.strptime(field('Detected').split(' (')[0], '%d %b %Y %H:%M')
     except ValueError:
         detected = datetime.datetime.fromtimestamp(path.stat().st_mtime)
     return dict(path=str(path), name=path.name, target=target, block=block, source=source, edit_id=field('Edit id'),
-                detected=detected.isoformat(timespec='minutes'), removed=removed, added=added, diff=diff.strip(NL),
+                detected=detected.isoformat(timespec='minutes'), removed=removed, added=added, before=before, diff=diff.strip(NL),
                 plain=field('Summary'), by=field('Proposed by').split(' (')[0])
 
 
@@ -147,8 +159,16 @@ def needs_line(batch):
         lines = NEEDS.read_text(encoding='utf-8').split(NL) if NEEDS.exists() else []
         lines = [l for l in lines if '[rules-batch]' not in l]
         if batch and batch.get('status') == 'sent':
-            lines.append(f"- [rules-batch] Rules batch {batch['id']}: {len(batch['items'])} change(s) wait for your reply in Telegram "
-                         f"(approve all / approve 1,3 / reject 2). Recommendation: approve item 1 (the rule for rules changes).")
+            pending = [i for i in batch.get('items', []) if not i.get('decision')] or batch.get('items', [])
+            if len(pending) == 1:
+                rec = f"Recommendation: review item {pending[0]['n']} ({pending[0]['summary'][:80]})."
+            elif pending:
+                nums = ', '.join(str(i['n']) for i in pending)
+                rec = f"Recommendation: review {len(pending)} pending item(s) ({nums}) and reply in Telegram."
+            else:
+                rec = "Recommendation: review waiting items in Telegram."
+            lines.append(f"- [rules-batch] Rules batch {batch['id']}: {len(pending)} change(s) wait for your reply in Telegram "
+                         f"(approve all / approve 1,3 / reject 2). {rec}")
         NEEDS.write_text(NL.join(lines).rstrip(NL) + NL, encoding='utf-8')
     except OSError:
         pass
@@ -188,10 +208,15 @@ def build(dry=False):
         p['agent'] = agent_of(p['target'])
         key = json.dumps([words(p['removed']), words(p['added']), p['source']])
         if key in known:
-            next(i for i in items if i['key'] == key)['files'].append(p['name']); continue
+            existing = next(i for i in items if i['key'] == key)
+            if p['name'] not in existing['files']:
+                existing['files'].append(p['name'])
+            if not existing.get('before') and p.get('before'):
+                existing['before'] = p['before']
+            continue
         known.add(key)
         items.append(dict(n=next_n, key=key, summary=summary(p), files=[p['name']], source=p['source'],
-                          removed=p['removed'], added=p['added'], decision=None))
+                          removed=p['removed'], added=p['added'], before=p.get('before', []), decision=None))
         next_n += 1
     open_items = [i for i in items if not i.get('decision')]
     if not open_items:
@@ -273,14 +298,18 @@ def collect():
     return f"batch {batch['id']}: {done}/{len(batch['items'])} decided by Josh{note}" + (busy if done < len(batch['items']) else '')
 
 
-def apply_hunk(text, removed, added):
-    """Replace the removed lines (in order, contiguous) with the added ones; a pure addition goes after the line
-    that preceded it in the proposal, else it cannot be placed automatically."""
+def apply_hunk(text, removed, added, before=None):
+    """Replace the removed lines (in order, contiguous) with the added ones; a pure addition goes after the line(s)
+    that preceded it in the proposal when that anchor appears uniquely, else it cannot be placed automatically."""
     if removed:
         old = NL.join(removed)
         if text.count(old) != 1:
             return None
-        return text.replace(old, NL.join(added))
+        return text.replace(old, NL.join(added), 1)
+    if added and before:
+        anchor = NL.join(before)
+        if anchor and text.count(anchor) == 1:
+            return text.replace(anchor, anchor + NL + NL.join(added), 1)
     return None
 
 
@@ -321,7 +350,7 @@ def apply(dry=False):
         if target is None or target.parent != base.resolve() or not target.exists():
             manual.append(i); continue  # unknown source: never written automatically
         text = target.read_text(encoding='utf-8')
-        new = apply_hunk(text, i['removed'], i['added'])
+        new = apply_hunk(text, i['removed'], i['added'], i.get('before'))
         if new is None:
             manual.append(i); continue
         if not dry:
@@ -337,6 +366,13 @@ def apply(dry=False):
         return NL.join(body)
     steps = [
         (['C:/Program Files/Git/bin/bash.exe', str(wt / 'sync.sh'), '--local'], 'regenerate'),
+    ]
+    if (wt / 'check-root-budget.py').exists():
+        steps.append(([sys.executable, str(wt / 'check-root-budget.py')], 'check root budget'))
+    if (wt / 'refresh-manifest.py').exists() and placed:
+        steps.append(([sys.executable, str(wt / 'refresh-manifest.py'), '--write', '--reviewed',
+                       f"Weekly rules batch {batch['id']}: Josh approved {words_line}"], 'refresh manifest'))
+    steps += [
         (['git', '-C', str(wt), 'add', '-A'], 'stage'),
         (['git', '-C', str(wt), '-c', 'user.name=rules batch', '-c', 'user.email=noreply@anthropic.com', 'commit', '-q', '--allow-empty',
           '-m', f"Rules batch {batch['id']}: {len(placed)} approved change(s) applied" + NL + NL + f"Josh approved: {words_line}"], 'commit'),

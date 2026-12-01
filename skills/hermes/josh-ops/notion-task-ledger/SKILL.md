@@ -1,7 +1,7 @@
 ---
 name: notion-task-ledger
 description: Use when updating tasks. Keep one canonical Notion row.
-version: 1.0.0
+version: 1.1.0
 author: Josh (BigSimmo), Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -13,7 +13,7 @@ metadata:
 
 # notion-task-ledger
 
-Maintain the canonical task ledger for Josh's dot conversation and the four project boards.
+Maintain the canonical task ledger for Josh's dot conversation, Estate work, and the four project boards.
 
 ## When to use
 
@@ -24,8 +24,8 @@ Maintain the canonical task ledger for Josh's dot conversation and the four proj
 
 ## Authority
 
-- Treat Notion as authoritative for current task state.
-- Keep task state, blockers and next actions only in this ledger (L1); never mirror status changes into Supermemory. A task is not a durable fact.
+- Treat Notion as the canonical, durable authoritative task ledger for current task state. Paperclip dispatches live coding and projects; Crosswalk `joshagentshq` is the cloud fallback. There is no two-way sync.
+- Keep task state, blockers, and next actions strictly in this ledger (L1); **never** mirror task status changes into Supermemory. A task is not a durable fact.
 - Only the parent Coordinator may write built-in memory or Supermemory, following memory-curation-discipline. A notable settled decision may have a separate decision reference, never a task-status mirror.
 - Never promote a candidate, a prepared patch, a passing test, or a merge into a "verified" claim without a receipt.
 
@@ -45,9 +45,9 @@ Maintain the canonical task ledger for Josh's dot conversation and the four proj
 - `Blocker` holds the exact unmet gate or permission, or is empty when there is none.
 - `Next action` holds the smallest next step.
 - `Owner` holds who performs that next step.
-- `Source reference` holds where the task came from: objective, checkpoint path, conversation id (old rows); new rows hold one key as set out under Estate conventions.
+- `Source reference` holds one stable key: a Paperclip/Crosswalk task id, `estate:<id>`, or `conv:<conversation id>` for a task born in a chat with no external ticket.
 - `Source task link` holds the URL of the originating task or ticket when one exists.
-- `Evidence` holds older checkpoint receipts, each with its own timestamp.
+- `Evidence` holds older checkpoint receipts, each with its own timestamp (path, link, or receipt id — never pasted logs).
 - `Current verified receipt` holds the latest verified receipt for the task's current state.
 - `Last verified` holds the reconciliation time as a date.
 - Set `Last verified` through the expanded date columns `date:Last verified:start`, `date:Last verified:end`, `date:Last verified:is_datetime`.
@@ -57,8 +57,8 @@ Maintain the canonical task ledger for Josh's dot conversation and the four proj
 ## Allowed values
 
 - Set `Status` to exactly one of: `In progress`, `Blocked`, `Needs you`, `Paused`, `Completed`, `Cancelled`.
-- Set `Project` to exactly one of: `dot`, `Ward Flow`, `PsychSift`, `Caring Contacts`, `Communication`, `Unclassified`, and `Estate` (agent-estate build work) once the fetched schema shows it.
-- Use `dot` only for cross-project assistant and setup work.
+- Set `Project` to exactly one of: `dot`, `Ward Flow`, `PsychSift`, `Caring Contacts`, `Communication`, `Estate`, `Unclassified`.
+- Use `dot` only for cross-project assistant and setup work; use `Estate` for agent-estate infrastructure and build work (verify against the fetched schema first).
 - Give every task exactly one project owner; never split a task across two `Project` values and never leave `Project` blank.
 - Never invent a new `Status` or `Project` option.
 
@@ -126,21 +126,18 @@ Normalise before matching: strip `[label](url)` down to `label`, remove
 emphasis and backticks, collapse whitespace, compare case-insensitively.
 `notion_ledger_sync.py` has `norm_title` for exactly this.
 
-## Estate conventions (22 Nov 2026, from lane L's design)
+## Estate conventions
 
-These apply to every ledger row from now on: new rows follow them, an old row is corrected when it is next touched. Estate rows are the existing 'Estate: ...' rows and any new estate-plan row; those 22 rows keep their titles.
-
-- **Never create a database, data source, view or property.** The schema is fixed; a missing option or column goes to Claude Code (MASTER) as a question, not a schema change.
-- **Owner is one name per row, from this list:** Josh; Hermes Cloud; Hermes local; OpenClaw; Codex; Claude Code (MASTER); Claude Code lane B..M (one name per lane); Claude desktop; Antigravity; Grok Bot; dots; Notion agent. Never "Unassigned", "Suggested: ...", two names in one cell, or a blank on an open row: if nobody has it, the owner is Claude Code (MASTER) until claimed.
-- **Status words are exactly the six options.** There is no "not started": use `Paused` (it means it will not move until someone starts it), keep the words "not started" in `Next action`, not in the title, and move to `In progress` when work begins.
-- **Row title:** verb plus outcome, under 80 characters, plain English. Estate work uses `Project` = `Estate` (live in the schema since 22 Nov 2026; the 22 existing Estate rows carry it; still fetch the schema first and never assume an option).
-- **Source reference is one key, never prose:** a Crosswalk task id, `needs-josh:<date>-<lane>-<n>`, `estate:<lane>-<n>`, `v9:<line>` for a plan line, or `conv:<conversation id>` for a task born in a chat with no Crosswalk task. Match existing rows by that key first, then by normalised title; one row per plan line.
-- **Evidence is a path, link or receipt id**, never a pasted log. No secrets, tokens, patient names or mailbox content in any title or body: titles are searched by every agent.
-- **Read-back rule:** after every write, re-fetch the row and check Status, Owner, Project and the key fields match what you wrote; report a mismatch instead of writing again. A `needs-josh.md` line is closed in the file first, then the row is updated.
-- **Direction is files to Notion:** `lanes\needs-josh.md`, the lane boards and the plan lines are the working record; the ledger follows them, never the reverse. If they disagree, the file wins and the row is corrected.
-- **Only the row's owner updates it**, one exact row at a time, then reads it back. Exceptions: the coordinator (Claude Code (MASTER)) updates rows owned by Josh (after his answer in a chat he is typing in, and after the `needs-josh.md` line is closed), and the estate writer updates estate rows (the estate writer is the Claude Code (MASTER) coordinator chat, by hand; no scheduled job until a week of correct hand runs). An unowned row (owner Claude Code (MASTER) 'until claimed') is taken over by whoever claims it: the claimer sets Owner to their own name in the same write as their first update. A multi-day Crosswalk task has one row (Source reference = its id).
-- **Do not open Josh's clinical or personal pages, and do not use Notion custom agents** (they use credits).
-- **Weekly check (read only; run by Hermes Cloud's Monday clean-up; report counts to the coordinator, change nothing):** open rows whose Owner is empty, starts "Unassigned" or "Suggested", or contains "+", ";" or "/"; open rows with no Source reference older than 7 days.
+- **Never create a database, data source, view, or property.** The schema is fixed; escalate missing options or columns to Josh or Hermes Cloud (coordinator) instead of altering schema.
+- **Owner is one name per row** from the active roster: `Josh`, `Hermes Cloud`, `Hermes local`, `OpenClaw`, `Codex`, `Claude Code`, `Antigravity`, `Grok`, `Paperclip`, `dots`, `Notion agent`. Never write `"Unassigned"`, `"Suggested: ..."`, two names in one cell, or leave `Owner` blank on an open row (default unclaimed coordinator ownership to `Hermes Cloud` until claimed).
+- **Status words are strictly the six options.** There is no `"not started"`: use `Paused`, keep `"not started"` in `Next action` (not the title), and move to `In progress` when work begins.
+- **Row title:** verb plus outcome, under 80 characters, plain English. Estate work uses `Project` = `Estate` (verify against the fetched schema first).
+- **Source reference is one key, never prose.** Match existing rows by that key first, then by normalised title.
+- **Evidence is a path, link, or receipt id**, never a pasted log. No secrets, tokens, patient names, or WA Health mailbox content in any title or body.
+- **Read-back rule:** after every write, re-fetch the row and confirm `Status`, `Owner`, `Project`, and key fields match what you wrote; report a mismatch instead of blindly retrying.
+- **Only the row's owner (or Hermes Cloud coordinator for Josh-owned/unclaimed rows after Josh's explicit answer) updates it**, one exact row at a time, then reads it back.
+- **Do not open Josh's clinical or personal pages, and do not use Notion custom agents** (they consume credits).
+- **Weekly check (read-only; Hermes Cloud Monday clean-up):** report open rows with empty/invalid `Owner` (`Unassigned`, `Suggested`, `+`, `;`, `/`) or missing `Source reference` older than 7 days; change nothing automatically.
 
 ## Find before you write
 
@@ -152,7 +149,7 @@ These apply to every ledger row from now on: new rows follow them, an old row is
 
 ## Write
 
-- Create a row with `mcp__notion__notion_create_pages`, `parent.data_source_id` set to the ledger collection:// URL, and `properties` carrying `Task`, `Project`, `Status`, `Owner`, `Next action`, `Source reference`, and `Evidence`.
+- Create a row with `mcp__notion__notion_create_pages`, `parent.data_source_id` set to the ledger `collection://` URL, and `properties` carrying `Task`, `Project`, `Status`, `Owner`, `Next action`, `Source reference`, and `Evidence`.
 - Update a row with `mcp__notion__notion_update_page`, `command: "update_properties"`, `page_id` set to the row's page id, and only the properties that changed.
 - On a status change, update the same row and write `Current verified receipt` and `Last verified` in the same call.
 - Preserve unrelated fields on every write; send only the changed properties.
@@ -166,4 +163,4 @@ These apply to every ledger row from now on: new rows follow them, an old row is
 - Re-query the row by its stable task ID and confirm `Status`, `Project`, `Owner`, `Next action`, `Current verified receipt`, and `date:Last verified:start` match what you wrote.
 - Confirm exactly one row matches that task ID and that it carries exactly one `Project` value.
 - Confirm no property you did not intend to change was altered, by comparing against the pre-write fetch.
-- Confirm no task status was copied into Supermemory and no helper wrote built-in or long-term memory. Verify any separately authorized decision save through the parent-only curation procedure.
+- Confirm **no** task status was copied into Supermemory and no helper wrote built-in or long-term memory. Verify any separately authorized decision save through the parent-only curation procedure.

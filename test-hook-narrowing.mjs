@@ -28,10 +28,10 @@ test('Hermes lets non-WA outlook-local sends/draft-sends/replies/forwards reach 
   const other = 'colleague@example.test';
   for (const server of ['outlook_local', 'outlook-local']) {
     for (const [tool, input] of [
-      ['outlook_send', { to: [other], subject: 's', body: 'b' }],
-      ['outlook_send_draft', { draft_id: 'test-draft' }],
-      ['outlook_reply', { id: '1', body: 'b' }],
-      ['outlook_forward', { id: '1', to: [other] }],
+      ['outlook_send', { store: 'Stoicable', to: [other], subject: 's', body: 'b' }],
+      ['outlook_send_draft', { store: 'Stoicable', draft_id: 'test-draft' }],
+      ['outlook_reply', { store: 'Stoicable', id: '1', body: 'b' }],
+      ['outlook_forward', { store: 'Stoicable', id: '1', to: [other] }],
     ]) {
       const result = mailGuard(`mcp__${server}__${tool}`, input);
       assert.equal(result.status, 0, `${server}:${tool}`);
@@ -42,6 +42,7 @@ test('Hermes lets non-WA outlook-local sends/draft-sends/replies/forwards reach 
 
 test('Hermes hard-blocks all WA Health sends (Draft-Only) and blocks non-Outlook sends or mail deletes', () => {
   for (const [tool, input, label] of [
+    ['outlook_send', { to: ['colleague@' + 'example.test'], subject: 's', body: 'b' }, 'omitted store'],
     ['outlook_send', { to: ['colleague@' + 'health.wa.gov.au'], subject: 's', body: 'b' }, 'wa colleague'],
     ['outlook_forward', { id: '1', to: ['colleague@' + 'health.wa.gov.au'] }, 'wa forward'],
     ['outlook_send', { to: ['privacy@' + 'health.wa.gov.au'], subject: 's', body: 'b' }, 'wa privacy'],

@@ -24,11 +24,10 @@ def classify_ancestors(parent_pid, processes, arguments):
         parent, name = processes[pid]
         if name.lower() == 'codex.exe':
             args = arguments(pid)
-            if not args or '--ephemeral' in args:
+            if not args or '--ephemeral' in args or any(a.startswith('--ephemeral=') and a.split('=', 1)[1].lower() not in ('false', '0') for a in args):
                 return 'PRIVATE'
-            # A multiplexed app-server/mcp-server has no per-chat mode proof.
-            # Only default interactive CLI or explicit single-chat commands attest.
-            if len(args) > 1 and args[1] not in ('exec', 'resume', 'fork'):
+            # Allow Codex Desktop app-server sessions as well as interactive CLI (keep --ephemeral PRIVATE).
+            if len(args) > 1 and args[1] not in ('exec', 'resume', 'fork', 'app-server'):
                 return 'PRIVATE'
             regular_codex = True
         pid = parent
@@ -123,10 +122,14 @@ def windows_arguments(pid):
 
 def supported_cli_image(image):
     normalized=image.replace('\\','/').lower()
+    if normalized.startswith('//?/'):
+        normalized=normalized[4:]
     npm_root=os.path.expanduser('~/AppData/Roaming/npm/node_modules/@openai/').replace('\\','/').lower()
-    npm_cli=normalized.startswith(npm_root) and bool(re.fullmatch(r'codex(?:/node_modules/@openai/codex-win32-(?:x64|arm64))?/vendor/[^/]+/codex/codex\.exe',normalized[len(npm_root):]))
+    npm_cli=normalized.startswith(npm_root) and bool(re.fullmatch(r'codex(?:/node_modules/@openai/codex-win32-(?:x64|arm64))?/vendor/[^/]+/(?:codex|bin)/codex\.exe',normalized[len(npm_root):]))
     packaged_cli=bool(re.fullmatch(r'c:/program files/windowsapps/openai\.codex_\d+\.\d+\.\d+\.\d+_(?:x64|arm64)__2p2nqsd0c76g0/app/resources/codex\.exe',normalized))
-    return npm_cli or packaged_cli
+    daemon_root=os.path.expanduser('~/.codex/packages/app-server-daemon/releases/').replace('\\','/').lower()
+    managed_daemon_cli=normalized.startswith(daemon_root) and bool(re.fullmatch(r'[^/]+/bin/codex\.exe',normalized[len(daemon_root):]))
+    return npm_cli or packaged_cli or managed_daemon_cli
 
 
 def main():

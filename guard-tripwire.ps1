@@ -56,6 +56,56 @@ function Save-JsonFile([string]$p, $o) {
 }
 function ConvertTo-Table($o) { $t = @{}; if ($null -ne $o) { foreach ($p in $o.PSObject.Properties) { $t[$p.Name] = $p.Value } }; $t }
 
+function Restore-JsonGuardKeys([string]$TargetPath, [string]$GoodPath, [string[]]$Select) {
+  $curRaw = [IO.File]::ReadAllText($TargetPath)
+  $curObj = ConvertFrom-Json -InputObject $curRaw -ErrorAction Stop
+  if ($null -eq $curObj -or $curObj -is [System.Array] -or $curObj -isnot [pscustomobject]) { throw 'not a JSON object' }
+  $goodObj = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($GoodPath)) -ErrorAction Stop
+  if ($null -eq $goodObj -or $goodObj -is [System.Array] -or $goodObj -isnot [pscustomobject]) { throw 'good is not a JSON object' }
+  foreach ($sel in @($Select)) {
+    if ([string]::IsNullOrWhiteSpace($sel)) { continue }
+    $parts = @($sel -split '\.')
+    $goodParent = $goodObj
+    $hasGood = $true
+    for ($idx = 0; $idx -lt ($parts.Length - 1); $idx++) {
+      $seg = $parts[$idx]
+      if ($null -eq $goodParent -or $goodParent -isnot [pscustomobject] -or $goodParent.PSObject.Properties.Match($seg).Count -eq 0) {
+        $hasGood = $false; break
+      }
+      $goodParent = $goodParent.$seg
+    }
+    $leaf = $parts[-1]
+    if ($hasGood -and $null -ne $goodParent -and $goodParent -is [pscustomobject] -and $goodParent.PSObject.Properties.Match($leaf).Count -gt 0) {
+      $val = $goodParent.$leaf
+      $curParent = $curObj
+      for ($idx = 0; $idx -lt ($parts.Length - 1); $idx++) {
+        $seg = $parts[$idx]
+        if ($curParent.PSObject.Properties.Match($seg).Count -eq 0 -or $curParent.$seg -isnot [pscustomobject]) {
+          Add-Member -InputObject $curParent -NotePropertyName $seg -NotePropertyValue ([pscustomobject]@{}) -Force
+        }
+        $curParent = $curParent.$seg
+      }
+      if ($curParent.PSObject.Properties.Match($leaf).Count -gt 0) { $curParent.$leaf = $val }
+      else { Add-Member -InputObject $curParent -NotePropertyName $leaf -NotePropertyValue $val -Force }
+    } else {
+      $curParent = $curObj
+      for ($idx = 0; $idx -lt ($parts.Length - 1); $idx++) {
+        $seg = $parts[$idx]
+        if ($null -eq $curParent -or $curParent -isnot [pscustomobject] -or $curParent.PSObject.Properties.Match($seg).Count -eq 0) {
+          $curParent = $null; break
+        }
+        $curParent = $curParent.$seg
+      }
+      if ($null -ne $curParent -and $curParent -is [pscustomobject] -and $curParent.PSObject.Properties.Match($leaf).Count -gt 0) {
+        $curParent.PSObject.Properties.Remove($leaf) | Out-Null
+      }
+    }
+  }
+  $compress = ($curRaw -notmatch "`n")
+  $outJson = if ($compress) { ConvertTo-Json -InputObject $curObj -Depth 30 -Compress } else { ConvertTo-Json -InputObject $curObj -Depth 30 }
+  [IO.File]::WriteAllText($TargetPath, $outJson, (New-Object Text.UTF8Encoding($false)))
+}
+
 # The guarded part of a file, as text. Mode file = every byte; the others pick the guard lines out of a mixed file.
 function Get-GuardPart($g) {
   $bytes = [IO.File]::ReadAllBytes($g.Path)
@@ -255,7 +305,11 @@ foreach ($g in $guards) {
     $did = "Left in place (alert only). Copy: quarantine\$(Split-Path -Leaf $q)"
   }
   if ($g.OnChange -eq 'restore' -and (Test-Path -LiteralPath $good)) {
-    Copy-Item -LiteralPath $good -Destination $path -Force
+    $restoredJson = $false
+    if ($g.Mode -eq 'json' -and -not $missing) {
+      try { Restore-JsonGuardKeys $path $good @($g.Select); $restoredJson = $true } catch { $restoredJson = $false }
+    }
+    if (-not $restoredJson) { Copy-Item -LiteralPath $good -Destination $path -Force }
     $after = Get-GuardPart $g
     if ($after.Part -eq $base.Part) { $did = 'Restored the approved copy; the changed one is in quarantine.'; $seen = "restored:$seen" }
     else { $did = 'RESTORE FAILED; the file still differs.' }

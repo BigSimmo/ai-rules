@@ -358,14 +358,30 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
       const m=/\bGH_REPO=(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/i.exec(input.command);
       return githubRepository(m?.[1]??m?.[2]??m?.[3],false)?.toLowerCase()??null;
     })();
-    const protectedMerge=WARD_TEXT.test(input.command)
-      ||dirs.some(d=>dirProtectedRepo(d,identity))
-      ||(envGhRepo&&PROTECTED_MERGE_REPOS.has(envGhRepo))
-      ||(inlineGhRepo&&PROTECTED_MERGE_REPOS.has(inlineGhRepo))
+    const repoIsProtected=repo=>{
+      if(!repo)return false;
+      const lower=repo.toLowerCase();
+      if(PROTECTED_MERGE_REPOS.has(lower)||/^ward-flow$/i.test(lower.split('/')[1]??''))return true;
+      const resolved=repositoryIdentity?repositoryIdentity(repo):verifiedPublicationRepository(repo,input.cwd,identity);
+      return Boolean(resolved?.ward);
+    };
+    const explicitMergeProtected=(envGhRepo&&repoIsProtected(envGhRepo))
+      ||(inlineGhRepo&&repoIsProtected(inlineGhRepo))
       ||merges.some(record=>
-        (record.explicitRepos??[]).some(r=>PROTECTED_MERGE_REPOS.has(r.toLowerCase()))
-        ||(record.repository&&(PROTECTED_MERGE_REPOS.has(record.repository.toLowerCase())||(repositoryIdentity?repositoryIdentity(record.repository):verifiedPublicationRepository(record.repository,input.cwd,identity)).ward))
+        (record.explicitRepos??[]).some(repoIsProtected)
+        ||(record.repository&&repoIsProtected(record.repository))
       );
+    const dirProtected=dirs.some(d=>dirProtectedRepo(d,identity));
+    const confirmedNonProtectedTarget=!dirProtected&&!explicitMergeProtected&&(
+      merges.every(record=>(record.explicitRepos?.length??0)>0||Boolean(record.repository)||Boolean(inlineGhRepo)||Boolean(envGhRepo))
+      ||dirs.some(d=>{
+        const id=identity(d);
+        return Boolean(id?.known&&!id.ward&&id.repository&&!PROTECTED_MERGE_REPOS.has(id.repository.toLowerCase()));
+      })
+    );
+    const protectedMerge=dirProtected
+      ||explicitMergeProtected
+      ||(!confirmedNonProtectedTarget&&WARD_TEXT.test(input.command));
     const asserted=PUBLICATION_ASSERTION.test(input.command)||(input.shellKinds.every(kind=>kind==='powershell')&&POWERSHELL_PUBLICATION_ASSERTION.test(input.command));
     if(protectedMerge) {
       if(!asserted) {

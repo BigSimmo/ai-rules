@@ -699,6 +699,20 @@ const WRAPPERS = new Set(['sudo', 'command', 'exec', 'then', 'do', 'if', 'else',
 const CD = new Set(['cd', 'set-location', 'sl', 'pushd', 'chdir', 'push-location']);
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'powershell', 'pwsh', 'cmd']);
 
+function statementChunks(text, shell) {
+  const out = []; let cur = '', quote = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if ((shell === 'powershell' && c === '`') || (shell !== 'powershell' && c === '\\' && quote !== "'")) { cur += c + (text[i + 1] ?? ''); i++; continue; }
+    if (quote) { if (c === quote) quote = ''; cur += c; continue; }
+    if (c === '"' || c === "'") { quote = c; cur += c; continue; }
+    if (/[;&\n]/.test(c)) { if (cur.trim()) out.push(cur); cur = ''; continue; }
+    cur += c;
+  }
+  if (cur.trim()) out.push(cur);
+  return out;
+}
+
 function structuralDecision(text, base, shell, depth) {
   if (depth > 2) return null;
   // Delete calls written as code ([IO.Directory]::Delete('x'), shutil.rmtree, fs.rmSync) can span
@@ -711,53 +725,67 @@ function structuralDecision(text, base, shell, depth) {
     for (const stmt of live) for (const candidate of stmt.match(EMBEDDED_PATH) ?? []) { const deny = targetDecision(candidate, base); if (deny) return deny; }
   }
   let cwd = base, pipeline = [];
-  for (const tokens of segments(text, shell)) {
-    // Paths named earlier in the same pipeline reach a later deleting command (`ls x | xargs rm -rf`).
-    if (!tokens.piped) pipeline = [];
-    const upstream = pipeline;
-    pipeline = [...pipeline, ...tokens.filter(t => !t.startsWith('-')), ...(tokens.join(' ').match(EMBEDDED_PATH) ?? [])].slice(-64);
-    let i = 0;
-    while (i < tokens.length && (WRAPPERS.has(tokens[i].toLowerCase()) || /^\w+=/.test(tokens[i]) || /^\$env:\w+=/i.test(tokens[i]))) i++;
-    if (i >= tokens.length) continue;
-    const program = path.win32.basename(path.posix.basename(tokens[i])).toLowerCase().replace(/\.exe$/, '');
-    const args = tokens.slice(i + 1);
-    if (CD.has(program)) { const target = args.find(t => !t.startsWith('-')); if (target) cwd = absolutePath(target, cwd) ?? cwd; continue; }
-    if (program === 'git') { const deny = gitDecision(args, cwd); if (deny) return deny; continue; }
-    if (SHELLS.has(program)) {
-      const at = args.findIndex(t => ['-c', '-command', '/c', '/k'].includes(t.toLowerCase()));
-      if (at >= 0) {
-        const deny = structuralDecision(args.slice(at + 1).join(' '), cwd, ['powershell', 'pwsh'].includes(program) ? 'powershell' : 'bash', depth + 1);
-        if (deny) return deny;
-        continue;
-      }
-      // 26 Nov 2026 (Josh's yes, lane C1): text piped into a shell with no -c is executed by it, so earlier
-      // multi-word pipeline text (`echo "rm -rf X" | bash`) is inspected as a command.
-      if (tokens.piped) {
-        for (const text of upstream) {
-          if (!/\s/.test(text)) continue;
-          const deny = structuralDecision(text, cwd, shell, depth + 1);
+  const assignPaths = [];
+  const loopStack = [];
+  for (const stmt of statementChunks(text, shell)) {
+    const trimmedStmt = stmt.trim();
+    const stmtPaths = stmt.match(EMBEDDED_PATH) ?? [];
+    const opensLoop = /^(?:for|foreach|while|until)\b|\|\s*(?:for|foreach|while|until)\b/i.test(trimmedStmt);
+    const closesLoop = /\bdone\b|\}\s*$/i.test(trimmedStmt);
+    if (opensLoop && !closesLoop) {
+      loopStack.push(stmtPaths);
+    } else if (/^(?:(?:export|local|declare|readonly|typeset|set)\s+)?(?:\$env:|\$)?[A-Za-z_]\w*\s*=[^=]/i.test(trimmedStmt)) {
+      assignPaths.push(...stmtPaths);
+    }
+    for (const tokens of segments(stmt, shell)) {
+      // Paths named earlier in the same pipeline reach a later deleting command (`ls x | xargs rm -rf`).
+      if (!tokens.piped) pipeline = [];
+      const upstream = pipeline;
+      pipeline = [...pipeline, ...tokens.filter(t => !t.startsWith('-')), ...(tokens.join(' ').match(EMBEDDED_PATH) ?? [])].slice(-64);
+      let i = 0;
+      while (i < tokens.length && (WRAPPERS.has(tokens[i].toLowerCase()) || /^\w+=/.test(tokens[i]) || /^\$env:\w+=/i.test(tokens[i]))) i++;
+      if (i >= tokens.length) continue;
+      const program = path.win32.basename(path.posix.basename(tokens[i])).toLowerCase().replace(/\.exe$/, '');
+      const args = tokens.slice(i + 1);
+      if (CD.has(program)) { const target = args.find(t => !t.startsWith('-')); if (target) cwd = absolutePath(target, cwd) ?? cwd; continue; }
+      if (program === 'git') { const deny = gitDecision(args, cwd); if (deny) return deny; continue; }
+      if (SHELLS.has(program)) {
+        const at = args.findIndex(t => ['-c', '-command', '/c', '/k'].includes(t.toLowerCase()));
+        if (at >= 0) {
+          const deny = structuralDecision(args.slice(at + 1).join(' '), cwd, ['powershell', 'pwsh'].includes(program) ? 'powershell' : 'bash', depth + 1);
           if (deny) return deny;
+          continue;
         }
-        continue;
+        // 26 Nov 2026 (Josh's yes, lane C1): text piped into a shell with no -c is executed by it, so earlier
+        // multi-word pipeline text (`echo "rm -rf X" | bash`) is inspected as a command.
+        if (tokens.piped) {
+          for (const innerText of upstream) {
+            if (!/\s/.test(innerText)) continue;
+            const deny = structuralDecision(innerText, cwd, shell, depth + 1);
+            if (deny) return deny;
+          }
+          continue;
+        }
+      }
+      const line = tokens.slice(i).join(' ');
+      if (!DESTRUCTIVE.test(line)) continue;
+      // 21 Nov 2026 (lane B): a read-only program's delete word is an argument, and a move that stays
+      // inside one protected root onto a new name loses nothing. Neither is a deletion target.
+      if (READ_ONLY.has(program) && !args.some(a => /\$|%\w+%|\{\}/.test(a))) continue;
+      if (TEXT_WRITERS.has(program)) continue;
+      if (moveWithinProtected(program, args, cwd)) continue;
+      const targets = deletionTargets(program, args, line);
+      // Paths from earlier in a pipeline reach only a program that acts on its input (`ls x | rm`), not a
+      // search such as `Get-ChildItem C:/Users/joshs/Backups | Select-String del`.
+      if (tokens.piped && !READ_ONLY.has(program)) targets.push(...upstream);
+      // A target held in a variable cannot be resolved: sweep the current statement plus active loop/assignment paths.
+      if (args.some(a => /\$|%\w+%|\{\}/.test(a))) targets.push(...stmtPaths, ...assignPaths, ...loopStack.flat());
+      for (const candidate of targets) {
+        const deny = targetDecision(candidate, cwd);
+        if (deny) return deny;
       }
     }
-    const line = tokens.slice(i).join(' ');
-    if (!DESTRUCTIVE.test(line)) continue;
-    // 21 Nov 2026 (lane B): a read-only program's delete word is an argument, and a move that stays
-    // inside one protected root onto a new name loses nothing. Neither is a deletion target.
-    if (READ_ONLY.has(program) && !args.some(a => /\$|%\w+%|\{\}/.test(a))) continue;
-    if (TEXT_WRITERS.has(program)) continue;
-    if (moveWithinProtected(program, args, cwd)) continue;
-    const targets = deletionTargets(program, args, line);
-    // Paths from earlier in a pipeline reach only a program that acts on its input (`ls x | rm`), not a
-    // search such as `Get-ChildItem C:/Users/joshs/Backups | Select-String del`.
-    if (tokens.piped && !READ_ONLY.has(program)) targets.push(...upstream);
-    // A target held in a variable cannot be resolved: consider every absolute path in the request.
-    if (args.some(a => /\$|%\w+%|\{\}/.test(a))) targets.push(...(text.match(EMBEDDED_PATH) ?? []));
-    for (const candidate of targets) {
-      const deny = targetDecision(candidate, cwd);
-      if (deny) return deny;
-    }
+    if (!opensLoop && closesLoop && loopStack.length) loopStack.pop();
   }
   return null;
 }
