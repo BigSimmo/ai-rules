@@ -51,6 +51,7 @@ RECALL_PER_NS_TIMEOUT_SEC = 4
 SESSION_START_HTTP_TIMEOUT_SEC = 4.0
 SESSION_START_FANOUT_TIMEOUT_SEC = 4.5
 MAX_SEEN_HASHES = 500
+MAX_STATE_FILES = 100
 MAX_LOG_BYTES = 512 * 1024
 TURN_ADVISORY_THRESHOLD = 25
 TURN_ADVISORY_HINT = (
@@ -779,8 +780,49 @@ def load_state(session_id: str, state_dir: pathlib.Path | None = None, client: s
     return {'lastPromptHash': None, 'seenHashes': [], 'lastCapturedStep': -1}
 
 
+def _prune_state_files(
+    state_dir: pathlib.Path,
+    keep_path: pathlib.Path | None = None,
+    max_files: int = MAX_STATE_FILES,
+) -> int:
+    """Keep at most max_files newest *.json state files in state_dir."""
+    if max_files <= 0 or not state_dir.is_dir():
+        return 0
+    removed = 0
+    try:
+        keep_resolved = str(keep_path.resolve()).lower() if keep_path is not None else None
+        entries: list[tuple[float, pathlib.Path]] = []
+        with os.scandir(state_dir) as it:
+            for entry in it:
+                if not entry.name.endswith('.json') or not entry.is_file(follow_symlinks=False):
+                    continue
+                try:
+                    entries.append((entry.stat(follow_symlinks=False).st_mtime, pathlib.Path(entry.path)))
+                except OSError:
+                    continue
+        if len(entries) <= max_files:
+            return 0
+        entries.sort(key=lambda item: item[0])
+        excess = len(entries) - max_files
+        for _, path in entries:
+            if removed >= excess:
+                break
+            if keep_resolved and str(path.resolve()).lower() == keep_resolved:
+                continue
+            try:
+                path.unlink(missing_ok=True)
+                removed += 1
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return removed
+
+
 def save_state(session_id: str, state: dict, state_dir: pathlib.Path | None = None) -> None:
-    _atomic_write_text(state_path_for(session_id, state_dir), json.dumps(state, indent=2))
+    target = state_path_for(session_id, state_dir)
+    _atomic_write_text(target, json.dumps(state, indent=2))
+    _prune_state_files(target.parent, keep_path=target)
 
 
 def log_event(event: str, session_id: str, payload: dict, **extra: object) -> None:
@@ -2135,7 +2177,6 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
     if (
         any(is_excluded_turn(t) or bool(re.search(r'<\/?private\b', t, re.I)) or redact_secrets(t) != t for t in texts)
         or is_excluded_turn(combined_text)
-        or is_excluded_turn(raw)
         or redact_secrets(raw) != raw
     ):
         return {'decision': 'deny', 'reason': 'Sensitive or excluded memory input was blocked locally.'}
