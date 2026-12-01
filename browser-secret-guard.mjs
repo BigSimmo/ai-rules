@@ -244,12 +244,45 @@ function findSensitiveOrigin(input) {
   return null;
 }
 
+function splitPipesOutsideQuotes(text) {
+  const parts = [];
+  let cur = '', quote = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\\' && quote && quote !== "'" && (text[i + 1] === quote || text[i + 1] === '\\')) {
+      cur += c + text[i + 1];
+      i++;
+      continue;
+    }
+    if (quote) { if (c === quote) quote = ''; cur += c; continue; }
+    if (c === '"' || c === "'") { quote = c; cur += c; continue; }
+    if (c === '|') {
+      if (text[i + 1] === '|') return null;
+      parts.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += c;
+  }
+  if (quote) return null;
+  parts.push(cur.trim());
+  return parts;
+}
+
 function isPureReadOnlyInspect(command) {
   if (typeof command !== 'string') return false;
   const trimmed = command.trim();
-  if (!trimmed || /\$\(|`|[;&|<>\r\n]/.test(trimmed)) return false;
-  return /^(?:rg|grep|findstr|select-string|echo|write-output|write-host)\b/i.test(trimmed)
-    || /^git(?:\.exe)?(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+(?:grep|log|diff|show|status)\b/i.test(trimmed);
+  if (!trimmed || /\$\(|`|[;&<>\r\n]/.test(trimmed)) return false;
+  const parts = splitPipesOutsideQuotes(trimmed);
+  if (!parts || parts.some(p => !p)) return false;
+  const [head, ...tail] = parts;
+  const headOk = /^(?:rg|grep|findstr|select-string|echo|write-output|write-host)\b/i.test(head)
+    || /^git(?:\.exe)?(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+(?:grep|log|diff|show|status)\b/i.test(head);
+  if (!headOk) return false;
+  return tail.every(stage => (
+    /^head(?:\s+(?:-(?:n|lines)(?:\s+|=)\d+|-\d+|-n\d+))*$/i.test(stage)
+    || /^(?:(?:Microsoft\.PowerShell\.Utility\\)?Select-Object|select)(?:\s+-(?:First|Last|Skip)\s+\d+)+$/i.test(stage)
+  ));
 }
 
 function checkShellCommand(command) {

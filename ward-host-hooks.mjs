@@ -303,7 +303,8 @@ function dirProtectedRepo(dir, identity) {
 export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIdentity,environment=process.env,permitsRailway=()=>false,permitsSupabase=()=>false,permitsProviderRead=()=>false,overrideMode='allow'}={}) {
   if(!payload)return null;const input=boundaryInput(payload,host);if(!input)return null;
   const rawInput=payload.tool_input??payload.toolInput;
-  const dirs=[input.cwd];for(const m of input.command.matchAll(/(?:\bgit\s+-C|\bcd)\s+("[^"]+"|'[^']+'|\S+)/g)){if(dirs.length>=4)break;dirs.push(m[1].replace(/^["']|["']$/g,''));}
+  const cwdDirs=[input.cwd];for(const m of input.command.matchAll(/\bcd\s+("[^"]+"|'[^']+'|\S+)/g)){if(cwdDirs.length>=4)break;cwdDirs.push(m[1].replace(/^["']|["']$/g,''));}
+  const dirs=[...cwdDirs];for(const m of input.command.matchAll(/\bgit\s+-C\s+("[^"]+"|'[^']+'|\S+)/g)){if(dirs.length>=4)break;dirs.push(m[1].replace(/^["']|["']$/g,''));}
   const ward=()=>dirs.some(d=>identity(d).ward);
   if(input.unsupported){
     if(input.interactive||ward()||targetsWardResource(rawInput))return 'BLOCKED: This shell payload is unsupported or exceeds the 64000-character inspection bound. Use a supported string command and explicit cwd, split oversized work into reviewable commands, and preserve the existing approval boundary.';
@@ -360,14 +361,33 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
       const m=/\bGH_REPO\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/i.exec(input.command);
       return githubRepository(m?.[1]??m?.[2]??m?.[3],false)?.toLowerCase()??null;
     })();
-    const protectedMerge=WARD_TEXT.test(input.command)
-      ||dirs.some(d=>dirProtectedRepo(d,identity))
-      ||(envGhRepo&&PROTECTED_MERGE_REPOS.has(envGhRepo))
-      ||(inlineGhRepo&&PROTECTED_MERGE_REPOS.has(inlineGhRepo))
+    const repoIsProtected=repo=>{
+      if(!repo)return false;
+      const lower=repo.toLowerCase();
+      if(PROTECTED_MERGE_REPOS.has(lower)||/^ward-flow$/i.test(lower.split('/')[1]??''))return true;
+      const resolved=repositoryIdentity?repositoryIdentity(repo):verifiedPublicationRepository(repo,input.cwd,identity);
+      return Boolean(resolved?.ward);
+    };
+    const explicitMergeProtected=(envGhRepo&&repoIsProtected(envGhRepo))
+      ||(inlineGhRepo&&repoIsProtected(inlineGhRepo))
       ||merges.some(record=>
-        (record.explicitRepos??[]).some(r=>PROTECTED_MERGE_REPOS.has(r.toLowerCase()))
-        ||(record.repository&&(PROTECTED_MERGE_REPOS.has(record.repository.toLowerCase())||(repositoryIdentity?repositoryIdentity(record.repository):verifiedPublicationRepository(record.repository,input.cwd,identity)).ward))
+        (record.explicitRepos??[]).some(repoIsProtected)
+        ||(record.repository&&repoIsProtected(record.repository))
       );
+    const dirProtected=dirs.some(d=>dirProtectedRepo(d,identity));
+    const confirmedNonProtectedTarget=!dirProtected&&!explicitMergeProtected&&merges.every(record=>
+      (record.explicitRepos?.length??0)>0
+      ||Boolean(record.repository)
+      ||Boolean(inlineGhRepo)
+      ||Boolean(envGhRepo)
+      ||(record.directory?[record.directory]:cwdDirs).some(d=>{
+        const id=identity(d);
+        return Boolean(id?.known&&!id.ward&&id.repository&&!PROTECTED_MERGE_REPOS.has(id.repository.toLowerCase()));
+      })
+    );
+    const protectedMerge=dirProtected
+      ||explicitMergeProtected
+      ||(!confirmedNonProtectedTarget&&WARD_TEXT.test(input.command));
     const asserted=PUBLICATION_ASSERTION.test(input.command)||(input.shellKinds.every(kind=>kind==='powershell')&&POWERSHELL_PUBLICATION_ASSERTION.test(input.command));
     if(protectedMerge) {
       if(!asserted) {

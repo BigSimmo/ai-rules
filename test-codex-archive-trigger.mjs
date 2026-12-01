@@ -39,6 +39,7 @@ test('procedure preserves current authority, sole writer and namespace split',()
   assert.doesNotMatch(context,/final-response marker route/);
   assert.match(context,/supported scoped Supermemory tool/);
   assert.match(context,/general setup in codex_continuity/);
+  assert.match(context,/general setup in codex_continuity/);
   assert.match(context,/Audit-only, no-save/);
   assert.doesNotMatch(context,/The user asked to ARCHIVE/);
 });

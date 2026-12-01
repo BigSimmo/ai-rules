@@ -56,14 +56,53 @@ function hasEphemeralAncestor() {
   return ephemeralAncestor;
 }
 
+const CODEX_WRAPPER_TAG_RE = /^<(INSTRUCTIONS|environment_context|permissions instructions|collaboration_mode|turn_aborted|supermemory-(?:context|recall|containers)|cwd|shell|subagents)(?:\s[^>]*)?>/i;
+function isHostInjectedBlock(text) {
+  if (typeof text !== "string") return false;
+  let rest = text.trim();
+  while (rest.length > 0) {
+    const agentsHeader = /^#\s*AGENTS\.md instructions[^\n]*\n+\s*(?=<INSTRUCTIONS(?:\s[^>]*)?>)/i.exec(rest);
+    if (agentsHeader) { rest = rest.slice(agentsHeader[0].length); continue; }
+    const tagMatch = CODEX_WRAPPER_TAG_RE.exec(rest);
+    if (tagMatch) {
+      const closeMatch = new RegExp("</" + tagMatch[1] + "\\s*>", "i").exec(rest.slice(tagMatch[0].length));
+      if (!closeMatch) return false;
+      rest = rest.slice(tagMatch[0].length + closeMatch.index + closeMatch[0].length).trimStart();
+      continue;
+    }
+    const commentOpen = /^<!--\s*BEGIN:[^>]*-->/i.exec(rest);
+    if (commentOpen) {
+      const commentClose = /<!--\s*END:[^>]*-->/i.exec(rest.slice(commentOpen[0].length));
+      if (!commentClose) return false;
+      rest = rest.slice(commentOpen[0].length + commentClose.index + commentClose[0].length).trimStart();
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+function stripQuotedCode(text) {
+  if (typeof text !== "string") return "";
+  return text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`\n]{1,200}`/g, " ");
+}
+function hasPrivateTagRaw(text) {
+  return /<\s*private\b/i.test(stripQuotedCode(text));
+}
 function isPrivateSession(payload = {}) {
   const enabled = value => value === true || value === 1 || /^(true|1|yes|on)$/i.test(String(value));
   const objects = [payload, payload.session, payload.metadata, payload.session_meta].filter(x => x && typeof x === "object");
-  return objects.some(x => optedOut(x.prompt || x.input || "")) || objects.some(x => ["ephemeral", "temporary", "temporary_chat", "is_temporary", "incognito", "private", "privacy_mode"].some(k => enabled(x[k]))) || enabled(process.env.SUPERMEMORY_DISABLED) || hasEphemeralAncestor();
+  return objects.some(x => { const raw = x.prompt || x.input || ""; return optedOut(stripQuotedCode(raw)) || hasPrivateTagRaw(raw); }) || objects.some(x => ["ephemeral", "temporary", "temporary_chat", "is_temporary", "incognito", "private", "privacy_mode"].some(k => enabled(x[k]))) || enabled(process.env.SUPERMEMORY_DISABLED) || hasEphemeralAncestor();
 }
 function optedOut(text) {
   if (typeof text !== "string") return false;
-  return /\b(?:please\s+)?(?:do\s+not|don['�]t|never)\s+(?:remember\b|(?:store|save|capture)\s+(?:this\b(?!\s+(?:file|document|change|edit|code)\b)|(?:our|this|the)\s+(?:chat|conversation|session|message|information|data)\b|(?:it|anything)\s+(?:in|to)\s+(?:your\s+)?memory\b))/i.test(text) || /^\s*(?:(?:this\s+(?:is|(?:chat|conversation)\s+is)|keep\s+this)\s+)?off\s+the\s+record\b/i.test(text);
+  const targetRef = String.raw`(?:(?:a\s+(?:record|copy|note)\s+of|(?:any\s+)?(?:details|notes|facts|parts|excerpts|information|data|context)\s+(?:from|of|in|about)|any\s+of)\s+)?(?:(?:our|this|the)\s+(?:chat|conversation|session|message|thread|above|following|last|next)\b|this\b(?!\s+(?:file|document|change|edit|code)\b)|what\s+(?:I|we)\b|that|it\b|these|those|anything|our\b|my\b|me\b)|(?:(?:our|this|the)\s+)?(?:chat|conversation|session|message|thread)(?:['\u2019]s)?\s+(?:details|notes|facts|information|data|context|content)\b|(?:(?:any|these|those)\s+)?(?:details|information|data)\s*(?:[.!]|$)`;
+  const directDirective = new RegExp(
+    String.raw`(?<!\b(?:I|they|he|she|it|who|which|that|agents?|Hermes|Codex|Claude|it\s+)\s+)\b(?:please\s+)?(?:(?:you|please(?:\s+(?:make|be)\s+sure)?|(?:make|be)\s+sure(?:\s+you)?)\s+(?:to\s+not|not\s+to)|do\s+not|don['\u2019]t|never)\s+(?:(?:remember|record|keep)\s+(?:this\b|${targetRef})|(?:store|save|capture)\s+(?:this\b(?!\s+(?:file|document|change|edit|code)\b)|(?:our|this|the)\s+(?:chat|conversation|session|message|information|data)\b|(?:it|anything)\s+(?:in|to)\s+(?:your\s+)?memory\b|${targetRef}))`,
+    "i"
+  );
+  return directDirective.test(text) || /(?:^|[.!?\n]\s*|\bplease\s+)(?:do\s+not|don['\u2019]t)\s+(?:save|remember|store)\s*(?:[.!]|$)/i.test(text) || /^\s*(?:(?:this\s+(?:is|(?:chat|conversation)\s+is)|keep\s+this)\s+)?off\s+the\s+record\b/i.test(text);
 }
 function excludedArguments(value) {
   if (typeof value === "string") return optedOut(value) || excludedContent(value);
@@ -84,8 +123,8 @@ function privateTranscript(path) {
     return require("node:fs").readFileSync(path, "utf8").split(/\r?\n/).some(line => {
       try { const row = JSON.parse(line); if (row.type === "session_meta" && isPrivateSession(row.payload || row)) return true;
         const payload = row.payload || {};
-        if (row.type === "event_msg" && payload.type === "user_message") return optedOut(payload.message) || /<\s*private\b/i.test(payload.message || "");
-        if (row.type === "response_item" && payload.role === "user") { const text = (payload.content || []).map(x=>x.text||"").join(""); return optedOut(text) || /<\s*private\b/i.test(text); }
+        if (row.type === "event_msg" && payload.type === "user_message") { const raw = payload.message || ""; return optedOut(stripQuotedCode(raw)) || hasPrivateTagRaw(raw); }
+        if (row.type === "response_item" && payload.role === "user") { const parts = Array.isArray(payload.content) ? payload.content : []; return parts.some(x => { const raw = x && typeof x.text === "string" ? x.text : ""; if (!raw || isHostInjectedBlock(raw)) return false; return optedOut(stripQuotedCode(raw)) || hasPrivateTagRaw(raw); }); }
         return false; } catch { return false; }
     });
   } catch { return true; }

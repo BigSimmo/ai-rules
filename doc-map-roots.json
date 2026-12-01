@@ -41,6 +41,26 @@
   ]
  },
  {
+  "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\healthwa",
+  "depth": 0,
+  "owner": "Hermes local (Health WA docs)",
+  "prune": [
+   "archive-20261119",
+   "features2_preview",
+   "gen_py",
+   "lib",
+   "review",
+   "shift_texts",
+   "triage_bundles"
+  ]
+ },
+ {
+  "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\profiles\\joshmail",
+  "depth": 0,
+  "owner": "Hermes local (joshmail profile AGENTS.md)",
+  "prune": []
+ },
+ {
   "path": "C:\\Users\\joshs\\Tools\\OpenClaw\\docs",
   "depth": 3,
   "owner": "OpenClaw (lane E)",
