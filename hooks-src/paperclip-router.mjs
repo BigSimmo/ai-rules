@@ -11,13 +11,15 @@ const SENTINEL = '<paperclip-routing';
 
 const RE = {
   commandPrefix: /^\/(?!paperclip\b)[a-z0-9_-]+/i,
-  optOut: /\b(?:no\s+paperclip|skip\s+paperclip|without\s+paperclip|do\s+not\s+use\s+paperclip|don['’]?t\s+use\s+paperclip)\b/i,
+  optOut: /\b(?:no|skip|without|avoid|never\s+use)\s+paperclip\b|\b(?:do\s+not|don['’]?t|never)\s+(?:use|route|send|put|track|create|open|log)\b[^.!?\n]{0,60}\bpaperclip\b/i,
+  negatedPeer: /\b(?:do\s+not|don['’]?t|never|no\s+need\s+to)\s+(?:ask|tell|have|hand(?:\s+(?:this|it|that))?\s*(?:off|over)|delegate|assign|ping|route|send|coordinate|check\s+with|consult|involve|escalate(?:\s+to)?)\b[^.!?\n]{0,50}\b(?:codex|claude(?:\s+code|-cli)?|hermes(?:\s+cloud|\s+local)?|openclaw(?:\s+cloud|\s+local)?|antigravity|agy|dot|another\s+agent|other\s+agents?|other\s+bots?)\b/i,
   ack: /^(?:ok(?:ay)?|k|yes|yep|yeah|no|nope|thanks|thank\s+you|thx|got\s+it|sounds\s+good|go\s+ahead|proceed|continue|done)[.!?\s]*$/i,
   waHealthOrPhi: /\b(?:wa\s+health|health\.wa\.gov\.au|healthwa|umrn|medicare|ihi\s*(?:number|id|#|:)|patient|clinical\s+note|referral|discharge\s+summary|outlook\s+drafts?)\b/i,
   explicitPaperclip: /\bpaperclip\b|^\/paperclip\b/i,
-  peerActionVerb: /\b(?:ask|tell|have|hand(?:\s+(?:this|it|that))?\s*(?:off|over)|delegate|assign|ping|route|send|coordinate|check\s+with|consult|involve|escalate(?:\s+to)?)\b/i,
+  peerActionVerb: /\b(?:ask|tell|hand(?:\s+(?:this|it|that))?\s*(?:off|over)|delegate|assign|ping|route|send|coordinate|check\s+with|consult|involve|escalate(?:\s+to)?)\b/i,
+  havePeerAct: /\bhave\s+(?:codex|claude(?:\s+code|-cli)?|hermes(?:\s+cloud|\s+local)?|openclaw(?:\s+cloud|\s+local)?|antigravity|agy|dot|another\s+agent|other\s+agents?|other\s+bots?)\s+(?:review|check|audit|investigate|debug|fix|implement|handle|run|test|verify|look\s+at|take\s+(?:a\s+look|over)|work\s+on|draft|write|build|deploy|inspect|triage|do|help)\b/i,
   peerAgentName: /\b(?:codex|claude(?:\s+code|-cli)?|hermes(?:\s+cloud|\s+local)?|openclaw(?:\s+cloud|\s+local)?|antigravity|agy|dot|another\s+agent|other\s+agents?|other\s+bots?)\b/i,
-  multiAgentCue: /\b(?:second\s+opinion|independent\s+review|cross[- ]?agent|multi[- ]?agent|parallel\s+agents?|stuck\s+(?:and\s+need|on\s+this|with\s+this)|need\s+help\s+from\s+(?:another|other)\s+agent)\b/i,
+  multiAgentCue: /\b(?:second\s+opinion|independent\s+review|cross[- ]?agent|multi[- ]?agent|parallel\s+agents?|stuck\s+(?:and\s+need|on\s+this|with\s+this)|need\s+help\s+from\s+(?:another|other)\s+agent|multi[- ]?sessions?|multiple\s+sessions|several\s+sessions|across\s+sessions|long[- ]running)\b/i,
 };
 
 export function evaluateRouting(text, meta = {}) {
@@ -54,11 +56,22 @@ export function evaluateRouting(text, meta = {}) {
   if (RE.explicitPaperclip.test(trimmed)) {
     return { trigger: true, reason: 'trigger:explicit_paperclip' };
   }
-  if (RE.peerActionVerb.test(trimmed) && RE.peerAgentName.test(trimmed)) {
-    return { trigger: true, reason: 'trigger:peer_delegation' };
+  let sawNegatedPeer = false;
+  for (const clause of trimmed.split(/[.!?\n;]+/)) {
+    if (!clause.trim()) continue;
+    if (RE.negatedPeer.test(clause)) {
+      sawNegatedPeer = true;
+      continue;
+    }
+    if ((RE.peerActionVerb.test(clause) && RE.peerAgentName.test(clause)) || RE.havePeerAct.test(clause)) {
+      return { trigger: true, reason: 'trigger:peer_delegation' };
+    }
   }
   if (RE.multiAgentCue.test(trimmed)) {
     return { trigger: true, reason: 'trigger:multi_agent_cue' };
+  }
+  if (sawNegatedPeer) {
+    return { trigger: false, reason: 'skip:explicit_opt_out' };
   }
   return { trigger: false, reason: 'skip:no_cross_agent_signal' };
 }

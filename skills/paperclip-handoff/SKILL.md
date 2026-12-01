@@ -28,7 +28,7 @@ Use the `paperclip` MCP server for short-lived multi-agent execution handoffs un
 
 Paperclip enforces an exclusive checkout lock while an issue is checked out by an agent.
 
-- **Preferred one-command atomic helper (prevents `409 Conflict`):** run alongside or instead of multi-step MCP calls:
+- **Preferred one-command atomic helper (prevents `409 Conflict`):** run instead of multi-step MCP calls:
   ```powershell
   node C:\Users\joshs\.paperclip\scripts\paperclip-handoff.mjs handoff --from <you> --to <peer> --issue <id> --comment "..."
   ```

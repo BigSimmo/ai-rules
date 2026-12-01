@@ -11,6 +11,11 @@ for (const text of [
   '/paperclip list my open tasks',
   'I am stuck and need help from another agent on this timeout',
   'Run parallel agents to audit both services',
+  'Please keep this task alive across sessions',
+  'Track this multi-session migration',
+  'Have Codex review this PR',
+  'Can we have Hermes Cloud check the tunnel?',
+  'Do not ask Codex to work on this. Ask Claude Code instead.',
 ]) {
   const res = evaluateRouting(text, {});
   assert.equal(res.trigger, true, `Expected trigger for: ${text} (got ${res.reason})`);
@@ -23,6 +28,11 @@ for (const text of [
   '/compact',
   'Fix the typo in README.md and run tests',
   'Do not use paperclip for this quick edit',
+  'Do not route this through Paperclip',
+  'Do not ask Codex to work on this',
+  'Do not have Codex review this',
+  "Don't send this to Hermes Cloud",
+  'I have Codex installed but it is not working',
   'What is the capital of Australia?',
 ]) {
   const res = evaluateRouting(text, {});
