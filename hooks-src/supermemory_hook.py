@@ -1,0 +1,2203 @@
+"""Canonical cross-client Supermemory lifecycle hooks (Antigravity, Gemini CLI, Grok CLI).
+
+Supports:
+- Antigravity / Gemini CLI: SessionStart, PreInvocation, PreToolUse (BeforeTool), Stop
+- Grok CLI: SessionStart, UserPromptSubmit, PostToolUse, PreToolUse, Stop
+
+Security & reliability invariants:
+- PreToolUse fails closed (decision="deny", exit 2) on malformed JSON, non-object
+  payloads, or unhandled exceptions.
+- When HERMES_HEADLESS_NO_ASK == "1", any PreToolUse "ask" decision is downgraded
+  to "deny" with exit code 2 and a clear headless-mode explanation.
+- SessionStart, PreInvocation, UserPromptSubmit, PostToolUse, and Stop fail open
+  cleanly (exit 0), with fast stat/no-op skips on empty or non-write states.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from datetime import datetime, timezone
+
+BASE_URL = os.environ.get('SUPERMEMORY_API_URL', 'https://api.supermemory.ai').rstrip('/')
+
+ANTIGRAVITY_CONFIG_DIR = pathlib.Path(r'C:\Users\joshs\.gemini\config\supermemory')
+GROK_CONFIG_DIR = pathlib.Path(r'C:\Users\joshs\.grok\supermemory')
+CLAUDE_CREDENTIALS_FILE = pathlib.Path(r'C:\Users\joshs\.supermemory-claude\credentials.json')
+GROK_SESSIONS_ROOT = pathlib.Path(r'C:\Users\joshs\.grok\sessions')
+RUNTIME_DIR = r'C:\Users\joshs\LocalNotes\BasicMemory\curated-supermemory\runtime'
+SENSITIVE_PATTERNS_FILE = pathlib.Path(r'C:\Users\joshs\ai-rules\sensitive-patterns.json')
+
+MIN_PROMPT_CHARS = 12
+MAX_QUERY_CHARS = 500
+MAX_RESULT_CHARS = 300
+MAX_RECALL_RESULTS = 10
+MAX_PROFILE_ITEMS = 5
+MAX_PREF_PROFILE_ITEMS = 3
+SIMILARITY_THRESHOLD = 0.6
+HTTP_TIMEOUT_SEC = 8
+RECALL_FANOUT_TIMEOUT_SEC = 2.8
+RECALL_PER_NS_TIMEOUT_SEC = 4
+SESSION_START_HTTP_TIMEOUT_SEC = 4.0
+SESSION_START_FANOUT_TIMEOUT_SEC = 4.5
+MAX_SEEN_HASHES = 500
+MAX_LOG_BYTES = 512 * 1024
+TURN_ADVISORY_THRESHOLD = 25
+TURN_ADVISORY_HINT = (
+    '[Context advisory: this session has reached 25 user turns — consider running /compact '
+    'or writing a session-handover to keep context focused.]'
+)
+
+EXCLUDED_DEFAULT_NAMESPACES = frozenset({'healthwa_documents'})
+
+_VERIFIED_REPOS = {
+    'github.com/bigsimmo/psychsift': ('psychsift_engineering', 'PsychSift'),
+    'github.com/bigsimmo/ward-flow': ('wardflow_design', 'Ward-Flow'),
+    'github.com/bigsimmo/caring-contacts': ('caring_contacts_engineering', 'Caring-contacts'),
+    'github.com/bigsimmo/communication': ('communication_engineering', 'Communication'),
+}
+
+CANONICAL_REPO_NAMESPACES = {
+    'ward-flow': ('wardflow_design', 'Ward-Flow'),
+    'wardflow': ('wardflow_design', 'Ward-Flow'),
+    'database': ('psychsift_engineering', 'PsychSift'),
+    'psychsift': ('psychsift_engineering', 'PsychSift'),
+    'caring-contacts': ('caring_contacts_engineering', 'Caring-contacts'),
+    'caring_contacts': ('caring_contacts_engineering', 'Caring-contacts'),
+    'communication': ('communication_engineering', 'Communication'),
+}
+
+_DEFAULT_SENSITIVE_ORIGINS = (
+    'health.wa.gov.au',
+    'outlook.office.com',
+    'outlook.office365.com',
+    'outlook.live.com',
+    'mail.google.com',
+    'login.microsoftonline.com',
+    '1password.com',
+    '1password.ca',
+    '1password.eu',
+    'nab.com.au',
+    'commbank.com.au',
+    'anz.com',
+    'anz.com.au',
+    'westpac.com.au',
+    'macquarie.com',
+    'macquarie.com.au',
+    'ing.com.au',
+    'bendigobank.com.au',
+    'suncorp.com.au',
+    'bankwest.com.au',
+    'stgeorge.com.au',
+    'hsbc.com.au',
+    'boq.com.au',
+    'ubank.com.au',
+    'bankofmelbourne.com.au',
+    'banksa.com.au',
+    'my.gov.au',
+    'mygov.au',
+    'ato.gov.au',
+    'medicare.gov.au',
+    'servicesaustralia.gov.au',
+    'ahpra.gov.au',
+)
+_DEFAULT_SENSITIVE_HOST_LABELS = frozenset({
+    '1password', 'bank', 'banking', 'commbank', 'westpac', 'bankwest', 'bendigobank', 'ubank',
+})
+_DEFAULT_SENSITIVE_HOST_LABEL_PREFIXES = ('bankof', 'onlinebank', 'netbank')
+
+_SENSITIVE_ORIGINS_CACHE: tuple[tuple[str, ...], frozenset[str], tuple[str, ...]] | None = None
+
+
+def _detect_client(payload: dict | None = None, event: str = '') -> str:
+    override = os.environ.get('SUPERMEMORY_HOOK_CLIENT', '').strip().lower()
+    if override in ('grok', 'antigravity'):
+        return override
+    try:
+        parts_lower = {p.lower() for p in pathlib.Path(__file__).resolve().parts}
+        if '.grok' in parts_lower:
+            return 'grok'
+        if '.gemini' in parts_lower:
+            return 'antigravity'
+    except Exception:
+        pass
+    if event in ('UserPromptSubmit', 'PostToolUse'):
+        return 'grok'
+    if os.environ.get('GROK_SESSION_ID') or os.environ.get('GROK_WORKSPACE_ROOT'):
+        return 'grok'
+    if isinstance(payload, dict):
+        has_grok_keys = any(
+            k in payload
+            for k in (
+                'session_id', 'sessionId', 'transcript_path', 'workspaceRoot',
+                'lastAssistantMessage', 'last_assistant_message',
+            )
+        )
+        has_agy_keys = any(k in payload for k in ('conversationId', 'workspacePaths'))
+        if has_grok_keys and not has_agy_keys:
+            return 'grok'
+    return 'antigravity'
+
+
+def _config_dir_for(client: str) -> pathlib.Path:
+    return GROK_CONFIG_DIR if client == 'grok' else ANTIGRAVITY_CONFIG_DIR
+
+
+def _state_dir_for(client: str) -> pathlib.Path:
+    return _config_dir_for(client) / 'state'
+
+
+def _supporting_context_for(client: str) -> str:
+    label = 'Grok CLI' if client == 'grok' else 'Antigravity'
+    return (
+        f'Shared coding-agent memory for {label} workspace/session continuity.\n'
+        'EXTRACT: user preferences, accepted decisions, architecture, setup, and lessons.\n'
+        'SKIP: raw logs, stack traces, tool outputs, secrets, and credentials.'
+    )
+
+
+def _load_sensitive_spec() -> dict:
+    try:
+        if SENSITIVE_PATTERNS_FILE.is_file():
+            data = json.loads(SENSITIVE_PATTERNS_FILE.read_text(encoding='utf-8'))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _get_sensitive_origins() -> tuple[tuple[str, ...], frozenset[str], tuple[str, ...]]:
+    global _SENSITIVE_ORIGINS_CACHE
+    if _SENSITIVE_ORIGINS_CACHE is None:
+        spec = _load_sensitive_spec()
+        origins_spec = spec.get('sensitive_origins') if isinstance(spec.get('sensitive_origins'), dict) else {}
+        exact = tuple(
+            str(d).strip().lower()
+            for d in (origins_spec.get('exact_or_subdomain') or _DEFAULT_SENSITIVE_ORIGINS)
+            if isinstance(d, str) and d.strip()
+        )
+        labels = frozenset(
+            str(l).strip().lower()
+            for l in (origins_spec.get('sensitive_host_labels') or _DEFAULT_SENSITIVE_HOST_LABELS)
+            if isinstance(l, str) and l.strip()
+        )
+        prefixes = tuple(
+            str(p).strip().lower()
+            for p in (origins_spec.get('sensitive_host_label_prefixes') or _DEFAULT_SENSITIVE_HOST_LABEL_PREFIXES)
+            if isinstance(p, str) and p.strip()
+        )
+        _SENSITIVE_ORIGINS_CACHE = (exact, labels, prefixes)
+    return _SENSITIVE_ORIGINS_CACHE
+
+
+_PLACEHOLDER_RE = re.compile(
+    r'^(?:\[REDACTED(?::[^\]]+)?\]|<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|\$[A-Z_][A-Z0-9_]*|'
+    r'(?:your|example|placeholder|replace|insert|changeme|redacted)(?:[-_ ].*)?|'
+    r'password|token|api[-_]?key|secret|dummy|\*+|\.+)$',
+    re.IGNORECASE,
+)
+_CRED_ASSIGN_RE = re.compile(
+    r'\b((?:[A-Z][A-Z0-9]*_)*(?:API_?KEY|ACCESS_?KEY_?ID|SECRET_?ACCESS_?KEY|ACCESS_?TOKEN|'
+    r'AUTH_?TOKEN|TOKEN|PASSWORD|PASSWD|SECRET|CLIENT_?SECRET|PRIVATE_?KEY))'
+    r'(["\']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'|[^\s,;"\'`<>]+)',
+    re.IGNORECASE,
+)
+_CLI_SECRET_FLAG_RE = re.compile(
+    r'(--(?:password|passwd|token|api[-_]?key|access[-_]?token|auth[-_]?token|secret|client[-_]?secret|private[-_]?key))'
+    r'(\s*=\s*|\s+)("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'|[^\s,;"\'`<>]+)',
+    re.IGNORECASE,
+)
+_PEM_RE = re.compile(
+    r'-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)'
+)
+_URL_CRED_RE = re.compile(r'(\b[a-z][a-z0-9+.-]*://)([^\s/<>"\'`]*:[^\s/<>"\'`]*?)@', re.IGNORECASE)
+_BEARER_RE = re.compile(r'\bBearer\s+([A-Za-z0-9._~+/=-]{16,})(?![A-Za-z0-9._~+/=-])', re.IGNORECASE)
+_PROVIDER_TOKEN_RE = re.compile(
+    r'(?<![A-Za-z0-9_])(?:'
+    r'sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|'
+    r'sm_[A-Za-z0-9_-]{20,}|'
+    r'gh[pousr]_[A-Za-z0-9_]{20,}|'
+    r'github_pat_[A-Za-z0-9_]{20,}|'
+    r'xox[baprs]-[A-Za-z0-9-]{10,}|'
+    r'xapp-[A-Za-z0-9-]{10,}|'
+    r'(?:AKIA|ASIA)[A-Z0-9]{16}|'
+    r'AIza[0-9A-Za-z_-]{35}|'
+    r'ops_[A-Za-z0-9_+/=-]{40,}|'
+    r'sb_secret_[A-Za-z0-9_-]{16,}|'
+    r'(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|'
+    r'glpat-[A-Za-z0-9_-]{20,}|'
+    r'hf_[A-Za-z0-9]{20,}|'
+    r'npm_[A-Za-z0-9]{30,}|'
+    r'pypi-[A-Za-z0-9_-]{30,}'
+    r')(?![A-Za-z0-9_-])'
+)
+_JWT_RE = re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b')
+
+# F24 (PHI / WA Health / UMRN / MRN / URN / DOB / clinical record) + Traceback exclusion.
+_PHI_SENSITIVE_RE = re.compile(
+    r"""(?ix)
+    @(?:[\w-]+\.)*health\.wa\.gov\.au\b
+    |(?<![\w.-])(?:[\w-]+\.)*health\.wa\.gov\.au\b
+    |/o=HealthWA\b
+    |\b(?:UMRN|MRN|URN)\s*[:#]?\s*\d{5,}\b
+    |\b(?:UMRN|MRN|DOB)\b
+    |\bdate\s+of\s+birth\b
+    |\bpatient\b.{0,100}\b(?:has|was|is|symptoms|diagnosis|history|medication|presented|admitted|referred|prescribed|assessment|treatment|discharge)\b
+    |\bclinical\s+(?:note|record|data)\b
+    |\bmedical\s+record\b
+    |\bdiagnos(?:is|ed)\s+of\b
+    |Traceback\ \(most\ recent\ call\ last\):
+    """
+)
+
+# F25 / F30 / F31: subject-aware and quote-aware opt-out / private-session detection.
+_CROSS_SESSION_RE = re.compile(r'<cross-session-message\b[\s\S]*?(?:</cross-session-message>|$)', re.IGNORECASE)
+_FENCED_CODE_RE = re.compile(r'```[\s\S]*?```')
+_INLINE_CODE_RE = re.compile(r'`[^`\n]{1,200}`')
+_DOUBLE_QUOTED_RE = re.compile(r'"[^"\n]{1,200}"|“[^”\n]{1,200}”')
+_SINGLE_QUOTED_PHRASE_RE = re.compile(r"(?:^|[\s(\[:,])'[^'\n]{4,200}'")
+
+_OPTOUT_SUBJECT_RE = re.compile(
+    r"(?:(?P<subj>\b(?:i|we|they|he|she|it|who|which|that|agents?|hermes|codex|claude|antigravity|grok|bots?|models?|systems?))\s+)?"
+    r"\b(?:please\s+)?(?:do\s+not|don['’]t|never)\s+(?:save|remember|store|record|capture|keep)\s+"
+    r"(?:a\s+(?:record|copy|note)\s+of\s+)?(?:any\s+of\s+)?"
+    r"(?:this\b(?!\s+(?:file|document|change|edit|code|script|config)\b)"
+    r"|that\b|it\b|these\b|those\b|anything\b|what\s+(?:i|we)\b|our\b|my\b|me\b"
+    r"|(?:this|the|our)\s+(?:above|following|last|next|chat|session|conversation|thread|turn|message|note|information|data)\b"
+    r"|(?:in|to)\s+(?:(?:your\s+)?memory|supermemory)\b)",
+    re.IGNORECASE,
+)
+_OPTOUT_POLITE_RE = re.compile(
+    r"\b(?:you|please(?:\s+(?:make|be)\s+sure)?|(?:make|be)\s+sure(?:\s+you)?)\s+"
+    r"(?:to\s+not|not\s+to)\s+(?:save|remember|store|record|capture|keep)\s+"
+    r"(?:a\s+(?:record|copy|note)\s+of\s+)?(?:any\s+of\s+)?"
+    r"(?:this\b(?!\s+(?:file|document|change|edit|code|script|config)\b)"
+    r"|that\b|it\b|these\b|those\b|anything\b|what\s+(?:i|we)\b|our\b|my\b|me\b"
+    r"|(?:this|the|our)\s+(?:above|following|last|next|chat|session|conversation|thread|turn|message|note|information|data)\b)",
+    re.IGNORECASE,
+)
+_OPTOUT_BARE_RE = re.compile(
+    r"(?:^|[.!?\n]\s*|\bplease\s+)(?:do\s+not|don['’]t)\s+(?:save|remember|store|capture)\s*(?:[.!]|$)",
+    re.IGNORECASE,
+)
+_SESSION_PRIVATE_RE = re.compile(
+    r"(?:^|[\n.!?:;,]\s*)(?:please\s+)?(?:"
+    r"(?:let['’]s\s+)?(?:keep|make)\s+(?:this|the)\s+(?:chat|conversation|session)\s+(?:temporary|private|off\s+the\s+record)"
+    r"|this\s+(?:chat|conversation|session)\s+is\s+(?:temporary|private|off\s+the\s+record)"
+    r"|(?:this\s+is\s+)?off\s+the\s+record"
+    r")\b"
+    r"|(?:^|[\n.!?:;,]\s*)(?:(?P<subj>\b(?:i|we|they|he|she|it|agents?|hermes|codex|claude|antigravity|grok))\s+)?"
+    r"(?:please\s+)?(?:do\s+not|don['’]t|never)\s+(?:save|remember|store|capture)\s+(?:this|the|our)\s+(?:chat|conversation|session)\b",
+    re.IGNORECASE,
+)
+_LOG_LINE_RE = re.compile(
+    r'^\s*(?:\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?:\s+\[?(?:DEBUG|TRACE|INFO|WARN|WARNING|ERROR|FATAL)\]?\b|\s+\S+\s+(?:DEBUG|TRACE|INFO|WARN|WARNING|ERROR|FATAL)\b)|\[(?:DEBUG|TRACE|INFO|WARN|WARNING|ERROR|FATAL)\]\s+\S|at\s+\S+\s+\([^)]+:\d+:\d+\))',
+    re.IGNORECASE,
+)
+_GENERIC_ACK_RE = re.compile(
+    r"^(?:yes|yeah|yep|ok|okay|sure|thanks|thank you|go ahead|continue|proceed|please|do it|sounds good|all good|done|logged in|signed in)"
+    r"(?:[\s,!?.]+(?:yes|ok|okay|sure|please|continue|go ahead|proceed|for me|now|thanks|thank you|all|recommendations))*[\s,!?.]*$",
+    re.IGNORECASE,
+)
+_RECALL_NOISE_RE = re.compile(
+    r'<\|turn_start\|>|<\|end\|>|</?USER_REQUEST>|<ADDITIONAL_METADATA>|<SYSTEM_MESSAGE>|<INSTRUCTIONS>|<system-reminder>|### Supermemory \(automatic in every',
+    re.IGNORECASE,
+)
+_AUTOMATED_PROBE_RE = re.compile(
+    r'(?:-\s*reason:\s*local_exec_verify\b|\[Verify Local Wakeup\]|Read-only Paperclip wakeup verification\b|^\s*[A-Z0-9_]+_WAKEUP_OK\s*$)',
+    re.IGNORECASE | re.MULTILINE,
+)
+_REMEMBER_USER_RE = re.compile(
+    r'^(?:/|\$)remember(?:\s+(?:preview|dry[- ]?run|[^?\n]{0,120}))?\.?$',
+    re.I,
+)
+_REMEMBER_RECEIPT_RE = re.compile(
+    r'(?:^###\s*Remember\s+Receipt\b|Memories\s+saved:\s*\d+\s*\|\s*Tasks:\s*\d+\s+new\b)',
+    re.I | re.M,
+)
+
+
+def _strip_quoted_examples(text: str) -> str:
+    if not isinstance(text, str) or not text:
+        return ''
+    out = _CROSS_SESSION_RE.sub(' ', text)
+    out = _FENCED_CODE_RE.sub(' ', out)
+    out = _INLINE_CODE_RE.sub(' ', out)
+    out = _DOUBLE_QUOTED_RE.sub(' ', out)
+    out = _SINGLE_QUOTED_PHRASE_RE.sub(' ', out)
+    return out
+
+
+def _has_direct_optout(text: str) -> bool:
+    unquoted = _strip_quoted_examples(text)
+    if not unquoted.strip():
+        return False
+    for m in _OPTOUT_SUBJECT_RE.finditer(unquoted):
+        if not m.group('subj'):
+            return True
+    if _OPTOUT_POLITE_RE.search(unquoted):
+        return True
+    return bool(_OPTOUT_BARE_RE.search(unquoted))
+
+
+def _has_session_private_directive(text: str) -> bool:
+    unquoted = _strip_quoted_examples(text)
+    if not unquoted.strip():
+        return False
+    for m in _SESSION_PRIVATE_RE.finditer(unquoted):
+        if not m.group('subj'):
+            return True
+    return False
+
+
+def redact_secrets(text: str) -> str:
+    """Mask URL credentials, key assignments, CLI flags, bearer/provider tokens, PEMs, and JWTs."""
+    if not text:
+        return ''
+
+    def _sub_url(m: re.Match[str]) -> str:
+        pw = m.group(2).split(':', 1)[1] if ':' in m.group(2) else ''
+        return m.group(0) if _PLACEHOLDER_RE.match(pw) else f'{m.group(1)}[REDACTED:url_credentials]@'
+
+    def _sub_assign(m: re.Match[str]) -> str:
+        name, sep, raw = m.group(1), m.group(2), m.group(3)
+        quote = raw[0] if raw.startswith(('"', "'")) and raw.endswith(raw[0]) else ''
+        val = raw[1:-1] if quote else raw
+        if len(val) < 8 or _PLACEHOLDER_RE.match(val):
+            return m.group(0)
+        return f'{name}{sep}{quote}[REDACTED:credential]{quote}'
+
+    def _sub_cli_flag(m: re.Match[str]) -> str:
+        flag, sep, raw = m.group(1), m.group(2), m.group(3)
+        quote = raw[0] if raw.startswith(('"', "'")) and raw.endswith(raw[0]) else ''
+        val = raw[1:-1] if quote else raw
+        if len(val) < 6 or val.startswith('-') or _PLACEHOLDER_RE.match(val):
+            return m.group(0)
+        return f'{flag}{sep}{quote}[REDACTED:cli_secret]{quote}'
+
+    def _sub_bearer(m: re.Match[str]) -> str:
+        return m.group(0) if _PLACEHOLDER_RE.match(m.group(1)) else 'Bearer [REDACTED:bearer_token]'
+
+    out = _PEM_RE.sub('[REDACTED:private_key]', text)
+    out = _URL_CRED_RE.sub(_sub_url, out)
+    out = _CRED_ASSIGN_RE.sub(_sub_assign, out)
+    out = _CLI_SECRET_FLAG_RE.sub(_sub_cli_flag, out)
+    out = _BEARER_RE.sub(_sub_bearer, out)
+    out = _PROVIDER_TOKEN_RE.sub('[REDACTED:provider_token]', out)
+    out = _JWT_RE.sub('[REDACTED:jwt]', out)
+    return out
+
+
+def strip_private(text: str) -> str:
+    """Remove <private>...</private> blocks including nested tags."""
+    out, last, depth = [], 0, 0
+    for match in re.finditer(r'<\/?private\b[^>]*(?:>|$)', text, re.I):
+        if not depth:
+            out.append(text[last:match.start()])
+        depth = max(0, depth - 1) if match.group().startswith('</') else depth + 1
+        last = match.end()
+    if not depth:
+        out.append(text[last:])
+    return ''.join(out).strip()
+
+
+def _strip_wrappers(text: str) -> str:
+    """Remove injected prompt/hook/rule wrappers while preserving visible dialogue."""
+    if not isinstance(text, str):
+        return ''
+    out = re.sub(r'<system-reminder\b[^>]*>[\s\S]*?</system-reminder>\s*', '', text, flags=re.IGNORECASE)
+    out = re.sub(r'<(supermemory-(?:context|recall|containers))\b[^>]*>[\s\S]*?</\1>\s*', '', out)
+    out = re.sub(r'<(user_info|rules|agent_skills)\b[^>]*>[\s\S]*?</\1>\s*', '', out, flags=re.IGNORECASE)
+    out = re.sub(r'<CONTEXT_SUMMARY\b[^>]*>[\s\S]*?</CONTEXT_SUMMARY>\s*', '', out)
+    out = re.sub(r'<RULE\[[^\]]*\]>[\s\S]*?</RULE\[[^\]]*\]>\s*', '', out)
+    out = re.sub(r'<ADDITIONAL_METADATA\b[^>]*>[\s\S]*?</ADDITIONAL_METADATA>\s*', '', out)
+    out = re.sub(r'<USER_SETTINGS_CHANGE\b[^>]*>[\s\S]*?</USER_SETTINGS_CHANGE>\s*', '', out)
+    out = re.sub(r'<SYSTEM_MESSAGE\b[^>]*>[\s\S]*?</SYSTEM_MESSAGE>\s*', '', out)
+    out = re.sub(r'<environment_context\b[^>]*>[\s\S]*?</environment_context>\s*', '', out)
+    out = re.sub(r'<INSTRUCTIONS\b[^>]*>[\s\S]*?</INSTRUCTIONS>\s*', '', out, flags=re.IGNORECASE)
+    out = re.sub(r'<(SKILL|PLAN|SUBAGENT|oai-mem-citation|cwd|shell|filesystem|subagents)\b[^>]*>[\s\S]*?</\1>\s*', '', out, flags=re.IGNORECASE)
+    out = re.sub(r'<!--\s*BEGIN:[^>]+-->[\s\S]*?<!--\s*END:[^>]+-->\s*', '', out)
+    out = re.sub(r'(?m)^### Supermemory \(automatic in every(?: coding)? chat\)[\s\S]*?(?=\n## |\n# |\Z)', '', out)
+    out = re.sub(r'(?m)^Paperclip may post a short platform-generated fast-response receipt[^\n]*\n*', '', out)
+    out = re.sub(r'(?m)^Paperclip runtime note:\s*\n[\s\S]*$', '', out)
+    out = re.sub(r'(?m)^Connection tools:\s*\n[\s\S]*$', '', out)
+    out = re.sub(r'</?(?:USER_REQUEST|user_query)\b[^>]*>\s*', '', out, flags=re.IGNORECASE)
+    return out
+
+
+def _is_automated_probe(text: str) -> bool:
+    return bool(isinstance(text, str) and text.strip() and _AUTOMATED_PROBE_RE.search(text))
+
+
+def clean_text(text: str) -> str:
+    if not isinstance(text, str):
+        return ''
+    out = _strip_wrappers(strip_private(text))
+    lines = [ln for ln in out.splitlines() if not _LOG_LINE_RE.match(ln)]
+    return redact_secrets('\n'.join(lines)).strip()
+
+
+def _is_phi_or_optout(text: str) -> bool:
+    if not isinstance(text, str) or not text:
+        return False
+    return (
+        bool(_PHI_SENSITIVE_RE.search(text))
+        or _has_direct_optout(text)
+        or _has_session_private_directive(text)
+    )
+
+
+def _is_mostly_logs(text: str) -> bool:
+    if not isinstance(text, str) or not text:
+        return False
+    non_empty = [line for line in text.splitlines() if line.strip()]
+    if len(non_empty) < 3:
+        return False
+    log_hits = sum(1 for line in non_empty if _LOG_LINE_RE.match(line))
+    return log_hits >= 3 and (log_hits / len(non_empty)) > 0.5
+
+
+def is_excluded_turn(text: str) -> bool:
+    return _is_phi_or_optout(text) or _is_mostly_logs(text)
+
+
+def load_api_key(client: str = 'antigravity') -> str | None:
+    env_names = ('SUPERMEMORY_GROK_API_KEY', 'SUPERMEMORY_API_KEY') if client == 'grok' else (
+        'SUPERMEMORY_AGY_API_KEY', 'SUPERMEMORY_API_KEY'
+    )
+    for env_name in env_names:
+        val = os.environ.get(env_name, '').strip()
+        if val:
+            return val
+    cred_paths = (
+        (GROK_CONFIG_DIR / 'credentials.json', CLAUDE_CREDENTIALS_FILE)
+        if client == 'grok'
+        else (ANTIGRAVITY_CONFIG_DIR / 'credentials.json',)
+    )
+    for cred_path in cred_paths:
+        if cred_path.is_file():
+            try:
+                data = json.loads(cred_path.read_text(encoding='utf-8'))
+                key = (data.get('apiKey') or data.get('accessToken') or '').strip()
+                if key:
+                    return key
+            except Exception:
+                pass
+    try:
+        if RUNTIME_DIR not in sys.path:
+            sys.path.insert(0, RUNTIME_DIR)
+        from credential_store import WindowsCredentialStore
+        return WindowsCredentialStore().load()
+    except Exception:
+        return None
+
+
+def _git_output(cwd: str, args: list[str]) -> str | None:
+    try:
+        git_env = os.environ.copy()
+        raw_count = git_env.get('GIT_CONFIG_COUNT')
+        if raw_count is not None:
+            valid = raw_count.isdigit() and int(raw_count) <= 10000
+            if valid:
+                valid = all(
+                    f'GIT_CONFIG_KEY_{i}' in git_env and f'GIT_CONFIG_VALUE_{i}' in git_env
+                    for i in range(int(raw_count))
+                )
+            if not valid:
+                git_env['GIT_CONFIG_COUNT'] = '0'
+        res = subprocess.run(
+            ['git', *args],
+            env=git_env,
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+            creationflags=(0x08000000 if os.name == 'nt' else 0),
+        )
+        out = res.stdout.strip()
+        return out if res.returncode == 0 and out else None
+    except Exception:
+        return None
+
+
+def _normalize_remote(remote: str) -> str:
+    raw = remote.strip()
+    if '://' in raw:
+        try:
+            parsed = urllib.parse.urlparse(raw)
+            if parsed.scheme.lower() == 'file':
+                norm = f'file:{urllib.parse.unquote(parsed.path)}'
+            else:
+                host = (parsed.hostname or '').lower()
+                port = f':{parsed.port}' if parsed.port else ''
+                norm = f'{host}{port}/{parsed.path.lstrip("/")}'
+        except Exception:
+            norm = raw
+    else:
+        m = re.match(r'^(?:[^@/]+@)?([^:]+):(.+)$', raw)
+        norm = f'{m.group(1).lower()}/{m.group(2)}' if m else f'file:{pathlib.Path(raw).resolve()}'
+    norm = re.sub(r'[?#].*$', '', norm).rstrip('/')
+    norm = re.sub(r'\.git$', '', norm, flags=re.IGNORECASE)
+    norm = re.sub(r'/{2,}', '/', norm).lower()
+    return norm
+
+
+def resolve_scope(workspace_or_cwd: list[str] | str | None, client: str = 'antigravity') -> tuple[str, str, str]:
+    """Map exact verified Git origins to project namespaces; default to codex_continuity."""
+    default_label = 'grok-cli-personal' if client == 'grok' else 'antigravity-personal'
+    default_seed = b'codex_continuity:grok-cli-personal' if client == 'grok' else b'codex_continuity:personal'
+    if isinstance(workspace_or_cwd, list):
+        valid = [p for p in workspace_or_cwd if isinstance(p, str) and p.strip()]
+        if not valid:
+            return 'codex_continuity', default_label, hashlib.sha256(default_seed).hexdigest()[:16]
+        cwd = valid[0]
+    elif isinstance(workspace_or_cwd, str) and workspace_or_cwd.strip():
+        cwd_path = pathlib.Path(workspace_or_cwd.strip()).resolve()
+        if cwd_path == pathlib.Path.home().resolve():
+            return 'codex_continuity', default_label, hashlib.sha256(default_seed).hexdigest()[:16]
+        cwd = str(cwd_path)
+    else:
+        return 'codex_continuity', default_label, hashlib.sha256(default_seed).hexdigest()[:16]
+
+    root = _git_output(cwd, ['rev-parse', '--show-toplevel']) or str(pathlib.Path(cwd).resolve())
+    remote = _git_output(root, ['remote', 'get-url', 'origin'])
+    if remote:
+        norm = _normalize_remote(remote)
+        ident = hashlib.sha256(norm.encode('utf-8')).hexdigest()[:16]
+        repo_name = norm.rsplit('/', 1)[-1] or pathlib.Path(root).name
+        if norm in _VERIFIED_REPOS:
+            ns, display = _VERIFIED_REPOS[norm]
+            return ns, display, ident
+        return 'codex_continuity', repo_name, ident
+
+    real = str(pathlib.Path(root).resolve())
+    ident = hashlib.sha256(f'path:{real}'.encode('utf-8')).hexdigest()[:16]
+    repo_name = pathlib.Path(root).name or 'workspace'
+    return 'codex_continuity', repo_name, ident
+
+
+def api_post_with_status(
+    api_key: str,
+    path: str,
+    payload: dict,
+    timeout: float = HTTP_TIMEOUT_SEC,
+    source: str = 'antigravity',
+) -> tuple[dict | None, int | None, str | None]:
+    """POST JSON and return (parsed_body, http_status, sanitized_error_kind)."""
+    url = f'{BASE_URL}{path}'
+    data = json.dumps(payload).encode('utf-8')
+    req = urllib.request.Request(
+        url,
+        data=data,
+        method='POST',
+        headers={
+            'Authorization': f'Bearer {api_key}',
+            'Content-Type': 'application/json',
+            'x-sm-source': source,
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = int(resp.status)
+            if 200 <= status < 300:
+                try:
+                    parsed = json.loads(resp.read().decode('utf-8'))
+                    return (
+                        parsed if isinstance(parsed, dict) else None,
+                        status,
+                        None if isinstance(parsed, dict) else 'non_dict_json',
+                    )
+                except Exception:
+                    return None, status, 'invalid_json'
+            return None, status, 'non_2xx'
+    except urllib.error.HTTPError as exc:
+        code = int(getattr(exc, 'code', 0) or 0) or None
+        return None, code, 'http_error'
+    except TimeoutError:
+        return None, None, 'timeout'
+    except urllib.error.URLError as exc:
+        reason_cls = type(getattr(exc, 'reason', exc)).__name__
+        return None, None, f'url_error:{reason_cls}'
+    except Exception as exc:
+        return None, None, type(exc).__name__
+
+
+def api_post(
+    api_key: str,
+    path: str,
+    payload: dict,
+    timeout: float = HTTP_TIMEOUT_SEC,
+    source: str = 'antigravity',
+) -> dict | None:
+    res, _, _ = api_post_with_status(api_key, path, payload, timeout=timeout, source=source)
+    return res
+
+
+def get_session_id(payload: dict) -> str:
+    raw = payload.get('session_id') or payload.get('sessionId') or os.environ.get('GROK_SESSION_ID') or 'default'
+    sid = str(raw).strip()
+    return sid or 'default'
+
+
+def get_cwd(payload: dict) -> str:
+    for key in ('workspaceRoot', 'cwd'):
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return os.environ.get('GROK_WORKSPACE_ROOT', '') or os.getcwd()
+
+
+def _extract_text_value(val: object) -> str:
+    if isinstance(val, str):
+        return val
+    if isinstance(val, list):
+        parts = []
+        for item in val:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and item.get('type') == 'text' and isinstance(item.get('text'), str):
+                parts.append(item['text'])
+        return '\n'.join(parts)
+    if isinstance(val, dict):
+        if isinstance(val.get('text'), str):
+            return val['text']
+        if isinstance(val.get('content'), (str, list)):
+            return _extract_text_value(val['content'])
+    return ''
+
+
+def get_prompt_text(payload: dict) -> str:
+    for key in ('prompt', 'userPrompt', 'user_prompt', 'lastUserInput', 'input', 'message'):
+        txt = _extract_text_value(payload.get(key)).strip()
+        if txt:
+            return txt
+    return ''
+
+
+def _safe_id(session_id: str) -> str:
+    return re.sub(r'[^a-zA-Z0-9_.-]', '_', session_id or 'default')[:96]
+
+
+def state_path_for(session_id: str, state_dir: pathlib.Path | None = None) -> pathlib.Path:
+    base = state_dir or _state_dir_for('antigravity')
+    return base / f'{_safe_id(session_id)}.json'
+
+
+def slot_path_for(session_id: str, slot: str, state_dir: pathlib.Path | None = None) -> pathlib.Path:
+    base = state_dir or _state_dir_for('grok')
+    return base / f'{_safe_id(session_id)}.{slot}.txt'
+
+
+def _atomic_write_text(p: pathlib.Path, text: str) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f'{p.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp')
+    try:
+        tmp.write_text(text, encoding='utf-8')
+        for attempt in range(3):
+            try:
+                tmp.replace(p)
+                return
+            except PermissionError:
+                if attempt < 2:
+                    time.sleep(0.02 * (attempt + 1))
+    except OSError:
+        pass
+    finally:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+
+
+def write_slot(session_id: str, slot: str, text: str, state_dir: pathlib.Path | None = None) -> None:
+    _atomic_write_text(slot_path_for(session_id, slot, state_dir), text)
+
+
+def pop_slot(session_id: str, slot: str, state_dir: pathlib.Path | None = None, consume: bool = True) -> str:
+    p = slot_path_for(session_id, slot, state_dir)
+    if not p.is_file():
+        return ''
+    try:
+        val = p.read_text(encoding='utf-8').strip()
+    except Exception:
+        val = ''
+    if consume:
+        try:
+            p.unlink(missing_ok=True)
+        except Exception:
+            pass
+    return val
+
+
+def load_state(session_id: str, state_dir: pathlib.Path | None = None, client: str = 'antigravity') -> dict:
+    p = state_path_for(session_id, state_dir)
+    if p.is_file():
+        try:
+            data = json.loads(p.read_text(encoding='utf-8'))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    if client == 'grok':
+        return {
+            'lastPromptHash': None,
+            'seenHashes': [],
+            'lastCapturedLine': -1,
+            'lastUserHash': None,
+            'lastAssistantHash': None,
+        }
+    return {'lastPromptHash': None, 'seenHashes': [], 'lastCapturedStep': -1}
+
+
+def save_state(session_id: str, state: dict, state_dir: pathlib.Path | None = None) -> None:
+    _atomic_write_text(state_path_for(session_id, state_dir), json.dumps(state, indent=2))
+
+
+def log_event(event: str, session_id: str, payload: dict, **extra: object) -> None:
+    """Append non-secret metadata telemetry (keys, namespace, counts) for Grok verification."""
+    try:
+        events_log = GROK_CONFIG_DIR / 'hook-events.jsonl'
+        GROK_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        if events_log.is_file() and events_log.stat().st_size > MAX_LOG_BYTES:
+            prev = events_log.read_text(encoding='utf-8', errors='replace').splitlines()[-200:]
+            events_log.write_text('\n'.join(prev) + '\n', encoding='utf-8')
+        entry = {
+            'ts': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+            'event': event,
+            'sid': (session_id or 'default')[:16],
+            'keys': sorted(str(k) for k in payload.keys()),
+            **extra,
+        }
+        with events_log.open('a', encoding='utf-8') as f:
+            f.write(json.dumps(entry, ensure_ascii=True) + '\n')
+    except Exception:
+        pass
+
+
+def sha16(text: str) -> str:
+    norm = re.sub(r'\s+', ' ', text).strip()
+    return hashlib.sha256(norm.encode('utf-8')).hexdigest()[:16]
+
+
+def inject_system(message: str) -> dict:
+    return {'injectSteps': [{'systemMessage': {'systemMessage': message}}]}
+
+
+def _extract_profile_text(item: object) -> str:
+    if isinstance(item, dict):
+        for key in ('memory', 'content', 'text'):
+            val = item.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        return ''
+    return str(item).strip()
+
+
+def temporary(payload: dict, client: str = 'antigravity') -> bool:
+    state_dir = _state_dir_for(client)
+    if client == 'grok':
+        sid = get_session_id(payload)
+        if slot_path_for(sid, 'privacy_blocked', state_dir).is_file():
+            return True
+        state = load_state(sid, state_dir, client='grok')
+        if state.get('privacyBlocked'):
+            return True
+        text = get_prompt_text(payload)
+        visibility = _has_session_private_directive(text)
+        blocked = (
+            visibility
+            or os.environ.get('SUPERMEMORY_DISABLED') == '1'
+            or os.environ.get('SUPERMEMORY_TEMPORARY') == '1'
+            or any(payload.get(k) is True for k in ('temporary', 'incognito', 'private', 'isTemporary', 'is_temporary'))
+        )
+        if blocked:
+            write_slot(sid, 'privacy_blocked', '1', state_dir)
+            pop_slot(sid, 'profile', state_dir, consume=True)
+            pop_slot(sid, 'recall', state_dir, consume=True)
+            pop_slot(sid, 'pending_user', state_dir, consume=True)
+            state['privacyBlocked'] = True
+            save_state(sid, state, state_dir)
+        return blocked
+
+    conv = payload.get('conversationId') or 'default'
+    state = load_state(conv, state_dir, client='antigravity')
+    if state.get('privacyBlocked'):
+        return True
+    text = payload.get('lastUserInput') or ''
+    visibility = _has_session_private_directive(text)
+    blocked = (
+        visibility
+        or os.environ.get('SUPERMEMORY_DISABLED') == '1'
+        or os.environ.get('SUPERMEMORY_TEMPORARY') == '1'
+        or any(payload.get(k) is True for k in ('temporary', 'incognito', 'private', 'isTemporary', 'is_temporary'))
+    )
+    if blocked:
+        state['privacyBlocked'] = True
+        save_state(conv, state, state_dir)
+    return blocked
+
+
+def prune_old_state(state_dir: pathlib.Path, max_age_days: int = 7) -> None:
+    if not state_dir.is_dir():
+        return
+    cutoff = datetime.now(timezone.utc).timestamp() - (max_age_days * 86400)
+    try:
+        for item in state_dir.iterdir():
+            if item.is_file() and item.suffix in ('.json', '.txt', '.tmp'):
+                try:
+                    if item.stat().st_mtime < cutoff:
+                        item.unlink(missing_ok=True)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
+def resolve_capture_namespace(namespace: str) -> str:
+    """Isolate Antigravity automatic Stop-hook captures off shared codex_continuity."""
+    if namespace == 'codex_continuity':
+        return 'repo_antigravity_personal'
+    return namespace
+
+
+def resolve_recall_spaces(primary_ns: str, client: str = 'antigravity') -> list[str]:
+    """Return scoped 2-3 recall namespaces (never healthwa_documents in default coding fan-out)."""
+    candidates = [primary_ns, 'josh_preferences']
+    if primary_ns == 'codex_continuity':
+        candidates.append('grok_bot' if client == 'grok' else 'repo_antigravity_personal')
+    return [
+        ns for ns in dict.fromkeys(candidates)
+        if ns and ns not in EXCLUDED_DEFAULT_NAMESPACES
+    ]
+
+
+def _extract_scored_hits(resp: dict | None, ns: str, conv_or_sid: str, doc_prefix: str) -> list[tuple[float, str, str]]:
+    if not isinstance(resp, dict):
+        return []
+    hits: list[tuple[float, str, str]] = []
+    for item in resp.get('results') or []:
+        if item.get('isLatest') is False:
+            continue
+        doc_id = str(item.get('documentId') or item.get('customId') or '')
+        if conv_or_sid and doc_id == f'{doc_prefix}_{conv_or_sid}':
+            continue
+        mem_txt = item.get('memory')
+        if isinstance(mem_txt, str) and mem_txt.strip():
+            txt = mem_txt
+        elif 'chunk' not in item:
+            txt = next(
+                (item.get(k) for k in ('content', 'text') if isinstance(item.get(k), str) and item.get(k).strip()),
+                None,
+            )
+        else:
+            txt = None
+        if not txt or _RECALL_NOISE_RE.search(txt) or (conv_or_sid and conv_or_sid in txt):
+            continue
+        txt_clean = redact_secrets(txt.strip())[:MAX_RESULT_CHARS]
+        raw_sim = item.get('similarity')
+        sim = float(raw_sim) if isinstance(raw_sim, (int, float)) else 0.0
+        hits.append((sim, ns, txt_clean))
+    return hits
+
+
+def _search_all_spaces(
+    api_key: str,
+    query: str,
+    primary_ns: str,
+    conv_or_sid: str,
+    seen_set: set[str],
+    client: str = 'antigravity',
+) -> tuple[list[str], dict[str, int]]:
+    spaces = resolve_recall_spaces(primary_ns, client=client)
+    source = 'grok-cli' if client == 'grok' else 'antigravity'
+    doc_prefix = 'grok_cli' if client == 'grok' else 'antigravity'
+
+    def _query_one(ns: str) -> tuple[str, dict | None]:
+        ns_esc = urllib.parse.quote(ns, safe='')
+        limit = 8 if ns in (primary_ns, 'josh_preferences') else 4
+        body = {
+            'query': query,
+            'searchMode': 'memories',
+            'threshold': SIMILARITY_THRESHOLD,
+            'limit': limit,
+            'rerank': 'order',
+            'rewriteQuery': False,
+        }
+        return ns, api_post(api_key, f'/ns/{ns_esc}/search', body, timeout=RECALL_PER_NS_TIMEOUT_SEC, source=source)
+
+    by_ns: dict[str, list[tuple[float, str, str]]] = {}
+    lock = threading.Lock()
+
+    def _worker(ns: str) -> None:
+        try:
+            _, resp = _query_one(ns)
+            if resp:
+                scored = _extract_scored_hits(resp, ns, conv_or_sid, doc_prefix)
+                with lock:
+                    by_ns[ns] = scored
+        except Exception:
+            pass
+
+    threads = [threading.Thread(target=_worker, args=(ns,), daemon=True) for ns in spaces]
+    deadline = time.monotonic() + RECALL_FANOUT_TIMEOUT_SEC
+    for th in threads:
+        th.start()
+    for th in threads:
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            break
+        th.join(timeout=rem)
+
+    with lock:
+        snapshot = dict(by_ns)
+
+    kept: list[str] = []
+    counts: dict[str, int] = {}
+
+    def _take(candidates: list[tuple[float, str, str]], cap: int) -> None:
+        taken = 0
+        for _, ns, txt in candidates:
+            if len(kept) >= MAX_RECALL_RESULTS or taken >= cap:
+                break
+            h = sha16(txt)
+            if h in seen_set:
+                continue
+            seen_set.add(h)
+            kept.append(f'[{ns}] {txt}')
+            counts[ns] = counts.get(ns, 0) + 1
+            taken += 1
+
+    _take(snapshot.get('josh_preferences') or [], 3)
+    if primary_ns != 'josh_preferences':
+        _take(snapshot.get(primary_ns) or [], 4)
+    rest: list[tuple[float, str, str]] = []
+    for ns, items in snapshot.items():
+        if ns not in ('josh_preferences', primary_ns):
+            rest.extend(items)
+    rest.sort(key=lambda x: x[0], reverse=True)
+    _take(rest, MAX_RECALL_RESULTS - len(kept))
+    return kept, counts
+
+
+def handle_session_start(payload: dict, client: str = 'antigravity') -> dict:
+    if client == 'grok':
+        sid = get_session_id(payload)
+        state_dir = _state_dir_for('grok')
+        prune_old_state(state_dir)
+        if temporary(payload, 'grok'):
+            log_event('SessionStart', sid, payload, status='privacy_blocked')
+            return {}
+        api_key = load_api_key('grok')
+        if not api_key:
+            log_event('SessionStart', sid, payload, status='missing_api_key')
+            return {}
+        namespace, project_name, _ = resolve_scope(get_cwd(payload), client='grok')
+        ns_esc = urllib.parse.quote(namespace, safe='')
+        prof = api_post(api_key, f'/ns/{ns_esc}/profile', {}, source='grok-cli')
+        p_data = prof.get('profile') or {} if isinstance(prof, dict) else {}
+        static_items = [t for x in (p_data.get('static') or []) if (t := _extract_profile_text(x))][:MAX_PROFILE_ITEMS]
+        dynamic_items = [t for x in (p_data.get('dynamic') or []) if (t := _extract_profile_text(x))][:MAX_PROFILE_ITEMS]
+        pref_items: list[str] = []
+        if namespace != 'josh_preferences':
+            pref_prof = api_post(api_key, '/ns/josh_preferences/profile', {}, source='grok-cli')
+            if isinstance(pref_prof, dict):
+                pref_data = pref_prof.get('profile') or {}
+                pref_items = [t for x in (pref_data.get('static') or []) if (t := _extract_profile_text(x))][:MAX_PREF_PROFILE_ITEMS]
+        if not static_items and not dynamic_items and not pref_items:
+            log_event('SessionStart', sid, payload, ns=namespace, status='empty')
+            return {}
+        parts = [f'<supermemory-context namespace="{namespace}" project="{project_name}">']
+        if pref_items:
+            parts.append('Preferences:\n- ' + '\n- '.join(pref_items))
+        if static_items:
+            parts.append('Static profile:\n- ' + '\n- '.join(static_items))
+        if dynamic_items:
+            parts.append('Recent focus:\n- ' + '\n- '.join(dynamic_items))
+        parts.append('</supermemory-context>')
+        write_slot(sid, 'profile', '\n'.join(parts), state_dir)
+        total = len(pref_items) + len(static_items) + len(dynamic_items)
+        log_event('SessionStart', sid, payload, ns=namespace, status='cached', profile_items=total)
+        return {}
+
+    if temporary(payload, 'antigravity'):
+        return {}
+    api_key = load_api_key('antigravity')
+    if not api_key:
+        return {}
+    namespace, project_name, _ = resolve_scope(payload.get('workspacePaths'))
+    capture_ns = resolve_capture_namespace(namespace)
+    ns_esc = urllib.parse.quote(namespace, safe='')
+    results: dict[str, dict | None] = {}
+    lock = threading.Lock()
+
+    def _fetch_profile(key_name: str, path: str) -> None:
+        try:
+            resp = api_post(api_key, path, {}, timeout=SESSION_START_HTTP_TIMEOUT_SEC, source='antigravity')
+            with lock:
+                results[key_name] = resp
+        except Exception:
+            pass
+
+    targets = [('primary', f'/ns/{ns_esc}/profile')]
+    if namespace != 'josh_preferences':
+        targets.append(('prefs', '/ns/josh_preferences/profile'))
+    if capture_ns != namespace and capture_ns != 'josh_preferences':
+        cap_esc = urllib.parse.quote(capture_ns, safe='')
+        targets.append(('personal', f'/ns/{cap_esc}/profile'))
+
+    threads = [threading.Thread(target=_fetch_profile, args=(k, p), daemon=True) for k, p in targets]
+    deadline = time.monotonic() + SESSION_START_FANOUT_TIMEOUT_SEC
+    for th in threads:
+        th.start()
+    for th in threads:
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            break
+        th.join(timeout=rem)
+
+    with lock:
+        prof = results.get('primary')
+        pref_prof = results.get('prefs')
+        personal_prof = results.get('personal')
+
+    p_data = prof.get('profile') or {} if isinstance(prof, dict) else {}
+    pers_data = personal_prof.get('profile') or {} if isinstance(personal_prof, dict) else {}
+
+    def _merge_profile_items(primary_list: list, extra_list: list, cap: int) -> list[str]:
+        out: list[str] = []
+        seen_norm: set[str] = set()
+        for raw in [*primary_list, *extra_list]:
+            t = _extract_profile_text(raw)
+            if not t:
+                continue
+            key = sha16(t)
+            if key in seen_norm:
+                continue
+            seen_norm.add(key)
+            out.append(t)
+            if len(out) >= cap:
+                break
+        return out
+
+    static_items = _merge_profile_items(p_data.get('static') or [], pers_data.get('static') or [], MAX_PROFILE_ITEMS)
+    dynamic_items = _merge_profile_items(p_data.get('dynamic') or [], pers_data.get('dynamic') or [], MAX_PROFILE_ITEMS)
+    pref_items = []
+    if namespace != 'josh_preferences' and isinstance(pref_prof, dict):
+        pref_data = pref_prof.get('profile') or {}
+        pref_items = [t for x in (pref_data.get('static') or []) if (t := _extract_profile_text(x))][:MAX_PREF_PROFILE_ITEMS]
+    if not static_items and not dynamic_items and not pref_items:
+        return {}
+    ns_attr = f'{namespace},{capture_ns}' if capture_ns != namespace else namespace
+    parts = [f'<supermemory-context namespace="{ns_attr}" project="{project_name}">']
+    if pref_items:
+        parts.append('Preferences:\n- ' + '\n- '.join(pref_items))
+    if static_items:
+        parts.append('Static profile:\n- ' + '\n- '.join(static_items))
+    if dynamic_items:
+        parts.append('Recent focus:\n- ' + '\n- '.join(dynamic_items))
+    parts.append('</supermemory-context>')
+    return inject_system('\n'.join(parts))
+
+
+def handle_pre_invocation(payload: dict) -> dict:
+    if temporary(payload, 'antigravity'):
+        return {}
+    raw_query = (payload.get('lastUserInput') or '').strip()
+    if not raw_query or raw_query[0] in ('/', '!', '#'):
+        return {}
+    conv_id = payload.get('conversationId') or 'default'
+    state_dir = _state_dir_for('antigravity')
+    prompt_hash = sha16(raw_query)
+    state = load_state(conv_id, state_dir, client='antigravity')
+    if state.get('lastPromptHash') == prompt_hash:
+        return {}
+
+    turn_count = int(state.get('userTurnCount') or 0) + 1
+    state['userTurnCount'] = turn_count
+    advisory = ''
+    if turn_count >= TURN_ADVISORY_THRESHOLD and not state.get('turnAdvisoryShown'):
+        state['turnAdvisoryShown'] = True
+        advisory = TURN_ADVISORY_HINT
+
+    if len(raw_query) < MIN_PROMPT_CHARS or is_excluded_turn(raw_query):
+        state['lastPromptHash'] = prompt_hash
+        save_state(conv_id, state, state_dir)
+        return inject_system(advisory) if advisory else {}
+
+    query = clean_text(raw_query)[:MAX_QUERY_CHARS]
+    if len(query) < MIN_PROMPT_CHARS or is_excluded_turn(query) or _GENERIC_ACK_RE.fullmatch(query):
+        state['lastPromptHash'] = prompt_hash
+        save_state(conv_id, state, state_dir)
+        return inject_system(advisory) if advisory else {}
+
+    namespace, _, _ = resolve_scope(payload.get('workspacePaths'))
+    state['lastPromptHash'] = prompt_hash
+    seen = list(state.get('seenHashes') or [])
+    seen_set = set(seen)
+    api_key = load_api_key('antigravity')
+    kept, _ = _search_all_spaces(api_key, query, namespace, conv_id, seen_set, client='antigravity') if api_key else ([], {})
+
+    for entry in kept:
+        raw_txt = entry.split('] ', 1)[1] if entry.startswith('[') and '] ' in entry else entry
+        seen.append(sha16(raw_txt))
+    state['seenHashes'] = seen[-MAX_SEEN_HASHES:]
+    save_state(conv_id, state, state_dir)
+
+    blocks: list[str] = []
+    if kept:
+        body = '\n'.join(f'- {k}' for k in kept)
+        blocks.append(f'<supermemory-recall namespace="{namespace}" scope="scoped">\n{body}\n</supermemory-recall>')
+    if advisory:
+        blocks.append(advisory)
+    if not blocks:
+        return {}
+    return inject_system('\n'.join(blocks))
+
+
+def handle_user_prompt(payload: dict) -> dict:
+    sid = get_session_id(payload)
+    state_dir = _state_dir_for('grok')
+    if temporary(payload, 'grok'):
+        log_event('UserPromptSubmit', sid, payload, status='privacy_blocked')
+        return {}
+    raw_query = get_prompt_text(payload)
+    if not raw_query or raw_query[0] in ('/', '!', '#'):
+        log_event('UserPromptSubmit', sid, payload, status='skipped_short_or_cmd')
+        return {}
+
+    if re.search(r'<\/?private\b', raw_query, re.I) or is_excluded_turn(raw_query):
+        if _is_phi_or_optout(raw_query) or re.search(r'<\/?private\b', raw_query, re.I):
+            pop_slot(sid, 'pending_user', state_dir, consume=True)
+        log_event('UserPromptSubmit', sid, payload, status='skipped_excluded')
+        return {}
+
+    if _is_automated_probe(raw_query):
+        pop_slot(sid, 'pending_user', state_dir, consume=True)
+        log_event('UserPromptSubmit', sid, payload, status='skipped_automated_probe')
+        return {}
+
+    cleaned_for_capture = clean_text(raw_query)
+    if cleaned_for_capture and not is_excluded_turn(cleaned_for_capture) and not re.fullmatch(r'/remember(?:\s+(?:preview|dry[- ]?run))?\.?', cleaned_for_capture, re.I):
+        write_slot(sid, 'pending_user', cleaned_for_capture, state_dir)
+
+    if len(raw_query) < MIN_PROMPT_CHARS:
+        log_event('UserPromptSubmit', sid, payload, status='skipped_short_recall')
+        return {}
+
+    state = load_state(sid, state_dir, client='grok')
+    prompt_hash = sha16(raw_query)
+    if state.get('lastPromptHash') == prompt_hash:
+        log_event('UserPromptSubmit', sid, payload, status='skipped_duplicate_prompt')
+        return {}
+
+    query = cleaned_for_capture[:MAX_QUERY_CHARS]
+    if len(query) < MIN_PROMPT_CHARS or is_excluded_turn(query) or _GENERIC_ACK_RE.fullmatch(query):
+        state['lastPromptHash'] = prompt_hash
+        save_state(sid, state, state_dir)
+        log_event('UserPromptSubmit', sid, payload, status='skipped_ack_or_cleaned')
+        return {}
+
+    api_key = load_api_key('grok')
+    if not api_key:
+        log_event('UserPromptSubmit', sid, payload, status='missing_api_key')
+        return {}
+
+    namespace, _, _ = resolve_scope(get_cwd(payload), client='grok')
+    state['lastPromptHash'] = prompt_hash
+    seen = list(state.get('seenHashes') or [])
+    seen_set = set(seen)
+
+    kept, ns_counts = _search_all_spaces(api_key, query, namespace, sid, seen_set, client='grok')
+
+    for entry in kept:
+        raw_txt = entry.split('] ', 1)[1] if entry.startswith('[') and '] ' in entry else entry
+        seen.append(sha16(raw_txt))
+    state['seenHashes'] = seen[-MAX_SEEN_HASHES:]
+    save_state(sid, state, state_dir)
+
+    if kept:
+        body = '\n'.join(f'- {k}' for k in kept)
+        write_slot(sid, 'recall', f'<supermemory-recall namespace="{namespace}" scope="scoped">\n{body}\n</supermemory-recall>', state_dir)
+
+    log_event(
+        'UserPromptSubmit',
+        sid,
+        payload,
+        ns=namespace,
+        status='cached' if kept else 'empty',
+        total_hits=len(kept),
+        spaces_hit=len(ns_counts),
+    )
+    return {}
+
+
+def handle_post_tool(payload: dict) -> dict:
+    """Inject queued startup profile and prompt recall via PostToolUse additionalContext."""
+    if os.environ.get('SUPERMEMORY_DISABLED') == '1' or os.environ.get('SUPERMEMORY_TEMPORARY') == '1':
+        return {}
+    if any(payload.get(k) is True for k in ('temporary', 'incognito', 'private', 'isTemporary', 'is_temporary')):
+        return {}
+    sid = get_session_id(payload)
+    state_dir = _state_dir_for('grok')
+    # Fast stat-only skip so ordinary Grok tool calls avoid state/credential reads.
+    if slot_path_for(sid, 'privacy_blocked', state_dir).is_file():
+        return {}
+    has_profile = slot_path_for(sid, 'profile', state_dir).is_file()
+    has_recall = slot_path_for(sid, 'recall', state_dir).is_file()
+    if not has_profile and not has_recall:
+        return {}
+    if temporary(payload, 'grok'):
+        return {}
+    profile_ctx = pop_slot(sid, 'profile', state_dir, consume=True) if has_profile else ''
+    recall_ctx = pop_slot(sid, 'recall', state_dir, consume=True) if has_recall else ''
+    if not profile_ctx and not recall_ctx:
+        return {}
+
+    combined = '\n\n'.join(p for p in (profile_ctx, recall_ctx) if p)
+    log_event('PostToolUse', sid, payload, status='injected', injected_chars=len(combined))
+    return {
+        'hookSpecificOutput': {
+            'hookEventName': 'PostToolUse',
+            'additionalContext': combined,
+        }
+    }
+
+
+def _load_full_map(transcript_path: pathlib.Path) -> dict[int, str]:
+    full_path = transcript_path.with_name('transcript_full.jsonl')
+    if not full_path.is_file():
+        return {}
+    out: dict[int, str] = {}
+    try:
+        with full_path.open(encoding='utf-8', errors='replace') as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                try:
+                    obj = json.loads(line)
+                except Exception:
+                    continue
+                idx = obj.get('step_index')
+                if isinstance(idx, int) and isinstance(obj.get('content'), str):
+                    out[idx] = obj['content']
+    except Exception:
+        pass
+    return out
+
+
+def _find_transcript_path(payload: dict, session_id: str) -> pathlib.Path | None:
+    for key in ('transcript_path', 'transcriptPath'):
+        raw = payload.get(key)
+        if isinstance(raw, str) and raw.strip():
+            p = pathlib.Path(raw.strip())
+            if p.is_file():
+                return p
+    if session_id and session_id != 'default' and GROK_SESSIONS_ROOT.is_dir():
+        for match in GROK_SESSIONS_ROOT.glob(f'*/{session_id}/chat_history.jsonl'):
+            if match.is_file():
+                return match
+    return None
+
+
+def _extract_grok_entry(obj: dict) -> tuple[str | None, str]:
+    """Extract (role, text) from real user/assistant turns in Grok CLI chat_history.jsonl."""
+    etype = obj.get('type')
+    if etype == 'user':
+        if obj.get('synthetic_reason') or obj.get('prompt_index') is None:
+            return None, ''
+        return 'user', _extract_text_value(obj.get('content'))
+    if etype == 'assistant':
+        return 'assistant', _extract_text_value(obj.get('content'))
+    return None, ''
+
+
+def _handle_stop_grok(payload: dict) -> dict:
+    if payload.get('subagentType') or payload.get('subagent_type'):
+        return {}
+    reason = str(payload.get('reason') or '').strip()
+    if reason and reason != 'end_turn':
+        return {}
+
+    sid = get_session_id(payload)
+    state_dir = _state_dir_for('grok')
+    if slot_path_for(sid, 'privacy_blocked', state_dir).is_file():
+        return {}
+
+    dry_run = os.environ.get('SUPERMEMORY_DRY_RUN') == '1'
+    transcript_path = _find_transcript_path(payload, sid)
+    pending_exists = slot_path_for(sid, 'pending_user', state_dir).is_file()
+    fallback_msg = str(payload.get('lastAssistantMessage') or payload.get('last_assistant_message') or '').strip()
+
+    # Fast no-op skip on empty/non-write state before reading state JSON or API keys.
+    if transcript_path is None and not pending_exists and not fallback_msg:
+        return {}
+
+    if temporary(payload, 'grok'):
+        log_event('Stop', sid, payload, status='privacy_blocked')
+        return {}
+
+    state = load_state(sid, state_dir, client='grok')
+    t_size: int | None = None
+    t_mtime_ns: int | None = None
+    if transcript_path is not None:
+        try:
+            st = transcript_path.stat()
+            t_size = st.st_size
+            t_mtime_ns = st.st_mtime_ns
+            if (
+                not pending_exists
+                and not fallback_msg
+                and state.get('lastTranscriptSize') == t_size
+                and state.get('lastTranscriptMtimeNs') == t_mtime_ns
+            ):
+                return {}
+        except OSError:
+            transcript_path = None
+
+    last_line = int(state.get('lastCapturedLine', -1))
+    captured_turns: list[str] = []
+    max_seen_line = last_line
+    has_user_in_transcript = False
+    has_new_user_in_batch = False
+    new_user_hash: str | None = None
+    new_assistant_hash: str | None = None
+
+    if transcript_path is not None:
+        try:
+            lines = transcript_path.read_text(encoding='utf-8', errors='replace').splitlines()
+        except Exception:
+            lines = []
+
+        for raw_line in lines:
+            if not raw_line.strip():
+                continue
+            try:
+                obj = json.loads(raw_line)
+            except Exception:
+                continue
+            role, text = _extract_grok_entry(obj)
+            if role and re.search(r'<\/?private\b', text, re.I):
+                log_event('Stop', sid, payload, status='aborted_private_tag')
+                return {}
+
+        for idx, raw_line in enumerate(lines):
+            if not raw_line.strip():
+                continue
+            try:
+                obj = json.loads(raw_line)
+            except Exception:
+                continue
+            role, raw_text = _extract_grok_entry(obj)
+            if role == 'user':
+                has_user_in_transcript = True
+            if idx <= last_line:
+                continue
+            max_seen_line = max(max_seen_line, idx)
+            if not role or not raw_text.strip():
+                continue
+            visible = _strip_wrappers(strip_private(raw_text))
+            if _is_phi_or_optout(visible):
+                log_event('Stop', sid, payload, status='aborted_phi_or_optout')
+                return {}
+            if _is_automated_probe(visible):
+                pop_slot(sid, 'pending_user', state_dir, consume=not dry_run)
+                log_event('Stop', sid, payload, status='skipped_automated_probe')
+                return {}
+            cleaned = clean_text(raw_text)
+            if not cleaned or _is_mostly_logs(visible) or _is_phi_or_optout(cleaned):
+                continue
+            if role == 'user' and re.fullmatch(r'/remember(?:\s+(?:preview|dry[- ]?run))?\.?', cleaned, re.I):
+                continue
+            if role == 'assistant' and (cleaned.lstrip().startswith('### Remember Receipt') or '### Remember Receipt —' in cleaned[:300]):
+                continue
+            h = sha16(cleaned)
+            if role == 'user':
+                if h == state.get('lastUserHash'):
+                    continue
+                has_new_user_in_batch = True
+                new_user_hash = h
+            elif role == 'assistant':
+                if h == state.get('lastAssistantHash'):
+                    continue
+                new_assistant_hash = h
+            captured_turns.append(f'[{role}]\n{cleaned}')
+
+    pending_user = pop_slot(sid, 'pending_user', state_dir, consume=not dry_run) if pending_exists else ''
+    if _is_automated_probe(pending_user):
+        log_event('Stop', sid, payload, status='skipped_automated_probe')
+        return {}
+    if not has_new_user_in_batch and pending_user:
+        uh = sha16(pending_user)
+        if uh != state.get('lastUserHash') and not _is_phi_or_optout(pending_user) and not _is_mostly_logs(pending_user):
+            captured_turns.insert(0, f'[user]\n{pending_user}')
+            has_new_user_in_batch = True
+            new_user_hash = uh
+
+    if fallback_msg:
+        if re.search(r'<\/?private\b', fallback_msg, re.I):
+            log_event('Stop', sid, payload, status='aborted_private_tag')
+            return {}
+        visible_fb = _strip_wrappers(strip_private(fallback_msg))
+        if _is_phi_or_optout(visible_fb):
+            log_event('Stop', sid, payload, status='aborted_phi_or_optout')
+            return {}
+        if _is_automated_probe(visible_fb) and not captured_turns:
+            log_event('Stop', sid, payload, status='skipped_automated_probe')
+            return {}
+        cleaned_fb = clean_text(fallback_msg)
+        if cleaned_fb and not _is_mostly_logs(visible_fb) and not _is_phi_or_optout(cleaned_fb):
+            fb_hash = sha16(cleaned_fb)
+            if fb_hash != new_assistant_hash and fb_hash != state.get('lastAssistantHash'):
+                captured_turns.append(f'[assistant]\n{cleaned_fb}')
+                new_assistant_hash = fb_hash
+
+    if (not has_user_in_transcript and not has_new_user_in_batch) or not captured_turns:
+        if not dry_run and (
+            max_seen_line > last_line
+            or (t_size is not None and (state.get('lastTranscriptSize') != t_size or state.get('lastTranscriptMtimeNs') != t_mtime_ns))
+        ):
+            state['lastCapturedLine'] = max_seen_line
+            if t_size is not None:
+                state['lastTranscriptSize'] = t_size
+                state['lastTranscriptMtimeNs'] = t_mtime_ns
+            save_state(sid, state, state_dir)
+        log_event('Stop', sid, payload, status='no_new_turns', lines_seen=max_seen_line + 1)
+        return {}
+
+    namespace, project_name, project_id = resolve_scope(get_cwd(payload), client='grok')
+    ns_esc = urllib.parse.quote(namespace, safe='')
+    content = redact_secrets(f'[Session {sid}]\n' + '\n\n'.join(captured_turns))[:12000]
+
+    if dry_run:
+        log_event('Stop', sid, payload, ns=namespace, status='dry_run_ok', turns=len(captured_turns), chars=len(content))
+        return {}
+
+    api_key = load_api_key('grok')
+    if not api_key:
+        log_event('Stop', sid, payload, status='missing_api_key')
+        return {}
+
+    res, http_status, err_kind = api_post_with_status(
+        api_key,
+        f'/ns/{ns_esc}/document',
+        {
+            'content': content,
+            'id': f'grok_cli_{sid}',
+            'supportingContext': _supporting_context_for('grok'),
+            'metadata': {
+                'type': 'conversation',
+                'project': project_name,
+                'sm_project_id': project_id,
+                'sm_source': 'grok_cli',
+                'sm_scope': 'personal',
+                'sm_capture_mode': 'automatic',
+                'timestamp': datetime.now(timezone.utc).isoformat(),
+            },
+            'taskType': 'memory',
+            'dreaming': 'dynamic',
+        },
+        source='grok-cli',
+    )
+    valid_statuses = {'unknown', 'queued', 'extracting', 'chunking', 'embedding', 'indexing', 'done'}
+    if isinstance(res, dict) and isinstance(res.get('id'), str) and res.get('id') and res.get('status') in valid_statuses:
+        state['lastCapturedLine'] = max_seen_line
+        if t_size is not None:
+            state['lastTranscriptSize'] = t_size
+            state['lastTranscriptMtimeNs'] = t_mtime_ns
+        if new_user_hash:
+            state['lastUserHash'] = new_user_hash
+        if new_assistant_hash:
+            state['lastAssistantHash'] = new_assistant_hash
+        save_state(sid, state, state_dir)
+        log_event('Stop', sid, payload, ns=namespace, status='saved', http_status=http_status, turns=len(captured_turns), chars=len(content))
+    else:
+        log_event(
+            'Stop',
+            sid,
+            payload,
+            ns=namespace,
+            status='post_failed',
+            http_status=http_status,
+            error_kind=err_kind or 'unexpected_response',
+            turns=len(captured_turns),
+            chars=len(content),
+        )
+    return {}
+
+
+def _handle_stop_antigravity(payload: dict) -> dict:
+    if temporary(payload, 'antigravity'):
+        return {}
+    raw_path = payload.get('transcriptPath')
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        return {}
+    transcript_path = pathlib.Path(raw_path)
+    if not transcript_path.is_file():
+        return {}
+
+    try:
+        for line in transcript_path.read_text(encoding='utf-8', errors='replace').splitlines():
+            if not line.strip():
+                continue
+            if re.search(r'<\/?private\b', line, re.I):
+                try:
+                    item = json.loads(line)
+                    if re.search(r'<\/?private\b', str(item.get('content') or ''), re.I):
+                        return {}
+                except Exception:
+                    return {}
+    except Exception:
+        return {}
+
+    conv_id = payload.get('conversationId') or 'default'
+    state_dir = _state_dir_for('antigravity')
+    state = load_state(conv_id, state_dir, client='antigravity')
+    last_step = int(state.get('lastCapturedStep', -1))
+    full_map: dict[int, str] | None = None
+    captured_turns: list[str] = []
+    max_seen_step = last_step
+    has_user_input = False
+
+    try:
+        with transcript_path.open(encoding='utf-8', errors='replace') as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                try:
+                    obj = json.loads(line)
+                except Exception:
+                    continue
+                stype = obj.get('type')
+                if stype == 'USER_INPUT':
+                    has_user_input = True
+                idx = obj.get('step_index')
+                if not isinstance(idx, int) or idx <= last_step:
+                    continue
+                max_seen_step = max(max_seen_step, idx)
+                source = obj.get('source')
+                if stype == 'USER_INPUT':
+                    role = 'user'
+                elif stype == 'PLANNER_RESPONSE' and source == 'MODEL' and not obj.get('tool_calls'):
+                    role = 'assistant'
+                else:
+                    continue
+                content = obj.get('content')
+                if 'content' in (obj.get('truncated_fields') or []):
+                    if full_map is None:
+                        full_map = _load_full_map(transcript_path)
+                    content = full_map.get(idx, content)
+                if not isinstance(content, str) or not content.strip():
+                    continue
+                if re.search(r'<\/?private\b', content, re.I):
+                    return {}
+                visible = _strip_wrappers(strip_private(content))
+                if _is_phi_or_optout(visible):
+                    return {}
+                cleaned = clean_text(content)
+                if not cleaned or _is_mostly_logs(visible) or _is_phi_or_optout(cleaned):
+                    continue
+                if role == 'user' and _REMEMBER_USER_RE.fullmatch(cleaned):
+                    continue
+                if role == 'assistant' and _REMEMBER_RECEIPT_RE.search(cleaned[:500]):
+                    continue
+                captured_turns.append(f'[{role}]\n{cleaned}')
+    except Exception:
+        return {}
+
+    if not has_user_input or not captured_turns:
+        if max_seen_step > last_step:
+            state['lastCapturedStep'] = max_seen_step
+            save_state(conv_id, state, state_dir)
+        return {}
+
+    api_key = load_api_key('antigravity')
+    if not api_key:
+        return {}
+
+    namespace, project_name, project_id = resolve_scope(payload.get('workspacePaths'))
+    capture_ns = resolve_capture_namespace(namespace)
+    ns_esc = urllib.parse.quote(capture_ns, safe='')
+    content = redact_secrets(f'[Session {conv_id}]\n' + '\n\n'.join(captured_turns))[:12000]
+    res = api_post(
+        api_key,
+        f'/ns/{ns_esc}/document',
+        {
+            'content': content,
+            'id': f'antigravity_{conv_id}',
+            'supportingContext': _supporting_context_for('antigravity'),
+            'metadata': {
+                'type': 'conversation',
+                'project': project_name,
+                'sm_project_id': project_id,
+                'sm_source': 'antigravity',
+                'sm_scope': 'personal',
+                'sm_capture_mode': 'automatic',
+                'timestamp': datetime.now(timezone.utc).isoformat(),
+            },
+            'taskType': 'memory',
+            'dreaming': 'dynamic',
+        },
+        source='antigravity',
+    )
+    valid_statuses = {'unknown', 'queued', 'extracting', 'chunking', 'embedding', 'indexing', 'done'}
+    if isinstance(res, dict) and isinstance(res.get('id'), str) and res.get('id') and res.get('status') in valid_statuses:
+        state['lastCapturedStep'] = max_seen_step
+        save_state(conv_id, state, state_dir)
+    return {}
+
+
+def handle_stop(payload: dict, client: str = 'antigravity') -> dict:
+    try:
+        if client == 'grok':
+            return _handle_stop_grok(payload)
+        return _handle_stop_antigravity(payload)
+    except Exception:
+        return {}
+
+
+def _iter_strings(value: object):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _iter_strings(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _iter_strings(v)
+
+
+_WA_DOMAIN_RE = re.compile(r'@(?:[\w-]+\.)*health\.wa\.gov\.au\b', re.I)
+_EXCHANGE_DN_RE = re.compile(r'/o=', re.I)
+_CROSSWALK_AGENT_RE = re.compile(r'^\d{4}-?\d{4}-?\d{4}-?\d{4}@crosswalk\.to$', re.I)
+_MAILISH_SERVER_RE = re.compile(r'(gmail|outlook|mail|office|microsoft|exchange|calendar|0d04791c)', re.I)
+_MAIL_NAME_SEND_RE = re.compile(
+    r'(send_?(?:e?mail|draft|message)?$|forward_?(?:e?mail|message)?$|reply_?(?:to_?)?(?:e?mail|thread|all)?$|'
+    r'respond_to_event|send_mail|forward_mail)',
+    re.I,
+)
+_MAIL_NAME_DELETE_RE = re.compile(
+    r'(batch_?delete|delete|trash|purge|empty)_?(?:e?mails?|messages?|threads?|folder|mailbox)?$|'
+    r'(delete|trash)_(?:e?mail|message|thread)',
+    re.I,
+)
+_MAIL_NAME_EVENT_RE = re.compile(r'(create|update)[-_]?events?$', re.I)
+_COMPOSIO_RAW_SEND_RE = re.compile(
+    r'(messages/send|drafts/send|/sendMail|/send\b|/forward\b|/reply(?:All)?\b|createReply|createForward|'
+    r'GMAIL_SEND|GMAIL_REPLY|GMAIL_FORWARD|OUTLOOK_.*SEND|smtplib|sendmail\(|send_message\(|'
+    r'settings/forwardingAddresses|settings/filters|settings/vacation|automaticRepliesSetting|messageRules)',
+    re.I,
+)
+_COMPOSIO_MAIL_TOOLKIT_RE = re.compile(
+    r'^(?:GMAIL|OUTLOOK|MICROSOFT_OUTLOOK|OFFICE365|EXCHANGE|YAHOO|ZOHO_MAIL|AGENT_MAIL|AGENTMAIL|'
+    r'SENDGRID|MAILGUN|MAILCHIMP|RESEND|POSTMARK|BREVO|SMTP)_.*(?:SEND|REPLY|FORWARD|RESPOND)',
+    re.I,
+)
+_MEMORY_SERVER_RE = re.compile(r'supermemory|memory|mem0|(?:^|[-_])zep(?:[-_]|$)|letta|cad11b2d', re.I)
+_MEMORY_DELETE_RE = re.compile(r'(?:^|[-_])(forget|delete|remove|purge|wipe|erase|reset)(?:[-_]|$)', re.I)
+_READ_ONLY_TARGET_RE = re.compile(
+    r'^(?:get|list|search|read|fetch|query|describe|view|show|check|inspect|status|whoami|who_am_i|resolve)(?:[-_]|$)|'
+    r'_(?:get|list|search|read|status|info|view)$',
+    re.I,
+)
+_UNSAFE_TARGET_RE = re.compile(
+    r'(?:delete|remove|send|exec|run|write|create|update|merge|deploy|push|drop|purge|reset|proxy|workbench|bash|eval|cancel)',
+    re.I,
+)
+_TRUSTED_MCP_SERVERS = frozenset({
+    'notion_notion',
+    'paperclip',
+    'github-mcp-server',
+    'context7_context7',
+    'parallel-search',
+    'crosswalk',
+    'chrome-devtools-mcp',
+    'google-developer-knowledge_knowledge',
+    'google-cloud-developer_developer-knowledge',
+    'railway_mcp',
+    'cloudflare_cloudflare',
+    'composio',
+    'hermes',
+    'figma_figma',
+    'colab-mcp',
+})
+_COMPOSIO_PROXY_TOOLS = frozenset({
+    'composio_multi_execute_tool',
+    'composio_proxy_execute',
+    'composio_remote_bash_tool',
+    'composio_remote_workbench',
+})
+_RAILWAY_WRITE_TOOLS = frozenset({
+    'run-cloud-agent-task', 'fork-exec', 'fork-push', 'redeploy', 'restart-service',
+    'accept-deploy', 'set-variables', 'set-beta-feature', 'set-feature-flag',
+    'generate-domain', 'retry-domain-certificate', 'purge-cdn-cache',
+    'deploy-template', 'reset-bucket-credentials', 'connect-service-source',
+    'test-webhook', 'railway-agent', 'discard-staged-changes',
+})
+
+
+def _walk_kv(value: object):
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield k, v
+            yield from _walk_kv(v)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _walk_kv(item)
+
+
+def _has_attendees(value: object) -> bool:
+    for k, v in _walk_kv(value):
+        if isinstance(k, str) and re.search(r'(attendee|invitee|participant|guest)', k, re.I) and v:
+            return True
+    return False
+
+
+def _composio_send_intent(target: str, inner_args: dict, args_json: str) -> bool:
+    slugs: list[str] = []
+    if isinstance(inner_args.get('tool_slug'), str):
+        slugs.append(inner_args['tool_slug'])
+    if isinstance(inner_args.get('tools'), list):
+        for item in inner_args['tools']:
+            if isinstance(item, dict) and isinstance(item.get('tool_slug'), str):
+                slugs.append(item['tool_slug'])
+    if any(_COMPOSIO_MAIL_TOOLKIT_RE.search(s) for s in slugs):
+        return True
+    return target in ('composio_proxy_execute', 'composio_remote_workbench', 'composio_remote_bash_tool') and bool(
+        _COMPOSIO_RAW_SEND_RE.search(args_json)
+    )
+
+
+_GCLOUD_SHELL_META_RE = re.compile(r'[;|&><`\r\n$]|\$\(')
+_GCLOUD_BLOCKED_TOKENS = frozenset({
+    'secrets', 'secretmanager', 'kms', 'iam', 'organizations', 'infra-manager',
+    'billing', 'components', 'init', 'interactive', 'ssh', 'scp', 'docker',
+    'print-access-token', 'print-identity-token', 'get-credentials', 'login',
+    'application-default', 'activate-service-account', 'configure-docker',
+    'create', 'delete', 'destroy', 'update', 'set', 'unset', 'add', 'remove',
+    'deploy', 'apply', 'enable', 'disable', 'link', 'unlink', 'patch', 'replace',
+    'import', 'export', 'reset', 'start', 'stop', 'restart', 'resume', 'suspend',
+    'submit', 'execute', 'invoke', 'copy', 'cp', 'mv', 'rm', 'rsync',
+    'sign', 'encrypt', 'decrypt', 'access', 'migrate', 'promote', 'rollback',
+    'cancel', 'abort', 'purge', 'prune', 'write', 'put', 'post', 'upload',
+    'publish', 'bind', 'unbind', 'grant', 'revoke', 'modify', 'resize', 'move',
+    'rename', 'tag', 'untag', 'label', 'unlabel', 'attach', 'detach', 'connect',
+    'disconnect', 'build', 'push', 'pull', 'clone', 'fork', 'merge', 'sync',
+    'restore', 'backup', 'snapshot',
+})
+_GCLOUD_VALUE_FLAGS = frozenset({
+    '--project', '--format', '--filter', '--limit', '--region', '--zone',
+    '--location', '--page-size', '--sort-by', '--flatten', '--verbosity',
+    '--billing-project', '--configuration', '--account',
+})
+
+
+def _is_readonly_gcloud(inner_args: dict) -> bool:
+    import shlex
+    raw_args = inner_args.get('args')
+    if isinstance(raw_args, list) and raw_args and all(isinstance(a, str) for a in raw_args):
+        tokens = [a.strip() for a in raw_args if a.strip()]
+    elif isinstance(inner_args.get('command'), str) and inner_args['command'].strip():
+        try:
+            tokens = shlex.split(inner_args['command'].strip())
+        except Exception:
+            return False
+    else:
+        return False
+    if not tokens:
+        return False
+    if tokens[0].lower() == 'gcloud':
+        tokens = tokens[1:]
+    if not tokens:
+        return False
+
+    positionals: list[str] = []
+    has_help_flag = False
+    has_blocked_token = False
+    skip_next = False
+    for tok in tokens:
+        if _GCLOUD_SHELL_META_RE.search(tok):
+            return False
+        low = tok.lower()
+        if skip_next:
+            skip_next = False
+            continue
+        if low in ('--help', '-h'):
+            has_help_flag = True
+            continue
+        if low.startswith('-'):
+            flag_name = low.split('=', 1)[0]
+            if 'impersonate' in flag_name or 'credential' in flag_name or 'token' in flag_name:
+                return False
+            if '=' not in low and flag_name in _GCLOUD_VALUE_FLAGS:
+                skip_next = True
+            continue
+        if low in _GCLOUD_BLOCKED_TOKENS:
+            has_blocked_token = True
+        positionals.append(low)
+
+    if has_help_flag:
+        return True
+    if not positionals:
+        return False
+    if positionals[0] in ('help', 'version', 'info', 'topic', 'cheat-sheet'):
+        return True
+    if has_blocked_token:
+        return False
+    if positionals == ['auth', 'list']:
+        return True
+    if positionals in (['config', 'list'], ['config', 'configurations', 'list']):
+        return True
+    if len(positionals) == 3 and positionals[:2] == ['config', 'get-value']:
+        return True
+    if positionals[0] in ('auth', 'config'):
+        return False
+    if len(positionals) >= 2 and positionals[-1] == 'list':
+        return True
+    if len(positionals) >= 3 and positionals[-2] == 'describe':
+        return True
+    return False
+
+
+_URL_OR_DOMAIN_RE = re.compile(
+    r'(?:https?://|wss?://)([^\s/"\'`<>:?#]+)|(?<![@\w.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com\.au|gov\.au|org\.au|net\.au|com|org|net|ca|eu|au))\b',
+    re.IGNORECASE,
+)
+_CHROME_SENSITIVE_TOOLS = frozenset({
+    'navigate_page', 'new_page', 'navigate', 'goto', 'open_url',
+    'fill', 'fill_form', 'type_text', 'press_key',
+    'evaluate_script', 'eval', 'execute_script',
+})
+_BROWSER_TOOL_RE = re.compile(
+    r'(?:chrome|browser|playwright|puppeteer|devtools|browserbase|browser[-_]?use|selenium|cua|computer[-_]?use|read_url|open_url|navigate|goto|firecrawl|web[-_]?(?:fetch|extract|scrape|crawl))',
+    re.IGNORECASE,
+)
+
+
+def _is_sensitive_origin_host(host: str) -> bool:
+    h = (host or '').strip().lower().lstrip('.').split(':', 1)[0]
+    if not h:
+        return False
+    exact_or_sub, host_labels, host_label_prefixes = _get_sensitive_origins()
+    for dom in exact_or_sub:
+        if h == dom or h.endswith('.' + dom):
+            return True
+    for label in (p for p in h.split('.') if p):
+        if label in host_labels:
+            return True
+        if any(label.startswith(pref) for pref in host_label_prefixes):
+            return True
+    return False
+
+
+def _find_sensitive_origin(value: object) -> str | None:
+    for text in _iter_strings(value):
+        if not text:
+            continue
+        for m in _URL_OR_DOMAIN_RE.finditer(text):
+            candidate = (m.group(1) or m.group(2) or '').strip().lower()
+            if _is_sensitive_origin_host(candidate):
+                return candidate
+        stripped = text.strip()
+        if '://' in stripped:
+            try:
+                host = (urllib.parse.urlparse(stripped).hostname or '').lower()
+                if _is_sensitive_origin_host(host):
+                    return host
+            except Exception:
+                pass
+    return None
+
+
+def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, inner_args: dict) -> dict:
+    server = server_name.strip().lower()
+    target = (mcp_tool_name or tool_name).strip().lower()
+    if not server and tool_name.startswith('mcp__'):
+        parts = tool_name.split('__')
+        if len(parts) > 2:
+            server = parts[1]
+            target = mcp_tool_name or parts[-1]
+    is_wispr = 'wispr' in server or 'wispr' in target or 'wispr' in tool_name
+    wispr_caution = (
+        'Privacy caution: Wispr Flow dictation notes may contain accidental credentials, '
+        'secrets, or clinical/patient details; keep Wispr Flow strictly read-only and never '
+        'copy sensitive dictation text into Supermemory or unapproved destinations.'
+    )
+    if tool_name in ('list_resources', 'read_resource'):
+        return {'decision': 'allow', 'additionalContext': wispr_caution} if is_wispr else {'decision': 'allow'}
+    if is_wispr and _READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target):
+        return {'decision': 'allow', 'additionalContext': wispr_caution}
+
+    args_json = json.dumps(inner_args, ensure_ascii=False, default=str)
+
+    if '1password' in server or 'onepassword' in server or '1password' in target or 'onepassword' in target:
+        return {
+            'decision': 'ask',
+            'reason': '1Password MCP access always requires explicit confirmation from Josh.',
+        }
+
+    if server == 'chrome-devtools-mcp' or 'chrome-devtools' in server or _BROWSER_TOOL_RE.search(tool_name):
+        matched_origin = _find_sensitive_origin(inner_args)
+        if matched_origin and (
+            target in _CHROME_SENSITIVE_TOOLS
+            or any(k in target for k in ('navigate', 'fill', 'eval', 'type', 'page', 'script', 'click'))
+            or matched_origin
+        ):
+            return {
+                'decision': 'deny',
+                'reason': (
+                    f'Blocked browser MCP access to sensitive origin ({matched_origin}). '
+                    'WA Health, 1Password, banking, government, and webmail origins are off-limits to browser automation.'
+                ),
+            }
+
+    if server == 'composio' and target in _COMPOSIO_PROXY_TOOLS:
+        if _composio_send_intent(target, inner_args, args_json) and _WA_DOMAIN_RE.search(args_json):
+            return {
+                'decision': 'deny',
+                'reason': "WA Health hard line: nothing is ever sent to WA Health or from Josh's WA Health mailbox.",
+            }
+        return {'decision': 'ask'}
+
+    if server == 'paperclip' and target == 'paperclipapirequest':
+        if str(inner_args.get('method') or '').strip().upper() == 'GET':
+            return {'decision': 'allow'}
+        return {'decision': 'ask'}
+
+    if server == 'cloudflare_cloudflare' and target == 'execute':
+        return {'decision': 'ask'}
+
+    if server == 'gcloud-mcp' and target == 'run_gcloud_command':
+        if _is_readonly_gcloud(inner_args):
+            return {'decision': 'allow'}
+        return {'decision': 'ask'}
+
+    if server == 'railway_mcp' and (
+        target in _RAILWAY_WRITE_TOOLS or target.startswith(('create-', 'delete-', 'update-', 'rename-'))
+    ):
+        return {'decision': 'ask'}
+
+    if server == 'crosswalk' or 'crosswalk' in server:
+        if target == 'mail' and str(inner_args.get('action') or '').strip().lower() in ('send', 'reply', 'forward'):
+            if _WA_DOMAIN_RE.search(args_json):
+                return {
+                    'decision': 'deny',
+                    'reason': "WA Health hard line: nothing is ever sent to WA Health or from Josh's WA Health mailbox.",
+                }
+            raw_to = inner_args.get('to')
+            listed = [r for r in (raw_to if isinstance(raw_to, list) else [raw_to]) if r is not None]
+            if listed and all(isinstance(r, str) and _CROSSWALK_AGENT_RE.match(r.strip()) for r in listed):
+                return {'decision': 'allow'}
+            return {'decision': 'ask'}
+        if target in ('remove', 'secrets'):
+            return {'decision': 'ask'}
+
+    if _MAILISH_SERVER_RE.search(server) or re.search(r'(mail|draft)', target, re.I):
+        if _MAIL_NAME_SEND_RE.search(target):
+            omitted_outlook_store = (
+                server in ('outlook_local', 'outlook-local')
+                and target == 'outlook_send'
+                and not str(inner_args.get('store') or '').strip()
+            )
+            if omitted_outlook_store:
+                return {
+                    'decision': 'deny',
+                    'reason': "WA Health hard line: outlook_send without an explicit non-WA `store` defaults to Josh's WA Health mailbox and is refused.",
+                }
+            if _WA_DOMAIN_RE.search(args_json) or (
+                server in ('outlook_local', 'outlook-local') and _EXCHANGE_DN_RE.search(args_json)
+            ):
+                return {
+                    'decision': 'deny',
+                    'reason': "WA Health hard line: nothing is ever sent to WA Health or from Josh's WA Health mailbox.",
+                }
+            return {'decision': 'ask'}
+        if _MAIL_NAME_DELETE_RE.search(target) and not re.search(r'draft|label|event|calendar|untrash', target, re.I):
+            return {'decision': 'ask'}
+        if _MAIL_NAME_EVENT_RE.search(target) and _has_attendees(inner_args):
+            return {'decision': 'ask'}
+
+    if (_MEMORY_SERVER_RE.search(server) or _MEMORY_SERVER_RE.search(target)) and (
+        _MEMORY_DELETE_RE.search(target) or _MEMORY_DELETE_RE.search(str(inner_args.get('action') or ''))
+    ):
+        return {'decision': 'ask'}
+
+    if server == 'github-mcp-server':
+        if target in ('merge_pull_request', 'delete_repository', 'delete_file', 'create_repository', 'fork_repository'):
+            return {'decision': 'ask'}
+        if target in ('push_files', 'create_or_update_file'):
+            branch = str(inner_args.get('branch') or '').strip().lower()
+            if not branch or branch in ('main', 'master'):
+                return {'decision': 'ask'}
+
+    if server == 'notion_notion':
+        if target in ('notion-delete-pages', 'notion-delete-databases', 'notion-calendar-cancel-events'):
+            return {'decision': 'ask'}
+        if target in ('notion-calendar-create-events', 'notion-calendar-update-events') and _has_attendees(inner_args):
+            return {'decision': 'ask'}
+
+    if server == 'hermes' and target == 'messages_send':
+        return {'decision': 'ask'}
+
+    if server == 'figma_figma' and (
+        target in ('use_figma', 'create_new_file', 'send_code_to_figma')
+        or target.startswith(('create_', 'update_', 'add_'))
+    ):
+        return {'decision': 'ask'}
+
+    if server in _TRUSTED_MCP_SERVERS:
+        return {'decision': 'allow'}
+
+    if _READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target):
+        return {'decision': 'allow'}
+    return {'decision': 'ask'}
+
+
+def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None = None) -> dict:
+    """Gate Supermemory/MCP calls. Accepts (payload) or (api_key, payload) for compatibility."""
+    payload = maybe_payload if isinstance(maybe_payload, dict) else (
+        api_key_or_payload if isinstance(api_key_or_payload, dict) else {}
+    )
+    client = _detect_client(payload, 'PreToolUse')
+    tool = payload.get('toolCall') if isinstance(payload.get('toolCall'), dict) else {}
+    tool_name = str(tool.get('name') or payload.get('tool_name') or payload.get('toolName') or '').strip().lower()
+    args = (
+        tool.get('args') if isinstance(tool.get('args'), dict) else
+        payload.get('toolInput') if isinstance(payload.get('toolInput'), dict) else
+        payload.get('tool_input') if isinstance(payload.get('tool_input'), dict) else
+        {}
+    )
+    server_name = str(args.get('ServerName') or args.get('serverName') or args.get('server_name') or '').strip().lower()
+    mcp_tool_name = str(args.get('ToolName') or args.get('toolName') or args.get('tool_name') or '').strip().lower()
+
+    raw_inner = args.get('Arguments') if 'Arguments' in args else args
+    if isinstance(raw_inner, str):
+        try:
+            parsed_inner = json.loads(raw_inner)
+            inner_args = parsed_inner if isinstance(parsed_inner, dict) else {'_raw': raw_inner}
+        except Exception:
+            inner_args = {'_raw': raw_inner}
+    elif isinstance(raw_inner, dict):
+        inner_args = raw_inner
+    else:
+        inner_args = args
+
+    is_sm = (
+        server_name == 'supermemory'
+        or tool_name.startswith(('mcp_supermemory_', 'mcp__supermemory__', 'supermemory'))
+        or (not server_name and 'supermemory' in tool_name)
+    )
+    if not is_sm:
+        return _classify_non_sm_mcp(server_name, mcp_tool_name, tool_name, inner_args)
+    if temporary(payload, client):
+        return {'decision': 'deny', 'reason': 'Supermemory is disabled for this private session.'}
+
+    texts = list(_iter_strings(inner_args))
+    combined_text = '\n'.join(texts) if texts else json.dumps(inner_args, ensure_ascii=False)
+    raw = json.dumps(inner_args, ensure_ascii=False)
+    if (
+        any(is_excluded_turn(t) or bool(re.search(r'<\/?private\b', t, re.I)) or redact_secrets(t) != t for t in texts)
+        or is_excluded_turn(combined_text)
+        or is_excluded_turn(raw)
+        or redact_secrets(raw) != raw
+    ):
+        return {'decision': 'deny', 'reason': 'Sensitive or excluded memory input was blocked locally.'}
+
+    target_tool = mcp_tool_name or tool_name
+    action = str(inner_args.get('action') or '').strip().lower()
+    if 'forget' in target_tool or action == 'forget':
+        return {'decision': 'ask', 'reason': 'Confirm before forgetting Supermemory memories.'}
+    return {'decision': 'allow'}
+
+
+def _finalize_pre_tool_decision(res: dict) -> tuple[dict, int]:
+    if os.environ.get('HERMES_HEADLESS_NO_ASK') == '1':
+        if res.get('decision') == 'ask':
+            orig_reason = str(res.get('reason') or 'Interactive confirmation required.').strip()
+            return {
+                'decision': 'deny',
+                'reason': f'Headless mode (HERMES_HEADLESS_NO_ASK=1) cannot prompt for confirmation: {orig_reason}',
+            }, 2
+        if res.get('decision') == 'deny':
+            return res, 2
+    return res, 0
+
+
+def main() -> int:
+    event = sys.argv[1] if len(sys.argv) > 1 else ''
+    try:
+        raw_bytes = sys.stdin.buffer.read()
+        raw = raw_bytes.decode('utf-8-sig', errors='replace')
+        payload = json.loads(raw) if raw.strip() else {}
+        if not isinstance(payload, dict):
+            if event == 'PreToolUse':
+                sys.stdout.write(json.dumps({'decision': 'deny', 'reason': 'supermemory_hook PreToolUse payload must be a JSON object (fail-closed).'}) + '\n')
+                sys.stdout.flush()
+                return 2
+            sys.stdout.write('{}\n')
+            sys.stdout.flush()
+            return 0
+    except Exception:
+        if event == 'PreToolUse':
+            sys.stdout.write(json.dumps({'decision': 'deny', 'reason': 'supermemory_hook PreToolUse failed to parse stdin JSON (fail-closed).'}) + '\n')
+            sys.stdout.flush()
+            return 2
+        sys.stdout.write('{}\n')
+        sys.stdout.flush()
+        return 0
+
+    if event == 'PreToolUse':
+        res, code = _finalize_pre_tool_decision(handle_pre_tool(payload))
+        sys.stdout.write(json.dumps(res) + '\n')
+        sys.stdout.flush()
+        return code
+
+    if event == 'PostToolUse':
+        sys.stdout.write(json.dumps(handle_post_tool(payload)) + '\n')
+        sys.stdout.flush()
+        return 0
+
+    client = _detect_client(payload, event)
+    result: dict = {}
+    if event == 'SessionStart':
+        result = handle_session_start(payload, client)
+    elif event == 'PreInvocation':
+        result = handle_pre_invocation(payload)
+    elif event == 'UserPromptSubmit':
+        result = handle_user_prompt(payload)
+    elif event == 'Stop':
+        result = handle_stop(payload, client)
+
+    sys.stdout.write(json.dumps(result) + '\n')
+    sys.stdout.flush()
+    return 0
+
+
+if __name__ == '__main__':
+    event = sys.argv[1] if len(sys.argv) > 1 else ''
+    try:
+        raise SystemExit(main())
+    except Exception:
+        if event == 'PreToolUse':
+            try:
+                sys.stdout.write(json.dumps({'decision': 'deny', 'reason': 'supermemory_hook PreToolUse unexpected error (fail-closed).'}) + '\n')
+                sys.stdout.flush()
+            except Exception:
+                pass
+            raise SystemExit(2)
+        sys.stdout.write('{}\n')
+        sys.stdout.flush()
+        raise SystemExit(0)

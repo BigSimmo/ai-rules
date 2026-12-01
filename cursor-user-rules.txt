@@ -17,19 +17,19 @@ Josh and Cloud Hermes (Insurgent Hologram), his master controller. Agents either
 ## Hard lines
 - Keep secrets out of all outputs. Never print environment values or keys.
 - Ask before deleting protected or unrecoverable work, including unpushed branches, `ai-rules`, `Backups`, memory stores and `D:\secrets`. Archive when unsure.
-- Ask before spending beyond standing allowances or changing billing.
+- Ask before spending beyond allowances or changing billing.
 - Ask before pushing to main, force-pushing, merging (working rules 3 exception), deploying, changing a live database or production settings, or exposing anything publicly.
-- Clinical sign-off is Josh's alone. Get his exact confirmation before sending email, forwards or invitations; WA Health mail is strictly Draft-Only (Josh sends from Outlook Drafts). Never email WA Health IT, privacy or email management about this setup. AI review of WA Health mail is approved (`hermes\healthwa\PERMISSIONS.md`). Never use Cursor cloud agents.
+- Clinical sign-off is Josh's alone. Get his exact confirmation before sending email, forwards or invitations; WA Health mail is strictly Draft-Only (Josh sends from Outlook Drafts). Never email WA Health IT, privacy or email management about this setup. AI review of WA Health mail is approved (`hermes\healthwa\PERMISSIONS.md`). Never use Cursor cloud agents or attach personal Chrome/Edge/:9222 (bar Codex Chrome).
 - Keep PsychSift and Ward Flow separate. Ward Flow uses only synthetic data and never uses PsychSift's Supabase or Railway.
 
 ## Keep the system healthy
 - Test changed routes, gates, scripts, tasks and status files end to end. Remove your abandoned temp files when safe. Checkpoint blockers.
-- Use one primary route and one named fallback. Reuse or retire existing routes first.
+- Use one primary route and one fallback; reuse or retire old routes first.
 - Use live commands to determine status.
 - Give temporary holds, freezes, windows and kill switches an expiry and a tested one-line release.
 - Scope hooks to their repo and hard lines. Explain how to proceed.
 - Subagent caps apply only to leaf workers (3 cloud, 5 local). Use one writer per file.
-- Save backups in `C:\Users\joshs\Backups\claude-work\<task>`. Keep core under 5,500 characters. Replace or combine rules to add one.
+- Save backups in `C:\Users\joshs\Backups\claude-work\<task>`. Keep core under 5,500 chars; replace or combine to add.
 
 ## Standing decisions
 - Merge your own PR after passing checks and an independent approval of the exact commit. Josh approves deploying merges and guard acceptance.
@@ -47,4 +47,4 @@ Skip Supermemory in temporary, incognito or off-the-record chats. Keep opted-out
 - Keep secrets and patient/work-mail data out. Use `cloud-ops` and Hermes's write guard for cloud config.
 
 ## Changing these rules
-Edit the canonical source, run sync and `--check`, verify each effective copy, and notify affected owners. Update all agents by default. Hand shared changes to Cloud Hermes once and keep platform-only changes local. See the rules README.
+Edit the canonical source, run sync and `--check`, verify copies, and notify owners. Update all agents by default; hand shared changes to Cloud Hermes once and keep platform-only changes local. See rules README.

@@ -1,0 +1,375 @@
+// Shared browser, sensitive-origin, and 1Password guard (Phase 2 Bucket B8, updated 30 Nov 2026).
+// Blocks:
+//   1. Chrome/Edge remote debugging attachment on port 9222 (--remote-debugging-port=9222 or CDP :9222 endpoints)
+//   2. Reads/copies/access of personal Chrome or Edge User Data profiles (Google\Chrome\User Data, Microsoft\Edge\User Data)
+//   3. 1Password CLI secret extraction in agent shells (op read, op item get, op document get, op inject, op run)
+//   4. Browser/URL/MCP calls targeting sensitive origins (WA Health, 1Password web, AU banks, government, webmail)
+//   5. 1Password MCP server tools -> ask where supported, deny where host cannot ask
+// Allows isolated agent browser profiles, ordinary public URLs (e.g. https://example.com),
+// and non-secret op metadata commands (op --version, op whoami, op vault list).
+import { readFileSync } from 'node:fs';
+
+const DEFAULT_SHELL_PATTERNS = {
+  cdp_port_9222_regex:
+    '(?:--remote-debugging-port(?:=|\\s+)9222\\b|(?:https?|wss?)://(?:localhost|127\\.0\\.0\\.1|\\[::1\\]):9222(?:[/?#\\s"\']|$)|(?:localhost|127\\.0\\.0\\.1):9222\\b)',
+  personal_browser_profiles_regex:
+    '(?:Google[\\\\/]+Chrome[\\\\/]+User\\s+Data|Microsoft[\\\\/]+Edge[\\\\/]+User\\s+Data)',
+  onepassword_cli_secret_regex:
+    '(?:^|[\\s;&|(`"\'=])(?:"(?:[^"\\r\\n]*[\\\\/])?op(?:\\.exe)?"|\'(?:[^\'\\r\\n]*[\\\\/])?op(?:\\.exe)?\'|(?:[A-Za-z]:[\\\\/][^\\s"\'`]*[\\\\/])?op(?:\\.exe)?["\']?)\\s+(?:(?:--?[A-Za-z0-9_-]+(?:=[^\\s]+|\\s+[^\\s-]+)?\\s+)*)(?:read|inject|run|item\\s+get|document\\s+get)\\b',
+};
+
+const DEFAULT_SENSITIVE_ORIGINS = {
+  exact_or_subdomain: [
+    'health.wa.gov.au',
+    'outlook.office.com',
+    'outlook.office365.com',
+    'outlook.live.com',
+    'mail.google.com',
+    'login.microsoftonline.com',
+    '1password.com',
+    '1password.ca',
+    '1password.eu',
+    'nab.com.au',
+    'commbank.com.au',
+    'anz.com',
+    'anz.com.au',
+    'westpac.com.au',
+    'macquarie.com',
+    'macquarie.com.au',
+    'ing.com.au',
+    'bendigobank.com.au',
+    'suncorp.com.au',
+    'bankwest.com.au',
+    'stgeorge.com.au',
+    'hsbc.com.au',
+    'boq.com.au',
+    'ubank.com.au',
+    'bankofmelbourne.com.au',
+    'banksa.com.au',
+    'my.gov.au',
+    'mygov.au',
+    'ato.gov.au',
+    'medicare.gov.au',
+    'servicesaustralia.gov.au',
+    'ahpra.gov.au',
+  ],
+  sensitive_host_labels: [
+    '1password',
+    'bank',
+    'banking',
+    'commbank',
+    'westpac',
+    'bankwest',
+    'bendigobank',
+    'ubank',
+  ],
+  sensitive_host_label_prefixes: [
+    'bankof',
+    'onlinebank',
+    'netbank',
+  ],
+};
+
+const DEFAULT_ALWAYS_ASK_MCP_SERVERS = ['1password', 'onepassword'];
+
+function loadGuardConfig() {
+  let parsed = null;
+  try {
+    const specUrl = new URL('./sensitive-patterns.json', import.meta.url);
+    parsed = JSON.parse(readFileSync(specUrl, 'utf8'));
+  } catch {
+    // Fall back to embedded canonical rules so the guard never fails open if JSON cannot be read.
+  }
+
+  const g = parsed?.browser_and_secret_shell_guards;
+  const o = parsed?.sensitive_origins;
+  const m = parsed?.memory_policy;
+
+  const exactOrSubdomain = Array.isArray(o?.exact_or_subdomain) && o.exact_or_subdomain.length
+    ? o.exact_or_subdomain
+    : DEFAULT_SENSITIVE_ORIGINS.exact_or_subdomain;
+  const hostLabels = Array.isArray(o?.sensitive_host_labels) && o.sensitive_host_labels.length
+    ? o.sensitive_host_labels
+    : DEFAULT_SENSITIVE_ORIGINS.sensitive_host_labels;
+  const hostLabelPrefixes = Array.isArray(o?.sensitive_host_label_prefixes) && o.sensitive_host_label_prefixes.length
+    ? o.sensitive_host_label_prefixes
+    : DEFAULT_SENSITIVE_ORIGINS.sensitive_host_label_prefixes;
+  const alwaysAskServers = Array.isArray(m?.always_ask_mcp_servers) && m.always_ask_mcp_servers.length
+    ? m.always_ask_mcp_servers
+    : DEFAULT_ALWAYS_ASK_MCP_SERVERS;
+
+  return {
+    cdp: new RegExp((g && g.cdp_port_9222_regex) || DEFAULT_SHELL_PATTERNS.cdp_port_9222_regex, 'i'),
+    profile: new RegExp((g && g.personal_browser_profiles_regex) || DEFAULT_SHELL_PATTERNS.personal_browser_profiles_regex, 'i'),
+    opSecret: new RegExp((g && g.onepassword_cli_secret_regex) || DEFAULT_SHELL_PATTERNS.onepassword_cli_secret_regex, 'i'),
+    exactOrSubdomain: exactOrSubdomain.map(d => String(d).trim().toLowerCase()).filter(Boolean),
+    hostLabels: new Set(hostLabels.map(l => String(l).trim().toLowerCase()).filter(Boolean)),
+    hostLabelPrefixes: hostLabelPrefixes.map(p => String(p).trim().toLowerCase()).filter(Boolean),
+    alwaysAskServers: alwaysAskServers.map(s => String(s).trim().toLowerCase()).filter(Boolean),
+  };
+}
+
+const CONFIG = loadGuardConfig();
+
+const FILE_EDIT_TOOL_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|search_replace|hashline_edit|apply_patch|functions\.apply_patch)$/i;
+const SHELL_TOOL_RE = /^(?:Bash|PowerShell|exec_command|functions\.exec_command|run_command|run_shell_command|ShellTool|run_terminal_command|terminal|execute_code|process)$/i;
+const EXEMPT_NON_BROWSER_SERVER_RE = /^(?:supermemory|outlook[-_]?local|gmail|mail|crosswalk|paperclip|notion(?:_notion)?|github(?:-mcp-server)?|clinical[-_]?rag|gcloud[-_]?mcp|cloudflare(?:_cloudflare)?|railway[-_]?mcp)$/i;
+const BROWSER_TOOL_OR_SERVER_RE = /(?:chrome|browser|playwright|puppeteer|devtools|browserbase|browser[-_]?use|selenium|cua|computer[-_]?use|node_repl|read_url|open_url|navigate|goto|firecrawl|web[-_]?(?:fetch|extract|scrape|crawl))/i;
+const URL_ARG_KEY_RE = /^(?:url|uri|href|target_?url|page_?url|start_?url|origin|domain|host|website|endpoint)$/i;
+const URL_OR_DOMAIN_RE = /(?:https?|wss?):\/\/([^\s/"'<>:?#]+)|(?<![@\w.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com\.au|gov\.au|org\.au|net\.au|com|org|net|ca|eu|au))\b/gi;
+
+function parsePayload(rawOrPayload) {
+  if (typeof rawOrPayload === 'string') {
+    const trimmed = rawOrPayload.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        const obj = JSON.parse(trimmed);
+        return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : null;
+      } catch {
+        return rawOrPayload;
+      }
+    }
+    return rawOrPayload;
+  }
+  if (rawOrPayload && typeof rawOrPayload === 'object' && !Array.isArray(rawOrPayload)) {
+    return rawOrPayload;
+  }
+  return null;
+}
+
+function getToolContext(payload) {
+  if (typeof payload === 'string') {
+    return { toolName: '', serverName: '', mcpToolName: '', input: {}, command: payload };
+  }
+  const call = payload.toolCall && typeof payload.toolCall === 'object' ? payload.toolCall : {};
+  const rawToolName = String(payload.tool_name ?? payload.toolName ?? call.name ?? '').trim();
+  const outerInput = [payload.tool_input, payload.toolInput, call.args, payload.args].find(
+    v => v && typeof v === 'object' && !Array.isArray(v),
+  ) || {};
+
+  let serverName = String(outerInput.ServerName ?? outerInput.serverName ?? outerInput.server_name ?? '').trim();
+  let mcpToolName = String(outerInput.ToolName ?? outerInput.toolName ?? outerInput.tool_name ?? '').trim();
+
+  let input = outerInput;
+  if ('Arguments' in outerInput) {
+    const rawInner = outerInput.Arguments;
+    if (typeof rawInner === 'string') {
+      try {
+        const parsedInner = JSON.parse(rawInner);
+        input = parsedInner && typeof parsedInner === 'object' ? parsedInner : { _raw: rawInner };
+      } catch {
+        input = { _raw: rawInner };
+      }
+    } else if (rawInner && typeof rawInner === 'object') {
+      input = rawInner;
+    }
+  }
+
+  if (!serverName) {
+    if (rawToolName.startsWith('mcp__')) {
+      const parts = rawToolName.split('__');
+      if (parts.length > 2) {
+        serverName = parts[1];
+        mcpToolName ||= parts.slice(2).join('__');
+      }
+    } else if (rawToolName.startsWith('mcp_')) {
+      const rest = rawToolName.slice(4);
+      const idx = rest.indexOf('_');
+      if (idx > 0) {
+        serverName = rest.slice(0, idx);
+        mcpToolName ||= rest.slice(idx + 1);
+      }
+    } else if (rawToolName.includes('__')) {
+      const parts = rawToolName.split('__');
+      serverName = parts[0];
+      mcpToolName ||= parts.slice(1).join('__');
+    } else if (rawToolName.includes('/')) {
+      const parts = rawToolName.split('/');
+      serverName = parts[0];
+      mcpToolName ||= parts.slice(1).join('/');
+    }
+  }
+
+  const cmd = [outerInput.command, outerInput.CommandLine, outerInput.commandLine, outerInput.cmd, outerInput.code, outerInput.script, outerInput.powershell]
+    .find(v => typeof v === 'string') || '';
+
+  return { toolName: rawToolName, serverName, mcpToolName, input, command: cmd };
+}
+
+function isSensitiveHost(host) {
+  const h = String(host || '').trim().toLowerCase().replace(/^\.+/, '').split(':', 1)[0].replace(/\.+$/, '');
+  if (!h) return false;
+  for (const dom of CONFIG.exactOrSubdomain) {
+    if (h === dom || h.endsWith('.' + dom)) return true;
+  }
+  for (const label of h.split('.').filter(Boolean)) {
+    if (CONFIG.hostLabels.has(label)) return true;
+    if (CONFIG.hostLabelPrefixes.some(pref => label.startsWith(pref))) return true;
+  }
+  return false;
+}
+
+function* walkStrings(value, keyHint = '', depth = 0) {
+  if (depth > 8 || value === null || value === undefined) return;
+  if (typeof value === 'string') {
+    yield [keyHint, value];
+  } else if (Array.isArray(value)) {
+    for (const item of value) yield* walkStrings(item, keyHint, depth + 1);
+  } else if (typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) yield* walkStrings(v, k, depth + 1);
+  }
+}
+
+function findSensitiveOrigin(input) {
+  for (const [keyHint, text] of walkStrings(input)) {
+    if (!text) continue;
+    URL_OR_DOMAIN_RE.lastIndex = 0;
+    let m;
+    while ((m = URL_OR_DOMAIN_RE.exec(text)) !== null) {
+      const candidate = (m[1] || m[2] || '').trim().toLowerCase();
+      if (isSensitiveHost(candidate)) return candidate;
+    }
+    const trimmed = text.trim();
+    if (trimmed.includes('://')) {
+      try {
+        const parsed = new URL(trimmed);
+        if (isSensitiveHost(parsed.hostname)) return parsed.hostname.toLowerCase();
+      } catch {
+        // Ignore unparseable URL strings after regex scan above.
+      }
+    } else if (URL_ARG_KEY_RE.test(keyHint) && isSensitiveHost(trimmed)) {
+      return trimmed.toLowerCase();
+    }
+  }
+  return null;
+}
+
+function isPureReadOnlyInspect(command) {
+  if (typeof command !== 'string') return false;
+  const trimmed = command.trim();
+  if (!trimmed || /\$\(|`|[;&|<>\r\n]/.test(trimmed)) return false;
+  return /^(?:rg|grep|findstr|select-string|echo|write-output|write-host)\b/i.test(trimmed)
+    || /^git(?:\.exe)?(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+(?:grep|log|diff|show|status)\b/i.test(trimmed);
+}
+
+function checkShellCommand(command) {
+  if (!command || typeof command !== 'string') return null;
+  const readOnlyInspect = isPureReadOnlyInspect(command);
+
+  if (CONFIG.cdp.test(command) && !readOnlyInspect) {
+    return {
+      decision: 'deny',
+      category: 'cdp',
+      reason:
+        'BLOCKED: attaching to or launching browser remote debugging on port 9222 is forbidden. ' +
+        "Josh's hard rule: never attach to personal browsers or port 9222. Use an isolated agent browser profile on a dedicated port instead.",
+    };
+  }
+
+  if (CONFIG.profile.test(command)) {
+    return {
+      decision: 'deny',
+      category: 'profile',
+      reason:
+        'BLOCKED: accessing personal Chrome or Edge User Data profiles (Google\\Chrome\\User Data or Microsoft\\Edge\\User Data) is forbidden. ' +
+        'Use only isolated agent browser profiles (such as agent-browser-profile).',
+    };
+  }
+
+  if (CONFIG.opSecret.test(command) && !readOnlyInspect) {
+    return {
+      decision: 'deny',
+      category: 'op_cli',
+      reason:
+        'BLOCKED: 1Password secret retrieval commands (op read / op item get / op document get / op inject / op run) are forbidden in agent shells. ' +
+        'Ask Josh to supply or approve any needed secret explicitly; non-secret checks like `op --version` or `op vault list` remain allowed.',
+    };
+  }
+
+  return null;
+}
+
+function isAlwaysAskServer(toolName, serverName, mcpToolName) {
+  const s = serverName.toLowerCase();
+  const t = toolName.toLowerCase();
+  const mt = mcpToolName.toLowerCase();
+  return CONFIG.alwaysAskServers.some(name => (
+    s === name
+    || s.includes(name)
+    || ((t.startsWith('mcp_') || t.includes('__') || Boolean(s)) && (t.includes(name) || mt.includes(name)))
+  ));
+}
+
+/**
+ * Inspect a shell command or tool payload for forbidden personal-browser, 1Password, or sensitive-origin access.
+ * Returns null if allowed, or { decision: 'deny' | 'ask', category: string, reason: string }.
+ */
+export function browserGuardDecision(rawOrPayload, { canAsk = false } = {}) {
+  const parsed = parsePayload(rawOrPayload);
+  if (!parsed) return null;
+
+  const ctx = getToolContext(parsed);
+
+  if (ctx.command) {
+    const shellHit = checkShellCommand(ctx.command);
+    if (shellHit) return shellHit;
+  }
+
+  const cleanToolName = ctx.toolName.replace(/^functions\./, '');
+  if (FILE_EDIT_TOOL_RE.test(cleanToolName)) {
+    return null;
+  }
+
+  if (isAlwaysAskServer(ctx.toolName, ctx.serverName, ctx.mcpToolName)) {
+    return {
+      decision: canAsk ? 'ask' : 'deny',
+      category: 'always_ask_mcp',
+      reason: canAsk
+        ? '1Password MCP access always requires explicit confirmation from Josh.'
+        : 'BLOCKED: 1Password MCP access requires Josh\'s explicit confirmation, which this host/mode cannot prompt from a hook.',
+    };
+  }
+
+  // Inspect MCP/URL/browser tool arguments for sensitive origins (skip pure shell tools and exempt mail/memory/repo tools).
+  const isShellTool = SHELL_TOOL_RE.test(cleanToolName) && Boolean(ctx.command);
+  const isExemptServer = ctx.serverName && EXEMPT_NON_BROWSER_SERVER_RE.test(ctx.serverName);
+  const isBrowserOrUrlCall = !isShellTool && !isExemptServer && (
+    BROWSER_TOOL_OR_SERVER_RE.test(ctx.toolName)
+    || BROWSER_TOOL_OR_SERVER_RE.test(ctx.serverName)
+    || BROWSER_TOOL_OR_SERVER_RE.test(ctx.mcpToolName)
+  );
+
+  if (isBrowserOrUrlCall) {
+    const hitsProtectedEndpoint = [...walkStrings(ctx.input)].some(([key, value]) => {
+      if (CONFIG.cdp.test(value)) return true;
+      if (!URL_ARG_KEY_RE.test(key)) return false;
+      try { return new URL(value).port === '9222'; } catch { return false; }
+    });
+    if (hitsProtectedEndpoint) {
+      return {
+        decision: 'deny',
+        category: 'cdp',
+        reason: 'BLOCKED: browser access to the protected remote-debugging port is forbidden.',
+      };
+    }
+    const matchedOrigin = findSensitiveOrigin(ctx.input);
+    if (matchedOrigin) {
+      return {
+        decision: 'deny',
+        category: 'sensitive_origin',
+        reason:
+          `BLOCKED: browser/URL access to sensitive origin (${matchedOrigin}) is forbidden. ` +
+          'WA Health, 1Password, banking, government, and webmail origins are off-limits to agent browser automation.',
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Backwards-compatible wrapper returning a BLOCKED reason string or null if allowed.
+ */
+export function browserSecretDecision(rawOrPayload) {
+  return browserGuardDecision(rawOrPayload, { canAsk: false })?.reason ?? null;
+}

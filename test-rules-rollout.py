@@ -213,6 +213,19 @@ class RolloutTests(TestCase):
         self.assertTrue(check({"text": "<content>\n" + markdown.replace(":", "\\:") + "\n</content>"}, receipt))
         self.assertFalse(rollout["generated_page"]({"text": "<content>\n" + markdown + "\n\nManual note\n</content>"}))
 
+    def test_openclaw_probe_outlives_gateway_handshake_limit(self):
+        probe = rollout["openclaw_cloud_sha256"]
+        digest = "a" * 64
+
+        def report(_argv, _cwd, *, timeout_sec):
+            self.assertGreater(timeout_sec, 20)
+            return CompletedProcess([], 0, json.dumps({"ok": True, "sha256": digest}), "")
+
+        present = Path(__file__).resolve()
+        with patch.dict(probe.__globals__, {"OPENCLAW_NODE": present, "OPENCLAW_HOSTED_HEALTH": present,
+                                             "command": report}):
+            self.assertEqual(probe(), digest)
+
     def test_openclaw_cloud_probe_preserves_truth_and_notion_format(self):
         apply_probe = rollout["apply_openclaw_cloud_probe"]
         native_rows = rollout["native_cloud_rows"]

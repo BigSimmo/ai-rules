@@ -1,6 +1,6 @@
 ---
 name: auto-capabilities
-description: Automatically assess each prompt and apply relevant approved skills, enabled plugins, and MCP tools whenever they materially improve accuracy, safety, speed, or output quality, without needing to be asked by name.
+description: Automatically apply relevant approved skills, plugins, and MCP tools within permissions.
 ---
 
 # Automatic Skill, Plugin, and Tool Selection

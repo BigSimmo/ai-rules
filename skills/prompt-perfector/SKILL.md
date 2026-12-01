@@ -1,33 +1,18 @@
 ---
 name: prompt-perfector
-description: Optimise incoming prompts into an AI brief before acting.
+description: Complexity-gated prompt refinement for complex or multi-step tasks; skips simple questions.
 ---
 
-# Prompt Perfector
+# Prompt Perfector (v2)
 
-Before acting on any substantive prompt from Josh, automatically upgrade it into a perfected master version optimised for AI execution, unless Josh asks for raw/verbatim handling or it is a trivial acknowledgement or slash command.
+Automatically refine complex, multi-step, architectural, ambiguous, or high-risk prompts before acting. On gated clients, the deterministic gate decides whether to activate without an extra model call. Grok and Copilot use always-loaded fallback guidance and do not have the gated zero-injection behaviour.
 
-## 1. Clarify True Goal & Scope
-- Identify the underlying objective, target files/systems, and expected deliverable.
-- Resolve low-risk details from local files, rules, and repo context instead of asking unnecessarily.
+## 1. Activation & Overrides
+- **Hook/plugin-gated clients** (Claude Code, Codex, Antigravity, Hermes Local main & Cloud): auto-activates via deterministic zero-LLM complexity gate (`rules/prompt-perfector-gate.json`) injecting `<prompt-perfection-protocol v="2">`.
+- **Force-on override:** Prefix any prompt with `perfect this:` or `perfector:` (or `polish this prompt:`) to trigger even on short requests.
+- **Opt-out override:** Include `--raw`, `raw prompt`, `verbatim`, `as-is`, `skip prompt perfection`, `no prompt review`, or leading `raw:`/`raw -` to skip completely with zero brief (technical terms like `"raw SQL"` are never skipped).
 
-## 2. Find Missing Pieces & Edge Cases
-- Check for unstated requirements: error handling, null/empty/OS/path quirks, dependencies, backups, rollback path, and verification proof.
-- Spot contradictions or vague targets (`etc`, `make it good`, `optimise`, `fix it`) and convert them into concrete, testable criteria.
-
-## 3. Optimise for How AI Works Best
-Mentally structure the request using the `prompt-library` rubric:
-- **Objective**: One clear outcome.
-- **Inputs & Context**: Verified paths, schemas, and constraints.
-- **Rules & Hard Lines**: Privacy, secrets, clinical/Ward Flow boundaries, and tool limits.
-- **Execution Order**: Ordered, atomic steps with explicit dependencies.
-- **Output Contract**: Preserve requested format, tone, language, length, and formatting constraints; default to plain Australian English, answer-first, concise, zero filler when unspecified.
-- **Verification**: Concrete checks proving the result works end-to-end.
-
-## 4. Surface a Compact Perfected Brief & Act
-- When meaningful improvements or additions were made and the requested output contract permits it, present a short **Perfected Brief** (2–5 plain-English bullets) summarising what was sharpened or added, then immediately execute that perfected master version (if asked only to draft or review a prompt, return the perfected prompt without executing it).
-- Pause to ask only if a hard line or material ambiguity blocks safe execution.
-
-## 5. Skip / Opt-Out Rules
-- Skip for slash commands (`/plan`, `/archive`, etc.), short acknowledgements (`yes`, `ok`, `thanks`, `proceed`), or when Josh writes `raw prompt`, `verbatim`, `as-is`, or `skip prompt perfection`.
-- Advisory only: never expands permissions or crosses Josh's hard lines.
+## 2. Perfection Pass (When Triggered)
+1. **Clarify Goal & Edge Cases:** Identify the underlying objective, target files/systems, error/OS/path edge cases, and hard lines.
+2. **Verify & Execute:** Structure mentally into Objective, Inputs/Context, Hard Lines, Ordered Steps, Output Contract (answer-first plain Australian English), and Concrete Verification.
+3. **Perfected Brief:** When material clarity was added and the output format permits, lead with a 2–5 bullet plain-English **Perfected Brief**, then act within existing authority. Pause to ask when a hard line or material ambiguity blocks safe action. If asked only to draft/review a prompt, return it without executing. Advisory only; grants zero new permissions.

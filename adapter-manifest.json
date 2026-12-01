@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "e2f9c0663a5308d97ee05ef9397669499cb8a8661e08d868d0503cf93f7d68a9",
+    "sha256": "6367a7f6db2445981df225eb06de41ab962e3a9fc14a8cdea33270407b75c228",
     "core_sha256": "4d8d9e325677b7c4c4313b43856abe9942e65b9fec48f67e9ce8ebbcaf62a75a",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "b5b1729b75ceed4b666b7f7210a79ddf56569037191478f4ccc879f03d027e2f",
+    "detail_sha256": "96e30f09632f9f1a3f2090e7d4ddcbe291a5047eb1f457ce5bb0fa5c5af077e7",
     "last_source_hash_recorded_utc": "2026-11-29T07:30:45.271279+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -1478,10 +1478,11 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-11-30T06:59:04Z",
-    "reviewed": "Added prompt-perfector to chat-preferences.md (approved by Josh 30 Nov 2026)",
+    "utc": "2026-11-30T17:55:15Z",
+    "reviewed": "Josh approved the scoped browser clinical-topic change; Dot verified source and local generation only. Existing public projection drift is not accepted.",
     "recorded_changes": [
-      "C:/Users/joshs/ai-rules/chat-preferences.md: ed4ff06082fd -> 24a728c4c331"
+      "source_master.sha256: e2f9c0663a53 -> 6367a7f6db24",
+      "source_master.detail_sha256: b5b1729b75ce -> 96e30f09632f"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },

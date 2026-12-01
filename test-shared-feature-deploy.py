@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Offline tests for shared-feature-deploy.py using isolated temp directories."""
+"""Offline tests for shared-feature-deploy.py using isolated temp directories (v2)."""
 from __future__ import annotations
 
 import datetime
 import importlib.util
 import json
-import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -33,15 +32,16 @@ class SharedFeatureDeployTests(unittest.TestCase):
         self.guards_file = self.tmp / "guards.json"
 
         src_root = Path(__file__).resolve().parent
-        # Copy real prompt-perfector feature assets into isolated repo
+        # Copy real prompt-perfector v2 feature assets into isolated repo
         for rel in [
             "features/prompt-perfector/feature.json",
             "skills/prompt-perfector/SKILL.md",
             "hooks-src/prompt-perfector.mjs",
             "plugins/hermes/prompt-perfector/plugin.yaml",
             "plugins/hermes/prompt-perfector/__init__.py",
-            "rules/grok/prompt-perfector.md",
-            "rules/markdown/prompt-perfector-block.md",
+            "plugins/hermes/prompt-perfector/gate.json",
+            "rules/prompt-perfector-gate.json",
+            "rules/markdown/prompt-perfector-fallback.md",
         ]:
             dest = self.repo / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -82,14 +82,30 @@ class SharedFeatureDeployTests(unittest.TestCase):
         )
         (self.home / "AppData/Local/hermes/config.yaml").write_text(self.initial_yaml, encoding="utf-8")
 
+        self.initial_profile_yaml = (
+            "# Hermes profile config\n"
+            "api_key: keep-profile-secret\n"
+            "plugins:\n"
+            "  enabled:\n"
+            "    - accent-picker\n"
+            "    - prompt-perfector\n"
+            "    - zotero\n"
+            "  auto_apply: true\n"
+        )
         for prof in ("joshmail", "questions"):
             (self.home / f"AppData/Local/hermes/profiles/{prof}").mkdir(parents=True, exist_ok=True)
-            (self.home / f"AppData/Local/hermes/profiles/{prof}/config.yaml").write_text(self.initial_yaml, encoding="utf-8")
+            (self.home / f"AppData/Local/hermes/profiles/{prof}/config.yaml").write_text(
+                self.initial_profile_yaml, encoding="utf-8"
+            )
 
         (self.home / ".copilot").mkdir(parents=True, exist_ok=True)
         self.initial_md = "<!-- BEGIN:josh-rules-core -->\ncore\n<!-- END:josh-rules-core -->\n"
         (self.home / ".copilot/copilot-instructions.md").write_text(self.initial_md, encoding="utf-8")
-        (self.home / ".gemini/GEMINI.md").write_text(self.initial_md, encoding="utf-8")
+        self.gemini_with_forbidden = (
+            self.initial_md
+            + "\n<!-- BEGIN:prompt-perfector -->\nstale-v1-block\n<!-- END:prompt-perfector -->\n"
+        )
+        (self.home / ".gemini/GEMINI.md").write_text(self.gemini_with_forbidden, encoding="utf-8")
 
         guards = [
             {"Path": str(self.home / ".gemini/config/hooks.json"), "Mode": "file", "OnChange": "alert"},
@@ -118,7 +134,7 @@ class SharedFeatureDeployTests(unittest.TestCase):
             *extra,
         ]
 
-    def test_dry_run_apply_check_idempotent_conflict_and_uninstall(self) -> None:
+    def test_dry_run_apply_check_v2_fields_conflict_and_uninstall(self) -> None:
         # 1. Dry-run makes zero writes anywhere under temp root
         before_files = {
             p.relative_to(self.tmp): p.read_bytes()
@@ -140,7 +156,7 @@ class SharedFeatureDeployTests(unittest.TestCase):
             before_dirs,
         )
 
-        # 2. Apply deploys everything cleanly, backs up, and writes valid claim
+        # 2. Apply deploys everything cleanly, enforces v2 rules, backs up, and writes valid claim
         self.assertEqual(self.mod.main(self._base_args("--apply")), 0)
         self.assertEqual(self.mod.main(self._base_args("--check")), 0)
 
@@ -150,14 +166,28 @@ class SharedFeatureDeployTests(unittest.TestCase):
         claim_data = json.loads(claims[0].read_text(encoding="utf-8"))
         self.assertEqual(len(claim_data["paths"]), 3)
 
-        # Verify YAML preserved untouched lines and inserted alphabetically
+        # Verify main Hermes YAML preserved untouched lines and inserted alphabetically
         yaml_text = (self.home / "AppData/Local/hermes/config.yaml").read_text(encoding="utf-8")
         self.assertIn("api_key: keep-secret-comment", yaml_text)
         self.assertIn("    - accent-picker\n    - prompt-perfector\n    - zotero\n", yaml_text)
-        jm_yaml = (self.home / "AppData/Local/hermes/profiles/joshmail/config.yaml").read_text(encoding="utf-8")
-        self.assertIn("    - prompt-perfector\n", jm_yaml)
+
+        # Verify disabled_hermes_profiles removed prompt-perfector from joshmail and questions
+        for prof in ("joshmail", "questions"):
+            prof_yaml = (self.home / f"AppData/Local/hermes/profiles/{prof}/config.yaml").read_text(encoding="utf-8")
+            self.assertIn("api_key: keep-profile-secret", prof_yaml)
+            self.assertNotIn("prompt-perfector", prof_yaml)
+
+        # Verify markdown_blocks added fallback to Copilot and forbidden_markdown_blocks removed it from GEMINI.md
         self.assertIn("<!-- BEGIN:prompt-perfector -->", (self.home / ".copilot/copilot-instructions.md").read_text(encoding="utf-8"))
-        self.assertIn("<!-- BEGIN:prompt-perfector -->", (self.home / ".gemini/GEMINI.md").read_text(encoding="utf-8"))
+        gemini_after = (self.home / ".gemini/GEMINI.md").read_text(encoding="utf-8")
+        self.assertIn("<!-- BEGIN:josh-rules-core -->", gemini_after)
+        self.assertNotIn("<!-- BEGIN:prompt-perfector -->", gemini_after)
+
+        # Verify gate.json parity copied to local + cloud mirror plugin targets
+        canonical_gate = (self.repo / "rules/prompt-perfector-gate.json").read_bytes()
+        self.assertEqual((self.repo / "plugins/hermes/prompt-perfector/gate.json").read_bytes(), canonical_gate)
+        self.assertEqual((self.home / "AppData/Local/hermes/plugins/prompt-perfector/gate.json").read_bytes(), canonical_gate)
+        self.assertEqual((self.home / "hermes-cloud-mirror/plugins/prompt-perfector/gate.json").read_bytes(), canonical_gate)
 
         # Verify existing hooks preserved alongside new hook
         agy_hooks = json.loads((self.home / ".gemini/config/hooks.json").read_text(encoding="utf-8"))
@@ -176,7 +206,29 @@ class SharedFeatureDeployTests(unittest.TestCase):
         codex_hooks_2 = json.loads((self.home / ".codex/hooks.json").read_text(encoding="utf-8"))
         self.assertEqual(len(codex_hooks_2["hooks"]["UserPromptSubmit"]), 2)
 
-        # 4. Conflict detection refuses unknown skill edits
+        # 4. v2 --check catches parity drift, forbidden markdown block, and re-enabled disabled profile
+        plugin_gate = self.repo / "plugins/hermes/prompt-perfector/gate.json"
+        plugin_gate.write_text('{"drifted": true}\n', encoding="utf-8")
+        self.assertEqual(self.mod.main(self._base_args("--check")), 1)
+        self.assertEqual(self.mod.main(self._base_args("--apply")), 0)
+        self.assertEqual(plugin_gate.read_bytes(), canonical_gate)
+        self.assertEqual((self.home / "AppData/Local/hermes/plugins/prompt-perfector/gate.json").read_bytes(), canonical_gate)
+        self.assertEqual((self.home / "hermes-cloud-mirror/plugins/prompt-perfector/gate.json").read_bytes(), canonical_gate)
+        self.assertEqual(self.mod.main(self._base_args("--check")), 0)
+
+        (self.home / ".gemini/GEMINI.md").write_text(self.gemini_with_forbidden, encoding="utf-8")
+        self.assertEqual(self.mod.main(self._base_args("--check")), 1)
+        self.assertEqual(self.mod.main(self._base_args("--apply")), 0)
+        self.assertEqual(self.mod.main(self._base_args("--check")), 0)
+
+        (self.home / "AppData/Local/hermes/profiles/joshmail/config.yaml").write_text(
+            self.initial_profile_yaml, encoding="utf-8"
+        )
+        self.assertEqual(self.mod.main(self._base_args("--check")), 1)
+        self.assertEqual(self.mod.main(self._base_args("--apply")), 0)
+        self.assertEqual(self.mod.main(self._base_args("--check")), 0)
+
+        # 5. Conflict detection refuses unknown skill edits
         target_skill = self.home / ".claude/skills/prompt-perfector/SKILL.md"
         target_skill.write_text("externally modified\n", encoding="utf-8")
         self.assertEqual(self.mod.main(self._base_args("--apply")), 1)
@@ -186,17 +238,13 @@ class SharedFeatureDeployTests(unittest.TestCase):
         self.assertEqual(self.mod.main(self._base_args("--apply", "--force-overwrite")), 0)
         self.assertEqual(self.mod.main(self._base_args("--check")), 0)
 
-        # 5. Uninstall removes cleanly while preserving pre-existing state
+        # 6. Uninstall removes cleanly while preserving pre-existing state
         self.assertEqual(self.mod.main(self._base_args("--uninstall")), 0)
         self.assertEqual(self.mod.main(self._base_args("--check")), 1)
         self.assertFalse((self.home / ".grok/rules/prompt-perfector.md").exists())
         self.assertFalse((self.home / "AppData/Local/hermes/plugins/prompt-perfector").exists())
         self.assertEqual(
             (self.home / "AppData/Local/hermes/config.yaml").read_text(encoding="utf-8"),
-            self.initial_yaml,
-        )
-        self.assertEqual(
-            (self.home / "AppData/Local/hermes/profiles/joshmail/config.yaml").read_text(encoding="utf-8"),
             self.initial_yaml,
         )
         self.assertEqual(
@@ -210,15 +258,18 @@ class SharedFeatureDeployTests(unittest.TestCase):
         codex_after = json.loads((self.home / ".codex/hooks.json").read_text(encoding="utf-8"))
         self.assertEqual(len(codex_after["hooks"]["UserPromptSubmit"]), 1)
 
+    def test_feature_paths_must_name_a_child(self) -> None:
+        with self.assertRaises(ValueError):
+            self.mod._validate_rel(".")
+        self.mod._validate_rel("profiles/prompt-perfector")
+
     def test_yaml_flow_and_indentless_lists(self) -> None:
-        # Empty flow list -> block list, then uninstall restores empty flow list
         flow_empty = b"plugins:\n  enabled: [] # keep comment\n  disabled:\n    - spotify\n"
         added = self.mod._edit_hermes_config_yaml(flow_empty, "prompt-perfector", enable=True)
         self.assertEqual(
             added,
             b"plugins:\n  enabled: # keep comment\n    - prompt-perfector\n  disabled:\n    - spotify\n",
         )
-        # Non-empty flow list preserves existing items and inserts alphabetically
         flow_nonempty = b"plugins:\n  enabled: [accent-picker, zotero]\n"
         added_ne = self.mod._edit_hermes_config_yaml(flow_nonempty, "prompt-perfector", enable=True)
         self.assertEqual(
@@ -228,7 +279,6 @@ class SharedFeatureDeployTests(unittest.TestCase):
         removed_ne = self.mod._edit_hermes_config_yaml(flow_nonempty, "zotero", enable=False)
         self.assertEqual(removed_ne, b"plugins:\n  enabled: [accent-picker]\n")
 
-        # Indentless sequence items under plugins.enabled
         indentless = b"plugins:\n  enabled:\n  - zotero\n  disabled:\n  - spotify\n"
         added_ind = self.mod._edit_hermes_config_yaml(indentless, "prompt-perfector", enable=True)
         self.assertEqual(
@@ -254,7 +304,7 @@ class SharedFeatureDeployTests(unittest.TestCase):
             json.dumps({"expires": past, "paths": [str(expired_path)]}),
             encoding="utf-8",
         )
-        claim_path = self.mod._write_live_claim(self.claims_dir, "prompt-perfector", "1.0.0", [new_path])
+        claim_path = self.mod._write_live_claim(self.claims_dir, "prompt-perfector", "2.0.0", [new_path])
         claims = list(self.claims_dir.glob("shared-feature-prompt-perfector-*.json"))
         self.assertEqual(claims, [claim_path])
         data = json.loads(claim_path.read_text(encoding="utf-8"))
@@ -270,8 +320,8 @@ class SharedFeatureDeployTests(unittest.TestCase):
         guards.append({"Path": str(guarded_plugin_file), "Mode": "file", "OnChange": "restore"})
         self.guards_file.write_text(json.dumps(guards, indent=2) + "\n", encoding="utf-8")
 
-        # Validate _safe_path refuses reparse/symlink target BEFORE any backup or deletion
         real_safe_path = self.mod._safe_path
+
         def fake_safe_path(p: Path) -> None:
             if p.name == "prompt-perfector" and "plugins" in p.parts:
                 raise ValueError(f"Reparse point or symlink refused: {p}")
@@ -282,7 +332,6 @@ class SharedFeatureDeployTests(unittest.TestCase):
                 self.mod.main(self._base_args("--uninstall"))
         self.assertTrue(guarded_plugin_file.exists())
 
-        # Normal uninstall must include guarded_plugin_file inside claim before rmtree
         self.assertEqual(self.mod.main(self._base_args("--uninstall")), 0)
         self.assertFalse(guarded_plugin_file.exists())
         claims = list(self.claims_dir.glob("shared-feature-prompt-perfector-*.json"))

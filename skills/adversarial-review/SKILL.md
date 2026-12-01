@@ -1,6 +1,6 @@
 ---
 name: adversarial-review
-description: Lightweight, efficient adversarial self-review before finishing non-trivial tasks, reviews, plans, or skill runs. Pokes holes in logic, assumptions, edge cases, regressions, and evidence; fixes confirmed issues within a bounded loop without bloat or invented findings.
+description: Lightweight adversarial self-review before finishing non-trivial work; fixes confirmed issues cleanly.
 ---
 
 # Adversarial Self-Review

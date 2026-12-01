@@ -1,178 +1,263 @@
 #!/usr/bin/env node
 /**
- * Cross-agent UserPromptSubmit / PreInvocation prompt-perfection hook.
- * Local deterministic gap analysis only — zero network calls, zero LLM calls,
- * zero raw prompt logging or storage. Fails open cleanly on any error.
+ * Cross-agent UserPromptSubmit / PreInvocation prompt-perfection hook (v2).
+ * Driven by rules/prompt-perfector-gate.json for 100% JS/Python parity.
+ * Zero network calls, zero LLM calls, zero raw prompt logging. Fails open cleanly.
  */
-import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const MAX_RAW_BYTES = 65536;
+const GATE_PATH = new URL('../rules/prompt-perfector-gate.json', import.meta.url);
+const GATE = JSON.parse(readFileSync(GATE_PATH, 'utf8'));
+
+const MAX_RAW_BYTES = GATE.max_raw_bytes ?? 65536;
+const THRESHOLD = GATE.threshold ?? 4;
+const SENTINEL = GATE.sentinel ?? '<prompt-perfection-protocol';
+const LIMITS = GATE.limits ?? {};
+const WEIGHTS = GATE.weights ?? {};
+const GAP_LABELS = GATE.gap_tags ?? {};
 const MAX_STATE_FILES = 100;
 
-const ACK_RE = /^(?:y|yes|yeah|yep|ok|okay|sure|thanks|thank you|thx|proceed|go ahead|continue|approved|approve|done|looks good|lgtm|no|nope|cancel|stop)\W*$/i;
-const OPTOUT_RE = /\b(?:raw prompt|verbatim|as-is|skip prompt perfection|no prompt review)\b/i;
-const ACTION_VERB_RE = /\b(?:add|build|change|check|compare|create|debug|delete|deploy|draft|edit|explain|fix|implement|improve|inspect|list|make|migrate|optimi[sz]e|plan|refactor|remove|review|run|search|show|summarise|summarize|test|update|upgrade|verify|write)\b/i;
-
-const GAP_LABELS = {
-  'vague-scope': 'vague-scope (sharpen open-ended terms like "etc"/"improve"/"fix it" into concrete targets)',
-  'missing-verification': 'missing-verification (add concrete tests/checks proving end-to-end behaviour)',
-  'missing-constraints': 'missing-constraints (check hard lines, backups, edge cases, and rollback)',
-  'missing-output-shape': 'missing-output-shape (deliver answer-first plain English with clear structure)',
-  'multi-part-request': 'multi-part-request (decompose into ordered steps so nothing is dropped)',
-  'domain-coding': 'domain-coding (read before editing, verify exact paths/symbols, run tests)',
-  'domain-clinical': 'domain-clinical (Australian English, clinician sign-off boundary, zero fabricated clinical facts)',
-  'domain-writing': 'domain-writing (match audience/tone and honour any punctuation limits)',
+const RE = {
+  commandPrefix: new RegExp(GATE.patterns.command_prefix),
+  optOutPhrase: new RegExp(GATE.patterns.opt_out_phrase, 'i'),
+  optOutRawDirective: new RegExp(GATE.patterns.opt_out_raw_directive, 'i'),
+  forceOn: new RegExp(GATE.patterns.force_on, 'i'),
+  forceOnStrip: new RegExp(GATE.patterns.force_on_strip, 'i'),
+  ack: new RegExp(GATE.patterns.ack, 'i'),
+  simpleQStart: new RegExp(GATE.patterns.simple_q_start, 'i'),
+  complexVerb: new RegExp(GATE.patterns.complex_verb, 'i'),
+  substantiveVerb: new RegExp(GATE.patterns.substantive_verb, 'gi'),
+  sequencing: new RegExp(GATE.patterns.sequencing, 'i'),
+  archDesign: new RegExp(GATE.patterns.arch_design, 'i'),
+  systems: new RegExp(GATE.patterns.systems, 'gi'),
+  paths: new RegExp(GATE.patterns.paths, 'g'),
+  highRisk: new RegExp(GATE.patterns.high_risk, 'i'),
+  vagueScope: new RegExp(GATE.patterns.vague_scope, 'i'),
+  deliverable: new RegExp(GATE.patterns.deliverable, 'i'),
+  listItem: new RegExp(GATE.patterns.list_item, 'gm'),
+  sentenceBreak: new RegExp(GATE.patterns.sentence_break, 'g'),
 };
 
-export function shouldSkipPrompt(text, meta = {}) {
-  if (meta && (meta.isSubagent || meta.isBackground || meta.is_subagent || meta.is_background)) {
-    return true;
+const GAP_TESTS = {
+  vagueScope: new RegExp(GATE.patterns.vague_scope, 'i'),
+  missingVerifVerb: /\b(?:build|create|add|fix|implement|change|update|deploy|refactor|migrate|consolidate|hook|feature|script)\b/i,
+  hasVerifTerm: /\b(?:test|verify|check|prove|pass|assert)\b/i,
+  missingConstVerb: /\b(?:build|change|config|hook|deploy|delete|remove|mail|email|clinical|patient|database|migration|shared|refactor)\b/i,
+  hasConstTerm: /\b(?:backup|rollback|hard[- ]line|constraint|boundary|safe|edge[- ]case)\b/i,
+  shapeVerb: /\b(?:explain|draft|review|analy[sz]e(?:s)?|analys(?:is|es)|compare|summari[sz]e|report|audit|propose|design)\b/i,
+  hasShapeTerm: /\b(?:bullet|table|json|markdown|word|paragraph|concise|short|format|brief)\b/i,
+  clinicalDomain: /\b(?:patient|clinical|psychiatr\w*|medication|dose|dosing|ward|mental\s+health|triage|wa\s+health)\b/i,
+};
+
+function skipResult(reason, score = 0, signals = []) {
+  return { trigger: false, score, reason, signals, body: '' };
+}
+
+export function evaluateGate(text, meta = {}) {
+  if (meta && (meta.isSubagent || meta.isBackground || meta.is_subagent || meta.is_background || meta.parent_session_id || meta.parentSessionId)) {
+    return skipResult('skip:subagent_or_background');
   }
-  if (typeof text !== 'string') return true;
+  const existingCtx = typeof meta?.existing_context === 'string' ? meta.existing_context : (typeof meta?.existingContext === 'string' ? meta.existingContext : '');
+  if (existingCtx.includes(SENTINEL) || (typeof text === 'string' && text.includes(SENTINEL))) {
+    return skipResult('skip:already_injected');
+  }
+  if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > MAX_RAW_BYTES) {
+    return skipResult('skip:invalid_or_oversized');
+  }
   const trimmed = text.trim();
-  if (!trimmed) return true;
-  if (/^[/!#]/.test(trimmed)) return true;
-  if (ACK_RE.test(trimmed)) return true;
-  if (OPTOUT_RE.test(trimmed)) return true;
-  if (trimmed.length < 16 && !trimmed.includes('?') && !ACTION_VERB_RE.test(trimmed)) {
-    return true;
+  if (!trimmed) {
+    return skipResult('skip:empty');
   }
-  return false;
+
+  // Stage 1: Explicit opt-out & command prefix (highest user precedence)
+  if (RE.commandPrefix.test(trimmed)) {
+    return skipResult('skip:command_prefix');
+  }
+  if (RE.optOutPhrase.test(trimmed) || RE.optOutRawDirective.test(trimmed)) {
+    return skipResult('skip:explicit_opt_out');
+  }
+
+  // Stage 2: Explicit force-on override
+  if (RE.forceOn.test(trimmed)) {
+    const body = trimmed.replace(RE.forceOnStrip, '').trim();
+    return { trigger: true, score: 100, reason: 'trigger:force_override', signals: ['force_override'], body };
+  }
+
+  // Stage 3: Fast simple-prompt skips
+  if (RE.ack.test(trimmed)) {
+    return skipResult('skip:acknowledgement');
+  }
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  const wc = words.length;
+  const lines = trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  const lc = lines.length;
+
+  if (wc <= (LIMITS.short_utterance_max_words ?? 5) && lc === 1) {
+    return skipResult('skip:short_utterance');
+  }
+  if (
+    lc === 1 &&
+    wc <= (LIMITS.simple_question_max_words ?? 14) &&
+    trimmed.endsWith('?') &&
+    RE.simpleQStart.test(trimmed) &&
+    !RE.complexVerb.test(trimmed) &&
+    !RE.sequencing.test(trimmed)
+  ) {
+    return skipResult('skip:simple_question');
+  }
+
+  // Stage 4: Weighted deterministic scorer
+  let score = 0;
+  const signals = [];
+
+  if (wc >= (WEIGHTS.len_xl_min_words ?? 80)) {
+    score += WEIGHTS.len_xl ?? 3;
+    signals.push('len_xl');
+  } else if (wc >= (WEIGHTS.len_long_min_words ?? 35)) {
+    score += WEIGHTS.len_long ?? 2;
+    signals.push('len_long');
+  } else if (wc >= (WEIGHTS.len_med_min_words ?? 18)) {
+    score += WEIGHTS.len_med ?? 1;
+    signals.push('len_med');
+  }
+
+  const listMatches = trimmed.match(RE.listItem) || [];
+  const sentenceMatches = trimmed.match(RE.sentenceBreak) || [];
+  if (lc >= 2 || listMatches.length >= 2 || sentenceMatches.length >= 2) {
+    score += WEIGHTS.structured_multi ?? 2;
+    signals.push('structured_multi');
+  }
+
+  const verbMatches = new Set((trimmed.match(RE.substantiveVerb) || []).map((v) => v.toLowerCase()));
+  if (verbMatches.size >= 2 || RE.sequencing.test(trimmed)) {
+    score += WEIGHTS.multi_clause ?? 2;
+    signals.push('multi_clause');
+  }
+
+  const hasArch = RE.archDesign.test(trimmed);
+  if (hasArch) {
+    score += WEIGHTS.arch_design ?? 2;
+    signals.push('arch_design');
+  }
+
+  const sysHits = new Set(
+    (trimmed.match(RE.systems) || []).map((s) => s.trim().toLowerCase().split(/\s+/)[0]),
+  );
+  const pathHits = new Set(trimmed.match(RE.paths) || []);
+  if (sysHits.size >= 2 || pathHits.size >= 2) {
+    score += WEIGHTS.multi_system ?? 2;
+    signals.push('multi_system');
+  }
+
+  if (RE.highRisk.test(trimmed)) {
+    score += WEIGHTS.high_risk ?? 2;
+    signals.push('high_risk');
+  }
+
+  if (wc >= (LIMITS.vague_min_words ?? 8) && RE.vagueScope.test(trimmed)) {
+    score += WEIGHTS.vague_scope ?? 1;
+    signals.push('vague_scope');
+  }
+
+  if (RE.deliverable.test(trimmed)) {
+    score += WEIGHTS.deliverable ?? 1;
+    signals.push('deliverable');
+  }
+
+  // Simple-prompt negative penalties
+  if (lc === 1 && trimmed.endsWith('?') && wc <= (LIMITS.simple_question_penalty_max_words ?? 16) && !hasArch && verbMatches.size < 2) {
+    score += WEIGHTS.simple_question_penalty ?? -3;
+    signals.push('simple_q_penalty');
+  }
+  if (wc <= (LIMITS.short_tactical_penalty_max_words ?? 7) && !hasArch && lc === 1) {
+    score += WEIGHTS.short_tactical_penalty ?? -3;
+    signals.push('short_tactical_penalty');
+  }
+
+  if (score >= THRESHOLD) {
+    return { trigger: true, score, reason: 'trigger:complex', signals, body: trimmed };
+  }
+  return skipResult('skip:below_threshold', score, signals);
+}
+
+export function shouldSkipPrompt(text, meta = {}) {
+  return !evaluateGate(text, meta).trigger;
 }
 
 export function analyzePromptGaps(text) {
   const s = String(text || '');
+  const maxGaps = LIMITS.max_gaps ?? 3;
   const gaps = [];
   const push = (tag) => {
-    if (!gaps.includes(tag) && gaps.length < 4) gaps.push(tag);
+    if (!gaps.includes(tag) && gaps.length < maxGaps) gaps.push(tag);
   };
 
-  if (/\b(?:etc|and stuff|make it good|make it better|improve it|optimi[sz]e|fix it|check everything)\b/i.test(s)) {
-    push('vague-scope');
-  }
-  if (
-    /\b(?:build|create|add|fix|implement|change|update|deploy|refactor|hook|feature|script)\b/i.test(s) &&
-    !/\b(?:test|verify|check|prove|pass|assert)\b/i.test(s)
-  ) {
-    push('missing-verification');
-  }
-  if (
-    /\b(?:build|change|config|hook|deploy|delete|remove|mail|email|clinical|patient|database|migration|shared)\b/i.test(s) &&
-    !/\b(?:backup|rollback|hard line|constraint|boundary|safe|edge case)\b/i.test(s)
-  ) {
-    push('missing-constraints');
-  }
-  if (
-    /\b(?:explain|draft|review|analy[sz]e(?:s)?|analys(?:is|es)|compare|summari[sz]e|report|write)\b/i.test(s) &&
-    !/\b(?:bullet|table|json|markdown|word|paragraph|concise|short|format)\b/i.test(s)
-  ) {
-    push('missing-output-shape');
-  }
-  if (
-    s.length > 160 &&
-    (/\b(?:and|also|plus)\b/i.test(s) || /(?:^|\n)\s*(?:\d+\.|[-*])\s+/m.test(s))
-  ) {
-    push('multi-part-request');
-  }
+  if (GAP_TESTS.vagueScope.test(s)) push('vague-scope');
+  if (GAP_TESTS.missingVerifVerb.test(s) && !GAP_TESTS.hasVerifTerm.test(s)) push('missing-verification');
+  if (GAP_TESTS.missingConstVerb.test(s) && !GAP_TESTS.hasConstTerm.test(s)) push('missing-constraints');
+  if (GAP_TESTS.shapeVerb.test(s) && !GAP_TESTS.hasShapeTerm.test(s)) push('missing-output-shape');
+  if (GAP_TESTS.clinicalDomain.test(s)) push('domain-clinical');
 
-  if (/\b(?:code|script|file|repo|git|pr|hook|skill|api|bug|test|function|module)\b/i.test(s)) {
-    push('domain-coding');
-  } else if (/\b(?:patient|clinical|psychiatr|medication|dose|ward|mental health|triage)\b/i.test(s)) {
-    push('domain-clinical');
-  } else if (/\b(?:email|letter|draft|prose|post|message|reply)\b/i.test(s)) {
-    push('domain-writing');
-  }
-
-  return gaps.slice(0, 4);
+  return gaps.slice(0, maxGaps);
 }
 
-export function buildPerfectionDirective(gaps = []) {
-  const hints = gaps.length
-    ? `\nDetected prompt gaps to address: ${gaps.map((g) => GAP_LABELS[g] || g).join('; ')}.`
+export function buildPerfectionDirective(gaps = [], _reason = 'trigger:complex') {
+  const maxGaps = LIMITS.max_gaps ?? 3;
+  const cleanGaps = gaps.slice(0, maxGaps);
+  const gapSuffix = cleanGaps.length
+    ? ` Focus: ${cleanGaps.map((g) => GAP_LABELS[g] || g).join('; ')}.`
     : '';
-  return `<prompt-perfection-protocol>
-Before acting, silently run a fast Master-Prompt Perfection pass on Josh's request:
-1. Clarify the true objective, scope, dependencies, and any missing pieces or edge cases.
-2. Optimise structure for AI execution (Objective, Inputs/Context, Hard Lines & Safety, Ordered Steps, Output Contract, Concrete Verification) and fix any ambiguities using verified local files/rules.
-3. If substantive upgrades or additions were identified, surface a compact plain-English "Perfected Brief" (2-5 bullets) showing what you sharpened/added, then immediately execute the perfected master version (pause only for hard lines or blocking ambiguity).${hints}
-Advisory only: grants zero new permissions, never crosses Josh's hard lines, and never stores prompt text.
-</prompt-perfection-protocol>`;
+  return `<prompt-perfection-protocol v="2">\nComplex request detected. Before acting, silently clarify true goal, edge cases, hard lines, and verification. If you add material clarity, lead with a 2-5 bullet plain-English "Perfected Brief", then execute immediately (pause only for hard lines or blocking ambiguity; if asked only to draft/review a prompt, return it without executing). Advisory only; zero new permissions.${gapSuffix}\n</prompt-perfection-protocol>`;
 }
 
-function sha16(text) {
-  return createHash('sha256').update(text.trim(), 'utf8').digest('hex').slice(0, 16);
-}
-
-function stateDirPath() {
-  return process.env.PROMPT_PERFECTOR_STATE_DIR || join(tmpdir(), 'prompt-perfector-state');
-}
-
-function safeConvName(convId) {
-  const cleaned = String(convId || 'default').replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 64);
-  return cleaned || 'default';
-}
-
-function pruneOldStateFiles(dir) {
+async function checkAndUpdateAntigravityDedupe(convId, text) {
+  const [{ createHash }, fs, os, path] = await Promise.all([
+    import('node:crypto'),
+    import('node:fs'),
+    import('node:os'),
+    import('node:path'),
+  ]);
+  const promptHash = createHash('sha256').update(text.trim(), 'utf8').digest('hex').slice(0, 16);
+  const dir = process.env.PROMPT_PERFECTOR_STATE_DIR || path.join(os.tmpdir(), 'prompt-perfector-state');
+  fs.mkdirSync(dir, { recursive: true });
+  const cleaned = String(convId || 'default').replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 64) || 'default';
+  const filePath = path.join(dir, `${cleaned}.json`);
   try {
-    const entries = readdirSync(dir)
+    const existing = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    if (existing && existing.lastPromptHash === promptHash) return true;
+  } catch { /* fresh state */ }
+  fs.writeFileSync(filePath, JSON.stringify({ lastPromptHash: promptHash }) + '\n', 'utf8');
+  try {
+    const entries = fs.readdirSync(dir)
       .filter((n) => n.endsWith('.json'))
       .map((name) => {
-        const full = join(dir, name);
-        try {
-          return { full, mtimeMs: statSync(full).mtimeMs };
-        } catch {
-          return null;
-        }
+        const full = path.join(dir, name);
+        try { return { full, mtimeMs: fs.statSync(full).mtimeMs }; } catch { return null; }
       })
       .filter(Boolean)
       .sort((a, b) => a.mtimeMs - b.mtimeMs);
     while (entries.length > MAX_STATE_FILES) {
       const oldest = entries.shift();
-      if (oldest) {
-        try { unlinkSync(oldest.full); } catch { /* ignore */ }
-      }
+      if (oldest) { try { fs.unlinkSync(oldest.full); } catch {} }
     }
-  } catch { /* ignore */ }
-}
-
-function checkAndUpdateAntigravityDedupe(convId, promptHash) {
-  const dir = stateDirPath();
-  mkdirSync(dir, { recursive: true });
-  const filePath = join(dir, `${safeConvName(convId)}.json`);
-  try {
-    const existing = JSON.parse(readFileSync(filePath, 'utf8'));
-    if (existing && existing.lastPromptHash === promptHash) {
-      return true;
-    }
-  } catch { /* new or unreadable state -> treat as fresh */ }
-  writeFileSync(filePath, JSON.stringify({ lastPromptHash: promptHash }) + '\n', 'utf8');
-  pruneOldStateFiles(dir);
+  } catch {}
   return false;
 }
 
 export function extractPromptText(host, payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return '';
-  if (host === 'antigravity') {
-    return typeof payload.lastUserInput === 'string' ? payload.lastUserInput : '';
-  }
+  if (host === 'antigravity') return typeof payload.lastUserInput === 'string' ? payload.lastUserInput : '';
   const cand = payload.prompt ?? payload.user_prompt ?? payload.message ?? payload.text;
   return typeof cand === 'string' ? cand : '';
 }
 
 export function formatHostOutput(host, directive) {
   if (host === 'antigravity') {
-    return directive
-      ? { injectSteps: [{ systemMessage: { systemMessage: directive } }] }
-      : {};
+    return directive ? { injectSteps: [{ systemMessage: { systemMessage: directive } }] } : {};
   }
   if (host === 'codex') {
-    return directive
-      ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: directive } }
-      : null;
+    return directive ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: directive } } : null;
   }
   if (host === 'claude') {
     return directive
@@ -182,11 +267,9 @@ export function formatHostOutput(host, directive) {
   return null;
 }
 
-export function handleEvent(host, raw, options = {}) {
+export async function handleEvent(host, raw, options = {}) {
   const normalizedHost = String(host || '').toLowerCase();
-  if (!['antigravity', 'codex', 'claude'].includes(normalizedHost)) {
-    return null;
-  }
+  if (!['antigravity', 'codex', 'claude'].includes(normalizedHost)) return null;
   if (typeof raw !== 'string' || Buffer.byteLength(raw, 'utf8') > MAX_RAW_BYTES) {
     return formatHostOutput(normalizedHost, null);
   }
@@ -197,26 +280,26 @@ export function handleEvent(host, raw, options = {}) {
     return formatHostOutput(normalizedHost, null);
   }
   const text = extractPromptText(normalizedHost, payload);
-  if (shouldSkipPrompt(text, payload)) {
+  const gate = evaluateGate(text, payload);
+  if (!gate.trigger) {
     return formatHostOutput(normalizedHost, null);
   }
   if (normalizedHost === 'antigravity' && !options.skipDedupe) {
     const convId = payload.conversationId || 'default';
-    const promptHash = sha16(text);
-    if (checkAndUpdateAntigravityDedupe(convId, promptHash)) {
+    if (await checkAndUpdateAntigravityDedupe(convId, text)) {
       return {};
     }
   }
-  const gaps = analyzePromptGaps(text);
-  const directive = buildPerfectionDirective(gaps);
+  const gaps = analyzePromptGaps(gate.body || text);
+  const directive = buildPerfectionDirective(gaps, gate.reason);
   return formatHostOutput(normalizedHost, directive);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url.toLowerCase() === pathToFileURL(process.argv[1]).href.toLowerCase()) {
   const host = String(process.argv[2] || '').toLowerCase();
   try {
     const raw = readFileSync(0, 'utf8');
-    const out = handleEvent(host, raw);
+    const out = await handleEvent(host, raw);
     if (out !== null) {
       process.stdout.write(JSON.stringify(out) + '\n');
     }

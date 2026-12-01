@@ -78,13 +78,18 @@ function refused(text, pid, depth = 0) {
   return lookup >= 0 && parts.slice(lookup + 1).some(s => { const w = words(s); return w.length && /^(stop-process|spps|kill)$/.test(prog(w[0])); });
 }
 
-/** Returns the refusal reason or null. `raw` is the hook's stdin JSON text. */
-export function gatewayDecision(raw) {
+/** Returns the refusal reason (or { decision, reason } when override is present and overrideMode !== 'allow'), or null. `raw` is the hook's stdin JSON text. */
+export function gatewayDecision(raw, { overrideMode = 'allow' } = {}) {
   let payload; try { payload = JSON.parse(raw); } catch { return null; }
   const input = payload?.tool_input ?? payload?.toolInput;
   if (!input || typeof input !== 'object') return null;
   const command = ['command', 'script', 'cmd', 'code', 'powershell'].map(k => input[k]).find(v => typeof v === 'string');
   if (!command || !/hermes|hermes_gateway|stop-process|taskkill|kill|spps/i.test(command)) return null;
-  if (OVERRIDE.test(command)) return null;
-  return refused(command, gatewayPid()) ? GATEWAY_REASON : null;
+  const hasOverride = OVERRIDE.test(command);
+  if (hasOverride && overrideMode === 'allow') return null;
+  if (!refused(command, gatewayPid())) return null;
+  if (hasOverride) {
+    return { decision: overrideMode === 'ask' ? 'ask' : 'deny', reason: GATEWAY_REASON };
+  }
+  return GATEWAY_REASON;
 }

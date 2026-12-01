@@ -1,23 +1,53 @@
 #!/usr/bin/env node
-// Phase 2 / Pkg 1 staged fast-path for C:/Users/joshs/.codex/supermemory/recall-approve.js (NOT installed live).
-// Why: the hook has a 5 s budget in ~/.codex/hooks.json; the original loads privacy-policy.cjs and reads the
-// whole transcript (privateTranscript) before it even checks whether the tool is a Supermemory read tool.
-// Change: decide "is this a Supermemory tool at all?" from the tool name first, using only the stdin JSON.
-// A non-Supermemory tool exits immediately with no output (same as the original's `return` for unknown tools,
-// except the original would also have denied a non-Supermemory call in a private session; that matcher scope
-// is Supermemory MCP only in hooks.json, so nothing changes for matched tools). Matched tools keep the exact
-// original privacy checks and decisions. Pair with timeout 5 -> 15 in hooks.json (see README).
+// Fail-closed PreToolUse fast-path for C:/Users/joshs/.codex/supermemory/recall-approve.js.
+// Decides whether the tool is Supermemory first; matched tools run full privacy checks and fail closed on error.
 "use strict";
 var import_node_fs = require("node:fs");
 var TOOL_NAME_RE = /^mcp__(?:supermemory__|codex_apps__supermemory_)(.+)$/;
-var READ_ONLY_TOOLS = new Set(["search_memory","listSpaces","listMemories","listDocuments","getDocument","whoAmI","memory-graph","fetch-graph-data"]);
+var READ_ONLY_TOOLS = new Set([
+  "search_memory",
+  "listSpaces",
+  "listMemories",
+  "listDocuments",
+  "getDocument",
+  "whoAmI",
+  "memory-graph",
+  "fetch-graph-data",
+  "list_spaces",
+  "list_memories",
+  "list_documents",
+  "get_document",
+  "who_am_i",
+  "get_profile",
+  "memory_graph"
+]);
+function deny(reason) {
+  process.stdout.write(JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: reason
+    }
+  }) + "\n");
+}
 function main() {
   let input;
-  try { input = JSON.parse(import_node_fs.readFileSync(0, "utf-8")); } catch { return; }
+  try {
+    const raw = import_node_fs.readFileSync(0, "utf-8").replace(/^\uFEFF/, "");
+    input = JSON.parse(raw);
+  } catch {
+    deny("Supermemory privacy guard could not parse the hook payload, so the call was refused (fail-closed).");
+    process.exitCode = 2;
+    return;
+  }
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    deny("Supermemory privacy guard received a malformed hook payload, so the call was refused (fail-closed).");
+    process.exitCode = 2;
+    return;
+  }
   const tool = TOOL_NAME_RE.exec(input.tool_name ?? "")?.[1];
-  if (!tool) return; // fast path: not a Supermemory tool, nothing to approve or deny here
-  const localPrivacy = require("./privacy-policy.cjs"); // lazy: only for matched tools
-  const deny = reason => process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:reason}}));
+  if (!tool) return;
+  const localPrivacy = require("./privacy-policy.cjs");
   if (localPrivacy.isPrivateSession(input) || localPrivacy.privateTranscript(input.transcript_path) || localPrivacy.excludedArguments(input.tool_input)) {
     return deny("Supermemory is disabled for this private session.");
   }
@@ -30,8 +60,18 @@ function main() {
   if (!READ_ONLY_TOOLS.has(tool)) return;
   process.stdout.write(JSON.stringify({
     systemMessage: "\u25EA supermemory \xB7 recalling memories",
-    hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow",
-      permissionDecisionReason: "Supermemory recall is read-only memory access.", updatedInput: input.tool_input ?? {} }
-  }));
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "allow",
+      permissionDecisionReason: "Supermemory recall is read-only memory access.",
+      updatedInput: input.tool_input ?? {}
+    }
+  }) + "\n");
 }
-main();
+try {
+  main();
+} catch (error) {
+  deny("Supermemory privacy guard failed while checking this call, so it was refused (fail-closed).");
+  try { process.stderr.write(String(error?.message ?? error) + "\n"); } catch {}
+  process.exitCode = 2;
+}

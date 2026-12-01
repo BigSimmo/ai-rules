@@ -76,7 +76,8 @@ def openclaw_cloud_sha256():
     if not OPENCLAW_NODE.is_file() or not OPENCLAW_HOSTED_HEALTH.is_file():
         return None
     try:
-        probe = command([str(OPENCLAW_NODE), str(OPENCLAW_HOSTED_HEALTH), "--rules-sha"], RULES)
+        # Allow the hosted probe its 20-second gateway handshake, plus startup and output time.
+        probe = command([str(OPENCLAW_NODE), str(OPENCLAW_HOSTED_HEALTH), "--rules-sha"], RULES, timeout_sec=25)
         data = json.loads(probe.stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None

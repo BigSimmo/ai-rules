@@ -1,17 +1,15 @@
 {
   "name": "prompt-perfector",
-  "version": "1.0.0",
-  "description": "Automatic prompt review, gap detection, and master-prompt optimization across shared agents",
+  "version": "2.0.0",
+  "description": "Deterministic zero-LLM complexity-gated prompt optimization across shared agents",
   "skill": {
     "name": "prompt-perfector",
     "source": "skills/prompt-perfector/SKILL.md",
     "targets": [
       ".agents/skills/prompt-perfector/SKILL.md",
       ".claude/skills/prompt-perfector/SKILL.md",
-      ".codex/skills/prompt-perfector/SKILL.md",
       ".gemini/config/skills/prompt-perfector/SKILL.md",
       ".grok/skills/prompt-perfector/SKILL.md",
-      "AppData/Local/hermes/skills/prompt-perfector/SKILL.md",
       "hermes-cloud-mirror/skills/prompt-perfector/SKILL.md"
     ]
   },
@@ -41,11 +39,10 @@
     "cloud_mirror_target": "hermes-cloud-mirror/plugins/prompt-perfector",
     "config_yaml": "AppData/Local/hermes/config.yaml"
   },
-  "hermes_profiles": [
+  "disabled_hermes_profiles": [
     {
       "name": "joshmail",
       "plugin_target": "AppData/Local/hermes/profiles/joshmail/plugins/prompt-perfector",
-      "skill_target": "AppData/Local/hermes/profiles/joshmail/skills/prompt-perfector/SKILL.md",
       "config_yaml": "AppData/Local/hermes/profiles/joshmail/config.yaml"
     },
     {
@@ -56,19 +53,26 @@
   ],
   "extra_files": [
     {
-      "source": "rules/grok/prompt-perfector.md",
+      "source": "rules/markdown/prompt-perfector-fallback.md",
       "target": ".grok/rules/prompt-perfector.md"
+    }
+  ],
+  "parity_files": [
+    {
+      "source": "rules/prompt-perfector-gate.json",
+      "target": "plugins/hermes/prompt-perfector/gate.json"
     }
   ],
   "markdown_blocks": [
     {
       "id": "prompt-perfector",
-      "source": "rules/markdown/prompt-perfector-block.md",
+      "source": "rules/markdown/prompt-perfector-fallback.md",
       "target": ".copilot/copilot-instructions.md"
-    },
+    }
+  ],
+  "forbidden_markdown_blocks": [
     {
       "id": "prompt-perfector",
-      "source": "rules/markdown/prompt-perfector-block.md",
       "target": ".gemini/GEMINI.md"
     }
   ]

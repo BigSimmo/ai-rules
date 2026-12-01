@@ -1,6 +1,6 @@
 ---
 name: smart-agent-allocation
-description: Model-agnostic coordinator and subagent allocation across all agents. Keep the primary coordinator model, inspect live tool models/effort controls, delegate only when it saves total work, isolate writers, and choose the lightest adequate model and effort for each subtask.
+description: Delegate when it cuts total work or required independent review applies; choose the lightest adequate subagent model and effort.
 ---
 
 # Smart Agent Allocation
