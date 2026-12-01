@@ -17,6 +17,8 @@ for (const text of [
   'Can we have Hermes Cloud check the tunnel?',
   'Do not ask Codex to work on this. Ask Claude Code instead.',
   'Ask grokbot to research this API',
+  'Ask Grok to review this',
+  'Ask Grok CLI to research this',
   'Have grokbot check the docs',
 ]) {
   const res = evaluateRouting(text, {});
@@ -37,6 +39,7 @@ for (const text of [
   "Don't send this to Hermes Cloud",
   'I have Codex installed but it is not working',
   'I have grokbot installed locally',
+  'I grok the issue, please send me the report',
   'What is the capital of Australia?',
 ]) {
   const res = evaluateRouting(text, {});

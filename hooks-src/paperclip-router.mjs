@@ -17,8 +17,9 @@ const RE = {
   waHealthOrPhi: /\b(?:wa\s+health|health\.wa\.gov\.au|healthwa|umrn|medicare|ihi\s*(?:number|id|#|:)|patient|clinical\s+note|referral|discharge\s+summary|outlook\s+drafts?)\b/i,
   explicitPaperclip: /\bpaperclip\b|^\/paperclip\b/i,
   peerActionVerb: /\b(?:ask|tell|hand(?:\s+(?:this|it|that))?\s*(?:off|over)|delegate|assign|ping|route|send|coordinate|check\s+with|consult|involve|escalate(?:\s+to)?)\b/i,
-  havePeerAct: /\bhave\s+(?:codex|claude(?:\s+code|-cli)?|grok(?:bot)?|hermes(?:\s+cloud|\s+local)?|openclaw(?:\s+cloud|\s+local)?|antigravity|agy|dot|another\s+agent|other\s+agents?|other\s+bots?)\s+(?:review|check|audit|investigate|debug|fix|implement|handle|run|test|verify|look\s+at|take\s+(?:a\s+look|over)|work\s+on|draft|write|build|deploy|inspect|triage|do|help)\b/i,
-  peerAgentName: /\b(?:codex|claude(?:\s+code|-cli)?|grok(?:bot)?|hermes(?:\s+cloud|\s+local)?|openclaw(?:\s+cloud|\s+local)?|antigravity|agy|dot|another\s+agent|other\s+agents?|other\s+bots?)\b/i,
+  havePeerAct: /\bhave\s+(?:codex|claude(?:\s+code|-cli)?|grok(?:bot|\s+(?:cli|bot))?|hermes(?:\s+cloud|\s+local)?|openclaw(?:\s+cloud|\s+local)?|antigravity|agy|dot|another\s+agent|other\s+agents?|other\s+bots?)\s+(?:review|check|audit|investigate|debug|fix|implement|handle|run|test|verify|look\s+at|take\s+(?:a\s+look|over)|work\s+on|draft|write|build|deploy|inspect|triage|do|help)\b/i,
+  directGrokDelegation: /\b(?:ask|tell|delegate\s+to|assign(?:\s+(?:this|it))?\s+to|ping|route(?:\s+(?:this|it))?\s+to|send(?:\s+(?:this|it))?\s+to|hand(?:\s+(?:this|it|that))?\s*(?:off|over)\s+to|check\s+with|consult|involve|escalate\s+to)\s+grok\b/i,
+  peerAgentName: /\b(?:codex|claude(?:\s+code|-cli)?|grokbot|grok\s+(?:cli|bot)|hermes(?:\s+cloud|\s+local)?|openclaw(?:\s+cloud|\s+local)?|antigravity|agy|dot|another\s+agent|other\s+agents?|other\s+bots?)\b/i,
   multiAgentCue: /\b(?:second\s+opinion|independent\s+review|cross[- ]?agent|multi[- ]?agent|parallel\s+agents?|stuck\s+(?:and\s+need|on\s+this|with\s+this)|need\s+help\s+from\s+(?:another|other)\s+agent|multi[- ]?sessions?|multiple\s+sessions|several\s+sessions|across\s+sessions|long[- ]running)\b/i,
 };
 
@@ -63,7 +64,11 @@ export function evaluateRouting(text, meta = {}) {
       sawNegatedPeer = true;
       continue;
     }
-    if ((RE.peerActionVerb.test(clause) && RE.peerAgentName.test(clause)) || RE.havePeerAct.test(clause)) {
+    if (
+      (RE.peerActionVerb.test(clause) && RE.peerAgentName.test(clause)) ||
+      RE.havePeerAct.test(clause) ||
+      RE.directGrokDelegation.test(clause)
+    ) {
       return { trigger: true, reason: 'trigger:peer_delegation' };
     }
   }
