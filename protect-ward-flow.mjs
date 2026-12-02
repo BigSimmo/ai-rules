@@ -659,21 +659,26 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
 // PowerShell here-strings (@'...'@ / @"..."@) and triple-quoted Python/JS blocks split on newlines
 // so reading/copying into Backups on one line never merges with an unrelated temp-file cleanup later.
 function splitStatements(text, shell, splitPipes = true) {
-  const out = []; let cur = '', quote = '', triple = '', hereEnd = '';
+  const out = []; let cur = '', quote = '', triple = '', hereEnd = '', parenDepth = 0;
   const flush = () => { if (cur.trim()) out.push(cur); cur = ''; };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (hereEnd) {
       if ((i === 0 || text[i - 1] === '\n') && text.startsWith(hereEnd, i) &&
           (i + 2 === text.length || /[\s;|&]/.test(text[i + 2]))) {
-        flush(); hereEnd = ''; quote = ''; triple = ''; i++; continue;
+        flush(); hereEnd = ''; quote = ''; triple = ''; parenDepth = 0; i++; continue;
       }
-      if (c === '\n') { flush(); quote = ''; continue; }
+      if (c === '\n') {
+        if (parenDepth === 0) { flush(); quote = ''; continue; }
+        quote = ''; cur += c; continue;
+      }
       if (!triple && (text.startsWith('"""', i) || text.startsWith("'''", i)) && !quote) {
         triple = text.slice(i, i + 3); cur += triple; i += 2; continue;
       }
       if (triple) {
         if (text.startsWith(triple, i)) { cur += triple; triple = ''; i += 2; continue; }
+        if (c === '(') parenDepth++;
+        else if (c === ')' && parenDepth > 0) parenDepth--;
         cur += c; continue;
       }
       if ((shell === 'powershell' && c === '`') || (shell !== 'powershell' && c === '\\' && quote !== "'")) {
@@ -681,16 +686,23 @@ function splitStatements(text, shell, splitPipes = true) {
       }
       if (quote) { if (c === quote) quote = ''; cur += c; continue; }
       if (c === '"' || c === "'") { quote = c; cur += c; continue; }
-      if (splitPipes ? /[;&|]/.test(c) : /[;&]/.test(c)) { flush(); continue; }
+      if (c === '(') parenDepth++;
+      else if (c === ')' && parenDepth > 0) parenDepth--;
+      if (parenDepth === 0 && (splitPipes ? /[;&|]/.test(c) : /[;&]/.test(c))) { flush(); continue; }
       cur += c; continue;
     }
     if (shell === 'powershell' && !quote && !triple && c === '@' && (text[i + 1] === "'" || text[i + 1] === '"') &&
         (text[i + 2] === '\n' || (text[i + 2] === '\r' && text[i + 3] === '\n'))) {
-      flush(); hereEnd = text[i + 1] + '@'; i += text[i + 2] === '\r' ? 3 : 2; continue;
+      flush(); hereEnd = text[i + 1] + '@'; parenDepth = 0; i += text[i + 2] === '\r' ? 3 : 2; continue;
     }
     if (triple) {
-      if (c === '\n') { flush(); continue; }
-      if (text.startsWith(triple, i)) { cur += triple; triple = ''; i += 2; continue; }
+      if (c === '\n') {
+        if (parenDepth === 0) { flush(); continue; }
+        cur += c; continue;
+      }
+      if (text.startsWith(triple, i)) { cur += triple; triple = ''; parenDepth = 0; i += 2; continue; }
+      if (c === '(') parenDepth++;
+      else if (c === ')' && parenDepth > 0) parenDepth--;
       cur += c; continue;
     }
     if ((shell === 'powershell' && c === '`') || (shell !== 'powershell' && c === '\\' && quote !== "'")) { cur += c + (text[i + 1] ?? ''); i++; continue; }
@@ -786,7 +798,7 @@ function inlineCodeScriptSafe(stmt, seg, shell) {
   // If anything outside the inline script string names a protected root or destructive verb, keep blocking.
   const outside = stmt.replace(code, '');
   if (PROTECTED.test(outside) && DESTRUCTIVE.test(outside)) return false;
-  if (/\b(?:eval|exec|Function|Invoke-Expression|iex)\b/i.test(code)) return false;
+  if (/\b(?:eval|exec|Function|Invoke-Expression|iex|chdir|set-location|sl|pushd|push-location|def|function)\b|=>|(?:const|let|var)\s*[\[{]/i.test(code)) return false;
   const subShell = ['powershell', 'pwsh'].includes(seg.program) ? 'powershell' : 'bash';
   const protectedVars = new Set();
   for (const sub of statements(code, subShell)) {
@@ -1111,6 +1123,8 @@ function structuralDecision(text, base, shell, depth) {
     } else if (/\b(?:eval|Invoke-Expression|iex|Set-Variable|sv)\b/i.test(trimmedStmt)) {
       unscopedAssignPaths.push(...stmtPaths);
     }
+    const chdirCall = /^(?:os\.chdir|process\.chdir)\s*\(\s*(['"])([^'"]+)\1\s*\)/i.exec(trimmedStmt);
+    if (chdirCall) cwd = absolutePath(chdirCall[2], cwd) ?? cwd;
     if (CODE_DELETE.test(trimmedStmt)) {
       const liveCode = statements(trimmedStmt, shell).filter(s => CODE_DELETE.test(s) && !segments(s, shell).map(programOf).filter(Boolean).every(p => READ_ONLY.has(p.program)));
       for (const s of liveCode) {
@@ -1119,6 +1133,10 @@ function structuralDecision(text, base, shell, depth) {
             const deny = targetDecision(candidate, cwd);
             if (deny) return deny;
           }
+        }
+        for (const m of s.matchAll(/\(\s*(['"])([^'"]+)\1/g)) {
+          const deny = targetDecision(m[2], cwd);
+          if (deny) return deny;
         }
       }
     }
@@ -1132,7 +1150,7 @@ function structuralDecision(text, base, shell, depth) {
       if (i >= tokens.length) continue;
       const program = path.win32.basename(path.posix.basename(tokens[i])).toLowerCase().replace(/\.exe$/, '');
       const args = tokens.slice(i + 1);
-      if (CD.has(program)) { const target = args.find(t => !t.startsWith('-')); if (target) cwd = absolutePath(target, cwd) ?? cwd; continue; }
+      if (CD.has(program) || /^(?:os\.chdir|process\.chdir)$/i.test(program)) { const target = args.find(t => !t.startsWith('-')); if (target) cwd = absolutePath(target, cwd) ?? cwd; continue; }
       if (program === 'git') { const deny = gitDecision(args, cwd); if (deny) return deny; continue; }
       if (SHELLS.has(program)) {
         const at = args.findIndex(t => ['-c', '-command', '/c', '/k'].includes(t.toLowerCase()));
@@ -1155,13 +1173,14 @@ function structuralDecision(text, base, shell, depth) {
       if (INLINE_CODE_RUNNERS.has(program)) {
         const at = args.findIndex(t => /^-(?:e|c)$/i.test(t));
         if (at >= 0 && typeof args[at + 1] === 'string' && args[at + 1]) {
-          const deny = structuralDecision(args[at + 1], cwd, 'bash', depth + 1);
+          const subShell = ['powershell', 'pwsh'].includes(program) ? 'powershell' : 'bash';
+          const deny = structuralDecision(args[at + 1], cwd, subShell, depth + 1);
           if (deny) return deny;
           continue;
         }
       }
       const line = tokens.slice(i).join(' ');
-      if (!DESTRUCTIVE.test(line)) continue;
+      if (!DESTRUCTIVE.test(line) && !/^(?:os\.(?:remove|rename|unlink|rmdir)|fs\.(?:promises\.)?(?:rm|rmdir|unlink|rename)|shutil\.(?:rmtree|move))$/i.test(program)) continue;
       // 21 Nov 2026 (lane B): a read-only program's delete word is an argument, and a move that stays
       // inside one protected root onto a new name loses nothing. Neither is a deletion target.
       if (READ_ONLY.has(program) && !args.some(a => /\$|%\w+%|\{\}/.test(a))) continue;

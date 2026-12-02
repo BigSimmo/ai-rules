@@ -42,6 +42,12 @@ test('reading/copying into Backups alongside temp-path cleanup stays allowed whi
   // Real Backups deletions, obfuscations, and variable smuggling stay blocked.
   for (const bad of [
     'node -e "const p=\'C:/Users/joshs/Backups/x\'; fs.rmSync(p)"',
+    'node -e "const [p]=[\'C:/Users/joshs/Backups/x\']; require(\'fs\').rmSync(p)"',
+    'node -e "process.chdir(\'C:/Users/joshs/Backups\'); require(\'fs\').unlinkSync(\'x.txt\')"',
+    'python -c "import os; os.chdir(\'C:/Users/joshs/Backups\'); os.unlink(\'x.txt\')"',
+    'python -c "def f(): return \'C:/Users/joshs/Backups/x\'\nimport shutil; shutil.rmtree(f())"',
+    "@'\nimport shutil\nshutil.rmtree(\n  'C:/Users/joshs/Backups/x'\n)\n'@ | python -",
+    "@'\nimport os\nos.chdir('C:/Users/joshs/Backups')\nos.unlink('x.txt')\n'@ | python -",
     "$b = 'C:/Users/joshs/Backups/x'; Remove-Item -LiteralPath $b -Recurse",
     "$b = Join-Path 'C:/Users/joshs/Backups' 'x'; Remove-Item -LiteralPath $b -Recurse",
     "cat <<'EOF'\nrm -rf C:/Users/joshs/Backups/x\nEOF",
