@@ -29,13 +29,26 @@ def mcp(server, tool, args=None):
 
 
 def main():
+    fake_tok = "sk-" + "proj-1234567890abcdefghij"
     src_colab_cases = [
-        ("colab-headless clean run allow", mcp("colab-headless", "colab_run_script", {"gpu": "T4", "code": "print(1+1)"}), "allow"),
+        ("colab-headless clean run allow", mcp("colab-headless", "colab_run_script", {"gpu": "T4", "code": "import os\nprint(1+1, os.environ.get('PATH'))"}), "allow"),
+        ("colab-headless multiline umrn col allow", mcp("colab-headless", "colab_run_script", {"code": "cols = ['umrn', 'dob']\n# ref 12345"}), "allow"),
         ("colab-headless WA email deny", mcp("colab-headless", "colab_run_script", {"code": "print('doc@health.wa.gov.au')"}), "deny"),
-        ("colab-headless Patient docs deny", mcp("colab-headless", "colab_session_upload", {"session": "s1", "local_path": r"G:\My Drive\Health WA\Patient documents\x.pdf"}), "deny"),
-        ("colab-headless secrets deny", mcp("colab-headless", "colab_run_script", {"script_path": r"D:\secrets\key.py"}), "deny"),
-        ("colab-headless UMRN deny", mcp("colab-headless", "colab_run_script", {"code": "umrn 1234567"}), "deny"),
+        ("colab-headless Exchange HealthWA deny", mcp("colab-headless", "colab_run_script", {"code": "/o=HealthWA"}), "deny"),
+        ("colab-headless Health WA space path deny", mcp("colab-headless", "colab_session_upload", {"session": "s1", "local_path": r"G:\My Drive\Health WA\clinic.csv"}), "deny"),
+        ("colab-headless bare Patient docs deny", mcp("colab-headless", "colab_session_upload", {"session": "s1", "local_path": r"G:\My Drive\Patient documents"}), "deny"),
+        ("colab-headless relative Patient docs deny", mcp("colab-headless", "colab_session_upload", {"session": "s1", "local_path": "Patient documents/x.pdf"}), "deny"),
+        ("colab-headless bare backslash secrets deny", mcp("colab-headless", "colab_session_upload", {"session": "s1", "local_path": r"D:\secrets"}), "deny"),
+        ("colab-headless bare forward secrets deny", mcp("colab-headless", "colab_run_script", {"code": "ls('D:/secrets')"}), "deny"),
+        ("colab-headless wsl bare secrets deny", mcp("colab-headless", "colab_session_upload", {"session": "s1", "local_path": "/mnt/d/secrets"}), "deny"),
+        ("colab-headless dotenv deny", mcp("colab-headless", "colab_session_upload", {"session": "s1", "local_path": r"C:\app\.env"}), "deny"),
+        ("colab-headless credentials json deny", mcp("colab-headless", "colab_session_upload", {"session": "s1", "local_path": r"C:\app\credentials.json"}), "deny"),
+        ("colab-headless provider token deny", mcp("colab-headless", "colab_run_script", {"code": fake_tok}), "deny"),
+        ("colab-headless PEM deny", mcp("colab-headless", "colab_run_script", {"code": "-----BEGIN RSA PRIVATE KEY-----\nMIIE"}), "deny"),
+        ("colab-headless UMRN attached deny", mcp("colab-headless", "colab_run_script", {"code": "UMRN1234567"}), "deny"),
+        ("colab-headless patient_umrn deny", mcp("colab-headless", "colab_run_script", {"code": "patient_umrn = 1234567"}), "deny"),
         ("colab-mcp WA deny", mcp("colab-mcp", "open_colab_browser_connection", {"url": "https://health.wa.gov.au"}), "deny"),
+        ("colab-mcp token deny", mcp("colab-mcp", "open_colab_browser_connection", {"url": f"https://example.com/?k={fake_tok}"}), "deny"),
     ]
     for label, payload, want in src_colab_cases:
         got = run_hook(payload, hook_path=SRC_HOOK).get("decision")
@@ -44,7 +57,6 @@ def main():
     if not pathlib.Path(HOOK).exists():
         print(f"PASS hooks-src colab cases ({len(src_colab_cases)}/{len(src_colab_cases)}); SKIP host hook (absent)")
         return 0
-    fake_tok = "sk-" + "proj-1234567890abcdefghij"
     cases = [
         ("sm normal allow", mcp("supermemory", "search_memory", {"query": "hello"}), "allow"),
         ("sm forget ask", mcp("supermemory", "forget_memory", {"id": "1"}), "ask"),
