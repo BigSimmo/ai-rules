@@ -56,3 +56,24 @@ test('reading/copying into Backups alongside temp-path cleanup stays allowed whi
     assert.ok(protectDecision(JSON.stringify({ tool_name: 'PowerShell', tool_input: { command: bad }, cwd: 'C:/Temp' })), bad);
   }
 });
+
+// 3 Dec 2026 (PR 166 review): three variable-binding regressions found by independent review stay blocked.
+const decideShell = (tool, command) => (protectDecision(JSON.stringify({ tool_name: tool, tool_input: { command }, cwd: 'C:/Temp' })) ? 'deny' : 'allow');
+test('Join-Path nesting is decided from the child argument, so a joined whole checkout stays blocked', () => {
+  assert.equal(decideShell('PowerShell', "$b = Join-Path 'D:/Worktrees' 'repo'; Remove-Item -Recurse $b"), 'deny');
+  assert.equal(decideShell('PowerShell', "$b = [IO.Path]::Combine('D:/Worktrees', 'repo'); Remove-Item -Recurse $b"), 'deny');
+  assert.equal(decideShell('PowerShell', "$b = Join-Path 'D:/Worktrees/repo' 'notes.md'; Remove-Item $b"), 'allow');
+  assert.equal(decideShell('PowerShell', "$b = Join-Path 'C:/Temp' 'scratch'; Remove-Item -Recurse $b"), 'allow');
+});
+test('a conditional reassignment keeps the earlier protected binding', () => {
+  assert.equal(decideShell('PowerShell', "$b = 'C:/Users/joshs/Backups/x'; if ($false) { $b = 'C:/Temp/x' }; Remove-Item -Recurse $b"), 'deny');
+  assert.equal(decideShell('PowerShell', "$b = 'C:/Users/joshs/Backups/x'\nif ($false) {\n  $b = 'C:/Temp/x'\n}\nRemove-Item -Recurse $b"), 'deny');
+  assert.equal(decideShell('Bash', "b='C:/Users/joshs/Backups/x'; false && b='C:/Temp/x'; rm -rf \"$b\""), 'deny');
+  assert.equal(decideShell('PowerShell', "$b = 'C:/Temp/a'; if ($x) { $b = 'C:/Temp/b' }; Remove-Item -Recurse $b"), 'allow');
+});
+test('braced ${name} references keep the variable name and stay blocked', () => {
+  assert.equal(decideShell('Bash', "b='C:/Users/joshs/Backups/x'; rm -rf ${b}"), 'deny');
+  assert.equal(decideShell('Bash', "b='C:/Users/joshs/Backups/x'; rm -rf \"${b}\""), 'deny');
+  assert.equal(decideShell('PowerShell', "$b='C:/Users/joshs/Backups/x'; Remove-Item -Recurse ${b}"), 'deny');
+  assert.equal(decideShell('Bash', "b='C:/Temp/x'; rm -rf ${b}"), 'allow');
+});

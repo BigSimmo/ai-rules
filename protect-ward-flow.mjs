@@ -1068,6 +1068,21 @@ function statementChunks(text, shell) {
   return splitStatements(text, shell, false);
 }
 
+// Parent and child arguments of a Join-Path / [IO.Path]::Combine / path.join call, as raw tokens.
+function unquoteArg(a) { return String(a).replace(/^(['"])([\s\S]*)\1$/, '$2'); }
+function joinCallArgs(rhs) {
+  const call = /(?:\[(?:System\.)?IO\.Path\]::Combine|\bpath\.(?:win32\.|posix\.)?join)\s*\(([^)]*)\)/i.exec(rhs);
+  let tokens;
+  if (call) tokens = call[1].match(/'[^']*'|"[^"]*"|[^\s,]+/g) ?? [];
+  else {
+    const jp = /\bJoin-Path\b([^;|)]*)/i.exec(rhs);
+    if (!jp) return null;
+    tokens = (jp[1].match(/'[^']*'|"[^"]*"|[^\s,]+/g) ?? []).filter(t => !/^-(?:Path|ChildPath|AdditionalChildPath|Resolve)$/i.test(t));
+  }
+  if (tokens.length < 2) return null;
+  return { parent: tokens[0], children: tokens.slice(1) };
+}
+
 function structuralDecision(text, base, shell, depth) {
   if (depth > 2) return null;
   // Delete calls written as code ([IO.Directory]::Delete('x'), shutil.rmtree, fs.rmSync) can span
@@ -1110,7 +1125,13 @@ function structuralDecision(text, base, shell, depth) {
       // or Join-Path $dir '.tmp') produces a child path, not the parent directory itself; keep protected roots
       // (whose entire subtree is protected) and direct worktree-container children (e.g. Join-Path D:/Worktrees $x).
       if (/\bJoin-Path\b|\[(?:System\.)?IO\.Path\]::Combine|\bpath\.(?:win32\.|posix\.)?join\b/i.test(rhs)) {
-        const hasNestedChild = /['"][^'"]*[\\/][^'"]+['"]|\.(?:tmp|md|txt|json|js|mjs|cjs|py|ps1)\b/i.test(rhs);
+        // Nesting is decided from the child argument(s) only, never from the parent: a quoted parent such as
+        // 'D:/Worktrees' contains a slash but `Join-Path 'D:/Worktrees' 'repo'` is still a whole checkout (3 Dec 2026).
+        const joined = joinCallArgs(rhs);
+        const hasNestedChild = !!joined && (joined.children.length > 1 || joined.children.some(c => {
+          const v = unquoteArg(c).replace(/^[\\/]+|[\\/]+$/g, '');
+          return /[\\/]/.test(v) || /\.(?:tmp|md|txt|json|js|mjs|cjs|py|ps1)$/i.test(v);
+        }));
         combined = combined.filter(p => {
           const norm = absolutePath(p, cwd)?.replace(/\/+$/, '');
           if (!norm) return true;
@@ -1118,8 +1139,14 @@ function structuralDecision(text, base, shell, depth) {
           if (hasNestedChild) return false;
           return ROOT_SHAPE.test(norm) && !/\/(?:Worktrees|Repos|\.claude\/worktrees|\.codex\/worktrees)\/[^/]+$/i.test(norm);
         });
+        // Resolve a fully literal join so a direct checkout target (D:/Worktrees/repo) is still checked as itself.
+        if (joined && [joined.parent, ...joined.children].every(a => a && !/[$%`]/.test(a))) {
+          combined.push([joined.parent, ...joined.children].map(a => unquoteArg(a).replace(/[\\/]+$/, '')).join('/'));
+        }
       }
-      assignedVars.set(varName, combined);
+      // A reassignment may sit inside a conditional, a try block or after && / || that statement splitting cannot
+      // see, so it adds possible paths rather than replacing the earlier binding (fail closed, 3 Dec 2026).
+      assignedVars.set(varName, [...new Set([...(assignedVars.get(varName) ?? []), ...combined])]);
     } else if (/\b(?:eval|Invoke-Expression|iex|Set-Variable|sv)\b/i.test(trimmedStmt)) {
       unscopedAssignPaths.push(...stmtPaths);
     }
@@ -1193,7 +1220,8 @@ function structuralDecision(text, base, shell, depth) {
       // A target held in a variable cannot be resolved: sweep the current statement, any bound variable
       // references (falling back to unscoped eval/Set-Variable paths only for unbound variables), and active loops.
       if (args.some(a => /\$|%\w+%|\{\}/.test(a))) {
-        const varRefs = [...args.join(' ').matchAll(/(?:\$env:|\$\{?|\b%)([A-Za-z_]\w*)/gi)].map(m => m[1].toLowerCase());
+        // References come from the raw statement: tokenizing splits `${b}` into pieces and would lose the name.
+        const varRefs = [...stmt.matchAll(/(?:\$env:|\$\{?|\b%)([A-Za-z_]\w*)/gi)].map(m => m[1].toLowerCase());
         const varPaths = varRefs.flatMap(v => (assignedVars.has(v) ? assignedVars.get(v) : unscopedAssignPaths));
         targets.push(...stmtPaths, ...varPaths, ...loopStack.flat());
       }
