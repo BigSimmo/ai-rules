@@ -337,7 +337,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\AGENTS.md",
-      "sha256": "e8af5179f73d388fefb6396d97c7285084b29d922bf10be11d07887c812aed2a"
+      "sha256": "13b8f1dfe2feb9c3e5a417ab8088db00bc63f4c5e5c273176be1a63e66702e46"
     },
     {
       "path": "C:\\Users\\joshs\\.claude\\CLAUDE.md",
@@ -345,15 +345,15 @@
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\GEMINI.md",
-      "sha256": "245bcad575294b9d28c1f3d6caf0c47e6a0f16c68290820578947fef86d82e32"
+      "sha256": "d0bf952fa64835ecc86b94a3cdf4228c52c8aaf09f2998d3cde2cc76dd789a32"
     },
     {
       "path": "C:\\Users\\joshs\\.copilot\\copilot-instructions.md",
-      "sha256": "6f26f243d5abad39e4cf6c916b356e5317715d9b3797666978f54a04cbd6234b"
+      "sha256": "f093cf7b2e63e7134c817f12e52f04c362997bbb23a784900ae809da2b6cf327"
     },
     {
       "path": "C:\\Users\\joshs\\.gemini\\config\\skills\\collaboration-policy\\SKILL.md",
-      "sha256": "d382e3d76bda85b40ee710c634130eaaef3fd720420571c458242bbebf11d9a6"
+      "sha256": "779e60895dbd04e130459673357e6f4f02490ae3bb6cfef154e79fd729961400"
     },
     {
       "path": "D:\\Repos\\Caring-contacts\\AGENTS.md",
@@ -547,7 +547,7 @@
     {
       "path": "C:/Users/joshs/.claude/MEMORY.md",
       "role": "memory_pointer",
-      "sha256": "f06eff6fbf01d5178fe6b871bbfe7b593e9eeb936b56bfd8a24910540e8a2b28"
+      "sha256": "f41b60bb674c4e0ad5073082d4b8af6fd204eb5235aaa554cd4aba5554c48b48"
     },
     {
       "path": "C:/Users/joshs/.codex/MEMORY.md",
@@ -562,7 +562,7 @@
     {
       "path": "C:/Users/joshs/ai-rules/chat-preferences.md",
       "role": "manual_chat_preferences",
-      "sha256": "c8726d1e15eb6330a4a5300c724e2a4464546ef52f232a986306eb7875b6bf52"
+      "sha256": "0785be908b4ba975ec218ab8cc7fcec1d917829aff74e0aba553f74c8b56c30b"
     },
     {
       "path": "C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs",
@@ -576,11 +576,11 @@
     },
     {
       "path": "C:\\Users\\joshs\\.grok\\rules\\josh-shared-core.md",
-      "sha256": "6abb43d55b8e3360139042aa6b3bec2c1b0de6e16c000f42ae14e832ab0e5b70"
+      "sha256": "e23663fc2bb3e8551b62b84c4cb7eb9a0e7654205a6312dab5c2c7f99801cf87"
     },
     {
       "path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\SOUL.md",
-      "sha256": "e7dde3e917b736d99c9b851d000be3c12c02ca2d2fa641cb972a1477734e6f93"
+      "sha256": "879a7c3e064dd518b39e0b804d90a985b4e096e065c6c43d7c3b747dbd685e8c"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
@@ -1478,15 +1478,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-02T11:52:36Z",
-    "reviewed": "Register reviewer-model rule and its history for standalone review",
+    "utc": "2026-12-02T13:36:48Z",
+    "reviewed": "Remove retired supermemory-note lifecycle.py rule [F19]",
     "recorded_changes": [
-      "source_master.sha256: 25ed08306e15 -> 101f05c098fd",
-      "source_master.detail_sha256: 471aa38b3616 -> 1366f44bcfc5",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 25ed08306e15 -> 101f05c098fd",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 471aa38b3616 -> 1366f44bcfc5",
-      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: 75cec6d8c089 -> d7464c6a176d",
-      "public_projection.reviewed_private_sections: {'core': '7c -> {'core': '7c"
+      "C:/Users/joshs/.claude/MEMORY.md: 3bcb75805d50 -> f41b60bb674c"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },

@@ -37,7 +37,9 @@
       ],
       "known_previous_sha256": [
         "6668a2b44a242603e8920a702e8e2ac2f6cbfe716a158319bf4c1b5ccfcb3451",
-        "e19638a8fc5c9cc534ef5c3f5cd40a3f6d6c741befb441d9aceb19bf6790c676"
+        "e19638a8fc5c9cc534ef5c3f5cd40a3f6d6c741befb441d9aceb19bf6790c676",
+        "ac1a719aa0a6c99349d74b67fca8e64276b059b0eb27b8c3ebc963c551480988",
+        "7de6387e930b6786334fa3148ac9598e025b29abe5e0180f01cc14dc790fec69"
       ]
     },
     {
@@ -49,7 +51,9 @@
       "known_previous_sha256": [
         "6668a2b44a242603e8920a702e8e2ac2f6cbfe716a158319bf4c1b5ccfcb3451",
         "7369c0912ff384a7130b7b374e41c20d54530f06d52281f79090ac71f7bae0c9",
-        "d9f4aec1f73ab9b97ac8fd29c88b121ac8e1c84a7e55159619a4491780234e5c"
+        "d9f4aec1f73ab9b97ac8fd29c88b121ac8e1c84a7e55159619a4491780234e5c",
+        "58178de663e8c48d96feaebeb08ed99af0d365a649580194565d6abcdec79907",
+        "6dc5087cc42aef01547b9bab6f8c59f69c5c12d7af172cda927dac93c1307257"
       ],
       "note": "Codex-only $remember v4 (explicit invocation only), written in Josh's Local Codex chat 23 Nov 2026 21:04 and adopted as an intentional override (lane B, Josh: 'Go ahead with all recommendations'). Other agents keep skills/remember."
     },
@@ -144,10 +148,8 @@
       "targets": [
         ".agents/skills/self-heal-surgeon/SKILL.md",
         ".claude/skills/self-heal-surgeon/SKILL.md",
-        ".codex/skills/self-heal-surgeon/SKILL.md",
         ".gemini/config/skills/self-heal-surgeon/SKILL.md",
         ".grok/skills/self-heal-surgeon/SKILL.md",
-        "AppData/Local/hermes/skills/self-heal-surgeon/SKILL.md",
         "hermes-cloud-mirror/skills/self-heal-surgeon/SKILL.md"
       ],
       "known_previous_sha256": []
