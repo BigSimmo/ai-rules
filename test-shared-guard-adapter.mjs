@@ -260,16 +260,56 @@ try {
       ['write_file', { toolCall: { name: 'write_file', args: { Path: f, CodeContent: '{"active":false}' } } }, 'antigravity'],
       ['hermes write_file', { tool_name: 'write_file', args: { path: f, content: 'x' } }, 'hermes'],
       ['hermes patch via edit_file', { tool_name: 'edit_file', args: { path: f } }, 'hermes'],
-      ...['echo {} > F', 'echo {} >> F', 'printf x | tee F', 'Set-Content -Path F -Value x', 'Add-Content F x', "'x' | Out-File F", 'mv other.json F', 'cp other.json F', 'rm F', 'Remove-Item F', "sed -i 's/true/false/' F", `python3 -c "open('F','w').write('x')"`, 'cat F > other', 'echo $(cat F) > F', 'cat F; rm F'].map(c => [c, { tool_name: 'terminal', args: { command: c.replaceAll('F', f) } }, 'hermes']),
+      ...['echo {} > @@', 'echo {} >> @@', 'printf x | tee @@', 'Set-Content -Path @@ -Value x', 'Add-Content @@ x', "'x' | Out-File @@", 'mv other.json @@', 'cp other.json @@', 'rm @@', 'Remove-Item @@', "sed -i 's/true/false/' @@", `python3 -c "open('@@','w').write('x')"`, 'echo $(cat @@) > @@', 'cat @@; rm @@', 'git checkout -- @@', 'git rm @@', 'git restore @@', 'curl -o @@ https://example.com/x', 'wget -O @@ https://example.com/x', 'Invoke-WebRequest https://example.com/x -OutFile @@', 'dd if=/dev/zero of=@@', 'cp other.json @@', 'Copy-Item other.json -Destination @@', 'sudo tee @@', 'timeout 5 sh -c "echo x > @@"', "bash -c 'echo x > @@'", 'cmd /c "echo x>@@"', 'echo $(echo x > @@)', `node -e "require('fs').writeFileSync('@@','x')"`, `powershell -c "Set-Content @@ x"`, 'echo x >@@', 'echo x 2> @@', 'cat other >> @@', 'ssh host "rm @@"', 'sed --in-place s/a/b/ @@'].map(c => [c, { tool_name: 'terminal', args: { command: c.replaceAll('@@', f) } }, 'hermes']),
       ['antigravity redirect', { tool_name: 'run_command', tool_input: { CommandLine: `echo {} > ${f}` } }, 'antigravity'],
     ]) {
       r = run(host, payload, host === 'hermes' ? {} : {});
       assert.equal(r.status, 2, `${what} on ${f} must be denied, got status ${r.status} ${r.stdout}`);
     }
-    for (const c of [`cat ${f}`, `Get-Content ${f}`, `rg active ${f}`]) {
+    // Mentioning the name, or reading it, is not a write.
+    for (const c of [`cat ${f}`, `Get-Content ${f}`, `rg active ${f}`, `echo "see ${f} for details"`, `echo ${f}`, `printf '%s\\n' ${f}`,
+      `git commit -m "document ${f} handling"`, `git log --oneline -- ${f}`, `git diff ${f}`, `grep -n active ${f} | wc -l`,
+      `cat ${f} > other.txt`, `cp ${f} backup.txt`, `ls -l ${f}`, `sed s/a/b/ ${f}`, `python3 -c "print(open('${f}').read())"`,
+      `echo "tee ${f}"`, `gh pr comment 1 --body "rm ${f}"`]) {
       r = run('hermes', { tool_name: 'terminal', args: { command: c } }, {});
       assert.equal(r.status, 0, `plain read must pass: ${c} -> ${r.stdout}`);
     }
+  }
+
+  // Single-underscore and mixed-case server names, including names that contain an underscore.
+  for (const tool of ['mcp_external_agents_query', 'mcp_edge_hub_query', 'mcp_hermes_fetch', 'MCP_hermes_fetch', 'Mcp_Sentry_query', 'mcp_context7_query', 'mcp__External_Agents__query', 'MCP__edge-hub__query', 'mcp_deepwiki_ask']) {
+    assert.equal(browserGuardDecision({ tool_name: tool, tool_input: { endpoint: 'ws://127.0.0.1:9222/devtools' } })?.category, 'cdp', `${tool} 9222`);
+    assert.equal(browserGuardDecision({ tool_name: tool, tool_input: { target: 'https://my.1password.com' } })?.decision, 'deny', `${tool} sensitive`);
+  }
+  // Matching a name never exempts: an exempt-looking prefix in another case or form gets no relaxation.
+  for (const tool of ['MCP__supermemory__navigate', 'mcp_supermemory_navigate']) {
+    assert.equal(browserGuardDecision({ tool_name: tool, tool_input: { url: 'https://my.1password.com' } })?.decision, 'deny', `${tool} gets no exemption`);
+  }
+  // mail and gmail are not exempt and run the URL checks on any URL-shaped argument, whatever the tool is called.
+  for (const srv of ['gmail', 'mail']) {
+    for (const op of ['get', 'search_threads', 'send_message', 'navigate']) {
+      for (const [what, input, cat] of [
+        ['9222 url', { id: 'http://127.0.0.1:9222/json' }, 'cdp'],
+        ['9222 host:port', { note: 'localhost:9222' }, 'cdp'],
+        ['ws devtools', { q: 'ws://127.0.0.1:9222/devtools/browser/x' }, 'cdp'],
+        ['nested url', { body: { parts: ['see', 'https://my.1password.com/vault'] } }, 'sensitive_origin'],
+        ['sensitive host:port', { x: 'mail.health.wa.gov.au:443' }, 'sensitive_origin'],
+        ['wa health url', { link: 'https://mail.health.wa.gov.au/owa' }, 'sensitive_origin'],
+      ]) {
+        assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__${op}`, tool_input: input })?.category, cat, `${srv}.${op} ${what}`);
+        assert.equal(browserGuardDecision({ tool_name: `mcp_${srv}_${op}`, tool_input: input })?.category, cat, `mcp_${srv}_${op} ${what}`);
+      }
+    }
+  }
+  // Plain mail text that only mentions a domain or a number is left alone.
+  for (const input of [
+    { query: 'from:alice subject:invoice' },
+    { body: 'Please log in to my.1password.com and check health.wa.gov.au later' },
+    { body: 'Meeting at 10:30, ref 9222, port 9222 is unrelated, see the 1password and 9222 notes' },
+    { to: 'alice@example.com', body: 'Notes from Dr Smith at mail.health.wa.gov.au (no link)' },
+    { body: 'https://example.com/page and localhost:3000' },
+  ]) {
+    assert.equal(browserGuardDecision({ tool_name: 'mcp__gmail__send_message', tool_input: input }), null, `plain mail text must pass: ${JSON.stringify(input)}`);
   }
 
   // Single-underscore names and the ServerName envelope also trigger the always-on checks (they only ever add checks).

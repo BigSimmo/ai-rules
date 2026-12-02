@@ -113,10 +113,13 @@ const CONFIG = loadGuardConfig();
 
 const FILE_EDIT_TOOL_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|search_replace|hashline_edit|apply_patch|functions\.apply_patch)$/i;
 const SHELL_TOOL_RE = /^(?:Bash|PowerShell|exec_command|functions\.exec_command|run_command|run_shell_command|ShellTool|run_terminal_command|terminal|execute_code|process|mcp__Windows-MCP__Shell|mcp__Windows-MCP__PowerShell)$/i;
-const EXEMPT_NON_BROWSER_SERVER_RE = /^(?:supermemory|outlook[-_]?local|mail|crosswalk|paperclip|notion(?:_notion)?|github(?:-mcp-server)?|clinical[-_]?rag|gcloud[-_]?mcp|cloudflare(?:_cloudflare)?|railway[-_]?mcp)$/i;
+const EXEMPT_NON_BROWSER_SERVER_RE = /^(?:supermemory|outlook[-_]?local|crosswalk|paperclip|notion(?:_notion)?|github(?:-mcp-server)?|clinical[-_]?rag|gcloud[-_]?mcp|cloudflare(?:_cloudflare)?|railway[-_]?mcp)$/i;
 // These servers are not browsers, but they take URLs and they may never be a way round the sensitive-site and
 // port-9222 denies, so those two checks always run for them whether or not a browser keyword appears in the call.
 const ALWAYS_CHECK_SERVER_RE = /^(?:external[-_]?agents|edge[-_]?hub|context7|deepwiki|sentry|hermes)$/i;
+const MAIL_URL_CHECK_SERVER_RE = /^(?:gmail|mail)$/i;
+const SCHEME_URL_RE = /\b(?:https?|wss?):\/\/(?:[^\s"'<>\/?#@]*@)?(\[[0-9a-f:]+\]|[^\s"'<>\/:?#]+)(?::(\d{1,5}))?/gi;
+const HOST_PORT_RE = /(?<![\w@.\/-])((?:\d{1,3}\.){3}\d{1,3}|localhost|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}):(\d{2,5})(?![\w])/gi;
 const BROWSER_TOOL_OR_SERVER_RE = /(?:chrome|browser|playwright|puppeteer|devtools|browserbase|browser[-_]?use|selenium|cua|computer[-_]?use|node_repl|read_url|open_url|navigate|goto|firecrawl|web[-_]?(?:fetch|extract|scrape|crawl))/i;
 const URL_ARG_KEY_RE = /^(?:url|uri|href|target_?url|page_?url|start_?url|origin|domain|host|website|endpoint)$/i;
 const URL_OR_DOMAIN_RE = /(?:https?|wss?):\/\/([^\s/"'<>:?#]+)|(?<![@\w.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com\.au|gov\.au|org\.au|net\.au|com|org|net|ca|eu|au))\b/gi;
@@ -203,7 +206,9 @@ function getToolContext(payload) {
   // Every server name the call claims, in any form: mcp__srv__tool, mcp_srv_tool, srv/tool and the ServerName
   // envelope arguments. These can only ADD checks (ALWAYS_CHECK_SERVER_RE); none of them can grant an exemption.
   const claimedServers = new Set();
-  const single = /^mcp_([^_]+)_/.exec(rawToolName);
+  // Known names are matched case-insensitively and with underscores inside them (mcp_external_agents_query,
+  // MCP_hermes_fetch). Matching a name only adds checks; no claimed name can grant an exemption.
+  const single = /^mcp_{1,2}(external[-_]?agents|edge[-_]?hub|context7|deepwiki|sentry|hermes|gmail|mail)(?=_)/i.exec(rawToolName);
   if (single) claimedServers.add(single[1]);
   for (const v of [prefixServer, serverName, outerInput.ServerName, outerInput.serverName, outerInput.server_name, input.ServerName, input.serverName, input.server_name]) {
     if (typeof v === 'string' && v.trim()) claimedServers.add(v.trim());
@@ -410,6 +415,34 @@ export function browserGuardDecision(rawOrPayload, { canAsk = false } = {}) {
           `BLOCKED: browser/URL access to sensitive origin (${matchedOrigin}) is forbidden. ` +
           'WA Health, 1Password, banking, government, and webmail origins are off-limits to agent browser automation.',
       };
+    }
+  }
+
+  // Mail servers are not browsers, so the keyword heuristic never fires for them, but a URL handed to one can still
+  // point at the debugging port or a sensitive site (mcp__gmail__get with http://127.0.0.1:9222/json). For them the
+  // two checks run on URL-SHAPED values only (scheme://host[:port] or host:port) anywhere in the arguments. A bare
+  // domain in an email body (no scheme, no port) is ordinary text and is left alone.
+  const mailLike = (ctx.claimedServers ?? []).some(name => MAIL_URL_CHECK_SERVER_RE.test(name));
+  if (!isShellTool && !isBrowserOrUrlCall && mailLike) {
+    for (const [, value] of walkStrings(ctx.input)) {
+      for (const re of [SCHEME_URL_RE, HOST_PORT_RE]) {
+        re.lastIndex = 0;
+        let m;
+        while ((m = re.exec(value)) !== null) {
+          const host = m[1] ?? '';
+          const port = m[2] ?? '';
+          if (port === '9222') {
+            return { decision: 'deny', category: 'cdp', reason: 'BLOCKED: URL access to the protected remote-debugging port is forbidden.' };
+          }
+          if (isSensitiveHost(host)) {
+            return {
+              decision: 'deny',
+              category: 'sensitive_origin',
+              reason: `BLOCKED: URL access to sensitive origin (${host.toLowerCase()}) is forbidden. WA Health, 1Password, banking, government, and webmail origins are off-limits to agent URL fetching.`,
+            };
+          }
+        }
+      }
     }
   }
 

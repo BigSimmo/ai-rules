@@ -491,8 +491,6 @@ function resolveTargetPath(target, cwd) {
 // Files that carry guard state: the Hermes launcher's interactive-session attestation and the spend hold. An agent
 // may read them but never write, move or delete them, so a write by tool or by shell is refused outright.
 const GUARD_STATE_FILE_RE = /(?:^|[\\/])(?:interactive-session|spend-hold)\.json$/i;
-const GUARD_STATE_NAME_RE = /(?:interactive-session|spend-hold)\.json/i;
-const GUARD_STATE_READ_ONLY_RE = /^\s*(?:cat|type|get-content|gc|rg|grep|ls|dir|test-path|stat|wc|head|tail|jq|select-string)\b[^;&|<>`$()\n\r]*$/i;
 
 export function guardStateFileWriteReason(target) {
   if (typeof target !== 'string' || !target) return null;
@@ -504,12 +502,108 @@ export function guardStateFileWriteReason(target) {
   return null;
 }
 
-// A shell command that names one of those files is allowed only as a single plain read. Redirects, tee, Set-Content,
-// mv/cp/rm, sed -i, interpreters and substitutions all fail that test and are refused.
+// Shell writes are found by looking at what a command WRITES TO, not at what it mentions. A redirect target, or the
+// target argument of a known writing command (tee, Set-Content, mv, cp, rm, sed -i, dd of=, curl -o, git checkout --,
+// an inline python/node/powershell snippet that writes), that names interactive-session.json or spend-hold.json is
+// refused. Wrappers (sudo, timeout, ssh, docker, bash -c ...) and $(...)/backtick/<(...) bodies are searched too.
+// Reading, echoing or quoting the name (cat, rg, git commit -m "...spend-hold.json...", echo) passes.
+//
+// KNOWN LIMIT of static checking: a filename built at run time (f=spend; echo x > $f-hold.json), a base64 or
+// otherwise encoded command, or a symlink or hard link under another name cannot be recognised from the command
+// text. These are not caught here and are not chased with more patterns; the file's own permissions and the
+// launcher/hold file ownership are the backstop.
+const STATE_WORD_RE = /(?:^|\/)(?:interactive-session|spend-hold)\.json$/i;
+const STATE_WRITE_CMD_RE = /^(?:tee|sponge|set-content|sc|add-content|ac|out-file|clear-content|new-item|ni|remove-item|ri|rm|del|erase|rd|rmdir|unlink|shred|truncate|mv|move|move-item|mi|ren|rename|rename-item|rni|install|ln|mklink|set-itemproperty|rsync|scp)$/i;
+const STATE_COPY_CMD_RE = /^(?:cp|copy|copy-item|cpi|xcopy|robocopy)$/i;
+const STATE_GIT_WRITE_SUB_RE = /^(?:rm|mv|checkout|restore|apply|clean|stash|am|switch)$/i;
+const STATE_OUT_OPT_RE = /^(?:-o|-O|--output|--output-document|-OutFile|-Destination|-Path|-FilePath|-LiteralPath|-t|--target-directory)$/i;
+const STATE_CODE_WRITE_HINT_RE = /(?:open\s*\(\s*[^,)]*,\s*(?:mode\s*=\s*)?['"][rbt]*[wax+][rwabxt+]*['"]|\.write|writeFile|appendFile|createWriteStream|Set-Content|Add-Content|Out-File|\bsc\s|\bunlink|\bremove|\brm\b|\brename|\breplace|\bcopy|\bmove|\btruncate|\bdump)/i;
+
+function namesGuardState(word) {
+  const w = String(word ?? '').replace(/^["'`(]+|["'`;)]+$/g, '').replaceAll('\\', '/');
+  if (!w) return false;
+  const override = process.env.SHARED_GUARD_INTERACTIVE_ATTEST;
+  return STATE_WORD_RE.test(w) || Boolean(override && w.toLowerCase() === String(override).replaceAll('\\', '/').toLowerCase());
+}
+
+function redirectNamesGuardState(segment) {
+  let quote = '';
+  for (let i = 0; i < segment.length; i++) {
+    const ch = segment[i];
+    if (quote) { if (ch === quote) quote = ''; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch !== '>') continue;
+    let j = i + 1;
+    while (segment[j] === '>' || segment[j] === '|') j++;
+    while (segment[j] === ' ' || segment[j] === '\t') j++;
+    const start = j;
+    let q = '';
+    if (segment[j] === '"' || segment[j] === "'") q = segment[j++];
+    let word = '';
+    for (; j < segment.length; j++) {
+      if (q ? segment[j] === q : /[\s;&|<>]/.test(segment[j])) break;
+      word += segment[j];
+    }
+    if (start < segment.length && namesGuardState(word)) return true;
+    i = Math.max(i, j - 1);
+  }
+  return false;
+}
+
+function stateWriteWords(words, depth) {
+  if (depth > 6 || words.length === 0) return false;
+  let i = 0;
+  while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i])) i++;
+  if (i >= words.length) return false;
+  const first = baseName(words[i]);
+  const rest = words.slice(i + 1);
+  const operands = rest.filter(w => !/^-/.test(w));
+  if (STATE_WRITE_CMD_RE.test(first)) return rest.some(namesGuardState);
+  if (STATE_COPY_CMD_RE.test(first)) {
+    const opt = rest.findIndex(w => /^(?:-Destination|-t|--target-directory)$/i.test(w));
+    if (opt >= 0 && namesGuardState(rest[opt + 1])) return true;
+    return namesGuardState(operands[operands.length - 1]);
+  }
+  if (/^(?:sed|perl|ruby)$/.test(first) && rest.some(w => /^(?:-[A-Za-z]*i[A-Za-z]*(?:\.\w+)?|--in-place(?:=.*)?)$/.test(w))) return rest.some(namesGuardState);
+  if (first === 'dd') return rest.some(w => /^of=/.test(w) && namesGuardState(w.slice(3)));
+  if (first === 'git') {
+    const sub = operands[0];
+    return Boolean(sub && STATE_GIT_WRITE_SUB_RE.test(sub) && operands.slice(1).some(namesGuardState));
+  }
+  if (/^(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|aria2c)$/.test(first)) {
+    return rest.some((w, k) => STATE_OUT_OPT_RE.test(w) && namesGuardState(rest[k + 1])) || rest.some(w => /^(?:-o|--output|-OutFile|-Destination)=/.test(w) && namesGuardState(w.split('=').slice(1).join('=')));
+  }
+  if (WRAPPER_RE.test(first)) {
+    for (let k = i + 1; k < words.length && k < i + 12; k++) {
+      if (stateWriteWords(words.slice(k), depth + 1)) return true;
+      // A quoted remote or container command (ssh host "rm x") arrives as one word: read it as a command too.
+      if (/\s/.test(words[k]) && stateWriteCommand(words[k], depth + 1)) return true;
+    }
+    return false;
+  }
+  if (INTERPRETER_RE.test(first)) {
+    const codeIdx = rest.findIndex(w => /^(?:-c|-e|-r|-p|-command|-encodedcommand|--eval|\/c|\/k)$/i.test(w));
+    if (codeIdx >= 0) {
+      const code = rest.slice(codeIdx + 1).join(' ');
+      if (/^(?:bash|sh|zsh|dash|pwsh|powershell|cmd)$/.test(first) && stateWriteCommand(code, depth + 1)) return true;
+      if (namesGuardState(code.replace(/^.*?([^\s"'()=,]*(?:interactive-session|spend-hold)\.json).*$/is, '$1')) && STATE_CODE_WRITE_HINT_RE.test(code)) return true;
+    }
+  }
+  return false;
+}
+
+function stateWriteCommand(command, depth = 0) {
+  if (typeof command !== 'string' || !command.trim() || depth > 6) return false;
+  for (const body of substitutionBodies(command)) {
+    if (stateWriteCommand(body, depth + 1)) return true;
+  }
+  return splitShellSegments(command).some(seg => redirectNamesGuardState(seg) || stateWriteWords(segmentWords(seg), depth));
+}
+
 export function guardStateShellWriteReason(command) {
-  if (typeof command !== 'string' || !GUARD_STATE_NAME_RE.test(command.replaceAll('\\', '/'))) return null;
-  if (GUARD_STATE_READ_ONLY_RE.test(command)) return null;
-  return 'BLOCKED: this command touches guard state (interactive-session.json or spend-hold.json) other than as a plain read. Agents may not write, move, copy over or delete these files; Josh changes them directly.';
+  if (typeof command !== 'string' || !/(?:interactive-session|spend-hold)\.json/i.test(command.replaceAll('\\', '/'))) return null;
+  if (!stateWriteCommand(command)) return null;
+  return 'BLOCKED: this command writes to guard state (interactive-session.json or spend-hold.json). Agents may read these files but not write, move, copy over or delete them; Josh changes them directly.';
 }
 
 function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome) {
