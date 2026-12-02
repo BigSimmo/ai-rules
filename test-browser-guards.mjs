@@ -3,7 +3,7 @@
 // across all 6 local agent adapters/hooks: Antigravity, Claude Code, Codex, Gemini CLI, Grok CLI, Hermes.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -26,6 +26,11 @@ const APPROVAL_PY = path.join(ROOT, 'check-rules-approval.py');
 
 const tmp = mkdtempSync(path.join(tmpdir(), 'tbg-'));
 const logPath = path.join(tmp, 'shared-guard.log');
+// A positively identified interactive Hermes session: explicit opt-in, Hermes' own flag, and approvals.mode manual.
+const hermesHome = path.join(tmp, 'hermes-home');
+mkdirSync(hermesHome);
+writeFileSync(path.join(hermesHome, 'config.yaml'), 'approvals:\n  mode: manual\n');
+const HERMES_INTERACTIVE_ENV = { HERMES_HOME: hermesHome, HERMES_GUARD_INTERACTIVE_ASK: '1', HERMES_INTERACTIVE: '1' };
 
 const SHELL_BLOCKS = [
   ['cdp-9222', 'chrome.exe --remote-debugging-port=9222'],
@@ -54,11 +59,11 @@ function check(label, fn) {
   }
 }
 
-function runNode(script, args, payload, { headless = false } = {}) {
+function runNode(script, args, payload, { headless = false, env = {} } = {}) {
   return spawnSync(NODE, [script, ...args], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
-    env: { ...process.env, HERMES_HEADLESS_NO_ASK: headless ? "1" : "0", SHARED_GUARD_LOG: logPath },
+    env: { ...process.env, HERMES_HEADLESS_NO_ASK: headless ? "1" : "0", SHARED_GUARD_LOG: logPath, ...env },
     windowsHide: true,
   });
 }
@@ -207,7 +212,8 @@ try {
       runShell: cmd => runNode(ADAPTER, ['hermes'], { tool_name: 'terminal', args: { command: cmd } }),
       runUrl: url => runNode(ADAPTER, ['hermes'], { tool_name: 'mcp__chrome-devtools-mcp__navigate_page', args: { url } }),
       run1p: () => runNode(ADAPTER, ['hermes'], { tool_name: 'mcp__1password__get_item', args: { item: 'demo' } }),
-      want1p: 'ask',
+      // Without a positively identified interactive session Hermes never asks, so 1Password stays denied.
+      want1p: 'deny',
       denyStatus: 2,
     },
   ];
@@ -232,6 +238,13 @@ try {
       assert.equal(decisionFor(agent.name, res), agent.want1p, `stdout=${res.stdout} stderr=${res.stderr}`);
       assert.equal(res.status, agent.want1p === 'ask' ? 0 : agent.denyStatus);
     });
+    if (agent.name === 'hermes') {
+      check('hermes interactive session handles 1password MCP -> ask', () => {
+        const res = runNode(ADAPTER, ['hermes'], { tool_name: 'mcp__1password__get_item', args: { item: 'demo' } }, { env: HERMES_INTERACTIVE_ENV });
+        assert.equal(decisionFor('hermes', res), 'ask', `stdout=${res.stdout} stderr=${res.stderr}`);
+        assert.equal(res.status, 0);
+      });
+    }
     check(`${agent.name} allows benign https://example.com`, () => {
       const res = agent.runUrl('https://example.com');
       assert.equal(decisionFor(agent.name, res), 'allow', `stdout=${res.stdout} stderr=${res.stderr}`);

@@ -17,7 +17,45 @@ const HOST = ['antigravity', 'grok', 'openclaw', 'gemini', 'copilot'].includes(p
 const CRASH = 'BLOCKED: the shared safety guard failed before it could check this command, so it was refused. Nothing was run. Tell Josh the guard needs repair; do not retry, disable or bypass it.';
 const LOG_LIMIT = 512 * 1024;
 const TRIPWIRE_CONTROL_RE = /tripwire baseline or pause|guard-tripwire\.ps1\s+-(?:Accept|Init|PauseHours)/i;
-const CAN_ASK = (HOST === 'antigravity' || HOST === 'grok' || HOST === 'copilot' || HOST === 'hermes') && process.env.HERMES_HEADLESS_NO_ASK !== '1';
+const envOn = value => /^(?:1|true|yes|on)$/i.test(String(value ?? '').trim());
+
+// Hermes may hand a call to its human-approval gate only in a positively identified interactive session.
+// Hermes passes a hook no "interactive" field, and its own session state (ACP, gateway, cron, single-query) lives in
+// contextvars the hook subprocess cannot see, so no single Hermes signal is trustworthy. Every one of these must hold:
+//   1. HERMES_GUARD_INTERACTIVE_ASK=1, an explicit opt-in set only by the launcher of Josh's interactive CLI;
+//   2. HERMES_INTERACTIVE=1, Hermes' own interactive-CLI flag (also set by `chat -q`, hence not enough alone);
+//   3. none of the Hermes headless markers (cron, single-query, gateway, platform, exec-ask, yolo) or HERMES_HEADLESS_NO_ASK;
+//   4. approvals.mode in the active Hermes config.yaml is exactly "manual" (smart auto-approves, off approves everything).
+// A missing or unreadable signal means deny. Hard-line (non-ask) verdicts are never affected by any of this.
+const HERMES_HEADLESS_MARKERS = ['HERMES_HEADLESS_NO_ASK', 'HERMES_CRON_SESSION', 'HERMES_SINGLE_QUERY_SESSION', 'HERMES_GATEWAY_SESSION', 'HERMES_EXEC_ASK', 'HERMES_YOLO_MODE'];
+
+export function hermesApprovalsMode(env = process.env, home = os.homedir()) {
+  const dirs = [env.HERMES_HOME, path.join(home, 'AppData', 'Local', 'hermes'), path.join(home, '.hermes')].filter(v => typeof v === 'string' && v.trim());
+  for (const dir of dirs) {
+    let text;
+    try { text = readFileSync(path.join(dir, 'config.yaml'), 'utf8').replace(/^\uFEFF/, ''); } catch { continue; }
+    const lines = text.split(/\r?\n/);
+    const start = lines.findIndex(l => /^approvals:\s*(?:#.*)?$/.test(l));
+    if (start < 0) return null;
+    for (let i = start + 1; i < lines.length; i++) {
+      if (/^\S/.test(lines[i]) && !/^\s*#/.test(lines[i])) break;
+      const m = /^\s+mode:\s*["']?([A-Za-z_-]+)["']?\s*(?:#.*)?$/.exec(lines[i]);
+      if (m) return m[1].toLowerCase();
+    }
+    return null;
+  }
+  return null;
+}
+
+export function hermesMayAsk(env = process.env, home = os.homedir()) {
+  if (!envOn(env.HERMES_GUARD_INTERACTIVE_ASK) || !envOn(env.HERMES_INTERACTIVE)) return false;
+  if (HERMES_HEADLESS_MARKERS.some(name => String(env[name] ?? '').trim() !== '' && !/^(?:0|false|no|off)$/i.test(String(env[name]).trim()))) return false;
+  if (String(env.HERMES_SESSION_PLATFORM ?? '').trim()) return false;
+  return hermesApprovalsMode(env, home) === 'manual';
+}
+
+let CAN_ASK = process.env.HERMES_HEADLESS_NO_ASK !== '1'
+  && (HOST === 'hermes' ? hermesMayAsk() : (HOST === 'antigravity' || HOST === 'grok' || HOST === 'copilot'));
 const rawLeaseTtl = Number(process.env.SHARED_GUARD_LEASE_TTL_MS);
 const MAX_LEASE_TTL_MS = 180_000;
 const LEASE_TTL_MS = Number.isFinite(rawLeaseTtl) && rawLeaseTtl > 0 ? Math.min(rawLeaseTtl, MAX_LEASE_TTL_MS) : MAX_LEASE_TTL_MS;
@@ -1065,6 +1103,8 @@ if (isDirect) {
       refuse('BLOCKED: malformed hook payload; the shared guard refused it.');
     } else {
       const rawTool = String(payload.tool_name ?? payload.toolCall?.name ?? payload.toolName ?? '?').replace(/^functions\./, '');
+      // A kanban worker run is never an interactive session, whatever the environment claims.
+      if (HOST === 'hermes' && payload.extra && typeof payload.extra === 'object' && payload.extra.kanban_task_id) CAN_ASK = false;
       tool = rawTool.replace(/\s+/g, '_').slice(0, 60);
       const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd].find(v => typeof v === 'string');
       const command = commandOf(payload);

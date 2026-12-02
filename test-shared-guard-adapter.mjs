@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -78,7 +78,15 @@ try {
   assert.equal(JSON.parse(r.stdout).decision, 'deny');
 
   // Interactive Hermes emits native {"action":"approve","message","rule_key"} + exit 0 for non-hard ask verdicts
-  const hermesInteractiveEnv = { HERMES_HEADLESS_NO_ASK: '0' };
+  // Interactive = explicit opt-in + Hermes' own interactive flag + approvals.mode manual in the active config.
+  const hermesHomeWith = (name, yaml) => {
+    const dir = join(tmp, name);
+    mkdirSync(dir);
+    if (yaml !== null) writeFileSync(join(dir, 'config.yaml'), yaml);
+    return dir;
+  };
+  const manualHome = hermesHomeWith('hermes-manual', '# profile\napprovals:\n  mode: manual\n  cron_mode: deny\nother: 1\n');
+  const hermesInteractiveEnv = { HERMES_HOME: manualHome, HERMES_GUARD_INTERACTIVE_ASK: '1', HERMES_INTERACTIVE: '1', HERMES_HEADLESS_NO_ASK: '0' };
   const hermesHeadlessEnv = { HERMES_HEADLESS_NO_ASK: '1' };
 
   const hermesApproveCases = [
@@ -107,6 +115,52 @@ try {
     assert.equal(JSON.parse(r.stdout).action, 'block', `${label} headless block`);
   }
 
+  // Every non-interactive or unconfirmed context must deny (exit 2, block), never hand the call to the human gate.
+  const gated = { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart' } };
+  const wardMerge = { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash -R BigSimmo/Ward-Flow' } };
+  const onePassword = { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } };
+  const deniedContexts = [
+    ['headless flag', { ...hermesInteractiveEnv, HERMES_HEADLESS_NO_ASK: '1' }],
+    ['cron', { ...hermesInteractiveEnv, HERMES_CRON_SESSION: '1' }],
+    ['single-query -q', { ...hermesInteractiveEnv, HERMES_SINGLE_QUERY_SESSION: '1' }],
+    ['unattended gateway', { ...hermesInteractiveEnv, HERMES_GATEWAY_SESSION: '1' }],
+    ['unattended platform', { ...hermesInteractiveEnv, HERMES_SESSION_PLATFORM: 'webhook' }],
+    ['gateway exec-ask', { ...hermesInteractiveEnv, HERMES_EXEC_ASK: '1' }],
+    ['yolo mode', { ...hermesInteractiveEnv, HERMES_YOLO_MODE: '1' }],
+    ['smart mode', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-smart', 'approvals:\n  mode: smart\n') }],
+    ['approvals off', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-off', 'approvals:\n  mode: "off"\n') }],
+    ['approvals mode unset', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-nomode', 'approvals:\n  cron_mode: deny\n') }],
+    ['no approvals block', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-noblock', 'model: x\n') }],
+    ['config missing', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-noconfig', null) }],
+    ['no explicit opt-in', { ...hermesInteractiveEnv, HERMES_GUARD_INTERACTIVE_ASK: '' }],
+    ['opt-in off', { ...hermesInteractiveEnv, HERMES_GUARD_INTERACTIVE_ASK: '0' }],
+    ['Hermes interactive flag missing', { ...hermesInteractiveEnv, HERMES_INTERACTIVE: '' }],
+    ['no signal at all', { HERMES_HOME: manualHome, HERMES_GUARD_INTERACTIVE_ASK: '', HERMES_INTERACTIVE: '', HERMES_HEADLESS_NO_ASK: '' }],
+  ];
+  for (const [label, env] of deniedContexts) {
+    for (const [what, payload] of [['gated shell', gated], ['ward merge', wardMerge], ['1password', onePassword]]) {
+      r = run('hermes', payload, env);
+      assert.equal(r.status, 2, `${label}: ${what} must be denied, got ${r.stdout}`);
+      assert.equal(JSON.parse(r.stdout).action, 'block', `${label}: ${what} action`);
+    }
+  }
+  // A kanban worker run is never interactive even when the environment says so.
+  r = run('hermes', { ...gated, extra: { kanban_task_id: 'task-1' } }, hermesInteractiveEnv);
+  assert.equal(r.status, 2, 'kanban worker run must be denied');
+  assert.equal(JSON.parse(r.stdout).action, 'block');
+  // The positive path still asks, so the matrix above is not denying everything by accident.
+  r = run('hermes', gated, hermesInteractiveEnv);
+  assert.equal(r.status, 0);
+  assert.equal(JSON.parse(r.stdout).action, 'approve');
+  // Hard bans stay blocked in every context, interactive included.
+  for (const env of [hermesInteractiveEnv, ...deniedContexts.map(([, e]) => e)]) {
+    r = run('hermes', { tool_name: 'terminal', args: { command: 'git push --force origin feat' } }, env);
+    assert.equal(r.status, 2);
+    assert.equal(JSON.parse(r.stdout).action, 'block');
+  }
+  // Other hosts are unchanged by the Hermes signals.
+  r = run('antigravity', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } }, { HERMES_HEADLESS_NO_ASK: '0' });
+  assert.equal(JSON.parse(r.stdout).decision, 'ask');
   assert.equal(keysSeen.size, hermesApproveCases.length, 'every approve case gets its own rule_key');
   // Two merges differ only in the PR number, so they must not share an approval key.
   const mergeKey = n => JSON.parse(run('hermes', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: `WARD_ALLOW_PUSH=1 gh pr merge ${n} --squash -R BigSimmo/Ward-Flow` } }, hermesInteractiveEnv).stdout).rule_key;
