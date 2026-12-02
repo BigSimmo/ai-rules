@@ -49,10 +49,18 @@ class T(unittest.TestCase):
         self.assertEqual(run([d])[0], 0)
 
     def test_onedrive_instruction_flagged_but_negation_ok(self):
-        d = self.doc("Save working files to OneDrive.\nNever write working files to OneDrive.\n")
+        d = self.doc("Save working files to OneDrive.\nNever write working files to OneDrive.\nRead-only OneDrive mirror; inspect OneDrive logs.\n")
         code, out = run([d, '--onedrive', '--json'])
         res = __import__('json').loads(out)
         self.assertEqual([r['line'] for r in res], [1])
+
+    def test_appdata_home_relative_path_resolves(self):
+        import os
+        rel = next((p for p in (Path.home() / 'AppData').rglob('*.json') if p.is_file()), None)
+        if rel is None:
+            self.skipTest('no json file under ~/AppData')
+        d = self.doc(f"Config: `{rel.relative_to(Path.home()).as_posix()}`.\n")
+        self.assertEqual(run([d])[0], 0)
 
     def test_allowlist(self):
         d = self.doc("See C:\\gone\\x.txt\n")

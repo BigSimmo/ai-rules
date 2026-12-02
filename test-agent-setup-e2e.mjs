@@ -450,10 +450,12 @@ console.log('\n== Memory (offline commissioning metadata only; no credential or 
     const agySm = gemini.supermemory ?? {};
     const agyMcp = metadata(`${HOME}/.gemini/config/mcp_config.json`);
     const curated = agyMcp?.mcpServers?.['curated-save-only'];
+    const sm = agyMcp?.mcpServers?.supermemory;
+    const smUrl = sm?.url ?? (Array.isArray(sm?.args) && sm.args.includes('--url') ? sm.args[sm.args.indexOf('--url') + 1] : null);
     check('memory','antigravity: recall, capture, MCP privacy guard and hosted MCP are configured (one writer)',
       ['SessionStart','PreInvocation','Stop','PreToolUse'].every(ev => Array.isArray(agySm[ev]) && antigravityCommands(agySm[ev]).filter(h => /supermemory_hook\.py/.test(h.command ?? '')).length === 1) &&
-      agyMcp?.mcpServers?.supermemory?.url === 'https://mcp.supermemory.ai/mcp' &&
-      agyMcp.mcpServers.supermemory.disabled !== true &&
+      smUrl === 'https://mcp.supermemory.ai/mcp' &&
+      sm?.disabled !== true &&
       (!curated || curated.disabled === true || curated.args?.includes('--read-only') === true));
   }
   const skillFiles = ['.claude','.agents','.gemini/config','.agents'].map(dir => `${HOME}/${dir}/skills/supermemory-context/SKILL.md`);
