@@ -159,6 +159,14 @@ try {
       assert.equal(r.status, 0, `${host} ${tool_name}: ${r.stderr}`);
       assert.doesNotMatch(r.stdout, /deny|block/i, `${host} ${tool_name} must not be affected by the Antigravity-only O2 branch`);
     }
+    // A non-Ward project from a non-Ward cwd still passes on every host.
+    r = run(host, {
+      tool_name: 'mcp_supabase_list_tables',
+      tool_input: { ServerName: 'supabase', ToolName: 'list_tables', Arguments: { project_id: 'sjrfecxgysukkwxsowpy' } },
+      cwd: tmp,
+    });
+    assert.equal(r.status, 0, `${host}: ${r.stderr}`);
+    assert.doesNotMatch(r.stdout, /deny|block/i, `${host} non-Ward call from a non-Ward cwd must pass`);
     // Existing main-level protection for a Ward project id is unchanged on every host.
     r = run(host, {
       tool_name: 'mcp_supabase_execute_sql',
