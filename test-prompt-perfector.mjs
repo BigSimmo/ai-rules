@@ -150,7 +150,7 @@ try {
     assert.ok(rawState.includes('lastPromptHash'));
   });
 
-  // 3b. Codex deduplication using session_id / thread_id / default
+  // 3b. Codex deduplication keyed on session_id / thread_id; no id means never dedupe
   const cxSid1 = await handleEvent('codex', JSON.stringify({ session_id: 'codex-sess-1', prompt: c01Prompt }));
   const cxSid2 = await handleEvent('codex', JSON.stringify({ session_id: 'codex-sess-1', prompt: c01Prompt }));
   const cxSid3 = await handleEvent('codex', JSON.stringify({ session_id: 'codex-sess-1', prompt: c02Prompt }));
@@ -165,7 +165,7 @@ try {
     assert.ok(cxThread1?.hookSpecificOutput?.additionalContext?.includes('<prompt-perfection-protocol'));
     assert.equal(cxThread2, null, 'Same prompt in same Codex thread_id must dedupe to null');
     assert.ok(cxDef1?.hookSpecificOutput?.additionalContext?.includes('<prompt-perfection-protocol'));
-    assert.equal(cxDef2, null, 'Same prompt in Codex default session must dedupe to null');
+    assert.ok(cxDef2?.hookSpecificOutput?.additionalContext?.includes('<prompt-perfection-protocol'), 'Codex without a session/thread id must never dedupe');
   });
 
   // 4. Malformed & oversized inputs fail open
