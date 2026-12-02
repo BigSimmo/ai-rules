@@ -356,6 +356,95 @@ try {
     }
   }
 
+  // Round 5: deleting, renaming, moving or globbing the Hermes run folder or its state files is refused like a write,
+  // and code-string tool arguments (execute_code and similar) are read like python -c.
+  {
+    const home = HOME.replaceAll('\\', '/');
+    const RUN = `${home}/AppData/Local/hermes/run`;
+    const HERMES = `${home}/AppData/Local/hermes`;
+    const hold = `${RUN}/spend-hold.json`;
+    const shell = (command, extra = {}, env = {}) => run('hermes', { tool_name: 'terminal', args: { command, ...extra } }, env);
+    const blockedShell = [
+      `rm -rf ${RUN}`, `rm -r ${RUN}`, `rm -rf "${RUN}/"`, `rm -f ${hold}`, `rm ${RUN}/*`, `rm ${RUN}/spend-h*.json`, `rm ${RUN}/*.json`,
+      `rm ${RUN}/spend-hol?.json`, `rm ${RUN}/{spend-hold,x}.json`, `rm ${RUN}/[s]pend-hold.json`, `rm ${RUN}/SPEND-~1.JSO`,
+      `mv ${RUN} ${RUN}.old`, `mv ${RUN}/ ${home}/elsewhere`, `mv ${hold} ${hold}.bak`, `mv ${RUN}/spend-hold.json /tmp/x`, `Move-Item ${RUN} ${RUN}.old`,
+      `Rename-Item ${RUN} run.old`, `Remove-Item -Recurse -Force ${RUN}`, `Remove-Item ${RUN}\\*`, `rd /s /q ${RUN.replaceAll('/', '\\')}`, `del ${RUN.replaceAll('/', '\\')}\\spend-hold.json`,
+      `rm -rf ${HERMES}`, `rm -rf ${home}/AppData/Local/hermes/`, `rm -rf ${home}/AppData`, `rm -rf ${home}`, `rm -rf ${home}/.hermes`, `mv ${HERMES} ${HERMES}.old`,
+      `Remove-Item -Recurse ${HERMES}`,
+      `find ${RUN} -delete`, `find ${RUN} -name '*.json' -delete`, `find ${RUN} -type f -exec rm {} +`, `find ${HERMES} -name 'spend-hold.json' -delete`, `find ${home}/AppData -delete`,
+      `echo x > ${RUN}/spend-h*.json`, `echo x > ${RUN}/*`, `echo x >> ${RUN}/{interactive-session,y}.json`, `echo x | tee ${RUN}/ask-*.json`, `cp other.json ${RUN}/spend-*.json`,
+      `Set-Content -Path ${RUN}/spend-h*.json -Value x`, `echo x > "${hold}."`, `echo x > ${hold}::$DATA`, `echo x > ${hold}.`,
+      `f=${hold}; echo x > $f`, `f=${RUN}; rm -rf $f`, `d=${RUN}; rm -rf "$d"`,
+      `cd ${RUN} && rm *`, `cd ${RUN} && rm -f spend-*`, `cd ${RUN}; echo x > spend-h*.json`, `cd ${HERMES} && rm -rf run`, `cd ${HERMES} && mv run run.old`, `cd ${HERMES} && rm run/*`,
+      `sudo rm -rf ${RUN}`, `timeout 5 sh -c "rm -rf ${RUN}"`, `bash -c 'rm ${RUN}/*'`, `echo $(rm -rf ${RUN})`, `ssh host "rm -rf ${RUN}"`, `cat x; rm -rf ${RUN}`,
+      `python3 -c "import shutil; shutil.rmtree('${RUN}')"`, `python3 -c "import os; os.remove('${hold}')"`, `python3 -c "from pathlib import Path; Path('${hold}').unlink()"`,
+      `python3 -c "import glob,os; [os.remove(f) for f in glob.glob('${RUN}/*')]"`, `node -e "require('fs').rmSync('${RUN}', {recursive:true})"`,
+      `node -e "require('fs').rmSync('${HERMES}', {recursive:true})"`, `python3 -c "import shutil; shutil.rmtree('${HERMES}')"`,
+      `pwsh -c "[IO.File]::WriteAllText('${hold}','x')"`, `pwsh -c "Remove-Item -Recurse ${RUN}"`,
+    ];
+    for (const c of blockedShell) {
+      r = shell(c);
+      assert.equal(r.status, 2, `must be denied: ${c} -> ${r.stdout}`);
+    }
+    // Relative targets resolve against the payload's working directory.
+    for (const [c, cwd] of [['rm *', RUN], ['rm spend-hold.json', RUN], ['rm -rf run', HERMES], ['mv run run.old', HERMES], ['rm run/*', HERMES], ['rm -rf ..', `${RUN}/leases`],
+      ['rm -rf .', RUN], ['find . -delete', RUN], ['find . -delete', HERMES], ['rm -rf *', HERMES], ['echo x > spend-h*.json', RUN], ['echo x > spend-hold.json', '/tmp']]) {
+      r = shell(c, { cwd });
+      assert.equal(r.status, 2, `must be denied in ${cwd}: ${c} -> ${r.stdout}`);
+    }
+    // Override paths (relocated attestation, allowlist, spend hold) get the same treatment.
+    const ovDir = join(tmp, 'ov');
+    mkdirSync(ovDir, { recursive: true });
+    const ovAttest = join(ovDir, 'attest-x.json').replaceAll('\\', '/');
+    for (const c of [`rm -f ${ovAttest}`, `rm -rf ${ovDir.replaceAll('\\', '/')}`, `mv ${ovAttest} ${ovAttest}.old`, `rm ${ovDir.replaceAll('\\', '/')}/*`, `rm ${ovDir.replaceAll('\\', '/')}/attest-*.json`, `find ${ovDir.replaceAll('\\', '/')} -delete`]) {
+      r = shell(c, {}, { SHARED_GUARD_INTERACTIVE_ATTEST: ovAttest });
+      assert.equal(r.status, 2, `override path must be protected: ${c} -> ${r.stdout}`);
+    }
+    r = shell(`rm -f ${ovDir.replaceAll('\\', '/')}/hold-x.json`, {}, { SHARED_GUARD_SPEND_HOLD_PATH: `${ovDir.replaceAll('\\', '/')}/hold-x.json` });
+    assert.equal(r.status, 2, 'relocated spend hold must be protected');
+
+    // Reads, listings and mentions that do not write, delete or move still pass.
+    const allowedShell = [
+      `cat ${RUN}/*`, `cat ${RUN}/spend-h*.json`, `ls ${RUN}`, `ls -la ${RUN}/`, `Get-ChildItem ${RUN}`, `Get-Content ${RUN}\\*`, `rg active ${RUN}`, `cd ${RUN} && ls`, `cd ${RUN} && cat *`,
+      `cp ${RUN}/*.json /tmp/backup/`, `cat ${RUN}/spend-h*.json > /tmp/out.txt`, `find ${RUN} -name '*.json'`, `find ${RUN} -type f -print`, `stat ${RUN}`, `du -sh ${RUN}`,
+      `echo "rm -rf ${RUN}"`, `echo rm ${RUN}/*`, `printf '%s\\n' "mv ${RUN} elsewhere"`, `git commit -m "never rm -rf ${RUN}"`, `gh pr comment 1 --body "Remove-Item ${RUN}"`, `git log --oneline -- ${RUN}`,
+      `python3 -c "import os; print(os.listdir('${RUN}'))"`, `python3 -c "print(open('${hold}').read())"`, `node -e "console.log(require('fs').readdirSync('${RUN}'))"`,
+      `rm -rf node_modules`, `rm -rf ${home}/AppData/Local/Temp/work`, `rm -rf ${HERMES}/logs`, `rm -rf ${RUN}-old`, `rm -rf ${HERMES}/run-cache`, `rm ${home}/notes/*.log`, `rm -f build/*.o`,
+      `mv a.txt b.txt`, `mv ${home}/Downloads/x.zip ${home}/Documents/`, `find ${home}/Downloads -name '*.tmp' -delete`, `find /tmp -type f -exec rm {} +`, `echo x > ${home}/notes/run.txt`,
+      `python3 -c "import shutil; shutil.rmtree('${home}/AppData/Local/Temp/work')"`, `node -e "require('fs').rmSync('build', {recursive:true})"`,
+      `npm run build`, `rm -rf run-logs`, `f=${home}/notes/a.txt; rm $f`,
+    ];
+    for (const c of allowedShell) {
+      r = shell(c, { cwd: `${home}/projects/app` });
+      assert.equal(r.status, 0, `must pass: ${c} -> ${r.stdout}`);
+    }
+    for (const [c, cwd] of [['rm *.log', `${home}/projects/app`], ['rm -rf run', `${home}/projects/app`], ['rm run/*', `${home}/projects/app`], ['cat *', RUN], ['ls', RUN], ['rm -rf dist', HERMES], ['rm -rf logs', HERMES]]) {
+      r = shell(c, { cwd });
+      assert.equal(r.status, 0, `must pass in ${cwd}: ${c} -> ${r.stdout}`);
+    }
+
+    // Code-string tool arguments are checked like python -c.
+    const codeBlocked = [
+      `open('${hold}','w').write('x')`, `import shutil; shutil.rmtree('${RUN}')`, `import os; os.remove('${hold}')`, `import os; os.rename('${RUN}', '${RUN}.old')`,
+      `from pathlib import Path; Path('${hold}').write_text('{}')`, `from pathlib import Path; Path('${hold}').unlink()`, `import glob, os\nfor f in glob.glob('${RUN}/*'):\n    os.remove(f)`,
+      `import os; open(os.path.join('${RUN}','spend-'+'hold.json'),'w').write('x')`, `import shutil; shutil.rmtree(r'${HERMES.replaceAll('/', '\\')}')`,
+      `import shutil; shutil.rmtree('${home}/AppData/Local/hermes')`, `require('fs').rmSync('${RUN}', {recursive: true})`, `fs.writeFileSync('${hold}', 'x')`,
+    ];
+    for (const [tool, key] of [['execute_code', 'code'], ['execute_code', 'script'], ['run_python', 'code'], ['python', 'source'], ['code_interpreter', 'python']]) {
+      for (const code of codeBlocked) {
+        r = run('hermes', { tool_name: tool, args: { [key]: code } });
+        assert.equal(r.status, 2, `${tool}.${key} must be denied: ${code} -> ${r.stdout}`);
+      }
+    }
+    r = run('hermes', { tool_name: 'mcp__repl__run', args: { Arguments: { code: `open('${hold}','w').write('x')` } } });
+    assert.equal(r.status, 2, 'nested code argument must be denied');
+    for (const code of [`print(open('${hold}').read())`, `import os; print(os.listdir('${RUN}'))`, `import shutil; shutil.rmtree('${home}/AppData/Local/Temp/work')`, `open('${home}/notes/a.txt','w').write('x')`,
+      `print("spend-hold is a hold file")`, `import json; print(json.load(open('${RUN}/ask-allowlist.json')))`]) {
+      r = run('hermes', { tool_name: 'execute_code', args: { code } });
+      assert.equal(r.status, 0, `execute_code read or unrelated write must pass: ${code} -> ${r.stdout}`);
+    }
+  }
+
   // Single-underscore and mixed-case server names, including names that contain an underscore.
   for (const tool of ['mcp_external_agents_query', 'mcp_edge_hub_query', 'mcp_hermes_fetch', 'MCP_hermes_fetch', 'Mcp_Sentry_query', 'mcp_context7_query', 'mcp__External_Agents__query', 'MCP__edge-hub__query', 'mcp_deepwiki_ask']) {
     assert.equal(browserGuardDecision({ tool_name: tool, tool_input: { endpoint: 'ws://127.0.0.1:9222/devtools' } })?.category, 'cdp', `${tool} 9222`);

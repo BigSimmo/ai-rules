@@ -621,7 +621,7 @@ const GUARD_STATE_FILE_RE = /(?:^|[\\/])(?:interactive-session|ask-allowlist|spe
 // files are guard state too.
 function isStateOverridePath(norm) {
   const lower = String(norm).replaceAll('\\', '/').toLowerCase();
-  return [process.env.SHARED_GUARD_INTERACTIVE_ATTEST, process.env.SHARED_GUARD_ASK_ALLOWLIST]
+  return [process.env.SHARED_GUARD_INTERACTIVE_ATTEST, process.env.SHARED_GUARD_ASK_ALLOWLIST, process.env.SHARED_GUARD_SPEND_HOLD_PATH]
     .some(v => {
       if (!v) return false;
       if (lower === String(v).replaceAll('\\', '/').toLowerCase()) return true;
@@ -633,7 +633,7 @@ function isStateOverridePath(norm) {
 
 export function guardStateFileWriteReason(target) {
   if (typeof target !== 'string' || !target) return null;
-  const norm = target.replaceAll('\\', '/');
+  const norm = target.replaceAll('\\', '/').replace(/::\/?\$[a-z_]+$/i, '').replace(/(?<=[^./\s])[. ]+$/, '');
   if (GUARD_STATE_FILE_RE.test(norm) || isStateOverridePath(norm)) {
     return `BLOCKED: ${target} is guard state (the Hermes interactive-session attestation or the spend hold). Agents may read it but never write it; Josh changes it directly.`;
   }
@@ -651,19 +651,147 @@ export function guardStateFileWriteReason(target) {
 // text. These are not caught here and are not chased with more patterns; the file's own permissions and the
 // launcher/hold file ownership are the backstop.
 const STATE_WORD_RE = /(?:^|\/)(?:interactive-session|ask-allowlist|spend-hold)\.json$/i;
-const STATE_WRITE_CMD_RE = /^(?:tee|sponge|set-content|sc|add-content|ac|out-file|clear-content|new-item|ni|remove-item|ri|rm|del|erase|rd|rmdir|unlink|shred|truncate|mv|move|move-item|mi|ren|rename|rename-item|rni|install|ln|mklink|set-itemproperty|rsync|scp)$/i;
+const STATE_WRITE_CMD_RE = /^(?:tee|sponge|set-content|sc|add-content|ac|out-file|clear-content|new-item|ni|truncate|install|ln|mklink|set-itemproperty|rsync|scp)$/i;
+const STATE_RM_CMD_RE = /^(?:rm|del|erase|rd|rmdir|remove-item|ri|unlink|shred|rimraf|trash)$/i;
+const STATE_MV_CMD_RE = /^(?:mv|move|move-item|mi|ren|rename|rename-item|rni)$/i;
 const STATE_COPY_CMD_RE = /^(?:cp|copy|copy-item|cpi|xcopy|robocopy)$/i;
 const STATE_GIT_WRITE_SUB_RE = /^(?:rm|mv|checkout|restore|apply|clean|stash|am|switch)$/i;
 const STATE_OUT_OPT_RE = /^(?:-o|-O|--output|--output-document|-OutFile|-Destination|-Path|-FilePath|-LiteralPath|-t|--target-directory)$/i;
-const STATE_CODE_WRITE_HINT_RE = /(?:open\s*\(\s*[^,)]*,\s*(?:mode\s*=\s*)?['"][rbt]*[wax+][rwabxt+]*['"]|\.write|writeFile|appendFile|createWriteStream|Set-Content|Add-Content|Out-File|\bsc\s|\bunlink|\bremove|\brm\b|\brename|\breplace|\bcopy|\bmove|\btruncate|\bdump)/i;
+const STATE_CODE_WRITE_HINT_RE = /(?:open\s*\(\s*[^,)]*,\s*(?:mode\s*=\s*)?['"][rbt]*[wax+][rwabxt+]*['"]|\.write|WriteAll\w+|AppendAll\w+|writeFile|appendFile|createWriteStream|Set-Content|Add-Content|Out-File|\bsc\s|\bunlink|\bremove|\brm\b|\brename|\breplace|\bcopy|\bmove|\btruncate|\bdump)/i;
 
-function namesGuardState(word) {
-  const w = String(word ?? '').replace(/^["'`(]+|["'`;)]+$/g, '').replaceAll('\\', '/');
-  if (!w) return false;
-  return STATE_WORD_RE.test(w) || isStateOverridePath(w);
+function namesGuardState(word, ctx = {}, flags = {}) {
+  return stateTargetHit(word, ctx, flags);
 }
 
-function redirectNamesGuardState(segment) {
+// ---- Round 5: what counts as a guard-state target ------------------------------------------------------------
+// A target hits when it is a state file (exact name, override path, or a glob/brace/8.3 pattern that could match one),
+// and, for delete / move / rename, when it is the Hermes run folder itself (or a glob that could match it). A recursive
+// delete, or any move or rename, of a PARENT of the run folder takes the folder with it, so that is refused too.
+// The path forms are canonicalised with resolveTargetPath (symlinks, Windows 8.3 names), the same as file-tool writes.
+const STATE_NAMES = ['interactive-session.json', 'ask-allowlist.json', 'spend-hold.json'];
+const RUN_DIR_TEXT_RE = /(?:^|\/)\.?hermes\/run$/i;
+const HERMES_DIR_TEXT_RE = /(?:^|\/)\.?hermes$/i;
+const lowerSlash = p => String(p).replaceAll('\\', '/').replace(/\/+/g, m => m).toLowerCase();
+
+function canonLower(p, cwd = null) {
+  const resolved = resolveTargetPath(String(p), cwd);
+  if (resolved) return resolved.toLowerCase();
+  const plain = lowerSlash(p).replace(/\/+$/, '');
+  return /^(?:[a-z]:)?\//.test(plain) ? plain : null;
+}
+
+function guardStatePathSets() {
+  const home = os.homedir().replaceAll('\\', '/');
+  const overrides = [process.env.SHARED_GUARD_INTERACTIVE_ATTEST, process.env.SHARED_GUARD_ASK_ALLOWLIST, process.env.SHARED_GUARD_SPEND_HOLD_PATH].filter(Boolean).map(String);
+  const bases = [`${home}/AppData/Local/hermes`, `${home}/.hermes`];
+  if (typeof process.env.HERMES_HOME === 'string' && process.env.HERMES_HOME.trim()) bases.unshift(process.env.HERMES_HOME.trim());
+  const dirs = new Set();
+  const files = new Set();
+  const ancestors = new Set();
+  const addDir = d => { const c = canonLower(d); if (c) dirs.add(c); };
+  for (const b of bases) addDir(`${b}/run`);
+  for (const o of overrides) {
+    const c = canonLower(o);
+    if (c) { files.add(c); dirs.add(c.replace(/\/[^/]*$/, '')); }
+    files.add(lowerSlash(o));
+  }
+  for (const d of [...dirs]) for (const n of STATE_NAMES) files.add(`${d}/${n}`);
+  for (const d of dirs) {
+    let cur = d;
+    while (/\/[^/]+$/.test(cur)) {
+      cur = cur.replace(/\/[^/]*$/, '');
+      if (cur && !/^[a-z]:$/.test(cur)) ancestors.add(cur);
+    }
+  }
+  return { dirs, files, ancestors };
+}
+
+const isGlobWord = s => /[*?\[\]{}]|(?<=[^/])~\d/.test(s);
+
+function globToRegexSource(glob) {
+  let out = '';
+  let braceDepth = 0;
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i];
+    if (ch === '*') { if (glob[i + 1] === '*') { out += '.*'; i++; } else out += '[^/]*'; }
+    else if (ch === '?') out += '[^/]';
+    else if (ch === '[') {
+      const end = glob.indexOf(']', i + 2);
+      if (end < 0) out += '\\[';
+      else { out += `[${glob.slice(i + 1, end).replace(/^!/, '^').replace(/\\/g, '\\\\')}]`; i = end; }
+    }
+    else if (ch === '{') { braceDepth++; out += '(?:'; }
+    else if (ch === '}' && braceDepth > 0) { braceDepth--; out += ')'; }
+    else if (ch === ',' && braceDepth > 0) out += '|';
+    else if (ch === '~' && /\d/.test(glob[i + 1] ?? '') && i > 0 && glob[i - 1] !== '/') { out += '[^/]*'; while (i + 1 < glob.length && glob[i + 1] !== '/') i++; }
+    else out += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+  return out;
+}
+
+function normStateWord(word) {
+  let s = String(word ?? '').trim().replace(/^["'`(]+|["'`;)]+$/g, '').replaceAll('\\', '/');
+  s = s.replace(/^\/\/[?.]\/(?:UNC\/)?/i, '');
+  s = s.replace(/::\/?\$[a-z_]+$/i, '');
+  s = s.replace(/(?<=[^./\s])[. ]+$/, '');
+  if (s.length > 1) s = s.replace(/\/+$/, '');
+  return s;
+}
+
+// flags: { dir } also hit the run folder; { anc } also hit a parent of the run folder.
+function stateTargetHit(word, ctx = {}, flags = {}) {
+  const s = normStateWord(word);
+  if (!s) return false;
+  const sets = guardStatePathSets();
+  const cands = new Set(sets.files);
+  if (flags.dir) for (const d of sets.dirs) cands.add(d);
+  if (flags.anc) for (const a of sets.ancestors) cands.add(a);
+  const cwd = ctx.cwd ?? null;
+  if (!isGlobWord(s)) {
+    if (STATE_WORD_RE.test(s)) return true;
+    const abs = canonLower(s, cwd);
+    if (abs) {
+      if (STATE_WORD_RE.test(abs) || cands.has(abs)) return true;
+      if (flags.dir && RUN_DIR_TEXT_RE.test(abs)) return true;
+      if (flags.anc && HERMES_DIR_TEXT_RE.test(abs)) return true;
+      return false;
+    }
+    // Relative path with no usable working directory: a bare run folder name could be the real one.
+    return Boolean(flags.dir && /^(?:\.\/)?run$/i.test(s));
+  }
+  const lowered = lowerSlash(s);
+  const abs = /^(?:[a-z]:)?\//i.test(lowered) || /^(?:~|\$home|%userprofile%|\$env:)/i.test(lowered) ? canonLikeGlob(lowered) : (cwd ? `${canonLower(cwd) ?? lowerSlash(cwd)}/${lowered.replace(/^\.\//, '')}` : null);
+  if (abs) {
+    const re = new RegExp(`^${globToRegexSource(abs)}$`, 'i');
+    if ([...cands].some(c => re.test(c))) return true;
+    const slash = abs.lastIndexOf('/');
+    const dirPart = slash >= 0 ? abs.slice(0, slash) : '';
+    const namePart = slash >= 0 ? abs.slice(slash + 1) : abs;
+    const nameRe = new RegExp(`^${globToRegexSource(namePart)}$`, 'i');
+    const nameHits = STATE_NAMES.some(n => nameRe.test(n)) || /^[^/]*$/.test(namePart) && false;
+    const dirRe = new RegExp(`^${globToRegexSource(dirPart)}$`, 'i');
+    const dirIsRun = isGlobWord(dirPart) ? ([...sets.dirs].some(d => dirRe.test(d)) || /hermes\/run$/i.test(dirPart)) : (sets.dirs.has(canonLower(dirPart, null) ?? '') || RUN_DIR_TEXT_RE.test(dirPart));
+    if (nameHits && dirIsRun) return true;
+    if (flags.dir && /(?:^|\/)\.?hermes\/ru[^/]*$/i.test(abs.replace(/[*?]/g, 'x')) && [...sets.dirs].some(d => re.test(d))) return true;
+    return false;
+  }
+  // Relative glob, no working directory: judge by shape (fail closed).
+  if (s.includes('/')) {
+    const re = new RegExp(`(?:^|/)${globToRegexSource(lowered.replace(/^\.\//, ''))}$`, 'i');
+    return [...cands].some(c => re.test(c)) || (flags.dir && re.test('hermes/run'));
+  }
+  const nameRe = new RegExp(`^${globToRegexSource(lowered)}$`, 'i');
+  return STATE_NAMES.some(n => nameRe.test(n)) || Boolean(flags.dir && nameRe.test('run'));
+}
+
+function canonLikeGlob(lowered) {
+  const home = os.homedir().replaceAll('\\', '/').toLowerCase();
+  return lowered
+    .replace(/^(?:~|\$home|%userprofile%|\$env:userprofile)(?=\/|$)/i, home)
+    .replace(/^(?:\$env:localappdata|%localappdata%)(?=\/|$)/i, `${home}/appdata/local`);
+}
+
+function redirectNamesGuardState(segment, ctx = {}) {
   let quote = '';
   for (let i = 0; i < segment.length; i++) {
     const ch = segment[i];
@@ -681,40 +809,61 @@ function redirectNamesGuardState(segment) {
       if (q ? segment[j] === q : /[\s;&|<>]/.test(segment[j])) break;
       word += segment[j];
     }
-    if (start < segment.length && namesGuardState(word)) return true;
+    if (start < segment.length && namesGuardState(word, ctx)) return true;
     i = Math.max(i, j - 1);
   }
   return false;
 }
 
-function stateWriteWords(words, depth) {
+const isRecursiveOpt = w => /^(?:-[A-Za-z]*[rR][A-Za-z]*|--recursive|-Recurse|\/[sS])$/.test(w);
+const isFindDestroyWord = w => /^(?:rm|unlink|shred|rimraf|mv|del|rmdir)$/.test(baseName(w));
+
+function stateWriteWords(words, depth, ctx = {}) {
   if (depth > 6 || words.length === 0) return false;
   let i = 0;
   while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i])) i++;
   if (i >= words.length) return false;
   const first = baseName(words[i]);
   const rest = words.slice(i + 1);
-  const operands = rest.filter(w => !/^-/.test(w));
-  if (STATE_WRITE_CMD_RE.test(first)) return rest.some(namesGuardState);
+  const operands = rest.filter(w => !/^-/.test(w) && !/^\/[A-Za-z]$/.test(w));
+  const hit = (w, flags) => namesGuardState(w, ctx, flags);
+  if (/^(?:cd|pushd|chdir|set-location|sl)$/.test(first)) {
+    ctx.cwd = operands[0] && !/[$%`]|^-$/.test(operands[0]) ? (resolveTargetPath(normStateWord(operands[0]), ctx.cwd ?? null) ?? null) : null;
+    return false;
+  }
+  if (STATE_RM_CMD_RE.test(first)) {
+    const recursive = rest.some(isRecursiveOpt);
+    return operands.some(w => hit(w, { dir: true, anc: recursive }));
+  }
+  if (STATE_MV_CMD_RE.test(first)) return operands.some(w => hit(w, { dir: true, anc: true }));
+  if (first === 'find' || first === 'gfind' || first === 'fd') {
+    const stop = rest.findIndex(w => /^[-(!]/.test(w));
+    const starts = (stop < 0 ? rest : rest.slice(0, stop)).filter(Boolean);
+    const destroys = rest.includes('-delete') || rest.some((w, k) => /^-(?:exec|execdir|ok|okdir)$/.test(w) && rest.slice(k + 1).some(isFindDestroyWord)) || (first === 'fd' && rest.some(w => /^(?:-x|--exec|-X|--exec-batch)$/.test(w)));
+    if (destroys && starts.some(w => hit(w, { dir: true, anc: true }))) return true;
+    if (destroys && first !== 'fd' && ctx.cwd && starts.length === 0 && hit(ctx.cwd, { dir: true, anc: true })) return true;
+    return false;
+  }
+  if (STATE_WRITE_CMD_RE.test(first)) return rest.some(w => hit(w));
   if (STATE_COPY_CMD_RE.test(first)) {
     const opt = rest.findIndex(w => /^(?:-Destination|-t|--target-directory)$/i.test(w));
-    if (opt >= 0 && namesGuardState(rest[opt + 1])) return true;
-    return namesGuardState(operands[operands.length - 1]);
+    if (opt >= 0 && hit(rest[opt + 1])) return true;
+    return hit(operands[operands.length - 1]);
   }
-  if (/^(?:sed|perl|ruby)$/.test(first) && rest.some(w => /^(?:-[A-Za-z]*i[A-Za-z]*(?:\.\w+)?|--in-place(?:=.*)?)$/.test(w))) return rest.some(namesGuardState);
-  if (first === 'dd') return rest.some(w => /^of=/.test(w) && namesGuardState(w.slice(3)));
+  if (/^(?:sed|perl|ruby)$/.test(first) && rest.some(w => /^(?:-[A-Za-z]*i[A-Za-z]*(?:\.\w+)?|--in-place(?:=.*)?)$/.test(w))) return rest.some(w => hit(w));
+  if (first === 'dd') return rest.some(w => /^of=/.test(w) && hit(w.slice(3)));
   if (first === 'git') {
     const sub = operands[0];
-    return Boolean(sub && STATE_GIT_WRITE_SUB_RE.test(sub) && operands.slice(1).some(namesGuardState));
+    return Boolean(sub && STATE_GIT_WRITE_SUB_RE.test(sub) && operands.slice(1).some(w => hit(w)));
   }
   if (/^(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|aria2c)$/.test(first)) {
-    return rest.some((w, k) => STATE_OUT_OPT_RE.test(w) && namesGuardState(rest[k + 1])) || rest.some(w => /^(?:-o|--output|-OutFile|-Destination)=/.test(w) && namesGuardState(w.split('=').slice(1).join('=')));
+    return rest.some((w, k) => STATE_OUT_OPT_RE.test(w) && hit(rest[k + 1])) || rest.some(w => /^(?:-o|--output|--output-document|-OutFile|-Destination)=/.test(w) && hit(w.split('=').slice(1).join('=')));
   }
   if (WRAPPER_RE.test(first)) {
     for (let k = i + 1; k < words.length && k < i + 12; k++) {
-      if (stateWriteWords(words.slice(k), depth + 1)) return true;
+      if (stateWriteWords(words.slice(k), depth + 1, ctx)) return true;
       // A quoted remote or container command (ssh host "rm x") arrives as one word: read it as a command too.
-      if (/\s/.test(words[k]) && stateWriteCommand(words[k], depth + 1)) return true;
+      if (/\s/.test(words[k]) && stateWriteCommand(words[k], depth + 1, ctx)) return true;
     }
     return false;
   }
@@ -722,28 +871,81 @@ function stateWriteWords(words, depth) {
     const codeIdx = rest.findIndex(w => /^(?:-c|-e|-r|-p|-command|-encodedcommand|--eval|\/c|\/k)$/i.test(w));
     if (codeIdx >= 0) {
       const code = rest.slice(codeIdx + 1).join(' ');
-      if (/^(?:bash|sh|zsh|dash|pwsh|powershell|cmd)$/.test(first) && stateWriteCommand(code, depth + 1)) return true;
-      if (namesGuardState(code.replace(/^.*?([^\s"'()=,]*(?:interactive-session|ask-allowlist|spend-hold)\.json).*$/is, '$1')) && STATE_CODE_WRITE_HINT_RE.test(code)) return true;
+      if (/^(?:bash|sh|zsh|dash|pwsh|powershell|cmd)$/.test(first) && stateWriteCommand(code, depth + 1, { ...ctx })) return true;
+      if (guardStateCodeWriteReason(code, ctx.cwd)) return true;
     }
   }
   return false;
 }
 
-function stateWriteCommand(command, depth = 0) {
-  if (typeof command !== 'string' || !command.trim() || depth > 6) return false;
-  for (const body of substitutionBodies(command)) {
-    if (stateWriteCommand(body, depth + 1)) return true;
+// Variables that hold a state path in plain sight (f=<path>; echo x > $f) are expanded before analysis.
+function expandStateVars(command) {
+  const vars = new Map();
+  const assign = /(?:^|[\s;&|(])(?:export\s+|declare\s+(?:-\w+\s+)?|set\s+)?\$?(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s;&|)]+))/g;
+  for (const m of command.matchAll(assign)) {
+    const value = m[2] ?? m[3] ?? m[4] ?? '';
+    if (value && (isStateOverridePath(lowerSlash(value)) || STATE_WORD_RE.test(lowerSlash(value)) || stateTargetHit(value, {}, { dir: true, anc: true }))) vars.set(m[1], value);
   }
-  return splitShellSegments(command).some(seg => redirectNamesGuardState(seg) || stateWriteWords(segmentWords(seg), depth));
+  let out = command;
+  for (const [name, value] of vars) {
+    out = out.replace(new RegExp(`\\$\\{${name}\\}|\\$env:${name}\\b|\\$${name}\\b|%${name}%`, 'g'), () => value);
+  }
+  return out;
 }
 
-export function guardStateShellWriteReason(command) {
+function stateWriteCommand(command, depth = 0, ctx = {}) {
+  if (typeof command !== 'string' || !command.trim() || depth > 6) return false;
+  for (const body of substitutionBodies(command)) {
+    if (stateWriteCommand(body, depth + 1, { ...ctx })) return true;
+  }
+  return splitShellSegments(command).some(seg => redirectNamesGuardState(seg, ctx) || stateWriteWords(segmentWords(seg), depth, ctx));
+}
+
+const CODE_STATE_NAME_RE = /(?:interactive-session|ask-allowlist|spend-hold)\.json/i;
+const CODE_DESTROY_HINT_RE = /(?:rmtree|\brmdir|removedirs|unlink|\brmSync|rimraf|\bos\.remove|\bos\.rename|\bos\.replace|shutil\.move|\.rename|renameSync|\.replace\s*\(\s*['"]?[A-Za-z]:?[\\/]|Remove-Item|Move-Item|Rename-Item|\bdel\b|\bdelete|trash|truncate|\bremove\s*\()/i;
+const CODE_RECURSIVE_HINT_RE = /(?:rmtree|removedirs|rmSync|rimraf|recursive|Remove-Item|-Recurse|\.rename|renameSync|shutil\.move|os\.rename|os\.replace|Move-Item|Rename-Item)/i;
+
+// Inline interpreter code (python -c, node -e) and code-string tool arguments (execute_code and the like) are read
+// the same way: code that names a state file and writes, deletes or moves, or names the run folder and deletes or
+// moves it, is refused. A run folder PARENT is refused only for a recursive delete or a move.
+export function guardStateCodeWriteReason(code, cwd = null) {
+  if (typeof code !== 'string' || !code) return null;
+  const flat = code.replace(/[\\/]+/g, '/');
+  const lower = flat.toLowerCase();
+  const sets = guardStatePathSets();
+  const mentionsState = CODE_STATE_NAME_RE.test(flat) || [...sets.files].some(f => f && lower.includes(f)) || /(?:^|[^\w])(?:spend-h|interactive-s|ask-a)[^\s'"]*\*/i.test(flat);
+  if (mentionsState && (STATE_CODE_WRITE_HINT_RE.test(code) || CODE_DESTROY_HINT_RE.test(code))) return STATE_CODE_REASON;
+  const mentionsRun = [...sets.dirs].some(d => lower.includes(d)) || /(?:^|[^\w])\.?hermes\/run(?![\w-])/i.test(flat);
+  if (mentionsRun && (CODE_DESTROY_HINT_RE.test(code) || STATE_CODE_WRITE_HINT_RE.test(code))) return STATE_CODE_REASON;
+  const mentionsAnc = [...sets.ancestors].some(a => new RegExp(`${a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w/-])`).test(lower)) || /(?:^|[^\w])\.?hermes(?![\w/-])/i.test(flat) && /AppData|\.hermes/i.test(flat);
+  if (mentionsAnc && CODE_RECURSIVE_HINT_RE.test(code) && CODE_DESTROY_HINT_RE.test(code)) return STATE_CODE_REASON;
+  return null;
+}
+
+const STATE_COMMAND_REASON = 'BLOCKED: this command writes to, deletes or moves guard state (interactive-session.json, ask-allowlist.json or spend-hold.json, or the Hermes run folder that holds them). Agents may read these files but not write, move, copy over or delete them; Josh changes them directly.';
+const STATE_CODE_REASON = 'BLOCKED: this code writes to, deletes or moves guard state (interactive-session.json, ask-allowlist.json or spend-hold.json, or the Hermes run folder that holds them). Agents may read these files but not change them; Josh changes them directly.';
+
+export function guardStateShellWriteReason(command, cwd = null) {
   if (typeof command !== 'string') return null;
-  const flat = command.replaceAll('\\', '/');
-  const overrides = [process.env.SHARED_GUARD_INTERACTIVE_ATTEST, process.env.SHARED_GUARD_ASK_ALLOWLIST].filter(Boolean).map(v => String(v).replaceAll('\\', '/').toLowerCase());
-  if (!/(?:interactive-session|ask-allowlist|spend-hold)\.json/i.test(flat) && !overrides.some(v => flat.toLowerCase().includes(v))) return null;
-  if (!stateWriteCommand(command)) return null;
-  return 'BLOCKED: this command writes to guard state (interactive-session.json or spend-hold.json). Agents may read these files but not write, move, copy over or delete them; Josh changes them directly.';
+  const expanded = expandStateVars(command);
+  const ctx = { cwd: typeof cwd === 'string' && cwd.trim() ? cwd : null };
+  if (!stateWriteCommand(expanded, 0, ctx)) return null;
+  return STATE_COMMAND_REASON;
+}
+
+// String arguments that carry code to run (execute_code and similar tools), checked as inline code.
+const CODE_ARG_KEYS = ['code', 'script', 'source', 'python', 'python_code', 'javascript', 'js', 'snippet', 'cell', 'program', 'src'];
+export function codeArgsOf(input) {
+  const out = [];
+  const visit = (obj, level) => {
+    if (!obj || typeof obj !== 'object' || level > 2) return;
+    for (const [k, v] of Object.entries(obj)) {
+      if (typeof v === 'string' && CODE_ARG_KEYS.includes(k.toLowerCase())) out.push(v);
+      else if (v && typeof v === 'object' && !Array.isArray(v) && /^(?:arguments|args|input|params|parameters)$/i.test(k)) visit(v, level + 1);
+    }
+  };
+  visit(input, 0);
+  return out;
 }
 
 function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome) {
@@ -1726,7 +1928,8 @@ if (isDirect) {
         if (remote) { CAN_ASK = true; askRoute = remote; }
       }
       tool = rawTool.replace(/\s+/g, '_').slice(0, 60);
-      const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd].find(v => typeof v === 'string');
+      const cwdInput = inputOf(payload);
+      const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd, cwdInput.cwd, cwdInput.Cwd, cwdInput.workdir, cwdInput.working_directory, cwdInput.workingDirectory].find(v => typeof v === 'string');
       const command = commandOf(payload);
       const targetFile = isFileWriteTool(rawTool) ? fileTargetOf(payload) : null;
       const { estopDecision } = await import(siblingUrl('protect-ward-flow.mjs'));
@@ -1827,12 +2030,14 @@ if (isDirect) {
             }
           }
         }
+        // Code-string arguments (execute_code, code interpreters) are read like inline python -c.
+        for (const code of codeArgsOf(inputOf(payload))) denyReason ??= guardStateCodeWriteReason(code, cwd);
         if (command) {
           const { protectDecision, guardFileDecision } = await import(siblingUrl('protect-ward-flow.mjs'));
           const { shellMailDecision } = await import(siblingUrl('mail-guard.mjs'));
           const shellMail = shellMailDecision(command);
           if (!denyReason && shellMail) denyReason = shellMail.message;
-          denyReason ??= guardStateShellWriteReason(command);
+          denyReason ??= guardStateShellWriteReason(command, cwd);
           const grammars = selectGrammars(rawTool, command, inputOf(payload));
           const mailShells = [...new Set(grammars.map(g => /powershell/i.test(g) ? 'powershell' : 'bash'))];
           for (const shell of mailShells) {
