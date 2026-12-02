@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "101f05c098fd430ee68bac5cb1bc04ef5d522f150001ed1fdcc6ad608e56622f",
+    "sha256": "00f18775fe11615b57345e1ace40aaab67bb7a89ab4e876241af5571ab0b51e1",
     "core_sha256": "7c04ac594f7cf4fb7750c1296f58dad8798efbc5a06bd46e73770223e985d298",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "1366f44bcfc535f9688c6d069311f10598f8e637c03efc6ac5ed54612f793857",
+    "detail_sha256": "e4b9086dceab7b71c5705cc0056fbdb04aca3c778f7e5cc6f63ba968a469b7bc",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,7 +305,7 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "101f05c098fd430ee68bac5cb1bc04ef5d522f150001ed1fdcc6ad608e56622f"
+      "sha256": "00f18775fe11615b57345e1ace40aaab67bb7a89ab4e876241af5571ab0b51e1"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
@@ -313,7 +313,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "1366f44bcfc535f9688c6d069311f10598f8e637c03efc6ac5ed54612f793857"
+      "sha256": "e4b9086dceab7b71c5705cc0056fbdb04aca3c778f7e5cc6f63ba968a469b7bc"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -588,7 +588,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
-      "sha256": "d7464c6a176d9c6875066b6d444c5d60f6d12bac21fb183d7dd1b20bc7ac05da"
+      "sha256": "5d26dd3e94fbc82699b4e8a48d240727a0b0f9e0c25df03339937709c15a34c0"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-guard-envelopes.mjs",
@@ -1161,7 +1161,7 @@
     "approved_public_sha256": "6a6db0b3f10b2370df8a6bbdf3c64c564d1b53a05cb671644bb06167ca548233",
     "reviewed_private_sections_sha256": {
       "core": "7c04ac594f7cf4fb7750c1296f58dad8798efbc5a06bd46e73770223e985d298",
-      "detail": "1366f44bcfc535f9688c6d069311f10598f8e637c03efc6ac5ed54612f793857"
+      "detail": "e4b9086dceab7b71c5705cc0056fbdb04aca3c778f7e5cc6f63ba968a469b7bc"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1478,15 +1478,12 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-02T11:52:36Z",
-    "reviewed": "Register reviewer-model rule and its history for standalone review",
+    "utc": "2026-12-02T17:42:56Z",
+    "reviewed": "Register tracked hashes for files changed by the Windows browser fallback and merge of origin/main (hashes recomputed from the files)",
     "recorded_changes": [
-      "source_master.sha256: 25ed08306e15 -> 101f05c098fd",
-      "source_master.detail_sha256: 471aa38b3616 -> 1366f44bcfc5",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 25ed08306e15 -> 101f05c098fd",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 471aa38b3616 -> 1366f44bcfc5",
-      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: 75cec6d8c089 -> d7464c6a176d",
-      "public_projection.reviewed_private_sections: {'core': '7c -> {'core': '7c"
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 101f05c098fd -> 00f18775fe11",
+      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 1366f44bcfc5 -> e4b9086dceab",
+      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: d7464c6a176d -> 5d26dd3e94fb"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },

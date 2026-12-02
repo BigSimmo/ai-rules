@@ -1,7 +1,7 @@
 ---
 name: browser-fallback
 description: Use when a browser step is blocked or fails and you must choose the next rung of the unified 7-rung browser ladder.
-version: 2.0.0
+version: 2.1.0
 metadata:
   hermes:
     tags: [browser, fallback, browser-use, mobile-handover, cost-cap, privacy]
@@ -11,6 +11,12 @@ metadata:
 # Browser ladder (unified 7 rungs)
 
 Use the first rung that can finish the task. Step down only when the rung above genuinely failed or cannot serve the requirement.
+
+## Browser fallback and handoff
+
+- Start with the host's approved default. On Windows, after a Chrome or Edge launch, session connection, or rendering failure, try the other browser once if the client has an approved isolated route for it. Use the appropriate launcher and a separate agent-owned or throwaway profile for each browser. The fallback starts with its own session and sign-in state. Check the prior outcome before retrying any action that may have completed.
+- On other hosts, use an approved host-native browser route. Continue the ladder within its existing permissions and spending limits when there is no approved alternate browser.
+- For credential entry, provider verification, a CAPTCHA, or an anti-automation challenge, pause automation and hand the permitted session to Josh. Use the client's takeover when available or the supported rung 4 route. Resume only after Josh returns control. If a handoff is unavailable, report the blocker and stop. An explicit provider access denial ends automated attempts.
 
 ## The unified 7-rung ladder (start at 0, stop at the first rung that works)
 0. **Connector:** Use an approved MCP/API connector for the service (no browser needed).
@@ -25,7 +31,7 @@ Use the first rung that can finish the task. Step down only when the rung above 
    - **Phone / remote handover:** `%LOCALAPPDATA%\hermes\pc-control\agent-browser-live.py start` via **Tailscale Serve HTTPS `:8448`** (`https://josh.tail24aece.ts.net:8448/#t=<secret>`, tailnet-only, never `tailscale funnel`). Features sticky `[You have control]` / `[Tabs (N)]` / `[I'm Done — Hand Back]` bar, WebSocket screencast, multi-tab OAuth popup switcher, Wi-Fi-drop lock retention, and masked HTTPS password input (`Input.insertText`, zero plaintext logging) so Josh's phone native 1Password keyboard autofill works safely.
    - **Passkeys & CAPTCHAs:** Platform Passkeys (Face ID / Windows Hello) do not cross a remote browser stream — use cross-device QR hybrid passkey, TOTP/email fallback, or desktop `--headed-local`. Agents **never** solve or bypass CAPTCHAs; hand control to Josh.
 5. **Budget-gated Browser Use Cloud (`browser-use.com`):**
-   - Serves as **both** fallback (when rungs 1–4 are WAF/bot-blocked) **and** cloud browser alternative both locally (through Hermes Local's broker) and off-PC (Cloud Hermes / OpenClaw Cloud ahead of Hostinger Chromium).
+   - Serves as **both** fallback (for otherwise permitted tasks after technical route failures) **and** cloud browser alternative both locally (through Hermes Local's broker) and off-PC (Cloud Hermes / OpenClaw Cloud ahead of Hostinger Chromium).
    - Must return `liveUrl` cleanly without logging it; every session or error cleanup must call `PATCH /browsers/{id} {"action":"stop"}` and append a redacted entry to `cloud-browser-spend.jsonl`.
 6. **Stop and put it on Josh's list:** If blocked by policy, spending cap, missing sign-in, or unsupported auth.
 
@@ -44,7 +50,7 @@ Use the first rung that can finish the task. Step down only when the rung above 
 
 ## Stay on the agent browser
 - Any site that needs Josh's sign-ins stays on the agent browser (rung 3 or 4). Do not move a signed-in job to Browser Use Cloud.
-- If a sign-in is missing, put it on Josh's list (`browser-login`: Josh signs in himself). Never ask for or accept a password in chat.
+- If a sign-in is missing, use the handoff above. Put it on Josh's list if takeover is unavailable. Never ask for or accept a password in chat.
 
 ## Report
 State the rung used, why you stepped down from the rung above (if applicable), and any cap or guard stop plainly without printing URLs/tokens/secrets.
