@@ -53,6 +53,7 @@ const DESTRUCTIVE = new RegExp([
   String.raw`(^|\s)mv\s`,
   String.raw`\[(System\.)?IO\.(Directory|File)\]::(Delete|Move)`, String.raw`robocopy[^;&|]*/(mir|purge|mov|move)(\s|$)`,
   'rimraf', 'rmtree', 'rmSync', 'rmdirSync', 'unlinkSync', 'renameSync',
+  String.raw`os\.remove(?:dirs)?\s*\(`,
   String.raw`\.unlink\s*\(`, String.raw`\.rmdir\s*\(`,
   String.raw`\bfs\.(?:promises\.)?(?:rm|rmdir|unlink|rename)\s*\(`,
   String.raw`\bpromises\.(?:rm|rmdir|unlink|rename)\s*\(`,

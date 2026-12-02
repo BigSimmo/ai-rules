@@ -178,3 +178,63 @@ test('a protected path piped into an inline delete script is denied; a non-prote
   ];
   for (const [c, want] of pipes) assert.equal(decideShell('Bash', c), want, c);
 });
+// 3 Dec 2026: os.remove / os.removedirs (and the other single-file deletes) use the same deny as rm
+// and Remove-Item when the target is a protected root, however the path arrives.
+test('single-file and os.removedirs deletes of a protected root are denied, same as rm, however the path arrives', () => {
+  const F = 'C:/Users/joshs/Backups/x.txt';
+  const D = 'C:/Users/joshs/Backups/x';
+  const denyBash = [
+    `python -c "import os; print(1); os.remove('${F}')"`,
+    `python -c "import os,sys; print(1); os.remove(sys.argv[1])" ${F}`,
+    `T=${F} python -c "import os; print(1); os.remove(os.environ['T'])"`,
+    `export T=${F}; python -c "import os; print(1); os.remove(os.environ['T'])"`,
+    `echo ${F} | python -c "import os,sys; print(1); os.remove(sys.stdin.read().strip())"`,
+    `python -c "import os; print(1); os.unlink('${F}')"`,
+    `python -c "import os,sys; print(1); os.unlink(sys.argv[1])" ${F}`,
+    `T=${F} python -c "import os; print(1); os.unlink(os.environ['T'])"`,
+    `echo ${F} | python -c "import os,sys; print(1); os.unlink(sys.stdin.read().strip())"`,
+    `echo ${F} | python -c "import os; print(1); os.unlink(input())"`,
+    `python -c "import os; print(1); os.removedirs('${D}')"`,
+    `python -c "import os,sys; print(1); os.removedirs(sys.argv[1])" ${D}`,
+    `T=${D} python -c "import os; print(1); os.removedirs(os.environ['T'])"`,
+    `python -c "from pathlib import Path; print(1); Path('${F}').unlink()"`,
+    `python -c "from pathlib import Path; import sys; print(1); Path(sys.argv[1]).unlink()" ${F}`,
+    `T=${F} python -c "from pathlib import Path; import os; print(1); Path(os.environ['T']).unlink()"`,
+    `node -e "console.log(1); require('fs').unlinkSync('${F}')"`,
+    `node -e "console.log(1); require('fs').unlinkSync(process.argv[1])" ${F}`,
+    `T=${F} node -e "console.log(1); require('fs').unlinkSync(process.env.T)"`,
+    `echo ${F} | node -e "console.log(1); require('fs').unlinkSync(require('fs').readFileSync(0,'utf8').trim())"`,
+    `node -e "console.log(1); require('fs').unlink('${F}',()=>{})"`,
+    `rm ${F}`,
+  ];
+  for (const c of denyBash) assert.equal(decideShell('Bash', c), 'deny', c);
+  for (const c of [
+    `Remove-Item ${F}`,
+    `$env:T='${F}'; Remove-Item $env:T`,
+    `$env:T='${F}'; python -c "import os; print(1); os.remove(os.environ['T'])"`,
+  ]) assert.equal(decideShell('PowerShell', c), 'deny', c);
+});
+test('single-file deletes outside a protected root stay allowed, including through argv, env and stdin', () => {
+  const T = 'C:/Temp/a.txt';
+  const allowBash = [
+    `python -c "import os; print(1); os.remove('${T}')"`,
+    `python -c "import os,sys; print(1); os.remove(sys.argv[1])" ${T}`,
+    `T=${T} python -c "import os; print(1); os.remove(os.environ['T'])"`,
+    `export T=${T}; python -c "import os; print(1); os.remove(os.environ['T'])"`,
+    `echo ${T} | python -c "import os,sys; print(1); os.remove(sys.stdin.read().strip())"`,
+    `python -c "import os,sys; print(1); os.unlink(sys.argv[1])" ${T}`,
+    `T=${T} python -c "import os; print(1); os.unlink(os.environ['T'])"`,
+    `echo ${T} | python -c "import os; print(1); os.unlink(input())"`,
+    `python -c "from pathlib import Path; import sys; print(1); Path(sys.argv[1]).unlink()" ${T}`,
+    `node -e "console.log(1); require('fs').unlinkSync(process.argv[1])" ${T}`,
+    `T=${T} node -e "console.log(1); require('fs').unlinkSync(process.env.T)"`,
+    `echo ${T} | node -e "console.log(1); require('fs').unlinkSync(require('fs').readFileSync(0,'utf8').trim())"`,
+    `rm ${T}`,
+  ];
+  for (const c of allowBash) assert.equal(decideShell('Bash', c), 'allow', c);
+  for (const c of [
+    `Remove-Item ${T}`,
+    `$env:T='${T}'; Remove-Item $env:T`,
+    `$env:T='${T}'; python -c "import os; print(1); os.remove(os.environ['T'])"`,
+  ]) assert.equal(decideShell('PowerShell', c), 'allow', c);
+});
