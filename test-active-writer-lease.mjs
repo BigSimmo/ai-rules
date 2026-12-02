@@ -26,8 +26,31 @@ function runAdapter(host, payload, extraEnv = {}, adapterPath = STAGED_ADAPTER) 
       ...process.env,
       SHARED_GUARD_LEASE_DIR: leaseDir,
       SHARED_GUARD_LOG: logPath,
+      SHARED_GUARD_LEASE_TTL_MS: '180000',
       ...extraEnv,
     },
+  });
+}
+
+function runAdapterAsync(host, payload, extraEnv = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(NODE, [STAGED_ADAPTER, host], {
+      windowsHide: true,
+      env: {
+        ...process.env,
+        SHARED_GUARD_LEASE_DIR: leaseDir,
+        SHARED_GUARD_LOG: logPath,
+        SHARED_GUARD_LEASE_TTL_MS: '180000',
+        ...extraEnv,
+      },
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', d => { stdout += d; });
+    child.stderr.on('data', d => { stderr += d; });
+    child.on('error', reject);
+    child.on('close', status => resolve({ status, stdout, stderr }));
+    child.stdin.end(JSON.stringify(payload));
   });
 }
 
@@ -219,6 +242,7 @@ try {
       ...process.env,
       SHARED_GUARD_LEASE_DIR: '',
       SHARED_GUARD_LOG: logPath,
+      SHARED_GUARD_LEASE_TTL_MS: '180000',
       HOME: sharedHome,
       USERPROFILE: sharedHome,
       TEMP: temp1 === tempDir ? temp1 : temp2,
@@ -243,6 +267,71 @@ try {
   }, temp2);
   assert.equal(r.status, 2, 'Cross-client differing TEMP/TMP must still hit shared homedir leaseDir and block');
   console.log('PASS (4) expired/corrupt/unbounded lease breaks & homedir leaseDir shared across TEMP envs');
+
+  // (4b) A client with a short TTL must not overwrite another client's live 180s lease
+  const targetShortTtl = 'C:/Users/joshs/AppData/Local/hermes/bin/synthetic_short_ttl_target.py';
+  r = runAdapter('antigravity', {
+    toolCall: { name: 'edit_file', args: { Path: targetShortTtl } },
+    session_id: 'ttl-long-a',
+    writer: 'ttl-long-a',
+    pid: sleeperA.pid,
+  });
+  assert.equal(r.status, 0, `Default-TTL writer should acquire: ${r.stderr}`);
+  r = runAdapter('antigravity', {
+    toolCall: { name: 'edit_file', args: { Path: targetShortTtl } },
+    session_id: 'ttl-short-b',
+    writer: 'ttl-short-b',
+    pid: sleeperB.pid,
+  }, { SHARED_GUARD_LEASE_TTL_MS: '1000' });
+  assert.equal(r.status, 2, '1s-TTL client must still be blocked by a live 180s lease');
+  assert.equal(JSON.parse(readFileSync(leaseFileFor(targetShortTtl), 'utf8')).writer, 'ttl-long-a');
+  console.log('PASS (4b) short-TTL client cannot overwrite a live 180s lease');
+
+  // (4c) Truly concurrent acquisitions: exactly one writer wins the per-file lock/lease
+  const targetRace = 'C:/Users/joshs/AppData/Local/hermes/bin/synthetic_race_target.py';
+  const raceResults = await Promise.all([
+    runAdapterAsync('antigravity', {
+      toolCall: { name: 'edit_file', args: { Path: targetRace } },
+      session_id: 'race-a', writer: 'race-a', pid: sleeperA.pid,
+    }),
+    runAdapterAsync('antigravity', {
+      toolCall: { name: 'edit_file', args: { Path: targetRace } },
+      session_id: 'race-b', writer: 'race-b', pid: sleeperB.pid,
+    }),
+  ]);
+  const winners = raceResults.filter(x => x.status === 0);
+  const blocked = raceResults.filter(x => x.status === 2);
+  assert.equal(winners.length, 1, `Exactly one concurrent writer must acquire: ${JSON.stringify(raceResults)}`);
+  assert.equal(blocked.length, 1, 'The other concurrent writer must be blocked');
+  console.log('PASS (4c) concurrent acquisitions: one wins, one blocked');
+
+  // (4d) Shell-based writes to a shared critical file honour the same lease
+  const targetShell = 'C:/Users/joshs/AppData/Local/hermes/bin/synthetic_shell_target.py';
+  r = runAdapter('antigravity', {
+    toolCall: { name: 'edit_file', args: { Path: targetShell } },
+    session_id: 'shell-a', writer: 'shell-a', pid: sleeperA.pid,
+  });
+  assert.equal(r.status, 0, `Writer A should acquire shell target lease: ${r.stderr}`);
+  r = runAdapter('hermes', {
+    tool_name: 'terminal',
+    args: { command: `powershell -NoProfile -Command "Set-Content -Path '${targetShell}' -Value x"` },
+    session_id: 'shell-b', writer: 'shell-b', pid: sleeperB.pid,
+  });
+  assert.equal(r.status, 2, `Shell Set-Content on a leased file must be blocked: ${r.stdout}${r.stderr}`);
+  assert.match(r.stdout, /shell-a|lease/i);
+  r = runAdapter('hermes', {
+    tool_name: 'terminal',
+    args: { command: `echo x > ${targetShell}` },
+    session_id: 'shell-b', writer: 'shell-b', pid: sleeperB.pid,
+  });
+  assert.equal(r.status, 2, 'Shell redirect to a leased file must be blocked');
+  r = runAdapter('hermes', {
+    tool_name: 'terminal',
+    args: { command: `Get-Content '${targetShell}'` },
+    session_id: 'shell-b', writer: 'shell-b', pid: sleeperB.pid,
+  });
+  assert.equal(r.status, 0, `Read-only shell access must not be blocked: ${r.stdout}${r.stderr}`);
+  console.log('PASS (4d) shell-based writes honour the lease; reads do not');
 
   // (5) Dead PID lease breaks immediately
   const deadChild = await spawnLiveSleeper();
@@ -285,7 +374,7 @@ try {
   const sgaTest = spawnSync(NODE, [path.join(sandbox, 'test-shared-guard-adapter.mjs')], {
     encoding: 'utf8',
     windowsHide: true,
-    env: { ...process.env, SHARED_GUARD_LEASE_DIR: leaseDir },
+    env: { ...process.env, SHARED_GUARD_LEASE_DIR: leaseDir, SHARED_GUARD_LEASE_TTL_MS: '180000' },
   });
   assert.equal(sgaTest.status, 0, `test-shared-guard-adapter.mjs failed:\n${sgaTest.stdout}\n${sgaTest.stderr}`);
   assert.match(sgaTest.stdout, /PASS shared-guard-adapter fixtures/);
@@ -293,14 +382,14 @@ try {
   const laneD = spawnSync(NODE, ['--test', path.join(sandbox, 'test-lane-d-hook-fixes.mjs')], {
     encoding: 'utf8',
     windowsHide: true,
-    env: { ...process.env, SHARED_GUARD_LEASE_DIR: leaseDir },
+    env: { ...process.env, SHARED_GUARD_LEASE_DIR: leaseDir, SHARED_GUARD_LEASE_TTL_MS: '180000' },
   });
   assert.equal(laneD.status, 0, `test-lane-d-hook-fixes.mjs failed:\n${laneD.stdout}\n${laneD.stderr}`);
 
   const browserGuards = spawnSync(NODE, [path.join(sandbox, 'test-browser-guards.mjs')], {
     encoding: 'utf8',
     windowsHide: true,
-    env: { ...process.env, SHARED_GUARD_LEASE_DIR: leaseDir },
+    env: { ...process.env, SHARED_GUARD_LEASE_DIR: leaseDir, SHARED_GUARD_LEASE_TTL_MS: '180000' },
   });
   assert.equal(browserGuards.status, 0, `test-browser-guards.mjs failed:\n${browserGuards.stdout}\n${browserGuards.stderr}`);
   console.log('PASS (6) existing guard suite regressions pass against staged adapter');

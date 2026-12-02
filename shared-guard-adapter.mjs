@@ -19,7 +19,8 @@ const LOG_LIMIT = 512 * 1024;
 const TRIPWIRE_CONTROL_RE = /tripwire baseline or pause|guard-tripwire\.ps1\s+-(?:Accept|Init|PauseHours)/i;
 const CAN_ASK = (HOST === 'antigravity' || HOST === 'grok' || HOST === 'copilot') && process.env.HERMES_HEADLESS_NO_ASK !== '1';
 const rawLeaseTtl = Number(process.env.SHARED_GUARD_LEASE_TTL_MS);
-const LEASE_TTL_MS = Number.isFinite(rawLeaseTtl) && rawLeaseTtl > 0 ? Math.min(rawLeaseTtl, 180_000) : 180_000;
+const MAX_LEASE_TTL_MS = 180_000;
+const LEASE_TTL_MS = Number.isFinite(rawLeaseTtl) && rawLeaseTtl > 0 ? Math.min(rawLeaseTtl, MAX_LEASE_TTL_MS) : MAX_LEASE_TTL_MS;
 
 function defaultLogTargets() {
   const home = os.homedir();
@@ -492,9 +493,9 @@ function activeWriterLeaseDecision(absPath, payload) {
         && Number.isFinite(expiresMs)
         && acquiredMs <= now + 5000
         && now < expiresMs
-        && expiresMs - now <= LEASE_TTL_MS + 1000
-        && expiresMs - acquiredMs <= LEASE_TTL_MS + 1000
-        && now - acquiredMs <= LEASE_TTL_MS;
+        && expiresMs - now <= MAX_LEASE_TTL_MS + 1000
+        && expiresMs - acquiredMs <= MAX_LEASE_TTL_MS + 1000
+        && now - acquiredMs <= MAX_LEASE_TTL_MS;
 
       if (withinTtl && isPidAlive(existingPid)) {
         const sameWriter = existingPid === current.pid
@@ -535,6 +536,35 @@ function activeWriterLeaseDecision(absPath, payload) {
     try { closeSync(lockFd); } catch {}
     try { unlinkSync(lockPath); } catch {}
   }
+}
+
+const SHELL_WRITE_VERB_RE = /(?:^|[\s;|&("'`{])(?:set-content|add-content|out-file|clear-content|new-item|remove-item|rename-item|move-item|copy-item|tee-object|sc|ac|ni|ri|rni|mi|cpi|tee|cp|mv|rm|copy|move|del|erase|ren|rename|sed|install|truncate|dd|ln)(?=[\s;|&)"'`}]|$)|\[(?:system\.)?io\.file\]::|writealltext|writeallbytes|writealllines|appendalltext|open\s*\(|\bsubprocess\b|\.write\s*\(/i;
+
+// Paths a shell command may write to, limited to shared critical files.
+// Redirect targets are always treated as writes; every other path token is
+// treated as a possible write target only when the command uses a write verb.
+function shellWriteLeaseTargets(command, cwd) {
+  if (typeof command !== 'string' || !command) return [];
+  const targets = new Set();
+  const add = tok => {
+    const clean = String(tok ?? '').replace(/^["'`]+|["'`;,)]+$/g, '');
+    if (!clean) return;
+    const abs = resolveTargetPath(clean, cwd);
+    if (abs && isSharedCriticalFile(abs)) targets.add(abs);
+  };
+  for (const m of command.matchAll(/(?:^|[^<>-])(?:\d|\*|\*&1)?>>?\s*("[^"]+"|'[^']+'|[^\s;|&)<>]+)/g)) add(m[1]);
+  if (SHELL_WRITE_VERB_RE.test(command)) {
+    for (const tok of command.split(/[\s;|&,()=<>"'`]+/)) add(tok);
+  }
+  return [...targets];
+}
+
+function shellWriteLeaseDecision(command, cwd, payload) {
+  for (const abs of shellWriteLeaseTargets(command, cwd)) {
+    const deny = activeWriterLeaseDecision(abs, payload);
+    if (deny) return deny;
+  }
+  return null;
 }
 
 const READ_ONLY_MCP_TARGET_RE = /^(?:get|list|search|read|fetch|query|describe|view|show|check|inspect|status|whoami|who_am_i|resolve)(?:[-_]|$)|_(?:get|list|search|read|status|info|view)$/i;
@@ -1160,6 +1190,7 @@ if (isDirect) {
             }
           }
         }
+        if (!denyReason && command) denyReason = shellWriteLeaseDecision(command, cwd, payload);
         if (denyReason) refuse(denyReason);
         else if (askReason) askHost(askReason);
         else allowHost(allowTag);

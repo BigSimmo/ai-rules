@@ -13,7 +13,7 @@ Read current host/project instructions and the canonical `C:/Users/joshs/ai-rule
 
 Before confirming archive completion, run three quick read-only closeout checks (disclosing any findings in the closeout summary without sending mail, deleting chats, or retrying archive writes):
 
-1. **Unpushed commits / dirty tracked worktrees**: Check active session repositories and worktrees (`git status --short`, `git log @{u}..HEAD`) for uncommitted changes or unpushed branches that still need commit, push, or explicit keep/drop confirmation.
+1. **Unpushed commits / dirty tracked worktrees**: Check active session repositories and worktrees (`git status --short`; `git log '@{u}..HEAD'` with the range quoted so PowerShell does not parse `@{u}` as a hashtable; for a branch with no upstream, `git rev-parse --verify -q '@{u}'` fails, so list it with `git log --branches --not --remotes --oneline` as unpushed) for uncommitted changes or unpushed branches that still need commit, push, or explicit keep/drop confirmation.
 2. **Unresolved Paperclip / Notion task handovers**: Verify any Paperclip issues or Notion ledger rows touched in the thread have current status, owner/assignee, and blocker/next-action recorded (no silent dangling handovers).
 3. **Critical open PRs / drafts**: Check for unmerged PRs, pending draft letters/emails (strictly draft-only; never send mail), or staged guard/apply scripts left open from the session and list them clearly for follow-up.
 
