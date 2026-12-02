@@ -38,7 +38,7 @@ function providerCommands(command, shell, depth = 0) {
   return calls;
 }
 const PUBLICATION_ASSERTION = /^\s*WARD_ALLOW_PUSH=1\s/;
-const POWERSHELL_PUBLICATION_ASSERTION = /^\s*\$env:WARD_ALLOW_PUSH\s*=\s*(?:1|"1"|'1')\s*;/;
+const POWERSHELL_PUBLICATION_ASSERTION = /^\s*\$env:WARD_ALLOW_PUSH\s*=\s*(?:1|"1"|'1')\s*(?:;|\r?\n)/;
 const PROVIDER_DENIAL = 'BLOCKED: This Ward live-service call is outside the separately approved scope. Verify the exact Ward resource, caller and applicable authority. Existing Codex MCP grants remain scoped to their supported chat/repository/resource operations; CLI commands and environment flags create no grant. Other hosts retain their conservative provider boundary.';
 export function parsePayload(raw) {
   try { const value = JSON.parse(raw || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : null; } catch { return null; }
@@ -338,7 +338,7 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   }
   // Exact current-task admission uses the same trusted native-envelope callback.
   // It must independently validate the complete operation, never arbitrary commands.
-  if(host==='codex' && permitsProviderRead(payload)) return null;
+  if(host==='codex' && (ward() || targetsWardResource(rawInput)) && permitsProviderRead(payload)) return null;
   if(input.tool.startsWith('mcp__')&&LIVE_TOOL.test(input.tool)) {
     if(host==='codex'&&/supabase/i.test(input.tool)&&permitsSupabase(payload))return null;
     if(host==='codex'&&/railway/i.test(input.tool)&&!/supabase/i.test(input.tool)&&permitsRailway(payload))return null;
