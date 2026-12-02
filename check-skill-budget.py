@@ -121,6 +121,36 @@ def plugin_flag(states: dict[str, bool], name: str) -> str:
     return "absent"
 
 
+_HOOK_INTERPRETERS = {"python", "python3", "pythonw", "py", "uv", "uvx"}
+
+
+def _runs_supermemory_hook(item: object) -> bool:
+    """True only when a hook entry has a command that actually invokes supermemory_hook.py.
+
+    The script name must be the program itself or the script argument of a Python launcher in a `command`
+    value. The name appearing in a description, matcher, comment, echo argument or any other field does not count,
+    and an entry marked disabled does not count."""
+    if isinstance(item, list):
+        return any(_runs_supermemory_hook(sub) for sub in item)
+    if not isinstance(item, dict):
+        return False
+    if item.get("disabled") is True or item.get("enabled") is False:
+        return False
+    command = item.get("command")
+    if isinstance(command, str) and item.get("type", "command") == "command":
+        tokens = [t.strip("\"'") for t in re.findall(r'"[^"]*"|\'[^\']*\'|\S+', command)]
+        tokens = [t.replace("\\", "/") for t in tokens]
+        names = [t.rsplit("/", 1)[-1].lower() for t in tokens]
+        if names and names[0] == "supermemory_hook.py":
+            return True
+        if names and re.sub(r"\.exe$", "", names[0]) in _HOOK_INTERPRETERS:
+            # python [-flags] script ... : the first non-flag argument is the script that runs.
+            script = next((n for n in names[1:] if not n.startswith("-")), "")
+            return script == "supermemory_hook.py"
+    nested = item.get("hooks")
+    return _runs_supermemory_hook(nested) if isinstance(nested, (list, dict)) else False
+
+
 def antigravity_supermemory_state(
     path: Path,
     hooks_path: Path | None = None,
@@ -150,7 +180,7 @@ def antigravity_supermemory_state(
             required_events = ("SessionStart", "PreInvocation", "Stop")
             if all(
                 isinstance(sm_hooks.get(ev), list)
-                and any("supermemory_hook.py" in json.dumps(item).replace("\\\\", "/") for item in sm_hooks[ev])
+                and any(_runs_supermemory_hook(item) for item in sm_hooks[ev])
                 for ev in required_events
             ):
                 return "enabled (MCP + hooks)"

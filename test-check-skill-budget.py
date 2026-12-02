@@ -90,6 +90,39 @@ class SkillBudgetParityTests(unittest.TestCase):
         _, parity = budget["measure_antigravity"](self.home, None)
         self.assertEqual("enabled (MCP + hooks)", parity["supermemory"])
 
+    def test_antigravity_hook_name_alone_does_not_prove_activation(self):
+        (self.gemini / "mcp_config.json").write_text(
+            json.dumps({"mcpServers": {"supermemory": {"command": "npx"}}}), encoding="utf-8"
+        )
+        hooks_dir = self.gemini / "hooks"
+        hooks_dir.mkdir(parents=True)
+        hook_script = hooks_dir / "supermemory_hook.py"
+        hook_script.write_text("# stub\n", encoding="utf-8")
+        real = {"type": "command", "command": f"python {hook_script} Go"}
+        for label, fake in (
+            ("echo argument", {"type": "command", "command": f"echo {hook_script}"}),
+            ("description only", {"type": "command", "command": "python other_hook.py", "description": "supermemory_hook.py"}),
+            ("matcher only", {"matcher": "supermemory_hook.py", "type": "command", "command": "true"}),
+            ("disabled", {"type": "command", "command": f"python {hook_script} Go", "disabled": True}),
+            ("other script", {"type": "command", "command": f"python other.py {hook_script}"}),
+            ("not a command hook", {"type": "http", "command": f"python {hook_script}"}),
+            ("path in a string", f"python {hook_script}"),
+        ):
+            for events in (
+                {"SessionStart": [fake], "PreInvocation": [real], "Stop": [real]},
+                {"SessionStart": [real], "PreInvocation": [fake], "Stop": [real]},
+                {"SessionStart": [real], "PreInvocation": [real], "Stop": [fake]},
+            ):
+                (self.gemini / "hooks.json").write_text(json.dumps({"supermemory": events}), encoding="utf-8")
+                _, parity = budget["measure_antigravity"](self.home, None)
+                self.assertTrue(parity["supermemory"].startswith("unverified"), f"{label}: {parity['supermemory']}")
+        nested = {"hooks": [{"type": "command", "command": f"py -3 {hook_script} Go"}]}
+        (self.gemini / "hooks.json").write_text(
+            json.dumps({"supermemory": {"SessionStart": [nested], "PreInvocation": [real], "Stop": [real]}}), encoding="utf-8"
+        )
+        _, parity = budget["measure_antigravity"](self.home, None)
+        self.assertEqual("enabled (MCP + hooks)", parity["supermemory"])
+
     def test_codex_mcp_and_hooks_prove_activation_unless_disabled(self):
         sm_dir = self.codex / "supermemory"
         sm_dir.mkdir()
