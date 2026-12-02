@@ -194,6 +194,11 @@ try {
   // Terminal, Josh's Telegram and his SMS number still ask.
   remoteAsks('terminal', gated, hermesInteractiveEnv);
   remoteAsks('own telegram DM', withOrigin(tgDm), gwEnv);
+  remoteAsks('own telegram DM, as the gateway sets it', withOrigin(tgDm), { ...gwEnv, HERMES_EXEC_ASK: '1', HERMES_GATEWAY_SESSION: '1' });
+  remoteAsks('CLI and gateway share one attestation file', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-list.json', { version: 1, sessions: [{ pid: process.pid + 1, nonce: 'other-nonce-0123456789abcdef' }, { pid: process.pid, nonce, expires_at: '2999-01-01T00:00:00Z' }] }) });
+  remoteDenies('list attestation without our pid', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-list2.json', { version: 1, sessions: [{ pid: process.pid + 1, nonce }] }) });
+  remoteDenies('list attestation, expired entry', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-list3.json', { version: 1, sessions: [{ pid: process.pid, nonce, expires_at: '2000-01-01T00:00:00Z' }] }) });
+  remoteDenies('list attestation, wrong nonce', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-list4.json', { version: 1, sessions: [{ pid: process.pid, nonce: 'someone-elses-nonce-0123456789' }] }) });
   remoteAsks('own sms', withOrigin(smsDm), gwEnv);
   remoteAsks('own telegram DM, env platform agrees', withOrigin(tgDm), { ...gwEnv, HERMES_SESSION_PLATFORM: 'telegram' });
   for (const [what, tool] of [['ward merge', wardMerge], ['1password', onePassword]]) remoteAsks(`telegram ${what}`, withOrigin(tgDm, tool), gwEnv);

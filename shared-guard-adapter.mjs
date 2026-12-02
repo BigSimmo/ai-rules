@@ -91,16 +91,28 @@ export function hermesApprovalsMode(env = process.env, home = os.homedir()) {
   return null;
 }
 
-// The launcher of the interactive CLI writes {pid, nonce}; pid must be the Hermes process that spawned this hook.
+// Where the launcher keeps its run files: HERMES_HOME when set, else the standard per-user Hermes folder.
+function hermesBaseDir(env, home) {
+  const dir = typeof env.HERMES_HOME === 'string' ? env.HERMES_HOME.trim() : '';
+  return dir || path.join(home, 'AppData', 'Local', 'hermes');
+}
+
+// The launcher (the Hermes process that will spawn this hook) writes its pid and a per-process nonce. The file holds
+// either one {pid, nonce} record or {sessions: [{pid, nonce, expires_at}]} when a CLI and a gateway run together; pid
+// must be the process that spawned this hook, and the nonce must be the one that process put in our environment.
 function hermesLauncherAttests(env, home, nonce) {
-  const file = env.SHARED_GUARD_INTERACTIVE_ATTEST || path.join(home, 'AppData', 'Local', 'hermes', 'run', 'interactive-session.json');
+  const file = env.SHARED_GUARD_INTERACTIVE_ATTEST || path.join(hermesBaseDir(env, home), 'run', 'interactive-session.json');
   try {
     const doc = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
     if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
-    if (Number(doc.pid) !== process.ppid || !Number.isInteger(Number(doc.pid)) || Number(doc.pid) <= 1) return false;
-    if (typeof doc.nonce !== 'string' || doc.nonce !== nonce) return false;
-    if (doc.expires_at !== undefined && !(Date.parse(String(doc.expires_at)) > Date.now())) return false;
-    return true;
+    const records = Array.isArray(doc.sessions) ? doc.sessions : [doc];
+    return records.some(rec => {
+      if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return false;
+      if (!Number.isInteger(Number(rec.pid)) || Number(rec.pid) <= 1 || Number(rec.pid) !== process.ppid) return false;
+      if (typeof rec.nonce !== 'string' || rec.nonce !== nonce) return false;
+      if (rec.expires_at !== undefined && !(Date.parse(String(rec.expires_at)) > Date.now())) return false;
+      return true;
+    });
   } catch {
     return false;
   }
@@ -122,7 +134,9 @@ export function hermesMayAsk(env = process.env, home = os.homedir()) {
 // writes (run/ask-allowlist.json). Both must match, together with the same nonce and parent-PID attestation the
 // terminal route uses. Anything else, including a missing, malformed or duplicate-key allowlist, denies.
 const REMOTE_ASK_PLATFORMS = new Set(['telegram', 'sms']);
-const REMOTE_BLOCKING_MARKERS = ['HERMES_HEADLESS_NO_ASK', 'HERMES_CRON_SESSION', 'HERMES_SINGLE_QUERY_SESSION', 'HERMES_EXEC_ASK', 'HERMES_YOLO_MODE'];
+// The gateway always sets HERMES_EXEC_ASK and HERMES_GATEWAY_SESSION, so those two are expected here; cron, single-query
+// runs, yolo mode and the headless flag still deny.
+const REMOTE_BLOCKING_MARKERS = ['HERMES_HEADLESS_NO_ASK', 'HERMES_CRON_SESSION', 'HERMES_SINGLE_QUERY_SESSION', 'HERMES_YOLO_MODE'];
 
 // JSON.parse silently keeps the last of two equal keys, so a duplicate-key check needs its own pass.
 function hasDuplicateJsonKeys(text) {
@@ -176,7 +190,7 @@ function hasDuplicateJsonKeys(text) {
 
 // Returns { telegram: Set, sms: Set } of exact allowed ids, or null for anything missing, unreadable or odd.
 export function readAskAllowlist(env = process.env, home = os.homedir()) {
-  const file = env.SHARED_GUARD_ASK_ALLOWLIST || path.join(home, 'AppData', 'Local', 'hermes', 'run', 'ask-allowlist.json');
+  const file = env.SHARED_GUARD_ASK_ALLOWLIST || path.join(hermesBaseDir(env, home), 'run', 'ask-allowlist.json');
   try {
     const text = readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
     if (text.length > 64 * 1024 || hasDuplicateJsonKeys(text)) return null;
