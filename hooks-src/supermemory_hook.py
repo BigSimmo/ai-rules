@@ -51,6 +51,7 @@ RECALL_PER_NS_TIMEOUT_SEC = 4
 SESSION_START_HTTP_TIMEOUT_SEC = 4.0
 SESSION_START_FANOUT_TIMEOUT_SEC = 4.5
 MAX_SEEN_HASHES = 500
+MAX_STATE_FILES = 100
 MAX_LOG_BYTES = 512 * 1024
 TURN_ADVISORY_THRESHOLD = 25
 TURN_ADVISORY_HINT = (
@@ -739,7 +740,7 @@ def slot_path_for(session_id: str, slot: str, state_dir: pathlib.Path | None = N
     return base / f'{_safe_id(session_id)}.{slot}.txt'
 
 
-def _atomic_write_text(p: pathlib.Path, text: str) -> None:
+def _atomic_write_text(p: pathlib.Path, text: str) -> bool:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(f'{p.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp')
     try:
@@ -747,7 +748,7 @@ def _atomic_write_text(p: pathlib.Path, text: str) -> None:
         for attempt in range(3):
             try:
                 tmp.replace(p)
-                return
+                return True
             except PermissionError:
                 if attempt < 2:
                     time.sleep(0.02 * (attempt + 1))
@@ -759,6 +760,7 @@ def _atomic_write_text(p: pathlib.Path, text: str) -> None:
                 tmp.unlink()
         except OSError:
             pass
+    return False
 
 
 def write_slot(session_id: str, slot: str, text: str, state_dir: pathlib.Path | None = None) -> None:
@@ -801,8 +803,66 @@ def load_state(session_id: str, state_dir: pathlib.Path | None = None, client: s
     return {'lastPromptHash': None, 'seenHashes': [], 'lastCapturedStep': -1}
 
 
+def _prune_state_files(
+    state_dir: pathlib.Path,
+    keep_path: pathlib.Path | None = None,
+    max_files: int = MAX_STATE_FILES,
+) -> int:
+    """Keep at most max_files newest *.json state files in state_dir."""
+    if max_files <= 0 or not state_dir.is_dir():
+        return 0
+    removed = 0
+    try:
+        keep_resolved = str(keep_path.resolve()).lower() if keep_path is not None else None
+        entries: list[tuple[float, pathlib.Path]] = []
+        with os.scandir(state_dir) as it:
+            for entry in it:
+                if not entry.name.endswith('.json') or not entry.is_file(follow_symlinks=False):
+                    continue
+                try:
+                    entries.append((entry.stat(follow_symlinks=False).st_mtime, pathlib.Path(entry.path)))
+                except OSError:
+                    continue
+        entries.sort(key=lambda item: item[0])
+        ordinary: list[pathlib.Path] = []
+        keep_priv = None
+        for _, path in entries:
+            if _state_has_privacy_marker(path):
+                continue
+            if keep_resolved and str(path.resolve()).lower() == keep_resolved:
+                keep_priv = path
+                continue
+            ordinary.append(path)
+        # Privacy-blocked session files are kept independently of the ordinary cap.
+        ordinary_total = len(ordinary) + (1 if keep_priv is not None else 0)
+        if ordinary_total <= max_files:
+            return 0
+        excess = ordinary_total - max_files
+        for path in ordinary:
+            if removed >= excess:
+                break
+            try:
+                path.unlink(missing_ok=True)
+                removed += 1
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return removed
+
+
+def _state_has_privacy_marker(path: pathlib.Path) -> bool:
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError, UnicodeError):
+        return False
+    return isinstance(data, dict) and bool(data.get('privacyBlocked'))
+
+
 def save_state(session_id: str, state: dict, state_dir: pathlib.Path | None = None) -> None:
-    _atomic_write_text(state_path_for(session_id, state_dir), json.dumps(state, indent=2))
+    target = state_path_for(session_id, state_dir)
+    if _atomic_write_text(target, json.dumps(state, indent=2)):
+        _prune_state_files(target.parent, keep_path=target)
 
 
 def log_event(event: str, session_id: str, payload: dict, **extra: object) -> None:
