@@ -128,21 +128,53 @@ test('a PowerShell here-string body stays attached to its statement (LF and CRLF
   }
   assert.equal(decideShell('PowerShell', `Remove-Item -Recurse @'\n${'C:/Users/joshs/Backups/x'}\n`), 'deny', 'unterminated here-string fails closed');
 });
-test('inline scripts: a protected root outside the script, or an argv/environment/stdin-driven delete, is blocked', () => {
+test('inline scripts: a protected root outside the script is still blocked, including single-file deletes that main already blocked', () => {
   const P = 'C:/Users/joshs/Backups/x';
   assert.equal(decideShell('Bash', `python -c "import shutil,sys; shutil.rmtree(sys.argv[1])" ${P}`), 'deny');
   assert.equal(decideShell('Bash', `python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1])" ${P}`), 'deny');
   assert.equal(decideShell('Bash', `node -e "require('fs').rmSync(process.argv[1],{recursive:true})" ${P}`), 'deny');
-  // The script names a protected root and also deletes a path it reads at run time (defence in depth behind the rule above).
-  for (const c of [
-    `python -c "import shutil,os; print('C:/Users/joshs/Backups'); shutil.rmtree(os.environ['T'])"`,
-    `python -c "import shutil,sys; print('C:/Users/joshs/Backups'); shutil.rmtree(sys.argv[1])"`,
-    `python -c "import shutil,sys; print('C:/Users/joshs/Backups'); shutil.rmtree(sys.stdin.read().strip())"`,
-    `node -e "console.log('C:/Users/joshs/Backups'); require('fs').rmSync(process.env.T,{recursive:true})"`,
-    `node -e "console.log('C:/Users/joshs/Backups'); require('fs').rmSync(process.argv[1],{recursive:true})"`,
-    `node -e "console.log('C:/Users/joshs/Backups'); require('fs').rmSync(require('fs').readFileSync(0,'utf8').trim(),{recursive:true})"`,
-  ]) assert.equal(decideShell('Bash', c), 'deny', c);
-  // Unchanged from main: a delete plus a protected name anywhere in the inline script stays blocked, literal target or not.
+  assert.equal(decideShell('Bash', `python -c "import os,sys; print(1); os.unlink(sys.argv[1])" ${P}`), 'deny');
+  assert.equal(decideShell('Bash', `node -e "console.log(1); require('fs').unlinkSync(process.argv[1])" ${P}`), 'deny');
+  // Unchanged from main: a delete plus a protected name anywhere in the inline script stays blocked.
   assert.equal(decideShell('Bash', `node -e "console.log('C:/Users/joshs/Backups'); require('fs').rmSync('C:/Temp/x',{recursive:true})"`), 'deny');
   assert.equal(decideShell('Bash', `python -c "import shutil; print('C:/Users/joshs/Backups'); shutil.rmtree('C:/Temp/x')"`), 'deny');
+  assert.equal(decideShell('Bash', `python -c "import os; print('C:/Users/joshs/Backups'); os.unlink('C:/Temp/a.txt')"`), 'deny');
+});
+test('inline argv/env/stdin backstop: recursive or whole-directory deletes are denied; single-file deletes of a non-protected path pass', () => {
+  for (const c of [
+    `python -c "import shutil,os; print(1); shutil.rmtree(os.environ['T'])"`,
+    `python -c "import shutil,sys; print(1); shutil.rmtree(sys.argv[1])"`,
+    `python -c "import shutil,sys; print(1); shutil.rmtree(sys.stdin.read().strip())"`,
+    `python -c "import os,sys; print(1); os.removedirs(sys.argv[1])"`,
+    `node -e "console.log(1); require('fs').rmSync(process.env.T,{recursive:true})"`,
+    `node -e "console.log(1); require('fs').rmSync(process.argv[1],{recursive:true})"`,
+    `node -e "console.log(1); require('fs').rmSync(require('fs').readFileSync(0,'utf8').trim(),{recursive:true})"`,
+    `node -e "console.log(1); require('fs').promises.rmdir(process.env.T,{recursive:true})"`,
+    `node -e "console.log(1); require('rimraf').sync(process.env.T)"`,
+  ]) assert.equal(decideShell('Bash', c), 'deny', c);
+  for (const c of [
+    `python -c "import os,sys; print(1); os.unlink(sys.argv[1])"`,
+    `python -c "import os,sys; print(1); os.remove(sys.argv[1])"`,
+    `python -c "import os; print(1); os.unlink(os.environ['T'])"`,
+    `python -c "import os,sys; print(1); os.unlink(sys.stdin.read().strip())"`,
+    `python -c "from pathlib import Path; import sys; print(1); Path(sys.argv[1]).unlink()"`,
+    `node -e "console.log(1); require('fs').unlinkSync(process.argv[1])"`,
+    `node -e "console.log(1); require('fs').unlinkSync(process.env.T)"`,
+    `node -e "console.log(1); require('fs').unlinkSync(require('fs').readFileSync(0,'utf8').trim())"`,
+  ]) assert.equal(decideShell('Bash', c), 'allow', c);
+});
+test('a protected path piped into an inline delete script is denied; a non-protected path is not', () => {
+  const P = 'C:/Users/joshs/Backups/x';
+  const T = 'C:/Temp/a.txt';
+  const pipes = [
+    [`echo ${P} | node -e "console.log(1); require('fs').rmSync(require('fs').readFileSync(0,'utf8').trim())"`, 'deny'],
+    [`echo ${T} | node -e "console.log(1); require('fs').rmSync(require('fs').readFileSync(0,'utf8').trim())"`, 'allow'],
+    [`echo ${P} | python -c "import os,sys; print(1); os.unlink(sys.stdin.read().strip())"`, 'deny'],
+    [`echo ${T} | python -c "import os,sys; print(1); os.unlink(sys.stdin.read().strip())"`, 'allow'],
+    [`echo ${P} | python -c "import os; print(1); os.unlink(input())"`, 'deny'],
+    [`echo ${T} | python -c "import os; print(1); os.unlink(input())"`, 'allow'],
+    [`echo ${P} | python -c "import shutil,sys; print(1); shutil.rmtree(sys.stdin.read().strip())"`, 'deny'],
+    [`echo ${T} | python -c "import shutil,sys; print(1); shutil.rmtree(sys.stdin.read().strip())"`, 'deny'],
+  ];
+  for (const [c, want] of pipes) assert.equal(decideShell('Bash', c), want, c);
 });

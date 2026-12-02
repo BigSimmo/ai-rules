@@ -600,7 +600,7 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
       if (re.source.includes('restore') && scan.includes('--worktree')) continue;
       scan = perLine(scan, line => line.replace(re, to));
     }
-    if (!anyLine(scan, DESTRUCTIVE) && !(structured && anyLine(scan, STRUCTURED_DESTRUCTIVE))) return null;
+    if (!anyLine(scan, DESTRUCTIVE) && !(structured && anyLine(scan, STRUCTURED_DESTRUCTIVE)) && !(INLINE_INPUT_READ.test(scan) && INLINE_RECURSIVE_DELETE.test(scan))) return null;
 
     if (anyLine(gitNormalised, WORKTREE_GIT)) return WORKTREE_REASON + OVERRIDE_NOTE;
     // Protected roots count when the command names them or the tool's own folder is inside them.
@@ -771,6 +771,9 @@ export function moveWithinProtected(program, args, cwd) {
   return true;
 }
 const INLINE_INPUT_READ = /\bsys\.(?:argv|stdin)\b|\bargv\b|\bos\.(?:environ|getenv)\b|\bgetenv\b|\benviron\b|\bprocess\.(?:env|argv|stdin)\b|\bstdin\b|\binput\s*\(|readFileSync\s*\(\s*(?:0|['"]\/dev\/stdin['"])|\$env:|\$args\b|\bRead-Host\b|\[Console\]::In|\$input\b/i;
+// Recursive or whole-directory deletes. A single-file unlink (os.remove, fs.unlink, rm without -r, Remove-Item
+// without -Recurse) does not match, so the argv/env/stdin backstop does not block ordinary file cleanup.
+const INLINE_RECURSIVE_DELETE = /(?:shutil\.)?rmtree|\bos\.removedirs\b|\brimraf\b|(?:^|[^A-Za-z])(?:Remove-Item|ri)\b[\s\S]*-(?:Recurse|r)\b|-(?:Recurse|r)\b[\s\S]*(?:Remove-Item|ri)\b|\brm\s+-[a-zA-Z]*[rR]|\b(?:del|erase|rd|rmdir)\s+\/s\b|\[(?:System\.)?IO\.Directory\]::Delete\s*\([^)]*,\s*\$?true\b|(?:System\.)?Directory\.Delete\s*\([^)]*,\s*true\b|(?:\bfs(?:\.promises)?\.)?(?:rm|rmSync|rmdir|rmdirSync)\s*\([\s\S]*?recursive\s*:\s*true|\bpromises\.(?:rm|rmdir)\s*\([\s\S]*?recursive\s*:\s*true/i;
 const INLINE_CODE_RUNNERS = new Set(['node', 'deno', 'bun', 'python', 'python3', 'py', 'bash', 'sh', 'zsh', 'powershell', 'pwsh']);
 function inlineCodeScriptSafe(stmt, seg, shell) {
   if (!INLINE_CODE_RUNNERS.has(seg.program)) return false;
@@ -781,9 +784,10 @@ function inlineCodeScriptSafe(stmt, seg, shell) {
   // If anything outside the inline script string names a protected root or destructive verb, keep blocking.
   const outside = stmt.replace(code, '');
   // Anything outside the script that names a protected root (`python -c "...rmtree(sys.argv[1])" D:/Backups/x`) keeps
-  // the block, and so does a script that takes its target from argv, the environment or stdin and also deletes.
+  // the block. Scripts that take a target from argv, the environment or stdin are blocked only when they also do a
+  // recursive or whole-directory delete; a single-file unlink of a non-protected path stays allowed (3 Dec 2026).
   if (PROTECTED.test(outside)) return false;
-  if (INLINE_INPUT_READ.test(code) && (CODE_DELETE.test(code) || DESTRUCTIVE.test(code))) return false;
+  if (INLINE_INPUT_READ.test(code) && INLINE_RECURSIVE_DELETE.test(code)) return false;
   if (/\b(?:eval|exec|Function|Invoke-Expression|iex|chdir|set-location|sl|pushd|push-location|def|function)\b|=>|(?:const|let|var)\s*[\[{]/i.test(code)) return false;
   const subShell = ['powershell', 'pwsh'].includes(seg.program) ? 'powershell' : 'bash';
   const protectedVars = new Set();
@@ -1186,9 +1190,21 @@ function structuralDecision(text, base, shell, depth) {
       if (INLINE_CODE_RUNNERS.has(program)) {
         const at = args.findIndex(t => /^-(?:e|c)$/i.test(t));
         if (at >= 0 && typeof args[at + 1] === 'string' && args[at + 1]) {
+          const code = args[at + 1];
+          // argv/env/stdin plus a recursive or whole-directory delete: the target is not in the text, so
+          // refuse here rather than only withholding the inline-script exemption (3 Dec 2026).
+          if (INLINE_INPUT_READ.test(code) && INLINE_RECURSIVE_DELETE.test(code)) return PROTECTED_REASON;
           const subShell = ['powershell', 'pwsh'].includes(program) ? 'powershell' : 'bash';
-          const deny = structuralDecision(args[at + 1], cwd, subShell, depth + 1);
+          const deny = structuralDecision(code, cwd, subShell, depth + 1);
           if (deny) return deny;
+          // A path piped into the script is a deletion target (`echo D:/Backups/x | node -e '...readFileSync(0)...'`).
+          // Do not skip it: the previous revision continued here and allowed a protected path that main blocks.
+          if (tokens.piped && !READ_ONLY.has(program)) {
+            for (const candidate of upstream) {
+              const pipedDeny = targetDecision(candidate, cwd);
+              if (pipedDeny) return pipedDeny;
+            }
+          }
           continue;
         }
       }
