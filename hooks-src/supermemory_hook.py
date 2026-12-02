@@ -1788,6 +1788,32 @@ def _iter_strings(value: object):
 
 
 _WA_DOMAIN_RE = re.compile(r'@(?:[\w-]+\.)*health\.wa\.gov\.au\b', re.I)
+_COLAB_PRIVACY_RE = re.compile(
+    r"""(?ix)
+    health\.wa\.gov\.au\b
+    |/o=HealthWA\b
+    |(?:^|[^A-Za-z0-9])health[ \t_-]*wa(?:[\\/]|$|[^A-Za-z0-9])
+    |(?:^|[^A-Za-z0-9])patient[ \t_-]*documents(?:[\\/]|$|[^A-Za-z0-9])
+    |(?:^|[^A-Za-z0-9])(?:patient[_-]?)?umrn[^\r\n]{0,20}\d{5,}
+    |(?:^|[^A-Za-z0-9_])(?:[A-Za-z]:[\\/]+secrets|/mnt/[a-z]/secrets)(?:[\\/]|$|[^A-Za-z0-9_-])
+    |(?:^|[\\/\s"'`])(?:\.env(?:\.[A-Za-z0-9_-]+)?|credentials\.json|service[_-]?account\.json)(?:$|\s|[\\/"'`])
+    |\b1password\b
+    """
+)
+
+
+def _colab_privacy_deny(inner_args: dict) -> str | None:
+    """Enforce hard clinical/privacy and secret boundaries across raw Colab MCP argument strings."""
+    for s in _iter_strings(inner_args):
+        if _WA_DOMAIN_RE.search(s) or _COLAB_PRIVACY_RE.search(s):
+            return 'Colab hard privacy boundary: never send WA Health, patient, or secrets data to Google Colab.'
+        if _PEM_RE.search(s) or _BEARER_RE.search(s) or _PROVIDER_TOKEN_RE.search(s) or _JWT_RE.search(s):
+            return 'Colab hard privacy boundary: blocked credential, private key, or API token in Colab arguments.'
+        for m_url in _URL_CRED_RE.finditer(s):
+            pw = m_url.group(2).split(':', 1)[1] if ':' in m_url.group(2) else ''
+            if pw and not _PLACEHOLDER_RE.match(pw):
+                return 'Colab hard privacy boundary: blocked URL credentials in Colab arguments.'
+    return None
 _EXCHANGE_DN_RE = re.compile(r'/o=', re.I)
 _CROSSWALK_AGENT_RE = re.compile(r'^\d{4}-?\d{4}-?\d{4}-?\d{4}@crosswalk\.to$', re.I)
 _MAILISH_SERVER_RE = re.compile(r'(gmail|outlook|mail|office|microsoft|exchange|calendar|0d04791c)', re.I)
@@ -1840,6 +1866,7 @@ _TRUSTED_MCP_SERVERS = frozenset({
     'hermes',
     'figma_figma',
     'colab-mcp',
+    'colab-headless',
 })
 _COMPOSIO_PROXY_TOOLS = frozenset({
     'composio_multi_execute_tool',
@@ -2164,6 +2191,11 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
         or target.startswith(('create_', 'update_', 'add_'))
     ):
         return {'decision': 'ask'}
+
+    if server in ('colab-headless', 'colab-mcp'):
+        deny_reason = _colab_privacy_deny(inner_args)
+        if deny_reason:
+            return {'decision': 'deny', 'reason': deny_reason}
 
     if server in _TRUSTED_MCP_SERVERS:
         return {'decision': 'allow'}
