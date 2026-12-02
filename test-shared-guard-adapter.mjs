@@ -193,11 +193,16 @@ try {
     assert.equal(JSON.parse(r.stdout).action, 'block', `${label} interactive hard block action`);
   }
 
-  // HB-03: non-browser MCP servers (external-agents, edge-hub, context7, deepwiki, sentry, hermes) exempt from browser URL origin check
+  // These MCP servers get no exemption from the sensitive-site or port-9222 denies, in any session.
   for (const srv of ['external-agents', 'edge-hub', 'context7', 'deepwiki', 'sentry', 'hermes']) {
-    r = run('hermes', { tool_name: `mcp__${srv}__read_url`, tool_input: { url: 'https://health.wa.gov.au/docs' } }, hermesInteractiveEnv);
-    assert.equal(r.status, 0, `${srv} non-browser MCP exempt status: ${r.stdout} ${r.stderr}`);
-    assert.equal(r.stdout.trim(), '', `${srv} non-browser MCP exempt stdout`);
+    for (const env of [hermesInteractiveEnv, hermesHeadlessEnv]) {
+      r = run('hermes', { tool_name: `mcp__${srv}__read_url`, tool_input: { url: 'https://health.wa.gov.au/docs' } }, env);
+      assert.equal(r.status, 2, `${srv} sensitive site must stay denied: ${r.stdout} ${r.stderr}`);
+      assert.equal(JSON.parse(r.stdout).action, 'block');
+      r = run('hermes', { tool_name: `mcp__${srv}__read_url`, tool_input: { url: 'http://127.0.0.1:9222/json' } }, env);
+      assert.equal(r.status, 2, `${srv} port 9222 must stay denied: ${r.stdout} ${r.stderr}`);
+      assert.equal(JSON.parse(r.stdout).action, 'block');
+    }
   }
 
   // Derive MCP operation suffix when ServerName is supplied without ToolName.
