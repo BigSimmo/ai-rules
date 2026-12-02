@@ -5,7 +5,10 @@ function policy(output,error,runtimeMissing=false){const calls=[];const module={
 for(const flag of ['ephemeral','temporary','temporary_chat','is_temporary','incognito','private','privacy_mode']){const p=policy('REGULAR');assert.equal(p.policy.isPrivateSession({[flag]:true}),true);assert.equal(p.calls.length,0);assertions+=2;}
 for(const text of ['Do not remember this','Please do not remember details from this conversation','Please do not save details from our session','Off the record: synthetic']){const p=policy('REGULAR');assert.equal(p.policy.isPrivateSession({prompt:text}),true);assert.equal(p.calls.length,0);assertions+=2;}
 for(const text of ['I do not remember details from this conversation','They do not remember details from this conversation','Agents do not remember details from this conversation','Please explain why `Please do not remember details from this conversation` is private.']){const p=policy('REGULAR');assert.equal(p.policy.isPrivateSession({prompt:text}),false);assertions++;}
-assert.equal(policy('REGULAR').policy.isPrivateSession({}),false);assertions++;
+const regular=policy('REGULAR');
+assert.equal(regular.policy.isPrivateSession({}),false);
+assert.equal(require('node:path').basename(regular.calls[0][1][0]),'pilot-native-process-mode.py');
+assertions+=2;
 for(const out of ['PRIVATE','','unrecognized']){assert.equal(policy(out).policy.isPrivateSession({}),true,'Unknown or private subprocess output must fail closed');assertions++;}
 for(const code of ['ETIMEDOUT','ENOENT','EACCES']){const error=Object.assign(Error('synthetic diagnostic error'),{code});assert.equal(policy(null,error).policy.isPrivateSession({}),true);assertions++;}
 const absent=policy('REGULAR',null,true);assert.equal(absent.policy.isPrivateSession({}),true);assert.equal(absent.calls.length,0);assertions+=2;

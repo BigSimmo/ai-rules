@@ -50,7 +50,7 @@ function hasEphemeralAncestor() {
   if (process.platform !== "win32") return ephemeralAncestor = false;
   try {
     const path = require("node:path");
-    const result = require("node:child_process").execFileSync(nativeInspectionPython(), [path.join(__dirname, "native-process-mode.py"), String(process.ppid)], {encoding:"utf8",timeout:3000,windowsHide:true,stdio:["ignore","pipe","ignore"]}).trim();
+    const result = require("node:child_process").execFileSync(nativeInspectionPython(), [path.join(__dirname, "pilot-native-process-mode.py"), String(process.ppid)], {encoding:"utf8",timeout:3000,windowsHide:true,stdio:["ignore","pipe","ignore"]}).trim();
     ephemeralAncestor = result !== "REGULAR";
   } catch { ephemeralAncestor = true; }
   return ephemeralAncestor;
