@@ -243,7 +243,7 @@ try {
   }
   // The allowlist and attestation are guard state: neither tool nor shell may write them.
   for (const f of ['C:/Users/fixture-agent/AppData/Local/hermes/run/ask-allowlist.json', 'ask-allowlist.json', allowOk, attestOk]) {
-    remoteDenies(`write_file ${f}`, { tool_name: 'write_file', args: { path: f, content: '{}' } }, {});
+    remoteDenies(`write_file ${f}`, { tool_name: 'write_file', args: { path: f, content: '{}' } }, { SHARED_GUARD_ASK_ALLOWLIST: allowOk, SHARED_GUARD_INTERACTIVE_ATTEST: attestOk });
     for (const c of [`echo {} > ${f}`, `Set-Content -Path ${f} -Value x`, `cp other.json ${f}`, `rm ${f}`, `printf x | tee ${f}`]) {
       remoteDenies(c, { tool_name: 'terminal', args: { command: c } }, gwEnv);
     }
