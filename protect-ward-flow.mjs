@@ -656,44 +656,21 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
 // ---- Statement-level protected-root check (21 Nov 2026, lane B) ----------------------------------
 // A statement ends at ; & | or a newline outside quotes. Parentheses and braces do NOT end it, so
 // `Remove-Item -Path (Join-Path C:/Users/joshs/Backups x)` is still one statement and still blocked.
-// PowerShell here-strings (@'...'@ / @"..."@) and triple-quoted Python/JS blocks split on newlines
-// so reading/copying into Backups on one line never merges with an unrelated temp-file cleanup later.
+// A PowerShell here-string (@'...'@ / @"..."@) stays inside its statement; triple-quoted Python/JS blocks split on
+// newlines, so reading/copying into Backups never merges with an unrelated temp-file cleanup on a later line.
 function splitStatements(text, shell, splitPipes = true) {
-  const out = []; let cur = '', quote = '', triple = '', hereEnd = '', parenDepth = 0;
+  const out = []; let cur = '', quote = '', triple = '', parenDepth = 0;
   const flush = () => { if (cur.trim()) out.push(cur); cur = ''; };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if (hereEnd) {
-      if ((i === 0 || text[i - 1] === '\n') && text.startsWith(hereEnd, i) &&
-          (i + 2 === text.length || /[\s;|&]/.test(text[i + 2]))) {
-        flush(); hereEnd = ''; quote = ''; triple = ''; parenDepth = 0; i++; continue;
-      }
-      if (c === '\n') {
-        if (parenDepth === 0) { flush(); quote = ''; continue; }
-        quote = ''; cur += c; continue;
-      }
-      if (!triple && (text.startsWith('"""', i) || text.startsWith("'''", i)) && !quote) {
-        triple = text.slice(i, i + 3); cur += triple; i += 2; continue;
-      }
-      if (triple) {
-        if (text.startsWith(triple, i)) { cur += triple; triple = ''; i += 2; continue; }
-        if (c === '(') parenDepth++;
-        else if (c === ')' && parenDepth > 0) parenDepth--;
-        cur += c; continue;
-      }
-      if ((shell === 'powershell' && c === '`') || (shell !== 'powershell' && c === '\\' && quote !== "'")) {
-        cur += c + (text[i + 1] ?? ''); i++; continue;
-      }
-      if (quote) { if (c === quote) quote = ''; cur += c; continue; }
-      if (c === '"' || c === "'") { quote = c; cur += c; continue; }
-      if (c === '(') parenDepth++;
-      else if (c === ')' && parenDepth > 0) parenDepth--;
-      if (parenDepth === 0 && (splitPipes ? /[;&|]/.test(c) : /[;&]/.test(c))) { flush(); continue; }
-      cur += c; continue;
-    }
+    // A PowerShell here-string is data inside the statement that contains it: its body stays attached to that
+    // statement (`Remove-Item -Recurse -Path @'<newline>D:/Backups/x<newline>'@` and `$p = @'...'@; Remove-Item $p`
+    // must still see the path). The statement ends at the next ; & | or newline after the closing `'@`.
     if (shell === 'powershell' && !quote && !triple && c === '@' && (text[i + 1] === "'" || text[i + 1] === '"') &&
         (text[i + 2] === '\n' || (text[i + 2] === '\r' && text[i + 3] === '\n'))) {
-      flush(); hereEnd = text[i + 1] + '@'; parenDepth = 0; i += text[i + 2] === '\r' ? 3 : 2; continue;
+      const closeAt = text.indexOf('\n' + text[i + 1] + '@', i + 2);
+      if (closeAt < 0) { cur += text.slice(i); break; }   // unterminated: keep the rest in this statement (fail closed)
+      cur += text.slice(i, closeAt + 3); i = closeAt + 2; continue;
     }
     if (triple) {
       if (c === '\n') {
@@ -793,6 +770,7 @@ export function moveWithinProtected(program, args, cwd) {
   }
   return true;
 }
+const INLINE_INPUT_READ = /\bsys\.(?:argv|stdin)\b|\bargv\b|\bos\.(?:environ|getenv)\b|\bgetenv\b|\benviron\b|\bprocess\.(?:env|argv|stdin)\b|\bstdin\b|\binput\s*\(|readFileSync\s*\(\s*(?:0|['"]\/dev\/stdin['"])|\$env:|\$args\b|\bRead-Host\b|\[Console\]::In|\$input\b/i;
 const INLINE_CODE_RUNNERS = new Set(['node', 'deno', 'bun', 'python', 'python3', 'py', 'bash', 'sh', 'zsh', 'powershell', 'pwsh']);
 function inlineCodeScriptSafe(stmt, seg, shell) {
   if (!INLINE_CODE_RUNNERS.has(seg.program)) return false;
@@ -802,7 +780,10 @@ function inlineCodeScriptSafe(stmt, seg, shell) {
   if (typeof code !== 'string' || !code.includes(';') && !code.includes('\n')) return false;
   // If anything outside the inline script string names a protected root or destructive verb, keep blocking.
   const outside = stmt.replace(code, '');
-  if (PROTECTED.test(outside) && DESTRUCTIVE.test(outside)) return false;
+  // Anything outside the script that names a protected root (`python -c "...rmtree(sys.argv[1])" D:/Backups/x`) keeps
+  // the block, and so does a script that takes its target from argv, the environment or stdin and also deletes.
+  if (PROTECTED.test(outside)) return false;
+  if (INLINE_INPUT_READ.test(code) && (CODE_DELETE.test(code) || DESTRUCTIVE.test(code))) return false;
   if (/\b(?:eval|exec|Function|Invoke-Expression|iex|chdir|set-location|sl|pushd|push-location|def|function)\b|=>|(?:const|let|var)\s*[\[{]/i.test(code)) return false;
   const subShell = ['powershell', 'pwsh'].includes(seg.program) ? 'powershell' : 'bash';
   const protectedVars = new Set();
