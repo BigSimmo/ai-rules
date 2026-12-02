@@ -113,7 +113,7 @@ const CONFIG = loadGuardConfig();
 
 const FILE_EDIT_TOOL_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|search_replace|hashline_edit|apply_patch|functions\.apply_patch)$/i;
 const SHELL_TOOL_RE = /^(?:Bash|PowerShell|exec_command|functions\.exec_command|run_command|run_shell_command|ShellTool|run_terminal_command|terminal|execute_code|process|mcp__Windows-MCP__Shell|mcp__Windows-MCP__PowerShell)$/i;
-const EXEMPT_NON_BROWSER_SERVER_RE = /^(?:supermemory|outlook[-_]?local|gmail|mail|crosswalk|paperclip|notion(?:_notion)?|github(?:-mcp-server)?|clinical[-_]?rag|gcloud[-_]?mcp|cloudflare(?:_cloudflare)?|railway[-_]?mcp)$/i;
+const EXEMPT_NON_BROWSER_SERVER_RE = /^(?:supermemory|outlook[-_]?local|mail|crosswalk|paperclip|notion(?:_notion)?|github(?:-mcp-server)?|clinical[-_]?rag|gcloud[-_]?mcp|cloudflare(?:_cloudflare)?|railway[-_]?mcp)$/i;
 // These servers are not browsers, but they take URLs and they may never be a way round the sensitive-site and
 // port-9222 denies, so those two checks always run for them whether or not a browser keyword appears in the call.
 const ALWAYS_CHECK_SERVER_RE = /^(?:external[-_]?agents|edge[-_]?hub|context7|deepwiki|sentry|hermes)$/i;
@@ -200,7 +200,15 @@ function getToolContext(payload) {
   // server_name or serverName argument is caller-controlled text and must never relax a check.
   const prefixMatch = /^mcp__([^_](?:[^_]|_(?!_))*)__/.exec(rawToolName);
   const prefixServer = prefixMatch ? prefixMatch[1] : '';
-  return { toolName: rawToolName, serverName, prefixServer, mcpToolName, input, command: cmd };
+  // Every server name the call claims, in any form: mcp__srv__tool, mcp_srv_tool, srv/tool and the ServerName
+  // envelope arguments. These can only ADD checks (ALWAYS_CHECK_SERVER_RE); none of them can grant an exemption.
+  const claimedServers = new Set();
+  const single = /^mcp_([^_]+)_/.exec(rawToolName);
+  if (single) claimedServers.add(single[1]);
+  for (const v of [prefixServer, serverName, outerInput.ServerName, outerInput.serverName, outerInput.server_name, input.ServerName, input.serverName, input.server_name]) {
+    if (typeof v === 'string' && v.trim()) claimedServers.add(v.trim());
+  }
+  return { toolName: rawToolName, serverName, prefixServer, claimedServers: [...claimedServers], mcpToolName, input, command: cmd };
 }
 
 function isSensitiveHost(host) {
@@ -373,7 +381,7 @@ export function browserGuardDecision(rawOrPayload, { canAsk = false } = {}) {
   // Inspect MCP/URL/browser tool arguments for sensitive origins (skip pure shell tools and exempt mail/memory/repo tools).
   const isShellTool = SHELL_TOOL_RE.test(cleanToolName) && Boolean(ctx.command);
   const isExemptServer = ctx.prefixServer && EXEMPT_NON_BROWSER_SERVER_RE.test(ctx.prefixServer);
-  const alwaysChecked = Boolean(ctx.prefixServer) && ALWAYS_CHECK_SERVER_RE.test(ctx.prefixServer);
+  const alwaysChecked = (ctx.claimedServers ?? []).some(name => ALWAYS_CHECK_SERVER_RE.test(name));
   const isBrowserOrUrlCall = !isShellTool && (alwaysChecked || (!isExemptServer && (
     BROWSER_TOOL_OR_SERVER_RE.test(ctx.toolName)
     || BROWSER_TOOL_OR_SERVER_RE.test(ctx.serverName)

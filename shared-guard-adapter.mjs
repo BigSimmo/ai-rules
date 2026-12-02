@@ -488,11 +488,37 @@ function resolveTargetPath(target, cwd) {
   return base ? canonicalizeWithSymlinks(path.win32.resolve(base, p)) : null;
 }
 
+// Files that carry guard state: the Hermes launcher's interactive-session attestation and the spend hold. An agent
+// may read them but never write, move or delete them, so a write by tool or by shell is refused outright.
+const GUARD_STATE_FILE_RE = /(?:^|[\\/])(?:interactive-session|spend-hold)\.json$/i;
+const GUARD_STATE_NAME_RE = /(?:interactive-session|spend-hold)\.json/i;
+const GUARD_STATE_READ_ONLY_RE = /^\s*(?:cat|type|get-content|gc|rg|grep|ls|dir|test-path|stat|wc|head|tail|jq|select-string)\b[^;&|<>`$()\n\r]*$/i;
+
+export function guardStateFileWriteReason(target) {
+  if (typeof target !== 'string' || !target) return null;
+  const override = process.env.SHARED_GUARD_INTERACTIVE_ATTEST;
+  const norm = target.replaceAll('\\', '/');
+  if (GUARD_STATE_FILE_RE.test(norm) || (override && norm.toLowerCase() === String(override).replaceAll('\\', '/').toLowerCase())) {
+    return `BLOCKED: ${target} is guard state (the Hermes interactive-session attestation or the spend hold). Agents may read it but never write it; Josh changes it directly.`;
+  }
+  return null;
+}
+
+// A shell command that names one of those files is allowed only as a single plain read. Redirects, tee, Set-Content,
+// mv/cp/rm, sed -i, interpreters and substitutions all fail that test and are refused.
+export function guardStateShellWriteReason(command) {
+  if (typeof command !== 'string' || !GUARD_STATE_NAME_RE.test(command.replaceAll('\\', '/'))) return null;
+  if (GUARD_STATE_READ_ONLY_RE.test(command)) return null;
+  return 'BLOCKED: this command touches guard state (interactive-session.json or spend-hold.json) other than as a plain read. Agents may not write, move, copy over or delete these files; Josh changes them directly.';
+}
+
 function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome) {
   const abs = resolveTargetPath(target, cwd);
   if (!abs) {
     return 'BLOCKED: file-write target path could not be resolved safely. Provide a plain path.';
   }
+  const stateDeny = guardStateFileWriteReason(abs);
+  if (stateDeny) return stateDeny;
   const homeEsc = canonicalGuardHome().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (/^D:\/secrets(?:\/|$)/i.test(abs)) {
     return `BLOCKED: ${abs} is inside D:/secrets (protected secrets store). Ask Josh explicitly before modifying secrets.`;
@@ -518,6 +544,8 @@ const SHARED_CRITICAL_PATTERNS = [
   /\/AppData\/Local\/hermes\/bin\/[^/]+\.(?:py|ps1|cmd|json)$/i,
   /\/AppData\/Local\/hermes\/(?:profiles\/[^/]+\/)?config\.yaml$/i,
   /\/AppData\/Local\/hermes\/(?:AGENTS\.md|SOUL\.md|shell-hooks-allowlist\.json|profiles\/[^/]+\/shell-hooks-allowlist\.json)$/i,
+  /\/AppData\/Local\/hermes\/run\/interactive-session\.json$/i,
+  /(?:^|\/)spend-hold\.json$/i,
   /\/AppData\/Local\/hermes\/pc-control\/(?:.*\/)?[^/]+\.(?:ps1|py)$/i,
   /(?:^|\/)(?:watchdog|notify-josh|daily-watch)\.ps1$/i,
   /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|gateway-guard\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|sync_delivery\.py|sync\.sh|skills-contract\.json|sync-contract\.json|adapter-manifest\.json|check-skill-budget\.py|pin-profile\.py|refresh-manifest\.py|check-rules-freshness\.py|codex-archive-trigger\.mjs|precompact-capsule\.mjs|hermes-profile\.md|codex-subagent-rule\.md|global-rules\.md|core\.md|working-rules\.md|hooks-src\/[^/]+|skills\/[^/]+\/SKILL\.md)$/i,
@@ -1558,6 +1586,7 @@ if (isDirect) {
           const { shellMailDecision } = await import(siblingUrl('mail-guard.mjs'));
           const shellMail = shellMailDecision(command);
           if (!denyReason && shellMail) denyReason = shellMail.message;
+          denyReason ??= guardStateShellWriteReason(command);
           const grammars = selectGrammars(rawTool, command, inputOf(payload));
           const mailShells = [...new Set(grammars.map(g => /powershell/i.test(g) ? 'powershell' : 'bash'))];
           for (const shell of mailShells) {
