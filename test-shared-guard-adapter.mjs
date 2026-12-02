@@ -171,6 +171,81 @@ try {
       assert.equal(JSON.parse(r.stdout).action, 'block', `${label}: ${what} action`);
     }
   }
+  // Remote asks: Josh's own Telegram DM or SMS number. Platform and sender come from Hermes' own record of the inbound
+  // message (payload.extra.session_origin), never from env or args. All ids below are obvious fakes.
+  const TG = 'FAKE-TG-CHAT-0001';
+  const SMS = '+15550100001';
+  const allowFile = (name, body) => { const f = join(tmp, name); writeFileSync(f, typeof body === 'string' ? body : JSON.stringify(body)); return f; };
+  const allowOk = allowFile('allow-ok.json', { version: 1, telegram: { chat_ids: [TG] }, sms: { numbers: [SMS] } });
+  const gwEnv = { HERMES_HOME: manualHome, HERMES_GUARD_INTERACTIVE_ASK: nonce, SHARED_GUARD_INTERACTIVE_ATTEST: attestOk, SHARED_GUARD_ASK_ALLOWLIST: allowOk, HERMES_GATEWAY_SESSION: '1', HERMES_HEADLESS_NO_ASK: '0' };
+  const withOrigin = (origin, tool = gated, extra = {}) => ({ ...tool, extra: { kanban_task_id: null, ...(origin ? { session_origin: origin } : {}), ...extra } });
+  const tgDm = { platform: 'telegram', chat_type: 'dm', chat_id: TG, user_id: TG };
+  const smsDm = { platform: 'sms', chat_type: 'dm', chat_id: SMS, user_id: SMS };
+  const remoteAsks = (label, payload, env) => {
+    r = run('hermes', payload, env);
+    assert.equal(r.status, 0, `${label}: should ask, got ${r.status} ${r.stdout} ${r.stderr}`);
+    assert.equal(JSON.parse(r.stdout).action, 'approve', `${label}: action`);
+  };
+  const remoteDenies = (label, payload, env) => {
+    r = run('hermes', payload, env);
+    assert.equal(r.status, 2, `${label}: must deny, got ${r.status} ${r.stdout}`);
+    assert.equal(JSON.parse(r.stdout).action, 'block', `${label}: action`);
+  };
+  // Terminal, Josh's Telegram and his SMS number still ask.
+  remoteAsks('terminal', gated, hermesInteractiveEnv);
+  remoteAsks('own telegram DM', withOrigin(tgDm), gwEnv);
+  remoteAsks('own sms', withOrigin(smsDm), gwEnv);
+  remoteAsks('own telegram DM, env platform agrees', withOrigin(tgDm), { ...gwEnv, HERMES_SESSION_PLATFORM: 'telegram' });
+  for (const [what, tool] of [['ward merge', wardMerge], ['1password', onePassword]]) remoteAsks(`telegram ${what}`, withOrigin(tgDm, tool), gwEnv);
+  // Everything else denies.
+  const deniedRemote = [
+    ['another telegram chat', withOrigin({ ...tgDm, chat_id: 'FAKE-TG-CHAT-9999', user_id: 'FAKE-TG-CHAT-9999' }), gwEnv],
+    ['right chat, wrong sender', withOrigin({ ...tgDm, user_id: 'FAKE-TG-USER-2' }), gwEnv],
+    ['group chat with the right ids', withOrigin({ ...tgDm, chat_type: 'group' }), gwEnv],
+    ['supergroup', withOrigin({ ...tgDm, chat_type: 'supergroup' }), gwEnv],
+    ['another phone number', withOrigin({ ...smsDm, chat_id: '+15550100999', user_id: '+15550100999' }), gwEnv],
+    ['sms id used as a telegram chat', withOrigin({ ...tgDm, chat_id: SMS, user_id: SMS }), gwEnv],
+    ['telegram id used as an sms number', withOrigin({ ...smsDm, chat_id: TG, user_id: TG }), gwEnv],
+    ['platform mismatch with env', withOrigin(tgDm), { ...gwEnv, HERMES_SESSION_PLATFORM: 'sms' }],
+    ['other platforms', withOrigin({ ...tgDm, platform: 'discord' }), gwEnv],
+    ['api_server run', withOrigin({ ...tgDm, platform: 'api_server' }), gwEnv],
+    ['no origin in the payload', withOrigin(null), gwEnv],
+    ['origin in the tool args only', { ...gated, args: { ...gated.args, session_origin: tgDm, platform: 'telegram', chat_id: TG } }, gwEnv],
+    ['origin in env only', gated, { ...gwEnv, HERMES_SESSION_PLATFORM: 'telegram', HERMES_SESSION_CHAT_ID: TG, HERMES_SESSION_USER_ID: TG, HERMES_SESSION_CHAT_TYPE: 'dm' }],
+    ['kanban task', withOrigin(tgDm, gated, { kanban_task_id: 'task-1' }), gwEnv],
+    ['cron', withOrigin(tgDm), { ...gwEnv, HERMES_CRON_SESSION: '1' }],
+    ['yolo', withOrigin(tgDm), { ...gwEnv, HERMES_YOLO_MODE: '1' }],
+    ['headless flag', withOrigin(tgDm), { ...gwEnv, HERMES_HEADLESS_NO_ASK: '1' }],
+    ['smart approvals mode', withOrigin(tgDm), { ...gwEnv, HERMES_HOME: hermesHomeWith('hermes-smart2', 'approvals:\n  mode: smart\n') }],
+    ['no nonce', withOrigin(tgDm), { ...gwEnv, HERMES_GUARD_INTERACTIVE_ASK: '' }],
+    ['attestation for another pid', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-other2.json', { pid: process.pid + 1, nonce }) }],
+    ['attestation missing', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_INTERACTIVE_ATTEST: join(tmp, 'no-such-attest2.json') }],
+    ['allowlist missing', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: join(tmp, 'no-such-allow.json') }],
+    ['allowlist malformed', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowFile('allow-bad.json', '{"version":1,') }],
+    ['allowlist not an object', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowFile('allow-arr.json', [TG]) }],
+    ['allowlist duplicate telegram key', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowFile('allow-dup.json', `{"version":1,"telegram":{"chat_ids":["x"]},"telegram":{"chat_ids":["${TG}"]}}`) }],
+    ['allowlist duplicate inner key', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowFile('allow-dup2.json', `{"version":1,"telegram":{"chat_ids":["x"],"chat_ids":["${TG}"]}}`) }],
+    ['allowlist unknown key', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowFile('allow-extra.json', { version: 1, telegram: { chat_ids: [TG] }, everyone: true }) }],
+    ['allowlist wrong version', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowFile('allow-v2.json', { version: 2, telegram: { chat_ids: [TG] } }) }],
+    ['allowlist non-string id', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowFile('allow-num.json', { version: 1, telegram: { chat_ids: [12345] } }) }],
+    ['allowlist empty', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowFile('allow-empty.json', { version: 1 }) }],
+    ['attestation without an allowlist match', withOrigin({ ...tgDm, chat_id: 'FAKE-TG-CHAT-5555', user_id: 'FAKE-TG-CHAT-5555' }), gwEnv],
+  ];
+  for (const [label, payload, env] of deniedRemote) {
+    for (const [what, tool] of [['gated shell', payload], ['ward merge', { ...payload, ...wardMerge, extra: payload.extra }], ['1password', { ...payload, ...onePassword, extra: payload.extra }]]) {
+      remoteDenies(`${label} / ${what}`, tool, env);
+    }
+  }
+  // The allowlist and attestation are guard state: neither tool nor shell may write them.
+  for (const f of ['C:/Users/fixture-agent/AppData/Local/hermes/run/ask-allowlist.json', 'ask-allowlist.json', allowOk, attestOk]) {
+    remoteDenies(`write_file ${f}`, { tool_name: 'write_file', args: { path: f, content: '{}' } }, {});
+    for (const c of [`echo {} > ${f}`, `Set-Content -Path ${f} -Value x`, `cp other.json ${f}`, `rm ${f}`, `printf x | tee ${f}`]) {
+      remoteDenies(c, { tool_name: 'terminal', args: { command: c } }, gwEnv);
+    }
+    r = run('hermes', { tool_name: 'terminal', args: { command: `cat ${f}` } }, { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowOk, SHARED_GUARD_INTERACTIVE_ATTEST: attestOk });
+    assert.equal(r.status, 0, `reading ${f} must pass`);
+  }
+
   // HERMES_HOME with no config.yaml never falls back to another config, even a manual one in ~/.hermes.
   mkdirSync(join(HOME_FALLBACK_BASE, '.hermes'), { recursive: true });
   writeFileSync(join(HOME_FALLBACK_BASE, '.hermes', 'config.yaml'), 'approvals:\n  mode: manual\n');

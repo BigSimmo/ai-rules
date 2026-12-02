@@ -115,6 +115,117 @@ export function hermesMayAsk(env = process.env, home = os.homedir()) {
   return hermesApprovalsMode(env, home) === 'manual';
 }
 
+// --- Remote asks: Josh's own Telegram DM or his own SMS number -----------------------------------------------------
+// Hermes may also ask when the session arrived over Telegram or SMS from an allowlisted private chat or number. The
+// platform and sender are NOT read from the environment or the tool arguments: Hermes puts the origin of the inbound
+// message it recorded into the hook payload (payload.extra.session_origin), and the allowlist is a file the launcher
+// writes (run/ask-allowlist.json). Both must match, together with the same nonce and parent-PID attestation the
+// terminal route uses. Anything else, including a missing, malformed or duplicate-key allowlist, denies.
+const REMOTE_ASK_PLATFORMS = new Set(['telegram', 'sms']);
+const REMOTE_BLOCKING_MARKERS = ['HERMES_HEADLESS_NO_ASK', 'HERMES_CRON_SESSION', 'HERMES_SINGLE_QUERY_SESSION', 'HERMES_EXEC_ASK', 'HERMES_YOLO_MODE'];
+
+// JSON.parse silently keeps the last of two equal keys, so a duplicate-key check needs its own pass.
+function hasDuplicateJsonKeys(text) {
+  let i = 0;
+  const ws = () => { while (i < text.length && /\s/.test(text[i])) i++; };
+  const str = () => {
+    const start = i++;
+    while (i < text.length && text[i] !== '"') i += text[i] === '\\' ? 2 : 1;
+    i++;
+    return JSON.parse(text.slice(start, i));
+  };
+  const value = () => {
+    ws();
+    if (text[i] === '{') {
+      i++;
+      const seen = new Set();
+      ws();
+      if (text[i] === '}') { i++; return false; }
+      for (;;) {
+        ws();
+        const key = str();
+        if (seen.has(key)) return true;
+        seen.add(key);
+        ws();
+        i++; // ':'
+        if (value()) return true;
+        ws();
+        if (text[i] === ',') { i++; continue; }
+        i++; // '}'
+        return false;
+      }
+    }
+    if (text[i] === '[') {
+      i++;
+      ws();
+      if (text[i] === ']') { i++; return false; }
+      for (;;) {
+        if (value()) return true;
+        ws();
+        if (text[i] === ',') { i++; continue; }
+        i++; // ']'
+        return false;
+      }
+    }
+    if (text[i] === '"') { str(); return false; }
+    while (i < text.length && !/[\s,\]}]/.test(text[i])) i++;
+    return false;
+  };
+  return value();
+}
+
+// Returns { telegram: Set, sms: Set } of exact allowed ids, or null for anything missing, unreadable or odd.
+export function readAskAllowlist(env = process.env, home = os.homedir()) {
+  const file = env.SHARED_GUARD_ASK_ALLOWLIST || path.join(home, 'AppData', 'Local', 'hermes', 'run', 'ask-allowlist.json');
+  try {
+    const text = readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+    if (text.length > 64 * 1024 || hasDuplicateJsonKeys(text)) return null;
+    const doc = JSON.parse(text);
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc) || doc.version !== 1) return null;
+    const out = { telegram: new Set(), sms: new Set() };
+    const known = new Set(['version', 'telegram', 'sms']);
+    if (Object.keys(doc).some(k => !known.has(k))) return null;
+    for (const [platform, listKey] of [['telegram', 'chat_ids'], ['sms', 'numbers']]) {
+      if (doc[platform] === undefined) continue;
+      const entry = doc[platform];
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some(k => k !== listKey) || !Array.isArray(entry[listKey])) return null;
+      for (const id of entry[listKey]) {
+        if (typeof id !== 'string' || !id.trim() || id.trim() !== id || id.length > 64) return null;
+        out[platform].add(id);
+      }
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+// Platform name of an allowed remote session ('telegram' | 'sms'), or '' when the session may not ask remotely.
+export function hermesRemoteAskPlatform(payload, env = process.env, home = os.homedir()) {
+  const nonce = String(env.HERMES_GUARD_INTERACTIVE_ASK ?? '').trim();
+  if (!/^[A-Za-z0-9_-]{16,}$/.test(nonce)) return '';
+  if (REMOTE_BLOCKING_MARKERS.some(name => String(env[name] ?? '').trim() !== '' && !/^(?:0|false|no|off)$/i.test(String(env[name]).trim()))) return '';
+  const extra = payload && typeof payload === 'object' ? payload.extra : null;
+  if (!extra || typeof extra !== 'object' || extra.kanban_task_id) return '';
+  const origin = extra.session_origin;
+  if (!origin || typeof origin !== 'object' || Array.isArray(origin)) return '';
+  const platform = typeof origin.platform === 'string' ? origin.platform.trim().toLowerCase() : '';
+  if (!REMOTE_ASK_PLATFORMS.has(platform)) return '';
+  if (!/^(?:dm|private)$/i.test(String(origin.chat_type ?? ''))) return '';
+  // The environment may only ever disagree and deny; it can never supply the platform.
+  const envPlatform = String(env.HERMES_SESSION_PLATFORM ?? '').trim().toLowerCase();
+  if (envPlatform && envPlatform !== platform) return '';
+  const chatId = typeof origin.chat_id === 'string' || typeof origin.chat_id === 'number' ? String(origin.chat_id) : '';
+  const userId = origin.user_id === undefined || origin.user_id === null || origin.user_id === '' ? '' : String(origin.user_id);
+  if (!chatId) return '';
+  const allow = readAskAllowlist(env, home);
+  if (!allow || !allow[platform].has(chatId) || (userId && !allow[platform].has(userId))) return '';
+  if (!hermesLauncherAttests(env, home, nonce)) return '';
+  return hermesApprovalsMode(env, home) === 'manual' ? platform : '';
+}
+
+// Which surface an ask goes to: the terminal, or a verified remote session ('telegram' or 'sms').
+let askRoute = 'terminal';
 let CAN_ASK = process.env.HERMES_HEADLESS_NO_ASK !== '1'
   && (HOST === 'hermes' ? hermesMayAsk() : (HOST === 'antigravity' || HOST === 'grok' || HOST === 'copilot'));
 const rawLeaseTtl = Number(process.env.SHARED_GUARD_LEASE_TTL_MS);
@@ -490,13 +601,20 @@ function resolveTargetPath(target, cwd) {
 
 // Files that carry guard state: the Hermes launcher's interactive-session attestation and the spend hold. An agent
 // may read them but never write, move or delete them, so a write by tool or by shell is refused outright.
-const GUARD_STATE_FILE_RE = /(?:^|[\\/])(?:interactive-session|spend-hold)\.json$/i;
+const GUARD_STATE_FILE_RE = /(?:^|[\\/])(?:interactive-session|ask-allowlist|spend-hold)\.json$/i;
+
+// The attestation and allowlist may be relocated by environment variable (tests, odd installs); the relocated
+// files are guard state too.
+function isStateOverridePath(norm) {
+  const lower = String(norm).toLowerCase();
+  return [process.env.SHARED_GUARD_INTERACTIVE_ATTEST, process.env.SHARED_GUARD_ASK_ALLOWLIST]
+    .some(v => v && lower === String(v).replaceAll('\\', '/').toLowerCase());
+}
 
 export function guardStateFileWriteReason(target) {
   if (typeof target !== 'string' || !target) return null;
-  const override = process.env.SHARED_GUARD_INTERACTIVE_ATTEST;
   const norm = target.replaceAll('\\', '/');
-  if (GUARD_STATE_FILE_RE.test(norm) || (override && norm.toLowerCase() === String(override).replaceAll('\\', '/').toLowerCase())) {
+  if (GUARD_STATE_FILE_RE.test(norm) || isStateOverridePath(norm)) {
     return `BLOCKED: ${target} is guard state (the Hermes interactive-session attestation or the spend hold). Agents may read it but never write it; Josh changes it directly.`;
   }
   return null;
@@ -512,7 +630,7 @@ export function guardStateFileWriteReason(target) {
 // otherwise encoded command, or a symlink or hard link under another name cannot be recognised from the command
 // text. These are not caught here and are not chased with more patterns; the file's own permissions and the
 // launcher/hold file ownership are the backstop.
-const STATE_WORD_RE = /(?:^|\/)(?:interactive-session|spend-hold)\.json$/i;
+const STATE_WORD_RE = /(?:^|\/)(?:interactive-session|ask-allowlist|spend-hold)\.json$/i;
 const STATE_WRITE_CMD_RE = /^(?:tee|sponge|set-content|sc|add-content|ac|out-file|clear-content|new-item|ni|remove-item|ri|rm|del|erase|rd|rmdir|unlink|shred|truncate|mv|move|move-item|mi|ren|rename|rename-item|rni|install|ln|mklink|set-itemproperty|rsync|scp)$/i;
 const STATE_COPY_CMD_RE = /^(?:cp|copy|copy-item|cpi|xcopy|robocopy)$/i;
 const STATE_GIT_WRITE_SUB_RE = /^(?:rm|mv|checkout|restore|apply|clean|stash|am|switch)$/i;
@@ -522,8 +640,7 @@ const STATE_CODE_WRITE_HINT_RE = /(?:open\s*\(\s*[^,)]*,\s*(?:mode\s*=\s*)?['"][
 function namesGuardState(word) {
   const w = String(word ?? '').replace(/^["'`(]+|["'`;)]+$/g, '').replaceAll('\\', '/');
   if (!w) return false;
-  const override = process.env.SHARED_GUARD_INTERACTIVE_ATTEST;
-  return STATE_WORD_RE.test(w) || Boolean(override && w.toLowerCase() === String(override).replaceAll('\\', '/').toLowerCase());
+  return STATE_WORD_RE.test(w) || isStateOverridePath(w);
 }
 
 function redirectNamesGuardState(segment) {
@@ -586,7 +703,7 @@ function stateWriteWords(words, depth) {
     if (codeIdx >= 0) {
       const code = rest.slice(codeIdx + 1).join(' ');
       if (/^(?:bash|sh|zsh|dash|pwsh|powershell|cmd)$/.test(first) && stateWriteCommand(code, depth + 1)) return true;
-      if (namesGuardState(code.replace(/^.*?([^\s"'()=,]*(?:interactive-session|spend-hold)\.json).*$/is, '$1')) && STATE_CODE_WRITE_HINT_RE.test(code)) return true;
+      if (namesGuardState(code.replace(/^.*?([^\s"'()=,]*(?:interactive-session|ask-allowlist|spend-hold)\.json).*$/is, '$1')) && STATE_CODE_WRITE_HINT_RE.test(code)) return true;
     }
   }
   return false;
@@ -601,7 +718,10 @@ function stateWriteCommand(command, depth = 0) {
 }
 
 export function guardStateShellWriteReason(command) {
-  if (typeof command !== 'string' || !/(?:interactive-session|spend-hold)\.json/i.test(command.replaceAll('\\', '/'))) return null;
+  if (typeof command !== 'string') return null;
+  const flat = command.replaceAll('\\', '/');
+  const overrides = [process.env.SHARED_GUARD_INTERACTIVE_ATTEST, process.env.SHARED_GUARD_ASK_ALLOWLIST].filter(Boolean).map(v => String(v).replaceAll('\\', '/').toLowerCase());
+  if (!/(?:interactive-session|ask-allowlist|spend-hold)\.json/i.test(flat) && !overrides.some(v => flat.toLowerCase().includes(v))) return null;
   if (!stateWriteCommand(command)) return null;
   return 'BLOCKED: this command writes to guard state (interactive-session.json or spend-hold.json). Agents may read these files but not write, move, copy over or delete them; Josh changes them directly.';
 }
@@ -640,6 +760,7 @@ const SHARED_CRITICAL_PATTERNS = [
   /\/AppData\/Local\/hermes\/(?:AGENTS\.md|SOUL\.md|shell-hooks-allowlist\.json|profiles\/[^/]+\/shell-hooks-allowlist\.json)$/i,
   /\/AppData\/Local\/hermes\/run\/interactive-session\.json$/i,
   /(?:^|\/)spend-hold\.json$/i,
+  /\/AppData\/Local\/hermes\/run\/ask-allowlist\.json$/i,
   /\/AppData\/Local\/hermes\/pc-control\/(?:.*\/)?[^/]+\.(?:ps1|py)$/i,
   /(?:^|\/)(?:watchdog|notify-josh|daily-watch)\.ps1$/i,
   /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|gateway-guard\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|sync_delivery\.py|sync\.sh|skills-contract\.json|sync-contract\.json|adapter-manifest\.json|check-skill-budget\.py|pin-profile\.py|refresh-manifest\.py|check-rules-freshness\.py|codex-archive-trigger\.mjs|precompact-capsule\.mjs|hermes-profile\.md|codex-subagent-rule\.md|global-rules\.md|core\.md|working-rules\.md|hooks-src\/[^/]+|skills\/[^/]+\/SKILL\.md)$/i,
@@ -1579,6 +1700,11 @@ if (isDirect) {
       const rawTool = String(payload.tool_name ?? payload.toolCall?.name ?? payload.toolName ?? '?').replace(/^functions\./, '');
       // A kanban worker run is never an interactive session, whatever the environment claims.
       if (HOST === 'hermes' && payload.extra && typeof payload.extra === 'object' && payload.extra.kanban_task_id) CAN_ASK = false;
+      // A gateway session (Telegram or SMS) may ask only from an allowlisted private chat or number.
+      if (HOST === 'hermes' && !CAN_ASK && process.env.HERMES_HEADLESS_NO_ASK !== '1') {
+        const remote = hermesRemoteAskPlatform(payload);
+        if (remote) { CAN_ASK = true; askRoute = remote; }
+      }
       tool = rawTool.replace(/\s+/g, '_').slice(0, 60);
       const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd].find(v => typeof v === 'string');
       const command = commandOf(payload);
