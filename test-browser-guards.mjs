@@ -30,7 +30,10 @@ const logPath = path.join(tmp, 'shared-guard.log');
 const hermesHome = path.join(tmp, 'hermes-home');
 mkdirSync(hermesHome);
 writeFileSync(path.join(hermesHome, 'config.yaml'), 'approvals:\n  mode: manual\n');
-const HERMES_INTERACTIVE_ENV = { HERMES_HOME: hermesHome, HERMES_GUARD_INTERACTIVE_ASK: '1', HERMES_INTERACTIVE: '1' };
+const hermesNonce = 'browser-test-nonce-0123456789';
+const hermesAttest = path.join(tmp, 'attest.json');
+writeFileSync(hermesAttest, JSON.stringify({ pid: process.pid, nonce: hermesNonce }));
+const HERMES_INTERACTIVE_ENV = { HERMES_HOME: hermesHome, HERMES_GUARD_INTERACTIVE_ASK: hermesNonce, SHARED_GUARD_INTERACTIVE_ATTEST: hermesAttest, HERMES_INTERACTIVE: '1' };
 
 const SHELL_BLOCKS = [
   ['cdp-9222', 'chrome.exe --remote-debugging-port=9222'],

@@ -12,6 +12,7 @@ import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync, openSync
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
 
 const HOST = ['antigravity', 'grok', 'openclaw', 'gemini', 'copilot'].includes(process.argv[2]) ? process.argv[2] : 'hermes';
 const CRASH = 'BLOCKED: the shared safety guard failed before it could check this command, so it was refused. Nothing was run. Tell Josh the guard needs repair; do not retry, disable or bypass it.';
@@ -21,36 +22,96 @@ const envOn = value => /^(?:1|true|yes|on)$/i.test(String(value ?? '').trim());
 
 // Hermes may hand a call to its human-approval gate only in a positively identified interactive session.
 // Hermes passes a hook no "interactive" field, and its own session state (ACP, gateway, cron, single-query) lives in
-// contextvars the hook subprocess cannot see, so no single Hermes signal is trustworthy. Every one of these must hold:
-//   1. HERMES_GUARD_INTERACTIVE_ASK=1, an explicit opt-in set only by the launcher of Josh's interactive CLI;
-//   2. HERMES_INTERACTIVE=1, Hermes' own interactive-CLI flag (also set by `chat -q`, hence not enough alone);
-//   3. none of the Hermes headless markers (cron, single-query, gateway, platform, exec-ask, yolo) or HERMES_HEADLESS_NO_ASK;
-//   4. approvals.mode in the active Hermes config.yaml is exactly "manual" (smart auto-approves, off approves everything).
-// A missing or unreadable signal means deny. Hard-line (non-ask) verdicts are never affected by any of this.
+// contextvars the hook subprocess cannot see, so no single Hermes signal is trustworthy, and environment variables
+// are inherited by nested or box-started hermes runs. Every one of these must hold, and anything missing denies:
+//   1. HERMES_GUARD_INTERACTIVE_ASK=<nonce> (16+ chars), set only by the launcher of Josh's interactive CLI;
+//   2. an attestation file written by that launcher naming this hook's parent process (the Hermes it started) and the
+//      same nonce, so a nested or box-started hermes that merely inherited the environment is a different parent and denies;
+//   3. HERMES_INTERACTIVE=1, Hermes' own interactive-CLI flag (also set by `chat -q`, hence not enough alone);
+//   4. none of the Hermes headless markers (cron, single-query, gateway, platform, exec-ask, yolo, HERMES_HEADLESS_NO_ASK);
+//   5. approvals.mode in the active Hermes config.yaml is exactly "manual", read with a real YAML parser that refuses
+//      duplicate keys, anchors, aliases, merge keys and multiple documents (smart auto-approves, off approves everything).
+// Hard-line (non-ask) verdicts are never affected by any of this.
 const HERMES_HEADLESS_MARKERS = ['HERMES_HEADLESS_NO_ASK', 'HERMES_CRON_SESSION', 'HERMES_SINGLE_QUERY_SESSION', 'HERMES_GATEWAY_SESSION', 'HERMES_EXEC_ASK', 'HERMES_YOLO_MODE'];
+const YAML_MODE_SCRIPT = [
+  'import sys, json',
+  'try:',
+  '    import yaml',
+  'except Exception:',
+  '    print(json.dumps({"error": "PyYAML unavailable"})); sys.exit(0)',
+  'class Strict(yaml.SafeLoader):',
+  '    pass',
+  'def build(loader, node, deep=False):',
+  '    seen = set()',
+  '    for knode, _ in node.value:',
+  '        if not isinstance(knode, yaml.ScalarNode) or knode.tag == "tag:yaml.org,2002:merge":',
+  '            raise ValueError("non-scalar or merge key")',
+  '        key = loader.construct_object(knode, deep=True)',
+  '        if key in seen:',
+  '            raise ValueError("duplicate key %r" % (key,))',
+  '        seen.add(key)',
+  '    return yaml.SafeLoader.construct_mapping(loader, node, deep)',
+  'Strict.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, build)',
+  'try:',
+  '    text = sys.stdin.read()',
+  '    for ev in yaml.parse(text, Loader=yaml.SafeLoader):',
+  '        if isinstance(ev, yaml.AliasEvent) or getattr(ev, "anchor", None):',
+  '            raise ValueError("anchors and aliases are not accepted")',
+  '    docs = list(yaml.load_all(text, Loader=Strict))',
+  '    if len(docs) != 1 or not isinstance(docs[0], dict):',
+  '        raise ValueError("expected exactly one mapping document")',
+  '    appr = docs[0].get("approvals")',
+  '    mode = appr.get("mode") if isinstance(appr, dict) else None',
+  '    print(json.dumps({"mode": mode if isinstance(mode, str) else None}))',
+  'except Exception as exc:',
+  '    print(json.dumps({"error": str(exc)[:120]}))',
+].join('\n');
 
+// Returns the approvals.mode string, or null for anything missing, odd or unreadable (all of which deny).
 export function hermesApprovalsMode(env = process.env, home = os.homedir()) {
-  const dirs = [env.HERMES_HOME, path.join(home, 'AppData', 'Local', 'hermes'), path.join(home, '.hermes')].filter(v => typeof v === 'string' && v.trim());
-  for (const dir of dirs) {
-    let text;
-    try { text = readFileSync(path.join(dir, 'config.yaml'), 'utf8').replace(/^\uFEFF/, ''); } catch { continue; }
-    const lines = text.split(/\r?\n/);
-    const start = lines.findIndex(l => /^approvals:\s*(?:#.*)?$/.test(l));
-    if (start < 0) return null;
-    for (let i = start + 1; i < lines.length; i++) {
-      if (/^\S/.test(lines[i]) && !/^\s*#/.test(lines[i])) break;
-      const m = /^\s+mode:\s*["']?([A-Za-z_-]+)["']?\s*(?:#.*)?$/.exec(lines[i]);
-      if (m) return m[1].toLowerCase();
-    }
-    return null;
+  const dir = typeof env.HERMES_HOME === 'string' && env.HERMES_HOME.trim()
+    ? env.HERMES_HOME.trim()
+    : path.join(home, 'AppData', 'Local', 'hermes');
+  let text;
+  try { text = readFileSync(path.join(dir, 'config.yaml'), 'utf8').replace(/^\uFEFF/, ''); } catch { return null; }
+  if (text.length > 512 * 1024) return null;
+  const pythons = [env.SHARED_GUARD_YAML_PYTHON, 'python3', 'python', 'py'].filter(v => typeof v === 'string' && v.trim());
+  for (const py of pythons) {
+    const res = spawnSync(py, ['-I', '-c', YAML_MODE_SCRIPT], { input: text, encoding: 'utf8', timeout: 5000, windowsHide: true });
+    if (res.error || res.status !== 0) continue;
+    try {
+      const out = JSON.parse(res.stdout.trim().split(/\r?\n/).pop());
+      if (out && typeof out.mode === 'string' && !out.error) {
+        const mode = out.mode.trim().toLowerCase();
+        return ['manual', 'smart', 'off'].includes(mode) ? mode : null;
+      }
+      if (out && out.error && !/PyYAML unavailable/.test(out.error)) return null;
+    } catch {}
   }
   return null;
 }
 
+// The launcher of the interactive CLI writes {pid, nonce}; pid must be the Hermes process that spawned this hook.
+function hermesLauncherAttests(env, home, nonce) {
+  const file = env.SHARED_GUARD_INTERACTIVE_ATTEST || path.join(home, 'AppData', 'Local', 'hermes', 'run', 'interactive-session.json');
+  try {
+    const doc = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
+    if (Number(doc.pid) !== process.ppid || !Number.isInteger(Number(doc.pid)) || Number(doc.pid) <= 1) return false;
+    if (typeof doc.nonce !== 'string' || doc.nonce !== nonce) return false;
+    if (doc.expires_at !== undefined && !(Date.parse(String(doc.expires_at)) > Date.now())) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function hermesMayAsk(env = process.env, home = os.homedir()) {
-  if (!envOn(env.HERMES_GUARD_INTERACTIVE_ASK) || !envOn(env.HERMES_INTERACTIVE)) return false;
+  const nonce = String(env.HERMES_GUARD_INTERACTIVE_ASK ?? '').trim();
+  if (!/^[A-Za-z0-9_-]{16,}$/.test(nonce) || !envOn(env.HERMES_INTERACTIVE)) return false;
   if (HERMES_HEADLESS_MARKERS.some(name => String(env[name] ?? '').trim() !== '' && !/^(?:0|false|no|off)$/i.test(String(env[name]).trim()))) return false;
   if (String(env.HERMES_SESSION_PLATFORM ?? '').trim()) return false;
+  if (!hermesLauncherAttests(env, home, nonce)) return false;
   return hermesApprovalsMode(env, home) === 'manual';
 }
 

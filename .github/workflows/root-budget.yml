@@ -85,6 +85,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Install PyYAML for the Hermes approvals.mode reader
+        run: python -m pip install PyYAML==6.0.3
       - name: Narrow hard-line guard fixtures
         run: node --test test-hook-narrowing.mjs
       - name: Guard command replay fixtures

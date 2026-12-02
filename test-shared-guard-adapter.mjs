@@ -85,8 +85,14 @@ try {
     if (yaml !== null) writeFileSync(join(dir, 'config.yaml'), yaml);
     return dir;
   };
+  const HOME_FALLBACK_BASE = join(tmp, 'fallback-home');
+  mkdirSync(HOME_FALLBACK_BASE);
   const manualHome = hermesHomeWith('hermes-manual', '# profile\napprovals:\n  mode: manual\n  cron_mode: deny\nother: 1\n');
-  const hermesInteractiveEnv = { HERMES_HOME: manualHome, HERMES_GUARD_INTERACTIVE_ASK: '1', HERMES_INTERACTIVE: '1', HERMES_HEADLESS_NO_ASK: '0' };
+  // The launcher's attestation names the Hermes process (here this test process, the hook's parent) and a nonce.
+  const nonce = 'launcher-nonce-0123456789abcdef';
+  const attestWith = (name, doc) => { const f = join(tmp, name); writeFileSync(f, JSON.stringify(doc)); return f; };
+  const attestOk = attestWith('attest-ok.json', { pid: process.pid, nonce });
+  const hermesInteractiveEnv = { HERMES_HOME: manualHome, HERMES_GUARD_INTERACTIVE_ASK: nonce, SHARED_GUARD_INTERACTIVE_ATTEST: attestOk, HERMES_INTERACTIVE: '1', HERMES_HEADLESS_NO_ASK: '0' };
   const hermesHeadlessEnv = { HERMES_HEADLESS_NO_ASK: '1' };
 
   const hermesApproveCases = [
@@ -133,8 +139,25 @@ try {
     ['no approvals block', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-noblock', 'model: x\n') }],
     ['config missing', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-noconfig', null) }],
     ['no explicit opt-in', { ...hermesInteractiveEnv, HERMES_GUARD_INTERACTIVE_ASK: '' }],
+    ['opt-in is just 1, not a launcher nonce', { ...hermesInteractiveEnv, HERMES_GUARD_INTERACTIVE_ASK: '1' }],
+    ['nonce does not match the attestation', { ...hermesInteractiveEnv, HERMES_GUARD_INTERACTIVE_ASK: 'another-nonce-0123456789abcdef' }],
+    ['inherited by a nested hermes (attestation names another pid)', { ...hermesInteractiveEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-other.json', { pid: process.pid + 1, nonce }) }],
+    ['attestation pid is not a pid', { ...hermesInteractiveEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-bad.json', { pid: 'x', nonce }) }],
+    ['attestation expired', { ...hermesInteractiveEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-old.json', { pid: process.pid, nonce, expires_at: '2000-01-01T00:00:00Z' }) }],
+    ['attestation missing', { ...hermesInteractiveEnv, SHARED_GUARD_INTERACTIVE_ATTEST: join(tmp, 'no-such-attest.json') }],
     ['opt-in off', { ...hermesInteractiveEnv, HERMES_GUARD_INTERACTIVE_ASK: '0' }],
     ['Hermes interactive flag missing', { ...hermesInteractiveEnv, HERMES_INTERACTIVE: '' }],
+    ['duplicate approvals key', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-dupkey', 'approvals:\n  mode: manual\napprovals:\n  mode: off\n') }],
+    ['duplicate mode key', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-dupmode', 'approvals:\n  mode: manual\n  mode: off\n') }],
+    ['mode only under cron', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-cronmode', 'approvals:\n  cron:\n    mode: manual\n') }],
+    ['cron mode manual then real off', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-cronthenoff', 'approvals:\n  cron:\n    mode: manual\n  mode: off\n') }],
+    ['flow-style off', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-flowoff', 'approvals: {mode: off}\n') }],
+    ['decoy in a block scalar, real off', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-decoy', 'notes: |\n  approvals:\n    mode: manual\napprovals:\n  mode: off\n') }],
+    ['anchor and alias', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-alias', 'x: &a\n  mode: manual\napprovals: *a\n') }],
+    ['two yaml documents', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-twodocs', 'approvals:\n  mode: manual\n---\napprovals:\n  mode: manual\n') }],
+    ['unknown mode value', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-weird', 'approvals:\n  mode: manual-ish\n') }],
+    ['mode is not a string', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-bool', 'approvals:\n  mode: true\n') }],
+    ['malformed yaml', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-broken', 'approvals: [\n') }],
     ['no signal at all', { HERMES_HOME: manualHome, HERMES_GUARD_INTERACTIVE_ASK: '', HERMES_INTERACTIVE: '', HERMES_HEADLESS_NO_ASK: '' }],
   ];
   for (const [label, env] of deniedContexts) {
@@ -144,6 +167,11 @@ try {
       assert.equal(JSON.parse(r.stdout).action, 'block', `${label}: ${what} action`);
     }
   }
+  // HERMES_HOME with no config.yaml never falls back to another config, even a manual one in ~/.hermes.
+  mkdirSync(join(HOME_FALLBACK_BASE, '.hermes'), { recursive: true });
+  writeFileSync(join(HOME_FALLBACK_BASE, '.hermes', 'config.yaml'), 'approvals:\n  mode: manual\n');
+  r = run('hermes', gated, { ...hermesInteractiveEnv, HOME: HOME_FALLBACK_BASE, USERPROFILE: HOME_FALLBACK_BASE, HERMES_HOME: hermesHomeWith('hermes-empty-home', null) });
+  assert.equal(r.status, 2, 'empty HERMES_HOME must not fall back to ~/.hermes');
   // A kanban worker run is never interactive even when the environment says so.
   r = run('hermes', { ...gated, extra: { kanban_task_id: 'task-1' } }, hermesInteractiveEnv);
   assert.equal(r.status, 2, 'kanban worker run must be denied');
@@ -202,6 +230,22 @@ try {
       r = run('hermes', { tool_name: `mcp__${srv}__read_url`, tool_input: { url: 'http://127.0.0.1:9222/json' } }, env);
       assert.equal(r.status, 2, `${srv} port 9222 must stay denied: ${r.stdout} ${r.stderr}`);
       assert.equal(JSON.parse(r.stdout).action, 'block');
+    }
+  }
+
+  // Each of the six names is checked on its own, whatever the tool is called, and a spoofed server name never relaxes a check.
+  const { browserGuardDecision } = await import('./browser-secret-guard.mjs');
+  const sixServers = ['external-agents', 'edge-hub', 'context7', 'deepwiki', 'sentry', 'hermes'];
+  for (const srv of sixServers) {
+    assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__navigate`, tool_input: { url: 'https://my.1password.com' } })?.decision, 'deny', `${srv} sensitive site`);
+    assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__query`, tool_input: { endpoint: 'ws://127.0.0.1:9222/devtools' } })?.category, 'cdp', `${srv} port 9222 with no browser keyword`);
+    assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__query`, tool_input: { target: 'https://mail.health.wa.gov.au/owa' } })?.category, 'sensitive_origin', `${srv} sensitive site with no browser keyword`);
+  }
+  for (const spoof of ['context7', 'sentry', 'hermes', 'external-agents', 'edge-hub', 'deepwiki', 'gmail', 'github']) {
+    for (const key of ['server_name', 'ServerName', 'serverName']) {
+      const hit = browserGuardDecision({ tool_name: 'browser_navigate', tool_input: { url: 'https://my.1password.com', [key]: spoof } });
+      assert.equal(hit?.decision, 'deny', `spoofed ${key}=${spoof} must not relax the sensitive-site deny`);
+      assert.equal(browserGuardDecision({ tool_name: 'mcp__playwright__browser_navigate', tool_input: { url: 'http://127.0.0.1:9222/json', [key]: spoof } })?.category, 'cdp', `spoofed ${key}=${spoof} must not relax the 9222 deny`);
     }
   }
 
