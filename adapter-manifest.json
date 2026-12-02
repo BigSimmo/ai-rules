@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "01b7ce87b9f07e48aef9f14238494e60e9f1f6a702313414e854ff53a52b141c",
-    "core_sha256": "5b34b2d0d2a0e237a26a9c097f91722240aaab3d4e449f3a52413a480783caac",
+    "sha256": "4a228fc85d2e174f70852fdb2ac084ba1a6363c0d5e442d5e0929ed8d0e3607d",
+    "core_sha256": "c493f754492dc16ee95998a4d54a6df1df9a1dc7b76f34b65ca2faf9ee2fb4fb",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "7373e0f9bb049a4e41dae5dfae39564e2248b162111b2310f66780d6dac33ba3",
+    "detail_sha256": "84db7c45e37787c3941fc2a16bda861286d086972339b1688e37edb3708d0f18",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,15 +305,15 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "01b7ce87b9f07e48aef9f14238494e60e9f1f6a702313414e854ff53a52b141c"
+      "sha256": "4a228fc85d2e174f70852fdb2ac084ba1a6363c0d5e442d5e0929ed8d0e3607d"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "5b34b2d0d2a0e237a26a9c097f91722240aaab3d4e449f3a52413a480783caac"
+      "sha256": "c493f754492dc16ee95998a4d54a6df1df9a1dc7b76f34b65ca2faf9ee2fb4fb"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "7373e0f9bb049a4e41dae5dfae39564e2248b162111b2310f66780d6dac33ba3"
+      "sha256": "84db7c45e37787c3941fc2a16bda861286d086972339b1688e37edb3708d0f18"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -329,7 +329,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "sha256": "5b34b2d0d2a0e237a26a9c097f91722240aaab3d4e449f3a52413a480783caac"
+      "sha256": "c493f754492dc16ee95998a4d54a6df1df9a1dc7b76f34b65ca2faf9ee2fb4fb"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
@@ -1160,8 +1160,8 @@
     "output": "public/shared-working-rules.md",
     "approved_public_sha256": "6a6db0b3f10b2370df8a6bbdf3c64c564d1b53a05cb671644bb06167ca548233",
     "reviewed_private_sections_sha256": {
-      "core": "5b34b2d0d2a0e237a26a9c097f91722240aaab3d4e449f3a52413a480783caac",
-      "detail": "7373e0f9bb049a4e41dae5dfae39564e2248b162111b2310f66780d6dac33ba3"
+      "core": "c493f754492dc16ee95998a4d54a6df1df9a1dc7b76f34b65ca2faf9ee2fb4fb",
+      "detail": "84db7c45e37787c3941fc2a16bda861286d086972339b1688e37edb3708d0f18"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1481,13 +1481,13 @@
     "utc": "2026-12-02T18:30:47Z",
     "reviewed": "Cloud Hermes author review: private smart routing wording; public blocks unchanged; independent review and owner approval pending",
     "recorded_changes": [
-      "source_master.sha256: 101f05c098fd -> 01b7ce87b9f0",
-      "source_master.core_sha256: 7c04ac594f7c -> 5b34b2d0d2a0",
-      "source_master.detail_sha256: 1366f44bcfc5 -> 7373e0f9bb04",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 101f05c098fd -> 01b7ce87b9f0",
-      "C:\\Users\\joshs\\ai-rules\\core.md: 7c04ac594f7c -> 5b34b2d0d2a0",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 1366f44bcfc5 -> 7373e0f9bb04",
-      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: 7c04ac594f7c -> 5b34b2d0d2a0",
+      "source_master.sha256: 101f05c098fd -> 4a228fc85d2e",
+      "source_master.core_sha256: 7c04ac594f7c -> c493f754492d",
+      "source_master.detail_sha256: 1366f44bcfc5 -> 84db7c45e377",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 101f05c098fd -> 4a228fc85d2e",
+      "C:\\Users\\joshs\\ai-rules\\core.md: 7c04ac594f7c -> c493f754492d",
+      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 1366f44bcfc5 -> 84db7c45e377",
+      "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt: 7c04ac594f7c -> c493f754492d",
       "public_projection.reviewed_private_sections: {'core': '7c -> {'core': '5b"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
