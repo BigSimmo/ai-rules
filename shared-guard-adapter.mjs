@@ -7,7 +7,8 @@
 //   node shared-guard-adapter.mjs copilot      Copilot CLI PreToolUse      -> {"permissionDecision":"deny"|"ask","permissionDecisionReason":"..."} + exit 0
 //   node shared-guard-adapter.mjs openclaw     OpenClaw pre_tool_call      -> {"action":"block"} + exit 2
 // Runs protect-ward-flow.mjs + gateway-guard.mjs + browser-secret-guard.mjs + mail-guard.mjs + memory-guard.mjs + ward-host-hooks.mjs in-process, failing closed on error.
-import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync, openSync, closeSync, unlinkSync, lstatSync, existsSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync, openSync, closeSync, unlinkSync, lstatSync, existsSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,6 +18,9 @@ const CRASH = 'BLOCKED: the shared safety guard failed before it could check thi
 const LOG_LIMIT = 512 * 1024;
 const TRIPWIRE_CONTROL_RE = /tripwire baseline or pause|guard-tripwire\.ps1\s+-(?:Accept|Init|PauseHours)/i;
 const CAN_ASK = (HOST === 'antigravity' || HOST === 'grok' || HOST === 'copilot') && process.env.HERMES_HEADLESS_NO_ASK !== '1';
+const rawLeaseTtl = Number(process.env.SHARED_GUARD_LEASE_TTL_MS);
+const MAX_LEASE_TTL_MS = 180_000;
+const LEASE_TTL_MS = Number.isFinite(rawLeaseTtl) && rawLeaseTtl > 0 ? Math.min(rawLeaseTtl, MAX_LEASE_TTL_MS) : MAX_LEASE_TTL_MS;
 
 function defaultLogTargets() {
   const home = os.homedir();
@@ -391,6 +395,174 @@ function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome) {
   }
   if (isGuardPath(abs)) {
     return `BLOCKED: ${abs} is a protected guard or rule file (guards.json). Guard and rule files change only with Josh's explicit approval and a branch/PR.`;
+  }
+  return null;
+}
+
+const SHARED_CRITICAL_PATTERNS = [
+  /\/AppData\/Local\/hermes\/bin\/[^/]+\.(?:py|ps1|cmd|json)$/i,
+  /\/AppData\/Local\/hermes\/(?:profiles\/[^/]+\/)?config\.yaml$/i,
+  /\/AppData\/Local\/hermes\/pc-control\/(?:.*\/)?[^/]+\.(?:ps1|py)$/i,
+  /(?:^|\/)(?:watchdog|notify-josh|daily-watch)\.ps1$/i,
+  /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|gateway-guard\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|sync_delivery\.py|global-rules\.md|core\.md|working-rules\.md|skills\/[^/]+\/SKILL\.md)$/i,
+];
+
+function isSharedCriticalFile(absPath) {
+  if (!absPath || typeof absPath !== 'string') return false;
+  const norm = absPath.replaceAll('\\', '/');
+  return SHARED_CRITICAL_PATTERNS.some(re => re.test(norm));
+}
+
+function leaseDir() {
+  return process.env.SHARED_GUARD_LEASE_DIR || path.join(os.homedir(), 'AppData', 'Local', 'hermes', 'run', 'shared-guard-leases');
+}
+
+function leaseFilePath(absPath) {
+  const normalized = absPath.replaceAll('\\', '/').toLowerCase();
+  const digest = createHash('sha256').update(normalized).digest('hex');
+  return path.join(leaseDir(), `${digest}.json`);
+}
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+function writerIdentity(payload) {
+  const rawPid = payload.pid ?? payload.writer_pid ?? process.env.SHARED_GUARD_WRITER_PID ?? process.ppid;
+  const parsedPid = Number.parseInt(String(rawPid ?? ''), 10);
+  const pid = Number.isInteger(parsedPid) && parsedPid > 0 ? parsedPid : process.ppid;
+  const sessionRaw = payload.session_id ?? payload.sessionId ?? payload.conversationId ?? payload.conversation_id ?? process.env.SHARED_GUARD_SESSION_ID ?? '';
+  const session_id = String(sessionRaw).trim() || null;
+  const explicitWriter = String(payload.writer ?? payload.agent ?? process.env.SHARED_GUARD_WRITER ?? '').trim();
+  const writer = explicitWriter || (session_id ? `${HOST}:${session_id}` : `${HOST}:pid-${pid}`);
+  return { writer, pid, session_id };
+}
+
+function acquireLockFile(lockPath) {
+  const deadline = Date.now() + 500;
+  while (true) {
+    try {
+      try {
+        const st = statSync(lockPath);
+        if (Date.now() - st.mtimeMs > 5000) unlinkSync(lockPath);
+      } catch {}
+      return openSync(lockPath, 'wx');
+    } catch (err) {
+      if (err?.code !== 'EEXIST' || Date.now() >= deadline) return null;
+      const waitUntil = Date.now() + 10;
+      while (Date.now() < waitUntil) { /* brief spin under contention */ }
+    }
+  }
+}
+
+function activeWriterLeaseDecision(absPath, payload) {
+  if (!isSharedCriticalFile(absPath)) return null;
+  const dir = leaseDir();
+  mkdirSync(dir, { recursive: true });
+  const leasePath = leaseFilePath(absPath);
+  const lockPath = `${leasePath}.lock`;
+  const lockFd = acquireLockFile(lockPath);
+  if (lockFd === null) {
+    return `BLOCKED: active writer lease lock contention on ${absPath}. Retry briefly or verify no concurrent writer is active.`;
+  }
+
+  try {
+    const now = Date.now();
+    const current = writerIdentity(payload);
+    let existing = null;
+    if (existsSync(leasePath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(leasePath, 'utf8'));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) existing = parsed;
+      } catch {
+        existing = null;
+      }
+    }
+
+    if (existing) {
+      const existingPid = Number.parseInt(String(existing.pid ?? ''), 10);
+      const expiresMs = Date.parse(String(existing.expires_at ?? ''));
+      const acquiredMs = Date.parse(String(existing.acquired_at ?? ''));
+      const withinTtl = Number.isFinite(acquiredMs)
+        && Number.isFinite(expiresMs)
+        && acquiredMs <= now + 5000
+        && now < expiresMs
+        && expiresMs - now <= MAX_LEASE_TTL_MS + 1000
+        && expiresMs - acquiredMs <= MAX_LEASE_TTL_MS + 1000
+        && now - acquiredMs <= MAX_LEASE_TTL_MS;
+
+      if (withinTtl && isPidAlive(existingPid)) {
+        const sameWriter = existingPid === current.pid
+          && String(existing.writer ?? '') === current.writer
+          && (existing.session_id ?? null) === current.session_id;
+        if (!sameWriter) {
+          return `BLOCKED: active writer lease on ${absPath} is held by ${existing.writer || 'unknown'} (pid=${existingPid}, session=${existing.session_id ?? 'none'}) until ${existing.expires_at}. Wait for the 180s lease to expire or coordinate with the active writer.`;
+        }
+      }
+    }
+
+    const nextLease = {
+      writer: current.writer,
+      pid: current.pid,
+      session_id: current.session_id,
+      path: absPath.replaceAll('\\', '/'),
+      acquired_at: new Date(now).toISOString(),
+      expires_at: new Date(now + LEASE_TTL_MS).toISOString(),
+    };
+    const serialized = JSON.stringify(nextLease, null, 2) + '\n';
+    const tmpPath = `${leasePath}.${process.pid}.${now}.tmp`;
+    try {
+      writeFileSync(tmpPath, serialized, 'utf8');
+      try {
+        renameSync(tmpPath, leasePath);
+      } catch (err) {
+        if (err?.code === 'EPERM' || err?.code === 'EBUSY') {
+          writeFileSync(leasePath, serialized, 'utf8');
+        } else {
+          throw err;
+        }
+      }
+    } finally {
+      try { unlinkSync(tmpPath); } catch {}
+    }
+    return null;
+  } finally {
+    try { closeSync(lockFd); } catch {}
+    try { unlinkSync(lockPath); } catch {}
+  }
+}
+
+const SHELL_WRITE_VERB_RE = /(?:^|[\s;|&("'`{])(?:set-content|add-content|out-file|clear-content|new-item|remove-item|rename-item|move-item|copy-item|tee-object|sc|ac|ni|ri|rni|mi|cpi|tee|cp|mv|rm|copy|move|del|erase|ren|rename|sed|install|truncate|dd|ln)(?=[\s;|&)"'`}]|$)|\[(?:system\.)?io\.file\]::|writealltext|writeallbytes|writealllines|appendalltext|open\s*\(|\bsubprocess\b|\.write\s*\(/i;
+
+// Paths a shell command may write to, limited to shared critical files.
+// Redirect targets are always treated as writes; every other path token is
+// treated as a possible write target only when the command uses a write verb.
+function shellWriteLeaseTargets(command, cwd) {
+  if (typeof command !== 'string' || !command) return [];
+  const targets = new Set();
+  const add = tok => {
+    const clean = String(tok ?? '').replace(/^["'`]+|["'`;,)]+$/g, '');
+    if (!clean) return;
+    const abs = resolveTargetPath(clean, cwd);
+    if (abs && isSharedCriticalFile(abs)) targets.add(abs);
+  };
+  for (const m of command.matchAll(/(?:^|[^<>-])(?:\d|\*|\*&1)?>>?\s*("[^"]+"|'[^']+'|[^\s;|&)<>]+)/g)) add(m[1]);
+  if (SHELL_WRITE_VERB_RE.test(command)) {
+    for (const tok of command.split(/[\s;|&,()=<>"'`]+/)) add(tok);
+  }
+  return [...targets];
+}
+
+function shellWriteLeaseDecision(command, cwd, payload) {
+  for (const abs of shellWriteLeaseTargets(command, cwd)) {
+    const deny = activeWriterLeaseDecision(abs, payload);
+    if (deny) return deny;
   }
   return null;
 }
@@ -897,8 +1069,14 @@ if (isDirect) {
       } else if (!command && targetFile) {
         const { isGuardPath, canonicalGuardHome } = await import('./protect-ward-flow.mjs');
         const denyReason = fileWriteDenyReason(targetFile, cwd, isGuardPath, canonicalGuardHome);
-        if (denyReason) refuse(denyReason);
-        else allowHost('allow-file');
+        if (denyReason) {
+          refuse(denyReason);
+        } else {
+          const absTarget = resolveTargetPath(targetFile, cwd);
+          const leaseDeny = activeWriterLeaseDecision(absTarget, payload);
+          if (leaseDeny) refuse(leaseDeny);
+          else allowHost('allow-file');
+        }
       } else {
         let denyReason = null;
         let askReason = null;
@@ -1012,6 +1190,7 @@ if (isDirect) {
             }
           }
         }
+        if (!denyReason && command) denyReason = shellWriteLeaseDecision(command, cwd, payload);
         if (denyReason) refuse(denyReason);
         else if (askReason) askHost(askReason);
         else allowHost(allowTag);
