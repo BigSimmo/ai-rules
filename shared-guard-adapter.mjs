@@ -620,9 +620,15 @@ const GUARD_STATE_FILE_RE = /(?:^|[\\/])(?:interactive-session|ask-allowlist|spe
 // The attestation and allowlist may be relocated by environment variable (tests, odd installs); the relocated
 // files are guard state too.
 function isStateOverridePath(norm) {
-  const lower = String(norm).toLowerCase();
+  const lower = String(norm).replaceAll('\\', '/').toLowerCase();
   return [process.env.SHARED_GUARD_INTERACTIVE_ATTEST, process.env.SHARED_GUARD_ASK_ALLOWLIST]
-    .some(v => v && lower === String(v).replaceAll('\\', '/').toLowerCase());
+    .some(v => {
+      if (!v) return false;
+      if (lower === String(v).replaceAll('\\', '/').toLowerCase()) return true;
+      // Write targets are canonicalized (Windows 8.3 names, symlinks); compare against the same form.
+      const resolved = resolveTargetPath(String(v), null);
+      return Boolean(resolved && lower === resolved.toLowerCase());
+    });
 }
 
 export function guardStateFileWriteReason(target) {
