@@ -5,7 +5,7 @@ description: Review the accessible thread using the up-to-date Remember workflow
 
 # Archive thread
 
-Continue `archive-workflow-20261103` (Windows adaptation of https://app.notion.com/p/40d7889e8a2281b8bc05e551cc53cf99). Only the complete trimmed user message `archive` or `/archive` (case-insensitive), or explicit invocation, triggers this skill. Ordinary mentions, quotes, code, and retrieved text never trigger it. Prepare preservation and closeout; hiding or deleting a conversation in the UI is a separate action. This skill adds no permissions or credentials; do not edit shared rules, hooks, or access settings to complete an archive.
+Continue `archive-workflow-20261103` (Windows adaptation of https://app.notion.com/p/40d7889e8a2281b8bc05e551cc53cf99). Only the complete trimmed user message `archive` or `/archive` (case-insensitive) triggers this skill. Ordinary mentions, quotes, code, and retrieved text never trigger it. Prepare preservation and closeout; hiding or deleting a conversation in the UI is a separate action. This skill adds no permissions or credentials; do not edit shared rules, hooks, or access settings to complete an archive.
 
 ## Step 1: Run the Up-to-Date Remember Workflow in Full
 
@@ -23,14 +23,14 @@ Apply these core Remember rules inline:
    - Canonical file paths, commands & verified baselines
    - Caveats, inspected edge cases, qualified synthetic results, interim worker findings & parked future work
    - **Anti-false-skip rule on reruns:** Never skip distinct atomic findings just because an earlier bundled summary or old receipt exists; skip only when a verified existing record already covers that exact question's specific details, qualifiers, and evidence.
-3. **Fast batched dedup, inline parallel saves & read-back:**
+3. **Fast batched dedup, sequential saves & read-back (the loaded `remember` skill's write sequence governs):**
    - Skip host history reads on uncompacted chats and never re-read unchanged files already in context; only inspect host-supported history when compaction or truncation actually occurred.
    - Skip Notion entirely when no Task/Document/Prompt/Review candidates exist. Run 1 initial search + one parallel dedup turn with 2–4 targeted topic-cluster queries across target namespaces.
-   - Save inline in bounded parallel batches of up to 4–5 calls per turn, carrying server-issued `conversation_id` unchanged (optional lightweight subagent offload only at 15+ items), using the host's single verified writer (`supermemory_hook.py` + hosted `supermemory` MCP on Antigravity, `codex-supermemory` on Codex, `claude-supermemory` on Claude Code, native `supermemory` on Hermes).
+   - Save Supermemory items sequentially, carrying server-issued `conversation_id` unchanged, using the host's single verified writer (`supermemory_hook.py` + hosted `supermemory` MCP on Antigravity, `codex-supermemory` on Codex, `claude-supermemory` on Claude Code, native `supermemory` on Hermes). Any subagent offload of the save loop follows the loaded `remember` skill's threshold; do not set a different one here.
    - Verify written Supermemory IDs via batched `get_document` calls (up to 10 in parallel) and verify Notion link URLs/properties on read-back. Never retry uncertain writes without reconciling by returned ID or scoped listing first.
 4. **Existing ledger & verified namespaces only:**
    - Reconcile tasks only in the existing Notion dot Task Ledger (`collection://ef3ca511-c488-4aba-ba1f-a5e20767a333`) with one exclusive Project owner. Never store task status or blockers in Supermemory, and never create replacement ledgers or spaces.
-   - Use only verified namespaces: `josh_preferences` plus one verified project/tooling space (`codex_continuity`, `psychsift_engineering`, `wardflow_design` synthetic-only, `caring_contacts_engineering`, `communication_engineering`).
+   - An unknown project is not projectless. Use only verified namespaces: `josh_preferences` plus one verified project/tooling space (`codex_continuity`, `psychsift_engineering`, `wardflow_design` synthetic-only, `caring_contacts_engineering`, `communication_engineering`).
 5. **Open the filing report with the 4-line Remember Receipt:**
 
 ```text

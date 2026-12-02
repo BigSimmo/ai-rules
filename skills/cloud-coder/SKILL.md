@@ -25,7 +25,7 @@ Use `cloud-coder` (on Windows `PATH`) whenever Josh says `"turn cloud on"`, `"us
   ```powershell
   cloud-coder -Size max -Mode shell -RepoUrl "https://github.com/BigSimmo/<repo>" -Cmd "npm test" -ReadLogs
   ```
-- **Refresh expired GitHub/Codex/Claude logins:**
+- **Refresh expired GitHub/Codex/Claude logins (only when Josh asks for it; it copies local logins to the cloud runner, so report pass/fail only and never print or paste any value):**
   ```powershell
   powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\joshs\.gemini\antigravity\scratch\cloud-coding-runner\sync-cloud-secrets.ps1
   ```
