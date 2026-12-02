@@ -253,6 +253,44 @@ try {
     }
   }
 
+  // Guard state files: reads pass, every kind of write is refused by tool and by shell, on more than one host.
+  const stateFiles = ['C:/Users/fixture-agent/AppData/Local/hermes/run/interactive-session.json', 'C:\\Users\\fixture-agent\\ai-rules\\spend-hold.json', 'spend-hold.json'];
+  for (const f of stateFiles) {
+    for (const [what, payload, host] of [
+      ['write_file', { toolCall: { name: 'write_file', args: { Path: f, CodeContent: '{"active":false}' } } }, 'antigravity'],
+      ['hermes write_file', { tool_name: 'write_file', args: { path: f, content: 'x' } }, 'hermes'],
+      ['hermes patch via edit_file', { tool_name: 'edit_file', args: { path: f } }, 'hermes'],
+      ...['echo {} > F', 'echo {} >> F', 'printf x | tee F', 'Set-Content -Path F -Value x', 'Add-Content F x', "'x' | Out-File F", 'mv other.json F', 'cp other.json F', 'rm F', 'Remove-Item F', "sed -i 's/true/false/' F", `python3 -c "open('F','w').write('x')"`, 'cat F > other', 'echo $(cat F) > F', 'cat F; rm F'].map(c => [c, { tool_name: 'terminal', args: { command: c.replaceAll('F', f) } }, 'hermes']),
+      ['antigravity redirect', { tool_name: 'run_command', tool_input: { CommandLine: `echo {} > ${f}` } }, 'antigravity'],
+    ]) {
+      r = run(host, payload, host === 'hermes' ? {} : {});
+      assert.equal(r.status, 2, `${what} on ${f} must be denied, got status ${r.status} ${r.stdout}`);
+    }
+    for (const c of [`cat ${f}`, `Get-Content ${f}`, `rg active ${f}`]) {
+      r = run('hermes', { tool_name: 'terminal', args: { command: c } }, {});
+      assert.equal(r.status, 0, `plain read must pass: ${c} -> ${r.stdout}`);
+    }
+  }
+
+  // Single-underscore names and the ServerName envelope also trigger the always-on checks (they only ever add checks).
+  for (const srv of sixServers) {
+    assert.equal(browserGuardDecision({ tool_name: `mcp_${srv}_query`, tool_input: { endpoint: 'ws://127.0.0.1:9222/devtools' } })?.category, 'cdp', `mcp_${srv}_ single underscore 9222`);
+    assert.equal(browserGuardDecision({ tool_name: `mcp_${srv}_query`, tool_input: { target: 'https://my.1password.com' } })?.decision, 'deny', `mcp_${srv}_ single underscore sensitive`);
+    for (const key of ['ServerName', 'serverName', 'server_name']) {
+      assert.equal(browserGuardDecision({ tool_name: 'call_mcp_tool', tool_input: { [key]: srv, ToolName: 'query', Arguments: { endpoint: 'ws://127.0.0.1:9222/devtools' } } })?.category, 'cdp', `${key}=${srv} envelope 9222`);
+      assert.equal(browserGuardDecision({ tool_name: 'call_mcp_tool', tool_input: { [key]: srv, ToolName: 'query', Arguments: { target: 'https://my.1password.com' } } })?.decision, 'deny', `${key}=${srv} envelope sensitive`);
+    }
+  }
+  // gmail is no longer exempt: a navigate-style call to a protected target is denied.
+  for (const [what, input, want] of [
+    ['1Password', { url: 'https://my.1password.com' }, 'deny'],
+    ['port 9222', { url: 'http://127.0.0.1:9222/json' }, 'deny'],
+    ['ws devtools', { url: 'ws://127.0.0.1:9222/devtools/browser/x' }, 'deny'],
+  ]) {
+    assert.equal(browserGuardDecision({ tool_name: 'mcp__gmail__navigate', tool_input: input })?.decision, want, `gmail navigate ${what}`);
+  }
+  assert.equal(browserGuardDecision({ tool_name: 'mcp__gmail__search_threads', tool_input: { query: 'from:alice' } }), null, 'ordinary gmail search is untouched');
+
   // Derive MCP operation suffix when ServerName is supplied without ToolName.
   r = run('antigravity', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } });
   assert.equal(r.status, 0, r.stderr);
