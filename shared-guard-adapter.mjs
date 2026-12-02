@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Canonical shared-guard adapter for agents whose hooks speak another dialect.
-//   node shared-guard-adapter.mjs hermes       Hermes local pre_tool_call  -> {"action":"block"} + exit 2
+//   node shared-guard-adapter.mjs hermes       Hermes local pre_tool_call  -> {"action":"block"} + exit 2 (or "approve" + exit 0)
 //   node shared-guard-adapter.mjs antigravity  Antigravity PreToolUse      -> {"decision":"deny"} + exit 2 (or "ask" + exit 0)
 //   node shared-guard-adapter.mjs grok         Grok CLI PreToolUse         -> {"decision":"deny"} + exit 2 (or "ask" + exit 0)
 //   node shared-guard-adapter.mjs gemini       Gemini CLI BeforeTool       -> {"decision":"deny"} + exit 2 / {"decision":"allow"} + exit 0 (no ask)
@@ -12,12 +12,111 @@ import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync, openSync
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
 
 const HOST = ['antigravity', 'grok', 'openclaw', 'gemini', 'copilot'].includes(process.argv[2]) ? process.argv[2] : 'hermes';
 const CRASH = 'BLOCKED: the shared safety guard failed before it could check this command, so it was refused. Nothing was run. Tell Josh the guard needs repair; do not retry, disable or bypass it.';
 const LOG_LIMIT = 512 * 1024;
 const TRIPWIRE_CONTROL_RE = /tripwire baseline or pause|guard-tripwire\.ps1\s+-(?:Accept|Init|PauseHours)/i;
-const CAN_ASK = (HOST === 'antigravity' || HOST === 'grok' || HOST === 'copilot') && process.env.HERMES_HEADLESS_NO_ASK !== '1';
+const envOn = value => /^(?:1|true|yes|on)$/i.test(String(value ?? '').trim());
+
+// Hermes may hand a call to its human-approval gate only in a positively identified interactive session.
+// Hermes passes a hook no "interactive" field, and its own session state (ACP, gateway, cron, single-query) lives in
+// contextvars the hook subprocess cannot see, so no single Hermes signal is trustworthy, and environment variables
+// are inherited by nested or box-started hermes runs. Every one of these must hold, and anything missing denies:
+//   1. HERMES_GUARD_INTERACTIVE_ASK=<nonce> (16+ chars), set only by the launcher of Josh's interactive CLI;
+//   2. an attestation file written by that launcher naming this hook's parent process (the Hermes it started) and the
+//      same nonce, so a nested or box-started hermes that merely inherited the environment is a different parent and denies;
+//   3. HERMES_INTERACTIVE=1, Hermes' own interactive-CLI flag (also set by `chat -q`, hence not enough alone);
+//   4. none of the Hermes headless markers (cron, single-query, gateway, platform, exec-ask, yolo, HERMES_HEADLESS_NO_ASK);
+//   5. approvals.mode in the active Hermes config.yaml is exactly "manual", read with a real YAML parser that refuses
+//      duplicate keys, anchors, aliases, merge keys and multiple documents (smart auto-approves, off approves everything).
+// Hard-line (non-ask) verdicts are never affected by any of this.
+const HERMES_HEADLESS_MARKERS = ['HERMES_HEADLESS_NO_ASK', 'HERMES_CRON_SESSION', 'HERMES_SINGLE_QUERY_SESSION', 'HERMES_GATEWAY_SESSION', 'HERMES_EXEC_ASK', 'HERMES_YOLO_MODE'];
+const YAML_MODE_SCRIPT = [
+  'import sys, json',
+  'try:',
+  '    import yaml',
+  'except Exception:',
+  '    print(json.dumps({"error": "PyYAML unavailable"})); sys.exit(0)',
+  'class Strict(yaml.SafeLoader):',
+  '    pass',
+  'def build(loader, node, deep=False):',
+  '    seen = set()',
+  '    for knode, _ in node.value:',
+  '        if not isinstance(knode, yaml.ScalarNode) or knode.tag == "tag:yaml.org,2002:merge":',
+  '            raise ValueError("non-scalar or merge key")',
+  '        key = loader.construct_object(knode, deep=True)',
+  '        if key in seen:',
+  '            raise ValueError("duplicate key %r" % (key,))',
+  '        seen.add(key)',
+  '    return yaml.SafeLoader.construct_mapping(loader, node, deep)',
+  'Strict.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, build)',
+  'try:',
+  '    text = sys.stdin.read()',
+  '    for ev in yaml.parse(text, Loader=yaml.SafeLoader):',
+  '        if isinstance(ev, yaml.AliasEvent) or getattr(ev, "anchor", None):',
+  '            raise ValueError("anchors and aliases are not accepted")',
+  '    docs = list(yaml.load_all(text, Loader=Strict))',
+  '    if len(docs) != 1 or not isinstance(docs[0], dict):',
+  '        raise ValueError("expected exactly one mapping document")',
+  '    appr = docs[0].get("approvals")',
+  '    mode = appr.get("mode") if isinstance(appr, dict) else None',
+  '    print(json.dumps({"mode": mode if isinstance(mode, str) else None}))',
+  'except Exception as exc:',
+  '    print(json.dumps({"error": str(exc)[:120]}))',
+].join('\n');
+
+// Returns the approvals.mode string, or null for anything missing, odd or unreadable (all of which deny).
+export function hermesApprovalsMode(env = process.env, home = os.homedir()) {
+  const dir = typeof env.HERMES_HOME === 'string' && env.HERMES_HOME.trim()
+    ? env.HERMES_HOME.trim()
+    : path.join(home, 'AppData', 'Local', 'hermes');
+  let text;
+  try { text = readFileSync(path.join(dir, 'config.yaml'), 'utf8').replace(/^\uFEFF/, ''); } catch { return null; }
+  if (text.length > 512 * 1024) return null;
+  const pythons = [env.SHARED_GUARD_YAML_PYTHON, 'python3', 'python', 'py'].filter(v => typeof v === 'string' && v.trim());
+  for (const py of pythons) {
+    const res = spawnSync(py, ['-I', '-c', YAML_MODE_SCRIPT], { input: text, encoding: 'utf8', timeout: 5000, windowsHide: true });
+    if (res.error || res.status !== 0) continue;
+    try {
+      const out = JSON.parse(res.stdout.trim().split(/\r?\n/).pop());
+      if (out && typeof out.mode === 'string' && !out.error) {
+        const mode = out.mode.trim().toLowerCase();
+        return ['manual', 'smart', 'off'].includes(mode) ? mode : null;
+      }
+      if (out && out.error && !/PyYAML unavailable/.test(out.error)) return null;
+    } catch {}
+  }
+  return null;
+}
+
+// The launcher of the interactive CLI writes {pid, nonce}; pid must be the Hermes process that spawned this hook.
+function hermesLauncherAttests(env, home, nonce) {
+  const file = env.SHARED_GUARD_INTERACTIVE_ATTEST || path.join(home, 'AppData', 'Local', 'hermes', 'run', 'interactive-session.json');
+  try {
+    const doc = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
+    if (Number(doc.pid) !== process.ppid || !Number.isInteger(Number(doc.pid)) || Number(doc.pid) <= 1) return false;
+    if (typeof doc.nonce !== 'string' || doc.nonce !== nonce) return false;
+    if (doc.expires_at !== undefined && !(Date.parse(String(doc.expires_at)) > Date.now())) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function hermesMayAsk(env = process.env, home = os.homedir()) {
+  const nonce = String(env.HERMES_GUARD_INTERACTIVE_ASK ?? '').trim();
+  if (!/^[A-Za-z0-9_-]{16,}$/.test(nonce) || !envOn(env.HERMES_INTERACTIVE)) return false;
+  if (HERMES_HEADLESS_MARKERS.some(name => String(env[name] ?? '').trim() !== '' && !/^(?:0|false|no|off)$/i.test(String(env[name]).trim()))) return false;
+  if (String(env.HERMES_SESSION_PLATFORM ?? '').trim()) return false;
+  if (!hermesLauncherAttests(env, home, nonce)) return false;
+  return hermesApprovalsMode(env, home) === 'manual';
+}
+
+let CAN_ASK = process.env.HERMES_HEADLESS_NO_ASK !== '1'
+  && (HOST === 'hermes' ? hermesMayAsk() : (HOST === 'antigravity' || HOST === 'grok' || HOST === 'copilot'));
 const rawLeaseTtl = Number(process.env.SHARED_GUARD_LEASE_TTL_MS);
 const MAX_LEASE_TTL_MS = 180_000;
 const LEASE_TTL_MS = Number.isFinite(rawLeaseTtl) && rawLeaseTtl > 0 ? Math.min(rawLeaseTtl, MAX_LEASE_TTL_MS) : MAX_LEASE_TTL_MS;
@@ -134,11 +233,19 @@ const refuse = (message, code = 2) => {
   process.exitCode = code;
 };
 
-const askHost = reason => {
+const askHost = (reason, ruleKey = '') => {
   receipt('ask');
-  const body = HOST === 'copilot'
-    ? { permissionDecision: 'ask', permissionDecisionReason: reason }
-    : { decision: 'ask', reason };
+  let body;
+  if (HOST === 'copilot') {
+    body = { permissionDecision: 'ask', permissionDecisionReason: reason };
+  } else if (HOST === 'hermes') {
+    body = { action: 'approve', message: reason };
+    if (typeof ruleKey === 'string' && ruleKey.trim()) {
+      body.rule_key = ruleKey.trim();
+    }
+  } else {
+    body = { decision: 'ask', reason };
+  }
   process.stdout.write(JSON.stringify(body) + '\n');
   process.exitCode = 0;
 };
@@ -1348,6 +1455,8 @@ if (isDirect) {
       refuse('BLOCKED: malformed hook payload; the shared guard refused it.');
     } else {
       const rawTool = String(payload.tool_name ?? payload.toolCall?.name ?? payload.toolName ?? '?').replace(/^functions\./, '');
+      // A kanban worker run is never an interactive session, whatever the environment claims.
+      if (HOST === 'hermes' && payload.extra && typeof payload.extra === 'object' && payload.extra.kanban_task_id) CAN_ASK = false;
       tool = rawTool.replace(/\s+/g, '_').slice(0, 60);
       const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd].find(v => typeof v === 'string');
       const command = commandOf(payload);
@@ -1370,22 +1479,30 @@ if (isDirect) {
         }
       } else {
         let denyReason = null;
-        let askReason = null;
+        // Every distinct approval the call needs is collected (reason -> rule key). One approval prompt can only
+        // carry one reason, so a call that needs more than one independent approval is refused, never part-approved.
+        const askRequests = new Map();
+        const operationDigest = createHash('sha256').update(`${rawTool}\0${command ?? ''}`).digest('hex').slice(0, 12);
         let allowTag = command ? 'allow' : 'allow-mcp';
         const overrideMode = CAN_ASK ? 'ask' : 'deny';
-        const applyVerdict = verdict => {
+        // The rule key names this exact operation (base key + digest of tool and command), so approving it can
+        // never stand in for a different Ward merge, protected delete or 1Password read.
+        const setAsk = (reason, ruleKey = '') => {
+          if (!askRequests.has(reason)) askRequests.set(reason, `${ruleKey || 'shared-guard:ask'}:${operationDigest}`);
+        };
+        const applyVerdict = (verdict, ruleKey = '') => {
           if (!verdict) return;
           if (typeof verdict === 'string') {
             denyReason ??= verdict;
           } else if (verdict.decision === 'ask' && CAN_ASK) {
-            askReason ??= verdict.reason;
+            setAsk(verdict.reason, ruleKey);
           } else {
             denyReason ??= verdict.reason;
           }
         };
         const { browserGuardDecision } = await import(siblingUrl('browser-secret-guard.mjs'));
         // Check the original MCP envelope as well as each normalised shell grammar.
-        applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }));
+        applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }), 'shared-guard:browser-or-1password');
         const mcpPayload = mcpEnvelope(payload, rawTool);
         applyVerdict(spendHoldDecision(mcpPayload, rawTool, command));
         if (!denyReason) {
@@ -1396,6 +1513,9 @@ if (isDirect) {
             receipt(`subagent-cap-block scope=${capDetails.scope} tool=${capDetails.tool} batch=${capDetails.batch}${capDetails.declaredBatch ? '' : '(undeclared)'} active=${capDetails.active ?? 'undeclared'} total=${capDetails.total} cap=${capDetails.cap}`);
           }
         }
+        const mcpRuleSuffix = mcpPayload.tool_name.startsWith('mcp__')
+          ? mcpPayload.tool_name.split('__').slice(1, 3).join(':').toLowerCase()
+          : 'mcp';
         // MCP policy must run even when arguments also contain command/code/script text.
         if (!denyReason && (mcpPayload.tool_name.startsWith('mcp__') || rawTool === 'list_resources' || rawTool === 'read_resource')) {
           if (mcpPayload.tool_name.startsWith('mcp__')) {
@@ -1403,14 +1523,14 @@ if (isDirect) {
             const mail = mailDecision(mcpPayload, { refused: !CAN_ASK });
             if (mail && !(HOST === 'hermes' && !mail.hard && /^mcp__outlook[-_]?local__/i.test(mcpPayload.tool_name))) {
               if (mail.hard || !CAN_ASK) denyReason = mail.message;
-              else askReason ??= mail.message;
+              else setAsk(mail.message, `shared-guard:mail:${mcpRuleSuffix}`);
             }
             if (!denyReason) {
               const { memoryDecision } = await import(siblingUrl('memory-guard.mjs'));
               const memory = memoryDecision(mcpPayload, { refused: !CAN_ASK });
               if (memory) {
                 if (!CAN_ASK) denyReason = memory.message;
-                else askReason ??= memory.message;
+                else setAsk(memory.message, `shared-guard:memory:${mcpRuleSuffix}`);
               }
             }
             if (!denyReason) {
@@ -1427,7 +1547,7 @@ if (isDirect) {
               }
               if (mcpHit.decision === 'deny') denyReason = mcpHit.reason;
               else if (mcpHit.decision === 'ask') {
-                if (CAN_ASK) askReason ??= mcpHit.reason;
+                if (CAN_ASK) setAsk(mcpHit.reason, `shared-guard:mcp:${mcpRuleSuffix}`);
                 else denyReason = mcpHit.reason;
               }
             }
@@ -1445,7 +1565,7 @@ if (isDirect) {
             if (!cliHit) continue;
             if (cliHit.hard || cliHit.decision === 'deny') denyReason ??= cliHit.reason;
             else if (cliHit.decision === 'ask') {
-              if (CAN_ASK) askReason ??= cliHit.reason;
+              if (CAN_ASK) setAsk(cliHit.reason, 'shared-guard:cli-mail-calendar');
               else denyReason ??= cliHit.reason;
             }
             if (denyReason) break;
@@ -1459,17 +1579,17 @@ if (isDirect) {
             if (denyReason) break;
             const shaped = { hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, cwd, session_id: String(payload.session_id ?? HOST) };
             const rawShaped = JSON.stringify(shaped);
-            applyVerdict(protectDecision(rawShaped, { overrideMode }));
+            applyVerdict(protectDecision(rawShaped, { overrideMode }), 'shared-guard:protected-delete');
             if (denyReason) break;
             if (gatewayDecision) {
-              applyVerdict(gatewayDecision(rawShaped, { overrideMode }));
+              applyVerdict(gatewayDecision(rawShaped, { overrideMode }), 'shared-guard:gateway-restart');
               if (denyReason) break;
             }
             const browserHit = browserGuardDecision(rawShaped, { canAsk: CAN_ASK });
             if (browserHit) {
               if (browserHit.decision === 'deny') { denyReason = browserHit.reason; break; }
               if (browserHit.decision === 'ask') {
-                if (CAN_ASK) askReason ??= browserHit.reason;
+                if (CAN_ASK) setAsk(browserHit.reason, 'shared-guard:browser-or-1password');
                 else { denyReason = browserHit.reason; break; }
               }
             }
@@ -1482,18 +1602,22 @@ if (isDirect) {
                 );
                 break;
               }
-              askReason ??= gf.reason;
+              setAsk(gf.reason, 'shared-guard:guard-file');
             }
             if (assessBoundary) {
-              applyVerdict(assessBoundary(shaped, HOST, { overrideMode }));
+              applyVerdict(assessBoundary(shaped, HOST, { overrideMode }), 'shared-guard:ward-boundary');
               if (denyReason) break;
             }
           }
         }
         if (!denyReason && command) denyReason = shellWriteLeaseDecision(command, cwd, payload);
         if (denyReason) refuse(denyReason);
-        else if (askReason) askHost(askReason);
-        else allowHost(allowTag);
+        else if (askRequests.size > 1) {
+          refuse(`BLOCKED: this call needs ${askRequests.size} separate approvals (${[...askRequests.keys()].map(r => r.replace(/^(?:CONFIRM[^:]*|BLOCKED):\s*/, '').slice(0, 80)).join(' | ')}). One prompt cannot cover them all, so nothing was run. Split it into one call per gated action.`);
+        } else if (askRequests.size === 1) {
+          const [[askReason, askRuleKey]] = [...askRequests];
+          askHost(askReason, askRuleKey);
+        } else allowHost(allowTag);
       }
     }
   } catch (error) {

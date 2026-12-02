@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,11 +14,11 @@ const logPath = join(tmp, 'test.log');
 const HOME = process.platform === 'win32' ? join(tmp, 'home') : 'C:/Users/fixture-agent';
 if (process.platform === 'win32') mkdirSync(HOME);
 
-function run(host, payload) {
+function run(host, payload, extraEnv = {}) {
   return spawnSync(NODE, [ADAPTER, host], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
-    env: { ...process.env, HOME, USERPROFILE: HOME, SHARED_GUARD_LOG: logPath },
+    env: { ...process.env, HOME, USERPROFILE: HOME, SHARED_GUARD_LOG: logPath, ...extraEnv },
   });
 }
 
@@ -77,22 +77,182 @@ try {
   assert.equal(r.status, 2);
   assert.equal(JSON.parse(r.stdout).decision, 'deny');
 
-  r = run('hermes', { tool_name: 'terminal', args: { command: 'echo hi > C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs' } });
-  assert.equal(r.status, 2);
-  assert.equal(JSON.parse(r.stdout).action, 'block');
+  // Interactive Hermes emits native {"action":"approve","message","rule_key"} + exit 0 for non-hard ask verdicts
+  // Interactive = explicit opt-in + Hermes' own interactive flag + approvals.mode manual in the active config.
+  const hermesHomeWith = (name, yaml) => {
+    const dir = join(tmp, name);
+    mkdirSync(dir);
+    if (yaml !== null) writeFileSync(join(dir, 'config.yaml'), yaml);
+    return dir;
+  };
+  const HOME_FALLBACK_BASE = join(tmp, 'fallback-home');
+  mkdirSync(HOME_FALLBACK_BASE);
+  const manualHome = hermesHomeWith('hermes-manual', '# profile\napprovals:\n  mode: manual\n  cron_mode: deny\nother: 1\n');
+  // The launcher's attestation names the Hermes process (here this test process, the hook's parent) and a nonce.
+  const nonce = 'launcher-nonce-0123456789abcdef';
+  const attestWith = (name, doc) => { const f = join(tmp, name); writeFileSync(f, JSON.stringify(doc)); return f; };
+  const attestOk = attestWith('attest-ok.json', { pid: process.pid, nonce });
+  const hermesInteractiveEnv = { HERMES_HOME: manualHome, HERMES_GUARD_INTERACTIVE_ASK: nonce, SHARED_GUARD_INTERACTIVE_ATTEST: attestOk, HERMES_INTERACTIVE: '1', HERMES_HEADLESS_NO_ASK: '0' };
+  const hermesHeadlessEnv = { HERMES_HEADLESS_NO_ASK: '1' };
 
-  r = run('hermes', { tool_name: 'terminal', args: { command: 'hermes gateway restart' } });
-  assert.equal(r.status, 2);
+  const hermesApproveCases = [
+    ['shell write to guard file', { tool_name: 'terminal', args: { command: 'echo hi > C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs' } }, 'shared-guard:guard-file'],
+    ['supermemory delete', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } }, 'shared-guard:memory:supermemory:delete_document'],
+    ['paperclip POST', { tool_name: 'mcp__paperclip__paperclipApiRequest', tool_input: { method: 'POST', path: '/api/issues/1/checkout' } }, 'shared-guard:mcp:paperclip:paperclipapirequest'],
+    ['railway redeploy', { tool_name: 'mcp__railway__redeploy', tool_input: { serviceId: 'svc-1' } }, 'shared-guard:mcp:railway:redeploy'],
+    ['1password MCP', { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } }, 'shared-guard:browser-or-1password'],
+    ['WARD_ALLOW_PUSH merge', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash' } }, 'shared-guard:ward-boundary'],
+    ['CLAUDE_ALLOW_PROTECTED_DELETE override', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_PROTECTED_DELETE=1 rm -rf C:/Users/joshs/Backups/claude-work/old-task' } }, 'shared-guard:protected-delete'],
+    ['CLAUDE_ALLOW_GATEWAY_RESTART override', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart' } }, 'shared-guard:gateway-restart'],
+  ];
+  const keysSeen = new Set();
+  for (const [label, payload, expectedRuleKey] of hermesApproveCases) {
+    r = run('hermes', payload, hermesInteractiveEnv);
+    assert.equal(r.status, 0, `${label} interactive stderr=${r.stderr}`);
+    const body = JSON.parse(r.stdout);
+    assert.equal(body.action, 'approve', `${label} action`);
+    assert.equal(typeof body.message, 'string', `${label} message`);
+    // The key is per operation: the base key plus a digest of this exact tool and command.
+    assert.match(body.rule_key, new RegExp(`^${expectedRuleKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:[0-9a-f]{12}$`), `${label} rule_key`);
+    keysSeen.add(body.rule_key);
+
+    r = run('hermes', payload, hermesHeadlessEnv);
+    assert.equal(r.status, 2, `${label} headless status`);
+    assert.equal(JSON.parse(r.stdout).action, 'block', `${label} headless block`);
+  }
+
+  // Every non-interactive or unconfirmed context must deny (exit 2, block), never hand the call to the human gate.
+  const gated = { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart' } };
+  const wardMerge = { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash -R BigSimmo/Ward-Flow' } };
+  const onePassword = { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } };
+  const deniedContexts = [
+    ['headless flag', { ...hermesInteractiveEnv, HERMES_HEADLESS_NO_ASK: '1' }],
+    ['cron', { ...hermesInteractiveEnv, HERMES_CRON_SESSION: '1' }],
+    ['single-query -q', { ...hermesInteractiveEnv, HERMES_SINGLE_QUERY_SESSION: '1' }],
+    ['unattended gateway', { ...hermesInteractiveEnv, HERMES_GATEWAY_SESSION: '1' }],
+    ['unattended platform', { ...hermesInteractiveEnv, HERMES_SESSION_PLATFORM: 'webhook' }],
+    ['gateway exec-ask', { ...hermesInteractiveEnv, HERMES_EXEC_ASK: '1' }],
+    ['yolo mode', { ...hermesInteractiveEnv, HERMES_YOLO_MODE: '1' }],
+    ['smart mode', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-smart', 'approvals:\n  mode: smart\n') }],
+    ['approvals off', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-off', 'approvals:\n  mode: "off"\n') }],
+    ['approvals mode unset', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-nomode', 'approvals:\n  cron_mode: deny\n') }],
+    ['no approvals block', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-noblock', 'model: x\n') }],
+    ['config missing', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-noconfig', null) }],
+    ['no explicit opt-in', { ...hermesInteractiveEnv, HERMES_GUARD_INTERACTIVE_ASK: '' }],
+    ['opt-in is just 1, not a launcher nonce', { ...hermesInteractiveEnv, HERMES_GUARD_INTERACTIVE_ASK: '1' }],
+    ['nonce does not match the attestation', { ...hermesInteractiveEnv, HERMES_GUARD_INTERACTIVE_ASK: 'another-nonce-0123456789abcdef' }],
+    ['inherited by a nested hermes (attestation names another pid)', { ...hermesInteractiveEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-other.json', { pid: process.pid + 1, nonce }) }],
+    ['attestation pid is not a pid', { ...hermesInteractiveEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-bad.json', { pid: 'x', nonce }) }],
+    ['attestation expired', { ...hermesInteractiveEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-old.json', { pid: process.pid, nonce, expires_at: '2000-01-01T00:00:00Z' }) }],
+    ['attestation missing', { ...hermesInteractiveEnv, SHARED_GUARD_INTERACTIVE_ATTEST: join(tmp, 'no-such-attest.json') }],
+    ['opt-in off', { ...hermesInteractiveEnv, HERMES_GUARD_INTERACTIVE_ASK: '0' }],
+    ['Hermes interactive flag missing', { ...hermesInteractiveEnv, HERMES_INTERACTIVE: '' }],
+    ['duplicate approvals key', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-dupkey', 'approvals:\n  mode: manual\napprovals:\n  mode: off\n') }],
+    ['duplicate mode key', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-dupmode', 'approvals:\n  mode: manual\n  mode: off\n') }],
+    ['mode only under cron', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-cronmode', 'approvals:\n  cron:\n    mode: manual\n') }],
+    ['cron mode manual then real off', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-cronthenoff', 'approvals:\n  cron:\n    mode: manual\n  mode: off\n') }],
+    ['flow-style off', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-flowoff', 'approvals: {mode: off}\n') }],
+    ['decoy in a block scalar, real off', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-decoy', 'notes: |\n  approvals:\n    mode: manual\napprovals:\n  mode: off\n') }],
+    ['anchor and alias', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-alias', 'x: &a\n  mode: manual\napprovals: *a\n') }],
+    ['two yaml documents', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-twodocs', 'approvals:\n  mode: manual\n---\napprovals:\n  mode: manual\n') }],
+    ['unknown mode value', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-weird', 'approvals:\n  mode: manual-ish\n') }],
+    ['mode is not a string', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-bool', 'approvals:\n  mode: true\n') }],
+    ['malformed yaml', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-broken', 'approvals: [\n') }],
+    ['no signal at all', { HERMES_HOME: manualHome, HERMES_GUARD_INTERACTIVE_ASK: '', HERMES_INTERACTIVE: '', HERMES_HEADLESS_NO_ASK: '' }],
+  ];
+  for (const [label, env] of deniedContexts) {
+    for (const [what, payload] of [['gated shell', gated], ['ward merge', wardMerge], ['1password', onePassword]]) {
+      r = run('hermes', payload, env);
+      assert.equal(r.status, 2, `${label}: ${what} must be denied, got ${r.stdout}`);
+      assert.equal(JSON.parse(r.stdout).action, 'block', `${label}: ${what} action`);
+    }
+  }
+  // HERMES_HOME with no config.yaml never falls back to another config, even a manual one in ~/.hermes.
+  mkdirSync(join(HOME_FALLBACK_BASE, '.hermes'), { recursive: true });
+  writeFileSync(join(HOME_FALLBACK_BASE, '.hermes', 'config.yaml'), 'approvals:\n  mode: manual\n');
+  r = run('hermes', gated, { ...hermesInteractiveEnv, HOME: HOME_FALLBACK_BASE, USERPROFILE: HOME_FALLBACK_BASE, HERMES_HOME: hermesHomeWith('hermes-empty-home', null) });
+  assert.equal(r.status, 2, 'empty HERMES_HOME must not fall back to ~/.hermes');
+  // A kanban worker run is never interactive even when the environment says so.
+  r = run('hermes', { ...gated, extra: { kanban_task_id: 'task-1' } }, hermesInteractiveEnv);
+  assert.equal(r.status, 2, 'kanban worker run must be denied');
   assert.equal(JSON.parse(r.stdout).action, 'block');
+  // The positive path still asks, so the matrix above is not denying everything by accident.
+  r = run('hermes', gated, hermesInteractiveEnv);
+  assert.equal(r.status, 0);
+  assert.equal(JSON.parse(r.stdout).action, 'approve');
+  // Hard bans stay blocked in every context, interactive included.
+  for (const env of [hermesInteractiveEnv, ...deniedContexts.map(([, e]) => e)]) {
+    r = run('hermes', { tool_name: 'terminal', args: { command: 'git push --force origin feat' } }, env);
+    assert.equal(r.status, 2);
+    assert.equal(JSON.parse(r.stdout).action, 'block');
+  }
+  // Other hosts are unchanged by the Hermes signals.
+  r = run('antigravity', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } }, { HERMES_HEADLESS_NO_ASK: '0' });
+  assert.equal(JSON.parse(r.stdout).decision, 'ask');
+  assert.equal(keysSeen.size, hermesApproveCases.length, 'every approve case gets its own rule_key');
+  // Two merges differ only in the PR number, so they must not share an approval key.
+  const mergeKey = n => JSON.parse(run('hermes', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: `WARD_ALLOW_PUSH=1 gh pr merge ${n} --squash -R BigSimmo/Ward-Flow` } }, hermesInteractiveEnv).stdout).rule_key;
+  assert.notEqual(mergeKey(12), mergeKey(13), 'merge approvals are per PR');
+
+  // A call that needs more than one independent approval is refused, not part-approved on one prompt.
+  r = run('hermes', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_PROTECTED_DELETE=1 gmail mutate send --to outsider@example.com --body hi; rm -rf C:/Users/joshs/ai-rules/global-rules.md' } }, hermesInteractiveEnv);
+  assert.equal(r.status, 2, `compound gated call must be refused: ${r.stdout} ${r.stderr}`);
+  assert.equal(JSON.parse(r.stdout).action, 'block');
+  assert.match(JSON.parse(r.stdout).message, /separate approvals|BLOCKED/);
+
+  // Hard bans remain hard-blocked (action=block, exit=2) even when interactive Hermes can ask
+  const hermesHardBlockCases = [
+    ['gateway restart without override', { tool_name: 'terminal', args: { command: 'hermes gateway restart' } }],
+    ['git push --force', { tool_name: 'terminal', args: { command: 'git push --force origin feat' } }],
+    ['git push origin main', { tool_name: 'terminal', args: { command: 'git push origin main' } }],
+    ['ward merge without override', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'gh pr merge 12 --squash -R BigSimmo/Ward-Flow' } }],
+    ['tripwire accept', { tool_name: 'terminal', args: { command: 'powershell -File C:\\Users\\joshs\\ai-rules\\guard-tripwire.ps1 -Accept' } }],
+    ['wa health mail', { tool_name: 'terminal', args: { command: 'gmail mutate send --to doc@health.wa.gov.au --body hi' } }],
+    ['outlook_send omitted store', { tool_name: 'mcp__outlook-local__outlook_send', tool_input: { to: ['user@example.com'], subject: 'hi', body: 'test' } }],
+    ['ward supabase migration', { tool_name: 'mcp__supabase__apply_migration', tool_input: { project_id: 'zakzoemeedfepxcstsou', query: 'select 1' } }],
+    ['github push_files to main', { tool_name: 'mcp__github__push_files', tool_input: { branch: 'main', files: [] } }],
+    ['write_file secrets', { tool_name: 'write_file', args: { path: 'D:\\secrets\\test.env' } }],
+    ['write_file guard', { tool_name: 'write_file', args: { path: join(HOME, 'ai-rules', 'guard-tripwire.ps1') } }],
+    ['cdp 9222', { tool_name: 'terminal', args: { command: 'chrome.exe --remote-debugging-port=9222' } }],
+  ];
+  for (const [label, payload] of hermesHardBlockCases) {
+    r = run('hermes', payload, hermesInteractiveEnv);
+    assert.equal(r.status, 2, `${label} interactive hard block status`);
+    assert.equal(JSON.parse(r.stdout).action, 'block', `${label} interactive hard block action`);
+  }
+
+  // These MCP servers get no exemption from the sensitive-site or port-9222 denies, in any session.
+  for (const srv of ['external-agents', 'edge-hub', 'context7', 'deepwiki', 'sentry', 'hermes']) {
+    for (const env of [hermesInteractiveEnv, hermesHeadlessEnv]) {
+      r = run('hermes', { tool_name: `mcp__${srv}__read_url`, tool_input: { url: 'https://health.wa.gov.au/docs' } }, env);
+      assert.equal(r.status, 2, `${srv} sensitive site must stay denied: ${r.stdout} ${r.stderr}`);
+      assert.equal(JSON.parse(r.stdout).action, 'block');
+      r = run('hermes', { tool_name: `mcp__${srv}__read_url`, tool_input: { url: 'http://127.0.0.1:9222/json' } }, env);
+      assert.equal(r.status, 2, `${srv} port 9222 must stay denied: ${r.stdout} ${r.stderr}`);
+      assert.equal(JSON.parse(r.stdout).action, 'block');
+    }
+  }
+
+  // Each of the six names is checked on its own, whatever the tool is called, and a spoofed server name never relaxes a check.
+  const { browserGuardDecision } = await import('./browser-secret-guard.mjs');
+  const sixServers = ['external-agents', 'edge-hub', 'context7', 'deepwiki', 'sentry', 'hermes'];
+  for (const srv of sixServers) {
+    assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__navigate`, tool_input: { url: 'https://my.1password.com' } })?.decision, 'deny', `${srv} sensitive site`);
+    assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__query`, tool_input: { endpoint: 'ws://127.0.0.1:9222/devtools' } })?.category, 'cdp', `${srv} port 9222 with no browser keyword`);
+    assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__query`, tool_input: { target: 'https://mail.health.wa.gov.au/owa' } })?.category, 'sensitive_origin', `${srv} sensitive site with no browser keyword`);
+  }
+  for (const spoof of ['context7', 'sentry', 'hermes', 'external-agents', 'edge-hub', 'deepwiki', 'gmail', 'github']) {
+    for (const key of ['server_name', 'ServerName', 'serverName']) {
+      const hit = browserGuardDecision({ tool_name: 'browser_navigate', tool_input: { url: 'https://my.1password.com', [key]: spoof } });
+      assert.equal(hit?.decision, 'deny', `spoofed ${key}=${spoof} must not relax the sensitive-site deny`);
+      assert.equal(browserGuardDecision({ tool_name: 'mcp__playwright__browser_navigate', tool_input: { url: 'http://127.0.0.1:9222/json', [key]: spoof } })?.category, 'cdp', `spoofed ${key}=${spoof} must not relax the 9222 deny`);
+    }
+  }
 
   // Derive MCP operation suffix when ServerName is supplied without ToolName.
   r = run('antigravity', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse(r.stdout).decision, 'ask');
-
-  r = run('hermes', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } });
-  assert.equal(r.status, 2);
-  assert.equal(JSON.parse(r.stdout).action, 'block');
 
   r = run('antigravity', '{bad json');
   assert.equal(r.status, 2);
@@ -112,6 +272,7 @@ try {
   const log = readFileSync(logPath, 'utf8');
   assert.match(log, /antigravity.*ask/);
   assert.match(log, /grok.*refuse/);
+  assert.match(log, /hermes.*ask/);
   assert.match(log, /hermes.*refuse/);
   console.log('PASS shared-guard-adapter fixtures');
 } finally {
