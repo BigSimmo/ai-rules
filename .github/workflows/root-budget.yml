@@ -91,6 +91,8 @@ jobs:
         run: node test-overhaul-guards.mjs
       - name: Shared guard adapter fixtures
         run: node --test test-shared-guard-adapter.mjs
+      - name: Spend hold, subagent cap and sibling-module fixtures
+        run: node --test test-spend-hold.mjs
       - name: Local host setup quick smoke (when host profile present)
         shell: bash
         run: |

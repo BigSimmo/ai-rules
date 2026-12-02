@@ -22,11 +22,12 @@ const rawLeaseTtl = Number(process.env.SHARED_GUARD_LEASE_TTL_MS);
 const MAX_LEASE_TTL_MS = 180_000;
 const LEASE_TTL_MS = Number.isFinite(rawLeaseTtl) && rawLeaseTtl > 0 ? Math.min(rawLeaseTtl, MAX_LEASE_TTL_MS) : MAX_LEASE_TTL_MS;
 
+// Guard modules load only from beside this adapter. A missing module throws, so the call is refused by the
+// crash handler; there is deliberately no environment-variable or hardcoded fallback directory.
 function siblingUrl(name) {
   const local = new URL(`./${name}`, import.meta.url);
-  if (existsSync(local)) return local.href;
-  const fallbackDir = process.env.SHARED_GUARD_MODULES_DIR || 'C:/Users/joshs/ai-rules';
-  return pathToFileURL(path.join(fallbackDir, name)).href;
+  if (!existsSync(local)) throw new Error(`guard module ${name} is missing beside the adapter`);
+  return local.href;
 }
 
 function defaultLogTargets() {
@@ -1061,10 +1062,74 @@ export function cliMailCalendarDecision(command, { canAsk = false, shell = 'bash
 }
 
 const SPEND_HOLD_READONLY_CMD_RE = /^\s*(?:git\s+(?:status|diff|log|show|grep)\b[^;|&\n]*|(?:rg|grep|findstr|select-string|get-content|cat|head|tail)\b[^;|&\n]*|(?:(?:powershell|pwsh)(?:\.exe)?\s+(?:-(?:NoProfile|NoLogo|NonInteractive|ExecutionPolicy\s+\S+|WindowStyle\s+\S+)\s+)*)?(?:&\s*)?(?:-File\s+)?["']?[^"'|;&\n]*spend-circuit-breaker\.ps1["']?(?:\s+-(?:Release|DryRun|Json))+\s*)$/i;
-const PAID_API_CMD_RE = /(?:^|[\s;|&"'`\/\\])(?:bu\.py|browser[-_]?use|composio)(?:\.py|\.exe)?(?=[\s;|&"'`]|$)|https?:\/\/(?:api\.browser-use\.com|backend\.composio\.dev|api\.minimax\.io|openrouter\.ai\/api|api\.anthropic\.com\/v1\/messages|api\.openai\.com\/v1\/(?:responses|chat\/completions))/i;
 const SUBAGENT_TOOL_RE = /^(?:invoke_subagent|Agent|Task|spawn_agent|collaboration\.spawn_agent|swarm|run_workflow|subagent|delegate_task|claude_run|codex_run|grok_run|antigravity_run|openclaw_run|cloud_hermes_run|hermes_ask)$/i;
 const LOCAL_LEAF_SUBAGENT_CAP = 5;
 const CLOUD_LEAF_SUBAGENT_CAP = 3;
+const PAID_HOST_RE = /https?:\/\/(?:api\.browser-use\.com|backend\.composio\.dev|api\.minimax\.io|openrouter\.ai\/api|api\.anthropic\.com\/v1\/messages|api\.openai\.com\/v1\/(?:responses|chat\/completions))/i;
+const BROWSER_USE_STOP_URL_RE = /https?:\/\/api\.browser-use\.com\/api\/v\d+\/browsers\/[A-Za-z0-9_-]+\/?(?=[\s'"`]|$)/i;
+const HTTP_CLIENT_RE = /^(?:curl|wget|http|https|xh|iwr|irm|invoke-webrequest|invoke-restmethod)$/;
+const INTERPRETER_RE = /^(?:python[\d.]*|py|node|deno|bun|ruby|perl|uv|uvx|pipx|npx|bash|sh|zsh|pwsh|powershell|cmd)$/;
+const PAID_TOOL_NAME_RE = /^(?:bu\.py|bu|browser[-_]?use|composio)$/;
+const WRAPPER_RE = /^(?:sudo|time|env|command|nohup|call|start|exec|&)$/;
+
+// Quote-aware split on ; & | and newlines, so a '&' inside a quoted URL or JSON body cannot hide a paid call.
+function splitShellSegments(command) {
+  const segments = [];
+  let cur = '';
+  let quote = '';
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote) {
+      cur += ch;
+      if (ch === '\\' && quote === '"' && i + 1 < command.length) cur += command[++i];
+      else if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      cur += ch;
+    } else if (ch === ';' || ch === '&' || ch === '|' || ch === '\n' || ch === '\r') {
+      segments.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  segments.push(cur);
+  return segments.map(seg => seg.trim()).filter(Boolean);
+}
+
+function segmentWords(segment) {
+  return (segment.match(/"(?:[^"\\]|\\.)*"|'[^']*'|\S+/g) ?? []).map(w => w.replace(/^["']|["']$/g, ''));
+}
+
+const baseName = word => String(word).replace(/^.*[\\/]/, '').replace(/\.(?:exe|cmd|bat|ps1)$/i, '').toLowerCase();
+
+// A verified Browser Use cleanup: PATCH /browsers/{id} with {"action":"stop"} and nothing else paid in the segment.
+function isBrowserUseStopCall(segment) {
+  if (!BROWSER_USE_STOP_URL_RE.test(segment)) return false;
+  const urls = segment.match(new RegExp(PAID_HOST_RE.source, 'gi')) ?? [];
+  if (urls.length !== 1) return false;
+  if (!/(?:-X|--request|-Method)\s*=?\s*["']?PATCH\b/i.test(segment)) return false;
+  return /["']?\\?"?action\\?"?["']?\s*:\s*["']?\\?"?stop\\?"?["']?/i.test(segment) || /action=stop\b/i.test(segment);
+}
+
+// True only for a segment that actually runs a paid tool or calls a paid API. Text that merely mentions a
+// name or URL (git commit -m, echo, rg, a file path argument) is not a call.
+function isPaidCommandSegment(segment) {
+  const words = segmentWords(segment);
+  let i = 0;
+  while (i < words.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]) || WRAPPER_RE.test(baseName(words[i])))) i++;
+  if (i >= words.length) return false;
+  const first = baseName(words[i]);
+  const args = words.slice(i + 1);
+  if (HTTP_CLIENT_RE.test(first)) return PAID_HOST_RE.test(segment) && !isBrowserUseStopCall(segment);
+  if (PAID_TOOL_NAME_RE.test(first)) return !args.every(a => /^(?:-h|--help|--version|-v)$/i.test(a));
+  if (INTERPRETER_RE.test(first)) {
+    const script = args.find(a => !a.startsWith('-'));
+    if (script && PAID_TOOL_NAME_RE.test(baseName(script))) return true;
+    if (PAID_HOST_RE.test(segment) && !isBrowserUseStopCall(segment)) return true;
+  }
+  return false;
+}
 
 export function spendHoldPath() {
   return process.env.SHARED_GUARD_SPEND_HOLD_PATH || path.join(os.homedir(), 'AppData', 'Local', 'hermes', 'run', 'spend-hold.json');
@@ -1112,7 +1177,7 @@ export function isPaidToolOrApiCall(mcpPayload, rawTool, command) {
     }
   }
   if (typeof command === 'string' && command.trim() && !SPEND_HOLD_READONLY_CMD_RE.test(command)) {
-    if (PAID_API_CMD_RE.test(command)) {
+    if (splitShellSegments(command).some(isPaidCommandSegment)) {
       return 'paid tool/API shell command';
     }
   }
@@ -1128,6 +1193,9 @@ export function spendHoldDecision(mcpPayload, rawTool, command, holdPath = spend
   return `BLOCKED: ${paidTarget} refused by active spend-hold.json (${hold.reason}). Included subscriptions and local/read-only tools remain allowed.${rel}`;
 }
 
+// Best-effort check only. This hook keeps no worker lifecycle state, so it can count just what the caller
+// declares: the batch size of this call plus any active_*_subagents figure the host passes in. A single spawn
+// with no declared count looks like one worker, so this does NOT enforce a true concurrent-worker cap.
 export function subagentCapDecision(payload, rawTool) {
   const mcpName = String(rawTool ?? '');
   const baseTool = mcpName.startsWith('mcp__') ? mcpName.split('__').at(-1) : mcpName;
@@ -1157,7 +1225,7 @@ export function subagentCapDecision(payload, rawTool) {
   const totalRequested = Number.isFinite(activeVal) && activeVal >= 0 ? activeVal + batchRequested : batchRequested;
 
   if (totalRequested > cap) {
-    return `BLOCKED: subagent cap exceeded (${totalRequested} > ${cap} max concurrent ${isCloud ? 'cloud' : 'local'} leaf workers). Keep leaf fan-out <= ${cap}.`;
+    return `BLOCKED: declared subagent fan-out exceeds the cap (${totalRequested} > ${cap} ${isCloud ? 'cloud' : 'local'} leaf workers, counted from this call's declared batch size${Number.isFinite(activeVal) && activeVal >= 0 ? ' plus the declared active count' : ''}). Keep leaf fan-out <= ${cap}. This is a declared-count check, not a live worker count.`;
   }
   return null;
 }

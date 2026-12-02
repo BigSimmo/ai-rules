@@ -1,0 +1,73 @@
+// Spend-hold and subagent-cap fixtures (synthetic data only; the hold file lives in a temp dir).
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, copyFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spendHoldDecision, isPaidToolOrApiCall, subagentCapDecision } from './shared-guard-adapter.mjs';
+
+const tmp = mkdtempSync(join(tmpdir(), 'spend-hold-'));
+const hold = join(tmp, 'spend-hold.json');
+writeFileSync(hold, JSON.stringify({ active: true, reason: 'synthetic cap reached' }));
+const none = { tool_name: 'Bash' };
+const decide = command => spendHoldDecision(none, 'Bash', command, hold);
+
+try {
+  // Real paid calls are refused during a hold.
+  for (const command of [
+    'python bu.py run --task demo',
+    'browser-use open https://example.com',
+    'composio actions list',
+    'curl -X POST https://api.browser-use.com/api/v2/browsers -d \'{"timeout":5}\'',
+    'curl -sS -X PATCH https://api.browser-use.com/api/v2/browsers/abc123 -d \'{"action":"resume"}\'',
+    'curl -X PATCH https://api.browser-use.com/api/v2/browsers/abc123 -d \'{"action":"stop"}\' https://api.browser-use.com/api/v2/browsers -X POST',
+    'Invoke-RestMethod -Uri https://backend.composio.dev/api/v1/x',
+    'echo start; curl https://api.openai.com/v1/responses -d \'{}\'',
+    'curl -d \'a&b\' https://api.browser-use.com/api/v2/browsers',
+    'python -c "import requests; requests.post(\'https://api.minimax.io/v1/x\')"',
+  ]) assert.match(decide(command) ?? '', /BLOCKED/, `should block: ${command}`);
+
+  // Verified Browser Use cleanup is allowed so a running paid session can be stopped.
+  for (const command of [
+    'curl -X PATCH https://api.browser-use.com/api/v2/browsers/abc123 -H "Content-Type: application/json" -d \'{"action":"stop"}\'',
+    'curl --request PATCH "https://api.browser-use.com/api/v2/browsers/abc-123" -d "{\\"action\\":\\"stop\\"}"',
+    'Invoke-RestMethod -Method PATCH -Uri https://api.browser-use.com/api/v2/browsers/abc123 -Body \'{"action":"stop"}\'',
+  ]) assert.equal(decide(command), null, `should allow stop: ${command}`);
+
+  // Mentions of a name or URL are not calls.
+  for (const command of [
+    "git commit -m 'update browser-use docs'",
+    'echo composio is paid',
+    'rg -n "api.browser-use.com" docs',
+    'cat skills/hermes/web/browser-fallback/SKILL.md',
+    'python test_runner.py --note browser-use',
+    'ls C:/Users/fixture-agent/bu.py.bak',
+    'browser-use --help',
+  ]) assert.equal(decide(command), null, `should allow: ${command}`);
+
+  // MCP servers for paid services stay blocked, and no hold means no block.
+  assert.ok(spendHoldDecision({ tool_name: 'mcp__browser-use__run_task' }, 'mcp__browser-use__run_task', undefined, hold));
+  assert.equal(spendHoldDecision(none, 'Bash', 'python bu.py run', join(tmp, 'absent.json')), null);
+  assert.equal(isPaidToolOrApiCall(none, 'Bash', 'git status'), null);
+
+  // Subagent cap: declared counts only (documented best effort).
+  assert.match(subagentCapDecision({ tool_input: { tasks: [1, 2, 3, 4, 5, 6] } }, 'spawn_agent') ?? '', /declared subagent fan-out/);
+  assert.match(subagentCapDecision({ tool_input: { n: 2, active_local_subagents: 4 } }, 'spawn_agent') ?? '', /plus the declared active count/);
+  assert.equal(subagentCapDecision({ tool_input: {} }, 'spawn_agent'), null);
+  assert.equal(subagentCapDecision({ tool_input: { tasks: [1, 2] } }, 'spawn_agent'), null);
+  // siblingUrl fails closed: a lone adapter copy must refuse the call even if an env var points at the real modules.
+  const lone = join(tmp, 'lone');
+  mkdirSync(lone);
+  copyFileSync(fileURLToPath(new URL('./shared-guard-adapter.mjs', import.meta.url)), join(lone, 'shared-guard-adapter.mjs'));
+  const res = spawnSync(process.execPath, [join(lone, 'shared-guard-adapter.mjs'), 'antigravity'], {
+    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'echo hi' } }),
+    encoding: 'utf8',
+    env: { ...process.env, HOME: tmp, USERPROFILE: tmp, SHARED_GUARD_LOG: join(tmp, 'log'), SHARED_GUARD_MODULES_DIR: fileURLToPath(new URL('./', import.meta.url)) },
+  });
+  assert.equal(res.status, 2, `missing sibling modules must refuse: ${res.stdout} ${res.stderr}`);
+  assert.equal(JSON.parse(res.stdout).decision, 'deny');
+  console.log('PASS spend-hold fixtures');
+} finally {
+  rmSync(tmp, { recursive: true, force: true });
+}
