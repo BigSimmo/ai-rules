@@ -77,3 +77,31 @@ test('braced ${name} references keep the variable name and stay blocked', () => 
   assert.equal(decideShell('PowerShell', "$b='C:/Users/joshs/Backups/x'; Remove-Item -Recurse ${b}"), 'deny');
   assert.equal(decideShell('Bash', "b='C:/Temp/x'; rm -rf ${b}"), 'allow');
 });
+
+// 3 Dec 2026 (PR 166 follow-up): coverage for inlineCodeScriptSafe, the here-string splitter and multiline parentheses.
+test('inline node/python scripts: temp deletes pass, anything touching a protected root or hiding the target is blocked', () => {
+  const B = 'C:/Users/joshs/Backups/x';
+  assert.equal(decideShell('Bash', "node -e \"console.log(1); require('fs').rmSync('C:/Temp/x',{recursive:true})\""), 'allow');
+  assert.equal(decideShell('Bash', "python -c \"import shutil; print(1); shutil.rmtree('C:/Temp/x')\""), 'allow');
+  assert.equal(decideShell('Bash', `node -e "console.log(1); require('fs').rmSync('${B}',{recursive:true})"`), 'deny');
+  assert.equal(decideShell('Bash', `node -e "const d='${B}'; console.log(1); require('fs').rmSync(d,{recursive:true})"`), 'deny');
+  assert.equal(decideShell('Bash', `node -e "eval('1'); require('fs').rmSync('${B}',{recursive:true})"`), 'deny');
+  assert.equal(decideShell('Bash', `python -c "import shutil; print(1); shutil.rmtree('${B}')"`), 'deny');
+  assert.equal(decideShell('Bash', `python -c "import os; print(1); os.chdir('C:/Users/joshs/Backups'); import shutil; shutil.rmtree('x')"`), 'deny');
+  assert.equal(decideShell('Bash', `node -e "console.log(1)" ; rm -rf ${B}`), 'deny');
+  assert.equal(decideShell('Bash', `node -e "console.log('C:/Users/joshs/Backups'); console.log(2)"`), 'allow');
+});
+test('PowerShell here-strings do not merge a Backups copy with unrelated temp cleanup, and never hide a real delete', () => {
+  const B = 'C:/Users/joshs/Backups/x';
+  assert.equal(decideShell('PowerShell', `$s = @'\nline\n'@\nRemove-Item -Recurse ${B}`), 'deny');
+  assert.equal(decideShell('PowerShell', `$s = @'\nline\n'@\nCopy-Item C:/Temp/a.txt ${B}/a.txt\nRemove-Item -Force C:/Temp/a.txt`), 'allow');
+  assert.equal(decideShell('PowerShell', `$s = @"\n${B}\n"@\nRemove-Item -Force C:/Temp/a.txt`), 'allow');
+  assert.equal(decideShell('PowerShell', `@'\nRemove-Item ${B}\n'@ | Set-Content C:/Temp/note.txt`), 'deny');
+  assert.equal(decideShell('Bash', `python - <<'PY'\nprint(1)\nPY\nrm -rf C:/Temp/x`), 'allow');
+  assert.equal(decideShell('Bash', `python - <<'PY'\nprint(1)\nPY\nrm -rf ${B}`), 'deny');
+});
+test('a newline inside an open parenthesis keeps one multiline call together (Backups target no longer hidden)', () => {
+  assert.equal(decideShell('PowerShell', "Remove-Item -Recurse (\n  Join-Path 'C:/Users/joshs/Backups' 'x'\n)"), 'deny');
+  assert.equal(decideShell('PowerShell', "Remove-Item -Recurse (\n  Join-Path 'C:/Temp' 'x'\n)"), 'allow');
+  assert.equal(decideShell('PowerShell', "Copy-Item C:/Temp/a.txt (\n  Join-Path 'C:/Users/joshs/Backups' 'a.txt'\n)\nRemove-Item -Force C:/Temp/a.txt"), 'allow');
+});

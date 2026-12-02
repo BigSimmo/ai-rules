@@ -709,6 +709,11 @@ function splitStatements(text, shell, splitPipes = true) {
     if (quote) { if (c === quote) quote = ''; cur += c; continue; }
     if (text.startsWith('"""', i) || text.startsWith("'''", i)) { triple = text.slice(i, i + 3); cur += triple; i += 2; continue; }
     if (c === '"' || c === "'") { quote = c; cur += c; continue; }
+    // A newline inside an open unquoted parenthesis belongs to one multiline call (`Remove-Item -Recurse (\n  Join-Path
+    // 'D:/Backups' 'x'\n)`), so it must not split the statement and hide the protected path from the verb (3 Dec 2026).
+    if (c === '(') parenDepth++;
+    else if (c === ')' && parenDepth > 0) parenDepth--;
+    if (c === '\n' && parenDepth > 0) { cur += c; continue; }
     if (splitPipes ? /[;&|\n]/.test(c) : /[;&\n]/.test(c)) { flush(); continue; }
     cur += c;
   }
