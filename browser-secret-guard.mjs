@@ -113,7 +113,7 @@ const CONFIG = loadGuardConfig();
 
 const FILE_EDIT_TOOL_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|search_replace|hashline_edit|apply_patch|functions\.apply_patch)$/i;
 const SHELL_TOOL_RE = /^(?:Bash|PowerShell|exec_command|functions\.exec_command|run_command|run_shell_command|ShellTool|run_terminal_command|terminal|execute_code|process|mcp__Windows-MCP__Shell|mcp__Windows-MCP__PowerShell)$/i;
-const EXEMPT_NON_BROWSER_SERVER_RE = /^(?:supermemory|outlook[-_]?local|gmail|mail|crosswalk|paperclip|notion(?:_notion)?|github(?:-mcp-server)?|clinical[-_]?rag|gcloud[-_]?mcp|cloudflare(?:_cloudflare)?|railway[-_]?mcp)$/i;
+const EXEMPT_NON_BROWSER_SERVER_RE = /^(?:supermemory|outlook[-_]?local|gmail|mail|crosswalk|paperclip|notion(?:_notion)?|github(?:-mcp-server)?|clinical[-_]?rag|gcloud[-_]?mcp|cloudflare(?:_cloudflare)?|railway[-_]?mcp|external[-_]?agents|edge[-_]?hub|context7|deepwiki|sentry|hermes)$/i;
 const BROWSER_TOOL_OR_SERVER_RE = /(?:chrome|browser|playwright|puppeteer|devtools|browserbase|browser[-_]?use|selenium|cua|computer[-_]?use|node_repl|read_url|open_url|navigate|goto|firecrawl|web[-_]?(?:fetch|extract|scrape|crawl))/i;
 const URL_ARG_KEY_RE = /^(?:url|uri|href|target_?url|page_?url|start_?url|origin|domain|host|website|endpoint)$/i;
 const URL_OR_DOMAIN_RE = /(?:https?|wss?):\/\/([^\s/"'<>:?#]+)|(?<![@\w.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com\.au|gov\.au|org\.au|net\.au|com|org|net|ca|eu|au))\b/gi;

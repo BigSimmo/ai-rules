@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Canonical shared-guard adapter for agents whose hooks speak another dialect.
-//   node shared-guard-adapter.mjs hermes       Hermes local pre_tool_call  -> {"action":"block"} + exit 2
+//   node shared-guard-adapter.mjs hermes       Hermes local pre_tool_call  -> {"action":"block"} + exit 2 (or "approve" + exit 0)
 //   node shared-guard-adapter.mjs antigravity  Antigravity PreToolUse      -> {"decision":"deny"} + exit 2 (or "ask" + exit 0)
 //   node shared-guard-adapter.mjs grok         Grok CLI PreToolUse         -> {"decision":"deny"} + exit 2 (or "ask" + exit 0)
 //   node shared-guard-adapter.mjs gemini       Gemini CLI BeforeTool       -> {"decision":"deny"} + exit 2 / {"decision":"allow"} + exit 0 (no ask)
@@ -17,7 +17,7 @@ const HOST = ['antigravity', 'grok', 'openclaw', 'gemini', 'copilot'].includes(p
 const CRASH = 'BLOCKED: the shared safety guard failed before it could check this command, so it was refused. Nothing was run. Tell Josh the guard needs repair; do not retry, disable or bypass it.';
 const LOG_LIMIT = 512 * 1024;
 const TRIPWIRE_CONTROL_RE = /tripwire baseline or pause|guard-tripwire\.ps1\s+-(?:Accept|Init|PauseHours)/i;
-const CAN_ASK = (HOST === 'antigravity' || HOST === 'grok' || HOST === 'copilot') && process.env.HERMES_HEADLESS_NO_ASK !== '1';
+const CAN_ASK = (HOST === 'antigravity' || HOST === 'grok' || HOST === 'copilot' || HOST === 'hermes') && process.env.HERMES_HEADLESS_NO_ASK !== '1';
 const rawLeaseTtl = Number(process.env.SHARED_GUARD_LEASE_TTL_MS);
 const MAX_LEASE_TTL_MS = 180_000;
 const LEASE_TTL_MS = Number.isFinite(rawLeaseTtl) && rawLeaseTtl > 0 ? Math.min(rawLeaseTtl, MAX_LEASE_TTL_MS) : MAX_LEASE_TTL_MS;
@@ -126,11 +126,19 @@ const refuse = (message, code = 2) => {
   process.exitCode = code;
 };
 
-const askHost = reason => {
+const askHost = (reason, ruleKey = '') => {
   receipt('ask');
-  const body = HOST === 'copilot'
-    ? { permissionDecision: 'ask', permissionDecisionReason: reason }
-    : { decision: 'ask', reason };
+  let body;
+  if (HOST === 'copilot') {
+    body = { permissionDecision: 'ask', permissionDecisionReason: reason };
+  } else if (HOST === 'hermes') {
+    body = { action: 'approve', message: reason };
+    if (typeof ruleKey === 'string' && ruleKey.trim()) {
+      body.rule_key = ruleKey.trim();
+    }
+  } else {
+    body = { decision: 'ask', reason };
+  }
   process.stdout.write(JSON.stringify(body) + '\n');
   process.exitCode = 0;
 };
@@ -1080,22 +1088,32 @@ if (isDirect) {
       } else {
         let denyReason = null;
         let askReason = null;
+        let askRuleKey = '';
         let allowTag = command ? 'allow' : 'allow-mcp';
         const overrideMode = CAN_ASK ? 'ask' : 'deny';
-        const applyVerdict = verdict => {
+        const setAsk = (reason, ruleKey = '') => {
+          if (askReason === null) {
+            askReason = reason;
+            askRuleKey = ruleKey || '';
+          }
+        };
+        const applyVerdict = (verdict, ruleKey = '') => {
           if (!verdict) return;
           if (typeof verdict === 'string') {
             denyReason ??= verdict;
           } else if (verdict.decision === 'ask' && CAN_ASK) {
-            askReason ??= verdict.reason;
+            setAsk(verdict.reason, ruleKey);
           } else {
             denyReason ??= verdict.reason;
           }
         };
         const { browserGuardDecision } = await import('./browser-secret-guard.mjs');
         // Check the original MCP envelope as well as each normalised shell grammar.
-        applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }));
+        applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }), 'shared-guard:browser-or-1password');
         const mcpPayload = mcpEnvelope(payload, rawTool);
+        const mcpRuleSuffix = mcpPayload.tool_name.startsWith('mcp__')
+          ? mcpPayload.tool_name.split('__').slice(1, 3).join(':').toLowerCase()
+          : 'mcp';
         // MCP policy must run even when arguments also contain command/code/script text.
         if (!denyReason && (mcpPayload.tool_name.startsWith('mcp__') || rawTool === 'list_resources' || rawTool === 'read_resource')) {
           if (mcpPayload.tool_name.startsWith('mcp__')) {
@@ -1103,14 +1121,14 @@ if (isDirect) {
             const mail = mailDecision(mcpPayload, { refused: !CAN_ASK });
             if (mail && !(HOST === 'hermes' && !mail.hard && /^mcp__outlook[-_]?local__/i.test(mcpPayload.tool_name))) {
               if (mail.hard || !CAN_ASK) denyReason = mail.message;
-              else askReason ??= mail.message;
+              else setAsk(mail.message, `shared-guard:mail:${mcpRuleSuffix}`);
             }
             if (!denyReason) {
               const { memoryDecision } = await import('./memory-guard.mjs');
               const memory = memoryDecision(mcpPayload, { refused: !CAN_ASK });
               if (memory) {
                 if (!CAN_ASK) denyReason = memory.message;
-                else askReason ??= memory.message;
+                else setAsk(memory.message, `shared-guard:memory:${mcpRuleSuffix}`);
               }
             }
             if (!denyReason) {
@@ -1127,7 +1145,7 @@ if (isDirect) {
               }
               if (mcpHit.decision === 'deny') denyReason = mcpHit.reason;
               else if (mcpHit.decision === 'ask') {
-                if (CAN_ASK) askReason ??= mcpHit.reason;
+                if (CAN_ASK) setAsk(mcpHit.reason, `shared-guard:mcp:${mcpRuleSuffix}`);
                 else denyReason = mcpHit.reason;
               }
             }
@@ -1145,7 +1163,7 @@ if (isDirect) {
             if (!cliHit) continue;
             if (cliHit.hard || cliHit.decision === 'deny') denyReason ??= cliHit.reason;
             else if (cliHit.decision === 'ask') {
-              if (CAN_ASK) askReason ??= cliHit.reason;
+              if (CAN_ASK) setAsk(cliHit.reason, 'shared-guard:cli-mail-calendar');
               else denyReason ??= cliHit.reason;
             }
             if (denyReason) break;
@@ -1159,17 +1177,17 @@ if (isDirect) {
             if (denyReason) break;
             const shaped = { hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, cwd, session_id: String(payload.session_id ?? HOST) };
             const rawShaped = JSON.stringify(shaped);
-            applyVerdict(protectDecision(rawShaped, { overrideMode }));
+            applyVerdict(protectDecision(rawShaped, { overrideMode }), 'shared-guard:protected-delete');
             if (denyReason) break;
             if (gatewayDecision) {
-              applyVerdict(gatewayDecision(rawShaped, { overrideMode }));
+              applyVerdict(gatewayDecision(rawShaped, { overrideMode }), 'shared-guard:gateway-restart');
               if (denyReason) break;
             }
             const browserHit = browserGuardDecision(rawShaped, { canAsk: CAN_ASK });
             if (browserHit) {
               if (browserHit.decision === 'deny') { denyReason = browserHit.reason; break; }
               if (browserHit.decision === 'ask') {
-                if (CAN_ASK) askReason ??= browserHit.reason;
+                if (CAN_ASK) setAsk(browserHit.reason, 'shared-guard:browser-or-1password');
                 else { denyReason = browserHit.reason; break; }
               }
             }
@@ -1182,17 +1200,17 @@ if (isDirect) {
                 );
                 break;
               }
-              askReason ??= gf.reason;
+              setAsk(gf.reason, 'shared-guard:guard-file');
             }
             if (assessBoundary) {
-              applyVerdict(assessBoundary(shaped, HOST, { overrideMode }));
+              applyVerdict(assessBoundary(shaped, HOST, { overrideMode }), 'shared-guard:ward-boundary');
               if (denyReason) break;
             }
           }
         }
         if (!denyReason && command) denyReason = shellWriteLeaseDecision(command, cwd, payload);
         if (denyReason) refuse(denyReason);
-        else if (askReason) askHost(askReason);
+        else if (askReason) askHost(askReason, askRuleKey);
         else allowHost(allowTag);
       }
     }

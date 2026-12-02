@@ -321,6 +321,7 @@ function dirProtectedRepo(dir, identity) {
   }
   return false;
 }
+const SCOPED_GRANT_HOSTS = new Set(['codex', 'hermes', 'antigravity']);
 export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIdentity,environment=process.env,permitsRailway=()=>false,permitsSupabase=()=>false,permitsProviderRead=()=>false,overrideMode='allow'}={}) {
   if(!payload)return null;const input=boundaryInput(payload,host);if(!input)return null;
   const rawInput=payload.tool_input??payload.toolInput;
@@ -338,10 +339,10 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   }
   // Exact current-task admission uses the same trusted native-envelope callback.
   // It must independently validate the complete operation, never arbitrary commands.
-  if(host==='codex' && permitsProviderRead(payload)) return null;
+  if(SCOPED_GRANT_HOSTS.has(host) && permitsProviderRead(payload)) return null;
   if(input.tool.startsWith('mcp__')&&LIVE_TOOL.test(input.tool)) {
-    if(host==='codex'&&/supabase/i.test(input.tool)&&permitsSupabase(payload))return null;
-    if(host==='codex'&&/railway/i.test(input.tool)&&!/supabase/i.test(input.tool)&&permitsRailway(payload))return null;
+    if(SCOPED_GRANT_HOSTS.has(host)&&/supabase/i.test(input.tool)&&permitsSupabase(payload))return null;
+    if(SCOPED_GRANT_HOSTS.has(host)&&/railway/i.test(input.tool)&&!/supabase/i.test(input.tool)&&permitsRailway(payload))return null;
     if(targetsWardResource(rawInput)||ward())return PROVIDER_DENIAL;
     return null;
   }

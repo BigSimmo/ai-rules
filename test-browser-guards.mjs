@@ -87,6 +87,7 @@ function decisionFor(host, res) {
   }
   if (host === 'hermes') {
     if (out?.action === 'block') return 'deny';
+    if (out?.action === 'approve') return 'ask';
     return res.status === 0 ? 'allow' : 'error';
   }
   if (host === 'gemini' || host === 'antigravity' || host === 'grok') {
@@ -206,7 +207,7 @@ try {
       runShell: cmd => runNode(ADAPTER, ['hermes'], { tool_name: 'terminal', args: { command: cmd } }),
       runUrl: url => runNode(ADAPTER, ['hermes'], { tool_name: 'mcp__chrome-devtools-mcp__navigate_page', args: { url } }),
       run1p: () => runNode(ADAPTER, ['hermes'], { tool_name: 'mcp__1password__get_item', args: { item: 'demo' } }),
-      want1p: 'deny',
+      want1p: 'ask',
       denyStatus: 2,
     },
   ];
