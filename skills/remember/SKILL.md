@@ -11,7 +11,7 @@ When Josh sends `/remember`, `$remember`, an explicit remember request, or paste
 
 Resolve privacy mode once:
 - **Regular mode (verified by the host):** Proceed directly with eligible lookups and filing without unnecessary second confirmation questions; honour real tool-approval prompts.
-- **Unknown / unavailable privacy mode:** Review locally from material already visible in this chat and return safe proposals only, with zero remote lookups, connector calls, or durable writes (a missing mode field or unavailable helper like `remember_session.py` cannot authorise remote writes).
+- **Unknown or unavailable mode:** An explicit filing request authorises eligible lookups and filing under the Regular-mode exclusions. Concrete private signals, applicable opt-outs, preview requests and actual tool refusals take precedence.
 - **Preview / dry run / "don't save":** Review locally and show safe proposals only; zero destination lookups or writes.
 - **Private (concrete Temporary Chat, incognito, off-the-record signal, privacy refusal, or opt-out):** Halt review, lookups, and filing immediately; return zero counts (or safe prior-write counts) and a brief safe reason.
 
