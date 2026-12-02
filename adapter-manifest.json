@@ -4,8 +4,8 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "e3d42dd51fa13c00969cc24eac8640a1330442137947e9af76720f37138b2625",
-    "core_sha256": "a3ef45b197fae89c8b40a8a0aa065e749b1650b48194f28f1ba2b53d439f3fe6",
+    "sha256": "21bf18747abd54a32fff90914a2db7ede488d7cd6d7abca1140a799b70c67e63",
+    "core_sha256": "873b171dfd2ea4096e092cc834fb48124a1167f19237baf1202e71a0527a46d7",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "b8fab4c3ed9621a680c034296a0004a4416db79e77fb9a7dc94eccc6d8856d3e",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
@@ -1160,7 +1160,7 @@
     "output": "public/shared-working-rules.md",
     "approved_public_sha256": "6a6db0b3f10b2370df8a6bbdf3c64c564d1b53a05cb671644bb06167ca548233",
     "reviewed_private_sections_sha256": {
-      "core": "a3ef45b197fae89c8b40a8a0aa065e749b1650b48194f28f1ba2b53d439f3fe6",
+      "core": "873b171dfd2ea4096e092cc834fb48124a1167f19237baf1202e71a0527a46d7",
       "detail": "b8fab4c3ed9621a680c034296a0004a4416db79e77fb9a7dc94eccc6d8856d3e"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
@@ -1478,13 +1478,12 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-02T17:15:46Z",
-    "reviewed": "Add automatic josh@stoicable.com Google Drive backup rule for clean AI setup/backup ZIPs (author note, unchanged); core trimmed to fit budget; merged origin/main",
+    "utc": "2026-12-02T17:28:35Z",
+    "reviewed": "Add automatic josh@stoicable.com Google Drive backup rule for clean AI setup/backup ZIPs (author note, unchanged); backup line shortened; merged origin/main",
     "recorded_changes": [
-      "source_master.sha256: 101f05c098fd -> e3d42dd51fa1",
-      "source_master.core_sha256: 7c04ac594f7c -> a3ef45b197fa",
-      "source_master.detail_sha256: 1366f44bcfc5 -> b8fab4c3ed96",
-      "public_projection.reviewed_private_sections: {'core': '7c -> {'core': 'a3"
+      "source_master.sha256: e3d42dd51fa1 -> 21bf18747abd",
+      "source_master.core_sha256: a3ef45b197fa -> 873b171dfd2e",
+      "public_projection.reviewed_private_sections: {'core': 'a3 -> {'core': '87"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
