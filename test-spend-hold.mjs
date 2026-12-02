@@ -26,6 +26,30 @@ try {
     'echo start; curl https://api.openai.com/v1/responses -d \'{}\'',
     'curl -d \'a&b\' https://api.browser-use.com/api/v2/browsers',
     'python -c "import requests; requests.post(\'https://api.minimax.io/v1/x\')"',
+    // Wrappers, nested shells, substitutions and variable-built URLs cannot hide a paid call.
+    'timeout 30 curl -s https://api.browser-use.com/api/v2/tasks',
+    'nice -n 5 curl https://api.browser-use.com/api/v2/tasks',
+    'xargs curl https://api.browser-use.com/api/v2/tasks',
+    'env -i curl -s https://api.browser-use.com/api/v2/tasks',
+    'sudo -n curl -s https://api.browser-use.com/api/v2/tasks',
+    'ssh host curl https://api.browser-use.com/api/v2/tasks',
+    'docker run --rm curlimages/curl https://api.browser-use.com/api/v2/tasks',
+    'wsl curl https://api.browser-use.com/api/v2/tasks',
+    'cmd /c curl https://api.browser-use.com/api/v2/tasks',
+    "bash -c 'curl https://api.browser-use.com/api/v2/tasks'",
+    'powershell -c "iwr https://api.browser-use.com/api/v2/tasks"',
+    'php -r "file_get_contents(\'https://api.browser-use.com/api/v2/tasks\');"',
+    'Start-BitsTransfer https://api.browser-use.com/api/v2/tasks out.json',
+    'cat $(curl -s https://api.browser-use.com/api/v2/tasks)',
+    'cat `curl -s https://api.browser-use.com/api/v2/tasks`',
+    'echo $(curl -s https://api.browser-use.com/api/v2/tasks)',
+    'grep x <(curl -s https://api.browser-use.com/api/v2/tasks)',
+    'git log --format=%H -- $(curl https://api.browser-use.com/api/v2/tasks)',
+    'H=api.browser-use.com; curl https://$H/api/v2/tasks',
+    'curl "$TASKS_URL"',
+    'curl https://api.browser%2Duse.com/api/v2/tasks',
+    'curl -X PATCH https://api.browser-use.com/api/v2/browsers/abc/../../tasks -d \'{"action":"stop"}\'',
+    './run-it https://api.browser-use.com/api/v2/tasks',
   ]) assert.match(decide(command) ?? '', /BLOCKED/, `should block: ${command}`);
 
   // Verified Browser Use cleanup is allowed so a running paid session can be stopped.
@@ -46,6 +70,16 @@ try {
     'browser-use --help',
   ]) assert.equal(decide(command), null, `should allow: ${command}`);
 
+  // The hold file: only a clean boolean active:false releases it.
+  const holdWith = body => { const f = join(tmp, 'h.json'); writeFileSync(f, typeof body === 'string' ? body : JSON.stringify(body)); return f; };
+  const paid = 'curl https://api.browser-use.com/api/v2/tasks';
+  for (const body of [{ active: 'true' }, { active: 1 }, { active: 'false' }, { active: 0 }, {}, [], 'null', '', '{not json', 42, { active: true, expires_at: 'garbage' }]) {
+    assert.match(spendHoldDecision(none, 'Bash', paid, holdWith(body)) ?? '', /BLOCKED/, `hold ${JSON.stringify(body)} must stay active`);
+  }
+  assert.equal(spendHoldDecision(none, 'Bash', paid, holdWith({ active: false })), null);
+  assert.equal(spendHoldDecision(none, 'Bash', paid, holdWith({ active: true, expires_at: '2000-01-01T00:00:00Z' })), null);
+  assert.match(spendHoldDecision(none, 'Bash', paid, holdWith({ active: 'true', expires_at: '2000-01-01T00:00:00Z' })) ?? '', /BLOCKED/, 'expiry only releases a boolean true hold');
+
   // MCP servers for paid services stay blocked, and no hold means no block.
   assert.ok(spendHoldDecision({ tool_name: 'mcp__browser-use__run_task' }, 'mcp__browser-use__run_task', undefined, hold));
   assert.equal(spendHoldDecision(none, 'Bash', 'python bu.py run', join(tmp, 'absent.json')), null);
@@ -60,6 +94,14 @@ try {
   const cloud = {};
   subagentCapDecision({ tool_input: { target: 'cloud' } }, 'openclaw_run', cloud);
   assert.deepEqual(cloud, { tool: 'openclaw_run', scope: 'cloud', batch: 1, declaredBatch: false, active: null, total: 1, cap: 3, blocked: false });
+  // Declared sizes add up across keys; concurrency-style limits only raise the total when larger.
+  const sum = {};
+  subagentCapDecision({ tool_input: { tasks: [1, 2], num_agents: 2, subagents: 1 } }, 'spawn_agent', sum);
+  assert.equal(sum.batch, 5);
+  const lim = {};
+  subagentCapDecision({ tool_input: { n: 2, max_workers: 4, concurrency: 3 } }, 'spawn_agent', lim);
+  assert.equal(lim.batch, 4);
+  assert.match(subagentCapDecision({ tool_input: { tasks: [1, 2, 3], num_agents: 3 } }, 'spawn_agent') ?? '', /declared subagent fan-out/);
   assert.equal(subagentCapDecision({ tool_input: {} }, 'spawn_agent'), null);
   assert.equal(subagentCapDecision({ tool_input: { tasks: [1, 2] } }, 'spawn_agent'), null);
   // The adapter log line carries the real counts behind a subagent-cap block.

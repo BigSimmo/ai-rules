@@ -1067,10 +1067,14 @@ const LOCAL_LEAF_SUBAGENT_CAP = 5;
 const CLOUD_LEAF_SUBAGENT_CAP = 3;
 const PAID_HOST_RE = /https?:\/\/(?:api\.browser-use\.com|backend\.composio\.dev|api\.minimax\.io|openrouter\.ai\/api|api\.anthropic\.com\/v1\/messages|api\.openai\.com\/v1\/(?:responses|chat\/completions))/i;
 const BROWSER_USE_STOP_URL_RE = /https?:\/\/api\.browser-use\.com\/api\/v\d+\/browsers\/[A-Za-z0-9_-]+\/?(?=[\s'"`]|$)/i;
-const HTTP_CLIENT_RE = /^(?:curl|wget|http|https|xh|iwr|irm|invoke-webrequest|invoke-restmethod)$/;
-const INTERPRETER_RE = /^(?:python[\d.]*|py|node|deno|bun|ruby|perl|uv|uvx|pipx|npx|bash|sh|zsh|pwsh|powershell|cmd)$/;
+const HTTP_CLIENT_RE = /^(?:curl|wget|http|https|xh|httpie|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|bitsadmin|certutil|aria2c|lwp-request)$/;
+const INTERPRETER_RE = /^(?:python[\d.]*|py|node|nodejs|deno|bun|ruby|perl|php|lua|uv|uvx|pipx|npx|pnpm|bash|sh|zsh|dash|pwsh|powershell|cmd)$/;
 const PAID_TOOL_NAME_RE = /^(?:bu\.py|bu|browser[-_]?use|composio)$/;
-const WRAPPER_RE = /^(?:sudo|time|env|command|nohup|call|start|exec|&)$/;
+// Wrappers run the rest of their own arguments as a command. Their options vary too much to parse, so every
+// later token is also tried as the start of a command.
+const WRAPPER_RE = /^(?:sudo|doas|time|env|command|nohup|call|start|exec|timeout|nice|ionice|chrt|stdbuf|setsid|xargs|watch|ssh|scp|docker|podman|kubectl|nerdctl|wsl|runas|su|busybox|builtin|then|do|else|&)$/;
+// Only these never run what they are given, so a paid name or URL in their arguments is just a mention.
+const MENTION_ONLY_RE = /^(?:git|echo|printf|rg|grep|egrep|fgrep|findstr|select-string|get-content|cat|type|head|tail|ls|dir|wc|sort|uniq|diff|sed|awk|write-output|write-host|test|\[|true|false|pwd|cd|stat|file|which|where|man|less|more)$/;
 
 // Quote-aware split on ; & | and newlines, so a '&' inside a quoted URL or JSON body cannot hide a paid call.
 function splitShellSegments(command) {
@@ -1103,32 +1107,110 @@ function segmentWords(segment) {
 
 const baseName = word => String(word).replace(/^.*[\\/]/, '').replace(/\.(?:exe|cmd|bat|ps1)$/i, '').toLowerCase();
 
-// A verified Browser Use cleanup: PATCH /browsers/{id} with {"action":"stop"} and nothing else paid in the segment.
-function isBrowserUseStopCall(segment) {
-  if (!BROWSER_USE_STOP_URL_RE.test(segment)) return false;
-  const urls = segment.match(new RegExp(PAID_HOST_RE.source, 'gi')) ?? [];
-  if (urls.length !== 1) return false;
-  if (!/(?:-X|--request|-Method)\s*=?\s*["']?PATCH\b/i.test(segment)) return false;
-  return /["']?\\?"?action\\?"?["']?\s*:\s*["']?\\?"?stop\\?"?["']?/i.test(segment) || /action=stop\b/i.test(segment);
+// Substitution bodies: $(...) and <(...) / >(...) (balanced), and `...`. They run as commands whatever surrounds them.
+function substitutionBodies(command) {
+  const bodies = [];
+  for (let i = 0; i < command.length; i++) {
+    const two = command.slice(i, i + 2);
+    if (two === '$(' || two === '<(' || two === '>(') {
+      let depth = 1;
+      let j = i + 2;
+      for (; j < command.length && depth > 0; j++) {
+        if (command[j] === '(') depth++;
+        else if (command[j] === ')') depth--;
+      }
+      bodies.push(command.slice(i + 2, depth === 0 ? j - 1 : j));
+    } else if (command[i] === '`') {
+      const end = command.indexOf('`', i + 1);
+      bodies.push(command.slice(i + 1, end < 0 ? command.length : end));
+      if (end < 0) break;
+      i = end;
+    }
+  }
+  return bodies;
 }
 
-// True only for a segment that actually runs a paid tool or calls a paid API. Text that merely mentions a
-// name or URL (git commit -m, echo, rg, a file path argument) is not a call.
-function isPaidCommandSegment(segment) {
-  const words = segmentWords(segment);
+const hasSubstitution = command => /\$\(|<\(|>\(|`/.test(command);
+
+function decodeUrlish(text) {
+  try { return decodeURIComponent(text); } catch { return text; }
+}
+
+// Expand $VAR, ${VAR} and %VAR% from assignments made earlier in the same command; report anything left unresolved.
+function expandVariables(segments) {
+  const vars = new Map();
+  const out = [];
+  for (const seg of segments) {
+    const assign = /^(?:export\s+|set\s+|\$env:)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(seg);
+    if (assign && !/\s/.test(assign[1])) {
+      const value = assign[2].trim().replace(/^["']|["']$/g, '');
+      vars.set(assign[1], value);
+      out.push(seg);
+      continue;
+    }
+    out.push(seg.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)|%([A-Za-z_][A-Za-z0-9_]*)%/g, (m, a1, a2, a3) => vars.get(a1 ?? a2 ?? a3) ?? m));
+  }
+  return out;
+}
+
+const PAID_URL_PRESENT_RE = new RegExp(PAID_HOST_RE.source, 'i');
+const UNRESOLVED_VAR_RE = /\$\{?[A-Za-z_]|%[A-Za-z_][A-Za-z0-9_]*%|\$env:/;
+
+// A verified Browser Use cleanup: PATCH /browsers/{id} with {"action":"stop"} and nothing else paid in the segment.
+function isBrowserUseStopCall(segment) {
+  const text = decodeUrlish(segment);
+  if (!BROWSER_USE_STOP_URL_RE.test(text)) return false;
+  const urls = text.match(new RegExp(PAID_HOST_RE.source, 'gi')) ?? [];
+  if (urls.length !== 1) return false;
+  if (/\$|%[A-Za-z_]/.test(text.replace(/\$\{?[A-Za-z_]*$/, ''))) return false;
+  if (!/(?:-X|--request|-Method)\s*=?\s*["']?PATCH\b/i.test(text)) return false;
+  return /["']?\\?"?action\\?"?["']?\s*:\s*["']?\\?"?stop\\?"?["']?/i.test(text) || /action=stop\b/i.test(text);
+}
+
+function isPaidWords(words, depth) {
+  if (depth > 6 || words.length === 0) return false;
   let i = 0;
-  while (i < words.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]) || WRAPPER_RE.test(baseName(words[i])))) i++;
+  while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i])) i++;
   if (i >= words.length) return false;
   const first = baseName(words[i]);
-  const args = words.slice(i + 1);
-  if (HTTP_CLIENT_RE.test(first)) return PAID_HOST_RE.test(segment) && !isBrowserUseStopCall(segment);
-  if (PAID_TOOL_NAME_RE.test(first)) return !args.every(a => /^(?:-h|--help|--version|-v)$/i.test(a));
-  if (INTERPRETER_RE.test(first)) {
-    const script = args.find(a => !a.startsWith('-'));
-    if (script && PAID_TOOL_NAME_RE.test(baseName(script))) return true;
-    if (PAID_HOST_RE.test(segment) && !isBrowserUseStopCall(segment)) return true;
+  const rest = words.slice(i + 1);
+  const text = words.slice(i).join(' ');
+  const decoded = decodeUrlish(text);
+  if (MENTION_ONLY_RE.test(first)) return false;
+  if (PAID_TOOL_NAME_RE.test(first)) return !rest.every(a => /^(?:-h|--help|--version|-v)$/i.test(a));
+  if (HTTP_CLIENT_RE.test(first)) {
+    if (isBrowserUseStopCall(text)) return false;
+    // A paid URL, or a URL we cannot resolve (built from a variable), is treated as paid while a hold is active.
+    return PAID_URL_PRESENT_RE.test(decoded) || UNRESOLVED_VAR_RE.test(text) || /^(?:https?:\/\/)?[^\s]*\$/.test(rest.join(' '));
   }
-  return false;
+  if (WRAPPER_RE.test(first)) {
+    for (let k = i + 1; k < words.length && k < i + 12; k++) {
+      if (isPaidWords(words.slice(k), depth + 1)) return true;
+    }
+    return false;
+  }
+  if (INTERPRETER_RE.test(first)) {
+    const script = rest.find(a => !a.startsWith('-') && !/^\//.test(a) || /\.(?:py|mjs|js|ps1|sh|php|rb|pl)$/i.test(a));
+    if (script && PAID_TOOL_NAME_RE.test(baseName(script))) return true;
+    // Inline code: any command string handed to a shell is analysed as a command too.
+    if (/^(?:bash|sh|zsh|dash|pwsh|powershell|cmd)$/.test(first)) {
+      const codeIdx = rest.findIndex(a => /^(?:-c|-command|-encodedcommand|\/c|\/k)$/i.test(a));
+      if (codeIdx >= 0 && isPaidCommand(rest.slice(codeIdx + 1).join(' '), depth + 1)) return true;
+    }
+    if (PAID_URL_PRESENT_RE.test(decoded)) return !isBrowserUseStopCall(text);
+    return false;
+  }
+  // Unknown program: a paid URL in its arguments is treated as a call.
+  return PAID_URL_PRESENT_RE.test(decoded) && !isBrowserUseStopCall(text);
+}
+
+function isPaidCommand(command, depth = 0) {
+  if (typeof command !== 'string' || !command.trim() || depth > 6) return false;
+  for (const body of substitutionBodies(command)) {
+    if (isPaidCommand(body, depth + 1)) return true;
+  }
+  const segments = expandVariables(splitShellSegments(command));
+  return segments.some(seg => isPaidWords(segmentWords(seg), depth));
 }
 
 export function spendHoldPath() {
@@ -1149,9 +1231,12 @@ export function readActiveSpendHold(holdPath = spendHoldPath()) {
   } catch {
     return { active: true, reason: 'invalid JSON in spend-hold.json (fail-closed)' };
   }
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc) || doc.active !== true) return null;
+  // Only a clean boolean active:false releases the hold. Anything else (true, "true", 1, a missing key, an array,
+  // a non-object) keeps it active, so a malformed or hand-edited file can never switch the guard off.
+  if (doc && typeof doc === 'object' && !Array.isArray(doc) && doc.active === false) return null;
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return { active: true, reason: 'spend-hold.json is not a JSON object (fail-closed)' };
   const expRaw = typeof doc.expires_at === 'string' ? doc.expires_at.trim() : '';
-  if (expRaw) {
+  if (expRaw && doc.active === true) {
     const expMs = Date.parse(expRaw);
     if (Number.isFinite(expMs) && Date.now() >= expMs) return null;
   }
@@ -1176,8 +1261,9 @@ export function isPaidToolOrApiCall(mcpPayload, rawTool, command) {
       return `Crosswalk paid/mutating MCP tool '${mcpName}'`;
     }
   }
-  if (typeof command === 'string' && command.trim() && !SPEND_HOLD_READONLY_CMD_RE.test(command)) {
-    if (splitShellSegments(command).some(isPaidCommandSegment)) {
+  // A command with a substitution is never read-only: whatever is inside runs as a command of its own.
+  if (typeof command === 'string' && command.trim() && (hasSubstitution(command) || !SPEND_HOLD_READONLY_CMD_RE.test(command))) {
+    if (isPaidCommand(command)) {
       return 'paid tool/API shell command';
     }
   }
@@ -1209,14 +1295,23 @@ export function subagentCapDecision(payload, rawTool, details = null) {
     || input.cloud === true;
   const cap = isCloud ? CLOUD_LEAF_SUBAGENT_CAP : LOCAL_LEAF_SUBAGENT_CAP;
 
-  const counts = [];
-  for (const key of ['tasks', 'agents', 'workers']) {
-    if (Array.isArray(input[key])) counts.push(input[key].length);
+  // Declared sizes add up: every list is its own batch, and so is every explicit count. Concurrency-style limits
+  // describe the same workers rather than extra ones, so they only raise the total if they exceed it.
+  let declared = 0;
+  let haveDeclared = false;
+  for (const key of ['tasks', 'agents', 'workers', 'subagents']) {
+    if (Array.isArray(input[key])) { declared += input[key].length; haveDeclared = true; }
   }
-  for (const key of ['n', 'count', 'concurrency', 'max_concurrency', 'max_concurrent']) {
+  for (const key of ['n', 'count', 'num_agents', 'subagents']) {
     const val = Number(input[key]);
-    if (Number.isFinite(val) && val > 0) counts.push(val);
+    if (!Array.isArray(input[key]) && Number.isFinite(val) && val > 0) { declared += val; haveDeclared = true; }
   }
+  let limitHint = 0;
+  for (const key of ['concurrency', 'max_concurrency', 'max_concurrent', 'max_workers']) {
+    const val = Number(input[key]);
+    if (Number.isFinite(val) && val > 0) { limitHint = Math.max(limitHint, val); haveDeclared = true; }
+  }
+  const counts = haveDeclared ? [Math.max(declared, limitHint)] : [];
   const activeField = isCloud
     ? (input.active_cloud_subagents ?? payload.active_cloud_subagents ?? input.active_subagents ?? payload.active_subagents)
     : (input.active_local_subagents ?? payload.active_local_subagents ?? input.active_subagents ?? payload.active_subagents);
