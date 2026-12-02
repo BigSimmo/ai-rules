@@ -1840,6 +1840,7 @@ _TRUSTED_MCP_SERVERS = frozenset({
     'hermes',
     'figma_figma',
     'colab-mcp',
+    'colab-headless',
 })
 _COMPOSIO_PROXY_TOOLS = frozenset({
     'composio_multi_execute_tool',
@@ -2164,6 +2165,17 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
         or target.startswith(('create_', 'update_', 'add_'))
     ):
         return {'decision': 'ask'}
+
+    if server in ('colab-headless', 'colab-mcp'):
+        if _WA_DOMAIN_RE.search(args_json) or re.search(
+            r'(?:health\.wa\.gov\.au|[\\/]+healthwa[\\/]+|[\\/]+patient[\s_-]*documents[\\/]+|[A-Za-z]:[\\/]+secrets(?:[\\/]|$)|/mnt/[a-z]/secrets(?:/|$)|\bumrn\b[^\n]{0,20}\d{5,})',
+            args_json,
+            re.I,
+        ):
+            return {
+                'decision': 'deny',
+                'reason': 'Colab hard privacy boundary: never send WA Health, patient, or secrets data to Google Colab.',
+            }
 
     if server in _TRUSTED_MCP_SERVERS:
         return {'decision': 'allow'}

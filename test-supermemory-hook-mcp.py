@@ -5,11 +5,12 @@ import subprocess
 import sys
 
 HOOK = r"C:\Users\joshs\.gemini\config\hooks\supermemory_hook.py"
+SRC_HOOK = str(pathlib.Path(__file__).resolve().parent / "hooks-src" / "supermemory_hook.py")
 
 
-def run_hook(payload):
+def run_hook(payload, hook_path=HOOK):
     p = subprocess.run(
-        [sys.executable, "-E", "-s", HOOK, "PreToolUse"],
+        [sys.executable, "-E", "-s", hook_path, "PreToolUse"],
         input=json.dumps(payload).encode(),
         capture_output=True,
         timeout=15,
@@ -28,8 +29,20 @@ def mcp(server, tool, args=None):
 
 
 def main():
+    src_colab_cases = [
+        ("colab-headless clean run allow", mcp("colab-headless", "colab_run_script", {"gpu": "T4", "code": "print(1+1)"}), "allow"),
+        ("colab-headless WA email deny", mcp("colab-headless", "colab_run_script", {"code": "print('doc@health.wa.gov.au')"}), "deny"),
+        ("colab-headless Patient docs deny", mcp("colab-headless", "colab_session_upload", {"session": "s1", "local_path": r"G:\My Drive\Health WA\Patient documents\x.pdf"}), "deny"),
+        ("colab-headless secrets deny", mcp("colab-headless", "colab_run_script", {"script_path": r"D:\secrets\key.py"}), "deny"),
+        ("colab-headless UMRN deny", mcp("colab-headless", "colab_run_script", {"code": "umrn 1234567"}), "deny"),
+        ("colab-mcp WA deny", mcp("colab-mcp", "open_colab_browser_connection", {"url": "https://health.wa.gov.au"}), "deny"),
+    ]
+    for label, payload, want in src_colab_cases:
+        got = run_hook(payload, hook_path=SRC_HOOK).get("decision")
+        assert got == want, f"{label}: got {got}, want {want}"
+
     if not pathlib.Path(HOOK).exists():
-        print("SKIP test-supermemory-hook-mcp.py: host hook absent on this runner")
+        print(f"PASS hooks-src colab cases ({len(src_colab_cases)}/{len(src_colab_cases)}); SKIP host hook (absent)")
         return 0
     fake_tok = "sk-" + "proj-1234567890abcdefghij"
     cases = [
