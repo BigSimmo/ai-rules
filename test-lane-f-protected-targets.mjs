@@ -15,3 +15,38 @@ test('listing them and look-alike names stay allowed', () => {
   for (const c of ['ls D:/Backups', 'cat "D:/Ward Flow/readme.txt"', 'rm -rf D:/Backups2-old', 'rm -rf D:/Temp/claude/x'])
     assert.equal(decide(c), 'allow', c);
 });
+test('reading/copying into Backups alongside temp-path cleanup stays allowed while real Backups deletes stay blocked', () => {
+  const psBackupAndTempCleanup = [
+    "$backup = 'C:/Users/joshs/Backups/claude-work/test-stage'",
+    "$tmp = Join-Path ([IO.Path]::GetTempPath()) 'stage.tmp'",
+    "[IO.File]::Copy('C:/Temp/src.txt', (Join-Path $backup 'src.txt'), $true)",
+    'Remove-Item -LiteralPath $tmp -Force',
+  ].join('\n');
+  assert.equal(protectDecision(JSON.stringify({ tool_name: 'PowerShell', tool_input: { command: psBackupAndTempCleanup }, cwd: 'C:/Temp' })), null);
+
+  const psHeredocBackupAndRemoteCleanup = [
+    "@'",
+    "root = Path('C:/Users/joshs/Backups/claude-work/stage')",
+    "with (root / 'deploy.sh').open('xb') as f: pass",
+    "script = '''",
+    "fs.unlinkSync('/tmp/remote.tmp');",
+    "fs.rmdirSync('/tmp/empty');",
+    "'''",
+    "'@ | python -B -",
+  ].join('\n');
+  assert.equal(protectDecision(JSON.stringify({ tool_name: 'exec_command', tool_input: { command: psHeredocBackupAndRemoteCleanup }, cwd: 'C:/Temp' })), null);
+
+  const inlineNodeCopyAndTempUnlink = 'node -e "fs.copyFileSync(\'a.txt\', \'C:/Users/joshs/Backups/a.txt\'); fs.unlinkSync(\'C:/Temp/a.tmp\')"';
+  assert.equal(decide(inlineNodeCopyAndTempUnlink), 'allow');
+
+  // Real Backups deletions, obfuscations, and variable smuggling stay blocked.
+  for (const bad of [
+    'node -e "const p=\'C:/Users/joshs/Backups/x\'; fs.rmSync(p)"',
+    "$b = 'C:/Users/joshs/Backups/x'; Remove-Item -LiteralPath $b -Recurse",
+    "$b = Join-Path 'C:/Users/joshs/Backups' 'x'; Remove-Item -LiteralPath $b -Recurse",
+    "cat <<'EOF'\nrm -rf C:/Users/joshs/Backups/x\nEOF",
+    'rm -rf C:\\Users\\joshs\\Back`ups\\x',
+  ]) {
+    assert.ok(protectDecision(JSON.stringify({ tool_name: 'PowerShell', tool_input: { command: bad }, cwd: 'C:/Temp' })), bad);
+  }
+});

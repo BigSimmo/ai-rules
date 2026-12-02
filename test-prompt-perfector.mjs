@@ -50,8 +50,8 @@ try {
       }
     });
 
-    // Codex
-    const codexOut = await handleEvent('codex', JSON.stringify({ prompt: c.prompt }));
+    // Codex (stateless skipDedupe for fixture sweep)
+    const codexOut = await handleEvent('codex', JSON.stringify({ prompt: c.prompt }), { skipDedupe: true });
     check(() => {
       if (c.expect_trigger) {
         assert.equal(codexOut?.hookSpecificOutput?.hookEventName, 'UserPromptSubmit', `${c.id} codex event`);
@@ -150,6 +150,24 @@ try {
     assert.ok(rawState.includes('lastPromptHash'));
   });
 
+  // 3b. Codex deduplication using session_id / thread_id / default
+  const cxSid1 = await handleEvent('codex', JSON.stringify({ session_id: 'codex-sess-1', prompt: c01Prompt }));
+  const cxSid2 = await handleEvent('codex', JSON.stringify({ session_id: 'codex-sess-1', prompt: c01Prompt }));
+  const cxSid3 = await handleEvent('codex', JSON.stringify({ session_id: 'codex-sess-1', prompt: c02Prompt }));
+  const cxThread1 = await handleEvent('codex', JSON.stringify({ thread_id: 'codex-thread-1', prompt: c01Prompt }));
+  const cxThread2 = await handleEvent('codex', JSON.stringify({ thread_id: 'codex-thread-1', prompt: c01Prompt }));
+  const cxDef1 = await handleEvent('codex', JSON.stringify({ prompt: c02Prompt }));
+  const cxDef2 = await handleEvent('codex', JSON.stringify({ prompt: c02Prompt }));
+  check(() => {
+    assert.ok(cxSid1?.hookSpecificOutput?.additionalContext?.includes('<prompt-perfection-protocol'));
+    assert.equal(cxSid2, null, 'Same prompt in same Codex session_id must dedupe to null');
+    assert.ok(cxSid3?.hookSpecificOutput?.additionalContext?.includes('<prompt-perfection-protocol'));
+    assert.ok(cxThread1?.hookSpecificOutput?.additionalContext?.includes('<prompt-perfection-protocol'));
+    assert.equal(cxThread2, null, 'Same prompt in same Codex thread_id must dedupe to null');
+    assert.ok(cxDef1?.hookSpecificOutput?.additionalContext?.includes('<prompt-perfection-protocol'));
+    assert.equal(cxDef2, null, 'Same prompt in Codex default session must dedupe to null');
+  });
+
   // 4. Malformed & oversized inputs fail open
   const badAgy = await handleEvent('antigravity', '{bad json');
   const badClaude = await handleEvent('claude', '{bad json');
@@ -166,7 +184,7 @@ try {
   // 5. Real CLI subprocess execution across all 3 active hosts
   for (const [host, payload] of [
     ['antigravity', { conversationId: 'cli-sub-1', lastUserInput: c01Prompt }],
-    ['codex', { prompt: c01Prompt }],
+    ['codex', { session_id: 'cli-sub-codex', prompt: c01Prompt }],
     ['claude', { prompt: c01Prompt }],
   ]) {
     const stdout = execFileSync(process.execPath, [hookScript, host], {

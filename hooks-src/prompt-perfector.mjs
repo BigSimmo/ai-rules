@@ -284,10 +284,12 @@ export async function handleEvent(host, raw, options = {}) {
   if (!gate.trigger) {
     return formatHostOutput(normalizedHost, null);
   }
-  if (normalizedHost === 'antigravity' && !options.skipDedupe) {
-    const convId = payload.conversationId || 'default';
+  if ((normalizedHost === 'antigravity' || normalizedHost === 'codex') && !options.skipDedupe) {
+    const convId = normalizedHost === 'codex'
+      ? `codex-${payload.session_id || payload.thread_id || 'default'}`
+      : (payload.conversationId || 'default');
     if (await checkAndUpdateAntigravityDedupe(convId, text)) {
-      return {};
+      return formatHostOutput(normalizedHost, null);
     }
   }
   const gaps = analyzePromptGaps(gate.body || text);

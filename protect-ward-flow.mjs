@@ -656,18 +656,55 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
 // ---- Statement-level protected-root check (21 Nov 2026, lane B) ----------------------------------
 // A statement ends at ; & | or a newline outside quotes. Parentheses and braces do NOT end it, so
 // `Remove-Item -Path (Join-Path C:/Users/joshs/Backups x)` is still one statement and still blocked.
-function statements(text, shell) {
-  const out = []; let cur = '', quote = '';
+// PowerShell here-strings (@'...'@ / @"..."@) and triple-quoted Python/JS blocks split on newlines
+// so reading/copying into Backups on one line never merges with an unrelated temp-file cleanup later.
+function splitStatements(text, shell, splitPipes = true) {
+  const out = []; let cur = '', quote = '', triple = '', hereEnd = '';
+  const flush = () => { if (cur.trim()) out.push(cur); cur = ''; };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
+    if (hereEnd) {
+      if ((i === 0 || text[i - 1] === '\n') && text.startsWith(hereEnd, i) &&
+          (i + 2 === text.length || /[\s;|&]/.test(text[i + 2]))) {
+        flush(); hereEnd = ''; quote = ''; triple = ''; i++; continue;
+      }
+      if (c === '\n') { flush(); quote = ''; continue; }
+      if (!triple && (text.startsWith('"""', i) || text.startsWith("'''", i)) && !quote) {
+        triple = text.slice(i, i + 3); cur += triple; i += 2; continue;
+      }
+      if (triple) {
+        if (text.startsWith(triple, i)) { cur += triple; triple = ''; i += 2; continue; }
+        cur += c; continue;
+      }
+      if ((shell === 'powershell' && c === '`') || (shell !== 'powershell' && c === '\\' && quote !== "'")) {
+        cur += c + (text[i + 1] ?? ''); i++; continue;
+      }
+      if (quote) { if (c === quote) quote = ''; cur += c; continue; }
+      if (c === '"' || c === "'") { quote = c; cur += c; continue; }
+      if (splitPipes ? /[;&|]/.test(c) : /[;&]/.test(c)) { flush(); continue; }
+      cur += c; continue;
+    }
+    if (shell === 'powershell' && !quote && !triple && c === '@' && (text[i + 1] === "'" || text[i + 1] === '"') &&
+        (text[i + 2] === '\n' || (text[i + 2] === '\r' && text[i + 3] === '\n'))) {
+      flush(); hereEnd = text[i + 1] + '@'; i += text[i + 2] === '\r' ? 3 : 2; continue;
+    }
+    if (triple) {
+      if (c === '\n') { flush(); continue; }
+      if (text.startsWith(triple, i)) { cur += triple; triple = ''; i += 2; continue; }
+      cur += c; continue;
+    }
     if ((shell === 'powershell' && c === '`') || (shell !== 'powershell' && c === '\\' && quote !== "'")) { cur += c + (text[i + 1] ?? ''); i++; continue; }
     if (quote) { if (c === quote) quote = ''; cur += c; continue; }
+    if (text.startsWith('"""', i) || text.startsWith("'''", i)) { triple = text.slice(i, i + 3); cur += triple; i += 2; continue; }
     if (c === '"' || c === "'") { quote = c; cur += c; continue; }
-    if (/[;&|\n]/.test(c)) { if (cur.trim()) out.push(cur); cur = ''; continue; }
+    if (splitPipes ? /[;&|\n]/.test(c) : /[;&\n]/.test(c)) { flush(); continue; }
     cur += c;
   }
-  if (cur.trim()) out.push(cur);
+  flush();
   return out;
+}
+function statements(text, shell) {
+  return splitStatements(text, shell, true);
 }
 // Programs that only read or search. A delete or move word in their arguments is a pattern or a file
 // name, not an action (`Select-String -Path C:/Users/joshs/Backups/x -Pattern rm`).
@@ -739,6 +776,37 @@ export function moveWithinProtected(program, args, cwd) {
   }
   return true;
 }
+const INLINE_CODE_RUNNERS = new Set(['node', 'deno', 'bun', 'python', 'python3', 'py', 'bash', 'sh', 'zsh', 'powershell', 'pwsh']);
+function inlineCodeScriptSafe(stmt, seg, shell) {
+  if (!INLINE_CODE_RUNNERS.has(seg.program)) return false;
+  const flagIdx = seg.args.findIndex(a => /^-(?:e|c|command)$/i.test(a));
+  if (flagIdx < 0) return false;
+  const code = seg.args[flagIdx + 1];
+  if (typeof code !== 'string' || !code.includes(';') && !code.includes('\n')) return false;
+  // If anything outside the inline script string names a protected root or destructive verb, keep blocking.
+  const outside = stmt.replace(code, '');
+  if (PROTECTED.test(outside) && DESTRUCTIVE.test(outside)) return false;
+  if (/\b(?:eval|exec|Function|Invoke-Expression|iex)\b/i.test(code)) return false;
+  const subShell = ['powershell', 'pwsh'].includes(seg.program) ? 'powershell' : 'bash';
+  const protectedVars = new Set();
+  for (const sub of statements(code, subShell)) {
+    const normal = sub.replace(GIT_OPTIONS, 'git ');
+    const subAssign = /^(?:\s*(?:const|let|var|export|local|declare|set)\s+)?(?:\$env:|\$)?([A-Za-z_]\w*)\s*=(?!=)([\s\S]*)$/i.exec(sub.trim());
+    if (subAssign) {
+      const varName = subAssign[1].toLowerCase();
+      const rhs = subAssign[2];
+      const rhsHasProtected = PROTECTED.test(rhs) || [...rhs.matchAll(/\b([A-Za-z_]\w*)\b/g)].some(m => protectedVars.has(m[1].toLowerCase()));
+      if (rhsHasProtected) protectedVars.add(varName);
+    }
+    if (DESTRUCTIVE.test(sub) || DESTRUCTIVE.test(normal)) {
+      if (PROTECTED.test(sub)) return false;
+      const subSegs = segments(sub, subShell).map(programOf).filter(Boolean);
+      if (subSegs.length && subSegs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;
+      if ([...sub.matchAll(/\b([A-Za-z_]\w*)\b/g)].some(m => protectedVars.has(m[1].toLowerCase()))) return false;
+    }
+  }
+  return true;
+}
 function namedProtectedDecision(text, shell, cwd) {
   for (const stmt of statements(text, shell)) {
     const normal = stmt.replace(GIT_OPTIONS, 'git ');
@@ -746,6 +814,7 @@ function namedProtectedDecision(text, shell, cwd) {
     const segs = segments(stmt, shell).map(programOf).filter(Boolean);
     if (segs.length && segs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;
     if (segs.length === 1 && moveWithinProtected(segs[0].program, segs[0].args, cwd)) continue;
+    if (segs.length === 1 && inlineCodeScriptSafe(stmt, segs[0], shell)) continue;
     return true;
   }
   return false;
@@ -984,17 +1053,7 @@ const CD = new Set(['cd', 'set-location', 'sl', 'pushd', 'chdir', 'push-location
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'powershell', 'pwsh', 'cmd']);
 
 function statementChunks(text, shell) {
-  const out = []; let cur = '', quote = '';
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if ((shell === 'powershell' && c === '`') || (shell !== 'powershell' && c === '\\' && quote !== "'")) { cur += c + (text[i + 1] ?? ''); i++; continue; }
-    if (quote) { if (c === quote) quote = ''; cur += c; continue; }
-    if (c === '"' || c === "'") { quote = c; cur += c; continue; }
-    if (/[;&\n]/.test(c)) { if (cur.trim()) out.push(cur); cur = ''; continue; }
-    cur += c;
-  }
-  if (cur.trim()) out.push(cur);
-  return out;
+  return splitStatements(text, shell, false);
 }
 
 function structuralDecision(text, base, shell, depth) {
@@ -1005,21 +1064,63 @@ function structuralDecision(text, base, shell, depth) {
     if (!CODE_DELETE.test(line)) continue;
     // 22 Nov 2026 (lane B): a code-delete word inside a search or read (`Select-String -Pattern "rmtree"`)
     // is text, not code. Only statements that are not wholly read-only programs are scanned.
-    const live = statements(line, shell).filter(stmt => CODE_DELETE.test(stmt) && !segments(stmt, shell).map(programOf).filter(Boolean).every(s => READ_ONLY.has(s.program)));
+    const live = statements(line, shell).filter(stmt => {
+      if (!CODE_DELETE.test(stmt)) return false;
+      const segs = segments(stmt, shell).map(programOf).filter(Boolean);
+      if (segs.length && segs.every(s => READ_ONLY.has(s.program))) return false;
+      if (segs.length === 1 && inlineCodeScriptSafe(stmt, segs[0], shell)) return false;
+      return true;
+    });
     for (const stmt of live) for (const candidate of stmt.match(EMBEDDED_PATH) ?? []) { const deny = targetDecision(candidate, base); if (deny) return deny; }
   }
   let cwd = base, pipeline = [];
-  const assignPaths = [];
+  const assignedVars = new Map();
+  const unscopedAssignPaths = [];
   const loopStack = [];
   for (const stmt of statementChunks(text, shell)) {
     const trimmedStmt = stmt.trim();
     const stmtPaths = stmt.match(EMBEDDED_PATH) ?? [];
     const opensLoop = /^(?:for|foreach|while|until)\b|\|\s*(?:for|foreach|while|until)\b/i.test(trimmedStmt);
     const closesLoop = /^(?:done(?=$|\s)|\}\s*$)/i.test(trimmedStmt);
+    const assignText = trimmedStmt.replace(/^(?:(?:for|foreach|while|until|if)\b[^{]*|\s*(?:try|else|finally)\s*)\{\s*/i, '');
+    const assignMatch = /^(?:(?:export|local|declare|readonly|typeset|set)\s+)?(?:\$env:|\$)?([A-Za-z_]\w*)\s*=(?!=)([\s\S]*)$/i.exec(assignText);
     if (opensLoop && !closesLoop) {
-      loopStack.push(stmtPaths);
-    } else if (/^(?:(?:export|local|declare|readonly|typeset|set)\s+)?(?:\$env:|\$)?[A-Za-z_]\w*\s*=[^=]/i.test(trimmedStmt)) {
-      assignPaths.push(...stmtPaths);
+      const loopHeader = trimmedStmt.split(/\{|\bdo\b/i, 1)[0];
+      loopStack.push(loopHeader.match(EMBEDDED_PATH) ?? []);
+    }
+    if ((!opensLoop || trimmedStmt.includes('{')) && assignMatch) {
+      const varName = assignMatch[1].toLowerCase();
+      const rhs = assignMatch[2];
+      const rhsRefs = [...rhs.matchAll(/(?:\$env:|\$\{?|\b%)([A-Za-z_]\w*)/gi)].map(m => m[1].toLowerCase());
+      const rhsIdRefs = CODE_DELETE.test(text) ? [...rhs.matchAll(/\b([A-Za-z_]\w*)\b/g)].map(m => m[1].toLowerCase()) : [];
+      let combined = [...new Set([...stmtPaths, ...[...rhsRefs, ...rhsIdRefs].flatMap(v => assignedVars.get(v) ?? [])])];
+      // Joining a non-empty child subpath onto a non-protected parent (e.g. Join-Path 'C:/Users/joshs' "$rel/SKILL.md"
+      // or Join-Path $dir '.tmp') produces a child path, not the parent directory itself; keep protected roots
+      // (whose entire subtree is protected) and direct worktree-container children (e.g. Join-Path D:/Worktrees $x).
+      if (/\bJoin-Path\b|\[(?:System\.)?IO\.Path\]::Combine|\bpath\.(?:win32\.|posix\.)?join\b/i.test(rhs)) {
+        const hasNestedChild = /['"][^'"]*[\\/][^'"]+['"]|\.(?:tmp|md|txt|json|js|mjs|cjs|py|ps1)\b/i.test(rhs);
+        combined = combined.filter(p => {
+          const norm = absolutePath(p, cwd)?.replace(/\/+$/, '');
+          if (!norm) return true;
+          if (PROTECTED.test(norm) || TARGET_ONLY.test(norm)) return true;
+          if (hasNestedChild) return false;
+          return ROOT_SHAPE.test(norm) && !/\/(?:Worktrees|Repos|\.claude\/worktrees|\.codex\/worktrees)\/[^/]+$/i.test(norm);
+        });
+      }
+      assignedVars.set(varName, combined);
+    } else if (/\b(?:eval|Invoke-Expression|iex|Set-Variable|sv)\b/i.test(trimmedStmt)) {
+      unscopedAssignPaths.push(...stmtPaths);
+    }
+    if (CODE_DELETE.test(trimmedStmt)) {
+      const liveCode = statements(trimmedStmt, shell).filter(s => CODE_DELETE.test(s) && !segments(s, shell).map(programOf).filter(Boolean).every(p => READ_ONLY.has(p.program)));
+      for (const s of liveCode) {
+        for (const id of s.match(/\b[A-Za-z_]\w*\b/g) ?? []) {
+          for (const candidate of assignedVars.get(id.toLowerCase()) ?? []) {
+            const deny = targetDecision(candidate, cwd);
+            if (deny) return deny;
+          }
+        }
+      }
     }
     for (const tokens of segments(stmt, shell)) {
       // Paths named earlier in the same pipeline reach a later deleting command (`ls x | xargs rm -rf`).
@@ -1051,6 +1152,14 @@ function structuralDecision(text, base, shell, depth) {
           continue;
         }
       }
+      if (INLINE_CODE_RUNNERS.has(program)) {
+        const at = args.findIndex(t => /^-(?:e|c)$/i.test(t));
+        if (at >= 0 && typeof args[at + 1] === 'string' && args[at + 1]) {
+          const deny = structuralDecision(args[at + 1], cwd, 'bash', depth + 1);
+          if (deny) return deny;
+          continue;
+        }
+      }
       const line = tokens.slice(i).join(' ');
       if (!DESTRUCTIVE.test(line)) continue;
       // 21 Nov 2026 (lane B): a read-only program's delete word is an argument, and a move that stays
@@ -1062,8 +1171,13 @@ function structuralDecision(text, base, shell, depth) {
       // Paths from earlier in a pipeline reach only a program that acts on its input (`ls x | rm`), not a
       // search such as `Get-ChildItem C:/Users/joshs/Backups | Select-String del`.
       if (tokens.piped && !READ_ONLY.has(program)) targets.push(...upstream);
-      // A target held in a variable cannot be resolved: sweep the current statement plus active loop/assignment paths.
-      if (args.some(a => /\$|%\w+%|\{\}/.test(a))) targets.push(...stmtPaths, ...assignPaths, ...loopStack.flat());
+      // A target held in a variable cannot be resolved: sweep the current statement, any bound variable
+      // references (falling back to unscoped eval/Set-Variable paths only for unbound variables), and active loops.
+      if (args.some(a => /\$|%\w+%|\{\}/.test(a))) {
+        const varRefs = [...args.join(' ').matchAll(/(?:\$env:|\$\{?|\b%)([A-Za-z_]\w*)/gi)].map(m => m[1].toLowerCase());
+        const varPaths = varRefs.flatMap(v => (assignedVars.has(v) ? assignedVars.get(v) : unscopedAssignPaths));
+        targets.push(...stmtPaths, ...varPaths, ...loopStack.flat());
+      }
       for (const candidate of targets) {
         const deny = targetDecision(candidate, cwd);
         if (deny) return deny;
