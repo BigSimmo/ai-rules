@@ -36,3 +36,20 @@ test('ordinary Bash and Claude keep the same assertion grammar',()=>{
 test('both grammars inspect substitutions inside the native compatibility envelope',()=>{
   assert.ok(decide(`Write-Output "$(git -C ${cwd} push origin main)"`));
 });
+test('PowerShell accepts newline after $env:WARD_ALLOW_PUSH=1 and mixed shell hint',()=>{
+  assert.equal(decide(`$env:WARD_ALLOW_PUSH=1\n${merge}`,{tool_name:'PowerShell'}),null);
+  assert.equal(decide(`$env:WARD_ALLOW_PUSH="1"\r\n${merge}`,{tool_name:'PowerShell'}),null);
+  assert.equal(assessBoundary({...primary,tool_input:{command:`$env:WARD_ALLOW_PUSH=1\n${merge}`,shell:'powershell'}},'codex',{identity,environment:{}}),null);
+});
+test('permitsProviderRead only runs when ward() or targetsWardResource is true',()=>{
+  let calls=0;
+  const nonWard=()=>({known:true,ward:false,dedicated:false,repository:'BigSimmo/Database'});
+  assert.equal(assessBoundary({...primary,cwd:'C:/synthetic/other',tool_input:{command:'git push origin feat'}},'codex',{
+    identity:nonWard,environment:{},permitsProviderRead:()=>{calls++;return true;}
+  }),null);
+  assert.equal(calls,0);
+  assert.equal(assessBoundary({...primary,tool_name:'mcp__supabase__list_tables',cwd:'C:/synthetic/other',tool_input:{project_id:'zakzoemeedfepxcstsou'}},'codex',{
+    identity:nonWard,environment:{},permitsProviderRead:()=>{calls++;return true;}
+  }),null);
+  assert.equal(calls,1);
+});

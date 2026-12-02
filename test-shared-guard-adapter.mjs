@@ -109,6 +109,73 @@ try {
     assert.equal(JSON.parse(r.stdout).decision, 'deny');
   }
 
+  // O2: Antigravity enforces Ward Flow Supabase/Railway MCP isolation without slowing non-Ward projects.
+  const wardRepo = join(tmp, 'ward-flow-synthetic');
+  mkdirSync(wardRepo, { recursive: true });
+  spawnSync('git', ['init', '-q', wardRepo], { encoding: 'utf8' });
+  spawnSync('git', ['-C', wardRepo, 'remote', 'add', 'origin', 'https://github.com/BigSimmo/Ward-Flow.git'], { encoding: 'utf8' });
+
+  r = run('antigravity', {
+    tool_name: 'mcp_supabase_execute_sql',
+    tool_input: { ServerName: 'supabase', ToolName: 'execute_sql', Arguments: { project_id: 'zakzoemeedfepxcstsou', query: 'select 1' } },
+    cwd: tmp,
+  });
+  assert.equal(r.status, 2);
+  assert.equal(JSON.parse(r.stdout).decision, 'deny');
+
+  r = run('antigravity', {
+    tool_name: 'mcp_supabase_list_tables',
+    tool_input: { ServerName: 'supabase', ToolName: 'list_tables', Arguments: {} },
+    cwd: wardRepo,
+  });
+  assert.equal(r.status, 2);
+  assert.equal(JSON.parse(r.stdout).decision, 'deny');
+
+  r = run('antigravity', {
+    tool_name: 'mcp__12005555-6729-45da-92ca-8f263eb3efc8__redeploy',
+    tool_input: {},
+    cwd: wardRepo,
+  });
+  assert.equal(r.status, 2);
+  assert.equal(JSON.parse(r.stdout).decision, 'deny');
+
+  r = run('antigravity', {
+    tool_name: 'mcp_supabase_list_tables',
+    tool_input: { ServerName: 'supabase', ToolName: 'list_tables', Arguments: { project_id: 'sjrfecxgysukkwxsowpy' } },
+    cwd: tmp,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), '');
+
+  // O2 scope: the Ward isolation branch is Antigravity-only. Other hosts must behave exactly as they did on main
+  // (these Ward-repo MCP calls are not blocked by this branch); if another host gains its own Ward MCP guard later,
+  // update this expectation deliberately.
+  for (const host of ['grok', 'openclaw', 'gemini', 'copilot', 'hermes']) {
+    for (const [tool_name, tool_input] of [
+      ['mcp_supabase_list_tables', { ServerName: 'supabase', ToolName: 'list_tables', Arguments: {} }],
+      ['mcp__12005555-6729-45da-92ca-8f263eb3efc8__redeploy', {}],
+    ]) {
+      r = run(host, { tool_name, tool_input, cwd: wardRepo });
+      assert.equal(r.status, 0, `${host} ${tool_name}: ${r.stderr}`);
+      assert.doesNotMatch(r.stdout, /deny|block/i, `${host} ${tool_name} must not be affected by the Antigravity-only O2 branch`);
+    }
+    // A non-Ward project from a non-Ward cwd still passes on every host.
+    r = run(host, {
+      tool_name: 'mcp_supabase_list_tables',
+      tool_input: { ServerName: 'supabase', ToolName: 'list_tables', Arguments: { project_id: 'sjrfecxgysukkwxsowpy' } },
+      cwd: tmp,
+    });
+    assert.equal(r.status, 0, `${host}: ${r.stderr}`);
+    assert.doesNotMatch(r.stdout, /deny|block/i, `${host} non-Ward call from a non-Ward cwd must pass`);
+    // Existing main-level protection for a Ward project id is unchanged on every host.
+    r = run(host, {
+      tool_name: 'mcp_supabase_execute_sql',
+      tool_input: { ServerName: 'supabase', ToolName: 'execute_sql', Arguments: { project_id: 'zakzoemeedfepxcstsou', query: 'select 1' } },
+      cwd: tmp,
+    });
+    assert.match(r.stdout, /deny|block/i, `${host} keeps its main-level Ward project-id block`);
+  }
+
   const log = readFileSync(logPath, 'utf8');
   assert.match(log, /antigravity.*ask/);
   assert.match(log, /grok.*refuse/);
