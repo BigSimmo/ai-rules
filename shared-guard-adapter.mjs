@@ -151,7 +151,7 @@ const allowHost = (tag = 'allow') => {
   process.exitCode = 0;
 };
 
-const FILE_TOOL_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|create_file|search_replace|hashline_edit|str_replace_editor)$/i;
+const FILE_TOOL_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|create_file|search_replace|hashline_edit|str_replace_editor|str_replace_based_edit_tool|str_replace|patch|apply_patch|append_file|file_write|write_text_file|overwrite_file|insert|create|delete_file|remove_file|move_file|rename_file|copy_file)$/i;
 
 function isFileWriteTool(name) {
   const tool = String(name ?? '');
@@ -335,10 +335,29 @@ function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
   return null;
 }
 
-function fileTargetOf(payload) {
+const FILE_TARGET_KEYS = ['TargetFile', 'target_file', 'Path', 'path', 'file_path', 'filePath', 'filepath', 'notebook_path', 'destination', 'dest', 'file', 'new_path', 'target_path', 'destination_path'];
+const FILE_SOURCE_KEYS = ['source', 'src', 'source_path', 'old_path', 'from'];
+
+// Every path a file tool touches: its path arguments, a move or copy's source as well as its destination, and each file
+// named in an apply_patch / patch body (*** Update File: x, *** Move to: y, --- a/x, +++ b/x).
+function fileTargetsOf(payload) {
   const input = inputOf(payload);
-  return [input.TargetFile, input.target_file, input.Path, input.path, input.file_path, input.filePath, input.notebook_path, input.destination, input.dest, input.file]
-    .find(v => typeof v === 'string' && v.trim()) || null;
+  const out = [];
+  for (const key of [...FILE_TARGET_KEYS, ...FILE_SOURCE_KEYS]) {
+    const v = input[key];
+    if (typeof v === 'string' && v.trim()) out.push(v);
+  }
+  for (const key of ['input', 'patch', 'diff', 'patch_text', 'content']) {
+    const body = input[key];
+    if (typeof body !== 'string' || !/^(?:\*\*\* (?:Begin Patch|(?:Add|Update|Delete) File:)|--- |\+\+\+ )/m.test(body)) continue;
+    for (const m of body.matchAll(/^(?:\*\*\* (?:Add|Update|Delete) File:|\*\*\* Move to:)\s*(.+?)\s*$/gm)) out.push(m[1]);
+    for (const m of body.matchAll(/^(?:---|\+\+\+) (?:[ab]\/)?(\S.*?)(?:\t.*)?$/gm)) if (m[1] !== '/dev/null') out.push(m[1]);
+  }
+  return [...new Set(out)];
+}
+
+function fileTargetOf(payload) {
+  return fileTargetsOf(payload)[0] ?? null;
 }
 
 function canonicalizeWithSymlinks(absWinPath) {
@@ -1068,20 +1087,21 @@ if (isDirect) {
       tool = rawTool.replace(/\s+/g, '_').slice(0, 60);
       const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd].find(v => typeof v === 'string');
       const command = commandOf(payload);
-      const targetFile = isFileWriteTool(rawTool) ? fileTargetOf(payload) : null;
+      const targetFiles = isFileWriteTool(rawTool) ? fileTargetsOf(payload) : [];
       const { estopDecision } = await import('./protect-ward-flow.mjs');
       const estopDeny = estopDecision(payload);
 
       if (estopDeny) {
         refuse(estopDeny);
-      } else if (!command && targetFile) {
+      } else if (!command && targetFiles.length) {
         const { isGuardPath, canonicalGuardHome } = await import('./protect-ward-flow.mjs');
-        const denyReason = fileWriteDenyReason(targetFile, cwd, isGuardPath, canonicalGuardHome);
+        let denyReason = null;
+        for (const targetFile of targetFiles) denyReason ??= fileWriteDenyReason(targetFile, cwd, isGuardPath, canonicalGuardHome);
         if (denyReason) {
           refuse(denyReason);
         } else {
-          const absTarget = resolveTargetPath(targetFile, cwd);
-          const leaseDeny = activeWriterLeaseDecision(absTarget, payload);
+          let leaseDeny = null;
+          for (const targetFile of targetFiles) leaseDeny ??= activeWriterLeaseDecision(resolveTargetPath(targetFile, cwd), payload);
           if (leaseDeny) refuse(leaseDeny);
           else allowHost('allow-file');
         }

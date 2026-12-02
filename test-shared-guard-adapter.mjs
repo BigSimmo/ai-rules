@@ -176,6 +176,48 @@ try {
     assert.match(r.stdout, /deny|block/i, `${host} keeps its main-level Ward project-id block`);
   }
 
+  // File tools beyond the common names are covered too: patch, apply_patch, str_replace, append_file, insert, delete, move and copy.
+  {
+    const secret = 'D:/secrets/synthetic.env';
+    const ok = `${HOME.replaceAll('\\', '/')}/notes/plain.txt`;
+    for (const [tool, args] of [
+      ['patch', { path: secret, old_string: 'a', new_string: 'b' }],
+      ['str_replace', { path: secret, old_str: 'a', new_str: 'b' }],
+      ['str_replace_based_edit_tool', { command_name: 'x', path: secret }],
+      ['append_file', { path: secret, content: 'x' }],
+      ['file_write', { path: secret, content: 'x' }],
+      ['write_text_file', { file_path: secret, content: 'x' }],
+      ['insert', { path: secret, line: 1, text: 'x' }],
+      ['create', { path: secret, file_text: 'x' }],
+      ['delete_file', { path: secret }],
+      ['remove_file', { path: secret }],
+      ['move_file', { source: ok, destination: secret }],
+      ['move_file', { source: secret, destination: ok }],
+      ['rename_file', { old_path: secret, new_path: ok }],
+      ['copy_file', { source: ok, destination: secret }],
+      ['apply_patch', { input: `*** Begin Patch\n*** Update File: ${ok}\n@@\n-a\n+b\n*** Update File: ${secret}\n@@\n-a\n+b\n*** End Patch` }],
+      ['apply_patch', { input: `*** Begin Patch\n*** Add File: ${secret}\n+x\n*** End Patch` }],
+      ['apply_patch', { input: `*** Begin Patch\n*** Update File: ${ok}\n*** Move to: ${secret}\n@@\n-a\n+b\n*** End Patch` }],
+      ['patch', { patch: `--- a/x\n+++ b/${secret}\n@@ -1 +1 @@\n-a\n+b\n` }],
+      ['mcp__files__apply_patch', { input: `*** Begin Patch\n*** Delete File: ${secret}\n*** End Patch` }],
+    ]) {
+      r = run('hermes', { tool_name: tool, args });
+      assert.equal(r.status, 2, `${tool} on a protected path must be denied: ${JSON.stringify(args).slice(0, 80)} -> ${r.stdout}`);
+    }
+    for (const [tool, args] of [
+      ['patch', { path: ok, old_string: 'a', new_string: 'b' }],
+      ['apply_patch', { input: `*** Begin Patch\n*** Update File: ${ok}\n@@\n-a\n+b\n*** End Patch` }],
+      ['str_replace', { path: ok, old_str: 'a', new_str: 'b' }],
+      ['append_file', { path: ok, content: 'x' }],
+      ['move_file', { source: ok, destination: `${ok}.old` }],
+      ['copy_file', { source: secret, destination: ok }],
+    ]) {
+      r = run('hermes', { tool_name: tool, args });
+      if (tool === 'copy_file') { assert.equal(r.status, 2, 'copy_file naming a protected source is refused (every named path is checked)'); continue; }
+      assert.equal(r.status, 0, `${tool} on an ordinary path must pass: ${r.stdout}`);
+    }
+  }
+
   const log = readFileSync(logPath, 'utf8');
   assert.match(log, /antigravity.*ask/);
   assert.match(log, /grok.*refuse/);
