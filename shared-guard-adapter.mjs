@@ -1087,15 +1087,16 @@ if (isDirect) {
         }
       } else {
         let denyReason = null;
-        let askReason = null;
-        let askRuleKey = '';
+        // Every distinct approval the call needs is collected (reason -> rule key). One approval prompt can only
+        // carry one reason, so a call that needs more than one independent approval is refused, never part-approved.
+        const askRequests = new Map();
+        const operationDigest = createHash('sha256').update(`${rawTool}\0${command ?? ''}`).digest('hex').slice(0, 12);
         let allowTag = command ? 'allow' : 'allow-mcp';
         const overrideMode = CAN_ASK ? 'ask' : 'deny';
+        // The rule key names this exact operation (base key + digest of tool and command), so approving it can
+        // never stand in for a different Ward merge, protected delete or 1Password read.
         const setAsk = (reason, ruleKey = '') => {
-          if (askReason === null) {
-            askReason = reason;
-            askRuleKey = ruleKey || '';
-          }
+          if (!askRequests.has(reason)) askRequests.set(reason, `${ruleKey || 'shared-guard:ask'}:${operationDigest}`);
         };
         const applyVerdict = (verdict, ruleKey = '') => {
           if (!verdict) return;
@@ -1210,8 +1211,12 @@ if (isDirect) {
         }
         if (!denyReason && command) denyReason = shellWriteLeaseDecision(command, cwd, payload);
         if (denyReason) refuse(denyReason);
-        else if (askReason) askHost(askReason, askRuleKey);
-        else allowHost(allowTag);
+        else if (askRequests.size > 1) {
+          refuse(`BLOCKED: this call needs ${askRequests.size} separate approvals (${[...askRequests.keys()].map(r => r.replace(/^(?:CONFIRM[^:]*|BLOCKED):\s*/, '').slice(0, 80)).join(' | ')}). One prompt cannot cover them all, so nothing was run. Split it into one call per gated action.`);
+        } else if (askRequests.size === 1) {
+          const [[askReason, askRuleKey]] = [...askRequests];
+          askHost(askReason, askRuleKey);
+        } else allowHost(allowTag);
       }
     }
   } catch (error) {

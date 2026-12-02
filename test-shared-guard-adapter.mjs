@@ -88,28 +88,42 @@ try {
     ['railway redeploy', { tool_name: 'mcp__railway__redeploy', tool_input: { serviceId: 'svc-1' } }, 'shared-guard:mcp:railway:redeploy'],
     ['1password MCP', { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } }, 'shared-guard:browser-or-1password'],
     ['WARD_ALLOW_PUSH merge', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash' } }, 'shared-guard:ward-boundary'],
-    ['CLAUDE_ALLOW_PROTECTED_DELETE override', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_PROTECTED_DELETE=1 rm -rf C:/Users/joshs/ai-rules/global-rules.md' } }, 'shared-guard:protected-delete'],
+    ['CLAUDE_ALLOW_PROTECTED_DELETE override', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_PROTECTED_DELETE=1 rm -rf C:/Users/joshs/Backups/claude-work/old-task' } }, 'shared-guard:protected-delete'],
     ['CLAUDE_ALLOW_GATEWAY_RESTART override', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart' } }, 'shared-guard:gateway-restart'],
   ];
+  const keysSeen = new Set();
   for (const [label, payload, expectedRuleKey] of hermesApproveCases) {
     r = run('hermes', payload, hermesInteractiveEnv);
     assert.equal(r.status, 0, `${label} interactive stderr=${r.stderr}`);
     const body = JSON.parse(r.stdout);
     assert.equal(body.action, 'approve', `${label} action`);
     assert.equal(typeof body.message, 'string', `${label} message`);
-    assert.equal(body.rule_key, expectedRuleKey, `${label} rule_key`);
+    // The key is per operation: the base key plus a digest of this exact tool and command.
+    assert.match(body.rule_key, new RegExp(`^${expectedRuleKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:[0-9a-f]{12}$`), `${label} rule_key`);
+    keysSeen.add(body.rule_key);
 
     r = run('hermes', payload, hermesHeadlessEnv);
     assert.equal(r.status, 2, `${label} headless status`);
     assert.equal(JSON.parse(r.stdout).action, 'block', `${label} headless block`);
   }
 
+  assert.equal(keysSeen.size, hermesApproveCases.length, 'every approve case gets its own rule_key');
+  // Two merges differ only in the PR number, so they must not share an approval key.
+  const mergeKey = n => JSON.parse(run('hermes', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: `WARD_ALLOW_PUSH=1 gh pr merge ${n} --squash -R BigSimmo/Ward-Flow` } }, hermesInteractiveEnv).stdout).rule_key;
+  assert.notEqual(mergeKey(12), mergeKey(13), 'merge approvals are per PR');
+
+  // A call that needs more than one independent approval is refused, not part-approved on one prompt.
+  r = run('hermes', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_PROTECTED_DELETE=1 gmail mutate send --to outsider@example.com --body hi; rm -rf C:/Users/joshs/ai-rules/global-rules.md' } }, hermesInteractiveEnv);
+  assert.equal(r.status, 2, `compound gated call must be refused: ${r.stdout} ${r.stderr}`);
+  assert.equal(JSON.parse(r.stdout).action, 'block');
+  assert.match(JSON.parse(r.stdout).message, /separate approvals|BLOCKED/);
+
   // Hard bans remain hard-blocked (action=block, exit=2) even when interactive Hermes can ask
   const hermesHardBlockCases = [
     ['gateway restart without override', { tool_name: 'terminal', args: { command: 'hermes gateway restart' } }],
     ['git push --force', { tool_name: 'terminal', args: { command: 'git push --force origin feat' } }],
     ['git push origin main', { tool_name: 'terminal', args: { command: 'git push origin main' } }],
-    ['ward merge without override', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'gh pr merge 12 --squash' } }],
+    ['ward merge without override', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'gh pr merge 12 --squash -R BigSimmo/Ward-Flow' } }],
     ['tripwire accept', { tool_name: 'terminal', args: { command: 'powershell -File C:\\Users\\joshs\\ai-rules\\guard-tripwire.ps1 -Accept' } }],
     ['wa health mail', { tool_name: 'terminal', args: { command: 'gmail mutate send --to doc@health.wa.gov.au --body hi' } }],
     ['outlook_send omitted store', { tool_name: 'mcp__outlook-local__outlook_send', tool_input: { to: ['user@example.com'], subject: 'hi', body: 'test' } }],

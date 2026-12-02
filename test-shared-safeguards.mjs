@@ -131,13 +131,15 @@ const providerPayload = (project_id, cwd='C:/synthetic/plain') => ({tool_name:'m
 test('known target denied independently of caller location', () => {
   for(const identity of [wardIdentity,otherIdentity]) assert.ok(assessBoundary(providerPayload('zakzoemeedfepxcstsou'),'codex',{identity,permitsSupabase:()=>false}));
 });
-test('existing exact MCP grant still honoured across codex, hermes, and antigravity', () => {
-  for (const host of ['codex', 'hermes', 'antigravity']) {
-    assert.equal(assessBoundary(providerPayload('zakzoemeedfepxcstsou'), host, { identity: wardIdentity, permitsSupabase: () => true }), null);
-    assert.equal(assessBoundary(commandPayload('gh api repos/BigSimmo/Ward-Flow/pulls'), host, { identity: wardIdentity, permitsProviderRead: () => true }), null);
-    assert.equal(assessBoundary({ tool_name: 'mcp__railway__list_services', cwd: 'D:/Repos/Ward-Flow', tool_input: {} }, host, { identity: wardIdentity, permitsRailway: () => true }), null);
-    assert.ok(assessBoundary(providerPayload('zakzoemeedfepxcstsou'), host, { identity: wardIdentity, permitsSupabase: () => false }));
+test('existing exact MCP grant still honoured for codex only', () => {
+  assert.equal(assessBoundary(providerPayload('zakzoemeedfepxcstsou'), 'codex', { identity: wardIdentity, permitsSupabase: () => true }), null);
+  assert.equal(assessBoundary({ tool_name: 'mcp__railway__list_services', cwd: 'D:/Repos/Ward-Flow', tool_input: {} }, 'codex', { identity: wardIdentity, permitsRailway: () => true }), null);
+  // Grant validators check Codex session provenance; other hosts have none, so a grant must never admit them.
+  for (const host of ['hermes', 'antigravity']) {
+    assert.ok(assessBoundary(providerPayload('zakzoemeedfepxcstsou'), host, { identity: wardIdentity, permitsSupabase: () => true }));
+    assert.ok(assessBoundary({ tool_name: 'mcp__railway__list_services', cwd: 'D:/Repos/Ward-Flow', tool_input: {} }, host, { identity: wardIdentity, permitsRailway: () => true }));
   }
+  assert.ok(assessBoundary(providerPayload('zakzoemeedfepxcstsou'), 'codex', { identity: wardIdentity, permitsSupabase: () => false }));
 });
 test('unrelated project untouched outside Ward', () => assert.equal(assessBoundary(providerPayload('synthetic-other'),'codex',{identity:otherIdentity}),null));
 test('target selector is not query text', () => {
