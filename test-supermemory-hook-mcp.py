@@ -47,6 +47,9 @@ def main():
         ("colab-headless PEM deny", mcp("colab-headless", "colab_run_script", {"code": "-----BEGIN RSA PRIVATE KEY-----\nMIIE"}), "deny"),
         ("colab-headless UMRN attached deny", mcp("colab-headless", "colab_run_script", {"code": "UMRN1234567"}), "deny"),
         ("colab-headless patient_umrn deny", mcp("colab-headless", "colab_run_script", {"code": "patient_umrn = 1234567"}), "deny"),
+        ("colab-headless quoted UMRN deny", mcp("colab-headless", "colab_run_script", {"code": "df['umrn'] == '0123456'"}), "deny"),
+        ("colab-headless hash UMRN deny", mcp("colab-headless", "colab_run_script", {"code": "umrn #1234567"}), "deny"),
+        ("colab-headless second URL cred deny", mcp("colab-headless", "colab_run_script", {"code": "https://u:placeholder@example.com https://u:realpass99@example.com"}), "deny"),
         ("colab-mcp WA deny", mcp("colab-mcp", "open_colab_browser_connection", {"url": "https://health.wa.gov.au"}), "deny"),
         ("colab-mcp token deny", mcp("colab-mcp", "open_colab_browser_connection", {"url": f"https://example.com/?k={fake_tok}"}), "deny"),
     ]

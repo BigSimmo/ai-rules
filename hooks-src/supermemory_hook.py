@@ -1794,7 +1794,7 @@ _COLAB_PRIVACY_RE = re.compile(
     |/o=HealthWA\b
     |(?:^|[^A-Za-z0-9])health[ \t_-]*wa(?:[\\/]|$|[^A-Za-z0-9])
     |(?:^|[^A-Za-z0-9])patient[ \t_-]*documents(?:[\\/]|$|[^A-Za-z0-9])
-    |(?:^|[^A-Za-z0-9])(?:patient[_-]?)?umrn[_: \t=-]*\d{5,}
+    |(?:^|[^A-Za-z0-9])(?:patient[_-]?)?umrn[^\r\n]{0,20}\d{5,}
     |(?:^|[^A-Za-z0-9_])(?:[A-Za-z]:[\\/]+secrets|/mnt/[a-z]/secrets)(?:[\\/]|$|[^A-Za-z0-9_-])
     |(?:^|[\\/\s"'`])(?:\.env(?:\.[A-Za-z0-9_-]+)?|credentials\.json|service[_-]?account\.json)(?:$|\s|[\\/"'`])
     |\b1password\b
@@ -1809,8 +1809,7 @@ def _colab_privacy_deny(inner_args: dict) -> str | None:
             return 'Colab hard privacy boundary: never send WA Health, patient, or secrets data to Google Colab.'
         if _PEM_RE.search(s) or _BEARER_RE.search(s) or _PROVIDER_TOKEN_RE.search(s) or _JWT_RE.search(s):
             return 'Colab hard privacy boundary: blocked credential, private key, or API token in Colab arguments.'
-        m_url = _URL_CRED_RE.search(s)
-        if m_url:
+        for m_url in _URL_CRED_RE.finditer(s):
             pw = m_url.group(2).split(':', 1)[1] if ':' in m_url.group(2) else ''
             if pw and not _PLACEHOLDER_RE.match(pw):
                 return 'Colab hard privacy boundary: blocked URL credentials in Colab arguments.'
