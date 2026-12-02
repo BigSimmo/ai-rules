@@ -14,8 +14,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Install pinned permissions-audit test dependency
-        run: python -m pip install PyYAML==6.0.3
+      - name: Install pinned guard and audit dependencies
+        run: python -m pip install -r requirements-guards.txt
+      - name: Guard dependencies match the pins
+        run: |
+          python -B check-guard-dependencies.py
+          python -B test-guard-dependencies.py
       - run: python check-root-budget.py
       - name: Permissions matrix audit (CI-safe)
         run: python -B audit-permissions.py --matrix-only --check --json
@@ -85,8 +89,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install PyYAML for the Hermes approvals.mode reader
-        run: python -m pip install PyYAML==6.0.3
+      - name: Install pinned guard dependencies for the Hermes approvals.mode reader
+        run: |
+          python -m pip install -r requirements-guards.txt
+          python -B check-guard-dependencies.py
       - name: Narrow hard-line guard fixtures
         run: node --test test-hook-narrowing.mjs
       - name: Guard command replay fixtures

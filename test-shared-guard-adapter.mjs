@@ -125,6 +125,8 @@ try {
   const gated = { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart' } };
   const wardMerge = { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash -R BigSimmo/Ward-Flow' } };
   const onePassword = { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } };
+  const emptyBin = join(tmp, 'empty-bin');
+  mkdirSync(emptyBin);
   const deniedContexts = [
     ['headless flag', { ...hermesInteractiveEnv, HERMES_HEADLESS_NO_ASK: '1' }],
     ['cron', { ...hermesInteractiveEnv, HERMES_CRON_SESSION: '1' }],
@@ -158,6 +160,8 @@ try {
     ['unknown mode value', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-weird', 'approvals:\n  mode: manual-ish\n') }],
     ['mode is not a string', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-bool', 'approvals:\n  mode: true\n') }],
     ['malformed yaml', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-broken', 'approvals: [\n') }],
+    // PyYAML missing at runtime: no Python on PATH can read the config, so the mode is unknown and asks stay off.
+    ['PyYAML unavailable (no usable python)', { ...hermesInteractiveEnv, SHARED_GUARD_YAML_PYTHON: join(tmp, 'no-such-python'), PATH: emptyBin, Path: emptyBin }],
     ['no signal at all', { HERMES_HOME: manualHome, HERMES_GUARD_INTERACTIVE_ASK: '', HERMES_INTERACTIVE: '', HERMES_HEADLESS_NO_ASK: '' }],
   ];
   for (const [label, env] of deniedContexts) {
