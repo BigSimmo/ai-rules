@@ -66,6 +66,111 @@ class SkillBudgetParityTests(unittest.TestCase):
                 _, parity = budget["measure_codex"](self.home)
                 self.assertEqual(expected, parity["supermemory"].split()[0])
 
+    def test_antigravity_mcp_and_hooks_prove_activation(self):
+        (self.gemini / "mcp_config.json").write_text(
+            json.dumps({"mcpServers": {"supermemory": {"command": "npx"}}}),
+            encoding="utf-8",
+        )
+        hooks_dir = self.gemini / "hooks"
+        hooks_dir.mkdir(parents=True)
+        hook_script = hooks_dir / "supermemory_hook.py"
+        hook_script.write_text("# stub\n", encoding="utf-8")
+        (self.gemini / "hooks.json").write_text(
+            json.dumps(
+                {
+                    "supermemory": {
+                        "SessionStart": [{"type": "command", "command": f"python {hook_script} SessionStart"}],
+                        "PreInvocation": [{"type": "command", "command": f"python {hook_script} PreInvocation"}],
+                        "Stop": [{"type": "command", "command": f"python {hook_script} Stop"}],
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        _, parity = budget["measure_antigravity"](self.home, None)
+        self.assertEqual("enabled (MCP + hooks)", parity["supermemory"])
+
+    def test_antigravity_hook_name_alone_does_not_prove_activation(self):
+        (self.gemini / "mcp_config.json").write_text(
+            json.dumps({"mcpServers": {"supermemory": {"command": "npx"}}}), encoding="utf-8"
+        )
+        hooks_dir = self.gemini / "hooks"
+        hooks_dir.mkdir(parents=True)
+        hook_script = hooks_dir / "supermemory_hook.py"
+        hook_script.write_text("# stub\n", encoding="utf-8")
+        real = {"type": "command", "command": f"python {hook_script} Go"}
+        for label, fake in (
+            ("echo argument", {"type": "command", "command": f"echo {hook_script}"}),
+            ("description only", {"type": "command", "command": "python other_hook.py", "description": "supermemory_hook.py"}),
+            ("matcher only", {"matcher": "supermemory_hook.py", "type": "command", "command": "true"}),
+            ("disabled", {"type": "command", "command": f"python {hook_script} Go", "disabled": True}),
+            ("other script", {"type": "command", "command": f"python other.py {hook_script}"}),
+            ("not a command hook", {"type": "http", "command": f"python {hook_script}"}),
+            ("path in a string", f"python {hook_script}"),
+        ):
+            for events in (
+                {"SessionStart": [fake], "PreInvocation": [real], "Stop": [real]},
+                {"SessionStart": [real], "PreInvocation": [fake], "Stop": [real]},
+                {"SessionStart": [real], "PreInvocation": [real], "Stop": [fake]},
+            ):
+                (self.gemini / "hooks.json").write_text(json.dumps({"supermemory": events}), encoding="utf-8")
+                _, parity = budget["measure_antigravity"](self.home, None)
+                self.assertTrue(parity["supermemory"].startswith("unverified"), f"{label}: {parity['supermemory']}")
+        nested = {"hooks": [{"type": "command", "command": f"py -3 {hook_script} Go"}]}
+        (self.gemini / "hooks.json").write_text(
+            json.dumps({"supermemory": {"SessionStart": [nested], "PreInvocation": [real], "Stop": [real]}}), encoding="utf-8"
+        )
+        _, parity = budget["measure_antigravity"](self.home, None)
+        self.assertEqual("enabled (MCP + hooks)", parity["supermemory"])
+
+    def test_codex_mcp_and_hooks_prove_activation_unless_disabled(self):
+        sm_dir = self.codex / "supermemory"
+        sm_dir.mkdir()
+        for name in ("session-start.js", "recall.js", "flush.js"):
+            (sm_dir / name).write_text("// stub\n", encoding="utf-8")
+        hooks_path = self.codex / "hooks.json"
+        hooks_path.write_text(
+            json.dumps(
+                {
+                    "hooks": {
+                        "SessionStart": [{"hooks": [{"type": "command", "command": "node session-start.js"}]}],
+                        "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "node recall.js"}]}],
+                        "Stop": [{"hooks": [{"type": "command", "command": "node flush.js"}]}],
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        toml_path = self.codex / "config.toml"
+        toml_path.write_text('[mcp_servers.supermemory]\ncommand = "node"\n', encoding="utf-8")
+        _, parity = budget["measure_codex"](self.home)
+        self.assertEqual("enabled (MCP + hooks)", parity["supermemory"])
+
+        toml_path.write_text(
+            f'[mcp_servers.supermemory]\ncommand = "node"\n'
+            f'[hooks.state."{str(hooks_path).replace(chr(92), "/")}:stop:0:0"]\n'
+            f'enabled = false\n',
+            encoding="utf-8",
+        )
+        _, parity_disabled = budget["measure_codex"](self.home)
+        self.assertEqual("unverified", parity_disabled["supermemory"].split()[0])
+
+    def test_codex_excludes_disabled_shared_skills(self):
+        codex_skill = self.codex / "skills/remember"
+        agents_skill = self.home / ".agents/skills/remember"
+        codex_skill.mkdir(parents=True)
+        agents_skill.mkdir(parents=True)
+        (codex_skill / "SKILL.md").write_text("---\nname: remember\ndescription: Codex override.\n---\n", encoding="utf-8")
+        shared_md = agents_skill / "SKILL.md"
+        shared_md.write_text("---\nname: remember\ndescription: Shared remember.\n---\n", encoding="utf-8")
+        (self.codex / "config.toml").write_text(
+            f"[[skills.config]]\npath = '{shared_md}'\nenabled = false\n",
+            encoding="utf-8",
+        )
+        report, _ = budget["measure_codex"](self.home)
+        self.assertEqual([], report["shared_agents_overlaps"])
+        self.assertEqual(0, report["breakdown"]["shared_agents_skills"]["count"])
+
 
 if __name__ == "__main__":
     unittest.main()

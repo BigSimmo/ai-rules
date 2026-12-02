@@ -1800,6 +1800,12 @@ if (isDirect) {
               if (smDeny) denyReason = smDeny;
             }
           }
+          // O2 (PR 166): Ward Flow Supabase/Railway isolation for Antigravity MCP calls only. Other hosts keep
+          // exactly the checks they had on main; this branch adds a block, never removes one.
+          if (!denyReason && HOST === 'antigravity' && mcpPayload.tool_name.startsWith('mcp__') && /(?:railway|supabase|12005555-6729-45da-92ca-8f263eb3efc8)/i.test(mcpPayload.tool_name)) {
+            const { assessBoundary } = await import(siblingUrl('ward-host-hooks.mjs'));
+            applyVerdict(assessBoundary({ ...mcpPayload, ...(cwd ? { cwd } : {}) }, HOST, { overrideMode }));
+          }
           if (!denyReason) {
             const mcpHit = nonSupermemoryMcpDecision(mcpPayload, rawTool, { canAsk: CAN_ASK });
             if (mcpHit) {

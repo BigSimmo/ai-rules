@@ -121,7 +121,41 @@ def plugin_flag(states: dict[str, bool], name: str) -> str:
     return "absent"
 
 
-def antigravity_supermemory_state(path: Path) -> str:
+_HOOK_INTERPRETERS = {"python", "python3", "pythonw", "py", "uv", "uvx"}
+
+
+def _runs_supermemory_hook(item: object) -> bool:
+    """True only when a hook entry has a command that actually invokes supermemory_hook.py.
+
+    The script name must be the program itself or the script argument of a Python launcher in a `command`
+    value. The name appearing in a description, matcher, comment, echo argument or any other field does not count,
+    and an entry marked disabled does not count."""
+    if isinstance(item, list):
+        return any(_runs_supermemory_hook(sub) for sub in item)
+    if not isinstance(item, dict):
+        return False
+    if item.get("disabled") is True or item.get("enabled") is False:
+        return False
+    command = item.get("command")
+    if isinstance(command, str) and item.get("type", "command") == "command":
+        tokens = [t.strip("\"'") for t in re.findall(r'"[^"]*"|\'[^\']*\'|\S+', command)]
+        tokens = [t.replace("\\", "/") for t in tokens]
+        names = [t.rsplit("/", 1)[-1].lower() for t in tokens]
+        if names and names[0] == "supermemory_hook.py":
+            return True
+        if names and re.sub(r"\.exe$", "", names[0]) in _HOOK_INTERPRETERS:
+            # python [-flags] script ... : the first non-flag argument is the script that runs.
+            script = next((n for n in names[1:] if not n.startswith("-")), "")
+            return script == "supermemory_hook.py"
+    nested = item.get("hooks")
+    return _runs_supermemory_hook(nested) if isinstance(nested, (list, dict)) else False
+
+
+def antigravity_supermemory_state(
+    path: Path,
+    hooks_path: Path | None = None,
+    hook_script: Path | None = None,
+) -> str:
     if not path.is_file():
         return "absent"
     try:
@@ -136,6 +170,20 @@ def antigravity_supermemory_state(path: Path) -> str:
     entry = servers["supermemory"]
     if entry is False or (isinstance(entry, dict) and (entry.get("disabled") is True or entry.get("enabled") is False)):
         return "disabled (MCP)"
+    if hooks_path is not None and hooks_path.is_file() and hook_script is not None and hook_script.is_file():
+        try:
+            hooks_cfg = json.loads(hooks_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return "unverified (hooks configuration unreadable)"
+        sm_hooks = hooks_cfg.get("supermemory") if isinstance(hooks_cfg, dict) else None
+        if isinstance(sm_hooks, dict):
+            required_events = ("SessionStart", "PreInvocation", "Stop")
+            if all(
+                isinstance(sm_hooks.get(ev), list)
+                and any(_runs_supermemory_hook(item) for item in sm_hooks[ev])
+                for ev in required_events
+            ):
+                return "enabled (MCP + hooks)"
     # The MCP object is registration evidence, not proof of required hooks or a loaded session.
     return "unverified (MCP entry present; hook activation not established)"
 
@@ -222,7 +270,11 @@ def measure_antigravity(home: Path, workspace: Path | None) -> tuple[dict[str, o
     parity = {
         "superpowers": plugin_flag(plugin_states, "superpowers"),
         "cloudflare": cloudflare_state if cloudflare_state == "absent" else f"{cloudflare_state} (plugin)",
-        "supermemory": antigravity_supermemory_state(home / ".gemini/config/mcp_config.json"),
+        "supermemory": antigravity_supermemory_state(
+            home / ".gemini/config/mcp_config.json",
+            hooks_path=home / ".gemini/config/hooks.json",
+            hook_script=home / ".gemini/config/hooks/supermemory_hook.py",
+        ),
     }
     return report, parity
 
@@ -326,7 +378,74 @@ def parse_codex_plugins(toml_path: Path) -> dict[str, bool]:
     return states
 
 
-def codex_supermemory_state(toml_path: Path, legacy_dir: Path) -> str:
+def codex_disabled_skill_paths(toml_path: Path) -> set[Path]:
+    """Read [[skills.config]] entries with enabled = false from codex config.toml."""
+    disabled: set[Path] = set()
+    if not toml_path.is_file():
+        return disabled
+    try:
+        with toml_path.open("rb") as config_file:
+            config = tomllib.load(config_file)
+    except (OSError, ValueError):
+        return disabled
+    entries = config.get("skills", {}).get("config", []) if isinstance(config.get("skills"), dict) else []
+    if not isinstance(entries, list):
+        return disabled
+    for entry in entries:
+        if isinstance(entry, dict) and entry.get("enabled") is False and isinstance(entry.get("path"), str):
+            try:
+                disabled.add(Path(entry["path"]).resolve())
+            except OSError:
+                continue
+    return disabled
+
+
+def _codex_supermemory_hooks_active(config: dict, legacy_dir: Path, hooks_path: Path | None) -> bool:
+    if not legacy_dir.is_dir() or hooks_path is None or not hooks_path.is_file():
+        return False
+    try:
+        hooks_cfg = json.loads(hooks_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    hooks_map = hooks_cfg.get("hooks") if isinstance(hooks_cfg, dict) else None
+    if not isinstance(hooks_map, dict):
+        return False
+    hooks_state = config.get("hooks", {}).get("state", {}) if isinstance(config.get("hooks"), dict) else {}
+    hooks_state_norm = {
+        str(k).replace("\\", "/").lower(): v for k, v in hooks_state.items()
+    } if isinstance(hooks_state, dict) else {}
+    hooks_path_norm = str(hooks_path).replace("\\", "/").lower()
+    required = [
+        ("SessionStart", "session_start", "session-start.js"),
+        ("UserPromptSubmit", "user_prompt_submit", "recall.js"),
+        ("Stop", "stop", "flush.js"),
+    ]
+    for event_key, state_key, script_name in required:
+        if not (legacy_dir / script_name).is_file():
+            return False
+        groups = hooks_map.get(event_key)
+        if not isinstance(groups, list):
+            return False
+        matched = False
+        for g_idx, group in enumerate(groups):
+            if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
+                continue
+            for h_idx, hook in enumerate(group["hooks"]):
+                if script_name not in json.dumps(hook):
+                    continue
+                state_entry = hooks_state_norm.get(f"{hooks_path_norm}:{state_key}:{g_idx}:{h_idx}")
+                if isinstance(state_entry, dict) and state_entry.get("enabled") is False:
+                    continue
+                matched = True
+                break
+            if matched:
+                break
+        if not matched:
+            return False
+    return True
+
+
+def codex_supermemory_state(toml_path: Path, legacy_dir: Path, hooks_path: Path | None = None) -> str:
     legacy_present = legacy_dir.is_dir()
     if not toml_path.is_file():
         return "unverified (local files only)" if legacy_present else "absent"
@@ -350,6 +469,12 @@ def codex_supermemory_state(toml_path: Path, legacy_dir: Path) -> str:
             for record in records
         ):
             return "disabled (local config)"
+        has_active_record = any(
+            not (isinstance(record, dict) and (record.get("enabled") is False or record.get("disabled") is True))
+            for record in records
+        )
+        if has_active_record and _codex_supermemory_hooks_active(config, legacy_dir, hooks_path):
+            return "enabled (MCP + hooks)"
         return "unverified (local registration; hook activation not established)"
     return "unverified (local files only)" if legacy_present else "absent"
 
@@ -360,8 +485,15 @@ def measure_codex(home: Path) -> tuple[dict[str, object], dict[str, object]]:
     cache_dir = home / ".codex/plugins/cache"
     toml_path = home / ".codex/config.toml"
 
-    codex_skills = collect_skills(codex_dir, recursive=True)
-    shared_skills = collect_skills(agents_dir, recursive=False)
+    disabled_skill_paths = codex_disabled_skill_paths(toml_path)
+    codex_skills = [
+        s for s in collect_skills(codex_dir, recursive=True)
+        if Path(str(s["path"])).resolve() not in disabled_skill_paths
+    ]
+    shared_skills = [
+        s for s in collect_skills(agents_dir, recursive=False)
+        if Path(str(s["path"])).resolve() not in disabled_skill_paths
+    ]
     plugin_states = parse_codex_plugins(toml_path)
 
     plugin_skills: list[dict[str, object]] = []
@@ -414,7 +546,11 @@ def measure_codex(home: Path) -> tuple[dict[str, object], dict[str, object]]:
     parity = {
         "superpowers": "enabled" if sp_state else ("disabled" if sp_state is False else "absent"),
         "cloudflare": "umbrella+cf-cli (.agents/skills+MCP)" if has_cf_shared else "MCP-only/absent",
-        "supermemory": codex_supermemory_state(toml_path, home / ".codex/supermemory"),
+        "supermemory": codex_supermemory_state(
+            toml_path,
+            home / ".codex/supermemory",
+            hooks_path=home / ".codex/hooks.json",
+        ),
     }
     return report, parity
 

@@ -28,7 +28,7 @@ Josh and Cloud Hermes (Insurgent Hologram, master controller). Agents either lau
 - Temporary holds, freezes, windows, and kill switches need an expiry and tested one-line release.
 - Scope hooks to their repo and hard lines. Explain how to proceed.
 - Subagent caps (3 cloud, 5 local) apply only to leaf workers. One writer per file.
-- Save backups in `C:\Users\joshs\Backups\claude-work\<task>`. Keep core <5,500 chars; replace or combine to add.
+- Save backups in `C:\Users\joshs\Backups\claude-work\<task>`; auto-mirror clean setup/backup ZIPs to `josh@stoicable.com` Drive (working rules 7). Keep core <5,500 chars; replace or combine to add.
 
 ## Standing decisions
 - Merge own non-deploying PRs after checks pass + independent commit approval; Josh approves deploying merges, DB migrations, and rule/guard changes.
