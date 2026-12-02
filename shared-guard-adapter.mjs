@@ -1196,7 +1196,7 @@ export function spendHoldDecision(mcpPayload, rawTool, command, holdPath = spend
 // Best-effort check only. This hook keeps no worker lifecycle state, so it can count just what the caller
 // declares: the batch size of this call plus any active_*_subagents figure the host passes in. A single spawn
 // with no declared count looks like one worker, so this does NOT enforce a true concurrent-worker cap.
-export function subagentCapDecision(payload, rawTool) {
+export function subagentCapDecision(payload, rawTool, details = null) {
   const mcpName = String(rawTool ?? '');
   const baseTool = mcpName.startsWith('mcp__') ? mcpName.split('__').at(-1) : mcpName;
   if (!SUBAGENT_TOOL_RE.test(baseTool)) return null;
@@ -1224,6 +1224,18 @@ export function subagentCapDecision(payload, rawTool) {
   const batchRequested = counts.length ? Math.max(...counts) : 1;
   const totalRequested = Number.isFinite(activeVal) && activeVal >= 0 ? activeVal + batchRequested : batchRequested;
 
+  if (details && typeof details === 'object') {
+    Object.assign(details, {
+      tool: baseTool,
+      scope: isCloud ? 'cloud' : 'local',
+      batch: batchRequested,
+      declaredBatch: counts.length > 0,
+      active: Number.isFinite(activeVal) && activeVal >= 0 ? activeVal : null,
+      total: totalRequested,
+      cap,
+      blocked: totalRequested > cap,
+    });
+  }
   if (totalRequested > cap) {
     return `BLOCKED: declared subagent fan-out exceeds the cap (${totalRequested} > ${cap} ${isCloud ? 'cloud' : 'local'} leaf workers, counted from this call's declared batch size${Number.isFinite(activeVal) && activeVal >= 0 ? ' plus the declared active count' : ''}). Keep leaf fan-out <= ${cap}. This is a declared-count check, not a live worker count.`;
   }
@@ -1281,7 +1293,14 @@ if (isDirect) {
         applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }));
         const mcpPayload = mcpEnvelope(payload, rawTool);
         applyVerdict(spendHoldDecision(mcpPayload, rawTool, command));
-        if (!denyReason) applyVerdict(subagentCapDecision(payload, rawTool));
+        if (!denyReason) {
+          const capDetails = {};
+          applyVerdict(subagentCapDecision(payload, rawTool, capDetails));
+          // Log the real numbers behind a cap decision, not just the word refuse.
+          if (capDetails.blocked) {
+            receipt(`subagent-cap-block scope=${capDetails.scope} tool=${capDetails.tool} batch=${capDetails.batch}${capDetails.declaredBatch ? '' : '(undeclared)'} active=${capDetails.active ?? 'undeclared'} total=${capDetails.total} cap=${capDetails.cap}`);
+          }
+        }
         // MCP policy must run even when arguments also contain command/code/script text.
         if (!denyReason && (mcpPayload.tool_name.startsWith('mcp__') || rawTool === 'list_resources' || rawTool === 'read_resource')) {
           if (mcpPayload.tool_name.startsWith('mcp__')) {
