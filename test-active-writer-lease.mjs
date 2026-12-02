@@ -1,0 +1,311 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { spawn, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const NODE = process.execPath;
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const STAGED_ADAPTER = path.join(HERE, 'shared-guard-adapter.mjs');
+const AI_RULES_DIR = process.env.AI_RULES_DIR || HERE;
+
+const tmp = mkdtempSync(path.join(tmpdir(), 'lease-test-'));
+const leaseDir = path.join(tmp, 'leases');
+const logPath = path.join(tmp, 'shared-guard.log');
+mkdirSync(leaseDir, { recursive: true });
+
+function runAdapter(host, payload, extraEnv = {}, adapterPath = STAGED_ADAPTER) {
+  return spawnSync(NODE, [adapterPath, host], {
+    input: typeof payload === 'string' ? payload : JSON.stringify(payload),
+    encoding: 'utf8',
+    windowsHide: true,
+    env: {
+      ...process.env,
+      SHARED_GUARD_LEASE_DIR: leaseDir,
+      SHARED_GUARD_LOG: logPath,
+      ...extraEnv,
+    },
+  });
+}
+
+function leaseFileFor(absNormalizedLower) {
+  const hash = createHash('sha256').update(absNormalizedLower.replaceAll('\\', '/').toLowerCase()).digest('hex');
+  return path.join(leaseDir, `${hash}.json`);
+}
+
+async function spawnLiveSleeper() {
+  const child = spawn(NODE, ['-e', 'setTimeout(() => {}, 20000)'], { windowsHide: true, stdio: 'ignore' });
+  await new Promise(resolve => setTimeout(resolve, 60));
+  return child;
+}
+
+async function killAndWait(child) {
+  if (!child || child.exitCode !== null) return;
+  child.kill();
+  await new Promise(resolve => child.once('exit', resolve));
+}
+
+const sleepers = [];
+try {
+  const sleeperA = await spawnLiveSleeper();
+  const sleeperB = await spawnLiveSleeper();
+  sleepers.push(sleeperA, sleeperB);
+
+  const targetPy = 'C:/Users/joshs/AppData/Local/hermes/bin/synthetic_lease_target.py';
+  const targetPs1 = 'C:/Users/joshs/AppData/Local/hermes/pc-control/notify-josh.ps1';
+  const targetDaily = 'C:/Users/joshs/Backups/claude-work/agent-estate/lanes/daily-watch.ps1';
+  const targetPyLease = leaseFileFor(targetPy);
+
+  // (1) Writer A acquires lease on shared critical file
+  let r = runAdapter('antigravity', {
+    toolCall: { name: 'edit_file', args: { Path: targetPy } },
+    session_id: 'session-writer-a',
+    writer: 'agent-writer-a',
+    pid: sleeperA.pid,
+  });
+  assert.equal(r.status, 0, `Writer A should acquire lease: ${r.stderr}`);
+  assert.equal(r.stdout.trim(), '');
+  assert.ok(existsSync(targetPyLease), 'Lease JSON must be written on acquire');
+  const leaseA = JSON.parse(readFileSync(targetPyLease, 'utf8'));
+  assert.equal(leaseA.writer, 'agent-writer-a');
+  assert.equal(leaseA.pid, sleeperA.pid);
+  assert.equal(leaseA.session_id, 'session-writer-a');
+  assert.ok(leaseA.acquired_at && leaseA.expires_at, 'Lease must include acquired_at and expires_at');
+  const ttlMs = Date.parse(leaseA.expires_at) - Date.parse(leaseA.acquired_at);
+  assert.ok(ttlMs >= 179_000 && ttlMs <= 181_000, `Expected 180s TTL, got ${ttlMs}ms`);
+  console.log('PASS (1) writer A acquires 180s lease');
+
+  // (2) Writer B with live PID is blocked (and same-PID different-session is also blocked)
+  r = runAdapter('grok', {
+    hookEventName: 'pre_tool_use',
+    hook_event_name: 'PreToolUse',
+    toolName: 'search_replace',
+    toolInput: { file_path: targetPy },
+    session_id: 'session-writer-b',
+    writer: 'agent-writer-b',
+    pid: sleeperB.pid,
+  });
+  assert.equal(r.status, 2, 'Writer B with live PID must be blocked');
+  const denyB = JSON.parse(r.stdout);
+  assert.equal(denyB.decision, 'deny');
+  assert.match(denyB.reason, /agent-writer-a/);
+  assert.match(denyB.reason, new RegExp(String(sleeperA.pid)));
+  assert.match(denyB.reason, /180s|lease/i);
+
+  r = runAdapter('hermes', {
+    tool_name: 'write_file',
+    args: { path: targetPs1 },
+    session_id: 'hermes-1',
+    writer: 'hermes-writer-1',
+    pid: sleeperA.pid,
+  });
+  assert.equal(r.status, 0, `Hermes writer 1 should acquire lease on notify-josh.ps1: ${r.stderr}`);
+  r = runAdapter('hermes', {
+    tool_name: 'write_file',
+    args: { path: targetPs1 },
+    session_id: 'hermes-2',
+    writer: 'hermes-writer-2',
+    pid: sleeperA.pid,
+  });
+  assert.equal(r.status, 2, 'Second Hermes session must be blocked even on same host PID');
+  assert.equal(JSON.parse(r.stdout).action, 'block');
+  console.log('PASS (2) writer B with live PID (and different session) is blocked');
+
+  // (3) Same writer/session/PID re-acquires cleanly and refreshes TTL
+  const earlierExpiry = Date.parse(leaseA.expires_at);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  r = runAdapter('antigravity', {
+    toolCall: { name: 'write_file', args: { TargetFile: targetPy } },
+    session_id: 'session-writer-a',
+    writer: 'agent-writer-a',
+    pid: sleeperA.pid,
+  });
+  assert.equal(r.status, 0, `Same writer re-entry must succeed: ${r.stderr}`);
+  const refreshed = JSON.parse(readFileSync(targetPyLease, 'utf8'));
+  assert.ok(Date.parse(refreshed.expires_at) > earlierExpiry, 'Re-entry must refresh expires_at');
+  console.log('PASS (3) same writer/session/PID re-acquires and refreshes TTL');
+
+  // (4) Expired lease (>180s) and malformed/unbounded leases break automatically
+  const pastAcquired = new Date(Date.now() - 200_000).toISOString();
+  const pastExpired = new Date(Date.now() - 20_000).toISOString();
+  writeFileSync(targetPyLease, JSON.stringify({
+    writer: 'agent-writer-a',
+    pid: sleeperA.pid,
+    session_id: 'session-writer-a',
+    path: targetPy,
+    acquired_at: pastAcquired,
+    expires_at: pastExpired,
+  }), 'utf8');
+  r = runAdapter('antigravity', {
+    toolCall: { name: 'edit_file', args: { Path: targetPy } },
+    session_id: 'session-writer-b',
+    writer: 'agent-writer-b',
+    pid: sleeperB.pid,
+  });
+  assert.equal(r.status, 0, `Expired lease must break automatically: ${r.stderr}`);
+  const afterExpiry = JSON.parse(readFileSync(targetPyLease, 'utf8'));
+  assert.equal(afterExpiry.writer, 'agent-writer-b');
+
+  writeFileSync(targetPyLease, JSON.stringify({
+    writer: 'agent-writer-b',
+    pid: sleeperB.pid,
+    session_id: 'session-writer-b',
+    path: targetPy,
+    acquired_at: new Date(Date.now() - 185_000).toISOString(),
+    expires_at: new Date(Date.now() + 600_000).toISOString(),
+  }), 'utf8');
+  r = runAdapter('antigravity', {
+    toolCall: { name: 'edit_file', args: { Path: targetPy } },
+    session_id: 'session-writer-a',
+    writer: 'agent-writer-a',
+    pid: sleeperA.pid,
+  });
+  assert.equal(r.status, 0, 'Lease older than 180s since acquired_at must break even with future expires_at');
+
+  writeFileSync(targetPyLease, '{not valid json', 'utf8');
+  r = runAdapter('antigravity', {
+    toolCall: { name: 'edit_file', args: { Path: targetPy } },
+    session_id: 'session-writer-a',
+    writer: 'agent-writer-a',
+    pid: sleeperA.pid,
+  });
+  assert.equal(r.status, 0, 'Corrupt lease JSON must break safely');
+
+  writeFileSync(targetPyLease, JSON.stringify({
+    writer: 'rogue-missing-acquired',
+    pid: sleeperB.pid,
+    session_id: 'session-rogue',
+    path: targetPy,
+    expires_at: '2099-01-01T00:00:00.000Z',
+  }), 'utf8');
+  r = runAdapter('antigravity', {
+    toolCall: { name: 'edit_file', args: { Path: targetPy } },
+    session_id: 'session-writer-a',
+    writer: 'agent-writer-a',
+    pid: sleeperA.pid,
+  });
+  assert.equal(r.status, 0, 'Missing acquired_at with far-future expires_at must break');
+
+  writeFileSync(targetPyLease, JSON.stringify({
+    writer: 'rogue-future-acquired',
+    pid: sleeperB.pid,
+    session_id: 'session-rogue-2',
+    path: targetPy,
+    acquired_at: new Date(Date.now() + 60_000).toISOString(),
+    expires_at: new Date(Date.now() + 180_000).toISOString(),
+  }), 'utf8');
+  r = runAdapter('antigravity', {
+    toolCall: { name: 'edit_file', args: { Path: targetPy } },
+    session_id: 'session-writer-a',
+    writer: 'agent-writer-a',
+    pid: sleeperA.pid,
+  });
+  assert.equal(r.status, 0, 'Future-skewed acquired_at (>5s ahead) must break');
+
+  const sharedHome = path.join(tmp, 'shared-home');
+  const temp1 = path.join(tmp, 'temp-1');
+  const temp2 = path.join(tmp, 'temp-2');
+  mkdirSync(sharedHome, { recursive: true });
+  mkdirSync(temp1, { recursive: true });
+  mkdirSync(temp2, { recursive: true });
+  const runWithTemp = (host, payload, tempDir) => spawnSync(NODE, [STAGED_ADAPTER, host], {
+    input: JSON.stringify(payload),
+    encoding: 'utf8',
+    windowsHide: true,
+    env: {
+      ...process.env,
+      SHARED_GUARD_LEASE_DIR: '',
+      SHARED_GUARD_LOG: logPath,
+      HOME: sharedHome,
+      USERPROFILE: sharedHome,
+      TEMP: temp1 === tempDir ? temp1 : temp2,
+      TMP: temp1 === tempDir ? temp1 : temp2,
+    },
+  });
+  r = runWithTemp('antigravity', {
+    toolCall: { name: 'edit_file', args: { Path: targetPy } },
+    session_id: 'home-writer-a',
+    writer: 'home-writer-a',
+    pid: sleeperA.pid,
+  }, temp1);
+  assert.equal(r.status, 0, `Default leaseDir acquire failed: ${r.stderr}`);
+  r = runWithTemp('grok', {
+    hookEventName: 'pre_tool_use',
+    hook_event_name: 'PreToolUse',
+    toolName: 'search_replace',
+    toolInput: { file_path: targetPy },
+    session_id: 'home-writer-b',
+    writer: 'home-writer-b',
+    pid: sleeperB.pid,
+  }, temp2);
+  assert.equal(r.status, 2, 'Cross-client differing TEMP/TMP must still hit shared homedir leaseDir and block');
+  console.log('PASS (4) expired/corrupt/unbounded lease breaks & homedir leaseDir shared across TEMP envs');
+
+  // (5) Dead PID lease breaks immediately
+  const deadChild = await spawnLiveSleeper();
+  const deadPid = deadChild.pid;
+  await killAndWait(deadChild);
+  writeFileSync(leaseFileFor(targetDaily), JSON.stringify({
+    writer: 'crashed-agent',
+    pid: deadPid,
+    session_id: 'crashed-session',
+    path: targetDaily,
+    acquired_at: new Date().toISOString(),
+    expires_at: new Date(Date.now() + 170_000).toISOString(),
+  }), 'utf8');
+  r = runAdapter('antigravity', {
+    toolCall: { name: 'edit_file', args: { Path: targetDaily } },
+    session_id: 'session-survivor',
+    writer: 'survivor-agent',
+    pid: sleeperB.pid,
+  });
+  assert.equal(r.status, 0, `Dead PID lease must break immediately: ${r.stderr}`);
+  const afterDead = JSON.parse(readFileSync(leaseFileFor(targetDaily), 'utf8'));
+  assert.equal(afterDead.writer, 'survivor-agent');
+  assert.equal(afterDead.pid, sleeperB.pid);
+  console.log('PASS (5) dead PID lease breaks immediately');
+
+  // (6) Existing guard suite regressions pass against the adapter
+  const sandbox = path.join(tmp, 'ai-rules-sandbox');
+  mkdirSync(sandbox, { recursive: true });
+  for (const fname of readdirSync(AI_RULES_DIR)) {
+    if (/\.(?:mjs|json|py)$/i.test(fname)) {
+      copyFileSync(path.join(AI_RULES_DIR, fname), path.join(sandbox, fname));
+    }
+  }
+  const srcHookPy = path.join(AI_RULES_DIR, 'hooks-src', 'supermemory_hook.py');
+  if (existsSync(srcHookPy)) {
+    mkdirSync(path.join(sandbox, 'hooks-src'), { recursive: true });
+    copyFileSync(srcHookPy, path.join(sandbox, 'hooks-src', 'supermemory_hook.py'));
+  }
+  copyFileSync(STAGED_ADAPTER, path.join(sandbox, 'shared-guard-adapter.mjs'));
+  const sgaTest = spawnSync(NODE, [path.join(sandbox, 'test-shared-guard-adapter.mjs')], {
+    encoding: 'utf8',
+    windowsHide: true,
+    env: { ...process.env, SHARED_GUARD_LEASE_DIR: leaseDir },
+  });
+  assert.equal(sgaTest.status, 0, `test-shared-guard-adapter.mjs failed:\n${sgaTest.stdout}\n${sgaTest.stderr}`);
+  assert.match(sgaTest.stdout, /PASS shared-guard-adapter fixtures/);
+
+  const laneD = spawnSync(NODE, ['--test', path.join(sandbox, 'test-lane-d-hook-fixes.mjs')], {
+    encoding: 'utf8',
+    windowsHide: true,
+    env: { ...process.env, SHARED_GUARD_LEASE_DIR: leaseDir },
+  });
+  assert.equal(laneD.status, 0, `test-lane-d-hook-fixes.mjs failed:\n${laneD.stdout}\n${laneD.stderr}`);
+
+  const browserGuards = spawnSync(NODE, [path.join(sandbox, 'test-browser-guards.mjs')], {
+    encoding: 'utf8',
+    windowsHide: true,
+    env: { ...process.env, SHARED_GUARD_LEASE_DIR: leaseDir },
+  });
+  assert.equal(browserGuards.status, 0, `test-browser-guards.mjs failed:\n${browserGuards.stdout}\n${browserGuards.stderr}`);
+  console.log('PASS (6) existing guard suite regressions pass against staged adapter');
+  console.log('ALL ACTIVE-WRITER LEASE TESTS PASSED');
+} finally {
+  await Promise.all(sleepers.map(killAndWait));
+  rmSync(tmp, { recursive: true, force: true });
+}

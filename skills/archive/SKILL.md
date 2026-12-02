@@ -9,6 +9,14 @@ Continue `archive-workflow-20261103`. This is the Windows adaptation of the exis
 
 Read current host/project instructions and the canonical `C:/Users/joshs/ai-rules/curated-supermemory-saving.md` for the actual memory writer and route. Keep that writer, its filters, scope admission, usage ledger and duplicate protection. The skill adds no permissions or credentials. Do not edit shared rules, hooks or access settings to complete an archive.
 
+## Pre-Close Safety Net
+
+Before confirming archive completion, run three quick read-only closeout checks (disclosing any findings in the closeout summary without sending mail, deleting chats, or retrying archive writes):
+
+1. **Unpushed commits / dirty tracked worktrees**: Check active session repositories and worktrees (`git status --short`, `git log @{u}..HEAD`) for uncommitted changes or unpushed branches that still need commit, push, or explicit keep/drop confirmation.
+2. **Unresolved Paperclip / Notion task handovers**: Verify any Paperclip issues or Notion ledger rows touched in the thread have current status, owner/assignee, and blocker/next-action recorded (no silent dangling handovers).
+3. **Critical open PRs / drafts**: Check for unmerged PRs, pending draft letters/emails (strictly draft-only; never send mail), or staged guard/apply scripts left open from the session and list them clearly for follow-up.
+
 ## Review and reconcile
 
 1. Establish the actual repository/project from current source, origin and applicable instructions. Unknown project is not projectless. Use only accessible history and disclose missing portions. Review useful decisions/reasons, reusable lessons, unfinished requests, blockers and promised follow-ups against later resolutions. Separate an implemented fix from verified completion.
