@@ -354,51 +354,14 @@ def codex_supermemory_state(toml_path: Path, legacy_dir: Path) -> str:
     return "unverified (local files only)" if legacy_present else "absent"
 
 
-def parse_codex_disabled_skills(toml_path: Path, home: Path) -> set[str]:
-    """Read [[skills.config]] entries with enabled = false from codex config.toml."""
-    disabled: set[str] = set()
-    if not toml_path.is_file():
-        return disabled
-    try:
-        with toml_path.open("rb") as config_file:
-            config = tomllib.load(config_file)
-    except (OSError, ValueError):
-        return disabled
-    skills_section = config.get("skills")
-    if not isinstance(skills_section, dict):
-        return disabled
-    entries = skills_section.get("config")
-    if not isinstance(entries, list):
-        return disabled
-    for entry in entries:
-        if not isinstance(entry, dict) or entry.get("enabled") is not False:
-            continue
-        raw_path = entry.get("path")
-        if not isinstance(raw_path, str) or not raw_path.strip():
-            continue
-        resolved = resolve_home_path(raw_path, home)
-        disabled.add(os.path.normcase(os.path.abspath(str(resolved))))
-    return disabled
-
-
-def is_codex_skill_disabled(skill: dict[str, object], disabled_paths: set[str]) -> bool:
-    if not disabled_paths:
-        return False
-    skill_path = Path(str(skill["path"]))
-    norm_file = os.path.normcase(os.path.abspath(str(skill_path)))
-    norm_dir = os.path.normcase(os.path.abspath(str(skill_path.parent)))
-    return norm_file in disabled_paths or norm_dir in disabled_paths
-
-
 def measure_codex(home: Path) -> tuple[dict[str, object], dict[str, object]]:
     codex_dir = home / ".codex/skills"
     agents_dir = home / ".agents/skills"
     cache_dir = home / ".codex/plugins/cache"
     toml_path = home / ".codex/config.toml"
 
-    disabled_paths = parse_codex_disabled_skills(toml_path, home)
-    codex_skills = [s for s in collect_skills(codex_dir, recursive=True) if not is_codex_skill_disabled(s, disabled_paths)]
-    shared_skills = [s for s in collect_skills(agents_dir, recursive=False) if not is_codex_skill_disabled(s, disabled_paths)]
+    codex_skills = collect_skills(codex_dir, recursive=True)
+    shared_skills = collect_skills(agents_dir, recursive=False)
     plugin_states = parse_codex_plugins(toml_path)
 
     plugin_skills: list[dict[str, object]] = []

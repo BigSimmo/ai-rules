@@ -66,28 +66,6 @@ class SkillBudgetParityTests(unittest.TestCase):
                 _, parity = budget["measure_codex"](self.home)
                 self.assertEqual(expected, parity["supermemory"].split()[0])
 
-    def test_codex_excludes_disabled_skills_config_from_counts_and_overlaps(self):
-        codex_skill = self.codex / "skills/remember/SKILL.md"
-        codex_skill.parent.mkdir(parents=True)
-        codex_skill.write_text("---\nname: remember\ndescription: Codex remember skill\n---\n", encoding="utf-8")
-
-        shared_disabled = self.home / ".agents/skills/remember/SKILL.md"
-        shared_disabled.parent.mkdir(parents=True)
-        shared_disabled.write_text("---\nname: remember\ndescription: Shared remember skill\n---\n", encoding="utf-8")
-
-        shared_enabled = self.home / ".agents/skills/helper/SKILL.md"
-        shared_enabled.parent.mkdir(parents=True)
-        shared_enabled.write_text("---\nname: helper\ndescription: Shared helper skill\n---\n", encoding="utf-8")
-
-        (self.codex / "config.toml").write_text(
-            f"[[skills.config]]\npath = '{shared_disabled}'\nenabled = false\n",
-            encoding="utf-8",
-        )
-        report, _ = budget["measure_codex"](self.home)
-        self.assertEqual(report["breakdown"]["codex_skills"]["count"], 1)
-        self.assertEqual(report["breakdown"]["shared_agents_skills"]["count"], 1)
-        self.assertEqual(report["shared_agents_overlaps"], [])
-
 
 if __name__ == "__main__":
     unittest.main()
