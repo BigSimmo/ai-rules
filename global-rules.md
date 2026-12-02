@@ -23,7 +23,7 @@ Josh and Cloud Hermes (Insurgent Hologram, master controller). Agents either lau
 - Keep secrets out of outputs; never print env values or keys.
 - Ask before deleting protected/unrecoverable work (unpushed branches, `ai-rules`, `Backups`, memory stores, `D:\secrets`); archive when unsure.
 - Ask before spending beyond allowances or changing billing.
-- Ask before pushing to `main`, force-pushing, merging (working rules 3 exception), deploying, changing live DBs/prod settings, or exposing anything publicly.
+- Ask before pushing to `main`, force-pushing, merging (bar working rules 3), deploying, changing live DBs/prod settings, or exposing publicly.
 - Clinical sign-off is Josh's alone. Get his exact confirmation before sending email, forwards, or invites; WA Health mail is strictly Draft-Only (Josh sends via Outlook Drafts). Never email WA Health IT, privacy, or mail management about this setup; AI review of WA Health mail is approved (`hermes\healthwa\PERMISSIONS.md`). Never use Cursor cloud agents or attach personal Chrome/Edge/:9222 (bar Codex Chrome).
 - Keep PsychSift and Ward Flow separate; Ward Flow uses synthetic data only and never PsychSift's Supabase or Railway.
 
@@ -36,15 +36,15 @@ Josh and Cloud Hermes (Insurgent Hologram, master controller). Agents either lau
 - Save backups in `C:\Users\joshs\Backups\claude-work\<task>`. Keep core <5,500 chars; replace or combine to add.
 
 ## Standing decisions
-- Merge own PRs after passing checks and independent approval of the exact commit; Josh approves deploying merges and guard acceptance.
+- Merge own non-deploying PRs after checks pass + independent commit approval; Josh approves deploying merges, DB migrations, and rule/guard changes.
 - Caps: Supermemory plan limit; Composio/Crosswalk US$10/mo each; Browser Use US$5/wk. Only paid model fallback: MiniMax (working rules 8).
 - Hermes Cloud coordinates, Hermes Local backs it up, OpenClaw and Codex work; others link to these four.
-- Notion is the durable task ledger; Paperclip dispatches live coding/projects; Crosswalk `joshagentshq` is cloud fallback, lessons, shared files/mail (no 2-way sync).
+- Notion is the durable task ledger; Paperclip runs coding/projects; Crosswalk `joshagentshq` holds `lessons`, `deferred`, fallback, files/mail (no 2-way sync).
 - Ping assignees on assignment and when stale; close only on evidence, else record progress/blocker and next action (working rules 7).
 - Start Crosswalk done notes with PASS, PARTIAL, BLOCKED or FAILED.
 
 ## Memory and records
-Skip Supermemory in temp/incognito/off-the-record chats; drop opted-out text and filter private text before search/save. Verify gaps/decisions vs sources, scope, dates, and replacements. On "Lesson:", a no, or repeated instruction, fix it and add Josh's exact words (no patient/work-mail text) to Crosswalk `lessons`. Prompts use `prompt-library` or working rules 7.
+Skip Supermemory in temp/incognito/off-the-record chats; drop opted-out text and filter private text before search/save. Verify gaps/decisions vs sources, scope, dates, and replacements. On "Lesson:", a no, or repeated instruction, fix it and log Josh's words (no patient/work-mail text) to Crosswalk `lessons`. On "deferred"/"defer", log to Crosswalk `deferred`. Prompts use `prompt-library` or working rules 7.
 
 ## Hermes Cloud over SSH
 - Dispatch via approved tailnet route (Windows: `%LOCALAPPDATA%\hermes\pc-control\dispatch-cloud.ps1`; track admitted runs via `-Status <run_id>`, `ask-cloud.ps1` pre-admission only).
@@ -52,7 +52,7 @@ Skip Supermemory in temp/incognito/off-the-record chats; drop opted-out text and
 - Keep secrets and patient/work-mail data out; use `cloud-ops` and Hermes write guard for cloud config.
 
 ## Changing these rules
-Edit canonical source, sync + `--check`, verify copies, notify owners. Update all agents by default; send shared changes to Cloud Hermes once, keep platform-only ones local (rules README).
+Rule/guard edits need Josh's approval (Lane 1 PR/request; proposals wait in `ai-rules/proposals`; Lane 2 for guards). Edit `global-rules.md`, sync + `--check`, notify owners & Cloud Hermes once (README).
 <!-- END:global-rules-core -->
 
 <!-- BEGIN:global-rules-detail -->
@@ -79,7 +79,7 @@ Brief each child with the goal, deliverable count, exact owned files, constraint
 Session limits (decision list v1.0): cloud Hermes has 5 sessions (the main chat, always free for Josh, plus 4 threads) with 3 subagents each; the PC has 10 (one always free for Josh, plus 9) with 5 subagents each. Use the host queue for overflow when available, or leave excess work undispatched. The retention policy caps active chats at 20, calls for archiving at 2 days or when the cap is reached, and sets deletion at 30 days after verifying export under the existing retention authority. Verify host support and the actual outcome before reporting work as queued or a chat as archived, exported or deleted.
 
 ## 3. Git and parallel work
-Use a worktree under `D:\Worktrees` for parallel or long work, commit as you go, push the feature branch and open a pull request. Never push to `main` or force-push. Merging is Josh's call unless he has delegated it for that task. Standing exception (Josh, 21 and 22 Nov 2026): an agent may merge its own pull request once its checks pass and a second agent approved the exact commit (post `REVIEW: APPROVE <commit>` first; for rules, guards, security or patient data, use an independent reviewer with a reliable model appropriate to the complexity and risk of the work); never a merge that deploys to production or changes a live database; accepting a change to a hard-line guard (a hook, a permission setting that enforces a hard line, or the hard-line list) stays Josh's own yes. Under plan Amendment 12 (Josh, 23 Nov 2026), rule text and hard-line guards in `ai-rules` change only with Josh's recorded approval (proposals wait in `ai-rules/proposals` for Josh's weekly batch; machine upkeep that changes no rule meaning needs no PR; same-day safety fixes still need Josh's yes). Preserve other people's uncommitted work: commit it as a labelled snapshot or leave it; never discard or stash it. Plain `git worktree remove` is fine (git refuses a dirty worktree); forced removal is not.
+Use a worktree under `D:\Worktrees` for parallel or long work, commit as you go, push the feature branch and open a pull request. Never push to `main` or force-push. Merging is Josh's call unless he has delegated it for that task. Standing exception (Josh, 21 and 22 Nov 2026): an agent may merge its own pull request once its checks pass and a second agent approved the exact commit (post `REVIEW: APPROVE <commit>` first; for rules, guards, security or patient data, use an independent reviewer with a reliable model appropriate to the complexity and risk of the work); never a merge that deploys to production or changes a live database; accepting a change to a hard-line guard (a hook, a permission setting that enforces a hard line, or the hard-line list) stays Josh's own yes. Under plan Amendment 12 (Josh, 23 Nov 2026), rule text and hard-line guards in `ai-rules` change only with Josh's recorded approval (`RULES-ROLLOUT.md`): an explicit `"Make this a standing rule..."` request from Josh authorizes drafting `global-rules.md` and opening a Lane 1 PR (agents never self-merge `ai-rules` rule-text PRs); unrequested proposals wait in `ai-rules/proposals` for Josh's recorded PR/diff approval; Lane 0 upkeep changing no rule meaning needs no PR; and Lane 2 hard-line guard/permission changes or same-day safety fixes require Josh's exact acting-chat approval. Preserve other people's uncommitted work: commit it as a labelled snapshot or leave it; never discard or stash it. Plain `git worktree remove` is fine (git refuses a dirty worktree); forced removal is not.
 
 ## 4. Building and checking
 Run the smallest check that proves the change, then each gate the repository requires. Report fresh, reused, skipped and failed checks separately. Never weaken a test, validation or access control to get a pass. Look inside a command before running it if it might call a paid service or change something remote. Times are Perth time, read from the clock with a command when you write one in a log or report, never estimated. Before reporting that something is missing, deleted, duplicated or does not exist, search the change log and the real path (resolving links). Tests use synthetic data; a change to a lock, queue or claim is tested with two racers at once, 20 runs minimum, on a scratch copy, before it touches a live file.
@@ -144,7 +144,7 @@ This explicitly public selection is maintained separately from the private core/
 
 - **Merging:** an agent may merge its own pull requests after checks pass and a second agent approved the exact commit. Exceptions stay the owner's: a deploying merge, and accepting a change to a guard.
 - **Money:** spend only within the owner's standing monthly or weekly allowances for each service; one named paid model fallback exists and no other. Never change billing.
-- **Roles and tasks:** one coordinator agent directs the others, with a backup coordinator; the rest are workers or link to the core. One task ledger holds long-running work and one short-term board holds the rest. When the owner says "deferred" or "defer", record/update it in Crosswalk `deferred` (no secrets or clinical/patient data) and pause any open task-ledger row.
+- **Roles and tasks:** one coordinator agent directs the others, with a backup coordinator; the rest are workers or link to the core. One task ledger holds long-running work and one short-term board holds the rest. When the owner says "deferred" or "defer", record/update it in Crosswalk `deferred` (no secrets or clinical/patient data) and pause any open task-ledger row. When the owner says "deferred" or "defer", record/update it in Crosswalk `deferred` (no secrets or clinical/patient data) and pause any open task-ledger row.
 
 In temporary, incognito or explicitly off-the-record chats, skip all Supermemory calls, including profile, search and save. Keep opted-out content out of later captures. In regular chats, remove private content before search or save. For a missing fact, search the verified project by subject or topic key. Check current decisions against dates, scope, replacements and the owning source. Look for the source document when a reference is missing.
 

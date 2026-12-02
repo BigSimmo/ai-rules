@@ -22,6 +22,13 @@ const rawLeaseTtl = Number(process.env.SHARED_GUARD_LEASE_TTL_MS);
 const MAX_LEASE_TTL_MS = 180_000;
 const LEASE_TTL_MS = Number.isFinite(rawLeaseTtl) && rawLeaseTtl > 0 ? Math.min(rawLeaseTtl, MAX_LEASE_TTL_MS) : MAX_LEASE_TTL_MS;
 
+function siblingUrl(name) {
+  const local = new URL(`./${name}`, import.meta.url);
+  if (existsSync(local)) return local.href;
+  const fallbackDir = process.env.SHARED_GUARD_MODULES_DIR || 'C:/Users/joshs/ai-rules';
+  return pathToFileURL(path.join(fallbackDir, name)).href;
+}
+
 function defaultLogTargets() {
   const home = os.homedir();
   const hostDefault = HOST === 'antigravity'
@@ -143,7 +150,7 @@ const allowHost = (tag = 'allow') => {
   process.exitCode = 0;
 };
 
-const FILE_TOOL_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|create_file|search_replace|hashline_edit|str_replace_editor)$/i;
+const FILE_TOOL_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|create|create_file|search_replace|hashline_edit|str_replace_editor)$/i;
 
 function isFileWriteTool(name) {
   const tool = String(name ?? '');
@@ -154,7 +161,7 @@ function isFileWriteTool(name) {
 
 function inputOf(payload) {
   const call = payload.toolCall && typeof payload.toolCall === 'object' ? payload.toolCall : {};
-  return [payload.tool_input, payload.toolInput, call.args, payload.args].find(v => v && typeof v === 'object') || {};
+  return [payload.tool_input, payload.toolInput, payload.toolArgs, call.args, payload.args].find(v => v && typeof v === 'object') || {};
 }
 
 function commandOf(payload) {
@@ -402,9 +409,16 @@ function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome) {
 const SHARED_CRITICAL_PATTERNS = [
   /\/AppData\/Local\/hermes\/bin\/[^/]+\.(?:py|ps1|cmd|json)$/i,
   /\/AppData\/Local\/hermes\/(?:profiles\/[^/]+\/)?config\.yaml$/i,
+  /\/AppData\/Local\/hermes\/(?:AGENTS\.md|SOUL\.md|shell-hooks-allowlist\.json|profiles\/[^/]+\/shell-hooks-allowlist\.json)$/i,
   /\/AppData\/Local\/hermes\/pc-control\/(?:.*\/)?[^/]+\.(?:ps1|py)$/i,
   /(?:^|\/)(?:watchdog|notify-josh|daily-watch)\.ps1$/i,
-  /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|gateway-guard\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|sync_delivery\.py|global-rules\.md|core\.md|working-rules\.md|skills\/[^/]+\/SKILL\.md)$/i,
+  /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|gateway-guard\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|sync_delivery\.py|sync\.sh|skills-contract\.json|sync-contract\.json|adapter-manifest\.json|check-skill-budget\.py|pin-profile\.py|refresh-manifest\.py|check-rules-freshness\.py|codex-archive-trigger\.mjs|precompact-capsule\.mjs|hermes-profile\.md|codex-subagent-rule\.md|global-rules\.md|core\.md|working-rules\.md|hooks-src\/[^/]+|skills\/[^/]+\/SKILL\.md)$/i,
+  /\/\.claude\/(?:CLAUDE\.md|MEMORY\.md|settings\.json)$/i,
+  /\/\.codex\/(?:AGENTS\.md|config\.toml|hooks\.json|hooks\/[^/]+\.(?:mjs|json))$/i,
+  /\/\.gemini\/(?:GEMINI\.md|settings\.json|config\/(?:GEMINI\.md|hooks\.json|mcp_config\.json|config\.json|hooks\/[^/]+\.(?:py|mjs)))$/i,
+  /\/\.grok\/(?:GROK\.md|config\.toml|hooks\/[^/]+\.(?:py|json))$/i,
+  /\/\.copilot\/(?:copilot-instructions\.md|settings\.json|mcp-config\.json|hooks\/[^/]+\.json)$/i,
+  /\/\.(?:agents|claude|gemini\/config)\/skills\/[^/]+\/SKILL\.md$/i,
 ];
 
 function isSharedCriticalFile(absPath) {
@@ -1046,6 +1060,108 @@ export function cliMailCalendarDecision(command, { canAsk = false, shell = 'bash
   return pendingAsk;
 }
 
+const SPEND_HOLD_READONLY_CMD_RE = /^\s*(?:git\s+(?:status|diff|log|show|grep)\b[^;|&\n]*|(?:rg|grep|findstr|select-string|get-content|cat|head|tail)\b[^;|&\n]*|(?:(?:powershell|pwsh)(?:\.exe)?\s+(?:-(?:NoProfile|NoLogo|NonInteractive|ExecutionPolicy\s+\S+|WindowStyle\s+\S+)\s+)*)?(?:&\s*)?(?:-File\s+)?["']?[^"'|;&\n]*spend-circuit-breaker\.ps1["']?(?:\s+-(?:Release|DryRun|Json))+\s*)$/i;
+const PAID_API_CMD_RE = /(?:^|[\s;|&"'`\/\\])(?:bu\.py|browser[-_]?use|composio)(?:\.py|\.exe)?(?=[\s;|&"'`]|$)|https?:\/\/(?:api\.browser-use\.com|backend\.composio\.dev|api\.minimax\.io|openrouter\.ai\/api|api\.anthropic\.com\/v1\/messages|api\.openai\.com\/v1\/(?:responses|chat\/completions))/i;
+const SUBAGENT_TOOL_RE = /^(?:invoke_subagent|Agent|Task|spawn_agent|collaboration\.spawn_agent|swarm|run_workflow|subagent|delegate_task|claude_run|codex_run|grok_run|antigravity_run|openclaw_run|cloud_hermes_run|hermes_ask)$/i;
+const LOCAL_LEAF_SUBAGENT_CAP = 5;
+const CLOUD_LEAF_SUBAGENT_CAP = 3;
+
+export function spendHoldPath() {
+  return process.env.SHARED_GUARD_SPEND_HOLD_PATH || path.join(os.homedir(), 'AppData', 'Local', 'hermes', 'run', 'spend-hold.json');
+}
+
+export function readActiveSpendHold(holdPath = spendHoldPath()) {
+  let raw;
+  try {
+    raw = readFileSync(holdPath, 'utf8').replace(/^\uFEFF/, '');
+  } catch (err) {
+    if (err?.code === 'ENOENT') return null;
+    return { active: true, reason: `unreadable spend-hold.json (${err?.code || 'error'})` };
+  }
+  let doc;
+  try {
+    doc = JSON.parse(raw);
+  } catch {
+    return { active: true, reason: 'invalid JSON in spend-hold.json (fail-closed)' };
+  }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc) || doc.active !== true) return null;
+  const expRaw = typeof doc.expires_at === 'string' ? doc.expires_at.trim() : '';
+  if (expRaw) {
+    const expMs = Date.parse(expRaw);
+    if (Number.isFinite(expMs) && Date.now() >= expMs) return null;
+  }
+  return {
+    active: true,
+    reason: String(doc.reason || 'spend >= 100% standing cap'),
+    expires_at: expRaw || null,
+    release_cmd: typeof doc.release_cmd === 'string' ? doc.release_cmd : null,
+  };
+}
+
+export function isPaidToolOrApiCall(mcpPayload, rawTool, command) {
+  const mcpName = String(mcpPayload?.tool_name ?? '').toLowerCase();
+  if (mcpName.startsWith('mcp__')) {
+    const parts = mcpName.split('__');
+    const server = parts[1] ?? '';
+    const target = parts.slice(2).join('__');
+    if (/^(?:browser[-_]?use|composio)$/.test(server) || server.includes('composio') || server.includes('browser-use') || server.includes('browser_use')) {
+      return `MCP tool '${mcpName}'`;
+    }
+    if (server.includes('crosswalk') && !/^(?:read|list|status|whoami|who_am_i|search)$/.test(target)) {
+      return `Crosswalk paid/mutating MCP tool '${mcpName}'`;
+    }
+  }
+  if (typeof command === 'string' && command.trim() && !SPEND_HOLD_READONLY_CMD_RE.test(command)) {
+    if (PAID_API_CMD_RE.test(command)) {
+      return 'paid tool/API shell command';
+    }
+  }
+  return null;
+}
+
+export function spendHoldDecision(mcpPayload, rawTool, command, holdPath = spendHoldPath()) {
+  const paidTarget = isPaidToolOrApiCall(mcpPayload, rawTool, command);
+  if (!paidTarget) return null;
+  const hold = readActiveSpendHold(holdPath);
+  if (!hold) return null;
+  const rel = hold.release_cmd ? ` Release: ${hold.release_cmd}` : '';
+  return `BLOCKED: ${paidTarget} refused by active spend-hold.json (${hold.reason}). Included subscriptions and local/read-only tools remain allowed.${rel}`;
+}
+
+export function subagentCapDecision(payload, rawTool) {
+  const mcpName = String(rawTool ?? '');
+  const baseTool = mcpName.startsWith('mcp__') ? mcpName.split('__').at(-1) : mcpName;
+  if (!SUBAGENT_TOOL_RE.test(baseTool)) return null;
+  const input = inputOf(payload);
+  if (/^swarm$/i.test(baseTool) && String(input.action ?? '').toLowerCase() !== 'add') return null;
+
+  const isCloud = /^cloud_hermes_run$/i.test(baseTool)
+    || (/^openclaw_run$/i.test(baseTool) && String(input.target ?? '').toLowerCase() === 'cloud')
+    || String(input.target ?? input.host ?? input.mode ?? input.location ?? '').toLowerCase() === 'cloud'
+    || input.cloud === true;
+  const cap = isCloud ? CLOUD_LEAF_SUBAGENT_CAP : LOCAL_LEAF_SUBAGENT_CAP;
+
+  const counts = [];
+  for (const key of ['tasks', 'agents', 'workers']) {
+    if (Array.isArray(input[key])) counts.push(input[key].length);
+  }
+  for (const key of ['n', 'count', 'concurrency', 'max_concurrency', 'max_concurrent']) {
+    const val = Number(input[key]);
+    if (Number.isFinite(val) && val > 0) counts.push(val);
+  }
+  const activeField = isCloud
+    ? (input.active_cloud_subagents ?? payload.active_cloud_subagents ?? input.active_subagents ?? payload.active_subagents)
+    : (input.active_local_subagents ?? payload.active_local_subagents ?? input.active_subagents ?? payload.active_subagents);
+  const activeVal = Number(activeField);
+  const batchRequested = counts.length ? Math.max(...counts) : 1;
+  const totalRequested = Number.isFinite(activeVal) && activeVal >= 0 ? activeVal + batchRequested : batchRequested;
+
+  if (totalRequested > cap) {
+    return `BLOCKED: subagent cap exceeded (${totalRequested} > ${cap} max concurrent ${isCloud ? 'cloud' : 'local'} leaf workers). Keep leaf fan-out <= ${cap}.`;
+  }
+  return null;
+}
+
 const isDirect = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
 if (isDirect) {
@@ -1061,13 +1177,13 @@ if (isDirect) {
       const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd].find(v => typeof v === 'string');
       const command = commandOf(payload);
       const targetFile = isFileWriteTool(rawTool) ? fileTargetOf(payload) : null;
-      const { estopDecision } = await import('./protect-ward-flow.mjs');
+      const { estopDecision } = await import(siblingUrl('protect-ward-flow.mjs'));
       const estopDeny = estopDecision(payload);
 
       if (estopDeny) {
         refuse(estopDeny);
       } else if (!command && targetFile) {
-        const { isGuardPath, canonicalGuardHome } = await import('./protect-ward-flow.mjs');
+        const { isGuardPath, canonicalGuardHome } = await import(siblingUrl('protect-ward-flow.mjs'));
         const denyReason = fileWriteDenyReason(targetFile, cwd, isGuardPath, canonicalGuardHome);
         if (denyReason) {
           refuse(denyReason);
@@ -1092,21 +1208,23 @@ if (isDirect) {
             denyReason ??= verdict.reason;
           }
         };
-        const { browserGuardDecision } = await import('./browser-secret-guard.mjs');
+        const { browserGuardDecision } = await import(siblingUrl('browser-secret-guard.mjs'));
         // Check the original MCP envelope as well as each normalised shell grammar.
         applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }));
         const mcpPayload = mcpEnvelope(payload, rawTool);
+        applyVerdict(spendHoldDecision(mcpPayload, rawTool, command));
+        if (!denyReason) applyVerdict(subagentCapDecision(payload, rawTool));
         // MCP policy must run even when arguments also contain command/code/script text.
         if (!denyReason && (mcpPayload.tool_name.startsWith('mcp__') || rawTool === 'list_resources' || rawTool === 'read_resource')) {
           if (mcpPayload.tool_name.startsWith('mcp__')) {
-            const { mailDecision } = await import('./mail-guard.mjs');
+            const { mailDecision } = await import(siblingUrl('mail-guard.mjs'));
             const mail = mailDecision(mcpPayload, { refused: !CAN_ASK });
             if (mail && !(HOST === 'hermes' && !mail.hard && /^mcp__outlook[-_]?local__/i.test(mcpPayload.tool_name))) {
               if (mail.hard || !CAN_ASK) denyReason = mail.message;
               else askReason ??= mail.message;
             }
             if (!denyReason) {
-              const { memoryDecision } = await import('./memory-guard.mjs');
+              const { memoryDecision } = await import(siblingUrl('memory-guard.mjs'));
               const memory = memoryDecision(mcpPayload, { refused: !CAN_ASK });
               if (memory) {
                 if (!CAN_ASK) denyReason = memory.message;
@@ -1134,8 +1252,8 @@ if (isDirect) {
           }
         }
         if (command) {
-          const { protectDecision, guardFileDecision } = await import('./protect-ward-flow.mjs');
-          const { shellMailDecision } = await import('./mail-guard.mjs');
+          const { protectDecision, guardFileDecision } = await import(siblingUrl('protect-ward-flow.mjs'));
+          const { shellMailDecision } = await import(siblingUrl('mail-guard.mjs'));
           const shellMail = shellMailDecision(command);
           if (!denyReason && shellMail) denyReason = shellMail.message;
           const grammars = selectGrammars(rawTool, command, inputOf(payload));
@@ -1152,8 +1270,8 @@ if (isDirect) {
           }
           const needGateway = /hermes|hermes_gateway|stop-process|taskkill|kill|spps|\^|`|powershell|pwsh/i.test(command);
           const needBoundary = /12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|\bpush\b|\bgh\b|railway|supabase|\^|`|powershell|pwsh/i.test(command);
-          const { gatewayDecision } = needGateway ? await import('./gateway-guard.mjs') : { gatewayDecision: null };
-          const { assessBoundary } = needBoundary ? await import('./ward-host-hooks.mjs') : { assessBoundary: null };
+          const { gatewayDecision } = needGateway ? await import(siblingUrl('gateway-guard.mjs')) : { gatewayDecision: null };
+          const { assessBoundary } = needBoundary ? await import(siblingUrl('ward-host-hooks.mjs')) : { assessBoundary: null };
 
           for (const tool_name of grammars) {
             if (denyReason) break;

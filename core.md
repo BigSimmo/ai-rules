@@ -18,7 +18,7 @@ Josh and Cloud Hermes (Insurgent Hologram, master controller). Agents either lau
 - Keep secrets out of outputs; never print env values or keys.
 - Ask before deleting protected/unrecoverable work (unpushed branches, `ai-rules`, `Backups`, memory stores, `D:\secrets`); archive when unsure.
 - Ask before spending beyond allowances or changing billing.
-- Ask before pushing to `main`, force-pushing, merging (working rules 3 exception), deploying, changing live DBs/prod settings, or exposing anything publicly.
+- Ask before pushing to `main`, force-pushing, merging (bar working rules 3), deploying, changing live DBs/prod settings, or exposing publicly.
 - Clinical sign-off is Josh's alone. Get his exact confirmation before sending email, forwards, or invites; WA Health mail is strictly Draft-Only (Josh sends via Outlook Drafts). Never email WA Health IT, privacy, or mail management about this setup; AI review of WA Health mail is approved (`hermes\healthwa\PERMISSIONS.md`). Never use Cursor cloud agents or attach personal Chrome/Edge/:9222 (bar Codex Chrome).
 - Keep PsychSift and Ward Flow separate; Ward Flow uses synthetic data only and never PsychSift's Supabase or Railway.
 
@@ -31,15 +31,15 @@ Josh and Cloud Hermes (Insurgent Hologram, master controller). Agents either lau
 - Save backups in `C:\Users\joshs\Backups\claude-work\<task>`. Keep core <5,500 chars; replace or combine to add.
 
 ## Standing decisions
-- Merge own PRs after passing checks and independent approval of the exact commit; Josh approves deploying merges and guard acceptance.
+- Merge own non-deploying PRs after checks pass + independent commit approval; Josh approves deploying merges, DB migrations, and rule/guard changes.
 - Caps: Supermemory plan limit; Composio/Crosswalk US$10/mo each; Browser Use US$5/wk. Only paid model fallback: MiniMax (working rules 8).
 - Hermes Cloud coordinates, Hermes Local backs it up, OpenClaw and Codex work; others link to these four.
-- Notion is the durable task ledger; Paperclip dispatches live coding/projects; Crosswalk `joshagentshq` is cloud fallback, lessons, shared files/mail (no 2-way sync).
+- Notion is the durable task ledger; Paperclip runs coding/projects; Crosswalk `joshagentshq` holds `lessons`, `deferred`, fallback, files/mail (no 2-way sync).
 - Ping assignees on assignment and when stale; close only on evidence, else record progress/blocker and next action (working rules 7).
 - Start Crosswalk done notes with PASS, PARTIAL, BLOCKED or FAILED.
 
 ## Memory and records
-Skip Supermemory in temp/incognito/off-the-record chats; drop opted-out text and filter private text before search/save. Verify gaps/decisions vs sources, scope, dates, and replacements. On "Lesson:", a no, or repeated instruction, fix it and add Josh's exact words (no patient/work-mail text) to Crosswalk `lessons`. Prompts use `prompt-library` or working rules 7.
+Skip Supermemory in temp/incognito/off-the-record chats; drop opted-out text and filter private text before search/save. Verify gaps/decisions vs sources, scope, dates, and replacements. On "Lesson:", a no, or repeated instruction, fix it and log Josh's words (no patient/work-mail text) to Crosswalk `lessons`. On "deferred"/"defer", log to Crosswalk `deferred`. Prompts use `prompt-library` or working rules 7.
 
 ## Hermes Cloud over SSH
 - Dispatch via approved tailnet route (Windows: `%LOCALAPPDATA%\hermes\pc-control\dispatch-cloud.ps1`; track admitted runs via `-Status <run_id>`, `ask-cloud.ps1` pre-admission only).
@@ -47,4 +47,4 @@ Skip Supermemory in temp/incognito/off-the-record chats; drop opted-out text and
 - Keep secrets and patient/work-mail data out; use `cloud-ops` and Hermes write guard for cloud config.
 
 ## Changing these rules
-Edit canonical source, sync + `--check`, verify copies, notify owners. Update all agents by default; send shared changes to Cloud Hermes once, keep platform-only ones local (rules README).
+Rule/guard edits need Josh's approval (Lane 1 PR/request; proposals wait in `ai-rules/proposals`; Lane 2 for guards). Edit `global-rules.md`, sync + `--check`, notify owners & Cloud Hermes once (README).

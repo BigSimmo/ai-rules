@@ -48,7 +48,7 @@ def plan(root,home,scope):
         return outputs[p]
     if scope in ('all','local'):
         master=read(root/'global-rules.md')
-        for section,filename in [('core','core.md'),('detail','working-rules.md'),('core','cursor-user-rules.txt'),('curated','curated-supermemory-saving.md')]:
+        for section,filename in [('core','core.md'),('detail','working-rules.md'),('curated','curated-supermemory-saving.md')]:
             lines,a,b=span(master,f'<!-- BEGIN:global-rules-{section} -->'.encode(),f'<!-- END:global-rules-{section} -->'.encode())
             wanted=normal(b''.join(lines[a+1:b]))+b'\n'
             if not wanted.strip(): raise ValueError('SECTION EMPTY')
