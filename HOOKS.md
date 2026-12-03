@@ -131,6 +131,8 @@ node C:/Users/joshs/ai-rules/inspect-hooks.mjs
 | **Copilot CLI** | `C:/Users/joshs/.copilot/hooks/safety-guard.json` | `PreToolUse` | `shared-guard-adapter.mjs copilot` (`bash` + `powershell`) | Shared AI (`ai-rules/`) |
 | **Cursor** | — | — | Not installed on this PC (no `C:/Users/joshs/.cursor`, checked 17 Nov 2026); its former semgrep-queue hook no longer exists. | — |
 
+| **Codex / Claude Code (not installed)** | — | `PostToolUse` (`mcp__.*1password.*`, `mcp__.*onepassword.*`, `mcp__agentvault__.*`) | `onepassword-redact-hook.mjs` (this repo). Redacts TOTP/OTP, card, bank and passkey fields from 1Password and agentvault results. **Not registered** in `~/.codex/hooks.json` or Claude settings; do not install without Josh's yes. Sample snippet: `hooks-samples/onepassword-redact.hooks.json`. | Shared AI (`ai-rules/`) |
+
 Subagent model allocation is enforced on Claude Code `Agent` calls (`assessModel` in `run-ward-shell-hook.mjs` via `PreToolUse`) and documented in shared rules across other clients.
 
 **Retired hooks:**
