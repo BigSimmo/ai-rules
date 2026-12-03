@@ -12,14 +12,14 @@ agent that cannot ask Josh (Codex) use the two agent vaults without ever seeing 
 | `check` | Confirms a service-account token, the pinned `op` version, and which agent vaults are live. Lists ignored `OP_*` variable **names**. |
 | `list` | Item metadata (ID, title, category, tags, updated time, URLs without query or fragment) in `Agent API Keys` and/or `Agent Browser Logins`. |
 | `find_login` | `Agent Browser Logins` items whose URL matches a non-sensitive site. Metadata only; the fill goes through Hermes `browser_vault_fill` or Josh. |
-| `run` | Runs one shell command (`powershell` on Windows, `bash` elsewhere) with `Agent API Keys` items injected as env vars (`{"OPENAI_API_KEY": "OpenAI key"}` or `{"K": {"item": "...", "field": "..."}}`). |
+| `run` | Runs one shell command (`powershell` on Windows, passed as `-EncodedCommand` so quoting cannot change it; `bash` elsewhere) with `Agent API Keys` items injected as env vars (`{"OPENAI_API_KEY": "OpenAI key"}` or `{"K": {"item": "...", "field": "..."}}`). |
 
 ## What it forbids
 
 - **Any vault but the two pinned ones.** Each is pinned by ID **and** exact name (`7tagrg6hpcwf2ul6laiuv74egi`
   `Agent API Keys`, `fgp4sytzn7gzj7ssc5q66wna4e` `Agent Browser Logins`). Selectors are exact: no case folding,
-  no Unicode normalisation, no `op://` references. A renamed pinned vault, or another vault using a pinned name
-  or a lookalike, is refused. If the token can see a `Personal`/`Private` vault, every tool refuses.
+  no Unicode normalisation, no `op://` references. A renamed pinned vault is refused, and another vault using a pinned name
+  (exactly, or NFKC-equivalent such as full-width letters) is reported and never used; access is by pinned ID only. If the token can see a `Personal`/`Private` vault, every tool refuses.
 - **Anything but the service account.** No token, a token that is not `ops_…`, or `op whoami` not reporting
   `SERVICE_ACCOUNT` means refusal. Every `op` call gets a fresh environment: only the token,
   `OP_LOAD_DESKTOP_APP_SETTINGS=false`, `OP_BIOMETRIC_UNLOCK_ENABLED=false`, `OP_CACHE=false` and a private

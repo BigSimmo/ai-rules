@@ -142,6 +142,26 @@ export function redact(text, secrets = []) {
 
 export class ToolError extends Error {}
 
+/** How run starts its one command. PowerShell gets the exact text as -EncodedCommand (UTF-16LE base64), so Windows
+ *  command-line quoting can never make it run something other than the string the hooks inspected. */
+export function shellInvocation(platform, command, env = {}) {
+  if (platform === 'win32') {
+    const root = env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows';
+    return [path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')]];
+  }
+  return ['/bin/bash', ['--noprofile', '--norc', '-c', command]];
+}
+
+/** Refuse any argument the tool does not declare, so no second command field can ride along unseen. */
+export function strictArgs(args, allowed) {
+  if (args === undefined || args === null) return {};
+  if (typeof args !== 'object' || Array.isArray(args)) throw new ToolError('arguments must be an object.');
+  const extra = Object.keys(args).filter(k => !allowed.includes(k));
+  if (extra.length) throw new ToolError(`unknown argument(s): ${extra.map(k => JSON.stringify(k.slice(0, 40))).join(', ')}.`);
+  return args;
+}
+
 export function parseOpVersion(text) {
   const m = /(\d+)\.(\d+)\.(\d+)/.exec(String(text));
   return m ? m.slice(1, 4).map(Number) : null;
@@ -317,7 +337,8 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
   });
 
   // ---------------------------------------------------------------- tools
-  async function check() {
+  async function check(args = {}) {
+    strictArgs(args, []);
     const status = { server: SERVER_NAME, version: SERVER_VERSION, token_present: Boolean(env.OP_SERVICE_ACCOUNT_TOKEN) };
     const ignored = Object.keys(env).filter(k => /^OP_/i.test(k) && !/^OP_SERVICE_ACCOUNT_TOKEN$/.test(k));
     if (ignored.length) status.ignored_op_variables = ignored.sort();
@@ -327,6 +348,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
       personal_visible: false, other_visible_vaults: v.other_visible_vaults, problems: v.problems };
   }
   async function list(args = {}) {
+    args = strictArgs(args, ['vault', 'query']);
     const pins = resolveVaultSelector(args.vault, { allowAll: true });
     const q = typeof args.query === 'string' ? args.query.toLowerCase() : '';
     const out = [];
@@ -336,6 +358,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     return { items: out, count: out.length, note: 'Metadata only. Values are never returned.' };
   }
   async function findLogin(args = {}) {
+    args = strictArgs(args, ['url']);
     let u; try { u = new URL(String(args.url ?? '')); } catch { throw new ToolError('url must be a full http(s) URL.'); }
     if (!/^https?:$/.test(u.protocol)) throw new ToolError('url must be http or https.');
     const host = u.hostname.toLowerCase();
@@ -343,7 +366,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     if (isSensitiveHost(host)) throw new ToolError(`${host} is a sensitive site (WA Health, 1Password, banking, government or webmail). Its sign-in belongs to Josh.`);
     const pin = ALLOWED_VAULTS.find(v => v.alias === 'browser-logins');
     const matches = (await items(pin)).filter(i => /^LOGIN$/i.test(String(i.category ?? '')) && (i.urls ?? []).some(x => {
-      try { const h = new URL(x.href).hostname.toLowerCase(); return host === h || host.endsWith('.' + h); } catch { return false; }
+      try { const h = new URL(x.href).hostname.toLowerCase(); return host === h || (h.includes('.') && host.endsWith('.' + h)); } catch { return false; }
     })).map(i => meta(i, pin));
     return { host, matches, note: 'Metadata only. Fill with Hermes browser_vault_fill or hand over to Josh (Rung 4); agentvault never returns passwords.' };
   }
@@ -358,6 +381,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     return { pin, id: hits[0].id };
   }
   async function secretFor(spec) {
+    if (spec && typeof spec === 'object') strictArgs(spec, ['item', 'field']);
     const ref = typeof spec === 'string' ? spec : spec?.item;
     const field = typeof spec === 'object' && spec ? spec.field : undefined;
     if (field !== undefined && (typeof field !== 'string' || !field || field.length > 100)) throw new ToolError('field must be a short string.');
@@ -378,6 +402,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     return value;
   }
   async function run(args = {}) {
+    args = strictArgs(args, ['command', 'shell', 'env', 'cwd', 'timeout_sec']);
     const { command, shell, env: wanted, cwd } = args;
     const expectedShell = process.platform === 'win32' ? 'powershell' : 'bash';
     if (shell !== expectedShell) throw new ToolError(`shell must be "${expectedShell}" on this host (the hook inspects the command in that grammar).`);
@@ -403,15 +428,15 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     const timeoutMs = Math.min(Math.max(num(args.timeout_sec, 120), 1), 600) * 1000;
     const injected = {}, secrets = [];
     for (const n of names) { const v = await secretFor(wanted[n]); injected[n] = v; secrets.push(v); }
-    const [bin, argv] = process.platform === 'win32'
-      ? [path.join(env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', command]]
-      : ['/bin/bash', ['--noprofile', '--norc', '-c', command]];
+    const [bin, argv] = shellInvocation(process.platform, command, env);
     let tok = ''; try { tok = token(); } catch {}
     const all = [...secrets, tok].filter(Boolean);
     return await new Promise((resolve, reject) => {
       const child = spawn(bin, argv, { env: buildChildEnv(env, injected), cwd: workdir, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       let out = '', err = '', killed = false, truncated = false;
-      const cap = (buf, d) => { if (buf.length + d.length > MAX_OUTPUT) { truncated = true; return (buf + d).slice(0, MAX_OUTPUT); } return buf + d; };
+      // Collect beyond the limit, redact, THEN cut, so a secret straddling the cut can never leave a prefix behind.
+      const RAW_CAP = 2 * MAX_OUTPUT + 8 * MAX_SECRET;
+      const cap = (buf, d) => { if (buf.length + d.length > RAW_CAP) { truncated = true; return (buf + d).slice(0, RAW_CAP); } return buf + d; };
       const timer = setTimeout(() => { killed = true; child.kill(); }, timeoutMs);
       child.stdout.on('data', d => { out = cap(out, String(d)); });
       child.stderr.on('data', d => { err = cap(err, String(d)); });
@@ -419,7 +444,8 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
       child.on('close', code => {
         clearTimeout(timer);
         const o = redact(out, all), e = redact(err, all);
-        resolve({ exit_code: code, timed_out: killed, stdout: o.text, stderr: e.text, injected: names, redactions: o.count + e.count, truncated });
+        const cut = t => { if (t.length > MAX_OUTPUT) { truncated = true; return t.slice(0, MAX_OUTPUT); } return t; };
+        resolve({ exit_code: code, timed_out: killed, stdout: cut(o.text), stderr: cut(e.text), injected: names, redactions: o.count + e.count, truncated });
       });
     });
   }

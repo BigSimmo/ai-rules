@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ALLOWED_VAULTS, buildChildEnv, buildOpEnv, createVault, redact, resolveVaultSelector, validateEnvName, validateItemRef,
-  opVersionAllowed, parseOpVersion, TOOLS,
+  opVersionAllowed, parseOpVersion, TOOLS, shellInvocation, strictArgs,
 } from './agentvault-mcp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -360,4 +360,38 @@ test('stdio MCP: initialize, tools/list and a refused call, with no secret in an
   assert.equal(frames[4].result.isError, false);
   assert.equal(frames[5].result.isError, true);
   assert.ok(!out.includes(TOKEN) && !out.includes(SECRET));
+});
+
+test('PowerShell gets the exact command as -EncodedCommand; bash gets it as one -c argument', () => {
+  const cmd = `Write-Output "a \"quoted\" $env:K" ; & 'x y' --flag="1 2"`;
+  const [bin, argv] = shellInvocation('win32', cmd, { SystemRoot: 'C:\\Windows' });
+  assert.match(bin, /WindowsPowerShell.v1\.0.powershell\.exe$/);
+  assert.deepEqual(argv.slice(0, 5), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand']);
+  assert.equal(Buffer.from(argv[5], 'base64').toString('utf16le'), cmd);
+  assert.deepEqual(shellInvocation('linux', cmd), ['/bin/bash', ['--noprofile', '--norc', '-c', cmd]]);
+});
+
+test('unknown arguments are refused, so no second command field rides along', { skip: !posix }, async () => {
+  assert.throws(() => strictArgs({ command: 'x', script: 'y' }, ['command']), /unknown argument/);
+  const { v } = vaultWith();
+  await refuses(v.run({ shell: 'bash', command: 'true', env: { K: 'OpenAI key' }, CommandLine: 'rm -rf /' }), /unknown argument/);
+  await refuses(v.run({ shell: 'bash', command: 'true', env: { K: { item: 'OpenAI key', vault: 'Personal' } } }), /unknown argument/);
+  await refuses(v.list({ vault: 'all', vault_id: PERSONAL_ID }), /unknown argument/);
+  await refuses(v.find_login({ url: 'https://example.com', vault: 'Personal' }), /unknown argument/);
+  await refuses(v.check({ verbose: true }), /unknown argument/);
+});
+
+test('find_login: a bare top-level host on an item never matches every site', { skip: !posix }, async () => {
+  const sc = baseScenario();
+  sc.items[WEB.id].push({ id: id('t'), title: 'Bad url', category: 'LOGIN', vault: { id: WEB.id }, urls: [{ href: 'https://com/' }] });
+  const { v } = vaultWith(sc);
+  assert.deepEqual((await v.find_login({ url: 'https://anything.com/' })).matches, []);
+});
+
+test('run: a secret straddling the output limit leaves no prefix behind', { skip: !posix }, async () => {
+  const { v } = vaultWith();
+  const r = await v.run({ shell: 'bash', env: { K: 'OpenAI key' }, command: `head -c 999995 /dev/zero | tr '\\0' A; printf %s "$K"` });
+  assert.equal(r.truncated, true);
+  assert.ok(r.stdout.length <= 1_000_000);
+  assert.ok(!r.stdout.includes('sk-live'), r.stdout.slice(-40));
 });
