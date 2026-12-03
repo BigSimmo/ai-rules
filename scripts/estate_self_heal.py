@@ -18,7 +18,7 @@ CHECKS = {
     "openclaw-relay": ("OpenClaw relay", "Check the relay task and gateway health."),
     "antigravity-bloat": ("Antigravity memory", "Inspect idle processes with the RAM watchdog."),
     "pc-memory": ("PC memory", "Check available RAM and the largest process families."),
-    "cloud-reachability": ("Hermes Cloud link", "Check the cloud snapshot and tailnet dispatch health."),
+    "cloud-reachability": ("Hermes Cloud watchdog", "Check the snapshot collector and tailnet dispatch health."),
     "connector-signin": ("Connector sign-in", "Identify the affected connector and check its sign-in."),
     "crosswalk-unread": ("Crosswalk queue", "Check ownership and activity on pending handoffs."),
     "backup-cloud-mirror": ("Cloud backup mirror", "Check the latest backup and copy receipt."),
@@ -144,8 +144,6 @@ def diagnose(home, cloud_path, now):
         } if isinstance(problems, list) else set()
         detail = ", ".join(sorted(labels)) if labels else "Cloud health check"
         findings["cloud-health"] = f"{detail}. Cloud Hermes needs to inspect the underlying probe results."
-    if "cloud-health" in findings or "cloud-snapshot" in findings:
-        findings.pop("cloud-reachability", None)
     return findings
 
 
@@ -186,7 +184,7 @@ def run(home, cloud_path, now, notify):
         if not notify(message):
             report["delivery_pending"] = None
             atomic_json(path, report)
-            return report
+            raise OSError("The existing alert route did not accept the report")
         report.pop("delivery_pending")
     report["notified"] = findings
     atomic_json(path, report)

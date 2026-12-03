@@ -89,6 +89,21 @@ class EstateSelfHealTest(unittest.TestCase):
         run(self.home, self.cloud, self.now, notify)
         self.assertEqual(len(notices), 2)
 
+    def test_cloud_connectivity_and_application_faults_are_both_kept(self):
+        next(row for row in self.rows if row["check"] == "cloud-reachability")["status"] = "Degraded"
+        self.watchdog()
+        self.write(self.cloud, {"completed_utc": self.now.isoformat(), "cloud_health": {
+            "overall": "Overall: PROBLEM", "exit_code": 1, "problems": ["Supermemory MCP: unavailable"],
+        }})
+        self.assertEqual(set(self.diagnose()), {"cloud-reachability", "cloud-health"})
+
+    def test_rejected_alert_fails_and_can_retry(self):
+        self.watchdog(dry_run=True)
+        with self.assertRaisesRegex(OSError, "did not accept"):
+            run(self.home, self.cloud, self.now, lambda _: False)
+        report = run(self.home, self.cloud, self.now, lambda _: True)
+        self.assertIn("watchdog", report["notified"])
+
     def test_ambiguous_route_failure_preserves_pending_without_retry(self):
         self.watchdog(dry_run=True)
 

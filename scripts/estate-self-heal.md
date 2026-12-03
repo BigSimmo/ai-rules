@@ -2,7 +2,7 @@
 
 The Windows watchdog owns known service repairs and urgent alerts. The estate daily watch runs `estate_self_heal.py` after its existing checks. The script reads the watchdog snapshot, repair ledger and cloud snapshot. A repair attempt counts as recovery only when a later live snapshot shows the same check healthy. Reports use fixed operational labels and omit raw log and alert text.
 
-Preview the report with `python -B scripts/estate_self_heal.py`. The daily invocation runs the same script with `--publish`. It writes `%LOCALAPPDATA%/hermes/run/estate-self-heal.json` and uses `notify-josh.ps1` for changed findings. A queued receipt records that the alert route accepted the handoff. A `delivery_pending` message without a receipt shows an ambiguous handoff. Check the existing alert spool or morning queue before retrying it. The urgent alert path continues to run independently.
+Preview the report with `python -B scripts/estate_self_heal.py`. The daily invocation runs the same script with `--publish`. It writes `%LOCALAPPDATA%/hermes/run/estate-self-heal.json` and uses `notify-josh.ps1` for changed findings. A queued receipt records that the alert route accepted the handoff. A rejected alert fails the daily step and remains eligible on its next run. A `delivery_pending` message without a receipt shows an ambiguous handoff. Check the existing alert spool or morning queue before retrying it. The urgent alert path continues to run independently.
 
 For Windows installation, place the Python file beside `pc-control/alerts/daily-watch.ps1`. Add this step inside the daily watch's `try` block, immediately before its top-level `catch`. The existing schedule owns concurrency. Remove this step to disable collection.
 
