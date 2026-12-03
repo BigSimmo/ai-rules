@@ -397,7 +397,21 @@ const allowHost = (tag = 'allow') => {
   process.exitCode = 0;
 };
 
-const FILE_TOOL_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|create|create_file|search_replace|hashline_edit|str_replace_editor)$/i;
+const FILE_TOOL_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|create_file|search_replace|hashline_edit|str_replace_editor|str_replace_based_edit_tool|str_replace|patch|apply_patch|append_file|file_write|write_text_file|overwrite_file|insert|create|delete_file|remove_file|move_file|rename_file|copy_file)$/i;
+
+const PATCH_TOOL_RE = /^(?:patch|apply_patch)$/i;
+
+function toolSuffix(payload) {
+  const raw = String(payload.tool_name ?? payload.toolCall?.name ?? payload.toolName ?? '').replace(/^functions\./, '');
+  return raw.startsWith('mcp__') ? raw.split('__').at(-1) : raw;
+}
+
+const FILE_REMOVE_TOOL_RE = /^(?:delete_file|remove_file|move_file|rename_file)$/i;
+
+function isFileRemoveTool(name) {
+  const tool = String(name ?? '');
+  return FILE_REMOVE_TOOL_RE.test(tool.startsWith('mcp__') ? tool.split('__').at(-1) : tool);
+}
 
 function isFileWriteTool(name) {
   const tool = String(name ?? '');
@@ -581,10 +595,37 @@ function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
   return null;
 }
 
-function fileTargetOf(payload) {
+const FILE_TARGET_KEYS = ['TargetFile', 'target_file', 'Path', 'path', 'file_path', 'filePath', 'filepath', 'notebook_path', 'destination', 'dest', 'file', 'new_path', 'target_path', 'destination_path'];
+const FILE_SOURCE_KEYS = ['source', 'src', 'source_path', 'old_path', 'from'];
+
+// Every path a file tool touches: its path arguments, a move or copy's source as well as its destination, and each file
+// named in an apply_patch / patch body (*** Update File: x, *** Move to: y, --- a/x, +++ b/x).
+function fileTargetsOf(payload) {
   const input = inputOf(payload);
-  return [input.TargetFile, input.target_file, input.Path, input.path, input.file_path, input.filePath, input.notebook_path, input.destination, input.dest, input.file]
-    .find(v => typeof v === 'string' && v.trim()) || null;
+  const out = [];
+  for (const key of [...FILE_TARGET_KEYS, ...FILE_SOURCE_KEYS]) {
+    const v = input[key];
+    if (typeof v === 'string' && v.trim()) out.push(v);
+  }
+  // Patch bodies are read only for tools that apply patches; for any other tool they are literal file data.
+  if (!PATCH_TOOL_RE.test(toolSuffix(payload))) return [...new Set(out)];
+  for (const key of ['input', 'patch', 'diff', 'patch_text']) {
+    const body = input[key];
+    if (typeof body !== 'string') continue;
+    // Only a real apply_patch envelope or a unified-diff header pair counts, so a document that merely contains a
+    // line starting "--- " (markdown, YAML) is not read as a list of paths.
+    if (/^\*\*\* (?:Begin Patch|(?:Add|Update|Delete) File:)/m.test(body)) {
+      for (const m of body.matchAll(/^(?:\*\*\* (?:Add|Update|Delete) File:|\*\*\* Move to:)\s*(.+?)\s*$/gm)) out.push(m[1]);
+    }
+    for (const m of body.matchAll(/^--- (?:[ab]\/)?(\S.*?)(?:\t.*)?\r?\n\+\+\+ (?:[ab]\/)?(\S.*?)(?:\t.*)?$/gm)) {
+      for (const v of [m[1], m[2]]) if (v !== '/dev/null') out.push(v);
+    }
+  }
+  return [...new Set(out)];
+}
+
+function fileTargetOf(payload) {
+  return fileTargetsOf(payload)[0] ?? null;
 }
 
 function canonicalizeWithSymlinks(absWinPath) {
@@ -986,6 +1027,23 @@ function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome) {
   }
   if (isGuardPath(abs)) {
     return `BLOCKED: ${abs} is a protected guard or rule file (guards.json). Guard and rule files change only with Josh's explicit approval and a branch/PR.`;
+  }
+  return null;
+}
+
+// The first reason any path a file tool names is refused, or null. A delete, move or rename tool also may not take the
+// Hermes run folder (or a parent of it) with it; the shell checks already refuse that, so the file tools must too.
+function fileTargetsDenyReason(targetFiles, rawTool, cwd, isGuardPath, canonicalGuardHome) {
+  for (const targetFile of targetFiles) {
+    const reason = fileWriteDenyReason(targetFile, cwd, isGuardPath, canonicalGuardHome);
+    if (reason) return reason;
+  }
+  if (isFileRemoveTool(rawTool)) {
+    for (const targetFile of targetFiles) {
+      if (stateTargetHit(targetFile, { cwd }, { dir: true, anc: true })) {
+        return `BLOCKED: ${targetFile} is, or contains, the Hermes run folder that holds guard state. Agents may not delete, move or rename it; Josh changes it directly.`;
+      }
+    }
   }
   return null;
 }
@@ -2227,25 +2285,31 @@ if (isDirect) {
       const cwdInput = inputOf(payload);
       const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd, cwdInput.cwd, cwdInput.Cwd, cwdInput.workdir, cwdInput.working_directory, cwdInput.workingDirectory].find(v => typeof v === 'string');
       const command = commandOf(payload);
-      const targetFile = isFileWriteTool(rawTool) ? fileTargetOf(payload) : null;
+      const targetFiles = isFileWriteTool(rawTool) ? fileTargetsOf(payload) : [];
       const { estopDecision } = await import(siblingUrl('protect-ward-flow.mjs'));
       const estopDeny = estopDecision(payload);
 
       if (estopDeny) {
         refuse(estopDeny);
-      } else if (!command && targetFile) {
+      } else if (!command && targetFiles.length && !String(rawTool).startsWith('mcp__')) {
         const { isGuardPath, canonicalGuardHome } = await import(siblingUrl('protect-ward-flow.mjs'));
-        const denyReason = fileWriteDenyReason(targetFile, cwd, isGuardPath, canonicalGuardHome);
+        const denyReason = fileTargetsDenyReason(targetFiles, rawTool, cwd, isGuardPath, canonicalGuardHome);
         if (denyReason) {
           refuse(denyReason);
         } else {
-          const absTarget = resolveTargetPath(targetFile, cwd);
-          const leaseDeny = activeWriterLeaseDecision(absTarget, payload);
+          let leaseDeny = null;
+          for (const targetFile of targetFiles) leaseDeny ??= activeWriterLeaseDecision(resolveTargetPath(targetFile, cwd), payload);
           if (leaseDeny) refuse(leaseDeny);
           else allowHost('allow-file');
         }
       } else {
         let denyReason = null;
+        // A file-named MCP tool (mcp__github__delete_file ...) keeps its MCP authorization below; its local path
+        // arguments are checked here as well, never instead.
+        if (!command && targetFiles.length && String(rawTool).startsWith('mcp__')) {
+          const { isGuardPath, canonicalGuardHome } = await import(siblingUrl('protect-ward-flow.mjs'));
+          denyReason = fileTargetsDenyReason(targetFiles, rawTool, cwd, isGuardPath, canonicalGuardHome);
+        }
         // Every distinct approval the call needs is collected (reason -> rule key). One approval prompt can only
         // carry one reason, so a call that needs more than one independent approval is refused, never part-approved.
         const askRequests = new Map();
