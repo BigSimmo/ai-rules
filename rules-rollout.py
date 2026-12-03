@@ -30,7 +30,7 @@ LOCAL_TARGETS = {
     "appdata/local/hermes/soul.md": "Hermes Local",
 }
 OTHER_TARGETS = ("OpenClaw Local", "Codex Cloud / Dots", "Claude hosted", "Grok Bot",
-                 "Notion custom agents", "ChatGPT / Gemini web", "Cursor GUI")
+                 "Notion custom agents", "ChatGPT / Gemini web")
 
 
 def command(argv, cwd, timeout_sec=None):
@@ -334,7 +334,7 @@ def collect():
     generation = {Path(row.get("path", "")).name: row.get("matches_source_section")
                   for row in data.get("generation_checks", []) if Path(row.get("path", "")).parent == RULES}
     generated = all(generation.get(name) is True for name in
-                    ("core.md", "working-rules.md", "curated-supermemory-saving.md", "cursor-user-rules.txt"))
+                    ("core.md", "working-rules.md", "curated-supermemory-saving.md"))
     permissions_audit = permissions_audit_summary()
     ledger_status = ledger_status_summary()
     if core.read_text(encoding="utf-8").rstrip("\n") + "\n" != core_text:

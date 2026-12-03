@@ -114,7 +114,7 @@ try:
         '.agents/skills/gh-fix-resolve-comments/SKILL.md',
         '.gemini/GEMINI.md',
         '.copilot/copilot-instructions.md', '.gemini/config/GEMINI.md',
-        '.grok/rules/josh-shared-core.md', '.config/opencode/AGENTS.md',
+        '.grok/rules/josh-shared-core.md',
         'AppData/Local/hermes/SOUL.md', 'AppData/Local/hermes/AGENTS.md', 'hermes-cloud-mirror/AGENTS.md', 'hermes-cloud-mirror/SOUL.md',
         '.gemini/config/rules/josh-protection-notes.md',
         '.gemini/config/rules/antigravity-engineering-memory.md',
@@ -199,9 +199,6 @@ try:
             matches_sec = matches_sec and pub_gen_ok
         result['generation_checks'].append({'path': str(root / filename),
             'matches_source_section': matches_sec})
-    result['generation_checks'].append({'path': str(root / 'cursor-user-rules.txt'),
-        'matches_source_section': normal(read(root / 'cursor-user-rules.txt')) == normal(read(root / 'core.md')),
-        'gui_applied': False})
     pub_core = normal(read(root / 'public/shared-working-rules.md'))
     pub_mem = normal(read(root / 'public/shared-context-and-memory.md'))
     # Compare each project's published copy (its local origin/main ref; no fetch), not the working checkout,
