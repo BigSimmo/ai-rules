@@ -381,11 +381,31 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     if (hits.length > 1) throw new ToolError(`${hits.length} items in ${pin.name} share that title; use the item ID.`);
     return { pin, id: hits[0].id };
   }
+  // OTP, TOTP, card and passkey fields stay Josh's, even in the two agent vaults.
+  const SENSITIVE_FIELD_RE = /(?:totp|hotp|otpauth|\botp\b|one[\s_-]*time|two[\s_-]*factor|2fa|mfa|authenticator|credit[\s_-]*card|debit[\s_-]*card|card[\s_-]*(?:number|no|pin|verification)|cvv|cvc|csc|\biban\b|cardholder|expir(?:y|ation)|valid[\s_-]*thru|routing[\s_-]*number|sort[\s_-]*code|passkey|webauthn|fido2?|private[\s_-]*key)/i;
+  const SENSITIVE_TYPE_RE = /^(?:OTP|TOTP|HOTP|CREDIT_CARD_NUMBER|CREDIT_CARD_TYPE|CREDIT_CARD_VERIFICATION_NUMBER|MONTH_YEAR|PASSKEY|FIDO|FIDO2)$/i;
+  const SENSITIVE_CATEGORY_RE = /(?:CREDIT_CARD|DEBIT_CARD|BANK_ACCOUNT|PASSKEY|PAYMENT_CARD)/i;
+  const foldFieldName = v => String(v ?? '').normalize('NFKC').replace(/[\p{Cf}\p{Mn}]/gu, '');
+  function assertInjectable(requested, field, item) {
+    const category = foldFieldName(item?.category ?? item?.categoryName ?? '');
+    if (category && SENSITIVE_CATEGORY_RE.test(category.replace(/[\s_-]+/g, '_'))) {
+      throw new ToolError('this item is a card, bank or passkey item, so agentvault will not inject it. Those stay Josh\'s.');
+    }
+    const bits = [requested, field?.id, field?.label, field?.type, field?.purpose, field?.field_type, field?.fieldType]
+      .map(foldFieldName).filter(Boolean);
+    for (const b of bits) {
+      if (SENSITIVE_TYPE_RE.test(b) || SENSITIVE_FIELD_RE.test(b)) {
+        throw new ToolError('OTP, TOTP, card and passkey fields cannot be injected. Those stay Josh\'s.');
+      }
+    }
+  }
+
   async function secretFor(spec) {
     if (spec && typeof spec === 'object') strictArgs(spec, ['item', 'field']);
     const ref = typeof spec === 'string' ? spec : spec?.item;
     const field = typeof spec === 'object' && spec ? spec.field : undefined;
     if (field !== undefined && (typeof field !== 'string' || !field || field.length > 100)) throw new ToolError('field must be a short string.');
+    if (field !== undefined) assertInjectable(field, { id: field, label: field }, {});
     const { pin, id } = await resolveItem(ref);
     const raw = await op(['item', 'get', id, '--vault', pin.id, '--format', 'json', '--reveal']);
     let item; try { item = JSON.parse(raw); } catch { throw new ToolError('op returned an item that was not JSON (not shown).'); }
@@ -395,7 +415,9 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
       ? fields.find(f => f?.id === field || f?.label === field)
       : (['credential', 'password', 'api_key', 'token'].map(k => fields.find(f => f?.id === k || String(f?.label ?? '').toLowerCase() === k.replace('_', ' ')))).find(f => f && f.value)
         ?? fields.find(f => f?.purpose === 'PASSWORD' && f.value);
-    const value = pick?.value;
+    if (!pick) throw new ToolError(`item ${id} has no usable ${field ? `field "${field.slice(0, 40)}"` : 'credential/password field'}.`);
+    assertInjectable(field, pick, item);
+    const value = pick.value;
     if (typeof value !== 'string' || !value) throw new ToolError(`item ${id} has no usable ${field ? `field "${field.slice(0, 40)}"` : 'credential/password field'}.`);
     if (value.length > MAX_SECRET) throw new ToolError(`item ${id} value is too large to inject.`);
     // Shorter values cannot be redacted from output without mangling it, so they are never injected.
