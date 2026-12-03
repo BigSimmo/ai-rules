@@ -284,10 +284,15 @@ export async function handleEvent(host, raw, options = {}) {
   if (!gate.trigger) {
     return formatHostOutput(normalizedHost, null);
   }
-  if (normalizedHost === 'antigravity' && !options.skipDedupe) {
-    const convId = payload.conversationId || 'default';
+  // Codex dedupes only when the payload names a session or thread. Without an id there is no safe key
+  // (a shared 'default' would silence the directive across unrelated sessions), so it always injects.
+  const codexKey = normalizedHost === 'codex' ? (payload.session_id || payload.thread_id) : null;
+  if (((normalizedHost === 'antigravity') || (normalizedHost === 'codex' && codexKey)) && !options.skipDedupe) {
+    const convId = normalizedHost === 'codex'
+      ? `codex-${codexKey}`
+      : (payload.conversationId || 'default');
     if (await checkAndUpdateAntigravityDedupe(convId, text)) {
-      return {};
+      return formatHostOutput(normalizedHost, null);
     }
   }
   const gaps = analyzePromptGaps(gate.body || text);

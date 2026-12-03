@@ -212,3 +212,20 @@ test('git -C does not establish cwd for a subsequent gh pr merge target', () => 
     cwd: 'C:/unverified',
   }, 'claude', { identity, environment: {} }), null);
 });
+
+test('non-Ward Codex commands skip permitsProviderRead and PowerShell newline WARD_ALLOW_PUSH=1 passes', () => {
+  let providerReadCalls = 0;
+  const nonWardIdentity = () => ({ ward: false, dedicated: false, known: true, repository: 'BigSimmo/ai-rules' });
+  const res = assessBoundary({
+    tool_name: 'PowerShell',
+    tool_input: { command: '$env:WARD_ALLOW_PUSH=1\ngh pr merge 160 -R BigSimmo/ai-rules --squash' },
+    cwd: 'C:/synthetic/ai-rules',
+  }, 'codex', {
+    identity: nonWardIdentity,
+    repositoryIdentity: nonWardIdentity,
+    environment: {},
+    permitsProviderRead: () => { providerReadCalls++; return true; },
+  });
+  assert.equal(res, null);
+  assert.equal(providerReadCalls, 0);
+});

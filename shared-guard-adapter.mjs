@@ -22,6 +22,14 @@ const rawLeaseTtl = Number(process.env.SHARED_GUARD_LEASE_TTL_MS);
 const MAX_LEASE_TTL_MS = 180_000;
 const LEASE_TTL_MS = Number.isFinite(rawLeaseTtl) && rawLeaseTtl > 0 ? Math.min(rawLeaseTtl, MAX_LEASE_TTL_MS) : MAX_LEASE_TTL_MS;
 
+// Guard modules load only from beside this adapter. A missing module throws, so the call is refused by the
+// crash handler; there is deliberately no environment-variable or hardcoded fallback directory.
+function siblingUrl(name) {
+  const local = new URL(`./${name}`, import.meta.url);
+  if (!existsSync(local)) throw new Error(`guard module ${name} is missing beside the adapter`);
+  return local.href;
+}
+
 function defaultLogTargets() {
   const home = os.homedir();
   const hostDefault = HOST === 'antigravity'
@@ -1117,6 +1125,12 @@ if (isDirect) {
               const smDeny = antigravitySupermemoryGuard(payload, rawTool, mcpPayload);
               if (smDeny) denyReason = smDeny;
             }
+          }
+          // O2 (PR 166): Ward Flow Supabase/Railway isolation for Antigravity MCP calls only. Other hosts keep
+          // exactly the checks they had on main; this branch adds a block, never removes one.
+          if (!denyReason && HOST === 'antigravity' && mcpPayload.tool_name.startsWith('mcp__') && /(?:railway|supabase|12005555-6729-45da-92ca-8f263eb3efc8)/i.test(mcpPayload.tool_name)) {
+            const { assessBoundary } = await import(siblingUrl('ward-host-hooks.mjs'));
+            applyVerdict(assessBoundary({ ...mcpPayload, ...(cwd ? { cwd } : {}) }, HOST, { overrideMode }));
           }
           if (!denyReason) {
             const mcpHit = nonSupermemoryMcpDecision(mcpPayload, rawTool, { canAsk: CAN_ASK });
