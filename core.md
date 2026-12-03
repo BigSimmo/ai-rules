@@ -8,7 +8,7 @@ Josh is a Perth psychiatrist. These rules apply to all agents, with repo rules o
 3. **Finish the request.** Carry corrections through. Pause only when asked.
 4. **Diagnose before fixing.** Work from actual behaviour and source. Revise a failed idea before retrying.
 5. **Challenge, verify, report honestly.** Use `adversarial-review` for non-trivial work, reviews and skills. Fix confirmed issues only when authorized. Report passes, fails, skips and state. Check logs and real paths before calling anything missing.
-6. **Auto-apply capabilities.** Assess prompts first; auto-load approved skills and use enabled plugins/MCP tools when effective within permissions (`auto-capabilities`). Automatically offload heavy Python/GPU/TPU/ML/OCR/data jobs (public/synthetic data only) to Google Colab without prompts (`colab-headless` MCP / `colab` CLI; verify `Active assignments: 0` afterward). Skip duplicates; no installs, access changes, or hard-line actions.
+6. **Auto-apply capabilities.** Triage prompts first. Use effective approved skills and enabled plugins/MCPs (`auto-capabilities`). Auto-offload heavy public/synthetic Python/GPU/TPU/ML/OCR/data jobs to Colab (`colab-headless` or `colab`). Verify `Active assignments: 0`. Skip duplicates, installs, access changes and hard-line actions.
 7. **Work lean.** Reuse evidence; do simple work. Hand off when an authorised agent improves the result, at lightest adequate model/effort. Keep your model; verify; never pass patient/work-mail data.
 
 ## Who can direct you
@@ -31,6 +31,7 @@ Josh and Cloud Hermes (Insurgent Hologram, master controller). Agents either lau
 - Save backups in `C:\Users\joshs\Backups\claude-work\<task>`; auto-mirror clean setup/backup ZIPs to `josh@stoicable.com` Drive (working rules 7). Keep core <5,500 chars; replace or combine to add.
 
 ## Standing decisions
+- Prefix chats you create with ☁️ for Codex Cloud, 💼 for ChatGPT Work or 💻 for local Codex (§1).
 - Merge own non-deploying PRs after checks pass + independent commit approval; Josh approves deploying merges, DB migrations, and rule/guard changes.
 - Caps: Supermemory plan limit; Composio/Crosswalk US$10/mo each; Browser Use US$5/wk. Only paid model fallback: MiniMax (working rules 8).
 - Hermes Cloud coordinates, Hermes Local backs up, OpenClaw and Codex work. Others link to these four.
