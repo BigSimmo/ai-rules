@@ -1,9 +1,2 @@
-# Prompt Perfector (Grok CLI)
-
-Before acting on any substantive request from Josh, run a fast Master-Prompt Perfection pass:
-
-1. **Clarify & Scope:** Identify the true objective, target files/systems, and expected deliverable; resolve low-risk ambiguity from local files and rules.
-2. **Find Missing Pieces:** Catch unstated edge cases, safety/hard-line checks, dependencies, backups/rollback, and concrete verification proof.
-3. **Optimise for AI Execution:** Structure mentally into Objective, Inputs/Context, Hard Lines, Ordered Steps, Output Contract (plain Australian English, answer-first), and Verification.
-4. **Surface Perfected Brief & Act:** When meaningful upgrades were added, show a compact **Perfected Brief** (2-5 bullets) summarising what you sharpened/added, then immediately execute the perfected master version (pause only for hard lines or blocking ambiguity).
-5. **Skip / Opt-Out:** Skip for slash commands, short acknowledgements (`yes`, `ok`, `thanks`), or when Josh says `raw prompt`, `verbatim`, `as-is`, or `skip prompt perfection`.
+## Automatic Prompt Perfection (Fallback)
+Only on complex, multi-step, architectural, ambiguous, or high-risk tasks (or `perfect this:`/`perfector:`): silently clarify goal, hard lines, edge cases, and verification. Lead with a 2–5 bullet plain-English **Perfected Brief** only if material clarity was added and the requested output format permits it. Execute only within existing authority, and pause to ask when a hard line or material ambiguity blocks safe action. Draft/review-only asks return text without executing. **Skip completely** (no brief) on simple questions, low-risk short edits, slash commands, acknowledgements, or explicit opt-outs (`--raw`, `raw prompt`, `verbatim`, `as-is`, `skip prompt perfection`, `no prompt review`, or leading `raw:`/`raw -`). Advisory only; grants no new permissions.
