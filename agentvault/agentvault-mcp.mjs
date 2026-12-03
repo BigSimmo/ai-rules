@@ -250,7 +250,8 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     return new Promise((resolve, reject) => {
       const child = spawn(bin, args, { env: buildOpEnv(env, t, privateDir()), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       let out = '', err = '', killed = false;
-      const timer = setTimeout(() => { killed = true; child.kill(); }, opTimeout);
+      const timer = setTimeout(() => { killed = true; killTree(child); }, opTimeout);
+      child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
       child.stdout.on('data', d => { if (out.length < 8 * MAX_OUTPUT) out += d; });
       child.stderr.on('data', d => { if (err.length < 64_000) err += d; });
       child.on('error', e => { clearTimeout(timer); reject(new ToolError(`could not start op: ${scrub(e.code || e.message)}`)); });
@@ -432,24 +433,47 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     let tok = ''; try { tok = token(); } catch {}
     const all = [...secrets, tok].filter(Boolean);
     return await new Promise((resolve, reject) => {
-      const child = spawn(bin, argv, { env: buildChildEnv(env, injected), cwd: workdir, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(bin, argv, { env: buildChildEnv(env, injected), cwd: workdir, shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
       let out = '', err = '', killed = false, truncated = false;
       // Collect beyond the limit, redact, THEN cut, so a secret straddling the cut can never leave a prefix behind.
       const RAW_CAP = 2 * MAX_OUTPUT + 8 * MAX_SECRET;
       const cap = (buf, d) => { if (buf.length + d.length > RAW_CAP) { truncated = true; return (buf + d).slice(0, RAW_CAP); } return buf + d; };
-      const timer = setTimeout(() => { killed = true; child.kill(); }, timeoutMs);
-      child.stdout.on('data', d => { out = cap(out, String(d)); });
-      child.stderr.on('data', d => { err = cap(err, String(d)); });
-      child.on('error', e => { clearTimeout(timer); reject(new ToolError(`could not start the shell: ${redact(e.message, all).text}`)); });
-      child.on('close', code => {
-        clearTimeout(timer);
+      let settled = false;
+      const finish = code => {
+        if (settled) return; settled = true;
+        clearTimeout(timer); clearTimeout(grace);
         const o = redact(out, all), e = redact(err, all);
         const cut = t => { if (t.length > MAX_OUTPUT) { truncated = true; return t.slice(0, MAX_OUTPUT); } return t; };
         resolve({ exit_code: code, timed_out: killed, stdout: cut(o.text), stderr: cut(e.text), injected: names, redactions: o.count + e.count, truncated });
-      });
+      };
+      let grace;
+      const timer = setTimeout(() => {
+        killed = true; killTree(child);
+        // A descendant that escaped the kill can hold the pipes open; the call still ends shortly after the timeout.
+        grace = setTimeout(() => { try { child.stdout.destroy(); child.stderr.destroy(); } catch {} finish(null); }, 2000);
+      }, timeoutMs);
+      // Decode as a stream so a multibyte character split across chunks is never turned into replacement characters
+      // (which would no longer match the secret and so defeat redaction).
+      child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
+      child.stdout.on('data', d => { out = cap(out, d); });
+      child.stderr.on('data', d => { err = cap(err, d); });
+      child.on('error', e => { clearTimeout(timer); reject(new ToolError(`could not start the shell: ${redact(e.message, all).text}`)); });
+      child.on('close', code => finish(code));
     });
   }
   return { check, list, find_login: findLogin, run, _scrub: scrub, _secretsFor: secretFor };
+}
+
+// Kill the command and everything it started. POSIX: the child leads its own process group (spawned with
+// detached:true), so the whole group gets SIGKILL. Windows: taskkill /T walks the tree. Falls back to child.kill().
+function killTree(child) {
+  try {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' }).on('error', () => { try { child.kill(); } catch {} });
+    } else {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+    }
+  } catch { try { child.kill(); } catch {} }
 }
 
 // ---------------------------------------------------------------- MCP stdio

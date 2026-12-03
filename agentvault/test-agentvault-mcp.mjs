@@ -395,3 +395,44 @@ test('run: a secret straddling the output limit leaves no prefix behind', { skip
   assert.ok(r.stdout.length <= 1_000_000);
   assert.ok(!r.stdout.includes('sk-live'), r.stdout.slice(-40));
 });
+
+test('run: a multibyte secret split across output chunks is still redacted (stream decoding)', { skip: !posix }, async () => {
+  const sc = baseScenario();
+  const UNI = 'abcdefgh\u00fcijklmnop-FAKE';
+  sc.details[id('a')].fields[0].value = UNI;
+  const { v } = vaultWith(sc);
+  // Bytes 0-8 end in the middle of the two-byte u-umlaut, and the rest arrives 300 ms later: two chunks, one character.
+  const split = `node -e "const b=Buffer.from(process.env.K);process.stdout.write(b.subarray(0,9));process.stderr.write(b.subarray(0,9));setTimeout(()=>{process.stdout.write(b.subarray(9));process.stderr.write(b.subarray(9))},300)"`;
+  const r = await v.run({ shell: 'bash', env: { K: 'OpenAI key' }, command: split });
+  assert.equal(r.exit_code, 0, r.stderr);
+  for (const t of [r.stdout, r.stderr]) {
+    assert.equal(t, '[REDACTED]');
+    assert.ok(!t.includes('abcdefgh') && !t.includes('\ufffd'), t);
+  }
+});
+
+test('run: a timeout kills the whole process tree and the call returns promptly', { skip: !posix }, async () => {
+  const { v } = vaultWith();
+  const dir = mkdtempSync(path.join(tmpdir(), 'av-kill-'));
+  const pidFile = path.join(dir, 'pid');
+  const t0 = Date.now();
+  const r = await v.run({ shell: 'bash', env: { K: 'OpenAI key' }, timeout_sec: 1,
+    command: `sleep 30 & echo $! > '${pidFile}'; sleep 30; echo completed` });
+  assert.ok(Date.now() - t0 < 8000, `returned after ${Date.now() - t0} ms`);
+  assert.equal(r.timed_out, true);
+  assert.ok(!r.stdout.includes('completed'));
+  const pid = Number(readFileSync(pidFile, 'utf8').trim());
+  assert.ok(pid > 1);
+  await new Promise(res => setTimeout(res, 300));
+  assert.throws(() => process.kill(pid, 0), /ESRCH/, 'the background descendant must be dead');
+});
+
+test('run: a descendant that keeps the pipes open cannot hold the call past the grace period', { skip: !posix }, async () => {
+  const { v } = vaultWith();
+  const t0 = Date.now();
+  // setsid puts the sleeper in its own session, out of the process group, with stdout still open.
+  const r = await v.run({ shell: 'bash', env: { K: 'OpenAI key' }, timeout_sec: 1,
+    command: `(setsid sleep 6 &) ; sleep 30` });
+  assert.ok(Date.now() - t0 < 5500, `returned after ${Date.now() - t0} ms`);
+  assert.equal(r.timed_out, true);
+});
