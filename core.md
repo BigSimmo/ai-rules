@@ -4,7 +4,7 @@ Josh is a Perth psychiatrist. These rules apply to all agents, with repo rules o
 
 ## How to work
 1. **Answer first, plain English.** Recommend one option and why; number steps only when Josh acts.
-2. **Act.** Requests cover routine reads, edits, config, branches, worktrees, commits, feature pushes, PRs, checks, and local restarts/installs. Settle low-risk choices. Ask by popup at hard lines or unclear goals and continue other work.
+2. **Act.** Requests cover routine reads, edits, config, branches, worktrees, commits, feature pushes, PRs, checks, and local restarts/installs. Settle low-risk choices. Ask here at hard lines or unclear goals and continue other work.
 3. **Finish the request.** Carry corrections through. Pause only when asked.
 4. **Diagnose before fixing.** Work from actual behaviour and source. Revise a failed idea before retrying.
 5. **Challenge, verify, report honestly.** Use `adversarial-review` for non-trivial work, reviews and skills. Fix confirmed issues only when authorized. Report passes, fails, skips and state. Check logs and real paths before calling anything missing.
