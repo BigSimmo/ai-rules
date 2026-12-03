@@ -2044,6 +2044,32 @@ const hlUnquote = w => w.replace(/^(["'])([\s\S]*)\1$/, '$2');
 const hlProg = w => hlUnquote(w).replace(/^[({]+/, '').replace(/[)}]+$/, '').replace(/\\/g, '/').split('/').pop().toLowerCase().replace(/\.(?:exe|cmd|bat|ps1|com)$/, '');
 const hlWords = s => s.match(/"(?:[^"\\]|\\.)*"|'[^']*'|\S+/g) ?? [];
 
+// Unquoted `#` at a word boundary starts a comment through the end of the line (bash, zsh, PowerShell).
+// Quoted `#`, `$#`, `${#...}` and `foo#bar` are left alone, so a trailing `# --help` cannot disguise `hermes chat`.
+function hlStripComments(text) {
+  let out = '', q = null;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      out += c;
+      if (q === "'" && c === "'") q = null;
+      else if (q !== "'" && c === '\\') out += text[++i] ?? '';
+      else if (c === q) q = null;
+      continue;
+    }
+    if (c === '"' || c === "'") { q = c; out += c; continue; }
+    if (c === '#' && (i === 0 || /[\s;&|(){}]/.test(text[i - 1]))) {
+      while (i + 1 < text.length && text[i + 1] !== '\n' && text[i + 1] !== '\r') i++;
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
+const HL_FLOW = new Set(['if', 'then', 'else', 'elif', 'fi', 'while', 'until', 'for', 'select', 'do', 'done', 'case', 'esac', 'time', 'coproc', 'function']);
+
+
 // Heredoc and here-string bodies are data unless fed to a shell or an interpreter: collect them, and blank them out of
 // the command so a document line that starts with "hermes chat" is not read as a command.
 function hlHeredocs(text) {
@@ -2134,7 +2160,7 @@ function hermesInvocationRefused(args) {
 function hlStatementRefused(stmt, depth) {
   let w = hlWords(stmt);
   for (let hop = 0; hop < 12; hop++) {
-    while (w.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0]) || /^\$env:[A-Za-z_]\w*=/i.test(w[0]) || w[0] === '&' || w[0] === '.' || w[0] === '!' || w[0] === '@')) w = w.slice(1);
+    while (w.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0]) || /^\$env:[A-Za-z_]\w*=/i.test(w[0]) || w[0] === '&' || w[0] === '.' || w[0] === '!' || w[0] === '@' || HL_FLOW.has(hlProg(w[0])))) w = w.slice(1);
     if (!w.length) return false;
     const p = hlProg(w[0]);
     const args = w.slice(1);
@@ -2240,7 +2266,11 @@ function hermesCodeLaunch(code, depth = 0) {
     const lits = [...tail.matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*)\1/g)].slice(0, 16).map(x => x[2]);
     if (!lits.length) continue;
     if (lits.some((l, i) => l === '-m' && HERMES_MODULE_RE.test(lits[i + 1] ?? ''))) return true;
-    if (hermesLaunchRefused(lits[0], depth + 1)) return true;
+    // A single string is a shell command; several string literals are argv. Checking argv[0] alone would refuse
+    // subprocess.run(["hermes", "status"]) and never reach the allowed subcommand.
+    if (lits.length === 1 || /\s/.test(lits[0])) {
+      if (hermesLaunchRefused(lits[0], depth + 1)) return true;
+    }
     if (hermesLaunchRefused(lits.map(s => (/\s/.test(s) ? `"${s}"` : s)).join(' '), depth + 1)) return true;
   }
   return false;
@@ -2248,6 +2278,8 @@ function hermesCodeLaunch(code, depth = 0) {
 
 export function hermesLaunchRefused(command, depth = 0) {
   if (typeof command !== 'string' || !HERMES_TEXT_HINT_RE.test(command) || depth > 6) return false;
+  command = hlStripComments(command);
+  if (!HERMES_TEXT_HINT_RE.test(command)) return false;
   const { text, bodies } = hlHeredocs(command);
   for (const { prog, body } of bodies) {
     if (HL_SHELLS.has(prog) || HL_MUX.has(prog)) { if (hermesLaunchRefused(body, depth + 1)) return true; }

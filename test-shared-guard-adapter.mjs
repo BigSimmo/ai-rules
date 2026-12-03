@@ -607,6 +607,10 @@ try {
       "python -c \"import pty; pty.spawn('hermes')\"", "python -c \"import pexpect; pexpect.spawn('hermes chat')\"",
       "python -c \"import subprocess, sys; subprocess.Popen([sys.executable, '-m', 'hermes_cli'])\"", "node -e \"require('child_process').spawn('hermes', [])\"",
       "python - <<'EOF'\nimport pty\npty.spawn(['hermes'])\nEOF",
+      // A bash comment must not turn a session launch into an allowed --help/version command.
+      'hermes chat # --help', 'hermes # --version',
+      // Control-flow keywords are not the executable; the command after then/do/if is.
+      'if true; then hermes chat; fi', 'if hermes chat; then echo ok; fi', 'while true; do hermes chat; done',
     ];
     for (const [host, shape] of Object.entries(shapes)) {
       for (const c of launches) {
@@ -618,6 +622,10 @@ try {
     // Inline code handed to a code tool is read the same way.
     r = run('hermes', { tool_name: 'execute_code', args: { code: "import pexpect\nchild = pexpect.spawn('hermes')\nchild.sendline('y')" } });
     assert.equal(r.status, 2, `execute_code spawning hermes -> ${r.stdout}`);
+    r = run('hermes', { tool_name: 'execute_code', args: { code: 'import subprocess; subprocess.run(["hermes", "chat"])' } });
+    assert.equal(r.status, 2, `execute_code argv chat must be denied: ${r.stdout}`);
+    r = run('hermes', { tool_name: 'execute_code', args: { code: 'import subprocess; subprocess.run(["hermes", "status"])' } });
+    assert.equal(r.status, 0, `execute_code argv status must pass: ${r.stdout}`);
     // Even an interactive session that may ask Josh does not get an ask for this: it is refused outright.
     r = run('hermes', shapes.hermes('hermes chat'), hermesInteractiveEnv);
     assert.equal(r.status, 2, `interactive hermes chat launch -> ${r.stdout}`);
@@ -629,6 +637,9 @@ try {
       'rg -n "hermes chat" docs', 'cat ~/.hermes/config.yaml', 'Get-Process hermes', 'echo "hermes chat"', 'ls hermes_cli', 'git log --oneline -- hermes-profile.md',
       'git commit -m "hermes: document chat"', 'which hermes', 'Get-Command hermes', 'python -m pytest tests/hermes', 'grep -r hermes .', "ssh pc 'Get-Process hermes'",
       "cat > notes.md <<'EOF'\nhermes chat\nhermes\nEOF", "gh pr comment 1 --body 'run `hermes chat` to test'", 'timeout 10 grep hermes x.log',
+      // argv-form spawns must look at the full argument list, not only the executable.
+      "python -c \"import subprocess; subprocess.run(['hermes', 'status'])\"",
+      "python -c \"import subprocess; subprocess.run(['hermes', '--help'])\"",
     ];
     for (const [host, shape] of Object.entries(shapes)) {
       for (const c of fine) {
