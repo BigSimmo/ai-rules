@@ -34,6 +34,9 @@ function baseScenario() {
         { id: id('b'), title: 'Dup', category: 'API_CREDENTIAL', vault: { id: API.id } },
         { id: id('c'), title: 'Dup', category: 'API_CREDENTIAL', vault: { id: API.id } },
         { id: id('d'), title: 'Short', category: 'API_CREDENTIAL', vault: { id: API.id } },
+        { id: id('o'), title: 'Login with OTP', category: 'LOGIN', vault: { id: API.id } },
+        { id: id('n'), title: 'Hidden OTP', category: 'LOGIN', vault: { id: API.id } },
+        { id: id('k'), title: 'Test card item', category: 'CREDIT_CARD', vault: { id: API.id } },
         // op must never return this, but if it does it is dropped.
         { id: id('p'), title: 'Bank (leaked)', category: 'LOGIN', vault: { id: PERSONAL_ID } },
       ],
@@ -44,6 +47,16 @@ function baseScenario() {
     details: {
       [id('a')]: { id: id('a'), vault: { id: API.id }, fields: [{ id: 'credential', label: 'credential', type: 'CONCEALED', value: SECRET }] },
       [id('d')]: { id: id('d'), vault: { id: API.id }, fields: [{ id: 'credential', label: 'credential', value: 'abc' }] },
+      [id('o')]: { id: id('o'), title: 'Login with OTP', category: 'LOGIN', vault: { id: API.id }, fields: [
+        { id: 'credential', label: 'credential', type: 'CONCEALED', value: SECRET },
+        { id: 'totp', label: 'one-time password', type: 'OTP', value: 'AB2DEFGH23JKLMN2' },
+      ] },
+      [id('n')]: { id: id('n'), title: 'Hidden OTP', category: 'LOGIN', vault: { id: API.id }, fields: [
+        { id: 'notes', label: 'notes', type: 'OTP', value: 'AB2DEFGH23JKLMN2' },
+      ] },
+      [id('k')]: { id: id('k'), title: 'Test card item', category: 'CREDIT_CARD', vault: { id: API.id }, fields: [
+        { id: 'credential', label: 'credential', type: 'CONCEALED', value: SECRET },
+      ] },
     },
     fail: null,
   };
@@ -331,7 +344,7 @@ test('rate limit: a "Too many requests" starts a cooldown with no further op cal
   assert.equal(m.calls().length, before, 'no op call during the cooldown');
   m.update(s => { s.fail = null; });
   t += 25_000;
-  assert.equal((await v.list({ vault: 'all' })).count, 5);
+  assert.equal((await v.list({ vault: 'all' })).count, 8);
   // Cached: a second list inside the TTL makes no op call.
   const n = m.calls().length;
   await v.list({ vault: 'all' }); await v.check();
@@ -439,4 +452,17 @@ test('run: a descendant that keeps the pipes open cannot hold the call past the 
     command: `(setsid sleep 6 &) ; sleep 30` });
   assert.ok(Date.now() - t0 < 5500, `returned after ${Date.now() - t0} ms`);
   assert.equal(r.timed_out, true);
+});
+
+test('run: OTP, TOTP, card and passkey fields are refused; an ordinary credential still injects', { skip: !posix }, async () => {
+  const { v } = vaultWith();
+  await refuses(v.run({ shell: 'bash', env: { K: { item: 'Login with OTP', field: 'totp' } }, command: 'echo hi' }), /OTP|TOTP|card|passkey/i);
+  await refuses(v.run({ shell: 'bash', env: { K: { item: 'Login with OTP', field: 'one-time password' } }, command: 'echo hi' }), /OTP|TOTP|card|passkey/i);
+  await refuses(v.run({ shell: 'bash', env: { K: { item: 'Login with OTP', field: 't\u200botp' } }, command: 'echo hi' }), /OTP|TOTP|card|passkey/i);
+  await refuses(v.run({ shell: 'bash', env: { K: { item: 'Hidden OTP', field: 'notes' } }, command: 'echo hi' }), /OTP|TOTP|card|passkey/i);
+  await refuses(v.run({ shell: 'bash', env: { K: 'Test card item' }, command: 'echo hi' }), /card, bank or passkey/i);
+  const r = await v.run({ shell: 'bash', env: { K: { item: 'Login with OTP', field: 'credential' } }, command: 'echo raw=$K' });
+  assert.equal(r.exit_code, 0, r.stderr);
+  assert.match(r.stdout, /raw=\[REDACTED\]/);
+  assert.ok(!r.stdout.includes(SECRET) && !r.stdout.includes('AB2DEFGH23JKLMN2'));
 });
