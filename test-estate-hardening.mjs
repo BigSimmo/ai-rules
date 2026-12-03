@@ -23,7 +23,7 @@ function runAdapter(host, payload, extraEnv = {}) {
   return spawnSync(NODE, [ADAPTER, host], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
-    env: { ...process.env, HERMES_HEADLESS_NO_ASK: '0', HOME, USERPROFILE: HOME, SHARED_GUARD_LOG: logPath, ...extraEnv },
+    env: { ...process.env, HERMES_HEADLESS_NO_ASK: '0', HOME, USERPROFILE: HOME, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logPath, ...extraEnv },
   });
 }
 
