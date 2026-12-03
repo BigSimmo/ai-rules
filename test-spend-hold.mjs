@@ -109,7 +109,7 @@ try {
   const capRes = spawnSync(process.execPath, [fileURLToPath(new URL('./shared-guard-adapter.mjs', import.meta.url)), 'antigravity'], {
     input: JSON.stringify({ tool_name: 'spawn_agent', tool_input: { n: 2, active_local_subagents: 4 } }),
     encoding: 'utf8',
-    env: { ...process.env, HOME: tmp, USERPROFILE: tmp, SHARED_GUARD_LOG: capLog },
+    env: { ...process.env, HOME: tmp, USERPROFILE: tmp, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: capLog },
   });
   assert.equal(capRes.status, 2, `${capRes.stdout} ${capRes.stderr}`);
   assert.match(readFileSync(capLog, 'utf8'), /subagent-cap-block scope=local tool=spawn_agent batch=2 active=4 total=6 cap=5/);
@@ -120,7 +120,7 @@ try {
   const res = spawnSync(process.execPath, [join(lone, 'shared-guard-adapter.mjs'), 'antigravity'], {
     input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'echo hi' } }),
     encoding: 'utf8',
-    env: { ...process.env, HOME: tmp, USERPROFILE: tmp, SHARED_GUARD_LOG: join(tmp, 'log'), SHARED_GUARD_MODULES_DIR: fileURLToPath(new URL('./', import.meta.url)) },
+    env: { ...process.env, HOME: tmp, USERPROFILE: tmp, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: join(tmp, 'log'), SHARED_GUARD_MODULES_DIR: fileURLToPath(new URL('./', import.meta.url)) },
   });
   assert.equal(res.status, 2, `missing sibling modules must refuse: ${res.stdout} ${res.stderr}`);
   assert.equal(JSON.parse(res.stdout).decision, 'deny');

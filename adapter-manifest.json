@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "7480a733c10640866a6ca1912a84042922155a00b9f4610ce3d9cdd922d64a7a",
-    "core_sha256": "634888dc464e1dd46f71ba48510e72ed6e005bacc49fdb28d7ad9df6ef00b8d5",
+    "sha256": "f70c296ea3ba1eaefc8e7e26ecbfab00f3ffc758d7ecb609c1070759e1a7c5fc",
+    "core_sha256": "509dc7d06f075bb5712c94c0c651a72077163ffcdec810556798bd58526d8935",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "a72ba369533eb4665cb9d02e77713f3fb3be7845aaa074171b9ac0165259e6b8",
+    "detail_sha256": "ff1cdddd28fdb21096a8e32e8707590f9e6581684e28886daf8b214ce966d8b3",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,15 +305,15 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "7480a733c10640866a6ca1912a84042922155a00b9f4610ce3d9cdd922d64a7a"
+      "sha256": "f70c296ea3ba1eaefc8e7e26ecbfab00f3ffc758d7ecb609c1070759e1a7c5fc"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "634888dc464e1dd46f71ba48510e72ed6e005bacc49fdb28d7ad9df6ef00b8d5"
+      "sha256": "509dc7d06f075bb5712c94c0c651a72077163ffcdec810556798bd58526d8935"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "a72ba369533eb4665cb9d02e77713f3fb3be7845aaa074171b9ac0165259e6b8"
+      "sha256": "ff1cdddd28fdb21096a8e32e8707590f9e6581684e28886daf8b214ce966d8b3"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -329,7 +329,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\cursor-user-rules.txt",
-      "sha256": "69bd8f4a355d6406270e8beec8fbf9373da5131d9bc3080e6cf4cb657ac98ce6"
+      "sha256": "509dc7d06f075bb5712c94c0c651a72077163ffcdec810556798bd58526d8935"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\check-rules-freshness.py",
@@ -588,7 +588,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
-      "sha256": "10fbfc057b8d9fc0d003d600e5ae0bb2dc366b4b9db4db44c0c2b0ff0c33e925"
+      "sha256": "82b1b2d60fb35ce53bd26bd982b2e1923ae748836070ddc379f2db2afb3dd526"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-guard-envelopes.mjs",
@@ -1160,8 +1160,8 @@
     "output": "public/shared-working-rules.md",
     "approved_public_sha256": "d4ce33e84b60987777488756787d4de1fb27e7a6e44926b182f5be8c38bc6e28",
     "reviewed_private_sections_sha256": {
-      "core": "8792a511d95bcb700d2407170ff1781fff892f9a69e654db8e8eabbf62872908",
-      "detail": "a72ba369533eb4665cb9d02e77713f3fb3be7845aaa074171b9ac0165259e6b8"
+      "core": "00e803de2fa158db62a8bc113c43f2945ebb0d92ddcfe58857f2ca6bec7b0b15",
+      "detail": "ff1cdddd28fdb21096a8e32e8707590f9e6581684e28886daf8b214ce966d8b3"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1478,11 +1478,11 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-03T12:15:44Z",
-    "reviewed": "PC refresh of #172 at 0eaa326 in fresh clone ai-rules-172, run with --public-reviewed as Josh approved on 2026-12-03; repo files only (global-rules.md and public/shared-working-rules.md).",
+    "utc": "2026-12-03T12:36:40Z",
+    "reviewed": "Merged origin/main (including #171) into #172; kept both the tighter rule 7 wording and the deferred-ledger public sentence; hashes recomputed from the files.",
     "recorded_changes": [
-      "source_master.sha256: 2c33608e83ed -> 7480a733c106",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 2c33608e83ed -> 7480a733c106",
+      "source_master.sha256: 850abad638a4 -> f70c296ea3ba",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 850abad638a4 -> f70c296ea3ba",
       "C:\\Users\\joshs\\ai-rules\\public\\shared-working-rules.md: 6a6db0b3f10b -> d4ce33e84b60",
       "public_projection.approved_public_sha256: 6a6db0b3f10b -> d4ce33e84b60"
     ],

@@ -25,7 +25,7 @@ function runAdapter(host, payload, extraEnv = {}, adapterPath = STAGED_ADAPTER) 
     env: {
       ...process.env,
       SHARED_GUARD_LEASE_DIR: leaseDir,
-      SHARED_GUARD_LOG: logPath,
+      SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logPath,
       SHARED_GUARD_LEASE_TTL_MS: '180000',
       ...extraEnv,
     },
@@ -39,7 +39,7 @@ function runAdapterAsync(host, payload, extraEnv = {}) {
       env: {
         ...process.env,
         SHARED_GUARD_LEASE_DIR: leaseDir,
-        SHARED_GUARD_LOG: logPath,
+        SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logPath,
         SHARED_GUARD_LEASE_TTL_MS: '180000',
         ...extraEnv,
       },
@@ -241,7 +241,7 @@ try {
     env: {
       ...process.env,
       SHARED_GUARD_LEASE_DIR: '',
-      SHARED_GUARD_LOG: logPath,
+      SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logPath,
       SHARED_GUARD_LEASE_TTL_MS: '180000',
       HOME: sharedHome,
       USERPROFILE: sharedHome,
@@ -374,7 +374,7 @@ try {
   const sgaTest = spawnSync(NODE, [path.join(sandbox, 'test-shared-guard-adapter.mjs')], {
     encoding: 'utf8',
     windowsHide: true,
-    env: { ...process.env, SHARED_GUARD_LEASE_DIR: leaseDir, SHARED_GUARD_LEASE_TTL_MS: '180000' },
+    env: { ...process.env, SHARED_GUARD_TEST: '1', SHARED_GUARD_LEASE_DIR: leaseDir, SHARED_GUARD_LEASE_TTL_MS: '180000' },
   });
   assert.equal(sgaTest.status, 0, `test-shared-guard-adapter.mjs failed:\n${sgaTest.stdout}\n${sgaTest.stderr}`);
   assert.match(sgaTest.stdout, /PASS shared-guard-adapter fixtures/);
@@ -382,14 +382,14 @@ try {
   const laneD = spawnSync(NODE, ['--test', path.join(sandbox, 'test-lane-d-hook-fixes.mjs')], {
     encoding: 'utf8',
     windowsHide: true,
-    env: { ...process.env, SHARED_GUARD_LEASE_DIR: leaseDir, SHARED_GUARD_LEASE_TTL_MS: '180000' },
+    env: { ...process.env, SHARED_GUARD_TEST: '1', SHARED_GUARD_LEASE_DIR: leaseDir, SHARED_GUARD_LEASE_TTL_MS: '180000' },
   });
   assert.equal(laneD.status, 0, `test-lane-d-hook-fixes.mjs failed:\n${laneD.stdout}\n${laneD.stderr}`);
 
   const browserGuards = spawnSync(NODE, [path.join(sandbox, 'test-browser-guards.mjs')], {
     encoding: 'utf8',
     windowsHide: true,
-    env: { ...process.env, SHARED_GUARD_LEASE_DIR: leaseDir, SHARED_GUARD_LEASE_TTL_MS: '180000' },
+    env: { ...process.env, SHARED_GUARD_TEST: '1', SHARED_GUARD_LEASE_DIR: leaseDir, SHARED_GUARD_LEASE_TTL_MS: '180000' },
   });
   assert.equal(browserGuards.status, 0, `test-browser-guards.mjs failed:\n${browserGuards.stdout}\n${browserGuards.stderr}`);
   console.log('PASS (6) existing guard suite regressions pass against staged adapter');

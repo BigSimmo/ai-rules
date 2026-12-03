@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { guardPathOverride } from './shared-guard-adapter.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +19,7 @@ function run(host, payload, extraEnv = {}) {
   return spawnSync(NODE, [ADAPTER, host], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
-    env: { ...process.env, HOME, USERPROFILE: HOME, SHARED_GUARD_LOG: logPath, ...extraEnv },
+    env: { ...process.env, HOME, USERPROFILE: HOME, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logPath, ...extraEnv },
   });
 }
 
@@ -585,6 +586,172 @@ try {
       cwd: tmp,
     });
     assert.match(r.stdout, /deny|block/i, `${host} keeps its main-level Ward project-id block`);
+  }
+
+  // ---- Nested Hermes launches and SHARED_GUARD_* path overrides (follow-up to PR 168) ------------------------------
+  {
+    const shapes = {
+      hermes: command => ({ tool_name: 'terminal', args: { command } }),
+      antigravity: command => ({ tool_name: 'run_command', tool_input: { CommandLine: command } }),
+      grok: command => ({ hookEventName: 'pre_tool_use', hook_event_name: 'PreToolUse', toolName: 'run_terminal_command', toolInput: { command } }),
+    };
+    // Starting a Hermes session from an agent shell is refused on every host, however it is wrapped.
+    const launches = [
+      'hermes', 'hermes chat', 'hermes -c', 'hermes --resume abc123', 'hermes -p work chat', 'hermes chat -q "hi"', 'hermes acp', 'hermes-acp',
+      'hermes kanban run t1', 'hermes gateway run', 'hermes config set approvals.mode off',
+      'C:\\Users\\joshs\\AppData\\Local\\hermes\\venv\\Scripts\\hermes.exe chat', '& "C:\\Users\\joshs\\AppData\\Local\\hermes\\venv\\Scripts\\hermes.exe"',
+      'python -m hermes_cli', 'py -3 -m hermes_cli.main chat', 'bash -lc "hermes chat"', 'cmd /c hermes', 'powershell -NoProfile -ExecutionPolicy Bypass -Command "hermes"',
+      'iex "hermes chat"', 'env FOO=1 hermes', 'nohup hermes &', 'timeout 600 hermes chat', 'sudo -E hermes', 'script -q -c hermes /dev/null', 'unbuffer hermes',
+      'winpty hermes', "expect -c 'spawn hermes; interact'", "tmux new-session -d 'hermes chat'", "tmux send-keys -t main 'hermes' Enter", "ssh pc 'hermes chat'",
+      'Start-Process -FilePath hermes -ArgumentList chat', 'uv run hermes', 'uvx --from hermes-agent hermes', 'git status && hermes', 'echo $(hermes chat)',
+      "python -c \"import pty; pty.spawn('hermes')\"", "python -c \"import pexpect; pexpect.spawn('hermes chat')\"",
+      "python -c \"import subprocess, sys; subprocess.Popen([sys.executable, '-m', 'hermes_cli'])\"", "node -e \"require('child_process').spawn('hermes', [])\"",
+      "python - <<'EOF'\nimport pty\npty.spawn(['hermes'])\nEOF",
+      // A bash comment must not turn a session launch into an allowed --help/version command.
+      'hermes chat # --help', 'hermes # --version',
+      // Control-flow keywords are not the executable; the command after then/do/if is.
+      'if true; then hermes chat; fi', 'if hermes chat; then echo ok; fi', 'while true; do hermes chat; done',
+    ];
+    for (const [host, shape] of Object.entries(shapes)) {
+      for (const c of launches) {
+        r = run(host, shape(c));
+        assert.equal(r.status, 2, `${host} must refuse a nested Hermes launch: ${c} -> ${r.stdout}`);
+        assert.match(r.stdout, /may not start their own Hermes session/, `${host} reason for ${c}`);
+      }
+    }
+    // Inline code handed to a code tool is read the same way.
+    r = run('hermes', { tool_name: 'execute_code', args: { code: "import pexpect\nchild = pexpect.spawn('hermes')\nchild.sendline('y')" } });
+    assert.equal(r.status, 2, `execute_code spawning hermes -> ${r.stdout}`);
+    r = run('hermes', { tool_name: 'execute_code', args: { code: 'import subprocess; subprocess.run(["hermes", "chat"])' } });
+    assert.equal(r.status, 2, `execute_code argv chat must be denied: ${r.stdout}`);
+    r = run('hermes', { tool_name: 'execute_code', args: { code: 'import subprocess; subprocess.run(["hermes", "status"])' } });
+    assert.equal(r.status, 0, `execute_code argv status must pass: ${r.stdout}`);
+    // Even an interactive session that may ask Josh does not get an ask for this: it is refused outright.
+    r = run('hermes', shapes.hermes('hermes chat'), hermesInteractiveEnv);
+    assert.equal(r.status, 2, `interactive hermes chat launch -> ${r.stdout}`);
+    // Mentioning, reading or inspecting Hermes, and its one-shot and read-only commands, still pass.
+    const fine = [
+      'hermes --help', 'hermes chat --help', 'hermes --version', 'hermes status', 'hermes doctor', 'hermes dump > bundle.txt', 'hermes gateway status',
+      'hermes --profile default gateway status', 'hermes skills install official/research/rss-feeds', 'hermes cron list', 'hermes sessions list',
+      'hermes chat --oneshot -Q --query-file C:/tmp/q.txt', 'hermes chat -q "hi" -Q', 'hermes -z "summarise today"',
+      'rg -n "hermes chat" docs', 'cat ~/.hermes/config.yaml', 'Get-Process hermes', 'echo "hermes chat"', 'ls hermes_cli', 'git log --oneline -- hermes-profile.md',
+      'git commit -m "hermes: document chat"', 'which hermes', 'Get-Command hermes', 'python -m pytest tests/hermes', 'grep -r hermes .', "ssh pc 'Get-Process hermes'",
+      "cat > notes.md <<'EOF'\nhermes chat\nhermes\nEOF", "gh pr comment 1 --body 'run `hermes chat` to test'", 'timeout 10 grep hermes x.log',
+      // argv-form spawns must look at the full argument list, not only the executable.
+      "python -c \"import subprocess; subprocess.run(['hermes', 'status'])\"",
+      "python -c \"import subprocess; subprocess.run(['hermes', '--help'])\"",
+    ];
+    for (const [host, shape] of Object.entries(shapes)) {
+      for (const c of fine) {
+        r = run(host, shape(c));
+        assert.equal(r.status, 0, `${host} must allow: ${c} -> ${r.stdout} ${r.stderr}`);
+      }
+    }
+
+    // Outside a test run (no SHARED_GUARD_TEST=1) the path overrides are ignored and the fixed locations are used.
+    const defaultHome = hermesHomeWith('hermes-default-attest', 'approvals:\n  mode: manual\n');
+    mkdirSync(join(defaultHome, 'run'), { recursive: true });
+    writeFileSync(join(defaultHome, 'run', 'interactive-session.json'), JSON.stringify({ pid: process.pid, nonce }));
+    const prodEnv = { HERMES_HOME: defaultHome, HERMES_GUARD_INTERACTIVE_ASK: nonce, HERMES_INTERACTIVE: '1', HERMES_HEADLESS_NO_ASK: '0', SHARED_GUARD_TEST: '' };
+    const askPayload = { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart' } };
+    r = run('hermes', askPayload, prodEnv);
+    assert.equal(JSON.parse(r.stdout).action, 'approve', `the fixed attestation location still works outside tests: ${r.stdout}`);
+    const badAttest = attestWith('attest-ignored.json', { pid: process.pid + 1, nonce });
+    r = run('hermes', askPayload, { ...prodEnv, SHARED_GUARD_INTERACTIVE_ATTEST: badAttest });
+    assert.equal(JSON.parse(r.stdout).action, 'approve', `an attestation override is ignored outside tests: ${r.stdout}`);
+    r = run('hermes', askPayload, { ...prodEnv, SHARED_GUARD_TEST: '1', SHARED_GUARD_INTERACTIVE_ATTEST: badAttest });
+    assert.equal(r.status, 2, `the same override is honoured in a test run: ${r.stdout}`);
+    // An agent-written attestation cannot switch asks on outside a test run.
+    const forged = attestWith('attest-forged.json', { pid: process.pid, nonce });
+    r = run('hermes', askPayload, { ...hermesInteractiveEnv, SHARED_GUARD_INTERACTIVE_ATTEST: forged, SHARED_GUARD_TEST: '' });
+    assert.equal(r.status, 2, `a forged attestation override must not enable asks outside tests: ${r.stdout}`);
+    // A fake python that claims approvals.mode is manual is ignored outside a test run.
+    if (process.platform !== 'win32') {
+      const offHome = hermesHomeWith('hermes-off-fakepy', 'approvals:\n  mode: "off"\n');
+      mkdirSync(join(offHome, 'run'), { recursive: true });
+      writeFileSync(join(offHome, 'run', 'interactive-session.json'), JSON.stringify({ pid: process.pid, nonce }));
+      const fakePy = join(tmp, 'fake-python');
+      writeFileSync(fakePy, '#!/bin/sh\ncat >/dev/null\necho \'{"mode": "manual"}\'\n', { mode: 0o755 });
+      r = run('hermes', askPayload, { ...prodEnv, HERMES_HOME: offHome, SHARED_GUARD_YAML_PYTHON: fakePy });
+      assert.equal(r.status, 2, `a fake PyYAML python must be ignored outside tests: ${r.stdout}`);
+      r = run('hermes', askPayload, { ...prodEnv, HERMES_HOME: offHome, SHARED_GUARD_YAML_PYTHON: fakePy, SHARED_GUARD_TEST: '1' });
+      assert.equal(JSON.parse(r.stdout).action, 'approve', `the fixture python is honoured in a test run: ${r.stdout}`);
+    }
+    // The log override is ignored outside a test run too.
+    const logHome = join(tmp, 'log-home');
+    mkdirSync(logHome, { recursive: true });
+    const ignoredLog = join(tmp, 'ignored-override.log');
+    r = run('antigravity', shapes.antigravity('git status'), { HOME: logHome, USERPROFILE: logHome, SHARED_GUARD_TEST: '', SHARED_GUARD_LOG: ignoredLog });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(existsSync(ignoredLog), false, 'SHARED_GUARD_LOG must be ignored outside tests');
+    // Unit view of the same rule.
+    assert.equal(guardPathOverride('SHARED_GUARD_SPEND_HOLD_PATH', { SHARED_GUARD_SPEND_HOLD_PATH: '/tmp/x.json' }), '');
+    assert.equal(guardPathOverride('SHARED_GUARD_SPEND_HOLD_PATH', { SHARED_GUARD_TEST: '1', SHARED_GUARD_SPEND_HOLD_PATH: '/tmp/x.json' }), '/tmp/x.json');
+    assert.equal(guardPathOverride('SHARED_GUARD_LEASE_DIR', { SHARED_GUARD_TEST: 'yes', SHARED_GUARD_LEASE_DIR: '/tmp/l' }), '');
+  }
+
+  // File tools beyond the common names are covered too: patch, apply_patch, str_replace, append_file, insert, delete, move and copy.
+  {
+    const secret = 'D:/secrets/synthetic.env';
+    const ok = `${HOME.replaceAll('\\', '/')}/notes/plain.txt`;
+    for (const [tool, args] of [
+      ['patch', { path: secret, old_string: 'a', new_string: 'b' }],
+      ['str_replace', { path: secret, old_str: 'a', new_str: 'b' }],
+      ['str_replace_based_edit_tool', { command_name: 'x', path: secret }],
+      ['append_file', { path: secret, content: 'x' }],
+      ['file_write', { path: secret, content: 'x' }],
+      ['write_text_file', { file_path: secret, content: 'x' }],
+      ['insert', { path: secret, line: 1, text: 'x' }],
+      ['create', { path: secret, file_text: 'x' }],
+      ['delete_file', { path: secret }],
+      ['remove_file', { path: secret }],
+      ['move_file', { source: ok, destination: secret }],
+      ['move_file', { source: secret, destination: ok }],
+      ['rename_file', { old_path: secret, new_path: ok }],
+      ['copy_file', { source: ok, destination: secret }],
+      ['apply_patch', { input: `*** Begin Patch\n*** Update File: ${ok}\n@@\n-a\n+b\n*** Update File: ${secret}\n@@\n-a\n+b\n*** End Patch` }],
+      ['apply_patch', { input: `*** Begin Patch\n*** Add File: ${secret}\n+x\n*** End Patch` }],
+      ['apply_patch', { input: `*** Begin Patch\n*** Update File: ${ok}\n*** Move to: ${secret}\n@@\n-a\n+b\n*** End Patch` }],
+      ['patch', { patch: `--- a/x\n+++ b/${secret}\n@@ -1 +1 @@\n-a\n+b\n` }],
+      ['mcp__files__apply_patch', { input: `*** Begin Patch\n*** Delete File: ${secret}\n*** End Patch` }],
+    ]) {
+      r = run('hermes', { tool_name: tool, args });
+      assert.equal(r.status, 2, `${tool} on a protected path must be denied: ${JSON.stringify(args).slice(0, 80)} -> ${r.stdout}`);
+    }
+    // The Hermes run folder (guard state) cannot be deleted, moved or renamed by a file tool either, nor can a parent of it.
+    {
+      const runDir = `${HOME.replaceAll('\\', '/')}/AppData/Local/hermes/run`;
+      for (const [tool, args] of [
+        ['delete_file', { path: runDir }],
+        ['move_file', { source: runDir, destination: `${ok}.moved` }],
+        ['rename_file', { old_path: `${HOME.replaceAll('\\', '/')}/AppData/Local/hermes`, new_path: `${ok}.moved` }],
+      ]) {
+        r = run('hermes', { tool_name: tool, args });
+        assert.equal(r.status, 2, `${tool} on the run folder must be denied: ${r.stdout}`);
+      }
+    }
+    // A file-named MCP tool keeps its MCP authorization: a GitHub delete_file with a relative path is not waved through.
+    r = run('hermes', { tool_name: 'mcp__github__delete_file', cwd: 'D:/Repos/demo', tool_input: { path: 'src/index.js' } });
+    assert.equal(r.status, 2, `mcp__github__delete_file must still go through MCP policy: ${r.stdout}`);
+    // Ordinary write content is file data, never a list of paths: an example patch can be written to an ordinary file.
+    r = run('hermes', { tool_name: 'write_file', args: { path: ok, content: `*** Begin Patch\n*** Update File: ${secret}\n*** End Patch\n` } });
+    assert.equal(r.status, 0, `writing patch text to an ordinary file must pass: ${r.stdout}`);
+    // A document that merely has lines starting "--- " is not read as a patch, so an ordinary write still passes.
+    r = run('hermes', { tool_name: 'Write', args: { path: ok, content: '--- Notes\ntext\n--- more\n' } });
+    assert.equal(r.status, 0, `a markdown write with "--- " lines must pass: ${r.stdout}`);
+    for (const [tool, args] of [
+      ['patch', { path: ok, old_string: 'a', new_string: 'b' }],
+      ['apply_patch', { input: `*** Begin Patch\n*** Update File: ${ok}\n@@\n-a\n+b\n*** End Patch` }],
+      ['str_replace', { path: ok, old_str: 'a', new_str: 'b' }],
+      ['append_file', { path: ok, content: 'x' }],
+      ['move_file', { source: ok, destination: `${ok}.old` }],
+      ['copy_file', { source: secret, destination: ok }],
+    ]) {
+      r = run('hermes', { tool_name: tool, args });
+      if (tool === 'copy_file') { assert.equal(r.status, 2, 'copy_file naming a protected source is refused (every named path is checked)'); continue; }
+      assert.equal(r.status, 0, `${tool} on an ordinary path must pass: ${r.stdout}`);
+    }
+
   }
 
   const log = readFileSync(logPath, 'utf8');
