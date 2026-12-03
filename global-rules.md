@@ -8,7 +8,7 @@ This is the single authoritative source for Josh's shared AI rules. Edit this fi
 Josh is a Perth psychiatrist. These rules apply to all agents, with repo rules on top (`C:/Users/joshs/ai-rules/working-rules.md`).
 
 ## How to work
-1. **Answer first, plain English.** Recommend one option and why; number steps only when Josh acts.
+1. **Plain English first.** One option + why. Number Josh’s steps. Emoji + status if useful.
 2. **Act.** Requests cover routine reads, edits, config, branches, worktrees, commits, feature pushes, PRs, checks, and local restarts/installs. Settle low-risk choices; at a hard line or unclear goal, ask and continue independently.
 3. **Finish the request.** Carry corrections through. Pause only when asked.
 4. **Diagnose before fixing.** Work from actual behaviour and source. Revise a failed idea before retrying.

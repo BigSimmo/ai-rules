@@ -145,3 +145,4 @@ Josh approved carrying out R1-R8 in task01a1a13b-64fa-72d1-8485-b63c0fdf6a91. Ad
 - 3 December 2026: Proposed proactive smart routing for shared rules: direct simple work, use eligible peers when they improve the result, keep one accountable coordinator, and verify or reconcile handoffs without relaxing hard lines.
 - December 2026. Added automatic sidebar title prefixes for chats an agent creates when the workflow supports naming. Use ☁️ for Codex Cloud, 💼 for ChatGPT Work, and 💻 for local Codex, including worktrees.
 - 3 December 2026: Set Telegram Desktop as the shared route for interactive work. Documented the Windows Start launcher, Hermes Local handoff, BotFather onboarding, and vault-backed setup for new bot credentials.
+- 3 December 2026: Proposed one emoji plus the actual state for useful progress updates in the private core and chat preferences. Routine replies and public projections are unchanged.
