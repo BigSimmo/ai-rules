@@ -9,10 +9,9 @@ Use the `paperclip` MCP server for short-lived multi-agent execution handoffs un
 
 ## When to Automatically Use Paperclip
 
-- **Josh asks to involve, delegate, or check with another agent:** e.g., "ask Codex to review", "hand this to Hermes Cloud / Claude / OpenClaw".
-- **Stuck or missing capability:** automatically escalate or delegate via Paperclip after **2 failed attempts** on a bug or environment issue, or when a specialist owns the tool/surface (`codex` for coding/PR review, `claude-cli` for coding/debugging/skills, `antigravity` for IDE/research/planning, `grokbot` for research/engineering, `hermes-cloud` for cloud/CEO ops via Tailscale, `hermes-local` for PC/backup ops, `openclaw-local`/`openclaw-cloud` for live browser ops).
-- **Parallel fan-out:** split independent subtasks into child sub-issues (`parentId`).
-- **Cross-session / background work (>5 min):** keep state/docs in Paperclip (>24h auto-mirrors to Notion).
+- Use Paperclip when Josh explicitly requests it or asks for a peer handoff. Honour an explicit no-delegation request.
+- Route a meaningful handoff when a peer has the access, expertise or independent judgement the task needs. Diagnose repeated failures and use a verified authorised alternative when available. Take Josh's decisions to him once with a recommendation.
+- Split independent work into child issues (`parentId`) when parallel execution helps. Keep a task that needs to resume across sessions on its original record, with the deliverable, evidence and next action. Mirror open tasks to Notion after 24 hours. Keep routine single-owner work local.
 - **Non-runnable seats (skip):** `claude-desktop` (interactive-only) and any currently paused agent.
 - **Hard exclusions:** never put WA Health/patient data or secrets in Paperclip; Josh approves hard lines.
 

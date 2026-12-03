@@ -66,7 +66,7 @@ _GAP_SHAPE_VERB = re.compile(
     r"\b(?:explain|draft|review|analy[sz]e(?:s)?|analys(?:is|es)|compare|summari[sz]e|report|audit|propose|design)\b",
     re.I,
 )
-_GAP_HAS_SHAPE = re.compile(r"\b(?:bullet|table|json|markdown|word|paragraph|concise|short|format|brief)\b", re.I)
+_GAP_HAS_SHAPE = _compile_gate(_PAT["output_shape"], re.I)
 _GAP_CLINICAL = re.compile(
     r"\b(?:patient|clinical|psychiatr\w*|medication|dose|dosing|ward|mental\s+health|triage|wa\s+health)\b",
     re.I,
@@ -247,7 +247,7 @@ def build_perfection_directive(gaps: list[str], _reason: str = "trigger:complex"
     return (
         '<prompt-perfection-protocol v="2">\n'
         'Complex request detected. Before acting, silently clarify true goal, edge cases, hard lines, and verification. '
-        'If you add material clarity, lead with a 2-5 bullet plain-English "Perfected Brief", then execute immediately '
+        'Show a 2-5 bullet "Perfected Brief" only when it adds material clarity and the requested output format permits it. Then act '
         '(pause only for hard lines or blocking ambiguity; if asked only to draft/review a prompt, return it without executing). '
         f"Advisory only; zero new permissions.{gap_suffix}\n"
         "</prompt-perfection-protocol>"

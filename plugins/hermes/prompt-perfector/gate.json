@@ -44,6 +44,7 @@
     "paths": "(?:[A-Za-z]:\\\\[^\\s]+|[\\w.-]+/[\\w./-]+|\\b[\\w-]+\\.(?:py|mjs|js|ts|tsx|json|ya?ml|sql|md|sh|ps1)\\b)",
     "high_risk": "\\b(?:clinical|patient|psychiatr\\w*|medication|dosing|wa\\s+health|phi|privacy|security|auth(?:entication|orization)?|rls|secret|credential|vault|production|prod\\b|live\\s+database|billing|deploy(?:ment)?|guard(?:rail)?|rollback|destructive|draft[- ]only|send\\s+email)\\b",
     "vague_scope": "\\b(?:etc\\.?|and stuff|and more|make it (?:good|better|cleaner|faster)|improve it|optimi[sz]e|clean (?:it )?up|sort out|figure out|handle everything|best approach)\\b",
+    "output_shape": "\\b(?:dot[- ]?points?|bullets?|bullet[- ]?points?|tables?|json|markdown|words?|paragraphs?|concise|short|format|brief)\\b",
     "deliverable": "\\b(?:proposal|report|plan|rubric|matrix|test\\s+suite|verification\\s+plan|post-?mortem|rfc|prd|adr|policy|template|handover|clinical\\s+letter|discharge\\s+summary|manuscript|literature\\s+review|meta-analysis|checklist)\\b",
     "list_item": "(?:^|\\n)\\s*(?:\\d+[.)]|[-*•])\\s+",
     "sentence_break": "[.!?]\\s+[A-Z0-9]"

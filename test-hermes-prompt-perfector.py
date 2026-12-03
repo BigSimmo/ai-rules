@@ -122,6 +122,25 @@ class HermesPromptPerfectorTests(unittest.TestCase):
         c07 = next(c for c in self.cases if c["id"] == "C07")
         self.assertIn("vague-scope", self.mod.analyze_prompt_gaps(c07["prompt"]))
 
+    def test_requested_output_shape_through_registered_hook(self) -> None:
+        cases = json.loads(CASES_PATH.read_text(encoding="utf-8"))["output_shape_cases"]
+        ctx = DummyCtx()
+        self.mod.register(ctx)
+        hook = ctx.hooks[0][1]
+        with tempfile.TemporaryDirectory(prefix="hermes-pp-shape-") as tmp_home:
+            with mock.patch.dict(os.environ, {"HERMES_HOME": tmp_home}):
+                for case in cases:
+                    prompt = case["prompt"]
+                    with self.subTest(prompt=prompt):
+                        directive = hook(user_message=prompt)["context"]
+                        self.assertEqual(
+                            "missing-output-shape" in self.mod.analyze_prompt_gaps(prompt),
+                            case["missing_shape"],
+                        )
+                        self.assertEqual("use answer-first plain English structure" in directive, case["missing_shape"])
+                        self.assertIn("the requested output format permits it", directive)
+                        self.assertNotIn(prompt, directive)
+
     def test_last_enhanced_json_120s_bypass(self) -> None:
         complex_prompt = next(c["prompt"] for c in self.cases if c["id"] == "C01")
         sha_16 = hashlib.sha256(complex_prompt.strip().encode("utf-8")).hexdigest()[:16]

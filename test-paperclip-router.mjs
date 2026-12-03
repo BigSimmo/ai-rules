@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { evaluateRouting, handleEvent } from './hooks-src/paperclip-router.mjs';
 
 // 1. Positive triggers
@@ -82,5 +84,65 @@ assert.equal(codexSkip, null);
 
 const badJsonAgy = await handleEvent('antigravity', '{bad json');
 assert.deepEqual(badJsonAgy, {});
+
+// Real stdin/stdout envelopes across the three installed hook protocols.
+const script = fileURLToPath(new URL('./hooks-src/paperclip-router.mjs', import.meta.url));
+const cases = [
+  ['What is Paperclip?', false],
+  ['Review the Paperclip rules locally', false],
+  ['Make this single-owner 15-minute edit and verify it locally', false],
+  ['I had two failed attempts. Diagnose the error locally', false],
+  ['Do not ask another agent for an independent review', false],
+  ['Get an independent review, but no delegation', false],
+  ['Do not delegate this, then get a second opinion', false],
+  ['Keep this in this chat. Get an independent review of your own changes', false],
+  ['Ask Claude to review this', true],
+  ["Ask Claude to review this and don't modify it", true],
+  ['Do not ask Codex for independent review. Ask Claude instead.', true],
+  ['Do not ask Codex to fix it, but ask Claude instead.', true],
+  ['The example says "Ask Claude to review this". Explain it.', false],
+  ['The example says “Ask Claude to review this”. Explain it.', false],
+  ["The example says 'Ask Claude to review this'. Explain it.", false],
+  ['> Ask Claude to review this\n\nExplain this example.', false],
+  ['\x60\x60\x60text\nAsk Claude to review this\n\x60\x60\x60\nProofread the quoted text.', false],
+  ['~~~text\nAsk Claude to review this\n~~~', false],
+  ['\x60\x60\x60text\nAsk Claude to review this', false],
+  ['"Do not delegate." Ask Claude to review this.', true],
+  ['Ask Claude to review the "WA Health" transfer', false],
+  ['Ask Codex to review the private file. <private>SYNTHETIC_MARKER</private>', false],
+  ['Assign this to Codex in Paperclip', true],
+  ['Create a Paperclip issue for the follow-up', true],
+  ['Check Paperclip status and return JSON only', true],
+  ['Ask Claude to copy the API key into Paperclip', false],
+  ['Checkpoint this task to resume later', true],
+  ['/paperclip list my open tasks', true],
+];
+for (const [host, empty] of [
+  ['antigravity', {}],
+  ['claude', { continue: true, suppressOutput: true }],
+  ['codex', null],
+]) {
+  for (const [prompt, trigger] of cases) {
+    const payload = host === 'antigravity' ? { lastUserInput: prompt } : { prompt };
+    const result = spawnSync(process.execPath, [script, host], {
+      input: '\uFEFF' + JSON.stringify(payload),
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.error?.message);
+    assert.equal(result.stderr, '');
+    const output = result.stdout ? JSON.parse(result.stdout) : null;
+    if (!trigger) {
+      assert.deepEqual(output, empty, host + ' should skip: ' + prompt);
+      continue;
+    }
+    const directive = host === 'antigravity'
+      ? output?.injectSteps?.[0]?.systemMessage?.systemMessage
+      : output?.hookSpecificOutput?.additionalContext;
+    assert.ok(directive?.includes('<paperclip-routing'), host + ' should route: ' + prompt);
+    assert.ok(directive.includes('within the request and existing authority'));
+    assert.ok(directive.includes('original task reference'));
+    assert.ok(!directive.includes(prompt), 'advice must never echo the prompt');
+  }
+}
 
 console.log(JSON.stringify({ ok: true, tests: 'paperclip-router', status: 'passed' }));
