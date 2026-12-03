@@ -252,7 +252,7 @@ test('5b C6: ESTOP fail-closed enforcement and expiry across Claude and shared-g
   writeFileSync(estopFile, JSON.stringify({ reason: 'maintenance hold', expires_at: future }));
   r = runHookEnv(hook, ['guard', 'claude'], envelope('ls C:/Temp'), { HERMES_ESTOP_PATH: estopFile });
   assert.ok(denied(r), 'Claude must deny when ESTOP active');
-  const ar = runHookEnv(adapterHook, ['antigravity'], JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'git status' } }), { HERMES_ESTOP_PATH: estopFile, SHARED_GUARD_LOG: logFile });
+  const ar = runHookEnv(adapterHook, ['antigravity'], JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'git status' } }), { HERMES_ESTOP_PATH: estopFile, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logFile });
   assert.equal(ar.status, 2); assert.equal(JSON.parse(ar.stdout).decision, 'deny');
 
   // Empty/corrupt ESTOP with no expiry -> fail-closed deny
@@ -293,7 +293,7 @@ test('5c C6: self-release kill-switch commands denied, read-only searches allowe
   ]) {
     const cr = runHookEnv(hook, ['guard', 'claude'], envelope(cmd, { tool: 'PowerShell' }), { HERMES_ESTOP_PATH: estopFile });
     assert.ok(denied(cr), `Claude must block self-release: ${cmd}`);
-    const ar = runHookEnv(adapterHook, ['antigravity'], JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: cmd } }), { HERMES_ESTOP_PATH: estopFile, SHARED_GUARD_LOG: logFile });
+    const ar = runHookEnv(adapterHook, ['antigravity'], JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: cmd } }), { HERMES_ESTOP_PATH: estopFile, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logFile });
     assert.equal(ar.status, 2, `Adapter must block self-release: ${cmd}`);
   }
   const safe = runHookEnv(hook, ['guard', 'claude'], envelope('Select-String -Path notes.txt -Pattern ReleaseKillSwitch', { tool: 'PowerShell' }), { HERMES_ESTOP_PATH: estopFile });
@@ -312,7 +312,7 @@ test('5d H1: shell COM/SMTP mail sends blocked while pytest/test-mail runs pass'
   ]) {
     const cr = runHookEnv(hook, ['guard', 'claude'], envelope(cmd, { tool: 'PowerShell' }), { HERMES_ESTOP_PATH: estopFile });
     assert.ok(denied(cr), `Claude must block shell mail send: ${cmd}`);
-    const ar = runHookEnv(adapterHook, ['antigravity'], JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: cmd } }), { HERMES_ESTOP_PATH: estopFile, SHARED_GUARD_LOG: logFile });
+    const ar = runHookEnv(adapterHook, ['antigravity'], JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: cmd } }), { HERMES_ESTOP_PATH: estopFile, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logFile });
     assert.equal(ar.status, 2, `Adapter must block shell mail send: ${cmd}`);
   }
   for (const safeCmd of [
@@ -351,7 +351,7 @@ test('5e H3: -EncodedCommand, cmd ^ / PS backtick obfuscation, extended paths, a
   // Extended path prefixes \\?\ and \\.\
   assert.equal(decide('Remove-Item -Force \\\\?\\D:\\secrets\\a.txt', { tool: 'PowerShell' }), 'deny');
   assert.equal(decide('Remove-Item -Recurse \\\\.\\D:\\Repos\\Ward-Flow', { tool: 'PowerShell' }), 'deny');
-  const extGuard = runHookEnv(adapterHook, ['antigravity'], JSON.stringify({ toolCall: { name: 'write_file', args: { Path: '\\\\?\\D:\\secrets\\x.env' } } }), { HERMES_ESTOP_PATH: estopFile, SHARED_GUARD_LOG: logFile });
+  const extGuard = runHookEnv(adapterHook, ['antigravity'], JSON.stringify({ toolCall: { name: 'write_file', args: { Path: '\\\\?\\D:\\secrets\\x.env' } } }), { HERMES_ESTOP_PATH: estopFile, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logFile });
   assert.equal(extGuard.status, 2, 'Extended path write_file to D:\\secrets must be denied');
 
   // .unlink(, .rmdir(, fs.rm(, fs.promises.rm(, fs.promises.writeFile(

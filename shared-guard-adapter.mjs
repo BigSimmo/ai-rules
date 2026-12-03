@@ -20,6 +20,20 @@ const LOG_LIMIT = 512 * 1024;
 const TRIPWIRE_CONTROL_RE = /tripwire baseline or pause|guard-tripwire\.ps1\s+-(?:Accept|Init|PauseHours)/i;
 const envOn = value => /^(?:1|true|yes|on)$/i.test(String(value ?? '').trim());
 
+// SHARED_GUARD_* path overrides (the interactive-session attestation, the ask allowlist, the spend hold, the lease
+// folder, the log and the PyYAML python) exist for the test fixtures. Outside a test run (SHARED_GUARD_TEST=1) they
+// are ignored and the fixed per-user locations are used, so an agent cannot point the guard at a file it wrote
+// itself, or at a fake python that reports approvals.mode "manual". The override paths stay protected from writes
+// either way (isStateOverridePath), which only ever adds protection.
+export function guardTestMode(env = process.env) {
+  return String(env.SHARED_GUARD_TEST ?? '').trim() === '1';
+}
+export function guardPathOverride(name, env = process.env) {
+  if (!guardTestMode(env)) return '';
+  const value = env[name];
+  return typeof value === 'string' && value.trim() ? value : '';
+}
+
 // Hermes may hand a call to its human-approval gate only in a positively identified interactive session.
 // Hermes passes a hook no "interactive" field, and its own session state (ACP, gateway, cron, single-query) lives in
 // contextvars the hook subprocess cannot see, so no single Hermes signal is trustworthy, and environment variables
@@ -75,7 +89,7 @@ export function hermesApprovalsMode(env = process.env, home = os.homedir()) {
   let text;
   try { text = readFileSync(path.join(dir, 'config.yaml'), 'utf8').replace(/^\uFEFF/, ''); } catch { return null; }
   if (text.length > 512 * 1024) return null;
-  const pythons = [env.SHARED_GUARD_YAML_PYTHON, 'python3', 'python', 'py'].filter(v => typeof v === 'string' && v.trim());
+  const pythons = [guardPathOverride('SHARED_GUARD_YAML_PYTHON', env), 'python3', 'python', 'py'].filter(v => typeof v === 'string' && v.trim());
   for (const py of pythons) {
     const res = spawnSync(py, ['-I', '-c', YAML_MODE_SCRIPT], { input: text, encoding: 'utf8', timeout: 5000, windowsHide: true });
     if (res.error || res.status !== 0) continue;
@@ -101,7 +115,7 @@ function hermesBaseDir(env, home) {
 // either one {pid, nonce} record or {sessions: [{pid, nonce, expires_at}]} when a CLI and a gateway run together; pid
 // must be the process that spawned this hook, and the nonce must be the one that process put in our environment.
 function hermesLauncherAttests(env, home, nonce) {
-  const file = env.SHARED_GUARD_INTERACTIVE_ATTEST || path.join(hermesBaseDir(env, home), 'run', 'interactive-session.json');
+  const file = guardPathOverride('SHARED_GUARD_INTERACTIVE_ATTEST', env) || path.join(hermesBaseDir(env, home), 'run', 'interactive-session.json');
   try {
     const doc = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
     if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
@@ -190,7 +204,7 @@ function hasDuplicateJsonKeys(text) {
 
 // Returns { telegram: Set, sms: Set } of exact allowed ids, or null for anything missing, unreadable or odd.
 export function readAskAllowlist(env = process.env, home = os.homedir()) {
-  const file = env.SHARED_GUARD_ASK_ALLOWLIST || path.join(hermesBaseDir(env, home), 'run', 'ask-allowlist.json');
+  const file = guardPathOverride('SHARED_GUARD_ASK_ALLOWLIST', env) || path.join(hermesBaseDir(env, home), 'run', 'ask-allowlist.json');
   try {
     const text = readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
     if (text.length > 64 * 1024 || hasDuplicateJsonKeys(text)) return null;
@@ -267,7 +281,7 @@ function defaultLogTargets() {
           : HOST === 'hermes'
             ? path.join(home, 'AppData', 'Local', 'hermes', 'agent-hooks', 'shared-guard.log')
             : null;
-  return [process.env.SHARED_GUARD_LOG, hostDefault, path.join(os.tmpdir(), 'shared-guard.log')].filter(Boolean);
+  return [guardPathOverride('SHARED_GUARD_LOG'), hostDefault, path.join(os.tmpdir(), 'shared-guard.log')].filter(Boolean);
 }
 
 // Lock/EPERM-safe log rotation for concurrent Windows runs: never throws, never fails closed,
@@ -1001,7 +1015,7 @@ function isSharedCriticalFile(absPath) {
 }
 
 function leaseDir() {
-  return process.env.SHARED_GUARD_LEASE_DIR || path.join(os.homedir(), 'AppData', 'Local', 'hermes', 'run', 'shared-guard-leases');
+  return guardPathOverride('SHARED_GUARD_LEASE_DIR') || path.join(os.homedir(), 'AppData', 'Local', 'hermes', 'run', 'shared-guard-leases');
 }
 
 function leaseFilePath(absPath) {
@@ -1786,7 +1800,7 @@ function isPaidCommand(command, depth = 0) {
 }
 
 export function spendHoldPath() {
-  return process.env.SHARED_GUARD_SPEND_HOLD_PATH || path.join(os.homedir(), 'AppData', 'Local', 'hermes', 'run', 'spend-hold.json');
+  return guardPathOverride('SHARED_GUARD_SPEND_HOLD_PATH') || path.join(os.homedir(), 'AppData', 'Local', 'hermes', 'run', 'spend-hold.json');
 }
 
 export function readActiveSpendHold(holdPath = spendHoldPath()) {
@@ -1906,6 +1920,288 @@ export function subagentCapDecision(payload, rawTool, details = null) {
   if (totalRequested > cap) {
     return `BLOCKED: declared subagent fan-out exceeds the cap (${totalRequested} > ${cap} ${isCloud ? 'cloud' : 'local'} leaf workers, counted from this call's declared batch size${Number.isFinite(activeVal) && activeVal >= 0 ? ' plus the declared active count' : ''}). Keep leaf fan-out <= ${cap}. This is a declared-count check, not a live worker count.`;
   }
+  return null;
+}
+
+// ---- Nested Hermes launches (follow-up to PR 168, Josh 3 Dec 2026) -------------------------------------------------
+// An agent may not start its own Hermes session from a shell. A Hermes CLI started under a terminal the agent controls
+// shows its approval prompts to that agent, which could then answer them itself instead of Josh. Refused, on every
+// host: a command that runs the Hermes CLI (hermes, hermes-agent, hermes-acp, python -m hermes_cli or acp_adapter, a
+// path to hermes_cli/main.py), directly or through a wrapper or runner (bash -c, powershell -Command, cmd /c, iex, env,
+// nohup, timeout, sudo, script, unbuffer, winpty, expect, tmux, screen, ssh, Start-Process, uv run, uvx, pipx run, wsl,
+// xargs, $(...) and backticks, a heredoc fed to a shell or interpreter), or inline code that spawns it (pty.spawn,
+// pexpect, subprocess, os.system, child_process). Still allowed, because none of these can take an approval answer
+// from the terminal: --help and --version, one-shot queries (hermes -z "...", or hermes chat -q / --query /
+// --query-file together with --oneshot or -Q), and the read-only or maintenance subcommands listed below.
+// Mentioning or reading Hermes (rg hermes, cat ~/.hermes/config.yaml, Get-Process hermes, echo "hermes chat") passes.
+// KNOWN LIMIT: a script file the agent wrote and then runs (python x.py), an encoded command, or a program name built
+// at run time is not visible in the command text. The launcher's parent-PID attestation stays the backstop for those.
+const HERMES_LAUNCH_REASON = 'BLOCKED: agents may not start their own Hermes session. A Hermes started from an agent shell shows its approval prompts to that agent, which could answer them instead of Josh. Allowed: hermes --help / --version, one-shot queries (hermes -z "...", or hermes chat -q / --query-file with --oneshot or -Q), and read-only subcommands (status, doctor, dump, logs, insights, gateway status/start, skills, cron list, sessions list). Ask Josh to run anything else himself.';
+const HERMES_PROGS = new Set(['hermes', 'hermes-agent', 'hermes-acp']);
+const HERMES_MODULE_RE = /^(?:hermes_cli(?:\.main)?|acp_adapter(?:\.entry)?|agent\.legacy_cli)$/i;
+const HERMES_SCRIPT_RE = /(?:^|[\\/])(?:hermes_cli[\\/](?:main|__main__)\.py|acp_adapter[\\/]entry\.py|agent[\\/]legacy_cli\.py|hermes(?:-agent|-acp)?-script\.pyw?)$/i;
+// Subcommands that never open an agent turn. A listed verb set narrows the subcommand to those second words.
+const HERMES_SAFE_SUBCOMMANDS = new Map([
+  ['version', null], ['help', null], ['status', null], ['doctor', null], ['dump', null], ['logs', null], ['insights', null],
+  ['usage', null], ['skills', null], ['completion', null],
+  ['gateway', new Set(['status', 'start', 'restart', 'stop'])],
+  ['cron', new Set(['list', 'ls', 'status'])],
+  ['sessions', new Set(['list', 'ls', 'stats', 'export', 'search', 'show'])],
+  ['config', new Set(['show', 'path', 'get', 'check', 'env-path'])],
+  ['plugins', new Set(['list', 'ls'])], ['mcp', new Set(['list', 'ls'])], ['tools', new Set(['list', 'ls'])],
+  ['profile', new Set(['list', 'ls', 'show'])], ['kanban', new Set(['list', 'ls', 'show', 'status'])],
+]);
+// Hermes global options that take a value, so the value is not read as the subcommand.
+const HERMES_VALUE_OPTS = new Set(['-p', '--profile', '-m', '--model', '--provider', '--reasoning', '-t', '--toolsets', '-r', '--resume', '-s', '--skills', '--usage-file', '--in', '--cpu-profile', '-z', '--oneshot', '--image', '--source', '--max-turns']);
+const HL_SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'cmd', 'powershell', 'pwsh', 'invoke-expression', 'iex']);
+const HL_SHELL_VALUE_OPTS = /^-(?:executionpolicy|ep|windowstyle|w|configurationname|workingdirectory|wd|outputformat|of|inputformat|if|settingsfile|o)$/i;
+const HL_INTERPRETER_RE = /^(?:python(?:\d+(?:\.\d+)*)?w?|py|pypy3?)$/;
+// Programs that run the rest of their arguments as a command, with the options of theirs that take a value.
+const HL_RUNNERS = new Map(Object.entries({
+  env: /^(?:-u|-C|--unset|--chdir)$/, nohup: null, exec: /^-a$/, command: null, builtin: null, time: /^(?:-o|-f|--output|--format)$/,
+  nice: /^(?:-n|--adjustment)$/, ionice: /^(?:-c|-n|-p|--class|--classdata)$/, setsid: null, stdbuf: /^(?:-i|-o|-e)$/,
+  timeout: /^(?:-k|-s|--signal|--kill-after)$/, sudo: /^(?:-u|-g|-C|-D|-h|-p|-r|-t|-U|-T|--user|--group|--chdir|--prompt|--host)$/,
+  doas: /^(?:-u|-C)$/, unbuffer: null, winpty: null, caffeinate: /^-w$/, chronic: null, faketime: null, firejail: null,
+  xargs: /^(?:-n|-I|-i|-d|-L|-l|-P|-s|-a|-E|-e|--max-args|--replace|--delimiter|--max-procs|--arg-file|--max-lines)$/,
+  watch: /^(?:-n|--interval)$/, call: null, start: /^\/(?:d|affinity|node)$/i, 'start-process': /^-(?:argumentlist|args|workingdirectory|verb|windowstyle|redirectstandard\w+|credential)$/i,
+  saps: /^-(?:argumentlist|args|workingdirectory|verb|windowstyle|redirectstandard\w+|credential)$/i, 'start-job': null, 'start-threadjob': null,
+  uvx: /^(?:--from|--with|-p|--python|--with-requirements)$/, npx: /^(?:-p|--package)$/, wsl: /^(?:-d|--distribution|-u|--user|--cd)$/,
+  strace: /^(?:-o|-e|-p|-s|-u)$/, ltrace: /^(?:-o|-e|-p|-s|-u)$/, gdb: null, runuser: /^(?:-u|-g|-G)$/, 'systemd-run': /^(?:-p|--property|-u|--unit|--uid|--gid|-E|--setenv|--working-directory)$/,
+  flock: /^(?:-w|-E|--timeout|--conflict-exit-code)$/, chroot: null, taskset: null, conpty: null,
+  dtach: null, abduco: null, nsenter: /^(?:-t|-S|-G|--target|--setuid|--setgid|--wd)$/,
+}));
+// These take one positional argument (lock file, new root, CPU mask) before the command.
+const HL_RUNNER_POSITIONAL = new Set(['flock', 'chroot', 'taskset', 'dtach', 'abduco']);
+const HL_RUN_SUBS = new Map([['uv', 'run'], ['pipx', 'run'], ['poetry', 'run'], ['pdm', 'run'], ['hatch', 'run'], ['rye', 'run'], ['pixi', 'run'], ['conda', 'run'], ['mamba', 'run'], ['micromamba', 'run']]);
+const HL_RUN_SUB_VALUE_OPTS = /^(?:-n|-p|--name|--prefix|--with|--from|--python|--spec|--project|--directory|-e|--environment|--env)$/;
+const HL_MUX = new Set(['tmux', 'screen', 'byobu', 'ssh']);
+// Options of tmux / screen / ssh that take a value (session name, target, socket, host options).
+const HL_MUX_VALUE_OPTS = {
+  tmux: /^-(?:[scntxyeFNLSfT]|-?\w*[scntxyeFNLSfT])$/, byobu: /^-(?:[scntxyeFNLSfT])$/,
+  screen: /^-\w*[SctpX]$/, ssh: /^-\w*[bcDEeFIiJLlmOoPpQRSWw]$/,
+};
+const HERMES_TEXT_HINT_RE = /hermes|acp_adapter|legacy_cli/i;
+
+const hlUnquote = w => w.replace(/^(["'])([\s\S]*)\1$/, '$2');
+const hlProg = w => hlUnquote(w).replace(/^[({]+/, '').replace(/[)}]+$/, '').replace(/\\/g, '/').split('/').pop().toLowerCase().replace(/\.(?:exe|cmd|bat|ps1|com)$/, '');
+const hlWords = s => s.match(/"(?:[^"\\]|\\.)*"|'[^']*'|\S+/g) ?? [];
+
+// Heredoc and here-string bodies are data unless fed to a shell or an interpreter: collect them, and blank them out of
+// the command so a document line that starts with "hermes chat" is not read as a command.
+function hlHeredocs(text) {
+  const bodies = [];
+  let out = text.replace(/@(['"])\r?\n[\s\S]*?\r?\n\1@/g, '@""@');
+  const lines = out.split(/\r?\n/);
+  const kept = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    kept.push(line);
+    const m = line.match(/<<-?\s*(['"]?)([A-Za-z_][\w-]*)\1/);
+    if (!m) continue;
+    const body = [];
+    let j = i + 1;
+    for (; j < lines.length && lines[j].replace(/^\t+/, '') !== m[2]; j++) body.push(lines[j]);
+    const prog = hlProg(hlWords(line.split(/[;&|]/).find(s => s.includes('<<')) ?? line)[0] ?? '');
+    bodies.push({ prog, body: body.join('\n') });
+    i = j;
+  }
+  out = kept.join('\n');
+  return { text: out, bodies };
+}
+
+function hlStatements(text) {
+  const out = [];
+  let cur = '', q = null;
+  const push = () => { if (cur.trim()) out.push(cur.trim()); cur = ''; };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { cur += c; if (c === q && (q === "'" || text[i - 1] !== '\\')) q = null; continue; }
+    if (c === '"' || c === "'") { q = c; cur += c; continue; }
+    if (c === ';' || c === '&' || c === '|' || c === '\n' || c === '\r') { push(); continue; }
+    if ((c === '(' || c === ')' || c === '{' || c === '}') && !cur.trim()) continue;
+    cur += c;
+  }
+  push();
+  return out;
+}
+
+// $(...), <(...), backtick bodies (outside single quotes) are commands too.
+function hlSubstitutions(text) {
+  const out = [];
+  let q = null;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q === "'") { if (c === "'") q = null; continue; }
+    if (c === "'" && q !== '"') { q = "'"; continue; }
+    if (c === '"') { q = q === '"' ? null : '"'; continue; }
+    if (c === '`') {
+      const end = text.indexOf('`', i + 1);
+      if (end > i) { out.push(text.slice(i + 1, end)); i = end; }
+      continue;
+    }
+    if ((c === '$' || c === '<' || c === '>' || c === '@') && text[i + 1] === '(') {
+      let depth = 0, j = i + 1;
+      for (; j < text.length; j++) { if (text[j] === '(') depth++; else if (text[j] === ')' && --depth === 0) break; }
+      out.push(text.slice(i + 2, j));
+    }
+  }
+  return out;
+}
+
+function hermesInvocationRefused(args) {
+  const raw = args.map(hlUnquote);
+  const low = raw.map(a => a.toLowerCase());
+  if (low.some(a => a === '-h' || a === '--help' || a === '--version') || (raw.length === 1 && /^-[vV]$/.test(raw[0]))) return false;
+  let sub = null, subIdx = -1;
+  for (let i = 0; i < low.length; i++) {
+    const a = low[i];
+    if (a.startsWith('-')) { if (!a.includes('=') && HERMES_VALUE_OPTS.has(a)) i++; continue; }
+    sub = a; subIdx = i; break;
+  }
+  const has = (...names) => raw.some(a => names.some(n => a === n || a.startsWith(`${n}=`)));
+  // Top-level -z / --oneshot PROMPT is one finite gateway turn: nobody can answer a prompt there.
+  if (sub === null) return !has('-z', '--oneshot');
+  if (sub === 'chat') {
+    // chat -q / --query-file answers and exits only with --oneshot or -Q; on a terminal it otherwise opens a session.
+    return !(has('-q', '--query', '--query-file') && has('--oneshot', '-Q', '--quiet'));
+  }
+  if (!HERMES_SAFE_SUBCOMMANDS.has(sub)) return true;
+  const verbs = HERMES_SAFE_SUBCOMMANDS.get(sub);
+  if (!verbs) return false;
+  const verb = low.slice(subIdx + 1).find(a => !a.startsWith('-'));
+  if (verb === undefined) return sub === 'gateway';
+  return !verbs.has(verb);
+}
+
+function hlStatementRefused(stmt, depth) {
+  let w = hlWords(stmt);
+  for (let hop = 0; hop < 12; hop++) {
+    while (w.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0]) || /^\$env:[A-Za-z_]\w*=/i.test(w[0]) || w[0] === '&' || w[0] === '.' || w[0] === '!' || w[0] === '@')) w = w.slice(1);
+    if (!w.length) return false;
+    const p = hlProg(w[0]);
+    const args = w.slice(1);
+    const ai = args.map(hlUnquote);
+    if (HERMES_PROGS.has(p)) return hermesInvocationRefused(args);
+    if (HL_INTERPRETER_RE.test(p)) {
+      const m = ai.indexOf('-m');
+      if (m >= 0 && HERMES_MODULE_RE.test(ai[m + 1] ?? '')) return hermesInvocationRefused(args.slice(m + 2));
+      const c = ai.indexOf('-c');
+      if (c >= 0) return hermesCodeLaunch(ai[c + 1] ?? '', depth + 1);
+      const script = ai.findIndex(a => !a.startsWith('-'));
+      return script >= 0 && HERMES_SCRIPT_RE.test(ai[script]) && hermesInvocationRefused(args.slice(script + 1));
+    }
+    if (/^(?:node|deno|bun|perl|ruby)$/.test(p)) {
+      const e = ai.findIndex(a => /^(?:-e|--eval|-p|--print|-E)$/.test(a));
+      return e >= 0 && hermesCodeLaunch(ai[e + 1] ?? '', depth + 1);
+    }
+    if (depth >= 5) return false;
+    if (HL_SHELLS.has(p)) {
+      // Skip the shell's own options (and the values of those that take one); the rest is the command it runs.
+      let i = 0;
+      for (; i < ai.length; i++) {
+        const a = ai[i];
+        if (/^-(?:c|command|k)$/i.test(a) || /^\/[ck]$/i.test(a)) { i++; break; }
+        if (/^-(?:file|f)$/i.test(a)) return false;
+        if (!(a.startsWith('-') || (p === 'cmd' && a.startsWith('/')))) break;
+        if (HL_SHELL_VALUE_OPTS.test(a)) i++;
+      }
+      return hermesLaunchRefused(ai.slice(i).join(' '), depth + 1);
+    }
+    if (p === 'su') {
+      const c = ai.findIndex(a => a === '-c' || a === '--command');
+      return c >= 0 && hermesLaunchRefused(ai[c + 1] ?? '', depth + 1);
+    }
+    if (p === 'script') {
+      const c = ai.findIndex(a => a === '-c' || a === '--command');
+      if (c >= 0) return hermesLaunchRefused(ai[c + 1] ?? '', depth + 1);
+      w = args.filter(a => !hlUnquote(a).startsWith('-')).slice(1); // BSD form: script [-q] file command ...
+      continue;
+    }
+    if (p === 'expect') {
+      const text = ai.join(' ');
+      return /\bspawn\s+(?:-\S+\s+)*["']?(?:\S*[\\/])?hermes(?:-agent|-acp)?(?:\.exe)?(?![\w.-])/i.test(text)
+        || /\bspawn\s+(?:-\S+\s+)*\S*python\S*\s+-m\s+(?:hermes_cli|acp_adapter)/i.test(text);
+    }
+    if (HL_MUX.has(p)) {
+      // A terminal multiplexer (new-session 'cmd', send-keys 'cmd' Enter) or a remote shell runs or types its words.
+      const pos = [];
+      for (let i = 0; i < ai.length; i++) {
+        if (ai[i].startsWith('-') && ai[i].length > 1) { if (HL_MUX_VALUE_OPTS[p].test(ai[i])) i++; continue; }
+        pos.push(ai[i]);
+      }
+      if (p === 'ssh') return hermesLaunchRefused(pos.slice(1).join(' '), depth + 1); // the first word is the host
+      if (p === 'screen') return hermesLaunchRefused(pos.join(' '), depth + 1);
+      const words = pos.filter(a => !/^(?:new-session|new|new-window|neww|split-window|splitw|send-keys|send|respawn-pane|respawnp|C-m|Enter)$/.test(a));
+      return words.some(a => hermesLaunchRefused(a, depth + 1)) || hermesLaunchRefused(words.join(' '), depth + 1);
+    }
+    let rest = args;
+    let valueOpts = null;
+    if (HL_RUN_SUBS.has(p) && (ai[0] ?? '').toLowerCase() === HL_RUN_SUBS.get(p)) { rest = args.slice(1); valueOpts = HL_RUN_SUB_VALUE_OPTS; }
+    else if (HL_RUNNERS.has(p)) valueOpts = HL_RUNNERS.get(p);
+    else return false;
+    let i = 0;
+    let positional = HL_RUNNER_POSITIONAL.has(p) ? 1 : 0;
+    for (; i < rest.length; i++) {
+      const a = hlUnquote(rest[i]);
+      if (a === '--') { i++; break; }
+      if ((p === 'start-process' || p === 'saps') && /^-(?:filepath|file)$/i.test(a)) { i++; break; }
+      if (p === 'wsl' && /^(?:-e|--exec)$/.test(a)) { i++; break; }
+      if (p === 'env' && /^(?:-S|--split-string)$/.test(a)) return hermesLaunchRefused(hlUnquote(rest[i + 1] ?? ''), depth + 1);
+      if (a.startsWith('-') || (p === 'start' && a.startsWith('/'))) { if (valueOpts && valueOpts.test(a)) i++; continue; }
+      if ((p === 'timeout' || p === 'watch') && /^\d+(?:\.\d+)?[smhd]?$/.test(a)) continue;
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(a)) continue;
+      if (p === 'start' && /^"[^"]*"$/.test(rest[i])) continue; // start "title" program
+      if (positional) { positional--; continue; }
+      break;
+    }
+    w = rest.slice(i);
+    if (p === 'start-process' || p === 'saps' || p === 'wsl' || p === 'start-job' || p === 'start-threadjob') {
+      w = w.flatMap(a => hlWords(hlUnquote(a).replace(/[,{}]/g, ' ')))
+        .filter(a => !/^-(?:argumentlist|args|scriptblock|wait|nonewwindow|passthru)$/i.test(a));
+    }
+  }
+  return false;
+}
+
+// Inline code (python -c, node -e, execute_code) that spawns Hermes: the string arguments of each spawn call are read
+// as the command it runs.
+const HL_SPAWN_RE = /(?:pty\.spawn|pexpect\.(?:spawn|run|popen_spawn\.PopenSpawn)|PopenSpawn|wexpect\.spawn|ptyprocess\.\w+|winpty\.\w+|subprocess\.(?:run|call|check_call|check_output|Popen|getoutput|getstatusoutput)|os\.(?:system|popen|exec\w*|spawn\w*|posix_spawnp?)|\bPopen|\bspawn(?:Sync)?|\bexec(?:Sync|File|FileSync)?|asyncio\.create_subprocess_(?:exec|shell)|Start-Process|Invoke-Expression|\bsystem|\bIO\.popen|\bOpen3\.\w+|Deno\.Command|Bun\.spawn(?:Sync)?)\s*\(?/g;
+function hermesCodeLaunch(code, depth = 0) {
+  if (typeof code !== 'string' || !HERMES_TEXT_HINT_RE.test(code) || depth > 6) return false;
+  for (const m of code.matchAll(HL_SPAWN_RE)) {
+    let tail = code.slice(m.index + m[0].length, m.index + m[0].length + 600);
+    // Stop at the call's closing parenthesis so later, unrelated strings are not read as its arguments.
+    let paren = 1, q = null;
+    for (let i = 0; i < tail.length; i++) {
+      const c = tail[i];
+      if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
+      if (c === '"' || c === "'" || c === '`') q = c;
+      else if (c === '(') paren++;
+      else if (c === ')' && --paren === 0) { tail = tail.slice(0, i); break; }
+    }
+    const lits = [...tail.matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*)\1/g)].slice(0, 16).map(x => x[2]);
+    if (!lits.length) continue;
+    if (lits.some((l, i) => l === '-m' && HERMES_MODULE_RE.test(lits[i + 1] ?? ''))) return true;
+    if (hermesLaunchRefused(lits[0], depth + 1)) return true;
+    if (hermesLaunchRefused(lits.map(s => (/\s/.test(s) ? `"${s}"` : s)).join(' '), depth + 1)) return true;
+  }
+  return false;
+}
+
+export function hermesLaunchRefused(command, depth = 0) {
+  if (typeof command !== 'string' || !HERMES_TEXT_HINT_RE.test(command) || depth > 6) return false;
+  const { text, bodies } = hlHeredocs(command);
+  for (const { prog, body } of bodies) {
+    if (HL_SHELLS.has(prog) || HL_MUX.has(prog)) { if (hermesLaunchRefused(body, depth + 1)) return true; }
+    else if (HL_INTERPRETER_RE.test(prog) || /^(?:node|deno|bun|perl|ruby)$/.test(prog)) { if (hermesCodeLaunch(body, depth + 1)) return true; }
+  }
+  for (const sub of hlSubstitutions(text)) if (hermesLaunchRefused(sub, depth + 1)) return true;
+  return hlStatements(text).some(s => hlStatementRefused(s, depth));
+}
+
+export function hermesLaunchReason(command, codeArgs = []) {
+  if (hermesLaunchRefused(command)) return HERMES_LAUNCH_REASON;
+  for (const code of codeArgs) if (hermesCodeLaunch(code)) return HERMES_LAUNCH_REASON;
   return null;
 }
 
@@ -2032,6 +2328,8 @@ if (isDirect) {
         }
         // Code-string arguments (execute_code, code interpreters) are read like inline python -c.
         for (const code of codeArgsOf(inputOf(payload))) denyReason ??= guardStateCodeWriteReason(code, cwd);
+        // Nested Hermes: an agent may not start its own Hermes session (it could answer that session's prompts).
+        denyReason ??= hermesLaunchReason(command ?? '', codeArgsOf(inputOf(payload)));
         if (command) {
           const { protectDecision, guardFileDecision } = await import(siblingUrl('protect-ward-flow.mjs'));
           const { shellMailDecision } = await import(siblingUrl('mail-guard.mjs'));
