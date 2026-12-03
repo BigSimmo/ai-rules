@@ -16,10 +16,11 @@ import {
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.join(HERE, 'agentvault-mcp.mjs');
 const posix = process.platform !== 'win32';
-const TOKEN = 'ops_FAKEfakeFAKEfakeFAKEfake0123456789abcdef';
+// Synthetic service-account shape for the mock CLI and token redactor.
+const TOKEN = 'ops_' + 'agentvault_fixture_'.repeat(4);
 const API = ALLOWED_VAULTS[0], WEB = ALLOWED_VAULTS[1];
 const PERSONAL_ID = 'zzzzzzzzzzzzzzzzzzzzzzzzzz';
-const SECRET = 'sk-live-THIS-IS-A-FAKE-SECRET-42';
+const SECRET = 'agentvault-synthetic-item-value';
 const id = c => c.repeat(26);
 
 function baseScenario() {
