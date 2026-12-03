@@ -9,18 +9,25 @@ import { pathToFileURL } from 'node:url';
 const MAX_RAW_BYTES = 65536;
 const SENTINEL = '<paperclip-routing';
 
+const AGENT = String.raw`(?:codex|claude(?:\s+code|-cli)?|grok(?:bot|\s+(?:cli|bot))?|hermes(?:[- ](?:cloud|local))?|openclaw(?:[- ](?:cloud|local))?|antigravity|agy|dot|(?:an?other|a\s+peer)\s+agent|other\s+(?:agents?|bots?))`;
+const REQUEST = String.raw`^(?:(?:please|then)\s+)*(?:(?:can|could|would|will)\s+(?:you|we)\s+(?:please\s+)?|(?:we|i)\s+(?:need|want)\s+(?:you\s+)?to\s+)?`;
 const RE = {
   commandPrefix: /^\/(?!paperclip\b)[a-z0-9_-]+/i,
-  optOut: /\b(?:no|skip|without|avoid|never\s+use)\s+paperclip\b|\b(?:do\s+not|don['’]?t|never)\s+(?:use|route|send|put|track|create|open|log)\b[^.!?\n]{0,60}\bpaperclip\b/i,
-  negatedPeer: /\b(?:do\s+not|don['’]?t|never|no\s+need\s+to)\s+(?:ask|tell|have|hand(?:\s+(?:this|it|that))?\s*(?:off|over)|delegate|assign|ping|route|send|coordinate|check\s+with|consult|involve|escalate(?:\s+to)?)\b[^.!?\n]{0,50}\b(?:codex|claude(?:\s+code|-cli)?|grok(?:bot)?|hermes(?:\s+cloud|\s+local)?|openclaw(?:\s+cloud|\s+local)?|antigravity|agy|dot|another\s+agent|other\s+agents?|other\s+bots?)\b/i,
+  optOut: /\b(?:no|skip|without|avoid|never\s+use)\s+paperclip\b|\b(?:do\s+not|don['’]t|never)\s+(?:use|route|send|put|track|create|open|log)\b[^.!?\n]{0,60}\bpaperclip\b/i,
+  noDelegation: /\b(?:no\s+(?:delegation|subagents?|handoffs?)|(?:handle|do|keep)\s+(?:(?:it|this|the\s+work)\s+(?:yourself|locally)|this\s+in\s+(?:this\s+chat|house))|(?:without|avoid)\s+(?:delegat(?:ion|ing)|(?:using\s+|asking\s+|involving\s+)?(?:subagents?|another\s+agent|other\s+agents?))|(?:do\s+not|don['’]t|never|no\s+need\s+to)\s+(?:(?:delegate|handoff|hand\s+off|escalate)(?:\s+(?:this|it|the\s+task))?(?=\s*(?:[,;.!?\n]|$)|\s+(?:and\b|to\s+(?:another|other|any)\b))|(?:ask|tell|have|use|involve|consult|ping|spawn)\s+(?:(?:an?\s+)?subagents?|(?:another|other|any(?:\s+other)?)\s+agents?)))\b/i,
+  negation: new RegExp(REQUEST + String.raw`(?:do\s+not|don['’]t|never|no\s+need\s+to)\s+`, 'i'),
   ack: /^(?:ok(?:ay)?|k|yes|yep|yeah|no|nope|thanks|thank\s+you|thx|got\s+it|sounds\s+good|go\s+ahead|proceed|continue|done)[.!?\s]*$/i,
-  waHealthOrPhi: /\b(?:wa\s+health|health\.wa\.gov\.au|healthwa|umrn|medicare|ihi\s*(?:number|id|#|:)|patient|clinical\s+note|referral|discharge\s+summary|outlook\s+drafts?)\b/i,
-  explicitPaperclip: /\bpaperclip\b|^\/paperclip\b/i,
-  peerActionVerb: /\b(?:ask|tell|hand(?:\s+(?:this|it|that))?\s*(?:off|over)|delegate|assign|ping|route|send|coordinate|check\s+with|consult|involve|escalate(?:\s+to)?)\b/i,
-  havePeerAct: /\bhave\s+(?:codex|claude(?:\s+code|-cli)?|grok(?:bot|\s+(?:cli|bot))?|hermes(?:\s+cloud|\s+local)?|openclaw(?:\s+cloud|\s+local)?|antigravity|agy|dot|another\s+agent|other\s+agents?|other\s+bots?)\s+(?:review|check|audit|investigate|debug|fix|implement|handle|run|test|verify|look\s+at|take\s+(?:a\s+look|over)|work\s+on|draft|write|build|deploy|inspect|triage|do|help)\b/i,
-  directGrokDelegation: /\b(?:ask|tell|delegate\s+to|assign(?:\s+(?:this|it))?\s+to|ping|route(?:\s+(?:this|it))?\s+to|send(?:\s+(?:this|it))?\s+to|hand(?:\s+(?:this|it|that))?\s*(?:off|over)\s+to|check\s+with|consult|involve|escalate\s+to)\s+grok\b/i,
-  peerAgentName: /\b(?:codex|claude(?:\s+code|-cli)?|grokbot|grok\s+(?:cli|bot)|hermes(?:\s+cloud|\s+local)?|openclaw(?:\s+cloud|\s+local)?|antigravity|agy|dot|another\s+agent|other\s+agents?|other\s+bots?)\b/i,
-  multiAgentCue: /\b(?:second\s+opinion|independent\s+review|cross[- ]?agent|multi[- ]?agent|parallel\s+agents?|stuck\s+(?:and\s+need|on\s+this|with\s+this)|need\s+help\s+from\s+(?:another|other)\s+agent|multi[- ]?sessions?|multiple\s+sessions|several\s+sessions|across\s+sessions|long[- ]running)\b/i,
+  privateMaterial: /<private\b|\b(?:wa\s+health|health\.wa\.gov\.au|healthwa|umrn|medicare|ihi\s*(?:number|id|#|:)|patients?|phi|clinical\s+notes?|referral|discharge\s+summary|outlook\s+drafts?|work[- ]mail|(?:api|private)\s+keys?|credentials?|passwords?|secrets?)\b/i,
+  quotedText: /(^\s*>\s?.*$)|\x60{3}[\s\S]*?(?:\x60{3}|(?![\s\S]))|~{3}[\s\S]*?(?:~{3}|(?![\s\S]))|\x60[^\x60\n]*\x60|"[^"\n]*"|“[^”\n]*”|‘[^’\n]*’|(?<![\w])'[^'\n]+'(?![\w])/gm,
+  explicitPaperclip: new RegExp(REQUEST + String.raw`(?:use\s+(?:the\s+)?paperclip\b|(?:check|list|show|find|open)\s+(?:me\s+)?(?:the\s+)?paperclip\s+(?:status|(?:open\s+)?issues?|tasks?|board|inbox)\b|(?:create|assign|reassign|update|close|log|claim)\s+(?:(?:a|an|the|this|that)\s+)?paperclip\s+(?:issues?|tasks?)\b|(?:assign|reassign|delegate|handoff|hand\s+(?:it\s+|this\s+)?off|route|send|track|file|create|update|close|log|record|post|claim|wake)\b[^.!?\n]{0,80}\b(?:in|on|to|via|through|using)\s+paperclip\b)`, 'i'),
+  peerDelegation: new RegExp(REQUEST + String.raw`(?:(?:ask|tell|ping|consult|involve|check\s+with)\s+|(?:delegate|assign|send|route|escalate)(?:\s+(?:this|it|the\s+task))?\s+to\s+|hand(?:\s+(?:this|it|that))?\s*(?:off|over)\s+to\s+)` + AGENT + String.raw`\b`, 'i'),
+  havePeerAct: new RegExp(REQUEST + String.raw`have\s+` + AGENT + String.raw`\s+(?:review|check|audit|investigate|debug|fix|implement|handle|run|test|verify|look\s+at|take\s+(?:a\s+look|over)|work\s+on|draft|write|build|deploy|inspect|triage|do|help)\b`, 'i'),
+  workRequest: new RegExp(REQUEST + String.raw`(?:add|check|debug|edit|fix|implement|investigate|review|run|test|update|verify|write)\b`, 'i'),
+  andBoundary: /(?:,\s*|\s)and\s+/i,
+  // A trailing time reference is a modifier of the first instruction.
+  timeReference: /\b(?:before|after)\s+(?:(?:the|our|my)\s+)?[a-z]+\s*$/i,
+  embeddedClause: /\b(?:after|because|before|how|if|so|that\s+(?:asks?|mentions?|says?)|until|when|where|whether|while|who|why)\b/i,
+  multiAgentCue: new RegExp(REQUEST + String.raw`(?:(?:get|seek|request|arrange)\s+(?:(?:a|an)\s+)?(?:second\s+opinion|independent\s+review)\b|(?:run|use|dispatch|spawn)\s+(?:parallel\s+|multiple\s+)(?:sub)?agents?\b|(?:track|checkpoint|resume)\b[^.!?\n]{0,80}\b(?:multi[- ]sessions?|across\s+sessions|later)\b|keep\b[^.!?\n]{0,60}\b(?:alive|open)\s+across\s+sessions\b|(?:i(?:'m|\s+am)\s+stuck\s+and\s+)?(?:need|want)\s+help\s+from\s+(?:another|other)\s+agents?\b)`, 'i'),
 };
 
 export function evaluateRouting(text, meta = {}) {
@@ -50,43 +57,52 @@ export function evaluateRouting(text, meta = {}) {
   const trimmed = text.trim();
   if (!trimmed) return { trigger: false, reason: 'skip:empty' };
   if (RE.commandPrefix.test(trimmed)) return { trigger: false, reason: 'skip:command_prefix' };
-  if (RE.optOut.test(trimmed)) return { trigger: false, reason: 'skip:explicit_opt_out' };
   if (RE.ack.test(trimmed)) return { trigger: false, reason: 'skip:acknowledgement' };
-  if (RE.waHealthOrPhi.test(trimmed)) return { trigger: false, reason: 'skip:wa_health_or_phi' };
+  if (RE.privateMaterial.test(trimmed)) return { trigger: false, reason: 'skip:wa_health_or_phi' };
 
-  if (RE.explicitPaperclip.test(trimmed)) {
-    return { trigger: true, reason: 'trigger:explicit_paperclip' };
-  }
-  let sawNegatedPeer = false;
-  for (const clause of trimmed.split(/[.!?\n;]+/)) {
-    if (!clause.trim()) continue;
-    if (RE.negatedPeer.test(clause)) {
-      sawNegatedPeer = true;
-      continue;
-    }
-    if (
-      (RE.peerActionVerb.test(clause) && RE.peerAgentName.test(clause)) ||
-      RE.havePeerAct.test(clause) ||
-      RE.directGrokDelegation.test(clause)
-    ) {
-      return { trigger: true, reason: 'trigger:peer_delegation' };
-    }
-  }
-  if (RE.multiAgentCue.test(trimmed)) {
-    return { trigger: true, reason: 'trigger:multi_agent_cue' };
-  }
-  if (sawNegatedPeer) {
+  // Inspect live request text, leaving examples and pasted excerpts out of the advisory trigger.
+  const request = trimmed.replace(RE.quotedText, (quote) => quote.replace(/[^\r\n]/g, ' ')).trim();
+  if (RE.optOut.test(request) || RE.noDelegation.test(request)) {
     return { trigger: false, reason: 'skip:explicit_opt_out' };
   }
+  if (/^\/paperclip\b/i.test(request)) {
+    return { trigger: true, reason: 'trigger:explicit_paperclip' };
+  }
+  let sawNegation = false;
+  for (const part of request.split(/[.!?\n;]+|,\s+(?=(?:but|then|instead)\b)/i)) {
+    const clause = part.trim().replace(/^(?:(?:but|instead)\s+|[-*]\s+|\d+\)\s+)/i, '');
+    if (RE.negation.test(clause)) {
+      sawNegation = true;
+      continue;
+    }
+    if (RE.explicitPaperclip.test(clause)) return { trigger: true, reason: 'trigger:explicit_paperclip' };
+    if (RE.peerDelegation.test(clause) || RE.havePeerAct.test(clause)) {
+      return { trigger: true, reason: 'trigger:peer_delegation' };
+    }
+    if (RE.multiAgentCue.test(clause)) return { trigger: true, reason: 'trigger:multi_agent_cue' };
+    // An explicit peer request can follow a work instruction in the same sentence.
+    // Keep the work-instruction anchor so an incidental mention of "and ask" stays quiet.
+    if (RE.workRequest.test(clause)) {
+      const parts = clause.split(RE.andBoundary);
+      for (let index = 1; index < parts.length; index += 1) {
+        const followUp = parts[index];
+        if (RE.embeddedClause.test(parts[index - 1].replace(RE.timeReference, '')) || RE.negation.test(followUp)) break;
+        if (RE.peerDelegation.test(followUp) || RE.havePeerAct.test(followUp)) {
+          return { trigger: true, reason: 'trigger:peer_delegation' };
+        }
+      }
+    }
+  }
+  if (sawNegation) return { trigger: false, reason: 'skip:explicit_opt_out' };
   return { trigger: false, reason: 'skip:no_cross_agent_signal' };
 }
 
 export function buildRoutingDirective(reason) {
   return [
     `<paperclip-routing v="1" reason="${reason}">`,
-    'Auto-use Paperclip when: (1) Josh asks to involve/delegate/check with another agent; (2) you are stuck after 2 failed attempts or need another agent’s tool/repo/second-opinion; (3) work splits cleanly across parallel sub-issues (parentId); (4) work spans sessions (>5 min; >24h auto-mirrors to Notion).',
+    'Advisory only. Keep any Paperclip action within the request and existing authority. Use it for an explicit request, a meaningful handoff to a peer with relevant capability or access, useful independent work, or a task that needs resuming across sessions. Honour a no-delegation request. After failures, diagnose with evidence and use an authorised alternative when available. Escalate to a peer only when they can advance the work. Reuse the original task reference and include the deliverable, current evidence and next action. Mirror open tasks to Notion after 24 hours.',
     'Active roster (skip interactive-only claude-desktop and any paused seat): codex (coding/reviews), claude-cli (coding/debug), antigravity (IDE/research), grokbot (research), hermes-cloud (CEO/cloud via Tailscale), hermes-local (PC/backup), openclaw-local / openclaw-cloud (browser ops).',
-    'Atomic safe handoff (never hit 409 Conflict): use Paperclip MCP (comment -> release -> update assignee -> wake) or `node C:\\Users\\joshs\\.paperclip\\scripts\\paperclip-handoff.mjs handoff --from <you> --to <peer> --issue <id> --comment "..."`. Hard boundary: zero WA Health/PHI or secrets in Paperclip; Josh approves hard lines.',
+    'Use the supported handoff sequence: Paperclip MCP (comment, release your own active lock, reassign, verify the new owner) or `node C:\\Users\\joshs\\.paperclip\\scripts\\paperclip-handoff.mjs handoff --from <you> --to <peer> --issue <id> --comment "..."`. Paperclip schedules the assignment wake. Check the existing task and delivery evidence before retrying. Keep WA Health, patient or work-mail data and secrets out of Paperclip. Josh approves hard lines.',
     '</paperclip-routing>',
   ].join('\n');
 }

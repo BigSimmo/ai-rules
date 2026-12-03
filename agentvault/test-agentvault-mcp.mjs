@@ -1,0 +1,468 @@
+#!/usr/bin/env node
+// Offline tests for agentvault/agentvault-mcp.mjs. The 1Password CLI is always a mock: no real op call is made.
+// POSIX only (the mock op is an executable script); the Windows-only spawn path is exercised on the PC after approval.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  ALLOWED_VAULTS, buildChildEnv, buildOpEnv, createVault, redact, resolveVaultSelector, validateEnvName, validateItemRef,
+  opVersionAllowed, parseOpVersion, TOOLS, shellInvocation, strictArgs,
+} from './agentvault-mcp.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SERVER = path.join(HERE, 'agentvault-mcp.mjs');
+const posix = process.platform !== 'win32';
+// Synthetic service-account shape for the mock CLI and token redactor.
+const TOKEN = 'ops_' + 'agentvault_fixture_'.repeat(4);
+const API = ALLOWED_VAULTS[0], WEB = ALLOWED_VAULTS[1];
+const PERSONAL_ID = 'zzzzzzzzzzzzzzzzzzzzzzzzzz';
+const SECRET = 'agentvault-synthetic-item-value';
+const id = c => c.repeat(26);
+
+function baseScenario() {
+  return {
+    version: '2.30.3',
+    whoami: { url: 'https://my.1password.com/', integration_id: 'X', user_type: 'SERVICE_ACCOUNT' },
+    vaults: [{ id: API.id, name: API.name }, { id: WEB.id, name: WEB.name }],
+    items: {
+      [API.id]: [
+        { id: id('a'), title: 'OpenAI key', category: 'API_CREDENTIAL', vault: { id: API.id } },
+        { id: id('b'), title: 'Dup', category: 'API_CREDENTIAL', vault: { id: API.id } },
+        { id: id('c'), title: 'Dup', category: 'API_CREDENTIAL', vault: { id: API.id } },
+        { id: id('d'), title: 'Short', category: 'API_CREDENTIAL', vault: { id: API.id } },
+        { id: id('o'), title: 'Login with OTP', category: 'LOGIN', vault: { id: API.id } },
+        { id: id('n'), title: 'Hidden OTP', category: 'LOGIN', vault: { id: API.id } },
+        { id: id('k'), title: 'Test card item', category: 'CREDIT_CARD', vault: { id: API.id } },
+        // op must never return this, but if it does it is dropped.
+        { id: id('p'), title: 'Bank (leaked)', category: 'LOGIN', vault: { id: PERSONAL_ID } },
+      ],
+      [WEB.id]: [
+        { id: id('w'), title: 'Example login', category: 'LOGIN', vault: { id: WEB.id }, urls: [{ primary: true, href: 'https://example.com/login?next=/x#frag' }] },
+      ],
+    },
+    details: {
+      [id('a')]: { id: id('a'), vault: { id: API.id }, fields: [{ id: 'credential', label: 'credential', type: 'CONCEALED', value: SECRET }] },
+      [id('d')]: { id: id('d'), vault: { id: API.id }, fields: [{ id: 'credential', label: 'credential', value: 'abc' }] },
+      [id('o')]: { id: id('o'), title: 'Login with OTP', category: 'LOGIN', vault: { id: API.id }, fields: [
+        { id: 'credential', label: 'credential', type: 'CONCEALED', value: SECRET },
+        { id: 'totp', label: 'one-time password', type: 'OTP', value: 'AB2DEFGH23JKLMN2' },
+      ] },
+      [id('n')]: { id: id('n'), title: 'Hidden OTP', category: 'LOGIN', vault: { id: API.id }, fields: [
+        { id: 'notes', label: 'notes', type: 'OTP', value: 'AB2DEFGH23JKLMN2' },
+      ] },
+      [id('k')]: { id: id('k'), title: 'Test card item', category: 'CREDIT_CARD', vault: { id: API.id }, fields: [
+        { id: 'credential', label: 'credential', type: 'CONCEALED', value: SECRET },
+      ] },
+    },
+    fail: null,
+  };
+}
+
+// A mock `op` that reads its scenario from beside itself and logs every call (argv + env) beside itself.
+function mockOp(scenario) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'av-mock-'));
+  writeFileSync(path.join(dir, 'scenario.json'), JSON.stringify(scenario));
+  const bin = path.join(dir, 'op');
+  writeFileSync(bin, `#!${process.execPath}
+const fs = require('fs'), p = require('path');
+const dir = p.dirname(process.argv[1]);
+const sc = JSON.parse(fs.readFileSync(p.join(dir, 'scenario.json'), 'utf8'));
+const a = process.argv.slice(2);
+fs.appendFileSync(p.join(dir, 'calls.jsonl'), JSON.stringify({ argv: a, env: process.env }) + '\\n');
+const out = v => { process.stdout.write(typeof v === 'string' ? v : JSON.stringify(v)); process.exit(0); };
+if (sc.fail && (!sc.fail.on || a.join(' ').startsWith(sc.fail.on))) { process.stderr.write(sc.fail.stderr); process.exit(1); }
+if (a[0] === '--version') out(sc.version + '\\n');
+if (a[0] === 'whoami') out(sc.whoami);
+if (a[0] === 'vault' && a[1] === 'list') out(sc.vaults);
+if (a[0] === 'item' && a[1] === 'list') out(sc.items[a[a.indexOf('--vault') + 1]] || []);
+if (a[0] === 'item' && a[1] === 'get') { const d = sc.details[a[2]]; if (d) out(d); process.stderr.write('[ERROR] item not found'); process.exit(1); }
+process.stderr.write('[ERROR] unknown command'); process.exit(1);
+`);
+  chmodSync(bin, 0o755);
+  const calls = () => (existsSync(path.join(dir, 'calls.jsonl')) ? readFileSync(path.join(dir, 'calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
+  const update = fn => { const s = JSON.parse(readFileSync(path.join(dir, 'scenario.json'), 'utf8')); fn(s); writeFileSync(path.join(dir, 'scenario.json'), JSON.stringify(s)); };
+  return { bin, dir, calls, update };
+}
+function vaultWith(scenario = baseScenario(), extraEnv = {}) {
+  const m = mockOp(scenario);
+  const env = { PATH: process.env.PATH, OP_SERVICE_ACCOUNT_TOKEN: TOKEN, AGENTVAULT_OP_PATH: m.bin, AGENTVAULT_CACHE_TTL_MS: '60000', ...extraEnv };
+  return { v: createVault({ env }), m, env };
+}
+const refuses = async (p, re) => assert.rejects(p, e => { assert.match(e.message, re); return true; });
+
+// ------------------------------------------------------------ pure helpers
+
+test('vault selector is an exact allowlist: aliases, pinned IDs and exact names only', () => {
+  assert.equal(resolveVaultSelector('api-keys')[0].id, API.id);
+  assert.equal(resolveVaultSelector(API.name)[0].id, API.id);
+  assert.equal(resolveVaultSelector(WEB.id)[0].id, WEB.id);
+  assert.equal(resolveVaultSelector('all', { allowAll: true }).length, 2);
+  for (const bad of ['Personal', 'personal', 'agent api keys', 'AGENT API KEYS', 'Agent API Keys ', '\u0410gent API Keys' /* Cyrillic A */,
+    'Agent\u00a0API Keys', 'Agent API Keys\u200b', 'op://Agent API Keys', PERSONAL_ID, API.id.toUpperCase(), 'all', '*', '']) {
+    assert.throws(() => resolveVaultSelector(bad), /allowlist|must be/, `must refuse ${JSON.stringify(bad)}`);
+  }
+  assert.throws(() => resolveVaultSelector({ id: API.id }), /string/);
+});
+
+test('item refs refuse op:// references, flags and control characters', () => {
+  for (const bad of ['op://Personal/Bank/password', 'OP://Agent API Keys/x/credential', 'op:Personal', ' --vault=Personal', '-x',
+    'a\nb', 'x\u0000', 'https://evil/x', '', '   ', 'x'.repeat(201)]) {
+    assert.throws(() => validateItemRef(bad), Error, `must refuse ${JSON.stringify(bad)}`);
+  }
+  assert.equal(validateItemRef('OpenAI key'), 'OpenAI key');
+});
+
+test('env names: OP_* and loader/shell variables can never carry a secret', () => {
+  for (const bad of ['OP_SERVICE_ACCOUNT_TOKEN', 'op_connect_token', 'OP_SESSION_my', 'PATH', 'Path', 'NODE_OPTIONS', 'LD_PRELOAD', 'BASH_ENV',
+    'AGENTVAULT_OP_PATH', 'GIT_ASKPASS', '1BAD', 'A-B', 'A B', '']) {
+    assert.throws(() => validateEnvName(bad), Error, `must refuse ${bad}`);
+  }
+  assert.equal(validateEnvName('OPENAI_API_KEY'), 'OPENAI_API_KEY');
+});
+
+test('op env is built from scratch: only our token, desktop app off, private config dir, no other OP_*', () => {
+  const parent = { PATH: '/bin', OP_ACCOUNT: 'my.1password.com', OP_SESSION_abc: 's', OP_CONNECT_HOST: 'http://c', OP_CONNECT_TOKEN: 'ct',
+    OP_LOAD_DESKTOP_APP_SETTINGS: 'true', OP_BIOMETRIC_UNLOCK_ENABLED: 'true', OP_CONFIG_DIR: '/home/x/.config/op', OP_SERVICE_ACCOUNT_TOKEN: 'ops_other',
+    HOME: '/home/x', SECRET_THING: 'nope' };
+  const env = buildOpEnv(parent, TOKEN, '/tmp/private');
+  assert.equal(env.OP_SERVICE_ACCOUNT_TOKEN, TOKEN);
+  assert.equal(env.OP_LOAD_DESKTOP_APP_SETTINGS, 'false');
+  assert.equal(env.OP_BIOMETRIC_UNLOCK_ENABLED, 'false');
+  assert.equal(env.OP_CONFIG_DIR, '/tmp/private');
+  assert.equal(env.HOME, '/tmp/private');
+  for (const k of ['OP_ACCOUNT', 'OP_SESSION_abc', 'OP_CONNECT_HOST', 'OP_CONNECT_TOKEN', 'SECRET_THING']) assert.equal(env[k], undefined, k);
+  assert.deepEqual(Object.keys(env).filter(k => k.startsWith('OP_')).sort(),
+    ['OP_BIOMETRIC_UNLOCK_ENABLED', 'OP_CACHE', 'OP_CONFIG_DIR', 'OP_LOAD_DESKTOP_APP_SETTINGS', 'OP_SERVICE_ACCOUNT_TOKEN']);
+});
+
+test('child env strips every OP_* (any case) and AGENTVAULT_*, keeps the rest, adds only injected values', () => {
+  const env = buildChildEnv({ PATH: '/bin', OP_SERVICE_ACCOUNT_TOKEN: TOKEN, op_service_account_token: TOKEN, Op_Connect_Token: 'x', OP_SESSION_a: 'y',
+    AGENTVAULT_OP_PATH: '/x/op', BASH_ENV: '/tmp/evil', KEEP: '1' }, { MY_KEY: SECRET });
+  assert.equal(env.KEEP, '1'); assert.equal(env.MY_KEY, SECRET);
+  for (const k of Object.keys(env)) assert.ok(!/^(?:AGENTVAULT_)/i.test(k) && k !== 'BASH_ENV', k);
+  assert.deepEqual(Object.keys(env).filter(k => /^op_/i.test(k)).sort(), ['OP_BIOMETRIC_UNLOCK_ENABLED', 'OP_LOAD_DESKTOP_APP_SETTINGS']);
+  assert.ok(!Object.values(env).includes(TOKEN));
+});
+
+test('redaction covers raw, base64, base64url, hex, URL-encoded, JSON-escaped and token-shaped text', () => {
+  const s = 'p@ss/w+rd"=ünï\\code-LONG';
+  const b = Buffer.from(s);
+  const text = [s, b.toString('base64'), b.toString('base64').replace(/=+$/, ''), b.toString('base64url'), b.toString('hex'), b.toString('hex').toUpperCase(),
+    encodeURIComponent(s), JSON.stringify(s).slice(1, -1), Buffer.from(s, 'utf16le').toString('base64'), TOKEN, 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc'].join(' | ');
+  const r = redact(text, [s]);
+  assert.ok(!r.text.includes(s) && !r.text.includes(b.toString('base64')) && !r.text.includes(b.toString('hex')) && !r.text.includes(encodeURIComponent(s)));
+  assert.ok(!r.text.includes(TOKEN) && !r.text.includes('eyJhbGci'));
+  assert.ok(r.count >= 10, String(r.count));
+});
+
+test('op version pin', () => {
+  assert.equal(opVersionAllowed(parseOpVersion('2.30.3')), true);
+  assert.equal(opVersionAllowed(parseOpVersion('2.18.0')), true);
+  assert.equal(opVersionAllowed(parseOpVersion('2.17.9')), false);
+  assert.equal(opVersionAllowed(parseOpVersion('1.12.4')), false);
+  assert.equal(opVersionAllowed(parseOpVersion('3.0.0')), false);
+  assert.equal(opVersionAllowed(parseOpVersion('garbage')), false);
+});
+
+test('only the four tools exist, none of which writes', () => {
+  assert.deepEqual(TOOLS.map(t => t.name), ['check', 'list', 'find_login', 'run']);
+});
+
+// ------------------------------------------------------------ against a mock op
+
+test('no token, a non-service-account token, or a missing op path refuses without calling op', { skip: !posix }, async () => {
+  const m = mockOp(baseScenario());
+  await refuses(createVault({ env: { PATH: process.env.PATH, AGENTVAULT_OP_PATH: m.bin } }).check(), /not set.*never falls back/);
+  await refuses(createVault({ env: { PATH: process.env.PATH, AGENTVAULT_OP_PATH: m.bin, OP_SERVICE_ACCOUNT_TOKEN: 'abcd1234session' } }).check(), /not a service account token/);
+  await refuses(createVault({ env: { PATH: process.env.PATH, OP_SERVICE_ACCOUNT_TOKEN: TOKEN } }).check(), /AGENTVAULT_OP_PATH is not set/);
+  await refuses(createVault({ env: { PATH: process.env.PATH, OP_SERVICE_ACCOUNT_TOKEN: TOKEN, AGENTVAULT_OP_PATH: 'op' } }).check(), /absolute/);
+  await refuses(createVault({ env: { PATH: process.env.PATH, OP_SERVICE_ACCOUNT_TOKEN: TOKEN, AGENTVAULT_OP_PATH: process.execPath } }).check(), /op or op\.exe/);
+  assert.equal(m.calls().length, 0);
+});
+
+test('desktop fallback: whoami that is not SERVICE_ACCOUNT refuses everything', { skip: !posix }, async () => {
+  for (const who of [{ user_type: 'HUMAN', email: 'josh@example.com' }, { user_type: 'service_account' }, {}, { user_type: 'SERVICE_ACCOUNT ' }]) {
+    const sc = baseScenario(); sc.whoami = who;
+    const { v, m } = vaultWith(sc);
+    await refuses(v.list({ vault: 'all' }), /not SERVICE_ACCOUNT/);
+    await refuses(v.run({ command: 'true', shell: 'bash', env: { K: 'OpenAI key' } }), /not SERVICE_ACCOUNT/);
+    assert.ok(!m.calls().some(c => c.argv[0] === 'item'), 'no item call after a failed whoami');
+  }
+});
+
+test('token mix-up: op only ever sees our token, the desktop switches off and a private config dir', { skip: !posix }, async () => {
+  const { v, m } = vaultWith(baseScenario(), { OP_ACCOUNT: 'my', OP_SESSION_abc: 'sess', OP_CONNECT_HOST: 'http://connect', OP_CONNECT_TOKEN: 'ct',
+    OP_LOAD_DESKTOP_APP_SETTINGS: 'true', OP_BIOMETRIC_UNLOCK_ENABLED: 'true', OP_CONFIG_DIR: '/root/.config/op', XDG_CONFIG_HOME: '/root/.config' });
+  const status = await v.check();
+  assert.deepEqual(status.ignored_op_variables, ['OP_ACCOUNT', 'OP_BIOMETRIC_UNLOCK_ENABLED', 'OP_CONFIG_DIR', 'OP_CONNECT_HOST', 'OP_CONNECT_TOKEN', 'OP_LOAD_DESKTOP_APP_SETTINGS', 'OP_SESSION_abc']);
+  for (const c of m.calls()) {
+    assert.equal(c.env.OP_SERVICE_ACCOUNT_TOKEN, TOKEN);
+    assert.equal(c.env.OP_LOAD_DESKTOP_APP_SETTINGS, 'false');
+    assert.equal(c.env.OP_BIOMETRIC_UNLOCK_ENABLED, 'false');
+    assert.notEqual(c.env.OP_CONFIG_DIR, '/root/.config/op');
+    assert.equal(c.env.HOME, c.env.OP_CONFIG_DIR);
+    for (const k of ['OP_ACCOUNT', 'OP_SESSION_abc', 'OP_CONNECT_HOST', 'OP_CONNECT_TOKEN']) assert.equal(c.env[k], undefined, k);
+  }
+  assert.equal(status.personal_visible, false);
+  assert.equal(status.allowed_vaults.length, 2);
+});
+
+test('a visible Personal vault stops everything (over-scoped token)', { skip: !posix }, async () => {
+  const sc = baseScenario(); sc.vaults.push({ id: PERSONAL_ID, name: 'Personal' });
+  const { v, m } = vaultWith(sc);
+  await refuses(v.check(), /Personal\/Private vault/);
+  await refuses(v.list({ vault: 'api-keys' }), /Personal\/Private vault/);
+  assert.ok(!m.calls().some(c => c.argv[0] === 'item'));
+});
+
+test('other visible vaults are never used; renamed and impostor vaults are refused', { skip: !posix }, async () => {
+  // Renamed: the pinned ID now carries another name.
+  let sc = baseScenario(); sc.vaults[0].name = 'Renamed Keys';
+  let { v } = vaultWith(sc);
+  await refuses(v.list({ vault: 'api-keys' }), /failed its live check/);
+  assert.match((await v.check()).problems.join(' '), /renamed/);
+  // Impostor: a different vault takes the pinned name (exact and with a lookalike), the real one is gone.
+  sc = baseScenario(); sc.vaults = [{ id: PERSONAL_ID, name: 'Agent API Keys' }, { id: id('y'), name: '\u0410gent Browser Logins' }];
+  ({ v } = vaultWith(sc));
+  await refuses(v.list({ vault: 'api-keys' }), /failed its live check/);
+  await refuses(v.list({ vault: 'browser-logins' }), /failed its live check/);
+  const problems = (await v.check()).problems.join(' ');
+  assert.match(problems, /api-keys: another vault uses this name/);
+  // Extra vault that the token can see: counted, never listed.
+  sc = baseScenario(); sc.vaults.push({ id: id('e'), name: 'Team Stuff' });
+  const w = vaultWith(sc);
+  assert.equal((await w.v.check()).other_visible_vaults, 1);
+  const all = await w.v.list({ vault: 'all' });
+  assert.ok(all.items.every(i => [API.name, WEB.name].includes(i.vault)));
+  assert.ok(!w.m.calls().some(c => c.argv.includes(id('e'))), 'never queried the extra vault');
+});
+
+test('list: metadata only, pinned vault IDs on the op command line, foreign items dropped, URL query stripped', { skip: !posix }, async () => {
+  const { v, m } = vaultWith();
+  const r = await v.list({ vault: 'all' });
+  assert.ok(!JSON.stringify(r).includes(SECRET));
+  assert.ok(!r.items.some(i => i.id === id('p')), 'item claiming another vault is dropped');
+  assert.deepEqual(r.items.find(i => i.id === id('w')).urls, ['https://example.com/login']);
+  const itemCalls = m.calls().filter(c => c.argv[0] === 'item');
+  assert.deepEqual(itemCalls.map(c => c.argv[c.argv.indexOf('--vault') + 1]).sort(), [API.id, WEB.id].sort());
+  await refuses(v.list({ vault: 'Personal' }), /allowlist/);
+  await refuses(v.list({ vault: 'agent api keys' }), /allowlist/);
+  const q = await v.list({ vault: 'api-keys', query: 'openai' });
+  assert.deepEqual(q.items.map(i => i.id), [id('a')]);
+});
+
+test('find_login: sensitive sites and 9222 refused, matches by host, never returns a password', { skip: !posix }, async () => {
+  const { v } = vaultWith();
+  for (const u of ['https://my.1password.com/', 'https://www.commbank.com.au/', 'https://mail.google.com/', 'https://x.health.wa.gov.au/', 'http://127.0.0.1:9222/json', 'file:///etc/passwd', 'not a url']) {
+    await assert.rejects(v.find_login({ url: u }), Error, u);
+  }
+  const r = await v.find_login({ url: 'https://app.example.com/signin?u=1' });
+  assert.deepEqual(r.matches.map(i => i.id), [id('w')]);
+  assert.ok(!JSON.stringify(r).includes(SECRET));
+  assert.deepEqual((await v.find_login({ url: 'https://notexample.com/' })).matches, []);
+});
+
+test('run: injects by resolved ID only, no caller text on the op command line, child has no OP_ token, output redacted', { skip: !posix }, async () => {
+  const { v, m } = vaultWith(baseScenario(), { OP_CONNECT_TOKEN: 'connect-tok', OP_SESSION_x: 'sess' });
+  const r = await v.run({ shell: 'bash', env: { MY_KEY: 'OpenAI key' }, command: [
+    'echo "raw=$MY_KEY"', 'printf %s "$MY_KEY" | base64', 'printf %s "$MY_KEY" | xxd -p 2>/dev/null || printf %s "$MY_KEY" | od -An -tx1 | tr -d " \\n"',
+    'node -e "console.log(encodeURIComponent(process.env.MY_KEY))"', 'echo "tok=${OP_SERVICE_ACCOUNT_TOKEN:-none}"', 'env | cut -d= -f1 | grep -i "^op_" | sort | tr "\\n" ","',
+    'echo "err=$MY_KEY" >&2'].join('; ') });
+  assert.equal(r.exit_code, 0, r.stderr);
+  const all = r.stdout + r.stderr;
+  assert.ok(!all.includes(SECRET), all);
+  assert.ok(!all.includes(Buffer.from(SECRET).toString('base64')));
+  assert.ok(!all.includes(Buffer.from(SECRET).toString('hex')));
+  assert.match(r.stdout, /raw=\[REDACTED\]/);
+  assert.match(r.stdout, /tok=none/);
+  assert.match(r.stdout, /OP_BIOMETRIC_UNLOCK_ENABLED,OP_LOAD_DESKTOP_APP_SETTINGS,/);
+  assert.match(r.stderr, /err=\[REDACTED\]/);
+  assert.deepEqual(r.injected, ['MY_KEY']);
+  const get = m.calls().filter(c => c.argv[0] === 'item' && c.argv[1] === 'get');
+  assert.deepEqual(get.map(c => c.argv), [['item', 'get', id('a'), '--vault', API.id, '--format', 'json', '--reveal']]);
+});
+
+test('run: op:// refs, other vaults, browser logins, flags, ambiguous and short items are all refused', { skip: !posix }, async () => {
+  const { v, m } = vaultWith();
+  const cases = [
+    [{ K: 'op://Personal/Bank/password' }, /op:\/\//],
+    [{ K: 'op://Agent API Keys/OpenAI key/credential' }, /op:\/\//],
+    [{ K: { item: 'op://Personal/x' } }, /op:\/\//],
+    [{ K: 'Bank (leaked)' }, /no item/],
+    [{ K: id('p') }, /no item/],
+    [{ K: 'Example login' }, /no item/],
+    [{ K: id('w') }, /no item/],
+    [{ K: '--vault=Personal' }, /may not start/],
+    [{ K: 'OpenAI key --vault Personal' }, /no item/],
+    [{ K: 'Dup' }, /share that title/],
+    [{ K: 'Short' }, /too short/],
+    [{ OP_SERVICE_ACCOUNT_TOKEN: 'OpenAI key' }, /reserved/],
+    [{ PATH: 'OpenAI key' }, /reserved/],
+    [{ K: 'OpenAI key', k: 'OpenAI key' }, /repeated/],
+    [{}, /1-10/],
+  ];
+  for (const [env, re] of cases) await refuses(v.run({ shell: 'bash', command: 'true', env }), re);
+  assert.ok(!m.calls().some(c => c.argv[1] === 'get' && ![id('a'), id('d')].includes(c.argv[2])), 'op item get only ever saw a resolved allowed ID');
+  assert.ok(!m.calls().some(c => c.argv.some(a => /Personal|op:\/\/|--vault=/.test(a))), 'no caller text reached op');
+});
+
+test('run: the command itself may not call op secrets, 9222 or a personal profile; shell must match the host', { skip: !posix }, async () => {
+  const { v } = vaultWith();
+  for (const cmd of ['op read op://Personal/x/y', 'op item get Bank --vault Personal', '"/usr/bin/op" inject -i t', 'chrome --remote-debugging-port=9222',
+    'cat "$HOME/Google/Chrome/User Data/Default/Cookies"']) {
+    await refuses(v.run({ shell: 'bash', command: cmd, env: { K: 'OpenAI key' } }), /op secret|9222|profile/);
+  }
+  await refuses(v.run({ shell: 'powershell', command: 'true', env: { K: 'OpenAI key' } }), /shell must be "bash"/);
+  await refuses(v.run({ command: 'true', env: { K: 'OpenAI key' } }), /shell must be/);
+  await refuses(v.run({ shell: 'bash', command: 'true', env: { K: 'OpenAI key' }, cwd: 'relative' }), /cwd/);
+});
+
+test('secrets and the token never appear in errors', { skip: !posix }, async () => {
+  const sc = baseScenario(); sc.fail = { on: 'vault list', stderr: `[ERROR] bad token ${TOKEN} and ops_ANOTHERtokenLOOKING1234567890 eyJabcdefghijklmnopqrstu.def` };
+  const { v } = vaultWith(sc);
+  await refuses(v.list({ vault: 'all' }), /op failed/);
+  try { await v.list({ vault: 'all' }); } catch (e) { assert.ok(!e.message.includes(TOKEN) && !e.message.includes('ops_ANOTHER') && !e.message.includes('eyJabc'), e.message); }
+  // An item get that fails after printing values to stdout: stdout is never echoed.
+  const sc2 = baseScenario(); sc2.details[id('a')] = 'not json ' + SECRET;
+  const w = vaultWith(sc2);
+  await assert.rejects(w.v.run({ shell: 'bash', command: 'true', env: { K: 'OpenAI key' } }), e => !e.message.includes(SECRET));
+});
+
+test('rate limit: a "Too many requests" starts a cooldown with no further op calls, then recovers', { skip: !posix }, async () => {
+  const sc = baseScenario(); sc.fail = { on: 'vault list', stderr: '[ERROR] Too many requests. Your client has been rate-limited.' };
+  const m = mockOp(sc);
+  let t = 1_000_000;
+  const v = createVault({ env: { PATH: process.env.PATH, OP_SERVICE_ACCOUNT_TOKEN: TOKEN, AGENTVAULT_OP_PATH: m.bin, AGENTVAULT_BACKOFF_MS: '30000' }, now: () => t });
+  await refuses(v.list({ vault: 'all' }), /rate limit hit.*30s/);
+  const before = m.calls().length;
+  t += 10_000;
+  await refuses(v.list({ vault: 'all' }), /backing off for 20s/);
+  assert.equal(m.calls().length, before, 'no op call during the cooldown');
+  m.update(s => { s.fail = null; });
+  t += 25_000;
+  assert.equal((await v.list({ vault: 'all' })).count, 8);
+  // Cached: a second list inside the TTL makes no op call.
+  const n = m.calls().length;
+  await v.list({ vault: 'all' }); await v.check();
+  assert.equal(m.calls().length, n);
+});
+
+test('stdio MCP: initialize, tools/list and a refused call, with no secret in any frame', { skip: !posix }, async () => {
+  const m = mockOp(baseScenario());
+  const child = spawn(process.execPath, [SERVER], { env: { PATH: process.env.PATH, OP_SERVICE_ACCOUNT_TOKEN: TOKEN, AGENTVAULT_OP_PATH: m.bin }, stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', d => { out += d; });
+  const msgs = [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } } },
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+    { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list', arguments: { vault: 'Personal' } } },
+    { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'check', arguments: {} } },
+    { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'item_create', arguments: {} } },
+  ];
+  child.stdin.end(msgs.map(x => JSON.stringify(x)).join('\n') + '\n');
+  await new Promise(r => child.on('close', r));
+  const frames = Object.fromEntries(out.trim().split('\n').map(l => JSON.parse(l)).map(f => [f.id, f]));
+  assert.equal(frames[1].result.serverInfo.name, 'agentvault');
+  assert.deepEqual(frames[2].result.tools.map(t => t.name), ['check', 'list', 'find_login', 'run']);
+  assert.equal(frames[3].result.isError, true);
+  assert.match(frames[3].result.content[0].text, /allowlist/);
+  assert.equal(frames[4].result.isError, false);
+  assert.equal(frames[5].result.isError, true);
+  assert.ok(!out.includes(TOKEN) && !out.includes(SECRET));
+});
+
+test('PowerShell gets the exact command as -EncodedCommand; bash gets it as one -c argument', () => {
+  const cmd = `Write-Output "a \"quoted\" $env:K" ; & 'x y' --flag="1 2"`;
+  const [bin, argv] = shellInvocation('win32', cmd, { SystemRoot: 'C:\\Windows' });
+  assert.match(bin, /WindowsPowerShell.v1\.0.powershell\.exe$/);
+  assert.deepEqual(argv.slice(0, 5), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand']);
+  assert.equal(Buffer.from(argv[5], 'base64').toString('utf16le'), cmd);
+  assert.deepEqual(shellInvocation('linux', cmd), ['/bin/bash', ['--noprofile', '--norc', '-c', cmd]]);
+});
+
+test('unknown arguments are refused, so no second command field rides along', { skip: !posix }, async () => {
+  assert.throws(() => strictArgs({ command: 'x', script: 'y' }, ['command']), /unknown argument/);
+  const { v } = vaultWith();
+  await refuses(v.run({ shell: 'bash', command: 'true', env: { K: 'OpenAI key' }, CommandLine: 'rm -rf /' }), /unknown argument/);
+  await refuses(v.run({ shell: 'bash', command: 'true', env: { K: { item: 'OpenAI key', vault: 'Personal' } } }), /unknown argument/);
+  await refuses(v.list({ vault: 'all', vault_id: PERSONAL_ID }), /unknown argument/);
+  await refuses(v.find_login({ url: 'https://example.com', vault: 'Personal' }), /unknown argument/);
+  await refuses(v.check({ verbose: true }), /unknown argument/);
+});
+
+test('find_login: a bare top-level host on an item never matches every site', { skip: !posix }, async () => {
+  const sc = baseScenario();
+  sc.items[WEB.id].push({ id: id('t'), title: 'Bad url', category: 'LOGIN', vault: { id: WEB.id }, urls: [{ href: 'https://com/' }] });
+  const { v } = vaultWith(sc);
+  assert.deepEqual((await v.find_login({ url: 'https://anything.com/' })).matches, []);
+});
+
+test('run: a secret straddling the output limit leaves no prefix behind', { skip: !posix }, async () => {
+  const { v } = vaultWith();
+  const outputLimit = 1_000_000;
+  const room = 5;
+  const r = await v.run({ shell: 'bash', env: { K: 'OpenAI key' }, command: `head -c ${outputLimit - room} /dev/zero | tr '\\0' A; printf %s "$K"` });
+  assert.equal(r.truncated, true);
+  assert.ok(r.stdout.length <= outputLimit);
+  assert.ok(!r.stdout.includes(SECRET.slice(0, room)), 'secret prefix leaked at output limit');
+  assert.notEqual(r.stdout.slice(outputLimit - room, outputLimit - room + 1), SECRET[0], 'partial secret leaked at output limit');
+});
+
+test('run: a multibyte secret split across output chunks is still redacted (stream decoding)', { skip: !posix }, async () => {
+  const sc = baseScenario();
+  const UNI = 'abcdefgh\u00fcijklmnop-FAKE';
+  sc.details[id('a')].fields[0].value = UNI;
+  const { v } = vaultWith(sc);
+  // Bytes 0-8 end in the middle of the two-byte u-umlaut, and the rest arrives 300 ms later: two chunks, one character.
+  const split = `node -e "const b=Buffer.from(process.env.K);process.stdout.write(b.subarray(0,9));process.stderr.write(b.subarray(0,9));setTimeout(()=>{process.stdout.write(b.subarray(9));process.stderr.write(b.subarray(9))},300)"`;
+  const r = await v.run({ shell: 'bash', env: { K: 'OpenAI key' }, command: split });
+  assert.equal(r.exit_code, 0, r.stderr);
+  for (const t of [r.stdout, r.stderr]) {
+    assert.equal(t, '[REDACTED]');
+    assert.ok(!t.includes('abcdefgh') && !t.includes('\ufffd'), t);
+  }
+});
+
+test('run: a timeout kills the whole process tree and the call returns promptly', { skip: !posix }, async () => {
+  const { v } = vaultWith();
+  const dir = mkdtempSync(path.join(tmpdir(), 'av-kill-'));
+  const pidFile = path.join(dir, 'pid');
+  const t0 = Date.now();
+  const r = await v.run({ shell: 'bash', env: { K: 'OpenAI key' }, timeout_sec: 1,
+    command: `sleep 30 & echo $! > '${pidFile}'; sleep 30; echo completed` });
+  assert.ok(Date.now() - t0 < 8000, `returned after ${Date.now() - t0} ms`);
+  assert.equal(r.timed_out, true);
+  assert.ok(!r.stdout.includes('completed'));
+  const pid = Number(readFileSync(pidFile, 'utf8').trim());
+  assert.ok(pid > 1);
+  await new Promise(res => setTimeout(res, 300));
+  assert.throws(() => process.kill(pid, 0), /ESRCH/, 'the background descendant must be dead');
+});
+
+test('run: a descendant that keeps the pipes open cannot hold the call past the grace period', { skip: !posix }, async () => {
+  const { v } = vaultWith();
+  const t0 = Date.now();
+  // setsid puts the sleeper in its own session, out of the process group, with stdout still open.
+  const r = await v.run({ shell: 'bash', env: { K: 'OpenAI key' }, timeout_sec: 1,
+    command: `(setsid sleep 6 &) ; sleep 30` });
+  assert.ok(Date.now() - t0 < 5500, `returned after ${Date.now() - t0} ms`);
+  assert.equal(r.timed_out, true);
+});
+
+test('run: OTP, TOTP, card and passkey fields are refused; an ordinary credential still injects', { skip: !posix }, async () => {
+  const { v } = vaultWith();
+  await refuses(v.run({ shell: 'bash', env: { K: { item: 'Login with OTP', field: 'totp' } }, command: 'echo hi' }), /OTP|TOTP|card|passkey/i);
+  await refuses(v.run({ shell: 'bash', env: { K: { item: 'Login with OTP', field: 'one-time password' } }, command: 'echo hi' }), /OTP|TOTP|card|passkey/i);
+  await refuses(v.run({ shell: 'bash', env: { K: { item: 'Login with OTP', field: 't\u200botp' } }, command: 'echo hi' }), /OTP|TOTP|card|passkey/i);
+  await refuses(v.run({ shell: 'bash', env: { K: { item: 'Hidden OTP', field: 'notes' } }, command: 'echo hi' }), /OTP|TOTP|card|passkey/i);
+  await refuses(v.run({ shell: 'bash', env: { K: 'Test card item' }, command: 'echo hi' }), /card, bank or passkey/i);
+  const r = await v.run({ shell: 'bash', env: { K: { item: 'Login with OTP', field: 'credential' } }, command: 'echo raw=$K' });
+  assert.equal(r.exit_code, 0, r.stderr);
+  assert.match(r.stdout, /raw=\[REDACTED\]/);
+  assert.ok(!r.stdout.includes(SECRET) && !r.stdout.includes('AB2DEFGH23JKLMN2'));
+});

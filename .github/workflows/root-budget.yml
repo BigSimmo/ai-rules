@@ -80,6 +80,10 @@ jobs:
         run: python -B test-alignment-doc-links.py
       - name: Emergency stop temporary hold expiry and release fixtures
         run: python -B -m unittest test_emergency_stop_holds -q
+      - name: agentvault connector (mock op) and hook fixtures
+        run: |
+          node --test agentvault/test-agentvault-mcp.mjs
+          node --test agentvault/test-agentvault-guard.mjs
 
   windows-guard-regressions:
     runs-on: windows-latest
@@ -101,6 +105,8 @@ jobs:
         run: node --test test-shared-guard-adapter.mjs
       - name: Spend hold, subagent cap and sibling-module fixtures
         run: node --test test-spend-hold.mjs
+      - name: agentvault hook fixtures (Windows paths)
+        run: node --test agentvault/test-agentvault-guard.mjs
       - name: Local host setup quick smoke (when host profile present)
         shell: bash
         run: |

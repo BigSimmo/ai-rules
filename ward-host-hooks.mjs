@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DESKTOP_PROCESS_INPUT, deobfuscateShell, decodeEncodedCommands, executionCommandInput, inspectionShellKind, prepareCommandForInspection } from './protect-ward-flow.mjs';
+import { AGENTVAULT_RUN_TOOL, DESKTOP_PROCESS_INPUT, deobfuscateShell, decodeEncodedCommands, executionCommandInput, inspectionShellKind, prepareCommandForInspection } from './protect-ward-flow.mjs';
 const WARD_URL = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)BigSimmo\/Ward-Flow(?:\.git)?\/?$/i;
 const WARD_HISTORY_ANCHOR = 'f113ee8fac4bc154fa89908f25e91401d559da7f'; // Reviewed cached public-main baseline; no fetch.
 const WARD_BRANCH = /^ward\/|^(codex|claude)\/.*ward|^backup\/.*ward/i;
@@ -260,7 +260,9 @@ function boundaryInput(payload,host) {
   // are not shell commands; native nested-tool dispatch must be verified separately.
   const desktop = /^mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__(?:start_process|interact_with_process)$/.test(tool);
   const windows = tool === 'mcp__Windows-MCP__PowerShell' || tool === 'mcp__Windows-MCP__Shell';
-  const shell=['Bash','PowerShell','run_terminal_command'].includes(tool)||(host==='codex'&&['exec_command','functions.exec_command'].includes(tool))||desktop||windows;
+  // agentvault's run executes its command string in its named shell, so it is a shell adapter here too.
+  const vaultRun = AGENTVAULT_RUN_TOOL.test(tool);
+  const shell=['Bash','PowerShell','run_terminal_command'].includes(tool)||(host==='codex'&&['exec_command','functions.exec_command'].includes(tool))||desktop||windows||vaultRun;
   const interactive = DESKTOP_PROCESS_INPUT.test(tool);
   const selected = shell ? executionCommandInput(input, {processInput: interactive}) : {command: ''};
   const source = selected.command;

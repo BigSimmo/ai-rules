@@ -137,6 +137,9 @@ offline tests.
 - `skills/hermes/`: reviewed Hermes skill copies (`josh-ops/`, `security/`, `web/`, `community/`), with
   `RENAMES.md` for name clashes and `community/SOURCES.md` for pinned upstream commits. They are
   repository copies; installing them into the live Hermes skills folder is a separate delivery step.
+- `agentvault/`: the `agentvault` MCP server for Codex: blind, read-only use of the two agent vaults
+  (`Agent API Keys`, `Agent Browser Logins`) through the service account, never Personal and never the desktop
+  app. See `agentvault/README.md` for what it allows and forbids; `codex-config.toml` is the (uninstalled) Codex block.
 - `README-history.md` and `archive/`: dated history only. Local exact-byte backups (`*.bak-*`,
   `archive/backup-*/`) stay on disk but are not versioned. The private Library mirror was retired on
   4 October 2026 and is never contacted.

@@ -4,7 +4,9 @@
 //   2. Reads/copies/access of personal Chrome or Edge User Data profiles (Google\Chrome\User Data, Microsoft\Edge\User Data)
 //   3. 1Password CLI secret extraction in agent shells (op read, op item get, op document get, op inject, op run)
 //   4. Browser/URL/MCP calls targeting sensitive origins (WA Health, 1Password web, AU banks, government, webmail)
-//   5. 1Password MCP server tools -> ask where supported, deny where host cannot ask
+//   5. 1Password MCP server tools -> ask where supported, deny where host cannot ask. A host that opts in with
+//      allowNonPersonalVaultMcp (Codex only) may call read-only tools, but only when every vault the call names is
+//      positively a non-Personal vault; anything unclear is denied (see scopedOnePasswordMcpDecision).
 // Allows isolated agent browser profiles, ordinary public URLs (e.g. https://example.com),
 // and non-secret op metadata commands (op --version, op whoami, op vault list).
 import { readFileSync } from 'node:fs';
@@ -71,6 +73,10 @@ const DEFAULT_SENSITIVE_ORIGINS = {
 };
 
 const DEFAULT_ALWAYS_ASK_MCP_SERVERS = ['1password', 'onepassword'];
+// Names a Personal vault can carry (Personal, Private, Employee, Primary): any vault name containing one is refused.
+const DEFAULT_PERSONAL_VAULT_MARKERS = ['personal', 'private', 'employee', 'primary'];
+// Agent vaults named in vault-rule; any other vault is accepted by NAME only (an ID cannot be proven non-Personal).
+const DEFAULT_ALLOWED_VAULT_IDS = ['7tagrg6hpcwf2ul6laiuv74egi', 'fgp4sytzn7gzj7ssc5q66wna4e'];
 
 function loadGuardConfig() {
   let parsed = null;
@@ -94,6 +100,10 @@ function loadGuardConfig() {
   const hostLabelPrefixes = Array.isArray(o?.sensitive_host_label_prefixes) && o.sensitive_host_label_prefixes.length
     ? o.sensitive_host_label_prefixes
     : DEFAULT_SENSITIVE_ORIGINS.sensitive_host_label_prefixes;
+  const opMcp = parsed?.onepassword_mcp_scope;
+  const opMarkers = Array.isArray(opMcp?.personal_vault_name_markers) && opMcp.personal_vault_name_markers.length
+    ? opMcp.personal_vault_name_markers : DEFAULT_PERSONAL_VAULT_MARKERS;
+  const opIds = Array.isArray(opMcp?.allowed_vault_ids) ? opMcp.allowed_vault_ids : DEFAULT_ALLOWED_VAULT_IDS;
   const alwaysAskServers = Array.isArray(m?.always_ask_mcp_servers) && m.always_ask_mcp_servers.length
     ? m.always_ask_mcp_servers
     : DEFAULT_ALWAYS_ASK_MCP_SERVERS;
@@ -105,6 +115,8 @@ function loadGuardConfig() {
     exactOrSubdomain: exactOrSubdomain.map(d => String(d).trim().toLowerCase()).filter(Boolean),
     hostLabels: new Set(hostLabels.map(l => String(l).trim().toLowerCase()).filter(Boolean)),
     hostLabelPrefixes: hostLabelPrefixes.map(p => String(p).trim().toLowerCase()).filter(Boolean),
+    opPersonalMarkers: [...new Set([...DEFAULT_PERSONAL_VAULT_MARKERS, ...opMarkers].map(s => String(s).trim().toLowerCase()).filter(Boolean))],
+    opAllowedVaultIds: new Set(opIds.map(s => String(s).trim().toLowerCase()).filter(Boolean)),
     alwaysAskServers: alwaysAskServers.map(s => String(s).trim().toLowerCase()).filter(Boolean),
   };
 }
@@ -118,6 +130,11 @@ const EXEMPT_NON_BROWSER_SERVER_RE = /^(?:supermemory|outlook[-_]?local|crosswal
 // port-9222 denies, so those two checks always run for them whether or not a browser keyword appears in the call.
 const ALWAYS_CHECK_SERVER_RE = /^(?:external[-_]?agents|edge[-_]?hub|context7|deepwiki|sentry|hermes)$/i;
 const MAIL_URL_CHECK_SERVER_RE = /^(?:gmail|mail)$/i;
+// The sanctioned agent-vault connector (agentvault/agentvault-mcp.mjs; Josh's decision, 3 Dec 2026). It is the one
+// explicit allow entry for vault access: matched only from the tool's own mcp__agentvault__ prefix (whole name), and only
+// AFTER the 1Password always-ask check, so any name that also carries 1password/onepassword is still refused. It gets
+// no exemption: the op-secret, 9222, personal-profile and sensitive-site checks always run on its arguments.
+export const SANCTIONED_VAULT_SERVER = 'agentvault';
 const SCHEME_URL_RE = /\b(?:https?|wss?):\/\/(?:[^\s"'<>\/?#@]*@)?(\[[0-9a-f:]+\]|[^\s"'<>\/:?#]+)(?::(\d{1,5}))?/gi;
 const HOST_PORT_RE = /(?<![\w@.\/-])((?:\d{1,3}\.){3}\d{1,3}|localhost|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}):(\d{2,5})(?![\w])/gi;
 const BROWSER_TOOL_OR_SERVER_RE = /(?:chrome|browser|playwright|puppeteer|devtools|browserbase|browser[-_]?use|selenium|cua|computer[-_]?use|node_repl|read_url|open_url|navigate|goto|firecrawl|web[-_]?(?:fetch|extract|scrape|crawl))/i;
@@ -342,6 +359,94 @@ function checkShellCommand(command) {
   return null;
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Scoped 1Password MCP access (opt-in, Codex). Default is DENY: the call is allowed only when it is a read-only
+// tool on the 1Password server AND names at least one vault AND every vault it names is positively non-Personal.
+// A PreToolUse hook sees only the request, never the response, so the vault must be provable from the arguments.
+const OP_MCP_SERVER_RE = /^(?:1password|onepassword)$/;
+const OP_READ_TOOL_RE = /^(?:get|read|resolve|find|search|list)[_-](?:item|items|login|logins|credential|credentials|secret_reference)$/i;
+const OP_FORBIDDEN_TEXT_RE = /(?:totp|\botp\b|one[-_\s]?time|onetime|2fa|mfa|passkey|webauthn|credit|debit|\bcards?\b|cvv|cvc|payment|\bbank|checkout|\biban\b|\bbsb\b)/i;
+const OP_VAULT_KEY_RE = /vault/i;
+const OP_ALL_VAULTS_KEY_RE = /(?:all|every|any)[_-]?vaults?|include[_-]?all|account[_-]?wide/i;
+const OP_REF_RE = /op:\/\/([^/\s"'<>]*)/gi;
+const OP_ID_RE = /^[a-z0-9]{26}$/;
+const OP_UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+
+function normaliseVaultName(value) {
+  let s = String(value ?? '');
+  try { s = decodeURIComponent(s); } catch { /* keep raw */ }
+  return s.normalize('NFKC').replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/g, '')
+    .replace(/["'`]/g, '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function vaultIdentifierVerdict(raw) {
+  // Returns true only for a vault that is positively non-Personal.
+  const v = normaliseVaultName(raw);
+  if (!v || ['all', '*', 'any', 'default', 'none', 'null', 'undefined', 'true', 'false', 'current', 'auto'].includes(v)) return false;
+  // A vault named by ID cannot be proven non-Personal from the text, so only configured IDs are accepted.
+  if (OP_ID_RE.test(v) || OP_UUID_RE.test(v)) return CONFIG.opAllowedVaultIds.has(v);
+  // A name with a non-ASCII character could be a look-alike of a Personal vault: refuse it.
+  if (/[^\x20-\x7e]/.test(v)) return false;
+  if (CONFIG.opPersonalMarkers.some(marker => v.includes(marker))) return false;
+  return true;
+}
+
+function collectVaultIdentifiers(value, out, depth = 0, keyHint = '') {
+  // out.ids: values found under a vault-like key or in an op:// reference; out.bad: structures that cannot be read.
+  if (depth > 8 || value === null || value === undefined) {
+    if (OP_VAULT_KEY_RE.test(keyHint)) out.bad = true;
+    return;
+  }
+  if (typeof value === 'string') {
+    if (OP_VAULT_KEY_RE.test(keyHint)) out.ids.push(value);
+    OP_REF_RE.lastIndex = 0;
+    let m;
+    while ((m = OP_REF_RE.exec(value)) !== null) out.ids.push(m[1]);
+    return;
+  }
+  if (Array.isArray(value)) {
+    if (OP_VAULT_KEY_RE.test(keyHint) && value.length === 0) out.bad = true;
+    for (const item of value) collectVaultIdentifiers(item, out, depth + 1, keyHint);
+    return;
+  }
+  if (typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      if (OP_VAULT_KEY_RE.test(k) && typeof v !== 'string' && !Array.isArray(v) && !(v && typeof v === 'object')) out.bad = true;
+      if (OP_ALL_VAULTS_KEY_RE.test(k) && v) out.bad = true;
+      collectVaultIdentifiers(v, out, depth + 1, k);
+    }
+    return;
+  }
+  if (OP_VAULT_KEY_RE.test(keyHint)) out.bad = true;
+}
+
+/**
+ * Decide a 1Password MCP call for a host that opted in. Returns null when allowed, otherwise a deny reason.
+ * Fail-closed: no vault named, a vault that is not positively non-Personal, a TOTP/card/payment/passkey reference,
+ * or a tool that is not a plain read all refuse.
+ */
+function scopedOnePasswordMcpDecision(ctx) {
+  const deny = why => `BLOCKED: 1Password MCP is limited to read-only access in a vault positively identified as non-Personal (${why}). ` +
+    'Name the vault explicitly (for example vault "Agent Browser Logins"). Personal, passkeys, one-time codes, SSO, consent screens and payment steps stay Josh\'s.';
+  const server = String(ctx.prefixServer || '').trim().toLowerCase();
+  if (!OP_MCP_SERVER_RE.test(server)) return deny('unrecognised server route');
+  if ((ctx.claimedServers ?? []).some(name => !OP_MCP_SERVER_RE.test(String(name).trim().toLowerCase()))) return deny('mixed server claims');
+  // The tool name comes only from the host's own mcp__<server>__<tool> name, never from a ToolName argument.
+  const routed = /^mcp__[^_](?:[^_]|_(?!_))*__(.+)$/.exec(String(ctx.toolName || ''));
+  const tool = routed ? routed[1].trim() : '';
+  if (!OP_READ_TOOL_RE.test(tool)) return deny('tool is not a plain read');
+  if (OP_FORBIDDEN_TEXT_RE.test(tool)) return deny('payment, card, passkey or one-time-code tool');
+  for (const [key, text] of walkStrings(ctx.input)) {
+    if (OP_FORBIDDEN_TEXT_RE.test(text) || OP_FORBIDDEN_TEXT_RE.test(key)) return deny('payment, card, passkey or one-time-code reference');
+  }
+  const found = { ids: [], bad: false };
+  collectVaultIdentifiers(ctx.input, found);
+  if (found.bad) return deny('vault argument is unreadable or account-wide');
+  if (!found.ids.length) return deny('no vault named');
+  if (!found.ids.every(vaultIdentifierVerdict)) return deny('vault is not positively non-Personal');
+  return null;
+}
+
 function isAlwaysAskServer(toolName, serverName, mcpToolName) {
   const s = serverName.toLowerCase();
   const t = toolName.toLowerCase();
@@ -357,7 +462,7 @@ function isAlwaysAskServer(toolName, serverName, mcpToolName) {
  * Inspect a shell command or tool payload for forbidden personal-browser, 1Password, or sensitive-origin access.
  * Returns null if allowed, or { decision: 'deny' | 'ask', category: string, reason: string }.
  */
-export function browserGuardDecision(rawOrPayload, { canAsk = false } = {}) {
+export function browserGuardDecision(rawOrPayload, { canAsk = false, allowNonPersonalVaultMcp = false } = {}) {
   const parsed = parsePayload(rawOrPayload);
   if (!parsed) return null;
 
@@ -374,6 +479,10 @@ export function browserGuardDecision(rawOrPayload, { canAsk = false } = {}) {
   }
 
   if (isAlwaysAskServer(ctx.toolName, ctx.serverName, ctx.mcpToolName)) {
+    if (allowNonPersonalVaultMcp) {
+      const scopedDeny = scopedOnePasswordMcpDecision(ctx);
+      return scopedDeny ? { decision: 'deny', category: 'onepassword_mcp_scope', reason: scopedDeny } : null;
+    }
     return {
       decision: canAsk ? 'ask' : 'deny',
       category: 'always_ask_mcp',
@@ -386,7 +495,9 @@ export function browserGuardDecision(rawOrPayload, { canAsk = false } = {}) {
   // Inspect MCP/URL/browser tool arguments for sensitive origins (skip pure shell tools and exempt mail/memory/repo tools).
   const isShellTool = SHELL_TOOL_RE.test(cleanToolName) && Boolean(ctx.command);
   const isExemptServer = ctx.prefixServer && EXEMPT_NON_BROWSER_SERVER_RE.test(ctx.prefixServer);
-  const alwaysChecked = (ctx.claimedServers ?? []).some(name => ALWAYS_CHECK_SERVER_RE.test(name));
+  // Any letter case adds the checks; adding checks is never an exemption.
+  const sanctionedVault = ctx.prefixServer.toLowerCase() === SANCTIONED_VAULT_SERVER;
+  const alwaysChecked = sanctionedVault || (ctx.claimedServers ?? []).some(name => ALWAYS_CHECK_SERVER_RE.test(name));
   const isBrowserOrUrlCall = !isShellTool && (alwaysChecked || (!isExemptServer && (
     BROWSER_TOOL_OR_SERVER_RE.test(ctx.toolName)
     || BROWSER_TOOL_OR_SERVER_RE.test(ctx.serverName)
