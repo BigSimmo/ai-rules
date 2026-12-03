@@ -16,10 +16,11 @@ import {
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.join(HERE, 'agentvault-mcp.mjs');
 const posix = process.platform !== 'win32';
-const TOKEN = 'ops_FAKEfakeFAKEfakeFAKEfake0123456789abcdef';
+// Synthetic service-account shape for the mock CLI and token redactor.
+const TOKEN = 'ops_' + 'agentvault_fixture_'.repeat(4);
 const API = ALLOWED_VAULTS[0], WEB = ALLOWED_VAULTS[1];
 const PERSONAL_ID = 'zzzzzzzzzzzzzzzzzzzzzzzzzz';
-const SECRET = 'sk-live-THIS-IS-A-FAKE-SECRET-42';
+const SECRET = 'agentvault-synthetic-item-value';
 const id = c => c.repeat(26);
 
 function baseScenario() {
@@ -390,10 +391,13 @@ test('find_login: a bare top-level host on an item never matches every site', { 
 
 test('run: a secret straddling the output limit leaves no prefix behind', { skip: !posix }, async () => {
   const { v } = vaultWith();
-  const r = await v.run({ shell: 'bash', env: { K: 'OpenAI key' }, command: `head -c 999995 /dev/zero | tr '\\0' A; printf %s "$K"` });
+  const outputLimit = 1_000_000;
+  const room = 5;
+  const r = await v.run({ shell: 'bash', env: { K: 'OpenAI key' }, command: `head -c ${outputLimit - room} /dev/zero | tr '\\0' A; printf %s "$K"` });
   assert.equal(r.truncated, true);
-  assert.ok(r.stdout.length <= 1_000_000);
-  assert.ok(!r.stdout.includes('sk-live'), r.stdout.slice(-40));
+  assert.ok(r.stdout.length <= outputLimit);
+  assert.ok(!r.stdout.includes(SECRET.slice(0, room)), 'secret prefix leaked at output limit');
+  assert.notEqual(r.stdout.slice(outputLimit - room, outputLimit - room + 1), SECRET[0], 'partial secret leaked at output limit');
 });
 
 test('run: a multibyte secret split across output chunks is still redacted (stream decoding)', { skip: !posix }, async () => {
