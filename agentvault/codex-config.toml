@@ -1,0 +1,20 @@
+# agentvault MCP server for Codex (agentvault/agentvault-mcp.mjs, server version 1.0.0).
+# NOT INSTALLED. Paste this block into C:\Users\joshs\.codex\config.toml only after Josh approves the PR at its
+# exact SHA (lookup-guide.md: a new tool server needs Josh's recorded approval and a pinned version).
+# .codex/config.toml is itself a guard file, so the paste is Josh's step or done with his yes.
+[mcp_servers.agentvault]
+command = 'C:\Program Files\nodejs\node.exe'
+args = ['C:\Users\joshs\ai-rules\agentvault\agentvault-mcp.mjs']
+# Forward only the service-account token from Codex's environment; nothing else from 1Password is passed.
+env_vars = ["OP_SERVICE_ACCOUNT_TOKEN"]
+enabled_tools = ["check", "list", "find_login", "run"]
+startup_timeout_sec = 30.0
+# run allows up to 600 s for its child command.
+tool_timeout_sec = 660.0
+# Codex's hook (ward-boundary.mjs) still inspects every call: 1Password MCP names, op secret commands, 9222,
+# personal profiles, sensitive sites, deletion, guard files and publication all stay refused.
+default_tools_approval_mode = "approve"
+
+[mcp_servers.agentvault.env]
+# Pinned absolute path of the 1Password CLI (op 2.x, >= 2.18). agentvault refuses to start op from PATH.
+AGENTVAULT_OP_PATH = 'C:\Users\joshs\AppData\Local\Microsoft\WinGet\Packages\AgileBits.1Password.CLI_Microsoft.Winget.Source_8wekyb3d8bbwe\op.exe'

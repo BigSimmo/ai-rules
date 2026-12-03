@@ -1,0 +1,536 @@
+#!/usr/bin/env node
+// agentvault: a small stdio MCP server that gives an agent blind, read-only use of the two agent vaults
+// ("Agent API Keys" and "Agent Browser Logins") through the 1Password CLI and the PC agents' service account.
+//
+// Boundaries (see agentvault/README.md):
+//   * Service account only. It refuses to run without OP_SERVICE_ACCOUNT_TOKEN, refuses a token that is not a
+//     service account token, and refuses unless `op whoami` reports SERVICE_ACCOUNT. It never uses the 1Password
+//     desktop app: every op call gets a fresh environment with OP_LOAD_DESKTOP_APP_SETTINGS=false, biometric unlock
+//     off, a private empty OP_CONFIG_DIR and no other OP_* variable (no OP_ACCOUNT, OP_SESSION_*, OP_CONNECT_*).
+//   * Hard vault allowlist by pinned ID AND exact name. Any other vault is refused even if the token can see it;
+//     a pinned ID under a different name (renamed) or a pinned name under a different ID (impostor) is refused too.
+//     If a Personal/Private vault is ever visible to the token, every tool refuses (the token is over-scoped).
+//   * Never returns a secret value. `run` injects Agent API Keys items into ONE child command as env vars, strips
+//     every OP_* variable from the child, and redacts the injected values (raw, base64, base64url, URL-encoded,
+//     hex, JSON-escaped) from the child's stdout/stderr. No item is ever created, edited or deleted.
+//   * No caller text ever reaches the op command line: vaults and items are resolved to op's own IDs first.
+//   * Rate-limit friendly: whoami, vault and item lists are cached briefly, and "Too many requests" starts a
+//     cooldown during which no op call is made.
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const SERVER_NAME = 'agentvault';
+export const SERVER_VERSION = '1.0.0';
+// 1Password CLI service accounts need op 2.18 or later; major 3 is unknown ground, so it is refused until reviewed.
+export const OP_MIN_VERSION = [2, 18, 0];
+export const OP_MAX_MAJOR = 2;
+
+// Pinned in global-rules.md and the vault-rule skill. Both the ID and the exact name must match.
+export const ALLOWED_VAULTS = Object.freeze([
+  Object.freeze({ alias: 'api-keys', id: '7tagrg6hpcwf2ul6laiuv74egi', name: 'Agent API Keys', injectable: true }),
+  Object.freeze({ alias: 'browser-logins', id: 'fgp4sytzn7gzj7ssc5q66wna4e', name: 'Agent Browser Logins', injectable: false }),
+]);
+// Vault names that mean the token can see Josh's own data; seeing one is a misconfiguration, so everything stops.
+const PERSONAL_VAULT_RE = /^(?:personal|private|employee|shared)$/i;
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const OP_ID_RE = /^[a-z0-9]{26}$/;
+const SA_TOKEN_RE = /^ops_[A-Za-z0-9+/=_.-]{20,}$/;
+const TOKEN_LIKE_RE = /\bops_[A-Za-z0-9+/=_.-]{12,}|\beyJ[A-Za-z0-9_-]{16,}(?:\.[A-Za-z0-9_-]+){0,2}/g;
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+// Names a child's behaviour or loader depends on; a secret must never be injected under one of these.
+const RESERVED_ENV_RE = /^(?:OP_.*|AGENTVAULT_.*|PATH|PATHEXT|COMSPEC|SYSTEMROOT|WINDIR|SYSTEMDRIVE|PSMODULEPATH|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|PERL5OPT|RUBYOPT|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_.*|BASH_ENV|ENV|PROMPT_COMMAND|SHELLOPTS|IFS|GIT_.*|SSH_.*|CODEX_.*)$/i;
+const MAX_ENV = 10;
+const MAX_COMMAND = 64_000;
+const MAX_OUTPUT = 1_000_000;
+const MAX_SECRET = 64 * 1024;
+const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : d);
+
+// ---------------------------------------------------------------- pure helpers (exported for tests)
+
+/** Exact-match a caller's vault selector to a pinned vault. No case folding, no Unicode normalisation:
+ *  "agent api keys", a Cyrillic "А", a trailing space or an op:// reference are all refused. */
+export function resolveVaultSelector(selector, { allowAll = false } = {}) {
+  if (selector === undefined || selector === null || selector === '') selector = allowAll ? 'all' : '';
+  if (typeof selector !== 'string') throw new ToolError('vault must be a string.');
+  if (allowAll && selector === 'all') return [...ALLOWED_VAULTS];
+  const hit = ALLOWED_VAULTS.find(v => selector === v.alias || selector === v.id || selector === v.name);
+  if (!hit) throw new ToolError(`vault is not on the agentvault allowlist. Allowed: ${ALLOWED_VAULTS.map(v => `${v.alias} ("${v.name}")`).join(', ')}${allowAll ? ', all' : ''}.`);
+  return [hit];
+}
+
+/** Validate an item reference for run: an item title or op item ID inside Agent API Keys, nothing else. */
+export function validateItemRef(ref) {
+  if (typeof ref !== 'string' || !ref.trim()) throw new ToolError('each env value must name an item (title or ID).');
+  if (ref.length > 200) throw new ToolError('item reference is too long.');
+  if (/[\u0000-\u001f\u007f]/.test(ref)) throw new ToolError('item reference contains control characters.');
+  if (/^\s*-/.test(ref)) throw new ToolError('item reference may not start with "-".');
+  if (/:\/\//.test(ref) || /^op:/i.test(ref.trim())) throw new ToolError('secret references (op://...) are not accepted; name an item in Agent API Keys.');
+  return ref;
+}
+
+export function validateEnvName(name) {
+  if (!ENV_NAME_RE.test(name)) throw new ToolError(`env name ${JSON.stringify(String(name).slice(0, 70))} is not a valid variable name.`);
+  if (RESERVED_ENV_RE.test(name)) throw new ToolError(`env name ${name} is reserved (OP_*, PATH, loader and shell variables cannot carry a secret).`);
+  return name;
+}
+
+/** The environment for every op call: built from scratch, never inherited wholesale. */
+export function buildOpEnv(parentEnv, token, configDir) {
+  const keep = ['PATH', 'Path', 'PATHEXT', 'SystemRoot', 'SYSTEMROOT', 'windir', 'SystemDrive', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL'];
+  const env = {};
+  for (const k of keep) if (typeof parentEnv[k] === 'string') env[k] = parentEnv[k];
+  // HOME/USERPROFILE point at the private dir too, so no default op config, session or cache is found.
+  env.HOME = configDir; env.USERPROFILE = configDir; env.APPDATA = configDir; env.LOCALAPPDATA = configDir;
+  env.XDG_CONFIG_HOME = configDir;
+  env.OP_CONFIG_DIR = configDir;
+  env.OP_SERVICE_ACCOUNT_TOKEN = token;
+  env.OP_LOAD_DESKTOP_APP_SETTINGS = 'false';
+  env.OP_BIOMETRIC_UNLOCK_ENABLED = 'false';
+  env.OP_CACHE = 'false';
+  return env;
+}
+
+/** The environment for run's child: the parent's minus every OP_* and AGENTVAULT_* variable (any case),
+ *  plus the injected values, plus the two desktop-off switches so a nested `op` cannot reach the desktop app. */
+export function buildChildEnv(parentEnv, injected) {
+  const env = {};
+  for (const [k, v] of Object.entries(parentEnv)) {
+    if (/^(?:OP_|AGENTVAULT_)/i.test(k) || /^BASH_ENV$/i.test(k)) continue;
+    env[k] = v;
+  }
+  for (const [k, v] of Object.entries(injected)) env[k] = v;
+  env.OP_LOAD_DESKTOP_APP_SETTINGS = 'false';
+  env.OP_BIOMETRIC_UNLOCK_ENABLED = 'false';
+  return env;
+}
+
+/** Every encoding of a secret that a child could plausibly print. */
+export function secretVariants(value) {
+  const out = new Set([value]);
+  const buf = Buffer.from(value, 'utf8');
+  const b64 = buf.toString('base64');
+  out.add(b64); out.add(b64.replace(/=+$/, ''));
+  out.add(buf.toString('base64url'));
+  out.add(buf.toString('hex')); out.add(buf.toString('hex').toUpperCase());
+  out.add(encodeURIComponent(value)); out.add(encodeURIComponent(value).toLowerCase());
+  out.add(JSON.stringify(value).slice(1, -1));
+  out.add(Buffer.from(value, 'utf16le').toString('base64'));
+  if (value.includes('\n')) for (const line of value.split(/\r?\n/)) if (line.length >= 8) out.add(line);
+  return [...out].filter(v => v.length >= 3).sort((a, b) => b.length - a.length);
+}
+
+/** Replace every variant of every secret, plus anything shaped like a 1Password token. */
+export function redact(text, secrets = []) {
+  let s = String(text ?? '');
+  let count = 0;
+  for (const secret of secrets) {
+    if (!secret) continue;
+    for (const v of secretVariants(secret)) {
+      if (!s.includes(v)) continue;
+      const parts = s.split(v);
+      count += parts.length - 1;
+      s = parts.join('[REDACTED]');
+    }
+  }
+  s = s.replace(TOKEN_LIKE_RE, () => { count += 1; return '[REDACTED]'; });
+  return { text: s, count };
+}
+
+export class ToolError extends Error {}
+
+/** How run starts its one command. PowerShell gets the exact text as -EncodedCommand (UTF-16LE base64), so Windows
+ *  command-line quoting can never make it run something other than the string the hooks inspected. */
+export function shellInvocation(platform, command, env = {}) {
+  if (platform === 'win32') {
+    const root = env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows';
+    return [path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')]];
+  }
+  return ['/bin/bash', ['--noprofile', '--norc', '-c', command]];
+}
+
+/** Refuse any argument the tool does not declare, so no second command field can ride along unseen. */
+export function strictArgs(args, allowed) {
+  if (args === undefined || args === null) return {};
+  if (typeof args !== 'object' || Array.isArray(args)) throw new ToolError('arguments must be an object.');
+  const extra = Object.keys(args).filter(k => !allowed.includes(k));
+  if (extra.length) throw new ToolError(`unknown argument(s): ${extra.map(k => JSON.stringify(k.slice(0, 40))).join(', ')}.`);
+  return args;
+}
+
+export function parseOpVersion(text) {
+  const m = /(\d+)\.(\d+)\.(\d+)/.exec(String(text));
+  return m ? m.slice(1, 4).map(Number) : null;
+}
+export function opVersionAllowed(v) {
+  if (!v || v[0] > OP_MAX_MAJOR) return false;
+  for (let i = 0; i < 3; i++) { if (v[i] > OP_MIN_VERSION[i]) return true; if (v[i] < OP_MIN_VERSION[i]) return false; }
+  return true;
+}
+
+function loadSensitive() {
+  const spec = JSON.parse(readFileSync(path.join(HERE, '..', 'sensitive-patterns.json'), 'utf8'));
+  const o = spec.sensitive_origins, g = spec.browser_and_secret_shell_guards;
+  if (!o || !Array.isArray(o.exact_or_subdomain) || !o.exact_or_subdomain.length || !g?.onepassword_cli_secret_regex) throw new Error('incomplete');
+  return {
+    exact: o.exact_or_subdomain.map(s => String(s).toLowerCase()),
+    labels: new Set((o.sensitive_host_labels ?? []).map(s => String(s).toLowerCase())),
+    prefixes: (o.sensitive_host_label_prefixes ?? []).map(s => String(s).toLowerCase()),
+    opSecret: new RegExp(g.onepassword_cli_secret_regex, 'i'),
+    cdp: g.cdp_port_9222_regex ? new RegExp(g.cdp_port_9222_regex, 'i') : /:9222\b/,
+    profile: g.personal_browser_profiles_regex ? new RegExp(g.personal_browser_profiles_regex, 'i') : null,
+  };
+}
+let SENSITIVE = null;
+function sensitive() {
+  if (!SENSITIVE) {
+    try { SENSITIVE = loadSensitive(); } catch { throw new ToolError('sensitive-patterns.json could not be read, so agentvault refuses (fail closed).'); }
+  }
+  return SENSITIVE;
+}
+export function isSensitiveHost(host) {
+  const s = sensitive();
+  const h = String(host || '').toLowerCase().replace(/\.+$/, '');
+  if (!h) return true;
+  if (s.exact.some(d => h === d || h.endsWith('.' + d))) return true;
+  return h.split('.').some(l => s.labels.has(l) || s.prefixes.some(p => l.startsWith(p)));
+}
+const cleanUrl = href => {
+  try { const u = new URL(href); return `${u.protocol}//${u.host}${u.pathname}`; } catch { return null; }
+};
+
+// ---------------------------------------------------------------- op runner
+
+// Each op call's private config dir is removed when the server exits.
+const PRIVATE_DIRS = new Set();
+process.once('exit', () => { for (const d of PRIVATE_DIRS) { try { rmSync(d, { recursive: true, force: true }); } catch {} } });
+
+export function createVault({ env = process.env, now = () => Date.now() } = {}) {
+  const ttl = num(env.AGENTVAULT_CACHE_TTL_MS, 60_000);
+  const baseBackoff = num(env.AGENTVAULT_BACKOFF_MS, 30_000);
+  const opTimeout = num(env.AGENTVAULT_OP_TIMEOUT_MS, 30_000);
+  const cache = new Map();
+  let cooldownUntil = 0, backoff = baseBackoff, configDir = null;
+
+  const token = () => {
+    const t = env.OP_SERVICE_ACCOUNT_TOKEN;
+    if (typeof t !== 'string' || !t) throw new ToolError('OP_SERVICE_ACCOUNT_TOKEN is not set, so agentvault refuses. It never falls back to the 1Password desktop app.');
+    if (!SA_TOKEN_RE.test(t.trim())) throw new ToolError('OP_SERVICE_ACCOUNT_TOKEN is not a service account token, so agentvault refuses.');
+    return t.trim();
+  };
+  const opPath = () => {
+    const p = env.AGENTVAULT_OP_PATH;
+    if (!p) throw new ToolError('AGENTVAULT_OP_PATH is not set. Pin the absolute path of the 1Password CLI (op) in the MCP registration.');
+    if (!path.isAbsolute(p)) throw new ToolError('AGENTVAULT_OP_PATH must be an absolute path.');
+    if (!/^op(?:\.exe)?$/i.test(path.basename(p))) throw new ToolError('AGENTVAULT_OP_PATH must point at op or op.exe.');
+    let st; try { st = statSync(p); } catch { throw new ToolError('AGENTVAULT_OP_PATH does not exist.'); }
+    if (!st.isFile()) throw new ToolError('AGENTVAULT_OP_PATH is not a file.');
+    return p;
+  };
+  const privateDir = () => {
+    if (!configDir) { configDir = mkdtempSync(path.join(tmpdir(), 'agentvault-op-')); PRIVATE_DIRS.add(configDir); }
+    return configDir;
+  };
+  const scrub = (text, extra = []) => {
+    let t; try { t = token(); } catch { t = ''; }
+    return redact(text, [t, ...extra].filter(Boolean)).text;
+  };
+
+  function op(args, { secrets = [] } = {}) {
+    if (now() < cooldownUntil) {
+      const secs = Math.ceil((cooldownUntil - now()) / 1000);
+      return Promise.reject(new ToolError(`1Password rate limit: agentvault is backing off for ${secs}s more and made no call. Try again later.`));
+    }
+    for (const a of args) if (typeof a !== 'string' || /[\u0000-\u001f]/.test(a)) return Promise.reject(new ToolError('internal: bad op argument'));
+    const t = token(); const bin = opPath();
+    return new Promise((resolve, reject) => {
+      const child = spawn(bin, args, { env: buildOpEnv(env, t, privateDir()), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '', err = '', killed = false;
+      const timer = setTimeout(() => { killed = true; killTree(child); }, opTimeout);
+      child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
+      child.stdout.on('data', d => { if (out.length < 8 * MAX_OUTPUT) out += d; });
+      child.stderr.on('data', d => { if (err.length < 64_000) err += d; });
+      child.on('error', e => { clearTimeout(timer); reject(new ToolError(`could not start op: ${scrub(e.code || e.message)}`)); });
+      child.on('close', code => {
+        clearTimeout(timer);
+        if (killed) return reject(new ToolError('op timed out.'));
+        if (code === 0) { backoff = baseBackoff; return resolve(out); }
+        if (/too many requests|rate[- ]?limit/i.test(err)) {
+          cooldownUntil = now() + backoff;
+          const secs = Math.ceil(backoff / 1000);
+          backoff = Math.min(backoff * 2, 10 * 60_000);
+          return reject(new ToolError(`1Password rate limit hit; agentvault will make no op call for ${secs}s.`));
+        }
+        // op's own message, minus anything secret-shaped, never op's stdout (which may hold item values).
+        const msg = scrub(err, secrets).replace(/\s+/g, ' ').trim().slice(0, 300);
+        reject(new ToolError(`op failed (exit ${code}): ${msg || 'no message'}`));
+      });
+    });
+  }
+  const parseJson = text => { try { return JSON.parse(text); } catch { throw new ToolError('op returned output that was not JSON (not shown).'); } };
+  async function cached(key, fn) {
+    const hit = cache.get(key);
+    if (hit && now() - hit.at < ttl) return hit.value;
+    const value = await fn();
+    cache.set(key, { at: now(), value });
+    return value;
+  }
+
+  async function whoami() {
+    return cached('whoami', async () => {
+      const v = parseOpVersion(await op(['--version']));
+      if (!opVersionAllowed(v)) throw new ToolError(`op version ${v ? v.join('.') : 'unknown'} is outside the pinned range (>= ${OP_MIN_VERSION.join('.')}, major ${OP_MAX_MAJOR}).`);
+      const who = parseJson(await op(['whoami', '--format', 'json']));
+      const typeKey = Object.keys(who ?? {}).find(k => /^user_?type$/i.test(k));
+      const type = typeKey ? String(who[typeKey]) : '';
+      if (type !== 'SERVICE_ACCOUNT') throw new ToolError(`op whoami reports "${type.slice(0, 40) || 'unknown'}", not SERVICE_ACCOUNT, so agentvault refuses. It never uses the desktop app or a personal session.`);
+      return { op_version: v.join('.'), user_type: type };
+    });
+  }
+
+  /** Live vault check: returns the pinned vaults the token can see under their pinned name, and refuses when
+   *  a personal vault is visible. Renamed or impostor vaults are reported and never used. */
+  async function vaults() {
+    await whoami();
+    return cached('vaults', async () => {
+      const list = parseJson(await op(['vault', 'list', '--format', 'json']));
+      if (!Array.isArray(list)) throw new ToolError('op vault list returned an unexpected shape.');
+      const visible = list.map(v => ({ id: String(v?.id ?? ''), name: String(v?.name ?? '') }));
+      if (visible.some(v => PERSONAL_VAULT_RE.test(v.name.trim()))) {
+        throw new ToolError('the service account can see a Personal/Private vault. That token is over-scoped, so agentvault refuses everything until the token is fixed.');
+      }
+      const allowed = [], problems = [];
+      for (const pin of ALLOWED_VAULTS) {
+        const byId = visible.find(v => v.id === pin.id);
+        if (byId && byId.name === pin.name) allowed.push(pin);
+        else if (byId) problems.push(`${pin.alias}: pinned ID is visible under a different name (renamed); refused until the pin is updated`);
+        else problems.push(`${pin.alias}: not visible to the service account`);
+        if (visible.some(v => v.name.normalize('NFKC').toLowerCase() === pin.name.toLowerCase() && v.id !== pin.id)) {
+          problems.push(`${pin.alias}: another vault uses this name (or a lookalike) with a different ID; it is never used`);
+        }
+      }
+      const other = visible.filter(v => !ALLOWED_VAULTS.some(p => p.id === v.id)).length;
+      return { allowed, problems, other_visible_vaults: other };
+    });
+  }
+  async function requireVault(pin) {
+    const { allowed } = await vaults();
+    if (!allowed.some(a => a.id === pin.id)) throw new ToolError(`vault ${pin.alias} failed its live check (missing, renamed or impostor), so it is refused.`);
+    return pin;
+  }
+  async function items(pin) {
+    await requireVault(pin);
+    return cached(`items:${pin.id}`, async () => {
+      const list = parseJson(await op(['item', 'list', '--vault', pin.id, '--format', 'json']));
+      if (!Array.isArray(list)) throw new ToolError('op item list returned an unexpected shape.');
+      // Defence in depth: anything op returns from another vault is dropped.
+      return list.filter(i => i && String(i.vault?.id ?? '') === pin.id && OP_ID_RE.test(String(i.id ?? '')));
+    });
+  }
+  const meta = (i, pin) => ({
+    id: String(i.id), title: String(i.title ?? ''), category: String(i.category ?? ''), vault: pin.name,
+    updated_at: i.updated_at ?? null, tags: Array.isArray(i.tags) ? i.tags.map(String) : [],
+    urls: Array.isArray(i.urls) ? i.urls.map(u => cleanUrl(u?.href)).filter(Boolean) : [],
+  });
+
+  // ---------------------------------------------------------------- tools
+  async function check(args = {}) {
+    strictArgs(args, []);
+    const status = { server: SERVER_NAME, version: SERVER_VERSION, token_present: Boolean(env.OP_SERVICE_ACCOUNT_TOKEN) };
+    const ignored = Object.keys(env).filter(k => /^OP_/i.test(k) && !/^OP_SERVICE_ACCOUNT_TOKEN$/.test(k));
+    if (ignored.length) status.ignored_op_variables = ignored.sort();
+    const who = await whoami();
+    const v = await vaults();
+    return { ...status, ...who, desktop_app: 'never used', allowed_vaults: v.allowed.map(a => ({ alias: a.alias, name: a.name, id: a.id })),
+      personal_visible: false, other_visible_vaults: v.other_visible_vaults, problems: v.problems };
+  }
+  async function list(args = {}) {
+    args = strictArgs(args, ['vault', 'query']);
+    const pins = resolveVaultSelector(args.vault, { allowAll: true });
+    const q = typeof args.query === 'string' ? args.query.toLowerCase() : '';
+    const out = [];
+    for (const pin of pins) {
+      for (const i of await items(pin)) if (!q || String(i.title ?? '').toLowerCase().includes(q)) out.push(meta(i, pin));
+    }
+    return { items: out, count: out.length, note: 'Metadata only. Values are never returned.' };
+  }
+  async function findLogin(args = {}) {
+    args = strictArgs(args, ['url']);
+    let u; try { u = new URL(String(args.url ?? '')); } catch { throw new ToolError('url must be a full http(s) URL.'); }
+    if (!/^https?:$/.test(u.protocol)) throw new ToolError('url must be http or https.');
+    const host = u.hostname.toLowerCase();
+    if (u.port === '9222') throw new ToolError('the remote-debugging port is never a login target.');
+    if (isSensitiveHost(host)) throw new ToolError(`${host} is a sensitive site (WA Health, 1Password, banking, government or webmail). Its sign-in belongs to Josh.`);
+    const pin = ALLOWED_VAULTS.find(v => v.alias === 'browser-logins');
+    const matches = (await items(pin)).filter(i => /^LOGIN$/i.test(String(i.category ?? '')) && (i.urls ?? []).some(x => {
+      try { const h = new URL(x.href).hostname.toLowerCase(); return host === h || (h.includes('.') && host.endsWith('.' + h)); } catch { return false; }
+    })).map(i => meta(i, pin));
+    return { host, matches, note: 'Metadata only. Fill with Hermes browser_vault_fill or hand over to Josh (Rung 4); agentvault never returns passwords.' };
+  }
+  async function resolveItem(ref) {
+    validateItemRef(ref);
+    const pin = ALLOWED_VAULTS.find(v => v.injectable);
+    const list = await items(pin);
+    const byId = list.filter(i => i.id === ref);
+    const hits = byId.length ? byId : list.filter(i => String(i.title ?? '') === ref);
+    if (!hits.length) throw new ToolError(`no item ${JSON.stringify(ref.slice(0, 80))} in ${pin.name} (exact title or ID; other vaults are never searched).`);
+    if (hits.length > 1) throw new ToolError(`${hits.length} items in ${pin.name} share that title; use the item ID.`);
+    return { pin, id: hits[0].id };
+  }
+  async function secretFor(spec) {
+    if (spec && typeof spec === 'object') strictArgs(spec, ['item', 'field']);
+    const ref = typeof spec === 'string' ? spec : spec?.item;
+    const field = typeof spec === 'object' && spec ? spec.field : undefined;
+    if (field !== undefined && (typeof field !== 'string' || !field || field.length > 100)) throw new ToolError('field must be a short string.');
+    const { pin, id } = await resolveItem(ref);
+    const raw = await op(['item', 'get', id, '--vault', pin.id, '--format', 'json', '--reveal']);
+    let item; try { item = JSON.parse(raw); } catch { throw new ToolError('op returned an item that was not JSON (not shown).'); }
+    if (String(item?.id) !== id || String(item?.vault?.id ?? '') !== pin.id) throw new ToolError('op returned an item from outside the allowed vault; refused.');
+    const fields = Array.isArray(item.fields) ? item.fields : [];
+    const pick = field
+      ? fields.find(f => f?.id === field || f?.label === field)
+      : (['credential', 'password', 'api_key', 'token'].map(k => fields.find(f => f?.id === k || String(f?.label ?? '').toLowerCase() === k.replace('_', ' ')))).find(f => f && f.value)
+        ?? fields.find(f => f?.purpose === 'PASSWORD' && f.value);
+    const value = pick?.value;
+    if (typeof value !== 'string' || !value) throw new ToolError(`item ${id} has no usable ${field ? `field "${field.slice(0, 40)}"` : 'credential/password field'}.`);
+    if (value.length > MAX_SECRET) throw new ToolError(`item ${id} value is too large to inject.`);
+    // Shorter values cannot be redacted from output without mangling it, so they are never injected.
+    if (value.length < 8) throw new ToolError(`item ${id} value is too short to redact safely, so it is not injected.`);
+    return value;
+  }
+  async function run(args = {}) {
+    args = strictArgs(args, ['command', 'shell', 'env', 'cwd', 'timeout_sec']);
+    const { command, shell, env: wanted, cwd } = args;
+    const expectedShell = process.platform === 'win32' ? 'powershell' : 'bash';
+    if (shell !== expectedShell) throw new ToolError(`shell must be "${expectedShell}" on this host (the hook inspects the command in that grammar).`);
+    if (typeof command !== 'string' || !command.trim()) throw new ToolError('command must be a non-empty string.');
+    if (command.length > MAX_COMMAND) throw new ToolError('command is too long to inspect.');
+    const s = sensitive();
+    if (s.opSecret.test(command)) throw new ToolError('the command calls an op secret command; agentvault injects values itself and never runs op for a child.');
+    if (s.cdp.test(command) || (s.profile && s.profile.test(command))) throw new ToolError('the command touches port 9222 or a personal browser profile.');
+    if (!wanted || typeof wanted !== 'object' || Array.isArray(wanted)) throw new ToolError('env must be an object of VAR: item.');
+    const names = Object.keys(wanted);
+    if (!names.length || names.length > MAX_ENV) throw new ToolError(`env must name 1-${MAX_ENV} variables.`);
+    const seen = new Set();
+    for (const n of names) {
+      validateEnvName(n);
+      if (seen.has(n.toUpperCase())) throw new ToolError(`env name ${n} is repeated (names are case-insensitive on Windows).`);
+      seen.add(n.toUpperCase());
+    }
+    let workdir = process.cwd();
+    if (cwd !== undefined) {
+      if (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !existsSync(cwd) || !statSync(cwd).isDirectory()) throw new ToolError('cwd must be an existing absolute directory.');
+      workdir = cwd;
+    }
+    const timeoutMs = Math.min(Math.max(num(args.timeout_sec, 120), 1), 600) * 1000;
+    const injected = {}, secrets = [];
+    for (const n of names) { const v = await secretFor(wanted[n]); injected[n] = v; secrets.push(v); }
+    const [bin, argv] = shellInvocation(process.platform, command, env);
+    let tok = ''; try { tok = token(); } catch {}
+    const all = [...secrets, tok].filter(Boolean);
+    return await new Promise((resolve, reject) => {
+      const child = spawn(bin, argv, { env: buildChildEnv(env, injected), cwd: workdir, shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '', err = '', killed = false, truncated = false;
+      // Collect beyond the limit, redact, THEN cut, so a secret straddling the cut can never leave a prefix behind.
+      const RAW_CAP = 2 * MAX_OUTPUT + 8 * MAX_SECRET;
+      const cap = (buf, d) => { if (buf.length + d.length > RAW_CAP) { truncated = true; return (buf + d).slice(0, RAW_CAP); } return buf + d; };
+      let settled = false;
+      const finish = code => {
+        if (settled) return; settled = true;
+        clearTimeout(timer); clearTimeout(grace);
+        const o = redact(out, all), e = redact(err, all);
+        const cut = t => { if (t.length > MAX_OUTPUT) { truncated = true; return t.slice(0, MAX_OUTPUT); } return t; };
+        resolve({ exit_code: code, timed_out: killed, stdout: cut(o.text), stderr: cut(e.text), injected: names, redactions: o.count + e.count, truncated });
+      };
+      let grace;
+      const timer = setTimeout(() => {
+        killed = true; killTree(child);
+        // A descendant that escaped the kill can hold the pipes open; the call still ends shortly after the timeout.
+        grace = setTimeout(() => { try { child.stdout.destroy(); child.stderr.destroy(); } catch {} finish(null); }, 2000);
+      }, timeoutMs);
+      // Decode as a stream so a multibyte character split across chunks is never turned into replacement characters
+      // (which would no longer match the secret and so defeat redaction).
+      child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
+      child.stdout.on('data', d => { out = cap(out, d); });
+      child.stderr.on('data', d => { err = cap(err, d); });
+      child.on('error', e => { clearTimeout(timer); reject(new ToolError(`could not start the shell: ${redact(e.message, all).text}`)); });
+      child.on('close', code => finish(code));
+    });
+  }
+  return { check, list, find_login: findLogin, run, _scrub: scrub, _secretsFor: secretFor };
+}
+
+// Kill the command and everything it started. POSIX: the child leads its own process group (spawned with
+// detached:true), so the whole group gets SIGKILL. Windows: taskkill /T walks the tree. Falls back to child.kill().
+function killTree(child) {
+  try {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore' }).on('error', () => { try { child.kill(); } catch {} });
+    } else {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+    }
+  } catch { try { child.kill(); } catch {} }
+}
+
+// ---------------------------------------------------------------- MCP stdio
+
+export const TOOLS = [
+  { name: 'check', description: 'Status: confirms a service-account token, op version, and which of the two agent vaults are live. Never shows a value.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'list', description: 'List item metadata (ID, title, category, URL without query) in Agent API Keys and/or Agent Browser Logins. Never shows a value.',
+    inputSchema: { type: 'object', properties: { vault: { type: 'string', enum: ['all', 'api-keys', 'browser-logins'] }, query: { type: 'string', description: 'Case-insensitive title filter, applied locally.' } }, additionalProperties: false } },
+  { name: 'find_login', description: 'Find Agent Browser Logins items for a non-sensitive site by URL. Metadata only; fill via Hermes browser_vault or Josh.',
+    inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'], additionalProperties: false } },
+  { name: 'run', description: 'Run ONE shell command with Agent API Keys items injected as env vars (VAR: "item title or ID", or {item, field}). OP_* is stripped from the child and injected values are redacted from its output. The command is inspected by the same hooks as a normal shell call.',
+    inputSchema: { type: 'object', properties: {
+      command: { type: 'string' }, shell: { type: 'string', enum: ['powershell', 'bash'] },
+      env: { type: 'object', additionalProperties: { anyOf: [{ type: 'string' }, { type: 'object', properties: { item: { type: 'string' }, field: { type: 'string' } }, required: ['item'], additionalProperties: false }] } },
+      cwd: { type: 'string' }, timeout_sec: { type: 'number' } }, required: ['command', 'shell', 'env'], additionalProperties: false } },
+];
+
+export function serve({ input = process.stdin, output = process.stdout, env = process.env } = {}) {
+  const vault = createVault({ env });
+  const send = msg => { try { output.write(JSON.stringify(msg) + '\n'); } catch {} };
+  let chain = Promise.resolve();
+  async function handle(msg) {
+    const { id, method, params } = msg;
+    const reply = result => id !== undefined && send({ jsonrpc: '2.0', id, result });
+    if (method === 'initialize') return reply({ protocolVersion: typeof params?.protocolVersion === 'string' ? params.protocolVersion : '2025-06-18',
+      capabilities: { tools: {} }, serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
+      instructions: 'Blind use of the two agent vaults only. Values are never returned; use run to inject Agent API Keys items into one command.' });
+    if (method === 'ping') return reply({});
+    if (method === 'tools/list') return reply({ tools: TOOLS });
+    if (method === 'tools/call') {
+      const name = params?.name, args = params?.arguments ?? {};
+      const fn = TOOLS.some(t => t.name === name) ? vault[name] : null;
+      if (!fn) return reply({ content: [{ type: 'text', text: `Unknown tool ${String(name).slice(0, 60)}.` }], isError: true });
+      try {
+        const result = await fn(args);
+        return reply({ content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: false });
+      } catch (e) {
+        const text = e instanceof ToolError ? e.message : 'internal error (details withheld).';
+        return reply({ content: [{ type: 'text', text: `agentvault refused: ${vault._scrub(text)}` }], isError: true });
+      }
+    }
+    if (id !== undefined && typeof method === 'string' && !method.startsWith('notifications/')) send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } });
+  }
+  let buf = '';
+  input.setEncoding?.('utf8');
+  input.on('data', chunk => {
+    buf += chunk;
+    let i;
+    while ((i = buf.indexOf('\n')) !== -1) {
+      const line = buf.slice(0, i).replace(/\r$/, ''); buf = buf.slice(i + 1);
+      if (!line.trim()) continue;
+      let msg; try { msg = JSON.parse(line); } catch { send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); continue; }
+      chain = chain.then(() => handle(msg)).catch(() => {});
+    }
+  });
+  input.on('end', () => { chain.then(() => process.exit(0)); });
+}
+
+if (/(?:^|\/)agentvault-mcp\.mjs$/i.test((process.argv[1] ?? '').replaceAll('\\', '/'))) serve();

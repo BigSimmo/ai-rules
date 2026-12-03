@@ -15,7 +15,7 @@ RULE_TEXT = ['global-rules.md', 'core.md', 'working-rules.md', 'curated-supermem
              # what decides which text reaches which agent is rule meaning too
              'sync-contract.json', 'skills-contract.json']
 HARD_LINE_GUARDS = ['protect-ward-flow.mjs', 'mail-guard.mjs', 'gateway-guard.mjs', 'memory-guard.mjs',
-                    'browser-secret-guard.mjs', 'sensitive-patterns.json', 'precompact-capsule.mjs',
+                    'browser-secret-guard.mjs', 'agentvault-mcp.mjs', 'sensitive-patterns.json', 'precompact-capsule.mjs',
                     'supermemory_hook.py', 'supermemory.json', 'guard-gmail-send.py',
                     'run-ward-shell-hook.mjs', 'ward-host-hooks.mjs', 'shared-guard-adapter.mjs',
                     'hermes-mail-guard-adapter.mjs', 'guard-tripwire.ps1', 'check-rules-approval.py',
