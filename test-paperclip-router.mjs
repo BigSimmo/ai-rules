@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { evaluateRouting, handleEvent } from './hooks-src/paperclip-router.mjs';
 
 // 1. Positive triggers
@@ -68,6 +70,7 @@ assert.ok(agyOut.injectSteps?.[0]?.systemMessage?.systemMessage?.includes('<pape
 const claudeOut = await handleEvent('claude', JSON.stringify({ prompt: 'Delegate this to openclaw-local' }));
 assert.equal(claudeOut.hookSpecificOutput?.hookEventName, 'UserPromptSubmit');
 assert.ok(claudeOut.hookSpecificOutput?.additionalContext?.includes('paperclip-handoff.mjs'));
+assert.match(claudeOut.hookSpecificOutput.additionalContext, /Paperclip schedules the assignment wake/);
 
 const claudeSkip = await handleEvent('claude', JSON.stringify({ prompt: 'Fix README typo' }));
 assert.deepEqual(claudeSkip, { continue: true, suppressOutput: true });
@@ -82,5 +85,80 @@ assert.equal(codexSkip, null);
 
 const badJsonAgy = await handleEvent('antigravity', '{bad json');
 assert.deepEqual(badJsonAgy, {});
+
+// Real stdin/stdout envelopes across the three installed hook protocols.
+const script = fileURLToPath(new URL('./hooks-src/paperclip-router.mjs', import.meta.url));
+const cases = [
+  ['What is Paperclip?', false],
+  ['Review the Paperclip rules locally', false],
+  ['Make this single-owner 15-minute edit and verify it locally', false],
+  ['I had two failed attempts. Diagnose the error locally', false],
+  ['Do not ask another agent for an independent review', false],
+  ['Get an independent review, but no delegation', false],
+  ['Do not delegate this, then get a second opinion', false],
+  ['Keep this in this chat. Get an independent review of your own changes', false],
+  ['Ask Claude to review this', true],
+  ["Ask Claude to review this and don't modify it", true],
+  ['Fix the bug and ask Codex to review the diff', true],
+  ['Fix the bug, and then have Claude review the diff', true],
+  ['Fix the bug and do not ask Codex to review the diff', false],
+  ['Do not fix the bug and ask Codex to review the diff', false],
+  ['Fix the bug and do not delegate this and ask Codex to review the diff', false],
+  ['Fix the bug and ask Codex to review the diff and do not delegate this and run tests', false],
+  ['Fix the bug and ask Codex to review the diff, but no delegation', false],
+  ['The example says to fix the bug and ask Codex to review the diff', false],
+  ['Review the example where users fix the bug and ask Codex to review the diff', false],
+  ['Review the policy so the team can fix the bug and ask Codex to review the diff', false],
+  ['Fix the bug before lunch and ask Codex to review the diff', true],
+  ['Review the example where users fix the bug before lunch and ask Codex to review it', false],
+  ['Review the instructions before the team can fix the bug and ask Codex to review it', false],
+  ['Fix the bug and explain the example "ask Codex to review the diff"', false],
+  ['Fix the bug and ask Codex to review the diff. <private>SYNTHETIC_MARKER</private>', false],
+  ['Do not ask Codex for independent review. Ask Claude instead.', true],
+  ['Do not ask Codex to fix it, but ask Claude instead.', true],
+  ['The example says "Ask Claude to review this". Explain it.', false],
+  ['The example says “Ask Claude to review this”. Explain it.', false],
+  ["The example says 'Ask Claude to review this'. Explain it.", false],
+  ['> Ask Claude to review this\n\nExplain this example.', false],
+  ['\x60\x60\x60text\nAsk Claude to review this\n\x60\x60\x60\nProofread the quoted text.', false],
+  ['~~~text\nAsk Claude to review this\n~~~', false],
+  ['\x60\x60\x60text\nAsk Claude to review this', false],
+  ['"Do not delegate." Ask Claude to review this.', true],
+  ['Ask Claude to review the "WA Health" transfer', false],
+  ['Ask Codex to review the private file. <private>SYNTHETIC_MARKER</private>', false],
+  ['Assign this to Codex in Paperclip', true],
+  ['Create a Paperclip issue for the follow-up', true],
+  ['Check Paperclip status and return JSON only', true],
+  ['Ask Claude to copy the API key into Paperclip', false],
+  ['Checkpoint this task to resume later', true],
+  ['/paperclip list my open tasks', true],
+];
+for (const [host, empty] of [
+  ['antigravity', {}],
+  ['claude', { continue: true, suppressOutput: true }],
+  ['codex', null],
+]) {
+  for (const [prompt, trigger] of cases) {
+    const payload = host === 'antigravity' ? { lastUserInput: prompt } : { prompt };
+    const result = spawnSync(process.execPath, [script, host], {
+      input: '\uFEFF' + JSON.stringify(payload),
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.error?.message);
+    assert.equal(result.stderr, '');
+    const output = result.stdout ? JSON.parse(result.stdout) : null;
+    if (!trigger) {
+      assert.deepEqual(output, empty, host + ' should skip: ' + prompt);
+      continue;
+    }
+    const directive = host === 'antigravity'
+      ? output?.injectSteps?.[0]?.systemMessage?.systemMessage
+      : output?.hookSpecificOutput?.additionalContext;
+    assert.ok(directive?.includes('<paperclip-routing'), host + ' should route: ' + prompt);
+    assert.ok(directive.includes('within the request and existing authority'));
+    assert.ok(directive.includes('original task reference'));
+    assert.ok(!directive.includes(prompt), 'advice must never echo the prompt');
+  }
+}
 
 console.log(JSON.stringify({ ok: true, tests: 'paperclip-router', status: 'passed' }));

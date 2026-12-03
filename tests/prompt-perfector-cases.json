@@ -151,5 +151,43 @@
       "expected_reason": "trigger:force_override",
       "expected_score": 100
     }
+  ],
+  "output_shape_cases": [
+    {
+      "prompt": "perfect this: Compare the current implementation with the proposed workflow and present it in one dotpoint.",
+      "missing_shape": false
+    },
+    {
+      "prompt": "perfect this: Compare the current implementation with the proposed workflow and present it in dotpoints.",
+      "missing_shape": false
+    },
+    {
+      "prompt": "perfect this: Compare the current implementation with the proposed workflow and present it in a dot point.",
+      "missing_shape": false
+    },
+    {
+      "prompt": "perfect this: Compare the current implementation with the proposed workflow and present it in dot points.",
+      "missing_shape": false
+    },
+    {
+      "prompt": "perfect this: Compare the current implementation with the proposed workflow and present it in bullet point form.",
+      "missing_shape": false
+    },
+    {
+      "prompt": "perfect this: Compare the current implementation with the proposed workflow and present it in bullet points.",
+      "missing_shape": false
+    },
+    {
+      "prompt": "perfect this: Compare the current implementation with the proposed workflow and present it in bullets.",
+      "missing_shape": false
+    },
+    {
+      "prompt": "perfect this: Compare the current implementation with the proposed workflow and present it in JSON only.",
+      "missing_shape": false
+    },
+    {
+      "prompt": "perfect this: Compare the current implementation with the proposed workflow.",
+      "missing_shape": true
+    }
   ]
 }
