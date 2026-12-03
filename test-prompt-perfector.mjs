@@ -202,6 +202,31 @@ try {
     });
   }
 
+  // BOM-prefixed real hook entry points must recognise requested formats.
+  for (const host of ['antigravity', 'codex', 'claude']) {
+    for (const [index, { prompt, missing_shape }] of fixture.output_shape_cases.entries()) {
+      const payload = host === 'antigravity'
+        ? { conversationId: 'output-shape-' + index, lastUserInput: prompt }
+        : { prompt };
+      const stdout = execFileSync(process.execPath, [hookScript, host], {
+        input: '\uFEFF' + JSON.stringify(payload),
+        encoding: 'utf8',
+        env: { ...process.env, PROMPT_PERFECTOR_STATE_DIR: stateDir },
+      });
+      check(() => {
+        assert.equal(analyzePromptGaps(prompt).includes('missing-output-shape'), missing_shape);
+        const parsed = JSON.parse(stdout);
+        const directive = host === 'antigravity'
+          ? parsed?.injectSteps?.[0]?.systemMessage?.systemMessage
+          : parsed?.hookSpecificOutput?.additionalContext;
+        assert.ok(directive?.includes('<prompt-perfection-protocol'));
+        assert.equal(directive.includes('use answer-first plain English structure'), missing_shape);
+        assert.ok(directive.includes('the requested output format permits it'));
+        assert.ok(!directive.includes(prompt), 'advice must never echo the prompt');
+      });
+    }
+  }
+
   const s01Prompt = fixture.cases.find((c) => c.id === 'S01').prompt;
   const codexQuiet = execFileSync(process.execPath, [hookScript, 'codex'], {
     input: JSON.stringify({ prompt: s01Prompt }),

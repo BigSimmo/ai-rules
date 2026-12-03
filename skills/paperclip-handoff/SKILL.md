@@ -9,10 +9,9 @@ Use the `paperclip` MCP server for short-lived multi-agent execution handoffs un
 
 ## When to Automatically Use Paperclip
 
-- **Josh asks to involve, delegate, or check with another agent:** e.g., "ask Codex to review", "hand this to Hermes Cloud / Claude / OpenClaw".
-- **Stuck or missing capability:** automatically escalate or delegate via Paperclip after **2 failed attempts** on a bug or environment issue, or when a specialist owns the tool/surface (`codex` for coding/PR review, `claude-cli` for coding/debugging/skills, `antigravity` for IDE/research/planning, `grokbot` for research/engineering, `hermes-cloud` for cloud/CEO ops via Tailscale, `hermes-local` for PC/backup ops, `openclaw-local`/`openclaw-cloud` for live browser ops).
-- **Parallel fan-out:** split independent subtasks into child sub-issues (`parentId`).
-- **Cross-session / background work (>5 min):** keep state/docs in Paperclip (>24h auto-mirrors to Notion).
+- Use Paperclip when Josh explicitly requests it or asks for a peer handoff. Honour an explicit no-delegation request.
+- Route a meaningful handoff when a peer has the access, expertise or independent judgement the task needs. Diagnose repeated failures and use a verified authorised alternative when available. Take Josh's decisions to him once with a recommendation.
+- Split independent work into child issues (`parentId`) when parallel execution helps. Keep a task that needs to resume across sessions on its original record, with the deliverable, evidence and next action. Mirror open tasks to Notion after 24 hours. Keep routine single-owner work local.
 - **Non-runnable seats (skip):** `claude-desktop` (interactive-only) and any currently paused agent.
 - **Hard exclusions:** never put WA Health/patient data or secrets in Paperclip; Josh approves hard lines.
 
@@ -28,21 +27,18 @@ Use the `paperclip` MCP server for short-lived multi-agent execution handoffs un
 
 Paperclip enforces an exclusive checkout lock while an issue is checked out by an agent.
 
-- **Preferred one-command atomic helper (prevents `409 Conflict`):** run instead of multi-step MCP calls:
+- Prefer the installed handoff helper. It checks the current owner, releases an owned lock when needed, and verifies the new assignment.
+
   ```powershell
   node C:\Users\joshs\.paperclip\scripts\paperclip-handoff.mjs handoff --from <you> --to <peer> --issue <id> --comment "..."
   ```
-  (Also supports `create` for creating and assigning scoped issues atomically in one command.)
-- **If using MCP calls directly, ALWAYS call `paperclipReleaseIssue` BEFORE calling `paperclipUpdateIssue` to reassign `assigneeAgentId`** or hand off to another agent.
-- Skipping `paperclipReleaseIssue` leaves your checkout lock active and causes a `409 Conflict` error when the next agent tries to check out or work the issue.
-- Standard MCP handoff sequence:
-  1. `paperclipAddComment` — summarize completed work, verification evidence, and exact next action (prefixed with `[<agent-name>]`).
-  2. `paperclipReleaseIssue` — release your checkout lock.
-  3. `paperclipUpdateIssue` — set the next `assigneeAgentId` (and `status`, e.g. `todo`).
 
-## 3. `@mention` Routing
+- For direct MCP handoffs, check the current owner and active runs. Add a plain-text progress comment, release your own active checkout if present, and update the assignee and intended status. Read back the new owner and status. Another writer can change the issue between these steps.
+- Paperclip schedules a wake for eligible assignments. Verify a recipient run or acknowledgement when delivery matters. If any step returns an uncertain result, reconcile the existing task before retrying.
 
-- **Peer handoff:** `@mention` only the next acting peer in your comment (for example `@codex`, `@antigravity`, `@claude-cli`, `@grokbot`, `@hermes-local`, `@openclaw-local`, `@openclaw-cloud`) so wakeups stay targeted.
+## 3. Peer notifications
+
+- Use the assignee field to identify the next worker. A linked agent mention in the handoff comment can wake the recipient before assignment.
 - **Blockers & hard lines:** `@mention` `@hermes-cloud` (CEO / Master Controller) when blocked, when scope spans projects or needs architecture resolution, or when Josh's explicit approval is required for a hard line.
 
 ### Broadcast an approved rules release (Windows)

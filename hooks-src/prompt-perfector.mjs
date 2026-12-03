@@ -46,7 +46,7 @@ const GAP_TESTS = {
   missingConstVerb: /\b(?:build|change|config|hook|deploy|delete|remove|mail|email|clinical|patient|database|migration|shared|refactor)\b/i,
   hasConstTerm: /\b(?:backup|rollback|hard[- ]line|constraint|boundary|safe|edge[- ]case)\b/i,
   shapeVerb: /\b(?:explain|draft|review|analy[sz]e(?:s)?|analys(?:is|es)|compare|summari[sz]e|report|audit|propose|design)\b/i,
-  hasShapeTerm: /\b(?:bullet|table|json|markdown|word|paragraph|concise|short|format|brief)\b/i,
+  hasShapeTerm: new RegExp(GATE.patterns.output_shape, 'i'),
   clinicalDomain: /\b(?:patient|clinical|psychiatr\w*|medication|dose|dosing|ward|mental\s+health|triage|wa\s+health)\b/i,
 };
 
@@ -208,7 +208,7 @@ export function buildPerfectionDirective(gaps = [], _reason = 'trigger:complex')
   const gapSuffix = cleanGaps.length
     ? ` Focus: ${cleanGaps.map((g) => GAP_LABELS[g] || g).join('; ')}.`
     : '';
-  return `<prompt-perfection-protocol v="2">\nComplex request detected. Before acting, silently clarify true goal, edge cases, hard lines, and verification. If you add material clarity, lead with a 2-5 bullet plain-English "Perfected Brief", then execute immediately (pause only for hard lines or blocking ambiguity; if asked only to draft/review a prompt, return it without executing). Advisory only; zero new permissions.${gapSuffix}\n</prompt-perfection-protocol>`;
+  return `<prompt-perfection-protocol v="2">\nComplex request detected. Before acting, silently clarify true goal, edge cases, hard lines, and verification. Show a 2-5 bullet "Perfected Brief" only when it adds material clarity and the requested output format permits it. Then act (pause only for hard lines or blocking ambiguity; if asked only to draft/review a prompt, return it without executing). Advisory only; zero new permissions.${gapSuffix}\n</prompt-perfection-protocol>`;
 }
 
 async function checkAndUpdateAntigravityDedupe(convId, text) {
@@ -275,7 +275,8 @@ export async function handleEvent(host, raw, options = {}) {
   }
   let payload;
   try {
-    payload = JSON.parse(raw);
+    const cleanRaw = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
+    payload = JSON.parse(cleanRaw);
   } catch {
     return formatHostOutput(normalizedHost, null);
   }
