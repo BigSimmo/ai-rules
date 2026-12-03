@@ -118,6 +118,11 @@ const EXEMPT_NON_BROWSER_SERVER_RE = /^(?:supermemory|outlook[-_]?local|crosswal
 // port-9222 denies, so those two checks always run for them whether or not a browser keyword appears in the call.
 const ALWAYS_CHECK_SERVER_RE = /^(?:external[-_]?agents|edge[-_]?hub|context7|deepwiki|sentry|hermes)$/i;
 const MAIL_URL_CHECK_SERVER_RE = /^(?:gmail|mail)$/i;
+// The sanctioned agent-vault connector (agentvault/agentvault-mcp.mjs; Josh's decision, 3 Dec 2026). It is the one
+// explicit allow entry for vault access: matched only from the tool's own mcp__agentvault__ prefix (whole name), and only
+// AFTER the 1Password always-ask check, so any name that also carries 1password/onepassword is still refused. It gets
+// no exemption: the op-secret, 9222, personal-profile and sensitive-site checks always run on its arguments.
+export const SANCTIONED_VAULT_SERVER = 'agentvault';
 const SCHEME_URL_RE = /\b(?:https?|wss?):\/\/(?:[^\s"'<>\/?#@]*@)?(\[[0-9a-f:]+\]|[^\s"'<>\/:?#]+)(?::(\d{1,5}))?/gi;
 const HOST_PORT_RE = /(?<![\w@.\/-])((?:\d{1,3}\.){3}\d{1,3}|localhost|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}):(\d{2,5})(?![\w])/gi;
 const BROWSER_TOOL_OR_SERVER_RE = /(?:chrome|browser|playwright|puppeteer|devtools|browserbase|browser[-_]?use|selenium|cua|computer[-_]?use|node_repl|read_url|open_url|navigate|goto|firecrawl|web[-_]?(?:fetch|extract|scrape|crawl))/i;
@@ -386,7 +391,9 @@ export function browserGuardDecision(rawOrPayload, { canAsk = false } = {}) {
   // Inspect MCP/URL/browser tool arguments for sensitive origins (skip pure shell tools and exempt mail/memory/repo tools).
   const isShellTool = SHELL_TOOL_RE.test(cleanToolName) && Boolean(ctx.command);
   const isExemptServer = ctx.prefixServer && EXEMPT_NON_BROWSER_SERVER_RE.test(ctx.prefixServer);
-  const alwaysChecked = (ctx.claimedServers ?? []).some(name => ALWAYS_CHECK_SERVER_RE.test(name));
+  // Any letter case adds the checks; adding checks is never an exemption.
+  const sanctionedVault = ctx.prefixServer.toLowerCase() === SANCTIONED_VAULT_SERVER;
+  const alwaysChecked = sanctionedVault || (ctx.claimedServers ?? []).some(name => ALWAYS_CHECK_SERVER_RE.test(name));
   const isBrowserOrUrlCall = !isShellTool && (alwaysChecked || (!isExemptServer && (
     BROWSER_TOOL_OR_SERVER_RE.test(ctx.toolName)
     || BROWSER_TOOL_OR_SERVER_RE.test(ctx.serverName)
