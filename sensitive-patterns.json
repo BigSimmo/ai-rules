@@ -146,5 +146,17 @@
       "1password",
       "onepassword"
     ]
+  },
+  "onepassword_mcp_scope": {
+    "personal_vault_name_markers": [
+      "personal",
+      "private",
+      "employee",
+      "primary"
+    ],
+    "allowed_vault_ids": [
+      "7tagrg6hpcwf2ul6laiuv74egi",
+      "fgp4sytzn7gzj7ssc5q66wna4e"
+    ]
   }
 }
