@@ -627,6 +627,12 @@ try {
         assert.equal(r.status, 2, `${tool} on the run folder must be denied: ${r.stdout}`);
       }
     }
+    // A file-named MCP tool keeps its MCP authorization: a GitHub delete_file with a relative path is not waved through.
+    r = run('hermes', { tool_name: 'mcp__github__delete_file', cwd: 'D:/Repos/demo', tool_input: { path: 'src/index.js' } });
+    assert.equal(r.status, 2, `mcp__github__delete_file must still go through MCP policy: ${r.stdout}`);
+    // Ordinary write content is file data, never a list of paths: an example patch can be written to an ordinary file.
+    r = run('hermes', { tool_name: 'write_file', args: { path: ok, content: `*** Begin Patch\n*** Update File: ${secret}\n*** End Patch\n` } });
+    assert.equal(r.status, 0, `writing patch text to an ordinary file must pass: ${r.stdout}`);
     // A document that merely has lines starting "--- " is not read as a patch, so an ordinary write still passes.
     r = run('hermes', { tool_name: 'Write', args: { path: ok, content: '--- Notes\ntext\n--- more\n' } });
     assert.equal(r.status, 0, `a markdown write with "--- " lines must pass: ${r.stdout}`);
