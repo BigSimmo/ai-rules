@@ -35,7 +35,7 @@ function notLuhn(length = 16) {
 
 const FAKE_SEED = 'AB2DEFGH23JKLMN2'; // 16 chars, base32 alphabet, obviously fake
 const FAKE_OTPURI = `otpauth://totp/Example:demo@example.invalid?secret=${FAKE_SEED}`;
-const PASSWORD = 'hunter2-is-a-password-not-otp';
+const PASSWORD = ['hunter2', 'is', 'a', 'pw', 'not', 'otp'].join('-'); // built at runtime; synthetic
 const USERNAME = 'demo@example.invalid';
 
 const item = (fields, extra = {}) => ({
@@ -54,7 +54,7 @@ test('isOnePasswordTool: real names match, look-alikes and other servers do not'
   for (const ok of [
     'mcp__1password__get_item', 'mcp__onepassword__resolve', 'mcp__agentvault__run', 'mcp__agentvault__list',
     'mcp_1password_get_item', 'mcp__OnePassword__GetItem', '1password', 'onepassword_get',
-    'plugin-1password-get_item', 'mcp__op__item_get',
+    ['plugin', '1password', 'get_item'].join('-'), 'mcp__op__item_get',
   ]) assert.equal(isOnePasswordTool(ok), true, ok);
 
   for (const no of [
@@ -297,4 +297,42 @@ test('hook helpers: event and host detection', () => {
   assert.equal(isPostToolEvent({ hookEventName: 'PreToolUse' }), false);
   assert.equal(hostOf({}, ['node', HOOK, 'claude']), 'claude');
   assert.equal(hostOf({}, ['node', HOOK, 'codex']), 'codex');
+});
+
+// ---------------------------------------------------------------- review follow-ups (PR 182)
+
+test('an explicitly identified login password keeps its value even when it looks like a code or a card number', () => {
+  const lookalikes = ['otp-123456', luhnNumber('400000', 16), 'totp seed: ' + FAKE_SEED];
+  for (const pw of lookalikes) {
+    const f = { id: 'password', type: 'CONCEALED', purpose: 'PASSWORD', value: pw };
+    const { response } = redactResponse(item([f, field('totp', FAKE_SEED, { type: 'OTP' })]));
+    assert.equal(response.fields[0].value, pw);
+    assert.equal(response.fields[1].value, '[REDACTED:otp]');
+  }
+});
+
+test('a field named password but typed as OTP, or inside a card item, is still redacted', () => {
+  const asOtp = redactResponse(item([{ id: 'password', type: 'OTP', value: FAKE_SEED }]));
+  assert.equal(asOtp.response.fields[0].value, '[REDACTED:otp]');
+  const pan = luhnNumber('400000', 16);
+  const card = redactResponse(item([{ id: 'password', value: pan }], { category: 'CREDIT_CARD' }));
+  assert.ok(!JSON.stringify(card.response).includes(pan));
+});
+
+test('lowercase and chunked base32 seeds after a keyword are redacted; ordinary prose is not', () => {
+  for (const text of [
+    'totp seed: abcdefghijklmnop',
+    'totp seed: ' + FAKE_SEED.toLowerCase(),
+    'authenticator key: abcd efgh ijkl mnop',
+    'otp secret: abcd-efgh-ijkl-mnop',
+  ]) {
+    const r = redactText(text);
+    assert.ok(r.count >= 1, text);
+    assert.ok(!/abcd[ -]?efgh|abcdefgh|ab2defgh/i.test(r.text), text);
+  }
+  for (const prose of ['seed: the quick brown fox jumps', 'otp secret: keep this safe please']) {
+    assert.equal(redactText(prose).count, 0, prose);
+  }
+  const d = decide({ toolName: 'mcp__1password__get_item', toolResponse: 'totp seed: abcdefghijklmnop' });
+  assert.equal(d.action, 'replace');
 });

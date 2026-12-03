@@ -88,10 +88,16 @@ function luhn(digits) {
   }
   return sum % 10 === 0;
 }
+// A keyword-adjacent Base32 seed. Case does not matter for an unbroken token or for evenly chunked groups (the way
+// authenticator apps show a seed). Loose mixed-case words with spaces need a digit, so ordinary prose is left alone.
 const isSeedLike = s => {
   const t = s.replace(/[\s=-]/g, '');
-  if (t.length < 16) return false;
-  return /^[A-Z2-7]+$/.test(t) || (/[2-7]/.test(t) && /^[A-Za-z2-7]+$/.test(t));
+  if (t.length < 16 || !/^[A-Za-z2-7]+$/.test(t)) return false;
+  if (/^[A-Z2-7]+$/.test(t) || /[2-7]/.test(t)) return true;
+  const parts = s.replace(/=+$/, '').trim().split(/[\s-]+/).filter(Boolean);
+  if (parts.length === 1) return true;
+  const size = parts[0].length;
+  return parts.length >= 4 && size >= 4 && parts.slice(0, -1).every(p => p.length === size) && parts[parts.length - 1].length <= size;
 };
 
 function decodeCandidates(str) {
@@ -185,6 +191,12 @@ function blank(node, kind, st, keep, depth = 0) {
   return mark(kind);
 }
 
+// True for a field object whose id, label, name or purpose is exactly "password" (and which is not typed as OTP/card/passkey).
+function isLoginPasswordField(obj) {
+  if (!lowerKeys(obj).some(([, lk]) => lk === 'value')) return false;
+  return lowerKeys(obj).some(([k, lk]) => ['id', 'label', 'name', 'purpose'].includes(lk) && typeof obj[k] === 'string' && normalizeName(obj[k]).trim() === 'password');
+}
+
 function walk(node, st, depth = 0) {
   if (depth > MAX_DEPTH) { st.hit('otp'); return mark('otp'); }
   if (node === null || node === undefined) return node;
@@ -204,6 +216,15 @@ function walk(node, st, depth = 0) {
   // A field object whose id, label, type or purpose names an OTP, card or passkey field.
   const dk = descriptorKind(node);
   if (dk && lowerKeys(node).some(([, lk]) => SENSITIVE_VALUE_KEYS.includes(lk))) return blank(node, dk, st, DESCRIPTOR_KEYS);
+  // A field that explicitly identifies itself as the login password keeps its value exactly: a password can contain
+  // text that looks like a code or a card number, and permitted username/password sign-ins must keep working.
+  if (!dk && isLoginPasswordField(node)) {
+    const kept = {};
+    for (const [k, v] of Object.entries(node)) {
+      kept[k] = ['value', 'password'].includes(normalizeName(k)) && typeof v === 'string' ? v : walk(v, st, depth + 1);
+    }
+    return kept;
+  }
   const out = {};
   for (const [k, v] of Object.entries(node)) {
     const kk = sensitiveKind(k);
