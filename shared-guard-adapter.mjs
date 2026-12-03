@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Canonical shared-guard adapter for agents whose hooks speak another dialect.
-//   node shared-guard-adapter.mjs hermes       Hermes local pre_tool_call  -> {"action":"block"} + exit 2
+//   node shared-guard-adapter.mjs hermes       Hermes local pre_tool_call  -> {"action":"block"} + exit 2 (or "approve" + exit 0)
 //   node shared-guard-adapter.mjs antigravity  Antigravity PreToolUse      -> {"decision":"deny"} + exit 2 (or "ask" + exit 0)
 //   node shared-guard-adapter.mjs grok         Grok CLI PreToolUse         -> {"decision":"deny"} + exit 2 (or "ask" + exit 0)
 //   node shared-guard-adapter.mjs gemini       Gemini CLI BeforeTool       -> {"decision":"deny"} + exit 2 / {"decision":"allow"} + exit 0 (no ask)
@@ -12,12 +12,236 @@ import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync, openSync
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
 
 const HOST = ['antigravity', 'grok', 'openclaw', 'gemini', 'copilot'].includes(process.argv[2]) ? process.argv[2] : 'hermes';
 const CRASH = 'BLOCKED: the shared safety guard failed before it could check this command, so it was refused. Nothing was run. Tell Josh the guard needs repair; do not retry, disable or bypass it.';
 const LOG_LIMIT = 512 * 1024;
 const TRIPWIRE_CONTROL_RE = /tripwire baseline or pause|guard-tripwire\.ps1\s+-(?:Accept|Init|PauseHours)/i;
-const CAN_ASK = (HOST === 'antigravity' || HOST === 'grok' || HOST === 'copilot') && process.env.HERMES_HEADLESS_NO_ASK !== '1';
+const envOn = value => /^(?:1|true|yes|on)$/i.test(String(value ?? '').trim());
+
+// Hermes may hand a call to its human-approval gate only in a positively identified interactive session.
+// Hermes passes a hook no "interactive" field, and its own session state (ACP, gateway, cron, single-query) lives in
+// contextvars the hook subprocess cannot see, so no single Hermes signal is trustworthy, and environment variables
+// are inherited by nested or box-started hermes runs. Every one of these must hold, and anything missing denies:
+//   1. HERMES_GUARD_INTERACTIVE_ASK=<nonce> (16+ chars), set only by the launcher of Josh's interactive CLI;
+//   2. an attestation file written by that launcher naming this hook's parent process (the Hermes it started) and the
+//      same nonce, so a nested or box-started hermes that merely inherited the environment is a different parent and denies;
+//   3. HERMES_INTERACTIVE=1, Hermes' own interactive-CLI flag (also set by `chat -q`, hence not enough alone);
+//   4. none of the Hermes headless markers (cron, single-query, gateway, platform, exec-ask, yolo, HERMES_HEADLESS_NO_ASK);
+//   5. approvals.mode in the active Hermes config.yaml is exactly "manual", read with a real YAML parser that refuses
+//      duplicate keys, anchors, aliases, merge keys and multiple documents (smart auto-approves, off approves everything).
+// Hard-line (non-ask) verdicts are never affected by any of this.
+const HERMES_HEADLESS_MARKERS = ['HERMES_HEADLESS_NO_ASK', 'HERMES_CRON_SESSION', 'HERMES_SINGLE_QUERY_SESSION', 'HERMES_GATEWAY_SESSION', 'HERMES_EXEC_ASK', 'HERMES_YOLO_MODE'];
+const YAML_MODE_SCRIPT = [
+  'import sys, json',
+  'try:',
+  '    import yaml',
+  'except Exception:',
+  '    print(json.dumps({"error": "PyYAML unavailable"})); sys.exit(0)',
+  'class Strict(yaml.SafeLoader):',
+  '    pass',
+  'def build(loader, node, deep=False):',
+  '    seen = set()',
+  '    for knode, _ in node.value:',
+  '        if not isinstance(knode, yaml.ScalarNode) or knode.tag == "tag:yaml.org,2002:merge":',
+  '            raise ValueError("non-scalar or merge key")',
+  '        key = loader.construct_object(knode, deep=True)',
+  '        if key in seen:',
+  '            raise ValueError("duplicate key %r" % (key,))',
+  '        seen.add(key)',
+  '    return yaml.SafeLoader.construct_mapping(loader, node, deep)',
+  'Strict.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, build)',
+  'try:',
+  '    text = sys.stdin.read()',
+  '    for ev in yaml.parse(text, Loader=yaml.SafeLoader):',
+  '        if isinstance(ev, yaml.AliasEvent) or getattr(ev, "anchor", None):',
+  '            raise ValueError("anchors and aliases are not accepted")',
+  '    docs = list(yaml.load_all(text, Loader=Strict))',
+  '    if len(docs) != 1 or not isinstance(docs[0], dict):',
+  '        raise ValueError("expected exactly one mapping document")',
+  '    appr = docs[0].get("approvals")',
+  '    mode = appr.get("mode") if isinstance(appr, dict) else None',
+  '    print(json.dumps({"mode": mode if isinstance(mode, str) else None}))',
+  'except Exception as exc:',
+  '    print(json.dumps({"error": str(exc)[:120]}))',
+].join('\n');
+
+// Returns the approvals.mode string, or null for anything missing, odd or unreadable (all of which deny).
+export function hermesApprovalsMode(env = process.env, home = os.homedir()) {
+  const dir = typeof env.HERMES_HOME === 'string' && env.HERMES_HOME.trim()
+    ? env.HERMES_HOME.trim()
+    : path.join(home, 'AppData', 'Local', 'hermes');
+  let text;
+  try { text = readFileSync(path.join(dir, 'config.yaml'), 'utf8').replace(/^\uFEFF/, ''); } catch { return null; }
+  if (text.length > 512 * 1024) return null;
+  const pythons = [env.SHARED_GUARD_YAML_PYTHON, 'python3', 'python', 'py'].filter(v => typeof v === 'string' && v.trim());
+  for (const py of pythons) {
+    const res = spawnSync(py, ['-I', '-c', YAML_MODE_SCRIPT], { input: text, encoding: 'utf8', timeout: 5000, windowsHide: true });
+    if (res.error || res.status !== 0) continue;
+    try {
+      const out = JSON.parse(res.stdout.trim().split(/\r?\n/).pop());
+      if (out && typeof out.mode === 'string' && !out.error) {
+        const mode = out.mode.trim().toLowerCase();
+        return ['manual', 'smart', 'off'].includes(mode) ? mode : null;
+      }
+      if (out && out.error && !/PyYAML unavailable/.test(out.error)) return null;
+    } catch {}
+  }
+  return null;
+}
+
+// Where the launcher keeps its run files: HERMES_HOME when set, else the standard per-user Hermes folder.
+function hermesBaseDir(env, home) {
+  const dir = typeof env.HERMES_HOME === 'string' ? env.HERMES_HOME.trim() : '';
+  return dir || path.join(home, 'AppData', 'Local', 'hermes');
+}
+
+// The launcher (the Hermes process that will spawn this hook) writes its pid and a per-process nonce. The file holds
+// either one {pid, nonce} record or {sessions: [{pid, nonce, expires_at}]} when a CLI and a gateway run together; pid
+// must be the process that spawned this hook, and the nonce must be the one that process put in our environment.
+function hermesLauncherAttests(env, home, nonce) {
+  const file = env.SHARED_GUARD_INTERACTIVE_ATTEST || path.join(hermesBaseDir(env, home), 'run', 'interactive-session.json');
+  try {
+    const doc = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
+    const records = Array.isArray(doc.sessions) ? doc.sessions : [doc];
+    return records.some(rec => {
+      if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return false;
+      if (!Number.isInteger(Number(rec.pid)) || Number(rec.pid) <= 1 || Number(rec.pid) !== process.ppid) return false;
+      if (typeof rec.nonce !== 'string' || rec.nonce !== nonce) return false;
+      if (rec.expires_at !== undefined && !(Date.parse(String(rec.expires_at)) > Date.now())) return false;
+      return true;
+    });
+  } catch {
+    return false;
+  }
+}
+
+export function hermesMayAsk(env = process.env, home = os.homedir()) {
+  const nonce = String(env.HERMES_GUARD_INTERACTIVE_ASK ?? '').trim();
+  if (!/^[A-Za-z0-9_-]{16,}$/.test(nonce) || !envOn(env.HERMES_INTERACTIVE)) return false;
+  if (HERMES_HEADLESS_MARKERS.some(name => String(env[name] ?? '').trim() !== '' && !/^(?:0|false|no|off)$/i.test(String(env[name]).trim()))) return false;
+  if (String(env.HERMES_SESSION_PLATFORM ?? '').trim()) return false;
+  if (!hermesLauncherAttests(env, home, nonce)) return false;
+  return hermesApprovalsMode(env, home) === 'manual';
+}
+
+// --- Remote asks: Josh's own Telegram DM or his own SMS number -----------------------------------------------------
+// Hermes may also ask when the session arrived over Telegram or SMS from an allowlisted private chat or number. The
+// platform and sender are NOT read from the environment or the tool arguments: Hermes puts the origin of the inbound
+// message it recorded into the hook payload (payload.extra.session_origin), and the allowlist is a file the launcher
+// writes (run/ask-allowlist.json). Both must match, together with the same nonce and parent-PID attestation the
+// terminal route uses. Anything else, including a missing, malformed or duplicate-key allowlist, denies.
+const REMOTE_ASK_PLATFORMS = new Set(['telegram', 'sms']);
+// The gateway always sets HERMES_EXEC_ASK and HERMES_GATEWAY_SESSION, so those two are expected here; cron, single-query
+// runs, yolo mode and the headless flag still deny.
+const REMOTE_BLOCKING_MARKERS = ['HERMES_HEADLESS_NO_ASK', 'HERMES_CRON_SESSION', 'HERMES_SINGLE_QUERY_SESSION', 'HERMES_YOLO_MODE'];
+
+// JSON.parse silently keeps the last of two equal keys, so a duplicate-key check needs its own pass.
+function hasDuplicateJsonKeys(text) {
+  let i = 0;
+  const ws = () => { while (i < text.length && /\s/.test(text[i])) i++; };
+  const str = () => {
+    const start = i++;
+    while (i < text.length && text[i] !== '"') i += text[i] === '\\' ? 2 : 1;
+    i++;
+    return JSON.parse(text.slice(start, i));
+  };
+  const value = () => {
+    ws();
+    if (text[i] === '{') {
+      i++;
+      const seen = new Set();
+      ws();
+      if (text[i] === '}') { i++; return false; }
+      for (;;) {
+        ws();
+        const key = str();
+        if (seen.has(key)) return true;
+        seen.add(key);
+        ws();
+        i++; // ':'
+        if (value()) return true;
+        ws();
+        if (text[i] === ',') { i++; continue; }
+        i++; // '}'
+        return false;
+      }
+    }
+    if (text[i] === '[') {
+      i++;
+      ws();
+      if (text[i] === ']') { i++; return false; }
+      for (;;) {
+        if (value()) return true;
+        ws();
+        if (text[i] === ',') { i++; continue; }
+        i++; // ']'
+        return false;
+      }
+    }
+    if (text[i] === '"') { str(); return false; }
+    while (i < text.length && !/[\s,\]}]/.test(text[i])) i++;
+    return false;
+  };
+  return value();
+}
+
+// Returns { telegram: Set, sms: Set } of exact allowed ids, or null for anything missing, unreadable or odd.
+export function readAskAllowlist(env = process.env, home = os.homedir()) {
+  const file = env.SHARED_GUARD_ASK_ALLOWLIST || path.join(hermesBaseDir(env, home), 'run', 'ask-allowlist.json');
+  try {
+    const text = readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+    if (text.length > 64 * 1024 || hasDuplicateJsonKeys(text)) return null;
+    const doc = JSON.parse(text);
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc) || doc.version !== 1) return null;
+    const out = { telegram: new Set(), sms: new Set() };
+    const known = new Set(['version', 'telegram', 'sms']);
+    if (Object.keys(doc).some(k => !known.has(k))) return null;
+    for (const [platform, listKey] of [['telegram', 'chat_ids'], ['sms', 'numbers']]) {
+      if (doc[platform] === undefined) continue;
+      const entry = doc[platform];
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some(k => k !== listKey) || !Array.isArray(entry[listKey])) return null;
+      for (const id of entry[listKey]) {
+        if (typeof id !== 'string' || !id.trim() || id.trim() !== id || id.length > 64) return null;
+        out[platform].add(id);
+      }
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+// Platform name of an allowed remote session ('telegram' | 'sms'), or '' when the session may not ask remotely.
+export function hermesRemoteAskPlatform(payload, env = process.env, home = os.homedir()) {
+  const nonce = String(env.HERMES_GUARD_INTERACTIVE_ASK ?? '').trim();
+  if (!/^[A-Za-z0-9_-]{16,}$/.test(nonce)) return '';
+  if (REMOTE_BLOCKING_MARKERS.some(name => String(env[name] ?? '').trim() !== '' && !/^(?:0|false|no|off)$/i.test(String(env[name]).trim()))) return '';
+  const extra = payload && typeof payload === 'object' ? payload.extra : null;
+  if (!extra || typeof extra !== 'object' || extra.kanban_task_id) return '';
+  const origin = extra.session_origin;
+  if (!origin || typeof origin !== 'object' || Array.isArray(origin)) return '';
+  const platform = typeof origin.platform === 'string' ? origin.platform.trim().toLowerCase() : '';
+  if (!REMOTE_ASK_PLATFORMS.has(platform)) return '';
+  if (!/^(?:dm|private)$/i.test(String(origin.chat_type ?? ''))) return '';
+  // The environment may only ever disagree and deny; it can never supply the platform.
+  const envPlatform = String(env.HERMES_SESSION_PLATFORM ?? '').trim().toLowerCase();
+  if (envPlatform && envPlatform !== platform) return '';
+  const chatId = typeof origin.chat_id === 'string' || typeof origin.chat_id === 'number' ? String(origin.chat_id) : '';
+  const userId = origin.user_id === undefined || origin.user_id === null || origin.user_id === '' ? '' : String(origin.user_id);
+  if (!chatId) return '';
+  const allow = readAskAllowlist(env, home);
+  if (!allow || !allow[platform].has(chatId) || (userId && !allow[platform].has(userId))) return '';
+  if (!hermesLauncherAttests(env, home, nonce)) return '';
+  return hermesApprovalsMode(env, home) === 'manual' ? platform : '';
+}
+
+// Which surface an ask goes to: the terminal, or a verified remote session ('telegram' or 'sms').
+let askRoute = 'terminal';
+let CAN_ASK = process.env.HERMES_HEADLESS_NO_ASK !== '1'
+  && (HOST === 'hermes' ? hermesMayAsk() : (HOST === 'antigravity' || HOST === 'grok' || HOST === 'copilot'));
 const rawLeaseTtl = Number(process.env.SHARED_GUARD_LEASE_TTL_MS);
 const MAX_LEASE_TTL_MS = 180_000;
 const LEASE_TTL_MS = Number.isFinite(rawLeaseTtl) && rawLeaseTtl > 0 ? Math.min(rawLeaseTtl, MAX_LEASE_TTL_MS) : MAX_LEASE_TTL_MS;
@@ -134,11 +358,19 @@ const refuse = (message, code = 2) => {
   process.exitCode = code;
 };
 
-const askHost = reason => {
+const askHost = (reason, ruleKey = '') => {
   receipt('ask');
-  const body = HOST === 'copilot'
-    ? { permissionDecision: 'ask', permissionDecisionReason: reason }
-    : { decision: 'ask', reason };
+  let body;
+  if (HOST === 'copilot') {
+    body = { permissionDecision: 'ask', permissionDecisionReason: reason };
+  } else if (HOST === 'hermes') {
+    body = { action: 'approve', message: reason };
+    if (typeof ruleKey === 'string' && ruleKey.trim()) {
+      body.rule_key = ruleKey.trim();
+    }
+  } else {
+    body = { decision: 'ask', reason };
+  }
   process.stdout.write(JSON.stringify(body) + '\n');
   process.exitCode = 0;
 };
@@ -153,6 +385,13 @@ const allowHost = (tag = 'allow') => {
 
 const FILE_TOOL_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|create_file|search_replace|hashline_edit|str_replace_editor|str_replace_based_edit_tool|str_replace|patch|apply_patch|append_file|file_write|write_text_file|overwrite_file|insert|create|delete_file|remove_file|move_file|rename_file|copy_file)$/i;
 
+const FILE_REMOVE_TOOL_RE = /^(?:delete_file|remove_file|move_file|rename_file)$/i;
+
+function isFileRemoveTool(name) {
+  const tool = String(name ?? '');
+  return FILE_REMOVE_TOOL_RE.test(tool.startsWith('mcp__') ? tool.split('__').at(-1) : tool);
+}
+
 function isFileWriteTool(name) {
   const tool = String(name ?? '');
   const suffix = tool.startsWith('mcp__') ? tool.split('__').at(-1) : tool;
@@ -162,7 +401,7 @@ function isFileWriteTool(name) {
 
 function inputOf(payload) {
   const call = payload.toolCall && typeof payload.toolCall === 'object' ? payload.toolCall : {};
-  return [payload.tool_input, payload.toolInput, call.args, payload.args].find(v => v && typeof v === 'object') || {};
+  return [payload.tool_input, payload.toolInput, payload.toolArgs, call.args, payload.args].find(v => v && typeof v === 'object') || {};
 }
 
 function commandOf(payload) {
@@ -349,9 +588,15 @@ function fileTargetsOf(payload) {
   }
   for (const key of ['input', 'patch', 'diff', 'patch_text', 'content']) {
     const body = input[key];
-    if (typeof body !== 'string' || !/^(?:\*\*\* (?:Begin Patch|(?:Add|Update|Delete) File:)|--- |\+\+\+ )/m.test(body)) continue;
-    for (const m of body.matchAll(/^(?:\*\*\* (?:Add|Update|Delete) File:|\*\*\* Move to:)\s*(.+?)\s*$/gm)) out.push(m[1]);
-    for (const m of body.matchAll(/^(?:---|\+\+\+) (?:[ab]\/)?(\S.*?)(?:\t.*)?$/gm)) if (m[1] !== '/dev/null') out.push(m[1]);
+    if (typeof body !== 'string') continue;
+    // Only a real apply_patch envelope or a unified-diff header pair counts, so a document that merely contains a
+    // line starting "--- " (markdown, YAML) is not read as a list of paths.
+    if (/^\*\*\* (?:Begin Patch|(?:Add|Update|Delete) File:)/m.test(body)) {
+      for (const m of body.matchAll(/^(?:\*\*\* (?:Add|Update|Delete) File:|\*\*\* Move to:)\s*(.+?)\s*$/gm)) out.push(m[1]);
+    }
+    for (const m of body.matchAll(/^--- (?:[ab]\/)?(\S.*?)(?:\t.*)?\r?\n\+\+\+ (?:[ab]\/)?(\S.*?)(?:\t.*)?$/gm)) {
+      for (const v of [m[1], m[2]]) if (v !== '/dev/null') out.push(v);
+    }
   }
   return [...new Set(out)];
 }
@@ -400,11 +645,348 @@ function resolveTargetPath(target, cwd) {
   return base ? canonicalizeWithSymlinks(path.win32.resolve(base, p)) : null;
 }
 
+// Files that carry guard state: the Hermes launcher's interactive-session attestation and the spend hold. An agent
+// may read them but never write, move or delete them, so a write by tool or by shell is refused outright.
+const GUARD_STATE_FILE_RE = /(?:^|[\\/])(?:interactive-session|ask-allowlist|spend-hold)\.json$/i;
+
+// The attestation and allowlist may be relocated by environment variable (tests, odd installs); the relocated
+// files are guard state too.
+function isStateOverridePath(norm) {
+  const lower = String(norm).replaceAll('\\', '/').toLowerCase();
+  return [process.env.SHARED_GUARD_INTERACTIVE_ATTEST, process.env.SHARED_GUARD_ASK_ALLOWLIST, process.env.SHARED_GUARD_SPEND_HOLD_PATH]
+    .some(v => {
+      if (!v) return false;
+      if (lower === String(v).replaceAll('\\', '/').toLowerCase()) return true;
+      // Write targets are canonicalized (Windows 8.3 names, symlinks); compare against the same form.
+      const resolved = resolveTargetPath(String(v), null);
+      return Boolean(resolved && lower === resolved.toLowerCase());
+    });
+}
+
+export function guardStateFileWriteReason(target) {
+  if (typeof target !== 'string' || !target) return null;
+  const norm = target.replaceAll('\\', '/').replace(/::\/?\$[a-z_]+$/i, '').replace(/(?<=[^./\s])[. ]+$/, '');
+  if (GUARD_STATE_FILE_RE.test(norm) || isStateOverridePath(norm)) {
+    return `BLOCKED: ${target} is guard state (the Hermes interactive-session attestation or the spend hold). Agents may read it but never write it; Josh changes it directly.`;
+  }
+  return null;
+}
+
+// Shell writes are found by looking at what a command WRITES TO, not at what it mentions. A redirect target, or the
+// target argument of a known writing command (tee, Set-Content, mv, cp, rm, sed -i, dd of=, curl -o, git checkout --,
+// an inline python/node/powershell snippet that writes), that names interactive-session.json or spend-hold.json is
+// refused. Wrappers (sudo, timeout, ssh, docker, bash -c ...) and $(...)/backtick/<(...) bodies are searched too.
+// Reading, echoing or quoting the name (cat, rg, git commit -m "...spend-hold.json...", echo) passes.
+//
+// KNOWN LIMIT of static checking: a filename built at run time (f=spend; echo x > $f-hold.json), a base64 or
+// otherwise encoded command, or a symlink or hard link under another name cannot be recognised from the command
+// text. These are not caught here and are not chased with more patterns; the file's own permissions and the
+// launcher/hold file ownership are the backstop.
+const STATE_WORD_RE = /(?:^|\/)(?:interactive-session|ask-allowlist|spend-hold)\.json$/i;
+const STATE_WRITE_CMD_RE = /^(?:tee|sponge|set-content|sc|add-content|ac|out-file|clear-content|new-item|ni|truncate|install|ln|mklink|set-itemproperty|rsync|scp)$/i;
+const STATE_RM_CMD_RE = /^(?:rm|del|erase|rd|rmdir|remove-item|ri|unlink|shred|rimraf|trash)$/i;
+const STATE_MV_CMD_RE = /^(?:mv|move|move-item|mi|ren|rename|rename-item|rni)$/i;
+const STATE_COPY_CMD_RE = /^(?:cp|copy|copy-item|cpi|xcopy|robocopy)$/i;
+const STATE_GIT_WRITE_SUB_RE = /^(?:rm|mv|checkout|restore|apply|clean|stash|am|switch)$/i;
+const STATE_OUT_OPT_RE = /^(?:-o|-O|--output|--output-document|-OutFile|-Destination|-Path|-FilePath|-LiteralPath|-t|--target-directory)$/i;
+const STATE_CODE_WRITE_HINT_RE = /(?:open\s*\(\s*[^,)]*,\s*(?:mode\s*=\s*)?['"][rbt]*[wax+][rwabxt+]*['"]|\.write|WriteAll\w+|AppendAll\w+|writeFile|appendFile|createWriteStream|Set-Content|Add-Content|Out-File|\bsc\s|\bunlink|\bremove|\brm\b|\brename|\breplace|\bcopy|\bmove|\btruncate|\bdump)/i;
+
+function namesGuardState(word, ctx = {}, flags = {}) {
+  return stateTargetHit(word, ctx, flags);
+}
+
+// ---- Round 5: what counts as a guard-state target ------------------------------------------------------------
+// A target hits when it is a state file (exact name, override path, or a glob/brace/8.3 pattern that could match one),
+// and, for delete / move / rename, when it is the Hermes run folder itself (or a glob that could match it). A recursive
+// delete, or any move or rename, of a PARENT of the run folder takes the folder with it, so that is refused too.
+// The path forms are canonicalised with resolveTargetPath (symlinks, Windows 8.3 names), the same as file-tool writes.
+const STATE_NAMES = ['interactive-session.json', 'ask-allowlist.json', 'spend-hold.json'];
+const RUN_DIR_TEXT_RE = /(?:^|\/)\.?hermes\/run$/i;
+const HERMES_DIR_TEXT_RE = /(?:^|\/)\.?hermes$/i;
+const lowerSlash = p => String(p).replaceAll('\\', '/').replace(/\/+/g, m => m).toLowerCase();
+
+function canonLower(p, cwd = null) {
+  const resolved = resolveTargetPath(String(p), cwd);
+  if (resolved) return resolved.toLowerCase();
+  const plain = lowerSlash(p).replace(/\/+$/, '');
+  return /^(?:[a-z]:)?\//.test(plain) ? plain : null;
+}
+
+function guardStatePathSets() {
+  const home = os.homedir().replaceAll('\\', '/');
+  const overrides = [process.env.SHARED_GUARD_INTERACTIVE_ATTEST, process.env.SHARED_GUARD_ASK_ALLOWLIST, process.env.SHARED_GUARD_SPEND_HOLD_PATH].filter(Boolean).map(String);
+  const bases = [`${home}/AppData/Local/hermes`, `${home}/.hermes`];
+  if (typeof process.env.HERMES_HOME === 'string' && process.env.HERMES_HOME.trim()) bases.unshift(process.env.HERMES_HOME.trim());
+  const dirs = new Set();
+  const files = new Set();
+  const ancestors = new Set();
+  const addDir = d => { const c = canonLower(d); if (c) dirs.add(c); };
+  for (const b of bases) addDir(`${b}/run`);
+  for (const o of overrides) {
+    const c = canonLower(o);
+    if (c) { files.add(c); dirs.add(c.replace(/\/[^/]*$/, '')); }
+    files.add(lowerSlash(o));
+  }
+  for (const d of [...dirs]) for (const n of STATE_NAMES) files.add(`${d}/${n}`);
+  for (const d of dirs) {
+    let cur = d;
+    while (/\/[^/]+$/.test(cur)) {
+      cur = cur.replace(/\/[^/]*$/, '');
+      if (cur && !/^[a-z]:$/.test(cur)) ancestors.add(cur);
+    }
+  }
+  return { dirs, files, ancestors };
+}
+
+const isGlobWord = s => /[*?\[\]{}]|(?<=[^/])~\d/.test(s);
+
+function globToRegexSource(glob) {
+  let out = '';
+  let braceDepth = 0;
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i];
+    if (ch === '*') { if (glob[i + 1] === '*') { out += '.*'; i++; } else out += '[^/]*'; }
+    else if (ch === '?') out += '[^/]';
+    else if (ch === '[') {
+      const end = glob.indexOf(']', i + 2);
+      if (end < 0) out += '\\[';
+      else { out += `[${glob.slice(i + 1, end).replace(/^!/, '^').replace(/\\/g, '\\\\')}]`; i = end; }
+    }
+    else if (ch === '{') { braceDepth++; out += '(?:'; }
+    else if (ch === '}' && braceDepth > 0) { braceDepth--; out += ')'; }
+    else if (ch === ',' && braceDepth > 0) out += '|';
+    else if (ch === '~' && /\d/.test(glob[i + 1] ?? '') && i > 0 && glob[i - 1] !== '/') { out += '[^/]*'; while (i + 1 < glob.length && glob[i + 1] !== '/') i++; }
+    else out += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+  return out;
+}
+
+function normStateWord(word) {
+  let s = String(word ?? '').trim().replace(/^["'`(]+|["'`;)]+$/g, '').replaceAll('\\', '/');
+  s = s.replace(/^\/\/[?.]\/(?:UNC\/)?/i, '');
+  s = s.replace(/::\/?\$[a-z_]+$/i, '');
+  s = s.replace(/(?<=[^./\s])[. ]+$/, '');
+  if (s.length > 1) s = s.replace(/\/+$/, '');
+  return s;
+}
+
+// flags: { dir } also hit the run folder; { anc } also hit a parent of the run folder.
+function stateTargetHit(word, ctx = {}, flags = {}) {
+  const s = normStateWord(word);
+  if (!s) return false;
+  const sets = guardStatePathSets();
+  const cands = new Set(sets.files);
+  if (flags.dir) for (const d of sets.dirs) cands.add(d);
+  if (flags.anc) for (const a of sets.ancestors) cands.add(a);
+  const cwd = ctx.cwd ?? null;
+  if (!isGlobWord(s)) {
+    if (STATE_WORD_RE.test(s)) return true;
+    const abs = canonLower(s, cwd);
+    if (abs) {
+      if (STATE_WORD_RE.test(abs) || cands.has(abs)) return true;
+      if (flags.dir && RUN_DIR_TEXT_RE.test(abs)) return true;
+      if (flags.anc && HERMES_DIR_TEXT_RE.test(abs)) return true;
+      return false;
+    }
+    // Relative path with no usable working directory: a bare run folder name could be the real one.
+    return Boolean(flags.dir && /^(?:\.\/)?run$/i.test(s));
+  }
+  const lowered = lowerSlash(s);
+  const abs = /^(?:[a-z]:)?\//i.test(lowered) || /^(?:~|\$home|%userprofile%|\$env:)/i.test(lowered) ? canonLikeGlob(lowered) : (cwd ? `${canonLower(cwd) ?? lowerSlash(cwd)}/${lowered.replace(/^\.\//, '')}` : null);
+  if (abs) {
+    const re = new RegExp(`^${globToRegexSource(abs)}$`, 'i');
+    if ([...cands].some(c => re.test(c))) return true;
+    const slash = abs.lastIndexOf('/');
+    const dirPart = slash >= 0 ? abs.slice(0, slash) : '';
+    const namePart = slash >= 0 ? abs.slice(slash + 1) : abs;
+    const nameRe = new RegExp(`^${globToRegexSource(namePart)}$`, 'i');
+    const nameHits = STATE_NAMES.some(n => nameRe.test(n)) || /^[^/]*$/.test(namePart) && false;
+    const dirRe = new RegExp(`^${globToRegexSource(dirPart)}$`, 'i');
+    const dirIsRun = isGlobWord(dirPart) ? ([...sets.dirs].some(d => dirRe.test(d)) || /hermes\/run$/i.test(dirPart)) : (sets.dirs.has(canonLower(dirPart, null) ?? '') || RUN_DIR_TEXT_RE.test(dirPart));
+    if (nameHits && dirIsRun) return true;
+    if (flags.dir && /(?:^|\/)\.?hermes\/ru[^/]*$/i.test(abs.replace(/[*?]/g, 'x')) && [...sets.dirs].some(d => re.test(d))) return true;
+    return false;
+  }
+  // Relative glob, no working directory: judge by shape (fail closed).
+  if (s.includes('/')) {
+    const re = new RegExp(`(?:^|/)${globToRegexSource(lowered.replace(/^\.\//, ''))}$`, 'i');
+    return [...cands].some(c => re.test(c)) || (flags.dir && re.test('hermes/run'));
+  }
+  const nameRe = new RegExp(`^${globToRegexSource(lowered)}$`, 'i');
+  return STATE_NAMES.some(n => nameRe.test(n)) || Boolean(flags.dir && nameRe.test('run'));
+}
+
+function canonLikeGlob(lowered) {
+  const home = os.homedir().replaceAll('\\', '/').toLowerCase();
+  return lowered
+    .replace(/^(?:~|\$home|%userprofile%|\$env:userprofile)(?=\/|$)/i, home)
+    .replace(/^(?:\$env:localappdata|%localappdata%)(?=\/|$)/i, `${home}/appdata/local`);
+}
+
+function redirectNamesGuardState(segment, ctx = {}) {
+  let quote = '';
+  for (let i = 0; i < segment.length; i++) {
+    const ch = segment[i];
+    if (quote) { if (ch === quote) quote = ''; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch !== '>') continue;
+    let j = i + 1;
+    while (segment[j] === '>' || segment[j] === '|') j++;
+    while (segment[j] === ' ' || segment[j] === '\t') j++;
+    const start = j;
+    let q = '';
+    if (segment[j] === '"' || segment[j] === "'") q = segment[j++];
+    let word = '';
+    for (; j < segment.length; j++) {
+      if (q ? segment[j] === q : /[\s;&|<>]/.test(segment[j])) break;
+      word += segment[j];
+    }
+    if (start < segment.length && namesGuardState(word, ctx)) return true;
+    i = Math.max(i, j - 1);
+  }
+  return false;
+}
+
+const isRecursiveOpt = w => /^(?:-[A-Za-z]*[rR][A-Za-z]*|--recursive|-Recurse|\/[sS])$/.test(w);
+const isFindDestroyWord = w => /^(?:rm|unlink|shred|rimraf|mv|del|rmdir)$/.test(baseName(w));
+
+function stateWriteWords(words, depth, ctx = {}) {
+  if (depth > 6 || words.length === 0) return false;
+  let i = 0;
+  while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i])) i++;
+  if (i >= words.length) return false;
+  const first = baseName(words[i]);
+  const rest = words.slice(i + 1);
+  const operands = rest.filter(w => !/^-/.test(w) && !/^\/[A-Za-z]$/.test(w));
+  const hit = (w, flags) => namesGuardState(w, ctx, flags);
+  if (/^(?:cd|pushd|chdir|set-location|sl)$/.test(first)) {
+    ctx.cwd = operands[0] && !/[$%`]|^-$/.test(operands[0]) ? (resolveTargetPath(normStateWord(operands[0]), ctx.cwd ?? null) ?? null) : null;
+    return false;
+  }
+  if (STATE_RM_CMD_RE.test(first)) {
+    const recursive = rest.some(isRecursiveOpt);
+    return operands.some(w => hit(w, { dir: true, anc: recursive }));
+  }
+  if (STATE_MV_CMD_RE.test(first)) return operands.some(w => hit(w, { dir: true, anc: true }));
+  if (first === 'find' || first === 'gfind' || first === 'fd') {
+    const stop = rest.findIndex(w => /^[-(!]/.test(w));
+    const starts = (stop < 0 ? rest : rest.slice(0, stop)).filter(Boolean);
+    const destroys = rest.includes('-delete') || rest.some((w, k) => /^-(?:exec|execdir|ok|okdir)$/.test(w) && rest.slice(k + 1).some(isFindDestroyWord)) || (first === 'fd' && rest.some(w => /^(?:-x|--exec|-X|--exec-batch)$/.test(w)));
+    if (destroys && starts.some(w => hit(w, { dir: true, anc: true }))) return true;
+    if (destroys && first !== 'fd' && ctx.cwd && starts.length === 0 && hit(ctx.cwd, { dir: true, anc: true })) return true;
+    return false;
+  }
+  if (STATE_WRITE_CMD_RE.test(first)) return rest.some(w => hit(w));
+  if (STATE_COPY_CMD_RE.test(first)) {
+    const opt = rest.findIndex(w => /^(?:-Destination|-t|--target-directory)$/i.test(w));
+    if (opt >= 0 && hit(rest[opt + 1])) return true;
+    return hit(operands[operands.length - 1]);
+  }
+  if (/^(?:sed|perl|ruby)$/.test(first) && rest.some(w => /^(?:-[A-Za-z]*i[A-Za-z]*(?:\.\w+)?|--in-place(?:=.*)?)$/.test(w))) return rest.some(w => hit(w));
+  if (first === 'dd') return rest.some(w => /^of=/.test(w) && hit(w.slice(3)));
+  if (first === 'git') {
+    const sub = operands[0];
+    return Boolean(sub && STATE_GIT_WRITE_SUB_RE.test(sub) && operands.slice(1).some(w => hit(w)));
+  }
+  if (/^(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|aria2c)$/.test(first)) {
+    return rest.some((w, k) => STATE_OUT_OPT_RE.test(w) && hit(rest[k + 1])) || rest.some(w => /^(?:-o|--output|--output-document|-OutFile|-Destination)=/.test(w) && hit(w.split('=').slice(1).join('=')));
+  }
+  if (WRAPPER_RE.test(first)) {
+    for (let k = i + 1; k < words.length && k < i + 12; k++) {
+      if (stateWriteWords(words.slice(k), depth + 1, ctx)) return true;
+      // A quoted remote or container command (ssh host "rm x") arrives as one word: read it as a command too.
+      if (/\s/.test(words[k]) && stateWriteCommand(words[k], depth + 1, ctx)) return true;
+    }
+    return false;
+  }
+  if (INTERPRETER_RE.test(first)) {
+    const codeIdx = rest.findIndex(w => /^(?:-c|-e|-r|-p|-command|-encodedcommand|--eval|\/c|\/k)$/i.test(w));
+    if (codeIdx >= 0) {
+      const code = rest.slice(codeIdx + 1).join(' ');
+      if (/^(?:bash|sh|zsh|dash|pwsh|powershell|cmd)$/.test(first) && stateWriteCommand(code, depth + 1, { ...ctx })) return true;
+      if (guardStateCodeWriteReason(code, ctx.cwd)) return true;
+    }
+  }
+  return false;
+}
+
+// Variables that hold a state path in plain sight (f=<path>; echo x > $f) are expanded before analysis.
+function expandStateVars(command) {
+  const vars = new Map();
+  const assign = /(?:^|[\s;&|(])(?:export\s+|declare\s+(?:-\w+\s+)?|set\s+)?\$?(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s;&|)]+))/g;
+  for (const m of command.matchAll(assign)) {
+    const value = m[2] ?? m[3] ?? m[4] ?? '';
+    if (value && (isStateOverridePath(lowerSlash(value)) || STATE_WORD_RE.test(lowerSlash(value)) || stateTargetHit(value, {}, { dir: true, anc: true }))) vars.set(m[1], value);
+  }
+  let out = command;
+  for (const [name, value] of vars) {
+    out = out.replace(new RegExp(`\\$\\{${name}\\}|\\$env:${name}\\b|\\$${name}\\b|%${name}%`, 'g'), () => value);
+  }
+  return out;
+}
+
+function stateWriteCommand(command, depth = 0, ctx = {}) {
+  if (typeof command !== 'string' || !command.trim() || depth > 6) return false;
+  for (const body of substitutionBodies(command)) {
+    if (stateWriteCommand(body, depth + 1, { ...ctx })) return true;
+  }
+  return splitShellSegments(command).some(seg => redirectNamesGuardState(seg, ctx) || stateWriteWords(segmentWords(seg), depth, ctx));
+}
+
+const CODE_STATE_NAME_RE = /(?:interactive-session|ask-allowlist|spend-hold)\.json/i;
+const CODE_DESTROY_HINT_RE = /(?:rmtree|\brmdir|removedirs|unlink|\brmSync|rimraf|\bos\.remove|\bos\.rename|\bos\.replace|shutil\.move|\.rename|renameSync|\.replace\s*\(\s*['"]?[A-Za-z]:?[\\/]|Remove-Item|Move-Item|Rename-Item|\bdel\b|\bdelete|trash|truncate|\bremove\s*\()/i;
+const CODE_RECURSIVE_HINT_RE = /(?:rmtree|removedirs|rmSync|rimraf|recursive|Remove-Item|-Recurse|\.rename|renameSync|shutil\.move|os\.rename|os\.replace|Move-Item|Rename-Item)/i;
+
+// Inline interpreter code (python -c, node -e) and code-string tool arguments (execute_code and the like) are read
+// the same way: code that names a state file and writes, deletes or moves, or names the run folder and deletes or
+// moves it, is refused. A run folder PARENT is refused only for a recursive delete or a move.
+export function guardStateCodeWriteReason(code, cwd = null) {
+  if (typeof code !== 'string' || !code) return null;
+  const flat = code.replace(/[\\/]+/g, '/');
+  const lower = flat.toLowerCase();
+  const sets = guardStatePathSets();
+  const mentionsState = CODE_STATE_NAME_RE.test(flat) || [...sets.files].some(f => f && lower.includes(f)) || /(?:^|[^\w])(?:spend-h|interactive-s|ask-a)[^\s'"]*\*/i.test(flat);
+  if (mentionsState && (STATE_CODE_WRITE_HINT_RE.test(code) || CODE_DESTROY_HINT_RE.test(code))) return STATE_CODE_REASON;
+  const mentionsRun = [...sets.dirs].some(d => lower.includes(d)) || /(?:^|[^\w])\.?hermes\/run(?![\w-])/i.test(flat);
+  if (mentionsRun && (CODE_DESTROY_HINT_RE.test(code) || STATE_CODE_WRITE_HINT_RE.test(code))) return STATE_CODE_REASON;
+  const mentionsAnc = [...sets.ancestors].some(a => new RegExp(`${a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w/-])`).test(lower)) || /(?:^|[^\w])\.?hermes(?![\w/-])/i.test(flat) && /AppData|\.hermes/i.test(flat);
+  if (mentionsAnc && CODE_RECURSIVE_HINT_RE.test(code) && CODE_DESTROY_HINT_RE.test(code)) return STATE_CODE_REASON;
+  return null;
+}
+
+const STATE_COMMAND_REASON = 'BLOCKED: this command writes to, deletes or moves guard state (interactive-session.json, ask-allowlist.json or spend-hold.json, or the Hermes run folder that holds them). Agents may read these files but not write, move, copy over or delete them; Josh changes them directly.';
+const STATE_CODE_REASON = 'BLOCKED: this code writes to, deletes or moves guard state (interactive-session.json, ask-allowlist.json or spend-hold.json, or the Hermes run folder that holds them). Agents may read these files but not change them; Josh changes them directly.';
+
+export function guardStateShellWriteReason(command, cwd = null) {
+  if (typeof command !== 'string') return null;
+  const expanded = expandStateVars(command);
+  const ctx = { cwd: typeof cwd === 'string' && cwd.trim() ? cwd : null };
+  if (!stateWriteCommand(expanded, 0, ctx)) return null;
+  return STATE_COMMAND_REASON;
+}
+
+// String arguments that carry code to run (execute_code and similar tools), checked as inline code.
+const CODE_ARG_KEYS = ['code', 'script', 'source', 'python', 'python_code', 'javascript', 'js', 'snippet', 'cell', 'program', 'src'];
+export function codeArgsOf(input) {
+  const out = [];
+  const visit = (obj, level) => {
+    if (!obj || typeof obj !== 'object' || level > 2) return;
+    for (const [k, v] of Object.entries(obj)) {
+      if (typeof v === 'string' && CODE_ARG_KEYS.includes(k.toLowerCase())) out.push(v);
+      else if (v && typeof v === 'object' && !Array.isArray(v) && /^(?:arguments|args|input|params|parameters)$/i.test(k)) visit(v, level + 1);
+    }
+  };
+  visit(input, 0);
+  return out;
+}
+
 function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome) {
   const abs = resolveTargetPath(target, cwd);
   if (!abs) {
     return 'BLOCKED: file-write target path could not be resolved safely. Provide a plain path.';
   }
+  const stateDeny = guardStateFileWriteReason(abs);
+  if (stateDeny) return stateDeny;
   const homeEsc = canonicalGuardHome().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (/^D:\/secrets(?:\/|$)/i.test(abs)) {
     return `BLOCKED: ${abs} is inside D:/secrets (protected secrets store). Ask Josh explicitly before modifying secrets.`;
@@ -429,9 +1011,19 @@ function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome) {
 const SHARED_CRITICAL_PATTERNS = [
   /\/AppData\/Local\/hermes\/bin\/[^/]+\.(?:py|ps1|cmd|json)$/i,
   /\/AppData\/Local\/hermes\/(?:profiles\/[^/]+\/)?config\.yaml$/i,
+  /\/AppData\/Local\/hermes\/(?:AGENTS\.md|SOUL\.md|shell-hooks-allowlist\.json|profiles\/[^/]+\/shell-hooks-allowlist\.json)$/i,
+  /\/AppData\/Local\/hermes\/run\/interactive-session\.json$/i,
+  /(?:^|\/)spend-hold\.json$/i,
+  /\/AppData\/Local\/hermes\/run\/ask-allowlist\.json$/i,
   /\/AppData\/Local\/hermes\/pc-control\/(?:.*\/)?[^/]+\.(?:ps1|py)$/i,
   /(?:^|\/)(?:watchdog|notify-josh|daily-watch)\.ps1$/i,
-  /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|gateway-guard\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|sync_delivery\.py|global-rules\.md|core\.md|working-rules\.md|skills\/[^/]+\/SKILL\.md)$/i,
+  /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|gateway-guard\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|sync_delivery\.py|sync\.sh|skills-contract\.json|sync-contract\.json|adapter-manifest\.json|check-skill-budget\.py|pin-profile\.py|refresh-manifest\.py|check-rules-freshness\.py|codex-archive-trigger\.mjs|precompact-capsule\.mjs|hermes-profile\.md|codex-subagent-rule\.md|global-rules\.md|core\.md|working-rules\.md|hooks-src\/[^/]+|skills\/[^/]+\/SKILL\.md)$/i,
+  /\/\.claude\/(?:CLAUDE\.md|MEMORY\.md|settings\.json)$/i,
+  /\/\.codex\/(?:AGENTS\.md|config\.toml|hooks\.json|hooks\/[^/]+\.(?:mjs|json))$/i,
+  /\/\.gemini\/(?:GEMINI\.md|settings\.json|config\/(?:GEMINI\.md|hooks\.json|mcp_config\.json|config\.json|hooks\/[^/]+\.(?:py|mjs)))$/i,
+  /\/\.grok\/(?:GROK\.md|config\.toml|hooks\/[^/]+\.(?:py|json))$/i,
+  /\/\.copilot\/(?:copilot-instructions\.md|settings\.json|mcp-config\.json|hooks\/[^/]+\.json)$/i,
+  /\/\.(?:agents|claude|gemini\/config)\/skills\/[^/]+\/SKILL\.md$/i,
 ];
 
 function isSharedCriticalFile(absPath) {
@@ -1073,6 +1665,282 @@ export function cliMailCalendarDecision(command, { canAsk = false, shell = 'bash
   return pendingAsk;
 }
 
+const SPEND_HOLD_READONLY_CMD_RE = /^\s*(?:git\s+(?:status|diff|log|show|grep)\b[^;|&\n]*|(?:rg|grep|findstr|select-string|get-content|cat|head|tail)\b[^;|&\n]*|(?:(?:powershell|pwsh)(?:\.exe)?\s+(?:-(?:NoProfile|NoLogo|NonInteractive|ExecutionPolicy\s+\S+|WindowStyle\s+\S+)\s+)*)?(?:&\s*)?(?:-File\s+)?["']?[^"'|;&\n]*spend-circuit-breaker\.ps1["']?(?:\s+-(?:Release|DryRun|Json))+\s*)$/i;
+const SUBAGENT_TOOL_RE = /^(?:invoke_subagent|Agent|Task|spawn_agent|collaboration\.spawn_agent|swarm|run_workflow|subagent|delegate_task|claude_run|codex_run|grok_run|antigravity_run|openclaw_run|cloud_hermes_run|hermes_ask)$/i;
+const LOCAL_LEAF_SUBAGENT_CAP = 5;
+const CLOUD_LEAF_SUBAGENT_CAP = 3;
+const PAID_HOST_RE = /https?:\/\/(?:api\.browser-use\.com|backend\.composio\.dev|api\.minimax\.io|openrouter\.ai\/api|api\.anthropic\.com\/v1\/messages|api\.openai\.com\/v1\/(?:responses|chat\/completions))/i;
+const BROWSER_USE_STOP_URL_RE = /https?:\/\/api\.browser-use\.com\/api\/v\d+\/browsers\/[A-Za-z0-9_-]+\/?(?=[\s'"`]|$)/i;
+const HTTP_CLIENT_RE = /^(?:curl|wget|http|https|xh|httpie|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|bitsadmin|certutil|aria2c|lwp-request)$/;
+const INTERPRETER_RE = /^(?:python[\d.]*|py|node|nodejs|deno|bun|ruby|perl|php|lua|uv|uvx|pipx|npx|pnpm|bash|sh|zsh|dash|pwsh|powershell|cmd)$/;
+const PAID_TOOL_NAME_RE = /^(?:bu\.py|bu|browser[-_]?use|composio)$/;
+// Wrappers run the rest of their own arguments as a command. Their options vary too much to parse, so every
+// later token is also tried as the start of a command.
+const WRAPPER_RE = /^(?:sudo|doas|time|env|command|nohup|call|start|exec|timeout|nice|ionice|chrt|stdbuf|setsid|xargs|watch|ssh|scp|docker|podman|kubectl|nerdctl|wsl|runas|su|busybox|builtin|then|do|else|&)$/;
+// Only these never run what they are given, so a paid name or URL in their arguments is just a mention.
+const MENTION_ONLY_RE = /^(?:git|echo|printf|rg|grep|egrep|fgrep|findstr|select-string|get-content|cat|type|head|tail|ls|dir|wc|sort|uniq|diff|sed|awk|write-output|write-host|test|\[|true|false|pwd|cd|stat|file|which|where|man|less|more)$/;
+
+// Quote-aware split on ; & | and newlines, so a '&' inside a quoted URL or JSON body cannot hide a paid call.
+function splitShellSegments(command) {
+  const segments = [];
+  let cur = '';
+  let quote = '';
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote) {
+      cur += ch;
+      if (ch === '\\' && quote === '"' && i + 1 < command.length) cur += command[++i];
+      else if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      cur += ch;
+    } else if (ch === ';' || ch === '&' || ch === '|' || ch === '\n' || ch === '\r') {
+      segments.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  segments.push(cur);
+  return segments.map(seg => seg.trim()).filter(Boolean);
+}
+
+function segmentWords(segment) {
+  return (segment.match(/"(?:[^"\\]|\\.)*"|'[^']*'|\S+/g) ?? []).map(w => w.replace(/^["']|["']$/g, ''));
+}
+
+const baseName = word => String(word).replace(/^.*[\\/]/, '').replace(/\.(?:exe|cmd|bat|ps1)$/i, '').toLowerCase();
+
+// Substitution bodies: $(...) and <(...) / >(...) (balanced), and `...`. They run as commands whatever surrounds them.
+function substitutionBodies(command) {
+  const bodies = [];
+  for (let i = 0; i < command.length; i++) {
+    const two = command.slice(i, i + 2);
+    if (two === '$(' || two === '<(' || two === '>(') {
+      let depth = 1;
+      let j = i + 2;
+      for (; j < command.length && depth > 0; j++) {
+        if (command[j] === '(') depth++;
+        else if (command[j] === ')') depth--;
+      }
+      bodies.push(command.slice(i + 2, depth === 0 ? j - 1 : j));
+    } else if (command[i] === '`') {
+      const end = command.indexOf('`', i + 1);
+      bodies.push(command.slice(i + 1, end < 0 ? command.length : end));
+      if (end < 0) break;
+      i = end;
+    }
+  }
+  return bodies;
+}
+
+const hasSubstitution = command => /\$\(|<\(|>\(|`/.test(command);
+
+function decodeUrlish(text) {
+  try { return decodeURIComponent(text); } catch { return text; }
+}
+
+// Expand $VAR, ${VAR} and %VAR% from assignments made earlier in the same command; report anything left unresolved.
+function expandVariables(segments) {
+  const vars = new Map();
+  const out = [];
+  for (const seg of segments) {
+    const assign = /^(?:export\s+|set\s+|\$env:)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(seg);
+    if (assign && !/\s/.test(assign[1])) {
+      const value = assign[2].trim().replace(/^["']|["']$/g, '');
+      vars.set(assign[1], value);
+      out.push(seg);
+      continue;
+    }
+    out.push(seg.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)|%([A-Za-z_][A-Za-z0-9_]*)%/g, (m, a1, a2, a3) => vars.get(a1 ?? a2 ?? a3) ?? m));
+  }
+  return out;
+}
+
+const PAID_URL_PRESENT_RE = new RegExp(PAID_HOST_RE.source, 'i');
+const UNRESOLVED_VAR_RE = /\$\{?[A-Za-z_]|%[A-Za-z_][A-Za-z0-9_]*%|\$env:/;
+
+// A verified Browser Use cleanup: PATCH /browsers/{id} with {"action":"stop"} and nothing else paid in the segment.
+function isBrowserUseStopCall(segment) {
+  const text = decodeUrlish(segment);
+  if (!BROWSER_USE_STOP_URL_RE.test(text)) return false;
+  const urls = text.match(new RegExp(PAID_HOST_RE.source, 'gi')) ?? [];
+  if (urls.length !== 1) return false;
+  if (/\$|%[A-Za-z_]/.test(text.replace(/\$\{?[A-Za-z_]*$/, ''))) return false;
+  if (!/(?:-X|--request|-Method)\s*=?\s*["']?PATCH\b/i.test(text)) return false;
+  return /["']?\\?"?action\\?"?["']?\s*:\s*["']?\\?"?stop\\?"?["']?/i.test(text) || /action=stop\b/i.test(text);
+}
+
+function isPaidWords(words, depth) {
+  if (depth > 6 || words.length === 0) return false;
+  let i = 0;
+  while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i])) i++;
+  if (i >= words.length) return false;
+  const first = baseName(words[i]);
+  const rest = words.slice(i + 1);
+  const text = words.slice(i).join(' ');
+  const decoded = decodeUrlish(text);
+  if (MENTION_ONLY_RE.test(first)) return false;
+  if (PAID_TOOL_NAME_RE.test(first)) return !rest.every(a => /^(?:-h|--help|--version|-v)$/i.test(a));
+  if (HTTP_CLIENT_RE.test(first)) {
+    if (isBrowserUseStopCall(text)) return false;
+    // A paid URL, or a URL we cannot resolve (built from a variable), is treated as paid while a hold is active.
+    return PAID_URL_PRESENT_RE.test(decoded) || UNRESOLVED_VAR_RE.test(text) || /^(?:https?:\/\/)?[^\s]*\$/.test(rest.join(' '));
+  }
+  if (WRAPPER_RE.test(first)) {
+    for (let k = i + 1; k < words.length && k < i + 12; k++) {
+      if (isPaidWords(words.slice(k), depth + 1)) return true;
+    }
+    return false;
+  }
+  if (INTERPRETER_RE.test(first)) {
+    const script = rest.find(a => !a.startsWith('-') && !/^\//.test(a) || /\.(?:py|mjs|js|ps1|sh|php|rb|pl)$/i.test(a));
+    if (script && PAID_TOOL_NAME_RE.test(baseName(script))) return true;
+    // Inline code: any command string handed to a shell is analysed as a command too.
+    if (/^(?:bash|sh|zsh|dash|pwsh|powershell|cmd)$/.test(first)) {
+      const codeIdx = rest.findIndex(a => /^(?:-c|-command|-encodedcommand|\/c|\/k)$/i.test(a));
+      if (codeIdx >= 0 && isPaidCommand(rest.slice(codeIdx + 1).join(' '), depth + 1)) return true;
+    }
+    if (PAID_URL_PRESENT_RE.test(decoded)) return !isBrowserUseStopCall(text);
+    return false;
+  }
+  // Unknown program: a paid URL in its arguments is treated as a call.
+  return PAID_URL_PRESENT_RE.test(decoded) && !isBrowserUseStopCall(text);
+}
+
+function isPaidCommand(command, depth = 0) {
+  if (typeof command !== 'string' || !command.trim() || depth > 6) return false;
+  for (const body of substitutionBodies(command)) {
+    if (isPaidCommand(body, depth + 1)) return true;
+  }
+  const segments = expandVariables(splitShellSegments(command));
+  return segments.some(seg => isPaidWords(segmentWords(seg), depth));
+}
+
+export function spendHoldPath() {
+  return process.env.SHARED_GUARD_SPEND_HOLD_PATH || path.join(os.homedir(), 'AppData', 'Local', 'hermes', 'run', 'spend-hold.json');
+}
+
+export function readActiveSpendHold(holdPath = spendHoldPath()) {
+  let raw;
+  try {
+    raw = readFileSync(holdPath, 'utf8').replace(/^\uFEFF/, '');
+  } catch (err) {
+    if (err?.code === 'ENOENT') return null;
+    return { active: true, reason: `unreadable spend-hold.json (${err?.code || 'error'})` };
+  }
+  let doc;
+  try {
+    doc = JSON.parse(raw);
+  } catch {
+    return { active: true, reason: 'invalid JSON in spend-hold.json (fail-closed)' };
+  }
+  // Only a clean boolean active:false releases the hold. Anything else (true, "true", 1, a missing key, an array,
+  // a non-object) keeps it active, so a malformed or hand-edited file can never switch the guard off.
+  if (doc && typeof doc === 'object' && !Array.isArray(doc) && doc.active === false) return null;
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return { active: true, reason: 'spend-hold.json is not a JSON object (fail-closed)' };
+  const expRaw = typeof doc.expires_at === 'string' ? doc.expires_at.trim() : '';
+  if (expRaw && doc.active === true) {
+    const expMs = Date.parse(expRaw);
+    if (Number.isFinite(expMs) && Date.now() >= expMs) return null;
+  }
+  return {
+    active: true,
+    reason: String(doc.reason || 'spend >= 100% standing cap'),
+    expires_at: expRaw || null,
+    release_cmd: typeof doc.release_cmd === 'string' ? doc.release_cmd : null,
+  };
+}
+
+export function isPaidToolOrApiCall(mcpPayload, rawTool, command) {
+  const mcpName = String(mcpPayload?.tool_name ?? '').toLowerCase();
+  if (mcpName.startsWith('mcp__')) {
+    const parts = mcpName.split('__');
+    const server = parts[1] ?? '';
+    const target = parts.slice(2).join('__');
+    if (/^(?:browser[-_]?use|composio)$/.test(server) || server.includes('composio') || server.includes('browser-use') || server.includes('browser_use')) {
+      return `MCP tool '${mcpName}'`;
+    }
+    if (server.includes('crosswalk') && !/^(?:read|list|status|whoami|who_am_i|search)$/.test(target)) {
+      return `Crosswalk paid/mutating MCP tool '${mcpName}'`;
+    }
+  }
+  // A command with a substitution is never read-only: whatever is inside runs as a command of its own.
+  if (typeof command === 'string' && command.trim() && (hasSubstitution(command) || !SPEND_HOLD_READONLY_CMD_RE.test(command))) {
+    if (isPaidCommand(command)) {
+      return 'paid tool/API shell command';
+    }
+  }
+  return null;
+}
+
+export function spendHoldDecision(mcpPayload, rawTool, command, holdPath = spendHoldPath()) {
+  const paidTarget = isPaidToolOrApiCall(mcpPayload, rawTool, command);
+  if (!paidTarget) return null;
+  const hold = readActiveSpendHold(holdPath);
+  if (!hold) return null;
+  const rel = hold.release_cmd ? ` Release: ${hold.release_cmd}` : '';
+  return `BLOCKED: ${paidTarget} refused by active spend-hold.json (${hold.reason}). Included subscriptions and local/read-only tools remain allowed.${rel}`;
+}
+
+// Best-effort check only. This hook keeps no worker lifecycle state, so it can count just what the caller
+// declares: the batch size of this call plus any active_*_subagents figure the host passes in. A single spawn
+// with no declared count looks like one worker, so this does NOT enforce a true concurrent-worker cap.
+export function subagentCapDecision(payload, rawTool, details = null) {
+  const mcpName = String(rawTool ?? '');
+  const baseTool = mcpName.startsWith('mcp__') ? mcpName.split('__').at(-1) : mcpName;
+  if (!SUBAGENT_TOOL_RE.test(baseTool)) return null;
+  const input = inputOf(payload);
+  if (/^swarm$/i.test(baseTool) && String(input.action ?? '').toLowerCase() !== 'add') return null;
+
+  const isCloud = /^cloud_hermes_run$/i.test(baseTool)
+    || (/^openclaw_run$/i.test(baseTool) && String(input.target ?? '').toLowerCase() === 'cloud')
+    || String(input.target ?? input.host ?? input.mode ?? input.location ?? '').toLowerCase() === 'cloud'
+    || input.cloud === true;
+  const cap = isCloud ? CLOUD_LEAF_SUBAGENT_CAP : LOCAL_LEAF_SUBAGENT_CAP;
+
+  // Declared sizes add up: every list is its own batch, and so is every explicit count. Concurrency-style limits
+  // describe the same workers rather than extra ones, so they only raise the total if they exceed it.
+  let declared = 0;
+  let haveDeclared = false;
+  for (const key of ['tasks', 'agents', 'workers', 'subagents']) {
+    if (Array.isArray(input[key])) { declared += input[key].length; haveDeclared = true; }
+  }
+  for (const key of ['n', 'count', 'num_agents', 'subagents']) {
+    const val = Number(input[key]);
+    if (!Array.isArray(input[key]) && Number.isFinite(val) && val > 0) { declared += val; haveDeclared = true; }
+  }
+  let limitHint = 0;
+  for (const key of ['concurrency', 'max_concurrency', 'max_concurrent', 'max_workers']) {
+    const val = Number(input[key]);
+    if (Number.isFinite(val) && val > 0) { limitHint = Math.max(limitHint, val); haveDeclared = true; }
+  }
+  const counts = haveDeclared ? [Math.max(declared, limitHint)] : [];
+  const activeField = isCloud
+    ? (input.active_cloud_subagents ?? payload.active_cloud_subagents ?? input.active_subagents ?? payload.active_subagents)
+    : (input.active_local_subagents ?? payload.active_local_subagents ?? input.active_subagents ?? payload.active_subagents);
+  const activeVal = Number(activeField);
+  const batchRequested = counts.length ? Math.max(...counts) : 1;
+  const totalRequested = Number.isFinite(activeVal) && activeVal >= 0 ? activeVal + batchRequested : batchRequested;
+
+  if (details && typeof details === 'object') {
+    Object.assign(details, {
+      tool: baseTool,
+      scope: isCloud ? 'cloud' : 'local',
+      batch: batchRequested,
+      declaredBatch: counts.length > 0,
+      active: Number.isFinite(activeVal) && activeVal >= 0 ? activeVal : null,
+      total: totalRequested,
+      cap,
+      blocked: totalRequested > cap,
+    });
+  }
+  if (totalRequested > cap) {
+    return `BLOCKED: declared subagent fan-out exceeds the cap (${totalRequested} > ${cap} ${isCloud ? 'cloud' : 'local'} leaf workers, counted from this call's declared batch size${Number.isFinite(activeVal) && activeVal >= 0 ? ' plus the declared active count' : ''}). Keep leaf fan-out <= ${cap}. This is a declared-count check, not a live worker count.`;
+  }
+  return null;
+}
+
 const isDirect = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
 if (isDirect) {
@@ -1084,19 +1952,37 @@ if (isDirect) {
       refuse('BLOCKED: malformed hook payload; the shared guard refused it.');
     } else {
       const rawTool = String(payload.tool_name ?? payload.toolCall?.name ?? payload.toolName ?? '?').replace(/^functions\./, '');
+      // A kanban worker run is never an interactive session, whatever the environment claims.
+      if (HOST === 'hermes' && payload.extra && typeof payload.extra === 'object' && payload.extra.kanban_task_id) CAN_ASK = false;
+      // A gateway session (Telegram or SMS) may ask only from an allowlisted private chat or number.
+      if (HOST === 'hermes' && !CAN_ASK && process.env.HERMES_HEADLESS_NO_ASK !== '1') {
+        const remote = hermesRemoteAskPlatform(payload);
+        if (remote) { CAN_ASK = true; askRoute = remote; }
+      }
       tool = rawTool.replace(/\s+/g, '_').slice(0, 60);
-      const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd].find(v => typeof v === 'string');
+      const cwdInput = inputOf(payload);
+      const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd, cwdInput.cwd, cwdInput.Cwd, cwdInput.workdir, cwdInput.working_directory, cwdInput.workingDirectory].find(v => typeof v === 'string');
       const command = commandOf(payload);
       const targetFiles = isFileWriteTool(rawTool) ? fileTargetsOf(payload) : [];
-      const { estopDecision } = await import('./protect-ward-flow.mjs');
+      const { estopDecision } = await import(siblingUrl('protect-ward-flow.mjs'));
       const estopDeny = estopDecision(payload);
 
       if (estopDeny) {
         refuse(estopDeny);
       } else if (!command && targetFiles.length) {
-        const { isGuardPath, canonicalGuardHome } = await import('./protect-ward-flow.mjs');
+        const { isGuardPath, canonicalGuardHome } = await import(siblingUrl('protect-ward-flow.mjs'));
         let denyReason = null;
         for (const targetFile of targetFiles) denyReason ??= fileWriteDenyReason(targetFile, cwd, isGuardPath, canonicalGuardHome);
+        // A delete, move or rename tool also may not take the Hermes run folder (or a parent of it) with it; the shell
+        // checks already refuse this, so the file tools must too.
+        if (!denyReason && isFileRemoveTool(rawTool)) {
+          for (const targetFile of targetFiles) {
+            if (stateTargetHit(targetFile, { cwd }, { dir: true, anc: true })) {
+              denyReason = `BLOCKED: ${targetFile} is, or contains, the Hermes run folder that holds guard state. Agents may not delete, move or rename it; Josh changes it directly.`;
+              break;
+            }
+          }
+        }
         if (denyReason) {
           refuse(denyReason);
         } else {
@@ -1107,38 +1993,58 @@ if (isDirect) {
         }
       } else {
         let denyReason = null;
-        let askReason = null;
+        // Every distinct approval the call needs is collected (reason -> rule key). One approval prompt can only
+        // carry one reason, so a call that needs more than one independent approval is refused, never part-approved.
+        const askRequests = new Map();
+        const operationDigest = createHash('sha256').update(`${rawTool}\0${command ?? ''}`).digest('hex').slice(0, 12);
         let allowTag = command ? 'allow' : 'allow-mcp';
         const overrideMode = CAN_ASK ? 'ask' : 'deny';
-        const applyVerdict = verdict => {
+        // The rule key names this exact operation (base key + digest of tool and command), so approving it can
+        // never stand in for a different Ward merge, protected delete or 1Password read.
+        const setAsk = (reason, ruleKey = '') => {
+          if (!askRequests.has(reason)) askRequests.set(reason, `${ruleKey || 'shared-guard:ask'}:${operationDigest}`);
+        };
+        const applyVerdict = (verdict, ruleKey = '') => {
           if (!verdict) return;
           if (typeof verdict === 'string') {
             denyReason ??= verdict;
           } else if (verdict.decision === 'ask' && CAN_ASK) {
-            askReason ??= verdict.reason;
+            setAsk(verdict.reason, ruleKey);
           } else {
             denyReason ??= verdict.reason;
           }
         };
-        const { browserGuardDecision } = await import('./browser-secret-guard.mjs');
+        const { browserGuardDecision } = await import(siblingUrl('browser-secret-guard.mjs'));
         // Check the original MCP envelope as well as each normalised shell grammar.
-        applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }));
+        applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }), 'shared-guard:browser-or-1password');
         const mcpPayload = mcpEnvelope(payload, rawTool);
+        applyVerdict(spendHoldDecision(mcpPayload, rawTool, command));
+        if (!denyReason) {
+          const capDetails = {};
+          applyVerdict(subagentCapDecision(payload, rawTool, capDetails));
+          // Log the real numbers behind a cap decision, not just the word refuse.
+          if (capDetails.blocked) {
+            receipt(`subagent-cap-block scope=${capDetails.scope} tool=${capDetails.tool} batch=${capDetails.batch}${capDetails.declaredBatch ? '' : '(undeclared)'} active=${capDetails.active ?? 'undeclared'} total=${capDetails.total} cap=${capDetails.cap}`);
+          }
+        }
+        const mcpRuleSuffix = mcpPayload.tool_name.startsWith('mcp__')
+          ? mcpPayload.tool_name.split('__').slice(1, 3).join(':').toLowerCase()
+          : 'mcp';
         // MCP policy must run even when arguments also contain command/code/script text.
         if (!denyReason && (mcpPayload.tool_name.startsWith('mcp__') || rawTool === 'list_resources' || rawTool === 'read_resource')) {
           if (mcpPayload.tool_name.startsWith('mcp__')) {
-            const { mailDecision } = await import('./mail-guard.mjs');
+            const { mailDecision } = await import(siblingUrl('mail-guard.mjs'));
             const mail = mailDecision(mcpPayload, { refused: !CAN_ASK });
             if (mail && !(HOST === 'hermes' && !mail.hard && /^mcp__outlook[-_]?local__/i.test(mcpPayload.tool_name))) {
               if (mail.hard || !CAN_ASK) denyReason = mail.message;
-              else askReason ??= mail.message;
+              else setAsk(mail.message, `shared-guard:mail:${mcpRuleSuffix}`);
             }
             if (!denyReason) {
-              const { memoryDecision } = await import('./memory-guard.mjs');
+              const { memoryDecision } = await import(siblingUrl('memory-guard.mjs'));
               const memory = memoryDecision(mcpPayload, { refused: !CAN_ASK });
               if (memory) {
                 if (!CAN_ASK) denyReason = memory.message;
-                else askReason ??= memory.message;
+                else setAsk(memory.message, `shared-guard:memory:${mcpRuleSuffix}`);
               }
             }
             if (!denyReason) {
@@ -1161,17 +2067,20 @@ if (isDirect) {
               }
               if (mcpHit.decision === 'deny') denyReason = mcpHit.reason;
               else if (mcpHit.decision === 'ask') {
-                if (CAN_ASK) askReason ??= mcpHit.reason;
+                if (CAN_ASK) setAsk(mcpHit.reason, `shared-guard:mcp:${mcpRuleSuffix}`);
                 else denyReason = mcpHit.reason;
               }
             }
           }
         }
+        // Code-string arguments (execute_code, code interpreters) are read like inline python -c.
+        for (const code of codeArgsOf(inputOf(payload))) denyReason ??= guardStateCodeWriteReason(code, cwd);
         if (command) {
-          const { protectDecision, guardFileDecision } = await import('./protect-ward-flow.mjs');
-          const { shellMailDecision } = await import('./mail-guard.mjs');
+          const { protectDecision, guardFileDecision } = await import(siblingUrl('protect-ward-flow.mjs'));
+          const { shellMailDecision } = await import(siblingUrl('mail-guard.mjs'));
           const shellMail = shellMailDecision(command);
           if (!denyReason && shellMail) denyReason = shellMail.message;
+          denyReason ??= guardStateShellWriteReason(command, cwd);
           const grammars = selectGrammars(rawTool, command, inputOf(payload));
           const mailShells = [...new Set(grammars.map(g => /powershell/i.test(g) ? 'powershell' : 'bash'))];
           for (const shell of mailShells) {
@@ -1179,31 +2088,31 @@ if (isDirect) {
             if (!cliHit) continue;
             if (cliHit.hard || cliHit.decision === 'deny') denyReason ??= cliHit.reason;
             else if (cliHit.decision === 'ask') {
-              if (CAN_ASK) askReason ??= cliHit.reason;
+              if (CAN_ASK) setAsk(cliHit.reason, 'shared-guard:cli-mail-calendar');
               else denyReason ??= cliHit.reason;
             }
             if (denyReason) break;
           }
           const needGateway = /hermes|hermes_gateway|stop-process|taskkill|kill|spps|\^|`|powershell|pwsh/i.test(command);
           const needBoundary = /12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|\bpush\b|\bgh\b|railway|supabase|\^|`|powershell|pwsh/i.test(command);
-          const { gatewayDecision } = needGateway ? await import('./gateway-guard.mjs') : { gatewayDecision: null };
-          const { assessBoundary } = needBoundary ? await import('./ward-host-hooks.mjs') : { assessBoundary: null };
+          const { gatewayDecision } = needGateway ? await import(siblingUrl('gateway-guard.mjs')) : { gatewayDecision: null };
+          const { assessBoundary } = needBoundary ? await import(siblingUrl('ward-host-hooks.mjs')) : { assessBoundary: null };
 
           for (const tool_name of grammars) {
             if (denyReason) break;
             const shaped = { hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, cwd, session_id: String(payload.session_id ?? HOST) };
             const rawShaped = JSON.stringify(shaped);
-            applyVerdict(protectDecision(rawShaped, { overrideMode }));
+            applyVerdict(protectDecision(rawShaped, { overrideMode }), 'shared-guard:protected-delete');
             if (denyReason) break;
             if (gatewayDecision) {
-              applyVerdict(gatewayDecision(rawShaped, { overrideMode }));
+              applyVerdict(gatewayDecision(rawShaped, { overrideMode }), 'shared-guard:gateway-restart');
               if (denyReason) break;
             }
             const browserHit = browserGuardDecision(rawShaped, { canAsk: CAN_ASK });
             if (browserHit) {
               if (browserHit.decision === 'deny') { denyReason = browserHit.reason; break; }
               if (browserHit.decision === 'ask') {
-                if (CAN_ASK) askReason ??= browserHit.reason;
+                if (CAN_ASK) setAsk(browserHit.reason, 'shared-guard:browser-or-1password');
                 else { denyReason = browserHit.reason; break; }
               }
             }
@@ -1216,18 +2125,22 @@ if (isDirect) {
                 );
                 break;
               }
-              askReason ??= gf.reason;
+              setAsk(gf.reason, 'shared-guard:guard-file');
             }
             if (assessBoundary) {
-              applyVerdict(assessBoundary(shaped, HOST, { overrideMode }));
+              applyVerdict(assessBoundary(shaped, HOST, { overrideMode }), 'shared-guard:ward-boundary');
               if (denyReason) break;
             }
           }
         }
         if (!denyReason && command) denyReason = shellWriteLeaseDecision(command, cwd, payload);
         if (denyReason) refuse(denyReason);
-        else if (askReason) askHost(askReason);
-        else allowHost(allowTag);
+        else if (askRequests.size > 1) {
+          refuse(`BLOCKED: this call needs ${askRequests.size} separate approvals (${[...askRequests.keys()].map(r => r.replace(/^(?:CONFIRM[^:]*|BLOCKED):\s*/, '').slice(0, 80)).join(' | ')}). One prompt cannot cover them all, so nothing was run. Split it into one call per gated action.`);
+        } else if (askRequests.size === 1) {
+          const [[askReason, askRuleKey]] = [...askRequests];
+          askHost(askReason, askRuleKey);
+        } else allowHost(allowTag);
       }
     }
   } catch (error) {

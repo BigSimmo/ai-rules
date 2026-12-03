@@ -1,6 +1,6 @@
 # Look it up, do not guess
 
-Reference for every agent. It is not rule text: the rule is the one line in `working-rules.md` ("Look up facts yourself instead of asking") and this page says how, per agent. Read only your own row. Last reviewed 22 Nov 2026; review again by 22 Dec 2026. Current tool lists per agent: `agent-estate\docs\plugin-inventory.csv`.
+Reference for every agent. It is not rule text: the rule is the one line in `working-rules.md` ("Look up facts yourself instead of asking") and this page says how, per agent. Read only your own row. Last reviewed 2 Dec 2026; review again by 2 Jan 2027. Current tool lists per agent: `agent-estate\docs\plugin-inventory.csv`.
 
 ## The method (all agents)
 
@@ -12,21 +12,21 @@ Reference for every agent. It is not rule text: the rule is the one line in `wor
 
 Where a repository has its own rule, that wins: the PsychSift repository's `D:\Repos\Database\docs\agents\context7.md` (`D:\Repos\PsychSift` is a junction to it) (version matching, sanitised queries, what never to send).
 
-## What each agent has today (22 Nov 2026)
+## What each agent has today (2 Dec 2026)
 
 | Agent | Documentation lookup | If it is missing |
 |---|---|---|
 | Claude Code | Context7 through the claude.ai connector; built-in web search and fetch | Use web fetch on the official docs |
 | Claude desktop | The same connectors, plus its browser | Same |
-| Copilot CLI | `context7` over HTTP; `microsoft-docs` plugin | Official docs |
+| Copilot CLI | `microsoft-docs` plugin and built-in web (no local `context7` in `mcp-config.json`) | Official docs |
 | Hermes local | `context7` and `deepwiki` servers | Its web route |
 | Codex | `openaiDeveloperDocs`, `microsoft-docs` plugin, built-in web | Official docs; no Context7 configured locally (a ChatGPT-hosted connector may exist; check the tools you can actually call) |
-| Grok CLI | built-in web | Official docs; no Context7 yet |
-| Antigravity | built-in browser and search | Official docs; no Context7 yet |
-| OpenClaw | its browser route (owned by lane E) | Official docs |
+| Grok CLI | `context7` HTTP MCP (`https://mcp.context7.com/mcp`) and built-in web | Official docs |
+| Antigravity | `context7` MCP (`@upstash/context7-mcp`) and built-in browser/search | Official docs |
+| OpenClaw | its browser route | Official docs |
 
 ## Adding Context7 to an agent that lacks it
 
-Context7 works best with an API key or an OAuth sign-in (higher limits; its own documentation also describes a free team space with a monthly request quota), and keyless use may be limited: check Context7's current rules. The key and sign-in are Josh's account, so an agent does not add it by itself. The steps are a request to the agent's owner lane, with the key handed over by 1Password reference, never pasted. Use the remote form (`https://mcp.context7.com/mcp`): it starts no process on the PC, so it does not add to the per-thread memory cost (Copilot CLI and Hermes already work this way; Hermes connects only when used). A new tool server also needs Josh's recorded approval and a pinned version (lane G's rule).
+Context7 works best with an API key or an OAuth sign-in (higher limits; its own documentation also describes a free team space with a monthly request quota), and keyless use may be limited: check Context7's current rules. The key and sign-in are Josh's account, so an agent does not add it by itself. Use the remote HTTP endpoint (`https://mcp.context7.com/mcp`) when adding it to a client that still lacks it: it starts no local process, so it does not add to per-thread memory cost (Hermes connects only when used). A new tool server requires Josh's recorded approval, a 1Password reference (`Agent API Keys`) rather than a pasted key, and a pinned version.
 
-Cheaper still, for agents whose tool lists are already long (Grok CLI, Antigravity): no tool server at all, but a short on-demand skill that tells the agent to fetch the library's documentation page when needed. Lane G recommends this for those two and the remote entry for Codex; the owners decide. Request: `agent-estate\lanes\requests\H-to-owners-context7-connection.md`.
+For clients whose tool lists are already large, an on-demand skill or official docs fetch can substitute when no Context7 connector is configured. Note: Claude Code, Hermes local, Grok CLI, and Antigravity already have Context7; Codex still uses `openaiDeveloperDocs` / official docs unless Josh approves a remote entry.

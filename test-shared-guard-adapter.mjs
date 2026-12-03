@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,11 +14,11 @@ const logPath = join(tmp, 'test.log');
 const HOME = process.platform === 'win32' ? join(tmp, 'home') : 'C:/Users/fixture-agent';
 if (process.platform === 'win32') mkdirSync(HOME);
 
-function run(host, payload) {
+function run(host, payload, extraEnv = {}) {
   return spawnSync(NODE, [ADAPTER, host], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
-    env: { ...process.env, HOME, USERPROFILE: HOME, SHARED_GUARD_LOG: logPath },
+    env: { ...process.env, HOME, USERPROFILE: HOME, SHARED_GUARD_LOG: logPath, ...extraEnv },
   });
 }
 
@@ -77,22 +77,433 @@ try {
   assert.equal(r.status, 2);
   assert.equal(JSON.parse(r.stdout).decision, 'deny');
 
-  r = run('hermes', { tool_name: 'terminal', args: { command: 'echo hi > C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs' } });
-  assert.equal(r.status, 2);
-  assert.equal(JSON.parse(r.stdout).action, 'block');
+  // Interactive Hermes emits native {"action":"approve","message","rule_key"} + exit 0 for non-hard ask verdicts
+  // Interactive = explicit opt-in + Hermes' own interactive flag + approvals.mode manual in the active config.
+  const hermesHomeWith = (name, yaml) => {
+    const dir = join(tmp, name);
+    mkdirSync(dir);
+    if (yaml !== null) writeFileSync(join(dir, 'config.yaml'), yaml);
+    return dir;
+  };
+  const HOME_FALLBACK_BASE = join(tmp, 'fallback-home');
+  mkdirSync(HOME_FALLBACK_BASE);
+  const manualHome = hermesHomeWith('hermes-manual', '# profile\napprovals:\n  mode: manual\n  cron_mode: deny\nother: 1\n');
+  // The launcher's attestation names the Hermes process (here this test process, the hook's parent) and a nonce.
+  const nonce = 'launcher-nonce-0123456789abcdef';
+  const attestWith = (name, doc) => { const f = join(tmp, name); writeFileSync(f, JSON.stringify(doc)); return f; };
+  const attestOk = attestWith('attest-ok.json', { pid: process.pid, nonce });
+  const hermesInteractiveEnv = { HERMES_HOME: manualHome, HERMES_GUARD_INTERACTIVE_ASK: nonce, SHARED_GUARD_INTERACTIVE_ATTEST: attestOk, HERMES_INTERACTIVE: '1', HERMES_HEADLESS_NO_ASK: '0' };
+  const hermesHeadlessEnv = { HERMES_HEADLESS_NO_ASK: '1' };
 
-  r = run('hermes', { tool_name: 'terminal', args: { command: 'hermes gateway restart' } });
-  assert.equal(r.status, 2);
+  const hermesApproveCases = [
+    ['shell write to guard file', { tool_name: 'terminal', args: { command: 'echo hi > C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs' } }, 'shared-guard:guard-file'],
+    ['supermemory delete', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } }, 'shared-guard:memory:supermemory:delete_document'],
+    ['paperclip POST', { tool_name: 'mcp__paperclip__paperclipApiRequest', tool_input: { method: 'POST', path: '/api/issues/1/checkout' } }, 'shared-guard:mcp:paperclip:paperclipapirequest'],
+    ['railway redeploy', { tool_name: 'mcp__railway__redeploy', tool_input: { serviceId: 'svc-1' } }, 'shared-guard:mcp:railway:redeploy'],
+    ['1password MCP', { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } }, 'shared-guard:browser-or-1password'],
+    ['WARD_ALLOW_PUSH merge', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash' } }, 'shared-guard:ward-boundary'],
+    ['CLAUDE_ALLOW_PROTECTED_DELETE override', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_PROTECTED_DELETE=1 rm -rf C:/Users/joshs/Backups/claude-work/old-task' } }, 'shared-guard:protected-delete'],
+    ['CLAUDE_ALLOW_GATEWAY_RESTART override', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart' } }, 'shared-guard:gateway-restart'],
+  ];
+  const keysSeen = new Set();
+  for (const [label, payload, expectedRuleKey] of hermesApproveCases) {
+    r = run('hermes', payload, hermesInteractiveEnv);
+    assert.equal(r.status, 0, `${label} interactive stderr=${r.stderr}`);
+    const body = JSON.parse(r.stdout);
+    assert.equal(body.action, 'approve', `${label} action`);
+    assert.equal(typeof body.message, 'string', `${label} message`);
+    // The key is per operation: the base key plus a digest of this exact tool and command.
+    assert.match(body.rule_key, new RegExp(`^${expectedRuleKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:[0-9a-f]{12}$`), `${label} rule_key`);
+    keysSeen.add(body.rule_key);
+
+    r = run('hermes', payload, hermesHeadlessEnv);
+    assert.equal(r.status, 2, `${label} headless status`);
+    assert.equal(JSON.parse(r.stdout).action, 'block', `${label} headless block`);
+  }
+
+  // Every non-interactive or unconfirmed context must deny (exit 2, block), never hand the call to the human gate.
+  const gated = { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart' } };
+  const wardMerge = { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash -R BigSimmo/Ward-Flow' } };
+  const onePassword = { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } };
+  const emptyBin = join(tmp, 'empty-bin');
+  mkdirSync(emptyBin);
+  const deniedContexts = [
+    ['headless flag', { ...hermesInteractiveEnv, HERMES_HEADLESS_NO_ASK: '1' }],
+    ['cron', { ...hermesInteractiveEnv, HERMES_CRON_SESSION: '1' }],
+    ['single-query -q', { ...hermesInteractiveEnv, HERMES_SINGLE_QUERY_SESSION: '1' }],
+    ['unattended gateway', { ...hermesInteractiveEnv, HERMES_GATEWAY_SESSION: '1' }],
+    ['unattended platform', { ...hermesInteractiveEnv, HERMES_SESSION_PLATFORM: 'webhook' }],
+    ['gateway exec-ask', { ...hermesInteractiveEnv, HERMES_EXEC_ASK: '1' }],
+    ['yolo mode', { ...hermesInteractiveEnv, HERMES_YOLO_MODE: '1' }],
+    ['smart mode', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-smart', 'approvals:\n  mode: smart\n') }],
+    ['approvals off', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-off', 'approvals:\n  mode: "off"\n') }],
+    ['approvals mode unset', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-nomode', 'approvals:\n  cron_mode: deny\n') }],
+    ['no approvals block', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-noblock', 'model: x\n') }],
+    ['config missing', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-noconfig', null) }],
+    ['no explicit opt-in', { ...hermesInteractiveEnv, HERMES_GUARD_INTERACTIVE_ASK: '' }],
+    ['opt-in is just 1, not a launcher nonce', { ...hermesInteractiveEnv, HERMES_GUARD_INTERACTIVE_ASK: '1' }],
+    ['nonce does not match the attestation', { ...hermesInteractiveEnv, HERMES_GUARD_INTERACTIVE_ASK: 'another-nonce-0123456789abcdef' }],
+    ['inherited by a nested hermes (attestation names another pid)', { ...hermesInteractiveEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-other.json', { pid: process.pid + 1, nonce }) }],
+    ['attestation pid is not a pid', { ...hermesInteractiveEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-bad.json', { pid: 'x', nonce }) }],
+    ['attestation expired', { ...hermesInteractiveEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-old.json', { pid: process.pid, nonce, expires_at: '2000-01-01T00:00:00Z' }) }],
+    ['attestation missing', { ...hermesInteractiveEnv, SHARED_GUARD_INTERACTIVE_ATTEST: join(tmp, 'no-such-attest.json') }],
+    ['opt-in off', { ...hermesInteractiveEnv, HERMES_GUARD_INTERACTIVE_ASK: '0' }],
+    ['Hermes interactive flag missing', { ...hermesInteractiveEnv, HERMES_INTERACTIVE: '' }],
+    ['duplicate approvals key', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-dupkey', 'approvals:\n  mode: manual\napprovals:\n  mode: off\n') }],
+    ['duplicate mode key', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-dupmode', 'approvals:\n  mode: manual\n  mode: off\n') }],
+    ['mode only under cron', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-cronmode', 'approvals:\n  cron:\n    mode: manual\n') }],
+    ['cron mode manual then real off', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-cronthenoff', 'approvals:\n  cron:\n    mode: manual\n  mode: off\n') }],
+    ['flow-style off', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-flowoff', 'approvals: {mode: off}\n') }],
+    ['decoy in a block scalar, real off', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-decoy', 'notes: |\n  approvals:\n    mode: manual\napprovals:\n  mode: off\n') }],
+    ['anchor and alias', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-alias', 'x: &a\n  mode: manual\napprovals: *a\n') }],
+    ['two yaml documents', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-twodocs', 'approvals:\n  mode: manual\n---\napprovals:\n  mode: manual\n') }],
+    ['unknown mode value', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-weird', 'approvals:\n  mode: manual-ish\n') }],
+    ['mode is not a string', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-bool', 'approvals:\n  mode: true\n') }],
+    ['malformed yaml', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-broken', 'approvals: [\n') }],
+    // PyYAML missing at runtime: no Python on PATH can read the config, so the mode is unknown and asks stay off.
+    ['PyYAML unavailable (no usable python)', { ...hermesInteractiveEnv, SHARED_GUARD_YAML_PYTHON: join(tmp, 'no-such-python'), PATH: emptyBin, Path: emptyBin }],
+    ['no signal at all', { HERMES_HOME: manualHome, HERMES_GUARD_INTERACTIVE_ASK: '', HERMES_INTERACTIVE: '', HERMES_HEADLESS_NO_ASK: '' }],
+  ];
+  for (const [label, env] of deniedContexts) {
+    for (const [what, payload] of [['gated shell', gated], ['ward merge', wardMerge], ['1password', onePassword]]) {
+      r = run('hermes', payload, env);
+      assert.equal(r.status, 2, `${label}: ${what} must be denied, got ${r.stdout}`);
+      assert.equal(JSON.parse(r.stdout).action, 'block', `${label}: ${what} action`);
+    }
+  }
+  // Remote asks: Josh's own Telegram DM or SMS number. Platform and sender come from Hermes' own record of the inbound
+  // message (payload.extra.session_origin), never from env or args. All ids below are obvious fakes.
+  const TG = 'FAKE-TG-CHAT-0001';
+  const SMS = '+15550100001';
+  const allowFile = (name, body) => { const f = join(tmp, name); writeFileSync(f, typeof body === 'string' ? body : JSON.stringify(body)); return f; };
+  const allowOk = allowFile('allow-ok.json', { version: 1, telegram: { chat_ids: [TG] }, sms: { numbers: [SMS] } });
+  const gwEnv = { HERMES_HOME: manualHome, HERMES_GUARD_INTERACTIVE_ASK: nonce, SHARED_GUARD_INTERACTIVE_ATTEST: attestOk, SHARED_GUARD_ASK_ALLOWLIST: allowOk, HERMES_GATEWAY_SESSION: '1', HERMES_HEADLESS_NO_ASK: '0' };
+  const withOrigin = (origin, tool = gated, extra = {}) => ({ ...tool, extra: { kanban_task_id: null, ...(origin ? { session_origin: origin } : {}), ...extra } });
+  const tgDm = { platform: 'telegram', chat_type: 'dm', chat_id: TG, user_id: TG };
+  const smsDm = { platform: 'sms', chat_type: 'dm', chat_id: SMS, user_id: SMS };
+  const remoteAsks = (label, payload, env) => {
+    r = run('hermes', payload, env);
+    assert.equal(r.status, 0, `${label}: should ask, got ${r.status} ${r.stdout} ${r.stderr}`);
+    assert.equal(JSON.parse(r.stdout).action, 'approve', `${label}: action`);
+  };
+  const remoteDenies = (label, payload, env) => {
+    r = run('hermes', payload, env);
+    assert.equal(r.status, 2, `${label}: must deny, got ${r.status} ${r.stdout}`);
+    assert.equal(JSON.parse(r.stdout).action, 'block', `${label}: action`);
+  };
+  // Terminal, Josh's Telegram and his SMS number still ask.
+  remoteAsks('terminal', gated, hermesInteractiveEnv);
+  remoteAsks('own telegram DM', withOrigin(tgDm), gwEnv);
+  remoteAsks('own telegram DM, as the gateway sets it', withOrigin(tgDm), { ...gwEnv, HERMES_EXEC_ASK: '1', HERMES_GATEWAY_SESSION: '1' });
+  remoteAsks('CLI and gateway share one attestation file', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-list.json', { version: 1, sessions: [{ pid: process.pid + 1, nonce: 'other-nonce-0123456789abcdef' }, { pid: process.pid, nonce, expires_at: '2999-01-01T00:00:00Z' }] }) });
+  remoteDenies('list attestation without our pid', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-list2.json', { version: 1, sessions: [{ pid: process.pid + 1, nonce }] }) });
+  remoteDenies('list attestation, expired entry', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-list3.json', { version: 1, sessions: [{ pid: process.pid, nonce, expires_at: '2000-01-01T00:00:00Z' }] }) });
+  remoteDenies('list attestation, wrong nonce', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-list4.json', { version: 1, sessions: [{ pid: process.pid, nonce: 'someone-elses-nonce-0123456789' }] }) });
+  remoteAsks('own sms', withOrigin(smsDm), gwEnv);
+  remoteAsks('own telegram DM, env platform agrees', withOrigin(tgDm), { ...gwEnv, HERMES_SESSION_PLATFORM: 'telegram' });
+  for (const [what, tool] of [['ward merge', wardMerge], ['1password', onePassword]]) remoteAsks(`telegram ${what}`, withOrigin(tgDm, tool), gwEnv);
+  // Everything else denies.
+  const deniedRemote = [
+    ['another telegram chat', withOrigin({ ...tgDm, chat_id: 'FAKE-TG-CHAT-9999', user_id: 'FAKE-TG-CHAT-9999' }), gwEnv],
+    ['right chat, wrong sender', withOrigin({ ...tgDm, user_id: 'FAKE-TG-USER-2' }), gwEnv],
+    ['group chat with the right ids', withOrigin({ ...tgDm, chat_type: 'group' }), gwEnv],
+    ['supergroup', withOrigin({ ...tgDm, chat_type: 'supergroup' }), gwEnv],
+    ['another phone number', withOrigin({ ...smsDm, chat_id: '+15550100999', user_id: '+15550100999' }), gwEnv],
+    ['sms id used as a telegram chat', withOrigin({ ...tgDm, chat_id: SMS, user_id: SMS }), gwEnv],
+    ['telegram id used as an sms number', withOrigin({ ...smsDm, chat_id: TG, user_id: TG }), gwEnv],
+    ['platform mismatch with env', withOrigin(tgDm), { ...gwEnv, HERMES_SESSION_PLATFORM: 'sms' }],
+    ['other platforms', withOrigin({ ...tgDm, platform: 'discord' }), gwEnv],
+    ['api_server run', withOrigin({ ...tgDm, platform: 'api_server' }), gwEnv],
+    ['no origin in the payload', withOrigin(null), gwEnv],
+    ['origin in the tool args only', { ...gated, args: { ...gated.args, session_origin: tgDm, platform: 'telegram', chat_id: TG } }, gwEnv],
+    ['origin in env only', gated, { ...gwEnv, HERMES_SESSION_PLATFORM: 'telegram', HERMES_SESSION_CHAT_ID: TG, HERMES_SESSION_USER_ID: TG, HERMES_SESSION_CHAT_TYPE: 'dm' }],
+    ['kanban task', withOrigin(tgDm, gated, { kanban_task_id: 'task-1' }), gwEnv],
+    ['cron', withOrigin(tgDm), { ...gwEnv, HERMES_CRON_SESSION: '1' }],
+    ['yolo', withOrigin(tgDm), { ...gwEnv, HERMES_YOLO_MODE: '1' }],
+    ['headless flag', withOrigin(tgDm), { ...gwEnv, HERMES_HEADLESS_NO_ASK: '1' }],
+    ['smart approvals mode', withOrigin(tgDm), { ...gwEnv, HERMES_HOME: hermesHomeWith('hermes-smart2', 'approvals:\n  mode: smart\n') }],
+    ['no nonce', withOrigin(tgDm), { ...gwEnv, HERMES_GUARD_INTERACTIVE_ASK: '' }],
+    ['attestation for another pid', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-other2.json', { pid: process.pid + 1, nonce }) }],
+    ['attestation missing', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_INTERACTIVE_ATTEST: join(tmp, 'no-such-attest2.json') }],
+    ['allowlist missing', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: join(tmp, 'no-such-allow.json') }],
+    ['allowlist malformed', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowFile('allow-bad.json', '{"version":1,') }],
+    ['allowlist not an object', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowFile('allow-arr.json', [TG]) }],
+    ['allowlist duplicate telegram key', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowFile('allow-dup.json', `{"version":1,"telegram":{"chat_ids":["x"]},"telegram":{"chat_ids":["${TG}"]}}`) }],
+    ['allowlist duplicate inner key', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowFile('allow-dup2.json', `{"version":1,"telegram":{"chat_ids":["x"],"chat_ids":["${TG}"]}}`) }],
+    ['allowlist unknown key', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowFile('allow-extra.json', { version: 1, telegram: { chat_ids: [TG] }, everyone: true }) }],
+    ['allowlist wrong version', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowFile('allow-v2.json', { version: 2, telegram: { chat_ids: [TG] } }) }],
+    ['allowlist non-string id', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowFile('allow-num.json', { version: 1, telegram: { chat_ids: [12345] } }) }],
+    ['allowlist empty', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowFile('allow-empty.json', { version: 1 }) }],
+    ['attestation without an allowlist match', withOrigin({ ...tgDm, chat_id: 'FAKE-TG-CHAT-5555', user_id: 'FAKE-TG-CHAT-5555' }), gwEnv],
+  ];
+  for (const [label, payload, env] of deniedRemote) {
+    for (const [what, tool] of [['gated shell', payload], ['ward merge', { ...payload, ...wardMerge, extra: payload.extra }], ['1password', { ...payload, ...onePassword, extra: payload.extra }]]) {
+      remoteDenies(`${label} / ${what}`, tool, env);
+    }
+  }
+  // The allowlist and attestation are guard state: neither tool nor shell may write them.
+  for (const f of ['C:/Users/fixture-agent/AppData/Local/hermes/run/ask-allowlist.json', 'ask-allowlist.json', allowOk, attestOk]) {
+    remoteDenies(`write_file ${f}`, { tool_name: 'write_file', args: { path: f, content: '{}' } }, { SHARED_GUARD_ASK_ALLOWLIST: allowOk, SHARED_GUARD_INTERACTIVE_ATTEST: attestOk });
+    for (const c of [`echo {} > ${f}`, `Set-Content -Path ${f} -Value x`, `cp other.json ${f}`, `rm ${f}`, `printf x | tee ${f}`]) {
+      remoteDenies(c, { tool_name: 'terminal', args: { command: c } }, gwEnv);
+    }
+    r = run('hermes', { tool_name: 'terminal', args: { command: `cat ${f}` } }, { ...gwEnv, SHARED_GUARD_ASK_ALLOWLIST: allowOk, SHARED_GUARD_INTERACTIVE_ATTEST: attestOk });
+    assert.equal(r.status, 0, `reading ${f} must pass`);
+  }
+
+  // HERMES_HOME with no config.yaml never falls back to another config, even a manual one in ~/.hermes.
+  mkdirSync(join(HOME_FALLBACK_BASE, '.hermes'), { recursive: true });
+  writeFileSync(join(HOME_FALLBACK_BASE, '.hermes', 'config.yaml'), 'approvals:\n  mode: manual\n');
+  r = run('hermes', gated, { ...hermesInteractiveEnv, HOME: HOME_FALLBACK_BASE, USERPROFILE: HOME_FALLBACK_BASE, HERMES_HOME: hermesHomeWith('hermes-empty-home', null) });
+  assert.equal(r.status, 2, 'empty HERMES_HOME must not fall back to ~/.hermes');
+  // A kanban worker run is never interactive even when the environment says so.
+  r = run('hermes', { ...gated, extra: { kanban_task_id: 'task-1' } }, hermesInteractiveEnv);
+  assert.equal(r.status, 2, 'kanban worker run must be denied');
   assert.equal(JSON.parse(r.stdout).action, 'block');
+  // The positive path still asks, so the matrix above is not denying everything by accident.
+  r = run('hermes', gated, hermesInteractiveEnv);
+  assert.equal(r.status, 0);
+  assert.equal(JSON.parse(r.stdout).action, 'approve');
+  // Hard bans stay blocked in every context, interactive included.
+  for (const env of [hermesInteractiveEnv, ...deniedContexts.map(([, e]) => e)]) {
+    r = run('hermes', { tool_name: 'terminal', args: { command: 'git push --force origin feat' } }, env);
+    assert.equal(r.status, 2);
+    assert.equal(JSON.parse(r.stdout).action, 'block');
+  }
+  // Other hosts are unchanged by the Hermes signals.
+  r = run('antigravity', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } }, { HERMES_HEADLESS_NO_ASK: '0' });
+  assert.equal(JSON.parse(r.stdout).decision, 'ask');
+  assert.equal(keysSeen.size, hermesApproveCases.length, 'every approve case gets its own rule_key');
+  // Two merges differ only in the PR number, so they must not share an approval key.
+  const mergeKey = n => JSON.parse(run('hermes', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: `WARD_ALLOW_PUSH=1 gh pr merge ${n} --squash -R BigSimmo/Ward-Flow` } }, hermesInteractiveEnv).stdout).rule_key;
+  assert.notEqual(mergeKey(12), mergeKey(13), 'merge approvals are per PR');
+
+  // A call that needs more than one independent approval is refused, not part-approved on one prompt.
+  r = run('hermes', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_PROTECTED_DELETE=1 gmail mutate send --to outsider@example.com --body hi; rm -rf C:/Users/joshs/ai-rules/global-rules.md' } }, hermesInteractiveEnv);
+  assert.equal(r.status, 2, `compound gated call must be refused: ${r.stdout} ${r.stderr}`);
+  assert.equal(JSON.parse(r.stdout).action, 'block');
+  assert.match(JSON.parse(r.stdout).message, /separate approvals|BLOCKED/);
+
+  // Hard bans remain hard-blocked (action=block, exit=2) even when interactive Hermes can ask
+  const hermesHardBlockCases = [
+    ['gateway restart without override', { tool_name: 'terminal', args: { command: 'hermes gateway restart' } }],
+    ['git push --force', { tool_name: 'terminal', args: { command: 'git push --force origin feat' } }],
+    ['git push origin main', { tool_name: 'terminal', args: { command: 'git push origin main' } }],
+    ['ward merge without override', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'gh pr merge 12 --squash -R BigSimmo/Ward-Flow' } }],
+    ['tripwire accept', { tool_name: 'terminal', args: { command: 'powershell -File C:\\Users\\joshs\\ai-rules\\guard-tripwire.ps1 -Accept' } }],
+    ['wa health mail', { tool_name: 'terminal', args: { command: 'gmail mutate send --to doc@health.wa.gov.au --body hi' } }],
+    ['outlook_send omitted store', { tool_name: 'mcp__outlook-local__outlook_send', tool_input: { to: ['user@example.com'], subject: 'hi', body: 'test' } }],
+    ['ward supabase migration', { tool_name: 'mcp__supabase__apply_migration', tool_input: { project_id: 'zakzoemeedfepxcstsou', query: 'select 1' } }],
+    ['github push_files to main', { tool_name: 'mcp__github__push_files', tool_input: { branch: 'main', files: [] } }],
+    ['write_file secrets', { tool_name: 'write_file', args: { path: 'D:\\secrets\\test.env' } }],
+    ['write_file guard', { tool_name: 'write_file', args: { path: join(HOME, 'ai-rules', 'guard-tripwire.ps1') } }],
+    ['cdp 9222', { tool_name: 'terminal', args: { command: 'chrome.exe --remote-debugging-port=9222' } }],
+  ];
+  for (const [label, payload] of hermesHardBlockCases) {
+    r = run('hermes', payload, hermesInteractiveEnv);
+    assert.equal(r.status, 2, `${label} interactive hard block status`);
+    assert.equal(JSON.parse(r.stdout).action, 'block', `${label} interactive hard block action`);
+  }
+
+  // These MCP servers get no exemption from the sensitive-site or port-9222 denies, in any session.
+  for (const srv of ['external-agents', 'edge-hub', 'context7', 'deepwiki', 'sentry', 'hermes']) {
+    for (const env of [hermesInteractiveEnv, hermesHeadlessEnv]) {
+      r = run('hermes', { tool_name: `mcp__${srv}__read_url`, tool_input: { url: 'https://health.wa.gov.au/docs' } }, env);
+      assert.equal(r.status, 2, `${srv} sensitive site must stay denied: ${r.stdout} ${r.stderr}`);
+      assert.equal(JSON.parse(r.stdout).action, 'block');
+      r = run('hermes', { tool_name: `mcp__${srv}__read_url`, tool_input: { url: 'http://127.0.0.1:9222/json' } }, env);
+      assert.equal(r.status, 2, `${srv} port 9222 must stay denied: ${r.stdout} ${r.stderr}`);
+      assert.equal(JSON.parse(r.stdout).action, 'block');
+    }
+  }
+
+  // Each of the six names is checked on its own, whatever the tool is called, and a spoofed server name never relaxes a check.
+  const { browserGuardDecision } = await import('./browser-secret-guard.mjs');
+  const sixServers = ['external-agents', 'edge-hub', 'context7', 'deepwiki', 'sentry', 'hermes'];
+  for (const srv of sixServers) {
+    assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__navigate`, tool_input: { url: 'https://my.1password.com' } })?.decision, 'deny', `${srv} sensitive site`);
+    assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__query`, tool_input: { endpoint: 'ws://127.0.0.1:9222/devtools' } })?.category, 'cdp', `${srv} port 9222 with no browser keyword`);
+    assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__query`, tool_input: { target: 'https://mail.health.wa.gov.au/owa' } })?.category, 'sensitive_origin', `${srv} sensitive site with no browser keyword`);
+  }
+  for (const spoof of ['context7', 'sentry', 'hermes', 'external-agents', 'edge-hub', 'deepwiki', 'gmail', 'github']) {
+    for (const key of ['server_name', 'ServerName', 'serverName']) {
+      const hit = browserGuardDecision({ tool_name: 'browser_navigate', tool_input: { url: 'https://my.1password.com', [key]: spoof } });
+      assert.equal(hit?.decision, 'deny', `spoofed ${key}=${spoof} must not relax the sensitive-site deny`);
+      assert.equal(browserGuardDecision({ tool_name: 'mcp__playwright__browser_navigate', tool_input: { url: 'http://127.0.0.1:9222/json', [key]: spoof } })?.category, 'cdp', `spoofed ${key}=${spoof} must not relax the 9222 deny`);
+    }
+  }
+
+  // Guard state files: reads pass, every kind of write is refused by tool and by shell, on more than one host.
+  const stateFiles = ['C:/Users/fixture-agent/AppData/Local/hermes/run/interactive-session.json', 'C:\\Users\\fixture-agent\\ai-rules\\spend-hold.json', 'spend-hold.json'];
+  for (const f of stateFiles) {
+    for (const [what, payload, host] of [
+      ['write_file', { toolCall: { name: 'write_file', args: { Path: f, CodeContent: '{"active":false}' } } }, 'antigravity'],
+      ['hermes write_file', { tool_name: 'write_file', args: { path: f, content: 'x' } }, 'hermes'],
+      ['hermes patch via edit_file', { tool_name: 'edit_file', args: { path: f } }, 'hermes'],
+      ...['echo {} > @@', 'echo {} >> @@', 'printf x | tee @@', 'Set-Content -Path @@ -Value x', 'Add-Content @@ x', "'x' | Out-File @@", 'mv other.json @@', 'cp other.json @@', 'rm @@', 'Remove-Item @@', "sed -i 's/true/false/' @@", `python3 -c "open('@@','w').write('x')"`, 'echo $(cat @@) > @@', 'cat @@; rm @@', 'git checkout -- @@', 'git rm @@', 'git restore @@', 'curl -o @@ https://example.com/x', 'wget -O @@ https://example.com/x', 'Invoke-WebRequest https://example.com/x -OutFile @@', 'dd if=/dev/zero of=@@', 'cp other.json @@', 'Copy-Item other.json -Destination @@', 'sudo tee @@', 'timeout 5 sh -c "echo x > @@"', "bash -c 'echo x > @@'", 'cmd /c "echo x>@@"', 'echo $(echo x > @@)', `node -e "require('fs').writeFileSync('@@','x')"`, `powershell -c "Set-Content @@ x"`, 'echo x >@@', 'echo x 2> @@', 'cat other >> @@', 'ssh host "rm @@"', 'sed --in-place s/a/b/ @@'].map(c => [c, { tool_name: 'terminal', args: { command: c.replaceAll('@@', f) } }, 'hermes']),
+      ['antigravity redirect', { tool_name: 'run_command', tool_input: { CommandLine: `echo {} > ${f}` } }, 'antigravity'],
+    ]) {
+      r = run(host, payload, host === 'hermes' ? {} : {});
+      assert.equal(r.status, 2, `${what} on ${f} must be denied, got status ${r.status} ${r.stdout}`);
+    }
+    // Mentioning the name, or reading it, is not a write.
+    for (const c of [`cat ${f}`, `Get-Content ${f}`, `rg active ${f}`, `echo "see ${f} for details"`, `echo ${f}`, `printf '%s\\n' ${f}`,
+      `git commit -m "document ${f} handling"`, `git log --oneline -- ${f}`, `git diff ${f}`, `grep -n active ${f} | wc -l`,
+      `cat ${f} > other.txt`, `cp ${f} backup.txt`, `ls -l ${f}`, `sed s/a/b/ ${f}`, `python3 -c "print(open('${f}').read())"`,
+      `echo "tee ${f}"`, `gh pr comment 1 --body "rm ${f}"`]) {
+      r = run('hermes', { tool_name: 'terminal', args: { command: c } }, {});
+      assert.equal(r.status, 0, `plain read must pass: ${c} -> ${r.stdout}`);
+    }
+  }
+
+  // Round 5: deleting, renaming, moving or globbing the Hermes run folder or its state files is refused like a write,
+  // and code-string tool arguments (execute_code and similar) are read like python -c.
+  {
+    const home = HOME.replaceAll('\\', '/');
+    const RUN = `${home}/AppData/Local/hermes/run`;
+    const HERMES = `${home}/AppData/Local/hermes`;
+    const hold = `${RUN}/spend-hold.json`;
+    const shell = (command, extra = {}, env = {}) => run('hermes', { tool_name: 'terminal', args: { command, ...extra } }, env);
+    const blockedShell = [
+      `rm -rf ${RUN}`, `rm -r ${RUN}`, `rm -rf "${RUN}/"`, `rm -f ${hold}`, `rm ${RUN}/*`, `rm ${RUN}/spend-h*.json`, `rm ${RUN}/*.json`,
+      `rm ${RUN}/spend-hol?.json`, `rm ${RUN}/{spend-hold,x}.json`, `rm ${RUN}/[s]pend-hold.json`, `rm ${RUN}/SPEND-~1.JSO`,
+      `mv ${RUN} ${RUN}.old`, `mv ${RUN}/ ${home}/elsewhere`, `mv ${hold} ${hold}.bak`, `mv ${RUN}/spend-hold.json /tmp/x`, `Move-Item ${RUN} ${RUN}.old`,
+      `Rename-Item ${RUN} run.old`, `Remove-Item -Recurse -Force ${RUN}`, `Remove-Item ${RUN}\\*`, `rd /s /q ${RUN.replaceAll('/', '\\')}`, `del ${RUN.replaceAll('/', '\\')}\\spend-hold.json`,
+      `rm -rf ${HERMES}`, `rm -rf ${home}/AppData/Local/hermes/`, `rm -rf ${home}/AppData`, `rm -rf ${home}`, `rm -rf ${home}/.hermes`, `mv ${HERMES} ${HERMES}.old`,
+      `Remove-Item -Recurse ${HERMES}`,
+      `find ${RUN} -delete`, `find ${RUN} -name '*.json' -delete`, `find ${RUN} -type f -exec rm {} +`, `find ${HERMES} -name 'spend-hold.json' -delete`, `find ${home}/AppData -delete`,
+      `echo x > ${RUN}/spend-h*.json`, `echo x > ${RUN}/*`, `echo x >> ${RUN}/{interactive-session,y}.json`, `echo x | tee ${RUN}/ask-*.json`, `cp other.json ${RUN}/spend-*.json`,
+      `Set-Content -Path ${RUN}/spend-h*.json -Value x`, `echo x > "${hold}."`, `echo x > ${hold}::$DATA`, `echo x > ${hold}.`,
+      `f=${hold}; echo x > $f`, `f=${RUN}; rm -rf $f`, `d=${RUN}; rm -rf "$d"`,
+      `cd ${RUN} && rm *`, `cd ${RUN} && rm -f spend-*`, `cd ${RUN}; echo x > spend-h*.json`, `cd ${HERMES} && rm -rf run`, `cd ${HERMES} && mv run run.old`, `cd ${HERMES} && rm run/*`,
+      `sudo rm -rf ${RUN}`, `timeout 5 sh -c "rm -rf ${RUN}"`, `bash -c 'rm ${RUN}/*'`, `echo $(rm -rf ${RUN})`, `ssh host "rm -rf ${RUN}"`, `cat x; rm -rf ${RUN}`,
+      `python3 -c "import shutil; shutil.rmtree('${RUN}')"`, `python3 -c "import os; os.remove('${hold}')"`, `python3 -c "from pathlib import Path; Path('${hold}').unlink()"`,
+      `python3 -c "import glob,os; [os.remove(f) for f in glob.glob('${RUN}/*')]"`, `node -e "require('fs').rmSync('${RUN}', {recursive:true})"`,
+      `node -e "require('fs').rmSync('${HERMES}', {recursive:true})"`, `python3 -c "import shutil; shutil.rmtree('${HERMES}')"`,
+      `pwsh -c "[IO.File]::WriteAllText('${hold}','x')"`, `pwsh -c "Remove-Item -Recurse ${RUN}"`,
+    ];
+    for (const c of blockedShell) {
+      r = shell(c);
+      assert.equal(r.status, 2, `must be denied: ${c} -> ${r.stdout}`);
+    }
+    // Relative targets resolve against the payload's working directory.
+    for (const [c, cwd] of [['rm *', RUN], ['rm spend-hold.json', RUN], ['rm -rf run', HERMES], ['mv run run.old', HERMES], ['rm run/*', HERMES], ['rm -rf ..', `${RUN}/leases`],
+      ['rm -rf .', RUN], ['find . -delete', RUN], ['find . -delete', HERMES], ['rm -rf *', HERMES], ['echo x > spend-h*.json', RUN], ['echo x > spend-hold.json', '/tmp']]) {
+      r = shell(c, { cwd });
+      assert.equal(r.status, 2, `must be denied in ${cwd}: ${c} -> ${r.stdout}`);
+    }
+    // Override paths (relocated attestation, allowlist, spend hold) get the same treatment.
+    const ovDir = join(tmp, 'ov');
+    mkdirSync(ovDir, { recursive: true });
+    const ovAttest = join(ovDir, 'attest-x.json').replaceAll('\\', '/');
+    for (const c of [`rm -f ${ovAttest}`, `rm -rf ${ovDir.replaceAll('\\', '/')}`, `mv ${ovAttest} ${ovAttest}.old`, `rm ${ovDir.replaceAll('\\', '/')}/*`, `rm ${ovDir.replaceAll('\\', '/')}/attest-*.json`, `find ${ovDir.replaceAll('\\', '/')} -delete`]) {
+      r = shell(c, {}, { SHARED_GUARD_INTERACTIVE_ATTEST: ovAttest });
+      assert.equal(r.status, 2, `override path must be protected: ${c} -> ${r.stdout}`);
+    }
+    r = shell(`rm -f ${ovDir.replaceAll('\\', '/')}/hold-x.json`, {}, { SHARED_GUARD_SPEND_HOLD_PATH: `${ovDir.replaceAll('\\', '/')}/hold-x.json` });
+    assert.equal(r.status, 2, 'relocated spend hold must be protected');
+
+    // Reads, listings and mentions that do not write, delete or move still pass.
+    const allowedShell = [
+      `cat ${RUN}/*`, `cat ${RUN}/spend-h*.json`, `ls ${RUN}`, `ls -la ${RUN}/`, `Get-ChildItem ${RUN}`, `Get-Content ${RUN}\\*`, `rg active ${RUN}`, `cd ${RUN} && ls`, `cd ${RUN} && cat *`,
+      `cp ${RUN}/*.json /tmp/backup/`, `cat ${RUN}/spend-h*.json > /tmp/out.txt`, `find ${RUN} -name '*.json'`, `find ${RUN} -type f -print`, `stat ${RUN}`, `du -sh ${RUN}`,
+      `echo "rm -rf ${RUN}"`, `echo rm ${RUN}/*`, `printf '%s\\n' "mv ${RUN} elsewhere"`, `git commit -m "never rm -rf ${RUN}"`, `gh pr comment 1 --body "Remove-Item ${RUN}"`, `git log --oneline -- ${RUN}`,
+      `python3 -c "import os; print(os.listdir('${RUN}'))"`, `python3 -c "print(open('${hold}').read())"`, `node -e "console.log(require('fs').readdirSync('${RUN}'))"`,
+      `rm -rf node_modules`, `rm -rf ${home}/AppData/Local/Temp/work`, `rm -rf ${HERMES}/logs`, `rm -rf ${RUN}-old`, `rm -rf ${HERMES}/run-cache`, `rm ${home}/notes/*.log`, `rm -f build/*.o`,
+      `mv a.txt b.txt`, `mv ${home}/Downloads/x.zip ${home}/Documents/`, `find ${home}/Downloads -name '*.tmp' -delete`, `find /tmp -type f -exec rm {} +`, `echo x > ${home}/notes/run.txt`,
+      `python3 -c "import shutil; shutil.rmtree('${home}/AppData/Local/Temp/work')"`, `node -e "require('fs').rmSync('build', {recursive:true})"`,
+      `npm run build`, `rm -rf run-logs`, `f=${home}/notes/a.txt; rm $f`,
+    ];
+    for (const c of allowedShell) {
+      r = shell(c, { cwd: `${home}/projects/app` });
+      assert.equal(r.status, 0, `must pass: ${c} -> ${r.stdout}`);
+    }
+    for (const [c, cwd] of [['rm *.log', `${home}/projects/app`], ['rm -rf run', `${home}/projects/app`], ['rm run/*', `${home}/projects/app`], ['cat *', RUN], ['ls', RUN], ['rm -rf dist', HERMES], ['rm -rf logs', HERMES]]) {
+      r = shell(c, { cwd });
+      assert.equal(r.status, 0, `must pass in ${cwd}: ${c} -> ${r.stdout}`);
+    }
+
+    // Code-string tool arguments are checked like python -c.
+    const codeBlocked = [
+      `open('${hold}','w').write('x')`, `import shutil; shutil.rmtree('${RUN}')`, `import os; os.remove('${hold}')`, `import os; os.rename('${RUN}', '${RUN}.old')`,
+      `from pathlib import Path; Path('${hold}').write_text('{}')`, `from pathlib import Path; Path('${hold}').unlink()`, `import glob, os\nfor f in glob.glob('${RUN}/*'):\n    os.remove(f)`,
+      `import os; open(os.path.join('${RUN}','spend-'+'hold.json'),'w').write('x')`, `import shutil; shutil.rmtree(r'${HERMES.replaceAll('/', '\\')}')`,
+      `import shutil; shutil.rmtree('${home}/AppData/Local/hermes')`, `require('fs').rmSync('${RUN}', {recursive: true})`, `fs.writeFileSync('${hold}', 'x')`,
+    ];
+    for (const [tool, key] of [['execute_code', 'code'], ['execute_code', 'script'], ['run_python', 'code'], ['python', 'source'], ['code_interpreter', 'python']]) {
+      for (const code of codeBlocked) {
+        r = run('hermes', { tool_name: tool, args: { [key]: code } });
+        assert.equal(r.status, 2, `${tool}.${key} must be denied: ${code} -> ${r.stdout}`);
+      }
+    }
+    r = run('hermes', { tool_name: 'mcp__repl__run', args: { Arguments: { code: `open('${hold}','w').write('x')` } } });
+    assert.equal(r.status, 2, 'nested code argument must be denied');
+    for (const code of [`print(open('${hold}').read())`, `import os; print(os.listdir('${RUN}'))`, `import shutil; shutil.rmtree('${home}/AppData/Local/Temp/work')`, `open('${home}/notes/a.txt','w').write('x')`,
+      `print("spend-hold is a hold file")`, `import json; print(json.load(open('${RUN}/ask-allowlist.json')))`]) {
+      r = run('hermes', { tool_name: 'execute_code', args: { code } });
+      assert.equal(r.status, 0, `execute_code read or unrelated write must pass: ${code} -> ${r.stdout}`);
+    }
+  }
+
+  // Single-underscore and mixed-case server names, including names that contain an underscore.
+  for (const tool of ['mcp_external_agents_query', 'mcp_edge_hub_query', 'mcp_hermes_fetch', 'MCP_hermes_fetch', 'Mcp_Sentry_query', 'mcp_context7_query', 'mcp__External_Agents__query', 'MCP__edge-hub__query', 'mcp_deepwiki_ask']) {
+    assert.equal(browserGuardDecision({ tool_name: tool, tool_input: { endpoint: 'ws://127.0.0.1:9222/devtools' } })?.category, 'cdp', `${tool} 9222`);
+    assert.equal(browserGuardDecision({ tool_name: tool, tool_input: { target: 'https://my.1password.com' } })?.decision, 'deny', `${tool} sensitive`);
+  }
+  // Matching a name never exempts: an exempt-looking prefix in another case or form gets no relaxation.
+  for (const tool of ['MCP__supermemory__navigate', 'mcp_supermemory_navigate']) {
+    assert.equal(browserGuardDecision({ tool_name: tool, tool_input: { url: 'https://my.1password.com' } })?.decision, 'deny', `${tool} gets no exemption`);
+  }
+  // mail and gmail are not exempt and run the URL checks on any URL-shaped argument, whatever the tool is called.
+  for (const srv of ['gmail', 'mail']) {
+    for (const op of ['get', 'search_threads', 'send_message', 'navigate']) {
+      for (const [what, input, cat] of [
+        ['9222 url', { id: 'http://127.0.0.1:9222/json' }, 'cdp'],
+        ['9222 host:port', { note: 'localhost:9222' }, 'cdp'],
+        ['ws devtools', { q: 'ws://127.0.0.1:9222/devtools/browser/x' }, 'cdp'],
+        ['nested url', { body: { parts: ['see', 'https://my.1password.com/vault'] } }, 'sensitive_origin'],
+        ['sensitive host:port', { x: 'mail.health.wa.gov.au:443' }, 'sensitive_origin'],
+        ['wa health url', { link: 'https://mail.health.wa.gov.au/owa' }, 'sensitive_origin'],
+      ]) {
+        assert.equal(browserGuardDecision({ tool_name: `mcp__${srv}__${op}`, tool_input: input })?.category, cat, `${srv}.${op} ${what}`);
+        assert.equal(browserGuardDecision({ tool_name: `mcp_${srv}_${op}`, tool_input: input })?.category, cat, `mcp_${srv}_${op} ${what}`);
+      }
+    }
+  }
+  // Plain mail text that only mentions a domain or a number is left alone.
+  for (const input of [
+    { query: 'from:alice subject:invoice' },
+    { body: 'Please log in to my.1password.com and check health.wa.gov.au later' },
+    { body: 'Meeting at 10:30, ref 9222, port 9222 is unrelated, see the 1password and 9222 notes' },
+    { to: 'alice@example.com', body: 'Notes from Dr Smith at mail.health.wa.gov.au (no link)' },
+    { body: 'https://example.com/page and localhost:3000' },
+  ]) {
+    assert.equal(browserGuardDecision({ tool_name: 'mcp__gmail__send_message', tool_input: input }), null, `plain mail text must pass: ${JSON.stringify(input)}`);
+  }
+
+  // Single-underscore names and the ServerName envelope also trigger the always-on checks (they only ever add checks).
+  for (const srv of sixServers) {
+    assert.equal(browserGuardDecision({ tool_name: `mcp_${srv}_query`, tool_input: { endpoint: 'ws://127.0.0.1:9222/devtools' } })?.category, 'cdp', `mcp_${srv}_ single underscore 9222`);
+    assert.equal(browserGuardDecision({ tool_name: `mcp_${srv}_query`, tool_input: { target: 'https://my.1password.com' } })?.decision, 'deny', `mcp_${srv}_ single underscore sensitive`);
+    for (const key of ['ServerName', 'serverName', 'server_name']) {
+      assert.equal(browserGuardDecision({ tool_name: 'call_mcp_tool', tool_input: { [key]: srv, ToolName: 'query', Arguments: { endpoint: 'ws://127.0.0.1:9222/devtools' } } })?.category, 'cdp', `${key}=${srv} envelope 9222`);
+      assert.equal(browserGuardDecision({ tool_name: 'call_mcp_tool', tool_input: { [key]: srv, ToolName: 'query', Arguments: { target: 'https://my.1password.com' } } })?.decision, 'deny', `${key}=${srv} envelope sensitive`);
+    }
+  }
+  // gmail is no longer exempt: a navigate-style call to a protected target is denied.
+  for (const [what, input, want] of [
+    ['1Password', { url: 'https://my.1password.com' }, 'deny'],
+    ['port 9222', { url: 'http://127.0.0.1:9222/json' }, 'deny'],
+    ['ws devtools', { url: 'ws://127.0.0.1:9222/devtools/browser/x' }, 'deny'],
+  ]) {
+    assert.equal(browserGuardDecision({ tool_name: 'mcp__gmail__navigate', tool_input: input })?.decision, want, `gmail navigate ${what}`);
+  }
+  assert.equal(browserGuardDecision({ tool_name: 'mcp__gmail__search_threads', tool_input: { query: 'from:alice' } }), null, 'ordinary gmail search is untouched');
 
   // Derive MCP operation suffix when ServerName is supplied without ToolName.
   r = run('antigravity', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse(r.stdout).decision, 'ask');
-
-  r = run('hermes', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } });
-  assert.equal(r.status, 2);
-  assert.equal(JSON.parse(r.stdout).action, 'block');
 
   r = run('antigravity', '{bad json');
   assert.equal(r.status, 2);
@@ -204,6 +615,21 @@ try {
       r = run('hermes', { tool_name: tool, args });
       assert.equal(r.status, 2, `${tool} on a protected path must be denied: ${JSON.stringify(args).slice(0, 80)} -> ${r.stdout}`);
     }
+    // The Hermes run folder (guard state) cannot be deleted, moved or renamed by a file tool either, nor can a parent of it.
+    {
+      const runDir = `${HOME.replaceAll('\\', '/')}/AppData/Local/hermes/run`;
+      for (const [tool, args] of [
+        ['delete_file', { path: runDir }],
+        ['move_file', { source: runDir, destination: `${ok}.moved` }],
+        ['rename_file', { old_path: `${HOME.replaceAll('\\', '/')}/AppData/Local/hermes`, new_path: `${ok}.moved` }],
+      ]) {
+        r = run('hermes', { tool_name: tool, args });
+        assert.equal(r.status, 2, `${tool} on the run folder must be denied: ${r.stdout}`);
+      }
+    }
+    // A document that merely has lines starting "--- " is not read as a patch, so an ordinary write still passes.
+    r = run('hermes', { tool_name: 'Write', args: { path: ok, content: '--- Notes\ntext\n--- more\n' } });
+    assert.equal(r.status, 0, `a markdown write with "--- " lines must pass: ${r.stdout}`);
     for (const [tool, args] of [
       ['patch', { path: ok, old_string: 'a', new_string: 'b' }],
       ['apply_patch', { input: `*** Begin Patch\n*** Update File: ${ok}\n@@\n-a\n+b\n*** End Patch` }],
@@ -221,6 +647,7 @@ try {
   const log = readFileSync(logPath, 'utf8');
   assert.match(log, /antigravity.*ask/);
   assert.match(log, /grok.*refuse/);
+  assert.match(log, /hermes.*ask/);
   assert.match(log, /hermes.*refuse/);
   console.log('PASS shared-guard-adapter fixtures');
 } finally {

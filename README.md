@@ -1,7 +1,7 @@
 # Josh's AI rules
 
-One set of working rules for every AI coding tool on this PC (Codex, Claude Code, Cursor,
-Antigravity/Gemini, Hermes, Copilot CLI, Grok CLI; OpenCode, Trae and Command Code stopped receiving rules on 14 Nov 2026), plus a short
+One set of working rules for every AI coding tool on this PC (Codex, Claude Code,
+Antigravity/Gemini, Hermes, Copilot CLI, Grok CLI; OpenCode, Trae and Command Code stopped receiving rules on 14 Nov 2026, and Cursor is not installed), plus a short
 version for chat apps.
 
 ## Start here
@@ -15,7 +15,7 @@ version for chat apps.
 | Understand the memory policy | `curated-supermemory-saving.md` (generated; loaded by most tools) |
 | See which hooks run and why | `HOOKS.md` |
 | Check everything is in step | "Checking" below (also runs daily at 08:50) |
-| Set up a chat app or Cursor's settings | `powershell -NoProfile -File C:/Users/joshs/ai-rules/copy-manual-rules.ps1 -Target chat` (or `-Target cursor`), then paste into the app's settings |
+| Set up a chat app | `powershell -NoProfile -File C:/Users/joshs/ai-rules/copy-manual-rules.ps1 -Target chat`, then paste into the app's settings |
 | Read Josh's own token-saving habits | `token-habits-cheat-sheet.md` (not loaded by any tool) |
 
 ## How it fits together
@@ -24,7 +24,7 @@ version for chat apps.
   reference, the memory policy and the approved public projection, each between `BEGIN`/`END`
   markers.
 - **`sync.sh` generates everything else** (`core.md`, `working-rules.md`,
-  `curated-supermemory-saving.md`, `cursor-user-rules.txt`) and copies it into each tool's own
+  `curated-supermemory-saving.md`) and copies it into each tool's own
   instruction file between that file's markers. Text outside the markers (each tool's own notes)
   is never touched. Never edit generated files or managed blocks directly.
 - **Codex's subagent rule** is the one exception: its short rule lives in `codex-subagent-rule.md`
@@ -46,7 +46,6 @@ version for chat apps.
 | Codex (desktop and CLI) | `~/.codex/AGENTS.md` | Core, Codex's own notes, the subagent rule and the memory policy |
 | Antigravity / Gemini | `~/.gemini/GEMINI.md` and `~/.gemini/config/GEMINI.md` | The `collaboration-policy` skill holds `working-rules.md` on demand |
 | Hermes | `~/AppData/Local/hermes/SOUL.md` | Core, memory policy and the pinned `hermes-profile.md` block |
-| Cursor | `~/.cursor/rules/*.mdc`; GUI User Rules need a manual paste of `cursor-user-rules.txt` | |
 | Copilot CLI, Grok CLI | Their own global files (listed in `sync-contract.json`) | Core only (Grok also gets the memory policy) |
 | OpenCode, Trae, Command Code | None | Retired on 14 Nov 2026: no longer synced, tracked or checked |
 | Chat apps (Claude, ChatGPT, Gemini on web or phone) | `chat-preferences.md`, pasted into settings | |
@@ -58,9 +57,10 @@ keep what they loaded.
 
 ## Changing a rule
 
-Josh can say "Make this a standing rule for all my AI chats: …" (or name a project or tool for a
-narrower rule). That request authorises the edit and the sync; agents ask only if the scope or
-consequences are unclear.
+Rule text and hard-line guards in `ai-rules` change only with Josh's recorded approval (Amendment 12; see `RULES-ROLLOUT.md`):
+- **Explicit rule requests (Lane 1):** When Josh says `"Make this a standing rule for all my AI chats: …"` (or names a project or tool for a non-guard preference/rule), that request authorizes drafting the edit to `global-rules.md` and opening a PR; agents ask first if scope or consequences are unclear and never self-merge `ai-rules` rule-text PRs.
+- **Unrequested / captured proposals (`ai-rules/proposals/`):** Wait for Josh's single recorded approval on the exact PR or diff before merge and fanout (`release-rules.ps1 -Apply -ExpectedRevision <SHA>` or `sync.sh` + `--check`).
+- **Hard-line guards & permissions (Lane 2):** Require Josh's exact words in the acting chat (plus signed guard token / `guard-tripwire` acceptance). Routine upkeep (`Lane 0`) that changes no rule meaning needs no PR.
 
 1. Work on a branch or worktree of this repository; the commit is the backup. Run
    `sync.sh --check` first: installed copies that say `same` are recoverable from Git; back up any

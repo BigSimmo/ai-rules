@@ -32,6 +32,8 @@ HISTORY = re.compile(r'\b(was|were|formerly|previously|retired|no longer|deleted
 ONEDRIVE_SAVE = re.compile(r'onedrive', re.I)
 SAVE_WORD = re.compile(r'\b(save|saves|write|writes|store|stores|put|output|outputs|place|drop|working files?|scratch|log|logs)\b', re.I)
 NEGATION = re.compile(r"\b(not|never|don't|do not|out of|avoid|stop|instead of|rather than|keep[^.]* out|no )\b", re.I)
+READ_ONLY_ONEDRIVE = re.compile(r'\b(?:read[- ]?only|read from|reading from|reads from|check|inspect|search|audit|backup|mirror)\b', re.I)
+WRITE_VERB = re.compile(r'\b(save|saves|write|writes|store|stores|put|output|outputs|place|drop)\b', re.I)
 
 STATUS_CLAIM = re.compile(r'\b(currently|as at|is running|is live|is enabled|is down|now (?:runs|uses))\b', re.I)
 LIVE_POINTER = re.compile(r'status\.ps1|--status|status command|live status', re.I)
@@ -50,7 +52,7 @@ def is_placeholder(p):
 
 MAPS = []  # (normalised prefix, replacement) pairs from --map
 
-HOME_DOTDIRS = ('.claude/', '.codex/', '.gemini/', '.grok/', '.copilot/', '.config/', '.agents/')
+HOME_DOTDIRS = ('.claude/', '.codex/', '.gemini/', '.grok/', '.copilot/', '.config/', '.agents/', 'AppData/', 'appdata/')
 
 
 def apply_maps(p):
@@ -64,9 +66,10 @@ def apply_maps(p):
 
 def exists(p, base):
     p = apply_maps(p)
+    norm = p.replace('\\', '/')
     if os.sep == '/':
-        p = p.replace('\\', '/')
-    if p.replace('\\', '/').startswith(HOME_DOTDIRS) and (Path.home() / p).exists():
+        p = norm
+    if any(norm.lower().startswith(d.lower()) for d in HOME_DOTDIRS) and (Path.home() / norm).exists():
         return True
     p = os.path.expandvars(os.path.expanduser(p.replace('/', os.sep)))
     q = Path(p)
@@ -131,7 +134,7 @@ def scan(doc, base, onedrive, repo_root, status=False, stale=()):
                 ok = exists(ref, base)
             if not ok:
                 findings.append((n, 'dead-' + kind, ref, line.strip()[:140]))
-        if onedrive and ONEDRIVE_SAVE.search(line) and SAVE_WORD.search(line) and not NEGATION.search(line):
+        if onedrive and ONEDRIVE_SAVE.search(line) and SAVE_WORD.search(line) and not NEGATION.search(line) and not (READ_ONLY_ONEDRIVE.search(line) and not WRITE_VERB.search(line)):
             findings.append((n, 'onedrive-save', '', line.strip()[:140]))
         low = line.lower()
         for phrase, why in stale:

@@ -73,14 +73,14 @@ Smaller supported models remain eligible where existing evidence establishes ade
 capability and a decisive check; do not create extra trial runs merely to select one.
 The default model below is Sol 6.2. Existing task-based reasoning requirements still govern:
 
-| Subtask | Model class | Starting effort |
+| Subtask | Model tier | Starting effort |
 | --- | --- | --- |
-| Exact inventory or deterministic reversible transformation with a decisive check | Sol 6.2 | Low |
-| Bounded analysis or mechanical work with several constraints | Sol 6.2 | Medium |
-| Settled implementation or ordinary debugging | Sol 6.2 | Medium |
-| Difficult debugging, coupled implementation or substantive independent review | Sol 6.2 | High |
-| Ambiguous consequential design, difficult safety judgement or interacting system constraints | Sol 6.2; Astra only under the necessity rule above | High |
-| Specific demonstrated need for deeper reasoning, or an explicit applicable requirement | Adequately capable model | Extra high |
+| Exact inventory or deterministic reversible transformation with a decisive check | Lightweight (e.g. `gpt-6-luna`, if live tool confirms) or Workhorse (`gpt-6.2-sol`) | Low |
+| Bounded analysis or mechanical work with several constraints | Workhorse (currently `gpt-6.2-sol`) | Medium |
+| Settled implementation or ordinary debugging | Workhorse (currently `gpt-6.2-sol`) | Medium |
+| Difficult debugging, coupled implementation or substantive independent review | Workhorse (currently `gpt-6.2-sol`) | High |
+| Ambiguous consequential design, difficult safety judgement or interacting system constraints | Workhorse by default; Frontier (`gpt-6.2-astra`) only under the necessity rule above | High |
+| Specific demonstrated need for deeper reasoning, or an explicit applicable requirement | Adequately capable tier | Extra high |
 
 Effort and model are independent. A stronger model can use low effort on a bounded task; a
 smaller model can need medium effort. Do not raise both automatically. Simple reviews can be
@@ -93,12 +93,11 @@ select them just because it is a final review, large project or important task. 
 with sufficient capability when risk warrants it: no compulsory cheap-model trial or escalation ladder.
 
 **Capability discovery.** Read the active subagent tool's supported model IDs, effort values and
-fork controls before dispatch. Do not use another tool's lineup as proof of availability.
-At installation, `gpt-6-luna`, `gpt-6-sol` and `gpt-6-astra` were candidate small, workhorse and
-frontier routes; `gpt-5.6-sol` and `gpt-5.6-terra` were other supported alternatives. This is a
-dated role mapping from tool descriptions, not a price/performance benchmark, permanent allowlist
-or instruction to pick the newest version. `gpt-5.6-luna` was not supported by this subagent tool.
-Check again in the actual session and use prior comparable evidence where available.
+fork controls before dispatch; never rely on another tool's lineup or hardcoded historical IDs as
+proof of availability. Map the live options into **Lightweight**, **Workhorse** (currently
+`gpt-6.2-sol`), and **Frontier** (currently `gpt-6.2-astra`) tiers dynamically under the
+necessity and independent-effort rules above. Check again in each session and use prior comparable
+evidence where available.
 
 **Tie-breaker.** Prefer relevant evidence from comparable tasks, counting failures and rework.
 Without such evidence, use Sol 6.2 at the task-appropriate effort in the table above. A smaller
