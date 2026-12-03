@@ -70,6 +70,7 @@ assert.ok(agyOut.injectSteps?.[0]?.systemMessage?.systemMessage?.includes('<pape
 const claudeOut = await handleEvent('claude', JSON.stringify({ prompt: 'Delegate this to openclaw-local' }));
 assert.equal(claudeOut.hookSpecificOutput?.hookEventName, 'UserPromptSubmit');
 assert.ok(claudeOut.hookSpecificOutput?.additionalContext?.includes('paperclip-handoff.mjs'));
+assert.match(claudeOut.hookSpecificOutput.additionalContext, /Paperclip schedules the assignment wake/);
 
 const claudeSkip = await handleEvent('claude', JSON.stringify({ prompt: 'Fix README typo' }));
 assert.deepEqual(claudeSkip, { continue: true, suppressOutput: true });
@@ -107,6 +108,10 @@ const cases = [
   ['Fix the bug and ask Codex to review the diff, but no delegation', false],
   ['The example says to fix the bug and ask Codex to review the diff', false],
   ['Review the example where users fix the bug and ask Codex to review the diff', false],
+  ['Review the policy so the team can fix the bug and ask Codex to review the diff', false],
+  ['Fix the bug before lunch and ask Codex to review the diff', true],
+  ['Review the example where users fix the bug before lunch and ask Codex to review it', false],
+  ['Review the instructions before the team can fix the bug and ask Codex to review it', false],
   ['Fix the bug and explain the example "ask Codex to review the diff"', false],
   ['Fix the bug and ask Codex to review the diff. <private>SYNTHETIC_MARKER</private>', false],
   ['Do not ask Codex for independent review. Ask Claude instead.', true],

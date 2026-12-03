@@ -24,7 +24,9 @@ const RE = {
   havePeerAct: new RegExp(REQUEST + String.raw`have\s+` + AGENT + String.raw`\s+(?:review|check|audit|investigate|debug|fix|implement|handle|run|test|verify|look\s+at|take\s+(?:a\s+look|over)|work\s+on|draft|write|build|deploy|inspect|triage|do|help)\b`, 'i'),
   workRequest: new RegExp(REQUEST + String.raw`(?:add|check|debug|edit|fix|implement|investigate|review|run|test|update|verify|write)\b`, 'i'),
   andBoundary: /(?:,\s*|\s)and\s+/i,
-  embeddedClause: /\b(?:after|because|before|how|if|that\s+(?:asks?|mentions?|says?)|until|when|where|whether|while|who|why)\b/i,
+  // A trailing time reference is a modifier of the first instruction.
+  timeReference: /\b(?:before|after)\s+(?:(?:the|our|my)\s+)?[a-z]+\s*$/i,
+  embeddedClause: /\b(?:after|because|before|how|if|so|that\s+(?:asks?|mentions?|says?)|until|when|where|whether|while|who|why)\b/i,
   multiAgentCue: new RegExp(REQUEST + String.raw`(?:(?:get|seek|request|arrange)\s+(?:(?:a|an)\s+)?(?:second\s+opinion|independent\s+review)\b|(?:run|use|dispatch|spawn)\s+(?:parallel\s+|multiple\s+)(?:sub)?agents?\b|(?:track|checkpoint|resume)\b[^.!?\n]{0,80}\b(?:multi[- ]sessions?|across\s+sessions|later)\b|keep\b[^.!?\n]{0,60}\b(?:alive|open)\s+across\s+sessions\b|(?:i(?:'m|\s+am)\s+stuck\s+and\s+)?(?:need|want)\s+help\s+from\s+(?:another|other)\s+agents?\b)`, 'i'),
 };
 
@@ -84,7 +86,7 @@ export function evaluateRouting(text, meta = {}) {
       const parts = clause.split(RE.andBoundary);
       for (let index = 1; index < parts.length; index += 1) {
         const followUp = parts[index];
-        if (RE.embeddedClause.test(parts[index - 1]) || RE.negation.test(followUp)) break;
+        if (RE.embeddedClause.test(parts[index - 1].replace(RE.timeReference, '')) || RE.negation.test(followUp)) break;
         if (RE.peerDelegation.test(followUp) || RE.havePeerAct.test(followUp)) {
           return { trigger: true, reason: 'trigger:peer_delegation' };
         }
@@ -100,7 +102,7 @@ export function buildRoutingDirective(reason) {
     `<paperclip-routing v="1" reason="${reason}">`,
     'Advisory only. Keep any Paperclip action within the request and existing authority. Use it for an explicit request, a meaningful handoff to a peer with relevant capability or access, useful independent work, or a task that needs resuming across sessions. Honour a no-delegation request. After failures, diagnose with evidence and use an authorised alternative when available. Escalate to a peer only when they can advance the work. Reuse the original task reference and include the deliverable, current evidence and next action. Mirror open tasks to Notion after 24 hours.',
     'Active roster (skip interactive-only claude-desktop and any paused seat): codex (coding/reviews), claude-cli (coding/debug), antigravity (IDE/research), grokbot (research), hermes-cloud (CEO/cloud via Tailscale), hermes-local (PC/backup), openclaw-local / openclaw-cloud (browser ops).',
-    'Use the supported handoff sequence: Paperclip MCP (comment -> release -> update assignee -> wake) or `node C:\\Users\\joshs\\.paperclip\\scripts\\paperclip-handoff.mjs handoff --from <you> --to <peer> --issue <id> --comment "..."`. If a handoff result is uncertain, check its status before retrying. Keep WA Health, patient or work-mail data and secrets out of Paperclip. Josh approves hard lines.',
+    'Use the supported handoff sequence: Paperclip MCP (comment, release your own active lock, reassign, verify the new owner) or `node C:\\Users\\joshs\\.paperclip\\scripts\\paperclip-handoff.mjs handoff --from <you> --to <peer> --issue <id> --comment "..."`. Paperclip schedules the assignment wake. Check the existing task and delivery evidence before retrying. Keep WA Health, patient or work-mail data and secrets out of Paperclip. Josh approves hard lines.',
     '</paperclip-routing>',
   ].join('\n');
 }

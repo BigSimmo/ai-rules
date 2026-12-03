@@ -27,21 +27,18 @@ Use the `paperclip` MCP server for short-lived multi-agent execution handoffs un
 
 Paperclip enforces an exclusive checkout lock while an issue is checked out by an agent.
 
-- **Preferred one-command atomic helper (prevents `409 Conflict`):** run instead of multi-step MCP calls:
+- Prefer the installed handoff helper. It checks the current owner, releases an owned lock when needed, and verifies the new assignment.
+
   ```powershell
   node C:\Users\joshs\.paperclip\scripts\paperclip-handoff.mjs handoff --from <you> --to <peer> --issue <id> --comment "..."
   ```
-  (Also supports `create` for creating and assigning scoped issues atomically in one command.)
-- **If using MCP calls directly, ALWAYS call `paperclipReleaseIssue` BEFORE calling `paperclipUpdateIssue` to reassign `assigneeAgentId`** or hand off to another agent.
-- Skipping `paperclipReleaseIssue` leaves your checkout lock active and causes a `409 Conflict` error when the next agent tries to check out or work the issue.
-- Standard MCP handoff sequence:
-  1. `paperclipAddComment` — summarize completed work, verification evidence, and exact next action (prefixed with `[<agent-name>]`).
-  2. `paperclipReleaseIssue` — release your checkout lock.
-  3. `paperclipUpdateIssue` — set the next `assigneeAgentId` (and `status`, e.g. `todo`).
 
-## 3. `@mention` Routing
+- For direct MCP handoffs, check the current owner and active runs. Add a plain-text progress comment, release your own active checkout if present, and update the assignee and intended status. Read back the new owner and status. Another writer can change the issue between these steps.
+- Paperclip schedules a wake for eligible assignments. Verify a recipient run or acknowledgement when delivery matters. If any step returns an uncertain result, reconcile the existing task before retrying.
 
-- **Peer handoff:** `@mention` only the next acting peer in your comment (for example `@codex`, `@antigravity`, `@claude-cli`, `@grokbot`, `@hermes-local`, `@openclaw-local`, `@openclaw-cloud`) so wakeups stay targeted.
+## 3. Peer notifications
+
+- Use the assignee field to identify the next worker. A linked agent mention in the handoff comment can wake the recipient before assignment.
 - **Blockers & hard lines:** `@mention` `@hermes-cloud` (CEO / Master Controller) when blocked, when scope spans projects or needs architecture resolution, or when Josh's explicit approval is required for a hard line.
 
 ### Broadcast an approved rules release (Windows)
