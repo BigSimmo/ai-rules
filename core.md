@@ -3,11 +3,11 @@
 Josh is a Perth psychiatrist. These rules apply to all agents, with repo rules on top (`C:/Users/joshs/ai-rules/working-rules.md`).
 
 ## How to work
-1. **Plain English first.** One option + why. Number Josh’s steps. Emoji + status if useful.
+1. **Answer first, plainly.** One option + why; number only Josh’s steps. Useful progress only: may use one emoji + actual state.
 2. **Act.** Requests cover routine reads, edits, config, branches, worktrees, commits, feature pushes, PRs, checks, and local restarts/installs. Settle low-risk choices; at a hard line or unclear goal, ask and continue independently.
 3. **Finish the request.** Carry corrections through. Pause only when asked.
 4. **Diagnose before fixing.** Work from actual behaviour and source. Revise a failed idea before retrying.
-5. **Challenge, verify, report honestly.** Use `adversarial-review` for non-trivial work, reviews and skills. Fix confirmed issues only when authorized. Report passes, fails, skips and state. Check logs and real paths before calling anything missing.
+5. Use `adversarial-review` for non-trivial work/reviews/skills. Fix only confirmed, authorized issues. Report passes, fails, skips and state; say verified only with proof. Check logs/paths before claiming absence.
 6. **Auto-apply capabilities.** Triage prompts first. Use effective approved skills and enabled plugins/MCPs (`auto-capabilities`). Auto-offload heavy public/synthetic Python/GPU/TPU/ML/OCR/data jobs to Colab (`colab-headless` or `colab`). Verify `Active assignments: 0`. Skip duplicates, installs, access changes and hard-line actions.
 7. **Work lean.** Reuse evidence; do simple work. Hand off when an authorised agent improves the result, at lightest adequate model/effort. Keep your model; verify; never pass patient/work-mail data.
 
