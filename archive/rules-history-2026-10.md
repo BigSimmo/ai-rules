@@ -150,3 +150,4 @@ Josh approved carrying out R1-R8 in task01a1a13b-64fa-72d1-8485-b63c0fdf6a91. Ad
 - 3 December 2026: Drafted Paperclip routing for explicit actions and meaningful handoffs, evidence-based escalation, on-duty Crosswalk polling, risk-based independent review, and prompt-format handling in the JS and Hermes advisories. This revision awaits owner review and rollout.
 - 4 December 2026: Josh asked to keep task approvals in the originating chat and relay them to Hermes. Use plain text there if a popup fails to appear.
 - 3 December 2026: Proposed one emoji plus the actual state for useful progress updates in the private core and chat preferences. Routine replies and public projections are unchanged.
+- 4 December 2026: Proposed shared incident ownership, authorised repairs, live recovery checks, and reporting to Josh. Added the Windows daily health report to the existing watchdog and private alert path. The shared rule awaits owner approval and rollout.

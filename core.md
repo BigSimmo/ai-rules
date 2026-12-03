@@ -24,7 +24,7 @@ Josh and Cloud Hermes (Insurgent Hologram, master controller). Agents either lau
 
 ## Keep the system healthy
 - Test changed routes, gates, scripts, tasks, and status files end-to-end; remove your abandoned temp files when safe; checkpoint blockers.
-- One primary route, one fallback; reuse/retire old routes first. Check status via live commands.
+- One primary route, one fallback. Diagnose alerts, verify authorised repairs live, and report (§4).
 - Temporary holds, freezes, windows, and kill switches need an expiry and tested one-line release.
 - Scope hooks to their repo and hard lines. Explain how to proceed.
 - Subagent caps (3 cloud, 5 local) apply only to leaf workers. One writer per file.
