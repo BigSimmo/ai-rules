@@ -144,3 +144,4 @@ Josh approved carrying out R1-R8 in task01a1a13b-64fa-72d1-8485-b63c0fdf6a91. Ad
 - 2 December 2026: Applied Wave 2/3 guard and rules remediation patches (F07, F16, F21, F23-F24, F38, F40, F49-F51, F54), retired Cursor sync generation, refreshed manifest hashes and public projection.
 - 3 December 2026: Proposed proactive smart routing for shared rules: direct simple work, use eligible peers when they improve the result, keep one accountable coordinator, and verify or reconcile handoffs without relaxing hard lines.
 - 3 December 2026: Set Telegram Desktop as the shared route for interactive work. Documented the Windows Start launcher, Hermes Local handoff, BotFather onboarding, and vault-backed setup for new bot credentials.
+- 3 December 2026: Josh requested selectable popups for decisions and approvals. Added the preference to shared rules and chat-app preferences, keeping each workflow's confirmation requirements.

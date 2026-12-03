@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "bc2d8b2af970499839cfc4a9d49369587f7011ba369fa951bf170176dbe48dc5",
-    "core_sha256": "790f7e1b25c18b77f5bd0e30828a3fc229a5eba62c51c88d6d85591c8c9648d6",
+    "sha256": "848c7089bbc97b70a61fe064a0713074009f4a3ca1a070afe774c6b15ff4a1f1",
+    "core_sha256": "48f36dfe44d066a02839ec40eeea2220ff3cc4b60270c054b829ab7fbde89150",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "beb233cb51dc260c6b91fa24f465fd3f0dbc2312e216360812f5738be8624660",
+    "detail_sha256": "07a2f26324711e3d54cab4fb6f4eb79a1c5f6bb6c4437d6cb8c6e88367bd349d",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,15 +305,15 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "bc2d8b2af970499839cfc4a9d49369587f7011ba369fa951bf170176dbe48dc5"
+      "sha256": "848c7089bbc97b70a61fe064a0713074009f4a3ca1a070afe774c6b15ff4a1f1"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "790f7e1b25c18b77f5bd0e30828a3fc229a5eba62c51c88d6d85591c8c9648d6"
+      "sha256": "48f36dfe44d066a02839ec40eeea2220ff3cc4b60270c054b829ab7fbde89150"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "beb233cb51dc260c6b91fa24f465fd3f0dbc2312e216360812f5738be8624660"
+      "sha256": "07a2f26324711e3d54cab4fb6f4eb79a1c5f6bb6c4437d6cb8c6e88367bd349d"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -562,7 +562,7 @@
     {
       "path": "C:/Users/joshs/ai-rules/chat-preferences.md",
       "role": "manual_chat_preferences",
-      "sha256": "0785be908b4ba975ec218ab8cc7fcec1d917829aff74e0aba553f74c8b56c30b"
+      "sha256": "e884f84e9e3912a6bdcf4120bb038445965c54f7786a631835b4c2f8771aabb0"
     },
     {
       "path": "C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs",
@@ -588,7 +588,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
-      "sha256": "21a4937609bc3a27b2913581b90b184e9ddbeae75556b78e058efad415bffd0d"
+      "sha256": "8973e43080bd431612146cb715eaa514fd29216119edd3d9a0e9904531187f14"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-guard-envelopes.mjs",
@@ -1160,8 +1160,8 @@
     "output": "public/shared-working-rules.md",
     "approved_public_sha256": "d4ce33e84b60987777488756787d4de1fb27e7a6e44926b182f5be8c38bc6e28",
     "reviewed_private_sections_sha256": {
-      "core": "790f7e1b25c18b77f5bd0e30828a3fc229a5eba62c51c88d6d85591c8c9648d6",
-      "detail": "beb233cb51dc260c6b91fa24f465fd3f0dbc2312e216360812f5738be8624660"
+      "core": "48f36dfe44d066a02839ec40eeea2220ff3cc4b60270c054b829ab7fbde89150",
+      "detail": "07a2f26324711e3d54cab4fb6f4eb79a1c5f6bb6c4437d6cb8c6e88367bd349d"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1478,17 +1478,18 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-03T12:48:17Z",
-    "reviewed": "Merged current main and preserved the approved Telegram section verbatim. Updated manifest and history on the current base",
+    "utc": "2026-12-03T13:02:32Z",
+    "reviewed": "Reviewed the popup preference in the private core, reference and manual chat preferences. Public projection is unchanged.",
     "recorded_changes": [
-      "source_master.sha256: f70c296ea3ba -> bc2d8b2af970",
-      "source_master.core_sha256: 509dc7d06f07 -> 790f7e1b25c1",
-      "source_master.detail_sha256: ff1cdddd28fd -> beb233cb51dc",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: f70c296ea3ba -> bc2d8b2af970",
-      "C:\\Users\\joshs\\ai-rules\\core.md: 509dc7d06f07 -> 790f7e1b25c1",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: ff1cdddd28fd -> beb233cb51dc",
-      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: 82b1b2d60fb3 -> 21a4937609bc",
-      "public_projection.reviewed_private_sections: {'core': '00 -> {'core': '79"
+      "source_master.sha256: bc2d8b2af970 -> 848c7089bbc9",
+      "source_master.core_sha256: 790f7e1b25c1 -> 48f36dfe44d0",
+      "source_master.detail_sha256: beb233cb51dc -> 07a2f2632471",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: bc2d8b2af970 -> 848c7089bbc9",
+      "C:\\Users\\joshs\\ai-rules\\core.md: 790f7e1b25c1 -> 48f36dfe44d0",
+      "C:\\Users\\joshs\\ai-rules\\working-rules.md: beb233cb51dc -> 07a2f2632471",
+      "C:/Users/joshs/ai-rules/chat-preferences.md: 0785be908b4b -> e884f84e9e39",
+      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: 21a4937609bc -> 8973e43080bd",
+      "public_projection.reviewed_private_sections: {'core': '79 -> {'core': '48"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
