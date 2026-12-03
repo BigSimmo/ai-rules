@@ -63,12 +63,11 @@ sections = {'core': 'NEW CORE', 'detail': 'NEW DETAIL', 'curated': 'NEW MEMORY'}
     f'<!-- BEGIN:global-rules-{key} -->\n{body}\n<!-- END:global-rules-{key} -->'
     for key, body in sections.items()) + '\n', encoding='utf-8')
 (source / 'curated-supermemory-saving.md').write_text('OLD MEMORY\n', encoding='utf-8')
-(source / 'cursor-user-rules.txt').write_text('OLD CORE\n', encoding='utf-8')
 public = source / 'public/shared-working-rules.md'
 public.parent.mkdir()
 public.write_text('PRESERVE PUBLIC\n', encoding='utf-8')
 private = [source / name for name in ('core.md', 'working-rules.md',
-    'curated-supermemory-saving.md', 'cursor-user-rules.txt')]
+    'curated-supermemory-saving.md')]
 before_private = [p.read_bytes() for p in private]
 installed = [(p, p.read_bytes()) for p in home.rglob('*') if p.is_file()]
 r = run('--local', '--check')
@@ -78,7 +77,7 @@ assert all(p.read_bytes() == b for p, b in installed), 'local check changed inst
 r = run('--local')
 assert r.returncode == 0, r.stdout + r.stderr
 assert [p.read_text(encoding='utf-8') for p in private] == [
-    'NEW CORE\n', 'NEW DETAIL\n', 'NEW MEMORY\n', 'NEW CORE\n']
+    'NEW CORE\n', 'NEW DETAIL\n', 'NEW MEMORY\n']
 assert public.read_text(encoding='utf-8') == 'PRESERVE PUBLIC\n', 'local scope changed public output'
 assert all(p.read_bytes() == b for p, b in installed), 'local generation changed installed files'
 assert run('--check', '--local').returncode == 0

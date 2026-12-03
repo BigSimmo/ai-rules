@@ -7,7 +7,7 @@ Shared rules live in `global-rules.md`. Keep changes moving through three clear 
 | Lane | Scope | Approval needed | Execution route |
 | --- | --- | --- | --- |
 | **Lane 0: Auto-upkeep** | Sync already-approved rules to Windows clients, refresh manifests, and verify freshness | None (standing approval) | Daily check (`daily-rules-check.ps1`) and `sync_delivery.py` |
-| **Lane 1: One-approval fanout** | Rule/doc changes reviewed and approved by Josh once on a PR or diff | Single owner approval on the exact PR/commit | `release-rules.ps1 -Apply -ExpectedRevision <full approved commit SHA>` checks freshly fetched `origin/main` before creating the detached release worktree. Cloud changes and Notion updates use their explicit routes. |
+| **Lane 1: One-approval fanout** | Non-guard rule text and doc changes (from Josh's explicit `"Make this a standing rule..."` request or promoted from `ai-rules/proposals/`), reviewed and approved by Josh once on the PR or diff | Single owner approval on the exact PR/commit (Amendment 12; agents never self-merge `ai-rules` rule-text PRs) | `release-rules.ps1 -Apply -ExpectedRevision <full approved commit SHA>` checks freshly fetched `origin/main` before creating the detached release worktree (or `sync.sh` + `--check` after merge). Cloud changes and Notion updates use their explicit routes. |
 | **Lane 2: Strict owner-present** | Changing or accepting hook guards, write-guards, guard-tripwire baselines, or hard-line permissions | Josh's exact words in the acting chat (plus signed guard token where required) | Never auto-applied by background tasks; staged for explicit owner review and `approve-cloud.ps1` / `guard-tripwire` acceptance |
 
 ## Unified permissions matrix and auditor
