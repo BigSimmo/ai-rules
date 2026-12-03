@@ -1,7 +1,7 @@
 # Python packages the shared guard hooks need at runtime and in CI.
 #
-# Install into the interpreter Hermes (and the shared-guard adapter) will find as python3 / python / py, or name
-# one with SHARED_GUARD_YAML_PYTHON:
+# Install into the interpreter Hermes (and the shared-guard adapter) will find as python3 / python / py. The adapter
+# no longer accepts SHARED_GUARD_YAML_PYTHON outside test runs (it needs SHARED_GUARD_TEST=1):
 #     python -m pip install -r requirements-guards.txt
 # Verify with:
 #     python check-guard-dependencies.py

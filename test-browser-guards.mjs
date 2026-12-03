@@ -66,7 +66,7 @@ function runNode(script, args, payload, { headless = false, env = {} } = {}) {
   return spawnSync(NODE, [script, ...args], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
-    env: { ...process.env, HERMES_HEADLESS_NO_ASK: headless ? "1" : "0", SHARED_GUARD_LOG: logPath, ...env },
+    env: { ...process.env, HERMES_HEADLESS_NO_ASK: headless ? "1" : "0", SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logPath, ...env },
     windowsHide: true,
   });
 }
