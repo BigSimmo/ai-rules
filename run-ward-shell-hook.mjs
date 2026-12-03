@@ -143,7 +143,7 @@ async function main() {
     if (check(gatewayVerdict)) return;
     // Phase 2 Bucket B8 (30 Nov 2026): block CDP :9222, personal Chrome/Edge profiles, op secret CLI, sensitive origins, and 1Password MCP.
     const { browserGuardDecision } = await import("./browser-secret-guard.mjs");
-    const browserHit = browserGuardDecision(payload ?? raw, { canAsk: hostName === "claude" && !bypass });
+    const browserHit = browserGuardDecision(payload ?? raw, { canAsk: hostName === "claude" && !bypass, allowNonPersonalVaultMcp: hostName === "codex" });
     if (check(verdictOf(browserHit))) return;
     const toolName = String(payload?.tool_name ?? "");
     const cmdInput = payload?.tool_input ?? payload?.toolInput;

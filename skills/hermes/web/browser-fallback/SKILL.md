@@ -16,7 +16,7 @@ Use the first rung that can finish the task. Step down only when the rung above 
 
 - Start with the host's approved default. On Windows, after a Chrome or Edge launch, session connection, or rendering failure, try the other browser once if the client has an approved isolated route for it. Use the appropriate launcher and a separate agent-owned or throwaway profile for each browser. The fallback starts with its own session and sign-in state. Check the prior outcome before retrying any action that may have completed.
 - On other hosts, use an approved host-native browser route. Continue the ladder within its existing permissions and spending limits when there is no approved alternate browser.
-- For credential entry, provider verification, a CAPTCHA, or an anti-automation challenge, pause automation and hand the permitted session to Josh. Use the client's takeover when available or the supported rung 4 route. Resume only after Josh returns control. If a handoff is unavailable, report the blocker and stop. An explicit provider access denial ends automated attempts.
+- You may fill and submit a username-and-password sign-in with a login from any non-`Personal` 1Password vault (`vault-rule`). For passkeys, one-time/2FA codes, SSO prompts, OAuth or consent grants, payments, `Personal` logins, provider verification, a CAPTCHA, or an anti-automation challenge, pause automation and hand the permitted session to Josh. Use the client's takeover when available or the supported rung 4 route. Resume only after Josh returns control. If a handoff is unavailable, report the blocker and stop. An explicit provider access denial ends automated attempts.
 
 ## The unified 7-rung ladder (start at 0, stop at the first rung that works)
 0. **Connector:** Use an approved MCP/API connector for the service (no browser needed).
@@ -25,7 +25,7 @@ Use the first rung that can finish the task. Step down only when the rung above 
 3. **Local persistent agent browser (headless):**
    - Hermes Local: `%LOCALAPPDATA%\hermes\agent-browser-profile` (coordinated via `browser_launcher_holders.py`).
    - OpenClaw Local: `%USERPROFILE%\.openclaw-windows-browser` (`openclaw` headless default / `visible` headed).
-   - Used for longer workflows and Josh-chosen non-sensitive sign-ins only. **Never** holds mailbox, bank, payment, personal password-manager, or WA Health sessions.
+   - Used for longer workflows and sign-ins with non-`Personal` vault logins. **Never** holds mailbox, bank, payment, personal password-manager, or WA Health sessions.
 4. **Human takeover / mobile handover (`agent-browser-live.py`):**
    - **Desktop local:** `%LOCALAPPDATA%\hermes\pc-control\agent-browser-live.py start --headed-local` (CDP paused HTTP 423 while Josh signs in).
    - **Phone / remote handover:** `%LOCALAPPDATA%\hermes\pc-control\agent-browser-live.py start` via **Tailscale Serve HTTPS `:8448`** (`https://josh.tail24aece.ts.net:8448/#t=<secret>`, tailnet-only, never `tailscale funnel`). Features sticky `[You have control]` / `[Tabs (N)]` / `[I'm Done — Hand Back]` bar, WebSocket screencast, multi-tab OAuth popup switcher, Wi-Fi-drop lock retention, and masked HTTPS password input (`Input.insertText`, zero plaintext logging) so Josh's phone native 1Password keyboard autofill works safely.
@@ -49,8 +49,8 @@ Use the first rung that can finish the task. Step down only when the rung above 
 - Use synthetic data for automated tests.
 
 ## Stay on the agent browser
-- Any site that needs Josh's sign-ins stays on the agent browser (rung 3 or 4). Do not move a signed-in job to Browser Use Cloud.
-- If a sign-in is missing, use the handoff above. Put it on Josh's list if takeover is unavailable. Never ask for or accept a password in chat.
+- Any site that needs a sign-in stays on the agent browser (rung 3 or 4). Do not move a signed-in job to Browser Use Cloud.
+- If the sign-in needs a passkey, code, SSO, consent grant, payment or a `Personal` login, or no non-`Personal` login exists, use the handoff above. Put it on Josh's list if takeover is unavailable. Never ask for or accept a password in chat.
 
 ## Report
 State the rung used, why you stepped down from the rung above (if applicable), and any cap or guard stop plainly without printing URLs/tokens/secrets.
