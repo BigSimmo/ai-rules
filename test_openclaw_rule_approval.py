@@ -40,8 +40,8 @@ class RuleApprovalTests(unittest.TestCase):
         self.assertEqual(argv, ["git", "--no-replace-objects", "show", f"{COMMIT}:core.md"])
         return CompletedProcess(argv, 0, CORE)
 
-    def check(self):
-        return approval.check(REFERENCE, self.before, self.candidate)
+    def check(self, *, for_apply=False):
+        return approval.check(REFERENCE, self.before, self.candidate, for_apply=for_apply)
 
     def test_valid_turn_and_staged_crlf_candidate(self):
         before = self.before.read_bytes()
@@ -86,6 +86,17 @@ class RuleApprovalTests(unittest.TestCase):
         self.candidate.write_bytes(PREFIX + b"Unreviewed rule\r\n" + SUFFIX)
         with self.assertRaisesRegex(approval.Blocked, "differs from the merged core"):
             self.check()
+
+    def test_live_scope_requires_and_matches_both_hashes(self):
+        with self.assertRaisesRegex(approval.Blocked, "both file hashes"):
+            self.check(for_apply=True)
+        before_hash = approval.sha256(self.before.read_bytes()).hexdigest()
+        after_hash = approval.sha256(self.candidate.read_bytes()).hexdigest()
+        self.source(TEXT[:-1] + f", from SHA-256 {before_hash} to {after_hash}.")
+        self.assertEqual(self.check(for_apply=True)["result"], "write-scope-verified")
+        self.candidate.write_bytes(PREFIX + CORE + SUFFIX)
+        with self.assertRaisesRegex(approval.Blocked, "differ from the approved hashes"):
+            self.check(for_apply=True)
 
 
 if __name__ == "__main__":

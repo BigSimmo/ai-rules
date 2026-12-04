@@ -3,6 +3,7 @@
 import argparse
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -16,7 +17,8 @@ REPO = "BigSimmo/ai-rules"
 TARGET = "/data/.openclaw/workspace/SOUL.md"
 APPROVAL = re.compile(
     r"I approve applying PR #([1-9][0-9]{0,8}), commit ([a-f0-9]{40}), "
-    rf"to the managed rules block only in {re.escape(TARGET)}\."
+    rf"to the managed rules block only in {re.escape(TARGET)}"
+    r"(?:, from SHA-256 ([a-f0-9]{64}) to ([a-f0-9]{64}))?\."
 )
 BEGIN = b"<!-- BEGIN:josh-hermes-shared-core"
 END = b"<!-- END:josh-hermes-shared-core"
@@ -64,31 +66,39 @@ def reviewed_core(pr, commit):
     ).stdout
 
 
-def check(reference, before_path, candidate_path):
+def check(reference, before_path, candidate_path, *, for_apply=False):
     source = verify(reference)
     approval = APPROVAL.fullmatch(source.text)
     if approval is None or not source.timestamp:
         raise Blocked("user turn must approve the exact PR, commit and OpenClaw managed block")
-    pr, commit = approval.groups()
+    pr, commit, approved_before, approved_candidate = approval.groups()
+    if for_apply and approved_before is None:
+        raise Blocked("approval must name both file hashes for a live update")
 
     before, candidate = read_staged(before_path), read_staged(candidate_path)
     before_prefix, _, before_suffix = block(before)
     prefix, managed, suffix = block(candidate)
     if (prefix, suffix) != (before_prefix, before_suffix):
         raise Blocked("bytes outside the managed block differ")
+    before_hash = sha256(before).hexdigest()
+    candidate_hash = sha256(candidate).hexdigest()
+    if approved_before is not None and (before_hash, candidate_hash) != (approved_before, approved_candidate):
+        raise Blocked("staged file hashes differ from the approved hashes")
+    if for_apply and before_hash == candidate_hash:
+        raise Blocked("the candidate is identical to the preimage")
     core = reviewed_core(pr, commit)
     if not core.strip() or managed.replace(b"\r\n", b"\n") != core:
         raise Blocked("staged block differs from the merged core")
 
     return {
-        "result": "evidence-verified",
+        "result": "write-scope-verified" if for_apply else "evidence-verified",
         "target": TARGET,
         "repository": REPO,
         "pullRequest": int(pr),
         "mergeCommit": commit,
         "source": {**reference, "timestamp": source.timestamp},
-        "beforeSha256": sha256(before).hexdigest(),
-        "candidateSha256": sha256(candidate).hexdigest(),
+        "beforeSha256": before_hash,
+        "candidateSha256": candidate_hash,
         "managedCoreSha256": sha256(core).hexdigest(),
     }
 
@@ -100,10 +110,13 @@ def main():
     parser.add_argument("--text-sha256", required=True)
     parser.add_argument("--before", required=True, type=Path)
     parser.add_argument("--candidate", required=True, type=Path)
+    parser.add_argument("--for-apply", action="store_true")
     args = parser.parse_args()
     reference = {"sessionId": args.session_id, "turnId": args.turn_id, "textSha256": args.text_sha256}
     try:
-        receipt = check(reference, args.before, args.candidate)
+        if args.for_apply and args.session_id != os.environ.get("CODEX_THREAD_ID"):
+            raise Blocked("run from the Codex chat where Josh approved this rollout")
+        receipt = check(reference, args.before, args.candidate, for_apply=args.for_apply)
     except Blocked as error:
         print(f"Blocked: {error}", file=sys.stderr)
         return 1
