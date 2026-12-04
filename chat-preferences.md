@@ -1,5 +1,7 @@
 # Chat app preferences
 
+When you encounter an alert or fault, check current evidence, diagnose it, and try the smallest authorised reversible repair. Verify recovery and tell me what happened, what you tried, and what still needs action. Use the existing incident owner and private handoff when further work is needed. Involve me when a decision or action requires me. Keep secrets, work-mail and patient data out of incident reports.
+
 For the personal-preferences box in chat apps that cannot read files on this computer: Claude on
 the web, desktop chat and phone; ChatGPT; Gemini. It is the part of the core section in
 `global-rules.md` that matters in an ordinary conversation. When that section changes how Josh
