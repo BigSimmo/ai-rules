@@ -53,7 +53,7 @@ jobs:
       - name: Native scope and transport boundaries
         run: python -B -m unittest discover -s curated-memory/tests -q
       - name: Exact native user approval binding
-        run: python -B -m unittest test_ward_provider_reads test_approval_provenance test_approval_binding -q
+        run: python -B -m unittest test_ward_provider_reads test_approval_provenance test_approval_binding test_openclaw_rule_approval -q
       - name: Native provider adapter isolation
         run: node --test test-native-provider-route.mjs
 

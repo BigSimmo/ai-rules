@@ -25,6 +25,35 @@ The Tray Node Mode alert uses two independent signals: the saved `EnableNodeMode
 
 These Windows tools reuse installed Python, Node, MarkItDown, GitHub authentication, the native OpenClaw identity and Windows Task Scheduler. The existing five-minute Windows watchdog monitors local relay, desktop task and Tailscale health. Hosted integration checks also have their existing daily 09:00 Perth alert task; the separate watchdog does not schedule them. No Gateway, daemon, memory writer or dependency is added. The local source is this directory; runtime copies belong under `C:/Users/joshs/Tools/OpenClaw/Integrations/workflows`.
 
+## Codex approval evidence for the hosted rules block
+
+Josh can give the exact scoped approval in the Codex chat where the rollout started.
+Use the direct user turn, its session and turn IDs, and the SHA-256 of the exact
+message. The message format is `I approve applying PR #<number>, commit <full merge SHA>, to the managed rules block only in /data/.openclaw/workspace/SOUL.md.`
+
+From the Windows rules checkout, use the existing authenticated GitHub CLI and the
+native Codex records to check the saved preimage and staged candidate:
+
+```powershell
+python -B openclaw_rule_approval.py --session-id $sessionId --turn-id $turnId --text-sha256 $textSha256 --before $before --candidate $candidate
+```
+
+The receipt identifies the exact user turn, merged commit, target, and file hashes.
+It contains no message or file content. Keep it with the protected staging files.
+Run the existing Windows operator helper `openclaw_admin.mjs file-set SOUL.md <candidate>`
+without the apply flag to check the live file and staged hashes against the receipt.
+If the live hash has changed, recheck the current rollout before preparing another
+candidate. A different owner decision or a superseding rollout invalidates use of
+the earlier evidence.
+
+The JSON is local evidence. An account that can edit the Codex records can also
+forge it. For a single-chat rollout, the protected write route needs a trusted
+signature over the approval reference, target and both file hashes. The receiver
+must check the current file and consume the approval in the same guarded operation.
+Review and verify this route before enabling it. Until then the existing OpenClaw
+approval requirement applies. A successful apply needs an independent file hash
+readback and a fresh OpenClaw session check.
+
 Invoke the installed `workflows.py` with Python 3.12:
 
 ```powershell
