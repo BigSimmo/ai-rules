@@ -107,7 +107,7 @@ No agent browser runs all the time (`%LOCALAPPDATA%\hermes\pc-control\ensure-chr
 
 ### Links for Josh’s phone
 
-**Phone access to local services.** When a local address would be unreachable from Josh’s phone, use an authenticated Cloudflare HTTPS route as the default for an approved private preview or self-hosted MCP endpoint. Use owner-only Cloudflare Access for browser previews and the approved connector authentication for MCP endpoints. Verify the entry page or connector, its dependent links, and the unauthenticated deny response before sharing. Use Tailscale Serve as the private fallback. Ward Flow previews use synthetic data.
+**Phone access to local services.** When an approved private preview, tool or other self-hosted service is slow or unreachable on Josh’s phone, default to an authenticated Cloudflare HTTPS route where supported. Use owner-only Cloudflare Access for browser previews and the approved connector authentication for MCP endpoints. Verify the entry page or connector, its dependent links, and the unauthenticated deny response before sharing. Use Tailscale Serve as the private fallback. Ward Flow previews use synthetic data.
 
 **MCP authorization.** Start from the intended client’s official connector dashboard with its registered HTTPS callback, or use its official device-code flow. For Cloud Hermes, use its dedicated dashboard and name the intended connector. For a desktop-only callback, finish in the browser on the machine running the client or use the approved private browser takeover. Josh completes consent. Keep OAuth codes and PKCE material in the provider flow and follow any separately approved fallback for that connector.
 
