@@ -1,6 +1,9 @@
 """Private managed delivery. No providers; cooperating lock plus expected-byte recovery."""
 from pathlib import Path
-import argparse, contextlib, hashlib, json, os, stat, tempfile, time
+import argparse, contextlib, hashlib, json, os, stat, subprocess, tempfile, time
+
+DERIVED_RULES = {'core': 'core.md', 'detail': 'working-rules.md',
+                 'curated': 'curated-supermemory-saving.md'}
 
 def contract(root, data=None):
     value=json.loads((root/'sync-contract.json').read_bytes() if data is None else data)
@@ -38,17 +41,55 @@ def safe_path(path):
         if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
             raise ValueError(f'reparse/symlink refused: {component}')
 
-def plan(root,home,scope):
+def published_source_verifier(root):
+    """Pin client delivery to the tracked release and verify each policy input."""
+    git = ['git', '-C', str(root)]
+    try:
+        result = subprocess.run(
+            [*git, 'rev-parse', '--show-toplevel', 'HEAD', 'refs/remotes/origin/main^{commit}'],
+            check=True, capture_output=True, text=True, timeout=15,
+        )
+        top, head, release = result.stdout.splitlines()
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        raise ValueError('published origin/main could not be verified') from error
+    if Path(top).resolve() != root.resolve() or head != release:
+        raise ValueError('client delivery requires the published origin/main checkout')
+
+    expected = {}
+
+    def verify(path, content):
+        relative = path.relative_to(root).as_posix()
+        if relative not in expected:
+            try:
+                expected[relative] = subprocess.run(
+                    [*git, 'cat-file', 'blob', f'{release}:{relative}'],
+                    check=True, capture_output=True, timeout=15,
+                ).stdout
+            except (OSError, subprocess.SubprocessError) as error:
+                raise ValueError(f'could not verify published source: {relative}') from error
+        if content != expected[relative]:
+            raise ValueError(f'differs from published source: {relative}')
+
+    script = root/'sync_delivery.py'
+    safe_path(script)
+    verify(script, script.read_bytes())
+    return verify
+
+def plan(root,home,scope,verify=None):
     sources={}; outputs={}; old={}
-    def read(p):
+    def snapshot(p):
         safe_path(p)
         data=p.read_bytes(); sources[p]=data; return data
+    def read(p):
+        data=snapshot(p)
+        if verify is not None: verify(p,data)
+        return data
     def target(p):
-        if p not in old: old[p]=read(p); outputs[p]=old[p]
+        if p not in old: old[p]=snapshot(p); outputs[p]=old[p]
         return outputs[p]
     if scope in ('all','local'):
         master=read(root/'global-rules.md')
-        for section,filename in [('core','core.md'),('detail','working-rules.md'),('curated','curated-supermemory-saving.md')]:
+        for section,filename in DERIVED_RULES.items():
             lines,a,b=span(master,f'<!-- BEGIN:global-rules-{section} -->'.encode(),f'<!-- END:global-rules-{section} -->'.encode())
             wanted=normal(b''.join(lines[a+1:b]))+b'\n'
             if not wanted.strip(): raise ValueError('SECTION EMPTY')
@@ -215,8 +256,19 @@ def capture_agent_edits(root,home):
 
 
 def run(root,home,scope,check=False):
-    def execute():
-        sources,items,notes=plan(root,home,scope)
+    def execute(verify=None):
+        sources,items,notes=plan(root,home,scope,verify)
+        if not check and scope=='all':
+            watcher = root/'rules-watch.py'
+            if watcher.exists():
+                safe_path(watcher)
+                verify(watcher,watcher.read_bytes())
+                # Capture reads the current generated files before delivery replaces them.
+                for filename in DERIVED_RULES.values():
+                    path = root/filename
+                    verify(path,sources[path])
+            capture_agent_edits(root,home)
+            sources,items,notes=plan(root,home,scope,verify)
         for p,old,data in items: print(('same' if old==data else 'DIFFERS' if check else 'planned')+f'             {p}')
         for n in notes:
             if n[0]=='CONFLICT': print(f'SKILL CONFLICT   {n[1]}: {n[2]} differs from the repository and from its last delivered copy; not overwritten')
@@ -232,10 +284,12 @@ def run(root,home,scope,check=False):
         return 1 if conflicts else 0
     if check: return execute()
     with lock(root/'.rules-sync-lock'):
-        if scope=='local': return execute()
+        if scope=='local':
+            # The installed repository is also a native instruction source.
+            verify = published_source_verifier(root) if root.resolve() == (Path.home()/'ai-rules').resolve() else None
+            return execute(verify)
         with lock(home/'.rules-sync-lock'):
-            if scope=='all': capture_agent_edits(root,home)  # under both locks, just before the write
-            return execute()
+            return execute(published_source_verifier(root))
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('--scope',choices=['all','local','codex-subagents','skills'],default='all'); parser.add_argument('mode',choices=['sync','--check'],nargs='?',default='sync'); parser.add_argument('--check',action='store_true')
