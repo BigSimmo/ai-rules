@@ -202,8 +202,8 @@ def apply(sources,items,replace=os.replace):
             if str(backup) not in retained: backup.unlink(missing_ok=True)
 
 def capture_agent_edits(root,home):
-    """Before a full sync overwrites shared rules blocks: save any agent edit as a proposal and keep its lines in that
-    agent's own notes (rules-watch.py, Josh 23 Nov 2026 'Capture and promote'). Absent watcher (fixtures) = no-op.
+    """Save edits to managed blocks as proposals before a full sync.
+    Absent watcher (fixtures) = no-op.
     A failing capture stops the sync, so an edit is never overwritten unsaved."""
     w=root/'rules-watch.py'
     if os.environ.get('RULES_WATCH_INNER') or not w.exists(): return
@@ -211,7 +211,7 @@ def capture_agent_edits(root,home):
     spec=importlib.util.spec_from_file_location('rules_watch',w); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     now=datetime.datetime.now()
     for item in m.edited(root,home):
-        print(f'captured         {m.capture(item,now,root).name} (agent edit kept in its own notes; shared part restored by this sync)')
+        print(f'captured         {m.capture(item,now).name} (pending owner review)')
 
 
 def run(root,home,scope,check=False):
