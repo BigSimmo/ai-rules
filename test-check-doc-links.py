@@ -133,6 +133,20 @@ class T(unittest.TestCase):
         code, out = run([doc, '--map', f'G:/={self.root}', '--json'])
         self.assertEqual(code, 0, out)
 
+    def test_backticked_windows_script_can_have_positional_arguments(self):
+        (self.root / 'tool.exe').touch()
+        doc = self.doc(r'Run `G:\tool.exe input.txt`.' + '\n')
+        code, out = run([doc, '--map', f'G:/={self.root}', '--json'])
+        self.assertEqual(code, 0, out)
+
+    def test_backticked_windows_script_checks_absolute_arguments(self):
+        (self.root / 'tool.exe').touch()
+        doc = self.doc(r'Run `G:\tool.exe --config "G:\missing folder\config.json" G:\missing.txt`.' + '\n')
+        code, out = run([doc, '--map', f'G:/={self.root}', '--json'])
+        self.assertEqual(code, 1, out)
+        self.assertEqual([r['ref'] for r in __import__('json').loads(out)],
+                         [r'G:\missing folder\config.json', r'G:\missing.txt'])
+
     def test_result_does_not_depend_on_current_folder(self):
         import os
         d = self.doc('See [x](scripts/ok.py)\n')  # resolves from the document's folder, not from cwd

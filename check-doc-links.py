@@ -27,7 +27,7 @@ ABS_WIN = re.compile(
     r'(?<![A-Za-z0-9])(?P<bare>[A-Za-z]:[\\/][^\s`\'"<>|*?()\[\]{},;]+)'
 )
 TILDE = re.compile(r'(?<![A-Za-z0-9])(?P<bare>~[\\/][^\s`\'"<>|*?()\[\]{},;]+)')
-WIN_SCRIPT_WITH_FLAGS = re.compile(r'^(.+?\.(?:exe|cmd|bat|ps1|py|mjs|js|sh))\s+(?=-[\w-])', re.I)
+WIN_SCRIPT_WITH_ARGS = re.compile(r'^(.+?\.(?:exe|cmd|bat|ps1|py|mjs|js|sh))\s+(?=\S)', re.I)
 MD_LINK = re.compile(r'\]\(([^)\s#]+)(?:#[^)]*)?\)')
 CMD = re.compile(r'`\s*(?:&\s*)?(?:python3?|py|node|bash|sh|pwsh|powershell(?:\.exe)?)(?:\s+-\w+)*\s+(?:-File\s+)?[\'"]?([^\s`\'"]+\.(?:py|mjs|js|ps1|sh|cmd))')
 REPO_PATH = re.compile(r'`([A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+\.[A-Za-z0-9]{1,5})`')
@@ -96,6 +96,33 @@ def load_stale(path):
     return out
 
 
+def absolute_paths(line, base):
+    for rx in (ABS_WIN, TILDE):
+        for m in rx.finditer(line):
+            if rx is ABS_WIN and m.group('literal') is not None:
+                path = m.group('literal')
+                # A backticked command can begin with an absolute script path.
+                script = WIN_SCRIPT_WITH_ARGS.match(path) if m.group('delimiter') == '`' else None
+                if script and not exists(path, base):
+                    yield script.group(1)
+                    yield from absolute_paths(path[script.end():], base)
+                else:
+                    yield path
+                continue
+            if line[m.end():m.end() + 1] in ('<', '*', '%', '$', '{', '['):
+                continue  # path continues with a placeholder
+            p = clean(m.group('bare'))
+            if not exists(p, base):
+                # For an unquoted path, try extending over the next few words.
+                tail = line[m.end():]
+                for k in range(1, 4):
+                    w = tail.split(' ')[1:k + 1] if tail.startswith(' ') else []
+                    if len(w) == k and exists(p + ' ' + ' '.join(clean(x) for x in w), base):
+                        p = p + ' ' + ' '.join(clean(x) for x in w)
+                        break
+            yield p
+
+
 def scan(doc, base, onedrive, repo_root, status=False, stale=()):
     findings = []
     try:
@@ -106,29 +133,7 @@ def scan(doc, base, onedrive, repo_root, status=False, stale=()):
     has_pointer = bool(LIVE_POINTER.search(text))
     for n, line in enumerate(text.splitlines(), 1):
         hist = bool(HISTORY.search(line))
-        refs = []
-        for rx in (ABS_WIN, TILDE):
-            for m in rx.finditer(line):
-                if rx is ABS_WIN and m.group('literal') is not None:
-                    path = m.group('literal')
-                    # A backticked command can begin with an absolute script path.
-                    script = WIN_SCRIPT_WITH_FLAGS.match(path) if m.group('delimiter') == '`' else None
-                    if script and not exists(path, base):
-                        path = script.group(1)
-                    refs.append(('path', path))
-                    continue
-                if line[m.end():m.end() + 1] in ('<', '*', '%', '$', '{', '['):
-                    continue  # path continues with a placeholder
-                p = clean(m.group('bare'))
-                if not exists(p, base):
-                    # a path containing spaces (C:/Program Files/Git): try extending over the next words
-                    tail = line[m.end():]
-                    for k in range(1, 4):
-                        w = tail.split(' ')[1:k + 1] if tail.startswith(' ') else []
-                        if len(w) == k and exists(p + ' ' + ' '.join(clean(x) for x in w), base):
-                            p = p + ' ' + ' '.join(clean(x) for x in w)
-                            break
-                refs.append(('path', p))
+        refs = [('path', path) for path in absolute_paths(line, base)]
         for m in MD_LINK.finditer(line):
             t = m.group(1)
             if not re.match(r'^[a-z][a-z0-9+.\-]*:', t, re.I) and not t.startswith('#'):
