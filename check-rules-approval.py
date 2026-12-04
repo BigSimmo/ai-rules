@@ -1,13 +1,26 @@
 """CI gate for plan Amendment 12 (Josh, 23 Nov 2026): rule text and hard-line guards change only with Josh's yes.
 
-Blocks (exit 1) only rule text and hard-line guards that lack Josh's recorded approval; everything else passes.
-Approval is satisfied by either:
-  * a line "Josh approved: '<his exact words>'" in the PR body, or
-  * a GitHub pull request review with state APPROVED by BigSimmo on the exact HEAD commit.
-Inputs (environment): BASE_SHA, HEAD_SHA, HEAD_REF, PR_BODY (plus optional PR_NUMBER, GITHUB_REPOSITORY, GITHUB_TOKEN).
-Local use: python check-rules-approval.py --files a b ...
+Approval route (5 Dec 2026, red-team finding C2). Agents push, write PR text and post reviews as BigSimmo, so
+neither a "Josh approved: ..." line in the PR body nor a BigSimmo review can tell Josh from an agent; neither
+counts any more. (A protected environment with a required reviewer was the first choice, but GitHub refuses that
+rule on this private repo's plan, and the reviewer would still be the shared BigSimmo account.)
+
+What counts now: an annotated tag `rules-decision/pr-<PR number>-<first 12 of head SHA>` that points at the exact
+head commit and carries an SSH signature from a key listed in `rules-approval-signers` (principal
+`josh-rules-approval`, namespace `git`) on the base branch. The private key stays with Josh (1Password SSH agent, so
+each signature needs his own unlock); agents never hold it. The `Shared rules signed decisions` ruleset already
+stops anyone updating or deleting `rules-decision/*` tags. Every new head commit needs a new tag. After tagging,
+re-run the failed `rules-approval` check (re-running is harmless: it only re-verifies).
+
+Josh, on his PC:  git tag -s -m "approve PR <N>" rules-decision/pr-<N>-<sha12> <full head sha>
+                  git push origin rules-decision/pr-<N>-<sha12>
+(with gpg.format=ssh and user.signingkey set to his approval key's public key).
+
+Modes:
+  (CI, default)  diff BASE_SHA...HEAD_SHA; if rule text or a guard changed, require the signed tag for PR_NUMBER.
+  --files a b    (local) list which of the given paths would need Josh's approval.
 """
-import argparse, fnmatch, json, os, re, subprocess, sys, unicodedata, urllib.request
+import argparse, fnmatch, os, subprocess, sys, unicodedata
 
 RULE_TEXT = ['global-rules.md', 'core.md', 'working-rules.md', 'curated-supermemory-saving.md', 'codex-subagent-rule.md',
              'claude-core-import.md', 'cursor-user-rules.txt', 'public/shared-working-rules.md',
@@ -21,13 +34,11 @@ HARD_LINE_GUARDS = ['protect-ward-flow.mjs', 'mail-guard.mjs', 'gateway-guard.mj
                     'hermes-mail-guard-adapter.mjs', 'guard-tripwire.ps1', 'check-rules-approval.py',
                     'audit-permissions.py', 'rule_ledger.py', 'rules-rollout.py', 'release-rules.ps1',
                     'sync_delivery.py', 'daily-rules-check.ps1', 'pre-commit', 'pre-push',
-                    'rules-approval.yml', 'rules-approval-review-notify.yml', 'sync.sh']
+                    'rules-approval.yml', 'rules-approval-review-notify.yml', 'sync.sh',
+                    'rules-approval-signers']
 # Host-local configs also tracked in tripwire guards.json: .grok/hooks/supermemory.json, .grok/hooks/supermemory_hook.py, .gemini/settings.json, .codex/browser/config.toml
 # Guard files are matched by file name wherever they sit, so a copy moved into a folder is still caught.
 HARD_LINE_GUARD_PATHS = frozenset({'.gemini/settings.json', '.codex/browser/config.toml'})
-APPROVAL = re.compile(r"^Josh approved: ['\"‘“].+['\"’”]", re.M)
-NEXT_LINK_RE = re.compile(r'<([^>]+)>;\s*rel="next"')
-OWNER_LOGIN = 'bigsimmo'
 
 
 def matches(path, patterns):
@@ -38,63 +49,6 @@ def is_guard(path):
     return path in HARD_LINE_GUARD_PATHS or path.rsplit('/', 1)[-1] in HARD_LINE_GUARDS
 
 
-def latest_bigsimmo_review_approves(reviews, head_sha):
-    """Return True if BigSimmo's latest decisive review on this PR approves exact head_sha."""
-    if not head_sha or not isinstance(reviews, list):
-        return False
-    decisive = [
-        r for r in reviews
-        if isinstance(r, dict)
-        and str((r.get('user') or {}).get('login') or '').lower() == OWNER_LOGIN
-        and str(r.get('state') or '').upper() in ('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED')
-    ]
-    if not decisive:
-        return False
-    latest = decisive[-1]
-    return str(latest.get('state') or '').upper() == 'APPROVED' and latest.get('commit_id') == head_sha
-
-
-def fetch_paginated_github_json(url, token, max_pages=50):
-    """Fetch all GitHub JSON list pages following Link rel='next', failing closed on untrusted links or page caps."""
-    items = []
-    next_url = url
-    for _ in range(max_pages):
-        if not next_url:
-            return items
-        if not next_url.startswith('https://api.github.com/'):
-            raise ValueError(f'Untrusted GitHub pagination URL: {next_url}')
-        req = urllib.request.Request(
-            next_url,
-            headers={
-                'Authorization': f'Bearer {token}',
-                'Accept': 'application/vnd.github+json',
-                'X-GitHub-Api-Version': '2022-11-28',
-            },
-        )
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            page = json.loads(resp.read().decode('utf-8'))
-            if not isinstance(page, list):
-                raise ValueError('Expected JSON array page from GitHub API')
-            items.extend(page)
-            link_header = resp.headers.get('Link', '') if resp.headers else ''
-        m = NEXT_LINK_RE.search(link_header or '')
-        next_url = m.group(1) if m else ''
-    if next_url:
-        raise RuntimeError('GitHub pagination exceeded max_pages')
-    return items
-
-
-def has_bigsimmo_review_approval(repo, pr_number, head_sha, token):
-    if not (repo and pr_number and head_sha and token):
-        return False
-    url = f'https://api.github.com/repos/{repo}/pulls/{pr_number}/reviews?per_page=100'
-    try:
-        reviews = fetch_paginated_github_json(url, token)
-        return latest_bigsimmo_review_approves(reviews, head_sha)
-    except Exception:
-        return False
-
-
 def diff_files_between(base, head):
     # --no-renames: a renamed guard or rules file shows both its old and its new path.
     # -z and quotePath off: paths come back raw and NUL-separated, so odd characters cannot disguise a name.
@@ -103,50 +57,70 @@ def diff_files_between(base, head):
     return [unicodedata.normalize('NFC', p.decode('utf-8', 'replace')) for p in out.stdout.split(b'\0') if p]
 
 
-def resolve_open_prs_for_head(repo, head_sha, token):
-    """Return open pull requests matching head_sha, or None on lookup failure."""
-    if not (repo and head_sha and token):
-        return None
-    url = f'https://api.github.com/repos/{repo}/pulls?state=open&per_page=100'
-    try:
-        prs = fetch_paginated_github_json(url, token)
-        return [pr for pr in prs if isinstance(pr, dict) and ((pr.get('head') or {}).get('sha') == head_sha)]
-    except Exception:
-        return None
-
-
-def evaluate_workflow_run_prs(prs, repo, head_sha, token, diff_fn=diff_files_between):
-    """Evaluate all open pull requests matching workflow_run head_sha, failing closed if none match."""
-    if not prs:
-        return ([f'could not resolve an open pull request for workflow_run head {head_sha}'], 0)
-    problems = []
-    total_files = 0
-    for pr in prs:
-        base_sha = (pr.get('base') or {}).get('sha') or ''
-        pr_number = str(pr.get('number') or '')
-        head_ref = (pr.get('head') or {}).get('ref') or ''
-        body = pr.get('body') or ''
-        if not base_sha:
-            problems.append(f'missing base sha for pull request #{pr_number or "unknown"}')
-            continue
-        files = diff_fn(base_sha, head_sha)
-        total_files += len(files)
-        bigsimmo_approved = bool(APPROVAL.search(body)) or has_bigsimmo_review_approval(repo, pr_number, head_sha, token)
-        problems.extend(verdict(files, head_ref, body, bigsimmo_approved=bigsimmo_approved))
-    return (problems, total_files)
-
-
-def verdict(files, head_ref='', body='', bigsimmo_approved=False):
+def changes_needing_approval(files):
+    """Return (rule_text_files, guard_files) from a list of changed paths."""
     rules = [f for f in files if matches(f, RULE_TEXT)]
     guards = [f for f in files if is_guard(f)]
-    approved = bool(APPROVAL.search(body or '')) or bool(bigsimmo_approved)
+    return rules, guards
+
+
+SIGNERS_FILE = 'rules-approval-signers'
+SIGNER_PRINCIPAL = 'josh-rules-approval'
+TAG_PREFIX = 'rules-decision/'
+
+
+def approval_tag_name(pr_number, head_sha):
+    return f'{TAG_PREFIX}pr-{pr_number}-{head_sha[:12]}'
+
+
+def _git(args, **kw):
+    return subprocess.run(['git', *args], capture_output=True, text=True, **kw)
+
+
+def signed_approval(pr_number, head_sha, signers_path=SIGNERS_FILE, git=_git):
+    """Return (ok, reason). ok only when the annotated, SSH-signed approval tag for this PR points at head_sha and
+    its signature verifies against a non-empty signers file. Every failure refuses (fail closed)."""
+    if not (str(pr_number).isdigit() and len(head_sha or '') == 40 and all(c in '0123456789abcdef' for c in head_sha)):
+        return False, 'missing or malformed PR_NUMBER / HEAD_SHA'
+    try:
+        with open(signers_path, encoding='utf-8') as fh:
+            keys = [l for l in fh if l.strip() and not l.lstrip().startswith('#')]
+    except OSError:
+        return False, f'{signers_path} is missing on the base branch'
+    if not keys or not all(l.split()[0] == SIGNER_PRINCIPAL for l in keys):
+        return False, f'{signers_path} on the base branch lists no {SIGNER_PRINCIPAL} key yet'
+    tag = approval_tag_name(pr_number, head_sha)
+    fetched = git(['fetch', '-q', '--no-tags', 'origin', f'+refs/tags/{tag}:refs/tags/{tag}'])
+    if fetched.returncode != 0:
+        return False, f'no approval tag {tag} on origin'
+    if git(['cat-file', '-t', f'refs/tags/{tag}']).stdout.strip() != 'tag':
+        return False, f'{tag} is not an annotated tag'
+    target = git(['rev-parse', f'refs/tags/{tag}^{{commit}}']).stdout.strip()
+    if target != head_sha:
+        return False, f'{tag} points at {target[:12] or "nothing"}, not the head commit {head_sha[:12]}'
+    verified = git(['-c', 'gpg.format=ssh', '-c', f'gpg.ssh.allowedSignersFile={os.path.abspath(signers_path)}',
+                    'verify-tag', '--raw', f'refs/tags/{tag}'])
+    if verified.returncode != 0:
+        return False, f'{tag} signature did not verify against {signers_path}'
+    out = (verified.stdout or '') + (verified.stderr or '')
+    if f'"{SIGNER_PRINCIPAL}"' not in out and SIGNER_PRINCIPAL not in out:
+        return False, f'{tag} was not signed by {SIGNER_PRINCIPAL}'
+    return True, f'{tag} verified'
+
+
+def verdict(files, head_ref='', body='', signed_ok=False):
+    """Problems that remain unless Josh's signed approval tag verified. head_ref and body are ignored:
+    a branch name or PR text written as BigSimmo is not evidence of Josh's approval."""
+    rules, guards = changes_needing_approval(files)
+    if signed_ok:
+        return []
     problems = []
-    if rules and not approved:
-        problems.append('rule text changed without Josh\'s recorded approval ("Josh approved: \'<his words>\'" in PR body '
-                        'or a BigSimmo GitHub approval on this commit): ' + ', '.join(rules))
-    if guards and not approved:
-        problems.append('hard-line guard changed without Josh\'s recorded approval ("Josh approved: \'<his words>\'" in PR body '
-                        'or a BigSimmo GitHub approval on this commit): ' + ', '.join(guards))
+    how = ("(needs Josh's SSH-signed tag rules-decision/pr-<N>-<sha12> on this exact commit, then re-run this "
+           'check; PR-body lines and BigSimmo reviews no longer count): ')
+    if rules:
+        problems.append("rule text changed without Josh's approval " + how + ', '.join(rules))
+    if guards:
+        problems.append("hard-line guard changed without Josh's approval " + how + ', '.join(guards))
     return problems
 
 
@@ -154,36 +128,29 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--files', nargs='*')
     a = ap.parse_args()
-    files = a.files
-    head_sha = os.environ.get('HEAD_SHA', '')
-    if files is None and os.environ.get('GITHUB_EVENT_NAME') == 'workflow_run':
-        repo = os.environ.get('GITHUB_REPOSITORY', '')
-        token = os.environ.get('GITHUB_TOKEN', '')
-        prs = resolve_open_prs_for_head(repo, head_sha, token)
-        problems, file_count = evaluate_workflow_run_prs(prs, repo, head_sha, token)
+    if a.files is not None:
+        problems = verdict(a.files)
         for p in problems:
-            print('BLOCKED: ' + p)
+            print('NEEDS APPROVAL: ' + p)
         if not problems:
-            print(f'ok: {file_count} changed file(s); no unapproved rule text or hard-line guard change')
+            print(f'ok: {len(a.files)} file(s); no rule text or hard-line guard change')
         return 1 if problems else 0
 
-    if files is None:
-        base, head = os.environ['BASE_SHA'], head_sha
-        files = diff_files_between(base, head)
-    body = os.environ.get('PR_BODY', '')
-    bigsimmo_approved = False
-    if not APPROVAL.search(body):
-        bigsimmo_approved = has_bigsimmo_review_approval(
-            os.environ.get('GITHUB_REPOSITORY', ''),
-            os.environ.get('PR_NUMBER', ''),
-            head_sha,
-            os.environ.get('GITHUB_TOKEN', ''),
-        )
-    problems = verdict(files, os.environ.get('HEAD_REF', ''), body, bigsimmo_approved=bigsimmo_approved)
+    base, head = os.environ.get('BASE_SHA', ''), os.environ.get('HEAD_SHA', '')
+    if not (base and head):
+        print('BLOCKED: BASE_SHA and HEAD_SHA are required')
+        return 1
+    files = diff_files_between(base, head)
+    rules, guards = changes_needing_approval(files)
+    signed_ok = False
+    if rules or guards:
+        signed_ok, reason = signed_approval(os.environ.get('PR_NUMBER', ''), head)
+        print(('approval: ' if signed_ok else 'no approval yet: ') + reason)
+    problems = verdict(files, signed_ok=signed_ok)
     for p in problems:
         print('BLOCKED: ' + p)
     if not problems:
-        print(f'ok: {len(files)} changed file(s); no unapproved rule text or hard-line guard change')
+        print(f'ok: {len(files)} changed file(s); rule/guard changes ' + ('approved by signed tag' if (rules or guards) else 'none'))
     return 1 if problems else 0
 
 
