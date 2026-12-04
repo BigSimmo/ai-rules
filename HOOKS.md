@@ -174,6 +174,6 @@ environment flags remain caller assertions and create no authority.
 
 | Name | Where | What it does |
 | --- | --- | --- |
-| `Josh AI rules daily check` | Windows Task Scheduler → `C:/Users/joshs/ai-rules/daily-rules-check.ps1` | Runs `check-rules-freshness.py` once daily (read-only) and appends one summary line to `daily-rules-check.log`. |
+| `Josh AI rules daily check` | Windows Task Scheduler → `C:/Users/joshs/ai-rules/daily-rules-check.ps1` | Runs the daily checks listed in [MAINTENANCE.md](MAINTENANCE.md#checks-upkeep-and-recovery) and appends a summary to `daily-rules-check.log`. |
 | `\TurboCodingAutoBoost` | `C:/Users/joshs/turbo_coding_boost.ps1` | Scheduled task (`Ready`/active): runs `C:/Users/joshs/turbo_coding_boost.ps1 -InstantBoost -NonInteractive` as a read-only health/boost report. |
 | Repository `.githooks/` | `D:/Repos/PsychSift/.githooks`, `D:/Repos/Ward-Flow/.githooks` | `pre-commit` (staged safety/docs checks) and `pre-push` (`scripts/guard-push.mjs`: destination, auto-merge ownership, format, and static gate). |
