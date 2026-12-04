@@ -377,7 +377,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md",
-      "sha256": "92e9cb8680d132c8e22ca03111e87091ce9ec7a9fb9283a0d78c9623a2fea7a9"
+      "sha256": "1aa17f740dc39557a65a186e15d76b22f2a6ba7549008fd5aa8f5a886fce8330"
     },
     {
       "path": "C:\\Users\\joshs\\.codex\\project-handoffs\\operating-preferences\\README.md",
@@ -584,7 +584,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
-      "sha256": "c83094b489fe73c9895aabfa9a0ca71e84ba2f20af5dfd825a10055fad55b3d4"
+      "sha256": "50f75da30436a3c334f5e346473d5cd979a06766202cd13e37589afd08483c49"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
@@ -1466,7 +1466,7 @@
     "token_savings": "unknown; not measured",
     "next_action": "User signs in to isolated Chrome; then inspect/create/reuse correct Cloud environments, review/publish and run three bounded tasks; configure memory only through supported project-scoped authenticated routes."
   },
-  "last_updated": "2026-12-03",
+  "last_updated": "2026-12-04",
   "rules_review_upgrade_20261014": {
     "completed_utc": "2026-10-14T11:30:00Z",
     "backup_dir": "C:/Users/joshs/ai-rules/archive/backup-rules-review-20261014T111927Z",
@@ -1478,14 +1478,11 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-03T18:16:20Z",
-    "reviewed": "Regenerated the combined draft after merging the approved originating-chat rule from main. Updated incident reporter revision awaits owner approval.",
+    "utc": "2026-12-04T10:35:58Z",
+    "reviewed": "Exact documentation-only audit of the daily wrapper and freshness commands",
     "recorded_changes": [
-      "source_master.sha256: 61df7a93f52a -> 576b25994856",
-      "source_master.detail_sha256: 5dce03cd6941 -> d53c05fb652d",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 61df7a93f52a -> 576b25994856",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 5dce03cd6941 -> d53c05fb652d",
-      "public_projection.reviewed_private_sections: {'core': 'b1 -> {'core': 'b1"
+      "C:\\Users\\joshs\\ai-rules\\MAINTENANCE.md: 92e9cb8680d1 -> 1aa17f740dc3",
+      "C:\\Users\\joshs\\ai-rules\\HOOKS.md: c83094b489fe -> 50f75da30436"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
