@@ -22,8 +22,12 @@ Exit 0 = nothing dead, 1 = at least one dead reference, 2 = usage error.
 import argparse, hashlib, json, os, re, sys
 from pathlib import Path
 
-ABS_WIN = re.compile(r'(?<![A-Za-z0-9])([A-Za-z]:[\\/][^\s`\'"<>|*?()\[\]{},;]+)')
-TILDE = re.compile(r'(?<![A-Za-z0-9])(~[\\/][^\s`\'"<>|*?()\[\]{},;]+)')
+ABS_WIN = re.compile(
+    r"""(?P<delimiter>[`'"])(?P<literal>[A-Za-z]:[\\/](?:(?!(?P=delimiter))[^\r\n])*)(?P=delimiter)|"""
+    r'(?<![A-Za-z0-9])(?P<bare>[A-Za-z]:[\\/][^\s`\'"<>|*?()\[\]{},;]+)'
+)
+TILDE = re.compile(r'(?<![A-Za-z0-9])(?P<bare>~[\\/][^\s`\'"<>|*?()\[\]{},;]+)')
+WIN_SCRIPT_WITH_FLAGS = re.compile(r'^(.+?\.(?:exe|cmd|bat|ps1|py|mjs|js|sh))\s+(?=-[\w-])', re.I)
 MD_LINK = re.compile(r'\]\(([^)\s#]+)(?:#[^)]*)?\)')
 CMD = re.compile(r'`\s*(?:&\s*)?(?:python3?|py|node|bash|sh|pwsh|powershell(?:\.exe)?)(?:\s+-\w+)*\s+(?:-File\s+)?[\'"]?([^\s`\'"]+\.(?:py|mjs|js|ps1|sh|cmd))')
 REPO_PATH = re.compile(r'`([A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+\.[A-Za-z0-9]{1,5})`')
@@ -105,9 +109,17 @@ def scan(doc, base, onedrive, repo_root, status=False, stale=()):
         refs = []
         for rx in (ABS_WIN, TILDE):
             for m in rx.finditer(line):
+                if rx is ABS_WIN and m.group('literal') is not None:
+                    path = m.group('literal')
+                    # A backticked command can begin with an absolute script path.
+                    script = WIN_SCRIPT_WITH_FLAGS.match(path) if m.group('delimiter') == '`' else None
+                    if script and not exists(path, base):
+                        path = script.group(1)
+                    refs.append(('path', path))
+                    continue
                 if line[m.end():m.end() + 1] in ('<', '*', '%', '$', '{', '['):
                     continue  # path continues with a placeholder
-                p = clean(m.group(1))
+                p = clean(m.group('bare'))
                 if not exists(p, base):
                     # a path containing spaces (C:/Program Files/Git): try extending over the next words
                     tail = line[m.end():]

@@ -106,6 +106,33 @@ class T(unittest.TestCase):
         d = self.doc(f"Tool at {self.root}{chr(92)}Program Files is here.\n")
         self.assertEqual(run([d])[0], 0)
 
+    def test_delimited_windows_paths_use_the_whole_literal(self):
+        present = self.root / 'My Drive' / 'a folder with several words'
+        present.mkdir(parents=True)
+        ref = r'G:\My Drive\a folder with several words'
+        for delimiter in ('`', "'", '"'):
+            with self.subTest(delimiter=delimiter):
+                doc = self.doc(f'Open {delimiter}{ref}{delimiter} for details.\n')
+                code, out = run([doc, '--map', f'G:/={self.root}', '--json'])
+                self.assertEqual(code, 0, out)
+
+    def test_delimited_missing_path_is_not_hidden_by_existing_prefix(self):
+        (self.root / 'My').mkdir()
+        missing = r'G:\My Drive\missing folder'
+        doc = self.doc(f'Open `{missing}` or "G:\\other missing".\n')
+        code, out = run([doc, '--map', f'G:/={self.root}', '--json'])
+        self.assertEqual(code, 1, out)
+        self.assertEqual([r['ref'] for r in __import__('json').loads(out)],
+                         [missing, r'G:\other missing'])
+
+    def test_backticked_windows_script_can_have_flags(self):
+        script = self.root / 'script tools' / 'check.ps1'
+        script.parent.mkdir()
+        script.touch()
+        doc = self.doc(r'Run `G:\script tools\check.ps1 -CheckOnly`.' + '\n')
+        code, out = run([doc, '--map', f'G:/={self.root}', '--json'])
+        self.assertEqual(code, 0, out)
+
     def test_result_does_not_depend_on_current_folder(self):
         import os
         d = self.doc('See [x](scripts/ok.py)\n')  # resolves from the document's folder, not from cwd
