@@ -64,13 +64,15 @@ def comparable(path):
     return Path(value)
 
 
-def verify(reference, *, database=None, session_root=None):
+def verify(reference, *, database=None, session_root=None, allow_steered_turn=False):
     """Return privately reviewable evidence, never a permission decision.
 
     reference is {sessionId, turnId, textSha256}. Path always comes from native
     DB, never from the reference. Caller selects an exact turn and pins its text.
     Old event_msg-only formats intentionally unsupported: they lack the observed
     per-content user provenance and are not equivalent to a human approval.
+    An active turn can receive another direct user message. An opted-in caller
+    accepts that turn only if its final user message uniquely matches the digest.
     """
     if not isinstance(reference, dict) or set(reference) != {'sessionId', 'turnId', 'textSha256'}:
         raise ValueError('reference schema')
@@ -132,6 +134,9 @@ def verify(reference, *, database=None, session_root=None):
             if any(marker in text for marker in ('<codex_delegation', 'Message Type: NEW_TASK', 'Message Type: MESSAGE', 'Message Type: FINAL_ANSWER')):
                 raise ValueError('delegation envelope')
             found.append(Evidence(session, turn, payload.get('id'), value.get('timestamp', ''), digest(text), number, text))
-    if meta is None or len(found) != 1 or found[0].sha256 != expected or not found[0].text.strip():
+    matching = [item for item in found if item.sha256 == expected]
+    if (meta is None or len(matching) != 1 or not matching[0].text.strip()
+            or (len(found) != 1 and not allow_steered_turn)
+            or matching[0] != found[-1]):
         raise ValueError('missing, ambiguous, or changed user evidence')
-    return found[0]
+    return matching[0]

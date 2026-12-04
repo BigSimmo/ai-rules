@@ -1,3 +1,4 @@
+from copy import deepcopy
 import json
 from contextlib import closing
 from pathlib import Path
@@ -109,6 +110,22 @@ class ProvenanceTests(unittest.TestCase):
     def test_duplicate_user_turn(self):
         self.events.append(self.events[1])
         self.deny()
+
+    def test_opted_in_steered_turn_accepts_only_unique_final_direct_user_message(self):
+        approval = deepcopy(self.events[1])
+        approval['payload']['content'][0]['text'] = 'I approve the staged bytes.'
+        self.events.append(approval)
+        self.deny()
+        self.write()
+        opts = dict(database=self.db, session_root=self.root, allow_steered_turn=True)
+        with self.assertRaises(ValueError):
+            verify(self.ref, **opts)
+        self.ref['textSha256'] = digest(approval['payload']['content'][0]['text'])
+        self.assertEqual(verify(self.ref, **opts).line, 3)
+        self.events.append(approval)
+        self.write()
+        with self.assertRaises(ValueError):
+            verify(self.ref, **opts)
 
     def test_unknown_provenance_metadata(self):
         self.events[1]['payload']['internal_chat_message_metadata_passthrough']['content_item_metadata'][0]['source'] = 'unknown'

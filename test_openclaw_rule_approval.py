@@ -47,7 +47,7 @@ class RuleApprovalTests(unittest.TestCase):
         before = self.before.read_bytes()
         candidate = self.candidate.read_bytes()
         receipt = self.check()
-        self.verify.assert_called_once_with(REFERENCE)
+        self.verify.assert_called_once_with(REFERENCE, allow_steered_turn=True)
         self.assertEqual(receipt["result"], "evidence-verified")
         self.assertEqual(receipt["mergeCommit"], COMMIT)
         self.assertEqual(receipt["beforeSha256"], approval.sha256(before).hexdigest())

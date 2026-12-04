@@ -67,7 +67,7 @@ def reviewed_core(pr, commit):
 
 
 def check(reference, before_path, candidate_path, *, for_apply=False):
-    source = verify(reference)
+    source = verify(reference, allow_steered_turn=True)
     approval = APPROVAL.fullmatch(source.text)
     if approval is None or not source.timestamp:
         raise Blocked("user turn must approve the exact PR, commit and OpenClaw managed block")
