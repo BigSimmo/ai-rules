@@ -153,6 +153,82 @@ class RuleLedgerTests(TestCase):
             self.assertEqual(q2.returncode, 0)
             self.assertEqual([r["id"] for r in json.loads(q2.stdout)], ["r3"])
 
+    def test_supersession_chain_and_retirement_preserve_raw_history(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ledger = root / "ledger.jsonl"
+            md = root / "ledger.md"
+            args = ("--ledger", str(ledger), "--md", str(md))
+            chain = [
+                make_entry("v1", git_commit="1" * 40, category="original"),
+                make_entry("v2", git_commit="2" * 40, supersedes_id="v1"),
+                make_entry("v3", git_commit="3" * 40, supersedes_id="v2"),
+                make_entry("closed", git_commit="4" * 40, status="retired", supersedes_id="v3"),
+            ]
+
+            def query(*filters: str) -> list[dict]:
+                result = self.run_cli("query", *args, *filters, "--json")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return json.loads(result.stdout)
+
+            for index, entry in enumerate(chain):
+                result = self.run_cli("append", *args, "--json", json.dumps(entry))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                expected_active = [] if index == 3 else [entry["id"]]
+                self.assertEqual([row["id"] for row in query("--status", "active")], expected_active)
+                self.assertEqual(query(), chain[:index + 1])
+                self.assertEqual(
+                    [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()],
+                    chain[:index + 1],
+                )
+                active_md, history_md = md.read_text(encoding="utf-8").split("## Superseded & Historical Entries")
+                for expected in expected_active:
+                    self.assertIn(f"| {expected} |", active_md)
+                for older in chain[:index]:
+                    self.assertNotIn(f"| {older['id']} |", active_md)
+                    self.assertIn(f"| {older['id']} |", history_md)
+                self.assertEqual(self.run_cli("check", *args).returncode, 0)
+
+            self.assertEqual(query("--status", "active", "--category", "original"), [])
+            self.assertEqual(
+                [(row["id"], row["status"]) for row in query("--status", "superseded")],
+                [("v1", "superseded"), ("v2", "superseded"), ("v3", "superseded")],
+            )
+            self.assertEqual(query("--status", "retired"), [chain[-1]])
+
+    def test_legacy_statuses_and_ambiguous_fork_remain_visible(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ledger = root / "ledger.jsonl"
+            md = root / "ledger.md"
+            args = ("--ledger", str(ledger), "--md", str(md))
+            entries = [
+                make_entry("legacy-active", git_commit="1" * 40),
+                make_entry("legacy-superseded", git_commit="2" * 40, status="superseded"),
+                make_entry("legacy-retired", git_commit="3" * 40, status="retired"),
+                make_entry("root", git_commit="4" * 40),
+                make_entry("branch-a", git_commit="5" * 40, supersedes_id="root"),
+                make_entry("branch-b", git_commit="6" * 40, supersedes_id="root"),
+            ]
+            for entry in entries:
+                result = self.run_cli("append", *args, "--json", json.dumps(entry))
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+            result = self.run_cli("query", *args, "--status", "active", "--json")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), [entries[0], entries[4], entries[5]])
+            result = self.run_cli("query", *args, "--status", "superseded", "--json")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), [entries[1], {**entries[3], "status": "superseded"}])
+            result = self.run_cli("query", *args, "--status", "retired", "--json")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), [entries[2]])
+            active_md, history_md = md.read_text(encoding="utf-8").split("## Superseded & Historical Entries")
+            self.assertIn("| branch-a |", active_md)
+            self.assertIn("| branch-b |", active_md)
+            self.assertNotIn("| root |", active_md)
+            self.assertIn("| root |", history_md)
+
     def test_render_and_check_detect_drift(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

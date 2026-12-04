@@ -137,6 +137,22 @@ def validate_collection(entries: list[dict[str, Any]]) -> list[str]:
     return errors
 
 
+def superseded_entry_ids(entries: list[dict[str, Any]]) -> set[str]:
+    """Find predecessors without changing their stored history."""
+    return {
+        predecessor
+        for entry in entries
+        if (predecessor := entry.get("supersedes_id")) is not None
+    }
+
+
+def effective_status(entry: dict[str, Any], superseded_ids: set[str]) -> str:
+    status = entry["status"]
+    if status == "active" and entry["id"] in superseded_ids:
+        return "superseded"
+    return status
+
+
 def _escape_cell(value: Any) -> str:
     text = str(value if value is not None else "-")
     return text.replace("|", "\\|").replace("\r\n", " ").replace("\n", " ").strip()
@@ -179,8 +195,15 @@ def read_rollout_section(md_path: Path) -> str:
 
 
 def render_markdown(entries: list[dict[str, Any]], rollout: dict[str, Any] | None = None) -> str:
-    active = [e for e in entries if e.get("status") == "active"]
-    history = [e for e in entries if e.get("status") != "active"]
+    superseded_ids = superseded_entry_ids(entries)
+    active = []
+    history = []
+    for entry in entries:
+        status = effective_status(entry, superseded_ids)
+        if status == "active":
+            active.append(entry)
+        else:
+            history.append((entry, status))
 
     canonical_payload = json.dumps(entries, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ledger_digest = hashlib.sha256(canonical_payload).hexdigest()[:16]
@@ -219,12 +242,12 @@ def render_markdown(entries: list[dict[str, Any]], rollout: dict[str, Any] | Non
         "| --- | --- | --- | --- | --- | --- | --- |",
     ])
     if history:
-        for e in history:
+        for e, status in history:
             lines.append(
                 "| " + " | ".join([
                     _escape_cell(e["id"]),
                     _escape_cell(e["date_awst"]),
-                    _escape_cell(e["status"]),
+                    _escape_cell(status),
                     _escape_cell(e.get("supersedes_id") or "-"),
                     _escape_cell(e["category"]),
                     _escape_cell(e["plain_summary"]),
@@ -371,11 +394,12 @@ def query_entries(
     search: str | None = None,
 ) -> list[dict[str, Any]]:
     needle = search.lower() if search else None
+    superseded_ids = superseded_entry_ids(entries) if status else set()
     matches: list[dict[str, Any]] = []
     for entry in entries:
         if category and entry.get("category") != category:
             continue
-        if status and entry.get("status") != status:
+        if status and effective_status(entry, superseded_ids) != status:
             continue
         if needle:
             haystack = " ".join([
@@ -388,7 +412,7 @@ def query_entries(
             ]).lower()
             if needle not in haystack:
                 continue
-        matches.append(entry)
+        matches.append({**entry, "status": status} if status and entry["status"] != status else entry)
     return matches
 
 
