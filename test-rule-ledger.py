@@ -4,16 +4,42 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase, main
+from unittest import TestCase, main, skipUnless
 
 REPO_ROOT = Path(__file__).resolve().parent
 LEDGER_SCRIPT = REPO_ROOT / "rule_ledger.py"
 REAL_JSONL = REPO_ROOT / "ledger" / "rule-ledger.jsonl"
+PAUSE_AFTER_READ = """
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import rule_ledger
+
+ready, resume = map(Path, sys.argv[2:4])
+original_load_entries = rule_ledger.load_entries
+
+def pause_first_read(path):
+    entries = original_load_entries(path)
+    if not ready.exists():
+        ready.touch()
+        deadline = time.monotonic() + 8
+        while not resume.exists():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Timed out waiting to resume fixture writer")
+            time.sleep(0.01)
+    return entries
+
+rule_ledger.load_entries = pause_first_read
+raise SystemExit(rule_ledger.main(sys.argv[4:]))
+"""
 
 
 def make_entry(
@@ -110,33 +136,20 @@ class RuleLedgerTests(TestCase):
             self.assertEqual(json.loads(persisted.stdout), [predecessor, original, incoming])
 
     def test_overlapping_append_processes_keep_both_events_and_current_markdown(self) -> None:
-        # The first race pauses one CLI after its canonical read. The remaining
-        # races launch two unmodified CLIs side by side.
-        pause_after_read = """
-import sys
-import time
-from pathlib import Path
+        self.assert_overlapping_writers()
 
-sys.path.insert(0, sys.argv[1])
-import rule_ledger
+    @skipUnless(os.name == "nt" and os.environ.get("RULE_LEDGER_WSL_DISTRO"),
+                "Set RULE_LEDGER_WSL_DISTRO on Windows to test shared NTFS writes with WSL")
+    def test_windows_and_wsl_writers_share_one_ledger_lock(self) -> None:
+        self.assert_overlapping_writers(wsl_distro=os.environ["RULE_LEDGER_WSL_DISTRO"])
 
-ready, resume = map(Path, sys.argv[2:4])
-original_load_entries = rule_ledger.load_entries
+    def assert_overlapping_writers(self, *, wsl_distro: str | None = None) -> None:
+        wsl = ["wsl.exe", "--distribution", wsl_distro, "--exec"] if wsl_distro else []
 
-def pause_first_read(path):
-    entries = original_load_entries(path)
-    if not ready.exists():
-        ready.touch()
-        deadline = time.monotonic() + 8
-        while not resume.exists():
-            if time.monotonic() >= deadline:
-                raise TimeoutError("Timed out waiting to resume fixture writer")
-            time.sleep(0.01)
-    return entries
+        def to_wsl(path: Path) -> str:
+            return subprocess.check_output([*wsl, "wslpath", "-a", str(path)], encoding="utf-8", timeout=10).strip()
 
-rule_ledger.load_entries = pause_first_read
-raise SystemExit(rule_ledger.main(sys.argv[4:]))
-"""
+        linux_repo = to_wsl(REPO_ROOT) if wsl else ""
         for iteration in range(20):
             with self.subTest(iteration=iteration), TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -150,35 +163,43 @@ raise SystemExit(rule_ledger.main(sys.argv[4:]))
                 self.assertEqual(seed.returncode, 0, seed.stderr)
                 original_history = ledger.read_bytes()
                 ready, resume = root / "ready", root / "resume"
+                (root / "pause.py").write_text(PAUSE_AFTER_READ, encoding="utf-8")
+                for entry in (first, second):
+                    (root / f"{entry['id']}.json").write_text(json.dumps(entry), encoding="utf-8")
 
-                def launch(entry: dict, *, paused: bool = False) -> subprocess.Popen[str]:
-                    command = [sys.executable, "-B", str(LEDGER_SCRIPT)]
+                native = ([sys.executable, "-B"], str(REPO_ROOT), str(root))
+                linux = ([*wsl, "python3", "-B"], linux_repo, to_wsl(root)) if wsl else native
+                first_runtime, second_runtime = native, linux
+                if wsl and iteration % 2:
+                    first_runtime, second_runtime = second_runtime, first_runtime
+
+                def launch(entry: dict, runtime: tuple, *, paused: bool = False) -> subprocess.Popen[str]:
+                    python, repo, fixture = runtime
+                    invocation = [f"{repo}/rule_ledger.py"]
                     if paused:
-                        command = [
-                            sys.executable, "-B", "-c", pause_after_read,
-                            str(REPO_ROOT), str(ready), str(resume),
-                        ]
+                        invocation = [f"{fixture}/pause.py", repo, f"{fixture}/ready", f"{fixture}/resume"]
                     return subprocess.Popen(
-                        [*command, "append", *args, "--json", json.dumps(entry)],
+                        [*python, *invocation, "append", "--ledger", f"{fixture}/ledger.jsonl",
+                         "--md", f"{fixture}/ledger.md", "--input", f"{fixture}/{entry['id']}.json"],
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                     )
 
-                with launch(first, paused=iteration == 0) as writer_one:
-                    if iteration == 0:
-                        deadline = time.monotonic() + 4
-                        while not ready.exists() and writer_one.poll() is None and time.monotonic() < deadline:
-                            time.sleep(0.01)
-                        self.assertTrue(ready.exists(), "Fixture writer did not reach its first read")
-                    with launch(second) as writer_two:
-                        if iteration == 0:
+                # Pause after the first canonical read to reproduce stale reads
+                # in both runtime orders before sending normal pairs side by side.
+                paused = iteration == 0 or bool(wsl and iteration == 1)
+                with launch(first, first_runtime, paused=paused) as writer_one:
+                    if paused:
+                        self.wait_for_fixture_marker(ready, writer_one)
+                    with launch(second, second_runtime) as writer_two:
+                        if paused:
                             try:
-                                writer_two.wait(timeout=0.5)
+                                writer_two.wait(timeout=1)
                             except subprocess.TimeoutExpired:
                                 pass
                             finally:
                                 resume.touch()
                         for writer, entry in ((writer_one, first), (writer_two, second)):
-                            stdout, stderr = writer.communicate(timeout=8)
+                            stdout, stderr = writer.communicate(timeout=12)
                             self.assertEqual(writer.returncode, 0, stderr)
                             self.assertEqual(json.loads(stdout)["action"], "appended")
                             self.assertEqual(json.loads(stdout)["id"], entry["id"])
@@ -189,6 +210,53 @@ raise SystemExit(rule_ledger.main(sys.argv[4:]))
                 self.assertCountEqual([row["id"] for row in json.loads(records.stdout)], ["base", "first", "second"])
                 check = self.run_cli("check", *args)
                 self.assertEqual(check.returncode, 0, check.stdout)
+
+    def wait_for_fixture_marker(self, ready: Path, writer: subprocess.Popen[str]) -> None:
+        deadline = time.monotonic() + 5
+        while not ready.exists() and writer.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(ready.exists(), "Fixture writer did not reach its first read")
+
+    def test_abandoned_writer_blocks_until_verified_marker_removal(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ledger = root / "ledger" / "rule-ledger.jsonl"
+            md = root / "ledger" / "RULES-LEDGER.md"
+            args = ("--ledger", str(ledger), "--md", str(md))
+            base = make_entry("base", git_commit="1" * 40)
+            seed = self.run_cli("append", *args, "--json", json.dumps(base))
+            self.assertEqual(seed.returncode, 0, seed.stderr)
+            before = ledger.read_bytes(), md.read_bytes()
+
+            ready, resume = root / "ready", root / "resume"
+            new = make_entry("new", git_commit="2" * 40)
+            append_options = ("append", *args, "--json", json.dumps(new))
+            lock_path = ledger.with_name(".rule-ledger.jsonl.lock")
+            with subprocess.Popen(
+                [sys.executable, "-B", "-c", PAUSE_AFTER_READ, str(REPO_ROOT), str(ready), str(resume), *append_options],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+            ) as abandoned_writer:
+                self.wait_for_fixture_marker(ready, abandoned_writer)
+                abandoned_writer.terminate()
+                self.assertIsNotNone(abandoned_writer.wait(timeout=5))
+
+            blocked = self.run_cli(*append_options)
+            self.assertEqual(blocked.returncode, 1)
+            self.assertIn("verify the recorded writer has exited", blocked.stderr)
+            self.assertEqual((ledger.read_bytes(), md.read_bytes()), before)
+            self.assertEqual(json.loads(lock_path.read_bytes())["pid"], abandoned_writer.pid)
+
+            # Only this scratch writer could have owned the marker and its exit is observed above.
+            release = subprocess.run(
+                [sys.executable, "-B", "-c",
+                 "from pathlib import Path; Path('ledger/.rule-ledger.jsonl.lock').unlink()"],
+                cwd=root, capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(release.returncode, 0, release.stderr)
+            resumed = self.run_cli(*append_options)
+            self.assertEqual(resumed.returncode, 0, resumed.stderr)
+            self.assertEqual(json.loads(resumed.stdout)["id"], "new")
+            self.assertFalse(lock_path.exists())
 
     def test_append_and_render_preserve_rollout_and_reject_bad_override(self) -> None:
         with TemporaryDirectory() as tmp:

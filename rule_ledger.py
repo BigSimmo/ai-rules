@@ -4,16 +4,17 @@
 from __future__ import annotations
 
 import argparse
-import errno
 import hashlib
 import importlib.util
 import json
 import os
 import re
+import socket
 import stat
 import sys
 import tempfile
 import time
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,33 +48,39 @@ REPLACE_WAIT_SECONDS = 1
 @contextmanager
 def ledger_write_lock(ledger_path: Path) -> Iterator[None]:
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    # Keep a stable inode across writers and across atomic replacement of the JSONL.
+    # Exclusive creation is shared by native Windows and WSL on the same NTFS path.
     lock_path = ledger_path.with_name(f".{ledger_path.name}.lock")
-    with lock_path.open("a+b") as handle:
-        if os.name == "nt":
-            import msvcrt
+    owner = (json.dumps({
+        "id": uuid.uuid4().hex,
+        "host": socket.gethostname(),
+        "runtime": sys.platform,
+        "pid": os.getpid(),
+        "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }) + "\n").encode("utf-8")
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    while True:
+        try:
+            marker = lock_path.open("xb")
+            break
+        except FileExistsError as exc:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"Rule ledger is busy. If abandoned, verify the recorded writer has exited "
+                    f"and no writer is active in either runtime before removing {lock_path}"
+                ) from exc
+            time.sleep(0.05)
 
-            def acquire() -> None:
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            def acquire() -> None:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-        deadline = time.monotonic() + LOCK_WAIT_SECONDS
-        while True:
-            try:
-                acquire()
-                break
-            except OSError as exc:
-                if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK}:
-                    raise
-                if time.monotonic() >= deadline:
-                    raise TimeoutError("Rule ledger is busy; retry once the current writer completes") from exc
-                time.sleep(0.05)
+    # A crash during registration can leave an empty marker. It still blocks all writers.
+    with marker:
+        marker.write(owner)
+        marker.flush()
+        os.fsync(marker.fileno())
+    try:
         yield
+    finally:
+        if lock_path.read_bytes() != owner:
+            raise OSError(f"Rule ledger write marker changed while held: {lock_path}")
+        lock_path.unlink()
 
 
 def write_atomic(path: Path, payload: bytes) -> None:
