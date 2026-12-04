@@ -192,6 +192,84 @@ raise SystemExit(rule_ledger.main(sys.argv[4:]))
             self.assertNotEqual(self.run_cli("render", *args, "--rollout-json", str(rollout)).returncode, 0)
             self.assertEqual(md.read_bytes(), original)
 
+    def test_exact_replay_repairs_interrupted_render_and_preserves_manual_content(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ledger = root / "ledger.jsonl"
+            md = root / "ledger.md"
+            rollout = root / "rollout.json"
+            args = ("--ledger", str(ledger), "--md", str(md))
+            first = make_entry("first", git_commit="1" * 40)
+            second = make_entry("second", git_commit="2" * 40, supersedes_id="first")
+            appended = self.run_cli("append", *args, "--json", json.dumps(first))
+            self.assertEqual(appended.returncode, 0, appended.stderr)
+
+            rollout.write_text(json.dumps({
+                "checked_utc": "2026-12-05",
+                "targets": [["Fixture", "Delivered", "Unknown", "Synthetic"]],
+            }), encoding="utf-8")
+            rendered = self.run_cli("render", *args, "--rollout-json", str(rollout))
+            self.assertEqual(rendered.returncode, 0, rendered.stderr)
+            title = b"## Client Rollout Summary"
+            # A human-maintained, valid suffix may have its own spacing and line endings.
+            original_md = md.read_bytes() + b"\r\nManual rollout observation\r\n\r\n"
+            md.write_bytes(original_md)
+            rollout_suffix = original_md.partition(title)[2]
+            self.assertEqual(self.run_cli("check", *args).returncode, 0)
+
+            fail_projection = """
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import rule_ledger
+
+real_write_atomic = rule_ledger.write_atomic
+markdown = Path(sys.argv[2]).resolve()
+
+def interrupt_projection(path, payload):
+    if path == markdown:
+        raise OSError("Injected fixture interruption before replacing Markdown")
+    real_write_atomic(path, payload)
+
+rule_ledger.write_atomic = interrupt_projection
+raise SystemExit(rule_ledger.main(sys.argv[3:]))
+"""
+            interrupted = subprocess.run(
+                [sys.executable, "-B", "-c", fail_projection, str(REPO_ROOT), str(md),
+                 "append", *args, "--json", json.dumps(second)],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(interrupted.returncode, 1)
+            self.assertIn("Injected fixture interruption", interrupted.stderr)
+            self.assertEqual(md.read_bytes(), original_md)
+            self.assertEqual(self.run_cli("check", *args).returncode, 1)
+            persisted = ledger.read_bytes()
+            self.assertEqual([json.loads(row) for row in persisted.splitlines()], [first, second])
+
+            replay = self.run_cli("append", *args, "--json", json.dumps(second, sort_keys=True))
+            self.assertEqual(replay.returncode, 0, replay.stderr)
+            self.assertEqual(json.loads(replay.stdout)["action"], "unchanged")
+            self.assertEqual(ledger.read_bytes(), persisted)
+            self.assertEqual(md.read_bytes().partition(title)[2], rollout_suffix)
+            self.assertEqual(self.run_cli("check", *args).returncode, 0)
+
+            # A manual edit inside the generated core must be exposed and preserved.
+            edited = md.read_bytes().replace(b"Test rule plain summary", b"Manual rule edit", 1)
+            md.write_bytes(edited)
+            conflict = self.run_cli("append", *args, "--json", json.dumps(second))
+            self.assertEqual(conflict.returncode, 1)
+            self.assertIn("conflicting manual edits", conflict.stderr)
+            self.assertEqual(md.read_bytes(), edited)
+            self.assertEqual(ledger.read_bytes(), persisted)
+
+            third = make_entry("third", git_commit="3" * 40)
+            conflict = self.run_cli("append", *args, "--json", json.dumps(third))
+            self.assertEqual(conflict.returncode, 1)
+            self.assertIn("conflicting manual edits", conflict.stderr)
+            self.assertEqual(md.read_bytes(), edited)
+            self.assertEqual(ledger.read_bytes(), persisted)
+
     def test_supersedes_id_validation(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

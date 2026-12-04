@@ -246,22 +246,36 @@ def render_rollout_summary(rollout: dict[str, Any]) -> list[str]:
     return lines
 
 
-ROLLOUT_HEADER = "\n\n## Client Rollout Summary\n"
+ROLLOUT_HEADER = re.compile(r"\r?\n\r?\n## Client Rollout Summary\r?\n")
+ENTRY_COUNT = re.compile(rf"{re.escape(MARKER)}\n\nEntries: ([0-9]+) total \(")
 
 
-def read_rollout_section(md_path: Path) -> str:
-    if not md_path.is_file():
-        return ""
-    _, marker, body = md_path.read_text(encoding="utf-8").partition(ROLLOUT_HEADER)
-    if marker and not body.lstrip().startswith("- Checked UTC:"):
-        raise ValueError("Existing Client Rollout Summary is malformed")
-    if marker and re.search(r"^## ", body, re.M):
-        raise ValueError("Client Rollout Summary must be the final section")
-    return marker + body.rstrip("\n") + "\n" if marker else ""
+def split_markdown(markdown: str) -> tuple[str, str]:
+    boundary = ROLLOUT_HEADER.search(markdown)
+    if boundary:
+        body = markdown[boundary.end():].replace("\r\n", "\n")
+        if not body.lstrip().startswith("- Checked UTC:"):
+            raise ValueError("Existing Client Rollout Summary is malformed")
+        if re.search(r"^## ", body, re.M):
+            raise ValueError("Client Rollout Summary must be the final section")
+        core = markdown[:boundary.start()] + "\n"
+        return core.replace("\r\n", "\n"), markdown[boundary.start():]
+    return markdown.replace("\r\n", "\n"), ""
 
 
-def render_markdown(entries: list[dict[str, Any]], rollout: dict[str, Any] | None = None) -> str:
-    superseded_ids = superseded_entry_ids(entries)
+def markdown_bytes(core: str, rollout: str = "") -> bytes:
+    if rollout:
+        core = core.rstrip("\n")
+    return (core.replace("\n", os.linesep) + rollout).encode("utf-8")
+
+
+def render_markdown(
+    entries: list[dict[str, Any]],
+    rollout: dict[str, Any] | None = None,
+    *,
+    stored_statuses: bool = False,
+) -> str:
+    superseded_ids = set() if stored_statuses else superseded_entry_ids(entries)
     active = []
     history = []
     for entry in entries:
@@ -327,6 +341,29 @@ def render_markdown(entries: list[dict[str, Any]], rollout: dict[str, Any] | Non
         lines.extend(render_rollout_summary(rollout))
 
     return "\n".join(lines) + "\n"
+
+
+def prepare_projection(
+    md_path: Path, existing: list[dict[str, Any]], candidate: list[dict[str, Any]]
+) -> bytes | None:
+    expected = render_markdown(candidate)
+    if not md_path.is_file():
+        return markdown_bytes(expected)
+
+    core, rollout = split_markdown(md_path.read_bytes().decode("utf-8"))
+    if core == expected:
+        return None
+
+    count_match = ENTRY_COUNT.match(core)
+    if count_match is not None:
+        count = int(count_match[1])
+        if count <= len(existing):
+            prefix = existing[:count]
+            # Recognize exact previous renders, including those made before effective supersession.
+            if core == render_markdown(prefix) or core == render_markdown(prefix, stored_statuses=True):
+                return markdown_bytes(expected, rollout)
+
+    raise ValueError("Generated Markdown contains conflicting manual edits; reconcile them before retrying")
 
 
 def render_notion_page(entries: list[dict[str, Any]], checked_utc: str | None = None) -> tuple[str, str]:
@@ -429,6 +466,10 @@ def append_entry(
         for row in existing:
             if row["id"] == entry["id"]:
                 if row == entry:
+                    if md_path is not None:
+                        repaired = prepare_projection(md_path, existing, existing)
+                        if repaired is not None:
+                            write_atomic(md_path, repaired)
                     return {"action": "unchanged", "id": entry["id"], "reason": "id_already_present", "total": len(existing)}
                 raise ValueError(f"Conflicting entry already exists with id {entry['id']!r}")
             if (row["git_commit"], row["plain_summary"]) == (entry["git_commit"], entry["plain_summary"]):
@@ -444,7 +485,7 @@ def append_entry(
         if collection_errors:
             raise ValueError("; ".join(collection_errors))
 
-        existing_rollout = read_rollout_section(md_path) if md_path is not None else ""
+        projection = prepare_projection(md_path, existing, candidate) if md_path is not None else None
         original = ledger_path.read_bytes() if ledger_path.is_file() else b""
         separator = b"\n" if original and not original.endswith((b"\n", b"\r")) else b""
         serialized = original + separator + (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
@@ -452,11 +493,8 @@ def append_entry(
         if ledger_path.read_bytes() != serialized:
             raise OSError(f"Rule ledger append read-back did not match for id {entry['id']!r}")
 
-        if md_path is not None:
-            markdown = render_markdown(candidate)
-            if existing_rollout:
-                markdown = markdown.rstrip("\n") + existing_rollout
-            write_atomic(md_path, markdown.replace("\n", os.linesep).encode("utf-8"))
+        if md_path is not None and projection is not None:
+            write_atomic(md_path, projection)
 
         return {"action": "appended", "id": entry["id"], "total": len(candidate)}
 
@@ -496,17 +534,12 @@ def check_ledger(ledger_path: Path, md_path: Path) -> tuple[bool, dict[str, Any]
     if not md_path.is_file():
         errors.append(f"Rendered markdown file not found: {md_path}")
     elif not errors:
-        expected = render_markdown(entries)
-        actual = md_path.read_text(encoding="utf-8").replace("\r\n", "\n")
         try:
-            read_rollout_section(md_path)
-        except ValueError as error:
+            actual_core, _ = split_markdown(md_path.read_bytes().decode("utf-8"))
+            if actual_core != render_markdown(entries):
+                errors.append(f"Rendered markdown out of sync with {ledger_path.name}; run 'rule_ledger.py render'")
+        except (OSError, ValueError) as error:
             errors.append(str(error))
-        actual_core, marker, _ = actual.partition(ROLLOUT_HEADER)
-        if marker:
-            actual_core += "\n"
-        if actual_core != expected:
-            errors.append(f"Rendered markdown out of sync with {ledger_path.name}; run 'rule_ledger.py render'")
     return not errors, {
         "status": "ok" if not errors else "failed",
         "ledger": str(ledger_path),
@@ -617,11 +650,10 @@ def main(argv: list[str] | None = None) -> int:
                     print(json.dumps({"status": "failed", "errors": errors}), file=sys.stderr)
                     return 1
                 markdown = render_markdown(entries, rollout=rollout_data)
-                if rollout_data is None:
-                    existing_rollout = read_rollout_section(md_path)
-                    if existing_rollout:
-                        markdown = markdown.rstrip("\n") + existing_rollout
-                write_atomic(md_path, markdown.replace("\n", os.linesep).encode("utf-8"))
+                existing_rollout = ""
+                if rollout_data is None and md_path.is_file():
+                    _, existing_rollout = split_markdown(md_path.read_bytes().decode("utf-8"))
+                write_atomic(md_path, markdown_bytes(markdown, existing_rollout))
         except (OSError, ValueError) as error:
             print(json.dumps({"status": "failed", "errors": [str(error)]}), file=sys.stderr)
             return 1
