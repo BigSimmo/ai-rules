@@ -1,222 +1,232 @@
-"""rules-watch.py on a temporary HOME holding copies of the real managed rules files; the real files are never written."""
-import json, os, shutil, subprocess, sys, tempfile, unittest
+"""Exercise the watcher and delivery CLIs with synthetic rules, clients and Git history."""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
 from pathlib import Path
 
+from sync_delivery import marker, span
+
+
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT))
-from sync_delivery import contract  # noqa: E402
+CORE = 'josh-rules-core'
+ALLOCATION = 'codex-subagent-allocation'
+OLDER = 'Previously published rules.'
+CURRENT = 'Currently published rules.'
+LOCAL = 'An independently written client-local note.'
 
 
 class RulesWatch(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.tmp = Path(temp.name)
         self.home = self.tmp / 'home'
-        real = Path(os.environ.get('HOME', Path.home()))
-        self.targets = []
-        for row in contract(ROOT)['blocks']:
-            src = real / row['target']
-            if src.exists():
-                dst = self.home / row['target']
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(src, dst)
-                self.targets.append(row['target'])
-        self.env = dict(os.environ, HOME=str(self.home), RULES_WATCH_STATE=str(self.tmp / 'state.json'),
-                        RULES_WATCH_PROPOSALS=str(self.tmp / 'proposals'),
-                        RULES_DELIVERED_HASHES=str(self.tmp / 'delivered-hashes.json'), PYTHONIOENCODING='utf-8')
-        # Start from a clean, current copy (the sync only writes inside the temporary HOME and identical ROOT outputs).
-        subprocess.run([sys.executable, str(ROOT / 'sync_delivery.py'), '--scope', 'all'],
-                       env=dict(self.env, RULES_WATCH_INNER='1'), capture_output=True)
+        self.repo = self.tmp / 'repo'
+        self.repo.mkdir()
+        for script in ('rules-watch.py', 'sync_delivery.py'):
+            shutil.copyfile(ROOT / script, self.repo / script)
 
-    def run_watch(self, *args):
-        r = subprocess.run([sys.executable, str(ROOT / 'rules-watch.py'), *args], env=self.env, capture_output=True, text=True)
-        return r.returncode, r.stdout
+        target = '.codex/AGENTS.md'
+        rows = [
+            {'target': target, 'name': CORE, 'source': 'core.md'},
+            {'target': target, 'name': ALLOCATION, 'source': 'allocation.md'},
+        ]
+        rows.extend({'target': f'client-{i}.md', 'name': CORE, 'source': 'core.md'} for i in range(11))
+        (self.repo / 'sync-contract.json').write_text(
+            json.dumps({'version': 1, 'expected_block_count': len(rows), 'blocks': rows}), encoding='utf-8'
+        )
+        (self.repo / 'allocation.md').write_bytes(b'Existing allocation.\n')
+        self.git('init', '-q', '-b', 'main')
+        self.commit_source('Initial fixture rules.')
+        self.merge_source('published-first', OLDER)
+        self.merge_source('published-second', CURRENT)
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        for row in rows:
+            path = self.home / row['target']
+            path.parent.mkdir(parents=True, exist_ok=True)
+            start = marker(row['name'], row['source'])
+            block = (self.repo / row['source']).read_bytes()
+            end = f"<!-- END:{row['name']} -->\n".encode('utf-8')
+            with path.open('ab') as output:
+                output.write(start + b'\n' + block + end)
+
+        self.client = self.home / target
+        with self.client.open('ab') as output:
+            output.write((LOCAL + '\n').encode('utf-8'))
+        self.proposals = self.tmp / 'proposals'
+        self.state = self.tmp / 'state.json'
+        self.delivered = self.tmp / 'delivered-hashes.json'
+        self.env = dict(os.environ, HOME=str(self.home), RULES_WATCH_STATE=str(self.state),
+                        RULES_WATCH_PROPOSALS=str(self.proposals), RULES_DELIVERED_HASHES=str(self.delivered),
+                        PYTHONIOENCODING='utf-8')
+        self.env.pop('RULES_WATCH_INNER', None)
+
+    def git(self, *args):
+        return subprocess.run(
+            ['git', '-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture',
+             '-c', 'commit.gpgSign=false', '-C', str(self.repo), *args],
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    def commit_source(self, core):
+        source = {
+            'core': ('core.md', core),
+            'detail': ('working-rules.md', 'Detailed rules.'),
+            'curated': ('curated-supermemory-saving.md', 'Curated rules.'),
+        }
+        parts = []
+        for name, (filename, content) in source.items():
+            (self.repo / filename).write_bytes((content + '\n').encode('utf-8'))
+            parts.append(f'<!-- BEGIN:global-rules-{name} -->\n{content}\n<!-- END:global-rules-{name} -->\n')
+        (self.repo / 'global-rules.md').write_bytes(''.join(parts).encode('utf-8'))
+        self.git('add', 'core.md', 'global-rules.md', 'working-rules.md', 'curated-supermemory-saving.md')
+        self.git('commit', '-qm', 'Publish fixture rules')
+
+    def merge_source(self, branch, core):
+        self.git('switch', '-qc', branch)
+        self.commit_source(core)
+        self.git('switch', '-q', 'main')
+        self.git('merge', '--no-ff', '--no-edit', branch)
+
+    def run_cli(self, script, *args):
+        return subprocess.run(
+            [sys.executable, '-B', str(self.repo / script), *args],
+            env=self.env, capture_output=True, text=True,
+        )
+
+    def watch(self, *args):
+        return self.run_cli('rules-watch.py', *args)
+
+    def sync(self):
+        return self.run_cli('sync_delivery.py', '--scope', 'all')
+
+    def proposal_files(self):
+        return sorted(self.proposals.glob('*.md'))
+
+    def replace_block(self, name, replacement):
+        data = self.client.read_bytes()
+        lines, start, end = span(
+            data, f'<!-- BEGIN:{name} '.encode(), f'<!-- END:{name} -->'.encode(), prefix=True
+        )
+        newline = b'\r\n' if lines[start].endswith(b'\r\n') else b'\n'
+        replacement = replacement.encode('utf-8').replace(b'\n', newline)
+        self.client.write_bytes(b''.join(lines[:start + 1]) + replacement + newline + b''.join(lines[end:]))
+
+    def assert_proposed(self, text):
+        self.assertNotIn(text, self.client.read_text(encoding='utf-8'))
+        self.assertTrue(any(text in path.read_text(encoding='utf-8') for path in self.proposal_files()))
+        self.assertIn(LOCAL, self.client.read_text(encoding='utf-8'))
 
     def test_clean_copies_are_green(self):
-        code, out = self.run_watch()
-        self.assertEqual(code, 0, out)
-        self.assertEqual(json.loads((self.tmp / 'state.json').read_text())['result'], 'green')
+        result = self.watch()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(self.state.read_text())['result'], 'green')
+        self.assertIn('13/13 copies current', self.watch('--stamps').stdout)
 
-    def test_agent_edit_is_captured_moved_and_restored(self):
-        target = '.codex/AGENTS.md' if '.codex/AGENTS.md' in self.targets else self.targets[0]
-        p = self.home / target
-        text = p.read_text(encoding='utf-8')
-        end = text.index('<!-- END:josh-rules-core -->')
-        p.write_text(text[:end] + 'Agent-added rule: always say hello.\n' + text[end:], encoding='utf-8')
-        self.assertEqual(self.run_watch('--check')[0], 1)
-        code, out = self.run_watch()
-        self.assertEqual(code, 1, out)
-        after = p.read_text(encoding='utf-8')
-        block = after[after.index('<!-- BEGIN:josh-rules-core'):after.index('<!-- END:josh-rules-core -->')]
-        self.assertNotIn('always say hello', block)                      # shared part restored
-        self.assertIn('Agent-added rule: always say hello.', after[after.index('<!-- END:josh-rules-core -->'):])  # kept in own notes
-        props = list((self.tmp / 'proposals').glob('*.md'))
-        self.assertEqual(len(props), 1)
-        self.assertIn('+Agent-added rule: always say hello.', props[0].read_text(encoding='utf-8'))
-        self.assertEqual(json.loads((self.tmp / 'state.json').read_text())['result'], 'amber')
-        self.assertEqual(self.run_watch('--check')[0], 0)                 # nothing left edited
-        self.assertEqual(self.run_watch()[0], 0)                          # a second run is green and adds nothing
-        self.assertEqual(len(list((self.tmp / 'proposals').glob('*.md'))), 1)
+    def test_watch_captures_proposal_and_restores_without_activating_draft(self):
+        draft = 'Synthetic pending instruction.'
+        self.replace_block(CORE, f'{CURRENT}\n{draft}')
+        self.assertEqual(self.watch('--check').returncode, 1)
+        result = self.watch()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assert_proposed(draft)
+        self.assertEqual(json.loads(self.state.read_text())['result'], 'amber')
+        self.assertEqual(self.watch().returncode, 0)
+        self.assertEqual(len(self.proposal_files()), 1)
 
-    def test_a_full_sync_captures_an_edit_before_overwriting_it(self):
-        target = '.codex/AGENTS.md' if '.codex/AGENTS.md' in self.targets else self.targets[0]
-        p = self.home / target
-        text = p.read_text(encoding='utf-8')
-        end = text.index('<!-- END:josh-rules-core -->')
-        p.write_text(text[:end] + 'Edit made before a sync.' + chr(10) + text[end:], encoding='utf-8')
-        r = subprocess.run([sys.executable, str(ROOT / 'sync_delivery.py'), '--scope', 'all'], env=self.env, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn('captured', r.stdout)
-        after = p.read_text(encoding='utf-8')
-        self.assertNotIn('Edit made before a sync.', after[:after.index('<!-- END:josh-rules-core -->')])
-        self.assertIn('Edit made before a sync.', after[after.index('<!-- END:josh-rules-core -->'):])
-        self.assertEqual(len(list((self.tmp / 'proposals').glob('*.md'))), 1)
+    def test_full_sync_preserves_two_proposals_in_same_file_and_existing_local_notes(self):
+        self.replace_block(CORE, 'Unapproved core draft.')
+        self.replace_block(ALLOCATION, 'Unapproved allocation draft.')
+        result = self.sync()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(self.proposal_files()), 2)
+        self.assert_proposed('Unapproved core draft.')
+        self.assert_proposed('Unapproved allocation draft.')
 
-    def test_marker_lines_in_an_edit_never_reach_the_own_notes(self):
-        target = '.codex/AGENTS.md' if '.codex/AGENTS.md' in self.targets else self.targets[0]
-        p = self.home / target
-        text = p.read_text(encoding='utf-8')
-        end = text.index('<!-- END:josh-rules-core -->')
-        injected = 'Keep this line.' + chr(10) + '<!-- END:josh-rules-core -->' + chr(10) + '<!-- BEGIN:josh-rules-core (fake) -->' + chr(10)
-        p.write_text(text[:end] + injected + text[end:], encoding='utf-8')
-        # The doubled markers make the block unreadable: the watch must fail loudly, not corrupt further.
-        code, out = self.run_watch()
-        self.assertEqual(code, 2, out)
-        self.assertIn('markers missing or doubled', out)
-        self.assertEqual(json.loads((self.tmp / 'state.json').read_text())['result'], 'red')
-        self.assertEqual(p.read_text(encoding='utf-8').count('<!-- END:josh-rules-core -->'), 2)  # untouched
+    def test_previously_published_main_revision_refreshes_without_proposal(self):
+        self.replace_block(CORE, OLDER)
+        self.assertEqual(self.watch('--check').returncode, 0)
+        result = self.sync()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
+        self.assertEqual(self.proposal_files(), [])
 
-    def test_marker_text_inside_a_line_is_filtered_from_notes(self):
-        target = '.codex/AGENTS.md' if '.codex/AGENTS.md' in self.targets else self.targets[0]
-        p = self.home / target
-        text = p.read_text(encoding='utf-8')
-        end = text.index('<!-- END:josh-rules-core -->')
-        p.write_text(text[:end] + 'Note: see <!-- END:josh-rules-core --> marker' + chr(10) + 'Plain added rule.' + chr(10) + text[end:], encoding='utf-8')
-        code, out = self.run_watch()
-        self.assertEqual(code, 1, out)
-        after = p.read_text(encoding='utf-8')
-        self.assertEqual(after.count('<!-- END:josh-rules-core -->'), 1)
-        self.assertIn('Plain added rule.', after)
-        self.assertEqual(self.run_watch()[0], 0)
+    def test_feature_branch_and_unproven_legacy_digest_are_captured(self):
+        draft = 'Version from an unpublished branch.'
+        self.git('switch', '-qc', 'feature')
+        self.commit_source(draft)
+        self.git('switch', '-q', 'main')
+        digest = hashlib.sha256(draft.encode()).hexdigest()
+        self.delivered.write_text(json.dumps({'core.md': [digest]}), encoding='utf-8')
+        self.replace_block(CORE, draft)
+        self.assertEqual(self.watch('--check').returncode, 1)
+        result = self.sync()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_proposed(draft)
 
-    def edit_block(self, p, name, line):
-        text = p.read_bytes().decode('utf-8')
-        end = text.index(f'<!-- END:{name} -->')
-        nl = chr(13) + chr(10) if chr(13) + chr(10) in text else chr(10)
-        p.write_bytes((text[:end] + line + nl + text[end:]).encode('utf-8'))
+    def test_intermediate_merge_commit_is_not_a_published_version(self):
+        interim = 'Temporary wording during review.'
+        self.git('switch', '-qc', 'feature')
+        self.commit_source(interim)
+        self.commit_source(CURRENT)
+        self.git('switch', '-q', 'main')
+        self.git('merge', '--no-ff', '--no-edit', 'feature')
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        self.replace_block(CORE, interim)
+        self.assertEqual(self.watch('--check').returncode, 1)
+        result = self.sync()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_proposed(interim)
 
-    def test_two_edited_blocks_in_one_file_both_keep_their_notes(self):
-        p = self.home / '.codex/AGENTS.md'
-        if not p.exists():
-            self.skipTest('no Codex rules file')
-        self.edit_block(p, 'josh-rules-core', 'Core edit line.')
-        self.edit_block(p, 'codex-subagent-allocation', 'Subagent edit line.')
-        code, out = self.run_watch()
-        self.assertEqual(code, 1, out)
-        after = p.read_text(encoding='utf-8')
-        self.assertIn('Core edit line.', after)
-        self.assertIn('Subagent edit line.', after)
-        self.assertEqual(len(list((self.tmp / 'proposals').glob('*.md'))), 2)
+    def test_fast_forward_intermediate_content_remains_a_proposal(self):
+        interim = 'Temporary wording in a fast-forwarded branch.'
+        final = 'Final published fast-forward tip.'
+        self.git('switch', '-qc', 'linear')
+        self.commit_source(interim)
+        self.commit_source(final)
+        self.git('switch', '-q', 'main')
+        self.git('merge', '--ff-only', 'linear')
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        self.replace_block(CORE, interim)
+        self.assertEqual(self.watch('--check').returncode, 1)
+        result = self.sync()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_proposed(interim)
+        self.assertIn(final, self.client.read_text(encoding='utf-8'))
 
-    def test_an_outdated_delivered_copy_is_refreshed_not_captured(self):
-        p = self.home / '.codex/AGENTS.md'
-        if not p.exists():
-            self.skipTest('no Codex rules file')
-        hashes = subprocess.run(['git', '-C', str(ROOT), 'log', '--format=%H', '--', 'core.md'], capture_output=True, text=True).stdout.split()
-        current = (ROOT / 'core.md').read_bytes().replace(b'\r\n', b'\n').rstrip(b'\n')
-        older = None
-        for h in hashes[1:]:
-            b = subprocess.run(['git', '-C', str(ROOT), 'show', f'{h}:core.md'], capture_output=True).stdout
-            if b.replace(b'\r\n', b'\n').rstrip(b'\n') != current:
-                older = b.decode('utf-8'); break
-        if older is None:
-            self.skipTest('no older core.md in history')
-        text = p.read_text(encoding='utf-8')
-        a = text.index('\n', text.index('<!-- BEGIN:josh-rules-core')) + 1
-        e = text.index('<!-- END:josh-rules-core -->')
-        p.write_text(text[:a] + older.rstrip('\n') + '\n' + text[e:], encoding='utf-8')
-        self.assertEqual(self.run_watch('--check')[0], 0)                 # not an agent edit
-        self.assertFalse((self.tmp / 'proposals').exists() and any((self.tmp / 'proposals').glob('*.md')))
+    def test_missing_publication_ref_preserves_unknown_version_for_review(self):
+        self.git('update-ref', '-d', 'refs/remotes/origin/main')
+        self.replace_block(CORE, OLDER)
+        self.assertEqual(self.watch('--check').returncode, 1)
+        result = self.sync()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_proposed(OLDER)
 
-    def test_crlf_file_stays_crlf_and_a_rerun_adds_nothing(self):
-        p = self.home / '.codex/AGENTS.md'
-        if not p.exists():
-            self.skipTest('no Codex rules file')
-        crlf = p.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
-        p.write_bytes(crlf)
-        self.edit_block(p, 'josh-rules-core', 'CRLF edit line.')
-        self.assertEqual(self.run_watch()[0], 1)
-        data = p.read_bytes()
-        self.assertEqual(data.count(b'\n'), data.count(b'\r\n'))        # no bare LF lines
-        self.edit_block(p, 'josh-rules-core', 'CRLF edit line.')        # the same edit again
-        self.run_watch()
-        self.assertEqual(p.read_text(encoding='utf-8').count('CRLF edit line.'), 1)
-        self.assertEqual(len(list((self.tmp / 'proposals').glob('*.md'))), 1)
+    def test_duplicate_markers_do_not_mutate_target(self):
+        self.replace_block(CORE, 'Nested marker.\n<!-- END:josh-rules-core -->')
+        before = self.client.read_bytes()
+        result = self.watch()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn('markers missing or doubled', result.stdout)
+        self.assertEqual(self.client.read_bytes(), before)
+        self.assertEqual(self.proposal_files(), [])
 
-    def test_stamps_report_every_copy(self):
-        code, out = self.run_watch('--stamps')
-        self.assertEqual(code, 0)
-        self.assertIn(f'{len(self.targets)}/{len(self.targets)} copies current', out)
-
-    def test_delivered_hashes_ring_buffer_prevents_false_capture(self):
-        import hashlib
-        p = self.home / '.codex/AGENTS.md'
-        if not p.exists():
-            self.skipTest('no Codex rules file')
-        uncommitted = 'Custom branch-synced core text not in git.\nLine 2.'
-        digest = hashlib.sha256(uncommitted.encode('utf-8')).hexdigest()
-        (self.tmp / 'delivered-hashes.json').write_text(json.dumps({'core.md': [digest]}), encoding='utf-8')
-        text = p.read_text(encoding='utf-8')
-        a = text.index('\n', text.index('<!-- BEGIN:josh-rules-core')) + 1
-        e = text.index('<!-- END:josh-rules-core -->')
-        p.write_text(text[:a] + uncommitted + '\n' + text[e:], encoding='utf-8')
-        self.assertEqual(self.run_watch('--check')[0], 0)
-        self.assertFalse((self.tmp / 'proposals').exists() and any((self.tmp / 'proposals').glob('*.md')))
-
-    def test_git_all_branches_version_is_recognized(self):
-        import hashlib, importlib.util
-        spec = importlib.util.spec_from_file_location('rw_mod', ROOT / 'rules-watch.py')
-        rw = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(rw)
-        repo = self.tmp / 'git-repo'
-        repo.mkdir()
-        git = lambda *a: subprocess.run(['git', '-C', str(repo), *a], check=True, capture_output=True, text=True)
-        git('init')
-        git('config', 'user.email', 'test@example.com')
-        git('config', 'user.name', 'Test')
-        (repo / 'core.md').write_text('base core\n', encoding='utf-8')
-        git('add', 'core.md')
-        git('commit', '-m', 'base')
-        git('checkout', '-b', 'feature-branch')
-        (repo / 'core.md').write_text('feature branch core\n', encoding='utf-8')
-        git('add', 'core.md')
-        git('commit', '-m', 'feature')
-        git('checkout', 'master' if subprocess.run(['git', '-C', str(repo), 'rev-parse', '--verify', 'master'], capture_output=True).returncode == 0 else 'main')
-        feature_digest = hashlib.sha256(b'feature branch core').hexdigest()
-        self.assertIn(feature_digest, rw.published_versions(repo, 'core.md'))
-
-    def test_large_diff_does_not_dump_block_into_own_notes(self):
-        p = self.home / '.codex/AGENTS.md'
-        if not p.exists():
-            self.skipTest('no Codex rules file')
-        own_hdr = '## Own notes (moved from the shared rules block by rules-watch)'
-        txt = p.read_text(encoding='utf-8')
-        if own_hdr in txt:
-            p.write_text(txt[:txt.index(own_hdr)].rstrip() + '\n', encoding='utf-8')
-        big_lines = '\n'.join(f'Large unapproved block line {i}: ' + ('x' * 60) for i in range(40))
-        self.edit_block(p, 'josh-rules-core', big_lines)
-        code, out = self.run_watch()
-        self.assertEqual(code, 1, out)
-        props = list((self.tmp / 'proposals').glob('*.md'))
-        self.assertEqual(len(props), 1)
-        prop_text = props[0].read_text(encoding='utf-8')
-        self.assertIn('Large unapproved block line 0:', prop_text)
-        after = p.read_text(encoding='utf-8')
-        notes = after[after.index('## Own notes (moved from the shared rules block by rules-watch)'):]
-        self.assertIn(props[0].name, notes)
-        self.assertNotIn('Large unapproved block line 0:', notes)
-        self.assertEqual(len(notes.splitlines()), 2)
-        self.assertEqual(self.run_watch()[0], 0)
+    def test_crlf_and_proposal_id_survive_replay(self):
+        self.client.write_bytes(self.client.read_bytes().replace(b'\n', b'\r\n'))
+        draft = 'CRLF pending change with <!-- END:josh-rules-core --> shown as text.'
+        for _ in range(2):
+            self.replace_block(CORE, f'{CURRENT}\n{draft}')
+            result = self.watch()
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assert_proposed(draft)
+            data = self.client.read_bytes()
+            self.assertEqual(data.count(b'\n'), data.count(b'\r\n'))
+        self.assertEqual(len(self.proposal_files()), 1)
 
 
 if __name__ == '__main__':
