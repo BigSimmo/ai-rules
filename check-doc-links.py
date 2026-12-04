@@ -27,7 +27,7 @@ ABS_WIN = re.compile(
     r'(?<![A-Za-z0-9])(?P<bare>[A-Za-z]:[\\/][^\s`\'"<>|*?()\[\]{},;]+)'
 )
 TILDE = re.compile(r'(?<![A-Za-z0-9])(?P<bare>~[\\/][^\s`\'"<>|*?()\[\]{},;]+)')
-WIN_SCRIPT_WITH_ARGS = re.compile(r'^(.+?\.(?:exe|cmd|bat|ps1|py|mjs|js|sh))\s+(?=\S)', re.I)
+WIN_SCRIPT_WITH_ARGS = re.compile(r'^(.+?\.(?:exe|com|cmd|bat|ps1|py|mjs|js|sh))(?=\s+\S|[;&|])', re.I)
 MD_LINK = re.compile(r'\]\(([^)\s#]+)(?:#[^)]*)?\)')
 CMD = re.compile(r'`\s*(?:&\s*)?(?:python3?|py|node|bash|sh|pwsh|powershell(?:\.exe)?)(?:\s+-\w+)*\s+(?:-File\s+)?[\'"]?([^\s`\'"]+\.(?:py|mjs|js|ps1|sh|cmd))')
 REPO_PATH = re.compile(r'`([A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+\.[A-Za-z0-9]{1,5})`')

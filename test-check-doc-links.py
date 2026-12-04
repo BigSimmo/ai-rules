@@ -147,6 +147,29 @@ class T(unittest.TestCase):
         self.assertEqual([r['ref'] for r in __import__('json').loads(out)],
                          [r'G:\missing folder\config.json', r'G:\missing.txt'])
 
+    def test_backticked_windows_command_chain_checks_each_script(self):
+        scripts = self.root / 'scripts'
+        scripts.mkdir(exist_ok=True)
+        for name in ('first.ps1', 'second.ps1'):
+            (scripts / name).touch()
+        doc = self.doc(r'Run `G:\scripts\first.ps1; G:\scripts\second.ps1`.' + '\n')
+        args = [doc, '--map', f'G:/={self.root}', '--json']
+        code, out = run(args)
+        self.assertEqual(code, 0, out)
+        (scripts / 'second.ps1').unlink()
+        code, out = run(args)
+        self.assertEqual(code, 1, out)
+        self.assertEqual([r['ref'] for r in __import__('json').loads(out)],
+                         [r'G:\scripts\second.ps1'])
+
+    def test_backticked_windows_com_executable_can_have_arguments(self):
+        tools = self.root / 'tools'
+        tools.mkdir()
+        (tools / 'chcp.com').touch()
+        doc = self.doc(r'Run `G:\tools\chcp.com 65001`.' + '\n')
+        code, out = run([doc, '--map', f'G:/={self.root}', '--json'])
+        self.assertEqual(code, 0, out)
+
     def test_result_does_not_depend_on_current_folder(self):
         import os
         d = self.doc('See [x](scripts/ok.py)\n')  # resolves from the document's folder, not from cwd
