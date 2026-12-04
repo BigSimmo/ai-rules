@@ -391,29 +391,107 @@ export function decodeEncodedCommands(text, shell = 'powershell', depth = 0) {
 }
 
 // ---- ESTOP & Kill-Switch Self-Release Guard (C6) -----------------------------------------------
-const KILL_SWITCH_SELF_RELEASE_RE = /(?:^|\s)-ReleaseKillSwitch(?=$|\s)|(?:^|[\s"'/\\])release-kill-switch(?=$|[\s"'.)])|stop-all-agents(?:\.ps1)?\b[^;&|\n]*\s-Release(?=$|\s)|timed_resume(?:\.py)?\b[^;&|\n]*\s+release(?=$|\s)|(?:^|[;&|\s])hermes(?:\.exe)?\s+resume(?=$|\s)/i;
+const KILL_SWITCH_SELF_RELEASE_RE = /(?:^|\s)-ReleaseKillSwitch(?=$|\s)|(?:^|[\s"'/\\])release-kill-switch(?=$|[\s"'.)])|stop-all-agents(?:\.ps1)?\b[^;&|\n]*\s-Release(?=$|\s)|timed_resume(?:\.py)?\b[^;&|\n]*\s+release(?=$|\s)|(?:^|[\s"'/\\])estop(?:\.mjs)?\b[^;&|\n]*\s+release(?=$|\s)|(?:^|[;&|\s])hermes(?:\.exe)?\s+resume(?=$|\s)/i;
 const ESTOP_FILE_DELETE_RE = /(?:^|[;&|\s])(?:(?:rm|del|erase|remove-item|ri|unlink|mv|move|move-item|mi|ren|rename|rename-item|rni|rmdir|unlinkSync|rmSync|rmdirSync)\b|(?:\w+\.)*(?:promises\.)?(?:unlink|rmdir|rm|unlinkSync|rmSync|rmdirSync)\s*\(|os\.(?:remove|unlink|rmdir)|(?:pathlib\.)?Path\s*\([^;&|\n)]*\)\s*\.(?:unlink|rmdir|rmtree))[^;&|\n]*(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume)\.json)|stop-all-agents\.json|timed_resume\.json)/i;
-const ESTOP_PLAIN_EXPIRY_RE = /(?:expires(?:_at)?|auto-resume)[:=\s]+(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)/i;
+const ESTOP_PLAIN_EXPIRY_RE = /(?:expires(?:_at)?|auto-resume)[:=\s]+(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:\s*(?:Z|UTC|GMT|AWST|WST|ACST|ACDT|AEST|AEDT|[+-]\d{2}:?\d{2}))?)/i;
 
-function parseExpiryMs(text) {
-  if (typeof text !== 'string' || !text.trim()) return null;
-  try {
-    const obj = JSON.parse(text.replace(/^\uFEFF/, ''));
-    if (obj && typeof obj === 'object') {
-      const exp = obj.expires_at ?? obj.expiresAt;
-      if (typeof exp === 'string' && exp.trim()) {
-        const ms = Date.parse(exp.trim());
-        if (Number.isFinite(ms)) return { ms, reason: typeof obj.reason === 'string' ? obj.reason : null, active: obj.active };
-      }
-      return { ms: null, reason: typeof obj.reason === 'string' ? obj.reason : null, active: obj.active };
-    }
-  } catch {}
-  const m = ESTOP_PLAIN_EXPIRY_RE.exec(text);
-  if (m) {
-    const ms = Date.parse(m[1].trim());
-    if (Number.isFinite(ms)) return { ms, reason: text.trim().slice(0, 120), active: true };
+// ---- ESTOP lifetime rules (red-team M1) ----------------------------------------------------------
+// A stop must never lock every agent out for good. A valid, unexpired stop still blocks; a stop with no
+// usable expiry lapses DEFAULT_HOLD_MS after its file was written, and no stop outlives MAX_HOLD_MS.
+// Josh releases early with `node scripts/estop.mjs release`.
+export const ESTOP_DEFAULT_HOLD_MS = 12 * 3_600_000;
+export const ESTOP_MAX_HOLD_MS = 7 * 24 * 3_600_000;
+export const ESTOP_CORRUPT_GRACE_MS = 15 * 60_000;
+export const ESTOP_RELEASE_COMMAND = 'node scripts/estop.mjs release';
+const AWST_OFFSET_MIN = 480; // Josh's zone (UTC+8, no daylight saving); used when a time names no zone.
+const TZ_OFFSET_MIN = { Z: 0, UTC: 0, GMT: 0, AWST: 480, WST: 480, ACST: 570, ACDT: 630, AEST: 600, AEDT: 660 };
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/** Parses ISO-8601 and common AWST/Australian date-times to epoch ms, or null. Zone-less times are AWST. */
+export function parseEstopTime(value) {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value <= 0) return null;
+    if (value > 1e11) return Math.round(value); // epoch milliseconds
+    if (value > 1e9) return Math.round(value * 1000); // epoch seconds
+    return null;
   }
-  return { ms: null, reason: text.trim().slice(0, 120) || null, active: true };
+  if (typeof value !== 'string') return null;
+  let s = value.trim();
+  if (!s || s.length > 80) return null;
+  let offsetMin = AWST_OFFSET_MIN;
+  // A numeric offset only counts after a time of day, so "2026-12-03" and "03-12-2026" keep their dashes.
+  const tz = (s.includes(':')
+    ? /\s*(Z|UTC|GMT|AWST|WST|ACST|ACDT|AEST|AEDT|[+-]\d{2}(?::?\d{2})?)$/i
+    : /\s*(Z|UTC|GMT|AWST|WST|ACST|ACDT|AEST|AEDT)$/i).exec(s);
+  if (tz) {
+    const t = tz[1].toUpperCase();
+    if (t in TZ_OFFSET_MIN) offsetMin = TZ_OFFSET_MIN[t];
+    else {
+      const sign = t[0] === '-' ? -1 : 1;
+      const digits = t.slice(1).replace(':', '');
+      const hh = Number(digits.slice(0, 2)); const mm = Number(digits.slice(2) || '0');
+      if (hh > 14 || mm > 59) return null;
+      offsetMin = sign * (hh * 60 + mm);
+    }
+    s = s.slice(0, tz.index).trim();
+  }
+  let y; let mo; let d; let rest;
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:(?:T|\s+)(.*))?$/.exec(s);
+  if (m) { y = +m[1]; mo = +m[2]; d = +m[3]; rest = m[4]; } else if ((m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?:,?\s+(.*))?$/.exec(s))) {
+    d = +m[1]; mo = +m[2]; y = +m[3]; rest = m[4]; // Australian day-first
+  } else if ((m = /^(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})(?:,?\s+(?:at\s+)?(.*))?$/i.exec(s))) {
+    d = +m[1]; mo = MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()) + 1; y = +m[3]; rest = m[4];
+  } else if ((m = /^([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?:,?\s+(?:at\s+)?(.*))?$/i.exec(s))) {
+    mo = MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) + 1; d = +m[2]; y = +m[3]; rest = m[4];
+  } else return null;
+  let hh = 0; let mi = 0; let ss = 0; let ms = 0;
+  if (rest !== undefined && rest.trim()) {
+    const t = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?\s*(am|pm)?$/i.exec(rest.trim());
+    if (!t) return null;
+    hh = +t[1]; mi = +t[2]; ss = t[3] ? +t[3] : 0; ms = t[4] ? Math.round(Number(`0.${t[4]}`) * 1000) : 0;
+    if (t[5]) {
+      if (hh < 1 || hh > 12) return null;
+      hh = (hh % 12) + (t[5].toLowerCase() === 'pm' ? 12 : 0);
+    }
+  }
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 23 || mi > 59 || ss > 59) return null;
+  const utc = Date.UTC(y, mo - 1, d, hh, mi, ss, ms);
+  const check = new Date(utc);
+  if (check.getUTCDate() !== d || check.getUTCMonth() !== mo - 1) return null; // e.g. 31 Feb
+  const out = utc - offsetMin * 60_000;
+  return Number.isFinite(out) ? out : null;
+}
+
+/** true/false for booleans and the usual strings and numbers; undefined when absent or unrecognised. */
+export function normalizeActive(v) {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return v === 1 ? true : v === 0 ? false : undefined;
+  if (typeof v === 'string') {
+    const s = v.trim().toLowerCase();
+    if (['true', 'yes', 'y', '1', 'on', 'active'].includes(s)) return true;
+    if (['false', 'no', 'n', '0', 'off', 'inactive', 'released', 'expired'].includes(s)) return false;
+  }
+  return undefined;
+}
+
+/** Reads a stop file's text. kind: empty | json | text | corrupt. Never throws. */
+export function parseEstopContent(text) {
+  const t = typeof text === 'string' ? text.replace(/^\uFEFF/, '') : '';
+  if (!t.trim()) return { kind: 'empty', active: undefined, expiryMs: null, reason: null };
+  let obj;
+  try { obj = JSON.parse(t); } catch { obj = undefined; }
+  if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+    const rawExpiry = obj.expires_at ?? obj.expiresAt;
+    return {
+      kind: 'json',
+      active: normalizeActive(obj.active),
+      expiryMs: parseEstopTime(rawExpiry),
+      reason: typeof obj.reason === 'string' ? obj.reason.slice(0, 120) : null,
+    };
+  }
+  if (/^\s*[{[]/.test(t)) return { kind: 'corrupt', active: undefined, expiryMs: null, reason: null }; // torn or invalid JSON
+  const m = ESTOP_PLAIN_EXPIRY_RE.exec(t);
+  return { kind: 'text', active: undefined, expiryMs: m ? parseEstopTime(m[1]) : null, reason: t.trim().slice(0, 120) || null };
 }
 
 function defaultEstopPath() {
@@ -422,73 +500,106 @@ function defaultEstopPath() {
   return path.join(localAppData, 'hermes', 'ESTOP');
 }
 
-function activeEstopReason({ estopPath, stateDir, now = Date.now() } = {}) {
+export function estopStateCandidates({ estopPath, stateDir } = {}) {
   const target = estopPath ?? defaultEstopPath();
   const baseDir = path.dirname(target);
   const sDir = stateDir ?? path.join(baseDir, 'scripts', 'state');
-  const stateCandidates = [
-    path.join(sDir, 'stop-all-agents.json'),
-    path.join(sDir, 'timed_resume.json'),
-    path.join(baseDir, 'stop-all-agents.json'),
-    path.join(baseDir, 'timed_resume.json'),
-  ];
+  return {
+    target,
+    state: [path.join(sDir, 'stop-all-agents.json'), path.join(baseDir, 'stop-all-agents.json')],
+    all: [
+      path.join(sDir, 'stop-all-agents.json'), path.join(sDir, 'timed_resume.json'),
+      path.join(baseDir, 'stop-all-agents.json'), path.join(baseDir, 'timed_resume.json'),
+    ],
+  };
+}
+
+function finalExpiry(explicitMs, mtimeMs, { defaultHoldMs, maxHoldMs }) {
+  const defaulted = explicitMs === null;
+  const raw = defaulted ? mtimeMs + defaultHoldMs : explicitMs;
+  return { ms: Math.min(raw, mtimeMs + maxHoldMs), defaulted, capped: !defaulted && raw > mtimeMs + maxHoldMs };
+}
+
+const fmtAwst = ms => new Date(ms + AWST_OFFSET_MIN * 60_000).toISOString().replace('T', ' ').slice(0, 16) + ' AWST';
+
+function blockedMessage(label, reason, expiry) {
+  const suffix = reason ? ` (${reason})` : '';
+  const note = expiry.defaulted ? ', the default 12 h from when it was written, because it named no usable expiry' : '';
+  return `BLOCKED: Global emergency stop (${label}) is active${suffix}. All agent tool calls are paused until Josh releases the hold (${ESTOP_RELEASE_COMMAND}, stop-all-agents.ps1 -Release or hermes resume) or it expires at ${fmtAwst(expiry.ms)}${note}.`;
+}
+
+function activeEstopReason({ estopPath, stateDir, now = Date.now(), defaultHoldMs = ESTOP_DEFAULT_HOLD_MS, maxHoldMs = ESTOP_MAX_HOLD_MS, corruptGraceMs = ESTOP_CORRUPT_GRACE_MS, warn = msg => { try { process.stderr.write(`${msg}\n`); } catch {} } } = {}) {
+  const { target, state } = estopStateCandidates({ estopPath, stateDir });
+  const limits = { defaultHoldMs, maxHoldMs };
 
   let estopStat = null;
   try {
     estopStat = lstatSync(target);
   } catch (err) {
     if (err?.code !== 'ENOENT') {
-      return 'BLOCKED: Global emergency stop (ESTOP) status could not be verified (fail-closed). All agent tool calls are paused until Josh inspects or releases the hold.';
+      return `BLOCKED: Global emergency stop (ESTOP) status could not be verified (fail-closed). All agent tool calls are paused until Josh inspects the ESTOP path or releases the hold (${ESTOP_RELEASE_COMMAND}).`;
     }
   }
 
-  if (!estopStat) {
-    // Even without ESTOP file, honor an explicit active unexpired stop-all-agents.json state file.
-    for (const candidate of [stateCandidates[0], stateCandidates[2]]) {
-      let raw;
-      try { raw = readFileSync(candidate, 'utf8'); } catch (err) {
-        if (err?.code === 'ENOENT') continue;
-        return 'BLOCKED: Global emergency stop state (stop-all-agents.json) could not be read (fail-closed).';
+  if (estopStat) {
+    let info = { kind: 'empty', active: undefined, expiryMs: null, reason: null };
+    try {
+      info = parseEstopContent(readFileSync(target, 'utf8'));
+    } catch {
+      info = { kind: 'corrupt', active: undefined, expiryMs: null, reason: null }; // unreadable: still a stop, but it expires
+    }
+    // An ESTOP that says it is not active is released; fall through to the state-file check.
+    if (info.active !== false) {
+      let expiryMs = info.expiryMs;
+      if (expiryMs === null) {
+        // No usable expiry in ESTOP itself: use a state JSON written at/after ESTOP (ignore stale ones, >60s older).
+        for (const candidate of estopStateCandidates({ estopPath, stateDir }).all) {
+          let st;
+          try { st = lstatSync(candidate); } catch { continue; }
+          if (st.mtimeMs + 60_000 < estopStat.mtimeMs) continue;
+          try {
+            const parsed = parseEstopContent(readFileSync(candidate, 'utf8'));
+            if (parsed.reason && !info.reason) info.reason = parsed.reason;
+            if (parsed.expiryMs !== null) { expiryMs = parsed.expiryMs; break; }
+          } catch {}
+        }
       }
-      const parsed = parseExpiryMs(raw);
-      if (parsed && parsed.active === true && (parsed.ms === null || now < parsed.ms)) {
-        const suffix = parsed.reason ? ` (${parsed.reason})` : '';
-        return `BLOCKED: Global emergency stop (stop-all-agents) is active${suffix}. All agent tool calls are paused until Josh releases the hold or it expires.`;
+      const expiry = finalExpiry(expiryMs, estopStat.mtimeMs, limits);
+      if (now < expiry.ms) return blockedMessage('ESTOP', info.reason, expiry);
+      // Lapsed ESTOP must not hide a later stop-all-agents.json (Codex P1 on PR #191).
+      if (expiry.defaulted) warn(`ESTOP at ${target} named no usable expiry and has lapsed (12 h default). Remove it with: ${ESTOP_RELEASE_COMMAND}`);
+    }
+  }
+
+  // No active ESTOP file: honour an explicit active, unexpired stop-all-agents.json state file.
+  for (const candidate of state) {
+    let st;
+    try { st = lstatSync(candidate); } catch (err) {
+      if (err?.code === 'ENOENT') continue;
+      continue; // cannot even stat it: nothing to enforce
+    }
+    let info;
+    try { info = parseEstopContent(readFileSync(candidate, 'utf8')); } catch { info = { kind: 'corrupt' }; }
+    if (info.kind === 'corrupt' || info.kind === 'empty') {
+      // Torn or unreadable state: warn, hold briefly in case a write is in flight, then let it lapse.
+      if (now < st.mtimeMs + corruptGraceMs) {
+        warn(`Emergency stop state ${candidate} is unreadable or corrupt; treating it as a short hold. Fix or remove it: ${ESTOP_RELEASE_COMMAND}`);
+        return `BLOCKED: Global emergency stop state (stop-all-agents.json) is unreadable or corrupt. All agent tool calls are paused briefly, until ${fmtAwst(st.mtimeMs + corruptGraceMs)}, or until Josh releases it (${ESTOP_RELEASE_COMMAND}).`;
       }
+      warn(`Emergency stop state ${candidate} is corrupt and has lapsed; ignoring it. Remove it with: ${ESTOP_RELEASE_COMMAND}`);
+      continue;
     }
-    return null;
+    if (info.active !== true) continue;
+    const expiry = finalExpiry(info.expiryMs, st.mtimeMs, limits);
+    if (now < expiry.ms) return blockedMessage('stop-all-agents', info.reason, expiry);
   }
+  return null;
+}
 
-  // ESTOP exists: check expiry in ESTOP itself or in a state JSON written at/after ESTOP.
-  let reason = null;
-  let expiryMs = null;
-  try {
-    const parsed = parseExpiryMs(readFileSync(target, 'utf8'));
-    if (parsed) {
-      reason = parsed.reason;
-      if (parsed.ms !== null) expiryMs = parsed.ms;
-    }
-  } catch {
-    // Unreadable ESTOP file stays fail-closed active.
-  }
-
-  if (expiryMs === null) {
-    for (const candidate of stateCandidates) {
-      let st;
-      try { st = lstatSync(candidate); } catch { continue; }
-      // Ignore stale state files older than the current ESTOP file (>60s older).
-      if (st.mtimeMs + 60_000 < estopStat.mtimeMs) continue;
-      try {
-        const parsed = parseExpiryMs(readFileSync(candidate, 'utf8'));
-        if (parsed?.reason && !reason) reason = parsed.reason;
-        if (parsed && parsed.ms !== null) { expiryMs = parsed.ms; break; }
-      } catch {}
-    }
-  }
-
-  if (expiryMs !== null && now >= expiryMs) return null;
-  const suffix = reason ? ` (${reason})` : '';
-  return `BLOCKED: Global emergency stop (ESTOP) is active${suffix}. All agent tool calls are paused until Josh releases the hold (stop-all-agents.ps1 -Release or hermes resume) or the hold expires.`;
+/** Inspects the stop files without enforcing anything; used by scripts/estop.mjs status. */
+export function estopStatus(opts = {}) {
+  const reason = activeEstopReason({ ...opts, warn: () => {} });
+  return { blocked: Boolean(reason), reason };
 }
 
 function commandFromPayload(rawOrPayload) {
@@ -520,7 +631,7 @@ export function estopDecision(rawOrPayload, opts = {}) {
       const segs = segments(stmt, shell).map(programOf).filter(Boolean);
       if (segs.length && segs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;
       if (KILL_SWITCH_SELF_RELEASE_RE.test(stmt) || ESTOP_FILE_DELETE_RE.test(stmt)) {
-        return 'BLOCKED: agents cannot self-release a kill switch or emergency stop (-ReleaseKillSwitch, release-kill-switch, stop-all-agents.ps1 -Release, timed_resume release, hermes resume, or removing ESTOP). Only Josh may release an active hold or kill switch.';
+        return 'BLOCKED: agents cannot self-release a kill switch or emergency stop (-ReleaseKillSwitch, release-kill-switch, stop-all-agents.ps1 -Release, timed_resume release, estop.mjs release, hermes resume, or removing ESTOP). Only Josh may release an active hold or kill switch.';
       }
     }
   }
