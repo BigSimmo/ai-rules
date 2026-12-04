@@ -565,11 +565,9 @@ function activeEstopReason({ estopPath, stateDir, now = Date.now(), defaultHoldM
         }
       }
       const expiry = finalExpiry(expiryMs, estopStat.mtimeMs, limits);
-      if (now >= expiry.ms) {
-        if (expiry.defaulted) warn(`ESTOP at ${target} named no usable expiry and has lapsed (12 h default). Remove it with: ${ESTOP_RELEASE_COMMAND}`);
-        return null;
-      }
-      return blockedMessage('ESTOP', info.reason, expiry);
+      if (now < expiry.ms) return blockedMessage('ESTOP', info.reason, expiry);
+      // Lapsed ESTOP must not hide a later stop-all-agents.json (Codex P1 on PR #191).
+      if (expiry.defaulted) warn(`ESTOP at ${target} named no usable expiry and has lapsed (12 h default). Remove it with: ${ESTOP_RELEASE_COMMAND}`);
     }
   }
 

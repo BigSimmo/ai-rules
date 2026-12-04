@@ -86,6 +86,33 @@ test('M1: an expired state file written long before ESTOP no longer locks up an 
   assert.equal(f.decide(), null);
 });
 
+test('M1: a lapsed empty ESTOP does not hide a fresh active state file (Codex P1)', t => {
+  const f = fixture(t);
+  f.write(f.estopPath, '', 13 * H);
+  f.write(f.statePath, { active: true }, 0);
+  assert.match(f.decide(), /stop-all-agents/, 'fresh {"active":true} state still blocks after ESTOP lapses');
+  f.write(f.statePath, { active: true }, 13 * H);
+  assert.equal(f.decide(), null, 'and that state file itself still lapses after 12 h');
+});
+
+test('M1: a live ESTOP still blocks when the state file has already lapsed', t => {
+  const f = fixture(t);
+  f.write(f.statePath, { active: true }, 13 * H);
+  f.write(f.estopPath, { reason: 'live hold', expires_at: new Date(Date.now() + H).toISOString() }, 0);
+  assert.match(f.decide(), /live hold/);
+  assert.equal(f.decide(Date.now() + 2 * H), null, 'once ESTOP also expires, both have lapsed');
+});
+
+test('M1: a lapsed malformed ESTOP still honours a fresh active state file', t => {
+  const f = fixture(t);
+  f.write(f.estopPath, '{not json', 13 * H);
+  f.write(f.statePath, { active: true }, 0);
+  assert.match(f.decide(), /stop-all-agents/);
+  f.write(f.estopPath, { expires_at: '2020-01-01T00:00:00+08:00' }, 60_000);
+  f.write(f.statePath, { active: true, reason: 'fresh state' }, 0);
+  assert.match(f.decide(), /fresh state/, 'explicitly expired ESTOP also falls through');
+});
+
 test('M1: corrupt stop-all-agents.json without ESTOP warns, holds briefly, then expires', t => {
   const f = fixture(t);
   f.write(f.statePath, '{not json', 0);
