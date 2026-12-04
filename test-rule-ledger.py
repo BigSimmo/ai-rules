@@ -50,7 +50,7 @@ class RuleLedgerTests(TestCase):
             encoding="utf-8",
         )
 
-    def test_append_deduplicates_by_id_and_commit_summary(self) -> None:
+    def test_append_replays_exact_id_and_rejects_same_id_changes(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             jsonl = root / "rule-ledger.jsonl"
@@ -66,17 +66,48 @@ class RuleLedgerTests(TestCase):
             self.assertEqual(p2.returncode, 0, p2.stderr)
             self.assertEqual(json.loads(p2.stdout)["action"], "unchanged")
 
-            # Different id but identical (git_commit, plain_summary) -> deduplicated
-            entry_dup = make_entry("rule-1-clone", git_commit="1" * 40, plain_summary="First rule")
-            p3 = self.run_cli("append", "--ledger", str(jsonl), "--md", str(md), "--json", json.dumps(entry_dup))
-            self.assertEqual(p3.returncode, 0, p3.stderr)
-            self.assertEqual(json.loads(p3.stdout)["action"], "unchanged")
-            self.assertEqual(len(jsonl.read_text(encoding="utf-8").splitlines()), 1)
-
             # Same id with different payload -> rejected
             entry_conflict = make_entry("rule-1", git_commit="2" * 40, plain_summary="Conflicting text")
-            p4 = self.run_cli("append", "--ledger", str(jsonl), "--md", str(md), "--json", json.dumps(entry_conflict))
-            self.assertEqual(p4.returncode, 1)
+            p3 = self.run_cli("append", "--ledger", str(jsonl), "--md", str(md), "--json", json.dumps(entry_conflict))
+            self.assertEqual(p3.returncode, 1)
+            self.assertIn("git_commit, plain_summary", p3.stderr)
+            self.assertEqual(len(jsonl.read_text(encoding="utf-8").splitlines()), 1)
+
+    def test_same_commit_and_summary_expose_distinct_scope_and_lineage(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ledger = root / "ledger.jsonl"
+            md = root / "ledger.md"
+            args = ("--ledger", str(ledger), "--md", str(md))
+            predecessor = make_entry("previous", git_commit="1" * 40)
+            original = make_entry("original", git_commit="2" * 40, plain_summary="Ambiguous summary")
+            incoming = {
+                **original,
+                "id": "new",
+                "files_changed": ["working-rules.md"],
+                "supersedes_id": "previous",
+            }
+            for entry in (predecessor, original):
+                appended = self.run_cli("append", *args, "--json", json.dumps(entry))
+                self.assertEqual(appended.returncode, 0, appended.stderr)
+
+            before = ledger.read_bytes(), md.read_bytes()
+            conflict = self.run_cli("append", *args, "--json", json.dumps(incoming))
+            self.assertEqual(conflict.returncode, 1)
+            error = json.loads(conflict.stderr)["error"]
+            self.assertIn("Ledger summary conflict", error)
+            self.assertIn("'original'", error)
+            self.assertIn("files_changed, id, supersedes_id", error)
+            self.assertEqual((ledger.read_bytes(), md.read_bytes()), before)
+
+            # Changing the display summary disambiguates the new event without losing its lineage.
+            incoming["plain_summary"] = "Change a different scope"
+            resolved = self.run_cli("append", *args, "--json", json.dumps(incoming))
+            self.assertEqual(resolved.returncode, 0, resolved.stderr)
+            self.assertEqual(json.loads(resolved.stdout)["id"], "new")
+            persisted = self.run_cli("query", *args, "--json")
+            self.assertEqual(persisted.returncode, 0, persisted.stderr)
+            self.assertEqual(json.loads(persisted.stdout), [predecessor, original, incoming])
 
     def test_overlapping_append_processes_keep_both_events_and_current_markdown(self) -> None:
         # The first race pauses one CLI after its canonical read. The remaining

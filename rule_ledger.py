@@ -441,6 +441,15 @@ def publish_to_notion(
     return receipt
 
 
+def differing_event_fields(previous: dict[str, Any], incoming: dict[str, Any]) -> list[str]:
+    return [
+        field
+        for field in sorted(previous.keys() | incoming.keys())
+        if field not in previous or field not in incoming
+        or json.dumps(previous[field], sort_keys=True) != json.dumps(incoming[field], sort_keys=True)
+    ]
+
+
 def append_entry(
     ledger_path: Path,
     entry: dict[str, Any],
@@ -464,21 +473,20 @@ def append_entry(
                 raise ValueError("; ".join(load_errors))
 
         for row in existing:
-            if row["id"] == entry["id"]:
-                if row == entry:
-                    if md_path is not None:
-                        repaired = prepare_projection(md_path, existing, existing)
-                        if repaired is not None:
-                            write_atomic(md_path, repaired)
-                    return {"action": "unchanged", "id": entry["id"], "reason": "id_already_present", "total": len(existing)}
-                raise ValueError(f"Conflicting entry already exists with id {entry['id']!r}")
-            if (row["git_commit"], row["plain_summary"]) == (entry["git_commit"], entry["plain_summary"]):
-                return {
-                    "action": "unchanged",
-                    "id": row["id"],
-                    "reason": "commit_and_summary_already_present",
-                    "total": len(existing),
-                }
+            same_id = row["id"] == entry["id"]
+            same_label = (row["git_commit"], row["plain_summary"]) == (entry["git_commit"], entry["plain_summary"])
+            if not (same_id or same_label):
+                continue
+
+            differences = differing_event_fields(row, entry)
+            if differences:
+                kind = "Conflicting entry" if same_id else "Ledger summary conflict"
+                raise ValueError(f"{kind} with existing id {row['id']!r}; differing fields: {', '.join(differences)}")
+            if md_path is not None:
+                repaired = prepare_projection(md_path, existing, existing)
+                if repaired is not None:
+                    write_atomic(md_path, repaired)
+            return {"action": "unchanged", "id": entry["id"], "reason": "id_already_present", "total": len(existing)}
 
         candidate = [*existing, entry]
         collection_errors = validate_collection(candidate)
