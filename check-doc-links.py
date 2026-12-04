@@ -22,8 +22,13 @@ Exit 0 = nothing dead, 1 = at least one dead reference, 2 = usage error.
 import argparse, hashlib, json, os, re, sys
 from pathlib import Path
 
-ABS_WIN = re.compile(r'(?<![A-Za-z0-9])([A-Za-z]:[\\/][^\s`\'"<>|*?()\[\]{},;]+)')
-TILDE = re.compile(r'(?<![A-Za-z0-9])(~[\\/][^\s`\'"<>|*?()\[\]{},;]+)')
+ABS_WIN = re.compile(
+    r"""(?P<delimiter>[`'"])(?P<literal>[A-Za-z]:[\\/](?:(?!(?P=delimiter))[^\r\n])*)(?P=delimiter)|"""
+    r'(?<![A-Za-z0-9])(?P<bare>[A-Za-z]:[\\/][^\s`\'"<>|*?()\[\]{},;]+)'
+)
+TILDE = re.compile(r'(?<![A-Za-z0-9])(?P<bare>~[\\/][^\s`\'"<>|*?()\[\]{},;]+)')
+WIN_SCRIPT_END = re.compile(r'\.(?:exe|com|cmd|bat|ps1|py|mjs|js|sh)(?=\s|[;&|]|$)', re.I)
+WIN_PATH_CONTINUATION = re.compile(r'''(?!\s*-)\s+[^:;&|'"\r\n]*[\\/][^:;&|'"\r\n]*''')
 MD_LINK = re.compile(r'\]\(([^)\s#]+)(?:#[^)]*)?\)')
 CMD = re.compile(r'`\s*(?:&\s*)?(?:python3?|py|node|bash|sh|pwsh|powershell(?:\.exe)?)(?:\s+-\w+)*\s+(?:-File\s+)?[\'"]?([^\s`\'"]+\.(?:py|mjs|js|ps1|sh|cmd))')
 REPO_PATH = re.compile(r'`([A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+\.[A-Za-z0-9]{1,5})`')
@@ -64,12 +69,13 @@ def apply_maps(p):
     return p
 
 
-def exists(p, base):
+def exists(p, base, *, file_only=False):
+    check = Path.is_file if file_only else Path.exists
     p = apply_maps(p)
     norm = p.replace('\\', '/')
     if os.sep == '/':
         p = norm
-    if any(norm.lower().startswith(d.lower()) for d in HOME_DOTDIRS) and (Path.home() / norm).exists():
+    if any(norm.lower().startswith(d.lower()) for d in HOME_DOTDIRS) and check(Path.home() / norm):
         return True
     p = os.path.expandvars(os.path.expanduser(p.replace('/', os.sep)))
     q = Path(p)
@@ -77,7 +83,7 @@ def exists(p, base):
         if base is None:
             return False
         q = Path(base) / p
-    return q.exists()
+    return check(q)
 
 
 def load_stale(path):
@@ -92,6 +98,49 @@ def load_stale(path):
     return out
 
 
+def windows_command_end(path, base):
+    end = None
+    for candidate in WIN_SCRIPT_END.finditer(path):
+        if end is not None:
+            if exists(path[:end], base, file_only=True):
+                break
+            # An extension followed by another path component can belong to a
+            # directory. A flag, quote, drive prefix or shell separator ends it.
+            if not WIN_PATH_CONTINUATION.fullmatch(path[end:candidate.start()]):
+                break
+        end = candidate.end()
+    if end is not None and WIN_PATH_CONTINUATION.fullmatch(path[end:]) and not exists(path[:end], base, file_only=True):
+        return None  # The remaining component is part of a path literal.
+    return end
+
+
+def absolute_paths(line, base):
+    for rx in (ABS_WIN, TILDE):
+        for m in rx.finditer(line):
+            if rx is ABS_WIN and m.group('literal') is not None:
+                path = m.group('literal')
+                # A backticked command can begin with an absolute script path.
+                end = windows_command_end(path, base) if m.group('delimiter') == '`' else None
+                if end is not None and end < len(path) and not exists(path, base):
+                    yield path[:end]
+                    yield from absolute_paths(path[end:], base)
+                else:
+                    yield path
+                continue
+            if line[m.end():m.end() + 1] in ('<', '*', '%', '$', '{', '['):
+                continue  # path continues with a placeholder
+            p = clean(m.group('bare'))
+            if not exists(p, base):
+                # For an unquoted path, try extending over the next few words.
+                tail = line[m.end():]
+                for k in range(1, 4):
+                    w = tail.split(' ')[1:k + 1] if tail.startswith(' ') else []
+                    if len(w) == k and exists(p + ' ' + ' '.join(clean(x) for x in w), base):
+                        p = p + ' ' + ' '.join(clean(x) for x in w)
+                        break
+            yield p
+
+
 def scan(doc, base, onedrive, repo_root, status=False, stale=()):
     findings = []
     try:
@@ -102,21 +151,7 @@ def scan(doc, base, onedrive, repo_root, status=False, stale=()):
     has_pointer = bool(LIVE_POINTER.search(text))
     for n, line in enumerate(text.splitlines(), 1):
         hist = bool(HISTORY.search(line))
-        refs = []
-        for rx in (ABS_WIN, TILDE):
-            for m in rx.finditer(line):
-                if line[m.end():m.end() + 1] in ('<', '*', '%', '$', '{', '['):
-                    continue  # path continues with a placeholder
-                p = clean(m.group(1))
-                if not exists(p, base):
-                    # a path containing spaces (C:/Program Files/Git): try extending over the next words
-                    tail = line[m.end():]
-                    for k in range(1, 4):
-                        w = tail.split(' ')[1:k + 1] if tail.startswith(' ') else []
-                        if len(w) == k and exists(p + ' ' + ' '.join(clean(x) for x in w), base):
-                            p = p + ' ' + ' '.join(clean(x) for x in w)
-                            break
-                refs.append(('path', p))
+        refs = [('path', path) for path in absolute_paths(line, base)]
         for m in MD_LINK.finditer(line):
             t = m.group(1)
             if not re.match(r'^[a-z][a-z0-9+.\-]*:', t, re.I) and not t.startswith('#'):

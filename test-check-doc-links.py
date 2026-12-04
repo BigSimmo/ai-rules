@@ -106,6 +106,95 @@ class T(unittest.TestCase):
         d = self.doc(f"Tool at {self.root}{chr(92)}Program Files is here.\n")
         self.assertEqual(run([d])[0], 0)
 
+    def test_delimited_windows_paths_use_the_whole_literal(self):
+        present = self.root / 'My Drive' / 'a folder with several words'
+        present.mkdir(parents=True)
+        ref = r'G:\My Drive\a folder with several words'
+        for delimiter in ('`', "'", '"'):
+            with self.subTest(delimiter=delimiter):
+                doc = self.doc(f'Open {delimiter}{ref}{delimiter} for details.\n')
+                code, out = run([doc, '--map', f'G:/={self.root}', '--json'])
+                self.assertEqual(code, 0, out)
+
+    def test_delimited_missing_path_is_not_hidden_by_existing_prefix(self):
+        (self.root / 'My').mkdir()
+        missing = r'G:\My Drive\missing folder'
+        doc = self.doc(f'Open `{missing}` or "G:\\other missing".\n')
+        code, out = run([doc, '--map', f'G:/={self.root}', '--json'])
+        self.assertEqual(code, 1, out)
+        self.assertEqual([r['ref'] for r in __import__('json').loads(out)],
+                         [missing, r'G:\other missing'])
+
+    def test_backticked_windows_script_can_have_flags(self):
+        script = self.root / 'script tools' / 'check.ps1'
+        script.parent.mkdir()
+        script.touch()
+        doc = self.doc(r'Run `G:\script tools\check.ps1 -CheckOnly`.' + '\n')
+        code, out = run([doc, '--map', f'G:/={self.root}', '--json'])
+        self.assertEqual(code, 0, out)
+
+    def test_backticked_windows_script_can_have_positional_arguments(self):
+        (self.root / 'tool.exe').touch()
+        for operand in ('input.txt', r'folder\input.ps1'):
+            with self.subTest(operand=operand):
+                doc = self.doc(f'Run `G:\\tool.exe {operand}`.\n')
+                code, out = run([doc, '--map', f'G:/={self.root}', '--json'])
+                self.assertEqual(code, 0, out)
+
+    def test_backticked_windows_script_checks_absolute_arguments(self):
+        (self.root / 'tool.exe').touch()
+        doc = self.doc(r'Run `G:\tool.exe --config "G:\missing folder\config.json" G:\missing.txt`.' + '\n')
+        code, out = run([doc, '--map', f'G:/={self.root}', '--json'])
+        self.assertEqual(code, 1, out)
+        self.assertEqual([r['ref'] for r in __import__('json').loads(out)],
+                         [r'G:\missing folder\config.json', r'G:\missing.txt'])
+
+    def test_backticked_windows_command_chain_checks_each_script(self):
+        scripts = self.root / 'scripts'
+        scripts.mkdir(exist_ok=True)
+        for name in ('first.ps1', 'second.ps1'):
+            (scripts / name).touch()
+        doc = self.doc(r'Run `G:\scripts\first.ps1; G:\scripts\second.ps1`.' + '\n')
+        args = [doc, '--map', f'G:/={self.root}', '--json']
+        code, out = run(args)
+        self.assertEqual(code, 0, out)
+        (scripts / 'second.ps1').unlink()
+        code, out = run(args)
+        self.assertEqual(code, 1, out)
+        self.assertEqual([r['ref'] for r in __import__('json').loads(out)],
+                         [r'G:\scripts\second.ps1'])
+
+    def test_backticked_windows_com_executable_can_have_arguments(self):
+        tools = self.root / 'tools'
+        tools.mkdir()
+        (tools / 'chcp.com').touch()
+        doc = self.doc(r'Run `G:\tools\chcp.com 65001`.' + '\n')
+        code, out = run([doc, '--map', f'G:/={self.root}', '--json'])
+        self.assertEqual(code, 0, out)
+
+    def test_backticked_windows_command_does_not_stop_at_a_directory_extension(self):
+        (self.root / 'Example.com').mkdir()
+        folder = self.root / 'Example.com tools'
+        folder.mkdir()
+        script = folder / 'verify.ps1'
+        script.touch()
+        ref = r'G:\Example.com tools\verify.ps1'
+        doc = self.doc(f'Run `{ref} -CheckOnly`.\n')
+        args = [doc, '--map', f'G:/={self.root}', '--json']
+        code, out = run(args)
+        self.assertEqual(code, 0, out)
+        script.unlink()
+        code, out = run(args)
+        self.assertEqual(code, 1, out)
+        self.assertEqual([r['ref'] for r in __import__('json').loads(out)], [ref])
+
+    def test_missing_windows_literal_without_extension_preserves_directory_names(self):
+        ref = r'G:\Example.com tools\README'
+        doc = self.doc(f'Open `{ref}`.\n')
+        code, out = run([doc, '--map', f'G:/={self.root}', '--json'])
+        self.assertEqual(code, 1, out)
+        self.assertEqual([r['ref'] for r in __import__('json').loads(out)], [ref])
+
     def test_result_does_not_depend_on_current_folder(self):
         import os
         d = self.doc('See [x](scripts/ok.py)\n')  # resolves from the document's folder, not from cwd
