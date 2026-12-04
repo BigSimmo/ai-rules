@@ -16,3 +16,6 @@ proposals/*
 
 # Local environment and secret files
 .env*
+
+# Runtime write lock for the canonical rule ledger
+/ledger/.rule-ledger.jsonl.lock

@@ -7,11 +7,19 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import re
+import socket
+import stat
 import sys
+import tempfile
+import time
+import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterator
 
 REPO_ROOT = Path(__file__).resolve().parent
 DEFAULT_LEDGER = REPO_ROOT / "ledger" / "rule-ledger.jsonl"
@@ -33,6 +41,74 @@ REQUIRED_FIELDS = (
     "files_changed",
 )
 VALID_STATUSES = frozenset({"active", "superseded", "retired"})
+
+LOCK_WAIT_SECONDS = 10
+REPLACE_WAIT_SECONDS = 1
+
+
+@contextmanager
+def ledger_write_lock(ledger_path: Path) -> Iterator[None]:
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    # Exclusive creation is shared by native Windows and WSL on the same NTFS path.
+    lock_path = ledger_path.with_name(f".{ledger_path.name}.lock")
+    owner = (json.dumps({
+        "id": uuid.uuid4().hex,
+        "host": socket.gethostname(),
+        "runtime": sys.platform,
+        "pid": os.getpid(),
+        "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }) + "\n").encode("utf-8")
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    while True:
+        try:
+            marker = lock_path.open("xb")
+            break
+        except FileExistsError as exc:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"Rule ledger is busy. If abandoned, verify the recorded writer has exited "
+                    f"and no writer is active in either runtime before removing {lock_path}"
+                ) from exc
+            time.sleep(0.05)
+
+    # A crash during registration can leave an empty marker. It still blocks all writers.
+    with marker:
+        marker.write(owner)
+        marker.flush()
+        os.fsync(marker.fileno())
+    try:
+        yield
+    finally:
+        if lock_path.read_bytes() != owner:
+            raise OSError(f"Rule ledger write marker changed while held: {lock_path}")
+        lock_path.unlink()
+
+
+def write_atomic(path: Path, payload: bytes, *, verify_source: Callable[[], None] | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if path.exists():
+            temporary.chmod(stat.S_IMODE(path.stat().st_mode))
+        deadline = time.monotonic() + REPLACE_WAIT_SECONDS
+        while True:
+            if verify_source is not None:
+                verify_source()
+            try:
+                os.replace(temporary, path)
+                break
+            except OSError as exc:
+                # A Windows reader can briefly hold the old file open without delete sharing.
+                if getattr(exc, "winerror", None) not in {5, 32} or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def validate_entry(entry: Any, index: int | None = None) -> list[str]:
@@ -137,6 +213,22 @@ def validate_collection(entries: list[dict[str, Any]]) -> list[str]:
     return errors
 
 
+def superseded_entry_ids(entries: list[dict[str, Any]]) -> set[str]:
+    """Find predecessors without changing their stored history."""
+    return {
+        predecessor
+        for entry in entries
+        if (predecessor := entry.get("supersedes_id")) is not None
+    }
+
+
+def effective_status(entry: dict[str, Any], superseded_ids: set[str]) -> str:
+    status = entry["status"]
+    if status == "active" and entry["id"] in superseded_ids:
+        return "superseded"
+    return status
+
+
 def _escape_cell(value: Any) -> str:
     text = str(value if value is not None else "-")
     return text.replace("|", "\\|").replace("\r\n", " ").replace("\n", " ").strip()
@@ -164,23 +256,44 @@ def render_rollout_summary(rollout: dict[str, Any]) -> list[str]:
     return lines
 
 
-ROLLOUT_HEADER = "\n\n## Client Rollout Summary\n"
+ROLLOUT_HEADER = re.compile(r"\r?\n\r?\n## Client Rollout Summary\r?\n")
+ENTRY_COUNT = re.compile(rf"{re.escape(MARKER)}\n\nEntries: ([0-9]+) total \(")
 
 
-def read_rollout_section(md_path: Path) -> str:
-    if not md_path.is_file():
-        return ""
-    _, marker, body = md_path.read_text(encoding="utf-8").partition(ROLLOUT_HEADER)
-    if marker and not body.lstrip().startswith("- Checked UTC:"):
-        raise ValueError("Existing Client Rollout Summary is malformed")
-    if marker and re.search(r"^## ", body, re.M):
-        raise ValueError("Client Rollout Summary must be the final section")
-    return marker + body.rstrip("\n") + "\n" if marker else ""
+def split_markdown(markdown: str) -> tuple[str, str]:
+    boundary = ROLLOUT_HEADER.search(markdown)
+    if boundary:
+        body = markdown[boundary.end():].replace("\r\n", "\n")
+        if not body.lstrip().startswith("- Checked UTC:"):
+            raise ValueError("Existing Client Rollout Summary is malformed")
+        if re.search(r"^## ", body, re.M):
+            raise ValueError("Client Rollout Summary must be the final section")
+        core = markdown[:boundary.start()] + "\n"
+        return core.replace("\r\n", "\n"), markdown[boundary.start():]
+    return markdown.replace("\r\n", "\n"), ""
 
 
-def render_markdown(entries: list[dict[str, Any]], rollout: dict[str, Any] | None = None) -> str:
-    active = [e for e in entries if e.get("status") == "active"]
-    history = [e for e in entries if e.get("status") != "active"]
+def markdown_bytes(core: str, rollout: str = "") -> bytes:
+    if rollout:
+        core = core.rstrip("\n")
+    return (core.replace("\n", os.linesep) + rollout).encode("utf-8")
+
+
+def render_markdown(
+    entries: list[dict[str, Any]],
+    rollout: dict[str, Any] | None = None,
+    *,
+    stored_statuses: bool = False,
+) -> str:
+    superseded_ids = set() if stored_statuses else superseded_entry_ids(entries)
+    active = []
+    history = []
+    for entry in entries:
+        status = effective_status(entry, superseded_ids)
+        if status == "active":
+            active.append(entry)
+        else:
+            history.append((entry, status))
 
     canonical_payload = json.dumps(entries, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ledger_digest = hashlib.sha256(canonical_payload).hexdigest()[:16]
@@ -219,12 +332,12 @@ def render_markdown(entries: list[dict[str, Any]], rollout: dict[str, Any] | Non
         "| --- | --- | --- | --- | --- | --- | --- |",
     ])
     if history:
-        for e in history:
+        for e, status in history:
             lines.append(
                 "| " + " | ".join([
                     _escape_cell(e["id"]),
                     _escape_cell(e["date_awst"]),
-                    _escape_cell(e["status"]),
+                    _escape_cell(status),
                     _escape_cell(e.get("supersedes_id") or "-"),
                     _escape_cell(e["category"]),
                     _escape_cell(e["plain_summary"]),
@@ -238,6 +351,51 @@ def render_markdown(entries: list[dict[str, Any]], rollout: dict[str, Any] | Non
         lines.extend(render_rollout_summary(rollout))
 
     return "\n".join(lines) + "\n"
+
+
+@dataclass(frozen=True)
+class ProjectionUpdate:
+    content: bytes
+    source: bytes | None
+
+
+def read_projection(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def write_projection(path: Path, projection: ProjectionUpdate) -> None:
+    def verify_source() -> None:
+        if read_projection(path) != projection.source:
+            raise ValueError("Markdown changed while preparing the projection; inspect it and retry the same command")
+
+    write_atomic(path, projection.content, verify_source=verify_source)
+
+
+def prepare_projection(
+    md_path: Path, existing: list[dict[str, Any]], candidate: list[dict[str, Any]]
+) -> ProjectionUpdate | None:
+    expected = render_markdown(candidate)
+    source = read_projection(md_path)
+    if source is None:
+        return ProjectionUpdate(markdown_bytes(expected), source)
+
+    core, rollout = split_markdown(source.decode("utf-8"))
+    if core == expected:
+        return None
+
+    count_match = ENTRY_COUNT.match(core)
+    if count_match is not None:
+        count = int(count_match[1])
+        if count <= len(existing):
+            prefix = existing[:count]
+            # Recognize exact previous renders, including those made before effective supersession.
+            if core == render_markdown(prefix) or core == render_markdown(prefix, stored_statuses=True):
+                return ProjectionUpdate(markdown_bytes(expected, rollout), source)
+
+    raise ValueError("Generated Markdown contains conflicting manual edits; reconcile them before retrying")
 
 
 def render_notion_page(entries: list[dict[str, Any]], checked_utc: str | None = None) -> tuple[str, str]:
@@ -315,6 +473,15 @@ def publish_to_notion(
     return receipt
 
 
+def differing_event_fields(previous: dict[str, Any], incoming: dict[str, Any]) -> list[str]:
+    return [
+        field
+        for field in sorted(previous.keys() | incoming.keys())
+        if field not in previous or field not in incoming
+        or json.dumps(previous[field], sort_keys=True) != json.dumps(incoming[field], sort_keys=True)
+    ]
+
+
 def append_entry(
     ledger_path: Path,
     entry: dict[str, Any],
@@ -324,43 +491,52 @@ def append_entry(
     if entry_errors:
         raise ValueError("; ".join(entry_errors))
 
-    existing: list[dict[str, Any]] = []
-    if ledger_path.is_file():
-        existing, load_errors = load_entries(ledger_path)
-        if load_errors:
-            raise ValueError("; ".join(load_errors))
-
-    for row in existing:
-        if row["id"] == entry["id"]:
-            if row == entry:
-                return {"action": "unchanged", "id": entry["id"], "reason": "id_already_present", "total": len(existing)}
-            raise ValueError(f"Conflicting entry already exists with id {entry['id']!r}")
-        if (row["git_commit"], row["plain_summary"]) == (entry["git_commit"], entry["plain_summary"]):
-            return {
-                "action": "unchanged",
-                "id": row["id"],
-                "reason": "commit_and_summary_already_present",
-                "total": len(existing),
-            }
-
-    candidate = [*existing, entry]
-    collection_errors = validate_collection(candidate)
-    if collection_errors:
-        raise ValueError("; ".join(collection_errors))
-
-    existing_rollout = read_rollout_section(md_path) if md_path is not None else ""
-    ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    serialized = "\n".join(json.dumps(item, ensure_ascii=False) for item in candidate) + "\n"
-    ledger_path.write_text(serialized, encoding="utf-8")
-
+    ledger_path = ledger_path.resolve()
     if md_path is not None:
-        md_path.parent.mkdir(parents=True, exist_ok=True)
-        markdown = render_markdown(candidate)
-        if existing_rollout:
-            markdown = markdown.rstrip("\n") + existing_rollout
-        md_path.write_text(markdown, encoding="utf-8")
+        md_path = md_path.resolve()
+        if md_path == ledger_path:
+            raise ValueError("Ledger and generated Markdown must use different paths")
 
-    return {"action": "appended", "id": entry["id"], "total": len(candidate)}
+    with ledger_write_lock(ledger_path):
+        existing: list[dict[str, Any]] = []
+        if ledger_path.is_file():
+            existing, load_errors = load_entries(ledger_path)
+            if load_errors:
+                raise ValueError("; ".join(load_errors))
+
+        for row in existing:
+            same_id = row["id"] == entry["id"]
+            same_label = (row["git_commit"], row["plain_summary"]) == (entry["git_commit"], entry["plain_summary"])
+            if not (same_id or same_label):
+                continue
+
+            differences = differing_event_fields(row, entry)
+            if differences:
+                kind = "Conflicting entry" if same_id else "Ledger summary conflict"
+                raise ValueError(f"{kind} with existing id {row['id']!r}; differing fields: {', '.join(differences)}")
+            if md_path is not None:
+                repaired = prepare_projection(md_path, existing, existing)
+                if repaired is not None:
+                    write_projection(md_path, repaired)
+            return {"action": "unchanged", "id": entry["id"], "reason": "id_already_present", "total": len(existing)}
+
+        candidate = [*existing, entry]
+        collection_errors = validate_collection(candidate)
+        if collection_errors:
+            raise ValueError("; ".join(collection_errors))
+
+        projection = prepare_projection(md_path, existing, candidate) if md_path is not None else None
+        original = ledger_path.read_bytes() if ledger_path.is_file() else b""
+        separator = b"\n" if original and not original.endswith((b"\n", b"\r")) else b""
+        serialized = original + separator + (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
+        write_atomic(ledger_path, serialized)
+        if ledger_path.read_bytes() != serialized:
+            raise OSError(f"Rule ledger append read-back did not match for id {entry['id']!r}")
+
+        if md_path is not None and projection is not None:
+            write_projection(md_path, projection)
+
+        return {"action": "appended", "id": entry["id"], "total": len(candidate)}
 
 
 def query_entries(
@@ -371,11 +547,12 @@ def query_entries(
     search: str | None = None,
 ) -> list[dict[str, Any]]:
     needle = search.lower() if search else None
+    superseded_ids = superseded_entry_ids(entries) if status else set()
     matches: list[dict[str, Any]] = []
     for entry in entries:
         if category and entry.get("category") != category:
             continue
-        if status and entry.get("status") != status:
+        if status and effective_status(entry, superseded_ids) != status:
             continue
         if needle:
             haystack = " ".join([
@@ -388,7 +565,7 @@ def query_entries(
             ]).lower()
             if needle not in haystack:
                 continue
-        matches.append(entry)
+        matches.append({**entry, "status": status} if status and entry["status"] != status else entry)
     return matches
 
 
@@ -397,17 +574,12 @@ def check_ledger(ledger_path: Path, md_path: Path) -> tuple[bool, dict[str, Any]
     if not md_path.is_file():
         errors.append(f"Rendered markdown file not found: {md_path}")
     elif not errors:
-        expected = render_markdown(entries)
-        actual = md_path.read_text(encoding="utf-8").replace("\r\n", "\n")
         try:
-            read_rollout_section(md_path)
-        except ValueError as error:
+            actual_core, _ = split_markdown(md_path.read_bytes().decode("utf-8"))
+            if actual_core != render_markdown(entries):
+                errors.append(f"Rendered markdown out of sync with {ledger_path.name}; run 'rule_ledger.py render'")
+        except (OSError, ValueError) as error:
             errors.append(str(error))
-        actual_core, marker, _ = actual.partition(ROLLOUT_HEADER)
-        if marker:
-            actual_core += "\n"
-        if actual_core != expected:
-            errors.append(f"Rendered markdown out of sync with {ledger_path.name}; run 'rule_ledger.py render'")
     return not errors, {
         "status": "ok" if not errors else "failed",
         "ledger": str(ledger_path),
@@ -501,29 +673,31 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("Expected a Notion page UUID")
         if args.legacy_body_sha256 and (not args.notion_page or not re.fullmatch(r"[0-9a-f]{64}", args.legacy_body_sha256)):
             parser.error("A legacy digest requires --notion-page and a 64-char hex SHA-256")
-        entries, errors = load_entries(args.ledger)
-        if errors:
-            print(json.dumps({"status": "failed", "errors": errors}), file=sys.stderr)
-            return 1
-        rollout_data = None
-        existing_rollout = ""
+        ledger_path, md_path = args.ledger.resolve(), args.md.resolve()
         try:
+            if md_path == ledger_path:
+                raise ValueError("Ledger and generated Markdown must use different paths")
+            rollout_data = None
             if args.rollout_json is not None:
                 raw_bytes = args.rollout_json.read_bytes()
                 raw_text = raw_bytes.decode("utf-16" if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
                 rollout_data = json.loads(raw_text)
                 if not isinstance(rollout_data, dict):
                     raise ValueError("Expected a JSON object for --rollout-json")
-            else:
-                existing_rollout = read_rollout_section(args.md)
+            with ledger_write_lock(ledger_path):
+                entries, errors = load_entries(ledger_path)
+                if errors:
+                    print(json.dumps({"status": "failed", "errors": errors}), file=sys.stderr)
+                    return 1
+                markdown = render_markdown(entries, rollout=rollout_data)
+                source = read_projection(md_path)
+                existing_rollout = ""
+                if rollout_data is None and source is not None:
+                    _, existing_rollout = split_markdown(source.decode("utf-8"))
+                write_projection(md_path, ProjectionUpdate(markdown_bytes(markdown, existing_rollout), source))
         except (OSError, ValueError) as error:
             print(json.dumps({"status": "failed", "errors": [str(error)]}), file=sys.stderr)
             return 1
-        markdown = render_markdown(entries, rollout=rollout_data)
-        if existing_rollout:
-            markdown = markdown.rstrip("\n") + existing_rollout
-        args.md.parent.mkdir(parents=True, exist_ok=True)
-        args.md.write_text(markdown, encoding="utf-8")
         notion_receipt = None
         if args.notion_page:
             try:
