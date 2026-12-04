@@ -53,17 +53,31 @@ file.
 - `run` executes a command with a real secret in its environment. A command can still exfiltrate the value in a
   form the redactor does not know (encryption, a network upload, a file write). The hooks inspect the command
   line, not what a script it runs does.
-- On the PC, `OP_SERVICE_ACCOUNT_TOKEN` is a user environment variable, so Codex shells already inherit it and
-  any user process can read it. agentvault keeps it out of `run` children, but it cannot protect a token that
-  the parent environment already exposes. Moving the token into Credential Manager (read by agentvault only)
-  is the follow-up that closes this.
+- The token lives in Windows Credential Manager (Generic credential `agentvault/OP_SERVICE_ACCOUNT_TOKEN`, this
+  user and PC only, DPAPI-protected) and `launch-agentvault.mjs` reads it at start-up into agentvault's own
+  environment. It is no longer a user environment variable, so Codex shells and other processes do not inherit it.
+  Any process running as Josh can still read the credential through the Windows API; this removes ambient
+  exposure, not same-user access. `run` children never receive it.
+- Sessions that were already open when the token moved keep the old environment (and a running server copy) until
+  they restart.
 - The vault scope is ultimately the service account's own grant in 1Password. agentvault's allowlist is a
   second fence, not the first.
+
+## Credential Manager (Windows)
+
+- `credman-token.ps1 -Action Status|Store|Remove` manages the credential and never prints the value
+  (`Store -FromUserEnv` copies the current user variable in; plain `Store` prompts with a hidden input).
+  `-Action Read` is for the launcher only.
+- Undo: `powershell -File agentvault\credman-token.ps1 -Action Remove`, then set the user variable again
+  (`setx` or System Properties) and point the Codex `args` back at `agentvault-mcp.mjs` with
+  `env_vars = ["OP_SERVICE_ACCOUNT_TOKEN"]`.
+- Without a Credential Manager entry the launcher falls back to an inherited `OP_SERVICE_ACCOUNT_TOKEN`.
 
 ## Tests
 
 `node --test agentvault/test-agentvault-mcp.mjs` (mock `op`, POSIX) and
-`node --test agentvault/test-agentvault-guard.mjs` (hooks). No real `op` call is made by either.
+`node --test agentvault/test-agentvault-guard.mjs` (hooks) and
+`node --test agentvault/test-agentvault-launcher.mjs` (Credential Manager launcher, injected reader). No real `op` call is made by either.
 
 ## Registration
 

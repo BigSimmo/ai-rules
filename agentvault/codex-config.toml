@@ -1,12 +1,12 @@
 # agentvault MCP server for Codex (agentvault/agentvault-mcp.mjs, server version 1.0.0).
-# NOT INSTALLED. Paste this block into C:\Users\joshs\.codex\config.toml only after Josh approves the PR at its
+# Paste this block into C:\Users\joshs\.codex\config.toml only after Josh approves the PR at its
 # exact SHA (lookup-guide.md: a new tool server needs Josh's recorded approval and a pinned version).
 # .codex/config.toml is itself a guard file, so the paste is Josh's step or done with his yes.
 [mcp_servers.agentvault]
 command = 'C:\Program Files\nodejs\node.exe'
-args = ['C:\Users\joshs\ai-rules\agentvault\agentvault-mcp.mjs']
-# Forward only the service-account token from Codex's environment; nothing else from 1Password is passed.
-env_vars = ["OP_SERVICE_ACCOUNT_TOKEN"]
+args = ['C:\Users\joshs\ai-rules\agentvault\launch-agentvault.mjs']
+# No env_vars: the launcher reads the service-account token from Windows Credential Manager (target
+# agentvault/OP_SERVICE_ACCOUNT_TOKEN), so it no longer needs to be a user environment variable.
 enabled_tools = ["check", "list", "find_login", "run"]
 startup_timeout_sec = 30.0
 # run allows up to 600 s for its child command.
