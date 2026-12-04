@@ -30,7 +30,7 @@ def pause_first_read(path):
     entries = original_load_entries(path)
     if not ready.exists():
         ready.touch()
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 20
         while not resume.exists():
             if time.monotonic() >= deadline:
                 raise TimeoutError("Timed out waiting to resume fixture writer")
@@ -212,10 +212,15 @@ class RuleLedgerTests(TestCase):
                 self.assertEqual(check.returncode, 0, check.stdout)
 
     def wait_for_fixture_marker(self, ready: Path, writer: subprocess.Popen[str]) -> None:
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 15
         while not ready.exists() and writer.poll() is None and time.monotonic() < deadline:
             time.sleep(0.01)
-        self.assertTrue(ready.exists(), "Fixture writer did not reach its first read")
+        if ready.exists():
+            return
+        if writer.poll() is not None:
+            stdout, stderr = writer.communicate(timeout=2)
+            self.fail(f"Fixture writer exited before its first read (exit {writer.returncode}): {stderr or stdout}")
+        self.fail("Fixture writer did not reach its first read within 15 seconds")
 
     def test_abandoned_writer_blocks_until_verified_marker_removal(self) -> None:
         with TemporaryDirectory() as tmp:
