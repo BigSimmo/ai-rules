@@ -3,8 +3,8 @@
 Josh is a Perth psychiatrist. These rules apply to all agents, with repo rules on top (`C:/Users/joshs/ai-rules/working-rules.md`).
 
 ## How to work
-1. **Answer first, plainly.** One option + why; number only Josh’s steps. Useful progress only: may use one emoji + actual state.
-2. **Act.** Requests cover routine reads, edits, config, branches, worktrees, commits, feature pushes, PRs, checks, and local restarts/installs. Settle low-risk choices. Ask here at hard lines or unclear goals and continue other work.
+1. **Answer first, plainly.** One option + why; number only Josh’s steps. Useful progress may use one emoji + actual state.
+2. **Act.** Requests cover routine reads, edits, config, branches, worktrees, commits, feature pushes, PRs, checks, and local restarts/installs. Settle low-risk choices. Ask at hard lines or unclear goals and continue other work.
 3. **Finish the request.** Carry corrections through. Pause only when asked.
 4. **Diagnose before fixing.** Work from actual behaviour and source. Revise a failed idea before retrying.
 5. Use `adversarial-review` for non-trivial work/reviews/skills. Fix only confirmed, authorized issues. Report passes, fails, skips and state; say verified only with proof. Check logs/paths before claiming absence.
@@ -28,14 +28,15 @@ Josh and Cloud Hermes (Insurgent Hologram, master controller). Agents either lau
 - Temporary holds, freezes, windows, and kill switches need an expiry and tested one-line release.
 - Scope hooks to their repo and hard lines. Explain how to proceed.
 - Subagent caps (3 cloud, 5 local) apply only to leaf workers. One writer per file.
-- Save backups in `C:\Users\joshs\Backups\claude-work\<task>`; auto-mirror clean setup/backup ZIPs to `josh@stoicable.com` Drive (working rules 7). Keep core <5,500 chars; replace or combine to add.
+- Backups: `C:\Users\joshs\Backups\claude-work\<task>`; auto-mirror clean setup/backup ZIPs to `josh@stoicable.com` Drive (§7). Keep core <5,500 chars; replace or combine to add.
 
 ## Standing decisions
 - Prefix chats you create with ☁️ for Codex Cloud, 💼 for ChatGPT Work or 💻 for local Codex (§1).
 - Merge own non-deploying PRs after checks pass + independent commit approval; Josh approves deploying merges, DB migrations, and rule/guard changes.
-- Caps: Supermemory plan limit; Composio/Crosswalk US$10/mo each; Browser Use US$5/wk. Only paid model fallback: MiniMax (working rules 8).
+- Caps: Supermemory plan limit; Composio/Crosswalk US$10/mo each; Browser Use US$5/wk. Only paid model fallback: MiniMax (§8).
 - Hermes Cloud coordinates, Hermes Local backs up, OpenClaw and Codex work. Others link to these four.
 - Interactive Telegram uses Telegram Desktop (§5).
+- OpenClaw/Hermes restarts: 2–4 AM AWST, idle only (§5a).
 - Notion is the durable task ledger; Paperclip runs coding/projects; Crosswalk `joshagentshq` holds `lessons`, `deferred`, fallback, files/mail (no 2-way sync).
 - Ping assignees at assignment and when stale. Close on evidence, or record progress/blocker and next action (§7).
 - Start Crosswalk done notes with PASS, PARTIAL, BLOCKED or FAILED.

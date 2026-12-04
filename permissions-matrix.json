@@ -2,7 +2,7 @@
   "schema_version": 1,
   "description": "Canonical machine-readable inventory of Josh's standing AI permissions and hard lines.",
   "owner": "Dr Joshua Simpson (Josh)",
-  "updated_awst": "2026-11-27T23:25:00+08:00",
+  "updated_awst": "2026-12-04T23:55:00+08:00",
   "entries": [
     {
       "id": "mail.wa_health.read_draft_ocr",
@@ -228,6 +228,25 @@
       "approved_by": "Josh",
       "approved_date": "2026-11-21",
       "notes": "Hard line: Ward Flow uses only synthetic data and never touches PsychSift's Supabase or Railway."
+    },
+    {
+      "id": "ops.gateway_restart_window",
+      "capability": "One graceful restart of an OpenClaw or Hermes gateway (cloud or local) between 02:00 and 04:00 AWST when that service is idle, at most once per service per night, followed by the post-restart health and model-drift check and a receipt to the main Grok Bot",
+      "level": "allowed",
+      "applies_to": [
+        "all-agents",
+        "openclaw-cloud",
+        "hermes-cloud",
+        "hermes-local"
+      ],
+      "enforced_by": [
+        "core.md#standing-decisions",
+        "working-rules.md#5a",
+        "global-rules.md#5a"
+      ],
+      "approved_by": "Josh",
+      "approved_date": "2026-12-04",
+      "notes": "Josh approved M08 as '2-4 AM idle restart rule' and 'Ok go ahead with all your recommendations' (11:55-11:56 PM AWST 4 Dec 2026). Idle means no active sessions or runs. For a PC-local restart, Josh must not be using the PC. Outside the window, or if the service is not idle, still needs Josh's yes. Does not authorise config, key, auth, model or hook changes, re-auth/sign-in, doctor --fix, update repair, reset, a second restart the same night, or a whole-PC reboot. A failed deep check does not authorise a restart outside the window."
     }
   ]
 }
