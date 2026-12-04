@@ -16,9 +16,10 @@ import tempfile
 import time
 import uuid
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 REPO_ROOT = Path(__file__).resolve().parent
 DEFAULT_LEDGER = REPO_ROOT / "ledger" / "rule-ledger.jsonl"
@@ -83,7 +84,7 @@ def ledger_write_lock(ledger_path: Path) -> Iterator[None]:
         lock_path.unlink()
 
 
-def write_atomic(path: Path, payload: bytes) -> None:
+def write_atomic(path: Path, payload: bytes, *, verify_source: Callable[[], None] | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     temporary = Path(name)
@@ -96,6 +97,8 @@ def write_atomic(path: Path, payload: bytes) -> None:
             temporary.chmod(stat.S_IMODE(path.stat().st_mode))
         deadline = time.monotonic() + REPLACE_WAIT_SECONDS
         while True:
+            if verify_source is not None:
+                verify_source()
             try:
                 os.replace(temporary, path)
                 break
@@ -350,14 +353,36 @@ def render_markdown(
     return "\n".join(lines) + "\n"
 
 
+@dataclass(frozen=True)
+class ProjectionUpdate:
+    content: bytes
+    source: bytes | None
+
+
+def read_projection(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def write_projection(path: Path, projection: ProjectionUpdate) -> None:
+    def verify_source() -> None:
+        if read_projection(path) != projection.source:
+            raise ValueError("Markdown changed while preparing the projection; inspect it and retry the same command")
+
+    write_atomic(path, projection.content, verify_source=verify_source)
+
+
 def prepare_projection(
     md_path: Path, existing: list[dict[str, Any]], candidate: list[dict[str, Any]]
-) -> bytes | None:
+) -> ProjectionUpdate | None:
     expected = render_markdown(candidate)
-    if not md_path.is_file():
-        return markdown_bytes(expected)
+    source = read_projection(md_path)
+    if source is None:
+        return ProjectionUpdate(markdown_bytes(expected), source)
 
-    core, rollout = split_markdown(md_path.read_bytes().decode("utf-8"))
+    core, rollout = split_markdown(source.decode("utf-8"))
     if core == expected:
         return None
 
@@ -368,7 +393,7 @@ def prepare_projection(
             prefix = existing[:count]
             # Recognize exact previous renders, including those made before effective supersession.
             if core == render_markdown(prefix) or core == render_markdown(prefix, stored_statuses=True):
-                return markdown_bytes(expected, rollout)
+                return ProjectionUpdate(markdown_bytes(expected, rollout), source)
 
     raise ValueError("Generated Markdown contains conflicting manual edits; reconcile them before retrying")
 
@@ -492,7 +517,7 @@ def append_entry(
             if md_path is not None:
                 repaired = prepare_projection(md_path, existing, existing)
                 if repaired is not None:
-                    write_atomic(md_path, repaired)
+                    write_projection(md_path, repaired)
             return {"action": "unchanged", "id": entry["id"], "reason": "id_already_present", "total": len(existing)}
 
         candidate = [*existing, entry]
@@ -509,7 +534,7 @@ def append_entry(
             raise OSError(f"Rule ledger append read-back did not match for id {entry['id']!r}")
 
         if md_path is not None and projection is not None:
-            write_atomic(md_path, projection)
+            write_projection(md_path, projection)
 
         return {"action": "appended", "id": entry["id"], "total": len(candidate)}
 
@@ -665,10 +690,11 @@ def main(argv: list[str] | None = None) -> int:
                     print(json.dumps({"status": "failed", "errors": errors}), file=sys.stderr)
                     return 1
                 markdown = render_markdown(entries, rollout=rollout_data)
+                source = read_projection(md_path)
                 existing_rollout = ""
-                if rollout_data is None and md_path.is_file():
-                    _, existing_rollout = split_markdown(md_path.read_bytes().decode("utf-8"))
-                write_atomic(md_path, markdown_bytes(markdown, existing_rollout))
+                if rollout_data is None and source is not None:
+                    _, existing_rollout = split_markdown(source.decode("utf-8"))
+                write_projection(md_path, ProjectionUpdate(markdown_bytes(markdown, existing_rollout), source))
         except (OSError, ValueError) as error:
             print(json.dumps({"status": "failed", "errors": [str(error)]}), file=sys.stderr)
             return 1

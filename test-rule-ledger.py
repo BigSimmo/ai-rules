@@ -326,10 +326,10 @@ import rule_ledger
 real_write_atomic = rule_ledger.write_atomic
 markdown = Path(sys.argv[2]).resolve()
 
-def interrupt_projection(path, payload):
+def interrupt_projection(path, payload, **kwargs):
     if path == markdown:
         raise OSError("Injected fixture interruption before replacing Markdown")
-    real_write_atomic(path, payload)
+    real_write_atomic(path, payload, **kwargs)
 
 rule_ledger.write_atomic = interrupt_projection
 raise SystemExit(rule_ledger.main(sys.argv[3:]))
@@ -368,6 +368,63 @@ raise SystemExit(rule_ledger.main(sys.argv[3:]))
             self.assertIn("conflicting manual edits", conflict.stderr)
             self.assertEqual(md.read_bytes(), edited)
             self.assertEqual(ledger.read_bytes(), persisted)
+
+    def test_replay_preserves_rollout_edit_made_before_markdown_replacement(self) -> None:
+        inject_editor = """
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import rule_ledger
+
+real_write_atomic = rule_ledger.write_atomic
+markdown = Path(sys.argv[2]).resolve()
+
+def edit_after_projection_prepared(path, payload, **kwargs):
+    if path == markdown:
+        with markdown.open("ab") as editor:
+            editor.write(b"\\nConcurrent manual rollout note\\r\\n")
+    return real_write_atomic(path, payload, **kwargs)
+
+rule_ledger.write_atomic = edit_after_projection_prepared
+raise SystemExit(rule_ledger.main(sys.argv[3:]))
+"""
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ledger, md = root / "ledger.jsonl", root / "ledger.md"
+            rollout = root / "rollout.json"
+            args = ("--ledger", str(ledger), "--md", str(md))
+            first = make_entry("first", git_commit="1" * 40)
+            second = make_entry("second", git_commit="2" * 40, supersedes_id="first")
+            seed = self.run_cli("append", *args, "--json", json.dumps(first))
+            self.assertEqual(seed.returncode, 0, seed.stderr)
+            rollout.write_text(json.dumps({"checked_utc": "2026-12-05"}), encoding="utf-8")
+            rendered = self.run_cli("render", *args, "--rollout-json", str(rollout))
+            self.assertEqual(rendered.returncode, 0, rendered.stderr)
+            original = md.read_bytes()
+
+            replay_args = ("append", *args, "--json", json.dumps(second))
+            stored = self.run_cli(*replay_args, "--no-render")
+            self.assertEqual(stored.returncode, 0, stored.stderr)
+            canonical = ledger.read_bytes()
+
+            edited = subprocess.run(
+                [sys.executable, "-B", "-c", inject_editor, str(REPO_ROOT), str(md), *replay_args],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(edited.returncode, 1, edited.stdout)
+            self.assertIn("Markdown changed while preparing the projection", edited.stderr)
+            preserved = original + b"\nConcurrent manual rollout note\r\n"
+            self.assertEqual(md.read_bytes(), preserved)
+            self.assertEqual(ledger.read_bytes(), canonical)
+
+            repaired = self.run_cli(*replay_args)
+            self.assertEqual(repaired.returncode, 0, repaired.stderr)
+            self.assertEqual(json.loads(repaired.stdout)["action"], "unchanged")
+            title = b"## Client Rollout Summary"
+            self.assertEqual(md.read_bytes().partition(title)[2], preserved.partition(title)[2])
+            self.assertEqual(ledger.read_bytes(), canonical)
+            self.assertEqual(self.run_cli("check", *args).returncode, 0)
 
     def test_supersedes_id_validation(self) -> None:
         with TemporaryDirectory() as tmp:
