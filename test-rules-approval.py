@@ -124,6 +124,14 @@ class Gate(unittest.TestCase):
             push_tag('josh')
             self.assertEqual(ok(), (True, f'{tag} verified'))        # Josh's key, exact head: approved
             self.assertFalse(gate.signed_approval(8, head, signers_path=str(signers), git=git)[0])  # other PR number
+            # Re-publishing PR 7's signed tag object under PR 8's ref name does not approve PR 8.
+            tag8 = gate.approval_tag_name(8, head)
+            obj = run('git', 'rev-parse', f'refs/tags/{tag}', cwd=w).stdout.strip()
+            run('git', 'update-ref', f'refs/tags/{tag8}', obj, cwd=w)
+            run('git', 'push', '-q', 'origin', f'refs/tags/{tag8}', cwd=w)
+            run('git', 'tag', '-d', tag8, cwd=w)
+            self.assertEqual(gate.signed_approval(8, head, signers_path=str(signers), git=git),
+                             (False, f'{tag8} was signed under a different tag name'))
             signers.write_text(f'someone-else namespaces="git" {josh_pub}\n')
             self.assertFalse(ok()[0])                                # wrong principal in signers file
             self.assertFalse(gate.signed_approval('7', 'nothex', signers_path=str(signers), git=git)[0])

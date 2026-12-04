@@ -95,6 +95,11 @@ def signed_approval(pr_number, head_sha, signers_path=SIGNERS_FILE, git=_git):
         return False, f'no approval tag {tag} on origin'
     if git(['cat-file', '-t', f'refs/tags/{tag}']).stdout.strip() != 'tag':
         return False, f'{tag} is not an annotated tag'
+    # The signature covers the tag object's own header, so bind that header to this PR: a tag signed for one PR
+    # cannot be re-published under another PR's ref name (same head commit) to approve it.
+    header = git(['cat-file', 'tag', f'refs/tags/{tag}']).stdout.split('\n\n', 1)[0].splitlines()
+    if f'tag {tag}' not in header:
+        return False, f'{tag} was signed under a different tag name'
     target = git(['rev-parse', f'refs/tags/{tag}^{{commit}}']).stdout.strip()
     if target != head_sha:
         return False, f'{tag} points at {target[:12] or "nothing"}, not the head commit {head_sha[:12]}'
