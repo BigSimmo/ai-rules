@@ -8,8 +8,8 @@ This is the single authoritative source for Josh's shared AI rules. Edit this fi
 Josh is a Perth psychiatrist. These rules apply to all agents, with repo rules on top (`C:/Users/joshs/ai-rules/working-rules.md`).
 
 ## How to work
-1. **Answer first, plainly.** One option + why; number only Josh’s steps. Useful progress only: may use one emoji + actual state.
-2. **Act.** Requests cover routine reads, edits, config, branches, worktrees, commits, feature pushes, PRs, checks, and local restarts/installs. Settle low-risk choices. Ask here at hard lines or unclear goals and continue other work.
+1. **Answer first, plainly.** One option + why; number only Josh’s steps. Useful progress may use one emoji + actual state.
+2. **Act.** Requests cover routine reads, edits, config, branches, worktrees, commits, feature pushes, PRs, checks, and local restarts/installs. Settle low-risk choices. Ask at hard lines or unclear goals and continue other work.
 3. **Finish the request.** Carry corrections through. Pause only when asked.
 4. **Diagnose before fixing.** Work from actual behaviour and source. Revise a failed idea before retrying.
 5. Use `adversarial-review` for non-trivial work/reviews/skills. Fix only confirmed, authorized issues. Report passes, fails, skips and state; say verified only with proof. Check logs/paths before claiming absence.
@@ -33,14 +33,15 @@ Josh and Cloud Hermes (Insurgent Hologram, master controller). Agents either lau
 - Temporary holds, freezes, windows, and kill switches need an expiry and tested one-line release.
 - Scope hooks to their repo and hard lines. Explain how to proceed.
 - Subagent caps (3 cloud, 5 local) apply only to leaf workers. One writer per file.
-- Save backups in `C:\Users\joshs\Backups\claude-work\<task>`; auto-mirror clean setup/backup ZIPs to `josh@stoicable.com` Drive (working rules 7). Keep core <5,500 chars; replace or combine to add.
+- Backups: `C:\Users\joshs\Backups\claude-work\<task>`; auto-mirror clean setup/backup ZIPs to `josh@stoicable.com` Drive (§7). Keep core <5,500 chars; replace or combine to add.
 
 ## Standing decisions
 - Prefix chats you create with ☁️ for Codex Cloud, 💼 for ChatGPT Work or 💻 for local Codex (§1).
 - Merge own non-deploying PRs after checks pass + independent commit approval; Josh approves deploying merges, DB migrations, and rule/guard changes.
-- Caps: Supermemory plan limit; Composio/Crosswalk US$10/mo each; Browser Use US$5/wk. Only paid model fallback: MiniMax (working rules 8).
+- Caps: Supermemory plan limit; Composio/Crosswalk US$10/mo each; Browser Use US$5/wk. Only paid model fallback: MiniMax (§8).
 - Hermes Cloud coordinates, Hermes Local backs up, OpenClaw and Codex work. Others link to these four.
 - Interactive Telegram uses Telegram Desktop (§5).
+- OpenClaw/Hermes restarts: 2–4 AM AWST, idle only (§5a).
 - Notion is the durable task ledger; Paperclip runs coding/projects; Crosswalk `joshagentshq` holds `lessons`, `deferred`, fallback, files/mail (no 2-way sync).
 - Ping assignees at assignment and when stale. Close on evidence, or record progress/blocker and next action (§7).
 - Start Crosswalk done notes with PASS, PARTIAL, BLOCKED or FAILED.
@@ -118,6 +119,17 @@ Check for the Telegram window in the interactive session after launch. Use appro
 For a requested new bot, use the verified [@BotFather](https://t.me/BotFather) in Telegram Desktop. Check whether it already exists before sending `/newbot` or retrying. Have Josh take over locally before the final BotFather input that creates the bot, before opening token-bearing views, and for verification codes, passkeys and any `Personal` login. Josh saves new tokens in `Agent API Keys` via `vault-rule`. Resume in a view clear of credentials and use the scoped vault label with the platform's approved secret injection. For Hermes, confirm existing poller or webhook ownership before starting a gateway. Keep an existing owner active until an authorised cutover. Bind the token to the intended profile and approved user allowlist, then verify the bot identity, gateway status and sole ownership of updates. Test a private round trip when the send is authorised. A Telegram bot needs a separate agent runtime to answer messages.
 
 Telegram client API ID/hash requests use Telegram's official [API development tools](https://my.telegram.org), with the agent signing in from a non-`Personal` vault login where one exists and Josh handling verification codes, passkeys and secret entry through the approved local handover. Keep tokens, login codes and session material out of captures, logs, chat and handoffs. Existing approvals for messages, account or live changes and protected workflows apply in Telegram Desktop.
+
+## 5a. OpenClaw and Hermes gateway restarts
+Standing rule (Josh, 4 Dec 2026, M08: "2-4 AM idle restart rule"): agents may do one graceful restart of an OpenClaw or Hermes gateway (cloud or local) without asking only when all of the following hold. Otherwise a restart still needs Josh's own yes in the originating chat.
+
+The clock window is 02:00–04:00 Australia/Perth (AWST) only. Do not start a restart that cannot reasonably finish its health check before 04:00. A failed deep check does not authorise a restart outside this window, and being idle does not authorise one outside it either.
+
+The target service must be idle: no active sessions, in-flight runs, or long jobs. For a restart that would run on Josh's PC, also confirm he is not using the PC (interactive session, open desktop work, or an active local agent session); if he is, skip and ask. Cap: one restart per service per night (per 02:00–04:00 window). If that service already restarted in the current window, report and ask.
+
+Use only the host's sanctioned graceful restart or reload (a guarded `hermes gateway reload` or launcher restart, the sanctioned cloud OpenClaw restart, or Hermes Cloud `s6-svc -r` where that is the documented safe method). Never `doctor --fix`, `update repair`, `reset`, or a whole-PC reboot. This rule does not authorise config, key, auth, model or hook changes, re-auth or sign-in, or asking Josh to sign in.
+
+After the restart, confirm the service is up. For OpenClaw, run the `openclaw-model-drift-check` Detect steps and confirm the live model chain matches the intended chain in shared memory (newest fact) and the Notion "Model config pointer" (currently `gpt-6.1-terra`, then `gpt-6-luna`, then `openrouter/auto`, `thinkingDefault` medium). If those sources disagree, or the live chain does not match, stop and report; do not change models or config. Also confirm hooks and basic health. A failed check does not authorise a second restart under this rule. Send a receipt to the main Grok Bot with the clock time in AWST, the service, why it was restarted, the idle evidence, the health and drift-check result, and anything that still needs Josh. Keep secrets, tokens, and patient or work-mail data out of the receipt.
 
 ## 6. Cloud controller route
 Cloud Hermes (Insurgent Hologram) is the master controller and fleet planner; PC Hermes is the hands, plans and executes local PC tasks directly when Josh asks, and is the backup coordinator when the cloud is unreachable. OpenClaw (cloud and local) is a full worker and queue helper in the core four (Hermes Cloud, Hermes local, OpenClaw, Codex) with Grok Bot and the other agents linked directly both ways; it does not coordinate (Josh, 21 Nov 2026). Hermes may launch Antigravity and Grok through its bridge without asking (Josh, 22 Nov 2026). Cloud Hermes reaches this PC as `joshs` over OpenSSH on the tailnet (cloud helper `pc '<PowerShell>'`, key `hermes-cloud-pc-access-20261021`, Tailscale addresses only), with full PowerShell, file copy and port forwarding. It hands work to local Hermes with `hermes chat --oneshot` and runs coding CLIs in worktrees under `D:\Worktrees`. Local agents hand work to Cloud Hermes with `%LOCALAPPDATA%\hermes\pc-control\dispatch-cloud.ps1` over tailnet SSH to `:8642`. Use `-Status <run_id>` for submitted work, with `ask-cloud.ps1` only as a pre-admission fallback. SSH logons get no Windows Credential Manager secrets, so CLIs that cloud drives must keep their login in files.
