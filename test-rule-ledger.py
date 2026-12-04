@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
@@ -76,6 +77,87 @@ class RuleLedgerTests(TestCase):
             entry_conflict = make_entry("rule-1", git_commit="2" * 40, plain_summary="Conflicting text")
             p4 = self.run_cli("append", "--ledger", str(jsonl), "--md", str(md), "--json", json.dumps(entry_conflict))
             self.assertEqual(p4.returncode, 1)
+
+    def test_overlapping_append_processes_keep_both_events_and_current_markdown(self) -> None:
+        # The first race pauses one CLI after its canonical read. The remaining
+        # races launch two unmodified CLIs side by side.
+        pause_after_read = """
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import rule_ledger
+
+ready, resume = map(Path, sys.argv[2:4])
+original_load_entries = rule_ledger.load_entries
+
+def pause_first_read(path):
+    entries = original_load_entries(path)
+    if not ready.exists():
+        ready.touch()
+        deadline = time.monotonic() + 8
+        while not resume.exists():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Timed out waiting to resume fixture writer")
+            time.sleep(0.01)
+    return entries
+
+rule_ledger.load_entries = pause_first_read
+raise SystemExit(rule_ledger.main(sys.argv[4:]))
+"""
+        for iteration in range(20):
+            with self.subTest(iteration=iteration), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                ledger = root / "ledger.jsonl"
+                md = root / "ledger.md"
+                args = ("--ledger", str(ledger), "--md", str(md))
+                base = make_entry("base", git_commit="1" * 40)
+                first = make_entry("first", git_commit="2" * 40)
+                second = make_entry("second", git_commit="3" * 40)
+                seed = self.run_cli("append", *args, "--json", json.dumps(base))
+                self.assertEqual(seed.returncode, 0, seed.stderr)
+                original_history = ledger.read_bytes()
+                ready, resume = root / "ready", root / "resume"
+
+                def launch(entry: dict, *, paused: bool = False) -> subprocess.Popen[str]:
+                    command = [sys.executable, "-B", str(LEDGER_SCRIPT)]
+                    if paused:
+                        command = [
+                            sys.executable, "-B", "-c", pause_after_read,
+                            str(REPO_ROOT), str(ready), str(resume),
+                        ]
+                    return subprocess.Popen(
+                        [*command, "append", *args, "--json", json.dumps(entry)],
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                    )
+
+                with launch(first, paused=iteration == 0) as writer_one:
+                    if iteration == 0:
+                        deadline = time.monotonic() + 4
+                        while not ready.exists() and writer_one.poll() is None and time.monotonic() < deadline:
+                            time.sleep(0.01)
+                        self.assertTrue(ready.exists(), "Fixture writer did not reach its first read")
+                    with launch(second) as writer_two:
+                        if iteration == 0:
+                            try:
+                                writer_two.wait(timeout=0.5)
+                            except subprocess.TimeoutExpired:
+                                pass
+                            finally:
+                                resume.touch()
+                        for writer, entry in ((writer_one, first), (writer_two, second)):
+                            stdout, stderr = writer.communicate(timeout=8)
+                            self.assertEqual(writer.returncode, 0, stderr)
+                            self.assertEqual(json.loads(stdout)["action"], "appended")
+                            self.assertEqual(json.loads(stdout)["id"], entry["id"])
+
+                self.assertTrue(ledger.read_bytes().startswith(original_history))
+                records = self.run_cli("query", *args, "--json")
+                self.assertEqual(records.returncode, 0, records.stderr)
+                self.assertCountEqual([row["id"] for row in json.loads(records.stdout)], ["base", "first", "second"])
+                check = self.run_cli("check", *args)
+                self.assertEqual(check.returncode, 0, check.stdout)
 
     def test_append_and_render_preserve_rollout_and_reject_bad_override(self) -> None:
         with TemporaryDirectory() as tmp:

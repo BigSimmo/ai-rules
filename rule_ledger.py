@@ -4,14 +4,20 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import importlib.util
 import json
+import os
 import re
+import stat
 import sys
+import tempfile
+import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 REPO_ROOT = Path(__file__).resolve().parent
 DEFAULT_LEDGER = REPO_ROOT / "ledger" / "rule-ledger.jsonl"
@@ -33,6 +39,66 @@ REQUIRED_FIELDS = (
     "files_changed",
 )
 VALID_STATUSES = frozenset({"active", "superseded", "retired"})
+
+LOCK_WAIT_SECONDS = 10
+REPLACE_WAIT_SECONDS = 1
+
+
+@contextmanager
+def ledger_write_lock(ledger_path: Path) -> Iterator[None]:
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    # Keep a stable inode across writers and across atomic replacement of the JSONL.
+    lock_path = ledger_path.with_name(f".{ledger_path.name}.lock")
+    with lock_path.open("a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+
+            def acquire() -> None:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            def acquire() -> None:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        deadline = time.monotonic() + LOCK_WAIT_SECONDS
+        while True:
+            try:
+                acquire()
+                break
+            except OSError as exc:
+                if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK}:
+                    raise
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Rule ledger is busy; retry once the current writer completes") from exc
+                time.sleep(0.05)
+        yield
+
+
+def write_atomic(path: Path, payload: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if path.exists():
+            temporary.chmod(stat.S_IMODE(path.stat().st_mode))
+        deadline = time.monotonic() + REPLACE_WAIT_SECONDS
+        while True:
+            try:
+                os.replace(temporary, path)
+                break
+            except OSError as exc:
+                # A Windows reader can briefly hold the old file open without delete sharing.
+                if getattr(exc, "winerror", None) not in {5, 32} or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def validate_entry(entry: Any, index: int | None = None) -> list[str]:
@@ -347,43 +413,52 @@ def append_entry(
     if entry_errors:
         raise ValueError("; ".join(entry_errors))
 
-    existing: list[dict[str, Any]] = []
-    if ledger_path.is_file():
-        existing, load_errors = load_entries(ledger_path)
-        if load_errors:
-            raise ValueError("; ".join(load_errors))
-
-    for row in existing:
-        if row["id"] == entry["id"]:
-            if row == entry:
-                return {"action": "unchanged", "id": entry["id"], "reason": "id_already_present", "total": len(existing)}
-            raise ValueError(f"Conflicting entry already exists with id {entry['id']!r}")
-        if (row["git_commit"], row["plain_summary"]) == (entry["git_commit"], entry["plain_summary"]):
-            return {
-                "action": "unchanged",
-                "id": row["id"],
-                "reason": "commit_and_summary_already_present",
-                "total": len(existing),
-            }
-
-    candidate = [*existing, entry]
-    collection_errors = validate_collection(candidate)
-    if collection_errors:
-        raise ValueError("; ".join(collection_errors))
-
-    existing_rollout = read_rollout_section(md_path) if md_path is not None else ""
-    ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    serialized = "\n".join(json.dumps(item, ensure_ascii=False) for item in candidate) + "\n"
-    ledger_path.write_text(serialized, encoding="utf-8")
-
+    ledger_path = ledger_path.resolve()
     if md_path is not None:
-        md_path.parent.mkdir(parents=True, exist_ok=True)
-        markdown = render_markdown(candidate)
-        if existing_rollout:
-            markdown = markdown.rstrip("\n") + existing_rollout
-        md_path.write_text(markdown, encoding="utf-8")
+        md_path = md_path.resolve()
+        if md_path == ledger_path:
+            raise ValueError("Ledger and generated Markdown must use different paths")
 
-    return {"action": "appended", "id": entry["id"], "total": len(candidate)}
+    with ledger_write_lock(ledger_path):
+        existing: list[dict[str, Any]] = []
+        if ledger_path.is_file():
+            existing, load_errors = load_entries(ledger_path)
+            if load_errors:
+                raise ValueError("; ".join(load_errors))
+
+        for row in existing:
+            if row["id"] == entry["id"]:
+                if row == entry:
+                    return {"action": "unchanged", "id": entry["id"], "reason": "id_already_present", "total": len(existing)}
+                raise ValueError(f"Conflicting entry already exists with id {entry['id']!r}")
+            if (row["git_commit"], row["plain_summary"]) == (entry["git_commit"], entry["plain_summary"]):
+                return {
+                    "action": "unchanged",
+                    "id": row["id"],
+                    "reason": "commit_and_summary_already_present",
+                    "total": len(existing),
+                }
+
+        candidate = [*existing, entry]
+        collection_errors = validate_collection(candidate)
+        if collection_errors:
+            raise ValueError("; ".join(collection_errors))
+
+        existing_rollout = read_rollout_section(md_path) if md_path is not None else ""
+        original = ledger_path.read_bytes() if ledger_path.is_file() else b""
+        separator = b"\n" if original and not original.endswith((b"\n", b"\r")) else b""
+        serialized = original + separator + (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
+        write_atomic(ledger_path, serialized)
+        if ledger_path.read_bytes() != serialized:
+            raise OSError(f"Rule ledger append read-back did not match for id {entry['id']!r}")
+
+        if md_path is not None:
+            markdown = render_markdown(candidate)
+            if existing_rollout:
+                markdown = markdown.rstrip("\n") + existing_rollout
+            write_atomic(md_path, markdown.replace("\n", os.linesep).encode("utf-8"))
+
+        return {"action": "appended", "id": entry["id"], "total": len(candidate)}
 
 
 def query_entries(
@@ -525,29 +600,31 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("Expected a Notion page UUID")
         if args.legacy_body_sha256 and (not args.notion_page or not re.fullmatch(r"[0-9a-f]{64}", args.legacy_body_sha256)):
             parser.error("A legacy digest requires --notion-page and a 64-char hex SHA-256")
-        entries, errors = load_entries(args.ledger)
-        if errors:
-            print(json.dumps({"status": "failed", "errors": errors}), file=sys.stderr)
-            return 1
-        rollout_data = None
-        existing_rollout = ""
+        ledger_path, md_path = args.ledger.resolve(), args.md.resolve()
         try:
+            if md_path == ledger_path:
+                raise ValueError("Ledger and generated Markdown must use different paths")
+            rollout_data = None
             if args.rollout_json is not None:
                 raw_bytes = args.rollout_json.read_bytes()
                 raw_text = raw_bytes.decode("utf-16" if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
                 rollout_data = json.loads(raw_text)
                 if not isinstance(rollout_data, dict):
                     raise ValueError("Expected a JSON object for --rollout-json")
-            else:
-                existing_rollout = read_rollout_section(args.md)
+            with ledger_write_lock(ledger_path):
+                entries, errors = load_entries(ledger_path)
+                if errors:
+                    print(json.dumps({"status": "failed", "errors": errors}), file=sys.stderr)
+                    return 1
+                markdown = render_markdown(entries, rollout=rollout_data)
+                if rollout_data is None:
+                    existing_rollout = read_rollout_section(md_path)
+                    if existing_rollout:
+                        markdown = markdown.rstrip("\n") + existing_rollout
+                write_atomic(md_path, markdown.replace("\n", os.linesep).encode("utf-8"))
         except (OSError, ValueError) as error:
             print(json.dumps({"status": "failed", "errors": [str(error)]}), file=sys.stderr)
             return 1
-        markdown = render_markdown(entries, rollout=rollout_data)
-        if existing_rollout:
-            markdown = markdown.rstrip("\n") + existing_rollout
-        args.md.parent.mkdir(parents=True, exist_ok=True)
-        args.md.write_text(markdown, encoding="utf-8")
         notion_receipt = None
         if args.notion_page:
             try:
