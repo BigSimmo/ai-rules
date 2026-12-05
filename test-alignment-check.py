@@ -194,6 +194,34 @@ class Alignment(unittest.TestCase):
         r = al.aggregate(self.dir, True, runner(sync_check=1, sync_out='bash: command not found' + NL), NOW)
         self.assertEqual([x['state'] for x in r['areas'] if x['area'] == 'rules_sync'], ['red'])
 
+    def test_post_regeneration_skill_conflict_keeps_rules_checks_unverified(self):
+        self.all_external()
+        conflict = 'SKILL CONFLICT   x: path differs from the last copy'
+        output = NL.join(('same   rules.md', 'SKILL ABSENT   y: target missing', conflict))
+        for skill_status in (0, 1):
+            with self.subTest(independent_skill_status=skill_status):
+                read = runner(sync_check=1, sync_out=output, skills_check=skill_status,
+                              skills_out=conflict if skill_status else '')
+                receipt = al.aggregate(self.dir, True, read, NOW)
+                rules = self.area_of(receipt, 'rules_sync')
+                self.assertEqual(rules['state'], 'amber')
+                self.assertIn('later sync checks unverified', rules['line'])
+                self.assertEqual(self.area_of(receipt, 'skills')['state'], 'red' if skill_status else 'green')
+                self.assertEqual(receipt['overall'], 'red' if skill_status else 'amber')
+
+    def test_post_regeneration_rule_drift_or_unknown_failure_stays_red(self):
+        conflict = 'SKILL CONFLICT   x: path differs from the last copy'
+        cases = (
+            (1, (conflict, 'DIFFERS   C:/h/.claude/CLAUDE.md')),
+            (1, (conflict, 'FAIL downstream parity')),
+            (1, ('same   rules.md', 'SKILL ABSENT   x: target missing')),
+            (2, (conflict,)),
+        )
+        for code, lines in cases:
+            with self.subTest(code=code, lines=lines):
+                result = al.rules_sync(runner(sync_check=code, sync_out=NL.join(lines)), True, NOW)
+                self.assertEqual(result['state'], 'red')
+
     def test_a_non_skill_file_with_skills_in_its_name_is_not_treated_as_a_skill_copy(self):
         self.all_external()
         rn = runner(sync_check=1, sync_out='DIFFERS   C:/h/.claude/skills-notes.md' + NL, skills_check=1, skills_out='SKILL CONFLICT   x: a differs' + NL)
