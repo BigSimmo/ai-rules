@@ -43,7 +43,9 @@ export function resolveEnv({ env = process.env, platform = process.platform, rea
       t = read();
     } catch (e) {
       warn(String(e?.message ?? 'Credential Manager read failed.'));
-      delete out.OP_SERVICE_ACCOUNT_TOKEN;
+      for (const name of Object.keys(out)) {
+        if (name.toUpperCase() === 'OP_SERVICE_ACCOUNT_TOKEN') delete out[name];
+      }
       source = 'none';
     }
     if (t) { out.OP_SERVICE_ACCOUNT_TOKEN = t; source = 'credential-manager'; }
