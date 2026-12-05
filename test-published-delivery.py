@@ -24,6 +24,14 @@ class PublishedDelivery(unittest.TestCase):
         for name in ('sync_delivery.py', 'sync-contract.json'):
             shutil.copyfile(ROOT / name, self.root / name)
         (self.root / SOURCE).write_bytes(b'Published rule.\n')
+        rules = {"core": ("core.md", "Published core."),
+                 "detail": ("working-rules.md", "Published detail."),
+                 "curated": ("curated-supermemory-saving.md", "Published curated.")}
+        blocks = []
+        for section, (name, body) in rules.items():
+            (self.root / name).write_bytes((body + "\n").encode('utf-8'))
+            blocks.append(f"<!-- BEGIN:global-rules-{section} -->\n{body}\n<!-- END:global-rules-{section} -->\n")
+        (self.root / 'global-rules.md').write_bytes(''.join(blocks).encode('utf-8'))
         self.git('init', '-q', '-b', 'main')
         self.git('add', '--all')
         self.git('commit', '-qm', 'Publish rules')
@@ -40,11 +48,11 @@ class PublishedDelivery(unittest.TestCase):
                         '-c', 'core.autocrlf=false', *args],
                        check=True, capture_output=True)
 
-    def sync(self, *args, root=None):
+    def sync(self, *args, root=None, scope='codex-subagents'):
         env = dict(os.environ, HOME=str(self.home), RULES_DELIVERED_HASHES='')
         source = self.root if root is None else root
         return subprocess.run([sys.executable, '-B', str(source / 'sync_delivery.py'),
-                               '--scope', 'codex-subagents', *args],
+                               '--scope', scope, *args],
                               env=env, capture_output=True, text=True)
 
     def test_committed_draft_cannot_update_client(self):
@@ -65,6 +73,28 @@ class PublishedDelivery(unittest.TestCase):
         result = self.sync()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('published', result.stdout)
+        self.assertEqual(self.target.read_bytes(), self.original)
+
+    def test_primary_checkout_local_generation_checks_approved_source_with_separate_home(self):
+        approved = self.sync(scope='local')
+        self.assertEqual(approved.returncode, 0, approved.stdout + approved.stderr)
+        source = self.root / 'global-rules.md'
+        source.write_bytes(source.read_bytes().replace(b'Published core.', b'Unreviewed core.'))
+        result = self.sync(scope='local')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('published source: global-rules.md', result.stdout)
+        self.assertEqual((self.root / 'core.md').read_bytes(), b'Published core.\n')
+        self.assertEqual(self.target.read_bytes(), self.original)
+
+    def test_linked_worktree_can_generate_draft_files_without_updating_clients(self):
+        draft = self.root.parent / 'draft'
+        self.git('worktree', 'add', '-b', 'draft', str(draft), 'HEAD')
+        source = draft / 'global-rules.md'
+        source.write_bytes(source.read_bytes().replace(b'Published core.', b'Draft core.'))
+        result = self.sync(root=draft, scope='local')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((draft / 'core.md').read_bytes(), b'Draft core.\n')
+        self.assertEqual((self.root / 'core.md').read_bytes(), b'Published core.\n')
         self.assertEqual(self.target.read_bytes(), self.original)
 
     def test_published_detached_worktree_updates_client(self):

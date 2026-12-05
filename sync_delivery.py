@@ -41,6 +41,19 @@ def safe_path(path):
         if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
             raise ValueError(f'reparse/symlink refused: {component}')
 
+def is_linked_worktree(root):
+    try:
+        result = subprocess.run(
+            ['git', '-C', str(root), 'rev-parse', '--path-format=absolute',
+             '--show-toplevel', '--git-dir', '--git-common-dir'],
+            check=True, capture_output=True, text=True, timeout=15,
+        )
+        top, git_dir, common_dir = map(Path, result.stdout.splitlines())
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    return top.resolve() == root.resolve() and git_dir.resolve() != common_dir.resolve()
+
+
 def published_source_verifier(root):
     """Pin client delivery to the tracked release and verify each policy input."""
     git = ['git', '-C', str(root)]
@@ -244,10 +257,8 @@ def apply(sources,items,replace=os.replace):
 
 def capture_agent_edits(root,home):
     """Save edits to managed blocks as proposals before a full sync.
-    Absent watcher (fixtures) = no-op.
     A failing capture stops the sync, so an edit is never overwritten unsaved."""
     w=root/'rules-watch.py'
-    if os.environ.get('RULES_WATCH_INNER') or not w.exists(): return
     import importlib.util, datetime
     spec=importlib.util.spec_from_file_location('rules_watch',w); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     now=datetime.datetime.now()
@@ -260,13 +271,12 @@ def run(root,home,scope,check=False):
         sources,items,notes=plan(root,home,scope,verify)
         if not check and scope=='all':
             watcher = root/'rules-watch.py'
-            if watcher.exists():
-                safe_path(watcher)
-                verify(watcher,watcher.read_bytes())
-                # Capture reads the current generated files before delivery replaces them.
-                for filename in DERIVED_RULES.values():
-                    path = root/filename
-                    verify(path,sources[path])
+            safe_path(watcher)
+            verify(watcher,watcher.read_bytes())
+            # Capture reads the current generated files before delivery replaces them.
+            for filename in DERIVED_RULES.values():
+                path = root/filename
+                verify(path,sources[path])
             capture_agent_edits(root,home)
             sources,items,notes=plan(root,home,scope,verify)
         for p,old,data in items: print(('same' if old==data else 'DIFFERS' if check else 'planned')+f'             {p}')
@@ -285,8 +295,9 @@ def run(root,home,scope,check=False):
     if check: return execute()
     with lock(root/'.rules-sync-lock'):
         if scope=='local':
-            # The installed repository is also a native instruction source.
-            verify = published_source_verifier(root) if root.resolve() == (Path.home()/'ai-rules').resolve() else None
+            # Draft generation is limited to a linked worktree. A primary checkout
+            # can be a native instruction source on more than one runtime or home.
+            verify = None if is_linked_worktree(root) else published_source_verifier(root)
             return execute(verify)
         with lock(home/'.rules-sync-lock'):
             return execute(published_source_verifier(root))

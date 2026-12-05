@@ -214,6 +214,7 @@ class DeliveredHashesTests(unittest.TestCase):
         self.enterContext(patch.object(d,'published_source_verifier',return_value=lambda path,data: None))
         self.p=Path(tempfile.mkdtemp(dir=BASE)); self.root=self.p/'rules'; self.home=self.p/'home'
         self.root.mkdir(); self.home.mkdir()
+        (self.root/'rules-watch.py').write_text('def edited(root, home): return []\n')
         mapping=d.contract(ROOT); (self.root/'sync-contract.json').write_text(json.dumps(mapping))
         for source in {r['source'] for r in mapping['blocks']}:
             (self.root/source).write_bytes(b'CONTENT '+source.encode()+NL)

@@ -149,6 +149,16 @@ class RulesWatch(unittest.TestCase):
         self.assert_proposed('Unapproved core draft.')
         self.assert_proposed('Unapproved allocation draft.')
 
+    def test_full_sync_requires_the_published_watcher(self):
+        self.replace_block(CORE, 'A new managed edit awaiting proposal capture.')
+        original = self.client.read_bytes()
+        (self.repo / 'rules-watch.py').unlink()
+        result = self.sync()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('rules-watch.py', result.stdout)
+        self.assertEqual(self.client.read_bytes(), original)
+        self.assertEqual(self.proposal_files(), [])
+
     def test_previously_published_main_revision_refreshes_without_proposal(self):
         self.replace_block(CORE, OLDER)
         self.assertEqual(self.watch('--check').returncode, 0)
