@@ -222,6 +222,49 @@ class Alignment(unittest.TestCase):
                 result = al.rules_sync(runner(sync_check=code, sync_out=NL.join(lines)), True, NOW)
                 self.assertEqual(result['state'], 'red')
 
+    def test_unknown_regeneration_failure_stays_red_after_recheck(self):
+        conflict = 'SKILL CONFLICT   x: path differs from the last copy'
+        repair_failures = (
+            (1, 'UPDATE FAILED    failed writing synthetic target'),
+            (1, NL.join((conflict, 'UPDATE FAILED    failed saving receipt'))),
+            (2, conflict),
+            (0, 'UPDATE FAILED    unexpected output on zero exit'),
+        )
+        for repair in repair_failures:
+            for post_check in ((0, 'same   rules.md'), (1, conflict)):
+                with self.subTest(repair=repair, post_check=post_check):
+                    calls = []
+                    observations = iter(((1, conflict), repair, post_check))
+
+                    def read(cmd):
+                        calls.append(cmd[-1])
+                        return next(observations)
+
+                    area = al.rules_sync(read, True, NOW)
+                    self.assertEqual(calls, ['--check', str(al.ROOT / 'sync.sh'), '--check'])
+                    self.assertEqual(area['state'], 'red')
+                    self.assertNotIn('drift regenerated', area['line'])
+
+    def test_regeneration_skill_failure_requires_known_progress_and_own_recheck(self):
+        conflict = 'SKILL CONFLICT   x: path differs from the last copy'
+        repair = (1, NL.join((
+            'captured   sample.md (pending owner review)',
+            'planned   rules.md', 'updated   rules.md', 'same   notes.md',
+            'SKILL ABSENT   y: target missing', conflict,
+        )))
+        cases = (
+            ((0, 'same   rules.md'), 'amber', 'subsequent checks passed'),
+            ((1, conflict), 'amber', 'later sync checks unverified'),
+            ((1, NL.join((conflict, 'DIFFERS   C:/h/.claude/CLAUDE.md'))), 'red', 'still differs'),
+            ((1, NL.join((conflict, 'FAIL downstream parity'))), 'red', 'still differs'),
+        )
+        for post_check, state, reason in cases:
+            with self.subTest(post_check=post_check):
+                observations = iter(((1, conflict), repair, post_check))
+                area = al.rules_sync(lambda cmd: next(observations), True, NOW)
+                self.assertEqual(area['state'], state)
+                self.assertIn(reason, area['line'])
+
     def test_a_non_skill_file_with_skills_in_its_name_is_not_treated_as_a_skill_copy(self):
         self.all_external()
         rn = runner(sync_check=1, sync_out='DIFFERS   C:/h/.claude/skills-notes.md' + NL, skills_check=1, skills_out='SKILL CONFLICT   x: a differs' + NL)
