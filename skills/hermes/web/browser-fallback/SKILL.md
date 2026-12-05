@@ -32,7 +32,7 @@ Use the first rung that can finish the task. Step down only when the rung above 
    - **Passkeys & CAPTCHAs:** Platform Passkeys (Face ID / Windows Hello) do not cross a remote browser stream — use cross-device QR hybrid passkey, TOTP/email fallback, or desktop `--headed-local`. Agents **never** solve or bypass CAPTCHAs; hand control to Josh.
 5. **Budget-gated Browser Use Cloud (`browser-use.com`):**
    - Serves as **both** fallback (for otherwise permitted tasks after technical route failures) **and** cloud browser alternative both locally (through Hermes Local's broker) and off-PC (Cloud Hermes / OpenClaw Cloud ahead of Hostinger Chromium).
-   - Must return `liveUrl` cleanly without logging it; every session or error cleanup must call `PATCH /browsers/{id} {"action":"stop"}` and append a redacted entry to `cloud-browser-spend.jsonl`.
+   - Keep live access private and omit the URL from logs. Set a short provider lease. On completion or error, explicitly stop the browser with `PATCH /browsers/{id} {"action":"stop"}`, verify its terminal status with the provider, and append a redacted entry to `cloud-browser-spend.jsonl`.
 6. **Stop and put it on Josh's list:** If blocked by policy, spending cap, missing sign-in, or unsupported auth.
 
 ## Hard lines & hook scope
@@ -42,8 +42,8 @@ Use the first rung that can finish the task. Step down only when the rung above 
 - **Honest hook scope:** Shared `PreToolUse` / `BeforeTool` guards enforce `:9222`, personal `User Data`, `op` secret commands, `sensitive_origins`, and `1password` MCP across all 6 local CLIs/adapters (Antigravity, Claude Code, Codex, Gemini CLI, Grok CLI, Hermes). Antigravity's built-in `browser_subagent` and Codex's standing Chrome exception sit outside CLI matchers and rely on policy/prompt discipline.
 
 ## Browser Use Cloud limits
-- **US$5/week hard cap** across all agents: **AMBER warning at $4.00/wk**, **hard block at >= $5.00/wk** or active `spend-hold.json`. **No automatic top-up**, ever; existing prepaid balance does not raise the $5/wk cap.
-- Set a **cost cap on every job** before it starts. Check the week's spend first; if the cap is reached, go to rung 6 and say so.
+- Respect active `spend-hold.json` and keep automatic top-up off.
+- Use only the **maximum Josh approved for the task**, including browser time and network charges. Verify the cost bound before launching. If you cannot bound the total within the approved maximum, go to rung 6 and explain the blocker.
 - Browser Use Cloud may be used for public or synthetic clinical material when the task and route are otherwise permitted.
 - Never send patient data, WA Health material, banking data, or personal sign-in data to Rung 5 (Browser Use Cloud). If a task needs that information, use only a separately authorised route or stop and tell Josh.
 - Use synthetic data for automated tests.
