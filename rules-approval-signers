@@ -1,0 +1,4 @@
+# Josh's rules-approval signing keys (allowed_signers format, read by check-rules-approval.py on the base branch).
+# One line per key:  josh-rules-approval namespaces="git" ssh-ed25519 AAAA... comment
+# Public keys only. Changing this file is itself a hard-line guard change that needs Josh's approval.
+# Empty (no key lines) means every rule-text or guard pull request is refused until Josh adds his key.
