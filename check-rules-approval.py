@@ -23,6 +23,7 @@ Modes:
 import argparse, fnmatch, os, subprocess, sys, unicodedata
 
 RULE_TEXT = ['global-rules.md', 'core.md', 'working-rules.md', 'curated-supermemory-saving.md', 'codex-subagent-rule.md',
+             'hermes-profile.md', 'chat-preferences.md',
              'claude-core-import.md', 'cursor-user-rules.txt', 'public/shared-working-rules.md',
              'public/shared-context-and-memory.md', 'skills/*/SKILL.md', 'skills/*/*/SKILL.md',
              # what decides which text reaches which agent is rule meaning too
