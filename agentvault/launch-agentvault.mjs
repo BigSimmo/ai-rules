@@ -39,7 +39,15 @@ export function resolveEnv({ env = process.env, platform = process.platform, rea
   let source = env.OP_SERVICE_ACCOUNT_TOKEN ? 'environment' : 'none';
   if (platform === 'win32') {
     let t = null;
-    try { t = read(); } catch (e) { warn(String(e?.message ?? 'Credential Manager read failed.')); }
+    try {
+      t = read();
+    } catch (e) {
+      warn(String(e?.message ?? 'Credential Manager read failed.'));
+      for (const name of Object.keys(out)) {
+        if (name.toUpperCase() === 'OP_SERVICE_ACCOUNT_TOKEN') delete out[name];
+      }
+      source = 'none';
+    }
     if (t) { out.OP_SERVICE_ACCOUNT_TOKEN = t; source = 'credential-manager'; }
   }
   return { env: out, source };
