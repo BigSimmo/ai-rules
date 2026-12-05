@@ -43,6 +43,16 @@
       ]
     },
     {
+      "name": "remember-openclaw",
+      "source": "skills/remember-hermes-openclaw/SKILL.md",
+      "targets": [
+        ".openclaw-windows-browser/skills/remember/SKILL.md"
+      ],
+      "known_previous_sha256": [
+        "2892d0de90ccb0ced4668b1082ab9fdbdbc45f2f358b36b72212845a8e468b90"
+      ]
+    },
+    {
       "name": "remember-codex",
       "source": "skills/remember-codex/SKILL.md",
       "targets": [
