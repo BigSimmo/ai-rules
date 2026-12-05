@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "87348cdf9cfbfc5cbc6531e5c554f27f344f44e189936faa56c758987ecdbfdd",
-    "core_sha256": "0d3bcc431185c8a2d5a56eb8ca5fc07c63a7e0cfedbeef535aca1f6c8e697e7e",
+    "sha256": "e87a9d1f21132aed7f74131c9a749a9192332fb481906c8160fa2f6791947309",
+    "core_sha256": "701a0fbefe7510489de9bedfbf6c968bafe4a44132410fc67b142efb91ea5442",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "8fad29117757bd62f21f5ed29f09c64da48e524108a6b35d249da06695f2f4fc",
+    "detail_sha256": "5ff12265f08bfee256d583dae4b207e74b80b55770cbdc1fee27f58c6e043fe5",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,15 +305,15 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "576b259948568b985cca709b800f7eb975a1230f01e42c4b850747e39baa1888"
+      "sha256": "e87a9d1f21132aed7f74131c9a749a9192332fb481906c8160fa2f6791947309"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "b122769b5dec2e9ff76950b763a213e1a1a34792697d1dc4e4dd3327d13bcbb9"
+      "sha256": "701a0fbefe7510489de9bedfbf6c968bafe4a44132410fc67b142efb91ea5442"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "d53c05fb652da2e9490879b36c847862da080b15e2cb71c0d05d53d278596939"
+      "sha256": "5ff12265f08bfee256d583dae4b207e74b80b55770cbdc1fee27f58c6e043fe5"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -1160,8 +1160,8 @@
     "output": "public/shared-working-rules.md",
     "approved_public_sha256": "9842b3f3ad25c9958bc3020279bafbb21bd6529b3fb782daf587605b4a541d5d",
     "reviewed_private_sections_sha256": {
-      "core": "0d3bcc431185c8a2d5a56eb8ca5fc07c63a7e0cfedbeef535aca1f6c8e697e7e",
-      "detail": "8fad29117757bd62f21f5ed29f09c64da48e524108a6b35d249da06695f2f4fc"
+      "core": "701a0fbefe7510489de9bedfbf6c968bafe4a44132410fc67b142efb91ea5442",
+      "detail": "5ff12265f08bfee256d583dae4b207e74b80b55770cbdc1fee27f58c6e043fe5"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
