@@ -122,8 +122,8 @@ offline tests.
 
 ## What else is here
 
-- `HOOKS.md`: every hook and background task, who owns it, and what happens when it fails. Since 14 Nov 2026
-  the Claude guard fails closed and also protects `D:/secrets`, `D:/Backups` and `D:/Ward Flow` from deletion.
+- [`HOOKS.md`](HOOKS.md) lists each hook and background task, its owner, and how it handles failure.
+  It also lists the roots the Claude guard protects from deletion and explains when the guard fails closed.
 - `MAINTENANCE.md`: startup coverage per tool, upkeep detail and recovery.
 - `PUBLIC-PROJECTION.md`: how the public block for repositories and cloud sessions is approved.
 - `protect-ward-flow.mjs`, `ward-host-hooks.mjs`, `run-ward-shell-hook.mjs`: the shared guard
@@ -136,8 +136,9 @@ offline tests.
   browser order, delegation). Edit it only here. It is a tracked source, not generated; delivery of the
   local pinned copy is delivered separately by `%LOCALAPPDATA%/hermes/docs/run/attachments/PLAN-S2-G-PROFILE/pin-profile.py`, outside `sync.sh`. Installed local bytes were compared during the 18 November audit; this does not prove current native loading or cloud delivery.
 - `skills/hermes/`: reviewed Hermes skill copies (`josh-ops/`, `security/`, `web/`, `community/`), with
-  `RENAMES.md` for name clashes and `community/SOURCES.md` for pinned upstream commits. They are
-  repository copies; installing them into the live Hermes skills folder is a separate delivery step.
+  [renames](skills/hermes/RENAMES.md) for name clashes and [sources](skills/hermes/community/SOURCES.md)
+  for pinned upstream commits. Installing the repository copies into the live Hermes skills folder is a
+  separate delivery step.
 - `agentvault/`: the `agentvault` MCP server for Codex: blind, read-only use of the two agent vaults
   (`Agent API Keys`, `Agent Browser Logins`) through the service account, never Personal and never the desktop
   app. See `agentvault/README.md` for what it allows and forbids; `codex-config.toml` is the (uninstalled) Codex block.
