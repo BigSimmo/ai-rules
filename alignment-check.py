@@ -9,7 +9,7 @@ States: green (aligned), amber (drift or no recent report), red (a real conflict
 --fix regenerates drifted generated files first (the rules sync) and alerts only on what is still
 wrong afterwards (a real conflict). Default is report only. Result: <dir>/alignment-latest.json and one
 line appended to <dir>/alignment-history.jsonl. Times are the PC clock. Exit 0 green, 1 amber, 2 red, 3 could not write the result.
-Usage: python alignment-check.py [--fix] [--fast] [--dir PATH]  (--fast skips the area writers)
+Usage: python alignment-check.py [--fix] [--fast] [--dir PATH]  (--fast reuses the latest plugin-pins report)
 """
 import argparse, json, os, re, subprocess, sys, time
 from datetime import datetime, timedelta
@@ -29,8 +29,8 @@ WRITERS = [
     ('hooks', [sys.executable, '-I', str(ROOT / 'scripts' / 'hooks_alignment.py')]),
     ('doc_links', [sys.executable, '-I', str(ROOT / 'alignment-doc-links.py')]),
 ]
+# The daily full check refreshes plugin pins. Fast runs still validate its receipt age.
 FAST_WRITERS = [
-    ('plugin_pins', ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'scripts' / 'write-plugin-pins-status.ps1')]),
     ('agent_parity', [sys.executable, '-I', str(ROOT / 'scripts' / 'manifest_parity.py')]),
     ('hooks', [sys.executable, '-I', str(ROOT / 'scripts' / 'hooks_alignment.py')]),
     ('doc_links', [sys.executable, '-I', str(ROOT / 'alignment-doc-links.py'), '--fast']),
@@ -268,7 +268,7 @@ def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner
 
 
 if __name__ == '__main__':
-    ap = argparse.ArgumentParser(); ap.add_argument('--fix', action='store_true'); ap.add_argument('--dir', default=str(DEFAULT_DIR)); ap.add_argument('--fast', action='store_true', help='run fast (<2s) area writers instead of full walks')
+    ap = argparse.ArgumentParser(); ap.add_argument('--fix', action='store_true'); ap.add_argument('--dir', default=str(DEFAULT_DIR)); ap.add_argument('--fast', action='store_true', help='reuse the daily plugin-pins report and run the other fast area writers')
     a = ap.parse_args()
     try:
         r = aggregate(a.dir, a.fix, writers=FAST_WRITERS if a.fast else WRITERS)

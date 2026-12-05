@@ -246,12 +246,62 @@ class Alignment(unittest.TestCase):
         r = al.aggregate(self.dir, False, runner(), NOW, writers=[('x', ['a'])], writer_runner=lambda c: 'timeout')
         self.assertEqual(r['overall'], 'amber')
 
+    def test_fast_keeps_recent_pin_receipt_and_reports_stale_or_missing(self):
+        self.all_external()
+        pins = self.dir / 'areas' / 'plugin_pins.json'
+        cases = [
+            ('recent green', 'green', 2, 'green', 'fixture pins'),
+            ('recent red', 'red', 2, 'red', 'fixture pins'),
+            ('stale red', 'red', 27, 'amber', 'older than 26 hours'),
+            ('missing', None, None, 'amber', 'no report'),
+        ]
+        for case, state, age, expected, detail in cases:
+            with self.subTest(case=case):
+                if state is None:
+                    pins.unlink()
+                    before = None
+                else:
+                    self.put('plugin_pins', state, updated=NOW - timedelta(hours=age), line='fixture pins')
+                    before = pins.read_bytes()
+                seen = []
+
+                def writer(cmd):
+                    seen.append(cmd)
+                    return 0
+
+                result = al.aggregate(self.dir, True, runner(), NOW, writers=al.FAST_WRITERS, writer_runner=writer)
+                pins_area = self.area_of(result, 'plugin_pins')
+                self.assertEqual(pins_area['state'], expected)
+                self.assertIn(detail, pins_area['line'])
+                self.assertEqual(result['overall'], expected)
+                self.assertEqual(pins.read_bytes() if pins.exists() else None, before)
+                self.assertEqual(seen, [cmd for name, cmd in al.WRITERS if name in ('agent_parity', 'hooks')]
+                                 + [dict(al.FAST_WRITERS)['doc_links']])
+
+    def test_full_still_refreshes_the_pin_receipt(self):
+        self.all_external()
+        self.put('plugin_pins', 'red', updated=NOW - timedelta(hours=27))
+        writers = dict(al.WRITERS)
+        seen = []
+
+        def writer(cmd):
+            seen.append(cmd)
+            if cmd == writers['plugin_pins']:
+                self.assertEqual(Path(cmd[-1]).name, 'write-plugin-pins-status.ps1')
+                self.put('plugin_pins', 'green', line='refreshed fixture pins')
+            return 0
+
+        result = al.aggregate(self.dir, True, runner(), NOW, writers=al.WRITERS, writer_runner=writer)
+        self.assertEqual(seen, list(writers.values()))
+        self.assertEqual(self.area_of(result, 'plugin_pins')['line'], 'refreshed fixture pins')
+        self.assertEqual(result['overall'], 'green')
+
     def test_declared_writers_and_fast_writers_exist_on_disk(self):
         for name, cmd in al.WRITERS:
             script = Path(cmd[-1])
             self.assertTrue(script.is_file(), f'missing writer script for {name}: {script}')
         fast_map = dict(al.FAST_WRITERS)
-        self.assertEqual(set(fast_map), set(al.EXTERNAL))
+        self.assertEqual(set(fast_map), set(al.EXTERNAL) - {'plugin_pins'})
         self.assertIn('--fast', fast_map['doc_links'])
 
 
