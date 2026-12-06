@@ -21,9 +21,9 @@ Git Bash or WSL: `scripts/sign-rules-decisions.sh --dry-run`, then without `--dr
 What it does per PR: fetches the head, signs the tag with your configured SSH signing key,
 verifies the tag locally against `rules-approval-signers` on `origin/main` (a tag that fails is
 deleted locally and never pushed, because `rules-decision/*` tags can't be replaced), pushes it
-with a plain push, then re-runs the check. If the failed run started before the current signers
-file reached `main`, a re-run would reuse that old base, so the script closes and reopens the PR
-instead to start a fresh check.
+with a plain push, then closes and reopens the PR to start a fresh check (a re-run would reuse the
+original event's base, which may predate the current signers file). A verified tag left behind by
+a failed push is reused on the next run.
 
 It never reads or prints key material, never merges, never enables auto-merge and never edits
 signers, rulesets or branches. Merge each PR yourself afterwards (merge commit).

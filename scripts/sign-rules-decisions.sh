@@ -53,11 +53,8 @@ while IFS=$'\t' read -r num sha draft title; do
   [ -n "$link" ] || continue
   tag="rules-decision/pr-$num-${sha:0:12}"
   run=$(printf '%s' "$link" | sed -n 's#.*/actions/runs/\([0-9]*\).*#\1#p')
+  # Always reopen: a re-run reuses the original event's base, which may predate the current signers file.
   how=reopen
-  if [ -n "$run" ]; then
-    started=$(epoch "$(gh api "repos/$REPO/actions/runs/$run" --jq .created_at)")
-    [ "$started" -gt "$since_s" ] && how=rerun
-  fi
   exists=no; [ -n "$(g ls-remote --tags origin "refs/tags/$tag")" ] && exists=yes
   files=$(gh pr diff "$num" -R "$REPO" --name-only | paste -sd, -)
   rows+=("$num|$sha|$tag|$run|$how|$exists")
@@ -87,7 +84,8 @@ for r in "${rows[@]}"; do
     g fetch --quiet --no-tags origin "pull/$num/head" || { echo "could not fetch the head; skipped"; failed=1; continue; }
     cur=$(gh pr view "$num" -R "$REPO" --json headRefOid --jq .headRefOid)
     [ "$cur" = "$sha" ] || { echo "head moved to $cur since listing; skipped (run again)"; failed=1; continue; }
-    g -c gpg.format=ssh tag -s -m "approve PR $num at $sha" "$tag" "$sha" || { echo "signing failed or was cancelled; skipped"; failed=1; continue; }
+    # Reuse a tag left by an earlier run whose push failed; it is verified again below.
+    g rev-parse -q --verify "refs/tags/$tag" >/dev/null || g -c gpg.format=ssh tag -s -m "approve PR $num at $sha" "$tag" "$sha" || { echo "signing failed or was cancelled; skipped"; failed=1; continue; }
     out=$(g -c gpg.format=ssh -c "gpg.ssh.allowedSignersFile=$SIGNERS" verify-tag --raw "$tag" 2>&1); rc=$?
     if [ $rc -ne 0 ] || ! grep -q "$PRINCIPAL" <<<"$out"; then
       g tag -d "$tag" >/dev/null 2>&1

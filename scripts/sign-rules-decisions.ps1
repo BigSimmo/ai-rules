@@ -93,7 +93,9 @@ foreach ($p in $prs) {
     $tag = "rules-decision/pr-$($p.number)-$($sha.Substring(0,12))"
     $runId = if ($gate.link -match '/actions/runs/(\d+)') { $Matches[1] } else { $null }
     $runStarted = if ($runId) { [datetime]::Parse((& gh api "repos/$Repo/actions/runs/$runId" --jq '.created_at')).ToUniversalTime() } else { [datetime]::MinValue }
-    $retrigger = if ($runId -and $runStarted -gt $signersSinceDate) { 'rerun' } else { 'reopen' }
+    # Always reopen: a re-run reuses the original event's base, which may predate the current signers
+    # file even when timestamps suggest otherwise, so a fresh pull_request_target event is the safe route.
+    $retrigger = 'reopen'
     $exists = [bool](RepoGit ls-remote --tags origin "refs/tags/$tag")
     $files = @(& gh pr diff $p.number -R $Repo --name-only)
     $todo += [pscustomobject]@{ Number = $p.number; Title = $p.title; Sha = $sha; Tag = $tag; RunId = $runId;
@@ -132,7 +134,9 @@ foreach ($t in $todo) {
         if ($LASTEXITCODE -ne 0) { Write-Host 'could not fetch the head; skipped' -ForegroundColor Red; $failed++; continue }
         $current = (& gh pr view $t.Number -R $Repo --json headRefOid --jq '.headRefOid')
         if ($current -ne $t.Sha) { Write-Host "head moved to $current since listing; skipped (run again)" -ForegroundColor Yellow; $failed++; continue }
-        RepoGit -c gpg.format=ssh tag -s -m "approve PR $($t.Number) at $($t.Sha)" $t.Tag $t.Sha
+        # Reuse a tag left by an earlier run whose push failed; it is verified again below.
+        RepoGit rev-parse -q --verify "refs/tags/$($t.Tag)" *> $null
+        if ($LASTEXITCODE -ne 0) { RepoGit -c gpg.format=ssh tag -s -m "approve PR $($t.Number) at $($t.Sha)" $t.Tag $t.Sha }
         if ($LASTEXITCODE -ne 0) { Write-Host 'signing failed or was cancelled; skipped' -ForegroundColor Red; $failed++; continue }
         $verify = (RepoGit -c gpg.format=ssh -c "gpg.ssh.allowedSignersFile=$signersFile" verify-tag --raw $t.Tag 2>&1) -join "`n"
         if ($LASTEXITCODE -ne 0 -or $verify -notmatch [regex]::Escape($Principal)) {
