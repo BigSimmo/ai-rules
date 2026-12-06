@@ -1,7 +1,7 @@
 ---
 name: browser-fallback
 description: Use when a browser step is blocked or fails and you must choose the next rung of the unified 7-rung browser ladder.
-version: 2.1.0
+version: 2.2.0
 metadata:
   hermes:
     tags: [browser, fallback, browser-use, mobile-handover, cost-cap, privacy]
@@ -30,10 +30,10 @@ Use the first rung that can finish the task. Step down only when the rung above 
    - **Desktop local:** `%LOCALAPPDATA%\hermes\pc-control\agent-browser-live.py start --headed-local` (CDP paused HTTP 423 while Josh signs in).
    - **Phone / remote handover:** `%LOCALAPPDATA%\hermes\pc-control\agent-browser-live.py start` returns a private Tailscale Serve HTTPS link at `/takeover/` on port 443. Local port 8448 is the loopback backend. Use the generated link and keep Funnel off. Features sticky `[You have control]` / `[Tabs (N)]` / `[I'm Done — Hand Back]` bar, WebSocket screencast, multi-tab OAuth popup switcher, Wi-Fi-drop lock retention, and masked HTTPS password input (`Input.insertText`, zero plaintext logging) so Josh's phone native 1Password keyboard autofill works safely.
    - **Passkeys & CAPTCHAs:** Platform Passkeys (Face ID / Windows Hello) do not cross a remote browser stream — use cross-device QR hybrid passkey, TOTP/email fallback, or desktop `--headed-local`. Agents **never** solve or bypass CAPTCHAs; hand control to Josh.
-5. **Budget-gated Browser Use Cloud (`browser-use.com`):**
+5. **Browser Use Cloud (`browser-use.com`), standing allowance:**
    - Serves as **both** fallback (for otherwise permitted tasks after technical route failures) **and** cloud browser alternative both locally (through Hermes Local's broker) and off-PC (Cloud Hermes / OpenClaw Cloud ahead of Hostinger Chromium).
-   - Keep live access private and omit the URL from logs. Set a short provider lease. On completion or error, explicitly stop the browser with `PATCH /browsers/{id} {"action":"stop"}`, verify its terminal status with the provider, and append a redacted entry to `cloud-browser-spend.jsonl`.
-6. **Stop and put it on Josh's list:** If blocked by policy, spending cap, missing sign-in, or unsupported auth.
+   - Keep live access private and omit the URL from logs. On completion or error, explicitly stop the browser with `PATCH /browsers/{id} {"action":"stop"}`, confirm it ended, and append a redacted entry to `cloud-browser-spend.jsonl`.
+6. **Stop and put it on Josh's list:** If blocked by policy, an active spend hold or guard stop, missing sign-in, or unsupported auth.
 
 ## Hard lines & hook scope
 - Never attach to Josh's personal Chrome (`Google\Chrome\User Data`) or Edge (`Microsoft\Edge\User Data`) profiles or port `9222`, never copy their cookies, and keep `claudeInChromeDefaultEnabled` off. **Single standing exception (Josh, 22 Nov 2026):** Codex's bundled `chrome@openai-bundled` plugin stays on.
@@ -41,9 +41,10 @@ Use the first rung that can finish the task. Step down only when the rung above 
 - Two agents never drive the desktop at once.
 - **Honest hook scope:** Shared `PreToolUse` / `BeforeTool` guards enforce `:9222`, personal `User Data`, `op` secret commands, `sensitive_origins`, and `1password` MCP across all 6 local CLIs/adapters (Antigravity, Claude Code, Codex, Gemini CLI, Grok CLI, Hermes). Antigravity's built-in `browser_subagent` and Codex's standing Chrome exception sit outside CLI matchers and rely on policy/prompt discipline.
 
-## Browser Use Cloud limits
-- Respect active `spend-hold.json` and keep automatic top-up off.
-- Use only the **maximum Josh approved for the task**, including browser time and network charges. Verify the cost bound before launching. If you cannot bound the total within the approved maximum, go to rung 6 and explain the blocker.
+## Browser Use Cloud allowance
+- Standing allowance with **no weekly cap and no per-task approval** (Josh, 6 Dec 2026). Use it for otherwise permitted tasks without asking.
+- Respect an active `spend-hold.json` and keep automatic top-up off. Report actual spend after each run.
+- The live PC spend guard still blocks at the old US$5/week until Josh separately approves changing it. Treat that block as a guard stop (rung 6), not a rule.
 - Browser Use Cloud may be used for public or synthetic clinical material when the task and route are otherwise permitted.
 - Never send patient data, WA Health material, banking data, or personal sign-in data to Rung 5 (Browser Use Cloud). If a task needs that information, use only a separately authorised route or stop and tell Josh.
 - Use synthetic data for automated tests.
