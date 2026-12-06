@@ -76,7 +76,8 @@ fs.appendFileSync(p.join(dir, 'calls.jsonl'), JSON.stringify({ argv: a, env: pro
 const out = v => { process.stdout.write(typeof v === 'string' ? v : JSON.stringify(v)); process.exit(0); };
 if (sc.fail && (!sc.fail.on || a.join(' ').startsWith(sc.fail.on))) { process.stderr.write(sc.fail.stderr); process.exit(1); }
 if (a[0] === '--version') out(sc.version + '\\n');
-if (a[0] === 'whoami') out(sc.whoami);
+if (a[0] === 'whoami') { if (sc.whoami_signed_out) { process.stderr.write('[ERROR] account is not signed in'); process.exit(1); } out(sc.whoami); }
+if (a[0] === 'account' && a[1] === 'list') out(sc.accounts || []);
 if (a[0] === 'vault' && a[1] === 'list') out(sc.vaults);
 if (a[0] === 'item' && a[1] === 'list') out(sc.items[a[a.indexOf('--vault') + 1]] || []);
 if (a[0] === 'item' && a[1] === 'get') { const d = sc.details[a[2]]; if (d) out(d); process.stderr.write('[ERROR] item not found'); process.exit(1); }
@@ -482,7 +483,9 @@ const ACCOUNT = 'TESTACCOUNTID0000000000000';
 const PERSONAL_ITEM_SECRET = 'personal-synthetic-password-value';
 function desktopScenario() {
   const sc = baseScenario();
-  sc.whoami = { url: 'https://my.1password.com/', user_type: 'HUMAN', account_uuid: ACCOUNT };
+  // Real desktop-integrated op: whoami is always "not signed in"; the account shows in `op account list`.
+  sc.whoami_signed_out = true;
+  sc.accounts = [{ url: 'my.1password.com', email: 'josh@example.invalid', user_uuid: 'U'.repeat(26), account_uuid: ACCOUNT }];
   sc.vaults.push({ id: PERSONAL_ID, name: 'Personal' });
   sc.items[PERSONAL_ID] = [
     { id: id('q'), title: 'Forum login', category: 'LOGIN', vault: { id: PERSONAL_ID }, urls: [{ href: 'https://forum.example.org/login' }] },
@@ -511,19 +514,20 @@ test('desktop op env: Josh profile kept, desktop app on, no token and no inherit
   for (const k of ['OP_SERVICE_ACCOUNT_TOKEN', 'OP_SESSION_a', 'OP_CONFIG_DIR', 'SECRET_THING']) assert.equal(env[k], undefined, k);
 });
 
-test('desktop mode: needs a pinned account, a HUMAN session on that account, and a known mode', { skip: !posix }, async () => {
+test('desktop mode: needs a pinned account that the 1Password app has, and a known mode', { skip: !posix }, async () => {
   await refuses(desktopVault(undefined, { AGENTVAULT_ACCOUNT: '' }).v.check(), /AGENTVAULT_ACCOUNT/);
-  const sa = desktopScenario(); sa.whoami = { user_type: 'SERVICE_ACCOUNT' };
-  await refuses(desktopVault(sa).v.check(), /HUMAN/);
-  const other = desktopScenario(); other.whoami.account_uuid = 'OTHERACCOUNT00000000000000';
+  const other = desktopScenario(); other.accounts[0].account_uuid = 'OTHERACCOUNT00000000000000';
   await refuses(desktopVault(other).v.check(), /pinned AGENTVAULT_ACCOUNT/);
+  const none = desktopScenario(); none.accounts = [];
+  await refuses(desktopVault(none).v.check(), /pinned AGENTVAULT_ACCOUNT/);
   await refuses(desktopVault(undefined, { AGENTVAULT_AUTH: 'browser' }).v.check(), /AGENTVAULT_AUTH/);
   const { v, m } = desktopVault();
   const status = await v.check();
   assert.equal(status.mode, 'desktop');
   assert.equal(status.personal_visible, true);
   assert.ok(status.allowed_vaults.some(a => a.name === 'Personal'));
-  for (const c of m.calls().filter(c => c.argv[0] !== '--version')) {
+  assert.ok(!m.calls().some(c => c.argv[0] === 'whoami'), 'whoami is never used in desktop mode (always "not signed in")');
+  for (const c of m.calls().filter(c => c.argv[0] !== '--version' && c.argv[0] !== 'account')) {
     assert.deepEqual(c.argv.slice(-2), ['--account', ACCOUNT]);
     assert.equal(c.env.OP_SERVICE_ACCOUNT_TOKEN, undefined);
     assert.equal(c.env.OP_LOAD_DESKTOP_APP_SETTINGS, 'true');
