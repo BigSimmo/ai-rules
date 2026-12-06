@@ -4,8 +4,8 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "816eeb5d754c1af1ce8981c70154b287c5fb02464d5e61a8619e26918c585afc",
-    "core_sha256": "2a8cc099149399feaa3b1f019ffbf210e26a5c56e505cbb1f956a138ed067643",
+    "sha256": "710331648113a31703f66b1f673cf7543210dc11d8a5707dc67eb97174d9a3c5",
+    "core_sha256": "2385427170c7a01da5666af8f975c14041cb91a0231295da0e620e5336b68619",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "d868bd3abd0efff7610abfdc27f25c19ea545f46e308284f86a22516c5ed53b6",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
@@ -305,11 +305,11 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "816eeb5d754c1af1ce8981c70154b287c5fb02464d5e61a8619e26918c585afc"
+      "sha256": "710331648113a31703f66b1f673cf7543210dc11d8a5707dc67eb97174d9a3c5"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "2a8cc099149399feaa3b1f019ffbf210e26a5c56e505cbb1f956a138ed067643"
+      "sha256": "2385427170c7a01da5666af8f975c14041cb91a0231295da0e620e5336b68619"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
@@ -562,7 +562,7 @@
     {
       "path": "C:/Users/joshs/ai-rules/chat-preferences.md",
       "role": "manual_chat_preferences",
-      "sha256": "b0891fdd9675f102e0936c5a695d050d6309065c6e038eeaf619573ad4296988"
+      "sha256": "f49738c1c3922f74b5f6774038d3f92b86b073be416b2a8d16b253ae2be758c5"
     },
     {
       "path": "C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs",
@@ -588,7 +588,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
-      "sha256": "2b2b905f13c25a26449975bcbe29a4d305599e2bb43b12e587b2e49af5e862c2"
+      "sha256": "2e517a759dd1ce0ef71795e3acbc58a95b6cfd9b3a87e58dbe96a1f28ecbcd6b"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\test-guard-envelopes.mjs",
@@ -1160,7 +1160,7 @@
     "output": "public/shared-working-rules.md",
     "approved_public_sha256": "9842b3f3ad25c9958bc3020279bafbb21bd6529b3fb782daf587605b4a541d5d",
     "reviewed_private_sections_sha256": {
-      "core": "2a8cc099149399feaa3b1f019ffbf210e26a5c56e505cbb1f956a138ed067643",
+      "core": "2385427170c7a01da5666af8f975c14041cb91a0231295da0e620e5336b68619",
       "detail": "d868bd3abd0efff7610abfdc27f25c19ea545f46e308284f86a22516c5ed53b6"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
@@ -1478,16 +1478,13 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-06T16:13:20Z",
-    "reviewed": "Added the shared Browser Use Cloud (josh-shared) tools to the private core and \u00a75, from Josh's request to add it to shared agent behaviour. Public projection unchanged.",
+    "utc": "2026-12-06T17:25:27Z",
+    "reviewed": "Merged main (PR #214 confirmations-only alignment) into the shared Browser Use Cloud rules PR; aligned the browser-fallback skill so non-Personal cloud logins via opVaultId match \u00a75. Public projection unchanged.",
     "recorded_changes": [
-      "source_master.sha256: dcf74981c14f -> 816eeb5d754c",
-      "source_master.core_sha256: 1bf8a7d26edc -> 2a8cc0991493",
-      "source_master.detail_sha256: 6d1dc9fcae83 -> d868bd3abd0e",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: dcf74981c14f -> 816eeb5d754c",
-      "C:\\Users\\joshs\\ai-rules\\core.md: 1bf8a7d26edc -> 2a8cc0991493",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 6d1dc9fcae83 -> d868bd3abd0e",
-      "public_projection.reviewed_private_sections: {'core': '1b -> {'core': '2a"
+      "source_master.sha256: 4f879025b02c -> 710331648113",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 4f879025b02c -> 710331648113",
+      "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md: 85324cfefd12 -> 2e517a759dd1",
+      "public_projection.reviewed_private_sections: {'core': 'ff -> {'core': '23"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
