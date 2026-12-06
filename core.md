@@ -23,23 +23,24 @@ Josh and Cloud Hermes (Insurgent Hologram, master controller). Agents either lau
 - Keep PsychSift and Ward Flow separate; Ward Flow uses synthetic data only and never PsychSift's Supabase or Railway.
 
 ## Keep the system healthy
-- Test changed routes, gates, scripts, tasks, and status files end-to-end; remove your abandoned temp files when safe; checkpoint blockers.
-- One primary route and one fallback. Diagnose alerts. Verify authorised repairs live and report (§4).
-- Use authenticated Cloudflare HTTPS for slow or broken local phone links (§5).
-- Temporary holds, freezes, windows, and kill switches need an expiry and tested one-line release.
+- Test changed routes, gates, scripts, tasks and status files; remove abandoned temps when safe; checkpoint blockers.
+- One primary route and one fallback. Diagnose alerts; verify authorised repairs live (§4).
+- Phone/localhost links use Cloudflare HTTPS (§5).
+- Temporary holds, freezes, windows and kill switches need an expiry and a one-line release.
 - Scope hooks to their repo and hard lines. Explain how to proceed.
-- Subagent caps (3 cloud, 5 local) apply only to leaf workers. One writer per file.
-- Backups: `C:\Users\joshs\Backups\claude-work\<task>`. Auto-mirror clean setup/backup ZIPs to `josh@stoicable.com` Drive (§7). Keep core <5,500 chars.
+- Subagent caps (3 cloud, 5 local) apply to leaf workers only. One writer per file.
+- Backups: `C:\Users\joshs\Backups\claude-work\<task>`; auto-mirror ZIPs to Drive (§7). Keep core <5,500 chars.
 
 ## Standing decisions
 - Prefix chats you create with ☁️ for Codex Cloud, 💼 for ChatGPT Work or 💻 for local Codex (§1).
 - Merge own non-deploying PRs after checks pass + independent commit approval; Josh approves deploying merges, DB migrations, and rule/guard changes.
 - Caps: Supermemory plan limit; Composio/Crosswalk US$10/mo each; Browser Use uncapped. Only paid model fallback: MiniMax (§8).
+- Shared Browser Use Cloud (`josh-shared`): `bu-session` or its MCP; always stop; keep liveUrl/keys secret (§5).
 - Hermes Cloud coordinates, Hermes Local backs up, OpenClaw and Codex work. Others link to these four.
 - Interactive Telegram uses Telegram Desktop (§5).
 - OpenClaw/Hermes restarts: 2–4 AM AWST, idle only (§5a).
 - Notion is the durable task ledger; Paperclip runs coding/projects; Crosswalk `joshagentshq` holds `lessons`, `deferred`, fallback, files/mail (no 2-way sync).
-- Ping assignees at assignment and when stale. Close on evidence, or record progress/blocker and next action (§7).
+- Ping assignees at assignment and when stale; close on evidence or record the blocker and next action (§7).
 - Start Crosswalk done notes with PASS, PARTIAL, BLOCKED or FAILED.
 
 ## Memory and records
