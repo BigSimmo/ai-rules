@@ -38,7 +38,8 @@ export const ALLOWED_VAULTS = Object.freeze([
   Object.freeze({ alias: 'browser-logins', id: 'fgp4sytzn7gzj7ssc5q66wna4e', name: 'Agent Browser Logins', injectable: false }),
 ]);
 // Vault names that mean the token can see Josh's own data; seeing one is a misconfiguration, so everything stops.
-const PERSONAL_VAULT_RE = /^(?:personal|private|employee|shared)$/i;
+// 1Password's own default personal vault names. "Shared" is an ordinary shareable vault, so it is not in this list.
+const PERSONAL_VAULT_RE = /^(?:personal|private|employee)$/i;
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OP_ID_RE = /^[a-z0-9]{26}$/;
@@ -223,6 +224,17 @@ export function isSensitiveHost(host) {
   if (!h) return true;
   if (s.exact.some(d => h === d || h.endsWith('.' + d))) return true;
   return h.split('.').some(l => s.labels.has(l) || s.prefixes.some(p => l.startsWith(p)));
+}
+/** Host of an item's website entry. Entries are often stored without a scheme ("www.example.com/login"), which
+ *  `new URL` rejects, so one is added before parsing. Returns null when nothing sensible can be parsed. */
+export function hostOfItemUrl(href) {
+  const raw = String(href ?? '').trim();
+  if (!raw) return null;
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw);
+  for (const candidate of hasScheme ? [raw] : [`https://${raw.replace(/^\/\//, '')}`]) {
+    try { const u = new URL(candidate); if (/^https?:$/.test(u.protocol) && u.hostname) return u.hostname; } catch {}
+  }
+  return null;
 }
 const cleanUrl = href => {
   try { const u = new URL(href); return `${u.protocol}//${u.host}${u.pathname}`; } catch { return null; }
@@ -434,7 +446,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     for (const pin of allowed) {
       for (const i of await items(pin)) {
         if (/^LOGIN$/i.test(String(i.category ?? '')) && (i.urls ?? []).some(x => {
-          try { const h = new URL(x.href).hostname.toLowerCase(); return host === h || (h.includes('.') && host.endsWith('.' + h)); } catch { return false; }
+          const h = (hostOfItemUrl(x.href) ?? '').toLowerCase(); return Boolean(h) && (host === h || (h.includes('.') && host.endsWith('.' + h)));
         })) matches.push(meta(i, pin));
       }
     }
@@ -504,7 +516,9 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     // Sensitive sites (WA Health, banks, government, webmail, 1Password) stay Josh's, whatever the vault.
     const itemUrls = [...(Array.isArray(item.urls) ? item.urls : []), ...(item.url ? [{ href: item.url }] : [])];
     for (const u of itemUrls) {
-      let h = ''; try { h = new URL(String(u?.href ?? '')).hostname; } catch { continue; }
+      const h = hostOfItemUrl(u?.href);
+      // An entry that cannot be parsed even after adding a scheme is refused, never skipped.
+      if (h === null) throw new ToolError('this item has a website entry that cannot be parsed, so agentvault cannot check it against the sensitive-site list and will not inject it.');
       if (isSensitiveHost(h)) throw new ToolError(`this item signs in to a sensitive site (${h.toLowerCase()}); that sign-in belongs to Josh, so it is not injected.`);
     }
     const value = pick.value;

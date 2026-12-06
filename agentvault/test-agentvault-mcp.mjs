@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ALLOWED_VAULTS, buildChildEnv, buildOpEnv, createVault, redact, resolveVaultSelector, validateEnvName, validateItemRef,
-  opVersionAllowed, parseOpVersion, TOOLS, shellInvocation, strictArgs,
+  opVersionAllowed, parseOpVersion, TOOLS, shellInvocation, strictArgs, hostOfItemUrl,
 } from './agentvault-mcp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -552,4 +552,30 @@ test('desktop mode keeps OTP, sensitive-site and op-secret refusals', { skip: !p
   await refuses(v.run({ shell: 'bash', command: 'op read op://Personal/x/y', env: { K: { item: 'Forum login', vault: 'Personal' } } }), /op secret/);
   await refuses(v.find_login({ url: 'https://www.commbank.com.au/' }), /sensitive/);
   assert.deepEqual(TOOLS.map(t => t.name), ['check', 'list', 'find_login', 'run'], 'still no write tool');
+});
+
+test('scheme-less and odd item URLs cannot slip past the sensitive-site check', { skip: !posix }, async () => {
+  assert.equal(hostOfItemUrl('www.commbank.com.au'), 'www.commbank.com.au');
+  assert.equal(hostOfItemUrl('//example.com/x'), 'example.com');
+  assert.equal(hostOfItemUrl('https://example.com/a?b#c'), 'example.com');
+  for (const bad of ['', '   ', 'http://', 'ftp://example.com', 'javascript:alert(1)']) assert.equal(hostOfItemUrl(bad), null, bad);
+  const sc = desktopScenario();
+  sc.items[PERSONAL_ID].push({ id: id('s'), title: 'Schemeless bank', category: 'LOGIN', vault: { id: PERSONAL_ID }, urls: [{ href: 'www.commbank.com.au' }] },
+    { id: id('u'), title: 'Unparseable url', category: 'LOGIN', vault: { id: PERSONAL_ID }, urls: [{ href: 'http://' }] });
+  for (const k of ['s', 'u']) sc.details[id(k)] = { id: id(k), category: 'LOGIN', vault: { id: PERSONAL_ID }, urls: sc.items[PERSONAL_ID].find(i => i.id === id(k)).urls,
+    fields: [{ id: 'password', label: 'password', purpose: 'PASSWORD', type: 'CONCEALED', value: PERSONAL_ITEM_SECRET }] };
+  const { v } = desktopVault(sc);
+  await refuses(v.run({ shell: 'bash', command: 'true', env: { K: { item: 'Schemeless bank', vault: 'Personal' } } }), /sensitive site/);
+  await refuses(v.run({ shell: 'bash', command: 'true', env: { K: { item: 'Unparseable url', vault: 'Personal' } } }), /cannot be parsed/);
+});
+
+test('service mode: an ordinary vault named "Shared" is usable; Personal/Private/Employee still stop everything', { skip: !posix }, async () => {
+  const sc = baseScenario(); sc.vaults.push({ id: id('h'), name: 'Shared' }); sc.items[id('h')] = [];
+  const { v } = vaultWith(sc);
+  assert.equal((await v.check()).other_visible_vaults, 1);
+  assert.equal((await v.list({ vault: 'Shared' })).count, 0);
+  for (const name of ['Personal', 'Private', 'Employee']) {
+    const bad = baseScenario(); bad.vaults.push({ id: id('z'), name });
+    await refuses(vaultWith(bad).v.check(), /Personal\/Private vault/);
+  }
 });
