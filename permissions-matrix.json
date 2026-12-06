@@ -200,7 +200,7 @@
     },
     {
       "id": "spending.standing_allowances",
-      "capability": "Use included subscriptions and standing allowances (Supermemory plan limit, Composio US$10/mo, Crosswalk US$10/mo, Browser Use US$5/wk, MiniMax fallback)",
+      "capability": "Use included subscriptions and standing allowances (Supermemory plan limit, Composio US$10/mo, Crosswalk US$10/mo, Browser Use Cloud with no weekly cap, MiniMax fallback)",
       "level": "allowed",
       "applies_to": [
         "all-agents"

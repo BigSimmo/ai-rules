@@ -2,6 +2,9 @@
 from pathlib import Path
 import argparse, contextlib, hashlib, json, os, stat, tempfile, time
 
+DERIVED_RULES = {'core': 'core.md', 'detail': 'working-rules.md',
+                 'curated': 'curated-supermemory-saving.md'}
+
 def contract(root, data=None):
     value=json.loads((root/'sync-contract.json').read_bytes() if data is None else data)
     rows=value['blocks']
@@ -38,6 +41,28 @@ def safe_path(path):
         if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
             raise ValueError(f'reparse/symlink refused: {component}')
 
+SANDBOX_MARKER = '.rules-sandbox-home'
+
+
+def account_home():
+    """The signed-in account's real home, independent of a HOME override."""
+    if os.name == 'nt':
+        return Path(os.environ.get('USERPROFILE') or Path.home())
+    import pwd
+    return Path(pwd.getpwuid(os.getuid()).pw_dir)
+
+
+def check_sandbox_home(home):
+    """--sandbox-home is an opt-in test target. It must be a marked test directory,
+    never the real home or a folder that contains it."""
+    home = Path(home)
+    if not (home / SANDBOX_MARKER).is_file():
+        raise ValueError(f'sandbox home needs the marker file {SANDBOX_MARKER}: {home}')
+    sandbox, real = home.resolve(), account_home().resolve()
+    if sandbox == real or sandbox in real.parents:
+        raise ValueError(f'sandbox home must not be or contain the real home: {home}')
+    return home
+
 def plan(root,home,scope):
     sources={}; outputs={}; old={}
     def read(p):
@@ -48,7 +73,7 @@ def plan(root,home,scope):
         return outputs[p]
     if scope in ('all','local'):
         master=read(root/'global-rules.md')
-        for section,filename in [('core','core.md'),('detail','working-rules.md'),('curated','curated-supermemory-saving.md')]:
+        for section,filename in DERIVED_RULES.items():
             lines,a,b=span(master,f'<!-- BEGIN:global-rules-{section} -->'.encode(),f'<!-- END:global-rules-{section} -->'.encode())
             wanted=normal(b''.join(lines[a+1:b]))+b'\n'
             if not wanted.strip(): raise ValueError('SECTION EMPTY')
@@ -214,7 +239,8 @@ def capture_agent_edits(root,home):
         print(f'captured         {m.capture(item,now).name} (pending owner review)')
 
 
-def run(root,home,scope,check=False):
+def run(root,home,scope,check=False,sandbox=False):
+    if sandbox: home=check_sandbox_home(home)
     def execute():
         sources,items,notes=plan(root,home,scope)
         for p,old,data in items: print(('same' if old==data else 'DIFFERS' if check else 'planned')+f'             {p}')
@@ -225,20 +251,22 @@ def run(root,home,scope,check=False):
         conflicts=any(n[0]=='CONFLICT' for n in notes)
         if check: return int(any(old!=data for _,old,data in items) or conflicts)
         apply(sources,items)
-        record_delivered_hashes(root,scope)
+        if not sandbox: record_delivered_hashes(root,scope)
         for p,old,data in items:
             if old!=data: print(f'updated          {p}')
-        if any(n[0] in ('current','deliver') for n in notes): record_skills(root,notes)
+        if not sandbox and any(n[0] in ('current','deliver') for n in notes): record_skills(root,notes)
         return 1 if conflicts else 0
     if check: return execute()
     with lock(root/'.rules-sync-lock'):
         if scope=='local': return execute()
         with lock(home/'.rules-sync-lock'):
-            if scope=='all': capture_agent_edits(root,home)  # under both locks, just before the write
+            if scope=='all' and not sandbox: capture_agent_edits(root,home)  # under both locks, just before the write
             return execute()
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('--scope',choices=['all','local','codex-subagents','skills'],default='all'); parser.add_argument('mode',choices=['sync','--check'],nargs='?',default='sync'); parser.add_argument('--check',action='store_true')
+    parser.add_argument('--sandbox-home',help=f'deliver into this marked test home (needs {SANDBOX_MARKER}) without recording delivery state; never the real home')
     args=parser.parse_args()
-    try: raise SystemExit(run(Path(__file__).resolve().parent,Path(os.environ.get('HOME',Path.home())),args.scope,args.check or args.mode=='--check'))
+    home=Path(args.sandbox_home) if args.sandbox_home else Path(os.environ.get('HOME',Path.home()))
+    try: raise SystemExit(run(Path(__file__).resolve().parent,home,args.scope,args.check or args.mode=='--check',sandbox=bool(args.sandbox_home)))
     except (ValueError,OSError,KeyError) as e: print(f'UPDATE FAILED    {e}'); raise SystemExit(1)
