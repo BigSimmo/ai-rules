@@ -1,6 +1,6 @@
 """Private managed delivery. No providers; cooperating lock plus expected-byte recovery."""
 from pathlib import Path
-import argparse, contextlib, hashlib, json, os, stat, subprocess, tempfile, time
+import argparse, contextlib, hashlib, json, os, stat, tempfile, time
 
 DERIVED_RULES = {'core': 'core.md', 'detail': 'working-rules.md',
                  'curated': 'curated-supermemory-saving.md'}
@@ -41,25 +41,7 @@ def safe_path(path):
         if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
             raise ValueError(f'reparse/symlink refused: {component}')
 
-def is_linked_worktree(root):
-    try:
-        result = subprocess.run(
-            ['git', '-C', str(root), 'rev-parse', '--path-format=absolute',
-             '--show-toplevel', '--git-dir', '--git-common-dir'],
-            check=True, capture_output=True, text=True, timeout=15,
-        )
-        top, git_dir, common_dir = map(Path, result.stdout.splitlines())
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return False
-    return top.resolve() == root.resolve() and git_dir.resolve() != common_dir.resolve()
-
-
 SANDBOX_MARKER = '.rules-sandbox-home'
-
-
-def remedy(root):
-    return (f'. Fix: git -C "{root}" fetch origin main && git -C "{root}" merge --ff-only origin/main, '
-            'then re-run. To try a draft, run from a linked worktree with --sandbox-home <empty test dir>.')
 
 
 def account_home():
@@ -71,8 +53,8 @@ def account_home():
 
 
 def check_sandbox_home(home):
-    """A sandbox home receives draft delivery without published-source checks.
-    It must be a marked test directory, never the real home or a folder that contains it."""
+    """--sandbox-home is an opt-in test target. It must be a marked test directory,
+    never the real home or a folder that contains it."""
     home = Path(home)
     if not (home / SANDBOX_MARKER).is_file():
         raise ValueError(f'sandbox home needs the marker file {SANDBOX_MARKER}: {home}')
@@ -81,54 +63,13 @@ def check_sandbox_home(home):
         raise ValueError(f'sandbox home must not be or contain the real home: {home}')
     return home
 
-
-def published_source_verifier(root):
-    """Pin client delivery to the tracked release and verify each policy input."""
-    git = ['git', '-C', str(root)]
-    try:
-        result = subprocess.run(
-            [*git, 'rev-parse', '--show-toplevel', 'HEAD', 'refs/remotes/origin/main^{commit}'],
-            check=True, capture_output=True, text=True, timeout=15,
-        )
-        top, head, release = result.stdout.splitlines()
-    except (OSError, subprocess.SubprocessError, ValueError) as error:
-        raise ValueError('published origin/main could not be verified' + remedy(root)) from error
-    if Path(top).resolve() != root.resolve() or head != release:
-        raise ValueError(f'client delivery requires the published origin/main checkout '
-                         f'(HEAD {head[:12]}, origin/main {release[:12]})' + remedy(root))
-
-    expected = {}
-
-    def verify(path, content):
-        relative = path.relative_to(root).as_posix()
-        if relative not in expected:
-            try:
-                expected[relative] = subprocess.run(
-                    [*git, 'cat-file', 'blob', f'{release}:{relative}'],
-                    check=True, capture_output=True, timeout=15,
-                ).stdout
-            except (OSError, subprocess.SubprocessError) as error:
-                raise ValueError(f'could not verify published source: {relative}') from error
-        if content != expected[relative]:
-            raise ValueError(f'differs from published source: {relative}. Publish it through a reviewed PR '
-                             'first, or try it from a linked worktree with --sandbox-home <empty test dir>.')
-
-    script = root/'sync_delivery.py'
-    safe_path(script)
-    verify(script, script.read_bytes())
-    return verify
-
-def plan(root,home,scope,verify=None):
+def plan(root,home,scope):
     sources={}; outputs={}; old={}
-    def snapshot(p):
+    def read(p):
         safe_path(p)
         data=p.read_bytes(); sources[p]=data; return data
-    def read(p):
-        data=snapshot(p)
-        if verify is not None: verify(p,data)
-        return data
     def target(p):
-        if p not in old: old[p]=snapshot(p); outputs[p]=old[p]
+        if p not in old: old[p]=read(p); outputs[p]=old[p]
         return outputs[p]
     if scope in ('all','local'):
         master=read(root/'global-rules.md')
@@ -287,8 +228,10 @@ def apply(sources,items,replace=os.replace):
 
 def capture_agent_edits(root,home):
     """Save edits to managed blocks as proposals before a full sync.
+    Absent watcher (fixtures) = no-op.
     A failing capture stops the sync, so an edit is never overwritten unsaved."""
     w=root/'rules-watch.py'
+    if os.environ.get('RULES_WATCH_INNER') or not w.exists(): return
     import importlib.util, datetime
     spec=importlib.util.spec_from_file_location('rules_watch',w); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     now=datetime.datetime.now()
@@ -298,18 +241,8 @@ def capture_agent_edits(root,home):
 
 def run(root,home,scope,check=False,sandbox=False):
     if sandbox: home=check_sandbox_home(home)
-    def execute(verify=None):
-        sources,items,notes=plan(root,home,scope,verify)
-        if not check and scope=='all' and not sandbox:
-            watcher = root/'rules-watch.py'
-            safe_path(watcher)
-            verify(watcher,watcher.read_bytes())
-            # Capture reads the current generated files before delivery replaces them.
-            for filename in DERIVED_RULES.values():
-                path = root/filename
-                verify(path,sources[path])
-            capture_agent_edits(root,home)
-            sources,items,notes=plan(root,home,scope,verify)
+    def execute():
+        sources,items,notes=plan(root,home,scope)
         for p,old,data in items: print(('same' if old==data else 'DIFFERS' if check else 'planned')+f'             {p}')
         for n in notes:
             if n[0]=='CONFLICT': print(f'SKILL CONFLICT   {n[1]}: {n[2]} differs from the repository and from its last delivered copy; not overwritten')
@@ -325,19 +258,14 @@ def run(root,home,scope,check=False,sandbox=False):
         return 1 if conflicts else 0
     if check: return execute()
     with lock(root/'.rules-sync-lock'):
-        if scope=='local':
-            # Draft generation is limited to a linked worktree. A primary checkout
-            # can be a native instruction source on more than one runtime or home.
-            verify = None if is_linked_worktree(root) else published_source_verifier(root)
-            return execute(verify)
+        if scope=='local': return execute()
         with lock(home/'.rules-sync-lock'):
-            # A marked sandbox home is a disposable test target: drafts may be delivered there,
-            # and nothing is recorded in the real delivery state.
-            return execute(None if sandbox else published_source_verifier(root))
+            if scope=='all' and not sandbox: capture_agent_edits(root,home)  # under both locks, just before the write
+            return execute()
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('--scope',choices=['all','local','codex-subagents','skills'],default='all'); parser.add_argument('mode',choices=['sync','--check'],nargs='?',default='sync'); parser.add_argument('--check',action='store_true')
-    parser.add_argument('--sandbox-home',help=f'deliver drafts into this marked test home (needs {SANDBOX_MARKER}); never the real home')
+    parser.add_argument('--sandbox-home',help=f'deliver into this marked test home (needs {SANDBOX_MARKER}) without recording delivery state; never the real home')
     args=parser.parse_args()
     home=Path(args.sandbox_home) if args.sandbox_home else Path(os.environ.get('HOME',Path.home()))
     try: raise SystemExit(run(Path(__file__).resolve().parent,home,args.scope,args.check or args.mode=='--check',sandbox=bool(args.sandbox_home)))

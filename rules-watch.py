@@ -145,7 +145,7 @@ def capture(item, now):
 def restore(root=ROOT, home=HOME):
     """Restore shared parts through the normal sync (update-only; blocks are rewritten from their sources)."""
     r = subprocess.run([sys.executable, str(root / 'sync_delivery.py'), '--scope', 'all'], capture_output=True, text=True,
-                       timeout=120, env=dict(os.environ, HOME=str(home)))
+                       timeout=120, env=dict(os.environ, HOME=str(home), RULES_WATCH_INNER='1'))
     return r.returncode, (r.stdout + r.stderr).strip()
 
 

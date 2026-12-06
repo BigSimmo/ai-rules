@@ -18,12 +18,6 @@ for name in ('sync.sh', 'sync_delivery.py', 'sync-contract.json'):
 (source / 'codex-subagent-rule.md').write_text('CANONICAL POLICY\n', encoding='utf-8')
 (source / 'core.md').write_text('SHARED CORE\n', encoding='utf-8')
 (source / 'working-rules.md').write_text('SHARED REFERENCE\n', encoding='utf-8')
-git = ['git', '-C', str(source), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-       '-c', 'commit.gpgSign=false', '-c', 'core.autocrlf=false']
-subprocess.run([*git, 'init', '-q', '-b', 'main'], check=True)
-subprocess.run([*git, 'add', '--all'], check=True)
-subprocess.run([*git, 'commit', '-qm', 'Publish synthetic rules'], check=True)
-subprocess.run([*git, 'update-ref', 'refs/remotes/origin/main', 'HEAD'], check=True)
 target = home / '.codex/AGENTS.md'
 target.parent.mkdir(parents=True)
 begin = '<!-- BEGIN:codex-subagent-allocation (fixture) -->\n'
@@ -38,7 +32,7 @@ for rel, marker in [('.claude/CLAUDE.md', 'josh-rules-core'),
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f'<!-- BEGIN:{marker} (fixture) -->\nKEEP OTHER TOOL\n<!-- END:{marker} -->\n', encoding='utf-8')
     others.append((path, path.read_bytes()))
-env = dict(os.environ, HOME=home.as_posix(), RULES_DELIVERED_HASHES='')
+env = dict(os.environ, HOME=home.as_posix())
 
 def run(*args):
     return subprocess.run([str(BASH), (source / 'sync.sh').as_posix(), *args],

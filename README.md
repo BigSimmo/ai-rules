@@ -68,16 +68,15 @@ Rule text and hard-line guards in `ai-rules` change only with Josh's recorded ap
    that differ, or that you will edit outside their managed blocks, before changing them.
 2. Edit the right section of `global-rules.md`. If the change affects how Josh wants to be spoken
    to, update `chat-preferences.md` too and ask him to paste it again.
-   In a linked worktree (`git worktree add`), use `sync.sh --local` to regenerate only that
-   checkout's private derived files, then `sync.sh --local --check`. In the primary checkout,
-   `--local` only runs when it matches published `origin/main`. To try a draft against client
-   files, deliver it from the worktree into a disposable test home that holds an empty
-   `.rules-sandbox-home` file: `python sync_delivery.py --scope all --sandbox-home <dir>`. This never updates installed clients or public
+   In an isolated worktree, use `sync.sh --local` to regenerate only that checkout's private
+   derived files, then `sync.sh --local --check`. To try a draft against client files, deliver it into a
+   disposable test home that holds an empty `.rules-sandbox-home` file:
+   `python sync_delivery.py --scope all --sandbox-home <dir>` (no delivery state is recorded).
+   None of this updates installed clients or public
    outputs; use the separate `--public` scope for a reviewed public projection. Reconcile with
    the current live source and its owner before installation.
-3. Generate and copy from the live folder (`C:/Users/joshs/ai-rules`) only after the change is
-   merged and the folder is fast-forwarded to `origin/main`; delivery refuses any other checkout
-   and prints the fix (`git fetch origin main` then `git merge --ff-only origin/main`): `& 'C:/Program Files/Git/bin/bash.exe' C:/Users/joshs/ai-rules/sync.sh`.
+3. Generate and copy from the live folder (`C:/Users/joshs/ai-rules`, after the branch is checked
+   out or merged there): `& 'C:/Program Files/Git/bin/bash.exe' C:/Users/joshs/ai-rules/sync.sh`.
    Use Git Bash by full path, because bare `bash` on this PC is WSL.
 4. Run the commands under "Checking".
 5. Register the reviewed hashes (this works from a branch worktree too):

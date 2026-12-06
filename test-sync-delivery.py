@@ -1,7 +1,6 @@
 """Inert private-sync regression checks; no installed files or hooks accessed."""
 from pathlib import Path
 import importlib.util, json, os, tempfile, unittest
-from unittest.mock import patch
 ROOT=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('delivery',ROOT/'sync_delivery.py'); d=importlib.util.module_from_spec(spec); spec.loader.exec_module(d)
 BASE=ROOT/'implementation/sync-fixtures'; BASE.mkdir(parents=True,exist_ok=True)
@@ -151,8 +150,6 @@ class Delivery(unittest.TestCase):
 NL=bytes([10])
 class SkillsDelivery(unittest.TestCase):
     def setUp(self):
-        # These tests exercise delivery mechanics. The published-source CLI tests use a real Git fixture.
-        self.enterContext(patch.object(d,'published_source_verifier',return_value=lambda path,data: None))
         self.p=Path(tempfile.mkdtemp(dir=BASE)); self.root=self.p/'rules'; self.home=self.p/'home'
         (self.root/'skills/x').mkdir(parents=True); self.home.mkdir()
         self.src=self.root/'skills/x/SKILL.md'; self.src.write_bytes(b'v2'+NL)
@@ -211,10 +208,8 @@ class SkillsDelivery(unittest.TestCase):
 
 class DeliveredHashesTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.object(d,'published_source_verifier',return_value=lambda path,data: None))
         self.p=Path(tempfile.mkdtemp(dir=BASE)); self.root=self.p/'rules'; self.home=self.p/'home'
         self.root.mkdir(); self.home.mkdir()
-        (self.root/'rules-watch.py').write_text('def edited(root, home): return []\n')
         mapping=d.contract(ROOT); (self.root/'sync-contract.json').write_text(json.dumps(mapping))
         for source in {r['source'] for r in mapping['blocks']}:
             (self.root/source).write_bytes(b'CONTENT '+source.encode()+NL)

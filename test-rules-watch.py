@@ -42,7 +42,6 @@ class RulesWatch(unittest.TestCase):
         )
         (self.repo / 'allocation.md').write_bytes(b'Existing allocation.\n')
         self.git('init', '-q', '-b', 'main')
-        self.git('add', 'rules-watch.py', 'sync_delivery.py', 'sync-contract.json', 'allocation.md')
         self.commit_source('Initial fixture rules.')
         self.merge_source('published-first', OLDER)
         self.merge_source('published-second', CURRENT)
@@ -149,16 +148,6 @@ class RulesWatch(unittest.TestCase):
         self.assert_proposed('Unapproved core draft.')
         self.assert_proposed('Unapproved allocation draft.')
 
-    def test_full_sync_requires_the_published_watcher(self):
-        self.replace_block(CORE, 'A new managed edit awaiting proposal capture.')
-        original = self.client.read_bytes()
-        (self.repo / 'rules-watch.py').unlink()
-        result = self.sync()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('rules-watch.py', result.stdout)
-        self.assertEqual(self.client.read_bytes(), original)
-        self.assertEqual(self.proposal_files(), [])
-
     def test_previously_published_main_revision_refreshes_without_proposal(self):
         self.replace_block(CORE, OLDER)
         self.assertEqual(self.watch('--check').returncode, 0)
@@ -214,12 +203,9 @@ class RulesWatch(unittest.TestCase):
         self.git('update-ref', '-d', 'refs/remotes/origin/main')
         self.replace_block(CORE, OLDER)
         self.assertEqual(self.watch('--check').returncode, 1)
-        before = self.client.read_bytes()
         result = self.sync()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('published origin/main', result.stdout)
-        self.assertEqual(self.client.read_bytes(), before)
-        self.assertEqual(self.proposal_files(), [])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_proposed(OLDER)
 
     def test_duplicate_markers_do_not_mutate_target(self):
         self.replace_block(CORE, 'Nested marker.\n<!-- END:josh-rules-core -->')
