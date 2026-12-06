@@ -97,6 +97,46 @@ class PublishedDelivery(unittest.TestCase):
         self.assertEqual((self.root / 'core.md').read_bytes(), b'Published core.\n')
         self.assertEqual(self.target.read_bytes(), self.original)
 
+    def make_draft(self):
+        draft = self.root.parent / 'draft'
+        self.git('worktree', 'add', '-b', 'draft', str(draft), 'HEAD')
+        (draft / SOURCE).write_bytes(b'Draft rule.\n')
+        return draft
+
+    def sandbox(self, marked=True):
+        sandbox = self.root.parent / 'sandbox'
+        target = sandbox / '.codex/AGENTS.md'
+        target.parent.mkdir(parents=True)
+        target.write_bytes(self.original)
+        if marked:
+            (sandbox / '.rules-sandbox-home').write_bytes(b'')
+        return sandbox, target
+
+    def test_draft_can_be_delivered_to_marked_sandbox_home_only(self):
+        draft = self.make_draft()
+        sandbox, target = self.sandbox()
+        result = self.sync('--sandbox-home', str(sandbox), root=draft)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(b'Draft rule.', target.read_bytes())
+        self.assertEqual(self.target.read_bytes(), self.original)
+
+    def test_unmarked_sandbox_home_is_refused(self):
+        draft = self.make_draft()
+        sandbox, target = self.sandbox(marked=False)
+        result = self.sync('--sandbox-home', str(sandbox), root=draft)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('.rules-sandbox-home', result.stdout)
+        self.assertEqual(target.read_bytes(), self.original)
+
+    def test_refusal_names_the_fix(self):
+        draft = self.make_draft()
+        subprocess.run(['git', '-C', str(draft), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                        '-c', 'commit.gpgSign=false', 'commit', '-qam', 'Draft'], check=True, capture_output=True)
+        result = self.sync(root=draft)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('merge --ff-only origin/main', result.stdout)
+        self.assertEqual(self.target.read_bytes(), self.original)
+
     def test_published_detached_worktree_updates_client(self):
         published = self.root.parent / 'release'
         self.git('worktree', 'add', '--detach', str(published), 'refs/remotes/origin/main')

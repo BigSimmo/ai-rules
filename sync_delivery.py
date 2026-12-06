@@ -54,6 +54,34 @@ def is_linked_worktree(root):
     return top.resolve() == root.resolve() and git_dir.resolve() != common_dir.resolve()
 
 
+SANDBOX_MARKER = '.rules-sandbox-home'
+
+
+def remedy(root):
+    return (f'. Fix: git -C "{root}" fetch origin main && git -C "{root}" merge --ff-only origin/main, '
+            'then re-run. To try a draft, run from a linked worktree with --sandbox-home <empty test dir>.')
+
+
+def account_home():
+    """The signed-in account's real home, independent of a HOME override."""
+    if os.name == 'nt':
+        return Path(os.environ.get('USERPROFILE') or Path.home())
+    import pwd
+    return Path(pwd.getpwuid(os.getuid()).pw_dir)
+
+
+def check_sandbox_home(home):
+    """A sandbox home receives draft delivery without published-source checks.
+    It must be a marked test directory, never the real home or a folder that contains it."""
+    home = Path(home)
+    if not (home / SANDBOX_MARKER).is_file():
+        raise ValueError(f'sandbox home needs the marker file {SANDBOX_MARKER}: {home}')
+    sandbox, real = home.resolve(), account_home().resolve()
+    if sandbox == real or sandbox in real.parents:
+        raise ValueError(f'sandbox home must not be or contain the real home: {home}')
+    return home
+
+
 def published_source_verifier(root):
     """Pin client delivery to the tracked release and verify each policy input."""
     git = ['git', '-C', str(root)]
@@ -64,9 +92,10 @@ def published_source_verifier(root):
         )
         top, head, release = result.stdout.splitlines()
     except (OSError, subprocess.SubprocessError, ValueError) as error:
-        raise ValueError('published origin/main could not be verified') from error
+        raise ValueError('published origin/main could not be verified' + remedy(root)) from error
     if Path(top).resolve() != root.resolve() or head != release:
-        raise ValueError('client delivery requires the published origin/main checkout')
+        raise ValueError(f'client delivery requires the published origin/main checkout '
+                         f'(HEAD {head[:12]}, origin/main {release[:12]})' + remedy(root))
 
     expected = {}
 
@@ -81,7 +110,8 @@ def published_source_verifier(root):
             except (OSError, subprocess.SubprocessError) as error:
                 raise ValueError(f'could not verify published source: {relative}') from error
         if content != expected[relative]:
-            raise ValueError(f'differs from published source: {relative}')
+            raise ValueError(f'differs from published source: {relative}. Publish it through a reviewed PR '
+                             'first, or try it from a linked worktree with --sandbox-home <empty test dir>.')
 
     script = root/'sync_delivery.py'
     safe_path(script)
@@ -266,10 +296,11 @@ def capture_agent_edits(root,home):
         print(f'captured         {m.capture(item,now).name} (pending owner review)')
 
 
-def run(root,home,scope,check=False):
+def run(root,home,scope,check=False,sandbox=False):
+    if sandbox: home=check_sandbox_home(home)
     def execute(verify=None):
         sources,items,notes=plan(root,home,scope,verify)
-        if not check and scope=='all':
+        if not check and scope=='all' and not sandbox:
             watcher = root/'rules-watch.py'
             safe_path(watcher)
             verify(watcher,watcher.read_bytes())
@@ -287,10 +318,10 @@ def run(root,home,scope,check=False):
         conflicts=any(n[0]=='CONFLICT' for n in notes)
         if check: return int(any(old!=data for _,old,data in items) or conflicts)
         apply(sources,items)
-        record_delivered_hashes(root,scope)
+        if not sandbox: record_delivered_hashes(root,scope)
         for p,old,data in items:
             if old!=data: print(f'updated          {p}')
-        if any(n[0] in ('current','deliver') for n in notes): record_skills(root,notes)
+        if not sandbox and any(n[0] in ('current','deliver') for n in notes): record_skills(root,notes)
         return 1 if conflicts else 0
     if check: return execute()
     with lock(root/'.rules-sync-lock'):
@@ -300,10 +331,14 @@ def run(root,home,scope,check=False):
             verify = None if is_linked_worktree(root) else published_source_verifier(root)
             return execute(verify)
         with lock(home/'.rules-sync-lock'):
-            return execute(published_source_verifier(root))
+            # A marked sandbox home is a disposable test target: drafts may be delivered there,
+            # and nothing is recorded in the real delivery state.
+            return execute(None if sandbox else published_source_verifier(root))
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('--scope',choices=['all','local','codex-subagents','skills'],default='all'); parser.add_argument('mode',choices=['sync','--check'],nargs='?',default='sync'); parser.add_argument('--check',action='store_true')
+    parser.add_argument('--sandbox-home',help=f'deliver drafts into this marked test home (needs {SANDBOX_MARKER}); never the real home')
     args=parser.parse_args()
-    try: raise SystemExit(run(Path(__file__).resolve().parent,Path(os.environ.get('HOME',Path.home())),args.scope,args.check or args.mode=='--check'))
+    home=Path(args.sandbox_home) if args.sandbox_home else Path(os.environ.get('HOME',Path.home()))
+    try: raise SystemExit(run(Path(__file__).resolve().parent,home,args.scope,args.check or args.mode=='--check',sandbox=bool(args.sandbox_home)))
     except (ValueError,OSError,KeyError) as e: print(f'UPDATE FAILED    {e}'); raise SystemExit(1)
