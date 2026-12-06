@@ -49,9 +49,9 @@ Use the first rung that can finish the task. Step down only when the rung above 
 - Never send patient data, WA Health material, banking data, or personal sign-in data to Rung 5 (Browser Use Cloud). If a task needs that information, use only a separately authorised route or stop and tell Josh.
 - Use synthetic data for automated tests.
 
-## Stay on the agent browser
-- Any site that needs a sign-in stays on the agent browser (rung 3 or 4). Do not move a signed-in job to Browser Use Cloud.
-- If the sign-in needs a passkey, code, SSO, consent grant, payment or a sensitive-site login, a `Personal` login without desktop mode, or no vault login exists, use the handoff above. Put it on Josh's list if takeover is unavailable. Never ask for or accept a password in chat.
+## Sign-ins: local agent browser or Browser Use Cloud
+- Username-and-password sign-ins from a non-`Personal` vault may use Browser Use Cloud (rung 5) with `opVaultId` on V4 runs (read-only; never Personal), via `bu-session` or the `browser-use` MCP on the shared `josh-shared` profile.
+- `Personal` fills (when allowed) stay on the local agent browser on Josh's PC through `agentvault` desktop mode and the 1Password app's approval prompt — never Browser Use Cloud. If the sign-in needs a passkey, one-time/2FA code, SSO, consent grant, payment, a sensitive-site login, a `Personal` login without desktop mode, or no vault login exists, use the handoff above (rung 3 or 4). Put it on Josh's list if takeover is unavailable. Never ask for or accept a password in chat.
 
 ## Report
 State the rung used, why you stepped down from the rung above (if applicable), and any cap or guard stop plainly without printing URLs/tokens/secrets.
