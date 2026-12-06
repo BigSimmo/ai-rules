@@ -69,7 +69,10 @@ Rule text and hard-line guards in `ai-rules` change only with Josh's recorded ap
 2. Edit the right section of `global-rules.md`. If the change affects how Josh wants to be spoken
    to, update `chat-preferences.md` too and ask him to paste it again.
    In an isolated worktree, use `sync.sh --local` to regenerate only that checkout's private
-   derived files, then `sync.sh --local --check`. This never updates installed clients or public
+   derived files, then `sync.sh --local --check`. To try a draft against client files, deliver it into a
+   disposable test home that holds an empty `.rules-sandbox-home` file:
+   `python sync_delivery.py --scope all --sandbox-home <dir>` (no delivery state is recorded).
+   None of this updates installed clients or public
    outputs; use the separate `--public` scope for a reviewed public projection. Reconcile with
    the current live source and its owner before installation.
 3. Generate and copy from the live folder (`C:/Users/joshs/ai-rules`, after the branch is checked
