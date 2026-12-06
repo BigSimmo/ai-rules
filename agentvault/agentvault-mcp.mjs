@@ -9,7 +9,7 @@
 //     token, every tool refuses (the token is over-scoped).
 //   * desktop (Josh's PC only; Josh's decision 7 Dec 2026): op through the signed-in 1Password desktop app, pinned to
 //     one account (AGENTVAULT_ACCOUNT), so every vault Josh can see is usable, Personal included. Each new session
-//     needs Josh's approval in the 1Password app; it refuses unless `op whoami` reports a HUMAN user on that account.
+//     needs Josh's approval in the 1Password app; it refuses unless the pinned account is listed by `op account list` (`op whoami` always says "not signed in" with the app).
 //   * Pinned vaults (Agent API Keys, Agent Browser Logins) keep their ID+name check: a pinned ID under a different
 //     name (renamed) or a pinned name under a different ID (impostor) is refused. Other vaults are used by exact
 //     live ID or exact name.
@@ -293,7 +293,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     for (const a of args) if (typeof a !== 'string' || /[\u0000-\u001f]/.test(a)) return Promise.reject(new ToolError('internal: bad op argument'));
     const isDesktop = desktop();
     const t = isDesktop ? '' : token(); const bin = opPath();
-    const argv = isDesktop && args[0] !== '--version' ? [...args, '--account', account()] : args;
+    const argv = isDesktop && args[0] !== '--version' && args[0] !== 'account' ? [...args, '--account', account()] : args;
     return new Promise((resolve, reject) => {
       const child = spawn(bin, argv, { env: buildOpEnv(env, t, isDesktop ? null : privateDir(), isDesktop ? 'desktop' : 'service'), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       let out = '', err = '', killed = false;
@@ -331,15 +331,18 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     return cached('whoami', async () => {
       const v = parseOpVersion(await op(['--version']));
       if (!opVersionAllowed(v)) throw new ToolError(`op version ${v ? v.join('.') : 'unknown'} is outside the pinned range (>= ${OP_MIN_VERSION.join('.')}, major ${OP_MAX_MAJOR}).`);
+      if (desktop()) {
+        // `op whoami` always says "account is not signed in" when op is integrated with the desktop app (there is no
+        // CLI session), so identity is checked from `op account list`: the pinned account must be one the app has.
+        // No token is ever passed in this mode, so a service-account session is impossible.
+        const accounts = parseJson(await op(['account', 'list', '--format', 'json']));
+        const hit = Array.isArray(accounts) && accounts.some(a => String(a?.account_uuid ?? a?.accountUuid ?? '') === account());
+        if (!hit) throw new ToolError('the pinned AGENTVAULT_ACCOUNT is not an account in the 1Password app, so desktop mode refuses.');
+        return { op_version: v.join('.'), user_type: 'HUMAN (desktop app)', account: account() };
+      }
       const who = parseJson(await op(['whoami', '--format', 'json']));
       const typeKey = Object.keys(who ?? {}).find(k => /^user_?type$/i.test(k));
       const type = typeKey ? String(who[typeKey]) : '';
-      if (desktop()) {
-        if (type !== 'HUMAN') throw new ToolError(`op whoami reports "${type.slice(0, 40) || 'unknown'}", not a HUMAN desktop-app session, so desktop mode refuses.`);
-        const accKey = Object.keys(who ?? {}).find(k => /^account_?uuid$/i.test(k));
-        if (!accKey || String(who[accKey]) !== account()) throw new ToolError('op whoami is not signed in to the pinned AGENTVAULT_ACCOUNT, so desktop mode refuses.');
-        return { op_version: v.join('.'), user_type: type, account: account() };
-      }
       if (type !== 'SERVICE_ACCOUNT') throw new ToolError(`op whoami reports "${type.slice(0, 40) || 'unknown'}", not SERVICE_ACCOUNT, so agentvault refuses. It never uses the desktop app or a personal session.`);
       return { op_version: v.join('.'), user_type: type };
     });

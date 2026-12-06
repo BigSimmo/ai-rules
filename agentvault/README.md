@@ -11,7 +11,7 @@ The `1password` and `onepassword` MCP names stay gated (ask/deny), because those
 | Mode | Where | Signs in with | Vaults |
 | --- | --- | --- | --- |
 | `service` (default) | Cloud / headless | Service-account token (`OP_SERVICE_ACCOUNT_TOKEN`, from Credential Manager on Windows) | Every vault the service account can see. 1Password never lets a service account see Personal/Private/Employee; if one ever shows up, every tool refuses. |
-| `desktop` | Josh's PC only | The signed-in 1Password desktop app (`OP_LOAD_DESKTOP_APP_SETTINGS=true`, `--account $AGENTVAULT_ACCOUNT` on every call). Each new session shows **the 1Password app's own approval prompt**. | Every vault Josh can see, Personal included. `op whoami` must report a `HUMAN` user on the pinned account. No token is read (the launcher skips Credential Manager). |
+| `desktop` | Josh's PC only | The signed-in 1Password desktop app (`OP_LOAD_DESKTOP_APP_SETTINGS=true`, `--account $AGENTVAULT_ACCOUNT` on every call). Each new session shows **the 1Password app's own approval prompt**. | Every vault Josh can see, Personal included. `op account list` must include the pinned account (`op whoami` is not usable with the desktop app: it always says "not signed in"). No token is read (the launcher skips Credential Manager). |
 
 Both modes keep: metadata-only `list`/`find_login`, fill-only `run` with output redaction, no write tool, OTP/TOTP,
 card, bank and passkey fields refused, logins for sensitive sites (WA Health, banks, government, webmail,
