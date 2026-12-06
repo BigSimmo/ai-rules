@@ -7,6 +7,9 @@
 //   5. 1Password MCP server tools -> ask where supported, deny where host cannot ask. A host that opts in with
 //      allowNonPersonalVaultMcp (Codex only) may call read-only tools, but only when every vault the call names is
 //      positively a non-Personal vault; anything unclear is denied (see scopedOnePasswordMcpDecision).
+//      These raw routes stay gated because they can hand a value to the model. Since 7 Dec 2026 (Josh's decision) the
+//      sanctioned agentvault connector is the fill-only route to every vault, Personal included on the PC through the
+//      1Password app's own approval prompt; its calls still get the 9222, profile, op-secret and sensitive-site checks.
 // Allows isolated agent browser profiles, ordinary public URLs (e.g. https://example.com),
 // and non-secret op metadata commands (op --version, op whoami, op vault list).
 import { readFileSync } from 'node:fs';
@@ -352,7 +355,8 @@ function checkShellCommand(command) {
       category: 'op_cli',
       reason:
         'BLOCKED: 1Password secret retrieval commands (op read / op item get / op document get / op inject / op run) are forbidden in agent shells. ' +
-        'Ask Josh to supply or approve any needed secret explicitly; non-secret checks like `op --version` or `op vault list` remain allowed.',
+        'Use the agentvault connector instead (list/find_login for metadata, run to fill a value into one command without seeing it); ' +
+        'non-secret checks like `op --version` or `op vault list` remain allowed.',
     };
   }
 
@@ -487,8 +491,8 @@ export function browserGuardDecision(rawOrPayload, { canAsk = false, allowNonPer
       decision: canAsk ? 'ask' : 'deny',
       category: 'always_ask_mcp',
       reason: canAsk
-        ? '1Password MCP access always requires explicit confirmation from Josh.'
-        : 'BLOCKED: 1Password MCP access requires Josh\'s explicit confirmation, which this host/mode cannot prompt from a hook.',
+        ? '1Password MCP access always requires explicit confirmation from Josh. The agentvault connector is the fill-only route to vault items.'
+        : 'BLOCKED: 1Password MCP access requires Josh\'s explicit confirmation, which this host/mode cannot prompt from a hook. Use the agentvault connector (fill-only) for vault items.',
     };
   }
 

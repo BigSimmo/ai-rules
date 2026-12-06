@@ -17,4 +17,7 @@ default_tools_approval_mode = "approve"
 
 [mcp_servers.agentvault.env]
 # Pinned absolute path of the 1Password CLI (op 2.x, >= 2.18). agentvault refuses to start op from PATH.
+# Desktop mode (Josh's decision 7 Dec 2026): every vault incl. Personal, fill-only, 1Password app approval prompt.
+AGENTVAULT_AUTH = 'desktop'
+AGENTVAULT_ACCOUNT = 'TOD6UN2UOJGRLGAI6RF6MFKU2I'
 AGENTVAULT_OP_PATH = 'C:\Users\joshs\AppData\Local\Microsoft\WinGet\Packages\AgileBits.1Password.CLI_Microsoft.Winget.Source_8wekyb3d8bbwe\op.exe'

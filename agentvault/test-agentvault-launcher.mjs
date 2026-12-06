@@ -85,3 +85,11 @@ test('the launcher does not touch agentvault-mcp.mjs checks: it only calls serve
   assert.match(src, /serve\(\{ env \}\)/);
   assert.ok(!/process\.env\.OP_SERVICE_ACCOUNT_TOKEN\s*=/.test(src), 'the launcher must not put the token in its own environment');
 });
+
+test('desktop mode: no Credential Manager read and no inherited token', () => {
+  let reads = 0;
+  const { env, source } = resolveEnv({ env: { AGENTVAULT_AUTH: 'desktop', OP_SERVICE_ACCOUNT_TOKEN: 'ops_inherited_fixture_value' }, platform: 'win32', read: () => { reads++; return 'x'; } });
+  assert.equal(reads, 0);
+  assert.equal(source, 'desktop-app');
+  assert.equal(env.OP_SERVICE_ACCOUNT_TOKEN, undefined);
+});

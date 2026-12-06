@@ -16,7 +16,7 @@ Use the first rung that can finish the task. Step down only when the rung above 
 
 - Start with the host's approved default. On Windows, after a Chrome or Edge launch, session connection, or rendering failure, try the other browser once if the client has an approved isolated route for it. Use the appropriate launcher and a separate agent-owned or throwaway profile for each browser. The fallback starts with its own session and sign-in state. Check the prior outcome before retrying any action that may have completed.
 - On other hosts, use an approved host-native browser route. Continue the ladder within its existing permissions and spending limits when there is no approved alternate browser.
-- You may fill and submit a username-and-password sign-in with a login from any non-`Personal` 1Password vault (`vault-rule`). For passkeys, one-time/2FA codes, SSO prompts, OAuth or consent grants, payments, `Personal` logins, provider verification, a CAPTCHA, or an anti-automation challenge, pause automation and hand the permitted session to Josh. Use the client's takeover when available or the supported rung 4 route. Resume only after Josh returns control. If a handoff is unavailable, report the blocker and stop. An explicit provider access denial ends automated attempts.
+- You may fill and submit a username-and-password sign-in with a login from any 1Password vault, filled without seeing the value (`vault-rule`; `Personal` only on the PC via `agentvault` desktop mode). For passkeys, one-time/2FA codes, SSO prompts, OAuth or consent grants, payments, sensitive-site logins, `Personal` logins when desktop mode is unavailable, provider verification, a CAPTCHA, or an anti-automation challenge, pause automation and hand the permitted session to Josh. Use the client's takeover when available or the supported rung 4 route. Resume only after Josh returns control. If a handoff is unavailable, report the blocker and stop. An explicit provider access denial ends automated attempts.
 
 ## The unified 7-rung ladder (start at 0, stop at the first rung that works)
 0. **Connector:** Use an approved MCP/API connector for the service (no browser needed).
@@ -25,7 +25,7 @@ Use the first rung that can finish the task. Step down only when the rung above 
 3. **Local persistent agent browser (headless):**
    - Hermes Local: `%LOCALAPPDATA%\hermes\agent-browser-profile` (coordinated via `browser_launcher_holders.py`).
    - OpenClaw Local: `%USERPROFILE%\.openclaw-windows-browser` (`openclaw` headless default / `visible` headed).
-   - Used for longer workflows and sign-ins with non-`Personal` vault logins. **Never** holds mailbox, bank, payment, personal password-manager, or WA Health sessions.
+   - Used for longer workflows and sign-ins with vault logins. **Never** holds mailbox, bank, payment, personal password-manager, or WA Health sessions.
 4. **Human takeover / mobile handover (`agent-browser-live.py`):**
    - **Desktop local:** `%LOCALAPPDATA%\hermes\pc-control\agent-browser-live.py start --headed-local` (CDP paused HTTP 423 while Josh signs in).
    - **Phone / remote handover:** `%LOCALAPPDATA%\hermes\pc-control\agent-browser-live.py start` returns a private Tailscale Serve HTTPS link at `/takeover/` on port 443. Local port 8448 is the loopback backend. Use the generated link and keep Funnel off. Features sticky `[You have control]` / `[Tabs (N)]` / `[I'm Done — Hand Back]` bar, WebSocket screencast, multi-tab OAuth popup switcher, Wi-Fi-drop lock retention, and masked HTTPS password input (`Input.insertText`, zero plaintext logging) so Josh's phone native 1Password keyboard autofill works safely.
@@ -51,7 +51,7 @@ Use the first rung that can finish the task. Step down only when the rung above 
 
 ## Sign-ins: local agent browser or Browser Use Cloud
 - Username-and-password sign-ins from a non-`Personal` vault may use Browser Use Cloud (rung 5) with `opVaultId` on V4 runs (read-only; never Personal), via `bu-session` or the `browser-use` MCP on the shared `josh-shared` profile.
-- If the sign-in needs a passkey, one-time/2FA code, SSO, consent grant, payment or a `Personal` login, or no non-`Personal` login exists, stay on the local agent browser and use the handoff above (rung 3 or 4). Put it on Josh's list if takeover is unavailable. Never ask for or accept a password in chat.
+- `Personal` fills (when allowed) stay on the local agent browser on Josh's PC through `agentvault` desktop mode and the 1Password app's approval prompt — never Browser Use Cloud. If the sign-in needs a passkey, one-time/2FA code, SSO, consent grant, payment, a sensitive-site login, a `Personal` login without desktop mode, or no vault login exists, use the handoff above (rung 3 or 4). Put it on Josh's list if takeover is unavailable. Never ask for or accept a password in chat.
 
 ## Report
 State the rung used, why you stepped down from the rung above (if applicable), and any cap or guard stop plainly without printing URLs/tokens/secrets.
