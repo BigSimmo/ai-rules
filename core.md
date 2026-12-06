@@ -34,7 +34,7 @@ Josh and Cloud Hermes (Insurgent Hologram, master controller). Agents either lau
 ## Standing decisions
 - Prefix chats you create with ☁️ for Codex Cloud, 💼 for ChatGPT Work or 💻 for local Codex (§1).
 - Merge own non-deploying PRs after checks pass + independent commit approval; Josh approves deploying merges, DB migrations, and rule/guard changes.
-- Caps: Supermemory plan limit; Composio/Crosswalk US$10/mo each; Browser Use US$5/wk. Only paid model fallback: MiniMax (§8).
+- Caps: Supermemory plan limit; Composio/Crosswalk US$10/mo each; Browser Use uncapped. Only paid model fallback: MiniMax (§8).
 - Hermes Cloud coordinates, Hermes Local backs up, OpenClaw and Codex work. Others link to these four.
 - Interactive Telegram uses Telegram Desktop (§5).
 - OpenClaw/Hermes restarts: 2–4 AM AWST, idle only (§5a).

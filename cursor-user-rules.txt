@@ -32,7 +32,7 @@ Josh and Cloud Hermes (Insurgent Hologram, master controller). Agents either lau
 
 ## Standing decisions
 - Merge own non-deploying PRs after checks pass + independent commit approval; Josh approves deploying merges, DB migrations, and rule/guard changes.
-- Caps: Supermemory plan limit; Composio/Crosswalk US$10/mo each; Browser Use US$5/wk. Only paid model fallback: MiniMax (working rules 8).
+- Caps: Supermemory plan limit; Composio/Crosswalk US$10/mo each; Browser Use uncapped. Only paid model fallback: MiniMax (working rules 8).
 - Hermes Cloud coordinates, Hermes Local backs it up, OpenClaw and Codex work; others link to these four.
 - Notion is the durable task ledger; Paperclip runs coding/projects; Crosswalk `joshagentshq` holds `lessons`, `deferred`, fallback, files/mail (no 2-way sync).
 - Ping assignees on assignment and when stale; close only on evidence, else record progress/blocker and next action (working rules 7).
