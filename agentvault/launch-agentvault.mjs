@@ -36,6 +36,11 @@ export function readCredentialToken({ exec = execFileSync, env = process.env, he
 /** Build the environment for serve(): a copy of env, with the Credential Manager token (if any) set on the copy only. */
 export function resolveEnv({ env = process.env, platform = process.platform, read = readCredentialToken, warn = () => {} } = {}) {
   const out = { ...env };
+  // Desktop mode (AGENTVAULT_AUTH=desktop) signs in through the 1Password app, so no token is read or kept.
+  if (String(env.AGENTVAULT_AUTH ?? '').trim().toLowerCase() === 'desktop') {
+    for (const name of Object.keys(out)) if (name.toUpperCase() === 'OP_SERVICE_ACCOUNT_TOKEN') delete out[name];
+    return { env: out, source: 'desktop-app' };
+  }
   let source = env.OP_SERVICE_ACCOUNT_TOKEN ? 'environment' : 'none';
   if (platform === 'win32') {
     let t = null;
