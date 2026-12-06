@@ -27,11 +27,17 @@ test('windows: no credential falls back to the inherited variable, and to nothin
   assert.equal(none.env.OP_SERVICE_ACCOUNT_TOKEN, undefined);
 });
 
-test('windows: a failed read warns without the value and does not throw', () => {
+test('windows: a failed read warns and does not pass an inherited token to the server', () => {
   const warnings = [];
-  const r = resolveEnv({ env: {}, platform: 'win32', read: () => { throw new Error('Credential Manager read failed (exit 1).'); }, warn: m => warnings.push(m) });
+  const env = { PATH: 'x', OP_SERVICE_ACCOUNT_TOKEN: OLD, op_service_account_token: OLD };
+  const r = resolveEnv({ env, platform: 'win32', read: () => { throw new Error('Credential Manager read failed (exit 1).'); }, warn: m => warnings.push(m) });
   assert.equal(r.source, 'none');
-  assert.equal(warnings.length, 1);
+  assert.equal(r.env.OP_SERVICE_ACCOUNT_TOKEN, undefined);
+  assert.equal(r.env.op_service_account_token, undefined);
+  assert.equal(r.env.PATH, 'x');
+  assert.equal(env.OP_SERVICE_ACCOUNT_TOKEN, OLD);
+  assert.equal(env.op_service_account_token, OLD);
+  assert.deepEqual(warnings, ['Credential Manager read failed (exit 1).']);
 });
 
 test('non-windows: Credential Manager is never consulted', () => {
