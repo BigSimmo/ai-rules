@@ -194,6 +194,77 @@ class Alignment(unittest.TestCase):
         r = al.aggregate(self.dir, True, runner(sync_check=1, sync_out='bash: command not found' + NL), NOW)
         self.assertEqual([x['state'] for x in r['areas'] if x['area'] == 'rules_sync'], ['red'])
 
+    def test_post_regeneration_skill_conflict_keeps_rules_checks_unverified(self):
+        self.all_external()
+        conflict = 'SKILL CONFLICT   x: path differs from the last copy'
+        output = NL.join(('same   rules.md', 'SKILL ABSENT   y: target missing', conflict))
+        for skill_status in (0, 1):
+            with self.subTest(independent_skill_status=skill_status):
+                read = runner(sync_check=1, sync_out=output, skills_check=skill_status,
+                              skills_out=conflict if skill_status else '')
+                receipt = al.aggregate(self.dir, True, read, NOW)
+                rules = self.area_of(receipt, 'rules_sync')
+                self.assertEqual(rules['state'], 'amber')
+                self.assertIn('later sync checks unverified', rules['line'])
+                self.assertEqual(self.area_of(receipt, 'skills')['state'], 'red' if skill_status else 'green')
+                self.assertEqual(receipt['overall'], 'red' if skill_status else 'amber')
+
+    def test_post_regeneration_rule_drift_or_unknown_failure_stays_red(self):
+        conflict = 'SKILL CONFLICT   x: path differs from the last copy'
+        cases = (
+            (1, (conflict, 'DIFFERS   C:/h/.claude/CLAUDE.md')),
+            (1, (conflict, 'FAIL downstream parity')),
+            (1, ('same   rules.md', 'SKILL ABSENT   x: target missing')),
+            (2, (conflict,)),
+        )
+        for code, lines in cases:
+            with self.subTest(code=code, lines=lines):
+                result = al.rules_sync(runner(sync_check=code, sync_out=NL.join(lines)), True, NOW)
+                self.assertEqual(result['state'], 'red')
+
+    def test_unknown_regeneration_failure_stays_red_after_recheck(self):
+        conflict = 'SKILL CONFLICT   x: path differs from the last copy'
+        repair_failures = (
+            (1, 'UPDATE FAILED    failed writing synthetic target'),
+            (1, NL.join((conflict, 'UPDATE FAILED    failed saving receipt'))),
+            (2, conflict),
+            (0, 'UPDATE FAILED    unexpected output on zero exit'),
+        )
+        for repair in repair_failures:
+            for post_check in ((0, 'same   rules.md'), (1, conflict)):
+                with self.subTest(repair=repair, post_check=post_check):
+                    calls = []
+                    observations = iter(((1, conflict), repair, post_check))
+
+                    def read(cmd):
+                        calls.append(cmd[-1])
+                        return next(observations)
+
+                    area = al.rules_sync(read, True, NOW)
+                    self.assertEqual(calls, ['--check', str(al.ROOT / 'sync.sh'), '--check'])
+                    self.assertEqual(area['state'], 'red')
+                    self.assertNotIn('drift regenerated', area['line'])
+
+    def test_regeneration_skill_failure_requires_known_progress_and_own_recheck(self):
+        conflict = 'SKILL CONFLICT   x: path differs from the last copy'
+        repair = (1, NL.join((
+            'captured   sample.md (pending owner review)',
+            'planned   rules.md', 'updated   rules.md', 'same   notes.md',
+            'SKILL ABSENT   y: target missing', conflict,
+        )))
+        cases = (
+            ((0, 'same   rules.md'), 'amber', 'subsequent checks passed'),
+            ((1, conflict), 'amber', 'later sync checks unverified'),
+            ((1, NL.join((conflict, 'DIFFERS   C:/h/.claude/CLAUDE.md'))), 'red', 'still differs'),
+            ((1, NL.join((conflict, 'FAIL downstream parity'))), 'red', 'still differs'),
+        )
+        for post_check, state, reason in cases:
+            with self.subTest(post_check=post_check):
+                observations = iter(((1, conflict), repair, post_check))
+                area = al.rules_sync(lambda cmd: next(observations), True, NOW)
+                self.assertEqual(area['state'], state)
+                self.assertIn(reason, area['line'])
+
     def test_a_non_skill_file_with_skills_in_its_name_is_not_treated_as_a_skill_copy(self):
         self.all_external()
         rn = runner(sync_check=1, sync_out='DIFFERS   C:/h/.claude/skills-notes.md' + NL, skills_check=1, skills_out='SKILL CONFLICT   x: a differs' + NL)
@@ -246,12 +317,62 @@ class Alignment(unittest.TestCase):
         r = al.aggregate(self.dir, False, runner(), NOW, writers=[('x', ['a'])], writer_runner=lambda c: 'timeout')
         self.assertEqual(r['overall'], 'amber')
 
+    def test_fast_keeps_recent_pin_receipt_and_reports_stale_or_missing(self):
+        self.all_external()
+        pins = self.dir / 'areas' / 'plugin_pins.json'
+        cases = [
+            ('recent green', 'green', 2, 'green', 'fixture pins'),
+            ('recent red', 'red', 2, 'red', 'fixture pins'),
+            ('stale red', 'red', 27, 'amber', 'older than 26 hours'),
+            ('missing', None, None, 'amber', 'no report'),
+        ]
+        for case, state, age, expected, detail in cases:
+            with self.subTest(case=case):
+                if state is None:
+                    pins.unlink()
+                    before = None
+                else:
+                    self.put('plugin_pins', state, updated=NOW - timedelta(hours=age), line='fixture pins')
+                    before = pins.read_bytes()
+                seen = []
+
+                def writer(cmd):
+                    seen.append(cmd)
+                    return 0
+
+                result = al.aggregate(self.dir, True, runner(), NOW, writers=al.FAST_WRITERS, writer_runner=writer)
+                pins_area = self.area_of(result, 'plugin_pins')
+                self.assertEqual(pins_area['state'], expected)
+                self.assertIn(detail, pins_area['line'])
+                self.assertEqual(result['overall'], expected)
+                self.assertEqual(pins.read_bytes() if pins.exists() else None, before)
+                self.assertEqual(seen, [cmd for name, cmd in al.WRITERS if name in ('agent_parity', 'hooks')]
+                                 + [dict(al.FAST_WRITERS)['doc_links']])
+
+    def test_full_still_refreshes_the_pin_receipt(self):
+        self.all_external()
+        self.put('plugin_pins', 'red', updated=NOW - timedelta(hours=27))
+        writers = dict(al.WRITERS)
+        seen = []
+
+        def writer(cmd):
+            seen.append(cmd)
+            if cmd == writers['plugin_pins']:
+                self.assertEqual(Path(cmd[-1]).name, 'write-plugin-pins-status.ps1')
+                self.put('plugin_pins', 'green', line='refreshed fixture pins')
+            return 0
+
+        result = al.aggregate(self.dir, True, runner(), NOW, writers=al.WRITERS, writer_runner=writer)
+        self.assertEqual(seen, list(writers.values()))
+        self.assertEqual(self.area_of(result, 'plugin_pins')['line'], 'refreshed fixture pins')
+        self.assertEqual(result['overall'], 'green')
+
     def test_declared_writers_and_fast_writers_exist_on_disk(self):
         for name, cmd in al.WRITERS:
             script = Path(cmd[-1])
             self.assertTrue(script.is_file(), f'missing writer script for {name}: {script}')
         fast_map = dict(al.FAST_WRITERS)
-        self.assertEqual(set(fast_map), set(al.EXTERNAL))
+        self.assertEqual(set(fast_map), set(al.EXTERNAL) - {'plugin_pins'})
         self.assertIn('--fast', fast_map['doc_links'])
 
 
