@@ -58,6 +58,7 @@ keep what they loaded.
 ## Changing a rule
 
 Rule text and hard-line guards in `ai-rules` change only with Josh's recorded approval (Amendment 12; see `RULES-ROLLOUT.md`):
+- **How CI records the approval (5 Dec 2026):** when a pull request changes rule text or a hard-line guard, the `rules-approval` check passes only if Josh's SSH-signed annotated tag `rules-decision/pr-<N>-<first 12 of head SHA>` points at that exact head commit and verifies against a key in `rules-approval-signers` on `main`. Josh signs on his PC (`git tag -s -m "approve PR <N>" rules-decision/pr-<N>-<sha12> <head sha>`, then push the tag), and the failed check is re-run. A new push needs a new tag. A `Josh approved: '…'` line in the PR body or a BigSimmo review no longer counts, because agents write both as BigSimmo. Agents never hold or use the approval key.
 - **Explicit rule requests (Lane 1):** When Josh says `"Make this a standing rule for all my AI chats: …"` (or names a project or tool for a non-guard preference/rule), that request authorizes drafting the edit to `global-rules.md` and opening a PR; agents ask first if scope or consequences are unclear and never self-merge `ai-rules` rule-text PRs.
 - **Unrequested / captured proposals (`ai-rules/proposals/`):** Wait for Josh's single recorded approval on the exact PR or diff before merge and fanout (`release-rules.ps1 -Apply -ExpectedRevision <SHA>` or `sync.sh` + `--check`).
 - **Hard-line guards & permissions (Lane 2):** Require Josh's exact words in the acting chat (plus signed guard token / `guard-tripwire` acceptance). Routine upkeep (`Lane 0`) that changes no rule meaning needs no PR.
@@ -121,8 +122,8 @@ offline tests.
 
 ## What else is here
 
-- `HOOKS.md`: every hook and background task, who owns it, and what happens when it fails. Since 14 Nov 2026
-  the Claude guard fails closed and also protects `D:/secrets`, `D:/Backups` and `D:/Ward Flow` from deletion.
+- [`HOOKS.md`](HOOKS.md) lists each hook and background task, its owner, and how it handles failure.
+  It also lists the roots the Claude guard protects from deletion and explains when the guard fails closed.
 - `MAINTENANCE.md`: startup coverage per tool, upkeep detail and recovery.
 - `PUBLIC-PROJECTION.md`: how the public block for repositories and cloud sessions is approved.
 - `protect-ward-flow.mjs`, `ward-host-hooks.mjs`, `run-ward-shell-hook.mjs`: the shared guard
@@ -135,8 +136,9 @@ offline tests.
   browser order, delegation). Edit it only here. It is a tracked source, not generated; delivery of the
   local pinned copy is delivered separately by `%LOCALAPPDATA%/hermes/docs/run/attachments/PLAN-S2-G-PROFILE/pin-profile.py`, outside `sync.sh`. Installed local bytes were compared during the 18 November audit; this does not prove current native loading or cloud delivery.
 - `skills/hermes/`: reviewed Hermes skill copies (`josh-ops/`, `security/`, `web/`, `community/`), with
-  `RENAMES.md` for name clashes and `community/SOURCES.md` for pinned upstream commits. They are
-  repository copies; installing them into the live Hermes skills folder is a separate delivery step.
+  [renames](skills/hermes/RENAMES.md) for name clashes and [sources](skills/hermes/community/SOURCES.md)
+  for pinned upstream commits. Installing the repository copies into the live Hermes skills folder is a
+  separate delivery step.
 - `agentvault/`: the `agentvault` MCP server for Codex: blind, read-only use of the two agent vaults
   (`Agent API Keys`, `Agent Browser Logins`) through the service account, never Personal and never the desktop
   app. See `agentvault/README.md` for what it allows and forbids; `codex-config.toml` is the (uninstalled) Codex block.

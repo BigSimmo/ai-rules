@@ -10,13 +10,14 @@ captures agent edits; an agent may also write one by hand in the same format). A
   collect  read Josh's own reply from his Telegram chat with Hermes local (his user id, his exact words, after
            the batch was sent). Agents never type an approval.
   apply    put the approved items on branch rules-batch/<id>, regenerate, and open ONE pull request whose body
-           quotes Josh's words. A second agent reviews; the CI check (rules-approval.yml) refuses rule changes
-           without that line. Rejected items are filed under proposals/rejected/.
+           quotes Josh's words as a record. A second agent reviews; the CI check (rules-approval.yml) then passes
+           only once Josh pushes his SSH-signed tag rules-decision/pr-<N>-<sha12> for the exact head commit
+           (the body line alone no longer counts, 5 Dec 2026). Rejected items are filed under proposals/rejected/.
   status   one line for the alignment check and the digest.
 
 Machine upkeep that changes no rule meaning (regenerated copies, syncs, version stamps, restoring a copy to its
 source) never comes here: it runs daily and directly. A same-day safety fix to a hard line or a broken guard still
-needs Josh's own yes and goes on a safety-fix/ branch with his words in the PR body.
+needs Josh's own yes and goes on a safety-fix/ branch; he approves it with his signed rules-decision tag.
 """
 import argparse, datetime, json, os, re, shutil, sqlite3, subprocess, sys
 from pathlib import Path
