@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { browserGuardDecision, SANCTIONED_VAULT_SERVER } from '../browser-secret-guard.mjs';
 import { protectDecision, guardFileDecision } from '../protect-ward-flow.mjs';
 import { assessBoundary } from '../ward-host-hooks.mjs';
+import { nonSupermemoryMcpDecision } from '../shared-guard-adapter.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const codex = payload => browserGuardDecision(payload, { canAsk: false });
@@ -94,4 +95,20 @@ test('end to end through run-ward-shell-hook.mjs guard codex', () => {
   assert.ok(denied(hook(call('mcp__agentvault__find_login', { url: 'https://my.1password.com' }))), 'sensitive denied');
   const ok = hook(call('mcp__agentvault__list', { vault: 'api-keys' }));
   assert.ok(!denied(ok), `agentvault list allowed: ${ok.stdout}${ok.stderr}`);
+});
+
+test('desktop mode (7 Dec 2026): agentvault reads of any vault, Personal included, pass every host; sensitive sites do not', () => {
+  for (const opts of [{ canAsk: false }, { canAsk: true }, { canAsk: false, allowNonPersonalVaultMcp: true }]) {
+    for (const input of [{ vault: 'Personal' }, { vault: 'all' }, { vault: 'Shared Team Logins', query: 'x' }]) {
+      assert.equal(browserGuardDecision(call('mcp__agentvault__list', input), opts), null, JSON.stringify(input));
+    }
+    assert.equal(browserGuardDecision(call('mcp__agentvault__run', { shell: 'powershell', command: 'node fill.js', env: { PASS: { item: 'Forum login', vault: 'Personal' } } }), opts), null);
+    assert.ok(browserGuardDecision(call('mcp__agentvault__find_login', { url: 'https://www.commbank.com.au/' }), opts), 'bank refused');
+  }
+  // The shared adapter (Hermes, Gemini CLI, Antigravity, Grok) adds no ask/deny for agentvault.
+  for (const t of ['mcp__agentvault__check', 'mcp__agentvault__list', 'mcp__agentvault__find_login', 'mcp__agentvault__run']) {
+    assert.equal(nonSupermemoryMcpDecision({ tool_name: t, tool_input: { vault: 'Personal' } }, t, { canAsk: false }), null, t);
+  }
+  // The raw 1Password MCP route stays gated: it could hand a value to the model.
+  assert.equal(browserGuardDecision(call('mcp__1password__get_item', { vault: 'Personal', item: 'x' }), { canAsk: false })?.decision, 'deny');
 });

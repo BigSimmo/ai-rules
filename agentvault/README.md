@@ -1,26 +1,38 @@
-# agentvault: blind use of the two agent vaults (Codex)
+# agentvault: fill-only use of 1Password vaults (all PC agents)
 
-`agentvault-mcp.mjs` is a small stdio MCP server (Node, no dependencies, server version `1.0.0`) that lets an
-agent that cannot ask Josh (Codex) use the two agent vaults without ever seeing a secret. Josh decided on
-3 Dec 2026 to build it instead of opening the desktop-app 1Password MCP to Codex. The `1password` and
-`onepassword` MCP names stay denied for Codex.
+`agentvault-mcp.mjs` is a small stdio MCP server (Node, no dependencies, server version `1.1.0`) that lets an
+agent use 1Password items without ever seeing a secret. Josh decided on 3 Dec 2026 to build it instead of opening
+the desktop-app 1Password MCP to Codex, and on 7 Dec 2026 widened it: agents may **fill** (never read out) items
+from every vault, Personal included on the PC, and cloud agents get the shared vaults their service account can see.
+The `1password` and `onepassword` MCP names stay gated (ask/deny), because those routes can return a value.
+
+## Two modes (`AGENTVAULT_AUTH`)
+
+| Mode | Where | Signs in with | Vaults |
+| --- | --- | --- | --- |
+| `service` (default) | Cloud / headless | Service-account token (`OP_SERVICE_ACCOUNT_TOKEN`, from Credential Manager on Windows) | Every vault the service account can see. 1Password never lets a service account see Personal/Private/Employee; if one ever shows up, every tool refuses. |
+| `desktop` | Josh's PC only | The signed-in 1Password desktop app (`OP_LOAD_DESKTOP_APP_SETTINGS=true`, `--account $AGENTVAULT_ACCOUNT` on every call). Each new session shows **the 1Password app's own approval prompt**. | Every vault Josh can see, Personal included. `op whoami` must report a `HUMAN` user on the pinned account. No token is read (the launcher skips Credential Manager). |
+
+Both modes keep: metadata-only `list`/`find_login`, fill-only `run` with output redaction, no write tool, OTP/TOTP,
+card, bank and passkey fields refused, logins for sensitive sites (WA Health, banks, government, webmail,
+1Password) refused, and the hooks' 9222 / personal-profile / op-secret / sensitive-site checks.
 
 ## What it allows
 
 | Tool | What it does |
 | --- | --- |
-| `check` | Confirms a service-account token, the pinned `op` version, and which agent vaults are live. Lists ignored `OP_*` variable **names**. |
-| `list` | Item metadata (ID, title, category, tags, updated time, URLs without query or fragment) in `Agent API Keys` and/or `Agent Browser Logins`. |
-| `find_login` | `Agent Browser Logins` items whose URL matches a non-sensitive site. Metadata only; the fill goes through Hermes `browser_vault_fill` or Josh. |
-| `run` | Runs one shell command (`powershell` on Windows, passed as `-EncodedCommand` so quoting cannot change it; `bash` elsewhere) with `Agent API Keys` items injected as env vars (`{"OPENAI_API_KEY": "OpenAI key"}` or `{"K": {"item": "...", "field": "..."}}`). |
+| `check` | Mode, the pinned `op` version, the signed-in user type, and which vaults are live (names and IDs). Lists ignored `OP_*` variable **names**. |
+| `list` | Item metadata (ID, title, category, tags, updated time, URLs without query or fragment) in one live vault (pinned alias, exact name or ID) or `all`. |
+| `find_login` | Login items in every live vault whose URL matches a non-sensitive site. Metadata only; fill with `run`, Hermes `browser_vault_fill` or Josh. |
+| `run` | Runs one shell command (`powershell` on Windows, passed as `-EncodedCommand` so quoting cannot change it; `bash` elsewhere) with item fields injected as env vars (`{"OPENAI_API_KEY": "OpenAI key"}` or `{"K": {"item": "...", "field": "username", "vault": "Personal"}}`). This is how an agent fills a sign-in without seeing it: a fill script reads the env var. |
 
 ## What it forbids
 
-- **Any vault but the two pinned ones.** Each is pinned by ID **and** exact name (`7tagrg6hpcwf2ul6laiuv74egi`
+- **Renamed or impostor pinned vaults.** The two agent vaults are pinned by ID **and** exact name (`7tagrg6hpcwf2ul6laiuv74egi`
   `Agent API Keys`, `fgp4sytzn7gzj7ssc5q66wna4e` `Agent Browser Logins`). Selectors are exact: no case folding,
   no Unicode normalisation, no `op://` references. A renamed pinned vault is refused, and another vault using a pinned name
-  (exactly, or NFKC-equivalent such as full-width letters) is reported and never used; access is by pinned ID only. If the token can see a `Personal`/`Private` vault, every tool refuses.
-- **Anything but the service account.** No token, a token that is not `ops_…`, or `op whoami` not reporting
+  (exactly, or NFKC-equivalent such as full-width letters) is reported and never used. Other vaults are used by exact live name or ID only. In service mode, if the token can see a `Personal`/`Private` vault, every tool refuses.
+- **Service mode: anything but the service account.** No token, a token that is not `ops_…`, or `op whoami` not reporting
   `SERVICE_ACCOUNT` means refusal. Every `op` call gets a fresh environment: only the token,
   `OP_LOAD_DESKTOP_APP_SETTINGS=false`, `OP_BIOMETRIC_UNLOCK_ENABLED=false`, `OP_CACHE=false` and a private
   empty `OP_CONFIG_DIR`/`HOME`. `OP_ACCOUNT`, `OP_SESSION_*` and `OP_CONNECT_*` never reach `op`. The `op`
@@ -31,7 +43,7 @@ agent that cannot ask Josh (Codex) use the two agent vaults without ever seeing 
 - **Token leakage to the child.** `run` strips every `OP_*` and `AGENTVAULT_*` variable (any case) and
   `BASH_ENV` from the child, then sets only the injected names plus the two desktop-off switches. Injected names
   may not be `OP_*`, `PATH`, loader or shell variables.
-- **Browser logins in `run`.** Only `Agent API Keys` items are injectable.
+- **Browser logins in `run` (service mode).** `Agent Browser Logins` stays with Hermes `browser_vault`; other service-account vaults are injectable. In desktop mode every vault's items are injectable (fill only).
 - **Writes.** No item is created, edited or deleted. There is no tool for it.
 - **Caller text on the `op` command line.** Vaults and items are resolved to `op`'s own 26-character IDs
   before any `op item get`.

@@ -1,16 +1,19 @@
 #!/usr/bin/env node
-// agentvault: a small stdio MCP server that gives an agent blind, read-only use of the two agent vaults
-// ("Agent API Keys" and "Agent Browser Logins") through the 1Password CLI and the PC agents' service account.
-//
-// Boundaries (see agentvault/README.md):
-//   * Service account only. It refuses to run without OP_SERVICE_ACCOUNT_TOKEN, refuses a token that is not a
-//     service account token, and refuses unless `op whoami` reports SERVICE_ACCOUNT. It never uses the 1Password
-//     desktop app: every op call gets a fresh environment with OP_LOAD_DESKTOP_APP_SETTINGS=false, biometric unlock
-//     off, a private empty OP_CONFIG_DIR and no other OP_* variable (no OP_ACCOUNT, OP_SESSION_*, OP_CONNECT_*).
-//   * Hard vault allowlist by pinned ID AND exact name. Any other vault is refused even if the token can see it;
-//     a pinned ID under a different name (renamed) or a pinned name under a different ID (impostor) is refused too.
-//     If a Personal/Private vault is ever visible to the token, every tool refuses (the token is over-scoped).
-//   * Never returns a secret value. `run` injects Agent API Keys items into ONE child command as env vars, strips
+// agentvault: a small stdio MCP server that gives an agent blind, read-only use of 1Password vaults through the
+// 1Password CLI. Two modes (AGENTVAULT_AUTH):
+//   * service (default; cloud and headless): the PC agents' service account. Every vault the service account can
+//     see is usable (1Password never lets a service account see Personal/Private/Employee). It refuses without a
+//     service-account token, refuses unless `op whoami` reports SERVICE_ACCOUNT, and never uses the desktop app:
+//     every op call gets a fresh environment with OP_LOAD_DESKTOP_APP_SETTINGS=false, biometric unlock off, a
+//     private empty OP_CONFIG_DIR and no other OP_* variable. If a Personal/Private vault is ever visible to the
+//     token, every tool refuses (the token is over-scoped).
+//   * desktop (Josh's PC only; Josh's decision 7 Dec 2026): op through the signed-in 1Password desktop app, pinned to
+//     one account (AGENTVAULT_ACCOUNT), so every vault Josh can see is usable, Personal included. Each new session
+//     needs Josh's approval in the 1Password app; it refuses unless `op whoami` reports a HUMAN user on that account.
+//   * Pinned vaults (Agent API Keys, Agent Browser Logins) keep their ID+name check: a pinned ID under a different
+//     name (renamed) or a pinned name under a different ID (impostor) is refused. Other vaults are used by exact
+//     live ID or exact name.
+//   * Fill only: never returns a secret value. `run` injects Agent API Keys items into ONE child command as env vars, strips
 //     every OP_* variable from the child, and redacts the injected values (raw, base64, base64url, URL-encoded,
 //     hex, JSON-escaped) from the child's stdout/stderr. No item is ever created, edited or deleted.
 //   * No caller text ever reaches the op command line: vaults and items are resolved to op's own IDs first.
@@ -23,7 +26,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SERVER_NAME = 'agentvault';
-export const SERVER_VERSION = '1.0.0';
+export const SERVER_VERSION = '1.1.0';
+export const AUTH_MODES = Object.freeze(['service', 'desktop']);
 // 1Password CLI service accounts need op 2.18 or later; major 3 is unknown ground, so it is refused until reviewed.
 export const OP_MIN_VERSION = [2, 18, 0];
 export const OP_MAX_MAJOR = 2;
@@ -34,10 +38,12 @@ export const ALLOWED_VAULTS = Object.freeze([
   Object.freeze({ alias: 'browser-logins', id: 'fgp4sytzn7gzj7ssc5q66wna4e', name: 'Agent Browser Logins', injectable: false }),
 ]);
 // Vault names that mean the token can see Josh's own data; seeing one is a misconfiguration, so everything stops.
-const PERSONAL_VAULT_RE = /^(?:personal|private|employee|shared)$/i;
+// 1Password's own default personal vault names. "Shared" is an ordinary shareable vault, so it is not in this list.
+const PERSONAL_VAULT_RE = /^(?:personal|private|employee)$/i;
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OP_ID_RE = /^[a-z0-9]{26}$/;
+const ACCOUNT_ID_RE = /^[A-Z0-9]{26}$/;
 const SA_TOKEN_RE = /^ops_[A-Za-z0-9+/=_.-]{20,}$/;
 const TOKEN_LIKE_RE = /\bops_[A-Za-z0-9+/=_.-]{12,}|\beyJ[A-Za-z0-9_-]{16,}(?:\.[A-Za-z0-9_-]+){0,2}/g;
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
@@ -53,13 +59,23 @@ const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) 
 
 /** Exact-match a caller's vault selector to a pinned vault. No case folding, no Unicode normalisation:
  *  "agent api keys", a Cyrillic "А", a trailing space or an op:// reference are all refused. */
-export function resolveVaultSelector(selector, { allowAll = false } = {}) {
+export function resolveVaultSelector(selector, { allowAll = false, vaults = ALLOWED_VAULTS } = {}) {
   if (selector === undefined || selector === null || selector === '') selector = allowAll ? 'all' : '';
   if (typeof selector !== 'string') throw new ToolError('vault must be a string.');
-  if (allowAll && selector === 'all') return [...ALLOWED_VAULTS];
-  const hit = ALLOWED_VAULTS.find(v => selector === v.alias || selector === v.id || selector === v.name);
-  if (!hit) throw new ToolError(`vault is not on the agentvault allowlist. Allowed: ${ALLOWED_VAULTS.map(v => `${v.alias} ("${v.name}")`).join(', ')}${allowAll ? ', all' : ''}.`);
+  if (allowAll && selector === 'all') return [...vaults];
+  const hit = vaults.find(v => selector === v.alias || selector === v.id || selector === v.name);
+  if (!hit) {
+    const names = vaults.length > 12 ? `${vaults.length} live vaults (use check to see them)` : vaults.map(v => (v.alias === v.name ? `"${v.name}"` : `${v.alias} ("${v.name}")`)).join(', ');
+    throw new ToolError(`vault is not on the agentvault allowlist. Allowed: ${names}${allowAll ? ', all' : ''}.`);
+  }
   return [hit];
+}
+
+/** AGENTVAULT_AUTH: "service" (default) or "desktop". Anything else refuses. */
+export function authMode(env = {}) {
+  const m = String(env.AGENTVAULT_AUTH ?? 'service').trim().toLowerCase() || 'service';
+  if (!AUTH_MODES.includes(m)) throw new ToolError(`AGENTVAULT_AUTH must be one of ${AUTH_MODES.join(', ')}.`);
+  return m;
 }
 
 /** Validate an item reference for run: an item title or op item ID inside Agent API Keys, nothing else. */
@@ -68,7 +84,7 @@ export function validateItemRef(ref) {
   if (ref.length > 200) throw new ToolError('item reference is too long.');
   if (/[\u0000-\u001f\u007f]/.test(ref)) throw new ToolError('item reference contains control characters.');
   if (/^\s*-/.test(ref)) throw new ToolError('item reference may not start with "-".');
-  if (/:\/\//.test(ref) || /^op:/i.test(ref.trim())) throw new ToolError('secret references (op://...) are not accepted; name an item in Agent API Keys.');
+  if (/:\/\//.test(ref) || /^op:/i.test(ref.trim())) throw new ToolError('secret references (op://...) are not accepted; name an item (title or ID) and, if needed, its vault.');
   return ref;
 }
 
@@ -79,10 +95,20 @@ export function validateEnvName(name) {
 }
 
 /** The environment for every op call: built from scratch, never inherited wholesale. */
-export function buildOpEnv(parentEnv, token, configDir) {
+export function buildOpEnv(parentEnv, token, configDir, mode = 'service') {
   const keep = ['PATH', 'Path', 'PATHEXT', 'SystemRoot', 'SYSTEMROOT', 'windir', 'SystemDrive', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL'];
   const env = {};
   for (const k of keep) if (typeof parentEnv[k] === 'string') env[k] = parentEnv[k];
+  if (mode === 'desktop') {
+    // Desktop mode: op must find Josh's own profile and talk to the signed-in 1Password app, which shows its own
+    // approval prompt. No token, no inherited OP_* (the account is passed as --account on each call).
+    for (const k of ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_RUNTIME_DIR', 'USERNAME', 'USER', 'COMPUTERNAME', 'HOMEDRIVE', 'HOMEPATH', 'ProgramData', 'ProgramFiles', 'PROGRAMFILES'])
+      if (typeof parentEnv[k] === 'string') env[k] = parentEnv[k];
+    env.OP_LOAD_DESKTOP_APP_SETTINGS = 'true';
+    env.OP_BIOMETRIC_UNLOCK_ENABLED = 'true';
+    env.OP_CACHE = 'false';
+    return env;
+  }
   // HOME/USERPROFILE point at the private dir too, so no default op config, session or cache is found.
   env.HOME = configDir; env.USERPROFILE = configDir; env.APPDATA = configDir; env.LOCALAPPDATA = configDir;
   env.XDG_CONFIG_HOME = configDir;
@@ -199,6 +225,17 @@ export function isSensitiveHost(host) {
   if (s.exact.some(d => h === d || h.endsWith('.' + d))) return true;
   return h.split('.').some(l => s.labels.has(l) || s.prefixes.some(p => l.startsWith(p)));
 }
+/** Host of an item's website entry. Entries are often stored without a scheme ("www.example.com/login"), which
+ *  `new URL` rejects, so one is added before parsing. Returns null when nothing sensible can be parsed. */
+export function hostOfItemUrl(href) {
+  const raw = String(href ?? '').trim();
+  if (!raw) return null;
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw);
+  for (const candidate of hasScheme ? [raw] : [`https://${raw.replace(/^\/\//, '')}`]) {
+    try { const u = new URL(candidate); if (/^https?:$/.test(u.protocol) && u.hostname) return u.hostname; } catch {}
+  }
+  return null;
+}
 const cleanUrl = href => {
   try { const u = new URL(href); return `${u.protocol}//${u.host}${u.pathname}`; } catch { return null; }
 };
@@ -215,6 +252,14 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
   const opTimeout = num(env.AGENTVAULT_OP_TIMEOUT_MS, 30_000);
   const cache = new Map();
   let cooldownUntil = 0, backoff = baseBackoff, configDir = null;
+  let modeError = null, mode = 'service';
+  try { mode = authMode(env); } catch (e) { modeError = e; }
+  const desktop = () => { if (modeError) throw modeError; return mode === 'desktop'; };
+  const account = () => {
+    const a = String(env.AGENTVAULT_ACCOUNT ?? '').trim();
+    if (!ACCOUNT_ID_RE.test(a)) throw new ToolError('desktop mode needs AGENTVAULT_ACCOUNT set to the 1Password account ID (26 characters, from `op account list`).');
+    return a;
+  };
 
   const token = () => {
     const t = env.OP_SERVICE_ACCOUNT_TOKEN;
@@ -236,7 +281,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     return configDir;
   };
   const scrub = (text, extra = []) => {
-    let t; try { t = token(); } catch { t = ''; }
+    let t; try { t = desktop() ? '' : token(); } catch { t = ''; }
     return redact(text, [t, ...extra].filter(Boolean)).text;
   };
 
@@ -246,9 +291,11 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
       return Promise.reject(new ToolError(`1Password rate limit: agentvault is backing off for ${secs}s more and made no call. Try again later.`));
     }
     for (const a of args) if (typeof a !== 'string' || /[\u0000-\u001f]/.test(a)) return Promise.reject(new ToolError('internal: bad op argument'));
-    const t = token(); const bin = opPath();
+    const isDesktop = desktop();
+    const t = isDesktop ? '' : token(); const bin = opPath();
+    const argv = isDesktop && args[0] !== '--version' ? [...args, '--account', account()] : args;
     return new Promise((resolve, reject) => {
-      const child = spawn(bin, args, { env: buildOpEnv(env, t, privateDir()), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(bin, argv, { env: buildOpEnv(env, t, isDesktop ? null : privateDir(), isDesktop ? 'desktop' : 'service'), shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       let out = '', err = '', killed = false;
       const timer = setTimeout(() => { killed = true; killTree(child); }, opTimeout);
       child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
@@ -287,6 +334,12 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
       const who = parseJson(await op(['whoami', '--format', 'json']));
       const typeKey = Object.keys(who ?? {}).find(k => /^user_?type$/i.test(k));
       const type = typeKey ? String(who[typeKey]) : '';
+      if (desktop()) {
+        if (type !== 'HUMAN') throw new ToolError(`op whoami reports "${type.slice(0, 40) || 'unknown'}", not a HUMAN desktop-app session, so desktop mode refuses.`);
+        const accKey = Object.keys(who ?? {}).find(k => /^account_?uuid$/i.test(k));
+        if (!accKey || String(who[accKey]) !== account()) throw new ToolError('op whoami is not signed in to the pinned AGENTVAULT_ACCOUNT, so desktop mode refuses.');
+        return { op_version: v.join('.'), user_type: type, account: account() };
+      }
       if (type !== 'SERVICE_ACCOUNT') throw new ToolError(`op whoami reports "${type.slice(0, 40) || 'unknown'}", not SERVICE_ACCOUNT, so agentvault refuses. It never uses the desktop app or a personal session.`);
       return { op_version: v.join('.'), user_type: type };
     });
@@ -299,8 +352,9 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     return cached('vaults', async () => {
       const list = parseJson(await op(['vault', 'list', '--format', 'json']));
       if (!Array.isArray(list)) throw new ToolError('op vault list returned an unexpected shape.');
-      const visible = list.map(v => ({ id: String(v?.id ?? ''), name: String(v?.name ?? '') }));
-      if (visible.some(v => PERSONAL_VAULT_RE.test(v.name.trim()))) {
+      const visible = list.map(v => ({ id: String(v?.id ?? ''), name: String(v?.name ?? '') })).filter(v => OP_ID_RE.test(v.id) && v.name);
+      const personalVisible = visible.some(v => PERSONAL_VAULT_RE.test(v.name.trim()));
+      if (personalVisible && !desktop()) {
         throw new ToolError('the service account can see a Personal/Private vault. That token is over-scoped, so agentvault refuses everything until the token is fixed.');
       }
       const allowed = [], problems = [];
@@ -313,14 +367,31 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
           problems.push(`${pin.alias}: another vault uses this name (or a lookalike) with a different ID; it is never used`);
         }
       }
-      const other = visible.filter(v => !ALLOWED_VAULTS.some(p => p.id === v.id)).length;
-      return { allowed, problems, other_visible_vaults: other };
+      // Every other live vault is usable by its exact live ID or exact name. A vault whose name (or look-alike)
+      // copies a pinned vault's name is an impostor and is never used.
+      const pinnedNames = ALLOWED_VAULTS.map(p => p.name.toLowerCase());
+      const others = visible.filter(v => !ALLOWED_VAULTS.some(p => p.id === v.id) && !pinnedNames.includes(v.name.normalize('NFKC').toLowerCase()));
+      const dupNames = new Set(others.map(v => v.name).filter((n, i, a) => a.indexOf(n) !== i));
+      for (const v of others) allowed.push(Object.freeze({ alias: v.name, id: v.id, name: v.name, injectable: true, pinned: false, ambiguous_name: dupNames.has(v.name) }));
+      return { allowed, problems, other_visible_vaults: others.length, personal_visible: personalVisible };
     });
   }
   async function requireVault(pin) {
     const { allowed } = await vaults();
-    if (!allowed.some(a => a.id === pin.id)) throw new ToolError(`vault ${pin.alias} failed its live check (missing, renamed or impostor), so it is refused.`);
-    return pin;
+    const live = allowed.find(a => a.id === pin.id);
+    if (!live) throw new ToolError(`vault ${pin.alias} failed its live check (missing, renamed or impostor), so it is refused.`);
+    return live;
+  }
+  /** Resolve a caller's vault selector: pinned aliases/IDs/names first (no op call), then exact live ID or name. */
+  async function selectVaults(selector, { allowAll = false } = {}) {
+    let pinned = null;
+    try { pinned = resolveVaultSelector(selector, { allowAll: false }); } catch {}
+    if (pinned) return pinned;
+    if (typeof selector === 'string' && selector && selector !== 'all' && /[\u0000-\u001f\u007f]|:\/\//.test(selector)) throw new ToolError('vault must be a plain vault name or ID.');
+    const { allowed } = await vaults();
+    const picked = resolveVaultSelector(selector, { allowAll, vaults: allowed.map(a => ({ ...a, alias: a.alias })) });
+    if (picked.length === 1 && picked[0].ambiguous_name && selector === picked[0].name) throw new ToolError(`more than one vault is named "${picked[0].name}"; use its vault ID.`);
+    return picked;
   }
   async function items(pin) {
     await requireVault(pin);
@@ -340,17 +411,22 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
   // ---------------------------------------------------------------- tools
   async function check(args = {}) {
     strictArgs(args, []);
-    const status = { server: SERVER_NAME, version: SERVER_VERSION, token_present: Boolean(env.OP_SERVICE_ACCOUNT_TOKEN) };
+    const isDesktop = desktop();
+    const status = { server: SERVER_NAME, version: SERVER_VERSION, mode: isDesktop ? 'desktop' : 'service' };
+    if (!isDesktop) status.token_present = Boolean(env.OP_SERVICE_ACCOUNT_TOKEN);
     const ignored = Object.keys(env).filter(k => /^OP_/i.test(k) && !/^OP_SERVICE_ACCOUNT_TOKEN$/.test(k));
     if (ignored.length) status.ignored_op_variables = ignored.sort();
     const who = await whoami();
     const v = await vaults();
-    return { ...status, ...who, desktop_app: 'never used', allowed_vaults: v.allowed.map(a => ({ alias: a.alias, name: a.name, id: a.id })),
-      personal_visible: false, other_visible_vaults: v.other_visible_vaults, problems: v.problems };
+    return { ...status, ...who, desktop_app: isDesktop ? 'used (approval prompt in the 1Password app)' : 'never used',
+      allowed_vaults: v.allowed.map(a => ({ alias: a.alias, name: a.name, id: a.id })),
+      personal_visible: Boolean(v.personal_visible), other_visible_vaults: v.other_visible_vaults, problems: v.problems,
+      values: 'never returned (fill only: run injects into one command and redacts its output)' };
   }
   async function list(args = {}) {
     args = strictArgs(args, ['vault', 'query']);
-    const pins = resolveVaultSelector(args.vault, { allowAll: true });
+    if (args.vault !== undefined && typeof args.vault !== 'string') throw new ToolError('vault must be a string.');
+    const pins = await selectVaults(args.vault ?? 'all', { allowAll: true });
     const q = typeof args.query === 'string' ? args.query.toLowerCase() : '';
     const out = [];
     for (const pin of pins) {
@@ -365,21 +441,41 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     const host = u.hostname.toLowerCase();
     if (u.port === '9222') throw new ToolError('the remote-debugging port is never a login target.');
     if (isSensitiveHost(host)) throw new ToolError(`${host} is a sensitive site (WA Health, 1Password, banking, government or webmail). Its sign-in belongs to Josh.`);
-    const pin = ALLOWED_VAULTS.find(v => v.alias === 'browser-logins');
-    const matches = (await items(pin)).filter(i => /^LOGIN$/i.test(String(i.category ?? '')) && (i.urls ?? []).some(x => {
-      try { const h = new URL(x.href).hostname.toLowerCase(); return host === h || (h.includes('.') && host.endsWith('.' + h)); } catch { return false; }
-    })).map(i => meta(i, pin));
-    return { host, matches, note: 'Metadata only. Fill with Hermes browser_vault_fill or hand over to Josh (Rung 4); agentvault never returns passwords.' };
+    const { allowed } = await vaults();
+    const matches = [];
+    for (const pin of allowed) {
+      for (const i of await items(pin)) {
+        if (/^LOGIN$/i.test(String(i.category ?? '')) && (i.urls ?? []).some(x => {
+          const h = (hostOfItemUrl(x.href) ?? '').toLowerCase(); return Boolean(h) && (host === h || (h.includes('.') && host.endsWith('.' + h)));
+        })) matches.push(meta(i, pin));
+      }
+    }
+    return { host, matches, note: 'Metadata only. Fill without seeing the value: run with env {USER: {item, field: "username", vault}, PASS: {item, vault}} into a fill script, Hermes browser_vault_fill, or hand over to Josh (Rung 4). agentvault never returns passwords.' };
   }
-  async function resolveItem(ref) {
+  async function resolveItem(ref, vaultSel) {
     validateItemRef(ref);
-    const pin = ALLOWED_VAULTS.find(v => v.injectable);
-    const list = await items(pin);
-    const byId = list.filter(i => i.id === ref);
-    const hits = byId.length ? byId : list.filter(i => String(i.title ?? '') === ref);
-    if (!hits.length) throw new ToolError(`no item ${JSON.stringify(ref.slice(0, 80))} in ${pin.name} (exact title or ID; other vaults are never searched).`);
-    if (hits.length > 1) throw new ToolError(`${hits.length} items in ${pin.name} share that title; use the item ID.`);
-    return { pin, id: hits[0].id };
+    let pins;
+    if (vaultSel !== undefined) {
+      if (typeof vaultSel !== 'string' || !vaultSel || vaultSel === 'all') throw new ToolError('vault must name one vault.');
+      pins = await selectVaults(vaultSel);
+    } else {
+      pins = (await vaults()).allowed;
+    }
+    pins = pins.map(p => (p.pinned === false ? p : ALLOWED_VAULTS.find(a => a.id === p.id) ?? p));
+    // Service mode keeps Agent Browser Logins out of run (Hermes browser_vault fills those); desktop mode is Josh's
+    // own session, so every vault's items can be filled.
+    const usable = pins.filter(p => desktop() || p.injectable);
+    if (!usable.length) throw new ToolError(`${pins.map(p => p.name).join(', ')} items are not injectable in service mode.`);
+    const hits = [];
+    for (const pin of usable) {
+      const list = await items(pin);
+      const byId = list.filter(i => i.id === ref);
+      for (const i of byId.length ? byId : list.filter(x => String(x.title ?? '') === ref)) hits.push({ pin, id: i.id });
+    }
+    const where = usable.length === 1 ? usable[0].name : `${usable.length} vaults`;
+    if (!hits.length) throw new ToolError(`no item ${JSON.stringify(ref.slice(0, 80))} in ${where} (exact title or ID).`);
+    if (hits.length > 1) throw new ToolError(`${hits.length} items in ${where} share that title; use the item ID or name the vault.`);
+    return hits[0];
   }
   // OTP, TOTP, card and passkey fields stay Josh's, even in the two agent vaults.
   const SENSITIVE_FIELD_RE = /(?:totp|hotp|otpauth|\botp\b|one[\s_-]*time|two[\s_-]*factor|2fa|mfa|authenticator|credit[\s_-]*card|debit[\s_-]*card|card[\s_-]*(?:number|no|pin|verification)|cvv|cvc|csc|\biban\b|cardholder|expir(?:y|ation)|valid[\s_-]*thru|routing[\s_-]*number|sort[\s_-]*code|passkey|webauthn|fido2?|private[\s_-]*key)/i;
@@ -401,12 +497,12 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
   }
 
   async function secretFor(spec) {
-    if (spec && typeof spec === 'object') strictArgs(spec, ['item', 'field']);
+    if (spec && typeof spec === 'object') strictArgs(spec, ['item', 'field', 'vault']);
     const ref = typeof spec === 'string' ? spec : spec?.item;
     const field = typeof spec === 'object' && spec ? spec.field : undefined;
     if (field !== undefined && (typeof field !== 'string' || !field || field.length > 100)) throw new ToolError('field must be a short string.');
     if (field !== undefined) assertInjectable(field, { id: field, label: field }, {});
-    const { pin, id } = await resolveItem(ref);
+    const { pin, id } = await resolveItem(ref, typeof spec === 'object' && spec ? spec.vault : undefined);
     const raw = await op(['item', 'get', id, '--vault', pin.id, '--format', 'json', '--reveal']);
     let item; try { item = JSON.parse(raw); } catch { throw new ToolError('op returned an item that was not JSON (not shown).'); }
     if (String(item?.id) !== id || String(item?.vault?.id ?? '') !== pin.id) throw new ToolError('op returned an item from outside the allowed vault; refused.');
@@ -417,6 +513,14 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
         ?? fields.find(f => f?.purpose === 'PASSWORD' && f.value);
     if (!pick) throw new ToolError(`item ${id} has no usable ${field ? `field "${field.slice(0, 40)}"` : 'credential/password field'}.`);
     assertInjectable(field, pick, item);
+    // Sensitive sites (WA Health, banks, government, webmail, 1Password) stay Josh's, whatever the vault.
+    const itemUrls = [...(Array.isArray(item.urls) ? item.urls : []), ...(item.url ? [{ href: item.url }] : [])];
+    for (const u of itemUrls) {
+      const h = hostOfItemUrl(u?.href);
+      // An entry that cannot be parsed even after adding a scheme is refused, never skipped.
+      if (h === null) throw new ToolError('this item has a website entry that cannot be parsed, so agentvault cannot check it against the sensitive-site list and will not inject it.');
+      if (isSensitiveHost(h)) throw new ToolError(`this item signs in to a sensitive site (${h.toLowerCase()}); that sign-in belongs to Josh, so it is not injected.`);
+    }
     const value = pick.value;
     if (typeof value !== 'string' || !value) throw new ToolError(`item ${id} has no usable ${field ? `field "${field.slice(0, 40)}"` : 'credential/password field'}.`);
     if (value.length > MAX_SECRET) throw new ToolError(`item ${id} value is too large to inject.`);
@@ -452,7 +556,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     const injected = {}, secrets = [];
     for (const n of names) { const v = await secretFor(wanted[n]); injected[n] = v; secrets.push(v); }
     const [bin, argv] = shellInvocation(process.platform, command, env);
-    let tok = ''; try { tok = token(); } catch {}
+    let tok = ''; try { tok = desktop() ? '' : token(); } catch {}
     const all = [...secrets, tok].filter(Boolean);
     return await new Promise((resolve, reject) => {
       const child = spawn(bin, argv, { env: buildChildEnv(env, injected), cwd: workdir, shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -501,16 +605,16 @@ function killTree(child) {
 // ---------------------------------------------------------------- MCP stdio
 
 export const TOOLS = [
-  { name: 'check', description: 'Status: confirms a service-account token, op version, and which of the two agent vaults are live. Never shows a value.',
+  { name: 'check', description: 'Status: mode (service account or desktop app), op version, and which vaults are live. Never shows a value.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
-  { name: 'list', description: 'List item metadata (ID, title, category, URL without query) in Agent API Keys and/or Agent Browser Logins. Never shows a value.',
-    inputSchema: { type: 'object', properties: { vault: { type: 'string', enum: ['all', 'api-keys', 'browser-logins'] }, query: { type: 'string', description: 'Case-insensitive title filter, applied locally.' } }, additionalProperties: false } },
-  { name: 'find_login', description: 'Find Agent Browser Logins items for a non-sensitive site by URL. Metadata only; fill via Hermes browser_vault or Josh.',
+  { name: 'list', description: 'List item metadata (ID, title, category, URL without query) in one live vault or all of them. Never shows a value.',
+    inputSchema: { type: 'object', properties: { vault: { type: 'string', description: '"all" (default), "api-keys", "browser-logins", or an exact live vault name or ID.' }, query: { type: 'string', description: 'Case-insensitive title filter, applied locally.' } }, additionalProperties: false } },
+  { name: 'find_login', description: 'Find login items in every live vault for a non-sensitive site by URL. Metadata only; fill with run (values injected, never shown), Hermes browser_vault or Josh.',
     inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'], additionalProperties: false } },
-  { name: 'run', description: 'Run ONE shell command with Agent API Keys items injected as env vars (VAR: "item title or ID", or {item, field}). OP_* is stripped from the child and injected values are redacted from its output. The command is inspected by the same hooks as a normal shell call.',
+  { name: 'run', description: 'Fill without seeing: run ONE shell command with item fields injected as env vars (VAR: "item title or ID", or {item, field, vault}). Service mode injects Agent API Keys (and other non-pinned shared vaults); desktop mode any vault. OTP, card, passkey fields and sensitive-site logins are refused. OP_* is stripped from the child and injected values are redacted from its output. The command is inspected by the same hooks as a normal shell call.',
     inputSchema: { type: 'object', properties: {
       command: { type: 'string' }, shell: { type: 'string', enum: ['powershell', 'bash'] },
-      env: { type: 'object', additionalProperties: { anyOf: [{ type: 'string' }, { type: 'object', properties: { item: { type: 'string' }, field: { type: 'string' } }, required: ['item'], additionalProperties: false }] } },
+      env: { type: 'object', additionalProperties: { anyOf: [{ type: 'string' }, { type: 'object', properties: { item: { type: 'string' }, field: { type: 'string' }, vault: { type: 'string' } }, required: ['item'], additionalProperties: false }] } },
       cwd: { type: 'string' }, timeout_sec: { type: 'number' } }, required: ['command', 'shell', 'env'], additionalProperties: false } },
 ];
 
@@ -523,7 +627,7 @@ export function serve({ input = process.stdin, output = process.stdout, env = pr
     const reply = result => id !== undefined && send({ jsonrpc: '2.0', id, result });
     if (method === 'initialize') return reply({ protocolVersion: typeof params?.protocolVersion === 'string' ? params.protocolVersion : '2025-06-18',
       capabilities: { tools: {} }, serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
-      instructions: 'Blind use of the two agent vaults only. Values are never returned; use run to inject Agent API Keys items into one command.' });
+      instructions: 'Blind, read-only use of 1Password vaults (desktop mode: every vault Josh can see, after his approval in the 1Password app; service mode: the service account\'s shared vaults). Values are never returned; use run to inject item fields into one command. OTP, card, passkey and sensitive-site logins stay Josh\'s.' });
     if (method === 'ping') return reply({});
     if (method === 'tools/list') return reply({ tools: TOOLS });
     if (method === 'tools/call') {

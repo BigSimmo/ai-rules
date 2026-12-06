@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ALLOWED_VAULTS, buildChildEnv, buildOpEnv, createVault, redact, resolveVaultSelector, validateEnvName, validateItemRef,
-  opVersionAllowed, parseOpVersion, TOOLS, shellInvocation, strictArgs,
+  opVersionAllowed, parseOpVersion, TOOLS, shellInvocation, strictArgs, hostOfItemUrl,
 } from './agentvault-mcp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -219,7 +219,7 @@ test('a visible Personal vault stops everything (over-scoped token)', { skip: !p
   assert.ok(!m.calls().some(c => c.argv[0] === 'item'));
 });
 
-test('other visible vaults are never used; renamed and impostor vaults are refused', { skip: !posix }, async () => {
+test('other visible vaults are usable by exact name or ID; renamed and impostor vaults are refused', { skip: !posix }, async () => {
   // Renamed: the pinned ID now carries another name.
   let sc = baseScenario(); sc.vaults[0].name = 'Renamed Keys';
   let { v } = vaultWith(sc);
@@ -232,13 +232,21 @@ test('other visible vaults are never used; renamed and impostor vaults are refus
   await refuses(v.list({ vault: 'browser-logins' }), /failed its live check/);
   const problems = (await v.check()).problems.join(' ');
   assert.match(problems, /api-keys: another vault uses this name/);
-  // Extra vault that the token can see: counted, never listed.
+  // Extra shared vault the token can see (Josh's decision 7 Dec 2026): usable by exact live name or ID only.
   sc = baseScenario(); sc.vaults.push({ id: id('e'), name: 'Team Stuff' });
+  sc.items[id('e')] = [{ id: id('t'), title: 'Team login', category: 'LOGIN', vault: { id: id('e') } }];
   const w = vaultWith(sc);
   assert.equal((await w.v.check()).other_visible_vaults, 1);
   const all = await w.v.list({ vault: 'all' });
-  assert.ok(all.items.every(i => [API.name, WEB.name].includes(i.vault)));
-  assert.ok(!w.m.calls().some(c => c.argv.includes(id('e'))), 'never queried the extra vault');
+  assert.ok(all.items.some(i => i.vault === 'Team Stuff'));
+  assert.equal((await w.v.list({ vault: 'Team Stuff' })).count, 1);
+  assert.equal((await w.v.list({ vault: id('e') })).count, 1);
+  for (const bad of ['team stuff', 'Team Stuff ', 'Personal', 'op://Team Stuff', PERSONAL_ID]) await refuses(w.v.list({ vault: bad }), /allowlist|plain vault/);
+  // A non-pinned vault that copies a pinned name is an impostor: never usable.
+  sc = baseScenario(); sc.vaults.push({ id: id('f'), name: 'agent api keys' });
+  const x = vaultWith(sc);
+  await refuses(x.v.list({ vault: 'agent api keys' }), /allowlist/);
+  assert.ok(!x.m.calls().some(c => c.argv.includes(id('f'))), 'never queried the impostor vault');
 });
 
 test('list: metadata only, pinned vault IDs on the op command line, foreign items dropped, URL query stripped', { skip: !posix }, async () => {
@@ -389,7 +397,8 @@ test('unknown arguments are refused, so no second command field rides along', { 
   assert.throws(() => strictArgs({ command: 'x', script: 'y' }, ['command']), /unknown argument/);
   const { v } = vaultWith();
   await refuses(v.run({ shell: 'bash', command: 'true', env: { K: 'OpenAI key' }, CommandLine: 'rm -rf /' }), /unknown argument/);
-  await refuses(v.run({ shell: 'bash', command: 'true', env: { K: { item: 'OpenAI key', vault: 'Personal' } } }), /unknown argument/);
+  await refuses(v.run({ shell: 'bash', command: 'true', env: { K: { item: 'OpenAI key', vault: 'Personal' } } }), /allowlist/);
+  await refuses(v.run({ shell: 'bash', command: 'true', env: { K: { item: 'OpenAI key', vaultId: 'Personal' } } }), /unknown argument/);
   await refuses(v.list({ vault: 'all', vault_id: PERSONAL_ID }), /unknown argument/);
   await refuses(v.find_login({ url: 'https://example.com', vault: 'Personal' }), /unknown argument/);
   await refuses(v.check({ verbose: true }), /unknown argument/);
@@ -465,4 +474,108 @@ test('run: OTP, TOTP, card and passkey fields are refused; an ordinary credentia
   assert.equal(r.exit_code, 0, r.stderr);
   assert.match(r.stdout, /raw=\[REDACTED\]/);
   assert.ok(!r.stdout.includes(SECRET) && !r.stdout.includes('AB2DEFGH23JKLMN2'));
+});
+
+// ------------------------------------------------------------ desktop mode (Josh's decision 7 Dec 2026)
+
+const ACCOUNT = 'TESTACCOUNTID0000000000000';
+const PERSONAL_ITEM_SECRET = 'personal-synthetic-password-value';
+function desktopScenario() {
+  const sc = baseScenario();
+  sc.whoami = { url: 'https://my.1password.com/', user_type: 'HUMAN', account_uuid: ACCOUNT };
+  sc.vaults.push({ id: PERSONAL_ID, name: 'Personal' });
+  sc.items[PERSONAL_ID] = [
+    { id: id('q'), title: 'Forum login', category: 'LOGIN', vault: { id: PERSONAL_ID }, urls: [{ href: 'https://forum.example.org/login' }] },
+    { id: id('r'), title: 'Bank login', category: 'LOGIN', vault: { id: PERSONAL_ID }, urls: [{ href: 'https://www.commbank.com.au/' }] },
+  ];
+  sc.details[id('q')] = { id: id('q'), category: 'LOGIN', vault: { id: PERSONAL_ID }, urls: [{ href: 'https://forum.example.org/login' }], fields: [
+    { id: 'username', label: 'username', purpose: 'USERNAME', value: 'josh-forum-user' },
+    { id: 'password', label: 'password', purpose: 'PASSWORD', type: 'CONCEALED', value: PERSONAL_ITEM_SECRET },
+    { id: 'totp', label: 'one-time password', type: 'OTP', value: 'AB2DEFGH23JKLMN2' },
+  ] };
+  sc.details[id('r')] = { id: id('r'), category: 'LOGIN', vault: { id: PERSONAL_ID }, urls: [{ href: 'https://www.commbank.com.au/' }], fields: [
+    { id: 'password', label: 'password', purpose: 'PASSWORD', type: 'CONCEALED', value: PERSONAL_ITEM_SECRET },
+  ] };
+  return sc;
+}
+function desktopVault(sc = desktopScenario(), extra = {}) {
+  const m = mockOp(sc);
+  const env = { PATH: process.env.PATH, HOME: '/home/josh', AGENTVAULT_AUTH: 'desktop', AGENTVAULT_ACCOUNT: ACCOUNT, AGENTVAULT_OP_PATH: m.bin, ...extra };
+  return { v: createVault({ env }), m, env };
+}
+
+test('desktop op env: Josh profile kept, desktop app on, no token and no inherited OP_*', () => {
+  const env = buildOpEnv({ PATH: '/bin', HOME: '/home/josh', OP_SERVICE_ACCOUNT_TOKEN: 'ops_x', OP_SESSION_a: 's', SECRET_THING: 'n' }, '', null, 'desktop');
+  assert.equal(env.HOME, '/home/josh');
+  assert.equal(env.OP_LOAD_DESKTOP_APP_SETTINGS, 'true');
+  for (const k of ['OP_SERVICE_ACCOUNT_TOKEN', 'OP_SESSION_a', 'OP_CONFIG_DIR', 'SECRET_THING']) assert.equal(env[k], undefined, k);
+});
+
+test('desktop mode: needs a pinned account, a HUMAN session on that account, and a known mode', { skip: !posix }, async () => {
+  await refuses(desktopVault(undefined, { AGENTVAULT_ACCOUNT: '' }).v.check(), /AGENTVAULT_ACCOUNT/);
+  const sa = desktopScenario(); sa.whoami = { user_type: 'SERVICE_ACCOUNT' };
+  await refuses(desktopVault(sa).v.check(), /HUMAN/);
+  const other = desktopScenario(); other.whoami.account_uuid = 'OTHERACCOUNT00000000000000';
+  await refuses(desktopVault(other).v.check(), /pinned AGENTVAULT_ACCOUNT/);
+  await refuses(desktopVault(undefined, { AGENTVAULT_AUTH: 'browser' }).v.check(), /AGENTVAULT_AUTH/);
+  const { v, m } = desktopVault();
+  const status = await v.check();
+  assert.equal(status.mode, 'desktop');
+  assert.equal(status.personal_visible, true);
+  assert.ok(status.allowed_vaults.some(a => a.name === 'Personal'));
+  for (const c of m.calls().filter(c => c.argv[0] !== '--version')) {
+    assert.deepEqual(c.argv.slice(-2), ['--account', ACCOUNT]);
+    assert.equal(c.env.OP_SERVICE_ACCOUNT_TOKEN, undefined);
+    assert.equal(c.env.OP_LOAD_DESKTOP_APP_SETTINGS, 'true');
+  }
+});
+
+test('desktop mode: lists every vault incl. Personal as metadata, and fills a Personal login without returning it', { skip: !posix }, async () => {
+  const { v } = desktopVault();
+  const listed = await v.list({ vault: 'Personal' });
+  assert.equal(listed.count, 2);
+  assert.ok(!JSON.stringify(listed).includes(PERSONAL_ITEM_SECRET));
+  const found = await v.find_login({ url: 'https://forum.example.org/' });
+  assert.equal(found.matches.length, 1);
+  assert.ok(!JSON.stringify(found).includes(PERSONAL_ITEM_SECRET));
+  const r = await v.run({ shell: 'bash', command: 'test "$P" = "' + PERSONAL_ITEM_SECRET + '" && echo filled-ok; echo "$P"; echo "$U"',
+    env: { P: { item: 'Forum login', vault: 'Personal' }, U: { item: 'Forum login', field: 'username', vault: 'Personal' } } });
+  assert.equal(r.exit_code, 0);
+  assert.match(r.stdout, /filled-ok/);
+  assert.ok(!r.stdout.includes(PERSONAL_ITEM_SECRET) && !r.stdout.includes('josh-forum-user'), 'values redacted');
+});
+
+test('desktop mode keeps OTP, sensitive-site and op-secret refusals', { skip: !posix }, async () => {
+  const { v } = desktopVault();
+  await refuses(v.run({ shell: 'bash', command: 'true', env: { K: { item: 'Forum login', field: 'totp', vault: 'Personal' } } }), /OTP|Josh/);
+  await refuses(v.run({ shell: 'bash', command: 'true', env: { K: { item: 'Bank login', vault: 'Personal' } } }), /sensitive site/);
+  await refuses(v.run({ shell: 'bash', command: 'op read op://Personal/x/y', env: { K: { item: 'Forum login', vault: 'Personal' } } }), /op secret/);
+  await refuses(v.find_login({ url: 'https://www.commbank.com.au/' }), /sensitive/);
+  assert.deepEqual(TOOLS.map(t => t.name), ['check', 'list', 'find_login', 'run'], 'still no write tool');
+});
+
+test('scheme-less and odd item URLs cannot slip past the sensitive-site check', { skip: !posix }, async () => {
+  assert.equal(hostOfItemUrl('www.commbank.com.au'), 'www.commbank.com.au');
+  assert.equal(hostOfItemUrl('//example.com/x'), 'example.com');
+  assert.equal(hostOfItemUrl('https://example.com/a?b#c'), 'example.com');
+  for (const bad of ['', '   ', 'http://', 'ftp://example.com', 'javascript:alert(1)']) assert.equal(hostOfItemUrl(bad), null, bad);
+  const sc = desktopScenario();
+  sc.items[PERSONAL_ID].push({ id: id('s'), title: 'Schemeless bank', category: 'LOGIN', vault: { id: PERSONAL_ID }, urls: [{ href: 'www.commbank.com.au' }] },
+    { id: id('u'), title: 'Unparseable url', category: 'LOGIN', vault: { id: PERSONAL_ID }, urls: [{ href: 'http://' }] });
+  for (const k of ['s', 'u']) sc.details[id(k)] = { id: id(k), category: 'LOGIN', vault: { id: PERSONAL_ID }, urls: sc.items[PERSONAL_ID].find(i => i.id === id(k)).urls,
+    fields: [{ id: 'password', label: 'password', purpose: 'PASSWORD', type: 'CONCEALED', value: PERSONAL_ITEM_SECRET }] };
+  const { v } = desktopVault(sc);
+  await refuses(v.run({ shell: 'bash', command: 'true', env: { K: { item: 'Schemeless bank', vault: 'Personal' } } }), /sensitive site/);
+  await refuses(v.run({ shell: 'bash', command: 'true', env: { K: { item: 'Unparseable url', vault: 'Personal' } } }), /cannot be parsed/);
+});
+
+test('service mode: an ordinary vault named "Shared" is usable; Personal/Private/Employee still stop everything', { skip: !posix }, async () => {
+  const sc = baseScenario(); sc.vaults.push({ id: id('h'), name: 'Shared' }); sc.items[id('h')] = [];
+  const { v } = vaultWith(sc);
+  assert.equal((await v.check()).other_visible_vaults, 1);
+  assert.equal((await v.list({ vault: 'Shared' })).count, 0);
+  for (const name of ['Personal', 'Private', 'Employee']) {
+    const bad = baseScenario(); bad.vaults.push({ id: id('z'), name });
+    await refuses(vaultWith(bad).v.check(), /Personal\/Private vault/);
+  }
 });
