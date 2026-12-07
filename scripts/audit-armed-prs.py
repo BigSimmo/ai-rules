@@ -32,6 +32,7 @@ DEFAULT_REPOS: tuple[tuple[str, str], ...] = (
 )
 
 GH_FIELDS = "number,title,url,headRefName,isDraft,author,autoMergeRequest,statusCheckRollup"
+PR_LIST_LIMIT = 1000
 FAILING_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "CANCELLED"}
 FAILING_STATES = {"FAILURE", "ERROR"}
 
@@ -102,7 +103,7 @@ def audit_repos(
             "--state",
             "open",
             "--limit",
-            "100",
+            str(PR_LIST_LIMIT),
             "--json",
             GH_FIELDS,
         ]
@@ -113,7 +114,8 @@ def audit_repos(
             continue
 
         if proc.returncode != 0:
-            err = (proc.stderr or proc.stdout or f"gh exited {proc.returncode}").strip().splitlines()[0]
+            raw_err = (proc.stderr or proc.stdout or "").strip()
+            err = raw_err.splitlines()[0] if raw_err else f"gh exited {proc.returncode}"
             summaries.append(RepoSummary(repo=repo, policy=policy, open_count=0, failing_count=0, armed_count=0, error=err))
             continue
 
@@ -122,6 +124,12 @@ def audit_repos(
         except json.JSONDecodeError as exc:
             summaries.append(RepoSummary(repo=repo, policy=policy, open_count=0, failing_count=0, armed_count=0, error=f"invalid JSON: {exc}"))
             continue
+
+        truncated_err = (
+            f"incomplete audit: returned {len(prs)} open PRs matching limit {PR_LIST_LIMIT}"
+            if len(prs) >= PR_LIST_LIMIT
+            else None
+        )
 
         open_count = len(prs)
         failing_count = 0
@@ -164,6 +172,7 @@ def audit_repos(
                 open_count=open_count,
                 failing_count=failing_count,
                 armed_count=armed_count,
+                error=truncated_err,
             )
         )
 
@@ -240,8 +249,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         print(format_human(report))
 
-    if args.fail_on_armed and report["armed_count"] > 0:
+    has_errors = bool(report["errors"])
+    has_armed = bool(args.fail_on_armed and report["armed_count"] > 0)
+    if has_errors and has_armed:
+        return 3
+    if has_armed:
         return 2
+    if has_errors:
+        return 1
     return 0
 
 

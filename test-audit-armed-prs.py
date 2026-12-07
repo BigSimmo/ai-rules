@@ -146,6 +146,33 @@ class AuditArmedPRsTests(unittest.TestCase):
         parsed = json.loads(buf.getvalue())
         self.assertEqual(parsed["armed_count"], 1)
 
+    def test_scan_error_and_whitespace_stderr_return_nonzero(self) -> None:
+        def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="   \n  ")
+
+        report = audit_armed_prs.audit_repos([("BigSimmo/PsychSift", "deploying")], runner=fake_runner)
+        self.assertEqual(report["errors"], ["BigSimmo/PsychSift"])
+        self.assertIn("gh exited 1", report["repos"][0]["error"])
+
+        buf = io.StringIO()
+        with mock.patch.object(audit_armed_prs, "audit_repos", return_value=report):
+            with redirect_stdout(buf):
+                rc_default = audit_armed_prs.main([])
+                rc_strict = audit_armed_prs.main(["--fail-on-armed"])
+        self.assertEqual(rc_default, 1)
+        self.assertEqual(rc_strict, 1)
+
+    def test_reports_truncation_error_when_limit_reached(self) -> None:
+        limit = audit_armed_prs.PR_LIST_LIMIT
+        fake_prs = [{"number": i, "title": f"PR {i}", "url": "", "headRefName": "b", "isDraft": False, "author": None, "autoMergeRequest": None, "statusCheckRollup": []} for i in range(limit)]
+
+        def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(fake_prs), stderr="")
+
+        report = audit_armed_prs.audit_repos([("BigSimmo/PsychSift", "deploying")], runner=fake_runner)
+        self.assertEqual(report["errors"], ["BigSimmo/PsychSift"])
+        self.assertIn("incomplete audit", report["repos"][0]["error"])
+
 
 if __name__ == "__main__":
     unittest.main()
