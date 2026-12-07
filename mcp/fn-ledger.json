@@ -1,0 +1,980 @@
+{
+  "schema_version": "1.0.0",
+  "audit_date": "2026-12-08",
+  "manifest_sha256": "c56d7d88634516f16f7fecc79c561f53d51ddabcd4d3ee7aa3a09405dbcbf0cd",
+  "publish_targets": [
+    "crosswalk",
+    "edge-hub"
+  ],
+  "keep_list_q258": [
+    "clinical-rag",
+    "outlook-local",
+    "paperclip",
+    "chrome-devtools-mcp",
+    "colab-mcp"
+  ],
+  "client_count": 8,
+  "tool_count": 31,
+  "dual_writer_alerts": [
+    {
+      "client_id": "grok",
+      "configured_writers": [
+        "mcp:supermemory",
+        "plugin:cursor-supermemory"
+      ],
+      "target_writer": "mcp:supermemory",
+      "remediation": "L7.8: remove plugin:cursor-supermemory from ~/.grok/config.toml via L1.1 manifest apply"
+    }
+  ],
+  "clients": {
+    "antigravity": {
+      "display_name": "Antigravity / Gemini",
+      "host_type": "pc",
+      "write_method": "desktop-ui-plugins-only",
+      "core_tools": [
+        "clinical-rag",
+        "colab-headless",
+        "crosswalk",
+        "edge-hub",
+        "gh-cli",
+        "hermes",
+        "notion",
+        "outlook-local",
+        "paperclip",
+        "supermemory"
+      ],
+      "on_demand_tools": [
+        "agentvault",
+        "browser-use",
+        "chrome-devtools-mcp",
+        "cloudflare",
+        "colab-mcp",
+        "composio",
+        "context7",
+        "parallel-search",
+        "playwright",
+        "railway",
+        "semgrep-deepwiki-hf",
+        "sentry",
+        "zotero"
+      ],
+      "off_tools": [
+        "figma",
+        "github-mcp-server",
+        "supabase",
+        "supermemory-docs",
+        "vercel",
+        "wispr-flow"
+      ],
+      "supermemory_writer_target": "hook:supermemory_hook.py + mcp:supermemory",
+      "supermemory_dual_writer_violation": false,
+      "keep_list_q258_coverage": {
+        "clinical-rag": "present-enabled (local :8748 shim)",
+        "outlook-local": "present-enabled (local :8742)",
+        "paperclip": "present-enabled",
+        "chrome-devtools-mcp": "on-demand (Antigravity plugin/MCP catalog; keep-list preserved)",
+        "colab-mcp": "present-enabled"
+      },
+      "pending_prune_count": 2
+    },
+    "claude_code": {
+      "display_name": "Claude Code",
+      "host_type": "pc",
+      "write_method": "manifest-generator",
+      "core_tools": [
+        "clinical-rag",
+        "colab-headless",
+        "crosswalk",
+        "edge-hub",
+        "gh-cli",
+        "hermes",
+        "notion",
+        "outlook-local",
+        "paperclip",
+        "supermemory"
+      ],
+      "on_demand_tools": [
+        "agentvault",
+        "browser-use",
+        "chrome-devtools-mcp",
+        "cloudflare",
+        "colab-mcp",
+        "composio",
+        "context7",
+        "parallel-search",
+        "playwright",
+        "railway",
+        "semgrep-deepwiki-hf",
+        "sentry",
+        "zotero"
+      ],
+      "off_tools": [
+        "figma",
+        "github-mcp-server",
+        "supabase",
+        "supermemory-docs",
+        "vercel",
+        "wispr-flow"
+      ],
+      "supermemory_writer_target": "plugin:supermemory@supermemory-plugins",
+      "supermemory_dual_writer_violation": false,
+      "keep_list_q258_coverage": {
+        "clinical-rag": "present-enabled",
+        "outlook-local": "present-enabled",
+        "paperclip": "present-enabled",
+        "chrome-devtools-mcp": "present-enabled",
+        "colab-mcp": "present-enabled"
+      },
+      "pending_prune_count": 3
+    },
+    "codex": {
+      "display_name": "Codex (CLI + Desktop)",
+      "host_type": "pc",
+      "write_method": "manifest-generator",
+      "core_tools": [
+        "clinical-rag",
+        "colab-headless",
+        "crosswalk",
+        "edge-hub",
+        "gh-cli",
+        "hermes",
+        "notion",
+        "outlook-local",
+        "paperclip",
+        "supermemory"
+      ],
+      "on_demand_tools": [
+        "agentvault",
+        "browser-use",
+        "chrome-devtools-mcp",
+        "cloudflare",
+        "colab-mcp",
+        "composio",
+        "context7",
+        "openclaw-tray",
+        "parallel-search",
+        "playwright",
+        "railway",
+        "semgrep-deepwiki-hf",
+        "sentry",
+        "zotero"
+      ],
+      "off_tools": [
+        "figma",
+        "github-mcp-server",
+        "supabase",
+        "supermemory-docs",
+        "vercel",
+        "wispr-flow"
+      ],
+      "supermemory_writer_target": "mcp:supermemory (~/.codex/supermemory/mcp-proxy.js)",
+      "supermemory_dual_writer_violation": false,
+      "keep_list_q258_coverage": {
+        "clinical-rag": "present-enabled (hub :8746)",
+        "outlook-local": "present-enabled (hub :8746)",
+        "paperclip": "present-enabled (hub :8746)",
+        "chrome-devtools-mcp": "present-on-demand (disabled until needed; Q258 preserved)",
+        "colab-mcp": "present-on-demand (disabled until needed; Q258 preserved)"
+      },
+      "pending_prune_count": 5
+    },
+    "dot": {
+      "display_name": "Dot (OpenAI Vendor Cloud + Guarded PC Link)",
+      "host_type": "vendor-cloud",
+      "write_method": "dots-mode-and-crosswalk",
+      "core_tools": [
+        "clinical-rag",
+        "crosswalk",
+        "notion",
+        "paperclip",
+        "supermemory"
+      ],
+      "on_demand_tools": [
+        "context7",
+        "outlook-local",
+        "parallel-search"
+      ],
+      "off_tools": [
+        "agentvault",
+        "edge-hub",
+        "figma",
+        "github-mcp-server",
+        "supabase",
+        "supermemory-docs",
+        "vercel",
+        "wispr-flow"
+      ],
+      "supermemory_writer_target": "mcp:supermemory (explicit namespace)",
+      "supermemory_dual_writer_violation": false,
+      "keep_list_q258_coverage": {
+        "clinical-rag": "cloud private route /rag-private/mcp (S2 L1.6 key) + S25 Crosswalk fallback",
+        "outlook-local": "read/summary via S25 Crosswalk fallback (store/send-tier filtered); PC door post-L7.0",
+        "paperclip": "openai_dot adapter (L1.11)",
+        "chrome-devtools-mcp": "pc-local-only (via L1.10 guarded PC door post-S3 if needed)",
+        "colab-mcp": "pc-local-only (N/A on vendor cloud)"
+      },
+      "pending_prune_count": 1
+    },
+    "grok": {
+      "display_name": "Grok CLI",
+      "host_type": "pc",
+      "write_method": "manifest-generator",
+      "core_tools": [
+        "clinical-rag",
+        "colab-headless",
+        "crosswalk",
+        "edge-hub",
+        "gh-cli",
+        "hermes",
+        "notion",
+        "outlook-local",
+        "paperclip",
+        "supermemory"
+      ],
+      "on_demand_tools": [
+        "agentvault",
+        "browser-use",
+        "chrome-devtools-mcp",
+        "cloudflare",
+        "colab-mcp",
+        "composio",
+        "context7",
+        "parallel-search",
+        "playwright",
+        "railway",
+        "semgrep-deepwiki-hf",
+        "sentry",
+        "zotero"
+      ],
+      "off_tools": [
+        "figma",
+        "github-mcp-server",
+        "supabase",
+        "supermemory-docs",
+        "vercel",
+        "wispr-flow"
+      ],
+      "supermemory_writer_target": "mcp:supermemory",
+      "supermemory_dual_writer_violation": true,
+      "keep_list_q258_coverage": {
+        "clinical-rag": "present-enabled (local :8748 shim)",
+        "outlook-local": "present-enabled (local :8742)",
+        "paperclip": "present-enabled",
+        "chrome-devtools-mcp": "present-enabled",
+        "colab-mcp": "present-on-demand (disabled until needed; Q258 preserved)"
+      },
+      "pending_prune_count": 3
+    },
+    "hermes_cloud": {
+      "display_name": "Hermes Cloud (Insurgent Hologram)",
+      "host_type": "cloud",
+      "write_method": "dispatch-cloud-ops",
+      "core_tools": [
+        "clinical-rag",
+        "crosswalk",
+        "edge-hub",
+        "gh-cli",
+        "hermes",
+        "notion",
+        "paperclip",
+        "supermemory",
+        "telegram"
+      ],
+      "on_demand_tools": [
+        "cloudflare",
+        "composio",
+        "context7",
+        "parallel-search",
+        "railway",
+        "semgrep-deepwiki-hf",
+        "sentry"
+      ],
+      "off_tools": [
+        "agentvault",
+        "browser-use",
+        "chrome-devtools-mcp",
+        "colab-headless",
+        "colab-mcp",
+        "figma",
+        "github-mcp-server",
+        "openclaw-tray",
+        "outlook-local",
+        "playwright",
+        "supabase",
+        "supermemory-docs",
+        "vercel",
+        "wispr-flow",
+        "zotero"
+      ],
+      "supermemory_writer_target": "native:supermemory",
+      "supermemory_dual_writer_violation": false,
+      "keep_list_q258_coverage": {
+        "clinical-rag": "cloud private route /rag-private/mcp (dedicated key at S2 L1.6)",
+        "outlook-local": "pc-local-only (mediated via PC door / Edge Hub allow-list; never direct)",
+        "paperclip": "present-enabled",
+        "chrome-devtools-mcp": "pc-local-only (N/A on cloud host)",
+        "colab-mcp": "pc-local-only (N/A on cloud host)"
+      },
+      "pending_prune_count": 0
+    },
+    "hermes_local": {
+      "display_name": "Hermes Local (PC)",
+      "host_type": "pc",
+      "write_method": "manifest-generator",
+      "core_tools": [
+        "clinical-rag",
+        "colab-headless",
+        "crosswalk",
+        "edge-hub",
+        "gh-cli",
+        "hermes",
+        "notion",
+        "outlook-local",
+        "paperclip",
+        "supermemory"
+      ],
+      "on_demand_tools": [
+        "agentvault",
+        "browser-use",
+        "chrome-devtools-mcp",
+        "cloudflare",
+        "colab-mcp",
+        "composio",
+        "context7",
+        "parallel-search",
+        "playwright",
+        "railway",
+        "semgrep-deepwiki-hf",
+        "sentry",
+        "telegram",
+        "zotero"
+      ],
+      "off_tools": [
+        "figma",
+        "github-mcp-server",
+        "supabase",
+        "supermemory-docs",
+        "vercel",
+        "wispr-flow"
+      ],
+      "supermemory_writer_target": "native:memory.provider=supermemory",
+      "supermemory_dual_writer_violation": false,
+      "keep_list_q258_coverage": {
+        "clinical-rag": "present-enabled",
+        "outlook-local": "present-enabled (hosts :8742)",
+        "paperclip": "present-enabled",
+        "chrome-devtools-mcp": "on-demand (target keep-list parity; browser-use active)",
+        "colab-mcp": "present-enabled"
+      },
+      "pending_prune_count": 1
+    },
+    "openclaw": {
+      "display_name": "OpenClaw (PC + Cloud)",
+      "host_type": "hybrid",
+      "write_method": "wait-l2-12",
+      "core_tools": [
+        "clinical-rag",
+        "crosswalk",
+        "edge-hub",
+        "notion",
+        "paperclip",
+        "supermemory"
+      ],
+      "on_demand_tools": [
+        "browser-use",
+        "composio",
+        "context7",
+        "openclaw-tray",
+        "outlook-local",
+        "parallel-search"
+      ],
+      "off_tools": [
+        "agentvault",
+        "figma",
+        "github-mcp-server",
+        "supabase",
+        "supermemory-docs",
+        "vercel",
+        "wispr-flow"
+      ],
+      "supermemory_writer_target": "mcp:supermemory",
+      "supermemory_dual_writer_violation": false,
+      "keep_list_q258_coverage": {
+        "clinical-rag": "target cloud private route /rag-private/mcp (S2 L1.6 key, post-L2-12)",
+        "outlook-local": "target via PC door / Edge Hub allow-list (L1.7/L1.8, post-L2-12)",
+        "paperclip": "target core (post-L2-12)",
+        "chrome-devtools-mcp": "pc-local BrowserNode (:8765/:18889)",
+        "colab-mcp": "pc-local-only (N/A on OpenClaw)"
+      },
+      "pending_prune_count": 1
+    }
+  },
+  "by_tool": {
+    "agentvault": {
+      "t_ref": "T11",
+      "category": "secrets-fill-only",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "core_clients": [],
+      "on_demand_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_local"
+      ],
+      "off_clients": [
+        "dot",
+        "hermes_cloud",
+        "openclaw"
+      ]
+    },
+    "browser-use": {
+      "t_ref": "T10",
+      "category": "browser",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "core_clients": [],
+      "on_demand_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_local",
+        "openclaw"
+      ],
+      "off_clients": [
+        "hermes_cloud"
+      ]
+    },
+    "chrome-devtools-mcp": {
+      "t_ref": "T22",
+      "category": "browser-dev",
+      "default_tier": "on-demand",
+      "keep_list_q258": true,
+      "host_binding": "pc-local",
+      "core_clients": [],
+      "on_demand_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_local"
+      ],
+      "off_clients": [
+        "hermes_cloud"
+      ]
+    },
+    "clinical-rag": {
+      "t_ref": "T2",
+      "category": "clinical-knowledge",
+      "default_tier": "core",
+      "keep_list_q258": true,
+      "host_binding": "hybrid",
+      "core_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "dot",
+        "grok",
+        "hermes_cloud",
+        "hermes_local",
+        "openclaw"
+      ],
+      "on_demand_clients": [],
+      "off_clients": []
+    },
+    "cloudflare": {
+      "t_ref": "L1.9-CF",
+      "category": "infra-readonly",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [],
+      "on_demand_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_cloud",
+        "hermes_local"
+      ],
+      "off_clients": []
+    },
+    "colab-headless": {
+      "t_ref": "T16",
+      "category": "compute",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "core_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_local"
+      ],
+      "on_demand_clients": [],
+      "off_clients": [
+        "hermes_cloud"
+      ]
+    },
+    "colab-mcp": {
+      "t_ref": "T17",
+      "category": "compute",
+      "default_tier": "on-demand",
+      "keep_list_q258": true,
+      "host_binding": "pc-local",
+      "core_clients": [],
+      "on_demand_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_local"
+      ],
+      "off_clients": [
+        "hermes_cloud"
+      ]
+    },
+    "composio": {
+      "t_ref": "T12",
+      "category": "integrations",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [],
+      "on_demand_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_cloud",
+        "hermes_local",
+        "openclaw"
+      ],
+      "off_clients": []
+    },
+    "context7": {
+      "t_ref": "T25",
+      "category": "docs",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [],
+      "on_demand_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "dot",
+        "grok",
+        "hermes_cloud",
+        "hermes_local",
+        "openclaw"
+      ],
+      "off_clients": []
+    },
+    "crosswalk": {
+      "t_ref": "T4",
+      "category": "coordination",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "dot",
+        "grok",
+        "hermes_cloud",
+        "hermes_local",
+        "openclaw"
+      ],
+      "on_demand_clients": [],
+      "off_clients": []
+    },
+    "edge-hub": {
+      "t_ref": "L1.8",
+      "category": "gateway",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_cloud",
+        "hermes_local",
+        "openclaw"
+      ],
+      "on_demand_clients": [],
+      "off_clients": [
+        "dot"
+      ]
+    },
+    "figma": {
+      "t_ref": "T28",
+      "category": "design",
+      "default_tier": "off",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [],
+      "on_demand_clients": [],
+      "off_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "dot",
+        "grok",
+        "hermes_cloud",
+        "hermes_local",
+        "openclaw"
+      ]
+    },
+    "gh-cli": {
+      "t_ref": "T14",
+      "category": "vcs",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "hybrid",
+      "core_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_cloud",
+        "hermes_local"
+      ],
+      "on_demand_clients": [],
+      "off_clients": []
+    },
+    "github-mcp-server": {
+      "t_ref": "T13",
+      "category": "vcs",
+      "default_tier": "off",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "core_clients": [],
+      "on_demand_clients": [],
+      "off_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "dot",
+        "grok",
+        "hermes_cloud",
+        "hermes_local",
+        "openclaw"
+      ]
+    },
+    "hermes": {
+      "t_ref": "T24",
+      "category": "coordination",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "hybrid",
+      "core_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_cloud",
+        "hermes_local"
+      ],
+      "on_demand_clients": [],
+      "off_clients": []
+    },
+    "notion": {
+      "t_ref": "T6",
+      "category": "task-ledger",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "dot",
+        "grok",
+        "hermes_cloud",
+        "hermes_local",
+        "openclaw"
+      ],
+      "on_demand_clients": [],
+      "off_clients": []
+    },
+    "openclaw-tray": {
+      "t_ref": "T32",
+      "category": "pc-control",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "core_clients": [],
+      "on_demand_clients": [
+        "codex",
+        "openclaw"
+      ],
+      "off_clients": [
+        "hermes_cloud"
+      ]
+    },
+    "outlook-local": {
+      "t_ref": "T3",
+      "category": "mail",
+      "default_tier": "core",
+      "keep_list_q258": true,
+      "host_binding": "pc-local",
+      "core_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_local"
+      ],
+      "on_demand_clients": [
+        "dot",
+        "openclaw"
+      ],
+      "off_clients": [
+        "hermes_cloud"
+      ]
+    },
+    "paperclip": {
+      "t_ref": "T7",
+      "category": "orchestration",
+      "default_tier": "core",
+      "keep_list_q258": true,
+      "host_binding": "hybrid",
+      "core_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "dot",
+        "grok",
+        "hermes_cloud",
+        "hermes_local",
+        "openclaw"
+      ],
+      "on_demand_clients": [],
+      "off_clients": []
+    },
+    "parallel-search": {
+      "t_ref": "T26",
+      "category": "web-search",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [],
+      "on_demand_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "dot",
+        "grok",
+        "hermes_cloud",
+        "hermes_local",
+        "openclaw"
+      ],
+      "off_clients": []
+    },
+    "playwright": {
+      "t_ref": "T23",
+      "category": "browser-dev",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "core_clients": [],
+      "on_demand_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_local"
+      ],
+      "off_clients": [
+        "hermes_cloud"
+      ]
+    },
+    "railway": {
+      "t_ref": "L1.9-RW",
+      "category": "infra-readonly",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [],
+      "on_demand_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_cloud",
+        "hermes_local"
+      ],
+      "off_clients": []
+    },
+    "semgrep-deepwiki-hf": {
+      "t_ref": "T27",
+      "category": "code-research",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [],
+      "on_demand_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_cloud",
+        "hermes_local"
+      ],
+      "off_clients": []
+    },
+    "sentry": {
+      "t_ref": "L1.9-SN",
+      "category": "observability-readonly",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [],
+      "on_demand_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_cloud",
+        "hermes_local"
+      ],
+      "off_clients": []
+    },
+    "supabase": {
+      "t_ref": "T19",
+      "category": "database",
+      "default_tier": "off",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [],
+      "on_demand_clients": [],
+      "off_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "dot",
+        "grok",
+        "hermes_cloud",
+        "hermes_local",
+        "openclaw"
+      ]
+    },
+    "supermemory": {
+      "t_ref": "T5",
+      "category": "memory",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "dot",
+        "grok",
+        "hermes_cloud",
+        "hermes_local",
+        "openclaw"
+      ],
+      "on_demand_clients": [],
+      "off_clients": []
+    },
+    "supermemory-docs": {
+      "t_ref": "DUP-SM",
+      "category": "docs-duplicate",
+      "default_tier": "off",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [],
+      "on_demand_clients": [],
+      "off_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "dot",
+        "grok",
+        "hermes_cloud",
+        "hermes_local",
+        "openclaw"
+      ]
+    },
+    "telegram": {
+      "t_ref": "T15",
+      "category": "messaging",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "hybrid",
+      "core_clients": [
+        "hermes_cloud"
+      ],
+      "on_demand_clients": [
+        "hermes_local"
+      ],
+      "off_clients": []
+    },
+    "vercel": {
+      "t_ref": "T29",
+      "category": "hosting",
+      "default_tier": "off",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [],
+      "on_demand_clients": [],
+      "off_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "dot",
+        "grok",
+        "hermes_cloud",
+        "hermes_local",
+        "openclaw"
+      ]
+    },
+    "wispr-flow": {
+      "t_ref": "T33",
+      "category": "dictation",
+      "default_tier": "off",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [],
+      "on_demand_clients": [],
+      "off_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "dot",
+        "grok",
+        "hermes_cloud",
+        "hermes_local",
+        "openclaw"
+      ]
+    },
+    "zotero": {
+      "t_ref": "T9",
+      "category": "research",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "core_clients": [],
+      "on_demand_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_local"
+      ],
+      "off_clients": [
+        "hermes_cloud"
+      ]
+    }
+  }
+}
