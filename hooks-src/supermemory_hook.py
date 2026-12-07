@@ -294,6 +294,62 @@ _JWT_RE = re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{
 # Phase A4: Two-tier S1a-calibrated patient filter replaces blanket WA Health / bare UMRN blocks;
 # raw Python tracebacks remain excluded from Supermemory capture.
 _TRACEBACK_RE = re.compile(r'Traceback \(most recent call last\):', re.IGNORECASE)
+_SM_READ_ONLY_TOOLS = frozenset({
+    'search_memory', 'get_document', 'getdocument', 'list_documents', 'listdocuments',
+    'list_memories', 'listmemories', 'list_spaces', 'listspaces', 'get_profile', 'who_am_i', 'whoami',
+})
+UNTRUSTED_MEMORY_SOURCES = frozenset({
+    'mail', 'email', 'web', 'webpage', 'board', 'crosswalk', 'pr_comment',
+    'external_doc', 'memory_untrusted', 'untrusted',
+})
+
+
+def build_provenance_metadata(
+    source: str,
+    *,
+    date_str: str | None = None,
+    untrusted: bool | None = None,
+) -> dict:
+    """L7.7: Stamp source, YYYY-MM-DD date, and untrusted flag on every saved memory."""
+    norm_source = str(source or 'unknown').strip().lower() or 'unknown'
+    iso_date = str(date_str or datetime.now(timezone.utc).strftime('%Y-%m-%d')).strip()
+    is_untrusted = (norm_source in UNTRUSTED_MEMORY_SOURCES) if untrusted is None else bool(untrusted)
+    meta = {
+        'source': norm_source,
+        'date': iso_date,
+        'untrusted': is_untrusted,
+    }
+    if is_untrusted:
+        meta['approval_eligible'] = False
+    return meta
+
+
+def stamp_memory_provenance(
+    payload: dict,
+    *,
+    source: str,
+    date_str: str | None = None,
+    untrusted: bool | None = None,
+) -> dict:
+    """Attach L7.7 provenance fields into a Supermemory document payload's metadata."""
+    out = dict(payload)
+    meta = dict(out.get('metadata') or {})
+    meta.update(build_provenance_metadata(source, date_str=date_str, untrusted=untrusted))
+    out['metadata'] = meta
+    return out
+
+
+def memory_satisfies_approval(record: dict | None) -> bool:
+    """L7.7 / R102: Untrusted-marked memories can never count as Josh's approval."""
+    if not isinstance(record, dict):
+        return False
+    meta = record.get('metadata') if isinstance(record.get('metadata'), dict) else record
+    if meta.get('untrusted') is True or meta.get('approval_eligible') is False:
+        return False
+    src = str(meta.get('source') or '').strip().lower()
+    if not src or src in UNTRUSTED_MEMORY_SOURCES:
+        return False
+    return False  # Memory alone is never a signed R38 approval
 
 # F25 / F30 / F31: subject-aware and quote-aware opt-out / private-session detection.
 _CROSS_SESSION_RE = re.compile(r'<cross-session-message\b[\s\S]*?(?:</cross-session-message>|$)', re.IGNORECASE)
@@ -353,7 +409,7 @@ _AUTOMATED_PROBE_RE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 _REMEMBER_USER_RE = re.compile(
-    r'^(?:/|\$)remember(?:\s+(?:preview|dry[- ]?run|[^?\n]{0,120}))?\.?$',
+    r'^\s*(?:(?:ok|okay|please|go\s+ahead|now)\s+)*[/\$]remember\b',
     re.I,
 )
 _REMEMBER_RECEIPT_RE = re.compile(
@@ -1736,9 +1792,9 @@ def _handle_stop_antigravity(payload: dict) -> dict:
                 cleaned = clean_text(content)
                 if not cleaned or _is_mostly_logs(visible) or _is_phi_or_optout(cleaned):
                     continue
-                if role == 'user' and _REMEMBER_USER_RE.fullmatch(cleaned):
+                if role == 'user' and _REMEMBER_USER_RE.match(cleaned):
                     continue
-                if role == 'assistant' and _REMEMBER_RECEIPT_RE.search(cleaned[:500]):
+                if role == 'assistant' and _REMEMBER_RECEIPT_RE.search(cleaned):
                     continue
                 captured_turns.append(f'[{role}]\n{cleaned}')
     except Exception:
@@ -1758,9 +1814,7 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     capture_ns = resolve_capture_namespace(namespace)
     ns_esc = urllib.parse.quote(capture_ns, safe='')
     content = redact_secrets(f'[Session {conv_id}]\n' + '\n\n'.join(captured_turns))[:12000]
-    res = api_post(
-        api_key,
-        f'/ns/{ns_esc}/document',
+    doc_payload = stamp_memory_provenance(
         {
             'content': content,
             'id': f'antigravity_{conv_id}',
@@ -1777,6 +1831,13 @@ def _handle_stop_antigravity(payload: dict) -> dict:
             'taskType': 'memory',
             'dreaming': 'dynamic',
         },
+        source='antigravity',
+        untrusted=False,
+    )
+    res = api_post(
+        api_key,
+        f'/ns/{ns_esc}/document',
+        doc_payload,
         source='antigravity',
     )
     valid_statuses = {'unknown', 'queued', 'extracting', 'chunking', 'embedding', 'indexing', 'done'}
@@ -2359,19 +2420,22 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
     if temporary(payload, client):
         return {'decision': 'deny', 'reason': 'Supermemory is disabled for this private session.'}
 
+    target_tool = mcp_tool_name or tool_name
+    sm_action = re.sub(r'^mcp_+(?:supermemory_+)*', '', target_tool).lower()
+    is_read_only = sm_action in _SM_READ_ONLY_TOOLS
+
     texts = list(_iter_strings(inner_args))
     combined_text = '\n'.join(texts) if texts else json.dumps(inner_args, ensure_ascii=False)
     raw = json.dumps(inner_args, ensure_ascii=False)
-    if (
+    hard_blocked = (
         check_object_patient_data(inner_args, tier='store_send')['blocked']
-        or any(is_excluded_turn(t) or bool(re.search(r'<\/?private\b', t, re.I)) or redact_secrets(t) != t for t in texts)
-        or is_excluded_turn(combined_text)
-        or is_excluded_turn(raw)
+        or any(bool(re.search(r'<\/?private\b', t, re.I)) or redact_secrets(t) != t for t in texts)
+        or bool(re.search(r'<\/?private\b', raw, re.I))
         or redact_secrets(raw) != raw
-    ):
+    )
+    if hard_blocked or (not is_read_only and (any(is_excluded_turn(t) for t in texts) or is_excluded_turn(combined_text))):
         return {'decision': 'deny', 'reason': 'Sensitive or excluded memory input was blocked locally.'}
 
-    target_tool = mcp_tool_name or tool_name
     action = str(inner_args.get('action') or '').strip().lower()
     if 'forget' in target_tool or action == 'forget':
         return {'decision': 'ask', 'reason': 'Confirm before forgetting Supermemory memories.'}

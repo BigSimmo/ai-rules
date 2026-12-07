@@ -7,6 +7,7 @@
     -Apply requires -ExpectedRevision with the full approved commit SHA. It fetches
     origin/main and stops if it differs before applying from a detached worktree.
     Runtime acceptance requires fresh target receipts after the apply completes.
+    Cloud writes require the separate owner-approved Cloud controller route.
     -Rollback <commit> validates a commit on origin/main and prints a clean-worktree
     revert branch and PR preview (never force-pushes main).
 #>
@@ -131,6 +132,10 @@ if ($modeCount -gt 1) {
     exit 2
 }
 $mode = if ($Apply) { 'apply' } elseif (-not [string]::IsNullOrWhiteSpace($Rollback)) { 'rollback' } else { 'dry-run' }
+if ($IncludeCloud) {
+    [Console]::Error.WriteLine('Cloud rollout is unavailable through release-rules.ps1. Use the separate owner-approved Cloud controller route for the reviewed artifact and its retention decision. Run local release without -IncludeCloud.')
+    exit 2
+}
 if ($Apply -and $ExpectedRevision -notmatch '\A[0-9a-f]{40}\z') {
     [Console]::Error.WriteLine('-Apply requires -ExpectedRevision with the full approved commit SHA.')
     exit 2
@@ -237,9 +242,6 @@ if ($mode -eq 'dry-run') {
     $plannedSteps.Add('Fetch origin/main, verify it matches -ExpectedRevision, and create a detached worktree at that revision')
     $plannedSteps.Add('sync_delivery.py --scope all, generate-public-rules.py, repository_rule_targets.py, refresh-manifest.py (check)')
     $plannedSteps.Add('rule_ledger.py check and audit-permissions.py --check (if present)')
-    if ($IncludeCloud) {
-        $plannedSteps.Add('Hermes Cloud SOUL.md managed-block deploy/check via Tailscale SSH (approve-cloud.ps1 -Rule / dispatch-cloud.ps1 / sync-cloud-rules.ps1 fallback)')
-    }
     $plannedSteps.Add("rules-rollout.py --root <temp-worktree>$(if ($UpdateNotion) { " --notion-page $UpdateNotion" } else { '' })")
     if ($LedgerNotionPage) {
         $plannedSteps.Add("rule_ledger.py render --notion-page $LedgerNotionPage")
@@ -260,7 +262,7 @@ if ($mode -eq 'dry-run') {
         main_checkout_dirty   = ($dirtyFiles.Count -gt 0)
         dirty_file_count      = $dirtyFiles.Count
         clean_worktree_needed = $true
-        include_cloud         = [bool]$IncludeCloud
+        include_cloud         = $false
         update_notion         = if ($UpdateNotion) { $UpdateNotion } else { $null }
         ledger_notion_page    = if ($LedgerNotionPage) { $LedgerNotionPage } else { $null }
         skip_clipboard        = [bool]$SkipClipboard
@@ -290,7 +292,6 @@ if ($originSha -ine $ExpectedRevision) {
 $tempWorktree = Join-Path ([IO.Path]::GetTempPath()) ("ai-rules-release-" + [guid]::NewGuid().ToString('N').Substring(0, 10))
 $stepsRun = [System.Collections.Generic.List[object]]::new()
 $clipboardCopied = [System.Collections.Generic.List[string]]::new()
-$cloudResult = $null
 $rolloutReport = $null
 
 try {
@@ -339,190 +340,7 @@ try {
         $stepsRun.Add(@{ step = 'audit_permissions_check'; status = 'ok' })
     }
 
-    # Step 3: Optional cloud rollout (-IncludeCloud)
-    $corePath = Join-Path $tempWorktree 'core.md'
-    $coreSha = Get-NormalizedTextSha256Hex -Path $corePath
-    if ($IncludeCloud) {
-        $cloudInfo = [ordered]@{
-            route                      = 'none'
-            hermes_status              = 'unknown'
-            task_id                    = $null
-            confirmation_challenge     = $null
-            next_confirm_command       = $null
-            openclaw_triggered         = $false
-            live_ssh_sha256            = $null
-            live_ssh_matches_core      = $false
-            snapshot_stale_after_deploy = $false
-            check_output               = ''
-        }
-        $approvePs1 = 'C:\Users\joshs\AppData\Local\hermes\pc-control\approve-cloud.ps1'
-        $dispatchPs1 = 'C:\Users\joshs\AppData\Local\hermes\pc-control\dispatch-cloud.ps1'
-        $syncCloudPs1 = Join-Path $tempWorktree 'sync-cloud-rules.ps1'
-
-        # Check current Hermes Cloud SOUL.md managed block read-only via SSH stdin (avoids PowerShell/sh -c quoting loss).
-        $sshAvailable = $false
-        $hermesBlockSha = $null
-        $probeScript = @'
-import hashlib, pathlib, re
-t = pathlib.Path('/opt/data/SOUL.md').read_text('utf-8').replace('\r\n', '\n')
-m = re.findall(r'^<!-- BEGIN:josh-hermes-shared-core(?: [^>\n]+)? -->\n(.*?)^<!-- END:josh-hermes-shared-core -->$', t, re.S | re.M)
-print(hashlib.sha256((m[0].rstrip('\n') + '\n').encode()).hexdigest() if len(m) == 1 else 'MISSING')
-'@
-        if (Get-Command ssh -ErrorAction SilentlyContinue) {
-            $prevErr = $ErrorActionPreference
-            try {
-                $ErrorActionPreference = 'Continue'
-                $sshOut = $probeScript | & ssh -o BatchMode=yes -o ConnectTimeout=5 hermes-cloud "/opt/hermes/.venv/bin/python -" 2>$null
-                if ($LASTEXITCODE -eq 0 -and $sshOut) {
-                    $sshAvailable = $true
-                    $hermesBlockSha = ($sshOut | Select-Object -Last 1).Trim()
-                    $cloudInfo.live_ssh_sha256 = $hermesBlockSha
-                }
-            } finally {
-                $ErrorActionPreference = $prevErr
-            }
-        }
-
-        $hermesSynced = $false
-        if ($sshAvailable -and $hermesBlockSha -eq $coreSha) {
-            $cloudInfo.route = 'ssh-already-current'
-            $cloudInfo.hermes_status = 'already-current'
-            $cloudInfo.live_ssh_matches_core = $true
-            $hermesSynced = $true
-        } elseif ($sshAvailable -and (Test-Path -LiteralPath $approvePs1) -and (Test-Path -LiteralPath 'D:\secrets\hermes-cloud-approver.ed25519')) {
-            # Stage candidate SOUL.md + manifest via SSH stdin and invoke approve-cloud.ps1 -Rule
-            $taskId = 'PLAN-RULES-RELEASE-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
-            $coreText = [IO.File]::ReadAllText($corePath, [Text.Encoding]::UTF8).Replace("`r`n", "`n").TrimEnd("`n") + "`n"
-            $coreB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($coreText))
-            $stagePy = @"
-import base64, hashlib, json, pathlib, re
-core = base64.b64decode('$coreB64').decode('utf-8').rstrip('\n')
-soul = pathlib.Path('/opt/data/SOUL.md')
-before_bytes = soul.read_bytes()
-text = before_bytes.decode('utf-8').replace('\r\n', '\n')
-pat = re.compile(r'(^<!-- BEGIN:josh-hermes-shared-core(?: [^>\n]+)? -->\n)(.*?)(\n<!-- END:josh-hermes-shared-core -->$)', re.S | re.M)
-matches = list(pat.finditer(text))
-assert len(matches) == 1
-m = matches[0]
-after_text = text[:m.start(2)] + core + text[m.end(2):]
-after_bytes = after_text.encode('utf-8')
-stage_dir = pathlib.Path('/opt/data/staging/$taskId')
-stage_dir.mkdir(parents=True, exist_ok=True)
-cand = stage_dir / 'SOUL.md'
-cand.write_bytes(after_bytes)
-before_sha = hashlib.sha256(before_bytes).hexdigest()
-after_sha = hashlib.sha256(after_bytes).hexdigest()
-entries = [{'path': 'SOUL.md', 'before': before_sha, 'after': after_sha}]
-manifest = stage_dir / 'manifest.json'
-manifest.write_text(json.dumps(entries, indent=2), encoding='utf-8')
-expect_sha = hashlib.sha256(
-    json.dumps(entries, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
-).hexdigest()
-print(json.dumps({'manifest': str(manifest), 'candidate': str(cand), 'expect_sha': expect_sha, 'candidate_sha': after_sha}))
-"@
-            $prevErr = $ErrorActionPreference
-            $ErrorActionPreference = 'Continue'
-            $stageOut = $stagePy | & ssh -o BatchMode=yes -o ConnectTimeout=5 hermes-cloud "/opt/hermes/.venv/bin/python -" 2>&1
-            $stageRc = $LASTEXITCODE
-            $ErrorActionPreference = $prevErr
-            if ($stageRc -eq 0) {
-                $metaLine = ($stageOut | ForEach-Object { "$_" } | Where-Object { $_.Trim() -match '^\{.*\}$' } | Select-Object -Last 1)
-                if ($metaLine) {
-                    $meta = $metaLine | ConvertFrom-Json
-                    $words = "Approve live deploy $taskId $($meta.candidate_sha) $($meta.expect_sha)"
-                    $prevErr = $ErrorActionPreference
-                    $ErrorActionPreference = 'Continue'
-                    $depOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $approvePs1 -DeployTask $taskId -Rule -Manifest $meta.manifest -Candidate $meta.candidate -ExpectSha $meta.expect_sha -CandidateSha $meta.candidate_sha -From 'release-rules' -Words $words -Json 2>&1
-                    $depRc = $LASTEXITCODE
-                    $ErrorActionPreference = $prevErr
-                    if ($depRc -eq 0) {
-                        $cloudInfo.route = 'approve-cloud-rule'
-                        $cloudInfo.task_id = $taskId
-                        $cloudInfo.hermes_status = 'deployed-or-verified-pending'
-                        $depLine = ($depOut | ForEach-Object { "$_" } | Where-Object { $_.Trim() -match '^\{.*\}$' } | Select-Object -Last 1)
-                        if ($depLine) {
-                            try {
-                                $depJson = $depLine | ConvertFrom-Json
-                                $parsedStatus = if ($depJson.result -and $depJson.result.status) { $depJson.result.status } elseif ($depJson.status) { $depJson.status } else { $null }
-                                if ($parsedStatus) { $cloudInfo.hermes_status = [string]$parsedStatus }
-                                $challenge = if ($depJson.result -and $depJson.result.confirmation_challenge) { $depJson.result.confirmation_challenge } elseif ($depJson.confirmation_challenge) { $depJson.confirmation_challenge } else { $null }
-                                if ($challenge) {
-                                    $cloudInfo.confirmation_challenge = [string]$challenge
-                                    $cloudInfo.next_confirm_command = "powershell -NoProfile -ExecutionPolicy Bypass -File $approvePs1 -ConfirmDeploy $taskId -Rule -ExpectSha $($meta.expect_sha) -CandidateSha $($meta.candidate_sha) -Challenge $challenge -From release-rules -Words `"Confirm live deploy $taskId $($meta.candidate_sha) $($meta.expect_sha)`" -Json"
-                                }
-                            } catch {
-                            }
-                        }
-                        $hermesSynced = $true
-                        # Re-probe live SOUL.md over SSH stdin so stale local cloud-snapshot.json does not cause a false DIFFERS failure.
-                        $prevProbeErr = $ErrorActionPreference
-                        try {
-                            $ErrorActionPreference = 'Continue'
-                            $postOut = $probeScript | & ssh -o BatchMode=yes -o ConnectTimeout=5 hermes-cloud "/opt/hermes/.venv/bin/python -" 2>$null
-                            if ($LASTEXITCODE -eq 0 -and $postOut) {
-                                $postSha = ($postOut | Select-Object -Last 1).Trim()
-                                $cloudInfo.live_ssh_sha256 = $postSha
-                                $cloudInfo.live_ssh_matches_core = ($postSha -ceq $coreSha)
-                                if ($cloudInfo.live_ssh_matches_core) {
-                                    $cloudInfo.hermes_status = 'verified-live-ssh'
-                                }
-                            }
-                        } finally {
-                            $ErrorActionPreference = $prevProbeErr
-                        }
-                    }
-                }
-            }
-        }
-
-        if ((Test-Path -LiteralPath $dispatchPs1) -and $hermesSynced) {
-            $prevErr = $ErrorActionPreference
-            try {
-                $ErrorActionPreference = 'Continue'
-                $ocPrompt = "Sync OpenClaw Cloud managed rules block (<!-- BEGIN:josh-hermes-shared-core -->..<!-- END:josh-hermes-shared-core -->) to match origin/main SHA $originSha (core SHA-256 $coreSha) using your existing OpenClaw route and report result."
-                $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $dispatchPs1 -From 'release-rules' -Session 'rules-sync' -Prompt $ocPrompt -Json -NoFallback 2>&1
-                if ($LASTEXITCODE -eq 0) { $cloudInfo.openclaw_triggered = $true }
-            } finally {
-                $ErrorActionPreference = $prevErr
-            }
-        }
-
-        if (-not $hermesSynced -and (Test-Path -LiteralPath $syncCloudPs1 -PathType Leaf)) {
-            $prevErr = $ErrorActionPreference
-            try {
-                $ErrorActionPreference = 'Continue'
-                $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $syncCloudPs1 -Send 2>&1
-                $cloudInfo.route = 'sync-cloud-rules-fallback'
-                $cloudInfo.hermes_status = if ($LASTEXITCODE -eq 0) { 'sent-confirmed' } else { "send-exit-$LASTEXITCODE" }
-            } finally {
-                $ErrorActionPreference = $prevErr
-            }
-        }
-
-        if (Test-Path -LiteralPath $syncCloudPs1 -PathType Leaf) {
-            $prevErr = $ErrorActionPreference
-            try {
-                $ErrorActionPreference = 'Continue'
-                $chkOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $syncCloudPs1 -Check 2>&1
-                $chkRc = $LASTEXITCODE
-                $chkText = (($chkOut | ForEach-Object { "$_" }) -join ' ').Trim()
-                $cloudInfo.check_output = $chkText
-                if ($chkRc -eq 1 -and $chkText -like 'DIFFERS*') {
-                    if ($cloudInfo.live_ssh_matches_core) {
-                        $cloudInfo.snapshot_stale_after_deploy = $true
-                    } else {
-                        throw "Cloud readback reported DIFFERS: $chkText"
-                    }
-                }
-            } finally {
-                $ErrorActionPreference = $prevErr
-            }
-        }
-        $cloudResult = $cloudInfo
-        $stepsRun.Add(@{ step = 'cloud_rollout'; status = 'ok'; route = $cloudInfo.route })
-    }
-
-    # Step 4: Run rules-rollout.py and render unified ledger/RULES-LEDGER.md (and optional Notion updates)
+    # Step 3: Run rules-rollout.py and render unified ledger/RULES-LEDGER.md (and optional Notion updates)
     $rolloutPy = Join-Path $tempWorktree 'rules-rollout.py'
     $rolloutJsonTmp = $null
     if (Test-Path -LiteralPath $rolloutPy -PathType Leaf) {
@@ -556,7 +374,8 @@ print(json.dumps({'manifest': str(manifest), 'candidate': str(cand), 'expect_sha
         $stepsRun.Add(@{ step = 'rule_ledger_render'; status = 'ok'; unified_md = $true; notion_updated = [bool]$LedgerNotionPage })
     }
 
-    # Step 5: Conditional clipboard copy (at most one target per run), Claude @import check & StateFile update
+    # Step 4: Conditional clipboard copy (at most one target per run), Claude @import check & StateFile update
+    $corePath = Join-Path $tempWorktree 'core.md'
     $coreSha = Get-NormalizedTextSha256Hex -Path $corePath
     $repoDirtyRes = Get-GitOutput -Repo $RepoRoot -GitArgs @('status', '--porcelain')
     $repoBranchRes = Get-GitOutput -Repo $RepoRoot -GitArgs @('rev-parse', '--abbrev-ref', 'HEAD')
@@ -637,7 +456,7 @@ print(json.dumps({'manifest': str(manifest), 'candidate': str(cand), 'expect_sha
         chat_preferences_sha256    = $savedChatSha
         cursor_user_rules_sha256   = $savedCursorSha
         reviewed                   = $Reviewed
-        include_cloud              = [bool]$IncludeCloud
+        include_cloud              = $false
         clipboard_copied           = @($clipboardCopied)
         clipboard_pending          = @($clipboardPending)
     }
@@ -660,7 +479,7 @@ print(json.dumps({'manifest': str(manifest), 'candidate': str(cand), 'expect_sha
         clipboard_copied         = @($clipboardCopied)
         clipboard_pending        = @($clipboardPending)
         next_clipboard_command   = $nextClipboardCommand
-        cloud                    = $cloudResult
+        cloud                    = $null
         steps                    = @($stepsRun)
         rollout_report           = $rolloutReport
     } | ConvertTo-Json -Depth 8

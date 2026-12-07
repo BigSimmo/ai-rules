@@ -146,11 +146,26 @@ try {
 } catch { $problems += 'freshness checker could not run or be evaluated' }
 
 try {
-  $chatHash = Get-LocalRuleHash -Path (Join-Path $dir 'chat-preferences.md')
-  $lastChat = if (Test-Path -LiteralPath $state) { (Get-Content -LiteralPath $state -Raw).Trim() } else { $chatHash }
-  if ($lastChat -notmatch '^[A-Fa-f0-9]{64}$') { $problems += 'chat-preferences state is invalid' }
-  elseif ($chatHash -ne $lastChat) { $problems += 'chat-preferences.md changed: re-paste it into claude.ai, ChatGPT and Gemini' }
-  if (-not $CheckOnly) { Set-Content -LiteralPath $state -Value $chatHash -NoNewline }
+  $lastChat = if (Test-Path -LiteralPath $state) { (Get-Content -LiteralPath $state -Raw).Trim() }
+  $legacy = $lastChat -match '^[A-Fa-f0-9]{64}$'
+  $chatPath = Join-Path $dir 'chat-preferences.md'
+  if ($legacy) { $before = Get-LocalRuleHash -Path $chatPath }
+  $chatHash = & (Join-Path $dir 'copy-manual-rules.ps1') -Target chat -PasteHash
+  if ($chatHash -isnot [string] -or $chatHash -notmatch '^[A-Fa-f0-9]{64}$') {
+    throw 'Chat preferences extractor did not return one SHA-256.'
+  }
+  $observedChat = "paste-sha256:$chatHash"
+  if ($legacy -and ($before -ne $lastChat -or (Get-LocalRuleHash -Path $chatPath) -ne $before)) {
+    $problems += 'chat-preferences legacy baseline cannot verify the prior paste text; preserve it for owner review'
+  } elseif ($null -ne $lastChat -and -not $legacy -and $lastChat -notmatch '^paste-sha256:[A-Fa-f0-9]{64}$') {
+    $problems += 'chat-preferences state is invalid'
+  } else {
+    if ($lastChat -and -not $legacy -and $lastChat -ne $observedChat) {
+      $problems += 'Paste-ready chat preferences changed: re-paste them into claude.ai, ChatGPT and Gemini'
+    }
+    # This is a local observation cache. Delivery and host loading have separate evidence.
+    if (-not $CheckOnly) { Set-Content -LiteralPath $state -Value $observedChat -NoNewline }
+  }
 } catch { $problems += "chat-preferences hash/state could not be read or saved ($($_.Exception.GetType().Name))" }
 
 try {

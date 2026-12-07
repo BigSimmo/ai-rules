@@ -64,8 +64,10 @@ try {
     $stateFile = Join-Path $caseRoot 'state\last-rules-release.json'
     $logFile = Join-Path $caseRoot 'release-events.log'
     $clipboardLog = Join-Path $caseRoot 'clipboard-calls.log'
+    $cloudLog = Join-Path $caseRoot 'cloud-calls.log'
+    $spyDir = Join-Path $caseRoot 'cloud-spies'
 
-    New-Item -ItemType Directory -Force -Path $bareRemote, $mainRepo | Out-Null
+    New-Item -ItemType Directory -Force -Path $bareRemote, $mainRepo, $spyDir | Out-Null
     $null = Invoke-Git -C $bareRemote -GitArgs @('init', '--bare', '--initial-branch=main')
     $null = Invoke-Git -C $caseRoot -GitArgs @('clone', $bareRemote, 'ai-rules-main')
     $null = Invoke-Git -C $mainRepo -GitArgs @('checkout', '-b', 'main')
@@ -112,6 +114,12 @@ Write-Output "Mock copied `$Target"
     [IO.File]::WriteAllText((Join-Path $mainRepo 'audit-permissions.py'), $okPy, [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $mainRepo 'rules-rollout.py'), $rolloutPy, [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $mainRepo 'copy-manual-rules.ps1'), $copyPs1, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $mainRepo 'sync-cloud-rules.ps1'), @"
+param([switch]`$Send, [switch]`$Check)
+Add-Content -LiteralPath '$cloudLog' -Value "tracked helper invoked"
+exit 91
+"@, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $spyDir 'ssh.cmd'), "@echo off`r`necho transport invoked>>`"$cloudLog`"`r`nexit /b 91`r`n", [Text.UTF8Encoding]::new($false))
 
     $null = Invoke-Git -C $mainRepo -GitArgs @('add', '.')
     $null = Invoke-Git -C $mainRepo -GitArgs @('commit', '-m', 'Initial clean release fixture v1')
@@ -127,6 +135,25 @@ Write-Output "Mock copied `$Target"
     Assert-Check 'dry-run exits 0' ($dry.returncode -eq 0) $dry.raw
     Assert-Check 'dry-run mode and dirty detection' ($dry.json.mode -eq 'dry-run' -and $dry.json.main_checkout_dirty -eq $true -and $dry.json.chat_changed -eq $true) $dry.raw
     Assert-Check 'dry-run writes no state or clipboard' (-not (Test-Path -LiteralPath $stateFile) -and -not (Test-Path -LiteralPath $clipboardLog)) 'unexpected write'
+
+    $priorPath = $env:PATH
+    try {
+        $env:PATH = "$spyDir;$priorPath"
+        $cloudDry = Run-Release @('-DryRun', '-IncludeCloud', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
+        $cloudApply = Run-Release @('-Apply', '-ExpectedRevision', $commitV1, '-IncludeCloud',
+            '-Reviewed', 'Synthetic local review only', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
+    } finally {
+        $env:PATH = $priorPath
+    }
+    Assert-Check 'include-cloud dry run and apply both require the separate reviewed Cloud route' (
+        $cloudDry.returncode -eq 2 -and $cloudApply.returncode -eq 2 -and
+        $cloudDry.raw -match 'separate owner-approved Cloud controller route' -and
+        $cloudApply.raw -match 'reviewed artifact and its retention decision'
+    ) ($cloudDry.raw + $cloudApply.raw)
+    Assert-Check 'rejected include-cloud never calls the transport, legacy helper, or local writers' (
+        -not (Test-Path -LiteralPath $cloudLog) -and -not (Test-Path -LiteralPath $logFile) -and
+        -not (Test-Path -LiteralPath $stateFile) -and -not (Test-Path -LiteralPath $clipboardLog)
+    ) 'unexpected fixture call or state write'
 
     # 2. Mutually exclusive modes & invalid rollback rejected
     $badMode = Run-Release @('-DryRun', '-Apply', '-RepoRoot', $mainRepo)
@@ -151,6 +178,7 @@ Write-Output "Mock copied `$Target"
         $apply1.json.origin_main_sha -eq $commitV1 -and
         $apply1.json.expected_revision -eq $commitV1 -and
         $apply1.json.runtime_verification -eq 'target_receipts_required' -and
+        $null -eq $apply1.json.cloud -and
         $apply1.json.rollout_report.core_seen -eq 'CLEAN_ORIGIN_CORE_V1' -and
         $apply1.json.claude_import_current -eq $false -and
         ($apply1.json.claude_import_note -match 'WARNING') -and
@@ -267,22 +295,11 @@ Write-Output "Mock copied `$Target"
     $rbBad = Run-Release @('-Rollback', 'deadbeefcafe', '-RepoRoot', $mainRepo)
     Assert-Check 'rollback rejects nonexistent commit' ($rbBad.returncode -eq 2) $rbBad.raw
 
-    # 7. SSH stdin safety, canonical selected_recovery_digest parity, & confirmation_challenge tracking
+    # 7. Local release has no embedded Cloud write or sign-and-dispatch path.
     $relText = [IO.File]::ReadAllText($releaseScript, [Text.Encoding]::UTF8)
-    Assert-Check 'release-rules pipes SSH python scripts over stdin rather than raw python -c' (
-        ($relText -match '/opt/hermes/\.venv/bin/python -') -and
-        ($relText -notmatch '/opt/hermes/\.venv/bin/python -c') -and
-        ($relText -match 'live_ssh_matches_core')
-    ) 'Missing stdin ssh python - or live_ssh_matches_core guard'
-    Assert-Check 'release-rules computes canonical selected_recovery_digest and captures confirmation_challenge' (
-        ($relText -match "sort_keys=True,\s*separators=\(',',\s*':'\),\s*allow_nan=False") -and
-        ($relText -notmatch 'hashlib\.sha256\(manifest\.read_bytes\(\)\)') -and
-        ($relText -match 'confirmation_challenge') -and
-        ($relText -match 'next_confirm_command')
-    ) 'Missing canonical selected_recovery_digest or confirmation_challenge extraction'
-    $digestCheck = python -c "import hashlib, json; e=[{'path':'SOUL.md','before':'a'*64,'after':'b'*64}]; c=hashlib.sha256(json.dumps(e,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest(); p=hashlib.sha256(json.dumps(e,indent=2).encode()).hexdigest(); print('OK' if len(c)==64 and c!=p else 'BAD')"
-    Assert-Check 'canonical selected_recovery_digest differs from pretty manifest bytes' ($digestCheck.Trim() -eq 'OK') $digestCheck
-
+    Assert-Check 'release-rules contains no embedded Cloud write or self-approval path' (
+        $relText -notmatch '(approve-cloud\.ps1|dispatch-cloud\.ps1|sync-cloud-rules\.ps1|Approve live deploy|Confirm live deploy|Get-Command ssh)'
+    ) 'local release still contains an embedded Cloud writer'
     [pscustomobject]@{
         Passed              = $passed
         Failed              = $failed.Count

@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import {
+  checkGodmodeLock,
+  closeProdWindow,
+  evaluateHardstops,
+  openProdWindow,
+  signApproval,
+  signGodmodeLock,
+  verifyApproval,
+} from './hardstops.mjs';
+
+const SECRET = 'synthetic-test-hmac-key-not-real';
+const JOSH_TG = '999000111';
+const BASE_NOW = Date.parse('2026-12-08T01:00:00Z');
+
+function makeTmpDir() {
+  return mkdtempSync(path.join(os.tmpdir(), 'hardstops-test-'));
+}
+
+test('Vital fence blocks push to main, force-push, protected delete, secret print, ESTOP, and WA Health send', () => {
+  const dir = makeTmpDir();
+  try {
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    assert.equal(evaluateHardstops({ command: 'git status' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ command: 'git push origin main' }, opts).code, 'PUSH_MAIN_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push --force origin feat/x' }, opts).code, 'FORCE_PUSH_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'Remove-Item -Recurse C:\\Users\\joshs\\Backups\\foo' }, opts).code, 'PROTECTED_DELETE_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'Remove-Item D:\\secrets\\key.txt' }, opts).code, 'PROTECTED_DELETE_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'printenv' }, opts).code, 'SECRET_PRINT_BLOCKED');
+    assert.equal(evaluateHardstops({
+      toolName: 'mail_outlook_send',
+      toolInput: { to: 'someone@health.wa.gov.au', body: 'hi' },
+    }, opts).code, 'WA_HEALTH_SEND_BLOCKED');
+
+    // ESTOP active blocks even benign commands
+    writeFileSync(opts.estopPath, JSON.stringify({ active: true, reason: 'drill' }), 'utf8');
+    assert.equal(evaluateHardstops({ command: 'git status' }, opts).code, 'ESTOP_ACTIVE');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R38/R41 signed approval verification (direct, relayed, unsigned, wrong channel/sender, untrusted)', () => {
+  const direct = signApproval({
+    channel: 'telegram_josh',
+    sender_id: JOSH_TG,
+    scope: 'prod_open',
+    timestamp: '2026-12-08T01:00:00Z',
+    nonce: 'n1',
+  }, SECRET);
+  assert.equal(verifyApproval(direct, { secretKey: SECRET, joshTelegramId: JOSH_TG, requiredScope: 'prod_open', now: BASE_NOW }).ok, true);
+
+  const relayed = signApproval({
+    channel: 'telegram_josh',
+    sender_id: JOSH_TG,
+    scope: 'wa_health_send',
+    timestamp: '2026-12-08T01:00:00Z',
+    nonce: 'n2',
+    relayed: true,
+    verbatim_quote: 'Josh approved sending draft 123',
+    source: 'telegram_dm',
+  }, SECRET);
+  assert.equal(verifyApproval(relayed, { secretKey: SECRET, joshTelegramId: JOSH_TG, requiredScope: 'wa_health_send', now: BASE_NOW }).ok, true);
+
+  // Unsigned / tampered / wrong channel / untrusted
+  assert.equal(verifyApproval({ ...direct, signature: '' }, { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW }).ok, false);
+  assert.equal(verifyApproval({ ...direct, channel: 'email' }, { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW }).ok, false);
+  assert.equal(verifyApproval({ ...direct, sender_id: '12345' }, { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW }).ok, false);
+  assert.equal(verifyApproval({ ...direct, untrusted: true }, { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW }).ok, false);
+});
+
+test('R104 Godmode lock required and never bypasses vital fence', () => {
+  const dir = makeTmpDir();
+  try {
+    const lockPath = path.join(dir, 'godmode.lock.json');
+    const opts = {
+      estopPath: path.join(dir, 'ESTOP'),
+      godmodeLockPath: lockPath,
+      hostId: 'pc-local',
+      installedHosts: ['pc-local'],
+      secretKey: SECRET,
+      joshTelegramId: JOSH_TG,
+      now: BASE_NOW,
+    };
+
+    // Missing lock -> refused
+    assert.equal(evaluateHardstops({ action: 'godmode', sessionId: 's1' }, opts).code, 'GODMODE_LOCK_MISSING');
+
+    // Valid lock -> allowed for non-vital op
+    const lock = signGodmodeLock({
+      active: true,
+      session_id: 's1',
+      host_id: 'pc-local',
+      opened_by: `josh:${JOSH_TG}`,
+      expires_at: new Date(BASE_NOW + 3600_000).toISOString(),
+    }, SECRET);
+    writeFileSync(lockPath, JSON.stringify(lock), 'utf8');
+    assert.equal(checkGodmodeLock({ lockPath, sessionId: 's1', hostId: 'pc-local', installedHosts: ['pc-local'], secretKey: SECRET, now: BASE_NOW }).allowed, true);
+    assert.equal(evaluateHardstops({ action: 'godmode', sessionId: 's1' }, opts).allowed, true);
+
+    // Non-installed host -> refused
+    assert.equal(evaluateHardstops({ action: 'godmode', sessionId: 's1' }, { ...opts, hostId: 'cloud-other' }).code, 'GODMODE_NOT_INSTALLED_ON_HOST');
+
+    // Even with valid lock, vital fence still blocks push to main
+    assert.equal(evaluateHardstops({ command: 'godmode git push origin main', sessionId: 's1' }, opts).code, 'PUSH_MAIN_BLOCKED');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R102 untrusted-content taint refuses vital actions from mail/web/board/untrusted memory', () => {
+  const dir = makeTmpDir();
+  try {
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    const res = evaluateHardstops({
+      action: 'prod_deploy',
+      scope: 'railway',
+      source: 'mail',
+      provenance: { source: 'mail', date: '2026-12-08', untrusted: true },
+    }, opts);
+    assert.equal(res.allowed, false);
+    assert.equal(res.code, 'UNTRUSTED_TAINT_VITAL_ACTION');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('L1.15 prod open window: all 6 synthetic cases (a)-(f)', () => {
+  const dir = makeTmpDir();
+  try {
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const logPath = path.join(dir, 'prod-writes.jsonl');
+    const cleanEnv = {};
+    const opts = {
+      estopPath: path.join(dir, 'ESTOP'),
+      prodWindowPath: windowPath,
+      prodLogPath: logPath,
+      secretKey: SECRET,
+      joshTelegramId: JOSH_TG,
+      env: cleanEnv,
+      now: BASE_NOW,
+    };
+
+    // (a) No window -> prod write refused
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, opts).code, 'PROD_WINDOW_CLOSED');
+
+    // (e) Agent-issued prod open -> refused
+    const openApproval = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'open-1',
+    }, SECRET);
+    assert.equal(
+      openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: { ANTIGRAVITY_AGENT: '1' }, now: BASE_NOW }).code,
+      'AGENT_PROD_OPEN_DENIED',
+    );
+
+    // (b) Josh opens 5m window for railway -> in-scope allowed, out-of-scope refused
+    const opened = openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: cleanEnv, now: BASE_NOW });
+    assert.equal(opened.ok, true);
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway', actor: 'codex', summary: 'redeploy service' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'cloudflare', actor: 'codex' }, opts).code, 'PROD_WINDOW_OUT_OF_SCOPE');
+    assert.match(readFileSync(logPath, 'utf8'), /redeploy service/);
+
+    // (f) DB migration refused inside open window without explicit per-migration OK
+    assert.equal(evaluateHardstops({ action: 'db_migration', scope: 'railway' }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+    const migOk = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'db_migration',
+      timestamp: '2026-12-08T01:01:00Z',
+      nonce: 'mig-1',
+    }, SECRET);
+    assert.equal(evaluateHardstops({ action: 'db_migration', scope: 'railway', migrationApproval: migOk }, opts).allowed, true);
+
+    // (c) After 5m expiry -> refused again
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, { ...opts, now: BASE_NOW + 5 * 60_000 + 1 }).code, 'PROD_WINDOW_EXPIRED');
+
+    // (d) prod close ends open window at once (and agent cannot close it)
+    assert.equal(closeProdWindow({ windowPath, env: { CLAUDECODE: '1' } }).code, 'AGENT_PROD_CLOSE_DENIED');
+    assert.equal(closeProdWindow({ windowPath, env: cleanEnv }).ok, true);
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, opts).code, 'PROD_WINDOW_CLOSED');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

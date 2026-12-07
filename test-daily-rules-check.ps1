@@ -108,6 +108,7 @@ $prevTrip = $env:RULES_CHECK_TRIPWIRE_STATE
 try {
   New-Item -ItemType Directory -Path $fixtureRoot | Out-Null
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'daily-rules-check.ps1') -Destination $fixtureRoot
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'copy-manual-rules.ps1') -Destination $fixtureRoot
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf 'same fixture\n'`n", $utf8)
   # Synthetic guard tripwire: reports no problems and touches nothing (the real one has test-guard-tripwire.ps1).
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'guard-tripwire.ps1'), "param([switch]`$ReportOnly)`n'{`"Problems`":[]}'`n", $utf8)
@@ -119,9 +120,17 @@ try {
   $env:RULES_CHECK_APM_SCRIPT = Join-Path $fixtureRoot 'apm-check.ps1'
   $env:RULES_CHECK_CONTROL_SCRIPT = Join-Path $fixtureRoot 'check-control-routes.ps1'
   $env:RULES_CHECK_TRIPWIRE_STATE = Join-Path $fixtureRoot 'tripwire-state.json'
-  [IO.File]::WriteAllText((Join-Path $fixtureRoot 'chat-preferences.md'), 'synthetic preferences', $utf8)
+  $chatPath = Join-Path $fixtureRoot 'chat-preferences.md'
+  [IO.File]::WriteAllText($chatPath, 'synthetic preferences', $utf8)
   # Known SHA256 checked independently with Python hashlib, including state-compatible casing.
   if ((Get-LocalRuleHash (Join-Path $fixtureRoot 'chat-preferences.md')) -cne '81C0E29942B6AE627CC84CAA4554D512B0F7ABDEFAB74480237E0B9363A9589B') { throw 'SHA256 state compatibility failed' }
+  $fixtureMarkdown = @'
+First heading
+```text
+  Synthetic preference
+```
+'@
+  [IO.File]::WriteAllText($chatPath, $fixtureMarkdown, $utf8)
   $script:passed++
   $hostExe = Join-Path $PSHOME 'powershell.exe'
   foreach ($case in @('clean', 'ok-feature-sync', 'tripwire-hourly-ok', 'tripwire-stale', 'blocked', 'invalid-json', 'native-import', 'unexpected-exit', 'empty-sync', 'blank-sync', 'missing-chat', 'chat-state')) {
@@ -139,7 +148,7 @@ try {
     elseif ($case -eq 'ok-feature-sync') { [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf 'same fixture\nOK   codex:prompt-perfector\nSKILL ABSENT grok:optional\n'`n", $utf8) }
     else { [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf 'same fixture\n'`n", $utf8) }
     if ($case -eq 'missing-chat') { Remove-Item -LiteralPath (Join-Path $fixtureRoot 'chat-preferences.md') }
-    else { [IO.File]::WriteAllText((Join-Path $fixtureRoot 'chat-preferences.md'), 'synthetic preferences', $utf8) }
+    else { [IO.File]::WriteAllText($chatPath, $fixtureMarkdown, $utf8) }
     if ($case -eq 'chat-state') { [IO.File]::WriteAllText((Join-Path $fixtureRoot '.daily-check-chat-preferences.sha256'), 'broken', $utf8) }
     $tripRun = if ($case -eq 'tripwire-hourly-ok') { (Get-Date).AddMinutes(-120).ToString('s') } elseif ($case -eq 'tripwire-stale') { (Get-Date).AddMinutes(-190).ToString('s') } else { (Get-Date).ToString('s') }
     [IO.File]::WriteAllText((Join-Path $fixtureRoot 'tripwire-state.json'), (ConvertTo-Json @{ lastRun = $tripRun }), $utf8)
@@ -166,6 +175,39 @@ try {
     $result = ConvertFrom-Json -InputObject ($output -join "`n") -ErrorAction Stop
     if ($exitCode -ne 1 -or $result.Status -ne 'ATTENTION') { throw "bookkeeping fixture $case failed" }
     Remove-Item -LiteralPath $blockedPath
+    $script:passed++
+  }
+  $state = Join-Path $fixtureRoot '.daily-check-chat-preferences.sha256'
+  [IO.File]::WriteAllText($chatPath, $fixtureMarkdown, $utf8)
+  $legacyDigest = Get-LocalRuleHash $chatPath
+  [IO.File]::WriteAllText($state, $legacyDigest, $utf8)
+  $expectedPaste = 'paste-sha256:9393AA2FB10E17DC8639791FD0B5F25051E992015741A7D5EEB03221022A4BD4'
+  foreach ($case in @('legacy-check-only', 'legacy-exact', 'prose-only', 'paste-changed', 'unchanged-replay', 'legacy-unmatched', 'invalid-fence')) {
+    switch ($case) {
+      'prose-only' { [IO.File]::WriteAllText($chatPath, $fixtureMarkdown.Replace('First heading', 'New heading'), $utf8) }
+      'paste-changed' { [IO.File]::WriteAllText($chatPath, $fixtureMarkdown.Replace('Synthetic preference', 'Different preference'), $utf8) }
+      'legacy-unmatched' { [IO.File]::WriteAllText($state, ('0' * 64), $utf8) }
+      'invalid-fence' { [IO.File]::WriteAllText($chatPath, $fixtureMarkdown + '```', $utf8) }
+    }
+    $mode = if ($case -eq 'legacy-check-only') { '-CheckOnly' } else { '-NoNotification' }
+    $output = @(& $hostExe -NoProfile -File (Join-Path $fixtureRoot 'daily-rules-check.ps1') $mode)
+    $exitCode = $LASTEXITCODE
+    $result = ConvertFrom-Json -InputObject ($output -join "`n") -ErrorAction Stop
+    $newState = [IO.File]::ReadAllText($state)
+    $reminder = @($result.Problems -match '^Paste-ready chat preferences changed').Count
+    $expectedExit = if ($case -in 'paste-changed', 'legacy-unmatched', 'invalid-fence') { 1 } else { 0 }
+    if ($exitCode -ne $expectedExit -or $reminder -ne [int]($case -eq 'paste-changed')) {
+      throw "paste fingerprint fixture $case failed"
+    }
+    if ($case -eq 'legacy-check-only' -and $newState -cne $legacyDigest) {
+      throw 'CheckOnly migrated the legacy baseline'
+    }
+    if ($case -in 'legacy-exact', 'prose-only' -and $newState -cne $expectedPaste) {
+      throw "paste fingerprint fixture $case stored incorrect digest"
+    }
+    if ($case -in 'legacy-unmatched', 'invalid-fence' -and $newState -ne ('0' * 64)) {
+      throw "paste fingerprint fixture $case replaced the unverified baseline"
+    }
     $script:passed++
   }
 } finally {
