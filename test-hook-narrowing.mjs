@@ -255,7 +255,8 @@ test('A2: all 5 git apply deletion holes are blocked while non-destructive git a
     // Wave 3 Finding #3: --reject takes no argument, and piped stdin into protected target fails closed
     assert.ok(protectDecision(mk(`git -C C:/Users/joshs/ai-rules apply --reject "${patchPath}"`)), 'Finding #3 --reject + patch file blocked');
     assert.ok(protectDecision(mk(`cat "${patchPath}" | git -C D:/Backups apply`)), 'Finding #3 piped stdin into D:/Backups blocked');
-    assert.ok(protectDecision(mk(`cat "${patchPath}" | git -C C:/Users/joshs/ai-rules apply`)), 'Finding #3 piped stdin into ai-rules blocked');
+    const aiRulesDir = path.join(os.homedir(), 'ai-rules').replaceAll('\\', '/');
+    assert.ok(protectDecision(mk(`cat "${patchPath}" | git -C "${aiRulesDir}" apply`)), 'Finding #3 piped stdin into ai-rules blocked');
     assert.equal(protectDecision(mk(`cat "${patchPath}" | git -C D:/Repos/Ward-Flow apply`)), null, 'Finding #3 piped stdin into non-protected repo allowed');
     // Ordinary non-destructive git apply passes
     assert.equal(protectDecision(mk("git -C D:/Repos/Ward-Flow apply <<'EOF'\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-old\n+new\nEOF")), null, 'non-destructive apply allowed');
