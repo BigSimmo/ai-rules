@@ -23,7 +23,10 @@
         ".codex/skills/archive/SKILL.md",
         ".grok/skills/archive/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "3a42796c640a91e5970daec7ec63f777a53e7738469fcbed4fbc0e5636e14c63",
+        "c488719d752202ee1dd03932866ffc63ffd23e32d7a561eda670f92842f526ee"
+      ]
     },
     {
       "name": "remember",
@@ -39,7 +42,9 @@
         "6668a2b44a242603e8920a702e8e2ac2f6cbfe716a158319bf4c1b5ccfcb3451",
         "e19638a8fc5c9cc534ef5c3f5cd40a3f6d6c741befb441d9aceb19bf6790c676",
         "ac1a719aa0a6c99349d74b67fca8e64276b059b0eb27b8c3ebc963c551480988",
-        "7de6387e930b6786334fa3148ac9598e025b29abe5e0180f01cc14dc790fec69"
+        "7de6387e930b6786334fa3148ac9598e025b29abe5e0180f01cc14dc790fec69",
+        "2837e4e1022c0dc603fbabafdd771068b05bf20ca0d19be1ac4976ed778b50b8",
+        "dfceb1f628b29e5f00558d789e9ddc235344a07de1031f2e20c2096faa32eb27"
       ]
     },
     {
@@ -50,7 +55,8 @@
       ],
       "known_previous_sha256": [
         "2892d0de90ccb0ced4668b1082ab9fdbdbc45f2f358b36b72212845a8e468b90",
-        "7f807b80e42ab0dd396c99f8f9f9b2efa6d3143a8220406d637d1a683658e18a"
+        "a9dc79c59ed02d0105f862cf860095a744b2ef8c2e5b4493e1cd6c7cee62ea26",
+        "a9f8b7f2cd0c06ad9b41948205596ea5f9d5cd2b9b051362916363138997bd3d"
       ]
     },
     {
@@ -64,7 +70,8 @@
         "7369c0912ff384a7130b7b374e41c20d54530f06d52281f79090ac71f7bae0c9",
         "d9f4aec1f73ab9b97ac8fd29c88b121ac8e1c84a7e55159619a4491780234e5c",
         "58178de663e8c48d96feaebeb08ed99af0d365a649580194565d6abcdec79907",
-        "6dc5087cc42aef01547b9bab6f8c59f69c5c12d7af172cda927dac93c1307257"
+        "6dc5087cc42aef01547b9bab6f8c59f69c5c12d7af172cda927dac93c1307257",
+        "82dbec6e4ffee2694b357e733025d2e2a3d55b0907dce832b434d6b2b46432c9"
       ],
       "note": "Codex-only $remember v4 (explicit invocation only), written in Josh's Local Codex chat 23 Nov 2026 21:04 and adopted as an intentional override (lane B, Josh: 'Go ahead with all recommendations'). Other agents keep skills/remember."
     },
@@ -85,11 +92,14 @@
         ".codex/skills/remember/references/batch-export-runner.md",
         ".gemini/config/skills/remember/references/batch-export-runner.md",
         ".grok/skills/remember/references/batch-export-runner.md",
+        ".openclaw-windows-browser/skills/remember/references/batch-export-runner.md",
         "hermes-cloud-mirror/skills/remember/references/batch-export-runner.md"
       ],
       "known_previous_sha256": [
         "dbfe9f170fc89cd8562c6c536548af263b80d89455a8e197927bc688297917a6",
-        "eb7ffdae8fad7c4ace1db9362fb3f4f37264b71f66b54679471fde5f1301a664"
+        "eb7ffdae8fad7c4ace1db9362fb3f4f37264b71f66b54679471fde5f1301a664",
+        "2ec76a9b5d891f3d844da6d06cf86f8be38d5aa2b311401966ce55eb9a72dddb",
+        "12235cf4c860dc293b33eb59d724b9cd2b8064b458ae8c2a6792be3a8520452b"
       ]
     },
     {
