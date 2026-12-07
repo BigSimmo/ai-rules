@@ -80,7 +80,7 @@ async function main() {
     // 17 Nov 2026: the merged-branch clean-up exception (ward-merged-branch-cleanup.mjs) was retired.
     // The deletion guard now allows any remote branch delete whose live tip is held by another branch,
     // and the boundary allows git fetch/ls-remote everywhere, so the exception had nothing left to do.
-    const { protectDecision, guardFileDecision, estopDecision, executionCommandInput, DESKTOP_PROCESS_INPUT } = await import("./protect-ward-flow.mjs");
+    const { protectDecision, guardFileDecision, estopDecision, isEstopProtectedPath, executionCommandInput, DESKTOP_PROCESS_INPUT } = await import("./protect-ward-flow.mjs");
     const estopDeny = estopDecision(payload ?? raw);
     if (estopDeny) return emit("PreToolUse", { deny: estopDeny });
     // Stage 1.7 (21 Nov 2026, Josh approved the guard list): a change to a guard file, or a whole-file
@@ -91,12 +91,8 @@ async function main() {
     const verdictOf = res => (!res ? null : typeof res === "string" ? { deny: res } : { [res.decision === "ask" ? "ask" : "deny"]: res.reason });
     const gate = reason => (hostName === "claude" && !bypass ? { ask: reason }
       : { deny: reason + (bypass ? " This session is in bypass-permissions mode, which skips approval prompts, so it is refused. Switch the session out of bypass mode and ask Josh." : "") });
-    if (String(payload?.tool_name ?? "") === "Agent") {
-      const { assessModel } = await host();
-      const modelVerdict = assessModel(payload, hostName, process.env.CLAUDE_ALLOW_INHERITED_MODEL === "1");
-      if (modelVerdict) return emit("PreToolUse", modelVerdict);
-      return;
-    }
+    // RG58 (8 Dec 2026): assessModel retired; Agent calls pass through without model-omission denial.
+    if (String(payload?.tool_name ?? "") === "Agent") return;
     const hookToolName = String(payload?.tool_name ?? "");
     const hookToolSuffix = hookToolName.startsWith("mcp__") ? hookToolName.split("__").at(-1) : hookToolName;
     if (/^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|create_file|search_replace|hashline_edit|str_replace_editor)$/i.test(hookToolSuffix)) {
@@ -112,6 +108,9 @@ async function main() {
         const abs = (/^[A-Za-z]:\//.test(p) ? path.win32.resolve(p) : path.win32.resolve(base, p)).replaceAll("\\", "/");
         if (/\/hermes\/healthwa\/permissions\.md$/i.test(abs)) {
           return emit("PreToolUse", { deny: `BLOCKED: ${abs} is Josh's canonical WA Health permissions boundary and must not be modified by an agent.` });
+        }
+        if (isEstopProtectedPath(abs)) {
+          return emit("PreToolUse", { deny: `BLOCKED: ${abs} is a protected ESTOP/state file and must not be modified by an agent.` });
         }
       }
       const guarded = guardFileDecision(raw);
@@ -162,7 +161,27 @@ async function main() {
       // Decision 26 (Josh, 22 Nov 2026): deleting from a memory store asks (refused where the host cannot ask).
       const { memoryDecision } = await import("./memory-guard.mjs");
       const memory = memoryDecision(payload, { refused: hostName !== "claude" || bypass });
-      if (memory && check(hostName === "claude" && !bypass ? { ask: memory.message } : { deny: memory.message })) return;
+      if (memory && check(hostName === "claude" && !bypass && !memory.hard ? { ask: memory.message } : { deny: memory.message })) return;
+      // WAVE2-ANCHOR: patient-filter.mjs hook insertion point (do not remove)
+      // Phase A4 (S1a-calibrated): block store_send-tier patient data on mutating external MCP calls.
+      const mcpParts = toolName.split("__");
+      const mcpServer = (mcpParts.length > 2 ? mcpParts[1] : "").toLowerCase();
+      const mcpBase = (mcpParts.at(-1) ?? "").toLowerCase();
+      const isExternalStoreMcp = /(?:supermemory|crosswalk|notion|github|paperclip|colab|cloudflare|edge[-_]?hub)/i.test(mcpServer || mcpBase);
+      const isReadOnlyMcpAction =
+        /^(?:get|list|read|search|fetch|query|find|show|inspect|status|health|describe|view)[-_]?/i.test(mcpBase) ||
+        (mcpServer === "paperclip" && mcpBase === "paperclipapirequest" && String(cmdInput?.method ?? "").trim().toUpperCase() === "GET") ||
+        (mcpServer.includes("crosswalk") && mcpBase === "mail" && /^(?:list|read|get|search|inbox|status)$/i.test(String(cmdInput?.action ?? "").trim()));
+      const isMutatingMcpAction =
+        !isReadOnlyMcpAction ||
+        /(?:write|create|update|upsert|save|add|store|post|comment|upload|run|execute|push|append|insert|put|send|reply|forward|mutate|edit|patch|set)/i.test(mcpBase);
+      if (isExternalStoreMcp && isMutatingMcpAction) {
+        const { checkObjectPatientData } = await import("./patient-filter.mjs");
+        const phi = checkObjectPatientData(cmdInput, { tier: "store_send" });
+        if (phi.blocked && check({
+          deny: `BLOCKED (Phase A4 patient filter): refused mutating ${mcpServer || toolName} call containing store_send-tier patient data (${phi.reasons.join(", ")}).`,
+        })) return;
+      }
     }
     if (shellCmd) {
       const { shellMailDecision } = await import("./mail-guard.mjs");
@@ -178,7 +197,7 @@ async function main() {
     if (check(boundaryVerdict)) return;
     return finish();
   }
-  const { assessModel, ownershipContext, wardContext } = await host();
+  const { ownershipContext, wardContext } = await host();
   if (target === "session") {
     const context = [ownershipContext(payload), wardContext(payload)].filter(Boolean).join("\n\n");
     return emit("SessionStart", { context });
@@ -186,7 +205,8 @@ async function main() {
   if (target === "session-start-ownership") return emit("SessionStart", { context: ownershipContext(payload) });
   if (target === "ward-fold-debt") return emit("SessionStart", { context: wardContext(payload) });
   if (target === "require-subagent-model") {
-    return emit("PreToolUse", assessModel(payload, hostName, process.env.CLAUDE_ALLOW_INHERITED_MODEL === "1") || {});
+    // RG58 (8 Dec 2026): retired; clean no-op exit 0 for legacy hook registrations.
+    return;
   }
   process.stderr.write("Unknown Ward hook bridge target\n");
   process.exit(2);

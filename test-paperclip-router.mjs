@@ -48,15 +48,24 @@ for (const text of [
   assert.equal(res.trigger, false, `Expected skip for: ${text} (got ${res.reason})`);
 }
 
-// 3. WA Health / PHI suppression even if peer/paperclip mentioned
+// 3. PHI / Outlook Drafts / private-marker suppression even if peer/paperclip mentioned
 for (const text of [
-  'Ask codex to summarize this WA Health patient referral note',
   'Check UMRN 123456 in Outlook Drafts and ask hermes',
-  'Use paperclip for health.wa.gov.au clinical note cleanup',
+  'Ask codex to summarize referral for UMRN A1234567',
+  'Use paperclip for Patient: Jane Citizen, DOB 12/03/1980 clinical note cleanup',
 ]) {
   const res = evaluateRouting(text, {});
   assert.equal(res.trigger, false, `Expected PHI/WA Health skip for: ${text}`);
   assert.equal(res.reason, 'skip:wa_health_or_phi');
+}
+
+// 3b. Phase A4 (S1a-calibrated): non-patient WA Health prose without identifiers is NOT blanket-suppressed
+for (const text of [
+  'Ask codex to summarize this WA Health patient referral note',
+  'Use paperclip for WA Health SOP review',
+]) {
+  const res = evaluateRouting(text, {});
+  assert.equal(res.trigger, true, `Expected non-patient WA Health prose to route: ${text} (got ${res.reason})`);
 }
 
 // 4. Subagent & sentinel suppression
@@ -124,7 +133,8 @@ const cases = [
   ['~~~text\nAsk Claude to review this\n~~~', false],
   ['\x60\x60\x60text\nAsk Claude to review this', false],
   ['"Do not delegate." Ask Claude to review this.', true],
-  ['Ask Claude to review the "WA Health" transfer', false],
+  ['Ask Claude to review the "WA Health" transfer', true],
+  ['Ask Claude to review UMRN A1234567 transfer', false],
   ['Ask Codex to review the private file. <private>SYNTHETIC_MARKER</private>', false],
   ['Assign this to Codex in Paperclip', true],
   ['Create a Paperclip issue for the follow-up', true],

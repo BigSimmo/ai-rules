@@ -479,19 +479,9 @@ function pushesMainOrForcesText(command) {
 function emit(event,{deny,context}={}) {if(!deny&&!context)return;const output={hookEventName:event};if(deny){output.permissionDecision='deny';output.permissionDecisionReason=deny;}if(context)output.additionalContext=context;process.stdout.write(JSON.stringify({hookSpecificOutput:output})+'\n');}
 export function runBoundaryFromStdin(host,permitsRailway,permitsSupabase) {emit('PreToolUse',{deny:assessBoundary(stdin(),host,{permitsRailway,permitsSupabase})});}
 export function assessModel(payload,host,allowInherited=false) {
-  const toolName=payload?.tool_name??payload?.toolName;
-  const input=payload?.tool_input??payload?.toolInput;
-  if(!payload||typeof toolName!=='string'||!input||typeof input!=='object'||Array.isArray(input))return null;
-  if(host==='claude'&&toolName==='Agent') {
-    if(allowInherited||(typeof input.model==='string'&&input.model.trim()))return null;
-    return {deny:'Choose a model through this Claude host\'s supported controls, preserving the actual capability and independent-review floors. No most-expensive-parent assumption or universal cheap-model rule applies. Deliberate inheritance uses the existing CLAUDE_ALLOW_INHERITED_MODEL=1 contract only when governing instructions permit it; this hook grants no delegation or paid-service authority.'};
-  }
-  if(host==='codex'&&['collaboration.spawn_agent','spawn_agent'].includes(toolName)) {
-    const full=input.fork_turns===undefined||input.fork_turns==='all';
-    if(full&&(input.model!==undefined||input.reasoning_effort!==undefined))return {deny:'Codex inherited full-history forks do not accept model/effort overrides. Omit those overrides or use a host-supported bounded/no-history fork with permitted routing. Preserve required capability/review floors; this does not grant delegation authority.'};
-    return {context:'Use the current Codex allocation policy and supported host model/effort/fork controls. Inherited routing is allowed when suitable. Requested routing is not observed execution; no Claude model names or paid-service authority are imposed.'};
-  }
-  return null; // Unsupported host/tool payload is not enforcement proof.
+  // RG58 (8 Dec 2026): retired. Retained as a clean no-op export so legacy callers do not crash.
+  void payload; void host; void allowInherited;
+  return null;
 }
 // One git call for folder, commit and branch (was three): each git start costs ~1 s on a busy PC.
 function headInfo(dir) {

@@ -9,15 +9,27 @@
 // released or expires. A stop always carries an expiry (default 2 h, longest 7 days). Agents cannot run
 // `release`; the guard denies it, as it does stop-all-agents.ps1 -Release. Path: HERMES_ESTOP_PATH, else
 // %LOCALAPPDATA%\hermes\ESTOP; override per call with --path.
+import { randomBytes } from 'node:crypto';
 import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  ESTOP_MAX_HOLD_MS, estopStateCandidates, estopStatus, parseEstopContent, parseEstopTime,
+  ESTOP_MAX_HOLD_MS, computeEstopDigest, estopStateCandidates, estopStatus, fmtAwstIso, parseEstopContent, parseEstopTime,
 } from '../protect-ward-flow.mjs';
 
-const DEFAULT_SET_MS = 2 * 3_600_000;
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+export const AGENT_ENV_MARKERS = [
+  'CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'ANTIGRAVITY_AGENT',
+  'HERMES_AGENT', 'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID',
+];
+
+export function detectAgentCaller(env = process.env) {
+  for (const key of AGENT_ENV_MARKERS) {
+    const val = String(env[key] ?? '').trim();
+    if (val && !/^(?:0|false|no|off)$/i.test(val)) return key;
+  }
+  return null;
+}
 
 /** "90m", "2h", "1d", "1h30m", "45s" -> milliseconds, or null. */
 export function parseDuration(text) {
@@ -44,18 +56,36 @@ function parseArgs(argv) {
   return out;
 }
 
-export function setStop({ estopPath, forMs, untilMs, reason, now = Date.now() }) {
+export function setStop({ estopPath, forMs, untilMs, reason, source = 'cli', setBy = 'josh:cli', now = Date.now() }) {
   if (forMs != null && untilMs != null) throw new Error('use either --for or --until, not both');
-  const expiresMs = untilMs ?? now + (forMs ?? DEFAULT_SET_MS);
-  if (!(expiresMs > now)) throw new Error('the expiry must be in the future');
-  if (expiresMs - now > ESTOP_MAX_HOLD_MS) throw new Error('a stop can last at most 7 days; use a shorter --for or --until');
+  const hardMaxMs = now + ESTOP_MAX_HOLD_MS;
+  let mode = 'until_cleared';
+  let expiresAt = null;
+  if (forMs != null || untilMs != null) {
+    const expiresMs = untilMs ?? now + forMs;
+    if (!(expiresMs > now)) throw new Error('the expiry must be in the future');
+    if (expiresMs - now > ESTOP_MAX_HOLD_MS) throw new Error('a stop can last at most 7 days; use a shorter --for or --until');
+    mode = 'timed';
+    expiresAt = fmtAwstIso(expiresMs);
+  }
+  const stamp = fmtAwstIso(now).slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
   const body = {
+    schema_version: 2,
     active: true,
-    reason: (reason || 'emergency stop').slice(0, 120),
-    created_at: new Date(now).toISOString(),
-    expires_at: new Date(expiresMs).toISOString(),
-    set_by: 'scripts/estop.mjs',
+    mode,
+    stop_id: `estop-${stamp}-${randomBytes(3).toString('hex')}`,
+    reason: (reason || 'Manual emergency stop').slice(0, 120),
+    source,
+    set_by: setBy,
+    created_at: fmtAwstIso(now),
+    expires_at: expiresAt,
+    hard_max_at: fmtAwstIso(hardMaxMs),
+    reminder_interval_hours: 12,
+    last_reminded_at: null,
+    released_at: null,
+    released_by: null,
   };
+  body.integrity = { alg: 'sha256', value: computeEstopDigest(body) };
   mkdirSync(path.dirname(estopPath), { recursive: true });
   const tmp = `${estopPath}.tmp-${process.pid}`;
   writeFileSync(tmp, `${JSON.stringify(body, null, 2)}\n`);
@@ -63,19 +93,35 @@ export function setStop({ estopPath, forMs, untilMs, reason, now = Date.now() })
   return body;
 }
 
-export function releaseStop({ estopPath }) {
+export function releaseStop({ estopPath, env = process.env, allowAgent = false }) {
+  if (!allowAgent) {
+    const marker = detectAgentCaller(env);
+    if (marker) {
+      const e = new Error(`BLOCKED: agent_release_denied (${marker} set). Only Josh may release an emergency stop.`);
+      e.code = 'AGENT_RELEASE_DENIED';
+      throw e;
+    }
+  }
   const removed = [];
-  const { all } = estopStateCandidates({ estopPath });
+  const { all, edgeCache } = estopStateCandidates({ estopPath });
   // timed_resume.json is a resume timer, not a stop; leave it. Remove the ESTOP file and any stop-all-agents.json.
   for (const f of [estopPath, ...all.filter(p => path.basename(p) === 'stop-all-agents.json')]) {
     try { lstatSync(f); } catch { continue; }
     rmSync(f, { force: true });
     removed.push(f);
   }
-  return removed;
+  let edgeActiveWarning = null;
+  try {
+    const raw = readFileSync(edgeCache, 'utf8').replace(/^\uFEFF/, '');
+    const cache = JSON.parse(raw);
+    if (cache?.estop?.active === true) {
+      edgeActiveWarning = `WARNING: Edge Hub ESTOP cache (${edgeCache}) still shows active=true. Send /go in Telegram DM to clear the remote stop.`;
+    }
+  } catch {}
+  return { removed, edgeActiveWarning };
 }
 
-export function main(argv, { now = Date.now(), log = console.log, err = console.error } = {}) {
+export function main(argv, { now = Date.now(), env = process.env, log = console.log, err = console.error } = {}) {
   let args;
   try { args = parseArgs(argv); } catch (e) { err(e.message); return 2; }
   const estopPath = args.flags.path ?? estopStateCandidates().target;
@@ -86,19 +132,37 @@ export function main(argv, { now = Date.now(), log = console.log, err = console.
       if (args.flags.until !== undefined) { untilMs = parseEstopTime(args.flags.until); if (untilMs === null) { err(`cannot read --until "${args.flags.until}" (try "2026-12-05 18:00 AWST")`); return 2; } }
       try {
         const body = setStop({ estopPath, forMs, untilMs, reason: args.flags.reason, now });
-        log(`ESTOP set at ${estopPath}: expires ${body.expires_at}. Release: node scripts/estop.mjs release`);
+        const expDesc = body.mode === 'until_cleared'
+          ? `until cleared (hard max ${body.hard_max_at})`
+          : `expires ${body.expires_at} (hard max ${body.hard_max_at})`;
+        log(`ESTOP set at ${estopPath}: ${expDesc}. Release: node scripts/estop.mjs release`);
         return 0;
       } catch (e) { err(e.message); return 2; }
     }
     case 'release': {
-      const removed = releaseStop({ estopPath });
-      log(removed.length ? `ESTOP released; removed ${removed.length} file(s): ${removed.join(', ')}` : `No ESTOP or stop-all-agents.json found at ${estopPath}; nothing to release.`);
-      return 0;
+      try {
+        const { removed, edgeActiveWarning } = releaseStop({ estopPath, env });
+        log(removed.length ? `ESTOP released; removed ${removed.length} file(s): ${removed.join(', ')}` : `No ESTOP or stop-all-agents.json found at ${estopPath}; nothing to release.`);
+        if (edgeActiveWarning) err(edgeActiveWarning);
+        return 0;
+      } catch (e) {
+        err(e.message);
+        return e.code === 'AGENT_RELEASE_DENIED' ? 3 : 2;
+      }
     }
     case 'status': {
       const st = estopStatus({ estopPath, now });
       let detail = '';
-      try { const info = parseEstopContent(readFileSync(estopPath, 'utf8')); detail = ` file=${info.kind}${info.active === undefined ? '' : ` active=${info.active}`}`; } catch {}
+      let corrupt = false;
+      try {
+        const info = parseEstopContent(readFileSync(estopPath, 'utf8'));
+        detail = ` file=${info.kind}${info.active === undefined ? '' : ` active=${info.active}`}`;
+        if (info.kind === 'corrupt') corrupt = true;
+      } catch {}
+      if (corrupt || /corrupt or tampered/i.test(st.reason || '')) {
+        log(`CORRUPT/TAMPERED (STOP): ${st.reason}${detail ? `\n${detail.trim()}` : ''}`);
+        return 3;
+      }
       log(st.blocked ? `${st.reason}${detail ? `\n${detail.trim()}` : ''}` : `No active emergency stop (${estopPath}).`);
       return 0;
     }

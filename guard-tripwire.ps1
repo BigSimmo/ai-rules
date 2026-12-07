@@ -15,6 +15,7 @@
 param(
   [string]$Root = 'C:\Users\joshs\Backups\claude-work\agent-estate\tripwire',
   [string]$BackupsRoot = 'C:\Users\joshs\Backups',
+  [string]$GitRepoRoot = 'C:\Users\joshs\ai-rules',
   [switch]$Init, [string[]]$Accept, [string]$ApprovedBy,
   [double]$PauseHours = -1, [switch]$ReportOnly, [switch]$NoNotification,
   [switch]$Fast, [switch]$FullBackupsCheck,
@@ -54,6 +55,36 @@ function Save-JsonFile([string]$p, $o) {
   $tmp = "$p.tmp"
   [IO.File]::WriteAllText($tmp, ($o | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
   Move-Item -LiteralPath $tmp -Destination $p -Force
+}
+function Save-AlertQuarantine([string]$SourcePath, [string]$FileHash) {
+  if ([string]::IsNullOrWhiteSpace($FileHash) -or $FileHash -notmatch '^[A-Fa-f0-9]{64}$') {
+    throw "invalid file hash for alert quarantine: $FileHash"
+  }
+  $pathHash = (Get-ShaText ($SourcePath.ToLowerInvariant())).Substring(0, 12).ToLowerInvariant()
+  $dest = Join-Path $quarDir ("alert-{0}-{1}" -f $pathHash, $FileHash.ToLowerInvariant())
+  if (Test-Path -LiteralPath $dest) {
+    $item = Get-Item -LiteralPath $dest -Force
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+      throw "refusing reparse point in quarantine: $dest"
+    }
+    return $dest
+  }
+  $stage = Join-Path $quarDir (".stage-{0}-{1}" -f $PID, [guid]::NewGuid().ToString('N'))
+  try {
+    Copy-Item -LiteralPath $SourcePath -Destination $stage -Force
+    $stageItem = Get-Item -LiteralPath $stage -Force
+    if (($stageItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+      throw "refusing reparse point copy: $SourcePath"
+    }
+    $actual = Get-Sha ([IO.File]::ReadAllBytes($stage))
+    if ($actual -ine $FileHash) {
+      throw "quarantine hash mismatch for $SourcePath"
+    }
+    Move-Item -LiteralPath $stage -Destination $dest -Force
+    return $dest
+  } finally {
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue }
+  }
 }
 function ConvertTo-Table($o) { $t = @{}; if ($null -ne $o) { foreach ($p in $o.PSObject.Properties) { $t[$p.Name] = $p.Value } }; $t }
 
@@ -108,8 +139,7 @@ function Restore-JsonGuardKeys([string]$TargetPath, [string]$GoodPath, [string[]
 }
 
 # The guarded part of a file, as text. Mode file = every byte; the others pick the guard lines out of a mixed file.
-function Get-GuardPart($g) {
-  $bytes = [IO.File]::ReadAllBytes($g.Path)
+function Get-GuardPartFromBytes($g, [byte[]]$bytes) {
   $fileHash = Get-Sha $bytes
   if ($g.Mode -eq 'file') { return [pscustomobject]@{ Part = $fileHash; File = $fileHash } }
   $text = [Text.Encoding]::UTF8.GetString($bytes)
@@ -152,6 +182,39 @@ function Get-GuardPart($g) {
   [pscustomobject]@{ Part = (Get-ShaText ($picked -join "`n")); File = $fileHash }
 }
 
+function Get-GuardPart($g) {
+  Get-GuardPartFromBytes $g ([IO.File]::ReadAllBytes($g.Path))
+}
+
+# D7: Approved copy for git-tracked ai-rules guard files is origin/main (refreshed automatically on git pull).
+function Get-GitMainBlob($g) {
+  if ([string]::IsNullOrWhiteSpace($GitRepoRoot) -or -not (Test-Path -LiteralPath (Join-Path $GitRepoRoot '.git'))) { return $null }
+  $srcProp = if ($g.PSObject.Properties.Match('Source').Count -gt 0) { [string]$g.Source } else { '' }
+  if ($srcProp -ieq 'baseline') { return $null }
+  $repoNorm = ([IO.Path]::GetFullPath($GitRepoRoot)).TrimEnd('\') + '\'
+  $fileNorm = [IO.Path]::GetFullPath($g.Path)
+  if ($srcProp -ine 'git-main' -and -not $fileNorm.StartsWith($repoNorm, [StringComparison]::OrdinalIgnoreCase)) { return $null }
+  if (-not $fileNorm.StartsWith($repoNorm, [StringComparison]::OrdinalIgnoreCase)) { return $null }
+  $rel = $fileNorm.Substring($repoNorm.Length).Replace('\', '/')
+  try {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = 'git'
+    $psi.Arguments = "-C `"$($GitRepoRoot.TrimEnd('\'))`" show `"origin/main:$rel`""
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $ms = New-Object System.IO.MemoryStream
+    $p.StandardOutput.BaseStream.CopyTo($ms)
+    $p.WaitForExit(10000) | Out-Null
+    if ($p.ExitCode -ne 0 -or $ms.Length -eq 0) { return $null }
+    return ,$ms.ToArray()
+  } catch {
+    return $null
+  }
+}
+
 function Get-LiveClaim([string]$path) {
   if (-not (Test-Path -LiteralPath $claimsDir)) { return $null }
   foreach ($f in (Get-ChildItem -LiteralPath $claimsDir -Filter *.json -File)) {
@@ -174,23 +237,43 @@ function Format-TripText([string]$colour, [string]$what, [string]$next) {
   if ($what.Length -gt 230) { $what = $what.Substring(0, 227) + '...' }
   "${colour}: $($what.TrimEnd('.')). Where: guard tripwire on the PC. Since: $(Get-Date -Format 'HH:mm'). What to do: $next"
 }
-function Send-TripAlert([string]$colour, [string]$what, [string]$did, [string]$next, [string]$Key = '') {
+function Send-TripAlert([string]$colour, [string]$what, [string]$did, [string]$next, [string]$Key = '', [double]$CooldownHours = 6) {
   $fp = Get-ShaText "$colour|$Key|$what"
   if (-not $ReportOnly -and $null -ne $script:state -and $script:state.ContainsKey('alertFingerprints')) {
     $prevAt = $script:state['alertFingerprints'][$fp]
     if ($prevAt) {
       try {
-        if (([datetime]$prevAt) -gt (Get-Date).AddHours(-6)) { return }
+        if (([datetime]$prevAt) -gt (Get-Date).AddHours(-$CooldownHours)) { return $false }
       } catch {}
     }
   }
   $text = Format-TripText $colour "$($what.TrimEnd('.')). $did" $next
   Write-TripLog ("ALERT " + ($text -replace "`n", ' | '))
-  if (-not $ReportOnly -and $null -ne $script:state -and $script:state.ContainsKey('alertFingerprints')) {
-    $script:state['alertFingerprints'][$fp] = (Get-Date).ToString('s')
+  if ($NoNotification -or $ReportOnly) {
+    if (-not $ReportOnly -and $null -ne $script:state -and $script:state.ContainsKey('alertFingerprints')) {
+      $script:state['alertFingerprints'][$fp] = (Get-Date).ToString('s')
+    }
+    return $true
   }
-  if ($NoNotification -or $ReportOnly) { return }
-  if (Test-Path -LiteralPath $Notifier) { try { & $Notifier $text | Out-Null } catch { Write-TripLog 'alert could not be queued' } }
+  if (-not (Test-Path -LiteralPath $Notifier)) {
+    Write-TripLog 'alert could not be queued (notifier missing)'
+    return $false
+  }
+  try {
+    $global:LASTEXITCODE = 0
+    & $Notifier $text | Out-Null
+    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
+      Write-TripLog "alert could not be queued (exit $LASTEXITCODE)"
+      return $false
+    }
+    if ($null -ne $script:state -and $script:state.ContainsKey('alertFingerprints')) {
+      $script:state['alertFingerprints'][$fp] = (Get-Date).ToString('s')
+    }
+    return $true
+  } catch {
+    Write-TripLog 'alert could not be queued'
+    return $false
+  }
 }
 
 New-Item -ItemType Directory -Force $Root, $goodDir, $quarDir, $claimsDir | Out-Null
@@ -242,14 +325,14 @@ if (-not ($Init -or $Accept) -and $PauseHours -lt 0) {
   $glGood = Join-Path $goodDir (Get-SafeName $gl)
   if ($glKey -and (Test-Path -LiteralPath $glGood)) {
     $glNow = Get-Sha ([IO.File]::ReadAllBytes($gl))
-    if ($glNow -ne $baseline[$glKey].File -and $glNow -ne $baseline[$glKey].Part -and -not (Get-LiveClaim $gl)) {
+    if ($glNow -ne $baseline[$glKey].File -and $glNow -ne $baseline[$glKey].Part) {
       $paused0 = $false; if ($state['pausedUntil']) { try { $paused0 = ([datetime]$state['pausedUntil']) -gt (Get-Date) } catch {} }
       if (-not $paused0 -and -not $ReportOnly) {
         Copy-Item -LiteralPath $gl -Destination (Join-Path $quarDir ((Get-Date -Format 'yyyyMMdd-HHmmss') + '_' + (Get-SafeName $gl))) -Force
         Copy-Item -LiteralPath $glGood -Destination $gl -Force
         if ($state['alerted'][$gl] -ne "red:$glNow") {
-          Send-TripAlert 'RED' "guards.json (the guard list) changed with no claim ($glNow)." 'Restored the approved list before checking; the changed one is in quarantine.' 'Reply to Claude Code or Hermes to accept or investigate.' -Key $gl
-          $state['alerted'][$gl] = "red:$glNow"
+          $sent = Send-TripAlert 'RED' "guards.json (the guard list) changed with no claim ($glNow)." 'Restored the approved list before checking; the changed one is in quarantine.' 'Reply to Claude Code or Hermes to accept or investigate.' -Key "$gl|$glNow"
+          if ($sent) { $state['alerted'][$gl] = "red:$glNow" }
         }
       }
     }
@@ -258,7 +341,11 @@ if (-not ($Init -or $Accept) -and $PauseHours -lt 0) {
 $guards = @(Read-JsonFile $guardsFile @())
 
 if ($PauseHours -ge 0) {
-  $state['pausedUntil'] = (Get-Date).AddHours([Math]::Min($PauseHours, 24)).ToString('s')
+  if ($PauseHours -gt 0 -and [string]::IsNullOrWhiteSpace($ApprovedBy)) {
+    throw 'pause requires -ApprovedBy (reason / sitting / check-in)'
+  }
+  $cappedHours = [Math]::Min($PauseHours, 4)
+  $state['pausedUntil'] = (Get-Date).AddHours($cappedHours).ToString('s')
   Save-JsonFile $stateFile $state; Write-TripLog "paused until $($state['pausedUntil'])"
   Send-ControlAlert ("Tripwire paused until $($state['pausedUntil']) by $env:USERNAME" + $(if ($ApprovedBy) { " ($ApprovedBy)" } else { '' }) + '. Restores are held until then.')
   "tripwire paused until $($state['pausedUntil']) (lifts by itself; -PauseHours 0 lifts now)"
@@ -310,12 +397,24 @@ foreach ($g in $guards) {
  try {
   $path = $g.Path
   $good = Join-Path $goodDir (Get-SafeName $path)
-  if (-not $baseline.ContainsKey($path)) { $problems.Add("no baseline: $path"); continue }
-  $base = $baseline[$path]
+  $gitBytes = Get-GitMainBlob $g
+  $gitPart = if ($null -ne $gitBytes) { try { Get-GuardPartFromBytes $g $gitBytes } catch { $null } } else { $null }
+  if (-not $baseline.ContainsKey($path) -and $null -eq $gitPart) { $problems.Add("no baseline: $path"); continue }
+  $base = if ($baseline.ContainsKey($path)) { $baseline[$path] } else { [pscustomobject]@{ Part = $gitPart.Part; File = $gitPart.File; Approved = 'origin/main'; At = (Get-Date).ToString('s') } }
   $missing = -not (Test-Path -LiteralPath $path)
   $now = $null
   if (-not $missing) { try { $now = Get-GuardPart $g } catch { $now = [pscustomobject]@{ Part = 'UNREADABLE'; File = 'UNREADABLE' } } }
-  if (-not $missing -and $now.Part -eq $base.Part) {
+  # D7: For git-tracked guard files, matching origin/main is always clean (refreshes baseline + good copy on pull).
+  if (-not $missing -and $null -ne $gitPart -and $now.Part -eq $gitPart.Part) {
+    if (($now.Part -ne $base.Part -or $now.File -ne $base.File -or -not $baseline.ContainsKey($path)) -and -not $ReportOnly) {
+      if (-not $g.NoCopy) { [IO.File]::WriteAllBytes($good, $gitBytes) }
+      $baseline[$path] = [pscustomobject]@{ Part = $gitPart.Part; File = $now.File; Approved = 'origin/main'; At = (Get-Date).ToString('s') }
+      $refreshes[$path] = $baseline[$path]
+    }
+    if ($state['alerted'].ContainsKey($path)) { $state['alerted'].Remove($path) | Out-Null }
+    continue
+  }
+  if (-not $missing -and $null -eq $gitPart -and $now.Part -eq $base.Part) {
     if ($now.File -ne $base.File -and -not $ReportOnly) {
       if (-not $g.NoCopy) { Copy-Item -LiteralPath $path -Destination $good -Force }
       $baseline[$path] = [pscustomobject]@{ Part = $base.Part; File = $now.File; Approved = $base.Approved; At = $base.At }
@@ -326,7 +425,8 @@ foreach ($g in $guards) {
   }
   $seen = if ($missing) { 'MISSING' } else { $now.Part }
   $leaf = Split-Path -Leaf $path
-  $claim = Get-LiveClaim $path
+  # G12: Self-declared claims in claims/ apply ONLY to alert-only entries, never exempting restore guards.
+  $claim = if ($g.OnChange -eq 'alert') { Get-LiveClaim $path } else { $null }
   if ($claim) {
     $problems.Add("claimed change (amber): $path by $($claim.agent)")
     if ($state['alerted'][$path] -ne "amber:$seen") {
@@ -339,30 +439,45 @@ foreach ($g in $guards) {
   if ($paused -or $ReportOnly) { $problems.Add("unclaimed change: $path"); continue }
   $did = 'Left in place (alert only).'
   if (-not $missing -and -not $g.NoCopy) {
-    $q = Join-Path $quarDir ((Get-Date -Format 'yyyyMMdd-HHmmss') + '_' + (Get-SafeName $path))
-    Copy-Item -LiteralPath $path -Destination $q -Force
-    $did = "Left in place (alert only). Copy: quarantine\$(Split-Path -Leaf $q)"
-  }
-  if ($g.OnChange -eq 'restore' -and (Test-Path -LiteralPath $good)) {
-    $restoredJson = $false
-    if ($g.Mode -eq 'json' -and -not $missing) {
-      try { Restore-JsonGuardKeys $path $good @($g.Select); $restoredJson = $true } catch { $restoredJson = $false }
+    if ($g.OnChange -eq 'alert' -and $now.File -match '^[A-Fa-f0-9]{64}$') {
+      $q = Save-AlertQuarantine $path $now.File
+      $did = "Left in place (alert only). Copy: quarantine\$(Split-Path -Leaf $q)"
+    } else {
+      $q = Join-Path $quarDir ((Get-Date -Format 'yyyyMMdd-HHmmss') + '_' + (Get-SafeName $path))
+      Copy-Item -LiteralPath $path -Destination $q -Force
+      $did = "Left in place (alert only). Copy: quarantine\$(Split-Path -Leaf $q)"
     }
-    if (-not $restoredJson) { Copy-Item -LiteralPath $good -Destination $path -Force }
-    $after = Get-GuardPart $g
-    if ($after.Part -eq $base.Part) { $did = 'Restored the approved copy; the changed one is in quarantine.'; $seen = "restored:$seen" }
-    else { $did = 'RESTORE FAILED; the file still differs.' }
+  }
+  if ($g.OnChange -eq 'restore') {
+    $expectedPart = $base.Part
+    if ($null -ne $gitBytes -and $null -ne $gitPart) {
+      [IO.File]::WriteAllBytes($good, $gitBytes)
+      $expectedPart = $gitPart.Part
+      $baseline[$path] = [pscustomobject]@{ Part = $gitPart.Part; File = $gitPart.File; Approved = 'origin/main'; At = (Get-Date).ToString('s') }
+      $refreshes[$path] = $baseline[$path]
+    }
+    if (Test-Path -LiteralPath $good) {
+      $restoredJson = $false
+      if ($g.Mode -eq 'json' -and -not $missing) {
+        try { Restore-JsonGuardKeys $path $good @($g.Select); $restoredJson = $true } catch { $restoredJson = $false }
+      }
+      if (-not $restoredJson) { Copy-Item -LiteralPath $good -Destination $path -Force }
+      $after = Get-GuardPart $g
+      if ($after.Part -eq $expectedPart) { $did = 'Restored the approved copy; the changed one is in quarantine.'; $seen = "restored:$seen" }
+      else { $did = 'RESTORE FAILED; the file still differs.' }
+    }
   }
   $problems.Add("unclaimed change: $path ($did)")
   if ($state['alerted'][$path] -ne "red:$seen") {
-    Send-TripAlert 'RED' "$leaf changed with no claim ($(if ($missing) { 'file missing' } else { 'guard part differs' }))." $did 'Reply to Claude Code or Hermes to accept or investigate.' -Key $path
-    $state['alerted'][$path] = "red:$seen"
+    $cooldown = if ($g.OnChange -eq 'alert') { 24 } else { 6 }
+    $sent = Send-TripAlert 'RED' "$leaf changed with no claim ($(if ($missing) { 'file missing' } else { 'guard part differs' }))." $did 'Reply to Claude Code or Hermes to accept or investigate.' -Key "$path|$seen" -CooldownHours $cooldown
+    if ($sent) { $state['alerted'][$path] = "red:$seen" }
   }
  } catch {
   $problems.Add("check failed: $($g.Path) ($($_.Exception.GetType().Name))")
   if ($state['alerted'][$g.Path] -ne 'error' -and -not $ReportOnly) {
-    Send-TripAlert 'RED' "$(Split-Path -Leaf $g.Path) could not be checked or restored ($($_.Exception.GetType().Name))." 'Nothing changed.' 'It will be tried again in 15 minutes.' -Key $g.Path
-    $state['alerted'][$g.Path] = 'error'
+    $sent = Send-TripAlert 'RED' "$(Split-Path -Leaf $g.Path) could not be checked or restored ($($_.Exception.GetType().Name))." 'Nothing changed.' 'It will be tried again in 15 minutes.' -Key "$($g.Path)|error"
+    if ($sent) { $state['alerted'][$g.Path] = 'error' }
   }
  }
 }
@@ -383,72 +498,28 @@ if ($amberNew.Count) {
   $shown = if ($leaves.Count -le 3) { $leaves -join ', ' } else { (($leaves[0..2]) -join ', ') + " +$($leaves.Count - 3)" }
   $agents = (@($amberNew | ForEach-Object { $_.Agent } | Select-Object -Unique) -join '; ')
   $first = ($amberNew | Sort-Object Expires | Select-Object -First 1).Expires
-  Send-TripAlert 'AMBER' "Guard files changed under a claim: $($leaves.Count) ($shown) by $agents" 'Nothing restored.' "Needs Josh's yes before $($first | Get-Date -Format 'd MMM HH:mm')."
-  if (-not $ReportOnly) { foreach ($a in $amberNew) { $state['alerted'][$a.Path] = $a.Mark } }
+  $amberSent = Send-TripAlert 'AMBER' "Guard files changed under a claim: $($leaves.Count) ($shown) by $agents" 'Nothing restored.' "Needs Josh's yes before $($first | Get-Date -Format 'd MMM HH:mm')."
+  if ($amberSent -and -not $ReportOnly) { foreach ($a in $amberNew) { $state['alerted'][$a.Path] = $a.Mark } }
 }
 
-# Backups file count: alert on a drop of more than 20 files since the last run. (Review fix, 21 Nov:
-# the old extra "and 1 percent" rule let about 2,100 files go unnoticed at today's 211,000.)
-# Hourly runs on the live tripwire reuse the cached count if walked within 20 hours (daily full walk).
-$skipBackupsWalk = $false
-if (-not $FullBackupsCheck -and $state.ContainsKey('backupsCount') -and (($state['backupsCount'] -as [int]) -gt 0)) {
-  if ($Fast) { $skipBackupsWalk = $true }
-  elseif ($liveRoot -and $state.ContainsKey('lastBackupsCheck') -and $state['lastBackupsCheck']) {
-    try { if (([datetime]$state['lastBackupsCheck']) -gt (Get-Date).AddHours(-20)) { $skipBackupsWalk = $true } } catch {}
-  }
-}
-if ($skipBackupsWalk) {
-  $count = [int]$state['backupsCount']
-} else {
-  try {
-    $count = 0
-    # Lane I (22 Nov 2026): the Ward Flow backup's own temporary staging folder and lock folders come and go every
-    # run (about 1,300 files at 03:17), so they are not counted. Everything else still counts.
-    $skipStaging = (Join-Path $BackupsRoot 'ward-flow-offsite\staging\').ToLowerInvariant()
-    foreach ($d in [IO.Directory]::EnumerateFiles($BackupsRoot, '*', [IO.SearchOption]::AllDirectories)) {
-      $low = $d.ToLowerInvariant()
-      if ($low.StartsWith($skipStaging) -or $low -match '\.lock\\') { continue }
-      $count++
-    }
-    $last = 0; if ($state.ContainsKey('backupsCount')) { $last = [int]$state['backupsCount'] }
-    if ($last -gt 0 -and ($last - $count) -gt 20) {
-      $problems.Add("Backups file count fell from $last to $count")
-      # A report-only run does not save the count, so alerting there repeated the same drop (lane I, 22 Nov).
-      if (-not $paused -and -not $ReportOnly) { Send-TripAlert 'RED' "Backups file count fell from $last to $count." 'Nothing restored automatically.' 'Check what was deleted before the next offsite copy.' }
-    }
-    # Slow leaks (lane B review): also compare with the highest count seen in the last 24 hours, so 20 files
-    # every 15 minutes is noticed. One alert per peak; the peak restarts once a day.
-    $peak = 0; if ($state.ContainsKey('backupsPeak')) { $peak = [int]$state['backupsPeak'] }
-    $peakAt = $null; if ($state['backupsPeakSince']) { try { $peakAt = [datetime]$state['backupsPeakSince'] } catch {} }
-    if (-not $peakAt -or $peakAt -lt (Get-Date).AddHours(-24)) { $peak = $count; $peakAt = Get-Date; $state['alerted'].Remove('backups-peak') | Out-Null }
-    if ($count -gt $peak -or ($last - $count) -gt 20) { $peak = $count }  # a drop already alerted above starts a new peak
-    if (($peak - $count) -gt 20 -and ($last - $count) -le 20) {
-      $problems.Add("Backups file count is $count, down from $peak earlier today")
-      if (-not $paused -and -not $ReportOnly -and $state['alerted']['backups-peak'] -ne "$peak") {
-        Send-TripAlert 'RED' "Backups file count is $count, down $($peak - $count) from $peak earlier today (small steps)." 'Nothing restored automatically.' 'Check what was deleted before the next offsite copy.'
-        if (-not $ReportOnly) { $state['alerted']['backups-peak'] = "$peak" }
-      }
-    }
-    if (-not $ReportOnly) {
-      $state['backupsCount'] = $count
-      $state['backupsPeak'] = $peak
-      $state['backupsPeakSince'] = $peakAt.ToString('s')
-      $state['lastBackupsCheck'] = (Get-Date).ToString('s')
-    }
-  } catch { $problems.Add('Backups file count could not be read') }
-}
+# G12: Backups tree walk disabled (-BackupsRoot and -FullBackupsCheck retained as no-op parameters).
+$count = $null
 
 if (-not $ReportOnly) {
   $state['lastRun'] = (Get-Date).ToString('s'); $state['lastProblems'] = @($problems)
   if ($problems.Count -eq 0) { $state['alertFingerprints'] = @{} }
   # Merge, never overwrite: an -Accept made while this run was working stays in force.
   $onDisk = ConvertTo-Table (Read-JsonFile $baseFile $null)
-  foreach ($k in $refreshes.Keys) { if ($onDisk.ContainsKey($k) -and $onDisk[$k].Part -eq $refreshes[$k].Part) { $onDisk[$k] = $refreshes[$k] } }
+  foreach ($k in $refreshes.Keys) {
+    if (-not $onDisk.ContainsKey($k) -or $onDisk[$k].Part -eq $refreshes[$k].Part -or $refreshes[$k].Approved -eq 'origin/main') {
+      $onDisk[$k] = $refreshes[$k]
+    }
+  }
   if ($refreshes.Count) { Save-JsonFile $baseFile $onDisk }
   Save-JsonFile $stateFile $state
-  Write-TripLog ("run guards=$($guards.Count) problems=$($problems.Count) backups=$count walk=$(if ($skipBackupsWalk) { 'cached' } else { 'full' })" + $(if ($paused) { ' PAUSED' } else { '' }))
+  Write-TripLog ("run guards=$($guards.Count) problems=$($problems.Count) walk=disabled" + $(if ($paused) { ' PAUSED' } else { '' }))
 }
-[pscustomobject]@{ Guards = $guards.Count; Paused = $paused; BackupsFiles = $count; BackupsWalk = $(if ($skipBackupsWalk) { 'cached' } else { 'full' }); Problems = @($problems) } | ConvertTo-Json -Depth 4
+[pscustomobject]@{ Guards = $guards.Count; Paused = $paused; BackupsFiles = $null; BackupsWalk = 'disabled'; Problems = @($problems) } | ConvertTo-Json -Depth 4
 if ($problems.Count) { $exitCode = 1 } else { $exitCode = 0 }
 }
   }
