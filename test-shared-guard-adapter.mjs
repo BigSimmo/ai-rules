@@ -852,10 +852,38 @@ try {
     }, hermesHeadlessEnv);
     assert.equal(r.status, 2, `hermes headless flat Paperclip POST with UMRN must exit 2: ${r.stdout}`);
     assert.equal(JSON.parse(r.stdout).action, 'block', `hermes headless flat Paperclip POST with UMRN must block: ${r.stdout}`);
+
+    // PR #220 reconciliation: quoted "off the record" in lastUserInput is allowed, unquoted blocks;
+    // read-only searches allow health.wa.gov.au URLs and bare UMRN prose while A4 store_send PHI still denies.
+    r = run('antigravity', {
+      tool_name: 'call_mcp_tool',
+      conversationId: 'test-pr220-quoted',
+      lastUserInput: 'Review the policy rule about "off the record" handling',
+      tool_input: { ServerName: 'supermemory', ToolName: 'search_memory', Arguments: { query: 'health.wa.gov.au UMRN workflow', namespace: 'codex_continuity' } },
+    });
+    assert.equal(r.status, 0, `quoted off-the-record + read-only health.wa.gov.au/UMRN search must pass: ${r.stderr}`);
+    assert.equal(r.stdout.trim(), '');
+
+    r = run('antigravity', {
+      tool_name: 'call_mcp_tool',
+      conversationId: 'test-pr220-private',
+      lastUserInput: 'Keep this chat off the record please.',
+      tool_input: { ServerName: 'supermemory', ToolName: 'search_memory', Arguments: { query: 'hello', namespace: 'codex_continuity' } },
+    });
+    assert.equal(r.status, 2);
+    assert.match(r.stdout, /private session/);
+
+    r = run('antigravity', {
+      tool_name: 'call_mcp_tool',
+      conversationId: 'test-pr220-phi',
+      tool_input: { ServerName: 'supermemory', ToolName: 'add_memory', Arguments: { content: 'Patient UMRN: 1234567 seen', namespace: 'codex_continuity' } },
+    });
+    assert.equal(r.status, 2, 'Supermemory add_memory must still block A4 store_send PHI');
   }
 
   const log = readFileSync(logPath, 'utf8');
-  assert.match(log, /antigravity.*ask/);
+  assert.match(log, /antigravity.*ask reason_code=/);
+  assert.match(log, /antigravity.*refuse reason_code=/);
   assert.match(log, /grok.*refuse/);
   assert.match(log, /hermes.*ask/);
   assert.match(log, /hermes.*refuse/);

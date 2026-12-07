@@ -1,0 +1,57 @@
+{
+  "schema_version": "1.0.0",
+  "updated_awst": "2026-12-08",
+  "batch": "ai-rules#phaseB-gated-batch",
+  "core_budget_bytes": 2500,
+  "core_canary": "<!-- CANARY:core-end-32k-intact -->",
+  "counts": {
+    "keep": 56,
+    "change": 43,
+    "remove": 5
+  },
+  "removed_rules": [
+    {
+      "id": "R44",
+      "topic": "Per-run / monthly Composio spend cap",
+      "status": "pending_s2_prepaid_confirm",
+      "replacement": "L4-09 report-only + alert-only (prepaid US$2 AMBER alert, no auto top-up)"
+    },
+    {
+      "id": "R45",
+      "topic": "Per-run / monthly Crosswalk spend cap",
+      "status": "pending_s2_prepaid_confirm",
+      "replacement": "L4-09 report-only + alert-only (Q170 zero per-run caps; Railway 50/75/90% alert-only)"
+    },
+    {
+      "id": "R58",
+      "topic": "Retired duplicate rule (Phase B cleanup)",
+      "status": "staged_for_s3"
+    },
+    {
+      "id": "R79",
+      "topic": "Retired duplicate rule (Phase B cleanup)",
+      "status": "staged_for_s3"
+    },
+    {
+      "id": "R81",
+      "topic": "Retired duplicate rule (Phase B cleanup)",
+      "status": "staged_for_s3"
+    }
+  ],
+  "preserved_exceptions": [
+    {
+      "id": "R87",
+      "topic": "OpenClaw and Hermes gateway idle restarts",
+      "window_awst": "02:00-04:00",
+      "status": "keep_intact",
+      "note": "Sole Q147 exception (A6); max 1 graceful restart per service per night when idle."
+    }
+  ],
+  "key_updates": {
+    "L7.0": "hardstops.mjs + hardstops.py (vital fence R57/R98, R38 signed approvals, R104 Godmode lock, R102 taint rule, L1.15 temporary prod open window)",
+    "L7.2": "RG83 replaced: Dot guarded direct PC door + Crosswalk fallback",
+    "L7.3": "56-keep consistency sweep (R33, R36, R71, R77, R87, R24, R3 verified consistent)",
+    "L7.4": "core.md <2.5 KB target + 32 KiB end-of-block canary + HOOKS.md updated",
+    "L7.7": "Memory provenance metadata (source, date, untrusted) in supermemory_hook.py"
+  }
+}

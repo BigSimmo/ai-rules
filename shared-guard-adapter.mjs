@@ -345,8 +345,21 @@ function rotateIfLarge(target) {
 }
 
 let tool = '?';
-const receipt = decision => {
-  const line = `${new Date().toISOString()} ${HOST} ${tool} ${decision}\n`;
+function receiptReasonCode(message) {
+  if (message === CRASH) return 'adapter_error';
+  if (message.startsWith('BLOCKED: malformed hook payload')) return 'malformed_payload';
+  if (TRIPWIRE_CONTROL_RE.test(message)) return 'tripwire_control';
+  if (/^(?:BLOCKED: )?1Password MCP access/i.test(message)) return 'credential_confirmation';
+  if (/refused by active spend-hold\.json \(/i.test(message)) return 'spend_hold';
+  if (message.endsWith('is a protected guard or rule file (guards.json). Guard and rule files change only with Josh\'s explicit approval and a branch/PR.')) return 'protected_file';
+  return 'guard_policy';
+}
+
+const receipt = (decision, reason) => {
+  const reasonField = HOST === 'antigravity' && typeof reason === 'string'
+    ? ` reason_code=${receiptReasonCode(reason)}`
+    : '';
+  const line = `${new Date().toISOString()} ${HOST} ${tool} ${decision}${reasonField}\n`;
   for (const target of defaultLogTargets()) {
     try {
       mkdirSync(path.dirname(target), { recursive: true });
@@ -374,7 +387,7 @@ function stripUnsupportedOverrideHints(message) {
 
 const refuse = (message, code = 2) => {
   const cleanMessage = stripUnsupportedOverrideHints(message);
-  receipt('refuse');
+  receipt('refuse', message);
   try { process.stderr.write(cleanMessage + '\n'); } catch {}
   if (HOST === 'copilot') {
     process.stdout.write(JSON.stringify({ permissionDecision: 'deny', permissionDecisionReason: cleanMessage }) + '\n');
@@ -389,7 +402,7 @@ const refuse = (message, code = 2) => {
 };
 
 const askHost = (reason, ruleKey = '') => {
-  receipt('ask');
+  receipt('ask', reason);
   let body;
   if (HOST === 'copilot') {
     body = { permissionDecision: 'ask', permissionDecisionReason: reason };
@@ -526,6 +539,10 @@ function* walkMcpStrings(value, depth = 0) {
 }
 
 const SM_PHI_RE = /\/o=HealthWA\b|Traceback \(most recent call last\):/i;
+const SM_READ_ONLY_TOOLS = new Set([
+  'search_memory', 'get_document', 'getdocument', 'list_documents', 'listdocuments',
+  'list_memories', 'listmemories', 'list_spaces', 'listspaces', 'get_profile', 'who_am_i', 'whoami',
+]);
 const SM_PLACEHOLDER_RE = /^(?:\[REDACTED(?::[^\]]+)?\]|<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|\$[A-Z_][A-Z0-9_]*|(?:your|example|placeholder|replace|insert|changeme|redacted)(?:[-_ ].*)?|password|token|api[-_]?key|secret|dummy|\*+|\.+)$/i;
 const SM_PROVIDER_TOKEN_RE = /(?<![A-Za-z0-9_])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|sm_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|ops_[A-Za-z0-9_+/=-]{40,}|sb_secret_[A-Za-z0-9_-]{16,}|(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,}|pypi-[A-Za-z0-9_-]{30,})(?![A-Za-z0-9_-])/;
 const SM_JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b/;
@@ -560,16 +577,20 @@ function smHasSecret(text) {
   return false;
 }
 
-function smIsExcluded(text) {
-  if (!text || typeof text !== 'string') return false;
-  if (/<\/?private\b/i.test(text) || SM_PHI_RE.test(text) || smHasSecret(text)) return true;
-  const unquoted = text
+function smStripQuoted(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text
     .replace(/<cross-session-message\b[\s\S]*?(?:<\/cross-session-message>|$)/gi, ' ')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`[^`\n]{1,200}`/g, ' ')
     .replace(/"[^"\n]{1,200}"|“[^”\n]{1,200}”/g, ' ')
     .replace(/(?:^|[\s(\[:,])'[^'\n]{4,200}'/g, ' ');
-  if (SM_SESSION_PRIVATE_RE.test(unquoted)) return true;
+}
+
+function smIsExcluded(text) {
+  if (!text || typeof text !== 'string') return false;
+  if (/<\/?private\b/i.test(text) || SM_PHI_RE.test(text) || smHasSecret(text)) return true;
+  if (SM_SESSION_PRIVATE_RE.test(smStripQuoted(text))) return true;
   const lines = text.split(/\r?\n/).filter(l => l.trim());
   if (lines.length >= 3) {
     const hits = lines.filter(l => SM_LOG_LINE_RE.test(l)).length;
@@ -590,7 +611,7 @@ async function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
 
   const isTempEnv = process.env.SUPERMEMORY_DISABLED === '1' || process.env.SUPERMEMORY_TEMPORARY === '1';
   const isTempFlag = ['temporary', 'incognito', 'private', 'isTemporary', 'is_temporary'].some(k => payload[k] === true);
-  const isTempPrompt = SM_SESSION_PRIVATE_RE.test(String(payload.lastUserInput ?? ''));
+  const isTempPrompt = SM_SESSION_PRIVATE_RE.test(smStripQuoted(String(payload.lastUserInput ?? '')));
   let isTempState = false;
   try {
     const conv = String(payload.conversationId || 'default').replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 96);
@@ -602,12 +623,17 @@ async function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
     return 'BLOCKED: Supermemory is disabled for this private session.';
   }
 
+  const smAction = (mcpToolName || mcpPayload.tool_name.replace(/^mcp_+(?:supermemory_+)*/i, '')).toLowerCase();
+  const isReadOnly = SM_READ_ONLY_TOOLS.has(smAction);
   const { checkObjectPatientData } = await import(siblingUrl('patient-filter.mjs'));
   const phi = checkObjectPatientData(mcpPayload.tool_input, { tier: 'store_send' });
   const texts = [...walkMcpStrings(mcpPayload.tool_input)];
   const combined = texts.length ? texts.join('\n') : JSON.stringify(mcpPayload.tool_input ?? {});
   const rawJson = JSON.stringify(mcpPayload.tool_input ?? {});
-  if (phi.blocked || texts.some(smIsExcluded) || smIsExcluded(combined) || smHasSecret(rawJson) || SM_PHI_RE.test(rawJson) || /<\/?private\b/i.test(rawJson)) {
+  const hardBlocked = phi.blocked
+    || texts.some(t => smHasSecret(t) || SM_PHI_RE.test(t) || /<\/?private\b/i.test(t))
+    || smHasSecret(rawJson) || SM_PHI_RE.test(rawJson) || /<\/?private\b/i.test(rawJson);
+  if (hardBlocked || (!isReadOnly && (texts.some(smIsExcluded) || smIsExcluded(combined)))) {
     return 'BLOCKED: Sensitive or excluded memory input was blocked locally.';
   }
   return null;

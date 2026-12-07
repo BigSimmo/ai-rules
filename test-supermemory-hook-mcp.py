@@ -21,10 +21,11 @@ def run_hook(payload, hook_path=HOOK):
 
 def mcp(server, tool, args=None):
     return {
+        "conversationId": "test-mcp-regression-isolated",
         "toolCall": {
             "name": "call_mcp_tool",
             "args": {"ServerName": server, "ToolName": tool, "Arguments": args or {}},
-        }
+        },
     }
 
 
@@ -52,10 +53,37 @@ def main():
         ("colab-headless second URL cred deny", mcp("colab-headless", "colab_run_script", {"code": "https://u:placeholder@example.com https://u:realpass99@example.com"}), "deny"),
         ("colab-mcp WA deny", mcp("colab-mcp", "open_colab_browser_connection", {"url": "https://health.wa.gov.au"}), "deny"),
         ("colab-mcp token deny", mcp("colab-mcp", "open_colab_browser_connection", {"url": f"https://example.com/?k={fake_tok}"}), "deny"),
+        ("src sm read-only SOP URL allow", mcp("supermemory", "search_memory", {"query": "https://health.wa.gov.au/sop UMRN workflow"}), "allow"),
+        ("src sm add_memory quoted opt-out allow", mcp("supermemory", "add_memory", {"content": 'Rule note: handle "do not save this" safely.'}), "allow"),
+        ("src sm add_memory UMRN digits deny", mcp("supermemory", "add_memory", {"content": "Patient UMRN: 1234567"}), "deny"),
     ]
     for label, payload, want in src_colab_cases:
         got = run_hook(payload, hook_path=SRC_HOOK).get("decision")
         assert got == want, f"{label}: got {got}, want {want}"
+
+    # Verify PreInvocation skips prefixed /remember and Stop advances lastCapturedStep past excluded turns.
+    import importlib.util
+    import tempfile
+    spec = importlib.util.spec_from_file_location("sm_hook_src", SRC_HOOK)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.handle_pre_invocation({"lastUserInput": "ok /remember\nPlease review this long doc..."}) == {}
+    assert mod._REMEMBER_USER_RE.match("ok /remember\n# Document Title\nbody...")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tp = pathlib.Path(tmpdir) / "transcript.jsonl"
+        tp.write_text(
+            json.dumps({"step_index": 0, "type": "USER_INPUT", "content": "Patient UMRN: 1234567 seen"}) + "\n"
+            + json.dumps({"step_index": 1, "type": "USER_INPUT", "content": "ok /remember\nLong pasted doc"}) + "\n",
+            encoding="utf-8",
+        )
+        orig_state_dir = mod._state_dir_for
+        mod._state_dir_for = lambda client="antigravity": pathlib.Path(tmpdir) / "state"
+        try:
+            assert mod._handle_stop_antigravity({"conversationId": "t1", "transcriptPath": str(tp)}) == {}
+            st = mod.load_state("t1", pathlib.Path(tmpdir) / "state")
+            assert st.get("lastCapturedStep") == 1, f"expected step 1, got {st}"
+        finally:
+            mod._state_dir_for = orig_state_dir
 
     if not pathlib.Path(HOOK).exists():
         print(f"PASS hooks-src colab cases ({len(src_colab_cases)}/{len(src_colab_cases)}); SKIP host hook (absent)")

@@ -1787,8 +1787,10 @@ def _handle_stop_antigravity(payload: dict) -> dict:
                 if _has_unquoted_private_tag(content):
                     return {}
                 visible = strip_private(_strip_wrappers(content))
-                if _is_phi_or_optout(visible):
+                if _has_session_private_directive(visible):
                     return {}
+                if _is_phi_or_optout(visible):
+                    continue
                 cleaned = clean_text(content)
                 if not cleaned or _is_mostly_logs(visible) or _is_phi_or_optout(cleaned):
                     continue
@@ -1870,7 +1872,11 @@ def _iter_strings(value: object):
 _WA_DOMAIN_RE = re.compile(r'@(?:[\w-]+\.)*health\.wa\.gov\.au\b', re.I)
 _COLAB_SECRET_PATH_RE = re.compile(
     r"""(?ix)
-    (?:^|[^A-Za-z0-9])patient[ \t_-]*documents(?:[\\/]|$|[^A-Za-z0-9])
+    health\.wa\.gov\.au\b
+    |/o=HealthWA\b
+    |(?:^|[^A-Za-z0-9])health[ \t_-]*wa(?:[\\/]|$|[^A-Za-z0-9])
+    |(?:^|[^A-Za-z0-9])patient[ \t_-]*documents(?:[\\/]|$|[^A-Za-z0-9])
+    |(?:^|[^A-Za-z0-9])(?:patient[_-]?)?umrn[^\r\n]{0,20}\d{5,}
     |(?:^|[^A-Za-z0-9_])(?:[A-Za-z]:[\\/]+secrets|/mnt/[a-z]/secrets)(?:[\\/]|$|[^A-Za-z0-9_-])
     |(?:^|[\\/\s"'`])(?:\.env(?:\.[A-Za-z0-9_-]+)?|credentials\.json|service[_-]?account\.json)(?:$|\s|[\\/"'`])
     |\b1password\b
@@ -1879,7 +1885,7 @@ _COLAB_SECRET_PATH_RE = re.compile(
 
 
 def _colab_privacy_deny(inner_args: dict) -> str | None:
-    """Enforce Phase A4 store_send patient filter + secret/path boundaries across Colab MCP arguments."""
+    """Enforce Phase A4 store_send patient filter + WA Health/secret/path boundaries across Colab MCP arguments."""
     phi = check_object_patient_data(inner_args, tier='store_send')
     if phi['blocked']:
         return (
@@ -1887,8 +1893,8 @@ def _colab_privacy_deny(inner_args: dict) -> str | None:
             f"({', '.join(phi['reasons'])}) in Colab arguments."
         )
     for s in _iter_strings(inner_args):
-        if _COLAB_SECRET_PATH_RE.search(s):
-            return 'Colab hard privacy boundary: never send patient document paths or secrets to Google Colab.'
+        if _WA_DOMAIN_RE.search(s) or _COLAB_SECRET_PATH_RE.search(s):
+            return 'Colab hard privacy boundary: never send WA Health, patient, or secrets data to Google Colab.'
         if _PEM_RE.search(s) or _BEARER_RE.search(s) or _PROVIDER_TOKEN_RE.search(s) or _JWT_RE.search(s):
             return 'Colab hard privacy boundary: blocked credential, private key, or API token in Colab arguments.'
         for m_url in _URL_CRED_RE.finditer(s):
