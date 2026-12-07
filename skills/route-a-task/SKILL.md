@@ -1,0 +1,14 @@
+---
+name: route-a-task
+description: Route a task to the right agent, repo, worktree, and ledger (Notion/Paperclip/Crosswalk) with one owner.
+---
+
+# Route a Task
+
+Assign each task to a single owner and the right surface without duplicating work.
+
+## Routing rules
+1. **Durable task ledger:** Notion dot Task Ledger (one canonical row per task, one exclusive Project owner).
+2. **Coding & projects:** Paperclip / isolated git worktree under `D:\Worktrees\<lane>-<slug>`; never edit dirty primary checkouts or `C:\Users\joshs\ai-rules` directly.
+3. **Cloud vs PC:** Cloud Hermes coordinates cloud/off-PC ops (`dispatch-cloud.ps1 -From <agent>`); PC Hermes / local coding CLIs run PC-bound tasks; OpenClaw and Codex execute assigned slices; Crosswalk holds `lessons`, `deferred`, and fallback.
+4. **Hard boundaries:** Keep PsychSift, Ward Flow (synthetic only), and Caring Contacts strictly separated; never pass patient/WA Health mail data to cloud workers.
