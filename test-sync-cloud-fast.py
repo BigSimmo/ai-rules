@@ -350,6 +350,185 @@ class SyncCloudFastTests(unittest.TestCase):
         self.assertEqual(res_fb["transport"], "inbox-fallback")
         self.assertTrue(any("sync-cloud-rules.ps1" in c and "-Send" in c for c in calls))
 
+    def test_rules_apply_rejects_fallback_with_instruction(self) -> None:
+        calls: list[str] = []
+
+        def handler(cmd, **_kwargs):
+            joined = " ".join(cmd)
+            calls.append(joined)
+            if "dispatch-cloud.ps1" in joined and "-Health" in cmd:
+                return _cp(json.dumps({"ok": False, "error": "down"}), "", 1)
+            raise AssertionError(f"Should not invoke fallback or dispatch: {joined}")
+
+        # --instruction + --fallback must be rejected cleanly without invoking sync-cloud-rules.ps1 -Send
+        res, rc = scf.run_cli(
+            ["--rules", "--apply", "--instruction", "Tighten rule 3 wording.", "--fallback"],
+            self._make_cfg(handler),
+        )
+        self.assertEqual(rc, 2)
+        self.assertFalse(res["ok"])
+        self.assertIn("-Fallback cannot be combined with -Instruction", res["error"])
+        self.assertFalse(any("sync-cloud-rules.ps1" in c for c in calls))
+
+        # --instruction without --fallback when :8642 is down fails with exit 1 and accurate hint
+        calls.clear()
+        res_down, rc_down = scf.run_cli(
+            ["--rules", "--apply", "--instruction", "Tighten rule 3 wording."],
+            self._make_cfg(handler),
+        )
+        self.assertEqual(rc_down, 1)
+        self.assertFalse(res_down["ok"])
+        self.assertIn("-Fallback is not supported with -Instruction", res_down["error"])
+        self.assertFalse(any("sync-cloud-rules.ps1" in c for c in calls))
+
+    def test_skill_apply_fails_when_post_dispatch_ssh_or_approvals_probe_fails(self) -> None:
+        empty_approvals = json.dumps({
+            "ok": True,
+            "api_runs": [],
+            "api_waiting_count": 0,
+            "pending_skills_count": 0,
+            "pending_skills": [],
+            "pending_memory_count": 0,
+            "pending_memory": [],
+            "preflight_open": [],
+        })
+
+        # 1. Post-dispatch SSH probe failure (verify_rc == 2)
+        def handler_ssh_fail(cmd, **_kwargs):
+            joined = " ".join(cmd)
+            if "sync_delivery.py" in joined:
+                return _cp("same ...", "", 0)
+            if "dispatch-cloud.ps1" in joined:
+                return _cp(json.dumps({"ok": True, "transport": "ssh-api-8642", "run_id": "run_1", "reply": "Done"}))
+            if "-List" in cmd:
+                return _cp(empty_approvals)
+            if cmd[0] == "ssh":
+                return _cp("", "Connection timed out", 255)
+            if "--rules-sha" in cmd:
+                return _cp(json.dumps({"ok": True, "sha256": self.core_sha, "multiple_blocks": False}))
+            raise AssertionError(f"Unexpected cmd: {joined}")
+
+        res_ssh, rc_ssh = scf.run_cli(["--skill", "auto-capabilities", "--apply"], self._make_cfg(handler_ssh_fail))
+        self.assertEqual(rc_ssh, 2)
+        self.assertFalse(res_ssh["ok"])
+        self.assertEqual(res_ssh["status"], "error")
+        self.assertIn("Post-dispatch verification probe failed", res_ssh["error"])
+
+        # 2. Post-dispatch approvals probe failure (verify_rc == 2)
+        list_calls = {"n": 0}
+
+        def handler_approvals_fail(cmd, **_kwargs):
+            joined = " ".join(cmd)
+            if "sync_delivery.py" in joined:
+                return _cp("same ...", "", 0)
+            if "dispatch-cloud.ps1" in joined:
+                return _cp(json.dumps({"ok": True, "transport": "ssh-api-8642", "run_id": "run_2", "reply": "Done"}))
+            if "-List" in cmd:
+                list_calls["n"] += 1
+                if list_calls["n"] == 1:
+                    return _cp(empty_approvals)
+                return _cp("", "approve-cloud list failed", 1)
+            if cmd[0] == "ssh":
+                return _cp(self._default_ssh_out())
+            if "--rules-sha" in cmd:
+                return _cp(json.dumps({"ok": True, "sha256": self.core_sha, "multiple_blocks": False}))
+            raise AssertionError(f"Unexpected cmd: {joined}")
+
+        res_app, rc_app = scf.run_cli(["--skill", "auto-capabilities", "--apply"], self._make_cfg(handler_approvals_fail))
+        self.assertEqual(rc_app, 2)
+        self.assertFalse(res_app["ok"])
+        self.assertEqual(res_app["status"], "error")
+        self.assertIn("Post-dispatch verification probe failed", res_app["error"])
+
+    def test_skill_apply_exact_content_fails_when_cloud_unchanged_without_approval(self) -> None:
+        empty_approvals = json.dumps({
+            "ok": True,
+            "api_runs": [],
+            "api_waiting_count": 0,
+            "pending_skills_count": 0,
+            "pending_skills": [],
+            "pending_memory_count": 0,
+            "pending_memory": [],
+            "preflight_open": [],
+        })
+
+        # 1. Exact-content delivery leaves Cloud file unchanged and stages no approval -> fails cleanly
+        def handler_noop(cmd, **_kwargs):
+            joined = " ".join(cmd)
+            if "sync_delivery.py" in joined:
+                return _cp("same ...", "", 0)
+            if "dispatch-cloud.ps1" in joined:
+                return _cp(json.dumps({"ok": True, "transport": "ssh-api-8642", "run_id": "run_noop", "reply": "Acknowledged"}))
+            if "-List" in cmd:
+                return _cp(empty_approvals)
+            if cmd[0] == "ssh":
+                return _cp(self._default_ssh_out(auto_sha="0" * 64))
+            if "--rules-sha" in cmd:
+                return _cp(json.dumps({"ok": True, "sha256": self.core_sha, "multiple_blocks": False}))
+            raise AssertionError(f"Unexpected cmd: {joined}")
+
+        res_noop, rc_noop = scf.run_cli(["--skill", "auto-capabilities", "--apply"], self._make_cfg(handler_noop))
+        self.assertEqual(rc_noop, 1)
+        self.assertFalse(res_noop["ok"])
+        self.assertEqual(res_noop["status"], "unverified")
+        self.assertIn("auto-capabilities", res_noop["error"])
+
+        # 2. Exact-content delivery stages a genuine pending approval -> ok=True, status="pending_approval", exit 0
+        state = {"dispatched": False}
+
+        def handler_staged(cmd, **_kwargs):
+            joined = " ".join(cmd)
+            if "sync_delivery.py" in joined:
+                return _cp("same ...", "", 0)
+            if "dispatch-cloud.ps1" in joined:
+                state["dispatched"] = True
+                return _cp(json.dumps({"ok": True, "transport": "ssh-api-8642", "run_id": "run_st", "reply": "Staged a1b2c3d4"}))
+            if "-List" in cmd:
+                if not state["dispatched"]:
+                    return _cp(empty_approvals)
+                return _cp(json.dumps({
+                    "ok": True,
+                    "api_runs": [],
+                    "api_waiting_count": 0,
+                    "pending_skills_count": 1,
+                    "pending_skills": [{"id": "a1b2c3d4", "summary": "update auto-capabilities"}],
+                    "pending_memory_count": 0,
+                    "pending_memory": [],
+                    "preflight_open": [],
+                }))
+            if "-Skills" in cmd and "-Diff" in cmd:
+                return _cp(json.dumps({"ok": True, "subsystem": "skills", "action": "diff", "target": "a1b2c3d4", "output": "--- a\n+++ b"}))
+            if cmd[0] == "ssh":
+                return _cp(self._default_ssh_out(auto_sha="0" * 64))
+            if "--rules-sha" in cmd:
+                return _cp(json.dumps({"ok": True, "sha256": self.core_sha, "multiple_blocks": False}))
+            raise AssertionError(f"Unexpected cmd: {joined}")
+
+        res_st, rc_st = scf.run_cli(["--skill", "auto-capabilities", "--apply"], self._make_cfg(handler_staged))
+        self.assertEqual(rc_st, 0)
+        self.assertTrue(res_st["ok"])
+        self.assertEqual(res_st["status"], "pending_approval")
+
+        # 3. Exact-content delivery updates Cloud to match local mirror -> ok=True, status="applied", exit 0
+        def handler_applied(cmd, **_kwargs):
+            joined = " ".join(cmd)
+            if "sync_delivery.py" in joined:
+                return _cp("same ...", "", 0)
+            if "dispatch-cloud.ps1" in joined:
+                return _cp(json.dumps({"ok": True, "transport": "ssh-api-8642", "run_id": "run_ok", "reply": "Applied"}))
+            if "-List" in cmd:
+                return _cp(empty_approvals)
+            if cmd[0] == "ssh":
+                return _cp(self._default_ssh_out(auto_sha=self.auto_sha))
+            if "--rules-sha" in cmd:
+                return _cp(json.dumps({"ok": True, "sha256": self.core_sha, "multiple_blocks": False}))
+            raise AssertionError(f"Unexpected cmd: {joined}")
+
+        res_ok, rc_ok = scf.run_cli(["--skill", "auto-capabilities", "--apply"], self._make_cfg(handler_applied))
+        self.assertEqual(rc_ok, 0)
+        self.assertTrue(res_ok["ok"])
+        self.assertEqual(res_ok["status"], "applied")
+
     def test_skill_apply_with_instruction_stages_and_inspects_diff_without_auto_approve(self) -> None:
         state = {"dispatched": False}
         calls: list[list[str]] = []
@@ -389,6 +568,7 @@ class SyncCloudFastTests(unittest.TestCase):
         )
         self.assertEqual(rc, 0)
         self.assertTrue(res["ok"])
+        self.assertEqual(res["status"], "pending_approval")
         self.assertEqual(res["pending_actions"][0]["id"], "f4f72eb0")
         self.assertIn("-Skills f4f72eb0 -Json", res["pending_actions"][0]["command"])
         self.assertEqual(len(res["staged_diffs"]), 1)

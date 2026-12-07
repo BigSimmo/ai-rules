@@ -858,6 +858,14 @@ def run_rules_apply(cfg: EnvConfig, args: argparse.Namespace) -> tuple[dict[str,
     core_sha = sha256_normalized(core_text)
 
     if args.instruction.strip():
+        if args.fallback:
+            return {
+                "ok": False,
+                "error": (
+                    "-Fallback cannot be combined with -Instruction: sync-cloud-rules.ps1 -Send "
+                    "only supports full core.md replacement and would discard the targeted instruction."
+                ),
+            }, 2
         hit = check_sensitive(args.instruction, cfg.dispatch_api_py)
         if hit:
             return {
@@ -889,10 +897,24 @@ def run_rules_apply(cfg: EnvConfig, args: argparse.Namespace) -> tuple[dict[str,
     health = check_cloud_health(cfg)
     if not health.get("ok"):
         if args.fallback:
+            if args.instruction.strip():
+                return {
+                    "ok": False,
+                    "error": (
+                        "-Fallback cannot be combined with -Instruction: sync-cloud-rules.ps1 -Send "
+                        "only supports full core.md replacement and would discard the targeted instruction."
+                    ),
+                    "health": health,
+                }, 2
             return _run_rules_inbox_fallback(cfg, core_sha, reason=str(health.get("error") or ":8642 unhealthy"))
+        hint = (
+            "retry once :8642 is healthy (-Fallback is not supported with -Instruction)."
+            if args.instruction.strip()
+            else "re-run with -Fallback to use sync-cloud-rules.ps1."
+        )
         return {
             "ok": False,
-            "error": f"Hermes Cloud :8642 health check failed ({health.get('error', 'unreachable')}); re-run with -Fallback to use sync-cloud-rules.ps1.",
+            "error": f"Hermes Cloud :8642 health check failed ({health.get('error', 'unreachable')}); {hint}",
             "health": health,
         }, 1
 
@@ -1074,8 +1096,9 @@ def run_skill_apply(cfg: EnvConfig, args: argparse.Namespace) -> tuple[dict[str,
     if executed:
         verify, verify_rc = run_check(cfg, include_approvals=True)
 
-    return {
+    payload: dict[str, Any] = {
         "ok": True,
+        "status": "applied",
         "mode": "skill-apply",
         "local_sync": local_msg,
         "skipped_absent": skipped_absent,
@@ -1085,7 +1108,42 @@ def run_skill_apply(cfg: EnvConfig, args: argparse.Namespace) -> tuple[dict[str,
         "all_pending_actions": actions,
         "executed_approvals": executed,
         "verify": verify,
-    }, 0
+    }
+
+    probe_errors = verify.get("probe_errors") or []
+    if verify_rc == 2 or probe_errors:
+        payload["ok"] = False
+        payload["status"] = "error"
+        payload["error"] = (
+            f"Post-dispatch verification probe failed: {'; '.join(probe_errors)}"
+            if probe_errors
+            else f"Post-dispatch verification failed (exit {verify_rc})."
+        )
+        return payload, (verify_rc if verify_rc != 0 else 2)
+
+    if new_actions and not executed:
+        payload["ok"] = True
+        payload["status"] = "pending_approval"
+        return payload, 0
+
+    is_exact_content = not bool(args.instruction.strip())
+    if is_exact_content:
+        dispatched_paths = {spec.cloud_path for spec, _ in dispatches_to_send}
+        target_rows = [row for row in verify.get("skills", []) if row.get("cloud_path") in dispatched_paths]
+        unmatched_targets = [row for row in target_rows if row.get("status") != "match"]
+        if unmatched_targets or not target_rows:
+            missing_names = [str(r.get("alias") or r.get("name") or r.get("cloud_path")) for r in unmatched_targets]
+            payload["ok"] = False
+            payload["status"] = "unverified"
+            payload["error"] = (
+                f"Exact-content skill delivery left Cloud unchanged/mismatched without staging an approval: "
+                f"{', '.join(missing_names)}"
+                if missing_names
+                else "Exact-content skill delivery could not verify target skill hashes on Cloud."
+            )
+            return payload, (verify_rc if verify_rc != 0 else 1)
+
+    return payload, 0
 
 
 def _short(sha: str | None) -> str:
