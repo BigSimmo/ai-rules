@@ -509,7 +509,11 @@ function* walkMcpStrings(value, depth = 0) {
   }
 }
 
-const SM_PHI_RE = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b|(?<![\w.-])(?:[\w-]+\.)*health\.wa\.gov\.au\b|\/o=HealthWA\b|\bUMRN\b|Traceback \(most recent call last\):/i;
+const SM_PHI_RE = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b|\/o=HealthWA\b|\b(?:patient[_-]?)?(?:UMRN|MRN|URN)[^\r\n]{0,20}\d{5,}\b/i;
+const SM_READ_ONLY_TOOLS = new Set([
+  'search_memory', 'get_document', 'getdocument', 'list_documents', 'listdocuments',
+  'list_memories', 'listmemories', 'list_spaces', 'listspaces', 'get_profile', 'who_am_i', 'whoami',
+]);
 const SM_PLACEHOLDER_RE = /^(?:\[REDACTED(?::[^\]]+)?\]|<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|\$[A-Z_][A-Z0-9_]*|(?:your|example|placeholder|replace|insert|changeme|redacted)(?:[-_ ].*)?|password|token|api[-_]?key|secret|dummy|\*+|\.+)$/i;
 const SM_PROVIDER_TOKEN_RE = /(?<![A-Za-z0-9_])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|sm_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|ops_[A-Za-z0-9_+/=-]{40,}|sb_secret_[A-Za-z0-9_-]{16,}|(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,}|pypi-[A-Za-z0-9_-]{30,})(?![A-Za-z0-9_-])/;
 const SM_JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b/;
@@ -544,16 +548,20 @@ function smHasSecret(text) {
   return false;
 }
 
-function smIsExcluded(text) {
-  if (!text || typeof text !== 'string') return false;
-  if (/<\/?private\b/i.test(text) || SM_PHI_RE.test(text) || smHasSecret(text)) return true;
-  const unquoted = text
+function smStripQuoted(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text
     .replace(/<cross-session-message\b[\s\S]*?(?:<\/cross-session-message>|$)/gi, ' ')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`[^`\n]{1,200}`/g, ' ')
     .replace(/"[^"\n]{1,200}"|“[^”\n]{1,200}”/g, ' ')
     .replace(/(?:^|[\s(\[:,])'[^'\n]{4,200}'/g, ' ');
-  if (SM_SESSION_PRIVATE_RE.test(unquoted)) return true;
+}
+
+function smIsExcluded(text) {
+  if (!text || typeof text !== 'string') return false;
+  if (/<\/?private\b/i.test(text) || SM_PHI_RE.test(text) || smHasSecret(text)) return true;
+  if (SM_SESSION_PRIVATE_RE.test(smStripQuoted(text))) return true;
   const lines = text.split(/\r?\n/).filter(l => l.trim());
   if (lines.length >= 3) {
     const hits = lines.filter(l => SM_LOG_LINE_RE.test(l)).length;
@@ -574,7 +582,7 @@ function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
 
   const isTempEnv = process.env.SUPERMEMORY_DISABLED === '1' || process.env.SUPERMEMORY_TEMPORARY === '1';
   const isTempFlag = ['temporary', 'incognito', 'private', 'isTemporary', 'is_temporary'].some(k => payload[k] === true);
-  const isTempPrompt = SM_SESSION_PRIVATE_RE.test(String(payload.lastUserInput ?? ''));
+  const isTempPrompt = SM_SESSION_PRIVATE_RE.test(smStripQuoted(String(payload.lastUserInput ?? '')));
   let isTempState = false;
   try {
     const conv = String(payload.conversationId || 'default').replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 96);
@@ -586,10 +594,14 @@ function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
     return 'BLOCKED: Supermemory is disabled for this private session.';
   }
 
+  const smAction = (mcpToolName || mcpPayload.tool_name.replace(/^mcp_+(?:supermemory_+)*/i, '')).toLowerCase();
+  const isReadOnly = SM_READ_ONLY_TOOLS.has(smAction);
   const texts = [...walkMcpStrings(mcpPayload.tool_input)];
   const combined = texts.length ? texts.join('\n') : JSON.stringify(mcpPayload.tool_input ?? {});
   const rawJson = JSON.stringify(mcpPayload.tool_input ?? {});
-  if (texts.some(smIsExcluded) || smIsExcluded(combined) || smHasSecret(rawJson) || SM_PHI_RE.test(rawJson) || /<\/?private\b/i.test(rawJson)) {
+  const hardBlocked = texts.some(t => smHasSecret(t) || SM_PHI_RE.test(t) || /<\/?private\b/i.test(t))
+    || smHasSecret(rawJson) || SM_PHI_RE.test(rawJson) || /<\/?private\b/i.test(rawJson);
+  if (hardBlocked || (!isReadOnly && (texts.some(smIsExcluded) || smIsExcluded(combined)))) {
     return 'BLOCKED: Sensitive or excluded memory input was blocked locally.';
   }
   return null;

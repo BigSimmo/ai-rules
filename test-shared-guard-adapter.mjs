@@ -754,6 +754,32 @@ try {
 
   }
 
+  // Antigravity Supermemory guard: quoted "off the record" in lastUserInput is allowed, unquoted blocks;
+  // read-only searches allow health.wa.gov.au URLs and bare UMRN prose while formatted PHI/emails still deny.
+  r = run('antigravity', {
+    tool_name: 'call_mcp_tool',
+    lastUserInput: 'Review the policy rule about "off the record" handling',
+    tool_input: { ServerName: 'supermemory', ToolName: 'search_memory', Arguments: { query: 'health.wa.gov.au UMRN workflow', namespace: 'codex_continuity' } },
+  });
+  assert.equal(r.status, 0, `quoted off-the-record + read-only health.wa.gov.au/UMRN search must pass: ${r.stderr}`);
+  assert.equal(r.stdout.trim(), '');
+
+  r = run('antigravity', {
+    tool_name: 'call_mcp_tool',
+    lastUserInput: 'Keep this chat off the record please.',
+    tool_input: { ServerName: 'supermemory', ToolName: 'search_memory', Arguments: { query: 'hello', namespace: 'codex_continuity' } },
+  });
+  assert.equal(r.status, 2);
+  assert.match(r.stdout, /private session/);
+
+  for (const badContent of ['Email doc@health.wa.gov.au about it', 'Patient UMRN: 1234567 seen']) {
+    r = run('antigravity', {
+      tool_name: 'call_mcp_tool',
+      tool_input: { ServerName: 'supermemory', ToolName: 'add_memory', Arguments: { content: badContent, namespace: 'codex_continuity' } },
+    });
+    assert.equal(r.status, 2, `Supermemory add_memory must still block PHI (${badContent})`);
+  }
+
   const log = readFileSync(logPath, 'utf8');
   assert.match(log, /antigravity.*ask/);
   assert.match(log, /grok.*refuse/);
