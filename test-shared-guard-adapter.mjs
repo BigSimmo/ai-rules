@@ -826,6 +826,32 @@ try {
       tool_input: { query: 'Patient: Jane Doe, UMRN A1234567' },
     });
     assert.equal(r.status, 2, `antigravity: supermemory search with UMRN+name must deny exit 2: ${r.stdout}`);
+
+    // Codex PR #221 P1 #1: Paperclip (and other non-mail external MCP writes) must fail closed
+    // with exit 2 + block/deny when tool_input carries store_send PHI, even in headless mode
+    // where non-vital asks would otherwise open+alert.
+    const paperclipPhiPayload = {
+      tool_name: 'mcp__paperclip__paperclipApiRequest',
+      tool_input: { method: 'POST', path: '/api/issues', body: { title: 'Follow up UMRN: A1234567' } },
+    };
+    r = run('hermes', paperclipPhiPayload, hermesHeadlessEnv);
+    assert.equal(r.status, 2, `hermes headless Paperclip POST with UMRN must exit 2, got ${r.status}: ${r.stdout} ${r.stderr}`);
+    assert.equal(JSON.parse(r.stdout).action, 'block', `hermes headless Paperclip POST with UMRN must block: ${r.stdout}`);
+
+    r = run('hermes', paperclipPhiPayload, hermesInteractiveEnv);
+    assert.equal(r.status, 2, `hermes interactive Paperclip POST with UMRN must hard-block exit 2, got ${r.status}: ${r.stdout}`);
+    assert.equal(JSON.parse(r.stdout).action, 'block', `hermes interactive Paperclip POST with UMRN must block, not approve: ${r.stdout}`);
+
+    r = run('antigravity', paperclipPhiPayload);
+    assert.equal(r.status, 2, `antigravity Paperclip POST with UMRN must deny exit 2: ${r.stdout}`);
+    assert.match(r.stdout, /"decision":"deny"/, `antigravity Paperclip POST with UMRN must emit deny: ${r.stdout}`);
+
+    r = run('hermes', {
+      tool_name: 'mcp__paperclip__paperclipApiRequest',
+      tool_input: { method: 'POST', title: 'Follow up UMRN: A1234567' },
+    }, hermesHeadlessEnv);
+    assert.equal(r.status, 2, `hermes headless flat Paperclip POST with UMRN must exit 2: ${r.stdout}`);
+    assert.equal(JSON.parse(r.stdout).action, 'block', `hermes headless flat Paperclip POST with UMRN must block: ${r.stdout}`);
   }
 
   const log = readFileSync(logPath, 'utf8');

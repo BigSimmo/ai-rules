@@ -128,9 +128,17 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
 }
 
 _EXPLICIT_CLINICAL_KEY_RE = re.compile(
-    r'^(?:patient(?:_?name)?|umrn|mrn|urn|dob|date_of_birth|medicare(?:_?number)?|ihi|ndis|dva)$',
+    r'^(?:patient(?:_?name)?|name|surname|given_?name|client|pt|umrn|mrn|urn|dob|date_?of_?birth|'
+    r'medicare(?:_?number)?|ihi|ndis|dva|mha(?:_?(?:ref|order|id|no|number))?)$',
     re.IGNORECASE,
 )
+
+
+def _format_clinical_leaf(key_path: list[str], key: str, value: str) -> str:
+    if not key or not _EXPLICIT_CLINICAL_KEY_RE.match(key):
+        return value
+    label = '.'.join(str(part).replace('_', ' ') for part in key_path)
+    return f'{label}: {value}'
 
 _CHUNK_SIZE = 65536
 _CHUNK_OVERLAP = 512
@@ -408,12 +416,15 @@ def _collect_strings(
     sibling_groups: list[list[str]],
     seen: set[int],
     depth: int = 0,
+    key_path: list[str] | None = None,
 ) -> None:
     if depth > 64 or value is None:
         return
+    path = key_path if key_path is not None else []
     if isinstance(value, str):
         if value:
-            leaves.append(value)
+            parent_key = path[-1] if path else ''
+            leaves.append(_format_clinical_leaf(path, parent_key, value))
         return
     if not isinstance(value, (dict, list, tuple)):
         return
@@ -423,24 +434,29 @@ def _collect_strings(
     seen.add(obj_id)
 
     if isinstance(value, (list, tuple)):
+        parent_key = path[-1] if path else ''
         direct: list[str] = []
         for item in value:
             if isinstance(item, str) and item:
-                leaves.append(item)
-                direct.append(item)
+                formatted = _format_clinical_leaf(path, parent_key, item)
+                leaves.append(formatted)
+                direct.append(formatted)
             else:
-                _collect_strings(item, leaves, sibling_groups, seen, depth + 1)
+                _collect_strings(item, leaves, sibling_groups, seen, depth + 1, path)
         if len(direct) > 1:
             sibling_groups.append(direct)
         return
 
     direct = []
     for k, v in value.items():
+        k_str = k if isinstance(k, str) else ''
+        next_path = [*path, k_str] if k_str else path
         if isinstance(v, str) and v:
-            leaves.append(v)
-            direct.append(f'{k}: {v}' if isinstance(k, str) and _EXPLICIT_CLINICAL_KEY_RE.match(k) else v)
+            formatted = _format_clinical_leaf(next_path, k_str, v)
+            leaves.append(formatted)
+            direct.append(formatted)
         else:
-            _collect_strings(v, leaves, sibling_groups, seen, depth + 1)
+            _collect_strings(v, leaves, sibling_groups, seen, depth + 1, next_path)
     if len(direct) > 1:
         sibling_groups.append(direct)
 

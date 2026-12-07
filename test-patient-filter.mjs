@@ -146,4 +146,42 @@ check('precompact-capsule sanitizeText uses patient-filter redaction without bla
   assert.ok(s2.includes('WA Health SOP'));
 });
 
+check('Codex P1 #2: single-field and split nested clinical objects preserve key labels', () => {
+  const singleUmrn = checkObjectPatientData({ umrn: 'A1234567' }, { tier: 'store_send' });
+  assert.equal(singleUmrn.blocked, true, 'single-field { umrn } must block in store_send');
+  assert.ok(singleUmrn.reasons.includes('labelled_umrn_mrn'), `reasons=${singleUmrn.reasons}`);
+
+  const nestedSingleUmrn = checkObjectPatientData({ content: { umrn: 'A1234567' } }, { tier: 'store_send' });
+  assert.equal(nestedSingleUmrn.blocked, true, 'nested single-field { content: { umrn } } must block in store_send');
+
+  const splitNameDob = checkObjectPatientData(
+    { patient: { name: 'Jane Citizen' }, meta: { dob: '01/02/1980' } },
+    { tier: 'store_send' },
+  );
+  assert.equal(splitNameDob.blocked, true, 'split nested patient.name + meta.dob must block in store_send');
+  assert.ok(splitNameDob.reasons.includes('name_plus_dob'), `reasons=${splitNameDob.reasons}`);
+
+  const splitNameUmrnRead = checkObjectPatientData(
+    { patient: { name: 'Jane Citizen' }, ref: { umrn: 'A1234567' } },
+    { tier: 'read' },
+  );
+  assert.equal(splitNameUmrnRead.blocked, true, 'split nested patient.name + ref.umrn must block in read tier');
+  assert.ok(splitNameUmrnRead.reasons.includes('read_umrn_and_name'), `reasons=${splitNameUmrnRead.reasons}`);
+
+  const splitNameUmrnStore = checkObjectPatientData(
+    { patient: { name: 'Jane Citizen' }, ref: { umrn: 'A1234567' } },
+    { tier: 'store_send' },
+  );
+  assert.equal(splitNameUmrnStore.blocked, true, 'split nested patient.name + ref.umrn must block in store_send tier');
+
+  const benignSingle = checkObjectPatientData({ title: 'WA Health Handover SOP' }, { tier: 'store_send' });
+  assert.equal(benignSingle.blocked, false, 'benign single-field SOP object must pass');
+
+  const memSingleUmrn = memoryDecision({
+    tool_name: 'mcp__supermemory__add_memory',
+    tool_input: { content: { umrn: 'A1234567' } },
+  });
+  assert.equal(memSingleUmrn?.hard, true, 'memoryDecision must hard-deny nested single-field umrn');
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));

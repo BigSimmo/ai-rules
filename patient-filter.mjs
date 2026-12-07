@@ -98,7 +98,13 @@ const EMBEDDED_FALLBACK_SPEC = Object.freeze({
 });
 
 const EXPLICIT_CLINICAL_KEY_RE =
-  /^(?:patient(?:_?name)?|umrn|mrn|urn|dob|date_of_birth|medicare(?:_?number)?|ihi|ndis|dva)$/i;
+  /^(?:patient(?:_?name)?|name|surname|given_?name|client|pt|umrn|mrn|urn|dob|date_?of_?birth|medicare(?:_?number)?|ihi|ndis|dva|mha(?:_?(?:ref|order|id|no|number))?)$/i;
+
+function formatClinicalLeaf(keyPath, key, value) {
+  if (!key || !EXPLICIT_CLINICAL_KEY_RE.test(key)) return value;
+  const label = keyPath.map(part => String(part).replace(/_/g, ' ')).join('.');
+  return `${label}: ${value}`;
+}
 
 const CHUNK_SIZE = 65536;
 const CHUNK_OVERLAP = 512;
@@ -346,10 +352,13 @@ export function redactPatientData(
   return { text: out, redacted: true, reasons: res.reasons };
 }
 
-function collectStrings(value, leaves, siblingGroups, seen, depth = 0) {
+function collectStrings(value, leaves, siblingGroups, seen, depth = 0, keyPath = []) {
   if (depth > 64 || value === null || value === undefined) return;
   if (typeof value === 'string') {
-    if (value) leaves.push(value);
+    if (value) {
+      const parentKey = keyPath.length ? keyPath[keyPath.length - 1] : '';
+      leaves.push(formatClinicalLeaf(keyPath, parentKey, value));
+    }
     return;
   }
   if (typeof value !== 'object') return;
@@ -357,13 +366,15 @@ function collectStrings(value, leaves, siblingGroups, seen, depth = 0) {
   seen.add(value);
 
   if (Array.isArray(value)) {
+    const parentKey = keyPath.length ? keyPath[keyPath.length - 1] : '';
     const directStrings = [];
     for (const item of value) {
       if (typeof item === 'string' && item) {
-        leaves.push(item);
-        directStrings.push(item);
+        const formatted = formatClinicalLeaf(keyPath, parentKey, item);
+        leaves.push(formatted);
+        directStrings.push(formatted);
       } else {
-        collectStrings(item, leaves, siblingGroups, seen, depth + 1);
+        collectStrings(item, leaves, siblingGroups, seen, depth + 1, keyPath);
       }
     }
     if (directStrings.length > 1) siblingGroups.push(directStrings);
@@ -372,11 +383,13 @@ function collectStrings(value, leaves, siblingGroups, seen, depth = 0) {
 
   const directStrings = [];
   for (const [k, v] of Object.entries(value)) {
+    const nextPath = [...keyPath, k];
     if (typeof v === 'string' && v) {
-      leaves.push(v);
-      directStrings.push(EXPLICIT_CLINICAL_KEY_RE.test(k) ? `${k}: ${v}` : v);
+      const formatted = formatClinicalLeaf(nextPath, k, v);
+      leaves.push(formatted);
+      directStrings.push(formatted);
     } else {
-      collectStrings(v, leaves, siblingGroups, seen, depth + 1);
+      collectStrings(v, leaves, siblingGroups, seen, depth + 1, nextPath);
     }
   }
   if (directStrings.length > 1) siblingGroups.push(directStrings);

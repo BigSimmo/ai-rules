@@ -10,7 +10,7 @@ import {
   estopDecision, parseEstopTime, normalizeActive, computeEstopDigest,
   ESTOP_DEFAULT_HOLD_MS, ESTOP_MAX_HOLD_MS, ESTOP_REMINDER_MS, ESTOP_OFFLINE_PAUSE_MS,
 } from './protect-ward-flow.mjs';
-import { main as estopMain, parseDuration } from './scripts/estop.mjs';
+import { main as estopMain, parseDuration, setStop } from './scripts/estop.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtureDir = path.join(here, 'fixtures', 'emergency-stop');
@@ -328,4 +328,25 @@ test('Wave 3 Finding #5: apply_patch to ESTOP/cache, Write to holds.json, and v1
   }), 0);
   const downgradeRes = estopDecision(payload, { estopPath: f.estopPath, edgeCachePath: downgradedCache, now });
   assert.match(downgradeRes ?? '', /corrupt or tampered/i, 'schema_version: 1 in cache.estop must fail closed');
+});
+
+test('Codex P2 #3: tampering v2 ESTOP to schema_version: 1 + active: false fails closed as corrupt', t => {
+  const f = fixture(t);
+  setStop({ estopPath: f.estopPath, reason: 'safety hold' });
+  const orig = JSON.parse(readFileSync(f.estopPath, 'utf8'));
+  assert.equal(orig.schema_version, 2);
+
+  // Tamper active: false + schema_version: 1 keeping original checksum
+  const tamperedOrigChecksum = { ...orig, active: false, schema_version: 1 };
+  f.write(f.estopPath, JSON.stringify(tamperedOrigChecksum), 0);
+  const res1 = f.decide();
+  assert.ok(res1 !== null, 'tampered v2->v1 record must NEVER allow (null)');
+  assert.match(res1, /^BLOCKED:.*corrupt or tampered/i, `expected corrupt/tampered block, got: ${res1}`);
+
+  // Tamper active: false + schema_version: 1 with a fake checksum
+  const tamperedFakeChecksum = { ...orig, active: false, schema_version: 1, integrity: { alg: 'sha256', value: '0'.repeat(64) } };
+  f.write(f.estopPath, JSON.stringify(tamperedFakeChecksum), 0);
+  const res2 = f.decide();
+  assert.ok(res2 !== null, 'tampered v2->v1 record with fake checksum must NEVER allow (null)');
+  assert.match(res2, /^BLOCKED:.*corrupt or tampered/i, `expected corrupt/tampered block, got: ${res2}`);
 });

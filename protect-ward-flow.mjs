@@ -524,6 +524,11 @@ export function parseEstopContent(text) {
   let obj;
   try { obj = JSON.parse(t); } catch { obj = undefined; }
   if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+    const hasV2Field = 'schema_version' in obj || 'integrity' in obj || 'hard_max_at' in obj
+      || 'stop_id' in obj || 'reminder_interval_hours' in obj || 'mode' in obj;
+    if (hasV2Field && obj.schema_version !== 2) {
+      return { kind: 'corrupt', corruptReason: 'invalid_schema', active: undefined, expiryMs: null, hardMaxMs: null, createdMs: null, reason: null };
+    }
     if (obj.schema_version === 2) {
       const createdMs = parseEstopTime(obj.created_at);
       const hardMaxMs = parseEstopTime(obj.hard_max_at);

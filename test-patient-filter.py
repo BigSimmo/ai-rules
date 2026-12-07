@@ -74,6 +74,25 @@ def main() -> int:
     clean_text, clean_reasons = pf.redact_patient_data('WA Health Mental Health Act 2014 Form 1A guideline', tier='store_send')
     check('redact_clean_noop', clean_text == 'WA Health Mental Health Act 2014 Form 1A guideline' and clean_reasons == [])
 
+    # Codex P1 #2: single-field and split nested clinical objects preserve key labels
+    r_single_umrn = pf.check_object_patient_data({'umrn': 'A1234567'}, tier='store_send')
+    check('codex_p1_2_single_umrn', r_single_umrn['blocked'] is True and 'labelled_umrn_mrn' in r_single_umrn['reasons'], str(r_single_umrn))
+
+    r_nested_umrn = pf.check_object_patient_data({'content': {'umrn': 'A1234567'}}, tier='store_send')
+    check('codex_p1_2_nested_single_umrn', r_nested_umrn['blocked'] is True, str(r_nested_umrn))
+
+    r_split_name_dob = pf.check_object_patient_data({'patient': {'name': 'Jane Citizen'}, 'meta': {'dob': '01/02/1980'}}, tier='store_send')
+    check('codex_p1_2_split_name_dob', r_split_name_dob['blocked'] is True and 'name_plus_dob' in r_split_name_dob['reasons'], str(r_split_name_dob))
+
+    r_split_name_umrn_read = pf.check_object_patient_data({'patient': {'name': 'Jane Citizen'}, 'ref': {'umrn': 'A1234567'}}, tier='read')
+    check('codex_p1_2_split_name_umrn_read', r_split_name_umrn_read['blocked'] is True and 'read_umrn_and_name' in r_split_name_umrn_read['reasons'], str(r_split_name_umrn_read))
+
+    r_split_name_umrn_store = pf.check_object_patient_data({'patient': {'name': 'Jane Citizen'}, 'ref': {'umrn': 'A1234567'}}, tier='store_send')
+    check('codex_p1_2_split_name_umrn_store', r_split_name_umrn_store['blocked'] is True, str(r_split_name_umrn_store))
+
+    r_benign_single = pf.check_object_patient_data({'title': 'WA Health Handover SOP'}, tier='store_send')
+    check('codex_p1_2_benign_single', r_benign_single['blocked'] is False, str(r_benign_single))
+
     # supermemory_hook.py integration checks
     check('sm_phi_allows_wa_health_sop', sm_hook._is_phi_or_optout('WA Health SOP at guidelines@health.wa.gov.au for MHA 2014') is False)
     check('sm_phi_allows_bare_umrn_word', sm_hook._is_phi_or_optout('Refactor the UMRN regex slot in patient_filter.py') is False)

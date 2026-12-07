@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { checkObjectPatientData } from './patient-filter.mjs';
 
 const HOST = ['antigravity', 'grok', 'openclaw', 'gemini', 'copilot'].includes(process.argv[2]) ? process.argv[2] : 'hermes';
 const CRASH = 'BLOCKED: the shared safety guard failed before it could check this command, so it was refused. Nothing was run. Tell Josh the guard needs repair; do not retry, disable or bypass it.';
@@ -1489,6 +1490,15 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     };
   };
   const askOrDeny = reason => askOrOpen(reason, { vital: true });
+  const denyIfStoreSendPhi = label => {
+    const phi = checkObjectPatientData(mcpPayload?.tool_input, { tier: 'store_send' });
+    if (!phi.blocked) return null;
+    return {
+      decision: 'deny',
+      hard: true,
+      reason: `BLOCKED: Patient filter (store_send) blocked patient-identifying data (${phi.reasons.join(', ')}) on ${label}.`,
+    };
+  };
 
   if (rawLower === 'list_resources' || rawLower === 'read_resource') {
     return { decision: 'allow' };
@@ -1501,6 +1511,13 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
         hard: true,
         reason: "BLOCKED: Crosswalk 'secrets' reads or changes secrets and cannot be approved through this guard.",
       };
+    }
+    const isCrosswalkRead =
+      (READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target))
+      || (target === 'mail' && ['list', 'read', 'get', 'search', 'inbox', 'status'].includes(String(innerArgs.action ?? '').trim().toLowerCase()));
+    if (!isCrosswalkRead) {
+      const phiDeny = denyIfStoreSendPhi('Crosswalk write');
+      if (phiDeny) return phiDeny;
     }
     if (target === 'remove') {
       return askOrOpen(`Crosswalk 'remove' modifies channel membership and requires Josh's confirmation.`, { vital: false });
@@ -1538,10 +1555,19 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     if (/^(?:list_|get_|search_docs$|query_logs$)/i.test(target)) {
       return { decision: 'allow' };
     }
+    const phiDeny = denyIfStoreSendPhi('Supabase write');
+    if (phiDeny) return phiDeny;
     return askOrDeny(`Supabase MCP write/SQL/migration/deploy/branch-delete action '${target}' requires Josh's confirmation.`);
   }
 
   if (server === 'notion_notion' || server === 'notion') {
+    const isNotionRead =
+      ['notion-fetch', 'notion-search', 'notion-get-users', 'notion-get-self', 'notion-get-teams', 'notion-get-comments', 'notion-query-database-view', 'notion-query-meeting-notes'].includes(target)
+      || (READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target));
+    if (!isNotionRead) {
+      const phiDeny = denyIfStoreSendPhi('Notion write');
+      if (phiDeny) return phiDeny;
+    }
     if (['notion-delete-pages', 'notion-delete-databases', 'notion-calendar-cancel-events'].includes(target)) {
       return askOrDeny(`Notion destructive action '${target}' requires Josh's confirmation.`);
     }
@@ -1553,6 +1579,8 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
 
   if (server === 'railway_mcp' || server === 'railway') {
     if (RAILWAY_WRITE_TOOLS.has(target) || /^(?:create|delete|update|rename|deploy|redeploy|restart|set|purge|reset|connect|discard|retry|generate|test)-/i.test(target)) {
+      const phiDeny = denyIfStoreSendPhi('Railway write');
+      if (phiDeny) return phiDeny;
       return askOrDeny(`Railway write/deploy action '${target}' requires Josh's confirmation.`);
     }
     return { decision: 'allow' };
@@ -1560,6 +1588,8 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
 
   if (server === 'cloudflare_cloudflare' || server === 'cloudflare') {
     if (target === 'execute' || /^(?:create|delete|update|set|deploy|purge|put|post)[_-]/i.test(target)) {
+      const phiDeny = denyIfStoreSendPhi('Cloudflare write');
+      if (phiDeny) return phiDeny;
       return askOrDeny(`Cloudflare action '${target}' may mutate infrastructure and requires Josh's confirmation.`);
     }
     return { decision: 'allow' };
@@ -1567,6 +1597,8 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
 
   if (server === 'figma_figma' || server === 'figma') {
     if (['use_figma', 'create_new_file', 'send_code_to_figma'].includes(target) || /^(?:create|update|add|delete)_/i.test(target)) {
+      const phiDeny = denyIfStoreSendPhi('Figma write');
+      if (phiDeny) return phiDeny;
       return askOrOpen(`Figma write action '${target}' requires Josh's confirmation.`, { vital: false });
     }
     return { decision: 'allow' };
@@ -1574,12 +1606,23 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
 
   if (server === 'paperclip') {
     if (target === 'paperclipapirequest' && String(innerArgs.method ?? '').trim().toUpperCase() !== 'GET') {
+      const phiDeny = denyIfStoreSendPhi('Paperclip write');
+      if (phiDeny) return phiDeny;
       return askOrOpen(`Paperclip non-GET API request (${String(innerArgs.method ?? 'UNKNOWN').toUpperCase()}) requires Josh's confirmation.`, { vital: false });
+    }
+    if (target !== 'paperclipapirequest' && !(READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target))) {
+      const phiDeny = denyIfStoreSendPhi('Paperclip write');
+      if (phiDeny) return phiDeny;
     }
     return { decision: 'allow' };
   }
 
   if (server === 'github-mcp-server' || server === 'github') {
+    const isGithubRead = READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target);
+    if (!isGithubRead) {
+      const phiDeny = denyIfStoreSendPhi('GitHub write');
+      if (phiDeny) return phiDeny;
+    }
     if (['merge_pull_request', 'delete_branch', 'delete_ref', 'delete_repository', 'delete_file', 'create_repository', 'fork_repository'].includes(target)) {
       return askOrDeny(`GitHub action '${target}' requires Josh's confirmation.`);
     }
@@ -1598,6 +1641,8 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
 
   if (server === 'hermes') {
     if (target === 'messages_send') {
+      const phiDeny = denyIfStoreSendPhi('Hermes message send');
+      if (phiDeny) return phiDeny;
       return askOrDeny('Sending a Hermes message requires Josh\'s confirmation.');
     }
     return { decision: 'allow' };

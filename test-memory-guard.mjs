@@ -1,6 +1,9 @@
 // Lane B, 22 Nov 2026: memory-delete guard (decision 26). Run: node test-memory-guard.mjs
-import { memoryReasons } from './memory-guard.mjs';
+import { memoryDecision, memoryReasons } from './memory-guard.mjs';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 const cases = [
   ['mcp__plugin_supermemory_supermemory__forget_memory', {}, 'stop'],
   ['mcp__cad11b2d-aee0-4a3b-976e-92f84ba0301b__forget_memory', {}, 'stop'],
@@ -52,5 +55,24 @@ for (const [name, args, input, want] of [
   if (got !== want) bad++;
   console.log(`${got === want ? 'PASS' : 'FAIL'} ${name} host -> ${got} (want ${want})`);
 }
-console.log(bad ? `${bad} FAILED` : `ALL PASS (${cases.length + 3})`);
+const phiSingle = memoryDecision({
+  tool_name: 'mcp__supermemory__add_memory',
+  tool_input: { content: { umrn: 'A1234567' } },
+});
+if (!phiSingle?.hard) { bad++; console.log('FAIL memoryDecision nested single-field umrn -> not hard deny'); }
+else console.log('PASS memoryDecision nested single-field umrn -> hard deny');
+
+const phiAdapter = spawnSync(process.execPath, [path.join(HERE, 'shared-guard-adapter.mjs'), 'antigravity'], {
+  input: JSON.stringify({ tool_name: 'mcp__supermemory__add_memory', tool_input: { content: { umrn: 'A1234567' } } }),
+  encoding: 'utf8',
+});
+let phiDecision; try { phiDecision = JSON.parse(phiAdapter.stdout.trim().split('\n').pop() || '{}').decision; } catch { phiDecision = 'unreadable'; }
+if (phiAdapter.status !== 2 || phiDecision !== 'deny') {
+  bad++;
+  console.log(`FAIL adapter nested single-field umrn -> status=${phiAdapter.status} decision=${phiDecision}`);
+} else {
+  console.log('PASS adapter nested single-field umrn -> deny (exit 2)');
+}
+
+console.log(bad ? `${bad} FAILED` : `ALL PASS (${cases.length + 5})`);
 process.exit(bad ? 1 : 0);
