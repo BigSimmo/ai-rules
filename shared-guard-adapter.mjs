@@ -13,7 +13,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { checkObjectPatientData } from './patient-filter.mjs';
 
 const HOST = ['antigravity', 'grok', 'openclaw', 'gemini', 'copilot'].includes(process.argv[2]) ? process.argv[2] : 'hermes';
 const CRASH = 'BLOCKED: the shared safety guard failed before it could check this command, so it was refused. Nothing was run. Tell Josh the guard needs repair; do not retry, disable or bypass it.';
@@ -1452,7 +1451,7 @@ function hasMcpAttendees(value, depth = 0) {
   return false;
 }
 
-export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = false } = {}) {
+export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = false, checkObjectPatientData = null } = {}) {
   const toolName = String(mcpPayload?.tool_name ?? '').trim();
   const innerArgs = mcpPayload?.tool_input && typeof mcpPayload.tool_input === 'object' && !Array.isArray(mcpPayload.tool_input)
     ? mcpPayload.tool_input
@@ -1491,6 +1490,8 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
   };
   const askOrDeny = reason => askOrOpen(reason, { vital: true });
   const denyIfStoreSendPhi = label => {
+    // main() always injects checkObjectPatientData via siblingUrl('patient-filter.mjs') so lone adapters fail closed with exit 2.
+    if (typeof checkObjectPatientData !== 'function') return null;
     const phi = checkObjectPatientData(mcpPayload?.tool_input, { tier: 'store_send' });
     if (!phi.blocked) return null;
     return {
@@ -2571,7 +2572,8 @@ if (isDirect) {
             applyVerdict(assessBoundary({ ...mcpPayload, ...(cwd ? { cwd } : {}) }, HOST, { overrideMode }));
           }
           if (!denyReason) {
-            const mcpHit = nonSupermemoryMcpDecision(mcpPayload, rawTool, { canAsk: CAN_ASK });
+            const { checkObjectPatientData } = await import(siblingUrl('patient-filter.mjs'));
+            const mcpHit = nonSupermemoryMcpDecision(mcpPayload, rawTool, { canAsk: CAN_ASK, checkObjectPatientData });
             if (mcpHit) {
               if (mcpHit.caution) {
                 try { process.stderr.write(mcpHit.caution + '\n'); } catch {}
