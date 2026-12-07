@@ -1,10 +1,11 @@
-// Memory-delete guard (lane B, 22 Nov 2026; Josh's decision 26). Deleting from a memory store is a hard line
-// (core.md: "Deleting protected or unrecoverable work: ... memory stores"). Forgetting or deleting a memory
-// through an MCP tool asks Josh in Claude Code; a host that cannot ask (Codex, bypass mode) refuses.
-// Searching, listing, reading and saving memories pass.
+// Memory-delete guard (lane B, 22 Nov 2026; Josh's decision 26) + Phase A4 store_send patient filter on memory writes.
+import { checkObjectPatientData } from './patient-filter.mjs';
+
 const MEMORY_SERVER = /supermemory|memory|mem0|(^|[-_])zep([-_]|$)|letta|cad11b2d/i; // zep as a word, not zeplin
 const DELETE_NAME = /(forget|delete|remove|purge|wipe|clear|erase)[-_]?(memor(y|ies)|documents?|spaces?|all|entities|observations|relations)?$|^(memor(y|ies)|documents?)[-_]?(delete|remove|forget|purge)$/i;
 const SLUG_DELETE = /^(SUPERMEMORY|MEM0|ZEP|LETTA)_.*(DELETE|FORGET|REMOVE|PURGE)/i;
+const WRITE_NAME = /(^|[-_])(save|add|store|upsert|update|create|write|append|insert|put|remember)([-_]|$)|^(save|add|store|upsert|update|create|write|remember)[A-Z]/i;
+const SLUG_WRITE = /^(SUPERMEMORY|MEM0|ZEP|LETTA)_.*(ADD|SAVE|STORE|UPSERT|UPDATE|CREATE|WRITE)/i;
 
 /** Returns a list of reasons; empty means not a memory delete. */
 export function memoryReasons(toolName, toolInput) {
@@ -37,8 +38,48 @@ export function memoryReasons(toolName, toolInput) {
   return reasons;
 }
 
+function isMemoryWriteCall(toolName, toolInput) {
+  if (typeof toolName !== 'string' || !toolName.startsWith('mcp__')) return false;
+  const parts = toolName.split('__');
+  const server = parts.length > 2 ? parts[1] : '';
+  const base = parts[parts.length - 1];
+  const input = toolInput && typeof toolInput === 'object' && !Array.isArray(toolInput) ? toolInput : {};
+  if (/composio/i.test(toolName)) {
+    const slugs = [input.tool_slug, ...(Array.isArray(input.tools) ? input.tools.map(t => t?.tool_slug) : [])];
+    return slugs.some(s => typeof s === 'string' && SLUG_WRITE.test(s));
+  }
+  const memoryish = MEMORY_SERVER.test(server) || MEMORY_SERVER.test(base);
+  if (!memoryish) return false;
+  if (WRITE_NAME.test(base)) return true;
+  const values = [];
+  const take = v => { if (typeof v === 'string') values.push(v.trim()); else if (Array.isArray(v)) v.forEach(take); };
+  for (const k of ['action', 'operation', 'mode', 'actions']) take(input[k]);
+  if (Array.isArray(input.actions)) for (const a of input.actions) if (a && typeof a === 'object') for (const k of ['action', 'operation', 'mode']) take(a[k]);
+  return values.some(v => /^(save|add|store|upsert|update|create|write|append|insert|put|remember)([-_]|$)|^(save|add|store|upsert|update|create|write|remember)[A-Z]/i.test(v));
+}
+
+/** Hard-deny memory writes that contain store_send-tier patient-identifying data. */
+export function memoryWritePhiDecision(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const toolName = String(payload.tool_name ?? payload.toolName ?? '');
+  const toolInput = payload.tool_input ?? payload.toolInput;
+  if (!isMemoryWriteCall(toolName, toolInput)) return null;
+  const phi = checkObjectPatientData(toolInput, { tier: 'store_send' });
+  if (!phi.blocked) return null;
+  return {
+    hard: true,
+    reasons: phi.reasons,
+    message:
+      'Memory guard (patient filter): blocked saving patient-identifying data (' +
+      phi.reasons.join(', ') +
+      ') to a memory store.',
+  };
+}
+
 export function memoryDecision(payload, { refused = false } = {}) {
   if (!payload || typeof payload !== 'object') return null;
+  const phiDeny = memoryWritePhiDecision(payload);
+  if (phiDeny) return phiDeny;
   const reasons = memoryReasons(payload.tool_name ?? payload.toolName ?? '', payload.tool_input ?? payload.toolInput);
   if (!reasons.length) return null;
   return { reasons, message: 'Memory guard: ' + reasons.join('; ') + ". Deleting from a memory store is Josh's call " +

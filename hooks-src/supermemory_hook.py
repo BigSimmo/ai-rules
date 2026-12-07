@@ -15,6 +15,7 @@ Security & reliability invariants:
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -28,6 +29,30 @@ import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timezone
+
+
+def _load_patient_filter_module():
+    candidates = (
+        pathlib.Path(__file__).resolve().parent.parent / 'patient_filter.py',
+        pathlib.Path(r'C:\Users\joshs\ai-rules\patient_filter.py'),
+    )
+    for cand in candidates:
+        if cand.is_file():
+            spec = importlib.util.spec_from_file_location('ai_rules_patient_filter', str(cand))
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod
+    raise RuntimeError('patient_filter.py not found')
+
+
+_PATIENT_FILTER = _load_patient_filter_module()
+check_patient_data = _PATIENT_FILTER.check_patient_data
+check_object_patient_data = _PATIENT_FILTER.check_object_patient_data
+_WA_ROUTING_SPEC = _PATIENT_FILTER.load_wa_health_routing_spec()
+_PROHIBITED_WA_ADMIN_RE = re.compile(_WA_ROUTING_SPEC['wa_health_prohibited_recipients_regex'], re.IGNORECASE)
+_AGENTMAIL_DOMAIN_RE = re.compile(r'@agentmail\.to\b', re.IGNORECASE)
+_SHA256_HEX_RE = re.compile(r'^[0-9a-f]{64}$', re.IGNORECASE)
 
 BASE_URL = os.environ.get('SUPERMEMORY_API_URL', 'https://api.supermemory.ai').rstrip('/')
 
@@ -266,16 +291,9 @@ _PROVIDER_TOKEN_RE = re.compile(
 )
 _JWT_RE = re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b')
 
-# F24 (WA Health mail domains / UMRN patient flag) + Traceback exclusion (Josh 2026-12-01: UMRN only, no DOB/clinical note/clinical data blocks).
-_PHI_SENSITIVE_RE = re.compile(
-    r"""(?ix)
-    @(?:[\w-]+\.)*health\.wa\.gov\.au\b
-    |(?<![\w.-])(?:[\w-]+\.)*health\.wa\.gov\.au\b
-    |/o=HealthWA\b
-    |\bUMRN\b
-    |Traceback\ \(most\ recent\ call\ last\):
-    """
-)
+# Phase A4: Two-tier S1a-calibrated patient filter replaces blanket WA Health / bare UMRN blocks;
+# raw Python tracebacks remain excluded from Supermemory capture.
+_TRACEBACK_RE = re.compile(r'Traceback \(most recent call last\):', re.IGNORECASE)
 
 # F25 / F30 / F31: subject-aware and quote-aware opt-out / private-session detection.
 _CROSS_SESSION_RE = re.compile(r'<cross-session-message\b[\s\S]*?(?:</cross-session-message>|$)', re.IGNORECASE)
@@ -474,7 +492,8 @@ def _is_phi_or_optout(text: str) -> bool:
     if not isinstance(text, str) or not text:
         return False
     return (
-        bool(_PHI_SENSITIVE_RE.search(text))
+        bool(check_patient_data(text, tier='store_send')['blocked'])
+        or bool(_TRACEBACK_RE.search(text))
         or _has_direct_optout(text)
         or _has_session_private_directive(text)
     )
@@ -1788,13 +1807,9 @@ def _iter_strings(value: object):
 
 
 _WA_DOMAIN_RE = re.compile(r'@(?:[\w-]+\.)*health\.wa\.gov\.au\b', re.I)
-_COLAB_PRIVACY_RE = re.compile(
+_COLAB_SECRET_PATH_RE = re.compile(
     r"""(?ix)
-    health\.wa\.gov\.au\b
-    |/o=HealthWA\b
-    |(?:^|[^A-Za-z0-9])health[ \t_-]*wa(?:[\\/]|$|[^A-Za-z0-9])
-    |(?:^|[^A-Za-z0-9])patient[ \t_-]*documents(?:[\\/]|$|[^A-Za-z0-9])
-    |(?:^|[^A-Za-z0-9])(?:patient[_-]?)?umrn[^\r\n]{0,20}\d{5,}
+    (?:^|[^A-Za-z0-9])patient[ \t_-]*documents(?:[\\/]|$|[^A-Za-z0-9])
     |(?:^|[^A-Za-z0-9_])(?:[A-Za-z]:[\\/]+secrets|/mnt/[a-z]/secrets)(?:[\\/]|$|[^A-Za-z0-9_-])
     |(?:^|[\\/\s"'`])(?:\.env(?:\.[A-Za-z0-9_-]+)?|credentials\.json|service[_-]?account\.json)(?:$|\s|[\\/"'`])
     |\b1password\b
@@ -1803,10 +1818,16 @@ _COLAB_PRIVACY_RE = re.compile(
 
 
 def _colab_privacy_deny(inner_args: dict) -> str | None:
-    """Enforce hard clinical/privacy and secret boundaries across raw Colab MCP argument strings."""
+    """Enforce Phase A4 store_send patient filter + secret/path boundaries across Colab MCP arguments."""
+    phi = check_object_patient_data(inner_args, tier='store_send')
+    if phi['blocked']:
+        return (
+            'Colab hard privacy boundary: blocked patient-identifying data '
+            f"({', '.join(phi['reasons'])}) in Colab arguments."
+        )
     for s in _iter_strings(inner_args):
-        if _WA_DOMAIN_RE.search(s) or _COLAB_PRIVACY_RE.search(s):
-            return 'Colab hard privacy boundary: never send WA Health, patient, or secrets data to Google Colab.'
+        if _COLAB_SECRET_PATH_RE.search(s):
+            return 'Colab hard privacy boundary: never send patient document paths or secrets to Google Colab.'
         if _PEM_RE.search(s) or _BEARER_RE.search(s) or _PROVIDER_TOKEN_RE.search(s) or _JWT_RE.search(s):
             return 'Colab hard privacy boundary: blocked credential, private key, or API token in Colab arguments.'
         for m_url in _URL_CRED_RE.finditer(s):
@@ -2106,10 +2127,22 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
             }
         return {'decision': 'ask'}
 
-    if server == 'paperclip' and target == 'paperclipapirequest':
-        if str(inner_args.get('method') or '').strip().upper() == 'GET':
-            return {'decision': 'allow'}
-        return {'decision': 'ask'}
+    if server == 'paperclip':
+        is_paperclip_read = (
+            (target == 'paperclipapirequest' and str(inner_args.get('method') or '').strip().upper() == 'GET')
+            or (_READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target))
+        )
+        if not is_paperclip_read:
+            phi = check_object_patient_data(inner_args, tier='store_send')
+            if phi['blocked']:
+                return {
+                    'decision': 'deny',
+                    'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on paperclip write.",
+                }
+        if target == 'paperclipapirequest':
+            if str(inner_args.get('method') or '').strip().upper() == 'GET':
+                return {'decision': 'allow'}
+            return {'decision': 'ask'}
 
     if server == 'cloudflare_cloudflare' and target == 'execute':
         return {'decision': 'ask'}
@@ -2125,11 +2158,32 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
         return {'decision': 'ask'}
 
     if server == 'crosswalk' or 'crosswalk' in server:
+        is_crosswalk_read = (
+            (_READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target))
+            or (target == 'mail' and str(inner_args.get('action') or '').strip().lower() in ('list', 'read', 'get', 'search', 'inbox', 'status'))
+        )
+        if not is_crosswalk_read:
+            phi = check_object_patient_data(inner_args, tier='store_send')
+            if phi['blocked']:
+                return {
+                    'decision': 'deny',
+                    'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on crosswalk write.",
+                }
         if target == 'mail' and str(inner_args.get('action') or '').strip().lower() in ('send', 'reply', 'forward'):
+            if _PROHIBITED_WA_ADMIN_RE.search(args_json):
+                return {
+                    'decision': 'deny',
+                    'reason': 'WA Health IT, privacy, governance, and mail management recipients are permanently prohibited.',
+                }
             if _WA_DOMAIN_RE.search(args_json):
                 return {
                     'decision': 'deny',
                     'reason': "WA Health hard line: nothing is ever sent to WA Health or from Josh's WA Health mailbox.",
+                }
+            if _AGENTMAIL_DOMAIN_RE.search(args_json):
+                return {
+                    'decision': 'deny',
+                    'reason': 'Hard line (PERMISSIONS.md): nothing is ever sent to agentmail.to.',
                 }
             raw_to = inner_args.get('to')
             listed = [r for r in (raw_to if isinstance(raw_to, list) else [raw_to]) if r is not None]
@@ -2140,9 +2194,32 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
             return {'decision': 'ask'}
 
     if _MAILISH_SERVER_RE.search(server) or re.search(r'(mail|draft)', target, re.I):
+        is_outlook_local = server in ('outlook_local', 'outlook-local') or 'outlook_local' in tool_name or 'outlook-local' in tool_name
+        is_draft_tool = bool(re.search(r'(?:^|_)draft(?:_update)?$|update_draft$', target, re.I)) and not _MAIL_NAME_SEND_RE.search(target)
+        if is_draft_tool:
+            if _PROHIBITED_WA_ADMIN_RE.search(args_json):
+                return {
+                    'decision': 'deny',
+                    'reason': 'WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts.',
+                }
+            if _AGENTMAIL_DOMAIN_RE.search(args_json):
+                return {
+                    'decision': 'deny',
+                    'reason': 'Hard line (PERMISSIONS.md): nothing is ever drafted or sent to agentmail.to.',
+                }
         if _MAIL_NAME_SEND_RE.search(target):
+            if _PROHIBITED_WA_ADMIN_RE.search(args_json):
+                return {
+                    'decision': 'deny',
+                    'reason': 'WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts.',
+                }
+            if _AGENTMAIL_DOMAIN_RE.search(args_json):
+                return {
+                    'decision': 'deny',
+                    'reason': 'Hard line (PERMISSIONS.md): nothing is ever sent to agentmail.to.',
+                }
             omitted_outlook_store = (
-                server in ('outlook_local', 'outlook-local')
+                is_outlook_local
                 and target == 'outlook_send'
                 and not str(inner_args.get('store') or '').strip()
             )
@@ -2152,12 +2229,31 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
                     'reason': "WA Health hard line: outlook_send without an explicit non-WA `store` defaults to Josh's WA Health mailbox and is refused.",
                 }
             if _WA_DOMAIN_RE.search(args_json) or (
-                server in ('outlook_local', 'outlook-local') and _EXCHANGE_DN_RE.search(args_json)
+                is_outlook_local and _EXCHANGE_DN_RE.search(args_json)
             ):
                 return {
                     'decision': 'deny',
                     'reason': "WA Health hard line: nothing is ever sent to WA Health or from Josh's WA Health mailbox.",
                 }
+            if is_outlook_local and target == 'outlook_send_draft':
+                expected_sha = inner_args.get('expected_sha256')
+                if not isinstance(expected_sha, str) or not _SHA256_HEX_RE.match(expected_sha.strip()):
+                    return {
+                        'decision': 'deny',
+                        'reason': 'R52: outlook_send_draft requires a valid 64-char SHA-256 fingerprint from preview.',
+                    }
+            elif is_outlook_local and target in ('outlook_send', 'outlook_reply', 'outlook_forward') and inner_args.get('dry_run') is not True:
+                return {
+                    'decision': 'deny',
+                    'reason': 'R52: direct send is disabled; create a draft with outlook_draft, preview it, and use outlook_send_draft with its SHA-256 fingerprint after Josh confirms.',
+                }
+            if not is_outlook_local:
+                phi = check_object_patient_data(inner_args, tier='store_send')
+                if phi['blocked']:
+                    return {
+                        'decision': 'deny',
+                        'reason': f"Patient filter (store_send): blocked external mail send containing patient-identifying data ({', '.join(phi['reasons'])}).",
+                    }
             return {'decision': 'ask'}
         if _MAIL_NAME_DELETE_RE.search(target) and not re.search(r'draft|label|event|calendar|untrash', target, re.I):
             return {'decision': 'ask'}
@@ -2170,6 +2266,14 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
         return {'decision': 'ask'}
 
     if server == 'github-mcp-server':
+        is_github_read = _READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target)
+        if not is_github_read:
+            phi = check_object_patient_data(inner_args, tier='store_send')
+            if phi['blocked']:
+                return {
+                    'decision': 'deny',
+                    'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on GitHub write.",
+                }
         if target in ('merge_pull_request', 'delete_repository', 'delete_file', 'create_repository', 'fork_repository'):
             return {'decision': 'ask'}
         if target in ('push_files', 'create_or_update_file'):
@@ -2178,6 +2282,17 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
                 return {'decision': 'ask'}
 
     if server == 'notion_notion':
+        is_notion_read = (
+            target in ('notion-fetch', 'notion-search', 'notion-get-users', 'notion-get-self', 'notion-get-teams', 'notion-get-comments', 'notion-query-database-view', 'notion-query-meeting-notes')
+            or (_READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target))
+        )
+        if not is_notion_read:
+            phi = check_object_patient_data(inner_args, tier='store_send')
+            if phi['blocked']:
+                return {
+                    'decision': 'deny',
+                    'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on Notion write.",
+                }
         if target in ('notion-delete-pages', 'notion-delete-databases', 'notion-calendar-cancel-events'):
             return {'decision': 'ask'}
         if target in ('notion-calendar-create-events', 'notion-calendar-update-events') and _has_attendees(inner_args):
@@ -2248,7 +2363,8 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
     combined_text = '\n'.join(texts) if texts else json.dumps(inner_args, ensure_ascii=False)
     raw = json.dumps(inner_args, ensure_ascii=False)
     if (
-        any(is_excluded_turn(t) or bool(re.search(r'<\/?private\b', t, re.I)) or redact_secrets(t) != t for t in texts)
+        check_object_patient_data(inner_args, tier='store_send')['blocked']
+        or any(is_excluded_turn(t) or bool(re.search(r'<\/?private\b', t, re.I)) or redact_secrets(t) != t for t in texts)
         or is_excluded_turn(combined_text)
         or is_excluded_turn(raw)
         or redact_secrets(raw) != raw

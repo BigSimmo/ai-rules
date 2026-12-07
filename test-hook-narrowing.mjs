@@ -25,14 +25,15 @@ const mailGuard = (tool_name, tool_input) => spawnSync(process.execPath, [hermes
   input: JSON.stringify({ tool_name, tool_input }), encoding: 'utf8',
 });
 
-test('Hermes lets non-WA outlook-local sends/draft-sends/replies/forwards reach Telegram confirmation', () => {
+test('Hermes lets R52-compliant non-WA outlook-local draft-sends/dry-runs reach Telegram confirmation', () => {
   const other = 'colleague@example.test';
+  const sha = 'a'.repeat(64);
   for (const server of ['outlook_local', 'outlook-local']) {
     for (const [tool, input] of [
-      ['outlook_send', { store: 'Stoicable', to: [other], subject: 's', body: 'b' }],
-      ['outlook_send_draft', { store: 'Stoicable', draft_id: 'test-draft' }],
-      ['outlook_reply', { store: 'Stoicable', id: '1', body: 'b' }],
-      ['outlook_forward', { store: 'Stoicable', id: '1', to: [other] }],
+      ['outlook_send', { store: 'Stoicable', to: [other], subject: 's', body: 'b', dry_run: true }],
+      ['outlook_send_draft', { store: 'Stoicable', draft_id: 'test-draft', expected_sha256: sha }],
+      ['outlook_reply', { store: 'Stoicable', id: '1', body: 'b', dry_run: true }],
+      ['outlook_forward', { store: 'Stoicable', id: '1', to: [other], dry_run: true }],
     ]) {
       const result = mailGuard(`mcp__${server}__${tool}`, input);
       assert.equal(result.status, 0, `${server}:${tool}`);
@@ -228,4 +229,43 @@ test('non-Ward Codex commands skip permitsProviderRead and PowerShell newline WA
   });
   assert.equal(res, null);
   assert.equal(providerReadCalls, 0);
+});
+
+test('A2: all 5 git apply deletion holes are blocked while non-destructive git apply passes', async () => {
+  const { protectDecision } = await import('./protect-ward-flow.mjs');
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'git-apply-holes-'));
+  try {
+    const mk = (cmd, cwd = 'D:/Repos/Ward-Flow') => JSON.stringify({ tool_name: 'Bash', tool_input: { command: cmd }, cwd });
+    // Hole 2: plain unified diff +++ /dev/null without deleted file mode
+    assert.ok(protectDecision(mk("git -C C:/Users/joshs/ai-rules apply <<'EOF'\n--- a/global-rules.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\nEOF")), 'Hole 2 blocked');
+    // Holes 1, 3, 4: git apply -R reverse-delete with relative path under -C Backups
+    assert.ok(protectDecision(mk("git -C C:/Users/joshs/Backups/repo apply -R <<'EOF'\n--- /dev/null\n+++ b/keep.txt\n@@ -0,0 +1 @@\n+x\nEOF")), 'Holes 1/3/4 blocked');
+    // Hole 3: --reverse with new file mode
+    assert.ok(protectDecision(mk("git -C C:/Users/joshs/Backups/repo apply --reverse <<'EOF'\ndiff --git a/keep.txt b/keep.txt\nnew file mode 100644\n--- /dev/null\n+++ b/keep.txt\nEOF")), 'Hole 3 new file mode blocked');
+    // Hole 4: cd <protected> + git apply relative path
+    assert.ok(protectDecision(mk("cd C:/Users/joshs/Backups/repo && git apply <<'EOF'\n--- a/file.txt\n+++ /dev/null\nEOF")), 'Hole 4 cd relative blocked');
+    // Hole 5: external patch file argument and < file stdin redirect
+    const patchPath = path.join(tmp, 'del.patch').replaceAll('\\', '/');
+    writeFileSync(patchPath, '--- a/global-rules.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n');
+    assert.ok(protectDecision(mk(`git -C C:/Users/joshs/ai-rules apply "${patchPath}"`)), 'Hole 5 patch file arg blocked');
+    assert.ok(protectDecision(mk(`git -C C:/Users/joshs/ai-rules apply < "${patchPath}"`)), 'Hole 5 stdin redirect blocked');
+    // Wave 3 Finding #3: --reject takes no argument, and piped stdin into protected target fails closed
+    assert.ok(protectDecision(mk(`git -C C:/Users/joshs/ai-rules apply --reject "${patchPath}"`)), 'Finding #3 --reject + patch file blocked');
+    assert.ok(protectDecision(mk(`cat "${patchPath}" | git -C D:/Backups apply`)), 'Finding #3 piped stdin into D:/Backups blocked');
+    const aiRulesDir = path.join(os.homedir(), 'ai-rules').replaceAll('\\', '/');
+    assert.ok(protectDecision(mk(`cat "${patchPath}" | git -C "${aiRulesDir}" apply`)), 'Finding #3 piped stdin into ai-rules blocked');
+    assert.equal(protectDecision(mk(`cat "${patchPath}" | git -C D:/Repos/Ward-Flow apply`)), null, 'Finding #3 piped stdin into non-protected repo allowed');
+    // Ordinary non-destructive git apply passes
+    assert.equal(protectDecision(mk("git -C D:/Repos/Ward-Flow apply <<'EOF'\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-old\n+new\nEOF")), null, 'non-destructive apply allowed');
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('A2: RG58 assessModel is retired as a clean no-op', async () => {
+  const { assessModel } = await import('./ward-host-hooks.mjs');
+  assert.equal(assessModel({ tool_name: 'Agent', tool_input: { description: 'x', prompt: 'y' } }, 'claude', false), null);
 });

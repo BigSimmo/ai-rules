@@ -5,6 +5,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { checkPatientData } from '../patient-filter.mjs';
 
 const MAX_RAW_BYTES = 65536;
 const SENTINEL = '<paperclip-routing';
@@ -17,7 +18,7 @@ const RE = {
   noDelegation: /\b(?:no\s+(?:delegation|subagents?|handoffs?)|(?:handle|do|keep)\s+(?:(?:it|this|the\s+work)\s+(?:yourself|locally)|this\s+in\s+(?:this\s+chat|house))|(?:without|avoid)\s+(?:delegat(?:ion|ing)|(?:using\s+|asking\s+|involving\s+)?(?:subagents?|another\s+agent|other\s+agents?))|(?:do\s+not|don['’]t|never|no\s+need\s+to)\s+(?:(?:delegate|handoff|hand\s+off|escalate)(?:\s+(?:this|it|the\s+task))?(?=\s*(?:[,;.!?\n]|$)|\s+(?:and\b|to\s+(?:another|other|any)\b))|(?:ask|tell|have|use|involve|consult|ping|spawn)\s+(?:(?:an?\s+)?subagents?|(?:another|other|any(?:\s+other)?)\s+agents?)))\b/i,
   negation: new RegExp(REQUEST + String.raw`(?:do\s+not|don['’]t|never|no\s+need\s+to)\s+`, 'i'),
   ack: /^(?:ok(?:ay)?|k|yes|yep|yeah|no|nope|thanks|thank\s+you|thx|got\s+it|sounds\s+good|go\s+ahead|proceed|continue|done)[.!?\s]*$/i,
-  privateMaterial: /<private\b|\b(?:wa\s+health|health\.wa\.gov\.au|healthwa|umrn|medicare|ihi\s*(?:number|id|#|:)|patients?|phi|clinical\s+notes?|referral|discharge\s+summary|outlook\s+drafts?|work[- ]mail|(?:api|private)\s+keys?|credentials?|passwords?|secrets?)\b/i,
+  privateOrSecretMarker: /<private\b|\b(?:outlook\s+drafts?|work[- ]mail|(?:api|private)\s+keys?|credentials?|passwords?|secrets?)\b/i,
   quotedText: /(^\s*>\s?.*$)|\x60{3}[\s\S]*?(?:\x60{3}|(?![\s\S]))|~{3}[\s\S]*?(?:~{3}|(?![\s\S]))|\x60[^\x60\n]*\x60|"[^"\n]*"|“[^”\n]*”|‘[^’\n]*’|(?<![\w])'[^'\n]+'(?![\w])/gm,
   explicitPaperclip: new RegExp(REQUEST + String.raw`(?:use\s+(?:the\s+)?paperclip\b|(?:check|list|show|find|open)\s+(?:me\s+)?(?:the\s+)?paperclip\s+(?:status|(?:open\s+)?issues?|tasks?|board|inbox)\b|(?:create|assign|reassign|update|close|log|claim)\s+(?:(?:a|an|the|this|that)\s+)?paperclip\s+(?:issues?|tasks?)\b|(?:assign|reassign|delegate|handoff|hand\s+(?:it\s+|this\s+)?off|route|send|track|file|create|update|close|log|record|post|claim|wake)\b[^.!?\n]{0,80}\b(?:in|on|to|via|through|using)\s+paperclip\b)`, 'i'),
   peerDelegation: new RegExp(REQUEST + String.raw`(?:(?:ask|tell|ping|consult|involve|check\s+with)\s+|(?:delegate|assign|send|route|escalate)(?:\s+(?:this|it|the\s+task))?\s+to\s+|hand(?:\s+(?:this|it|that))?\s*(?:off|over)\s+to\s+)` + AGENT + String.raw`\b`, 'i'),
@@ -58,7 +59,9 @@ export function evaluateRouting(text, meta = {}) {
   if (!trimmed) return { trigger: false, reason: 'skip:empty' };
   if (RE.commandPrefix.test(trimmed)) return { trigger: false, reason: 'skip:command_prefix' };
   if (RE.ack.test(trimmed)) return { trigger: false, reason: 'skip:acknowledgement' };
-  if (RE.privateMaterial.test(trimmed)) return { trigger: false, reason: 'skip:wa_health_or_phi' };
+  if (RE.privateOrSecretMarker.test(trimmed) || checkPatientData(trimmed, { tier: 'store_send' }).blocked) {
+    return { trigger: false, reason: 'skip:wa_health_or_phi' };
+  }
 
   // Inspect live request text, leaving examples and pasted excerpts out of the advisory trigger.
   const request = trimmed.replace(RE.quotedText, (quote) => quote.replace(/[^\r\n]/g, ' ')).trim();

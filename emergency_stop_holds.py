@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -35,6 +36,48 @@ except ZoneInfoNotFoundError:
 
 HOLD_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 VALID_STATES = {"enabled", "paused"}
+MAX_HOLD_DAYS = 7
+MAX_HOLD_DELTA = dt.timedelta(days=MAX_HOLD_DAYS)
+REMINDER_INTERVAL_HOURS = 12
+AGENT_ENV_MARKERS = (
+    "CLAUDECODE",
+    "CODEX_CI",
+    "CODEX_SANDBOX",
+    "ANTIGRAVITY_AGENT",
+    "HERMES_AGENT",
+    "OPENCLAW_AGENT",
+    "PAPERCLIP_RUN_ID",
+)
+
+
+class CorruptHoldStoreError(RuntimeError):
+    """Raised when the hold store JSON is corrupt, unreadable, or fails integrity verification."""
+
+
+def _detect_agent_caller(env: dict[str, str] | os._Environ[str] | None = None) -> str | None:
+    source = os.environ if env is None else env
+    for key in AGENT_ENV_MARKERS:
+        val = str(source.get(key, "")).strip()
+        if val and val.lower() not in {"0", "false", "no", "off"}:
+            return key
+    return None
+
+
+def _compute_hold_digest(record: dict) -> str:
+    tuple_payload = [
+        record.get("schema_version"),
+        record.get("id"),
+        record.get("mode"),
+        record.get("owner"),
+        record.get("reason"),
+        record.get("created_at"),
+        record.get("expires_at"),
+        record.get("hard_max_at"),
+        record.get("reminder_interval_hours"),
+        record.get("status"),
+    ]
+    encoded = json.dumps(tuple_payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 class RoutineRegistry(Protocol):
@@ -140,9 +183,23 @@ class HoldStore:
     def load(self) -> dict:
         if not self.path.exists():
             return {"version": 1, "holds": []}
-        data = json.loads(self.path.read_text(encoding="utf-8"))
+        try:
+            raw = self.path.read_text(encoding="utf-8")
+            data = json.loads(raw)
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise CorruptHoldStoreError(f"corrupt or unreadable hold store {self.path}: {exc}") from exc
         if not isinstance(data, dict) or not isinstance(data.get("holds"), list):
-            raise ValueError(f"invalid hold store format in {self.path}")
+            raise CorruptHoldStoreError(f"invalid hold store format in {self.path}")
+        for h in data["holds"]:
+            if not isinstance(h, dict):
+                raise CorruptHoldStoreError(f"invalid hold entry in {self.path}")
+            if h.get("schema_version") != 2:
+                raise CorruptHoldStoreError(
+                    f"hold {h.get('id')!r} has unsupported schema_version {h.get('schema_version')!r} in {self.path}"
+                )
+            ig = h.get("integrity")
+            if not isinstance(ig, dict) or ig.get("alg") != "sha256" or ig.get("value") != _compute_hold_digest(h):
+                raise CorruptHoldStoreError(f"hold {h.get('id')!r} failed integrity verification in {self.path}")
         return data
 
     def save(self, data: dict) -> None:
@@ -249,6 +306,7 @@ def _release_record(
     hold["status"] = new_status
     hold["released_at"] = fmt_awst(now_dt)
     hold["release_reason"] = release_reason
+    hold["integrity"] = {"alg": "sha256", "value": _compute_hold_digest(hold)}
     return {
         "id": hold["id"],
         "status": new_status,
@@ -314,11 +372,12 @@ def create_hold(
     reason: str,
     expires_at: dt.datetime | str | None = None,
     duration_minutes: int | None = None,
+    mode: str | None = None,
     routine_ids: list[str] | None = None,
     hold_id: str | None = None,
     now: dt.datetime | str | None = None,
 ) -> dict:
-    """Create a temporary Emergency stop hold, pausing only enabled target routines.
+    """Create an Emergency stop hold (timed or until_cleared, 7-day hard max), pausing only enabled target routines.
 
     Already-paused targets are recorded in `skipped_held_by` (routine -> earlier hold id)
     when an active hold owns the pause, or in `skipped_already_paused` when the routine
@@ -330,19 +389,27 @@ def create_hold(
         raise ValueError("reason is required")
 
     now_dt = current_awst(now)
+    hard_max_dt = now_dt + MAX_HOLD_DELTA
     if expires_at is not None and duration_minutes is not None:
         raise ValueError("specify either expires_at or duration_minutes, not both")
     if expires_at is not None:
         exp_dt = current_awst(expires_at)
+        resolved_mode = mode or "timed"
     elif duration_minutes is not None:
         if duration_minutes <= 0:
             raise ValueError("duration_minutes must be positive")
         exp_dt = now_dt + dt.timedelta(minutes=duration_minutes)
+        resolved_mode = mode or "timed"
+    elif mode == "until_cleared":
+        exp_dt = hard_max_dt
+        resolved_mode = "until_cleared"
     else:
-        raise ValueError("temporary hold requires expires_at or duration_minutes")
+        raise ValueError("temporary hold requires expires_at, duration_minutes, or mode='until_cleared'")
 
     if exp_dt <= now_dt:
         raise ValueError("expires_at must be strictly after created_at")
+    if exp_dt > hard_max_dt:
+        raise ValueError("hold duration exceeds 7-day hard maximum")
 
     # Sweep any already-expired holds before recording a new hold.
     expire_holds(store, registry, now=now_dt)
@@ -388,11 +455,16 @@ def create_hold(
             skipped_already_paused.append(rid)
 
     record = {
+        "schema_version": 2,
         "id": hold_id,
+        "mode": resolved_mode,
         "owner": owner.strip(),
         "reason": reason.strip(),
         "created_at": fmt_awst(now_dt),
         "expires_at": fmt_awst(exp_dt),
+        "hard_max_at": fmt_awst(hard_max_dt),
+        "reminder_interval_hours": REMINDER_INTERVAL_HOURS,
+        "last_reminded_at": None,
         "paused_routines": paused_by_this_hold,
         "skipped_already_paused": skipped_already_paused,
         "skipped_held_by": skipped_held_by,
@@ -400,6 +472,7 @@ def create_hold(
         "released_at": None,
         "release_reason": None,
     }
+    record["integrity"] = {"alg": "sha256", "value": _compute_hold_digest(record)}
     holds.append(record)
     store.save(data)
     return dict(record)
@@ -412,8 +485,12 @@ def release_hold(
     *,
     now: dt.datetime | str | None = None,
     auto_expire_first: bool = True,
+    caller_is_agent: bool | None = None,
 ) -> dict:
     """Manually release one hold by ID, resuming ONLY routines this hold paused."""
+    is_agent = (_detect_agent_caller() is not None) if caller_is_agent is None else bool(caller_is_agent)
+    if is_agent:
+        raise PermissionError("BLOCKED: agents cannot release emergency stop holds; only Josh may release.")
     hold_id = _validate_hold_id(hold_id)
     now_dt = current_awst(now)
 
@@ -472,6 +549,7 @@ def main(argv: list[str] | None = None) -> int:
     p_create.add_argument("--reason", required=True, help="Hold reason")
     p_create.add_argument("--expires-at", help="ISO-8601 expiry timestamp with offset")
     p_create.add_argument("--duration-minutes", type=int, help="Expiry duration in minutes")
+    p_create.add_argument("--until-cleared", action="store_true", help="Hold until Josh releases (7-day hard max)")
     p_create.add_argument("--routines", help="Comma-separated routine IDs (default: all enabled routines)")
 
     p_rel = sub.add_parser("release-hold", help="One-line manual release of a hold by ID")
@@ -499,6 +577,7 @@ def main(argv: list[str] | None = None) -> int:
                 reason=args.reason,
                 expires_at=args.expires_at,
                 duration_minutes=args.duration_minutes,
+                mode="until_cleared" if args.until_cleared else None,
                 routine_ids=rids,
                 hold_id=args.hold_id,
                 now=args.now,
@@ -512,6 +591,14 @@ def main(argv: list[str] | None = None) -> int:
             out = {"expired": expired, "holds": store.list_holds()}
         else:
             raise AssertionError(f"unhandled command: {args.cmd}")
+    except CorruptHoldStoreError as exc:
+        err_payload = {"status": "STOP", "corrupt": True, "error": str(exc)}
+        print(json.dumps(err_payload))
+        print(f"STOP (corrupt hold store): {exc}", file=sys.stderr)
+        return 3
+    except PermissionError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 4
     except (KeyError, ValueError, FileNotFoundError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

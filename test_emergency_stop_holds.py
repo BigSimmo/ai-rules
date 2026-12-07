@@ -18,6 +18,8 @@ FIXTURE_DIR = HERE / "fixtures" / "emergency-stop"
 
 class EmergencyStopHoldTests(unittest.TestCase):
     def setUp(self) -> None:
+        self._saved_agent_env = {k: os.environ.pop(k) for k in holds_mod.AGENT_ENV_MARKERS if k in os.environ}
+        self.addCleanup(lambda: os.environ.update(self._saved_agent_env))
         self.tmp = Path(tempfile.mkdtemp(prefix="fx-emergency-hold-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.registry_path = self.tmp / "registry.json"
@@ -563,6 +565,133 @@ class EmergencyStopHoldTests(unittest.TestCase):
         )
         self.assertEqual(rel_c["resumed_routines"], ["fx-r"])
         self.assertEqual(registry.get_state("fx-r"), "enabled")
+
+    def test_a1_until_cleared_7d_cap_and_over_7d_rejected(self) -> None:
+        rec = holds_mod.create_hold(
+            self.store,
+            self.registry,
+            owner="Josh",
+            reason="Indefinite emergency stop",
+            mode="until_cleared",
+            hold_id="a1-until-cleared",
+            now="2026-12-08T03:30:00+08:00",
+        )
+        self.assertEqual(rec["schema_version"], 2)
+        self.assertEqual(rec["mode"], "until_cleared")
+        self.assertEqual(rec["hard_max_at"], "2026-12-15T03:30:00+08:00")
+        self.assertEqual(rec["expires_at"], "2026-12-15T03:30:00+08:00")
+        self.assertEqual(rec["reminder_interval_hours"], 12)
+        self.assertEqual(rec["integrity"]["alg"], "sha256")
+        with self.assertRaisesRegex(ValueError, "7-day hard maximum"):
+            holds_mod.create_hold(
+                self.store,
+                self.registry,
+                owner="Josh",
+                reason="Too long",
+                duration_minutes=8 * 24 * 60,
+                hold_id="a1-too-long",
+                now="2026-12-08T03:30:00+08:00",
+            )
+
+    def test_a1_corrupt_holds_store_fails_closed_exit_3(self) -> None:
+        corrupt_path = FIXTURE_DIR / "corrupt-holds.raw"
+        corrupt_store = holds_mod.HoldStore(corrupt_path)
+        with self.assertRaises(holds_mod.CorruptHoldStoreError):
+            corrupt_store.load()
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(HERE / "emergency_stop_holds.py"),
+                "list-holds",
+                "--state",
+                str(corrupt_path),
+                "--registry",
+                str(self.registry_path),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 3)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload["status"], "STOP")
+        self.assertTrue(payload["corrupt"])
+
+    def test_a1_agent_release_denied_permission_error_and_exit_4(self) -> None:
+        with self.assertRaises(PermissionError):
+            holds_mod.release_hold(
+                self.store,
+                self.registry,
+                "fx-hold-active-2",
+                now="2026-11-25T17:35:00+08:00",
+                caller_is_agent=True,
+            )
+        env = dict(os.environ)
+        env["CLAUDECODE"] = "1"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(HERE / "emergency_stop_holds.py"),
+                "release-hold",
+                "fx-hold-active-2",
+                "--state",
+                str(self.state_path),
+                "--registry",
+                str(self.registry_path),
+                "--now",
+                "2026-11-25T17:35:00+08:00",
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(proc.returncode, 4)
+        self.assertIn("cannot release", proc.stderr)
+
+    def test_wave3_finding6_status_flip_and_schema_downgrade_fail_closed_exit_3(self) -> None:
+        # 1. Tampering status from 'active' to 'released' without valid digest fails closed.
+        tampered_status = self.tmp / "tampered-status.json"
+        data = json.loads(self.state_path.read_text(encoding="utf-8"))
+        data["holds"][0]["status"] = "released"
+        tampered_status.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        with self.assertRaises(holds_mod.CorruptHoldStoreError):
+            holds_mod.HoldStore(tampered_status).load()
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(HERE / "emergency_stop_holds.py"),
+                "list-holds",
+                "--state",
+                str(tampered_status),
+                "--registry",
+                str(self.registry_path),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 3)
+
+        # 2. Downgrading schema_version to 1 (or removing schema_version) fails closed.
+        downgraded = self.tmp / "downgraded-v1.json"
+        data_v1 = json.loads(self.state_path.read_text(encoding="utf-8"))
+        data_v1["holds"][0]["schema_version"] = 1
+        data_v1["holds"][0].pop("integrity", None)
+        downgraded.write_text(json.dumps(data_v1, indent=2), encoding="utf-8")
+        with self.assertRaises(holds_mod.CorruptHoldStoreError):
+            holds_mod.HoldStore(downgraded).load()
+        proc_v1 = subprocess.run(
+            [
+                sys.executable,
+                str(HERE / "emergency_stop_holds.py"),
+                "list-holds",
+                "--state",
+                str(downgraded),
+                "--registry",
+                str(self.registry_path),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc_v1.returncode, 3)
 
 
 

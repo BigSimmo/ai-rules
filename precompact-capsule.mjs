@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { redactPatientData } from './patient-filter.mjs';
 
 const MAX_CAPSULE_CHARS = 1480;
 const TASK_MARKER_FILES = ['task_plan.md', 'progress.md', 'findings.md', 'TODO.md'];
@@ -22,20 +23,12 @@ const SECRET_RE = [
   /(?:--?(?:password|passwd|token|api[-_]?key|secret)\s*[= ]\s*)\S+/gi,
 ];
 
-const PHI_RE = [
-  /\b(?:UMRN|MRN|URN|IHI)\s*(?:no\.?|number)?\s*[:#-]?\s*[A-Z]?\d{5,}\b/gi,
-  /\bmedicare(?:\s*(?:no|num|number|#|id))?\s*[:#-]?\s*\d{4}\s?\d{5}\s?\d{1,2}\b/gi,
-  /\b(?:DOB|D\.O\.B\.?|Date\s+of\s+Birth)\s*[:#-]?\s*\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/gi,
-  /[A-Za-z0-9._%+-]+@health\.wa\.gov\.au\b/gi,
-  /\b(?:patient|pt|client)\s*(?:name)?\s*[:#-]\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}/gi,
-];
-
 const SENSITIVE_PATH_RE = /(?:^|[\\/])(?:\.env(?:\.[^\\/]*)?|secrets?|credentials?|\.pem|\.key|id_rsa|healthwa|patient)/i;
 
 export function sanitizeText(input) {
   let out = String(input || '');
   for (const rx of SECRET_RE) out = out.replace(rx, '[REDACTED]');
-  for (const rx of PHI_RE) out = out.replace(rx, '[PHI_REDACTED]');
+  out = redactPatientData(out, { tier: 'store_send', replacement: '[PHI_REDACTED]' }).text;
   return out.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
 }
 

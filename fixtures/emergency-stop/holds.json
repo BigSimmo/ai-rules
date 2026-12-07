@@ -16,7 +16,16 @@
       "skipped_held_by": {},
       "status": "active",
       "released_at": null,
-      "release_reason": null
+      "release_reason": null,
+      "schema_version": 2,
+      "mode": "timed",
+      "hard_max_at": "2026-12-02T15:30:00+08:00",
+      "reminder_interval_hours": 12,
+      "last_reminded_at": null,
+      "integrity": {
+        "alg": "sha256",
+        "value": "2644be6621a77b898522cf03df56ef9c59854d7096ab5fb385753029bfd168c0"
+      }
     },
     {
       "id": "fx-hold-active-1",
@@ -33,7 +42,16 @@
       "skipped_held_by": {},
       "status": "active",
       "released_at": null,
-      "release_reason": null
+      "release_reason": null,
+      "schema_version": 2,
+      "mode": "timed",
+      "hard_max_at": "2026-12-02T17:00:00+08:00",
+      "reminder_interval_hours": 12,
+      "last_reminded_at": null,
+      "integrity": {
+        "alg": "sha256",
+        "value": "7a24f790c2ecca070cdf42af171e072d6e5a5e018cf734632a4a018a29271148"
+      }
     },
     {
       "id": "fx-hold-active-2",
@@ -52,7 +70,16 @@
       },
       "status": "active",
       "released_at": null,
-      "release_reason": null
+      "release_reason": null,
+      "schema_version": 2,
+      "mode": "timed",
+      "hard_max_at": "2026-12-02T17:15:00+08:00",
+      "reminder_interval_hours": 12,
+      "last_reminded_at": null,
+      "integrity": {
+        "alg": "sha256",
+        "value": "829869b860dc7600ecabff6f611b7c7940fe1910b8e5f9a86bdf8544d58db6be"
+      }
     }
   ]
 }

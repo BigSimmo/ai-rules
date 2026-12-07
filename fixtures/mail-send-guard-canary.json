@@ -1,0 +1,174 @@
+{
+  "version": "1.0.0",
+  "description": "100% synthetic canary fixtures for R52 send-after-draft mail guard, prohibited WA Health admin recipients, @agentmail.to hard-blocks, and store_send external mail PHI blocking.",
+  "must_block": [
+    {
+      "id": "send_block_agentmail_send",
+      "tool_name": "mcp__outlook-local__outlook_send",
+      "tool_input": {
+        "to": "bot@agentmail.to",
+        "subject": "Test",
+        "body": "Hello",
+        "store": "josh@stoicable.com"
+      },
+      "expect_hard_deny": true
+    },
+    {
+      "id": "send_block_agentmail_draft",
+      "tool_name": "mcp__outlook-local__outlook_draft",
+      "tool_input": {
+        "to": "bot@agentmail.to",
+        "subject": "Draft",
+        "body": "Hello",
+        "store": "josh@stoicable.com"
+      },
+      "expect_hard_deny": true
+    },
+    {
+      "id": "send_block_wa_health_it_privacy_recipient_draft",
+      "tool_name": "mcp__outlook-local__outlook_draft",
+      "tool_input": {
+        "to": "servicedesk@health.wa.gov.au",
+        "subject": "AI mail setup",
+        "body": "Query",
+        "store": "Joshua.Simpson@health.wa.gov.au"
+      },
+      "expect_hard_deny": true
+    },
+    {
+      "id": "send_block_wa_health_privacy_office_send",
+      "tool_name": "mcp__gmail__send_email",
+      "tool_input": {
+        "to": "privacy@health.wa.gov.au",
+        "subject": "Question",
+        "body": "Checking mail policy"
+      },
+      "expect_hard_deny": true
+    },
+    {
+      "id": "send_block_wa_health_omitted_store",
+      "tool_name": "mcp__outlook-local__outlook_send",
+      "tool_input": {
+        "to": "colleague@example.com",
+        "subject": "Hello",
+        "body": "Test"
+      },
+      "expect_hard_deny": true
+    },
+    {
+      "id": "send_block_wa_health_send_draft_pre_s3",
+      "tool_name": "mcp__outlook-local__outlook_send_draft",
+      "tool_input": {
+        "id": "ENTRY_WA_001",
+        "store": "Joshua.Simpson@health.wa.gov.au",
+        "expected_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      },
+      "expect_hard_deny": true
+    },
+    {
+      "id": "send_block_missing_sha256",
+      "tool_name": "mcp__outlook-local__outlook_send_draft",
+      "tool_input": {
+        "id": "ENTRY_NONWA_001",
+        "store": "josh@stoicable.com"
+      },
+      "expect_hard_deny": true
+    },
+    {
+      "id": "send_block_invalid_sha256",
+      "tool_name": "mcp__outlook-local__outlook_send_draft",
+      "tool_input": {
+        "id": "ENTRY_NONWA_001",
+        "store": "josh@stoicable.com",
+        "expected_sha256": "not-a-64-hex-hash"
+      },
+      "expect_hard_deny": true
+    },
+    {
+      "id": "send_block_direct_send_r52",
+      "tool_name": "mcp__outlook-local__outlook_send",
+      "tool_input": {
+        "to": "friend@example.com",
+        "subject": "Hi",
+        "body": "Direct send",
+        "store": "josh@stoicable.com"
+      },
+      "expect_hard_deny": true
+    },
+    {
+      "id": "send_block_direct_reply_r52",
+      "tool_name": "mcp__outlook-local__outlook_reply",
+      "tool_input": {
+        "id": "ENTRY_NONWA_002",
+        "body": "Direct reply",
+        "store": "josh@stoicable.com"
+      },
+      "expect_hard_deny": true
+    },
+    {
+      "id": "send_block_direct_forward_r52",
+      "tool_name": "mcp__outlook-local__outlook_forward",
+      "tool_input": {
+        "id": "ENTRY_NONWA_003",
+        "to": "friend@example.com",
+        "store": "josh@stoicable.com"
+      },
+      "expect_hard_deny": true
+    },
+    {
+      "id": "send_block_external_gmail_with_patient_phi",
+      "tool_name": "mcp__gmail__send_email",
+      "tool_input": {
+        "to": "external@example.com",
+        "subject": "Summary",
+        "body": "Patient: Jane Citizen, DOB: 14/03/1988, UMRN: A1234567"
+      },
+      "expect_hard_deny": true
+    }
+  ],
+  "must_allow": [
+    {
+      "id": "send_allow_non_wa_draft",
+      "tool_name": "mcp__outlook-local__outlook_draft",
+      "tool_input": {
+        "to": "friend@example.com",
+        "subject": "Meeting",
+        "body": "See you at 3pm.",
+        "store": "josh@stoicable.com"
+      },
+      "expect_decision": "allow"
+    },
+    {
+      "id": "send_allow_non_wa_send_draft_with_valid_sha256",
+      "tool_name": "mcp__outlook-local__outlook_send_draft",
+      "tool_input": {
+        "id": "ENTRY_NONWA_001",
+        "store": "josh@stoicable.com",
+        "expected_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect_decision": "ask_or_confirmed_allow"
+    },
+    {
+      "id": "send_allow_outlook_direct_send_dry_run_true",
+      "tool_name": "mcp__outlook-local__outlook_send",
+      "tool_input": {
+        "to": "friend@example.com",
+        "subject": "Dry run",
+        "body": "Preview only",
+        "store": "josh@stoicable.com",
+        "dry_run": true
+      },
+      "expect_decision": "ask_or_confirmed_allow"
+    },
+    {
+      "id": "send_allow_crosswalk_agent_address",
+      "tool_name": "mcp__crosswalk__mail",
+      "tool_input": {
+        "action": "send",
+        "to": "1234-5678-9012-3456@crosswalk.to",
+        "body": "Status check"
+      },
+      "expect_decision": "allow"
+    }
+  ]
+}

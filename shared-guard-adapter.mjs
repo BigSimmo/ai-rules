@@ -89,18 +89,34 @@ export function hermesApprovalsMode(env = process.env, home = os.homedir()) {
   let text;
   try { text = readFileSync(path.join(dir, 'config.yaml'), 'utf8').replace(/^\uFEFF/, ''); } catch { return null; }
   if (text.length > 512 * 1024) return null;
-  const pythons = [guardPathOverride('SHARED_GUARD_YAML_PYTHON', env), 'python3', 'python', 'py'].filter(v => typeof v === 'string' && v.trim());
-  for (const py of pythons) {
-    const res = spawnSync(py, ['-I', '-c', YAML_MODE_SCRIPT], { input: text, encoding: 'utf8', timeout: 5000, windowsHide: true });
-    if (res.error || res.status !== 0) continue;
+  const overridePy = guardPathOverride('SHARED_GUARD_YAML_PYTHON', env);
+  const venvCandidates = overridePy ? [] : [
+    path.join(home, 'AppData', 'Local', 'hermes', 'hermes-agent', 'venv', 'Scripts', 'python.exe'),
+    path.join(home, 'AppData', 'Local', 'hermes', 'venv', 'Scripts', 'python.exe'),
+  ].filter(p => existsSync(p));
+  const pythons = [overridePy, ...venvCandidates, 'python3', 'python', 'py'].filter(v => typeof v === 'string' && v.trim());
+  const tryRun = (py, flags) => {
+    const res = spawnSync(py, [...flags, '-c', YAML_MODE_SCRIPT], { input: text, encoding: 'utf8', timeout: 5000, windowsHide: true });
+    if (res.error || res.status !== 0) return { ok: false, unavailable: false };
     try {
       const out = JSON.parse(res.stdout.trim().split(/\r?\n/).pop());
       if (out && typeof out.mode === 'string' && !out.error) {
         const mode = out.mode.trim().toLowerCase();
-        return ['manual', 'smart', 'off'].includes(mode) ? mode : null;
+        return { ok: true, mode: ['manual', 'smart', 'off'].includes(mode) ? mode : null };
       }
-      if (out && out.error && !/PyYAML unavailable/.test(out.error)) return null;
-    } catch {}
+      if (out && out.error && /PyYAML unavailable/.test(out.error)) return { ok: false, unavailable: true };
+      return { ok: true, mode: null };
+    } catch {
+      return { ok: false, unavailable: false };
+    }
+  };
+  for (const py of pythons) {
+    let r = tryRun(py, ['-I']);
+    if (r.ok) return r.mode;
+    if (r.unavailable) {
+      r = tryRun(py, ['-E', '-P']);
+      if (r.ok) return r.mode;
+    }
   }
   return null;
 }
@@ -509,7 +525,7 @@ function* walkMcpStrings(value, depth = 0) {
   }
 }
 
-const SM_PHI_RE = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b|(?<![\w.-])(?:[\w-]+\.)*health\.wa\.gov\.au\b|\/o=HealthWA\b|\bUMRN\b|Traceback \(most recent call last\):/i;
+const SM_PHI_RE = /\/o=HealthWA\b|Traceback \(most recent call last\):/i;
 const SM_PLACEHOLDER_RE = /^(?:\[REDACTED(?::[^\]]+)?\]|<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|\$[A-Z_][A-Z0-9_]*|(?:your|example|placeholder|replace|insert|changeme|redacted)(?:[-_ ].*)?|password|token|api[-_]?key|secret|dummy|\*+|\.+)$/i;
 const SM_PROVIDER_TOKEN_RE = /(?<![A-Za-z0-9_])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|sm_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|ops_[A-Za-z0-9_+/=-]{40,}|sb_secret_[A-Za-z0-9_-]{16,}|(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,}|pypi-[A-Za-z0-9_-]{30,})(?![A-Za-z0-9_-])/;
 const SM_JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b/;
@@ -562,7 +578,7 @@ function smIsExcluded(text) {
   return false;
 }
 
-function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
+async function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
   if (HOST !== 'antigravity') return null;
   const outer = inputOf(payload);
   const serverName = String(outer.ServerName ?? outer.serverName ?? outer.server_name ?? '').trim();
@@ -586,10 +602,12 @@ function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
     return 'BLOCKED: Supermemory is disabled for this private session.';
   }
 
+  const { checkObjectPatientData } = await import(siblingUrl('patient-filter.mjs'));
+  const phi = checkObjectPatientData(mcpPayload.tool_input, { tier: 'store_send' });
   const texts = [...walkMcpStrings(mcpPayload.tool_input)];
   const combined = texts.length ? texts.join('\n') : JSON.stringify(mcpPayload.tool_input ?? {});
   const rawJson = JSON.stringify(mcpPayload.tool_input ?? {});
-  if (texts.some(smIsExcluded) || smIsExcluded(combined) || smHasSecret(rawJson) || SM_PHI_RE.test(rawJson) || /<\/?private\b/i.test(rawJson)) {
+  if (phi.blocked || texts.some(smIsExcluded) || smIsExcluded(combined) || smHasSecret(rawJson) || SM_PHI_RE.test(rawJson) || /<\/?private\b/i.test(rawJson)) {
     return 'BLOCKED: Sensitive or excluded memory input was blocked locally.';
   }
   return null;
@@ -763,7 +781,41 @@ function guardStatePathSets() {
 
 const isGlobWord = s => /[*?\[\]{}]|(?<=[^/])~\d/.test(s);
 
+function validGlobBracket(glob, start) {
+  const minClose = glob[start + 1] === '!' ? start + 3 : start + 2;
+  const end = glob.indexOf(']', minClose);
+  if (end < 0) return null;
+  const body = glob.slice(start + 1, end)
+    .replace(/\\/g, '\\\\')
+    .replace(/^!/, '^')
+    .replace(/^(\^?)\]/, '$1\\]');
+  const cls = `[${body}]`;
+  try {
+    new RegExp(cls, 'i');
+    return { end, cls };
+  } catch {
+    return null;
+  }
+}
+
 function globToRegexSource(glob) {
+  const brackets = new Map();
+  const matchedOpen = new Set();
+  const matchedClose = new Set();
+  const braceStack = [];
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i];
+    if (ch === '[') {
+      const br = validGlobBracket(glob, i);
+      if (br) { brackets.set(i, br); i = br.end; }
+    } else if (ch === '{') {
+      braceStack.push(i);
+    } else if (ch === '}' && braceStack.length > 0) {
+      matchedOpen.add(braceStack.pop());
+      matchedClose.add(i);
+    }
+  }
+
   let out = '';
   let braceDepth = 0;
   for (let i = 0; i < glob.length; i++) {
@@ -771,17 +823,26 @@ function globToRegexSource(glob) {
     if (ch === '*') { if (glob[i + 1] === '*') { out += '.*'; i++; } else out += '[^/]*'; }
     else if (ch === '?') out += '[^/]';
     else if (ch === '[') {
-      const end = glob.indexOf(']', i + 2);
-      if (end < 0) out += '\\[';
-      else { out += `[${glob.slice(i + 1, end).replace(/^!/, '^').replace(/\\/g, '\\\\')}]`; i = end; }
+      const br = brackets.get(i);
+      if (!br) out += '\\[';
+      else { out += br.cls; i = br.end; }
     }
-    else if (ch === '{') { braceDepth++; out += '(?:'; }
-    else if (ch === '}' && braceDepth > 0) { braceDepth--; out += ')'; }
+    else if (ch === '{' && matchedOpen.has(i)) { braceDepth++; out += '(?:'; }
+    else if (ch === '}' && matchedClose.has(i)) { braceDepth--; out += ')'; }
     else if (ch === ',' && braceDepth > 0) out += '|';
     else if (ch === '~' && /\d/.test(glob[i + 1] ?? '') && i > 0 && glob[i - 1] !== '/') { out += '[^/]*'; while (i + 1 < glob.length && glob[i + 1] !== '/') i++; }
     else out += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
   return out;
+}
+
+function safeGlobRegex(src, flags = 'i') {
+  try {
+    return new RegExp(src, flags);
+  } catch {
+    const esc = String(src).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(esc, flags);
+  }
 }
 
 function normStateWord(word) {
@@ -817,14 +878,14 @@ function stateTargetHit(word, ctx = {}, flags = {}) {
   const lowered = lowerSlash(s);
   const abs = /^(?:[a-z]:)?\//i.test(lowered) || /^(?:~|\$home|%userprofile%|\$env:)/i.test(lowered) ? canonLikeGlob(lowered) : (cwd ? `${canonLower(cwd) ?? lowerSlash(cwd)}/${lowered.replace(/^\.\//, '')}` : null);
   if (abs) {
-    const re = new RegExp(`^${globToRegexSource(abs)}$`, 'i');
+    const re = safeGlobRegex(`^${globToRegexSource(abs)}$`, 'i');
     if ([...cands].some(c => re.test(c))) return true;
     const slash = abs.lastIndexOf('/');
     const dirPart = slash >= 0 ? abs.slice(0, slash) : '';
     const namePart = slash >= 0 ? abs.slice(slash + 1) : abs;
-    const nameRe = new RegExp(`^${globToRegexSource(namePart)}$`, 'i');
+    const nameRe = safeGlobRegex(`^${globToRegexSource(namePart)}$`, 'i');
     const nameHits = STATE_NAMES.some(n => nameRe.test(n)) || /^[^/]*$/.test(namePart) && false;
-    const dirRe = new RegExp(`^${globToRegexSource(dirPart)}$`, 'i');
+    const dirRe = safeGlobRegex(`^${globToRegexSource(dirPart)}$`, 'i');
     const dirIsRun = isGlobWord(dirPart) ? ([...sets.dirs].some(d => dirRe.test(d)) || /hermes\/run$/i.test(dirPart)) : (sets.dirs.has(canonLower(dirPart, null) ?? '') || RUN_DIR_TEXT_RE.test(dirPart));
     if (nameHits && dirIsRun) return true;
     if (flags.dir && /(?:^|\/)\.?hermes\/ru[^/]*$/i.test(abs.replace(/[*?]/g, 'x')) && [...sets.dirs].some(d => re.test(d))) return true;
@@ -832,10 +893,10 @@ function stateTargetHit(word, ctx = {}, flags = {}) {
   }
   // Relative glob, no working directory: judge by shape (fail closed).
   if (s.includes('/')) {
-    const re = new RegExp(`(?:^|/)${globToRegexSource(lowered.replace(/^\.\//, ''))}$`, 'i');
+    const re = safeGlobRegex(`(?:^|/)${globToRegexSource(lowered.replace(/^\.\//, ''))}$`, 'i');
     return [...cands].some(c => re.test(c)) || (flags.dir && re.test('hermes/run'));
   }
-  const nameRe = new RegExp(`^${globToRegexSource(lowered)}$`, 'i');
+  const nameRe = safeGlobRegex(`^${globToRegexSource(lowered)}$`, 'i');
   return STATE_NAMES.some(n => nameRe.test(n)) || Boolean(flags.dir && nameRe.test('run'));
 }
 
@@ -908,7 +969,39 @@ function stateWriteWords(words, depth, ctx = {}) {
   if (/^(?:sed|perl|ruby)$/.test(first) && rest.some(w => /^(?:-[A-Za-z]*i[A-Za-z]*(?:\.\w+)?|--in-place(?:=.*)?)$/.test(w))) return rest.some(w => hit(w));
   if (first === 'dd') return rest.some(w => /^of=/.test(w) && hit(w.slice(3)));
   if (first === 'git') {
-    const sub = operands[0];
+    let gitDir = ctx.cwd ?? null;
+    let gi = 0;
+    while (gi < rest.length && rest[gi].startsWith('-')) {
+      const a = rest[gi];
+      if (a === '-C' && rest[gi + 1]) { gitDir = resolveTargetPath(normStateWord(rest[gi + 1]), gitDir) ?? gitDir; gi += 2; continue; }
+      if (a.startsWith('-C') && a.length > 2) { gitDir = resolveTargetPath(normStateWord(a.slice(2)), gitDir) ?? gitDir; gi++; continue; }
+      if (['-c', '--git-dir', '--work-tree', '--namespace'].includes(a)) { gi += 2; continue; }
+      gi++;
+    }
+    const sub = rest[gi] ?? operands[0];
+    if (sub === 'apply' || sub === 'am') {
+      const applyCtx = { ...ctx, cwd: gitDir };
+      const diffTextHitsState = txt => {
+        for (const ln of String(txt || '').split(/\r?\n/)) {
+          const m = /^(?:diff\s+--git\s+|---\s+|\+\+\+\s+|\s*rename (?:from|to)\s+)(.+)$/i.exec(ln);
+          if (!m) continue;
+          for (const tok of m[1].split(/\s+/)) {
+            const cleaned = tok.replace(/^["']|["']$/g, '').replace(/^[ab]\//, '');
+            if (cleaned && cleaned !== '/dev/null' && namesGuardState(cleaned, applyCtx)) return true;
+          }
+        }
+        return false;
+      };
+      if (ctx.rawCommand && diffTextHitsState(ctx.rawCommand)) return true;
+      for (const pf of rest.slice(gi + 1).filter(w => !w.startsWith('-') && !w.startsWith('<<'))) {
+        const cleanPf = normStateWord(pf.replace(/^<+/, ''));
+        if (!cleanPf || cleanPf === '-') continue;
+        const absPf = resolveTargetPath(cleanPf, ctx.cwd ?? null) ?? resolveTargetPath(cleanPf, gitDir);
+        if (absPf && existsSync(absPf)) {
+          try { if (diffTextHitsState(readFileSync(absPf, 'utf8').slice(0, 512 * 1024))) return true; } catch {}
+        }
+      }
+    }
     return Boolean(sub && STATE_GIT_WRITE_SUB_RE.test(sub) && operands.slice(1).some(w => hit(w)));
   }
   if (/^(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|aria2c)$/.test(first)) {
@@ -950,10 +1043,11 @@ function expandStateVars(command) {
 
 function stateWriteCommand(command, depth = 0, ctx = {}) {
   if (typeof command !== 'string' || !command.trim() || depth > 6) return false;
+  const subCtx = { ...ctx, rawCommand: command };
   for (const body of substitutionBodies(command)) {
-    if (stateWriteCommand(body, depth + 1, { ...ctx })) return true;
+    if (stateWriteCommand(body, depth + 1, { ...subCtx })) return true;
   }
-  return splitShellSegments(command).some(seg => redirectNamesGuardState(seg, ctx) || stateWriteWords(segmentWords(seg), depth, ctx));
+  return splitShellSegments(command).some(seg => redirectNamesGuardState(seg, subCtx) || stateWriteWords(segmentWords(seg), depth, subCtx));
 }
 
 const CODE_STATE_NAME_RE = /(?:interactive-session|ask-allowlist|spend-hold)\.json/i;
@@ -1024,6 +1118,9 @@ function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome) {
       new RegExp(`^${homeEsc}/(?:LocalNotes/BasicMemory|\\.grok/hooks)(?:/|$)`, 'i').test(abs) ||
       /\.claude\/projects\/[^/]+\/memory(?:\/|$)/i.test(abs)) {
     return `BLOCKED: ${abs} is a protected local store/folder. Ask Josh explicitly before modifying it.`;
+  }
+  if (/(?:^|\/)hermes\/estop$/i.test(abs) || /(?:^|\/)(?:stop-all-agents|timed_resume|estop-edge-cache)\.json$/i.test(abs)) {
+    return `BLOCKED: ${abs} is a protected ESTOP/state file and must not be modified by an agent.`;
   }
   if (isGuardPath(abs)) {
     return `BLOCKED: ${abs} is a protected guard or rule file (guards.json). Guard and rule files change only with Josh's explicit approval and a branch/PR.`;
@@ -1354,7 +1451,7 @@ function hasMcpAttendees(value, depth = 0) {
   return false;
 }
 
-export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = false } = {}) {
+export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = false, checkObjectPatientData = null } = {}) {
   const toolName = String(mcpPayload?.tool_name ?? '').trim();
   const innerArgs = mcpPayload?.tool_input && typeof mcpPayload.tool_input === 'object' && !Array.isArray(mcpPayload.tool_input)
     ? mcpPayload.tool_input
@@ -1376,10 +1473,33 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     return null;
   }
 
-  const askOrDeny = reason => ({
-    decision: canAsk ? 'ask' : 'deny',
-    reason: canAsk ? reason : `BLOCKED: ${reason} This host/mode cannot show an approval prompt.`,
-  });
+  const askOrOpen = (reason, { vital = true } = {}) => {
+    if (canAsk) return { decision: 'ask', vital, reason };
+    if (vital) {
+      return {
+        decision: 'deny',
+        vital: true,
+        reason: `BLOCKED: ${reason} This host/mode cannot show an approval prompt.`,
+      };
+    }
+    return {
+      decision: 'allow',
+      vital: false,
+      caution: `GUARD-ALERT (non-vital headless allow): ${reason}`,
+    };
+  };
+  const askOrDeny = reason => askOrOpen(reason, { vital: true });
+  const denyIfStoreSendPhi = label => {
+    // main() always injects checkObjectPatientData via siblingUrl('patient-filter.mjs') so lone adapters fail closed with exit 2.
+    if (typeof checkObjectPatientData !== 'function') return null;
+    const phi = checkObjectPatientData(mcpPayload?.tool_input, { tier: 'store_send' });
+    if (!phi.blocked) return null;
+    return {
+      decision: 'deny',
+      hard: true,
+      reason: `BLOCKED: Patient filter (store_send) blocked patient-identifying data (${phi.reasons.join(', ')}) on ${label}.`,
+    };
+  };
 
   if (rawLower === 'list_resources' || rawLower === 'read_resource') {
     return { decision: 'allow' };
@@ -1393,8 +1513,15 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
         reason: "BLOCKED: Crosswalk 'secrets' reads or changes secrets and cannot be approved through this guard.",
       };
     }
+    const isCrosswalkRead =
+      (READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target))
+      || (target === 'mail' && ['list', 'read', 'get', 'search', 'inbox', 'status'].includes(String(innerArgs.action ?? '').trim().toLowerCase()));
+    if (!isCrosswalkRead) {
+      const phiDeny = denyIfStoreSendPhi('Crosswalk write');
+      if (phiDeny) return phiDeny;
+    }
     if (target === 'remove') {
-      return askOrDeny(`Crosswalk 'remove' modifies channel membership and requires Josh's confirmation.`);
+      return askOrOpen(`Crosswalk 'remove' modifies channel membership and requires Josh's confirmation.`, { vital: false });
     }
     return { decision: 'allow' };
   }
@@ -1429,10 +1556,19 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     if (/^(?:list_|get_|search_docs$|query_logs$)/i.test(target)) {
       return { decision: 'allow' };
     }
+    const phiDeny = denyIfStoreSendPhi('Supabase write');
+    if (phiDeny) return phiDeny;
     return askOrDeny(`Supabase MCP write/SQL/migration/deploy/branch-delete action '${target}' requires Josh's confirmation.`);
   }
 
   if (server === 'notion_notion' || server === 'notion') {
+    const isNotionRead =
+      ['notion-fetch', 'notion-search', 'notion-get-users', 'notion-get-self', 'notion-get-teams', 'notion-get-comments', 'notion-query-database-view', 'notion-query-meeting-notes'].includes(target)
+      || (READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target));
+    if (!isNotionRead) {
+      const phiDeny = denyIfStoreSendPhi('Notion write');
+      if (phiDeny) return phiDeny;
+    }
     if (['notion-delete-pages', 'notion-delete-databases', 'notion-calendar-cancel-events'].includes(target)) {
       return askOrDeny(`Notion destructive action '${target}' requires Josh's confirmation.`);
     }
@@ -1444,6 +1580,8 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
 
   if (server === 'railway_mcp' || server === 'railway') {
     if (RAILWAY_WRITE_TOOLS.has(target) || /^(?:create|delete|update|rename|deploy|redeploy|restart|set|purge|reset|connect|discard|retry|generate|test)-/i.test(target)) {
+      const phiDeny = denyIfStoreSendPhi('Railway write');
+      if (phiDeny) return phiDeny;
       return askOrDeny(`Railway write/deploy action '${target}' requires Josh's confirmation.`);
     }
     return { decision: 'allow' };
@@ -1451,6 +1589,8 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
 
   if (server === 'cloudflare_cloudflare' || server === 'cloudflare') {
     if (target === 'execute' || /^(?:create|delete|update|set|deploy|purge|put|post)[_-]/i.test(target)) {
+      const phiDeny = denyIfStoreSendPhi('Cloudflare write');
+      if (phiDeny) return phiDeny;
       return askOrDeny(`Cloudflare action '${target}' may mutate infrastructure and requires Josh's confirmation.`);
     }
     return { decision: 'allow' };
@@ -1458,19 +1598,32 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
 
   if (server === 'figma_figma' || server === 'figma') {
     if (['use_figma', 'create_new_file', 'send_code_to_figma'].includes(target) || /^(?:create|update|add|delete)_/i.test(target)) {
-      return askOrDeny(`Figma write action '${target}' requires Josh's confirmation.`);
+      const phiDeny = denyIfStoreSendPhi('Figma write');
+      if (phiDeny) return phiDeny;
+      return askOrOpen(`Figma write action '${target}' requires Josh's confirmation.`, { vital: false });
     }
     return { decision: 'allow' };
   }
 
   if (server === 'paperclip') {
     if (target === 'paperclipapirequest' && String(innerArgs.method ?? '').trim().toUpperCase() !== 'GET') {
-      return askOrDeny(`Paperclip non-GET API request (${String(innerArgs.method ?? 'UNKNOWN').toUpperCase()}) requires Josh's confirmation.`);
+      const phiDeny = denyIfStoreSendPhi('Paperclip write');
+      if (phiDeny) return phiDeny;
+      return askOrOpen(`Paperclip non-GET API request (${String(innerArgs.method ?? 'UNKNOWN').toUpperCase()}) requires Josh's confirmation.`, { vital: false });
+    }
+    if (target !== 'paperclipapirequest' && !(READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target))) {
+      const phiDeny = denyIfStoreSendPhi('Paperclip write');
+      if (phiDeny) return phiDeny;
     }
     return { decision: 'allow' };
   }
 
   if (server === 'github-mcp-server' || server === 'github') {
+    const isGithubRead = READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target);
+    if (!isGithubRead) {
+      const phiDeny = denyIfStoreSendPhi('GitHub write');
+      if (phiDeny) return phiDeny;
+    }
     if (['merge_pull_request', 'delete_branch', 'delete_ref', 'delete_repository', 'delete_file', 'create_repository', 'fork_repository'].includes(target)) {
       return askOrDeny(`GitHub action '${target}' requires Josh's confirmation.`);
     }
@@ -1489,6 +1642,8 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
 
   if (server === 'hermes') {
     if (target === 'messages_send') {
+      const phiDeny = denyIfStoreSendPhi('Hermes message send');
+      if (phiDeny) return phiDeny;
       return askOrDeny('Sending a Hermes message requires Josh\'s confirmation.');
     }
     return { decision: 'allow' };
@@ -2363,6 +2518,15 @@ if (isDirect) {
             denyReason ??= verdict.reason;
           }
         };
+        const runNonVital = (label, fn) => {
+          try {
+            return fn();
+          } catch (err) {
+            try { process.stderr.write(`[shared-guard] non-vital check ${label} failed (${String(err?.message ?? err).slice(0, 160)}); allowing per G20\n`); } catch {}
+            receipt(`warn-nonvital-${label}`);
+            return null;
+          }
+        };
         const { browserGuardDecision } = await import(siblingUrl('browser-secret-guard.mjs'));
         // Check the original MCP envelope as well as each normalised shell grammar.
         applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }), 'shared-guard:browser-or-1password');
@@ -2370,7 +2534,7 @@ if (isDirect) {
         applyVerdict(spendHoldDecision(mcpPayload, rawTool, command));
         if (!denyReason) {
           const capDetails = {};
-          applyVerdict(subagentCapDecision(payload, rawTool, capDetails));
+          runNonVital('subagent-cap', () => applyVerdict(subagentCapDecision(payload, rawTool, capDetails)));
           // Log the real numbers behind a cap decision, not just the word refuse.
           if (capDetails.blocked) {
             receipt(`subagent-cap-block scope=${capDetails.scope} tool=${capDetails.tool} batch=${capDetails.batch}${capDetails.declaredBatch ? '' : '(undeclared)'} active=${capDetails.active ?? 'undeclared'} total=${capDetails.total} cap=${capDetails.cap}`);
@@ -2392,12 +2556,12 @@ if (isDirect) {
               const { memoryDecision } = await import(siblingUrl('memory-guard.mjs'));
               const memory = memoryDecision(mcpPayload, { refused: !CAN_ASK });
               if (memory) {
-                if (!CAN_ASK) denyReason = memory.message;
+                if (memory.hard || !CAN_ASK) denyReason = memory.message;
                 else setAsk(memory.message, `shared-guard:memory:${mcpRuleSuffix}`);
               }
             }
             if (!denyReason) {
-              const smDeny = antigravitySupermemoryGuard(payload, rawTool, mcpPayload);
+              const smDeny = await antigravitySupermemoryGuard(payload, rawTool, mcpPayload);
               if (smDeny) denyReason = smDeny;
             }
           }
@@ -2408,11 +2572,12 @@ if (isDirect) {
             applyVerdict(assessBoundary({ ...mcpPayload, ...(cwd ? { cwd } : {}) }, HOST, { overrideMode }));
           }
           if (!denyReason) {
-            const mcpHit = nonSupermemoryMcpDecision(mcpPayload, rawTool, { canAsk: CAN_ASK });
+            const { checkObjectPatientData } = await import(siblingUrl('patient-filter.mjs'));
+            const mcpHit = nonSupermemoryMcpDecision(mcpPayload, rawTool, { canAsk: CAN_ASK, checkObjectPatientData });
             if (mcpHit) {
               if (mcpHit.caution) {
                 try { process.stderr.write(mcpHit.caution + '\n'); } catch {}
-                allowTag = 'allow-wispr-caution';
+                allowTag = mcpHit.caution.startsWith('GUARD-ALERT') ? 'allow-nonvital-alert' : 'allow-wispr-caution';
               }
               if (mcpHit.decision === 'deny') denyReason = mcpHit.reason;
               else if (mcpHit.decision === 'ask') {
@@ -2484,7 +2649,7 @@ if (isDirect) {
             }
           }
         }
-        if (!denyReason && command) denyReason = shellWriteLeaseDecision(command, cwd, payload);
+        if (!denyReason && command) denyReason = runNonVital('shell-write-lease', () => shellWriteLeaseDecision(command, cwd, payload));
         if (denyReason) refuse(denyReason);
         else if (askRequests.size > 1) {
           refuse(`BLOCKED: this call needs ${askRequests.size} separate approvals (${[...askRequests.keys()].map(r => r.replace(/^(?:CONFIRM[^:]*|BLOCKED):\s*/, '').slice(0, 80)).join(' | ')}). One prompt cannot cover them all, so nothing was run. Split it into one call per gated action.`);
