@@ -30,7 +30,10 @@ try {
       v => v && typeof v === 'object' && !Array.isArray(v),
     ) || {};
     const decision = mailDecision({ tool_name: toolName, tool_input: toolInput }, { refused: true });
-    if (decision && !decision.hard && /^mcp__outlook[-_]local__outlook_(?:send|send_draft|reply|forward)$/i.test(toolName)) {
+    const isR52AllowedOutlookPassThrough =
+      /^mcp__outlook[-_]local__outlook_send_draft$/i.test(toolName) ||
+      (/^mcp__outlook[-_]local__outlook_(?:send|reply|forward)$/i.test(toolName) && toolInput.dry_run === true);
+    if (decision && !decision.hard && isR52AllowedOutlookPassThrough) {
       process.stdout.write('{}\n');
     } else if (decision) {
       block(decision.message);

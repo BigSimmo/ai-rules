@@ -20,7 +20,14 @@ $guards = @(
 )
 [IO.File]::WriteAllText("$root\guards.json", ($guards | ConvertTo-Json -Depth 5), $enc)
 $fail = 0
-function Run([string[]]$extra) { $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $trip -Root $root -BackupsRoot $bk -NoNotification @extra; [pscustomobject]@{ Code = $LASTEXITCODE; Out = ($o | Out-String) } }
+function Run([string[]]$extra) {
+  $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try {
+    $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $trip -Root $root -BackupsRoot $bk -NoNotification @extra 2>&1
+    $code = $LASTEXITCODE
+  } finally { $ErrorActionPreference = $prev }
+  [pscustomobject]@{ Code = $code; Out = ($o | Out-String) }
+}
 function Check([string]$name, [bool]$ok) { if ($ok) { "PASS $name" } else { $script:fail++; "FAIL $name" } }
 
 Run @('-Init', '-ApprovedBy', 'test') | Out-Null
@@ -52,24 +59,76 @@ $r = Run @(); Check 'repeat run does not alert again' (([regex]::Matches([IO.Fil
 Run @('-Accept', "$files\config.yaml", '-ApprovedBy', 'test Josh') | Out-Null
 $r = Run @(); Check 'accepted change is no longer a problem' ($r.Out -notmatch 'config\.yaml')
 
-# claimed change: amber, not restored
-[IO.File]::WriteAllText("$files\hook.py", "print('claimed edit')`n", $enc)
-[IO.File]::WriteAllText((Join-Path $t 'estate\claims\c1.json'), (@{ agent = 'Test agent'; task = 'test'; paths = @("$files\hook.py"); expires = (Get-Date).AddHours(1).ToString('s') } | ConvertTo-Json), $enc)
-$r = Run @(); Check 'claimed edit is not restored' ([IO.File]::ReadAllText("$files\hook.py") -match 'claimed edit')
-Check 'claimed edit raises amber' ([IO.File]::ReadAllText("$root\tripwire.log") -match 'ALERT AMBER')
-[IO.File]::WriteAllText((Join-Path $t 'estate\claims\c1.json'), (@{ agent = 'Test agent'; task = 'test'; paths = @("$files\hook.py"); expires = (Get-Date).AddHours(-1).ToString('s') } | ConvertTo-Json), $enc)
-$r = Run @(); Check 'expired claim: edit restored' ([IO.File]::ReadAllText("$files\hook.py") -eq "print('guard')`n")
+# G12: claimed change on restore guard is IGNORED (restored immediately); claims apply ONLY to alert-only guards
+[IO.File]::WriteAllText("$files\hook.py", "print('claimed restore edit')`n", $enc)
+[IO.File]::WriteAllText((Join-Path $t 'estate\claims\c1.json'), (@{ agent = 'Test agent'; task = 'test'; paths = @("$files\hook.py", "$files\config.yaml"); expires = (Get-Date).AddHours(1).ToString('s') } | ConvertTo-Json), $enc)
+[IO.File]::WriteAllText("$files\config.yaml", "model: b`napprovals:`n  mode: manual`ndisplay:`n  x: 2`n", $enc)
+$r = Run @()
+Check 'G12: claim does NOT exempt restore guard (restored)' ([IO.File]::ReadAllText("$files\hook.py") -eq "print('guard')`n")
+Check 'G12: claimed alert-only edit raises amber' ([IO.File]::ReadAllText("$root\tripwire.log") -match 'ALERT AMBER')
+Remove-Item -LiteralPath (Join-Path $t 'estate\claims\c1.json') -Force
 
-# pause holds restores and lifts
+# G12: Save-AlertQuarantine writes one content-addressed file (no duplicate on repeat scan)
+$qBefore = @(Get-ChildItem "$root\quarantine" -Filter 'alert-*').Count
+$r = Run @()
+$qAfter1 = @(Get-ChildItem "$root\quarantine" -Filter 'alert-*').Count
+$r = Run @()
+$qAfter2 = @(Get-ChildItem "$root\quarantine" -Filter 'alert-*').Count
+Check 'G05/D23: alert quarantine is content-addressed (single copy across repeat runs)' ($qAfter1 -ge $qBefore -and $qAfter2 -eq $qAfter1)
+
+# G12: pause requires -ApprovedBy when >0, caps at 4h, and -PauseHours 0 lifts without -ApprovedBy
+$pFailRes = Run @('-PauseHours', '1')
+Check 'G12: -PauseHours > 0 without -ApprovedBy is refused' ($pFailRes.Code -ne 0 -and $pFailRes.Out -match 'ApprovedBy')
 [IO.File]::WriteAllText("$files\hook.py", "print('during pause')`n", $enc)
-Run @('-PauseHours', '1') | Out-Null
+$pOut = Run @('-PauseHours', '10', '-ApprovedBy', 'Josh sitting A2')
+$stPause = ConvertFrom-Json ([IO.File]::ReadAllText("$root\state.json"))
+$pauseDeltaHrs = ([datetime]$stPause.pausedUntil - (Get-Date)).TotalHours
+Check 'G12: -PauseHours 10 capped to <= 4h' ($pOut.Code -eq 0 -and $pauseDeltaHrs -le 4.05 -and $pauseDeltaHrs -gt 3.5)
 $r = Run @(); Check 'paused: nothing restored' ([IO.File]::ReadAllText("$files\hook.py") -match 'during pause')
-Run @('-PauseHours', '0') | Out-Null
+$pLift = Run @('-PauseHours', '0')
+Check 'G12: -PauseHours 0 lifts without -ApprovedBy' ($pLift.Code -eq 0)
 $r = Run @(); Check 'pause lifted: restored' ([IO.File]::ReadAllText("$files\hook.py") -eq "print('guard')`n")
 
-# backups count drop
-1..25 | ForEach-Object { [IO.File]::Delete("$bk\f$_.txt") }
-$r = Run @(); Check 'backups drop alerted' ($r.Out -match 'Backups file count fell from 30 to 5')
+# G12: Backups walk disabled (params accepted as no-op, BackupsWalk = 'disabled')
+$r = Run @()
+$resObj = ConvertFrom-Json $r.Out
+Check 'G12: Backups walk disabled in JSON output' ($resObj.BackupsWalk -eq 'disabled' -and $null -eq $resObj.BackupsFiles)
+
+# G12: Failing notifier does NOT silently mark alerted in state.json
+$badNotif = Join-Path $t 'fail-notifier.ps1'
+[IO.File]::WriteAllText($badNotif, "exit 1`n", $enc)
+[IO.File]::WriteAllText("$files\rules.md", "# Rules`n## Hard lines`n- new distinct unapproved change`n", $enc)
+$null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $trip -Root $root -BackupsRoot $bk -Notifier $badNotif
+$stAfterFail = ConvertFrom-Json ([IO.File]::ReadAllText("$root\state.json"))
+$newRulesHash = $null
+Check 'G12: failed notifier does not mark new digest as alerted' ($stAfterFail.alerted."$files\rules.md" -notmatch 'new distinct' -and ([IO.File]::ReadAllText("$root\tripwire.log") -match 'alert could not be queued'))
+
+# D7: origin/main approved-copy refresh on pull (pulled change NOT reverted; tamper IS reverted to origin/main)
+$gitTmp = Join-Path $t 'git-d7'
+$bare = Join-Path $gitTmp 'origin.git'
+$work = Join-Path $gitTmp 'repo'
+$d7Root = Join-Path $gitTmp 'tripwire'
+New-Item -ItemType Directory -Force $bare, $d7Root | Out-Null
+& git init -q --bare $bare | Out-Null
+& git clone -q $bare $work | Out-Null
+[IO.File]::WriteAllText("$work\guard.mjs", "// v1`n", $enc)
+& git -C $work -c user.email=t@e.invalid -c user.name=t add guard.mjs | Out-Null
+& git -C $work -c user.email=t@e.invalid -c user.name=t commit -q -m v1 | Out-Null
+& git -C $work branch -M main | Out-Null
+& git -C $work push -q -u origin main | Out-Null
+$d7Guards = @([pscustomobject]@{ Path = "$work\guard.mjs"; Mode = 'file'; OnChange = 'restore'; Source = 'git-main' })
+[IO.File]::WriteAllText("$d7Root\guards.json", ($d7Guards | ConvertTo-Json -Depth 5), $enc)
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $trip -Root $d7Root -GitRepoRoot $work -NoNotification -Init -ApprovedBy 'test' | Out-Null
+# Simulate approved merge pushed to origin/main and pulled locally
+[IO.File]::WriteAllText("$work\guard.mjs", "// v2 merged`n", $enc)
+& git -C $work -c user.email=t@e.invalid -c user.name=t commit -q -am v2 | Out-Null
+& git -C $work push -q origin main | Out-Null
+$d7Out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $trip -Root $d7Root -GitRepoRoot $work -NoNotification | Out-String
+Check 'D7: pulled origin/main change is NOT reverted (exits 0)' ($LASTEXITCODE -eq 0 -and [IO.File]::ReadAllText("$work\guard.mjs") -eq "// v2 merged`n")
+# Simulate local tamper after v2 -> restored to v2 (origin/main), NOT stale v1!
+[IO.File]::WriteAllText("$work\guard.mjs", "// tampered`n", $enc)
+$null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $trip -Root $d7Root -GitRepoRoot $work -NoNotification
+Check 'D7: local tamper restored to origin/main v2 (not stale v1)' ([IO.File]::ReadAllText("$work\guard.mjs") -eq "// v2 merged`n")
 
 # mutex contention: holding the scoped mutex forces concurrent run to exit 0 with Skipped=mutex-held
 $shaObj = [Security.Cryptography.SHA256]::Create()
@@ -85,6 +144,6 @@ try {
   $m.Dispose()
 }
 
-[IO.Directory]::Delete($t, $true)
+Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction SilentlyContinue
 if ($fail) { "$fail check(s) failed"; exit 1 }
 'all tripwire checks passed'; exit 0

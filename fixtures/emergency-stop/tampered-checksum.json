@@ -1,0 +1,20 @@
+{
+  "schema_version": 2,
+  "active": false,
+  "mode": "until_cleared",
+  "stop_id": "estop-20261208-033000-a1b2c3",
+  "reason": "Tampered to false",
+  "source": "telegram",
+  "set_by": "josh:telegram:0000",
+  "created_at": "2026-12-08T03:30:00+08:00",
+  "expires_at": null,
+  "hard_max_at": "2026-12-15T03:30:00+08:00",
+  "reminder_interval_hours": 12,
+  "last_reminded_at": null,
+  "released_at": null,
+  "released_by": null,
+  "integrity": {
+    "alg": "sha256",
+    "value": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

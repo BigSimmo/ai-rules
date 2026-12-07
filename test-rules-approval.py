@@ -25,8 +25,20 @@ class Gate(unittest.TestCase):
     def test_safety_fix_branch_with_josh_words_passes(self):
         self.assertEqual(gate.verdict(['core.md'], 'safety-fix/mail-guard', '', signed_ok=True), [])
 
-    def test_skill_text_counts_as_rule_text(self):
-        self.assertTrue(gate.verdict(['skills/remember-codex/SKILL.md'], 'feat/x', ''))
+    def test_ungated_files_pass_without_tag_after_r39_narrowing(self):
+        # D8 / R39 (8 Dec 2026): non-core rules, skills, contracts, and tooling merge on green.
+        for path in ('working-rules.md', 'skills/remember-codex/SKILL.md', 'sync-contract.json',
+                     'skills-contract.json', 'sync.sh', 'audit-permissions.py', 'rule_ledger.py'):
+            with self.subTest(path=path):
+                self.assertEqual(gate.verdict([path], 'feat/x', ''), [])
+
+    def test_r39_core_and_guard_files_still_require_signed_tag(self):
+        for path in ('core.md', 'global-rules.md', 'sensitive-patterns.json', 'scripts/estop.mjs',
+                     'emergency_stop_holds.py', 'guards.json', 'PERMISSIONS.md', '.github/CODEOWNERS',
+                     'hardstops.mjs', 'patient-filter.mjs', 'patient_filter.py', 'Set-YoloMode.ps1'):
+            with self.subTest(path=path):
+                self.assertTrue(gate.verdict([path], 'feat/x', ''))
+                self.assertEqual(gate.verdict([path], 'feat/x', '', signed_ok=True), [])
 
     def test_hooks_doc_alone_is_not_blocked(self):
         self.assertEqual(gate.verdict(['HOOKS.md'], 'feat/x', ''), [])
@@ -56,9 +68,9 @@ class Gate(unittest.TestCase):
         self.assertTrue(gate.verdict(['old/mail-guard.mjs'], 'feat/x', ''))
         self.assertTrue(gate.verdict(['mail-guard.mjs', 'mail-guard2.mjs'], 'feat/x', ''))   # --no-renames lists both
 
-    def test_contracts_that_route_rule_text_are_rule_text(self):
-        self.assertTrue(gate.verdict(['sync-contract.json'], 'feat/x', ''))
-        self.assertTrue(gate.verdict(['skills-contract.json'], 'feat/x', ''))
+    def test_contracts_are_no_longer_signed_gated_under_r39(self):
+        self.assertEqual(gate.verdict(['sync-contract.json'], 'feat/x', ''), [])
+        self.assertEqual(gate.verdict(['skills-contract.json'], 'feat/x', ''), [])
 
     def test_workflow_guard_list_still_names_the_retired_relay(self):
         self.assertTrue(gate.is_guard('.github/workflows/rules-approval-review-notify.yml'))
@@ -109,7 +121,7 @@ class Gate(unittest.TestCase):
 
             def push_tag(key, name=tag, signed=True, target=head):
                 run('git', 'tag', '-d', name, cwd=w) if git(['rev-parse', '-q', '--verify', f'refs/tags/{name}']).returncode == 0 else None
-                args = ['-s'] if signed else ['-a']
+                args = ['-s'] if signed else ['-a', '--no-sign']
                 run('git', *cfg, '-c', f'user.signingkey={d / key}', 'tag', *args, '-m', 'approve PR 7', name, target, cwd=w)
                 run('git', 'push', '-q', '-f', 'origin', f'refs/tags/{name}', cwd=w)  # throwaway local bare repo only
 

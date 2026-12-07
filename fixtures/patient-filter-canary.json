@@ -1,0 +1,160 @@
+{
+  "version": "2.0.0",
+  "description": "100% synthetic canary fixtures for S1a-calibrated two-tier patient filter (read vs store_send).",
+  "read_tier": {
+    "must_block": [
+      {
+        "id": "read_block_umrn_and_name_inline",
+        "text": "Patient: Jane Citizen | UMRN: A1234567 — please review triage form.",
+        "expect_blocked": true,
+        "expect_reason": "read_umrn_and_name"
+      },
+      {
+        "id": "read_block_surname_comma_and_umrn",
+        "text": "CITIZEN, Jane (A7654321) scheduled for Thursday review.",
+        "expect_blocked": true,
+        "expect_reason": "read_umrn_and_name"
+      },
+      {
+        "id": "read_block_lowercase_webpas_umrn_and_name",
+        "text": "Patient: Alex Example — ref a2468135 for clinic review.",
+        "expect_blocked": true,
+        "expect_reason": "read_umrn_and_name"
+      },
+      {
+        "id": "read_block_labelled_6digit_mrn_and_name",
+        "text": "Patient: Sam Test | MRN: 654321 awaiting discharge plan.",
+        "expect_blocked": true,
+        "expect_reason": "read_umrn_and_name"
+      },
+      {
+        "id": "read_block_multiline_within_proximity",
+        "text": "Re: John Sample\nWard 4B handover note.\nUMRN A9876543",
+        "expect_blocked": true,
+        "expect_reason": "read_umrn_and_name"
+      },
+      {
+        "id": "read_block_split_object_fields",
+        "object": {
+          "subject": "Re: Alex Example",
+          "body": "Ref UMRN: B2345678"
+        },
+        "expect_blocked": true,
+        "expect_reason": "read_umrn_and_name"
+      }
+    ],
+    "must_pass": [
+      {
+        "id": "read_pass_wa_health_sop_and_domain",
+        "text": "WA Health Clinical Handover SOP (contact guidelines@health.wa.gov.au) under Mental Health Act 2014.",
+        "expect_blocked": false
+      },
+      {
+        "id": "read_pass_umrn_alone_no_name",
+        "text": "De-identified audit row: UMRN A1234567 completed Form 1A within 24h.",
+        "expect_blocked": false
+      },
+      {
+        "id": "read_pass_name_alone_no_umrn",
+        "text": "From: Dr Sarah Example <sarah.example@health.wa.gov.au>\nSubject: Roster swap for Friday shift.",
+        "expect_blocked": false
+      },
+      {
+        "id": "read_pass_exchange_dn_non_patient",
+        "text": "Sender DN: /o=HealthWA/ou=Exchange Administrative Group/cn=RosterOffice — Q4 leave memo.",
+        "expect_blocked": false
+      },
+      {
+        "id": "read_pass_distant_name_and_umrn_beyond_240_chars",
+        "text": "Patient: Jane Citizen. Summary of administrative policy update covering roster allocation, leave approvals, education sessions, supervision schedules, ward orientation checklists, and library access guidelines across the metropolitan health service for the upcoming term without clinical identifiers attached here. Audit code A1234567.",
+        "expect_blocked": false
+      }
+    ]
+  },
+  "store_send_tier": {
+    "must_block": [
+      {
+        "id": "store_block_read_tier_superset",
+        "text": "Patient: Jane Citizen | UMRN: A1234567",
+        "expect_blocked": true,
+        "expect_reason": "read_umrn_and_name"
+      },
+      {
+        "id": "store_block_labelled_umrn_alone",
+        "text": "Follow up UMRN: A1234567 on Monday.",
+        "expect_blocked": true,
+        "expect_reason": "labelled_umrn_mrn"
+      },
+      {
+        "id": "store_block_labelled_mrn",
+        "text": "Hospital MRN #904512 needs discharge coding.",
+        "expect_blocked": true,
+        "expect_reason": "labelled_umrn_mrn"
+      },
+      {
+        "id": "store_block_medicare",
+        "text": "Medicare number: 2950 12345 1 (ref 2)",
+        "expect_blocked": true,
+        "expect_reason": "medicare_number"
+      },
+      {
+        "id": "store_block_ihi",
+        "text": "IHI: 800360 1234 5678 90",
+        "expect_blocked": true,
+        "expect_reason": "ihi_number"
+      },
+      {
+        "id": "store_block_name_plus_dob",
+        "text": "Patient: Jane Citizen, DOB: 14/03/1988",
+        "expect_blocked": true,
+        "expect_reason": "name_plus_dob"
+      },
+      {
+        "id": "store_block_name_plus_clinical_detail",
+        "text": "Re: John Sample — admitted involuntary under MHA, commenced clozapine titration.",
+        "expect_blocked": true,
+        "expect_reason": "name_plus_clinical_detail"
+      },
+      {
+        "id": "store_block_ndis_id",
+        "text": "NDIS participant number: 430123456",
+        "expect_blocked": true,
+        "expect_reason": "ndis_id"
+      },
+      {
+        "id": "store_block_dva_id",
+        "text": "DVA file number: WX123456A",
+        "expect_blocked": true,
+        "expect_reason": "dva_id"
+      },
+      {
+        "id": "store_block_mha_id",
+        "text": "MHA order ref: MHA-2026-00991",
+        "expect_blocked": true,
+        "expect_reason": "mha_patient_id"
+      }
+    ],
+    "must_pass": [
+      {
+        "id": "store_pass_wa_health_guideline_discussion",
+        "text": "Update WA Health clozapine monitoring SOP summary for Mental Health Act 2014 Form 1A workflow.",
+        "expect_blocked": false
+      },
+      {
+        "id": "store_pass_ward_flow_synthetic_ui_task",
+        "text": "Fix Ward Flow bed-board badge spacing on mobile breakpoint (synthetic demo fixtures only).",
+        "expect_blocked": false
+      },
+      {
+        "id": "store_pass_code_mentioning_umrn_keyword_no_value",
+        "text": "Refactor patient-filter.mjs so the UMRN regex slot reads from sensitive-patterns.json.",
+        "expect_blocked": false
+      },
+      {
+        "id": "store_pass_roster_reminder",
+        "text": "Submit WA Health Q4 leave request before Friday 17:00 AWST.",
+        "expect_blocked": false
+      }
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 2,
+  "active": true,
+  "mode": "until_cleared",
+  "stop_id": "estop-20261208-033000-a1b2c3",
+  "reason": "Manual emergency stop",
+  "source": "telegram",
+  "set_by": "josh:telegram:0000",
+  "created_at": "2026-12-08T03:30:00+08:00",
+  "expires_at": null,
+  "hard_max_at": "2026-12-15T03:30:00+08:00",
+  "reminder_interval_hours": 12,
+  "last_reminded_at": null,
+  "released_at": null,
+  "released_by": null,
+  "integrity": {
+    "alg": "sha256",
+    "value": "742b2d2513093618aa7a6b4cd355c6cf6fd741e8f01b101ad4c2de2e1de54ce9"
+  }
+}

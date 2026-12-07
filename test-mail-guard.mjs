@@ -9,13 +9,28 @@ const allowedRecipient = 'recipient@example.test';
 const decide = (tool_name, tool_input, options = {}) => mailDecision({ tool_name, tool_input }, options);
 
 test('ordinary plain-message mentions remain subject to exact-message approval', () => {
-  for (const tool of [hosted, local]) {
-    const input = { to: [allowedRecipient], store: 'personal', subject: 'Old inbox ' + address, body: 'Historical address: ' + address };
-    const approval = decide(tool, input);
-    assert.notEqual(approval.hard, true);
-    assert.match(approval.message, /confirms the exact message/);
-    assert.match(decide(tool, input, { refused: true }).message, /call is refused/);
-  }
+  const hostedInput = { to: [allowedRecipient], store: 'personal', subject: 'Old inbox ' + address, body: 'Historical address: ' + address };
+  const hostedApproval = decide(hosted, hostedInput);
+  assert.notEqual(hostedApproval.hard, true);
+  assert.match(hostedApproval.message, /confirms the exact message/);
+  assert.match(decide(hosted, hostedInput, { refused: true }).message, /call is refused/);
+
+  // R52: direct outlook_local outlook_send is hard-blocked unless dry_run: true (draft + SHA-256 send_draft required).
+  const localDirect = decide(local, hostedInput);
+  assert.equal(localDirect.hard, true);
+  assert.match(localDirect.message, /R52: direct send is disabled/);
+
+  const localDryRunInput = { ...hostedInput, dry_run: true };
+  const localDryRun = decide(local, localDryRunInput);
+  assert.notEqual(localDryRun.hard, true);
+  assert.match(localDryRun.message, /confirms the exact message/);
+  assert.match(decide(local, localDryRunInput, { refused: true }).message, /call is refused/);
+});
+
+test('Phase A4 patient filter hard-blocks external mail sends with patient identifiers', () => {
+  const phiSend = decide(hosted, { to: [allowedRecipient], store: 'personal', subject: 'Follow-up', body: 'Please review UMRN: A1234567.' });
+  assert.equal(phiSend.hard, true);
+  assert.match(phiSend.message, /patient filter/i);
 });
 
 test('AgentMail destinations and non-prose fields remain an unapprovable denial', () => {

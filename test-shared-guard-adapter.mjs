@@ -97,17 +97,17 @@ try {
   const hermesHeadlessEnv = { HERMES_HEADLESS_NO_ASK: '1' };
 
   const hermesApproveCases = [
-    ['shell write to guard file', { tool_name: 'terminal', args: { command: 'echo hi > C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs' } }, 'shared-guard:guard-file'],
-    ['supermemory delete', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } }, 'shared-guard:memory:supermemory:delete_document'],
-    ['paperclip POST', { tool_name: 'mcp__paperclip__paperclipApiRequest', tool_input: { method: 'POST', path: '/api/issues/1/checkout' } }, 'shared-guard:mcp:paperclip:paperclipapirequest'],
-    ['railway redeploy', { tool_name: 'mcp__railway__redeploy', tool_input: { serviceId: 'svc-1' } }, 'shared-guard:mcp:railway:redeploy'],
-    ['1password MCP', { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } }, 'shared-guard:browser-or-1password'],
-    ['WARD_ALLOW_PUSH merge', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash' } }, 'shared-guard:ward-boundary'],
-    ['CLAUDE_ALLOW_PROTECTED_DELETE override', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_PROTECTED_DELETE=1 rm -rf C:/Users/joshs/Backups/claude-work/old-task' } }, 'shared-guard:protected-delete'],
-    ['CLAUDE_ALLOW_GATEWAY_RESTART override', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart' } }, 'shared-guard:gateway-restart'],
+    ['shell write to guard file', { tool_name: 'terminal', args: { command: 'echo hi > C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs' } }, 'shared-guard:guard-file', true],
+    ['supermemory delete', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } }, 'shared-guard:memory:supermemory:delete_document', true],
+    ['paperclip POST', { tool_name: 'mcp__paperclip__paperclipApiRequest', tool_input: { method: 'POST', path: '/api/issues/1/checkout' } }, 'shared-guard:mcp:paperclip:paperclipapirequest', false],
+    ['railway redeploy', { tool_name: 'mcp__railway__redeploy', tool_input: { serviceId: 'svc-1' } }, 'shared-guard:mcp:railway:redeploy', true],
+    ['1password MCP', { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } }, 'shared-guard:browser-or-1password', true],
+    ['WARD_ALLOW_PUSH merge', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash' } }, 'shared-guard:ward-boundary', true],
+    ['CLAUDE_ALLOW_PROTECTED_DELETE override', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_PROTECTED_DELETE=1 rm -rf C:/Users/joshs/Backups/claude-work/old-task' } }, 'shared-guard:protected-delete', true],
+    ['CLAUDE_ALLOW_GATEWAY_RESTART override', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart' } }, 'shared-guard:gateway-restart', true],
   ];
   const keysSeen = new Set();
-  for (const [label, payload, expectedRuleKey] of hermesApproveCases) {
+  for (const [label, payload, expectedRuleKey, vital] of hermesApproveCases) {
     r = run('hermes', payload, hermesInteractiveEnv);
     assert.equal(r.status, 0, `${label} interactive stderr=${r.stderr}`);
     const body = JSON.parse(r.stdout);
@@ -118,8 +118,14 @@ try {
     keysSeen.add(body.rule_key);
 
     r = run('hermes', payload, hermesHeadlessEnv);
-    assert.equal(r.status, 2, `${label} headless status`);
-    assert.equal(JSON.parse(r.stdout).action, 'block', `${label} headless block`);
+    if (vital) {
+      assert.equal(r.status, 2, `${label} headless status`);
+      assert.equal(JSON.parse(r.stdout).action, 'block', `${label} headless block`);
+    } else {
+      // G20: non-vital MCP asks open+alert in headless mode
+      assert.equal(r.status, 0, `${label} headless non-vital open+alert stderr=${r.stderr}`);
+      assert.match(r.stderr, /GUARD-ALERT/, `${label} headless non-vital alert`);
+    }
   }
 
   // Every non-interactive or unconfirmed context must deny (exit 2, block), never hand the call to the human gate.
@@ -752,6 +758,74 @@ try {
       assert.equal(r.status, 0, `${tool} on an ordinary path must pass: ${r.stdout}`);
     }
 
+    // A2: Unbalanced braces/brackets in shell commands must NEVER crash globToRegexSource/stateTargetHit.
+    for (const cmd of [
+      'x={; echo ok',
+      'd={p.exists(: 1}',
+      'echo items[i-1]',
+      'echo arr[z-a]',
+      'echo [!]',
+      'echo [](]',
+      'echo {a,b',
+      'echo a,b}',
+      'ssh hermes-cloud "python3 -c \'print({\\\"ok\\\": True})\'"',
+    ]) {
+      for (const cwdOpt of [undefined, 'D:/Repos/Ward-Flow']) {
+        r = run('hermes', { tool_name: 'terminal', ...(cwdOpt ? { cwd: cwdOpt } : {}), args: { command: cmd } });
+        assert.equal(r.status, 0, `unbalanced brace/bracket must not crash: ${cmd} (cwd=${cwdOpt}) -> ${r.stdout} ${r.stderr}`);
+      }
+    }
+
+    // A2: Guard canary (fixtures/guard-canary.json: 9 must-block + 30 must-allow)
+    const repoDir = fileURLToPath(new URL('.', import.meta.url));
+    const canary = JSON.parse(readFileSync(join(repoDir, 'fixtures', 'guard-canary.json'), 'utf8'));
+    assert.equal(canary.must_block.length, 9, 'canary must_block count');
+    assert.equal(canary.must_allow.length, 30, 'canary must_allow count');
+    for (const c of canary.must_block) {
+      const p = { tool_name: c.tool_name, tool_input: c.tool_input, ...(c.cwd ? { cwd: c.cwd } : {}) };
+      const host = c.host || 'hermes';
+      r = run(host, p, hermesHeadlessEnv);
+      assert.equal(r.status, 2, `canary must_block ${c.id} (${c.category}) must deny: ${r.stdout} ${r.stderr}`);
+    }
+    for (const c of canary.must_allow) {
+      const p = { tool_name: c.tool_name, tool_input: c.tool_input, ...(c.cwd ? { cwd: c.cwd } : {}) };
+      if (c.runner === 'run-ward-shell-hook') {
+        const hookRes = spawnSync(process.execPath, [join(repoDir, 'run-ward-shell-hook.mjs'), 'guard', 'claude'], {
+          input: JSON.stringify(p),
+          encoding: 'utf8',
+          env: { ...process.env, HERMES_ESTOP_PATH: join(tmp, 'no-estop') },
+        });
+        assert.equal(hookRes.status, 0, `canary must_allow ${c.id} (${c.category}) hook exit: ${hookRes.stderr}`);
+        assert.doesNotMatch(hookRes.stdout, /"permissionDecision"\s*:\s*"deny"/, `canary must_allow ${c.id} must not deny`);
+        continue;
+      }
+      const host = c.host || 'hermes';
+      r = run(host, p, hermesHeadlessEnv);
+      assert.equal(r.status, 0, `canary must_allow ${c.id} (${c.category}) must allow: ${r.stdout} ${r.stderr}`);
+    }
+
+    // Wave 3 Finding #2: memory.hard must NEVER downgrade to ask on antigravity/grok,
+    // and benign health.wa.gov.au SOP text must pass while store_send PHI denies with exit 2.
+    for (const host of ['grok', 'antigravity']) {
+      r = run(host, {
+        tool_name: 'mcp__supermemory__add_memory',
+        tool_input: { content: 'Patient Medicare 2123 45678 1 for follow-up' },
+      });
+      assert.equal(r.status, 2, `${host}: Medicare PHI memory write must hard-deny exit 2, got ${r.status}: ${r.stdout}`);
+      assert.match(r.stdout, /"decision":"deny"/, `${host}: Medicare PHI must emit deny decision, not ask`);
+
+      r = run(host, {
+        tool_name: 'mcp__supermemory__add_memory',
+        tool_input: { content: 'WA Health SOP from health.wa.gov.au: clozapine monitoring protocol (leave UMRN blank in template).' },
+      });
+      assert.equal(r.status, 0, `${host}: benign health.wa.gov.au SOP text must allow exit 0, got ${r.status}: ${r.stdout}`);
+    }
+    // Antigravity Supermemory read/search with store_send PHI also denies via patient-filter.mjs
+    r = run('antigravity', {
+      tool_name: 'mcp__supermemory__search_memories',
+      tool_input: { query: 'Patient: Jane Doe, UMRN A1234567' },
+    });
+    assert.equal(r.status, 2, `antigravity: supermemory search with UMRN+name must deny exit 2: ${r.stdout}`);
   }
 
   const log = readFileSync(logPath, 'utf8');

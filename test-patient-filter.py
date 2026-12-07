@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Phase A4 Python canary & parity test suite for patient_filter.py and supermemory_hook.py."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import pathlib
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+
+import patient_filter as pf  # noqa: E402
+
+HOOK_PATH = ROOT / 'hooks-src' / 'supermemory_hook.py'
+_hook_spec = importlib.util.spec_from_file_location('supermemory_hook', str(HOOK_PATH))
+assert _hook_spec and _hook_spec.loader
+sm_hook = importlib.util.module_from_spec(_hook_spec)
+_hook_spec.loader.exec_module(sm_hook)
+
+FIXTURES = json.loads((ROOT / 'fixtures' / 'patient-filter-canary.json').read_text(encoding='utf-8'))
+
+passed = 0
+
+
+def check(name: str, cond: bool, detail: str = '') -> None:
+    global passed
+    if not cond:
+        raise AssertionError(f'FAIL {name}: {detail}')
+    passed += 1
+
+
+def main() -> int:
+    spec = pf.load_patient_spec()
+    check('spec_v2_calibrated', spec.get('schema_version') == '2.0.0' and spec['s1a_umrn_slot']['s1a_calibrated'] is True and spec.get('degraded') is False)
+
+    fb = pf.load_patient_spec(ROOT / 'nonexistent-sensitive-patterns.json')
+    fb_res = pf.check_patient_data('Patient: Jane Citizen | UMRN: A1234567', tier='read', spec=fb)
+    check('fail_closed_fallback', fb.get('degraded') is True and fb_res['blocked'] is True and fb_res['degraded'] is True)
+
+    py_verdicts: dict[str, dict] = {}
+    for tier_key, tier_name in (('read_tier', 'read'), ('store_send_tier', 'store_send')):
+        for case in FIXTURES[tier_key]['must_block']:
+            res = (
+                pf.check_object_patient_data(case['object'], tier=tier_name)
+                if 'object' in case
+                else pf.check_patient_data(case['text'], tier=tier_name)
+            )
+            py_verdicts[case['id']] = {'blocked': res['blocked'], 'reasons': sorted(res['reasons'])}
+            ok = res['blocked'] is True and (not case.get('expect_reason') or case['expect_reason'] in res['reasons'])
+            check(f"{tier_name}_block:{case['id']}", ok, str(res))
+
+        for case in FIXTURES[tier_key]['must_pass']:
+            res = (
+                pf.check_object_patient_data(case['object'], tier=tier_name)
+                if 'object' in case
+                else pf.check_patient_data(case['text'], tier=tier_name)
+            )
+            py_verdicts[case['id']] = {'blocked': res['blocked'], 'reasons': sorted(res['reasons'])}
+            check(f"{tier_name}_pass:{case['id']}", res['blocked'] is False, str(res))
+
+    red_text, red_reasons = pf.redact_patient_data(
+        'Review UMRN: A1234567 and Medicare 2950 12345 1 today.',
+        tier='store_send',
+        replacement='[PHI_REDACTED]',
+    )
+    check(
+        'redact_store_send',
+        'A1234567' not in red_text and '2950 12345 1' not in red_text and '[PHI_REDACTED]' in red_text and bool(red_reasons),
+        f'{red_text!r} {red_reasons}',
+    )
+
+    clean_text, clean_reasons = pf.redact_patient_data('WA Health Mental Health Act 2014 Form 1A guideline', tier='store_send')
+    check('redact_clean_noop', clean_text == 'WA Health Mental Health Act 2014 Form 1A guideline' and clean_reasons == [])
+
+    # supermemory_hook.py integration checks
+    check('sm_phi_allows_wa_health_sop', sm_hook._is_phi_or_optout('WA Health SOP at guidelines@health.wa.gov.au for MHA 2014') is False)
+    check('sm_phi_allows_bare_umrn_word', sm_hook._is_phi_or_optout('Refactor the UMRN regex slot in patient_filter.py') is False)
+    check('sm_phi_blocks_labelled_umrn', sm_hook._is_phi_or_optout('Follow up UMRN: A1234567 on Monday') is True)
+    check('sm_phi_blocks_traceback', sm_hook._is_phi_or_optout('Traceback (most recent call last):\n  File "a.py"') is True)
+
+    check('colab_allows_wa_health_sop', sm_hook._colab_privacy_deny({'script': 'print("WA Health clozapine SOP benchmark")'}) is None)
+    check('colab_blocks_patient_data', sm_hook._colab_privacy_deny({'script': 'Patient: Jane Citizen, DOB: 14/03/1988'}) is not None)
+    check('colab_blocks_secrets_path', sm_hook._colab_privacy_deny({'script': r'open("D:\secrets\key.txt")'}) is not None)
+
+    check(
+        'mcp_notion_write_blocks_phi',
+        sm_hook._classify_non_sm_mcp('notion_notion', 'notion-create-pages', 'mcp__notion_notion__notion-create-pages', {'content': 'Medicare number: 2950 12345 1'})['decision'] == 'deny',
+    )
+    check(
+        'mcp_github_write_blocks_phi',
+        sm_hook._classify_non_sm_mcp('github-mcp-server', 'create_issue', 'mcp__github-mcp-server__create_issue', {'body': 'NDIS participant number: 430123456'})['decision'] == 'deny',
+    )
+    check(
+        'mcp_paperclip_write_blocks_phi',
+        sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', {'method': 'POST', 'body': 'DVA file number: WX123456A'})['decision'] == 'deny',
+    )
+    check(
+        'mcp_crosswalk_write_blocks_phi',
+        sm_hook._classify_non_sm_mcp('crosswalk', 'post_note', 'mcp__crosswalk__post_note', {'body': 'IHI: 800360 1234 5678 90'})['decision'] == 'deny',
+    )
+    check(
+        'mcp_outlook_r52_missing_sha_denies',
+        sm_hook._classify_non_sm_mcp('outlook_local', 'outlook_send_draft', 'mcp__outlook_local__outlook_send_draft', {'id': 'E1', 'store': 'josh@stoicable.com'})['decision'] == 'deny',
+    )
+    check(
+        'mcp_outlook_r52_valid_sha_asks',
+        sm_hook._classify_non_sm_mcp('outlook_local', 'outlook_send_draft', 'mcp__outlook_local__outlook_send_draft', {'id': 'E1', 'store': 'josh@stoicable.com', 'expected_sha256': 'a' * 64})['decision'] == 'ask',
+    )
+    check(
+        'mcp_outlook_r52_direct_send_denies',
+        sm_hook._classify_non_sm_mcp('outlook_local', 'outlook_send', 'mcp__outlook_local__outlook_send', {'to': 'friend@example.com', 'store': 'josh@stoicable.com', 'body': 'Hi'})['decision'] == 'deny',
+    )
+    check(
+        'mcp_outlook_draft_prohibited_wa_admin_denies',
+        sm_hook._classify_non_sm_mcp('outlook_local', 'outlook_draft', 'mcp__outlook_local__outlook_draft', {'to': 'servicedesk@health.wa.gov.au', 'store': 'Joshua.Simpson@health.wa.gov.au'})['decision'] == 'deny',
+    )
+
+    # Parity check against JS patient-filter.mjs
+    js_script = (
+        "import { readFileSync } from 'node:fs';"
+        "import { checkPatientData, checkObjectPatientData } from './patient-filter.mjs';"
+        "const fx = JSON.parse(readFileSync('./fixtures/patient-filter-canary.json', 'utf8'));"
+        "const out = {};"
+        "for (const [tk, tn] of [['read_tier','read'],['store_send_tier','store_send']]) {"
+        "  for (const c of [...fx[tk].must_block, ...fx[tk].must_pass]) {"
+        "    const r = c.object ? checkObjectPatientData(c.object, { tier: tn }) : checkPatientData(c.text, { tier: tn });"
+        "    out[c.id] = { blocked: r.blocked, reasons: [...r.reasons].sort() };"
+        "  }"
+        "}"
+        "console.log(JSON.stringify(out));"
+    )
+    proc = subprocess.run(['node', '--input-type=module', '-e', js_script], cwd=str(ROOT), capture_output=True, text=True, check=True)
+    js_verdicts = json.loads(proc.stdout)
+    check('js_python_full_parity', js_verdicts == py_verdicts, f'mismatch: py={py_verdicts} js={js_verdicts}')
+
+    print(json.dumps({'ok': True, 'suite': 'test-patient-filter.py', 'passed': passed}))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

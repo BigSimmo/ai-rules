@@ -7,13 +7,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  estopDecision, parseEstopTime, normalizeActive, ESTOP_DEFAULT_HOLD_MS, ESTOP_MAX_HOLD_MS, ESTOP_CORRUPT_GRACE_MS,
+  estopDecision, parseEstopTime, normalizeActive, computeEstopDigest,
+  ESTOP_DEFAULT_HOLD_MS, ESTOP_MAX_HOLD_MS, ESTOP_REMINDER_MS, ESTOP_OFFLINE_PAUSE_MS,
 } from './protect-ward-flow.mjs';
 import { main as estopMain, parseDuration } from './scripts/estop.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const fixtureDir = path.join(here, 'fixtures', 'emergency-stop');
 const payload = { tool_name: 'Bash', tool_input: { command: 'ls' } };
 const H = 3_600_000;
+const D = 24 * H;
+const CLEAN_ENV = Object.fromEntries(
+  Object.entries(process.env).filter(([k]) => !['CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'ANTIGRAVITY_AGENT', 'HERMES_AGENT', 'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID'].includes(k))
+);
 
 function fixture(t) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'estop-m1-'));
@@ -31,15 +37,17 @@ function fixture(t) {
   return { dir, estopPath, statePath, write, decide, warnings };
 }
 
-test('M1: empty ESTOP blocks while fresh, lapses 12 h after it was written', t => {
+test('A1: empty ESTOP holds until cleared (7 d hard max), does NOT lapse at 12 h', t => {
   const f = fixture(t);
   f.write(f.estopPath, '', 0);
   assert.match(f.decide(), /BLOCKED: Global emergency stop/);
-  f.write(f.estopPath, '', 11 * H);
-  assert.ok(f.decide(), 'still blocking at 11 h');
   f.write(f.estopPath, '', 13 * H);
-  assert.equal(f.decide(), null, 'lapsed after the 12 h default');
-  assert.ok(f.warnings.some(w => /lapsed/.test(w)), 'lapse is warned');
+  assert.ok(f.decide(), 'still blocking at 13 h (no 12 h auto-lapse)');
+  f.write(f.estopPath, '', 6 * D + 23 * H);
+  assert.ok(f.decide(), 'still blocking at 6 d 23 h');
+  f.write(f.estopPath, '', 7 * D + H);
+  assert.equal(f.decide(), null, 'lapses only after the 7 d hard max');
+  assert.ok(f.warnings.some(w => /7d hard maximum/.test(w)), 'hard max lapse is warned');
 });
 
 test('M1: ESTOP {"active":false} (and "false") is released', t => {
@@ -52,14 +60,14 @@ test('M1: ESTOP {"active":false} (and "false") is released', t => {
   assert.equal(f.decide(), null);
 });
 
-test('M1: unparseable expiry defaults to 12 h from the file mtime', t => {
+test('A1: unparseable expiry holds until 7 d hard max from file mtime', t => {
   const f = fixture(t);
-  f.write(f.estopPath, { reason: 'x', expires_at: 'next tuesday-ish' }, H);
-  assert.ok(f.decide(), 'blocks at 1 h');
-  f.write(f.estopPath, { reason: 'x', expires_at: 'next tuesday-ish' }, 12 * H + 1000);
+  f.write(f.estopPath, { reason: 'x', expires_at: 'next tuesday-ish' }, 13 * H);
+  assert.ok(f.decide(), 'blocks past 12 h');
+  f.write(f.estopPath, { reason: 'x', expires_at: 'next tuesday-ish' }, 7 * D + 1000);
   assert.equal(f.decide(), null);
-  f.write(f.estopPath, 'stop everything (expires someday)', 13 * H);
-  assert.equal(f.decide(), null, 'plain text without a date also lapses');
+  f.write(f.estopPath, 'stop everything (expires someday)', 7 * D + H);
+  assert.equal(f.decide(), null, 'plain text without a date also respects 7 d hard max');
 });
 
 test('M1: AWST and common date formats are accepted as the expiry', t => {
@@ -82,55 +90,59 @@ test('M1: AWST and common date formats are accepted as the expiry', t => {
 test('M1: an expired state file written long before ESTOP no longer locks up an empty ESTOP', t => {
   const f = fixture(t);
   f.write(f.statePath, { expires_at: new Date(Date.now() - 1000).toISOString() }, 2 * 60_000);
-  f.write(f.estopPath, '', 13 * H);
+  f.write(f.estopPath, '', 7 * D + H);
   assert.equal(f.decide(), null);
 });
 
 test('M1: a lapsed empty ESTOP does not hide a fresh active state file (Codex P1)', t => {
   const f = fixture(t);
-  f.write(f.estopPath, '', 13 * H);
+  f.write(f.estopPath, '', 7 * D + H);
   f.write(f.statePath, { active: true }, 0);
-  assert.match(f.decide(), /stop-all-agents/, 'fresh {"active":true} state still blocks after ESTOP lapses');
-  f.write(f.statePath, { active: true }, 13 * H);
-  assert.equal(f.decide(), null, 'and that state file itself still lapses after 12 h');
+  assert.match(f.decide(), /stop-all-agents/, 'fresh {"active":true} state still blocks after ESTOP reaches 7 d hard max');
+  f.write(f.statePath, { active: true }, 7 * D + H);
+  assert.equal(f.decide(), null, 'and that state file itself respects 7 d hard max');
 });
 
 test('M1: a live ESTOP still blocks when the state file has already lapsed', t => {
   const f = fixture(t);
-  f.write(f.statePath, { active: true }, 13 * H);
+  f.write(f.statePath, { active: true }, 7 * D + H);
   f.write(f.estopPath, { reason: 'live hold', expires_at: new Date(Date.now() + H).toISOString() }, 0);
   assert.match(f.decide(), /live hold/);
   assert.equal(f.decide(Date.now() + 2 * H), null, 'once ESTOP also expires, both have lapsed');
 });
 
-test('M1: a lapsed malformed ESTOP still honours a fresh active state file', t => {
+test('A1: corrupt ESTOP and corrupt stop-all-agents.json FAIL CLOSED indefinitely (zero 15m/12h/8d lapse)', t => {
   const f = fixture(t);
-  f.write(f.estopPath, '{not json', 13 * H);
-  f.write(f.statePath, { active: true }, 0);
-  assert.match(f.decide(), /stop-all-agents/);
-  f.write(f.estopPath, { expires_at: '2020-01-01T00:00:00+08:00' }, 60_000);
-  f.write(f.statePath, { active: true, reason: 'fresh state' }, 0);
-  assert.match(f.decide(), /fresh state/, 'explicitly expired ESTOP also falls through');
+  const corruptRaw = readFileSync(path.join(fixtureDir, 'corrupt-estop.raw'), 'utf8');
+  for (const age of [0, 20 * 60_000, 13 * H, 8 * D]) {
+    f.write(f.estopPath, corruptRaw, age);
+    assert.match(f.decide(), /corrupt or tampered/i, `corrupt ESTOP must stay BLOCKED at age=${age}`);
+  }
+  rmSync(f.estopPath);
+  for (const age of [0, 20 * 60_000, 13 * H, 8 * D]) {
+    f.write(f.statePath, '{not json', age);
+    assert.match(f.decide(), /corrupt or tampered/i, `corrupt state must stay BLOCKED at age=${age}`);
+  }
+  f.write(f.statePath, '', 8 * D);
+  assert.match(f.decide(), /corrupt or tampered/i, 'empty state file also fails closed indefinitely');
 });
 
-test('M1: corrupt stop-all-agents.json without ESTOP warns, holds briefly, then expires', t => {
+test('A1: tampered-checksum.json fails closed with integrity_mismatch', t => {
   const f = fixture(t);
-  f.write(f.statePath, '{not json', 0);
-  assert.match(f.decide(), /unreadable or corrupt/);
-  assert.ok(f.warnings.some(w => /corrupt/.test(w)));
-  f.write(f.statePath, '{not json', ESTOP_CORRUPT_GRACE_MS + 60_000);
-  assert.equal(f.decide(), null, 'lapses after the grace period');
-  f.write(f.statePath, '', ESTOP_CORRUPT_GRACE_MS + 60_000);
-  assert.equal(f.decide(), null, 'empty state file also lapses');
+  const tampered = readFileSync(path.join(fixtureDir, 'tampered-checksum.json'), 'utf8');
+  f.write(f.estopPath, tampered, 0);
+  assert.match(f.decide(), /integrity_mismatch/i);
+  f.write(f.estopPath, tampered, 8 * D);
+  assert.match(f.decide(), /integrity_mismatch/i, 'tampered ESTOP never lapses');
 });
 
-test('M1: state active:"true" (string) counts as true; garbage expiry defaults to 12 h', t => {
+test('A1: state active:"true" (string) counts as true; garbage expiry respects 7 d hard max', t => {
   const f = fixture(t);
   f.write(f.statePath, { active: 'true' }, 0);
   assert.match(f.decide(), /stop-all-agents/);
-  f.write(f.statePath, { active: true, expires_at: 'garbage' }, 2 * H);
-  assert.ok(f.decide(), 'blocks inside the default window');
   f.write(f.statePath, { active: true, expires_at: 'garbage' }, 13 * H);
+  assert.ok(f.decide(), 'blocks past 12 h');
+  f.write(f.statePath, { active: true, expires_at: 'garbage' }, 7 * D + H);
   assert.equal(f.decide(), null);
   f.write(f.statePath, { active: 'false' }, 0);
   assert.equal(f.decide(), null);
@@ -159,7 +171,9 @@ test('M1: no stop outlives 7 days, even with a far-future expiry', t => {
   assert.ok(f.decide());
   f.write(f.estopPath, { expires_at: '2999-01-01T00:00:00Z' }, ESTOP_MAX_HOLD_MS + H);
   assert.equal(f.decide(), null);
-  assert.equal(ESTOP_DEFAULT_HOLD_MS, 12 * H);
+  assert.equal(ESTOP_DEFAULT_HOLD_MS, 7 * D);
+  assert.equal(ESTOP_REMINDER_MS, 12 * H);
+  assert.equal(ESTOP_OFFLINE_PAUSE_MS, 5 * 60_000);
 });
 
 test('M1: no ESTOP and no state file allows; normalizeActive table', t => {
@@ -173,17 +187,23 @@ test('M1: no ESTOP and no state file allows; normalizeActive table', t => {
 test('M1: estop.mjs set / status / release round trip, and the guard sees it', t => {
   const f = fixture(t);
   const logs = []; const errs = [];
-  const io = { log: m => logs.push(m), err: m => errs.push(m) };
+  const io = { log: m => logs.push(m), err: m => errs.push(m), env: CLEAN_ENV };
   assert.equal(estopMain(['set', '--for', '2h', '--reason', 'unit test', '--path', f.estopPath], io), 0);
   const body = JSON.parse(readFileSync(f.estopPath, 'utf8'));
+  assert.equal(body.schema_version, 2);
+  assert.equal(body.mode, 'timed');
   assert.equal(body.active, true);
   assert.equal(body.reason, 'unit test');
+  assert.equal(body.integrity.value, computeEstopDigest(body));
   assert.ok(Math.abs(Date.parse(body.expires_at) - (Date.now() + 2 * H)) < 5000, 'expiry is about 2 h out');
   assert.match(f.decide(), /unit test/);
   logs.length = 0;
   assert.equal(estopMain(['status', '--path', f.estopPath], io), 0);
   assert.match(logs.join('\n'), /BLOCKED/);
   f.write(f.statePath, { active: true });
+  // Agent caller cannot release even directly via CLI
+  assert.equal(estopMain(['release', '--path', f.estopPath], { ...io, env: { ...CLEAN_ENV, CLAUDECODE: '1' } }), 3);
+  assert.equal(existsSync(f.estopPath), true, 'agent release refused');
   assert.equal(estopMain(['release', '--path', f.estopPath], io), 0);
   assert.equal(existsSync(f.estopPath), false);
   assert.equal(existsSync(f.statePath), false, 'release also clears stop-all-agents.json');
@@ -204,9 +224,11 @@ test('M1: estop.mjs set validates its input', t => {
   assert.equal(estopMain(['set', '--bogus', 'x'], io), 2);
   assert.equal(estopMain(['nonsense'], io), 2);
   assert.equal(existsSync(f.estopPath), false, 'nothing written on error');
-  assert.equal(estopMain(['set', '--path', f.estopPath], io), 0, 'default expiry applies');
+  assert.equal(estopMain(['set', '--path', f.estopPath], io), 0, 'default until_cleared mode applies');
   const b = JSON.parse(readFileSync(f.estopPath, 'utf8'));
-  assert.ok(Date.parse(b.expires_at) > Date.now());
+  assert.equal(b.mode, 'until_cleared');
+  assert.equal(b.expires_at, null);
+  assert.ok(Date.parse(b.hard_max_at) > Date.now() + 6 * D);
   assert.equal(estopMain(['set', '--until', '2999-01-01 00:00 AWST', '--path', f.estopPath], io), 2);
   assert.equal(parseDuration('1h30m'), 5_400_000);
   assert.equal(parseDuration('90m'), 5_400_000);
@@ -226,13 +248,84 @@ test('M1: agents cannot self-release with estop.mjs release; set and status stay
 
 test('M1: the CLI runs end to end as a child process', t => {
   const f = fixture(t);
-  const env = { ...process.env, HERMES_ESTOP_PATH: f.estopPath };
-  const cli = args => spawnSync(process.execPath, [path.join(here, 'scripts', 'estop.mjs'), ...args], { env, encoding: 'utf8' });
+  const env = { ...CLEAN_ENV, HERMES_ESTOP_PATH: f.estopPath };
+  const cli = (args, extraEnv = {}) => spawnSync(process.execPath, [path.join(here, 'scripts', 'estop.mjs'), ...args], { env: { ...env, ...extraEnv }, encoding: 'utf8' });
   assert.equal(cli(['set', '--for', '30m', '--reason', 'cli']).status, 0);
   assert.ok(existsSync(f.estopPath));
   assert.match(cli(['status']).stdout, /cli/);
+  assert.equal(cli(['release'], { CLAUDECODE: '1' }).status, 3, 'agent env marker blocks CLI release');
+  assert.ok(existsSync(f.estopPath));
   const r = cli(['release']);
   assert.equal(r.status, 0);
   assert.equal(existsSync(f.estopPath), false);
   assert.match(cli(['status']).stdout, /No active emergency stop/);
+});
+
+test('A1 fixtures: expired-7d-hardmax.json blocks at 12h and 6d23h, allows at 7d+1m', t => {
+  const f = fixture(t);
+  const raw = readFileSync(path.join(fixtureDir, 'expired-7d-hardmax.json'), 'utf8');
+  f.write(f.estopPath, raw, 0);
+  const t0 = parseEstopTime('2026-12-08T03:30:00+08:00');
+  assert.ok(f.decide(t0 + 12 * H), 'must NOT lapse at 12h');
+  assert.ok(f.decide(t0 + 6 * D + 23 * H), 'still blocked at 6d23h');
+  assert.equal(f.decide(t0 + 7 * D + 60_000), null, 'allows after 7d hard max');
+});
+
+test('A1 fixtures: offline-under-5m.json allows ordinary and send; offline-over-5m.json warns on ordinary and blocks send/spend/delete', t => {
+  const f = fixture(t);
+  const now = parseEstopTime('2026-12-08T03:35:00+08:00');
+  const underPath = path.join(fixtureDir, 'offline-under-5m.json');
+  const overPath = path.join(fixtureDir, 'offline-over-5m.json');
+  const warnings = [];
+  const optsUnder = { estopPath: f.estopPath, edgeCachePath: underPath, now, warn: m => warnings.push(m) };
+  assert.equal(estopDecision(payload, optsUnder), null);
+  assert.equal(estopDecision({ tool_name: 'mcp__outlook_local__send_mail', tool_input: { to: 'a@b.com' } }, optsUnder), null);
+  assert.equal(warnings.length, 0);
+
+  const optsOver = { estopPath: f.estopPath, edgeCachePath: overPath, now, warn: m => warnings.push(m) };
+  assert.equal(estopDecision(payload, optsOver), null, 'ordinary work continues when >=5m offline');
+  assert.ok(warnings.some(w => /unreachable for \d+m/i.test(w)), 'emits offline warning');
+  assert.match(estopDecision({ tool_name: 'mcp__outlook_local__send_mail', tool_input: { to: 'a@b.com' } }, optsOver) ?? '', /unreachable for >=5 min/i);
+  assert.match(estopDecision({ tool_name: 'Bash', tool_input: { command: 'rm -rf D:/Temp/x' } }, optsOver) ?? '', /unreachable for >=5 min/i);
+  assert.match(estopDecision(payload, { ...optsOver, isUnattended: true }) ?? '', /unreachable for >=5 min/i);
+});
+
+test('A1 fixtures: agent-release-denied.json blocks all 12 release vectors', t => {
+  const f = fixture(t);
+  const matrix = JSON.parse(readFileSync(path.join(fixtureDir, 'agent-release-denied.json'), 'utf8'));
+  assert.equal(matrix.cases.length, 12);
+  for (const c of matrix.cases) {
+    const res = estopDecision(c.payload, { estopPath: f.estopPath });
+    assert.match(res ?? '', /cannot self-release/i, `${c.id} (${c.label}) must be blocked`);
+  }
+});
+
+test('Wave 3 Finding #5: apply_patch to ESTOP/cache, Write to holds.json, and v1 downgrade in edge cache fail closed', t => {
+  const f = fixture(t);
+  // 1. apply_patch targeting estop-edge-cache.json
+  const patchRes = estopDecision({
+    tool_name: 'apply_patch',
+    tool_input: {
+      input: '*** Begin Patch\n*** Update File: C:/Users/joshs/AppData/Local/hermes/scripts/state/estop-edge-cache.json\n@@\n-old\n+new\n*** End Patch',
+    },
+  }, { estopPath: f.estopPath });
+  assert.match(patchRes ?? '', /cannot self-release/i, 'apply_patch to estop-edge-cache.json must be denied');
+
+  // 2. Write targeting holds.json
+  const holdsRes = estopDecision({
+    tool_name: 'Write',
+    tool_input: { file_path: 'C:/Users/joshs/AppData/Local/hermes/scripts/state/holds.json', content: '{}' },
+  }, { estopPath: f.estopPath });
+  assert.match(holdsRes ?? '', /cannot self-release/i, 'Write to holds.json must be denied');
+
+  // 3. Downgraded schema_version: 1 inside estop-edge-cache.json fails closed as corrupt
+  const downgradedCache = path.join(f.dir, 'scripts', 'state', 'estop-edge-cache.json');
+  const now = parseEstopTime('2026-12-08T03:35:00+08:00');
+  f.write(downgradedCache, JSON.stringify({
+    schema_version: 2,
+    last_success_at: '2026-12-08T03:34:00+08:00',
+    estop: { schema_version: 1, active: false },
+  }), 0);
+  const downgradeRes = estopDecision(payload, { estopPath: f.estopPath, edgeCachePath: downgradedCache, now });
+  assert.match(downgradeRes ?? '', /corrupt or tampered/i, 'schema_version: 1 in cache.estop must fail closed');
 });

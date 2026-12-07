@@ -22,23 +22,39 @@ Modes:
 """
 import argparse, fnmatch, os, subprocess, sys, unicodedata
 
-RULE_TEXT = ['global-rules.md', 'core.md', 'working-rules.md', 'curated-supermemory-saving.md', 'codex-subagent-rule.md',
-             'claude-core-import.md', 'cursor-user-rules.txt', 'public/shared-working-rules.md',
-             'public/shared-context-and-memory.md', 'skills/*/SKILL.md', 'skills/*/*/SKILL.md',
-             # what decides which text reaches which agent is rule meaning too
-             'sync-contract.json', 'skills-contract.json']
-HARD_LINE_GUARDS = ['protect-ward-flow.mjs', 'mail-guard.mjs', 'gateway-guard.mjs', 'memory-guard.mjs',
-                    'browser-secret-guard.mjs', 'agentvault-mcp.mjs', 'sensitive-patterns.json', 'precompact-capsule.mjs',
-                    'supermemory_hook.py', 'supermemory.json', 'guard-gmail-send.py',
-                    'run-ward-shell-hook.mjs', 'ward-host-hooks.mjs', 'shared-guard-adapter.mjs',
-                    'hermes-mail-guard-adapter.mjs', 'guard-tripwire.ps1', 'check-rules-approval.py',
-                    'audit-permissions.py', 'rule_ledger.py', 'rules-rollout.py', 'release-rules.ps1',
-                    'sync_delivery.py', 'daily-rules-check.ps1', 'pre-commit', 'pre-push',
-                    'rules-approval.yml', 'rules-approval-review-notify.yml', 'sync.sh',
-                    'rules-approval-signers']
-# Host-local configs also tracked in tripwire guards.json: .grok/hooks/supermemory.json, .grok/hooks/supermemory_hook.py, .gemini/settings.json, .codex/browser/config.toml
+# D8 (8 Dec 2026, R39): signed tag required ONLY for the core rules block, guard/hook code & configs,
+# guards.json, patient-data patterns, healthwa/PERMISSIONS.md, ESTOP/YOLO code, signer file,
+# the gate itself + workflows, and CODEOWNERS. Everything else merges on green.
+RULE_TEXT = [
+    'core.md',
+    'global-rules.md',  # carries the canonical core block source
+]
+HARD_LINE_GUARDS = [
+    # Guard & hook code
+    'protect-ward-flow.mjs', 'run-ward-shell-hook.mjs', 'ward-host-hooks.mjs',
+    'shared-guard-adapter.mjs', 'mail-guard.mjs', 'hermes-mail-guard-adapter.mjs',
+    'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs',
+    'agentvault-mcp.mjs', 'guard-gmail-send.py', 'supermemory_hook.py',
+    'supermemory.json', 'precompact-capsule.mjs', 'paperclip-router.mjs',
+    'hardstops.mjs', 'hardstops.py', 'patient-filter.mjs', 'patient_filter.py',
+    # Tripwire & patterns & WA Health boundary
+    'guard-tripwire.ps1', 'guards.json', 'sensitive-patterns.json', 'PERMISSIONS.md',
+    # ESTOP & YOLO code
+    'estop.mjs', 'emergency_stop_holds.py', 'stop-all-agents.ps1',
+    'Set-YoloMode.ps1', 'yolo-mode.json',
+    # Git hooks, gate itself, signer allowlist, workflows, CODEOWNERS
+    'pre-commit', 'pre-push', 'check-rules-approval.py', 'rules-approval-signers',
+    'rules-approval.yml', 'rules-approval-review-notify.yml', 'CODEOWNERS',
+]
 # Guard files are matched by file name wherever they sit, so a copy moved into a folder is still caught.
-HARD_LINE_GUARD_PATHS = frozenset({'.gemini/settings.json', '.codex/browser/config.toml'})
+HARD_LINE_GUARD_PATHS = frozenset({
+    '.gemini/settings.json',
+    '.gemini/config/hooks.json',
+    '.codex/browser/config.toml',
+    '.codex/hooks.json',
+    '.claude/settings.json',
+    '.github/CODEOWNERS',
+})
 
 
 def matches(path, patterns):

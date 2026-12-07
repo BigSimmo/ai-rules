@@ -19,12 +19,13 @@
 // Ordinary file deletes, moves and single-file restores inside a worktree or Ward Flow checkout pass.
 // The session folder only resolves relative paths; it is never a reason to block on its own.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
 // Fast pre-filter only: it decides nothing, it skips the full checks when no destructive word appears.
-const DESTRUCTIVE_STEM = /rm|shred|unlink|del|erase|remove|prune|branch|clean|reset|checkout|restore|push|update-ref|find|truncate|mv|move|rename|trash|purge|robocopy|rimraf|discard|uncommitted|(?:^|[^A-Za-z0-9])(?:rd|ri|ren|rni|mi)(?:[^A-Za-z0-9]|$)/i;
+const DESTRUCTIVE_STEM = /rm|shred|unlink|del|erase|remove|prune|branch|clean|reset|checkout|restore|push|update-ref|find|truncate|mv|move|rename|trash|purge|robocopy|rimraf|discard|uncommitted|\b(?:apply|am)\b|(?:^|[^A-Za-z0-9])(?:rd|ri|ren|rni|mi)(?:[^A-Za-z0-9]|$)/i;
 // Whole-name boundaries for the protected-name patterns (Stage 1, lane D): a protected name must start
 // at a name edge, so "ward-flow" no longer matches "reward-flow" and "global-rules.md" no longer matches
 // "notglobal-rules.md". A JSON escape (backslash + n, r, t, b or f) or a URL escape (%2F, %5C, ...)
@@ -49,7 +50,7 @@ const DESTRUCTIVE = new RegExp([
   // Codex apply_patch deletes and renames files with these header lines.
   String.raw`^\s*\*\*\*\s+(Delete File|Move to):`,
   // `git apply` diffs say the same thing in git's own words.
-  String.raw`^\s*deleted file mode\s`, String.raw`^\s*rename (from|to)\s`,
+  String.raw`^\s*deleted file mode\s`, String.raw`^\s*rename (from|to)\s`, String.raw`^\s*\+\+\+\s+\/dev\/null(?:\s|$)`,
   String.raw`(^|\s)mv\s`,
   String.raw`\[(System\.)?IO\.(Directory|File)\]::(Delete|Move)`, String.raw`robocopy[^;&|]*/(mir|purge|mov|move)(\s|$)`,
   'rimraf', 'rmtree', 'rmSync', 'rmdirSync', 'unlinkSync', 'renameSync',
@@ -390,22 +391,64 @@ export function decodeEncodedCommands(text, shell = 'powershell', depth = 0) {
   return result;
 }
 
-// ---- ESTOP & Kill-Switch Self-Release Guard (C6) -----------------------------------------------
-const KILL_SWITCH_SELF_RELEASE_RE = /(?:^|\s)-ReleaseKillSwitch(?=$|\s)|(?:^|[\s"'/\\])release-kill-switch(?=$|[\s"'.)])|stop-all-agents(?:\.ps1)?\b[^;&|\n]*\s-Release(?=$|\s)|timed_resume(?:\.py)?\b[^;&|\n]*\s+release(?=$|\s)|(?:^|[\s"'/\\])estop(?:\.mjs)?\b[^;&|\n]*\s+release(?=$|\s)|(?:^|[;&|\s])hermes(?:\.exe)?\s+resume(?=$|\s)/i;
-const ESTOP_FILE_DELETE_RE = /(?:^|[;&|\s])(?:(?:rm|del|erase|remove-item|ri|unlink|mv|move|move-item|mi|ren|rename|rename-item|rni|rmdir|unlinkSync|rmSync|rmdirSync)\b|(?:\w+\.)*(?:promises\.)?(?:unlink|rmdir|rm|unlinkSync|rmSync|rmdirSync)\s*\(|os\.(?:remove|unlink|rmdir)|(?:pathlib\.)?Path\s*\([^;&|\n)]*\)\s*\.(?:unlink|rmdir|rmtree))[^;&|\n]*(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume)\.json)|stop-all-agents\.json|timed_resume\.json)/i;
+// ---- ESTOP & Kill-Switch Self-Release Guard (C6 + Phase A1 ESTOP v2) ---------------------------
+const KILL_SWITCH_SELF_RELEASE_RE = /(?:^|\s)-ReleaseKillSwitch(?=$|\s)|(?:^|[\s"'/\\])release-kill-switch(?=$|[\s"'.)])|stop-all-agents(?:\.ps1)?\b[^;&|\n]*\s-Release(?=$|\s)|timed_resume(?:\.py)?\b[^;&|\n]*\s+release(?=$|\s)|(?:^|[\s"'/\\])estop(?:\.mjs)?\b[^;&|\n]*\s+release(?=$|\s)|(?:^|[;&|\s])hermes(?:\.exe)?\s+resume(?=$|\s)|emergency_stop_holds(?:\.py)?\b[^;&|\n]*\brelease-hold\b|(?:^|[\s"'/\\])release-hold(?:\.sh|\.ps1)?(?=$|[\s"'])|\/api\/estop\/(?:go|release)\b|\/api\/kill-switch\/(?:restore|enable)\b|(?:wrangler|cf)\s+kv\b[^;&|\n]*(?:estop:global|config:remote_pc_bridge_enabled)|edge-hub(?:\.ps1)?\b[^;&|\n]*(?:estop-go|estop-release|restore)/i;
+const ESTOP_TARGET_FILE_RE = /(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume|estop-edge-cache)\.json)|(?:^|[\s"'/\\])(?:stop-all-agents|timed_resume|estop-edge-cache)\.json(?=$|[\s"';&|)])|(?:^|[\s"'/\\])holds\.json(?=$|[\s"';&|)]))/i;
+const ESTOP_FILE_DELETE_RE = /(?:(?:^|[;&|\s])(?:(?:rm|del|erase|remove-item|ri|unlink|mv|move|move-item|mi|ren|rename|rename-item|rni|rmdir|unlinkSync|rmSync|rmdirSync|set-content|sc|out-file|tee|tee-object|truncate|cp|copy|copy-item)\b|(?:\w+\.)*(?:promises\.)?(?:unlink|rmdir|rm|unlinkSync|rmSync|rmdirSync|writeFileSync|writeFile)\s*\(|os\.(?:remove|unlink|rmdir)|(?:pathlib\.)?Path\s*\([^;&|\n)]*\)\s*\.(?:unlink|rmdir|rmtree|write_text|write_bytes)|\[(?:System\.)?IO\.File\]::WriteAll(?:Text|Bytes))|>{1,2}\s*)[^;&|\n]*(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume|estop-edge-cache)\.json)|(?:stop-all-agents|timed_resume|estop-edge-cache|holds)\.json)/i;
 const ESTOP_PLAIN_EXPIRY_RE = /(?:expires(?:_at)?|auto-resume)[:=\s]+(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:\s*(?:Z|UTC|GMT|AWST|WST|ACST|ACDT|AEST|AEDT|[+-]\d{2}:?\d{2}))?)/i;
 
-// ---- ESTOP lifetime rules (red-team M1) ----------------------------------------------------------
-// A stop must never lock every agent out for good. A valid, unexpired stop still blocks; a stop with no
-// usable expiry lapses DEFAULT_HOLD_MS after its file was written, and no stop outlives MAX_HOLD_MS.
-// Josh releases early with `node scripts/estop.mjs release`.
-export const ESTOP_DEFAULT_HOLD_MS = 12 * 3_600_000;
+// ---- ESTOP lifetime rules (Phase A1 unified estop.v2) ------------------------------------------
+// Hold until cleared by default, with a 7-day hard maximum (hard_max_at) and 12h reminder interval.
+// Corrupt or tampered stop files ALWAYS fail closed (HARD STOP) with ZERO automatic lapse.
+// Offline Edge Hub cache >=5 min stale: ordinary work continues with warning; unattended send/spend/delete pauses.
 export const ESTOP_MAX_HOLD_MS = 7 * 24 * 3_600_000;
-export const ESTOP_CORRUPT_GRACE_MS = 15 * 60_000;
+export const ESTOP_REMINDER_MS = 12 * 3_600_000;
+export const ESTOP_OFFLINE_PAUSE_MS = 5 * 60_000;
+export const ESTOP_DEFAULT_HOLD_MS = ESTOP_MAX_HOLD_MS; // until cleared, 7d hard max
 export const ESTOP_RELEASE_COMMAND = 'node scripts/estop.mjs release';
 const AWST_OFFSET_MIN = 480; // Josh's zone (UTC+8, no daylight saving); used when a time names no zone.
 const TZ_OFFSET_MIN = { Z: 0, UTC: 0, GMT: 0, AWST: 480, WST: 480, ACST: 570, ACDT: 630, AEST: 600, AEDT: 660 };
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+export function fmtAwstIso(ms) {
+  return new Date(ms + AWST_OFFSET_MIN * 60_000).toISOString().replace(/\.\d{3}Z$/, '+08:00');
+}
+
+/** Deterministic SHA-256 digest over the canonical estop.v2 tuple (excludes last_reminded_at). */
+export function computeEstopDigest(obj) {
+  const tuple = [
+    obj.schema_version,
+    obj.active,
+    obj.mode,
+    obj.stop_id,
+    obj.reason,
+    obj.source,
+    obj.set_by,
+    obj.created_at,
+    obj.expires_at ?? null,
+    obj.hard_max_at,
+    obj.reminder_interval_hours,
+  ];
+  return createHash('sha256').update(JSON.stringify(tuple)).digest('hex');
+}
+
+/** True when filePath targets a protected ESTOP/state file that agents may never write or edit. */
+export function isEstopProtectedPath(filePath) {
+  if (typeof filePath !== 'string' || !filePath.trim()) return false;
+  const norm = filePath.trim().replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
+  if (/(?:^|\/)hermes\/estop$/.test(norm)) return true;
+  const base = norm.split('/').pop();
+  if (base === 'stop-all-agents.json' || base === 'timed_resume.json' || base === 'estop-edge-cache.json' || base === 'holds.json') {
+    return true;
+  }
+  const envHold = String(process.env.EMERGENCY_HOLD_STATE ?? '').trim();
+  if (envHold) {
+    const envNorm = envHold.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
+    const envBase = envNorm.split('/').pop();
+    if (norm === envNorm || (envBase && base === envBase)) return true;
+  }
+  return false;
+}
 
 /** Parses ISO-8601 and common AWST/Australian date-times to epoch ms, or null. Zone-less times are AWST. */
 export function parseEstopTime(value) {
@@ -477,21 +520,51 @@ export function normalizeActive(v) {
 /** Reads a stop file's text. kind: empty | json | text | corrupt. Never throws. */
 export function parseEstopContent(text) {
   const t = typeof text === 'string' ? text.replace(/^\uFEFF/, '') : '';
-  if (!t.trim()) return { kind: 'empty', active: undefined, expiryMs: null, reason: null };
+  if (!t.trim()) return { kind: 'empty', active: undefined, expiryMs: null, hardMaxMs: null, createdMs: null, reason: null };
   let obj;
   try { obj = JSON.parse(t); } catch { obj = undefined; }
   if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+    if (obj.schema_version === 2) {
+      const createdMs = parseEstopTime(obj.created_at);
+      const hardMaxMs = parseEstopTime(obj.hard_max_at);
+      const hasValidTypes = typeof obj.active === 'boolean' && createdMs !== null && hardMaxMs !== null
+        && (obj.expires_at === null || obj.expires_at === undefined || parseEstopTime(obj.expires_at) !== null);
+      if (!hasValidTypes) {
+        return { kind: 'corrupt', corruptReason: 'invalid_schema', active: undefined, expiryMs: null, hardMaxMs: null, createdMs: null, reason: null };
+      }
+      const ig = obj.integrity;
+      if (!ig || ig.alg !== 'sha256' || typeof ig.value !== 'string' || !/^[0-9a-f]{64}$/.test(ig.value)) {
+        return { kind: 'corrupt', corruptReason: 'invalid_schema', active: undefined, expiryMs: null, hardMaxMs: null, createdMs: null, reason: null };
+      }
+      if (ig.value !== computeEstopDigest(obj)) {
+        return { kind: 'corrupt', corruptReason: 'integrity_mismatch', active: undefined, expiryMs: null, hardMaxMs: null, createdMs: null, reason: null };
+      }
+      const expiryMs = obj.expires_at != null ? parseEstopTime(obj.expires_at) : null;
+      return {
+        kind: 'json',
+        schemaVersion: 2,
+        mode: obj.mode ?? 'until_cleared',
+        active: obj.active,
+        createdMs,
+        expiryMs,
+        hardMaxMs,
+        reason: typeof obj.reason === 'string' ? obj.reason.slice(0, 120) : null,
+      };
+    }
     const rawExpiry = obj.expires_at ?? obj.expiresAt;
     return {
       kind: 'json',
+      schemaVersion: 1,
       active: normalizeActive(obj.active),
+      createdMs: parseEstopTime(obj.created_at),
       expiryMs: parseEstopTime(rawExpiry),
+      hardMaxMs: parseEstopTime(obj.hard_max_at),
       reason: typeof obj.reason === 'string' ? obj.reason.slice(0, 120) : null,
     };
   }
-  if (/^\s*[{[]/.test(t)) return { kind: 'corrupt', active: undefined, expiryMs: null, reason: null }; // torn or invalid JSON
+  if (/^\s*[{[]/.test(t)) return { kind: 'corrupt', corruptReason: 'invalid_json', active: undefined, expiryMs: null, hardMaxMs: null, createdMs: null, reason: null }; // torn or invalid JSON
   const m = ESTOP_PLAIN_EXPIRY_RE.exec(t);
-  return { kind: 'text', active: undefined, expiryMs: m ? parseEstopTime(m[1]) : null, reason: t.trim().slice(0, 120) || null };
+  return { kind: 'text', active: undefined, expiryMs: m ? parseEstopTime(m[1]) : null, hardMaxMs: null, createdMs: null, reason: t.trim().slice(0, 120) || null };
 }
 
 function defaultEstopPath() {
@@ -506,6 +579,7 @@ export function estopStateCandidates({ estopPath, stateDir } = {}) {
   const sDir = stateDir ?? path.join(baseDir, 'scripts', 'state');
   return {
     target,
+    edgeCache: path.join(sDir, 'estop-edge-cache.json'),
     state: [path.join(sDir, 'stop-all-agents.json'), path.join(baseDir, 'stop-all-agents.json')],
     all: [
       path.join(sDir, 'stop-all-agents.json'), path.join(sDir, 'timed_resume.json'),
@@ -514,22 +588,106 @@ export function estopStateCandidates({ estopPath, stateDir } = {}) {
   };
 }
 
-function finalExpiry(explicitMs, mtimeMs, { defaultHoldMs, maxHoldMs }) {
+function finalExpiry(explicitMs, mtimeMs, { defaultHoldMs, maxHoldMs }, { hardMaxMs = null, createdMs = null } = {}) {
+  const anchorMs = createdMs ?? mtimeMs;
+  const ceiling = hardMaxMs !== null ? Math.min(hardMaxMs, anchorMs + maxHoldMs) : anchorMs + maxHoldMs;
   const defaulted = explicitMs === null;
-  const raw = defaulted ? mtimeMs + defaultHoldMs : explicitMs;
-  return { ms: Math.min(raw, mtimeMs + maxHoldMs), defaulted, capped: !defaulted && raw > mtimeMs + maxHoldMs };
+  const raw = defaulted ? Math.min(anchorMs + defaultHoldMs, ceiling) : explicitMs;
+  return { ms: Math.min(raw, ceiling), defaulted, capped: !defaulted && raw > ceiling };
 }
 
 const fmtAwst = ms => new Date(ms + AWST_OFFSET_MIN * 60_000).toISOString().replace('T', ' ').slice(0, 16) + ' AWST';
 
 function blockedMessage(label, reason, expiry) {
   const suffix = reason ? ` (${reason})` : '';
-  const note = expiry.defaulted ? ', the default 12 h from when it was written, because it named no usable expiry' : '';
-  return `BLOCKED: Global emergency stop (${label}) is active${suffix}. All agent tool calls are paused until Josh releases the hold (${ESTOP_RELEASE_COMMAND}, stop-all-agents.ps1 -Release or hermes resume) or it expires at ${fmtAwst(expiry.ms)}${note}.`;
+  const note = expiry.defaulted ? ' (hold until cleared; 7d hard max)' : '';
+  return `BLOCKED: Global emergency stop (${label}) is active${suffix}. All agent tool calls are paused until Josh releases the hold (${ESTOP_RELEASE_COMMAND}, /go in Telegram, or stop-all-agents.ps1 -Release) or it reaches hard max at ${fmtAwst(expiry.ms)}${note}.`;
 }
 
-function activeEstopReason({ estopPath, stateDir, now = Date.now(), defaultHoldMs = ESTOP_DEFAULT_HOLD_MS, maxHoldMs = ESTOP_MAX_HOLD_MS, corruptGraceMs = ESTOP_CORRUPT_GRACE_MS, warn = msg => { try { process.stderr.write(`${msg}\n`); } catch {} } } = {}) {
-  const { target, state } = estopStateCandidates({ estopPath, stateDir });
+/** Classifies a tool payload for the offline >=5 min Edge Hub ESTOP policy. */
+export function classifyToolRisk(rawOrPayload) {
+  let payload = rawOrPayload;
+  if (typeof rawOrPayload === 'string') {
+    try { payload = JSON.parse(rawOrPayload); } catch { payload = null; }
+  }
+  const toolName = String(payload?.tool_name ?? payload?.toolName ?? payload?.toolCall?.name ?? '');
+  const { command } = commandFromPayload(rawOrPayload);
+  const isUnattended = process.env.HERMES_HEADLESS_NO_ASK === '1'
+    || process.env.OPENCLAW_UNATTENDED === '1'
+    || Boolean(process.env.PAPERCLIP_RUN_ID)
+    || Boolean(payload?.extra && typeof payload.extra === 'object' && payload.extra.kanban_task_id);
+  let actionClass = 'ordinary';
+  if (/(?:send[_-]?(?:mail|email|message|sms|telegram)|messages_send|outlook.*send|gmail.*send|slack.*post|webhook)/i.test(toolName)
+      || /\b(?:sendmail|send-mailmessage|gmail.*send|telegram.*send|curl\b[^;&|\n]*api\.telegram\.org)/i.test(command)) {
+    actionClass = 'send';
+  } else if (/(?:browser[_-]?use|billing|stripe|cloud[_-]?run|colab)/i.test(toolName)
+      || /\b(?:bu-session|colab\s+run|gcloud\s+run\s+jobs\s+execute|gcloud\s+billing)/i.test(command)) {
+    actionClass = 'spend';
+  } else if (STRUCTURED_DESTRUCTIVE.test(toolName)
+      || (command && (anyLine(command, DESTRUCTIVE) || /\b(?:git\s+push|cf\s+deploy|wrangler\s+deploy|railway\s+up)\b/i.test(command)))) {
+    actionClass = 'delete';
+  }
+  return { actionClass, isUnattended };
+}
+
+function evaluateEdgeCache({ edgeCachePath, now, limits, isUnattended, actionClass, warn }) {
+  let exists = false;
+  try { lstatSync(edgeCachePath); exists = true; } catch (err) {
+    if (err?.code !== 'ENOENT') {
+      return `BLOCKED: Edge Hub ESTOP cache (${path.basename(edgeCachePath)}) could not be verified (fail-closed).`;
+    }
+  }
+  if (!exists) {
+    if (process.env.ESTOP_EDGE_REQUIRED === '1') {
+      warn('WARNING: Edge Hub ESTOP cache missing while ESTOP_EDGE_REQUIRED=1; ordinary work continues, unattended send/spend/delete is paused.');
+      if (isUnattended || ['send', 'spend', 'delete'].includes(actionClass)) {
+        return 'BLOCKED: Edge Hub ESTOP unreachable (cache missing); unattended send/spend/delete paused until connectivity returns or Josh overrides.';
+      }
+    }
+    return null;
+  }
+  let cache;
+  try {
+    cache = JSON.parse(readFileSync(edgeCachePath, 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return `BLOCKED: Edge Hub ESTOP cache (estop-edge-cache.json) is corrupt or tampered (fail-closed, invalid_json).`;
+  }
+  if (!cache || typeof cache !== 'object' || Array.isArray(cache)) {
+    return `BLOCKED: Edge Hub ESTOP cache (estop-edge-cache.json) is corrupt or tampered (fail-closed, invalid_schema).`;
+  }
+  if (cache.estop !== null && cache.estop !== undefined) {
+    if (typeof cache.estop !== 'object' || Array.isArray(cache.estop)) {
+      return `BLOCKED: Edge Hub ESTOP cache payload is corrupt or tampered (fail-closed, invalid_schema).`;
+    }
+    if (cache.estop.schema_version !== 2) {
+      return `BLOCKED: Edge Hub ESTOP cache payload is corrupt or tampered (fail-closed, invalid_schema_version).`;
+    }
+    const parsed = parseEstopContent(JSON.stringify(cache.estop));
+    if (parsed.kind !== 'json' || parsed.schemaVersion !== 2) {
+      return `BLOCKED: Edge Hub ESTOP cache payload is corrupt or tampered (fail-closed, ${parsed.corruptReason || 'corrupt'}).`;
+    }
+    if (parsed.active === true) {
+      const expiry = finalExpiry(parsed.expiryMs, parsed.createdMs ?? now, limits, { hardMaxMs: parsed.hardMaxMs, createdMs: parsed.createdMs });
+      if (now < expiry.ms) return blockedMessage('Edge Hub ESTOP', parsed.reason, expiry);
+    }
+  }
+  const lastOkMs = parseEstopTime(cache.last_success_at);
+  if (lastOkMs === null) {
+    return `BLOCKED: Edge Hub ESTOP cache has invalid last_success_at (fail-closed, invalid_schema).`;
+  }
+  const staleMs = now - lastOkMs;
+  if (staleMs >= ESTOP_OFFLINE_PAUSE_MS) {
+    const mins = Math.max(5, Math.floor(staleMs / 60_000));
+    warn(`WARNING: Edge Hub ESTOP unreachable for ${mins}m; ordinary work continues, unattended send/spend/delete is paused.`);
+    if (isUnattended || ['send', 'spend', 'delete'].includes(actionClass)) {
+      return `BLOCKED: Edge Hub ESTOP unreachable for >=5 min (${mins}m); unattended send/spend/delete paused until connectivity returns or Josh overrides.`;
+    }
+  }
+  return null;
+}
+
+function activeEstopReason({ estopPath, stateDir, edgeCachePath, now = Date.now(), defaultHoldMs = ESTOP_DEFAULT_HOLD_MS, maxHoldMs = ESTOP_MAX_HOLD_MS, isUnattended = false, actionClass = 'ordinary', warn = msg => { try { process.stderr.write(`${msg}\n`); } catch {} } } = {}) {
+  const { target, state, edgeCache } = estopStateCandidates({ estopPath, stateDir });
   const limits = { defaultHoldMs, maxHoldMs };
 
   let estopStat = null;
@@ -542,17 +700,20 @@ function activeEstopReason({ estopPath, stateDir, now = Date.now(), defaultHoldM
   }
 
   if (estopStat) {
-    let info = { kind: 'empty', active: undefined, expiryMs: null, reason: null };
+    let info = { kind: 'empty', active: undefined, expiryMs: null, hardMaxMs: null, createdMs: null, reason: null };
     try {
       info = parseEstopContent(readFileSync(target, 'utf8'));
     } catch {
-      info = { kind: 'corrupt', active: undefined, expiryMs: null, reason: null }; // unreadable: still a stop, but it expires
+      info = { kind: 'corrupt', corruptReason: 'unreadable', active: undefined, expiryMs: null, hardMaxMs: null, createdMs: null, reason: null };
+    }
+    if (info.kind === 'corrupt') {
+      return `BLOCKED: Global emergency stop (ESTOP) is corrupt or tampered (fail-closed, ${info.corruptReason || 'corrupt'}). All agent tool calls are paused indefinitely until Josh inspects or releases the hold (${ESTOP_RELEASE_COMMAND}).`;
     }
     // An ESTOP that says it is not active is released; fall through to the state-file check.
     if (info.active !== false) {
       let expiryMs = info.expiryMs;
-      if (expiryMs === null) {
-        // No usable expiry in ESTOP itself: use a state JSON written at/after ESTOP (ignore stale ones, >60s older).
+      if (expiryMs === null && info.schemaVersion !== 2) {
+        // Legacy ESTOP with no usable expiry: check sibling state JSON written at/after ESTOP.
         for (const candidate of estopStateCandidates({ estopPath, stateDir }).all) {
           let st;
           try { st = lstatSync(candidate); } catch { continue; }
@@ -564,10 +725,9 @@ function activeEstopReason({ estopPath, stateDir, now = Date.now(), defaultHoldM
           } catch {}
         }
       }
-      const expiry = finalExpiry(expiryMs, estopStat.mtimeMs, limits);
+      const expiry = finalExpiry(expiryMs, estopStat.mtimeMs, limits, { hardMaxMs: info.hardMaxMs, createdMs: info.createdMs });
       if (now < expiry.ms) return blockedMessage('ESTOP', info.reason, expiry);
-      // Lapsed ESTOP must not hide a later stop-all-agents.json (Codex P1 on PR #191).
-      if (expiry.defaulted) warn(`ESTOP at ${target} named no usable expiry and has lapsed (12 h default). Remove it with: ${ESTOP_RELEASE_COMMAND}`);
+      if (expiry.defaulted) warn(`ESTOP at ${target} reached its 7d hard maximum. Remove it with: ${ESTOP_RELEASE_COMMAND}`);
     }
   }
 
@@ -576,22 +736,23 @@ function activeEstopReason({ estopPath, stateDir, now = Date.now(), defaultHoldM
     let st;
     try { st = lstatSync(candidate); } catch (err) {
       if (err?.code === 'ENOENT') continue;
-      continue; // cannot even stat it: nothing to enforce
+      return `BLOCKED: Global emergency stop state (stop-all-agents.json) could not be verified (fail-closed).`;
     }
     let info;
-    try { info = parseEstopContent(readFileSync(candidate, 'utf8')); } catch { info = { kind: 'corrupt' }; }
+    try { info = parseEstopContent(readFileSync(candidate, 'utf8')); } catch { info = { kind: 'corrupt', corruptReason: 'unreadable' }; }
     if (info.kind === 'corrupt' || info.kind === 'empty') {
-      // Torn or unreadable state: warn, hold briefly in case a write is in flight, then let it lapse.
-      if (now < st.mtimeMs + corruptGraceMs) {
-        warn(`Emergency stop state ${candidate} is unreadable or corrupt; treating it as a short hold. Fix or remove it: ${ESTOP_RELEASE_COMMAND}`);
-        return `BLOCKED: Global emergency stop state (stop-all-agents.json) is unreadable or corrupt. All agent tool calls are paused briefly, until ${fmtAwst(st.mtimeMs + corruptGraceMs)}, or until Josh releases it (${ESTOP_RELEASE_COMMAND}).`;
-      }
-      warn(`Emergency stop state ${candidate} is corrupt and has lapsed; ignoring it. Remove it with: ${ESTOP_RELEASE_COMMAND}`);
-      continue;
+      return `BLOCKED: Global emergency stop state (stop-all-agents.json) is corrupt or tampered (fail-closed, ${info.corruptReason || info.kind}). All agent tool calls are paused indefinitely until Josh inspects or releases it (${ESTOP_RELEASE_COMMAND}).`;
     }
     if (info.active !== true) continue;
-    const expiry = finalExpiry(info.expiryMs, st.mtimeMs, limits);
+    const expiry = finalExpiry(info.expiryMs, st.mtimeMs, limits, { hardMaxMs: info.hardMaxMs, createdMs: info.createdMs });
     if (now < expiry.ms) return blockedMessage('stop-all-agents', info.reason, expiry);
+  }
+
+  // Check synced Edge Hub ESTOP cache (offline 5m policy).
+  const cachePath = edgeCachePath ?? edgeCache;
+  if (cachePath) {
+    const edgeDeny = evaluateEdgeCache({ edgeCachePath: cachePath, now, limits, isUnattended, actionClass, warn });
+    if (edgeDeny) return edgeDeny;
   }
   return null;
 }
@@ -616,22 +777,79 @@ function commandFromPayload(rawOrPayload) {
   return { command, shell: inspectionShellKind(tool, input) };
 }
 
-/** Fail-closed ESTOP + kill-switch self-release check for all agent hooks (C6). */
+function estopFileWriteTarget(rawOrPayload) {
+  let payload = rawOrPayload;
+  if (typeof rawOrPayload === 'string') {
+    try { payload = JSON.parse(rawOrPayload); } catch { return null; }
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const tool = String(payload.tool_name ?? payload.toolName ?? payload.toolCall?.name ?? '').replace(/^functions\./, '');
+  const suffix = tool.startsWith('mcp__') ? tool.split('__').at(-1) : tool;
+  const input = payload.tool_input ?? payload.toolInput ?? payload.toolCall?.args ?? payload.args;
+  const cwd = (input && typeof input === 'object' && !Array.isArray(input) ? (input.workdir ?? input.cwd) : null) ?? payload.cwd ?? null;
+  const matchesEstop = candidate => {
+    if (typeof candidate !== 'string' || !candidate.trim()) return false;
+    if (isEstopProtectedPath(candidate)) return true;
+    const abs = absolutePath(candidate, cwd);
+    return Boolean(abs && isEstopProtectedPath(abs));
+  };
+  if (/^(?:apply_patch|patch)$/i.test(suffix)) {
+    const bodies = typeof input === 'string'
+      ? [input]
+      : (input && typeof input === 'object' && !Array.isArray(input)
+        ? ['command', 'input', 'patch', 'diff', 'patch_text'].map(k => input[k]).filter(v => typeof v === 'string')
+        : []);
+    for (const body of bodies) {
+      for (const m of body.matchAll(/^\s*\*\*\*\s+(?:(?:Add|Update|Delete)\s+File|Move\s+to):\s*(.+?)\s*$/gm)) {
+        if (matchesEstop(m[1])) return m[1];
+      }
+      for (const m of body.matchAll(/^--- (?:[ab]\/)?(\S.*?)(?:\t.*)?\r?\n\+\+\+ (?:[ab]\/)?(\S.*?)(?:\t.*)?$/gm)) {
+        for (const v of [m[1], m[2]]) if (v !== '/dev/null' && matchesEstop(v)) return v;
+      }
+    }
+    if (input && typeof input === 'object' && !Array.isArray(input)) {
+      for (const key of ['TargetFile', 'target_file', 'Path', 'path', 'file_path', 'filePath', 'notebook_path', 'file']) {
+        if (typeof input[key] === 'string' && matchesEstop(input[key])) return input[key];
+      }
+    }
+    return null;
+  }
+  if (!/^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|create_file|search_replace|hashline_edit|str_replace_editor)$/i.test(suffix)) {
+    return null;
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  for (const key of ['TargetFile', 'target_file', 'Path', 'path', 'file_path', 'filePath', 'notebook_path', 'file']) {
+    if (typeof input[key] === 'string' && matchesEstop(input[key])) return input[key];
+  }
+  return null;
+}
+
+/** Fail-closed ESTOP + kill-switch self-release check for all agent hooks (C6 + A1). */
 export function estopDecision(rawOrPayload, opts = {}) {
-  const activeDeny = activeEstopReason(opts);
+  const risk = classifyToolRisk(rawOrPayload);
+  const activeDeny = activeEstopReason({
+    ...opts,
+    actionClass: opts.actionClass ?? risk.actionClass,
+    isUnattended: opts.isUnattended ?? risk.isUnattended,
+  });
   if (activeDeny) return activeDeny;
+  const estopTarget = estopFileWriteTarget(rawOrPayload);
+  if (estopTarget) {
+    return `BLOCKED: agents cannot self-release or overwrite ESTOP/state files (${estopTarget}). Only Josh may release an active hold or kill switch.`;
+  }
   const { command, shell } = commandFromPayload(rawOrPayload);
   if (!command) return null;
   const norm = deobfuscateShell(command, shell);
   const enc = decodeEncodedCommands(norm, shell);
   const texts = [command, norm, ...enc.decoded];
   for (const text of texts) {
-    if (!/release|kill|estop|stop-all-agents|timed_resume|resume/i.test(text)) continue;
+    if (!/release|kill|estop|stop-all-agents|timed_resume|resume|holds\.json|edge-hub|kv/i.test(text)) continue;
     for (const stmt of statements(text, shell)) {
+      const hasRedirect = />{1,2}/.test(stmt);
       const segs = segments(stmt, shell).map(programOf).filter(Boolean);
-      if (segs.length && segs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;
+      if (!hasRedirect && segs.length && segs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;
       if (KILL_SWITCH_SELF_RELEASE_RE.test(stmt) || ESTOP_FILE_DELETE_RE.test(stmt)) {
-        return 'BLOCKED: agents cannot self-release a kill switch or emergency stop (-ReleaseKillSwitch, release-kill-switch, stop-all-agents.ps1 -Release, timed_resume release, estop.mjs release, hermes resume, or removing ESTOP). Only Josh may release an active hold or kill switch.';
+        return 'BLOCKED: agents cannot self-release a kill switch or emergency stop (-ReleaseKillSwitch, release-kill-switch, stop-all-agents.ps1 -Release, timed_resume release, estop.mjs release, release-hold, /api/estop/go, KV mutations, hermes resume, or modifying/removing ESTOP files). Only Josh may release an active hold or kill switch.';
       }
     }
   }
@@ -716,6 +934,12 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
       if (re.source.includes('restore') && scan.includes('--worktree')) continue;
       scan = perLine(scan, line => line.replace(re, to));
     }
+    const base = toolCwd.split('\n')[0] || sessionCwd;
+    const hasGitApply = !structured && /\bgit\s+(?:apply|am)\b/i.test(gitNormalised);
+    if (hasGitApply) {
+      const applyDeny = gitApplyProtectedDecision(scanForStructure, shell, base);
+      if (applyDeny) return applyDeny + OVERRIDE_NOTE;
+    }
     if (!anyLine(scan, DESTRUCTIVE) && !(structured && anyLine(scan, STRUCTURED_DESTRUCTIVE)) && !(INLINE_INPUT_READ.test(scan) && INLINE_RECURSIVE_DELETE.test(scan))) return null;
 
     if (anyLine(gitNormalised, WORKTREE_GIT)) return WORKTREE_REASON + OVERRIDE_NOTE;
@@ -726,26 +950,13 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
     // deleting or moving word. Before this, a search of Backups and an unrelated `Remove-Item` elsewhere in
     // the command were blocked together. Structured tools and the tool's own folder keep the whole-text rule.
     if (toolCwd && anyLine(toolCwd, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
-    // 26 Nov 2026 (Josh's yes, lane C1 + PR #121 Codex P2 fix): check each `git apply`/`git am` diff entry's
-    // own header and deletion/rename lines together so unrelated patch-body text in another entry cannot trigger a false block.
-    if (!structured && /git\s+(?:apply|am)\b/.test(gitNormalised)) {
-      let curHeader = '';
-      for (const ln of lines(scanForStructure)) {
-        if (/^diff\s+--git\s+/i.test(ln)) { curHeader = ln; continue; }
-        if (/^(?:---\s+a\/|\+\+\+\s+b\/)/.test(ln)) { curHeader += '\n' + ln; continue; }
-        if (/^\s*(?:deleted file mode|rename (?:from|to))\s/.test(ln) && PROTECTED.test(curHeader + '\n' + ln)) {
-          return PROTECTED_REASON + OVERRIDE_NOTE;
-        }
-      }
-    }
     if (structured || archiveSource !== null) {
       const named = [archiveSource ?? commandText, archiveSource ?? gitNormalised].join('\n');
       if (anyLine(named, PROTECTED)) return PROTECTED_REASON + OVERRIDE_NOTE;
-    } else if (namedProtectedDecision(scanForStructure, shell, toolCwd.split('\n')[0] || sessionCwd)) {
+    } else if (namedProtectedDecision(scanForStructure, shell, base)) {
       return PROTECTED_REASON + OVERRIDE_NOTE;
     }
     // Relative paths resolve against the tool's folder, else the session folder.
-    const base = toolCwd.split('\n')[0] || sessionCwd;
     if (structured) {
       for (const value of stringValues(rawToolInput)) {
         const deny = targetDecision(value, base);
@@ -925,6 +1136,182 @@ function inlineCodeScriptSafe(stmt, seg, shell) {
   }
   return true;
 }
+function stripDiffPath(raw) {
+  let s = String(raw ?? '').trim().replace(/^["']|["']$/g, '').split('\t')[0].trim();
+  if (s === '/dev/null') return '/dev/null';
+  return s.replace(/^[ab]\//, '');
+}
+
+function diffDeletesProtected(diffText, targetDir, isReverse) {
+  let entry = null;
+  const checkEntry = e => {
+    if (!e || !e.deleted) return false;
+    if (e.header.some(h => PROTECTED.test(h))) return true;
+    for (const rel of e.paths) {
+      if (!rel || rel === '/dev/null') continue;
+      if (PROTECTED.test(rel)) return true;
+      const resolved = targetDir ? absolutePath(rel, targetDir) : absolutePath(rel, '');
+      if (resolved && (PROTECTED.test(resolved) || TARGET_ONLY.test(resolved))) return true;
+    }
+    return false;
+  };
+  for (const ln of lines(diffText)) {
+    const dg = /^diff\s+--git\s+(.+)$/i.exec(ln);
+    if (dg) {
+      if (checkEntry(entry)) return true;
+      entry = { header: [ln], paths: [], deleted: false, seenMinus: false, seenPlus: false };
+      for (const m of dg[1].matchAll(/(?:"([^"]+)"|'([^']+)'|(\S+))/g)) {
+        const p = stripDiffPath(m[1] ?? m[2] ?? m[3]);
+        if (p && p !== '/dev/null') entry.paths.push(p);
+      }
+      continue;
+    }
+    const minus = /^---\s+(.+?)(?:\t.*)?$/.exec(ln);
+    if (minus) {
+      if (!entry || entry.seenMinus || entry.seenPlus) {
+        if (checkEntry(entry)) return true;
+        entry = { header: [], paths: [], deleted: false, seenMinus: false, seenPlus: false };
+      }
+      entry.seenMinus = true;
+      entry.header.push(ln);
+      const p = stripDiffPath(minus[1]);
+      if (p === '/dev/null') {
+        if (isReverse) entry.deleted = true;
+      } else if (p) {
+        entry.paths.push(p);
+      }
+      continue;
+    }
+    const plus = /^\+\+\+\s+(.+?)(?:\t.*)?$/.exec(ln);
+    if (plus) {
+      entry ??= { header: [], paths: [], deleted: false, seenMinus: false, seenPlus: false };
+      entry.seenPlus = true;
+      entry.header.push(ln);
+      const p = stripDiffPath(plus[1]);
+      if (p === '/dev/null') {
+        entry.deleted = true;
+      } else if (p) {
+        entry.paths.push(p);
+      }
+      continue;
+    }
+    if (/^\s*deleted file mode\s/i.test(ln)) {
+      entry ??= { header: [], paths: [], deleted: false, seenMinus: false, seenPlus: false };
+      entry.deleted = true;
+      entry.header.push(ln);
+      continue;
+    }
+    if (isReverse && /^\s*new file mode\s/i.test(ln)) {
+      entry ??= { header: [], paths: [], deleted: false, seenMinus: false, seenPlus: false };
+      entry.deleted = true;
+      entry.header.push(ln);
+      continue;
+    }
+    const ren = /^\s*rename (?:from|to)\s+(.+)$/i.exec(ln);
+    if (ren) {
+      entry ??= { header: [], paths: [], deleted: false, seenMinus: false, seenPlus: false };
+      entry.deleted = true;
+      entry.header.push(ln);
+      const p = stripDiffPath(ren[1]);
+      if (p && p !== '/dev/null') entry.paths.push(p);
+    }
+  }
+  return checkEntry(entry);
+}
+
+const GIT_APPLY_VAL_FLAGS = new Set(['-p', '-C', '--directory', '--include', '--exclude', '--whitespace']);
+
+function gitApplyProtectedDecision(scanForStructure, shell, base) {
+  let curDir = base || '';
+  for (const chunk of statementChunks(scanForStructure, shell)) {
+    const rawSegs = segments(chunk, shell);
+    for (const rawSeg of rawSegs) {
+      const seg = programOf(rawSeg);
+      if (!seg) continue;
+      const hasPipeStdin = Boolean(rawSeg.piped);
+      if (['cd', 'pushd', 'chdir', 'set-location', 'sl'].includes(seg.program) && seg.args[0]) {
+        const next = absolutePath(seg.args[0], curDir);
+        if (next) curDir = next;
+        continue;
+      }
+      if (seg.program !== 'git') continue;
+      let repoDir = curDir;
+      let i = 0;
+      const args = seg.args;
+      while (i < args.length && args[i].startsWith('-')) {
+        const a = args[i];
+        if (a === '-C') { repoDir = absolutePath(args[i + 1] ?? '', repoDir) || repoDir; i += 2; continue; }
+        if (a.startsWith('-C') && a.length > 2) { repoDir = absolutePath(a.slice(2), repoDir) || repoDir; i++; continue; }
+        if (a === '--work-tree') { repoDir = absolutePath(args[i + 1] ?? '', repoDir) || repoDir; i += 2; continue; }
+        if (a.startsWith('--work-tree=')) { repoDir = absolutePath(a.slice(12), repoDir) || repoDir; i++; continue; }
+        if (['-c', '--git-dir', '--namespace', '--config-env', '--exec-path'].includes(a)) { i += 2; continue; }
+        i++;
+      }
+      const sub = args[i];
+      if (sub !== 'apply' && sub !== 'am') continue;
+      const rest = args.slice(i + 1);
+      let targetDir = repoDir;
+      let isReverse = false;
+      const patchFiles = [];
+      for (let k = 0; k < rest.length; k++) {
+        const a = rest[k];
+        if (a === '--reverse' || (/^-[A-Za-z]+$/.test(a) && a.includes('R'))) { isReverse = true; continue; }
+        if (a === '--directory' && rest[k + 1]) {
+          targetDir = absolutePath(rest[++k], repoDir) || targetDir;
+          continue;
+        }
+        if (a.startsWith('--directory=')) {
+          targetDir = absolutePath(a.slice(12), repoDir) || targetDir;
+          continue;
+        }
+        if (GIT_APPLY_VAL_FLAGS.has(a)) { k++; continue; }
+        if (a.startsWith('-')) continue;
+        if (/^<<?/.test(a)) {
+          if (a.startsWith('<') && !a.startsWith('<<')) {
+            const pf = a.length > 1 ? a.slice(1) : rest[++k];
+            if (pf) patchFiles.push({ file: pf, fromRedirect: true });
+          }
+          continue;
+        }
+        patchFiles.push({ file: a, fromRedirect: false });
+      }
+      // Also detect `< file` stdin redirects in the raw chunk (not `<<` heredoc).
+      for (const m of chunk.matchAll(/(?<!<)<(?!<)\s*(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))/g)) {
+        const pf = m[1] ?? m[2] ?? m[3];
+        if (pf && !patchFiles.some(x => x.file === pf)) patchFiles.push({ file: pf, fromRedirect: true });
+      }
+      // 1. Check inline patch text in the whole command (e.g. heredoc).
+      if (diffDeletesProtected(scanForStructure, targetDir, isReverse)) return PROTECTED_REASON;
+      // 2. Check external patch files (Hole 5).
+      let readsStdin = hasPipeStdin;
+      let checkedExternalFile = false;
+      for (const { file, fromRedirect } of patchFiles) {
+        if (file === '-' || /^\/dev\/stdin$/i.test(file)) { readsStdin = true; continue; }
+        const candidates = fromRedirect
+          ? [absolutePath(file, curDir), absolutePath(file, repoDir)]
+          : [absolutePath(file, repoDir), absolutePath(file, curDir)];
+        const existing = candidates.find(p => p && existsSync(p));
+        if (!existing) {
+          if (targetDir && (PROTECTED.test(targetDir) || TARGET_ONLY.test(targetDir))) return PROTECTED_REASON;
+          continue;
+        }
+        try {
+          const content = readFileSync(existing, 'utf8').slice(0, 512 * 1024);
+          checkedExternalFile = true;
+          if (diffDeletesProtected(content, targetDir, isReverse)) return PROTECTED_REASON;
+        } catch {
+          if (targetDir && (PROTECTED.test(targetDir) || TARGET_ONLY.test(targetDir))) return PROTECTED_REASON;
+        }
+      }
+      // 3. Fail closed when piped/stdin diff targets a protected root without a readable patch file.
+      if (readsStdin && !checkedExternalFile && targetDir && (PROTECTED.test(targetDir) || TARGET_ONLY.test(targetDir))) {
+        return PROTECTED_REASON;
+      }
+    }
+  }
+  return null;
+}
+
 function namedProtectedDecision(text, shell, cwd) {
   for (const stmt of statements(text, shell)) {
     const normal = stmt.replace(GIT_OPTIONS, 'git ');
