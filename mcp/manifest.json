@@ -390,11 +390,11 @@
           "colab-mcp",
           "composio",
           "crosswalk",
+          "edge-hub",
           "hermes",
           "notion",
           "outlook-local",
-          "paperclip",
-          "supermemory-docs"
+          "paperclip"
         ],
         "disabled": []
       },
@@ -453,11 +453,6 @@
       },
       "duplicates_and_prune": [
         {
-          "item": "mcp:supermemory-docs",
-          "reason": "Duplicate docs-only MCP server (L1.2)",
-          "lane": "L1.2"
-        },
-        {
           "item": "plugin:superpowers@superpowers-marketplace",
           "reason": "Clears -1,786 skill-budget overflow (17,786 vs 16,000 cliff) and aligns with Antigravity (L7.12)",
           "lane": "L7.12"
@@ -476,7 +471,7 @@
         "colab-mcp": "present-enabled"
       },
       "b_table_resolved": {
-        "b1_client_surface": "13 live MCP servers + 5 enabled plugins verified",
+        "b1_client_surface": "13 live MCP servers (supermemory-docs pruned, edge-hub added) + 5 enabled plugins verified",
         "b2_keep_list": "5/5 Q258 tools verified present",
         "b3_supermemory": "1 active writer (supermemory@supermemory-plugins)",
         "b4_sign_in_loop_risk": "notion HTTP OAuth -> switch to static token at S2"
@@ -666,14 +661,20 @@
         "disabled": []
       },
       "live_plugins_enabled": [
-        "cloudflare",
+        "chrome-devtools-plugin",
         "collaboration-preferences",
+        "context7",
+        "gcalendar",
+        "gdocs",
+        "gdrive",
+        "gemini-api",
         "gmail",
         "google-antigravity-sdk",
+        "gsheets",
+        "gslides",
         "notion",
         "railway",
         "sentry",
-        "superpowers",
         "swarm"
       ],
       "supermemory_writer": {
@@ -724,14 +725,9 @@
       },
       "duplicates_and_prune": [
         {
-          "item": "mcp:cloudflare vs plugin:cloudflare",
-          "reason": "Conflicting Cloudflare OAuth URL vs static MCP launcher (L1.2); resolve without hand-editing config.json",
+          "item": "plugin:notion (OAuth -> static token alignment)",
+          "reason": "Align Antigravity Notion OAuth with S2 static token / mcp_config.json when convenient (L1.2); 6 prior targets (supabase, cloudflare, superpowers, google-cloud-developer, egm, modern-web-guidance-plugin) toggled OFF by Josh at 10:16 AWST (L7.12)",
           "lane": "L1.2"
-        },
-        {
-          "item": "plugin:superpowers (Desktop UI toggle OFF)",
-          "reason": "Resolves 5 skill overlaps and -3,122 chars toward 52,600 skill budget (L7.12)",
-          "lane": "L7.12"
         }
       ],
       "keep_list_coverage": {
@@ -742,10 +738,10 @@
         "colab-mcp": "present-enabled"
       },
       "b_table_resolved": {
-        "b1_client_surface": "11 live MCP servers + 9 enabled plugins (31 total in config.json) verified",
+        "b1_client_surface": "11 live MCP servers + 15 active plugins (16 explicitly disabled in config.json at 10:16 AWST)",
         "b2_keep_list": "4/5 in mcp_config.json + chrome-devtools-mcp preserved as on-demand",
         "b3_supermemory": "1 active writer (supermemory_hook.py + hosted supermemory MCP)",
-        "b4_sign_in_loop_risk": "cloudflare plugin OAuth vs static MCP URL conflict -> deduplicate at L1.2"
+        "b4_sign_in_loop_risk": "cloudflare & supabase plugins disabled in UI at 10:16 AWST (Q79 deferred intact; static mcp:cloudflare only active); notion OAuth -> align after S2"
       }
     },
     "grok": {
@@ -769,7 +765,6 @@
           "context7",
           "crosswalk",
           "edge-hub",
-          "frontendchecklist",
           "hermes",
           "outlook-local",
           "paperclip",
@@ -777,23 +772,20 @@
         ],
         "disabled": [
           "colab-mcp",
-          "notion",
-          "supermemory-docs"
+          "notion"
         ]
       },
       "live_plugins_enabled": [
-        "sentry",
-        "cursor-supermemory"
+        "sentry"
       ],
       "supermemory_writer": {
         "configured_writers": [
-          "mcp:supermemory",
-          "plugin:cursor-supermemory"
+          "mcp:supermemory"
         ],
-        "active_count": 2,
+        "active_count": 1,
         "target_writer": "mcp:supermemory",
-        "dual_writer_violation": true,
-        "remediation": "L7.8: remove plugin:cursor-supermemory from ~/.grok/config.toml via L1.1 manifest apply"
+        "dual_writer_violation": false,
+        "remediation": "L7.8 APPLIED (2026-12-08): cursor-supermemory moved to [plugins].disabled in ~/.grok/config.toml; single writer mcp:supermemory verified"
       },
       "tiers": {
         "core": [
@@ -834,18 +826,8 @@
       },
       "duplicates_and_prune": [
         {
-          "item": "plugin:cursor-supermemory",
-          "reason": "CONFIRMED dual Supermemory writer alongside mcp:supermemory (L7.8)",
-          "lane": "L7.8"
-        },
-        {
-          "item": "mcp:supermemory-docs",
-          "reason": "Disabled duplicate docs-only server (L1.2)",
-          "lane": "L1.2"
-        },
-        {
-          "item": "mcp:frontendchecklist",
-          "reason": "Unapproved/non-standard extra server (L1.2)",
+          "item": "mcp:notion (OAuth -> enable with static token at S2)",
+          "reason": "Currently disabled; plugin:cursor-supermemory disabled and supermemory-docs/frontendchecklist pruned in Wave 5 (L1.2/L7.8)",
           "lane": "L1.2"
         }
       ],
@@ -857,9 +839,9 @@
         "colab-mcp": "present-on-demand (disabled until needed; Q258 preserved)"
       },
       "b_table_resolved": {
-        "b1_client_surface": "18 live MCP servers (15 enabled, 3 disabled) + 2 enabled plugins verified",
+        "b1_client_surface": "16 live MCP servers (14 enabled, 2 disabled) + 1 enabled plugin (sentry) verified",
         "b2_keep_list": "5/5 Q258 tools verified present",
-        "b3_supermemory": "VIOLATION: 2 active writers (mcp:supermemory + plugin:cursor-supermemory) -> flagged for L7.8",
+        "b3_supermemory": "PASS (L7.8 applied 2026-12-08): 1 active writer (mcp:supermemory; cursor-supermemory disabled)",
         "b4_sign_in_loop_risk": "notion disabled due to OAuth -> enable with static token at S2; Grok-box 2nd non-SSH route at L1.8 (Q200)"
       }
     },
@@ -886,17 +868,18 @@
           "deepwiki",
           "edge-hub",
           "external-agents",
-          "hermes-cloud",
-          "hugging_face",
           "notion",
-          "onepassword",
           "outlook-local",
           "paperclip",
           "railway",
-          "semgrep",
           "sentry"
         ],
-        "disabled": []
+        "disabled": [
+          "hermes-cloud",
+          "hugging_face",
+          "onepassword",
+          "semgrep"
+        ]
       },
       "live_plugins_enabled": [
         "memory.provider=supermemory"
