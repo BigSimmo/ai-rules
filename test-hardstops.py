@@ -155,7 +155,20 @@ class HardstopsTests(unittest.TestCase):
             self.assertEqual(hardstops.evaluate_hardstops({"action": "prod_write", "scope": "cloudflare"}, opts)["code"], "PROD_WINDOW_OUT_OF_SCOPE")
 
             # (f) migration refused without per-migration OK
-            self.assertEqual(hardstops.evaluate_hardstops({"action": "db_migration", "scope": "railway"}, opts)["code"], "MIGRATION_REQUIRES_EXPLICIT_OK")
+            mig_sql_sha = "1" * 64
+            self.assertEqual(
+                hardstops.evaluate_hardstops(
+                    {
+                        "action": "db_migration",
+                        "scope": "railway",
+                        "migrationId": "001-add-index",
+                        "sqlSha256": mig_sql_sha,
+                        "dbTarget": "psychsift-prod",
+                    },
+                    opts,
+                )["code"],
+                "MIGRATION_REQUIRES_EXPLICIT_OK",
+            )
             mig_ok = hardstops.sign_approval(
                 {
                     "channel": "telegram_josh",
@@ -163,10 +176,25 @@ class HardstopsTests(unittest.TestCase):
                     "scope": "db_migration",
                     "timestamp": "2026-12-08T01:01:00Z",
                     "nonce": "m1",
+                    "migration_id": "001-add-index",
+                    "sql_sha256": mig_sql_sha,
+                    "db_target": "psychsift-prod",
                 },
                 SECRET,
             )
-            self.assertTrue(hardstops.evaluate_hardstops({"action": "db_migration", "scope": "railway", "migrationApproval": mig_ok}, opts)["allowed"])
+            self.assertTrue(
+                hardstops.evaluate_hardstops(
+                    {
+                        "action": "db_migration",
+                        "scope": "railway",
+                        "migrationId": "001-add-index",
+                        "sqlSha256": mig_sql_sha,
+                        "dbTarget": "psychsift-prod",
+                        "migrationApproval": mig_ok,
+                    },
+                    opts,
+                )["allowed"]
+            )
 
             # (c) expired after 5m
             self.assertEqual(
@@ -335,6 +363,178 @@ class HardstopsTests(unittest.TestCase):
             self.assertTrue(open_(approval, 5 * 60_000, ["railway"])["ok"])
             self.assertTrue(open_(approval, 60_000, ["Railway"])["ok"])
 
+    def test_codex_p1_estop_v2_integrity_and_schema(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            estop_path = pathlib.Path(tmp) / "ESTOP"
+            fixture_dir = pathlib.Path(__file__).resolve().parent / "fixtures" / "emergency-stop"
+
+            # tampered-checksum.json (active: false with zeroed digest) MUST fail closed.
+            estop_path.write_text((fixture_dir / "tampered-checksum.json").read_text(encoding="utf-8"), encoding="utf-8")
+            tampered = hardstops.check_estop(estop_path, now_ms=BASE_NOW)
+            self.assertTrue(tampered["blocked"])
+            self.assertIn("integrity_mismatch", tampered["reason"])
+            self.assertEqual(hardstops.evaluate_hardstops({"command": "git status"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["code"], "ESTOP_ACTIVE")
+
+            # corrupt-estop.raw MUST fail closed.
+            estop_path.write_text((fixture_dir / "corrupt-estop.raw").read_text(encoding="utf-8"), encoding="utf-8")
+            self.assertTrue(hardstops.check_estop(estop_path, now_ms=BASE_NOW)["blocked"])
+            self.assertEqual(hardstops.evaluate_hardstops({"command": "git status"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["code"], "ESTOP_ACTIVE")
+
+            base_v2 = {
+                "schema_version": 2,
+                "active": False,
+                "mode": "until_cleared",
+                "stop_id": "estop-test-1",
+                "reason": "cleared",
+                "source": "cli",
+                "set_by": "josh:cli",
+                "created_at": "2026-12-08T01:00:00+08:00",
+                "expires_at": None,
+                "hard_max_at": "2026-12-15T01:00:00+08:00",
+                "reminder_interval_hours": 12,
+            }
+            for variant in (
+                [],
+                dict(base_v2),
+                {**base_v2, "schema_version": 1, "integrity": {"alg": "sha256", "value": "0" * 64}},
+                {**base_v2, "active": "false", "integrity": {"alg": "sha256", "value": "0" * 64}},
+                {**base_v2, "created_at": "not-a-date", "integrity": {"alg": "sha256", "value": "0" * 64}},
+                {**base_v2, "integrity": {"alg": "md5", "value": hardstops.compute_estop_digest(base_v2)}},
+                {**base_v2, "active": True, "expires_at": "2020-01-01T00:00:00Z", "integrity": {"alg": "sha256", "value": "f" * 64}},
+            ):
+                estop_path.write_text(json.dumps(variant), encoding="utf-8")
+                self.assertTrue(hardstops.check_estop(estop_path, now_ms=BASE_NOW)["blocked"])
+
+            valid_inactive = {**base_v2, "integrity": {"alg": "sha256", "value": hardstops.compute_estop_digest(base_v2)}}
+            estop_path.write_text(json.dumps(valid_inactive), encoding="utf-8")
+            self.assertFalse(hardstops.check_estop(estop_path, now_ms=BASE_NOW)["blocked"])
+            self.assertTrue(hardstops.evaluate_hardstops({"command": "git status"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["allowed"])
+
+            hardmax_raw = (fixture_dir / "expired-7d-hardmax.json").read_text(encoding="utf-8")
+            hardmax_obj = json.loads(hardmax_raw)
+            self.assertEqual(hardstops.compute_estop_digest(hardmax_obj), hardmax_obj["integrity"]["value"])
+            estop_path.write_text(hardmax_raw, encoding="utf-8")
+            before_hardmax = hardstops._parse_estop_timestamp_ms("2026-12-08T04:00:00+08:00")
+            after_hardmax = hardstops._parse_estop_timestamp_ms("2026-12-15T03:31:00+08:00")
+            self.assertTrue(hardstops.check_estop(estop_path, now_ms=before_hardmax)["blocked"])
+            self.assertFalse(hardstops.check_estop(estop_path, now_ms=after_hardmax)["blocked"])
+
+    def test_codex_p1_db_migration_bound_to_identity_hash_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            win_path = pathlib.Path(tmp) / "PROD_OPEN.json"
+            log_path = pathlib.Path(tmp) / "prod-writes.jsonl"
+            opts = {
+                "estop_path": pathlib.Path(tmp) / "ESTOP",
+                "prod_window_path": win_path,
+                "prod_log_path": log_path,
+                "secret_key": SECRET,
+                "josh_telegram_id": JOSH_TG,
+                "env": {},
+                "now_ms": BASE_NOW,
+            }
+            open_approval = hardstops.sign_approval(
+                {
+                    "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "prod_open",
+                    "timestamp": "2026-12-08T01:00:00Z", "nonce": "open-mig-bind",
+                    "prod_scopes": ["railway"], "max_duration_ms": 10 * 60_000,
+                },
+                SECRET,
+            )
+            self.assertTrue(
+                hardstops.open_prod_window(
+                    window_path=win_path, duration_ms=10 * 60_000, scopes=["railway"],
+                    approval=open_approval, secret_key=SECRET, josh_telegram_id=JOSH_TG,
+                    env={}, now_ms=BASE_NOW,
+                )["ok"]
+            )
+            sha_a, sha_b = "a" * 64, "b" * 64
+            mig_approval = hardstops.sign_approval(
+                {
+                    "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "db_migration",
+                    "timestamp": "2026-12-08T01:01:00Z", "nonce": "mig-bind-1",
+                    "migration_id": "add-index", "sql_sha256": sha_a, "db_target": "psychsift-prod",
+                },
+                SECRET,
+            )
+            self.assertTrue(
+                hardstops.evaluate_hardstops(
+                    {
+                        "action": "db_migration", "scope": "railway",
+                        "migrationId": "add-index", "sqlSha256": sha_a, "dbTarget": "psychsift-prod",
+                        "migrationApproval": mig_approval,
+                    },
+                    opts,
+                )["allowed"]
+            )
+            self.assertTrue(
+                hardstops.evaluate_hardstops(
+                    {
+                        "action": "db_migration", "scope": "railway",
+                        "toolInput": {"migration_id": "add-index", "sql_sha256": sha_a.upper(), "db_target": "PsychSift-Prod"},
+                        "migrationApproval": mig_approval,
+                    },
+                    opts,
+                )["allowed"]
+            )
+            # Codex repro: add-index approval must refuse drop-patients, wrong hash, or wrong target.
+            for bad_req in (
+                {"migrationId": "drop-patients", "sqlSha256": sha_a, "dbTarget": "psychsift-prod"},
+                {"migrationId": "add-index", "sqlSha256": sha_b, "dbTarget": "psychsift-prod"},
+                {"migrationId": "add-index", "sqlSha256": sha_a, "dbTarget": "staging-db"},
+                {"sqlSha256": sha_a, "dbTarget": "psychsift-prod"},
+                {"migrationId": "add-index", "dbTarget": "psychsift-prod"},
+                {"migrationId": "add-index", "sqlSha256": sha_a},
+                {"migrationId": "add-index", "sqlSha256": "not-a-sha", "dbTarget": "psychsift-prod"},
+            ):
+                self.assertEqual(
+                    hardstops.evaluate_hardstops(
+                        {"action": "db_migration", "scope": "railway", "migrationApproval": mig_approval, **bad_req},
+                        opts,
+                    )["code"],
+                    "MIGRATION_REQUIRES_EXPLICIT_OK",
+                )
+            unbound = hardstops.sign_approval(
+                {
+                    "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "db_migration",
+                    "timestamp": "2026-12-08T01:01:00Z", "nonce": "mig-unbound",
+                },
+                SECRET,
+            )
+            self.assertEqual(
+                hardstops.evaluate_hardstops(
+                    {
+                        "action": "db_migration", "scope": "railway",
+                        "migrationId": "add-index", "sqlSha256": sha_a, "dbTarget": "psychsift-prod",
+                        "migrationApproval": unbound,
+                    },
+                    opts,
+                )["code"],
+                "MIGRATION_REQUIRES_EXPLICIT_OK",
+            )
+            self.assertEqual(
+                hardstops.evaluate_hardstops(
+                    {
+                        "action": "db_migration", "scope": "railway",
+                        "migrationId": "drop-patients", "sqlSha256": sha_a, "dbTarget": "psychsift-prod",
+                        "migrationApproval": {**mig_approval, "migration_id": "drop-patients"},
+                    },
+                    opts,
+                )["code"],
+                "MIGRATION_REQUIRES_EXPLICIT_OK",
+            )
+            self.assertEqual(
+                hardstops.evaluate_hardstops(
+                    {
+                        "action": "prod_write", "scope": "railway", "isMigration": True,
+                        "migrationId": "drop-patients", "sqlSha256": sha_a, "dbTarget": "psychsift-prod",
+                        "migrationApproval": mig_approval,
+                    },
+                    opts,
+                )["code"],
+                "MIGRATION_REQUIRES_EXPLICIT_OK",
+            )
+
     def test_signed_payload_matches_node_implementation(self):
         import json
         import shutil
@@ -347,6 +547,7 @@ class HardstopsTests(unittest.TestCase):
             "timestamp": "2026-12-08T01:00:00Z", "nonce": "parity", "expires_at": "2026-12-08T03:00:00Z",
             "relayed": True, "verbatim_quote": "ok", "source": "telegram_dm",
             "draft_id": "d-1", "content_sha256": "A" * 64, "prod_scopes": ["Railway", "cloudflare"], "max_duration_ms": 300000,
+            "migration_id": "001-add-index", "sql_sha256": "B" * 64, "db_target": "PsychSift-Prod",
         }
         here = pathlib.Path(__file__).resolve().parent
         script = (
@@ -354,6 +555,21 @@ class HardstopsTests(unittest.TestCase):
         )
         out = subprocess.run([node, "-e", script, json.dumps(record)], cwd=here, capture_output=True, text=True, check=True).stdout
         self.assertEqual(out, hardstops.canonical_approval_payload(record))
+
+        estop_obj = {
+            "schema_version": 2, "active": False, "mode": "until_cleared", "stop_id": "estop-parity",
+            "reason": "parity", "source": "telegram", "set_by": "josh:telegram:0",
+            "created_at": "2026-12-08T03:30:00+08:00", "expires_at": None,
+            "hard_max_at": "2026-12-15T03:30:00+08:00", "reminder_interval_hours": 12,
+        }
+        estop_script = (
+            "Promise.all([import('./hardstops.mjs'), import('./protect-ward-flow.mjs')])"
+            ".then(([h, p])=>process.stdout.write(JSON.stringify([h.computeEstopDigest(JSON.parse(process.argv[1])), p.computeEstopDigest(JSON.parse(process.argv[1]))])))"
+        )
+        node_digests = json.loads(subprocess.run([node, "-e", estop_script, json.dumps(estop_obj)], cwd=here, capture_output=True, text=True, check=True).stdout)
+        py_digest = hardstops.compute_estop_digest(estop_obj)
+        self.assertEqual(py_digest, node_digests[0])
+        self.assertEqual(py_digest, node_digests[1])
 
 
 if __name__ == "__main__":

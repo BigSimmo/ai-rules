@@ -114,27 +114,35 @@ function boundDurationMs(value) {
   return Number.isFinite(n) ? String(Math.trunc(n)) : 'invalid';
 }
 
+function _strField(value) {
+  return value === undefined || value === null ? '' : String(value);
+}
+
 /**
- * Canonical signed payload (v2). Every field the verifier later trusts is
- * authenticated here: expiry, the approved R52 draft ID and content hash, and
- * the approved prod-open targets and maximum duration (Codex P1 review, PR #226).
+ * Canonical signed payload (v3). Every field the verifier later trusts is
+ * authenticated here: expiry, the approved R52 draft ID and content hash,
+ * the approved prod-open targets and maximum duration, and per-migration
+ * binding fields (migration_id, sql_sha256, db_target) (Codex P1, PR #226).
  */
 export function canonicalApprovalPayload(record) {
   const fields = [
-    'v2',
-    String(record?.channel ?? ''),
-    String(record?.sender_id ?? ''),
+    'v3',
+    _strField(record?.channel),
+    _strField(record?.sender_id),
     splitScopeList(record?.scope).join(','),
-    String(record?.timestamp ?? ''),
-    String(record?.nonce ?? ''),
-    String(record?.expires_at ?? ''),
+    _strField(record?.timestamp),
+    _strField(record?.nonce),
+    _strField(record?.expires_at),
     record?.relayed ? 'relayed' : 'direct',
-    record?.relayed ? sha256Hex(String(record?.verbatim_quote ?? '')) : '',
-    record?.relayed ? String(record?.source ?? '') : '',
-    String(record?.draft_id ?? ''),
-    String(record?.content_sha256 ?? '').toLowerCase(),
+    record?.relayed ? sha256Hex(_strField(record?.verbatim_quote)) : '',
+    record?.relayed ? _strField(record?.source) : '',
+    _strField(record?.draft_id),
+    _strField(record?.content_sha256).toLowerCase(),
     normalizedBoundScopes(record?.prod_scopes).join(','),
     boundDurationMs(record?.max_duration_ms),
+    _strField(record?.migration_id).trim(),
+    _strField(record?.sql_sha256).trim().toLowerCase(),
+    _strField(record?.db_target).trim().toLowerCase(),
   ];
   return fields.join('|');
 }
@@ -156,6 +164,9 @@ export function verifyApproval(record, {
   requiredContentSha256 = null,
   requestedProdScopes = null,
   requestedDurationMs = null,
+  requiredMigrationId = null,
+  requiredSqlSha256 = null,
+  requiredDbTarget = null,
   now = Date.now(),
 } = {}) {
   if (!record || typeof record !== 'object') {
@@ -223,11 +234,99 @@ export function verifyApproval(record, {
       return { ok: false, reason: 'approval_duration_exceeds_approved' };
     }
   }
+  if (requiredMigrationId !== null) {
+    if (typeof record.migration_id !== 'string' || !record.migration_id.trim()
+      || typeof requiredMigrationId !== 'string' || !requiredMigrationId.trim()
+      || requiredMigrationId.trim() !== record.migration_id.trim()) {
+      return { ok: false, reason: 'approval_migration_id_mismatch' };
+    }
+  }
+  if (requiredSqlSha256 !== null) {
+    if (!/^[0-9a-f]{64}$/i.test(String(record.sql_sha256 ?? '').trim())
+      || !/^[0-9a-f]{64}$/i.test(String(requiredSqlSha256 ?? '').trim())
+      || String(requiredSqlSha256).trim().toLowerCase() !== String(record.sql_sha256).trim().toLowerCase()) {
+      return { ok: false, reason: 'approval_sql_hash_mismatch' };
+    }
+  }
+  if (requiredDbTarget !== null) {
+    if (typeof record.db_target !== 'string' || !record.db_target.trim()
+      || typeof requiredDbTarget !== 'string' || !requiredDbTarget.trim()
+      || requiredDbTarget.trim().toLowerCase() !== record.db_target.trim().toLowerCase()) {
+      return { ok: false, reason: 'approval_db_target_mismatch' };
+    }
+  }
   return { ok: true, reason: 'approval_verified' };
+}
+
+const ESTOP_TZ_OFFSET_MIN = Object.freeze({
+  Z: 0, UTC: 0, GMT: 0, AWST: 480, WST: 480, ACST: 570, ACDT: 630, AEST: 600, AEDT: 660,
+});
+
+function parseEstopTimestampMs(value) {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value <= 0) return null;
+    if (value > 1e11) return Math.round(value);
+    if (value > 1e9) return Math.round(value * 1000);
+    return null;
+  }
+  if (typeof value !== 'string') return null;
+  let s = value.trim();
+  if (!s || s.length > 80) return null;
+  const tzNamed = /\s*(Z|UTC|GMT|AWST|WST|ACST|ACDT|AEST|AEDT)$/i.exec(s);
+  if (tzNamed) {
+    const min = ESTOP_TZ_OFFSET_MIN[tzNamed[1].toUpperCase()];
+    const sign = min < 0 ? '-' : '+';
+    const abs = Math.abs(min);
+    const hh = String(Math.floor(abs / 60)).padStart(2, '0');
+    const mm = String(abs % 60).padStart(2, '0');
+    s = `${s.slice(0, tzNamed.index).trim()}${min === 0 ? 'Z' : `${sign}${hh}:${mm}`}`;
+  }
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?)?(Z|[+-]\d{2}:?\d{2})?$/i.exec(s);
+  if (!m) return null;
+  const y = Number(m[1]); const mo = Number(m[2]); const d = Number(m[3]);
+  const hh = m[4] ? Number(m[4]) : 0; const mi = m[5] ? Number(m[5]) : 0; const ss = m[6] ? Number(m[6]) : 0;
+  const ms = m[7] ? Math.round(Number(`0.${m[7]}`) * 1000) : 0;
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 23 || mi > 59 || ss > 59) return null;
+  const check = new Date(Date.UTC(y, mo - 1, d, hh, mi, ss, ms));
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) return null;
+  let offsetMin = 480; // zone-less timestamps default to AWST (+08:00), matching protect-ward-flow.mjs
+  if (m[8]) {
+    if (m[8].toUpperCase() === 'Z') {
+      offsetMin = 0;
+    } else {
+      const sign = m[8][0] === '-' ? -1 : 1;
+      const digits = m[8].slice(1).replace(':', '');
+      const oh = Number(digits.slice(0, 2));
+      const om = Number(digits.slice(2) || '0');
+      if (oh > 14 || om > 59) return null;
+      offsetMin = sign * (oh * 60 + om);
+    }
+  }
+  const out = check.getTime() - offsetMin * 60_000;
+  return Number.isFinite(out) ? out : null;
+}
+
+/** Deterministic SHA-256 digest over the canonical estop.v2 tuple (matches protect-ward-flow.mjs). */
+export function computeEstopDigest(obj) {
+  const tuple = [
+    obj.schema_version ?? null,
+    obj.active ?? null,
+    obj.mode ?? null,
+    obj.stop_id ?? null,
+    obj.reason ?? null,
+    obj.source ?? null,
+    obj.set_by ?? null,
+    obj.created_at ?? null,
+    obj.expires_at ?? null,
+    obj.hard_max_at ?? null,
+    obj.reminder_interval_hours ?? null,
+  ];
+  return sha256Hex(JSON.stringify(tuple));
 }
 
 /**
  * Check ESTOP flag file (fail-closed if corrupt/tampered).
+ * Validates estop.v2 schema & integrity digest before honoring active=false or expiry.
  */
 export function checkEstop({ estopPath = defaultEstopPath(), now = Date.now() } = {}) {
   if (!estopPath || !existsSync(estopPath)) {
@@ -242,14 +341,45 @@ export function checkEstop({ estopPath = defaultEstopPath(), now = Date.now() } 
     } catch {
       return { blocked: true, reason: 'BLOCKED: ESTOP file corrupt or non-JSON (fail-closed)' };
     }
-    if (!data || typeof data !== 'object') {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
       return { blocked: true, reason: 'BLOCKED: ESTOP file malformed (fail-closed)' };
+    }
+    const hasV2Field = 'schema_version' in data || 'integrity' in data || 'hard_max_at' in data
+      || 'stop_id' in data || 'reminder_interval_hours' in data || 'mode' in data;
+    if (hasV2Field && data.schema_version !== 2) {
+      return { blocked: true, reason: 'BLOCKED: ESTOP v2 invalid_schema (fail-closed)' };
+    }
+    if (data.schema_version === 2) {
+      const createdMs = parseEstopTimestampMs(data.created_at);
+      const hardMaxMs = parseEstopTimestampMs(data.hard_max_at);
+      const expiryMs = data.expires_at === null || data.expires_at === undefined ? null : parseEstopTimestampMs(data.expires_at);
+      const hasValidTypes = typeof data.active === 'boolean' && createdMs !== null && hardMaxMs !== null
+        && (data.expires_at === null || data.expires_at === undefined || expiryMs !== null);
+      if (!hasValidTypes) {
+        return { blocked: true, reason: 'BLOCKED: ESTOP v2 invalid_schema (fail-closed)' };
+      }
+      const ig = data.integrity;
+      if (!ig || typeof ig !== 'object' || Array.isArray(ig) || ig.alg !== 'sha256'
+        || typeof ig.value !== 'string' || !/^[0-9a-f]{64}$/.test(ig.value)) {
+        return { blocked: true, reason: 'BLOCKED: ESTOP v2 invalid_schema (integrity missing/invalid, fail-closed)' };
+      }
+      if (!safeEqualHex(ig.value, computeEstopDigest(data))) {
+        return { blocked: true, reason: 'BLOCKED: ESTOP v2 integrity_mismatch (corrupt or tampered, fail-closed)' };
+      }
+      if (data.active === false) {
+        return { blocked: false, reason: 'estop_inactive' };
+      }
+      const effectiveExp = expiryMs !== null ? Math.min(expiryMs, hardMaxMs) : hardMaxMs;
+      if (effectiveExp <= now) {
+        return { blocked: false, reason: 'estop_expired' };
+      }
+      return { blocked: true, reason: `BLOCKED: ESTOP active (${data.reason || 'emergency stop'})` };
     }
     if (data.active === false) {
       return { blocked: false, reason: 'estop_inactive' };
     }
     if (data.expires_at) {
-      const exp = Date.parse(data.expires_at);
+      const exp = parseEstopTimestampMs(data.expires_at) ?? (typeof data.expires_at === 'string' ? Date.parse(data.expires_at) : NaN);
       if (Number.isFinite(exp) && exp <= now) {
         return { blocked: false, reason: 'estop_expired' };
       }
@@ -413,6 +543,9 @@ export function checkProdWriteWindow({
   scope,
   isMigration = false,
   migrationApproval = null,
+  migrationId = null,
+  sqlSha256 = null,
+  dbTarget = null,
   windowPath = defaultProdWindowPath(),
   logPath = defaultProdWriteLogPath(),
   actor = 'unknown',
@@ -421,11 +554,24 @@ export function checkProdWriteWindow({
   joshTelegramId,
   now = Date.now(),
 } = {}) {
+  const reqMigId = typeof migrationId === 'string' ? migrationId.trim() : '';
+  const reqSqlSha = typeof sqlSha256 === 'string' ? sqlSha256.trim().toLowerCase() : '';
+  const reqDbTarget = typeof dbTarget === 'string' ? dbTarget.trim().toLowerCase() : '';
   if (isMigration) {
+    if (!reqMigId || !/^[0-9a-f]{64}$/.test(reqSqlSha) || !reqDbTarget) {
+      return {
+        allowed: false,
+        code: 'MIGRATION_REQUIRES_EXPLICIT_OK',
+        reason: 'BLOCKED: L1.15 database migrations require explicit migration_id, 64-hex sql_sha256, and db_target bound to Josh\'s signed OK.',
+      };
+    }
     const migVer = verifyApproval(migrationApproval, {
       secretKey,
       joshTelegramId,
       requiredScope: 'db_migration',
+      requiredMigrationId: reqMigId,
+      requiredSqlSha256: reqSqlSha,
+      requiredDbTarget: reqDbTarget,
       now,
     });
     if (!migVer.ok) {
@@ -473,6 +619,7 @@ export function checkProdWriteWindow({
         scope: reqScope,
         what: String(summary).slice(0, 200),
         migration: Boolean(isMigration),
+        ...(isMigration ? { migration_id: reqMigId, sql_sha256: reqSqlSha, db_target: reqDbTarget } : {}),
       };
       appendFileSync(logPath, `${JSON.stringify(entry)}\n`, 'utf8');
     } catch (err) {
@@ -581,10 +728,16 @@ export function evaluateHardstops(request, opts = {}) {
     if (action === 'prod_write' || action === 'prod_deploy' || action === 'db_migration') {
       const taint = checkTaint({ action, tainted: request.tainted, source: request.source, provenance: request.provenance });
       if (!taint.allowed) return taint;
+      const rawInput = (request.toolInput && typeof request.toolInput === 'object' && !Array.isArray(request.toolInput))
+        ? request.toolInput
+        : ((request.args && typeof request.args === 'object' && !Array.isArray(request.args)) ? request.args : {});
       const pw = checkProdWriteWindow({
         scope: request.scope,
         isMigration: action === 'db_migration' || Boolean(request.isMigration),
         migrationApproval: request.migrationApproval,
+        migrationId: request.migrationId ?? request.migration_id ?? rawInput.migrationId ?? rawInput.migration_id ?? null,
+        sqlSha256: request.sqlSha256 ?? request.sql_sha256 ?? rawInput.sqlSha256 ?? rawInput.sql_sha256 ?? null,
+        dbTarget: request.dbTarget ?? request.db_target ?? rawInput.dbTarget ?? rawInput.db_target ?? null,
         windowPath: opts.prodWindowPath ?? defaultProdWindowPath(opts.env),
         logPath: opts.prodLogPath || defaultProdWriteLogPath(opts.env),
         actor: request.actor || 'agent',

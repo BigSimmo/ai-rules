@@ -6,14 +6,17 @@ import test from 'node:test';
 
 import {
   VITAL_ACTIONS,
+  checkEstop,
   checkGodmodeLock,
   closeProdWindow,
+  computeEstopDigest,
   evaluateHardstops,
   openProdWindow,
   signApproval,
   signGodmodeLock,
   verifyApproval,
 } from './hardstops.mjs';
+import { computeEstopDigest as computeProtectEstopDigest } from './protect-ward-flow.mjs';
 
 const SECRET = 'synthetic-test-hmac-key-not-real';
 const JOSH_TG = '999000111';
@@ -192,15 +195,32 @@ test('L1.15 prod open window: all 6 synthetic cases (a)-(f)', () => {
     assert.match(readFileSync(logPath, 'utf8'), /redeploy service/);
 
     // (f) DB migration refused inside open window without explicit per-migration OK
-    assert.equal(evaluateHardstops({ action: 'db_migration', scope: 'railway' }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+    const migSqlSha = '1'.repeat(64);
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: '001-add-index',
+      sqlSha256: migSqlSha,
+      dbTarget: 'psychsift-prod',
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
     const migOk = signApproval({
       channel: 'telegram_josh',
       sender_id: JOSH_TG,
       scope: 'db_migration',
       timestamp: '2026-12-08T01:01:00Z',
       nonce: 'mig-1',
+      migration_id: '001-add-index',
+      sql_sha256: migSqlSha,
+      db_target: 'psychsift-prod',
     }, SECRET);
-    assert.equal(evaluateHardstops({ action: 'db_migration', scope: 'railway', migrationApproval: migOk }, opts).allowed, true);
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: '001-add-index',
+      sqlSha256: migSqlSha,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: migOk,
+    }, opts).allowed, true);
 
     // (c) After 5m expiry -> refused again
     assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, { ...opts, now: BASE_NOW + 5 * 60_000 + 1 }).code, 'PROD_WINDOW_EXPIRED');
@@ -394,6 +414,204 @@ test('Codex P1 (PR #226): prod open scopes and duration are bound to the signed 
     // Exactly what Josh approved (or less) still opens.
     assert.equal(openProdWindow({ ...base, durationMs: 5 * 60_000, scopes: ['railway'] }).ok, true);
     assert.equal(openProdWindow({ ...base, durationMs: 60_000, scopes: ['Railway'] }).ok, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex P1 (PR #226): ESTOP v2 validates schema and integrity digest before trusting active=false or expiry', () => {
+  const dir = makeTmpDir();
+  try {
+    const estopPath = path.join(dir, 'ESTOP');
+    const fixtureDir = path.join(import.meta.dirname, 'fixtures', 'emergency-stop');
+
+    // Tampered checksum fixture with active: false MUST fail closed.
+    writeFileSync(estopPath, readFileSync(path.join(fixtureDir, 'tampered-checksum.json'), 'utf8'), 'utf8');
+    const tampered = checkEstop({ estopPath, now: BASE_NOW });
+    assert.equal(tampered.blocked, true);
+    assert.match(tampered.reason, /integrity_mismatch/i);
+    assert.equal(evaluateHardstops({ command: 'git status' }, { estopPath, now: BASE_NOW }).code, 'ESTOP_ACTIVE');
+
+    // Corrupt partial JSON fixture MUST fail closed.
+    writeFileSync(estopPath, readFileSync(path.join(fixtureDir, 'corrupt-estop.raw'), 'utf8'), 'utf8');
+    assert.equal(checkEstop({ estopPath, now: BASE_NOW }).blocked, true);
+    assert.equal(evaluateHardstops({ command: 'git status' }, { estopPath, now: BASE_NOW }).code, 'ESTOP_ACTIVE');
+
+    // Invalid schema variants claiming active=false or expired MUST fail closed.
+    const baseV2 = {
+      schema_version: 2,
+      active: false,
+      mode: 'until_cleared',
+      stop_id: 'estop-test-1',
+      reason: 'cleared',
+      source: 'cli',
+      set_by: 'josh:cli',
+      created_at: '2026-12-08T01:00:00+08:00',
+      expires_at: null,
+      hard_max_at: '2026-12-15T01:00:00+08:00',
+      reminder_interval_hours: 12,
+    };
+    const badVariants = [
+      [],
+      { ...baseV2 }, // missing integrity
+      { ...baseV2, schema_version: 1, integrity: { alg: 'sha256', value: '0'.repeat(64) } },
+      { ...baseV2, active: 'false', integrity: { alg: 'sha256', value: '0'.repeat(64) } },
+      { ...baseV2, created_at: 'not-a-date', integrity: { alg: 'sha256', value: '0'.repeat(64) } },
+      { ...baseV2, integrity: { alg: 'md5', value: computeEstopDigest(baseV2) } },
+      { ...baseV2, active: true, expires_at: '2020-01-01T00:00:00Z', integrity: { alg: 'sha256', value: 'f'.repeat(64) } },
+    ];
+    for (const variant of badVariants) {
+      writeFileSync(estopPath, JSON.stringify(variant), 'utf8');
+      assert.equal(checkEstop({ estopPath, now: BASE_NOW }).blocked, true, `variant must fail closed: ${JSON.stringify(variant)}`);
+    }
+
+    // Valid signed inactive v2 record is allowed.
+    const validInactive = { ...baseV2, integrity: { alg: 'sha256', value: computeEstopDigest(baseV2) } };
+    assert.equal(computeEstopDigest(baseV2), computeProtectEstopDigest(baseV2));
+    writeFileSync(estopPath, JSON.stringify(validInactive), 'utf8');
+    assert.equal(checkEstop({ estopPath, now: BASE_NOW }).blocked, false);
+    assert.equal(evaluateHardstops({ command: 'git status' }, { estopPath, now: BASE_NOW }).allowed, true);
+
+    // Valid signed expired-7d-hardmax.json fixture blocks before hard_max_at and clears after.
+    const hardmaxRaw = readFileSync(path.join(fixtureDir, 'expired-7d-hardmax.json'), 'utf8');
+    const hardmaxObj = JSON.parse(hardmaxRaw);
+    assert.equal(computeEstopDigest(hardmaxObj), hardmaxObj.integrity.value);
+    assert.equal(computeEstopDigest(hardmaxObj), computeProtectEstopDigest(hardmaxObj));
+    writeFileSync(estopPath, hardmaxRaw, 'utf8');
+    const beforeHardMax = Date.parse('2026-12-08T04:00:00+08:00');
+    const afterHardMax = Date.parse('2026-12-15T03:31:00+08:00');
+    assert.equal(checkEstop({ estopPath, now: beforeHardMax }).blocked, true);
+    assert.equal(checkEstop({ estopPath, now: afterHardMax }).blocked, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex P1 (PR #226): db_migration approval is bound to migration_id, sql_sha256, and db_target', () => {
+  const dir = makeTmpDir();
+  try {
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const logPath = path.join(dir, 'prod-writes.jsonl');
+    const opts = {
+      estopPath: path.join(dir, 'ESTOP'),
+      prodWindowPath: windowPath,
+      prodLogPath: logPath,
+      secretKey: SECRET,
+      joshTelegramId: JOSH_TG,
+      env: {},
+      now: BASE_NOW,
+    };
+    const openApproval = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'open-mig-bind',
+      prod_scopes: ['railway'],
+      max_duration_ms: 10 * 60_000,
+    }, SECRET);
+    assert.equal(openProdWindow({ windowPath, durationMs: 10 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW }).ok, true);
+
+    const shaA = 'a'.repeat(64);
+    const shaB = 'b'.repeat(64);
+    const migApproval = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'db_migration',
+      timestamp: '2026-12-08T01:01:00Z',
+      nonce: 'mig-bind-1',
+      migration_id: 'add-index',
+      sql_sha256: shaA,
+      db_target: 'psychsift-prod',
+    }, SECRET);
+
+    // Exact match passes (both camelCase and snake_case toolInput, case-insensitive db_target).
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'add-index',
+      sqlSha256: shaA,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: migApproval,
+    }, opts).allowed, true);
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      toolInput: { migration_id: 'add-index', sql_sha256: shaA.toUpperCase(), db_target: 'PsychSift-Prod' },
+      migrationApproval: migApproval,
+    }, opts).allowed, true);
+
+    // Exact Codex repro: add-index approval MUST refuse drop-patients.
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'drop-patients',
+      sqlSha256: shaA,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: migApproval,
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+
+    // Different sql_sha256 or db_target MUST refuse.
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'add-index',
+      sqlSha256: shaB,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: migApproval,
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'add-index',
+      sqlSha256: shaA,
+      dbTarget: 'staging-db',
+      migrationApproval: migApproval,
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+
+    // Missing request fields MUST fail closed.
+    for (const badReq of [
+      { sqlSha256: shaA, dbTarget: 'psychsift-prod' },
+      { migrationId: 'add-index', dbTarget: 'psychsift-prod' },
+      { migrationId: 'add-index', sqlSha256: shaA },
+      { migrationId: 'add-index', sqlSha256: 'not-a-sha', dbTarget: 'psychsift-prod' },
+    ]) {
+      assert.equal(evaluateHardstops({ action: 'db_migration', scope: 'railway', migrationApproval: migApproval, ...badReq }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+    }
+
+    // Unbound approval (lacks migration_id/sql_sha256/db_target) MUST fail closed.
+    const unbound = signApproval({
+      channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'db_migration', timestamp: '2026-12-08T01:01:00Z', nonce: 'mig-unbound',
+    }, SECRET);
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'add-index',
+      sqlSha256: shaA,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: unbound,
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+
+    // Post-signing tampering on approval MUST fail closed.
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'drop-patients',
+      sqlSha256: shaA,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: { ...migApproval, migration_id: 'drop-patients' },
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+
+    // prod_write with isMigration: true also enforces binding.
+    assert.equal(evaluateHardstops({
+      action: 'prod_write',
+      scope: 'railway',
+      isMigration: true,
+      migrationId: 'drop-patients',
+      sqlSha256: shaA,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: migApproval,
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

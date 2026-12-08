@@ -19,11 +19,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import os
 import pathlib
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 AGENT_ENV_MARKERS = (
     "CLAUDECODE", "CODEX_CI", "CODEX_SANDBOX", "ANTIGRAVITY_AGENT",
@@ -165,29 +166,37 @@ def _bound_duration_ms(value) -> str:
     return str(int(n))
 
 
+def _str_field(value) -> str:
+    return "" if value is None else str(value)
+
+
 def canonical_approval_payload(record: dict) -> str:
-    """Canonical signed payload (v2).
+    """Canonical signed payload (v3).
 
     Authenticates every field the verifier later trusts: expiry, the approved R52
-    draft ID and content hash, and the approved prod-open targets and maximum
-    duration (Codex P1 review, PR #226). Mirrors hardstops.mjs byte for byte.
+    draft ID and content hash, the approved prod-open targets and maximum
+    duration, and per-migration binding fields (migration_id, sql_sha256,
+    db_target) (Codex P1, PR #226). Mirrors hardstops.mjs byte for byte.
     """
     relayed = bool(record.get("relayed"))
     return "|".join([
-        "v2",
-        str(record.get("channel") or ""),
-        str(record.get("sender_id") or ""),
+        "v3",
+        _str_field(record.get("channel")),
+        _str_field(record.get("sender_id")),
         ",".join(_split_scope_list(record.get("scope"))),
-        str(record.get("timestamp") or ""),
-        str(record.get("nonce") or ""),
-        str(record.get("expires_at") or ""),
+        _str_field(record.get("timestamp")),
+        _str_field(record.get("nonce")),
+        _str_field(record.get("expires_at")),
         "relayed" if relayed else "direct",
-        _sha256_hex(str(record.get("verbatim_quote") or "")) if relayed else "",
-        str(record.get("source") or "") if relayed else "",
-        str(record.get("draft_id") or ""),
-        str(record.get("content_sha256") or "").lower(),
+        _sha256_hex(_str_field(record.get("verbatim_quote"))) if relayed else "",
+        _str_field(record.get("source")) if relayed else "",
+        _str_field(record.get("draft_id")),
+        _str_field(record.get("content_sha256")).lower(),
         ",".join(_normalized_bound_scopes(record.get("prod_scopes"))),
         _bound_duration_ms(record.get("max_duration_ms")),
+        _str_field(record.get("migration_id")).strip(),
+        _str_field(record.get("sql_sha256")).strip().lower(),
+        _str_field(record.get("db_target")).strip().lower(),
     ])
 
 
@@ -209,6 +218,9 @@ def verify_approval(
     required_content_sha256: str | None = None,
     requested_prod_scopes: list[str] | tuple[str, ...] | None = None,
     requested_duration_ms: int | float | None = None,
+    required_migration_id: str | None = None,
+    required_sql_sha256: str | None = None,
+    required_db_target: str | None = None,
     now_ms: int | None = None,
 ) -> dict:
     now = _now_ms() if now_ms is None else now_ms
@@ -258,7 +270,116 @@ def verify_approval(
         wanted_ms = requested_duration_ms if isinstance(requested_duration_ms, (int, float)) and not isinstance(requested_duration_ms, bool) else None
         if approved_max is None or approved_max != int(approved_max) or approved_max <= 0 or wanted_ms is None or wanted_ms > approved_max:
             return {"ok": False, "reason": "approval_duration_exceeds_approved"}
+    if required_migration_id is not None:
+        rec_mig = record.get("migration_id")
+        if (
+            not isinstance(rec_mig, str)
+            or not rec_mig.strip()
+            or not isinstance(required_migration_id, str)
+            or not required_migration_id.strip()
+            or required_migration_id.strip() != rec_mig.strip()
+        ):
+            return {"ok": False, "reason": "approval_migration_id_mismatch"}
+    if required_sql_sha256 is not None:
+        rec_sql_sha = _str_field(record.get("sql_sha256")).strip()
+        req_sql_sha = _str_field(required_sql_sha256).strip()
+        if not _SHA256_HEX_RE.match(rec_sql_sha) or not _SHA256_HEX_RE.match(req_sql_sha) or req_sql_sha.lower() != rec_sql_sha.lower():
+            return {"ok": False, "reason": "approval_sql_hash_mismatch"}
+    if required_db_target is not None:
+        rec_target = record.get("db_target")
+        if (
+            not isinstance(rec_target, str)
+            or not rec_target.strip()
+            or not isinstance(required_db_target, str)
+            or not required_db_target.strip()
+            or required_db_target.strip().lower() != rec_target.strip().lower()
+        ):
+            return {"ok": False, "reason": "approval_db_target_mismatch"}
     return {"ok": True, "reason": "approval_verified"}
+
+
+_ESTOP_TZ_OFFSET_MIN = {
+    "Z": 0, "UTC": 0, "GMT": 0,
+    "AWST": 480, "WST": 480,
+    "ACST": 570, "ACDT": 630,
+    "AEST": 600, "AEDT": 660,
+}
+_ESTOP_TS_RE = re.compile(
+    r"^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?)?(Z|[+-]\d{2}:?\d{2})?$",
+    re.I,
+)
+_ESTOP_DIGEST_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _parse_estop_timestamp_ms(value) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        if not math.isfinite(value) or value <= 0:
+            return None
+        if value > 1e11:
+            return round(value)
+        if value > 1e9:
+            return round(value * 1000)
+        return None
+    if not isinstance(value, str):
+        return None
+    s = value.strip()
+    if not s or len(s) > 80:
+        return None
+    tz_named = re.search(r"\s*(Z|UTC|GMT|AWST|WST|ACST|ACDT|AEST|AEDT)$", s, re.I)
+    if tz_named:
+        mins = _ESTOP_TZ_OFFSET_MIN[tz_named.group(1).upper()]
+        sign = "-" if mins < 0 else "+"
+        abs_m = abs(mins)
+        hh_s = f"{abs_m // 60:02d}"
+        mm_s = f"{abs_m % 60:02d}"
+        s = s[:tz_named.start()].strip() + ("Z" if mins == 0 else f"{sign}{hh_s}:{mm_s}")
+    m = _ESTOP_TS_RE.match(s)
+    if not m:
+        return None
+    y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    hh = int(m.group(4)) if m.group(4) else 0
+    mi = int(m.group(5)) if m.group(5) else 0
+    ss = int(m.group(6)) if m.group(6) else 0
+    frac = m.group(7) or ""
+    ms = int(frac.ljust(3, "0")[:3]) + (1 if len(frac) > 3 and int(frac[3]) >= 5 else 0)
+    offset_min = 480  # zone-less timestamps default to AWST (+08:00), matching protect-ward-flow.mjs
+    if m.group(8):
+        tz_str = m.group(8)
+        if tz_str.upper() == "Z":
+            offset_min = 0
+        else:
+            sign = -1 if tz_str[0] == "-" else 1
+            digits = tz_str[1:].replace(":", "")
+            oh, om = int(digits[:2]), int(digits[2:] or "0")
+            if oh > 14 or om > 59:
+                return None
+            offset_min = sign * (oh * 60 + om)
+    try:
+        dt = datetime(y, mo, d, hh, mi, ss, tzinfo=timezone(timedelta(minutes=offset_min)))
+    except ValueError:
+        return None
+    return int(dt.timestamp() * 1000) + ms
+
+
+def compute_estop_digest(obj: dict) -> str:
+    """Deterministic SHA-256 digest over the canonical estop.v2 tuple (matches protect-ward-flow.mjs)."""
+    tuple_payload = [
+        obj.get("schema_version"),
+        obj.get("active"),
+        obj.get("mode"),
+        obj.get("stop_id"),
+        obj.get("reason"),
+        obj.get("source"),
+        obj.get("set_by"),
+        obj.get("created_at"),
+        obj.get("expires_at"),
+        obj.get("hard_max_at"),
+        obj.get("reminder_interval_hours"),
+    ]
+    encoded = json.dumps(tuple_payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def check_estop(estop_path: pathlib.Path | str | None = None, now_ms: int | None = None) -> dict:
@@ -273,9 +394,47 @@ def check_estop(estop_path: pathlib.Path | str | None = None, now_ms: int | None
         data = json.loads(raw)
         if not isinstance(data, dict):
             return {"blocked": True, "reason": "BLOCKED: ESTOP file malformed (fail-closed)"}
+        has_v2_field = any(
+            k in data for k in ("schema_version", "integrity", "hard_max_at", "stop_id", "reminder_interval_hours", "mode")
+        )
+        sv = data.get("schema_version")
+        sv_is_2 = isinstance(sv, int) and not isinstance(sv, bool) and sv == 2
+        if has_v2_field and not sv_is_2:
+            return {"blocked": True, "reason": "BLOCKED: ESTOP v2 invalid_schema (fail-closed)"}
+        if sv_is_2:
+            created_ms = _parse_estop_timestamp_ms(data.get("created_at"))
+            hard_max_ms = _parse_estop_timestamp_ms(data.get("hard_max_at"))
+            exp_raw = data.get("expires_at")
+            expiry_ms = None if exp_raw is None else _parse_estop_timestamp_ms(exp_raw)
+            has_valid_types = (
+                isinstance(data.get("active"), bool)
+                and created_ms is not None
+                and hard_max_ms is not None
+                and (exp_raw is None or expiry_ms is not None)
+            )
+            if not has_valid_types:
+                return {"blocked": True, "reason": "BLOCKED: ESTOP v2 invalid_schema (fail-closed)"}
+            ig = data.get("integrity")
+            if (
+                not isinstance(ig, dict)
+                or ig.get("alg") != "sha256"
+                or not isinstance(ig.get("value"), str)
+                or not _ESTOP_DIGEST_HEX_RE.match(ig["value"])
+            ):
+                return {"blocked": True, "reason": "BLOCKED: ESTOP v2 invalid_schema (integrity missing/invalid, fail-closed)"}
+            if not hmac.compare_digest(ig["value"], compute_estop_digest(data)):
+                return {"blocked": True, "reason": "BLOCKED: ESTOP v2 integrity_mismatch (corrupt or tampered, fail-closed)"}
+            if data.get("active") is False:
+                return {"blocked": False, "reason": "estop_inactive"}
+            effective_exp = min(expiry_ms, hard_max_ms) if expiry_ms is not None else hard_max_ms
+            if effective_exp <= now:
+                return {"blocked": False, "reason": "estop_expired"}
+            return {"blocked": True, "reason": f"BLOCKED: ESTOP active ({data.get('reason') or 'emergency stop'})"}
         if data.get("active") is False:
             return {"blocked": False, "reason": "estop_inactive"}
-        exp_ms = _parse_iso_ms(data.get("expires_at"))
+        exp_ms = _parse_estop_timestamp_ms(data.get("expires_at"))
+        if exp_ms is None and isinstance(data.get("expires_at"), str):
+            exp_ms = _parse_iso_ms(data.get("expires_at"))
         if exp_ms is not None and exp_ms <= now:
             return {"blocked": False, "reason": "estop_expired"}
         return {"blocked": True, "reason": f"BLOCKED: ESTOP active ({data.get('reason') or 'emergency stop'})"}
@@ -435,6 +594,9 @@ def check_prod_write_window(
     scope: str | None,
     is_migration: bool = False,
     migration_approval: dict | None = None,
+    migration_id: str | None = None,
+    sql_sha256: str | None = None,
+    db_target: str | None = None,
     window_path: pathlib.Path | str | None = None,
     log_path: pathlib.Path | str | None = None,
     actor: str = "unknown",
@@ -444,12 +606,24 @@ def check_prod_write_window(
     now_ms: int | None = None,
 ) -> dict:
     now = _now_ms() if now_ms is None else now_ms
+    req_mig_id = migration_id.strip() if isinstance(migration_id, str) else ""
+    req_sql_sha = sql_sha256.strip().lower() if isinstance(sql_sha256, str) else ""
+    req_db_target = db_target.strip().lower() if isinstance(db_target, str) else ""
     if is_migration:
+        if not req_mig_id or not _SHA256_HEX_RE.match(req_sql_sha) or not req_db_target:
+            return {
+                "allowed": False,
+                "code": "MIGRATION_REQUIRES_EXPLICIT_OK",
+                "reason": "BLOCKED: L1.15 database migrations require explicit migration_id, 64-hex sql_sha256, and db_target bound to Josh's signed OK.",
+            }
         mig_ver = verify_approval(
             migration_approval,
             secret_key=secret_key,
             josh_telegram_id=josh_telegram_id,
             required_scope="db_migration",
+            required_migration_id=req_mig_id,
+            required_sql_sha256=req_sql_sha,
+            required_db_target=req_db_target,
             now_ms=now,
         )
         if not mig_ver["ok"]:
@@ -490,6 +664,10 @@ def check_prod_write_window(
                 "what": str(summary)[:200],
                 "migration": bool(is_migration),
             }
+            if is_migration:
+                entry["migration_id"] = req_mig_id
+                entry["sql_sha256"] = req_sql_sha
+                entry["db_target"] = req_db_target
             with lp.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(entry) + "\n")
         except Exception as exc:
@@ -583,10 +761,31 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             taint = check_taint(action, tainted=bool(request.get("tainted")), source=request.get("source"), provenance=request.get("provenance"))
             if not taint["allowed"]:
                 return taint
+            raw_input = request.get("toolInput") if isinstance(request.get("toolInput"), dict) else (
+                request.get("args") if isinstance(request.get("args"), dict) else {}
+            )
+            mig_id = request.get("migrationId") if request.get("migrationId") is not None else (
+                request.get("migration_id") if request.get("migration_id") is not None else (
+                    raw_input.get("migrationId") if raw_input.get("migrationId") is not None else raw_input.get("migration_id")
+                )
+            )
+            sql_sha = request.get("sqlSha256") if request.get("sqlSha256") is not None else (
+                request.get("sql_sha256") if request.get("sql_sha256") is not None else (
+                    raw_input.get("sqlSha256") if raw_input.get("sqlSha256") is not None else raw_input.get("sql_sha256")
+                )
+            )
+            db_tgt = request.get("dbTarget") if request.get("dbTarget") is not None else (
+                request.get("db_target") if request.get("db_target") is not None else (
+                    raw_input.get("dbTarget") if raw_input.get("dbTarget") is not None else raw_input.get("db_target")
+                )
+            )
             pw = check_prod_write_window(
                 scope=request.get("scope"),
                 is_migration=(action == "db_migration" or bool(request.get("isMigration"))),
                 migration_approval=request.get("migrationApproval"),
+                migration_id=mig_id,
+                sql_sha256=sql_sha,
+                db_target=db_tgt,
                 window_path=cfg.get("prod_window_path") or default_prod_window_path(cfg.get("env")),
                 log_path=cfg.get("prod_log_path") or default_prod_write_log_path(cfg.get("env")),
                 actor=str(request.get("actor") or "agent"),

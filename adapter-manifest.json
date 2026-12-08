@@ -584,7 +584,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
-      "sha256": "4af0051d7172998f1cbc62e9dd001c5b67e576b1275da91f4acf40394a0be75e"
+      "sha256": "1d6adaaba6c6ea0b1645604017a79f7459c74d60d37fbadb7df267a658207f09"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",
@@ -1478,22 +1478,10 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-08T02:19:03Z",
-    "reviewed": "PR #226 L7 phaseB polish: WA Health strictly Draft-Only in core.md/global-rules.md, tightened hardstops, wired hardstops/supermemory tests into root-budget.yml; public projection unchanged",
+    "utc": "2026-12-08T04:13:37Z",
+    "reviewed": "PR #226 Codex P1 fixes: ESTOP v2 integrity digest + db_migration payload v3 binding in HOOKS.md",
     "recorded_changes": [
-      "source_master.sha256: 8c67bca68a5a -> 85f02ea6282e",
-      "source_master.core_sha256: 2385427170c7 -> f311b5040b29",
-      "source_master.detail_sha256: 17421f5df570 -> 414cd77e86b3",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 8c67bca68a5a -> 85f02ea6282e",
-      "C:\\Users\\joshs\\ai-rules\\core.md: 2385427170c7 -> f311b5040b29",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 17421f5df570 -> 414cd77e86b3",
-      "C:\\Users\\joshs\\ai-rules\\daily-rules-check.ps1: 9a465b42dc17 -> 49d1328850a0",
-      "C:\\Users\\joshs\\ai-rules\\test-daily-rules-check.ps1: 4202cec77697 -> b3c052282b3c",
-      "C:/Users/joshs/ai-rules/copy-manual-rules.ps1: a04cb7d7e0ab -> 589729283f44",
-      "C:\\Users\\joshs\\ai-rules\\HOOKS.md: 6e55dfd3c66c -> df58d3800b76",
-      "C:/Users/joshs/ai-rules/curated-supermemory-saving.md: 75cdfca2f01a -> 4c1c3aded218",
-      "C:\\Users\\joshs\\ai-rules\\.github\\workflows\\root-budget.yml: a5af286d122b -> eea4de6c931d",
-      "public_projection.reviewed_private_sections: {'core': '23 -> {'core': 'f3"
+      "C:\\Users\\joshs\\ai-rules\\HOOKS.md: 4af0051d7172 -> 1d6adaaba6c6"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
