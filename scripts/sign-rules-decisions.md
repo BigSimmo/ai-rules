@@ -1,3 +1,8 @@
+> **RETIRED (Josh, 9 Dec 2026: "I don't want a signature").** The `rules-approval` signed-tag gate is gone: its
+> workflow is removed and it is no longer a required status check on `main`. No signed `rules-decision/*` tag is
+> needed to merge an ai-rules pull request, and the signing scripts exit without doing anything. The text below is
+> kept for history only.
+
 # Signing rules-approval decisions in one sitting
 
 `rules-approval` passes a pull request that changes rule text or a hard-line guard only when Josh's

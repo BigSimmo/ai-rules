@@ -1,3 +1,4 @@
+# RETIRED (Josh, 9 Dec 2026): the signed rules-approval tag is no longer required to merge. Kept for history only.
 # Josh's rules-approval signing keys (allowed_signers format, read by check-rules-approval.py on the base branch).
 # One line per key:  josh-rules-approval namespaces="git" ssh-ed25519 AAAA... comment
 # Public keys only. Changing this file is itself a hard-line guard change that needs Josh's approval.

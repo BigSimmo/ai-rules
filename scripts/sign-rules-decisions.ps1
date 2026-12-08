@@ -44,6 +44,9 @@ param(
     [string]$RepoPath = 'C:\Users\joshs\ai-rules'
 )
 $ErrorActionPreference = 'Continue'  # native-command exit codes are checked explicitly (PS 5.1 safe)
+
+Write-Host 'RETIRED (Josh, 9 Dec 2026: "I don''t want a signature"): the signed rules-approval tag is no longer required to merge ai-rules pull requests. This script does nothing.' -ForegroundColor Yellow
+exit 0
 $Principal = 'josh-rules-approval'
 $CheckName = 'rules-approval'
 # Accept -Pr 205,208 from both -Command and -File (where the list arrives as one string).

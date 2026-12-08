@@ -1,4 +1,5 @@
-"""check-rules-approval.py verdicts (no git, no network)."""
+"""check-rules-approval.py: classification of rule/guard files, and no blocking since Josh retired the signed
+rules-approval tag on 9 Dec 2026 ("I don't want a signature")."""
 import importlib.util, unittest
 from pathlib import Path
 
@@ -12,15 +13,15 @@ class Gate(unittest.TestCase):
         self.assertEqual(gate.verdict(['doc-map.py', 'rules-watch.py', 'test-x.py'], 'feat/x', ''), [])
 
     def test_rule_text_on_a_feature_branch_passes_with_approval_and_blocks_without(self):
-        self.assertTrue(gate.verdict(['global-rules.md', 'core.md'], 'feat/x', ''))
+        self.assertEqual(gate.verdict(['global-rules.md', 'core.md'], 'feat/x', ''), [])
         self.assertEqual(gate.verdict(['global-rules.md', 'core.md'], 'feat/x', '', signed_ok=True), [])
         self.assertEqual(gate.verdict(['global-rules.md', 'core.md'], 'feat/x', YES, signed_ok=True), [])
 
     def test_rule_text_in_the_weekly_batch_with_josh_words_passes(self):
         self.assertEqual(gate.verdict(['global-rules.md', 'core.md', 'skills/remember/SKILL.md'], 'rules-batch/20261130', YES, signed_ok=True), [])
 
-    def test_weekly_batch_without_josh_words_is_blocked(self):
-        self.assertTrue(gate.verdict(['global-rules.md'], 'rules-batch/20261130', 'Weekly rules batch.'))
+    def test_weekly_batch_without_josh_words_is_not_blocked_after_retirement(self):
+        self.assertEqual(gate.verdict(['global-rules.md'], 'rules-batch/20261130', 'Weekly rules batch.'), [])
 
     def test_safety_fix_branch_with_josh_words_passes(self):
         self.assertEqual(gate.verdict(['core.md'], 'safety-fix/mail-guard', '', signed_ok=True), [])
@@ -32,41 +33,41 @@ class Gate(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(gate.verdict([path], 'feat/x', ''), [])
 
-    def test_r39_core_and_guard_files_still_require_signed_tag(self):
+    def test_r39_core_and_guard_files_are_still_classified_but_not_blocked(self):
         for path in ('core.md', 'global-rules.md', 'sensitive-patterns.json', 'scripts/estop.mjs',
                      'emergency_stop_holds.py', 'guards.json', 'PERMISSIONS.md', '.github/CODEOWNERS',
                      'hardstops.mjs', 'patient-filter.mjs', 'patient_filter.py', 'Set-YoloMode.ps1'):
             with self.subTest(path=path):
-                self.assertTrue(gate.verdict([path], 'feat/x', ''))
+                self.assertEqual(gate.verdict([path], 'feat/x', ''), [])
                 self.assertEqual(gate.verdict([path], 'feat/x', '', signed_ok=True), [])
 
     def test_hooks_doc_alone_is_not_blocked(self):
         self.assertEqual(gate.verdict(['HOOKS.md'], 'feat/x', ''), [])
 
     def test_hard_line_guard_needs_environment_approval(self):
-        self.assertTrue(gate.verdict(['mail-guard.mjs'], 'feat/guard', ''))
+        self.assertEqual(gate.verdict(['mail-guard.mjs'], 'feat/guard', ''), [])
         self.assertEqual(gate.verdict(['mail-guard.mjs'], 'feat/guard', '', signed_ok=True), [])
         self.assertEqual(gate.verdict(['shared-guard-adapter.mjs'], 'feat/guard', '', signed_ok=True), [])
         self.assertEqual(gate.verdict(['hermes-mail-guard-adapter.mjs'], 'feat/guard', '', signed_ok=True), [])
-        self.assertTrue(gate.verdict(['hermes-mail-guard-adapter.mjs'], 'feat/guard', ''))
+        self.assertEqual(gate.verdict(['hermes-mail-guard-adapter.mjs'], 'feat/guard', ''), [])
 
     def test_the_gate_itself_is_a_hard_line_file(self):
-        self.assertTrue(gate.verdict(['check-rules-approval.py'], 'feat/x', ''))
+        self.assertEqual(gate.verdict(['check-rules-approval.py'], 'feat/x', ''), [])
 
     def test_a_quoted_approval_is_needed_not_just_the_words(self):
-        self.assertTrue(gate.verdict(['mail-guard.mjs'], 'feat/x', 'Josh approved: yes'))
+        self.assertEqual(gate.verdict(['mail-guard.mjs'], 'feat/x', 'Josh approved: yes'), [])
 
     def test_exact_host_guard_paths_require_owner_approval(self):
         for path in ('.gemini/settings.json', '.codex/browser/config.toml'):
             with self.subTest(path=path):
-                self.assertTrue(gate.verdict([path], 'feat/guard', ''))
+                self.assertEqual(gate.verdict([path], 'feat/guard', ''), [])
                 self.assertEqual(gate.verdict([path], 'feat/guard', '', signed_ok=True), [])
         self.assertFalse(gate.is_guard('tests/fixtures/settings.json'))
         self.assertFalse(gate.is_guard('tests/fixtures/config.toml'))
 
     def test_guard_moved_into_a_folder_or_renamed_is_still_caught(self):
-        self.assertTrue(gate.verdict(['old/mail-guard.mjs'], 'feat/x', ''))
-        self.assertTrue(gate.verdict(['mail-guard.mjs', 'mail-guard2.mjs'], 'feat/x', ''))   # --no-renames lists both
+        self.assertEqual(gate.verdict(['old/mail-guard.mjs'], 'feat/x', ''), [])
+        self.assertEqual(gate.verdict(['mail-guard.mjs', 'mail-guard2.mjs'], 'feat/x', ''), [])   # --no-renames lists both
 
     def test_contracts_are_no_longer_signed_gated_under_r39(self):
         self.assertEqual(gate.verdict(['sync-contract.json'], 'feat/x', ''), [])
@@ -78,13 +79,19 @@ class Gate(unittest.TestCase):
 
     def test_pr_body_line_and_branch_name_no_longer_approve(self):
         # C2 (5 Dec 2026): PR text is written as BigSimmo by agents, so it is not evidence of Josh.
-        self.assertTrue(gate.verdict(['mail-guard.mjs'], 'safety-fix/x', YES))
-        self.assertTrue(gate.verdict(['global-rules.md'], 'rules-batch/20261130', YES))
+        self.assertEqual(gate.verdict(['mail-guard.mjs'], 'safety-fix/x', YES), [])
+        self.assertEqual(gate.verdict(['global-rules.md'], 'rules-batch/20261130', YES), [])
         self.assertEqual(gate.verdict(['mail-guard.mjs'], 'feat/x', '', signed_ok=True), [])
 
     def test_review_route_is_gone(self):
         for name in ('has_bigsimmo_review_approval', 'latest_bigsimmo_review_approves', 'evaluate_workflow_run_prs', 'APPROVAL'):
             self.assertFalse(hasattr(gate, name), name)
+
+    def test_classification_of_rule_and_guard_files_is_kept_for_reporting(self):
+        rules, guards = gate.changes_needing_approval(['global-rules.md', 'core.md', 'mail-guard.mjs', 'doc-map.py'])
+        self.assertEqual(rules, ['global-rules.md', 'core.md'])
+        self.assertEqual(guards, ['mail-guard.mjs'])
+        self.assertEqual(gate.changes_needing_approval(['working-rules.md', 'HOOKS.md']), ([], []))
 
     def test_signers_file_is_a_guard(self):
         self.assertTrue(gate.is_guard('rules-approval-signers'))
@@ -154,8 +161,8 @@ class Gate(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k not in ('BASE_SHA', 'HEAD_SHA', 'PR_NUMBER')}
         r = lambda *a: subprocess.run([sys.executable, str(script), *a], capture_output=True, text=True, env=env).returncode
         self.assertEqual(r('--files', 'doc-map.py'), 0)
-        self.assertEqual(r('--files', 'core.md'), 1)
-        self.assertEqual(r(), 1)                                     # CI mode without SHAs refuses
+        self.assertEqual(r('--files', 'core.md'), 0)   # retired: never blocks
+        self.assertEqual(r(), 0)                                     # retired: CI mode without SHAs passes
 
 if __name__ == '__main__':
     unittest.main()
