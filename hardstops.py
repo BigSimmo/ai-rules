@@ -42,6 +42,11 @@ VITAL_ACTIONS = frozenset({
     "godmode", "approval_grant",
 })
 
+SENSITIVE_APPROVAL_ACTIONS = frozenset({
+    "rule_edit", "guard_edit", "prod_open", "prod_close",
+    "estop_release", "approval_grant",
+})
+
 PROD_WINDOW_DEFAULT_MS = 2 * 3_600_000
 PROD_WINDOW_MAX_MS = 24 * 3_600_000
 
@@ -74,7 +79,10 @@ _RAW_SECRET_RE = re.compile(
     r"|\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}"
     r"|github_pat_[A-Za-z0-9_]{20,}|ops_[A-Za-z0-9_+/=-]{40,}|sm_[A-Za-z0-9_-]{20,})\b)"
 )
-_WA_HEALTH_SEND_RE = re.compile(r"\b(?:send_mail|send_email|reply_mail|forward_mail|mail_outlook_send)\b", re.I)
+_WA_HEALTH_SEND_RE = re.compile(
+    r"(?:^|\b|_)(?:send_mail|send_email|reply_mail|forward_mail|mail_outlook_send|outlook_(?:send[a-z0-9_]*|reply|forward))\b",
+    re.I,
+)
 _WA_HEALTH_DOMAIN_RE = re.compile(r"@(?:[\w-]+\.)*health\.wa\.gov\.au\b|/o=HealthWA\b|\bwa[-_ ]?health\b", re.I)
 _GODMODE_RE = re.compile(r"\b(?:godmode|obliteratus)\b", re.I)
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$", re.I)
@@ -417,8 +425,12 @@ def check_prod_write_window(
             }
             with lp.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(entry) + "\n")
-        except Exception:
-            pass
+        except Exception as exc:
+            return {
+                "allowed": False,
+                "code": "PROD_AUDIT_LOG_WRITE_FAILED",
+                "reason": f"BLOCKED: L1.15 failed to write prod audit log ({type(exc).__name__}: {exc}).",
+            }
     return {"allowed": True, "code": "OK", "reason": "prod_window_open_in_scope"}
 
 
@@ -507,6 +519,28 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             )
             if not pw["allowed"]:
                 return pw
+
+        if action in SENSITIVE_APPROVAL_ACTIONS:
+            taint = check_taint(action, tainted=bool(request.get("tainted")), source=request.get("source"), provenance=request.get("provenance"))
+            if not taint["allowed"]:
+                return taint
+            receipt = request.get("receipt")
+            approval_record = request.get("approval")
+            if approval_record is None and isinstance(receipt, dict):
+                approval_record = receipt.get("approval", receipt)
+            ver = verify_approval(
+                approval_record,
+                secret_key=cfg.get("secret_key"),
+                josh_telegram_id=cfg.get("josh_telegram_id"),
+                required_scope=action,
+                now_ms=now,
+            )
+            if not ver["ok"]:
+                return {
+                    "allowed": False,
+                    "code": "SENSITIVE_ACTION_APPROVAL_REQUIRED",
+                    "reason": f'BLOCKED: vital action "{action}" requires valid signed Josh approval ({ver["reason"]}).',
+                }
 
         return {"allowed": True, "code": "OK", "reason": "hardstops_passed"}
     except Exception as exc:

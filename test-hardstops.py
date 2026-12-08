@@ -26,6 +26,30 @@ class HardstopsTests(unittest.TestCase):
                 )["code"],
                 "WA_HEALTH_SEND_BLOCKED",
             )
+            for tool_name in (
+                "outlook_send",
+                "outlook_send_mail",
+                "outlook_send_draft",
+                "outlook_reply",
+                "outlook_forward",
+                "mcp__outlook_local__outlook_send_draft",
+                "mcp__outlook-local__outlook_reply",
+                "mcp__outlook-local__outlook_forward",
+            ):
+                with self.subTest(tool_name=tool_name):
+                    self.assertEqual(
+                        hardstops.evaluate_hardstops(
+                            {"toolName": tool_name, "toolInput": {"mailbox": "wa_health", "to": "a@health.wa.gov.au"}},
+                            opts,
+                        )["code"],
+                        "WA_HEALTH_SEND_BLOCKED",
+                    )
+            self.assertTrue(
+                hardstops.evaluate_hardstops(
+                    {"toolName": "mcp__outlook_local__outlook_draft", "toolInput": {"mailbox": "wa_health", "body": "draft"}},
+                    opts,
+                )["allowed"]
+            )
             estop.write_text('{"active": true, "reason": "drill"}', encoding="utf-8")
             self.assertEqual(hardstops.evaluate_hardstops({"command": "git status"}, opts)["code"], "ESTOP_ACTIVE")
 
@@ -152,6 +176,92 @@ class HardstopsTests(unittest.TestCase):
             self.assertEqual(hardstops.close_prod_window(window_path=win_path, env={"CODEX_CI": "1"})["code"], "AGENT_PROD_CLOSE_DENIED")
             self.assertTrue(hardstops.close_prod_window(window_path=win_path, env=clean_env)["ok"])
             self.assertEqual(hardstops.evaluate_hardstops({"action": "prod_write", "scope": "railway"}, opts)["code"], "PROD_WINDOW_CLOSED")
+
+    def test_sensitive_actions_fail_closed_without_signed_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            opts = {
+                "estop_path": pathlib.Path(tmp) / "ESTOP",
+                "secret_key": SECRET,
+                "josh_telegram_id": JOSH_TG,
+                "now_ms": BASE_NOW,
+            }
+            for action in hardstops.VITAL_ACTIONS:
+                with self.subTest(vital_action=action):
+                    self.assertFalse(hardstops.evaluate_hardstops({"action": action}, opts)["allowed"])
+
+            for action in ("rule_edit", "guard_edit", "prod_open", "prod_close", "estop_release", "approval_grant"):
+                with self.subTest(action=action):
+                    self.assertEqual(
+                        hardstops.evaluate_hardstops({"action": action}, opts)["code"],
+                        "SENSITIVE_ACTION_APPROVAL_REQUIRED",
+                    )
+                    wrong_scope = hardstops.sign_approval(
+                        {
+                            "channel": "telegram_josh",
+                            "sender_id": JOSH_TG,
+                            "scope": "other_scope",
+                            "timestamp": "2026-12-08T01:00:00Z",
+                            "nonce": f"bad-{action}",
+                        },
+                        SECRET,
+                    )
+                    self.assertEqual(
+                        hardstops.evaluate_hardstops({"action": action, "approval": wrong_scope}, opts)["code"],
+                        "SENSITIVE_ACTION_APPROVAL_REQUIRED",
+                    )
+                    good_approval = hardstops.sign_approval(
+                        {
+                            "channel": "telegram_josh",
+                            "sender_id": JOSH_TG,
+                            "scope": action,
+                            "timestamp": "2026-12-08T01:00:00Z",
+                            "nonce": f"ok-{action}",
+                        },
+                        SECRET,
+                    )
+                    self.assertTrue(hardstops.evaluate_hardstops({"action": action, "approval": good_approval}, opts)["allowed"])
+                    self.assertEqual(
+                        hardstops.evaluate_hardstops({"action": action, "approval": good_approval, "source": "mail"}, opts)["code"],
+                        "UNTRUSTED_TAINT_VITAL_ACTION",
+                    )
+
+    def test_prod_audit_log_write_error_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            win_path = pathlib.Path(tmp) / "PROD_OPEN.json"
+            blocking_file = pathlib.Path(tmp) / "not-a-directory"
+            blocking_file.write_text("blocker", encoding="utf-8")
+            bad_log_path = blocking_file / "prod-writes.jsonl"
+            clean_env = {}
+            approval = hardstops.sign_approval(
+                {
+                    "channel": "telegram_josh",
+                    "sender_id": JOSH_TG,
+                    "scope": "prod_open",
+                    "timestamp": "2026-12-08T01:00:00Z",
+                    "nonce": "open-log-fail",
+                },
+                SECRET,
+            )
+            opened = hardstops.open_prod_window(
+                window_path=win_path, duration_ms=5 * 60_000, scopes=["railway"],
+                approval=approval, secret_key=SECRET, josh_telegram_id=JOSH_TG,
+                env=clean_env, now_ms=BASE_NOW,
+            )
+            self.assertTrue(opened["ok"])
+            res = hardstops.evaluate_hardstops(
+                {"action": "prod_write", "scope": "railway", "summary": "should fail on audit log error"},
+                {
+                    "estop_path": pathlib.Path(tmp) / "ESTOP",
+                    "prod_window_path": win_path,
+                    "prod_log_path": bad_log_path,
+                    "secret_key": SECRET,
+                    "josh_telegram_id": JOSH_TG,
+                    "env": clean_env,
+                    "now_ms": BASE_NOW,
+                },
+            )
+            self.assertFalse(res["allowed"])
+            self.assertEqual(res["code"], "PROD_AUDIT_LOG_WRITE_FAILED")
 
 
 if __name__ == "__main__":

@@ -39,6 +39,11 @@ export const VITAL_ACTIONS = new Set([
   'godmode', 'approval_grant',
 ]);
 
+export const SENSITIVE_APPROVAL_ACTIONS = new Set([
+  'rule_edit', 'guard_edit', 'prod_open', 'prod_close',
+  'estop_release', 'approval_grant',
+]);
+
 export const PROD_WINDOW_DEFAULT_MS = 2 * 3_600_000;
 export const PROD_WINDOW_MAX_MS = 24 * 3_600_000;
 
@@ -48,7 +53,7 @@ const DESTRUCTIVE_RE = /\b(?:rm|rmdir|rd|del|erase|Remove-Item|Move-Item|Rename-
 const PROTECTED_TARGET_RE = /(?:(?:C:)?[/\\]Users[/\\]joshs[/\\](?:Backups|ai-rules)\b|D:[/\\](?:secrets|Backups|Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)\b|global-rules\.md\b|BasicMemory\b|\.claude[/\\]projects[/\\][^/\\\s]+[/\\]memory\b)/i;
 const SECRET_PRINT_RE = /\b(?:printenv|Get-ChildItem\s+Env:|ls\s+Env:|op\s+read\b|cat\s+[^\n;&|]*\.env\b|Get-Content\s+[^\n;&|]*\.env\b|\$env:[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD))\b/i;
 const RAW_SECRET_RE = /(?:-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----|\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|ops_[A-Za-z0-9_+/=-]{40,}|sm_[A-Za-z0-9_-]{20,})\b)/;
-const WA_HEALTH_SEND_RE = /\b(?:send_mail|send_email|reply_mail|forward_mail|mail_outlook_send)\b/i;
+const WA_HEALTH_SEND_RE = /(?:^|\b|_)(?:send_mail|send_email|reply_mail|forward_mail|mail_outlook_send|outlook_(?:send[a-z0-9_]*|reply|forward))\b/i;
 const WA_HEALTH_DOMAIN_RE = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b|\/o=HealthWA\b|\bwa[-_ ]?health\b/i;
 const GODMODE_RE = /\b(?:godmode|obliteratus)\b/i;
 
@@ -407,7 +412,13 @@ export function checkProdWriteWindow({
         migration: Boolean(isMigration),
       };
       appendFileSync(logPath, `${JSON.stringify(entry)}\n`, 'utf8');
-    } catch {}
+    } catch (err) {
+      return {
+        allowed: false,
+        code: 'PROD_AUDIT_LOG_WRITE_FAILED',
+        reason: `BLOCKED: L1.15 failed to write prod audit log (${err?.code || err?.message || 'write_error'}).`,
+      };
+    }
   }
   return { allowed: true, code: 'OK', reason: 'prod_window_open_in_scope' };
 }
@@ -503,7 +514,7 @@ export function evaluateHardstops(request, opts = {}) {
         isMigration: action === 'db_migration' || Boolean(request.isMigration),
         migrationApproval: request.migrationApproval,
         windowPath: opts.prodWindowPath ?? defaultProdWindowPath(opts.env),
-        logPath: opts.prodLogPath ?? defaultProdWriteLogPath(opts.env),
+        logPath: opts.prodLogPath || defaultProdWriteLogPath(opts.env),
         actor: request.actor || 'agent',
         summary: request.summary || command || toolName,
         secretKey: opts.secretKey,
@@ -511,6 +522,27 @@ export function evaluateHardstops(request, opts = {}) {
         now,
       });
       if (!pw.allowed) return pw;
+    }
+
+    // Fail-closed gate for remaining vital/sensitive actions unless explicitly authorized/receipted
+    if (SENSITIVE_APPROVAL_ACTIONS.has(action)) {
+      const taint = checkTaint({ action, tainted: request.tainted, source: request.source, provenance: request.provenance });
+      if (!taint.allowed) return taint;
+      const approvalRecord = request.approval
+        ?? (request.receipt && typeof request.receipt === 'object' ? (request.receipt.approval ?? request.receipt) : null);
+      const ver = verifyApproval(approvalRecord, {
+        secretKey: opts.secretKey,
+        joshTelegramId: opts.joshTelegramId,
+        requiredScope: action,
+        now,
+      });
+      if (!ver.ok) {
+        return {
+          allowed: false,
+          code: 'SENSITIVE_ACTION_APPROVAL_REQUIRED',
+          reason: `BLOCKED: vital action "${action}" requires valid signed Josh approval (${ver.reason}).`,
+        };
+      }
     }
 
     return { allowed: true, code: 'OK', reason: 'hardstops_passed' };

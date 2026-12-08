@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
+  VITAL_ACTIONS,
   checkGodmodeLock,
   closeProdWindow,
   evaluateHardstops,
@@ -36,6 +37,25 @@ test('Vital fence blocks push to main, force-push, protected delete, secret prin
       toolName: 'mail_outlook_send',
       toolInput: { to: 'someone@health.wa.gov.au', body: 'hi' },
     }, opts).code, 'WA_HEALTH_SEND_BLOCKED');
+    for (const toolName of [
+      'outlook_send',
+      'outlook_send_mail',
+      'outlook_send_draft',
+      'outlook_reply',
+      'outlook_forward',
+      'mcp__outlook_local__outlook_send_draft',
+      'mcp__outlook-local__outlook_reply',
+      'mcp__outlook-local__outlook_forward',
+    ]) {
+      assert.equal(evaluateHardstops({
+        toolName,
+        toolInput: { mailbox: 'wa_health', to: 'doc@health.wa.gov.au', draft_id: 'd-1' },
+      }, opts).code, 'WA_HEALTH_SEND_BLOCKED', `${toolName} should be blocked`);
+    }
+    assert.equal(evaluateHardstops({
+      toolName: 'mcp__outlook_local__outlook_draft',
+      toolInput: { mailbox: 'wa_health', to: 'doc@health.wa.gov.au', body: 'draft' },
+    }, opts).allowed, true);
 
     // ESTOP active blocks even benign commands
     writeFileSync(opts.estopPath, JSON.stringify({ active: true, reason: 'drill' }), 'utf8');
@@ -187,6 +207,91 @@ test('L1.15 prod open window: all 6 synthetic cases (a)-(f)', () => {
     assert.equal(closeProdWindow({ windowPath, env: { CLAUDECODE: '1' } }).code, 'AGENT_PROD_CLOSE_DENIED');
     assert.equal(closeProdWindow({ windowPath, env: cleanEnv }).ok, true);
     assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, opts).code, 'PROD_WINDOW_CLOSED');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Sensitive vital actions fail closed without signed Josh approval and pass when explicitly authorized', () => {
+  const dir = makeTmpDir();
+  try {
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    const sensitiveActions = ['rule_edit', 'guard_edit', 'prod_open', 'prod_close', 'estop_release', 'approval_grant'];
+
+    // Every action in VITAL_ACTIONS must fail closed when invoked without authorization/receipt
+    for (const action of VITAL_ACTIONS) {
+      const bare = evaluateHardstops({ action }, opts);
+      assert.equal(bare.allowed, false, `vital action "${action}" must fail closed without authorization`);
+    }
+
+    for (const action of sensitiveActions) {
+      assert.equal(evaluateHardstops({ action }, opts).code, 'SENSITIVE_ACTION_APPROVAL_REQUIRED');
+
+      const wrongScope = signApproval({
+        channel: 'telegram_josh',
+        sender_id: JOSH_TG,
+        scope: 'other_scope',
+        timestamp: '2026-12-08T01:00:00Z',
+        nonce: `bad-${action}`,
+      }, SECRET);
+      assert.equal(
+        evaluateHardstops({ action, approval: wrongScope }, opts).code,
+        'SENSITIVE_ACTION_APPROVAL_REQUIRED',
+      );
+
+      const goodApproval = signApproval({
+        channel: 'telegram_josh',
+        sender_id: JOSH_TG,
+        scope: action,
+        timestamp: '2026-12-08T01:00:00Z',
+        nonce: `ok-${action}`,
+      }, SECRET);
+      assert.equal(evaluateHardstops({ action, approval: goodApproval }, opts).allowed, true);
+      assert.equal(
+        evaluateHardstops({ action, approval: goodApproval, source: 'mail' }, opts).code,
+        'UNTRUSTED_TAINT_VITAL_ACTION',
+      );
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkProdWriteWindow fails closed when audit log write fails', () => {
+  const dir = makeTmpDir();
+  try {
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const blockingFile = path.join(dir, 'not-a-directory');
+    writeFileSync(blockingFile, 'blocker', 'utf8');
+    const badLogPath = path.join(blockingFile, 'prod-writes.jsonl');
+    const cleanEnv = {};
+    const openApproval = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'open-log-fail',
+    }, SECRET);
+    assert.equal(
+      openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: cleanEnv, now: BASE_NOW }).ok,
+      true,
+    );
+    const res = evaluateHardstops({
+      action: 'prod_write',
+      scope: 'railway',
+      actor: 'codex',
+      summary: 'should fail on audit log error',
+    }, {
+      estopPath: path.join(dir, 'ESTOP'),
+      prodWindowPath: windowPath,
+      prodLogPath: badLogPath,
+      secretKey: SECRET,
+      joshTelegramId: JOSH_TG,
+      env: cleanEnv,
+      now: BASE_NOW,
+    });
+    assert.equal(res.allowed, false);
+    assert.equal(res.code, 'PROD_AUDIT_LOG_WRITE_FAILED');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
