@@ -6,7 +6,7 @@
 //   node shared-guard-adapter.mjs gemini       Gemini CLI BeforeTool       -> {"decision":"deny"} + exit 2 / {"decision":"allow"} + exit 0 (no ask)
 //   node shared-guard-adapter.mjs copilot      Copilot CLI PreToolUse      -> {"permissionDecision":"deny"|"ask","permissionDecisionReason":"..."} + exit 0
 //   node shared-guard-adapter.mjs openclaw     OpenClaw pre_tool_call      -> {"action":"block"} + exit 2
-// Runs protect-ward-flow.mjs + gateway-guard.mjs + browser-secret-guard.mjs + mail-guard.mjs + memory-guard.mjs + ward-host-hooks.mjs in-process, failing closed on error.
+// Runs hardstops.mjs + protect-ward-flow.mjs + gateway-guard.mjs + browser-secret-guard.mjs + mail-guard.mjs + memory-guard.mjs + ward-host-hooks.mjs in-process, failing closed on error.
 import { createHash } from 'node:crypto';
 import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync, openSync, closeSync, unlinkSync, lstatSync, existsSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -2476,6 +2476,28 @@ export function hermesLaunchReason(command, codeArgs = []) {
   return null;
 }
 
+function buildHardstopsRequest(payload, rawTool, mcpPayload, command) {
+  const isMcp = mcpPayload.tool_name.startsWith('mcp__');
+  const hsInput = isMcp ? mcpPayload.tool_input : inputOf(payload);
+  const req = {
+    command: command ?? '',
+    toolName: isMcp ? mcpPayload.tool_name : rawTool,
+    toolInput: hsInput,
+  };
+  if (typeof payload.action === 'string' && payload.action.trim()) req.action = payload.action.trim();
+  for (const key of [
+    'tainted', 'source', 'provenance', 'scope', 'isMigration',
+    'migrationId', 'migration_id', 'sqlSha256', 'sql_sha256', 'dbTarget', 'db_target',
+    'draftId', 'draft_id', 'contentSha256', 'content_sha256',
+    'r52Receipt', 'approval', 'migrationApproval',
+  ]) {
+    if (payload[key] !== undefined) req[key] = payload[key];
+  }
+  if (payload.sessionId !== undefined || payload.session_id !== undefined) req.sessionId = payload.sessionId ?? payload.session_id;
+  if (payload.hostId !== undefined || payload.host_id !== undefined) req.hostId = payload.hostId ?? payload.host_id;
+  return req;
+}
+
 const isDirect = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
 if (isDirect) {
@@ -2499,11 +2521,33 @@ if (isDirect) {
       const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd, cwdInput.cwd, cwdInput.Cwd, cwdInput.workdir, cwdInput.working_directory, cwdInput.workingDirectory].find(v => typeof v === 'string');
       const command = commandOf(payload);
       const targetFiles = isFileWriteTool(rawTool) ? fileTargetsOf(payload) : [];
+      const mcpPayload = mcpEnvelope(payload, rawTool);
       const { estopDecision } = await import(siblingUrl('protect-ward-flow.mjs'));
       const estopDeny = estopDecision(payload);
+      const { evaluateHardstops } = await import(siblingUrl('hardstops.mjs'));
+      const hsVerdict = evaluateHardstops(
+        buildHardstopsRequest(payload, rawTool, mcpPayload, command),
+        {
+          estopPath: guardPathOverride('SHARED_GUARD_ESTOP_PATH') || process.env.HERMES_ESTOP_PATH || undefined,
+          prodWindowPath: guardPathOverride('SHARED_GUARD_PROD_OPEN_PATH') || process.env.HERMES_PROD_OPEN_PATH || undefined,
+          prodLogPath: guardPathOverride('SHARED_GUARD_PROD_LOG_PATH') || process.env.HERMES_PROD_LOG_PATH || undefined,
+          godmodeLockPath: guardPathOverride('SHARED_GUARD_GODMODE_LOCK_PATH') || process.env.HERMES_GODMODE_LOCK_PATH || path.join(hermesBaseDir(process.env, os.homedir()), 'godmode.lock.json'),
+          secretKey: process.env.HERMES_APPROVAL_HMAC_KEY || undefined,
+          joshTelegramId: process.env.JOSH_TELEGRAM_ID || undefined,
+          hostId: process.env.HERMES_HOST_ID || HOST,
+          installedHosts: String(process.env.HERMES_GODMODE_HOSTS || '').split(',').map(s => s.trim()).filter(Boolean),
+          env: process.env,
+        },
+      );
+      const allowInteractiveDeleteOverride = hsVerdict.code === 'PROTECTED_DELETE_BLOCKED'
+        && CAN_ASK
+        && /^\s*(?:CLAUDE_ALLOW_PROTECTED_DELETE=1\s|\$env:CLAUDE_ALLOW_PROTECTED_DELETE\s*=\s*["']?1["']?\s*;)/.test(command ?? '');
+      const hardstopDeny = (!hsVerdict.allowed && !allowInteractiveDeleteOverride) ? hsVerdict.reason : null;
 
       if (estopDeny) {
         refuse(estopDeny);
+      } else if (hardstopDeny) {
+        refuse(hardstopDeny);
       } else if (!command && targetFiles.length && !String(rawTool).startsWith('mcp__')) {
         const { isGuardPath, canonicalGuardHome } = await import(siblingUrl('protect-ward-flow.mjs'));
         const denyReason = fileTargetsDenyReason(targetFiles, rawTool, cwd, isGuardPath, canonicalGuardHome);
@@ -2556,7 +2600,6 @@ if (isDirect) {
         const { browserGuardDecision } = await import(siblingUrl('browser-secret-guard.mjs'));
         // Check the original MCP envelope as well as each normalised shell grammar.
         applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }), 'shared-guard:browser-or-1password');
-        const mcpPayload = mcpEnvelope(payload, rawTool);
         applyVerdict(spendHoldDecision(mcpPayload, rawTool, command));
         if (!denyReason) {
           const capDetails = {};

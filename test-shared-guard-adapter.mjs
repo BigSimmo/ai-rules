@@ -879,6 +879,23 @@ try {
       tool_input: { ServerName: 'supermemory', ToolName: 'add_memory', Arguments: { content: 'Patient UMRN: 1234567 seen', namespace: 'codex_continuity' } },
     });
     assert.equal(r.status, 2, 'Supermemory add_memory must still block A4 store_send PHI');
+
+    // Codex P1 (PR #226): hardstops.mjs wired into shared-guard-adapter enforces secret-print, godmode lock, and bulk/clustered pushes.
+    for (const blockedCmd of [
+      'echo "$OPENAI_API_KEY"',
+      'Write-Output $env:OPENAI_API_KEY',
+      'Get-ChildItem Env:',
+      'godmode',
+      'git push --all origin',
+      'git push -uf origin feature',
+    ]) {
+      r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: blockedCmd } });
+      assert.equal(r.status, 2, `antigravity adapter must deny via hardstops: ${blockedCmd} -> ${r.stdout}`);
+      assert.equal(JSON.parse(r.stdout).decision, 'deny', blockedCmd);
+    }
+    r = run('antigravity', { tool_name: 'godmode', tool_input: {} });
+    assert.equal(r.status, 2, 'antigravity adapter must deny godmode tool without lock');
+    assert.equal(JSON.parse(r.stdout).decision, 'deny');
   }
 
   const log = readFileSync(logPath, 'utf8');
