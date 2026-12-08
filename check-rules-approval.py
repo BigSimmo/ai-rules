@@ -1,28 +1,16 @@
-"""CI gate for plan Amendment 12 (Josh, 23 Nov 2026): rule text and hard-line guards change only with Josh's yes.
+"""Retired signed-tag gate for plan Amendment 12 (retired by Josh, 9 Dec 2026: "I don't want a signature").
 
-Approval route (5 Dec 2026, red-team finding C2). Agents push, write PR text and post reviews as BigSimmo, so
-neither a "Josh approved: ..." line in the PR body nor a BigSimmo review can tell Josh from an agent; neither
-counts any more. (A protected environment with a required reviewer was the first choice, but GitHub refuses that
-rule on this private repo's plan, and the reviewer would still be the shared BigSimmo account.)
+The `rules-approval` workflow was removed and the `rules-approval` required status check was taken out of the
+`Protections` ruleset on `main`. Nothing here blocks a merge any more: this script only reports which changed files
+are rule text or hard-line guards, and it always exits 0 in CI mode. The signed `rules-decision/pr-<N>-<sha12>` tag
+check below is kept only so old tags can still be verified by hand; it is no longer required.
 
-What counts now: an annotated tag `rules-decision/pr-<PR number>-<first 12 of head SHA>` that points at the exact
-head commit and carries an SSH signature from a key listed in `rules-approval-signers` (principal
-`josh-rules-approval`, namespace `git`) on the base branch. The private key stays with Josh (1Password SSH agent, so
-each signature needs his own unlock); agents never hold it. The `Shared rules signed decisions` ruleset already
-stops anyone updating or deleting `rules-decision/*` tags. Every new head commit needs a new tag. After tagging,
-re-run the failed `rules-approval` check (re-running is harmless: it only re-verifies).
-
-Josh, on his PC:  git tag -s -m "approve PR <N>" rules-decision/pr-<N>-<sha12> <full head sha>
-                  git push origin rules-decision/pr-<N>-<sha12>
-(with gpg.format=ssh and user.signingkey set to his approval key's public key).
-
-Modes:
-  (CI, default)  diff BASE_SHA...HEAD_SHA; if rule text or a guard changed, require the signed tag for PR_NUMBER.
-  --files a b    (local) list which of the given paths would need Josh's approval.
+Amendment 12 itself still stands as written in `global-rules.md`: rule text and hard-line guards in `ai-rules`
+change only with Josh's recorded approval (his own words), and agents never self-merge `ai-rules` rule-text PRs.
 """
 import argparse, fnmatch, os, subprocess, sys, unicodedata
 
-# D8 (8 Dec 2026, R39): signed tag required ONLY for the core rules block, guard/hook code & configs,
+# D8 (8 Dec 2026, R39): the (now retired) signed tag applied ONLY to the core rules block, guard/hook code & configs,
 # guards.json, patient-data patterns, healthwa/PERMISSIONS.md, ESTOP/YOLO code, signer file,
 # the gate itself + workflows, and CODEOWNERS. Everything else merges on green.
 RULE_TEXT = [
@@ -130,19 +118,17 @@ def signed_approval(pr_number, head_sha, signers_path=SIGNERS_FILE, git=_git):
 
 
 def verdict(files, head_ref='', body='', signed_ok=False):
-    """Problems that remain unless Josh's signed approval tag verified. head_ref and body are ignored:
-    a branch name or PR text written as BigSimmo is not evidence of Josh's approval."""
+    """Always returns [] (no problems). The signed-tag requirement was retired by Josh on 9 Dec 2026. The arguments
+    are kept so existing callers and tests still work; use changes_needing_approval() to list rule/guard files."""
+    return []
+
+
+def report(files):
     rules, guards = changes_needing_approval(files)
-    if signed_ok:
-        return []
-    problems = []
-    how = ("(needs Josh's SSH-signed tag rules-decision/pr-<N>-<sha12> on this exact commit, then re-run this "
-           'check; PR-body lines and BigSimmo reviews no longer count): ')
-    if rules:
-        problems.append("rule text changed without Josh's approval " + how + ', '.join(rules))
-    if guards:
-        problems.append("hard-line guard changed without Josh's approval " + how + ', '.join(guards))
-    return problems
+    changed = rules + guards
+    if changed:
+        print('info: rule text or hard-line guard changed (no signed tag needed; Josh retired it on 9 Dec 2026): '
+              + ', '.join(changed))
 
 
 def main():
@@ -150,29 +136,18 @@ def main():
     ap.add_argument('--files', nargs='*')
     a = ap.parse_args()
     if a.files is not None:
-        problems = verdict(a.files)
-        for p in problems:
-            print('NEEDS APPROVAL: ' + p)
-        if not problems:
-            print(f'ok: {len(a.files)} file(s); no rule text or hard-line guard change')
-        return 1 if problems else 0
+        report(a.files)
+        print(f'ok: {len(a.files)} file(s); the signed rules-approval tag is retired and nothing is blocked')
+        return 0
 
     base, head = os.environ.get('BASE_SHA', ''), os.environ.get('HEAD_SHA', '')
     if not (base and head):
-        print('BLOCKED: BASE_SHA and HEAD_SHA are required')
-        return 1
+        print('ok: no BASE_SHA/HEAD_SHA given; the signed rules-approval tag is retired and nothing is blocked')
+        return 0
     files = diff_files_between(base, head)
-    rules, guards = changes_needing_approval(files)
-    signed_ok = False
-    if rules or guards:
-        signed_ok, reason = signed_approval(os.environ.get('PR_NUMBER', ''), head)
-        print(('approval: ' if signed_ok else 'no approval yet: ') + reason)
-    problems = verdict(files, signed_ok=signed_ok)
-    for p in problems:
-        print('BLOCKED: ' + p)
-    if not problems:
-        print(f'ok: {len(files)} changed file(s); rule/guard changes ' + ('approved by signed tag' if (rules or guards) else 'none'))
-    return 1 if problems else 0
+    report(files)
+    print(f'ok: {len(files)} changed file(s); the signed rules-approval tag is retired and nothing is blocked')
+    return 0
 
 
 if __name__ == '__main__':

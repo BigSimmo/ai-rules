@@ -10,6 +10,8 @@
 #
 # Usage: scripts/sign-rules-decisions.sh [--dry-run] [--yes] [--pr N]... [--repo owner/name] [--path DIR]
 set -uo pipefail
+echo 'RETIRED (Josh, 9 Dec 2026: "I don'\''t want a signature"): the signed rules-approval tag is no longer required to merge ai-rules pull requests. This script does nothing.' >&2
+exit 0
 REPO=BigSimmo/ai-rules
 REPO_PATH=$(cd "$(dirname "$0")/.." && pwd)
 DRY=0; YES=0; ONLY=()
