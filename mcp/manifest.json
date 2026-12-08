@@ -666,13 +666,25 @@
         "disabled": []
       },
       "live_plugins_enabled": [
+        "chrome-devtools-plugin",
         "cloudflare",
         "collaboration-preferences",
+        "context7",
+        "egm",
+        "gcalendar",
+        "gdocs",
+        "gdrive",
+        "gemini-api",
         "gmail",
         "google-antigravity-sdk",
+        "google-cloud-developer",
+        "gsheets",
+        "gslides",
+        "modern-web-guidance-plugin",
         "notion",
         "railway",
         "sentry",
+        "supabase",
         "superpowers",
         "swarm"
       ],
@@ -723,6 +735,11 @@
         ]
       },
       "duplicates_and_prune": [
+        {
+          "item": "plugin:supabase (Desktop UI toggle OFF)",
+          "reason": "T19/Q79 strictly deferred to L8-13; currently active by default in config.json (L1.2/L1.14)",
+          "lane": "L1.2"
+        },
         {
           "item": "mcp:cloudflare vs plugin:cloudflare",
           "reason": "Conflicting Cloudflare OAuth URL vs static MCP launcher (L1.2); resolve without hand-editing config.json",
@@ -886,17 +903,18 @@
           "deepwiki",
           "edge-hub",
           "external-agents",
-          "hermes-cloud",
-          "hugging_face",
           "notion",
-          "onepassword",
           "outlook-local",
           "paperclip",
           "railway",
-          "semgrep",
           "sentry"
         ],
-        "disabled": []
+        "disabled": [
+          "hermes-cloud",
+          "hugging_face",
+          "onepassword",
+          "semgrep"
+        ]
       },
       "live_plugins_enabled": [
         "memory.provider=supermemory"

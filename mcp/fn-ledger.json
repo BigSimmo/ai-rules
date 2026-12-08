@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-08",
-  "manifest_sha256": "c56d7d88634516f16f7fecc79c561f53d51ddabcd4d3ee7aa3a09405dbcbf0cd",
+  "manifest_sha256": "e222c43ac40924d5082290928f6ca694df30c9b12fd9b59b0a0c8f3fbe07cc98",
   "publish_targets": [
     "crosswalk",
     "edge-hub"
@@ -75,7 +75,7 @@
         "chrome-devtools-mcp": "on-demand (Antigravity plugin/MCP catalog; keep-list preserved)",
         "colab-mcp": "present-enabled"
       },
-      "pending_prune_count": 2
+      "pending_prune_count": 3
     },
     "claude_code": {
       "display_name": "Claude Code",
