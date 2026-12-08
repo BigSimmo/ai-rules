@@ -11,7 +11,10 @@ const primary={session_id:'33333333-3333-4333-8333-333333333333',
 const identity=()=>({known:true,ward:true,dedicated:true});
 const decide=(command,changes={},host='codex')=>assessBoundary(
   {...primary,...changes,tool_input:{command}},host,{identity,environment:{}});
-const merge='gh pr merge 7 --squash';
+// 9 Dec 2026: merging in Ward Flow's own verified repo needs no assertion; the grammar below is exercised with a
+// still-protected target (ai-rules), which keeps the WARD_ALLOW_PUSH requirement.
+const merge='gh pr merge 7 --squash -R BigSimmo/ai-rules';
+const ownMerge='gh pr merge 7 --squash';
 const push=`git -C ${cwd} push origin codex/synthetic`;
 test('observed native Bash alias explains the PowerShell assertion rejection',()=>{
   assert.ok(decide('$env:WARD_ALLOW_PUSH=1; '+merge));
@@ -52,4 +55,61 @@ test('permitsProviderRead only runs when ward() or targetsWardResource is true',
     identity:nonWard,environment:{},permitsProviderRead:()=>{calls++;return true;}
   }),null);
   assert.equal(calls,1);
+});
+
+test('9 Dec 2026: merge in Ward Flow own repo needs no assertion; other protected repos still do',()=>{
+  assert.equal(decide(ownMerge),null);
+  assert.equal(decide('gh pr merge 7 --squash -R BigSimmo/Ward-Flow'),null);
+  assert.equal(decide('gh pr merge 7 --auto --squash'),null);
+  for(const repo of ['PsychSift','Database','ai-rules']) {
+    assert.ok(decide(`gh pr merge 7 -R BigSimmo/${repo}`),repo);
+    assert.equal(decide(`WARD_ALLOW_PUSH=1 gh pr merge 7 -R BigSimmo/${repo}`),null,`${repo} with assertion`);
+  }
+  assert.ok(decide('gh pr merge 7 -R OtherOwner/Ward-Flow'));
+  assert.ok(decide('gh pr merge 7 -R BigSimmo/Ward-Flow -R BigSimmo/PsychSift'));
+});
+test('a Ward-named fork or unverified checkout keeps the merge assertion',()=>{
+  const fork=()=>({known:true,ward:true,dedicated:false,repository:'OtherOwner/Ward-Flow'});
+  assert.ok(assessBoundary({...primary,tool_input:{command:ownMerge}},'codex',{identity:fork,environment:{}}));
+  const psychsift=()=>({known:true,ward:false,dedicated:false,repository:'BigSimmo/PsychSift'});
+  assert.ok(assessBoundary({...primary,cwd:'C:/synthetic/psychsift',tool_input:{command:'gh pr merge 7 -R BigSimmo/Ward-Flow'}},'codex',{identity:psychsift,environment:{}}));
+  assert.ok(assessBoundary({...primary,cwd:'C:/synthetic/psychsift',tool_input:{command:ownMerge}},'codex',{identity:psychsift,environment:{}}));
+});
+test('gh writes: only an allowlisted set, only for the verified Ward Flow repo',()=>{
+  for(const ok of ['gh issue create --title x --body y','gh issue comment 3 --body z','gh pr comment 3 --body z','gh pr close 3','gh label create bug',
+    'gh run rerun 55','gh api repos/BigSimmo/Ward-Flow/issues','gh api -X POST repos/BigSimmo/Ward-Flow/issues/3/comments -f body=x',
+    'gh api -X PATCH repos/BigSimmo/Ward-Flow/issues/3 -f state=closed','gh issue create -R BigSimmo/Ward-Flow --title x'])
+    assert.equal(decide(ok),null,ok);
+  for(const bad of ['gh issue delete 3','gh issue transfer 3 BigSimmo/PsychSift','gh repo edit --visibility public','gh repo delete BigSimmo/Ward-Flow --yes',
+    'gh secret set X','gh workflow run ci.yml','gh release create v1','gh api -X DELETE repos/BigSimmo/Ward-Flow/issues/comments/3',
+    'gh api -X PUT repos/BigSimmo/Ward-Flow/contents/a.txt -f message=m','gh api -X POST repos/BigSimmo/Ward-Flow/git/refs -f ref=refs/heads/main','gh api graphql -f query=x',
+    'gh api repos/BigSimmo/PsychSift/issues','gh api -X POST repos/BigSimmo/Ward-Flow/issues/3/comments repos/BigSimmo/PsychSift/issues',
+    'gh issue create -R BigSimmo/PsychSift --title x','gh issue create -R BigSimmo/Ward-Flow -R BigSimmo/Database --title x',
+    'GH_REPO=BigSimmo/PsychSift gh issue create --title x','gh api -X POST repos/BigSimmo/Ward-Flow/pulls/3/merge'])
+    assert.ok(decide(bad),bad);
+});
+test('Ward Flow own writes are refused outside the verified Ward Flow checkout',()=>{
+  const other=()=>({known:true,ward:false,dedicated:false,repository:'BigSimmo/PsychSift'});
+  const fork=()=>({known:true,ward:true,dedicated:false,repository:'OtherOwner/Ward-Flow'});
+  for(const identity of [other,fork])
+    assert.ok(assessBoundary({...primary,tool_input:{command:'gh api repos/BigSimmo/Ward-Flow/issues'}},'codex',{identity,environment:{}}));
+  assert.ok(assessBoundary({...primary,tool_input:{command:'gh issue create --title x'}},'codex',{identity:fork,environment:{}}));
+});
+test('Supabase: only the explicit Ward project ref from the verified Ward Flow checkout; Railway stays blocked',()=>{
+  const ward='zakzoemeedfepxcstsou';
+  for(const ok of [`supabase db push --project-ref ${ward}`,`npx --yes supabase@latest link --project-ref ${ward}`,`supabase migration list --project-ref=${ward}`])
+    assert.equal(decide(ok),null,ok);
+  for(const bad of ['supabase db push','supabase link --project-ref synthetic-other',`supabase db push --project-ref ${ward} --db-url postgres://x`,
+    `supabase db push --linked --project-ref ${ward}`,`supabase projects delete ${ward} --project-ref ${ward}`,`supabase db push --project-ref ${ward} --project-ref synthetic-other`,
+    'railway up','railway status','npx --yes @railway/cli status',`railway up && supabase db push --project-ref ${ward}`])
+    assert.ok(decide(bad),bad);
+  const mcp=(tool,input,cwdIdentity=identity,c=cwd)=>assessBoundary({...primary,cwd:c,tool_name:tool,tool_input:input},'codex',{identity:cwdIdentity,environment:{}});
+  assert.equal(mcp('mcp__supabase__execute_sql',{project_id:ward,query:'select 1'}),null);
+  assert.ok(mcp('mcp__supabase__execute_sql',{project_id:'synthetic-other',query:'select 1'}));
+  assert.ok(mcp('mcp__supabase__execute_sql',{query:'select 1'}));
+  assert.ok(mcp('mcp__supabase__delete_project',{project_id:ward}));
+  assert.ok(mcp('mcp__supabase__execute_sql',{project_id:ward,project_ref:'synthetic-other'}));
+  assert.ok(mcp('mcp__railway__list_services',{}));
+  assert.ok(mcp('mcp__supabase__execute_sql',{project_id:ward},()=>({known:true,ward:false,dedicated:false,repository:'BigSimmo/PsychSift'}),'C:/synthetic/psychsift'));
+  assert.ok(mcp('mcp__supabase__execute_sql',{project_id:ward},()=>({known:true,ward:true,dedicated:false,repository:'OtherOwner/Ward-Flow'})));
 });

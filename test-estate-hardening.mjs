@@ -168,7 +168,7 @@ test('C3/H14 copilot host mode emits permissionDecision with exit 0 and passes H
   assert.equal(allowRes.stdout.trim(), '');
 
   // Regression: assessBoundary should treat HOST as 'copilot'/'antigravity', not hardcoded 'codex'
-  const mergeRes = runAdapter('copilot', { tool_name: 'Bash', tool_input: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 7 --squash', cwd: 'D:/Repos/Ward-Flow' } });
+  const mergeRes = runAdapter('copilot', { tool_name: 'Bash', tool_input: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 7 --squash -R BigSimmo/ai-rules', cwd: 'D:/Repos/Ward-Flow' } });
   assert.equal(mergeRes.status, 0);
   assert.equal(JSON.parse(mergeRes.stdout).permissionDecision, 'ask');
 });

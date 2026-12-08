@@ -102,7 +102,7 @@ try {
     ['paperclip POST', { tool_name: 'mcp__paperclip__paperclipApiRequest', tool_input: { method: 'POST', path: '/api/issues/1/checkout' } }, 'shared-guard:mcp:paperclip:paperclipapirequest', false],
     ['railway redeploy', { tool_name: 'mcp__railway__redeploy', tool_input: { serviceId: 'svc-1' } }, 'shared-guard:mcp:railway:redeploy', true],
     ['1password MCP', { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } }, 'shared-guard:browser-or-1password', true],
-    ['WARD_ALLOW_PUSH merge', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash' } }, 'shared-guard:ward-boundary', true],
+    ['WARD_ALLOW_PUSH merge', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash -R BigSimmo/ai-rules' } }, 'shared-guard:ward-boundary', true],
     ['CLAUDE_ALLOW_PROTECTED_DELETE override', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_PROTECTED_DELETE=1 rm -rf C:/Users/joshs/Backups/claude-work/old-task' } }, 'shared-guard:protected-delete', true],
     ['CLAUDE_ALLOW_GATEWAY_RESTART override', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart' } }, 'shared-guard:gateway-restart', true],
   ];
@@ -130,7 +130,7 @@ try {
 
   // Every non-interactive or unconfirmed context must deny (exit 2, block), never hand the call to the human gate.
   const gated = { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_GATEWAY_RESTART=1 hermes gateway restart' } };
-  const wardMerge = { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash -R BigSimmo/Ward-Flow' } };
+  const wardMerge = { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash -R BigSimmo/ai-rules' } };
   const onePassword = { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } };
   const emptyBin = join(tmp, 'empty-bin');
   mkdirSync(emptyBin);
@@ -282,7 +282,7 @@ try {
   assert.equal(JSON.parse(r.stdout).decision, 'ask');
   assert.equal(keysSeen.size, hermesApproveCases.length, 'every approve case gets its own rule_key');
   // Two merges differ only in the PR number, so they must not share an approval key.
-  const mergeKey = n => JSON.parse(run('hermes', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: `WARD_ALLOW_PUSH=1 gh pr merge ${n} --squash -R BigSimmo/Ward-Flow` } }, hermesInteractiveEnv).stdout).rule_key;
+  const mergeKey = n => JSON.parse(run('hermes', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: `WARD_ALLOW_PUSH=1 gh pr merge ${n} --squash -R BigSimmo/ai-rules` } }, hermesInteractiveEnv).stdout).rule_key;
   assert.notEqual(mergeKey(12), mergeKey(13), 'merge approvals are per PR');
 
   // A call that needs more than one independent approval is refused, not part-approved on one prompt.
@@ -296,7 +296,7 @@ try {
     ['gateway restart without override', { tool_name: 'terminal', args: { command: 'hermes gateway restart' } }],
     ['git push --force', { tool_name: 'terminal', args: { command: 'git push --force origin feat' } }],
     ['git push origin main', { tool_name: 'terminal', args: { command: 'git push origin main' } }],
-    ['ward merge without override', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'gh pr merge 12 --squash -R BigSimmo/Ward-Flow' } }],
+    ['ward merge without override', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'gh pr merge 12 --squash -R BigSimmo/ai-rules' } }],
     ['tripwire accept', { tool_name: 'terminal', args: { command: 'powershell -File C:\\Users\\joshs\\ai-rules\\guard-tripwire.ps1 -Accept' } }],
     ['wa health mail', { tool_name: 'terminal', args: { command: 'gmail mutate send --to doc@health.wa.gov.au --body hi' } }],
     ['outlook_send omitted store', { tool_name: 'mcp__outlook-local__outlook_send', tool_input: { to: ['user@example.com'], subject: 'hi', body: 'test' } }],

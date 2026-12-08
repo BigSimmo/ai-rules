@@ -227,7 +227,7 @@ function publicationRecords(command,depth=0,shell='bash') {
         const urlTargets=positionals.filter(value=>/^https?:\/\//i.test(value)).map(value=>/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/[0-9]+(?:[/?#].*)?$/i.exec(value)?.[1]??null);
         const explicitRepos=[...selectors.map(value=>githubRepository(value,false)),...urlTargets.map(value=>githubRepository(value,false))].filter(Boolean);
         const wardTarget=arguments_.some(value=>/^(?:\/)?repos\/BigSimmo\/Ward-Flow(?:\/|$)/i.test(value)||githubRepository(value,true)?.toLowerCase()==='bigsimmo/ward-flow');
-        records.push({kind:'github',operation:pr>=0?operation:arguments_[0],...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,explicitRepos,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
+        records.push({kind:'github',operation:pr>=0?operation:arguments_[0],argv:arguments_,...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,explicitRepos,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
       }
     }
     if(['bash','sh','powershell','pwsh','cmd'].includes(program)) {
@@ -247,7 +247,7 @@ function publicationRecords(command,depth=0,shell='bash') {
     }
     return false;
   });
-  return environmentSelector?records.map(record=>({...record,qualificationInvalid:true})):records;
+  return environmentSelector?records.map(record=>({...record,qualificationInvalid:true,envSelector:true})):records;
 }
 export function publicationCommand(command,depth=0,shell='bash') {
   return publicationRecords(command,depth,shell).some(record=>!record.read);
@@ -298,6 +298,48 @@ function inspectableCommands(input){
   const list=Array.isArray(input.commandVariants)&&input.commandVariants.length?input.commandVariants:(typeof input.command==='string'?[input.command]:[]);
   return list.filter(s=>typeof s==='string'&&s.length<=64_000);
 }
+// 9 Dec 2026 (Josh): Ward Flow's OWN repository and Supabase project are no longer behind the merge assertion,
+// the gh-write boundary or the Supabase provider boundary. Only a verified BigSimmo/Ward-Flow target qualifies;
+// Database, PsychSift, ai-rules, Ward-named forks, Railway and every unverified target keep the earlier boundary.
+const WARD_OWN_REPO = 'bigsimmo/ward-flow';
+const WARD_OWN_SELECTOR_KEYS = ['id','project_id','projectId','project_ref'];
+const WARD_OWN_GH_OPS = {
+  issue:new Set(['create','edit','comment','close','reopen','lock','unlock','pin','unpin','develop','view','list','status']),
+  pr:new Set(['close','comment','review','reopen','lock','unlock','update-branch','view','list','status','checks','diff']),
+  label:new Set(['create','edit','clone','list']),
+  run:new Set(['rerun','cancel','view','list','watch','download']),
+};
+const WARD_OWN_API_WRITE = /^(?:issues(?:\/\d+(?:\/(?:comments|labels|assignees|reactions))?)?|issues\/comments\/\d+|pulls\/\d+(?:\/(?:comments|reviews|requested_reviewers|update-branch))?|pulls\/comments\/\d+|labels(?:\/[^/]+)?|milestones(?:\/\d+)?|actions\/runs\/\d+\/(?:rerun|rerun-failed-jobs|cancel)|check-runs(?:\/\d+)?)$/i;
+const WARD_OWN_SUPABASE_FIRST = new Set(['link','db','migration','functions','gen','inspect','test','status']);
+const WARD_OWN_SUPABASE_MCP_DENY = /(?:delete|pause|restore|create)_project|create_branch|merge_branch|delete_branch/i;
+function ghApiAssessment(argv) {
+  const rest=argv.slice(1); let method='', endpoint=null, fields=false, other=false;
+  for(let k=0;k<rest.length;k++) {
+    const v=rest[k];
+    if(v==='-X'||v==='--method'){method=String(rest[++k]??'').toUpperCase();continue;}
+    if(/^--method=/.test(v)){method=v.slice(9).toUpperCase();continue;}
+    if(/^-X./.test(v)){method=v.slice(2).toUpperCase();continue;}
+    if(['-f','-F','--field','--raw-field','--input'].includes(v)){fields=true;k++;continue;}
+    if(/^--(?:field|raw-field|input)=/.test(v)){fields=true;continue;}
+    if(v==='--hostname'||/^--hostname=/.test(v)){other=true;k+=v==='--hostname'?1:0;continue;}
+    if(['-H','--header','-q','--jq','-t','--template','--cache'].includes(v)){k++;continue;}
+    if(v.startsWith('-'))continue;
+    if(endpoint===null)endpoint=v;else other=true;
+  }
+  return {method:method||(fields?'POST':'GET'),endpoint,other};
+}
+function ownSupabaseCliCall(call) {
+  if(call.program!=='supabase'||!WARD_OWN_SUPABASE_FIRST.has(call.tokens[0]))return false;
+  const refs=[];
+  for(let k=0;k<call.tokens.length;k++) {
+    const t=call.tokens[k];
+    if(/^--(?:linked|db-url)(?:=|$)/.test(t))return false;
+    const eq=/^--(?:project-ref|project-id|project)=(.*)$/.exec(t);
+    if(eq){refs.push(eq[1]);continue;}
+    if(['--project-ref','--project-id','--project'].includes(t)){refs.push(call.tokens[++k]??'');}
+  }
+  return refs.length>0&&refs.every(ref=>ref===WARD_SUPABASE_PROJECT);
+}
 const PROTECTED_MERGE_REPOS = new Set([
   'bigsimmo/ward-flow',
   'bigsimmo/database',
@@ -331,6 +373,9 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   const cwdDirs=[input.cwd];for(const m of scanned.matchAll(/\bcd\s+("[^"]+"|'[^']+'|\S+)/g)){if(cwdDirs.length>=4)break;cwdDirs.push(m[1].replace(/^["']|["']$/g,''));}
   const dirs=[...cwdDirs];for(const m of scanned.matchAll(/\bgit\s+-C\s+("[^"]+"|'[^']+'|\S+)/g)){if(dirs.length>=4)break;dirs.push(m[1].replace(/^["']|["']$/g,''));}
   const ward=()=>dirs.some(d=>identity(d).ward);
+  // Ward Flow's own checkout: both remotes are exactly BigSimmo/Ward-Flow (never a fork, branch-name or ancestry guess).
+  const isWardOwnDir=d=>{const id=identity(d);return Boolean(id?.dedicated)&&(!id.repository||id.repository.toLowerCase()===WARD_OWN_REPO);};
+  const wardOwnContext=dirs.length>0&&dirs.every(isWardOwnDir);
   if(input.encodedUndecodable){
     return 'BLOCKED: obfuscated or undecodable PowerShell -EncodedCommand cannot be safely inspected. Pass a plain PowerShell command instead.';
   }
@@ -344,6 +389,11 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   if(input.tool.startsWith('mcp__')&&LIVE_TOOL.test(input.tool)) {
     if(host==='codex'&&/supabase/i.test(input.tool)&&permitsSupabase(payload))return null;
     if(host==='codex'&&/railway/i.test(input.tool)&&!/supabase/i.test(input.tool)&&permitsRailway(payload))return null;
+    if(/supabase/i.test(input.tool)&&!/railway|12005555-6729-45da-92ca-8f263eb3efc8/i.test(input.tool)&&!WARD_OWN_SUPABASE_MCP_DENY.test(input.tool)&&wardOwnContext&&
+       rawInput&&typeof rawInput==='object'&&!Array.isArray(rawInput)){
+      const present=WARD_OWN_SELECTOR_KEYS.filter(key=>rawInput[key]!==undefined);
+      if(present.length>0&&present.every(key=>rawInput[key]===WARD_SUPABASE_PROJECT))return null;
+    }
     if(targetsWardResource(rawInput)||ward())return PROVIDER_DENIAL;
     return null;
   }
@@ -360,7 +410,8 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
     const targetsWard = calls.some(call => call.program === 'supabase' && call.tokens.some((token,index) =>
       /^(?:--project-ref|--project-id|--project)=zakzoemeedfepxcstsou$/.test(token) ||
       (['--project-ref','--project-id','--project'].includes(token) && call.tokens[index+1] === WARD_SUPABASE_PROJECT)));
-    if(calls.length && (targetsWard || ward())) return PROVIDER_DENIAL;
+    const ownSupabaseOnly=calls.length>0&&wardOwnContext&&calls.every(ownSupabaseCliCall);
+    if(calls.length && !ownSupabaseOnly && (targetsWard || ward())) return PROVIDER_DENIAL;
   }
   if(!input.shell)return null;
   const operations=input.shellKinds.flatMap(kind=>sources.flatMap(src=>publicationRecords(src,0,kind)));
@@ -371,7 +422,24 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   // view/list/status/checks/diff, repo view, run view/list/watch/download) are ordinary read-only
   // work and pass in Ward Flow too. Other gh commands on Ward Flow (gh api, issue create, repo edit
   // and similar) keep the earlier provider boundary: a trusted Codex read grant can still admit them.
-  const wardProviderCalls=operations.filter(record=>record.read&&record.kind==='github'&&record.grantable===false&&isWard(record));
+  const envGhRepoAll=githubRepository(environment?.GH_REPO,false)?.toLowerCase()??null;
+  const ghOwnWard=record=>{
+    if(record.kind!=='github'||record.envSelector||!Array.isArray(record.argv))return false;
+    if(envGhRepoAll&&envGhRepoAll!==WARD_OWN_REPO)return false;
+    const argv=record.argv, op=argv[0];
+    if(!cwdDirs.every(isWardOwnDir))return false;
+    if(op==='api') {
+      const api=ghApiAssessment(argv);
+      const m=/^\/?repos\/BigSimmo\/Ward-Flow\/([A-Za-z0-9_.\/-]+)$/i.exec(api.endpoint??'');
+      if(!m||api.other||m[1].includes('..'))return false;
+      if(api.method==='GET')return true;
+      return ['POST','PATCH','PUT'].includes(api.method)&&WARD_OWN_API_WRITE.test(m[1]);
+    }
+    if(!WARD_OWN_GH_OPS[op]?.has(argv[1]))return false;
+    if(record.explicitRepos?.length)return record.explicitRepos.every(r=>r.toLowerCase()===WARD_OWN_REPO);
+    return cwdDirs.every(isWardOwnDir);
+  };
+  const wardProviderCalls=operations.filter(record=>record.read&&record.kind==='github'&&record.grantable===false&&isWard(record)&&!ghOwnWard(record));
   if(wardProviderCalls.length&&!permitsProviderRead(payload,wardProviderCalls))return PROVIDER_DENIAL;
   const publications=operations.filter(record=>!record.read);
   if(!publications.length)return null;
@@ -392,6 +460,7 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
     const repoIsProtected=repo=>{
       if(!repo)return false;
       const lower=repo.toLowerCase();
+      if(lower===WARD_OWN_REPO)return false;
       if(PROTECTED_MERGE_REPOS.has(lower)||/^ward-flow$/i.test(lower.split('/')[1]??''))return true;
       const resolved=repositoryIdentity?repositoryIdentity(repo):verifiedPublicationRepository(repo,input.cwd,identity);
       return Boolean(resolved?.ward);
@@ -402,7 +471,7 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
         (record.explicitRepos??[]).some(repoIsProtected)
         ||(record.repository&&repoIsProtected(record.repository))
       );
-    const dirProtected=dirs.some(d=>dirProtectedRepo(d,identity));
+    const dirProtected=dirs.some(d=>!isWardOwnDir(d)&&dirProtectedRepo(d,identity));
     const confirmedNonProtectedTarget=!dirProtected&&!explicitMergeProtected&&merges.every(record=>
       (record.explicitRepos?.length??0)>0
       ||Boolean(record.repository)
@@ -413,19 +482,25 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
         return Boolean(id?.known&&!id.ward&&id.repository&&!PROTECTED_MERGE_REPOS.has(id.repository.toLowerCase()));
       })
     );
+    const ghRepoOverride=inlineGhRepo??envGhRepo;
+    const mergeIsWardOwn=record=>record.explicitRepos?.length
+      ?record.explicitRepos.every(r=>r.toLowerCase()===WARD_OWN_REPO)
+      :ghRepoOverride?ghRepoOverride===WARD_OWN_REPO
+      :(record.directory?[record.directory]:cwdDirs).every(isWardOwnDir);
+    const confirmedWardOwn=!dirProtected&&!explicitMergeProtected&&merges.every(mergeIsWardOwn);
     const protectedMerge=dirProtected
       ||explicitMergeProtected
-      ||(!confirmedNonProtectedTarget&&sources.some(src=>WARD_TEXT.test(src)));
+      ||(!confirmedNonProtectedTarget&&!confirmedWardOwn&&sources.some(src=>WARD_TEXT.test(src)));
     const asserted=sources.some(src=>PUBLICATION_ASSERTION.test(src))||(input.shellKinds.every(kind=>kind==='powershell')&&sources.some(src=>POWERSHELL_PUBLICATION_ASSERTION.test(src)));
     if(protectedMerge) {
       if(!asserted) {
-        return 'BLOCKED: merging a pull request on a protected repository (Ward-Flow, Database, PsychSift, ai-rules) via gh pr merge (including --auto) is a hard line that needs Josh\'s own words. Ask Josh first. If he has approved this exact merge, start the command with WARD_ALLOW_PUSH=1 (PowerShell: $env:WARD_ALLOW_PUSH=1; as the first statement). Pushing feature branches and gh pr create/edit/ready need no assertion.';
+        return 'BLOCKED: merging a pull request on a protected repository (Database, PsychSift, ai-rules, or an unverified Ward-named repository) via gh pr merge (including --auto) is a hard line that needs Josh\'s own words. Ask Josh first. If he has approved this exact merge, start the command with WARD_ALLOW_PUSH=1 (PowerShell: $env:WARD_ALLOW_PUSH=1; as the first statement). Pushing feature branches and gh pr create/edit/ready need no assertion.';
       }
       if(overrideMode==='ask') {
-        return {decision:'ask',reason:'CONFIRM MERGE: merging a pull request on a protected repository (Ward-Flow, Database, PsychSift, ai-rules) requires Josh\'s explicit confirmation of this exact merge.'};
+        return {decision:'ask',reason:'CONFIRM MERGE: merging a pull request on a protected repository (Database, PsychSift, ai-rules, or an unverified Ward-named repository) requires Josh\'s explicit confirmation of this exact merge.'};
       }
       if(overrideMode!=='allow') {
-        return {decision:'deny',reason:'BLOCKED: merging a pull request on a protected repository (Ward-Flow, Database, PsychSift, ai-rules) cannot be approved from this host/mode; ask Josh first and run where explicit confirmation applies.'};
+        return {decision:'deny',reason:'BLOCKED: merging a pull request on a protected repository (Database, PsychSift, ai-rules, or an unverified Ward-named repository) cannot be approved from this host/mode; ask Josh first and run where explicit confirmation applies.'};
       }
     }
   }

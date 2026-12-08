@@ -158,7 +158,7 @@ test('clean / reset --hard / whole-tree restore are blocked only when they would
 });
 
 // ---- Ward boundary -----------------------------------------------------------------------------
-test('Ward Flow: reads, feature pushes and PR creation pass; main, force and merge stay blocked', () => {
+test('Ward Flow: reads, feature pushes, PR creation, own merge and own writes pass; main, force, other-repo merges and Railway stay blocked', () => {
   for (const host of ['claude', 'codex']) {
     for (const [command, want] of [
       ['git fetch origin', 'allow'], ['git pull', 'allow'], ['git ls-remote origin', 'allow'], ['git remote update', 'allow'],
@@ -166,8 +166,9 @@ test('Ward Flow: reads, feature pushes and PR creation pass; main, force and mer
       ['git push origin feature/x', 'allow'], ['git push -u origin HEAD', 'allow'], ['gh pr create --fill', 'allow'], ['gh pr ready 3', 'allow'],
       ['git push origin main', 'deny'], ['git push origin HEAD:master', 'deny'], ['git push --force origin feature/x', 'deny'],
       ['git push --force-with-lease origin feature/x', 'deny'], ['git push origin +feature/x', 'deny'], ['bash -c "git push origin main"', 'deny'],
-      ['gh pr merge 3 --squash', 'deny'], ['WARD_ALLOW_PUSH=1 gh pr merge 3 --squash', 'allow'], ['gh api repos/BigSimmo/Ward-Flow/issues', 'deny'],
-      ['supabase db push', 'deny'], ['railway up', 'deny'], ['supabase db push --project-ref zakzoemeedfepxcstsou', 'deny'],
+      ['gh pr merge 3 --squash', 'allow'], ['gh pr merge 3 --squash -R BigSimmo/ai-rules', 'deny'], ['gh pr merge 3 -R BigSimmo/PsychSift', 'deny'], ['gh pr merge 3 -R BigSimmo/Database', 'deny'],
+      ['WARD_ALLOW_PUSH=1 gh pr merge 3 --squash -R BigSimmo/ai-rules', 'allow'], ['gh api repos/BigSimmo/Ward-Flow/issues', 'allow'], ['gh api -X DELETE repos/BigSimmo/Ward-Flow/issues/1', 'deny'], ['gh issue delete 1', 'deny'],
+      ['supabase db push', 'deny'], ['railway up', 'deny'], ['supabase db push --project-ref zakzoemeedfepxcstsou', 'allow'], ['supabase db push --project-ref synthetic-other', 'deny'],
     ]) assert.equal(boundary(command, host), want, `${host}: ${command}`);
     assert.equal(assessBoundary({ tool_name: 'mcp__supabase__execute_sql', tool_input: { project_id: 'zakzoemeedfepxcstsou', query: 'select 1' }, cwd: 'C:/Temp' }, host, { identity: () => ({ ward: false }) }) ? 'deny' : 'allow', 'deny', `${host}: Supabase MCP on the Ward project`);
   }

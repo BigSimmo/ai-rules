@@ -98,14 +98,17 @@ for (const [label, command, tool, denied] of [
   ['force-push blocked', 'git push --force origin feature/x', 'Bash', true],
   ['force-with-lease blocked', 'git push --force-with-lease origin feature/x', 'Bash', true],
   ['nested push to main blocked', 'bash -c "git push origin HEAD:main"', 'Bash', true],
-  ['merge blocked', 'gh pr merge 12 --squash', 'Bash', true],
-  ['auto-merge blocked', 'gh pr merge 12 --auto --squash', 'Bash', true],
-  ['Bash first-token assertion allows an approved merge', 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash', 'Bash', false],
-  ['PowerShell first-statement assertion allows an approved merge', '$env:WARD_ALLOW_PUSH=1; gh pr merge 12 --squash', 'PowerShell', false],
-  ['PowerShell quoted assertion', '$env:WARD_ALLOW_PUSH="1"; gh pr merge 12 --squash', 'PowerShell', false],
-  ['PowerShell syntax is not a Bash assertion', '$env:WARD_ALLOW_PUSH=1; gh pr merge 12', 'Bash', true],
-  ['PowerShell assertion after command', 'gh pr merge 12; $env:WARD_ALLOW_PUSH=1;', 'PowerShell', true],
-  ['invalid assertion value', '$env:WARD_ALLOW_PUSH=10; gh pr merge 12', 'PowerShell', true],
+  ['merge on a still-protected repo blocked', 'gh pr merge 12 --squash -R BigSimmo/ai-rules', 'Bash', true],
+  ['merge in Ward Flow own repo allowed (9 Dec 2026)', 'gh pr merge 12 --squash', 'Bash', false],
+  ['PsychSift merge blocked from Ward cwd', 'gh pr merge 12 -R BigSimmo/PsychSift', 'Bash', true],
+  ['Database merge blocked from Ward cwd', 'gh pr merge 12 -R BigSimmo/Database', 'Bash', true],
+  ['auto-merge on a still-protected repo blocked', 'gh pr merge 12 --auto --squash -R BigSimmo/ai-rules', 'Bash', true],
+  ['Bash first-token assertion allows an approved merge', 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash -R BigSimmo/ai-rules', 'Bash', false],
+  ['PowerShell first-statement assertion allows an approved merge', '$env:WARD_ALLOW_PUSH=1; gh pr merge 12 --squash -R BigSimmo/ai-rules', 'PowerShell', false],
+  ['PowerShell quoted assertion', '$env:WARD_ALLOW_PUSH="1"; gh pr merge 12 --squash -R BigSimmo/ai-rules', 'PowerShell', false],
+  ['PowerShell syntax is not a Bash assertion', '$env:WARD_ALLOW_PUSH=1; gh pr merge 12 -R BigSimmo/ai-rules', 'Bash', true],
+  ['PowerShell assertion after command', 'gh pr merge 12 -R BigSimmo/ai-rules; $env:WARD_ALLOW_PUSH=1;', 'PowerShell', true],
+  ['invalid assertion value', '$env:WARD_ALLOW_PUSH=10; gh pr merge 12 -R BigSimmo/ai-rules', 'PowerShell', true],
   ['assertion does not unlock a push to main', 'WARD_ALLOW_PUSH=1 git push origin main', 'Bash', true],
   ['provider CLI from Ward', 'supabase db push', 'Bash', true],
   ['provider CLI assertion grants nothing', 'WARD_ALLOW_PUSH=1 railway up', 'Bash', true],
@@ -119,27 +122,41 @@ for (const [label, command, tool, denied] of [
   ['tagged provider prose', 'echo "npx supabase@latest db push"', 'Bash', false],
   ['provider CLI expansion', 'echo "$(railway up)"', 'Bash', true],
   ['provider name in prose', 'echo "supabase db push"', 'Bash', false],
-  ['PowerShell true provider block', 'if ($true) { npx --yes supabase@latest link --project-ref zakzoemeedfepxcstsou }', 'PowerShell', true],
-  ['PowerShell false provider block', 'if ($false) { npx --yes supabase@latest link --project-ref zakzoemeedfepxcstsou }', 'PowerShell', true],
+  ['PowerShell true provider block (own Ward project allowed, 9 Dec 2026)', 'if ($true) { npx --yes supabase@latest link --project-ref zakzoemeedfepxcstsou }', 'PowerShell', false],
+  ['PowerShell true provider block (other project)', 'if ($true) { npx --yes supabase@latest link --project-ref synthetic-other }', 'PowerShell', true],
+  ['PowerShell false provider block (own Ward project allowed, 9 Dec 2026)', 'if ($false) { npx --yes supabase@latest link --project-ref zakzoemeedfepxcstsou }', 'PowerShell', false],
+  ['PowerShell false provider block (other project)', 'if ($false) { npx --yes supabase@latest link --project-ref synthetic-other }', 'PowerShell', true],
   ['PowerShell true publication block', 'if ($true) { git push origin main }', 'PowerShell', true],
   ['PowerShell false publication block', 'if ($false) { git push origin main }', 'PowerShell', true],
   ['PowerShell provider block literal', "Write-Output 'if ($true) { npx --yes supabase@latest link --project-ref zakzoemeedfepxcstsou }'", 'PowerShell', false],
+  ['own Ward project db push allowed', 'supabase db push --project-ref zakzoemeedfepxcstsou', 'Bash', false],
+  ['own project with db-url blocked', 'supabase db push --project-ref zakzoemeedfepxcstsou --db-url postgres://x', 'Bash', true],
+  ['railway beside own project blocked', 'railway up && supabase db push --project-ref zakzoemeedfepxcstsou', 'Bash', true],
+  ['gh issue create in Ward allowed', 'gh issue create --title x', 'Bash', false],
+  ['gh issue delete blocked', 'gh issue delete 3', 'Bash', true],
+  ['gh repo edit blocked', 'gh repo edit --visibility public', 'Bash', true],
+  ['gh api own issues allowed', 'gh api repos/BigSimmo/Ward-Flow/issues', 'Bash', false],
+  ['gh api PsychSift blocked', 'gh api repos/BigSimmo/PsychSift/issues', 'Bash', true],
   ['PowerShell publication block literal', 'Write-Output "if ($true) { git push origin HEAD }"', 'PowerShell', false],
 ]) test(label, () => assert.equal(Boolean(assessBoundary(commandPayload(command,tool),'codex',{identity:wardIdentity})),denied));
 
 const providerPayload = (project_id, cwd='C:/synthetic/plain') => ({tool_name:'mcp__codex_apps__supabase_apply_migration',cwd,tool_input:{project_id,name:'inert',query:'-- inert'}});
-test('known target denied independently of caller location', () => {
-  for(const identity of [wardIdentity,otherIdentity]) assert.ok(assessBoundary(providerPayload('zakzoemeedfepxcstsou'),'codex',{identity,permitsSupabase:()=>false}));
+const forkIdentity = () => ({ward:true,dedicated:false,known:true,historyVerified:true});
+test('known target denied outside the verified Ward Flow checkout', () => {
+  for(const identity of [forkIdentity,otherIdentity]) assert.ok(assessBoundary(providerPayload('zakzoemeedfepxcstsou'),'codex',{identity,permitsSupabase:()=>false}));
+});
+test('own Ward project is allowed from the verified Ward Flow checkout only (9 Dec 2026)', () => {
+  assert.equal(assessBoundary(providerPayload('zakzoemeedfepxcstsou'),'codex',{identity:wardIdentity,permitsSupabase:()=>false}),null);
 });
 test('existing exact MCP grant still honoured for codex only', () => {
-  assert.equal(assessBoundary(providerPayload('zakzoemeedfepxcstsou'), 'codex', { identity: wardIdentity, permitsSupabase: () => true }), null);
+  assert.equal(assessBoundary(providerPayload('zakzoemeedfepxcstsou'), 'codex', { identity: forkIdentity, permitsSupabase: () => true }), null);
   assert.equal(assessBoundary({ tool_name: 'mcp__railway__list_services', cwd: 'D:/Repos/Ward-Flow', tool_input: {} }, 'codex', { identity: wardIdentity, permitsRailway: () => true }), null);
   // Grant validators check Codex session provenance; other hosts have none, so a grant must never admit them.
   for (const host of ['hermes', 'antigravity']) {
-    assert.ok(assessBoundary(providerPayload('zakzoemeedfepxcstsou'), host, { identity: wardIdentity, permitsSupabase: () => true }));
+    assert.ok(assessBoundary(providerPayload('zakzoemeedfepxcstsou'), host, { identity: forkIdentity, permitsSupabase: () => true }));
     assert.ok(assessBoundary({ tool_name: 'mcp__railway__list_services', cwd: 'D:/Repos/Ward-Flow', tool_input: {} }, host, { identity: wardIdentity, permitsRailway: () => true }));
   }
-  assert.ok(assessBoundary(providerPayload('zakzoemeedfepxcstsou'), 'codex', { identity: wardIdentity, permitsSupabase: () => false }));
+  assert.ok(assessBoundary(providerPayload('zakzoemeedfepxcstsou'), 'codex', { identity: forkIdentity, permitsSupabase: () => false }));
 });
 test('unrelated project untouched outside Ward', () => assert.equal(assessBoundary(providerPayload('synthetic-other'),'codex',{identity:otherIdentity}),null));
 test('target selector is not query text', () => {
