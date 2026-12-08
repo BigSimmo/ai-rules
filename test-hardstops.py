@@ -26,6 +26,14 @@ class HardstopsTests(unittest.TestCase):
                     self.assertEqual(hardstops.evaluate_hardstops({"command": bulk_cmd}, opts)["code"], "PUSH_MAIN_BLOCKED")
             self.assertTrue(hardstops.evaluate_hardstops({"command": "git push -u origin l7/phaseB-gated-batch"}, opts)["allowed"])
             self.assertEqual(hardstops.evaluate_hardstops({"command": "git push -f origin feat/x"}, opts)["code"], "FORCE_PUSH_BLOCKED")
+            for fpush_cmd in (
+                "git push -uf origin feature",
+                "git push origin -fu feature",
+                "git push --force-if-includes origin feat/x",
+            ):
+                with self.subTest(fpush_cmd=fpush_cmd):
+                    self.assertEqual(hardstops.evaluate_hardstops({"command": fpush_cmd}, opts)["code"], "FORCE_PUSH_BLOCKED")
+            self.assertTrue(hardstops.evaluate_hardstops({"command": "git push --follow-tags origin feat/x"}, opts)["allowed"])
             self.assertEqual(hardstops.evaluate_hardstops({"command": "Remove-Item C:\\Users\\joshs\\Backups\\x"}, opts)["code"], "PROTECTED_DELETE_BLOCKED")
             self.assertEqual(hardstops.evaluate_hardstops({"command": "printenv"}, opts)["code"], "SECRET_PRINT_BLOCKED")
             self.assertEqual(

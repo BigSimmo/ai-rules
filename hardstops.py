@@ -56,7 +56,7 @@ _PUSH_MAIN_RE = re.compile(
     re.I,
 )
 _FORCE_PUSH_RE = re.compile(
-    r"\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:-f|--force|--force-with-lease)\b|\s\+\S+)",
+    r"\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:-[A-Za-z]*f[A-Za-z]*|--force(?:-with-lease(?:=[^\s;&|]+)?|-if-includes)?)\b|\s\+\S+)",
     re.I,
 )
 _DESTRUCTIVE_RE = re.compile(

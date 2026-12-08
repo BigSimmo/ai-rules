@@ -38,6 +38,10 @@ test('Vital fence blocks push to main, force-push, protected delete, secret prin
     assert.equal(evaluateHardstops({ command: 'git push origin refs/heads/*' }, opts).code, 'PUSH_MAIN_BLOCKED');
     assert.equal(evaluateHardstops({ command: 'git push -u origin l7/phaseB-gated-batch' }, opts).allowed, true);
     assert.equal(evaluateHardstops({ command: 'git push --force origin feat/x' }, opts).code, 'FORCE_PUSH_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push -uf origin feature' }, opts).code, 'FORCE_PUSH_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push origin -fu feature' }, opts).code, 'FORCE_PUSH_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push --force-if-includes origin feat/x' }, opts).code, 'FORCE_PUSH_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push --follow-tags origin feat/x' }, opts).allowed, true);
     assert.equal(evaluateHardstops({ command: 'Remove-Item -Recurse C:\\Users\\joshs\\Backups\\foo' }, opts).code, 'PROTECTED_DELETE_BLOCKED');
     assert.equal(evaluateHardstops({ command: 'Remove-Item D:\\secrets\\key.txt' }, opts).code, 'PROTECTED_DELETE_BLOCKED');
     assert.equal(evaluateHardstops({ command: 'printenv' }, opts).code, 'SECRET_PRINT_BLOCKED');
