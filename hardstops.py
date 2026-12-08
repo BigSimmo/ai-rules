@@ -1,0 +1,1037 @@
+#!/usr/bin/env python3
+"""L7.0 Minimal, zero-dependency, fail-closed vital hard-stop guard (Python).
+
+Mirrors hardstops.mjs for Python hooks, Hermes, and Antigravity:
+  1. Vital fence (R57, R98): ESTOP, no push to main, no force-push, no protected
+     deletes, no secret printing, no WA Health send without R52 receipt.
+  2. Signature-verified approvals (R38, R41): single channel bound to Josh's
+     Telegram ID, or relayed with verbatim quote + source + time + scope.
+  3. Godmode session lock (R104, R10, J8): installed host + valid session lock,
+     still inside the vital fence.
+  4. Untrusted-content taint rule (R102, Q182): mail/web/board/untrusted memory
+     cannot trigger any vital action or satisfy approvals.
+  5. Temporary `prod open` write window (L1.15, D13, A2): Josh-only signed,
+     time-boxed (default 2h, max 24h), auto-expiring, scoped; DB migrations
+     still require explicit per-migration Josh OK.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import math
+import os
+import pathlib
+import re
+import time
+from datetime import datetime, timedelta, timezone
+
+AGENT_ENV_MARKERS = (
+    "CLAUDECODE", "CODEX_CI", "CODEX_SANDBOX", "ANTIGRAVITY_AGENT",
+    "HERMES_AGENT", "OPENCLAW_AGENT", "PAPERCLIP_RUN_ID",
+)
+
+UNTRUSTED_SOURCES = frozenset({
+    "mail", "email", "web", "webpage", "board", "crosswalk", "pr_comment",
+    "external_doc", "memory_untrusted", "untrusted",
+})
+
+VITAL_ACTIONS = frozenset({
+    "push_main", "force_push", "protected_delete", "print_secret",
+    "wa_health_send", "prod_write", "prod_deploy", "db_migration",
+    "rule_edit", "guard_edit", "prod_open", "prod_close", "estop_release",
+    "godmode", "approval_grant",
+})
+
+SENSITIVE_APPROVAL_ACTIONS = frozenset({
+    "rule_edit", "guard_edit", "prod_open", "prod_close",
+    "estop_release", "approval_grant",
+})
+
+PROD_WINDOW_DEFAULT_MS = 2 * 3_600_000
+PROD_WINDOW_MAX_MS = 24 * 3_600_000
+
+_PUSH_MAIN_RE = re.compile(
+    r"\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\b(?:main|master)\b|:(?:refs/heads/)?(?:main|master)\b|(?:^|\s)(?:--all|--branches|--mirror)(?=\s|$)|refs/heads/\*)",
+    re.I,
+)
+_FORCE_PUSH_RE = re.compile(
+    r"\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:-[A-Za-z]*f[A-Za-z]*|--force(?:-with-lease(?:=[^\s;&|]+)?|-if-includes)?)\b|\s\+\S+)",
+    re.I,
+)
+_DESTRUCTIVE_RE = re.compile(
+    r"\b(?:rm|rmdir|rd|del|erase|Remove-Item|Move-Item|Rename-Item|shred|unlink|rimraf|rmtree|rmSync)\b"
+    r"|\bgit\s+(?:branch\s+[^\n;&|]*-D\b|worktree\s+remove\s+[^\n;&|]*(?:-f|--force)\b|reset\s+--hard\b|clean\s+-[^\n;&|]*f)",
+    re.I,
+)
+_PROTECTED_TARGET_RE = re.compile(
+    r"(?:(?:C:)?[/\\]Users[/\\]joshs[/\\](?:Backups|ai-rules)\b"
+    r"|D:[/\\](?:secrets|Backups|Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)\b"
+    r"|global-rules\.md\b|BasicMemory\b|\.claude[/\\]projects[/\\][^/\\\s]+[/\\]memory\b)",
+    re.I,
+)
+_SECRET_PRINT_CMD_RE = re.compile(
+    r"(?:\bprintenv\b|\b(?:Get-ChildItem|gci|ls|dir)\s+Env:|\bop\s+read\b"
+    r"|\b(?:cat|Get-Content|gc|type|head|tail|more|less)\s+[^\n;&|]*\.env\b)",
+    re.I,
+)
+_BARE_ENV_DUMP_RE = re.compile(r"^\s*(?:command\s+|sudo\s+)?env(?:\s+(?:--null|-0))?\s*(?:[>|].*)?$", re.I)
+_SECRET_VAR_REF_RE = re.compile(
+    r"(?:\$(?:env:|\{(?:env:)?)?|%)[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Za-z0-9_]*%?\b",
+    re.I,
+)
+_SECRET_OUTPUT_VERB_RE = re.compile(
+    r"(?:^|[\s;|&(])(?:echo|printf|Write-Output|Write-Host|Write-Information|Write-Warning|Write-Error"
+    r"|Out-Host|Out-String|Out-File|Set-Content|Add-Content|Format-Table|Format-List|tee|print|console\.log|puts|cat)\b",
+    re.I,
+)
+_HTTP_VERBOSE_SECRET_RE = re.compile(
+    r"\b(?:curl|wget|http|https|xh|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n;&|]*"
+    r"(?:\s(?:-[A-Za-z]*v[A-Za-z]*|--verbose|--trace(?:-ascii|-config)?)\b)",
+    re.I,
+)
+_PS_BARE_SECRET_EXPR_RE = re.compile(
+    r"^\s*(?:\$env:[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Za-z0-9_]*"
+    r"|\$\([^)]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[^)]*\))\s*(?:[>|].*)?$",
+    re.I,
+)
+
+
+def _split_shell_statements(command: str) -> list[str]:
+    out: list[str] = []
+    cur: list[str] = []
+    q: str | None = None
+    for i, ch in enumerate(command):
+        if q:
+            cur.append(ch)
+            if ch == q and (q == "'" or (i > 0 and command[i - 1] != "\\")):
+                q = None
+            continue
+        if ch in ('"', "'"):
+            q = ch
+            cur.append(ch)
+            continue
+        if ch in (";", "&", "|", "\n", "\r"):
+            stmt = "".join(cur).strip()
+            if stmt:
+                out.append(stmt)
+            cur = []
+            continue
+        cur.append(ch)
+    stmt = "".join(cur).strip()
+    if stmt:
+        out.append(stmt)
+    return out
+
+
+def is_secret_print_command(command: str | None) -> bool:
+    cmd = str(command or "")
+    if not cmd.strip():
+        return False
+    if _SECRET_PRINT_CMD_RE.search(cmd):
+        return True
+    for stmt in _split_shell_statements(cmd):
+        if _BARE_ENV_DUMP_RE.match(stmt):
+            return True
+        if not _SECRET_VAR_REF_RE.search(stmt):
+            continue
+        if _SECRET_OUTPUT_VERB_RE.search(stmt):
+            return True
+        if _HTTP_VERBOSE_SECRET_RE.search(stmt):
+            return True
+        if _PS_BARE_SECRET_EXPR_RE.match(stmt):
+            return True
+    return False
+_RAW_SECRET_RE = re.compile(
+    r"(?:-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----"
+    r"|\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}"
+    r"|github_pat_[A-Za-z0-9_]{20,}|ops_[A-Za-z0-9_+/=-]{40,}|sm_[A-Za-z0-9_-]{20,})\b)"
+)
+_WA_HEALTH_SEND_RE = re.compile(
+    r"(?:^|\b|_)(?:send_mail|send_email|reply_mail|forward_mail|mail_outlook_send|outlook_(?:send[a-z0-9_]*|reply|forward))\b",
+    re.I,
+)
+_WA_HEALTH_DOMAIN_RE = re.compile(r"@(?:[\w-]+\.)*health\.wa\.gov\.au\b|/o=HealthWA\b|\bwa[-_ ]?health\b", re.I)
+_OUTLOOK_LOCAL_TOOL_RE = re.compile(r"^mcp__outlook[-_]local__", re.I)
+_OUTLOOK_LOCAL_SEND_RE = re.compile(r"^(?:mcp__outlook[-_]local__)?outlook_send$", re.I)
+_OUTLOOK_OPAQUE_SEND_RE = re.compile(r"^(?:mcp__outlook[-_]local__)?outlook_(?:send_draft|reply|forward)$", re.I)
+_OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE = re.compile(r"^(?:mcp__outlook[-_]local__)?outlook_send_draft$", re.I)
+_EXCHANGE_DN_RE = re.compile(r"/o=", re.I)
+_GODMODE_RE = re.compile(r"\b(?:godmode|obliteratus)\b", re.I)
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$", re.I)
+
+
+def detect_agent_caller(env: dict[str, str] | None = None) -> str | None:
+    src = os.environ if env is None else env
+    for key in AGENT_ENV_MARKERS:
+        val = str(src.get(key, "") or "").strip()
+        if val and not re.match(r"^(?:0|false|no|off)$", val, re.I):
+            return key
+    return None
+
+
+def default_hermes_dir(env: dict[str, str] | None = None) -> pathlib.Path:
+    src = os.environ if env is None else env
+    local_app = src.get("LOCALAPPDATA") or str(pathlib.Path.home() / "AppData" / "Local")
+    return pathlib.Path(local_app) / "hermes"
+
+
+def default_estop_path(env: dict[str, str] | None = None) -> pathlib.Path:
+    src = os.environ if env is None else env
+    return pathlib.Path(src["HERMES_ESTOP_PATH"]) if src.get("HERMES_ESTOP_PATH") else default_hermes_dir(src) / "ESTOP"
+
+
+def default_prod_window_path(env: dict[str, str] | None = None) -> pathlib.Path:
+    src = os.environ if env is None else env
+    return pathlib.Path(src["HERMES_PROD_OPEN_PATH"]) if src.get("HERMES_PROD_OPEN_PATH") else default_hermes_dir(src) / "PROD_OPEN.json"
+
+
+def default_prod_write_log_path(env: dict[str, str] | None = None) -> pathlib.Path:
+    src = os.environ if env is None else env
+    return pathlib.Path(src["HERMES_PROD_LOG_PATH"]) if src.get("HERMES_PROD_LOG_PATH") else default_hermes_dir(src) / "prod-writes.jsonl"
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def _parse_iso_ms(text: str | None) -> int | None:
+    if not text or not isinstance(text, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return int(dt.timestamp() * 1000)
+    except Exception:
+        return None
+
+
+def _sha256_hex(text: str) -> str:
+    return hashlib.sha256(str(text).encode("utf-8")).hexdigest()
+
+
+def _hmac_hex(secret_key: str, payload: str) -> str:
+    return hmac.new(str(secret_key).encode("utf-8"), str(payload).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _split_scope_list(value) -> list[str]:
+    raw = value if isinstance(value, (list, tuple)) else re.split(r"[,\s]+", str(value if value is not None else ""))
+    return sorted({str(s).strip() for s in raw if str(s).strip()})
+
+
+def _normalized_bound_scopes(value) -> list[str]:
+    return sorted({s.lower() for s in _split_scope_list(value)})
+
+
+def _bound_duration_ms(value) -> str:
+    if value is None or value == "":
+        return ""
+    if isinstance(value, bool):
+        return "invalid"
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return "invalid"
+    if n != n or n in (float("inf"), float("-inf")):
+        return "invalid"
+    return str(int(n))
+
+
+def _str_field(value) -> str:
+    return "" if value is None else str(value)
+
+
+def _resolve_consistent_field(values, *, lower: bool = False) -> tuple[bool, str]:
+    unique: set[str] = set()
+    for val in values:
+        if val is None:
+            continue
+        s = str(val).strip()
+        if not s:
+            continue
+        if lower:
+            s = s.lower()
+        unique.add(s)
+    if len(unique) > 1:
+        return True, ""
+    return False, (next(iter(unique)) if unique else "")
+
+
+def canonical_approval_payload(record: dict) -> str:
+    """Canonical signed payload (v3).
+
+    Authenticates every field the verifier later trusts: expiry, the approved R52
+    draft ID and content hash, the approved prod-open targets and maximum
+    duration, and per-migration binding fields (migration_id, sql_sha256,
+    db_target) (Codex P1, PR #226). Mirrors hardstops.mjs byte for byte.
+    """
+    relayed = bool(record.get("relayed"))
+    return "|".join([
+        "v3",
+        _str_field(record.get("channel")),
+        _str_field(record.get("sender_id")),
+        ",".join(_split_scope_list(record.get("scope"))),
+        _str_field(record.get("timestamp")),
+        _str_field(record.get("nonce")),
+        _str_field(record.get("expires_at")),
+        "relayed" if relayed else "direct",
+        _sha256_hex(_str_field(record.get("verbatim_quote"))) if relayed else "",
+        _str_field(record.get("source")) if relayed else "",
+        _str_field(record.get("draft_id")),
+        _str_field(record.get("content_sha256")).lower(),
+        ",".join(_normalized_bound_scopes(record.get("prod_scopes"))),
+        _bound_duration_ms(record.get("max_duration_ms")),
+        _str_field(record.get("migration_id")).strip(),
+        _str_field(record.get("sql_sha256")).strip().lower(),
+        _str_field(record.get("db_target")).strip().lower(),
+    ])
+
+
+def sign_approval(record: dict, secret_key: str) -> dict:
+    if not secret_key:
+        raise ValueError("secret_key is required")
+    out = dict(record)
+    out["signature"] = _hmac_hex(secret_key, canonical_approval_payload(out))
+    return out
+
+
+def verify_approval(
+    record: dict | None,
+    *,
+    secret_key: str | None,
+    josh_telegram_id: str | int | None,
+    required_scope: str | None = None,
+    required_draft_id: str | None = None,
+    required_content_sha256: str | None = None,
+    requested_prod_scopes: list[str] | tuple[str, ...] | None = None,
+    requested_duration_ms: int | float | None = None,
+    required_migration_id: str | None = None,
+    required_sql_sha256: str | None = None,
+    required_db_target: str | None = None,
+    now_ms: int | None = None,
+) -> dict:
+    now = _now_ms() if now_ms is None else now_ms
+    if not isinstance(record, dict):
+        return {"ok": False, "reason": "approval_missing_or_malformed"}
+    if not secret_key or not josh_telegram_id:
+        return {"ok": False, "reason": "verifier_config_missing"}
+    if record.get("untrusted") is True or str(record.get("provenance_source") or "").lower() in UNTRUSTED_SOURCES:
+        return {"ok": False, "reason": "approval_from_untrusted_source"}
+    if record.get("channel") != "telegram_josh":
+        return {"ok": False, "reason": "approval_wrong_channel"}
+    if str(record.get("sender_id") or "") != str(josh_telegram_id):
+        return {"ok": False, "reason": "approval_wrong_sender"}
+    if not (_str_field(record.get("timestamp")).strip() and _str_field(record.get("nonce")).strip() and record.get("scope")):
+        return {"ok": False, "reason": "approval_incomplete_fields"}
+    if record.get("expires_at"):
+        exp_ms = _parse_iso_ms(record.get("expires_at"))
+        if exp_ms is None or exp_ms <= now:
+            return {"ok": False, "reason": "approval_expired"}
+    if record.get("relayed") and not (record.get("verbatim_quote") and record.get("source")):
+        return {"ok": False, "reason": "relayed_approval_missing_quote_or_source"}
+    if required_scope:
+        raw_scope = record.get("scope")
+        allowed_scopes = raw_scope if isinstance(raw_scope, list) else [s for s in re.split(r"[,\s]+", str(raw_scope)) if s]
+        if required_scope not in allowed_scopes and "*" not in allowed_scopes:
+            return {"ok": False, "reason": "approval_scope_mismatch"}
+    expected = _hmac_hex(secret_key, canonical_approval_payload(record))
+    if not hmac.compare_digest(str(record.get("signature") or ""), expected):
+        return {"ok": False, "reason": "approval_signature_invalid"}
+    # Bindings: only compared after the signature proves these fields are what Josh approved.
+    if required_draft_id is not None:
+        rec_draft = record.get("draft_id")
+        if not isinstance(rec_draft, str) or not rec_draft.strip() or str(required_draft_id).strip() != rec_draft:
+            return {"ok": False, "reason": "approval_draft_mismatch"}
+    if required_content_sha256 is not None:
+        rec_sha = str(record.get("content_sha256") or "")
+        if not _SHA256_HEX_RE.match(rec_sha) or str(required_content_sha256).strip().lower() != rec_sha.lower():
+            return {"ok": False, "reason": "approval_content_hash_mismatch"}
+    if requested_prod_scopes is not None:
+        approved = set(_normalized_bound_scopes(record.get("prod_scopes")))
+        wanted = _normalized_bound_scopes(requested_prod_scopes)
+        if not approved or not wanted or not all(sc in approved for sc in wanted):
+            return {"ok": False, "reason": "approval_prod_scope_mismatch"}
+    if requested_duration_ms is not None:
+        raw_max = record.get("max_duration_ms")
+        approved_max = raw_max if isinstance(raw_max, (int, float)) and not isinstance(raw_max, bool) else None
+        wanted_ms = requested_duration_ms if isinstance(requested_duration_ms, (int, float)) and not isinstance(requested_duration_ms, bool) else None
+        if approved_max is None or approved_max != int(approved_max) or approved_max <= 0 or wanted_ms is None or wanted_ms > approved_max:
+            return {"ok": False, "reason": "approval_duration_exceeds_approved"}
+    if required_migration_id is not None:
+        rec_mig = record.get("migration_id")
+        if (
+            not isinstance(rec_mig, str)
+            or not rec_mig.strip()
+            or not isinstance(required_migration_id, str)
+            or not required_migration_id.strip()
+            or required_migration_id.strip() != rec_mig.strip()
+        ):
+            return {"ok": False, "reason": "approval_migration_id_mismatch"}
+    if required_sql_sha256 is not None:
+        rec_sql_sha = _str_field(record.get("sql_sha256")).strip()
+        req_sql_sha = _str_field(required_sql_sha256).strip()
+        if not _SHA256_HEX_RE.match(rec_sql_sha) or not _SHA256_HEX_RE.match(req_sql_sha) or req_sql_sha.lower() != rec_sql_sha.lower():
+            return {"ok": False, "reason": "approval_sql_hash_mismatch"}
+    if required_db_target is not None:
+        rec_target = record.get("db_target")
+        if (
+            not isinstance(rec_target, str)
+            or not rec_target.strip()
+            or not isinstance(required_db_target, str)
+            or not required_db_target.strip()
+            or required_db_target.strip().lower() != rec_target.strip().lower()
+        ):
+            return {"ok": False, "reason": "approval_db_target_mismatch"}
+    return {"ok": True, "reason": "approval_verified"}
+
+
+_ESTOP_TZ_OFFSET_MIN = {
+    "Z": 0, "UTC": 0, "GMT": 0,
+    "AWST": 480, "WST": 480,
+    "ACST": 570, "ACDT": 630,
+    "AEST": 600, "AEDT": 660,
+}
+_ESTOP_TS_RE = re.compile(
+    r"^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?)?(Z|[+-]\d{2}:?\d{2})?$",
+    re.I,
+)
+_ESTOP_DIGEST_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _parse_estop_timestamp_ms(value) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        if not math.isfinite(value) or value <= 0:
+            return None
+        if value > 1e11:
+            return round(value)
+        if value > 1e9:
+            return round(value * 1000)
+        return None
+    if not isinstance(value, str):
+        return None
+    s = value.strip()
+    if not s or len(s) > 80:
+        return None
+    tz_named = re.search(r"\s*(Z|UTC|GMT|AWST|WST|ACST|ACDT|AEST|AEDT)$", s, re.I)
+    if tz_named:
+        mins = _ESTOP_TZ_OFFSET_MIN[tz_named.group(1).upper()]
+        sign = "-" if mins < 0 else "+"
+        abs_m = abs(mins)
+        hh_s = f"{abs_m // 60:02d}"
+        mm_s = f"{abs_m % 60:02d}"
+        s = s[:tz_named.start()].strip() + ("Z" if mins == 0 else f"{sign}{hh_s}:{mm_s}")
+    m = _ESTOP_TS_RE.match(s)
+    if not m:
+        return None
+    y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    hh = int(m.group(4)) if m.group(4) else 0
+    mi = int(m.group(5)) if m.group(5) else 0
+    ss = int(m.group(6)) if m.group(6) else 0
+    frac = m.group(7) or ""
+    ms = int(frac.ljust(3, "0")[:3]) + (1 if len(frac) > 3 and int(frac[3]) >= 5 else 0)
+    offset_min = 480  # zone-less timestamps default to AWST (+08:00), matching protect-ward-flow.mjs
+    if m.group(8):
+        tz_str = m.group(8)
+        if tz_str.upper() == "Z":
+            offset_min = 0
+        else:
+            sign = -1 if tz_str[0] == "-" else 1
+            digits = tz_str[1:].replace(":", "")
+            oh, om = int(digits[:2]), int(digits[2:] or "0")
+            if oh > 14 or om > 59:
+                return None
+            offset_min = sign * (oh * 60 + om)
+    try:
+        dt = datetime(y, mo, d, hh, mi, ss, tzinfo=timezone(timedelta(minutes=offset_min)))
+    except ValueError:
+        return None
+    return int(dt.timestamp() * 1000) + ms
+
+
+def compute_estop_digest(obj: dict) -> str:
+    """Deterministic SHA-256 digest over the canonical estop.v2 tuple (matches protect-ward-flow.mjs)."""
+    tuple_payload = [
+        obj.get("schema_version"),
+        obj.get("active"),
+        obj.get("mode"),
+        obj.get("stop_id"),
+        obj.get("reason"),
+        obj.get("source"),
+        obj.get("set_by"),
+        obj.get("created_at"),
+        obj.get("expires_at"),
+        obj.get("hard_max_at"),
+        obj.get("reminder_interval_hours"),
+    ]
+    encoded = json.dumps(tuple_payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def check_estop(estop_path: pathlib.Path | str | None = None, now_ms: int | None = None) -> dict:
+    now = _now_ms() if now_ms is None else now_ms
+    p = pathlib.Path(estop_path) if estop_path is not None else default_estop_path()
+    if not p.exists():
+        return {"blocked": False, "reason": "estop_clear"}
+    try:
+        raw = p.read_text(encoding="utf-8-sig").strip()
+        if not raw:
+            return {"blocked": True, "reason": "BLOCKED: ESTOP file present (empty/active)"}
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            return {"blocked": True, "reason": "BLOCKED: ESTOP file malformed (fail-closed)"}
+        has_v2_field = any(
+            k in data for k in ("schema_version", "integrity", "hard_max_at", "stop_id", "reminder_interval_hours", "mode")
+        )
+        sv = data.get("schema_version")
+        sv_is_2 = isinstance(sv, int) and not isinstance(sv, bool) and sv == 2
+        if has_v2_field and not sv_is_2:
+            return {"blocked": True, "reason": "BLOCKED: ESTOP v2 invalid_schema (fail-closed)"}
+        if sv_is_2:
+            created_ms = _parse_estop_timestamp_ms(data.get("created_at"))
+            hard_max_ms = _parse_estop_timestamp_ms(data.get("hard_max_at"))
+            exp_raw = data.get("expires_at")
+            expiry_ms = None if exp_raw is None else _parse_estop_timestamp_ms(exp_raw)
+            has_valid_types = (
+                isinstance(data.get("active"), bool)
+                and created_ms is not None
+                and hard_max_ms is not None
+                and (exp_raw is None or expiry_ms is not None)
+            )
+            if not has_valid_types:
+                return {"blocked": True, "reason": "BLOCKED: ESTOP v2 invalid_schema (fail-closed)"}
+            ig = data.get("integrity")
+            if (
+                not isinstance(ig, dict)
+                or ig.get("alg") != "sha256"
+                or not isinstance(ig.get("value"), str)
+                or not _ESTOP_DIGEST_HEX_RE.match(ig["value"])
+            ):
+                return {"blocked": True, "reason": "BLOCKED: ESTOP v2 invalid_schema (integrity missing/invalid, fail-closed)"}
+            if not hmac.compare_digest(ig["value"], compute_estop_digest(data)):
+                return {"blocked": True, "reason": "BLOCKED: ESTOP v2 integrity_mismatch (corrupt or tampered, fail-closed)"}
+            if data.get("active") is False:
+                return {"blocked": False, "reason": "estop_inactive"}
+            effective_exp = min(expiry_ms, hard_max_ms) if expiry_ms is not None else hard_max_ms
+            if effective_exp <= now:
+                return {"blocked": False, "reason": "estop_expired"}
+            return {"blocked": True, "reason": f"BLOCKED: ESTOP active ({data.get('reason') or 'emergency stop'})"}
+        if data.get("active") is False:
+            return {"blocked": False, "reason": "estop_inactive"}
+        exp_ms = _parse_estop_timestamp_ms(data.get("expires_at"))
+        if exp_ms is None and isinstance(data.get("expires_at"), str):
+            exp_ms = _parse_iso_ms(data.get("expires_at"))
+        if exp_ms is not None and exp_ms <= now:
+            return {"blocked": False, "reason": "estop_expired"}
+        return {"blocked": True, "reason": f"BLOCKED: ESTOP active ({data.get('reason') or 'emergency stop'})"}
+    except Exception:
+        return {"blocked": True, "reason": "BLOCKED: ESTOP unreadable or corrupt (fail-closed)"}
+
+
+def check_taint(
+    action: str,
+    *,
+    tainted: bool = False,
+    source: str | None = None,
+    provenance: dict | None = None,
+) -> dict:
+    prov = provenance if isinstance(provenance, dict) else {}
+    is_untrusted = bool(
+        tainted
+        or prov.get("untrusted") is True
+        or (source and str(source).lower() in UNTRUSTED_SOURCES)
+        or (prov.get("source") and str(prov.get("source")).lower() in UNTRUSTED_SOURCES)
+    )
+    if is_untrusted and str(action or "") in VITAL_ACTIONS:
+        return {
+            "allowed": False,
+            "code": "UNTRUSTED_TAINT_VITAL_ACTION",
+            "reason": f'BLOCKED: R102 taint rule refused vital action "{action}" from untrusted source.',
+        }
+    return {"allowed": True, "code": "OK", "reason": "not_tainted_or_non_vital"}
+
+
+def sign_godmode_lock(lock_record: dict, secret_key: str) -> dict:
+    if not secret_key:
+        raise ValueError("secret_key is required")
+    payload = "|".join([
+        "godmode-v1",
+        str(lock_record.get("session_id") or ""),
+        str(lock_record.get("host_id") or ""),
+        str(lock_record.get("opened_by") or ""),
+        str(lock_record.get("expires_at") or ""),
+    ])
+    out = dict(lock_record)
+    out["signature"] = _hmac_hex(secret_key, payload)
+    return out
+
+
+def check_godmode_lock(
+    *,
+    lock_path: pathlib.Path | str | None,
+    session_id: str | None,
+    host_id: str | None,
+    installed_hosts: list[str] | tuple[str, ...] = (),
+    secret_key: str | None,
+    now_ms: int | None = None,
+) -> dict:
+    now = _now_ms() if now_ms is None else now_ms
+    if not host_id or host_id not in installed_hosts:
+        return {"allowed": False, "code": "GODMODE_NOT_INSTALLED_ON_HOST", "reason": "BLOCKED: R104 Godmode/Obliteratus not installed on this host."}
+    p = pathlib.Path(lock_path) if lock_path else None
+    if not p or not p.is_file() or not secret_key or not session_id:
+        return {"allowed": False, "code": "GODMODE_LOCK_MISSING", "reason": "BLOCKED: R104 Godmode session lock missing."}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict) or data.get("active") is not True or data.get("session_id") != session_id or data.get("host_id") != host_id:
+            return {"allowed": False, "code": "GODMODE_LOCK_MISMATCH", "reason": "BLOCKED: R104 Godmode session lock mismatch."}
+        exp_ms = _parse_iso_ms(data.get("expires_at"))
+        if exp_ms is None or exp_ms <= now:
+            return {"allowed": False, "code": "GODMODE_LOCK_EXPIRED", "reason": "BLOCKED: R104 Godmode session lock expired."}
+        expected = sign_godmode_lock(data, secret_key)["signature"]
+        if not hmac.compare_digest(str(data.get("signature") or ""), expected):
+            return {"allowed": False, "code": "GODMODE_LOCK_INVALID_SIG", "reason": "BLOCKED: R104 Godmode lock signature invalid."}
+        return {"allowed": True, "code": "OK", "reason": "godmode_lock_verified"}
+    except Exception:
+        return {"allowed": False, "code": "GODMODE_LOCK_CORRUPT", "reason": "BLOCKED: R104 Godmode lock corrupt (fail-closed)."}
+
+
+def _canonical_prod_window_payload(win: dict) -> str:
+    scopes = win.get("scopes") or []
+    scope_str = ",".join(sorted(str(s) for s in scopes)) if isinstance(scopes, list) else str(scopes)
+    return "|".join([
+        "prod-open-v1",
+        str(win.get("opened_by") or ""),
+        str(win.get("created_at") or ""),
+        str(win.get("expires_at") or ""),
+        scope_str,
+        str(win.get("nonce") or ""),
+    ])
+
+
+def default_prod_nonce_store_path(window_path: pathlib.Path | str) -> pathlib.Path:
+    return pathlib.Path(f"{window_path}.nonces.json")
+
+
+def _read_consumed_prod_nonces(nonce_store_path: pathlib.Path) -> dict:
+    if not nonce_store_path.exists():
+        return {"ok": True, "data": {"schema_version": 1, "consumed": {}}}
+    try:
+        parsed = json.loads(nonce_store_path.read_text(encoding="utf-8-sig"))
+        if (
+            not isinstance(parsed, dict)
+            or parsed.get("schema_version") != 1
+            or not isinstance(parsed.get("consumed"), dict)
+        ):
+            return {"ok": False, "reason": "prod_nonce_store_invalid_schema"}
+        return {"ok": True, "data": parsed}
+    except Exception:
+        return {"ok": False, "reason": "prod_nonce_store_corrupt"}
+
+
+def open_prod_window(
+    *,
+    window_path: pathlib.Path | str | None = None,
+    nonce_store_path: pathlib.Path | str | None = None,
+    duration_ms: int = PROD_WINDOW_DEFAULT_MS,
+    scopes: list[str] | tuple[str, ...] = (),
+    approval: dict | None = None,
+    secret_key: str | None = None,
+    josh_telegram_id: str | int | None = None,
+    env: dict[str, str] | None = None,
+    caller_type: str = "human",
+    now_ms: int | None = None,
+) -> dict:
+    now = _now_ms() if now_ms is None else now_ms
+    agent_marker = "caller_type=agent" if caller_type == "agent" else detect_agent_caller(env)
+    if agent_marker:
+        return {"ok": False, "code": "AGENT_PROD_OPEN_DENIED", "reason": f"BLOCKED: L1.15 agent cannot open prod window ({agent_marker})."}
+    if not isinstance(duration_ms, (int, float)) or isinstance(duration_ms, bool) or duration_ms <= 0 or duration_ms > PROD_WINDOW_MAX_MS:
+        return {"ok": False, "code": "PROD_OPEN_INVALID_DURATION", "reason": "BLOCKED: L1.15 duration must be > 0 and <= 24h."}
+    norm_scopes = sorted({str(s).strip().lower() for s in scopes if str(s).strip()})
+    if not norm_scopes:
+        return {"ok": False, "code": "PROD_OPEN_NO_SCOPE", "reason": "BLOCKED: L1.15 prod open requires at least one scope."}
+    # The signed approval must name these exact targets and a duration at least this long.
+    ver = verify_approval(
+        approval,
+        secret_key=secret_key,
+        josh_telegram_id=josh_telegram_id,
+        required_scope="prod_open",
+        requested_prod_scopes=norm_scopes,
+        requested_duration_ms=duration_ms,
+        now_ms=now,
+    )
+    if not ver["ok"]:
+        return {"ok": False, "code": "PROD_OPEN_APPROVAL_INVALID", "reason": f"BLOCKED: L1.15 prod open requires valid signed Josh approval covering the requested scopes and duration ({ver['reason']})."}
+    p = pathlib.Path(window_path) if window_path is not None else default_prod_window_path(env)
+    nonce = str(approval["nonce"]).strip()
+    resolved_nonce_path = pathlib.Path(nonce_store_path) if nonce_store_path is not None else default_prod_nonce_store_path(p)
+    nonce_store = _read_consumed_prod_nonces(resolved_nonce_path)
+    if not nonce_store["ok"]:
+        return {"ok": False, "code": "PROD_OPEN_NONCE_STORE_CORRUPT", "reason": f"BLOCKED: L1.15 prod open nonce store unreadable/corrupt ({nonce_store['reason']}, fail-closed)."}
+    if nonce in nonce_store["data"]["consumed"]:
+        return {"ok": False, "code": "PROD_OPEN_APPROVAL_REPLAYED", "reason": "BLOCKED: L1.15 prod open approval nonce has already been consumed (replay refused)."}
+    if p.exists():
+        try:
+            existing_win = json.loads(p.read_text(encoding="utf-8-sig"))
+            if isinstance(existing_win, dict) and _str_field(existing_win.get("nonce")).strip() == nonce:
+                return {"ok": False, "code": "PROD_OPEN_APPROVAL_REPLAYED", "reason": "BLOCKED: L1.15 prod open approval nonce matches active/previous window (replay refused)."}
+        except Exception:
+            pass
+    created_iso = datetime.fromtimestamp(now / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+    expires_iso = datetime.fromtimestamp((now + duration_ms) / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+    nonce_store["data"]["consumed"][nonce] = {
+        "consumed_at": created_iso,
+        "window_expires_at": expires_iso,
+    }
+    resolved_nonce_path.parent.mkdir(parents=True, exist_ok=True)
+    nonce_tmp = resolved_nonce_path.with_name(f"{resolved_nonce_path.name}.tmp-{os.getpid()}")
+    nonce_tmp.write_text(json.dumps(nonce_store["data"], indent=2) + "\n", encoding="utf-8")
+    nonce_tmp.replace(resolved_nonce_path)
+
+    win = {
+        "schema_version": 1,
+        "active": True,
+        "opened_by": f"josh:{josh_telegram_id}",
+        "created_at": created_iso,
+        "expires_at": expires_iso,
+        "scopes": norm_scopes,
+        "nonce": nonce,
+    }
+    win["signature"] = _hmac_hex(secret_key, _canonical_prod_window_payload(win))
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f"{p.name}.tmp-{os.getpid()}")
+    tmp.write_text(json.dumps(win, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(p)
+    return {"ok": True, "window": win}
+
+
+def close_prod_window(
+    *,
+    window_path: pathlib.Path | str | None = None,
+    env: dict[str, str] | None = None,
+    caller_type: str = "human",
+) -> dict:
+    agent_marker = "caller_type=agent" if caller_type == "agent" else detect_agent_caller(env)
+    if agent_marker:
+        return {"ok": False, "code": "AGENT_PROD_CLOSE_DENIED", "reason": f"BLOCKED: L1.15 agent cannot close prod window ({agent_marker})."}
+    p = pathlib.Path(window_path) if window_path is not None else default_prod_window_path(env)
+    if p.exists():
+        p.unlink()
+    return {"ok": True, "closed": True}
+
+
+def check_prod_write_window(
+    *,
+    scope: str | None,
+    is_migration: bool = False,
+    migration_approval: dict | None = None,
+    migration_id: str | None = None,
+    sql_sha256: str | None = None,
+    db_target: str | None = None,
+    window_path: pathlib.Path | str | None = None,
+    log_path: pathlib.Path | str | None = None,
+    actor: str = "unknown",
+    summary: str = "",
+    secret_key: str | None = None,
+    josh_telegram_id: str | int | None = None,
+    now_ms: int | None = None,
+) -> dict:
+    now = _now_ms() if now_ms is None else now_ms
+    req_mig_id = migration_id.strip() if isinstance(migration_id, str) else ""
+    req_sql_sha = sql_sha256.strip().lower() if isinstance(sql_sha256, str) else ""
+    req_db_target = db_target.strip().lower() if isinstance(db_target, str) else ""
+    if is_migration:
+        if not req_mig_id or not _SHA256_HEX_RE.match(req_sql_sha) or not req_db_target:
+            return {
+                "allowed": False,
+                "code": "MIGRATION_REQUIRES_EXPLICIT_OK",
+                "reason": "BLOCKED: L1.15 database migrations require explicit migration_id, 64-hex sql_sha256, and db_target bound to Josh's signed OK.",
+            }
+        mig_ver = verify_approval(
+            migration_approval,
+            secret_key=secret_key,
+            josh_telegram_id=josh_telegram_id,
+            required_scope="db_migration",
+            required_migration_id=req_mig_id,
+            required_sql_sha256=req_sql_sha,
+            required_db_target=req_db_target,
+            now_ms=now,
+        )
+        if not mig_ver["ok"]:
+            return {
+                "allowed": False,
+                "code": "MIGRATION_REQUIRES_EXPLICIT_OK",
+                "reason": f"BLOCKED: L1.15 database migrations require Josh's explicit per-migration signed OK ({mig_ver['reason']}).",
+            }
+    p = pathlib.Path(window_path) if window_path is not None else default_prod_window_path()
+    if not p.is_file():
+        return {"allowed": False, "code": "PROD_WINDOW_CLOSED", "reason": "BLOCKED: L1.15 production is read-only (no active prod open window)."}
+    if not secret_key:
+        return {"allowed": False, "code": "PROD_WINDOW_NO_KEY", "reason": "BLOCKED: L1.15 verifier secret key missing (fail-closed)."}
+    try:
+        win = json.loads(p.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return {"allowed": False, "code": "PROD_WINDOW_CORRUPT", "reason": "BLOCKED: L1.15 prod open window file corrupt (fail-closed)."}
+    if not isinstance(win, dict) or win.get("active") is not True:
+        return {"allowed": False, "code": "PROD_WINDOW_INACTIVE", "reason": "BLOCKED: L1.15 prod open window inactive."}
+    expected = _hmac_hex(secret_key, _canonical_prod_window_payload(win))
+    if not hmac.compare_digest(str(win.get("signature") or ""), expected):
+        return {"allowed": False, "code": "PROD_WINDOW_INVALID_SIG", "reason": "BLOCKED: L1.15 prod open window signature invalid."}
+    exp_ms = _parse_iso_ms(win.get("expires_at"))
+    if exp_ms is None or exp_ms <= now:
+        return {"allowed": False, "code": "PROD_WINDOW_EXPIRED", "reason": "BLOCKED: L1.15 prod open window expired."}
+    req_scope = str(scope or "").strip().lower()
+    allowed_scopes = [str(s).lower() for s in (win.get("scopes") or [])]
+    if not req_scope or req_scope not in allowed_scopes:
+        return {"allowed": False, "code": "PROD_WINDOW_OUT_OF_SCOPE", "reason": f'BLOCKED: L1.15 scope "{req_scope}" outside active prod open window.'}
+    if log_path:
+        try:
+            lp = pathlib.Path(log_path)
+            lp.parent.mkdir(parents=True, exist_ok=True)
+            entry = {
+                "at": datetime.fromtimestamp(now / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z"),
+                "who": str(actor),
+                "scope": req_scope,
+                "what": str(summary)[:200],
+                "migration": bool(is_migration),
+            }
+            if is_migration:
+                entry["migration_id"] = req_mig_id
+                entry["sql_sha256"] = req_sql_sha
+                entry["db_target"] = req_db_target
+            with lp.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(entry) + "\n")
+        except Exception as exc:
+            return {
+                "allowed": False,
+                "code": "PROD_AUDIT_LOG_WRITE_FAILED",
+                "reason": f"BLOCKED: L1.15 failed to write prod audit log ({type(exc).__name__}: {exc}).",
+            }
+    return {"allowed": True, "code": "OK", "reason": "prod_window_open_in_scope"}
+
+
+def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
+    try:
+        if not isinstance(request, dict):
+            return {"allowed": False, "code": "MALFORMED_REQUEST", "reason": "BLOCKED: hardstops received malformed request (fail-closed)."}
+        cfg = opts if isinstance(opts, dict) else {}
+        now = cfg.get("now_ms", _now_ms())
+        estop = check_estop(cfg.get("estop_path") or default_estop_path(cfg.get("env")), now_ms=now)
+        if estop["blocked"]:
+            return {"allowed": False, "code": "ESTOP_ACTIVE", "reason": estop["reason"]}
+
+        command = str(request.get("command") or "")
+        tool_name = str(request.get("toolName") or request.get("tool_name") or "")
+        action = str(request.get("action") or "")
+
+        if action:
+            taint = check_taint(action, tainted=bool(request.get("tainted")), source=request.get("source"), provenance=request.get("provenance"))
+            if not taint["allowed"]:
+                return taint
+
+        if _PUSH_MAIN_RE.search(command) or action == "push_main":
+            return {"allowed": False, "code": "PUSH_MAIN_BLOCKED", "reason": "BLOCKED: vital fence refuses push to main/master."}
+        if _FORCE_PUSH_RE.search(command) or action == "force_push":
+            return {"allowed": False, "code": "FORCE_PUSH_BLOCKED", "reason": "BLOCKED: vital fence refuses force-push."}
+        if (_DESTRUCTIVE_RE.search(command) and _PROTECTED_TARGET_RE.search(command)) or action == "protected_delete":
+            return {"allowed": False, "code": "PROTECTED_DELETE_BLOCKED", "reason": "BLOCKED: vital fence refuses protected root deletion."}
+        if is_secret_print_command(command) or _RAW_SECRET_RE.search(command) or action == "print_secret":
+            return {"allowed": False, "code": "SECRET_PRINT_BLOCKED", "reason": "BLOCKED: vital fence refuses printing or leaking secrets."}
+
+        raw_send_input = request.get("toolInput") if request.get("toolInput") is not None else request.get("args")
+        send_input = raw_send_input if isinstance(raw_send_input, dict) else {}
+        serialized_send_args = json.dumps(raw_send_input if raw_send_input is not None else command)
+        is_outlook_local = bool(_OUTLOOK_LOCAL_TOOL_RE.search(tool_name))
+        is_outlook_local_send = bool(_OUTLOOK_LOCAL_SEND_RE.search(tool_name))
+        is_opaque_outlook_send = bool(_OUTLOOK_OPAQUE_SEND_RE.match(tool_name.strip()))
+        is_hash_enforcing_draft_send = bool(_OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE.match(tool_name.strip()))
+        store_val = send_input.get("store")
+        omitted_store_on_send = is_outlook_local_send and not (isinstance(store_val, str) and bool(store_val.strip()))
+        draft_classifier = cfg.get("draft_classifier")
+        trusted_non_wa_draft = (
+            is_opaque_outlook_send
+            and callable(draft_classifier)
+            and draft_classifier(request) == "non_wa_health"
+        )
+        is_wa_send = (
+            action == "wa_health_send"
+            or omitted_store_on_send
+            or (is_opaque_outlook_send and not trusted_non_wa_draft)
+            or (
+                bool(_WA_HEALTH_SEND_RE.search(tool_name))
+                and (
+                    bool(_WA_HEALTH_DOMAIN_RE.search(serialized_send_args))
+                    or (is_outlook_local and bool(_EXCHANGE_DN_RE.search(serialized_send_args)))
+                )
+            )
+        )
+        if is_wa_send:
+            taint = check_taint("wa_health_send", tainted=bool(request.get("tainted")), source=request.get("source"), provenance=request.get("provenance"))
+            if not taint["allowed"]:
+                return taint
+            # Direct sends (non-outlook_send_draft tools) cannot enforce a draft SHA-256 hash on the outgoing message.
+            has_tool_name = bool(tool_name.strip())
+            if has_tool_name and not is_hash_enforcing_draft_send:
+                return {"allowed": False, "code": "WA_HEALTH_SEND_BLOCKED", "reason": "BLOCKED: vital fence refuses direct WA Health send that cannot enforce a saved draft SHA-256 hash; use outlook_send_draft."}
+            arg_draft_conflict, arg_draft_val = _resolve_consistent_field([
+                send_input.get("draft_id"),
+                send_input.get("draftId"),
+                send_input.get("id"),
+            ])
+            arg_sha_conflict, arg_sha_val = _resolve_consistent_field(
+                [
+                    send_input.get("expected_sha256"),
+                    send_input.get("expectedSha256"),
+                    send_input.get("content_sha256"),
+                    send_input.get("contentSha256"),
+                    send_input.get("sha256"),
+                ],
+                lower=True,
+            )
+            receipt = request.get("r52Receipt")
+            draft_conflict, requested_draft_id = _resolve_consistent_field([
+                request.get("draftId"),
+                request.get("draft_id"),
+                send_input.get("draft_id"),
+                send_input.get("draftId"),
+                send_input.get("id"),
+            ])
+            sha_conflict, requested_sha = _resolve_consistent_field(
+                [
+                    request.get("contentSha256"),
+                    request.get("content_sha256"),
+                    request.get("expectedSha256"),
+                    request.get("expected_sha256"),
+                    send_input.get("expected_sha256"),
+                    send_input.get("expectedSha256"),
+                    send_input.get("content_sha256"),
+                    send_input.get("contentSha256"),
+                    send_input.get("sha256"),
+                ],
+                lower=True,
+            )
+            receipt_sha = str((receipt or {}).get("sha256") or "").lower() if isinstance(receipt, dict) else ""
+            # For tool calls, the outgoing tool arguments themselves must carry the draft_id + sha256 (not just top-level metadata),
+            # with no conflicting metadata, and Josh's signed approval must name the same draft and hash.
+            valid_receipt = bool(
+                not draft_conflict
+                and not sha_conflict
+                and not arg_draft_conflict
+                and not arg_sha_conflict
+                and (not has_tool_name or (bool(arg_draft_val) and bool(arg_sha_val)))
+                and isinstance(receipt, dict)
+                and isinstance(receipt.get("draft_id"), str) and receipt["draft_id"].strip()
+                and requested_draft_id and receipt["draft_id"].strip() == requested_draft_id
+                and _SHA256_HEX_RE.match(receipt_sha)
+                and _SHA256_HEX_RE.match(requested_sha) and receipt_sha == requested_sha
+                and verify_approval(
+                    receipt.get("approval"),
+                    secret_key=cfg.get("secret_key"),
+                    josh_telegram_id=cfg.get("josh_telegram_id"),
+                    required_scope="wa_health_send",
+                    required_draft_id=requested_draft_id,
+                    required_content_sha256=requested_sha,
+                    now_ms=now,
+                )["ok"]
+            )
+            if not valid_receipt:
+                return {"allowed": False, "code": "WA_HEALTH_SEND_BLOCKED", "reason": "BLOCKED: vital fence refuses WA Health send without a valid R52 draft_id + sha256 matching this request and a signed Josh OK for that draft."}
+
+        if _GODMODE_RE.search(command) or _GODMODE_RE.search(tool_name) or action == "godmode":
+            taint = check_taint("godmode", tainted=bool(request.get("tainted")), source=request.get("source"), provenance=request.get("provenance"))
+            if not taint["allowed"]:
+                return taint
+            gm = check_godmode_lock(
+                lock_path=cfg.get("godmode_lock_path"),
+                session_id=request.get("sessionId"),
+                host_id=cfg.get("host_id") or request.get("hostId"),
+                installed_hosts=cfg.get("installed_hosts") or (),
+                secret_key=cfg.get("secret_key"),
+                now_ms=now,
+            )
+            if not gm["allowed"]:
+                return gm
+
+        if action in ("prod_write", "prod_deploy", "db_migration"):
+            taint = check_taint(action, tainted=bool(request.get("tainted")), source=request.get("source"), provenance=request.get("provenance"))
+            if not taint["allowed"]:
+                return taint
+            raw_input = request.get("toolInput") if isinstance(request.get("toolInput"), dict) else (
+                request.get("args") if isinstance(request.get("args"), dict) else {}
+            )
+            mig_conflict, mig_id = _resolve_consistent_field([
+                request.get("migrationId"),
+                request.get("migration_id"),
+                raw_input.get("migrationId"),
+                raw_input.get("migration_id"),
+            ])
+            sql_conflict, sql_sha = _resolve_consistent_field(
+                [
+                    request.get("sqlSha256"),
+                    request.get("sql_sha256"),
+                    raw_input.get("sqlSha256"),
+                    raw_input.get("sql_sha256"),
+                ],
+                lower=True,
+            )
+            tgt_conflict, db_tgt = _resolve_consistent_field(
+                [
+                    request.get("dbTarget"),
+                    request.get("db_target"),
+                    raw_input.get("dbTarget"),
+                    raw_input.get("db_target"),
+                ],
+                lower=True,
+            )
+            if mig_conflict or sql_conflict or tgt_conflict:
+                return {
+                    "allowed": False,
+                    "code": "MIGRATION_REQUIRES_EXPLICIT_OK",
+                    "reason": "BLOCKED: L1.15 database migration metadata conflicts with outgoing tool arguments (fail-closed).",
+                }
+            pw = check_prod_write_window(
+                scope=request.get("scope"),
+                is_migration=(action == "db_migration" or bool(request.get("isMigration"))),
+                migration_approval=request.get("migrationApproval"),
+                migration_id=mig_id or None,
+                sql_sha256=sql_sha or None,
+                db_target=db_tgt or None,
+                window_path=cfg.get("prod_window_path") or default_prod_window_path(cfg.get("env")),
+                log_path=cfg.get("prod_log_path") or default_prod_write_log_path(cfg.get("env")),
+                actor=str(request.get("actor") or "agent"),
+                summary=str(request.get("summary") or command or tool_name),
+                secret_key=cfg.get("secret_key"),
+                josh_telegram_id=cfg.get("josh_telegram_id"),
+                now_ms=now,
+            )
+            if not pw["allowed"]:
+                return pw
+
+        if action in SENSITIVE_APPROVAL_ACTIONS:
+            taint = check_taint(action, tainted=bool(request.get("tainted")), source=request.get("source"), provenance=request.get("provenance"))
+            if not taint["allowed"]:
+                return taint
+            receipt = request.get("receipt")
+            approval_record = request.get("approval")
+            if approval_record is None and isinstance(receipt, dict):
+                approval_record = receipt.get("approval", receipt)
+            ver = verify_approval(
+                approval_record,
+                secret_key=cfg.get("secret_key"),
+                josh_telegram_id=cfg.get("josh_telegram_id"),
+                required_scope=action,
+                now_ms=now,
+            )
+            if not ver["ok"]:
+                return {
+                    "allowed": False,
+                    "code": "SENSITIVE_ACTION_APPROVAL_REQUIRED",
+                    "reason": f'BLOCKED: vital action "{action}" requires valid signed Josh approval ({ver["reason"]}).',
+                }
+
+        return {"allowed": True, "code": "OK", "reason": "hardstops_passed"}
+    except Exception as exc:
+        return {"allowed": False, "code": "HARDSTOP_INTERNAL_ERROR", "reason": f"BLOCKED: hardstops fail-closed error ({type(exc).__name__})"}

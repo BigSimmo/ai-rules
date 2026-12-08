@@ -21,10 +21,11 @@ def run_hook(payload, hook_path=HOOK):
 
 def mcp(server, tool, args=None):
     return {
+        "conversationId": "test-mcp-regression-isolated",
         "toolCall": {
             "name": "call_mcp_tool",
             "args": {"ServerName": server, "ToolName": tool, "Arguments": args or {}},
-        }
+        },
     }
 
 
@@ -52,10 +53,82 @@ def main():
         ("colab-headless second URL cred deny", mcp("colab-headless", "colab_run_script", {"code": "https://u:placeholder@example.com https://u:realpass99@example.com"}), "deny"),
         ("colab-mcp WA deny", mcp("colab-mcp", "open_colab_browser_connection", {"url": "https://health.wa.gov.au"}), "deny"),
         ("colab-mcp token deny", mcp("colab-mcp", "open_colab_browser_connection", {"url": f"https://example.com/?k={fake_tok}"}), "deny"),
+        ("src sm read-only SOP URL allow", mcp("supermemory", "search_memory", {"query": "https://health.wa.gov.au/sop UMRN workflow"}), "allow"),
+        ("src sm add_memory quoted opt-out allow", mcp("supermemory", "add_memory", {"content": 'Rule note: handle "do not save this" safely.'}), "allow"),
+        ("src sm add_memory UMRN digits deny", mcp("supermemory", "add_memory", {"content": "Patient UMRN: 1234567"}), "deny"),
     ]
     for label, payload, want in src_colab_cases:
         got = run_hook(payload, hook_path=SRC_HOOK).get("decision")
         assert got == want, f"{label}: got {got}, want {want}"
+
+    # Verify PreInvocation skips prefixed /remember and Stop advances lastCapturedStep past excluded turns.
+    import importlib.util
+    import tempfile
+    spec = importlib.util.spec_from_file_location("sm_hook_src", SRC_HOOK)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.handle_pre_invocation({"lastUserInput": "ok /remember\nPlease review this long doc..."}) == {}
+    assert mod._REMEMBER_USER_RE.match("ok /remember\n# Document Title\nbody...")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tp = pathlib.Path(tmpdir) / "transcript.jsonl"
+        tp.write_text(
+            json.dumps({"step_index": 0, "type": "USER_INPUT", "content": "Patient UMRN: 1234567 seen"}) + "\n"
+            + json.dumps({"step_index": 1, "type": "USER_INPUT", "content": "ok /remember\nLong pasted doc"}) + "\n",
+            encoding="utf-8",
+        )
+        orig_state_dir = mod._state_dir_for
+        orig_load_key = mod.load_api_key
+        orig_api_post = mod.api_post
+        mod._state_dir_for = lambda client="antigravity": pathlib.Path(tmpdir) / "state"
+        posted_docs = []
+        try:
+            assert mod._handle_stop_antigravity({"conversationId": "t1", "transcriptPath": str(tp)}) == {}
+            st = mod.load_state("t1", pathlib.Path(tmpdir) / "state")
+            assert st.get("lastCapturedStep") == 1, f"expected step 1, got {st}"
+
+            # Codex P1 (PR #226): explicit per-turn opt-out must also suppress its associated assistant response.
+            mod.load_api_key = lambda client="antigravity": "sm_synthetic_test_key_123456"
+            mod.api_post = lambda api_key, path_arg, payload, **kw: (posted_docs.append(payload) or {"id": "doc-1", "status": "queued"})
+            tp_opt = pathlib.Path(tmpdir) / "transcript_optout.jsonl"
+            tp_opt.write_text(
+                json.dumps({"step_index": 0, "type": "USER_INPUT", "content": "Do not save this. Our unreleased project codename is Firefly."}) + "\n"
+                + json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "Understood, I will not save anything about Firefly."}) + "\n",
+                encoding="utf-8",
+            )
+            assert mod._handle_stop_antigravity({"conversationId": "t_optout", "transcriptPath": str(tp_opt)}) == {}
+            assert posted_docs == [], f"opted-out turn leaked assistant response: {posted_docs}"
+            st_opt = mod.load_state("t_optout", pathlib.Path(tmpdir) / "state")
+            assert st_opt.get("lastCapturedStep") == 1 and st_opt.get("lastTurnExcluded") is True
+
+            # Subsequent normal turn in the same session may capture without leaking the prior opted-out turn/response.
+            with tp_opt.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"step_index": 2, "type": "USER_INPUT", "content": "What is the capital of Western Australia?"}) + "\n")
+                fh.write(json.dumps({"step_index": 3, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "Perth is the capital of Western Australia."}) + "\n")
+            assert mod._handle_stop_antigravity({"conversationId": "t_optout", "transcriptPath": str(tp_opt)}) == {}
+            assert len(posted_docs) == 1
+            assert "Firefly" not in posted_docs[0]["content"]
+            assert "Perth" in posted_docs[0]["content"]
+
+            # Codex P1 (PR #226): patient-identifying user turn must suppress its associated assistant response (including across Stop calls).
+            posted_docs.clear()
+            tp_phi = pathlib.Path(tmpdir) / "transcript_phi.jsonl"
+            tp_phi.write_text(
+                json.dumps({"step_index": 0, "type": "USER_INPUT", "content": "Patient: Jane Citizen UMRN: 1234567"}) + "\n"
+                + json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "Jane Citizen should continue clozapine 300 mg nightly."}) + "\n",
+                encoding="utf-8",
+            )
+            assert mod._handle_stop_antigravity({"conversationId": "t_phi", "transcriptPath": str(tp_phi)}) == {}
+            assert posted_docs == [], f"PHI turn leaked assistant response: {posted_docs}"
+            st_phi = mod.load_state("t_phi", pathlib.Path(tmpdir) / "state")
+            assert st_phi.get("lastCapturedStep") == 1 and st_phi.get("lastTurnExcluded") is True
+            with tp_phi.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"step_index": 2, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "Follow-up dosing note without identifiers."}) + "\n")
+            assert mod._handle_stop_antigravity({"conversationId": "t_phi", "transcriptPath": str(tp_phi)}) == {}
+            assert posted_docs == [], f"cross-Stop PHI response leaked: {posted_docs}"
+        finally:
+            mod._state_dir_for = orig_state_dir
+            mod.load_api_key = orig_load_key
+            mod.api_post = orig_api_post
 
     if not pathlib.Path(HOOK).exists():
         print(f"PASS hooks-src colab cases ({len(src_colab_cases)}/{len(src_colab_cases)}); SKIP host hook (absent)")

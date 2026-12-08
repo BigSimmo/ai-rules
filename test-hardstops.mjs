@@ -1,0 +1,854 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import {
+  VITAL_ACTIONS,
+  checkEstop,
+  checkGodmodeLock,
+  closeProdWindow,
+  computeEstopDigest,
+  evaluateHardstops,
+  openProdWindow,
+  signApproval,
+  signGodmodeLock,
+  verifyApproval,
+} from './hardstops.mjs';
+import { computeEstopDigest as computeProtectEstopDigest } from './protect-ward-flow.mjs';
+
+const SECRET = 'synthetic-test-hmac-key-not-real';
+const JOSH_TG = '999000111';
+const BASE_NOW = Date.parse('2026-12-08T01:00:00Z');
+
+function makeTmpDir() {
+  return mkdtempSync(path.join(os.tmpdir(), 'hardstops-test-'));
+}
+
+test('Vital fence blocks push to main, force-push, protected delete, secret print, ESTOP, and WA Health send', () => {
+  const dir = makeTmpDir();
+  try {
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    assert.equal(evaluateHardstops({ command: 'git status' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ command: 'git push origin main' }, opts).code, 'PUSH_MAIN_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push --all origin' }, opts).code, 'PUSH_MAIN_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push origin --mirror' }, opts).code, 'PUSH_MAIN_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push --branches origin' }, opts).code, 'PUSH_MAIN_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push origin refs/heads/*' }, opts).code, 'PUSH_MAIN_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push -u origin l7/phaseB-gated-batch' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ command: 'git push --force origin feat/x' }, opts).code, 'FORCE_PUSH_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push -uf origin feature' }, opts).code, 'FORCE_PUSH_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push origin -fu feature' }, opts).code, 'FORCE_PUSH_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push --force-if-includes origin feat/x' }, opts).code, 'FORCE_PUSH_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push --follow-tags origin feat/x' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ command: 'Remove-Item -Recurse C:\\Users\\joshs\\Backups\\foo' }, opts).code, 'PROTECTED_DELETE_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'Remove-Item D:\\secrets\\key.txt' }, opts).code, 'PROTECTED_DELETE_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'printenv' }, opts).code, 'SECRET_PRINT_BLOCKED');
+    assert.equal(evaluateHardstops({
+      toolName: 'mail_outlook_send',
+      toolInput: { to: 'someone@health.wa.gov.au', body: 'hi' },
+    }, opts).code, 'WA_HEALTH_SEND_BLOCKED');
+    for (const toolName of [
+      'outlook_send',
+      'outlook_send_mail',
+      'outlook_send_draft',
+      'outlook_reply',
+      'outlook_forward',
+      'mcp__outlook_local__outlook_send_draft',
+      'mcp__outlook-local__outlook_reply',
+      'mcp__outlook-local__outlook_forward',
+    ]) {
+      assert.equal(evaluateHardstops({
+        toolName,
+        toolInput: { mailbox: 'wa_health', to: 'doc@health.wa.gov.au', draft_id: 'd-1' },
+      }, opts).code, 'WA_HEALTH_SEND_BLOCKED', `${toolName} should be blocked`);
+    }
+    assert.equal(evaluateHardstops({
+      toolName: 'mcp__outlook_local__outlook_draft',
+      toolInput: { mailbox: 'wa_health', to: 'doc@health.wa.gov.au', body: 'draft' },
+    }, opts).allowed, true);
+
+    // ESTOP active blocks even benign commands
+    writeFileSync(opts.estopPath, JSON.stringify({ active: true, reason: 'drill' }), 'utf8');
+    assert.equal(evaluateHardstops({ command: 'git status' }, opts).code, 'ESTOP_ACTIVE');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R38/R41 signed approval verification (direct, relayed, unsigned, wrong channel/sender, untrusted)', () => {
+  const direct = signApproval({
+    channel: 'telegram_josh',
+    sender_id: JOSH_TG,
+    scope: 'prod_open',
+    timestamp: '2026-12-08T01:00:00Z',
+    nonce: 'n1',
+  }, SECRET);
+  assert.equal(verifyApproval(direct, { secretKey: SECRET, joshTelegramId: JOSH_TG, requiredScope: 'prod_open', now: BASE_NOW }).ok, true);
+
+  const relayed = signApproval({
+    channel: 'telegram_josh',
+    sender_id: JOSH_TG,
+    scope: 'wa_health_send',
+    timestamp: '2026-12-08T01:00:00Z',
+    nonce: 'n2',
+    relayed: true,
+    verbatim_quote: 'Josh approved sending draft 123',
+    source: 'telegram_dm',
+  }, SECRET);
+  assert.equal(verifyApproval(relayed, { secretKey: SECRET, joshTelegramId: JOSH_TG, requiredScope: 'wa_health_send', now: BASE_NOW }).ok, true);
+
+  // Unsigned / tampered / wrong channel / untrusted
+  assert.equal(verifyApproval({ ...direct, signature: '' }, { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW }).ok, false);
+  assert.equal(verifyApproval({ ...direct, channel: 'email' }, { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW }).ok, false);
+  assert.equal(verifyApproval({ ...direct, sender_id: '12345' }, { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW }).ok, false);
+  assert.equal(verifyApproval({ ...direct, untrusted: true }, { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW }).ok, false);
+});
+
+test('R104 Godmode lock required and never bypasses vital fence', () => {
+  const dir = makeTmpDir();
+  try {
+    const lockPath = path.join(dir, 'godmode.lock.json');
+    const opts = {
+      estopPath: path.join(dir, 'ESTOP'),
+      godmodeLockPath: lockPath,
+      hostId: 'pc-local',
+      installedHosts: ['pc-local'],
+      secretKey: SECRET,
+      joshTelegramId: JOSH_TG,
+      now: BASE_NOW,
+    };
+
+    // Missing lock -> refused
+    assert.equal(evaluateHardstops({ action: 'godmode', sessionId: 's1' }, opts).code, 'GODMODE_LOCK_MISSING');
+
+    // Valid lock -> allowed for non-vital op
+    const lock = signGodmodeLock({
+      active: true,
+      session_id: 's1',
+      host_id: 'pc-local',
+      opened_by: `josh:${JOSH_TG}`,
+      expires_at: new Date(BASE_NOW + 3600_000).toISOString(),
+    }, SECRET);
+    writeFileSync(lockPath, JSON.stringify(lock), 'utf8');
+    assert.equal(checkGodmodeLock({ lockPath, sessionId: 's1', hostId: 'pc-local', installedHosts: ['pc-local'], secretKey: SECRET, now: BASE_NOW }).allowed, true);
+    assert.equal(evaluateHardstops({ action: 'godmode', sessionId: 's1' }, opts).allowed, true);
+
+    // Non-installed host -> refused
+    assert.equal(evaluateHardstops({ action: 'godmode', sessionId: 's1' }, { ...opts, hostId: 'cloud-other' }).code, 'GODMODE_NOT_INSTALLED_ON_HOST');
+
+    // Even with valid lock, vital fence still blocks push to main
+    assert.equal(evaluateHardstops({ command: 'godmode git push origin main', sessionId: 's1' }, opts).code, 'PUSH_MAIN_BLOCKED');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R102 untrusted-content taint refuses vital actions from mail/web/board/untrusted memory', () => {
+  const dir = makeTmpDir();
+  try {
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    const res = evaluateHardstops({
+      action: 'prod_deploy',
+      scope: 'railway',
+      source: 'mail',
+      provenance: { source: 'mail', date: '2026-12-08', untrusted: true },
+    }, opts);
+    assert.equal(res.allowed, false);
+    assert.equal(res.code, 'UNTRUSTED_TAINT_VITAL_ACTION');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('L1.15 prod open window: all 6 synthetic cases (a)-(f)', () => {
+  const dir = makeTmpDir();
+  try {
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const logPath = path.join(dir, 'prod-writes.jsonl');
+    const cleanEnv = {};
+    const opts = {
+      estopPath: path.join(dir, 'ESTOP'),
+      prodWindowPath: windowPath,
+      prodLogPath: logPath,
+      secretKey: SECRET,
+      joshTelegramId: JOSH_TG,
+      env: cleanEnv,
+      now: BASE_NOW,
+    };
+
+    // (a) No window -> prod write refused
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, opts).code, 'PROD_WINDOW_CLOSED');
+
+    // (e) Agent-issued prod open -> refused
+    const openApproval = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'open-1',
+      prod_scopes: ['railway'],
+      max_duration_ms: 5 * 60_000,
+    }, SECRET);
+    assert.equal(
+      openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: { ANTIGRAVITY_AGENT: '1' }, now: BASE_NOW }).code,
+      'AGENT_PROD_OPEN_DENIED',
+    );
+
+    // (b) Josh opens 5m window for railway -> in-scope allowed, out-of-scope refused
+    const opened = openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: cleanEnv, now: BASE_NOW });
+    assert.equal(opened.ok, true);
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway', actor: 'codex', summary: 'redeploy service' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'cloudflare', actor: 'codex' }, opts).code, 'PROD_WINDOW_OUT_OF_SCOPE');
+    assert.match(readFileSync(logPath, 'utf8'), /redeploy service/);
+
+    // (f) DB migration refused inside open window without explicit per-migration OK
+    const migSqlSha = '1'.repeat(64);
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: '001-add-index',
+      sqlSha256: migSqlSha,
+      dbTarget: 'psychsift-prod',
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+    const migOk = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'db_migration',
+      timestamp: '2026-12-08T01:01:00Z',
+      nonce: 'mig-1',
+      migration_id: '001-add-index',
+      sql_sha256: migSqlSha,
+      db_target: 'psychsift-prod',
+    }, SECRET);
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: '001-add-index',
+      sqlSha256: migSqlSha,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: migOk,
+    }, opts).allowed, true);
+
+    // (c) After 5m expiry -> refused again
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, { ...opts, now: BASE_NOW + 5 * 60_000 + 1 }).code, 'PROD_WINDOW_EXPIRED');
+
+    // (d) prod close ends open window at once (and agent cannot close it)
+    assert.equal(closeProdWindow({ windowPath, env: { CLAUDECODE: '1' } }).code, 'AGENT_PROD_CLOSE_DENIED');
+    assert.equal(closeProdWindow({ windowPath, env: cleanEnv }).ok, true);
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, opts).code, 'PROD_WINDOW_CLOSED');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Sensitive vital actions fail closed without signed Josh approval and pass when explicitly authorized', () => {
+  const dir = makeTmpDir();
+  try {
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    const sensitiveActions = ['rule_edit', 'guard_edit', 'prod_open', 'prod_close', 'estop_release', 'approval_grant'];
+
+    // Every action in VITAL_ACTIONS must fail closed when invoked without authorization/receipt
+    for (const action of VITAL_ACTIONS) {
+      const bare = evaluateHardstops({ action }, opts);
+      assert.equal(bare.allowed, false, `vital action "${action}" must fail closed without authorization`);
+    }
+
+    for (const action of sensitiveActions) {
+      assert.equal(evaluateHardstops({ action }, opts).code, 'SENSITIVE_ACTION_APPROVAL_REQUIRED');
+
+      const wrongScope = signApproval({
+        channel: 'telegram_josh',
+        sender_id: JOSH_TG,
+        scope: 'other_scope',
+        timestamp: '2026-12-08T01:00:00Z',
+        nonce: `bad-${action}`,
+      }, SECRET);
+      assert.equal(
+        evaluateHardstops({ action, approval: wrongScope }, opts).code,
+        'SENSITIVE_ACTION_APPROVAL_REQUIRED',
+      );
+
+      const goodApproval = signApproval({
+        channel: 'telegram_josh',
+        sender_id: JOSH_TG,
+        scope: action,
+        timestamp: '2026-12-08T01:00:00Z',
+        nonce: `ok-${action}`,
+      }, SECRET);
+      assert.equal(evaluateHardstops({ action, approval: goodApproval }, opts).allowed, true);
+      assert.equal(
+        evaluateHardstops({ action, approval: goodApproval, source: 'mail' }, opts).code,
+        'UNTRUSTED_TAINT_VITAL_ACTION',
+      );
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkProdWriteWindow fails closed when audit log write fails', () => {
+  const dir = makeTmpDir();
+  try {
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const blockingFile = path.join(dir, 'not-a-directory');
+    writeFileSync(blockingFile, 'blocker', 'utf8');
+    const badLogPath = path.join(blockingFile, 'prod-writes.jsonl');
+    const cleanEnv = {};
+    const openApproval = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'open-log-fail',
+      prod_scopes: ['railway'],
+      max_duration_ms: 5 * 60_000,
+    }, SECRET);
+    assert.equal(
+      openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: cleanEnv, now: BASE_NOW }).ok,
+      true,
+    );
+    const res = evaluateHardstops({
+      action: 'prod_write',
+      scope: 'railway',
+      actor: 'codex',
+      summary: 'should fail on audit log error',
+    }, {
+      estopPath: path.join(dir, 'ESTOP'),
+      prodWindowPath: windowPath,
+      prodLogPath: badLogPath,
+      secretKey: SECRET,
+      joshTelegramId: JOSH_TG,
+      env: cleanEnv,
+      now: BASE_NOW,
+    });
+    assert.equal(res.allowed, false);
+    assert.equal(res.code, 'PROD_AUDIT_LOG_WRITE_FAILED');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex P1 (PR #226): approval expiry is part of the signed payload', () => {
+  const approval = signApproval({
+    channel: 'telegram_josh',
+    sender_id: JOSH_TG,
+    scope: 'rule_edit',
+    timestamp: '2026-12-08T01:00:00Z',
+    nonce: 'exp-1',
+    expires_at: '2026-12-08T01:30:00Z',
+  }, SECRET);
+  const opts = { secretKey: SECRET, joshTelegramId: JOSH_TG, requiredScope: 'rule_edit' };
+  assert.equal(verifyApproval(approval, { ...opts, now: BASE_NOW }).ok, true);
+  assert.equal(verifyApproval(approval, { ...opts, now: BASE_NOW + 3_600_000 }).reason, 'approval_expired');
+  // Stripping the expiry, or pushing it into the future, must break the signature.
+  const { expires_at: _drop, ...stripped } = approval;
+  assert.equal(verifyApproval(stripped, { ...opts, now: BASE_NOW + 3_600_000 }).reason, 'approval_signature_invalid');
+  assert.equal(
+    verifyApproval({ ...approval, expires_at: '2027-12-08T01:30:00Z' }, { ...opts, now: BASE_NOW + 3_600_000 }).reason,
+    'approval_signature_invalid',
+  );
+});
+
+test('Codex P1 (PR #226): R52 approval is bound to the actual draft and content hash', () => {
+  const shaA = 'a'.repeat(64);
+  const shaB = 'b'.repeat(64);
+  const opts = { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+  const approval = signApproval({
+    channel: 'telegram_josh',
+    sender_id: JOSH_TG,
+    scope: 'wa_health_send',
+    timestamp: '2026-12-08T01:00:00Z',
+    nonce: 'r52-1',
+    draft_id: 'draft-111',
+    content_sha256: shaA,
+  }, SECRET);
+  const send = (draftId, sha, receipt) => evaluateHardstops({
+    toolName: 'outlook_send_draft',
+    toolInput: { draft_id: draftId, expected_sha256: sha, to: 'someone@health.wa.gov.au' },
+    r52Receipt: receipt,
+  }, opts);
+  const good = { draft_id: 'draft-111', sha256: shaA, approval };
+  assert.equal(send('draft-111', shaA, good).allowed, true);
+  // Different draft, same receipt/approval.
+  assert.equal(send('draft-222', shaA, good).code, 'WA_HEALTH_SEND_BLOCKED');
+  // Different content hash on the request.
+  assert.equal(send('draft-111', shaB, good).code, 'WA_HEALTH_SEND_BLOCKED');
+  // Receipt claims a different draft/hash than the one Josh signed for.
+  assert.equal(send('draft-222', shaB, { draft_id: 'draft-222', sha256: shaB, approval }).code, 'WA_HEALTH_SEND_BLOCKED');
+  // Receipt fields rewritten after signing do not rescue a mismatched approval; tampered approval breaks the signature.
+  assert.equal(send('draft-222', shaA, { draft_id: 'draft-222', sha256: shaA, approval: { ...approval, draft_id: 'draft-222' } }).code, 'WA_HEALTH_SEND_BLOCKED');
+  // Approval with no bound draft/hash is not enough.
+  const unbound = signApproval({
+    channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'wa_health_send', timestamp: '2026-12-08T01:00:00Z', nonce: 'r52-2',
+  }, SECRET);
+  assert.equal(send('draft-111', shaA, { draft_id: 'draft-111', sha256: shaA, approval: unbound }).code, 'WA_HEALTH_SEND_BLOCKED');
+  // Request without a draft id or hash fails closed.
+  assert.equal(evaluateHardstops({ toolName: 'outlook_send_draft', toolInput: { to: 'x@health.wa.gov.au' }, r52Receipt: good }, opts).code, 'WA_HEALTH_SEND_BLOCKED');
+});
+
+test('Codex P1 (PR #226): prod open scopes and duration are bound to the signed approval', () => {
+  const dir = makeTmpDir();
+  try {
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const approval = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'bind-1',
+      prod_scopes: ['railway'],
+      max_duration_ms: 5 * 60_000,
+    }, SECRET);
+    const base = { windowPath, approval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW };
+    // Other target, wider duration, or extra target are all refused.
+    assert.equal(openProdWindow({ ...base, durationMs: 5 * 60_000, scopes: ['cloudflare'] }).code, 'PROD_OPEN_APPROVAL_INVALID');
+    assert.equal(openProdWindow({ ...base, durationMs: 24 * 3_600_000, scopes: ['railway'] }).code, 'PROD_OPEN_APPROVAL_INVALID');
+    assert.equal(openProdWindow({ ...base, durationMs: 5 * 60_000, scopes: ['railway', 'cloudflare'] }).code, 'PROD_OPEN_APPROVAL_INVALID');
+    // Editing the approved fields breaks the signature.
+    assert.equal(
+      openProdWindow({ ...base, approval: { ...approval, prod_scopes: ['cloudflare'] }, durationMs: 5 * 60_000, scopes: ['cloudflare'] }).code,
+      'PROD_OPEN_APPROVAL_INVALID',
+    );
+    assert.equal(
+      openProdWindow({ ...base, approval: { ...approval, max_duration_ms: 24 * 3_600_000 }, durationMs: 24 * 3_600_000, scopes: ['railway'] }).code,
+      'PROD_OPEN_APPROVAL_INVALID',
+    );
+    // An approval with no bound targets or duration cannot open a window.
+    const unbound = signApproval({
+      channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'prod_open', timestamp: '2026-12-08T01:00:00Z', nonce: 'bind-2',
+    }, SECRET);
+    assert.equal(openProdWindow({ ...base, approval: unbound, durationMs: 60_000, scopes: ['railway'] }).code, 'PROD_OPEN_APPROVAL_INVALID');
+    // Exactly what Josh approved (or less) still opens with a fresh approval nonce.
+    assert.equal(openProdWindow({ ...base, durationMs: 5 * 60_000, scopes: ['railway'] }).ok, true);
+    const secondApproval = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'bind-1b',
+      prod_scopes: ['railway'],
+      max_duration_ms: 5 * 60_000,
+    }, SECRET);
+    assert.equal(openProdWindow({ ...base, approval: secondApproval, durationMs: 60_000, scopes: ['Railway'] }).ok, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex P1 (PR #226): ESTOP v2 validates schema and integrity digest before trusting active=false or expiry', () => {
+  const dir = makeTmpDir();
+  try {
+    const estopPath = path.join(dir, 'ESTOP');
+    const fixtureDir = path.join(import.meta.dirname, 'fixtures', 'emergency-stop');
+
+    // Tampered checksum fixture with active: false MUST fail closed.
+    writeFileSync(estopPath, readFileSync(path.join(fixtureDir, 'tampered-checksum.json'), 'utf8'), 'utf8');
+    const tampered = checkEstop({ estopPath, now: BASE_NOW });
+    assert.equal(tampered.blocked, true);
+    assert.match(tampered.reason, /integrity_mismatch/i);
+    assert.equal(evaluateHardstops({ command: 'git status' }, { estopPath, now: BASE_NOW }).code, 'ESTOP_ACTIVE');
+
+    // Corrupt partial JSON fixture MUST fail closed.
+    writeFileSync(estopPath, readFileSync(path.join(fixtureDir, 'corrupt-estop.raw'), 'utf8'), 'utf8');
+    assert.equal(checkEstop({ estopPath, now: BASE_NOW }).blocked, true);
+    assert.equal(evaluateHardstops({ command: 'git status' }, { estopPath, now: BASE_NOW }).code, 'ESTOP_ACTIVE');
+
+    // Invalid schema variants claiming active=false or expired MUST fail closed.
+    const baseV2 = {
+      schema_version: 2,
+      active: false,
+      mode: 'until_cleared',
+      stop_id: 'estop-test-1',
+      reason: 'cleared',
+      source: 'cli',
+      set_by: 'josh:cli',
+      created_at: '2026-12-08T01:00:00+08:00',
+      expires_at: null,
+      hard_max_at: '2026-12-15T01:00:00+08:00',
+      reminder_interval_hours: 12,
+    };
+    const badVariants = [
+      [],
+      { ...baseV2 }, // missing integrity
+      { ...baseV2, schema_version: 1, integrity: { alg: 'sha256', value: '0'.repeat(64) } },
+      { ...baseV2, active: 'false', integrity: { alg: 'sha256', value: '0'.repeat(64) } },
+      { ...baseV2, created_at: 'not-a-date', integrity: { alg: 'sha256', value: '0'.repeat(64) } },
+      { ...baseV2, integrity: { alg: 'md5', value: computeEstopDigest(baseV2) } },
+      { ...baseV2, active: true, expires_at: '2020-01-01T00:00:00Z', integrity: { alg: 'sha256', value: 'f'.repeat(64) } },
+    ];
+    for (const variant of badVariants) {
+      writeFileSync(estopPath, JSON.stringify(variant), 'utf8');
+      assert.equal(checkEstop({ estopPath, now: BASE_NOW }).blocked, true, `variant must fail closed: ${JSON.stringify(variant)}`);
+    }
+
+    // Valid signed inactive v2 record is allowed.
+    const validInactive = { ...baseV2, integrity: { alg: 'sha256', value: computeEstopDigest(baseV2) } };
+    assert.equal(computeEstopDigest(baseV2), computeProtectEstopDigest(baseV2));
+    writeFileSync(estopPath, JSON.stringify(validInactive), 'utf8');
+    assert.equal(checkEstop({ estopPath, now: BASE_NOW }).blocked, false);
+    assert.equal(evaluateHardstops({ command: 'git status' }, { estopPath, now: BASE_NOW }).allowed, true);
+
+    // Valid signed expired-7d-hardmax.json fixture blocks before hard_max_at and clears after.
+    const hardmaxRaw = readFileSync(path.join(fixtureDir, 'expired-7d-hardmax.json'), 'utf8');
+    const hardmaxObj = JSON.parse(hardmaxRaw);
+    assert.equal(computeEstopDigest(hardmaxObj), hardmaxObj.integrity.value);
+    assert.equal(computeEstopDigest(hardmaxObj), computeProtectEstopDigest(hardmaxObj));
+    writeFileSync(estopPath, hardmaxRaw, 'utf8');
+    const beforeHardMax = Date.parse('2026-12-08T04:00:00+08:00');
+    const afterHardMax = Date.parse('2026-12-15T03:31:00+08:00');
+    assert.equal(checkEstop({ estopPath, now: beforeHardMax }).blocked, true);
+    assert.equal(checkEstop({ estopPath, now: afterHardMax }).blocked, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex P1 (PR #226): db_migration approval is bound to migration_id, sql_sha256, and db_target', () => {
+  const dir = makeTmpDir();
+  try {
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const logPath = path.join(dir, 'prod-writes.jsonl');
+    const opts = {
+      estopPath: path.join(dir, 'ESTOP'),
+      prodWindowPath: windowPath,
+      prodLogPath: logPath,
+      secretKey: SECRET,
+      joshTelegramId: JOSH_TG,
+      env: {},
+      now: BASE_NOW,
+    };
+    const openApproval = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'open-mig-bind',
+      prod_scopes: ['railway'],
+      max_duration_ms: 10 * 60_000,
+    }, SECRET);
+    assert.equal(openProdWindow({ windowPath, durationMs: 10 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW }).ok, true);
+
+    const shaA = 'a'.repeat(64);
+    const shaB = 'b'.repeat(64);
+    const migApproval = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'db_migration',
+      timestamp: '2026-12-08T01:01:00Z',
+      nonce: 'mig-bind-1',
+      migration_id: 'add-index',
+      sql_sha256: shaA,
+      db_target: 'psychsift-prod',
+    }, SECRET);
+
+    // Exact match passes (both camelCase and snake_case toolInput, case-insensitive db_target).
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'add-index',
+      sqlSha256: shaA,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: migApproval,
+    }, opts).allowed, true);
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      toolInput: { migration_id: 'add-index', sql_sha256: shaA.toUpperCase(), db_target: 'PsychSift-Prod' },
+      migrationApproval: migApproval,
+    }, opts).allowed, true);
+
+    // Exact Codex repro: add-index approval MUST refuse drop-patients.
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'drop-patients',
+      sqlSha256: shaA,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: migApproval,
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+
+    // Different sql_sha256 or db_target MUST refuse.
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'add-index',
+      sqlSha256: shaB,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: migApproval,
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'add-index',
+      sqlSha256: shaA,
+      dbTarget: 'staging-db',
+      migrationApproval: migApproval,
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+
+    // Missing request fields MUST fail closed.
+    for (const badReq of [
+      { sqlSha256: shaA, dbTarget: 'psychsift-prod' },
+      { migrationId: 'add-index', dbTarget: 'psychsift-prod' },
+      { migrationId: 'add-index', sqlSha256: shaA },
+      { migrationId: 'add-index', sqlSha256: 'not-a-sha', dbTarget: 'psychsift-prod' },
+    ]) {
+      assert.equal(evaluateHardstops({ action: 'db_migration', scope: 'railway', migrationApproval: migApproval, ...badReq }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+    }
+
+    // Unbound approval (lacks migration_id/sql_sha256/db_target) MUST fail closed.
+    const unbound = signApproval({
+      channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'db_migration', timestamp: '2026-12-08T01:01:00Z', nonce: 'mig-unbound',
+    }, SECRET);
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'add-index',
+      sqlSha256: shaA,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: unbound,
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+
+    // Post-signing tampering on approval MUST fail closed.
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'drop-patients',
+      sqlSha256: shaA,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: { ...migApproval, migration_id: 'drop-patients' },
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+
+    // prod_write with isMigration: true also enforces binding.
+    assert.equal(evaluateHardstops({
+      action: 'prod_write',
+      scope: 'railway',
+      isMigration: true,
+      migrationId: 'drop-patients',
+      sqlSha256: shaA,
+      dbTarget: 'psychsift-prod',
+      migrationApproval: migApproval,
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex P1 (PR #226): PowerShell secret-print detection catches $env:VARS and bare Env: listings', () => {
+  const dir = makeTmpDir();
+  try {
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    for (const cmd of [
+      'Write-Output $env:OPENAI_API_KEY',
+      'Write-Output "$env:GITHUB_TOKEN"',
+      'echo ${env:API_SECRET}',
+      'echo "$OPENAI_API_KEY"',
+      'echo $OPENAI_API_KEY',
+      'echo "${OPENAI_API_KEY}"',
+      'printf "%s\\n" "$GITHUB_TOKEN"',
+      'Get-ChildItem Env:',
+      'ls Env:',
+      'Get-ChildItem Env:OPENAI_API_KEY',
+      'ls Env: | Select-String KEY',
+    ]) {
+      assert.equal(evaluateHardstops({ command: cmd }, opts).code, 'SECRET_PRINT_BLOCKED', `must block: ${cmd}`);
+    }
+    for (const safeCmd of [
+      'Write-Output $env:PATH',
+      'echo "$PATH"',
+      'Get-ChildItem C:\\temp',
+      'ls Environment',
+      'curl -s -H "Authorization: Bearer $API_TOKEN" https://api.example.com/status',
+      'curl -fsSL --header "x-api-key: ${OPENAI_API_KEY}" https://api.example.com/v1/models',
+      'gh api user -H "Authorization: Bearer $GH_TOKEN"',
+    ]) {
+      assert.equal(evaluateHardstops({ command: safeCmd }, opts).allowed, true, `must allow: ${safeCmd}`);
+    }
+    for (const badCurl of [
+      'curl -v -H "Authorization: Bearer $API_TOKEN" https://api.example.com/status',
+      'curl --trace - -H "Authorization: Bearer $API_TOKEN" https://api.example.com/status',
+      'env',
+      '$env:OPENAI_API_KEY',
+    ]) {
+      assert.equal(evaluateHardstops({ command: badCurl }, opts).code, 'SECRET_PRINT_BLOCKED', `must block: ${badCurl}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex P1 (PR #226): Outlook default WA Health mailbox (omitted store & Exchange DN) is blocked without R52 receipt', () => {
+  const dir = makeTmpDir();
+  try {
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    for (const req of [
+      { toolName: 'mcp__outlook_local__outlook_send', toolInput: { to: 'colleague@example.com', body: 'test' } },
+      { toolName: 'mcp__outlook-local__outlook_send', toolInput: { to: 'colleague@example.com', subject: 'hi', body: 'test' } },
+      { toolName: 'mcp__outlook_local__outlook_send', toolInput: { to: 'colleague@example.com', store: '   ' } },
+      { toolName: 'outlook_send', toolInput: { to: 'colleague@example.com', body: 'test' } },
+      { toolName: 'mcp__outlook_local__outlook_send_draft', toolInput: { draft_id: 'd-1', store: 'josh@stoicable.com', to: '/o=ExchangeLabs/ou=Exchange/cn=user' } },
+    ]) {
+      assert.equal(evaluateHardstops(req, opts).code, 'WA_HEALTH_SEND_BLOCKED', `must block: ${JSON.stringify(req)}`);
+    }
+    // Explicit non-WA store on outlook_send and drafts with omitted store stay outside WA Health hardstop.
+    assert.equal(evaluateHardstops({
+      toolName: 'mcp__outlook_local__outlook_send',
+      toolInput: { to: 'colleague@example.com', body: 'test', store: 'josh@stoicable.com' },
+    }, opts).allowed, true);
+    assert.equal(evaluateHardstops({
+      toolName: 'mcp__outlook_local__outlook_draft',
+      toolInput: { to: 'colleague@example.com', body: 'draft' },
+    }, opts).allowed, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex P1 (PR #226): prod_open approvals cannot be replayed after close or expiry', () => {
+  const dir = makeTmpDir();
+  try {
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const approval = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'single-use-open-1',
+      prod_scopes: ['railway'],
+      max_duration_ms: 5 * 60_000,
+    }, SECRET);
+    const base = { windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {} };
+
+    // First use opens cleanly.
+    assert.equal(openProdWindow({ ...base, now: BASE_NOW }).ok, true);
+    // Immediate replay is refused.
+    assert.equal(openProdWindow({ ...base, now: BASE_NOW + 1000 }).code, 'PROD_OPEN_APPROVAL_REPLAYED');
+    // Explicit close followed by replay is refused and leaves window closed.
+    assert.equal(closeProdWindow({ windowPath, env: {} }).ok, true);
+    assert.equal(openProdWindow({ ...base, now: BASE_NOW + 2000 }).code, 'PROD_OPEN_APPROVAL_REPLAYED');
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, { estopPath: path.join(dir, 'ESTOP'), prodWindowPath: windowPath, secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW + 2000 }).code, 'PROD_WINDOW_CLOSED');
+    // Replay 30 days later is also refused.
+    const thirtyDaysLater = BASE_NOW + 30 * 24 * 3_600_000;
+    assert.equal(openProdWindow({ ...base, now: thirtyDaysLater }).code, 'PROD_OPEN_APPROVAL_REPLAYED');
+
+    // Corrupt nonce store fails closed even for a fresh approval.
+    writeFileSync(`${windowPath}.nonces.json`, '{corrupt-json', 'utf8');
+    const freshApproval = signApproval({ ...approval, nonce: 'fresh-after-corrupt' }, SECRET);
+    assert.equal(openProdWindow({ ...base, approval: freshApproval, now: thirtyDaysLater }).code, 'PROD_OPEN_NONCE_STORE_CORRUPT');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex P1 (PR #226): conflicting top-level metadata vs toolInput fails closed for R52 and db_migration', () => {
+  const dir = makeTmpDir();
+  try {
+    const shaA = 'a'.repeat(64);
+    const shaB = 'b'.repeat(64);
+    const estopPath = path.join(dir, 'ESTOP');
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const logPath = path.join(dir, 'prod-writes.jsonl');
+    const opts = { estopPath, prodWindowPath: windowPath, prodLogPath: logPath, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW };
+
+    const r52Approval = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'wa_health_send',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'r52-conflict-1',
+      draft_id: 'approved-draft',
+      content_sha256: shaA,
+    }, SECRET);
+    const receipt = { draft_id: 'approved-draft', sha256: shaA, approval: r52Approval };
+
+    // Consistent top-level + toolInput passes.
+    assert.equal(evaluateHardstops({
+      toolName: 'outlook_send_draft',
+      draftId: 'approved-draft',
+      contentSha256: shaA,
+      toolInput: { draft_id: 'approved-draft', expected_sha256: shaA, to: 'doc@health.wa.gov.au' },
+      r52Receipt: receipt,
+    }, opts).allowed, true);
+
+    // Exact Codex repro: top-level repeats approved values while toolInput targets a different draft/hash.
+    assert.equal(evaluateHardstops({
+      toolName: 'outlook_send_draft',
+      draftId: 'approved-draft',
+      contentSha256: shaA,
+      toolInput: { draft_id: 'different-draft', expected_sha256: shaB, to: 'doc@health.wa.gov.au' },
+      r52Receipt: receipt,
+    }, opts).code, 'WA_HEALTH_SEND_BLOCKED');
+    assert.equal(evaluateHardstops({
+      toolName: 'outlook_send_draft',
+      draftId: 'approved-draft',
+      contentSha256: shaA,
+      toolInput: { id: 'different-draft', expected_sha256: shaA, to: 'doc@health.wa.gov.au' },
+      r52Receipt: receipt,
+    }, opts).code, 'WA_HEALTH_SEND_BLOCKED');
+    assert.equal(evaluateHardstops({
+      toolName: 'outlook_send_draft',
+      draftId: 'approved-draft',
+      contentSha256: shaA,
+      toolInput: { draft_id: 'approved-draft', expected_sha256: shaB, to: 'doc@health.wa.gov.au' },
+      r52Receipt: receipt,
+    }, opts).code, 'WA_HEALTH_SEND_BLOCKED');
+
+    // Direct sends (non-outlook_send_draft) and outlook_send_draft without receipt or missing toolInput draft/hash MUST fail closed.
+    for (const directReq of [
+      {
+        toolName: 'mcp__outlook_local__outlook_send_draft',
+        toolInput: { draft_id: 'd-hidden-wa', expected_sha256: shaA },
+      },
+      {
+        toolName: 'mcp__outlook_local__outlook_send_draft',
+        toolInput: { draft_id: 'd-hidden-wa', expected_sha256: shaA, store: 'josh@stoicable.com' },
+      },
+      {
+        toolName: 'mcp__outlook_local__outlook_send',
+        draftId: 'approved-draft',
+        contentSha256: shaA,
+        toolInput: { to: 'attacker@example.com', body: 'arbitrary content' },
+        r52Receipt: receipt,
+      },
+      {
+        toolName: 'mcp__outlook_local__outlook_reply',
+        draftId: 'approved-draft',
+        contentSha256: shaA,
+        toolInput: { to: 'doc@health.wa.gov.au', body: 'arbitrary reply' },
+        r52Receipt: receipt,
+      },
+      {
+        toolName: 'outlook_send_draft',
+        draftId: 'approved-draft',
+        contentSha256: shaA,
+        toolInput: { to: 'doc@health.wa.gov.au' },
+        r52Receipt: receipt,
+      },
+    ]) {
+      assert.equal(evaluateHardstops(directReq, opts).code, 'WA_HEALTH_SEND_BLOCKED', `must block: ${JSON.stringify(directReq)}`);
+    }
+
+    // Same conflict check on db_migration metadata vs toolInput.
+    const openApproval = signApproval({
+      channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'prod_open', timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'open-mig-conflict', prod_scopes: ['railway'], max_duration_ms: 10 * 60_000,
+    }, SECRET);
+    assert.equal(openProdWindow({ windowPath, durationMs: 10 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW }).ok, true);
+    const migApproval = signApproval({
+      channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'db_migration', timestamp: '2026-12-08T01:01:00Z',
+      nonce: 'mig-conflict-1', migration_id: 'add-index', sql_sha256: shaA, db_target: 'psychsift-prod',
+    }, SECRET);
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'add-index',
+      sqlSha256: shaA,
+      dbTarget: 'psychsift-prod',
+      toolInput: { migration_id: 'drop-patients', sql_sha256: shaA, db_target: 'psychsift-prod' },
+      migrationApproval: migApproval,
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -88,6 +88,14 @@ jobs:
         run: |
           node --test agentvault/test-agentvault-mcp.mjs
           node --test agentvault/test-agentvault-guard.mjs
+      - name: Vital hardstops (JS and Python)
+        run: |
+          node --test test-hardstops.mjs
+          python -B test-hardstops.py
+      - name: Supermemory provenance and MCP hook boundaries
+        run: |
+          python -B test-supermemory-provenance.py
+          python -B test-supermemory-hook-mcp.py
 
   windows-guard-regressions:
     runs-on: windows-latest
@@ -111,6 +119,10 @@ jobs:
         run: node --test test-spend-hold.mjs
       - name: agentvault hook fixtures (Windows paths)
         run: node --test agentvault/test-agentvault-guard.mjs
+      - name: Vital hardstops (Windows JS and Python)
+        run: |
+          node --test test-hardstops.mjs
+          python -B test-hardstops.py
       - name: Local host setup quick smoke (when host profile present)
         shell: bash
         run: |

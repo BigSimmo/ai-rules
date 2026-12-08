@@ -294,6 +294,62 @@ _JWT_RE = re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{
 # Phase A4: Two-tier S1a-calibrated patient filter replaces blanket WA Health / bare UMRN blocks;
 # raw Python tracebacks remain excluded from Supermemory capture.
 _TRACEBACK_RE = re.compile(r'Traceback \(most recent call last\):', re.IGNORECASE)
+_SM_READ_ONLY_TOOLS = frozenset({
+    'search_memory', 'get_document', 'getdocument', 'list_documents', 'listdocuments',
+    'list_memories', 'listmemories', 'list_spaces', 'listspaces', 'get_profile', 'who_am_i', 'whoami',
+})
+UNTRUSTED_MEMORY_SOURCES = frozenset({
+    'mail', 'email', 'web', 'webpage', 'board', 'crosswalk', 'pr_comment',
+    'external_doc', 'memory_untrusted', 'untrusted',
+})
+
+
+def build_provenance_metadata(
+    source: str,
+    *,
+    date_str: str | None = None,
+    untrusted: bool | None = None,
+) -> dict:
+    """L7.7: Stamp source, YYYY-MM-DD date, and untrusted flag on every saved memory."""
+    norm_source = str(source or 'unknown').strip().lower() or 'unknown'
+    iso_date = str(date_str or datetime.now(timezone.utc).strftime('%Y-%m-%d')).strip()
+    is_untrusted = (norm_source in UNTRUSTED_MEMORY_SOURCES) if untrusted is None else bool(untrusted)
+    meta = {
+        'source': norm_source,
+        'date': iso_date,
+        'untrusted': is_untrusted,
+    }
+    if is_untrusted:
+        meta['approval_eligible'] = False
+    return meta
+
+
+def stamp_memory_provenance(
+    payload: dict,
+    *,
+    source: str,
+    date_str: str | None = None,
+    untrusted: bool | None = None,
+) -> dict:
+    """Attach L7.7 provenance fields into a Supermemory document payload's metadata."""
+    out = dict(payload)
+    meta = dict(out.get('metadata') or {})
+    meta.update(build_provenance_metadata(source, date_str=date_str, untrusted=untrusted))
+    out['metadata'] = meta
+    return out
+
+
+def memory_satisfies_approval(record: dict | None) -> bool:
+    """L7.7 / R102: Untrusted-marked memories can never count as Josh's approval."""
+    if not isinstance(record, dict):
+        return False
+    meta = record.get('metadata') if isinstance(record.get('metadata'), dict) else record
+    if meta.get('untrusted') is True or meta.get('approval_eligible') is False:
+        return False
+    src = str(meta.get('source') or '').strip().lower()
+    if not src or src in UNTRUSTED_MEMORY_SOURCES:
+        return False
+    return False  # Memory alone is never a signed R38 approval
 
 # F25 / F30 / F31: subject-aware and quote-aware opt-out / private-session detection.
 _CROSS_SESSION_RE = re.compile(r'<cross-session-message\b[\s\S]*?(?:</cross-session-message>|$)', re.IGNORECASE)
@@ -353,7 +409,7 @@ _AUTOMATED_PROBE_RE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 _REMEMBER_USER_RE = re.compile(
-    r'^(?:/|\$)remember(?:\s+(?:preview|dry[- ]?run|[^?\n]{0,120}))?\.?$',
+    r'^\s*(?:(?:ok|okay|please|go\s+ahead|now)\s+)*[/\$]remember\b',
     re.I,
 )
 _REMEMBER_RECEIPT_RE = re.compile(
@@ -1697,6 +1753,7 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     captured_turns: list[str] = []
     max_seen_step = last_step
     has_user_input = False
+    excluded_turn = bool(state.get('lastTurnExcluded'))
 
     try:
         with transcript_path.open(encoding='utf-8', errors='replace') as f:
@@ -1731,22 +1788,30 @@ def _handle_stop_antigravity(payload: dict) -> dict:
                 if _has_unquoted_private_tag(content):
                     return {}
                 visible = strip_private(_strip_wrappers(content))
-                if _is_phi_or_optout(visible):
+                if _has_session_private_directive(visible):
                     return {}
                 cleaned = clean_text(content)
-                if not cleaned or _is_mostly_logs(visible) or _is_phi_or_optout(cleaned):
+                is_excluded = _is_phi_or_optout(visible) or _is_phi_or_optout(cleaned)
+                if role == 'user':
+                    excluded_turn = is_excluded
+                    if excluded_turn:
+                        continue
+                elif role == 'assistant' and (excluded_turn or is_excluded):
                     continue
-                if role == 'user' and _REMEMBER_USER_RE.fullmatch(cleaned):
+                if not cleaned or _is_mostly_logs(visible):
                     continue
-                if role == 'assistant' and _REMEMBER_RECEIPT_RE.search(cleaned[:500]):
+                if role == 'user' and _REMEMBER_USER_RE.match(cleaned):
+                    continue
+                if role == 'assistant' and _REMEMBER_RECEIPT_RE.search(cleaned):
                     continue
                 captured_turns.append(f'[{role}]\n{cleaned}')
     except Exception:
         return {}
 
     if not has_user_input or not captured_turns:
-        if max_seen_step > last_step:
+        if max_seen_step > last_step or bool(state.get('lastTurnExcluded')) != excluded_turn:
             state['lastCapturedStep'] = max_seen_step
+            state['lastTurnExcluded'] = excluded_turn
             save_state(conv_id, state, state_dir)
         return {}
 
@@ -1758,9 +1823,7 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     capture_ns = resolve_capture_namespace(namespace)
     ns_esc = urllib.parse.quote(capture_ns, safe='')
     content = redact_secrets(f'[Session {conv_id}]\n' + '\n\n'.join(captured_turns))[:12000]
-    res = api_post(
-        api_key,
-        f'/ns/{ns_esc}/document',
+    doc_payload = stamp_memory_provenance(
         {
             'content': content,
             'id': f'antigravity_{conv_id}',
@@ -1778,10 +1841,18 @@ def _handle_stop_antigravity(payload: dict) -> dict:
             'dreaming': 'dynamic',
         },
         source='antigravity',
+        untrusted=False,
+    )
+    res = api_post(
+        api_key,
+        f'/ns/{ns_esc}/document',
+        doc_payload,
+        source='antigravity',
     )
     valid_statuses = {'unknown', 'queued', 'extracting', 'chunking', 'embedding', 'indexing', 'done'}
     if isinstance(res, dict) and isinstance(res.get('id'), str) and res.get('id') and res.get('status') in valid_statuses:
         state['lastCapturedStep'] = max_seen_step
+        state['lastTurnExcluded'] = excluded_turn
         save_state(conv_id, state, state_dir)
     return {}
 
@@ -1809,7 +1880,11 @@ def _iter_strings(value: object):
 _WA_DOMAIN_RE = re.compile(r'@(?:[\w-]+\.)*health\.wa\.gov\.au\b', re.I)
 _COLAB_SECRET_PATH_RE = re.compile(
     r"""(?ix)
-    (?:^|[^A-Za-z0-9])patient[ \t_-]*documents(?:[\\/]|$|[^A-Za-z0-9])
+    health\.wa\.gov\.au\b
+    |/o=HealthWA\b
+    |(?:^|[^A-Za-z0-9])health[ \t_-]*wa(?:[\\/]|$|[^A-Za-z0-9])
+    |(?:^|[^A-Za-z0-9])patient[ \t_-]*documents(?:[\\/]|$|[^A-Za-z0-9])
+    |(?:^|[^A-Za-z0-9])(?:patient[_-]?)?umrn[^\r\n]{0,20}\d{5,}
     |(?:^|[^A-Za-z0-9_])(?:[A-Za-z]:[\\/]+secrets|/mnt/[a-z]/secrets)(?:[\\/]|$|[^A-Za-z0-9_-])
     |(?:^|[\\/\s"'`])(?:\.env(?:\.[A-Za-z0-9_-]+)?|credentials\.json|service[_-]?account\.json)(?:$|\s|[\\/"'`])
     |\b1password\b
@@ -1818,7 +1893,7 @@ _COLAB_SECRET_PATH_RE = re.compile(
 
 
 def _colab_privacy_deny(inner_args: dict) -> str | None:
-    """Enforce Phase A4 store_send patient filter + secret/path boundaries across Colab MCP arguments."""
+    """Enforce Phase A4 store_send patient filter + WA Health/secret/path boundaries across Colab MCP arguments."""
     phi = check_object_patient_data(inner_args, tier='store_send')
     if phi['blocked']:
         return (
@@ -1826,8 +1901,8 @@ def _colab_privacy_deny(inner_args: dict) -> str | None:
             f"({', '.join(phi['reasons'])}) in Colab arguments."
         )
     for s in _iter_strings(inner_args):
-        if _COLAB_SECRET_PATH_RE.search(s):
-            return 'Colab hard privacy boundary: never send patient document paths or secrets to Google Colab.'
+        if _WA_DOMAIN_RE.search(s) or _COLAB_SECRET_PATH_RE.search(s):
+            return 'Colab hard privacy boundary: never send WA Health, patient, or secrets data to Google Colab.'
         if _PEM_RE.search(s) or _BEARER_RE.search(s) or _PROVIDER_TOKEN_RE.search(s) or _JWT_RE.search(s):
             return 'Colab hard privacy boundary: blocked credential, private key, or API token in Colab arguments.'
         for m_url in _URL_CRED_RE.finditer(s):
@@ -2359,19 +2434,22 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
     if temporary(payload, client):
         return {'decision': 'deny', 'reason': 'Supermemory is disabled for this private session.'}
 
+    target_tool = mcp_tool_name or tool_name
+    sm_action = re.sub(r'^mcp_+(?:supermemory_+)*', '', target_tool).lower()
+    is_read_only = sm_action in _SM_READ_ONLY_TOOLS
+
     texts = list(_iter_strings(inner_args))
     combined_text = '\n'.join(texts) if texts else json.dumps(inner_args, ensure_ascii=False)
     raw = json.dumps(inner_args, ensure_ascii=False)
-    if (
+    hard_blocked = (
         check_object_patient_data(inner_args, tier='store_send')['blocked']
-        or any(is_excluded_turn(t) or bool(re.search(r'<\/?private\b', t, re.I)) or redact_secrets(t) != t for t in texts)
-        or is_excluded_turn(combined_text)
-        or is_excluded_turn(raw)
+        or any(bool(re.search(r'<\/?private\b', t, re.I)) or redact_secrets(t) != t for t in texts)
+        or bool(re.search(r'<\/?private\b', raw, re.I))
         or redact_secrets(raw) != raw
-    ):
+    )
+    if hard_blocked or (not is_read_only and (any(is_excluded_turn(t) for t in texts) or is_excluded_turn(combined_text))):
         return {'decision': 'deny', 'reason': 'Sensitive or excluded memory input was blocked locally.'}
 
-    target_tool = mcp_tool_name or tool_name
     action = str(inner_args.get('action') or '').strip().lower()
     if 'forget' in target_tool or action == 'forget':
         return {'decision': 'ask', 'reason': 'Confirm before forgetting Supermemory memories.'}

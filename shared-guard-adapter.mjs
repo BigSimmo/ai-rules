@@ -6,7 +6,7 @@
 //   node shared-guard-adapter.mjs gemini       Gemini CLI BeforeTool       -> {"decision":"deny"} + exit 2 / {"decision":"allow"} + exit 0 (no ask)
 //   node shared-guard-adapter.mjs copilot      Copilot CLI PreToolUse      -> {"permissionDecision":"deny"|"ask","permissionDecisionReason":"..."} + exit 0
 //   node shared-guard-adapter.mjs openclaw     OpenClaw pre_tool_call      -> {"action":"block"} + exit 2
-// Runs protect-ward-flow.mjs + gateway-guard.mjs + browser-secret-guard.mjs + mail-guard.mjs + memory-guard.mjs + ward-host-hooks.mjs in-process, failing closed on error.
+// Runs hardstops.mjs + protect-ward-flow.mjs + gateway-guard.mjs + browser-secret-guard.mjs + mail-guard.mjs + memory-guard.mjs + ward-host-hooks.mjs in-process, failing closed on error.
 import { createHash } from 'node:crypto';
 import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync, openSync, closeSync, unlinkSync, lstatSync, existsSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -345,8 +345,21 @@ function rotateIfLarge(target) {
 }
 
 let tool = '?';
-const receipt = decision => {
-  const line = `${new Date().toISOString()} ${HOST} ${tool} ${decision}\n`;
+function receiptReasonCode(message) {
+  if (message === CRASH) return 'adapter_error';
+  if (message.startsWith('BLOCKED: malformed hook payload')) return 'malformed_payload';
+  if (TRIPWIRE_CONTROL_RE.test(message)) return 'tripwire_control';
+  if (/^(?:BLOCKED: )?1Password MCP access/i.test(message)) return 'credential_confirmation';
+  if (/refused by active spend-hold\.json \(/i.test(message)) return 'spend_hold';
+  if (message.endsWith('is a protected guard or rule file (guards.json). Guard and rule files change only with Josh\'s explicit approval and a branch/PR.')) return 'protected_file';
+  return 'guard_policy';
+}
+
+const receipt = (decision, reason) => {
+  const reasonField = HOST === 'antigravity' && typeof reason === 'string'
+    ? ` reason_code=${receiptReasonCode(reason)}`
+    : '';
+  const line = `${new Date().toISOString()} ${HOST} ${tool} ${decision}${reasonField}\n`;
   for (const target of defaultLogTargets()) {
     try {
       mkdirSync(path.dirname(target), { recursive: true });
@@ -374,7 +387,7 @@ function stripUnsupportedOverrideHints(message) {
 
 const refuse = (message, code = 2) => {
   const cleanMessage = stripUnsupportedOverrideHints(message);
-  receipt('refuse');
+  receipt('refuse', message);
   try { process.stderr.write(cleanMessage + '\n'); } catch {}
   if (HOST === 'copilot') {
     process.stdout.write(JSON.stringify({ permissionDecision: 'deny', permissionDecisionReason: cleanMessage }) + '\n');
@@ -389,7 +402,7 @@ const refuse = (message, code = 2) => {
 };
 
 const askHost = (reason, ruleKey = '') => {
-  receipt('ask');
+  receipt('ask', reason);
   let body;
   if (HOST === 'copilot') {
     body = { permissionDecision: 'ask', permissionDecisionReason: reason };
@@ -526,6 +539,10 @@ function* walkMcpStrings(value, depth = 0) {
 }
 
 const SM_PHI_RE = /\/o=HealthWA\b|Traceback \(most recent call last\):/i;
+const SM_READ_ONLY_TOOLS = new Set([
+  'search_memory', 'get_document', 'getdocument', 'list_documents', 'listdocuments',
+  'list_memories', 'listmemories', 'list_spaces', 'listspaces', 'get_profile', 'who_am_i', 'whoami',
+]);
 const SM_PLACEHOLDER_RE = /^(?:\[REDACTED(?::[^\]]+)?\]|<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|\$[A-Z_][A-Z0-9_]*|(?:your|example|placeholder|replace|insert|changeme|redacted)(?:[-_ ].*)?|password|token|api[-_]?key|secret|dummy|\*+|\.+)$/i;
 const SM_PROVIDER_TOKEN_RE = /(?<![A-Za-z0-9_])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|sm_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|ops_[A-Za-z0-9_+/=-]{40,}|sb_secret_[A-Za-z0-9_-]{16,}|(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,}|pypi-[A-Za-z0-9_-]{30,})(?![A-Za-z0-9_-])/;
 const SM_JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b/;
@@ -560,16 +577,20 @@ function smHasSecret(text) {
   return false;
 }
 
-function smIsExcluded(text) {
-  if (!text || typeof text !== 'string') return false;
-  if (/<\/?private\b/i.test(text) || SM_PHI_RE.test(text) || smHasSecret(text)) return true;
-  const unquoted = text
+function smStripQuoted(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text
     .replace(/<cross-session-message\b[\s\S]*?(?:<\/cross-session-message>|$)/gi, ' ')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`[^`\n]{1,200}`/g, ' ')
     .replace(/"[^"\n]{1,200}"|“[^”\n]{1,200}”/g, ' ')
     .replace(/(?:^|[\s(\[:,])'[^'\n]{4,200}'/g, ' ');
-  if (SM_SESSION_PRIVATE_RE.test(unquoted)) return true;
+}
+
+function smIsExcluded(text) {
+  if (!text || typeof text !== 'string') return false;
+  if (/<\/?private\b/i.test(text) || SM_PHI_RE.test(text) || smHasSecret(text)) return true;
+  if (SM_SESSION_PRIVATE_RE.test(smStripQuoted(text))) return true;
   const lines = text.split(/\r?\n/).filter(l => l.trim());
   if (lines.length >= 3) {
     const hits = lines.filter(l => SM_LOG_LINE_RE.test(l)).length;
@@ -590,7 +611,7 @@ async function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
 
   const isTempEnv = process.env.SUPERMEMORY_DISABLED === '1' || process.env.SUPERMEMORY_TEMPORARY === '1';
   const isTempFlag = ['temporary', 'incognito', 'private', 'isTemporary', 'is_temporary'].some(k => payload[k] === true);
-  const isTempPrompt = SM_SESSION_PRIVATE_RE.test(String(payload.lastUserInput ?? ''));
+  const isTempPrompt = SM_SESSION_PRIVATE_RE.test(smStripQuoted(String(payload.lastUserInput ?? '')));
   let isTempState = false;
   try {
     const conv = String(payload.conversationId || 'default').replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 96);
@@ -602,12 +623,17 @@ async function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
     return 'BLOCKED: Supermemory is disabled for this private session.';
   }
 
+  const smAction = (mcpToolName || mcpPayload.tool_name.replace(/^mcp_+(?:supermemory_+)*/i, '')).toLowerCase();
+  const isReadOnly = SM_READ_ONLY_TOOLS.has(smAction);
   const { checkObjectPatientData } = await import(siblingUrl('patient-filter.mjs'));
   const phi = checkObjectPatientData(mcpPayload.tool_input, { tier: 'store_send' });
   const texts = [...walkMcpStrings(mcpPayload.tool_input)];
   const combined = texts.length ? texts.join('\n') : JSON.stringify(mcpPayload.tool_input ?? {});
   const rawJson = JSON.stringify(mcpPayload.tool_input ?? {});
-  if (phi.blocked || texts.some(smIsExcluded) || smIsExcluded(combined) || smHasSecret(rawJson) || SM_PHI_RE.test(rawJson) || /<\/?private\b/i.test(rawJson)) {
+  const hardBlocked = phi.blocked
+    || texts.some(t => smHasSecret(t) || SM_PHI_RE.test(t) || /<\/?private\b/i.test(t))
+    || smHasSecret(rawJson) || SM_PHI_RE.test(rawJson) || /<\/?private\b/i.test(rawJson);
+  if (hardBlocked || (!isReadOnly && (texts.some(smIsExcluded) || smIsExcluded(combined)))) {
     return 'BLOCKED: Sensitive or excluded memory input was blocked locally.';
   }
   return null;
@@ -2450,6 +2476,98 @@ export function hermesLaunchReason(command, codeArgs = []) {
   return null;
 }
 
+export function inferProdOperation(command) {
+  const cmd = String(command || '').trim();
+  if (!cmd) return null;
+  const statements = [...hlStatements(cmd), ...hlSubstitutions(cmd)];
+  for (const rawStmt of statements) {
+    let stmt = rawStmt.trim();
+    if (!stmt || stmt.startsWith('#')) continue;
+    stmt = stmt.replace(/^(?:(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)\s+)|(?:env|command|sudo)\s+)+/i, '');
+    stmt = stmt.replace(/^(?:cmd(?:\.exe)?\s+\/[ck]\s+|(?:bash|sh|zsh|pwsh|powershell)(?:\.exe)?\s+-(?:c|command)\s+)/i, '').trim();
+    stmt = stmt.replace(/^["']|["']$/g, '').trim();
+    stmt = stmt.replace(/^(?:npx(?:\.cmd)?|pnpm(?:\s+exec)?|pnpx|bunx)\s+/i, '').trim();
+    if (/(?:^|\s)(?:--dry-run|--local|--help|-h)(?=\s|$)/i.test(stmt)) continue;
+
+    // 1. DB migrations (checked before prod_deploy so migrations never collapse into plain deploy)
+    if (/^supabase(?:\.exe)?\s+(?:db\s+(?:push|reset|remote\s+commit)|migration\s+(?:up|repair))\b/i.test(stmt)) {
+      return { action: 'db_migration', scope: 'supabase' };
+    }
+    if (/^(?:wrangler|cf)(?:\.(?:exe|cmd))?\s+d1\s+migrations?\s+apply\b/i.test(stmt) && /(?:^|\s)(?:--remote|--env\s+(?!dev\b|local\b|test\b)\S+)/i.test(stmt)) {
+      return { action: 'db_migration', scope: 'cloudflare' };
+    }
+    if (/^(?:prisma(?:\.cmd)?\s+migrate\s+(?:deploy|reset)|drizzle-kit(?:\.cmd)?\s+(?:push|migrate)|alembic(?:\.exe)?\s+upgrade)\b/i.test(stmt)) {
+      const scope = /\bsupabase\b/i.test(stmt) ? 'supabase' : (/\bd1\b|\bcloudflare\b/i.test(stmt) ? 'cloudflare' : (/\bfly\b/i.test(stmt) ? 'fly' : 'railway'));
+      return { action: 'db_migration', scope };
+    }
+
+    // 2. Production deploys
+    if (/^(?:wrangler|cf)(?:\.(?:exe|cmd))?\s+(?:deploy|publish|pages\s+deploy|versions\s+deploy|versions\s+upload|rollback|delete)\b/i.test(stmt)) {
+      if (!/(?:^|\s)--env(?:\s+|=)(?:local|dev|development|test)\b/i.test(stmt)) {
+        return { action: 'prod_deploy', scope: 'cloudflare' };
+      }
+    }
+    if (/^railway(?:\.exe)?\s+(?:up|deploy|redeploy|down|domain|service\s+redeploy)\b/i.test(stmt)) {
+      return { action: 'prod_deploy', scope: 'railway' };
+    }
+    if (/^fly(?:ctl)?(?:\.exe)?\s+(?:deploy|releases\s+rollback|machine\s+(?:update|destroy)|scale)\b/i.test(stmt)) {
+      return { action: 'prod_deploy', scope: 'fly' };
+    }
+    if (/^supabase(?:\.exe)?\s+(?:functions\s+deploy|projects\s+(?:create|delete)|branches\s+delete)\b/i.test(stmt)) {
+      return { action: 'prod_deploy', scope: 'supabase' };
+    }
+    if (/^vercel(?:\.cmd)?(?:\s+deploy)?\b[^\n]*\s--prod\b/i.test(stmt)) {
+      return { action: 'prod_deploy', scope: 'vercel' };
+    }
+    if (/^netlify(?:\.cmd)?\s+deploy\b[^\n]*\s--prod\b/i.test(stmt)) {
+      return { action: 'prod_deploy', scope: 'netlify' };
+    }
+
+    // 3. Direct production state / secret mutations
+    if (/^(?:wrangler|cf)(?:\.(?:exe|cmd))?\s+(?:d1\s+execute|kv(?::|\s+)key\s+(?:put|delete)|r2\s+object\s+(?:put|delete)|secret\s+(?:put|delete))\b/i.test(stmt)
+      && /(?:^|\s)(?:--remote|--env(?:\s+|=)prod\w*)/i.test(stmt)) {
+      return { action: 'prod_write', scope: 'cloudflare' };
+    }
+    if (/^railway(?:\.exe)?\s+variables\s+(?:set|delete)\b/i.test(stmt)) {
+      return { action: 'prod_write', scope: 'railway' };
+    }
+    if (/^fly(?:ctl)?(?:\.exe)?\s+secrets\s+(?:set|unset)\b/i.test(stmt)) {
+      return { action: 'prod_write', scope: 'fly' };
+    }
+    if (/^supabase(?:\.exe)?\s+secrets\s+(?:set|unset)\b/i.test(stmt)) {
+      return { action: 'prod_write', scope: 'supabase' };
+    }
+  }
+  return null;
+}
+
+function buildHardstopsRequest(payload, rawTool, mcpPayload, command) {
+  const isMcp = mcpPayload.tool_name.startsWith('mcp__');
+  const hsInput = isMcp ? mcpPayload.tool_input : inputOf(payload);
+  const req = {
+    command: command ?? '',
+    toolName: isMcp ? mcpPayload.tool_name : rawTool,
+    toolInput: hsInput,
+  };
+  if (typeof payload.action === 'string' && payload.action.trim()) req.action = payload.action.trim();
+  for (const key of [
+    'tainted', 'source', 'provenance', 'scope', 'isMigration',
+    'migrationId', 'migration_id', 'sqlSha256', 'sql_sha256', 'dbTarget', 'db_target',
+    'draftId', 'draft_id', 'contentSha256', 'content_sha256',
+    'r52Receipt', 'approval', 'migrationApproval',
+  ]) {
+    if (payload[key] !== undefined) req[key] = payload[key];
+  }
+  const inferredProd = !req.action ? inferProdOperation(req.command) : null;
+  if (inferredProd) {
+    req.action = inferredProd.action;
+    if (!req.scope && inferredProd.scope) req.scope = inferredProd.scope;
+  }
+  if (payload.sessionId !== undefined || payload.session_id !== undefined) req.sessionId = payload.sessionId ?? payload.session_id;
+  if (payload.hostId !== undefined || payload.host_id !== undefined) req.hostId = payload.hostId ?? payload.host_id;
+  return req;
+}
+
 const isDirect = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
 if (isDirect) {
@@ -2473,11 +2591,33 @@ if (isDirect) {
       const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd, cwdInput.cwd, cwdInput.Cwd, cwdInput.workdir, cwdInput.working_directory, cwdInput.workingDirectory].find(v => typeof v === 'string');
       const command = commandOf(payload);
       const targetFiles = isFileWriteTool(rawTool) ? fileTargetsOf(payload) : [];
+      const mcpPayload = mcpEnvelope(payload, rawTool);
       const { estopDecision } = await import(siblingUrl('protect-ward-flow.mjs'));
       const estopDeny = estopDecision(payload);
+      const { evaluateHardstops } = await import(siblingUrl('hardstops.mjs'));
+      const hsVerdict = evaluateHardstops(
+        buildHardstopsRequest(payload, rawTool, mcpPayload, command),
+        {
+          estopPath: guardPathOverride('SHARED_GUARD_ESTOP_PATH') || process.env.HERMES_ESTOP_PATH || undefined,
+          prodWindowPath: guardPathOverride('SHARED_GUARD_PROD_OPEN_PATH') || process.env.HERMES_PROD_OPEN_PATH || undefined,
+          prodLogPath: guardPathOverride('SHARED_GUARD_PROD_LOG_PATH') || process.env.HERMES_PROD_LOG_PATH || undefined,
+          godmodeLockPath: guardPathOverride('SHARED_GUARD_GODMODE_LOCK_PATH') || process.env.HERMES_GODMODE_LOCK_PATH || path.join(hermesBaseDir(process.env, os.homedir()), 'godmode.lock.json'),
+          secretKey: process.env.HERMES_APPROVAL_HMAC_KEY || undefined,
+          joshTelegramId: process.env.JOSH_TELEGRAM_ID || undefined,
+          hostId: process.env.HERMES_HOST_ID || HOST,
+          installedHosts: String(process.env.HERMES_GODMODE_HOSTS || '').split(',').map(s => s.trim()).filter(Boolean),
+          env: process.env,
+        },
+      );
+      const allowInteractiveDeleteOverride = hsVerdict.code === 'PROTECTED_DELETE_BLOCKED'
+        && CAN_ASK
+        && /^\s*(?:CLAUDE_ALLOW_PROTECTED_DELETE=1\s|\$env:CLAUDE_ALLOW_PROTECTED_DELETE\s*=\s*["']?1["']?\s*;)/.test(command ?? '');
+      const hardstopDeny = (!hsVerdict.allowed && !allowInteractiveDeleteOverride) ? hsVerdict.reason : null;
 
       if (estopDeny) {
         refuse(estopDeny);
+      } else if (hardstopDeny) {
+        refuse(hardstopDeny);
       } else if (!command && targetFiles.length && !String(rawTool).startsWith('mcp__')) {
         const { isGuardPath, canonicalGuardHome } = await import(siblingUrl('protect-ward-flow.mjs'));
         const denyReason = fileTargetsDenyReason(targetFiles, rawTool, cwd, isGuardPath, canonicalGuardHome);
@@ -2530,7 +2670,6 @@ if (isDirect) {
         const { browserGuardDecision } = await import(siblingUrl('browser-secret-guard.mjs'));
         // Check the original MCP envelope as well as each normalised shell grammar.
         applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }), 'shared-guard:browser-or-1password');
-        const mcpPayload = mcpEnvelope(payload, rawTool);
         applyVerdict(spendHoldDecision(mcpPayload, rawTool, command));
         if (!denyReason) {
           const capDetails = {};
