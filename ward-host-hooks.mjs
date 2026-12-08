@@ -313,19 +313,35 @@ const WARD_OWN_API_WRITE = /^(?:issues(?:\/\d+(?:\/(?:comments|labels|assignees|
 const WARD_OWN_SUPABASE_FIRST = new Set(['link','db','migration','functions','gen','inspect','test','status']);
 const WARD_OWN_SUPABASE_MCP_DENY = /(?:delete|pause|restore|create)_project|create_branch|merge_branch|delete_branch/i;
 function ghApiAssessment(argv) {
-  const rest=argv.slice(1); let method='', endpoint=null, fields=false, other=false;
+  // Fail closed: any option this parser does not positively classify makes the call ineligible for the Ward-own exception.
+  const rest=argv.slice(1); let method='', endpoint=null, fields=false, other=false, literal=false;
+  const boolLong=/^--(?:paginate|include|silent|verbose|slurp|allow-escape-sequences)(?:=(?:true|false))?$/;
+  const valueLong=/^--(?:jq|template|cache|preview|header)(?:=|$)/;
   for(let k=0;k<rest.length;k++) {
     const v=rest[k];
-    if(v==='-X'||v==='--method'){method=String(rest[++k]??'').toUpperCase();continue;}
-    if(/^--method=/.test(v)){method=v.slice(9).toUpperCase();continue;}
-    if(/^-X./.test(v)){method=v.slice(2).toUpperCase();continue;}
-    if(['-f','-F','--field','--raw-field','--input'].includes(v)){fields=true;k++;continue;}
-    if(/^--(?:field|raw-field|input)=/.test(v)){fields=true;continue;}
-    if(/^-[fF]./.test(v)){fields=true;continue;}
-    if(v==='--hostname'||/^--hostname=/.test(v)){other=true;k+=v==='--hostname'?1:0;continue;}
-    if(['-H','--header','-q','--jq','-t','--template','--cache'].includes(v)){k++;continue;}
-    if(v.startsWith('-'))continue;
-    if(endpoint===null)endpoint=v;else other=true;
+    if(literal||!v.startsWith('-')||v==='-'){if(endpoint===null)endpoint=v;else other=true;continue;}
+    if(v==='--'){literal=true;continue;}
+    if(v.startsWith('--')) {
+      if(v==='--method'){method=String(rest[++k]??'').toUpperCase();continue;}
+      if(v.startsWith('--method=')){method=v.slice(9).toUpperCase();continue;}
+      if(['--field','--raw-field','--input'].includes(v)){fields=true;k++;continue;}
+      if(/^--(?:field|raw-field|input)=/.test(v)){fields=true;continue;}
+      if(v==='--hostname'||v.startsWith('--hostname=')){other=true;k+=v==='--hostname'?1:0;continue;}
+      if(boolLong.test(v))continue;
+      if(valueLong.test(v)){if(!v.includes('='))k++;continue;}
+      other=true;continue;
+    }
+    // Short-option cluster: boolean -i; value-taking -H -q -t -p consume the remainder (or the next token);
+    // -X sets the method; -f/-F add request fields (which switch gh to POST).
+    let j=1, stop=false;
+    while(j<v.length&&!stop) {
+      const ch=v[j];
+      if(ch==='i'){j++;continue;}
+      if(ch==='f'||ch==='F'){fields=true;if(j===v.length-1)k++;stop=true;continue;}
+      if(ch==='X'){const attached=v.slice(j+1);method=(attached||String(rest[++k]??'')).toUpperCase();stop=true;continue;}
+      if('Hqtp'.includes(ch)){if(j===v.length-1)k++;stop=true;continue;}
+      other=true;stop=true;
+    }
   }
   return {method:method||(fields?'POST':'GET'),endpoint,other};
 }
@@ -453,6 +469,14 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
     // Any URL argument must be a Ward Flow issue/pull URL, and no second-repository selector (--branch-repo, --head-repo ...) is accepted.
     if(argv.some(v=>/^https?:\/\//i.test(v)&&!/^https:\/\/github\.com\/BigSimmo\/Ward-Flow\/(?:issues|pull)\/[0-9]+(?:[\/?#].*)?$/i.test(v)))return false;
     if(argv.some(v=>/^--[a-z-]*repo[a-z-]*(?:=|$)/i.test(v)&&!/^--repo(?:=|$)/i.test(v)))return false;
+    // Every explicit repository selector must itself be positively verified as Ward Flow (case-insensitive host, e.g. GITHUB.COM/...).
+    for(let q=0;q<argv.length;q++){
+      const t=argv[q]; let sel=null;
+      if(t==='-R'||t==='--repo')sel=argv[q+1]??'';
+      else if(t.startsWith('--repo='))sel=t.slice(7);
+      else if(/^-[^-]/.test(t)){const at=t.indexOf('R',1);if(at>0&&/^i*$/.test(t.slice(1,at)))sel=t.slice(at+1)||(argv[q+1]??'');}
+      if(sel!==null&&!/^(?:(?:https:\/\/)?github\.com\/)?BigSimmo\/Ward-Flow$/i.test(sel))return false;
+    }
     if(record.explicitRepos?.length)return record.explicitRepos.every(r=>r.toLowerCase()===WARD_OWN_REPO);
     return cwdDirs.every(isWardOwnDir);
   };
@@ -482,7 +506,15 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
       const resolved=repositoryIdentity?repositoryIdentity(repo):verifiedPublicationRepository(repo,input.cwd,identity);
       return Boolean(resolved?.ward);
     };
-    const explicitMergeProtected=(envGhRepo&&repoIsProtected(envGhRepo))
+    // An explicit -R/--repo selector that does not normalise to a repository (e.g. an upper-case host) cannot be verified: treat the merge as protected.
+    const unverifiableRepoSelector=merges.some(record=>(record.argv??[]).some((t,q,all)=>{
+      let sel=null;
+      if(t==='-R'||t==='--repo')sel=all[q+1]??'';
+      else if(t.startsWith('--repo='))sel=t.slice(7);
+      else if(/^-[^-]/.test(t)){const at=t.indexOf('R',1);if(at>0&&/^i*$/.test(t.slice(1,at)))sel=t.slice(at+1)||(all[q+1]??'');}
+      return sel!==null&&!githubRepository(sel,false);
+    }));
+    const explicitMergeProtected=unverifiableRepoSelector||(envGhRepo&&repoIsProtected(envGhRepo))
       ||(inlineGhRepo&&repoIsProtected(inlineGhRepo))
       ||merges.some(record=>
         (record.explicitRepos??[]).some(repoIsProtected)

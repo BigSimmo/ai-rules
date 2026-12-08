@@ -143,3 +143,13 @@ test('review round 2: attached gh api field flags and competing Git selectors ge
   assert.ok(d('GIT_DIR=C:/synthetic/psychsift/.git gh issue close 5'),'GIT_DIR with gh write');
   assert.equal(d('gh pr merge 7'),null,'plain own merge still allowed');
 });
+
+test('review round 3: clustered gh api short options and unnormalisable -R selectors get no Ward-own exception',()=>{
+  assert.ok(decide('gh api repos/BigSimmo/Ward-Flow/git/refs -ifref=refs/heads/unsafe -iFsha=abc'),'clustered -if/-iF');
+  assert.ok(decide('gh api repos/BigSimmo/Ward-Flow/git/refs --input body.json'),'--input body');
+  assert.ok(decide('gh api repos/BigSimmo/Ward-Flow/issues --unknown-flag'),'unknown option fails closed');
+  assert.equal(decide('gh api repos/BigSimmo/Ward-Flow/issues --paginate'),null);
+  assert.ok(decide('gh issue close 123 -R GITHUB.COM/BigSimmo/PsychSift'),'upper-case host selector to PsychSift');
+  assert.equal(decide('gh issue close 123 -R GITHUB.COM/BigSimmo/Ward-Flow'),null);
+  assert.ok(decide('gh pr merge 7 -R GITHUB.COM/BigSimmo/PsychSift'),'merge with unnormalisable selector');
+});
