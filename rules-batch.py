@@ -1,7 +1,10 @@
-"""Weekly rules batch: Josh approves every rules change (plan Amendment 12, Josh 23 Nov 2026).
+"""Weekly rules batch for proposals that wait for Josh (plan Amendment 12, Josh 23 Nov 2026; relaxed by Josh, 9 Dec 2026).
 
-Agents never open rules pull requests. Changes to the shared rules arrive as proposals in proposals/ (rules-watch.py
-captures agent edits; an agent may also write one by hand in the same format). At most once a week:
+Since 9 Dec 2026 an agent may open and merge its own rule-text pull request (checks, a second-agent review and resolved
+threads), so this batch is no longer the only route and Josh no longer has to approve every rules change. It remains the
+route for proposals that an agent leaves waiting in proposals/ (rules-watch.py captures agent edits; an agent may also
+write one by hand in the same format) and for anything touching hooks, hardstops or the hard-line list, which still
+needs Josh. At most once a week:
 
   build    collect waiting proposals: drop ones older than 4 weeks (with a note), move wording-only ones to the
            monthly tidy, merge duplicates, number the rest and send Josh ONE Telegram message
@@ -480,7 +483,7 @@ def status():
 
 
 if __name__ == '__main__':
-    ap = argparse.ArgumentParser(description='Weekly rules batch (plan Amendment 12).')
+    ap = argparse.ArgumentParser(description='Weekly rules batch for waiting proposals (plan Amendment 12, relaxed 9 Dec 2026).')
     ap.add_argument('action', choices=['build', 'collect', 'apply', 'status'])
     ap.add_argument('--dry-run', action='store_true')
     a = ap.parse_args()

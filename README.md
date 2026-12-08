@@ -57,11 +57,10 @@ keep what they loaded.
 
 ## Changing a rule
 
-Rule text and hard-line guards in `ai-rules` change only with Josh's recorded approval (Amendment 12; see `RULES-ROLLOUT.md`):
-- **No signed tag (Josh, 9 Dec 2026: "I don't want a signature"):** the `rules-approval` CI check that required Josh's SSH-signed `rules-decision/pr-<N>-<sha12>` tag was retired. Its workflow is removed and it is no longer a required status check on `main`. Agents do not wait for a signed tag. Josh's recorded approval is his own words (in chat or on the PR/diff), as the lanes below describe.
-- **Explicit rule requests (Lane 1):** When Josh says `"Make this a standing rule for all my AI chats: …"` (or names a project or tool for a non-guard preference/rule), that request authorizes drafting the edit to `global-rules.md` and opening a PR; agents ask first if scope or consequences are unclear and never self-merge `ai-rules` rule-text PRs.
-- **Unrequested / captured proposals (`ai-rules/proposals/`):** Wait for Josh's single recorded approval on the exact PR or diff before merge and fanout (`release-rules.ps1 -Apply -ExpectedRevision <SHA>` or `sync.sh` + `--check`).
-- **Hard-line guards & permissions (Lane 2):** Require Josh's exact words in the acting chat (plus signed guard token / `guard-tripwire` acceptance). Routine upkeep (`Lane 0`) that changes no rule meaning needs no PR.
+Rule text in `ai-rules` no longer needs Josh's recorded approval (Amendment 12, relaxed by Josh, 9 Dec 2026; see `RULES-ROLLOUT.md`). Hooks, `hardstops`, other hard-line guards and the hard-line list still do:
+- **No signed tag (Josh, 9 Dec 2026: "I don't want a signature"):** the `rules-approval` CI check that required Josh's SSH-signed `rules-decision/pr-<N>-<sha12>` tag was retired. Its workflow is removed and it is no longer a required status check on `main`. Agents do not wait for a signed tag.
+- **Rule text (Lane 1):** An agent may merge its own `ai-rules` rule-text PR with a normal merge commit once its checks pass, a second agent has reviewed the exact commit and every review thread is resolved. Josh's `"Make this a standing rule for all my AI chats: ..."` request authorizes drafting the edit to `global-rules.md`; agents ask first if scope or consequences are unclear. Proposals in `ai-rules/proposals/` follow the same route. After merge run `sync.sh` + `--check` (or `release-rules.ps1 -Apply -ExpectedRevision <merged SHA>`; the SHA pins the merged commit and is not an approval).
+- **Hard-line guards & permissions (Lane 2):** Changing or accepting hooks, `hardstops`, other guards, guard-tripwire baselines or the hard-line list still requires Josh's exact words in the acting chat. Routine upkeep (`Lane 0`) that changes no rule meaning needs no PR.
 
 1. Work on a branch or worktree of this repository; the commit is the backup. Run
    `sync.sh --check` first: installed copies that say `same` are recoverable from Git; back up any

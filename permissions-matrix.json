@@ -2,7 +2,7 @@
   "schema_version": 1,
   "description": "Canonical machine-readable inventory of Josh's standing AI permissions and hard lines.",
   "owner": "Dr Joshua Simpson (Josh)",
-  "updated_awst": "2026-12-04T23:55:00+08:00",
+  "updated_awst": "2026-12-09T02:00:00+08:00",
   "entries": [
     {
       "id": "mail.wa_health.read_draft_ocr",
@@ -49,7 +49,7 @@
     {
       "id": "mail.non_wa_outlook.send",
       "capability": "Send email from the other 5 Outlook mailboxes (personal, examined_learning, stoicable, psychexplained, curtin)",
-      "level": "2step_telegram",
+      "level": "confirm_in_chat",
       "applies_to": [
         "hermes-local",
         "hermes-mail",
@@ -61,8 +61,8 @@
         "global-rules.md#hard-lines"
       ],
       "approved_by": "Josh",
-      "approved_date": "2026-11-26",
-      "notes": "No casual Send button on draft cards. Requires explicit user request in chat plus 2-step SHA-256 Telegram confirmation of recipient, subject, and body."
+      "approved_date": "2026-12-09",
+      "notes": "No casual Send button on draft cards. Requires an explicit user request in chat plus one in-chat confirmation of the exact recipient, subject, and body (global-rules.md section 6a). Josh retired the second 2-step SHA-256 Telegram confirmation on 9 Dec 2026 (originally 26 Nov 2026). WA Health stays never-send (mail.wa_health.send)."
     },
     {
       "id": "mail.wa_health_it_contact",
@@ -108,7 +108,7 @@
       ],
       "approved_by": "Josh",
       "approved_date": "2026-11-21",
-      "notes": "Excludes deploying merges (e.g., PsychSift DB migrations/production) and guard acceptance, which require Josh's explicit approval."
+      "notes": "Excludes deploying merges (e.g., PsychSift DB migrations/production) and guard acceptance, which require Josh's explicit approval. Since 9 Dec 2026 this also covers ai-rules rule-text PRs (checks, second-agent review and resolved threads; no owner approval for rule text)."
     },
     {
       "id": "git.push_main_or_force",
@@ -127,7 +127,7 @@
     },
     {
       "id": "rules.lane1_fanout",
-      "capability": "Fan out an approved shared-rules release from origin/main via release-rules.ps1 after exact PR/owner approval",
+      "capability": "Fan out a merged shared-rules release from origin/main via release-rules.ps1, pinned to the merged commit SHA",
       "level": "allowed",
       "applies_to": [
         "hermes-cloud",
@@ -140,8 +140,8 @@
         "rules-rollout.py"
       ],
       "approved_by": "Josh",
-      "approved_date": "2026-11-27",
-      "notes": "Lane 1 streamlined rollout: single owner approval on PR/diff covers local sync, cloud SOUL.md deployment, and Notion rollout/ledger readback."
+      "approved_date": "2026-12-09",
+      "notes": "Lane 1 streamlined rollout (27 Nov 2026), relaxed 9 Dec 2026: agents merge their own rule-text PRs after checks, a second-agent review and resolved threads; no owner approval, signed tag or exact acting-chat approval is needed for rule text. Merging covers local sync, cloud SOUL.md deployment, and Notion rollout/ledger readback; release-rules.ps1 -ExpectedRevision is a pin to the merged commit, not an approval."
     },
     {
       "id": "guards.modify_or_accept",
@@ -159,7 +159,7 @@
       ],
       "approved_by": "Josh",
       "approved_date": "2026-11-21",
-      "notes": "Lane 2 strict gate: requires Josh's exact approval words in the acting chat before accepting or applying guard changes."
+      "notes": "Lane 2 strict gate: requires Josh's exact approval words in the acting chat before accepting or applying changes to hooks, hardstops, other guards or the hard-line list. Rule text is not a guard and follows git.self_merge_peer_reviewed since 9 Dec 2026. Josh approved the 9 Dec 2026 relaxations of the ai-rules rule-text, mail-confirmation and Ward Flow-own-repo hook changes in his own words."
     },
     {
       "id": "supermemory.auto_capture_non_phi",

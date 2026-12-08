@@ -27,7 +27,7 @@ These Windows tools reuse installed Python, Node, MarkItDown, GitHub authenticat
 
 ## Approving a hosted rules update from Codex
 
-Stage the live hosted SOUL.md (`/data/.openclaw/workspace/SOUL.md`) and a candidate that replaces only its managed core
+Stage the live hosted OpenClaw `SOUL.md` (in the hosted agent workspace; the full path is in the approval sentence below) and a candidate that replaces only its managed core
 with the merged rules. Show Josh the merged PR, commit and the exact file hashes.
 For a rollout from Codex, Josh gives one direct approval in the originating chat.
 
