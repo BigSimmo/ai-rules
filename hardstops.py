@@ -174,6 +174,22 @@ def _str_field(value) -> str:
     return "" if value is None else str(value)
 
 
+def _resolve_consistent_field(values, *, lower: bool = False) -> tuple[bool, str]:
+    unique: set[str] = set()
+    for val in values:
+        if val is None:
+            continue
+        s = str(val).strip()
+        if not s:
+            continue
+        if lower:
+            s = s.lower()
+        unique.add(s)
+    if len(unique) > 1:
+        return True, ""
+    return False, (next(iter(unique)) if unique else "")
+
+
 def canonical_approval_payload(record: dict) -> str:
     """Canonical signed payload (v3).
 
@@ -780,12 +796,34 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             if not taint["allowed"]:
                 return taint
             receipt = request.get("r52Receipt")
-            requested_draft_id = str(request.get("draftId") or send_input.get("draft_id") or "").strip()
-            requested_sha = str(request.get("contentSha256") or send_input.get("expected_sha256") or "").strip().lower()
+            draft_conflict, requested_draft_id = _resolve_consistent_field([
+                request.get("draftId"),
+                request.get("draft_id"),
+                send_input.get("draft_id"),
+                send_input.get("draftId"),
+                send_input.get("id"),
+            ])
+            sha_conflict, requested_sha = _resolve_consistent_field(
+                [
+                    request.get("contentSha256"),
+                    request.get("content_sha256"),
+                    request.get("expectedSha256"),
+                    request.get("expected_sha256"),
+                    send_input.get("expected_sha256"),
+                    send_input.get("expectedSha256"),
+                    send_input.get("content_sha256"),
+                    send_input.get("contentSha256"),
+                    send_input.get("sha256"),
+                ],
+                lower=True,
+            )
             receipt_sha = str((receipt or {}).get("sha256") or "").lower() if isinstance(receipt, dict) else ""
-            # The receipt must match the outgoing request, and Josh's signed approval must name the same draft and hash.
+            # The receipt must match the outgoing request (with no conflicting metadata/toolInput fields),
+            # and Josh's signed approval must name the same draft and hash.
             valid_receipt = bool(
-                isinstance(receipt, dict)
+                not draft_conflict
+                and not sha_conflict
+                and isinstance(receipt, dict)
                 and isinstance(receipt.get("draft_id"), str) and receipt["draft_id"].strip()
                 and requested_draft_id and receipt["draft_id"].strip() == requested_draft_id
                 and _SHA256_HEX_RE.match(receipt_sha)
@@ -825,28 +863,43 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             raw_input = request.get("toolInput") if isinstance(request.get("toolInput"), dict) else (
                 request.get("args") if isinstance(request.get("args"), dict) else {}
             )
-            mig_id = request.get("migrationId") if request.get("migrationId") is not None else (
-                request.get("migration_id") if request.get("migration_id") is not None else (
-                    raw_input.get("migrationId") if raw_input.get("migrationId") is not None else raw_input.get("migration_id")
-                )
+            mig_conflict, mig_id = _resolve_consistent_field([
+                request.get("migrationId"),
+                request.get("migration_id"),
+                raw_input.get("migrationId"),
+                raw_input.get("migration_id"),
+            ])
+            sql_conflict, sql_sha = _resolve_consistent_field(
+                [
+                    request.get("sqlSha256"),
+                    request.get("sql_sha256"),
+                    raw_input.get("sqlSha256"),
+                    raw_input.get("sql_sha256"),
+                ],
+                lower=True,
             )
-            sql_sha = request.get("sqlSha256") if request.get("sqlSha256") is not None else (
-                request.get("sql_sha256") if request.get("sql_sha256") is not None else (
-                    raw_input.get("sqlSha256") if raw_input.get("sqlSha256") is not None else raw_input.get("sql_sha256")
-                )
+            tgt_conflict, db_tgt = _resolve_consistent_field(
+                [
+                    request.get("dbTarget"),
+                    request.get("db_target"),
+                    raw_input.get("dbTarget"),
+                    raw_input.get("db_target"),
+                ],
+                lower=True,
             )
-            db_tgt = request.get("dbTarget") if request.get("dbTarget") is not None else (
-                request.get("db_target") if request.get("db_target") is not None else (
-                    raw_input.get("dbTarget") if raw_input.get("dbTarget") is not None else raw_input.get("db_target")
-                )
-            )
+            if mig_conflict or sql_conflict or tgt_conflict:
+                return {
+                    "allowed": False,
+                    "code": "MIGRATION_REQUIRES_EXPLICIT_OK",
+                    "reason": "BLOCKED: L1.15 database migration metadata conflicts with outgoing tool arguments (fail-closed).",
+                }
             pw = check_prod_write_window(
                 scope=request.get("scope"),
                 is_migration=(action == "db_migration" or bool(request.get("isMigration"))),
                 migration_approval=request.get("migrationApproval"),
-                migration_id=mig_id,
-                sql_sha256=sql_sha,
-                db_target=db_tgt,
+                migration_id=mig_id or None,
+                sql_sha256=sql_sha or None,
+                db_target=db_tgt or None,
                 window_path=cfg.get("prod_window_path") or default_prod_window_path(cfg.get("env")),
                 log_path=cfg.get("prod_log_path") or default_prod_write_log_path(cfg.get("env")),
                 actor=str(request.get("actor") or "agent"),

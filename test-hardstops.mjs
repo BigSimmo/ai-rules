@@ -715,3 +715,80 @@ test('Codex P1 (PR #226): prod_open approvals cannot be replayed after close or 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Codex P1 (PR #226): conflicting top-level metadata vs toolInput fails closed for R52 and db_migration', () => {
+  const dir = makeTmpDir();
+  try {
+    const shaA = 'a'.repeat(64);
+    const shaB = 'b'.repeat(64);
+    const estopPath = path.join(dir, 'ESTOP');
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const logPath = path.join(dir, 'prod-writes.jsonl');
+    const opts = { estopPath, prodWindowPath: windowPath, prodLogPath: logPath, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW };
+
+    const r52Approval = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'wa_health_send',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'r52-conflict-1',
+      draft_id: 'approved-draft',
+      content_sha256: shaA,
+    }, SECRET);
+    const receipt = { draft_id: 'approved-draft', sha256: shaA, approval: r52Approval };
+
+    // Consistent top-level + toolInput passes.
+    assert.equal(evaluateHardstops({
+      toolName: 'outlook_send_draft',
+      draftId: 'approved-draft',
+      contentSha256: shaA,
+      toolInput: { draft_id: 'approved-draft', expected_sha256: shaA, to: 'doc@health.wa.gov.au' },
+      r52Receipt: receipt,
+    }, opts).allowed, true);
+
+    // Exact Codex repro: top-level repeats approved values while toolInput targets a different draft/hash.
+    assert.equal(evaluateHardstops({
+      toolName: 'outlook_send_draft',
+      draftId: 'approved-draft',
+      contentSha256: shaA,
+      toolInput: { draft_id: 'different-draft', expected_sha256: shaB, to: 'doc@health.wa.gov.au' },
+      r52Receipt: receipt,
+    }, opts).code, 'WA_HEALTH_SEND_BLOCKED');
+    assert.equal(evaluateHardstops({
+      toolName: 'outlook_send_draft',
+      draftId: 'approved-draft',
+      contentSha256: shaA,
+      toolInput: { id: 'different-draft', expected_sha256: shaA, to: 'doc@health.wa.gov.au' },
+      r52Receipt: receipt,
+    }, opts).code, 'WA_HEALTH_SEND_BLOCKED');
+    assert.equal(evaluateHardstops({
+      toolName: 'outlook_send_draft',
+      draftId: 'approved-draft',
+      contentSha256: shaA,
+      toolInput: { draft_id: 'approved-draft', expected_sha256: shaB, to: 'doc@health.wa.gov.au' },
+      r52Receipt: receipt,
+    }, opts).code, 'WA_HEALTH_SEND_BLOCKED');
+
+    // Same conflict check on db_migration metadata vs toolInput.
+    const openApproval = signApproval({
+      channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'prod_open', timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'open-mig-conflict', prod_scopes: ['railway'], max_duration_ms: 10 * 60_000,
+    }, SECRET);
+    assert.equal(openProdWindow({ windowPath, durationMs: 10 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW }).ok, true);
+    const migApproval = signApproval({
+      channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'db_migration', timestamp: '2026-12-08T01:01:00Z',
+      nonce: 'mig-conflict-1', migration_id: 'add-index', sql_sha256: shaA, db_target: 'psychsift-prod',
+    }, SECRET);
+    assert.equal(evaluateHardstops({
+      action: 'db_migration',
+      scope: 'railway',
+      migrationId: 'add-index',
+      sqlSha256: shaA,
+      dbTarget: 'psychsift-prod',
+      toolInput: { migration_id: 'drop-patients', sql_sha256: shaA, db_target: 'psychsift-prod' },
+      migrationApproval: migApproval,
+    }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

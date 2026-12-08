@@ -121,6 +121,19 @@ function _strField(value) {
   return value === undefined || value === null ? '' : String(value);
 }
 
+function resolveConsistentField(values, { lower = false } = {}) {
+  const unique = new Set();
+  for (const val of values) {
+    if (val === undefined || val === null) continue;
+    let s = String(val).trim();
+    if (!s) continue;
+    if (lower) s = s.toLowerCase();
+    unique.add(s);
+  }
+  if (unique.size > 1) return { conflict: true, value: '' };
+  return { conflict: false, value: unique.size === 1 ? [...unique][0] : '' };
+}
+
 /**
  * Canonical signed payload (v3). Every field the verifier later trusts is
  * authenticated here: expiry, the approved R52 draft ID and content hash,
@@ -758,12 +771,33 @@ export function evaluateHardstops(request, opts = {}) {
       const taint = checkTaint({ action: 'wa_health_send', tainted: request.tainted, source: request.source, provenance: request.provenance });
       if (!taint.allowed) return taint;
       const receipt = request.r52Receipt;
-      const requestedDraftId = String(request.draftId ?? sendInput?.draft_id ?? '').trim();
-      const requestedSha = String(request.contentSha256 ?? sendInput?.expected_sha256 ?? '').trim().toLowerCase();
+      const draftRes = resolveConsistentField([
+        request.draftId,
+        request.draft_id,
+        sendInput?.draft_id,
+        sendInput?.draftId,
+        sendInput?.id,
+      ]);
+      const shaRes = resolveConsistentField([
+        request.contentSha256,
+        request.content_sha256,
+        request.expectedSha256,
+        request.expected_sha256,
+        sendInput?.expected_sha256,
+        sendInput?.expectedSha256,
+        sendInput?.content_sha256,
+        sendInput?.contentSha256,
+        sendInput?.sha256,
+      ], { lower: true });
+      const requestedDraftId = draftRes.value;
+      const requestedSha = shaRes.value;
       const receiptSha = String(receipt?.sha256 || '').toLowerCase();
-      // The receipt must match the outgoing request, and Josh's signed approval must name the same draft and hash.
+      // The receipt must match the outgoing request (with no conflicting metadata/toolInput fields),
+      // and Josh's signed approval must name the same draft and hash.
       const validReceipt = Boolean(
-        receipt
+        !draftRes.conflict
+        && !shaRes.conflict
+        && receipt
         && typeof receipt.draft_id === 'string' && receipt.draft_id.trim()
         && requestedDraftId && receipt.draft_id.trim() === requestedDraftId
         && /^[0-9a-f]{64}$/.test(receiptSha)
@@ -804,13 +838,23 @@ export function evaluateHardstops(request, opts = {}) {
       const rawInput = (request.toolInput && typeof request.toolInput === 'object' && !Array.isArray(request.toolInput))
         ? request.toolInput
         : ((request.args && typeof request.args === 'object' && !Array.isArray(request.args)) ? request.args : {});
+      const migIdRes = resolveConsistentField([request.migrationId, request.migration_id, rawInput.migrationId, rawInput.migration_id]);
+      const sqlShaRes = resolveConsistentField([request.sqlSha256, request.sql_sha256, rawInput.sqlSha256, rawInput.sql_sha256], { lower: true });
+      const dbTargetRes = resolveConsistentField([request.dbTarget, request.db_target, rawInput.dbTarget, rawInput.db_target], { lower: true });
+      if (migIdRes.conflict || sqlShaRes.conflict || dbTargetRes.conflict) {
+        return {
+          allowed: false,
+          code: 'MIGRATION_REQUIRES_EXPLICIT_OK',
+          reason: 'BLOCKED: L1.15 database migration metadata conflicts with outgoing tool arguments (fail-closed).',
+        };
+      }
       const pw = checkProdWriteWindow({
         scope: request.scope,
         isMigration: action === 'db_migration' || Boolean(request.isMigration),
         migrationApproval: request.migrationApproval,
-        migrationId: request.migrationId ?? request.migration_id ?? rawInput.migrationId ?? rawInput.migration_id ?? null,
-        sqlSha256: request.sqlSha256 ?? request.sql_sha256 ?? rawInput.sqlSha256 ?? rawInput.sql_sha256 ?? null,
-        dbTarget: request.dbTarget ?? request.db_target ?? rawInput.dbTarget ?? rawInput.db_target ?? null,
+        migrationId: migIdRes.value || null,
+        sqlSha256: sqlShaRes.value || null,
+        dbTarget: dbTargetRes.value || null,
         windowPath: opts.prodWindowPath ?? defaultProdWindowPath(opts.env),
         logPath: opts.prodLogPath || defaultProdWriteLogPath(opts.env),
         actor: request.actor || 'agent',

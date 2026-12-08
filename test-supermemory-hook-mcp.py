@@ -77,13 +77,41 @@ def main():
             encoding="utf-8",
         )
         orig_state_dir = mod._state_dir_for
+        orig_load_key = mod.load_api_key
+        orig_api_post = mod.api_post
         mod._state_dir_for = lambda client="antigravity": pathlib.Path(tmpdir) / "state"
+        posted_docs = []
         try:
             assert mod._handle_stop_antigravity({"conversationId": "t1", "transcriptPath": str(tp)}) == {}
             st = mod.load_state("t1", pathlib.Path(tmpdir) / "state")
             assert st.get("lastCapturedStep") == 1, f"expected step 1, got {st}"
+
+            # Codex P1 (PR #226): explicit per-turn opt-out must also suppress its associated assistant response.
+            mod.load_api_key = lambda client="antigravity": "sm_synthetic_test_key_123456"
+            mod.api_post = lambda api_key, path_arg, payload, **kw: (posted_docs.append(payload) or {"id": "doc-1", "status": "queued"})
+            tp_opt = pathlib.Path(tmpdir) / "transcript_optout.jsonl"
+            tp_opt.write_text(
+                json.dumps({"step_index": 0, "type": "USER_INPUT", "content": "Do not save this. Our unreleased project codename is Firefly."}) + "\n"
+                + json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "Understood, I will not save anything about Firefly."}) + "\n",
+                encoding="utf-8",
+            )
+            assert mod._handle_stop_antigravity({"conversationId": "t_optout", "transcriptPath": str(tp_opt)}) == {}
+            assert posted_docs == [], f"opted-out turn leaked assistant response: {posted_docs}"
+            st_opt = mod.load_state("t_optout", pathlib.Path(tmpdir) / "state")
+            assert st_opt.get("lastCapturedStep") == 1 and st_opt.get("lastTurnOptedOut") is True
+
+            # Subsequent normal turn in the same session may capture without leaking the prior opted-out turn/response.
+            with tp_opt.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"step_index": 2, "type": "USER_INPUT", "content": "What is the capital of Western Australia?"}) + "\n")
+                fh.write(json.dumps({"step_index": 3, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "Perth is the capital of Western Australia."}) + "\n")
+            assert mod._handle_stop_antigravity({"conversationId": "t_optout", "transcriptPath": str(tp_opt)}) == {}
+            assert len(posted_docs) == 1
+            assert "Firefly" not in posted_docs[0]["content"]
+            assert "Perth" in posted_docs[0]["content"]
         finally:
             mod._state_dir_for = orig_state_dir
+            mod.load_api_key = orig_load_key
+            mod.api_post = orig_api_post
 
     if not pathlib.Path(HOOK).exists():
         print(f"PASS hooks-src colab cases ({len(src_colab_cases)}/{len(src_colab_cases)}); SKIP host hook (absent)")

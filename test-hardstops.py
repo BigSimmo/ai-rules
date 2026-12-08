@@ -685,6 +685,96 @@ class HardstopsTests(unittest.TestCase):
                 "PROD_OPEN_NONCE_STORE_CORRUPT",
             )
 
+    def test_codex_p1_r52_and_migration_metadata_conflicts_rejected(self):
+        sha_a, sha_b = "a" * 64, "b" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            estop_path = pathlib.Path(tmp) / "ESTOP"
+            win_path = pathlib.Path(tmp) / "PROD_OPEN.json"
+            log_path = pathlib.Path(tmp) / "prod-writes.jsonl"
+            opts = {
+                "estop_path": estop_path, "prod_window_path": win_path, "prod_log_path": log_path,
+                "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "env": {}, "now_ms": BASE_NOW,
+            }
+            r52_approval = hardstops.sign_approval(
+                {
+                    "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "wa_health_send",
+                    "timestamp": "2026-12-08T01:00:00Z", "nonce": "r52-conflict-1",
+                    "draft_id": "approved-draft", "content_sha256": sha_a,
+                },
+                SECRET,
+            )
+            receipt = {"draft_id": "approved-draft", "sha256": sha_a, "approval": r52_approval}
+
+            self.assertTrue(
+                hardstops.evaluate_hardstops(
+                    {
+                        "toolName": "outlook_send_draft",
+                        "draftId": "approved-draft",
+                        "contentSha256": sha_a,
+                        "toolInput": {"draft_id": "approved-draft", "expected_sha256": sha_a, "to": "doc@health.wa.gov.au"},
+                        "r52Receipt": receipt,
+                    },
+                    opts,
+                )["allowed"]
+            )
+            for conflicting_input in (
+                {"draft_id": "different-draft", "expected_sha256": sha_b, "to": "doc@health.wa.gov.au"},
+                {"id": "different-draft", "expected_sha256": sha_a, "to": "doc@health.wa.gov.au"},
+                {"draft_id": "approved-draft", "expected_sha256": sha_b, "to": "doc@health.wa.gov.au"},
+            ):
+                with self.subTest(conflicting_input=conflicting_input):
+                    self.assertEqual(
+                        hardstops.evaluate_hardstops(
+                            {
+                                "toolName": "outlook_send_draft",
+                                "draftId": "approved-draft",
+                                "contentSha256": sha_a,
+                                "toolInput": conflicting_input,
+                                "r52Receipt": receipt,
+                            },
+                            opts,
+                        )["code"],
+                        "WA_HEALTH_SEND_BLOCKED",
+                    )
+
+            open_approval = hardstops.sign_approval(
+                {
+                    "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "prod_open",
+                    "timestamp": "2026-12-08T01:00:00Z", "nonce": "open-mig-conflict",
+                    "prod_scopes": ["railway"], "max_duration_ms": 10 * 60_000,
+                },
+                SECRET,
+            )
+            self.assertTrue(
+                hardstops.open_prod_window(
+                    window_path=win_path, duration_ms=10 * 60_000, scopes=["railway"],
+                    approval=open_approval, secret_key=SECRET, josh_telegram_id=JOSH_TG, env={}, now_ms=BASE_NOW,
+                )["ok"]
+            )
+            mig_approval = hardstops.sign_approval(
+                {
+                    "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "db_migration",
+                    "timestamp": "2026-12-08T01:01:00Z", "nonce": "mig-conflict-1",
+                    "migration_id": "add-index", "sql_sha256": sha_a, "db_target": "psychsift-prod",
+                },
+                SECRET,
+            )
+            self.assertEqual(
+                hardstops.evaluate_hardstops(
+                    {
+                        "action": "db_migration",
+                        "scope": "railway",
+                        "migrationId": "add-index",
+                        "sqlSha256": sha_a,
+                        "dbTarget": "psychsift-prod",
+                        "toolInput": {"migration_id": "drop-patients", "sql_sha256": sha_a, "db_target": "psychsift-prod"},
+                        "migrationApproval": mig_approval,
+                    },
+                    opts,
+                )["code"],
+                "MIGRATION_REQUIRES_EXPLICIT_OK",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
