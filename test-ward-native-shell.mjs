@@ -113,3 +113,18 @@ test('Supabase: only the explicit Ward project ref from the verified Ward Flow c
   assert.ok(mcp('mcp__supabase__execute_sql',{project_id:ward},()=>({known:true,ward:false,dedicated:false,repository:'BigSimmo/PsychSift'}),'C:/synthetic/psychsift'));
   assert.ok(mcp('mcp__supabase__execute_sql',{project_id:ward},()=>({known:true,ward:true,dedicated:false,repository:'OtherOwner/Ward-Flow'})));
 });
+
+test('review fixes: explicit Ward target needs a verified Ward checkout; issue URLs and second-repo selectors are refused',()=>{
+  const unrelated=()=>({known:true,ward:false,dedicated:false,repository:'bigsimmo/other'});
+  const unknown=()=>({known:false,ward:false,dedicated:false});
+  for(const id of [unrelated,unknown]) {
+    assert.ok(assessBoundary({...primary,cwd:'C:/synthetic/other',tool_input:{command:'gh pr merge 7 -R BigSimmo/Ward-Flow'}},'codex',{identity:id,environment:{}}),'merge of Ward from a non-Ward folder stays protected');
+  }
+  assert.equal(decide('gh pr merge 7 -R BigSimmo/Ward-Flow'),null);
+  assert.ok(decide('gh issue close https://github.com/BigSimmo/PsychSift/issues/123'),'foreign issue URL');
+  assert.ok(decide('gh issue comment https://github.com/BigSimmo/Database/issues/5 --body x'),'foreign issue URL comment');
+  assert.ok(decide('gh issue develop 123 --branch-repo BigSimmo/PsychSift --name unsafe'),'develop is not allowlisted');
+  assert.ok(decide('gh issue develop 123 --name x'),'develop is not allowlisted at all');
+  assert.ok(decide('gh pr comment 5 --body x --head-repo BigSimmo/PsychSift'),'second repo selector');
+  assert.equal(decide('gh issue close https://github.com/BigSimmo/Ward-Flow/issues/123'),null);
+});

@@ -304,7 +304,7 @@ function inspectableCommands(input){
 const WARD_OWN_REPO = 'bigsimmo/ward-flow';
 const WARD_OWN_SELECTOR_KEYS = ['id','project_id','projectId','project_ref'];
 const WARD_OWN_GH_OPS = {
-  issue:new Set(['create','edit','comment','close','reopen','lock','unlock','pin','unpin','develop','view','list','status']),
+  issue:new Set(['create','edit','comment','close','reopen','lock','unlock','pin','unpin','view','list','status']),
   pr:new Set(['close','comment','review','reopen','lock','unlock','update-branch','view','list','status','checks','diff']),
   label:new Set(['create','edit','clone','list']),
   run:new Set(['rerun','cancel','view','list','watch','download']),
@@ -436,6 +436,9 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
       return ['POST','PATCH','PUT'].includes(api.method)&&WARD_OWN_API_WRITE.test(m[1]);
     }
     if(!WARD_OWN_GH_OPS[op]?.has(argv[1]))return false;
+    // Any URL argument must be a Ward Flow issue/pull URL, and no second-repository selector (--branch-repo, --head-repo ...) is accepted.
+    if(argv.some(v=>/^https?:\/\//i.test(v)&&!/^https:\/\/github\.com\/BigSimmo\/Ward-Flow\/(?:issues|pull)\/[0-9]+(?:[\/?#].*)?$/i.test(v)))return false;
+    if(argv.some(v=>/^--[a-z-]*repo[a-z-]*(?:=|$)/i.test(v)&&!/^--repo(?:=|$)/i.test(v)))return false;
     if(record.explicitRepos?.length)return record.explicitRepos.every(r=>r.toLowerCase()===WARD_OWN_REPO);
     return cwdDirs.every(isWardOwnDir);
   };
@@ -460,7 +463,7 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
     const repoIsProtected=repo=>{
       if(!repo)return false;
       const lower=repo.toLowerCase();
-      if(lower===WARD_OWN_REPO)return false;
+      if(lower===WARD_OWN_REPO)return !wardOwnContext;
       if(PROTECTED_MERGE_REPOS.has(lower)||/^ward-flow$/i.test(lower.split('/')[1]??''))return true;
       const resolved=repositoryIdentity?repositoryIdentity(repo):verifiedPublicationRepository(repo,input.cwd,identity);
       return Boolean(resolved?.ward);
