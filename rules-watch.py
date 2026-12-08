@@ -6,8 +6,8 @@ BEGIN/END markers, and the agent's own notes, everything outside the block. When
   1. the edit is saved as a proposal in ai-rules/proposals/ (a diff against the source);
   2. the shared part is restored from the source by the normal sync (sync_delivery.py).
 The sync preserves existing client-local notes.
-Proposals wait for the weekly rules batch (plan Amendment 12): Josh approves or rejects each change; only approved
-ones are promoted into global-rules.md. Hard-line files (global-rules.md, core.md, the guards) stay on the tripwire, alert-on-edit.
+Proposals wait for the weekly rules batch (plan Amendment 12, relaxed 9 Dec 2026): Josh approves or rejects each change,
+or an agent may instead open and merge a rule-text PR itself; only approved or merged ones reach global-rules.md. Hard-line files (global-rules.md, core.md, the guards) stay on the tripwire, alert-on-edit.
 
   python rules-watch.py            capture and restore; prints one line per captured file
   python rules-watch.py --check    report only (exit 1 if any shared part was edited)
