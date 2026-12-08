@@ -615,9 +615,20 @@ class HardstopsTests(unittest.TestCase):
                 'echo "$PATH"',
                 "Get-ChildItem C:\\temp",
                 "ls Environment",
+                'curl -s -H "Authorization: Bearer $API_TOKEN" https://api.example.com/status',
+                'curl -fsSL --header "x-api-key: ${OPENAI_API_KEY}" https://api.example.com/v1/models',
+                'gh api user -H "Authorization: Bearer $GH_TOKEN"',
             ):
                 with self.subTest(safe_cmd=safe_cmd):
                     self.assertTrue(hardstops.evaluate_hardstops({"command": safe_cmd}, opts)["allowed"])
+            for bad_curl in (
+                'curl -v -H "Authorization: Bearer $API_TOKEN" https://api.example.com/status',
+                'curl --trace - -H "Authorization: Bearer $API_TOKEN" https://api.example.com/status',
+                "env",
+                "$env:OPENAI_API_KEY",
+            ):
+                with self.subTest(bad_curl=bad_curl):
+                    self.assertEqual(hardstops.evaluate_hardstops({"command": bad_curl}, opts)["code"], "SECRET_PRINT_BLOCKED")
 
     def test_codex_p1_outlook_default_wa_health_mailbox(self):
         with tempfile.TemporaryDirectory() as tmp:

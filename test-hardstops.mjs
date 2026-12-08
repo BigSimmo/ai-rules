@@ -659,8 +659,19 @@ test('Codex P1 (PR #226): PowerShell secret-print detection catches $env:VARS an
       'echo "$PATH"',
       'Get-ChildItem C:\\temp',
       'ls Environment',
+      'curl -s -H "Authorization: Bearer $API_TOKEN" https://api.example.com/status',
+      'curl -fsSL --header "x-api-key: ${OPENAI_API_KEY}" https://api.example.com/v1/models',
+      'gh api user -H "Authorization: Bearer $GH_TOKEN"',
     ]) {
       assert.equal(evaluateHardstops({ command: safeCmd }, opts).allowed, true, `must allow: ${safeCmd}`);
+    }
+    for (const badCurl of [
+      'curl -v -H "Authorization: Bearer $API_TOKEN" https://api.example.com/status',
+      'curl --trace - -H "Authorization: Bearer $API_TOKEN" https://api.example.com/status',
+      'env',
+      '$env:OPENAI_API_KEY',
+    ]) {
+      assert.equal(evaluateHardstops({ command: badCurl }, opts).code, 'SECRET_PRINT_BLOCKED', `must block: ${badCurl}`);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

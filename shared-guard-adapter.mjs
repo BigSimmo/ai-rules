@@ -2476,6 +2476,71 @@ export function hermesLaunchReason(command, codeArgs = []) {
   return null;
 }
 
+export function inferProdOperation(command) {
+  const cmd = String(command || '').trim();
+  if (!cmd) return null;
+  const statements = [...hlStatements(cmd), ...hlSubstitutions(cmd)];
+  for (const rawStmt of statements) {
+    let stmt = rawStmt.trim();
+    if (!stmt || stmt.startsWith('#')) continue;
+    stmt = stmt.replace(/^(?:(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)\s+)|(?:env|command|sudo)\s+)+/i, '');
+    stmt = stmt.replace(/^(?:cmd(?:\.exe)?\s+\/[ck]\s+|(?:bash|sh|zsh|pwsh|powershell)(?:\.exe)?\s+-(?:c|command)\s+)/i, '').trim();
+    stmt = stmt.replace(/^["']|["']$/g, '').trim();
+    stmt = stmt.replace(/^(?:npx(?:\.cmd)?|pnpm(?:\s+exec)?|pnpx|bunx)\s+/i, '').trim();
+    if (/(?:^|\s)(?:--dry-run|--local|--help|-h)(?=\s|$)/i.test(stmt)) continue;
+
+    // 1. DB migrations (checked before prod_deploy so migrations never collapse into plain deploy)
+    if (/^supabase(?:\.exe)?\s+(?:db\s+(?:push|reset|remote\s+commit)|migration\s+(?:up|repair))\b/i.test(stmt)) {
+      return { action: 'db_migration', scope: 'supabase' };
+    }
+    if (/^(?:wrangler|cf)(?:\.(?:exe|cmd))?\s+d1\s+migrations?\s+apply\b/i.test(stmt) && /(?:^|\s)(?:--remote|--env\s+(?!dev\b|local\b|test\b)\S+)/i.test(stmt)) {
+      return { action: 'db_migration', scope: 'cloudflare' };
+    }
+    if (/^(?:prisma(?:\.cmd)?\s+migrate\s+(?:deploy|reset)|drizzle-kit(?:\.cmd)?\s+(?:push|migrate)|alembic(?:\.exe)?\s+upgrade)\b/i.test(stmt)) {
+      const scope = /\bsupabase\b/i.test(stmt) ? 'supabase' : (/\bd1\b|\bcloudflare\b/i.test(stmt) ? 'cloudflare' : (/\bfly\b/i.test(stmt) ? 'fly' : 'railway'));
+      return { action: 'db_migration', scope };
+    }
+
+    // 2. Production deploys
+    if (/^(?:wrangler|cf)(?:\.(?:exe|cmd))?\s+(?:deploy|publish|pages\s+deploy|versions\s+deploy|versions\s+upload|rollback|delete)\b/i.test(stmt)) {
+      if (!/(?:^|\s)--env(?:\s+|=)(?:local|dev|development|test)\b/i.test(stmt)) {
+        return { action: 'prod_deploy', scope: 'cloudflare' };
+      }
+    }
+    if (/^railway(?:\.exe)?\s+(?:up|deploy|redeploy|down|domain|service\s+redeploy)\b/i.test(stmt)) {
+      return { action: 'prod_deploy', scope: 'railway' };
+    }
+    if (/^fly(?:ctl)?(?:\.exe)?\s+(?:deploy|releases\s+rollback|machine\s+(?:update|destroy)|scale)\b/i.test(stmt)) {
+      return { action: 'prod_deploy', scope: 'fly' };
+    }
+    if (/^supabase(?:\.exe)?\s+(?:functions\s+deploy|projects\s+(?:create|delete)|branches\s+delete)\b/i.test(stmt)) {
+      return { action: 'prod_deploy', scope: 'supabase' };
+    }
+    if (/^vercel(?:\.cmd)?(?:\s+deploy)?\b[^\n]*\s--prod\b/i.test(stmt)) {
+      return { action: 'prod_deploy', scope: 'vercel' };
+    }
+    if (/^netlify(?:\.cmd)?\s+deploy\b[^\n]*\s--prod\b/i.test(stmt)) {
+      return { action: 'prod_deploy', scope: 'netlify' };
+    }
+
+    // 3. Direct production state / secret mutations
+    if (/^(?:wrangler|cf)(?:\.(?:exe|cmd))?\s+(?:d1\s+execute|kv(?::|\s+)key\s+(?:put|delete)|r2\s+object\s+(?:put|delete)|secret\s+(?:put|delete))\b/i.test(stmt)
+      && /(?:^|\s)(?:--remote|--env(?:\s+|=)prod\w*)/i.test(stmt)) {
+      return { action: 'prod_write', scope: 'cloudflare' };
+    }
+    if (/^railway(?:\.exe)?\s+variables\s+(?:set|delete)\b/i.test(stmt)) {
+      return { action: 'prod_write', scope: 'railway' };
+    }
+    if (/^fly(?:ctl)?(?:\.exe)?\s+secrets\s+(?:set|unset)\b/i.test(stmt)) {
+      return { action: 'prod_write', scope: 'fly' };
+    }
+    if (/^supabase(?:\.exe)?\s+secrets\s+(?:set|unset)\b/i.test(stmt)) {
+      return { action: 'prod_write', scope: 'supabase' };
+    }
+  }
+  return null;
+}
+
 function buildHardstopsRequest(payload, rawTool, mcpPayload, command) {
   const isMcp = mcpPayload.tool_name.startsWith('mcp__');
   const hsInput = isMcp ? mcpPayload.tool_input : inputOf(payload);
@@ -2492,6 +2557,11 @@ function buildHardstopsRequest(payload, rawTool, mcpPayload, command) {
     'r52Receipt', 'approval', 'migrationApproval',
   ]) {
     if (payload[key] !== undefined) req[key] = payload[key];
+  }
+  const inferredProd = !req.action ? inferProdOperation(req.command) : null;
+  if (inferredProd) {
+    req.action = inferredProd.action;
+    if (!req.scope && inferredProd.scope) req.scope = inferredProd.scope;
   }
   if (payload.sessionId !== undefined || payload.session_id !== undefined) req.sessionId = payload.sessionId ?? payload.session_id;
   if (payload.hostId !== undefined || payload.host_id !== undefined) req.hostId = payload.hostId ?? payload.host_id;

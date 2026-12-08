@@ -880,18 +880,37 @@ try {
     });
     assert.equal(r.status, 2, 'Supermemory add_memory must still block A4 store_send PHI');
 
-    // Codex P1 (PR #226): hardstops.mjs wired into shared-guard-adapter enforces secret-print, godmode lock, and bulk/clustered pushes.
+    // Codex P1 (PR #226): hardstops.mjs wired into shared-guard-adapter enforces secret-print,
+    // godmode lock, bulk/clustered pushes, and shell production deployments while allowing API token headers.
     for (const blockedCmd of [
       'echo "$OPENAI_API_KEY"',
       'Write-Output $env:OPENAI_API_KEY',
       'Get-ChildItem Env:',
+      'curl -v -H "Authorization: Bearer $API_TOKEN" https://api.example.com/status',
       'godmode',
       'git push --all origin',
       'git push -uf origin feature',
+      'wrangler deploy --env production',
+      'npx wrangler publish',
+      'cf deploy',
+      'railway up',
+      'flyctl deploy',
+      'supabase db push',
+      'npx wrangler d1 migrations apply db --remote',
     ]) {
       r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: blockedCmd } });
       assert.equal(r.status, 2, `antigravity adapter must deny via hardstops: ${blockedCmd} -> ${r.stdout}`);
       assert.equal(JSON.parse(r.stdout).decision, 'deny', blockedCmd);
+    }
+    for (const allowedCmd of [
+      'curl -s -H "Authorization: Bearer $API_TOKEN" https://api.example.com/status',
+      'wrangler whoami',
+      'cf workers list',
+      'wrangler deploy --dry-run',
+      'echo "wrangler deploy --env production"',
+    ]) {
+      r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: allowedCmd } });
+      assert.equal(r.status, 0, `antigravity adapter must allow benign command: ${allowedCmd} -> ${r.stdout} ${r.stderr}`);
     }
     r = run('antigravity', { tool_name: 'godmode', tool_input: {} });
     assert.equal(r.status, 2, 'antigravity adapter must deny godmode tool without lock');

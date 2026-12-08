@@ -51,7 +51,53 @@ const PUSH_MAIN_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\b(?:main|ma
 const FORCE_PUSH_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:-[A-Za-z]*f[A-Za-z]*|--force(?:-with-lease(?:=[^\s;&|]+)?|-if-includes)?)\b|\s\+\S+)/i;
 const DESTRUCTIVE_RE = /\b(?:rm|rmdir|rd|del|erase|Remove-Item|Move-Item|Rename-Item|shred|unlink|rimraf|rmtree|rmSync)\b|\bgit\s+(?:branch\s+[^\n;&|]*-D\b|worktree\s+remove\s+[^\n;&|]*(?:-f|--force)\b|reset\s+--hard\b|clean\s+-[^\n;&|]*f)/i;
 const PROTECTED_TARGET_RE = /(?:(?:C:)?[/\\]Users[/\\]joshs[/\\](?:Backups|ai-rules)\b|D:[/\\](?:secrets|Backups|Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)\b|global-rules\.md\b|BasicMemory\b|\.claude[/\\]projects[/\\][^/\\\s]+[/\\]memory\b)/i;
-const SECRET_PRINT_RE = /(?:\bprintenv\b|\b(?:Get-ChildItem|ls)\s+Env:|\bop\s+read\b|\b(?:cat|Get-Content)\s+[^\n;&|]*\.env\b|(?<!\w)\$(?:env:|\{(?:env:)?)?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Z0-9_]*\b)/i;
+const SECRET_PRINT_CMD_RE = /(?:\bprintenv\b|\b(?:Get-ChildItem|gci|ls|dir)\s+Env:|\bop\s+read\b|\b(?:cat|Get-Content|gc|type|head|tail|more|less)\s+[^\n;&|]*\.env\b)/i;
+const BARE_ENV_DUMP_RE = /^\s*(?:command\s+|sudo\s+)?env(?:\s+(?:--null|-0))?\s*(?:[>|].*)?$/i;
+const SECRET_VAR_REF_RE = /(?:\$(?:env:|\{(?:env:)?)?|%)[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Za-z0-9_]*%?\b/i;
+const SECRET_OUTPUT_VERB_RE = /(?:^|[\s;|&(])(?:echo|printf|Write-Output|Write-Host|Write-Information|Write-Warning|Write-Error|Out-Host|Out-String|Out-File|Set-Content|Add-Content|Format-Table|Format-List|tee|print|console\.log|puts|cat)\b/i;
+const HTTP_VERBOSE_SECRET_RE = /\b(?:curl|wget|http|https|xh|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n;&|]*(?:\s(?:-[A-Za-z]*v[A-Za-z]*|--verbose|--trace(?:-ascii|-config)?)\b)/i;
+const PS_BARE_SECRET_EXPR_RE = /^\s*(?:\$env:[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Za-z0-9_]*|\$\([^)]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[^)]*\))\s*(?:[>|].*)?$/i;
+
+function splitShellStatements(command) {
+  const out = [];
+  let cur = '';
+  let q = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (q) {
+      cur += ch;
+      if (ch === q && (q === "'" || command[i - 1] !== '\\')) q = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      q = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === ';' || ch === '&' || ch === '|' || ch === '\n' || ch === '\r') {
+      if (cur.trim()) out.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+export function isSecretPrintCommand(command) {
+  const cmd = String(command || '');
+  if (!cmd.trim()) return false;
+  if (SECRET_PRINT_CMD_RE.test(cmd)) return true;
+  for (const stmt of splitShellStatements(cmd)) {
+    if (BARE_ENV_DUMP_RE.test(stmt)) return true;
+    if (!SECRET_VAR_REF_RE.test(stmt)) continue;
+    if (SECRET_OUTPUT_VERB_RE.test(stmt)) return true;
+    if (HTTP_VERBOSE_SECRET_RE.test(stmt)) return true;
+    if (PS_BARE_SECRET_EXPR_RE.test(stmt)) return true;
+  }
+  return false;
+}
 const RAW_SECRET_RE = /(?:-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----|\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|ops_[A-Za-z0-9_+/=-]{40,}|sm_[A-Za-z0-9_-]{20,})\b)/;
 const WA_HEALTH_SEND_RE = /(?:^|\b|_)(?:send_mail|send_email|reply_mail|forward_mail|mail_outlook_send|outlook_(?:send[a-z0-9_]*|reply|forward))\b/i;
 const WA_HEALTH_DOMAIN_RE = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b|\/o=HealthWA\b|\bwa[-_ ]?health\b/i;
@@ -750,8 +796,8 @@ export function evaluateHardstops(request, opts = {}) {
       return { allowed: false, code: 'PROTECTED_DELETE_BLOCKED', reason: 'BLOCKED: vital fence refuses protected root deletion.' };
     }
 
-    // Vital fence: secret printing
-    if (SECRET_PRINT_RE.test(command) || RAW_SECRET_RE.test(command) || action === 'print_secret') {
+    // Vital fence: secret printing (distinguishes output/leak contexts from legitimate header/API consumption)
+    if (isSecretPrintCommand(command) || RAW_SECRET_RE.test(command) || action === 'print_secret') {
       return { allowed: false, code: 'SECRET_PRINT_BLOCKED', reason: 'BLOCKED: vital fence refuses printing or leaking secrets.' };
     }
 

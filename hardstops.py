@@ -70,12 +70,78 @@ _PROTECTED_TARGET_RE = re.compile(
     r"|global-rules\.md\b|BasicMemory\b|\.claude[/\\]projects[/\\][^/\\\s]+[/\\]memory\b)",
     re.I,
 )
-_SECRET_PRINT_RE = re.compile(
-    r"(?:\bprintenv\b|\b(?:Get-ChildItem|ls)\s+Env:|\bop\s+read\b"
-    r"|\b(?:cat|Get-Content)\s+[^\n;&|]*\.env\b"
-    r"|(?<!\w)\$(?:env:|\{(?:env:)?)?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Z0-9_]*\b)",
+_SECRET_PRINT_CMD_RE = re.compile(
+    r"(?:\bprintenv\b|\b(?:Get-ChildItem|gci|ls|dir)\s+Env:|\bop\s+read\b"
+    r"|\b(?:cat|Get-Content|gc|type|head|tail|more|less)\s+[^\n;&|]*\.env\b)",
     re.I,
 )
+_BARE_ENV_DUMP_RE = re.compile(r"^\s*(?:command\s+|sudo\s+)?env(?:\s+(?:--null|-0))?\s*(?:[>|].*)?$", re.I)
+_SECRET_VAR_REF_RE = re.compile(
+    r"(?:\$(?:env:|\{(?:env:)?)?|%)[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Za-z0-9_]*%?\b",
+    re.I,
+)
+_SECRET_OUTPUT_VERB_RE = re.compile(
+    r"(?:^|[\s;|&(])(?:echo|printf|Write-Output|Write-Host|Write-Information|Write-Warning|Write-Error"
+    r"|Out-Host|Out-String|Out-File|Set-Content|Add-Content|Format-Table|Format-List|tee|print|console\.log|puts|cat)\b",
+    re.I,
+)
+_HTTP_VERBOSE_SECRET_RE = re.compile(
+    r"\b(?:curl|wget|http|https|xh|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n;&|]*"
+    r"(?:\s(?:-[A-Za-z]*v[A-Za-z]*|--verbose|--trace(?:-ascii|-config)?)\b)",
+    re.I,
+)
+_PS_BARE_SECRET_EXPR_RE = re.compile(
+    r"^\s*(?:\$env:[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Za-z0-9_]*"
+    r"|\$\([^)]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[^)]*\))\s*(?:[>|].*)?$",
+    re.I,
+)
+
+
+def _split_shell_statements(command: str) -> list[str]:
+    out: list[str] = []
+    cur: list[str] = []
+    q: str | None = None
+    for i, ch in enumerate(command):
+        if q:
+            cur.append(ch)
+            if ch == q and (q == "'" or (i > 0 and command[i - 1] != "\\")):
+                q = None
+            continue
+        if ch in ('"', "'"):
+            q = ch
+            cur.append(ch)
+            continue
+        if ch in (";", "&", "|", "\n", "\r"):
+            stmt = "".join(cur).strip()
+            if stmt:
+                out.append(stmt)
+            cur = []
+            continue
+        cur.append(ch)
+    stmt = "".join(cur).strip()
+    if stmt:
+        out.append(stmt)
+    return out
+
+
+def is_secret_print_command(command: str | None) -> bool:
+    cmd = str(command or "")
+    if not cmd.strip():
+        return False
+    if _SECRET_PRINT_CMD_RE.search(cmd):
+        return True
+    for stmt in _split_shell_statements(cmd):
+        if _BARE_ENV_DUMP_RE.match(stmt):
+            return True
+        if not _SECRET_VAR_REF_RE.search(stmt):
+            continue
+        if _SECRET_OUTPUT_VERB_RE.search(stmt):
+            return True
+        if _HTTP_VERBOSE_SECRET_RE.search(stmt):
+            return True
+        if _PS_BARE_SECRET_EXPR_RE.match(stmt):
+            return True
+    return False
 _RAW_SECRET_RE = re.compile(
     r"(?:-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----"
     r"|\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}"
@@ -772,7 +838,7 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             return {"allowed": False, "code": "FORCE_PUSH_BLOCKED", "reason": "BLOCKED: vital fence refuses force-push."}
         if (_DESTRUCTIVE_RE.search(command) and _PROTECTED_TARGET_RE.search(command)) or action == "protected_delete":
             return {"allowed": False, "code": "PROTECTED_DELETE_BLOCKED", "reason": "BLOCKED: vital fence refuses protected root deletion."}
-        if _SECRET_PRINT_RE.search(command) or _RAW_SECRET_RE.search(command) or action == "print_secret":
+        if is_secret_print_command(command) or _RAW_SECRET_RE.search(command) or action == "print_secret":
             return {"allowed": False, "code": "SECRET_PRINT_BLOCKED", "reason": "BLOCKED: vital fence refuses printing or leaking secrets."}
 
         raw_send_input = request.get("toolInput") if request.get("toolInput") is not None else request.get("args")
