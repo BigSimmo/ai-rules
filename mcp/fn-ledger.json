@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-08",
-  "manifest_sha256": "e222c43ac40924d5082290928f6ca694df30c9b12fd9b59b0a0c8f3fbe07cc98",
+  "manifest_sha256": "ee45b6eaf55acd996af69cdc8a07fbe894d0e9abbe71d2062d8f650f04f42d60",
   "publish_targets": [
     "crosswalk",
     "edge-hub"
@@ -15,17 +15,7 @@
   ],
   "client_count": 8,
   "tool_count": 31,
-  "dual_writer_alerts": [
-    {
-      "client_id": "grok",
-      "configured_writers": [
-        "mcp:supermemory",
-        "plugin:cursor-supermemory"
-      ],
-      "target_writer": "mcp:supermemory",
-      "remediation": "L7.8: remove plugin:cursor-supermemory from ~/.grok/config.toml via L1.1 manifest apply"
-    }
-  ],
+  "dual_writer_alerts": [],
   "clients": {
     "antigravity": {
       "display_name": "Antigravity / Gemini",
@@ -75,7 +65,7 @@
         "chrome-devtools-mcp": "on-demand (Antigravity plugin/MCP catalog; keep-list preserved)",
         "colab-mcp": "present-enabled"
       },
-      "pending_prune_count": 3
+      "pending_prune_count": 1
     },
     "claude_code": {
       "display_name": "Claude Code",
@@ -125,7 +115,7 @@
         "chrome-devtools-mcp": "present-enabled",
         "colab-mcp": "present-enabled"
       },
-      "pending_prune_count": 3
+      "pending_prune_count": 2
     },
     "codex": {
       "display_name": "Codex (CLI + Desktop)",
@@ -255,7 +245,7 @@
         "wispr-flow"
       ],
       "supermemory_writer_target": "mcp:supermemory",
-      "supermemory_dual_writer_violation": true,
+      "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
         "clinical-rag": "present-enabled (local :8748 shim)",
         "outlook-local": "present-enabled (local :8742)",
@@ -263,7 +253,7 @@
         "chrome-devtools-mcp": "present-enabled",
         "colab-mcp": "present-on-demand (disabled until needed; Q258 preserved)"
       },
-      "pending_prune_count": 3
+      "pending_prune_count": 1
     },
     "hermes_cloud": {
       "display_name": "Hermes Cloud (Insurgent Hologram)",

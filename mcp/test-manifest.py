@@ -119,25 +119,16 @@ class TestMcpManifest(unittest.TestCase):
                         f"PC client {cid} attempts to prune Q258 tool {tid}",
                     )
 
-    def test_single_supermemory_writer_and_grok_flagged(self):
+    def test_single_supermemory_writer_compliant(self):
         self.assertEqual(self.manifest["invariants"]["max_target_supermemory_writers_per_client"], 1)
         for cid, cmeta in self.manifest["clients"].items():
             sm = cmeta["supermemory_writer"]
             self.assertTrue(sm["target_writer"], f"{cid} missing target_writer")
             self.assertIsInstance(sm["target_writer"], str)
-            if sm["active_count"] > 1:
-                self.assertTrue(sm["dual_writer_violation"], f"{cid} has >1 active writers without violation flag")
-                self.assertTrue(sm["remediation"], f"{cid} dual writer missing remediation")
-            else:
-                self.assertFalse(sm["dual_writer_violation"], f"{cid} flagged violation with <=1 writer")
+            self.assertLessEqual(sm["active_count"], 1, f"{cid} still has >1 active Supermemory writer")
+            self.assertFalse(sm["dual_writer_violation"], f"{cid} still flagged dual_writer_violation")
 
-        grok_sm = self.manifest["clients"]["grok"]["supermemory_writer"]
-        self.assertTrue(grok_sm["dual_writer_violation"], "Grok dual Supermemory writer (L7.8) must be flagged")
-        self.assertIn("plugin:cursor-supermemory", grok_sm["configured_writers"])
-        self.assertIn("L7.8", grok_sm["remediation"])
-
-        alert_clients = {a["client_id"] for a in self.ledger["dual_writer_alerts"]}
-        self.assertIn("grok", alert_clients)
+        self.assertEqual(self.ledger.get("dual_writer_alerts", []), [])
 
     def test_zero_secrets_across_mcp_files(self):
         for path in sorted(MCP_DIR.iterdir()):
