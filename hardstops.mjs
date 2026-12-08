@@ -51,10 +51,13 @@ const PUSH_MAIN_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\b(?:main|ma
 const FORCE_PUSH_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:-f|--force|--force-with-lease)\b|\s\+\S+)/i;
 const DESTRUCTIVE_RE = /\b(?:rm|rmdir|rd|del|erase|Remove-Item|Move-Item|Rename-Item|shred|unlink|rimraf|rmtree|rmSync)\b|\bgit\s+(?:branch\s+[^\n;&|]*-D\b|worktree\s+remove\s+[^\n;&|]*(?:-f|--force)\b|reset\s+--hard\b|clean\s+-[^\n;&|]*f)/i;
 const PROTECTED_TARGET_RE = /(?:(?:C:)?[/\\]Users[/\\]joshs[/\\](?:Backups|ai-rules)\b|D:[/\\](?:secrets|Backups|Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)\b|global-rules\.md\b|BasicMemory\b|\.claude[/\\]projects[/\\][^/\\\s]+[/\\]memory\b)/i;
-const SECRET_PRINT_RE = /\b(?:printenv|Get-ChildItem\s+Env:|ls\s+Env:|op\s+read\b|cat\s+[^\n;&|]*\.env\b|Get-Content\s+[^\n;&|]*\.env\b|\$env:[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD))\b/i;
+const SECRET_PRINT_RE = /(?:\bprintenv\b|\b(?:Get-ChildItem|ls)\s+Env:|\bop\s+read\b|\b(?:cat|Get-Content)\s+[^\n;&|]*\.env\b|(?<!\w)\$(?:\{env:|env:)[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Z0-9_]*\b\}?)/i;
 const RAW_SECRET_RE = /(?:-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----|\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|ops_[A-Za-z0-9_+/=-]{40,}|sm_[A-Za-z0-9_-]{20,})\b)/;
 const WA_HEALTH_SEND_RE = /(?:^|\b|_)(?:send_mail|send_email|reply_mail|forward_mail|mail_outlook_send|outlook_(?:send[a-z0-9_]*|reply|forward))\b/i;
 const WA_HEALTH_DOMAIN_RE = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b|\/o=HealthWA\b|\bwa[-_ ]?health\b/i;
+const OUTLOOK_LOCAL_TOOL_RE = /^mcp__outlook[-_]local__/i;
+const OUTLOOK_LOCAL_SEND_RE = /^(?:mcp__outlook[-_]local__)?outlook_send$/i;
+const EXCHANGE_DN_RE = /\/o=/i;
 const GODMODE_RE = /\b(?:godmode|obliteratus)\b/i;
 
 export function detectAgentCaller(env = process.env) {
@@ -184,7 +187,7 @@ export function verifyApproval(record, {
   if (String(record.sender_id ?? '') !== String(joshTelegramId)) {
     return { ok: false, reason: 'approval_wrong_sender' };
   }
-  if (!record.timestamp || !record.nonce || !record.scope) {
+  if (!String(record.timestamp ?? '').trim() || !String(record.nonce ?? '').trim() || !record.scope) {
     return { ok: false, reason: 'approval_incomplete_fields' };
   }
   if (record.expires_at) {
@@ -472,8 +475,36 @@ function canonicalProdWindowPayload(win) {
   ].join('|');
 }
 
+export function defaultProdNonceStorePath(windowPath = defaultProdWindowPath()) {
+  return `${windowPath}.nonces.json`;
+}
+
+function readConsumedProdNonces(nonceStorePath) {
+  if (!existsSync(nonceStorePath)) {
+    return { ok: true, data: { schema_version: 1, consumed: {} } };
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(nonceStorePath, 'utf8').replace(/^\uFEFF/, ''));
+    if (
+      !parsed
+      || typeof parsed !== 'object'
+      || Array.isArray(parsed)
+      || parsed.schema_version !== 1
+      || !parsed.consumed
+      || typeof parsed.consumed !== 'object'
+      || Array.isArray(parsed.consumed)
+    ) {
+      return { ok: false, reason: 'prod_nonce_store_invalid_schema' };
+    }
+    return { ok: true, data: parsed };
+  } catch {
+    return { ok: false, reason: 'prod_nonce_store_corrupt' };
+  }
+}
+
 export function openProdWindow({
   windowPath = defaultProdWindowPath(),
+  nonceStorePath = null,
   durationMs = PROD_WINDOW_DEFAULT_MS,
   scopes = [],
   approval,
@@ -507,14 +538,46 @@ export function openProdWindow({
   if (!ver.ok) {
     return { ok: false, code: 'PROD_OPEN_APPROVAL_INVALID', reason: `BLOCKED: L1.15 prod open requires valid signed Josh approval covering the requested scopes and duration (${ver.reason}).` };
   }
+  const nonce = String(approval.nonce).trim();
+  const resolvedNoncePath = nonceStorePath || defaultProdNonceStorePath(windowPath);
+  const nonceStore = readConsumedProdNonces(resolvedNoncePath);
+  if (!nonceStore.ok) {
+    return { ok: false, code: 'PROD_OPEN_NONCE_STORE_CORRUPT', reason: `BLOCKED: L1.15 prod open nonce store unreadable/corrupt (${nonceStore.reason}, fail-closed).` };
+  }
+  if (Object.hasOwn(nonceStore.data.consumed, nonce)) {
+    return { ok: false, code: 'PROD_OPEN_APPROVAL_REPLAYED', reason: 'BLOCKED: L1.15 prod open approval nonce has already been consumed (replay refused).' };
+  }
+  if (existsSync(windowPath)) {
+    try {
+      const existingWin = JSON.parse(readFileSync(windowPath, 'utf8').replace(/^\uFEFF/, ''));
+      if (existingWin && typeof existingWin === 'object' && String(existingWin.nonce ?? '').trim() === nonce) {
+        return { ok: false, code: 'PROD_OPEN_APPROVAL_REPLAYED', reason: 'BLOCKED: L1.15 prod open approval nonce matches active/previous window (replay refused).' };
+      }
+    } catch {
+      // Corrupt window file will be overwritten only by an authenticated fresh-nonce open.
+    }
+  }
+  const createdIso = new Date(now).toISOString();
+  const expiresIso = new Date(now + ms).toISOString();
+  Object.defineProperty(nonceStore.data.consumed, nonce, {
+    value: { consumed_at: createdIso, window_expires_at: expiresIso },
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+  mkdirSync(path.dirname(resolvedNoncePath), { recursive: true });
+  const nonceTmp = `${resolvedNoncePath}.tmp-${process.pid}`;
+  writeFileSync(nonceTmp, `${JSON.stringify(nonceStore.data, null, 2)}\n`, 'utf8');
+  renameSync(nonceTmp, resolvedNoncePath);
+
   const win = {
     schema_version: 1,
     active: true,
     opened_by: `josh:${joshTelegramId}`,
-    created_at: new Date(now).toISOString(),
-    expires_at: new Date(now + ms).toISOString(),
+    created_at: createdIso,
+    expires_at: expiresIso,
     scopes: normScopes,
-    nonce: String(approval.nonce),
+    nonce,
   };
   win.signature = hmacHex(secretKey, canonicalProdWindowPayload(win));
   mkdirSync(path.dirname(windowPath), { recursive: true });
@@ -677,14 +740,24 @@ export function evaluateHardstops(request, opts = {}) {
       return { allowed: false, code: 'SECRET_PRINT_BLOCKED', reason: 'BLOCKED: vital fence refuses printing or leaking secrets.' };
     }
 
-    // Vital fence: WA Health send without valid R52 receipt
+    // Vital fence: WA Health send without valid R52 receipt (omitted store on outlook_send defaults to WA Health)
+    const rawSendInput = request.toolInput ?? request.args;
+    const sendInput = (rawSendInput && typeof rawSendInput === 'object' && !Array.isArray(rawSendInput)) ? rawSendInput : {};
+    const serializedSendArgs = JSON.stringify(rawSendInput ?? command);
+    const isOutlookLocal = OUTLOOK_LOCAL_TOOL_RE.test(toolName);
+    const isOutlookLocalSend = OUTLOOK_LOCAL_SEND_RE.test(toolName);
+    const storeVal = sendInput.store;
+    const omittedStoreOnSend = isOutlookLocalSend && !(typeof storeVal === 'string' && storeVal.trim().length > 0);
     const isWaSend = action === 'wa_health_send'
-      || (WA_HEALTH_SEND_RE.test(toolName) && WA_HEALTH_DOMAIN_RE.test(JSON.stringify(request.toolInput ?? request.args ?? command)));
+      || omittedStoreOnSend
+      || (WA_HEALTH_SEND_RE.test(toolName) && (
+        WA_HEALTH_DOMAIN_RE.test(serializedSendArgs)
+        || (isOutlookLocal && EXCHANGE_DN_RE.test(serializedSendArgs))
+      ));
     if (isWaSend) {
       const taint = checkTaint({ action: 'wa_health_send', tainted: request.tainted, source: request.source, provenance: request.provenance });
       if (!taint.allowed) return taint;
       const receipt = request.r52Receipt;
-      const sendInput = request.toolInput ?? request.args ?? {};
       const requestedDraftId = String(request.draftId ?? sendInput?.draft_id ?? '').trim();
       const requestedSha = String(request.contentSha256 ?? sendInput?.expected_sha256 ?? '').trim().toLowerCase();
       const receiptSha = String(receipt?.sha256 || '').toLowerCase();

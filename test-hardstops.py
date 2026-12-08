@@ -361,7 +361,11 @@ class HardstopsTests(unittest.TestCase):
             self.assertEqual(open_(unbound, 60_000, ["railway"])["code"], "PROD_OPEN_APPROVAL_INVALID")
             self.assertFalse(win_path.exists())
             self.assertTrue(open_(approval, 5 * 60_000, ["railway"])["ok"])
-            self.assertTrue(open_(approval, 60_000, ["Railway"])["ok"])
+            second_approval = hardstops.sign_approval(
+                {**base, "nonce": "bind-1b", "prod_scopes": ["railway"], "max_duration_ms": 5 * 60_000},
+                SECRET,
+            )
+            self.assertTrue(open_(second_approval, 60_000, ["Railway"])["ok"])
 
     def test_codex_p1_estop_v2_integrity_and_schema(self):
         import json
@@ -570,6 +574,116 @@ class HardstopsTests(unittest.TestCase):
         py_digest = hardstops.compute_estop_digest(estop_obj)
         self.assertEqual(py_digest, node_digests[0])
         self.assertEqual(py_digest, node_digests[1])
+
+    def test_codex_p1_powershell_secret_print_detection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
+            for cmd in (
+                "Write-Output $env:OPENAI_API_KEY",
+                'Write-Output "$env:GITHUB_TOKEN"',
+                "echo ${env:API_SECRET}",
+                "Get-ChildItem Env:",
+                "ls Env:",
+                "Get-ChildItem Env:OPENAI_API_KEY",
+                "ls Env: | Select-String KEY",
+            ):
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(hardstops.evaluate_hardstops({"command": cmd}, opts)["code"], "SECRET_PRINT_BLOCKED")
+            for safe_cmd in (
+                "Write-Output $env:PATH",
+                "Get-ChildItem C:\\temp",
+                "ls Environment",
+            ):
+                with self.subTest(safe_cmd=safe_cmd):
+                    self.assertTrue(hardstops.evaluate_hardstops({"command": safe_cmd}, opts)["allowed"])
+
+    def test_codex_p1_outlook_default_wa_health_mailbox(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
+            for req in (
+                {"toolName": "mcp__outlook_local__outlook_send", "toolInput": {"to": "colleague@example.com", "body": "test"}},
+                {"toolName": "mcp__outlook-local__outlook_send", "toolInput": {"to": "colleague@example.com", "subject": "hi", "body": "test"}},
+                {"toolName": "mcp__outlook_local__outlook_send", "toolInput": {"to": "colleague@example.com", "store": "   "}},
+                {"toolName": "outlook_send", "toolInput": {"to": "colleague@example.com", "body": "test"}},
+                {"toolName": "mcp__outlook_local__outlook_send_draft", "toolInput": {"draft_id": "d-1", "store": "josh@stoicable.com", "to": "/o=ExchangeLabs/ou=Exchange/cn=user"}},
+            ):
+                with self.subTest(req=req):
+                    self.assertEqual(hardstops.evaluate_hardstops(req, opts)["code"], "WA_HEALTH_SEND_BLOCKED")
+            self.assertTrue(
+                hardstops.evaluate_hardstops(
+                    {"toolName": "mcp__outlook_local__outlook_send", "toolInput": {"to": "colleague@example.com", "body": "test", "store": "josh@stoicable.com"}},
+                    opts,
+                )["allowed"]
+            )
+            self.assertTrue(
+                hardstops.evaluate_hardstops(
+                    {"toolName": "mcp__outlook_local__outlook_draft", "toolInput": {"to": "colleague@example.com", "body": "draft"}},
+                    opts,
+                )["allowed"]
+            )
+
+    def test_codex_p1_prod_open_replay_prevented(self):
+        import json
+        import shutil
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            win_path = pathlib.Path(tmp) / "PROD_OPEN.json"
+            estop_path = pathlib.Path(tmp) / "ESTOP"
+            approval = hardstops.sign_approval(
+                {
+                    "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "prod_open",
+                    "timestamp": "2026-12-08T01:00:00Z", "nonce": "single-use-py-1",
+                    "prod_scopes": ["railway"], "max_duration_ms": 5 * 60_000,
+                },
+                SECRET,
+            )
+            kwargs = {
+                "window_path": win_path, "duration_ms": 5 * 60_000, "scopes": ["railway"],
+                "approval": approval, "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "env": {},
+            }
+            self.assertTrue(hardstops.open_prod_window(now_ms=BASE_NOW, **kwargs)["ok"])
+            self.assertEqual(hardstops.open_prod_window(now_ms=BASE_NOW + 1000, **kwargs)["code"], "PROD_OPEN_APPROVAL_REPLAYED")
+            self.assertTrue(hardstops.close_prod_window(window_path=win_path, env={})["ok"])
+            self.assertEqual(hardstops.open_prod_window(now_ms=BASE_NOW + 2000, **kwargs)["code"], "PROD_OPEN_APPROVAL_REPLAYED")
+            self.assertEqual(
+                hardstops.evaluate_hardstops(
+                    {"action": "prod_write", "scope": "railway"},
+                    {"estop_path": estop_path, "prod_window_path": win_path, "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW + 2000},
+                )["code"],
+                "PROD_WINDOW_CLOSED",
+            )
+            thirty_days_later = BASE_NOW + 30 * 24 * 3_600_000
+            self.assertEqual(hardstops.open_prod_window(now_ms=thirty_days_later, **kwargs)["code"], "PROD_OPEN_APPROVAL_REPLAYED")
+
+            # Cross-runtime replay check: Node must also refuse the nonce consumed by Python.
+            node = shutil.which("node")
+            if node:
+                here = pathlib.Path(__file__).resolve().parent
+                js_script = (
+                    "import('./hardstops.mjs').then(m=>{"
+                    "const res=m.openProdWindow({windowPath:process.argv[1],durationMs:300000,scopes:['railway'],"
+                    "approval:JSON.parse(process.argv[2]),secretKey:process.argv[3],joshTelegramId:process.argv[4],env:{},now:Number(process.argv[5])});"
+                    "process.stdout.write(JSON.stringify(res));"
+                    "})"
+                )
+                node_res = json.loads(
+                    subprocess.run(
+                        [node, "-e", js_script, str(win_path), json.dumps(approval), SECRET, JOSH_TG, str(thirty_days_later)],
+                        cwd=here, capture_output=True, text=True, check=True,
+                    ).stdout
+                )
+                self.assertFalse(node_res["ok"])
+                self.assertEqual(node_res["code"], "PROD_OPEN_APPROVAL_REPLAYED")
+
+            pathlib.Path(f"{win_path}.nonces.json").write_text("{corrupt-json", encoding="utf-8")
+            fresh_approval = hardstops.sign_approval({**approval, "nonce": "fresh-after-corrupt"}, SECRET)
+            self.assertEqual(
+                hardstops.open_prod_window(
+                    window_path=win_path, duration_ms=5 * 60_000, scopes=["railway"],
+                    approval=fresh_approval, secret_key=SECRET, josh_telegram_id=JOSH_TG, env={}, now_ms=thirty_days_later,
+                )["code"],
+                "PROD_OPEN_NONCE_STORE_CORRUPT",
+            )
 
 
 if __name__ == "__main__":

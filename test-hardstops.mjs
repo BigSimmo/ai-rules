@@ -411,9 +411,18 @@ test('Codex P1 (PR #226): prod open scopes and duration are bound to the signed 
       channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'prod_open', timestamp: '2026-12-08T01:00:00Z', nonce: 'bind-2',
     }, SECRET);
     assert.equal(openProdWindow({ ...base, approval: unbound, durationMs: 60_000, scopes: ['railway'] }).code, 'PROD_OPEN_APPROVAL_INVALID');
-    // Exactly what Josh approved (or less) still opens.
+    // Exactly what Josh approved (or less) still opens with a fresh approval nonce.
     assert.equal(openProdWindow({ ...base, durationMs: 5 * 60_000, scopes: ['railway'] }).ok, true);
-    assert.equal(openProdWindow({ ...base, durationMs: 60_000, scopes: ['Railway'] }).ok, true);
+    const secondApproval = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'bind-1b',
+      prod_scopes: ['railway'],
+      max_duration_ms: 5 * 60_000,
+    }, SECRET);
+    assert.equal(openProdWindow({ ...base, approval: secondApproval, durationMs: 60_000, scopes: ['Railway'] }).ok, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -612,6 +621,96 @@ test('Codex P1 (PR #226): db_migration approval is bound to migration_id, sql_sh
       dbTarget: 'psychsift-prod',
       migrationApproval: migApproval,
     }, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex P1 (PR #226): PowerShell secret-print detection catches $env:VARS and bare Env: listings', () => {
+  const dir = makeTmpDir();
+  try {
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    for (const cmd of [
+      'Write-Output $env:OPENAI_API_KEY',
+      'Write-Output "$env:GITHUB_TOKEN"',
+      'echo ${env:API_SECRET}',
+      'Get-ChildItem Env:',
+      'ls Env:',
+      'Get-ChildItem Env:OPENAI_API_KEY',
+      'ls Env: | Select-String KEY',
+    ]) {
+      assert.equal(evaluateHardstops({ command: cmd }, opts).code, 'SECRET_PRINT_BLOCKED', `must block: ${cmd}`);
+    }
+    for (const safeCmd of [
+      'Write-Output $env:PATH',
+      'Get-ChildItem C:\\temp',
+      'ls Environment',
+    ]) {
+      assert.equal(evaluateHardstops({ command: safeCmd }, opts).allowed, true, `must allow: ${safeCmd}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex P1 (PR #226): Outlook default WA Health mailbox (omitted store & Exchange DN) is blocked without R52 receipt', () => {
+  const dir = makeTmpDir();
+  try {
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    for (const req of [
+      { toolName: 'mcp__outlook_local__outlook_send', toolInput: { to: 'colleague@example.com', body: 'test' } },
+      { toolName: 'mcp__outlook-local__outlook_send', toolInput: { to: 'colleague@example.com', subject: 'hi', body: 'test' } },
+      { toolName: 'mcp__outlook_local__outlook_send', toolInput: { to: 'colleague@example.com', store: '   ' } },
+      { toolName: 'outlook_send', toolInput: { to: 'colleague@example.com', body: 'test' } },
+      { toolName: 'mcp__outlook_local__outlook_send_draft', toolInput: { draft_id: 'd-1', store: 'josh@stoicable.com', to: '/o=ExchangeLabs/ou=Exchange/cn=user' } },
+    ]) {
+      assert.equal(evaluateHardstops(req, opts).code, 'WA_HEALTH_SEND_BLOCKED', `must block: ${JSON.stringify(req)}`);
+    }
+    // Explicit non-WA store on outlook_send and drafts with omitted store stay outside WA Health hardstop.
+    assert.equal(evaluateHardstops({
+      toolName: 'mcp__outlook_local__outlook_send',
+      toolInput: { to: 'colleague@example.com', body: 'test', store: 'josh@stoicable.com' },
+    }, opts).allowed, true);
+    assert.equal(evaluateHardstops({
+      toolName: 'mcp__outlook_local__outlook_draft',
+      toolInput: { to: 'colleague@example.com', body: 'draft' },
+    }, opts).allowed, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex P1 (PR #226): prod_open approvals cannot be replayed after close or expiry', () => {
+  const dir = makeTmpDir();
+  try {
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const approval = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'single-use-open-1',
+      prod_scopes: ['railway'],
+      max_duration_ms: 5 * 60_000,
+    }, SECRET);
+    const base = { windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {} };
+
+    // First use opens cleanly.
+    assert.equal(openProdWindow({ ...base, now: BASE_NOW }).ok, true);
+    // Immediate replay is refused.
+    assert.equal(openProdWindow({ ...base, now: BASE_NOW + 1000 }).code, 'PROD_OPEN_APPROVAL_REPLAYED');
+    // Explicit close followed by replay is refused and leaves window closed.
+    assert.equal(closeProdWindow({ windowPath, env: {} }).ok, true);
+    assert.equal(openProdWindow({ ...base, now: BASE_NOW + 2000 }).code, 'PROD_OPEN_APPROVAL_REPLAYED');
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, { estopPath: path.join(dir, 'ESTOP'), prodWindowPath: windowPath, secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW + 2000 }).code, 'PROD_WINDOW_CLOSED');
+    // Replay 30 days later is also refused.
+    const thirtyDaysLater = BASE_NOW + 30 * 24 * 3_600_000;
+    assert.equal(openProdWindow({ ...base, now: thirtyDaysLater }).code, 'PROD_OPEN_APPROVAL_REPLAYED');
+
+    // Corrupt nonce store fails closed even for a fresh approval.
+    writeFileSync(`${windowPath}.nonces.json`, '{corrupt-json', 'utf8');
+    const freshApproval = signApproval({ ...approval, nonce: 'fresh-after-corrupt' }, SECRET);
+    assert.equal(openProdWindow({ ...base, approval: freshApproval, now: thirtyDaysLater }).code, 'PROD_OPEN_NONCE_STORE_CORRUPT');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

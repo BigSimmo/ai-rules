@@ -71,8 +71,9 @@ _PROTECTED_TARGET_RE = re.compile(
     re.I,
 )
 _SECRET_PRINT_RE = re.compile(
-    r"\b(?:printenv|Get-ChildItem\s+Env:|ls\s+Env:|op\s+read\b|cat\s+[^\n;&|]*\.env\b"
-    r"|Get-Content\s+[^\n;&|]*\.env\b|\$env:[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD))\b",
+    r"(?:\bprintenv\b|\b(?:Get-ChildItem|ls)\s+Env:|\bop\s+read\b"
+    r"|\b(?:cat|Get-Content)\s+[^\n;&|]*\.env\b"
+    r"|(?<!\w)\$(?:\{env:|env:)[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Z0-9_]*\b\}?)",
     re.I,
 )
 _RAW_SECRET_RE = re.compile(
@@ -85,6 +86,9 @@ _WA_HEALTH_SEND_RE = re.compile(
     re.I,
 )
 _WA_HEALTH_DOMAIN_RE = re.compile(r"@(?:[\w-]+\.)*health\.wa\.gov\.au\b|/o=HealthWA\b|\bwa[-_ ]?health\b", re.I)
+_OUTLOOK_LOCAL_TOOL_RE = re.compile(r"^mcp__outlook[-_]local__", re.I)
+_OUTLOOK_LOCAL_SEND_RE = re.compile(r"^(?:mcp__outlook[-_]local__)?outlook_send$", re.I)
+_EXCHANGE_DN_RE = re.compile(r"/o=", re.I)
 _GODMODE_RE = re.compile(r"\b(?:godmode|obliteratus)\b", re.I)
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$", re.I)
 
@@ -234,7 +238,7 @@ def verify_approval(
         return {"ok": False, "reason": "approval_wrong_channel"}
     if str(record.get("sender_id") or "") != str(josh_telegram_id):
         return {"ok": False, "reason": "approval_wrong_sender"}
-    if not (record.get("timestamp") and record.get("nonce") and record.get("scope")):
+    if not (_str_field(record.get("timestamp")).strip() and _str_field(record.get("nonce")).strip() and record.get("scope")):
         return {"ok": False, "reason": "approval_incomplete_fields"}
     if record.get("expires_at"):
         exp_ms = _parse_iso_ms(record.get("expires_at"))
@@ -523,9 +527,30 @@ def _canonical_prod_window_payload(win: dict) -> str:
     ])
 
 
+def default_prod_nonce_store_path(window_path: pathlib.Path | str) -> pathlib.Path:
+    return pathlib.Path(f"{window_path}.nonces.json")
+
+
+def _read_consumed_prod_nonces(nonce_store_path: pathlib.Path) -> dict:
+    if not nonce_store_path.exists():
+        return {"ok": True, "data": {"schema_version": 1, "consumed": {}}}
+    try:
+        parsed = json.loads(nonce_store_path.read_text(encoding="utf-8-sig"))
+        if (
+            not isinstance(parsed, dict)
+            or parsed.get("schema_version") != 1
+            or not isinstance(parsed.get("consumed"), dict)
+        ):
+            return {"ok": False, "reason": "prod_nonce_store_invalid_schema"}
+        return {"ok": True, "data": parsed}
+    except Exception:
+        return {"ok": False, "reason": "prod_nonce_store_corrupt"}
+
+
 def open_prod_window(
     *,
     window_path: pathlib.Path | str | None = None,
+    nonce_store_path: pathlib.Path | str | None = None,
     duration_ms: int = PROD_WINDOW_DEFAULT_MS,
     scopes: list[str] | tuple[str, ...] = (),
     approval: dict | None = None,
@@ -556,17 +581,42 @@ def open_prod_window(
     )
     if not ver["ok"]:
         return {"ok": False, "code": "PROD_OPEN_APPROVAL_INVALID", "reason": f"BLOCKED: L1.15 prod open requires valid signed Josh approval covering the requested scopes and duration ({ver['reason']})."}
+    p = pathlib.Path(window_path) if window_path is not None else default_prod_window_path(env)
+    nonce = str(approval["nonce"]).strip()
+    resolved_nonce_path = pathlib.Path(nonce_store_path) if nonce_store_path is not None else default_prod_nonce_store_path(p)
+    nonce_store = _read_consumed_prod_nonces(resolved_nonce_path)
+    if not nonce_store["ok"]:
+        return {"ok": False, "code": "PROD_OPEN_NONCE_STORE_CORRUPT", "reason": f"BLOCKED: L1.15 prod open nonce store unreadable/corrupt ({nonce_store['reason']}, fail-closed)."}
+    if nonce in nonce_store["data"]["consumed"]:
+        return {"ok": False, "code": "PROD_OPEN_APPROVAL_REPLAYED", "reason": "BLOCKED: L1.15 prod open approval nonce has already been consumed (replay refused)."}
+    if p.exists():
+        try:
+            existing_win = json.loads(p.read_text(encoding="utf-8-sig"))
+            if isinstance(existing_win, dict) and _str_field(existing_win.get("nonce")).strip() == nonce:
+                return {"ok": False, "code": "PROD_OPEN_APPROVAL_REPLAYED", "reason": "BLOCKED: L1.15 prod open approval nonce matches active/previous window (replay refused)."}
+        except Exception:
+            pass
+    created_iso = datetime.fromtimestamp(now / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+    expires_iso = datetime.fromtimestamp((now + duration_ms) / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+    nonce_store["data"]["consumed"][nonce] = {
+        "consumed_at": created_iso,
+        "window_expires_at": expires_iso,
+    }
+    resolved_nonce_path.parent.mkdir(parents=True, exist_ok=True)
+    nonce_tmp = resolved_nonce_path.with_name(f"{resolved_nonce_path.name}.tmp-{os.getpid()}")
+    nonce_tmp.write_text(json.dumps(nonce_store["data"], indent=2) + "\n", encoding="utf-8")
+    nonce_tmp.replace(resolved_nonce_path)
+
     win = {
         "schema_version": 1,
         "active": True,
         "opened_by": f"josh:{josh_telegram_id}",
-        "created_at": datetime.fromtimestamp(now / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z"),
-        "expires_at": datetime.fromtimestamp((now + duration_ms) / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z"),
+        "created_at": created_iso,
+        "expires_at": expires_iso,
         "scopes": norm_scopes,
-        "nonce": str(approval["nonce"]),
+        "nonce": nonce,
     }
     win["signature"] = _hmac_hex(secret_key, _canonical_prod_window_payload(win))
-    p = pathlib.Path(window_path) if window_path is not None else default_prod_window_path(env)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(f"{p.name}.tmp-{os.getpid()}")
     tmp.write_text(json.dumps(win, indent=2) + "\n", encoding="utf-8")
@@ -707,18 +757,29 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
         if _SECRET_PRINT_RE.search(command) or _RAW_SECRET_RE.search(command) or action == "print_secret":
             return {"allowed": False, "code": "SECRET_PRINT_BLOCKED", "reason": "BLOCKED: vital fence refuses printing or leaking secrets."}
 
-        is_wa_send = action == "wa_health_send" or (
-            bool(_WA_HEALTH_SEND_RE.search(tool_name))
-            and bool(_WA_HEALTH_DOMAIN_RE.search(json.dumps(request.get("toolInput") or request.get("args") or command)))
+        raw_send_input = request.get("toolInput") if request.get("toolInput") is not None else request.get("args")
+        send_input = raw_send_input if isinstance(raw_send_input, dict) else {}
+        serialized_send_args = json.dumps(raw_send_input if raw_send_input is not None else command)
+        is_outlook_local = bool(_OUTLOOK_LOCAL_TOOL_RE.search(tool_name))
+        is_outlook_local_send = bool(_OUTLOOK_LOCAL_SEND_RE.search(tool_name))
+        store_val = send_input.get("store")
+        omitted_store_on_send = is_outlook_local_send and not (isinstance(store_val, str) and bool(store_val.strip()))
+        is_wa_send = (
+            action == "wa_health_send"
+            or omitted_store_on_send
+            or (
+                bool(_WA_HEALTH_SEND_RE.search(tool_name))
+                and (
+                    bool(_WA_HEALTH_DOMAIN_RE.search(serialized_send_args))
+                    or (is_outlook_local and bool(_EXCHANGE_DN_RE.search(serialized_send_args)))
+                )
+            )
         )
         if is_wa_send:
             taint = check_taint("wa_health_send", tainted=bool(request.get("tainted")), source=request.get("source"), provenance=request.get("provenance"))
             if not taint["allowed"]:
                 return taint
             receipt = request.get("r52Receipt")
-            send_input = request.get("toolInput") or request.get("args") or {}
-            if not isinstance(send_input, dict):
-                send_input = {}
             requested_draft_id = str(request.get("draftId") or send_input.get("draft_id") or "").strip()
             requested_sha = str(request.get("contentSha256") or send_input.get("expected_sha256") or "").strip().lower()
             receipt_sha = str((receipt or {}).get("sha256") or "").lower() if isinstance(receipt, dict) else ""
