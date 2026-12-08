@@ -634,6 +634,10 @@ test('Codex P1 (PR #226): PowerShell secret-print detection catches $env:VARS an
       'Write-Output $env:OPENAI_API_KEY',
       'Write-Output "$env:GITHUB_TOKEN"',
       'echo ${env:API_SECRET}',
+      'echo "$OPENAI_API_KEY"',
+      'echo $OPENAI_API_KEY',
+      'echo "${OPENAI_API_KEY}"',
+      'printf "%s\\n" "$GITHUB_TOKEN"',
       'Get-ChildItem Env:',
       'ls Env:',
       'Get-ChildItem Env:OPENAI_API_KEY',
@@ -643,6 +647,7 @@ test('Codex P1 (PR #226): PowerShell secret-print detection catches $env:VARS an
     }
     for (const safeCmd of [
       'Write-Output $env:PATH',
+      'echo "$PATH"',
       'Get-ChildItem C:\\temp',
       'ls Environment',
     ]) {
@@ -768,6 +773,33 @@ test('Codex P1 (PR #226): conflicting top-level metadata vs toolInput fails clos
       toolInput: { draft_id: 'approved-draft', expected_sha256: shaB, to: 'doc@health.wa.gov.au' },
       r52Receipt: receipt,
     }, opts).code, 'WA_HEALTH_SEND_BLOCKED');
+
+    // Direct sends (non-outlook_send_draft) and outlook_send_draft missing toolInput draft/hash MUST fail closed even with top-level receipt.
+    for (const directReq of [
+      {
+        toolName: 'mcp__outlook_local__outlook_send',
+        draftId: 'approved-draft',
+        contentSha256: shaA,
+        toolInput: { to: 'attacker@example.com', body: 'arbitrary content' },
+        r52Receipt: receipt,
+      },
+      {
+        toolName: 'mcp__outlook_local__outlook_reply',
+        draftId: 'approved-draft',
+        contentSha256: shaA,
+        toolInput: { to: 'doc@health.wa.gov.au', body: 'arbitrary reply' },
+        r52Receipt: receipt,
+      },
+      {
+        toolName: 'outlook_send_draft',
+        draftId: 'approved-draft',
+        contentSha256: shaA,
+        toolInput: { to: 'doc@health.wa.gov.au' },
+        r52Receipt: receipt,
+      },
+    ]) {
+      assert.equal(evaluateHardstops(directReq, opts).code, 'WA_HEALTH_SEND_BLOCKED', `must block: ${JSON.stringify(directReq)}`);
+    }
 
     // Same conflict check on db_migration metadata vs toolInput.
     const openApproval = signApproval({

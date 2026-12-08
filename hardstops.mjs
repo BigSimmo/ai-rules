@@ -51,12 +51,13 @@ const PUSH_MAIN_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\b(?:main|ma
 const FORCE_PUSH_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:-f|--force|--force-with-lease)\b|\s\+\S+)/i;
 const DESTRUCTIVE_RE = /\b(?:rm|rmdir|rd|del|erase|Remove-Item|Move-Item|Rename-Item|shred|unlink|rimraf|rmtree|rmSync)\b|\bgit\s+(?:branch\s+[^\n;&|]*-D\b|worktree\s+remove\s+[^\n;&|]*(?:-f|--force)\b|reset\s+--hard\b|clean\s+-[^\n;&|]*f)/i;
 const PROTECTED_TARGET_RE = /(?:(?:C:)?[/\\]Users[/\\]joshs[/\\](?:Backups|ai-rules)\b|D:[/\\](?:secrets|Backups|Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)\b|global-rules\.md\b|BasicMemory\b|\.claude[/\\]projects[/\\][^/\\\s]+[/\\]memory\b)/i;
-const SECRET_PRINT_RE = /(?:\bprintenv\b|\b(?:Get-ChildItem|ls)\s+Env:|\bop\s+read\b|\b(?:cat|Get-Content)\s+[^\n;&|]*\.env\b|(?<!\w)\$(?:\{env:|env:)[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Z0-9_]*\b\}?)/i;
+const SECRET_PRINT_RE = /(?:\bprintenv\b|\b(?:Get-ChildItem|ls)\s+Env:|\bop\s+read\b|\b(?:cat|Get-Content)\s+[^\n;&|]*\.env\b|(?<!\w)\$(?:env:|\{(?:env:)?)?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Z0-9_]*\b)/i;
 const RAW_SECRET_RE = /(?:-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----|\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|ops_[A-Za-z0-9_+/=-]{40,}|sm_[A-Za-z0-9_-]{20,})\b)/;
 const WA_HEALTH_SEND_RE = /(?:^|\b|_)(?:send_mail|send_email|reply_mail|forward_mail|mail_outlook_send|outlook_(?:send[a-z0-9_]*|reply|forward))\b/i;
 const WA_HEALTH_DOMAIN_RE = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b|\/o=HealthWA\b|\bwa[-_ ]?health\b/i;
 const OUTLOOK_LOCAL_TOOL_RE = /^mcp__outlook[-_]local__/i;
 const OUTLOOK_LOCAL_SEND_RE = /^(?:mcp__outlook[-_]local__)?outlook_send$/i;
+const OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE = /^(?:mcp__outlook[-_]local__)?outlook_send_draft$/i;
 const EXCHANGE_DN_RE = /\/o=/i;
 const GODMODE_RE = /\b(?:godmode|obliteratus)\b/i;
 
@@ -770,6 +771,20 @@ export function evaluateHardstops(request, opts = {}) {
     if (isWaSend) {
       const taint = checkTaint({ action: 'wa_health_send', tainted: request.tainted, source: request.source, provenance: request.provenance });
       if (!taint.allowed) return taint;
+      // Direct sends (non-outlook_send_draft tools) cannot enforce a draft SHA-256 hash on the outgoing message.
+      const hasToolName = Boolean(toolName.trim());
+      const isHashEnforcingDraftSend = OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE.test(toolName.trim());
+      if (hasToolName && !isHashEnforcingDraftSend) {
+        return { allowed: false, code: 'WA_HEALTH_SEND_BLOCKED', reason: 'BLOCKED: vital fence refuses direct WA Health send that cannot enforce a saved draft SHA-256 hash; use outlook_send_draft.' };
+      }
+      const argDraftRes = resolveConsistentField([sendInput?.draft_id, sendInput?.draftId, sendInput?.id]);
+      const argShaRes = resolveConsistentField([
+        sendInput?.expected_sha256,
+        sendInput?.expectedSha256,
+        sendInput?.content_sha256,
+        sendInput?.contentSha256,
+        sendInput?.sha256,
+      ], { lower: true });
       const receipt = request.r52Receipt;
       const draftRes = resolveConsistentField([
         request.draftId,
@@ -792,11 +807,14 @@ export function evaluateHardstops(request, opts = {}) {
       const requestedDraftId = draftRes.value;
       const requestedSha = shaRes.value;
       const receiptSha = String(receipt?.sha256 || '').toLowerCase();
-      // The receipt must match the outgoing request (with no conflicting metadata/toolInput fields),
-      // and Josh's signed approval must name the same draft and hash.
+      // For tool calls, the outgoing tool arguments themselves must carry the draft_id + sha256 (not just top-level metadata),
+      // with no conflicting metadata, and Josh's signed approval must name the same draft and hash.
       const validReceipt = Boolean(
         !draftRes.conflict
         && !shaRes.conflict
+        && !argDraftRes.conflict
+        && !argShaRes.conflict
+        && (!hasToolName || (Boolean(argDraftRes.value) && Boolean(argShaRes.value)))
         && receipt
         && typeof receipt.draft_id === 'string' && receipt.draft_id.trim()
         && requestedDraftId && receipt.draft_id.trim() === requestedDraftId

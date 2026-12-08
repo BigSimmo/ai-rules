@@ -73,7 +73,7 @@ _PROTECTED_TARGET_RE = re.compile(
 _SECRET_PRINT_RE = re.compile(
     r"(?:\bprintenv\b|\b(?:Get-ChildItem|ls)\s+Env:|\bop\s+read\b"
     r"|\b(?:cat|Get-Content)\s+[^\n;&|]*\.env\b"
-    r"|(?<!\w)\$(?:\{env:|env:)[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Z0-9_]*\b\}?)",
+    r"|(?<!\w)\$(?:env:|\{(?:env:)?)?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Z0-9_]*\b)",
     re.I,
 )
 _RAW_SECRET_RE = re.compile(
@@ -88,6 +88,7 @@ _WA_HEALTH_SEND_RE = re.compile(
 _WA_HEALTH_DOMAIN_RE = re.compile(r"@(?:[\w-]+\.)*health\.wa\.gov\.au\b|/o=HealthWA\b|\bwa[-_ ]?health\b", re.I)
 _OUTLOOK_LOCAL_TOOL_RE = re.compile(r"^mcp__outlook[-_]local__", re.I)
 _OUTLOOK_LOCAL_SEND_RE = re.compile(r"^(?:mcp__outlook[-_]local__)?outlook_send$", re.I)
+_OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE = re.compile(r"^(?:mcp__outlook[-_]local__)?outlook_send_draft$", re.I)
 _EXCHANGE_DN_RE = re.compile(r"/o=", re.I)
 _GODMODE_RE = re.compile(r"\b(?:godmode|obliteratus)\b", re.I)
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$", re.I)
@@ -795,6 +796,26 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             taint = check_taint("wa_health_send", tainted=bool(request.get("tainted")), source=request.get("source"), provenance=request.get("provenance"))
             if not taint["allowed"]:
                 return taint
+            # Direct sends (non-outlook_send_draft tools) cannot enforce a draft SHA-256 hash on the outgoing message.
+            has_tool_name = bool(tool_name.strip())
+            is_hash_enforcing_draft_send = bool(_OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE.match(tool_name.strip()))
+            if has_tool_name and not is_hash_enforcing_draft_send:
+                return {"allowed": False, "code": "WA_HEALTH_SEND_BLOCKED", "reason": "BLOCKED: vital fence refuses direct WA Health send that cannot enforce a saved draft SHA-256 hash; use outlook_send_draft."}
+            arg_draft_conflict, arg_draft_val = _resolve_consistent_field([
+                send_input.get("draft_id"),
+                send_input.get("draftId"),
+                send_input.get("id"),
+            ])
+            arg_sha_conflict, arg_sha_val = _resolve_consistent_field(
+                [
+                    send_input.get("expected_sha256"),
+                    send_input.get("expectedSha256"),
+                    send_input.get("content_sha256"),
+                    send_input.get("contentSha256"),
+                    send_input.get("sha256"),
+                ],
+                lower=True,
+            )
             receipt = request.get("r52Receipt")
             draft_conflict, requested_draft_id = _resolve_consistent_field([
                 request.get("draftId"),
@@ -818,11 +839,14 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
                 lower=True,
             )
             receipt_sha = str((receipt or {}).get("sha256") or "").lower() if isinstance(receipt, dict) else ""
-            # The receipt must match the outgoing request (with no conflicting metadata/toolInput fields),
-            # and Josh's signed approval must name the same draft and hash.
+            # For tool calls, the outgoing tool arguments themselves must carry the draft_id + sha256 (not just top-level metadata),
+            # with no conflicting metadata, and Josh's signed approval must name the same draft and hash.
             valid_receipt = bool(
                 not draft_conflict
                 and not sha_conflict
+                and not arg_draft_conflict
+                and not arg_sha_conflict
+                and (not has_tool_name or (bool(arg_draft_val) and bool(arg_sha_val)))
                 and isinstance(receipt, dict)
                 and isinstance(receipt.get("draft_id"), str) and receipt["draft_id"].strip()
                 and requested_draft_id and receipt["draft_id"].strip() == requested_draft_id

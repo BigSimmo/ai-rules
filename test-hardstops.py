@@ -582,6 +582,10 @@ class HardstopsTests(unittest.TestCase):
                 "Write-Output $env:OPENAI_API_KEY",
                 'Write-Output "$env:GITHUB_TOKEN"',
                 "echo ${env:API_SECRET}",
+                'echo "$OPENAI_API_KEY"',
+                "echo $OPENAI_API_KEY",
+                'echo "${OPENAI_API_KEY}"',
+                'printf "%s\\n" "$GITHUB_TOKEN"',
                 "Get-ChildItem Env:",
                 "ls Env:",
                 "Get-ChildItem Env:OPENAI_API_KEY",
@@ -591,6 +595,7 @@ class HardstopsTests(unittest.TestCase):
                     self.assertEqual(hardstops.evaluate_hardstops({"command": cmd}, opts)["code"], "SECRET_PRINT_BLOCKED")
             for safe_cmd in (
                 "Write-Output $env:PATH",
+                'echo "$PATH"',
                 "Get-ChildItem C:\\temp",
                 "ls Environment",
             ):
@@ -721,6 +726,7 @@ class HardstopsTests(unittest.TestCase):
                 {"draft_id": "different-draft", "expected_sha256": sha_b, "to": "doc@health.wa.gov.au"},
                 {"id": "different-draft", "expected_sha256": sha_a, "to": "doc@health.wa.gov.au"},
                 {"draft_id": "approved-draft", "expected_sha256": sha_b, "to": "doc@health.wa.gov.au"},
+                {"to": "doc@health.wa.gov.au"},
             ):
                 with self.subTest(conflicting_input=conflicting_input):
                     self.assertEqual(
@@ -736,6 +742,25 @@ class HardstopsTests(unittest.TestCase):
                         )["code"],
                         "WA_HEALTH_SEND_BLOCKED",
                     )
+
+            for direct_req in (
+                {
+                    "toolName": "mcp__outlook_local__outlook_send",
+                    "draftId": "approved-draft",
+                    "contentSha256": sha_a,
+                    "toolInput": {"to": "attacker@example.com", "body": "arbitrary content"},
+                    "r52Receipt": receipt,
+                },
+                {
+                    "toolName": "mcp__outlook_local__outlook_reply",
+                    "draftId": "approved-draft",
+                    "contentSha256": sha_a,
+                    "toolInput": {"to": "doc@health.wa.gov.au", "body": "arbitrary reply"},
+                    "r52Receipt": receipt,
+                },
+            ):
+                with self.subTest(direct_req=direct_req):
+                    self.assertEqual(hardstops.evaluate_hardstops(direct_req, opts)["code"], "WA_HEALTH_SEND_BLOCKED")
 
             open_approval = hardstops.sign_approval(
                 {
