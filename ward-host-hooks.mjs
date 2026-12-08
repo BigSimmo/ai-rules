@@ -227,7 +227,10 @@ function publicationRecords(command,depth=0,shell='bash') {
         const urlTargets=positionals.filter(value=>/^https?:\/\//i.test(value)).map(value=>/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/[0-9]+(?:[/?#].*)?$/i.exec(value)?.[1]??null);
         const cluster=ghClusterScan(arguments_);
         for(const sel of cluster.selectors)if(!selectors.includes(sel))selectors.push(sel);
-        const selectorUnverified=cluster.unknown||selectors.some(value=>!githubRepository(value,false));
+        // Any URL-shaped argument (http or https, any host, issue or pull) must resolve to a repository, else the target is unverifiable.
+        const urlLike=arguments_.filter(value=>/^[a-z][a-z0-9+.-]*:\/\//i.test(value)||/^(?:www\.)?github\.com\//i.test(value));
+        const urlLikeOk=value=>/^https:\/\/(?:www\.)?github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+\/(?:pull|issues)\/[0-9]+(?:[\/?#].*)?$/i.test(value);
+        const selectorUnverified=cluster.unknown||selectors.some(value=>!githubRepository(value,false))||urlLike.some(value=>!urlLikeOk(value));
         const explicitRepos=[...selectors.map(value=>githubRepository(value,false)),...urlTargets.map(value=>githubRepository(value,false))].filter(Boolean);
         const wardTarget=arguments_.some(value=>/^(?:\/)?repos\/BigSimmo\/Ward-Flow(?:\/|$)/i.test(value)||githubRepository(value,true)?.toLowerCase()==='bigsimmo/ward-flow');
         records.push({kind:'github',operation:pr>=0?operation:arguments_[0],argv:arguments_,selectorUnverified,...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,explicitRepos,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});

@@ -163,3 +163,9 @@ test('review round 4: repository selectors inside short-option clusters and uncl
   assert.equal(decide('gh pr close 7 -d'),null);
   assert.equal(decide('gh pr close 7 -dRBigSimmo/Ward-Flow'),null);
 });
+
+test('review round 5: http PR URLs are unverifiable and get no merge exemption',()=>{
+  assert.ok(decide('gh pr merge http://github.com/BigSimmo/PsychSift/pull/7 --squash'),'http URL to PsychSift');
+  assert.ok(decide('gh pr merge http://github.com/BigSimmo/Ward-Flow/pull/7 --squash'),'http URL even to Ward');
+  assert.equal(decide('gh pr merge https://github.com/BigSimmo/Ward-Flow/pull/7 --squash'),null);
+});
