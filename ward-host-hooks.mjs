@@ -225,9 +225,12 @@ function publicationRecords(command,depth=0,shell='bash') {
         const repository=selectors.length===1&&hostQualified?githubRepository(selectors[0]):null;
         // A PR URL can override a --repo selector. Reject conflicting or unparseable URLs.
         const urlTargets=positionals.filter(value=>/^https?:\/\//i.test(value)).map(value=>/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/[0-9]+(?:[/?#].*)?$/i.exec(value)?.[1]??null);
+        const cluster=ghClusterScan(arguments_);
+        for(const sel of cluster.selectors)if(!selectors.includes(sel))selectors.push(sel);
+        const selectorUnverified=cluster.unknown||selectors.some(value=>!githubRepository(value,false));
         const explicitRepos=[...selectors.map(value=>githubRepository(value,false)),...urlTargets.map(value=>githubRepository(value,false))].filter(Boolean);
         const wardTarget=arguments_.some(value=>/^(?:\/)?repos\/BigSimmo\/Ward-Flow(?:\/|$)/i.test(value)||githubRepository(value,true)?.toLowerCase()==='bigsimmo/ward-flow');
-        records.push({kind:'github',operation:pr>=0?operation:arguments_[0],argv:arguments_,...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,explicitRepos,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
+        records.push({kind:'github',operation:pr>=0?operation:arguments_[0],argv:arguments_,selectorUnverified,...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,explicitRepos,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
       }
     }
     if(['bash','sh','powershell','pwsh','cmd'].includes(program)) {
@@ -312,6 +315,56 @@ const WARD_OWN_GH_OPS = {
 const WARD_OWN_API_WRITE = /^(?:issues(?:\/\d+(?:\/(?:comments|labels|assignees|reactions))?)?|issues\/comments\/\d+|pulls\/\d+(?:\/(?:comments|reviews|requested_reviewers|update-branch))?|pulls\/comments\/\d+|labels(?:\/[^/]+)?|milestones(?:\/\d+)?|actions\/runs\/\d+\/(?:rerun|rerun-failed-jobs|cancel)|check-runs(?:\/\d+)?)$/i;
 const WARD_OWN_SUPABASE_FIRST = new Set(['link','db','migration','functions','gen','inspect','test','status']);
 const WARD_OWN_SUPABASE_MCP_DENY = /(?:delete|pause|restore|create)_project|create_branch|merge_branch|delete_branch/i;
+// Round 4 (review, 9 Dec 2026): walk gh short-option clusters per subcommand so a clustered -R (e.g. `gh pr close 7 -dRBigSimmo/PsychSift`)
+// is recognised as a repository selector, and refuse any cluster this table cannot classify.
+const GH_SHORT_FLAGS = {
+  'issue create':{bool:'ew',value:'abFlmpTt'},
+  'issue edit':{bool:'',value:'bFmt'},
+  'issue comment':{bool:'ew',value:'bF'},
+  'issue close':{bool:'',value:'cr'},
+  'issue reopen':{bool:'',value:'c'},
+  'issue lock':{bool:'',value:'r'},
+  'issue unlock':{bool:'',value:''},
+  'issue pin':{bool:'',value:''},
+  'issue unpin':{bool:'',value:''},
+  'pr close':{bool:'d',value:'c'},
+  'pr comment':{bool:'ew',value:'bF'},
+  'pr review':{bool:'acr',value:'bF'},
+  'pr reopen':{bool:'',value:'c'},
+  'pr lock':{bool:'',value:'r'},
+  'pr unlock':{bool:'',value:''},
+  'pr update-branch':{bool:'',value:''},
+  'pr merge':{bool:'dmrs',value:'AbFt'},
+  'label create':{bool:'f',value:'cd'},
+  'label edit':{bool:'',value:'cdn'},
+  'label clone':{bool:'f',value:''},
+  'run rerun':{bool:'d',value:'j'},
+  'run cancel':{bool:'',value:''},
+};
+function ghClusterScan(argv) {
+  const key=`${argv[0]} ${argv[1]}`;
+  const spec=GH_SHORT_FLAGS[key];
+  const selectors=[]; let unknown=!spec;
+  for(let q=2;q<argv.length;q++) {
+    const t=argv[q];
+    if(t==='--')break;
+    if(t==='-R'||t==='--repo'){selectors.push(argv[q+1]??'');q++;continue;}
+    if(t.startsWith('--repo=')){selectors.push(t.slice(7));continue;}
+    if(t.startsWith('--')){continue;}
+    if(!t.startsWith('-')||t==='-')continue;
+    if(!spec){unknown=true;continue;}
+    let j=1, classified=true;
+    while(j<t.length) {
+      const ch=t[j];
+      if(ch==='R'){const attached=t.slice(j+1);selectors.push(attached||(argv[q+1]??''));if(!attached)q++;break;}
+      if(spec.bool.includes(ch)){j++;continue;}
+      if(spec.value.includes(ch)){if(j===t.length-1)q++;break;}
+      classified=false;break;
+    }
+    if(!classified)unknown=true;
+  }
+  return {selectors,unknown};
+}
 function ghApiAssessment(argv) {
   // Fail closed: any option this parser does not positively classify makes the call ineligible for the Ward-own exception.
   const rest=argv.slice(1); let method='', endpoint=null, fields=false, other=false, literal=false;
@@ -469,14 +522,9 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
     // Any URL argument must be a Ward Flow issue/pull URL, and no second-repository selector (--branch-repo, --head-repo ...) is accepted.
     if(argv.some(v=>/^https?:\/\//i.test(v)&&!/^https:\/\/github\.com\/BigSimmo\/Ward-Flow\/(?:issues|pull)\/[0-9]+(?:[\/?#].*)?$/i.test(v)))return false;
     if(argv.some(v=>/^--[a-z-]*repo[a-z-]*(?:=|$)/i.test(v)&&!/^--repo(?:=|$)/i.test(v)))return false;
-    // Every explicit repository selector must itself be positively verified as Ward Flow (case-insensitive host, e.g. GITHUB.COM/...).
-    for(let q=0;q<argv.length;q++){
-      const t=argv[q]; let sel=null;
-      if(t==='-R'||t==='--repo')sel=argv[q+1]??'';
-      else if(t.startsWith('--repo='))sel=t.slice(7);
-      else if(/^-[^-]/.test(t)){const at=t.indexOf('R',1);if(at>0&&/^i*$/.test(t.slice(1,at)))sel=t.slice(at+1)||(argv[q+1]??'');}
-      if(sel!==null&&!/^(?:(?:https:\/\/)?github\.com\/)?BigSimmo\/Ward-Flow$/i.test(sel))return false;
-    }
+    // Every explicit repository selector (including one inside a short-option cluster) must itself be positively verified as Ward Flow; an unclassifiable cluster is refused.
+    const scan=ghClusterScan(argv);
+    if(scan.unknown||scan.selectors.some(sel=>!/^(?:(?:https:\/\/)?github\.com\/)?BigSimmo\/Ward-Flow$/i.test(sel)))return false;
     if(record.explicitRepos?.length)return record.explicitRepos.every(r=>r.toLowerCase()===WARD_OWN_REPO);
     return cwdDirs.every(isWardOwnDir);
   };
@@ -507,13 +555,11 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
       return Boolean(resolved?.ward);
     };
     // An explicit -R/--repo selector that does not normalise to a repository (e.g. an upper-case host) cannot be verified: treat the merge as protected.
-    const unverifiableRepoSelector=merges.some(record=>(record.argv??[]).some((t,q,all)=>{
-      let sel=null;
-      if(t==='-R'||t==='--repo')sel=all[q+1]??'';
-      else if(t.startsWith('--repo='))sel=t.slice(7);
-      else if(/^-[^-]/.test(t)){const at=t.indexOf('R',1);if(at>0&&/^i*$/.test(t.slice(1,at)))sel=t.slice(at+1)||(all[q+1]??'');}
-      return sel!==null&&!githubRepository(sel,false);
-    }));
+    const unverifiableRepoSelector=merges.some(record=>{
+      if(record.selectorUnverified)return true;
+      const scan=ghClusterScan(record.argv??[]);
+      return scan.unknown||scan.selectors.some(sel=>!githubRepository(sel,false));
+    });
     const explicitMergeProtected=unverifiableRepoSelector||(envGhRepo&&repoIsProtected(envGhRepo))
       ||(inlineGhRepo&&repoIsProtected(inlineGhRepo))
       ||merges.some(record=>

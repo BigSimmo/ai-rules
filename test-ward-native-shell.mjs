@@ -153,3 +153,13 @@ test('review round 3: clustered gh api short options and unnormalisable -R selec
   assert.equal(decide('gh issue close 123 -R GITHUB.COM/BigSimmo/Ward-Flow'),null);
   assert.ok(decide('gh pr merge 7 -R GITHUB.COM/BigSimmo/PsychSift'),'merge with unnormalisable selector');
 });
+
+test('review round 4: repository selectors inside short-option clusters and unclassifiable clusters get no Ward-own exception',()=>{
+  assert.ok(decide('gh pr close 7 -dRBigSimmo/PsychSift'),'clustered -dR to PsychSift');
+  assert.ok(decide('gh pr close 7 -dR GITHUB.COM/BigSimmo/PsychSift'),'clustered with host');
+  assert.ok(decide('gh pr merge 7 -dRBigSimmo/PsychSift'),'clustered merge selector');
+  assert.equal(decide('gh issue close 5 -crRBigSimmo/PsychSift'),null,'-c takes a value, so the rest of the cluster is the comment text');
+  assert.ok(decide('gh pr close 7 -zRBigSimmo/Ward-Flow'),'unclassifiable cluster fails closed');
+  assert.equal(decide('gh pr close 7 -d'),null);
+  assert.equal(decide('gh pr close 7 -dRBigSimmo/Ward-Flow'),null);
+});
