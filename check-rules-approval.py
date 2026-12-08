@@ -5,8 +5,9 @@ The `rules-approval` workflow was removed and the `rules-approval` required stat
 are rule text or hard-line guards, and it always exits 0 in CI mode. The signed `rules-decision/pr-<N>-<sha12>` tag
 check below is kept only so old tags can still be verified by hand; it is no longer required.
 
-Amendment 12 itself still stands as written in `global-rules.md`: rule text and hard-line guards in `ai-rules`
-change only with Josh's recorded approval (his own words), and agents never self-merge `ai-rules` rule-text PRs.
+Amendment 12 as relaxed by Josh on 9 Dec 2026 (see `global-rules.md`): agents may merge their own `ai-rules` rule-text PRs
+after checks, a second-agent review and resolved threads. Hard-line guards (hooks, hardstops, the hard-line list) still
+change only with Josh's own words in the acting chat.
 """
 import argparse, fnmatch, os, subprocess, sys, unicodedata
 

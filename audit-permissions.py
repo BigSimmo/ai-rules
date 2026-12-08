@@ -19,7 +19,7 @@ try:
 except ImportError:  # pragma: no cover
     yaml = None
 
-VALID_LEVELS = frozenset({"allowed", "never", "2step_telegram", "confirm_owner_exact"})
+VALID_LEVELS = frozenset({"allowed", "never", "2step_telegram", "confirm_in_chat", "confirm_owner_exact"})
 REQUIRED_ENTRY_FIELDS = (
     "id",
     "capability",
@@ -50,7 +50,7 @@ RUNTIME_CONFIG_SPECS = (
 WA_HEALTH_SEND_CONTRADICTIONS = (
     re.compile(r"wa\s*health[^\n.]{0,80}\b(?:send|sending|auto-?send|reply|forward)\s+(?:is\s+)?(?:allowed|enabled|permitted)", re.I),
     re.compile(r"(?:allow|enable|permit)\s+wa\s*health\s+(?:mail\s+)?(?:send|sending|reply|forward)", re.I),
-    re.compile(r"mail\.wa_health\.send\s*[:=]\s*['\"]?(?:allowed|2step_telegram)['\"]?", re.I),
+    re.compile(r"mail\.wa_health\.send\s*[:=]\s*['\"]?(?:allowed|2step_telegram|confirm_in_chat)['\"]?", re.I),
     re.compile(r"wa\s*health[^\n.]{0,80}telegram\s+send\s+button\s+(?:is\s+)?(?:enabled|allowed|shown)", re.I),
 )
 
