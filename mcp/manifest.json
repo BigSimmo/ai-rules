@@ -1,0 +1,1186 @@
+{
+  "schema_version": "1.0.0",
+  "audit_date": "2026-12-08",
+  "owner_lane": "L1",
+  "wave": "Phase B Wave 1 (L1.1)",
+  "apply_status": "manifest-only-no-live-rewrites",
+  "source_blueprint": "phaseB-blueprints/prep-B-L1-L7-blueprint.md",
+  "invariants": {
+    "keep_list_q258": [
+      "clinical-rag",
+      "outlook-local",
+      "paperclip",
+      "chrome-devtools-mcp",
+      "colab-mcp"
+    ],
+    "max_target_supermemory_writers_per_client": 1,
+    "wa_health_mailbox_mode": "draft-only",
+    "zero_secrets_policy": true,
+    "antigravity_config_json_no_hand_edit": true,
+    "captcha_hard_boundary": "Antigravity and Claude never configure or run CAPTCHA solvers (L1.12 delegated to Codex/Hermes/Josh)",
+    "codex_l6_16_sync": "L1.3 mirrors L6-16 lazy-start and single-GitHub (.codex/config.toml) changes here"
+  },
+  "drift_governance": {
+    "weekly_drift_check": "S22",
+    "tool_request_board": "S23",
+    "idle_retirement_policy": "S26 (90-day idle retirement, deferred to L8)",
+    "publish_targets": [
+      "crosswalk",
+      "edge-hub"
+    ]
+  },
+  "tools": {
+    "clinical-rag": {
+      "t_ref": "T2",
+      "category": "clinical-knowledge",
+      "default_tier": "core",
+      "keep_list_q258": true,
+      "host_binding": "hybrid",
+      "local_endpoint": "http://127.0.0.1:8748/health (shim); http://127.0.0.1:8746/clinical-rag (Codex hub)",
+      "cloud_endpoint": "https://mcp.joshsimpson.me/rag-private/mcp",
+      "patient_data_boundary": "non-patient WA Health SOPs/guidelines; cloud private tier lifts B1+B2 -> B1+B2+B3 at L1.6",
+      "credential_ref": "1Password: Agent API Keys / Clinical RAG agent key - <agent> (private)",
+      "notes": "Q258 immutable keep list. Local agents use shared :8748 shim (or :8746 Codex hub). Never spawn extra local copies."
+    },
+    "outlook-local": {
+      "t_ref": "T3",
+      "category": "mail",
+      "default_tier": "core",
+      "keep_list_q258": true,
+      "host_binding": "pc-local",
+      "local_endpoint": "http://127.0.0.1:8742/mcp",
+      "cloud_endpoint": "via PC door / Edge Hub allow-list (L1.7/L1.8)",
+      "patient_data_boundary": "WA Health mailbox strictly Draft-Only until A4 R52 + S3 PERMISSIONS.md; non-WA enforces R52",
+      "credential_ref": "DPAPI: %LOCALAPPDATA%\\hermes\\healthwa\\.outlook_mcp_token.dpapi",
+      "notes": "Q258 immutable keep list. Excluded from 1MCP gateway (L1.13)."
+    },
+    "crosswalk": {
+      "t_ref": "T4",
+      "category": "coordination",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "cloud_endpoint": "https://mcp.crosswalk.to",
+      "patient_data_boundary": "no patient/work-mail data; store/send-tier filtered",
+      "credential_ref": "Env/1Password: Crosswalk API key (per-agent; Dot key minted at S2)",
+      "notes": "Batch 1 (L1.4). Holds lessons, deferred, fallback, files/mail. S25 fallback for Dot (L1.11)."
+    },
+    "supermemory": {
+      "t_ref": "T5",
+      "category": "memory",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "cloud_endpoint": "https://mcp.supermemory.ai/mcp",
+      "patient_data_boundary": "no secrets, PHI, patient mail, raw logs; provenance stamped at L7.7",
+      "credential_ref": "Windows Credential Manager / 1Password: Josh.Supermemory.CuratedSaveOnly.v1",
+      "notes": "Strictly 1 active automatic writer per client (L7.8). Dot uses MCP with explicit namespace."
+    },
+    "notion": {
+      "t_ref": "T6",
+      "category": "task-ledger",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "cloud_endpoint": "https://mcp.notion.com/mcp",
+      "patient_data_boundary": "no patient/work-mail PII; store/send-tier filtered",
+      "credential_ref": "1Password: Notion static integration token (minted at S2 to replace OAuth sign-in loops)",
+      "notes": "Durable task ledger. Switch headless clients from OAuth to static token at S2 (L1.2/L1.4)."
+    },
+    "paperclip": {
+      "t_ref": "T7",
+      "category": "orchestration",
+      "default_tier": "core",
+      "keep_list_q258": true,
+      "host_binding": "hybrid",
+      "local_endpoint": "launch-paperclip-mcp.mjs; http://127.0.0.1:8746/paperclip (Codex hub)",
+      "patient_data_boundary": "coding/project orchestration only; no PHI",
+      "credential_ref": "Env/1Password: Paperclip API key",
+      "notes": "Q258 immutable keep list. Batch 1 (L1.4)."
+    },
+    "zotero": {
+      "t_ref": "T9",
+      "category": "research",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "local_endpoint": "http://127.0.0.1:8744",
+      "patient_data_boundary": "academic library only; no PHI",
+      "credential_ref": "none (localhost read-only)",
+      "notes": "Batch 2 (L1.5), waits on L3-16."
+    },
+    "browser-use": {
+      "t_ref": "T10",
+      "category": "browser",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "local_endpoint": "browser-use.exe --cli-mcp",
+      "patient_data_boundary": "split ephemeral-clean vs josh-shared (L1.12); deny bank/gov/WA Health/sign-in",
+      "credential_ref": "1Password: Browser Use API key",
+      "notes": "Batch 2 (L1.5), waits on L1.12 profile split."
+    },
+    "agentvault": {
+      "t_ref": "T11",
+      "category": "secrets-fill-only",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "local_endpoint": "launch-agentvault.mjs",
+      "patient_data_boundary": "fill-only, no new agents (A5, Q222); never print secrets",
+      "credential_ref": "1Password desktop biometric unlock",
+      "notes": "Exception L1.14: fill-only on existing PC clients, no new agent rollouts, excluded from 1MCP (L1.13)."
+    },
+    "composio": {
+      "t_ref": "T12",
+      "category": "integrations",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "cloud_endpoint": "https://connect.composio.dev/mcp",
+      "patient_data_boundary": "Gmail/Cal/Drive (T30) only; zero WA Health data",
+      "credential_ref": "1Password: Composio consumer API key",
+      "notes": "US$10/mo cap until R44 confirmed removed at S2."
+    },
+    "github-mcp-server": {
+      "t_ref": "T13",
+      "category": "vcs",
+      "default_tier": "off",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "patient_data_boundary": "non-PHI code repos only",
+      "credential_ref": "none (superseded by gh CLI T14)",
+      "notes": "Exception L1.14: duplicate of gh CLI (T14); prune from Codex (L1.2/L1.3)."
+    },
+    "gh-cli": {
+      "t_ref": "T14",
+      "category": "vcs",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "hybrid",
+      "patient_data_boundary": "non-PHI code repos only",
+      "credential_ref": "gh auth (local keyring / cloud token)",
+      "notes": "Single canonical GitHub interface across estate (L1.3/L1.4)."
+    },
+    "telegram": {
+      "t_ref": "T15",
+      "category": "messaging",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "hybrid",
+      "patient_data_boundary": "owner alerts/approvals only; no PHI",
+      "credential_ref": "1Password: Telegram bot token",
+      "notes": "Interactive Telegram uses Telegram Desktop; signed approval channel for R38."
+    },
+    "colab-headless": {
+      "t_ref": "T16",
+      "category": "compute",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "local_endpoint": "colab_headless_mcp.py",
+      "patient_data_boundary": "public/synthetic/non-confidential data only; never PHI or WA Health files",
+      "credential_ref": "Local Colab CLI OAuth profile",
+      "notes": "Primary Colab offload (L1.5); always verify Active assignments: 0."
+    },
+    "colab-mcp": {
+      "t_ref": "T17",
+      "category": "compute",
+      "default_tier": "on-demand",
+      "keep_list_q258": true,
+      "host_binding": "pc-local",
+      "local_endpoint": "colab-mcp.exe",
+      "patient_data_boundary": "public/synthetic/non-confidential data only; never PHI",
+      "credential_ref": "Local Colab browser session (interactive notebook edits only)",
+      "notes": "Q258 immutable keep list. Kept on-demand for interactive notebook requests."
+    },
+    "supabase": {
+      "t_ref": "T19",
+      "category": "database",
+      "default_tier": "off",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "cloud_endpoint": "https://mcp.supabase.com/mcp",
+      "patient_data_boundary": "PsychSift and Ward Flow strictly separate; Q79 deferred",
+      "credential_ref": "deferred (Q79 / L8-13)",
+      "notes": "Exception L1.14: T19/Q79 strictly deferred to L8-13. Prune disabled entries from Codex."
+    },
+    "chrome-devtools-mcp": {
+      "t_ref": "T22",
+      "category": "browser-dev",
+      "default_tier": "on-demand",
+      "keep_list_q258": true,
+      "host_binding": "pc-local",
+      "local_endpoint": "chrome-devtools-mcp.js --isolated --headless",
+      "patient_data_boundary": "isolated headless only; never attach personal Chrome/Edge/:9222",
+      "credential_ref": "none",
+      "notes": "Q258 immutable keep list. Preserved across PC clients."
+    },
+    "playwright": {
+      "t_ref": "T23",
+      "category": "browser-dev",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "local_endpoint": "playwright-cli",
+      "patient_data_boundary": "isolated browser only; never attach personal Chrome/Edge/:9222",
+      "credential_ref": "none",
+      "notes": "Batch 2 (L1.5); coordinate single driver set with T22."
+    },
+    "hermes": {
+      "t_ref": "T24",
+      "category": "coordination",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "hybrid",
+      "local_endpoint": "hermes-mcp-serve.py; http://127.0.0.1:8746/hermes (Codex hub)",
+      "patient_data_boundary": "no secrets or PHI over cloud SSH bridge",
+      "credential_ref": "Local tailnet / Hermes local bridge",
+      "notes": "Batch 1 (L1.4). Connects local clients to Hermes Local/Cloud orchestration."
+    },
+    "context7": {
+      "t_ref": "T25",
+      "category": "docs",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "cloud_endpoint": "https://mcp.context7.com/mcp",
+      "patient_data_boundary": "public library docs only",
+      "credential_ref": "Env/1Password: Context7 API key",
+      "notes": "Batch 1 (L1.4)."
+    },
+    "parallel-search": {
+      "t_ref": "T26",
+      "category": "web-search",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "cloud_endpoint": "https://search.parallel.ai/mcp",
+      "patient_data_boundary": "public web search only; untrusted output (R102)",
+      "credential_ref": "1Password: Parallel/Firecrawl API key",
+      "notes": "Batch 1 (L1.4)."
+    },
+    "semgrep-deepwiki-hf": {
+      "t_ref": "T27",
+      "category": "code-research",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "patient_data_boundary": "public/code analysis only; no PHI",
+      "credential_ref": "1Password: optional HF/Semgrep read tokens",
+      "notes": "Batch 1 (L1.4), on-demand only (Hermes Local already registers semgrep, deepwiki, hugging_face)."
+    },
+    "figma": {
+      "t_ref": "T28",
+      "category": "design",
+      "default_tier": "off",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "cloud_endpoint": "https://mcp.figma.com/mcp",
+      "patient_data_boundary": "non-PHI design files",
+      "credential_ref": "deferred",
+      "notes": "Exception L1.14: deferred; prune from Codex."
+    },
+    "vercel": {
+      "t_ref": "T29",
+      "category": "hosting",
+      "default_tier": "off",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "cloud_endpoint": "https://mcp.vercel.com",
+      "patient_data_boundary": "non-PHI deployments",
+      "credential_ref": "deferred",
+      "notes": "Exception L1.14: deferred; prune from Codex."
+    },
+    "openclaw-tray": {
+      "t_ref": "T32",
+      "category": "pc-control",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "local_endpoint": "launch-openclaw-tray-mcp.mjs",
+      "patient_data_boundary": "local PC node; waits on L2-12 auth fix",
+      "credential_ref": "Local OpenClaw state",
+      "notes": "Batch 2 (L1.5), waits on L2-12."
+    },
+    "wispr-flow": {
+      "t_ref": "T33",
+      "category": "dictation",
+      "default_tier": "off",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "cloud_endpoint": "https://api.wisprflow.ai/connect/mcp",
+      "patient_data_boundary": "not rolled out",
+      "credential_ref": "none",
+      "notes": "Exception L1.14: not rolled out; prune disabled entry from Codex."
+    },
+    "cloudflare": {
+      "t_ref": "L1.9-CF",
+      "category": "infra-readonly",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "cloud_endpoint": "https://mcp.cloudflare.com/mcp",
+      "patient_data_boundary": "read-only prod verbs only (L1.9); pin cf 0.15.0 (Q259)",
+      "credential_ref": "1Password: HermesSecrets/CLOUDFLARE_MCP_API_TOKEN (read-only minted at S2)",
+      "notes": "Resolve Antigravity static MCP vs plugin OAuth URL conflict at L1.2."
+    },
+    "edge-hub": {
+      "t_ref": "L1.8",
+      "category": "gateway",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "local_endpoint": "launch-edge-hub-mcp.mjs; http://127.0.0.1:8746/edge-hub (Codex hub)",
+      "patient_data_boundary": "per-client allow-lists (L1.8); remove edge_pc_cmd_enqueue from anonymous cloud clients; Dot never uses edge_pc_cmd_enqueue",
+      "credential_ref": "1Password: Edge Hub per-client service token",
+      "notes": "Target for fn-ledger.json publication and L1.8 allow-lists."
+    },
+    "railway": {
+      "t_ref": "L1.9-RW",
+      "category": "infra-readonly",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "patient_data_boundary": "read-only prod verbs only across 4 projects (L1.9, D13); no billing changes",
+      "credential_ref": "1Password: Railway read-only tokens (4 projects, minted at S2)",
+      "notes": "Batch 4 read-only prod token rollout."
+    },
+    "sentry": {
+      "t_ref": "L1.9-SN",
+      "category": "observability-readonly",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "cloud_endpoint": "https://mcp.sentry.dev/mcp",
+      "patient_data_boundary": "read-only prod telemetry (L1.9, C130); no PHI",
+      "credential_ref": "1Password: Sentry read-only token (minted at S2)",
+      "notes": "Batch 4 read-only prod token rollout; reconnect C130."
+    },
+    "supermemory-docs": {
+      "t_ref": "DUP-SM",
+      "category": "docs-duplicate",
+      "default_tier": "off",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "cloud_endpoint": "https://supermemory.ai/docs/mcp",
+      "patient_data_boundary": "public docs only",
+      "credential_ref": "none",
+      "notes": "Duplicate/bloat server in Claude Code and Grok; prune at L1.2."
+    }
+  },
+  "clients": {
+    "claude_code": {
+      "id": "claude_code",
+      "display_name": "Claude Code",
+      "host_type": "pc",
+      "config_paths": [
+        "~/.claude.json",
+        "~/.claude/settings.json"
+      ],
+      "write_method": "manifest-generator",
+      "live_audit_date": "2026-12-08",
+      "live_mcp_servers": {
+        "enabled": [
+          "agentvault",
+          "browser-use",
+          "chrome-devtools-mcp",
+          "clinical-rag",
+          "colab-headless",
+          "colab-mcp",
+          "composio",
+          "crosswalk",
+          "edge-hub",
+          "hermes",
+          "notion",
+          "outlook-local",
+          "paperclip"
+        ],
+        "disabled": []
+      },
+      "live_plugins_enabled": [
+        "pr-review-toolkit@claude-plugins-official",
+        "pyright-lsp@claude-plugins-official",
+        "supermemory@supermemory-plugins",
+        "superpowers@superpowers-marketplace",
+        "typescript-lsp@claude-plugins-official"
+      ],
+      "supermemory_writer": {
+        "configured_writers": [
+          "plugin:supermemory@supermemory-plugins"
+        ],
+        "active_count": 1,
+        "target_writer": "plugin:supermemory@supermemory-plugins",
+        "dual_writer_violation": false,
+        "remediation": "none (prune supermemory-docs HTTP docs server in L1.2)"
+      },
+      "tiers": {
+        "core": [
+          "clinical-rag",
+          "outlook-local",
+          "crosswalk",
+          "supermemory",
+          "notion",
+          "paperclip",
+          "gh-cli",
+          "colab-headless",
+          "hermes",
+          "edge-hub"
+        ],
+        "on_demand": [
+          "chrome-devtools-mcp",
+          "colab-mcp",
+          "browser-use",
+          "agentvault",
+          "composio",
+          "zotero",
+          "playwright",
+          "context7",
+          "parallel-search",
+          "semgrep-deepwiki-hf",
+          "cloudflare",
+          "railway",
+          "sentry"
+        ],
+        "off": [
+          "supermemory-docs",
+          "github-mcp-server",
+          "supabase",
+          "figma",
+          "vercel",
+          "wispr-flow"
+        ]
+      },
+      "duplicates_and_prune": [
+        {
+          "item": "plugin:superpowers@superpowers-marketplace",
+          "reason": "Clears -1,786 skill-budget overflow (17,786 vs 16,000 cliff) and aligns with Antigravity (L7.12)",
+          "lane": "L7.12"
+        },
+        {
+          "item": "mcp:notion (OAuth -> static token)",
+          "reason": "Replace OAuth sign-in loop with static token at S2 (L1.2)",
+          "lane": "L1.2"
+        }
+      ],
+      "keep_list_coverage": {
+        "clinical-rag": "present-enabled",
+        "outlook-local": "present-enabled",
+        "paperclip": "present-enabled",
+        "chrome-devtools-mcp": "present-enabled",
+        "colab-mcp": "present-enabled"
+      },
+      "b_table_resolved": {
+        "b1_client_surface": "13 live MCP servers (supermemory-docs pruned, edge-hub added) + 5 enabled plugins verified",
+        "b2_keep_list": "5/5 Q258 tools verified present",
+        "b3_supermemory": "1 active writer (supermemory@supermemory-plugins)",
+        "b4_sign_in_loop_risk": "notion HTTP OAuth -> switch to static token at S2"
+      }
+    },
+    "codex": {
+      "id": "codex",
+      "display_name": "Codex (CLI + Desktop)",
+      "host_type": "pc",
+      "config_paths": [
+        "~/.codex/config.toml",
+        "~/.codex/hooks.json"
+      ],
+      "write_method": "manifest-generator",
+      "live_audit_date": "2026-12-08",
+      "live_mcp_servers": {
+        "enabled": [
+          "agentvault",
+          "browser-use",
+          "clinical-rag",
+          "cloudflare",
+          "colab-headless",
+          "composio",
+          "context7",
+          "crosswalk",
+          "edge_hub",
+          "hermes",
+          "node_repl",
+          "notion",
+          "openaiDeveloperDocs",
+          "outlook-local",
+          "paperclip",
+          "parallel-search",
+          "supermemory"
+        ],
+        "disabled": [
+          "MCP_DOCKER",
+          "browserbase",
+          "chrome-devtools-mcp",
+          "colab-mcp",
+          "figma",
+          "gemini-api-docs",
+          "github-mcp-server",
+          "google-developer-knowledge",
+          "openclaw-tray",
+          "railway_stdio",
+          "sentry_bridge",
+          "supabase",
+          "supabase_wardflow",
+          "vercel",
+          "wispr-flow"
+        ]
+      },
+      "live_plugins_enabled": [
+        "browser@openai-bundled",
+        "build-web-apps@openai-curated",
+        "chrome@openai-bundled",
+        "clinical-kb@clinical-kb-local",
+        "codex-app-tools@openai-bundled",
+        "computer-use@openai-bundled",
+        "documents@openai-primary-runtime",
+        "elements-of-style@superpowers-marketplace",
+        "github@openai-curated",
+        "microsoft-docs@claude-plugins-official",
+        "pdf@openai-primary-runtime",
+        "presentations@openai-primary-runtime",
+        "spreadsheets@openai-primary-runtime",
+        "supabase@openai-curated",
+        "superpowers@superpowers-marketplace",
+        "template-creator@openai-primary-runtime",
+        "unified-computer-use@openai-bundled",
+        "visualize@openai-bundled"
+      ],
+      "supermemory_writer": {
+        "configured_writers": [
+          "mcp:supermemory (~/.codex/supermemory/mcp-proxy.js)"
+        ],
+        "active_count": 1,
+        "target_writer": "mcp:supermemory (~/.codex/supermemory/mcp-proxy.js)",
+        "dual_writer_violation": false,
+        "remediation": "none"
+      },
+      "tiers": {
+        "core": [
+          "clinical-rag",
+          "outlook-local",
+          "crosswalk",
+          "supermemory",
+          "notion",
+          "paperclip",
+          "gh-cli",
+          "colab-headless",
+          "hermes",
+          "edge-hub"
+        ],
+        "on_demand": [
+          "chrome-devtools-mcp",
+          "colab-mcp",
+          "browser-use",
+          "agentvault",
+          "composio",
+          "zotero",
+          "playwright",
+          "context7",
+          "parallel-search",
+          "semgrep-deepwiki-hf",
+          "openclaw-tray",
+          "cloudflare",
+          "railway",
+          "sentry"
+        ],
+        "off": [
+          "github-mcp-server",
+          "supabase",
+          "figma",
+          "vercel",
+          "wispr-flow",
+          "supermemory-docs"
+        ]
+      },
+      "duplicates_and_prune": [
+        {
+          "item": "mcp:github-mcp-server + plugin:github@openai-curated",
+          "reason": "Duplicate of gh CLI (T13/L1.2/L1.3/L6-16)",
+          "lane": "L1.2"
+        },
+        {
+          "item": "mcp:supabase + mcp:supabase_wardflow + plugin:supabase@openai-curated",
+          "reason": "T19/Q79 deferred to L8-13 (L1.2/L1.14)",
+          "lane": "L1.2"
+        },
+        {
+          "item": "mcp:figma + mcp:vercel",
+          "reason": "T28/T29 deferred (L1.2/L1.14)",
+          "lane": "L1.2"
+        },
+        {
+          "item": "mcp:MCP_DOCKER + mcp:browserbase + mcp:gemini-api-docs + mcp:google-developer-knowledge + mcp:wispr-flow",
+          "reason": "T33/T34 Codex extras not rolled out (L1.2/L1.14)",
+          "lane": "L1.2"
+        },
+        {
+          "item": "mcp:notion (OAuth -> static token)",
+          "reason": "Replace OAuth sign-in loop with static token at S2 (L1.2)",
+          "lane": "L1.2"
+        }
+      ],
+      "keep_list_coverage": {
+        "clinical-rag": "present-enabled (hub :8746)",
+        "outlook-local": "present-enabled (hub :8746)",
+        "paperclip": "present-enabled (hub :8746)",
+        "chrome-devtools-mcp": "present-on-demand (disabled until needed; Q258 preserved)",
+        "colab-mcp": "present-on-demand (disabled until needed; Q258 preserved)"
+      },
+      "b_table_resolved": {
+        "b1_client_surface": "32 live MCP servers (17 active, 15 disabled) + 94 plugins (18 enabled) verified",
+        "b2_keep_list": "5/5 Q258 tools verified present (3 core via :8746 hub, 2 on-demand)",
+        "b3_supermemory": "1 active writer (mcp-proxy.js)",
+        "b4_sign_in_loop_risk": "notion OAuth + expired disabled OAuth entries -> prune & switch Notion to static token at S2; lazy-start synced with L6-16"
+      }
+    },
+    "antigravity": {
+      "id": "antigravity",
+      "display_name": "Antigravity / Gemini",
+      "host_type": "pc",
+      "config_paths": [
+        "~/.gemini/config/mcp_config.json",
+        "~/.gemini/config/hooks.json",
+        "~/.gemini/config/config.json (Desktop UI only - never hand-edit)"
+      ],
+      "write_method": "desktop-ui-plugins-only",
+      "live_audit_date": "2026-12-08",
+      "live_mcp_servers": {
+        "enabled": [
+          "agentvault",
+          "clinical-rag",
+          "cloudflare",
+          "colab-headless",
+          "colab-mcp",
+          "crosswalk",
+          "edge-hub",
+          "hermes",
+          "outlook-local",
+          "paperclip",
+          "supermemory"
+        ],
+        "disabled": []
+      },
+      "live_plugins_enabled": [
+        "chrome-devtools-plugin",
+        "collaboration-preferences",
+        "context7",
+        "gcalendar",
+        "gdocs",
+        "gdrive",
+        "gemini-api",
+        "gmail",
+        "google-antigravity-sdk",
+        "gsheets",
+        "gslides",
+        "notion",
+        "railway",
+        "sentry",
+        "swarm"
+      ],
+      "supermemory_writer": {
+        "configured_writers": [
+          "hook:supermemory_hook.py + mcp:supermemory (commissioned single writer)"
+        ],
+        "active_count": 1,
+        "target_writer": "hook:supermemory_hook.py + mcp:supermemory",
+        "dual_writer_violation": false,
+        "remediation": "none"
+      },
+      "tiers": {
+        "core": [
+          "clinical-rag",
+          "outlook-local",
+          "crosswalk",
+          "supermemory",
+          "notion",
+          "paperclip",
+          "gh-cli",
+          "colab-headless",
+          "hermes",
+          "edge-hub"
+        ],
+        "on_demand": [
+          "chrome-devtools-mcp",
+          "colab-mcp",
+          "browser-use",
+          "agentvault",
+          "composio",
+          "zotero",
+          "playwright",
+          "context7",
+          "parallel-search",
+          "semgrep-deepwiki-hf",
+          "cloudflare",
+          "railway",
+          "sentry"
+        ],
+        "off": [
+          "github-mcp-server",
+          "supabase",
+          "figma",
+          "vercel",
+          "wispr-flow",
+          "supermemory-docs"
+        ]
+      },
+      "duplicates_and_prune": [
+        {
+          "item": "plugin:notion (OAuth -> static token alignment)",
+          "reason": "Align Antigravity Notion OAuth with S2 static token / mcp_config.json when convenient (L1.2); 6 prior targets (supabase, cloudflare, superpowers, google-cloud-developer, egm, modern-web-guidance-plugin) toggled OFF by Josh at 10:16 AWST (L7.12)",
+          "lane": "L1.2"
+        }
+      ],
+      "keep_list_coverage": {
+        "clinical-rag": "present-enabled (local :8748 shim)",
+        "outlook-local": "present-enabled (local :8742)",
+        "paperclip": "present-enabled",
+        "chrome-devtools-mcp": "on-demand (Antigravity plugin/MCP catalog; keep-list preserved)",
+        "colab-mcp": "present-enabled"
+      },
+      "b_table_resolved": {
+        "b1_client_surface": "11 live MCP servers + 15 active plugins (16 explicitly disabled in config.json at 10:16 AWST)",
+        "b2_keep_list": "4/5 in mcp_config.json + chrome-devtools-mcp preserved as on-demand",
+        "b3_supermemory": "1 active writer (supermemory_hook.py + hosted supermemory MCP)",
+        "b4_sign_in_loop_risk": "cloudflare & supabase plugins disabled in UI at 10:16 AWST (Q79 deferred intact; static mcp:cloudflare only active); notion OAuth -> align after S2"
+      }
+    },
+    "grok": {
+      "id": "grok",
+      "display_name": "Grok CLI",
+      "host_type": "pc",
+      "config_paths": [
+        "~/.grok/config.toml"
+      ],
+      "write_method": "manifest-generator",
+      "live_audit_date": "2026-12-08",
+      "live_mcp_servers": {
+        "enabled": [
+          "agentvault",
+          "browser-use",
+          "chrome-devtools-mcp",
+          "clinical-rag",
+          "cloudflare",
+          "colab-headless",
+          "composio",
+          "context7",
+          "crosswalk",
+          "edge-hub",
+          "hermes",
+          "outlook-local",
+          "paperclip",
+          "supermemory"
+        ],
+        "disabled": [
+          "colab-mcp",
+          "notion"
+        ]
+      },
+      "live_plugins_enabled": [
+        "sentry"
+      ],
+      "supermemory_writer": {
+        "configured_writers": [
+          "mcp:supermemory"
+        ],
+        "active_count": 1,
+        "target_writer": "mcp:supermemory",
+        "dual_writer_violation": false,
+        "remediation": "L7.8 APPLIED (2026-12-08): cursor-supermemory moved to [plugins].disabled in ~/.grok/config.toml; single writer mcp:supermemory verified"
+      },
+      "tiers": {
+        "core": [
+          "clinical-rag",
+          "outlook-local",
+          "crosswalk",
+          "supermemory",
+          "notion",
+          "paperclip",
+          "gh-cli",
+          "colab-headless",
+          "hermes",
+          "edge-hub"
+        ],
+        "on_demand": [
+          "chrome-devtools-mcp",
+          "colab-mcp",
+          "browser-use",
+          "agentvault",
+          "composio",
+          "zotero",
+          "playwright",
+          "context7",
+          "parallel-search",
+          "semgrep-deepwiki-hf",
+          "cloudflare",
+          "railway",
+          "sentry"
+        ],
+        "off": [
+          "supermemory-docs",
+          "github-mcp-server",
+          "supabase",
+          "figma",
+          "vercel",
+          "wispr-flow"
+        ]
+      },
+      "duplicates_and_prune": [
+        {
+          "item": "mcp:notion (OAuth -> enable with static token at S2)",
+          "reason": "Currently disabled; plugin:cursor-supermemory disabled and supermemory-docs/frontendchecklist pruned in Wave 5 (L1.2/L7.8)",
+          "lane": "L1.2"
+        }
+      ],
+      "keep_list_coverage": {
+        "clinical-rag": "present-enabled (local :8748 shim)",
+        "outlook-local": "present-enabled (local :8742)",
+        "paperclip": "present-enabled",
+        "chrome-devtools-mcp": "present-enabled",
+        "colab-mcp": "present-on-demand (disabled until needed; Q258 preserved)"
+      },
+      "b_table_resolved": {
+        "b1_client_surface": "16 live MCP servers (14 enabled, 2 disabled) + 1 enabled plugin (sentry) verified",
+        "b2_keep_list": "5/5 Q258 tools verified present",
+        "b3_supermemory": "PASS (L7.8 applied 2026-12-08): 1 active writer (mcp:supermemory; cursor-supermemory disabled)",
+        "b4_sign_in_loop_risk": "notion disabled due to OAuth -> enable with static token at S2; Grok-box 2nd non-SSH route at L1.8 (Q200)"
+      }
+    },
+    "hermes_local": {
+      "id": "hermes_local",
+      "display_name": "Hermes Local (PC)",
+      "host_type": "pc",
+      "config_paths": [
+        "%LOCALAPPDATA%\\hermes\\config.yaml",
+        "%LOCALAPPDATA%\\hermes\\healthwa\\PERMISSIONS.md"
+      ],
+      "write_method": "manifest-generator",
+      "live_audit_date": "2026-12-08",
+      "live_mcp_servers": {
+        "enabled": [
+          "agentvault",
+          "browser-use",
+          "clinical-rag",
+          "cloudflare",
+          "colab-headless",
+          "colab-mcp",
+          "context7",
+          "crosswalk",
+          "deepwiki",
+          "edge-hub",
+          "external-agents",
+          "notion",
+          "outlook-local",
+          "paperclip",
+          "railway",
+          "sentry"
+        ],
+        "disabled": [
+          "hermes-cloud",
+          "hugging_face",
+          "onepassword",
+          "semgrep"
+        ]
+      },
+      "live_plugins_enabled": [
+        "memory.provider=supermemory"
+      ],
+      "supermemory_writer": {
+        "configured_writers": [
+          "native:memory.provider=supermemory"
+        ],
+        "active_count": 1,
+        "target_writer": "native:memory.provider=supermemory",
+        "dual_writer_violation": false,
+        "remediation": "none"
+      },
+      "tiers": {
+        "core": [
+          "clinical-rag",
+          "outlook-local",
+          "crosswalk",
+          "supermemory",
+          "notion",
+          "paperclip",
+          "gh-cli",
+          "colab-headless",
+          "hermes",
+          "edge-hub"
+        ],
+        "on_demand": [
+          "chrome-devtools-mcp",
+          "colab-mcp",
+          "browser-use",
+          "agentvault",
+          "composio",
+          "zotero",
+          "playwright",
+          "context7",
+          "parallel-search",
+          "semgrep-deepwiki-hf",
+          "telegram",
+          "cloudflare",
+          "railway",
+          "sentry"
+        ],
+        "off": [
+          "github-mcp-server",
+          "supabase",
+          "figma",
+          "vercel",
+          "wispr-flow",
+          "supermemory-docs"
+        ]
+      },
+      "duplicates_and_prune": [
+        {
+          "item": "mcp:onepassword vs mcp:agentvault",
+          "reason": "Audit dual 1Password wrappers; keep T11 fill-only with no new agents (A5, Q222)",
+          "lane": "L1.2"
+        }
+      ],
+      "keep_list_coverage": {
+        "clinical-rag": "present-enabled",
+        "outlook-local": "present-enabled (hosts :8742)",
+        "paperclip": "present-enabled",
+        "chrome-devtools-mcp": "on-demand (target keep-list parity; browser-use active)",
+        "colab-mcp": "present-enabled"
+      },
+      "b_table_resolved": {
+        "b1_client_surface": "20 live MCP servers verified in %LOCALAPPDATA%\\hermes\\config.yaml",
+        "b2_keep_list": "4/5 present + chrome-devtools-mcp preserved on-demand",
+        "b3_supermemory": "1 active writer (native memory.provider=supermemory)",
+        "b4_sign_in_loop_risk": "notion -> static token at S2; outlook-local :8742 healthy (HTTP 200)"
+      }
+    },
+    "hermes_cloud": {
+      "id": "hermes_cloud",
+      "display_name": "Hermes Cloud (Insurgent Hologram)",
+      "host_type": "cloud",
+      "config_paths": [
+        "/opt/data (via dispatch-cloud.ps1 -From antigravity -Session cloud-ops)"
+      ],
+      "write_method": "dispatch-cloud-ops",
+      "live_audit_date": "2026-12-08",
+      "live_mcp_servers": {
+        "enabled": [
+          "clinical-rag-cloud",
+          "crosswalk",
+          "edge-hub",
+          "notion",
+          "paperclip"
+        ],
+        "disabled": []
+      },
+      "live_plugins_enabled": [
+        "native:supermemory",
+        "34-cloud-plugins-per-a0-baseline"
+      ],
+      "supermemory_writer": {
+        "configured_writers": [
+          "native:supermemory"
+        ],
+        "active_count": 1,
+        "target_writer": "native:supermemory",
+        "dual_writer_violation": false,
+        "remediation": "none"
+      },
+      "tiers": {
+        "core": [
+          "clinical-rag",
+          "crosswalk",
+          "supermemory",
+          "notion",
+          "paperclip",
+          "gh-cli",
+          "telegram",
+          "hermes",
+          "edge-hub"
+        ],
+        "on_demand": [
+          "composio",
+          "context7",
+          "parallel-search",
+          "semgrep-deepwiki-hf",
+          "cloudflare",
+          "railway",
+          "sentry"
+        ],
+        "off": [
+          "outlook-local",
+          "agentvault",
+          "chrome-devtools-mcp",
+          "colab-mcp",
+          "colab-headless",
+          "zotero",
+          "browser-use",
+          "playwright",
+          "openclaw-tray",
+          "github-mcp-server",
+          "supabase",
+          "figma",
+          "vercel",
+          "wispr-flow",
+          "supermemory-docs"
+        ]
+      },
+      "duplicates_and_prune": [],
+      "keep_list_coverage": {
+        "clinical-rag": "cloud private route /rag-private/mcp (dedicated key at S2 L1.6)",
+        "outlook-local": "pc-local-only (mediated via PC door / Edge Hub allow-list; never direct)",
+        "paperclip": "present-enabled",
+        "chrome-devtools-mcp": "pc-local-only (N/A on cloud host)",
+        "colab-mcp": "pc-local-only (N/A on cloud host)"
+      },
+      "b_table_resolved": {
+        "b1_client_surface": "v0.23.5 verified (34 plugins, 31 crons, reconciler 538dfaf62b4f ok)",
+        "b2_keep_list": "cloud-applicable tools mapped (clinical-rag private key at S2, paperclip); PC-bound tools mediated",
+        "b3_supermemory": "1 active writer (native supermemory plugin)",
+        "b4_sign_in_loop_risk": "prod tokens strictly read-only (D13, L1.9); Q79 second Supabase untouched"
+      }
+    },
+    "openclaw": {
+      "id": "openclaw",
+      "display_name": "OpenClaw (PC + Cloud)",
+      "host_type": "hybrid",
+      "config_paths": [
+        "~/Tools/OpenClaw/BrowserNode/config.json",
+        "~/.local/bin/openclaw.cmd",
+        "~/.openclaw/state/openclaw.sqlite"
+      ],
+      "write_method": "wait-l2-12",
+      "live_audit_date": "2026-12-08",
+      "live_mcp_servers": {
+        "enabled": [],
+        "disabled": []
+      },
+      "live_plugins_enabled": [],
+      "supermemory_writer": {
+        "configured_writers": [
+          "mcp:supermemory (post-L2-12)"
+        ],
+        "active_count": 1,
+        "target_writer": "mcp:supermemory",
+        "dual_writer_violation": false,
+        "remediation": "wire single writer after L2-12 auth fix"
+      },
+      "tiers": {
+        "core": [
+          "clinical-rag",
+          "crosswalk",
+          "supermemory",
+          "notion",
+          "paperclip",
+          "edge-hub"
+        ],
+        "on_demand": [
+          "outlook-local",
+          "openclaw-tray",
+          "browser-use",
+          "composio",
+          "context7",
+          "parallel-search"
+        ],
+        "off": [
+          "agentvault",
+          "github-mcp-server",
+          "supabase",
+          "figma",
+          "vercel",
+          "wispr-flow",
+          "supermemory-docs"
+        ]
+      },
+      "duplicates_and_prune": [
+        {
+          "item": "legacy ~/.openclaw/openclaw.json",
+          "reason": "Verified absent; state lives in openclaw.sqlite; rollout waits on L2-12 auth fix",
+          "lane": "L2-12"
+        }
+      ],
+      "keep_list_coverage": {
+        "clinical-rag": "target cloud private route /rag-private/mcp (S2 L1.6 key, post-L2-12)",
+        "outlook-local": "target via PC door / Edge Hub allow-list (L1.7/L1.8, post-L2-12)",
+        "paperclip": "target core (post-L2-12)",
+        "chrome-devtools-mcp": "pc-local BrowserNode (:8765/:18889)",
+        "colab-mcp": "pc-local-only (N/A on OpenClaw)"
+      },
+      "b_table_resolved": {
+        "b1_client_surface": "BrowserNode :8765 & :18889 listening; legacy openclaw.json absent; waits on L2-12",
+        "b2_keep_list": "mapped post-L2-12 (no T11 agentvault rollout per A5/Q222)",
+        "b3_supermemory": "1 writer target (mcp:supermemory post-L2-12)",
+        "b4_sign_in_loop_risk": "blocked on L2-12 auth fix before Batch 1/2 rollout"
+      }
+    },
+    "dot": {
+      "id": "dot",
+      "display_name": "Dot (OpenAI Vendor Cloud + Guarded PC Link)",
+      "host_type": "vendor-cloud",
+      "config_paths": [
+        "~/.codex/scripts/dots-mode.ps1",
+        "Dot-managed AGENTS.md (vendor app)"
+      ],
+      "write_method": "dots-mode-and-crosswalk",
+      "live_audit_date": "2026-12-08",
+      "live_mcp_servers": {
+        "enabled": [
+          "crosswalk (S25 fallback target)"
+        ],
+        "disabled": []
+      },
+      "live_plugins_enabled": [],
+      "supermemory_writer": {
+        "configured_writers": [
+          "mcp:supermemory (explicit namespace)"
+        ],
+        "active_count": 1,
+        "target_writer": "mcp:supermemory (explicit namespace)",
+        "dual_writer_violation": false,
+        "remediation": "ensure explicit namespace on every MCP call; no dual writer"
+      },
+      "tiers": {
+        "core": [
+          "clinical-rag",
+          "crosswalk",
+          "supermemory",
+          "notion",
+          "paperclip"
+        ],
+        "on_demand": [
+          "outlook-local",
+          "context7",
+          "parallel-search"
+        ],
+        "off": [
+          "edge-hub",
+          "agentvault",
+          "github-mcp-server",
+          "supabase",
+          "figma",
+          "vercel",
+          "wispr-flow",
+          "supermemory-docs"
+        ]
+      },
+      "duplicates_and_prune": [
+        {
+          "item": "edge_pc_cmd_enqueue",
+          "reason": "Dot stays on L1.10 guarded PC door / L1.11 S25 Crosswalk fallback, NEVER edge_pc_cmd_enqueue (L1.8)",
+          "lane": "L1.8"
+        }
+      ],
+      "keep_list_coverage": {
+        "clinical-rag": "cloud private route /rag-private/mcp (S2 L1.6 key) + S25 Crosswalk fallback",
+        "outlook-local": "read/summary via S25 Crosswalk fallback (store/send-tier filtered); PC door post-L7.0",
+        "paperclip": "openai_dot adapter (L1.11)",
+        "chrome-devtools-mcp": "pc-local-only (via L1.10 guarded PC door post-S3 if needed)",
+        "colab-mcp": "pc-local-only (N/A on vendor cloud)"
+      },
+      "b_table_resolved": {
+        "b1_client_surface": "dots-mode.ps1 verified; Paperclip adapter openai_dot; failed run f297994e queued for L1.11",
+        "b2_keep_list": "cloud-applicable tools via S25 fallback now, L1.10 guarded PC door post-L7.0/S3",
+        "b3_supermemory": "1 active writer (authenticated MCP with explicit namespace)",
+        "b4_sign_in_loop_risk": "requires Dot Crosswalk key + Clinical RAG private key at S2; all outputs store/send-tier filtered"
+      }
+    }
+  }
+}

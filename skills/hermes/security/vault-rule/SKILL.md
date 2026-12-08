@@ -8,6 +8,10 @@ metadata:
     related_skills: [browser-login, browser-fallback, hermes-browser-operations]
 ---
 
+<!-- PHONE-LOGIN-LINKS BEGIN -->
+> **Phone links (Josh, 2026-12-07):** Tailscale links do not load on Josh's phone. For any page or login on his PC sent to his phone, run `phonelink "http://localhost:PORT/"` and send `https://browser.joshsimpson.me/p/PORT/` (Cloudflare Access). Never send *.ts.net links to his phone; this overrides any Tailscale route mentioned above.
+<!-- PHONE-LOGIN-LINKS END -->
+
 # Vault rule
 
 Agents may fill and submit username-and-password sign-in forms with login items from any 1Password vault **without seeing the value** (Josh's decision, 7 Dec 2026), and never read, print, log, or accept raw secrets or passwords in chat. Values only ever travel into a browser field or a child process's environment; no tool returns them to the model. Passkeys, one-time/2FA codes, cards and payments, sensitive-site logins (WA Health, banks, government, webmail, 1Password), SSO prompts and OAuth/consent grants stay Josh's. Vaults are read-only to agents.
