@@ -176,6 +176,8 @@ test('L1.15 prod open window: all 6 synthetic cases (a)-(f)', () => {
       scope: 'prod_open',
       timestamp: '2026-12-08T01:00:00Z',
       nonce: 'open-1',
+      prod_scopes: ['railway'],
+      max_duration_ms: 5 * 60_000,
     }, SECRET);
     assert.equal(
       openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: { ANTIGRAVITY_AGENT: '1' }, now: BASE_NOW }).code,
@@ -271,6 +273,8 @@ test('checkProdWriteWindow fails closed when audit log write fails', () => {
       scope: 'prod_open',
       timestamp: '2026-12-08T01:00:00Z',
       nonce: 'open-log-fail',
+      prod_scopes: ['railway'],
+      max_duration_ms: 5 * 60_000,
     }, SECRET);
     assert.equal(
       openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes: ['railway'], approval: openApproval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: cleanEnv, now: BASE_NOW }).ok,
@@ -292,6 +296,104 @@ test('checkProdWriteWindow fails closed when audit log write fails', () => {
     });
     assert.equal(res.allowed, false);
     assert.equal(res.code, 'PROD_AUDIT_LOG_WRITE_FAILED');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex P1 (PR #226): approval expiry is part of the signed payload', () => {
+  const approval = signApproval({
+    channel: 'telegram_josh',
+    sender_id: JOSH_TG,
+    scope: 'rule_edit',
+    timestamp: '2026-12-08T01:00:00Z',
+    nonce: 'exp-1',
+    expires_at: '2026-12-08T01:30:00Z',
+  }, SECRET);
+  const opts = { secretKey: SECRET, joshTelegramId: JOSH_TG, requiredScope: 'rule_edit' };
+  assert.equal(verifyApproval(approval, { ...opts, now: BASE_NOW }).ok, true);
+  assert.equal(verifyApproval(approval, { ...opts, now: BASE_NOW + 3_600_000 }).reason, 'approval_expired');
+  // Stripping the expiry, or pushing it into the future, must break the signature.
+  const { expires_at: _drop, ...stripped } = approval;
+  assert.equal(verifyApproval(stripped, { ...opts, now: BASE_NOW + 3_600_000 }).reason, 'approval_signature_invalid');
+  assert.equal(
+    verifyApproval({ ...approval, expires_at: '2027-12-08T01:30:00Z' }, { ...opts, now: BASE_NOW + 3_600_000 }).reason,
+    'approval_signature_invalid',
+  );
+});
+
+test('Codex P1 (PR #226): R52 approval is bound to the actual draft and content hash', () => {
+  const shaA = 'a'.repeat(64);
+  const shaB = 'b'.repeat(64);
+  const opts = { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+  const approval = signApproval({
+    channel: 'telegram_josh',
+    sender_id: JOSH_TG,
+    scope: 'wa_health_send',
+    timestamp: '2026-12-08T01:00:00Z',
+    nonce: 'r52-1',
+    draft_id: 'draft-111',
+    content_sha256: shaA,
+  }, SECRET);
+  const send = (draftId, sha, receipt) => evaluateHardstops({
+    toolName: 'outlook_send_draft',
+    toolInput: { draft_id: draftId, expected_sha256: sha, to: 'someone@health.wa.gov.au' },
+    r52Receipt: receipt,
+  }, opts);
+  const good = { draft_id: 'draft-111', sha256: shaA, approval };
+  assert.equal(send('draft-111', shaA, good).allowed, true);
+  // Different draft, same receipt/approval.
+  assert.equal(send('draft-222', shaA, good).code, 'WA_HEALTH_SEND_BLOCKED');
+  // Different content hash on the request.
+  assert.equal(send('draft-111', shaB, good).code, 'WA_HEALTH_SEND_BLOCKED');
+  // Receipt claims a different draft/hash than the one Josh signed for.
+  assert.equal(send('draft-222', shaB, { draft_id: 'draft-222', sha256: shaB, approval }).code, 'WA_HEALTH_SEND_BLOCKED');
+  // Receipt fields rewritten after signing do not rescue a mismatched approval; tampered approval breaks the signature.
+  assert.equal(send('draft-222', shaA, { draft_id: 'draft-222', sha256: shaA, approval: { ...approval, draft_id: 'draft-222' } }).code, 'WA_HEALTH_SEND_BLOCKED');
+  // Approval with no bound draft/hash is not enough.
+  const unbound = signApproval({
+    channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'wa_health_send', timestamp: '2026-12-08T01:00:00Z', nonce: 'r52-2',
+  }, SECRET);
+  assert.equal(send('draft-111', shaA, { draft_id: 'draft-111', sha256: shaA, approval: unbound }).code, 'WA_HEALTH_SEND_BLOCKED');
+  // Request without a draft id or hash fails closed.
+  assert.equal(evaluateHardstops({ toolName: 'outlook_send_draft', toolInput: { to: 'x@health.wa.gov.au' }, r52Receipt: good }, opts).code, 'WA_HEALTH_SEND_BLOCKED');
+});
+
+test('Codex P1 (PR #226): prod open scopes and duration are bound to the signed approval', () => {
+  const dir = makeTmpDir();
+  try {
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const approval = signApproval({
+      channel: 'telegram_josh',
+      sender_id: JOSH_TG,
+      scope: 'prod_open',
+      timestamp: '2026-12-08T01:00:00Z',
+      nonce: 'bind-1',
+      prod_scopes: ['railway'],
+      max_duration_ms: 5 * 60_000,
+    }, SECRET);
+    const base = { windowPath, approval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW };
+    // Other target, wider duration, or extra target are all refused.
+    assert.equal(openProdWindow({ ...base, durationMs: 5 * 60_000, scopes: ['cloudflare'] }).code, 'PROD_OPEN_APPROVAL_INVALID');
+    assert.equal(openProdWindow({ ...base, durationMs: 24 * 3_600_000, scopes: ['railway'] }).code, 'PROD_OPEN_APPROVAL_INVALID');
+    assert.equal(openProdWindow({ ...base, durationMs: 5 * 60_000, scopes: ['railway', 'cloudflare'] }).code, 'PROD_OPEN_APPROVAL_INVALID');
+    // Editing the approved fields breaks the signature.
+    assert.equal(
+      openProdWindow({ ...base, approval: { ...approval, prod_scopes: ['cloudflare'] }, durationMs: 5 * 60_000, scopes: ['cloudflare'] }).code,
+      'PROD_OPEN_APPROVAL_INVALID',
+    );
+    assert.equal(
+      openProdWindow({ ...base, approval: { ...approval, max_duration_ms: 24 * 3_600_000 }, durationMs: 24 * 3_600_000, scopes: ['railway'] }).code,
+      'PROD_OPEN_APPROVAL_INVALID',
+    );
+    // An approval with no bound targets or duration cannot open a window.
+    const unbound = signApproval({
+      channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'prod_open', timestamp: '2026-12-08T01:00:00Z', nonce: 'bind-2',
+    }, SECRET);
+    assert.equal(openProdWindow({ ...base, approval: unbound, durationMs: 60_000, scopes: ['railway'] }).code, 'PROD_OPEN_APPROVAL_INVALID');
+    // Exactly what Josh approved (or less) still opens.
+    assert.equal(openProdWindow({ ...base, durationMs: 5 * 60_000, scopes: ['railway'] }).ok, true);
+    assert.equal(openProdWindow({ ...base, durationMs: 60_000, scopes: ['Railway'] }).ok, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

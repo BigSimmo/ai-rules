@@ -142,18 +142,52 @@ def _hmac_hex(secret_key: str, payload: str) -> str:
     return hmac.new(str(secret_key).encode("utf-8"), str(payload).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+def _split_scope_list(value) -> list[str]:
+    raw = value if isinstance(value, (list, tuple)) else re.split(r"[,\s]+", str(value if value is not None else ""))
+    return sorted({str(s).strip() for s in raw if str(s).strip()})
+
+
+def _normalized_bound_scopes(value) -> list[str]:
+    return sorted({s.lower() for s in _split_scope_list(value)})
+
+
+def _bound_duration_ms(value) -> str:
+    if value is None or value == "":
+        return ""
+    if isinstance(value, bool):
+        return "invalid"
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return "invalid"
+    if n != n or n in (float("inf"), float("-inf")):
+        return "invalid"
+    return str(int(n))
+
+
 def canonical_approval_payload(record: dict) -> str:
+    """Canonical signed payload (v2).
+
+    Authenticates every field the verifier later trusts: expiry, the approved R52
+    draft ID and content hash, and the approved prod-open targets and maximum
+    duration (Codex P1 review, PR #226). Mirrors hardstops.mjs byte for byte.
+    """
     relayed = bool(record.get("relayed"))
     return "|".join([
-        "v1",
+        "v2",
         str(record.get("channel") or ""),
         str(record.get("sender_id") or ""),
-        str(record.get("scope") or ""),
+        ",".join(_split_scope_list(record.get("scope"))),
         str(record.get("timestamp") or ""),
         str(record.get("nonce") or ""),
+        str(record.get("expires_at") or ""),
         "relayed" if relayed else "direct",
         _sha256_hex(str(record.get("verbatim_quote") or "")) if relayed else "",
         str(record.get("source") or "") if relayed else "",
+        str(record.get("draft_id") or ""),
+        str(record.get("content_sha256") or "").lower(),
+        ",".join(_normalized_bound_scopes(record.get("prod_scopes"))),
+        _bound_duration_ms(record.get("max_duration_ms")),
     ])
 
 
@@ -171,6 +205,10 @@ def verify_approval(
     secret_key: str | None,
     josh_telegram_id: str | int | None,
     required_scope: str | None = None,
+    required_draft_id: str | None = None,
+    required_content_sha256: str | None = None,
+    requested_prod_scopes: list[str] | tuple[str, ...] | None = None,
+    requested_duration_ms: int | float | None = None,
     now_ms: int | None = None,
 ) -> dict:
     now = _now_ms() if now_ms is None else now_ms
@@ -200,6 +238,26 @@ def verify_approval(
     expected = _hmac_hex(secret_key, canonical_approval_payload(record))
     if not hmac.compare_digest(str(record.get("signature") or ""), expected):
         return {"ok": False, "reason": "approval_signature_invalid"}
+    # Bindings: only compared after the signature proves these fields are what Josh approved.
+    if required_draft_id is not None:
+        rec_draft = record.get("draft_id")
+        if not isinstance(rec_draft, str) or not rec_draft.strip() or str(required_draft_id).strip() != rec_draft:
+            return {"ok": False, "reason": "approval_draft_mismatch"}
+    if required_content_sha256 is not None:
+        rec_sha = str(record.get("content_sha256") or "")
+        if not _SHA256_HEX_RE.match(rec_sha) or str(required_content_sha256).strip().lower() != rec_sha.lower():
+            return {"ok": False, "reason": "approval_content_hash_mismatch"}
+    if requested_prod_scopes is not None:
+        approved = set(_normalized_bound_scopes(record.get("prod_scopes")))
+        wanted = _normalized_bound_scopes(requested_prod_scopes)
+        if not approved or not wanted or not all(sc in approved for sc in wanted):
+            return {"ok": False, "reason": "approval_prod_scope_mismatch"}
+    if requested_duration_ms is not None:
+        raw_max = record.get("max_duration_ms")
+        approved_max = raw_max if isinstance(raw_max, (int, float)) and not isinstance(raw_max, bool) else None
+        wanted_ms = requested_duration_ms if isinstance(requested_duration_ms, (int, float)) and not isinstance(requested_duration_ms, bool) else None
+        if approved_max is None or approved_max != int(approved_max) or approved_max <= 0 or wanted_ms is None or wanted_ms > approved_max:
+            return {"ok": False, "reason": "approval_duration_exceeds_approved"}
     return {"ok": True, "reason": "approval_verified"}
 
 
@@ -322,14 +380,23 @@ def open_prod_window(
     agent_marker = "caller_type=agent" if caller_type == "agent" else detect_agent_caller(env)
     if agent_marker:
         return {"ok": False, "code": "AGENT_PROD_OPEN_DENIED", "reason": f"BLOCKED: L1.15 agent cannot open prod window ({agent_marker})."}
-    ver = verify_approval(approval, secret_key=secret_key, josh_telegram_id=josh_telegram_id, required_scope="prod_open", now_ms=now)
-    if not ver["ok"]:
-        return {"ok": False, "code": "PROD_OPEN_APPROVAL_INVALID", "reason": f"BLOCKED: L1.15 prod open requires valid signed Josh approval ({ver['reason']})."}
-    if not isinstance(duration_ms, (int, float)) or duration_ms <= 0 or duration_ms > PROD_WINDOW_MAX_MS:
+    if not isinstance(duration_ms, (int, float)) or isinstance(duration_ms, bool) or duration_ms <= 0 or duration_ms > PROD_WINDOW_MAX_MS:
         return {"ok": False, "code": "PROD_OPEN_INVALID_DURATION", "reason": "BLOCKED: L1.15 duration must be > 0 and <= 24h."}
     norm_scopes = sorted({str(s).strip().lower() for s in scopes if str(s).strip()})
     if not norm_scopes:
         return {"ok": False, "code": "PROD_OPEN_NO_SCOPE", "reason": "BLOCKED: L1.15 prod open requires at least one scope."}
+    # The signed approval must name these exact targets and a duration at least this long.
+    ver = verify_approval(
+        approval,
+        secret_key=secret_key,
+        josh_telegram_id=josh_telegram_id,
+        required_scope="prod_open",
+        requested_prod_scopes=norm_scopes,
+        requested_duration_ms=duration_ms,
+        now_ms=now,
+    )
+    if not ver["ok"]:
+        return {"ok": False, "code": "PROD_OPEN_APPROVAL_INVALID", "reason": f"BLOCKED: L1.15 prod open requires valid signed Josh approval covering the requested scopes and duration ({ver['reason']})."}
     win = {
         "schema_version": 1,
         "active": True,
@@ -471,20 +538,31 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             if not taint["allowed"]:
                 return taint
             receipt = request.get("r52Receipt")
+            send_input = request.get("toolInput") or request.get("args") or {}
+            if not isinstance(send_input, dict):
+                send_input = {}
+            requested_draft_id = str(request.get("draftId") or send_input.get("draft_id") or "").strip()
+            requested_sha = str(request.get("contentSha256") or send_input.get("expected_sha256") or "").strip().lower()
+            receipt_sha = str((receipt or {}).get("sha256") or "").lower() if isinstance(receipt, dict) else ""
+            # The receipt must match the outgoing request, and Josh's signed approval must name the same draft and hash.
             valid_receipt = bool(
                 isinstance(receipt, dict)
                 and isinstance(receipt.get("draft_id"), str) and receipt["draft_id"].strip()
-                and _SHA256_HEX_RE.match(str(receipt.get("sha256") or ""))
+                and requested_draft_id and receipt["draft_id"].strip() == requested_draft_id
+                and _SHA256_HEX_RE.match(receipt_sha)
+                and _SHA256_HEX_RE.match(requested_sha) and receipt_sha == requested_sha
                 and verify_approval(
                     receipt.get("approval"),
                     secret_key=cfg.get("secret_key"),
                     josh_telegram_id=cfg.get("josh_telegram_id"),
                     required_scope="wa_health_send",
+                    required_draft_id=requested_draft_id,
+                    required_content_sha256=requested_sha,
                     now_ms=now,
                 )["ok"]
             )
             if not valid_receipt:
-                return {"allowed": False, "code": "WA_HEALTH_SEND_BLOCKED", "reason": "BLOCKED: vital fence refuses WA Health send without valid R52 draft_id + sha256 + signed Josh OK."}
+                return {"allowed": False, "code": "WA_HEALTH_SEND_BLOCKED", "reason": "BLOCKED: vital fence refuses WA Health send without a valid R52 draft_id + sha256 matching this request and a signed Josh OK for that draft."}
 
         if _GODMODE_RE.search(command) or _GODMODE_RE.search(tool_name) or action == "godmode":
             taint = check_taint("godmode", tainted=bool(request.get("tainted")), source=request.get("source"), provenance=request.get("provenance"))

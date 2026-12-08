@@ -99,17 +99,42 @@ function safeEqualHex(a, b) {
   }
 }
 
+function splitScopeList(value) {
+  const raw = Array.isArray(value) ? value : String(value ?? '').split(/[,\s]+/);
+  return [...new Set(raw.map(s => String(s).trim()).filter(Boolean))].sort();
+}
+
+function normalizedBoundScopes(value) {
+  return [...new Set(splitScopeList(value).map(s => s.toLowerCase()))].sort();
+}
+
+function boundDurationMs(value) {
+  if (value === undefined || value === null || value === '') return '';
+  const n = Number(value);
+  return Number.isFinite(n) ? String(Math.trunc(n)) : 'invalid';
+}
+
+/**
+ * Canonical signed payload (v2). Every field the verifier later trusts is
+ * authenticated here: expiry, the approved R52 draft ID and content hash, and
+ * the approved prod-open targets and maximum duration (Codex P1 review, PR #226).
+ */
 export function canonicalApprovalPayload(record) {
   const fields = [
-    'v1',
+    'v2',
     String(record?.channel ?? ''),
     String(record?.sender_id ?? ''),
-    String(record?.scope ?? ''),
+    splitScopeList(record?.scope).join(','),
     String(record?.timestamp ?? ''),
     String(record?.nonce ?? ''),
+    String(record?.expires_at ?? ''),
     record?.relayed ? 'relayed' : 'direct',
     record?.relayed ? sha256Hex(String(record?.verbatim_quote ?? '')) : '',
     record?.relayed ? String(record?.source ?? '') : '',
+    String(record?.draft_id ?? ''),
+    String(record?.content_sha256 ?? '').toLowerCase(),
+    normalizedBoundScopes(record?.prod_scopes).join(','),
+    boundDurationMs(record?.max_duration_ms),
   ];
   return fields.join('|');
 }
@@ -127,6 +152,10 @@ export function verifyApproval(record, {
   secretKey,
   joshTelegramId,
   requiredScope = null,
+  requiredDraftId = null,
+  requiredContentSha256 = null,
+  requestedProdScopes = null,
+  requestedDurationMs = null,
   now = Date.now(),
 } = {}) {
   if (!record || typeof record !== 'object') {
@@ -167,6 +196,32 @@ export function verifyApproval(record, {
   const expected = hmacHex(secretKey, canonicalApprovalPayload(record));
   if (!safeEqualHex(String(record.signature ?? ''), expected)) {
     return { ok: false, reason: 'approval_signature_invalid' };
+  }
+  // Bindings: only compared after the signature proves these fields are what Josh approved.
+  if (requiredDraftId !== null) {
+    if (typeof record.draft_id !== 'string' || !record.draft_id.trim() || String(requiredDraftId).trim() !== record.draft_id) {
+      return { ok: false, reason: 'approval_draft_mismatch' };
+    }
+  }
+  if (requiredContentSha256 !== null) {
+    if (!/^[0-9a-f]{64}$/i.test(String(record.content_sha256 ?? ''))
+      || String(requiredContentSha256).trim().toLowerCase() !== String(record.content_sha256).toLowerCase()) {
+      return { ok: false, reason: 'approval_content_hash_mismatch' };
+    }
+  }
+  if (requestedProdScopes !== null) {
+    const approved = new Set(normalizedBoundScopes(record.prod_scopes));
+    const wanted = normalizedBoundScopes(requestedProdScopes);
+    if (approved.size === 0 || wanted.length === 0 || !wanted.every(s => approved.has(s))) {
+      return { ok: false, reason: 'approval_prod_scope_mismatch' };
+    }
+  }
+  if (requestedDurationMs !== null) {
+    const approvedMax = Number(record.max_duration_ms);
+    const wantedMs = Number(requestedDurationMs);
+    if (!Number.isInteger(approvedMax) || approvedMax <= 0 || !Number.isFinite(wantedMs) || wantedMs > approvedMax) {
+      return { ok: false, reason: 'approval_duration_exceeds_approved' };
+    }
   }
   return { ok: true, reason: 'approval_verified' };
 }
@@ -302,10 +357,6 @@ export function openProdWindow({
   if (agentMarker) {
     return { ok: false, code: 'AGENT_PROD_OPEN_DENIED', reason: `BLOCKED: L1.15 agent cannot open prod window (${agentMarker}).` };
   }
-  const ver = verifyApproval(approval, { secretKey, joshTelegramId, requiredScope: 'prod_open', now });
-  if (!ver.ok) {
-    return { ok: false, code: 'PROD_OPEN_APPROVAL_INVALID', reason: `BLOCKED: L1.15 prod open requires valid signed Josh approval (${ver.reason}).` };
-  }
   const ms = Number(durationMs);
   if (!Number.isFinite(ms) || ms <= 0 || ms > PROD_WINDOW_MAX_MS) {
     return { ok: false, code: 'PROD_OPEN_INVALID_DURATION', reason: 'BLOCKED: L1.15 prod open duration must be > 0 and <= 24h.' };
@@ -313,6 +364,18 @@ export function openProdWindow({
   const normScopes = [...new Set((Array.isArray(scopes) ? scopes : [scopes]).map(s => String(s).trim().toLowerCase()).filter(Boolean))];
   if (normScopes.length === 0) {
     return { ok: false, code: 'PROD_OPEN_NO_SCOPE', reason: 'BLOCKED: L1.15 prod open requires at least one explicit scope.' };
+  }
+  // The signed approval must name these exact targets and a duration at least this long.
+  const ver = verifyApproval(approval, {
+    secretKey,
+    joshTelegramId,
+    requiredScope: 'prod_open',
+    requestedProdScopes: normScopes,
+    requestedDurationMs: ms,
+    now,
+  });
+  if (!ver.ok) {
+    return { ok: false, code: 'PROD_OPEN_APPROVAL_INVALID', reason: `BLOCKED: L1.15 prod open requires valid signed Josh approval covering the requested scopes and duration (${ver.reason}).` };
   }
   const win = {
     schema_version: 1,
@@ -474,19 +537,28 @@ export function evaluateHardstops(request, opts = {}) {
       const taint = checkTaint({ action: 'wa_health_send', tainted: request.tainted, source: request.source, provenance: request.provenance });
       if (!taint.allowed) return taint;
       const receipt = request.r52Receipt;
+      const sendInput = request.toolInput ?? request.args ?? {};
+      const requestedDraftId = String(request.draftId ?? sendInput?.draft_id ?? '').trim();
+      const requestedSha = String(request.contentSha256 ?? sendInput?.expected_sha256 ?? '').trim().toLowerCase();
+      const receiptSha = String(receipt?.sha256 || '').toLowerCase();
+      // The receipt must match the outgoing request, and Josh's signed approval must name the same draft and hash.
       const validReceipt = Boolean(
         receipt
         && typeof receipt.draft_id === 'string' && receipt.draft_id.trim()
-        && /^[0-9a-f]{64}$/i.test(String(receipt.sha256 || ''))
+        && requestedDraftId && receipt.draft_id.trim() === requestedDraftId
+        && /^[0-9a-f]{64}$/.test(receiptSha)
+        && /^[0-9a-f]{64}$/.test(requestedSha) && receiptSha === requestedSha
         && verifyApproval(receipt.approval, {
           secretKey: opts.secretKey,
           joshTelegramId: opts.joshTelegramId,
           requiredScope: 'wa_health_send',
+          requiredDraftId: requestedDraftId,
+          requiredContentSha256: requestedSha,
           now,
         }).ok,
       );
       if (!validReceipt) {
-        return { allowed: false, code: 'WA_HEALTH_SEND_BLOCKED', reason: 'BLOCKED: vital fence refuses WA Health send without valid R52 draft_id + sha256 + signed Josh OK.' };
+        return { allowed: false, code: 'WA_HEALTH_SEND_BLOCKED', reason: 'BLOCKED: vital fence refuses WA Health send without a valid R52 draft_id + sha256 matching this request and a signed Josh OK for that draft.' };
       }
     }
 

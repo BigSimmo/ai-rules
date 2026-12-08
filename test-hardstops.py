@@ -130,6 +130,8 @@ class HardstopsTests(unittest.TestCase):
                     "scope": "prod_open",
                     "timestamp": "2026-12-08T01:00:00Z",
                     "nonce": "p1",
+                    "prod_scopes": ["railway"],
+                    "max_duration_ms": 5 * 60_000,
                 },
                 SECRET,
             )
@@ -239,6 +241,8 @@ class HardstopsTests(unittest.TestCase):
                     "scope": "prod_open",
                     "timestamp": "2026-12-08T01:00:00Z",
                     "nonce": "open-log-fail",
+                    "prod_scopes": ["railway"],
+                    "max_duration_ms": 5 * 60_000,
                 },
                 SECRET,
             )
@@ -262,6 +266,94 @@ class HardstopsTests(unittest.TestCase):
             )
             self.assertFalse(res["allowed"])
             self.assertEqual(res["code"], "PROD_AUDIT_LOG_WRITE_FAILED")
+
+    def test_codex_p1_expiry_is_signed(self):
+        approval = hardstops.sign_approval(
+            {
+                "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "rule_edit",
+                "timestamp": "2026-12-08T01:00:00Z", "nonce": "exp-1", "expires_at": "2026-12-08T01:30:00Z",
+            },
+            SECRET,
+        )
+        kw = {"secret_key": SECRET, "josh_telegram_id": JOSH_TG, "required_scope": "rule_edit"}
+        self.assertTrue(hardstops.verify_approval(approval, now_ms=BASE_NOW, **kw)["ok"])
+        later = BASE_NOW + 3_600_000
+        self.assertEqual(hardstops.verify_approval(approval, now_ms=later, **kw)["reason"], "approval_expired")
+        stripped = {k: v for k, v in approval.items() if k != "expires_at"}
+        self.assertEqual(hardstops.verify_approval(stripped, now_ms=later, **kw)["reason"], "approval_signature_invalid")
+        extended = {**approval, "expires_at": "2027-12-08T01:30:00Z"}
+        self.assertEqual(hardstops.verify_approval(extended, now_ms=later, **kw)["reason"], "approval_signature_invalid")
+
+    def test_codex_p1_r52_bound_to_draft_and_hash(self):
+        sha_a, sha_b = "a" * 64, "b" * 64
+        opts = {"secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
+        base = {"channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "wa_health_send", "timestamp": "2026-12-08T01:00:00Z"}
+        approval = hardstops.sign_approval({**base, "nonce": "r52-1", "draft_id": "draft-111", "content_sha256": sha_a}, SECRET)
+        unbound = hardstops.sign_approval({**base, "nonce": "r52-2"}, SECRET)
+
+        def send(draft_id, sha, receipt):
+            return hardstops.evaluate_hardstops(
+                {"toolName": "outlook_send_draft",
+                 "toolInput": {"draft_id": draft_id, "expected_sha256": sha, "to": "someone@health.wa.gov.au"},
+                 "r52Receipt": receipt},
+                opts,
+            )
+
+        good = {"draft_id": "draft-111", "sha256": sha_a, "approval": approval}
+        self.assertTrue(send("draft-111", sha_a, good)["allowed"])
+        self.assertEqual(send("draft-222", sha_a, good)["code"], "WA_HEALTH_SEND_BLOCKED")
+        self.assertEqual(send("draft-111", sha_b, good)["code"], "WA_HEALTH_SEND_BLOCKED")
+        self.assertEqual(send("draft-222", sha_b, {"draft_id": "draft-222", "sha256": sha_b, "approval": approval})["code"], "WA_HEALTH_SEND_BLOCKED")
+        tampered = {**approval, "draft_id": "draft-222"}
+        self.assertEqual(send("draft-222", sha_a, {"draft_id": "draft-222", "sha256": sha_a, "approval": tampered})["code"], "WA_HEALTH_SEND_BLOCKED")
+        self.assertEqual(send("draft-111", sha_a, {"draft_id": "draft-111", "sha256": sha_a, "approval": unbound})["code"], "WA_HEALTH_SEND_BLOCKED")
+        self.assertEqual(
+            hardstops.evaluate_hardstops({"toolName": "outlook_send_draft", "toolInput": {"to": "x@health.wa.gov.au"}, "r52Receipt": good}, opts)["code"],
+            "WA_HEALTH_SEND_BLOCKED",
+        )
+
+    def test_codex_p1_prod_open_bound_to_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            win_path = pathlib.Path(tmp) / "PROD_OPEN.json"
+            base = {"channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "prod_open", "timestamp": "2026-12-08T01:00:00Z"}
+            approval = hardstops.sign_approval({**base, "nonce": "bind-1", "prod_scopes": ["railway"], "max_duration_ms": 5 * 60_000}, SECRET)
+            unbound = hardstops.sign_approval({**base, "nonce": "bind-2"}, SECRET)
+
+            def open_(approval_rec, duration_ms, scopes):
+                return hardstops.open_prod_window(
+                    window_path=win_path, duration_ms=duration_ms, scopes=scopes, approval=approval_rec,
+                    secret_key=SECRET, josh_telegram_id=JOSH_TG, env={}, now_ms=BASE_NOW,
+                )
+
+            self.assertEqual(open_(approval, 5 * 60_000, ["cloudflare"])["code"], "PROD_OPEN_APPROVAL_INVALID")
+            self.assertEqual(open_(approval, 24 * 3_600_000, ["railway"])["code"], "PROD_OPEN_APPROVAL_INVALID")
+            self.assertEqual(open_(approval, 5 * 60_000, ["railway", "cloudflare"])["code"], "PROD_OPEN_APPROVAL_INVALID")
+            self.assertEqual(open_({**approval, "prod_scopes": ["cloudflare"]}, 5 * 60_000, ["cloudflare"])["code"], "PROD_OPEN_APPROVAL_INVALID")
+            self.assertEqual(open_({**approval, "max_duration_ms": 24 * 3_600_000}, 24 * 3_600_000, ["railway"])["code"], "PROD_OPEN_APPROVAL_INVALID")
+            self.assertEqual(open_(unbound, 60_000, ["railway"])["code"], "PROD_OPEN_APPROVAL_INVALID")
+            self.assertFalse(win_path.exists())
+            self.assertTrue(open_(approval, 5 * 60_000, ["railway"])["ok"])
+            self.assertTrue(open_(approval, 60_000, ["Railway"])["ok"])
+
+    def test_signed_payload_matches_node_implementation(self):
+        import json
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not available")
+        record = {
+            "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": ["prod_open", "rule_edit"],
+            "timestamp": "2026-12-08T01:00:00Z", "nonce": "parity", "expires_at": "2026-12-08T03:00:00Z",
+            "relayed": True, "verbatim_quote": "ok", "source": "telegram_dm",
+            "draft_id": "d-1", "content_sha256": "A" * 64, "prod_scopes": ["Railway", "cloudflare"], "max_duration_ms": 300000,
+        }
+        here = pathlib.Path(__file__).resolve().parent
+        script = (
+            "import('./hardstops.mjs').then(m=>process.stdout.write(m.canonicalApprovalPayload(JSON.parse(process.argv[1]))))"
+        )
+        out = subprocess.run([node, "-e", script, json.dumps(record)], cwd=here, capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out, hardstops.canonical_approval_payload(record))
 
 
 if __name__ == "__main__":
