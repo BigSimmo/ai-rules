@@ -1,6 +1,6 @@
 ---
 name: openclaw-control
-description: Use when handing a task to OpenClaw (Hermes's extra hands on the PC, phone, Telegram and long jobs, which may also act on its own within the block-list) or checking its health. One script, one skill.
+description: "Use to delegate tasks to OpenClaw (PC, phone, Telegram, long jobs within block-list) or check OpenClaw health."
 version: 1.0.3
 metadata:
   hermes:

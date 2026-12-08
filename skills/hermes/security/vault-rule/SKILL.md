@@ -1,6 +1,6 @@
 ---
 name: vault-rule
-description: Use when a task needs personal details, a card, an API key, or a browser sign-in. Agents may fill logins from any 1Password vault without seeing the value (Personal only on the PC via the 1Password app prompt); passkeys, codes, cards, sensitive sites, SSO, consent grants and payments stay Josh's.
+description: "Use for 1Password API keys or fill-only browser sign-ins (Personal only on PC via app prompt); passkeys, codes, cards, sensitive sites, SSO, and payments stay Josh's."
 version: 3.0.0
 metadata:
   hermes:

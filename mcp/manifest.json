@@ -104,10 +104,10 @@
       "default_tier": "on-demand",
       "keep_list_q258": false,
       "host_binding": "pc-local",
-      "local_endpoint": "http://127.0.0.1:8744",
+      "local_endpoint": "http://127.0.0.1:8744/mcp (launch-local-http-mcp.mjs)",
       "patient_data_boundary": "academic library only; no PHI",
-      "credential_ref": "none (localhost read-only)",
-      "notes": "Batch 2 (L1.5), waits on L3-16."
+      "credential_ref": "DPAPI: %LOCALAPPDATA%\\hermes\\healthwa\\.zotero_mcp_token.dpapi",
+      "notes": "Batch 2 (L1.5) live in Claude Code and Grok CLI (Wave 8); Hermes Local staged under guards.json."
     },
     "browser-use": {
       "t_ref": "T10",
@@ -244,10 +244,11 @@
       "default_tier": "on-demand",
       "keep_list_q258": false,
       "host_binding": "cloud",
+      "local_endpoint": "launch-static-mcp.mjs --url https://mcp.context7.com/mcp --env-key CONTEXT7_API_KEY",
       "cloud_endpoint": "https://mcp.context7.com/mcp",
       "patient_data_boundary": "public library docs only",
       "credential_ref": "Env/1Password: Context7 API key",
-      "notes": "Batch 1 (L1.4)."
+      "notes": "Batch 1 (L1.4) live in Claude Code, Codex, Antigravity (plugin), Grok CLI, and Hermes Local (Wave 8)."
     },
     "parallel-search": {
       "t_ref": "T26",
@@ -332,9 +333,54 @@
       "keep_list_q258": false,
       "host_binding": "cloud",
       "local_endpoint": "launch-edge-hub-mcp.mjs; http://127.0.0.1:8746/edge-hub (Codex hub)",
+      "cloud_endpoint": "https://mcp-portal.joshsimpson.me/mcp",
       "patient_data_boundary": "per-client allow-lists (L1.8); remove edge_pc_cmd_enqueue from anonymous cloud clients; Dot never uses edge_pc_cmd_enqueue",
       "credential_ref": "1Password: Edge Hub per-client service token",
-      "notes": "Target for fn-ledger.json publication and L1.8 allow-lists."
+      "notes": "Target for fn-ledger.json publication and L1.8 allow-lists; fronts deployed C115 MCP Portal & A13 workers."
+    },
+    "josh-estate-mcp-portal": {
+      "t_ref": "L2-24",
+      "category": "gateway-portal",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "cloud_endpoint": "https://mcp-portal.joshsimpson.me/mcp",
+      "patient_data_boundary": "C115 MCP Server Portal (code_mode: off) behind Cloudflare Access (401/403 fail-closed); zero PHI; edge_pc_cmd_enqueue and patient_lookup denied",
+      "credential_ref": "1Password: Agent API Keys / Cloudflare Access service token - mcp-portal-<client> (dot, hermes-cloud, openclaw, grok, pc-operator)",
+      "notes": "Live deployed Wave 8 ($0 Zero Trust + Workers Free); fronts a13-control, a13-comms, and a13-broker (21 portal tools: 3 portal + 18 prefixed A13 read-only)."
+    },
+    "josh-mcp-control": {
+      "t_ref": "L2-23",
+      "category": "edge-control",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "cloud_endpoint": "https://mcp-control.joshsimpson.me/mcp",
+      "patient_data_boundary": "read-only A13 Worker (workersDev: false, READ_ONLY_MODE: true) behind Cloudflare Access; zero PHI; edge_pc_cmd_enqueue denied (403)",
+      "credential_ref": "1Password: Agent API Keys / Cloudflare Access service token - mcp-portal-<client>; portal upstream auth via_mcp_server_portal",
+      "notes": "Live deployed Wave 8 Worker (bf28d8ac91cd4a8380c294bf75c1516a); registered as portal upstream a13-control."
+    },
+    "josh-mcp-comms": {
+      "t_ref": "L2-23",
+      "category": "edge-comms",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "cloud_endpoint": "https://mcp-comms.joshsimpson.me/mcp",
+      "patient_data_boundary": "read-only A13 Worker (workersDev: false, READ_ONLY_MODE: true, phiAllowed: false) behind Cloudflare Access; patient_lookup denied (403)",
+      "credential_ref": "1Password: Agent API Keys / Cloudflare Access service token - mcp-portal-<client>; portal upstream auth via_mcp_server_portal",
+      "notes": "Live deployed Wave 8 Worker (1ba62ce09d06446aa6c6b4eefce1a891); registered as portal upstream a13-comms."
+    },
+    "josh-mcp-broker": {
+      "t_ref": "L2-23",
+      "category": "edge-broker",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "cloud_endpoint": "https://mcp-broker.joshsimpson.me/mcp",
+      "patient_data_boundary": "read-only A13 Worker (workersDev: false, READ_ONLY_MODE: true) behind Cloudflare Access; zero PHI",
+      "credential_ref": "1Password: Agent API Keys / Cloudflare Access service token - mcp-portal-<client>; portal upstream auth via_mcp_server_portal",
+      "notes": "Live deployed Wave 8 Worker (bb801387c48542b98de00b62d8a0282a); registered as portal upstream a13-broker."
     },
     "railway": {
       "t_ref": "L1.9-RW",
@@ -389,12 +435,14 @@
           "colab-headless",
           "colab-mcp",
           "composio",
+          "context7",
           "crosswalk",
           "edge-hub",
           "hermes",
           "notion",
           "outlook-local",
-          "paperclip"
+          "paperclip",
+          "zotero"
         ],
         "disabled": []
       },
@@ -440,7 +488,8 @@
           "semgrep-deepwiki-hf",
           "cloudflare",
           "railway",
-          "sentry"
+          "sentry",
+          "josh-estate-mcp-portal"
         ],
         "off": [
           "supermemory-docs",
@@ -448,7 +497,10 @@
           "supabase",
           "figma",
           "vercel",
-          "wispr-flow"
+          "wispr-flow",
+          "josh-mcp-control",
+          "josh-mcp-comms",
+          "josh-mcp-broker"
         ]
       },
       "duplicates_and_prune": [
@@ -471,7 +523,7 @@
         "colab-mcp": "present-enabled"
       },
       "b_table_resolved": {
-        "b1_client_surface": "13 live MCP servers (supermemory-docs pruned, edge-hub added) + 5 enabled plugins verified",
+        "b1_client_surface": "15 live MCP servers (supermemory-docs pruned; edge-hub, context7, zotero added) + 5 enabled plugins verified",
         "b2_keep_list": "5/5 Q258 tools verified present",
         "b3_supermemory": "1 active writer (supermemory@supermemory-plugins)",
         "b4_sign_in_loop_risk": "notion HTTP OAuth -> switch to static token at S2"
@@ -581,7 +633,8 @@
           "openclaw-tray",
           "cloudflare",
           "railway",
-          "sentry"
+          "sentry",
+          "josh-estate-mcp-portal"
         ],
         "off": [
           "github-mcp-server",
@@ -589,7 +642,10 @@
           "figma",
           "vercel",
           "wispr-flow",
-          "supermemory-docs"
+          "supermemory-docs",
+          "josh-mcp-control",
+          "josh-mcp-comms",
+          "josh-mcp-broker"
         ]
       },
       "duplicates_and_prune": [
@@ -712,7 +768,8 @@
           "semgrep-deepwiki-hf",
           "cloudflare",
           "railway",
-          "sentry"
+          "sentry",
+          "josh-estate-mcp-portal"
         ],
         "off": [
           "github-mcp-server",
@@ -720,7 +777,10 @@
           "figma",
           "vercel",
           "wispr-flow",
-          "supermemory-docs"
+          "supermemory-docs",
+          "josh-mcp-control",
+          "josh-mcp-comms",
+          "josh-mcp-broker"
         ]
       },
       "duplicates_and_prune": [
@@ -768,7 +828,8 @@
           "hermes",
           "outlook-local",
           "paperclip",
-          "supermemory"
+          "supermemory",
+          "zotero"
         ],
         "disabled": [
           "colab-mcp",
@@ -813,7 +874,11 @@
           "semgrep-deepwiki-hf",
           "cloudflare",
           "railway",
-          "sentry"
+          "sentry",
+          "josh-estate-mcp-portal",
+          "josh-mcp-control",
+          "josh-mcp-comms",
+          "josh-mcp-broker"
         ],
         "off": [
           "supermemory-docs",
@@ -839,7 +904,7 @@
         "colab-mcp": "present-on-demand (disabled until needed; Q258 preserved)"
       },
       "b_table_resolved": {
-        "b1_client_surface": "16 live MCP servers (14 enabled, 2 disabled) + 1 enabled plugin (sentry) verified",
+        "b1_client_surface": "17 live MCP servers (15 enabled incl. zotero/context7, 2 disabled) + 1 enabled plugin (sentry) verified",
         "b2_keep_list": "5/5 Q258 tools verified present",
         "b3_supermemory": "PASS (L7.8 applied 2026-12-08): 1 active writer (mcp:supermemory; cursor-supermemory disabled)",
         "b4_sign_in_loop_risk": "notion disabled due to OAuth -> enable with static token at S2; Grok-box 2nd non-SSH route at L1.8 (Q200)"
@@ -920,7 +985,8 @@
           "telegram",
           "cloudflare",
           "railway",
-          "sentry"
+          "sentry",
+          "josh-estate-mcp-portal"
         ],
         "off": [
           "github-mcp-server",
@@ -928,7 +994,10 @@
           "figma",
           "vercel",
           "wispr-flow",
-          "supermemory-docs"
+          "supermemory-docs",
+          "josh-mcp-control",
+          "josh-mcp-comms",
+          "josh-mcp-broker"
         ]
       },
       "duplicates_and_prune": [
@@ -1003,7 +1072,11 @@
           "semgrep-deepwiki-hf",
           "cloudflare",
           "railway",
-          "sentry"
+          "sentry",
+          "josh-estate-mcp-portal",
+          "josh-mcp-control",
+          "josh-mcp-comms",
+          "josh-mcp-broker"
         ],
         "off": [
           "outlook-local",
@@ -1078,7 +1151,11 @@
           "browser-use",
           "composio",
           "context7",
-          "parallel-search"
+          "parallel-search",
+          "josh-estate-mcp-portal",
+          "josh-mcp-control",
+          "josh-mcp-comms",
+          "josh-mcp-broker"
         ],
         "off": [
           "agentvault",
@@ -1148,7 +1225,11 @@
         "on_demand": [
           "outlook-local",
           "context7",
-          "parallel-search"
+          "parallel-search",
+          "josh-estate-mcp-portal",
+          "josh-mcp-control",
+          "josh-mcp-comms",
+          "josh-mcp-broker"
         ],
         "off": [
           "edge-hub",

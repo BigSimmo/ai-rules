@@ -1,6 +1,6 @@
 ---
 name: reminders-todoist-calendar
-description: "Use when Josh asks to be reminded of something, or to put something in his calendar. Agent-made reminders with a confirm, in Todoist or the calendar."
+description: "Use for reminder or calendar requests from Josh; agent-made reminders with confirmation in Todoist or calendar."
 version: 1.0.0
 metadata:
   hermes:

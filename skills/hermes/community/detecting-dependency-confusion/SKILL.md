@@ -1,6 +1,6 @@
 ---
 name: detecting-dependency-confusion
-description: Detect and prevent dependency confusion (public-over-private package name resolution) in npm, PyPI, and Maven by enumerating claimable internal package names with tools like `confused` and OWASP `dep-scan`, then enforcing source restrictions via `.npmrc`, `pip.conf`/`pyproject.toml`, and Maven `settings.xml`. Use when onboarding a repo to a supply-chain security program, auditing lockfiles/manifests for confusable dependencies, or after an incident that may have leaked internal package names.
+description: "Detect and prevent npm, PyPI, and Maven dependency confusion via confused/dep-scan and source pinning (.npmrc, pip.conf, pyproject.toml, settings.xml); use for supply-chain or lockfile audits."
 domain: cybersecurity
 subdomain: supply-chain-security
 tags:
