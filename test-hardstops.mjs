@@ -32,6 +32,11 @@ test('Vital fence blocks push to main, force-push, protected delete, secret prin
     const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
     assert.equal(evaluateHardstops({ command: 'git status' }, opts).allowed, true);
     assert.equal(evaluateHardstops({ command: 'git push origin main' }, opts).code, 'PUSH_MAIN_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push --all origin' }, opts).code, 'PUSH_MAIN_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push origin --mirror' }, opts).code, 'PUSH_MAIN_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push --branches origin' }, opts).code, 'PUSH_MAIN_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push origin refs/heads/*' }, opts).code, 'PUSH_MAIN_BLOCKED');
+    assert.equal(evaluateHardstops({ command: 'git push -u origin l7/phaseB-gated-batch' }, opts).allowed, true);
     assert.equal(evaluateHardstops({ command: 'git push --force origin feat/x' }, opts).code, 'FORCE_PUSH_BLOCKED');
     assert.equal(evaluateHardstops({ command: 'Remove-Item -Recurse C:\\Users\\joshs\\Backups\\foo' }, opts).code, 'PROTECTED_DELETE_BLOCKED');
     assert.equal(evaluateHardstops({ command: 'Remove-Item D:\\secrets\\key.txt' }, opts).code, 'PROTECTED_DELETE_BLOCKED');
@@ -774,8 +779,16 @@ test('Codex P1 (PR #226): conflicting top-level metadata vs toolInput fails clos
       r52Receipt: receipt,
     }, opts).code, 'WA_HEALTH_SEND_BLOCKED');
 
-    // Direct sends (non-outlook_send_draft) and outlook_send_draft missing toolInput draft/hash MUST fail closed even with top-level receipt.
+    // Direct sends (non-outlook_send_draft) and outlook_send_draft without receipt or missing toolInput draft/hash MUST fail closed.
     for (const directReq of [
+      {
+        toolName: 'mcp__outlook_local__outlook_send_draft',
+        toolInput: { draft_id: 'd-hidden-wa', expected_sha256: shaA },
+      },
+      {
+        toolName: 'mcp__outlook_local__outlook_send_draft',
+        toolInput: { draft_id: 'd-hidden-wa', expected_sha256: shaA, store: 'josh@stoicable.com' },
+      },
       {
         toolName: 'mcp__outlook_local__outlook_send',
         draftId: 'approved-draft',

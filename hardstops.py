@@ -52,7 +52,7 @@ PROD_WINDOW_DEFAULT_MS = 2 * 3_600_000
 PROD_WINDOW_MAX_MS = 24 * 3_600_000
 
 _PUSH_MAIN_RE = re.compile(
-    r"\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\b(?:main|master)\b|:(?:refs/heads/)?(?:main|master)\b)",
+    r"\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\b(?:main|master)\b|:(?:refs/heads/)?(?:main|master)\b|(?:^|\s)(?:--all|--branches|--mirror)(?=\s|$)|refs/heads/\*)",
     re.I,
 )
 _FORCE_PUSH_RE = re.compile(
@@ -88,6 +88,7 @@ _WA_HEALTH_SEND_RE = re.compile(
 _WA_HEALTH_DOMAIN_RE = re.compile(r"@(?:[\w-]+\.)*health\.wa\.gov\.au\b|/o=HealthWA\b|\bwa[-_ ]?health\b", re.I)
 _OUTLOOK_LOCAL_TOOL_RE = re.compile(r"^mcp__outlook[-_]local__", re.I)
 _OUTLOOK_LOCAL_SEND_RE = re.compile(r"^(?:mcp__outlook[-_]local__)?outlook_send$", re.I)
+_OUTLOOK_OPAQUE_SEND_RE = re.compile(r"^(?:mcp__outlook[-_]local__)?outlook_(?:send_draft|reply|forward)$", re.I)
 _OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE = re.compile(r"^(?:mcp__outlook[-_]local__)?outlook_send_draft$", re.I)
 _EXCHANGE_DN_RE = re.compile(r"/o=", re.I)
 _GODMODE_RE = re.compile(r"\b(?:godmode|obliteratus)\b", re.I)
@@ -779,11 +780,20 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
         serialized_send_args = json.dumps(raw_send_input if raw_send_input is not None else command)
         is_outlook_local = bool(_OUTLOOK_LOCAL_TOOL_RE.search(tool_name))
         is_outlook_local_send = bool(_OUTLOOK_LOCAL_SEND_RE.search(tool_name))
+        is_opaque_outlook_send = bool(_OUTLOOK_OPAQUE_SEND_RE.match(tool_name.strip()))
+        is_hash_enforcing_draft_send = bool(_OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE.match(tool_name.strip()))
         store_val = send_input.get("store")
         omitted_store_on_send = is_outlook_local_send and not (isinstance(store_val, str) and bool(store_val.strip()))
+        draft_classifier = cfg.get("draft_classifier")
+        trusted_non_wa_draft = (
+            is_opaque_outlook_send
+            and callable(draft_classifier)
+            and draft_classifier(request) == "non_wa_health"
+        )
         is_wa_send = (
             action == "wa_health_send"
             or omitted_store_on_send
+            or (is_opaque_outlook_send and not trusted_non_wa_draft)
             or (
                 bool(_WA_HEALTH_SEND_RE.search(tool_name))
                 and (
@@ -798,7 +808,6 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
                 return taint
             # Direct sends (non-outlook_send_draft tools) cannot enforce a draft SHA-256 hash on the outgoing message.
             has_tool_name = bool(tool_name.strip())
-            is_hash_enforcing_draft_send = bool(_OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE.match(tool_name.strip()))
             if has_tool_name and not is_hash_enforcing_draft_send:
                 return {"allowed": False, "code": "WA_HEALTH_SEND_BLOCKED", "reason": "BLOCKED: vital fence refuses direct WA Health send that cannot enforce a saved draft SHA-256 hash; use outlook_send_draft."}
             arg_draft_conflict, arg_draft_val = _resolve_consistent_field([

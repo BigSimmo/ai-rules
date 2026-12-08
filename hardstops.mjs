@@ -47,7 +47,7 @@ export const SENSITIVE_APPROVAL_ACTIONS = new Set([
 export const PROD_WINDOW_DEFAULT_MS = 2 * 3_600_000;
 export const PROD_WINDOW_MAX_MS = 24 * 3_600_000;
 
-const PUSH_MAIN_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\b(?:main|master)\b|:(?:refs\/heads\/)?(?:main|master)\b)/i;
+const PUSH_MAIN_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\b(?:main|master)\b|:(?:refs\/heads\/)?(?:main|master)\b|(?:^|\s)(?:--all|--branches|--mirror)(?=\s|$)|refs\/heads\/\*)/i;
 const FORCE_PUSH_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:-f|--force|--force-with-lease)\b|\s\+\S+)/i;
 const DESTRUCTIVE_RE = /\b(?:rm|rmdir|rd|del|erase|Remove-Item|Move-Item|Rename-Item|shred|unlink|rimraf|rmtree|rmSync)\b|\bgit\s+(?:branch\s+[^\n;&|]*-D\b|worktree\s+remove\s+[^\n;&|]*(?:-f|--force)\b|reset\s+--hard\b|clean\s+-[^\n;&|]*f)/i;
 const PROTECTED_TARGET_RE = /(?:(?:C:)?[/\\]Users[/\\]joshs[/\\](?:Backups|ai-rules)\b|D:[/\\](?:secrets|Backups|Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)\b|global-rules\.md\b|BasicMemory\b|\.claude[/\\]projects[/\\][^/\\\s]+[/\\]memory\b)/i;
@@ -57,6 +57,7 @@ const WA_HEALTH_SEND_RE = /(?:^|\b|_)(?:send_mail|send_email|reply_mail|forward_
 const WA_HEALTH_DOMAIN_RE = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b|\/o=HealthWA\b|\bwa[-_ ]?health\b/i;
 const OUTLOOK_LOCAL_TOOL_RE = /^mcp__outlook[-_]local__/i;
 const OUTLOOK_LOCAL_SEND_RE = /^(?:mcp__outlook[-_]local__)?outlook_send$/i;
+const OUTLOOK_OPAQUE_SEND_RE = /^(?:mcp__outlook[-_]local__)?outlook_(?:send_draft|reply|forward)$/i;
 const OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE = /^(?:mcp__outlook[-_]local__)?outlook_send_draft$/i;
 const EXCHANGE_DN_RE = /\/o=/i;
 const GODMODE_RE = /\b(?:godmode|obliteratus)\b/i;
@@ -754,16 +755,24 @@ export function evaluateHardstops(request, opts = {}) {
       return { allowed: false, code: 'SECRET_PRINT_BLOCKED', reason: 'BLOCKED: vital fence refuses printing or leaking secrets.' };
     }
 
-    // Vital fence: WA Health send without valid R52 receipt (omitted store on outlook_send defaults to WA Health)
+    // Vital fence: WA Health send without valid R52 receipt
+    // (omitted store on outlook_send defaults to WA Health, and outlook_send_draft hides the saved draft's
+    // mailbox/recipients on the server so it requires R52 verification unless a trusted classifier confirms non-WA).
     const rawSendInput = request.toolInput ?? request.args;
     const sendInput = (rawSendInput && typeof rawSendInput === 'object' && !Array.isArray(rawSendInput)) ? rawSendInput : {};
     const serializedSendArgs = JSON.stringify(rawSendInput ?? command);
     const isOutlookLocal = OUTLOOK_LOCAL_TOOL_RE.test(toolName);
     const isOutlookLocalSend = OUTLOOK_LOCAL_SEND_RE.test(toolName);
+    const isOpaqueOutlookSend = OUTLOOK_OPAQUE_SEND_RE.test(toolName.trim());
+    const isHashEnforcingDraftSend = OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE.test(toolName.trim());
     const storeVal = sendInput.store;
     const omittedStoreOnSend = isOutlookLocalSend && !(typeof storeVal === 'string' && storeVal.trim().length > 0);
+    const trustedNonWaDraft = isOpaqueOutlookSend
+      && typeof opts.draftClassifier === 'function'
+      && opts.draftClassifier(request) === 'non_wa_health';
     const isWaSend = action === 'wa_health_send'
       || omittedStoreOnSend
+      || (isOpaqueOutlookSend && !trustedNonWaDraft)
       || (WA_HEALTH_SEND_RE.test(toolName) && (
         WA_HEALTH_DOMAIN_RE.test(serializedSendArgs)
         || (isOutlookLocal && EXCHANGE_DN_RE.test(serializedSendArgs))
@@ -773,7 +782,6 @@ export function evaluateHardstops(request, opts = {}) {
       if (!taint.allowed) return taint;
       // Direct sends (non-outlook_send_draft tools) cannot enforce a draft SHA-256 hash on the outgoing message.
       const hasToolName = Boolean(toolName.trim());
-      const isHashEnforcingDraftSend = OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE.test(toolName.trim());
       if (hasToolName && !isHashEnforcingDraftSend) {
         return { allowed: false, code: 'WA_HEALTH_SEND_BLOCKED', reason: 'BLOCKED: vital fence refuses direct WA Health send that cannot enforce a saved draft SHA-256 hash; use outlook_send_draft.' };
       }

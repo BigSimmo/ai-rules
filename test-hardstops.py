@@ -16,6 +16,15 @@ class HardstopsTests(unittest.TestCase):
             opts = {"estop_path": estop, "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
             self.assertTrue(hardstops.evaluate_hardstops({"command": "git status"}, opts)["allowed"])
             self.assertEqual(hardstops.evaluate_hardstops({"command": "git push origin main"}, opts)["code"], "PUSH_MAIN_BLOCKED")
+            for bulk_cmd in (
+                "git push --all origin",
+                "git push origin --mirror",
+                "git push --branches origin",
+                "git push origin refs/heads/*",
+            ):
+                with self.subTest(bulk_cmd=bulk_cmd):
+                    self.assertEqual(hardstops.evaluate_hardstops({"command": bulk_cmd}, opts)["code"], "PUSH_MAIN_BLOCKED")
+            self.assertTrue(hardstops.evaluate_hardstops({"command": "git push -u origin l7/phaseB-gated-batch"}, opts)["allowed"])
             self.assertEqual(hardstops.evaluate_hardstops({"command": "git push -f origin feat/x"}, opts)["code"], "FORCE_PUSH_BLOCKED")
             self.assertEqual(hardstops.evaluate_hardstops({"command": "Remove-Item C:\\Users\\joshs\\Backups\\x"}, opts)["code"], "PROTECTED_DELETE_BLOCKED")
             self.assertEqual(hardstops.evaluate_hardstops({"command": "printenv"}, opts)["code"], "SECRET_PRINT_BLOCKED")
@@ -744,6 +753,14 @@ class HardstopsTests(unittest.TestCase):
                     )
 
             for direct_req in (
+                {
+                    "toolName": "mcp__outlook_local__outlook_send_draft",
+                    "toolInput": {"draft_id": "d-hidden-wa", "expected_sha256": sha_a},
+                },
+                {
+                    "toolName": "mcp__outlook_local__outlook_send_draft",
+                    "toolInput": {"draft_id": "d-hidden-wa", "expected_sha256": sha_a, "store": "josh@stoicable.com"},
+                },
                 {
                     "toolName": "mcp__outlook_local__outlook_send",
                     "draftId": "approved-draft",
