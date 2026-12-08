@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-08",
-  "manifest_sha256": "ee45b6eaf55acd996af69cdc8a07fbe894d0e9abbe71d2062d8f650f04f42d60",
+  "manifest_sha256": "a156a36622370afaccf1ed658c9830a130e0ef3fe76efa221061a2b34fa98bea",
   "publish_targets": [
     "crosswalk",
     "edge-hub"
@@ -14,7 +14,7 @@
     "colab-mcp"
   ],
   "client_count": 8,
-  "tool_count": 31,
+  "tool_count": 35,
   "dual_writer_alerts": [],
   "clients": {
     "antigravity": {
@@ -41,6 +41,7 @@
         "colab-mcp",
         "composio",
         "context7",
+        "josh-estate-mcp-portal",
         "parallel-search",
         "playwright",
         "railway",
@@ -51,6 +52,9 @@
       "off_tools": [
         "figma",
         "github-mcp-server",
+        "josh-mcp-broker",
+        "josh-mcp-comms",
+        "josh-mcp-control",
         "supabase",
         "supermemory-docs",
         "vercel",
@@ -91,6 +95,7 @@
         "colab-mcp",
         "composio",
         "context7",
+        "josh-estate-mcp-portal",
         "parallel-search",
         "playwright",
         "railway",
@@ -101,6 +106,9 @@
       "off_tools": [
         "figma",
         "github-mcp-server",
+        "josh-mcp-broker",
+        "josh-mcp-comms",
+        "josh-mcp-control",
         "supabase",
         "supermemory-docs",
         "vercel",
@@ -141,6 +149,7 @@
         "colab-mcp",
         "composio",
         "context7",
+        "josh-estate-mcp-portal",
         "openclaw-tray",
         "parallel-search",
         "playwright",
@@ -152,6 +161,9 @@
       "off_tools": [
         "figma",
         "github-mcp-server",
+        "josh-mcp-broker",
+        "josh-mcp-comms",
+        "josh-mcp-control",
         "supabase",
         "supermemory-docs",
         "vercel",
@@ -181,6 +193,10 @@
       ],
       "on_demand_tools": [
         "context7",
+        "josh-estate-mcp-portal",
+        "josh-mcp-broker",
+        "josh-mcp-comms",
+        "josh-mcp-control",
         "outlook-local",
         "parallel-search"
       ],
@@ -229,6 +245,10 @@
         "colab-mcp",
         "composio",
         "context7",
+        "josh-estate-mcp-portal",
+        "josh-mcp-broker",
+        "josh-mcp-comms",
+        "josh-mcp-control",
         "parallel-search",
         "playwright",
         "railway",
@@ -274,6 +294,10 @@
         "cloudflare",
         "composio",
         "context7",
+        "josh-estate-mcp-portal",
+        "josh-mcp-broker",
+        "josh-mcp-comms",
+        "josh-mcp-control",
         "parallel-search",
         "railway",
         "semgrep-deepwiki-hf",
@@ -331,6 +355,7 @@
         "colab-mcp",
         "composio",
         "context7",
+        "josh-estate-mcp-portal",
         "parallel-search",
         "playwright",
         "railway",
@@ -342,6 +367,9 @@
       "off_tools": [
         "figma",
         "github-mcp-server",
+        "josh-mcp-broker",
+        "josh-mcp-comms",
+        "josh-mcp-control",
         "supabase",
         "supermemory-docs",
         "vercel",
@@ -374,6 +402,10 @@
         "browser-use",
         "composio",
         "context7",
+        "josh-estate-mcp-portal",
+        "josh-mcp-broker",
+        "josh-mcp-comms",
+        "josh-mcp-control",
         "openclaw-tray",
         "outlook-local",
         "parallel-search"
@@ -676,6 +708,85 @@
       ],
       "on_demand_clients": [],
       "off_clients": []
+    },
+    "josh-estate-mcp-portal": {
+      "t_ref": "L2-24",
+      "category": "gateway-portal",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [],
+      "on_demand_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "dot",
+        "grok",
+        "hermes_cloud",
+        "hermes_local",
+        "openclaw"
+      ],
+      "off_clients": []
+    },
+    "josh-mcp-broker": {
+      "t_ref": "L2-23",
+      "category": "edge-broker",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [],
+      "on_demand_clients": [
+        "dot",
+        "grok",
+        "hermes_cloud",
+        "openclaw"
+      ],
+      "off_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "hermes_local"
+      ]
+    },
+    "josh-mcp-comms": {
+      "t_ref": "L2-23",
+      "category": "edge-comms",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [],
+      "on_demand_clients": [
+        "dot",
+        "grok",
+        "hermes_cloud",
+        "openclaw"
+      ],
+      "off_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "hermes_local"
+      ]
+    },
+    "josh-mcp-control": {
+      "t_ref": "L2-23",
+      "category": "edge-control",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "cloud",
+      "core_clients": [],
+      "on_demand_clients": [
+        "dot",
+        "grok",
+        "hermes_cloud",
+        "openclaw"
+      ],
+      "off_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "hermes_local"
+      ]
     },
     "notion": {
       "t_ref": "T6",

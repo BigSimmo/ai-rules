@@ -1,6 +1,6 @@
 ---
 name: decisions-inbox-later
-description: "Use when Josh answers a waiting decision with Approve, Decline or Later, types /decisions, or asks for the decision log. Adds actions to the existing decisions inbox; it is not a new job."
+description: "Use when Josh answers waiting decisions with Approve, Decline, or Later, runs /decisions, or requests the decision log via the existing decisions inbox."
 version: 1.0.0
 metadata:
   hermes:

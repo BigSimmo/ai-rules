@@ -174,7 +174,9 @@
         ".grok/skills/self-heal-surgeon/SKILL.md",
         "hermes-cloud-mirror/skills/self-heal-surgeon/SKILL.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [
+        "04e2e2b6b2b77b8005004152d123e963245abc0f8827ded0b910759d8f54091f"
+      ]
     },
     {
       "name": "prompt-perfector",

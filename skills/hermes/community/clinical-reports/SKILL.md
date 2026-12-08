@@ -1,6 +1,6 @@
 ---
 name: clinical-reports
-description: Creates safety-bounded draft structures and runs local deterministic checks for clinical case, diagnostic, trial, safety, and aggregate research reports. Use only with synthetic, de-identified, or aggregate inputs and verified source-fact manifests; every output requires qualified review.
+description: "Draft and locally check clinical case, diagnostic, trial, safety, and aggregate research reports from synthetic/de-identified inputs and verified manifests; requires qualified review."
 license: MIT
 compatibility: Requires Python 3.11+ for optional dependency-free local scripts. No credentials or network needed for data processing; network access is needed only to review current public guidance.
 metadata:

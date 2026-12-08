@@ -1,6 +1,6 @@
 ---
 name: prompt-library
-description: Use when the user asks to store a prompt, save a prompt, add to prompt library, perfect and save a prompt, update a saved prompt, find or recall a saved prompt, or invokes /store-prompt, including messy clinical, coding, or cross-agent prompts, or when tempted to save prompts to ad-hoc pages or skip secret stripping.
+description: "Use when storing, perfecting, updating, or recalling prompts in the prompt library (/store-prompt), including clinical/coding prompts, with secret stripping."
 ---
 
 # Prompt Library
