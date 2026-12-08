@@ -321,6 +321,7 @@ function ghApiAssessment(argv) {
     if(/^-X./.test(v)){method=v.slice(2).toUpperCase();continue;}
     if(['-f','-F','--field','--raw-field','--input'].includes(v)){fields=true;k++;continue;}
     if(/^--(?:field|raw-field|input)=/.test(v)){fields=true;continue;}
+    if(/^-[fF]./.test(v)){fields=true;continue;}
     if(v==='--hostname'||/^--hostname=/.test(v)){other=true;k+=v==='--hostname'?1:0;continue;}
     if(['-H','--header','-q','--jq','-t','--template','--cache'].includes(v)){k++;continue;}
     if(v.startsWith('-'))continue;
@@ -375,7 +376,20 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   const ward=()=>dirs.some(d=>identity(d).ward);
   // Ward Flow's own checkout: both remotes are exactly BigSimmo/Ward-Flow (never a fork, branch-name or ancestry guess).
   const isWardOwnDir=d=>{const id=identity(d);return Boolean(id?.dedicated)&&(!id.repository||id.repository.toLowerCase()===WARD_OWN_REPO);};
-  const wardOwnContext=dirs.length>0&&dirs.every(isWardOwnDir);
+  // A visible or inherited Git/GitHub repository selector (GIT_DIR, GIT_WORK_TREE, GH_REPO, GH_HOST ...) makes the effective
+  // repository unverifiable, so no Ward-own exception is granted (review, 9 Dec 2026).
+  const SELECTOR_ENV=/^(?:GIT_(?:DIR|WORK_TREE|COMMON_DIR|NAMESPACE|CONFIG(?:_[A-Z0-9_]+)?)|GH_(?:HOST|REPO))$/i;
+  const inheritedSelector=['GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_NAMESPACE','GH_HOST','GH_REPO'].some(k=>typeof environment?.[k]==='string'&&environment[k]!=='');
+  const gitSelectorPresent=inheritedSelector||sources.some(src=>commandSegments(src).some(tokens=>{
+    let i=0; while(['then','do','if','export','set'].includes(tokens[i]))i++;
+    for(;i<tokens.length;i++) {
+      const m=/^(?:\$env:)?([A-Za-z_][A-Za-z0-9_]*)(?:=|$)/i.exec(tokens[i]);
+      if(!m)break;
+      if(SELECTOR_ENV.test(m[1]))return true;
+    }
+    return false;
+  }));
+  const wardOwnContext=!gitSelectorPresent&&dirs.length>0&&dirs.every(isWardOwnDir);
   if(input.encodedUndecodable){
     return 'BLOCKED: obfuscated or undecodable PowerShell -EncodedCommand cannot be safely inspected. Pass a plain PowerShell command instead.';
   }
@@ -424,7 +438,7 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   // and similar) keep the earlier provider boundary: a trusted Codex read grant can still admit them.
   const envGhRepoAll=githubRepository(environment?.GH_REPO,false)?.toLowerCase()??null;
   const ghOwnWard=record=>{
-    if(record.kind!=='github'||record.envSelector||!Array.isArray(record.argv))return false;
+    if(record.kind!=='github'||record.envSelector||gitSelectorPresent||!Array.isArray(record.argv))return false;
     if(envGhRepoAll&&envGhRepoAll!==WARD_OWN_REPO)return false;
     const argv=record.argv, op=argv[0];
     if(!cwdDirs.every(isWardOwnDir))return false;
@@ -474,7 +488,7 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
         (record.explicitRepos??[]).some(repoIsProtected)
         ||(record.repository&&repoIsProtected(record.repository))
       );
-    const dirProtected=dirs.some(d=>!isWardOwnDir(d)&&dirProtectedRepo(d,identity));
+    const dirProtected=gitSelectorPresent||dirs.some(d=>!isWardOwnDir(d)&&dirProtectedRepo(d,identity));
     const confirmedNonProtectedTarget=!dirProtected&&!explicitMergeProtected&&merges.every(record=>
       (record.explicitRepos?.length??0)>0
       ||Boolean(record.repository)
@@ -486,10 +500,10 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
       })
     );
     const ghRepoOverride=inlineGhRepo??envGhRepo;
-    const mergeIsWardOwn=record=>record.explicitRepos?.length
+    const mergeIsWardOwn=record=>!gitSelectorPresent&&!record.envSelector&&(record.explicitRepos?.length
       ?record.explicitRepos.every(r=>r.toLowerCase()===WARD_OWN_REPO)
       :ghRepoOverride?ghRepoOverride===WARD_OWN_REPO
-      :(record.directory?[record.directory]:cwdDirs).every(isWardOwnDir);
+      :(record.directory?[record.directory]:cwdDirs).every(isWardOwnDir));
     const confirmedWardOwn=!dirProtected&&!explicitMergeProtected&&merges.every(mergeIsWardOwn);
     const protectedMerge=dirProtected
       ||explicitMergeProtected

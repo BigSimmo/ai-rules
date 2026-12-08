@@ -128,3 +128,18 @@ test('review fixes: explicit Ward target needs a verified Ward checkout; issue U
   assert.ok(decide('gh pr comment 5 --body x --head-repo BigSimmo/PsychSift'),'second repo selector');
   assert.equal(decide('gh issue close https://github.com/BigSimmo/Ward-Flow/issues/123'),null);
 });
+
+test('review round 2: attached gh api field flags and competing Git selectors get no Ward-own exception',()=>{
+  const env0={};
+  const d=(command,environment=env0)=>assessBoundary({...primary,tool_input:{command}},'codex',{identity,environment});
+  assert.equal(d('gh api repos/BigSimmo/Ward-Flow/issues'),null,'plain GET is a read');
+  assert.ok(d('gh api repos/BigSimmo/Ward-Flow/git/refs -fref=refs/heads/unsafe -fsha=abc'),'attached -f is a write to a non-allowlisted endpoint');
+  assert.ok(d('gh api repos/BigSimmo/Ward-Flow/git/refs -Fref=refs/heads/unsafe'),'attached -F is a write');
+  assert.ok(d('gh api repos/BigSimmo/Ward-Flow/git/refs -f ref=refs/heads/unsafe -f sha=abc'),'separate -f is a write');
+  assert.ok(d('GIT_DIR=C:/synthetic/psychsift/.git gh pr merge 7'),'GIT_DIR assignment');
+  assert.ok(d('GIT_WORK_TREE=C:/synthetic/psychsift gh pr merge 7'),'GIT_WORK_TREE assignment');
+  assert.ok(d('$env:GIT_DIR="C:/synthetic/psychsift/.git"; gh pr merge 7'),'PowerShell GIT_DIR assignment');
+  assert.ok(d('gh pr merge 7',{GIT_DIR:'C:/synthetic/psychsift/.git'}),'inherited GIT_DIR');
+  assert.ok(d('GIT_DIR=C:/synthetic/psychsift/.git gh issue close 5'),'GIT_DIR with gh write');
+  assert.equal(d('gh pr merge 7'),null,'plain own merge still allowed');
+});
