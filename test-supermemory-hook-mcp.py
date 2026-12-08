@@ -98,7 +98,7 @@ def main():
             assert mod._handle_stop_antigravity({"conversationId": "t_optout", "transcriptPath": str(tp_opt)}) == {}
             assert posted_docs == [], f"opted-out turn leaked assistant response: {posted_docs}"
             st_opt = mod.load_state("t_optout", pathlib.Path(tmpdir) / "state")
-            assert st_opt.get("lastCapturedStep") == 1 and st_opt.get("lastTurnOptedOut") is True
+            assert st_opt.get("lastCapturedStep") == 1 and st_opt.get("lastTurnExcluded") is True
 
             # Subsequent normal turn in the same session may capture without leaking the prior opted-out turn/response.
             with tp_opt.open("a", encoding="utf-8") as fh:
@@ -108,6 +108,23 @@ def main():
             assert len(posted_docs) == 1
             assert "Firefly" not in posted_docs[0]["content"]
             assert "Perth" in posted_docs[0]["content"]
+
+            # Codex P1 (PR #226): patient-identifying user turn must suppress its associated assistant response (including across Stop calls).
+            posted_docs.clear()
+            tp_phi = pathlib.Path(tmpdir) / "transcript_phi.jsonl"
+            tp_phi.write_text(
+                json.dumps({"step_index": 0, "type": "USER_INPUT", "content": "Patient: Jane Citizen UMRN: 1234567"}) + "\n"
+                + json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "Jane Citizen should continue clozapine 300 mg nightly."}) + "\n",
+                encoding="utf-8",
+            )
+            assert mod._handle_stop_antigravity({"conversationId": "t_phi", "transcriptPath": str(tp_phi)}) == {}
+            assert posted_docs == [], f"PHI turn leaked assistant response: {posted_docs}"
+            st_phi = mod.load_state("t_phi", pathlib.Path(tmpdir) / "state")
+            assert st_phi.get("lastCapturedStep") == 1 and st_phi.get("lastTurnExcluded") is True
+            with tp_phi.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"step_index": 2, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "Follow-up dosing note without identifiers."}) + "\n")
+            assert mod._handle_stop_antigravity({"conversationId": "t_phi", "transcriptPath": str(tp_phi)}) == {}
+            assert posted_docs == [], f"cross-Stop PHI response leaked: {posted_docs}"
         finally:
             mod._state_dir_for = orig_state_dir
             mod.load_api_key = orig_load_key

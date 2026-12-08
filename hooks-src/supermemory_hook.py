@@ -1753,7 +1753,7 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     captured_turns: list[str] = []
     max_seen_step = last_step
     has_user_input = False
-    opted_out_turn = bool(state.get('lastTurnOptedOut'))
+    excluded_turn = bool(state.get('lastTurnExcluded'))
 
     try:
         with transcript_path.open(encoding='utf-8', errors='replace') as f:
@@ -1791,16 +1791,14 @@ def _handle_stop_antigravity(payload: dict) -> dict:
                 if _has_session_private_directive(visible):
                     return {}
                 cleaned = clean_text(content)
-                is_optout = _has_direct_optout(visible) or _has_direct_optout(cleaned)
+                is_excluded = _is_phi_or_optout(visible) or _is_phi_or_optout(cleaned)
                 if role == 'user':
-                    opted_out_turn = is_optout
-                    if opted_out_turn:
+                    excluded_turn = is_excluded
+                    if excluded_turn:
                         continue
-                elif role == 'assistant' and (opted_out_turn or is_optout):
+                elif role == 'assistant' and (excluded_turn or is_excluded):
                     continue
-                if _is_phi_or_optout(visible):
-                    continue
-                if not cleaned or _is_mostly_logs(visible) or _is_phi_or_optout(cleaned):
+                if not cleaned or _is_mostly_logs(visible):
                     continue
                 if role == 'user' and _REMEMBER_USER_RE.match(cleaned):
                     continue
@@ -1811,9 +1809,9 @@ def _handle_stop_antigravity(payload: dict) -> dict:
         return {}
 
     if not has_user_input or not captured_turns:
-        if max_seen_step > last_step or bool(state.get('lastTurnOptedOut')) != opted_out_turn:
+        if max_seen_step > last_step or bool(state.get('lastTurnExcluded')) != excluded_turn:
             state['lastCapturedStep'] = max_seen_step
-            state['lastTurnOptedOut'] = opted_out_turn
+            state['lastTurnExcluded'] = excluded_turn
             save_state(conv_id, state, state_dir)
         return {}
 
@@ -1854,7 +1852,7 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     valid_statuses = {'unknown', 'queued', 'extracting', 'chunking', 'embedding', 'indexing', 'done'}
     if isinstance(res, dict) and isinstance(res.get('id'), str) and res.get('id') and res.get('status') in valid_statuses:
         state['lastCapturedStep'] = max_seen_step
-        state['lastTurnOptedOut'] = opted_out_turn
+        state['lastTurnExcluded'] = excluded_turn
         save_state(conv_id, state, state_dir)
     return {}
 
