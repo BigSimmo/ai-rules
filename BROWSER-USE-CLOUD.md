@@ -64,6 +64,10 @@ logs, memory, PRs, posts or other agents.
   email, and Google's account chooser or consent screen on third-party "Sign in with Google" buttons.
 - Agents never type a Google password, approve a Google prompt, or accept a consent screen. Gmail
   (webmail) stays a blocked origin in agent browsers whatever the session.
+- **Exception (Josh, 9 Dec 2026, 10:40 AM AWST: "Keep the Google sign-in in the shared profile; I accept the
+  Gmail session."):** `josh-shared` may hold the Google sign-in, including the Gmail session it carries.
+  Gmail stays a blocked site for agents, and no other mailbox session is allowed in any agent profile.
+  The "Sign in with Google" and consent-screen rule is unchanged.
 - If Google signs the profile out (cookies expired, password change, security review), the next agent
   reports it; Josh repeats the one-time sign-in through the handover link.
 
