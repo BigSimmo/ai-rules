@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Skills delivered from this repository by sync_delivery.py (scope skills, also part of the all-tool sync). Update only: a target that does not exist is skipped (skill_install.py creates). A target that differs from the repository and is not the last-delivered copy or a listed earlier approved version is a CONFLICT: reported, never overwritten. Only SKILL.md is compared.",
+  "note": "Skills delivered from this repository by sync_delivery.py (scope skills, also part of the all-tool sync). By default an absent target is skipped unless install_if_missing is true (or --install-missing is passed). A target that differs from the repository and is not the last-delivered copy or a listed earlier approved version is a CONFLICT: reported, never overwritten. Only SKILL.md is compared.",
   "skills": [
     {
       "name": "supermemory-context",
@@ -206,6 +206,126 @@
         "f6c21aca7a02f6a22e8e416c81781ffb935b7032409dcd1041605bf9d28ac788",
         "86fea37b0f8356cd989d358715e9f80058a6a605e2a6d38477d164f8dc973c17"
       ]
+    },
+    {
+      "name": "away-mode-handover",
+      "source": "skills/away-mode-handover/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        ".agents/skills/away-mode-handover/SKILL.md",
+        ".claude/skills/away-mode-handover/SKILL.md",
+        ".gemini/config/skills/away-mode-handover/SKILL.md",
+        ".grok/skills/away-mode-handover/SKILL.md",
+        "hermes-cloud-mirror/skills/away-mode-handover/SKILL.md"
+      ],
+      "known_previous_sha256": []
+    },
+    {
+      "name": "expiry-radar",
+      "source": "skills/expiry-radar/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        ".agents/skills/expiry-radar/SKILL.md",
+        ".claude/skills/expiry-radar/SKILL.md",
+        ".gemini/config/skills/expiry-radar/SKILL.md",
+        ".grok/skills/expiry-radar/SKILL.md",
+        "hermes-cloud-mirror/skills/expiry-radar/SKILL.md"
+      ],
+      "known_previous_sha256": []
+    },
+    {
+      "name": "josh-decision-brief",
+      "source": "skills/josh-decision-brief/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        ".agents/skills/josh-decision-brief/SKILL.md",
+        ".claude/skills/josh-decision-brief/SKILL.md",
+        ".gemini/config/skills/josh-decision-brief/SKILL.md",
+        ".grok/skills/josh-decision-brief/SKILL.md",
+        "hermes-cloud-mirror/skills/josh-decision-brief/SKILL.md"
+      ],
+      "known_previous_sha256": []
+    },
+    {
+      "name": "memory-staleness-guard",
+      "source": "skills/memory-staleness-guard/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        ".agents/skills/memory-staleness-guard/SKILL.md",
+        ".claude/skills/memory-staleness-guard/SKILL.md",
+        ".gemini/config/skills/memory-staleness-guard/SKILL.md",
+        ".grok/skills/memory-staleness-guard/SKILL.md",
+        "hermes-cloud-mirror/skills/memory-staleness-guard/SKILL.md"
+      ],
+      "known_previous_sha256": []
+    },
+    {
+      "name": "untrusted-content-quarantine",
+      "source": "skills/untrusted-content-quarantine/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        ".agents/skills/untrusted-content-quarantine/SKILL.md",
+        ".claude/skills/untrusted-content-quarantine/SKILL.md",
+        ".gemini/config/skills/untrusted-content-quarantine/SKILL.md",
+        ".grok/skills/untrusted-content-quarantine/SKILL.md",
+        "hermes-cloud-mirror/skills/untrusted-content-quarantine/SKILL.md"
+      ],
+      "known_previous_sha256": []
+    },
+    {
+      "name": "confirm-with-josh-on-phone",
+      "source": "skills/confirm-with-josh-on-phone/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        "AppData/Local/hermes/skills/josh-ops/confirm-with-josh-on-phone/SKILL.md",
+        ".grok/skills/confirm-with-josh-on-phone/SKILL.md",
+        "hermes-cloud-mirror/skills/josh-ops/confirm-with-josh-on-phone/SKILL.md"
+      ],
+      "known_previous_sha256": []
+    },
+    {
+      "name": "mcp-oauth-repair",
+      "source": "skills/mcp-oauth-repair/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        "AppData/Local/hermes/skills/josh-ops/mcp-oauth-repair/SKILL.md",
+        ".grok/skills/mcp-oauth-repair/SKILL.md",
+        "hermes-cloud-mirror/skills/josh-ops/mcp-oauth-repair/SKILL.md"
+      ],
+      "known_previous_sha256": []
+    },
+    {
+      "name": "route-a-task",
+      "source": "skills/route-a-task/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        "AppData/Local/hermes/skills/josh-ops/route-a-task/SKILL.md",
+        ".grok/skills/route-a-task/SKILL.md",
+        "hermes-cloud-mirror/skills/josh-ops/route-a-task/SKILL.md"
+      ],
+      "known_previous_sha256": []
+    },
+    {
+      "name": "snapshot-then-act",
+      "source": "skills/snapshot-then-act/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        "AppData/Local/hermes/skills/josh-ops/snapshot-then-act/SKILL.md",
+        ".grok/skills/snapshot-then-act/SKILL.md",
+        "hermes-cloud-mirror/skills/josh-ops/snapshot-then-act/SKILL.md"
+      ],
+      "known_previous_sha256": []
+    },
+    {
+      "name": "wa-health-mail-draft",
+      "source": "skills/wa-health-mail-draft/SKILL.md",
+      "install_if_missing": true,
+      "targets": [
+        "AppData/Local/hermes/skills/josh-ops/wa-health-mail-draft/SKILL.md",
+        ".grok/skills/wa-health-mail-draft/SKILL.md",
+        "hermes-cloud-mirror/skills/josh-ops/wa-health-mail-draft/SKILL.md"
+      ],
+      "known_previous_sha256": []
     }
   ]
 }
