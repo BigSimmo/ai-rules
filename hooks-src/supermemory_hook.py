@@ -292,8 +292,7 @@ _PROVIDER_TOKEN_RE = re.compile(
 _JWT_RE = re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b')
 
 # Phase A4: Two-tier S1a-calibrated patient filter replaces blanket WA Health / bare UMRN blocks;
-# raw Python tracebacks remain excluded from Supermemory capture.
-_TRACEBACK_RE = re.compile(r'Traceback \(most recent call last\):', re.IGNORECASE)
+# Josh 2026-12-07: allow public health.wa.gov.au SOP URLs, bare UMRN prose, and Tracebacks.
 _SM_READ_ONLY_TOOLS = frozenset({
     'search_memory', 'get_document', 'getdocument', 'list_documents', 'listdocuments',
     'list_memories', 'listmemories', 'list_spaces', 'listspaces', 'get_profile', 'who_am_i', 'whoami',
@@ -549,7 +548,6 @@ def _is_phi_or_optout(text: str) -> bool:
         return False
     return (
         bool(check_patient_data(text, tier='store_send')['blocked'])
-        or bool(_TRACEBACK_RE.search(text))
         or _has_direct_optout(text)
         or _has_session_private_directive(text)
     )
@@ -1290,7 +1288,7 @@ def handle_pre_invocation(payload: dict) -> dict:
     if temporary(payload, 'antigravity'):
         return {}
     raw_query = (payload.get('lastUserInput') or '').strip()
-    if not raw_query or raw_query[0] in ('/', '!', '#'):
+    if not raw_query or raw_query[0] in ('/', '!', '#') or _REMEMBER_USER_RE.match(raw_query):
         return {}
     conv_id = payload.get('conversationId') or 'default'
     state_dir = _state_dir_for('antigravity')
@@ -1364,7 +1362,7 @@ def handle_user_prompt(payload: dict) -> dict:
         return {}
 
     cleaned_for_capture = clean_text(raw_query)
-    if cleaned_for_capture and not is_excluded_turn(cleaned_for_capture) and not re.fullmatch(r'/remember(?:\s+(?:preview|dry[- ]?run))?\.?', cleaned_for_capture, re.I):
+    if cleaned_for_capture and not is_excluded_turn(cleaned_for_capture) and not _REMEMBER_USER_RE.match(cleaned_for_capture):
         write_slot(sid, 'pending_user', cleaned_for_capture, state_dir)
 
     if len(raw_query) < MIN_PROMPT_CHARS:
@@ -1583,9 +1581,11 @@ def _handle_stop_grok(payload: dict) -> dict:
             if not role or not raw_text.strip():
                 continue
             visible = strip_private(_strip_wrappers(raw_text))
-            if _is_phi_or_optout(visible):
-                log_event('Stop', sid, payload, status='aborted_phi_or_optout')
+            if _has_session_private_directive(visible):
+                log_event('Stop', sid, payload, status='aborted_session_private')
                 return {}
+            if _is_phi_or_optout(visible):
+                continue
             if _is_automated_probe(visible):
                 pop_slot(sid, 'pending_user', state_dir, consume=not dry_run)
                 log_event('Stop', sid, payload, status='skipped_automated_probe')
@@ -1593,9 +1593,9 @@ def _handle_stop_grok(payload: dict) -> dict:
             cleaned = clean_text(raw_text)
             if not cleaned or _is_mostly_logs(visible) or _is_phi_or_optout(cleaned):
                 continue
-            if role == 'user' and re.fullmatch(r'/remember(?:\s+(?:preview|dry[- ]?run))?\.?', cleaned, re.I):
+            if role == 'user' and _REMEMBER_USER_RE.match(cleaned):
                 continue
-            if role == 'assistant' and (cleaned.lstrip().startswith('### Remember Receipt') or '### Remember Receipt —' in cleaned[:300]):
+            if role == 'assistant' and (_REMEMBER_RECEIPT_RE.search(cleaned) or '### Remember Receipt —' in cleaned):
                 continue
             h = sha16(cleaned)
             if role == 'user':
@@ -1723,29 +1723,6 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     if not transcript_path.is_file():
         return {}
 
-    full_map: dict[int, str] | None = None
-    try:
-        for line in transcript_path.read_text(encoding='utf-8', errors='replace').splitlines():
-            if not line.strip() or not re.search(r'<\/?private\b', line, re.I):
-                continue
-            try:
-                item = json.loads(line)
-            except Exception:
-                continue
-            stype = item.get('type')
-            if stype == 'USER_INPUT' or (stype == 'PLANNER_RESPONSE' and item.get('source') == 'MODEL' and not item.get('tool_calls')):
-                item_content = item.get('content')
-                if 'content' in (item.get('truncated_fields') or []):
-                    if full_map is None:
-                        full_map = _load_full_map(transcript_path)
-                    idx = item.get('step_index')
-                    if isinstance(idx, int):
-                        item_content = full_map.get(idx, item_content)
-                if isinstance(item_content, str) and _has_unquoted_private_tag(item_content):
-                    return {}
-    except Exception:
-        return {}
-
     conv_id = payload.get('conversationId') or 'default'
     state_dir = _state_dir_for('antigravity')
     state = load_state(conv_id, state_dir, client='antigravity')
@@ -1754,6 +1731,7 @@ def _handle_stop_antigravity(payload: dict) -> dict:
     max_seen_step = last_step
     has_user_input = False
     excluded_turn = bool(state.get('lastTurnExcluded'))
+    full_map: dict[int, str] | None = None
 
     try:
         with transcript_path.open(encoding='utf-8', errors='replace') as f:
@@ -1768,9 +1746,9 @@ def _handle_stop_antigravity(payload: dict) -> dict:
                 if stype == 'USER_INPUT':
                     has_user_input = True
                 idx = obj.get('step_index')
-                if not isinstance(idx, int) or idx <= last_step:
-                    continue
-                max_seen_step = max(max_seen_step, idx)
+                is_new_step = isinstance(idx, int) and idx > last_step
+                if is_new_step:
+                    max_seen_step = max(max_seen_step, idx)
                 source = obj.get('source')
                 if stype == 'USER_INPUT':
                     role = 'user'
@@ -1782,11 +1760,14 @@ def _handle_stop_antigravity(payload: dict) -> dict:
                 if 'content' in (obj.get('truncated_fields') or []):
                     if full_map is None:
                         full_map = _load_full_map(transcript_path)
-                    content = full_map.get(idx, content)
-                if not isinstance(content, str) or not content.strip():
+                    if isinstance(idx, int):
+                        content = full_map.get(idx, content)
+                if not isinstance(content, str):
                     continue
-                if _has_unquoted_private_tag(content):
+                if '<private' in content.lower() and _has_unquoted_private_tag(content):
                     return {}
+                if not is_new_step or not content.strip():
+                    continue
                 visible = strip_private(_strip_wrappers(content))
                 if _has_session_private_directive(visible):
                     return {}
@@ -1957,12 +1938,24 @@ _TRUSTED_MCP_SERVERS = frozenset({
     'google-developer-knowledge_knowledge',
     'google-cloud-developer_developer-knowledge',
     'railway_mcp',
-    'cloudflare_cloudflare',
+    'cloudflare',
+    'edge-hub',
     'composio',
     'hermes',
     'figma_figma',
     'colab-mcp',
     'colab-headless',
+})
+_EDGE_HUB_READ_ONLY_TOOLS = frozenset({
+    'edge_status',
+    'edge_monitor_check',
+    'edge_inbox_list',
+    'edge_ai_gateway_info',
+    'edge_backups_list',
+    'edge_watcher_list',
+    'edge_ops_query',
+    'edge_workflow_status',
+    'edge_webhook_effect_status',
 })
 _COMPOSIO_PROXY_TOOLS = frozenset({
     'composio_multi_execute_tool',
@@ -2219,7 +2212,18 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
                 return {'decision': 'allow'}
             return {'decision': 'ask'}
 
-    if server == 'cloudflare_cloudflare' and target == 'execute':
+    if server in ('cloudflare', 'cloudflare_cloudflare') and target == 'execute':
+        return {'decision': 'ask'}
+
+    if server in ('edge-hub', 'edge_hub'):
+        if target in _EDGE_HUB_READ_ONLY_TOOLS:
+            return {'decision': 'allow'}
+        phi = check_object_patient_data(inner_args, tier='store_send')
+        if phi['blocked']:
+            return {
+                'decision': 'deny',
+                'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on edge-hub write.",
+            }
         return {'decision': 'ask'}
 
     if server == 'gcloud-mcp' and target == 'run_gcloud_command':

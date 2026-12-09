@@ -56,6 +56,21 @@ def main():
         ("src sm read-only SOP URL allow", mcp("supermemory", "search_memory", {"query": "https://health.wa.gov.au/sop UMRN workflow"}), "allow"),
         ("src sm add_memory quoted opt-out allow", mcp("supermemory", "add_memory", {"content": 'Rule note: handle "do not save this" safely.'}), "allow"),
         ("src sm add_memory UMRN digits deny", mcp("supermemory", "add_memory", {"content": "Patient UMRN: 1234567"}), "deny"),
+        ("src cloudflare docs allow", mcp("cloudflare", "docs", {"query": "workers"}), "allow"),
+        ("src cloudflare search allow", mcp("cloudflare", "search", {"code": "spec"}), "allow"),
+        ("src cloudflare usage_alert allow", mcp("cloudflare", "usage_alert", {}), "allow"),
+        ("src cloudflare execute ask", mcp("cloudflare", "execute", {"code": "() => 1"}), "ask"),
+        ("src edge-hub edge_status allow", mcp("edge-hub", "edge_status", {}), "allow"),
+        ("src edge-hub edge_monitor_check allow", mcp("edge-hub", "edge_monitor_check", {}), "allow"),
+        ("src edge-hub edge_inbox_list allow", mcp("edge-hub", "edge_inbox_list", {}), "allow"),
+        ("src edge-hub edge_ai_gateway_info allow", mcp("edge-hub", "edge_ai_gateway_info", {}), "allow"),
+        ("src edge-hub edge_backups_list allow", mcp("edge-hub", "edge_backups_list", {}), "allow"),
+        ("src edge-hub edge_watcher_list allow", mcp("edge-hub", "edge_watcher_list", {}), "allow"),
+        ("src edge-hub edge_ops_query allow", mcp("edge-hub", "edge_ops_query", {}), "allow"),
+        ("src edge-hub edge_workflow_status allow", mcp("edge-hub", "edge_workflow_status", {}), "allow"),
+        ("src edge-hub edge_webhook_effect_status allow", mcp("edge-hub", "edge_webhook_effect_status", {}), "allow"),
+        ("src edge-hub write ask", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "non-clinical note"}), "ask"),
+        ("src edge-hub write PHI deny", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "Patient UMRN: 1234567"}), "deny"),
     ]
     for label, payload, want in src_colab_cases:
         got = run_hook(payload, hook_path=SRC_HOOK).get("decision")
@@ -69,6 +84,11 @@ def main():
     spec.loader.exec_module(mod)
     assert mod.handle_pre_invocation({"lastUserInput": "ok /remember\nPlease review this long doc..."}) == {}
     assert mod._REMEMBER_USER_RE.match("ok /remember\n# Document Title\nbody...")
+    # Live fix #1 (Josh 2026-12-07): raw Python tracebacks are allowed (no longer blocked as PHI/opt-out).
+    assert mod._is_phi_or_optout("Traceback (most recent call last):\n  File 'app.py', line 1\nValueError: bad input") is False
+    # Live fix #1: public health.wa.gov.au SOP URLs and bare UMRN prose remain allowed.
+    assert mod._is_phi_or_optout("See https://health.wa.gov.au/sop for UMRN formatting prose.") is False
+    assert mod._is_phi_or_optout("Patient UMRN: 1234567") is True
     with tempfile.TemporaryDirectory() as tmpdir:
         tp = pathlib.Path(tmpdir) / "transcript.jsonl"
         tp.write_text(
@@ -79,6 +99,7 @@ def main():
         orig_state_dir = mod._state_dir_for
         orig_load_key = mod.load_api_key
         orig_api_post = mod.api_post
+        orig_api_post_with_status = mod.api_post_with_status
         mod._state_dir_for = lambda client="antigravity": pathlib.Path(tmpdir) / "state"
         posted_docs = []
         try:
@@ -125,10 +146,56 @@ def main():
                 fh.write(json.dumps({"step_index": 2, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "Follow-up dosing note without identifiers."}) + "\n")
             assert mod._handle_stop_antigravity({"conversationId": "t_phi", "transcriptPath": str(tp_phi)}) == {}
             assert posted_docs == [], f"cross-Stop PHI response leaked: {posted_docs}"
+
+            # Live fix #3: _handle_stop_grok skips single-turn PHI via continue instead of aborting clean turns,
+            # while session-level private directives still abort the whole session.
+            posted_docs.clear()
+            mod.load_api_key = lambda client="grok": "sm_synthetic_test_key_123456"
+            mod.api_post_with_status = lambda api_key, path_arg, payload, **kw: (posted_docs.append(payload) or {"id": "doc-grok-1", "status": "queued"}, 200, "")
+            tp_grok = pathlib.Path(tmpdir) / "grok_transcript.jsonl"
+            tp_grok.write_text(
+                json.dumps({"type": "user", "prompt_index": 0, "content": "Patient UMRN: 1234567"}) + "\n"
+                + json.dumps({"type": "user", "prompt_index": 1, "content": "ok /remember\nmanual save request"}) + "\n"
+                + json.dumps({"type": "assistant", "content": "### Remember Receipt — saved 1 item"}) + "\n"
+                + json.dumps({"type": "user", "prompt_index": 2, "content": "Explain Cloudflare Workers KV eventual consistency."}) + "\n"
+                + json.dumps({"type": "assistant", "content": "Cloudflare Workers KV is globally distributed and eventually consistent."}) + "\n",
+                encoding="utf-8",
+            )
+            mod._handle_stop_grok({"session_id": "g_phi_skip", "transcript_path": str(tp_grok)})
+            assert len(posted_docs) == 1, f"expected clean Grok turn captured after PHI turn skip, got {posted_docs}"
+            assert "1234567" not in posted_docs[0]["content"]
+            assert "Remember Receipt" not in posted_docs[0]["content"]
+            assert "eventually consistent" in posted_docs[0]["content"]
+
+            posted_docs.clear()
+            tp_grok_priv = pathlib.Path(tmpdir) / "grok_private.jsonl"
+            tp_grok_priv.write_text(
+                json.dumps({"type": "user", "prompt_index": 0, "content": "This chat is off the record."}) + "\n"
+                + json.dumps({"type": "user", "prompt_index": 1, "content": "What is Cloudflare D1?"}) + "\n",
+                encoding="utf-8",
+            )
+            mod._handle_stop_grok({"session_id": "g_priv_abort", "transcript_path": str(tp_grok_priv)})
+            assert posted_docs == [], f"session-private Grok transcript should abort: {posted_docs}"
+
+            # Live fix #4: single-pass <private check aborts even when <private appears in an already-captured step,
+            # and non-int step_index with truncated_fields does not crash.
+            posted_docs.clear()
+            tp_priv = pathlib.Path(tmpdir) / "transcript_priv_old.jsonl"
+            tp_priv.write_text(
+                json.dumps({"step_index": 0, "type": "USER_INPUT", "content": "<private>secret note</private>"}) + "\n"
+                + json.dumps({"step_index": None, "type": "USER_INPUT", "content": "trunc", "truncated_fields": ["content"]}) + "\n"
+                + json.dumps({"step_index": 2, "type": "USER_INPUT", "content": "Normal follow-up question about Perth weather."}) + "\n",
+                encoding="utf-8",
+            )
+            st_dir = pathlib.Path(tmpdir) / "state"
+            mod.save_state("t_priv_old", {"lastCapturedStep": 1}, st_dir)
+            assert mod._handle_stop_antigravity({"conversationId": "t_priv_old", "transcriptPath": str(tp_priv)}) == {}
+            assert posted_docs == [], f"earlier <private> step should abort session capture: {posted_docs}"
         finally:
             mod._state_dir_for = orig_state_dir
             mod.load_api_key = orig_load_key
             mod.api_post = orig_api_post
+            mod.api_post_with_status = orig_api_post_with_status
 
     if not pathlib.Path(HOOK).exists():
         print(f"PASS hooks-src colab cases ({len(src_colab_cases)}/{len(src_colab_cases)}); SKIP host hook (absent)")
