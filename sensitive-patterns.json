@@ -82,6 +82,14 @@
           "b_regex": "\\b(?:diagnos(?:is|ed)|schizophrenia|bipolar|psychosis|suicid(?:al|e)|involuntary|inpatient|admitted|discharged|prescribed|clozapine|lithium|olanzapine|risperidone|depot|MSE|mental\\s+state\\s+exam|risk\\s+assessment|triage\\s+note|discharge\\s+summary|referral\\s+letter)\\b",
           "b_flags": "i",
           "proximity_chars": 240
+        },
+        {
+          "id": "lowercase_name_plus_umrn",
+          "a_regex": "\\b(?:[Pp]atient(?:\\s*[Nn]ame)?|PATIENT(?:\\s*NAME)?|[Pp]t|PT|name|[Ss]urname|SURNAME|[Gg]iven\\s+[Nn]ame|GIVEN\\s+NAME)\\s*[:#]+\\s*[a-z\u00c0-\u024f][a-z\u00c0-\u024f'’-]{1,24}\\s+[A-Za-z\u00c0-\u024f][a-z\u00c0-\u024f'’-]{1,24}(?:\\s+[A-Za-z\u00c0-\u024f][a-z\u00c0-\u024f'’-]{1,24})?\\b",
+          "a_flags": "",
+          "b_regex": "\\b(?:UMRN|MRN|URN)?\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*[A-Z]\\d{7}\\b|\\b(?:UMRN|MRN|URN)\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*[A-Z]?\\d{6,8}\\b",
+          "b_flags": "i",
+          "proximity_chars": 240
         }
       ]
     }
@@ -203,8 +211,8 @@
     ]
   },
   "browser_and_secret_shell_guards": {
-    "cdp_port_9222_regex": "(?:--remote-debugging-port(?:=|\\s+)9222\\b|(?:https?|wss?)://(?:localhost|127\\.0\\.0\\.1|\\[::1\\]):9222(?:[/?#\\s\"']|$)|(?:localhost|127\\.0\\.0\\.1):9222\\b)",
-    "personal_browser_profiles_regex": "(?:Google[\\\\/]+Chrome[\\\\/]+User\\s+Data|Microsoft[\\\\/]+Edge[\\\\/]+User\\s+Data)",
+    "cdp_port_9222_regex": "(?:--remote-debugging-port(?:=|\\s+|:)[\"']?9222\\b|(?:https?|wss?)://(?:localhost|127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|0\\.0\\.0\\.0|\\[::1?\\]):9222(?:[/?#\\s\"']|$)|(?:localhost|127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|0\\.0\\.0\\.0|\\[::1?\\]):9222\\b)",
+    "personal_browser_profiles_regex": "(?:Google[\\\\/]+Chrome(?:\\s+(?:Beta|Dev|Canary|SxS))?[\\\\/]+(?:User(?:\\\\?\\s*|_)Data|USERDA~\\d)|Microsoft[\\\\/]+Edge(?:\\s+(?:Beta|Dev|Canary|SxS))?[\\\\/]+(?:User(?:\\\\?\\s*|_)Data|USERDA~\\d)|Mozilla[\\\\/]+Firefox[\\\\/]+Profiles)",
     "onepassword_cli_secret_regex": "(?:^|[\\s;&|(`\"'=])(?:\"(?:[^\"\\r\\n]*[\\\\/])?op(?:\\.exe)?\"|'(?:[^'\\r\\n]*[\\\\/])?op(?:\\.exe)?'|(?:[A-Za-z]:[\\\\/][^\\s\"'`]*[\\\\/])?op(?:\\.exe)?[\"']?)\\s+(?:(?:--?[A-Za-z0-9_-]+(?:=[^\\s]+|\\s+[^\\s-]+)?\\s+)*)(?:read|inject|run|item\\s+get|document\\s+get)\\b"
   },
   "memory_policy": {

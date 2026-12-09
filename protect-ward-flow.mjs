@@ -58,6 +58,8 @@ const DESTRUCTIVE = new RegExp([
   String.raw`\.unlink\s*\(`, String.raw`\.rmdir\s*\(`,
   String.raw`\bfs\.(?:promises\.)?(?:rm|rmdir|unlink|rename)\s*\(`,
   String.raw`\bpromises\.(?:rm|rmdir|unlink|rename)\s*\(`,
+  String.raw`\bfs(?:\.promises)?\s*\[\s*['"](?:rm|rmSync|rmdir|rmdirSync|unlink|unlinkSync|rename|renameSync)['"]\s*\]\s*\(`,
+  String.raw`(?:\b|\.)promises\s*\[\s*['"](?:rm|rmdir|unlink|rename)['"]\s*\]\s*\(`,
 ].join('|'), 'i');
 const STRUCTURED_DESTRUCTIVE = /[Dd]elete|[Rr]emove|[Rr]ename|[Tt]rash|[Mm]ove([^a-zA-Z]|$)|[Uu]nlink|[Ee]rase|[Pp]urge/i;
 const GIT_OPTIONS = /git(\.exe)?(\s+(-C|-c|--git-dir|--work-tree|--namespace)(\s+|=)("[^"]*"|'[^']*'|\S+)|\s+(--no-pager|-P|-p|--paginate|--bare|--no-replace-objects|--literal-pathspecs))+\s+/gi;
@@ -110,7 +112,7 @@ function stripProse(text, shell) {
     const p=prefix.trimStart();
     return /^(?:echo|printf|Write-Output|Write-Host)(?:\s+-[A-Za-z]+)*\s+$/i.test(p)||
       /^(?:grep|rg|findstr)(?:\s+-(?:[A-Za-z]+|-(?:fixed-strings|line-number|ignore-case|regexp)))*\s+$/i.test(p)||
-      /(?:^|\s)(?:-m|--message|-Pattern)\s+$/i.test(p);
+      /(?:^|\s)(?:-[A-Za-z]*m|--message|-Pattern)\s+$/i.test(p);
   });
   for(const {start,end} of edits.reverse())text=text.slice(0,start)+'PROSE'+text.slice(end);
   return text;
@@ -235,8 +237,8 @@ export function prepareCommandForInspection(text, wholeIsPatch, shell) {
   return { stripped: prepared.stripped, executable: [prepared.executable, data.executable].filter(Boolean).join('\n') };
 }
 
-const EXECUTION_TOOL = /^(?:Bash|PowerShell|run_terminal_command|exec_command|functions\.exec_command|mcp__Windows-MCP__PowerShell|mcp__Windows-MCP__Shell|mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__start_process|mcp__[aA][gG][eE][nN][tT][vV][aA][uU][lL][tT]__[rR][uU][nN])$/;
-const MALFORMED_EXECUTION_TOOL = /"(?:tool_name|toolName)"\s*:\s*"(?:Bash|PowerShell|run_terminal_command|exec_command|functions\.exec_command|mcp__Windows-MCP__PowerShell|mcp__Windows-MCP__Shell|mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__start_process|mcp__[aA][gG][eE][nN][tT][vV][aA][uU][lL][tT]__[rR][uU][nN])"(?:\s*[,}]|\s*$)/;
+const EXECUTION_TOOL = /^(?:Bash|PowerShell|run_command|run_terminal_command|exec_command|functions\.exec_command|mcp__Windows-MCP__PowerShell|mcp__Windows-MCP__Shell|mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__start_process|mcp__[aA][gG][eE][nN][tT][vV][aA][uU][lL][tT]__[rR][uU][nN])$/;
+const MALFORMED_EXECUTION_TOOL = /"(?:tool_name|toolName)"\s*:\s*"(?:Bash|PowerShell|run_command|run_terminal_command|exec_command|functions\.exec_command|mcp__Windows-MCP__PowerShell|mcp__Windows-MCP__Shell|mcp__(?:plugin_desktop-commander_desktop-commander|desktop-commander|desktop_commander|Desktop_Commander)__start_process|mcp__[aA][gG][eE][nN][tT][vV][aA][uU][lL][tT]__[rR][uU][nN])"(?:\s*[,}]|\s*$)/;
 // The agentvault connector's run tool executes its `command` string in the `shell` it names (agentvault/agentvault-mcp.mjs),
 // so every guard inspects it exactly like a shell call. Any letter case counts (that only adds checks);
 // mcp__agentvault_x__run is a different server and gets no special treatment.
@@ -281,12 +283,98 @@ const ENCODED_CMD_FLAG_RE = /^-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc
 const PS_COMMAND_FLAG_RE = /^-(?:c|co|com|comm|comma|comman|command)$/i;
 const ENCODED_CMD_REASON = 'BLOCKED: obfuscated or undecodable PowerShell -EncodedCommand cannot be safely inspected. Pass a plain PowerShell command instead.';
 
-/** Normalize cmd `^` and PowerShell backtick obfuscation for lexical inspection. */
+/** Fold simple `'a' + 'b'` / `"a" + "b"` string literal concatenations inside inline code or iex bodies. */
+export function foldSimpleStringConcat(text) {
+  if (typeof text !== 'string' || !text.includes('+')) return text;
+  let cur = text;
+  for (let pass = 0; pass < 8; pass++) {
+    const next = cur.replace(/(['"])((?:\\.|(?!\1)[^\\])*)\1\s*\+\s*(['"])((?:\\.|(?!\3)[^\\])*)\3/g, (_, q1, a, _q3, b) => {
+      const joined = a + b;
+      if (q1 === "'" && !joined.includes("'")) return `'${joined}'`;
+      return `"${joined.replace(/(?<!\\)"/g, '\\"')}"`;
+    });
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
+/** Extract dynamic execution payloads from PowerShell iex / Invoke-Expression / &('...') calls. */
+export function extractIexBodies(text, shell = 'powershell') {
+  if (typeof text !== 'string' || !text) return [];
+  const hasDynamicExec = /\b(?:iex|Invoke-Expression)\b|(?:^|[;\n|&])\s*[&.]\s*\(/i.test(text);
+  if (!hasDynamicExec && shell !== 'powershell') return [];
+  if (!hasDynamicExec) return [];
+  const folded = foldSimpleStringConcat(text);
+  const vars = new Map();
+  for (const m of folded.matchAll(/(?:^|[;\r\n"'])\s*\$([A-Za-z_]\w*)\s*=\s*(['"])([\s\S]*?)\2(?=\s*(?:[;\r\n]|$))/g)) {
+    vars.set(m[1].toLowerCase(), m[3]);
+  }
+  const bodies = [];
+  for (const m of folded.matchAll(/\b(?:iex|Invoke-Expression)\s+(?:\(\s*)?(['"])([\s\S]*?)\1(?:\s*\))?/gi)) {
+    if (m[2].trim()) bodies.push(m[2]);
+  }
+  for (const m of folded.matchAll(/\b(?:iex|Invoke-Expression)\s+\$([A-Za-z_]\w*)\b/gi)) {
+    const v = vars.get(m[1].toLowerCase());
+    if (v) bodies.push(v);
+  }
+  for (const m of folded.matchAll(/(?:^|[;\r\n"'])\s*\(?\s*(['"])([\s\S]*?)\1\s*\)?\s*\|\s*(?:iex|Invoke-Expression)\b/gi)) {
+    if (m[2].trim()) bodies.push(m[2]);
+  }
+  for (const m of folded.matchAll(/(?:^|[;\r\n|&"'])\s*[&.]\s*\(\s*(['"])([^'"\r\n]+)\1\s*\)([^\r\n;|&"]*)/g)) {
+    const stmt = `${m[2]}${m[3] || ''}`.trim();
+    if (stmt) bodies.push(stmt);
+  }
+  for (const m of folded.matchAll(/(?:^|[;\r\n|&"'])\s*[&.]\s*\$([A-Za-z_]\w*)\b([^\r\n;|&"]*)/g)) {
+    const v = vars.get(m[1].toLowerCase());
+    if (v) bodies.push(`${v}${m[2] || ''}`.trim());
+  }
+  return [...new Set(bodies)];
+}
+
+/** Extract folded inline-code bodies from `node -e`, `python -c`, `powershell -Command`, etc. */
+function extractInlineCodeBodies(text, shell) {
+  if (typeof text !== 'string' || !text.includes('+')) return [];
+  const bodies = [];
+  for (const tokens of segments(text, shell)) {
+    const at = programOf(tokens);
+    if (!at || !INLINE_CODE_RUNNERS.has(at.program)) continue;
+    for (let k = 0; k < at.args.length; k++) {
+      if (!/^-(?:e|c|command)$/i.test(at.args[k])) continue;
+      const code = at.args[k + 1];
+      if (typeof code === 'string' && code.includes('+')) {
+        const folded = foldSimpleStringConcat(code);
+        if (folded !== code) bodies.push(folded);
+      }
+      k++;
+    }
+  }
+  return bodies;
+}
+
+/** Normalize cmd `^`, PowerShell backticks, Bash unquoted `\`, and in-word empty quotes. */
 export function deobfuscateShell(text, shell = 'bash') {
   if (typeof text !== 'string' || !text) return text;
   let out = text;
+  const hasCmdWrapper = /\bcmd(?:\.exe)?(?:\s+\/\S+)*\s+\/[ck]\b/i.test(out);
   if (out.includes('^')) {
-    out = out.replace(/\^(?=[A-Za-z0-9_.\-/\\:])/g, '');
+    let res = '', quote = '';
+    for (let i = 0; i < out.length; i++) {
+      const c = out[i];
+      if (quote === "'") {
+        if (c === "'") quote = '';
+        res += c;
+        continue;
+      }
+      if (c === "'" && !quote) { quote = "'"; res += c; continue; }
+      if (c === '"') { quote = quote === '"' ? '' : '"'; res += c; continue; }
+      if (c === '^' && (!quote || hasCmdWrapper) && (i === 0 || out[i - 1] !== '\\') &&
+          i + 1 < out.length && /[A-Za-z0-9_.\-/\\:]/.test(out[i + 1])) {
+        continue;
+      }
+      res += c;
+    }
+    out = res;
   }
   if (out.includes('`') && (shell === 'powershell' || /\b(?:powershell|pwsh)(?:\.exe)?\b/i.test(out))) {
     // Strip PowerShell backtick escapes outside single quotes.
@@ -303,6 +391,62 @@ export function deobfuscateShell(text, shell = 'bash') {
       if (c === '`' && i + 1 < out.length && /[A-Za-z0-9_.\-/\\:]/.test(out[i + 1])) {
         continue;
       }
+      res += c;
+    }
+    out = res;
+  }
+  // Strip unquoted Bash backslash escapes inside non-Windows-path tokens (e.g. `r\m -r\f`).
+  if (shell !== 'powershell' && out.includes('\\')) {
+    let res = '', quote = '', tokStart = 0;
+    const isWinPathTok = idx => {
+      const slice = out.slice(tokStart).split(/[\s;&|()<>]/, 1)[0];
+      return /^[A-Za-z]:\\|^\\\\/.test(slice);
+    };
+    for (let i = 0; i < out.length; i++) {
+      const c = out[i];
+      if (quote === "'") {
+        if (c === "'") quote = '';
+        res += c;
+        continue;
+      }
+      if (c === '"') {
+        quote = quote === '"' ? '' : '"';
+        res += c;
+        continue;
+      }
+      if (c === "'" && !quote) { quote = "'"; res += c; continue; }
+      if (!quote && /[\s;&|()<>]/.test(c)) tokStart = i + 1;
+      if (!quote && c === '\\' && i + 1 < out.length && /[A-Za-z0-9_.\-/ ]/.test(out[i + 1]) && !isWinPathTok(i)) {
+        continue;
+      }
+      res += c;
+    }
+    out = res;
+  }
+  // Collapse in-word empty quotes (`r""m`, `r''m`, `g""it`), leaving standalone `""` / `--flag=""` / PS `''` intact.
+  if (out.includes('""') || out.includes("''")) {
+    let res = '', quote = '';
+    for (let i = 0; i < out.length; i++) {
+      const c = out[i];
+      if (!quote && (c === '"' || c === "'") && out[i + 1] === c) {
+        const prev = i > 0 ? out[i - 1] : '';
+        const next = i + 2 < out.length ? out[i + 2] : '';
+        if (prev !== '=' && ((prev && /[A-Za-z0-9_.\-/\\]/.test(prev)) || (next && /[A-Za-z0-9_.\-/\\]/.test(next)))) {
+          i++;
+          continue;
+        }
+      }
+      if (quote) {
+        if (shell === 'powershell' && quote === "'" && c === "'" && out[i + 1] === "'") {
+          res += "''";
+          i++;
+          continue;
+        }
+        if (c === quote) quote = '';
+        res += c;
+        continue;
+      }
+      if (c === '"' || c === "'") { quote = c; res += c; continue; }
       res += c;
     }
     out = res;
@@ -346,6 +490,7 @@ export function decodeEncodedCommands(text, shell = 'powershell', depth = 0) {
     if (READ_ONLY.has(program) || TEXT_WRITERS.has(program)) continue;
     if (program === 'powershell' || program === 'pwsh') {
       for (let k = 0; k < args.length; k++) {
+        if (/^-(?:f|fi|fil|file)$/i.test(args[k])) break;
         if (!ENCODED_CMD_FLAG_RE.test(args[k])) continue;
         const payload = args[k + 1];
         const dec = decodeUtf16LeBase64(payload);
@@ -364,6 +509,7 @@ export function decodeEncodedCommands(text, shell = 'powershell', depth = 0) {
         k++;
       }
       for (let k = 0; k < args.length; k++) {
+        if (/^-(?:f|fi|fil|file)$/i.test(args[k])) break;
         if (!PS_COMMAND_FLAG_RE.test(args[k])) continue;
         const inner = args[k + 1];
         if (typeof inner !== 'string' || !inner) {
@@ -870,7 +1016,7 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
   }
   const envelopeDeny = executionEnvelopeDecision(payload);
   if (envelopeDeny) return envelopeDeny;
-  if (!raw.includes('\\u') && !raw.includes('\\U') && !raw.includes('^') && !raw.includes('`') && !/powershell|pwsh/i.test(raw) && !DESTRUCTIVE_STEM.test(raw)) return null;
+  if (!raw.includes('\\u') && !raw.includes('\\U') && !raw.includes('^') && !raw.includes('`') && !raw.includes('""') && !raw.includes("''") && !/(?:^|[\s;|&("'])[A-Za-z0-9_.-]+\\+[A-Za-z0-9_.-]/i.test(raw) && !/['"]\s*\+\s*['"]/.test(raw) && !/powershell|pwsh/i.test(raw) && !DESTRUCTIVE_STEM.test(raw)) return null;
   const rawToolName = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_name ?? payload.toolName) : undefined;
   const rawToolInput = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_input ?? payload.toolInput) : undefined;
   const parsed = present(rawToolName) && rawToolName !== '';
@@ -916,6 +1062,10 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
       const deobf = deobfuscateShell(commandText, shell);
       if (deobf !== commandText) commandText = `${commandText}\n${deobf}`;
       if (encoded.decoded.length) commandText = `${commandText}\n${encoded.decoded.join('\n')}`;
+      const iexBodies = extractIexBodies(commandText, shell);
+      if (iexBodies.length) commandText = `${commandText}\n${iexBodies.join('\n')}`;
+      const inlineFolded = extractInlineCodeBodies(commandText, shell);
+      if (inlineFolded.length) commandText = `${commandText}\n${inlineFolded.join('\n')}`;
       const prepared = prepareCommandForInspection(commandText, toolName === 'apply_patch', shell);
       commandText = prepared.stripped; executable = prepared.executable;
     }
@@ -1107,20 +1257,21 @@ const INLINE_INPUT_READ = /\bsys\.(?:argv|stdin)\b|\bargv\b|\bos\.(?:environ|get
 // without -Recurse) does not match, so the argv/env/stdin backstop does not block ordinary file cleanup.
 const INLINE_RECURSIVE_DELETE = /(?:shutil\.)?rmtree|\bos\.removedirs\b|\brimraf\b|(?:^|[^A-Za-z])(?:Remove-Item|ri)\b[\s\S]*-(?:Recurse|r)\b|-(?:Recurse|r)\b[\s\S]*(?:Remove-Item|ri)\b|\brm\s+-[a-zA-Z]*[rR]|\b(?:del|erase|rd|rmdir)\s+\/s\b|\[(?:System\.)?IO\.Directory\]::Delete\s*\([^)]*,\s*\$?true\b|(?:System\.)?Directory\.Delete\s*\([^)]*,\s*true\b|(?:\bfs(?:\.promises)?\.)?(?:rm|rmSync|rmdir|rmdirSync)\s*\([\s\S]*?recursive\s*:\s*true|\bpromises\.(?:rm|rmdir)\s*\([\s\S]*?recursive\s*:\s*true/i;
 const INLINE_CODE_RUNNERS = new Set(['node', 'deno', 'bun', 'python', 'python3', 'py', 'bash', 'sh', 'zsh', 'powershell', 'pwsh']);
+const INLINE_SCRIPT_LANG_RUNNERS = new Set(['node', 'deno', 'bun', 'python', 'python3', 'py']);
+const INLINE_PRINT_ONLY_RE = /^\s*(?:console\.(?:log|info|warn|error|debug)|print)\s*\(/i;
+const INLINE_RUNTIME_DANGER_RE = /\b(?:subprocess|os\.(?:system|popen)|child_process|execSync|execFile|spawn|shutil\.|fs\.|promises\.|Path\s*\(|rimraf|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|os\.(?:remove|unlink|rmdir|rename))\b|\.(?:unlink|rmdir)\s*\(/i;
+
 function inlineCodeScriptSafe(stmt, seg, shell) {
   if (!INLINE_CODE_RUNNERS.has(seg.program)) return false;
   const flagIdx = seg.args.findIndex(a => /^-(?:e|c|command)$/i.test(a));
   if (flagIdx < 0) return false;
   const code = seg.args[flagIdx + 1];
-  if (typeof code !== 'string' || !code.includes(';') && !code.includes('\n')) return false;
-  // If anything outside the inline script string names a protected root or destructive verb, keep blocking.
+  if (typeof code !== 'string' || !code) return false;
   const outside = stmt.replace(code, '');
-  // Anything outside the script that names a protected root (`python -c "...rmtree(sys.argv[1])" D:/Backups/x`) keeps
-  // the block. Scripts that take a target from argv, the environment or stdin are blocked only when they also do a
-  // recursive or whole-directory delete; a single-file unlink of a non-protected path stays allowed (3 Dec 2026).
   if (PROTECTED.test(outside)) return false;
   if (INLINE_INPUT_READ.test(code) && INLINE_RECURSIVE_DELETE.test(code)) return false;
   if (/\b(?:eval|exec|Function|Invoke-Expression|iex|chdir|set-location|sl|pushd|push-location|def|function)\b|=>|(?:const|let|var)\s*[\[{]/i.test(code)) return false;
+  const isScriptLang = INLINE_SCRIPT_LANG_RUNNERS.has(seg.program);
   const subShell = ['powershell', 'pwsh'].includes(seg.program) ? 'powershell' : 'bash';
   const protectedVars = new Set();
   for (const sub of statements(code, subShell)) {
@@ -1133,6 +1284,7 @@ function inlineCodeScriptSafe(stmt, seg, shell) {
       if (rhsHasProtected) protectedVars.add(varName);
     }
     if (DESTRUCTIVE.test(sub) || DESTRUCTIVE.test(normal)) {
+      if (isScriptLang && INLINE_PRINT_ONLY_RE.test(sub) && !INLINE_RUNTIME_DANGER_RE.test(sub)) continue;
       if (PROTECTED.test(sub)) return false;
       const subSegs = segments(sub, subShell).map(programOf).filter(Boolean);
       if (subSegs.length && subSegs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;
@@ -1353,13 +1505,18 @@ const GUARD_DIRS = () => GUARD_ROOTS().flatMap(home => [
 const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/config.toml', '.codex/browser/config.toml',
   'ai-rules/core.md', 'ai-rules/global-rules.md', 'ai-rules/sync.sh', 'ai-rules/run-ward-shell-hook.mjs',
   'ai-rules/ward-host-hooks.mjs', 'ai-rules/protect-ward-flow.mjs', 'ai-rules/shared-guard-adapter.mjs',
-  'ai-rules/browser-secret-guard.mjs', 'ai-rules/sensitive-patterns.json', 'ai-rules/agentvault/agentvault-mcp.mjs',
+  'ai-rules/browser-secret-guard.mjs', 'ai-rules/drive-write-guard.mjs', 'ai-rules/sensitive-patterns.json', 'ai-rules/agentvault/agentvault-mcp.mjs',
   'ai-rules/hermes-mail-guard-adapter.mjs', 'ai-rules/guard-tripwire.ps1',
-  'ai-rules/daily-rules-check.ps1', '.gemini/settings.json', '.gemini/config/config.json',
+  'ai-rules/daily-rules-check.ps1', 'ai-rules/hardstops.mjs', 'ai-rules/hardstops.py',
+  'ai-rules/patient-filter.mjs', 'ai-rules/patient_filter.py', 'ai-rules/mail-guard.mjs',
+  'ai-rules/gateway-guard.mjs', 'ai-rules/onepassword-redact.mjs',
+  'ai-rules/hooks-src/supermemory_hook.py', 'ai-rules/check-rules-approval.py',
+  '.claude/rules/hardstops.md', '.gemini/GEMINI.md',
+  '.gemini/settings.json', '.gemini/config/config.json',
   '.grok/hooks/supermemory.json', '.grok/hooks/supermemory_hook.py', '.openclaw-windows-browser/openclaw.json',
   'AppData/Local/hermes/config.yaml', 'AppData/Local/hermes/healthwa/PERMISSIONS.md', 'AppData/Local/hermes/hermes-agent/tools/file_tools_write_guards.py'];
 // Distinctive guard file names, recognised in a shell command even without a folder.
-const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|agentvault-mcp\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
+const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|drive-write-guard\.mjs|agentvault-mcp\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
 const GLOBAL_RULES_NAME = /(?:^|[\\/\s"'=(])global-rules\.md(?=$|[\s"';)|&])/i;
 function isWorktreeGlobalRules(abs) {
   if (!abs || typeof abs !== 'string') return false;
@@ -1381,10 +1538,16 @@ export function guardPaths() {
 export function isGuardPath(p) {
   const n = absolutePath(p, null)?.toLowerCase();
   if (!n) return false;
-  return guardPaths().has(n) || GUARD_DIRS().some(d => n === d.toLowerCase() || n.startsWith(d.toLowerCase() + '/'));
+  const real = realPathFor(n)?.toLowerCase();
+  const candidates = real && real !== n ? [n, real] : [n];
+  return candidates.some(c =>
+    guardPaths().has(c) || GUARD_DIRS().some(d => c === d.toLowerCase() || c.startsWith(d.toLowerCase() + '/'))
+  );
 }
 function isBackupsOverwrite(p) {
-  const n = absolutePath(p, null);
+  const raw = absolutePath(p, null);
+  const real = raw ? (realPathFor(raw) ?? raw) : null;
+  const n = real;
   if (!n || !/^(?:C:\/Users\/[^/]+|D:)\/Backups\//i.test(n)) return false;
   if (/\/agent-estate\/(?:lanes|claims)\//i.test(n)) return false;
   // Lane Q, 22 Nov 2026: the rest of agent-estate is the lanes' live working area too (boards, designs, scripts,
@@ -1458,6 +1621,9 @@ function writeTargets(stmt, shell) {
     const plain = [];
     for (let k = 0; k < args.length; k++) {
       const a = args[k];
+      const outEq = /^--output=(.+)$/i.exec(a);
+      if (outEq) { targets.push(outEq[1]); continue; }
+      if (/^--output$/i.test(a) && args[k + 1]) { targets.push(args[++k]); continue; }
       if (/^-(?:dest|destination|path|literalpath|lp|filepath|newname)$/i.test(a)) { plain.push(args[++k] ?? ''); continue; }
       if (/^-/.test(a) || /^\/[a-z]+$/i.test(a)) continue;
       plain.push(a);
@@ -1479,6 +1645,10 @@ export function guardShellDecision(command, shell, cwd) {
   const deobf = deobfuscateShell(command, shell);
   if (deobf !== command) command = `${command}\n${deobf}`;
   if (encoded.decoded.length) command = `${command}\n${encoded.decoded.join('\n')}`;
+  const iexBodies = extractIexBodies(command, shell);
+  if (iexBodies.length) command = `${command}\n${iexBodies.join('\n')}`;
+  const inlineFolded = extractInlineCodeBodies(command, shell);
+  if (inlineFolded.length) command = `${command}\n${inlineFolded.join('\n')}`;
   // Lane Q, 22 Nov 2026: text in a cat/tee here-document is content, not a write to the files it names.
   // The redirect line itself (cat > <file> <<E) stays in the command, so writing INTO a guard file is still caught.
   // Command substitutions in an unquoted body still run, so they are checked like any other statement.
@@ -1506,6 +1676,13 @@ export function guardShellDecision(command, shell, cwd) {
         return ' ';
       },
     );
+    const segs = segments(cleaned, shell).map(programOf).filter(Boolean);
+    const isReadonlyInspectStmt = redirects.length === 0 && !/[>]/.test(cleaned) && !/\$\(|`/.test(cleaned)
+      && !/(?:^|\s)--(?:pre|output)(?:=|\s|$)|\bGIT_EXTERNAL_DIFF\b/i.test(cleaned)
+      && segs.length > 0 && segs.every(s =>
+        (['rg', 'grep', 'egrep', 'fgrep', 'ag', 'findstr', 'select-string', 'sls'].includes(s.program) && !s.args.some(a => /^-exec(?:dir)?$|^--(?:pre|pre-glob)(?:=|$)/i.test(a)))
+        || (s.program === 'git' && /^(?:log|show|diff|grep|status|blame)$/i.test(s.args.find(a => !a.startsWith('-')) || '') && !s.args.some(a => /^-(?:c|-config-env|-output)$/i.test(a) || a.startsWith('--output=')))
+      );
     for (const tokens of segments(cleaned, shell)) {
       const at = programOf(tokens);
       if (!at) continue;
@@ -1536,32 +1713,36 @@ export function guardShellDecision(command, shell, cwd) {
     if (chdirCalls.length > 1) commandCwds.push(null); // Relative changes can chain inside the child.
     // Later statements retain a proven shell cwd only after simple child invocations.
     if (!/^(?:python(?:\d+(?:\.\d+)?)?\s+-c|node(?:js)?\s+-e)\s+(?:"[^"\\`$]*"|'[^']*')\s*$/i.test(stmt.trim())) provenRedirectCwd = null;
+    if (isReadonlyInspectStmt) continue;
     for (const [t, targetCwd] of [
       ...redirects,
       ...writeTargets(cleaned, shell).flatMap(t => commandCwds.map(base => [t, base])),
     ]) {
       if (GUARD_NAMES.test(` ${t}`)) return t;
       if (GLOBAL_RULES_NAME.test(` ${t}`)) {
+        const denyGlobal = abs => {
+          if (!abs || isGuardPath(abs) || !isWorktreeGlobalRules(abs)) return abs || t;
+          const real = realPathFor(abs);
+          if (real && real !== abs && (isGuardPath(real) || GUARD_NAMES.test(` ${real}`) || !isWorktreeGlobalRules(real))) return real;
+          return null;
+        };
         const embedded = (t.match(EMBEDDED_PATH) ?? []).filter(p => GLOBAL_RULES_NAME.test(` ${p}`));
         if (embedded.length) {
-          for (const p of embedded) {
-            const abs = absolutePath(p, targetCwd);
-            if (!abs || isGuardPath(abs) || !isWorktreeGlobalRules(abs)) return abs || p;
-          }
+          for (const p of embedded) { const bad = denyGlobal(absolutePath(p, targetCwd)); if (bad) return bad; }
           continue;
         }
         if (/[\\/]/.test(t) && !/[()'"]/.test(t)) {
-          const abs = absolutePath(t, targetCwd);
-          if (!abs || isGuardPath(abs) || !isWorktreeGlobalRules(abs)) return abs || t;
+          const bad = denyGlobal(absolutePath(t, targetCwd)); if (bad) return bad;
           continue;
         }
-        const abs = absolutePath('global-rules.md', targetCwd);
-        if (!abs || isGuardPath(abs) || !isWorktreeGlobalRules(abs)) return abs || t;
+        const bad = denyGlobal(absolutePath('global-rules.md', targetCwd)); if (bad) return bad;
         continue;
       }
       if (!/[\\/.]/.test(t)) continue;
       const abs = absolutePath(t, targetCwd);
+      const real = abs ? realPathFor(abs) : null;
       if (abs && isGuardPath(abs)) return abs;
+      if (real && real !== abs && (isGuardPath(real) || GUARD_NAMES.test(` ${real}`) || (GLOBAL_RULES_NAME.test(` ${real}`) && !isWorktreeGlobalRules(real)))) return real;
     }
   }
   return null;
@@ -1581,9 +1762,13 @@ export function guardFileDecision(raw) {
     const target = input.TargetFile ?? input.target_file ?? input.Path ?? input.file_path ?? input.notebook_path ?? input.path ?? input.file;
     if (typeof target !== 'string') return null;
     const abs = absolutePath(target, cwd) ?? target;
-    if (isGuardPath(abs)) return { reason: GUARD_REASON(abs) };
+    const real = realPathFor(abs);
+    if (isGuardPath(abs) || (real && real !== abs && (isGuardPath(real) || GUARD_NAMES.test(` ${real}`)))) {
+      return { reason: GUARD_REASON(real && real !== abs ? real : abs) };
+    }
     if (/(?:^|[\\/])healthwa[\\/]PERMISSIONS\.md$/i.test(String(target).replaceAll('\\', '/')) ||
-        /(?:^|[\\/])healthwa[\\/]PERMISSIONS\.md$/i.test(String(abs).replaceAll('\\', '/'))) {
+        /(?:^|[\\/])healthwa[\\/]PERMISSIONS\.md$/i.test(String(abs).replaceAll('\\', '/')) ||
+        (real && /(?:^|[\\/])healthwa[\\/]PERMISSIONS\.md$/i.test(String(real).replaceAll('\\', '/')))) {
       return { reason: GUARD_REASON(abs) };
     }
     if (/^(?:write|write_file|write_to_file)$/i.test(fileTool) && isBackupsOverwrite(abs)) return { reason: BACKUPS_WRITE_REASON(abs) };
@@ -1593,7 +1778,9 @@ export function guardFileDecision(raw) {
     const text = typeof input === 'string' ? input : jqText(input?.command ?? input?.input ?? input?.patch ?? '');
     for (const m of text.matchAll(/^\s*\*\*\*\s+(?:Update File|Add File|Delete File|Move to):\s*(.+?)\s*$/gm)) {
       const abs = absolutePath(m[1], input?.workdir ?? cwd);
+      const real = abs ? realPathFor(abs) : null;
       if (abs && isGuardPath(abs)) return { reason: GUARD_REASON(abs) };
+      if (real && real !== abs && (isGuardPath(real) || GUARD_NAMES.test(` ${real}`))) return { reason: GUARD_REASON(real) };
     }
     return null;
   }
@@ -1777,6 +1964,10 @@ function structuralDecision(text, base, shell, depth) {
           // argv/env/stdin plus a recursive or whole-directory delete: the target is not in the text, so
           // refuse here rather than only withholding the inline-script exemption (3 Dec 2026).
           if (INLINE_INPUT_READ.test(code) && INLINE_RECURSIVE_DELETE.test(code)) return PROTECTED_REASON;
+          const segObj = programOf(tokens);
+          if (segObj && INLINE_SCRIPT_LANG_RUNNERS.has(segObj.program) && !tokens.piped && inlineCodeScriptSafe(stmt, segObj, shell)) {
+            continue;
+          }
           const subShell = ['powershell', 'pwsh'].includes(program) ? 'powershell' : 'bash';
           const deny = structuralDecision(code, cwd, subShell, depth + 1);
           if (deny) return deny;
@@ -1822,7 +2013,7 @@ function structuralDecision(text, base, shell, depth) {
 
 function realPathFor(p) {
   if (!p) return null;
-  const norm = s => s.replaceAll('\\', '/').replace(/\/+$/, '');
+  const norm = s => s.replaceAll('\\', '/').replace(/^\/\/\?\//, '').replace(/\/+$/, '');
   try {
     return norm(realpathSync(p));
   } catch {
@@ -1872,7 +2063,7 @@ function literalArchiveSource(command, shell) {
 // code (e.g. node -e "fs.rmSync('D:/Worktrees/x')"). `find` acts on its start folder only when no
 // filter narrows what it deletes.
 const EMBEDDED_PATH = /(?:(?:[\\/]{2,}[?.][\\/]+)?[A-Za-z]:[\\/]+|\/(?:mnt\/)?[a-z]\/|~[\\/])[^\s"'`;&|,()<>[\]{}]*|\.(?:claude|codex)[\\/]+worktrees[^\s"'`;&|,()<>[\]{}]*/g;
-const CODE_DELETE = /\[(?:System\.)?IO\.(?:Directory|File)\]::(?:Delete|Move)|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|rimraf|shutil\.move|os\.(?:remove|rename|unlink|rmdir)|\.unlink\s*\(|\.rmdir\s*\(|\bfs\.(?:promises\.)?(?:rm|rmdir|unlink|rename)\s*\(|\bpromises\.(?:rm|rmdir|unlink|rename)\s*\(/i;
+const CODE_DELETE = /\[(?:System\.)?IO\.(?:Directory|File)\]::(?:Delete|Move)|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|rimraf|shutil\.move|os\.(?:remove|rename|unlink|rmdir)|\.unlink\s*\(|\.rmdir\s*\(|\bfs\.(?:promises\.)?(?:rm|rmdir|unlink|rename)\s*\(|\bpromises\.(?:rm|rmdir|unlink|rename)\s*\(|\bfs(?:\.promises)?\s*\[\s*['"](?:rm|rmSync|rmdir|rmdirSync|unlink|unlinkSync|rename|renameSync)['"]\s*\]\s*\(|(?:\b|\.)promises\s*\[\s*['"](?:rm|rmdir|unlink|rename)['"]\s*\]\s*\(/i;
 function deletionTargets(program, args, line) {
   let plain = args.filter(a => a && !/^-/.test(a));
   if (program === 'find') {

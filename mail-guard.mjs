@@ -4,7 +4,7 @@
 // forward, invitation, mail rule or auto-reply leaves through any tool until Josh confirms the exact message.
 // Reading, searching and drafting pass. Agent-to-agent messages (Hermes, Telegram, Crosswalk agent
 // numbers) are exempt. Returns a list of reasons; empty means "not a send". The host decides ask or deny.
-import { deobfuscateShell, decodeEncodedCommands } from './protect-ward-flow.mjs';
+import { decodeEncodedCommands, deobfuscateShell, extractIexBodies, foldSimpleStringConcat } from './protect-ward-flow.mjs';
 import { checkObjectPatientData, loadWaHealthRoutingSpec } from './patient-filter.mjs';
 
 const MAIL_TOOLKIT = '(GMAIL|OUTLOOK|MICROSOFT_OUTLOOK|OFFICE365|EXCHANGE|YAHOO|ZOHO_MAIL|AGENT_MAIL|AGENTMAIL|SENDGRID|MAILGUN|MAILCHIMP|RESEND|POSTMARK|BREVO|SMTP)';
@@ -21,6 +21,7 @@ const AGENT_ADDRESS = /^\d{4}-?\d{4}-?\d{4}-?\d{4}@crosswalk\.to$/i;
 // Deleting a draft stays ordinary work.
 const SLUG_DELETE = new RegExp(`^${MAIL_TOOLKIT}_.*(DELETE|TRASH|PURGE)`, 'i');
 const SLUG_DRAFT = /DRAFT|LABEL|UNTRASH/i; // not mail deletes (lane Q review)
+const SLUG_MUTATE_DRAFT = new RegExp(`^${MAIL_TOOLKIT}_.*(?:CREATE|UPDATE|NEW|SAVE|EDIT|PATCH|INSERT).*DRAFT`, 'i');
 const NAME_DELETE = /(batch_?delete|delete|trash|purge|empty)_?(e?mails?|messages?|threads?|folder|mailbox)?$|(delete|trash)_(e?mail|message|thread)/i;
 // A send that names a WA Health address anywhere (recipient, sender, copy, or Exchange DN) is refused outright: no approval can allow it.
 const WORK_DOMAIN = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b/i;
@@ -126,9 +127,17 @@ export function mailDecision(payload, { refused = false } = {}) {
 
   // Permanent hard-blocks on drafts too: @agentmail.to and WA Health IT/privacy/mail-management recipients.
   if (!reasons.length) {
-    const isDraftTool = MAIL_DRAFT_TOOL.test(toolName) || (MAILISH_SERVER.test(toolName) && /draft/i.test(toolName));
+    const isComposio = toolName.toLowerCase().includes('composio');
+    const composioMutatingDraftArgs = isComposio
+      ? composioCalls(input ?? {}).filter(([slug]) => SLUG_MUTATE_DRAFT.test(slug)).map(([, args]) => args)
+      : [];
+    const isDraftTool = MAIL_DRAFT_TOOL.test(toolName)
+      || (MAILISH_SERVER.test(toolName) && /draft/i.test(toolName))
+      || composioMutatingDraftArgs.length > 0;
     if (isDraftTool) {
-      if (PROHIBITED_WA_ADMIN_RE.test(serialized)) {
+      const draftCheckTarget = composioMutatingDraftArgs.length > 0 ? composioMutatingDraftArgs : input;
+      const draftSerialized = composioMutatingDraftArgs.length > 0 ? JSON.stringify(composioMutatingDraftArgs) : serialized;
+      if (PROHIBITED_WA_ADMIN_RE.test(draftSerialized)) {
         return {
           reasons: ['prohibited WA Health IT/privacy/mail-management recipient'],
           hard: true,
@@ -136,7 +145,7 @@ export function mailDecision(payload, { refused = false } = {}) {
             'Mail guardrail: WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts. Tell Josh; do not retry.',
         };
       }
-      if (namesAgentmailDestination(toolName, input, serialized)) {
+      if (namesAgentmailDestination(toolName, draftCheckTarget, draftSerialized)) {
         return {
           reasons: ['draft names an agentmail.to address'],
           hard: true,
@@ -225,8 +234,11 @@ export function mailDecision(payload, { refused = false } = {}) {
 // H1 (1 Dec 2026): block shell/script attempts to send mail directly via Outlook COM,
 // direct send_confirmed_draft_by_josh invocation, Python smtplib.SMTP, or Send-MailMessage,
 // while keeping read-only search commands and pytest / node test-mail runs working.
-const SHELL_MAIL_FAST_RE = /outlook\.application|\.send\s*\(|send_confirmed_draft_by_josh|\bsmtplib\b|send-mailmessage|powershell|pwsh|\^|`/i;
-const SHELL_READONLY_OR_TEST_STMT_RE = /^\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*|(?:\$env:[A-Za-z0-9_]+\s*=\s*\S+\s*;\s*)*)?(?:"[^"]*"|'[^']*'|[^\s;&|]+)?(?:^|[\\/])?(?:pytest(?:\.exe)?|grep|rg|findstr|select-string|sls|cat|get-content|gc|head|tail|echo|write-host|write-output)\b|^\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)?(?:python[\d.]*|py)(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-m\s+pytest\b|^\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)?node(?:\.exe)?\s+(?:--test\b|[^\s;&|]*test[-_][^;\n]*\.m?js\b)|^\s*git\s+(?:diff|log|show|grep|status|blame)\b/i;
+const SHELL_MAIL_FAST_RE = /outlook\.application|\.send(?:mail|_message)?\s*\(|send_confirmed_draft_by_josh|\bsmtplib\b|send-mailmessage|gmail\.googleapis\.com|graph\.microsoft\.com|api\.(?:sendgrid\.com|resend\.com|mailgun\.net|postmarkapp\.com)|powershell|pwsh|\biex\b|Invoke-Expression|""|''|\^|`/i;
+const SHELL_READONLY_OR_TEST_STMT_RE = /^\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*|(?:\$env:[A-Za-z0-9_]+\s*=\s*\S+\s*;\s*)*)?(?:"[^"]*"|'[^']*'|[^\s;&|]+)?(?:^|[\\/])?(?:pytest(?:\.exe)?|grep|rg|findstr|select-string|sls|cat|get-content|gc|head|tail|echo|write-host|write-output)\b|^\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)?(?:python[\d.]*|py)(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-m\s+pytest\b|^\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)?node(?:\.exe)?\s+(?:--test\b|[^\s;&|]*test[-_][^;\n]*\.m?js\b)|^\s*git\s+(?:diff|log|show|grep|status|blame|commit|tag)\b|^\s*gh\s+pr\s+(?:create|edit|comment|view)\b/i;
+const HTTP_ALWAYS_SEND_URL_RE = /(?:gmail\.googleapis\.com\/gmail\/v\d+\/[^/\s"'`]+\/(?:messages|drafts)\/send|graph\.microsoft\.com\/v[\d.]+\/[^/\s"'`]+\/sendMail|api\.sendgrid\.com\/v3\/mail\/send)/i;
+const HTTP_POST_SEND_URL_RE = /(?:api\.resend\.com\/emails|api\.mailgun\.net\/v\d+\/[^/\s"'`]+\/messages|api\.postmarkapp\.com\/email(?:\b|\/withTemplate))/i;
+const HTTP_WRITE_METHOD_RE = /(?:-X\s*POST\b|--request\s+POST\b|--data(?:-raw|-binary|-urlencode)?\b|--form(?:-string)?\b|(?:^|\s)-[dF]\s|-Method\s+Post\b|requests\.post\s*\(|httpx\.post\s*\(|urllib\.request\.Request\b|method\s*:\s*['"]POST['"])/i;
 
 function splitShellMailStatements(text) {
   const out = [];
@@ -286,16 +298,28 @@ function pythonSmtpAliasSend(text) {
 export function shellMailDecision(command, { shell = 'powershell' } = {}) {
   if (typeof command !== 'string' || !command || !SHELL_MAIL_FAST_RE.test(command)) return null;
   const deobf = deobfuscateShell(command, shell);
-  const enc = decodeEncodedCommands(deobf, shell);
-  const variants = [command, ...(deobf !== command ? [deobf] : []), ...enc.decoded];
+  const deobfPs = shell === 'powershell' ? deobf : deobfuscateShell(command, 'powershell');
+  const enc = decodeEncodedCommands(deobfPs, shell);
+  const variants = [command];
+  if (deobf !== command) variants.push(deobf);
+  if (deobfPs !== command && deobfPs !== deobf) variants.push(deobfPs);
+  for (const d of enc.decoded) if (d && !variants.includes(d)) variants.push(d);
+  for (const v of [...variants]) {
+    for (const body of extractIexBodies(v, 'powershell')) if (body && !variants.includes(body)) variants.push(body);
+    if (v.includes('+') && /\b(?:python[\d.]*|py|node|deno|bun)\b/i.test(v)) {
+      const folded = foldSimpleStringConcat(v);
+      if (folded !== v && !variants.includes(folded)) variants.push(folded);
+    }
+  }
 
   const reasons = new Set();
   for (const variant of variants) {
-    if (!/outlook\.application|\.send(?:mail|_message)?\s*\(|send_confirmed_draft_by_josh|\bsmtplib\b|send-mailmessage/i.test(variant)) continue;
+    if (!/outlook\.application|\.send(?:mail|_message)?\s*\(|send_confirmed_draft_by_josh|\bsmtplib\b|send-mailmessage|gmail\.googleapis\.com|graph\.microsoft\.com|api\.(?:sendgrid\.com|resend\.com|mailgun\.net|postmarkapp\.com)/i.test(variant)) continue;
     const stmts = splitShellMailStatements(variant);
     const active = stmts.filter(s => {
-      // Allow pytest / node test runners and read-only searches unless they run inline -c/-e/-Command code.
-      if (SHELL_READONLY_OR_TEST_STMT_RE.test(s) && !/[|&]/.test(s) && !/\s-(?:c|e|command|encodedcommand|enc|ec)\b/i.test(s)) return false;
+      // Allow pytest / node test runners and read-only searches (including safe `| head` / `| Select-Object`) unless running inline code.
+      const isSafeHeadPipe = !/[;&]/.test(s) && s.includes('|') && s.split('|').slice(1).every(p => /^\s*(?:head|Select-Object|select)\b/i.test(p));
+      if (SHELL_READONLY_OR_TEST_STMT_RE.test(s) && (!/[|&]/.test(s) || isSafeHeadPipe) && !/\$\(|`/.test(s) && !/\s-(?:c|e|command|encodedcommand|enc|ec)\b/i.test(s)) return false;
       return true;
     });
     if (!active.length) continue;
@@ -306,11 +330,18 @@ export function shellMailDecision(command, { shell = 'powershell' } = {}) {
     if (/\bsend_confirmed_draft_by_josh\b/i.test(combined)) {
       reasons.add('direct shell call to send_confirmed_draft_by_josh');
     }
-    if (/\bsmtplib\.SMTP(?:_SSL)?\b/i.test(combined) || pythonSmtpAliasSend(combined)) {
+    if (/\bsmtplib\.SMTP(?:_SSL)?\b/i.test(combined)
+      || /(?:__import__|importlib\.import_module)\s*\(\s*['"]smtplib['"]\s*\)/i.test(combined)
+      || pythonSmtpAliasSend(combined)) {
       reasons.add('direct Python smtplib.SMTP mail send');
     }
     if (/\bSend-MailMessage\b/i.test(combined)) {
       reasons.add('PowerShell Send-MailMessage call');
+    }
+    for (const s of active) {
+      if (HTTP_ALWAYS_SEND_URL_RE.test(s) || (HTTP_POST_SEND_URL_RE.test(s) && HTTP_WRITE_METHOD_RE.test(s))) {
+        reasons.add('direct HTTP mail API send call');
+      }
     }
   }
   if (!reasons.size) return null;

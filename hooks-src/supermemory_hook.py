@@ -24,6 +24,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -254,6 +255,11 @@ _PLACEHOLDER_RE = re.compile(
     r'password|token|api[-_]?key|secret|dummy|\*+|\.+)$',
     re.IGNORECASE,
 )
+_DESCRIPTIVE_VALUE_RE = re.compile(
+    r'^(?:loaded|stored|read|fetched|managed|configured|resolved|sourced|injected|retrieved|pulled|kept|held|saved|defined|set|provided)'
+    r'_(?:from|in|by|via|at|into|on)_(?:wincred(?:_store)?|windows_credential_manager|1password|op(?:_cli)?|env(?:_var|_file)?|vault|keychain|keyring|secret_manager|secrets_manager|cloud_secrets|kms)$',
+    re.IGNORECASE,
+)
 _CRED_ASSIGN_RE = re.compile(
     r'\b((?:[A-Z][A-Z0-9]*_)*(?:API_?KEY|ACCESS_?KEY_?ID|SECRET_?ACCESS_?KEY|ACCESS_?TOKEN|'
     r'AUTH_?TOKEN|TOKEN|PASSWORD|PASSWD|SECRET|CLIENT_?SECRET|PRIVATE_?KEY))'
@@ -464,7 +470,7 @@ def redact_secrets(text: str) -> str:
         name, sep, raw = m.group(1), m.group(2), m.group(3)
         quote = raw[0] if raw.startswith(('"', "'")) and raw.endswith(raw[0]) else ''
         val = raw[1:-1] if quote else raw
-        if len(val) < 8 or _PLACEHOLDER_RE.match(val):
+        if len(val) < 8 or _PLACEHOLDER_RE.match(val) or _DESCRIPTIVE_VALUE_RE.match(val):
             return m.group(0)
         return f'{name}{sep}{quote}[REDACTED:credential]{quote}'
 
@@ -559,10 +565,10 @@ def _is_mostly_logs(text: str) -> bool:
     if not isinstance(text, str) or not text:
         return False
     non_empty = [line for line in text.splitlines() if line.strip()]
-    if len(non_empty) < 3:
+    if len(non_empty) < 5:
         return False
     log_hits = sum(1 for line in non_empty if _LOG_LINE_RE.match(line))
-    return log_hits >= 3 and (log_hits / len(non_empty)) > 0.5
+    return log_hits >= 5 and (log_hits / len(non_empty)) > 0.5
 
 
 def is_excluded_turn(text: str) -> bool:
@@ -1892,6 +1898,12 @@ _COLAB_SECRET_PATH_RE = re.compile(
 )
 
 
+_COLAB_PUBLIC_WA_SOP_URL_RE = re.compile(
+    r'https?://(?:www|ww2|ww3)\.health\.wa\.gov\.au/(?:Articles|~/media|Health-for|Healthy-WA|About-us|News)/[^\s"\'<>]*',
+    re.IGNORECASE,
+)
+
+
 def _colab_privacy_deny(inner_args: dict) -> str | None:
     """Enforce Phase A4 store_send patient filter + WA Health/secret/path boundaries across Colab MCP arguments."""
     phi = check_object_patient_data(inner_args, tier='store_send')
@@ -1901,7 +1913,8 @@ def _colab_privacy_deny(inner_args: dict) -> str | None:
             f"({', '.join(phi['reasons'])}) in Colab arguments."
         )
     for s in _iter_strings(inner_args):
-        if _WA_DOMAIN_RE.search(s) or _COLAB_SECRET_PATH_RE.search(s):
+        s_checked = _COLAB_PUBLIC_WA_SOP_URL_RE.sub(' ', s)
+        if _WA_DOMAIN_RE.search(s) or _COLAB_SECRET_PATH_RE.search(s_checked):
             return 'Colab hard privacy boundary: never send WA Health, patient, or secrets data to Google Colab.'
         if _PEM_RE.search(s) or _BEARER_RE.search(s) or _PROVIDER_TOKEN_RE.search(s) or _JWT_RE.search(s):
             return 'Colab hard privacy boundary: blocked credential, private key, or API token in Colab arguments.'
@@ -1933,6 +1946,11 @@ _COMPOSIO_RAW_SEND_RE = re.compile(
 _COMPOSIO_MAIL_TOOLKIT_RE = re.compile(
     r'^(?:GMAIL|OUTLOOK|MICROSOFT_OUTLOOK|OFFICE365|EXCHANGE|YAHOO|ZOHO_MAIL|AGENT_MAIL|AGENTMAIL|'
     r'SENDGRID|MAILGUN|MAILCHIMP|RESEND|POSTMARK|BREVO|SMTP)_.*(?:SEND|REPLY|FORWARD|RESPOND)',
+    re.I,
+)
+_COMPOSIO_MUTATE_DRAFT_RE = re.compile(
+    r'^(?:GMAIL|OUTLOOK|MICROSOFT_OUTLOOK|OFFICE365|EXCHANGE|YAHOO|ZOHO_MAIL|AGENT_MAIL|AGENTMAIL|'
+    r'SENDGRID|MAILGUN|MAILCHIMP|RESEND|POSTMARK|BREVO|SMTP)_.*(?:CREATE|UPDATE|NEW|SAVE|EDIT|PATCH|INSERT).*DRAFT',
     re.I,
 )
 _MEMORY_SERVER_RE = re.compile(r'supermemory|memory|mem0|(?:^|[-_])zep(?:[-_]|$)|letta|cad11b2d', re.I)
@@ -2012,6 +2030,7 @@ def _composio_send_intent(target: str, inner_args: dict, args_json: str) -> bool
 
 
 _GCLOUD_SHELL_META_RE = re.compile(r'[;|&><`\r\n$]|\$\(')
+_GCLOUD_SAFE_FILTER_CMP_RE = re.compile(r'^(?:--filter=)?[A-Za-z0-9_.\-:"\']+(?:>=|<=|!=|=|<|>)[A-Za-z0-9_.\-:"\'*]+$')
 _GCLOUD_BLOCKED_TOKENS = frozenset({
     'secrets', 'secretmanager', 'kms', 'iam', 'organizations', 'infra-manager',
     'billing', 'components', 'init', 'interactive', 'ssh', 'scp', 'docker',
@@ -2038,8 +2057,10 @@ _GCLOUD_VALUE_FLAGS = frozenset({
 def _is_readonly_gcloud(inner_args: dict) -> bool:
     import shlex
     raw_args = inner_args.get('args')
+    from_args_array = False
     if isinstance(raw_args, list) and raw_args and all(isinstance(a, str) for a in raw_args):
         tokens = [a.strip() for a in raw_args if a.strip()]
+        from_args_array = True
     elif isinstance(inner_args.get('command'), str) and inner_args['command'].strip():
         try:
             tokens = shlex.split(inner_args['command'].strip())
@@ -2059,7 +2080,9 @@ def _is_readonly_gcloud(inner_args: dict) -> bool:
     has_blocked_token = False
     skip_next = False
     for tok in tokens:
-        if _GCLOUD_SHELL_META_RE.search(tok):
+        if _GCLOUD_SHELL_META_RE.search(tok) and not (
+            from_args_array and not re.search(r'[;|&`$\r\n]|\$\(', tok) and _GCLOUD_SAFE_FILTER_CMP_RE.match(tok)
+        ):
             return False
         low = tok.lower()
         if skip_next:
@@ -2095,6 +2118,8 @@ def _is_readonly_gcloud(inner_args: dict) -> bool:
         return True
     if positionals[0] in ('auth', 'config'):
         return False
+    if len(positionals) >= 2 and positionals[:2] == ['logging', 'read']:
+        return True
     if len(positionals) >= 2 and positionals[-1] == 'list':
         return True
     if len(positionals) >= 3 and positionals[-2] == 'describe':
@@ -2103,7 +2128,7 @@ def _is_readonly_gcloud(inner_args: dict) -> bool:
 
 
 _URL_OR_DOMAIN_RE = re.compile(
-    r'(?:https?://|wss?://)([^\s/"\'`<>:?#]+)|(?<![@\w.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com\.au|gov\.au|org\.au|net\.au|com|org|net|ca|eu|au))\b',
+    r'(?:https?://|wss?://)([^\s/"\'`<>:?#]+)|(?<![@\w.-])((?:xn--[a-z0-9-]+|[a-z0-9\u0080-\uffff](?:[a-z0-9\u0080-\uffff-]{0,61}[a-z0-9\u0080-\uffff])?\.)+(?:com\.au|gov\.au|org\.au|net\.au|com|org|net|ca|eu|au))\b',
     re.IGNORECASE,
 )
 _CHROME_SENSITIVE_TOOLS = frozenset({
@@ -2112,13 +2137,34 @@ _CHROME_SENSITIVE_TOOLS = frozenset({
     'evaluate_script', 'eval', 'execute_script',
 })
 _BROWSER_TOOL_RE = re.compile(
-    r'(?:chrome|browser|playwright|puppeteer|devtools|browserbase|browser[-_]?use|selenium|cua|computer[-_]?use|read_url|open_url|navigate|goto|firecrawl|web[-_]?(?:fetch|extract|scrape|crawl))',
+    r'(?:chrome|browser|playwright|puppeteer|devtools|browserbase|browser[-_]?use|selenium|cua|computer[-_]?use|read_url|open_url|navigate|goto|firecrawl|web[-_]?(?:fetch|extract|scrape|crawl)|(?:^|__)(?:fetch|webfetch|fetch[-_]?(?:url|page|webpage)|read[-_]?web[-_]?page|read[-_]?url[-_]?content|get[-_]?webpage)(?:$|__)|http[-_]?(?:get|fetch|request))',
     re.IGNORECASE,
 )
+_ORIGIN_CONFUSABLES = str.maketrans({
+    '\u0430': 'a', '\u0435': 'e', '\u0456': 'i', '\u043e': 'o', '\u0440': 'p', '\u0441': 'c', '\u0443': 'y',
+    '\u0445': 'x', '\u0455': 's', '\u0458': 'j', '\u04bb': 'h', '\u043a': 'k', '\u043c': 'm', '\u0442': 't',
+    '\u0432': 'b', '\u0570': 'h', '\u0578': 'n', '\u0585': 'o', '\u03b1': 'a', '\u03b5': 'e', '\u03b9': 'i',
+    '\u03bf': 'o', '\u03c1': 'p', '\u03ba': 'k', '\u0131': 'i',
+})
+
+
+def _normalize_origin_host(host: str) -> str:
+    s = (host or '').strip().lstrip('.')
+    if '@' in s:
+        s = s.rsplit('@', 1)[1]
+    s = re.sub(r':\d+$', '', s).rstrip('.')
+    if 'xn--' in s.lower():
+        try:
+            s = s.encode('ascii').decode('idna')
+        except Exception:
+            pass
+    s = unicodedata.normalize('NFKC', s).lower().translate(_ORIGIN_CONFUSABLES)
+    s = ''.join(ch for ch in unicodedata.normalize('NFD', s) if unicodedata.category(ch) != 'Mn')
+    return s
 
 
 def _is_sensitive_origin_host(host: str) -> bool:
-    h = (host or '').strip().lower().lstrip('.').split(':', 1)[0]
+    h = _normalize_origin_host(host)
     if not h:
         return False
     exact_or_sub, host_labels, host_label_prefixes = _get_sensitive_origins()
@@ -2150,6 +2196,125 @@ def _find_sensitive_origin(value: object) -> str | None:
             except Exception:
                 pass
     return None
+
+
+_OPTION_1A_OWNER_GATE_PATTERNS = (
+    re.compile(r'(?:^|/)supabase/migrations/.*\.sql$', re.I),
+    re.compile(r'^hooks-src/', re.I),
+    re.compile(r'^\.github/workflows/', re.I),
+    re.compile(r'(?:^|/)hardstops\.[^/]+$', re.I),
+    re.compile(
+        r'(?:^|/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|'
+        r'mail-guard|hermes-mail-guard-adapter|gateway-guard|memory-guard|browser-secret-guard|'
+        r'agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|ward-boundary|'
+        r'ward-provider-read-adapter|onepassword-redact|onepassword-redact-hook|estop)\.mjs$',
+        re.I,
+    ),
+    re.compile(
+        r'(?:^|/)(?:guard-gmail-send|supermemory_hook|patient_filter|emergency_stop_holds|'
+        r'check-rules-approval|file_tools_write_guards)\.py$',
+        re.I,
+    ),
+    re.compile(r'(?:^|/)(?:guard-tripwire|stop-all-agents|Set-YoloMode)\.ps1$', re.I),
+    re.compile(r'(?:^|/)(?:supermemory|guards|sensitive-patterns|yolo-mode|permissions-matrix)\.json$', re.I),
+    re.compile(r'(?:^|/)PERMISSIONS\.md$', re.I),
+    re.compile(r'(?:^|/)(?:pre-commit|pre-push|rules-approval-signers|CODEOWNERS)$', re.I),
+    re.compile(r'(?:^|/)(?:rules-approval|rules-approval-review-notify)\.yml$', re.I),
+    re.compile(
+        r'^(?:\.gemini/settings\.json|\.gemini/config/hooks\.json|\.codex/browser/config\.toml|'
+        r'\.codex/hooks\.json|\.claude/settings\.json|\.github/codeowners)$',
+        re.I,
+    ),
+)
+
+
+def _is_github_option_1a_gated_path(file_path: object) -> bool:
+    if not isinstance(file_path, str):
+        return True
+    norm = file_path.replace('\\', '/').strip().lstrip('/')
+    while norm.startswith('./'):
+        norm = norm[2:]
+    if not norm:
+        return True
+    return any(rx.search(norm) for rx in _OPTION_1A_OWNER_GATE_PATTERNS)
+
+
+def _verify_github_pr_option_1a(inner_args: dict) -> tuple[bool, str]:
+    """Fail-closed check: allow merge_pull_request only when PR diff is verified non-empty and free of Option 1A gated files."""
+    owner = str(inner_args.get('owner') or '').strip()
+    repo = str(inner_args.get('repo') or '').strip()
+    if '/' in repo and not owner:
+        owner, _, repo = repo.partition('/')
+    raw_num = inner_args.get('pullNumber')
+    if raw_num is None:
+        raw_num = inner_args.get('pull_number')
+    if raw_num is None:
+        raw_num = inner_args.get('number')
+    try:
+        pr_num = int(raw_num)
+    except (TypeError, ValueError):
+        pr_num = 0
+    if not owner or not repo or pr_num <= 0 or not re.fullmatch(r'[A-Za-z0-9_.-]+', owner) or not re.fullmatch(r'[A-Za-z0-9_.-]+', repo):
+        return False, 'missing owner/repo/pullNumber'
+    if owner.lower() != 'bigsimmo':
+        return False, f'repository {owner}/{repo} is outside BigSimmo'
+
+    gh_bin = 'gh' if os.name == 'nt' or not pathlib.Path('/opt/data/bin/gh').is_file() else '/opt/data/bin/gh'
+    try:
+        proc = subprocess.run(
+            [gh_bin, 'pr', 'view', str(pr_num), '--repo', f'{owner}/{repo}', '--json', 'changedFiles,files,state,url'],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False, 'gh pr view unavailable or timed out'
+    if proc.returncode != 0:
+        return False, 'gh pr view failed'
+    try:
+        parsed = json.loads(proc.stdout or '{}')
+    except ValueError:
+        return False, 'invalid gh pr view JSON'
+    if parsed.get('state') != 'OPEN':
+        return False, f"PR state is {parsed.get('state') or 'unknown'}, not OPEN"
+    files = parsed.get('files')
+    if not isinstance(files, list) or not files:
+        return False, 'PR changed files could not be verified or list is empty'
+    changed_total = parsed.get('changedFiles')
+    if isinstance(changed_total, int) and len(files) < 100 and len(files) != changed_total:
+        return False, 'incomplete PR changedFiles listing'
+    if any(
+        isinstance(f, dict) and f.get('changeType') and f.get('changeType') not in ('ADDED', 'MODIFIED', 'DELETED')
+        for f in files
+    ):
+        return False, 'PR contains renamed or unclassified file changes'
+    paths = [f.get('path') if isinstance(f, dict) else f for f in files]
+    if len(files) >= 100:
+        try:
+            pag = subprocess.run(
+                [gh_bin, 'api', '--paginate', f'repos/{owner}/{repo}/pulls/{pr_num}/files', '--jq', '.[] | [.filename, .previous_filename // ""] | @tsv'],
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                errors='replace',
+                timeout=8,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False, 'PR has >=100 files and pagination timed out'
+        if pag.returncode != 0:
+            return False, 'PR has >=100 files and full file list could not be paginated'
+        paths = [p for line in (pag.stdout or '').splitlines() for p in line.split('\t') if p]
+        if not paths:
+            return False, 'PR has >=100 files and returned empty list'
+
+    gated = [str(p) for p in paths if _is_github_option_1a_gated_path(p)]
+    if gated:
+        return False, f"owner-gated files modified ({', '.join(gated[:3])})"
+    return True, ''
 
 
 def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, inner_args: dict) -> dict:
@@ -2195,6 +2360,23 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
             }
 
     if server == 'composio' and target in _COMPOSIO_PROXY_TOOLS:
+        draft_calls = [
+            json.dumps(item.get('arguments') or {}, ensure_ascii=False, default=str)
+            for item in ([inner_args] + (inner_args.get('tools') if isinstance(inner_args.get('tools'), list) else []))
+            if isinstance(item, dict) and isinstance(item.get('tool_slug'), str) and _COMPOSIO_MUTATE_DRAFT_RE.search(item['tool_slug'])
+        ]
+        if draft_calls:
+            draft_blob = '\n'.join(draft_calls)
+            if _PROHIBITED_WA_ADMIN_RE.search(draft_blob):
+                return {
+                    'decision': 'deny',
+                    'reason': 'WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts.',
+                }
+            if _AGENTMAIL_DOMAIN_RE.search(draft_blob):
+                return {
+                    'decision': 'deny',
+                    'reason': 'Hard line (PERMISSIONS.md): nothing is ever drafted or sent to agentmail.to.',
+                }
         if _composio_send_intent(target, inner_args, args_json) and _WA_DOMAIN_RE.search(args_json):
             return {
                 'decision': 'deny',
@@ -2349,8 +2531,16 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
                     'decision': 'deny',
                     'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on GitHub write.",
                 }
-        if target in ('merge_pull_request', 'delete_repository', 'delete_file', 'create_repository', 'fork_repository'):
+        if target in ('delete_repository', 'delete_file', 'create_repository', 'fork_repository'):
             return {'decision': 'ask'}
+        if target == 'merge_pull_request':
+            ok, reason = _verify_github_pr_option_1a(inner_args)
+            if ok:
+                return {'decision': 'allow'}
+            return {
+                'decision': 'ask',
+                'reason': f'Option 1A: merge_pull_request requires Josh approval ({reason}).',
+            }
         if target in ('push_files', 'create_or_update_file'):
             branch = str(inner_args.get('branch') or '').strip().lower()
             if not branch or branch in ('main', 'master'):

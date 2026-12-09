@@ -194,10 +194,18 @@ First heading
     $exitCode = $LASTEXITCODE
     $result = ConvertFrom-Json -InputObject ($output -join "`n") -ErrorAction Stop
     $newState = [IO.File]::ReadAllText($state)
-    $reminder = @($result.Problems -match '^Paste-ready chat preferences changed').Count
-    $expectedExit = if ($case -in 'paste-changed', 'legacy-unmatched', 'invalid-fence') { 1 } else { 0 }
+    $reminder = @($result.Housekeeping -match '^Paste-ready chat preferences changed').Count
+    $expectedExit = if ($case -in 'legacy-unmatched', 'invalid-fence') { 1 } else { 0 }
     if ($exitCode -ne $expectedExit -or $reminder -ne [int]($case -eq 'paste-changed')) {
       throw "paste fingerprint fixture $case failed"
+    }
+    if ($case -eq 'paste-changed') {
+      $logPath = Join-Path $fixtureRoot 'daily-rules-check.log'
+      $latestLog = Get-Content -LiteralPath $logPath -Tail 1
+      if ($result.Status -ne 'ok' -or $result.Problems.Count -or
+          $latestLog -notmatch ' HOUSEKEEPING .*Paste-ready chat preferences changed') {
+        throw 'A mere re-paste reminder must be logged as housekeeping, not a failing problem'
+      }
     }
     if ($case -eq 'legacy-check-only' -and $newState -cne $legacyDigest) {
       throw 'CheckOnly migrated the legacy baseline'
