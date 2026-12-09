@@ -55,7 +55,11 @@ fi
 
 if [ "$scope" = "all" ] && [ "$mode" = "--check" ]; then
   python "$py_dir/sync_delivery.py" --scope "$scope" "$mode" || exit $?
-  exec python "$py_dir/shared-feature-deploy.py" --repo-root "$py_dir" --feature prompt-perfector --check
+  rc=0
+  for feature in prompt-perfector paperclip-router; do
+    python "$py_dir/shared-feature-deploy.py" --repo-root "$py_dir" --feature "$feature" --check || rc=$?
+  done
+  exit "$rc"
 fi
 
 exec python "$py_dir/sync_delivery.py" --scope "$scope" "$mode"

@@ -20,8 +20,8 @@ export function inspectRegistration(file,host,owner,purpose){
       for(const [handlerIndex,entry] of entries.entries()){
         if(!entry||typeof entry!=='object')continue;
         hooks.push({event,registrationOwner,groupIndex,handlerIndex,matcher:group.matcher??null,
-          type:entry.type??'host-command',timeout:entry.timeout??null,
-          hasWindowsOverride:typeof entry.commandWindows==='string',
+          type:entry.type??'host-command',timeout:entry.timeout??entry.timeoutSec??null,
+          hasWindowsOverride:typeof entry.commandWindows==='string'||typeof entry.powershell==='string',
           definitionSha256:crypto.createHash('sha256').update(JSON.stringify(entry)).digest('hex')});
       }
     }
@@ -66,38 +66,40 @@ export function inspectHermesHooks(file,host,owner,purpose){
   return {host,owner,purpose,source:file,sourceSha256:crypto.createHash('sha256').update(bytes).digest('hex'),
     status:'configured; native trust and dispatch not established',hooks,pluginFlags:{}};
 }
-export function inventory(){
+export function inventory(homeDir=home){
   const entries=[
     ['.codex/hooks.json','Codex','Shared AI guard owner','Protected work, Ward boundary, model routing, and session ownership'],
     ['.claude/settings.json','Claude Code','Shared AI guard owner','Guard/model/ownership and notifications'],
     ['.gemini/config/hooks.json','Antigravity','Shared AI guard owner','Named summary-policy startup registration; native dispatch separately evidenced'],
     ['.gemini/settings.json','Gemini CLI','User configuration','CLI hook registrations, separate from Antigravity'],
     ['.grok/hooks/supermemory.json','Grok CLI','Shared AI guard owner','Grok CLI Supermemory lifecycle and PreToolUse safety hooks'],
-    ...(fs.existsSync(path.join(home,'.grok/hooks.json'))?[['.grok/hooks.json','Grok CLI (hooks.json)','Shared AI guard owner','Grok CLI root hook registrations']]:[]),
-    ...(fs.existsSync(path.join(home,'.grok/hooks/guards.json'))?[['.grok/hooks/guards.json','Grok CLI (guards)','Shared AI guard owner','Grok CLI PreToolUse safety guard']]:[]),
+    ...(fs.existsSync(path.join(homeDir,'.grok/hooks.json'))?[['.grok/hooks.json','Grok CLI (hooks.json)','Shared AI guard owner','Grok CLI root hook registrations']]:[]),
+    ...(fs.existsSync(path.join(homeDir,'.grok/hooks/guards.json'))?[['.grok/hooks/guards.json','Grok CLI (guards)','Shared AI guard owner','Grok CLI PreToolUse safety guard']]:[]),
+    ...(fs.existsSync(path.join(homeDir,'.copilot/hooks/safety-guard.json'))?[['.copilot/hooks/safety-guard.json','Copilot CLI','Shared AI guard owner','Copilot CLI PreToolUse shared safety guard']]:[]),
   ];
   const hermesEntries=[
     ['AppData/Local/hermes/config.yaml','Hermes Local (default)','Hermes setup owner','Hermes default profile pre_tool_call safety, cloud-limit, and mail guards'],
     ['AppData/Local/hermes/profiles/joshmail/config.yaml','Hermes Local (joshmail)','Hermes setup owner','Hermes joshmail profile pre_tool_call safety, cloud-limit, and mail guards'],
+    ...(fs.existsSync(path.join(homeDir,'AppData/Local/hermes/profiles/questions/config.yaml'))?[['AppData/Local/hermes/profiles/questions/config.yaml','Hermes Local (questions)','Hermes setup owner','Hermes questions profile pre_tool_call safety, cloud-limit, and mail guards']]:[]),
   ];
   return {schema:1,checkedUtc:new Date().toISOString(),readOnly:true,handlersExecuted:0,
     privacy:'No command text, tool arguments, transcript, environment or credential values included',
     registrations:[
       ...entries.map(([relative,host,owner,purpose])=>{
-        const file=path.join(home,relative).replaceAll('\\','/');
+        const file=path.join(homeDir,relative).replaceAll('\\','/');
         try{return inspectRegistration(file,host,owner,purpose);}
         catch(error){return {host,source:file,status:'unavailable',errorType:error.name};}
       }),
       ...hermesEntries.map(([relative,host,owner,purpose])=>{
-        const file=path.join(home,relative).replaceAll('\\','/');
+        const file=path.join(homeDir,relative).replaceAll('\\','/');
         try{return inspectHermesHooks(file,host,owner,purpose);}
         catch(error){return {host,source:file,status:'unavailable',errorType:error.name};}
       }),
     ],
     otherControls:[
-      {host:'Hermes',source:home+'/AppData/Local/hermes/config.yaml',owner:'Hermes setup owner',purpose:'Explicit profile memory, skill, provider and cleanup policies; inspect via sanitized repair receipt'},
-      {host:'Windows Turbo',source:home+'/turbo_coding_boost.ps1',owner:'Shared AI machine-maintenance owner',purpose:'Scheduled task \\TurboCodingAutoBoost (Ready/active) runs a read-only health/boost report; no process culling, cache rewriting/deletion or dependency replacement'},
-      {host:'Hermes watchdog',source:home+'/AppData/Local/hermes/pc-control/watchdog/watchdog.ps1',owner:'Hermes setup owner',purpose:'Separate service and power supervision; no credential propagation'},
+      {host:'Hermes',source:homeDir+'/AppData/Local/hermes/config.yaml',owner:'Hermes setup owner',purpose:'Explicit profile memory, skill, provider and cleanup policies; inspect via sanitized repair receipt'},
+      {host:'Windows Turbo',source:homeDir+'/turbo_coding_boost.ps1',owner:'Shared AI machine-maintenance owner',purpose:'Scheduled task \\TurboCodingAutoBoost (Ready/active) runs a read-only health/boost report; no process culling, cache rewriting/deletion or dependency replacement'},
+      {host:'Hermes watchdog',source:homeDir+'/AppData/Local/hermes/pc-control/watchdog/watchdog.ps1',owner:'Hermes setup owner',purpose:'Separate service and power supervision; no credential propagation'},
       {host:'Repository Git hooks',owner:'Each repository',purpose:'Staged content and push guards; checkout-specific source and wiring must be checked'},
     ]};
 }
