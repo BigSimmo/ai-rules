@@ -2198,6 +2198,125 @@ def _find_sensitive_origin(value: object) -> str | None:
     return None
 
 
+_OPTION_1A_OWNER_GATE_PATTERNS = (
+    re.compile(r'(?:^|/)supabase/migrations/.*\.sql$', re.I),
+    re.compile(r'^hooks-src/', re.I),
+    re.compile(r'^\.github/workflows/', re.I),
+    re.compile(r'(?:^|/)hardstops\.[^/]+$', re.I),
+    re.compile(
+        r'(?:^|/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|'
+        r'mail-guard|hermes-mail-guard-adapter|gateway-guard|memory-guard|browser-secret-guard|'
+        r'agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|ward-boundary|'
+        r'ward-provider-read-adapter|onepassword-redact|onepassword-redact-hook|estop)\.mjs$',
+        re.I,
+    ),
+    re.compile(
+        r'(?:^|/)(?:guard-gmail-send|supermemory_hook|patient_filter|emergency_stop_holds|'
+        r'check-rules-approval|file_tools_write_guards)\.py$',
+        re.I,
+    ),
+    re.compile(r'(?:^|/)(?:guard-tripwire|stop-all-agents|Set-YoloMode)\.ps1$', re.I),
+    re.compile(r'(?:^|/)(?:supermemory|guards|sensitive-patterns|yolo-mode|permissions-matrix)\.json$', re.I),
+    re.compile(r'(?:^|/)PERMISSIONS\.md$', re.I),
+    re.compile(r'(?:^|/)(?:pre-commit|pre-push|rules-approval-signers|CODEOWNERS)$', re.I),
+    re.compile(r'(?:^|/)(?:rules-approval|rules-approval-review-notify)\.yml$', re.I),
+    re.compile(
+        r'^(?:\.gemini/settings\.json|\.gemini/config/hooks\.json|\.codex/browser/config\.toml|'
+        r'\.codex/hooks\.json|\.claude/settings\.json|\.github/codeowners)$',
+        re.I,
+    ),
+)
+
+
+def _is_github_option_1a_gated_path(file_path: object) -> bool:
+    if not isinstance(file_path, str):
+        return True
+    norm = file_path.replace('\\', '/').strip().lstrip('/')
+    while norm.startswith('./'):
+        norm = norm[2:]
+    if not norm:
+        return True
+    return any(rx.search(norm) for rx in _OPTION_1A_OWNER_GATE_PATTERNS)
+
+
+def _verify_github_pr_option_1a(inner_args: dict) -> tuple[bool, str]:
+    """Fail-closed check: allow merge_pull_request only when PR diff is verified non-empty and free of Option 1A gated files."""
+    owner = str(inner_args.get('owner') or '').strip()
+    repo = str(inner_args.get('repo') or '').strip()
+    if '/' in repo and not owner:
+        owner, _, repo = repo.partition('/')
+    raw_num = inner_args.get('pullNumber')
+    if raw_num is None:
+        raw_num = inner_args.get('pull_number')
+    if raw_num is None:
+        raw_num = inner_args.get('number')
+    try:
+        pr_num = int(raw_num)
+    except (TypeError, ValueError):
+        pr_num = 0
+    if not owner or not repo or pr_num <= 0 or not re.fullmatch(r'[A-Za-z0-9_.-]+', owner) or not re.fullmatch(r'[A-Za-z0-9_.-]+', repo):
+        return False, 'missing owner/repo/pullNumber'
+    if owner.lower() != 'bigsimmo':
+        return False, f'repository {owner}/{repo} is outside BigSimmo'
+
+    gh_bin = 'gh' if os.name == 'nt' or not pathlib.Path('/opt/data/bin/gh').is_file() else '/opt/data/bin/gh'
+    try:
+        proc = subprocess.run(
+            [gh_bin, 'pr', 'view', str(pr_num), '--repo', f'{owner}/{repo}', '--json', 'changedFiles,files,state,url'],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False, 'gh pr view unavailable or timed out'
+    if proc.returncode != 0:
+        return False, 'gh pr view failed'
+    try:
+        parsed = json.loads(proc.stdout or '{}')
+    except ValueError:
+        return False, 'invalid gh pr view JSON'
+    if parsed.get('state') != 'OPEN':
+        return False, f"PR state is {parsed.get('state') or 'unknown'}, not OPEN"
+    files = parsed.get('files')
+    if not isinstance(files, list) or not files:
+        return False, 'PR changed files could not be verified or list is empty'
+    changed_total = parsed.get('changedFiles')
+    if isinstance(changed_total, int) and len(files) < 100 and len(files) != changed_total:
+        return False, 'incomplete PR changedFiles listing'
+    if any(
+        isinstance(f, dict) and f.get('changeType') and f.get('changeType') not in ('ADDED', 'MODIFIED', 'DELETED')
+        for f in files
+    ):
+        return False, 'PR contains renamed or unclassified file changes'
+    paths = [f.get('path') if isinstance(f, dict) else f for f in files]
+    if len(files) >= 100:
+        try:
+            pag = subprocess.run(
+                [gh_bin, 'api', '--paginate', f'repos/{owner}/{repo}/pulls/{pr_num}/files', '--jq', '.[] | [.filename, .previous_filename // ""] | @tsv'],
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                errors='replace',
+                timeout=8,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False, 'PR has >=100 files and pagination timed out'
+        if pag.returncode != 0:
+            return False, 'PR has >=100 files and full file list could not be paginated'
+        paths = [p for line in (pag.stdout or '').splitlines() for p in line.split('\t') if p]
+        if not paths:
+            return False, 'PR has >=100 files and returned empty list'
+
+    gated = [str(p) for p in paths if _is_github_option_1a_gated_path(p)]
+    if gated:
+        return False, f"owner-gated files modified ({', '.join(gated[:3])})"
+    return True, ''
+
+
 def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, inner_args: dict) -> dict:
     server = server_name.strip().lower()
     target = (mcp_tool_name or tool_name).strip().lower()
@@ -2412,8 +2531,16 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
                     'decision': 'deny',
                     'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on GitHub write.",
                 }
-        if target in ('merge_pull_request', 'delete_repository', 'delete_file', 'create_repository', 'fork_repository'):
+        if target in ('delete_repository', 'delete_file', 'create_repository', 'fork_repository'):
             return {'decision': 'ask'}
+        if target == 'merge_pull_request':
+            ok, reason = _verify_github_pr_option_1a(inner_args)
+            if ok:
+                return {'decision': 'allow'}
+            return {
+                'decision': 'ask',
+                'reason': f'Option 1A: merge_pull_request requires Josh approval ({reason}).',
+            }
         if target in ('push_files', 'create_or_update_file'):
             branch = str(inner_args.get('branch') or '').strip().lower()
             if not branch or branch in ('main', 'master'):
