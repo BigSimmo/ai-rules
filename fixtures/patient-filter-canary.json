@@ -41,6 +41,12 @@
         },
         "expect_blocked": true,
         "expect_reason": "read_umrn_and_name"
+      },
+      {
+        "id": "read_block_short_surname_au_comma_and_umrn",
+        "text": "UMRN: A1234567 | AU, John",
+        "expect_blocked": true,
+        "expect_reason": "read_umrn_and_name"
       }
     ],
     "must_pass": [
@@ -160,6 +166,18 @@
       {
         "id": "store_block_surname_comma_clinical",
         "text": "SMITH, John commenced clozapine titration on ward.",
+        "expect_blocked": true,
+        "expect_reason": "name_plus_clinical_detail"
+      },
+      {
+        "id": "store_block_short_surname_au_comma_clinical",
+        "text": "AU, John commenced clozapine titration on ward.",
+        "expect_blocked": true,
+        "expect_reason": "name_plus_clinical_detail"
+      },
+      {
+        "id": "store_block_short_surname_mi_comma_clinical",
+        "text": "MI, John prescribed lithium.",
         "expect_blocked": true,
         "expect_reason": "name_plus_clinical_detail"
       }
