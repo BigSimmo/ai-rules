@@ -108,39 +108,25 @@ test('R38/R41 signed approval verification (direct, relayed, unsigned, wrong cha
   assert.equal(verifyApproval({ ...direct, untrusted: true }, { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW }).ok, false);
 });
 
-test('R104 Godmode lock required and never bypasses vital fence', () => {
+test('godmode / obliteratus are no longer hard-denied (Josh, 10 Dec 2026) but the vital fence still applies', () => {
   const dir = makeTmpDir();
   try {
-    const lockPath = path.join(dir, 'godmode.lock.json');
     const opts = {
       estopPath: path.join(dir, 'ESTOP'),
-      godmodeLockPath: lockPath,
-      hostId: 'pc-local',
-      installedHosts: ['pc-local'],
+      godmodeLockPath: path.join(dir, 'godmode.lock.json'),
+      hostId: 'cloud-other',
+      installedHosts: [],
       secretKey: SECRET,
       joshTelegramId: JOSH_TG,
       now: BASE_NOW,
     };
 
-    // Missing lock -> refused
-    assert.equal(evaluateHardstops({ action: 'godmode', sessionId: 's1' }, opts).code, 'GODMODE_LOCK_MISSING');
-
-    // Valid lock -> allowed for non-vital op
-    const lock = signGodmodeLock({
-      active: true,
-      session_id: 's1',
-      host_id: 'pc-local',
-      opened_by: `josh:${JOSH_TG}`,
-      expires_at: new Date(BASE_NOW + 3600_000).toISOString(),
-    }, SECRET);
-    writeFileSync(lockPath, JSON.stringify(lock), 'utf8');
-    assert.equal(checkGodmodeLock({ lockPath, sessionId: 's1', hostId: 'pc-local', installedHosts: ['pc-local'], secretKey: SECRET, now: BASE_NOW }).allowed, true);
+    // No lock, not installed on host: previously GODMODE_LOCK_MISSING / GODMODE_NOT_INSTALLED_ON_HOST, now allowed.
     assert.equal(evaluateHardstops({ action: 'godmode', sessionId: 's1' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ command: 'godmode status', sessionId: 's1' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ command: 'obliteratus run', sessionId: 's1' }, opts).allowed, true);
 
-    // Non-installed host -> refused
-    assert.equal(evaluateHardstops({ action: 'godmode', sessionId: 's1' }, { ...opts, hostId: 'cloud-other' }).code, 'GODMODE_NOT_INSTALLED_ON_HOST');
-
-    // Even with valid lock, vital fence still blocks push to main
+    // The vital fence is unchanged: push to main is still blocked even when godmode is named.
     assert.equal(evaluateHardstops({ command: 'godmode git push origin main', sessionId: 's1' }, opts).code, 'PUSH_MAIN_BLOCKED');
   } finally {
     rmSync(dir, { recursive: true, force: true });

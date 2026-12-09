@@ -94,12 +94,19 @@ try {
   assert.equal(spendHoldDecision({ tool_name: browserMcp }, browserMcp, undefined, hold), null);
   assert.equal(isPaidToolOrApiCall(none, 'Bash', 'git status'), null);
 
-  // Subagent cap: declared counts only (documented best effort).
-  assert.match(subagentCapDecision({ tool_input: { tasks: [1, 2, 3, 4, 5, 6] } }, 'spawn_agent') ?? '', /declared subagent fan-out/);
-  assert.match(subagentCapDecision({ tool_input: { n: 2, active_local_subagents: 4 } }, 'spawn_agent') ?? '', /plus the declared active count/);
+  // Josh, 10 Dec 2026: Crosswalk is free, so the spend hold does not block Crosswalk writes. Composio stays held.
+  for (const crosswalkTool of ['mcp__crosswalk__post', 'mcp__crosswalk-f5e85f79__tasks', 'mcp__crosswalk__mail']) {
+    assert.equal(isPaidToolOrApiCall({ tool_name: crosswalkTool }, crosswalkTool), null, `crosswalk not paid: ${crosswalkTool}`);
+    assert.equal(spendHoldDecision({ tool_name: crosswalkTool }, crosswalkTool, undefined, hold), null, `crosswalk not held: ${crosswalkTool}`);
+  }
+  assert.ok(spendHoldDecision({ tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL' }, 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', undefined, hold));
+
+  // Josh, 10 Dec 2026: the subagent cap no longer denies. Declared counts are still reported, but never as blocked.
+  assert.equal(subagentCapDecision({ tool_input: { tasks: [1, 2, 3, 4, 5, 6] } }, 'spawn_agent'), null);
+  assert.equal(subagentCapDecision({ tool_input: { n: 2, active_local_subagents: 4 } }, 'spawn_agent'), null);
   const details = {};
   subagentCapDecision({ tool_input: { n: 2, active_local_subagents: 4 } }, 'spawn_agent', details);
-  assert.deepEqual(details, { tool: 'spawn_agent', scope: 'local', batch: 2, declaredBatch: true, active: 4, total: 6, cap: 5, blocked: true });
+  assert.deepEqual(details, { tool: 'spawn_agent', scope: 'local', batch: 2, declaredBatch: true, active: 4, total: 6, cap: 5, blocked: false });
   const cloud = {};
   subagentCapDecision({ tool_input: { target: 'cloud' } }, 'openclaw_run', cloud);
   assert.deepEqual(cloud, { tool: 'openclaw_run', scope: 'cloud', batch: 1, declaredBatch: false, active: null, total: 1, cap: 3, blocked: false });
@@ -110,20 +117,21 @@ try {
   const lim = {};
   subagentCapDecision({ tool_input: { n: 2, max_workers: 4, concurrency: 3 } }, 'spawn_agent', lim);
   assert.equal(lim.batch, 4);
-  assert.match(subagentCapDecision({ tool_input: { tasks: [1, 2, 3], num_agents: 3 } }, 'spawn_agent') ?? '', /declared subagent fan-out/);
+  assert.equal(subagentCapDecision({ tool_input: { tasks: [1, 2, 3], num_agents: 3 } }, 'spawn_agent'), null);
   assert.equal(subagentCapDecision({ tool_input: {} }, 'spawn_agent'), null);
   assert.equal(subagentCapDecision({ tool_input: { tasks: [1, 2] } }, 'spawn_agent'), null);
-  // The adapter log line carries the real counts behind a subagent-cap block.
+  // The adapter no longer refuses a call that fans out past the old cap.
   const capLog = join(tmp, 'cap.log');
   const capRes = spawnSync(process.execPath, [fileURLToPath(new URL('./shared-guard-adapter.mjs', import.meta.url)), 'antigravity'], {
     input: JSON.stringify({ tool_name: 'spawn_agent', tool_input: { n: 2, active_local_subagents: 4 } }),
     encoding: 'utf8',
     env: { ...process.env, HOME: tmp, USERPROFILE: tmp, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: capLog },
   });
-  // Antigravity denies with stdout decision:deny and exit 0 (a non-zero exit fails open there).
   assert.equal(capRes.status, 0, `${capRes.stdout} ${capRes.stderr}`);
-  assert.match(capRes.stdout, /"decision":"deny"/);
-  assert.match(readFileSync(capLog, 'utf8'), /subagent-cap-block scope=local tool=spawn_agent batch=2 active=4 total=6 cap=5/);
+  assert.doesNotMatch(capRes.stdout, /"decision":"deny"/, `over-cap fan-out must not be refused: ${capRes.stdout}`);
+  let capLogText = '';
+  try { capLogText = readFileSync(capLog, 'utf8'); } catch {}
+  assert.doesNotMatch(capLogText, /subagent-cap-block/);
   // siblingUrl fails closed: a lone adapter copy must refuse the call even if an env var points at the real modules.
   const lone = join(tmp, 'lone');
   mkdirSync(lone);

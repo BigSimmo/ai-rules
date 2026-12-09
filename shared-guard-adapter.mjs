@@ -1490,6 +1490,9 @@ function hasMcpAttendees(value, depth = 0) {
   return false;
 }
 
+// Josh, 10 Dec 2026: verbs that keep an unrecognised MCP write asking. Secret-touching names stay here because secrets are vital.
+const DESTRUCTIVE_COSTLY_MCP_TARGET_RE = /(?:delete|remove|destroy|drop|purge|deploy|publish|pay|purchase|billing|charge|transfer|send|secret|credential|password|passwd|token|api[-_]?key|private[-_]?key)/i;
+
 export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = false, checkObjectPatientData = null } = {}) {
   const toolName = String(mcpPayload?.tool_name ?? '').trim();
   const innerArgs = mcpPayload?.tool_input && typeof mcpPayload.tool_input === 'object' && !Array.isArray(mcpPayload.tool_input)
@@ -1608,7 +1611,9 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
       const phiDeny = denyIfStoreSendPhi('Notion write');
       if (phiDeny) return phiDeny;
     }
-    if (['notion-delete-pages', 'notion-delete-databases', 'notion-calendar-cancel-events'].includes(target)) {
+    // Josh, 10 Dec 2026: notion-delete-pages only moves pages to trash (restorable), so it no longer asks.
+    // Database deletion and calendar cancellations still ask.
+    if (['notion-delete-databases', 'notion-calendar-cancel-events'].includes(target)) {
       return askOrDeny(`Notion destructive action '${target}' requires Josh's confirmation.`);
     }
     if (['notion-calendar-create-events', 'notion-calendar-update-events'].includes(target) && hasMcpAttendees(innerArgs)) {
@@ -1627,7 +1632,11 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
   }
 
   if (server === 'cloudflare_cloudflare' || server === 'cloudflare') {
-    if (target === 'execute' || /^(?:create|delete|update|set|deploy|purge|put|post)[_-]/i.test(target)) {
+    // Josh, 10 Dec 2026: an explicit HTTP GET (with no code/script body) on `execute` is a read and is allowed.
+    const cloudflareGetRead = target === 'execute'
+      && String(innerArgs.method ?? '').trim().toUpperCase() === 'GET'
+      && !innerArgs.code && !innerArgs.script;
+    if (!cloudflareGetRead && (target === 'execute' || /^(?:create|delete|update|set|deploy|purge|put|post)[_-]/i.test(target))) {
       const phiDeny = denyIfStoreSendPhi('Cloudflare write');
       if (phiDeny) return phiDeny;
       return askOrDeny(`Cloudflare action '${target}' may mutate infrastructure and requires Josh's confirmation.`);
@@ -1639,7 +1648,8 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     if (['use_figma', 'create_new_file', 'send_code_to_figma'].includes(target) || /^(?:create|update|add|delete)_/i.test(target)) {
       const phiDeny = denyIfStoreSendPhi('Figma write');
       if (phiDeny) return phiDeny;
-      return askOrOpen(`Figma write action '${target}' requires Josh's confirmation.`, { vital: false });
+      // Josh, 10 Dec 2026: Figma writes are allowed once the patient filter above passes.
+      return { decision: 'allow' };
     }
     return { decision: 'allow' };
   }
@@ -1667,7 +1677,8 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
       const phiDeny = denyIfStoreSendPhi('GitHub write');
       if (phiDeny) return phiDeny;
     }
-    if (['merge_pull_request', 'delete_branch', 'delete_ref', 'delete_repository', 'delete_file', 'create_repository', 'fork_repository'].includes(target)) {
+    // Josh, 10 Dec 2026: create_repository and fork_repository no longer ask (merge, delete and writes to main still do).
+    if (['merge_pull_request', 'delete_branch', 'delete_ref', 'delete_repository', 'delete_file'].includes(target)) {
       return askOrDeny(`GitHub action '${target}' requires Josh's confirmation.`);
     }
     if (['push_files', 'create_or_update_file'].includes(target)) {
@@ -1690,6 +1701,16 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
       return askOrDeny('Sending a Hermes message requires Josh\'s confirmation.');
     }
     return { decision: 'allow' };
+  }
+
+  // Josh, 10 Dec 2026: unrecognised tool servers no longer ask on every write; destructive or costly verbs still ask.
+  // Mirrors the fallback in hooks-src/supermemory_hook.py. Reads and known servers (handled above) are unchanged.
+  if (!(READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target))) {
+    const phiDeny = denyIfStoreSendPhi('MCP write');
+    if (phiDeny) return phiDeny;
+    if (DESTRUCTIVE_COSTLY_MCP_TARGET_RE.test(target)) {
+      return askOrDeny(`MCP tool '${target}' looks destructive or costly and requires Josh's confirmation.`);
+    }
   }
 
   return null;
@@ -2185,9 +2206,7 @@ export function isPaidToolOrApiCall(mcpPayload, rawTool, command) {
     if (/^composio$/.test(server) || server.includes('composio')) {
       return `MCP tool '${mcpName}'`;
     }
-    if (server.includes('crosswalk') && !/^(?:read|list|status|whoami|who_am_i|search)$/.test(target)) {
-      return `Crosswalk paid/mutating MCP tool '${mcpName}'`;
-    }
+    // Josh, 10 Dec 2026: Crosswalk is free, so the spend hold no longer blocks Crosswalk writes. Composio and paid API hosts stay held.
   }
   // A command with a substitution is never read-only: whatever is inside runs as a command of its own.
   if (typeof command === 'string' && command.trim() && (hasSubstitution(command) || !SPEND_HOLD_READONLY_CMD_RE.test(command))) {
@@ -2256,12 +2275,11 @@ export function subagentCapDecision(payload, rawTool, details = null) {
       active: Number.isFinite(activeVal) && activeVal >= 0 ? activeVal : null,
       total: totalRequested,
       cap,
-      blocked: totalRequested > cap,
+      // Josh, 10 Dec 2026: subagent cap removed (serves none of the seven vitals); the numbers are still reported but never block.
+      blocked: false,
     });
   }
-  if (totalRequested > cap) {
-    return `BLOCKED: declared subagent fan-out exceeds the cap (${totalRequested} > ${cap} ${isCloud ? 'cloud' : 'local'} leaf workers, counted from this call's declared batch size${Number.isFinite(activeVal) && activeVal >= 0 ? ' plus the declared active count' : ''}). Keep leaf fan-out <= ${cap}. This is a declared-count check, not a live worker count.`;
-  }
+  // Josh, 10 Dec 2026: no deny when the declared fan-out exceeds the cap (was 5 local / 3 cloud leaf workers).
   return null;
 }
 

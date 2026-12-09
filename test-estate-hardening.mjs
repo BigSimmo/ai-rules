@@ -82,7 +82,8 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
 
   // notion_notion
   assert.equal(nonSupermemoryMcpDecision(mcp('notion_notion', 'notion-search', { query: 'x' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
-  assert.equal(nonSupermemoryMcpDecision(mcp('notion_notion', 'notion-delete-pages', { page_ids: ['1'] }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+  // Josh, 10 Dec 2026: moving pages to trash no longer asks; database deletion still does.
+  assert.equal(nonSupermemoryMcpDecision(mcp('notion_notion', 'notion-delete-pages', { page_ids: ['1'] }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('notion_notion', 'notion-delete-databases', { ids: ['1'] }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   assert.equal(nonSupermemoryMcpDecision(mcp('notion_notion', 'notion-calendar-cancel-events', { id: '1' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   assert.equal(nonSupermemoryMcpDecision(mcp('notion_notion', 'notion-calendar-create-events', { attendees: ['a@b.com'] }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
@@ -92,8 +93,12 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
   assert.equal(nonSupermemoryMcpDecision(mcp('railway_mcp', 'redeploy'), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   assert.equal(nonSupermemoryMcpDecision(mcp('cloudflare_cloudflare', 'docs'), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('cloudflare_cloudflare', 'execute'), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+  // Josh, 10 Dec 2026: an explicit HTTP GET on execute is a read.
+  assert.equal(nonSupermemoryMcpDecision(mcp('cloudflare_cloudflare', 'execute', { method: 'GET', path: '/zones' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
+  assert.equal(nonSupermemoryMcpDecision(mcp('cloudflare_cloudflare', 'execute', { method: 'POST', path: '/zones' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   assert.equal(nonSupermemoryMcpDecision(mcp('figma_figma', 'get_design_context'), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
-  assert.equal(nonSupermemoryMcpDecision(mcp('figma_figma', 'use_figma'), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+  // Josh, 10 Dec 2026: Figma writes are allowed (the patient filter still applies).
+  assert.equal(nonSupermemoryMcpDecision(mcp('figma_figma', 'use_figma'), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('paperclip', 'paperclipApiRequest', { method: 'GET', path: '/api/me' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('paperclip', 'paperclipApiRequest', { method: 'POST', path: '/api/keys' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   assert.equal(nonSupermemoryMcpDecision(mcp('paperclip', 'paperclipApiRequest', { method: 'POST', path: '/api/issues/1/checkout' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
@@ -103,6 +108,10 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
   assert.equal(pushMain?.hard, true);
   assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'merge_pull_request', { pullNumber: 1 }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'delete_branch', { branch: 'feat/x' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+  // Josh, 10 Dec 2026: creating or forking a repository no longer asks; deleting one still does.
+  assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'create_repository', { name: 'x' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
+  assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'fork_repository', { owner: 'x', repo: 'y' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
+  assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'delete_repository', { owner: 'x', repo: 'y' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'conversations_list'), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'messages_send', { text: 'hi' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
 
@@ -112,6 +121,12 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
   assert.doesNotMatch(wisprRes.stderr, /Privacy caution: Wispr Flow/i);
 
   assert.equal(nonSupermemoryMcpDecision(mcp('composio', 'COMPOSIO_MULTI_EXECUTE_TOOL'), 'call_mcp_tool', { canAsk: true }), null);
+
+  // Josh, 10 Dec 2026: unrecognised servers allow writes (null = no objection) unless the verb is destructive or costly.
+  assert.equal(nonSupermemoryMcpDecision(mcp('brand_new_plugin', 'run_action'), 'call_mcp_tool', { canAsk: true }), null);
+  for (const verb of ['delete_thing', 'remove_item', 'destroy_x', 'drop_table', 'purge_cache', 'deploy_app', 'publish_post', 'pay_invoice', 'make_purchase', 'get_billing_and_charge', 'transfer_funds', 'send_message', 'set_secret']) {
+    assert.equal(nonSupermemoryMcpDecision(mcp('brand_new_plugin', verb), 'call_mcp_tool', { canAsk: true })?.decision, 'ask', verb);
+  }
 });
 
 test('C5 cliMailCalendarDecision hard-denies WA Health, allows Josh/agentmail/rsvp, and asks on external sends/invites', () => {
