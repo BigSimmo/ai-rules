@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
+  SENSITIVE_APPROVAL_ACTIONS,
   VITAL_ACTIONS,
   checkEstop,
   checkGodmodeLock,
@@ -247,13 +248,18 @@ test('Sensitive vital actions fail closed without signed Josh approval and pass 
   const dir = makeTmpDir();
   try {
     const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
-    const sensitiveActions = ['rule_edit', 'guard_edit', 'prod_open', 'prod_close', 'estop_release', 'approval_grant'];
+    const sensitiveActions = ['guard_edit', 'prod_open', 'prod_close', 'estop_release', 'approval_grant'];
 
-    // Every action in VITAL_ACTIONS must fail closed when invoked without authorization/receipt
+    // Every action in VITAL_ACTIONS (except rule_edit, relaxed under Amendment 12 for trusted callers)
+    // must fail closed when invoked without authorization/receipt.
     for (const action of VITAL_ACTIONS) {
+      if (action === 'rule_edit') continue;
       const bare = evaluateHardstops({ action }, opts);
       assert.equal(bare.allowed, false, `vital action "${action}" must fail closed without authorization`);
     }
+    assert.equal(SENSITIVE_APPROVAL_ACTIONS.has('rule_edit'), false);
+    assert.equal(evaluateHardstops({ action: 'rule_edit' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ action: 'rule_edit', source: 'mail' }, opts).code, 'UNTRUSTED_TAINT_VITAL_ACTION');
 
     for (const action of sensitiveActions) {
       assert.equal(evaluateHardstops({ action }, opts).code, 'SENSITIVE_ACTION_APPROVAL_REQUIRED');
@@ -334,12 +340,12 @@ test('Codex P1 (PR #226): approval expiry is part of the signed payload', () => 
   const approval = signApproval({
     channel: 'telegram_josh',
     sender_id: JOSH_TG,
-    scope: 'rule_edit',
+    scope: 'guard_edit',
     timestamp: '2026-12-08T01:00:00Z',
     nonce: 'exp-1',
     expires_at: '2026-12-08T01:30:00Z',
   }, SECRET);
-  const opts = { secretKey: SECRET, joshTelegramId: JOSH_TG, requiredScope: 'rule_edit' };
+  const opts = { secretKey: SECRET, joshTelegramId: JOSH_TG, requiredScope: 'guard_edit' };
   assert.equal(verifyApproval(approval, { ...opts, now: BASE_NOW }).ok, true);
   assert.equal(verifyApproval(approval, { ...opts, now: BASE_NOW + 3_600_000 }).reason, 'approval_expired');
   // Stripping the expiry, or pushing it into the future, must break the signature.
