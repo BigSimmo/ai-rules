@@ -27,3 +27,4 @@ D:\Repos\PsychSift\AGENTS.md
 D:\Repos\Ward-Flow\AGENTS.md
 D:\Repos\Caring-contacts\AGENTS.md
 C:\Users\joshs\ai-rules\lookup-guide.md
+C:\Users\joshs\ai-rules\BROWSER-USE-CLOUD.md

@@ -1,0 +1,92 @@
+# Browser Use Cloud: per-agent connection and sign-in steps
+
+Reference for every agent that uses the shared cloud browser (global rules §5, rung 5). The rules in
+`global-rules.md` win if this page and the rules disagree. Apart from the Google/Gmail session exception recorded below (Josh, 9 Dec 2026), nothing here grants new access: passkeys,
+one-time/2FA codes, SSO ("Sign in with ...") prompts, OAuth/consent screens, Google security prompts,
+payments and sensitive sites stay Josh's (§5, skill `vault-rule`).
+
+Checked 9 Dec 2026 (AWST) against the live account (read-only calls) and docs.browser-use.com.
+
+## Fixed facts (none of these are secrets)
+
+| Item | Value |
+| --- | --- |
+| Account / project | joshsimpson@outlook.com.au, "Default Project" `cac11730-a543-464a-b3e4-1584caf8b021` |
+| Shared profile | `josh-shared`, id `38acbc2e-fe4e-4e8a-8208-14789d43a39a` (other profiles `hermes-login` and `Personal Profile` are not for shared use) |
+| API keys (names only) | `key` (PC), `Overview 06/12/26 22:00` (box), `Hermes Cloud 2026-12`, `openclaw-cloud`. Never print, copy or commit a key; refer to it by name. |
+| 1Password integration | Service account `Browser Use Cloud`, read-only. Reaches **Agent Browser Logins** `fgp4sytzn7gzj7ssc5q66wna4e` and **Agent API Keys** `7tagrg6hpcwf2ul6laiuv74egi`. Never `Personal`. |
+| API | `https://api.browser-use.com`, header `X-Browser-Use-API-Key` (no `Bearer`). Browsers: `POST /api/v4/browsers`; hosted agent runs: `POST /api/v4/runs`. |
+
+`liveUrl`, `cdpUrl`, `phone_card` and keys are credentials: never in chat (except the live link to Josh),
+logs, memory, PRs, posts or other agents.
+
+## How a session works (all agents)
+
+1. Pre-flight: on the PC `bu-session preflight` (spend hold, balance, free slots). Respect `spend-hold.json`.
+2. Start on `josh-shared` only: `bu-session start`, the `browser-use` MCP
+   (`start_remote_daemon("name", profileId="38acbc2e-fe4e-4e8a-8208-14789d43a39a", timeout=N, allowResizing=True)`),
+   a V4 run with `browserSettings.profileId`, or a CDP URL that carries `profileId`.
+3. Work, then **stop your own browser** (`bu-session stop <id>`, `stop_remote_daemon()`, or
+   `PATCH /api/v4/browsers/{id}` with `{"action":"stop"}`). Stopping ends billing; in the US region the
+   profile already saves cookies live. Several agents share `josh-shared` at once, so never run
+   `stop-all` unless you know no sibling is active; use `stop-mine` on the PC.
+4. Report duration and cost (`browserCost`, `proxyCost`).
+
+## Sign-in order (use the first that works)
+
+1. **Saved cookies on `josh-shared`.** Check first (`bu-session needs-login <id>` or `snapshot`). A profile
+   saves cookies, localStorage and the browser fingerprint, not IndexedDB, sessionStorage or saved
+   passwords. Sites stay signed in while their cookies are valid.
+2. **1Password, filled without seeing the value.**
+   - *Hosted V4 run (any agent with a key):* bind only the item you need with `secretBindings`
+     (`bu-session v4-run --task "... using login_username and login_password" --item <item id> --domains <host> --wait`).
+     The server types the value on the allowed host only. Each item's website must be saved in 1Password.
+   - *Whole-vault `opVaultId`* only works for a vault with at most 20 credential fields. **Agent Browser Logins
+     is over that limit**: a run with its vault id returns HTTP 422 ("vault plus explicit bindings exceed 20"),
+     so use per-item `secretBindings` for it. Do not pass **Agent API Keys** as `opVaultId`: its items are
+     API tokens (most have no website and are skipped), some are sensitive, and a V4 agent can read a
+     filled value through browser tools.
+   - *Raw CDP browser (`bu-session start`, MCP `browser_exec`):* the vault is not attached. `agentvault` in service
+     mode does not inject Agent Browser Logins (`injectable: false`; those fills stay with Hermes `browser_vault`),
+     so for these logins use a hosted per-item run, Hermes `browser_vault`, or a handover to Josh. `agentvault run`
+     is only for other service-account vaults, or desktop mode on Josh's PC (never `Personal` in Cloud).
+3. **Handover to Josh** for anything that stays his: `bu-session handover <id>` (phone card, `fit=1`), wait for
+   "done", then `bu-session resume <id>` on the same tab. If no handover route exists, stop and report.
+
+## Google sign-in
+
+- Google accounts sign in through the profile's cookies, not through a stored password. The Google
+  session in `josh-shared` is created once by Josh himself in the live view (handover), and every later
+  browser on the profile starts signed in (docs: Profiles, Sticky identity).
+- Keep the same proxy country (default `us`) for Google work. A profile keeps its fingerprint and,
+  best effort, its exit IP per country; switching country or IP can make Google ask again.
+- Expect these prompts and hand them to Josh: "Verify it's you" / 2-Step (Google app Yes, code or
+  passkey), "Couldn't sign you in: this browser or app may not be secure", a new-device security alert
+  email, and Google's account chooser or consent screen on third-party "Sign in with Google" buttons.
+- Agents never type a Google password, approve a Google prompt, or accept a consent screen. Gmail
+  (webmail) stays a blocked origin in agent browsers whatever the session.
+- **Exception (Josh, 9 Dec 2026, 10:40 AM AWST: "Keep the Google sign-in in the shared profile; I accept the
+  Gmail session."):** `josh-shared` may hold the Google sign-in, including the Gmail session it carries.
+  Gmail stays a blocked site for agents, and no other mailbox session is allowed in any agent profile.
+  The "Sign in with Google" and consent-screen rule is unchanged.
+- If Google signs the profile out (cookies expired, password change, security review), the next agent
+  reports it; Josh repeats the one-time sign-in through the handover link.
+
+## Per-agent connection steps
+
+| Agent | Connects with | Key used | 1Password path | Its instructions live in |
+| --- | --- | --- | --- | --- |
+| Grok Bot and its helper bots (box) | `bu-session` / `bu_session.py` and the `user-Browser-use` MCP | `Overview 06/12/26 22:00` (box OAuth file) | V4 run with `secretBindings` via the REST API (the box helper has no `v4-run` yet); no `agentvault` on the box | Box skill `browser-use-cloud-shared`; `/home/box/shared/browser-use/config.md` |
+| Claude Code (PC) | `browser-use --cli-mcp` (user scope) and `bu-session` | `key` (PC auth file) | `bu-session v4-run --item` | `~/.claude/skills/browser-use-cloud/SKILL.md`; shared rules via `CLAUDE.md` |
+| Claude Desktop (PC) | Not configured as an MCP client for Browser Use | none | none | Only if Josh wants it |
+| Codex (PC) | `browser-use --cli-mcp` in `~/.codex/config.toml` and `bu-session` | `key` | `bu-session v4-run --item` | `~/.agents/skills/browser-use-cloud/SKILL.md`; `~/.codex/AGENTS.md` |
+| Antigravity / Gemini CLI (PC) | `bu_mcp_wrapper.py` (cloud-only MCP) and `bu-session` | `key` | `bu-session v4-run --item` | `~/.gemini/config/skills/browser-use-cloud/SKILL.md`; `GEMINI.md` |
+| Grok CLI (PC) | `browser-use` MCP; unattended runs via `grok-headless` | `key` | `bu-session v4-run --item` | `~/.grok/skills/browser-use-cloud/SKILL.md`; `~/.grok/rules` |
+| Hermes Local (PC) | `bu-session` on PATH, `browser-use` MCP in `config.yaml`, Hermes broker as fallback | own key in Credential Manager `HermesSecrets/BROWSER_USE_API_KEY` (project match unconfirmed) | `bu-session v4-run --item`; Hermes `browser_vault` | `%LOCALAPPDATA%\hermes\skills\josh-ops\browser-use-cloud\SKILL.md`; `AGENTS.md` / `SOUL.md` |
+| OpenClaw Local (PC) | `bu-session` on PATH | `key` | `bu-session v4-run --item` | `~/.openclaw-windows-browser/skills/browser-use-cloud/SKILL.md` |
+| Hermes Cloud | `run_cloud.py` V4 hosted runs on the cloud host | `Hermes Cloud 2026-12` | Hermes `browser_vault`; Browser Use vault binding not enabled there | `/opt/data/skills/josh-ops/browser-use-cloud/SKILL.md` (cloud host) |
+| OpenClaw Cloud | OpenClaw browser profile `browser-use` (CDP), `target="host"` | `openclaw-cloud` (server env) | none wired yet | OpenClaw Cloud workspace (Claw owns it) |
+| ChatGPT / Dot | PC relay only | none directly | via the PC agent it relays to | Dot project instructions |
+
+Every agent: pass `profileId` for `josh-shared` on every start (a CDP URL needs `profileId=` as a query
+parameter), stop only its own browser, and hand Google and other Josh-only prompts to Josh.
