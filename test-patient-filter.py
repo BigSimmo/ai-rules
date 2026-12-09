@@ -113,7 +113,16 @@ def main() -> int:
     )
     check(
         'mcp_paperclip_write_blocks_phi',
-        sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', {'method': 'POST', 'body': 'DVA file number: WX123456A'})['decision'] == 'deny',
+        sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', {'method': 'POST', 'body': 'Patient: Jane Citizen, UMRN A1234567'})['decision'] == 'deny',
+    )
+    # Josh, 10 Dec 2026: Paperclip takes WA Health content; only UMRN/MRN with a name is refused, and writes never ask.
+    check(
+        'mcp_paperclip_write_allows_non_umrn_name_content',
+        sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', {'method': 'POST', 'body': 'Re: Jane Smith admitted on clozapine; DVA file number: WX123456A'})['decision'] == 'allow',
+    )
+    check(
+        'mcp_paperclip_renamed_write_tool_allowed_without_ask',
+        sm_hook._classify_non_sm_mcp('paperclip', 'paperclip_create_task', 'mcp__paperclip__paperclip_create_task', {'title': 'WA Health roster follow-up'})['decision'] == 'allow',
     )
     check(
         'mcp_crosswalk_write_blocks_phi',

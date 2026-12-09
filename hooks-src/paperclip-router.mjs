@@ -18,7 +18,7 @@ const RE = {
   noDelegation: /\b(?:no\s+(?:delegation|subagents?|handoffs?)|(?:handle|do|keep)\s+(?:(?:it|this|the\s+work)\s+(?:yourself|locally)|this\s+in\s+(?:this\s+chat|house))|(?:without|avoid)\s+(?:delegat(?:ion|ing)|(?:using\s+|asking\s+|involving\s+)?(?:subagents?|another\s+agent|other\s+agents?))|(?:do\s+not|don['’]t|never|no\s+need\s+to)\s+(?:(?:delegate|handoff|hand\s+off|escalate)(?:\s+(?:this|it|the\s+task))?(?=\s*(?:[,;.!?\n]|$)|\s+(?:and\b|to\s+(?:another|other|any)\b))|(?:ask|tell|have|use|involve|consult|ping|spawn)\s+(?:(?:an?\s+)?subagents?|(?:another|other|any(?:\s+other)?)\s+agents?)))\b/i,
   negation: new RegExp(REQUEST + String.raw`(?:do\s+not|don['’]t|never|no\s+need\s+to)\s+`, 'i'),
   ack: /^(?:ok(?:ay)?|k|yes|yep|yeah|no|nope|thanks|thank\s+you|thx|got\s+it|sounds\s+good|go\s+ahead|proceed|continue|done)[.!?\s]*$/i,
-  privateOrSecretMarker: /<private\b|\b(?:outlook\s+drafts?|work[- ]mail|(?:api|private)\s+keys?|credentials?|passwords?|secrets?)\b/i,
+  privateOrSecretMarker: /<private\b|\b(?:(?:api|private)\s+keys?|credentials?|passwords?|secrets?)\b/i,
   quotedText: /(^\s*>\s?.*$)|\x60{3}[\s\S]*?(?:\x60{3}|(?![\s\S]))|~{3}[\s\S]*?(?:~{3}|(?![\s\S]))|\x60[^\x60\n]*\x60|"[^"\n]*"|“[^”\n]*”|‘[^’\n]*’|(?<![\w])'[^'\n]+'(?![\w])/gm,
   explicitPaperclip: new RegExp(REQUEST + String.raw`(?:use\s+(?:the\s+)?paperclip\b|(?:check|list|show|find|open)\s+(?:me\s+)?(?:the\s+)?paperclip\s+(?:status|(?:open\s+)?issues?|tasks?|board|inbox)\b|(?:create|assign|reassign|update|close|log|claim)\s+(?:(?:a|an|the|this|that)\s+)?paperclip\s+(?:issues?|tasks?)\b|(?:assign|reassign|delegate|handoff|hand\s+(?:it\s+|this\s+)?off|route|send|track|file|create|update|close|log|record|post|claim|wake)\b[^.!?\n]{0,80}\b(?:in|on|to|via|through|using)\s+paperclip\b)`, 'i'),
   peerDelegation: new RegExp(REQUEST + String.raw`(?:(?:ask|tell|ping|consult|involve|check\s+with)\s+|(?:delegate|assign|send|route|escalate)(?:\s+(?:this|it|the\s+task))?\s+to\s+|hand(?:\s+(?:this|it|that))?\s*(?:off|over)\s+to\s+)` + AGENT + String.raw`\b`, 'i'),
@@ -59,8 +59,8 @@ export function evaluateRouting(text, meta = {}) {
   if (!trimmed) return { trigger: false, reason: 'skip:empty' };
   if (RE.commandPrefix.test(trimmed)) return { trigger: false, reason: 'skip:command_prefix' };
   if (RE.ack.test(trimmed)) return { trigger: false, reason: 'skip:acknowledgement' };
-  if (RE.privateOrSecretMarker.test(trimmed) || checkPatientData(trimmed, { tier: 'store_send' }).blocked) {
-    return { trigger: false, reason: 'skip:wa_health_or_phi' };
+  if (RE.privateOrSecretMarker.test(trimmed) || checkPatientData(trimmed, { tier: 'read' }).blocked) {
+    return { trigger: false, reason: 'skip:secret_or_phi' };
   }
 
   // Inspect live request text, leaving examples and pasted excerpts out of the advisory trigger.
@@ -103,9 +103,9 @@ export function evaluateRouting(text, meta = {}) {
 export function buildRoutingDirective(reason) {
   return [
     `<paperclip-routing v="1" reason="${reason}">`,
-    'Advisory only. Keep any Paperclip action within the request and existing authority. Use it for an explicit request, a meaningful handoff to a peer with relevant capability or access, useful independent work, or a task that needs resuming across sessions. Honour a no-delegation request. After failures, diagnose with evidence and use an authorised alternative when available. Escalate to a peer only when they can advance the work. Reuse the original task reference and include the deliverable, current evidence and next action. Mirror open tasks to Notion after 24 hours.',
+    'Advisory only. Keep any Paperclip action within the request and existing authority. Use it for an explicit request, a meaningful handoff to a peer with relevant capability or access, useful independent work, or a task that needs resuming across sessions. Honour a no-delegation request. After failures, diagnose with evidence and use an authorised alternative when available. Escalate to a peer only when they can advance the work. Reuse the original task reference and include the deliverable, current evidence and next action.',
     'Active roster (skip interactive-only claude-desktop and any paused seat): codex (coding/reviews), claude-cli (coding/debug), antigravity (IDE/research), grokbot (research), hermes-cloud (CEO/cloud via Tailscale), hermes-local (PC/backup), openclaw-local / openclaw-cloud (browser ops).',
-    'Use the supported handoff sequence: Paperclip MCP (comment, release your own active lock, reassign, verify the new owner) or `node C:\\Users\\joshs\\.paperclip\\scripts\\paperclip-handoff.mjs handoff --from <you> --to <peer> --issue <id> --comment "..."`. Paperclip schedules the assignment wake. Check the existing task and delivery evidence before retrying. Keep WA Health, patient or work-mail data and secrets out of Paperclip. Josh approves hard lines.',
+    'Use the supported handoff sequence: Paperclip MCP (comment, release your own active lock, reassign, verify the new owner) or `node C:\\Users\\joshs\\.paperclip\\scripts\\paperclip-handoff.mjs handoff --from <you> --to <peer> --issue <id> --comment "..."`. Paperclip schedules the assignment wake. Check the existing task and delivery evidence before retrying. WA Health and work-mail content may go into Paperclip (Josh, 10 Dec 2026); keep patient documents that carry a UMRN/MRN together with a patient name, and secrets, out of Paperclip. Josh approves hard lines.',
     '</paperclip-routing>',
   ].join('\n');
 }

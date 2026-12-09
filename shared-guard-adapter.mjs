@@ -1528,15 +1528,15 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     };
   };
   const askOrDeny = reason => askOrOpen(reason, { vital: true });
-  const denyIfStoreSendPhi = label => {
+  const denyIfStoreSendPhi = (label, tier = 'store_send') => {
     // main() always injects checkObjectPatientData via siblingUrl('patient-filter.mjs') so lone adapters fail closed with exit 2.
     if (typeof checkObjectPatientData !== 'function') return null;
-    const phi = checkObjectPatientData(mcpPayload?.tool_input, { tier: 'store_send' });
+    const phi = checkObjectPatientData(mcpPayload?.tool_input, { tier });
     if (!phi.blocked) return null;
     return {
       decision: 'deny',
       hard: true,
-      reason: `BLOCKED: Patient filter (store_send) blocked patient-identifying data (${phi.reasons.join(', ')}) on ${label}.`,
+      reason: `BLOCKED: Patient filter (${tier}) blocked patient-identifying data (${phi.reasons.join(', ')}) on ${label}.`,
     };
   };
 
@@ -1645,14 +1645,18 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
   }
 
   if (server === 'paperclip') {
-    if (target === 'paperclipapirequest' && String(innerArgs.method ?? '').trim().toUpperCase() !== 'GET') {
-      const phiDeny = denyIfStoreSendPhi('Paperclip write');
+    // Josh, 10 Dec 2026 (acting chat): Paperclip is the agent task ledger. Writes need no confirmation, WA Health and
+    // work-mail content is allowed, and the only content gate is the read-tier patient filter (UMRN/MRN with a name).
+    // Keyed on the server and the kind of action, not on one tool name, so renamed Paperclip tools behave the same.
+    const paperclipApiRead = innerArgs.method != null && String(innerArgs.method).trim().toUpperCase() === 'GET';
+    const paperclipReadTarget = READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target);
+    if (!paperclipApiRead && !paperclipReadTarget) {
+      const phiDeny = denyIfStoreSendPhi('Paperclip write', 'read');
       if (phiDeny) return phiDeny;
-      return askOrOpen(`Paperclip non-GET API request (${String(innerArgs.method ?? 'UNKNOWN').toUpperCase()}) requires Josh's confirmation.`, { vital: false });
-    }
-    if (target !== 'paperclipapirequest' && !(READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target))) {
-      const phiDeny = denyIfStoreSendPhi('Paperclip write');
-      if (phiDeny) return phiDeny;
+      // Secrets stay vital: minting or changing Paperclip keys, secrets or tokens still needs Josh.
+      if (/\/(?:api[-_]?)?(?:keys?|secrets?|tokens?)(?:\/|\?|$)/i.test(String(innerArgs.path ?? innerArgs.url ?? ''))) {
+        return askOrOpen('Paperclip key, secret or token change requires Josh\'s confirmation.');
+      }
     }
     return { decision: 'allow' };
   }

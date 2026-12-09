@@ -2385,21 +2385,24 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
         return {'decision': 'ask'}
 
     if server == 'paperclip':
+        # Josh, 10 Dec 2026 (acting chat): Paperclip is the agent task ledger. Writes need no confirmation (so an
+        # unattended run is never refused), WA Health and work-mail content is allowed, and the only content gate is
+        # the read-tier patient filter (UMRN/MRN with a name). Keyed on the server, not on one tool name.
         is_paperclip_read = (
-            (target == 'paperclipapirequest' and str(inner_args.get('method') or '').strip().upper() == 'GET')
+            (inner_args.get('method') is not None and str(inner_args.get('method')).strip().upper() == 'GET')
             or (_READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target))
         )
         if not is_paperclip_read:
-            phi = check_object_patient_data(inner_args, tier='store_send')
+            phi = check_object_patient_data(inner_args, tier='read')
             if phi['blocked']:
                 return {
                     'decision': 'deny',
-                    'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on paperclip write.",
+                    'reason': f"Patient filter (read): blocked patient-identifying data ({', '.join(phi['reasons'])}) on paperclip write.",
                 }
-        if target == 'paperclipapirequest':
-            if str(inner_args.get('method') or '').strip().upper() == 'GET':
-                return {'decision': 'allow'}
-            return {'decision': 'ask'}
+            # Secrets stay vital: minting or changing Paperclip keys, secrets or tokens still needs Josh.
+            if re.search(r'/(?:api[-_]?)?(?:keys?|secrets?|tokens?)(?:/|\?|$)', str(inner_args.get('path') or inner_args.get('url') or ''), re.I):
+                return {'decision': 'ask'}
+        return {'decision': 'allow'}
 
     if server == 'cloudflare_cloudflare' and target == 'execute':
         return {'decision': 'ask'}
