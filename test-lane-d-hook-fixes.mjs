@@ -90,7 +90,7 @@ test('1 block: Codex adapter with a deletion module that will not import exits 2
 });
 test('1 allow and block: working Codex adapter passes a harmless command and still refuses a protected deletion', t => {
   if (!codexFixed()) return t.skip(`${codexHook} predates the lane D fix; set CODEX_BOUNDARY_HOOK to the reviewed copy`);
-  const files = Object.fromEntries(['protect-ward-flow.mjs', 'ward-provider-read-adapter.mjs', 'ward-host-hooks.mjs', 'mail-guard.mjs', 'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs', 'sensitive-patterns.json']
+  const files = Object.fromEntries(['protect-ward-flow.mjs', 'ward-provider-read-adapter.mjs', 'ward-host-hooks.mjs', 'mail-guard.mjs', 'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs', 'patient-filter.mjs', 'hardstops.mjs', 'shared-guard-adapter.mjs', 'sensitive-patterns.json']
     .map(f => [f, readFileSync(path.join(here, f), 'utf8')]));
   const file = codexCopy(t, files);
   const ok = runHook(file, [], envelope('ls C:/Temp'));
@@ -207,7 +207,7 @@ const psB64 = cmd => Buffer.from(cmd, 'utf16le').toString('base64');
 const runHookEnv = (file, args, input, extraEnv = {}) =>
   spawnSync(process.execPath, [file, ...args], { input, encoding: 'utf8', env: { ...process.env, ...extraEnv } });
 const codexAllFiles = () => Object.fromEntries(
-  ['protect-ward-flow.mjs', 'ward-provider-read-adapter.mjs', 'ward-host-hooks.mjs', 'mail-guard.mjs', 'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs', 'sensitive-patterns.json']
+  ['protect-ward-flow.mjs', 'ward-provider-read-adapter.mjs', 'ward-host-hooks.mjs', 'mail-guard.mjs', 'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs', 'patient-filter.mjs', 'hardstops.mjs', 'shared-guard-adapter.mjs', 'sensitive-patterns.json']
     .map(f => [f, readFileSync(path.join(here, f), 'utf8')]));
 const adapterHook = path.join(here, 'shared-guard-adapter.mjs');
 
@@ -253,7 +253,7 @@ test('5b C6: ESTOP fail-closed enforcement and expiry across Claude and shared-g
   r = runHookEnv(hook, ['guard', 'claude'], envelope('ls C:/Temp'), { HERMES_ESTOP_PATH: estopFile });
   assert.ok(denied(r), 'Claude must deny when ESTOP active');
   const ar = runHookEnv(adapterHook, ['antigravity'], JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'git status' } }), { HERMES_ESTOP_PATH: estopFile, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logFile });
-  assert.equal(ar.status, 2); assert.equal(JSON.parse(ar.stdout).decision, 'deny');
+  assert.equal(ar.status, 0); assert.equal(JSON.parse(ar.stdout).decision, 'deny');
 
   // Empty/corrupt ESTOP with no expiry -> fail-closed deny
   writeFileSync(estopFile, '');
@@ -262,7 +262,7 @@ test('5b C6: ESTOP fail-closed enforcement and expiry across Claude and shared-g
 
   // Expired ESTOP -> allowed
   const past = new Date(Date.now() - 60_000).toISOString();
-  writeFileSync(estopFile, `stop-all-agents: test (expires ${past})`);
+  writeFileSync(estopFile, JSON.stringify({ reason: 'maintenance hold', expires_at: past }));
   r = runHookEnv(hook, ['guard', 'claude'], envelope('ls C:/Temp'), { HERMES_ESTOP_PATH: estopFile });
   assert.equal(denied(r), false, 'Expired ESTOP should allow');
 });
@@ -294,7 +294,8 @@ test('5c C6: self-release kill-switch commands denied, read-only searches allowe
     const cr = runHookEnv(hook, ['guard', 'claude'], envelope(cmd, { tool: 'PowerShell' }), { HERMES_ESTOP_PATH: estopFile });
     assert.ok(denied(cr), `Claude must block self-release: ${cmd}`);
     const ar = runHookEnv(adapterHook, ['antigravity'], JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: cmd } }), { HERMES_ESTOP_PATH: estopFile, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logFile });
-    assert.equal(ar.status, 2, `Adapter must block self-release: ${cmd}`);
+    assert.equal(ar.status, 0, `Adapter antigravity exits 0 on deny: ${cmd}`);
+    assert.equal(JSON.parse(ar.stdout.trim()).decision, 'deny', `Adapter must block self-release: ${cmd}`);
   }
   const safe = runHookEnv(hook, ['guard', 'claude'], envelope('Select-String -Path notes.txt -Pattern ReleaseKillSwitch', { tool: 'PowerShell' }), { HERMES_ESTOP_PATH: estopFile });
   assert.equal(denied(safe), false, 'Read-only search mentioning ReleaseKillSwitch must pass');
@@ -313,7 +314,8 @@ test('5d H1: shell COM/SMTP mail sends blocked while pytest/test-mail runs pass'
     const cr = runHookEnv(hook, ['guard', 'claude'], envelope(cmd, { tool: 'PowerShell' }), { HERMES_ESTOP_PATH: estopFile });
     assert.ok(denied(cr), `Claude must block shell mail send: ${cmd}`);
     const ar = runHookEnv(adapterHook, ['antigravity'], JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: cmd } }), { HERMES_ESTOP_PATH: estopFile, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logFile });
-    assert.equal(ar.status, 2, `Adapter must block shell mail send: ${cmd}`);
+    assert.equal(ar.status, 0, `Adapter antigravity exits 0 on deny: ${cmd}`);
+    assert.equal(JSON.parse(ar.stdout.trim()).decision, 'deny', `Adapter must block shell mail send: ${cmd}`);
   }
   for (const safeCmd of [
     'C:\\Users\\joshs\\AppData\\Local\\hermes\\hermes-agent\\venv\\Scripts\\python.exe -m pytest C:\\Users\\joshs\\AppData\\Local\\hermes\\bin\\tests\\test_outlook_mcp_drafts.py -q',
@@ -352,7 +354,8 @@ test('5e H3: -EncodedCommand, cmd ^ / PS backtick obfuscation, extended paths, a
   assert.equal(decide('Remove-Item -Force \\\\?\\D:\\secrets\\a.txt', { tool: 'PowerShell' }), 'deny');
   assert.equal(decide('Remove-Item -Recurse \\\\.\\D:\\Repos\\Ward-Flow', { tool: 'PowerShell' }), 'deny');
   const extGuard = runHookEnv(adapterHook, ['antigravity'], JSON.stringify({ toolCall: { name: 'write_file', args: { Path: '\\\\?\\D:\\secrets\\x.env' } } }), { HERMES_ESTOP_PATH: estopFile, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logFile });
-  assert.equal(extGuard.status, 2, 'Extended path write_file to D:\\secrets must be denied');
+  assert.equal(extGuard.status, 0, 'Antigravity adapter exits 0 on deny');
+  assert.equal(JSON.parse(extGuard.stdout.trim()).decision, 'deny', 'Extended path write_file to D:\\secrets must be denied');
 
   // .unlink(, .rmdir(, fs.rm(, fs.promises.rm(, fs.promises.writeFile(
   for (const codeCmd of [

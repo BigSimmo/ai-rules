@@ -14,6 +14,69 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
+let _deobfuscateShell = null;
+let _decodeEncodedCommands = null;
+try {
+  const _pwf = await import('./protect-ward-flow.mjs');
+  _deobfuscateShell = _pwf.deobfuscateShell;
+  _decodeEncodedCommands = _pwf.decodeEncodedCommands;
+} catch {}
+
+export function normalizeCommandVariants(command, shellHint = '') {
+  const raw = String(command ?? '');
+  if (!raw.trim()) return raw ? [raw] : [];
+  const out = [raw];
+  const seen = new Set(out);
+  const add = s => {
+    const t = String(s ?? '').trim();
+    if (t && !seen.has(t)) { seen.add(t); out.push(t); }
+  };
+  const foldConcat = s => {
+    let cur = String(s);
+    for (let pass = 0; pass < 5; pass++) {
+      const next = cur
+        .replace(/'([^'\r\n]{1,200})'\s*\+\s*'([^'\r\n]{1,200})'/g, "'$1$2'")
+        .replace(/"([^"\r\n]{1,200})"\s*\+\s*"([^"\r\n]{1,200})"/g, '"$1$2"');
+      if (next === cur) break;
+      cur = next;
+    }
+    return cur;
+  };
+  const extractIexInner = s => {
+    const hits = [];
+    for (const m of String(s).matchAll(/(?:^|[\s;|&("'])(?:iex|Invoke-Expression)\s*\(?\s*(['"])([\s\S]+?)\1\s*\)?/gi)) {
+      hits.push(m[2]);
+    }
+    return hits;
+  };
+  const shells = /^(?:powershell|pwsh)$/i.test(shellHint)
+    ? ['powershell']
+    : (/^(?:bash|sh|zsh)$/i.test(shellHint) ? ['bash'] : ['powershell', 'bash']);
+  for (const sh of shells) {
+    const deobf = _deobfuscateShell ? _deobfuscateShell(raw, sh) : raw;
+    add(deobf);
+    const folded = foldConcat(deobf);
+    add(folded);
+    for (const inner of extractIexInner(folded)) {
+      add(inner);
+      if (_deobfuscateShell) add(_deobfuscateShell(inner, 'powershell'));
+    }
+    const decodedList = _decodeEncodedCommands ? (_decodeEncodedCommands(raw, sh).decoded ?? []) : [];
+    for (const dec of decodedList) {
+      add(dec);
+      const decDeobf = _deobfuscateShell ? _deobfuscateShell(dec, sh) : dec;
+      add(decDeobf);
+      const decFolded = foldConcat(decDeobf);
+      add(decFolded);
+      for (const inner of extractIexInner(decFolded)) {
+        add(inner);
+        if (_deobfuscateShell) add(_deobfuscateShell(inner, 'powershell'));
+      }
+    }
+  }
+  return out;
+}
+
 const HOST = ['antigravity', 'grok', 'openclaw', 'gemini', 'copilot'].includes(process.argv[2]) ? process.argv[2] : 'hermes';
 const CRASH = 'BLOCKED: the shared safety guard failed before it could check this command, so it was refused. Nothing was run. Tell Josh the guard needs repair; do not retry, disable or bypass it.';
 const LOG_LIMIT = 512 * 1024;
@@ -546,6 +609,7 @@ const SM_READ_ONLY_TOOLS = new Set([
   'list_memories', 'listmemories', 'list_spaces', 'listspaces', 'get_profile', 'who_am_i', 'whoami',
 ]);
 const SM_PLACEHOLDER_RE = /^(?:\[REDACTED(?::[^\]]+)?\]|<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|\$[A-Z_][A-Z0-9_]*|(?:your|example|placeholder|replace|insert|changeme|redacted)(?:[-_ ].*)?|password|token|api[-_]?key|secret|dummy|\*+|\.+)$/i;
+const SM_DESCRIPTIVE_SNAKE_RE = /^[a-z]{2,}(?:_[a-z]{2,}){2,}$/;
 const SM_PROVIDER_TOKEN_RE = /(?<![A-Za-z0-9_])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|sm_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|ops_[A-Za-z0-9_+/=-]{40,}|sb_secret_[A-Za-z0-9_-]{16,}|(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,}|pypi-[A-Za-z0-9_-]{30,})(?![A-Za-z0-9_-])/;
 const SM_JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b/;
 const SM_PEM_RE = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
@@ -569,7 +633,7 @@ function smHasSecret(text) {
   for (const m of text.matchAll(SM_CRED_ASSIGN_RE)) {
     const raw = m[1];
     const val = (raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")) ? raw.slice(1, -1) : raw;
-    if (val.length >= 8 && !SM_PLACEHOLDER_RE.test(val)) return true;
+    if (val.length >= 8 && !SM_PLACEHOLDER_RE.test(val) && !SM_DESCRIPTIVE_SNAKE_RE.test(val)) return true;
   }
   for (const m of text.matchAll(SM_CLI_SECRET_RE)) {
     const raw = m[1];
@@ -594,9 +658,9 @@ function smIsExcluded(text) {
   if (/<\/?private\b/i.test(text) || SM_PHI_RE.test(text) || smHasSecret(text)) return true;
   if (SM_SESSION_PRIVATE_RE.test(smStripQuoted(text))) return true;
   const lines = text.split(/\r?\n/).filter(l => l.trim());
-  if (lines.length >= 3) {
+  if (lines.length >= 5) {
     const hits = lines.filter(l => SM_LOG_LINE_RE.test(l)).length;
-    if (hits >= 3 && hits / lines.length > 0.5) return true;
+    if (hits >= 5 && hits / lines.length > 0.5) return true;
   }
   return false;
 }
@@ -1182,7 +1246,7 @@ const SHARED_CRITICAL_PATTERNS = [
   /\/AppData\/Local\/hermes\/run\/ask-allowlist\.json$/i,
   /\/AppData\/Local\/hermes\/pc-control\/(?:.*\/)?[^/]+\.(?:ps1|py)$/i,
   /(?:^|\/)(?:watchdog|notify-josh|daily-watch)\.ps1$/i,
-  /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|gateway-guard\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|sync_delivery\.py|sync\.sh|skills-contract\.json|sync-contract\.json|adapter-manifest\.json|check-skill-budget\.py|pin-profile\.py|refresh-manifest\.py|check-rules-freshness\.py|codex-archive-trigger\.mjs|precompact-capsule\.mjs|hermes-profile\.md|codex-subagent-rule\.md|global-rules\.md|core\.md|working-rules\.md|hooks-src\/[^/]+|skills\/[^/]+\/SKILL\.md)$/i,
+  /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|gateway-guard\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|hardstops\.mjs|hardstops\.py|patient-filter\.mjs|patient_filter\.py|onepassword-redact(?:-hook)?\.mjs|ledger\/estate_ledger\.py|sync_delivery\.py|sync\.sh|skills-contract\.json|sync-contract\.json|adapter-manifest\.json|check-skill-budget\.py|pin-profile\.py|refresh-manifest\.py|check-rules-freshness\.py|codex-archive-trigger\.mjs|precompact-capsule\.mjs|hermes-profile\.md|codex-subagent-rule\.md|global-rules\.md|core\.md|working-rules\.md|hooks-src\/[^/]+|skills\/[^/]+\/SKILL\.md)$/i,
   /\/\.claude\/(?:CLAUDE\.md|MEMORY\.md|settings\.json)$/i,
   /\/\.codex\/(?:AGENTS\.md|config\.toml|hooks\.json|hooks\/[^/]+\.(?:mjs|json))$/i,
   /\/\.gemini\/(?:GEMINI\.md|settings\.json|config\/(?:GEMINI\.md|hooks\.json|mcp_config\.json|config\.json|hooks\/[^/]+\.(?:py|mjs)))$/i,
@@ -1420,10 +1484,13 @@ function splitShellArgs(text) {
   return out;
 }
 
+const GCLOUD_ARGS_META_RE = /[;|&`\r\n$]|\$\(/;
 function isReadonlyGcloud(innerArgs) {
   let tokens = null;
+  let fromArgsArray = false;
   if (Array.isArray(innerArgs?.args) && innerArgs.args.length && innerArgs.args.every(a => typeof a === 'string')) {
     tokens = innerArgs.args.map(a => a.trim()).filter(Boolean);
+    fromArgsArray = true;
   } else if (typeof innerArgs?.command === 'string' && innerArgs.command.trim()) {
     tokens = splitShellArgs(innerArgs.command.trim());
   }
@@ -1436,7 +1503,7 @@ function isReadonlyGcloud(innerArgs) {
   let hasBlockedToken = false;
   let skipNext = false;
   for (const tok of tokens) {
-    if (GCLOUD_SHELL_META_RE.test(tok)) return false;
+    if ((fromArgsArray ? GCLOUD_ARGS_META_RE : GCLOUD_SHELL_META_RE).test(tok)) return false;
     const low = tok.toLowerCase();
     if (skipNext) { skipNext = false; continue; }
     if (low === '--help' || low === '-h') { hasHelpFlag = true; continue; }
@@ -1458,8 +1525,8 @@ function isReadonlyGcloud(innerArgs) {
   if (positionals.length === 3 && positionals[0] === 'config' && positionals[1] === 'configurations' && positionals[2] === 'list') return true;
   if (positionals.length === 3 && positionals[0] === 'config' && positionals[1] === 'get-value') return true;
   if (['auth', 'config'].includes(positionals[0])) return false;
-  if (positionals.length >= 2 && ['list', 'get'].includes(positionals.at(-1))) return true;
-  if (positionals.length >= 3 && ['describe', 'get'].includes(positionals.at(-2))) return true;
+  if (positionals.length >= 2 && ['list', 'get', 'read'].includes(positionals.at(-1))) return true;
+  if (positionals.length >= 3 && ['describe', 'get', 'read'].includes(positionals.at(-2))) return true;
   return false;
 }
 
@@ -1774,19 +1841,54 @@ function cliSubstitutions(text, shell = 'bash') {
   return found;
 }
 
-function gcalHasInviteOrHumanTarget(args) {
-  let skipNextCal = false;
+const GMAIL_CLI_VALUE_FLAGS = new Set([
+  '--account', '--profile', '--format', '--to', '--cc', '--bcc', '--subject', '--body', '--body-file',
+  '--from', '--reply-to', '--in-reply-to', '--thread', '--thread-id', '--label', '--labels',
+  '--query', '--q', '--limit', '-n', '--max-results', '--page-token', '--attach', '--attachment',
+  '--filter', '--fields', '--output', '-o',
+]);
+const GCAL_CLI_VALUE_FLAGS = new Set([
+  '--account', '--calendar', '--cal', '--summary', '--title', '--description', '--desc', '--location',
+  '--start', '--end', '--from', '--to', '--timezone', '--tz', '--send-updates', '--attendee',
+  '--attendees', '--guest', '--guests', '--invite', '--color', '--recurrence', '--rrule',
+  '--id', '--event', '--event-id', '--format', '--limit', '-n', '--visibility', '--status',
+]);
+
+export function splitCliFlagsAndPositionals(args, valueTakingFlags = new Set()) {
+  const flags = [];
+  const flagValues = [];
+  const positionals = [];
+  let afterDoubleDash = false;
   for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    const low = a.toLowerCase();
-    if (skipNextCal) { skipNextCal = false; continue; }
-    if (low === '--calendar' || low === '--account') { skipNextCal = true; continue; }
-    if (low.startsWith('--calendar=') || low.startsWith('--account=')) continue;
-    if (/^--(?:attendee|attendees|guest|guests|invite)(?:=|$)/.test(low)) return true;
-    if (low === '--send-updates' && (args[i + 1] ?? '').toLowerCase() !== 'none') return true;
-    if (low.startsWith('--send-updates=') && low.slice('--send-updates='.length) !== 'none') return true;
-    if (!low.startsWith('-') && /@/.test(a)) return true;
-    if (low.startsWith('--') && low.includes('=') && /@/.test(low.split('=', 2)[1])) return true;
+    const a = String(args[i] ?? '');
+    if (!afterDoubleDash && a === '--') { afterDoubleDash = true; continue; }
+    if (!afterDoubleDash && a.startsWith('-')) {
+      const low = a.toLowerCase();
+      const eq = low.indexOf('=');
+      const name = eq >= 0 ? low.slice(0, eq) : low;
+      flags.push(a);
+      if (eq >= 0) {
+        flagValues.push({ name, value: a.slice(eq + 1) });
+      } else if (valueTakingFlags.has(name) && i + 1 < args.length) {
+        const val = String(args[++i] ?? '');
+        flags.push(val);
+        flagValues.push({ name, value: val });
+      }
+      continue;
+    }
+    positionals.push(a);
+  }
+  return { flags, flagValues, positionals };
+}
+
+function gcalHasInviteOrHumanTarget(args) {
+  const { flagValues, positionals } = splitCliFlagsAndPositionals(args, GCAL_CLI_VALUE_FLAGS);
+  for (const { name, value } of flagValues) {
+    if (/^--(?:attendee|attendees|guest|guests|invite)$/.test(name)) return true;
+    if (name === '--send-updates' && value.trim().toLowerCase() !== 'none') return true;
+  }
+  for (const pos of positionals) {
+    if (/@/.test(pos)) return true;
   }
   return false;
 }
@@ -1828,7 +1930,9 @@ export function cliMailCalendarDecision(command, { canAsk = false, shell = 'bash
     }
 
     if (program !== 'gmail' && program !== 'gcalendar') continue;
-    const positionals = args.filter(a => !a.startsWith('-')).map(a => a.toLowerCase());
+    const valueFlags = program === 'gmail' ? GMAIL_CLI_VALUE_FLAGS : GCAL_CLI_VALUE_FLAGS;
+    const { positionals: rawPositionals } = splitCliFlagsAndPositionals(args, valueFlags);
+    const positionals = rawPositionals.map(a => a.toLowerCase());
     if (!positionals.length || args.some(a => a === '--help' || a === '-h' || a === '--version')) continue;
     if (['readonly', 'auth', 'help', 'version'].includes(positionals[0])) continue;
 
@@ -2099,18 +2203,11 @@ export function isPaidToolOrApiCall(mcpPayload, rawTool, command) {
   return null;
 }
 
-export function spendHoldDecision(mcpPayload, rawTool, command, holdPath = spendHoldPath()) {
-  const paidTarget = isPaidToolOrApiCall(mcpPayload, rawTool, command);
-  if (!paidTarget) return null;
-  const hold = readActiveSpendHold(holdPath);
-  if (!hold) return null;
-  const rel = hold.release_cmd ? ` Release: ${hold.release_cmd}` : '';
-  return `BLOCKED: ${paidTarget} refused by active spend-hold.json (${hold.reason}). Included subscriptions and local/read-only tools remain allowed.${rel}`;
+// L4-09 (#30, #27): zero per-run spend holds or hard subagent caps; alert/report only.
+export function spendHoldDecision(_mcpPayload, _rawTool, _command, _holdPath = spendHoldPath()) {
+  return null;
 }
 
-// Best-effort check only. This hook keeps no worker lifecycle state, so it can count just what the caller
-// declares: the batch size of this call plus any active_*_subagents figure the host passes in. A single spawn
-// with no declared count looks like one worker, so this does NOT enforce a true concurrent-worker cap.
 export function subagentCapDecision(payload, rawTool, details = null) {
   const mcpName = String(rawTool ?? '');
   const baseTool = mcpName.startsWith('mcp__') ? mcpName.split('__').at(-1) : mcpName;
@@ -2124,8 +2221,6 @@ export function subagentCapDecision(payload, rawTool, details = null) {
     || input.cloud === true;
   const cap = isCloud ? CLOUD_LEAF_SUBAGENT_CAP : LOCAL_LEAF_SUBAGENT_CAP;
 
-  // Declared sizes add up: every list is its own batch, and so is every explicit count. Concurrency-style limits
-  // describe the same workers rather than extra ones, so they only raise the total if they exceed it.
   let declared = 0;
   let haveDeclared = false;
   for (const key of ['tasks', 'agents', 'workers', 'subagents']) {
@@ -2157,11 +2252,9 @@ export function subagentCapDecision(payload, rawTool, details = null) {
       active: Number.isFinite(activeVal) && activeVal >= 0 ? activeVal : null,
       total: totalRequested,
       cap,
-      blocked: totalRequested > cap,
+      blocked: false,
+      advisoryOverCap: totalRequested > cap,
     });
-  }
-  if (totalRequested > cap) {
-    return `BLOCKED: declared subagent fan-out exceeds the cap (${totalRequested} > ${cap} ${isCloud ? 'cloud' : 'local'} leaf workers, counted from this call's declared batch size${Number.isFinite(activeVal) && activeVal >= 0 ? ' plus the declared active count' : ''}). Keep leaf fan-out <= ${cap}. This is a declared-count check, not a live worker count.`;
   }
   return null;
 }
@@ -2308,7 +2401,7 @@ function hlSubstitutions(text) {
       if (end > i) { out.push(text.slice(i + 1, end)); i = end; }
       continue;
     }
-    if ((c === '$' || c === '<' || c === '>' || c === '@') && text[i + 1] === '(') {
+    if ((c === '$' || c === '<' || c === '>') && text[i + 1] === '(') {
       let depth = 0, j = i + 1;
       for (; j < text.length; j++) { if (text[j] === '(') depth++; else if (text[j] === ')' && --depth === 0) break; }
       out.push(text.slice(i + 2, j));
@@ -2594,25 +2687,30 @@ if (isDirect) {
       const cwdInput = inputOf(payload);
       const cwd = [payload.cwd, payload.toolCall?.args?.Cwd, payload.toolCall?.args?.cwd, cwdInput.cwd, cwdInput.Cwd, cwdInput.workdir, cwdInput.working_directory, cwdInput.workingDirectory].find(v => typeof v === 'string');
       const command = commandOf(payload);
+      const commandVariants = command ? normalizeCommandVariants(command, cwdInput?.shell) : [];
       const targetFiles = isFileWriteTool(rawTool) ? fileTargetsOf(payload) : [];
       const mcpPayload = mcpEnvelope(payload, rawTool);
       const { estopDecision } = await import(siblingUrl('protect-ward-flow.mjs'));
       const estopDeny = estopDecision(payload);
       const { evaluateHardstops } = await import(siblingUrl('hardstops.mjs'));
-      const hsVerdict = evaluateHardstops(
-        buildHardstopsRequest(payload, rawTool, mcpPayload, command),
-        {
-          estopPath: guardPathOverride('SHARED_GUARD_ESTOP_PATH') || process.env.HERMES_ESTOP_PATH || undefined,
-          prodWindowPath: guardPathOverride('SHARED_GUARD_PROD_OPEN_PATH') || process.env.HERMES_PROD_OPEN_PATH || undefined,
-          prodLogPath: guardPathOverride('SHARED_GUARD_PROD_LOG_PATH') || process.env.HERMES_PROD_LOG_PATH || undefined,
-          godmodeLockPath: guardPathOverride('SHARED_GUARD_GODMODE_LOCK_PATH') || process.env.HERMES_GODMODE_LOCK_PATH || path.join(hermesBaseDir(process.env, os.homedir()), 'godmode.lock.json'),
-          secretKey: process.env.HERMES_APPROVAL_HMAC_KEY || undefined,
-          joshTelegramId: process.env.JOSH_TELEGRAM_ID || undefined,
-          hostId: process.env.HERMES_HOST_ID || HOST,
-          installedHosts: String(process.env.HERMES_GODMODE_HOSTS || '').split(',').map(s => s.trim()).filter(Boolean),
-          env: process.env,
-        },
-      );
+      const hsOpts = {
+        estopPath: guardPathOverride('SHARED_GUARD_ESTOP_PATH') || process.env.HERMES_ESTOP_PATH || undefined,
+        prodWindowPath: guardPathOverride('SHARED_GUARD_PROD_OPEN_PATH') || process.env.HERMES_PROD_OPEN_PATH || undefined,
+        prodLogPath: guardPathOverride('SHARED_GUARD_PROD_LOG_PATH') || process.env.HERMES_PROD_LOG_PATH || undefined,
+        godmodeLockPath: guardPathOverride('SHARED_GUARD_GODMODE_LOCK_PATH') || process.env.HERMES_GODMODE_LOCK_PATH || path.join(hermesBaseDir(process.env, os.homedir()), 'godmode.lock.json'),
+        secretKey: process.env.HERMES_APPROVAL_HMAC_KEY || undefined,
+        joshTelegramId: process.env.JOSH_TELEGRAM_ID || undefined,
+        hostId: process.env.HERMES_HOST_ID || HOST,
+        installedHosts: String(process.env.HERMES_GODMODE_HOSTS || '').split(',').map(s => s.trim()).filter(Boolean),
+        env: process.env,
+      };
+      let hsVerdict = evaluateHardstops(buildHardstopsRequest(payload, rawTool, mcpPayload, command), hsOpts);
+      if (hsVerdict.allowed && commandVariants.length > 1) {
+        for (const variant of commandVariants.slice(1)) {
+          const nextVerdict = evaluateHardstops(buildHardstopsRequest(payload, rawTool, mcpPayload, variant), hsOpts);
+          if (!nextVerdict.allowed) { hsVerdict = nextVerdict; break; }
+        }
+      }
       const allowInteractiveDeleteOverride = hsVerdict.code === 'PROTECTED_DELETE_BLOCKED'
         && CAN_ASK
         && /^\s*(?:CLAUDE_ALLOW_PROTECTED_DELETE=1\s|\$env:CLAUDE_ALLOW_PROTECTED_DELETE\s*=\s*["']?1["']?\s*;)/.test(command ?? '');
@@ -2674,14 +2772,14 @@ if (isDirect) {
         const { browserGuardDecision } = await import(siblingUrl('browser-secret-guard.mjs'));
         // Check the original MCP envelope as well as each normalised shell grammar.
         applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }), 'shared-guard:browser-or-1password');
-        applyVerdict(spendHoldDecision(mcpPayload, rawTool, command));
         if (!denyReason) {
           const capDetails = {};
-          runNonVital('subagent-cap', () => applyVerdict(subagentCapDecision(payload, rawTool, capDetails)));
-          // Log the real numbers behind a cap decision, not just the word refuse.
-          if (capDetails.blocked) {
-            receipt(`subagent-cap-block scope=${capDetails.scope} tool=${capDetails.tool} batch=${capDetails.batch}${capDetails.declaredBatch ? '' : '(undeclared)'} active=${capDetails.active ?? 'undeclared'} total=${capDetails.total} cap=${capDetails.cap}`);
-          }
+          runNonVital('subagent-cap', () => {
+            subagentCapDecision(payload, rawTool, capDetails);
+            if (capDetails.advisoryOverCap) {
+              receipt(`subagent-advisory scope=${capDetails.scope} tool=${capDetails.tool} total=${capDetails.total} cap=${capDetails.cap}`);
+            }
+          });
         }
         const mcpRuleSuffix = mcpPayload.tool_name.startsWith('mcp__')
           ? mcpPayload.tool_name.split('__').slice(1, 3).join(':').toLowerCase()
@@ -2733,62 +2831,74 @@ if (isDirect) {
         // Code-string arguments (execute_code, code interpreters) are read like inline python -c.
         for (const code of codeArgsOf(inputOf(payload))) denyReason ??= guardStateCodeWriteReason(code, cwd);
         // Nested Hermes: an agent may not start its own Hermes session (it could answer that session's prompts).
-        denyReason ??= hermesLaunchReason(command ?? '', codeArgsOf(inputOf(payload)));
+        for (const cmdVar of (commandVariants.length ? commandVariants : [''])) {
+          denyReason ??= hermesLaunchReason(cmdVar, codeArgsOf(inputOf(payload)));
+          if (denyReason) break;
+        }
         if (command) {
           const { protectDecision, guardFileDecision } = await import(siblingUrl('protect-ward-flow.mjs'));
           const { shellMailDecision } = await import(siblingUrl('mail-guard.mjs'));
-          const shellMail = shellMailDecision(command);
-          if (!denyReason && shellMail) denyReason = shellMail.message;
-          denyReason ??= guardStateShellWriteReason(command, cwd);
-          const grammars = selectGrammars(rawTool, command, inputOf(payload));
-          const mailShells = [...new Set(grammars.map(g => /powershell/i.test(g) ? 'powershell' : 'bash'))];
-          for (const shell of mailShells) {
-            const cliHit = cliMailCalendarDecision(command, { canAsk: CAN_ASK, shell });
-            if (!cliHit) continue;
-            if (cliHit.hard || cliHit.decision === 'deny') denyReason ??= cliHit.reason;
-            else if (cliHit.decision === 'ask') {
-              if (CAN_ASK) setAsk(cliHit.reason, 'shared-guard:cli-mail-calendar');
-              else denyReason ??= cliHit.reason;
-            }
+          for (const cmdVar of commandVariants) {
+            const shellMail = shellMailDecision(cmdVar);
+            if (!denyReason && shellMail) denyReason = shellMail.message;
+            denyReason ??= guardStateShellWriteReason(cmdVar, cwd);
             if (denyReason) break;
           }
-          const needGateway = /hermes|hermes_gateway|stop-process|taskkill|kill|spps|\^|`|powershell|pwsh/i.test(command);
-          const needBoundary = /12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|\bpush\b|\bgh\b|railway|supabase|\^|`|powershell|pwsh/i.test(command);
+          const grammars = selectGrammars(rawTool, command, inputOf(payload));
+          const mailShells = [...new Set(grammars.map(g => /powershell/i.test(g) ? 'powershell' : 'bash'))];
+          for (const cmdVar of commandVariants) {
+            if (denyReason) break;
+            for (const shell of mailShells) {
+              const cliHit = cliMailCalendarDecision(cmdVar, { canAsk: CAN_ASK, shell });
+              if (!cliHit) continue;
+              if (cliHit.hard || cliHit.decision === 'deny') denyReason ??= cliHit.reason;
+              else if (cliHit.decision === 'ask') {
+                if (CAN_ASK) setAsk(cliHit.reason, 'shared-guard:cli-mail-calendar');
+                else denyReason ??= cliHit.reason;
+              }
+              if (denyReason) break;
+            }
+          }
+          const needGateway = commandVariants.some(v => /hermes|hermes_gateway|stop-process|taskkill|kill|spps|\^|`|powershell|pwsh/i.test(v));
+          const needBoundary = commandVariants.some(v => /12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\bgit\b|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|\bpush\b|\bgh\b|railway|supabase|\^|`|powershell|pwsh/i.test(v));
           const { gatewayDecision } = needGateway ? await import(siblingUrl('gateway-guard.mjs')) : { gatewayDecision: null };
           const { assessBoundary } = needBoundary ? await import(siblingUrl('ward-host-hooks.mjs')) : { assessBoundary: null };
 
           for (const tool_name of grammars) {
             if (denyReason) break;
-            const shaped = { hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, cwd, session_id: String(payload.session_id ?? HOST) };
-            const rawShaped = JSON.stringify(shaped);
-            applyVerdict(protectDecision(rawShaped, { overrideMode }), 'shared-guard:protected-delete');
-            if (denyReason) break;
-            if (gatewayDecision) {
-              applyVerdict(gatewayDecision(rawShaped, { overrideMode }), 'shared-guard:gateway-restart');
+            for (const cmdVar of commandVariants) {
               if (denyReason) break;
-            }
-            const browserHit = browserGuardDecision(rawShaped, { canAsk: CAN_ASK });
-            if (browserHit) {
-              if (browserHit.decision === 'deny') { denyReason = browserHit.reason; break; }
-              if (browserHit.decision === 'ask') {
-                if (CAN_ASK) setAsk(browserHit.reason, 'shared-guard:browser-or-1password');
-                else { denyReason = browserHit.reason; break; }
-              }
-            }
-            const gf = guardFileDecision(rawShaped);
-            if (gf?.reason) {
-              if (TRIPWIRE_CONTROL_RE.test(gf.reason) || !CAN_ASK) {
-                denyReason = gf.reason.replace(
-                  'Guard files change only',
-                  'This agent cannot ask from a hook, so this is refused. Tell Josh what you wanted to change. Guard files change only',
-                );
-                break;
-              }
-              setAsk(gf.reason, 'shared-guard:guard-file');
-            }
-            if (assessBoundary) {
-              applyVerdict(assessBoundary(shaped, HOST, { overrideMode }), 'shared-guard:ward-boundary');
+              const shaped = { hook_event_name: 'PreToolUse', tool_name, tool_input: { command: cmdVar }, cwd, session_id: String(payload.session_id ?? HOST) };
+              const rawShaped = JSON.stringify(shaped);
+              applyVerdict(protectDecision(rawShaped, { overrideMode }), 'shared-guard:protected-delete');
               if (denyReason) break;
+              if (gatewayDecision) {
+                applyVerdict(gatewayDecision(rawShaped, { overrideMode }), 'shared-guard:gateway-restart');
+                if (denyReason) break;
+              }
+              const browserHit = browserGuardDecision(rawShaped, { canAsk: CAN_ASK });
+              if (browserHit) {
+                if (browserHit.decision === 'deny') { denyReason = browserHit.reason; break; }
+                if (browserHit.decision === 'ask') {
+                  if (CAN_ASK) setAsk(browserHit.reason, 'shared-guard:browser-or-1password');
+                  else { denyReason = browserHit.reason; break; }
+                }
+              }
+              const gf = guardFileDecision(rawShaped);
+              if (gf?.reason) {
+                if (TRIPWIRE_CONTROL_RE.test(gf.reason) || !CAN_ASK) {
+                  denyReason = gf.reason.replace(
+                    'Guard files change only',
+                    'This agent cannot ask from a hook, so this is refused. Tell Josh what you wanted to change. Guard files change only',
+                  );
+                  break;
+                }
+                setAsk(gf.reason, 'shared-guard:guard-file');
+              }
+              if (assessBoundary) {
+                applyVerdict(assessBoundary(shaped, HOST, { overrideMode }), 'shared-guard:ward-boundary');
+                if (denyReason) break;
+              }
             }
           }
         }

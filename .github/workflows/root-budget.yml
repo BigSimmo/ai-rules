@@ -25,11 +25,14 @@ jobs:
         run: python -B audit-permissions.py --matrix-only --check --json
       - name: Unified rule ledger check
         run: python -B rule_ledger.py check
+      - name: Permanent estate edit ledger check
+        run: python -B ledger/estate_ledger.py check
       - name: Skill budget report
         run: python -B check-skill-budget.py --report-only --json
-      - name: Rule ledger, approval, and permissions tests
+      - name: Rule ledger, estate ledger, approval, and permissions tests
         run: |
           python -B test-rule-ledger.py
+          python -B test-estate-ledger.py
           python -B test-rules-approval.py
           python -B test-audit-permissions.py
       - name: Archive receipt diagnostics

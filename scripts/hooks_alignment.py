@@ -2,7 +2,7 @@
 """Lightweight read-only hooks alignment writer for alignment-check.py (area: hooks).
 
 Runs inspect-hooks.mjs and verifies registered hook script paths exist on disk plus
-shared-guard coverage across Claude, Codex, Antigravity, Grok, and Hermes Local.
+shared-guard coverage across Claude, Codex, Antigravity, Gemini CLI, Grok, Copilot, and Hermes Local.
 Exit codes: 0 = green, 1 = amber, 2 = red.
 """
 from __future__ import annotations
@@ -39,16 +39,17 @@ def _extract_paths_from_json_hooks(cfg_path: Path) -> list[str]:
 
     def walk(node: object) -> None:
         if isinstance(node, dict):
-            cmd = node.get('command')
-            if isinstance(cmd, str):
-                found.extend(_extract_paths_from_text(cmd))
+            for key in ('command', 'bash', 'powershell', 'cmd'):
+                cmd = node.get(key)
+                if isinstance(cmd, str):
+                    found.extend(_extract_paths_from_text(cmd))
             args = node.get('args')
             if isinstance(args, list):
                 for a in args:
                     if isinstance(a, str):
                         found.extend(_extract_paths_from_text(a))
             for k, v in node.items():
-                if k not in ('command', 'args'):
+                if k not in ('command', 'bash', 'powershell', 'cmd', 'args'):
                     walk(v)
         elif isinstance(node, list):
             for item in node:
@@ -108,8 +109,10 @@ def main() -> int:
         ('claude', home / '.claude/settings.json'),
         ('codex', home / '.codex/hooks.json'),
         ('antigravity', home / '.gemini/config/hooks.json'),
+        ('gemini-cli', home / '.gemini/settings.json'),
         ('grok-sm', home / '.grok/hooks/supermemory.json'),
         ('grok-hooks', home / '.grok/hooks.json'),
+        ('copilot', home / '.copilot/hooks/safety-guard.json'),
     ]
     hermes_configs = [
         ('hermes-default', home / 'AppData/Local/hermes/config.yaml'),
@@ -132,7 +135,9 @@ def main() -> int:
         ('Claude', [home / '.claude/settings.json'], 'run-ward-shell-hook.mjs'),
         ('Codex', [home / '.codex/hooks.json'], 'ward-boundary.mjs'),
         ('Antigravity', [home / '.gemini/config/hooks.json'], 'shared-guard-adapter.mjs'),
+        ('Gemini CLI', [home / '.gemini/settings.json'], 'shared-guard-adapter.mjs'),
         ('Grok', ([home / '.grok/hooks.json', *sorted((home / '.grok/hooks').glob('*.json'))] if (home / '.grok/hooks').is_dir() else [home / '.grok/hooks.json']), 'shared-guard-adapter.mjs'),
+        ('Copilot', [home / '.copilot/hooks/safety-guard.json'], 'shared-guard-adapter.mjs'),
         ('Hermes-default', [home / 'AppData/Local/hermes/config.yaml'], 'shared-guard-adapter.mjs'),
         ('Hermes-joshmail', [home / 'AppData/Local/hermes/profiles/joshmail/config.yaml'], 'shared-guard-adapter.mjs'),
     ]
@@ -140,6 +145,18 @@ def main() -> int:
         combined = '\n'.join(p.read_text(encoding='utf-8', errors='replace') for p in paths if p.is_file())
         if marker not in combined:
             amber_issues.append(f'{host_name} {marker} not wired')
+
+    # Verify hardstops.mjs + patient-filter.mjs parity across repo guard entrypoints.
+    for mod_name in ('hardstops.mjs', 'patient-filter.mjs'):
+        if not (ROOT / mod_name).is_file():
+            red_issues.append(f'missing {mod_name} in {ROOT.name}')
+            continue
+        for entry_rel in ('shared-guard-adapter.mjs', 'run-ward-shell-hook.mjs', 'hooks-src/ward-boundary.mjs'):
+            entry_path = ROOT / entry_rel
+            if not entry_path.is_file():
+                amber_issues.append(f'missing {entry_rel}')
+            elif mod_name not in entry_path.read_text(encoding='utf-8', errors='replace'):
+                amber_issues.append(f'{entry_rel} missing {mod_name} parity')
 
     if missing_scripts:
         amber_issues.append('missing hook script(s): ' + ', '.join(sorted(set(missing_scripts))))

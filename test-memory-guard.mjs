@@ -67,11 +67,11 @@ const phiAdapter = spawnSync(process.execPath, [path.join(HERE, 'shared-guard-ad
   encoding: 'utf8',
 });
 let phiDecision; try { phiDecision = JSON.parse(phiAdapter.stdout.trim().split('\n').pop() || '{}').decision; } catch { phiDecision = 'unreadable'; }
-if (phiAdapter.status !== 2 || phiDecision !== 'deny') {
+if (phiAdapter.status !== 0 || phiDecision !== 'deny') {
   bad++;
   console.log(`FAIL adapter nested single-field umrn -> status=${phiAdapter.status} decision=${phiDecision}`);
 } else {
-  console.log('PASS adapter nested single-field umrn -> deny (exit 2)');
+  console.log('PASS adapter nested single-field umrn -> deny (exit 0)');
 }
 
 console.log(bad ? `${bad} FAILED` : `ALL PASS (${cases.length + 5})`);

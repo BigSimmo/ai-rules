@@ -110,7 +110,7 @@ function stripProse(text, shell) {
     const p=prefix.trimStart();
     return /^(?:echo|printf|Write-Output|Write-Host)(?:\s+-[A-Za-z]+)*\s+$/i.test(p)||
       /^(?:grep|rg|findstr)(?:\s+-(?:[A-Za-z]+|-(?:fixed-strings|line-number|ignore-case|regexp)))*\s+$/i.test(p)||
-      /(?:^|\s)(?:-m|--message|-Pattern)\s+$/i.test(p);
+      /(?:^|\s)(?:-[a-zA-Z]*m|--message|-Pattern)\s+$/i.test(p);
   });
   for(const {start,end} of edits.reverse())text=text.slice(0,start)+'PROSE'+text.slice(end);
   return text;
@@ -281,20 +281,22 @@ const ENCODED_CMD_FLAG_RE = /^-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc
 const PS_COMMAND_FLAG_RE = /^-(?:c|co|com|comm|comma|comman|command)$/i;
 const ENCODED_CMD_REASON = 'BLOCKED: obfuscated or undecodable PowerShell -EncodedCommand cannot be safely inspected. Pass a plain PowerShell command instead.';
 
-/** Normalize cmd `^` and PowerShell backtick obfuscation for lexical inspection. */
+/** Normalize cmd `^`, PowerShell backtick, Bash backslash/empty-quote, and literal-concat obfuscation for lexical inspection. */
 export function deobfuscateShell(text, shell = 'bash') {
   if (typeof text !== 'string' || !text) return text;
   let out = text;
   if (out.includes('^')) {
     out = out.replace(/\^(?=[A-Za-z0-9_.\-/\\:])/g, '');
   }
-  if (out.includes('`') && (shell === 'powershell' || /\b(?:powershell|pwsh)(?:\.exe)?\b/i.test(out))) {
-    // Strip PowerShell backtick escapes outside single quotes.
+  const hasIex = /\b(?:iex|Invoke-Expression)\b/i.test(out);
+  if (out.includes('`') && (shell === 'powershell' || hasIex || /\b(?:powershell|pwsh)(?:\.exe)?\b/i.test(out))) {
+    // Strip PowerShell backtick escapes outside single quotes (and inside single quotes when passed to iex/Invoke-Expression).
     let res = '', quote = '';
     for (let i = 0; i < out.length; i++) {
       const c = out[i];
       if (quote === "'") {
         if (c === "'") quote = '';
+        else if (hasIex && c === '`' && i + 1 < out.length && /[A-Za-z0-9_.\-/\\:]/.test(out[i + 1])) continue;
         res += c;
         continue;
       }
@@ -306,6 +308,34 @@ export function deobfuscateShell(text, shell = 'bash') {
       res += c;
     }
     out = res;
+  }
+  if (shell !== 'powershell' && out.includes('\\')) {
+    // Strip unquoted Bash backslash letter escapes (g\it -> git) without touching Windows drive/UNC paths.
+    let res = '', quote = '';
+    for (let i = 0; i < out.length; i++) {
+      const c = out[i];
+      if (quote) {
+        if (c === quote && (quote === "'" || out[i - 1] !== '\\')) quote = '';
+        res += c;
+        continue;
+      }
+      if (c === "'" || c === '"') { quote = c; res += c; continue; }
+      if (c === '\\' && i + 1 < out.length && /[A-Za-z0-9]/.test(out[i + 1])) {
+        const prev = out.slice(Math.max(0, i - 64), i);
+        if (!/(?:^|[\s"'=(])[A-Za-z]:[^\s"'`]*$/.test(prev) && !/(?:^|[\s"'=(])\\\\[^\s"'`]*$/.test(prev)) {
+          continue;
+        }
+      }
+      res += c;
+    }
+    out = res;
+  }
+  if (out.includes('""') || out.includes("''")) {
+    for (let pass = 0; pass < 3; pass++) {
+      const next = out.replace(/([A-Za-z0-9_./-])(?:""|'')([A-Za-z0-9_./-])/g, '$1$2');
+      if (next === out) break;
+      out = next;
+    }
   }
   return out;
 }
@@ -1112,7 +1142,7 @@ function inlineCodeScriptSafe(stmt, seg, shell) {
   const flagIdx = seg.args.findIndex(a => /^-(?:e|c|command)$/i.test(a));
   if (flagIdx < 0) return false;
   const code = seg.args[flagIdx + 1];
-  if (typeof code !== 'string' || !code.includes(';') && !code.includes('\n')) return false;
+  if (typeof code !== 'string' || !code.trim()) return false;
   // If anything outside the inline script string names a protected root or destructive verb, keep blocking.
   const outside = stmt.replace(code, '');
   // Anything outside the script that names a protected root (`python -c "...rmtree(sys.argv[1])" D:/Backups/x`) keeps
@@ -1133,6 +1163,11 @@ function inlineCodeScriptSafe(stmt, seg, shell) {
       if (rhsHasProtected) protectedVars.add(varName);
     }
     if (DESTRUCTIVE.test(sub) || DESTRUCTIVE.test(normal)) {
+      if (['node', 'deno', 'bun', 'python', 'python3', 'py'].includes(seg.program)
+        && /^\s*(?:console\.(?:log|info|warn|error)|print)\s*\(/i.test(sub)
+        && !/\b(?:exec|execSync|execFile|spawn|spawnSync|system|popen|rmtree|removedirs|unlink|rmdir|rmSync|unlinkSync|rmdirSync|Remove-Item|Move-Item|Rename-Item|Directory\.Delete|fs\.|shutil\.|os\.)\b/i.test(sub)) {
+        continue;
+      }
       if (PROTECTED.test(sub)) return false;
       const subSegs = segments(sub, subShell).map(programOf).filter(Boolean);
       if (subSegs.length && subSegs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;
@@ -1353,13 +1388,15 @@ const GUARD_DIRS = () => GUARD_ROOTS().flatMap(home => [
 const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/config.toml', '.codex/browser/config.toml',
   'ai-rules/core.md', 'ai-rules/global-rules.md', 'ai-rules/sync.sh', 'ai-rules/run-ward-shell-hook.mjs',
   'ai-rules/ward-host-hooks.mjs', 'ai-rules/protect-ward-flow.mjs', 'ai-rules/shared-guard-adapter.mjs',
-  'ai-rules/browser-secret-guard.mjs', 'ai-rules/sensitive-patterns.json', 'ai-rules/agentvault/agentvault-mcp.mjs',
+  'ai-rules/browser-secret-guard.mjs', 'ai-rules/hardstops.mjs', 'ai-rules/hardstops.py',
+  'ai-rules/patient-filter.mjs', 'ai-rules/patient_filter.py', 'ai-rules/onepassword-redact.mjs',
+  'ai-rules/onepassword-redact-hook.mjs', 'ai-rules/sensitive-patterns.json', 'ai-rules/agentvault/agentvault-mcp.mjs',
   'ai-rules/hermes-mail-guard-adapter.mjs', 'ai-rules/guard-tripwire.ps1',
   'ai-rules/daily-rules-check.ps1', '.gemini/settings.json', '.gemini/config/config.json',
   '.grok/hooks/supermemory.json', '.grok/hooks/supermemory_hook.py', '.openclaw-windows-browser/openclaw.json',
   'AppData/Local/hermes/config.yaml', 'AppData/Local/hermes/healthwa/PERMISSIONS.md', 'AppData/Local/hermes/hermes-agent/tools/file_tools_write_guards.py'];
 // Distinctive guard file names, recognised in a shell command even without a folder.
-const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|agentvault-mcp\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|global-rules\.md|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
+const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|hardstops\.mjs|hardstops\.py|patient-filter\.mjs|patient_filter\.py|onepassword-redact(?:-hook)?\.mjs|agentvault-mcp\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|global-rules\.md|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
 let guardSetCache;
 export function guardPaths() {
   if (guardSetCache) return guardSetCache;
@@ -1460,7 +1497,9 @@ function writeTargets(stmt, shell) {
       targets.push(named >= 0 ? args[named + 1] : plain[plain.length - 1]);
     } else if (MOVE_OR_DELETE.has(program) || (WRITERS.has(program) && !readOnlyStream(program, args))) targets.push(...plain);
   }
-  if (CODE_WRITE.test(stmt) || GIT_REWRITE.test(stmt)) targets.push(...(stmt.match(EMBEDDED_PATH) ?? []), ...segments(stmt, shell).flat());
+  const leadSegs = segments(stmt, shell).map(programOf).filter(Boolean);
+  const allReadOnly = leadSegs.length > 0 && leadSegs.every(s => READ_ONLY.has(s.program));
+  if ((!allReadOnly && CODE_WRITE.test(stmt)) || GIT_REWRITE.test(stmt)) targets.push(...(stmt.match(EMBEDDED_PATH) ?? []), ...segments(stmt, shell).flat());
   return targets.filter(t => typeof t === 'string' && t);
 }
 // Accepting a change, re-baselining or pausing the tripwire is Josh's decision (lane B review, 21 Nov 2026).
@@ -1487,6 +1526,8 @@ export function guardShellDecision(command, shell, cwd) {
       if (!/[\\/.]/.test(t)) continue;
       const abs = absolutePath(t, cwd);
       if (abs && isGuardPath(abs)) return abs;
+      const realP = realPathFor(abs);
+      if (realP && realP !== abs && (isGuardPath(realP) || GUARD_NAMES.test(` ${realP}`))) return realP;
     }
   }
   return null;
@@ -1650,8 +1691,14 @@ function structuralDecision(text, base, shell, depth) {
     }
     const chdirCall = /^(?:os\.chdir|process\.chdir)\s*\(\s*(['"])([^'"]+)\1\s*\)/i.exec(trimmedStmt);
     if (chdirCall) cwd = absolutePath(chdirCall[2], cwd) ?? cwd;
-    if (CODE_DELETE.test(trimmedStmt)) {
-      const liveCode = statements(trimmedStmt, shell).filter(s => CODE_DELETE.test(s) && !segments(s, shell).map(programOf).filter(Boolean).every(p => READ_ONLY.has(p.program)));
+    let foldedStmt = trimmedStmt;
+    for (let pass = 0; pass < 3; pass++) {
+      const next = foldedStmt.replace(/(['"])([^'"]+)\1\s*\+\s*\1([^'"]+)\1/g, '$1$2$3$1');
+      if (next === foldedStmt) break;
+      foldedStmt = next;
+    }
+    if (CODE_DELETE.test(foldedStmt)) {
+      const liveCode = statements(foldedStmt, shell).filter(s => CODE_DELETE.test(s) && !segments(s, shell).map(programOf).filter(Boolean).every(p => READ_ONLY.has(p.program)));
       for (const s of liveCode) {
         for (const id of s.match(/\b[A-Za-z_]\w*\b/g) ?? []) {
           for (const candidate of assignedVars.get(id.toLowerCase()) ?? []) {
@@ -1702,6 +1749,7 @@ function structuralDecision(text, base, shell, depth) {
           // argv/env/stdin plus a recursive or whole-directory delete: the target is not in the text, so
           // refuse here rather than only withholding the inline-script exemption (3 Dec 2026).
           if (INLINE_INPUT_READ.test(code) && INLINE_RECURSIVE_DELETE.test(code)) return PROTECTED_REASON;
+          if (!tokens.piped && inlineCodeScriptSafe(stmt, { program, args }, shell)) continue;
           const subShell = ['powershell', 'pwsh'].includes(program) ? 'powershell' : 'bash';
           const deny = structuralDecision(code, cwd, subShell, depth + 1);
           if (deny) return deny;
@@ -1797,7 +1845,7 @@ function literalArchiveSource(command, shell) {
 // code (e.g. node -e "fs.rmSync('D:/Worktrees/x')"). `find` acts on its start folder only when no
 // filter narrows what it deletes.
 const EMBEDDED_PATH = /(?:(?:[\\/]{2,}[?.][\\/]+)?[A-Za-z]:[\\/]+|\/(?:mnt\/)?[a-z]\/|~[\\/])[^\s"'`;&|,()<>[\]{}]*|\.(?:claude|codex)[\\/]+worktrees[^\s"'`;&|,()<>[\]{}]*/g;
-const CODE_DELETE = /\[(?:System\.)?IO\.(?:Directory|File)\]::(?:Delete|Move)|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|rimraf|shutil\.move|os\.(?:remove|rename|unlink|rmdir)|\.unlink\s*\(|\.rmdir\s*\(|\bfs\.(?:promises\.)?(?:rm|rmdir|unlink|rename)\s*\(|\bpromises\.(?:rm|rmdir|unlink|rename)\s*\(/i;
+const CODE_DELETE = /\[(?:System\.)?IO\.(?:Directory|File)\]::(?:Delete|Move)|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|rimraf|shutil\.move|os\.(?:remove|rename|unlink|rmdir)|\.unlink\s*\(|\.rmdir\s*\(|\bfs\.(?:promises\.)?(?:rm|rmdir|unlink|rename)\s*\(|\bpromises\.(?:rm|rmdir|unlink|rename)\s*\(|\bfs\s*\[\s*['"](?:rm|rmdir|unlink|rename)(?:Sync)?['"]\s*\]/i;
 function deletionTargets(program, args, line) {
   let plain = args.filter(a => a && !/^-/.test(a));
   if (program === 'find') {

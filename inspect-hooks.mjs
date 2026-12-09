@@ -21,7 +21,7 @@ export function inspectRegistration(file,host,owner,purpose){
         if(!entry||typeof entry!=='object')continue;
         hooks.push({event,registrationOwner,groupIndex,handlerIndex,matcher:group.matcher??null,
           type:entry.type??'host-command',timeout:entry.timeout??null,
-          hasWindowsOverride:typeof entry.commandWindows==='string',
+          hasWindowsOverride:typeof entry.commandWindows==='string'||typeof entry.powershell==='string',
           definitionSha256:crypto.createHash('sha256').update(JSON.stringify(entry)).digest('hex')});
       }
     }
@@ -73,6 +73,7 @@ export function inventory(){
     ['.gemini/config/hooks.json','Antigravity','Shared AI guard owner','Named summary-policy startup registration; native dispatch separately evidenced'],
     ['.gemini/settings.json','Gemini CLI','User configuration','CLI hook registrations, separate from Antigravity'],
     ['.grok/hooks/supermemory.json','Grok CLI','Shared AI guard owner','Grok CLI Supermemory lifecycle and PreToolUse safety hooks'],
+    ['.copilot/hooks/safety-guard.json','Copilot CLI','Shared AI guard owner','Copilot CLI PreToolUse bash and PowerShell safety guard'],
     ...(fs.existsSync(path.join(home,'.grok/hooks.json'))?[['.grok/hooks.json','Grok CLI (hooks.json)','Shared AI guard owner','Grok CLI root hook registrations']]:[]),
     ...(fs.existsSync(path.join(home,'.grok/hooks/guards.json'))?[['.grok/hooks/guards.json','Grok CLI (guards)','Shared AI guard owner','Grok CLI PreToolUse safety guard']]:[]),
   ];

@@ -20,4 +20,5 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 - **Spend (L4-09):** Zero per-run caps; report/alert-only (Browser Use/Composio US$2 `AMBER`, no auto top-up; Railway 50/75/90% alert-only; MiniMax sole paid fallback; §8).
 - **Fleet & ledgers:** Cloud Hermes coordinates, Local backs up, OpenClaw/Codex work, Dot uses guarded PC door + Crosswalk fallback (§6). Notion = ledger; Paperclip = coding; Crosswalk = `lessons`/`deferred`/fallback (§7). Prefix ☁️/💼/💻.
 - **Memory & rules:** Skip Supermemory in private chats; filter patient/private text; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`; ask in originating chat. Rule-text PRs merge on checks + review; hook/hardstop/hard-line edits need Josh's OK (`global-rules.md`, sync + `--check`).
+- **Estate ledger:** Log rule/hook/MCP/task/cloud/script edits via `ledger/estate_ledger.py`.
 <!-- CANARY:core-end-32k-intact -->

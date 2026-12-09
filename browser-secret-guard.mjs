@@ -16,9 +16,9 @@ import { readFileSync } from 'node:fs';
 
 const DEFAULT_SHELL_PATTERNS = {
   cdp_port_9222_regex:
-    '(?:--remote-debugging-port(?:=|\\s+)9222\\b|(?:https?|wss?)://(?:localhost|127\\.0\\.0\\.1|\\[::1\\]):9222(?:[/?#\\s"\']|$)|(?:localhost|127\\.0\\.0\\.1):9222\\b)',
+    '(?:--remote-debugging-port(?:=|\\s+)["\']?9222\\b|(?:https?|wss?)://(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0|\\[::1\\]):9222(?:[/?#\\s"\']|$)|(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0|\\[::1\\]):9222\\b)',
   personal_browser_profiles_regex:
-    '(?:Google[\\\\/]+Chrome[\\\\/]+User\\s+Data|Microsoft[\\\\/]+Edge[\\\\/]+User\\s+Data)',
+    '(?:Google[\\\\/]+Chrome[\\\\/]+User(?:\\\\?\\s+|%20)Data|Microsoft[\\\\/]+Edge[\\\\/]+User(?:\\\\?\\s+|%20)Data)',
   onepassword_cli_secret_regex:
     '(?:^|[\\s;&|(`"\'=])(?:"(?:[^"\\r\\n]*[\\\\/])?op(?:\\.exe)?"|\'(?:[^\'\\r\\n]*[\\\\/])?op(?:\\.exe)?\'|(?:[A-Za-z]:[\\\\/][^\\s"\'`]*[\\\\/])?op(?:\\.exe)?["\']?)\\s+(?:(?:--?[A-Za-z0-9_-]+(?:=[^\\s]+|\\s+[^\\s-]+)?\\s+)*)(?:read|inject|run|item\\s+get|document\\s+get)\\b',
 };
@@ -140,7 +140,7 @@ const MAIL_URL_CHECK_SERVER_RE = /^(?:gmail|mail)$/i;
 export const SANCTIONED_VAULT_SERVER = 'agentvault';
 const SCHEME_URL_RE = /\b(?:https?|wss?):\/\/(?:[^\s"'<>\/?#@]*@)?(\[[0-9a-f:]+\]|[^\s"'<>\/:?#]+)(?::(\d{1,5}))?/gi;
 const HOST_PORT_RE = /(?<![\w@.\/-])((?:\d{1,3}\.){3}\d{1,3}|localhost|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}):(\d{2,5})(?![\w])/gi;
-const BROWSER_TOOL_OR_SERVER_RE = /(?:chrome|browser|playwright|puppeteer|devtools|browserbase|browser[-_]?use|selenium|cua|computer[-_]?use|node_repl|read_url|open_url|navigate|goto|firecrawl|web[-_]?(?:fetch|extract|scrape|crawl))/i;
+const BROWSER_TOOL_OR_SERVER_RE = /(?:chrome|browser|playwright|puppeteer|devtools|browserbase|browser[-_]?use|selenium|cua|computer[-_]?use|node_repl|read_url|open_url|fetch[-_]?url|http[-_]?(?:get|post|fetch|request)|navigate|goto|firecrawl|web[-_]?(?:fetch|extract|scrape|crawl))/i;
 const URL_ARG_KEY_RE = /^(?:url|uri|href|target_?url|page_?url|start_?url|origin|domain|host|website|endpoint)$/i;
 const URL_OR_DOMAIN_RE = /(?:https?|wss?):\/\/([^\s/"'<>:?#]+)|(?<![@\w.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com\.au|gov\.au|org\.au|net\.au|com|org|net|ca|eu|au))\b/gi;
 
@@ -236,13 +236,33 @@ function getToolContext(payload) {
   return { toolName: rawToolName, serverName, prefixServer, claimedServers: [...claimedServers], mcpToolName, input, command: cmd };
 }
 
+const HOST_CONFUSABLES = {
+  '\u0430': 'a', '\u0435': 'e', '\u043e': 'o', '\u0440': 'p', '\u0441': 'c', '\u0443': 'y',
+  '\u0445': 'x', '\u0456': 'i', '\u0455': 's', '\u0501': 'd', '\u0578': 'n', '\u0261': 'g',
+  '\u04cf': 'l', '\u03b1': 'a', '\u03b5': 'e', '\u03bf': 'o', '\u03c1': 'p', '\u03c4': 't',
+  '\u03ba': 'k', '\u03bd': 'v', '\u03b9': 'i',
+};
+
+function foldHostConfusables(raw) {
+  return String(raw || '')
+    .normalize('NFKC')
+    .replace(/./g, ch => HOST_CONFUSABLES[ch] ?? HOST_CONFUSABLES[ch.toLowerCase()] ?? ch);
+}
+
 function isSensitiveHost(host) {
-  const h = String(host || '').trim().toLowerCase().replace(/^\.+/, '').split(':', 1)[0].replace(/\.+$/, '');
-  if (!h) return false;
+  const cleaned = foldHostConfusables(host)
+    .trim()
+    .toLowerCase()
+    .replace(/^[^\s@]*@/, '')
+    .replace(/^\[|\]$/g, '')
+    .replace(/^\.+/, '')
+    .split(':', 1)[0]
+    .replace(/\.+$/, '');
+  if (!cleaned) return false;
   for (const dom of CONFIG.exactOrSubdomain) {
-    if (h === dom || h.endsWith('.' + dom)) return true;
+    if (cleaned === dom || cleaned.endsWith('.' + dom)) return true;
   }
-  for (const label of h.split('.').filter(Boolean)) {
+  for (const label of cleaned.split('.').filter(Boolean)) {
     if (CONFIG.hostLabels.has(label)) return true;
     if (CONFIG.hostLabelPrefixes.some(pref => label.startsWith(pref))) return true;
   }
@@ -266,7 +286,7 @@ function findSensitiveOrigin(input) {
     URL_OR_DOMAIN_RE.lastIndex = 0;
     let m;
     while ((m = URL_OR_DOMAIN_RE.exec(text)) !== null) {
-      const candidate = (m[1] || m[2] || '').trim().toLowerCase();
+      const candidate = (m[1] || m[2] || '').trim().toLowerCase().replace(/^[^\s@]*@/, '');
       if (isSensitiveHost(candidate)) return candidate;
     }
     const trimmed = text.trim();
@@ -309,20 +329,89 @@ function splitPipesOutsideQuotes(text) {
   return parts;
 }
 
-function isPureReadOnlyInspect(command) {
-  if (typeof command !== 'string') return false;
-  const trimmed = command.trim();
-  if (!trimmed || /\$\(|`|[;&<>\r\n]/.test(trimmed)) return false;
-  const parts = splitPipesOutsideQuotes(trimmed);
+function splitCommandSeparatorsOutsideQuotes(text) {
+  const stmts = [];
+  let cur = '', quote = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\\' && quote && quote !== "'" && i + 1 < text.length) {
+      cur += c + text[++i];
+      continue;
+    }
+    if (quote) { if (c === quote) quote = ''; cur += c; continue; }
+    if (c === '"' || c === "'") { quote = c; cur += c; continue; }
+    if (c === '`' || (c === '$' && text[i + 1] === '(') || c === '<' || c === '>') return null;
+    if (c === ';' || c === '\n' || c === '\r' || (c === '&' && text[i + 1] === '&')) {
+      if (c === '&' && text[i + 1] === '&') i++;
+      if (cur.trim()) stmts.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    if (c === '&') return null;
+    cur += c;
+  }
+  if (quote) return null;
+  if (cur.trim()) stmts.push(cur.trim());
+  return stmts.length ? stmts : null;
+}
+
+function isPureReadOnlyInspectStatement(stmt) {
+  const parts = splitPipesOutsideQuotes(stmt);
   if (!parts || parts.some(p => !p)) return false;
   const [head, ...tail] = parts;
-  const headOk = /^(?:rg|grep|findstr|select-string|echo|write-output|write-host)\b/i.test(head)
+  const searchHead = /^(?:rg|grep|egrep|fgrep|findstr|select-string|sls|echo|printf|write-output|write-host)\b/i.test(head)
     || /^git(?:\.exe)?(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+(?:grep|log|diff|show|status)\b/i.test(head);
-  if (!headOk) return false;
+  const contentPipeHead = /^(?:Get-Content|gc|cat)\b/i.test(head)
+    && tail.length >= 1
+    && /^(?:Select-String|sls|rg|grep|egrep|fgrep|findstr)\b/i.test(tail[0]);
+  if (!searchHead && !contentPipeHead) return false;
   return tail.every(stage => (
     /^head(?:\s+(?:-(?:n|lines)(?:\s+|=)\d+|-\d+|-n\d+))*$/i.test(stage)
     || /^(?:(?:Microsoft\.PowerShell\.Utility\\)?Select-Object|select)(?:\s+-(?:First|Last|Skip)\s+\d+)+$/i.test(stage)
+    || /^(?:Select-String|sls|rg|grep|egrep|fgrep|findstr)\b/i.test(stage)
   ));
+}
+
+function isPureReadOnlyInspect(command) {
+  if (typeof command !== 'string') return false;
+  const trimmed = command.trim();
+  if (!trimmed) return false;
+  const stmts = splitCommandSeparatorsOutsideQuotes(trimmed);
+  if (!stmts) return false;
+  return stmts.every(isPureReadOnlyInspectStatement);
+}
+
+const OP_INDIRECTION_RE = /(?:&\s*\$\w+|Invoke-Expression|iex\b)[^\n;&|]*\b(?:read|inject|run|item\s+get|document\s+get)\b[^\n;&|]*op:\/\/|\bop:\/\/[^\s"'`]+/i;
+
+function isSearchPatternOnlyProfileMention(command) {
+  const stmts = splitCommandSeparatorsOutsideQuotes(String(command || '').trim());
+  if (!stmts || !stmts.every(isPureReadOnlyInspectStatement)) return false;
+  for (const stmt of stmts) {
+    const parts = splitPipesOutsideQuotes(stmt);
+    if (!parts) return false;
+    const maskedParts = parts.map(part => {
+      if (/^(?:echo|printf|write-output|write-host)\b/i.test(part)) {
+        return part.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""');
+      }
+      if (/^(?:Select-String|sls)\b/i.test(part)) {
+        let masked = part.replace(/(-Pattern(?:\s*=\s*|\s+))(?:"(?:[^"\\]|\\.)*"|'[^']*')/i, '$1""');
+        if (masked === part && !/\s-(?:Path|LiteralPath)\b/i.test(part)) {
+          masked = part.replace(/^((?:Select-String|sls)\b(?:\s+-[A-Za-z]+\b)*\s+)(?:"(?:[^"\\]|\\.)*"|'[^']*')/i, '$1""');
+        }
+        return masked;
+      }
+      if (/^(?:rg|grep|egrep|fgrep|findstr|git(?:\.exe)?(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+grep)\b/i.test(part)) {
+        return part.replace(/^([^\s]+(?:\s+(?:-[A-Za-z0-9-]+(?:\s+(?:"[^"]*"|'[^']*'))?|\S+))*?\s+)(?:"(?:[^"\\]|\\.)*"|'[^']*')/, (m, prefix, offset) => {
+          const firstQuoteIdx = part.search(/["']/);
+          if (firstQuoteIdx >= 0) return part.slice(0, firstQuoteIdx) + '""' + part.slice(part.indexOf(part[firstQuoteIdx], firstQuoteIdx + 1) + 1);
+          return m;
+        });
+      }
+      return part;
+    });
+    if (CONFIG.profile.test(maskedParts.join(' | '))) return false;
+  }
+  return true;
 }
 
 function checkShellCommand(command) {
@@ -339,7 +428,7 @@ function checkShellCommand(command) {
     };
   }
 
-  if (CONFIG.profile.test(command)) {
+  if (CONFIG.profile.test(command) && !isSearchPatternOnlyProfileMention(command)) {
     return {
       decision: 'deny',
       category: 'profile',
@@ -349,7 +438,7 @@ function checkShellCommand(command) {
     };
   }
 
-  if (CONFIG.opSecret.test(command) && !readOnlyInspect) {
+  if ((CONFIG.opSecret.test(command) || (/\bop:\/\//i.test(command) && /\b(?:read|inject|run|item\s+get|document\s+get)\b/i.test(command) && OP_INDIRECTION_RE.test(command))) && !readOnlyInspect) {
     return {
       decision: 'deny',
       category: 'op_cli',
@@ -472,8 +561,8 @@ function isAlwaysAskServer(toolName, serverName, mcpToolName) {
 // ('health' + '.wa.gov.au', chr(), base64, hex, reversed, ''.join([...])) and the code can read key files or env vars.
 // Best-effort static decoding of string literals; it adds denies only and never relaxes another check.
 const BX_KEY_FILE_RE = /(?:auth\.json|oauth_creds\.json|mcp_oauth_tokens\.json|credentials\.json|\.dpapi\b|\.netrc\b|id_rsa|id_ed25519|[\\/]\.ssh[\\/]|Login Data|[\\/]Cookies\b|Local State|(?:^|[\\/'"])\.env\b|browser[-_]harness|keyring|win32cred|CredRead|cmdkey|\bop\s+(?:read|item\s+get)|1password)/i;
-const BX_ENV_NAME_RE = /\b[A-Z0-9_]*(?:API_KEY|_TOKEN|SECRET|PASSWORD)[A-Z0-9_]*\b/;
-const BX_ENV_DUMP_RE = /\bos\.environ\b(?!\s*\[\s*['"]BH_OPEN_LIVE_URL['"]\s*\]\s*=)|\bos\.getenv\s*\(|\benviron\.(?:copy|items|keys|values|get)\b|\bprintenv\b|Get-ChildItem\s+env:|\bos\.system\s*\(|\bos\.popen\s*\(|\bsubprocess\b/i;
+const BX_ENV_NAME_RE = /(?:os\.environ|os\.getenv|environ|process\.env)\s*[\[(.]\s*['"]?[A-Z0-9_]*(?:API_KEY|_TOKEN|SECRET|PASSWORD)[A-Z0-9_]*/;
+const BX_ENV_DUMP_RE = /\bos\.environ\b(?!\s*\[\s*['"]BH_OPEN_LIVE_URL['"]\s*\]\s*=)|\bos\.getenv\s*\(|\bfrom\s+os\s+import\b[^;\n]*\benviron\b|(?<!os\.)\benviron\s*\[|(?<!os\.)\benviron\.(?:copy|items|keys|values|get)\b|\bprintenv\b|Get-ChildItem\s+env:|\bos\.system\s*\(|\bos\.popen\s*\(|\bsubprocess\b/i;
 function bxPyUnescape(t) {
   return t
     .replace(/\\x([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
@@ -491,9 +580,56 @@ function bxDecodings(lit) {
   return out;
 }
 const BX_COMPACT_DOMAINS = () => CONFIG.exactOrSubdomain.map(d => d.replace(/[^a-z0-9]/g, '')).filter(d => d.length >= 9);
+function evalSimpleIntExpr(expr) {
+  const s = String(expr || '').replace(/\s+/g, '');
+  if (!/^[0-9a-fxA-F+\-*()]+$/.test(s) || s.length > 40) return null;
+  const tokens = s.match(/0x[0-9a-fA-F]+|\d+|[+\-*()]/g);
+  if (!tokens || tokens.join('') !== s) return null;
+  let pos = 0;
+  const parseExpr = () => {
+    let left = parseTerm();
+    if (left === null) return null;
+    while (tokens[pos] === '+' || tokens[pos] === '-') {
+      const op = tokens[pos++];
+      const right = parseTerm();
+      if (right === null) return null;
+      left = op === '+' ? left + right : left - right;
+    }
+    return left;
+  };
+  const parseTerm = () => {
+    let left = parseFactor();
+    if (left === null) return null;
+    while (tokens[pos] === '*') {
+      pos++;
+      const right = parseFactor();
+      if (right === null) return null;
+      left *= right;
+    }
+    return left;
+  };
+  const parseFactor = () => {
+    if (tokens[pos] === '(') {
+      pos++;
+      const val = parseExpr();
+      if (tokens[pos++] !== ')') return null;
+      return val;
+    }
+    const t = tokens[pos++];
+    if (!t || !/^(?:0x[0-9a-fA-F]+|\d+)$/.test(t)) return null;
+    return Number(t);
+  };
+  const val = parseExpr();
+  if (val === null || pos !== tokens.length || !Number.isInteger(val) || val < 0 || val > 0x10ffff) return null;
+  return val;
+}
+
 export function browserExecCodeDecision(code) {
   if (typeof code !== 'string' || !code.trim()) return null;
-  let src = code.replace(/\bchr\s*\(\s*(0x[0-9a-f]+|\d{1,3})\s*\)/gi, (_, n) => `'${String.fromCharCode(Number(n))}'`);
+  let src = code.replace(/\bchr\s*\(\s*([0-9a-fxA-F+\-*\s()]+)\s*\)/gi, (m, expr) => {
+    const n = evalSimpleIntExpr(expr);
+    return n !== null ? `'${String.fromCodePoint(n)}'` : m;
+  });
   const lits = [];
   const LIT_RE = /(?:\b[rbuf]{1,2})?('''|"""|'|")((?:\\[\s\S]|(?!\1)[\s\S])*?)\1/g;
   let m;
@@ -506,7 +642,7 @@ export function browserExecCodeDecision(code) {
     URL_OR_DOMAIN_RE.lastIndex = 0;
     let mm;
     while ((mm = URL_OR_DOMAIN_RE.exec(t)) !== null) {
-      const cand = (mm[1] || mm[2] || '').trim().toLowerCase();
+      const cand = (mm[1] || mm[2] || '').trim().toLowerCase().replace(/^[^\s@]*@/, '');
       if (isSensitiveHost(cand)) {
         return { decision: 'deny', category: 'sensitive_origin', reason: `BLOCKED: browser_exec code builds a sensitive origin (${cand}). WA Health, 1Password, banking, government, and webmail origins are off-limits to agent browser automation.` };
       }

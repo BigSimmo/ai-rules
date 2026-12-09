@@ -93,7 +93,58 @@ async function main() {
       : { deny: reason + (bypass ? " This session is in bypass-permissions mode, which skips approval prompts, so it is refused. Switch the session out of bypass mode and ask Josh." : "") });
     // RG58 (8 Dec 2026): assessModel retired; Agent calls pass through without model-omission denial.
     if (String(payload?.tool_name ?? "") === "Agent") return;
-    const hookToolName = String(payload?.tool_name ?? "");
+    const toolName = String(payload?.tool_name ?? "");
+    const cmdInput = payload?.tool_input ?? payload?.toolInput;
+    let shellCmd = "";
+    if (cmdInput && typeof cmdInput === "object" && !Array.isArray(cmdInput)) {
+      const selected = executionCommandInput(cmdInput, { processInput: DESKTOP_PROCESS_INPUT.test(toolName) });
+      shellCmd = typeof selected.command === "string" && selected.command
+        ? selected.command
+        : (["command", "CommandLine", "commandLine", "script", "cmd", "code", "powershell", "input"].map(k => cmdInput[k]).find(v => typeof v === "string") ?? "");
+    }
+    const { evaluateHardstops } = await import("./hardstops.mjs");
+    const { normalizeCommandVariants, inferProdOperation } = await import("./shared-guard-adapter.mjs");
+    const cmdVariants = shellCmd ? normalizeCommandVariants(shellCmd, cmdInput?.shell) : [""];
+    const hsOpts = {
+      estopPath: process.env.HERMES_ESTOP_PATH || undefined,
+      prodWindowPath: process.env.HERMES_PROD_OPEN_PATH || undefined,
+      prodLogPath: process.env.HERMES_PROD_LOG_PATH || undefined,
+      godmodeLockPath: process.env.HERMES_GODMODE_LOCK_PATH || path.join(os.homedir(), ".hermes", "godmode.lock.json"),
+      secretKey: process.env.HERMES_APPROVAL_HMAC_KEY || undefined,
+      joshTelegramId: process.env.JOSH_TELEGRAM_ID || undefined,
+      hostId: process.env.HERMES_HOST_ID || hostName,
+      installedHosts: String(process.env.HERMES_GODMODE_HOSTS || "").split(",").map(s => s.trim()).filter(Boolean),
+      env: process.env,
+    };
+    const isMcpTool = /^mcp__/.test(toolName);
+    for (const cmdVar of cmdVariants) {
+      const hsReq = {
+        command: cmdVar,
+        toolName,
+        toolInput: cmdInput && typeof cmdInput === "object" ? cmdInput : {},
+      };
+      if (typeof payload?.action === "string" && payload.action.trim()) hsReq.action = payload.action.trim();
+      for (const k of ["tainted", "source", "provenance", "scope", "isMigration", "migrationId", "migration_id", "sqlSha256", "sql_sha256", "dbTarget", "db_target", "draftId", "draft_id", "contentSha256", "content_sha256", "r52Receipt", "approval", "migrationApproval"]) {
+        if (payload?.[k] !== undefined) hsReq[k] = payload[k];
+      }
+      if (!hsReq.action && cmdVar) {
+        const inferred = inferProdOperation(cmdVar);
+        if (inferred) {
+          hsReq.action = inferred.action;
+          if (!hsReq.scope && inferred.scope) hsReq.scope = inferred.scope;
+        }
+      }
+      if (isMcpTool && !hsReq.command) hsReq.command = "";
+      const hsVerdict = evaluateHardstops(hsReq, hsOpts);
+      const allowInteractiveDeleteOverride = hsVerdict.code === "PROTECTED_DELETE_BLOCKED"
+        && hostName === "claude"
+        && !bypass
+        && /^\s*(?:CLAUDE_ALLOW_PROTECTED_DELETE=1\s|\$env:CLAUDE_ALLOW_PROTECTED_DELETE\s*=\s*["']?1["']?\s*;)/.test(shellCmd);
+      if (!hsVerdict.allowed && !allowInteractiveDeleteOverride) {
+        return emit("PreToolUse", { deny: hsVerdict.reason });
+      }
+    }
+    const hookToolName = toolName;
     const hookToolSuffix = hookToolName.startsWith("mcp__") ? hookToolName.split("__").at(-1) : hookToolName;
     if (/^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace|replace_file_content|multi_replace_file_content|write_to_file|write|create_file|search_replace|hashline_edit|str_replace_editor)$/i.test(hookToolSuffix)) {
       const input = payload?.tool_input ?? payload?.toolInput ?? {};
@@ -144,15 +195,6 @@ async function main() {
     const { browserGuardDecision } = await import("./browser-secret-guard.mjs");
     const browserHit = browserGuardDecision(payload ?? raw, { canAsk: hostName === "claude" && !bypass, allowNonPersonalVaultMcp: hostName === "codex" });
     if (check(verdictOf(browserHit))) return;
-    const toolName = String(payload?.tool_name ?? "");
-    const cmdInput = payload?.tool_input ?? payload?.toolInput;
-    let shellCmd = "";
-    if (cmdInput && typeof cmdInput === "object" && !Array.isArray(cmdInput)) {
-      const selected = executionCommandInput(cmdInput, { processInput: DESKTOP_PROCESS_INPUT.test(toolName) });
-      shellCmd = typeof selected.command === "string" && selected.command
-        ? selected.command
-        : (["command", "CommandLine", "commandLine", "script", "cmd", "code", "powershell", "input"].map(k => cmdInput[k]).find(v => typeof v === "string") ?? "");
-    }
     if (/^mcp__/.test(toolName)) {
       const { mailDecision } = await import("./mail-guard.mjs");
       const mail = mailDecision(payload, { refused: hostName !== "claude" || bypass });
@@ -185,16 +227,26 @@ async function main() {
     }
     if (shellCmd) {
       const { shellMailDecision } = await import("./mail-guard.mjs");
-      const shellMail = shellMailDecision(shellCmd);
-      if (shellMail && check({ deny: shellMail.message })) return;
+      for (const cmdVar of cmdVariants) {
+        const shellMail = shellMailDecision(cmdVar);
+        if (shellMail && check({ deny: shellMail.message })) return;
+      }
     }
     const guarded = guardFileDecision(raw);
     if (guarded && check(gate(guarded.reason))) return;
     if (target === "protect-ward-flow") return finish();
-    if (!/push|\bgh\b|railway|supabase|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\^|`|powershell|pwsh/i.test(raw)) return finish();
+    const boundaryHit = /12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\^|`|powershell|pwsh/i.test(raw)
+      || cmdVariants.some(v => /push|\bgh\b|railway|supabase|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|\bgit\b/i.test(v));
+    if (!boundaryHit) return finish();
     const permits = hostName === "codex" ? await codexPermits() : {};
-    const boundaryVerdict = verdictOf((await host()).assessBoundary(payload, hostName, { ...permits, overrideMode }));
-    if (check(boundaryVerdict)) return;
+    const { assessBoundary } = await host();
+    for (const cmdVar of cmdVariants) {
+      const checkPayload = (cmdVar && cmdVar !== shellCmd && cmdInput && typeof cmdInput === "object")
+        ? { ...payload, tool_input: { ...cmdInput, command: cmdVar } }
+        : payload;
+      const boundaryVerdict = verdictOf(assessBoundary(checkPayload, hostName, { ...permits, overrideMode }));
+      if (check(boundaryVerdict)) return;
+    }
     return finish();
   }
   const { ownershipContext, wardContext } = await host();

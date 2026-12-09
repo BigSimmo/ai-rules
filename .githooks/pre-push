@@ -30,4 +30,17 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     status=1
   fi
 done
+if [ "$status" = 0 ] && [ -f "ledger/estate_ledger.py" ]; then
+  if git rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
+    python -B ledger/estate_ledger.py check --diff-against origin/main >/dev/null || {
+      python -B ledger/estate_ledger.py check --diff-against origin/main >&2
+      status=1
+    }
+  else
+    python -B ledger/estate_ledger.py check >/dev/null || {
+      python -B ledger/estate_ledger.py check >&2
+      status=1
+    }
+  fi
+fi
 exit $status

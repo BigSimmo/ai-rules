@@ -200,7 +200,7 @@
     },
     {
       "id": "spending.standing_allowances",
-      "capability": "Use included subscriptions and standing allowances (Supermemory plan limit, Composio US$10/mo, Crosswalk US$10/mo, Browser Use Cloud with no weekly cap, MiniMax fallback)",
+      "capability": "Use included subscriptions and standing allowances under L4-09 (zero per-run caps, report/alert-only: Browser Use/Composio US$2 AMBER with auto top-up off, Railway 50/75/90% alert-only, MiniMax sole paid fallback)",
       "level": "allowed",
       "applies_to": [
         "all-agents"

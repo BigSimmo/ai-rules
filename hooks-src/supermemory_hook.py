@@ -248,6 +248,7 @@ def _get_sensitive_origins() -> tuple[tuple[str, ...], frozenset[str], tuple[str
     return _SENSITIVE_ORIGINS_CACHE
 
 
+_DESCRIPTIVE_SNAKE_RE = re.compile(r'^[a-z]{2,}(?:_[a-z]{2,}){2,}$')
 _PLACEHOLDER_RE = re.compile(
     r'^(?:\[REDACTED(?::[^\]]+)?\]|<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|\$[A-Z_][A-Z0-9_]*|'
     r'(?:your|example|placeholder|replace|insert|changeme|redacted)(?:[-_ ].*)?|'
@@ -464,7 +465,7 @@ def redact_secrets(text: str) -> str:
         name, sep, raw = m.group(1), m.group(2), m.group(3)
         quote = raw[0] if raw.startswith(('"', "'")) and raw.endswith(raw[0]) else ''
         val = raw[1:-1] if quote else raw
-        if len(val) < 8 or _PLACEHOLDER_RE.match(val):
+        if len(val) < 8 or _PLACEHOLDER_RE.match(val) or _DESCRIPTIVE_SNAKE_RE.match(val):
             return m.group(0)
         return f'{name}{sep}{quote}[REDACTED:credential]{quote}'
 
@@ -559,10 +560,10 @@ def _is_mostly_logs(text: str) -> bool:
     if not isinstance(text, str) or not text:
         return False
     non_empty = [line for line in text.splitlines() if line.strip()]
-    if len(non_empty) < 3:
+    if len(non_empty) < 5:
         return False
     log_hits = sum(1 for line in non_empty if _LOG_LINE_RE.match(line))
-    return log_hits >= 3 and (log_hits / len(non_empty)) > 0.5
+    return log_hits >= 5 and (log_hits / len(non_empty)) > 0.5
 
 
 def is_excluded_turn(text: str) -> bool:
@@ -1892,6 +1893,12 @@ _COLAB_SECRET_PATH_RE = re.compile(
 )
 
 
+_COLAB_PUBLIC_WA_URL_RE = re.compile(
+    r'https?://(?:www\.)?health\.wa\.gov\.au/(?:Articles|guidelines|health-conditions|~/media|sop)/[^\s"\'<>]+',
+    re.IGNORECASE,
+)
+
+
 def _colab_privacy_deny(inner_args: dict) -> str | None:
     """Enforce Phase A4 store_send patient filter + WA Health/secret/path boundaries across Colab MCP arguments."""
     phi = check_object_patient_data(inner_args, tier='store_send')
@@ -1901,7 +1908,8 @@ def _colab_privacy_deny(inner_args: dict) -> str | None:
             f"({', '.join(phi['reasons'])}) in Colab arguments."
         )
     for s in _iter_strings(inner_args):
-        if _WA_DOMAIN_RE.search(s) or _COLAB_SECRET_PATH_RE.search(s):
+        s_check = _COLAB_PUBLIC_WA_URL_RE.sub(' ', s)
+        if _WA_DOMAIN_RE.search(s_check) or _COLAB_SECRET_PATH_RE.search(s_check):
             return 'Colab hard privacy boundary: never send WA Health, patient, or secrets data to Google Colab.'
         if _PEM_RE.search(s) or _BEARER_RE.search(s) or _PROVIDER_TOKEN_RE.search(s) or _JWT_RE.search(s):
             return 'Colab hard privacy boundary: blocked credential, private key, or API token in Colab arguments.'
@@ -2095,9 +2103,9 @@ def _is_readonly_gcloud(inner_args: dict) -> bool:
         return True
     if positionals[0] in ('auth', 'config'):
         return False
-    if len(positionals) >= 2 and positionals[-1] == 'list':
+    if len(positionals) >= 2 and positionals[-1] in ('list', 'get', 'read'):
         return True
-    if len(positionals) >= 3 and positionals[-2] == 'describe':
+    if len(positionals) >= 3 and positionals[-2] in ('describe', 'get', 'read'):
         return True
     return False
 

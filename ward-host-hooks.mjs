@@ -178,7 +178,7 @@ function publicationRecords(command,depth=0,shell='bash') {
         else if(/^(?:-c.|--(?:namespace|config-env|exec-path)=)/.test(tokens[i])){alternateRepository=true;i++;}
         else i++;
       }
-      if(tokens[i]==='push')records.push({kind:'git',directory,qualificationInvalid:alternateRepository||directories!==1});
+      if(tokens[i]==='push' && !tokens.slice(i+1).some(a=>/^(?:--dry-run|-n|--help|-h)$/i.test(a)))records.push({kind:'git',directory,qualificationInvalid:alternateRepository||directories!==1});
       if(['fetch','pull','clone','ls-remote'].includes(tokens[i]) ||
          (tokens[i]==='remote'&&tokens[i+1]==='update') ||
          (tokens[i]==='submodule'&&tokens.slice(i+1).includes('update'))) {

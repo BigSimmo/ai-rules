@@ -73,6 +73,7 @@ function stmtRefused(stmt, pid, depth) {
   if (p === 'schtasks' && /\/end\b/.test(text) && /hermes_gateway/.test(text)) return true;
   if ((p === 'stop-scheduledtask' || p === 'disable-scheduledtask' || p === 'unregister-scheduledtask') && /hermes_gateway/.test(text)) return true;
   if (pid && (p === 'stop-process' || p === 'kill' || p === 'taskkill' || p === 'spps') && args.some(a => a.replace(/^\/?pid[:=]?/i, '') === pid)) return true;
+  if (/(?:win32_process|get-ciminstance|get-wmiobject|invoke-cimmethod|invoke-wmimethod|wmic\b)/i.test(stmt) && /\bhermes(?:\.exe)?\b/i.test(stmt) && /\bterminate\b/i.test(stmt)) return true;
   return false;
 }
 
