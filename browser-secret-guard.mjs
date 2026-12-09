@@ -377,7 +377,7 @@ function stripSearchPatternOnly(stmt) {
       continue;
     }
     if (i === 0) { out.push(t); continue; }
-    if (/^-(?:e|f|regexp|pattern)$/i.test(t) || /^--(?:regexp|pattern)$/i.test(t)) {
+    if (/^-(?:e|regexp|pattern)$/i.test(t) || /^--(?:regexp|pattern)$/i.test(t)) {
       out.push(t);
       if (i + 1 < tokens.length) { out.push('PATTERN'); i++; blanked = true; }
       continue;
@@ -387,11 +387,15 @@ function stripSearchPatternOnly(stmt) {
       blanked = true;
       continue;
     }
-    if (t.startsWith('-') && !blanked) {
-      out.push(t);
-      if (/^-(?:[ABCDmg]|max-count|after-context|before-context|context|glob|type|t)$/i.test(t) && i + 1 < tokens.length) {
-        out.push(tokens[++i]);
+    if (/^["']?-/.test(t)) {
+      if (/^-(?:[ABCDmgt]|max-count|after-context|before-context|context|glob|type)$/i.test(t)) {
+        if (i + 1 >= tokens.length) return stmt;
+        out.push(t, tokens[++i]);
+        continue;
       }
+      // Unknown switches and file-taking search modes keep every operand visible.
+      if (!/^(?:-[EFGPHIhiIlLnNqRrSsuvwxoc]+|--(?:fixed-strings|ignore-case|line-number|recursive|quiet|hidden|no-ignore)|-SimpleMatch)$/i.test(t)) return stmt;
+      out.push(t);
       continue;
     }
     if (!blanked) {

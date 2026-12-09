@@ -686,6 +686,9 @@ export function pushesMainOrForces(command) {
   }
   return candidates.some(c => pushesMainOrForcesText(c) || nestedPushesMainOrForces(c, 0));
 }
+// Parallel lexical path: exemptions must be unambiguous across shell wrappers.
+const isUnambiguousDryPush=args=>['--dry-run','-n'].includes(args[0])&&
+  args.slice(1).every(a=>/^[A-Za-z0-9_./:@+][A-Za-z0-9_./:@+=-]*$/.test(a));
 const forcedOrMain=args=>args.some(a=>/^(-f|--force|--force-with-lease(=.*)?|--force-if-includes)$/i.test(a)||/^\+/.test(a))||
   args.some(a=>/^(?:\S+:)?(?:refs\/heads\/)?(main|master)$/i.test(a));
 // Token-level pass for pushes the line regex cannot see: inside bash -c "...", sh -c, pwsh -Command,
@@ -698,7 +701,7 @@ function nestedPushesMainOrForces(command,depth) {
     const program=path.win32.basename(path.posix.basename(tokens[i]||'')).toLowerCase().replace(/\.exe$/,'');
     if(program==='git') {
       let j=i+1;while(tokens[j]?.startsWith('-')){j+=['-C','-c','--git-dir','--work-tree','--namespace'].includes(tokens[j])?2:1;}
-      if(tokens[j]==='push'&&!tokens.slice(j+1).some(a=>a==='--dry-run'||a==='-n')&&forcedOrMain(tokens.slice(j+1)))return true;
+      if(tokens[j]==='push'&&!isUnambiguousDryPush(tokens.slice(j+1))&&forcedOrMain(tokens.slice(j+1)))return true;
     }
     if(['bash','sh','zsh','powershell','pwsh','cmd'].includes(program)) {
       const at=tokens.findIndex((t,k)=>k>i&&['-c','-command','/c','/k'].includes(t.toLowerCase()));
@@ -711,7 +714,7 @@ function pushesMainOrForcesText(command) {
   const re=/(?:^|[;&|\n(]|\$\()\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:&\s*)?["']?[^\s"';&|]*?git(?:\.exe)?["']?(?:\s+(?:-C|-c)\s+(?:"[^"]*"|'[^']*'|\S+))*\s+push\b([^;&|\n`]*)/gi;
   for(const m of String(command||'').matchAll(re)) {
     const args=m[1].trim().split(/\s+/).filter(Boolean);
-    if(args.some(a=>a==='--dry-run'||a==='-n'))continue;
+    if(isUnambiguousDryPush(args))continue;
     if(args.some(a=>/^(-f|--force|--force-with-lease(=.*)?|--force-if-includes)$/i.test(a)||/^\+/.test(a)))return true;
     if(args.some(a=>/^(?:\S+:)?(?:refs\/heads\/)?(main|master)$/i.test(a)))return true;
   }

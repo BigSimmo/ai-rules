@@ -71,20 +71,20 @@ _PROTECTED_TARGET_RE = re.compile(
     r"|global-rules\.md\b|BasicMemory\b|\.claude[/\\]projects[/\\][^/\\\s]+[/\\]memory\b)",
     re.I,
 )
-_ENV_TEMPLATE_SUFFIX = r"(?!\.(?:example|sample|template|schema|defaults|dist|md|txt)\b)"
+_ENV_TEMPLATE_SUFFIX = r"(?!\.(?:example|sample|template|schema|defaults|dist|md|txt)(?=$|[\s\"'|;&>]))"
 _SECRET_PRINT_CMD_RE = re.compile(
     r"(?:\bprintenv\b"
     r"|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]\"']|\b[A-Za-z0-9_]*)"
     r"|\b(?:Get-Item|gi)(?:\s+-[A-Za-z]+)*\s+Env:[\\\/]?[A-Za-z0-9_]+"
     r"|\bop\s+read\b"
-    r"|\b(?:cat|Get-Content|gc|type|head|tail|more|less)\s+(?:[^\n;&|]*?[/\\])?\.env" + _ENV_TEMPLATE_SUFFIX + r"(?:\.[A-Za-z0-9_-]+)?(?=$|[\s\"'|;&>])"
+    r"|\b(?:cat|Get-Content|gc|type|head|tail|more|less)(?=[ \t])[^\n;&|]*?(?<=[ \t/\\'\"])\.env" + _ENV_TEMPLATE_SUFFIX + r"(?:\.[A-Za-z0-9_-]+)*(?=$|[\s\"'|;&>])"
     r"|\b(?:Get-Content|gc|cat)\s+Env:[\\\/]?[A-Za-z0-9_]+"
     r"|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\))",
     re.I,
 )
 _ENV_PRINT_NON_ITEM_RE = re.compile(
     r"\b(?:printenv|op\s+read)\b"
-    r"|\b(?:cat|Get-Content|gc|type|head|tail|more|less)\s+(?:[^\n;&|]*?[/\\])?\.env" + _ENV_TEMPLATE_SUFFIX + r"(?:\.[A-Za-z0-9_-]+)?(?=$|[\s\"'|;&>])"
+    r"|\b(?:cat|Get-Content|gc|type|head|tail|more|less)(?=[ \t])[^\n;&|]*?(?<=[ \t/\\'\"])\.env" + _ENV_TEMPLATE_SUFFIX + r"(?:\.[A-Za-z0-9_-]+)*(?=$|[\s\"'|;&>])"
     r"|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]\"'])"
     r"|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\)",
     re.I,
@@ -455,7 +455,8 @@ def _stmt_is_prose(stmt: str) -> bool:
 
 
 def _stmt_is_git_push_dry_run(stmt: str) -> bool:
-    return bool(re.search(r"\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:--dry-run|-n)\b)", stmt, re.I))
+    # Only exempt the simple syntax this guard can prove non-mutating.
+    return bool(re.fullmatch(r"[ \t]*git(?:\.exe)?[ \t]+push[ \t]+(?:--dry-run|-n)(?:[ \t]+[A-Za-z0-9_./:@+][A-Za-z0-9_./:@+=-]*)*[ \t]*", stmt, re.I))
 
 
 def _blank_search_statement_pattern(cmd: str) -> str:
