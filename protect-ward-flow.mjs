@@ -1359,7 +1359,15 @@ const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/co
   '.grok/hooks/supermemory.json', '.grok/hooks/supermemory_hook.py', '.openclaw-windows-browser/openclaw.json',
   'AppData/Local/hermes/config.yaml', 'AppData/Local/hermes/healthwa/PERMISSIONS.md', 'AppData/Local/hermes/hermes-agent/tools/file_tools_write_guards.py'];
 // Distinctive guard file names, recognised in a shell command even without a folder.
-const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|agentvault-mcp\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|global-rules\.md|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
+const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|agentvault-mcp\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
+const GLOBAL_RULES_NAME = /(?:^|[\\/\s"'=(])global-rules\.md(?=$|[\s"';)|&])/i;
+function isWorktreeGlobalRules(abs) {
+  if (!abs || typeof abs !== 'string') return false;
+  const norm = abs.replaceAll('\\', '/');
+  if (isGuardPath(norm)) return false;
+  return /^[A-Za-z]:\/Worktrees\/[^/]+\/(?:.*\/)?global-rules\.md$/i.test(norm) ||
+    /^[A-Za-z]:\/Users\/[^/]+\/\.(?:claude|codex)\/worktrees\/[^/]+\/(?:.*\/)?global-rules\.md$/i.test(norm);
+}
 let guardSetCache;
 export function guardPaths() {
   if (guardSetCache) return guardSetCache;
@@ -1443,7 +1451,6 @@ function readOnlyStream(program, args) {
 }
 function writeTargets(stmt, shell) {
   const targets = [];
-  for (const m of stmt.matchAll(/>>?\s*("[^"]+"|'[^']+'|[^\s;&|]+)/g)) targets.push(m[1].replace(/^["']|["']$/g, ''));
   for (const tokens of segments(stmt, shell)) {
     const at = programOf(tokens);
     if (!at) continue;
@@ -1479,13 +1486,81 @@ export function guardShellDecision(command, shell, cwd) {
     const data = stripDataHeredocs(command, shell);
     command = data.executable ? `${data.text}\n${data.executable}` : data.text;
   }
-  for (const stmt of statements(command, shell)) {
+  const body = statements(command, shell);
+  // Statement splitting is not a shell parser. Only grant a relative-path
+  // exception for flat syntax with no earlier shell-side directory changes.
+  const flat = !/[(){}\r\n`$]/.test(command.trim().replace(/"[^"\\\r\n`$]*"|'[^'\r\n]*'/g, '""'));
+  let effectiveCwd = cwd;
+  let provenRedirectCwd = flat ? cwd : null;
+  for (const stmt of body) {
     if (TRIPWIRE_CONTROL.test(stmt)) return 'the tripwire baseline or pause (guard-tripwire.ps1 -Accept, -Init or -PauseHours)';
-    const cleaned = stmt.replace(HARMLESS_REDIRECT, ' ');
-    for (const t of writeTargets(cleaned, shell)) {
+    const shellCwd = effectiveCwd;
+    let stmtCwd = shellCwd;
+    const redirects = [];
+    // The parent shell opens redirections before running the command.
+    const cleaned = stmt.replace(HARMLESS_REDIRECT, ' ').replace(
+      /"(?:\\.|[^"\\])*"|'[^']*'|\d*>>?\s*("[^"]+"|'[^']+'|[^\s;&|<>]+)/g,
+      (text, target) => {
+        if (target === undefined) return text;
+        redirects.push([target.replace(/^["']|["']$/g, ''), provenRedirectCwd]);
+        return ' ';
+      },
+    );
+    for (const tokens of segments(cleaned, shell)) {
+      const at = programOf(tokens);
+      if (!at) continue;
+      if (CD.has(at.program)) {
+        const target = at.args.find(a => !a.startsWith('-'));
+        if (target) effectiveCwd = absolutePath(target, effectiveCwd);
+        else if (at.args.includes('-')) effectiveCwd = null;
+        else effectiveCwd = HOME_FWD();
+        stmtCwd = effectiveCwd;
+      } else if (at.program === 'git') {
+        for (let k = 0; k < at.args.length; k++) {
+          const a = at.args[k];
+          if (!a.startsWith('-')) break;
+          if (a === '-C') { stmtCwd = absolutePath(at.args[k + 1] ?? '', stmtCwd); k++; }
+          else if (a.startsWith('-C') && a.length > 2) stmtCwd = absolutePath(a.slice(2), stmtCwd);
+          else if (['-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--exec-path'].includes(a)) k++;
+        }
+      }
+    }
+    // Keep the prior conservative scan for redirects in nested command text.
+    // Their relative paths are not provably in the outer shell's worktree.
+    for (const m of cleaned.matchAll(/>>?\s*("[^"]+"|'[^']+'|[^\s;&|]+)/g)) {
+      const target = m[1].replace(/^["']|["']$/g, '');
+      redirects.push([target, shellCwd], [target, null]);
+    }
+    const chdirCalls = [...cleaned.matchAll(/(?:os\.chdir|process\.chdir)\s*\(\s*(?:(['"])([^'"]+)\1\s*\))?/gi)];
+    const commandCwds = [stmtCwd, ...chdirCalls.map(m => absolutePath(m[2], stmtCwd))];
+    if (chdirCalls.length > 1) commandCwds.push(null); // Relative changes can chain inside the child.
+    // Later statements retain a proven shell cwd only after simple child invocations.
+    if (!/^(?:python(?:\d+(?:\.\d+)?)?\s+-c|node(?:js)?\s+-e)\s+(?:"[^"\\`$]*"|'[^']*')\s*$/i.test(stmt.trim())) provenRedirectCwd = null;
+    for (const [t, targetCwd] of [
+      ...redirects,
+      ...writeTargets(cleaned, shell).flatMap(t => commandCwds.map(base => [t, base])),
+    ]) {
       if (GUARD_NAMES.test(` ${t}`)) return t;
+      if (GLOBAL_RULES_NAME.test(` ${t}`)) {
+        const embedded = (t.match(EMBEDDED_PATH) ?? []).filter(p => GLOBAL_RULES_NAME.test(` ${p}`));
+        if (embedded.length) {
+          for (const p of embedded) {
+            const abs = absolutePath(p, targetCwd);
+            if (!abs || isGuardPath(abs) || !isWorktreeGlobalRules(abs)) return abs || p;
+          }
+          continue;
+        }
+        if (/[\\/]/.test(t) && !/[()'"]/.test(t)) {
+          const abs = absolutePath(t, targetCwd);
+          if (!abs || isGuardPath(abs) || !isWorktreeGlobalRules(abs)) return abs || t;
+          continue;
+        }
+        const abs = absolutePath('global-rules.md', targetCwd);
+        if (!abs || isGuardPath(abs) || !isWorktreeGlobalRules(abs)) return abs || t;
+        continue;
+      }
       if (!/[\\/.]/.test(t)) continue;
-      const abs = absolutePath(t, cwd);
+      const abs = absolutePath(t, targetCwd);
       if (abs && isGuardPath(abs)) return abs;
     }
   }

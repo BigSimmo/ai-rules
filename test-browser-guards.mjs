@@ -63,12 +63,19 @@ function check(label, fn) {
 }
 
 function runNode(script, args, payload, { headless = false, env = {} } = {}) {
-  return spawnSync(NODE, [script, ...args], {
+  const r = spawnSync(NODE, [script, ...args], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
     env: { ...process.env, HERMES_HEADLESS_NO_ASK: headless ? "1" : "0", SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logPath, ...env },
     windowsHide: true,
   });
+  // Antigravity fails OPEN on a non-zero hook exit, so the adapter denies there with stdout decision:deny + exit 0
+  // (9 Dec 2026). Treat that as the deny status 2 other hosts use; rawStatus keeps the real exit code.
+  if (args && args[0] === 'antigravity') {
+    r.rawStatus = r.status;
+    if (r.status === 0 && /"decision"\s*:\s*"deny"/.test(r.stdout || '')) r.status = 2;
+  }
+  return r;
 }
 
 function runPy(script, args, payload, { headless = false } = {}) {

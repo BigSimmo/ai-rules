@@ -50,6 +50,7 @@ function git(dir, args) {
 }
 const identityCache = new Map();
 const headCache = new Map();
+const dirRepoCache = new Map();
 function githubRepository(value,remote=false) {
   if(typeof value!=='string')return null;
   if(remote&&!/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)/i.test(value))return null;
@@ -240,10 +241,12 @@ function publicationRecords(command,depth=0,shell='bash') {
         // A PR URL can override a --repo selector. Reject conflicting or unparseable URLs.
         const urlTargets=positionals.filter(value=>/^https?:\/\//i.test(value)).map(value=>/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/[0-9]+(?:[/?#].*)?$/i.exec(value)?.[1]??null);
         const explicitRepos=[...selectors.map(value=>githubRepository(value,false)),...urlTargets.map(value=>githubRepository(value,false)),...(apiMergeMatch?[githubRepository(apiMergeMatch[1],false)]:[])].filter(Boolean);
+        const invalidSelector=selectors.some(value=>!githubRepository(value,false));
+        const invalidUrlTarget=urlTargets.some(value=>!value);
         const wardTarget=arguments_.some(value=>/^(?:\/)?repos\/BigSimmo\/Ward-Flow(?:\/|$)/i.test(value)||githubRepository(value,true)?.toLowerCase()==='bigsimmo/ward-flow');
         const prRef=isApiMerge?(apiMergeMatch?.[2]??null):(pr>=0&&operation==='merge'&&positionals.length===1?positionals[0]:null);
         const tooManyPositionals=pr>=0&&operation==='merge'&&positionals.length>1;
-        records.push({kind:'github',operation:isApiMerge?'merge':(pr>=0?operation:subcommand),...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,explicitRepos,prRef,tooManyPositionals,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
+        records.push({kind:'github',operation:isApiMerge?'merge':(pr>=0?operation:subcommand),...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,explicitRepos,positionals,prRef,tooManyPositionals,invalidSelector,invalidUrlTarget,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
       }
     }
     if(['bash','sh','powershell','pwsh','cmd'].includes(program)) {
@@ -314,12 +317,47 @@ function inspectableCommands(input){
   const list=Array.isArray(input.commandVariants)&&input.commandVariants.length?input.commandVariants:(typeof input.command==='string'?[input.command]:[]);
   return list.filter(s=>typeof s==='string'&&s.length<=64_000);
 }
-const PROTECTED_MERGE_REPOS = new Set([
+const AI_RULES_REPO = 'bigsimmo/ai-rules';
+const HARD_PROTECTED_MERGE_REPOS = new Set([
   'bigsimmo/ward-flow',
   'bigsimmo/database',
   'bigsimmo/psychsift',
-  'bigsimmo/ai-rules',
 ]);
+const PROTECTED_MERGE_REPOS = new Set([
+  ...HARD_PROTECTED_MERGE_REPOS,
+  AI_RULES_REPO,
+]);
+// Canonical hard-line guard filenames & paths (matches check-rules-approval.py + host hooks/workflows).
+const HARD_LINE_GUARDS = new Set([
+  'protect-ward-flow.mjs', 'run-ward-shell-hook.mjs', 'ward-host-hooks.mjs',
+  'shared-guard-adapter.mjs', 'mail-guard.mjs', 'hermes-mail-guard-adapter.mjs',
+  'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs',
+  'agentvault-mcp.mjs', 'guard-gmail-send.py', 'supermemory_hook.py',
+  'supermemory.json', 'precompact-capsule.mjs', 'paperclip-router.mjs',
+  'hardstops.mjs', 'hardstops.py', 'patient-filter.mjs', 'patient_filter.py',
+  'ward-boundary.mjs', 'ward-provider-read-adapter.mjs', 'file_tools_write_guards.py',
+  'guard-tripwire.ps1', 'guards.json', 'sensitive-patterns.json', 'permissions.md',
+  'estop.mjs', 'emergency_stop_holds.py', 'stop-all-agents.ps1',
+  'set-yolomode.ps1', 'yolo-mode.json',
+  'pre-commit', 'pre-push', 'check-rules-approval.py', 'rules-approval-signers',
+  'rules-approval.yml', 'rules-approval-review-notify.yml', 'codeowners',
+]);
+const HARD_LINE_GUARD_PATHS = new Set([
+  '.gemini/settings.json',
+  '.gemini/config/hooks.json',
+  '.codex/browser/config.toml',
+  '.codex/hooks.json',
+  '.claude/settings.json',
+  '.github/codeowners',
+]);
+export function isAiRulesGuardFile(filePath) {
+  if (typeof filePath !== 'string') return true;
+  const norm = filePath.trim().replaceAll('\\', '/').replace(/^\.\//, '').toLowerCase();
+  if (!norm) return true;
+  if (HARD_LINE_GUARD_PATHS.has(norm)) return true;
+  if (norm.startsWith('.github/workflows/') || norm.startsWith('hooks-src/')) return true;
+  return HARD_LINE_GUARDS.has(path.posix.basename(norm));
+}
 const OPTION_1A_OWNER_GATE_PATTERNS = [
   /(?:^|\/)supabase\/migrations\/.*\.sql$/i,
   /^hooks-src\//i,
@@ -337,28 +375,60 @@ export function normalizeChangedRepoPath(filePath) {
   return String(filePath ?? '').replace(/\\/g, '/').trim().replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
 }
 export function isOption1AOwnerGatedPath(filePath) {
+  if (typeof filePath !== 'string') return true;
   const norm = normalizeChangedRepoPath(filePath);
   if (!norm) return true;
-  return OPTION_1A_OWNER_GATE_PATTERNS.some(re => re.test(norm));
+  return isAiRulesGuardFile(norm) || OPTION_1A_OWNER_GATE_PATTERNS.some(re => re.test(norm));
 }
 function evaluateChangedFileList(files) {
   if (!Array.isArray(files) || files.length === 0) {
     return { verified: false, reason: 'changed files could not be verified or list is empty', gated: [] };
   }
-  const normalized = files.map(normalizeChangedRepoPath);
-  if (normalized.some(f => !f)) {
-    return { verified: false, reason: 'invalid empty file path in PR diff', gated: [] };
+  const normalized = [];
+  for (const file of files) {
+    if (typeof file !== 'string') return { verified: false, reason: 'invalid non-string file path in PR diff', gated: [] };
+    const norm = normalizeChangedRepoPath(file);
+    if (!norm) return { verified: false, reason: 'invalid empty file path in PR diff', gated: [] };
+    normalized.push(norm);
   }
   return { verified: true, files: normalized, gated: normalized.filter(isOption1AOwnerGatedPath) };
+}
+function dirRepoSet(dir, identity) {
+  if (!dir || typeof dir !== 'string') return { repos: new Set(), ward: false };
+  if (identity === wardIdentity && dirRepoCache.has(dir)) return dirRepoCache.get(dir);
+  const repos = new Set();
+  const id = identity(dir);
+  if (typeof id?.repository === 'string') repos.add(id.repository.toLowerCase());
+  if (identity === wardIdentity && id?.known && existsSync(dir)) {
+    for (const remote of ['origin', 'upstream']) {
+      const urls = [
+        ...git(dir, ['remote', 'get-url', '--all', remote]).split(/\r?\n/),
+        ...git(dir, ['remote', 'get-url', '--push', '--all', remote]).split(/\r?\n/),
+      ].filter(Boolean);
+      for (const url of urls) {
+        const repo = githubRepository(url, true)?.toLowerCase();
+        if (repo) repos.add(repo);
+      }
+    }
+  }
+  const res = { repos, ward: Boolean(id?.ward) };
+  if (identity === wardIdentity) dirRepoCache.set(dir, res);
+  return res;
+}
+function dirProtectedRepo(dir, identity, repoSet = PROTECTED_MERGE_REPOS) {
+  const { repos, ward } = dirRepoSet(dir, identity);
+  if (ward) return true;
+  for (const repo of repos) if (repoSet.has(repo)) return true;
+  return false;
 }
 function verifyOption1APrChangedFiles(record, workDir, { identity, environment, inlineGhRepo, envGhRepo, prChangedFiles, aiRulesChangedFiles }) {
   const injected = prChangedFiles !== undefined ? prChangedFiles : aiRulesChangedFiles;
   if (injected !== undefined) {
-    const resolved = typeof injected === 'function' ? injected({ record, cwd: workDir }) : injected;
+    const resolved = typeof injected === 'function' ? injected(record, { cwd: workDir, prRef: record.prRef, dir: workDir }) : injected;
     return evaluateChangedFileList(resolved);
   }
-  if (record.tooManyPositionals) {
-    return { verified: false, reason: 'ambiguous PR target arguments', gated: [] };
+  if (record.invalidSelector || record.invalidUrlTarget || record.tooManyPositionals) {
+    return { verified: false, reason: 'ambiguous or invalid PR target arguments', gated: [] };
   }
   const repoCandidates = [
     ...(record.explicitRepos ?? []),
@@ -371,11 +441,15 @@ function verifyOption1APrChangedFiles(record, workDir, { identity, environment, 
   }
   const repoArg = uniqueRepos[0] || null;
   const prRef = record.prRef || null;
+  // An externally scoped implicit `gh pr merge` (GH_REPO set without PR number) cannot be verified safely.
+  if (prRef === null && (envGhRepo || inlineGhRepo) && !(record.explicitRepos?.length)) {
+    return { verified: false, reason: 'externally scoped implicit merge cannot be verified', gated: [] };
+  }
   const validWorkDir = Boolean(workDir && existsSync(workDir));
 
-  // 1. Prefer live `gh pr view <ref> --json files,state` when an explicit repo or valid local checkout exists.
+  // 1. Prefer live `gh pr view <ref> --json changedFiles,files,state,url` when an explicit repo or valid local checkout exists.
   if ((prRef && repoArg) || validWorkDir) {
-    const ghArgs = ['pr', 'view', ...(prRef ? [prRef] : []), ...(repoArg ? ['-R', repoArg] : []), '--json', 'files,state'];
+    const ghArgs = ['pr', 'view', ...(prRef ? [prRef] : []), ...(repoArg ? ['--repo', repoArg] : []), '--json', 'changedFiles,files,state,url'];
     try {
       const raw = execFileSync('gh', ghArgs, {
         cwd: validWorkDir ? workDir : undefined,
@@ -389,13 +463,27 @@ function verifyOption1APrChangedFiles(record, workDir, { identity, environment, 
       if (parsed?.state !== 'OPEN') {
         return { verified: false, reason: `PR state is ${parsed?.state || 'unknown'}, not OPEN`, gated: [] };
       }
-      const files = Array.isArray(parsed.files)
-        ? parsed.files.map(f => (typeof f === 'string' ? f : f?.path)).filter(Boolean)
-        : [];
+      if (repoArg && typeof parsed.url === 'string') {
+        const expectedPrefix = `https://github.com/${repoArg}/pull/`;
+        if (!parsed.url.toLowerCase().startsWith(expectedPrefix)) {
+          return { verified: false, reason: 'PR URL does not match target repository', gated: [] };
+        }
+      }
+      if (typeof parsed.url === 'string' && !/^https:\/\/github\.com\/BigSimmo\/[^/]+\/pull\/[1-9]\d*$/i.test(parsed.url)) {
+        return { verified: false, reason: 'PR URL is outside BigSimmo repositories', gated: [] };
+      }
+      const rawFiles = Array.isArray(parsed.files) ? parsed.files : [];
+      if (typeof parsed.changedFiles === 'number' && rawFiles.length !== parsed.changedFiles && rawFiles.length < 100) {
+        return { verified: false, reason: 'incomplete PR changedFiles listing', gated: [] };
+      }
+      if (rawFiles.some(f => typeof f === 'object' && f !== null && f.changeType && !['ADDED', 'MODIFIED', 'DELETED'].includes(f.changeType))) {
+        return { verified: false, reason: 'PR contains renamed/unclassified file changes requiring explicit review', gated: [] };
+      }
+      const files = rawFiles.map(f => (typeof f === 'string' ? f : f?.path)).filter(Boolean);
       if (files.length >= 100) {
         if (repoArg && prRef && /^[0-9]+$/.test(prRef)) {
           try {
-            const pagRaw = execFileSync('gh', ['api', '--paginate', `repos/${repoArg}/pulls/${prRef}/files`, '--jq', '.[].filename'], {
+            const pagRaw = execFileSync('gh', ['api', '--paginate', `repos/${repoArg}/pulls/${prRef}/files`, '--jq', '.[] | [.filename, .previous_filename // ""] | @tsv'], {
               cwd: validWorkDir ? workDir : undefined,
               encoding: 'utf8',
               stdio: ['ignore', 'pipe', 'ignore'],
@@ -403,7 +491,8 @@ function verifyOption1APrChangedFiles(record, workDir, { identity, environment, 
               maxBuffer: 1_024_000,
               env: { ...process.env, ...environment },
             }).trim();
-            return evaluateChangedFileList(pagRaw ? pagRaw.split(/\r?\n/).filter(Boolean) : []);
+            const allPaths = pagRaw ? pagRaw.split(/\r?\n/).flatMap(line => line.split('\t')).filter(Boolean) : [];
+            return evaluateChangedFileList(allPaths);
           } catch {
             return { verified: false, reason: 'PR has >=100 files and full file list could not be paginated', gated: [] };
           }
@@ -412,8 +501,6 @@ function verifyOption1APrChangedFiles(record, workDir, { identity, environment, 
       }
       return evaluateChangedFileList(files);
     } catch (err) {
-      // If gh returned an unexpected JSON/non-open error above it already returned;
-      // execution failure (offline/auth/not found) falls through to safe local git diff check below.
       void err;
     }
   }
@@ -459,25 +546,6 @@ function verifyOption1APrChangedFiles(record, workDir, { identity, environment, 
   }
 
   return { verified: false, reason: 'changed files could not be verified', gated: [] };
-}
-function dirProtectedRepo(dir, identity) {
-  if (!dir || typeof dir !== 'string') return false;
-  const id = identity(dir);
-  if (id?.ward) return true;
-  if (typeof id?.repository === 'string' && PROTECTED_MERGE_REPOS.has(id.repository.toLowerCase())) return true;
-  if (identity === wardIdentity && existsSync(dir)) {
-    for (const remote of ['origin', 'upstream']) {
-      const urls = [
-        ...git(dir, ['remote', 'get-url', '--all', remote]).split(/\r?\n/),
-        ...git(dir, ['remote', 'get-url', '--push', '--all', remote]).split(/\r?\n/),
-      ].filter(Boolean);
-      for (const url of urls) {
-        const repo = githubRepository(url, true)?.toLowerCase();
-        if (repo && PROTECTED_MERGE_REPOS.has(repo)) return true;
-      }
-    }
-  }
-  return false;
 }
 export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIdentity,environment=process.env,permitsRailway=()=>false,permitsSupabase=()=>false,permitsProviderRead=()=>false,overrideMode='allow',prChangedFiles,aiRulesChangedFiles}={}) {
   if(!payload)return null;const input=boundaryInput(payload,host);if(!input)return null;
@@ -559,6 +627,7 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
         ||(record.repository&&repoIsProtected(record.repository))
       );
     const dirProtected=dirs.some(d=>dirProtectedRepo(d,identity));
+    const dirHardProtected=dirProtected&&dirs.some(d=>dirProtectedRepo(d,identity,HARD_PROTECTED_MERGE_REPOS));
     const confirmedNonProtectedTarget=!dirProtected&&!explicitMergeProtected&&merges.every(record=>
       (record.explicitRepos?.length??0)>0
       ||Boolean(record.repository)
@@ -569,7 +638,7 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
         return Boolean(id?.known&&!id.ward&&id.repository&&!PROTECTED_MERGE_REPOS.has(id.repository.toLowerCase()));
       })
     );
-    const protectedMerge=dirProtected
+    let protectedMerge=dirProtected
       ||explicitMergeProtected
       ||(!confirmedNonProtectedTarget&&sources.some(src=>WARD_TEXT.test(src)));
     const asserted=sources.some(src=>PUBLICATION_ASSERTION.test(src))||(input.shellKinds.every(kind=>kind==='powershell')&&sources.some(src=>POWERSHELL_PUBLICATION_ASSERTION.test(src)));
