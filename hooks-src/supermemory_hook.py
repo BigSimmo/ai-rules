@@ -1560,7 +1560,11 @@ def _handle_stop_grok(payload: dict) -> dict:
     eligible_generation, _, eligible_hash = eligible_marker.partition(':')
     eligible_after_optout = eligible_hash if eligible_generation == exclusion_marker else ''
     prompt_excluded = awaiting_attribution and not eligible_after_optout
-    saw_ambiguous_reply = False
+    # Stop's fallback has no user-turn identifier. Once an opt-out is observed,
+    # only transcript-associated assistant entries can establish reply ownership.
+    transcript_required_for_reply = bool(
+        exclusion_marker or excluded_user_turn or state.get('grokRequireTranscriptReply')
+    )
     has_user_in_transcript = False
     has_new_user_in_batch = False
     latest_new_transcript_user_excluded = False
@@ -1596,6 +1600,7 @@ def _handle_stop_grok(payload: dict) -> dict:
             if role == 'user':
                 has_user_in_transcript = True
                 excluded_user_turn = _has_direct_optout(strip_private(_strip_wrappers(raw_text)))
+                transcript_required_for_reply |= excluded_user_turn
             if idx <= last_line:
                 continue
             max_seen_line = max(max_seen_line, idx)
@@ -1620,8 +1625,6 @@ def _handle_stop_grok(payload: dict) -> dict:
                     and not excluded_user_turn and sha16(clean_text(raw_text)) == eligible_after_optout):
                 awaiting_attribution = False
             if role == 'assistant' and (excluded_user_turn or prompt_excluded or awaiting_attribution):
-                if awaiting_attribution and not prompt_excluded:
-                    saw_ambiguous_reply = True
                 continue
             if _is_automated_probe(visible):
                 pop_slot(sid, 'pending_user', state_dir, consume=not dry_run)
@@ -1650,17 +1653,16 @@ def _handle_stop_grok(payload: dict) -> dict:
     if _is_automated_probe(pending_user):
         log_event('Stop', sid, payload, status='skipped_automated_probe')
         return {}
-    # A fresh eligible prompt slot can supersede the last captured transcript turn
-    # for this Stop's fallback only. Preserve transcript privacy context until that
-    # transcript actually contains a later user entry.
+    # An eligible pending prompt can supersede the prior exclusion for user
+    # capture, without attributing the separately supplied assistant fallback.
     fresh_eligible_prompt = bool(
         pending_user and not _is_phi_or_optout(pending_user) and not _is_mostly_logs(pending_user)
     )
-    fallback_excluded = (
+    pending_user_excluded = (
         prompt_excluded or latest_new_transcript_user_excluded
         or (excluded_user_turn and not fresh_eligible_prompt)
     )
-    if not has_new_user_in_batch and pending_user and not fallback_excluded:
+    if not has_new_user_in_batch and pending_user and not pending_user_excluded:
         uh = sha16(pending_user)
         if uh != state.get('lastUserHash') and not _is_phi_or_optout(pending_user) and not _is_mostly_logs(pending_user):
             captured_turns.insert(0, f'[user]\n{pending_user}')
@@ -1679,7 +1681,7 @@ def _handle_stop_grok(payload: dict) -> dict:
             log_event('Stop', sid, payload, status='skipped_automated_probe')
             return {}
         cleaned_fb = clean_text(fallback_msg)
-        if (not fallback_excluded and not saw_ambiguous_reply and cleaned_fb
+        if (not pending_user_excluded and not transcript_required_for_reply and cleaned_fb
                 and not _is_mostly_logs(visible_fb) and not _is_phi_or_optout(cleaned_fb)):
             fb_hash = sha16(cleaned_fb)
             if fb_hash != new_assistant_hash and fb_hash != state.get('lastAssistantHash'):
@@ -1693,6 +1695,8 @@ def _handle_stop_grok(payload: dict) -> dict:
         ):
             state['lastCapturedLine'] = max_seen_line
             state['lastGrokExplicitOptOut'] = excluded_user_turn
+            if transcript_required_for_reply:
+                state['grokRequireTranscriptReply'] = True
             if t_size is not None:
                 state['lastTranscriptSize'] = t_size
                 state['lastTranscriptMtimeNs'] = t_mtime_ns
@@ -1743,6 +1747,8 @@ def _handle_stop_grok(payload: dict) -> dict:
     if isinstance(res, dict) and isinstance(res.get('id'), str) and res.get('id') and res.get('status') in valid_statuses:
         state['lastCapturedLine'] = max_seen_line
         state['lastGrokExplicitOptOut'] = excluded_user_turn
+        if transcript_required_for_reply:
+            state['grokRequireTranscriptReply'] = True
         if eligible_after_optout and not awaiting_attribution:
             # A newer prompt may have opted out while the provider call was in flight.
             # Recording this exact generation cannot release the newer quarantine.

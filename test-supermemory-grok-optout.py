@@ -75,6 +75,34 @@ def run_ordered_hooks(case):
                     transcript.unlink()
                 prompt(ordinary)
                 stop(public_reply['content'])
+                assert any(ordinary['content'] in doc for doc in saved)
+                assert not any(public_reply['content'] in doc for doc in saved)
+                write([private,ordinary,public_reply])
+                stop()
+                assert any(public_reply['content'] in doc for doc in saved)
+            elif case=='late_fallback_without_transcript':
+                prompt(private)
+                prompt(ordinary)
+                stop(secret['content'])
+                assert any(ordinary['content'] in doc for doc in saved)
+                assert not any(public_reply['content'] in doc for doc in saved)
+                write([ordinary,public_reply])
+                stop()
+                assert any(public_reply['content'] in doc for doc in saved)
+                stop(secret['content'])
+            elif case=='transcript_only_optout_then_missing_transcript':
+                write([private,secret,ordinary,public_reply])
+                stop()
+                assert any(public_reply['content'] in doc for doc in saved)
+                assert not h.slot_path_for('fixture','excluded_user_turn',state).is_file()
+                transcript.unlink()
+                subsequent=user('Another public preference for compact plain text.')
+                prompt(subsequent)
+                stop(secret['content'])
+                assert any(subsequent['content'] in doc for doc in saved)
+            elif case=='ordinary_fallback_without_optout':
+                prompt(ordinary)
+                stop(public_reply['content'])
                 assert any(ordinary['content'] in doc and public_reply['content'] in doc for doc in saved)
             elif case in {'partial_before_next_prompt','partial_after_next_prompt'}:
                 old=user('An earlier public preference for concise notes.')
@@ -112,6 +140,8 @@ def run_ordered_hooks(case):
 
 for case in (
     'missing_transcript', 'stale_transcript',
+    'late_fallback_without_transcript', 'ordinary_fallback_without_optout',
+    'transcript_only_optout_then_missing_transcript',
     'partial_before_next_prompt', 'partial_after_next_prompt',
     'new_optout_during_accepted_write',
 ):
