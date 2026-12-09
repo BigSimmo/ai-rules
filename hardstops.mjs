@@ -96,10 +96,9 @@ const SEARCH_SWITCHES = new Map([
   ['select-string', /^-(?:SimpleMatch|CaseSensitive|Quiet|List|AllMatches|NotMatch)$/i],
 ]);
 
-function blankSearchPatternText(cmd) {
-  // Do not interpret mixed quoting, expansions, shell operators, or escapes outside quotes.
-  if (/[\u2018-\u201f\u2028\u2029]/.test(cmd)) return cmd;
-  const word = /[ \t]*("(?:\\[^"`$%!\x00-\x1f]|[^"\\`$%!\x00-\x1f])*"|'[^'"`$%!&|<>^();\x00-\x1f]*'|[-\w./:+]+)(?=[ \t]|$)/gyd;
+function blankSearchStatementPattern(cmd) {
+  // This runs only after shell-specific syntax has been excluded for the whole command.
+  const word = /[ \t]*("[^"'&|;\x00-\x1f]*"|'[^'"&|;\x00-\x1f]*'|[-\w./:+]+)(?=[ \t]|$)/gyd;
   const input = cmd.replace(/[ \t]+$/, '');
   const args = [];
   const spans = [];
@@ -133,12 +132,14 @@ function blankSearchPatternText(cmd) {
     if (options && isOption) {
       // Quoting an option-like word does not reliably make it an operand.
       if (quoted(arg)) return cmd;
-      if (switches.test(arg)) continue;
       if ((rgOrGrep || tool === 'git') && arg === '--') {
         if (tool === 'git' && positional < 0 && !explicit.length) return cmd;
         options = false;
         continue;
       }
+      // Some tools stop parsing options at the first operand. Don't guess its mode.
+      if (positional >= 0) return cmd;
+      if (switches.test(arg)) continue;
       const patternOption = ((rgOrGrep || tool === 'git') && arg === '-e')
         || (rgOrGrep && arg === '--regexp')
         || (tool === 'select-string' && /^-Pattern$/i.test(arg));
@@ -163,6 +164,13 @@ function blankSearchPatternText(cmd) {
   }
   parts.push(cmd.slice(offset));
   return parts.join('');
+}
+
+function blankSearchPatternText(cmd) {
+  // Only split flat chains/pipelines. In shell-specific or compound syntax, leave
+  // the original text visible rather than guessing where a command starts.
+  if (/[\\`^$%!(){}<>#\x00-\x08\x0b-\x1f\u2018-\u201f\u2028\u2029]/.test(cmd) || /(?<!&)&(?!&)/.test(cmd)) return cmd;
+  return splitShellStatements(cmd).map(blankSearchStatementPattern).join('\n');
 }
 
 export function isSecretPrintCommand(command) {

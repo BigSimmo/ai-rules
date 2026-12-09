@@ -871,9 +871,13 @@ test('secret-print inspection still permits ordinary quoted pattern searches', (
     'rg -n -g "*.md" "op read" docs',
     'grep -rin -- "op read" docs',
     'git -C "work folder" grep -n -e "op read" -- docs',
+    'git grep "op read" -- docs',
     'rg -e "op read" -e "printenv" docs',
     'Select-String -SimpleMatch -Pattern "op read" "docs and notes.txt"',
     'Select-String -LiteralPath "docs and notes.txt" -Pattern "op read"',
+    'rg -n "op read" docs | sort',
+    'echo checking docs && grep -n "op read" notes.txt',
+    'echo checking docs; rg "op read" docs',
   ]) {
     assert.equal(isSecretPrintCommand(cmd), false, cmd);
   }
