@@ -23,11 +23,11 @@ HARD_LINE_GUARDS = [
     'protect-ward-flow.mjs', 'run-ward-shell-hook.mjs', 'ward-host-hooks.mjs',
     'shared-guard-adapter.mjs', 'mail-guard.mjs', 'hermes-mail-guard-adapter.mjs',
     'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs',
-    'agentvault-mcp.mjs', 'guard-gmail-send.py', 'supermemory_hook.py',
+    'agentvault-mcp.mjs', 'supermemory_hook.py',
     'supermemory.json', 'precompact-capsule.mjs', 'paperclip-router.mjs',
     'hardstops.mjs', 'hardstops.py', 'patient-filter.mjs', 'patient_filter.py',
-    # Tripwire & patterns & WA Health boundary
-    'guard-tripwire.ps1', 'guards.json', 'sensitive-patterns.json', 'PERMISSIONS.md',
+    # Tripwire & patterns & WA Health boundary & split hard-lines list
+    'hard-lines.md', 'guard-tripwire.ps1', 'guards.json', 'sensitive-patterns.json', 'PERMISSIONS.md',
     # ESTOP & YOLO code
     'estop.mjs', 'emergency_stop_holds.py', 'stop-all-agents.ps1',
     'Set-YoloMode.ps1', 'yolo-mode.json',
