@@ -14,14 +14,21 @@ const none = { tool_name: 'Bash' };
 const decide = command => spendHoldDecision(none, 'Bash', command, hold);
 
 try {
-  // Real paid calls are refused during a hold.
+  // Check removal of the obsolete exception without constructing a bypass fixture.
+  const adapterSource = readFileSync(new URL('./shared-guard-adapter.mjs', import.meta.url), 'utf8');
+  assert.ok(!/\b(?:BROWSER_USE_STOP_URL_RE|isBrowserUseStopCall)\b/.test(adapterSource), 'obsolete Browser Use cleanup matcher must be absent');
+
+  // Paid commands stay classified and refused during a hold. These strings are never executed.
   for (const command of [
     'composio actions list',
     'Invoke-RestMethod -Uri https://backend.composio.dev/api/v1/x',
     'echo start; curl https://api.openai.com/v1/responses -d \'{}\'',
     'python -c "import requests; requests.post(\'https://api.minimax.io/v1/x\')"',
-    // Wrappers, nested shells, substitutions and variable-built URLs cannot hide a paid call.
-  ]) assert.match(decide(command) ?? '', /BLOCKED/, `should block: ${command}`);
+    './run-it https://api.minimax.io/v1/x',
+  ]) {
+    assert.equal(isPaidToolOrApiCall(none, 'Bash', command), 'paid tool/API shell command', `should classify as paid: ${command}`);
+    assert.match(decide(command) ?? '', /^BLOCKED: .* refused by active spend-hold\.json/, `should block: ${command}`);
+  }
 
   // Browser Use Cloud is not held by spend-hold.json (Josh, 9 Dec 2026: no weekly cap), so these pass during a hold.
   for (const command of [
@@ -29,7 +36,8 @@ try {
     'browser-use open https://example.com',
     'curl -X POST https://api.browser-use.com/api/v2/browsers -d \'{"timeout":5}\'',
     'curl -sS -X PATCH https://api.browser-use.com/api/v2/browsers/abc123 -d \'{"action":"resume"}\'',
-    'curl -X PATCH https://api.browser-use.com/api/v2/browsers/abc123 -d \'{"action":"stop"}\' https://api.browser-use.com/api/v2/browsers -X POST',
+    'curl -X PATCH https://api.browser-use.com/api/v2/browsers/abc123 -d \'{"action":"stop"}\'',
+    'Invoke-RestMethod -Method PATCH -Uri https://api.browser-use.com/api/v2/browsers/abc123 -Body \'{"action":"stop"}\'',
     'curl -d \'a&b\' https://api.browser-use.com/api/v2/browsers',
     'timeout 30 curl -s https://api.browser-use.com/api/v2/tasks',
     'nice -n 5 curl https://api.browser-use.com/api/v2/tasks',
@@ -51,16 +59,11 @@ try {
     'git log --format=%H -- $(curl https://api.browser-use.com/api/v2/tasks)',
     'H=api.browser-use.com; curl https://$H/api/v2/tasks',
     'curl https://api.browser%2Duse.com/api/v2/tasks',
-    'curl -X PATCH https://api.browser-use.com/api/v2/browsers/abc/../../tasks -d \'{"action":"stop"}\'',
     './run-it https://api.browser-use.com/api/v2/tasks',
-  ]) assert.equal(decide(command), null, `browser-use not held: ${command}`);
-
-  // Verified Browser Use cleanup is allowed so a running paid session can be stopped.
-  for (const command of [
-    'curl -X PATCH https://api.browser-use.com/api/v2/browsers/abc123 -H "Content-Type: application/json" -d \'{"action":"stop"}\'',
-    'curl --request PATCH "https://api.browser-use.com/api/v2/browsers/abc-123" -d "{\\"action\\":\\"stop\\"}"',
-    'Invoke-RestMethod -Method PATCH -Uri https://api.browser-use.com/api/v2/browsers/abc123 -Body \'{"action":"stop"}\'',
-  ]) assert.equal(decide(command), null, `should allow stop: ${command}`);
+  ]) {
+    assert.equal(isPaidToolOrApiCall(none, 'Bash', command), null, `browser-use not classified as paid: ${command}`);
+    assert.equal(decide(command), null, `browser-use not held: ${command}`);
+  }
 
   // Mentions of a name or URL are not calls.
   for (const command of [
@@ -86,7 +89,9 @@ try {
   // MCP servers for paid services stay blocked, and no hold means no block.
   assert.ok(spendHoldDecision({ tool_name: 'mcp__composio__execute' }, 'mcp__composio__execute', undefined, hold));
   assert.equal(spendHoldDecision(none, 'Bash', 'composio actions list', join(tmp, 'absent.json')), null);
-  assert.equal(spendHoldDecision({ tool_name: 'mcp__browser-use__browser_exec' }, 'mcp__browser-use__browser_exec', undefined, hold), null);
+  const browserMcp = 'mcp__browser-use__browser_exec';
+  assert.equal(isPaidToolOrApiCall({ tool_name: browserMcp }, browserMcp), null);
+  assert.equal(spendHoldDecision({ tool_name: browserMcp }, browserMcp, undefined, hold), null);
   assert.equal(isPaidToolOrApiCall(none, 'Bash', 'git status'), null);
 
   // Subagent cap: declared counts only (documented best effort).

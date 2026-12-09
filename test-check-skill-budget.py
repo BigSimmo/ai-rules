@@ -171,6 +171,33 @@ class SkillBudgetParityTests(unittest.TestCase):
         self.assertEqual([], report["shared_agents_overlaps"])
         self.assertEqual(0, report["breakdown"]["shared_agents_skills"]["count"])
 
+    def test_antigravity_ignores_vendor_builtin_only_duplicates_but_catches_user_collisions(self):
+        builtin_a = self.home / ".gemini/antigravity/builtin/skills/native_swarm"
+        builtin_b = self.home / ".gemini/antigravity/builtin/skills/native_swarm_coordination"
+        builtin_a.mkdir(parents=True)
+        builtin_b.mkdir(parents=True)
+        (builtin_a / "SKILL.md").write_text("---\nname: swarm\ndescription: Builtin A.\n---\n", encoding="utf-8")
+        (builtin_b / "SKILL.md").write_text("---\nname: swarm\ndescription: Builtin B.\n---\n", encoding="utf-8")
+
+        report, _ = budget["measure_antigravity"](self.home, None)
+        self.assertEqual({}, report["internal_duplicates"])
+        self.assertIn("swarm", report["builtin_duplicates"])
+
+        user_swarm = self.home / ".gemini/config/skills/my-swarm"
+        user_swarm.mkdir(parents=True)
+        (user_swarm / "SKILL.md").write_text("---\nname: swarm\ndescription: User collision.\n---\n", encoding="utf-8")
+        report_collide, _ = budget["measure_antigravity"](self.home, None)
+        self.assertIn("swarm", report_collide["internal_duplicates"])
+
+        user_a = self.home / ".gemini/config/skills/dup-a"
+        user_b = self.home / ".gemini/config/skills/dup-b"
+        user_a.mkdir(parents=True)
+        user_b.mkdir(parents=True)
+        (user_a / "SKILL.md").write_text("---\nname: dup\ndescription: A.\n---\n", encoding="utf-8")
+        (user_b / "SKILL.md").write_text("---\nname: dup\ndescription: B.\n---\n", encoding="utf-8")
+        report_user_dup, _ = budget["measure_antigravity"](self.home, None)
+        self.assertIn("dup", report_user_dup["internal_duplicates"])
+
 
 if __name__ == "__main__":
     unittest.main()

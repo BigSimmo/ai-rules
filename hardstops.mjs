@@ -40,7 +40,7 @@ export const VITAL_ACTIONS = new Set([
 ]);
 
 export const SENSITIVE_APPROVAL_ACTIONS = new Set([
-  'rule_edit', 'guard_edit', 'prod_open', 'prod_close',
+  'guard_edit', 'prod_open', 'prod_close',
   'estop_release', 'approval_grant',
 ]);
 
@@ -101,10 +101,7 @@ function splitShellStatements(command) {
   return out;
 }
 
-// A read-only search whose pattern text merely contains "op read" (rg -n "op read" ., git grep "op read") is not
-// running op. Only the quoted pattern text of such a statement is blanked, and only when the statement has no command
-// or process substitution; every other statement (and any nested shell such as bash -c "op read ...") is still tested.
-const SEARCH_TOOL_STMT_RE = /^(?:rg|grep|egrep|fgrep|ag|findstr|select-string|sls|git(?:\.exe)?(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+grep)(?:\.exe)?\s/i;
+// Non-executing prose statements (echo, git log/commit, gh pr create...) can mention "op read" in text.
 const NON_EXEC_PROSE_STMT_RE = /^(?:echo|printf|Write-Output|Write-Host|git(?:\.exe)?(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+(?:log|show|diff|commit|tag|branch\s+(?!.*-D)|status|blame)|gh\s+pr\s+(?:create|edit|comment|view))\b/i;
 const SUBSTITUTION_RE = /\$\(|`|<\(|>\(|\$\{|@\(/;
 const HS_ENCODED_CMD_FLAG_RE = /^-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)$/i;
@@ -356,40 +353,119 @@ function stmtHasSecretVarRef(stmt) {
   return false;
 }
 
-function stmtIsSearchOrProse(stmt) {
-  if (SEARCH_TOOL_STMT_RE.test(stmt) && !SUBSTITUTION_RE.test(stmt)) return true;
-  return NON_EXEC_PROSE_STMT_RE.test(stmt.trim()) && !SUBSTITUTION_RE.test(stmt);
-}
-
 function stmtIsGitPushDryRun(stmt) {
   return /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:--dry-run|-n)\b)/i.test(stmt);
 }
 
+// Only exempt quoted patterns in a simple search with understood options, never paths or opaque arguments.
+const GREP_SWITCH = /^(?:-[EFGPHhirRInlLqsvwxczo]+|--(?:fixed-strings|ignore-case|line-number|recursive|quiet))$/;
+const SEARCH_SWITCHES = new Map([
+  ['rg', /^(?:-[FHhinlNqSsvwxoc]+|--(?:fixed-strings|ignore-case|line-number|quiet|hidden|no-ignore))$/],
+  ['grep', GREP_SWITCH], ['egrep', GREP_SWITCH], ['fgrep', GREP_SWITCH],
+  ['git', /^(?:-[EFGPHIhinlLqvwoc]+|--(?:fixed-strings|ignore-case|line-number|quiet))$/],
+  ['ag', /^-[iNnQsSvw]+$/],
+  ['findstr', /^\/[bilrsvxmnop]$/i],
+  ['select-string', /^-(?:SimpleMatch|CaseSensitive|Quiet|List|AllMatches|NotMatch)$/i],
+]);
+
+function blankSearchStatementPattern(cmd) {
+  // This runs only after shell-specific syntax has been excluded for the whole command.
+  const word = /[ \t]*("[^"'&;\x00-\x1f\\]*"|[A-Za-z]:\\[-\w./:+\\]+|[-\w./:+]+)(?=[ \t]|$)/gyd;
+  const input = cmd.replace(/[ \t]+$/, '');
+  const args = [];
+  const spans = [];
+  while (word.lastIndex < input.length) {
+    const token = word.exec(input);
+    if (!token) return cmd;
+    args.push(token[1]);
+    spans.push(token.indices[1]);
+  }
+
+  const quoted = value => value?.startsWith('"');
+  const unquote = value => quoted(value) ? value.slice(1, -1) : value;
+  let tool = args[0]?.toLowerCase().replace(/\.exe$/, '');
+  if (tool === 'sls') tool = 'select-string';
+  const switches = SEARCH_SWITCHES.get(tool);
+  if (!switches) return cmd;
+  let i = 1;
+  if (tool === 'git') {
+    while (args[i] === '-C' && args[i + 1] !== undefined) i += 2;
+    if (args[i++] !== 'grep') return cmd;
+  }
+
+  const explicit = [];
+  const rgOrGrep = tool === 'rg' || switches === GREP_SWITCH;
+  let positional = -1;
+  let options = true;
+  for (; i < args.length; i++) {
+    const arg = args[i];
+    const value = unquote(arg);
+    const isOption = value.startsWith(tool === 'findstr' ? '/' : '-') && value !== '-';
+    if (options && isOption) {
+      // Quoting an option-like word does not reliably make it an operand.
+      if (quoted(arg)) return cmd;
+      if ((rgOrGrep || tool === 'git') && arg === '--') {
+        if (tool === 'git' && positional < 0 && !explicit.length) return cmd;
+        options = false;
+        continue;
+      }
+      // Some tools stop parsing options at the first operand. Don't guess its mode.
+      if (positional >= 0) return cmd;
+      if (switches.test(arg)) continue;
+      const patternOption = ((rgOrGrep || tool === 'git') && arg === '-e')
+        || (rgOrGrep && arg === '--regexp')
+        || (tool === 'select-string' && /^-Pattern$/i.test(arg));
+      const pathOption = (tool === 'rg' && (arg === '-g' || arg === '--glob'))
+        || (tool === 'select-string' && /^-(?:Path|LiteralPath)$/i.test(arg));
+      if (!patternOption && !pathOption) return cmd;
+      if (args[++i] === undefined || unquote(args[i]).startsWith('-')) return cmd;
+      if (patternOption) explicit.push(i);
+    } else if (positional < 0) {
+      positional = i;
+    }
+  }
+
+  const patterns = (explicit.length ? explicit : [positional]).filter(index => quoted(args[index]));
+  // Keep the original quotes and all non-pattern text intact.
+  const parts = [];
+  let offset = 0;
+  for (const index of patterns) {
+    const [start, end] = spans[index];
+    parts.push(cmd.slice(offset, start + 1));
+    offset = end - 1;
+  }
+  parts.push(cmd.slice(offset));
+  return parts.join('');
+}
+
 function blankSearchPatternText(cmd) {
-  return splitShellStatements(cmd).map(stmt => (
-    stmtIsSearchOrProse(stmt)
-      ? stmt.replace(/"[^"]*"|'[^']*'/g, '""')
-      : stmt
-  )).join('\n');
+  // Only split flat chains/pipelines. In shell-specific or compound syntax, leave
+  // the original text visible rather than guessing where a command starts.
+  const withoutWinPaths = cmd.replace(/(?:^|(?<=[ \t]))[A-Za-z]:\\(?:[-\w./:+]|\\(?=[A-Za-z0-9_.]))+(?=[ \t]|$)/g, 'PATH');
+  if (/[\\`^$%!(){}<>\x00-\x08\x0b-\x1f\u2018-\u201f\u2028\u2029]/.test(withoutWinPaths) || /(?<!&)&(?!&)/.test(cmd)) return cmd;
+  // The shell is unknown: only double quotes may group words here. Do not
+  // assume POSIX/PowerShell meanings for single quotes or semicolons.
+  const unquoted = cmd.replace(/"[^"'\n]*"/g, '');
+  if (/[#"';\n]/.test(unquoted)) return cmd;
+  return splitShellStatements(cmd).map(blankSearchStatementPattern).join('\n');
 }
 
 export function isSecretPrintCommand(command) {
   const cmd = String(command || '');
   if (!cmd.trim()) return false;
   for (const variant of expandHardstopVariants(cmd)) {
-    if (SECRET_PRINT_CMD_RE.test(blankSearchPatternText(variant))) {
+    const blanked = blankSearchPatternText(variant);
+    if (SECRET_PRINT_CMD_RE.test(blanked)) {
       // Confirm any Env: single-item read is either whole-env dump or secret-named key.
-      const nonSearch = splitShellStatements(variant).filter(s => !(NON_EXEC_PROSE_STMT_RE.test(s.trim()) && !SUBSTITUTION_RE.test(s)));
-      for (const stmt of nonSearch) {
-        const cleaned = SEARCH_TOOL_STMT_RE.test(stmt) && !SUBSTITUTION_RE.test(stmt) ? stmt.replace(/"[^"]*"|'[^']*'/g, '""') : stmt;
-        if (new RegExp(String.raw`\b(?:printenv|op\s+read)\b|\b(?:cat|Get-Content|gc|type|head|tail|more|less)\s+(?:[^\n;&|]*?[/\\])?\.env${ENV_TEMPLATE_SUFFIX}(?:\.[A-Za-z0-9_-]+)?(?=$|[\s"'|;&>])|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]"'])|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\)`, 'i').test(cleaned)) {
+      const nonProse = splitShellStatements(blanked).filter(s => !(NON_EXEC_PROSE_STMT_RE.test(s.trim()) && !SUBSTITUTION_RE.test(s)));
+      for (const stmt of nonProse) {
+        if (new RegExp(String.raw`\b(?:printenv|op\s+read)\b|\b(?:cat|Get-Content|gc|type|head|tail|more|less)\s+(?:[^\n;&|]*?[/\\])?\.env${ENV_TEMPLATE_SUFFIX}(?:\.[A-Za-z0-9_-]+)?(?=$|[\s"'|;&>])|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]"'])|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\)`, 'i').test(stmt)) {
           return true;
         }
-        if (stmtHasSecretVarRef(cleaned)) return true;
+        if (stmtHasSecretVarRef(stmt)) return true;
       }
     }
-    for (const stmt of splitShellStatements(variant)) {
-      if (SEARCH_TOOL_STMT_RE.test(stmt) && !SUBSTITUTION_RE.test(stmt)) continue;
+    for (const stmt of splitShellStatements(blanked)) {
       if (BARE_ENV_DUMP_RE.test(stmt)) return true;
       if (inlineSecretEnvLeak(stmt)) return true;
       const psBare = PS_BARE_SECRET_EXPR_RE.exec(stmt);

@@ -63,7 +63,7 @@ def check_sandbox_home(home):
         raise ValueError(f'sandbox home must not be or contain the real home: {home}')
     return home
 
-def plan(root,home,scope):
+def plan(root,home,scope,install_missing=False):
     sources={}; outputs={}; old={}
     def read(p):
         safe_path(p)
@@ -94,7 +94,7 @@ def plan(root,home,scope):
             outputs[p]=b''.join(lines[:a])+marker(name,source)+newline+normal(wanted).replace(b'\n',newline)+newline+b''.join(lines[b:])
     notes=[]
     if scope in ('all','skills'):
-        notes=skills_plan(root,home,read,target,outputs)
+        notes=skills_plan(root,home,read,target,outputs,old=old,install_missing=install_missing)
     return sources,[(p,old[p],data) for p,data in outputs.items()],notes
 
 NL=bytes([10]); CRLF=bytes([13,10])
@@ -131,8 +131,8 @@ def record_delivered_hashes(root,scope):
     except (OSError,ValueError,KeyError,json.JSONDecodeError):
         return
 
-def skills_plan(root,home,read,target,outputs):
-    """Skills step. Update existing targets only; never overwrite a copy that changed since it was last delivered."""
+def skills_plan(root,home,read,target,outputs,old=None,install_missing=False):
+    """Skills step. Update existing targets; install missing only when install_missing or install_if_missing is set."""
     cpath=root/'skills-contract.json'
     if not cpath.exists(): return []
     spec=json.loads(read(cpath))
@@ -148,11 +148,20 @@ def skills_plan(root,home,read,target,outputs):
         wanted=normal(read(root/src))+NL
         if not wanted.strip(): raise ValueError('SKILL SOURCE EMPTY')
         want=sha(wanted)
+        entry_install=bool(install_missing or sk.get('install_if_missing'))
         for rel in sk['targets']:
             p=home/rel
-            if not p.exists(): notes.append(('absent',name,rel)); continue
-            data=target(p); have=sha(data)
             key=name+'|'+rel
+            if not p.exists():
+                if entry_install and old is not None:
+                    safe_path(p)
+                    old[p]=None
+                    outputs[p]=wanted
+                    notes.append(('install',name,rel,key,want))
+                else:
+                    notes.append(('absent',name,rel))
+                continue
+            data=target(p); have=sha(data)
             if have==want:
                 notes.append(('current',name,rel,key,want)); continue
             if have==state.get(key) or have in sk.get('known_previous_sha256',[]):
@@ -166,7 +175,7 @@ def record_skills(root,notes):
     spath=root/'skills-delivery-state.json'
     state=json.loads(spath.read_bytes()) if spath.exists() else {}
     for n in notes:
-        if n[0] in ('current','deliver'): state[n[3]]=n[4]
+        if n[0] in ('current','deliver','install'): state[n[3]]=n[4]
     tmp=temporary(spath,json.dumps(state,indent=2,sort_keys=True).encode()+NL)
     os.replace(tmp,spath)
 
@@ -194,8 +203,12 @@ def apply(sources,items,replace=os.replace):
     try:
         for p,old,data in items:
             if old!=data:
+                if old is None:
+                    safe_path(p)
+                    p.parent.mkdir(parents=True,exist_ok=True)
+                    safe_path(p.parent)
                 tmp=temporary(p,data)
-                try: backup=temporary(p,old)
+                try: backup=None if old is None else temporary(p,old)
                 except BaseException:
                     tmp.unlink(missing_ok=True); raise
                 staged.append((p,old,data,tmp,backup))
@@ -205,26 +218,34 @@ def apply(sources,items,replace=os.replace):
                 safe_path(q)
                 if q.read_bytes()!=expected.get(q,before): raise ValueError(f'changed since planning: {q}')
             safe_path(p); safe_path(tmp)
-            replace(tmp,p); applied.append((p,old,data,tmp,backup))
+            if old is None:
+                # Publish the staged file atomically without replacing an arriving peer file.
+                os.link(tmp,p)
+            else:
+                replace(tmp,p)
+            applied.append((p,old,data,tmp,backup))
     except BaseException as error:
         for p,old,data,tmp,backup in reversed(applied):
             try:
                 safe_path(p)
                 if p.read_bytes()!=data: raise ValueError('peer change')
-                safe_path(backup)
-                if backup.read_bytes()!=old: raise ValueError('backup changed; preserve for review')
-                os.replace(backup,p)
-            except (OSError,ValueError): retained.append(str(backup))
+                if old is None:
+                    p.unlink()
+                else:
+                    safe_path(backup)
+                    if backup.read_bytes()!=old: raise ValueError('backup changed; preserve for review')
+                    os.replace(backup,p)
+            except (OSError,ValueError): retained.append(str(backup) if backup is not None else str(p))
         if retained:
             receipt=staged[0][0].parent/f'.rules-sync-recovery-{time.time_ns()}.json'
-            receipt.write_text(json.dumps({'state':'partial','error':str(error),'retained_backups':retained,'targets':[{'path':str(p),'before_sha256':__import__('hashlib').sha256(o).hexdigest(),'after_sha256':__import__('hashlib').sha256(d).hexdigest()} for p,o,d,_,_ in staged]},indent=2))
+            receipt.write_text(json.dumps({'state':'partial','error':str(error),'retained_backups':retained,'targets':[{'path':str(p),'before_sha256':None if o is None else __import__('hashlib').sha256(o).hexdigest(),'after_sha256':__import__('hashlib').sha256(d).hexdigest()} for p,o,d,_,_ in staged]},indent=2))
             raise ValueError(f'PARTIAL recovery required; receipt {receipt}') from error
         print('ROLLED BACK all applied targets; peer/source changes preserved')
         raise
     finally:
         for p,old,data,tmp,backup in staged:
             tmp.unlink(missing_ok=True)
-            if str(backup) not in retained: backup.unlink(missing_ok=True)
+            if backup is not None and str(backup) not in retained: backup.unlink(missing_ok=True)
 
 def capture_agent_edits(root,home):
     """Save edits to managed blocks as proposals before a full sync.
@@ -239,22 +260,25 @@ def capture_agent_edits(root,home):
         print(f'captured         {m.capture(item,now).name} (pending owner review)')
 
 
-def run(root,home,scope,check=False,sandbox=False):
+def run(root,home,scope,check=False,sandbox=False,install_missing=False):
     if sandbox: home=check_sandbox_home(home)
     def execute():
-        sources,items,notes=plan(root,home,scope)
-        for p,old,data in items: print(('same' if old==data else 'DIFFERS' if check else 'planned')+f'             {p}')
+        sources,items,notes=plan(root,home,scope,install_missing=install_missing)
+        for p,old,data in items:
+            if old is None and check: continue
+            print(('same' if old==data else 'DIFFERS' if check else 'planned')+f'             {p}')
         for n in notes:
             if n[0]=='CONFLICT': print(f'SKILL CONFLICT   {n[1]}: {n[2]} differs from the repository and from its last delivered copy; not overwritten')
-            elif n[0]=='absent': print(f'SKILL ABSENT     {n[1]}: {n[2]} target missing (not created by sync_delivery; installation requires a coordinated installer integration)')
+            elif n[0]=='absent': print(f'SKILL ABSENT     {n[1]}: {n[2]} target missing (not created by sync_delivery; pass --install-missing or set install_if_missing)')
+            elif n[0]=='install' and check: print(f'SKILL MISSING    {n[1]}: {n[2]} target missing (will install)')
             elif n[0]=='deliver' and check: print(f'SKILL DIFFERS    {n[1]}: {n[2]}')
         conflicts=any(n[0]=='CONFLICT' for n in notes)
         if check: return int(any(old!=data for _,old,data in items) or conflicts)
         apply(sources,items)
         if not sandbox: record_delivered_hashes(root,scope)
         for p,old,data in items:
-            if old!=data: print(f'updated          {p}')
-        if not sandbox and any(n[0] in ('current','deliver') for n in notes): record_skills(root,notes)
+            if old!=data: print(('created' if old is None else 'updated')+f'          {p}')
+        if not sandbox and any(n[0] in ('current','deliver','install') for n in notes): record_skills(root,notes)
         return 1 if conflicts else 0
     if check: return execute()
     with lock(root/'.rules-sync-lock'):
@@ -265,8 +289,9 @@ def run(root,home,scope,check=False,sandbox=False):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('--scope',choices=['all','local','codex-subagents','skills'],default='all'); parser.add_argument('mode',choices=['sync','--check'],nargs='?',default='sync'); parser.add_argument('--check',action='store_true')
+    parser.add_argument('--install-missing',action='store_true',help='create missing skill targets declared in skills-contract.json')
     parser.add_argument('--sandbox-home',help=f'deliver into this marked test home (needs {SANDBOX_MARKER}) without recording delivery state; never the real home')
     args=parser.parse_args()
     home=Path(args.sandbox_home) if args.sandbox_home else Path(os.environ.get('HOME',Path.home()))
-    try: raise SystemExit(run(Path(__file__).resolve().parent,home,args.scope,args.check or args.mode=='--check',sandbox=bool(args.sandbox_home)))
+    try: raise SystemExit(run(Path(__file__).resolve().parent,home,args.scope,args.check or args.mode=='--check',sandbox=bool(args.sandbox_home),install_missing=args.install_missing))
     except (ValueError,OSError,KeyError) as e: print(f'UPDATE FAILED    {e}'); raise SystemExit(1)

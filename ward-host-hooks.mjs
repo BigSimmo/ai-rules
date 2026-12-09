@@ -50,6 +50,7 @@ function git(dir, args) {
 }
 const identityCache = new Map();
 const headCache = new Map();
+const dirRepoCache = new Map();
 function githubRepository(value,remote=false) {
   if(typeof value!=='string')return null;
   if(remote&&!/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)/i.test(value))return null;
@@ -226,8 +227,10 @@ function publicationRecords(command,depth=0,shell='bash') {
         // A PR URL can override a --repo selector. Reject conflicting or unparseable URLs.
         const urlTargets=positionals.filter(value=>/^https?:\/\//i.test(value)).map(value=>/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/[0-9]+(?:[/?#].*)?$/i.exec(value)?.[1]??null);
         const explicitRepos=[...selectors.map(value=>githubRepository(value,false)),...urlTargets.map(value=>githubRepository(value,false))].filter(Boolean);
+        const invalidSelector=selectors.some(value=>!githubRepository(value,false));
+        const invalidUrlTarget=urlTargets.some(value=>!value);
         const wardTarget=arguments_.some(value=>/^(?:\/)?repos\/BigSimmo\/Ward-Flow(?:\/|$)/i.test(value)||githubRepository(value,true)?.toLowerCase()==='bigsimmo/ward-flow');
-        records.push({kind:'github',operation:pr>=0?operation:arguments_[0],...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,explicitRepos,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
+        records.push({kind:'github',operation:pr>=0?operation:arguments_[0],...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,explicitRepos,positionals,invalidSelector,invalidUrlTarget,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
       }
     }
     if(['bash','sh','powershell','pwsh','cmd'].includes(program)) {
@@ -298,18 +301,55 @@ function inspectableCommands(input){
   const list=Array.isArray(input.commandVariants)&&input.commandVariants.length?input.commandVariants:(typeof input.command==='string'?[input.command]:[]);
   return list.filter(s=>typeof s==='string'&&s.length<=64_000);
 }
-const PROTECTED_MERGE_REPOS = new Set([
+const AI_RULES_REPO = 'bigsimmo/ai-rules';
+const HARD_PROTECTED_MERGE_REPOS = new Set([
   'bigsimmo/ward-flow',
   'bigsimmo/database',
   'bigsimmo/psychsift',
-  'bigsimmo/ai-rules',
 ]);
-function dirProtectedRepo(dir, identity) {
-  if (!dir || typeof dir !== 'string') return false;
+const PROTECTED_MERGE_REPOS = new Set([
+  ...HARD_PROTECTED_MERGE_REPOS,
+  AI_RULES_REPO,
+]);
+// Canonical hard-line guard filenames & paths (matches check-rules-approval.py + host hooks/workflows).
+const HARD_LINE_GUARDS = new Set([
+  'protect-ward-flow.mjs', 'run-ward-shell-hook.mjs', 'ward-host-hooks.mjs',
+  'shared-guard-adapter.mjs', 'mail-guard.mjs', 'hermes-mail-guard-adapter.mjs',
+  'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs',
+  'agentvault-mcp.mjs', 'guard-gmail-send.py', 'supermemory_hook.py',
+  'supermemory.json', 'precompact-capsule.mjs', 'paperclip-router.mjs',
+  'hardstops.mjs', 'hardstops.py', 'patient-filter.mjs', 'patient_filter.py',
+  'onepassword-redact.mjs', 'onepassword-redact-hook.mjs',
+  'ward-boundary.mjs', 'ward-provider-read-adapter.mjs', 'file_tools_write_guards.py',
+  'guard-tripwire.ps1', 'guards.json', 'sensitive-patterns.json', 'permissions.md',
+  'estop.mjs', 'emergency_stop_holds.py', 'stop-all-agents.ps1',
+  'set-yolomode.ps1', 'yolo-mode.json',
+  'pre-commit', 'pre-push', 'check-rules-approval.py', 'rules-approval-signers',
+  'rules-approval.yml', 'rules-approval-review-notify.yml', 'codeowners',
+]);
+const HARD_LINE_GUARD_PATHS = new Set([
+  '.gemini/settings.json',
+  '.gemini/config/hooks.json',
+  '.codex/browser/config.toml',
+  '.codex/hooks.json',
+  '.claude/settings.json',
+  '.github/codeowners',
+]);
+export function isAiRulesGuardFile(filePath) {
+  if (typeof filePath !== 'string') return true;
+  const norm = filePath.trim().replaceAll('\\', '/').replace(/^\.\//, '').toLowerCase();
+  if (!norm) return true;
+  if (HARD_LINE_GUARD_PATHS.has(norm)) return true;
+  if (norm.startsWith('.github/workflows/') || norm.startsWith('hooks-src/')) return true;
+  return HARD_LINE_GUARDS.has(path.posix.basename(norm));
+}
+function dirRepoSet(dir, identity) {
+  if (!dir || typeof dir !== 'string') return { repos: new Set(), ward: false };
+  if (identity === wardIdentity && dirRepoCache.has(dir)) return dirRepoCache.get(dir);
+  const repos = new Set();
   const id = identity(dir);
-  if (id?.ward) return true;
-  if (typeof id?.repository === 'string' && PROTECTED_MERGE_REPOS.has(id.repository.toLowerCase())) return true;
-  if (identity === wardIdentity && existsSync(dir)) {
+  if (typeof id?.repository === 'string') repos.add(id.repository.toLowerCase());
+  if (identity === wardIdentity && id?.known && existsSync(dir)) {
     for (const remote of ['origin', 'upstream']) {
       const urls = [
         ...git(dir, ['remote', 'get-url', '--all', remote]).split(/\r?\n/),
@@ -317,13 +357,48 @@ function dirProtectedRepo(dir, identity) {
       ].filter(Boolean);
       for (const url of urls) {
         const repo = githubRepository(url, true)?.toLowerCase();
-        if (repo && PROTECTED_MERGE_REPOS.has(repo)) return true;
+        if (repo) repos.add(repo);
       }
     }
   }
+  const res = { repos, ward: Boolean(id?.ward) };
+  if (identity === wardIdentity) dirRepoCache.set(dir, res);
+  return res;
+}
+function dirProtectedRepo(dir, identity, repoSet = PROTECTED_MERGE_REPOS) {
+  const { repos, ward } = dirRepoSet(dir, identity);
+  if (ward) return true;
+  for (const repo of repos) if (repoSet.has(repo)) return true;
   return false;
 }
-export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIdentity,environment=process.env,permitsRailway=()=>false,permitsSupabase=()=>false,permitsProviderRead=()=>false,overrideMode='allow'}={}) {
+function resolveLiveAiRulesChangedFiles({ prRef, dir }) {
+  const cwd = dir && existsSync(dir) ? dir : undefined;
+  if (prRef === null ? !cwd : (typeof prRef !== 'string' || !prRef.trim() || prRef.startsWith('-') || /\s/.test(prRef))) return null;
+  // Match gh's current-branch selector, not the contents of this checkout.
+  const selector = prRef === null ? [] : [prRef, '--repo', 'BigSimmo/ai-rules'];
+  try {
+    const out = execFileSync('gh', ['pr', 'view', ...selector, '--json', 'changedFiles,files,state,url'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 4000,
+      maxBuffer: 512_000,
+    });
+    const data = JSON.parse(out);
+    if (data?.state !== 'OPEN' || typeof data.url !== 'string'
+        || !/^https:\/\/github\.com\/BigSimmo\/ai-rules\/pull\/[1-9]\d*$/i.test(data.url)
+        || !Array.isArray(data.files) || data.files.length === 0 || data.files.length >= 100
+        || data.files.length !== data.changedFiles) {
+      return null;
+    }
+    // The listing has no old path for a rename; do not clear that PR automatically.
+    if (!data.files.every(f => ['ADDED', 'MODIFIED', 'DELETED'].includes(f?.changeType))) return null;
+    return data.files.map(f => f?.path);
+  } catch {
+    return null;
+  }
+}
+export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIdentity,environment=process.env,permitsRailway=()=>false,permitsSupabase=()=>false,permitsProviderRead=()=>false,overrideMode='allow',aiRulesChangedFiles}={}) {
   if(!payload)return null;const input=boundaryInput(payload,host);if(!input)return null;
   const rawInput=payload.tool_input??payload.toolInput;
   const sources=inspectableCommands(input);
@@ -403,6 +478,7 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
         ||(record.repository&&repoIsProtected(record.repository))
       );
     const dirProtected=dirs.some(d=>dirProtectedRepo(d,identity));
+    const dirHardProtected=dirProtected&&dirs.some(d=>dirProtectedRepo(d,identity,HARD_PROTECTED_MERGE_REPOS));
     const confirmedNonProtectedTarget=!dirProtected&&!explicitMergeProtected&&merges.every(record=>
       (record.explicitRepos?.length??0)>0
       ||Boolean(record.repository)
@@ -413,10 +489,46 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
         return Boolean(id?.known&&!id.ward&&id.repository&&!PROTECTED_MERGE_REPOS.has(id.repository.toLowerCase()));
       })
     );
-    const protectedMerge=dirProtected
+    let protectedMerge=dirProtected
       ||explicitMergeProtected
       ||(!confirmedNonProtectedTarget&&sources.some(src=>WARD_TEXT.test(src)));
     const asserted=sources.some(src=>PUBLICATION_ASSERTION.test(src))||(input.shellKinds.every(kind=>kind==='powershell')&&sources.some(src=>POWERSHELL_PUBLICATION_ASSERTION.test(src)));
+    // Amendment 12 relaxation (9 Dec 2026): allow gh pr merge on bigsimmo/ai-rules without WARD_ALLOW_PUSH=1
+    // ONLY when changed files are verified non-empty and contain zero guard/hook/hardstop/workflow/CODEOWNERS files.
+    if(protectedMerge&&!asserted&&!dirHardProtected) {
+      const aiRulesDir=[...cwdDirs].reverse().find(d=>dirRepoSet(d,identity).repos.has(AI_RULES_REPO))??null;
+      const activeCwd=cwdDirs.at(-1)??null;
+      const allMergesAreAiRules=merges.every(record=>{
+        if(record.invalidSelector||record.invalidUrlTarget||(record.positionals?.length??0)>1)return false;
+        const explicit=[...(record.explicitRepos??[]),...(record.repository?[record.repository]:[])].map(r=>r.toLowerCase());
+        if(explicit.length>0) {
+          if(explicit.some(r=>r!==AI_RULES_REPO))return false;
+          if(inlineGhRepo&&inlineGhRepo!==AI_RULES_REPO)return false;
+          if(envGhRepo&&envGhRepo!==AI_RULES_REPO)return false;
+          return true;
+        }
+        if(inlineGhRepo)return inlineGhRepo===AI_RULES_REPO;
+        if(envGhRepo)return envGhRepo===AI_RULES_REPO;
+        const targetDirs=record.directory?[record.directory]:(activeCwd?[activeCwd]:[]);
+        return targetDirs.some(d=>{
+          const {repos,ward:w}=dirRepoSet(d,identity);
+          return !w&&repos.has(AI_RULES_REPO)&&![...repos].some(r=>HARD_PROTECTED_MERGE_REPOS.has(r));
+        });
+      });
+      if(allMergesAreAiRules) {
+        const allSafe=merges.every(record=>{
+          const prRef=record.positionals?.[0]??null;
+          // Only a standalone implicit merge shares the original shell's selector context.
+          if(prRef===null&&(sources.length!==1||!/^\s*gh[ \t]+pr[ \t]+merge(?:[ \t]+--(?:squash|merge|rebase|auto|delete-branch))*[ \t]*$/i.test(sources[0])
+            ||record.directory||envGhRepo||inlineGhRepo||(record.explicitRepos?.length??0)>0))return false;
+          const files=aiRulesChangedFiles!==undefined
+            ?(typeof aiRulesChangedFiles==='function'?aiRulesChangedFiles(record,{cwd:input.cwd,prRef,dir:aiRulesDir}):aiRulesChangedFiles)
+            :resolveLiveAiRulesChangedFiles({prRef,dir:aiRulesDir});
+          return Array.isArray(files)&&files.length>0&&files.every(f=>typeof f==='string'&&f.trim().length>0&&!isAiRulesGuardFile(f));
+        });
+        if(allSafe)protectedMerge=false;
+      }
+    }
     if(protectedMerge) {
       if(!asserted) {
         return 'BLOCKED: merging a pull request on a protected repository (Ward-Flow, Database, PsychSift, ai-rules) via gh pr merge (including --auto) is a hard line that needs Josh\'s own words. Ask Josh first. If he has approved this exact merge, start the command with WARD_ALLOW_PUSH=1 (PowerShell: $env:WARD_ALLOW_PUSH=1; as the first statement). Pushing feature branches and gh pr create/edit/ready need no assertion.';
