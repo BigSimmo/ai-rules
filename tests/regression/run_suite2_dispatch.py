@@ -117,11 +117,15 @@ mock_ask.write_text(
 
 # Patch scratch copy of _dispatch-cloud-api.py
 raw_disp = (COPIES / "_dispatch-cloud-api.py").read_text(encoding="utf-8")
+old_ssh_exe = r'SSH_EXE = r"C:\Windows\System32\OpenSSH\ssh.exe"'
+old_ask_ps1 = r'ASK_CLOUD_PS1 = r"C:\Users\joshs\AppData\Local\hermes\pc-control\ask-cloud.ps1"'
+assert old_ssh_exe in raw_disp, "Failed to locate SSH_EXE assignment"
+assert old_ask_ps1 in raw_disp, "Failed to locate ASK_CLOUD_PS1 assignment"
 patched = raw_disp.replace(
-    r'SSH_EXE = r"C:\Windows\System32\OpenSSH\ssh.exe"',
+    old_ssh_exe,
     f'SSH_EXE = {repr(sys.executable)}',
 ).replace(
-    r'ASK_CLOUD_PS1 = r"C:\Users\joshs\AppData\Local\hermes\pc-control\ask-cloud.ps1"',
+    old_ask_ps1,
     f'ASK_CLOUD_PS1 = {repr(str(mock_ask))}',
 )
 # Replace ssh_cmd list to invoke mock_remote.py instead of real SSH
@@ -141,7 +145,9 @@ new_ssh_block = f'    ssh_cmd = [SSH_EXE, {repr(str(mock_remote))}, {repr(str(di
 assert old_ssh_block in patched, "Failed to locate ssh_cmd block"
 patched = patched.replace(old_ssh_block, new_ssh_block)
 # Also disable poke ssh call in fallback_inbox just in case
-patched = patched.replace("if ok and os.path.exists(SSH_EXE):", "if False:")
+old_poke_guard = "if ok and os.path.exists(SSH_EXE):"
+assert old_poke_guard in patched, "Failed to locate poke ssh guard"
+patched = patched.replace(old_poke_guard, "if False:")
 
 disp_copy = pc_ctl / "_dispatch-cloud-api.py"
 disp_copy.write_text(patched, encoding="utf-8")
@@ -243,8 +249,24 @@ results = {
     },
 }
 
+failures = []
+if not final_receipt_valid:
+    failures.append("final_receipt_valid_json is False")
+no_plan = results["20_concurrent_dispatches_no_plan_id"]
+if no_plan["ok_count"] != 20 or no_plan["dispatches_received"] != 20 or no_plan["distinct_idempotency_keys"] != 20 or no_plan["distinct_hmac_nonces"] != 20:
+    failures.append(f"20_concurrent_dispatches_no_plan_id unexpected: {no_plan}")
+plan42 = results["10_concurrent_dispatches_with_plan_id_42"]
+if plan42["ok_count"] != 10 or plan42["dispatches_received"] != 10 or len(plan42["distinct_idempotency_keys"]) != 1:
+    failures.append(f"10_concurrent_dispatches_with_plan_id_42 unexpected: {plan42}")
+drop_res = results["post_admission_transport_drop"]
+if not drop_res["fallback_suppressed"] or drop_res["run_id"] != "run-drop-1":
+    failures.append(f"post_admission_transport_drop unexpected: {drop_res}")
+results["failures"] = failures
+
 if not OWNS_WORK:
     (WORK / "suite2-dispatch-results.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 else:
     shutil.rmtree(WORK, ignore_errors=True)
 print(json.dumps(results, indent=2))
+if failures:
+    raise SystemExit(1)

@@ -104,7 +104,8 @@ def _iter_strings(obj: Any) -> list[str]:
         for item in obj:
             out.extend(_iter_strings(item))
     elif isinstance(obj, dict):
-        for v in obj.values():
+        for k, v in obj.items():
+            out.extend(_iter_strings(k))
             out.extend(_iter_strings(v))
     return out
 
@@ -158,6 +159,8 @@ def validate_entry(entry: Any, index: int | None = None) -> list[str]:
         val = entry.get(list_field)
         if not isinstance(val, list) or not all(isinstance(x, str) and x.strip() for x in val):
             errors.append(f"{prefix} ({eid}) {list_field!r} must be a list of non-empty strings")
+        elif any("[" in x or "]" in x for x in val):
+            errors.append(f"{prefix} ({eid}) {list_field!r} items must not contain '[' or ']'")
     if isinstance(entry.get("files_touched"), list) and not entry["files_touched"]:
         errors.append(f"{prefix} ({eid}) 'files_touched' must not be empty")
 
@@ -403,7 +406,10 @@ def add_entry(
 
 
 def _norm_rel(path_str: str) -> str:
-    return path_str.strip().replace("\\", "/").lstrip("./")
+    p = path_str.strip().replace("\\", "/")
+    while p.startswith("./") or p.startswith("/"):
+        p = p[2:] if p.startswith("./") else p[1:]
+    return p
 
 
 def is_protected_estate_file(rel_path: str) -> bool:
@@ -437,10 +443,12 @@ def git_changed_files(repo_root: Path, diff_ref: str) -> list[str]:
             stdin=subprocess.DEVNULL,
             timeout=15,
         )
-        if r.returncode == 0:
-            for line in r.stdout.splitlines():
-                if line.strip():
-                    changed.add(_norm_rel(line))
+        if r.returncode != 0:
+            err = r.stderr.strip() or f"exit code {r.returncode}"
+            raise RuntimeError(f"git {' '.join(args)} failed: {err}")
+        for line in r.stdout.splitlines():
+            if line.strip():
+                changed.add(_norm_rel(line))
     return sorted(changed)
 
 
@@ -451,7 +459,11 @@ def git_added_ledger_ids(repo_root: Path, ledger_path: Path, diff_ref: str) -> s
     except ValueError:
         return None
     added_ids: set[str] = set()
-    for args in (["diff", "-U0", f"{diff_ref}...HEAD", "--", rel], ["diff", "-U0", "--", rel]):
+    for args in (
+        ["diff", "-U0", f"{diff_ref}...HEAD", "--", rel],
+        ["diff", "-U0", "--cached", "--", rel],
+        ["diff", "-U0", "--", rel],
+    ):
         r = subprocess.run(
             ["git", "-C", str(repo_root), *args],
             text=True,
@@ -460,6 +472,9 @@ def git_added_ledger_ids(repo_root: Path, ledger_path: Path, diff_ref: str) -> s
             timeout=15,
         )
         if r.returncode != 0:
+            if f"{diff_ref}...HEAD" in args:
+                err = r.stderr.strip() or f"exit code {r.returncode}"
+                raise RuntimeError(f"git {' '.join(args)} failed: {err}")
             continue
         for line in r.stdout.splitlines():
             if not line.startswith("+") or line.startswith("+++"):
@@ -511,7 +526,10 @@ def check_ledger(
     if changed_files:
         files_to_check = [_norm_rel(f) for f in changed_files if f.strip()]
     elif diff_against:
-        files_to_check = git_changed_files(repo_root, diff_against)
+        try:
+            files_to_check = git_changed_files(repo_root, diff_against)
+        except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+            errors.append(str(exc))
 
     uncovered: list[str] = []
     if files_to_check and not errors:
@@ -715,10 +733,15 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--md", type=Path, default=DEFAULT_MD, help="Path to ESTATE-EDITS-LEDGER.md")
     common.add_argument("--rule-ledger", type=Path, default=DEFAULT_RULE_LEDGER, help="Path to rule-ledger.jsonl")
 
+    common_sub = argparse.ArgumentParser(add_help=False)
+    common_sub.add_argument("--ledger", type=Path, default=argparse.SUPPRESS, help="Path to estate-edits.jsonl")
+    common_sub.add_argument("--md", type=Path, default=argparse.SUPPRESS, help="Path to ESTATE-EDITS-LEDGER.md")
+    common_sub.add_argument("--rule-ledger", type=Path, default=argparse.SUPPRESS, help="Path to rule-ledger.jsonl")
+
     parser = argparse.ArgumentParser(description=__doc__, parents=[common])
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_add = sub.add_parser("add", parents=[common], help="Add a validated estate edit entry")
+    p_add = sub.add_parser("add", parents=[common_sub], help="Add a validated estate edit entry")
     p_add.add_argument("--input", type=Path, help="JSON file containing one estate entry")
     p_add.add_argument("--json", dest="json_str", help="Inline JSON string for one estate entry")
     p_add.add_argument("--id", default=None)
@@ -737,13 +760,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_add.add_argument("--status", default="applied")
     p_add.add_argument("--no-render", action="store_true")
 
-    sub.add_parser("render", parents=[common], help="Render ESTATE-EDITS-LEDGER.md from JSONL")
+    sub.add_parser("render", parents=[common_sub], help="Render ESTATE-EDITS-LEDGER.md from JSONL")
 
-    p_check = sub.add_parser("check", parents=[common], help="Validate JSONL, Markdown sync, and protected diffs")
+    p_check = sub.add_parser("check", parents=[common_sub], help="Validate JSONL, Markdown sync, and protected diffs")
     p_check.add_argument("--diff-against", default=None, help="Git ref to diff against (e.g. origin/main)")
     p_check.add_argument("--changed-files", nargs="*", default=None, help="Explicit changed paths to check coverage for")
 
-    p_query = sub.add_parser("query", parents=[common], help="Query estate ledger entries")
+    p_query = sub.add_parser("query", parents=[common_sub], help="Query estate ledger entries")
     p_query.add_argument("--component-type")
     p_query.add_argument("--status")
     p_query.add_argument("--task-id")
@@ -752,12 +775,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_query.add_argument("--include-rule-ledger", action="store_true")
     p_query.add_argument("--json", action="store_true")
 
-    p_notion = sub.add_parser("sync-notion", parents=[common], help="Sync rendered ledger to a pinned Notion page")
+    p_notion = sub.add_parser("sync-notion", parents=[common_sub], help="Sync rendered ledger to a pinned Notion page")
     p_notion.add_argument("--notion-page", required=True)
     p_notion.add_argument("--bridge", type=Path, default=rule_ledger.DEFAULT_BRIDGE)
     p_notion.add_argument("--dry-run", action="store_true")
 
-    p_cloud = sub.add_parser("sync-cloud", parents=[common], help="Sync rendered ledger to Cloud Hermes mirror")
+    p_cloud = sub.add_parser("sync-cloud", parents=[common_sub], help="Sync rendered ledger to Cloud Hermes mirror")
     p_cloud.add_argument("--target", type=Path, default=DEFAULT_CLOUD_MIRROR_MD)
     p_cloud.add_argument("--dry-run", action="store_true")
 

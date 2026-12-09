@@ -35,6 +35,10 @@ def _resolve_work_dir(default_prefix: str):
 WORK, _COPIES_UNUSED, OWNS_WORK = _resolve_work_dir("suite3-sqlite-")
 
 db_path = WORK / "synth_state.db"
+for stale in WORK.glob("synth_state.db*"):
+    stale.unlink(missing_ok=True)
+for stale in WORK.glob("vac_test.db*"):
+    stale.unlink(missing_ok=True)
 
 # Seed synthetic WAL DB (zero live data)
 init = sqlite3.connect(str(db_path))
@@ -119,6 +123,8 @@ def ro_reader(use_immutable: bool, zero_timeout: bool = False):
     uri = db_path.resolve().as_uri() + suffix
     while not stop_evt.is_set():
         try:
+            with stats_lock:
+                snapshot_committed_id = latest_committed_id
             con = sqlite3.connect(uri, uri=True, timeout=(0.0 if zero_timeout else 5.0))
             if not zero_timeout:
                 con.execute("PRAGMA busy_timeout=5000")
@@ -128,7 +134,7 @@ def ro_reader(use_immutable: bool, zero_timeout: bool = False):
                 if use_immutable:
                     stats["immutable_reads_ok"] += 1
                     stats["immutable_max_seen_msg_id"] = max(stats["immutable_max_seen_msg_id"], mx)
-                    if mx < latest_committed_id:
+                    if mx < snapshot_committed_id:
                         stats["immutable_stale_reads"] += 1
                 elif zero_timeout:
                     stats["ro_zero_timeout_ok"] += 1

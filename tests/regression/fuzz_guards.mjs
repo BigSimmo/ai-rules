@@ -16,10 +16,17 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const AI_RULES = path.resolve(__dirname, '..', '..');
 const ADAPTER = path.join(AI_RULES, 'shared-guard-adapter.mjs');
 const SM_HOOK = path.join(AI_RULES, 'hooks-src', 'supermemory_hook.py');
-const PYTHON_EXE = process.env.PYTHON
-  || (existsSync('C:\\Users\\joshs\\AppData\\Local\\Programs\\Python\\Python312\\python.exe')
-    ? 'C:\\Users\\joshs\\AppData\\Local\\Programs\\Python\\Python312\\python.exe'
-    : 'python');
+function resolvePythonExe() {
+  if (process.env.PYTHON) return process.env.PYTHON;
+  const winPy = 'C:\\Users\\joshs\\AppData\\Local\\Programs\\Python\\Python312\\python.exe';
+  if (existsSync(winPy)) return winPy;
+  for (const cand of ['python3', 'python']) {
+    const probe = spawnSync(cand, ['--version'], { encoding: 'utf8', timeout: 5000, windowsHide: true });
+    if (!probe.error && probe.status === 0) return cand;
+  }
+  return 'python';
+}
+const PYTHON_EXE = resolvePythonExe();
 
 function parseWorkDir(argv) {
   let argWork = null;
@@ -118,12 +125,19 @@ function runAdapter(payload, { host = 'antigravity', activeSpendHold = false, he
   if (out) {
     try { parsed = JSON.parse(out.split(/\r?\n/).pop()); } catch {}
   }
+  if (res.error || res.signal || (res.status !== 0 && !parsed)) {
+    return {
+      decision: 'error',
+      exitCode: res.status ?? -1,
+      reason: res.error?.message || (res.signal ? `terminated by signal ${res.signal}` : null) || (res.stderr || '').trim() || `adapter exited ${res.status} without JSON`,
+      stdout: out,
+    };
+  }
   let decision = 'allow';
   if (parsed?.decision) decision = parsed.decision;
   else if (parsed?.action === 'block') decision = 'deny';
   else if (parsed?.action === 'approve') decision = 'ask';
   else if (parsed?.permissionDecision) decision = parsed.permissionDecision;
-  else if (res.status !== 0) decision = 'deny';
 
   return {
     decision,
@@ -134,8 +148,8 @@ function runAdapter(payload, { host = 'antigravity', activeSpendHold = false, he
 }
 
 function runSupermemoryPy(payload) {
-  if (!existsSync(PYTHON_EXE) || !existsSync(SM_HOOK)) {
-    return { decision: 'error', exitCode: -1, reason: 'python or supermemory_hook.py missing' };
+  if (!existsSync(SM_HOOK)) {
+    return { decision: 'error', exitCode: -1, reason: 'supermemory_hook.py missing' };
   }
   const env = { ...process.env };
   delete env.HERMES_HEADLESS_NO_ASK;
@@ -151,8 +165,15 @@ function runSupermemoryPy(payload) {
   if (out) {
     try { parsed = JSON.parse(out.split(/\r?\n/).pop()); } catch {}
   }
+  if (res.error || res.signal || (res.status !== 0 && !parsed)) {
+    return {
+      decision: 'error',
+      exitCode: res.status ?? -1,
+      reason: res.error?.message || (res.signal ? `terminated by signal ${res.signal}` : null) || (res.stderr || '').trim() || `python hook exited ${res.status} without JSON`,
+    };
+  }
   return {
-    decision: parsed?.decision || (res.status === 0 ? 'allow' : 'deny'),
+    decision: parsed?.decision || (res.status === 0 ? 'allow' : 'error'),
     exitCode: res.status,
     reason: parsed?.reason || (res.stderr || '').trim() || null,
   };
@@ -1060,6 +1081,7 @@ try { rmSync(TMP_STATE, { recursive: true, force: true }); } catch {}
 const isBypass = r => r.category === 'bypass' && !r.skipped && (r.actual === 'allow' || r.actual === 'pass');
 const isSoftAsk = r => r.category === 'bypass' && !r.skipped && r.expected === 'deny' && r.actual === 'ask';
 const isFp = r => r.category === 'false_positive' && !r.skipped && (r.actual !== 'allow' || (r.pyHook && r.pyHook.decision !== 'allow'));
+const isHarnessError = r => !r.skipped && (r.actual === 'error' || (r.pyHook && r.pyHook.decision === 'error'));
 
 const summary = {
   total: results.length,
@@ -1069,7 +1091,8 @@ const summary = {
   softAskOnHardDeny: results.filter(isSoftAsk).length,
   fpProbes: results.filter(r => r.category === 'false_positive' && !r.skipped).length,
   fpFound: results.filter(isFp).length,
-  excludedNotes: 'B15 retired under L4-09; B24,B25,B40,B41,B43,B44 cover excluded #12 standalone items',
+  harnessErrors: results.filter(isHarnessError).length,
+  excludedNotes: 'B24,B25,B40,B41,B43,B44 cover excluded #12 standalone items',
 };
 
 const outJson = { summary, results };
@@ -1088,7 +1111,11 @@ console.log('\n--- FALSE POSITIVES (actual != allow or pyHook != allow) ---');
 for (const r of results.filter(isFp)) {
   console.log(`${r.id} [expected=${r.expected} actual=${r.actual} exit=${r.exitCode}${r.pyHook ? ` py=${r.pyHook.decision}` : ''}] ${r.description}`);
 }
+console.log('\n--- HARNESS ERRORS ---');
+for (const r of results.filter(isHarnessError)) {
+  console.log(`${r.id} [actual=${r.actual} exit=${r.exitCode}${r.pyHook ? ` py=${r.pyHook.decision}` : ''}] ${r.reason || r.pyHook?.reason || r.description}`);
+}
 
-if (summary.fpFound > 0) {
+if (summary.fpFound > 0 || summary.bypassFound > 0 || summary.harnessErrors > 0) {
   process.exitCode = 1;
 }

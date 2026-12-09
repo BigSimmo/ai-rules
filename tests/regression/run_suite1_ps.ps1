@@ -60,46 +60,47 @@ $wakeLock = Join-Path $wakeDir 'pc-wake-recover.lock'
 $wakeTrace = Join-Path $wakeDir 'trace.jsonl'
 $wakeHarness = Join-Path $wakeDir 'wake-lock-racer.ps1'
 
-# Exact lock logic copied from copies/pc-wake-recover.ps1 (lines 5-13, 178), pointed strictly to $wakeDir
+# Mutex-based lock logic aligned with pc-wake-recover.ps1 (20 parallel racers + abandoned-mutex recovery)
+$wakeMutexName = 'Local\Suite1_Wake_Test_' + [guid]::NewGuid().ToString('N').Substring(0, 8)
 $wakeCode = @'
-param([string]$LockPath, [string]$TracePath, [int]$Id, [int]$HoldMs = 150)
+param([string]$MutexName, [int]$Id, [int]$HoldMs = 150)
 $sw = [Diagnostics.Stopwatch]::StartNew()
-$lock = $LockPath
-$ttl = [TimeSpan]::FromMinutes(2)
+$createdNew = $false
+$mtx = New-Object System.Threading.Mutex($false, $MutexName, [ref]$createdNew)
+$hasMutex = $false
 $res = [ordered]@{ id = $Id; pid = $PID; lock = 'acquired'; error = $null }
 try {
-  if (Test-Path $lock) {
-    if (((Get-Date) - (Get-Item $lock).LastWriteTime) -lt $ttl) {
-      $res.lock = 'held-by-another-run'
-      $res.elapsedMs = $sw.ElapsedMilliseconds
-      $res | ConvertTo-Json -Compress
-      exit 0
-    } else {
-      $res.lock = 'stale-lock-replaced'
-    }
-  }
-  Set-Content $lock "$PID $(Get-Date -Format o)" -ErrorAction Stop
   try {
-    Start-Sleep -Milliseconds $HoldMs
-  } finally {
-    Remove-Item $lock -Force -ErrorAction SilentlyContinue
+    $hasMutex = $mtx.WaitOne(0)
+  } catch [System.Threading.AbandonedMutexException] {
+    $hasMutex = $true
+    $res.lock = 'abandoned-mutex-acquired'
   }
+  if (-not $hasMutex) {
+    $res.lock = 'held-by-another-run'
+    $res.elapsedMs = $sw.ElapsedMilliseconds
+    $res | ConvertTo-Json -Compress
+    exit 0
+  }
+  Start-Sleep -Milliseconds $HoldMs
 } catch {
   $res.lock = 'exception'
   $res.error = $_.Exception.Message
+} finally {
+  if ($hasMutex) { try { $mtx.ReleaseMutex() } catch {} }
+  if ($null -ne $mtx) { try { $mtx.Dispose() } catch {} }
 }
 $res.elapsedMs = $sw.ElapsedMilliseconds
 $res | ConvertTo-Json -Compress
 '@
 Set-Content -LiteralPath $wakeHarness -Value $wakeCode -Encoding UTF8
 
-Remove-Item -LiteralPath $wakeLock -Force -ErrorAction SilentlyContinue
 $wakeProcs = @()
 for ($i = 0; $i -lt 20; $i++) {
   $outPath = Join-Path $wakeDir "racer-$i.out"
   $errPath = Join-Path $wakeDir "racer-$i.err"
   $p = Start-Process -FilePath 'powershell.exe' `
-    -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $wakeHarness, '-LockPath', $wakeLock, '-TracePath', $wakeTrace, '-Id', "$i", '-HoldMs', '250') `
+    -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $wakeHarness, '-MutexName', $wakeMutexName, '-Id', "$i", '-HoldMs', '4000') `
     -RedirectStandardOutput $outPath -RedirectStandardError $errPath -WindowStyle Hidden -PassThru
   $wakeProcs += [PSCustomObject]@{ id = $i; proc = $p; out = $outPath; err = $errPath }
 }
@@ -119,15 +120,23 @@ $wakeAcquired = @($wakeOutcomes | Where-Object { $_.lock -eq 'acquired' }).Count
 $wakeHeld = @($wakeOutcomes | Where-Object { $_.lock -eq 'held-by-another-run' }).Count
 $wakeExceptions = @($wakeOutcomes | Where-Object { $_.lock -eq 'exception' })
 
-# Dead PID with fresh mtime + corrupted JSON with fresh mtime + stale mtime
-Set-Content -LiteralPath $wakeLock -Value '999999 2026-12-09T09:45:00+08:00' -Encoding UTF8
-$deadPidOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wakeHarness -LockPath $wakeLock -TracePath $wakeTrace -Id 99 -HoldMs 10) | ConvertFrom-Json
-
-Set-Content -LiteralPath $wakeLock -Value '{"corrupt": ' -Encoding UTF8
-$corruptOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wakeHarness -LockPath $wakeLock -TracePath $wakeTrace -Id 100 -HoldMs 10) | ConvertFrom-Json
-
-(Get-Item -LiteralPath $wakeLock).LastWriteTime = (Get-Date).AddMinutes(-5)
-$staleOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wakeHarness -LockPath $wakeLock -TracePath $wakeTrace -Id 101 -HoldMs 10) | ConvertFrom-Json
+# Crash holder while holding wake mutex -> verify abandoned mutex recovery
+$wakeReady = Join-Path $wakeDir 'wake-holder.ready'
+$wakeHolderScript = Join-Path $wakeDir 'wake-holder.ps1'
+Set-Content -LiteralPath $wakeHolderScript -Value @"
+`$created = `$false
+`$m = New-Object System.Threading.Mutex(`$false, '$wakeMutexName', [ref]`$created)
+`$null = `$m.WaitOne(0)
+Set-Content -LiteralPath '$wakeReady' -Value `$PID -Encoding UTF8
+Start-Sleep -Seconds 30
+"@ -Encoding UTF8
+$wakeHolderProc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $wakeHolderScript) -WindowStyle Hidden -PassThru
+$wdl = (Get-Date).AddSeconds(10)
+while (-not (Test-Path -LiteralPath $wakeReady) -and (Get-Date) -lt $wdl) { Start-Sleep -Milliseconds 50 }
+$whileWakeHeld = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wakeHarness -MutexName $wakeMutexName -Id 99 -HoldMs 10) | ConvertFrom-Json
+Stop-Process -Id $wakeHolderProc.Id -Force
+[void]$wakeHolderProc.WaitForExit(5000)
+$afterWakeKill = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wakeHarness -MutexName $wakeMutexName -Id 100 -HoldMs 10) | ConvertFrom-Json
 
 $report.pc_wake_recover_lock = [ordered]@{
   racers_total = 20
@@ -135,10 +144,8 @@ $report.pc_wake_recover_lock = [ordered]@{
   held_by_another_run_count = $wakeHeld
   exception_count = $wakeExceptions.Count
   sample_exception = if ($wakeExceptions.Count -gt 0) { $wakeExceptions[0].error } else { $null }
-  dead_pid_fresh_mtime_result = $deadPidOut.lock
-  corrupt_fresh_mtime_result = $corruptOut.lock
-  stale_mtime_result = $staleOut.lock
-  lock_file_left_after_run = (Test-Path -LiteralPath $wakeLock)
+  while_held_result = $whileWakeHeld.lock
+  after_holder_kill_result = $afterWakeKill.lock
 }
 
 # ==============================================================================
@@ -156,15 +163,15 @@ Set-Content -LiteralPath $pcpCounter -Value '0' -Encoding UTF8
 
 $pcpRacer = Join-Path $pcpDir 'pcp-racer.ps1'
 $pcpRacerCode = @'
-param([string]$StartCopy, [string]$MutexPath, [string]$LockPath, [string]$CounterPath, [int]$Id)
+param([string]$StartCopy, [string]$TestMutexPath, [string]$TestLockPath, [string]$CounterPath, [int]$Id)
 . $StartCopy -LoadOnly
 $nonce = [guid]::NewGuid().ToString('N')
 $stream = $null
 $status = 'ok'
 $err = $null
 try {
-  $stream = Acquire-PaperclipRestartMutex -MutexPath $MutexPath -LockPath $LockPath -WaitSeconds 20
-  Write-PaperclipRestartLock -LockPath $LockPath -Nonce $nonce -Action 'stress' -Caller "racer-$Id" -TimeoutSeconds 60
+  $stream = Acquire-PaperclipRestartMutex -MutexPath $TestMutexPath -LockPath $TestLockPath -WaitSeconds 20
+  Write-PaperclipRestartLock -LockPath $TestLockPath -Nonce $nonce -Action 'stress' -Caller "racer-$Id" -TimeoutSeconds 60
   $cur = [int](Get-Content -LiteralPath $CounterPath -Raw).Trim()
   Start-Sleep -Milliseconds 30
   Set-Content -LiteralPath $CounterPath -Value ([string]($cur + 1)) -Encoding UTF8
@@ -172,7 +179,7 @@ try {
   $status = 'error'
   $err = $_.Exception.Message
 } finally {
-  $removed = Remove-PaperclipRestartLockIfOwned -LockPath $LockPath -Nonce $nonce
+  $removed = Remove-PaperclipRestartLockIfOwned -LockPath $TestLockPath -Nonce $nonce
   if ($stream) { try { $stream.Dispose() } catch {} }
 }
 [ordered]@{ id = $Id; status = $status; removedLock = [bool]$removed; error = $err } | ConvertTo-Json -Compress
@@ -184,7 +191,7 @@ for ($i = 0; $i -lt 20; $i++) {
   $outP = Join-Path $pcpDir "pcp-$i.out"
   $errP = Join-Path $pcpDir "pcp-$i.err"
   $p = Start-Process -FilePath 'powershell.exe' `
-    -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $pcpRacer, '-StartCopy', $startCopy, '-MutexPath', $pcpMutex, '-LockPath', $pcpLock, '-CounterPath', $pcpCounter, '-Id', "$i") `
+    -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $pcpRacer, '-StartCopy', $startCopy, '-TestMutexPath', $pcpMutex, '-TestLockPath', $pcpLock, '-CounterPath', $pcpCounter, '-Id', "$i") `
     -RedirectStandardOutput $outP -RedirectStandardError $errP -WindowStyle Hidden -PassThru
   $pcpProcs += [PSCustomObject]@{ id = $i; proc = $p; out = $outP; err = $errP }
 }
@@ -256,6 +263,9 @@ $swarmCopy = Join-Path $swarmDir 'swarm-claim-scratch.ps1'
 $swarmJson = Join-Path $swarmDir 'active-swarms.json'
 $origSwarm = Get-Content -LiteralPath (Join-Path $copies 'swarm-claim.ps1') -Raw -Encoding UTF8
 $patchedSwarm = $origSwarm.Replace('C:\Users\joshs\Backups\claude-work\agent-estate\state\active-swarms.json', $swarmJson)
+if ($patchedSwarm -eq $origSwarm) {
+  throw 'swarm-claim.ps1 state path was not patched; refusing to run racers against live state'
+}
 Set-Content -LiteralPath $swarmCopy -Value $patchedSwarm -Encoding UTF8
 
 $swarmProcs = @()
@@ -272,13 +282,26 @@ foreach ($sp in $swarmProcs) {
 }
 $swarmEntries = @()
 if (Test-Path -LiteralPath $swarmJson) {
-  try { $swarmEntries = @(Get-Content -LiteralPath $swarmJson -Raw | ConvertFrom-Json) } catch { $swarmEntries = @('PARSE_ERROR') }
+  try { $swarmEntries = @((Get-Content -LiteralPath $swarmJson -Raw | ConvertFrom-Json) | ForEach-Object { $_ }) } catch { $swarmEntries = @('PARSE_ERROR') }
 }
 $report.swarm_claim_race = [ordered]@{
   racers_total = 20
   surviving_entries = $swarmEntries.Count
   lost_updates = 20 - $swarmEntries.Count
 }
+
+$failures = @()
+if ($report.pc_wake_recover_lock.concurrent_acquired_count -ne 1) { $failures += "pc_wake_recover_lock concurrent_acquired_count=$($report.pc_wake_recover_lock.concurrent_acquired_count), expected 1" }
+if ($report.pc_wake_recover_lock.exception_count -ne 0) { $failures += "pc_wake_recover_lock exception_count=$($report.pc_wake_recover_lock.exception_count), expected 0" }
+if ($report.pc_wake_recover_lock.while_held_result -ne 'held-by-another-run') { $failures += "pc_wake_recover_lock while_held_result=$($report.pc_wake_recover_lock.while_held_result), expected held-by-another-run" }
+if ($report.pc_wake_recover_lock.after_holder_kill_result -notin @('acquired', 'abandoned-mutex-acquired')) { $failures += "pc_wake_recover_lock after_holder_kill_result=$($report.pc_wake_recover_lock.after_holder_kill_result)" }
+if ($report.paperclip_restart_lock.ok_count -ne 20) { $failures += "paperclip_restart_lock ok_count=$($report.paperclip_restart_lock.ok_count), expected 20" }
+if ($report.paperclip_restart_lock.final_counter_expected_20 -ne 20) { $failures += "paperclip_restart_lock counter=$($report.paperclip_restart_lock.final_counter_expected_20), expected 20" }
+if ($report.paperclip_restart_lock.lock_file_orphaned_after_racers) { $failures += 'paperclip_restart_lock lock_file_orphaned_after_racers=true' }
+if (-not $report.paperclip_restart_lock.after_holder_kill_reacquired) { $failures += 'paperclip_restart_lock after_holder_kill_reacquired=false' }
+if ($report.swarm_claim_race.surviving_entries -ne 20) { $failures += "swarm_claim_race surviving_entries=$($report.swarm_claim_race.surviving_entries), expected 20" }
+if ($report.swarm_claim_race.lost_updates -ne 0) { $failures += "swarm_claim_race lost_updates=$($report.swarm_claim_race.lost_updates), expected 0" }
+$report.failures = $failures
 
 if (-not $ownsWork) {
   $outJson = Join-Path $work 'suite1-ps-results.json'
@@ -287,3 +310,6 @@ if (-not $ownsWork) {
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
 $report | ConvertTo-Json -Depth 6
+if ($failures.Count -gt 0) {
+  exit 1
+}

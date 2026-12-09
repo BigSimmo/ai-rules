@@ -317,7 +317,8 @@ receipt_task_ids = [r["task_id"] for r in receipts]
 from collections import Counter
 dup_executions = {k: v for k, v in Counter(receipt_task_ids).items() if v > 1}
 final_q_ids = {t["task_id"] for t in final_queue_tasks}
-lost_concurrent_enqueues = [tid for tid in enq_results if tid not in final_q_ids]
+receipted_ids = set(receipt_task_ids)
+lost_concurrent_enqueues = [tid for tid in enq_results if tid not in final_q_ids and tid not in receipted_ids]
 
 results["pc_task_queue_race"] = {
     "seeded_tasks": 5,
@@ -408,8 +409,47 @@ results["agent_browser_live_state_lock"] = {
     "sample_tmp_collision_error": ab_nolock_errs[0] if ab_nolock_errs else None,
 }
 
+failures = []
+bh_20 = results["browser_launcher_holders"]["20_racers"]
+bh_hung = results["browser_launcher_holders"]["hung_and_crash_release"]
+bh_stale = results["browser_launcher_holders"]["stale_pid_and_corrupt_json"]
+if not bh_20["all_exited_0"]:
+    failures.append(f"browser_launcher_holders 20_racers all_exited_0=False: {bh_20['errors']}")
+if bh_20["final_count"] != 20:
+    failures.append(f"browser_launcher_holders final_count={bh_20['final_count']}, expected 20")
+if bh_20["max_concurrent_in_lock"] != 1:
+    failures.append(f"browser_launcher_holders max_concurrent_in_lock={bh_20['max_concurrent_in_lock']}, expected 1")
+if bh_20["leases_written"] != 20:
+    failures.append(f"browser_launcher_holders leases_written={bh_20['leases_written']}, expected 20")
+if not bh_hung["timeout_raised"] or bh_hung["nonblock_while_held"] is not False or not bh_hung["acquired_immediately_after_kill"]:
+    failures.append(f"browser_launcher_holders hung_and_crash_release unexpected: {bh_hung}")
+if bh_stale["live_holders_returned"] != [888882] or not all(
+    bh_stale[k] for k in ("dead_lease_unlinked", "reused_pid_lease_unlinked", "corrupt_lease_unlinked", "zero_lease_unlinked", "live_lease_preserved")
+):
+    failures.append(f"browser_launcher_holders stale_pid_and_corrupt_json unexpected: {bh_stale}")
+
+pq = results["pc_task_queue_race"]
+if pq["duplicate_task_executions"] != 0:
+    failures.append(f"pc_task_queue_race duplicate_task_executions={pq['duplicate_task_executions']}, expected 0")
+if pq["max_executions_of_single_task"] > 1:
+    failures.append(f"pc_task_queue_race max_executions_of_single_task={pq['max_executions_of_single_task']}, expected <= 1")
+if pq["lost_concurrent_enqueues_count"] != 0:
+    failures.append(f"pc_task_queue_race lost_concurrent_enqueues_count={pq['lost_concurrent_enqueues_count']}, expected 0")
+if pq["flush_errors"] or pq["enq_errors"]:
+    failures.append(f"pc_task_queue_race errors flush={pq['flush_errors']} enq={pq['enq_errors']}")
+
+ab = results["agent_browser_live_state_lock"]
+if not ab["corrupt_json_read_returns_none"]:
+    failures.append("agent_browser_live_state_lock corrupt_json_read_returns_none=False")
+if not ab["20_locked_racers_all_ok"] or ab["20_locked_racers_final_count"] != 20:
+    failures.append(f"agent_browser_live_state_lock locked racers failed: {ab}")
+
+results["failures"] = failures
+
 if not OWNS_WORK:
     (WORK / "suite1-py-results.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 else:
     shutil.rmtree(WORK, ignore_errors=True)
 print(json.dumps(results, indent=2))
+if failures:
+    raise SystemExit(1)

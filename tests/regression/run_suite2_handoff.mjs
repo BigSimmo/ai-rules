@@ -122,8 +122,12 @@ const server = http.createServer(async (req, res) => {
   }
   if (method === 'POST' && url === `/api/companies/${companyId}/issues`) {
     await delay(state.artificialDelayMs);
+    if (body.clientRequestId) {
+      const existing = state.createdIssues.find((c) => c.clientRequestId === body.clientRequestId);
+      if (existing) return reply(200, existing);
+    }
     const id = `00000000-0000-4000-8000-${String(1000 + state.createdIssues.length).padStart(12, '0')}`;
-    const item = { id, identifier: `TST-${10 + state.createdIssues.length}`, assigneeAgentId: targetId, status: 'todo' };
+    const item = { id, identifier: `TST-${10 + state.createdIssues.length}`, assigneeAgentId: targetId, status: 'todo', clientRequestId: body.clientRequestId || null };
     state.createdIssues.push(item);
     state.wakes++;
     return reply(201, item);
@@ -237,11 +241,13 @@ function runCli(args, { board = false } = {}) {
     let err = '';
     child.stdout.setEncoding('utf8').on('data', (d) => { out += d; });
     child.stderr.setEncoding('utf8').on('data', (d) => { err += d; });
-    const timer = setTimeout(() => child.kill(), 20000);
+    const timer = setTimeout(() => child.kill(), 45000);
     child.once('close', (code) => {
       clearTimeout(timer);
+      const rawText = (code === 0 ? out : err) || out || err || '';
+      const jsonLine = rawText.trim().split(/\r?\n/).reverse().find((l) => l.trim().startsWith('{')) || '{}';
       let parsed = null;
-      try { parsed = JSON.parse((code === 0 ? out : err) || '{}'); } catch { parsed = { rawOut: out, rawErr: err }; }
+      try { parsed = JSON.parse(jsonLine); } catch { parsed = { rawOut: out, rawErr: err }; }
       resolve({ code, parsed });
     });
   });
@@ -328,10 +334,51 @@ try {
     wakes_triggered: state.wakes,
   };
 
+  const failures = [];
+  const check = (cond, msg) => { if (!cond) failures.push(msg); };
+  const sA = summary.scenario_A_20_run_handoff_racers;
+  check(sA.ok_count === 1, `scenario_A ok_count=${sA.ok_count}, expected 1`);
+  check(sA.fail_count === 19, `scenario_A fail_count=${sA.fail_count}, expected 19`);
+  check(sA.server_comments_posted === 1, `scenario_A server_comments_posted=${sA.server_comments_posted}, expected 1`);
+  check(sA.server_releases === 1, `scenario_A server_releases=${sA.server_releases}, expected 1`);
+  check(sA.server_patches === 1, `scenario_A server_patches=${sA.server_patches}, expected 1`);
+  check(sA.server_wakes === 1, `scenario_A server_wakes=${sA.server_wakes}, expected 1`);
+  check(sA.issue_locked_at_end === false, `scenario_A issue_locked_at_end=${sA.issue_locked_at_end}, expected false`);
+  check(sA.final_assignee === 'claude-cli', `scenario_A final_assignee=${sA.final_assignee}, expected claude-cli`);
+
+  const sB = summary.scenario_B_20_board_handoff_racers;
+  check(sB.ok_count === 1, `scenario_B ok_count=${sB.ok_count}, expected 1`);
+  check(sB.fail_count === 19, `scenario_B fail_count=${sB.fail_count}, expected 19`);
+  check(sB.server_comments_posted === 1, `scenario_B server_comments_posted=${sB.server_comments_posted}, expected 1`);
+  check(sB.server_force_releases === 1, `scenario_B server_force_releases=${sB.server_force_releases}, expected 1`);
+  check(sB.server_patches === 1, `scenario_B server_patches=${sB.server_patches}, expected 1`);
+  check(sB.server_patch_409s === 0, `scenario_B server_patch_409s=${sB.server_patch_409s}, expected 0`);
+  check(sB.server_wakes === 1, `scenario_B server_wakes=${sB.server_wakes}, expected 1`);
+  check(sB.issue_locked_at_end === false, `scenario_B issue_locked_at_end=${sB.issue_locked_at_end}, expected false`);
+
+  const sC = summary.scenario_C_503_retry_storm;
+  check(sC.initial_failed_step === 'comment', `scenario_C initial_failed_step=${sC.initial_failed_step}, expected comment`);
+  check(sC.blind_retry_blocked_duplicate === true, `scenario_C blind_retry_blocked_duplicate=${sC.blind_retry_blocked_duplicate}, expected true`);
+  check(sC.storm_recover_ok_count === 1, `scenario_C storm_recover_ok_count=${sC.storm_recover_ok_count}, expected 1`);
+  check(sC.storm_recover_already_assigned === 9, `scenario_C storm_recover_already_assigned=${sC.storm_recover_already_assigned}, expected 9`);
+  check(sC.total_comments === 1, `scenario_C total_comments=${sC.total_comments}, expected 1`);
+  check(sC.total_releases === 1, `scenario_C total_releases=${sC.total_releases}, expected 1`);
+  check(sC.total_wakes === 1, `scenario_C total_wakes=${sC.total_wakes}, expected 1`);
+  check(sC.issue_locked_at_end === false, `scenario_C issue_locked_at_end=${sC.issue_locked_at_end}, expected false`);
+
+  const sD = summary.scenario_D_20_create_racers;
+  check(sD.ok_count === 20, `scenario_D ok_count=${sD.ok_count}, expected 20`);
+  check(sD.duplicate_issues_created === 1, `scenario_D duplicate_issues_created=${sD.duplicate_issues_created}, expected 1`);
+  check(sD.wakes_triggered === 1, `scenario_D wakes_triggered=${sD.wakes_triggered}, expected 1`);
+
+  summary.failures = failures;
   if (!OWNS_WORK) {
     fs.writeFileSync(path.join(WORK, 'suite2-handoff-results.json'), JSON.stringify(summary, null, 2));
   }
   console.log(JSON.stringify(summary, null, 2));
+  if (failures.length > 0) {
+    process.exitCode = 1;
+  }
 } finally {
   server.close();
   if (OWNS_WORK) {
