@@ -16,14 +16,26 @@ const HOME = process.platform === 'win32' ? join(tmp, 'home') : 'C:/Users/fixtur
 if (process.platform === 'win32') mkdirSync(HOME);
 
 function run(host, payload, extraEnv = {}) {
-  return spawnSync(NODE, [ADAPTER, host], {
+  const r = spawnSync(NODE, [ADAPTER, host], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
     env: { ...process.env, HOME, USERPROFILE: HOME, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logPath, ...extraEnv },
   });
+  // Antigravity fails OPEN on a non-zero hook exit, so the adapter denies there with stdout {"decision":"deny"} and
+  // exit 0 (9 Dec 2026). Tests below treat that as the deny status 2 the other hosts use.
+  if (host === 'antigravity') {
+    r.rawStatus = r.status;
+    if (r.status === 0 && /"decision"\s*:\s*"deny"/.test(r.stdout || '')) r.status = 2;
+  }
+  return r;
 }
 
 try {
+  {
+    const d = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'hermes gateway restart' } });
+    assert.equal(d.rawStatus, 0, 'antigravity deny must exit 0 (non-zero fails open)');
+    assert.match(d.stdout, /"decision":"deny"/);
+  }
   let r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'git status' } });
   assert.equal(r.status, 0);
   assert.equal(r.stdout.trim(), '');
@@ -919,6 +931,7 @@ try {
     // Lane-2 Drive/OneDrive write guard across all 6 adapter dialects
     const driveGuardBlocks = [
       ['antigravity', { toolCall: { name: 'write_to_file', args: { TargetFile: 'C:\\Users\\joshs\\OneDrive\\bad.md', CodeContent: 'x' } } }, 2, o => o.decision === 'deny'],
+      ['antigravity', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'Windows-MCP', ToolName: 'PowerShell', Arguments: { command: 'Set-Content C:\\Users\\joshs\\OneDrive\\x.txt hi' } } } }, 2, o => o.decision === 'deny'],
       ['antigravity', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'composio', ToolName: 'COMPOSIO_MULTI_EXECUTE_TOOL', Arguments: { tools: [{ tool_slug: 'ONE_DRIVE_UPLOAD_FILE', arguments: {} }] } } } }, 2, o => o.decision === 'deny'],
       ['antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'gdocs create --title "bad"' } }, 2, o => o.decision === 'deny'],
       ['hermes', { tool_name: 'write_file', args: { path: 'C:\\Users\\joshs\\OneDrive\\bad.md', content: 'x' } }, 2, o => o.action === 'block'],
@@ -941,6 +954,7 @@ try {
     const driveGuardAllows = [
       ['antigravity', { toolCall: { name: 'write_to_file', args: { TargetFile: 'G:\\My Drive\\AI-Agent-Storage\\Agent-Artifacts\\ok.md', CodeContent: 'x' } } }, ''],
       ['antigravity', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'composio', ToolName: 'COMPOSIO_MULTI_EXECUTE_TOOL', Arguments: { tools: [{ tool_slug: 'ONE_DRIVE_LIST_ITEMS', arguments: {} }] } } } }, ''],
+      ['antigravity', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'Windows-MCP', ToolName: 'PowerShell', Arguments: { command: 'Get-ChildItem C:\\Users\\joshs\\OneDrive' } } } }, ''],
       ['antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'Get-ChildItem "C:\\Users\\joshs\\OneDrive"' } }, ''],
       ['antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'AGY_ACCOUNT=examinedlearning@gmail.com gdrive upload model.gguf --parent 1NkQRZMaNstGn7fkrolecpqp0IGy9kqLf' } }, ''],
       ['hermes', { tool_name: 'terminal', args: { command: 'gws-stoicable gsheets append 123 A1' } }, ''],

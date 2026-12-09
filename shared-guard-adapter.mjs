@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Canonical shared-guard adapter for agents whose hooks speak another dialect.
 //   node shared-guard-adapter.mjs hermes       Hermes local pre_tool_call  -> {"action":"block"} + exit 2 (or "approve" + exit 0)
-//   node shared-guard-adapter.mjs antigravity  Antigravity PreToolUse      -> {"decision":"deny"} + exit 2 (or "ask" + exit 0)
+//   node shared-guard-adapter.mjs antigravity  Antigravity PreToolUse      -> {"decision":"deny"} + exit 0 (non-zero fails open) (or "ask" + exit 0)
 //   node shared-guard-adapter.mjs grok         Grok CLI PreToolUse         -> {"decision":"deny"} + exit 2 (or "ask" + exit 0)
 //   node shared-guard-adapter.mjs gemini       Gemini CLI BeforeTool       -> {"decision":"deny"} + exit 2 / {"decision":"allow"} + exit 0 (no ask)
 //   node shared-guard-adapter.mjs copilot      Copilot CLI PreToolUse      -> {"permissionDecision":"deny"|"ask","permissionDecisionReason":"..."} + exit 0
@@ -398,7 +398,9 @@ const refuse = (message, code = 2) => {
     ? { decision: 'deny', reason: cleanMessage }
     : { action: 'block', message: cleanMessage };
   process.stdout.write(JSON.stringify(body) + '\n');
-  process.exitCode = code;
+  // Antigravity (agy CLI and IDE) treats any non-zero hook exit as a hook error and FAILS OPEN; only a stdout
+  // {"decision":"deny"} with exit 0 blocks (antigravity.google/docs/hooks; seen in agy cli.log, 9 Dec 2026).
+  process.exitCode = HOST === 'antigravity' ? 0 : code;
 };
 
 const askHost = (reason, ruleKey = '') => {
@@ -1890,11 +1892,11 @@ const SPEND_HOLD_READONLY_CMD_RE = /^\s*(?:git\s+(?:status|diff|log|show|grep)\b
 const SUBAGENT_TOOL_RE = /^(?:invoke_subagent|Agent|Task|spawn_agent|collaboration\.spawn_agent|swarm|run_workflow|subagent|delegate_task|claude_run|codex_run|grok_run|antigravity_run|openclaw_run|cloud_hermes_run|hermes_ask)$/i;
 const LOCAL_LEAF_SUBAGENT_CAP = 5;
 const CLOUD_LEAF_SUBAGENT_CAP = 3;
-const PAID_HOST_RE = /https?:\/\/(?:api\.browser-use\.com|backend\.composio\.dev|api\.minimax\.io|openrouter\.ai\/api|api\.anthropic\.com\/v1\/messages|api\.openai\.com\/v1\/(?:responses|chat\/completions))/i;
-const BROWSER_USE_STOP_URL_RE = /https?:\/\/api\.browser-use\.com\/api\/v\d+\/browsers\/[A-Za-z0-9_-]+\/?(?=[\s'"`]|$)/i;
+const PAID_HOST_RE = /https?:\/\/(?:backend\.composio\.dev|api\.minimax\.io|openrouter\.ai\/api|api\.anthropic\.com\/v1\/messages|api\.openai\.com\/v1\/(?:responses|chat\/completions))/i;
 const HTTP_CLIENT_RE = /^(?:curl|wget|http|https|xh|httpie|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|bitsadmin|certutil|aria2c|lwp-request)$/;
 const INTERPRETER_RE = /^(?:python[\d.]*|py|node|nodejs|deno|bun|ruby|perl|php|lua|uv|uvx|pipx|npx|pnpm|bash|sh|zsh|dash|pwsh|powershell|cmd)$/;
-const PAID_TOOL_NAME_RE = /^(?:bu\.py|bu|browser[-_]?use|composio)$/;
+// Browser Use (bu.py, bu, browser-use) is not held by spend-hold.json (Josh, 9 Dec 2026: no weekly cap).
+const PAID_TOOL_NAME_RE = /^(?:composio)$/;
 // Wrappers run the rest of their own arguments as a command. Their options vary too much to parse, so every
 // later token is also tried as the start of a command.
 const WRAPPER_RE = /^(?:sudo|doas|time|env|command|nohup|call|start|exec|timeout|nice|ionice|chrt|stdbuf|setsid|xargs|watch|ssh|scp|docker|podman|kubectl|nerdctl|wsl|runas|su|busybox|builtin|then|do|else|&)$/;
@@ -1981,17 +1983,6 @@ function expandVariables(segments) {
 const PAID_URL_PRESENT_RE = new RegExp(PAID_HOST_RE.source, 'i');
 const UNRESOLVED_VAR_RE = /\$\{?[A-Za-z_]|%[A-Za-z_][A-Za-z0-9_]*%|\$env:/;
 
-// A verified Browser Use cleanup: PATCH /browsers/{id} with {"action":"stop"} and nothing else paid in the segment.
-function isBrowserUseStopCall(segment) {
-  const text = decodeUrlish(segment);
-  if (!BROWSER_USE_STOP_URL_RE.test(text)) return false;
-  const urls = text.match(new RegExp(PAID_HOST_RE.source, 'gi')) ?? [];
-  if (urls.length !== 1) return false;
-  if (/\$|%[A-Za-z_]/.test(text.replace(/\$\{?[A-Za-z_]*$/, ''))) return false;
-  if (!/(?:-X|--request|-Method)\s*=?\s*["']?PATCH\b/i.test(text)) return false;
-  return /["']?\\?"?action\\?"?["']?\s*:\s*["']?\\?"?stop\\?"?["']?/i.test(text) || /action=stop\b/i.test(text);
-}
-
 function isPaidWords(words, depth) {
   if (depth > 6 || words.length === 0) return false;
   let i = 0;
@@ -2004,7 +1995,6 @@ function isPaidWords(words, depth) {
   if (MENTION_ONLY_RE.test(first)) return false;
   if (PAID_TOOL_NAME_RE.test(first)) return !rest.every(a => /^(?:-h|--help|--version|-v)$/i.test(a));
   if (HTTP_CLIENT_RE.test(first)) {
-    if (isBrowserUseStopCall(text)) return false;
     // A paid URL, or a URL we cannot resolve (built from a variable), is treated as paid while a hold is active.
     return PAID_URL_PRESENT_RE.test(decoded) || UNRESOLVED_VAR_RE.test(text) || /^(?:https?:\/\/)?[^\s]*\$/.test(rest.join(' '));
   }
@@ -2022,11 +2012,9 @@ function isPaidWords(words, depth) {
       const codeIdx = rest.findIndex(a => /^(?:-c|-command|-encodedcommand|\/c|\/k)$/i.test(a));
       if (codeIdx >= 0 && isPaidCommand(rest.slice(codeIdx + 1).join(' '), depth + 1)) return true;
     }
-    if (PAID_URL_PRESENT_RE.test(decoded)) return !isBrowserUseStopCall(text);
-    return false;
   }
-  // Unknown program: a paid URL in its arguments is treated as a call.
-  return PAID_URL_PRESENT_RE.test(decoded) && !isBrowserUseStopCall(text);
+  // For interpreters and unknown programs, a paid URL in the arguments is treated as a call.
+  return PAID_URL_PRESENT_RE.test(decoded);
 }
 
 function isPaidCommand(command, depth = 0) {
@@ -2079,7 +2067,8 @@ export function isPaidToolOrApiCall(mcpPayload, rawTool, command) {
     const parts = mcpName.split('__');
     const server = parts[1] ?? '';
     const target = parts.slice(2).join('__');
-    if (/^(?:browser[-_]?use|composio)$/.test(server) || server.includes('composio') || server.includes('browser-use') || server.includes('browser_use')) {
+    // Browser Use Cloud is not held by spend-hold.json (Josh, 9 Dec 2026: no weekly cap).
+    if (/^composio$/.test(server) || server.includes('composio')) {
       return `MCP tool '${mcpName}'`;
     }
     if (server.includes('crosswalk') && !/^(?:read|list|status|whoami|who_am_i|search)$/.test(target)) {

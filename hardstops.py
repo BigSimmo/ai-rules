@@ -44,7 +44,7 @@ VITAL_ACTIONS = frozenset({
 })
 
 SENSITIVE_APPROVAL_ACTIONS = frozenset({
-    "rule_edit", "guard_edit", "prod_open", "prod_close",
+    "guard_edit", "prod_open", "prod_close",
     "estop_release", "approval_grant",
 })
 

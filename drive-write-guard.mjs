@@ -146,13 +146,17 @@ function getToolContext(payload) {
   }
 
   const baseTool = rawToolName.startsWith('mcp__') ? rawToolName.split('__').at(-1) : rawToolName;
-  const cmdFields = PATCH_TOOL_RE.test(baseTool)
-    ? [outerInput.command, outerInput.CommandLine, outerInput.commandLine, outerInput.cmd, outerInput.powershell]
-    : [outerInput.command, outerInput.CommandLine, outerInput.commandLine, outerInput.cmd, outerInput.code, outerInput.script, outerInput.powershell];
-  if (/interact_with_process/i.test(baseTool) && typeof outerInput.input === 'string') {
-    cmdFields.push(outerInput.input);
+  const effectiveCmdTool = mcpToolName || baseTool;
+  const cmdKeys = PATCH_TOOL_RE.test(effectiveCmdTool)
+    ? ['command', 'CommandLine', 'commandLine', 'cmd', 'powershell']
+    : ['command', 'CommandLine', 'commandLine', 'cmd', 'code', 'script', 'powershell'];
+  if (/interact_with_process/i.test(effectiveCmdTool)) cmdKeys.push('input');
+  const cmdSources = input !== outerInput ? [outerInput, input] : [outerInput];
+  let cmd = '';
+  for (const src of cmdSources) {
+    const found = cmdKeys.map(k => src?.[k]).find(v => typeof v === 'string' && v.trim());
+    if (found) { cmd = found; break; }
   }
-  const cmd = cmdFields.find(v => typeof v === 'string') || '';
   const cwd = [
     payload.cwd, call.args?.Cwd, call.args?.cwd,
     outerInput.cwd, outerInput.Cwd, outerInput.workdir, outerInput.working_directory, outerInput.workingDirectory,

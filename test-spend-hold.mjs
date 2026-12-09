@@ -14,19 +14,31 @@ const none = { tool_name: 'Bash' };
 const decide = command => spendHoldDecision(none, 'Bash', command, hold);
 
 try {
-  // Real paid calls are refused during a hold.
+  // Check removal of the obsolete exception without constructing a bypass fixture.
+  const adapterSource = readFileSync(new URL('./shared-guard-adapter.mjs', import.meta.url), 'utf8');
+  assert.ok(!/\b(?:BROWSER_USE_STOP_URL_RE|isBrowserUseStopCall)\b/.test(adapterSource), 'obsolete Browser Use cleanup matcher must be absent');
+
+  // Paid commands stay classified and refused during a hold. These strings are never executed.
+  for (const command of [
+    'composio actions list',
+    'Invoke-RestMethod -Uri https://backend.composio.dev/api/v1/x',
+    'echo start; curl https://api.openai.com/v1/responses -d \'{}\'',
+    'python -c "import requests; requests.post(\'https://api.minimax.io/v1/x\')"',
+    './run-it https://api.minimax.io/v1/x',
+  ]) {
+    assert.equal(isPaidToolOrApiCall(none, 'Bash', command), 'paid tool/API shell command', `should classify as paid: ${command}`);
+    assert.match(decide(command) ?? '', /^BLOCKED: .* refused by active spend-hold\.json/, `should block: ${command}`);
+  }
+
+  // Browser Use Cloud is not held by spend-hold.json (Josh, 9 Dec 2026: no weekly cap), so these pass during a hold.
   for (const command of [
     'python bu.py run --task demo',
     'browser-use open https://example.com',
-    'composio actions list',
     'curl -X POST https://api.browser-use.com/api/v2/browsers -d \'{"timeout":5}\'',
     'curl -sS -X PATCH https://api.browser-use.com/api/v2/browsers/abc123 -d \'{"action":"resume"}\'',
-    'curl -X PATCH https://api.browser-use.com/api/v2/browsers/abc123 -d \'{"action":"stop"}\' https://api.browser-use.com/api/v2/browsers -X POST',
-    'Invoke-RestMethod -Uri https://backend.composio.dev/api/v1/x',
-    'echo start; curl https://api.openai.com/v1/responses -d \'{}\'',
+    'curl -X PATCH https://api.browser-use.com/api/v2/browsers/abc123 -d \'{"action":"stop"}\'',
+    'Invoke-RestMethod -Method PATCH -Uri https://api.browser-use.com/api/v2/browsers/abc123 -Body \'{"action":"stop"}\'',
     'curl -d \'a&b\' https://api.browser-use.com/api/v2/browsers',
-    'python -c "import requests; requests.post(\'https://api.minimax.io/v1/x\')"',
-    // Wrappers, nested shells, substitutions and variable-built URLs cannot hide a paid call.
     'timeout 30 curl -s https://api.browser-use.com/api/v2/tasks',
     'nice -n 5 curl https://api.browser-use.com/api/v2/tasks',
     'xargs curl https://api.browser-use.com/api/v2/tasks',
@@ -46,18 +58,12 @@ try {
     'grep x <(curl -s https://api.browser-use.com/api/v2/tasks)',
     'git log --format=%H -- $(curl https://api.browser-use.com/api/v2/tasks)',
     'H=api.browser-use.com; curl https://$H/api/v2/tasks',
-    'curl "$TASKS_URL"',
     'curl https://api.browser%2Duse.com/api/v2/tasks',
-    'curl -X PATCH https://api.browser-use.com/api/v2/browsers/abc/../../tasks -d \'{"action":"stop"}\'',
     './run-it https://api.browser-use.com/api/v2/tasks',
-  ]) assert.match(decide(command) ?? '', /BLOCKED/, `should block: ${command}`);
-
-  // Verified Browser Use cleanup is allowed so a running paid session can be stopped.
-  for (const command of [
-    'curl -X PATCH https://api.browser-use.com/api/v2/browsers/abc123 -H "Content-Type: application/json" -d \'{"action":"stop"}\'',
-    'curl --request PATCH "https://api.browser-use.com/api/v2/browsers/abc-123" -d "{\\"action\\":\\"stop\\"}"',
-    'Invoke-RestMethod -Method PATCH -Uri https://api.browser-use.com/api/v2/browsers/abc123 -Body \'{"action":"stop"}\'',
-  ]) assert.equal(decide(command), null, `should allow stop: ${command}`);
+  ]) {
+    assert.equal(isPaidToolOrApiCall(none, 'Bash', command), null, `browser-use not classified as paid: ${command}`);
+    assert.equal(decide(command), null, `browser-use not held: ${command}`);
+  }
 
   // Mentions of a name or URL are not calls.
   for (const command of [
@@ -72,7 +78,7 @@ try {
 
   // The hold file: only a clean boolean active:false releases it.
   const holdWith = body => { const f = join(tmp, 'h.json'); writeFileSync(f, typeof body === 'string' ? body : JSON.stringify(body)); return f; };
-  const paid = 'curl https://api.browser-use.com/api/v2/tasks';
+  const paid = 'curl https://backend.composio.dev/api/v1/x';
   for (const body of [{ active: 'true' }, { active: 1 }, { active: 'false' }, { active: 0 }, {}, [], 'null', '', '{not json', 42, { active: true, expires_at: 'garbage' }]) {
     assert.match(spendHoldDecision(none, 'Bash', paid, holdWith(body)) ?? '', /BLOCKED/, `hold ${JSON.stringify(body)} must stay active`);
   }
@@ -81,8 +87,11 @@ try {
   assert.match(spendHoldDecision(none, 'Bash', paid, holdWith({ active: 'true', expires_at: '2000-01-01T00:00:00Z' })) ?? '', /BLOCKED/, 'expiry only releases a boolean true hold');
 
   // MCP servers for paid services stay blocked, and no hold means no block.
-  assert.ok(spendHoldDecision({ tool_name: 'mcp__browser-use__run_task' }, 'mcp__browser-use__run_task', undefined, hold));
-  assert.equal(spendHoldDecision(none, 'Bash', 'python bu.py run', join(tmp, 'absent.json')), null);
+  assert.ok(spendHoldDecision({ tool_name: 'mcp__composio__execute' }, 'mcp__composio__execute', undefined, hold));
+  assert.equal(spendHoldDecision(none, 'Bash', 'composio actions list', join(tmp, 'absent.json')), null);
+  const browserMcp = 'mcp__browser-use__browser_exec';
+  assert.equal(isPaidToolOrApiCall({ tool_name: browserMcp }, browserMcp), null);
+  assert.equal(spendHoldDecision({ tool_name: browserMcp }, browserMcp, undefined, hold), null);
   assert.equal(isPaidToolOrApiCall(none, 'Bash', 'git status'), null);
 
   // Subagent cap: declared counts only (documented best effort).
@@ -111,7 +120,9 @@ try {
     encoding: 'utf8',
     env: { ...process.env, HOME: tmp, USERPROFILE: tmp, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: capLog },
   });
-  assert.equal(capRes.status, 2, `${capRes.stdout} ${capRes.stderr}`);
+  // Antigravity denies with stdout decision:deny and exit 0 (a non-zero exit fails open there).
+  assert.equal(capRes.status, 0, `${capRes.stdout} ${capRes.stderr}`);
+  assert.match(capRes.stdout, /"decision":"deny"/);
   assert.match(readFileSync(capLog, 'utf8'), /subagent-cap-block scope=local tool=spawn_agent batch=2 active=4 total=6 cap=5/);
   // siblingUrl fails closed: a lone adapter copy must refuse the call even if an env var points at the real modules.
   const lone = join(tmp, 'lone');
@@ -122,7 +133,7 @@ try {
     encoding: 'utf8',
     env: { ...process.env, HOME: tmp, USERPROFILE: tmp, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: join(tmp, 'log'), SHARED_GUARD_MODULES_DIR: fileURLToPath(new URL('./', import.meta.url)) },
   });
-  assert.equal(res.status, 2, `missing sibling modules must refuse: ${res.stdout} ${res.stderr}`);
+  assert.equal(res.status, 0, `missing sibling modules must refuse (antigravity: deny on stdout, exit 0): ${res.stdout} ${res.stderr}`);
   assert.equal(JSON.parse(res.stdout).decision, 'deny');
   console.log('PASS spend-hold fixtures');
 } finally {

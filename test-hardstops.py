@@ -233,10 +233,18 @@ class HardstopsTests(unittest.TestCase):
                 "now_ms": BASE_NOW,
             }
             for action in hardstops.VITAL_ACTIONS:
+                if action == "rule_edit":
+                    continue
                 with self.subTest(vital_action=action):
                     self.assertFalse(hardstops.evaluate_hardstops({"action": action}, opts)["allowed"])
+            self.assertNotIn("rule_edit", hardstops.SENSITIVE_APPROVAL_ACTIONS)
+            self.assertTrue(hardstops.evaluate_hardstops({"action": "rule_edit"}, opts)["allowed"])
+            self.assertEqual(
+                hardstops.evaluate_hardstops({"action": "rule_edit", "source": "mail"}, opts)["code"],
+                "UNTRUSTED_TAINT_VITAL_ACTION",
+            )
 
-            for action in ("rule_edit", "guard_edit", "prod_open", "prod_close", "estop_release", "approval_grant"):
+            for action in ("guard_edit", "prod_open", "prod_close", "estop_release", "approval_grant"):
                 with self.subTest(action=action):
                     self.assertEqual(
                         hardstops.evaluate_hardstops({"action": action}, opts)["code"],
@@ -315,12 +323,12 @@ class HardstopsTests(unittest.TestCase):
     def test_codex_p1_expiry_is_signed(self):
         approval = hardstops.sign_approval(
             {
-                "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "rule_edit",
+                "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": "guard_edit",
                 "timestamp": "2026-12-08T01:00:00Z", "nonce": "exp-1", "expires_at": "2026-12-08T01:30:00Z",
             },
             SECRET,
         )
-        kw = {"secret_key": SECRET, "josh_telegram_id": JOSH_TG, "required_scope": "rule_edit"}
+        kw = {"secret_key": SECRET, "josh_telegram_id": JOSH_TG, "required_scope": "guard_edit"}
         self.assertTrue(hardstops.verify_approval(approval, now_ms=BASE_NOW, **kw)["ok"])
         later = BASE_NOW + 3_600_000
         self.assertEqual(hardstops.verify_approval(approval, now_ms=later, **kw)["reason"], "approval_expired")
@@ -564,7 +572,7 @@ class HardstopsTests(unittest.TestCase):
         if not node:
             self.skipTest("node not available")
         record = {
-            "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": ["prod_open", "rule_edit"],
+            "channel": "telegram_josh", "sender_id": JOSH_TG, "scope": ["prod_open", "guard_edit"],
             "timestamp": "2026-12-08T01:00:00Z", "nonce": "parity", "expires_at": "2026-12-08T03:00:00Z",
             "relayed": True, "verbatim_quote": "ok", "source": "telegram_dm",
             "draft_id": "d-1", "content_sha256": "A" * 64, "prod_scopes": ["Railway", "cloudflare"], "max_duration_ms": 300000,

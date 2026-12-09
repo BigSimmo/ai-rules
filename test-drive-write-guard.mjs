@@ -112,6 +112,16 @@ test('Rule 1b: shell OneDrive writes blocked while read-only inspection and appr
   ]) {
     assert.equal(check({ tool_name: 'Bash', tool_input: { command: cmd } }), null, `expected allow: ${cmd}`);
   }
+
+  // call_mcp_tool wrapping Windows-MCP PowerShell/Shell with command inside Arguments
+  for (const mcpShellPayload of [
+    { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'Windows-MCP', ToolName: 'PowerShell', Arguments: { command: 'Set-Content C:\\Users\\joshs\\OneDrive\\x.txt hi' } } } },
+    { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'Windows-MCP', ToolName: 'Shell', Arguments: JSON.stringify({ command: 'gdocs create --title "bad"' }) } } },
+  ]) {
+    const res = check(mcpShellPayload);
+    assert.equal(res?.decision, 'deny', `expected deny for call_mcp_tool Arguments.command: ${JSON.stringify(mcpShellPayload)}`);
+  }
+  assert.equal(check({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'Windows-MCP', ToolName: 'PowerShell', Arguments: { command: 'Get-ChildItem C:\\Users\\joshs\\OneDrive' } } } }), null);
 });
 
 test('Rule 1c: Composio MCP and CLI OneDrive mutating actions blocked; GET/LIST/SEARCH allowed', () => {
