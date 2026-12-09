@@ -46,9 +46,10 @@ logs, memory, PRs, posts or other agents.
      so use per-item `secretBindings` for it. Do not pass **Agent API Keys** as `opVaultId`: its items are
      API tokens (most have no website and are skipped), some are sensitive, and a V4 agent can read a
      filled value through browser tools.
-   - *Raw CDP browser (`bu-session start`, MCP `browser_exec`):* the vault is not attached. On the PC use
-     `agentvault` `find_login` then `agentvault run` into `bu-session fill-login <id> --submit` (service-account
-     mode, values never shown). Cloud agents use their own native secret-blind filler.
+   - *Raw CDP browser (`bu-session start`, MCP `browser_exec`):* the vault is not attached. `agentvault` in service
+     mode does not inject Agent Browser Logins (`injectable: false`; those fills stay with Hermes `browser_vault`),
+     so for these logins use a hosted per-item run, Hermes `browser_vault`, or a handover to Josh. `agentvault run`
+     is only for other service-account vaults, or desktop mode on Josh's PC (never `Personal` in Cloud).
 3. **Handover to Josh** for anything that stays his: `bu-session handover <id>` (phone card, `fit=1`), wait for
    "done", then `bu-session resume <id>` on the same tab. If no handover route exists, stop and report.
 
@@ -76,11 +77,11 @@ logs, memory, PRs, posts or other agents.
 | Agent | Connects with | Key used | 1Password path | Its instructions live in |
 | --- | --- | --- | --- | --- |
 | Grok Bot and its helper bots (box) | `bu-session` / `bu_session.py` and the `user-Browser-use` MCP | `Overview 06/12/26 22:00` (box OAuth file) | V4 run with `secretBindings` via the REST API (the box helper has no `v4-run` yet); no `agentvault` on the box | Box skill `browser-use-cloud-shared`; `/home/box/shared/browser-use/config.md` |
-| Claude Code (PC) | `browser-use --cli-mcp` (user scope) and `bu-session` | `key` (PC auth file) | `bu-session v4-run --item`; `agentvault` + `fill-login` | `~/.claude/skills/browser-use-cloud/SKILL.md`; shared rules via `CLAUDE.md` |
+| Claude Code (PC) | `browser-use --cli-mcp` (user scope) and `bu-session` | `key` (PC auth file) | `bu-session v4-run --item` | `~/.claude/skills/browser-use-cloud/SKILL.md`; shared rules via `CLAUDE.md` |
 | Claude Desktop (PC) | Not configured as an MCP client for Browser Use | none | none | Only if Josh wants it |
-| Codex (PC) | `browser-use --cli-mcp` in `~/.codex/config.toml` and `bu-session` | `key` | `bu-session v4-run --item`; `agentvault` + `fill-login` | `~/.agents/skills/browser-use-cloud/SKILL.md`; `~/.codex/AGENTS.md` |
-| Antigravity / Gemini CLI (PC) | `bu_mcp_wrapper.py` (cloud-only MCP) and `bu-session` | `key` | `bu-session v4-run --item`; `agentvault` | `~/.gemini/config/skills/browser-use-cloud/SKILL.md`; `GEMINI.md` |
-| Grok CLI (PC) | `browser-use` MCP; unattended runs via `grok-headless` | `key` | `bu-session v4-run --item`; `agentvault` only in interactive `~/.grok` | `~/.grok/skills/browser-use-cloud/SKILL.md`; `~/.grok/rules` |
+| Codex (PC) | `browser-use --cli-mcp` in `~/.codex/config.toml` and `bu-session` | `key` | `bu-session v4-run --item` | `~/.agents/skills/browser-use-cloud/SKILL.md`; `~/.codex/AGENTS.md` |
+| Antigravity / Gemini CLI (PC) | `bu_mcp_wrapper.py` (cloud-only MCP) and `bu-session` | `key` | `bu-session v4-run --item` | `~/.gemini/config/skills/browser-use-cloud/SKILL.md`; `GEMINI.md` |
+| Grok CLI (PC) | `browser-use` MCP; unattended runs via `grok-headless` | `key` | `bu-session v4-run --item` | `~/.grok/skills/browser-use-cloud/SKILL.md`; `~/.grok/rules` |
 | Hermes Local (PC) | `bu-session` on PATH, `browser-use` MCP in `config.yaml`, Hermes broker as fallback | own key in Credential Manager `HermesSecrets/BROWSER_USE_API_KEY` (project match unconfirmed) | `bu-session v4-run --item`; Hermes `browser_vault` | `%LOCALAPPDATA%\hermes\skills\josh-ops\browser-use-cloud\SKILL.md`; `AGENTS.md` / `SOUL.md` |
 | OpenClaw Local (PC) | `bu-session` on PATH | `key` | `bu-session v4-run --item` | `~/.openclaw-windows-browser/skills/browser-use-cloud/SKILL.md` |
 | Hermes Cloud | `run_cloud.py` V4 hosted runs on the cloud host | `Hermes Cloud 2026-12` | Hermes `browser_vault`; Browser Use vault binding not enabled there | `/opt/data/skills/josh-ops/browser-use-cloud/SKILL.md` (cloud host) |
