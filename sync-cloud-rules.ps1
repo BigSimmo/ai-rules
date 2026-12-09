@@ -11,7 +11,8 @@
 [CmdletBinding(PositionalBinding = $false)]
 param([switch]$Send, [switch]$Check, [int]$TimeoutMin = 30, [string]$TestCore, [string]$TestSnapshot, [string]$TestState, [string]$TestNow, [string]$TestOpenClawJson, [string]$RequireSnapshotAfter)
 if (-not $Check -and ($TestCore -or $TestSnapshot -or $TestState -or $TestNow -or $TestOpenClawJson)) { 'REFUSED: the Test options work only with -Check'; exit 4 }
-if (-not $Check -and $RequireSnapshotAfter) { 'REFUSED: -RequireSnapshotAfter works only with -Check'; exit 4 }
+$hasCutoff = $PSBoundParameters.ContainsKey('RequireSnapshotAfter')
+if (-not $Check -and $hasCutoff) { 'REFUSED: -RequireSnapshotAfter works only with -Check'; exit 4 }
 if ($Check -and $Send) { 'REFUSED: use -Check or -Send, not both'; exit 4 }
 $ErrorActionPreference = 'Stop'
 $core = if ($TestCore) { $TestCore } else { Join-Path $PSScriptRoot 'core.md' }
@@ -25,7 +26,7 @@ if ($Check) {
   $iso = '\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)\z'
   $inv = [Globalization.CultureInfo]::InvariantCulture
   [DateTimeOffset]$snapshotCutoff = [DateTimeOffset]::MinValue
-  if ($RequireSnapshotAfter) {
+  if ($hasCutoff) {
     if ($RequireSnapshotAfter -notmatch $iso) { 'REFUSED: -RequireSnapshotAfter needs an ISO-8601 timestamp with timezone'; exit 4 }
     if (-not [DateTimeOffset]::TryParse($RequireSnapshotAfter, $inv, [Globalization.DateTimeStyles]::None, [ref]$snapshotCutoff)) {
       'REFUSED: -RequireSnapshotAfter is not a valid timestamp'; exit 4
@@ -33,7 +34,7 @@ if ($Check) {
   }
   $utcNow = if ($TestNow) { [DateTimeOffset]::Parse($TestNow, $inv) } else { [DateTimeOffset]::UtcNow }
   if (-not (Test-Path -LiteralPath $snapshot)) {
-    if ($RequireSnapshotAfter) { 'PENDING  No post-delivery snapshot available yet; run -Check later without resending'; exit 5 }
+    if ($hasCutoff) { "PENDING  No post-delivery snapshot yet; recheck with the same cutoff ($RequireSnapshotAfter), without resending"; exit 5 }
     Unknown 'the cloud has sent no status snapshot'
   }
   try { $raw = [IO.File]::ReadAllText($snapshot); $snap = $raw | ConvertFrom-Json } catch { Unknown 'the status snapshot cannot be read' }
@@ -44,8 +45,8 @@ if ($Check) {
   else { Unknown 'the status snapshot carries no readable time' }
   $age = ($utcNow - $taken).TotalMinutes
   if ($age -lt -5) { Unknown 'the status snapshot is dated in the future' }
-  if ($RequireSnapshotAfter -and $taken -lt $snapshotCutoff) {
-    'PENDING  The current snapshot predates delivery completion; run -Check later without resending'; exit 5
+  if ($hasCutoff -and $taken -le $snapshotCutoff) {
+    "PENDING  The current snapshot is not after delivery completion; recheck with the same cutoff ($RequireSnapshotAfter), without resending"; exit 5
   }
   if ($age -gt 60) { Unknown ('the last status snapshot is {0:n0} min old' -f $age) }   # they arrive about every 10 minutes
   $read = $taken.ToOffset([TimeSpan]::FromHours(8)).ToString('dd MMM HH:mm', $inv)

@@ -18,8 +18,12 @@ for read-only verification. A merge does not itself authorise live delivery.
 Only when separately authorised for that revision and target, the operator can
 run the wrapper with `-Apply`; `-UseInbox` selects its existing inbox delivery
 route. This wrapper does not run `refresh-manifest.py` or change acceptance
-requirements. An apply exit of 5 means delivery returned success but confirmation
-is pending. Re-check later with `-Check`; do not re-apply merely to obtain evidence.
+requirements. Wrapper exit 5 means the post-delivery snapshot is pending, not that
+delivery failed or that the new rules are verified. Re-run the emitted read-only
+`-Check -RequireSnapshotAfter <timestamp>` command with the original cutoff
+(`required_snapshot_after` in JSON); a plain `-Check` cannot prove this delivery.
+Do not re-apply merely to obtain evidence. The original child exit remains in
+`apply_rc`, distinct from `rules_check_rc`.
 
 ## Unified permissions matrix and auditor
 
