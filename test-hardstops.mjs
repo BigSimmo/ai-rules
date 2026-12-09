@@ -852,3 +852,15 @@ test('Codex P1 (PR #226): conflicting top-level metadata vs toolInput fails clos
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Searching for the literal text "op read" is allowed; running op read (directly, nested, chained or substituted) is not.
+{
+  const opts = {};
+  for (const cmd of ['rg -n "op read" C:/Users/joshs/ai-rules/browser-secret-guard.mjs', 'git -C C:/Users/joshs/ai-rules grep "op read"', "grep -rn 'op read' docs", 'Select-String -Pattern "op read" notes.md']) {
+    assert.equal(evaluateHardstops({ command: cmd }, opts).allowed, true, `search for the text must pass: ${cmd}`);
+  }
+  for (const cmd of ['op read op://Demo/Item/pass', 'rg "x" . ; op read op://Demo/Item/pass', 'rg "$(op read op://Demo/Item/pass)" .', 'rg `op read x`', 'bash -c "op read op://Demo/Item/pass"', 'powershell -c "op read op://Demo/Item/pass"', 'echo "op read" | op read op://Demo/Item/pass', 'rg -n op read op://Demo/Item/pass', 'cat .env']) {
+    assert.equal(evaluateHardstops({ command: cmd }, opts).code, 'SECRET_PRINT_BLOCKED', `running op read must stay blocked: ${cmd}`);
+  }
+  console.log('PASS hardstops op-read search vs run');
+}

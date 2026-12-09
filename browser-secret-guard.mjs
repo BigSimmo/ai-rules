@@ -466,6 +466,68 @@ function isAlwaysAskServer(toolName, serverName, mcpToolName) {
  * Inspect a shell command or tool payload for forbidden personal-browser, 1Password, or sensitive-origin access.
  * Returns null if allowed, or { decision: 'deny' | 'ask', category: string, reason: string }.
  */
+
+// ---- browser_exec code analysis (Grok Bot, 9 Dec 2026, Josh's approval) ----
+// browser_exec runs agent-written Python in the browser-use MCP server, so a sensitive host can be built at run time
+// ('health' + '.wa.gov.au', chr(), base64, hex, reversed, ''.join([...])) and the code can read key files or env vars.
+// Best-effort static decoding of string literals; it adds denies only and never relaxes another check.
+const BX_KEY_FILE_RE = /(?:auth\.json|oauth_creds\.json|mcp_oauth_tokens\.json|credentials\.json|\.dpapi\b|\.netrc\b|id_rsa|id_ed25519|[\\/]\.ssh[\\/]|Login Data|[\\/]Cookies\b|Local State|(?:^|[\\/'"])\.env\b|browser[-_]harness|keyring|win32cred|CredRead|cmdkey|\bop\s+(?:read|item\s+get)|1password)/i;
+const BX_ENV_NAME_RE = /\b[A-Z0-9_]*(?:API_KEY|_TOKEN|SECRET|PASSWORD)[A-Z0-9_]*\b/;
+const BX_ENV_DUMP_RE = /\bos\.environ\b(?!\s*\[\s*['"]BH_OPEN_LIVE_URL['"]\s*\]\s*=)|\bos\.getenv\s*\(|\benviron\.(?:copy|items|keys|values|get)\b|\bprintenv\b|Get-ChildItem\s+env:|\bos\.system\s*\(|\bos\.popen\s*\(|\bsubprocess\b/i;
+function bxPyUnescape(t) {
+  return t
+    .replace(/\\x([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\\u([0-9a-f]{4})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\\([0-7]{1,3})/g, (_, o) => String.fromCharCode(parseInt(o, 8)));
+}
+function bxDecodings(lit) {
+  const out = [lit, lit.split('').reverse().join('')];
+  try { out.push(decodeURIComponent(lit)); } catch { /* not percent-encoded */ }
+  const b64 = lit.replace(/\s+/g, '');
+  if (b64.length >= 8 && /^[A-Za-z0-9+/_-]+={0,2}$/.test(b64)) {
+    try { out.push(Buffer.from(b64.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('latin1')); } catch { /* ignore */ }
+  }
+  if (lit.length >= 8 && /^(?:[0-9a-f]{2})+$/i.test(lit)) out.push(Buffer.from(lit, 'hex').toString('latin1'));
+  return out;
+}
+const BX_COMPACT_DOMAINS = () => CONFIG.exactOrSubdomain.map(d => d.replace(/[^a-z0-9]/g, '')).filter(d => d.length >= 9);
+export function browserExecCodeDecision(code) {
+  if (typeof code !== 'string' || !code.trim()) return null;
+  let src = code.replace(/\bchr\s*\(\s*(0x[0-9a-f]+|\d{1,3})\s*\)/gi, (_, n) => `'${String.fromCharCode(Number(n))}'`);
+  const lits = [];
+  const LIT_RE = /(?:\b[rbuf]{1,2})?('''|"""|'|")((?:\\[\s\S]|(?!\1)[\s\S])*?)\1/g;
+  let m;
+  while ((m = LIT_RE.exec(src)) !== null) lits.push(bxPyUnescape(m[2]));
+  const texts = [];
+  for (const l of lits) texts.push(...bxDecodings(l));
+  const joined = lits.join('');
+  texts.push(...bxDecodings(joined), lits.join('.'), lits.slice().reverse().join(''));
+  for (const t of texts) {
+    URL_OR_DOMAIN_RE.lastIndex = 0;
+    let mm;
+    while ((mm = URL_OR_DOMAIN_RE.exec(t)) !== null) {
+      const cand = (mm[1] || mm[2] || '').trim().toLowerCase();
+      if (isSensitiveHost(cand)) {
+        return { decision: 'deny', category: 'sensitive_origin', reason: `BLOCKED: browser_exec code builds a sensitive origin (${cand}). WA Health, 1Password, banking, government, and webmail origins are off-limits to agent browser automation.` };
+      }
+    }
+  }
+  const compact = [code, ...texts].map(t => t.toLowerCase().replace(/[^a-z0-9]/g, '')).join('|');
+  for (const d of BX_COMPACT_DOMAINS()) {
+    if (compact.includes(d)) {
+      return { decision: 'deny', category: 'sensitive_origin', reason: `BLOCKED: browser_exec code assembles a sensitive origin (${d}). Sensitive origins are off-limits to agent browser automation.` };
+    }
+  }
+  const all = [code, src, ...texts].join('\n');
+  if (BX_KEY_FILE_RE.test(all) || BX_ENV_NAME_RE.test([code, ...lits].join('\n'))) {
+    return { decision: 'deny', category: 'secret_access', reason: 'BLOCKED: browser_exec code may not read key, credential, cookie or token files, or secret environment variables.' };
+  }
+  if (BX_ENV_DUMP_RE.test(code)) {
+    return { decision: 'deny', category: 'secret_access', reason: 'BLOCKED: browser_exec code may not read or dump environment variables or run shell commands (only os.environ["BH_OPEN_LIVE_URL"] = "1" is allowed).' };
+  }
+  return null;
+}
+
 export function browserGuardDecision(rawOrPayload, { canAsk = false, allowNonPersonalVaultMcp = false } = {}) {
   const parsed = parsePayload(rawOrPayload);
   if (!parsed) return null;
@@ -520,6 +582,10 @@ export function browserGuardDecision(rawOrPayload, { canAsk = false, allowNonPer
         category: 'cdp',
         reason: 'BLOCKED: browser access to the protected remote-debugging port is forbidden.',
       };
+    }
+    if (/browser_exec/i.test(`${ctx.mcpToolName} ${ctx.toolName}`) && typeof ctx.input?.code === 'string') {
+      const bx = browserExecCodeDecision(ctx.input.code);
+      if (bx) return bx;
     }
     const matchedOrigin = findSensitiveOrigin(ctx.input);
     if (matchedOrigin) {

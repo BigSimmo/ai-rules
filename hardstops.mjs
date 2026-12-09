@@ -85,10 +85,23 @@ function splitShellStatements(command) {
   return out;
 }
 
+// A read-only search whose pattern text merely contains "op read" (rg -n "op read" ., git grep "op read") is not
+// running op. Only the quoted pattern text of such a statement is blanked, and only when the statement has no command
+// or process substitution; every other statement (and any nested shell such as bash -c "op read ...") is still tested.
+const SEARCH_TOOL_STMT_RE = /^(?:rg|grep|egrep|fgrep|ag|findstr|select-string|sls|git(?:\.exe)?(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+grep)(?:\.exe)?\s/i;
+const SUBSTITUTION_RE = /\$\(|`|<\(|>\(|\$\{|@\(/;
+function blankSearchPatternText(cmd) {
+  return splitShellStatements(cmd).map(stmt => (
+    SEARCH_TOOL_STMT_RE.test(stmt) && !SUBSTITUTION_RE.test(stmt)
+      ? stmt.replace(/"[^"]*"|'[^']*'/g, '""')
+      : stmt
+  )).join('\n');
+}
+
 export function isSecretPrintCommand(command) {
   const cmd = String(command || '');
   if (!cmd.trim()) return false;
-  if (SECRET_PRINT_CMD_RE.test(cmd)) return true;
+  if (SECRET_PRINT_CMD_RE.test(blankSearchPatternText(cmd))) return true;
   for (const stmt of splitShellStatements(cmd)) {
     if (BARE_ENV_DUMP_RE.test(stmt)) return true;
     if (!SECRET_VAR_REF_RE.test(stmt)) continue;
