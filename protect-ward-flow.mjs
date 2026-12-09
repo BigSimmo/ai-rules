@@ -1486,8 +1486,13 @@ export function guardShellDecision(command, shell, cwd) {
     const data = stripDataHeredocs(command, shell);
     command = data.executable ? `${data.text}\n${data.executable}` : data.text;
   }
+  const body = statements(command, shell);
+  // Statement splitting is not a shell parser. Only grant a relative-path
+  // exception for flat syntax with no earlier shell-side directory changes.
+  const flat = !/[(){}\r\n`$]/.test(command.trim().replace(/"[^"\\\r\n`$]*"|'[^'\r\n]*'/g, '""'));
   let effectiveCwd = cwd;
-  for (const stmt of statements(command, shell)) {
+  let provenRedirectCwd = flat ? cwd : null;
+  for (const stmt of body) {
     if (TRIPWIRE_CONTROL.test(stmt)) return 'the tripwire baseline or pause (guard-tripwire.ps1 -Accept, -Init or -PauseHours)';
     const shellCwd = effectiveCwd;
     let stmtCwd = shellCwd;
@@ -1497,7 +1502,7 @@ export function guardShellDecision(command, shell, cwd) {
       /"(?:\\.|[^"\\])*"|'[^']*'|\d*>>?\s*("[^"]+"|'[^']+'|[^\s;&|<>]+)/g,
       (text, target) => {
         if (target === undefined) return text;
-        redirects.push([target.replace(/^["']|["']$/g, ''), shellCwd]);
+        redirects.push([target.replace(/^["']|["']$/g, ''), provenRedirectCwd]);
         return ' ';
       },
     );
@@ -1529,6 +1534,8 @@ export function guardShellDecision(command, shell, cwd) {
     const chdirCalls = [...cleaned.matchAll(/(?:os\.chdir|process\.chdir)\s*\(\s*(?:(['"])([^'"]+)\1\s*\))?/gi)];
     const commandCwds = [stmtCwd, ...chdirCalls.map(m => absolutePath(m[2], stmtCwd))];
     if (chdirCalls.length > 1) commandCwds.push(null); // Relative changes can chain inside the child.
+    // Later statements retain a proven shell cwd only after simple child invocations.
+    if (!/^(?:python(?:\d+(?:\.\d+)?)?\s+-c|node(?:js)?\s+-e)\s+(?:"[^"\\`$]*"|'[^']*')\s*$/i.test(stmt.trim())) provenRedirectCwd = null;
     for (const [t, targetCwd] of [
       ...redirects,
       ...writeTargets(cleaned, shell).flatMap(t => commandCwds.map(base => [t, base])),

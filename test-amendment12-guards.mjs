@@ -208,6 +208,12 @@ test('Amendment 12: a Git read redirected within the shell worktree is allowed',
   assert.equal(guardShellDecision(`git -C "${elsewhere}" status > "global-rules.md"`, 'bash', cwd), null);
 });
 
+test('Amendment 12: a compound command needs an explicit worktree redirect path', () => {
+  const cwd = 'D:/Worktrees/ai-rules-rule-fix';
+  assert.ok(guardShellDecision('(\n  echo note > global-rules.md\n)', 'bash', cwd));
+  assert.equal(guardShellDecision(`(\n  echo note > ${cwd}/global-rules.md\n)`, 'bash', cwd), null);
+});
+
 test('Amendment 12: a read-only interpreter leaves later shell worktree writes in the worktree', () => {
   const cwd = 'D:/Worktrees/ai-rules-rule-fix';
   const elsewhere = `${os.homedir().replaceAll('\\', '/')}/ai-rules`;
