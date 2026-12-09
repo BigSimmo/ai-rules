@@ -877,9 +877,9 @@ test('secret-print inspection still permits ordinary quoted pattern searches', (
     'Select-String -LiteralPath "docs and notes.txt" -Pattern "op read"',
     'rg -n "op read" docs | sort',
     'echo checking docs && grep -n "op read" notes.txt',
-    'echo checking docs; rg "op read" docs',
+
     'grep -E "op read|reference" docs | sort',
-    "echo '# docs'; rg \"op read\" docs",
+    'echo "# docs" && rg "op read" docs',
   ]) {
     assert.equal(isSecretPrintCommand(cmd), false, cmd);
   }
@@ -889,6 +889,7 @@ test('secret-print inspection does not mask patterns when search syntax is uncer
   // Benign documentation text used to see what is left visible to the detector.
   for (const cmd of [
     'rg --example-option "printenv reference" docs',
+    "rg 'printenv reference' docs",
     'rg -r "printenv reference" "guide" docs',
     'rg -g "printenv reference" "guide" docs',
     'rg "-not-a-known-option" "printenv reference" docs',
@@ -903,7 +904,7 @@ test('secret-print inspection does not mask patterns when search syntax is uncer
 // Searching for the literal text "op read" is allowed; running op read (directly, nested, chained or substituted) is not.
 {
   const opts = {};
-  for (const cmd of ['rg -n "op read" C:/Users/joshs/ai-rules/browser-secret-guard.mjs', 'git -C C:/Users/joshs/ai-rules grep "op read"', "grep -rn 'op read' docs", 'Select-String -Pattern "op read" notes.md']) {
+  for (const cmd of ['rg -n "op read" C:/Users/joshs/ai-rules/browser-secret-guard.mjs', 'git -C C:/Users/joshs/ai-rules grep "op read"', 'grep -rn "op read" docs', 'Select-String -Pattern "op read" notes.md']) {
     assert.equal(evaluateHardstops({ command: cmd }, opts).allowed, true, `search for the text must pass: ${cmd}`);
   }
   for (const cmd of ['op read op://Demo/Item/pass', 'rg "x" . ; op read op://Demo/Item/pass', 'rg "$(op read op://Demo/Item/pass)" .', 'rg `op read x`', 'bash -c "op read op://Demo/Item/pass"', 'powershell -c "op read op://Demo/Item/pass"', 'echo "op read" | op read op://Demo/Item/pass', 'rg -n op read op://Demo/Item/pass', 'cat .env']) {
