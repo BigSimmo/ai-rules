@@ -39,8 +39,81 @@ with tempfile.TemporaryDirectory() as tmp:
         h._handle_stop_grok({'session_id':'fixture','lastAssistantMessage':'SILVERKITE'})
         assert not saved
         h.handle_user_prompt({'session_id':'fixture','prompt':'A completely public preference for compact status updates.'})
-        assert not h.slot_path_for('fixture','excluded_user_turn',state).is_file()
+        assert h.slot_path_for('fixture','excluded_user_turn',state).is_file()
+        assert h.slot_path_for('fixture','eligible_after_optout',state).is_file()
 run([([ordinary,public_reply,user('Patient UMRN: 1234567. Do not save this.')],'',[],['Public summary','1234567'])])
 run([([ordinary,public_reply,private],'Patient UMRN: 1234567.',[],['Public summary','1234567'])])
 run([([ordinary,public_reply,user('<private> Restricted synthetic phrase')],'',[],['Public summary','Restricted synthetic phrase'])])
-print('PASS: per-turn exclusion, fallback, and unchanged batch privacy stops')
+def run_ordered_hooks(case):
+    with tempfile.TemporaryDirectory() as tmp:
+        state=pathlib.Path(tmp); transcript=state/'fixture.jsonl'; saved=[]
+        during_save=[]
+        def mock_post(key, route, doc, **kwargs):
+            saved.append(doc['content'])
+            if during_save:
+                during_save.pop()()
+            return {'id':'synthetic','status':'done'},200,None
+        def write(records):
+            transcript.write_text(''.join(json.dumps(entry)+'\n' for entry in records))
+        def prompt(entry):
+            h.handle_user_prompt({'session_id':'fixture','prompt':entry['content']})
+        def stop(fallback=''):
+            h._handle_stop_grok({'session_id':'fixture','lastAssistantMessage':fallback})
+        with patch.multiple(
+            h,_state_dir_for=lambda _:state,temporary=lambda *a:False,
+            log_event=lambda *a,**kw:None,load_api_key=lambda *a:'fixture',
+            api_post_with_status=mock_post,resolve_scope=lambda *a,**kw:('fixture','synthetic','synthetic'),
+            _search_all_spaces=lambda *a,**kw:([],{}),
+            _find_transcript_path=lambda *a:transcript if transcript.exists() else None,
+        ):
+            if case in {'missing_transcript','stale_transcript'}:
+                prompt(private)
+                write([private])
+                stop(secret['content'])
+                assert h.load_state('fixture',state,client='grok')['lastGrokExplicitOptOut']
+                if case=='missing_transcript':
+                    transcript.unlink()
+                prompt(ordinary)
+                stop(public_reply['content'])
+                assert any(ordinary['content'] in doc and public_reply['content'] in doc for doc in saved)
+            elif case in {'partial_before_next_prompt','partial_after_next_prompt'}:
+                old=user('An earlier public preference for concise notes.')
+                old_reply=assistant('Earlier public reply about concise notes.')
+                write([old,old_reply]);stop()
+                saved.clear()
+                prompt(private)
+                if case=='partial_after_next_prompt':
+                    prompt(ordinary)
+                write([old,old_reply,secret]);stop(secret['content'])
+                if case=='partial_before_next_prompt':
+                    assert not saved
+                    prompt(ordinary)
+                write([old,old_reply,secret,ordinary,public_reply])
+                stop(public_reply['content'])
+                assert any(public_reply['content'] in doc for doc in saved)
+                marker=h.pop_slot('fixture','excluded_user_turn',state,consume=False)
+                assert marker and h.load_state('fixture',state,client='grok')['lastGrokAttributedExclusion']==marker
+            elif case=='new_optout_during_accepted_write':
+                prompt(private)
+                exclusion=h.pop_slot('fixture','excluded_user_turn',state,consume=False)
+                prompt(ordinary)
+                write([ordinary,public_reply])
+                during_save.append(lambda:prompt(private))
+                stop(public_reply['content'])
+                marker=h.pop_slot('fixture','excluded_user_turn',state,consume=False)
+                assert marker and marker!=exclusion
+                assert h.load_state('fixture',state,client='grok')['lastGrokAttributedExclusion']==exclusion
+                write([ordinary,public_reply,secret])
+                stop(secret['content'])
+                assert len(saved)==1, saved
+            else:
+                raise AssertionError(case)
+            assert not any('SILVERKITE' in doc for doc in saved), saved
+
+for case in (
+    'missing_transcript', 'stale_transcript',
+    'partial_before_next_prompt', 'partial_after_next_prompt',
+    'new_optout_during_accepted_write',
+):
+    run_ordered_hooks(case)
+print('PASS: per-turn exclusion, delayed transcript recovery and unchanged batch privacy stops')
