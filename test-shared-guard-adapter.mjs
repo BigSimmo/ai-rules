@@ -915,6 +915,44 @@ try {
     r = run('antigravity', { tool_name: 'godmode', tool_input: {} });
     assert.equal(r.status, 2, 'antigravity adapter must deny godmode tool without lock');
     assert.equal(JSON.parse(r.stdout).decision, 'deny');
+
+    // Lane-2 Drive/OneDrive write guard across all 6 adapter dialects
+    const driveGuardBlocks = [
+      ['antigravity', { toolCall: { name: 'write_to_file', args: { TargetFile: 'C:\\Users\\joshs\\OneDrive\\bad.md', CodeContent: 'x' } } }, 2, o => o.decision === 'deny'],
+      ['antigravity', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'composio', ToolName: 'COMPOSIO_MULTI_EXECUTE_TOOL', Arguments: { tools: [{ tool_slug: 'ONE_DRIVE_UPLOAD_FILE', arguments: {} }] } } } }, 2, o => o.decision === 'deny'],
+      ['antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'gdocs create --title "bad"' } }, 2, o => o.decision === 'deny'],
+      ['hermes', { tool_name: 'write_file', args: { path: 'C:\\Users\\joshs\\OneDrive\\bad.md', content: 'x' } }, 2, o => o.action === 'block'],
+      ['hermes', { tool_name: 'terminal', args: { command: 'AGY_ACCOUNT=examinedlearning@gmail.com gdrive upload notes.txt --parent 123' } }, 2, o => o.action === 'block'],
+      ['grok', { hook_event_name: 'PreToolUse', toolName: 'write', toolInput: { path: 'C:\\Users\\joshs\\OneDrive - Personal\\bad.md' } }, 2, o => o.decision === 'deny'],
+      ['grok', { hook_event_name: 'PreToolUse', toolName: 'run_terminal_command', toolInput: { command: 'gsheets append 123 A1' } }, 2, o => o.decision === 'deny'],
+      ['gemini', { hook_event_name: 'BeforeTool', tool_name: 'mcp_composio_ONE_DRIVE_DELETE_ITEM', tool_input: { item_id: '1' } }, 2, o => o.decision === 'deny'],
+      ['gemini', { hook_event_name: 'BeforeTool', tool_name: 'run_shell_command', tool_input: { command: 'gslides replace 123 --text hi' } }, 2, o => o.decision === 'deny'],
+      ['copilot', { toolName: 'edit_file', toolArgs: { path: 'C:\\Users\\joshs\\OneDrive\\bad.md' } }, 0, o => o.permissionDecision === 'deny'],
+      ['copilot', { toolName: 'Bash', toolArgs: { command: 'echo hi > "C:\\Users\\joshs\\OneDrive\\bad.txt"' } }, 0, o => o.permissionDecision === 'deny'],
+      ['openclaw', { tool_name: 'mcp__composio__COMPOSIO_EXECUTE_TOOL', tool_input: { tool_slug: 'ONEDRIVE_CREATE_FOLDER', name: 'x' } }, 2, o => o.action === 'block'],
+    ];
+    for (const [host, payload, wantStatus, checkOut] of driveGuardBlocks) {
+      r = run(host, payload);
+      assert.equal(r.status, wantStatus, `${host} drive-write-guard block status mismatch: ${r.stdout} ${r.stderr}`);
+      const parsed = JSON.parse(r.stdout);
+      assert.ok(checkOut(parsed), `${host} drive-write-guard block output mismatch: ${r.stdout}`);
+    }
+
+    const driveGuardAllows = [
+      ['antigravity', { toolCall: { name: 'write_to_file', args: { TargetFile: 'G:\\My Drive\\AI-Agent-Storage\\Agent-Artifacts\\ok.md', CodeContent: 'x' } } }, ''],
+      ['antigravity', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'composio', ToolName: 'COMPOSIO_MULTI_EXECUTE_TOOL', Arguments: { tools: [{ tool_slug: 'ONE_DRIVE_LIST_ITEMS', arguments: {} }] } } } }, ''],
+      ['antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'Get-ChildItem "C:\\Users\\joshs\\OneDrive"' } }, ''],
+      ['antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'AGY_ACCOUNT=examinedlearning@gmail.com gdrive upload model.gguf --parent 1NkQRZMaNstGn7fkrolecpqp0IGy9kqLf' } }, ''],
+      ['hermes', { tool_name: 'terminal', args: { command: 'gws-stoicable gsheets append 123 A1' } }, ''],
+      ['grok', { hook_event_name: 'PreToolUse', toolName: 'run_terminal_command', toolInput: { command: 'AGY_ACCOUNT=account-2 gsheets update 123 A1' } }, ''],
+      ['gemini', { hook_event_name: 'BeforeTool', tool_name: 'run_shell_command', tool_input: { command: 'gdocs readonly get 123' } }, '{"decision":"allow"}'],
+      ['copilot', { toolName: 'Bash', toolArgs: { command: 'gdocs create --title "x" -DryRun' } }, ''],
+    ];
+    for (const [host, payload, wantOut] of driveGuardAllows) {
+      r = run(host, payload);
+      assert.equal(r.status, 0, `${host} drive-write-guard allow status mismatch: ${r.stdout} ${r.stderr}`);
+      assert.equal(r.stdout.trim(), wantOut, `${host} drive-write-guard allow output mismatch`);
+    }
   }
 
   const log = readFileSync(logPath, 'utf8');
