@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-08",
-  "manifest_sha256": "a156a36622370afaccf1ed658c9830a130e0ef3fe76efa221061a2b34fa98bea",
+  "manifest_sha256": "f0fd4be934da1cd75faefec02000facb5839115b458442f8df5c2b8d474c6f35",
   "publish_targets": [
     "crosswalk",
     "edge-hub"
@@ -183,7 +183,7 @@
     "dot": {
       "display_name": "Dot (OpenAI Vendor Cloud + Guarded PC Link)",
       "host_type": "vendor-cloud",
-      "write_method": "dots-mode-and-crosswalk",
+      "write_method": "crosswalk-and-paperclip-openai_dot",
       "core_tools": [
         "clinical-rag",
         "crosswalk",

@@ -1193,10 +1193,10 @@
       "display_name": "Dot (OpenAI Vendor Cloud + Guarded PC Link)",
       "host_type": "vendor-cloud",
       "config_paths": [
-        "~/.codex/scripts/dots-mode.ps1",
+        "~/.codex/scripts/run-auto-archive-threads.vbs (retired dots-mode.ps1 #38)",
         "Dot-managed AGENTS.md (vendor app)"
       ],
-      "write_method": "dots-mode-and-crosswalk",
+      "write_method": "crosswalk-and-paperclip-openai_dot",
       "live_audit_date": "2026-12-08",
       "live_mcp_servers": {
         "enabled": [
@@ -1257,7 +1257,7 @@
         "colab-mcp": "pc-local-only (N/A on vendor cloud)"
       },
       "b_table_resolved": {
-        "b1_client_surface": "dots-mode.ps1 verified; Paperclip adapter openai_dot; failed run f297994e queued for L1.11",
+        "b1_client_surface": "Codex_Remote_Control_Daemon & dots-mode.ps1 retired (#38; replaced by Codex_Auto_Archive_Threads + Paperclip adapter openai_dot + Crosswalk joshagentshq)",
         "b2_keep_list": "cloud-applicable tools via S25 fallback now, L1.10 guarded PC door post-L7.0/S3",
         "b3_supermemory": "1 active writer (authenticated MCP with explicit namespace)",
         "b4_sign_in_loop_risk": "requires Dot Crosswalk key + Clinical RAG private key at S2; all outputs store/send-tier filtered"

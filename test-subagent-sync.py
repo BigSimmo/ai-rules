@@ -1,5 +1,6 @@
 """Offline fixture checks for Codex-only subagent policy sync. No live files touched."""
 from pathlib import Path
+import atexit
 import os
 import shutil
 import subprocess
@@ -10,6 +11,7 @@ BASH = Path('C:/Program Files/Git/bin/bash.exe')
 fixture_base = ROOT / 'implementation/sync-fixtures'
 fixture_base.mkdir(parents=True, exist_ok=True)
 fixture = Path(tempfile.mkdtemp(prefix='codex-subagent-sync-', dir=fixture_base))
+atexit.register(shutil.rmtree, fixture, ignore_errors=True)
 source = fixture / 'rules'
 home = fixture / 'home'
 source.mkdir()
@@ -106,4 +108,5 @@ print('PASS: missing, empty and whitespace-only source fail without mutation')
 assert run('--unknown').returncode == 2
 assert all(p.read_bytes() == b for p, b in others)
 print('PASS: unknown options rejected; other tool files preserved')
-print(f'Fixtures retained at {fixture}')
+shutil.rmtree(fixture, ignore_errors=True)
+print(f'Fixtures cleaned from {fixture}')

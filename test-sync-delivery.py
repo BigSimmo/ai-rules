@@ -1,6 +1,6 @@
 """Inert private-sync regression checks; no installed files or hooks accessed."""
 from pathlib import Path
-import importlib.util, json, os, tempfile, unittest
+import importlib.util, json, os, shutil, tempfile, unittest
 ROOT=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('delivery',ROOT/'sync_delivery.py'); d=importlib.util.module_from_spec(spec); spec.loader.exec_module(d)
 BASE=ROOT/'implementation/sync-fixtures'; BASE.mkdir(parents=True,exist_ok=True)
@@ -8,6 +8,8 @@ class Delivery(unittest.TestCase):
     def setUp(self):
         self.p=Path(tempfile.mkdtemp(dir=BASE)); self.a=self.p/'a'; self.b=self.p/'b'
         self.a.write_bytes(b'old a'); self.b.write_bytes(b'old b')
+    def tearDown(self):
+        shutil.rmtree(self.p, ignore_errors=True)
     def items(self): return [(self.a,b'old a',b'new a'),(self.b,b'old b',b'new b')]
     def test_peer_edit_after_plan(self):
         sources={self.a:b'old a',self.b:b'old b'}; self.a.write_bytes(b'peer outside block')
@@ -157,6 +159,8 @@ class SkillsDelivery(unittest.TestCase):
         for t in (self.t1,self.t2): t.parent.mkdir(parents=True)
         self.contract={'version':1,'skills':[{'name':'x','source':'skills/x/SKILL.md','targets':['a/skills/x/SKILL.md','b/skills/x/SKILL.md','c/skills/x/SKILL.md'],'known_previous_sha256':[d.sha(b'v1'+NL)]}]}
         (self.root/'skills-contract.json').write_text(json.dumps(self.contract))
+    def tearDown(self):
+        shutil.rmtree(self.p, ignore_errors=True)
     def run_skills(self): return d.run(self.root,self.home,'skills')
     def test_known_previous_is_updated_unknown_is_conflict_absent_skipped(self):
         self.t1.write_bytes(b'v1'+NL); self.t2.write_bytes(b'agents own newer improvement'+NL)
@@ -219,6 +223,8 @@ class DeliveredHashesTests(unittest.TestCase):
             target=self.home/row['target']; target.parent.mkdir(parents=True,exist_ok=True)
             prev=target.read_bytes() if target.exists() else b''
             target.write_bytes(prev+d.marker(row['name'],row['source'])+NL+b'OLD'+NL+f"<!-- END:{row['name']} -->".encode()+NL)
+    def tearDown(self):
+        shutil.rmtree(self.p, ignore_errors=True)
     def test_delivered_hashes_ring_buffer_recorded_and_capped_at_50(self):
         dh=self.p/'delivered-hashes.json'
         dh.write_text(json.dumps({'core.md':[f'{i:064x}' for i in range(50)]}))

@@ -21,6 +21,7 @@ import re
 import sys
 import tomllib
 from collections import defaultdict
+from xml.sax.saxutils import escape as _xml_escape
 from pathlib import Path
 
 HOME = Path(os.environ.get("USERPROFILE") or os.environ.get("HOME") or Path.home())
@@ -29,10 +30,11 @@ DEFAULT_WORKSPACE = Path(r"D:\Repos\Database")
 BUDGETS = {
     "antigravity": {"warn": 45000, "cliff": 52600},
     "claude": {"warn": 15000, "cliff": 16000},
-    "codex": {"warn": 45000, "cliff": 52600},
+    "codex": {"warn": 34000, "cliff": 40000},
     "hermes": {"warn": 45000, "cliff": 52600},
     "grok": {"warn": 45000, "cliff": 52600},
 }
+PER_DESC_WARN_CHARS = 200
 
 
 def parse_frontmatter(text: str) -> dict[str, str]:
@@ -83,10 +85,16 @@ def parse_skill(skill_md: Path) -> dict[str, object]:
     name = (fm.get("name") or skill_md.parent.name).strip()
     desc = re.sub(r"\s+", " ", fm.get("description") or "").strip()
     formatted = f"- {name} ({skill_md}): {desc}\n"
+    xml_entry = (
+        f"  <skill>\n    <name>{_xml_escape(name)}</name>\n"
+        f"    <description>{_xml_escape(desc)}</description>\n"
+        f"    <location>{_xml_escape(str(skill_md))}</location>\n  </skill>\n"
+    )
     return {
         "name": name,
         "desc_chars": len(desc),
         "line_chars": len(formatted),
+        "xml_chars": len(xml_entry),
         "path": str(skill_md),
     }
 
@@ -519,11 +527,16 @@ def measure_codex(home: Path) -> tuple[dict[str, object], dict[str, object]]:
     cross_dups = find_duplicates(codex_skills + shared_skills)
     budget = BUDGETS["codex"]
     total_chars = sum(int(x["line_chars"]) for x in all_skills)
+    xml_envelope_overhead = len("<skills_instructions>\n</skills_instructions>\n")
+    xml_chars = xml_envelope_overhead + sum(int(x.get("xml_chars", 0)) for x in all_skills)
+    over_200_desc = sorted(str(x["name"]) for x in all_skills if int(x.get("desc_chars", 0)) > PER_DESC_WARN_CHARS)
 
     report = {
         "client": "codex",
         "total_skills": len(all_skills),
         "total_chars": total_chars,
+        "xml_chars": xml_chars,
+        "per_desc_warnings": over_200_desc,
         "breakdown": {
             "codex_skills": {"count": len(codex_skills), "chars": sum(int(x["line_chars"]) for x in codex_skills)},
             "shared_agents_skills": {"count": len(shared_skills), "chars": sum(int(x["line_chars"]) for x in shared_skills)},
@@ -745,6 +758,8 @@ def main(argv: list[str] | None = None) -> int:
             extra = ""
             if c["client"] == "antigravity":
                 extra = f" (projectless={c['projectless_chars']:,}c, ws={c['workspace_chars']:,}c)"
+            elif c["client"] == "codex":
+                extra = f" (xml={c.get('xml_chars', 0):,}c, warn_desc>200={len(c.get('per_desc_warnings', []))})"
             dups = list(c["internal_duplicates"].keys())
             print(
                 f"  {c['client']:12s}: {c['total_skills']:3d} skills | "

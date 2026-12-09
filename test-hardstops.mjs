@@ -14,6 +14,7 @@ import {
   openProdWindow,
   signApproval,
   signGodmodeLock,
+  validateTier1BatchApproval,
   verifyApproval,
 } from './hardstops.mjs';
 import { computeEstopDigest as computeProtectEstopDigest } from './protect-ward-flow.mjs';
@@ -864,3 +865,81 @@ test('Codex P1 (PR #226): conflicting top-level metadata vs toolInput fails clos
   }
   console.log('PASS hardstops op-read search vs run');
 }
+
+test('#60 validateTier1BatchApproval allows valid non-vital item and never bypasses Tier-2 vital or ESTOP', () => {
+  const dir = makeTmpDir();
+  try {
+    const estopPath = path.join(dir, 'ESTOP');
+    const now = Date.parse('2026-12-09T10:00:00Z');
+    const receipt = {
+      batch_id: 'wave3-test',
+      tier: 'non_vital_batch',
+      approval_surface: 'antigravity_chat',
+      expires_at: '2026-12-09T12:00:00Z',
+      approved_items: ['#26', '#60'],
+      excluded_items: ['#12'],
+      allowed_targets: ['D:/Worktrees/ai-rules-estate-upgrade/precompact-capsule.mjs'],
+    };
+
+    const ok = validateTier1BatchApproval(receipt, {
+      itemId: '#26',
+      targetPath: 'D:\\Worktrees\\ai-rules-estate-upgrade\\precompact-capsule.mjs',
+      action: 'non_vital_edit',
+      nowMs: now,
+    });
+    assert.equal(ok.allowed, true);
+
+    assert.equal(
+      evaluateHardstops({
+        tier: 'non_vital_batch',
+        itemId: '#26',
+        targetPath: 'D:/Worktrees/ai-rules-estate-upgrade/precompact-capsule.mjs',
+        batchApproval: receipt,
+      }, { estopPath, now }).allowed,
+      true,
+    );
+
+    const excluded = validateTier1BatchApproval(receipt, { itemId: '#12', nowMs: now });
+    assert.equal(excluded.allowed, false);
+    assert.ok(excluded.errors.some(e => e.startsWith('ITEM_EXCLUDED:')));
+
+    const tainted = validateTier1BatchApproval({ ...receipt, approval_surface: 'email_body' }, { itemId: '#26', nowMs: now });
+    assert.equal(tainted.allowed, false);
+    assert.ok(tainted.errors.some(e => e.startsWith('TAINTED_APPROVAL_SURFACE:')));
+
+    const expired = validateTier1BatchApproval(receipt, { itemId: '#26', nowMs: Date.parse('2026-12-09T13:00:00Z') });
+    assert.equal(expired.allowed, false);
+    assert.ok(expired.errors.includes('RECEIPT_EXPIRED'));
+
+    const badTarget = validateTier1BatchApproval(receipt, { itemId: '#26', targetPath: 'C:/Users/joshs/Backups/foo.txt', nowMs: now });
+    assert.equal(badTarget.allowed, false);
+    assert.ok(badTarget.errors.some(e => e.startsWith('TARGET_NOT_IN_ALLOWED_TARGETS:')));
+
+    const vitalBypass = validateTier1BatchApproval(receipt, { itemId: '#26', action: 'main_push', nowMs: now });
+    assert.equal(vitalBypass.allowed, false);
+    assert.ok(vitalBypass.errors.some(e => e.startsWith('VITAL_TIER2_REQUIRES_CRYPTO_PROOF:')));
+
+    assert.equal(
+      evaluateHardstops({
+        command: 'git push origin main',
+        tier: 'non_vital_batch',
+        itemId: '#26',
+        batchApproval: receipt,
+      }, { estopPath, now }).code,
+      'PUSH_MAIN_BLOCKED',
+    );
+
+    writeFileSync(estopPath, JSON.stringify({ active: true, reason: 'tier1 test estop' }), 'utf8');
+    assert.equal(
+      evaluateHardstops({
+        tier: 'non_vital_batch',
+        itemId: '#26',
+        targetPath: 'D:/Worktrees/ai-rules-estate-upgrade/precompact-capsule.mjs',
+        batchApproval: receipt,
+      }, { estopPath, now }).code,
+      'ESTOP_ACTIVE',
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

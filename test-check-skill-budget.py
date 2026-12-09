@@ -171,6 +171,16 @@ class SkillBudgetParityTests(unittest.TestCase):
         self.assertEqual([], report["shared_agents_overlaps"])
         self.assertEqual(0, report["breakdown"]["shared_agents_skills"]["count"])
 
+    def test_codex_calibrated_thresholds_xml_envelope_and_desc_warnings(self):
+        self.assertEqual({"warn": 34000, "cliff": 40000}, budget["BUDGETS"]["codex"])
+        long_desc = "D" * 240
+        skill = self.codex / "skills/long-desc"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(f"---\nname: long-desc\ndescription: {long_desc}\n---\n", encoding="utf-8")
+        report, _ = budget["measure_codex"](self.home)
+        self.assertGreater(report["xml_chars"], report["total_chars"])
+        self.assertEqual(["long-desc"], report["per_desc_warnings"])
+
 
 if __name__ == "__main__":
     unittest.main()

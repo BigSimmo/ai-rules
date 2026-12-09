@@ -1,0 +1,61 @@
+{
+  "_comment": "NOT INSTALLED. Template samples for #26 PreCompact / PreInvocation / PreCompress state capsule hooks. Apply live only after Josh merges PR.",
+  "antigravity": {
+    "_target": "~/.gemini/config/hooks.json",
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node C:/Users/joshs/ai-rules/precompact-capsule.mjs --host antigravity",
+        "timeout": 5000
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node C:/Users/joshs/ai-rules/precompact-capsule.mjs --host antigravity",
+        "timeout": 5000
+      }
+    ]
+  },
+  "gemini_cli": {
+    "_target": "~/.gemini/settings.json",
+    "PreCompress": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node C:/Users/joshs/ai-rules/precompact-capsule.mjs --host gemini-precompress",
+            "timeout": 5000
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node C:/Users/joshs/ai-rules/precompact-capsule.mjs --host gemini-resume",
+            "timeout": 5000
+          }
+        ]
+      }
+    ]
+  },
+  "claude_code": {
+    "_target": "~/.claude/settings.json",
+    "PreCompact": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node C:/Users/joshs/ai-rules/precompact-capsule.mjs --host claude",
+            "timeout": 5000
+          }
+        ]
+      }
+    ]
+  }
+}
