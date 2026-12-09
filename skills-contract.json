@@ -137,7 +137,8 @@
         ".grok/skills/smart-agent-allocation/SKILL.md"
       ],
       "known_previous_sha256": [
-        "153f8a17b842f54b7ed8f55aebd04b702b5ab7bf8c8d9e5d7e08e7486632305e"
+        "153f8a17b842f54b7ed8f55aebd04b702b5ab7bf8c8d9e5d7e08e7486632305e",
+        "aff09cd1913228db8c600180fdc0221472fb873a6ee7f91757129e3089979463"
       ]
     },
     {
@@ -175,7 +176,8 @@
         "hermes-cloud-mirror/skills/self-heal-surgeon/SKILL.md"
       ],
       "known_previous_sha256": [
-        "04e2e2b6b2b77b8005004152d123e963245abc0f8827ded0b910759d8f54091f"
+        "04e2e2b6b2b77b8005004152d123e963245abc0f8827ded0b910759d8f54091f",
+        "944d3fab567be109cc142d4625afac3ce2eceaf849331e903ca45bf5b2c03ef6"
       ]
     },
     {
