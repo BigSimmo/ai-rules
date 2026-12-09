@@ -93,6 +93,16 @@ const EMBEDDED_FALLBACK_SPEC = Object.freeze({
         b_flags: 'i',
         proximity_chars: 240,
       },
+      {
+        id: 'lowercase_name_plus_umrn',
+        a_regex:
+          '\\b(?:[Pp]atient(?:\\s*[Nn]ame)?|PATIENT(?:\\s*NAME)?|[Pp]t|PT|name|[Ss]urname|SURNAME|[Gg]iven\\s+[Nn]ame|GIVEN\\s+NAME)\\s*[:#]+\\s*[a-z\u00c0-\u024f][a-z\u00c0-\u024f\'’-]{1,24}\\s+[A-Za-z\u00c0-\u024f][a-z\u00c0-\u024f\'’-]{1,24}(?:\\s+[A-Za-z\u00c0-\u024f][a-z\u00c0-\u024f\'’-]{1,24})?\\b',
+        a_flags: '',
+        b_regex:
+          '\\b(?:UMRN|MRN|URN)?\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*[A-Z]\\d{7}\\b|\\b(?:UMRN|MRN|URN)\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*[A-Z]?\\d{6,8}\\b',
+        b_flags: 'i',
+        proximity_chars: 240,
+      },
     ],
   },
 });

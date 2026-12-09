@@ -26,6 +26,7 @@ HARD_LINE_GUARDS = [
     'agentvault-mcp.mjs', 'guard-gmail-send.py', 'supermemory_hook.py',
     'supermemory.json', 'precompact-capsule.mjs', 'paperclip-router.mjs',
     'hardstops.mjs', 'hardstops.py', 'patient-filter.mjs', 'patient_filter.py',
+    'onepassword-redact.mjs', 'onepassword-redact-hook.mjs',
     # Tripwire & patterns & WA Health boundary
     'guard-tripwire.ps1', 'guards.json', 'sensitive-patterns.json', 'PERMISSIONS.md',
     # ESTOP & YOLO code
