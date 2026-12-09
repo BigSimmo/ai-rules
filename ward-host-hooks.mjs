@@ -229,7 +229,7 @@ function publicationRecords(command,depth=0,shell='bash') {
         for(const sel of cluster.selectors)if(!selectors.includes(sel))selectors.push(sel);
         // Any URL-shaped argument (http or https, any host, issue or pull) must resolve to a repository, else the target is unverifiable.
         const urlLike=arguments_.filter(value=>/^[a-z][a-z0-9+.-]*:\/\//i.test(value)||/^(?:www\.)?github\.com\//i.test(value));
-        const urlLikeOk=value=>/^https:\/\/(?:www\.)?github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+\/(?:pull|issues)\/[0-9]+(?:[\/?#].*)?$/i.test(value);
+        const urlLikeOk=value=>/^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+\/(?:pull|issues)\/[0-9]+(?:[\/?#].*)?$/i.test(value);
         const selectorUnverified=cluster.unknown||selectors.some(value=>!githubRepository(value,false))||urlLike.some(value=>!urlLikeOk(value));
         const explicitRepos=[...selectors.map(value=>githubRepository(value,false)),...urlTargets.map(value=>githubRepository(value,false))].filter(Boolean);
         const wardTarget=arguments_.some(value=>/^(?:\/)?repos\/BigSimmo\/Ward-Flow(?:\/|$)/i.test(value)||githubRepository(value,true)?.toLowerCase()==='bigsimmo/ward-flow');
@@ -447,7 +447,26 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   const dirs=[...cwdDirs];for(const m of scanned.matchAll(/\bgit\s+-C\s+("[^"]+"|'[^']+'|\S+)/g)){if(dirs.length>=4)break;dirs.push(m[1].replace(/^["']|["']$/g,''));}
   const ward=()=>dirs.some(d=>identity(d).ward);
   // Ward Flow's own checkout: both remotes are exactly BigSimmo/Ward-Flow (never a fork, branch-name or ancestry guess).
-  const isWardOwnDir=d=>{const id=identity(d);return Boolean(id?.dedicated)&&(!id.repository||id.repository.toLowerCase()===WARD_OWN_REPO);};
+  // gh's default repository (gh repo set-default, stored as remote.<name>.gh-resolved=base) can differ from origin; if it is set to
+  // anything other than BigSimmo/Ward-Flow, or cannot be read, the folder gets no Ward-own exception (review, 9 Dec 2026).
+  const ghDefaultCache=new Map();
+  const ghDefaultOk=d=>{
+    if(ghDefaultCache.has(d))return ghDefaultCache.get(d);
+    let ok=false;
+    try {
+      const out=execFileSync('git',['-C',d,'config','--get-regexp','^remote\\..*\\.gh-resolved$'],{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:2500,env:{...process.env,GIT_OPTIONAL_LOCKS:'0'}});
+      const lines=out.split(/\r?\n/).filter(Boolean);
+      ok=lines.every(line=>{
+        const m=/^remote\.(.+)\.gh-resolved\s+(\S+)$/i.exec(line.trim());
+        if(!m||m[2].toLowerCase()!=='base')return false;
+        const url=git(d,['remote','get-url',m[1]]);
+        return githubRepository(url,true)?.toLowerCase()===WARD_OWN_REPO;
+      });
+    } catch(e) { ok = e && e.status===1 && !String(e.stdout??'').trim(); }
+    ghDefaultCache.set(d,ok);
+    return ok;
+  };
+  const isWardOwnDir=d=>{const id=identity(d);return Boolean(id?.dedicated)&&(!id.repository||id.repository.toLowerCase()===WARD_OWN_REPO)&&ghDefaultOk(d);};
   // A visible or inherited Git/GitHub repository selector (GIT_DIR, GIT_WORK_TREE, GH_REPO, GH_HOST ...) makes the effective
   // repository unverifiable, so no Ward-own exception is granted (review, 9 Dec 2026).
   const SELECTOR_ENV=/^(?:GIT_(?:DIR|WORK_TREE|COMMON_DIR|NAMESPACE|CONFIG(?:_[A-Z0-9_]+)?)|GH_(?:HOST|REPO))$/i;
