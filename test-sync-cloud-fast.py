@@ -350,6 +350,52 @@ class SyncCloudFastTests(unittest.TestCase):
         self.assertEqual(res_fb["transport"], "inbox-fallback")
         self.assertTrue(any("sync-cloud-rules.ps1" in c and "-Send" in c for c in calls))
 
+    def test_rules_apply_sensitive_core_routes_through_fallback_even_when_8642_healthy(self) -> None:
+        (self.root / "core.md").write_text("# Rules\nWA Health mail is draft-only.\n", encoding="utf-8")
+        core_sha = scf.sha256_normalized((self.root / "core.md").read_text("utf-8"))
+        calls: list[str] = []
+
+        def handler(cmd, **_kwargs):
+            joined = " ".join(cmd)
+            calls.append(joined)
+            if "dispatch-cloud.ps1" in joined and "-Health" in cmd:
+                return _cp(json.dumps({"ok": True, "transport": "tailscale-https-443"}))
+            if "dispatch-cloud.ps1" in joined:
+                raise AssertionError(f"Sensitive core.md must never dispatch via :8642: {joined}")
+            if "sync-cloud-rules.ps1" in joined and "-Send" in cmd:
+                return _cp("cloud reported the expected fingerprint", "", 0)
+            if cmd[0] == "ssh":
+                return _cp(json.dumps({
+                    "ok": True,
+                    "soul": {"status": "ok", "sha256": core_sha, "multiple_blocks": False},
+                    "files": {
+                        "skills/auto-capabilities/SKILL.md": self.auto_sha,
+                        "skills/remember/SKILL.md": self.rem_sha,
+                        "skills/self-heal-surgeon/SKILL.md": None,
+                    },
+                }))
+            if "--rules-sha" in cmd:
+                return _cp(json.dumps({"ok": True, "sha256": core_sha, "multiple_blocks": False}))
+            if "-List" in cmd:
+                return _cp(json.dumps({"ok": True, "api_runs": [], "api_waiting_count": 0, "pending_skills_count": 0, "pending_skills": [], "pending_memory_count": 0, "pending_memory": [], "preflight_open": []}))
+            raise AssertionError(f"Unexpected cmd: {joined}")
+
+        # Without -Fallback: blocked locally before any dispatch
+        res_no, rc_no = scf.run_cli(["--rules", "--apply"], self._make_cfg(handler))
+        self.assertEqual(rc_no, 2)
+        self.assertTrue(res_no["blocked"])
+        self.assertEqual(res_no["reason"], "wa_health_label")
+        self.assertEqual(calls, [])
+
+        # With -Fallback: routes through sync-cloud-rules.ps1 -Send even when :8642 is healthy
+        calls.clear()
+        res_fb, rc_fb = scf.run_cli(["--rules", "--apply", "--fallback"], self._make_cfg(handler))
+        self.assertEqual(rc_fb, 0)
+        self.assertTrue(res_fb["ok"])
+        self.assertEqual(res_fb["transport"], "inbox-fallback")
+        self.assertIn("wa_health_label", res_fb["fallback_reason"])
+        self.assertTrue(any("sync-cloud-rules.ps1" in c and "-Send" in c for c in calls))
+
     def test_rules_apply_rejects_fallback_with_instruction(self) -> None:
         calls: list[str] = []
 

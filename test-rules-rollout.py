@@ -336,10 +336,12 @@ class RolloutTests(TestCase):
 
         with patch.object(subprocess, "run", side_effect=fake_run):
             cmd_fn(["python", "-B", "C:/fixture/check-rules-freshness.py"], Path("."))
+            cmd_fn(["powershell.exe", "-NoProfile", "-File", "C:/fixture/sync-cloud-rules.ps1", "-Check"], Path("."))
             cmd_fn(["git", "status"], Path("."))
 
         self.assertEqual(seen_timeouts[0][1], 30)
-        self.assertEqual(seen_timeouts[1][1], 8)
+        self.assertEqual(seen_timeouts[1][1], 30)
+        self.assertEqual(seen_timeouts[2][1], 8)
 
         collect = rollout["collect"]
         with TemporaryDirectory() as temp:
@@ -366,6 +368,80 @@ class RolloutTests(TestCase):
         _, markdown = rollout["render"](report)
         self.assertIn("- Wider freshness check: timeout.", markdown)
         self.assertTrue(rollout["generated_page"]({"text": f"<content>\n{markdown}\n</content>"}))
+
+    def test_hermes_snapshot_fallback_handles_match_diff_and_stale(self):
+        import hashlib
+        import subprocess
+        from datetime import timedelta
+
+        fallback = rollout["apply_hermes_snapshot_fallback"]
+        base_rows = rollout["cloud_rows"](4, "")
+        expected = "a" * 64
+        other = "b" * 64
+        now = datetime(2026, 12, 9, 6, 0, tzinfo=timezone.utc)
+        fresh_utc = (now - timedelta(minutes=10)).isoformat()
+        stale_utc = (now - timedelta(minutes=65)).isoformat()
+
+        # 1. Fresh match -> Matches core
+        matched = fallback(base_rows, {"time": {"utc": fresh_utc}, "HERMES_SHA256": expected.upper()}, expected, now)
+        self.assertEqual(matched[0][0:3], ("Hermes Cloud", "Matches core", "Unverified"))
+        self.assertIn("HERMES_SHA256", matched[0][3])
+
+        # 2. Fresh diff -> Differs
+        differs = fallback(base_rows, {"time": {"utc": fresh_utc}, "HERMES_SHA256": other}, expected, now)
+        self.assertEqual(differs[0][0:3], ("Hermes Cloud", "Differs", "Unverified"))
+        self.assertIn(other[:8], differs[0][3])
+        self.assertIn(expected[:8], differs[0][3])
+
+        # 3. Stale (>=60 min), naive timestamp, or MULTIPLE_BLOCKS -> ignored (stays Unknown)
+        for bad_snap in (
+            {"time": {"utc": stale_utc}, "HERMES_SHA256": expected},
+            {"time": {"utc": "2026-12-09T05:50:00"}, "HERMES_SHA256": expected},
+            {"time": {"utc": fresh_utc}, "HERMES_SHA256": "MULTIPLE_BLOCKS"},
+            {"time": {"utc": fresh_utc}, "HERMES_SHA256": expected, "MULTIPLE_BLOCKS": True},
+            {"time": {"utc": fresh_utc}, "HERMES_SHA256": expected, "note": "MULTIPLE_BLOCKS"},
+            {"time": {"utc": fresh_utc}, "HERMES_SHA256": "not-hex"},
+            None,
+        ):
+            with self.subTest(bad_snap=bad_snap):
+                self.assertEqual(fallback(base_rows, bad_snap, expected, now), base_rows)
+
+        # 4. Already resolved Hermes status is not overwritten
+        known_rows = rollout["cloud_rows"](1, "PARTIAL  Hermes Cloud reports the current rules (read today)")
+        self.assertEqual(fallback(known_rows, {"time": {"utc": fresh_utc}, "HERMES_SHA256": other}, expected, now), known_rows)
+
+        # 5. End-to-end collect() uses fallback when sync-cloud-rules.ps1 -Check times out
+        collect = rollout["collect"]
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            core_text = "Shared core\n"
+            (root / "core.md").write_text(core_text, encoding="utf-8")
+            core_sha = hashlib.sha256(core_text.encode("utf-8")).hexdigest()
+            snap_path = root / "cloud-snapshot.json"
+            now_utc = datetime.now(timezone.utc)
+            snap_path.write_text(json.dumps({
+                "time": {"utc": (now_utc - timedelta(minutes=5)).isoformat()},
+                "HERMES_SHA256": "0" * 64,
+            }), encoding="utf-8")
+
+            def timeout_cloud(argv, cwd):
+                if any("sync-cloud-rules.ps1" in str(part) for part in argv):
+                    raise subprocess.TimeoutExpired(argv, 30)
+                return CompletedProcess(argv, 3, "", "")
+
+            with patch.dict(collect.__globals__, {
+                "RULES": root,
+                "CLOUD_STATUS": snap_path,
+                "command": timeout_cloud,
+                "codex_loaded": lambda _: False,
+                "openclaw_cloud_sha256": lambda: None,
+            }):
+                report = collect()
+
+        hermes_row = next(r for r in report["targets"] if r[0] == "Hermes Cloud")
+        self.assertEqual(hermes_row[1], "Differs")
+        self.assertIn("00000000", hermes_row[3])
+        self.assertIn(core_sha[:8], hermes_row[3])
 
 
 if __name__ == "__main__":

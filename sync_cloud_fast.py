@@ -878,9 +878,12 @@ def run_rules_apply(cfg: EnvConfig, args: argparse.Namespace) -> tuple[dict[str,
     else:
         hit = check_sensitive(core_text, cfg.dispatch_api_py)
         if hit:
-            health = check_cloud_health(cfg)
-            if args.fallback and not health.get("ok"):
-                return _run_rules_inbox_fallback(cfg, core_sha, reason=f":8642 unreachable and core.md hits {hit}")
+            if args.fallback:
+                return _run_rules_inbox_fallback(
+                    cfg,
+                    core_sha,
+                    reason=f"core.md hits {hit}; using sync-cloud-rules.ps1 inbox fallback",
+                )
             return {
                 "ok": False,
                 "blocked": True,
@@ -889,7 +892,7 @@ def run_rules_apply(cfg: EnvConfig, args: argparse.Namespace) -> tuple[dict[str,
                     f"core.md contains policy-exclusion marker ({hit}) blocked by _dispatch-cloud-api.py; "
                     "sync_cloud_fast.py never weakens or bypasses that filter. "
                     "Pass -Instruction \"<targeted change without excluded labels>\" for :8642 dispatch, "
-                    "or use sync-cloud-rules.ps1 -Send (or -Fallback when :8642 is down)."
+                    "or use sync-cloud-rules.ps1 -Send (or pass -Fallback)."
                 ),
             }, 2
         prompt_text = build_rules_prompt(core_text, core_sha, "")

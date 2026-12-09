@@ -35,7 +35,10 @@ OTHER_TARGETS = ("OpenClaw Local", "Codex Cloud / Dots", "Claude hosted", "Grok 
 
 def command(argv, cwd, timeout_sec=None):
     if timeout_sec is None:
-        timeout_sec = 30 if any("check-rules-freshness.py" in str(part) for part in argv) else 8
+        timeout_sec = 30 if any(
+            "check-rules-freshness.py" in str(part) or "sync-cloud-rules.ps1" in str(part)
+            for part in argv
+        ) else 8
     kwargs = {"cwd": cwd, "stdin": subprocess.DEVNULL, "capture_output": True, "text": True,
               "encoding": "utf-8", "errors": "replace", "timeout": timeout_sec}
     if sys.platform == "win32":
@@ -162,6 +165,50 @@ def _valid_snapshot_for_receipts(snapshot, now, cloud_code=None, cloud_output=""
         return False
     snap_age = now - snap_time
     return timedelta(minutes=-5) <= snap_age <= timedelta(minutes=60)
+
+
+def apply_hermes_snapshot_fallback(rows, snapshot, fingerprint, now):
+    """Fall back to fresh cloud-snapshot.json top-level HERMES_SHA256 when sync-cloud-rules.ps1 leaves Hermes Cloud Unknown."""
+    if not isinstance(snapshot, dict):
+        return rows
+    if snapshot.get("HERMES_SHA256") == "MULTIPLE_BLOCKS" or snapshot.get("MULTIPLE_BLOCKS"):
+        return rows
+    if "MULTIPLE_BLOCKS" in json.dumps(snapshot, ensure_ascii=False):
+        return rows
+    time_obj = snapshot.get("time")
+    if not isinstance(time_obj, dict):
+        return rows
+    snap_time = _parse_iso_aware(time_obj.get("utc"))
+    if snap_time is None:
+        return rows
+    snap_age = now - snap_time
+    if not (timedelta(minutes=-5) <= snap_age < timedelta(minutes=60)):
+        return rows
+    hermes_sha = snapshot.get("HERMES_SHA256")
+    if not (isinstance(hermes_sha, str) and re.fullmatch(r"[0-9a-fA-F]{64}", hermes_sha)):
+        return rows
+    hermes_sha = hermes_sha.lower()
+
+    updated = []
+    for name, delivered, loaded, reason in rows:
+        if name == "Hermes Cloud" and delivered == "Unknown":
+            if hermes_sha == fingerprint:
+                updated.append((
+                    "Hermes Cloud",
+                    "Matches core",
+                    loaded,
+                    f"Fresh cloud-snapshot.json HERMES_SHA256 ({hermes_sha[:8]})",
+                ))
+            else:
+                updated.append((
+                    "Hermes Cloud",
+                    "Differs",
+                    "Unverified",
+                    f"cloud-snapshot.json HERMES_SHA256 reports {hermes_sha[:8]}, expected {fingerprint[:8]}",
+                ))
+        else:
+            updated.append((name, delivered, loaded, reason))
+    return updated
 
 
 def native_cloud_rows(rows, snapshot, revision, fingerprint, now, *, cloud_code=None, cloud_output=""):
@@ -325,8 +372,10 @@ def collect():
         snapshot = json.loads(CLOUD_STATUS.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         snapshot = None
+    now = datetime.now(timezone.utc)
+    cloud_targets = apply_hermes_snapshot_fallback(cloud_targets, snapshot, fingerprint, now)
     cloud_targets = native_cloud_rows(
-        cloud_targets, snapshot, matching_revision, fingerprint, datetime.now(timezone.utc),
+        cloud_targets, snapshot, matching_revision, fingerprint, now,
         cloud_code=cloud_code, cloud_output=cloud_output,
     )
     rows.extend(apply_openclaw_cloud_probe(cloud_targets, openclaw_cloud_sha256(), fingerprint))

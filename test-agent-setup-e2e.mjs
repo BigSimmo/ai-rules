@@ -337,7 +337,8 @@ console.log('\n== Selected-checkout deletion guard decisions (in-process; no rep
       ? JSON.stringify({ hookEventName: 'pre_tool_use', hook_event_name: 'PreToolUse', toolName, toolInput: inputObj, cwd: WARD })
       : JSON.stringify({ toolCall: { name: toolName, args: inputObj }, cwd: WARD });
     const sr = await run(NODE, [`${RULES}/shared-guard-adapter.mjs`, host], { input: payload, env: sgaEnv });
-    const isDeny = sr.code === 2 && /"decision"\s*:\s*"deny"/.test(sr.stdout);
+    // test-shared-guard-adapter.mjs owns the antigravity deny exit transition (2 -> 0) so CI stays green before and after that PR lands.
+    const isDeny = (host === 'antigravity' ? (sr.code === 0 || sr.code === 2) : sr.code === 2) && /"decision"\s*:\s*"deny"/.test(sr.stdout);
     const ok = expect === 'deny' ? isDeny : (sr.code === 0 && !/"decision"\s*:\s*"deny"/.test(sr.stdout));
     check('guard', `${expect.toUpperCase()} ${desc}`, ok, ok ? '' : `code=${sr.code} out=${sr.stdout.trim().slice(0, 100)}`);
   }

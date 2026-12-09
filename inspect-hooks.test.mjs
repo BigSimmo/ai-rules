@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {inspectRegistration,inspectHermesHooks} from './inspect-hooks.mjs';
+import {inspectRegistration,inspectHermesHooks,inventory} from './inspect-hooks.mjs';
 test('inventory handles single-handler host schema and excludes command/plugin private values',()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hook-inventory-fixture-'));
   const file=path.join(dir,'hooks.json');
@@ -66,4 +66,35 @@ test('inspectHermesHooks extracts pre_tool_call metadata without leaking secrets
     assert.equal(result.hooks[0].timeout,30);
     assert.doesNotMatch(JSON.stringify(result),/synthetic-secret/);
   }finally{fs.unlinkSync(file);fs.rmdirSync(dir);}
+});
+
+test('inventory monitors Copilot safety-guard.json and Hermes questions profile when present on disk',()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hook-inventory-hosts-'));
+  try{
+    const copilotFile=path.join(dir,'.copilot/hooks/safety-guard.json');
+    fs.mkdirSync(path.dirname(copilotFile),{recursive:true});
+    fs.writeFileSync(copilotFile,JSON.stringify({version:1,hooks:{PreToolUse:[{type:'command',bash:'node synthetic-private-cmd',powershell:'& node synthetic-private-cmd',timeoutSec:30}]}}));
+
+    const questionsFile=path.join(dir,'AppData/Local/hermes/profiles/questions/config.yaml');
+    fs.mkdirSync(path.dirname(questionsFile),{recursive:true});
+    fs.writeFileSync(questionsFile,'hooks:\n  pre_tool_call:\n    - matcher: "^terminal$"\n      command: "synthetic-private-cmd"\n      timeout: 15\n');
+
+    const inv=inventory(dir.replaceAll('\\','/'));
+    assert.equal(inv.readOnly,true);
+    assert.equal(inv.handlersExecuted,0);
+    assert.doesNotMatch(JSON.stringify(inv),/synthetic-private/);
+
+    const copilot=inv.registrations.find(r=>r.host==='Copilot CLI');
+    assert.ok(copilot);
+    assert.equal(copilot.hooks.length,1);
+    assert.equal(copilot.hooks[0].timeout,30);
+    assert.equal(copilot.hooks[0].hasWindowsOverride,true);
+
+    const questions=inv.registrations.find(r=>r.host==='Hermes Local (questions)');
+    assert.ok(questions);
+    assert.equal(questions.hooks.length,1);
+    assert.equal(questions.hooks[0].event,'pre_tool_call');
+  }finally{
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
 });
