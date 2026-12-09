@@ -118,7 +118,10 @@ run `codex debug prompt-input "check"` from a folder outside any repository and 
 `BEGIN:` markers; it renders the prompt without calling a model.
 
 The Windows task **"Josh AI rules daily check"** runs `daily-rules-check.ps1` at 08:50, writes one
-line to `daily-rules-check.log`, and shows a notification only when something needs attention.
+line to `daily-rules-check.log` and shows a notification for failing checks. A re-paste
+reminder for changed chat preferences is recorded as housekeeping, not a failure or
+proof that a chat app loaded those preferences. Copy, freshness, guard, documentation
+safety and invalid-baseline checks retain their failure and notification handling.
 `-CheckOnly` runs it with no writes or notification; `test-daily-rules-check.ps1` holds its
 offline tests.
 
