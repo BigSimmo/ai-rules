@@ -89,6 +89,22 @@ exit 0
   }
   if ($badRc -ne 2 -or $outBad -notmatch 'Use -Check or -Apply, not both') { throw "expected exit 2 for -Apply -Check, got $badRc ($outBad)" }
   $passed++
+
+  # 6. Pre-delivery snapshot lag does not fail a successful -Apply
+  $lagRulesStub = @"
+param([switch]`$Check, [switch]`$Send)
+Add-Content -LiteralPath '$callLog' -Value ("rules Check=`$Check Send=`$Send")
+if (`$Check) { Write-Output 'DIFFERS  stale snapshot'; exit 1 }
+exit 0
+"@
+  [IO.File]::WriteAllText((Join-Path $tempRoot 'sync-cloud-rules.ps1'), $lagRulesStub, $utf8)
+  $outLag = (& $psExe -NoProfile -ExecutionPolicy Bypass -File $script -Apply -Json 2>&1 | Out-String)
+  if ($LASTEXITCODE -ne 0) { throw "expected exit 0 when snapshot lags successful apply, got $LASTEXITCODE ($outLag)" }
+  $lagJson = $outLag | ConvertFrom-Json
+  if (-not $lagJson.ok -or -not $lagJson.snapshot_pending -or $lagJson.rules_check_rc -ne 1) {
+    throw "snapshot_pending contract failed: $outLag"
+  }
+  $passed++
 } finally {
   if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
 }

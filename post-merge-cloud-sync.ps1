@@ -114,21 +114,25 @@ $applyRes = if ($UseInbox) {
   Invoke-SyncChild $fastPs1 @('-Rules', '-Apply', '-Fallback', '-From', $From, '-Session', $Session, '-TimeoutSec', [string]$TimeoutSec)
 }
 $snapCheck = Invoke-SyncChild $rulesPs1 @('-Check')
+$snapshotPending = ($applyRes.returncode -eq 0 -and $snapCheck.returncode -ne 0)
 
 if ($Json) {
   [pscustomobject]@{
-    ok = ($applyRes.returncode -eq 0 -and $snapCheck.returncode -eq 0)
+    ok = ($applyRes.returncode -eq 0)
     mode = if ($UseInbox) { 'apply-inbox' } else { 'apply-fast' }
     refresh_manifest_called = $false
     apply_rc = $applyRes.returncode
     apply_output = $applyRes.output
     rules_check_rc = $snapCheck.returncode
     rules_check_output = $snapCheck.output
+    snapshot_pending = $snapshotPending
   } | ConvertTo-Json -Depth 6
 } else {
   if ($applyRes.output) { Write-Output $applyRes.output }
   if ($snapCheck.output) { Write-Output $snapCheck.output }
+  if ($snapshotPending) {
+    Write-Output 'Snapshot confirmation pending next periodic refresh; delivery succeeded.'
+  }
 }
 
-if ($applyRes.returncode -ne 0) { exit $applyRes.returncode }
-exit $snapCheck.returncode
+exit $applyRes.returncode
