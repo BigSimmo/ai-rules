@@ -33,15 +33,16 @@ test('non-Ward read is outside Ward-only confirmation gate',()=>{
  const p=payload('git fetch origin');p.cwd='C:/synthetic/other';
  assert.equal(assessBoundary(p,'codex',{identity,environment:{}}),null);
 });
-test('mutation and unknown GH API contact cannot borrow a read grant',()=>{
+test('mutation gh issue/repo calls cannot borrow a read grant; gh api passes under Option 2A',()=>{
  for(const command of ['gh issue create -R github.com/BigSimmo/Ward-Flow',
-   'gh repo delete -R github.com/BigSimmo/Ward-Flow',
-   'gh api repos/BigSimmo/Ward-Flow/issues --method POST -R github.com/BigSimmo/Ward-Flow'])
+   'gh repo delete -R github.com/BigSimmo/Ward-Flow'])
    assert.ok(decide(command,{permitsProviderRead:scopedFetchAdmission}));
+ assert.equal(decide('gh api repos/BigSimmo/Ward-Flow/issues --method POST -R github.com/BigSimmo/Ward-Flow',{permitsProviderRead:scopedFetchAdmission}),null);
 });
-test('literal Ward gh api call remains gated outside Ward cwd; git reads of it pass',()=>{
+test('literal Ward gh issue call remains gated outside Ward cwd; gh api and git reads pass',()=>{
  const run=command=>{const p=payload(command);p.cwd='C:/synthetic/other';return assessBoundary(p,'codex',{identity,environment:{}});};
- assert.ok(run('gh api repos/BigSimmo/Ward-Flow/issues'));
+ assert.ok(run('gh issue create -R github.com/BigSimmo/Ward-Flow'));
+ assert.equal(run('gh api repos/BigSimmo/Ward-Flow/issues'),null);
  for(const command of ['git -C C:/synthetic/other clone https://github.com/BigSimmo/Ward-Flow.git',
    'git -C C:/synthetic/other fetch https://github.com/BigSimmo/Ward-Flow.git']) assert.equal(run(command),null);
 });
