@@ -189,7 +189,15 @@ function publicationRecords(command,depth=0,shell='bash') {
     }
     if(program==='gh') {
       const arguments_=tokens.slice(i+1), selectors=[], positionals=[];
-      const pr=arguments_.indexOf('pr'), action=arguments_[pr+1];
+      let subIdx=0;
+      while(subIdx<arguments_.length) {
+        const v=arguments_[subIdx];
+        if(['-R','--repo','--hostname'].includes(v)){subIdx+=2;continue;}
+        if(v.startsWith('-')){subIdx++;continue;}
+        break;
+      }
+      const subcommand=arguments_[subIdx]??'';
+      const pr=subcommand==='pr'?subIdx:-1, action=pr>=0?arguments_[pr+1]:undefined;
       const valueFlags={
         create:['-a','--assignee','-B','--base','-b','--body','-F','--body-file','-H','--head','-l','--label','-m','--milestone','-p','--project','--recover','-r','--reviewer','-T','--template','-t','--title'],
         merge:['-A','--author-email','-b','--body','-F','--body-file','--match-head-commit','-t','--subject'],
@@ -199,7 +207,7 @@ function publicationRecords(command,depth=0,shell='bash') {
       let help=false, literal=false;
       for(let at=0;at<arguments_.length;at++) {
         const value=arguments_[at];
-        if(at===pr||at===pr+1)continue;
+        if(pr>=0&&(at===pr||at===pr+1))continue;
         if(literal){positionals.push(value);continue;}
         if(value==='--'){literal=true;continue;}
         if(valueFlags[operation]?.includes(value)){at++;continue;}
@@ -210,27 +218,35 @@ function publicationRecords(command,depth=0,shell='bash') {
         if(['-R','--repo'].includes(value)){selectors.push(arguments_[++at]??'');continue;}
         if(value.startsWith('--repo=')){selectors.push(value.slice(7));continue;}
         if(value.startsWith('-R')&&value.length>2){selectors.push(value.slice(2));continue;}
+        if(value==='--hostname'){at++;continue;}
+        if(value.startsWith('--hostname='))continue;
         if(['--help','-h'].includes(value)){help=true;continue;}
         if(!value.startsWith('-'))positionals.push(value);
       }
+      const isApi=subcommand==='api';
+      const apiMergeMatch=isApi?arguments_.map(v=>/^\/?repos\/([A-Za-z0-9-]+\/[A-Za-z0-9_.-]+)\/pulls\/([0-9]+)\/merge(?:[/?#].*)?$/i.exec(v)).find(Boolean):null;
+      const apiGraphqlMerge=isApi&&arguments_.some(v=>/\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/.test(v));
+      const isApiMerge=Boolean(apiMergeMatch||apiGraphqlMerge);
+      // 9 Dec 2026 (Josh, Option 2A): allow `gh api` (PR/Actions/GraphQL reads, thread replies/resolutions,
+      // job reruns) and `gh run rerun` across all repos including Ward-Flow. Direct merge API calls keep Option 1A.
       const readOperation = (pr>=0&&['view','list','status','checks','diff'].includes(operation)) ||
-        (arguments_[0]==='issue'&&['view','list','status'].includes(arguments_[1])) ||
-        (arguments_[0]==='repo'&&arguments_[1]==='view') ||
-        (arguments_[0]==='run'&&['view','list','watch','download'].includes(arguments_[1]));
-      const publication=pr>=0&&Object.hasOwn(valueFlags,operation);
-      // Unsupported gh operations are provider contact, not an approved read.
-      // In particular api -X/--method and issue/repo writes cannot borrow a
-      // trusted read grant. The publication path keeps its existing checks.
+        (subcommand==='issue'&&['view','list','status'].includes(arguments_[subIdx+1])) ||
+        (subcommand==='repo'&&arguments_[subIdx+1]==='view') ||
+        (subcommand==='run'&&['view','list','watch','download','rerun'].includes(arguments_[subIdx+1])) ||
+        (isApi&&!isApiMerge);
+      const publication=(pr>=0&&Object.hasOwn(valueFlags,operation))||isApiMerge;
       if(!help) {
         const hostQualified=typeof selectors[0]==='string'&&(selectors[0].startsWith('github.com/')||selectors[0].startsWith('https://github.com/'));
         const repository=selectors.length===1&&hostQualified?githubRepository(selectors[0]):null;
         // A PR URL can override a --repo selector. Reject conflicting or unparseable URLs.
         const urlTargets=positionals.filter(value=>/^https?:\/\//i.test(value)).map(value=>/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/[0-9]+(?:[/?#].*)?$/i.exec(value)?.[1]??null);
-        const explicitRepos=[...selectors.map(value=>githubRepository(value,false)),...urlTargets.map(value=>githubRepository(value,false))].filter(Boolean);
+        const explicitRepos=[...selectors.map(value=>githubRepository(value,false)),...urlTargets.map(value=>githubRepository(value,false)),...(apiMergeMatch?[githubRepository(apiMergeMatch[1],false)]:[])].filter(Boolean);
         const invalidSelector=selectors.some(value=>!githubRepository(value,false));
         const invalidUrlTarget=urlTargets.some(value=>!value);
         const wardTarget=arguments_.some(value=>/^(?:\/)?repos\/BigSimmo\/Ward-Flow(?:\/|$)/i.test(value)||githubRepository(value,true)?.toLowerCase()==='bigsimmo/ward-flow');
-        records.push({kind:'github',operation:pr>=0?operation:arguments_[0],...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,explicitRepos,positionals,invalidSelector,invalidUrlTarget,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
+        const prRef=isApiMerge?(apiMergeMatch?.[2]??null):(pr>=0&&operation==='merge'&&positionals.length===1?positionals[0]:null);
+        const tooManyPositionals=pr>=0&&operation==='merge'&&positionals.length>1;
+        records.push({kind:'github',operation:isApiMerge?'merge':(pr>=0?operation:subcommand),...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,explicitRepos,positionals,prRef,tooManyPositionals,invalidSelector,invalidUrlTarget,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
       }
     }
     if(['bash','sh','powershell','pwsh','cmd'].includes(program)) {
@@ -342,6 +358,41 @@ export function isAiRulesGuardFile(filePath) {
   if (norm.startsWith('.github/workflows/') || norm.startsWith('hooks-src/')) return true;
   return HARD_LINE_GUARDS.has(path.posix.basename(norm));
 }
+const OPTION_1A_OWNER_GATE_PATTERNS = [
+  /(?:^|\/)supabase\/migrations\/.*\.sql$/i,
+  /^hooks-src\//i,
+  /^\.github\/workflows\//i,
+  /(?:^|\/)hardstops\.[^/]+$/i,
+  /(?:^|\/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|mail-guard|hermes-mail-guard-adapter|gateway-guard|memory-guard|browser-secret-guard|agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|estop)\.mjs$/i,
+  /(?:^|\/)(?:guard-gmail-send|supermemory_hook|patient_filter|emergency_stop_holds|check-rules-approval)\.py$/i,
+  /(?:^|\/)(?:guard-tripwire|stop-all-agents|Set-YoloMode)\.ps1$/i,
+  /(?:^|\/)(?:supermemory|guards|sensitive-patterns|yolo-mode|permissions-matrix)\.json$/i,
+  /(?:^|\/)PERMISSIONS\.md$/i,
+  /(?:^|\/)(?:pre-commit|pre-push|rules-approval-signers|CODEOWNERS)$/,
+  /^(?:\.gemini\/settings\.json|\.gemini\/config\/hooks\.json|\.codex\/browser\/config\.toml|\.codex\/hooks\.json|\.claude\/settings\.json|\.github\/CODEOWNERS)$/,
+];
+export function normalizeChangedRepoPath(filePath) {
+  return String(filePath ?? '').replace(/\\/g, '/').trim().replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
+}
+export function isOption1AOwnerGatedPath(filePath) {
+  if (typeof filePath !== 'string') return true;
+  const norm = normalizeChangedRepoPath(filePath);
+  if (!norm) return true;
+  return isAiRulesGuardFile(norm) || OPTION_1A_OWNER_GATE_PATTERNS.some(re => re.test(norm));
+}
+function evaluateChangedFileList(files) {
+  if (!Array.isArray(files) || files.length === 0) {
+    return { verified: false, reason: 'changed files could not be verified or list is empty', gated: [] };
+  }
+  const normalized = [];
+  for (const file of files) {
+    if (typeof file !== 'string') return { verified: false, reason: 'invalid non-string file path in PR diff', gated: [] };
+    const norm = normalizeChangedRepoPath(file);
+    if (!norm) return { verified: false, reason: 'invalid empty file path in PR diff', gated: [] };
+    normalized.push(norm);
+  }
+  return { verified: true, files: normalized, gated: normalized.filter(isOption1AOwnerGatedPath) };
+}
 function dirRepoSet(dir, identity) {
   if (!dir || typeof dir !== 'string') return { repos: new Set(), ward: false };
   if (identity === wardIdentity && dirRepoCache.has(dir)) return dirRepoCache.get(dir);
@@ -370,34 +421,133 @@ function dirProtectedRepo(dir, identity, repoSet = PROTECTED_MERGE_REPOS) {
   for (const repo of repos) if (repoSet.has(repo)) return true;
   return false;
 }
-function resolveLiveAiRulesChangedFiles({ prRef, dir }) {
-  const cwd = dir && existsSync(dir) ? dir : undefined;
-  if (prRef === null ? !cwd : (typeof prRef !== 'string' || !prRef.trim() || prRef.startsWith('-') || /\s/.test(prRef))) return null;
-  // Match gh's current-branch selector, not the contents of this checkout.
-  const selector = prRef === null ? [] : [prRef, '--repo', 'BigSimmo/ai-rules'];
-  try {
-    const out = execFileSync('gh', ['pr', 'view', ...selector, '--json', 'changedFiles,files,state,url'], {
-      cwd,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 4000,
-      maxBuffer: 512_000,
-    });
-    const data = JSON.parse(out);
-    if (data?.state !== 'OPEN' || typeof data.url !== 'string'
-        || !/^https:\/\/github\.com\/BigSimmo\/ai-rules\/pull\/[1-9]\d*$/i.test(data.url)
-        || !Array.isArray(data.files) || data.files.length === 0 || data.files.length >= 100
-        || data.files.length !== data.changedFiles) {
-      return null;
-    }
-    // The listing has no old path for a rename; do not clear that PR automatically.
-    if (!data.files.every(f => ['ADDED', 'MODIFIED', 'DELETED'].includes(f?.changeType))) return null;
-    return data.files.map(f => f?.path);
-  } catch {
-    return null;
+function verifyOption1APrChangedFiles(record, workDir, { identity, environment, inlineGhRepo, envGhRepo, prChangedFiles, aiRulesChangedFiles }) {
+  const injected = prChangedFiles !== undefined ? prChangedFiles : aiRulesChangedFiles;
+  if (injected !== undefined) {
+    const resolved = typeof injected === 'function' ? injected(record, { cwd: workDir, prRef: record.prRef, dir: workDir }) : injected;
+    return evaluateChangedFileList(resolved);
   }
+  if (record.invalidSelector || record.invalidUrlTarget || record.tooManyPositionals) {
+    return { verified: false, reason: 'ambiguous or invalid PR target arguments', gated: [] };
+  }
+  const repoCandidates = [
+    ...(record.explicitRepos ?? []),
+    ...(inlineGhRepo ? [inlineGhRepo] : []),
+    ...(envGhRepo ? [envGhRepo] : []),
+  ].map(r => String(r).toLowerCase()).filter(Boolean);
+  const uniqueRepos = [...new Set(repoCandidates)];
+  if (uniqueRepos.length > 1) {
+    return { verified: false, reason: 'conflicting target repositories', gated: [] };
+  }
+  const repoArg = uniqueRepos[0] || null;
+  const prRef = record.prRef || null;
+  // An externally scoped implicit `gh pr merge` (GH_REPO set without PR number) cannot be verified safely.
+  if (prRef === null && (envGhRepo || inlineGhRepo) && !(record.explicitRepos?.length)) {
+    return { verified: false, reason: 'externally scoped implicit merge cannot be verified', gated: [] };
+  }
+  const validWorkDir = Boolean(workDir && existsSync(workDir));
+
+  // 1. Prefer live `gh pr view <ref> --json changedFiles,files,state,url` when an explicit repo or valid local checkout exists.
+  if ((prRef && repoArg) || validWorkDir) {
+    const ghArgs = ['pr', 'view', ...(prRef ? [prRef] : []), ...(repoArg ? ['--repo', repoArg] : []), '--json', 'changedFiles,files,state,url'];
+    try {
+      const raw = execFileSync('gh', ghArgs, {
+        cwd: validWorkDir ? workDir : undefined,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 5000,
+        maxBuffer: 512_000,
+        env: { ...process.env, ...environment },
+      }).trim();
+      const parsed = JSON.parse(raw || '{}');
+      if (parsed?.state !== 'OPEN') {
+        return { verified: false, reason: `PR state is ${parsed?.state || 'unknown'}, not OPEN`, gated: [] };
+      }
+      if (repoArg && typeof parsed.url === 'string') {
+        const expectedPrefix = `https://github.com/${repoArg}/pull/`;
+        if (!parsed.url.toLowerCase().startsWith(expectedPrefix)) {
+          return { verified: false, reason: 'PR URL does not match target repository', gated: [] };
+        }
+      }
+      if (typeof parsed.url === 'string' && !/^https:\/\/github\.com\/BigSimmo\/[^/]+\/pull\/[1-9]\d*$/i.test(parsed.url)) {
+        return { verified: false, reason: 'PR URL is outside BigSimmo repositories', gated: [] };
+      }
+      const rawFiles = Array.isArray(parsed.files) ? parsed.files : [];
+      if (typeof parsed.changedFiles === 'number' && rawFiles.length !== parsed.changedFiles && rawFiles.length < 100) {
+        return { verified: false, reason: 'incomplete PR changedFiles listing', gated: [] };
+      }
+      if (rawFiles.some(f => typeof f === 'object' && f !== null && f.changeType && !['ADDED', 'MODIFIED', 'DELETED'].includes(f.changeType))) {
+        return { verified: false, reason: 'PR contains renamed/unclassified file changes requiring explicit review', gated: [] };
+      }
+      const files = rawFiles.map(f => (typeof f === 'string' ? f : f?.path)).filter(Boolean);
+      if (files.length >= 100) {
+        if (repoArg && prRef && /^[0-9]+$/.test(prRef)) {
+          try {
+            const pagRaw = execFileSync('gh', ['api', '--paginate', `repos/${repoArg}/pulls/${prRef}/files`, '--jq', '.[] | [.filename, .previous_filename // ""] | @tsv'], {
+              cwd: validWorkDir ? workDir : undefined,
+              encoding: 'utf8',
+              stdio: ['ignore', 'pipe', 'ignore'],
+              timeout: 8000,
+              maxBuffer: 1_024_000,
+              env: { ...process.env, ...environment },
+            }).trim();
+            const allPaths = pagRaw ? pagRaw.split(/\r?\n/).flatMap(line => line.split('\t')).filter(Boolean) : [];
+            return evaluateChangedFileList(allPaths);
+          } catch {
+            return { verified: false, reason: 'PR has >=100 files and full file list could not be paginated', gated: [] };
+          }
+        }
+        return { verified: false, reason: 'PR has >=100 files and full file list could not be verified', gated: [] };
+      }
+      return evaluateChangedFileList(files);
+    } catch (err) {
+      void err;
+    }
+  }
+
+  // 2. Local fallback: `git diff --no-renames --name-only origin/main...HEAD` only when HEAD matches the PR target.
+  if (validWorkDir) {
+    const branch = git(workDir, ['rev-parse', '--abbrev-ref', 'HEAD']);
+    if (!branch || branch === 'HEAD' || /^(main|master)$/i.test(branch)) {
+      return { verified: false, reason: 'cannot verify PR changed files from main/master/detached HEAD', gated: [] };
+    }
+    if (prRef && prRef !== branch) {
+      return { verified: false, reason: `PR ref '${prRef}' cannot be verified offline against local branch '${branch}'`, gated: [] };
+    }
+    if (repoArg) {
+      const id = identity(workDir);
+      if (!id?.repository || id.repository.toLowerCase() !== repoArg) {
+        return { verified: false, reason: `local repo does not match target '${repoArg}'`, gated: [] };
+      }
+    }
+    let baseRef = '';
+    for (const candidate of ['origin/main', 'origin/master']) {
+      try {
+        execFileSync('git', ['-C', workDir, 'rev-parse', '--verify', '--quiet', candidate], {
+          stdio: 'ignore', timeout: 2500, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+        });
+        baseRef = candidate;
+        break;
+      } catch {}
+    }
+    if (!baseRef) {
+      return { verified: false, reason: 'origin/main base ref unavailable for offline diff check', gated: [] };
+    }
+    try {
+      const rawDiff = execFileSync('git', ['-C', workDir, 'diff', '-z', '--no-renames', '--name-only', `${baseRef}...HEAD`], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2500, maxBuffer: 512_000,
+        env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+      });
+      const files = rawDiff.split('\0').filter(Boolean);
+      return evaluateChangedFileList(files);
+    } catch {
+      return { verified: false, reason: 'git diff verification failed', gated: [] };
+    }
+  }
+
+  return { verified: false, reason: 'changed files could not be verified', gated: [] };
 }
-export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIdentity,environment=process.env,permitsRailway=()=>false,permitsSupabase=()=>false,permitsProviderRead=()=>false,overrideMode='allow',aiRulesChangedFiles}={}) {
+export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIdentity,environment=process.env,permitsRailway=()=>false,permitsSupabase=()=>false,permitsProviderRead=()=>false,overrideMode='allow',prChangedFiles,aiRulesChangedFiles}={}) {
   if(!payload)return null;const input=boundaryInput(payload,host);if(!input)return null;
   const rawInput=payload.tool_input??payload.toolInput;
   const sources=inspectableCommands(input);
@@ -492,51 +642,29 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
       ||explicitMergeProtected
       ||(!confirmedNonProtectedTarget&&sources.some(src=>WARD_TEXT.test(src)));
     const asserted=sources.some(src=>PUBLICATION_ASSERTION.test(src))||(input.shellKinds.every(kind=>kind==='powershell')&&sources.some(src=>POWERSHELL_PUBLICATION_ASSERTION.test(src)));
-    // Amendment 12 relaxation (9 Dec 2026): allow gh pr merge on bigsimmo/ai-rules without WARD_ALLOW_PUSH=1
-    // ONLY when changed files are verified non-empty and contain zero guard/hook/hardstop/workflow/CODEOWNERS files.
-    if(protectedMerge&&!asserted&&!dirHardProtected) {
-      const aiRulesDir=[...cwdDirs].reverse().find(d=>dirRepoSet(d,identity).repos.has(AI_RULES_REPO))??null;
-      const activeCwd=cwdDirs.at(-1)??null;
-      const allMergesAreAiRules=merges.every(record=>{
-        if(record.invalidSelector||record.invalidUrlTarget||(record.positionals?.length??0)>1)return false;
-        const explicit=[...(record.explicitRepos??[]),...(record.repository?[record.repository]:[])].map(r=>r.toLowerCase());
-        if(explicit.length>0) {
-          if(explicit.some(r=>r!==AI_RULES_REPO))return false;
-          if(inlineGhRepo&&inlineGhRepo!==AI_RULES_REPO)return false;
-          if(envGhRepo&&envGhRepo!==AI_RULES_REPO)return false;
-          return true;
-        }
-        if(inlineGhRepo)return inlineGhRepo===AI_RULES_REPO;
-        if(envGhRepo)return envGhRepo===AI_RULES_REPO;
-        const targetDirs=record.directory?[record.directory]:(activeCwd?[activeCwd]:[]);
-        return targetDirs.some(d=>{
-          const {repos,ward:w}=dirRepoSet(d,identity);
-          return !w&&repos.has(AI_RULES_REPO)&&![...repos].some(r=>HARD_PROTECTED_MERGE_REPOS.has(r));
-        });
-      });
-      if(allMergesAreAiRules) {
-        const allSafe=merges.every(record=>{
-          const prRef=record.positionals?.[0]??null;
-          // Only a standalone implicit merge shares the original shell's selector context.
-          if(prRef===null&&(sources.length!==1||!/^\s*gh[ \t]+pr[ \t]+merge(?:[ \t]+--(?:squash|merge|rebase|auto|delete-branch))*[ \t]*$/i.test(sources[0])
-            ||record.directory||envGhRepo||inlineGhRepo||(record.explicitRepos?.length??0)>0))return false;
-          const files=aiRulesChangedFiles!==undefined
-            ?(typeof aiRulesChangedFiles==='function'?aiRulesChangedFiles(record,{cwd:input.cwd,prRef,dir:aiRulesDir}):aiRulesChangedFiles)
-            :resolveLiveAiRulesChangedFiles({prRef,dir:aiRulesDir});
-          return Array.isArray(files)&&files.length>0&&files.every(f=>typeof f==='string'&&f.trim().length>0&&!isAiRulesGuardFile(f));
-        });
-        if(allSafe)protectedMerge=false;
-      }
-    }
     if(protectedMerge) {
-      if(!asserted) {
-        return 'BLOCKED: merging a pull request on a protected repository (Ward-Flow, Database, PsychSift, ai-rules) via gh pr merge (including --auto) is a hard line that needs Josh\'s own words. Ask Josh first. If he has approved this exact merge, start the command with WARD_ALLOW_PUSH=1 (PowerShell: $env:WARD_ALLOW_PUSH=1; as the first statement). Pushing feature branches and gh pr create/edit/ready need no assertion.';
+      if(asserted) {
+        if(overrideMode==='ask') {
+          return {decision:'ask',reason:'CONFIRM MERGE: merging a pull request on a protected repository (Ward-Flow, Database, PsychSift, ai-rules) requires Josh\'s explicit confirmation of this exact merge.'};
+        }
+        if(overrideMode!=='allow') {
+          return {decision:'deny',reason:'BLOCKED: merging a pull request on a protected repository (Ward-Flow, Database, PsychSift, ai-rules) cannot be approved from this host/mode; ask Josh first and run where explicit confirmation applies.'};
+        }
+        return null;
       }
-      if(overrideMode==='ask') {
-        return {decision:'ask',reason:'CONFIRM MERGE: merging a pull request on a protected repository (Ward-Flow, Database, PsychSift, ai-rules) requires Josh\'s explicit confirmation of this exact merge.'};
-      }
-      if(overrideMode!=='allow') {
-        return {decision:'deny',reason:'BLOCKED: merging a pull request on a protected repository (Ward-Flow, Database, PsychSift, ai-rules) cannot be approved from this host/mode; ask Josh first and run where explicit confirmation applies.'};
+      // 9 Dec 2026 (Josh, Option 1A): allow gh pr merge (including --auto) without WARD_ALLOW_PUSH=1 when
+      // changed files are verified non-empty and touch ZERO supabase/migrations/*.sql or Lane-2 guard files.
+      // Fail closed whenever gated files are present or changed files cannot be verified.
+      const workDir=cwdDirs.at(-1)||input.cwd;
+      const checks=merges.map(record=>verifyOption1APrChangedFiles(record,workDir,{
+        identity,environment,inlineGhRepo,envGhRepo,prChangedFiles,aiRulesChangedFiles,
+      }));
+      const failed=checks.find(c=>!c.verified||c.gated.length>0);
+      if(failed) {
+        const detail=!failed.verified
+          ? `whose ${failed.reason}`
+          : `that modifies owner-gated files (${failed.gated.slice(0,3).join(', ')})`;
+        return `BLOCKED: merging a pull request on a protected repository (Ward-Flow, Database, PsychSift, ai-rules) ${detail} via gh pr merge (including --auto) requires Josh's own words. Ask Josh first. If he has approved this exact merge, start the command with WARD_ALLOW_PUSH=1 (PowerShell: $env:WARD_ALLOW_PUSH=1; as the first statement). Routine PRs without supabase/migrations/*.sql or Lane-2 guard changes merge without WARD_ALLOW_PUSH=1.`;
       }
     }
   }

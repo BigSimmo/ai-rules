@@ -56,6 +56,15 @@ def main():
         ("src sm read-only SOP URL allow", mcp("supermemory", "search_memory", {"query": "https://health.wa.gov.au/sop UMRN workflow"}), "allow"),
         ("src sm add_memory quoted opt-out allow", mcp("supermemory", "add_memory", {"content": 'Rule note: handle "do not save this" safely.'}), "allow"),
         ("src sm add_memory UMRN digits deny", mcp("supermemory", "add_memory", {"content": "Patient UMRN: 1234567"}), "deny"),
+        ("src github merge_pull_request unverified ask", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 3920}), "ask"),
+        ("src github merge_pull_request PHI deny", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 121, "commit_message": "Patient Jane Citizen UMRN: 1234567"}), "deny"),
+        ("src github delete_repository ask", mcp("github-mcp-server", "delete_repository", {"owner": "BigSimmo", "repo": "x"}), "ask"),
+        ("src github delete_file ask", mcp("github-mcp-server", "delete_file", {"path": "x"}), "ask"),
+        ("src github create_repository ask", mcp("github-mcp-server", "create_repository", {"name": "x"}), "ask"),
+        ("src github fork_repository ask", mcp("github-mcp-server", "fork_repository", {"owner": "x", "repo": "y"}), "ask"),
+        ("src github push_files main ask", mcp("github-mcp-server", "push_files", {"branch": "main"}), "ask"),
+        ("src github create_or_update_file master ask", mcp("github-mcp-server", "create_or_update_file", {"branch": "master"}), "ask"),
+        ("src github push_files feature allow", mcp("github-mcp-server", "push_files", {"branch": "feat/x"}), "allow"),
     ]
     for label, payload, want in src_colab_cases:
         got = run_hook(payload, hook_path=SRC_HOOK).get("decision")
@@ -69,6 +78,34 @@ def main():
     spec.loader.exec_module(mod)
     assert mod.handle_pre_invocation({"lastUserInput": "ok /remember\nPlease review this long doc..."}) == {}
     assert mod._REMEMBER_USER_RE.match("ok /remember\n# Document Title\nbody...")
+
+    # Option 1A fail-closed verification for github-mcp-server.merge_pull_request
+    assert mod.handle_pre_tool(mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 121}))["decision"] == "ask"
+    orig_subproc_run = mod.subprocess.run
+    try:
+        mod.subprocess.run = lambda *a, **kw: type("P", (), {
+            "returncode": 0,
+            "stdout": json.dumps({
+                "state": "OPEN",
+                "changedFiles": 1,
+                "files": [{"path": "src/app.ts", "changeType": "MODIFIED"}],
+                "url": "https://github.com/BigSimmo/PsychSift/pull/121",
+            }),
+        })()
+        assert mod.handle_pre_tool(mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "PsychSift", "pullNumber": 121}))["decision"] == "allow"
+
+        mod.subprocess.run = lambda *a, **kw: type("P", (), {
+            "returncode": 0,
+            "stdout": json.dumps({
+                "state": "OPEN",
+                "changedFiles": 1,
+                "files": [{"path": "apps/web/supabase/migrations/001.sql", "changeType": "ADDED"}],
+                "url": "https://github.com/BigSimmo/PsychSift/pull/121",
+            }),
+        })()
+        assert mod.handle_pre_tool(mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "PsychSift", "pullNumber": 121}))["decision"] == "ask"
+    finally:
+        mod.subprocess.run = orig_subproc_run
     with tempfile.TemporaryDirectory() as tmpdir:
         tp = pathlib.Path(tmpdir) / "transcript.jsonl"
         tp.write_text(
