@@ -125,6 +125,7 @@ $log = Join-Path $dir 'daily-rules-check.log'
 $state = Join-Path $dir '.daily-check-chat-preferences.sha256'
 $bash = 'C:\Program Files\Git\bin\bash.exe'
 $problems = @()
+$housekeeping = @()
 
 try {
   $sync = @(& $bash "$dir/sync.sh" --check 2>&1)
@@ -161,7 +162,7 @@ try {
     $problems += 'chat-preferences state is invalid'
   } else {
     if ($lastChat -and -not $legacy -and $lastChat -ne $observedChat) {
-      $problems += 'Paste-ready chat preferences changed: re-paste them into claude.ai, ChatGPT and Gemini'
+      $housekeeping += 'Paste-ready chat preferences changed: re-paste them into claude.ai, ChatGPT and Gemini'
     }
     # This is a local observation cache. Delivery and host loading have separate evidence.
     if (-not $CheckOnly) { Set-Content -LiteralPath $state -Value $observedChat -NoNewline }
@@ -211,9 +212,10 @@ try {
 
 if (-not $CheckOnly) {
   try {
-    $status = if ($problems.Count) { 'ATTENTION' } else { 'ok' }
+    $status = if ($problems.Count) { 'ATTENTION' } elseif ($housekeeping.Count) { 'HOUSEKEEPING' } else { 'ok' }
     $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm'
-    Add-Content -LiteralPath $log -Value "$stamp $status mirror_stale=$mirrorStale $($problems -join ' | ')"
+    $findings = @($problems) + @($housekeeping)
+    Add-Content -LiteralPath $log -Value "$stamp $status mirror_stale=$mirrorStale $($findings -join ' | ')"
   } catch { $problems += 'daily health log could not be written' }
 }
 
@@ -245,6 +247,7 @@ if ($problems.Count -and -not $CheckOnly -and -not $NoNotification) {
   MirrorStale = $mirrorStale
   CheckOnly = [bool]$CheckOnly
   Problems = @($problems)
+  Housekeeping = @($housekeeping)
 } | ConvertTo-Json -Depth 5
 if ($problems.Count) { exit 1 }
 exit 0
