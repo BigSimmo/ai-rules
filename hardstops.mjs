@@ -51,10 +51,9 @@ const PUSH_MAIN_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\b(?:main|ma
 const FORCE_PUSH_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:-[A-Za-z]*f[A-Za-z]*|--force(?:-with-lease(?:=[^\s;&|]+)?|-if-includes)?)\b|\s\+\S+)/i;
 const DESTRUCTIVE_RE = /\b(?:rm|rmdir|rd|del|erase|Remove-Item|Move-Item|Rename-Item|shred|unlink|rimraf|rmtree|rmSync|rmdirSync|unlinkSync)\b|\bgit\s+(?:branch\s+[^\n;&|]*-D\b|worktree\s+remove\s+[^\n;&|]*(?:-f|--force)\b|reset\s+--hard\b|clean\s+-[^\n;&|]*f)/i;
 const PROTECTED_TARGET_RE = /(?:(?:C:)?[/\\]Users[/\\]joshs[/\\](?:Backups|ai-rules)\b|D:[/\\](?:secrets|Backups|Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)\b|global-rules\.md\b|BasicMemory\b|\.claude[/\\]projects[/\\][^/\\\s]+[/\\]memory\b)/i;
-const ENV_TEMPLATE_SUFFIX = String.raw`(?!\.(?:example|sample|template|schema|defaults|dist|md|txt)\b)`;
-const ENV_READ_RE_SRC = String.raw`\b(?:cat|Get-Content|gc|type|head|tail|more|less)\s+(?:[^\n;&|]*?(?:\s|[/\\"']))?\.env${ENV_TEMPLATE_SUFFIX}(?:\.[A-Za-z0-9_-]+)?(?=$|[\s"'|;&>])`;
+const ENV_TEMPLATE_SUFFIX = String.raw`(?!\.(?:example|sample|template|schema|defaults|dist|md|txt)(?=$|[\s"'|;&>]))`;
 const SECRET_PRINT_CMD_RE = new RegExp(
-  String.raw`(?:\bprintenv\b|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]"']|\b[A-Za-z0-9_]*)|\b(?:Get-Item|gi)(?:\s+-[A-Za-z]+)*\s+Env:[\\\/]?[A-Za-z0-9_]+|\bop\s+read\b|${ENV_READ_RE_SRC}|\b(?:Get-Content|gc|cat)\s+Env:[\\\/]?[A-Za-z0-9_]+|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\))`,
+  String.raw`(?:\bprintenv\b|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]"']|\b[A-Za-z0-9_]*)|\b(?:Get-Item|gi)(?:\s+-[A-Za-z]+)*\s+Env:[\\\/]?[A-Za-z0-9_]+|\bop\s+read\b|\b(?:cat|Get-Content|gc|type|head|tail|more|less)(?=[ \t])[^\n;&|]*?(?<=[ \t/\\'"])\.env${ENV_TEMPLATE_SUFFIX}(?:\.[A-Za-z0-9_-]+)*(?=$|[\s"'|;&>])|\b(?:Get-Content|gc|cat)\s+Env:[\\\/]?[A-Za-z0-9_]+|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\))`,
   'i',
 );
 const BARE_ENV_DUMP_RE = /^\s*(?:command\s+|sudo\s+)?env(?:\s+(?:--null|-0))?\s*(?:[>|].*)?$/i;
@@ -360,25 +359,8 @@ function stmtIsProse(stmt) {
 
 const PUSH_VALUE_OPTS = new Set(['-o', '--push-option', '--repo', '--exec', '--receive-pack']);
 function stmtIsGitPushDryRun(stmt) {
-  const tokens = stmt.match(/"(?:\\.|[^"])*"|'(?:[^']*)'|\S+/g) ?? [];
-  let i = 0;
-  while (i < tokens.length && (/^[A-Za-z_]\w*=/.test(tokens[i]) || tokens[i] === '&' || tokens[i] === 'command' || tokens[i] === 'sudo')) i++;
-  const prog = (tokens[i] || '').replace(/^["']|["']$/g, '').replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase();
-  if (prog !== 'git') return false;
-  let j = i + 1;
-  while (j < tokens.length && tokens[j].startsWith('-')) {
-    const t = tokens[j];
-    j += ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--exec-path'].includes(t) ? 2 : 1;
-  }
-  if (tokens[j] !== 'push') return false;
-  for (let k = j + 1; k < tokens.length; k++) {
-    const a = tokens[k].replace(/^["']|["']$/g, '');
-    if (a === '--') break;
-    if (PUSH_VALUE_OPTS.has(a)) { k++; continue; }
-    if (/^(?:--(?:push-option|repo|exec|receive-pack)=|-o.)/i.test(a)) continue;
-    if (a === '--dry-run' || a === '-n' || (/^-[unfqv46]+$/.test(a) && a.includes('n'))) return true;
-  }
-  return false;
+  // Only exempt the simple syntax this guard can prove non-mutating.
+  return /^[ \t]*git(?:\.exe)?[ \t]+push[ \t]+(?:--dry-run|-n)(?:[ \t]+[A-Za-z0-9_./:@+][A-Za-z0-9_./:@+=-]*)*[ \t]*$/i.test(stmt);
 }
 
 // Only exempt quoted patterns in a simple search with understood options, never paths or opaque arguments.
@@ -483,7 +465,7 @@ export function isSecretPrintCommand(command) {
       // Confirm any Env: single-item read is either whole-env dump or secret-named key.
       const nonProse = splitShellStatements(blanked).filter(s => !(NON_EXEC_PROSE_STMT_RE.test(s.trim()) && !SUBSTITUTION_RE.test(s)));
       for (const stmt of nonProse) {
-        if (new RegExp(String.raw`\b(?:printenv|op\s+read)\b|${ENV_READ_RE_SRC}|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]"'])|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\)`, 'i').test(stmt)) {
+        if (new RegExp(String.raw`\b(?:printenv|op\s+read)\b|\b(?:cat|Get-Content|gc|type|head|tail|more|less)(?=[ \t])[^\n;&|]*?(?<=[ \t/\\'"])\.env${ENV_TEMPLATE_SUFFIX}(?:\.[A-Za-z0-9_-]+)*(?=$|[\s"'|;&>])|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]"'])|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\)`, 'i').test(stmt)) {
           return true;
         }
         if (stmtHasSecretVarRef(stmt)) return true;
