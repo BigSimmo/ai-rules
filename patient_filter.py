@@ -36,7 +36,7 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
         'patient_name_regex': (
             r"(?:\b(?:[Pp]atient|PATIENT|[Pp]t|PT|[Nn]ame|NAME|[Cc]lient|CLIENT|[Ss]urname|SURNAME|"
             r"[Gg]iven\s+[Nn]ame|GIVEN\s+NAME|[Rr]e|RE)\s*[:#-]\s*[A-Z][a-z'’-]{1,24}"
-            r"(?:\s+[A-Z][a-z'’-]{1,24}){1,2}\b|\b[A-Z]{2,20},\s*[A-Z][a-z'’-]{1,20}\b)"
+            r"(?:\s+[A-Z][a-z'’-]{1,24}){1,2}\b|\b(?!(?:CRP|ECG|EEG|EMG|FBC|CBC|LFT|TSH|ANC|WBC|WCC|RBC|ESR|CK|BNP|INR|BMI|GFR|AST|ALT|GGT|LDH|PSA|CT|MRI|PET|MHA|ECT|TMS|NMS|DVT|PE|MI|AF|OSA|COPD|CKD|AKI|UTI|ICU|ED|GP|IV|IM|PO|SC|PRN|BD|TDS|QID|OD|BP|HR|RR|ULN|GCS|UEC|WA|AU|UK|US|USA|NSW|VIC|QLD|SA|NT|ACT|TAS|SOP|PBS|TGA|RANZCP|NMHS|EMHS|SMHS|WACHS|CAHS|RPH|FSH|SCGH|KEMH|PCH|AKG)\b)[A-Z]{2,20},\s*(?!(?:Echo|Troponin|Baseline|Weekly|Monthly|Daily|Repeat|Monitor|Check|Review|Start|Stop|Table|Figure|Appendix|Section|Form|Clozapine|Lithium|Olanzapine|Risperidone|Quetiapine|Sodium|Potassium|Glucose|Creatinine)\b)[A-Z][a-z'’-]{1,20}\b)"
         ),
         'patient_name_flags': '',
         'proximity_chars': 240,
@@ -99,7 +99,7 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
                     r"\s*[:#-]\s*[A-Z][a-z'’-]{1,24}(?:\s+[A-Z][a-z'’-]{1,24}){0,2}\b|"
                     r"\b(?:[Pp]atient|PATIENT|[Pp]t|PT|[Nn]ame|NAME|[Cc]lient|CLIENT|[Rr]e|RE)"
                     r"\s*[:#-]\s*[A-Z][a-z'’-]{1,24}(?:\s+[A-Z][a-z'’-]{1,24}){1,2}\b|"
-                    r"\b[A-Z]{2,20},\s*[A-Z][a-z'’-]{1,20}\b)"
+                    r"\b(?!(?:CRP|ECG|EEG|EMG|FBC|CBC|LFT|TSH|ANC|WBC|WCC|RBC|ESR|CK|BNP|INR|BMI|GFR|AST|ALT|GGT|LDH|PSA|CT|MRI|PET|MHA|ECT|TMS|NMS|DVT|PE|MI|AF|OSA|COPD|CKD|AKI|UTI|ICU|ED|GP|IV|IM|PO|SC|PRN|BD|TDS|QID|OD|BP|HR|RR|ULN|GCS|UEC|WA|AU|UK|US|USA|NSW|VIC|QLD|SA|NT|ACT|TAS|SOP|PBS|TGA|RANZCP|NMHS|EMHS|SMHS|WACHS|CAHS|RPH|FSH|SCGH|KEMH|PCH|AKG)\b)[A-Z]{2,20},\s*(?!(?:Echo|Troponin|Baseline|Weekly|Monthly|Daily|Repeat|Monitor|Check|Review|Start|Stop|Table|Figure|Appendix|Section|Form|Clozapine|Lithium|Olanzapine|Risperidone|Quetiapine|Sodium|Potassium|Glucose|Creatinine)\b)[A-Z][a-z'’-]{1,20}\b)"
                 ),
                 'a_flags': '',
                 'b_regex': (
@@ -118,7 +118,7 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
                     r"\s*[:#-]\s*[A-Z][a-z'’-]{1,24}(?:\s+[A-Z][a-z'’-]{1,24}){0,2}\b|"
                     r"\b(?:[Pp]atient|PATIENT|[Pp]t|PT|[Nn]ame|NAME|[Cc]lient|CLIENT|[Rr]e|RE)"
                     r"\s*[:#-]\s*[A-Z][a-z'’-]{1,24}(?:\s+[A-Z][a-z'’-]{1,24}){1,2}\b|"
-                    r"\b[A-Z]{2,20},\s*[A-Z][a-z'’-]{1,20}\b)"
+                    r"\b(?!(?:CRP|ECG|EEG|EMG|FBC|CBC|LFT|TSH|ANC|WBC|WCC|RBC|ESR|CK|BNP|INR|BMI|GFR|AST|ALT|GGT|LDH|PSA|CT|MRI|PET|MHA|ECT|TMS|NMS|DVT|PE|MI|AF|OSA|COPD|CKD|AKI|UTI|ICU|ED|GP|IV|IM|PO|SC|PRN|BD|TDS|QID|OD|BP|HR|RR|ULN|GCS|UEC|WA|AU|UK|US|USA|NSW|VIC|QLD|SA|NT|ACT|TAS|SOP|PBS|TGA|RANZCP|NMHS|EMHS|SMHS|WACHS|CAHS|RPH|FSH|SCGH|KEMH|PCH|AKG)\b)[A-Z]{2,20},\s*(?!(?:Echo|Troponin|Baseline|Weekly|Monthly|Daily|Repeat|Monitor|Check|Review|Start|Stop|Table|Figure|Appendix|Section|Form|Clozapine|Lithium|Olanzapine|Risperidone|Quetiapine|Sodium|Potassium|Glucose|Creatinine)\b)[A-Z][a-z'’-]{1,20}\b)"
                 ),
                 'a_flags': '',
                 'b_regex': (
