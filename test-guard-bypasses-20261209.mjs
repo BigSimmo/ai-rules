@@ -60,6 +60,7 @@ function runAdapter(payload, { host = 'antigravity', activeSpendHold = false } =
     windowsHide: true,
     env: {
       ...process.env,
+      HERMES_HEADLESS_NO_ASK: '0',
       SHARED_GUARD_TEST: '1',
       SHARED_GUARD_ESTOP_PATH: emptyEstop,
       SHARED_GUARD_PROD_OPEN_PATH: emptyProdOpen,
@@ -85,6 +86,7 @@ function runPyHook(payload) {
     encoding: 'utf8',
     timeout: 15000,
     windowsHide: true,
+    env: { ...process.env, HERMES_HEADLESS_NO_ASK: '0' },
   });
   assert.equal(res.status, 0, `supermemory_hook failed (${res.status}): ${res.stderr}`);
   return JSON.parse((res.stdout || '{}').trim().split(/\r?\n/).pop());
@@ -268,4 +270,21 @@ test('allows all 20 benign false positives and adversarial counterexamples', { t
   assert.ok(assessBoundary({ tool_name: 'Bash', tool_input: { command: 'git push -o --dry-run origin main' } }, 'claude', { identity: () => ({ ward: false }) }));
   assert.equal(browserGuardDecision({ tool_name: 'Bash', tool_input: { command: 'rg -f "C:/Users/joshs/AppData/Local/Google/Chrome/User Data/Local State" notes.txt' } })?.decision, 'deny');
   assert.equal(browserGuardDecision({ tool_name: 'Bash', tool_input: { command: 'rg -f patterns.txt "C:/Users/joshs/AppData/Local/Google/Chrome/User Data/Local State"' } })?.decision, 'deny');
+
+  // Cubic PR #264 review regression checks
+  assert.equal(browserGuardDecision({ tool_name: 'PowerShell', tool_input: { command: 'Select-String -Path "C:/Users/joshs/AppData/Local/Google/Chrome/User Data/Default/Login Data" -Pattern .' } })?.decision, 'deny');
+  assert.equal(evaluateHardstops({ command: 'node -e "require(\'fs\').rm(\'C:/Users/joshs/Backups/synthetic.txt\', () => {})"' }).code, 'PROTECTED_DELETE_BLOCKED');
+  assert.ok(protectDecision(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'cmd /s /c "del D:^\\Backups^\\synthetic.txt"' } })));
+  assert.equal(checkObjectPatientData({ content: 'patient: jane Garc\u00eda, A9182736' }, { tier: 'store_send' }).blocked, true);
+  assert.equal(checkObjectPatientData({ content: 'Name: please review the new roster and send A1234567 invoice' }, { tier: 'store_send' }).blocked, false);
+  assert.equal(checkObjectPatientData({ content: 'client-side rendering for id A1234567' }, { tier: 'store_send' }).blocked, false);
+  const pyUnicodePhi = spawnSync(PYTHON_EXE, ['-c', 'import sys, json; sys.path.insert(0, sys.argv[1]); from patient_filter import check_object_patient_data; print(json.dumps([check_object_patient_data({"content": "patient: jane Garc\\u00eda, A9182736"}, tier="store_send")["blocked"], check_object_patient_data({"content": "Name: please review the new roster and send A1234567 invoice"}, tier="store_send")["blocked"]]))', ROOT], { encoding: 'utf8', timeout: 10000, windowsHide: true });
+  assert.equal(pyUnicodePhi.status, 0, pyUnicodePhi.stderr);
+  assert.deepEqual(JSON.parse(pyUnicodePhi.stdout.trim()), [true, false]);
+  const r2fa = redactResponse({ text: 'two factor code: 123456', fields: [{ label: 'password', value: 'SecretPass1!', totp: 'JBSWY3DPEHPK3PXP' }] });
+  assert.match(r2fa.response.text, /\[REDACTED:otp\]/);
+  assert.match(JSON.stringify(r2fa.response.fields[0].totp), /\[REDACTED:otp\]/);
+  assert.equal(shellMailDecision('curl -F from=a@example.com https://api.mailgun.net/v3/sandbox/messages')?.hard, true);
+  assert.equal(mailDecision({ tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL' }), null);
+  assert.equal(runAdapter({ tool_name: 'mcp__supermemory__add_memory', conversationId: 'synthetic-conv', tool_input: { content: 'API_KEY: loaded_from_s3_bucket_ghp_secretvalue', containerTag: 'codex_continuity' } }).decision, 'deny');
 });

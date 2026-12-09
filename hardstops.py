@@ -148,7 +148,7 @@ def _is_secret_var_name(name: str) -> bool:
 
 _INLINE_LANG_EXEC_RE = re.compile(r"^(?:node|deno|bun|python[\d.]*|py)(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-(?:e|c)\b", re.I)
 _INLINE_RUNTIME_DELETE_RE = re.compile(
-    r"\b(?:subprocess|os\.(?:system|popen)|child_process|execSync|execFile|spawn|shutil\.|fs\.|promises\.|Path\s*\(|rimraf|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|os\.(?:remove|unlink|rmdir|rename))\b|\.(?:unlink|rmdir)\s*\(",
+    r"\b(?:subprocess|os\.(?:system|popen)|child_process|execSync|execFile|spawn|shutil\.|fs\.|promises\.|Path\s*\(|rimraf|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|os\.(?:remove|unlink|rmdir|rename)|require\s*\(\s*['\"](?:node:)?fs(?:/promises)?['\"]\s*\)|import\b[^;\n]*\bnode:fs)\b|\.(?:unlink|rmdir|rm)\s*\(",
     re.I,
 )
 
@@ -193,7 +193,7 @@ def _hs_deobfuscate(text: str, shell: str = "bash") -> str:
     if not isinstance(text, str) or not text:
         return text
     out = text
-    has_cmd = bool(re.search(r"\bcmd(?:\.exe)?\s+\/[ck]\b", out, re.I))
+    has_cmd = bool(re.search(r"\bcmd(?:\.exe)?(?:\s+/\S+)*\s+/[ck]\b", out, re.I))
     if "^" in out:
         res: list[str] = []
         quote = ""

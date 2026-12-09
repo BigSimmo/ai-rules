@@ -142,7 +142,7 @@ function hsFoldSimpleConcat(text) {
 function hsDeobfuscate(text, shell = 'bash') {
   if (typeof text !== 'string' || !text) return text;
   let out = text;
-  const hasCmdWrapper = /\bcmd(?:\.exe)?\s+\/[ck]\b/i.test(out);
+  const hasCmdWrapper = /\bcmd(?:\.exe)?(?:\s+\/\S+)*\s+\/[ck]\b/i.test(out);
   if (out.includes('^')) {
     let res = '', quote = '';
     for (let i = 0; i < out.length; i++) {
@@ -1177,7 +1177,7 @@ export function evaluateHardstops(request, opts = {}) {
       splitShellStatements(blankSearchPatternText(v)).some(s => !stmtIsProse(s) && !stmtIsGitPushDryRun(s) && FORCE_PUSH_RE.test(s)),
     );
     const INLINE_LANG_EXEC_RE = /^(?:node|deno|bun|python[\d.]*|py)(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-(?:e|c)\b/i;
-    const INLINE_RUNTIME_DELETE_RE = /\b(?:subprocess|os\.(?:system|popen)|child_process|execSync|execFile|spawn|shutil\.|fs\.|promises\.|Path\s*\(|rimraf|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|os\.(?:remove|unlink|rmdir|rename))\b|\.(?:unlink|rmdir)\s*\(/i;
+    const INLINE_RUNTIME_DELETE_RE = /\b(?:subprocess|os\.(?:system|popen)|child_process|execSync|execFile|spawn|shutil\.|fs\.|promises\.|Path\s*\(|rimraf|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|os\.(?:remove|unlink|rmdir|rename)|require\s*\(\s*['"](?:node:)?fs(?:\/promises)?['"]\s*\)|import\b[^;\n]*\bnode:fs)\b|\.(?:unlink|rmdir|rm)\s*\(/i;
     const isProtectedDelete = action === 'protected_delete' || variants.some(v =>
       splitShellStatements(blankSearchPatternText(v)).some(s => {
         if (stmtIsProse(s)) return false;

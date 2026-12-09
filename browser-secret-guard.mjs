@@ -388,13 +388,13 @@ function stripSearchPatternOnly(stmt) {
       continue;
     }
     if (/^["']?-/.test(t)) {
-      if (/^-(?:[ABCDmgt]|max-count|after-context|before-context|context|glob|type)$/i.test(t)) {
+      if (/^-(?:[ABCDmgt]|-max-count|-after-context|-before-context|-context|-glob|-type)$/.test(t)) {
         if (i + 1 >= tokens.length) return stmt;
         out.push(t, tokens[++i]);
         continue;
       }
-      // Unknown switches and file-taking search modes keep every operand visible.
-      if (!/^(?:-[EFGPHIhiIlLnNqRrSsuvwxoc]+|--(?:fixed-strings|ignore-case|line-number|recursive|quiet|hidden|no-ignore)|-SimpleMatch)$/i.test(t)) return stmt;
+      // Unknown switches and file-taking search modes (-f/--file/--files/-Path) keep every operand visible.
+      if (!/^(?:-[EFGPHIhiIlLnNqRrSsuvwxoc]+|--(?:fixed-strings|ignore-case|line-number|recursive|quiet|hidden|no-ignore))$/.test(t) && !/^-SimpleMatch$/i.test(t)) return stmt;
       out.push(t);
       continue;
     }

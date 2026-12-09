@@ -257,7 +257,7 @@ _PLACEHOLDER_RE = re.compile(
 )
 _DESCRIPTIVE_VALUE_RE = re.compile(
     r'^(?:loaded|stored|read|fetched|managed|configured|resolved|sourced|injected|retrieved|pulled|kept|held|saved|defined|set|provided)'
-    r'_(?:from|in|by|via|at|into|on)_[a-z0-9_]+$',
+    r'_(?:from|in|by|via|at|into|on)_(?:wincred(?:_store)?|windows_credential_manager|1password|op(?:_cli)?|env(?:_var|_file)?|vault|keychain|keyring|secret_manager|secrets_manager|cloud_secrets|kms)$',
     re.IGNORECASE,
 )
 _CRED_ASSIGN_RE = re.compile(

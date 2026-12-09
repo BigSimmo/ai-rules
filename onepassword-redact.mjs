@@ -74,8 +74,8 @@ export function sensitiveCategory(name) {
 
 const mark = kind => `[REDACTED:${kind}]`;
 const OTPAUTH_RE = /otpauth(?:-migration)?:(?:\/\/|%2f%2f|\\\/\\\/)[^\s"'<>\\]*/gi;
-const KEYWORD_SEED_RE = /((?:totp|hotp|otp|2fa|mfa|2[\s_-]*step|two[\s_-]*step|authenticator|one[\s_-]*time|seed|secret[\s_-]*key)(?:[\s_-]*verification)?(?:[\s_-]*(?:code|seed|secret|key|value|token|uri))?[^A-Za-z0-9\n]{0,14})((?:[A-Za-z2-7]{2,8}[\s-]?){3,}[A-Za-z2-7]*=*)/gi;
-const KEYWORD_CODE_RE = /((?:totp|hotp|otp|2fa|mfa|2[\s_-]*step|two[\s_-]*step|one[\s_-]*time(?:[\s_-]*(?:password|code|pin|passcode))?|verification[\s_-]*code|authenticator[\s_-]*code|passcode|security[\s_-]*code)(?:[\s_-]*verification)?(?:[\s_-]*(?:code|seed|secret|key|value|pin|passcode|token))?[^A-Za-z0-9\n]{0,14})(\d{3}[\s-]?\d{3,5})(?!\d)/gi;
+const KEYWORD_SEED_RE = /((?:totp|hotp|otp|2fa|mfa|2[\s_-]*step|two[\s_-]*step|two[\s_-]*factor|authenticator|one[\s_-]*time|seed|secret[\s_-]*key)(?:[\s_-]*verification)?(?:[\s_-]*(?:code|seed|secret|key|value|token|uri))?[^A-Za-z0-9\n]{0,14})((?:[A-Za-z2-7]{2,8}[\s-]?){3,}[A-Za-z2-7]*=*)/gi;
+const KEYWORD_CODE_RE = /((?:totp|hotp|otp|2fa|mfa|2[\s_-]*step|two[\s_-]*step|two[\s_-]*factor|one[\s_-]*time(?:[\s_-]*(?:password|code|pin|passcode))?|verification[\s_-]*code|authenticator[\s_-]*code|passcode|security[\s_-]*code)(?:[\s_-]*verification)?(?:[\s_-]*(?:code|seed|secret|key|value|pin|passcode|token))?[^A-Za-z0-9\n]{0,14})(\d{3}[\s-]?\d{3,5})(?!\d)/gi;
 const KEYWORD_CVV_RE = /((?:cvv2?|cvc2?|csc|ccv|card[\s_-]*verification(?:[\s_-]*(?:value|code))?|verification[\s_-]*(?:number|value))[^A-Za-z0-9\n]{0,14})(\d{3,4})(?!\d)/gi;
 const CARD_RUN_RE = /(?<!\d)(?:\d[ \-.\u00a0]?){12,18}\d(?!\d)/g;
 
@@ -235,7 +235,8 @@ function walk(node, st, depth = 0) {
           kept[k] = v;
         }
       } else {
-        kept[k] = walk(v, st, depth + 1);
+        const kk = sensitiveKind(k);
+        kept[k] = kk && !DESCRIPTOR_KEYS.has(normalizeName(k)) ? blank(v, kk, st, null) : walk(v, st, depth + 1);
       }
     }
     return kept;

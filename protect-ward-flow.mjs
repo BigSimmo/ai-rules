@@ -356,7 +356,7 @@ function extractInlineCodeBodies(text, shell) {
 export function deobfuscateShell(text, shell = 'bash') {
   if (typeof text !== 'string' || !text) return text;
   let out = text;
-  const hasCmdWrapper = /\bcmd(?:\.exe)?\s+\/[ck]\b/i.test(out);
+  const hasCmdWrapper = /\bcmd(?:\.exe)?(?:\s+\/\S+)*\s+\/[ck]\b/i.test(out);
   if (out.includes('^')) {
     let res = '', quote = '';
     for (let i = 0; i < out.length; i++) {

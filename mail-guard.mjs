@@ -129,7 +129,7 @@ export function mailDecision(payload, { refused = false } = {}) {
   if (!reasons.length) {
     const isComposio = toolName.toLowerCase().includes('composio');
     const composioMutatingDraftArgs = isComposio
-      ? composioCalls(input).filter(([slug]) => SLUG_MUTATE_DRAFT.test(slug)).map(([, args]) => args)
+      ? composioCalls(input ?? {}).filter(([slug]) => SLUG_MUTATE_DRAFT.test(slug)).map(([, args]) => args)
       : [];
     const isDraftTool = MAIL_DRAFT_TOOL.test(toolName)
       || (MAILISH_SERVER.test(toolName) && /draft/i.test(toolName))
@@ -238,7 +238,7 @@ const SHELL_MAIL_FAST_RE = /outlook\.application|\.send(?:mail|_message)?\s*\(|s
 const SHELL_READONLY_OR_TEST_STMT_RE = /^\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*|(?:\$env:[A-Za-z0-9_]+\s*=\s*\S+\s*;\s*)*)?(?:"[^"]*"|'[^']*'|[^\s;&|]+)?(?:^|[\\/])?(?:pytest(?:\.exe)?|grep|rg|findstr|select-string|sls|cat|get-content|gc|head|tail|echo|write-host|write-output)\b|^\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)?(?:python[\d.]*|py)(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-m\s+pytest\b|^\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)?node(?:\.exe)?\s+(?:--test\b|[^\s;&|]*test[-_][^;\n]*\.m?js\b)|^\s*git\s+(?:diff|log|show|grep|status|blame|commit|tag)\b|^\s*gh\s+pr\s+(?:create|edit|comment|view)\b/i;
 const HTTP_ALWAYS_SEND_URL_RE = /(?:gmail\.googleapis\.com\/gmail\/v\d+\/[^/\s"'`]+\/(?:messages|drafts)\/send|graph\.microsoft\.com\/v[\d.]+\/[^/\s"'`]+\/sendMail|api\.sendgrid\.com\/v3\/mail\/send)/i;
 const HTTP_POST_SEND_URL_RE = /(?:api\.resend\.com\/emails|api\.mailgun\.net\/v\d+\/[^/\s"'`]+\/messages|api\.postmarkapp\.com\/email(?:\b|\/withTemplate))/i;
-const HTTP_WRITE_METHOD_RE = /(?:-X\s*POST\b|--request\s+POST\b|--data(?:-raw|-binary|-urlencode)?\b|(?:^|\s)-d\s|-Method\s+Post\b|requests\.post\s*\(|httpx\.post\s*\(|urllib\.request\.Request\b|method\s*:\s*['"]POST['"])/i;
+const HTTP_WRITE_METHOD_RE = /(?:-X\s*POST\b|--request\s+POST\b|--data(?:-raw|-binary|-urlencode)?\b|--form(?:-string)?\b|(?:^|\s)-[dF]\s|-Method\s+Post\b|requests\.post\s*\(|httpx\.post\s*\(|urllib\.request\.Request\b|method\s*:\s*['"]POST['"])/i;
 
 function splitShellMailStatements(text) {
   const out = [];

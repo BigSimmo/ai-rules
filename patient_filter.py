@@ -126,10 +126,10 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
             {
                 'id': 'lowercase_name_plus_umrn',
                 'a_regex': (
-                    r"\b(?:patient(?:\s*name)?|pt|name|client|surname|given\s+name)\s*[:#-]+\s*"
-                    r"[a-z][a-z'’-]{1,24}\s+[a-z][a-z'’-]{1,24}(?:\s+[a-z][a-z'’-]{1,24})?\b"
+                    r"\b(?:[Pp]atient(?:\s*[Nn]ame)?|PATIENT(?:\s*NAME)?|[Pp]t|PT|name|[Ss]urname|SURNAME|[Gg]iven\s+[Nn]ame|GIVEN\s+NAME)\s*[:#]+\s*"
+                    "[a-z\u00c0-\u024f][a-z\u00c0-\u024f'’-]{1,24}\\s+[A-Za-z\u00c0-\u024f][a-z\u00c0-\u024f'’-]{1,24}(?:\\s+[A-Za-z\u00c0-\u024f][a-z\u00c0-\u024f'’-]{1,24})?\\b"
                 ),
-                'a_flags': 'i',
+                'a_flags': '',
                 'b_regex': (
                     r'\b(?:UMRN|MRN|URN)?\s*(?:no\.?|number|#)?\s*[:#-]?\s*[A-Z]\d{7}\b'
                     r'|\b(?:UMRN|MRN|URN)\s*(?:no\.?|number|#)?\s*[:#-]?\s*[A-Z]?\d{6,8}\b'
