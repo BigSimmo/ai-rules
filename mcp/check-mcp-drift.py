@@ -20,6 +20,15 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+try:
+    import yaml  # type: ignore
+except ImportError:
+    yaml = None
+
+CONFIG_READ_ERRORS = (OSError, ValueError, tomllib.TOMLDecodeError)
+if yaml is not None:
+    CONFIG_READ_ERRORS += (yaml.YAMLError,)
+
 HOME = Path(os.environ.get("USERPROFILE") or os.environ.get("HOME") or Path.home())
 MCP_DIR = Path(__file__).resolve().parent
 DEFAULT_MANIFEST = MCP_DIR / "manifest.json"
@@ -117,17 +126,13 @@ def _read_hermes_yaml_servers(path: Path) -> dict[str, list[str]] | None:
     if not path.is_file():
         return None
     text = path.read_text(encoding="utf-8")
-    try:
-        import yaml  # type: ignore
-
+    if yaml is not None:
         data = yaml.safe_load(text) or {}
         if isinstance(data, dict):
             servers = data.get("mcp_servers") or {}
             if isinstance(servers, dict):
                 return _split_servers(servers)
             return {"enabled": [], "disabled": []}
-    except ImportError:
-        pass
     return _parse_yaml_mcp_servers_fallback(text)
 
 
@@ -170,7 +175,7 @@ def audit_mcp_drift(
 
         try:
             actual = loader(cfg_path)
-        except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
+        except CONFIG_READ_ERRORS as exc:
             drift_count += 1
             results.append({
                 "client": cid,

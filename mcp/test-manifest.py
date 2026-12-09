@@ -235,6 +235,35 @@ class TestCheckMcpDrift(unittest.TestCase):
             self.assertNotIn("secret.example.invalid", serialized)
             self.assertNotIn("Bearer", serialized)
 
+    @unittest.skipUnless(importlib.util.find_spec("yaml"), "requires PyYAML")
+    def test_malformed_hermes_yaml_reports_type_without_source(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            config = home / "AppData/Local/hermes/config.yaml"
+            config.parent.mkdir(parents=True)
+            marker = "synthetic-yaml-marker"
+            config.write_text(f"mcp_servers:\n  example:\n    label: @{marker}\n", encoding="utf-8")
+
+            for mode in ([], ["--json"]):
+                with self.subTest(mode=mode):
+                    proc = subprocess.run(
+                        [sys.executable, "-B", str(DRIFT_PATH), "--home", str(home),
+                         "--manifest", str(MANIFEST_PATH), *mode],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertFalse(marker in proc.stdout or marker in proc.stderr,
+                                     "YAML source escaped into diagnostics")
+                    self.assertEqual(proc.stderr, "")
+                    error = "unreadable config (ScannerError)"
+                    if mode:
+                        report = json.loads(proc.stdout)
+                        self.assertEqual(report["drift_count"], 1)
+                        entry = next(c for c in report["clients"] if c["client"] == "hermes_local")
+                        self.assertEqual((entry["status"], entry["error"]), ("ERROR", error))
+                    else:
+                        self.assertIn(f"ERROR ({error})", proc.stdout)
+
     def test_detects_extra_missing_and_disabled_flip_without_secrets(self):
         manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as td:

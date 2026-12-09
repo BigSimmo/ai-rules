@@ -218,7 +218,12 @@ def apply(sources,items,replace=os.replace):
                 safe_path(q)
                 if q.read_bytes()!=expected.get(q,before): raise ValueError(f'changed since planning: {q}')
             safe_path(p); safe_path(tmp)
-            replace(tmp,p); applied.append((p,old,data,tmp,backup))
+            if old is None:
+                # Publish the staged file atomically without replacing an arriving peer file.
+                os.link(tmp,p)
+            else:
+                replace(tmp,p)
+            applied.append((p,old,data,tmp,backup))
     except BaseException as error:
         for p,old,data,tmp,backup in reversed(applied):
             try:

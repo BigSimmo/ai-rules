@@ -228,16 +228,35 @@ class SkillsDelivery(unittest.TestCase):
         self.assertEqual(self.run_skills(),0)
         self.assertFalse((self.home/'c/skills/x/SKILL.md').exists())
         self.assertEqual((self.home/'d/skills/y/SKILL.md').read_bytes(),b'y1'+NL)
+    def test_install_missing_refuses_peer_creation_at_publish(self):
+        from unittest.mock import patch
+        self.t1.write_bytes(b'v1'+NL); self.t2.write_bytes(b'v2'+NL)
+        c_path=self.home/'c/skills/x/SKILL.md'
+        sources,items,_=d.plan(self.root,self.home,'skills',install_missing=True)
+        real_link=os.link
+        def peer_creates_target(src,dst):
+            self.assertEqual(dst,c_path)
+            self.assertEqual(self.t1.read_bytes(),b'v2'+NL)
+            with dst.open('xb') as handle: handle.write(b'peer bytes')
+            real_link(src,dst)
+        with patch.object(d.os,'link',side_effect=peer_creates_target):
+            with self.assertRaises(FileExistsError): d.apply(sources,items)
+        self.assertEqual(c_path.read_bytes(),b'peer bytes')
+        self.assertEqual(self.t1.read_bytes(),b'v1'+NL)
+        self.assertEqual(list(self.home.rglob('.rules-sync-*')),[])
+
     def test_install_missing_rollback_removes_newly_created_target(self):
         self.t1.write_bytes(b'v1'+NL); self.t2.write_bytes(b'v1'+NL)
         c_path=self.home/'c/skills/x/SKILL.md'
         real_replace=os.replace
         def fail_on_t2(src,dst):
-            if dst==self.t2: raise OSError('late install failure')
+            if dst==self.t2:
+                self.assertEqual(c_path.read_bytes(),b'v2'+NL)
+                raise OSError('late install failure')
             real_replace(src,dst)
         sources,items,_=d.plan(self.root,self.home,'skills',install_missing=True)
         with self.assertRaisesRegex(OSError,'late install failure'):
-            d.apply(sources,items,replace=fail_on_t2)
+            d.apply(sources,reversed(items),replace=fail_on_t2)
         self.assertFalse(c_path.exists())
         self.assertEqual(self.t1.read_bytes(),b'v1'+NL)
         self.assertEqual(self.t2.read_bytes(),b'v1'+NL)
