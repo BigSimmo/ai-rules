@@ -2349,7 +2349,7 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
                     'decision': 'deny',
                     'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on GitHub write.",
                 }
-        if target in ('merge_pull_request', 'delete_repository', 'delete_file', 'create_repository', 'fork_repository'):
+        if target in ('delete_repository', 'delete_file', 'create_repository', 'fork_repository'):
             return {'decision': 'ask'}
         if target in ('push_files', 'create_or_update_file'):
             branch = str(inner_args.get('branch') or '').strip().lower()
