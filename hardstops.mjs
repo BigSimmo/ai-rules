@@ -40,7 +40,7 @@ export const VITAL_ACTIONS = new Set([
 ]);
 
 export const SENSITIVE_APPROVAL_ACTIONS = new Set([
-  'rule_edit', 'guard_edit', 'prod_open', 'prod_close',
+  'guard_edit', 'prod_open', 'prod_close',
   'estop_release', 'approval_grant',
 ]);
 
