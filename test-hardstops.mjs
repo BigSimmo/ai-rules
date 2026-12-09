@@ -878,6 +878,8 @@ test('secret-print inspection still permits ordinary quoted pattern searches', (
     'rg -n "op read" docs | sort',
     'echo checking docs && grep -n "op read" notes.txt',
     'echo checking docs; rg "op read" docs',
+    'grep -E "op read|reference" docs | sort',
+    "echo '# docs'; rg \"op read\" docs",
   ]) {
     assert.equal(isSecretPrintCommand(cmd), false, cmd);
   }

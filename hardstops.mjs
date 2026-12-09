@@ -98,7 +98,7 @@ const SEARCH_SWITCHES = new Map([
 
 function blankSearchStatementPattern(cmd) {
   // This runs only after shell-specific syntax has been excluded for the whole command.
-  const word = /[ \t]*("[^"'&|;\x00-\x1f]*"|'[^'"&|;\x00-\x1f]*'|[-\w./:+]+)(?=[ \t]|$)/gyd;
+  const word = /[ \t]*("[^"'&;\x00-\x1f]*"|'[^'"&|;\x00-\x1f]*'|[-\w./:+]+)(?=[ \t]|$)/gyd;
   const input = cmd.replace(/[ \t]+$/, '');
   const args = [];
   const spans = [];
@@ -169,7 +169,11 @@ function blankSearchStatementPattern(cmd) {
 function blankSearchPatternText(cmd) {
   // Only split flat chains/pipelines. In shell-specific or compound syntax, leave
   // the original text visible rather than guessing where a command starts.
-  if (/[\\`^$%!(){}<>#\x00-\x08\x0b-\x1f\u2018-\u201f\u2028\u2029]/.test(cmd) || /(?<!&)&(?!&)/.test(cmd)) return cmd;
+  if (/[\\`^$%!(){}<>\x00-\x08\x0b-\x1f\u2018-\u201f\u2028\u2029]/.test(cmd) || /(?<!&)&(?!&)/.test(cmd)) return cmd;
+  // Consume whole, non-mixed quote spans. A comment marker outside one stops
+  // masking; a literal marker in a simple quoted word does not.
+  const unquoted = cmd.replace(/"[^"'\n]*"|'[^'"\n&|;]*'/g, '');
+  if (/[#"']/.test(unquoted)) return cmd;
   return splitShellStatements(cmd).map(blankSearchStatementPattern).join('\n');
 }
 
