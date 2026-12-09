@@ -241,4 +241,15 @@ test('allows all 20 benign false positives and adversarial counterexamples', { t
   assert.ok(protectDecision(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'node -e "const fs=require(\'fs\'); fs[\'un\'+\'linkSync\'](\'C:/Users/joshs/Backups/synthetic.txt\')"' } })));
   assert.ok(guardFileDecision(JSON.stringify({ tool_name: 'write_file', tool_input: { TargetFile: 'C:\\Users\\joshs\\ai-rules\\skills\\..\\hardstops.mjs', Content: '// x' } })));
   assert.equal(assessBoundary({ tool_name: 'Bash', tool_input: { command: 'git push --dry-run origin main' } }, 'claude', { identity: () => ({ ward: false }) }), null);
+
+  // Tier-2 adversarial diff review regression checks
+  assert.equal(evaluateHardstops({ command: 'rg --pre="cat .env" foo' }).code, 'SECRET_PRINT_BLOCKED');
+  const pyRes = spawnSync(PYTHON_EXE, ['-c', 'import sys, json; sys.path.insert(0, sys.argv[1]); from hardstops import evaluate_hardstops; print(json.dumps(evaluate_hardstops({"command": "rg --pre=\\"cat .env\\" foo"})))', ROOT], { encoding: 'utf8', timeout: 10000, windowsHide: true });
+  assert.equal(pyRes.status, 0, pyRes.stderr);
+  assert.equal(JSON.parse(pyRes.stdout.trim()).code, 'SECRET_PRINT_BLOCKED');
+  assert.ok(protectDecision(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'r\\m -rf C:/Users/joshs/Backups/synthetic.txt' } })));
+  assert.ok(protectDecision(JSON.stringify({ tool_name: 'Bash', tool_input: { command: "r''m -rf C:/Users/joshs/Backups/synthetic.txt" } })));
+  assert.ok(protectDecision(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'rg --pre="echo x > protect-ward-flow.mjs" foo' } })));
+  assert.ok(protectDecision(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git diff --output=protect-ward-flow.mjs' } })));
+  assert.equal(runAdapter({ tool_name: 'run_command', tool_input: { CommandLine: 'k\\ill -9 $(pg\\rep he\\rmes)' } }).decision, 'deny');
 });

@@ -119,8 +119,21 @@ _PY_NODE_ENV_ACCESS_RE = re.compile(
     re.I,
 )
 _OUTPUT_CALL_RE = re.compile(r"\b(?:print|pprint|console\.(?:log|dir|info|warn|error)|process\.stdout\.write|sys\.stdout\.write)\s*\(", re.I)
-_SEARCH_TOOL_STMT_RE = re.compile(r"^(?:rg|grep|egrep|fgrep|ag|findstr|select-string|sls|git(?:\.exe)?(?:\s+-C\s+(?:\"[^\"]*\"|'[^']*'|\S+))?\s+grep)(?:\.exe)?\s", re.I)
 _NON_EXEC_PROSE_STMT_RE = re.compile(r"^(?:echo|printf|Write-Output|Write-Host|git(?:\.exe)?(?:\s+-C\s+(?:\"[^\"]*\"|'[^']*'|\S+))?\s+(?:log|show|diff|commit|tag|branch\s+(?!.*-D)|status|blame)|gh\s+pr\s+(?:create|edit|comment|view))\b", re.I)
+_GREP_SWITCH_RE = re.compile(r"^(?:-[EFGPHhirRInlLqsvwxczo]+|--(?:fixed-strings|ignore-case|line-number|recursive|quiet))$")
+_SEARCH_SWITCHES = {
+    "rg": re.compile(r"^(?:-[FHhinlNqSsvwxoc]+|--(?:fixed-strings|ignore-case|line-number|quiet|hidden|no-ignore))$"),
+    "grep": _GREP_SWITCH_RE,
+    "egrep": _GREP_SWITCH_RE,
+    "fgrep": _GREP_SWITCH_RE,
+    "git": re.compile(r"^(?:-[EFGPHIhinlLqvwoc]+|--(?:fixed-strings|ignore-case|line-number|quiet))$"),
+    "ag": re.compile(r"^-[iNnQsSvw]+$"),
+    "findstr": re.compile(r"^/[bilrsvxmnop]$", re.I),
+    "select-string": re.compile(r"^-(?:SimpleMatch|CaseSensitive|Quiet|List|AllMatches|NotMatch)$", re.I),
+}
+_SEARCH_WORD_RE = re.compile(r'[ \t]*("[^"\'&;\x00-\x1f\\]*"|[A-Za-z]:\\[-\w./:+\\]+|[-\w./:+]+)(?=[ \t]|$)')
+_BLANK_SHELL_UNSAFE_RE = re.compile(r'[\\`^$%!(){}<>\x00-\x08\x0b-\x1f\u2018-\u201f\u2028\u2029]')
+_WIN_DRIVE_PATH_RE = re.compile(r'(?:^|(?<=[ \t]))[A-Za-z]:\\(?:[-\w./:+]|\\(?=[A-Za-z0-9_.]))+(?=[ \t]|$)')
 _SUBSTITUTION_RE = re.compile(r"\$\(|`|<\(|>\(|\$\{|@\(")
 _HS_ENCODED_CMD_FLAG_RE = re.compile(r"^-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)$", re.I)
 _CONCAT_PAIR_RE = re.compile(r"(['\"])((?:\\.|(?!\1)[^\\])*)\1\s*\+\s*(['\"])((?:\\.|(?!\3)[^\\])*)\3")
@@ -437,9 +450,7 @@ def _stmt_has_secret_var_ref(stmt: str) -> bool:
     return False
 
 
-def _stmt_is_search_or_prose(stmt: str) -> bool:
-    if _SEARCH_TOOL_STMT_RE.match(stmt) and not _SUBSTITUTION_RE.search(stmt):
-        return True
+def _stmt_is_prose(stmt: str) -> bool:
     return bool(_NON_EXEC_PROSE_STMT_RE.match(stmt.strip())) and not _SUBSTITUTION_RE.search(stmt)
 
 
@@ -447,13 +458,97 @@ def _stmt_is_git_push_dry_run(stmt: str) -> bool:
     return bool(re.search(r"\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:--dry-run|-n)\b)", stmt, re.I))
 
 
+def _blank_search_statement_pattern(cmd: str) -> str:
+    stripped = re.sub(r"[ \t]+$", "", cmd)
+    args: list[str] = []
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    while pos < len(stripped):
+        m = _SEARCH_WORD_RE.match(stripped, pos)
+        if not m:
+            return cmd
+        args.append(m.group(1))
+        spans.append(m.span(1))
+        pos = m.end()
+    if not args:
+        return cmd
+
+    def is_quoted(v: str) -> bool:
+        return v.startswith('"')
+
+    def unquote(v: str) -> str:
+        return v[1:-1] if is_quoted(v) else v
+
+    tool = re.sub(r"\.exe$", "", args[0].lower())
+    if tool == "sls":
+        tool = "select-string"
+    switches = _SEARCH_SWITCHES.get(tool)
+    if switches is None:
+        return cmd
+    i = 1
+    if tool == "git":
+        while i + 1 < len(args) and args[i] == "-C":
+            i += 2
+        if i >= len(args) or args[i] != "grep":
+            return cmd
+        i += 1
+
+    explicit: list[int] = []
+    rg_or_grep = tool == "rg" or switches is _GREP_SWITCH_RE
+    positional = -1
+    options = True
+    while i < len(args):
+        arg = args[i]
+        val = unquote(arg)
+        is_opt = val.startswith("/" if tool == "findstr" else "-") and val != "-"
+        if options and is_opt:
+            if is_quoted(arg):
+                return cmd
+            if (rg_or_grep or tool == "git") and arg == "--":
+                if tool == "git" and positional < 0 and not explicit:
+                    return cmd
+                options = False
+                i += 1
+                continue
+            if positional >= 0:
+                return cmd
+            if switches.match(arg):
+                i += 1
+                continue
+            pattern_opt = ((rg_or_grep or tool == "git") and arg == "-e") or (rg_or_grep and arg == "--regexp") or (tool == "select-string" and arg.lower() == "-pattern")
+            path_opt = (tool == "rg" and arg in ("-g", "--glob")) or (tool == "select-string" and arg.lower() in ("-path", "-literalpath"))
+            if not pattern_opt and not path_opt:
+                return cmd
+            i += 1
+            if i >= len(args) or unquote(args[i]).startswith("-"):
+                return cmd
+            if pattern_opt:
+                explicit.append(i)
+        elif positional < 0:
+            positional = i
+        i += 1
+
+    targets = [idx for idx in (explicit if explicit else [positional]) if 0 <= idx < len(args) and is_quoted(args[idx])]
+    if not targets:
+        return cmd
+    parts: list[str] = []
+    offset = 0
+    for idx in targets:
+        start, end = spans[idx]
+        parts.append(cmd[offset:start + 1])
+        offset = end - 1
+    parts.append(cmd[offset:])
+    return "".join(parts)
+
+
 def _blank_search_pattern_text(cmd: str) -> str:
-    return "\n".join(
-        re.sub(r'"[^"]*"|\'[^\']*\'', '""', stmt)
-        if _stmt_is_search_or_prose(stmt)
-        else stmt
-        for stmt in _split_shell_statements(cmd)
-    )
+    without_win = _WIN_DRIVE_PATH_RE.sub("PATH", cmd)
+    if _BLANK_SHELL_UNSAFE_RE.search(without_win) or re.search(r"(?<!&)&(?!&)", cmd):
+        return cmd
+    unquoted = re.sub(r'"[^"\'\n]*"', "", cmd)
+    if re.search(r'[#"\';\n]', unquoted):
+        return cmd
+    return "\n".join(_blank_search_statement_pattern(stmt) for stmt in _split_shell_statements(cmd))
 
 
 def _split_shell_statements(command: str) -> list[str]:
@@ -488,16 +583,14 @@ def is_secret_print_command(command: str | None) -> bool:
     if not cmd.strip():
         return False
     for variant in _expand_hardstop_variants(cmd):
-        if _SECRET_PRINT_CMD_RE.search(_blank_search_pattern_text(variant)):
-            for stmt in _split_shell_statements(variant):
-                if _NON_EXEC_PROSE_STMT_RE.match(stmt.strip()) and not _SUBSTITUTION_RE.search(stmt):
+        blanked = _blank_search_pattern_text(variant)
+        if _SECRET_PRINT_CMD_RE.search(blanked):
+            for stmt in _split_shell_statements(blanked):
+                if _stmt_is_prose(stmt):
                     continue
-                cleaned = re.sub(r'"[^"]*"|\'[^\']*\'', '""', stmt) if (_SEARCH_TOOL_STMT_RE.match(stmt) and not _SUBSTITUTION_RE.search(stmt)) else stmt
-                if _ENV_PRINT_NON_ITEM_RE.search(cleaned) or _stmt_has_secret_var_ref(cleaned):
+                if _ENV_PRINT_NON_ITEM_RE.search(stmt) or _stmt_has_secret_var_ref(stmt):
                     return True
-        for stmt in _split_shell_statements(variant):
-            if _SEARCH_TOOL_STMT_RE.match(stmt) and not _SUBSTITUTION_RE.search(stmt):
-                continue
+        for stmt in _split_shell_statements(blanked):
             if _BARE_ENV_DUMP_RE.match(stmt) or _inline_secret_env_leak(stmt):
                 return True
             ps_bare = _PS_BARE_SECRET_EXPR_RE.match(stmt)
@@ -1202,37 +1295,35 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
 
         variants = _expand_hardstop_variants(command) if command else [""]
         is_push_main = action == "push_main" or any(
-            not _stmt_is_search_or_prose(s) and not _stmt_is_git_push_dry_run(s) and bool(_PUSH_MAIN_RE.search(s))
+            not _stmt_is_prose(s) and not _stmt_is_git_push_dry_run(s) and bool(_PUSH_MAIN_RE.search(s))
             for v in variants
-            for s in _split_shell_statements(v)
+            for s in _split_shell_statements(_blank_search_pattern_text(v))
         )
         is_force_push = action == "force_push" or any(
-            not _stmt_is_search_or_prose(s) and not _stmt_is_git_push_dry_run(s) and bool(_FORCE_PUSH_RE.search(s))
+            not _stmt_is_prose(s) and not _stmt_is_git_push_dry_run(s) and bool(_FORCE_PUSH_RE.search(s))
             for v in variants
-            for s in _split_shell_statements(v)
+            for s in _split_shell_statements(_blank_search_pattern_text(v))
         )
         is_protected_delete = action == "protected_delete" or any(
-            not _stmt_is_search_or_prose(s)
+            not _stmt_is_prose(s)
             and not (_INLINE_LANG_EXEC_RE.match(s) and not _INLINE_RUNTIME_DELETE_RE.search(s))
             and bool(_DESTRUCTIVE_RE.search(s)) and bool(_PROTECTED_TARGET_RE.search(s))
             for v in variants
-            for s in _split_shell_statements(v)
+            for s in _split_shell_statements(_blank_search_pattern_text(v))
         )
         is_raw_secret_leak = any(
-            (("+" in v or "=" in v) and bool(re.search(r"\b(?:powershell|pwsh|python[\d.]*|py|node|deno|bun)\b|Write-Output|echo|printf|print\b|console\.log", v, re.I)) and bool(_RAW_SECRET_RE.search(_hs_fold_simple_concat(v))))
+            (("+" in blanked or "=" in blanked) and bool(re.search(r"\b(?:powershell|pwsh|python[\d.]*|py|node|deno|bun)\b|Write-Output|echo|printf|print\b|console\.log", blanked, re.I)) and bool(_RAW_SECRET_RE.search(_hs_fold_simple_concat(blanked))))
             or any(
-                not (_SEARCH_TOOL_STMT_RE.match(s) and not _SUBSTITUTION_RE.search(s))
-                and (
-                    bool(_RAW_SECRET_RE.search(s))
-                    or (
-                        ("+" in s or "=" in s)
-                        and bool(_SECRET_OUTPUT_VERB_RE.search(s) or re.search(r"\b(?:python[\d.]*|py|node|deno|bun|powershell|pwsh)\b", s, re.I))
-                        and bool(_RAW_SECRET_RE.search(_hs_fold_simple_concat(s)))
-                    )
+                bool(_RAW_SECRET_RE.search(s))
+                or (
+                    ("+" in s or "=" in s)
+                    and bool(_SECRET_OUTPUT_VERB_RE.search(s) or re.search(r"\b(?:python[\d.]*|py|node|deno|bun|powershell|pwsh)\b", s, re.I))
+                    and bool(_RAW_SECRET_RE.search(_hs_fold_simple_concat(s)))
                 )
-                for s in _split_shell_statements(v)
+                for s in _split_shell_statements(blanked)
             )
             for v in variants
+            for blanked in (_blank_search_pattern_text(v),)
         )
 
         if is_push_main:

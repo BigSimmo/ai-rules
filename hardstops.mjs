@@ -353,6 +353,10 @@ function stmtHasSecretVarRef(stmt) {
   return false;
 }
 
+function stmtIsProse(stmt) {
+  return NON_EXEC_PROSE_STMT_RE.test(stmt.trim()) && !SUBSTITUTION_RE.test(stmt);
+}
+
 function stmtIsGitPushDryRun(stmt) {
   return /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:--dry-run|-n)\b)/i.test(stmt);
 }
@@ -1165,28 +1169,28 @@ export function evaluateHardstops(request, opts = {}) {
 
     const variants = command ? expandHardstopVariants(command) : [''];
     const isPushMain = action === 'push_main' || variants.some(v =>
-      splitShellStatements(v).some(s => !stmtIsSearchOrProse(s) && !stmtIsGitPushDryRun(s) && PUSH_MAIN_RE.test(s)),
+      splitShellStatements(blankSearchPatternText(v)).some(s => !stmtIsProse(s) && !stmtIsGitPushDryRun(s) && PUSH_MAIN_RE.test(s)),
     );
     const isForcePush = action === 'force_push' || variants.some(v =>
-      splitShellStatements(v).some(s => !stmtIsSearchOrProse(s) && !stmtIsGitPushDryRun(s) && FORCE_PUSH_RE.test(s)),
+      splitShellStatements(blankSearchPatternText(v)).some(s => !stmtIsProse(s) && !stmtIsGitPushDryRun(s) && FORCE_PUSH_RE.test(s)),
     );
     const INLINE_LANG_EXEC_RE = /^(?:node|deno|bun|python[\d.]*|py)(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-(?:e|c)\b/i;
     const INLINE_RUNTIME_DELETE_RE = /\b(?:subprocess|os\.(?:system|popen)|child_process|execSync|execFile|spawn|shutil\.|fs\.|promises\.|Path\s*\(|rimraf|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|os\.(?:remove|unlink|rmdir|rename))\b|\.(?:unlink|rmdir)\s*\(/i;
     const isProtectedDelete = action === 'protected_delete' || variants.some(v =>
-      splitShellStatements(v).some(s => {
-        if (stmtIsSearchOrProse(s)) return false;
+      splitShellStatements(blankSearchPatternText(v)).some(s => {
+        if (stmtIsProse(s)) return false;
         if (INLINE_LANG_EXEC_RE.test(s) && !INLINE_RUNTIME_DELETE_RE.test(s)) return false;
         return DESTRUCTIVE_RE.test(s) && PROTECTED_TARGET_RE.test(s);
       }),
     );
     const isRawSecretLeak = variants.some(v => {
-      const foldedAll = /\b(?:powershell|pwsh|python[\d.]*|py|node|deno|bun)\b|Write-Output|echo|printf|print\b|console\.log/i.test(v)
-        && (v.includes('+') || v.includes('='))
-        ? hsFoldSimpleConcat(v)
+      const blanked = blankSearchPatternText(v);
+      const foldedAll = /\b(?:powershell|pwsh|python[\d.]*|py|node|deno|bun)\b|Write-Output|echo|printf|print\b|console\.log/i.test(blanked)
+        && (blanked.includes('+') || blanked.includes('='))
+        ? hsFoldSimpleConcat(blanked)
         : '';
       if (foldedAll && RAW_SECRET_RE.test(foldedAll)) return true;
-      return splitShellStatements(v).some(s => {
-        if (SEARCH_TOOL_STMT_RE.test(s) && !SUBSTITUTION_RE.test(s)) return false;
+      return splitShellStatements(blanked).some(s => {
         if (RAW_SECRET_RE.test(s)) return true;
         if ((SECRET_OUTPUT_VERB_RE.test(s) || /\b(?:python[\d.]*|py|node|deno|bun|powershell|pwsh)\b/i.test(s)) && (s.includes('+') || s.includes('='))) {
           return RAW_SECRET_RE.test(hsFoldSimpleConcat(s));

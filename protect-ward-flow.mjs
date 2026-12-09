@@ -1016,7 +1016,7 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
   }
   const envelopeDeny = executionEnvelopeDecision(payload);
   if (envelopeDeny) return envelopeDeny;
-  if (!raw.includes('\\u') && !raw.includes('\\U') && !raw.includes('^') && !raw.includes('`') && !/['"]\s*\+\s*['"]/.test(raw) && !/powershell|pwsh/i.test(raw) && !DESTRUCTIVE_STEM.test(raw)) return null;
+  if (!raw.includes('\\u') && !raw.includes('\\U') && !raw.includes('^') && !raw.includes('`') && !raw.includes('""') && !raw.includes("''") && !/(?:^|[\s;|&("'])[A-Za-z0-9_.-]+\\[A-Za-z0-9_.-]/i.test(raw) && !/['"]\s*\+\s*['"]/.test(raw) && !/powershell|pwsh/i.test(raw) && !DESTRUCTIVE_STEM.test(raw)) return null;
   const rawToolName = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_name ?? payload.toolName) : undefined;
   const rawToolInput = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_input ?? payload.toolInput) : undefined;
   const parsed = present(rawToolName) && rawToolName !== '';
@@ -1673,12 +1673,13 @@ export function guardShellDecision(command, shell, cwd) {
         return ' ';
       },
     );
-    const unquoted = cleaned.replace(/"(?:\\.|[^"])*"|'(?:[^']*)'/g, ' ');
     const segs = segments(cleaned, shell).map(programOf).filter(Boolean);
-    const isReadonlyInspectStmt = redirects.length === 0 && !/[>]/.test(unquoted) && !/\$\(|`/.test(cleaned) && segs.length > 0 && segs.every(s =>
-      (['rg', 'grep', 'egrep', 'fgrep', 'ag', 'findstr', 'select-string', 'sls'].includes(s.program) && !s.args.includes('-exec'))
-      || (s.program === 'git' && /^(?:log|show|diff|grep|status|blame)$/i.test(s.args.find(a => !a.startsWith('-')) || ''))
-    );
+    const isReadonlyInspectStmt = redirects.length === 0 && !/[>]/.test(cleaned) && !/\$\(|`/.test(cleaned)
+      && !/(?:^|\s)--(?:pre|output)(?:=|\s|$)|\bGIT_EXTERNAL_DIFF\b/i.test(cleaned)
+      && segs.length > 0 && segs.every(s =>
+        (['rg', 'grep', 'egrep', 'fgrep', 'ag', 'findstr', 'select-string', 'sls'].includes(s.program) && !s.args.some(a => /^-exec(?:dir)?$|^--(?:pre|pre-glob)(?:=|$)/i.test(a)))
+        || (s.program === 'git' && /^(?:log|show|diff|grep|status|blame)$/i.test(s.args.find(a => !a.startsWith('-')) || '') && !s.args.some(a => /^-(?:c|-config-env|-output)$/i.test(a) || a.startsWith('--output=')))
+      );
     for (const tokens of segments(cleaned, shell)) {
       const at = programOf(tokens);
       if (!at) continue;
@@ -1716,21 +1717,22 @@ export function guardShellDecision(command, shell, cwd) {
     ]) {
       if (GUARD_NAMES.test(` ${t}`)) return t;
       if (GLOBAL_RULES_NAME.test(` ${t}`)) {
+        const denyGlobal = abs => {
+          if (!abs || isGuardPath(abs) || !isWorktreeGlobalRules(abs)) return abs || t;
+          const real = realPathFor(abs);
+          if (real && real !== abs && (isGuardPath(real) || GUARD_NAMES.test(` ${real}`) || !isWorktreeGlobalRules(real))) return real;
+          return null;
+        };
         const embedded = (t.match(EMBEDDED_PATH) ?? []).filter(p => GLOBAL_RULES_NAME.test(` ${p}`));
         if (embedded.length) {
-          for (const p of embedded) {
-            const abs = absolutePath(p, targetCwd);
-            if (!abs || isGuardPath(abs) || !isWorktreeGlobalRules(abs)) return abs || p;
-          }
+          for (const p of embedded) { const bad = denyGlobal(absolutePath(p, targetCwd)); if (bad) return bad; }
           continue;
         }
         if (/[\\/]/.test(t) && !/[()'"]/.test(t)) {
-          const abs = absolutePath(t, targetCwd);
-          if (!abs || isGuardPath(abs) || !isWorktreeGlobalRules(abs)) return abs || t;
+          const bad = denyGlobal(absolutePath(t, targetCwd)); if (bad) return bad;
           continue;
         }
-        const abs = absolutePath('global-rules.md', targetCwd);
-        if (!abs || isGuardPath(abs) || !isWorktreeGlobalRules(abs)) return abs || t;
+        const bad = denyGlobal(absolutePath('global-rules.md', targetCwd)); if (bad) return bad;
         continue;
       }
       if (!/[\\/.]/.test(t)) continue;
