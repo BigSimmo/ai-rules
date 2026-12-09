@@ -5,6 +5,9 @@
 #   changed, covered by a live claim -> one amber alert; nothing restored; Josh accepts or the claim expires
 #   changed, no claim                -> copy the changed file to quarantine, restore the last-good copy (OnChange
 #                                       = restore) or leave it (OnChange = alert), and send one red alert
+# 9 Dec 2026 (Josh): a claim file is no longer needed. Alert-only entries (OnChange = alert, the mode set in the local
+# guards.json) raise their alert but are never counted as hard problems (so the run exits 0 for them), and nothing is
+# ever restored for them. Entries explicitly set to OnChange = restore keep restoring and keep counting as problems.
 # NoCopy = true: the file holds plain-text secrets, so no copy is kept here; alert only until stage 1.8.
 # It also alerts when the file count under Backups drops.
 # Claims: <Root>\..\claims\*.json  { "agent": "...", "task": "...", "paths": ["C:\\..."], "expires": "2026-11-22T20:00:00" }
@@ -388,6 +391,7 @@ if ($PauseHours -ge 0) {
 } else {
 
 $problems = New-Object System.Collections.Generic.List[string]
+$softChanges = 0
 $amberNew = New-Object System.Collections.Generic.List[object]
 $paused = $false
 if ($state.ContainsKey('pausedUntil') -and $state['pausedUntil']) { try { $paused = ([datetime]$state['pausedUntil']) -gt (Get-Date) } catch { $paused = $false } }
@@ -428,7 +432,7 @@ foreach ($g in $guards) {
   # G12: Self-declared claims in claims/ apply ONLY to alert-only entries, never exempting restore guards.
   $claim = if ($g.OnChange -eq 'alert') { Get-LiveClaim $path } else { $null }
   if ($claim) {
-    $problems.Add("claimed change (amber): $path by $($claim.agent)")
+    if ($g.OnChange -ne 'alert') { $problems.Add("claimed change (amber): $path by $($claim.agent)") } else { $softChanges++ }
     if ($state['alerted'][$path] -ne "amber:$seen") {
       # Collected and sent as ONE message after the loop (lane J, 22 Nov 2026: one alert per run, not per file).
       # The "already alerted" mark is written after the message is sent (below), never before.
@@ -436,7 +440,7 @@ foreach ($g in $guards) {
     }
     continue
   }
-  if ($paused -or $ReportOnly) { $problems.Add("unclaimed change: $path"); continue }
+  if ($paused -or $ReportOnly) { if ($g.OnChange -ne 'alert') { $problems.Add("unclaimed change: $path") } else { $softChanges++ }; continue }
   $did = 'Left in place (alert only).'
   if (-not $missing -and -not $g.NoCopy) {
     if ($g.OnChange -eq 'alert' -and $now.File -match '^[A-Fa-f0-9]{64}$') {
@@ -467,7 +471,7 @@ foreach ($g in $guards) {
       else { $did = 'RESTORE FAILED; the file still differs.' }
     }
   }
-  $problems.Add("unclaimed change: $path ($did)")
+  if ($g.OnChange -ne 'alert') { $problems.Add("unclaimed change: $path ($did)") } else { $softChanges++ }
   if ($state['alerted'][$path] -ne "red:$seen") {
     $cooldown = if ($g.OnChange -eq 'alert') { 24 } else { 6 }
     $sent = Send-TripAlert 'RED' "$leaf changed with no claim ($(if ($missing) { 'file missing' } else { 'guard part differs' }))." $did 'Reply to Claude Code or Hermes to accept or investigate.' -Key "$path|$seen" -CooldownHours $cooldown
@@ -487,7 +491,7 @@ foreach ($g in $guards) {
 if (Test-Path -LiteralPath $claimsDir) {
   foreach ($f in (Get-ChildItem -LiteralPath $claimsDir -Filter *.json -File)) {
     try { $c = Read-JsonFile $f.FullName $null; if ($null -eq $c -or -not $c.agent -or -not $c.task -or -not $c.expires) { throw 'incomplete' }; [void][datetime]$c.expires }
-    catch { $problems.Add("claim file unreadable or incomplete (fix its JSON: paths with \\ or /): $($f.Name)") }
+    catch { Write-TripLog "claim file unreadable or incomplete (claims are optional since 9 Dec 2026): $($f.Name)" }
   }
 }
 
@@ -507,7 +511,8 @@ $count = $null
 
 if (-not $ReportOnly) {
   $state['lastRun'] = (Get-Date).ToString('s'); $state['lastProblems'] = @($problems)
-  if ($problems.Count -eq 0) { $state['alertFingerprints'] = @{} }
+  # Alert-only changes are not problems but still hold their alert fingerprints, so cooldowns survive (review, 9 Dec 2026).
+  if ($problems.Count -eq 0 -and $softChanges -eq 0) { $state['alertFingerprints'] = @{} }
   # Merge, never overwrite: an -Accept made while this run was working stays in force.
   $onDisk = ConvertTo-Table (Read-JsonFile $baseFile $null)
   foreach ($k in $refreshes.Keys) {
