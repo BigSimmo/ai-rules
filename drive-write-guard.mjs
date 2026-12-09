@@ -181,12 +181,17 @@ function normalizeSlashPath(raw, cwd = null) {
   p = p.replace(/^\/+[?.]\/+(?:UNC\/+)?/i, m => (/UNC\/+$/i.test(m) ? '//' : ''));
   const mount = /^\/(?:mnt\/)?([a-zA-Z])(?:\/|$)(.*)$/.exec(p);
   if (mount) p = `${mount[1].toUpperCase()}:/${mount[2]}`;
-  if (/^[A-Za-z]:\//.test(p) || p.startsWith('//')) return p;
+  if (/^[A-Za-z]:\//.test(p) || p.startsWith('//') || p.startsWith('/')) return p;
   if (cwd) {
     if (cwd === '__ONEDRIVE__') return `C:/OneDrive/${p.replace(/^\.\//, '')}`;
     const normCwd = normalizeSlashPath(cwd, null);
-    if (normCwd && (/^[A-Za-z]:\//.test(normCwd) || normCwd.startsWith('//'))) {
-      return path.win32.resolve(normCwd, p).replaceAll('\\', '/');
+    if (normCwd) {
+      if (/^[A-Za-z]:\//.test(normCwd) || normCwd.startsWith('//')) {
+        return path.win32.resolve(normCwd, p).replaceAll('\\', '/');
+      }
+      if (normCwd.startsWith('/')) {
+        return path.posix.resolve(normCwd, p);
+      }
     }
   }
   return p;
@@ -609,8 +614,12 @@ function checkDriveCliSegment(program, args, segmentText, state) {
     else if ((low === '--account' || low === '-a') && args[i + 1]) accountFlag = stripQuotes(args[i + 1]).trim();
   }
 
-  const commandAccount = state.segmentAgyAccount || state.cmdAgyAccount || accountFlag || '';
-  const effectiveAccount = (commandAccount || state.envAgyAccount || '').toLowerCase();
+  const hasInlineOverride = state.segmentAgyAccount !== null;
+  const hasCmdOverride = state.cmdAgyAccount !== null;
+  const commandAccount = hasInlineOverride
+    ? state.segmentAgyAccount
+    : (accountFlag !== null ? accountFlag : (hasCmdOverride ? state.cmdAgyAccount : null));
+  const effectiveAccount = (commandAccount !== null ? commandAccount : (state.envAgyAccount || '')).trim().toLowerCase();
 
   if (effectiveAccount === 'examinedlearning@gmail.com') {
     const hasApprovedColabTarget = segmentText.includes(APPROVED_30TB_COLAB_FOLDER_ID)
@@ -622,7 +631,7 @@ function checkDriveCliSegment(program, args, segmentText, state) {
     );
   }
 
-  if ((program === 'gdocs' || program === 'gsheets' || program === 'gslides') && !commandAccount) {
+  if ((program === 'gdocs' || program === 'gsheets' || program === 'gslides') && !effectiveAccount) {
     return examinedLearningDeny(
       `direct mutating ${program} (${mutatingVerb}) without AGY_ACCOUNT= or gws-stoicable defaults to examinedlearning@gmail.com`,
       EXAMINEDLEARNING_GUIDANCE,
@@ -711,7 +720,8 @@ function checkShellText(command, shell, initialCwd, envAgyAccount, depth = 0) {
   for (const seg of splitShellStatements(expanded, shell)) {
     const assigned = parseAgyAssignment(seg);
     if (assigned !== null) {
-      state.cmdAgyAccount = assigned || null;
+      state.cmdAgyAccount = assigned;
+      if (!assigned) state.envAgyAccount = '';
       continue;
     }
 

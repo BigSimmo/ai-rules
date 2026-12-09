@@ -936,6 +936,7 @@ try {
       ['antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'gdocs create --title "bad"' } }, 2, o => o.decision === 'deny'],
       ['hermes', { tool_name: 'write_file', args: { path: 'C:\\Users\\joshs\\OneDrive\\bad.md', content: 'x' } }, 2, o => o.action === 'block'],
       ['hermes', { tool_name: 'terminal', args: { command: 'AGY_ACCOUNT=examinedlearning@gmail.com gdrive upload notes.txt --parent 123' } }, 2, o => o.action === 'block'],
+      ['hermes', { tool_name: 'terminal', args: { command: 'echo hi > leak.txt' }, cwd: '/home/josh/OneDrive' }, 2, o => o.action === 'block'],
       ['grok', { hook_event_name: 'PreToolUse', toolName: 'write', toolInput: { path: 'C:\\Users\\joshs\\OneDrive - Personal\\bad.md' } }, 2, o => o.decision === 'deny'],
       ['grok', { hook_event_name: 'PreToolUse', toolName: 'run_terminal_command', toolInput: { command: 'gsheets append 123 A1' } }, 2, o => o.decision === 'deny'],
       ['gemini', { hook_event_name: 'BeforeTool', tool_name: 'mcp_composio_ONE_DRIVE_DELETE_ITEM', tool_input: { item_id: '1' } }, 2, o => o.decision === 'deny'],
@@ -945,7 +946,7 @@ try {
       ['openclaw', { tool_name: 'mcp__composio__COMPOSIO_EXECUTE_TOOL', tool_input: { tool_slug: 'ONEDRIVE_CREATE_FOLDER', name: 'x' } }, 2, o => o.action === 'block'],
     ];
     for (const [host, payload, wantStatus, checkOut] of driveGuardBlocks) {
-      r = run(host, payload);
+      r = run(host, payload, { AGY_ACCOUNT: '' });
       assert.equal(r.status, wantStatus, `${host} drive-write-guard block status mismatch: ${r.stdout} ${r.stderr}`);
       const parsed = JSON.parse(r.stdout);
       assert.ok(checkOut(parsed), `${host} drive-write-guard block output mismatch: ${r.stdout}`);
@@ -963,10 +964,12 @@ try {
       ['copilot', { toolName: 'Bash', toolArgs: { command: 'gdocs create --title "x" -DryRun' } }, ''],
     ];
     for (const [host, payload, wantOut] of driveGuardAllows) {
-      r = run(host, payload);
+      r = run(host, payload, { AGY_ACCOUNT: '' });
       assert.equal(r.status, 0, `${host} drive-write-guard allow status mismatch: ${r.stdout} ${r.stderr}`);
       assert.equal(r.stdout.trim(), wantOut, `${host} drive-write-guard allow output mismatch`);
     }
+    r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'gdocs create --title safe' } }, { AGY_ACCOUNT: 'josh@stoicable.com' });
+    assert.equal(r.status, 0, `inherited AGY_ACCOUNT=josh@stoicable.com must allow gdocs: ${r.stdout} ${r.stderr}`);
   }
 
   const log = readFileSync(logPath, 'utf8');

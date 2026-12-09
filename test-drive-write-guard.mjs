@@ -21,6 +21,8 @@ test('isOneDrivePath matches OneDrive path segments and avoids unrelated filenam
     assert.equal(isOneDrivePath(p), true, `expected OneDrive match: ${p}`);
   }
   assert.equal(isOneDrivePath('notes.txt', 'C:\\Users\\joshs\\OneDrive\\Sub'), true);
+  assert.equal(isOneDrivePath('leak.txt', '/home/josh/OneDrive'), true);
+  assert.equal(isOneDrivePath('ok.txt', '/home/josh/repo'), false);
   for (const p of [
     'G:\\My Drive\\AI-Agent-Storage\\Agent-Artifacts\\onedrive-audit.md',
     'D:\\Repos\\ai-rules\\drive-write-guard.mjs',
@@ -122,6 +124,12 @@ test('Rule 1b: shell OneDrive writes blocked while read-only inspection and appr
     assert.equal(res?.decision, 'deny', `expected deny for call_mcp_tool Arguments.command: ${JSON.stringify(mcpShellPayload)}`);
   }
   assert.equal(check({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'Windows-MCP', ToolName: 'PowerShell', Arguments: { command: 'Get-ChildItem C:\\Users\\joshs\\OneDrive' } } } }), null);
+
+  // POSIX cwd relative redirect into OneDrive
+  const posixRedirect = check({ tool_name: 'Bash', tool_input: { command: 'echo hi > leak.txt' }, cwd: '/home/josh/OneDrive' });
+  assert.equal(posixRedirect?.decision, 'deny');
+  assert.equal(posixRedirect?.category, 'onedrive_write');
+  assert.equal(check({ tool_name: 'Bash', tool_input: { command: 'echo hi > ok.txt' }, cwd: '/home/josh/repo' }), null);
 });
 
 test('Rule 1c: Composio MCP and CLI OneDrive mutating actions blocked; GET/LIST/SEARCH allowed', () => {
@@ -253,4 +261,10 @@ test('Rule 2: examinedlearning@gmail.com Drive/Docs/Sheets/Slides write protecti
   ]) {
     assert.equal(check({ tool_name: 'Bash', tool_input: { command: cmd } }), null, `expected allow: ${cmd}`);
   }
+
+  // Inherited AGY_ACCOUNT from process/session env is honored
+  assert.equal(check({ tool_name: 'Bash', tool_input: { command: 'gdocs create --title safe' } }, { ...cleanEnv, AGY_ACCOUNT: 'josh@stoicable.com' }), null);
+  assert.equal(check({ tool_name: 'Bash', tool_input: { command: 'gsheets append 123 A1' } }, { ...cleanEnv, AGY_ACCOUNT: 'account-2' }), null);
+  assert.equal(check({ tool_name: 'Bash', tool_input: { command: 'gdocs create --title bad' } }, { ...cleanEnv, AGY_ACCOUNT: 'examinedlearning@gmail.com' })?.decision, 'deny');
+  assert.equal(check({ tool_name: 'Bash', tool_input: { command: 'unset AGY_ACCOUNT; gdocs create --title bad' } }, { ...cleanEnv, AGY_ACCOUNT: 'josh@stoicable.com' })?.decision, 'deny');
 });
