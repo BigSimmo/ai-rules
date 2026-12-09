@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import test from 'node:test';
 import { checkDriveWriteGuard, isOneDrivePath } from './drive-write-guard.mjs';
 
@@ -31,6 +32,26 @@ test('isOneDrivePath matches OneDrive path segments and avoids unrelated filenam
   ]) {
     assert.equal(isOneDrivePath(p), false, `unexpected OneDrive match: ${p}`);
   }
+});
+
+test('single-rooted paths use the Windows cwd root, not its working directory', (t) => {
+  const winResolve = path.win32.resolve;
+  // Observe qualification, but stop canonicalization before any filesystem lookup.
+  const resolve = t.mock.method(path.win32, 'resolve', (...args) => args.length === 1 ? '' : winResolve(...args));
+  for (const [target, cwd, expected] of [
+    ['\\fixtures\\sample.txt', 'X:/workspace/subdir', 'X:/fixtures/sample.txt'],
+    ['/fixtures/sample.txt', '//fixture-host/share/workspace', '//fixture-host/share/fixtures/sample.txt'],
+  ]) {
+    resolve.mock.resetCalls();
+    assert.equal(isOneDrivePath(target, cwd), false);
+    assert.equal(resolve.mock.calls[0]?.result.replaceAll('\\', '/'), expected);
+    if (expected.startsWith('X:/')) {
+      assert.deepEqual(resolve.mock.calls[1]?.arguments, [expected], 'qualified path reaches canonicalization');
+    }
+  }
+  resolve.mock.resetCalls();
+  assert.equal(isOneDrivePath('/fixtures/sample.txt', '/home/fixture/workspace'), false);
+  assert.equal(resolve.mock.callCount(), 0);
 });
 
 test('Rule 1a: file write/edit/patch tools targeting OneDrive are blocked across dialects', () => {
@@ -267,4 +288,16 @@ test('Rule 2: examinedlearning@gmail.com Drive/Docs/Sheets/Slides write protecti
   assert.equal(check({ tool_name: 'Bash', tool_input: { command: 'gsheets append 123 A1' } }, { ...cleanEnv, AGY_ACCOUNT: 'account-2' }), null);
   assert.equal(check({ tool_name: 'Bash', tool_input: { command: 'gdocs create --title bad' } }, { ...cleanEnv, AGY_ACCOUNT: 'examinedlearning@gmail.com' })?.decision, 'deny');
   assert.equal(check({ tool_name: 'Bash', tool_input: { command: 'unset AGY_ACCOUNT; gdocs create --title bad' } }, { ...cleanEnv, AGY_ACCOUNT: 'josh@stoicable.com' })?.decision, 'deny');
+});
+
+test('nested guard decisions distinguish an empty account from an inherited account', () => {
+  // Classify fixture strings only; both cases must be denied, and nothing runs.
+  const env = { AGY_ACCOUNT: 'examinedlearning@gmail.com' };
+  const nested = 'bash -c "gdocs create --title fixture"';
+  const inherited = check(nested, env);
+  const cleared = check(`AGY_ACCOUNT='' ${nested}`, env);
+  assert.equal(inherited?.decision, 'deny');
+  assert.equal(cleared?.decision, 'deny');
+  assert.match(inherited.reason, /with AGY_ACCOUNT=examinedlearning@gmail.com/);
+  assert.match(cleared.reason, /without AGY_ACCOUNT=/);
 });

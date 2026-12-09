@@ -181,15 +181,16 @@ function normalizeSlashPath(raw, cwd = null) {
   p = p.replace(/^\/+[?.]\/+(?:UNC\/+)?/i, m => (/UNC\/+$/i.test(m) ? '//' : ''));
   const mount = /^\/(?:mnt\/)?([a-zA-Z])(?:\/|$)(.*)$/.exec(p);
   if (mount) p = `${mount[1].toUpperCase()}:/${mount[2]}`;
-  if (/^[A-Za-z]:\//.test(p) || p.startsWith('//') || p.startsWith('/')) return p;
+  if (/^[A-Za-z]:\//.test(p) || p.startsWith('//')) return p;
   if (cwd) {
-    if (cwd === '__ONEDRIVE__') return `C:/OneDrive/${p.replace(/^\.\//, '')}`;
+    if (cwd === '__ONEDRIVE__') return p.startsWith('/') ? p : `C:/OneDrive/${p.replace(/^\.\//, '')}`;
     const normCwd = normalizeSlashPath(cwd, null);
     if (normCwd) {
+      // A single leading slash inherits the drive or share in Windows.
       if (/^[A-Za-z]:\//.test(normCwd) || normCwd.startsWith('//')) {
         return path.win32.resolve(normCwd, p).replaceAll('\\', '/');
       }
-      if (normCwd.startsWith('/')) {
+      if (normCwd.startsWith('/') && !p.startsWith('/')) {
         return path.posix.resolve(normCwd, p);
       }
     }
@@ -589,6 +590,10 @@ function extractDriveSubcommands(args) {
   return positionals;
 }
 
+function selectAgyAccount(state, accountFlag = null) {
+  return state.segmentAgyAccount ?? accountFlag ?? state.cmdAgyAccount ?? state.envAgyAccount;
+}
+
 function checkDriveCliSegment(program, args, segmentText, state) {
   const hasBypassFlag = args.some(a => {
     const low = stripQuotes(a).toLowerCase();
@@ -614,12 +619,7 @@ function checkDriveCliSegment(program, args, segmentText, state) {
     else if ((low === '--account' || low === '-a') && args[i + 1]) accountFlag = stripQuotes(args[i + 1]).trim();
   }
 
-  const hasInlineOverride = state.segmentAgyAccount !== null;
-  const hasCmdOverride = state.cmdAgyAccount !== null;
-  const commandAccount = hasInlineOverride
-    ? state.segmentAgyAccount
-    : (accountFlag !== null ? accountFlag : (hasCmdOverride ? state.cmdAgyAccount : null));
-  const effectiveAccount = (commandAccount !== null ? commandAccount : (state.envAgyAccount || '')).trim().toLowerCase();
+  const effectiveAccount = (selectAgyAccount(state, accountFlag) ?? '').trim().toLowerCase();
 
   if (effectiveAccount === 'examinedlearning@gmail.com') {
     const hasApprovedColabTarget = segmentText.includes(APPROVED_30TB_COLAB_FOLDER_ID)
@@ -713,7 +713,7 @@ function checkShellText(command, shell, initialCwd, envAgyAccount, depth = 0) {
   const state = {
     cwd: initialCwd,
     cmdAgyAccount: null,
-    envAgyAccount: envAgyAccount || null,
+    envAgyAccount,
     segmentAgyAccount: null,
   };
 
@@ -721,7 +721,6 @@ function checkShellText(command, shell, initialCwd, envAgyAccount, depth = 0) {
     const assigned = parseAgyAssignment(seg);
     if (assigned !== null) {
       state.cmdAgyAccount = assigned;
-      if (!assigned) state.envAgyAccount = '';
       continue;
     }
 
@@ -799,7 +798,7 @@ function checkShellText(command, shell, initialCwd, envAgyAccount, depth = 0) {
         if (!a.startsWith('-')) spTokens.push(a);
       }
       if (spTokens.length) {
-        const hit = checkShellText(spTokens.join(' '), 'powershell', state.cwd, state.segmentAgyAccount || state.cmdAgyAccount || state.envAgyAccount, depth + 1);
+        const hit = checkShellText(spTokens.join(' '), 'powershell', state.cwd, selectAgyAccount(state), depth + 1);
         if (hit) return hit;
       }
       continue;
@@ -807,14 +806,14 @@ function checkShellText(command, shell, initialCwd, envAgyAccount, depth = 0) {
 
     if (SHELL_PROGS.has(program)) {
       if (program === 'iex' || program === 'invoke-expression') {
-        const hit = checkShellText(args.join(' '), 'powershell', state.cwd, state.segmentAgyAccount || state.cmdAgyAccount || state.envAgyAccount, depth + 1);
+        const hit = checkShellText(args.join(' '), 'powershell', state.cwd, selectAgyAccount(state), depth + 1);
         if (hit) return hit;
         continue;
       }
       const cIdx = args.findIndex(a => /^-(?:c|command)$/i.test(a) || /^\/[ck]$/i.test(a));
       if (cIdx >= 0) {
         const subShell = (program === 'powershell' || program === 'pwsh') ? 'powershell' : 'bash';
-        const hit = checkShellText(args.slice(cIdx + 1).join(' '), subShell, state.cwd, state.segmentAgyAccount || state.cmdAgyAccount || state.envAgyAccount, depth + 1);
+        const hit = checkShellText(args.slice(cIdx + 1).join(' '), subShell, state.cwd, selectAgyAccount(state), depth + 1);
         if (hit) return hit;
         continue;
       }
@@ -823,7 +822,7 @@ function checkShellText(command, shell, initialCwd, envAgyAccount, depth = 0) {
     if (INTERPRETER_PROGS.has(program)) {
       const cIdx = args.findIndex(a => /^-(?:c|e|-eval)$/i.test(a));
       if (cIdx >= 0) {
-        const hit = checkInlineCode(args.slice(cIdx + 1).join(' '), state.cwd, state.segmentAgyAccount || state.cmdAgyAccount || state.envAgyAccount);
+        const hit = checkInlineCode(args.slice(cIdx + 1).join(' '), state.cwd, selectAgyAccount(state));
         if (hit) return hit;
         continue;
       }
@@ -953,9 +952,8 @@ function checkShellText(command, shell, initialCwd, envAgyAccount, depth = 0) {
   return null;
 }
 
-function checkShellCommand(command, cwd, env = process.env) {
+function checkShellCommand(command, cwd, envAgyAccount) {
   if (typeof command !== 'string' || !command.trim()) return null;
-  const envAgy = typeof env?.AGY_ACCOUNT === 'string' ? env.AGY_ACCOUNT.trim() : '';
 
   const deobfPs = deobfuscateShell(command, 'powershell');
   const deobfBash = deobfuscateShell(command, 'bash');
@@ -970,7 +968,7 @@ function checkShellCommand(command, cwd, env = process.env) {
   for (const dec of encoded.decoded) variants.push([dec, 'powershell']);
 
   for (const [variant, shell] of variants) {
-    const hit = checkShellText(variant, shell, cwd, envAgy, 0);
+    const hit = checkShellText(variant, shell, cwd, envAgyAccount);
     if (hit) return hit;
   }
   return null;
@@ -1008,13 +1006,14 @@ export function checkDriveWriteGuard(rawOrPayload, { env = process.env } = {}) {
   const mcpHit = checkMcpOneDrive(ctx);
   if (mcpHit) return mcpHit;
 
+  const envAgyAccount = typeof env?.AGY_ACCOUNT === 'string' ? env.AGY_ACCOUNT.trim() : null;
   if (ctx.command) {
-    const shellHit = checkShellCommand(ctx.command, ctx.cwd, env);
+    const shellHit = checkShellCommand(ctx.command, ctx.cwd, envAgyAccount);
     if (shellHit) return shellHit;
   }
 
   for (const code of collectCodeArgs(ctx.input)) {
-    const codeHit = checkInlineCode(code, ctx.cwd, typeof env?.AGY_ACCOUNT === 'string' ? env.AGY_ACCOUNT.trim() : '');
+    const codeHit = checkInlineCode(code, ctx.cwd, envAgyAccount);
     if (codeHit) return codeHit;
   }
 
