@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "8e9286e16394fdcb0fde53e1484c7a7e1ededa29405434595de0f284c830ecfb",
-    "core_sha256": "396272ad897d9669059f99fe22a2bf508179d6da03ea6b55a31305c831ec7c7f",
+    "sha256": "a6f2bba74bde7d08c6d71ec185ef6dfae2efd76be7d63e61c25f4560f2344faa",
+    "core_sha256": "efa7ca0083b1ed9ae64432ab9593a9a3f7b7d1b7c8f01eb586fcb510121cfcc1",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "f61dfe7c82c04623ff839a72456a579b23f92d5315bc50535fdb5d8a0ff3ed43",
+    "detail_sha256": "7bd6751356e5da7c90c3abeb61022a478397858f99fbb39d7593f72d891cc553",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -305,15 +305,15 @@
   "tracked_files": [
     {
       "path": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
-      "sha256": "8e9286e16394fdcb0fde53e1484c7a7e1ededa29405434595de0f284c830ecfb"
+      "sha256": "a6f2bba74bde7d08c6d71ec185ef6dfae2efd76be7d63e61c25f4560f2344faa"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\core.md",
-      "sha256": "396272ad897d9669059f99fe22a2bf508179d6da03ea6b55a31305c831ec7c7f"
+      "sha256": "efa7ca0083b1ed9ae64432ab9593a9a3f7b7d1b7c8f01eb586fcb510121cfcc1"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\working-rules.md",
-      "sha256": "f61dfe7c82c04623ff839a72456a579b23f92d5315bc50535fdb5d8a0ff3ed43"
+      "sha256": "7bd6751356e5da7c90c3abeb61022a478397858f99fbb39d7593f72d891cc553"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\README.md",
@@ -1160,8 +1160,8 @@
     "output": "public/shared-working-rules.md",
     "approved_public_sha256": "9842b3f3ad25c9958bc3020279bafbb21bd6529b3fb782daf587605b4a541d5d",
     "reviewed_private_sections_sha256": {
-      "core": "3fd9881f06ff9fffa4968dc559efc5789094eeddbfb6ef0d135440057e242e6d",
-      "detail": "9e2c7c4d3eea3af29bb75df7d71a8cc3c7ae65d53b4ed31e17ae3160c0debc71"
+      "core": "efa7ca0083b1ed9ae64432ab9593a9a3f7b7d1b7c8f01eb586fcb510121cfcc1",
+      "detail": "7bd6751356e5da7c90c3abeb61022a478397858f99fbb39d7593f72d891cc553"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1478,14 +1478,14 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-09T04:13:56Z",
-    "reviewed": "PR 236: remove agentvault service-mode fill for Agent Browser Logins (not injectable); reviewed by Claude Code and Codex connector",
+    "utc": "2026-12-09T07:05:07Z",
+    "reviewed": "PR #236: independent review of staged tree 221dfe7050d3f46cb4b7ea54000f72ca4cebc1fb confirmed private browser detail only, existing restrictions retained, both public outputs unchanged.",
     "recorded_changes": [
-      "source_master.sha256: 8631fafa3def -> 8e9286e16394",
-      "source_master.detail_sha256: 185ce65540d8 -> f61dfe7c82c0",
-      "C:\\Users\\joshs\\ai-rules\\global-rules.md: 8631fafa3def -> 8e9286e16394",
-      "C:\\Users\\joshs\\ai-rules\\working-rules.md: 185ce65540d8 -> f61dfe7c82c0",
-      "public_projection.reviewed_private_sections: {'core': '39 -> {'core': '3f"
+      "source_master.sha256: ad720ebd5c34 -> a6f2bba74bde",
+      "source_master.detail_sha256: e34c87654c82 -> 7bd6751356e5",
+      "C:\\Users\\joshs\\ai-rules\\global-rules.md: ad720ebd5c34 -> a6f2bba74bde",
+      "C:\\Users\\joshs\\ai-rules\\working-rules.md: e34c87654c82 -> 7bd6751356e5",
+      "public_projection.reviewed_private_sections: {'core': 'ef -> {'core': 'ef"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },
