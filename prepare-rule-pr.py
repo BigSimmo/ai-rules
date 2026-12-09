@@ -5,7 +5,7 @@ Runs in sequence (without touching live installed home directories unless --sand
   1. check-rules-approval.py guard-file check (fails closed on Lane-2 guard changes unless --allow-guard-check)
   2. sync.sh --local [--check] (plus sync_delivery.py --scope all --sandbox-home when --sandbox-home is set)
   3. check-root-budget.py
-  4. refresh-manifest.py --write --reviewed ... (dry-run only when --check-only)
+  4. refresh-manifest.py --write --reviewed ... (--check when --check-only)
   5. generate-public-rules.py --check
   6. rule_ledger.py check (or append + check when --ledger-id is passed)
   7. test-rules-approval.py + test-sync-delivery.py
@@ -84,22 +84,26 @@ def discover_changed_files(repo_root: Path, base_ref: str = "origin/main") -> li
     """Collect changed files from base_ref...HEAD and working tree status in repo_root."""
     probe = run_step("git-check", ["git", "rev-parse", "--is-inside-work-tree"], cwd=repo_root, timeout=15)
     if probe["returncode"] != 0 or probe["stdout"].strip().lower() != "true":
-        return []
+        raise ValueError("change discovery requires a Git working tree")
 
     changed: set[str] = set()
-    ref_check = run_step("git-base", ["git", "rev-parse", "--verify", base_ref], cwd=repo_root, timeout=15)
-    if ref_check["returncode"] == 0:
-        diff_proc = subprocess.run(
-            ["git", "-c", "core.quotePath=false", "diff", "-z", "--no-renames", "--name-only", f"{base_ref}...HEAD"],
-            cwd=str(repo_root),
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=30,
-        )
-        if diff_proc.returncode == 0:
-            for item in diff_proc.stdout.split(b"\0"):
-                if item:
-                    changed.add(_norm_rel(item.decode("utf-8", "replace")))
+    ref_check = run_step("git-base", ["git", "rev-parse", "--verify", "--end-of-options", base_ref], cwd=repo_root, timeout=15)
+    if ref_check["returncode"] != 0:
+        raise ValueError(f"cannot resolve comparison base {base_ref!r}; provide an available --base-ref")
+    base_oid = ref_check["stdout"].strip()
+    diff_proc = subprocess.run(
+        ["git", "-c", "core.quotePath=false", "diff", "-z", "--no-renames", "--name-only", f"{base_oid}...HEAD", "--"],
+        cwd=str(repo_root),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=30,
+    )
+    if diff_proc.returncode != 0:
+        detail = diff_proc.stderr.decode("utf-8", "replace").strip()
+        raise ValueError(f"comparison diff for {base_ref!r} failed: {detail}")
+    for item in diff_proc.stdout.split(b"\0"):
+        if item:
+            changed.add(_norm_rel(item.decode("utf-8", "replace")))
 
     status_proc = subprocess.run(
         ["git", "-c", "core.quotePath=false", "status", "--porcelain=v1", "-z"],
@@ -108,22 +112,22 @@ def discover_changed_files(repo_root: Path, base_ref: str = "origin/main") -> li
         capture_output=True,
         timeout=30,
     )
-    if status_proc.returncode == 0:
-        tokens = [t.decode("utf-8", "replace") for t in status_proc.stdout.split(b"\0") if t]
-        idx = 0
-        while idx < len(tokens):
-            entry = tokens[idx]
-            if len(entry) >= 4 and entry[2] == " ":
-                status_xy = entry[:2]
-                path_part = entry[3:]
-                if path_part:
-                    changed.add(_norm_rel(path_part))
-                if "R" in status_xy or "C" in status_xy:
-                    idx += 1
-                    if idx < len(tokens) and tokens[idx]:
-                        changed.add(_norm_rel(tokens[idx]))
-            idx += 1
-
+    if status_proc.returncode != 0:
+        raise ValueError("git status failed; working-tree changes could not be inspected")
+    tokens = [t.decode("utf-8", "replace") for t in status_proc.stdout.split(b"\0") if t]
+    idx = 0
+    while idx < len(tokens):
+        entry = tokens[idx]
+        if len(entry) >= 4 and entry[2] == " ":
+            status_xy = entry[:2]
+            path_part = entry[3:]
+            if path_part:
+                changed.add(_norm_rel(path_part))
+            if "R" in status_xy or "C" in status_xy:
+                idx += 1
+                if idx < len(tokens) and tokens[idx]:
+                    changed.add(_norm_rel(tokens[idx]))
+        idx += 1
     return sorted(changed)
 
 
@@ -185,7 +189,10 @@ def run_workflow(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
         return {"ok": False, "error": message, "warnings": warnings, "steps": steps}, rc
 
     # 1. Lane-2 guard check via check-rules-approval.py
-    changed_files = discover_changed_files(repo_root, args.base_ref)
+    try:
+        changed_files = discover_changed_files(repo_root, args.base_ref)
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        return fail(f"cannot determine changed files: {exc}", 2)
     approval_mod = load_approval_module(repo_root)
     rule_files, guard_files = approval_mod.changes_needing_approval(changed_files)
     approval_res = run_step(
@@ -244,14 +251,17 @@ def run_workflow(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
 
     # 4. refresh-manifest.py (--write when not --check-only)
     manifest_cmd = [sys.executable, "-B", str(repo_root / "refresh-manifest.py")]
-    if not args.check_only:
+    if args.check_only:
+        manifest_cmd.append("--check")
+    else:
         manifest_cmd.extend(["--write", "--reviewed", args.reviewed.strip(), "--private-change-reviewed"])
         if args.public_reviewed:
             manifest_cmd.append("--public-reviewed")
     manifest_res = run_step("refresh-manifest", manifest_cmd, cwd=repo_root)
     steps.append(manifest_res)
     if manifest_res["returncode"] != 0:
-        return fail("refresh-manifest.py failed", manifest_res["returncode"])
+        message = "refresh-manifest.py --check failed" if args.check_only else "refresh-manifest.py failed"
+        return fail(message, manifest_res["returncode"])
 
     # 5. generate-public-rules.py --check
     public_res = run_step(

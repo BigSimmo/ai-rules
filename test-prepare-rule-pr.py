@@ -1,6 +1,7 @@
 """Unit tests for prepare-rule-pr.py (isolated temp repo + sandboxed home; never touches live HOME)."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parent
 
@@ -25,11 +27,85 @@ def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", *args],
         cwd=str(cwd),
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         encoding="utf-8",
         check=True,
     )
+
+
+class PrepareRulePrVerificationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.mod = load_helper()
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.repo = Path(temp.name)
+        _git(self.repo, "init", "-q")
+        _git(self.repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+             "commit", "-q", "--allow-empty", "-m", "baseline")
+
+    def check(self, *args):
+        return self.mod.run_workflow(self.mod.build_parser().parse_args([
+            "--repo-root", str(self.repo), "--check-only", *args,
+        ]))
+
+    def test_missing_comparison_base_fails_before_approval(self) -> None:
+        with patch.object(self.mod, "load_approval_module") as approval:
+            result, rc = self.check("--allow-guard-check")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("origin/main", result["error"])
+        approval.assert_not_called()
+
+    def test_failed_comparison_diff_fails_before_approval(self) -> None:
+        # A blob resolves as a ref, but cannot be used as the comparison commit.
+        blob = _git(self.repo, "hash-object", "-w", "--stdin").stdout.strip()
+        with patch.object(self.mod, "load_approval_module") as approval:
+            result, rc = self.check("--base-ref", blob)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("diff", result["error"])
+        approval.assert_not_called()
+
+    def test_check_only_rejects_stale_manifest_without_writing(self) -> None:
+        for name in ("refresh-manifest.py", "repository_rule_targets.py", "generate-public-rules.py",
+                     "global-rules.md", "core.md", "working-rules.md"):
+            shutil.copyfile(REPO_ROOT / name, self.repo / name)
+        manifest_path = self.repo / "adapter-manifest.json"
+        manifest = json.loads((REPO_ROOT / manifest_path.name).read_text(encoding="utf-8"))
+        manifest["tracked_files"] = [{
+            "path": r"C:\Users\joshs\ai-rules\core.md",
+            "sha256": hashlib.sha256((self.repo / "core.md").read_bytes()).hexdigest(),
+        }, {"path": r"C:\Users\joshs\.codex\AGENTS.md", "sha256": "not-a-checkout-hash"}]
+        run_step = self.mod.run_step
+
+        def refresh_only(name, argv, **kwargs):
+            if name == "refresh-manifest":
+                return run_step(name, argv, **kwargs)
+            return {"name": name, "returncode": 0}
+
+        with patch.object(self.mod, "load_approval_module") as approval, \
+                patch.object(self.mod, "run_step", side_effect=refresh_only), \
+                patch.object(self.mod, "discover_changed_files", return_value=[]):
+            approval.return_value.changes_needing_approval.return_value = ([], [])
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            clean = manifest_path.read_bytes()
+            self.assertEqual(self.check()[1], 0)
+            self.assertEqual(manifest_path.read_bytes(), clean)
+            for container, key, label in (
+                (manifest["source_master"], "core_sha256", "source_master.core_sha256"),
+                (manifest["tracked_files"][0], "sha256", "core.md"),
+            ):
+                with self.subTest(label=label):
+                    old = container[key]
+                    container[key] = "0" * 64
+                    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+                    before = manifest_path.read_bytes()
+                    result, rc = self.check()
+                    self.assertNotEqual(rc, 0)
+                    self.assertIn("manifest", result["error"])
+                    self.assertIn(label, result["steps"][-1]["stdout"])
+                    self.assertEqual(manifest_path.read_bytes(), before)
+                    container[key] = old
 
 
 class PrepareRulePrTests(unittest.TestCase):
@@ -76,6 +152,16 @@ class PrepareRulePrTests(unittest.TestCase):
             dst = self.repo / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
+        # The fixture is not a complete checkout or an installed home. Register only its
+        # three fixture rule files; preserve the pinned source/projection expectations.
+        manifest_path = self.repo / "adapter-manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["tracked_files"] = [
+            {"path": rel, "sha256": manifest["source_master"][key]}
+            for rel, key in (("global-rules.md", "sha256"), ("core.md", "core_sha256"),
+                             ("working-rules.md", "detail_sha256"))
+        ]
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         shutil.copytree(REPO_ROOT / "skills", self.repo / "skills")
 
         _git(self.repo, "init", "-q")
@@ -158,7 +244,7 @@ class PrepareRulePrTests(unittest.TestCase):
 
         # core.md, sandbox target, manifest, and ledger were all updated cleanly
         self.assertIn("Synthetic rule-text PR test line.", (self.repo / "core.md").read_text(encoding="utf-8"))
-        self.assertIn("Synthetic rule-text PR test line.", (self.sandbox / ".codex/agents.md").read_text(encoding="utf-8"))
+        self.assertIn("Synthetic rule-text PR test line.", (self.sandbox / ".codex/AGENTS.md").read_text(encoding="utf-8"))
         manifest = json.loads((self.repo / "adapter-manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["last_manifest_refresh"]["reviewed"], "Add synthetic rule-text PR test line")
         ledger_lines = (self.repo / "ledger/rule-ledger.jsonl").read_text(encoding="utf-8").splitlines()

@@ -321,7 +321,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\sync.sh",
-      "sha256": "bcf29df8e14cc0a8d9065f87152bc3a554c689810ae29d745d39278c92bd8bf3"
+      "sha256": "67e8c603a804ee5364e4b827f5c3c7e726552e6d311f49c2e7e49e3883f5f38f"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rule-crosswalk-2026-10-01.csv",
@@ -502,7 +502,7 @@
     {
       "path": "C:\\Users\\joshs\\ai-rules\\refresh-manifest.py",
       "role": "reviewed_local_control_dependency",
-      "sha256": "1fc9efaf63d82705c6c130d1913a117dbcd55aa1ad816c84b9ded2d008bb8010"
+      "sha256": "19ac7ae9cc083eafe36f590386c9bd2c60271c8eea2cb6f824e790a515c51bd0"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\PUBLIC-PROJECTION.md",
@@ -562,12 +562,12 @@
     {
       "path": "C:/Users/joshs/ai-rules/chat-preferences.md",
       "role": "manual_chat_preferences",
-      "sha256": "f49738c1c3922f74b5f6774038d3f92b86b073be416b2a8d16b253ae2be758c5"
+      "sha256": "73b6818483748178ad98bbc8d2d34cd00a5fe7b53aeaac8ff1264b17c5527755"
     },
     {
       "path": "C:/Users/joshs/ai-rules/test-agent-setup-e2e.mjs",
       "role": "reviewed_local_control_dependency",
-      "sha256": "f8927905da178fadd9cc266bb3dd13228df3824c7aac507fa2c814da9350ce08"
+      "sha256": "195d4a042bcb10789efb4f6aeac6c4704bdf654b26721a6146d48e0242b1bf27"
     },
     {
       "path": "C:/Users/joshs/ai-rules/test-subagent-sync.py",
@@ -584,7 +584,7 @@
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\HOOKS.md",
-      "sha256": "1d6adaaba6c6ea0b1645604017a79f7459c74d60d37fbadb7df267a658207f09"
+      "sha256": "242e46465657f763134df29bb8b8a480a994396c761967b5dbebbacca9c63f0d"
     },
     {
       "path": "C:\\Users\\joshs\\ai-rules\\archive\\rules-history-2026-10.md",

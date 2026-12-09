@@ -6,6 +6,7 @@ a freshness pass that follows a refresh as independent proof. The real checks ar
 test-public-rules.py and test-agent-setup-e2e.mjs.
 
   python refresh-manifest.py                          list what would change; write nothing
+  python refresh-manifest.py --check                   verify checkout hashes; write nothing
   python refresh-manifest.py --write --reviewed "why" record new hashes with the reviewer's note
       --path <exact-file>           repeat to register only reviewed files; other rows stay unchanged
       [--private-change-reviewed]   also accept private core/detail drift as reviewed against the
@@ -21,7 +22,7 @@ import hashlib
 import importlib.util
 import json
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from repository_rule_targets import CONTEXT_OUTPUT, repository_previous_hashes
 
 # The manifest records paths in the live rules folder. ROOT is wherever this script runs from, so a
@@ -38,6 +39,24 @@ def local(path):
         return ROOT / value.relative_to(LIVE)
     except ValueError:
         return value
+
+
+def checkout_path(path):
+    """Map declared checkout paths without reading installed or repository copies."""
+    windows = PureWindowsPath(path)
+    native = Path(path)
+    if native.is_absolute() and native.is_relative_to(ROOT):
+        candidate = native
+    elif windows.anchor:
+        try:
+            candidate = ROOT / windows.relative_to(PureWindowsPath(LIVE))
+        except ValueError:
+            return None
+    else:
+        candidate = ROOT.joinpath(*windows.parts)
+    if '..' in candidate.relative_to(ROOT).parts or not candidate.resolve().is_relative_to(ROOT):
+        raise ValueError(f'Checkout manifest path escapes the rules folder: {path}')
+    return candidate
 
 
 def sha_file(path):
@@ -77,13 +96,17 @@ def reviewed_output_upgrades(root, projection, desired):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--write', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--write', action='store_true')
+    mode.add_argument('--check', action='store_true')
     parser.add_argument('--reviewed', default='')
     parser.add_argument('--private-change-reviewed', action='store_true')
     parser.add_argument('--public-reviewed', action='store_true')
     parser.add_argument('--path', action='append', dest='paths',
                         help='Exact reviewed file, relative to the rules folder or absolute; repeat as needed')
     args = parser.parse_args()
+    if args.check and (args.paths or args.reviewed or args.private_change_reviewed or args.public_reviewed):
+        parser.error('--check verifies the checkout without sign-off or path options')
     if args.write and not args.reviewed.strip():
         parser.error('--write needs --reviewed "what was reviewed, by whom"')
 
@@ -123,7 +146,9 @@ def main():
     for item in manifest['tracked_files']:
         if not owns(item['path']):
             continue
-        tracked_path = local(item['path'])
+        tracked_path = checkout_path(item['path']) if args.check else local(item['path'])
+        if tracked_path is None:
+            continue
         if tracked_path.is_file():
             put(item, 'sha256', sha_file(tracked_path), item['path'])
         else:
@@ -168,6 +193,8 @@ def main():
         print(line)
     if not changes:
         print('No changes: the manifest already matches the files.')
+    if args.check:
+        return int(bool(changes))
     if not args.write:
         print('(dry run: nothing written)')
         return
@@ -186,4 +213,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
