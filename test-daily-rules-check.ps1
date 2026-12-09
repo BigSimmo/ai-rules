@@ -202,8 +202,13 @@ First heading
     if ($exitCode -ne $expectedExit -or $reminder -ne [int]($case -eq 'paste-changed')) {
       throw "paste fingerprint fixture $case failed"
     }
-    if ($case -eq 'paste-changed' -and ($result.Status -cne 'HOUSEKEEPING' -or $result.Critical.Count -ne 0 -or $result.Problems.Count -ne 0)) {
-      throw "paste-changed must be housekeeping only"
+    if ($case -eq 'paste-changed') {
+      $logPath = Join-Path $fixtureRoot 'daily-rules-check.log'
+      $latestLog = Get-Content -LiteralPath $logPath -Tail 1
+      if ($result.Status -cne 'HOUSEKEEPING' -or $result.Critical.Count -ne 0 -or $result.Problems.Count -ne 0 -or
+          $latestLog -notmatch ' HOUSEKEEPING .*Paste-ready chat preferences changed') {
+        throw 'A mere re-paste reminder must be logged as housekeeping, not a failing problem'
+      }
     }
     if ($case -eq 'legacy-check-only' -and $newState -cne $legacyDigest) {
       throw 'CheckOnly migrated the legacy baseline'

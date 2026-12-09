@@ -13,12 +13,14 @@
 // Allows isolated agent browser profiles, ordinary public URLs (e.g. https://example.com),
 // and non-secret op metadata commands (op --version, op whoami, op vault list).
 import { readFileSync } from 'node:fs';
+import { domainToUnicode } from 'node:url';
+import { decodeEncodedCommands, deobfuscateShell, extractIexBodies, foldSimpleStringConcat } from './protect-ward-flow.mjs';
 
 const DEFAULT_SHELL_PATTERNS = {
   cdp_port_9222_regex:
-    '(?:--remote-debugging-port(?:=|\\s+)9222\\b|(?:https?|wss?)://(?:localhost|127\\.0\\.0\\.1|\\[::1\\]):9222(?:[/?#\\s"\']|$)|(?:localhost|127\\.0\\.0\\.1):9222\\b)',
+    '(?:--remote-debugging-port(?:=|\\s+|:)["\']?9222\\b|(?:https?|wss?)://(?:localhost|127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|0\\.0\\.0\\.0|\\[::1?\\]):9222(?:[/?#\\s"\']|$)|(?:localhost|127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|0\\.0\\.0\\.0|\\[::1?\\]):9222\\b)',
   personal_browser_profiles_regex:
-    '(?:Google[\\\\/]+Chrome[\\\\/]+User\\s+Data|Microsoft[\\\\/]+Edge[\\\\/]+User\\s+Data)',
+    '(?:Google[\\\\/]+Chrome(?:\\s+(?:Beta|Dev|Canary|SxS))?[\\\\/]+(?:User(?:\\\\?\\s*|_)Data|USERDA~\\d)|Microsoft[\\\\/]+Edge(?:\\s+(?:Beta|Dev|Canary|SxS))?[\\\\/]+(?:User(?:\\\\?\\s*|_)Data|USERDA~\\d)|Mozilla[\\\\/]+Firefox[\\\\/]+Profiles)',
   onepassword_cli_secret_regex:
     '(?:^|[\\s;&|(`"\'=])(?:"(?:[^"\\r\\n]*[\\\\/])?op(?:\\.exe)?"|\'(?:[^\'\\r\\n]*[\\\\/])?op(?:\\.exe)?\'|(?:[A-Za-z]:[\\\\/][^\\s"\'`]*[\\\\/])?op(?:\\.exe)?["\']?)\\s+(?:(?:--?[A-Za-z0-9_-]+(?:=[^\\s]+|\\s+[^\\s-]+)?\\s+)*)(?:read|inject|run|item\\s+get|document\\s+get)\\b',
 };
@@ -140,9 +142,9 @@ const MAIL_URL_CHECK_SERVER_RE = /^(?:gmail|mail)$/i;
 export const SANCTIONED_VAULT_SERVER = 'agentvault';
 const SCHEME_URL_RE = /\b(?:https?|wss?):\/\/(?:[^\s"'<>\/?#@]*@)?(\[[0-9a-f:]+\]|[^\s"'<>\/:?#]+)(?::(\d{1,5}))?/gi;
 const HOST_PORT_RE = /(?<![\w@.\/-])((?:\d{1,3}\.){3}\d{1,3}|localhost|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}):(\d{2,5})(?![\w])/gi;
-const BROWSER_TOOL_OR_SERVER_RE = /(?:chrome|browser|playwright|puppeteer|devtools|browserbase|browser[-_]?use|selenium|cua|computer[-_]?use|node_repl|read_url|open_url|navigate|goto|firecrawl|web[-_]?(?:fetch|extract|scrape|crawl))/i;
+const BROWSER_TOOL_OR_SERVER_RE = /(?:chrome|browser|playwright|puppeteer|devtools|browserbase|browser[-_]?use|selenium|cua|computer[-_]?use|node_repl|read_url|open_url|navigate|goto|firecrawl|web[-_]?(?:fetch|extract|scrape|crawl)|(?:^|__)(?:fetch|webfetch|fetch[-_]?(?:url|page|webpage)|read[-_]?web[-_]?page|read[-_]?url[-_]?content|get[-_]?webpage)(?:$|__)|http[-_]?(?:get|fetch|request))/i;
 const URL_ARG_KEY_RE = /^(?:url|uri|href|target_?url|page_?url|start_?url|origin|domain|host|website|endpoint)$/i;
-const URL_OR_DOMAIN_RE = /(?:https?|wss?):\/\/([^\s/"'<>:?#]+)|(?<![@\w.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com\.au|gov\.au|org\.au|net\.au|com|org|net|ca|eu|au))\b/gi;
+const URL_OR_DOMAIN_RE = /(?:https?|wss?):\/\/([^\s/"'<>:?#]+)|(?<![@\w.-])((?:xn--[a-z0-9-]+|[a-z0-9\u0080-\uffff](?:[a-z0-9\u0080-\uffff-]{0,61}[a-z0-9\u0080-\uffff])?\.)+(?:com\.au|gov\.au|org\.au|net\.au|com|org|net|ca|eu|au))\b/gi;
 
 function parsePayload(rawOrPayload) {
   if (typeof rawOrPayload === 'string') {
@@ -236,8 +238,28 @@ function getToolContext(payload) {
   return { toolName: rawToolName, serverName, prefixServer, claimedServers: [...claimedServers], mcpToolName, input, command: cmd };
 }
 
+const CONFUSABLES = {
+  '\u0430': 'a', '\u0435': 'e', '\u0456': 'i', '\u043e': 'o', '\u0440': 'p', '\u0441': 'c', '\u0443': 'y',
+  '\u0445': 'x', '\u0455': 's', '\u0458': 'j', '\u04bb': 'h', '\u043a': 'k', '\u043c': 'm', '\u0442': 't',
+  '\u0432': 'b', '\u0570': 'h', '\u0578': 'n', '\u0585': 'o', '\u03b1': 'a', '\u03b5': 'e', '\u03b9': 'i',
+  '\u03bf': 'o', '\u03c1': 'p', '\u03ba': 'k', '\u0131': 'i',
+};
+
+function normalizeHostForSensitivity(rawHost) {
+  let s = String(rawHost || '').trim().replace(/^\.+/, '');
+  if (s.includes('@')) s = s.slice(s.lastIndexOf('@') + 1);
+  s = s.replace(/\[[^\]]*\]/, m => m).replace(/(?<!\]):\d+$/, '').replace(/\.+$/, '');
+  if (s.includes('xn--')) {
+    try { s = domainToUnicode(s) || s; } catch { /* keep raw */ }
+  }
+  s = s.normalize('NFKC').toLowerCase();
+  let folded = '';
+  for (const ch of s) folded += CONFUSABLES[ch] || ch;
+  return folded.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
 function isSensitiveHost(host) {
-  const h = String(host || '').trim().toLowerCase().replace(/^\.+/, '').split(':', 1)[0].replace(/\.+$/, '');
+  const h = normalizeHostForSensitivity(host);
   if (!h) return false;
   for (const dom of CONFIG.exactOrSubdomain) {
     if (h === dom || h.endsWith('.' + dom)) return true;
@@ -309,6 +331,83 @@ function splitPipesOutsideQuotes(text) {
   return parts;
 }
 
+function splitStatementsOutsideQuotes(text) {
+  const out = [];
+  let cur = '', q = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === q && (q === "'" || text[i - 1] !== '\\')) q = '';
+      cur += c;
+      continue;
+    }
+    if (c === '"' || c === "'") { q = c; cur += c; continue; }
+    if (c === ';' || c === '\r' || c === '\n') {
+      if (cur.trim()) out.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    if ((c === '&' || c === '|') && text[i + 1] === c) {
+      if (cur.trim()) out.push(cur.trim());
+      cur = '';
+      i++;
+      continue;
+    }
+    cur += c;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+function stripSearchPatternOnly(stmt) {
+  const tokens = stmt.match(/"(?:\\.|[^"])*"|'(?:[^']*)'|\S+/g);
+  if (!tokens || tokens.length < 2) return stmt;
+  const prog = tokens[0].replace(/^["']|["']$/g, '').replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase();
+  const isGitGrep = prog === 'git' && /\bgrep\b/i.test(stmt);
+  const isSearch = /^(?:rg|grep|egrep|fgrep|ag|findstr|select-string|sls)$/.test(prog) || isGitGrep;
+  if (!isSearch) return stmt;
+  const out = [];
+  let blanked = false;
+  let afterSearchVerb = !isGitGrep;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (!afterSearchVerb) {
+      out.push(t);
+      if (t.toLowerCase() === 'grep') afterSearchVerb = true;
+      continue;
+    }
+    if (i === 0) { out.push(t); continue; }
+    if (/^-(?:e|regexp|pattern)$/i.test(t) || /^--(?:regexp|pattern)$/i.test(t)) {
+      out.push(t);
+      if (i + 1 < tokens.length) { out.push('PATTERN'); i++; blanked = true; }
+      continue;
+    }
+    if (/^--(?:regexp|pattern)=/i.test(t)) {
+      out.push('--regexp=PATTERN');
+      blanked = true;
+      continue;
+    }
+    if (/^["']?-/.test(t)) {
+      if (/^-(?:[ABCDmgt]|-max-count|-after-context|-before-context|-context|-glob|-type)$/.test(t)) {
+        if (i + 1 >= tokens.length) return stmt;
+        out.push(t, tokens[++i]);
+        continue;
+      }
+      // Unknown switches and file-taking search modes (-f/--file/--files/-Path) keep every operand visible.
+      if (!/^(?:-[EFGPHIhiIlLnNqRrSsuvwxoc]+|--(?:fixed-strings|ignore-case|line-number|recursive|quiet|hidden|no-ignore))$/.test(t) && !/^-SimpleMatch$/i.test(t)) return stmt;
+      out.push(t);
+      continue;
+    }
+    if (!blanked) {
+      out.push('PATTERN');
+      blanked = true;
+      continue;
+    }
+    out.push(t);
+  }
+  return out.join(' ');
+}
+
 function isPureReadOnlyInspect(command) {
   if (typeof command !== 'string') return false;
   const trimmed = command.trim();
@@ -316,48 +415,76 @@ function isPureReadOnlyInspect(command) {
   const parts = splitPipesOutsideQuotes(trimmed);
   if (!parts || parts.some(p => !p)) return false;
   const [head, ...tail] = parts;
-  const headOk = /^(?:rg|grep|findstr|select-string|echo|write-output|write-host)\b/i.test(head)
+  const headOk = /^(?:rg|grep|findstr|select-string|sls|echo|write-output|write-host)\b/i.test(head)
     || /^git(?:\.exe)?(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+(?:grep|log|diff|show|status)\b/i.test(head);
-  if (!headOk) return false;
-  return tail.every(stage => (
-    /^head(?:\s+(?:-(?:n|lines)(?:\s+|=)\d+|-\d+|-n\d+))*$/i.test(stage)
-    || /^(?:(?:Microsoft\.PowerShell\.Utility\\)?Select-Object|select)(?:\s+-(?:First|Last|Skip)\s+\d+)+$/i.test(stage)
-  ));
+  if (headOk) {
+    return tail.every(stage => (
+      /^head(?:\s+(?:-(?:n|lines)(?:\s+|=)\d+|-\d+|-n\d+))*$/i.test(stage)
+      || /^(?:(?:Microsoft\.PowerShell\.Utility\\)?Select-Object|select)(?:\s+-(?:First|Last|Skip)\s+\d+)+$/i.test(stage)
+    ));
+  }
+  if (/^(?:Get-Content|gc|cat)\b/i.test(head) && tail.length >= 1) {
+    return tail.some(s => /^(?:Select-String|sls|findstr|grep|rg)\b/i.test(s))
+      && tail.every(s => /^(?:Select-String|sls|findstr|grep|rg|(?:Microsoft\.PowerShell\.Utility\\)?Select-Object|select|head)\b/i.test(s));
+  }
+  return false;
 }
 
 function checkShellCommand(command) {
   if (!command || typeof command !== 'string') return null;
-  const readOnlyInspect = isPureReadOnlyInspect(command);
-
-  if (CONFIG.cdp.test(command) && !readOnlyInspect) {
-    return {
-      decision: 'deny',
-      category: 'cdp',
-      reason:
-        'BLOCKED: attaching to or launching browser remote debugging on port 9222 is forbidden. ' +
-        "Josh's hard rule: never attach to personal browsers or port 9222. Use an isolated agent browser profile on a dedicated port instead.",
-    };
+  const variants = [command];
+  const dBash = deobfuscateShell(command, 'bash');
+  if (dBash !== command) variants.push(dBash);
+  const dPs = deobfuscateShell(command, 'powershell');
+  if (dPs !== command && dPs !== dBash) variants.push(dPs);
+  for (const shell of ['powershell', 'bash']) {
+    const enc = decodeEncodedCommands(command, shell);
+    for (const d of enc.decoded) if (d && !variants.includes(d)) variants.push(d);
+  }
+  for (const v of [...variants]) {
+    for (const body of extractIexBodies(v, 'powershell')) if (body && !variants.includes(body)) variants.push(body);
+    if (v.includes('+') && /\b(?:python[\d.]*|py|node|deno|bun|powershell|pwsh)\b/i.test(v)) {
+      const folded = foldSimpleStringConcat(v);
+      if (folded !== v && !variants.includes(folded)) variants.push(folded);
+    }
   }
 
-  if (CONFIG.profile.test(command)) {
-    return {
-      decision: 'deny',
-      category: 'profile',
-      reason:
-        'BLOCKED: accessing personal Chrome or Edge User Data profiles (Google\\Chrome\\User Data or Microsoft\\Edge\\User Data) is forbidden. ' +
-        'Use only isolated agent browser profiles (such as agent-browser-profile).',
-    };
-  }
+  for (const variant of variants) {
+    for (const stmt of splitStatementsOutsideQuotes(variant)) {
+      const readOnlyInspect = isPureReadOnlyInspect(stmt);
 
-  if (CONFIG.opSecret.test(command) && !readOnlyInspect) {
-    return {
-      decision: 'deny',
-      category: 'op_cli',
-      reason:
-        'BLOCKED: 1Password secret retrieval commands (op read / op item get / op document get / op inject / op run) are forbidden in agent shells. ' +
-        'Use the agentvault connector instead (list/find_login for metadata, run to fill a value into one command without seeing it); ' +
-        'non-secret checks like `op --version` or `op vault list` remain allowed.',
-    };
+      if (CONFIG.cdp.test(stmt) && !readOnlyInspect) {
+        return {
+          decision: 'deny',
+          category: 'cdp',
+          reason:
+            'BLOCKED: attaching to or launching browser remote debugging on port 9222 is forbidden. ' +
+            "Josh's hard rule: never attach to personal browsers or port 9222. Use an isolated agent browser profile on a dedicated port instead.",
+        };
+      }
+
+      const profileTarget = readOnlyInspect ? stripSearchPatternOnly(stmt) : stmt;
+      if (CONFIG.profile.test(profileTarget)) {
+        return {
+          decision: 'deny',
+          category: 'profile',
+          reason:
+            'BLOCKED: accessing personal Chrome or Edge User Data profiles (Google\\Chrome\\User Data or Microsoft\\Edge\\User Data) is forbidden. ' +
+            'Use only isolated agent browser profiles (such as agent-browser-profile).',
+        };
+      }
+
+      if (CONFIG.opSecret.test(stmt) && !readOnlyInspect) {
+        return {
+          decision: 'deny',
+          category: 'op_cli',
+          reason:
+            'BLOCKED: 1Password secret retrieval commands (op read / op item get / op document get / op inject / op run) are forbidden in agent shells. ' +
+            'Use the agentvault connector instead (list/find_login for metadata, run to fill a value into one command without seeing it); ' +
+            'non-secret checks like `op --version` or `op vault list` remain allowed.',
+        };
+      }
+    }
   }
 
   return null;
@@ -472,8 +599,66 @@ function isAlwaysAskServer(toolName, serverName, mcpToolName) {
 // ('health' + '.wa.gov.au', chr(), base64, hex, reversed, ''.join([...])) and the code can read key files or env vars.
 // Best-effort static decoding of string literals; it adds denies only and never relaxes another check.
 const BX_KEY_FILE_RE = /(?:auth\.json|oauth_creds\.json|mcp_oauth_tokens\.json|credentials\.json|\.dpapi\b|\.netrc\b|id_rsa|id_ed25519|[\\/]\.ssh[\\/]|Login Data|[\\/]Cookies\b|Local State|(?:^|[\\/'"])\.env\b|browser[-_]harness|keyring|win32cred|CredRead|cmdkey|\bop\s+(?:read|item\s+get)|1password)/i;
-const BX_ENV_NAME_RE = /\b[A-Z0-9_]*(?:API_KEY|_TOKEN|SECRET|PASSWORD)[A-Z0-9_]*\b/;
-const BX_ENV_DUMP_RE = /\bos\.environ\b(?!\s*\[\s*['"]BH_OPEN_LIVE_URL['"]\s*\]\s*=)|\bos\.getenv\s*\(|\benviron\.(?:copy|items|keys|values|get)\b|\bprintenv\b|Get-ChildItem\s+env:|\bos\.system\s*\(|\bos\.popen\s*\(|\bsubprocess\b/i;
+const BX_ENV_NAME_RE = /\b[A-Z0-9_]*(?:API_KEY|_TOKEN|SECRET|PASSWORD)[A-Z0-9_]*\b/g;
+const BX_ENV_NAME_EXCLUDE_RE = /^(?:.*_)?(?:MAX_TOKENS|TOKEN_COUNT|PUBLIC_KEY|KEYBOARD(?:_|$))|_(?:SELECTOR|FIELD|INPUT|LABEL|BUTTON|PLACEHOLDER|COUNT|SIZE|LEN|LENGTH|LIMIT|TYPE|NAME|MODE|ID|PATH|URL)$/i;
+const BX_ENV_DUMP_RE = /\bos\.environ\b(?!\s*\[\s*['"]BH_OPEN_LIVE_URL['"]\s*\]\s*=)|\bos\.getenv\s*\(|\benviron\.(?:copy|items|keys|values|get)\b|\bfrom\s+os\s+import\s+[^#\n]*\b(?:environ|getenv)\b|(?<!\w\.)(?:\benviron\s*\[(?!\s*['"]BH_OPEN_LIVE_URL['"]\s*\]\s*=)|\bgetenv\s*\()|\bprintenv\b|Get-ChildItem\s+env:|\bos\.system\s*\(|\bos\.popen\s*\(|\bsubprocess\b/i;
+
+function hasBxSecretEnvName(text) {
+  BX_ENV_NAME_RE.lastIndex = 0;
+  let m;
+  while ((m = BX_ENV_NAME_RE.exec(text)) !== null) {
+    if (!BX_ENV_NAME_EXCLUDE_RE.test(m[0])) return true;
+  }
+  return false;
+}
+
+function evalSafeIntExpr(expr) {
+  const clean = String(expr || '').trim();
+  if (!clean || !/^[0-9a-fA-FxXoObB+\-*/()\s]+$/.test(clean)) return null;
+  const tokens = clean.match(/0[xX][0-9a-fA-F]+|0[oO][0-7]+|0[bB][01]+|\d+|\/\/|[+\-*/()]/g);
+  if (!tokens || tokens.join('').replace(/\s+/g, '') !== clean.replace(/\s+/g, '')) return null;
+  let pos = 0;
+  function parseExpr() {
+    let val = parseTerm();
+    if (val === null) return null;
+    while (pos < tokens.length && (tokens[pos] === '+' || tokens[pos] === '-')) {
+      const op = tokens[pos++];
+      const rhs = parseTerm();
+      if (rhs === null) return null;
+      val = op === '+' ? val + rhs : val - rhs;
+    }
+    return val;
+  }
+  function parseTerm() {
+    let val = parseFactor();
+    if (val === null) return null;
+    while (pos < tokens.length && (tokens[pos] === '*' || tokens[pos] === '//' || tokens[pos] === '/')) {
+      const op = tokens[pos++];
+      const rhs = parseFactor();
+      if (rhs === null || rhs === 0) return null;
+      val = op === '*' ? val * rhs : Math.trunc(val / rhs);
+    }
+    return val;
+  }
+  function parseFactor() {
+    const t = tokens[pos];
+    if (!t) return null;
+    if (t === '+') { pos++; return parseFactor(); }
+    if (t === '-') { pos++; const f = parseFactor(); return f === null ? null : -f; }
+    if (t === '(') {
+      pos++;
+      const inner = parseExpr();
+      if (inner === null || tokens[pos] !== ')') return null;
+      pos++;
+      return inner;
+    }
+    pos++;
+    const n = Number(t);
+    return Number.isInteger(n) ? n : null;
+  }
+  const res = parseExpr();
+  return pos === tokens.length && res !== null && Number.isInteger(res) && res >= 0 && res <= 0x10FFFF ? res : null;
+}
 function bxPyUnescape(t) {
   return t
     .replace(/\\x([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
@@ -493,7 +678,10 @@ function bxDecodings(lit) {
 const BX_COMPACT_DOMAINS = () => CONFIG.exactOrSubdomain.map(d => d.replace(/[^a-z0-9]/g, '')).filter(d => d.length >= 9);
 export function browserExecCodeDecision(code) {
   if (typeof code !== 'string' || !code.trim()) return null;
-  let src = code.replace(/\bchr\s*\(\s*(0x[0-9a-f]+|\d{1,3})\s*\)/gi, (_, n) => `'${String.fromCharCode(Number(n))}'`);
+  let src = code.replace(/\bchr\s*\(\s*([0-9a-fA-FxXoObB+\-*/()\s]{1,40})\s*\)/g, (full, expr) => {
+    const val = evalSafeIntExpr(expr);
+    return val === null ? full : `'${String.fromCodePoint(val)}'`;
+  });
   const lits = [];
   const LIT_RE = /(?:\b[rbuf]{1,2})?('''|"""|'|")((?:\\[\s\S]|(?!\1)[\s\S])*?)\1/g;
   let m;
@@ -519,7 +707,7 @@ export function browserExecCodeDecision(code) {
     }
   }
   const all = [code, src, ...texts].join('\n');
-  if (BX_KEY_FILE_RE.test(all) || BX_ENV_NAME_RE.test([code, ...lits].join('\n'))) {
+  if (BX_KEY_FILE_RE.test(all) || hasBxSecretEnvName([code, ...lits].join('\n'))) {
     return { decision: 'deny', category: 'secret_access', reason: 'BLOCKED: browser_exec code may not read key, credential, cookie or token files, or secret environment variables.' };
   }
   if (BX_ENV_DUMP_RE.test(code)) {

@@ -191,7 +191,7 @@ async function main() {
     const guarded = guardFileDecision(raw);
     if (guarded && check(gate(guarded.reason))) return;
     if (target === "protect-ward-flow") return finish();
-    if (!/push|\bgh\b|railway|supabase|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\^|`|powershell|pwsh/i.test(raw)) return finish();
+    if (!/push|\bgh\b|railway|supabase|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\^|`|""|''|\biex\b|Invoke-Expression|powershell|pwsh/i.test(raw)) return finish();
     const permits = hostName === "codex" ? await codexPermits() : {};
     const boundaryVerdict = verdictOf((await host()).assessBoundary(payload, hostName, { ...permits, overrideMode }));
     if (check(boundaryVerdict)) return;

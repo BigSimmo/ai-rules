@@ -122,8 +122,9 @@ line to `daily-rules-check.log`, and fires urgent notifications / exits non-zero
 findings (copy diffs, guard tripwire, reopened control routes, blocked/unreadable freshness, or
 retired-path references); housekeeping items (dead doc links, overdue review-by dates,
 chat-preferences re-paste notices, and minor recorded-hash lag when `sync.sh --check` passes)
-are logged cleanly without firing urgent alerts. `-CheckOnly` runs it with no writes or
-notification; `test-daily-rules-check.ps1` holds its offline tests.
+are logged cleanly as `HOUSEKEEPING` without firing urgent alerts or proving chat-app loading.
+`-CheckOnly` runs it with no writes or notification; `test-daily-rules-check.ps1` holds its
+offline tests.
 
 ### Post-merge Hermes Cloud rules sync
 
