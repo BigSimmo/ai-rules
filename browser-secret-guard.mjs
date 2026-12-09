@@ -377,7 +377,8 @@ function stripSearchPatternOnly(stmt) {
       continue;
     }
     if (i === 0) { out.push(t); continue; }
-    if (/^-(?:e|f|regexp|pattern)$/i.test(t) || /^--(?:regexp|pattern)$/i.test(t)) {
+    if (t === '--') { out.push(t); continue; }
+    if (/^-(?:e|regexp|pattern)$/i.test(t) || /^--(?:regexp|pattern)$/i.test(t)) {
       out.push(t);
       if (i + 1 < tokens.length) { out.push('PATTERN'); i++; blanked = true; }
       continue;
@@ -387,9 +388,15 @@ function stripSearchPatternOnly(stmt) {
       blanked = true;
       continue;
     }
+    if (/^(?:-f|--file)(?:=|$)/i.test(t) || /^-f./i.test(t)) {
+      out.push(t);
+      if (/^(?:-f|--file)$/i.test(t) && i + 1 < tokens.length) out.push(tokens[++i]);
+      blanked = true;
+      continue;
+    }
     if (t.startsWith('-') && !blanked) {
       out.push(t);
-      if (/^-(?:[ABCDmg]|max-count|after-context|before-context|context|glob|type|t)$/i.test(t) && i + 1 < tokens.length) {
+      if (/^-(?:[ABCDmg]|max-count|after-context|before-context|context|glob|type|t|Path|LiteralPath|pre|pre-glob)$/i.test(t) && i + 1 < tokens.length) {
         out.push(tokens[++i]);
       }
       continue;

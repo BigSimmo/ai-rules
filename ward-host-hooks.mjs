@@ -690,6 +690,17 @@ const forcedOrMain=args=>args.some(a=>/^(-f|--force|--force-with-lease(=.*)?|--f
   args.some(a=>/^(?:\S+:)?(?:refs\/heads\/)?(main|master)$/i.test(a));
 // Token-level pass for pushes the line regex cannot see: inside bash -c "...", sh -c, pwsh -Command,
 // cmd /c and $(...) substitutions (17 Nov 2026, once the Ward-only push ceremony was removed).
+const PUSH_VALUE_OPTS = new Set(['-o', '--push-option', '--repo', '--exec', '--receive-pack']);
+function gitPushArgsHaveDryRun(pushArgs) {
+  for (let k = 0; k < pushArgs.length; k++) {
+    const a = String(pushArgs[k] || '').replace(/^["']|["']$/g, '');
+    if (a === '--') break;
+    if (PUSH_VALUE_OPTS.has(a)) { k++; continue; }
+    if (/^(?:--(?:push-option|repo|exec|receive-pack)=|-o.)/i.test(a)) continue;
+    if (a === '--dry-run' || a === '-n' || (/^-[unfqv46]+$/.test(a) && a.includes('n'))) return true;
+  }
+  return false;
+}
 function nestedPushesMainOrForces(command,depth) {
   if(typeof command!=='string'||depth>2||command.length>64_000)return false;
   if(commandSubstitutions(command).some(inner=>nestedPushesMainOrForces(inner,depth+1)))return true;
@@ -698,7 +709,7 @@ function nestedPushesMainOrForces(command,depth) {
     const program=path.win32.basename(path.posix.basename(tokens[i]||'')).toLowerCase().replace(/\.exe$/,'');
     if(program==='git') {
       let j=i+1;while(tokens[j]?.startsWith('-')){j+=['-C','-c','--git-dir','--work-tree','--namespace'].includes(tokens[j])?2:1;}
-      if(tokens[j]==='push'&&!tokens.slice(j+1).some(a=>a==='--dry-run'||a==='-n')&&forcedOrMain(tokens.slice(j+1)))return true;
+      if(tokens[j]==='push'&&!gitPushArgsHaveDryRun(tokens.slice(j+1))&&forcedOrMain(tokens.slice(j+1)))return true;
     }
     if(['bash','sh','zsh','powershell','pwsh','cmd'].includes(program)) {
       const at=tokens.findIndex((t,k)=>k>i&&['-c','-command','/c','/k'].includes(t.toLowerCase()));
@@ -710,8 +721,8 @@ function nestedPushesMainOrForces(command,depth) {
 function pushesMainOrForcesText(command) {
   const re=/(?:^|[;&|\n(]|\$\()\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:&\s*)?["']?[^\s"';&|]*?git(?:\.exe)?["']?(?:\s+(?:-C|-c)\s+(?:"[^"]*"|'[^']*'|\S+))*\s+push\b([^;&|\n`]*)/gi;
   for(const m of String(command||'').matchAll(re)) {
-    const args=m[1].trim().split(/\s+/).filter(Boolean);
-    if(args.some(a=>a==='--dry-run'||a==='-n'))continue;
+    const args=m[1].trim().match(/"(?:\\.|[^"])*"|'(?:[^']*)'|\S+/g)??[];
+    if(gitPushArgsHaveDryRun(args))continue;
     if(args.some(a=>/^(-f|--force|--force-with-lease(=.*)?|--force-if-includes)$/i.test(a)||/^\+/.test(a)))return true;
     if(args.some(a=>/^(?:\S+:)?(?:refs\/heads\/)?(main|master)$/i.test(a)))return true;
   }

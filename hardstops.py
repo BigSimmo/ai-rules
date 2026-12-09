@@ -72,20 +72,21 @@ _PROTECTED_TARGET_RE = re.compile(
     re.I,
 )
 _ENV_TEMPLATE_SUFFIX = r"(?!\.(?:example|sample|template|schema|defaults|dist|md|txt)\b)"
+_ENV_READ_RE_SRC = r"""\b(?:cat|Get-Content|gc|type|head|tail|more|less)\s+(?:[^\n;&|]*?(?:\s|[/\\"']))?\.env""" + _ENV_TEMPLATE_SUFFIX + r"""(?:\.[A-Za-z0-9_-]+)?(?=$|[\s"'|;&>])"""
 _SECRET_PRINT_CMD_RE = re.compile(
     r"(?:\bprintenv\b"
     r"|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]\"']|\b[A-Za-z0-9_]*)"
     r"|\b(?:Get-Item|gi)(?:\s+-[A-Za-z]+)*\s+Env:[\\\/]?[A-Za-z0-9_]+"
     r"|\bop\s+read\b"
-    r"|\b(?:cat|Get-Content|gc|type|head|tail|more|less)\s+(?:[^\n;&|]*?[/\\])?\.env" + _ENV_TEMPLATE_SUFFIX + r"(?:\.[A-Za-z0-9_-]+)?(?=$|[\s\"'|;&>])"
-    r"|\b(?:Get-Content|gc|cat)\s+Env:[\\\/]?[A-Za-z0-9_]+"
+    r"|" + _ENV_READ_RE_SRC
+    + r"|\b(?:Get-Content|gc|cat)\s+Env:[\\\/]?[A-Za-z0-9_]+"
     r"|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\))",
     re.I,
 )
 _ENV_PRINT_NON_ITEM_RE = re.compile(
     r"\b(?:printenv|op\s+read)\b"
-    r"|\b(?:cat|Get-Content|gc|type|head|tail|more|less)\s+(?:[^\n;&|]*?[/\\])?\.env" + _ENV_TEMPLATE_SUFFIX + r"(?:\.[A-Za-z0-9_-]+)?(?=$|[\s\"'|;&>])"
-    r"|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]\"'])"
+    r"|" + _ENV_READ_RE_SRC
+    + r"|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]\"'])"
     r"|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\)",
     re.I,
 )
@@ -454,8 +455,39 @@ def _stmt_is_prose(stmt: str) -> bool:
     return bool(_NON_EXEC_PROSE_STMT_RE.match(stmt.strip())) and not _SUBSTITUTION_RE.search(stmt)
 
 
+_PUSH_VALUE_OPTS = frozenset({"-o", "--push-option", "--repo", "--exec", "--receive-pack"})
+
+
 def _stmt_is_git_push_dry_run(stmt: str) -> bool:
-    return bool(re.search(r"\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:--dry-run|-n)\b)", stmt, re.I))
+    tokens = re.findall(r'"(?:\\.|[^"])*"|\'(?:[^\']*)\'|\S+', stmt)
+    i = 0
+    while i < len(tokens) and (re.match(r"^[A-Za-z_]\w*=", tokens[i]) or tokens[i] in ("&", "command", "sudo")):
+        i += 1
+    if i >= len(tokens):
+        return False
+    prog = re.sub(r"\.exe$", "", tokens[i].strip("\"'").replace("\\", "/").rsplit("/", 1)[-1], flags=re.I).lower()
+    if prog != "git":
+        return False
+    j = i + 1
+    while j < len(tokens) and tokens[j].startswith("-"):
+        j += 2 if tokens[j] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--exec-path") else 1
+    if j >= len(tokens) or tokens[j] != "push":
+        return False
+    k = j + 1
+    while k < len(tokens):
+        a = tokens[k].strip("\"'")
+        if a == "--":
+            break
+        if a in _PUSH_VALUE_OPTS:
+            k += 2
+            continue
+        if re.match(r"^(?:--(?:push-option|repo|exec|receive-pack)=|-o.)", a, re.I):
+            k += 1
+            continue
+        if a in ("--dry-run", "-n") or (re.fullmatch(r"-[unfqv46]+", a) and "n" in a):
+            return True
+        k += 1
+    return False
 
 
 def _blank_search_statement_pattern(cmd: str) -> str:

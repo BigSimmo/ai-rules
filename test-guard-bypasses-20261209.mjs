@@ -252,4 +252,20 @@ test('allows all 20 benign false positives and adversarial counterexamples', { t
   assert.ok(guardShellDecision('rg --pre="echo x > protect-ward-flow.mjs" foo', 'bash'));
   assert.ok(guardShellDecision('git diff --output=protect-ward-flow.mjs', 'bash'));
   assert.equal(runAdapter({ tool_name: 'run_command', tool_input: { CommandLine: 'k\\ill -9 $(pg\\rep he\\rmes)' } }).decision, 'deny');
+
+  // Codex P1 review regression checks (PR #264)
+  for (const cmd of ['cat ".env"', "cat '.env'", 'head -n 1 .env']) {
+    assert.equal(evaluateHardstops({ command: cmd }).code, 'SECRET_PRINT_BLOCKED', cmd);
+    const rPy = spawnSync(PYTHON_EXE, ['-c', 'import sys, json; sys.path.insert(0, sys.argv[1]); from hardstops import evaluate_hardstops; print(json.dumps(evaluate_hardstops({"command": sys.argv[2]})))', ROOT, cmd], { encoding: 'utf8', timeout: 10000, windowsHide: true });
+    assert.equal(rPy.status, 0, rPy.stderr);
+    assert.equal(JSON.parse(rPy.stdout.trim()).code, 'SECRET_PRINT_BLOCKED', cmd);
+  }
+  assert.equal(evaluateHardstops({ command: 'cat ".env.example"' }).allowed, true);
+  assert.equal(evaluateHardstops({ command: 'git push -o --dry-run origin main' }).code, 'PUSH_MAIN_BLOCKED');
+  const rPyPush = spawnSync(PYTHON_EXE, ['-c', 'import sys, json; sys.path.insert(0, sys.argv[1]); from hardstops import evaluate_hardstops; print(json.dumps(evaluate_hardstops({"command": "git push -o --dry-run origin main"})))', ROOT], { encoding: 'utf8', timeout: 10000, windowsHide: true });
+  assert.equal(rPyPush.status, 0, rPyPush.stderr);
+  assert.equal(JSON.parse(rPyPush.stdout.trim()).code, 'PUSH_MAIN_BLOCKED');
+  assert.ok(assessBoundary({ tool_name: 'Bash', tool_input: { command: 'git push -o --dry-run origin main' } }, 'claude', { identity: () => ({ ward: false }) }));
+  assert.equal(browserGuardDecision({ tool_name: 'Bash', tool_input: { command: 'rg -f "C:/Users/joshs/AppData/Local/Google/Chrome/User Data/Local State" notes.txt' } })?.decision, 'deny');
+  assert.equal(browserGuardDecision({ tool_name: 'Bash', tool_input: { command: 'rg -f patterns.txt "C:/Users/joshs/AppData/Local/Google/Chrome/User Data/Local State"' } })?.decision, 'deny');
 });
