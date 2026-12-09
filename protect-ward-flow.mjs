@@ -1451,7 +1451,6 @@ function readOnlyStream(program, args) {
 }
 function writeTargets(stmt, shell) {
   const targets = [];
-  for (const m of stmt.matchAll(/>>?\s*("[^"]+"|'[^']+'|[^\s;&|]+)/g)) targets.push(m[1].replace(/^["']|["']$/g, ''));
   for (const tokens of segments(stmt, shell)) {
     const at = programOf(tokens);
     if (!at) continue;
@@ -1490,10 +1489,19 @@ export function guardShellDecision(command, shell, cwd) {
   let effectiveCwd = cwd;
   for (const stmt of statements(command, shell)) {
     if (TRIPWIRE_CONTROL.test(stmt)) return 'the tripwire baseline or pause (guard-tripwire.ps1 -Accept, -Init or -PauseHours)';
-    const chdirCall = /(?:os\.chdir|process\.chdir)\s*\(\s*(['"])([^'"]+)\1\s*\)/i.exec(stmt);
-    if (chdirCall) effectiveCwd = absolutePath(chdirCall[2], effectiveCwd);
-    let stmtCwd = effectiveCwd;
-    for (const tokens of segments(stmt, shell)) {
+    const shellCwd = effectiveCwd;
+    let stmtCwd = shellCwd;
+    const redirects = [];
+    // The parent shell opens redirections before running the command.
+    const cleaned = stmt.replace(HARMLESS_REDIRECT, ' ').replace(
+      /"(?:\\.|[^"\\])*"|'[^']*'|\d*>>?\s*("[^"]+"|'[^']+'|[^\s;&|<>]+)/g,
+      (text, target) => {
+        if (target === undefined) return text;
+        redirects.push([target.replace(/^["']|["']$/g, ''), shellCwd]);
+        return ' ';
+      },
+    );
+    for (const tokens of segments(cleaned, shell)) {
       const at = programOf(tokens);
       if (!at) continue;
       if (CD.has(at.program)) {
@@ -1512,29 +1520,40 @@ export function guardShellDecision(command, shell, cwd) {
         }
       }
     }
-    const cleaned = stmt.replace(HARMLESS_REDIRECT, ' ');
-    for (const t of writeTargets(cleaned, shell)) {
+    // Keep the prior conservative scan for redirects in nested command text.
+    // Their relative paths are not provably in the outer shell's worktree.
+    for (const m of cleaned.matchAll(/>>?\s*("[^"]+"|'[^']+'|[^\s;&|]+)/g)) {
+      const target = m[1].replace(/^["']|["']$/g, '');
+      redirects.push([target, shellCwd], [target, null]);
+    }
+    const chdirCalls = [...cleaned.matchAll(/(?:os\.chdir|process\.chdir)\s*\(\s*(?:(['"])([^'"]+)\1\s*\))?/gi)];
+    const commandCwds = [stmtCwd, ...chdirCalls.map(m => absolutePath(m[2], stmtCwd))];
+    if (chdirCalls.length > 1) commandCwds.push(null); // Relative changes can chain inside the child.
+    for (const [t, targetCwd] of [
+      ...redirects,
+      ...writeTargets(cleaned, shell).flatMap(t => commandCwds.map(base => [t, base])),
+    ]) {
       if (GUARD_NAMES.test(` ${t}`)) return t;
       if (GLOBAL_RULES_NAME.test(` ${t}`)) {
         const embedded = (t.match(EMBEDDED_PATH) ?? []).filter(p => GLOBAL_RULES_NAME.test(` ${p}`));
         if (embedded.length) {
           for (const p of embedded) {
-            const abs = absolutePath(p, stmtCwd);
+            const abs = absolutePath(p, targetCwd);
             if (!abs || isGuardPath(abs) || !isWorktreeGlobalRules(abs)) return abs || p;
           }
           continue;
         }
         if (/[\\/]/.test(t) && !/[()'"]/.test(t)) {
-          const abs = absolutePath(t, stmtCwd);
+          const abs = absolutePath(t, targetCwd);
           if (!abs || isGuardPath(abs) || !isWorktreeGlobalRules(abs)) return abs || t;
           continue;
         }
-        const abs = absolutePath('global-rules.md', stmtCwd);
+        const abs = absolutePath('global-rules.md', targetCwd);
         if (!abs || isGuardPath(abs) || !isWorktreeGlobalRules(abs)) return abs || t;
         continue;
       }
       if (!/[\\/.]/.test(t)) continue;
-      const abs = absolutePath(t, stmtCwd);
+      const abs = absolutePath(t, targetCwd);
       if (abs && isGuardPath(abs)) return abs;
     }
   }

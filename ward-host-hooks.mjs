@@ -371,37 +371,31 @@ function dirProtectedRepo(dir, identity, repoSet = PROTECTED_MERGE_REPOS) {
   return false;
 }
 function resolveLiveAiRulesChangedFiles({ prRef, dir }) {
-  if (prRef) {
-    if (typeof prRef !== 'string' || !prRef.trim() || prRef.startsWith('-') || /\s/.test(prRef)) return null;
-    try {
-      const out = execFileSync(
-        'gh',
-        ['pr', 'view', prRef, '--repo', 'BigSimmo/ai-rules', '--json', 'files,state'],
-        {
-          ...(dir && existsSync(dir) ? { cwd: dir } : {}),
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'ignore'],
-          timeout: 4000,
-          maxBuffer: 512_000,
-        },
-      );
-      const data = JSON.parse(out || '{}');
-      if (data?.state !== 'OPEN' || !Array.isArray(data.files) || data.files.length === 0 || data.files.length >= 100) {
-        return null;
-      }
-      const paths = data.files.map(f => f?.path).filter(p => typeof p === 'string' && p.length > 0);
-      return paths.length === data.files.length ? paths : null;
-    } catch {
+  const cwd = dir && existsSync(dir) ? dir : undefined;
+  if (prRef === null ? !cwd : (typeof prRef !== 'string' || !prRef.trim() || prRef.startsWith('-') || /\s/.test(prRef))) return null;
+  // Match gh's current-branch selector, not the contents of this checkout.
+  const selector = prRef === null ? [] : [prRef, '--repo', 'BigSimmo/ai-rules'];
+  try {
+    const out = execFileSync('gh', ['pr', 'view', ...selector, '--json', 'changedFiles,files,state,url'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 4000,
+      maxBuffer: 512_000,
+    });
+    const data = JSON.parse(out);
+    if (data?.state !== 'OPEN' || typeof data.url !== 'string'
+        || !/^https:\/\/github\.com\/BigSimmo\/ai-rules\/pull\/[1-9]\d*$/i.test(data.url)
+        || !Array.isArray(data.files) || data.files.length === 0 || data.files.length >= 100
+        || data.files.length !== data.changedFiles) {
       return null;
     }
+    // The listing has no old path for a rename; do not clear that PR automatically.
+    if (!data.files.every(f => ['ADDED', 'MODIFIED', 'DELETED'].includes(f?.changeType))) return null;
+    return data.files.map(f => f?.path);
+  } catch {
+    return null;
   }
-  if (!dir || !existsSync(dir)) return null;
-  const branch = git(dir, ['rev-parse', '--abbrev-ref', 'HEAD']);
-  if (!branch || branch === 'HEAD' || branch === 'main' || branch === 'master') return null;
-  const raw = git(dir, ['diff', '--no-renames', '--name-only', 'origin/main...HEAD']);
-  if (!raw) return null;
-  const files = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  return files.length ? files : null;
 }
 export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIdentity,environment=process.env,permitsRailway=()=>false,permitsSupabase=()=>false,permitsProviderRead=()=>false,overrideMode='allow',aiRulesChangedFiles}={}) {
   if(!payload)return null;const input=boundaryInput(payload,host);if(!input)return null;
@@ -523,6 +517,9 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
       if(allMergesAreAiRules) {
         const allSafe=merges.every(record=>{
           const prRef=record.positionals?.[0]??null;
+          // Only a standalone implicit merge shares the original shell's selector context.
+          if(prRef===null&&(sources.length!==1||!/^\s*gh[ \t]+pr[ \t]+merge(?:[ \t]+--(?:squash|merge|rebase|auto|delete-branch))*[ \t]*$/i.test(sources[0])
+            ||record.directory||envGhRepo||inlineGhRepo||(record.explicitRepos?.length??0)>0))return false;
           const files=aiRulesChangedFiles!==undefined
             ?(typeof aiRulesChangedFiles==='function'?aiRulesChangedFiles(record,{cwd:input.cwd,prRef,dir:aiRulesDir}):aiRulesChangedFiles)
             :resolveLiveAiRulesChangedFiles({prRef,dir:aiRulesDir});

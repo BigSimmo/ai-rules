@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import childProcess from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -110,45 +111,46 @@ test('Amendment 12: Ward-Flow, Database, and PsychSift PR merges stay 100% BLOCK
   assert.match(chainedRes, /BLOCKED:/);
 });
 
-test('Amendment 12: live git diff fallback on local ai-rules repo allows non-main rule branch and fails closed on guard/main', () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'ai-rules-live-diff-'));
+test('Amendment 12: implicit PR lookup needs complete GitHub evidence', t => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'ai-rules-pr-lookup-'));
+  const calls = [];
+  const verified = { url: 'https://github.com/BigSimmo/ai-rules/pull/1', state: 'OPEN', changedFiles: 1, files: [{ path: 'global-rules.md', changeType: 'MODIFIED' }] };
+  let response = verified;
+  t.mock.method(childProcess, 'execFileSync', (program, args, options) => {
+    assert.equal(program, 'gh');
+    calls.push({ args, cwd: options.cwd });
+    if (response instanceof Error) throw response;
+    return JSON.stringify(response);
+  });
+  syncBuiltinESMExports();
   try {
-    const git = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-    git('init', '-b', 'main');
-    git('config', 'user.email', 'test@example.invalid');
-    git('config', 'user.name', 'Test');
-    git('remote', 'add', 'origin', 'https://github.com/BigSimmo/ai-rules.git');
-    writeFileSync(path.join(dir, 'global-rules.md'), 'base\n', 'utf8');
-    writeFileSync(path.join(dir, 'ward-host-hooks.mjs'), '// base\n', 'utf8');
-    git('add', '.');
-    git('commit', '-m', 'init');
-    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-
-    // On main -> fail closed
-    assert.equal(typeof assessBoundary(
+    const decision = () => assessBoundary(
       { tool_name: 'Bash', tool_input: { command: 'gh pr merge --squash' }, cwd: dir },
       'claude',
-    ), 'string');
-
-    // Non-main branch with rule-text only -> ALLOW
-    git('checkout', '-b', 'fix/rule-only');
-    writeFileSync(path.join(dir, 'global-rules.md'), 'updated rule\n', 'utf8');
-    git('commit', '-am', 'rule edit');
-    assert.equal(assessBoundary(
-      { tool_name: 'Bash', tool_input: { command: 'gh pr merge --squash' }, cwd: dir },
-      'claude',
-    ), null);
-
-    // Non-main branch touching guard file -> BLOCK
-    writeFileSync(path.join(dir, 'ward-host-hooks.mjs'), '// guard edit\n', 'utf8');
-    git('commit', '-am', 'guard edit');
-    const blocked = assessBoundary(
-      { tool_name: 'Bash', tool_input: { command: 'gh pr merge --squash' }, cwd: dir },
-      'claude',
+      { identity: aiRulesId, environment: {} },
     );
-    assert.equal(typeof blocked, 'string');
-    assert.match(blocked, /BLOCKED:/);
+    assert.equal(decision(), null);
+    assert.deepEqual(calls, [{ args: ['pr', 'view', '--json', 'changedFiles,files,state,url'], cwd: dir }]);
+    const scopedDecision = assessBoundary(
+      { tool_name: 'Bash', tool_input: { command: 'gh pr merge --squash' }, cwd: dir },
+      'claude', { identity: aiRulesId, environment: { GH_REPO: 'BigSimmo/ai-rules' } },
+    );
+    assert.match(scopedDecision, /BLOCKED:/);
+    assert.equal(calls.length, 1, 'an externally scoped selector must not be guessed');
+    for (const inconclusive of [
+      new Error('lookup unavailable'),
+      { ...verified, state: 'CLOSED' },
+      { ...verified, changedFiles: 2 },
+      { ...verified, url: 'https://github.com/example/elsewhere/pull/1' },
+      { ...verified, files: [{ path: 'ward-host-hooks.mjs', changeType: 'MODIFIED' }] },
+      { ...verified, files: [{ path: 'renamed.md', changeType: 'RENAMED' }] },
+    ]) {
+      response = inconclusive;
+      assert.match(decision(), /BLOCKED:/);
+    }
   } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -198,4 +200,18 @@ test('Amendment 12: protect-ward-flow allows global-rules.md edits in worktrees 
     assert.ok(guardShellDecision(`echo x >> D:/Worktrees/ai-rules-rule-fix/${guardFile}`, 'bash', 'C:/Temp'), `worktree guard file must still trigger GUARD_NAMES: ${guardFile}`);
   }
   assert.ok(guardFileDecision(JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: `${home}/ai-rules/protect-ward-flow.mjs` }, cwd: 'C:/Temp' })));
+});
+
+test('Amendment 12: a Git read redirected within the shell worktree is allowed', () => {
+  const cwd = 'D:/Worktrees/ai-rules-rule-fix';
+  const elsewhere = `${os.homedir().replaceAll('\\', '/')}/ai-rules`;
+  assert.equal(guardShellDecision(`git -C "${elsewhere}" status > "global-rules.md"`, 'bash', cwd), null);
+});
+
+test('Amendment 12: a read-only interpreter leaves later shell worktree writes in the worktree', () => {
+  const cwd = 'D:/Worktrees/ai-rules-rule-fix';
+  const elsewhere = `${os.homedir().replaceAll('\\', '/')}/ai-rules`;
+  for (const read of [`python -c "import os; os.chdir('${elsewhere}')"`, `node -e "process.chdir('${elsewhere}')"`]) {
+    assert.equal(guardShellDecision(`${read}; echo x > "global-rules.md"`, 'bash', cwd), null);
+  }
 });
