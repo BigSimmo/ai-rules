@@ -1348,6 +1348,9 @@ def handle_user_prompt(payload: dict) -> dict:
         log_event('UserPromptSubmit', sid, payload, status='privacy_blocked')
         return {}
     raw_query = get_prompt_text(payload)
+    if _has_direct_optout(raw_query) or _has_unquoted_private_tag(raw_query):
+        write_slot(sid, 'excluded_user_turn', '1', state_dir)
+        pop_slot(sid, 'pending_user', state_dir, consume=True)
     if not raw_query or raw_query[0] in ('/', '!', '#'):
         log_event('UserPromptSubmit', sid, payload, status='skipped_short_or_cmd')
         return {}
@@ -1365,6 +1368,7 @@ def handle_user_prompt(payload: dict) -> dict:
 
     cleaned_for_capture = clean_text(raw_query)
     if cleaned_for_capture and not is_excluded_turn(cleaned_for_capture) and not re.fullmatch(r'/remember(?:\s+(?:preview|dry[- ]?run))?\.?', cleaned_for_capture, re.I):
+        pop_slot(sid, 'excluded_user_turn', state_dir, consume=True)
         write_slot(sid, 'pending_user', cleaned_for_capture, state_dir)
 
     if len(raw_query) < MIN_PROMPT_CHARS:
@@ -1544,6 +1548,9 @@ def _handle_stop_grok(payload: dict) -> dict:
     last_line = int(state.get('lastCapturedLine', -1))
     captured_turns: list[str] = []
     max_seen_line = last_line
+    # Preserve the excluded turn when Stop and assistant transcript flush arrive separately.
+    excluded_user_turn = bool(state.get('lastGrokExplicitOptOut'))
+    prompt_excluded = slot_path_for(sid, 'excluded_user_turn', state_dir).is_file()
     has_user_in_transcript = False
     has_new_user_in_batch = False
     new_user_hash: str | None = None
@@ -1577,15 +1584,27 @@ def _handle_stop_grok(payload: dict) -> dict:
             role, raw_text = _extract_grok_entry(obj)
             if role == 'user':
                 has_user_in_transcript = True
+                excluded_user_turn = _has_direct_optout(strip_private(_strip_wrappers(raw_text)))
             if idx <= last_line:
                 continue
             max_seen_line = max(max_seen_line, idx)
             if not role or not raw_text.strip():
                 continue
             visible = strip_private(_strip_wrappers(raw_text))
+            # Scope only explicit per-turn opt-outs. Patient data, tracebacks and session
+            # privacy directives still abort the batch; no allowlist or tier changes.
             if _is_phi_or_optout(visible):
+                if (
+                    role == 'user' and excluded_user_turn
+                    and not check_patient_data(visible, tier='store_send')['blocked']
+                    and not _TRACEBACK_RE.search(visible)
+                    and not _has_session_private_directive(visible)
+                ):
+                    continue
                 log_event('Stop', sid, payload, status='aborted_phi_or_optout')
                 return {}
+            if role == 'assistant' and excluded_user_turn:
+                continue
             if _is_automated_probe(visible):
                 pop_slot(sid, 'pending_user', state_dir, consume=not dry_run)
                 log_event('Stop', sid, payload, status='skipped_automated_probe')
@@ -1613,7 +1632,7 @@ def _handle_stop_grok(payload: dict) -> dict:
     if _is_automated_probe(pending_user):
         log_event('Stop', sid, payload, status='skipped_automated_probe')
         return {}
-    if not has_new_user_in_batch and pending_user:
+    if not has_new_user_in_batch and pending_user and not (excluded_user_turn or prompt_excluded):
         uh = sha16(pending_user)
         if uh != state.get('lastUserHash') and not _is_phi_or_optout(pending_user) and not _is_mostly_logs(pending_user):
             captured_turns.insert(0, f'[user]\n{pending_user}')
@@ -1632,7 +1651,8 @@ def _handle_stop_grok(payload: dict) -> dict:
             log_event('Stop', sid, payload, status='skipped_automated_probe')
             return {}
         cleaned_fb = clean_text(fallback_msg)
-        if cleaned_fb and not _is_mostly_logs(visible_fb) and not _is_phi_or_optout(cleaned_fb):
+        if (not (excluded_user_turn or prompt_excluded) and cleaned_fb
+                and not _is_mostly_logs(visible_fb) and not _is_phi_or_optout(cleaned_fb)):
             fb_hash = sha16(cleaned_fb)
             if fb_hash != new_assistant_hash and fb_hash != state.get('lastAssistantHash'):
                 captured_turns.append(f'[assistant]\n{cleaned_fb}')
@@ -1644,6 +1664,7 @@ def _handle_stop_grok(payload: dict) -> dict:
             or (t_size is not None and (state.get('lastTranscriptSize') != t_size or state.get('lastTranscriptMtimeNs') != t_mtime_ns))
         ):
             state['lastCapturedLine'] = max_seen_line
+            state['lastGrokExplicitOptOut'] = excluded_user_turn
             if t_size is not None:
                 state['lastTranscriptSize'] = t_size
                 state['lastTranscriptMtimeNs'] = t_mtime_ns
@@ -1689,6 +1710,7 @@ def _handle_stop_grok(payload: dict) -> dict:
     valid_statuses = {'unknown', 'queued', 'extracting', 'chunking', 'embedding', 'indexing', 'done'}
     if isinstance(res, dict) and isinstance(res.get('id'), str) and res.get('id') and res.get('status') in valid_statuses:
         state['lastCapturedLine'] = max_seen_line
+        state['lastGrokExplicitOptOut'] = excluded_user_turn
         if t_size is not None:
             state['lastTranscriptSize'] = t_size
             state['lastTranscriptMtimeNs'] = t_mtime_ns
