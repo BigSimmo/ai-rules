@@ -1,7 +1,7 @@
 # Browser Use Cloud: per-agent connection and sign-in steps
 
 Reference for every agent that uses the shared cloud browser (global rules §5, rung 5). The rules in
-`global-rules.md` win if this page and the rules disagree. Nothing here grants new access: passkeys,
+`global-rules.md` win if this page and the rules disagree. Apart from the Google/Gmail session exception recorded below (Josh, 9 Dec 2026), nothing here grants new access: passkeys,
 one-time/2FA codes, SSO ("Sign in with ...") prompts, OAuth/consent screens, Google security prompts,
 payments and sensitive sites stay Josh's (§5, skill `vault-rule`).
 
