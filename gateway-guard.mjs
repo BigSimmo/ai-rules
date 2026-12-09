@@ -66,7 +66,7 @@ function stmtRefused(stmt, pid, depth) {
     if (i >= 0 && low.slice(0, i).every(a => a.startsWith('-') || !/^(gateway|status|start)$/.test(a)) && /^(restart|stop)$/.test(low[i + 1] ?? '')) return true;
   }
   // Kills by name: Stop-Process -Name hermes, taskkill /IM hermes.exe (not python in general).
-  if (/^(stop-process|spps|taskkill|kill|pkill)$/.test(p) && low.some(a => /^hermes(\.exe)?$/.test(a))) return true;
+  if (/^(stop-process|spps|taskkill|kill|pkill)$/.test(p) && low.some(a => /^hermes(\.exe)?$/.test(a.replace(/^[$(`]+|[`)]+(?:\.id)?$/g, '')))) return true;
   if (/^python(3(\.\d+)?)?$|^py$/.test(p) && low.includes('-m') && low.some(a => /^hermes_cli(\.main)?$/.test(a))) {
     const i = low.indexOf('gateway'); if (i >= 0 && /^(restart|stop)$/.test(low[i + 1] ?? '')) return true;
   }
