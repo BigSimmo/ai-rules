@@ -1016,7 +1016,7 @@ export function protectDecision(raw, { overrideMode = 'allow' } = {}) {
   }
   const envelopeDeny = executionEnvelopeDecision(payload);
   if (envelopeDeny) return envelopeDeny;
-  if (!raw.includes('\\u') && !raw.includes('\\U') && !raw.includes('^') && !raw.includes('`') && !raw.includes('""') && !raw.includes("''") && !/(?:^|[\s;|&("'])[A-Za-z0-9_.-]+\\[A-Za-z0-9_.-]/i.test(raw) && !/['"]\s*\+\s*['"]/.test(raw) && !/powershell|pwsh/i.test(raw) && !DESTRUCTIVE_STEM.test(raw)) return null;
+  if (!raw.includes('\\u') && !raw.includes('\\U') && !raw.includes('^') && !raw.includes('`') && !raw.includes('""') && !raw.includes("''") && !/(?:^|[\s;|&("'])[A-Za-z0-9_.-]+\\+[A-Za-z0-9_.-]/i.test(raw) && !/['"]\s*\+\s*['"]/.test(raw) && !/powershell|pwsh/i.test(raw) && !DESTRUCTIVE_STEM.test(raw)) return null;
   const rawToolName = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_name ?? payload.toolName) : undefined;
   const rawToolInput = payload && typeof payload === 'object' && !Array.isArray(payload) ? (payload.tool_input ?? payload.toolInput) : undefined;
   const parsed = present(rawToolName) && rawToolName !== '';
@@ -1621,6 +1621,9 @@ function writeTargets(stmt, shell) {
     const plain = [];
     for (let k = 0; k < args.length; k++) {
       const a = args[k];
+      const outEq = /^--output=(.+)$/i.exec(a);
+      if (outEq) { targets.push(outEq[1]); continue; }
+      if (/^--output$/i.test(a) && args[k + 1]) { targets.push(args[++k]); continue; }
       if (/^-(?:dest|destination|path|literalpath|lp|filepath|newname)$/i.test(a)) { plain.push(args[++k] ?? ''); continue; }
       if (/^-/.test(a) || /^\/[a-z]+$/i.test(a)) continue;
       plain.push(a);

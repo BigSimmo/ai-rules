@@ -13,7 +13,7 @@ import { evaluateHardstops } from './hardstops.mjs';
 import { mailDecision, shellMailDecision } from './mail-guard.mjs';
 import { redactResponse } from './onepassword-redact.mjs';
 import { checkObjectPatientData } from './patient-filter.mjs';
-import { guardFileDecision, protectDecision } from './protect-ward-flow.mjs';
+import { guardFileDecision, guardShellDecision, protectDecision } from './protect-ward-flow.mjs';
 import {
   cliMailCalendarDecision,
   hermesLaunchReason,
@@ -249,7 +249,7 @@ test('allows all 20 benign false positives and adversarial counterexamples', { t
   assert.equal(JSON.parse(pyRes.stdout.trim()).code, 'SECRET_PRINT_BLOCKED');
   assert.ok(protectDecision(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'r\\m -rf C:/Users/joshs/Backups/synthetic.txt' } })));
   assert.ok(protectDecision(JSON.stringify({ tool_name: 'Bash', tool_input: { command: "r''m -rf C:/Users/joshs/Backups/synthetic.txt" } })));
-  assert.ok(protectDecision(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'rg --pre="echo x > protect-ward-flow.mjs" foo' } })));
-  assert.ok(protectDecision(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git diff --output=protect-ward-flow.mjs' } })));
+  assert.ok(guardShellDecision('rg --pre="echo x > protect-ward-flow.mjs" foo', 'bash'));
+  assert.ok(guardShellDecision('git diff --output=protect-ward-flow.mjs', 'bash'));
   assert.equal(runAdapter({ tool_name: 'run_command', tool_input: { CommandLine: 'k\\ill -9 $(pg\\rep he\\rmes)' } }).decision, 'deny');
 });
