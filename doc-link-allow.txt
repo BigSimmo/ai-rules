@@ -31,3 +31,6 @@ HOOKS.md::C:/Users/joshs/.shellular/hooks/shellular-notify.mjs
 README-history.md::~/.trae/user_rules/josh-shared-core.md
 README-history.md::~/.trae/user_rules
 README-history.md::C:/Users/joshs/.commandcode/AGENTS.md
+# 2026-12-09 cron audit: valid cross-repo references
+josh-shared-core.md::docs/OVERDUE_GUIDELINES_LEDGER.md
+AGENTS.md::ai-rules/public/shared-working-rules.md
