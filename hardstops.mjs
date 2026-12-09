@@ -85,17 +85,84 @@ function splitShellStatements(command) {
   return out;
 }
 
-// A read-only search whose pattern text merely contains "op read" (rg -n "op read" ., git grep "op read") is not
-// running op. Only the quoted pattern text of such a statement is blanked, and only when the statement has no command
-// or process substitution; every other statement (and any nested shell such as bash -c "op read ...") is still tested.
-const SEARCH_TOOL_STMT_RE = /^(?:rg|grep|egrep|fgrep|ag|findstr|select-string|sls|git(?:\.exe)?(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+grep)(?:\.exe)?\s/i;
-const SUBSTITUTION_RE = /\$\(|`|<\(|>\(|\$\{|@\(/;
+// Only exempt quoted patterns in a simple search with understood options, never paths or opaque arguments.
+const GREP_SWITCH = /^(?:-[EFGPHhirRInlLqsvwxczo]+|--(?:fixed-strings|ignore-case|line-number|recursive|quiet))$/;
+const SEARCH_SWITCHES = new Map([
+  ['rg', /^(?:-[FHhinlNqSsvwxoc]+|--(?:fixed-strings|ignore-case|line-number|quiet|hidden|no-ignore))$/],
+  ['grep', GREP_SWITCH], ['egrep', GREP_SWITCH], ['fgrep', GREP_SWITCH],
+  ['git', /^(?:-[EFGPHIhinlLqvwoc]+|--(?:fixed-strings|ignore-case|line-number|quiet))$/],
+  ['ag', /^-[iNnQsSvw]+$/],
+  ['findstr', /^\/[bilrsvxmnop]$/i],
+  ['select-string', /^-(?:SimpleMatch|CaseSensitive|Quiet|List|AllMatches|NotMatch)$/i],
+]);
+
 function blankSearchPatternText(cmd) {
-  return splitShellStatements(cmd).map(stmt => (
-    SEARCH_TOOL_STMT_RE.test(stmt) && !SUBSTITUTION_RE.test(stmt)
-      ? stmt.replace(/"[^"]*"|'[^']*'/g, '""')
-      : stmt
-  )).join('\n');
+  // Do not interpret mixed quoting, expansions, shell operators, or escapes outside quotes.
+  if (/[\u2018-\u201f\u2028\u2029]/.test(cmd)) return cmd;
+  const word = /[ \t]*("(?:\\[^"`$%!\x00-\x1f]|[^"\\`$%!\x00-\x1f])*"|'[^'"`$%!&|<>^();\x00-\x1f]*'|[-\w./:+]+)(?=[ \t]|$)/gyd;
+  const input = cmd.replace(/[ \t]+$/, '');
+  const args = [];
+  const spans = [];
+  while (word.lastIndex < input.length) {
+    const token = word.exec(input);
+    if (!token) return cmd;
+    args.push(token[1]);
+    spans.push(token.indices[1]);
+  }
+
+  const quoted = value => value?.startsWith('"') || value?.startsWith("'");
+  const unquote = value => quoted(value) ? value.slice(1, -1) : value;
+  let tool = args[0]?.toLowerCase().replace(/\.exe$/, '');
+  if (tool === 'sls') tool = 'select-string';
+  const switches = SEARCH_SWITCHES.get(tool);
+  if (!switches) return cmd;
+  let i = 1;
+  if (tool === 'git') {
+    while (args[i] === '-C' && args[i + 1] !== undefined) i += 2;
+    if (args[i++] !== 'grep') return cmd;
+  }
+
+  const explicit = [];
+  const rgOrGrep = tool === 'rg' || switches === GREP_SWITCH;
+  let positional = -1;
+  let options = true;
+  for (; i < args.length; i++) {
+    const arg = args[i];
+    const value = unquote(arg);
+    const isOption = value.startsWith(tool === 'findstr' ? '/' : '-') && value !== '-';
+    if (options && isOption) {
+      // Quoting an option-like word does not reliably make it an operand.
+      if (quoted(arg)) return cmd;
+      if (switches.test(arg)) continue;
+      if ((rgOrGrep || tool === 'git') && arg === '--') {
+        if (tool === 'git' && positional < 0 && !explicit.length) return cmd;
+        options = false;
+        continue;
+      }
+      const patternOption = ((rgOrGrep || tool === 'git') && arg === '-e')
+        || (rgOrGrep && arg === '--regexp')
+        || (tool === 'select-string' && /^-Pattern$/i.test(arg));
+      const pathOption = (tool === 'rg' && (arg === '-g' || arg === '--glob'))
+        || (tool === 'select-string' && /^-(?:Path|LiteralPath)$/i.test(arg));
+      if (!patternOption && !pathOption) return cmd;
+      if (args[++i] === undefined || unquote(args[i]).startsWith('-')) return cmd;
+      if (patternOption) explicit.push(i);
+    } else if (positional < 0) {
+      positional = i;
+    }
+  }
+
+  const patterns = (explicit.length ? explicit : [positional]).filter(index => quoted(args[index]));
+  // Keep the original quotes and all non-pattern text intact.
+  const parts = [];
+  let offset = 0;
+  for (const index of patterns) {
+    const [start, end] = spans[index];
+    parts.push(cmd.slice(offset, start + 1));
+    offset = end - 1;
+  }
+  parts.push(cmd.slice(offset));
+  return parts.join('');
 }
 
 export function isSecretPrintCommand(command) {

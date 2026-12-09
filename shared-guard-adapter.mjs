@@ -1893,7 +1893,6 @@ const SUBAGENT_TOOL_RE = /^(?:invoke_subagent|Agent|Task|spawn_agent|collaborati
 const LOCAL_LEAF_SUBAGENT_CAP = 5;
 const CLOUD_LEAF_SUBAGENT_CAP = 3;
 const PAID_HOST_RE = /https?:\/\/(?:backend\.composio\.dev|api\.minimax\.io|openrouter\.ai\/api|api\.anthropic\.com\/v1\/messages|api\.openai\.com\/v1\/(?:responses|chat\/completions))/i;
-const BROWSER_USE_STOP_URL_RE = /https?:\/\/api\.browser-use\.com\/api\/v\d+\/browsers\/[A-Za-z0-9_-]+\/?(?=[\s'"`]|$)/i;
 const HTTP_CLIENT_RE = /^(?:curl|wget|http|https|xh|httpie|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|bitsadmin|certutil|aria2c|lwp-request)$/;
 const INTERPRETER_RE = /^(?:python[\d.]*|py|node|nodejs|deno|bun|ruby|perl|php|lua|uv|uvx|pipx|npx|pnpm|bash|sh|zsh|dash|pwsh|powershell|cmd)$/;
 // Browser Use (bu.py, bu, browser-use) is not held by spend-hold.json (Josh, 9 Dec 2026: no weekly cap).
@@ -1984,17 +1983,6 @@ function expandVariables(segments) {
 const PAID_URL_PRESENT_RE = new RegExp(PAID_HOST_RE.source, 'i');
 const UNRESOLVED_VAR_RE = /\$\{?[A-Za-z_]|%[A-Za-z_][A-Za-z0-9_]*%|\$env:/;
 
-// A verified Browser Use cleanup: PATCH /browsers/{id} with {"action":"stop"} and nothing else paid in the segment.
-function isBrowserUseStopCall(segment) {
-  const text = decodeUrlish(segment);
-  if (!BROWSER_USE_STOP_URL_RE.test(text)) return false;
-  const urls = text.match(new RegExp(PAID_HOST_RE.source, 'gi')) ?? [];
-  if (urls.length !== 1) return false;
-  if (/\$|%[A-Za-z_]/.test(text.replace(/\$\{?[A-Za-z_]*$/, ''))) return false;
-  if (!/(?:-X|--request|-Method)\s*=?\s*["']?PATCH\b/i.test(text)) return false;
-  return /["']?\\?"?action\\?"?["']?\s*:\s*["']?\\?"?stop\\?"?["']?/i.test(text) || /action=stop\b/i.test(text);
-}
-
 function isPaidWords(words, depth) {
   if (depth > 6 || words.length === 0) return false;
   let i = 0;
@@ -2007,7 +1995,6 @@ function isPaidWords(words, depth) {
   if (MENTION_ONLY_RE.test(first)) return false;
   if (PAID_TOOL_NAME_RE.test(first)) return !rest.every(a => /^(?:-h|--help|--version|-v)$/i.test(a));
   if (HTTP_CLIENT_RE.test(first)) {
-    if (isBrowserUseStopCall(text)) return false;
     // A paid URL, or a URL we cannot resolve (built from a variable), is treated as paid while a hold is active.
     return PAID_URL_PRESENT_RE.test(decoded) || UNRESOLVED_VAR_RE.test(text) || /^(?:https?:\/\/)?[^\s]*\$/.test(rest.join(' '));
   }
@@ -2025,11 +2012,9 @@ function isPaidWords(words, depth) {
       const codeIdx = rest.findIndex(a => /^(?:-c|-command|-encodedcommand|\/c|\/k)$/i.test(a));
       if (codeIdx >= 0 && isPaidCommand(rest.slice(codeIdx + 1).join(' '), depth + 1)) return true;
     }
-    if (PAID_URL_PRESENT_RE.test(decoded)) return !isBrowserUseStopCall(text);
-    return false;
   }
-  // Unknown program: a paid URL in its arguments is treated as a call.
-  return PAID_URL_PRESENT_RE.test(decoded) && !isBrowserUseStopCall(text);
+  // For interpreters and unknown programs, a paid URL in the arguments is treated as a call.
+  return PAID_URL_PRESENT_RE.test(decoded);
 }
 
 function isPaidCommand(command, depth = 0) {
