@@ -222,8 +222,16 @@ def measure_antigravity(home: Path, workspace: Path | None) -> tuple[dict[str, o
     projectless = user_top + builtin + plugin_skills
     with_ws = projectless + ws_skills
 
-    # Internal duplicates within user_top + builtin (plugin overlaps reported separately)
-    internal_dups = find_duplicates(user_top + builtin)
+    # Internal duplicates within user_top or user_top colliding with builtin.
+    # Vendor-owned builtin-only duplicates (e.g. native_swarm + native_swarm_coordination)
+    # are surfaced separately since user/repo sync cannot edit builtin skills.
+    user_names = {str(x["name"]).lower() for x in user_top}
+    internal_dups = {
+        name: paths
+        for name, paths in find_duplicates(user_top + builtin).items()
+        if name in user_names
+    }
+    builtin_dups = find_duplicates(builtin)
     plugin_overlaps = find_duplicates(user_top + plugin_skills)
 
     budget = BUDGETS["antigravity"]
@@ -259,6 +267,7 @@ def measure_antigravity(home: Path, workspace: Path | None) -> tuple[dict[str, o
         "headroom_projectless": budget["cliff"] - proj_chars,
         "status": "OVERFLOW" if total_chars > budget["cliff"] else ("WARN" if total_chars > budget["warn"] else "OK"),
         "internal_duplicates": internal_dups,
+        "builtin_duplicates": builtin_dups,
         "plugin_name_overlaps": sorted(plugin_overlaps.keys()),
         "top_verbose_local": [
             {"name": x["name"], "desc_chars": x["desc_chars"], "line_chars": x["line_chars"]}

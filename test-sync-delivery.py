@@ -205,6 +205,42 @@ class SkillsDelivery(unittest.TestCase):
         finally: d.apply=real
         self.assertFalse((self.root/'skills-delivery-state.json').exists())
         self.assertEqual(self.t1.read_bytes(),b'v1'+NL)
+    def test_install_missing_flag_creates_target_and_records_state(self):
+        c_path=self.home/'c/skills/x/SKILL.md'
+        self.t1.write_bytes(b'v1'+NL); self.t2.write_bytes(b'v2'+NL)
+        self.assertEqual(d.run(self.root,self.home,'skills',check=True,install_missing=True),1)
+        self.assertFalse(c_path.exists())
+        self.assertFalse((self.root/'skills-delivery-state.json').exists())
+        self.assertEqual(d.run(self.root,self.home,'skills',install_missing=True),0)
+        self.assertEqual(c_path.read_bytes(),b'v2'+NL)
+        state=json.loads((self.root/'skills-delivery-state.json').read_text())
+        self.assertEqual(state['x|c/skills/x/SKILL.md'],d.sha(b'v2'+NL))
+    def test_declarative_install_if_missing_only_creates_declared_entries(self):
+        (self.root/'skills/y').mkdir(parents=True)
+        (self.root/'skills/y/SKILL.md').write_bytes(b'y1'+NL)
+        self.contract['skills']=[
+            {'name':'x','source':'skills/x/SKILL.md','targets':['c/skills/x/SKILL.md'],'known_previous_sha256':[]},
+            {'name':'y','source':'skills/y/SKILL.md','targets':['d/skills/y/SKILL.md'],'install_if_missing':True,'known_previous_sha256':[]},
+        ]
+        (self.root/'skills-contract.json').write_text(json.dumps(self.contract))
+        self.assertEqual(d.run(self.root,self.home,'skills',check=True),1)
+        self.assertFalse((self.home/'d/skills/y/SKILL.md').exists())
+        self.assertEqual(self.run_skills(),0)
+        self.assertFalse((self.home/'c/skills/x/SKILL.md').exists())
+        self.assertEqual((self.home/'d/skills/y/SKILL.md').read_bytes(),b'y1'+NL)
+    def test_install_missing_rollback_removes_newly_created_target(self):
+        self.t1.write_bytes(b'v1'+NL); self.t2.write_bytes(b'v1'+NL)
+        c_path=self.home/'c/skills/x/SKILL.md'
+        real_replace=os.replace
+        def fail_on_t2(src,dst):
+            if dst==self.t2: raise OSError('late install failure')
+            real_replace(src,dst)
+        sources,items,_=d.plan(self.root,self.home,'skills',install_missing=True)
+        with self.assertRaisesRegex(OSError,'late install failure'):
+            d.apply(sources,items,replace=fail_on_t2)
+        self.assertFalse(c_path.exists())
+        self.assertEqual(self.t1.read_bytes(),b'v1'+NL)
+        self.assertEqual(self.t2.read_bytes(),b'v1'+NL)
 
 class DeliveredHashesTests(unittest.TestCase):
     def setUp(self):

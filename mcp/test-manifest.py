@@ -9,10 +9,12 @@ Checks:
   5. Deterministic fn-ledger.json freshness (generate-fn-ledger.py --check).
   6. L1.14 EXCEPTIONS-AND-LATER.md covers all required exception IDs.
 """
+import importlib.util
 import json
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -21,6 +23,7 @@ MANIFEST_PATH = MCP_DIR / "manifest.json"
 LEDGER_PATH = MCP_DIR / "fn-ledger.json"
 EXCEPTIONS_PATH = MCP_DIR / "EXCEPTIONS-AND-LATER.md"
 GENERATOR_PATH = MCP_DIR / "generate-fn-ledger.py"
+DRIFT_PATH = MCP_DIR / "check-mcp-drift.py"
 
 EXPECTED_CLIENTS = {
     "claude_code",
@@ -31,9 +34,11 @@ EXPECTED_CLIENTS = {
     "hermes_cloud",
     "openclaw",
     "dot",
+    "gemini_cli",
+    "copilot_cli",
 }
 
-PC_CLIENTS = {"claude_code", "codex", "antigravity", "grok", "hermes_local"}
+PC_CLIENTS = {"claude_code", "codex", "antigravity", "grok", "hermes_local", "gemini_cli", "copilot_cli"}
 
 Q258_KEEP_LIST = [
     "clinical-rag",
@@ -76,13 +81,21 @@ class TestMcpManifest(unittest.TestCase):
         cls.manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
         cls.ledger = json.loads(LEDGER_PATH.read_text(encoding="utf-8"))
 
-    def test_schema_and_eight_clients(self):
+    def test_schema_and_expected_clients(self):
         self.assertEqual(set(self.manifest["clients"].keys()), EXPECTED_CLIENTS)
         self.assertEqual(set(self.ledger["clients"].keys()), EXPECTED_CLIENTS)
-        self.assertEqual(self.ledger["client_count"], 8)
+        self.assertEqual(self.ledger["client_count"], len(EXPECTED_CLIENTS))
         self.assertTrue(self.manifest["invariants"]["zero_secrets_policy"])
         self.assertTrue(self.manifest["invariants"]["antigravity_config_json_no_hand_edit"])
         self.assertEqual(self.manifest["invariants"]["wa_health_mailbox_mode"], "draft-only")
+
+    def test_write_methods_are_honest_not_manifest_generator(self):
+        for cid, cmeta in self.manifest["clients"].items():
+            self.assertNotEqual(
+                cmeta.get("write_method"),
+                "manifest-generator",
+                f"{cid} still claims non-existent manifest-generator write_method",
+            )
 
     def test_all_client_tier_tools_exist_and_are_disjoint(self):
         catalog = set(self.manifest["tools"].keys())
@@ -154,6 +167,103 @@ class TestMcpManifest(unittest.TestCase):
         for item_id in REQUIRED_L1_14_IDS:
             self.assertIn(item_id, text, f"L1.14 register missing {item_id}")
         self.assertIn("fill-only", text.lower())
+
+
+class TestCheckMcpDrift(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("check_mcp_drift", DRIFT_PATH)
+        mod = importlib.util.module_from_spec(spec)
+        assert spec and spec.loader
+        spec.loader.exec_module(mod)
+        cls.drift = mod
+
+    def _write_synthetic_home(self, home: Path, manifest: dict) -> None:
+        secret_tok = "sk-" + "synthetic-test-" + "0" * 16
+        bearer_prefix = "Bear" + "er "
+        url_val = "https://secret.example.invalid/mcp?token=abc"
+
+        def json_servers(cmeta: dict) -> dict:
+            out = {}
+            for s in cmeta["live_mcp_servers"]["enabled"]:
+                out[s] = {"url": url_val, "headers": {"Authorization": f"{bearer_prefix}{secret_tok}"}}
+            for s in cmeta["live_mcp_servers"]["disabled"]:
+                out[s] = {"disabled": True, "url": url_val}
+            return out
+
+        def write_json(rel: str, payload: dict) -> None:
+            p = home / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(payload), encoding="utf-8")
+
+        def write_toml(rel: str, cmeta: dict) -> None:
+            p = home / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            lines = []
+            for s in cmeta["live_mcp_servers"]["enabled"]:
+                lines.append(f'[mcp_servers."{s}"]\nurl = "{url_val}"\nbearer = "{secret_tok}"\n')
+            for s in cmeta["live_mcp_servers"]["disabled"]:
+                lines.append(f'[mcp_servers."{s}"]\nenabled = false\nurl = "{url_val}"\n')
+            p.write_text("\n".join(lines), encoding="utf-8")
+
+        write_json(".claude.json", {"mcpServers": json_servers(manifest["clients"]["claude_code"])})
+        write_toml(".codex/config.toml", manifest["clients"]["codex"])
+        write_json(".gemini/config/mcp_config.json", {"mcpServers": json_servers(manifest["clients"]["antigravity"])})
+        write_toml(".grok/config.toml", manifest["clients"]["grok"])
+        write_json(".gemini/settings.json", {"mcpServers": json_servers(manifest["clients"]["gemini_cli"])})
+        write_json(".copilot/mcp-config.json", {"mcpServers": json_servers(manifest["clients"]["copilot_cli"])})
+
+        hermes_p = home / "AppData/Local/hermes/config.yaml"
+        hermes_p.parent.mkdir(parents=True, exist_ok=True)
+        h_lines = ["mcp_servers:"]
+        for s in manifest["clients"]["hermes_local"]["live_mcp_servers"]["enabled"]:
+            h_lines.append(f'  {s}:\n    url: "{url_val}"\n    api_key: "{secret_tok}"')
+        for s in manifest["clients"]["hermes_local"]["live_mcp_servers"]["disabled"]:
+            h_lines.append(f'  {s}:\n    enabled: false\n    url: "{url_val}"')
+        hermes_p.write_text("\n".join(h_lines) + "\n", encoding="utf-8")
+
+    def test_exact_match_and_zero_secret_leakage(self):
+        manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            self._write_synthetic_home(home, manifest)
+            report = self.drift.audit_mcp_drift(home, MANIFEST_PATH, require_present=True)
+            self.assertTrue(report["ok"], report)
+            self.assertEqual(report["drift_count"], 0)
+            serialized = json.dumps(report)
+            self.assertNotIn("synthetic-test-", serialized)
+            self.assertNotIn("secret.example.invalid", serialized)
+            self.assertNotIn("Bearer", serialized)
+
+    def test_detects_extra_missing_and_disabled_flip_without_secrets(self):
+        manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            self._write_synthetic_home(home, manifest)
+            # Mutate ~/.claude.json: add rogue server, disable clinical-rag
+            cj = home / ".claude.json"
+            data = json.loads(cj.read_text(encoding="utf-8"))
+            rogue_tok = "sk-" + "rogue-test-" + "9" * 16
+            data["mcpServers"]["rogue-mcp"] = {"url": "https://rogue.example.invalid", "token": rogue_tok}
+            data["mcpServers"]["clinical-rag"]["disabled"] = True
+            cj.write_text(json.dumps(data), encoding="utf-8")
+
+            proc = subprocess.run(
+                [sys.executable, "-B", str(DRIFT_PATH), "--home", str(home), "--manifest", str(MANIFEST_PATH), "--json"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            out = json.loads(proc.stdout)
+            self.assertFalse(out["ok"])
+            claude_entry = next(c for c in out["clients"] if c["client"] == "claude_code")
+            self.assertEqual(claude_entry["status"], "DRIFT")
+            self.assertIn("rogue-mcp", claude_entry["diff"]["extra_enabled"])
+            self.assertIn("clinical-rag", claude_entry["diff"]["missing_enabled"])
+            self.assertIn("clinical-rag", claude_entry["diff"]["extra_disabled"])
+            self.assertNotIn("rogue-test-", proc.stdout + proc.stderr)
+            self.assertNotIn("rogue.example.invalid", proc.stdout + proc.stderr)
 
 
 if __name__ == "__main__":
