@@ -88,14 +88,32 @@ TRANSIENT_FLAKE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 OWNER_GATE_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"^supabase/migrations/.*\.sql$", re.IGNORECASE),
-    re.compile(r"(?:^|/)hardstops\.[^/]+$", re.IGNORECASE),
-    re.compile(r"(?:^|/)ward-host-hooks\.mjs$", re.IGNORECASE),
-    re.compile(r"(?:^|/)protect-ward-flow\.mjs$", re.IGNORECASE),
+    re.compile(r"(?:^|/)supabase/migrations/.*\.sql$", re.IGNORECASE),
     re.compile(r"^hooks-src/", re.IGNORECASE),
     re.compile(r"^\.github/workflows/", re.IGNORECASE),
-    re.compile(r"(?:^|/)CODEOWNERS$"),
-    re.compile(r"(?:^|/)permissions-matrix\.json$", re.IGNORECASE),
+    re.compile(r"(?:^|/)hardstops\.[^/]+$", re.IGNORECASE),
+    re.compile(
+        r"(?:^|/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|"
+        r"mail-guard|hermes-mail-guard-adapter|gateway-guard|memory-guard|browser-secret-guard|"
+        r"agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|ward-boundary|"
+        r"ward-provider-read-adapter|estop)\.mjs$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:^|/)(?:guard-gmail-send|supermemory_hook|patient_filter|emergency_stop_holds|"
+        r"check-rules-approval|file_tools_write_guards)\.py$",
+        re.IGNORECASE,
+    ),
+    re.compile(r"(?:^|/)(?:guard-tripwire|stop-all-agents|Set-YoloMode)\.ps1$", re.IGNORECASE),
+    re.compile(r"(?:^|/)(?:supermemory|guards|sensitive-patterns|yolo-mode|permissions-matrix)\.json$", re.IGNORECASE),
+    re.compile(r"(?:^|/)PERMISSIONS\.md$", re.IGNORECASE),
+    re.compile(r"(?:^|/)(?:pre-commit|pre-push|rules-approval-signers|CODEOWNERS)$", re.IGNORECASE),
+    re.compile(r"(?:^|/)(?:rules-approval|rules-approval-review-notify)\.yml$", re.IGNORECASE),
+    re.compile(
+        r"^(?:\.gemini/settings\.json|\.gemini/config/hooks\.json|\.codex/browser/config\.toml|"
+        r"\.codex/hooks\.json|\.claude/settings\.json|\.github/codeowners)$",
+        re.IGNORECASE,
+    ),
 )
 
 TOKEN_REDACT_RE = re.compile(
@@ -553,6 +571,8 @@ class GitHubClient:
 
         if self.mode == "gh":
             cmd = ["pr", "merge", str(pr_number), "-R", f"{owner}/{repo}", f"--{method}"]
+            if head_sha:
+                cmd.extend(["--match-head-commit", head_sha])
             if auto:
                 cmd.append("--auto")
             res = self._run_gh(cmd, timeout=60)
@@ -1084,6 +1104,12 @@ def ensure_source_repo(
     )
     if existing is not None:
         is_mirror = existing.name.endswith(".git")
+        if is_mirror:
+            runner(
+                ["git", "-C", str(existing), "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"],
+                env=client.git_auth_env(),
+                timeout=15,
+            )
         return existing, is_mirror
 
     mirror = bare_mirror_path(repo_name, mirror_root)
@@ -1098,6 +1124,11 @@ def ensure_source_repo(
         raise PrEngineError(
             f"Failed to clone bare mirror for {owner}/{repo_name}: {client.redact((res.stderr or res.stdout).strip())}"
         )
+    runner(
+        ["git", "-C", str(mirror), "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"],
+        env=client.git_auth_env(),
+        timeout=15,
+    )
     return mirror, True
 
 
@@ -1750,11 +1781,19 @@ def cmd_workspace(
     )
     git_env = client.git_auth_env()
 
-    fetch_args = ["git", "-C", str(source_repo), "fetch", "--prune", "origin", base_ref]
+    fetch_args = [
+        "git",
+        "-C",
+        str(source_repo),
+        "fetch",
+        "--prune",
+        "origin",
+        f"+refs/heads/{base_ref}:refs/remotes/origin/{base_ref}",
+    ]
     if is_cross_repo:
         fetch_args.append(f"pull/{pr_number}/head")
     else:
-        fetch_args.append(head_ref)
+        fetch_args.append(f"+refs/heads/{head_ref}:refs/remotes/origin/{head_ref}")
 
     fetch_res = runner(fetch_args, env=git_env, timeout=120)
     if fetch_res.returncode != 0:

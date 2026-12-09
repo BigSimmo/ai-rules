@@ -195,10 +195,14 @@ class Option1AGateTests(unittest.TestCase):
     def test_owner_gate_patterns(self):
         gated = [
             "supabase/migrations/20261209_add_table.sql",
+            "apps/web/supabase/migrations/001.sql",
             "hardstops.mjs",
             "sub/hardstops.py",
             "ward-host-hooks.mjs",
             "protect-ward-flow.mjs",
+            "mail-guard.mjs",
+            "guard-tripwire.ps1",
+            ".claude/settings.json",
             "hooks-src/supermemory_hook.py",
             ".github/workflows/ci.yml",
             "CODEOWNERS",
@@ -843,6 +847,79 @@ class RerunDependabotLandCloudTests(unittest.TestCase):
         res_auto = pr_engine.cmd_land(client, "BigSimmo/ai-rules", 242, auto=True)
         self.assertTrue(res_auto["auto_merge_armed"])
         self.assertEqual(res_auto["merge_method"], "rebase")
+
+        # 4. gh CLI merge passes --match-head-commit to pin validated head SHA
+        gh_calls = []
+
+        def fake_gh_runner(cmd, **kwargs):
+            gh_calls.append(list(cmd))
+            if cmd[1:] == ["auth", "status"]:
+                return pr_engine.ExecResult(0, "Logged in", "")
+            return pr_engine.ExecResult(0, "", "")
+
+        gh_client = pr_engine.GitHubClient(gh_bin="gh", env={}, runner=fake_gh_runner)
+        gh_res = gh_client.merge_pr("BigSimmo", "ai-rules", 246, method="merge", head_sha="deadbeef1234", auto=True)
+        self.assertTrue(gh_res["auto_merge_armed"])
+        self.assertTrue(any("--match-head-commit" in c and "deadbeef1234" in c for c in gh_calls))
+
+    def test_bare_mirror_workspace_creates_origin_tracking_refs(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            origin, _, base_sha, head_sha = _create_bare_origin_with_pr(root, repo_name="demo")
+            mirror = root / "mirrors" / "demo.git"
+            wt_root = root / "worktrees"
+
+            res_clone = pr_engine.default_subprocess_runner(
+                ["git", "clone", "--bare", str(origin), str(mirror)]
+            )
+            self.assertEqual(res_clone.returncode, 0, res_clone.stderr)
+
+            client = FakeGitHubClient()
+            client.graphql_handler = lambda q, v: {
+                "data": {
+                    "repository": {
+                        "nameWithOwner": "BigSimmo/demo",
+                        "mergeCommitAllowed": True,
+                        "squashMergeAllowed": False,
+                        "rebaseMergeAllowed": False,
+                        "autoMergeAllowed": True,
+                        "pullRequest": {
+                            "id": "PR_99",
+                            "number": 99,
+                            "url": "https://github.com/BigSimmo/demo/pull/99",
+                            "state": "OPEN",
+                            "isDraft": False,
+                            "isCrossRepository": False,
+                            "mergeable": "MERGEABLE",
+                            "mergeStateStatus": "CLEAN",
+                            "headRefName": "feat/pr-10",
+                            "headRefOid": head_sha,
+                            "baseRefName": "main",
+                            "headRepository": {"nameWithOwner": "BigSimmo/demo"},
+                            "autoMergeRequest": None,
+                            "files": {"pageInfo": {"hasNextPage": False}, "nodes": [{"path": "README.md"}]},
+                            "reviewThreads": {"pageInfo": {"hasNextPage": False}, "nodes": []},
+                            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS", "contexts": {"nodes": []}}}}]},
+                        },
+                    }
+                }
+            }
+            ws = pr_engine.cmd_workspace(
+                client,
+                "BigSimmo/demo",
+                99,
+                repos_root=root / "no-repos",
+                worktree_root=wt_root,
+                mirror_root=root / "mirrors",
+            )
+            self.assertEqual(ws["head_sha"], head_sha)
+            self.assertTrue(Path(ws["workdir"]).is_dir())
+            # origin/main must also exist so sync-conflict works in bare-mirror worktrees
+            rev_base = pr_engine.default_subprocess_runner(
+                ["git", "-C", ws["workdir"], "rev-parse", "--verify", "origin/main"]
+            )
+            self.assertEqual(rev_base.returncode, 0, rev_base.stderr)
+            self.assertEqual(rev_base.stdout.strip(), base_sha)
 
     def test_cloud_run_and_cli_json_flag(self):
         client = FakeGitHubClient()
