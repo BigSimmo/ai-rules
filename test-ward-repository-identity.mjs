@@ -5,8 +5,8 @@ import {wardIdentityFromMetadata,assessBoundary} from './ward-host-hooks.mjs';
 const other='https://github.com/BigSimmo/ai-rules.git';
 const ward='https://github.com/BigSimmo/Ward-Flow.git';
 const fixture=(changes={})=>({fetch:[other],push:[other],top:'C:/synthetic/ai-rules',branch:'claude/ward-merged-branch-cleanup-hook',...changes});
-// 17 Nov 2026: git fetch now passes everywhere, so a Ward-only gated call (gh api) probes Ward identity.
-const PROBE='gh api user';
+// 9 Dec 2026 (Option 2A): `gh api` passes everywhere, so a Ward-only gated call (`gh issue create`) probes Ward identity.
+const PROBE='gh issue create';
 const decide=(command,metadata)=>assessBoundary({tool_name:'exec_command',tool_input:{cmd:command,workdir:metadata.top},cwd:'C:/synthetic/plain'},'codex',{identity:()=>wardIdentityFromMetadata(metadata),environment:{}});
 
 test('verified ai-rules origin outranks a Ward-named branch for fetch routing',()=>{
@@ -41,8 +41,9 @@ for(const [label,changes] of [
  assert.equal(identity.ward,true);
  assert.ok(decide(PROBE,metadata));
 });
-test('explicit Ward URL remains protected from a verified non-Ward checkout',()=>{
- assert.ok(decide('gh api repos/BigSimmo/Ward-Flow/issues',fixture()));
+test('explicit Ward URL remains protected from a verified non-Ward checkout; gh api passes',()=>{
+ assert.ok(decide('gh issue create -R github.com/BigSimmo/Ward-Flow',fixture()));
+ assert.equal(decide('gh api repos/BigSimmo/Ward-Flow/issues',fixture()),null); // Option 2A (9 Dec 2026)
  assert.equal(decide('git fetch https://github.com/BigSimmo/Ward-Flow.git',fixture()),null); // read-only (17 Nov 2026)
 });
 test('the fix supplies no universal main or force-push exception',()=>{

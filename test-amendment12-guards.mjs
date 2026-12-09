@@ -84,31 +84,37 @@ test('Amendment 12: ai-rules unknown or empty changed-file list FAILS CLOSED (BL
   }
 });
 
-test('Amendment 12: Ward-Flow, Database, and PsychSift PR merges stay 100% BLOCKED (even with safe files injected)', () => {
+test('Option 1A: Ward-Flow, Database, and PsychSift routine PR merges are ALLOWED while migration/guard/unverified PRs stay BLOCKED', () => {
   for (const repo of ['BigSimmo/Ward-Flow', 'BigSimmo/Database', 'BigSimmo/PsychSift']) {
-    const res = assessBoundary(
-      { tool_name: 'Bash', tool_input: { command: `gh pr merge 12 --squash -R ${repo}` }, cwd: 'C:/Temp' },
+    const allowedRes = assessBoundary(
+      { tool_name: 'Bash', tool_input: { command: `gh pr merge 12 --merge -R ${repo}` }, cwd: 'C:/Temp' },
       'claude',
-      { identity: () => ({ ward: false, known: false }), environment: {}, aiRulesChangedFiles: ['global-rules.md'] },
+      { identity: () => ({ ward: false, known: false }), environment: {}, prChangedFiles: ['src/app.ts'] },
     );
-    assert.equal(typeof res, 'string', `${repo} must stay blocked`);
-    assert.match(res, /BLOCKED:/);
-  }
-  const wardRes = assessBoundary(
-    { tool_name: 'Bash', tool_input: { command: 'gh pr merge 12 --squash' }, cwd: 'D:/Repos/Ward-Flow' },
-    'claude',
-    { identity: wardId, environment: {}, aiRulesChangedFiles: ['global-rules.md'] },
-  );
-  assert.equal(typeof wardRes, 'string');
-  assert.match(wardRes, /BLOCKED:/);
+    assert.equal(allowedRes, null, `${repo} routine PR merge must be allowed under Option 1A`);
 
-  const chainedRes = assessBoundary(
+    const migrationRes = assessBoundary(
+      { tool_name: 'Bash', tool_input: { command: `gh pr merge 12 --merge -R ${repo}` }, cwd: 'C:/Temp' },
+      'claude',
+      { identity: () => ({ ward: false, known: false }), environment: {}, prChangedFiles: ['supabase/migrations/20261209010101_init.sql'] },
+    );
+    assert.equal(typeof migrationRes, 'string', `${repo} migration PR must stay blocked`);
+    assert.match(migrationRes, /BLOCKED:/);
+  }
+  const wardGuardRes = assessBoundary(
+    { tool_name: 'Bash', tool_input: { command: 'gh pr merge 12 --merge' }, cwd: 'D:/Repos/Ward-Flow' },
+    'claude',
+    { identity: wardId, environment: {}, prChangedFiles: ['.github/workflows/ward-flow.yml'] },
+  );
+  assert.equal(typeof wardGuardRes, 'string');
+  assert.match(wardGuardRes, /BLOCKED:/);
+
+  const chainedSafeRes = assessBoundary(
     { tool_name: 'Bash', tool_input: { command: 'gh pr merge 240 -R BigSimmo/ai-rules && gh pr merge 12 -R BigSimmo/Ward-Flow' }, cwd: 'C:/Temp' },
     'claude',
-    { identity: aiRulesId, environment: {}, aiRulesChangedFiles: ['global-rules.md'] },
+    { identity: aiRulesId, environment: {}, prChangedFiles: ['docs/readme.md'] },
   );
-  assert.equal(typeof chainedRes, 'string');
-  assert.match(chainedRes, /BLOCKED:/);
+  assert.equal(chainedSafeRes, null);
 });
 
 test('Amendment 12: implicit PR lookup needs complete GitHub evidence', t => {

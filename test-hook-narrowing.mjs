@@ -166,11 +166,78 @@ test('Ward Flow: reads, feature pushes and PR creation pass; main, force and mer
       ['git push origin feature/x', 'allow'], ['git push -u origin HEAD', 'allow'], ['gh pr create --fill', 'allow'], ['gh pr ready 3', 'allow'],
       ['git push origin main', 'deny'], ['git push origin HEAD:master', 'deny'], ['git push --force origin feature/x', 'deny'],
       ['git push --force-with-lease origin feature/x', 'deny'], ['git push origin +feature/x', 'deny'], ['bash -c "git push origin main"', 'deny'],
-      ['gh pr merge 3 --squash', 'deny'], ['WARD_ALLOW_PUSH=1 gh pr merge 3 --squash', 'allow'], ['gh api repos/BigSimmo/Ward-Flow/issues', 'deny'],
+      ['gh pr merge 3 --squash', 'deny'], ['WARD_ALLOW_PUSH=1 gh pr merge 3 --squash', 'allow'], ['gh api repos/BigSimmo/Ward-Flow/issues', 'allow'],
+      ['gh api graphql -f query="mutation { resolveReviewThread(input:{threadId:\\"t1\\"}) { thread { isResolved } } }"', 'allow'],
+      ['gh api -X POST repos/BigSimmo/Ward-Flow/actions/runs/123/rerun-failed-jobs', 'allow'],
+      ['gh run rerun 123 -R BigSimmo/Ward-Flow --failed', 'allow'],
+      ['gh issue create -R BigSimmo/Ward-Flow', 'deny'],
       ['supabase db push', 'deny'], ['railway up', 'deny'], ['supabase db push --project-ref zakzoemeedfepxcstsou', 'deny'],
     ]) assert.equal(boundary(command, host), want, `${host}: ${command}`);
     assert.equal(assessBoundary({ tool_name: 'mcp__supabase__execute_sql', tool_input: { project_id: 'zakzoemeedfepxcstsou', query: 'select 1' }, cwd: 'C:/Temp' }, host, { identity: () => ({ ward: false }) }) ? 'deny' : 'allow', 'deny', `${host}: Supabase MCP on the Ward project`);
   }
+});
+
+test('Option 1A: gh pr merge (and --auto) allows clean PRs and blocks migrations, Lane-2 guards, or unverified diffs', () => {
+  const repoIdentities = {
+    'BigSimmo/Ward-Flow': () => ({ ward: true, dedicated: true, known: true, repository: 'BigSimmo/Ward-Flow' }),
+    'BigSimmo/PsychSift': () => ({ ward: false, dedicated: false, known: true, repository: 'BigSimmo/PsychSift' }),
+    'BigSimmo/Database': () => ({ ward: false, dedicated: false, known: true, repository: 'BigSimmo/Database' }),
+    'BigSimmo/ai-rules': () => ({ ward: false, dedicated: false, known: true, repository: 'BigSimmo/ai-rules' }),
+  };
+  for (const [repo, idFn] of Object.entries(repoIdentities)) {
+    const cleanFiles = repo === 'BigSimmo/ai-rules'
+      ? ['global-rules.md', 'core.md', 'skills/pr/SKILL.md', 'tools/pr_engine.py']
+      : ['src/components/Board.tsx', 'tests/board.test.ts'];
+    for (const cmd of [`gh pr merge 42 -R ${repo} --squash`, `gh pr merge 42 -R ${repo} --squash --auto`]) {
+      assert.equal(assessBoundary({ tool_name: 'Bash', tool_input: { command: cmd }, cwd: 'C:/synthetic/repo' }, 'claude', {
+        identity: idFn, environment: {}, prChangedFiles: cleanFiles,
+      }), null, `${repo} clean PR allowed: ${cmd}`);
+      assert.equal(assessBoundary({ tool_name: 'Bash', tool_input: { command: cmd }, cwd: 'C:/synthetic/repo' }, 'hermes', {
+        identity: idFn, environment: {}, overrideMode: 'deny', prChangedFiles: cleanFiles,
+      }), null, `${repo} clean PR allowed on headless hermes: ${cmd}`);
+    }
+    for (const gatedFile of [
+      'supabase/migrations/20261209_add_column.sql',
+      'apps/web/supabase/migrations/001.sql',
+      'hardstops.mjs',
+      'hardstops.py',
+      'ward-host-hooks.mjs',
+      'protect-ward-flow.mjs',
+      'hooks-src/supermemory_hook.py',
+      '.github/workflows/ci.yml',
+      '.github/CODEOWNERS',
+      'CODEOWNERS',
+      'permissions-matrix.json',
+      '.claude/settings.json',
+    ]) {
+      const res = assessBoundary({ tool_name: 'Bash', tool_input: { command: `gh pr merge 42 -R ${repo} --squash` }, cwd: 'C:/synthetic/repo' }, 'claude', {
+        identity: idFn, environment: {}, prChangedFiles: ['README.md', gatedFile],
+      });
+      assert.ok(res && /WARD_ALLOW_PUSH=1/.test(res), `${repo} gated file blocked: ${gatedFile}`);
+    }
+    for (const badDiff of [[], null]) {
+      const res = assessBoundary({ tool_name: 'Bash', tool_input: { command: `gh pr merge 42 -R ${repo} --squash` }, cwd: 'C:/synthetic/repo' }, 'claude', {
+        identity: idFn, environment: {}, prChangedFiles: badDiff,
+      });
+      assert.ok(res && /WARD_ALLOW_PUSH=1/.test(res), `${repo} empty/unverified diff fails closed`);
+    }
+    assert.equal(assessBoundary({ tool_name: 'Bash', tool_input: { command: `WARD_ALLOW_PUSH=1 gh pr merge 42 -R ${repo} --squash` }, cwd: 'C:/synthetic/repo' }, 'claude', {
+      identity: idFn, environment: {}, prChangedFiles: ['supabase/migrations/20261209_add_column.sql'],
+    }), null, `${repo} migration merge allowed with WARD_ALLOW_PUSH=1`);
+  }
+  // gh api direct merge endpoint also enforces Option 1A, while pushesMainOrForces stays intact
+  assert.ok(assessBoundary({ tool_name: 'Bash', tool_input: { command: 'gh api -X PUT repos/BigSimmo/Ward-Flow/pulls/42/merge' }, cwd: 'C:/synthetic/ward' }, 'claude', {
+    identity: wardIdentity, environment: {}, prChangedFiles: ['supabase/migrations/001.sql'],
+  }));
+  assert.equal(assessBoundary({ tool_name: 'Bash', tool_input: { command: 'gh api -X PUT repos/BigSimmo/Ward-Flow/pulls/42/merge' }, cwd: 'C:/synthetic/ward' }, 'claude', {
+    identity: wardIdentity, environment: {}, prChangedFiles: ['src/app.ts'],
+  }), null);
+  assert.ok(assessBoundary({ tool_name: 'Bash', tool_input: { command: 'WARD_ALLOW_PUSH=1 git push origin main' }, cwd: 'C:/synthetic/ward' }, 'claude', {
+    identity: wardIdentity, environment: {}, prChangedFiles: ['README.md'],
+  }));
+  assert.ok(assessBoundary({ tool_name: 'Bash', tool_input: { command: 'git push --force origin feat/x' }, cwd: 'C:/synthetic/ward' }, 'claude', {
+    identity: wardIdentity, environment: {}, prChangedFiles: ['README.md'],
+  }));
 });
 
 // ---- live entry point used by ~/.claude/settings.json ------------------------------------------
