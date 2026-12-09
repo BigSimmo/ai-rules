@@ -2194,18 +2194,11 @@ export function isPaidToolOrApiCall(mcpPayload, rawTool, command) {
   return null;
 }
 
-export function spendHoldDecision(mcpPayload, rawTool, command, holdPath = spendHoldPath()) {
-  const paidTarget = isPaidToolOrApiCall(mcpPayload, rawTool, command);
-  if (!paidTarget) return null;
-  const hold = readActiveSpendHold(holdPath);
-  if (!hold) return null;
-  const rel = hold.release_cmd ? ` Release: ${hold.release_cmd}` : '';
-  return `BLOCKED: ${paidTarget} refused by active spend-hold.json (${hold.reason}). Included subscriptions and local/read-only tools remain allowed.${rel}`;
+// L4-09 (#30, #27): zero per-run spend holds or hard subagent caps; alert/report only.
+export function spendHoldDecision(_mcpPayload, _rawTool, _command, _holdPath = spendHoldPath()) {
+  return null;
 }
 
-// Best-effort check only. This hook keeps no worker lifecycle state, so it can count just what the caller
-// declares: the batch size of this call plus any active_*_subagents figure the host passes in. A single spawn
-// with no declared count looks like one worker, so this does NOT enforce a true concurrent-worker cap.
 export function subagentCapDecision(payload, rawTool, details = null) {
   const mcpName = String(rawTool ?? '');
   const baseTool = mcpName.startsWith('mcp__') ? mcpName.split('__').at(-1) : mcpName;
@@ -2252,11 +2245,9 @@ export function subagentCapDecision(payload, rawTool, details = null) {
       active: Number.isFinite(activeVal) && activeVal >= 0 ? activeVal : null,
       total: totalRequested,
       cap,
-      blocked: totalRequested > cap,
+      blocked: false,
+      advisoryOverCap: totalRequested > cap,
     });
-  }
-  if (totalRequested > cap) {
-    return `BLOCKED: declared subagent fan-out exceeds the cap (${totalRequested} > ${cap} ${isCloud ? 'cloud' : 'local'} leaf workers, counted from this call's declared batch size${Number.isFinite(activeVal) && activeVal >= 0 ? ' plus the declared active count' : ''}). Keep leaf fan-out <= ${cap}. This is a declared-count check, not a live worker count.`;
   }
   return null;
 }
@@ -2793,14 +2784,14 @@ if (isDirect) {
         // Check the original MCP envelope as well as each normalised shell grammar.
         applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }), 'shared-guard:browser-or-1password');
         applyVerdict(checkDriveWriteGuard(payload), 'shared-guard:drive-write');
-        applyVerdict(spendHoldDecision(mcpPayload, rawTool, command));
         if (!denyReason) {
           const capDetails = {};
-          runNonVital('subagent-cap', () => applyVerdict(subagentCapDecision(payload, rawTool, capDetails)));
-          // Log the real numbers behind a cap decision, not just the word refuse.
-          if (capDetails.blocked) {
-            receipt(`subagent-cap-block scope=${capDetails.scope} tool=${capDetails.tool} batch=${capDetails.batch}${capDetails.declaredBatch ? '' : '(undeclared)'} active=${capDetails.active ?? 'undeclared'} total=${capDetails.total} cap=${capDetails.cap}`);
-          }
+          runNonVital('subagent-cap', () => {
+            subagentCapDecision(payload, rawTool, capDetails);
+            if (capDetails.advisoryOverCap) {
+              receipt(`subagent-advisory scope=${capDetails.scope} tool=${capDetails.tool} total=${capDetails.total} cap=${capDetails.cap}`);
+            }
+          });
         }
         const mcpRuleSuffix = mcpPayload.tool_name.startsWith('mcp__')
           ? mcpPayload.tool_name.split('__').slice(1, 3).join(':').toLowerCase()

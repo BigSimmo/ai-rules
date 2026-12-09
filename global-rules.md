@@ -149,7 +149,7 @@ Supermemory is the shared memory (see its block). No Supermemory note is deleted
 
 ## 8. Spending
 Included subscriptions (including Supermemory Pro) and Supermemory credits need no approval. **Zero per-run spend caps (`Q170`; stale `R44`/`R45` per-run/monthly cap text retired pending S2 prepaid/auto-top-up confirmation):** spend monitoring is strictly **report-only + alert-only** — agents report, remind, and prepare; Josh pays.
-- **Prepaid services (Browser Use Cloud, Composio):** US$2 low-credit balance alert (`AMBER`), automatic top-up stays off (`D6`, confirm at S2). For Browser Use Cloud (`josh-shared`), respect active spend holds (`spend-hold.json`), stop each session explicitly and confirm it ended, and report actual spend.
+- **Prepaid services (Browser Use Cloud, Composio):** US$2 low-credit balance alert (`AMBER`), automatic top-up stays off (`D6`, confirm at S2). For Browser Use Cloud (`josh-shared`), zero per-run spend holds (`L4-09`, report/alert-only), stop each session explicitly and confirm it ended, and report actual spend.
 - **Railway:** **50% / 75% / 90% alert-only** — **never a hard limit** (`Q180`). `Q12` and `Q78` remain deferred to `L8`.
 - **Other paid spending & fallbacks:** Other new paid spending needs Josh's yes, once per task, with the service, an estimate and a maximum; report what was actually spent. The only paid model fallback is MiniMax; Anthropic pay-per-use is not wanted unless Josh first sets a spend cap, and subagents get no paid fallback.
 
