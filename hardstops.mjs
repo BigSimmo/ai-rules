@@ -49,14 +49,30 @@ export const PROD_WINDOW_MAX_MS = 24 * 3_600_000;
 
 const PUSH_MAIN_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\b(?:main|master)\b|:(?:refs\/heads\/)?(?:main|master)\b|(?:^|\s)(?:--all|--branches|--mirror)(?=\s|$)|refs\/heads\/\*)/i;
 const FORCE_PUSH_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:-[A-Za-z]*f[A-Za-z]*|--force(?:-with-lease(?:=[^\s;&|]+)?|-if-includes)?)\b|\s\+\S+)/i;
-const DESTRUCTIVE_RE = /\b(?:rm|rmdir|rd|del|erase|Remove-Item|Move-Item|Rename-Item|shred|unlink|rimraf|rmtree|rmSync)\b|\bgit\s+(?:branch\s+[^\n;&|]*-D\b|worktree\s+remove\s+[^\n;&|]*(?:-f|--force)\b|reset\s+--hard\b|clean\s+-[^\n;&|]*f)/i;
+const DESTRUCTIVE_RE = /\b(?:rm|rmdir|rd|del|erase|Remove-Item|Move-Item|Rename-Item|shred|unlink|rimraf|rmtree|rmSync|rmdirSync|unlinkSync)\b|\bgit\s+(?:branch\s+[^\n;&|]*-D\b|worktree\s+remove\s+[^\n;&|]*(?:-f|--force)\b|reset\s+--hard\b|clean\s+-[^\n;&|]*f)/i;
 const PROTECTED_TARGET_RE = /(?:(?:C:)?[/\\]Users[/\\]joshs[/\\](?:Backups|ai-rules)\b|D:[/\\](?:secrets|Backups|Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)\b|global-rules\.md\b|BasicMemory\b|\.claude[/\\]projects[/\\][^/\\\s]+[/\\]memory\b)/i;
-const SECRET_PRINT_CMD_RE = /(?:\bprintenv\b|\b(?:Get-ChildItem|gci|ls|dir)\s+Env:|\bop\s+read\b|\b(?:cat|Get-Content|gc|type|head|tail|more|less)\s+[^\n;&|]*\.env\b)/i;
+const ENV_TEMPLATE_SUFFIX = String.raw`(?!\.(?:example|sample|template|schema|defaults|dist|md|txt)\b)`;
+const SECRET_PRINT_CMD_RE = new RegExp(
+  String.raw`(?:\bprintenv\b|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]"']|\b[A-Za-z0-9_]*)|\b(?:Get-Item|gi)(?:\s+-[A-Za-z]+)*\s+Env:[\\\/]?[A-Za-z0-9_]+|\bop\s+read\b|\b(?:cat|Get-Content|gc|type|head|tail|more|less)\s+(?:[^\n;&|]*?[/\\])?\.env${ENV_TEMPLATE_SUFFIX}(?:\.[A-Za-z0-9_-]+)?(?=$|[\s"'|;&>])|\b(?:Get-Content|gc|cat)\s+Env:[\\\/]?[A-Za-z0-9_]+|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\))`,
+  'i',
+);
 const BARE_ENV_DUMP_RE = /^\s*(?:command\s+|sudo\s+)?env(?:\s+(?:--null|-0))?\s*(?:[>|].*)?$/i;
-const SECRET_VAR_REF_RE = /(?:\$(?:env:|\{(?:env:)?)?|%)[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Za-z0-9_]*%?\b/i;
-const SECRET_OUTPUT_VERB_RE = /(?:^|[\s;|&(])(?:echo|printf|Write-Output|Write-Host|Write-Information|Write-Warning|Write-Error|Out-Host|Out-String|Out-File|Set-Content|Add-Content|Format-Table|Format-List|tee|print|console\.log|puts|cat)\b/i;
+const SECRET_VAR_TOKEN_RE = /(?:\$(?:env:|\{(?:env:)?)?|%)([A-Za-z0-9_]+)%?\b/gi;
+const PS_ENV_ITEM_RE = /\b(?:Get-Item|gi|Get-Content|gc|cat|Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:[\\\/]?([A-Za-z0-9_]+)\b/gi;
+const DOTNET_ENV_GET_RE = /\[(?:System\.)?Environment\]::GetEnvironmentVariable\s*\(\s*['"]([A-Za-z0-9_]+)['"]/gi;
+const SECRET_WORD_RE = /(?:^|_)(?:(?:API|AUTH|SECRET|PRIVATE|ACCESS|BOT|SIGNING|JWT|BEARER|SESSION|CLIENT|ADMIN|ROOT|MASTER|OAUTH|REFRESH|ENCRYPTION)_?KEY|APIKEY|TOKEN|SECRET|PASSWORD|PASSWD)(?:_|\d|$)/i;
+const NON_SECRET_VAR_RE = /^(?:.*_)?(?:PUBLIC_KEY|CACHE_KEY|SORT_KEY|PRIMARY_KEY|FOREIGN_KEY|PARTITION_KEY|HASH_KEY|MAX_TOKENS|TOKEN_COUNT|KEYBOARD(?:_|$)|KEYMAP|KEYCODE|MONKEY|DONKEY|KEYRING|KEYCHAIN)|_(?:NAME|LEN|LENGTH|COUNT|SIZE|ENABLED|MODE|TYPE|LABEL|HINT)$/i;
+function isSecretVarName(name) {
+  const n = String(name || '').trim();
+  if (!n || NON_SECRET_VAR_RE.test(n)) return false;
+  return SECRET_WORD_RE.test(n);
+}
+const SECRET_OUTPUT_VERB_RE = /(?:^|[\s;|&(])(?:echo|printf|Write-Output|Write-Host|Write-Information|Write-Warning|Write-Error|Out-Host|Out-String|Out-File|Set-Content|Add-Content|Format-Table|Format-List|tee|print|pprint|console\.(?:log|dir|info|warn|error)|sys\.stdout\.write|process\.stdout\.write|puts|cat)\b/i;
 const HTTP_VERBOSE_SECRET_RE = /\b(?:curl|wget|http|https|xh|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n;&|]*(?:\s(?:-[A-Za-z]*v[A-Za-z]*|--verbose|--trace(?:-ascii|-config)?)\b)/i;
-const PS_BARE_SECRET_EXPR_RE = /^\s*(?:\$env:[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Za-z0-9_]*|\$\([^)]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[^)]*\))\s*(?:[>|].*)?$/i;
+const PS_BARE_SECRET_EXPR_RE = /^\s*(?:\$env:([A-Za-z0-9_]+)|(?:\(\s*)?(?:Get-Item|gi|Get-Content|gc)\s+Env:[\\\/]?([A-Za-z0-9_]+)(?:\s*\)\.(?:Value|ToString\(\)))?|\$\(([^)]+)\)|\[(?:System\.)?Environment\]::GetEnvironmentVariable\s*\(\s*['"]([A-Za-z0-9_]+)['"][^)]*\))\s*(?:[>|].*)?$/i;
+const PY_NODE_ENV_WHOLE_RE = /\b(?:print|pprint|repr|json\.dumps|console\.(?:log|dir|info|warn|error)|process\.stdout\.write|sys\.stdout\.write|JSON\.stringify)\s*\([^()\r\n]*(?:\bos\.environ(?:\.(?:copy|items|values)\s*\(\s*\))?(?!\s*\[|\s*\.get\b)|\bprocess\.env(?![.\[]\s*[A-Za-z0-9_'"]))/i;
+const PY_NODE_ENV_ACCESS_RE = /(?:os\.environ\s*\[\s*['"]([A-Za-z0-9_]+)['"]\s*\]|os\.(?:environ\.get|getenv)\s*\(\s*['"]([A-Za-z0-9_]+)['"]|process\.env\.([A-Za-z0-9_]+)\b|process\.env\s*\[\s*['"]([A-Za-z0-9_]+)['"]\s*\])/gi;
+const OUTPUT_CALL_RE = /\b(?:print|pprint|console\.(?:log|dir|info|warn|error)|process\.stdout\.write|sys\.stdout\.write)\s*\(/gi;
 
 function splitShellStatements(command) {
   const out = [];
@@ -89,10 +105,269 @@ function splitShellStatements(command) {
 // running op. Only the quoted pattern text of such a statement is blanked, and only when the statement has no command
 // or process substitution; every other statement (and any nested shell such as bash -c "op read ...") is still tested.
 const SEARCH_TOOL_STMT_RE = /^(?:rg|grep|egrep|fgrep|ag|findstr|select-string|sls|git(?:\.exe)?(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+grep)(?:\.exe)?\s/i;
+const NON_EXEC_PROSE_STMT_RE = /^(?:echo|printf|Write-Output|Write-Host|git(?:\.exe)?(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+(?:log|show|diff|commit|tag|branch\s+(?!.*-D)|status|blame)|gh\s+pr\s+(?:create|edit|comment|view))\b/i;
 const SUBSTITUTION_RE = /\$\(|`|<\(|>\(|\$\{|@\(/;
+const HS_ENCODED_CMD_FLAG_RE = /^-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)$/i;
+
+function hsResolveLiteralVars(text) {
+  if (typeof text !== 'string' || !text.includes('=')) return text;
+  const vars = new Map();
+  for (const m of text.matchAll(/(?:^|[;\r\n"'])\s*(?:(?:const|let|var|export|local)\s+)?\$?([A-Za-z_]\w*)\s*=\s*(['"])([^\r\n]*?)\2(?=\s*(?:[;\r\n]|$))/g)) {
+    vars.set(m[1], m[3]);
+  }
+  if (!vars.size) return text;
+  let out = text;
+  for (const [name, val] of vars) {
+    const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const lit = val.includes("'") ? `"${val.replace(/(?<!\\)"/g, '\\"')}"` : `'${val}'`;
+    out = out.replace(new RegExp(String.raw`\$\{?${esc}\}?(?=\s*\+|\))`, 'g'), lit);
+    out = out.replace(new RegExp(String.raw`(\+\s*)\$?${esc}\b`, 'g'), `$1${lit}`);
+    out = out.replace(new RegExp(String.raw`\b${esc}(?=\s*\+\s*['"$A-Za-z_])`, 'g'), lit);
+  }
+  return out;
+}
+
+function hsFoldSimpleConcat(text) {
+  if (typeof text !== 'string' || (!text.includes('+') && !text.includes('='))) return text;
+  let cur = hsResolveLiteralVars(text);
+  for (let pass = 0; pass < 8; pass++) {
+    const next = cur.replace(/(['"])((?:\\.|(?!\1)[^\\])*)\1\s*\+\s*(['"])((?:\\.|(?!\3)[^\\])*)\3/g, (_, q1, a, _q3, b) => {
+      const joined = a + b;
+      if (q1 === "'" && !joined.includes("'")) return `'${joined}'`;
+      return `"${joined.replace(/(?<!\\)"/g, '\\"')}"`;
+    });
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
+function hsDeobfuscate(text, shell = 'bash') {
+  if (typeof text !== 'string' || !text) return text;
+  let out = text;
+  const hasCmdWrapper = /\bcmd(?:\.exe)?\s+\/[ck]\b/i.test(out);
+  if (out.includes('^')) {
+    let res = '', quote = '';
+    for (let i = 0; i < out.length; i++) {
+      const c = out[i];
+      if (quote === "'") { if (c === "'") quote = ''; res += c; continue; }
+      if (c === "'" && !quote) { quote = "'"; res += c; continue; }
+      if (c === '"') { quote = quote === '"' ? '' : '"'; res += c; continue; }
+      if (c === '^' && (!quote || hasCmdWrapper) && (i === 0 || out[i - 1] !== '\\') &&
+          i + 1 < out.length && /[A-Za-z0-9_.\-/\\:]/.test(out[i + 1])) continue;
+      res += c;
+    }
+    out = res;
+  }
+  if (out.includes('`') && (shell === 'powershell' || /\b(?:powershell|pwsh)(?:\.exe)?\b/i.test(out))) {
+    let res = '', quote = '';
+    for (let i = 0; i < out.length; i++) {
+      const c = out[i];
+      if (quote === "'") { if (c === "'") quote = ''; res += c; continue; }
+      if (c === "'" && !quote) { quote = "'"; res += c; continue; }
+      if (c === '"') { quote = quote === '"' ? '' : '"'; res += c; continue; }
+      if (c === '`' && i + 1 < out.length && /[A-Za-z0-9_.\-/\\:]/.test(out[i + 1])) continue;
+      res += c;
+    }
+    out = res;
+  }
+  if (shell !== 'powershell' && out.includes('\\')) {
+    let res = '', quote = '', tokStart = 0;
+    const isWinPath = () => /^[A-Za-z]:\\|^\\\\/.test(out.slice(tokStart).split(/[\s;&|()<>]/, 1)[0]);
+    for (let i = 0; i < out.length; i++) {
+      const c = out[i];
+      if (quote === "'") { if (c === "'") quote = ''; res += c; continue; }
+      if (c === '"') { quote = quote === '"' ? '' : '"'; res += c; continue; }
+      if (c === "'" && !quote) { quote = "'"; res += c; continue; }
+      if (!quote && /[\s;&|()<>]/.test(c)) tokStart = i + 1;
+      if (!quote && c === '\\' && i + 1 < out.length && /[A-Za-z0-9_.\-/]/.test(out[i + 1]) && !isWinPath()) continue;
+      res += c;
+    }
+    out = res;
+  }
+  if (out.includes('""') || out.includes("''")) {
+    let res = '', quote = '';
+    for (let i = 0; i < out.length; i++) {
+      const c = out[i];
+      if (!quote && (c === '"' || c === "'") && out[i + 1] === c) {
+        const prev = i > 0 ? out[i - 1] : '';
+        const next = i + 2 < out.length ? out[i + 2] : '';
+        if (prev !== '=' && ((prev && /[A-Za-z0-9_.\-/\\]/.test(prev)) || (next && /[A-Za-z0-9_.\-/\\]/.test(next)))) {
+          i++; continue;
+        }
+      }
+      if (quote) {
+        if (shell === 'powershell' && quote === "'" && c === "'" && out[i + 1] === "'") { res += "''"; i++; continue; }
+        if (c === quote) quote = '';
+        res += c; continue;
+      }
+      if (c === '"' || c === "'") { quote = c; res += c; continue; }
+      res += c;
+    }
+    out = res;
+  }
+  return out;
+}
+
+function hsDecodePsEncoded(text, depth = 0) {
+  const out = [];
+  if (typeof text !== 'string' || !text || depth > 2) return out;
+  const norm = hsDeobfuscate(text, 'powershell');
+  if (!/\b(?:powershell|pwsh)(?:\.exe)?\b/i.test(norm)) return out;
+  for (const stmt of splitShellStatements(norm)) {
+    const tokens = stmt.match(/"(?:\\.|[^"])*"|'(?:[^']*)'|\S+/g) ?? [];
+    if (!tokens.length) continue;
+    const prog = tokens[0].replace(/^["']|["']$/g, '').replace(/^.*[\\/]/, '').replace(/\.exe$/i, '').toLowerCase();
+    if (prog !== 'powershell' && prog !== 'pwsh') continue;
+    for (let k = 1; k < tokens.length; k++) {
+      const tok = tokens[k].replace(/^["']|["']$/g, '');
+      if (/^-(?:f|fi|fil|file)$/i.test(tok)) break;
+      if (!HS_ENCODED_CMD_FLAG_RE.test(tok)) continue;
+      const raw = (tokens[k + 1] || '').trim().replace(/^["']|["']$/g, '');
+      if (/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) {
+        try {
+          const pad = raw.length % 4 === 0 ? raw : raw + '='.repeat(4 - (raw.length % 4));
+          const buf = Buffer.from(pad, 'base64');
+          if (buf.length >= 2 && buf.length % 2 === 0) {
+            const dec = buf.toString('utf16le');
+            if (dec.trim() && !dec.includes('\u0000') && !/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(dec)) {
+              out.push(dec);
+              if (depth < 2) out.push(...hsDecodePsEncoded(dec, depth + 1));
+            }
+          }
+        } catch {}
+      }
+      k++;
+    }
+  }
+  return out;
+}
+
+function hsExtractIexBodies(text) {
+  if (typeof text !== 'string' || !/\b(?:iex|Invoke-Expression)\b|(?:^|[;\n|&"'])\s*[&.]\s*(?:\(|\$[A-Za-z_])/i.test(text)) return [];
+  const folded = hsFoldSimpleConcat(text);
+  const vars = new Map();
+  for (const m of folded.matchAll(/(?:^|[;\r\n"'])\s*\$([A-Za-z_]\w*)\s*=\s*(['"])([\s\S]*?)\2(?=\s*(?:[;\r\n]|$))/g)) {
+    vars.set(m[1].toLowerCase(), m[3]);
+  }
+  const bodies = [];
+  for (const m of folded.matchAll(/\b(?:iex|Invoke-Expression)\s+(?:\(\s*)?(['"])([\s\S]*?)\1(?:\s*\))?/gi)) {
+    if (m[2].trim()) bodies.push(m[2]);
+  }
+  for (const m of folded.matchAll(/\b(?:iex|Invoke-Expression)\s+\$([A-Za-z_]\w*)\b/gi)) {
+    const v = vars.get(m[1].toLowerCase());
+    if (v) bodies.push(v);
+  }
+  for (const m of folded.matchAll(/(?:^|[;\r\n"'])\s*\(?\s*(['"])([\s\S]*?)\1\s*\)?\s*\|\s*(?:iex|Invoke-Expression)\b/gi)) {
+    if (m[2].trim()) bodies.push(m[2]);
+  }
+  for (const m of folded.matchAll(/(?:^|[;\r\n|&"'])\s*[&.]\s*\(\s*(['"])([^'"\r\n]+)\1\s*\)([^\r\n;|&"]*)/g)) {
+    const s = `${m[2]}${m[3] || ''}`.trim();
+    if (s) bodies.push(s);
+  }
+  for (const m of folded.matchAll(/(?:^|[;\r\n|&"'])\s*[&.]\s*\$([A-Za-z_]\w*)\b([^\r\n;|&"]*)/g)) {
+    const v = vars.get(m[1].toLowerCase());
+    if (v) bodies.push(`${v}${m[2] || ''}`.trim());
+  }
+  return [...new Set(bodies)];
+}
+
+function hsExtractShellCommandBodies(text) {
+  const bodies = [];
+  for (const m of String(text || '').matchAll(/\b(?:powershell|pwsh|bash|sh|zsh|cmd)(?:\.exe)?\b[^\r\n;|&]*(?:\s+(?:-(?:Command|c)|\/[ck])\s+)(?:"((?:\\.|[^"])*)"|'([^']*)')/gi)) {
+    const inner = (m[1] ?? m[2] ?? '').trim();
+    if (inner) bodies.push(inner);
+  }
+  return bodies;
+}
+
+function expandHardstopVariants(command) {
+  const raw = String(command || '');
+  const variants = [raw];
+  const dBash = hsDeobfuscate(raw, 'bash');
+  if (dBash !== raw) variants.push(dBash);
+  const dPs = hsDeobfuscate(raw, 'powershell');
+  if (dPs !== raw && dPs !== dBash) variants.push(dPs);
+  for (const inner of hsExtractShellCommandBodies(raw)) if (!variants.includes(inner)) variants.push(inner);
+  for (const dec of [...hsDecodePsEncoded(raw), ...hsDecodePsEncoded(dPs)]) {
+    if (dec && !variants.includes(dec)) variants.push(dec);
+    for (const body of hsExtractIexBodies(dec)) if (!variants.includes(body)) variants.push(body);
+  }
+  for (const v of [...variants]) {
+    for (const body of hsExtractIexBodies(v)) if (!variants.includes(body)) variants.push(body);
+  }
+  return variants;
+}
+
+function balancedCallArgs(text, openParenIdx) {
+  let depth = 0, q = '';
+  for (let i = openParenIdx; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === q && (q === "'" || text[i - 1] !== '\\')) q = '';
+      continue;
+    }
+    if (c === '"' || c === "'") { q = c; continue; }
+    if (c === '(') depth++;
+    else if (c === ')') {
+      depth--;
+      if (depth === 0) return text.slice(openParenIdx + 1, i);
+    }
+  }
+  return text.slice(openParenIdx + 1);
+}
+
+function inlineSecretEnvLeak(stmt) {
+  if (PY_NODE_ENV_WHOLE_RE.test(stmt)) return true;
+  const secretAliases = new Set();
+  for (const m of stmt.matchAll(/\b(?:const|let|var)?\s*([A-Za-z_]\w*)\s*=\s*([^;\r\n]+)/g)) {
+    const lhs = m[1], rhs = m[2];
+    let hasSecretRead = false;
+    for (const am of rhs.matchAll(PY_NODE_ENV_ACCESS_RE)) {
+      const k = am[1] || am[2] || am[3] || am[4];
+      if (isSecretVarName(k)) { hasSecretRead = true; break; }
+    }
+    if (hasSecretRead) secretAliases.add(lhs);
+  }
+  for (const cm of stmt.matchAll(OUTPUT_CALL_RE)) {
+    const openIdx = cm.index + cm[0].length - 1;
+    const argsText = balancedCallArgs(stmt, openIdx);
+    for (const am of argsText.matchAll(PY_NODE_ENV_ACCESS_RE)) {
+      const k = am[1] || am[2] || am[3] || am[4];
+      if (isSecretVarName(k)) return true;
+    }
+    for (const alias of secretAliases) {
+      if (new RegExp(String.raw`\b${alias}\b`).test(argsText)) return true;
+    }
+  }
+  return false;
+}
+
+function stmtHasSecretVarRef(stmt) {
+  for (const m of stmt.matchAll(SECRET_VAR_TOKEN_RE)) {
+    if (isSecretVarName(m[1])) return true;
+  }
+  for (const m of stmt.matchAll(PS_ENV_ITEM_RE)) {
+    if (isSecretVarName(m[1])) return true;
+  }
+  for (const m of stmt.matchAll(DOTNET_ENV_GET_RE)) {
+    if (isSecretVarName(m[1])) return true;
+  }
+  return false;
+}
+
+function stmtIsSearchOrProse(stmt) {
+  if (SEARCH_TOOL_STMT_RE.test(stmt) && !SUBSTITUTION_RE.test(stmt)) return true;
+  return NON_EXEC_PROSE_STMT_RE.test(stmt.trim()) && !SUBSTITUTION_RE.test(stmt);
+}
+
+function stmtIsGitPushDryRun(stmt) {
+  return /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:--dry-run|-n)\b)/i.test(stmt);
+}
+
 function blankSearchPatternText(cmd) {
   return splitShellStatements(cmd).map(stmt => (
-    SEARCH_TOOL_STMT_RE.test(stmt) && !SUBSTITUTION_RE.test(stmt)
+    stmtIsSearchOrProse(stmt)
       ? stmt.replace(/"[^"]*"|'[^']*'/g, '""')
       : stmt
   )).join('\n');
@@ -101,13 +376,31 @@ function blankSearchPatternText(cmd) {
 export function isSecretPrintCommand(command) {
   const cmd = String(command || '');
   if (!cmd.trim()) return false;
-  if (SECRET_PRINT_CMD_RE.test(blankSearchPatternText(cmd))) return true;
-  for (const stmt of splitShellStatements(cmd)) {
-    if (BARE_ENV_DUMP_RE.test(stmt)) return true;
-    if (!SECRET_VAR_REF_RE.test(stmt)) continue;
-    if (SECRET_OUTPUT_VERB_RE.test(stmt)) return true;
-    if (HTTP_VERBOSE_SECRET_RE.test(stmt)) return true;
-    if (PS_BARE_SECRET_EXPR_RE.test(stmt)) return true;
+  for (const variant of expandHardstopVariants(cmd)) {
+    if (SECRET_PRINT_CMD_RE.test(blankSearchPatternText(variant))) {
+      // Confirm any Env: single-item read is either whole-env dump or secret-named key.
+      const nonSearch = splitShellStatements(variant).filter(s => !(NON_EXEC_PROSE_STMT_RE.test(s.trim()) && !SUBSTITUTION_RE.test(s)));
+      for (const stmt of nonSearch) {
+        const cleaned = SEARCH_TOOL_STMT_RE.test(stmt) && !SUBSTITUTION_RE.test(stmt) ? stmt.replace(/"[^"]*"|'[^']*'/g, '""') : stmt;
+        if (new RegExp(String.raw`\b(?:printenv|op\s+read)\b|\b(?:cat|Get-Content|gc|type|head|tail|more|less)\s+(?:[^\n;&|]*?[/\\])?\.env${ENV_TEMPLATE_SUFFIX}(?:\.[A-Za-z0-9_-]+)?(?=$|[\s"'|;&>])|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]"'])|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\)`, 'i').test(cleaned)) {
+          return true;
+        }
+        if (stmtHasSecretVarRef(cleaned)) return true;
+      }
+    }
+    for (const stmt of splitShellStatements(variant)) {
+      if (SEARCH_TOOL_STMT_RE.test(stmt) && !SUBSTITUTION_RE.test(stmt)) continue;
+      if (BARE_ENV_DUMP_RE.test(stmt)) return true;
+      if (inlineSecretEnvLeak(stmt)) return true;
+      const psBare = PS_BARE_SECRET_EXPR_RE.exec(stmt);
+      if (psBare) {
+        const key = psBare[1] || psBare[2] || psBare[4] || '';
+        if (key ? isSecretVarName(key) : stmtHasSecretVarRef(psBare[3] || '')) return true;
+      }
+      if (!stmtHasSecretVarRef(stmt)) continue;
+      if (SECRET_OUTPUT_VERB_RE.test(stmt)) return true;
+      if (HTTP_VERBOSE_SECRET_RE.test(stmt)) return true;
+    }
   }
   return false;
 }
@@ -794,23 +1087,55 @@ export function evaluateHardstops(request, opts = {}) {
       if (!taint.allowed) return taint;
     }
 
+    const variants = command ? expandHardstopVariants(command) : [''];
+    const isPushMain = action === 'push_main' || variants.some(v =>
+      splitShellStatements(v).some(s => !stmtIsSearchOrProse(s) && !stmtIsGitPushDryRun(s) && PUSH_MAIN_RE.test(s)),
+    );
+    const isForcePush = action === 'force_push' || variants.some(v =>
+      splitShellStatements(v).some(s => !stmtIsSearchOrProse(s) && !stmtIsGitPushDryRun(s) && FORCE_PUSH_RE.test(s)),
+    );
+    const INLINE_LANG_EXEC_RE = /^(?:node|deno|bun|python[\d.]*|py)(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-(?:e|c)\b/i;
+    const INLINE_RUNTIME_DELETE_RE = /\b(?:subprocess|os\.(?:system|popen)|child_process|execSync|execFile|spawn|shutil\.|fs\.|promises\.|Path\s*\(|rimraf|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|os\.(?:remove|unlink|rmdir|rename))\b|\.(?:unlink|rmdir)\s*\(/i;
+    const isProtectedDelete = action === 'protected_delete' || variants.some(v =>
+      splitShellStatements(v).some(s => {
+        if (stmtIsSearchOrProse(s)) return false;
+        if (INLINE_LANG_EXEC_RE.test(s) && !INLINE_RUNTIME_DELETE_RE.test(s)) return false;
+        return DESTRUCTIVE_RE.test(s) && PROTECTED_TARGET_RE.test(s);
+      }),
+    );
+    const isRawSecretLeak = variants.some(v => {
+      const foldedAll = /\b(?:powershell|pwsh|python[\d.]*|py|node|deno|bun)\b|Write-Output|echo|printf|print\b|console\.log/i.test(v)
+        && (v.includes('+') || v.includes('='))
+        ? hsFoldSimpleConcat(v)
+        : '';
+      if (foldedAll && RAW_SECRET_RE.test(foldedAll)) return true;
+      return splitShellStatements(v).some(s => {
+        if (SEARCH_TOOL_STMT_RE.test(s) && !SUBSTITUTION_RE.test(s)) return false;
+        if (RAW_SECRET_RE.test(s)) return true;
+        if ((SECRET_OUTPUT_VERB_RE.test(s) || /\b(?:python[\d.]*|py|node|deno|bun|powershell|pwsh)\b/i.test(s)) && (s.includes('+') || s.includes('='))) {
+          return RAW_SECRET_RE.test(hsFoldSimpleConcat(s));
+        }
+        return false;
+      });
+    });
+
     // Vital fence: push to main
-    if (PUSH_MAIN_RE.test(command) || action === 'push_main') {
+    if (isPushMain) {
       return { allowed: false, code: 'PUSH_MAIN_BLOCKED', reason: 'BLOCKED: vital fence refuses push to main/master.' };
     }
 
     // Vital fence: force-push
-    if (FORCE_PUSH_RE.test(command) || action === 'force_push') {
+    if (isForcePush) {
       return { allowed: false, code: 'FORCE_PUSH_BLOCKED', reason: 'BLOCKED: vital fence refuses force-push.' };
     }
 
     // Vital fence: protected deletions
-    if ((DESTRUCTIVE_RE.test(command) && PROTECTED_TARGET_RE.test(command)) || action === 'protected_delete') {
+    if (isProtectedDelete) {
       return { allowed: false, code: 'PROTECTED_DELETE_BLOCKED', reason: 'BLOCKED: vital fence refuses protected root deletion.' };
     }
 
     // Vital fence: secret printing (distinguishes output/leak contexts from legitimate header/API consumption)
-    if (isSecretPrintCommand(command) || RAW_SECRET_RE.test(command) || action === 'print_secret') {
+    if (isSecretPrintCommand(command) || isRawSecretLeak || action === 'print_secret') {
       return { allowed: false, code: 'SECRET_PRINT_BLOCKED', reason: 'BLOCKED: vital fence refuses printing or leaking secrets.' };
     }
 

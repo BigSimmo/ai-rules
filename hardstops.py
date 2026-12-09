@@ -16,6 +16,7 @@ Mirrors hardstops.mjs for Python hooks, Hermes, and Antigravity:
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -60,7 +61,7 @@ _FORCE_PUSH_RE = re.compile(
     re.I,
 )
 _DESTRUCTIVE_RE = re.compile(
-    r"\b(?:rm|rmdir|rd|del|erase|Remove-Item|Move-Item|Rename-Item|shred|unlink|rimraf|rmtree|rmSync)\b"
+    r"\b(?:rm|rmdir|rd|del|erase|Remove-Item|Move-Item|Rename-Item|shred|unlink|rimraf|rmtree|rmSync|rmdirSync|unlinkSync)\b"
     r"|\bgit\s+(?:branch\s+[^\n;&|]*-D\b|worktree\s+remove\s+[^\n;&|]*(?:-f|--force)\b|reset\s+--hard\b|clean\s+-[^\n;&|]*f)",
     re.I,
 )
@@ -70,19 +71,34 @@ _PROTECTED_TARGET_RE = re.compile(
     r"|global-rules\.md\b|BasicMemory\b|\.claude[/\\]projects[/\\][^/\\\s]+[/\\]memory\b)",
     re.I,
 )
+_ENV_TEMPLATE_SUFFIX = r"(?!\.(?:example|sample|template|schema|defaults|dist|md|txt)\b)"
 _SECRET_PRINT_CMD_RE = re.compile(
-    r"(?:\bprintenv\b|\b(?:Get-ChildItem|gci|ls|dir)\s+Env:|\bop\s+read\b"
-    r"|\b(?:cat|Get-Content|gc|type|head|tail|more|less)\s+[^\n;&|]*\.env\b)",
+    r"(?:\bprintenv\b"
+    r"|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]\"']|\b[A-Za-z0-9_]*)"
+    r"|\b(?:Get-Item|gi)(?:\s+-[A-Za-z]+)*\s+Env:[\\\/]?[A-Za-z0-9_]+"
+    r"|\bop\s+read\b"
+    r"|\b(?:cat|Get-Content|gc|type|head|tail|more|less)\s+(?:[^\n;&|]*?[/\\])?\.env" + _ENV_TEMPLATE_SUFFIX + r"(?:\.[A-Za-z0-9_-]+)?(?=$|[\s\"'|;&>])"
+    r"|\b(?:Get-Content|gc|cat)\s+Env:[\\\/]?[A-Za-z0-9_]+"
+    r"|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\))",
+    re.I,
+)
+_ENV_PRINT_NON_ITEM_RE = re.compile(
+    r"\b(?:printenv|op\s+read)\b"
+    r"|\b(?:cat|Get-Content|gc|type|head|tail|more|less)\s+(?:[^\n;&|]*?[/\\])?\.env" + _ENV_TEMPLATE_SUFFIX + r"(?:\.[A-Za-z0-9_-]+)?(?=$|[\s\"'|;&>])"
+    r"|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]\"'])"
+    r"|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\)",
     re.I,
 )
 _BARE_ENV_DUMP_RE = re.compile(r"^\s*(?:command\s+|sudo\s+)?env(?:\s+(?:--null|-0))?\s*(?:[>|].*)?$", re.I)
-_SECRET_VAR_REF_RE = re.compile(
-    r"(?:\$(?:env:|\{(?:env:)?)?|%)[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Za-z0-9_]*%?\b",
-    re.I,
-)
+_SECRET_VAR_TOKEN_RE = re.compile(r"(?:\$(?:env:|\{(?:env:)?)?|%)([A-Za-z0-9_]+)%?\b", re.I)
+_PS_ENV_ITEM_RE = re.compile(r"\b(?:Get-Item|gi|Get-Content|gc|cat|Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:[\\\/]?([A-Za-z0-9_]+)\b", re.I)
+_DOTNET_ENV_GET_RE = re.compile(r"\[(?:System\.)?Environment\]::GetEnvironmentVariable\s*\(\s*['\"]([A-Za-z0-9_]+)['\"]", re.I)
+_SECRET_WORD_RE = re.compile(r"(?:^|_)(?:(?:API|AUTH|SECRET|PRIVATE|ACCESS|BOT|SIGNING|JWT|BEARER|SESSION|CLIENT|ADMIN|ROOT|MASTER|OAUTH|REFRESH|ENCRYPTION)_?KEY|APIKEY|TOKEN|SECRET|PASSWORD|PASSWD)(?:_|\d|$)", re.I)
+_NON_SECRET_VAR_RE = re.compile(r"^(?:.*_)?(?:PUBLIC_KEY|CACHE_KEY|SORT_KEY|PRIMARY_KEY|FOREIGN_KEY|PARTITION_KEY|HASH_KEY|MAX_TOKENS|TOKEN_COUNT|KEYBOARD(?:_|$)|KEYMAP|KEYCODE|MONKEY|DONKEY|KEYRING|KEYCHAIN)|_(?:NAME|LEN|LENGTH|COUNT|SIZE|ENABLED|MODE|TYPE|LABEL|HINT)$", re.I)
 _SECRET_OUTPUT_VERB_RE = re.compile(
     r"(?:^|[\s;|&(])(?:echo|printf|Write-Output|Write-Host|Write-Information|Write-Warning|Write-Error"
-    r"|Out-Host|Out-String|Out-File|Set-Content|Add-Content|Format-Table|Format-List|tee|print|console\.log|puts|cat)\b",
+    r"|Out-Host|Out-String|Out-File|Set-Content|Add-Content|Format-Table|Format-List|tee|print|pprint"
+    r"|console\.(?:log|dir|info|warn|error)|sys\.stdout\.write|process\.stdout\.write|puts|cat)\b",
     re.I,
 )
 _HTTP_VERBOSE_SECRET_RE = re.compile(
@@ -91,10 +107,353 @@ _HTTP_VERBOSE_SECRET_RE = re.compile(
     re.I,
 )
 _PS_BARE_SECRET_EXPR_RE = re.compile(
-    r"^\s*(?:\$env:[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Za-z0-9_]*"
-    r"|\$\([^)]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)[^)]*\))\s*(?:[>|].*)?$",
+    r"^\s*(?:\$env:([A-Za-z0-9_]+)|(?:\(\s*)?(?:Get-Item|gi|Get-Content|gc)\s+Env:[\\\/]?([A-Za-z0-9_]+)(?:\s*\)\.(?:Value|ToString\(\)))?|\$\(([^)]+)\)|\[(?:System\.)?Environment\]::GetEnvironmentVariable\s*\(\s*['\"]([A-Za-z0-9_]+)['\"][^)]*\))\s*(?:[>|].*)?$",
     re.I,
 )
+_PY_NODE_ENV_WHOLE_RE = re.compile(
+    r"\b(?:print|pprint|repr|json\.dumps|console\.(?:log|dir|info|warn|error)|process\.stdout\.write|sys\.stdout\.write|JSON\.stringify)\s*\([^()\r\n]*(?:\bos\.environ(?:\.(?:copy|items|values)\s*\(\s*\))?(?!\s*\[|\s*\.get\b)|\bprocess\.env(?![.\[]\s*[A-Za-z0-9_'\"]))",
+    re.I,
+)
+_PY_NODE_ENV_ACCESS_RE = re.compile(
+    r"(?:os\.environ\s*\[\s*['\"]([A-Za-z0-9_]+)['\"]\s*\]|os\.(?:environ\.get|getenv)\s*\(\s*['\"]([A-Za-z0-9_]+)['\"]|process\.env\.([A-Za-z0-9_]+)\b|process\.env\s*\[\s*['\"]([A-Za-z0-9_]+)['\"]\s*\])",
+    re.I,
+)
+_OUTPUT_CALL_RE = re.compile(r"\b(?:print|pprint|console\.(?:log|dir|info|warn|error)|process\.stdout\.write|sys\.stdout\.write)\s*\(", re.I)
+_SEARCH_TOOL_STMT_RE = re.compile(r"^(?:rg|grep|egrep|fgrep|ag|findstr|select-string|sls|git(?:\.exe)?(?:\s+-C\s+(?:\"[^\"]*\"|'[^']*'|\S+))?\s+grep)(?:\.exe)?\s", re.I)
+_NON_EXEC_PROSE_STMT_RE = re.compile(r"^(?:echo|printf|Write-Output|Write-Host|git(?:\.exe)?(?:\s+-C\s+(?:\"[^\"]*\"|'[^']*'|\S+))?\s+(?:log|show|diff|commit|tag|branch\s+(?!.*-D)|status|blame)|gh\s+pr\s+(?:create|edit|comment|view))\b", re.I)
+_SUBSTITUTION_RE = re.compile(r"\$\(|`|<\(|>\(|\$\{|@\(")
+_HS_ENCODED_CMD_FLAG_RE = re.compile(r"^-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)$", re.I)
+_CONCAT_PAIR_RE = re.compile(r"(['\"])((?:\\.|(?!\1)[^\\])*)\1\s*\+\s*(['\"])((?:\\.|(?!\3)[^\\])*)\3")
+
+
+def _is_secret_var_name(name: str) -> bool:
+    n = str(name or "").strip()
+    if not n or _NON_SECRET_VAR_RE.search(n):
+        return False
+    return bool(_SECRET_WORD_RE.search(n))
+
+
+_INLINE_LANG_EXEC_RE = re.compile(r"^(?:node|deno|bun|python[\d.]*|py)(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-(?:e|c)\b", re.I)
+_INLINE_RUNTIME_DELETE_RE = re.compile(
+    r"\b(?:subprocess|os\.(?:system|popen)|child_process|execSync|execFile|spawn|shutil\.|fs\.|promises\.|Path\s*\(|rimraf|rmtree|rmSync|rmdirSync|unlinkSync|renameSync|os\.(?:remove|unlink|rmdir|rename))\b|\.(?:unlink|rmdir)\s*\(",
+    re.I,
+)
+
+
+def _hs_resolve_literal_vars(text: str) -> str:
+    if not isinstance(text, str) or "=" not in text:
+        return text
+    vars_map: dict[str, str] = {}
+    for m in re.finditer(r"(?:^|[;\r\n\"'])\s*(?:(?:const|let|var|export|local)\s+)?\$?([A-Za-z_]\w*)\s*=\s*(['\"])([^\r\n]*?)\2(?=\s*(?:[;\r\n]|$))", text):
+        vars_map[m.group(1)] = m.group(3)
+    if not vars_map:
+        return text
+    out = text
+    for name, val in vars_map.items():
+        esc = re.escape(name)
+        lit = ('"' + re.sub(r'(?<!\\)"', '\\"', val) + '"') if "'" in val else f"'{val}'"
+        out = re.sub(rf"\$\{{?{esc}\}}?(?=\s*\+|\))", lit, out)
+        out = re.sub(rf"(\+\s*)\$?{esc}\b", lambda m: m.group(1) + lit, out)
+        out = re.sub(rf"\b{esc}(?=\s*\+\s*['\"$A-Za-z_])", lit, out)
+    return out
+
+
+def _hs_fold_simple_concat(text: str) -> str:
+    if not isinstance(text, str) or ("+" not in text and "=" not in text):
+        return text
+    cur = _hs_resolve_literal_vars(text)
+    for _ in range(8):
+        def _repl(m: re.Match[str]) -> str:
+            joined = m.group(2) + m.group(4)
+            if m.group(1) == "'" and "'" not in joined:
+                return f"'{joined}'"
+            escaped = re.sub(r'(?<!\\)"', '\\"', joined)
+            return f'"{escaped}"'
+        nxt = _CONCAT_PAIR_RE.sub(_repl, cur)
+        if nxt == cur:
+            break
+        cur = nxt
+    return cur
+
+
+def _hs_deobfuscate(text: str, shell: str = "bash") -> str:
+    if not isinstance(text, str) or not text:
+        return text
+    out = text
+    has_cmd = bool(re.search(r"\bcmd(?:\.exe)?\s+\/[ck]\b", out, re.I))
+    if "^" in out:
+        res: list[str] = []
+        quote = ""
+        for i, c in enumerate(out):
+            if quote == "'":
+                if c == "'":
+                    quote = ""
+                res.append(c)
+                continue
+            if c == "'" and not quote:
+                quote = "'"
+                res.append(c)
+                continue
+            if c == '"':
+                quote = "" if quote == '"' else '"'
+                res.append(c)
+                continue
+            if c == "^" and (not quote or has_cmd) and (i == 0 or out[i - 1] != "\\") and i + 1 < len(out) and re.match(r"[A-Za-z0-9_.\-/\\:]", out[i + 1]):
+                continue
+            res.append(c)
+        out = "".join(res)
+    if "`" in out and (shell == "powershell" or re.search(r"\b(?:powershell|pwsh)(?:\.exe)?\b", out, re.I)):
+        res = []
+        quote = ""
+        for i, c in enumerate(out):
+            if quote == "'":
+                if c == "'":
+                    quote = ""
+                res.append(c)
+                continue
+            if c == "'" and not quote:
+                quote = "'"
+                res.append(c)
+                continue
+            if c == '"':
+                quote = "" if quote == '"' else '"'
+                res.append(c)
+                continue
+            if c == "`" and i + 1 < len(out) and re.match(r"[A-Za-z0-9_.\-/\\:]", out[i + 1]):
+                continue
+            res.append(c)
+        out = "".join(res)
+    if shell != "powershell" and "\\" in out:
+        res = []
+        quote = ""
+        tok_start = 0
+        for i, c in enumerate(out):
+            if quote == "'":
+                if c == "'":
+                    quote = ""
+                res.append(c)
+                continue
+            if c == '"':
+                quote = "" if quote == '"' else '"'
+                res.append(c)
+                continue
+            if c == "'" and not quote:
+                quote = "'"
+                res.append(c)
+                continue
+            if not quote and c in " \t;&|()<>":
+                tok_start = i + 1
+            tok = re.split(r"[\s;&|()<>]", out[tok_start:], 1)[0]
+            if not quote and c == "\\" and i + 1 < len(out) and re.match(r"[A-Za-z0-9_.\-/]", out[i + 1]) and not re.match(r"^[A-Za-z]:\\|^\\\\", tok):
+                continue
+            res.append(c)
+        out = "".join(res)
+    if '""' in out or "''" in out:
+        res = []
+        quote = ""
+        i = 0
+        while i < len(out):
+            c = out[i]
+            if not quote and c in ('"', "'") and i + 1 < len(out) and out[i + 1] == c:
+                prev = out[i - 1] if i > 0 else ""
+                nxt = out[i + 2] if i + 2 < len(out) else ""
+                if prev != "=" and ((prev and re.match(r"[A-Za-z0-9_.\-/\\]", prev)) or (nxt and re.match(r"[A-Za-z0-9_.\-/\\]", nxt))):
+                    i += 2
+                    continue
+            if quote:
+                if shell == "powershell" and quote == "'" and c == "'" and i + 1 < len(out) and out[i + 1] == "'":
+                    res.append("''")
+                    i += 2
+                    continue
+                if c == quote:
+                    quote = ""
+                res.append(c)
+                i += 1
+                continue
+            if c in ('"', "'"):
+                quote = c
+            res.append(c)
+            i += 1
+        out = "".join(res)
+    return out
+
+
+def _hs_decode_ps_encoded(text: str, depth: int = 0) -> list[str]:
+    out: list[str] = []
+    if not isinstance(text, str) or not text or depth > 2:
+        return out
+    norm = _hs_deobfuscate(text, "powershell")
+    if not re.search(r"\b(?:powershell|pwsh)(?:\.exe)?\b", norm, re.I):
+        return out
+    for stmt in _split_shell_statements(norm):
+        tokens = re.findall(r'"(?:\\.|[^"])*"|\'(?:[^\']*)\'|\S+', stmt)
+        if not tokens:
+            continue
+        prog = re.sub(r"\.exe$", "", re.sub(r"^.*[\\/]", "", tokens[0].strip("\"'")), flags=re.I).lower()
+        if prog not in ("powershell", "pwsh"):
+            continue
+        k = 1
+        while k < len(tokens):
+            tok = tokens[k].strip("\"'")
+            if re.match(r"^-(?:f|fi|fil|file)$", tok, re.I):
+                break
+            if not _HS_ENCODED_CMD_FLAG_RE.match(tok):
+                k += 1
+                continue
+            raw = (tokens[k + 1] if k + 1 < len(tokens) else "").strip().strip("\"'")
+            if re.match(r"^[A-Za-z0-9+/]+={0,2}$", raw):
+                try:
+                    pad = raw + ("=" * ((4 - len(raw) % 4) % 4))
+                    buf = base64.b64decode(pad)
+                    if len(buf) >= 2 and len(buf) % 2 == 0:
+                        dec = buf.decode("utf-16-le")
+                        if dec.strip() and "\x00" not in dec and not re.search(r"[\x00-\x08\x0B\x0C\x0E-\x1F]", dec):
+                            out.append(dec)
+                            if depth < 2:
+                                out.extend(_hs_decode_ps_encoded(dec, depth + 1))
+                except Exception:
+                    pass
+            k += 2
+    return out
+
+
+def _hs_extract_iex_bodies(text: str) -> list[str]:
+    if not isinstance(text, str) or not re.search(r"\b(?:iex|Invoke-Expression)\b|(?:^|[;\n|&\"'])\s*[&.]\s*(?:\(|\$[A-Za-z_])", text, re.I):
+        return []
+    folded = _hs_fold_simple_concat(text)
+    vars_map: dict[str, str] = {}
+    for m in re.finditer(r"(?:^|[;\r\n\"'])\s*\$([A-Za-z_]\w*)\s*=\s*(['\"])([\s\S]*?)\2(?=\s*(?:[;\r\n]|$))", folded):
+        vars_map[m.group(1).lower()] = m.group(3)
+    bodies: list[str] = []
+    for m in re.finditer(r"\b(?:iex|Invoke-Expression)\s+(?:\(\s*)?(['\"])([\s\S]*?)\1(?:\s*\))?", folded, re.I):
+        if m.group(2).strip():
+            bodies.append(m.group(2))
+    for m in re.finditer(r"\b(?:iex|Invoke-Expression)\s+\$([A-Za-z_]\w*)\b", folded, re.I):
+        v = vars_map.get(m.group(1).lower())
+        if v:
+            bodies.append(v)
+    for m in re.finditer(r"(?:^|[;\r\n\"'])\s*\(?\s*(['\"])([\s\S]*?)\1\s*\)?\s*\|\s*(?:iex|Invoke-Expression)\b", folded, re.I):
+        if m.group(2).strip():
+            bodies.append(m.group(2))
+    for m in re.finditer(r"(?:^|[;\r\n|&\"'])\s*[&.]\s*\(\s*(['\"])([^'\"\r\n]+)\1\s*\)([^\r\n;|&\"']*)", folded):
+        s = f"{m.group(2)}{m.group(3) or ''}".strip()
+        if s:
+            bodies.append(s)
+    for m in re.finditer(r"(?:^|[;\r\n|&\"'])\s*[&.]\s*\$([A-Za-z_]\w*)\b([^\r\n;|&\"']*)", folded):
+        v = vars_map.get(m.group(1).lower())
+        if v:
+            bodies.append(f"{v}{m.group(2) or ''}".strip())
+    return list(dict.fromkeys(bodies))
+
+
+def _hs_extract_shell_command_bodies(text: str) -> list[str]:
+    bodies: list[str] = []
+    for m in re.finditer(r"\b(?:powershell|pwsh|bash|sh|zsh|cmd)(?:\.exe)?\b[^\r\n;|&]*(?:\s+(?:-(?:Command|c)|/[ck])\s+)(?:\"((?:\\.|[^\"])*)\"|'([^']*)')", str(text or ""), re.I):
+        inner = (m.group(1) or m.group(2) or "").strip()
+        if inner:
+            bodies.append(inner)
+    return bodies
+
+
+def _expand_hardstop_variants(command: str) -> list[str]:
+    raw = str(command or "")
+    variants = [raw]
+    d_bash = _hs_deobfuscate(raw, "bash")
+    if d_bash not in variants:
+        variants.append(d_bash)
+    d_ps = _hs_deobfuscate(raw, "powershell")
+    if d_ps not in variants:
+        variants.append(d_ps)
+    for inner in _hs_extract_shell_command_bodies(raw):
+        if inner not in variants:
+            variants.append(inner)
+    for dec in [*_hs_decode_ps_encoded(raw), *_hs_decode_ps_encoded(d_ps)]:
+        if dec and dec not in variants:
+            variants.append(dec)
+        for body in _hs_extract_iex_bodies(dec):
+            if body not in variants:
+                variants.append(body)
+    for v in list(variants):
+        for body in _hs_extract_iex_bodies(v):
+            if body not in variants:
+                variants.append(body)
+    return variants
+
+
+def _balanced_call_args(text: str, open_idx: int) -> str:
+    depth = 0
+    q = ""
+    for i in range(open_idx, len(text)):
+        c = text[i]
+        if q:
+            if c == q and (q == "'" or (i > 0 and text[i - 1] != "\\")):
+                q = ""
+            continue
+        if c in ('"', "'"):
+            q = c
+            continue
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_idx + 1 : i]
+    return text[open_idx + 1 :]
+
+
+def _inline_secret_env_leak(stmt: str) -> bool:
+    if _PY_NODE_ENV_WHOLE_RE.search(stmt):
+        return True
+    aliases: set[str] = set()
+    for m in re.finditer(r"\b(?:const|let|var)?\s*([A-Za-z_]\w*)\s*=\s*([^;\r\n]+)", stmt):
+        lhs, rhs = m.group(1), m.group(2)
+        for am in _PY_NODE_ENV_ACCESS_RE.finditer(rhs):
+            k = am.group(1) or am.group(2) or am.group(3) or am.group(4)
+            if _is_secret_var_name(k):
+                aliases.add(lhs)
+                break
+    for cm in _OUTPUT_CALL_RE.finditer(stmt):
+        args_text = _balanced_call_args(stmt, cm.end() - 1)
+        for am in _PY_NODE_ENV_ACCESS_RE.finditer(args_text):
+            k = am.group(1) or am.group(2) or am.group(3) or am.group(4)
+            if _is_secret_var_name(k):
+                return True
+        for alias in aliases:
+            if re.search(rf"\b{re.escape(alias)}\b", args_text):
+                return True
+    return False
+
+
+def _stmt_has_secret_var_ref(stmt: str) -> bool:
+    for m in _SECRET_VAR_TOKEN_RE.finditer(stmt):
+        if _is_secret_var_name(m.group(1)):
+            return True
+    for m in _PS_ENV_ITEM_RE.finditer(stmt):
+        if _is_secret_var_name(m.group(1)):
+            return True
+    for m in _DOTNET_ENV_GET_RE.finditer(stmt):
+        if _is_secret_var_name(m.group(1)):
+            return True
+    return False
+
+
+def _stmt_is_search_or_prose(stmt: str) -> bool:
+    if _SEARCH_TOOL_STMT_RE.match(stmt) and not _SUBSTITUTION_RE.search(stmt):
+        return True
+    return bool(_NON_EXEC_PROSE_STMT_RE.match(stmt.strip())) and not _SUBSTITUTION_RE.search(stmt)
+
+
+def _stmt_is_git_push_dry_run(stmt: str) -> bool:
+    return bool(re.search(r"\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:--dry-run|-n)\b)", stmt, re.I))
+
+
+def _blank_search_pattern_text(cmd: str) -> str:
+    return "\n".join(
+        re.sub(r'"[^"]*"|\'[^\']*\'', '""', stmt)
+        if _stmt_is_search_or_prose(stmt)
+        else stmt
+        for stmt in _split_shell_statements(cmd)
+    )
 
 
 def _split_shell_statements(command: str) -> list[str]:
@@ -128,19 +487,28 @@ def is_secret_print_command(command: str | None) -> bool:
     cmd = str(command or "")
     if not cmd.strip():
         return False
-    if _SECRET_PRINT_CMD_RE.search(cmd):
-        return True
-    for stmt in _split_shell_statements(cmd):
-        if _BARE_ENV_DUMP_RE.match(stmt):
-            return True
-        if not _SECRET_VAR_REF_RE.search(stmt):
-            continue
-        if _SECRET_OUTPUT_VERB_RE.search(stmt):
-            return True
-        if _HTTP_VERBOSE_SECRET_RE.search(stmt):
-            return True
-        if _PS_BARE_SECRET_EXPR_RE.match(stmt):
-            return True
+    for variant in _expand_hardstop_variants(cmd):
+        if _SECRET_PRINT_CMD_RE.search(_blank_search_pattern_text(variant)):
+            for stmt in _split_shell_statements(variant):
+                if _NON_EXEC_PROSE_STMT_RE.match(stmt.strip()) and not _SUBSTITUTION_RE.search(stmt):
+                    continue
+                cleaned = re.sub(r'"[^"]*"|\'[^\']*\'', '""', stmt) if (_SEARCH_TOOL_STMT_RE.match(stmt) and not _SUBSTITUTION_RE.search(stmt)) else stmt
+                if _ENV_PRINT_NON_ITEM_RE.search(cleaned) or _stmt_has_secret_var_ref(cleaned):
+                    return True
+        for stmt in _split_shell_statements(variant):
+            if _SEARCH_TOOL_STMT_RE.match(stmt) and not _SUBSTITUTION_RE.search(stmt):
+                continue
+            if _BARE_ENV_DUMP_RE.match(stmt) or _inline_secret_env_leak(stmt):
+                return True
+            ps_bare = _PS_BARE_SECRET_EXPR_RE.match(stmt)
+            if ps_bare:
+                key = ps_bare.group(1) or ps_bare.group(2) or ps_bare.group(4) or ""
+                if _is_secret_var_name(key) if key else _stmt_has_secret_var_ref(ps_bare.group(3) or ""):
+                    return True
+            if not _stmt_has_secret_var_ref(stmt):
+                continue
+            if _SECRET_OUTPUT_VERB_RE.search(stmt) or _HTTP_VERBOSE_SECRET_RE.search(stmt):
+                return True
     return False
 _RAW_SECRET_RE = re.compile(
     r"(?:-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----"
@@ -832,13 +1200,48 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             if not taint["allowed"]:
                 return taint
 
-        if _PUSH_MAIN_RE.search(command) or action == "push_main":
+        variants = _expand_hardstop_variants(command) if command else [""]
+        is_push_main = action == "push_main" or any(
+            not _stmt_is_search_or_prose(s) and not _stmt_is_git_push_dry_run(s) and bool(_PUSH_MAIN_RE.search(s))
+            for v in variants
+            for s in _split_shell_statements(v)
+        )
+        is_force_push = action == "force_push" or any(
+            not _stmt_is_search_or_prose(s) and not _stmt_is_git_push_dry_run(s) and bool(_FORCE_PUSH_RE.search(s))
+            for v in variants
+            for s in _split_shell_statements(v)
+        )
+        is_protected_delete = action == "protected_delete" or any(
+            not _stmt_is_search_or_prose(s)
+            and not (_INLINE_LANG_EXEC_RE.match(s) and not _INLINE_RUNTIME_DELETE_RE.search(s))
+            and bool(_DESTRUCTIVE_RE.search(s)) and bool(_PROTECTED_TARGET_RE.search(s))
+            for v in variants
+            for s in _split_shell_statements(v)
+        )
+        is_raw_secret_leak = any(
+            (("+" in v or "=" in v) and bool(re.search(r"\b(?:powershell|pwsh|python[\d.]*|py|node|deno|bun)\b|Write-Output|echo|printf|print\b|console\.log", v, re.I)) and bool(_RAW_SECRET_RE.search(_hs_fold_simple_concat(v))))
+            or any(
+                not (_SEARCH_TOOL_STMT_RE.match(s) and not _SUBSTITUTION_RE.search(s))
+                and (
+                    bool(_RAW_SECRET_RE.search(s))
+                    or (
+                        ("+" in s or "=" in s)
+                        and bool(_SECRET_OUTPUT_VERB_RE.search(s) or re.search(r"\b(?:python[\d.]*|py|node|deno|bun|powershell|pwsh)\b", s, re.I))
+                        and bool(_RAW_SECRET_RE.search(_hs_fold_simple_concat(s)))
+                    )
+                )
+                for s in _split_shell_statements(v)
+            )
+            for v in variants
+        )
+
+        if is_push_main:
             return {"allowed": False, "code": "PUSH_MAIN_BLOCKED", "reason": "BLOCKED: vital fence refuses push to main/master."}
-        if _FORCE_PUSH_RE.search(command) or action == "force_push":
+        if is_force_push:
             return {"allowed": False, "code": "FORCE_PUSH_BLOCKED", "reason": "BLOCKED: vital fence refuses force-push."}
-        if (_DESTRUCTIVE_RE.search(command) and _PROTECTED_TARGET_RE.search(command)) or action == "protected_delete":
+        if is_protected_delete:
             return {"allowed": False, "code": "PROTECTED_DELETE_BLOCKED", "reason": "BLOCKED: vital fence refuses protected root deletion."}
-        if is_secret_print_command(command) or _RAW_SECRET_RE.search(command) or action == "print_secret":
+        if is_secret_print_command(command) or is_raw_secret_leak or action == "print_secret":
             return {"allowed": False, "code": "SECRET_PRINT_BLOCKED", "reason": "BLOCKED: vital fence refuses printing or leaking secrets."}
 
         raw_send_input = request.get("toolInput") if request.get("toolInput") is not None else request.get("args")
