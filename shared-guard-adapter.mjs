@@ -2195,7 +2195,18 @@ export function isPaidToolOrApiCall(mcpPayload, rawTool, command) {
 }
 
 // L4-09 (#30, #27): zero per-run spend holds or hard subagent caps; alert/report only.
-export function spendHoldDecision(_mcpPayload, _rawTool, _command, _holdPath = spendHoldPath()) {
+export function spendHoldDecision(mcpPayload, rawTool, command, holdPath = spendHoldPath(), details = null) {
+  const paidTarget = isPaidToolOrApiCall(mcpPayload, rawTool, command);
+  const hold = paidTarget ? readActiveSpendHold(holdPath) : null;
+  if (details && typeof details === 'object') {
+    Object.assign(details, {
+      paidTarget,
+      holdActive: Boolean(hold),
+      reason: hold?.reason ?? null,
+      blocked: false,
+      advisory: Boolean(paidTarget && hold),
+    });
+  }
   return null;
 }
 
@@ -2662,8 +2673,18 @@ function buildHardstopsRequest(payload, rawTool, mcpPayload, command) {
     'migrationId', 'migration_id', 'sqlSha256', 'sql_sha256', 'dbTarget', 'db_target',
     'draftId', 'draft_id', 'contentSha256', 'content_sha256',
     'r52Receipt', 'approval', 'migrationApproval',
+    'tier', 'batchApproval', 'batchReceiptPath', 'itemId', 'batchItemId', 'targetPath',
   ]) {
     if (payload[key] !== undefined) req[key] = payload[key];
+  }
+  if (req.batchApproval === undefined && payload.batch_approval !== undefined) req.batchApproval = payload.batch_approval;
+  if (req.batchReceiptPath === undefined && payload.batch_receipt_path !== undefined) req.batchReceiptPath = payload.batch_receipt_path;
+  if (req.itemId === undefined && payload.item_id !== undefined) req.itemId = payload.item_id;
+  if (req.batchItemId === undefined && payload.batch_item_id !== undefined) req.batchItemId = payload.batch_item_id;
+  if (req.targetPath === undefined && payload.target_path !== undefined) req.targetPath = payload.target_path;
+  if (req.targetPath === undefined) {
+    const inferredTarget = fileTargetOf(payload);
+    if (inferredTarget) req.targetPath = inferredTarget;
   }
   const inferredProd = !req.action ? inferProdOperation(req.command) : null;
   if (inferredProd) {
@@ -2785,6 +2806,13 @@ if (isDirect) {
         applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }), 'shared-guard:browser-or-1password');
         applyVerdict(checkDriveWriteGuard(payload), 'shared-guard:drive-write');
         if (!denyReason) {
+          const spendDetails = {};
+          runNonVital('spend-hold', () => {
+            spendHoldDecision(mcpPayload, rawTool, command, spendHoldPath(), spendDetails);
+            if (spendDetails.advisory) {
+              receipt(`spend-advisory target=${spendDetails.paidTarget} reason=${spendDetails.reason}`);
+            }
+          });
           const capDetails = {};
           runNonVital('subagent-cap', () => {
             subagentCapDecision(payload, rawTool, capDetails);

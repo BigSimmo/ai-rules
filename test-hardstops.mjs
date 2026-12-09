@@ -973,6 +973,55 @@ test('#60 Tier-1 batch approval receipt allows approved non-vital targets and st
     assert.equal(vitalBypass.allowed, false);
     assert.ok(vitalBypass.errors.some(e => e.startsWith('VITAL_TIER2_REQUIRES_CRYPTO_PROOF:')));
 
+    const vitalPushMain = validateTier1BatchApproval(receipt, {
+      itemId: '#26',
+      targetPath: 'D:/Worktrees/ai-rules-estate-upgrade/precompact-capsule.mjs',
+      action: 'push_main',
+      nowMs: now,
+    });
+    assert.equal(vitalPushMain.allowed, false);
+    assert.ok(vitalPushMain.errors.includes('VITAL_TIER2_REQUIRES_CRYPTO_PROOF:push_main'));
+
+    const nanNow = validateTier1BatchApproval(receipt, {
+      itemId: '#26',
+      targetPath: 'D:/Worktrees/ai-rules-estate-upgrade/precompact-capsule.mjs',
+      nowMs: Number.NaN,
+    });
+    assert.equal(nanNow.allowed, false);
+    assert.ok(nanNow.errors.includes('RECEIPT_EXPIRED'));
+
+    const missingTarget = validateTier1BatchApproval(receipt, { itemId: '#26', nowMs: now });
+    assert.equal(missingTarget.allowed, false);
+    assert.ok(missingTarget.errors.includes('TARGET_NOT_IN_ALLOWED_TARGETS:missing'));
+
+    const emptyAllowedTargets = validateTier1BatchApproval(
+      { ...receipt, allowed_targets: [] },
+      { itemId: '#26', targetPath: 'D:/Worktrees/ai-rules-estate-upgrade/precompact-capsule.mjs', nowMs: now },
+    );
+    assert.equal(emptyAllowedTargets.allowed, false);
+    assert.ok(emptyAllowedTargets.errors.some(e => e.startsWith('TARGET_NOT_IN_ALLOWED_TARGETS:')));
+
+    assert.equal(
+      evaluateHardstops({
+        command: 'printf changed > /tmp/not-approved.txt',
+        tier: 'non_vital_batch',
+        itemId: '#26',
+        batchApproval: receipt,
+      }, { estopPath, now }).code,
+      'TIER1_BATCH_RECEIPT_INVALID',
+    );
+
+    assert.equal(
+      evaluateHardstops({
+        tier: 'non_vital_batch',
+        itemId: '#26',
+        targetPath: 'D:/Worktrees/ai-rules-estate-upgrade/precompact-capsule.mjs',
+        toolInput: { TargetFile: 'C:/Users/joshs/Backups/evil.txt' },
+        batchApproval: receipt,
+      }, { estopPath, now }).code,
+      'TIER1_BATCH_RECEIPT_INVALID',
+    );
+
     assert.equal(
       evaluateHardstops({
         command: 'git push origin main',

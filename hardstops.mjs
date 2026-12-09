@@ -57,6 +57,7 @@ const TIER2_VITAL_ACTIONS = new Set([
   'prod_open',
   'estop_release',
   'backups_delete',
+  'push_main',
   'main_push',
   'force_push',
   'rule_decision_tag',
@@ -86,7 +87,7 @@ export function validateTier1BatchApproval(receipt, { itemId, targetPath = '', a
     errors.push(`TAINTED_APPROVAL_SURFACE:${surf || 'missing'}`);
   }
   const expMs = Date.parse(String(receipt.expires_at || ''));
-  if (!Number.isFinite(expMs) || nowMs >= expMs) {
+  if (!Number.isFinite(expMs) || !Number.isFinite(nowMs) || nowMs >= expMs) {
     errors.push('RECEIPT_EXPIRED');
   }
   const excluded = Array.isArray(receipt.excluded_items) ? receipt.excluded_items.map(String) : [];
@@ -97,12 +98,12 @@ export function validateTier1BatchApproval(receipt, { itemId, targetPath = '', a
   if (!item || !approved.includes(item)) {
     errors.push(`ITEM_NOT_APPROVED:${item || 'missing'}`);
   }
-  if (targetPath) {
-    const want = normBatchTarget(targetPath);
-    const allowedTargets = Array.isArray(receipt.allowed_targets) ? receipt.allowed_targets.map(normBatchTarget) : [];
-    if (!allowedTargets.includes(want)) {
-      errors.push(`TARGET_NOT_IN_ALLOWED_TARGETS:${targetPath}`);
-    }
+  const want = normBatchTarget(targetPath);
+  const allowedTargets = Array.isArray(receipt.allowed_targets)
+    ? receipt.allowed_targets.map(normBatchTarget).filter(Boolean)
+    : [];
+  if (!want || !allowedTargets.includes(want)) {
+    errors.push(`TARGET_NOT_IN_ALLOWED_TARGETS:${targetPath || 'missing'}`);
   }
   return {
     allowed: errors.length === 0,
@@ -1459,9 +1460,27 @@ export function evaluateHardstops(request, opts = {}) {
           return { allowed: false, code: 'TIER1_BATCH_RECEIPT_INVALID', reason: 'BLOCKED: Tier-1 batch approval receipt could not be read (fail-closed).' };
         }
       }
+      const toolInput = (request.toolInput && typeof request.toolInput === 'object')
+        ? request.toolInput
+        : (request.args && typeof request.args === 'object' ? request.args : {});
+      let toolTarget = '';
+      for (const k of ['TargetFile', 'target_file', 'file_path', 'filePath', 'target_path', 'path', 'Path']) {
+        if (typeof toolInput[k] === 'string' && toolInput[k].trim()) {
+          toolTarget = toolInput[k].trim();
+          break;
+        }
+      }
+      const reqTarget = typeof request.targetPath === 'string' ? request.targetPath.trim() : '';
+      if (reqTarget && toolTarget && normBatchTarget(reqTarget) !== normBatchTarget(toolTarget)) {
+        return {
+          allowed: false,
+          code: 'TIER1_BATCH_RECEIPT_INVALID',
+          reason: 'BLOCKED: Tier-1 batch targetPath conflicts with outgoing tool arguments (fail-closed).',
+        };
+      }
       const bRes = validateTier1BatchApproval(receipt, {
         itemId: request.itemId ?? request.batchItemId ?? '',
-        targetPath: request.targetPath ?? '',
+        targetPath: reqTarget || toolTarget,
         action: action || 'non_vital_edit',
         nowMs: now,
       });
