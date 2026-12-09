@@ -85,10 +85,102 @@ function splitShellStatements(command) {
   return out;
 }
 
+// Only exempt quoted patterns in a simple search with understood options, never paths or opaque arguments.
+const GREP_SWITCH = /^(?:-[EFGPHhirRInlLqsvwxczo]+|--(?:fixed-strings|ignore-case|line-number|recursive|quiet))$/;
+const SEARCH_SWITCHES = new Map([
+  ['rg', /^(?:-[FHhinlNqSsvwxoc]+|--(?:fixed-strings|ignore-case|line-number|quiet|hidden|no-ignore))$/],
+  ['grep', GREP_SWITCH], ['egrep', GREP_SWITCH], ['fgrep', GREP_SWITCH],
+  ['git', /^(?:-[EFGPHIhinlLqvwoc]+|--(?:fixed-strings|ignore-case|line-number|quiet))$/],
+  ['ag', /^-[iNnQsSvw]+$/],
+  ['findstr', /^\/[bilrsvxmnop]$/i],
+  ['select-string', /^-(?:SimpleMatch|CaseSensitive|Quiet|List|AllMatches|NotMatch)$/i],
+]);
+
+function blankSearchStatementPattern(cmd) {
+  // This runs only after shell-specific syntax has been excluded for the whole command.
+  const word = /[ \t]*("[^"'&;\x00-\x1f]*"|[-\w./:+]+)(?=[ \t]|$)/gyd;
+  const input = cmd.replace(/[ \t]+$/, '');
+  const args = [];
+  const spans = [];
+  while (word.lastIndex < input.length) {
+    const token = word.exec(input);
+    if (!token) return cmd;
+    args.push(token[1]);
+    spans.push(token.indices[1]);
+  }
+
+  const quoted = value => value?.startsWith('"');
+  const unquote = value => quoted(value) ? value.slice(1, -1) : value;
+  let tool = args[0]?.toLowerCase().replace(/\.exe$/, '');
+  if (tool === 'sls') tool = 'select-string';
+  const switches = SEARCH_SWITCHES.get(tool);
+  if (!switches) return cmd;
+  let i = 1;
+  if (tool === 'git') {
+    while (args[i] === '-C' && args[i + 1] !== undefined) i += 2;
+    if (args[i++] !== 'grep') return cmd;
+  }
+
+  const explicit = [];
+  const rgOrGrep = tool === 'rg' || switches === GREP_SWITCH;
+  let positional = -1;
+  let options = true;
+  for (; i < args.length; i++) {
+    const arg = args[i];
+    const value = unquote(arg);
+    const isOption = value.startsWith(tool === 'findstr' ? '/' : '-') && value !== '-';
+    if (options && isOption) {
+      // Quoting an option-like word does not reliably make it an operand.
+      if (quoted(arg)) return cmd;
+      if ((rgOrGrep || tool === 'git') && arg === '--') {
+        if (tool === 'git' && positional < 0 && !explicit.length) return cmd;
+        options = false;
+        continue;
+      }
+      // Some tools stop parsing options at the first operand. Don't guess its mode.
+      if (positional >= 0) return cmd;
+      if (switches.test(arg)) continue;
+      const patternOption = ((rgOrGrep || tool === 'git') && arg === '-e')
+        || (rgOrGrep && arg === '--regexp')
+        || (tool === 'select-string' && /^-Pattern$/i.test(arg));
+      const pathOption = (tool === 'rg' && (arg === '-g' || arg === '--glob'))
+        || (tool === 'select-string' && /^-(?:Path|LiteralPath)$/i.test(arg));
+      if (!patternOption && !pathOption) return cmd;
+      if (args[++i] === undefined || unquote(args[i]).startsWith('-')) return cmd;
+      if (patternOption) explicit.push(i);
+    } else if (positional < 0) {
+      positional = i;
+    }
+  }
+
+  const patterns = (explicit.length ? explicit : [positional]).filter(index => quoted(args[index]));
+  // Keep the original quotes and all non-pattern text intact.
+  const parts = [];
+  let offset = 0;
+  for (const index of patterns) {
+    const [start, end] = spans[index];
+    parts.push(cmd.slice(offset, start + 1));
+    offset = end - 1;
+  }
+  parts.push(cmd.slice(offset));
+  return parts.join('');
+}
+
+function blankSearchPatternText(cmd) {
+  // Only split flat chains/pipelines. In shell-specific or compound syntax, leave
+  // the original text visible rather than guessing where a command starts.
+  if (/[\\`^$%!(){}<>\x00-\x08\x0b-\x1f\u2018-\u201f\u2028\u2029]/.test(cmd) || /(?<!&)&(?!&)/.test(cmd)) return cmd;
+  // The shell is unknown: only double quotes may group words here. Do not
+  // assume POSIX/PowerShell meanings for single quotes or semicolons.
+  const unquoted = cmd.replace(/"[^"'\n]*"/g, '');
+  if (/[#"';\n]/.test(unquoted)) return cmd;
+  return splitShellStatements(cmd).map(blankSearchStatementPattern).join('\n');
+}
+
 export function isSecretPrintCommand(command) {
   const cmd = String(command || '');
   if (!cmd.trim()) return false;
-  if (SECRET_PRINT_CMD_RE.test(cmd)) return true;
+  if (SECRET_PRINT_CMD_RE.test(blankSearchPatternText(cmd))) return true;
   for (const stmt of splitShellStatements(cmd)) {
     if (BARE_ENV_DUMP_RE.test(stmt)) return true;
     if (!SECRET_VAR_REF_RE.test(stmt)) continue;

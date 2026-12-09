@@ -12,6 +12,7 @@ import {
   closeProdWindow,
   computeEstopDigest,
   evaluateHardstops,
+  isSecretPrintCommand,
   openProdWindow,
   signApproval,
   signGodmodeLock,
@@ -858,3 +859,62 @@ test('Codex P1 (PR #226): conflicting top-level metadata vs toolInput fails clos
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('secret-print inspection still sees quoted search paths', () => {
+  // The words here are documentation paths; nothing is executed.
+  for (const cmd of [
+    'rg "guide" "printenv documentation.txt"',
+    'rg -e "op read" "printenv documentation.txt"',
+    'git -C "printenv documentation" grep "op read"',
+    'Select-String -LiteralPath "printenv documentation.txt" -Pattern "op read"',
+  ]) {
+    assert.equal(isSecretPrintCommand(cmd), true, cmd);
+  }
+});
+
+test('secret-print inspection still permits ordinary quoted pattern searches', () => {
+  for (const cmd of [
+    'rg -n -g "*.md" "op read" docs',
+    'grep -rin -- "op read" docs',
+    'git -C "work folder" grep -n -e "op read" -- docs',
+    'git grep "op read" -- docs',
+    'rg -e "op read" -e "printenv" docs',
+    'Select-String -SimpleMatch -Pattern "op read" "docs and notes.txt"',
+    'Select-String -LiteralPath "docs and notes.txt" -Pattern "op read"',
+    'rg -n "op read" docs | sort',
+    'echo checking docs && grep -n "op read" notes.txt',
+
+    'grep -E "op read|reference" docs | sort',
+    'echo "# docs" && rg "op read" docs',
+  ]) {
+    assert.equal(isSecretPrintCommand(cmd), false, cmd);
+  }
+});
+
+test('secret-print inspection does not mask patterns when search syntax is uncertain', () => {
+  // Benign documentation text used to see what is left visible to the detector.
+  for (const cmd of [
+    'rg --example-option "printenv reference" docs',
+    "rg 'printenv reference' docs",
+    'rg -r "printenv reference" "guide" docs',
+    'rg -g "printenv reference" "guide" docs',
+    'rg "-not-a-known-option" "printenv reference" docs',
+    'rg "printenv reference" "$docs"',
+    'rg "printenv reference" docs > output.txt',
+    'rg "printenv reference"" chapter" docs',
+  ]) {
+    assert.equal(isSecretPrintCommand(cmd), true, cmd);
+  }
+});
+
+// Searching for the literal text "op read" is allowed; running op read (directly, nested, chained or substituted) is not.
+{
+  const opts = {};
+  for (const cmd of ['rg -n "op read" C:/Users/joshs/ai-rules/browser-secret-guard.mjs', 'git -C C:/Users/joshs/ai-rules grep "op read"', 'grep -rn "op read" docs', 'Select-String -Pattern "op read" notes.md']) {
+    assert.equal(evaluateHardstops({ command: cmd }, opts).allowed, true, `search for the text must pass: ${cmd}`);
+  }
+  for (const cmd of ['op read op://Demo/Item/pass', 'rg "x" . ; op read op://Demo/Item/pass', 'rg "$(op read op://Demo/Item/pass)" .', 'rg `op read x`', 'bash -c "op read op://Demo/Item/pass"', 'powershell -c "op read op://Demo/Item/pass"', 'echo "op read" | op read op://Demo/Item/pass', 'rg -n op read op://Demo/Item/pass', 'cat .env']) {
+    assert.equal(evaluateHardstops({ command: cmd }, opts).code, 'SECRET_PRINT_BLOCKED', `running op read must stay blocked: ${cmd}`);
+  }
+  console.log('PASS hardstops op-read search vs run');
+}

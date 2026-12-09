@@ -47,8 +47,7 @@ Use the first rung that can finish the task. Step down only when the rung above 
 
 ## Browser Use Cloud allowance
 - Standing allowance with **no weekly cap and no per-task approval** (Josh, 6 Dec 2026). Use it for otherwise permitted tasks without asking.
-- Respect an active `spend-hold.json` and keep automatic top-up off. Report actual spend after each run.
-- The live PC spend guard still blocks at the old US$5/week until Josh separately approves changing it. Treat that block as a guard stop (rung 6), not a rule.
+- Keep automatic top-up off; spend holds do not apply to Browser Use (Josh, 9 Dec 2026). Report actual spend after each run.
 - Browser Use Cloud may be used for public or synthetic clinical material when the task and route are otherwise permitted.
 - Never send patient data, WA Health material, banking data, or personal sign-in data to Rung 5 (Browser Use Cloud). If a task needs that information, use only a separately authorised route or stop and tell Josh.
 - Use synthetic data for automated tests.

@@ -16,14 +16,26 @@ const HOME = process.platform === 'win32' ? join(tmp, 'home') : 'C:/Users/fixtur
 if (process.platform === 'win32') mkdirSync(HOME);
 
 function run(host, payload, extraEnv = {}) {
-  return spawnSync(NODE, [ADAPTER, host], {
+  const r = spawnSync(NODE, [ADAPTER, host], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
     env: { ...process.env, HOME, USERPROFILE: HOME, SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: logPath, ...extraEnv },
   });
+  // Antigravity fails OPEN on a non-zero hook exit, so the adapter denies there with stdout {"decision":"deny"} and
+  // exit 0 (9 Dec 2026). Tests below treat that as the deny status 2 the other hosts use.
+  if (host === 'antigravity') {
+    r.rawStatus = r.status;
+    if (r.status === 0 && /"decision"\s*:\s*"deny"/.test(r.stdout || '')) r.status = 2;
+  }
+  return r;
 }
 
 try {
+  {
+    const d = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'hermes gateway restart' } });
+    assert.equal(d.rawStatus, 0, 'antigravity deny must exit 0 (non-zero fails open)');
+    assert.match(d.stdout, /"decision":"deny"/);
+  }
   let r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'git status' } });
   assert.equal(r.status, 0);
   assert.equal(r.stdout.trim(), '');
