@@ -5,6 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, wr
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
+// Tests never spend the real 02:00-04:00 Perth gateway restart window (see gateway-guard.mjs).
+process.env.GATEWAY_RESTART_WINDOW = 'off';
 import { fileURLToPath } from 'node:url';
 
 import { browserExecCodeDecision, browserGuardDecision } from './browser-secret-guard.mjs';
