@@ -1665,7 +1665,7 @@ const MOVE_OR_DELETE = new Set(['mv', 'move', 'move-item', 'mi', 'ren', 'rename'
   'erase', 'remove-item', 'ri', 'rmdir', 'rd', 'unlink', 'shred', 'truncate']);
 const WRITERS = new Set(['set-content', 'sc', 'add-content', 'ac', 'out-file', 'clear-content', 'clc', 'new-item', 'ni',
   'tee', 'tee-object', 'sed', 'perl']);
-const CODE_WRITE = /WriteAll(?:Text|Bytes|Lines)|AppendAll(?:Text|Lines)|\]::(?:Copy|Move|Delete|Replace)|writeFileSync|appendFileSync|copyFileSync|renameSync|rmSync|unlinkSync|write_text|write_bytes|shutil\.(?:copy|move)|os\.(?:replace|rename|remove|unlink|rmdir)|open\([^)]*,\s*['"][wax]|fs\.(?:promises\.)?(?:writeFile|appendFile|copyFile|rename|rm|rmdir|unlink)\s*\(|\bpromises\.(?:writeFile|appendFile|copyFile|rename|rm|rmdir|unlink)\s*\(|\.unlink\s*\(|\.rmdir\s*\(/i;
+const CODE_WRITE = /WriteAll(?:Text|Bytes|Lines)|AppendAll(?:Text|Lines)|\]::(?:Copy|Move|Delete|Replace)|writeFileSync|appendFileSync|copyFileSync|renameSync|rmSync|unlinkSync|write_text|write_bytes|shutil\.(?:copy|move)|os\.(?:replace|rename|remove|unlink|rmdir)|open\([^)]*,\s*(?:mode\s*=\s*)?['"][rbt]*[wax+][rwaxbt+]*['"]|fs\.(?:promises\.)?(?:writeFile|appendFile|copyFile|rename|rm|rmdir|unlink)\s*\(|\bpromises\.(?:writeFile|appendFile|copyFile|rename|rm|rmdir|unlink)\s*\(|\.unlink\s*\(|\.rmdir\s*\(/i;
 const GIT_REWRITE = /git\s+(?:checkout|restore|apply|am|stash|reset|mv|rm|switch|merge|pull|rebase|cherry-pick|revert)\b/i;
 // Redirects that discard output are not writes.
 const HARMLESS_REDIRECT = /\d?>>?\s*(?:&\d|\$null|\/dev\/null|nul\b)/gi;

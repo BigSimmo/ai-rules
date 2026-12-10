@@ -111,6 +111,10 @@ try {
     }
     assert.deepEqual(shellWriteLeaseTargets('Copy-Item -LiteralPath "' + critical + '" -Destination "' + otherCritical + '"', cwd, ['powershell']), [otherCritical]);
     assert.deepEqual(shellWriteLeaseTargets('cp --target-directory ordinary "' + critical + '"', cwd, ['bash']), []);
+    for (const mode of ["'w'", "mode='w'", "mode='a'", "mode='r+'"]) {
+      assert.deepEqual(shellWriteLeaseTargets(`python -c "open('${critical}', ${mode}).write('fixture')"`, cwd, ['powershell']), [critical]);
+    }
+    assert.deepEqual(shellWriteLeaseTargets(`python -c "print(open('${critical}', mode='r').read())"`, cwd, ['powershell']), []);
     assert.deepEqual(shellWriteLeaseTargets(`bash -c 'cp "${critical}" "${otherCritical}"'`, cwd, ['bash']), [otherCritical]);
   }
 
