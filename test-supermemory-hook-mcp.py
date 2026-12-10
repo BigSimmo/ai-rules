@@ -3,6 +3,11 @@ import json
 import pathlib
 import subprocess
 import sys
+import os
+
+# Run in interactive mode by default so an ambient HERMES_HEADLESS_NO_ASK=1 cannot turn
+# expected 'ask' results into 'deny'. Headless cases below set it explicitly.
+os.environ["HERMES_HEADLESS_NO_ASK"] = "0"
 
 HOOK = r"C:\Users\joshs\.gemini\config\hooks\supermemory_hook.py"
 SRC_HOOK = str(pathlib.Path(__file__).resolve().parent / "hooks-src" / "supermemory_hook.py")
@@ -62,7 +67,30 @@ def main():
         ("src sm read-only secret deny", mcp("supermemory", "search_memory", {"query": fake_tok}), "deny"),
         ("src sm read-only private session deny", {"conversationId": "test-priv", "temporary": True, "toolCall": {"name": "call_mcp_tool", "args": {"ServerName": "supermemory", "ToolName": "search_memory", "Arguments": {"query": "hello"}}}}, "deny"),
         ("src sm add_memory quoted opt-out allow", mcp("supermemory", "add_memory", {"content": 'Rule note: handle "do not save this" safely.'}), "allow"),
-        ("src sm add_memory UMRN digits deny", mcp("supermemory", "add_memory", {"content": "Patient UMRN: 1234567"}), "deny"),
+        ("src cloudflare docs allow", mcp("cloudflare", "docs", {"query": "workers"}), "allow"),
+        ("src cloudflare search allow", mcp("cloudflare", "search", {"code": "spec"}), "allow"),
+        ("src cloudflare usage_alert allow", mcp("cloudflare", "usage_alert", {}), "allow"),
+        ("src cloudflare execute ask", mcp("cloudflare", "execute", {"code": "() => 1"}), "ask"),
+        ("src edge-hub edge_status allow", mcp("edge-hub", "edge_status", {}), "allow"),
+        ("src edge-hub edge_monitor_check allow", mcp("edge-hub", "edge_monitor_check", {}), "allow"),
+        ("src edge-hub edge_inbox_list allow", mcp("edge-hub", "edge_inbox_list", {}), "allow"),
+        ("src edge-hub edge_ai_gateway_info allow", mcp("edge-hub", "edge_ai_gateway_info", {}), "allow"),
+        ("src edge-hub edge_backups_list allow", mcp("edge-hub", "edge_backups_list", {}), "allow"),
+        ("src edge-hub edge_watcher_list allow", mcp("edge-hub", "edge_watcher_list", {}), "allow"),
+        ("src edge-hub edge_ops_query allow", mcp("edge-hub", "edge_ops_query", {}), "allow"),
+        ("src edge-hub edge_workflow_status allow", mcp("edge-hub", "edge_workflow_status", {}), "allow"),
+        ("src edge-hub edge_webhook_effect_status allow", mcp("edge-hub", "edge_webhook_effect_status", {}), "allow"),
+        ("src edge-hub write ask", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "non-clinical note"}), "ask"),
+        ("src edge-hub write PHI deny", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "Patient UMRN: 1234567"}), "deny"),
+        ("src cloudflare_cloudflare execute ask", mcp("cloudflare_cloudflare", "execute", {"code": "() => 1"}), "ask"),
+        # Josh 10 Dec 2026 (option A): memories blocked only for identifier + name together.
+        ("src sm add_memory UMRN+name deny", mcp("supermemory", "add_memory", {"content": "Patient: Jane Citizen UMRN: A1234567"}), "deny"),
+        ("src sm add_memory identifier alone allow", mcp("supermemory", "add_memory", {"content": "UMRN: A1234567 workflow note"}), "allow"),
+        ("src sm add_memory clinical name no identifier allow", mcp("supermemory", "add_memory", {"content": "Patient: Jane Citizen on clozapine 200mg, DOB 14/05/1982"}), "allow"),
+        ("src sm search_memory UMRN+name deny", mcp("supermemory", "search_memory", {"query": "Patient: Jane Citizen UMRN: A1234567"}), "deny"),
+        ("src sm search_memory name only allow", mcp("supermemory", "search_memory", {"query": "Patient: Jane Citizen clozapine"}), "allow"),
+        ("src sm add_memory opt-out still deny", mcp("supermemory", "add_memory", {"content": "<private>x</private>"}), "deny"),
+        ("src crosswalk write name+DOB still store_send deny", mcp("crosswalk", "mail", {"action": "send", "to": "a@b.com", "body": "Patient: Jane Citizen DOB: 14/05/1982 clozapine"}), "deny"),
         ("src sm forget ask default", mcp("supermemory", "forget_memory", {"id": "1"}), "ask"),
         ("src sm add_memory snake-case credential deny", mcp("supermemory", "add_memory", {"content": snake_case_secret}), "deny"),
         ("src github merge_pull_request unverified ask", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 3920}), "ask"),
@@ -125,7 +153,7 @@ def main():
     )
     assert dedup_allow.get("decision") == "allow" and rc_dedup == 0, f"dedup allow failed: {dedup_allow}"
     dedup_phi, _ = run_hook(
-        mcp("supermemory", "forget_memory", {"id": "1", "reason": "Patient UMRN: 1234567"}),
+        mcp("supermemory", "forget_memory", {"id": "1", "reason": "Patient: Jane Citizen UMRN: A1234567"}),
         hook_path=SRC_HOOK,
         extra_args=["--skip-forget-ask"],
     )
@@ -282,7 +310,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmpdir:
         tp = pathlib.Path(tmpdir) / "transcript.jsonl"
         tp.write_text(
-            json.dumps({"step_index": 0, "type": "USER_INPUT", "content": "Patient UMRN: 1234567 seen"}) + "\n"
+            json.dumps({"step_index": 0, "type": "USER_INPUT", "content": "Patient: Jane Citizen UMRN: A1234567 seen"}) + "\n"
             + json.dumps({"step_index": 1, "type": "USER_INPUT", "content": "ok /remember\nLong pasted doc"}) + "\n",
             encoding="utf-8",
         )

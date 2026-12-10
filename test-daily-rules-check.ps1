@@ -105,6 +105,7 @@ $utf8 = New-Object Text.UTF8Encoding($false)
 $prevApm = $env:RULES_CHECK_APM_SCRIPT
 $prevCtl = $env:RULES_CHECK_CONTROL_SCRIPT
 $prevTrip = $env:RULES_CHECK_TRIPWIRE_STATE
+$prevDigest = $env:RULES_CHECK_REVIEW_DIGEST
 try {
   New-Item -ItemType Directory -Path $fixtureRoot | Out-Null
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'daily-rules-check.ps1') -Destination $fixtureRoot
@@ -112,14 +113,16 @@ try {
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf 'same fixture\n'`n", $utf8)
   # Synthetic guard tripwire: reports no problems and touches nothing (the real one has test-guard-tripwire.ps1).
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'guard-tripwire.ps1'), "param([switch]`$ReportOnly)`n'{`"Problems`":[]}'`n", $utf8)
-  # Synthetic doc-links, APM skills, control-routes, and tripwire-state stubs keep offline tests independent of live agent-estate files.
+  # Synthetic doc-links, APM skills, control-routes, review-digest, and tripwire-state stubs keep offline tests independent of live agent-estate files.
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'check-doc-links.py'), "print('0 problems')`n", $utf8)
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'apm-check.ps1'), "Write-Output 'ok synthetic'`nexit 0`n", $utf8)
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'check-control-routes.ps1'), "param([switch]`$Watch)`nWrite-Output 'ok synthetic'`nexit 0`n", $utf8)
+  [IO.File]::WriteAllText((Join-Path $fixtureRoot 'review-digest.md'), "# Documents past their review-by date`n`nNone.`n", $utf8)
   [IO.File]::WriteAllText((Join-Path $fixtureRoot 'tripwire-state.json'), (ConvertTo-Json @{ lastRun = (Get-Date).ToString('s') }), $utf8)
   $env:RULES_CHECK_APM_SCRIPT = Join-Path $fixtureRoot 'apm-check.ps1'
   $env:RULES_CHECK_CONTROL_SCRIPT = Join-Path $fixtureRoot 'check-control-routes.ps1'
   $env:RULES_CHECK_TRIPWIRE_STATE = Join-Path $fixtureRoot 'tripwire-state.json'
+  $env:RULES_CHECK_REVIEW_DIGEST = Join-Path $fixtureRoot 'review-digest.md'
   $chatPath = Join-Path $fixtureRoot 'chat-preferences.md'
   [IO.File]::WriteAllText($chatPath, 'synthetic preferences', $utf8)
   # Known SHA256 checked independently with Python hashlib, including state-compatible casing.
@@ -202,7 +205,7 @@ First heading
     if ($case -eq 'paste-changed') {
       $logPath = Join-Path $fixtureRoot 'daily-rules-check.log'
       $latestLog = Get-Content -LiteralPath $logPath -Tail 1
-      if ($result.Status -ne 'ok' -or $result.Problems.Count -or
+      if ($result.Status -cne 'HOUSEKEEPING' -or $result.Critical.Count -ne 0 -or $result.Problems.Count -ne 0 -or
           $latestLog -notmatch ' HOUSEKEEPING .*Paste-ready chat preferences changed') {
         throw 'A mere re-paste reminder must be logged as housekeeping, not a failing problem'
       }
@@ -218,10 +221,79 @@ First heading
     }
     $script:passed++
   }
+
+  # CRITICAL vs HOUSEKEEPING split regression cases (offline).
+  [IO.File]::WriteAllText($chatPath, $fixtureMarkdown, $utf8)
+  [IO.File]::WriteAllText($state, $expectedPaste, $utf8)
+  [IO.File]::WriteAllText((Join-Path $fixtureRoot 'tripwire-state.json'), (ConvertTo-Json @{ lastRun = (Get-Date).ToString('s') }), $utf8)
+  foreach ($splitCase in @('recorded-hash-lag-sync-pass', 'recorded-hash-lag-sync-fail', 'dead-doc-links', 'overdue-review-by', 'control-route-reopened', 'housekeeping-log-no-critical')) {
+    $fixture = New-FreshFixture
+    $code = 0
+    [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf 'same fixture\n'`n", $utf8)
+    [IO.File]::WriteAllText((Join-Path $fixtureRoot 'check-doc-links.py'), "print('0 problems')`n", $utf8)
+    [IO.File]::WriteAllText((Join-Path $fixtureRoot 'check-control-routes.ps1'), "param([switch]`$Watch)`nWrite-Output 'ok synthetic'`nexit 0`n", $utf8)
+    [IO.File]::WriteAllText((Join-Path $fixtureRoot 'review-digest.md'), "# Documents past their review-by date`n`nNone.`n", $utf8)
+    if ($splitCase -in 'recorded-hash-lag-sync-pass', 'recorded-hash-lag-sync-fail') {
+      $fixture.files[0].matches_recorded_hash = $false
+      $fixture.status = 'drift-owner-action-required'
+      $code = 1
+      if ($splitCase -eq 'recorded-hash-lag-sync-fail') {
+        [IO.File]::WriteAllText((Join-Path $fixtureRoot 'sync.sh'), "printf 'diff fixture\n'; exit 1`n", $utf8)
+      }
+    } elseif ($splitCase -in 'dead-doc-links', 'housekeeping-log-no-critical') {
+      [IO.File]::WriteAllText((Join-Path $fixtureRoot 'check-doc-links.py'), "import sys`nprint('doc.md:1: dead-link: missing.md')`nprint('1 problem(s)')`nsys.exit(1)`n", $utf8)
+    } elseif ($splitCase -eq 'overdue-review-by') {
+      [IO.File]::WriteAllText((Join-Path $fixtureRoot 'review-digest.md'), "# Documents past their review-by date`n`n- D:\\Repos\\Example.md  (due 2026-11-01; owner Test)`n", $utf8)
+    } elseif ($splitCase -eq 'control-route-reopened') {
+      [IO.File]::WriteAllText((Join-Path $fixtureRoot 'check-control-routes.ps1'), "param([switch]`$Watch)`nWrite-Output 'REOPENED S5 test'`nexit 1`n", $utf8)
+    }
+    [IO.File]::WriteAllText((Join-Path $fixtureRoot 'payload.json'), (ConvertTo-Json -InputObject $fixture -Depth 8), $utf8)
+    $python = "from pathlib import Path`nimport sys`nprint(Path(__file__).with_name('payload.json').read_text(encoding='utf-8'))`nsys.exit($code)`n"
+    [IO.File]::WriteAllText((Join-Path $fixtureRoot 'check-rules-freshness.py'), $python, $utf8)
+    $flag = if ($splitCase -eq 'housekeeping-log-no-critical') { '-NoNotification' } else { '-CheckOnly' }
+    $output = @(& $hostExe -NoProfile -File (Join-Path $fixtureRoot 'daily-rules-check.ps1') $flag)
+    $exitCode = $LASTEXITCODE
+    $result = ConvertFrom-Json -InputObject ($output -join "`n") -ErrorAction Stop
+    switch ($splitCase) {
+      'recorded-hash-lag-sync-pass' {
+        if ($exitCode -ne 0 -or $result.Status -cne 'HOUSEKEEPING' -or $result.Critical.Count -ne 0 -or -not ($result.Housekeeping -match 'matches_recorded_hash failed')) {
+          throw "$splitCase failed"
+        }
+      }
+      'recorded-hash-lag-sync-fail' {
+        if ($exitCode -ne 1 -or $result.Status -cne 'ATTENTION' -or -not ($result.Critical -match 'copy check failed') -or -not ($result.Critical -match 'matches_recorded_hash failed')) {
+          throw "$splitCase failed"
+        }
+      }
+      'dead-doc-links' {
+        if ($exitCode -ne 0 -or $result.Status -cne 'HOUSEKEEPING' -or $result.Critical.Count -ne 0 -or -not ($result.Housekeeping -match '^documentation links:')) {
+          throw "$splitCase failed"
+        }
+      }
+      'overdue-review-by' {
+        if ($exitCode -ne 0 -or $result.Status -cne 'HOUSEKEEPING' -or $result.Critical.Count -ne 0 -or -not ($result.Housekeeping -match '^overdue review-by dates:')) {
+          throw "$splitCase failed"
+        }
+      }
+      'control-route-reopened' {
+        if ($exitCode -ne 1 -or $result.Status -cne 'ATTENTION' -or -not ($result.Critical -match '^control routes: REOPENED S5')) {
+          throw "$splitCase failed"
+        }
+      }
+      'housekeeping-log-no-critical' {
+        $logText = Get-Content -LiteralPath (Join-Path $fixtureRoot 'daily-rules-check.log') -Raw
+        if ($exitCode -ne 0 -or $result.Status -cne 'HOUSEKEEPING' -or $logText -notmatch 'HOUSEKEEPING' -or $logText -notmatch 'housekeeping: documentation links:') {
+          throw "$splitCase failed"
+        }
+      }
+    }
+    $script:passed++
+  }
 } finally {
   if ([string]::IsNullOrEmpty($prevApm)) { Remove-Item Env:RULES_CHECK_APM_SCRIPT -ErrorAction SilentlyContinue } else { $env:RULES_CHECK_APM_SCRIPT = $prevApm }
   if ([string]::IsNullOrEmpty($prevCtl)) { Remove-Item Env:RULES_CHECK_CONTROL_SCRIPT -ErrorAction SilentlyContinue } else { $env:RULES_CHECK_CONTROL_SCRIPT = $prevCtl }
   if ([string]::IsNullOrEmpty($prevTrip)) { Remove-Item Env:RULES_CHECK_TRIPWIRE_STATE -ErrorAction SilentlyContinue } else { $env:RULES_CHECK_TRIPWIRE_STATE = $prevTrip }
+  if ([string]::IsNullOrEmpty($prevDigest)) { Remove-Item Env:RULES_CHECK_REVIEW_DIGEST -ErrorAction SilentlyContinue } else { $env:RULES_CHECK_REVIEW_DIGEST = $prevDigest }
   $resolvedFixture = [IO.Path]::GetFullPath($fixtureRoot)
   if (-not $resolvedFixture.StartsWith($tempParent, [StringComparison]::OrdinalIgnoreCase) -or
       (Split-Path $resolvedFixture -Leaf) -notmatch '^josh-rules-check-[a-f0-9]{32}$') { throw 'unsafe fixture cleanup path' }
