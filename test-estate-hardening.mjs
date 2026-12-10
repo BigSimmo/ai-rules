@@ -109,7 +109,10 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
   assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'merge_pull_request', { pullNumber: 1 }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'delete_branch', { branch: 'feat/x' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   // Josh, 10 Dec 2026: creating or forking a repository no longer asks; deleting one still does.
-  assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'create_repository', { name: 'x' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
+  assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'create_repository', { name: 'x', private: true }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
+  for (const args of [{ name: 'x', private: false }, { name: 'x' }, { name: 'x', visibility: 'public' }]) {
+    assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'create_repository', args), 'call_mcp_tool', { canAsk: true })?.decision, 'ask', JSON.stringify(args));
+  }
   assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'fork_repository', { owner: 'x', repo: 'y' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'delete_repository', { owner: 'x', repo: 'y' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'conversations_list'), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
