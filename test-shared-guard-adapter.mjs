@@ -134,7 +134,9 @@ try {
     ['shell write to guard file', { tool_name: 'terminal', args: { command: 'echo hi > C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs' } }, 'shared-guard:guard-file', true],
     ['supermemory delete', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } }, 'shared-guard:memory:supermemory:delete_document', true],
     ['paperclip key change', { tool_name: 'mcp__paperclip__paperclipApiRequest', tool_input: { method: 'POST', path: '/api/keys' } }, 'shared-guard:mcp:paperclip:paperclipapirequest', true],
-    ['railway redeploy', { tool_name: 'mcp__railway__redeploy', tool_input: { serviceId: 'svc-1' } }, 'shared-guard:mcp:railway:redeploy', true],
+    // Josh, 10 Dec 2026: a production Railway redeploy is now refused outright while no signed prod window is open (see test-estate-hardening.mjs),
+    // so this approve-key case uses another vital MCP ask (GitHub delete_branch) instead.
+    ['github delete_branch', { tool_name: 'mcp__github__delete_branch', tool_input: { owner: 'o', repo: 'r', branch: 'feat/x' } }, 'shared-guard:mcp:github:delete_branch', true],
     ['1password MCP', { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } }, 'shared-guard:browser-or-1password', true],
     ['WARD_ALLOW_PUSH merge', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash' } }, 'shared-guard:ward-boundary', true],
     ['CLAUDE_ALLOW_PROTECTED_DELETE override', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_PROTECTED_DELETE=1 rm -rf C:/Users/joshs/Backups/claude-work/old-task' } }, 'shared-guard:protected-delete', true],

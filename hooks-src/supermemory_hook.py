@@ -2473,7 +2473,251 @@ def _verify_github_pr_option_1a(inner_args: dict) -> tuple[bool, str]:
     return True, ''
 
 
-def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, inner_args: dict) -> dict:
+# Josh, 10 Dec 2026: mirrors mcpProductionOperation / billingNameHit in shared-guard-adapter.mjs.
+# Production writes through MCP tool servers go through the existing signed prod-open window check in hardstops.py
+# (evaluate_hardstops with action prod_write / prod_deploy); this hook only classifies the call. Reads, read-only SQL, Supabase
+# dev-branch operations and Railway calls naming a non-production environment are not production writes. Cloudflare has no
+# environment notion, so every Cloudflare write counts as production.
+_SUPABASE_NON_PROD_TARGETS = frozenset({
+    'create_branch', 'delete_branch', 'rebase_branch', 'reset_branch', 'submit_feedback', 'delete_feedback', 'generate_typescript_types',
+})
+_SQL_WRITE_WORD_RE = re.compile(
+    r'\b(?:insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|copy|into|call|do|execute|prepare|deallocate|vacuum|analyze|analyse|refresh|reindex|cluster|lock|set|reset|listen|notify|unlisten|comment|security|discard|load|import|nextval|setval|set_config|dblink\w*|lo_\w+|pg_(?:terminate_backend|cancel_backend|reload_conf|rotate_logfile|switch_wal\w*|create_\w+|drop_\w+|advisory\w*|read_\w+|ls_\w+|sleep\w*|stat_file|file_\w+)|for\s+(?:update|share|no\s+key\s+update|key\s+share))\b',
+    re.I,
+)
+
+
+def _is_read_only_sql(query: object) -> bool:
+    """Mirror of isReadOnlySql in shared-guard-adapter.mjs: anything doubtful is NOT read-only."""
+    if not isinstance(query, str):
+        return False
+    sql = query.strip()
+    if not sql or len(sql) > 20000:
+        return False
+    bare = ''
+    i = 0
+    while i < len(sql):
+        c = sql[i]
+        if c in ("'", '"'):
+            if c == "'" and re.search(r'[eE]$', bare) and not re.search(r'[\w$]e$', bare[-2:], re.I):
+                return False
+            j = i + 1
+            while j < len(sql):
+                if sql[j] == c:
+                    if j + 1 < len(sql) and sql[j + 1] == c:
+                        j += 2
+                        continue
+                    break
+                j += 1
+            if j >= len(sql):
+                return False
+            bare += " '' " if c == "'" else ' ident '
+            i = j + 1
+            continue
+        if (c == '-' and sql[i + 1:i + 2] == '-') or (c == '/' and sql[i + 1:i + 2] == '*') or c in ('$', '\\'):
+            return False
+        bare += c
+        i += 1
+    bare = re.sub(r';\s*$', '', bare)
+    if ';' in bare:
+        return False
+    m = re.match(r'^\s*(?:\(?\s*)*([a-z]+)', bare, re.I)
+    first = m.group(1).lower() if m else ''
+    if first not in ('select', 'explain', 'show', 'with', 'values', 'table'):
+        return False
+    if first == 'explain' and re.search(r'\banalyze\b|\banalyse\b', bare, re.I):
+        return False
+    if re.search(r'\b(?:vault|pg_shadow|pg_authid|secrets?|passw\w*|\w*tokens?|\w*api_?keys?|encrypted_\w+|decrypted_\w+)\b|\bauth\s*\.', bare, re.I):
+        return False
+    return not _SQL_WRITE_WORD_RE.search(re.sub(r'^\s*explain\b', '', bare, flags=re.I))
+
+
+def _is_railway_write_target(target: str) -> bool:
+    return target in _RAILWAY_WRITE_TOOLS or target.startswith(('create-', 'delete-', 'update-', 'rename-'))
+
+
+def _cloudflare_target_is_write(target: str, inner_args: dict) -> bool:
+    if target == 'execute':
+        return not (str(inner_args.get('method') or '').strip().upper() == 'GET' and not (inner_args.get('code') or inner_args.get('script')))
+    if re.match(r'^(?:create|delete|update|set|deploy|purge|put|post)[_-]', target, re.I):
+        return True
+    if re.search(r'[_-](?:create|delete|edit|update|deploy|purge|put)$', target, re.I):
+        return True
+    if target == 'd1_database_query':
+        return not _is_read_only_sql(inner_args.get('sql') if inner_args.get('sql') is not None else inner_args.get('query'))
+    return False
+
+
+def _mcp_production_operation(server: str, target: str, inner_args: dict) -> dict | None:
+    if server in ('supabase_mcp', 'supabase') or re.match(r'^supabase[_-]?', server, re.I):
+        if re.search(r'secret', target, re.I) or re.match(r'^(?:list_|get_|search_docs$|query_logs$)', target, re.I) or target in _SUPABASE_NON_PROD_TARGETS:
+            return None
+        if target == 'execute_sql' and _is_read_only_sql(inner_args.get('query')):
+            return None
+        return {'action': 'prod_deploy' if 'deploy' in target else 'prod_write', 'scope': 'supabase'}
+    if server in ('railway_mcp', 'railway'):
+        if not _is_railway_write_target(target) or _railway_write_is_non_production(target, inner_args):
+            return None
+        return {'action': 'prod_deploy' if 'deploy' in target else 'prod_write', 'scope': 'railway'}
+    if server in ('cloudflare_cloudflare', 'cloudflare') or re.match(r'^cloudflare[_-]', server, re.I):
+        if _cloudflare_target_is_write(target, inner_args):
+            return {'action': 'prod_deploy' if 'deploy' in target else 'prod_write', 'scope': 'cloudflare'}
+    return None
+
+
+_HARDSTOPS_MODULE = None
+
+
+def _load_hardstops_module():
+    global _HARDSTOPS_MODULE
+    if _HARDSTOPS_MODULE is not None:
+        return _HARDSTOPS_MODULE
+    candidates = (
+        pathlib.Path(__file__).resolve().parent.parent / 'hardstops.py',
+        pathlib.Path(r'C:\Users\joshs\ai-rules\hardstops.py'),
+    )
+    for cand in candidates:
+        if cand.is_file():
+            spec = importlib.util.spec_from_file_location('ai_rules_hardstops', str(cand))
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                _HARDSTOPS_MODULE = mod
+                return mod
+    raise RuntimeError('hardstops.py not found')
+
+
+_PROD_OPEN_HINT = (
+    ' This is a production write through an MCP tool server: the owner must say "prod open 2h" '
+    '(naming the service) to open a signed production window first.'
+)
+
+
+def _prod_window_denial(op: dict, label: str, inner_args: dict) -> dict | None:
+    """None when the signed prod window is open and in scope; otherwise a deny (missing/invalid state fails closed)."""
+    try:
+        hs = _load_hardstops_module()
+        env = os.environ
+        verdict = hs.evaluate_hardstops(
+            {
+                'action': op['action'],
+                'scope': op['scope'],
+                'toolName': label,
+                'toolInput': inner_args if isinstance(inner_args, dict) else {},
+                'summary': label,
+                'actor': 'agent',
+            },
+            {
+                'secret_key': env.get('HERMES_APPROVAL_HMAC_KEY') or None,
+                'josh_telegram_id': env.get('JOSH_TELEGRAM_ID') or None,
+                'env': env,
+            },
+        )
+    except Exception as exc:  # fail closed
+        return {'decision': 'deny', 'reason': f'BLOCKED: L1.15 production window check unavailable ({type(exc).__name__}); fail-closed.' + _PROD_OPEN_HINT}
+    if verdict.get('allowed'):
+        return None
+    reason = str(verdict.get('reason') or 'BLOCKED: L1.15 production write refused.')
+    return {'decision': 'deny', 'reason': reason + (_PROD_OPEN_HINT if str(verdict.get('code', '')).startswith('PROD_WINDOW_') else '')}
+
+
+# Josh, 10 Dec 2026: billing and top-up actions always prompt; judged on the whole-word tokens of the tool or Composio slug name.
+_BILLING_READ_FIRST = frozenset({
+    'list', 'get', 'read', 'search', 'find', 'fetch', 'describe', 'show', 'view', 'query', 'check', 'count', 'retrieve',
+    'download', 'preview', 'estimate', 'calculate', 'lookup', 'status',
+})
+_BILLING_READ_COMPACT_RE = re.compile(
+    r'^(?:list|get|read|search|find|fetch|describe|show|view|query|check(?!out)|count|retrieve|download|preview|estimate|calculate|lookup|status)'
+)
+
+
+def _billing_name_hit(name: object) -> bool:
+    spaced = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', str(name or ''))
+    spaced = re.sub(r'([A-Z]+)([A-Z][a-z])', r'\1_\2', spaced).lower()
+    tokens = [t for t in re.split(r'[^a-z0-9]+', spaced) if t]
+    if not tokens:
+        return False
+    if tokens[0] in _BILLING_READ_FIRST or (len(tokens) == 1 and _BILLING_READ_COMPACT_RE.match(tokens[0])):
+        return False
+
+    def has(*words: str) -> bool:
+        return any(w in tokens for w in words)
+
+    if len(tokens) == 1 and re.search(r'(?:billing|checkout|topup)', tokens[0]):
+        return True
+    # A git-style checkout (checkout_branch, checkout_ref) is not a purchase.
+    if has('checkout') and not has('branch', 'ref', 'commit', 'tag', 'repo', 'repository', 'file', 'files', 'pr', 'pull', 'worktree'):
+        return True
+    if has('billing', 'topup', 'subscribe', 'buy', 'purchase', 'pay'):
+        return True
+    if any(t == 'top' and i + 1 < len(tokens) and tokens[i + 1] == 'up' for i, t in enumerate(tokens)):
+        return True
+    if has('credit', 'credits') and has('add', 'purchase', 'buy', 'top', 'topup', 'recharge', 'load', 'fund', 'grant', 'redeem', 'apply', 'card'):
+        return True
+    if has('upgrade', 'downgrade') and has('plan', 'subscription', 'tier', 'account', 'license', 'seat', 'seats', 'storage', 'quota'):
+        return True
+    if has('subscription', 'subscriptions') and has('change', 'switch', 'update', 'modify', 'cancel', 'create', 'start', 'renew', 'upgrade', 'downgrade', 'set'):
+        return True
+    if has('plan') and has('change', 'switch', 'select', 'choose'):
+        return True
+    if has('payment', 'payments') and has('method', 'methods', 'source', 'intent', 'link', 'create', 'make', 'send', 'submit', 'process', 'capture', 'authorize', 'add', 'update', 'set', 'confirm', 'initiate', 'execute'):
+        return True
+    if has('charge', 'charges') and has('create', 'capture', 'make', 'add', 'submit'):
+        return True
+    return False
+
+
+def _composio_slug_names(inner_args: dict) -> list:
+    out = []
+
+    def visit(item: object) -> None:
+        if isinstance(item, dict):
+            for key in ('tool_slug', 'toolSlug', 'slug', 'action'):
+                v = item.get(key)
+                if isinstance(v, str) and v.strip():
+                    out.append(v.strip())
+
+    visit(inner_args)
+    for key in ('tools', 'actions', 'calls'):
+        if isinstance(inner_args.get(key), list):
+            for item in inner_args[key]:
+                visit(item)
+    return out
+
+
+def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, inner_args: dict, raw_mcp_tool_name: str = '') -> dict:
+    decision = _classify_non_sm_mcp_base(server_name, mcp_tool_name, tool_name, inner_args)
+    # Josh, 10 Dec 2026: the production-window and billing checks only ever add a deny or an ask; an existing deny is returned untouched.
+    if decision.get('decision') == 'deny' or tool_name in ('list_resources', 'read_resource'):
+        return decision
+    server = server_name.strip().lower()
+    target = (mcp_tool_name or tool_name).strip().lower()
+    raw_target = (raw_mcp_tool_name or mcp_tool_name or tool_name).strip()
+    if not server and tool_name.startswith('mcp__'):
+        parts = tool_name.split('__')
+        if len(parts) > 2:
+            server = parts[1]
+            target = (mcp_tool_name or parts[-1]).strip().lower()
+            raw_target = (raw_mcp_tool_name or mcp_tool_name or parts[-1]).strip()
+    if server == 'supermemory':
+        return decision
+    prod = _mcp_production_operation(server, target, inner_args)
+    if prod:
+        denial = _prod_window_denial(prod, f'mcp__{server}__{target}', inner_args)
+        if denial:
+            return denial
+        if decision.get('decision') != 'ask':
+            decision = {'decision': 'ask'}
+    hit = next((n for n in [raw_target, *_composio_slug_names(inner_args)] if _billing_name_hit(n)), None)
+    if hit:
+        return {
+            'decision': 'ask',
+            'reason': f"MCP tool '{hit}' on '{server}' looks like a billing, top-up or payment action and always requires Josh's confirmation.",
+        }
+    return decision
+
+
+def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: str, inner_args: dict) -> dict:
     server = server_name.strip().lower()
     target = (mcp_tool_name or tool_name).strip().lower()
     if not server and tool_name.startswith('mcp__'):
@@ -2814,7 +3058,8 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
         or (not server_name and 'supermemory' in tool_name)
     )
     if not is_sm:
-        return _classify_non_sm_mcp(server_name, mcp_tool_name, tool_name, inner_args)
+        raw_mcp_tool_name = str(args.get('ToolName') or args.get('toolName') or args.get('tool_name') or '').strip()
+        return _classify_non_sm_mcp(server_name, mcp_tool_name, tool_name, inner_args, raw_mcp_tool_name)
     if temporary(payload, client):
         return {'decision': 'deny', 'reason': 'Supermemory is disabled for this private session.'}
 

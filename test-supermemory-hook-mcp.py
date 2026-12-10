@@ -1,8 +1,10 @@
 """Regression tests for Antigravity supermemory_hook.py PreToolUse MCP classification."""
 import json
+import os
 import pathlib
 import subprocess
 import sys
+from datetime import datetime, timezone
 
 HOOK = r"C:\Users\joshs\.gemini\config\hooks\supermemory_hook.py"
 SRC_HOOK = str(pathlib.Path(__file__).resolve().parent / "hooks-src" / "supermemory_hook.py")
@@ -77,6 +79,13 @@ def main():
     spec = importlib.util.spec_from_file_location("sm_hook_src", SRC_HOOK)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    # Josh, 10 Dec 2026: production MCP writes consult the signed prod-open window, so keep it hermetic (no window file, fixture key).
+    _prod_tmp = pathlib.Path(tempfile.mkdtemp(prefix="sm-hook-prod-"))
+    os.environ["HERMES_PROD_OPEN_PATH"] = str(_prod_tmp / "PROD_OPEN.json")
+    os.environ["HERMES_PROD_LOG_PATH"] = str(_prod_tmp / "prod-writes.jsonl")
+    os.environ["HERMES_ESTOP_PATH"] = str(_prod_tmp / "ESTOP")
+    os.environ["HERMES_APPROVAL_HMAC_KEY"] = "synthetic-hook-test-key-not-real"
+    os.environ["JOSH_TELEGRAM_ID"] = "999000111"
     assert mod.handle_pre_invocation({"lastUserInput": "ok /remember\nPlease review this long doc..."}) == {}
     assert mod._REMEMBER_USER_RE.match("ok /remember\n# Document Title\nbody...")
 
@@ -110,13 +119,88 @@ def main():
     # Josh, 10 Dec 2026: Railway writes prompt only for production.
     for label, payload, want in [
         ("railway staging allow", mcp("railway_mcp", "redeploy", {"environment": "staging"}), "allow"),
-        ("railway production ask", mcp("railway_mcp", "redeploy", {"environment": "production"}), "ask"),
-        ("railway id only ask", mcp("railway_mcp", "redeploy", {"environmentId": "abc"}), "ask"),
-        ("railway delete staging ask", mcp("railway_mcp", "delete-service", {"environment": "staging"}), "ask"),
-        ("railway volume ask", mcp("railway_mcp", "update-volume", {"environment": "staging"}), "ask"),
+        # Josh, 10 Dec 2026: with no signed prod window these production writes are denied instead of asking.
+        ("railway production deny (window closed)", mcp("railway_mcp", "redeploy", {"environment": "production"}), "deny"),
+        ("railway id only deny (window closed)", mcp("railway_mcp", "redeploy", {"environmentId": "abc"}), "deny"),
+        ("railway delete staging deny (window closed)", mcp("railway_mcp", "delete-service", {"environment": "staging"}), "deny"),
+        ("railway volume deny (window closed)", mcp("railway_mcp", "update-volume", {"environment": "staging"}), "deny"),
     ]:
         got = mod.handle_pre_tool(payload)["decision"]
         assert got == want, f"{label}: got {got}, want {want}"
+    # Josh, 10 Dec 2026 (batch 3): production MCP writes respect the signed prod-open window (existing hardstops check); billing always asks.
+    sys.path.insert(0, str(pathlib.Path(SRC_HOOK).resolve().parent.parent))
+    import hardstops as _hs
+    _KEY, _TG = os.environ["HERMES_APPROVAL_HMAC_KEY"], os.environ["JOSH_TELEGRAM_ID"]
+    _win = pathlib.Path(os.environ["HERMES_PROD_OPEN_PATH"])
+
+    def _decide(payload):
+        res = mod.handle_pre_tool(payload)
+        return res["decision"], str(res.get("reason") or "")
+
+    closed_writes = [
+        ("supabase apply_migration", mcp("supabase_mcp", "apply_migration", {"project_id": "p", "query": "create table t()"})),
+        ("supabase execute_sql write", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "update t set a = 1"})),
+        ("supabase deploy_edge_function", mcp("supabase_mcp", "deploy_edge_function", {"project_id": "p"})),
+        ("supabase merge_branch", mcp("supabase_mcp", "merge_branch", {"branch_id": "b"})),
+        ("railway set-variables", mcp("railway_mcp", "set-variables", {"serviceId": "s"})),
+        ("cloudflare execute POST", mcp("cloudflare_cloudflare", "execute", {"method": "POST", "path": "/zones"})),
+        ("cloudflare d1 write", mcp("cloudflare_developer_platform", "d1_database_query", {"sql": "delete from t"})),
+        ("cloudflare kv create", mcp("cloudflare_developer_platform", "kv_namespace_create", {"title": "k"})),
+        ("cloudflare r2 delete", mcp("cloudflare_developer_platform", "r2_bucket_delete", {"name": "b"})),
+        ("cloudflare hyperdrive edit", mcp("cloudflare_developer_platform", "hyperdrive_config_edit", {"id": "h"})),
+    ]
+    for label, payload in closed_writes:
+        got, reason = _decide(payload)
+        assert got == "deny" and "prod open 2h" in reason, f"{label} (window closed): {got} {reason}"
+    for label, payload, want in [
+        ("supabase read-only sql allow", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "select 1"}), "allow"),
+        ("supabase list allow", mcp("supabase_mcp", "list_tables", {"project_id": "p"}), "allow"),
+        ("supabase dev branch create allow", mcp("supabase_mcp", "create_branch", {"project_id": "p", "name": "dev"}), "allow"),
+        ("railway read allow", mcp("railway_mcp", "get-logs", {"environment": "production"}), "allow"),
+        ("railway staging allow (not production)", mcp("railway_mcp", "redeploy", {"environment": "staging"}), "allow"),
+        ("cloudflare GET allow", mcp("cloudflare_cloudflare", "execute", {"method": "GET", "path": "/zones"}), "allow"),
+        ("cloudflare d1 read allow", mcp("cloudflare_developer_platform", "d1_database_query", {"sql": "select 1"}), "allow"),
+        ("cloudflare list allow", mcp("cloudflare_developer_platform", "kv_namespaces_list", {}), "allow"),
+        ("unknown server plain write allow (not production)", mcp("12005555-6729-45da-92ca-8f263eb3efc8", "run_action", {}), "allow"),
+    ]:
+        got, reason = _decide(payload)
+        assert got == want, f"{label}: {got} {reason}"
+    # Corrupt window file fails closed too.
+    _win.write_text("{not json", encoding="utf-8")
+    assert _decide(closed_writes[0][1])[0] == "deny"
+    _win.unlink()
+    # Open, in-scope window: ask (as before); out-of-scope window: still denied.
+    def _open(scopes, nonce):
+        approval = _hs.sign_approval({
+            "channel": "telegram_josh", "sender_id": _TG, "scope": "prod_open",
+            "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "nonce": nonce,
+            "prod_scopes": scopes, "max_duration_ms": 5 * 60_000,
+        }, _KEY)
+        res = _hs.open_prod_window(window_path=str(_win), duration_ms=5 * 60_000, scopes=scopes, approval=approval,
+                                   secret_key=_KEY, josh_telegram_id=_TG, env={})
+        assert res["ok"], res
+    _open(["supabase", "railway", "cloudflare"], "n-all")
+    for label, payload in closed_writes:
+        got, reason = _decide(payload)
+        assert got == "ask", f"{label} (window open): {got} {reason}"
+    assert _decide(mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "select 1"}))[0] == "allow"
+    assert "apply_migration" in pathlib.Path(os.environ["HERMES_PROD_LOG_PATH"]).read_text(encoding="utf-8")
+    _win.unlink()
+    _open(["railway"], "n-railway")
+    assert _decide(mcp("supabase_mcp", "apply_migration", {"project_id": "p"}))[0] == "deny"
+    assert _decide(mcp("railway_mcp", "redeploy", {"environment": "production"}))[0] == "ask"
+    _win.unlink()
+    # Billing and top-up actions always ask on any server; plain reads and 'credential' do not; existing denies stay.
+    for server in ("brand_new_plugin", "12005555-6729-45da-92ca-8f263eb3efc8", "notion_notion", "paperclip"):
+        for tool in ("create_checkout_session", "add_credits", "purchase_credits", "top_up_balance", "upgrade_plan", "change_subscription",
+                     "add_payment_method", "pay_invoice", "buy_domain", "update_billing_address", "createCheckoutSession"):
+            assert _decide(mcp(server, tool, {}))[0] == "ask", f"billing {server}.{tool}"
+    for tool in ("list_invoices", "get_invoice", "get_billing_info", "list_payment_methods", "get_bucket_credentials",
+                 "list_credits", "get-checkout-session", "download_invoice", "create_checkpoint", "upgrade-database-major-version"):
+        assert _decide(mcp("brand_new_plugin", tool, {}))[0] == "allow", f"not billing: {tool}"
+    assert _decide(mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "STRIPE_CREATE_CHECKOUT_SESSION"}]}))[0] == "ask"
+    assert _decide(mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "STRIPE_LIST_INVOICES"}]}))[0] == "allow"
+    assert _decide(mcp("crosswalk", "mail", {"action": "send", "to": "doc@health.wa.gov.au"}))[0] == "deny"
     # Josh, 10 Dec 2026: headless mode allows NON-vital asks (with an alert) and still denies vital asks.
     import os as _os2
     _prev_headless = _os2.environ.get("HERMES_HEADLESS_NO_ASK")
@@ -281,12 +365,12 @@ def main():
         ("composio workbench ask", mcp("composio", "COMPOSIO_REMOTE_WORKBENCH", {"code": "print(1)"}), "ask"),
         ("composio WA deny", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_SEND_EMAIL", "arguments": {"to": "x@emhs.health.wa.gov.au"}}]}), "deny"),
         ("railway logs allow", mcp("railway_mcp", "get-logs"), "allow"),
-        ("railway redeploy ask", mcp("railway_mcp", "redeploy"), "ask"),
+        ("railway redeploy deny (no prod window)", mcp("railway_mcp", "redeploy"), "deny"),
         ("cloudflare docs allow", mcp("cloudflare_cloudflare", "docs"), "allow"),
-        ("cloudflare execute ask", mcp("cloudflare_cloudflare", "execute"), "ask"),
+        ("cloudflare execute deny (no prod window)", mcp("cloudflare_cloudflare", "execute"), "deny"),
         ("cloudflare execute GET allow", mcp("cloudflare_cloudflare", "execute", {"method": "GET", "path": "/zones"}), "allow"),
-        ("cloudflare execute POST ask", mcp("cloudflare_cloudflare", "execute", {"method": "POST", "path": "/zones"}), "ask"),
-        ("cloudflare execute GET with code ask", mcp("cloudflare_cloudflare", "execute", {"method": "GET", "code": "fetch()"}), "ask"),
+        ("cloudflare execute POST deny (no prod window)", mcp("cloudflare_cloudflare", "execute", {"method": "POST", "path": "/zones"}), "deny"),
+        ("cloudflare execute GET with code deny (no prod window)", mcp("cloudflare_cloudflare", "execute", {"method": "GET", "code": "fetch()"}), "deny"),
         # Josh, 10 Dec 2026: Figma writes allow (patient filter still denies).
         ("figma use_figma allow", mcp("figma_figma", "use_figma", {"code": "x"}), "allow"),
         ("figma write patient deny", mcp("figma_figma", "use_figma", {"code": "Jane Citizen UMRN 1234567"}), "deny"),
