@@ -30,6 +30,7 @@ jobs:
       - name: Rule ledger, approval, and permissions tests
         run: |
           python -B test-rule-ledger.py
+          python -B test-notion-session.py
           python -B test-rules-approval.py
           python -B test-audit-permissions.py
       - name: Archive receipt diagnostics
@@ -124,7 +125,10 @@ jobs:
       - name: agentvault hook fixtures (Windows paths)
         run: node --test agentvault/test-agentvault-guard.mjs
       - name: Paperclip router and patient-filter regressions (Windows)
+        # bash with -e so every command's exit code counts (pwsh would only report the last one).
+        shell: bash
         run: |
+          set -euo pipefail
           node --test test-patient-filter.mjs
           python -B test-patient-filter.py
           node --test test-paperclip-router.mjs

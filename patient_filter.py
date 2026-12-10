@@ -335,66 +335,184 @@ def _find_proximity_spans(
     return matched
 
 
-_PAPERCLIP_ZERO_WIDTH_RE = re.compile(r'[\u200b-\u200f\u202a-\u202e\ufeff]')
-_PAPERCLIP_LABELLED_MRN_RE = re.compile(
-    r'\b(?:UMRN|MRN|URN)\s*(?:no\.?|number|#)?\s*[:#-]?\s*(?:[A-Z][\s-]?)?(?:\d[\s-]?){4,9}\d\b',
-    re.IGNORECASE,
+# --- paperclip_write tier ---------------------------------------------------------------------------------
+# Owner's decision (10 Dec 2026): a UMRN/MRN number on its own may be written to the Paperclip task ledger,
+# but a UMRN/MRN number near a likely person name may not. Name detection here is deliberately broad (it only
+# guards writes). Mirrors PAPERCLIP_* in ./patient-filter.mjs.
+PAPERCLIP_WRITE_TIER = 'paperclip_write'
+_PAPERCLIP_REASON = 'paperclip_umrn_and_name'
+_PAPERCLIP_PROXIMITY_CHARS = 200
+
+
+def _ci(word: str) -> str:
+    """Case-insensitive literal as character classes, so the capitalised word after it stays case-sensitive."""
+    return ''.join(f'[{c.upper()}{c.lower()}]' if c.isalpha() else re.escape(c) for c in word)
+
+
+def _ci_phrase(phrase: str) -> str:
+    return r'\s+'.join(_ci(w) for w in phrase.split())
+
+
+# A capitalised word that is not itself an identifier or DOB label ("Re: UMRN 1234567" is not a name).
+_PP_NOT_ID = r'(?!(?:' + '|'.join(_ci(w) for w in ('UMRN', 'MRN', 'URN', 'DOB')) + r')\b)'
+_PP_CAP_WORD = _PP_NOT_ID + r"[A-Z][a-zA-Z'’-]+"
+_PP_TITLES = ('Mr', 'Mrs', 'Ms', 'Miss', 'Mx', 'Master', 'Patient', 'Pt', 'Client', 'Consumer', 'Re')
+_PP_LABELS = (
+    'Surname', 'Given name', 'Given', 'First name', 'Last name', 'Family name', 'Full name', 'Patient name',
+    'Name',
 )
-_PAPERCLIP_HONORIFIC_NAME_RE = re.compile(
-    r"\b(?:Mr|Mrs|Ms|Miss|Mx|Dr|Prof|Master)\.?\s+[A-Za-z][a-z'’-]{1,24}(?:\s+[A-Za-z][a-z'’-]{1,24}){0,2}\b",
-    re.IGNORECASE,
+_PP_WORD = r"(?<![A-Za-z'’-])[A-Z][a-z'’-]{1,24}(?:[A-Z][a-z'’-]{1,24})?(?![A-Za-z])"
+
+_PAPERCLIP_NAME_PATTERNS = [
+    # b. title or role word, then a capitalised word
+    re.compile(r'\b(?:' + '|'.join(_ci(t) for t in _PP_TITLES) + r')\b(?:\s*[.:]\s*|\s+)' + _PP_CAP_WORD),
+    # c. SURNAME, Given
+    re.compile(r"\b" + _PP_NOT_ID + r"[A-Z]{2,}\s*,\s*[A-Z][a-z'’-]+"),
+    # d. name labels followed by a capitalised or ALL-CAPS word
+    re.compile(
+        r'\b(?:' + '|'.join(_ci_phrase(l) for l in _PP_LABELS) + r')\b(?:\s*[:#-]+\s*|\s+)' + _PP_CAP_WORD
+    ),
+    # d (DOB-adjacent). a capitalised word directly before DOB
+    re.compile(
+        r'\b' + _PP_CAP_WORD + r'(?:\s*[,(]\s*|\s+)(?:' + _ci('DOB') + r'|D\.O\.B\.?)(?![A-Za-z])'
+    ),
+]
+_PAPERCLIP_CAP_RUN_RE = re.compile(
+    _PP_WORD + r'(?:(?:[ \t ]+|[ \t ]*,[ \t ]+)' + _PP_WORD + r')+'
 )
-_PAPERCLIP_LOWERCASE_LABEL_NAME_RE = re.compile(
-    r"\b(?:patient(?:\s*name)?|pt|name|surname|given\s+name|client|re|fwd|from|dear|attn)\s*[:#-]+\s*"
-    r"[a-z\u00c0-\u024f][a-z\u00c0-\u024f'’-]{1,24}"
-    r"(?:\s+[a-z\u00c0-\u024f][a-z\u00c0-\u024f'’-]{1,24}){1,2}\b",
-    re.IGNORECASE,
+_PAPERCLIP_WORD_RE = re.compile(_PP_WORD)
+# f. two or more consecutive ALL-CAPS words (hospital labels such as "JANE CITIZEN MRN 123456"); identifier words
+# (UMRN, MRN, URN, DOB) never belong to the run.
+_PP_CAPS_WORD = r"(?<![A-Za-z'’-])" + _PP_NOT_ID + r"[A-Z][A-Z'’-]{1,23}(?![A-Za-z])"
+_PAPERCLIP_CAPS_RUN_RE = re.compile(
+    _PP_CAPS_WORD + r'(?:(?:[ \t\u00a0]+|[ \t\u00a0]*,[ \t\u00a0]+)' + _PP_CAPS_WORD + r')+'
 )
-_PAPERCLIP_SURNAME_COMMA_RE = re.compile(
-    r"\b(?:[A-Z]{2,20}|[A-Z][a-z'’-]{1,20}),\s*[A-Za-z][a-z'’-]{1,20}\b",
+_PAPERCLIP_CAPS_WORD_RE = re.compile(_PP_CAPS_WORD)
+
+_PAPERCLIP_NAME_STOPLIST = frozenset(
+    w.lower()
+    for w in (
+        # hospital / health-system words
+        'Royal Perth Hospital Fiona Stanley Charles Gairdner Sir Graylands Bentley Armadale Rockingham Joondalup '
+        'Fremantle Midland Health Service Services Mental Emergency Department Ward Clinic Unit Team Community '
+        'East North South West Metropolitan Western Australia Australian WA Kalamunda Peel Osborne Park Swan '
+        'Kimberley Pilbara Goldfields Wheatbelt Bunbury Albany Geraldton Kalgoorlie Broome Hospitals Centre '
+        'Center Program Programme Inpatient Outpatient Acute Adult Older Child Adolescent Youth Forensic '
+        'Rehabilitation Consultation Liaison Triage Crisis Intake Access Care Medical Nursing Allied Pharmacy '
+        # months and weekdays
+        'January February March April May June July August September October November December '
+        'Jan Feb Mar Apr Jun Jul Aug Sep Sept Oct Nov Dec '
+        'Monday Tuesday Wednesday Thursday Friday Saturday Sunday Mon Tue Tues Wed Thu Thur Thurs Fri Sat Sun '
+        # document words
+        'Discharge Summary Referral Letter Review Plan Assessment Report Admission Medication Chart Form Note '
+        'Notes Subject Dear Regards Kind Thanks Thank Hello Hi Email Mail Attachment Appointment Follow Up '
+        'Handover Audit Import Script Roster Meeting Minutes Agenda Update Request Query Status Result Results '
+        'Policy Procedure Guideline Guidelines Protocol Template Draft Final Version Page Section Table Figure '
+        # sentence starters and roles
+        'The This That These Those There Here Please Patient Patients Doctor Dr Nurse Consultant Registrar '
+        'Psychiatrist Clinician Staff Manager Admin Reception See Check Ask Add Fix Run Send Call Also Next '
+        'Last First New Old All Our Your My We You And But Or For With From Not No Yes If When Then Is Are '
+        # tech and task-ledger words
+        'Paperclip Supabase Railway Cloudflare GitHub Notion Hermes Claude Codex Task Tasks Issue Issues '
+        'Project Projects Gemini Grok OpenClaw Supermemory Crosswalk Antigravity Cursor Anthropic OpenAI '
+        'Google Microsoft Outlook Windows Linux Python Node JavaScript TypeScript JSON API MCP Hook Guard '
+        'Filter Agent Agents Ledger Todo Backlog Progress Done Blocked Open Closed High Medium Low Critical '
+        'Urgent Priority Bug Feature Test Tests Build Deploy Release Branch Commit Merge Pull Config Setup '
+        # clinical and tech abbreviations (matched lower-cased, so they also cover ALL-CAPS runs)
+        'ED ICU CCU HDU MH MHS EMHS NMHS SMHS WACHS CAHS RPH FSH SCGH KEMH PCH GP NFR NOK MDT ECG MRI CT BP HR IV IM PO PRN BD TDS QID MANE NOCTE STAT TODO FYI ASAP TBC TBA NA OK PDF CSV SQL URL ID IDS UI CI PR PRS'
+    ).split()
 )
-_PAPERCLIP_CAP_NAME_PAIR_RE = re.compile(
-    r"\b(?!(?:Ward\s+Flow|Caring\s+Contacts|Agent\s+Ops|Cloud\s+Paperclip|Paperclip\s+Cloud|Health\s+WA|"
-    r"Mental\s+Health|Royal\s+Perth|Fiona\s+Stanley|Sir\s+Charles|King\s+Edward|Perth\s+Children|"
-    r"Western\s+Australia|Discharge\s+Summary|Referral\s+Letter|Follow\s+Up|Next\s+Action|"
-    r"Claude\s+Code|Hermes\s+Cloud|Hermes\s+Local|Grok\s+Bot|Outlook\s+Drafts|Prompt\s+Vault)\b)"
-    r"[A-Z][a-z'’-]{1,24}\s+[A-Z][a-z'’-]{1,24}\b",
+
+
+def _is_paperclip_stopword(word: str) -> bool:
+    w = re.sub(r"['’]s?$", '', word.lower())
+    # Plurals of stoplisted words ("Drafts", "Reviews") are stoplisted too.
+    return w in _PAPERCLIP_NAME_STOPLIST or (len(w) > 3 and w.endswith('s') and w[:-1] in _PAPERCLIP_NAME_STOPLIST)
+
+
+# Near-miss views for the Paperclip write tier (PR 278): filenames ("Citizen_Jane_A1234567.pdf"), letter-hyphen-letter
+# joins and zero-width characters hide a name from the word patterns. Each view keeps a map back to the original
+# offsets, so spans (and any redaction built on them) always point at the original text. Mirrors paperclipViews().
+_PAPERCLIP_ZERO_WIDTH_RE = re.compile('[​-‏‪-‮⁠﻿]')
+
+
+def _paperclip_views(text: str) -> list[tuple[str, list[int] | None]]:
+    views: list[tuple[str, list[int] | None]] = [(text, None)]
+    chars: list[str] = []
+    index_map: list[int] = []
+    changed = False
+    for i, ch in enumerate(text):
+        if _PAPERCLIP_ZERO_WIDTH_RE.match(ch):
+            changed = True
+            continue
+        prev_ch = text[i - 1] if i > 0 else ''
+        next_ch = text[i + 1] if i + 1 < len(text) else ''
+        if ch == '_' or (ch == '-' and prev_ch.isascii() and prev_ch.isalpha() and next_ch.isascii() and next_ch.isalpha()):
+            chars.append(' ')
+            changed = True
+        else:
+            chars.append(ch)
+        index_map.append(i)
+    if changed:
+        views.append((''.join(chars), index_map))
+    # Zero-width characters can also stand in for a space ("Jane​Citizen"); this view keeps the original length.
+    if _PAPERCLIP_ZERO_WIDTH_RE.search(text):
+        views.append((_PAPERCLIP_ZERO_WIDTH_RE.sub(' ', text), None))
+    return views
+
+
+def _map_view_spans(spans: list[tuple[int, int]], index_map: list[int] | None, original_length: int) -> list[tuple[int, int]]:
+    if index_map is None:
+        return spans
+    out = []
+    for s_, e_ in spans:
+        start = index_map[s_] if s_ < len(index_map) else original_length
+        end = (index_map[e_ - 1] + 1) if 0 < e_ <= len(index_map) else (0 if e_ <= 0 else original_length)
+        out.append((start, end))
+    return out
+
+
+# Lower-case names after a mail or record label ("Fwd: Re: jane citizen", "From: jane citizen <...>").
+_PP_LOWER_WORD = r"[a-z][a-z'’-]{1,24}"
+_PAPERCLIP_LOWER_LABEL_RE = re.compile(
+    r'\b(?:' + '|'.join(_ci_phrase(l) for l in ('Re', 'Fwd', 'Fw', 'From', 'To', 'Dear', 'Attn', 'Patient', 'Pt', 'Client', 'Name', 'Patient name', 'Surname'))
+    + r')\s*[:#-]+[ \t]*(' + _PP_LOWER_WORD + r'(?:[ \t]+' + _PP_LOWER_WORD + r'){1,2})(?![A-Za-z])'
 )
+
+
+def _paperclip_lower_label_spans(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    for m in _PAPERCLIP_LOWER_LABEL_RE.finditer(text):
+        lead = re.split(r'[ \t]+', m.group(1))[:2]
+        # Only two leading words that are neither stoplisted nor identifier labels count as a name.
+        if all(not _is_paperclip_stopword(w) and not re.fullmatch(r'(?i)u?mrn|urn|dob', w) for w in lead):
+            spans.append((m.start(1), m.end(1)))
+    return spans
+
+
+def _paperclip_name_spans(text: str, patient_name_re: re.Pattern[str] | None) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    spans.extend(_find_spans(patient_name_re, text))  # a. whatever the read tier treats as a name
+    for rx in _PAPERCLIP_NAME_PATTERNS:
+        spans.extend(_find_spans(rx, text))
+    for m in _PAPERCLIP_CAP_RUN_RE.finditer(text):  # e. two or more capitalised words, not all stoplisted
+        words = _PAPERCLIP_WORD_RE.findall(m.group(0))
+        if any(not _is_paperclip_stopword(w) for w in words):
+            spans.append((m.start(), m.end()))
+    for m in _PAPERCLIP_CAPS_RUN_RE.finditer(text):  # f. two or more ALL-CAPS words, not all stoplisted
+        words = _PAPERCLIP_CAPS_WORD_RE.findall(m.group(0))
+        if any(not _is_paperclip_stopword(w) for w in words):
+            spans.append((m.start(), m.end()))
+    return spans
 
 
 def _normalize_tier(tier: str) -> str:
     if tier == 'read':
         return 'read'
-    if tier == 'paperclip':
-        return 'paperclip'
+    # 'paperclip' is an older alias for the same tier (PR 278); both mean the Paperclip write filter.
+    if tier in (PAPERCLIP_WRITE_TIER, 'paperclip'):
+        return PAPERCLIP_WRITE_TIER
     return 'store_send'
-
-
-def _normalize_paperclip_variants(text: str) -> list[str]:
-    base = text.replace('_', ' ').replace('-', ' ')
-    stripped = _PAPERCLIP_ZERO_WIDTH_RE.sub('', base)
-    if stripped == base:
-        return [base]
-    return [stripped, _PAPERCLIP_ZERO_WIDTH_RE.sub(' ', base)]
-
-
-def _find_paperclip_signals(text: str, c: dict[str, Any]) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
-    umrn_spans: list[tuple[int, int]] = []
-    name_spans: list[tuple[int, int]] = []
-    for norm in _normalize_paperclip_variants(text):
-        umrn_spans.extend(
-            _find_spans(c['umrn_re'], norm)
-            + _find_spans(c['labelled_umrn_re'], norm)
-            + _find_spans(_PAPERCLIP_LABELLED_MRN_RE, norm)
-        )
-        name_spans.extend(
-            _find_spans(c['patient_name_re'], norm)
-            + _find_spans(_PAPERCLIP_HONORIFIC_NAME_RE, norm)
-            + _find_spans(_PAPERCLIP_LOWERCASE_LABEL_NAME_RE, norm)
-            + _find_spans(_PAPERCLIP_SURNAME_COMMA_RE, norm)
-            + _find_spans(_PAPERCLIP_CAP_NAME_PAIR_RE, norm)
-        )
-    return umrn_spans, name_spans
 
 
 def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[str, Any]:
@@ -414,12 +532,22 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
             'degraded': bool(resolved_spec.get('degraded')),
         }
 
-    if normalized_tier == 'paperclip':
-        umrn_spans, name_spans = _find_paperclip_signals(text, c)
-        if umrn_spans and name_spans:
-            reasons.append('paperclip_umrn_and_name')
-            spans.extend(umrn_spans)
-            spans.extend(name_spans)
+    if normalized_tier == PAPERCLIP_WRITE_TIER:
+        # A bare identifier is allowed; an identifier with digits near a likely person name is not. This also covers
+        # everything the read tier blocks, so it never allows what the read tier would refuse.
+        prox: list[tuple[int, int]] = []
+        for view_text, index_map in _paperclip_views(text):
+            umrn_spans = _find_spans(c['umrn_re'], view_text) + _find_spans(c['labelled_umrn_re'], view_text)
+            if not umrn_spans:
+                continue
+            read_names = _find_spans(c['patient_name_re'], view_text)
+            view_prox = _find_proximity_spans(umrn_spans, read_names, c['proximity_chars'])
+            extra_names = _paperclip_name_spans(view_text, None) + _paperclip_lower_label_spans(view_text)
+            view_prox += _find_proximity_spans(umrn_spans, extra_names, _PAPERCLIP_PROXIMITY_CHARS)
+            prox += _map_view_spans(view_prox, index_map, len(text))
+        if prox:
+            reasons.append(_PAPERCLIP_REASON)
+            spans.extend(prox)
 
     run_read = normalized_tier == 'read' or (normalized_tier == 'store_send' and c['inherits_read_tier'])
     if run_read:
@@ -608,19 +736,8 @@ def check_object_patient_data(
             if r not in reasons:
                 reasons.append(r)
 
-    saw_paperclip_umrn = False
-    saw_paperclip_name = False
     for leaf in leaves:
-        if normalized_tier == 'paperclip':
-            umrn_s, name_s = _find_paperclip_signals(leaf, c)
-            if umrn_s:
-                saw_paperclip_umrn = True
-            if name_s:
-                saw_paperclip_name = True
         _add(_evaluate_text(leaf, normalized_tier, resolved_spec))
-    if normalized_tier == 'paperclip' and saw_paperclip_umrn and saw_paperclip_name:
-        if 'paperclip_umrn_and_name' not in reasons:
-            reasons.append('paperclip_umrn_and_name')
     for group in sibling_groups:
         for chunk in _chunk_projection(group):
             _add(_evaluate_text(chunk, normalized_tier, resolved_spec))

@@ -252,49 +252,174 @@ function findProximitySpans(spansA, spansB, maxDist) {
   return matched;
 }
 
-const PAPERCLIP_ZERO_WIDTH_RE = /[\u200B-\u200F\u202A-\u202E\uFEFF]/g;
-const PAPERCLIP_LABELLED_MRN_RE =
-  /\b(?:UMRN|MRN|URN)\s*(?:no\.?|number|#)?\s*[:#-]?\s*(?:[A-Z][\s-]?)?(?:\d[\s-]?){4,9}\d\b/gi;
-const PAPERCLIP_HONORIFIC_NAME_RE =
-  /\b(?:Mr|Mrs|Ms|Miss|Mx|Dr|Prof|Master)\.?\s+[A-Za-z][a-z'’-]{1,24}(?:\s+[A-Za-z][a-z'’-]{1,24}){0,2}\b/gi;
-const PAPERCLIP_LOWERCASE_LABEL_NAME_RE =
-  /\b(?:patient(?:\s*name)?|pt|name|surname|given\s+name|client|re|fwd|from|dear|attn)\s*[:#-]+\s*[a-z\u00c0-\u024f][a-z\u00c0-\u024f'’-]{1,24}(?:\s+[a-z\u00c0-\u024f][a-z\u00c0-\u024f'’-]{1,24}){1,2}\b/gi;
-const PAPERCLIP_SURNAME_COMMA_RE =
-  /\b(?:[A-Z]{2,20}|[A-Z][a-z'’-]{1,20}),\s*[A-Za-z][a-z'’-]{1,20}\b/g;
-const PAPERCLIP_CAP_NAME_PAIR_RE =
-  /\b(?!(?:Ward\s+Flow|Caring\s+Contacts|Agent\s+Ops|Cloud\s+Paperclip|Paperclip\s+Cloud|Health\s+WA|Mental\s+Health|Royal\s+Perth|Fiona\s+Stanley|Sir\s+Charles|King\s+Edward|Perth\s+Children|Western\s+Australia|Discharge\s+Summary|Referral\s+Letter|Follow\s+Up|Next\s+Action|Claude\s+Code|Hermes\s+Cloud|Hermes\s+Local|Grok\s+Bot|Outlook\s+Drafts|Prompt\s+Vault)\b)[A-Z][a-z'’-]{1,24}\s+[A-Z][a-z'’-]{1,24}\b/g;
+// --- paperclip_write tier -------------------------------------------------------------------------------
+// Owner's decision (10 Dec 2026): a UMRN/MRN number on its own may be written to the Paperclip task ledger,
+// but a UMRN/MRN number near a likely person name may not. Name detection here is deliberately broad (it only
+// guards writes). Mirrors _PAPERCLIP_* in ./patient_filter.py.
+export const PAPERCLIP_WRITE_TIER = 'paperclip_write';
+const PAPERCLIP_REASON = 'paperclip_umrn_and_name';
+const PAPERCLIP_PROXIMITY_CHARS = 200;
+
+// Case-insensitive literal as character classes, so the capitalised word after it stays case-sensitive.
+const ci = (word) => [...word].map((c) => (/[A-Za-z]/.test(c) ? `[${c.toUpperCase()}${c.toLowerCase()}]` : c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('');
+const ciPhrase = (phrase) => phrase.split(/\s+/).map(ci).join('\\s+');
+
+// A capitalised word that is not itself an identifier or DOB label ("Re: UMRN 1234567" is not a name).
+const PP_NOT_ID = `(?!(?:${['UMRN', 'MRN', 'URN', 'DOB'].map(ci).join('|')})\\b)`;
+const PP_CAP_WORD = `${PP_NOT_ID}[A-Z][a-zA-Z'’-]+`;
+const PP_TITLES = ['Mr', 'Mrs', 'Ms', 'Miss', 'Mx', 'Master', 'Patient', 'Pt', 'Client', 'Consumer', 'Re'];
+const PP_LABELS = [
+  'Surname', 'Given name', 'Given', 'First name', 'Last name', 'Family name', 'Full name', 'Patient name', 'Name',
+];
+const PP_WORD = "(?<![A-Za-z'’-])[A-Z][a-z'’-]{1,24}(?:[A-Z][a-z'’-]{1,24})?(?![A-Za-z])";
+
+const PAPERCLIP_NAME_PATTERNS = [
+  // b. title or role word, then a capitalised word
+  new RegExp(`\\b(?:${PP_TITLES.map(ci).join('|')})\\b(?:\\s*[.:]\\s*|\\s+)${PP_CAP_WORD}`, 'g'),
+  // c. SURNAME, Given
+  new RegExp(`\\b${PP_NOT_ID}[A-Z]{2,}\\s*,\\s*[A-Z][a-z'’-]+`, 'g'),
+  // d. name labels followed by a capitalised or ALL-CAPS word
+  new RegExp(`\\b(?:${PP_LABELS.map(ciPhrase).join('|')})\\b(?:\\s*[:#-]+\\s*|\\s+)${PP_CAP_WORD}`, 'g'),
+  // d (DOB-adjacent). a capitalised word directly before DOB
+  new RegExp(`\\b${PP_CAP_WORD}(?:\\s*[,(]\\s*|\\s+)(?:${ci('DOB')}|D\\.O\\.B\\.?)(?![A-Za-z])`, 'g'),
+];
+const PAPERCLIP_CAP_RUN_RE = new RegExp(
+  `${PP_WORD}(?:(?:[ \\t\\u00a0]+|[ \\t\\u00a0]*,[ \\t\\u00a0]+)${PP_WORD})+`,
+  'g',
+);
+const PAPERCLIP_WORD_RE = new RegExp(PP_WORD, 'g');
+// f. two or more consecutive ALL-CAPS words (hospital labels such as "JANE CITIZEN MRN 123456"); identifier words
+// (UMRN, MRN, URN, DOB) never belong to the run.
+const PP_CAPS_WORD = `(?<![A-Za-z'’-])${PP_NOT_ID}[A-Z][A-Z'’-]{1,23}(?![A-Za-z])`;
+const PAPERCLIP_CAPS_RUN_RE = new RegExp(
+  `${PP_CAPS_WORD}(?:(?:[ \\t\\u00a0]+|[ \\t\\u00a0]*,[ \\t\\u00a0]+)${PP_CAPS_WORD})+`,
+  'g',
+);
+const PAPERCLIP_CAPS_WORD_RE = new RegExp(PP_CAPS_WORD, 'g');
+
+const PAPERCLIP_NAME_STOPLIST = new Set(
+  (
+    // hospital / health-system words
+    'Royal Perth Hospital Fiona Stanley Charles Gairdner Sir Graylands Bentley Armadale Rockingham Joondalup ' +
+    'Fremantle Midland Health Service Services Mental Emergency Department Ward Clinic Unit Team Community ' +
+    'East North South West Metropolitan Western Australia Australian WA Kalamunda Peel Osborne Park Swan ' +
+    'Kimberley Pilbara Goldfields Wheatbelt Bunbury Albany Geraldton Kalgoorlie Broome Hospitals Centre ' +
+    'Center Program Programme Inpatient Outpatient Acute Adult Older Child Adolescent Youth Forensic ' +
+    'Rehabilitation Consultation Liaison Triage Crisis Intake Access Care Medical Nursing Allied Pharmacy ' +
+    // months and weekdays
+    'January February March April May June July August September October November December ' +
+    'Jan Feb Mar Apr Jun Jul Aug Sep Sept Oct Nov Dec ' +
+    'Monday Tuesday Wednesday Thursday Friday Saturday Sunday Mon Tue Tues Wed Thu Thur Thurs Fri Sat Sun ' +
+    // document words
+    'Discharge Summary Referral Letter Review Plan Assessment Report Admission Medication Chart Form Note ' +
+    'Notes Subject Dear Regards Kind Thanks Thank Hello Hi Email Mail Attachment Appointment Follow Up ' +
+    'Handover Audit Import Script Roster Meeting Minutes Agenda Update Request Query Status Result Results ' +
+    'Policy Procedure Guideline Guidelines Protocol Template Draft Final Version Page Section Table Figure ' +
+    // sentence starters and roles
+    'The This That These Those There Here Please Patient Patients Doctor Dr Nurse Consultant Registrar ' +
+    'Psychiatrist Clinician Staff Manager Admin Reception See Check Ask Add Fix Run Send Call Also Next ' +
+    'Last First New Old All Our Your My We You And But Or For With From Not No Yes If When Then Is Are ' +
+    // tech and task-ledger words
+    'Paperclip Supabase Railway Cloudflare GitHub Notion Hermes Claude Codex Task Tasks Issue Issues ' +
+    'Project Projects Gemini Grok OpenClaw Supermemory Crosswalk Antigravity Cursor Anthropic OpenAI ' +
+    'Google Microsoft Outlook Windows Linux Python Node JavaScript TypeScript JSON API MCP Hook Guard ' +
+    'Filter Agent Agents Ledger Todo Backlog Progress Done Blocked Open Closed High Medium Low Critical ' +
+    'Urgent Priority Bug Feature Test Tests Build Deploy Release Branch Commit Merge Pull Config Setup ' +
+    // clinical and tech abbreviations (matched lower-cased, so they also cover ALL-CAPS runs)
+    'ED ICU CCU HDU MH MHS EMHS NMHS SMHS WACHS CAHS RPH FSH SCGH KEMH PCH GP NFR NOK MDT ECG MRI CT BP HR IV IM PO PRN BD TDS QID MANE NOCTE STAT TODO FYI ASAP TBC TBA NA OK PDF CSV SQL URL ID IDS UI CI PR PRS'
+  )
+    .split(/\s+/)
+    .map((w) => w.toLowerCase()),
+);
+
+// Near-miss views for the Paperclip write tier (PR 278): filenames ("Citizen_Jane_A1234567.pdf"), letter-hyphen-letter
+// joins and zero-width characters hide a name from the word patterns. Each view keeps a map back to the original
+// offsets, so spans (and any redaction built on them) always point at the original text.
+const PAPERCLIP_ZERO_WIDTH_RE = /[​-‏‪-‮⁠﻿]/;
+function paperclipViews(text) {
+  const views = [{ text, map: null }];
+  const chars = [];
+  const map = [];
+  let changed = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (PAPERCLIP_ZERO_WIDTH_RE.test(ch)) {
+      changed = true;
+      continue;
+    }
+    if (ch === '_' || (ch === '-' && /[A-Za-z]/.test(text[i - 1] || '') && /[A-Za-z]/.test(text[i + 1] || ''))) {
+      chars.push(' ');
+      changed = true;
+    } else {
+      chars.push(ch);
+    }
+    map.push(i);
+  }
+  if (changed) views.push({ text: chars.join(''), map });
+  // Zero-width characters can also stand in for a space ("Jane\u200BCitizen"); this view keeps the original length.
+  if (/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/.test(text)) {
+    views.push({ text: text.replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, ' '), map: null });
+  }
+  return views;
+}
+function mapViewSpans(spans, map, originalLength) {
+  if (!map) return spans;
+  return spans.map(([s, e]) => [map[s] ?? originalLength, e > 0 ? (map[e - 1] ?? originalLength - 1) + 1 : 0]);
+}
+
+// Lower-case names after a mail or record label ("Fwd: Re: jane citizen", "From: jane citizen <...>").
+const PP_LOWER_WORD = "[a-z][a-z'’-]{1,24}";
+const PAPERCLIP_LOWER_LABEL_RE = new RegExp(
+  `\\b(?:${['Re', 'Fwd', 'Fw', 'From', 'To', 'Dear', 'Attn', 'Patient', 'Pt', 'Client', 'Name', 'Patient name', 'Surname'].map(ciPhrase).join('|')})\\s*[:#-]+[ \\t]*(${PP_LOWER_WORD}(?:[ \\t]+${PP_LOWER_WORD}){1,2})(?![A-Za-z])`,
+  'g',
+);
+function paperclipLowerLabelSpans(text) {
+  const spans = [];
+  PAPERCLIP_LOWER_LABEL_RE.lastIndex = 0;
+  let m;
+  while ((m = PAPERCLIP_LOWER_LABEL_RE.exec(text)) !== null) {
+    const words = m[1].split(/[ \t]+/);
+    // Only two leading words that are neither stoplisted nor identifier labels count as a name.
+    const lead = words.slice(0, 2);
+    if (lead.every((w) => !isPaperclipStopword(w) && !/^(?:u?mrn|urn|dob)$/i.test(w))) {
+      const start = m.index + m[0].length - m[1].length;
+      spans.push([start, start + m[1].length]);
+    }
+  }
+  return spans;
+}
+
+function isPaperclipStopword(word) {
+  const w = word.toLowerCase().replace(/['’]s?$/, '');
+  // Plurals of stoplisted words ("Drafts", "Reviews") are stoplisted too.
+  return PAPERCLIP_NAME_STOPLIST.has(w) || (w.length > 3 && w.endsWith('s') && PAPERCLIP_NAME_STOPLIST.has(w.slice(0, -1)));
+}
+
+function paperclipNameSpans(text) {
+  const spans = [];
+  for (const rx of PAPERCLIP_NAME_PATTERNS) spans.push(...findSpans(rx, text));
+  for (const [start, end] of findSpans(PAPERCLIP_CAP_RUN_RE, text)) {
+    // e. two or more capitalised words, not all stoplisted
+    const words = text.slice(start, end).match(PAPERCLIP_WORD_RE) || [];
+    if (words.some((w) => !isPaperclipStopword(w))) {
+      spans.push([start, end]);
+    }
+  }
+  for (const [start, end] of findSpans(PAPERCLIP_CAPS_RUN_RE, text)) {
+    // f. two or more ALL-CAPS words, not all stoplisted
+    const words = text.slice(start, end).match(PAPERCLIP_CAPS_WORD_RE) || [];
+    if (words.some((w) => !isPaperclipStopword(w))) {
+      spans.push([start, end]);
+    }
+  }
+  return spans;
+}
 
 function normalizeTier(tier) {
   if (tier === 'read') return 'read';
-  if (tier === 'paperclip') return 'paperclip';
+  // 'paperclip' is an older alias for the same tier (PR 278); both mean the Paperclip write filter.
+  if (tier === PAPERCLIP_WRITE_TIER || tier === 'paperclip') return PAPERCLIP_WRITE_TIER;
   return 'store_send';
-}
-
-function normalizePaperclipVariants(text) {
-  const base = text.replace(/[_-]/g, ' ');
-  const stripped = base.replace(PAPERCLIP_ZERO_WIDTH_RE, '');
-  if (stripped === base) return [base];
-  return [stripped, base.replace(PAPERCLIP_ZERO_WIDTH_RE, ' ')];
-}
-
-function findPaperclipSignals(text, c) {
-  const umrnSpans = [];
-  const nameSpans = [];
-  for (const norm of normalizePaperclipVariants(text)) {
-    umrnSpans.push(
-      ...findSpans(c.umrnRe, norm),
-      ...(c.labelledUmrnRe ? findSpans(c.labelledUmrnRe, norm) : []),
-      ...findSpans(PAPERCLIP_LABELLED_MRN_RE, norm),
-    );
-    nameSpans.push(
-      ...findSpans(c.patientNameRe, norm),
-      ...findSpans(PAPERCLIP_HONORIFIC_NAME_RE, norm),
-      ...findSpans(PAPERCLIP_LOWERCASE_LABEL_NAME_RE, norm),
-      ...findSpans(PAPERCLIP_SURNAME_COMMA_RE, norm),
-      ...findSpans(PAPERCLIP_CAP_NAME_PAIR_RE, norm),
-    );
-  }
-  return { umrnSpans, nameSpans };
 }
 
 function evaluateText(text, tier, spec) {
@@ -315,11 +440,26 @@ function evaluateText(text, tier, spec) {
     };
   }
 
-  if (normalizedTier === 'paperclip') {
-    const { umrnSpans, nameSpans } = findPaperclipSignals(text, c);
-    if (umrnSpans.length && nameSpans.length) {
-      reasons.push('paperclip_umrn_and_name');
-      spans.push(...umrnSpans, ...nameSpans);
+  if (normalizedTier === PAPERCLIP_WRITE_TIER) {
+    // A bare identifier is allowed; an identifier with digits near a likely person name is not. This also covers
+    // everything the read tier blocks, so it never allows what the read tier would refuse.
+    const prox = [];
+    for (const view of paperclipViews(text)) {
+      const vt = view.text;
+      const umrnSpans = [
+        ...findSpans(c.umrnRe, vt),
+        ...(c.labelledUmrnRe ? findSpans(c.labelledUmrnRe, vt) : []),
+      ];
+      if (!umrnSpans.length) continue;
+      const readNames = findSpans(c.patientNameRe, vt);
+      prox.push(...mapViewSpans([
+        ...findProximitySpans(umrnSpans, readNames, c.proximityChars),
+        ...findProximitySpans(umrnSpans, [...paperclipNameSpans(vt), ...paperclipLowerLabelSpans(vt)], PAPERCLIP_PROXIMITY_CHARS),
+      ], view.map, text.length));
+    }
+    if (prox.length) {
+      reasons.push(PAPERCLIP_REASON);
+      spans.push(...prox);
     }
   }
 
@@ -501,19 +641,9 @@ export function checkObjectPatientData(value, { tier = 'store_send', spec } = {}
   const siblingGroups = [];
   collectStrings(value, leaves, siblingGroups, new Set(), 0);
 
-  let sawPaperclipUmrn = false;
-  let sawPaperclipName = false;
   for (const leaf of leaves) {
-    if (normalizedTier === 'paperclip') {
-      const sig = findPaperclipSignals(leaf, c);
-      if (sig.umrnSpans.length) sawPaperclipUmrn = true;
-      if (sig.nameSpans.length) sawPaperclipName = true;
-    }
     const res = evaluateText(leaf, normalizedTier, resolvedSpec);
     for (const r of res.reasons) reasons.add(r);
-  }
-  if (normalizedTier === 'paperclip' && sawPaperclipUmrn && sawPaperclipName) {
-    reasons.add('paperclip_umrn_and_name');
   }
   for (const group of siblingGroups) {
     for (const chunk of chunkProjection(group)) {

@@ -58,7 +58,8 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
   assert.equal(xwSecrets?.decision, 'deny');
   assert.equal(xwSecrets?.hard, true);
   assert.equal(nonSupermemoryMcpDecision(mcp('crosswalk', 'remove'), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
-  assert.equal(nonSupermemoryMcpDecision(mcp('crosswalk', 'remove'), 'call_mcp_tool', { canAsk: false })?.decision, 'deny');
+  // Batch-2 loosening: a non-vital ask with no one to ask is allowed with an alert, not denied.
+  assert.equal(nonSupermemoryMcpDecision(mcp('crosswalk', 'remove'), 'call_mcp_tool', { canAsk: false })?.decision, 'allow');
 
   // gcloud-mcp
   assert.equal(nonSupermemoryMcpDecision(mcp('gcloud-mcp', 'run_gcloud_command', { args: ['projects', 'list'] }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
@@ -104,6 +105,11 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
   assert.equal(nonSupermemoryMcpDecision(mcp('figma_figma', 'use_figma'), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('paperclip', 'paperclipApiRequest', { method: 'GET', path: '/api/me' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('paperclip', 'paperclipApiRequest', { method: 'POST', path: '/api/keys' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+  // PR 278 review: an empty path must not hide a sensitive url, and api_/api- prefixed key routes still ask.
+  assert.equal(nonSupermemoryMcpDecision(mcp('paperclip', 'paperclipApiRequest', { method: 'POST', path: '', url: '/api/keys' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+  for (const p of ['/api_keys', '/apikeys', '/api-tokens', '/api_tokens', '/api-secrets']) {
+    assert.equal(nonSupermemoryMcpDecision(mcp('paperclip', 'paperclipApiRequest', { method: 'POST', path: p }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask', p);
+  }
   assert.equal(nonSupermemoryMcpDecision(mcp('paperclip', 'paperclipApiRequest', { method: 'POST', path: '/api/issues/1/checkout' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   for (const [method, path] of [['POST', '/api/board-api-keys'], ['POST', '/api/approvals/1/approve'], ['PATCH', '/api/agents/a1/permissions'], ['POST', '/api/invites'], ['PUT', '/api/tools/policies']]) {
     assert.equal(nonSupermemoryMcpDecision(mcp('paperclip', 'paperclipApiRequest', { method, path }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask', `${method} ${path}`);
@@ -167,7 +173,8 @@ test('C5 cliMailCalendarDecision hard-denies WA Health, allows Josh/agentmail/rs
 
   // End-to-end via shared-guard-adapter CLI
   const rDeny = runAdapter('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'gmail mutate send --to a@emhs.health.wa.gov.au --body hi' } });
-  assert.equal(rDeny.status, 2);
+  // Antigravity blocks only on exit 0 + stdout {"decision":"deny"}; a non-zero exit fails open there.
+  assert.equal(rDeny.status, 0);
   assert.equal(JSON.parse(rDeny.stdout).decision, 'deny');
 
   const rAsk = runAdapter('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'gmail mutate send --to external@example.com --body hi' } });
@@ -217,7 +224,7 @@ test('H6 PERMISSIONS.md blocked on Write/Edit and shell, and mcp__Windows-MCP__S
 
   // Also verify subprocess adapter blocks PERMISSIONS.md via both file edit and shell redirect
   const sgaEdit = runAdapter('antigravity', { toolCall: { name: 'edit_file', args: { Path: permPath } } });
-  assert.equal(sgaEdit.status, 2);
+  assert.equal(sgaEdit.status, 0); // Antigravity: deny is carried in stdout, exit stays 0
   assert.equal(JSON.parse(sgaEdit.stdout).decision, 'deny');
 
   const sgaShell = runAdapter('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: `echo overwrite > "${permPath.replaceAll('\\', '/')}"` } });
@@ -278,7 +285,7 @@ test('PowerShell backtick-escaped gmail send to WA Health is hard-denied and RSV
   assert.equal(JSON.parse(hermes.stdout).action, 'block');
 
   const askHost = runAdapter('antigravity', { tool_name: 'PowerShell', tool_input: { command: psSend } });
-  assert.equal(askHost.status, 2, askHost.stderr);
+  assert.equal(askHost.status, 0, askHost.stderr); // Antigravity: deny in stdout, exit 0
   assert.equal(JSON.parse(askHost.stdout).decision, 'deny');
 
   assert.equal(cliMailCalendarDecision('gcalendar mutate rsvp --event id1 --status accepted', { canAsk: true }), null);
@@ -295,6 +302,21 @@ test('MCP file writers hard-deny PERMISSIONS.md even on interactive Claude', () 
   });
   assert.equal(mcpWrite.status, 0, mcpWrite.stderr);
   assert.equal(JSON.parse(mcpWrite.stdout).hookSpecificOutput.permissionDecision, 'deny');
+});
+
+test('ward hook: Paperclip writes use the paperclip_write tier (name near UMRN denied, bare UMRN allowed)', () => {
+  const call = (body) => runWardHook(['guard', 'claude'], {
+    hook_event_name: 'PreToolUse',
+    tool_name: 'mcp__paperclip__paperclipApiRequest',
+    tool_input: { method: 'POST', path: '/api/issues', body },
+  });
+  const named = call({ title: 'Follow up Citizen_Jane_A1234567.pdf' });
+  assert.equal(named.status, 0, named.stderr);
+  assert.equal(JSON.parse(named.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(named.stdout, /paperclip_umrn_and_name/);
+  const bare = call({ title: 'Check UMRN 1234567 import' });
+  assert.equal(bare.status, 0, bare.stderr);
+  assert.ok(!/"permissionDecision":"deny"/.test(bare.stdout), bare.stdout);
 });
 
 test('cleanup temp directory check', () => {
@@ -425,6 +447,38 @@ test('batch 2 headless: non-vital asks allow with an alert, vital asks deny, com
   assert.equal(cliMailCalendarDecision('gmail mutate delete --id 1', { canAsk: false })?.decision, 'deny');
 });
 
+// Josh, 10 Dec 2026: Paperclip writes use the paperclip_write patient tier. A bare UMRN/MRN is allowed; a UMRN/MRN
+// together with a likely patient name is refused. Reads are untouched.
+test('paperclip writes: bare UMRN allowed, UMRN with a patient name denied, reads untouched', () => {
+  const mcp = (server, tool, args = {}) => ({ tool_name: `mcp__${server}__${tool}`, tool_input: args });
+  const decide = (payload) => nonSupermemoryMcpDecision(payload, 'call_mcp_tool', { canAsk: true, checkObjectPatientData });
+  const blocked = [
+    { title: 'Follow up', description: 'UMRN 1234567 Jane Citizen' },
+    { title: 'Jane Citizen', description: 'MRN 123456' },
+    { comment: 'Mrs Citizen UMRN 1234567' },
+    { comment: 'CITIZEN, Jane  UMRN 1234567' },
+    { comment: 'UMRN: E1234567\nSurname: CITIZEN\nGiven: Jane' },
+  ];
+  for (const args of blocked) {
+    const res = decide(mcp('paperclip', 'paperclipCreateIssue', args));
+    assert.equal(res?.decision, 'deny', JSON.stringify(args));
+    assert.equal(res?.hard, true);
+    assert.match(res?.reason ?? '', /Patient filter \(Paperclip write\): blocked a UMRN\/MRN together with a patient name/);
+    assert.match(res?.reason ?? '', /paperclip_umrn_and_name/);
+  }
+  for (const args of [
+    { title: 'Check import', description: 'UMRN 1234567' },
+    { comment: 'MRN: 123456 needs follow-up, see discharge summary' },
+    { title: 'Reply to Fiona Stanley Hospital', description: 'From: jane.citizen@health.wa.gov.au\nSubject: Roster\nKind regards' },
+  ]) {
+    assert.equal(decide(mcp('paperclip', 'paperclipUpdateIssue', args))?.decision, 'allow', JSON.stringify(args));
+  }
+  // A GET API call is a read and is not content-filtered.
+  assert.equal(decide(mcp('paperclip', 'paperclipApiRequest', { method: 'GET', path: '/api/search?q=Jane Citizen UMRN 1234567' }))?.decision, 'allow');
+  assert.equal(decide(mcp('paperclip', 'list_issues', { query: 'Jane Citizen UMRN 1234567' }))?.decision, 'allow');
+  // Other servers keep their own tiers: a bare UMRN on a Crosswalk write is still refused by store_send.
+  assert.equal(decide(mcp('crosswalk', 'post', { text: 'UMRN 1234567' }))?.decision, 'deny');
+});
 
 // Josh, 10 Dec 2026 (batch 3): production writes through MCP tool servers respect the signed prod-open window; billing actions always ask.
 const PROD_KEY = 'synthetic-estate-prod-key-not-real';

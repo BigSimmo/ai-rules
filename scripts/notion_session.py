@@ -21,8 +21,19 @@ TRANSIENT_HTTP_CODES = frozenset({429, 500, 502, 503, 504})
 
 def _notion_token_file() -> Path:
     hermes_home = os.environ.get("HERMES_HOME")
-    base = Path(hermes_home) if hermes_home else Path.home() / ".hermes"
-    return base / "mcp-tokens" / "notion.json"
+    if hermes_home:
+        return Path(hermes_home) / "mcp-tokens" / "notion.json"
+    # Hermes on Windows defaults to %LOCALAPPDATA%\hermes; elsewhere ~/.hermes. Use whichever holds the token.
+    candidates = []
+    local_appdata = os.environ.get("LOCALAPPDATA")
+    if sys.platform == "win32" and local_appdata:
+        candidates.append(Path(local_appdata) / "hermes")
+    candidates.append(Path.home() / ".hermes")
+    for base in candidates:
+        token_file = base / "mcp-tokens" / "notion.json"
+        if token_file.exists():
+            return token_file
+    return candidates[0] / "mcp-tokens" / "notion.json"
 
 
 def _refresh_notion_token() -> bool:
@@ -59,7 +70,15 @@ def notion_access_token() -> str:
     return tok
 
 
-def notion_rpc(token: str, body: dict[str, Any], sid: str | None = None, timeout: int = 30) -> tuple[dict[str, Any] | None, str | None]:
+def notion_rpc(
+    token: str,
+    body: dict[str, Any],
+    sid: str | None = None,
+    timeout: int = 30,
+    retry_ambiguous: bool = True,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Send one JSON-RPC request. With retry_ambiguous=False (tool calls that change Notion), only failures where the
+    request was certainly not applied (HTTP 429, connection refused) are retried, so a write is never replayed."""
     headers = {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
@@ -77,12 +96,15 @@ def notion_rpc(token: str, body: dict[str, Any], sid: str | None = None, timeout
                 raw = resp.read().decode("utf-8")
             break
         except urllib.error.HTTPError as exc:
-            if exc.code in TRANSIENT_HTTP_CODES and attempt < 2:
+            retryable = exc.code in TRANSIENT_HTTP_CODES if retry_ambiguous else exc.code == 429
+            if retryable and attempt < 2:
                 time.sleep(min(2 ** attempt, 8))
                 continue
             raise
-        except (urllib.error.URLError, TimeoutError, OSError):
-            if attempt < 2:
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            reason = getattr(exc, "reason", exc)
+            not_sent = isinstance(reason, ConnectionRefusedError)
+            if (retry_ambiguous or not_sent) and attempt < 2:
                 time.sleep(min(2 ** attempt, 8))
                 continue
             raise
@@ -90,10 +112,18 @@ def notion_rpc(token: str, body: dict[str, Any], sid: str | None = None, timeout
         return None, sid
     if raw.lstrip().startswith("{"):
         return json.loads(raw), sid
+    # An SSE stream can carry notifications before the response: return the event that answers this request's id.
+    events = []
     for line in raw.splitlines():
         if line.startswith("data:") and line[5:].strip():
-            return json.loads(line[5:]), sid
-    return None, sid
+            try:
+                events.append(json.loads(line[5:]))
+            except json.JSONDecodeError:
+                continue
+    for event in events:
+        if isinstance(event, dict) and event.get("id") == body.get("id") and ("result" in event or "error" in event):
+            return event, sid
+    return (events[-1] if events else None), sid
 
 
 def notion_call_tool(token: str, sid: str, req_id: int, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -106,6 +136,7 @@ def notion_call_tool(token: str, sid: str, req_id: int, tool_name: str, argument
             "params": {"name": tool_name, "arguments": arguments},
         },
         sid,
+        retry_ambiguous=False,
     )
     result = (res or {}).get("result") or {}
     if result.get("isError") or "error" in (res or {}):

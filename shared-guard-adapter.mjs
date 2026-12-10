@@ -1765,12 +1765,12 @@ export function mcpBillingActionReason(mcpPayload, rawTool = '') {
 
 const PAPERCLIP_SENSITIVE_TARGET_RE = /^(?:paperclipapprovaldecision|paperclip_approval_decision)$/i;
 const PAPERCLIP_SENSITIVE_PATH_RE =
-  /(?:^|\/)(?:board-api-keys|api-keys?|keys?|secrets?|tokens?|board-claim|invites?|setup-secret|setup-token-login-sessions|trust-rules|user-secrets|rotate-secret)(?:\/|\?|$)|\/(?:approvals|cli-auth\/challenges|join-requests|agents|secret-proposals)\/[^/?]+\/(?:approve|reject|request-revision|resubmit|claim-api-key)\b|\/(?:agents|members)\/[^/?]+\/permissions\b|\/tools\/(?:policies|profiles|connections)(?:\/|\?|$)/i;
+  /(?:^|\/)(?:board-api-keys|(?:api[-_]?)?(?:keys?|secrets?|tokens?)|board-claim|invites?|setup-secret|setup-token-login-sessions|trust-rules|user-secrets|rotate-secret)(?:\/|\?|$)|\/(?:approvals|cli-auth\/challenges|join-requests|agents|secret-proposals)\/[^/?]+\/(?:approve|reject|request-revision|resubmit|claim-api-key)\b|\/(?:agents|members)\/[^/?]+\/permissions\b|\/tools\/(?:policies|profiles|connections)(?:\/|\?|$)/i;
 
 function isSensitivePaperclipAction(target, innerArgs) {
   if (PAPERCLIP_SENSITIVE_TARGET_RE.test(target)) return true;
-  const pathStr = String(innerArgs?.path ?? innerArgs?.url ?? '');
-  return PAPERCLIP_SENSITIVE_PATH_RE.test(pathStr);
+  // Check every route-bearing field: an empty or harmless `path` must not hide a sensitive `url`.
+  return [innerArgs?.path, innerArgs?.url].some((v) => v != null && PAPERCLIP_SENSITIVE_PATH_RE.test(String(v)));
 }
 
 export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', opts = {}) {
@@ -1813,10 +1813,13 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     if (typeof checkObjectPatientData !== 'function') return null;
     const phi = checkObjectPatientData(mcpPayload?.tool_input, { tier });
     if (!phi.blocked) return null;
+    const reasonText = tier === 'paperclip_write'
+      ? `BLOCKED: Patient filter (Paperclip write): blocked a UMRN/MRN together with a patient name (${phi.reasons.join(', ')}).`
+      : `BLOCKED: Patient filter (${tier}) blocked patient-identifying data (${phi.reasons.join(', ')}) on ${label}.`;
     return {
       decision: 'deny',
       hard: true,
-      reason: `BLOCKED: Patient filter (${tier}) blocked patient-identifying data (${phi.reasons.join(', ')}) on ${label}.`,
+      reason: reasonText,
     };
   };
 
@@ -1933,12 +1936,12 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
 
   if (server === 'paperclip') {
     // Josh, 10 Dec 2026 (acting chat): Paperclip is the agent task ledger. Writes need no confirmation, WA Health and
-    // work-mail content is allowed, and the content gate is the dedicated `paperclip` PHI tier (any UMRN/MRN paired anywhere
-    // with a name-like signal). Keyed on the server and the kind of action, not on one tool name.
+    // work-mail content is allowed, and the only content gate is the paperclip_write patient filter (a UMRN/MRN number together with a likely patient name).
+    // Keyed on the server and the kind of action, not on one tool name, so renamed Paperclip tools behave the same.
     const paperclipApiRead = innerArgs.method != null && String(innerArgs.method).trim().toUpperCase() === 'GET';
     const paperclipReadTarget = READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target);
     if (!paperclipApiRead && !paperclipReadTarget) {
-      const phiDeny = denyIfStoreSendPhi('Paperclip write', 'paperclip');
+      const phiDeny = denyIfStoreSendPhi('Paperclip write', 'paperclip_write');
       if (phiDeny) return phiDeny;
       // Keys, secrets, tokens, permissions, invites and board approvals stay vital: they still need Josh.
       if (isSensitivePaperclipAction(target, innerArgs)) {

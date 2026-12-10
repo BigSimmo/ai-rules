@@ -59,7 +59,7 @@ export function evaluateRouting(text, meta = {}) {
   if (!trimmed) return { trigger: false, reason: 'skip:empty' };
   if (RE.commandPrefix.test(trimmed)) return { trigger: false, reason: 'skip:command_prefix' };
   if (RE.ack.test(trimmed)) return { trigger: false, reason: 'skip:acknowledgement' };
-  if (RE.privateOrSecretMarker.test(trimmed) || checkPatientData(trimmed, { tier: 'paperclip' }).blocked) {
+  if (RE.privateOrSecretMarker.test(trimmed) || checkPatientData(trimmed, { tier: 'paperclip_write' }).blocked) {
     return { trigger: false, reason: 'skip:secret_or_phi' };
   }
 
