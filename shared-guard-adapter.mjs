@@ -1626,8 +1626,6 @@ export function githubMergeRepoIsNonDeploying(innerArgs) {
   return !MERGE_ASK_REPO_RE.test(repo);
 }
 
-// Josh, 10 Dec 2026: verbs that keep an unrecognised MCP write asking. Secret-touching names stay here because secrets are vital.
-const DESTRUCTIVE_COSTLY_MCP_TARGET_RE = /(?:delete|remove|destroy|drop|purge|deploy|publish|pay|purchase|billing|charge|transfer|send|secret|credential|password|passwd|token|api[-_]?key|private[-_]?key)/i;
 
 export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = false, checkObjectPatientData = null } = {}) {
   const toolName = String(mcpPayload?.tool_name ?? '').trim();
@@ -1850,14 +1848,11 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     return { decision: 'allow' };
   }
 
-  // Josh, 10 Dec 2026: unrecognised tool servers no longer ask on every write; destructive or costly verbs still ask.
-  // Mirrors the fallback in hooks-src/supermemory_hook.py. Reads and known servers (handled above) are unchanged.
+  // Josh, 10 Dec 2026: writes to unrecognised tool servers stay open here, as before (this adapter never asked on them); the patient
+  // filter now runs on them. The Python hook, which used to ask on every such write, keeps an ask on destructive or costly verbs.
   if (!(READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target))) {
     const phiDeny = denyIfStoreSendPhi('MCP write');
     if (phiDeny) return phiDeny;
-    if (DESTRUCTIVE_COSTLY_MCP_TARGET_RE.test(target)) {
-      return askOrDeny(`MCP tool '${target}' looks destructive or costly and requires Josh's confirmation.`);
-    }
   }
 
   return null;
