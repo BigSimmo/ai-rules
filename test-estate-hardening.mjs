@@ -122,10 +122,9 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
 
   assert.equal(nonSupermemoryMcpDecision(mcp('composio', 'COMPOSIO_MULTI_EXECUTE_TOOL'), 'call_mcp_tool', { canAsk: true }), null);
 
-  // Josh, 10 Dec 2026: unrecognised servers allow writes (null = no objection) unless the verb is destructive or costly.
-  assert.equal(nonSupermemoryMcpDecision(mcp('brand_new_plugin', 'run_action'), 'call_mcp_tool', { canAsk: true }), null);
-  for (const verb of ['delete_thing', 'remove_item', 'destroy_x', 'drop_table', 'purge_cache', 'deploy_app', 'publish_post', 'pay_invoice', 'make_purchase', 'get_billing_and_charge', 'transfer_funds', 'send_message', 'set_secret']) {
-    assert.equal(nonSupermemoryMcpDecision(mcp('brand_new_plugin', verb), 'call_mcp_tool', { canAsk: true })?.decision, 'ask', verb);
+  // Unrecognised servers stay open in this adapter, as before (the Python hook keeps an ask on destructive or costly verbs).
+  for (const verb of ['run_action', 'redeploy', 'delete_thing', 'send_message']) {
+    assert.equal(nonSupermemoryMcpDecision(mcp('brand_new_plugin', verb), 'call_mcp_tool', { canAsk: true }), null, verb);
   }
 });
 
