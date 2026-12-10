@@ -1655,7 +1655,7 @@ export function githubMergeRepoIsNonDeploying(innerArgs) {
 }
 
 
-export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = false, checkObjectPatientData = null } = {}) {
+function parseMcpServerTarget(mcpPayload, rawTool = '') {
   const toolName = String(mcpPayload?.tool_name ?? '').trim();
   const innerArgs = mcpPayload?.tool_input && typeof mcpPayload.tool_input === 'object' && !Array.isArray(mcpPayload.tool_input)
     ? mcpPayload.tool_input
@@ -1663,13 +1663,118 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
   const rawLower = String(rawTool ?? '').trim().toLowerCase();
   let server = '';
   let target = rawLower;
+  let targetRaw = String(rawTool ?? '').trim();
   if (toolName.startsWith('mcp__')) {
     const parts = toolName.split('__');
     if (parts.length > 2) {
       server = parts[1].toLowerCase();
-      target = parts.slice(2).join('__').toLowerCase();
+      targetRaw = parts.slice(2).join('__');
+      target = targetRaw.toLowerCase();
     }
   }
+  return { toolName, innerArgs, rawLower, server, target, targetRaw };
+}
+
+// Josh, 10 Dec 2026: production writes through MCP tool servers must respect the signed "prod open" window. This only CLASSIFIES a call
+// (action + scope) so the main hook can hand it to the existing hardstops check (evaluateHardstops -> checkProdWriteWindow); it does not
+// read the window itself. Reads, read-only SQL, Supabase dev-branch operations and Railway calls naming a non-production environment return null.
+// Cloudflare has no environment notion, so every Cloudflare write is treated as production. Supabase apply_migration is classified db_migration, so it also
+// needs the existing signed per-migration approval; every other production write behaves as before once the window is open (the ask below still applies).
+const SUPABASE_NON_PROD_TARGETS = new Set(['create_branch', 'delete_branch', 'rebase_branch', 'reset_branch', 'submit_feedback', 'delete_feedback', 'generate_typescript_types']);
+export function mcpProductionOperation(mcpPayload, rawTool = '') {
+  const { server, target, innerArgs } = parseMcpServerTarget(mcpPayload, rawTool);
+  if (!server || !String(mcpPayload?.tool_name ?? '').startsWith('mcp__')) return null;
+  if (server === 'supabase_mcp' || server === 'supabase' || /^supabase[_-]?/i.test(server)) {
+    if (/secret/i.test(target) || /^(?:list_|get_|search_docs$|query_logs$)/i.test(target) || SUPABASE_NON_PROD_TARGETS.has(target)) return null;
+    if (target === 'execute_sql' && isReadOnlySql(innerArgs.query)) return null;
+    // A migration keeps the stricter existing rule: a signed per-migration approval, even inside an open window.
+    if (/migration/i.test(target)) return { action: 'db_migration', scope: 'supabase' };
+    return { action: /deploy/i.test(target) ? 'prod_deploy' : 'prod_write', scope: 'supabase' };
+  }
+  if (server === 'railway_mcp' || server === 'railway') {
+    if (!isRailwayWriteTarget(target) || railwayWriteIsNonProduction(target, innerArgs)) return null;
+    return { action: /deploy/i.test(target) ? 'prod_deploy' : 'prod_write', scope: 'railway' };
+  }
+  if (isCloudflareServer(server) && cloudflareTargetIsWrite(target, innerArgs)) {
+    return { action: /deploy/i.test(target) ? 'prod_deploy' : 'prod_write', scope: 'cloudflare' };
+  }
+  return null;
+}
+
+function isRailwayWriteTarget(target) {
+  return RAILWAY_WRITE_TOOLS.has(target) || /^(?:create|delete|update|rename|deploy|redeploy|restart|set|purge|reset|connect|discard|retry|generate|test)-/i.test(target);
+}
+// Josh, 10 Dec 2026: the Cloudflare Developer Platform server (cloudflare_developer_platform) names its tools d1_database_query,
+// kv_namespace_create, r2_bucket_delete, hyperdrive_config_edit and so on, so the server match is by prefix and write detection also
+// covers a create/delete/edit/update suffix and non-read-only D1 SQL. An explicit HTTP GET on `execute` stays a read.
+function isCloudflareServer(server) {
+  return server === 'cloudflare_cloudflare' || server === 'cloudflare' || /^cloudflare[_-]/i.test(server);
+}
+function cloudflareTargetIsWrite(target, innerArgs) {
+  if (target === 'execute') {
+    return !(String(innerArgs.method ?? '').trim().toUpperCase() === 'GET' && !innerArgs.code && !innerArgs.script);
+  }
+  if (/^(?:create|delete|update|set|deploy|purge|put|post)[_-]/i.test(target)) return true;
+  if (/[_-](?:create|delete|edit|update|deploy|purge|put)$/i.test(target)) return true;
+  if (target === 'd1_database_query') return !isReadOnlySql(innerArgs.sql ?? innerArgs.query);
+  return false;
+}
+
+// Josh, 10 Dec 2026: billing and top-up actions always prompt, on any MCP server (known, unknown or a Composio slug). Judged on the tool
+// or slug NAME: plain reads (list/get/read/... first word) stay allowed, and whole words only ("credential" is not "credit").
+const BILLING_READ_FIRST = new Set(['list', 'get', 'read', 'search', 'find', 'fetch', 'describe', 'show', 'view', 'query', 'check', 'count', 'retrieve', 'download', 'preview', 'estimate', 'calculate', 'lookup', 'status']);
+const BILLING_READ_COMPACT_RE = /^(?:list|get|read|search|find|fetch|describe|show|view|query|check(?!out)|count|retrieve|download|preview|estimate|calculate|lookup|status)/;
+export function billingNameHit(name) {
+  const spaced = String(name ?? '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').toLowerCase();
+  const tokens = spaced.split(/[^a-z0-9]+/).filter(Boolean);
+  if (!tokens.length) return false;
+  // An ALL-CAPS slug (Composio style, e.g. STRIPE_LIST_PAYMENT_METHODS) leads with the provider, so its operation verb is the second word.
+  const providerSlug = /^[A-Z0-9]+(?:_[A-Z0-9]+)+$/.test(String(name ?? ''));
+  if (BILLING_READ_FIRST.has(tokens[0]) || (providerSlug && BILLING_READ_FIRST.has(tokens[1])) || (tokens.length === 1 && BILLING_READ_COMPACT_RE.test(tokens[0]))) return false;
+  const has = (...words) => words.some(w => tokens.includes(w));
+  if (tokens.length === 1 && /(?:billing|checkout|topup)/.test(tokens[0])) return true;
+  // A git-style checkout (checkout_branch, checkout_ref) is not a purchase.
+  if (has('checkout') && !has('branch', 'ref', 'commit', 'tag', 'repo', 'repository', 'file', 'files', 'pr', 'pull', 'worktree')) return true;
+  if (has('billing', 'topup', 'subscribe', 'buy', 'purchase', 'pay')) return true;
+  if (tokens.some((t, i) => t === 'top' && tokens[i + 1] === 'up')) return true;
+  if (has('credit', 'credits') && has('add', 'purchase', 'buy', 'top', 'topup', 'recharge', 'load', 'fund', 'grant', 'redeem', 'apply', 'card')) return true;
+  if (has('upgrade', 'downgrade') && has('plan', 'subscription', 'tier', 'account', 'license', 'seat', 'seats', 'storage', 'quota')) return true;
+  if (has('subscription', 'subscriptions') && has('change', 'switch', 'update', 'modify', 'cancel', 'create', 'start', 'renew', 'upgrade', 'downgrade', 'set')) return true;
+  if (has('plan') && has('change', 'switch', 'select', 'choose')) return true;
+  if (has('payment', 'payments') && has('method', 'methods', 'source', 'intent', 'link', 'create', 'make', 'send', 'submit', 'process', 'capture', 'authorize', 'add', 'update', 'set', 'confirm', 'initiate', 'execute')) return true;
+  if (has('charge', 'charges') && has('create', 'capture', 'make', 'add', 'submit')) return true;
+  return false;
+}
+function composioSlugNames(innerArgs) {
+  const out = [];
+  const add = v => { if (typeof v === 'string' && v.trim()) out.push(v.trim()); };
+  const visit = item => {
+    if (!item || typeof item !== 'object') return;
+    add(item.tool_slug); add(item.toolSlug); add(item.slug); add(item.action);
+  };
+  visit(innerArgs);
+  for (const key of ['tools', 'actions', 'calls']) if (Array.isArray(innerArgs[key])) innerArgs[key].forEach(visit);
+  return out;
+}
+export function mcpBillingActionReason(mcpPayload, rawTool = '') {
+  const { server, targetRaw, innerArgs } = parseMcpServerTarget(mcpPayload, rawTool);
+  if (!String(mcpPayload?.tool_name ?? '').startsWith('mcp__') || !server || server === 'supermemory') return null;
+  const hit = [targetRaw, ...composioSlugNames(innerArgs)].find(billingNameHit);
+  return hit ? `MCP tool '${hit}' on '${server}' looks like a billing, top-up or payment action and always requires Josh's confirmation.` : null;
+}
+
+export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', opts = {}) {
+  const decision = nonSupermemoryMcpDecisionBase(mcpPayload, rawTool, opts);
+  // Josh, 10 Dec 2026: the billing ask never replaces an existing deny; it only adds an ask where the base policy allowed or asked.
+  if (decision?.decision === 'deny') return decision;
+  const reason = mcpBillingActionReason(mcpPayload, rawTool);
+  if (!reason) return decision;
+  if (opts.canAsk) return { decision: 'ask', vital: true, reason };
+  return { decision: 'deny', vital: true, reason: `BLOCKED: ${reason} This host/mode cannot show an approval prompt.` };
+}
+
+function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = false, checkObjectPatientData = null } = {}) {
+  const { toolName, innerArgs, rawLower, server, target } = parseMcpServerTarget(mcpPayload, rawTool);
   if (server === 'supermemory' || /^mcp__supermemory__/i.test(toolName) || (!server && /supermemory/i.test(target))) {
     return null;
   }
@@ -1787,7 +1892,7 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
   }
 
   if (server === 'railway_mcp' || server === 'railway') {
-    if (RAILWAY_WRITE_TOOLS.has(target) || /^(?:create|delete|update|rename|deploy|redeploy|restart|set|purge|reset|connect|discard|retry|generate|test)-/i.test(target)) {
+    if (isRailwayWriteTarget(target)) {
       const phiDeny = denyIfStoreSendPhi('Railway write');
       if (phiDeny) return phiDeny;
       if (railwayWriteIsNonProduction(target, innerArgs)) return { decision: 'allow' };
@@ -1796,12 +1901,9 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     return { decision: 'allow' };
   }
 
-  if (server === 'cloudflare_cloudflare' || server === 'cloudflare') {
-    // Josh, 10 Dec 2026: an explicit HTTP GET (with no code/script body) on `execute` is a read and is allowed.
-    const cloudflareGetRead = target === 'execute'
-      && String(innerArgs.method ?? '').trim().toUpperCase() === 'GET'
-      && !innerArgs.code && !innerArgs.script;
-    if (!cloudflareGetRead && (target === 'execute' || /^(?:create|delete|update|set|deploy|purge|put|post)[_-]/i.test(target))) {
+  if (isCloudflareServer(server)) {
+    // Josh, 10 Dec 2026: an explicit HTTP GET (with no code/script body) on `execute` is a read and is allowed (see cloudflareTargetIsWrite).
+    if (cloudflareTargetIsWrite(target, innerArgs)) {
       const phiDeny = denyIfStoreSendPhi('Cloudflare write');
       if (phiDeny) return phiDeny;
       return askOrDeny(`Cloudflare action '${target}' may mutate infrastructure and requires Josh's confirmation.`);
@@ -2884,7 +2986,7 @@ function buildHardstopsRequest(payload, rawTool, mcpPayload, command) {
     const inferredTarget = fileTargetOf(payload);
     if (inferredTarget) req.targetPath = inferredTarget;
   }
-  const inferredProd = !req.action ? inferProdOperation(req.command) : null;
+  const inferredProd = !req.action ? (inferProdOperation(req.command) ?? (isMcp ? mcpProductionOperation(mcpPayload, rawTool) : null)) : null;
   if (inferredProd) {
     req.action = inferredProd.action;
     if (!req.scope && inferredProd.scope) req.scope = inferredProd.scope;
@@ -2938,7 +3040,11 @@ if (isDirect) {
       const allowInteractiveDeleteOverride = hsVerdict.code === 'PROTECTED_DELETE_BLOCKED'
         && CAN_ASK
         && /^\s*(?:CLAUDE_ALLOW_PROTECTED_DELETE=1\s|\$env:CLAUDE_ALLOW_PROTECTED_DELETE\s*=\s*["']?1["']?\s*;)/.test(command ?? '');
-      const hardstopDeny = (!hsVerdict.allowed && !allowInteractiveDeleteOverride) ? hsVerdict.reason : null;
+      // Josh, 10 Dec 2026: a production MCP write refused only because the prod window is closed, out of scope or unusable tells the agent how to proceed.
+      const prodWindowHint = (!hsVerdict.allowed && /^PROD_WINDOW_/.test(String(hsVerdict.code)) && mcpProductionOperation(mcpPayload, rawTool))
+        ? " This is a production write through an MCP tool server: the owner must run `node scripts/prod.mjs on` in their own terminal (add `--for 24h` for up to a day; it turns on all production, or `--scope railway` for one service) to switch production on first."
+        : '';
+      const hardstopDeny = (!hsVerdict.allowed && !allowInteractiveDeleteOverride) ? hsVerdict.reason + prodWindowHint : null;
 
       if (estopDeny) {
         refuse(estopDeny);
