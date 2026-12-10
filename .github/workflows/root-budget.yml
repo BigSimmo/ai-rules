@@ -104,7 +104,7 @@ jobs:
 
   windows-guard-regressions:
     runs-on: windows-latest
-    timeout-minutes: 4
+    timeout-minutes: 8  # main already takes ~3 min; 4 left no headroom for runner variance (11 Dec 2026)
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
