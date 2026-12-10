@@ -13,7 +13,7 @@ description: Policy and template guide for agent-created timed jobs (L5-06 / T12
 - **14-day auto-expiry:** Every job requires an expiry `<= 14 days` from creation; expired jobs stop automatically.
 - **Offline pause (`Q167`):** Pause mutating/external actions after 5 minutes offline.
 - **Token cap (`Q184`):** Default `50,000` tokens (max `200,000`).
-- **ESTOP & Kill-All:** Obeys `%LOCALAPPDATA%\hermes\ESTOP` (fail-closed). One-line emergency stop:
+- **ESTOP & Kill-All:** `%LOCALAPPDATA%\hermes\ESTOP` is enforced today by Claude Code, Codex and local Hermes. It is not yet enforced by Antigravity, Grok, OpenClaw or Paperclip's server-side expiry (see the ESTOP table in `HOOKS.md`), so a job on those hosts keeps running through a stop unless the kill-all script below is run. One-line emergency stop:
   ```powershell
   powershell -NoProfile -File "$env:LOCALAPPDATA\hermes\pc-control\kill-all-agent-jobs.ps1"
   ```
