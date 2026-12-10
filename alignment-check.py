@@ -193,10 +193,17 @@ def rules_batch(runner, now):
     since = (now - timedelta(days=7)).strftime('%Y-%m-%d')
     c2, prs = runner(['gh', 'pr', 'list', '--repo', 'BigSimmo/ai-rules', '--state', 'all', '--search', f'created:>={since}',
                       '--limit', '200', '--json', 'number'])
-    try:
-        n = len(json.loads(prs)) if c2 == 0 else None
-    except ValueError:
-        n = None
+    n = None
+    if c2 == 0:
+        try:
+            parsed = json.loads(prs)
+        except (TypeError, ValueError):
+            parsed = None
+        if isinstance(parsed, list) and all(
+            isinstance(pr, dict) and type(pr.get('number')) is int and pr['number'] > 0
+            for pr in parsed
+        ):
+            n = len(parsed)
     count = f'; {n} ai-rules PR(s) in 7 days' if n is not None else '; PR count unavailable'
     waiting_long = re.search(r'waiting for Josh .*?(\d+) day', line)
     state = 'amber' if (n is not None and n > 10) or (waiting_long and int(waiting_long.group(1)) > 7) else 'green'

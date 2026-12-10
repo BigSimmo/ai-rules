@@ -40,6 +40,27 @@ class Alignment(unittest.TestCase):
     def area_of(self, r, name):
         return [a for a in r['areas'] if a['area'] == name][0]
 
+    def test_rules_batch_treats_malformed_pr_counts_as_unavailable(self):
+        for payload in ('no json', 'null', '{}', '"text"', '[null]', '[{}]', '[{"number":true}]',
+                        '[{"number":0}]', '[{"number":"1"}]', None):
+            with self.subTest(payload=payload):
+                def fake(command):
+                    return (0, payload) if command[0] == 'gh' else (0, 'batch ready')
+                self.assertIn('PR count unavailable', al.rules_batch(fake, NOW)['line'])
+
+    def test_rules_batch_preserves_alert_thresholds(self):
+        for count, state in ((0, 'green'), (10, 'green'), (11, 'amber')):
+            with self.subTest(count=count):
+                def fake(command):
+                    return (0, json.dumps([{'number': n + 1} for n in range(count)])) if command[0] == 'gh' else (0, 'batch ready')
+                result = al.rules_batch(fake, NOW)
+                self.assertEqual(result['state'], state)
+                self.assertIn(f'{count} ai-rules PR(s)', result['line'])
+
+        def waiting(command):
+            return (1, '') if command[0] == 'gh' else (0, 'waiting for Josh for 8 days')
+        self.assertEqual(al.rules_batch(waiting, NOW)['state'], 'amber')
+
     def test_estate_copy_green_when_both_fresh_amber_when_old_blocked_or_missing(self):
         self.assertEqual(self.area_of(al.aggregate(self.dir, runner=runner(), now=NOW), 'estate_copy')['state'], 'green')
         self.estate.write_text(json.dumps({'result': 'blocked', 'line': 'secret scan found something', 'checked_at': NOW.isoformat()}))
