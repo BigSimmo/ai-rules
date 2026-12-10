@@ -335,8 +335,121 @@ def _find_proximity_spans(
     return matched
 
 
+# --- paperclip_write tier ---------------------------------------------------------------------------------
+# Owner's decision (10 Dec 2026): a UMRN/MRN number on its own may be written to the Paperclip task ledger,
+# but a UMRN/MRN number near a likely person name may not. Name detection here is deliberately broad (it only
+# guards writes). Mirrors PAPERCLIP_* in ./patient-filter.mjs.
+PAPERCLIP_WRITE_TIER = 'paperclip_write'
+_PAPERCLIP_REASON = 'paperclip_umrn_and_name'
+_PAPERCLIP_PROXIMITY_CHARS = 200
+
+
+def _ci(word: str) -> str:
+    """Case-insensitive literal as character classes, so the capitalised word after it stays case-sensitive."""
+    return ''.join(f'[{c.upper()}{c.lower()}]' if c.isalpha() else re.escape(c) for c in word)
+
+
+def _ci_phrase(phrase: str) -> str:
+    return r'\s+'.join(_ci(w) for w in phrase.split())
+
+
+# A capitalised word that is not itself an identifier or DOB label ("Re: UMRN 1234567" is not a name).
+_PP_NOT_ID = r'(?!(?:' + '|'.join(_ci(w) for w in ('UMRN', 'MRN', 'URN', 'DOB')) + r')\b)'
+_PP_CAP_WORD = _PP_NOT_ID + r"[A-Z][a-zA-Z'’-]+"
+_PP_TITLES = ('Mr', 'Mrs', 'Ms', 'Miss', 'Mx', 'Master', 'Patient', 'Pt', 'Client', 'Consumer', 'Re')
+_PP_LABELS = (
+    'Surname', 'Given name', 'Given', 'First name', 'Last name', 'Family name', 'Full name', 'Patient name',
+    'Name',
+)
+_PP_WORD = r"(?<![A-Za-z'’-])[A-Z][a-z'’-]{1,24}(?:[A-Z][a-z'’-]{1,24})?(?![A-Za-z])"
+
+_PAPERCLIP_NAME_PATTERNS = [
+    # b. title or role word, then a capitalised word
+    re.compile(r'\b(?:' + '|'.join(_ci(t) for t in _PP_TITLES) + r')\b(?:\s*[.:]\s*|\s+)' + _PP_CAP_WORD),
+    # c. SURNAME, Given
+    re.compile(r"\b" + _PP_NOT_ID + r"[A-Z]{2,}\s*,\s*[A-Z][a-z'’-]+"),
+    # d. name labels followed by a capitalised or ALL-CAPS word
+    re.compile(
+        r'\b(?:' + '|'.join(_ci_phrase(l) for l in _PP_LABELS) + r')\b(?:\s*[:#-]+\s*|\s+)' + _PP_CAP_WORD
+    ),
+    # d (DOB-adjacent). a capitalised word directly before DOB
+    re.compile(
+        r'\b' + _PP_CAP_WORD + r'(?:\s*[,(]\s*|\s+)(?:' + _ci('DOB') + r'|D\.O\.B\.?)(?![A-Za-z])'
+    ),
+]
+_PAPERCLIP_CAP_RUN_RE = re.compile(
+    _PP_WORD + r'(?:(?:[ \t ]+|[ \t ]*,[ \t ]+)' + _PP_WORD + r')+'
+)
+_PAPERCLIP_WORD_RE = re.compile(_PP_WORD)
+# f. two or more consecutive ALL-CAPS words (hospital labels such as "JANE CITIZEN MRN 123456"); identifier words
+# (UMRN, MRN, URN, DOB) never belong to the run.
+_PP_CAPS_WORD = r"(?<![A-Za-z'’-])" + _PP_NOT_ID + r"[A-Z][A-Z'’-]{1,23}(?![A-Za-z])"
+_PAPERCLIP_CAPS_RUN_RE = re.compile(
+    _PP_CAPS_WORD + r'(?:(?:[ \t\u00a0]+|[ \t\u00a0]*,[ \t\u00a0]+)' + _PP_CAPS_WORD + r')+'
+)
+_PAPERCLIP_CAPS_WORD_RE = re.compile(_PP_CAPS_WORD)
+
+_PAPERCLIP_NAME_STOPLIST = frozenset(
+    w.lower()
+    for w in (
+        # hospital / health-system words
+        'Royal Perth Hospital Fiona Stanley Charles Gairdner Sir Graylands Bentley Armadale Rockingham Joondalup '
+        'Fremantle Midland Health Service Services Mental Emergency Department Ward Clinic Unit Team Community '
+        'East North South West Metropolitan Western Australia Australian WA Kalamunda Peel Osborne Park Swan '
+        'Kimberley Pilbara Goldfields Wheatbelt Bunbury Albany Geraldton Kalgoorlie Broome Hospitals Centre '
+        'Center Program Programme Inpatient Outpatient Acute Adult Older Child Adolescent Youth Forensic '
+        'Rehabilitation Consultation Liaison Triage Crisis Intake Access Care Medical Nursing Allied Pharmacy '
+        # months and weekdays
+        'January February March April May June July August September October November December '
+        'Jan Feb Mar Apr Jun Jul Aug Sep Sept Oct Nov Dec '
+        'Monday Tuesday Wednesday Thursday Friday Saturday Sunday Mon Tue Tues Wed Thu Thur Thurs Fri Sat Sun '
+        # document words
+        'Discharge Summary Referral Letter Review Plan Assessment Report Admission Medication Chart Form Note '
+        'Notes Subject Dear Regards Kind Thanks Thank Hello Hi Email Mail Attachment Appointment Follow Up '
+        'Handover Audit Import Script Roster Meeting Minutes Agenda Update Request Query Status Result Results '
+        'Policy Procedure Guideline Guidelines Protocol Template Draft Final Version Page Section Table Figure '
+        # sentence starters and roles
+        'The This That These Those There Here Please Patient Patients Doctor Dr Nurse Consultant Registrar '
+        'Psychiatrist Clinician Staff Manager Admin Reception See Check Ask Add Fix Run Send Call Also Next '
+        'Last First New Old All Our Your My We You And But Or For With From Not No Yes If When Then Is Are '
+        # tech and task-ledger words
+        'Paperclip Supabase Railway Cloudflare GitHub Notion Hermes Claude Codex Task Tasks Issue Issues '
+        'Project Projects Gemini Grok OpenClaw Supermemory Crosswalk Antigravity Cursor Anthropic OpenAI '
+        'Google Microsoft Outlook Windows Linux Python Node JavaScript TypeScript JSON API MCP Hook Guard '
+        'Filter Agent Agents Ledger Todo Backlog Progress Done Blocked Open Closed High Medium Low Critical '
+        'Urgent Priority Bug Feature Test Tests Build Deploy Release Branch Commit Merge Pull Config Setup '
+        # clinical and tech abbreviations (matched lower-cased, so they also cover ALL-CAPS runs)
+        'ED ICU CCU HDU MH MHS EMHS NMHS SMHS WACHS CAHS RPH FSH SCGH KEMH PCH GP NFR NOK MDT ECG MRI CT BP HR IV IM PO PRN BD TDS QID MANE NOCTE STAT TODO FYI ASAP TBC TBA NA OK PDF CSV SQL URL ID IDS UI CI PR PRS'
+    ).split()
+)
+
+
+def _paperclip_name_spans(text: str, patient_name_re: re.Pattern[str] | None) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    spans.extend(_find_spans(patient_name_re, text))  # a. whatever the read tier treats as a name
+    for rx in _PAPERCLIP_NAME_PATTERNS:
+        spans.extend(_find_spans(rx, text))
+    for m in _PAPERCLIP_CAP_RUN_RE.finditer(text):  # e. two or more capitalised words, not all stoplisted
+        words = _PAPERCLIP_WORD_RE.findall(m.group(0))
+        if any(re.sub(r"['’]s?$", '', w.lower()) not in _PAPERCLIP_NAME_STOPLIST for w in words):
+            spans.append((m.start(), m.end()))
+    for m in _PAPERCLIP_CAPS_RUN_RE.finditer(text):  # f. two or more ALL-CAPS words, not all stoplisted
+        words = _PAPERCLIP_CAPS_WORD_RE.findall(m.group(0))
+        if any(re.sub(r"['’]s?$", '', w.lower()) not in _PAPERCLIP_NAME_STOPLIST for w in words):
+            spans.append((m.start(), m.end()))
+    return spans
+
+
+def _normalize_tier(tier: str) -> str:
+    if tier == 'read':
+        return 'read'
+    if tier == PAPERCLIP_WRITE_TIER:
+        return PAPERCLIP_WRITE_TIER
+    return 'store_send'
+
+
 def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[str, Any]:
-    normalized_tier = 'read' if tier == 'read' else 'store_send'
+    normalized_tier = _normalize_tier(tier)
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
     c = _compile_spec(resolved_spec)
     reasons: list[str] = []
@@ -352,7 +465,20 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
             'degraded': bool(resolved_spec.get('degraded')),
         }
 
-    run_read = normalized_tier == 'read' or c['inherits_read_tier']
+    if normalized_tier == PAPERCLIP_WRITE_TIER:
+        # A bare identifier is allowed; an identifier with digits near a likely person name is not. This also covers
+        # everything the read tier blocks, so it never allows what the read tier would refuse.
+        umrn_spans = _find_spans(c['umrn_re'], text) + _find_spans(c['labelled_umrn_re'], text)
+        if umrn_spans:
+            read_names = _find_spans(c['patient_name_re'], text)
+            prox = _find_proximity_spans(umrn_spans, read_names, c['proximity_chars'])
+            extra_names = _paperclip_name_spans(text, None)
+            prox += _find_proximity_spans(umrn_spans, extra_names, _PAPERCLIP_PROXIMITY_CHARS)
+            if prox:
+                reasons.append(_PAPERCLIP_REASON)
+                spans.extend(prox)
+
+    run_read = normalized_tier == 'read' or (normalized_tier == 'store_send' and c['inherits_read_tier'])
     if run_read:
         umrn_spans = _find_spans(c['umrn_re'], text) + _find_spans(c['labelled_umrn_re'], text)
         if umrn_spans:
@@ -522,7 +648,7 @@ def check_object_patient_data(
     tier: str = 'store_send',
     spec: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    normalized_tier = 'read' if tier == 'read' else 'store_send'
+    normalized_tier = _normalize_tier(tier)
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
     c = _compile_spec(resolved_spec)
     reasons: list[str] = []

@@ -252,8 +252,114 @@ function findProximitySpans(spansA, spansB, maxDist) {
   return matched;
 }
 
+// --- paperclip_write tier -------------------------------------------------------------------------------
+// Owner's decision (10 Dec 2026): a UMRN/MRN number on its own may be written to the Paperclip task ledger,
+// but a UMRN/MRN number near a likely person name may not. Name detection here is deliberately broad (it only
+// guards writes). Mirrors _PAPERCLIP_* in ./patient_filter.py.
+export const PAPERCLIP_WRITE_TIER = 'paperclip_write';
+const PAPERCLIP_REASON = 'paperclip_umrn_and_name';
+const PAPERCLIP_PROXIMITY_CHARS = 200;
+
+// Case-insensitive literal as character classes, so the capitalised word after it stays case-sensitive.
+const ci = (word) => [...word].map((c) => (/[A-Za-z]/.test(c) ? `[${c.toUpperCase()}${c.toLowerCase()}]` : c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('');
+const ciPhrase = (phrase) => phrase.split(/\s+/).map(ci).join('\\s+');
+
+// A capitalised word that is not itself an identifier or DOB label ("Re: UMRN 1234567" is not a name).
+const PP_NOT_ID = `(?!(?:${['UMRN', 'MRN', 'URN', 'DOB'].map(ci).join('|')})\\b)`;
+const PP_CAP_WORD = `${PP_NOT_ID}[A-Z][a-zA-Z'’-]+`;
+const PP_TITLES = ['Mr', 'Mrs', 'Ms', 'Miss', 'Mx', 'Master', 'Patient', 'Pt', 'Client', 'Consumer', 'Re'];
+const PP_LABELS = [
+  'Surname', 'Given name', 'Given', 'First name', 'Last name', 'Family name', 'Full name', 'Patient name', 'Name',
+];
+const PP_WORD = "(?<![A-Za-z'’-])[A-Z][a-z'’-]{1,24}(?:[A-Z][a-z'’-]{1,24})?(?![A-Za-z])";
+
+const PAPERCLIP_NAME_PATTERNS = [
+  // b. title or role word, then a capitalised word
+  new RegExp(`\\b(?:${PP_TITLES.map(ci).join('|')})\\b(?:\\s*[.:]\\s*|\\s+)${PP_CAP_WORD}`, 'g'),
+  // c. SURNAME, Given
+  new RegExp(`\\b${PP_NOT_ID}[A-Z]{2,}\\s*,\\s*[A-Z][a-z'’-]+`, 'g'),
+  // d. name labels followed by a capitalised or ALL-CAPS word
+  new RegExp(`\\b(?:${PP_LABELS.map(ciPhrase).join('|')})\\b(?:\\s*[:#-]+\\s*|\\s+)${PP_CAP_WORD}`, 'g'),
+  // d (DOB-adjacent). a capitalised word directly before DOB
+  new RegExp(`\\b${PP_CAP_WORD}(?:\\s*[,(]\\s*|\\s+)(?:${ci('DOB')}|D\\.O\\.B\\.?)(?![A-Za-z])`, 'g'),
+];
+const PAPERCLIP_CAP_RUN_RE = new RegExp(
+  `${PP_WORD}(?:(?:[ \\t\\u00a0]+|[ \\t\\u00a0]*,[ \\t\\u00a0]+)${PP_WORD})+`,
+  'g',
+);
+const PAPERCLIP_WORD_RE = new RegExp(PP_WORD, 'g');
+// f. two or more consecutive ALL-CAPS words (hospital labels such as "JANE CITIZEN MRN 123456"); identifier words
+// (UMRN, MRN, URN, DOB) never belong to the run.
+const PP_CAPS_WORD = `(?<![A-Za-z'’-])${PP_NOT_ID}[A-Z][A-Z'’-]{1,23}(?![A-Za-z])`;
+const PAPERCLIP_CAPS_RUN_RE = new RegExp(
+  `${PP_CAPS_WORD}(?:(?:[ \\t\\u00a0]+|[ \\t\\u00a0]*,[ \\t\\u00a0]+)${PP_CAPS_WORD})+`,
+  'g',
+);
+const PAPERCLIP_CAPS_WORD_RE = new RegExp(PP_CAPS_WORD, 'g');
+
+const PAPERCLIP_NAME_STOPLIST = new Set(
+  (
+    // hospital / health-system words
+    'Royal Perth Hospital Fiona Stanley Charles Gairdner Sir Graylands Bentley Armadale Rockingham Joondalup ' +
+    'Fremantle Midland Health Service Services Mental Emergency Department Ward Clinic Unit Team Community ' +
+    'East North South West Metropolitan Western Australia Australian WA Kalamunda Peel Osborne Park Swan ' +
+    'Kimberley Pilbara Goldfields Wheatbelt Bunbury Albany Geraldton Kalgoorlie Broome Hospitals Centre ' +
+    'Center Program Programme Inpatient Outpatient Acute Adult Older Child Adolescent Youth Forensic ' +
+    'Rehabilitation Consultation Liaison Triage Crisis Intake Access Care Medical Nursing Allied Pharmacy ' +
+    // months and weekdays
+    'January February March April May June July August September October November December ' +
+    'Jan Feb Mar Apr Jun Jul Aug Sep Sept Oct Nov Dec ' +
+    'Monday Tuesday Wednesday Thursday Friday Saturday Sunday Mon Tue Tues Wed Thu Thur Thurs Fri Sat Sun ' +
+    // document words
+    'Discharge Summary Referral Letter Review Plan Assessment Report Admission Medication Chart Form Note ' +
+    'Notes Subject Dear Regards Kind Thanks Thank Hello Hi Email Mail Attachment Appointment Follow Up ' +
+    'Handover Audit Import Script Roster Meeting Minutes Agenda Update Request Query Status Result Results ' +
+    'Policy Procedure Guideline Guidelines Protocol Template Draft Final Version Page Section Table Figure ' +
+    // sentence starters and roles
+    'The This That These Those There Here Please Patient Patients Doctor Dr Nurse Consultant Registrar ' +
+    'Psychiatrist Clinician Staff Manager Admin Reception See Check Ask Add Fix Run Send Call Also Next ' +
+    'Last First New Old All Our Your My We You And But Or For With From Not No Yes If When Then Is Are ' +
+    // tech and task-ledger words
+    'Paperclip Supabase Railway Cloudflare GitHub Notion Hermes Claude Codex Task Tasks Issue Issues ' +
+    'Project Projects Gemini Grok OpenClaw Supermemory Crosswalk Antigravity Cursor Anthropic OpenAI ' +
+    'Google Microsoft Outlook Windows Linux Python Node JavaScript TypeScript JSON API MCP Hook Guard ' +
+    'Filter Agent Agents Ledger Todo Backlog Progress Done Blocked Open Closed High Medium Low Critical ' +
+    'Urgent Priority Bug Feature Test Tests Build Deploy Release Branch Commit Merge Pull Config Setup ' +
+    // clinical and tech abbreviations (matched lower-cased, so they also cover ALL-CAPS runs)
+    'ED ICU CCU HDU MH MHS EMHS NMHS SMHS WACHS CAHS RPH FSH SCGH KEMH PCH GP NFR NOK MDT ECG MRI CT BP HR IV IM PO PRN BD TDS QID MANE NOCTE STAT TODO FYI ASAP TBC TBA NA OK PDF CSV SQL URL ID IDS UI CI PR PRS'
+  )
+    .split(/\s+/)
+    .map((w) => w.toLowerCase()),
+);
+
+function paperclipNameSpans(text) {
+  const spans = [];
+  for (const rx of PAPERCLIP_NAME_PATTERNS) spans.push(...findSpans(rx, text));
+  for (const [start, end] of findSpans(PAPERCLIP_CAP_RUN_RE, text)) {
+    // e. two or more capitalised words, not all stoplisted
+    const words = text.slice(start, end).match(PAPERCLIP_WORD_RE) || [];
+    if (words.some((w) => !PAPERCLIP_NAME_STOPLIST.has(w.toLowerCase().replace(/['’]s?$/, '')))) {
+      spans.push([start, end]);
+    }
+  }
+  for (const [start, end] of findSpans(PAPERCLIP_CAPS_RUN_RE, text)) {
+    // f. two or more ALL-CAPS words, not all stoplisted
+    const words = text.slice(start, end).match(PAPERCLIP_CAPS_WORD_RE) || [];
+    if (words.some((w) => !PAPERCLIP_NAME_STOPLIST.has(w.toLowerCase().replace(/['’]s?$/, '')))) {
+      spans.push([start, end]);
+    }
+  }
+  return spans;
+}
+
+function normalizeTier(tier) {
+  if (tier === 'read') return 'read';
+  if (tier === PAPERCLIP_WRITE_TIER) return PAPERCLIP_WRITE_TIER;
+  return 'store_send';
+}
+
 function evaluateText(text, tier, spec) {
-  const normalizedTier = tier === 'read' ? 'read' : 'store_send';
+  const normalizedTier = normalizeTier(tier);
   const resolvedSpec = isValidPatientSpec(spec) ? spec : loadPatientSpec();
   const c = compileSpec(resolvedSpec);
   const reasons = [];
@@ -270,7 +376,27 @@ function evaluateText(text, tier, spec) {
     };
   }
 
-  const runRead = normalizedTier === 'read' || c.inheritsReadTier;
+  if (normalizedTier === PAPERCLIP_WRITE_TIER) {
+    // A bare identifier is allowed; an identifier with digits near a likely person name is not. This also covers
+    // everything the read tier blocks, so it never allows what the read tier would refuse.
+    const umrnSpans = [
+      ...findSpans(c.umrnRe, text),
+      ...(c.labelledUmrnRe ? findSpans(c.labelledUmrnRe, text) : []),
+    ];
+    if (umrnSpans.length) {
+      const readNames = findSpans(c.patientNameRe, text);
+      const prox = [
+        ...findProximitySpans(umrnSpans, readNames, c.proximityChars),
+        ...findProximitySpans(umrnSpans, paperclipNameSpans(text), PAPERCLIP_PROXIMITY_CHARS),
+      ];
+      if (prox.length) {
+        reasons.push(PAPERCLIP_REASON);
+        spans.push(...prox);
+      }
+    }
+  }
+
+  const runRead = normalizedTier === 'read' || (normalizedTier === 'store_send' && c.inheritsReadTier);
   if (runRead) {
     const umrnSpans = [
       ...findSpans(c.umrnRe, text),
@@ -435,7 +561,7 @@ function* chunkProjection(parts) {
 }
 
 export function checkObjectPatientData(value, { tier = 'store_send', spec } = {}) {
-  const normalizedTier = tier === 'read' ? 'read' : 'store_send';
+  const normalizedTier = normalizeTier(tier);
   const resolvedSpec = isValidPatientSpec(spec) ? spec : loadPatientSpec();
   const c = compileSpec(resolvedSpec);
   const reasons = new Set();
