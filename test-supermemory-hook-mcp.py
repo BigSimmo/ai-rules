@@ -1,22 +1,31 @@
 """Regression tests for Antigravity supermemory_hook.py PreToolUse MCP classification."""
 import json
+import os
 import pathlib
 import subprocess
 import sys
+from datetime import datetime, timezone
+
+# Run in interactive mode by default so an ambient HERMES_HEADLESS_NO_ASK=1 cannot turn
+# expected 'ask' results into 'deny'. Headless cases below set it explicitly.
+os.environ["HERMES_HEADLESS_NO_ASK"] = "0"
 
 HOOK = r"C:\Users\joshs\.gemini\config\hooks\supermemory_hook.py"
 SRC_HOOK = str(pathlib.Path(__file__).resolve().parent / "hooks-src" / "supermemory_hook.py")
 
 
-def run_hook(payload, hook_path=HOOK):
+def run_hook(payload, hook_path=HOOK, event="PreToolUse", extra_args=None, env=None, allow_nonzero=False):
+    cmd = [sys.executable, "-E", "-s", hook_path, event, *(extra_args or [])]
     p = subprocess.run(
-        [sys.executable, "-E", "-s", hook_path, "PreToolUse"],
+        cmd,
         input=json.dumps(payload).encode(),
         capture_output=True,
         timeout=15,
+        env=env,
     )
-    assert p.returncode == 0, p.stderr.decode()
-    return json.loads(p.stdout.decode())
+    if not allow_nonzero:
+        assert p.returncode == 0, p.stderr.decode()
+    return json.loads(p.stdout.decode()), p.returncode
 
 
 def mcp(server, tool, args=None):
@@ -55,7 +64,26 @@ def main():
         ("colab-mcp WA deny", mcp("colab-mcp", "open_colab_browser_connection", {"url": "https://health.wa.gov.au"}), "deny"),
         ("colab-mcp token deny", mcp("colab-mcp", "open_colab_browser_connection", {"url": f"https://example.com/?k={fake_tok}"}), "deny"),
         ("src sm read-only SOP URL allow", mcp("supermemory", "search_memory", {"query": "https://health.wa.gov.au/sop UMRN workflow"}), "allow"),
+        ("src sm read-only S1a UMRN+name deny", mcp("supermemory", "search_memory", {"query": "Patient: Jane Citizen UMRN G1234567"}), "deny"),
+        ("src sm read-only secret deny", mcp("supermemory", "search_memory", {"query": fake_tok}), "deny"),
+        ("src sm read-only private session deny", {"conversationId": "test-priv", "temporary": True, "toolCall": {"name": "call_mcp_tool", "args": {"ServerName": "supermemory", "ToolName": "search_memory", "Arguments": {"query": "hello"}}}}, "deny"),
         ("src sm add_memory quoted opt-out allow", mcp("supermemory", "add_memory", {"content": 'Rule note: handle "do not save this" safely.'}), "allow"),
+        ("src cloudflare docs allow", mcp("cloudflare", "docs", {"query": "workers"}), "allow"),
+        ("src cloudflare search allow", mcp("cloudflare", "search", {"code": "spec"}), "allow"),
+        ("src cloudflare usage_alert allow", mcp("cloudflare", "usage_alert", {}), "allow"),
+        ("src cloudflare execute deny (window closed)", mcp("cloudflare", "execute", {"code": "() => 1"}), "deny"),
+        ("src edge-hub edge_status allow", mcp("edge-hub", "edge_status", {}), "allow"),
+        ("src edge-hub edge_monitor_check allow", mcp("edge-hub", "edge_monitor_check", {}), "allow"),
+        ("src edge-hub edge_inbox_list allow", mcp("edge-hub", "edge_inbox_list", {}), "allow"),
+        ("src edge-hub edge_ai_gateway_info allow", mcp("edge-hub", "edge_ai_gateway_info", {}), "allow"),
+        ("src edge-hub edge_backups_list allow", mcp("edge-hub", "edge_backups_list", {}), "allow"),
+        ("src edge-hub edge_watcher_list allow", mcp("edge-hub", "edge_watcher_list", {}), "allow"),
+        ("src edge-hub edge_ops_query allow", mcp("edge-hub", "edge_ops_query", {}), "allow"),
+        ("src edge-hub edge_workflow_status allow", mcp("edge-hub", "edge_workflow_status", {}), "allow"),
+        ("src edge-hub edge_webhook_effect_status allow", mcp("edge-hub", "edge_webhook_effect_status", {}), "allow"),
+        ("src edge-hub write ask", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "non-clinical note"}), "ask"),
+        ("src edge-hub write PHI deny", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "Patient UMRN: 1234567"}), "deny"),
+        ("src cloudflare_cloudflare execute deny (window closed)", mcp("cloudflare_cloudflare", "execute", {"code": "() => 1"}), "deny"),
         # Josh 10 Dec 2026 (option A): memories blocked only for identifier + name together.
         ("src sm add_memory UMRN+name deny", mcp("supermemory", "add_memory", {"content": "Patient: Jane Citizen UMRN: A1234567"}), "deny"),
         ("src sm add_memory identifier alone allow", mcp("supermemory", "add_memory", {"content": "UMRN: A1234567 workflow note"}), "allow"),
@@ -64,6 +92,7 @@ def main():
         ("src sm search_memory name only allow", mcp("supermemory", "search_memory", {"query": "Patient: Jane Citizen clozapine"}), "allow"),
         ("src sm add_memory opt-out still deny", mcp("supermemory", "add_memory", {"content": "<private>x</private>"}), "deny"),
         ("src crosswalk write name+DOB still store_send deny", mcp("crosswalk", "mail", {"action": "send", "to": "a@b.com", "body": "Patient: Jane Citizen DOB: 14/05/1982 clozapine"}), "deny"),
+        ("src sm forget ask default", mcp("supermemory", "forget_memory", {"id": "1"}), "ask"),
         ("src sm add_memory snake-case credential deny", mcp("supermemory", "add_memory", {"content": snake_case_secret}), "deny"),
         ("src github merge_pull_request unverified ask", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 3920}), "ask"),
         ("src github merge_pull_request PHI deny", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 121, "commit_message": "Patient Jane Citizen UMRN: 1234567"}), "deny"),
@@ -98,8 +127,47 @@ def main():
         ("src composio multi read allow", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_FETCH_EMAILS"}]}), "allow"),
     ]
     for label, payload, want in src_colab_cases:
-        got = run_hook(payload, hook_path=SRC_HOOK).get("decision")
+        got = run_hook(payload, hook_path=SRC_HOOK)[0].get("decision")
         assert got == want, f"{label}: got {got}, want {want}"
+
+    # #10: Gemini CLI BeforeTool compatibility (never emit 'ask'; deny->exit 2, allow->exit 0).
+    import os
+    gemini_allow, rc_allow = run_hook(
+        {"hook_event_name": "BeforeTool", "session_id": "gem-1", "tool_name": "mcp__supermemory__search_memory", "tool_input": {"query": "Perth weather"}},
+        hook_path=SRC_HOOK,
+        event="BeforeTool",
+    )
+    assert gemini_allow == {"decision": "allow"} and rc_allow == 0, f"gemini allow failed: {gemini_allow} rc={rc_allow}"
+    gemini_forget, rc_forget = run_hook(
+        {"hook_event_name": "BeforeTool", "session_id": "gem-1", "tool_name": "mcp__supermemory__forget_memory", "tool_input": {"id": "1"}},
+        hook_path=SRC_HOOK,
+        event="BeforeTool",
+        allow_nonzero=True,
+    )
+    assert gemini_forget.get("decision") == "deny" and rc_forget == 2, f"gemini forget must deny(2) not ask: {gemini_forget} rc={rc_forget}"
+    gemini_env = dict(os.environ, SUPERMEMORY_HOOK_CLIENT="gemini")
+    gemini_env_ask, rc_env_ask = run_hook(
+        {"session_id": "gem-2", "tool_name": "mcp__notion__notion-delete-pages", "tool_input": {"page_ids": ["1"]}},
+        hook_path=SRC_HOOK,
+        event="PreToolUse",
+        env=gemini_env,
+        allow_nonzero=True,
+    )
+    assert gemini_env_ask.get("decision") == "deny" and rc_env_ask == 2, f"gemini env never asks: {gemini_env_ask} rc={rc_env_ask}"
+
+    # #10: Forget-memory dedup when shared-guard-adapter.mjs owns the prompt.
+    dedup_allow, rc_dedup = run_hook(
+        mcp("supermemory", "forget_memory", {"id": "1"}),
+        hook_path=SRC_HOOK,
+        extra_args=["--skip-forget-ask"],
+    )
+    assert dedup_allow.get("decision") == "allow" and rc_dedup == 0, f"dedup allow failed: {dedup_allow}"
+    dedup_phi, _ = run_hook(
+        mcp("supermemory", "forget_memory", {"id": "1", "reason": "Patient: Jane Citizen UMRN: A1234567"}),
+        hook_path=SRC_HOOK,
+        extra_args=["--skip-forget-ask"],
+    )
+    assert dedup_phi.get("decision") == "deny", f"dedup must keep PHI deny: {dedup_phi}"
 
     # Verify PreInvocation skips prefixed /remember and Stop advances lastCapturedStep past excluded turns.
     import importlib.util
@@ -112,6 +180,13 @@ def main():
     assert mod.redact_secrets(snake_case_secret) == "password=[REDACTED:credential]"
     placeholder = "password=your_password_here"
     assert mod.redact_secrets(placeholder) == placeholder
+    # Josh, 10 Dec 2026: production MCP writes consult the signed prod-open window, so keep it hermetic (no window file, fixture key).
+    _prod_tmp = pathlib.Path(tempfile.mkdtemp(prefix="sm-hook-prod-"))
+    os.environ["HERMES_PROD_OPEN_PATH"] = str(_prod_tmp / "PROD_OPEN.json")
+    os.environ["HERMES_PROD_LOG_PATH"] = str(_prod_tmp / "prod-writes.jsonl")
+    os.environ["HERMES_ESTOP_PATH"] = str(_prod_tmp / "ESTOP")
+    os.environ["HERMES_APPROVAL_HMAC_KEY"] = "synthetic-hook-test-key-not-real"
+    os.environ["JOSH_TELEGRAM_ID"] = "999000111"
     assert mod.handle_pre_invocation({"lastUserInput": "ok /remember\nPlease review this long doc..."}) == {}
     assert mod._REMEMBER_USER_RE.match("ok /remember\n# Document Title\nbody...")
 
@@ -149,16 +224,93 @@ def main():
     for label, payload, want in [
         ("railway staging allow", mcp("railway_mcp", "redeploy", {"environment": "staging"}), "allow"),
         ("railway staging plain variable allow", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": {"LOG_LEVEL": "debug", "PORT": "3000"}}), "allow"),
-        ("railway staging secret variable ask", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": {"DB_PASSWORD": "x"}}), "ask"),
-        ("railway staging secret name entry ask", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": [{"name": "API_TOKEN", "value": "x"}]}), "ask"),
-        ("railway staging nested private key ask", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": {"n": {"private_key": "x"}}}), "ask"),
-        ("railway production ask", mcp("railway_mcp", "redeploy", {"environment": "production"}), "ask"),
-        ("railway id only ask", mcp("railway_mcp", "redeploy", {"environmentId": "abc"}), "ask"),
-        ("railway delete staging ask", mcp("railway_mcp", "delete-service", {"environment": "staging"}), "ask"),
-        ("railway volume ask", mcp("railway_mcp", "update-volume", {"environment": "staging"}), "ask"),
+        ("railway staging secret variable deny (window closed)", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": {"DB_PASSWORD": "x"}}), "deny"),
+        ("railway staging secret name entry deny (window closed)", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": [{"name": "API_TOKEN", "value": "x"}]}), "deny"),
+        ("railway staging nested private key deny (window closed)", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": {"n": {"private_key": "x"}}}), "deny"),
+        # Josh, 10 Dec 2026: with no signed prod window these production writes are denied instead of asking.
+        ("railway production deny (window closed)", mcp("railway_mcp", "redeploy", {"environment": "production"}), "deny"),
+        ("railway id only deny (window closed)", mcp("railway_mcp", "redeploy", {"environmentId": "abc"}), "deny"),
+        ("railway delete staging deny (window closed)", mcp("railway_mcp", "delete-service", {"environment": "staging"}), "deny"),
+        ("railway volume deny (window closed)", mcp("railway_mcp", "update-volume", {"environment": "staging"}), "deny"),
     ]:
         got = mod.handle_pre_tool(payload)["decision"]
         assert got == want, f"{label}: got {got}, want {want}"
+    # Josh, 10 Dec 2026 (batch 3): production MCP writes respect the signed prod-open window (existing hardstops check); billing always asks.
+    sys.path.insert(0, str(pathlib.Path(SRC_HOOK).resolve().parent.parent))
+    import hardstops as _hs
+    _KEY, _TG = os.environ["HERMES_APPROVAL_HMAC_KEY"], os.environ["JOSH_TELEGRAM_ID"]
+    _win = pathlib.Path(os.environ["HERMES_PROD_OPEN_PATH"])
+
+    def _decide(payload):
+        res = mod.handle_pre_tool(payload)
+        return res["decision"], str(res.get("reason") or "")
+
+    closed_writes = [
+        ("supabase execute_sql write", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "update t set a = 1"})),
+        ("supabase deploy_edge_function", mcp("supabase_mcp", "deploy_edge_function", {"project_id": "p"})),
+        ("supabase merge_branch", mcp("supabase_mcp", "merge_branch", {"branch_id": "b"})),
+        ("railway set-variables", mcp("railway_mcp", "set-variables", {"serviceId": "s"})),
+        ("cloudflare execute POST", mcp("cloudflare_cloudflare", "execute", {"method": "POST", "path": "/zones"})),
+        ("cloudflare d1 write", mcp("cloudflare_developer_platform", "d1_database_query", {"sql": "delete from t"})),
+        ("cloudflare kv create", mcp("cloudflare_developer_platform", "kv_namespace_create", {"title": "k"})),
+        ("cloudflare r2 delete", mcp("cloudflare_developer_platform", "r2_bucket_delete", {"name": "b"})),
+        ("cloudflare hyperdrive edit", mcp("cloudflare_developer_platform", "hyperdrive_config_edit", {"id": "h"})),
+    ]
+    for label, payload in closed_writes:
+        got, reason = _decide(payload)
+        assert got == "deny" and "prod.mjs on`" in reason and "--for 24h" in reason, f"{label} (window closed): {got} {reason}"
+    for label, payload, want in [
+        ("supabase read-only sql allow", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "select 1"}), "allow"),
+        ("supabase list allow", mcp("supabase_mcp", "list_tables", {"project_id": "p"}), "allow"),
+        ("supabase dev branch create allow", mcp("supabase_mcp", "create_branch", {"project_id": "p", "name": "dev"}), "allow"),
+        ("railway read allow", mcp("railway_mcp", "get-logs", {"environment": "production"}), "allow"),
+        ("railway staging allow (not production)", mcp("railway_mcp", "redeploy", {"environment": "staging"}), "allow"),
+        ("cloudflare GET allow", mcp("cloudflare_cloudflare", "execute", {"method": "GET", "path": "/zones"}), "allow"),
+        ("cloudflare d1 read allow", mcp("cloudflare_developer_platform", "d1_database_query", {"sql": "select 1"}), "allow"),
+        ("cloudflare list allow", mcp("cloudflare_developer_platform", "kv_namespaces_list", {}), "allow"),
+        ("unknown server plain write allow (not production)", mcp("12005555-6729-45da-92ca-8f263eb3efc8", "run_action", {}), "allow"),
+    ]:
+        got, reason = _decide(payload)
+        assert got == want, f"{label}: {got} {reason}"
+    # Corrupt window file fails closed too.
+    _win.write_text("{not json", encoding="utf-8")
+    assert _decide(closed_writes[0][1])[0] == "deny"
+    _win.unlink()
+    # Open, in-scope window: ask (as before); out-of-scope window: still denied.
+    def _open(scopes, nonce):
+        approval = _hs.sign_approval({
+            "channel": "telegram_josh", "sender_id": _TG, "scope": "prod_open",
+            "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "nonce": nonce,
+            "prod_scopes": scopes, "max_duration_ms": 5 * 60_000,
+        }, _KEY)
+        res = _hs.open_prod_window(window_path=str(_win), duration_ms=5 * 60_000, scopes=scopes, approval=approval,
+                                   secret_key=_KEY, josh_telegram_id=_TG, env={})
+        assert res["ok"], res
+    _open(["supabase", "railway", "cloudflare"], "n-all")
+    for label, payload in closed_writes:
+        got, reason = _decide(payload)
+        assert got == "ask", f"{label} (window open): {got} {reason}"
+    assert _decide(mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "select 1"}))[0] == "allow"
+    assert "execute_sql" in pathlib.Path(os.environ["HERMES_PROD_LOG_PATH"]).read_text(encoding="utf-8")
+    # A migration keeps the signed per-migration rule even with the window open.
+    got, reason = _decide(mcp("supabase_mcp", "apply_migration", {"project_id": "p", "query": "create table t()"}))
+    assert got == "deny" and "migration" in reason.lower(), f"apply_migration (window open): {got} {reason}"
+    _win.unlink()
+    _open(["railway"], "n-railway")
+    assert _decide(mcp("supabase_mcp", "apply_migration", {"project_id": "p"}))[0] == "deny"
+    assert _decide(mcp("railway_mcp", "redeploy", {"environment": "production"}))[0] == "ask"
+    _win.unlink()
+    # Billing and top-up actions always ask on any server; plain reads and 'credential' do not; existing denies stay.
+    for server in ("brand_new_plugin", "12005555-6729-45da-92ca-8f263eb3efc8", "notion_notion", "paperclip"):
+        for tool in ("create_checkout_session", "add_credits", "purchase_credits", "top_up_balance", "upgrade_plan", "change_subscription",
+                     "add_payment_method", "pay_invoice", "buy_domain", "update_billing_address", "createCheckoutSession"):
+            assert _decide(mcp(server, tool, {}))[0] == "ask", f"billing {server}.{tool}"
+    for tool in ("list_invoices", "get_invoice", "get_billing_info", "list_payment_methods", "get_bucket_usage",
+                 "list_credits", "get-checkout-session", "download_invoice", "create_checkpoint", "upgrade-database-major-version"):
+        assert _decide(mcp("brand_new_plugin", tool, {}))[0] == "allow", f"not billing: {tool}"
+    assert _decide(mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "STRIPE_CREATE_CHECKOUT_SESSION"}]}))[0] == "ask"
+    assert _decide(mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "STRIPE_LIST_INVOICES"}]}))[0] == "allow"
+    assert _decide(mcp("crosswalk", "mail", {"action": "send", "to": "doc@health.wa.gov.au"}))[0] == "deny"
     # Josh, 10 Dec 2026: headless mode allows NON-vital asks (with an alert) and still denies vital asks.
     import os as _os2
     _prev_headless = _os2.environ.get("HERMES_HEADLESS_NO_ASK")
@@ -242,6 +394,7 @@ def main():
             }),
         })()
         assert mod.handle_pre_tool(mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "PsychSift", "pullNumber": 121}))["decision"] == "ask"
+        assert mod._is_github_option_1a_gated_path("hard-lines.md") is True
         # A non-deploying repo name must not skip the PR-diff check: owner-gated files still ask; an unverifiable diff falls back to the name allow.
         assert mod.handle_pre_tool(mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "notes-site", "pullNumber": 121}))["decision"] == "ask"
         mod.subprocess.run = lambda *a, **kw: type("P", (), {"returncode": 1, "stdout": ""})()
@@ -348,12 +501,12 @@ def main():
         ("composio workbench ask", mcp("composio", "COMPOSIO_REMOTE_WORKBENCH", {"code": "print(1)"}), "ask"),
         ("composio WA deny", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_SEND_EMAIL", "arguments": {"to": "x@emhs.health.wa.gov.au"}}]}), "deny"),
         ("railway logs allow", mcp("railway_mcp", "get-logs"), "allow"),
-        ("railway redeploy ask", mcp("railway_mcp", "redeploy"), "ask"),
+        ("railway redeploy deny (no prod window)", mcp("railway_mcp", "redeploy"), "deny"),
         ("cloudflare docs allow", mcp("cloudflare_cloudflare", "docs"), "allow"),
-        ("cloudflare execute ask", mcp("cloudflare_cloudflare", "execute"), "ask"),
+        ("cloudflare execute deny (no prod window)", mcp("cloudflare_cloudflare", "execute"), "deny"),
         ("cloudflare execute GET allow", mcp("cloudflare_cloudflare", "execute", {"method": "GET", "path": "/zones"}), "allow"),
-        ("cloudflare execute POST ask", mcp("cloudflare_cloudflare", "execute", {"method": "POST", "path": "/zones"}), "ask"),
-        ("cloudflare execute GET with code ask", mcp("cloudflare_cloudflare", "execute", {"method": "GET", "code": "fetch()"}), "ask"),
+        ("cloudflare execute POST deny (no prod window)", mcp("cloudflare_cloudflare", "execute", {"method": "POST", "path": "/zones"}), "deny"),
+        ("cloudflare execute GET with code deny (no prod window)", mcp("cloudflare_cloudflare", "execute", {"method": "GET", "code": "fetch()"}), "deny"),
         # Josh, 10 Dec 2026: Figma writes allow (patient filter still denies).
         ("figma use_figma allow", mcp("figma_figma", "use_figma", {"code": "x"}), "allow"),
         ("figma write patient deny", mcp("figma_figma", "use_figma", {"code": "Jane Citizen UMRN 1234567"}), "deny"),
@@ -387,7 +540,7 @@ def main():
         ("unknown cancel ask", mcp("brand_new_plugin", "cancel_subscription"), "ask"),
     ]
     for label, payload, want in cases:
-        got = run_hook(payload).get("decision")
+        got = run_hook(payload)[0].get("decision")
         assert got == want, f"{label}: got {got}, want {want}"
     print(f"PASS supermemory_hook: {len(cases)}/{len(cases)}")
     return 0

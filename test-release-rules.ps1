@@ -119,6 +119,12 @@ param([switch]`$Send, [switch]`$Check)
 Add-Content -LiteralPath '$cloudLog' -Value "tracked helper invoked"
 exit 91
 "@, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $mainRepo 'sync-cloud-fast.ps1'), @"
+param([switch]`$Rules, [switch]`$Apply, [switch]`$Fallback, [switch]`$Json, [string]`$ApproveWords = '')
+if (`$ApproveWords) { throw 'auto-approval must never be passed' }
+Add-Content -LiteralPath '$cloudLog' -Value "sync-cloud-fast:Rules=`$([bool]`$Rules)|Apply=`$([bool]`$Apply)|Fallback=`$([bool]`$Fallback)|Json=`$([bool]`$Json)"
+Write-Output '{"ok":true,"mode":"rules-apply","pending_actions":[{"id":"appr-1"}]}'
+"@, [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $spyDir 'ssh.cmd'), "@echo off`r`necho transport invoked>>`"$cloudLog`"`r`nexit /b 91`r`n", [Text.UTF8Encoding]::new($false))
 
     $null = Invoke-Git -C $mainRepo -GitArgs @('add', '.')
@@ -140,20 +146,16 @@ exit 91
     try {
         $env:PATH = "$spyDir;$priorPath"
         $cloudDry = Run-Release @('-DryRun', '-IncludeCloud', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
-        $cloudApply = Run-Release @('-Apply', '-ExpectedRevision', $commitV1, '-IncludeCloud',
-            '-Reviewed', 'Synthetic local review only', '-RepoRoot', $mainRepo, '-StateFile', $stateFile)
     } finally {
         $env:PATH = $priorPath
     }
-    Assert-Check 'include-cloud dry run and apply both require the separate reviewed Cloud route' (
-        $cloudDry.returncode -eq 2 -and $cloudApply.returncode -eq 2 -and
-        $cloudDry.raw -match 'separate owner-approved Cloud controller route' -and
-        $cloudApply.raw -match 'reviewed artifact and its retention decision'
-    ) ($cloudDry.raw + $cloudApply.raw)
-    Assert-Check 'rejected include-cloud never calls the transport, legacy helper, or local writers' (
-        -not (Test-Path -LiteralPath $cloudLog) -and -not (Test-Path -LiteralPath $logFile) -and
-        -not (Test-Path -LiteralPath $stateFile) -and -not (Test-Path -LiteralPath $clipboardLog)
-    ) 'unexpected fixture call or state write'
+    Assert-Check 'include-cloud dry run plans sync-cloud-fast without writing or calling transport' (
+        $cloudDry.returncode -eq 0 -and
+        $cloudDry.json.mode -eq 'dry-run' -and
+        $cloudDry.json.include_cloud -eq $true -and
+        (($cloudDry.json.planned_steps -join "`n") -match 'sync-cloud-fast\.ps1 -Rules -Apply -Fallback -Json') -and
+        -not (Test-Path -LiteralPath $cloudLog) -and -not (Test-Path -LiteralPath $stateFile)
+    ) $cloudDry.raw
 
     # 2. Mutually exclusive modes & invalid rollback rejected
     $badMode = Run-Release @('-DryRun', '-Apply', '-RepoRoot', $mainRepo)
@@ -282,6 +284,18 @@ exit 91
         $applyClean.json.claude_import_current -eq $true
     ) $applyClean.raw
 
+    # 5c. -Apply -IncludeCloud safely invokes sync-cloud-fast.ps1 -Rules -Apply -Fallback -Json (never auto-approving)
+    $applyCloud = Run-Release @('-Apply', '-ExpectedRevision', $commitV3, '-IncludeCloud', '-SkipClipboard', '-RepoRoot', $pushClone, '-StateFile', (Join-Path $caseRoot 'state\cloud-state.json'))
+    $cloudSeen = if (Test-Path -LiteralPath $cloudLog) { Get-Content -LiteralPath $cloudLog -Raw } else { '' }
+    Assert-Check 'apply with -IncludeCloud invokes sync-cloud-fast safely without auto-approval' (
+        $applyCloud.returncode -eq 0 -and
+        $applyCloud.json.include_cloud -eq $true -and
+        $applyCloud.json.cloud.ok -eq $true -and
+        $applyCloud.json.cloud.mode -eq 'rules-apply' -and
+        ($cloudSeen -match 'sync-cloud-fast:Rules=True\|Apply=True\|Fallback=True\|Json=True') -and
+        ($cloudSeen -notmatch 'tracked helper invoked')
+    ) ($applyCloud.raw + ' | cloudLog=' + $cloudSeen)
+
     # 6. -Rollback preview test (valid commit & invalid commit)
     $rb = Run-Release @('-Rollback', $commitV2.Substring(0, 10), '-RepoRoot', $mainRepo)
     Assert-Check 'rollback preview resolves commit and never force-pushes main' (
@@ -295,11 +309,11 @@ exit 91
     $rbBad = Run-Release @('-Rollback', 'deadbeefcafe', '-RepoRoot', $mainRepo)
     Assert-Check 'rollback rejects nonexistent commit' ($rbBad.returncode -eq 2) $rbBad.raw
 
-    # 7. Local release has no embedded Cloud write or sign-and-dispatch path.
+    # 7. Local release has no embedded legacy Cloud write or auto-approval path.
     $relText = [IO.File]::ReadAllText($releaseScript, [Text.Encoding]::UTF8)
-    Assert-Check 'release-rules contains no embedded Cloud write or self-approval path' (
-        $relText -notmatch '(approve-cloud\.ps1|dispatch-cloud\.ps1|sync-cloud-rules\.ps1|Approve live deploy|Confirm live deploy|Get-Command ssh)'
-    ) 'local release still contains an embedded Cloud writer'
+    Assert-Check 'release-rules contains no embedded legacy Cloud write or auto-approval path' (
+        $relText -notmatch '(approve-cloud\.ps1|dispatch-cloud\.ps1|sync-cloud-rules\.ps1|Approve live deploy|Confirm live deploy|Get-Command ssh|-ApproveWords|--approve-words)'
+    ) 'local release still contains an embedded Cloud writer or auto-approval'
     [pscustomobject]@{
         Passed              = $passed
         Failed              = $failed.Count

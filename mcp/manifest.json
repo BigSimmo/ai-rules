@@ -324,7 +324,7 @@
       "cloud_endpoint": "https://mcp.cloudflare.com/mcp",
       "patient_data_boundary": "read-only prod verbs only (L1.9); pin cf 0.15.0 (Q259)",
       "credential_ref": "1Password: HermesSecrets/CLOUDFLARE_MCP_API_TOKEN (read-only minted at S2)",
-      "notes": "Resolve Antigravity static MCP vs plugin OAuth URL conflict at L1.2."
+      "notes": "Antigravity static MCP active; marketplace plugin disabled (L1.2 resolved)."
     },
     "edge-hub": {
       "t_ref": "L1.8",

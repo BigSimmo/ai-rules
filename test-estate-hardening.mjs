@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { browserGuardDecision } from './browser-secret-guard.mjs';
 import { checkObjectPatientData } from './patient-filter.mjs';
 import { guardFileDecision, protectDecision } from './protect-ward-flow.mjs';
-import { backupsWriteBlockReason, cliMailCalendarDecision, nonSupermemoryMcpDecision } from './shared-guard-adapter.mjs';
+import { openProdWindow, signApproval } from './hardstops.mjs';
+import { backupsWriteBlockReason, billingNameHit, cliMailCalendarDecision, mcpProductionOperation, nonSupermemoryMcpDecision } from './shared-guard-adapter.mjs';
 
 const NODE = process.execPath;
 const ADAPTER = fileURLToPath(new URL('./shared-guard-adapter.mjs', import.meta.url));
@@ -255,8 +256,11 @@ test('command-bearing MCP envelopes still receive MCP policy', () => {
     tool_name: 'mcp__cloudflare_cloudflare__execute',
     tool_input: { code: 'await env.KV.put("k", "v")' },
   });
+  // Josh, 10 Dec 2026: a Cloudflare write is a production write, so with no signed prod window it is denied instead of asking
+  // (the open-window case, which still asks, is covered in the 'prod window' test below).
   assert.equal(cf.status, 0, cf.stderr);
-  assert.equal(JSON.parse(cf.stdout).decision, 'ask');
+  assert.equal(JSON.parse(cf.stdout).decision, 'deny');
+  assert.match(cf.stdout, /prod\.mjs on`.*--for 24h/);
 });
 
 test('PowerShell backtick-escaped gmail send to WA Health is hard-denied and RSVP is allowed', () => {
@@ -448,4 +452,167 @@ test('paperclip writes: bare UMRN allowed, UMRN with a patient name denied, read
   assert.equal(decide(mcp('paperclip', 'list_issues', { query: 'Jane Citizen UMRN 1234567' }))?.decision, 'allow');
   // Other servers keep their own tiers: a bare UMRN on a Crosswalk write is still refused by store_send.
   assert.equal(decide(mcp('crosswalk', 'post', { text: 'UMRN 1234567' }))?.decision, 'deny');
+});
+
+// Josh, 10 Dec 2026 (batch 3): production writes through MCP tool servers respect the signed prod-open window; billing actions always ask.
+const PROD_KEY = 'synthetic-estate-prod-key-not-real';
+const PROD_TG = '999000111';
+function prodEnv(dir, scopes) {
+  const windowPath = join(dir, 'PROD_OPEN.json');
+  const env = {
+    SHARED_GUARD_PROD_OPEN_PATH: windowPath,
+    SHARED_GUARD_PROD_LOG_PATH: join(dir, 'prod-writes.jsonl'),
+    HERMES_APPROVAL_HMAC_KEY: PROD_KEY,
+    JOSH_TELEGRAM_ID: PROD_TG,
+  };
+  if (scopes) {
+    const approval = signApproval({
+      channel: 'telegram_josh', sender_id: PROD_TG, scope: 'prod_open', timestamp: new Date().toISOString(),
+      nonce: `n-${scopes.join('-')}`, prod_scopes: scopes, max_duration_ms: 5 * 60_000,
+    }, PROD_KEY);
+    const res = openProdWindow({ windowPath, durationMs: 5 * 60_000, scopes, approval, secretKey: PROD_KEY, joshTelegramId: PROD_TG, env: {} });
+    assert.equal(res.ok, true, JSON.stringify(res));
+  }
+  return env;
+}
+
+test('batch 3 MCP production classification: only production writes map to the window check', () => {
+  const mcp = (server, tool, args = {}) => ({ tool_name: `mcp__${server}__${tool}`, tool_input: args });
+  const op = (server, tool, args) => mcpProductionOperation(mcp(server, tool, args), 'call_mcp_tool');
+  assert.deepEqual(op('supabase', 'apply_migration', { project_id: 'p', query: 'create table t()' }), { action: 'db_migration', scope: 'supabase' });
+  assert.deepEqual(op('supabase_mcp', 'execute_sql', { project_id: 'p', query: 'delete from t' }), { action: 'prod_write', scope: 'supabase' });
+  assert.deepEqual(op('supabase', 'deploy_edge_function', { project_id: 'p' }), { action: 'prod_deploy', scope: 'supabase' });
+  assert.deepEqual(op('supabase', 'merge_branch', { branch_id: 'b' }), { action: 'prod_write', scope: 'supabase' });
+  for (const [tool, args] of [['execute_sql', { query: 'select 1' }], ['list_tables', {}], ['get_logs', {}], ['query_logs', {}], ['create_branch', {}], ['delete_branch', {}], ['reset_branch', {}], ['rebase_branch', {}], ['generate_typescript_types', {}]]) {
+    assert.equal(op('supabase', tool, args), null, `supabase ${tool}`);
+  }
+  assert.deepEqual(op('railway', 'redeploy', { environment: 'production' }), { action: 'prod_deploy', scope: 'railway' });
+  assert.deepEqual(op('railway_mcp', 'set-variables', { environmentId: 'abc' }), { action: 'prod_write', scope: 'railway' });
+  assert.deepEqual(op('railway', 'delete-service', { environment: 'staging' }), { action: 'prod_write', scope: 'railway' });
+  assert.equal(op('railway', 'redeploy', { environment: 'staging' }), null);
+  assert.equal(op('railway', 'get-logs', { environment: 'production' }), null);
+  assert.deepEqual(op('cloudflare_cloudflare', 'execute', { method: 'POST' }), { action: 'prod_write', scope: 'cloudflare' });
+  assert.equal(op('cloudflare_cloudflare', 'execute', { method: 'GET' }), null);
+  assert.deepEqual(op('cloudflare_developer_platform', 'd1_database_query', { sql: 'insert into t values (1)' }), { action: 'prod_write', scope: 'cloudflare' });
+  assert.equal(op('cloudflare_developer_platform', 'd1_database_query', { sql: 'select 1' }), null);
+  for (const tool of ['kv_namespace_create', 'kv_namespace_delete', 'kv_namespace_update', 'r2_bucket_create', 'r2_bucket_delete', 'hyperdrive_config_edit', 'hyperdrive_config_delete', 'd1_database_create', 'd1_database_delete']) {
+    assert.equal(op('cloudflare_developer_platform', tool, {})?.scope, 'cloudflare', tool);
+  }
+  for (const tool of ['d1_databases_list', 'kv_namespaces_list', 'workers_get_worker', 'r2_bucket_get', 'search_cloudflare_documentation']) {
+    assert.equal(op('cloudflare_developer_platform', tool, {}), null, tool);
+  }
+  // Unknown servers (including UUID-named ones) are never classified as production.
+  assert.equal(op('12005555-6729-45da-92ca-8f263eb3efc8', 'redeploy', {}), null);
+});
+
+test('batch 3 prod window: closed or unusable window denies MCP production writes, open in-scope window keeps the ask', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'estate-prod-'));
+  try {
+    const closed = prodEnv(dir);
+    const call = (tool, args, env) => runAdapter('antigravity', { tool_name: `mcp__${tool}`, tool_input: args }, env);
+    const supaWrite = ['supabase__execute_sql', { project_id: 'other', query: 'update t set a = 1' }];
+    // Window closed (no file): denied with the prod open hint.
+    let r = call(...supaWrite, closed);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).decision, 'deny');
+    assert.match(r.stdout, /prod\.mjs on`.*--for 24h/);
+    for (const [tool, args] of [
+      ['supabase__execute_sql', { project_id: 'other', query: 'update t set a = 1' }],
+      ['supabase__deploy_edge_function', { project_id: 'other', name: 'f', files: [] }],
+      ['supabase__merge_branch', { branch_id: 'b' }],
+      ['railway__redeploy', { environment: 'production', serviceId: 's' }],
+      ['railway__set-variables', { serviceId: 's' }],
+      ['cloudflare_developer_platform__d1_database_query', { database_id: 'd', sql: 'delete from t' }],
+      ['cloudflare_developer_platform__kv_namespace_create', { title: 'k' }],
+      ['cloudflare_developer_platform__r2_bucket_delete', { name: 'b' }],
+      ['cloudflare_cloudflare__execute', { method: 'POST', path: '/zones' }],
+    ]) {
+      r = call(tool, args, closed);
+      assert.equal(JSON.parse(r.stdout).decision, 'deny', `${tool}: ${r.stdout} ${r.stderr}`);
+      assert.match(r.stdout, /prod\.mjs on`.*--for 24h/, tool);
+    }
+    // Reads, read-only SQL, dev-branch operations, non-production Railway and unknown servers are not touched by the window.
+    for (const [tool, args, want] of [
+      ['supabase__list_tables', {}, 'allow'],
+      ['supabase__execute_sql', { project_id: 'other', query: 'select 1' }, 'allow'],
+      ['railway__get-logs', { environment: 'production' }, 'allow'],
+      ['railway__redeploy', { environment: 'staging', serviceId: 's' }, 'allow'],
+      ['cloudflare_cloudflare__execute', { method: 'GET', path: '/zones' }, 'allow'],
+      ['cloudflare_developer_platform__d1_database_query', { database_id: 'd', sql: 'select 1' }, 'allow'],
+      ['cloudflare_developer_platform__kv_namespaces_list', {}, 'allow'],
+      ['supabase__create_branch', { project_id: 'other', name: 'dev' }, 'ask'],
+      ['12005555-6729-45da-92ca-8f263eb3efc8__redeploy', {}, 'allow'],
+    ]) {
+      r = call(tool, args, closed);
+      if (want === 'allow') {
+        assert.equal(r.status, 0, `${tool}: ${r.stdout} ${r.stderr}`);
+        assert.equal(r.stdout.trim(), '', tool);
+      } else {
+        assert.equal(r.status, 0, `${tool}: ${r.stdout} ${r.stderr}`);
+        assert.equal(JSON.parse(r.stdout).decision, 'ask', tool);
+      }
+    }
+    // A corrupt window file fails closed too.
+    writeFileSync(closed.SHARED_GUARD_PROD_OPEN_PATH, '{not json');
+    r = call(...supaWrite, closed);
+    assert.equal(JSON.parse(r.stdout).decision, 'deny');
+    assert.match(r.stdout, /prod\.mjs on`.*--for 24h/);
+    rmSync(closed.SHARED_GUARD_PROD_OPEN_PATH, { force: true });
+
+    // Open, in-scope window: exactly the old behaviour (ask; headless hosts still refuse because nobody can be asked).
+    const openSupa = prodEnv(dir, ['supabase', 'cloudflare', 'railway']);
+    r = call(...supaWrite, openSupa);
+    assert.equal(r.status, 0, `${r.stdout} ${r.stderr}`);
+    assert.equal(JSON.parse(r.stdout).decision, 'ask');
+    r = call('cloudflare_developer_platform__kv_namespace_create', { title: 'k' }, openSupa);
+    assert.equal(JSON.parse(r.stdout).decision, 'ask');
+    r = call('railway__redeploy', { environment: 'production', serviceId: 's' }, openSupa);
+    assert.equal(JSON.parse(r.stdout).decision, 'ask');
+    assert.match(readFileSync(join(dir, 'prod-writes.jsonl'), 'utf8'), /mcp__supabase__execute_sql/);
+    // Out of scope: a railway-only window does not cover Supabase.
+    const railwayOnly = prodEnv(dir, ['railway']);
+    r = call(...supaWrite, railwayOnly);
+    assert.equal(JSON.parse(r.stdout).decision, 'deny');
+    assert.match(r.stdout, /prod\.mjs on`.*--for 24h/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('batch 3 billing and top-up MCP actions always ask (deny where nobody can ask), plain reads and credentials do not', () => {
+  const mcp = (server, tool, args = {}) => ({ tool_name: `mcp__${server}__${tool}`, tool_input: args });
+  const dec = (payload, canAsk = true) => nonSupermemoryMcpDecision(payload, 'call_mcp_tool', { canAsk });
+  for (const name of ['create_checkout_session', 'createCheckoutSession', 'add_credits', 'purchase_credits', 'top_up_balance', 'topup', 'upgrade_plan', 'change_subscription', 'update_subscription',
+    'add_payment_method', 'update_payment_method', 'pay_invoice', 'buy_domain', 'update_billing_address', 'create_billing_portal_session', 'make_payment', 'create_payment_intent', 'buy', 'subscribe']) {
+    assert.equal(billingNameHit(name), true, name);
+    for (const server of ['some-unknown-server', 'a1b2c3d4-0000-4000-8000-000000000000', 'notion', 'paperclip']) {
+      assert.equal(dec(mcp(server, name))?.decision, 'ask', `${server}.${name}`);
+      assert.equal(dec(mcp(server, name), false)?.decision, 'deny', `${server}.${name} headless`);
+    }
+  }
+  for (const name of ['list_invoices', 'get_invoice', 'get_billing_info', 'list_payment_methods', 'get_bucket_credentials', 'create_credential', 'rotate_credentials', 'list_credits', 'read_checkout',
+    'get-checkout-session', 'download_invoice', 'search_subscriptions', 'redeploy', 'create_checkpoint', 'upgrade-database-major-version', 'create_issue', 'send_message']) {
+    assert.equal(billingNameHit(name), false, name);
+    assert.equal(dec(mcp('some-unknown-server', name)), null, name);
+  }
+  // Composio slugs are judged too, on the inner slug.
+  assert.equal(dec(mcp('composio', 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'STRIPE_CREATE_CHECKOUT_SESSION', arguments: {} }] }))?.decision, 'ask');
+  assert.equal(dec(mcp('composio', 'COMPOSIO_EXECUTE_TOOL', { tool_slug: 'STRIPE_PAY_INVOICE' }), false)?.decision, 'deny');
+  assert.equal(dec(mcp('composio', 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'STRIPE_LIST_INVOICES', arguments: {} }] })), null);
+  // The unknown-server fallback is otherwise unchanged: a plain destructive-looking write on an unknown server stays open.
+  assert.equal(dec(mcp('12005555-6729-45da-92ca-8f263eb3efc8', 'redeploy'), false), null);
+  // An existing deny is never replaced by the billing ask.
+  assert.equal(dec(mcp('supabase_mcp', 'create_checkout_session', { project_id: 'zakzoemeedfepxcstsou' }))?.decision, 'deny');
+  // Supermemory is outside this check.
+  assert.equal(dec(mcp('supermemory', 'add_memory', { content: 'x' })), null);
+  // End to end: ask on an interactive host, block on a headless one.
+  let r = runAdapter('antigravity', mcp('stripe', 'create_checkout_session', { amount: 1 }));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout).decision, 'ask');
+  r = runAdapter('hermes', mcp('stripe', 'add_credits', { amount: 1 }), { HERMES_HEADLESS_NO_ASK: '1' });
+  assert.equal(r.status, 2, r.stdout);
+  assert.equal(JSON.parse(r.stdout).action, 'block');
+  r = runAdapter('antigravity', mcp('stripe', 'list_invoices'));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), '');
 });

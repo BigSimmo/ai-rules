@@ -10,7 +10,7 @@ import json
 import sys
 import subprocess
 from repository_rule_targets import REPOSITORIES, collect_targets, declared_repositories
-from sync_delivery import contract, marker as expected_marker
+from sync_delivery import compose_core_section, contract, marker as expected_marker
 
 root = Path(__file__).resolve().parent
 home = Path('C:/Users/joshs')
@@ -79,7 +79,7 @@ try:
     manifest = json.loads((root / 'adapter-manifest.json').read_text(encoding='utf-8'))
     optional_absent_roots = [Path(entry['path']) for entry in declared_repositories(manifest)
                              if not entry['required'] and not Path(entry['path']).exists()]
-    known = [root / n for n in ['global-rules.md', 'core.md', 'working-rules.md',
+    known = [root / n for n in ['global-rules.md', 'hard-lines.md', 'core.md', 'working-rules.md',
         'README.md', 'sync.sh', 'sync_delivery.py', 'sync-contract.json', 'test-sync-delivery.py', 'inspect-rule-context.py', 'archive/rule-crosswalk-2026-10-01.csv',
         'check-root-budget.py', 'codex-archive-trigger.mjs', 'test-codex-archive-trigger.mjs',
         'diagnose-agent-config.py', 'test-diagnose-agent-config.py', 'test-global-setup-boundaries.mjs',
@@ -194,6 +194,8 @@ try:
                               ('cloud', 'public/shared-context-and-memory.md')]:
         wanted, _ = between(master, ('<!-- BEGIN:global-rules-' + section + ' -->').encode(),
                              ('<!-- END:global-rules-' + section + ' -->').encode())
+        if section == 'core':
+            wanted = compose_core_section(wanted, lambda: read(root / 'hard-lines.md'))
         matches_sec = normal(read(root / filename)) == normal(wanted)
         if section in ('public', 'cloud'):
             matches_sec = matches_sec and pub_gen_ok
@@ -237,7 +239,7 @@ try:
         raise ValueError('Retirement metadata outside the exact approved local-file allowlist')
     result['retired_paths'] = [{'path': p, 'absent_from_old_path': not Path(p).exists()} for p in retired]
     # Review old-path references only in known active native/global instructions.
-    scan_paths = [root / 'global-rules.md', root / 'core.md', root / 'working-rules.md']
+    scan_paths = [root / 'global-rules.md', root / 'hard-lines.md', root / 'core.md', root / 'working-rules.md']
     scan_paths += [home / t for t, _, _ in blocks] + [home / '.gemini/config/GEMINI.md', home / '.gemini/config/rules/josh-protection-notes.md']
     bad = []
     for path in set(scan_paths):

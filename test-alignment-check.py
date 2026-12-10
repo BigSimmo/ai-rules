@@ -375,6 +375,17 @@ class Alignment(unittest.TestCase):
         self.assertEqual(set(fast_map), set(al.EXTERNAL) - {'plugin_pins'})
         self.assertIn('--fast', fast_map['doc_links'])
 
+    def test_rules_batch_skips_pr_count_ceiling_and_keeps_wait_check(self):
+        calls = []
+        def r(cmd):
+            calls.append(cmd)
+            return (0, '0 proposal(s) waiting for the next weekly batch')
+        res = al.rules_batch(r, NOW)
+        self.assertEqual(res['state'], 'green')
+        self.assertFalse(any('gh' in str(c) for c in calls))
+        stale = al.rules_batch(lambda c: (0, '1 proposal(s) waiting for Josh for 9 days'), NOW)
+        self.assertEqual(stale['state'], 'amber')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -307,6 +307,54 @@ test('Sensitive vital actions fail closed without signed Josh approval and pass 
   }
 });
 
+test('prod window `all` scope: any scope allowed, narrower approvals cannot open it, migrations still need their own OK', () => {
+  const dir = makeTmpDir();
+  try {
+    const windowPath = path.join(dir, 'PROD_OPEN.json');
+    const logPath = path.join(dir, 'prod-writes.jsonl');
+    const day = 24 * 3_600_000;
+    const opts = { estopPath: path.join(dir, 'ESTOP'), prodWindowPath: windowPath, prodLogPath: logPath, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW };
+    const mk = (nonce, scopes, ms = day) => signApproval({
+      channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'prod_open', timestamp: '2026-12-08T01:00:00Z', nonce, prod_scopes: scopes, max_duration_ms: ms,
+    }, SECRET);
+    const open = (approval, scopes, durationMs = day, wp = windowPath) => openProdWindow({ windowPath: wp, durationMs, scopes, approval, secretKey: SECRET, joshTelegramId: JOSH_TG, env: {}, now: BASE_NOW });
+
+    // An approval naming only railway cannot open `all` (or its `*` alias).
+    assert.equal(open(mk('a-1', ['railway']), ['all']).code, 'PROD_OPEN_APPROVAL_INVALID');
+    assert.equal(open(mk('a-2', ['railway']), ['*']).code, 'PROD_OPEN_APPROVAL_INVALID');
+    // More than 24h is refused even with a matching approval.
+    assert.equal(open(mk('a-3', ['all'], 2 * day), ['all'], day + 1).code, 'PROD_OPEN_INVALID_DURATION');
+
+    // An approval naming `all` opens `all` (via `*`): any non-empty scope is allowed.
+    const opened = open(mk('a-4', ['all']), ['*']);
+    assert.equal(opened.ok, true);
+    assert.deepEqual(opened.window.scopes, ['all']);
+    for (const scope of ['supabase', 'railway', 'cloudflare', 'some-new-service']) {
+      assert.equal(evaluateHardstops({ action: 'prod_write', scope, actor: 'codex' }, opts).allowed, true, scope);
+    }
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: '' }, opts).allowed, false);
+
+    // A migration inside the `all` window still needs its own signed approval.
+    const sha = '2'.repeat(64);
+    const mig = { action: 'db_migration', scope: 'supabase', migrationId: 'm-1', sqlSha256: sha, dbTarget: 'psychsift-prod' };
+    assert.equal(evaluateHardstops(mig, opts).code, 'MIGRATION_REQUIRES_EXPLICIT_OK');
+    const migOk = signApproval({ channel: 'telegram_josh', sender_id: JOSH_TG, scope: 'db_migration', timestamp: '2026-12-08T01:01:00Z', nonce: 'mig-all', migration_id: 'm-1', sql_sha256: sha, db_target: 'psychsift-prod' }, SECRET);
+    assert.equal(evaluateHardstops({ ...mig, migrationApproval: migOk }, opts).allowed, true);
+
+    // An expired `all` window refuses everything.
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, { ...opts, now: BASE_NOW + day + 1 }).code, 'PROD_WINDOW_EXPIRED');
+
+    // An `all` approval may open a narrower window; that window stays narrow.
+    const narrowPath = path.join(dir, 'NARROW.json');
+    assert.equal(open(mk('a-5', ['all']), ['railway'], day, narrowPath).ok, true);
+    const nopts = { ...opts, prodWindowPath: narrowPath };
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'railway' }, nopts).allowed, true);
+    assert.equal(evaluateHardstops({ action: 'prod_write', scope: 'supabase' }, nopts).code, 'PROD_WINDOW_OUT_OF_SCOPE');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('checkProdWriteWindow fails closed when audit log write fails', () => {
   const dir = makeTmpDir();
   try {

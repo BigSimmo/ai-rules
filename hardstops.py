@@ -900,7 +900,8 @@ def verify_approval(
     if requested_prod_scopes is not None:
         approved = set(_normalized_bound_scopes(record.get("prod_scopes")))
         wanted = _normalized_bound_scopes(requested_prod_scopes)
-        if not approved or not wanted or not all(sc in approved for sc in wanted):
+        # An approval that itself names `all` covers any narrower request; a narrower approval never covers `all`.
+        if not approved or not wanted or not ("all" in approved or all(sc in approved for sc in wanted)):
             return {"ok": False, "reason": "approval_prod_scope_mismatch"}
     if requested_duration_ms is not None:
         raw_max = record.get("max_duration_ms")
@@ -1311,7 +1312,8 @@ def open_prod_window(
         return {"ok": False, "code": "AGENT_PROD_OPEN_DENIED", "reason": f"BLOCKED: L1.15 agent cannot open prod window ({agent_marker})."}
     if not isinstance(duration_ms, (int, float)) or isinstance(duration_ms, bool) or duration_ms <= 0 or duration_ms > PROD_WINDOW_MAX_MS:
         return {"ok": False, "code": "PROD_OPEN_INVALID_DURATION", "reason": "BLOCKED: L1.15 duration must be > 0 and <= 24h."}
-    norm_scopes = sorted({str(s).strip().lower() for s in scopes if str(s).strip()})
+    # `*` is an alias for `all`; the signed approval must itself name `all` to open it.
+    norm_scopes = sorted({("all" if str(s).strip() == "*" else str(s).strip().lower()) for s in scopes if str(s).strip()})
     if not norm_scopes:
         return {"ok": False, "code": "PROD_OPEN_NO_SCOPE", "reason": "BLOCKED: L1.15 prod open requires at least one scope."}
     # The signed approval must name these exact targets and a duration at least this long.
@@ -1446,7 +1448,7 @@ def check_prod_write_window(
         return {"allowed": False, "code": "PROD_WINDOW_EXPIRED", "reason": "BLOCKED: L1.15 prod open window expired."}
     req_scope = str(scope or "").strip().lower()
     allowed_scopes = [str(s).lower() for s in (win.get("scopes") or [])]
-    if not req_scope or req_scope not in allowed_scopes:
+    if not req_scope or not ("all" in allowed_scopes or req_scope in allowed_scopes):
         return {"allowed": False, "code": "PROD_WINDOW_OUT_OF_SCOPE", "reason": f'BLOCKED: L1.15 scope "{req_scope}" outside active prod open window.'}
     if log_path:
         try:

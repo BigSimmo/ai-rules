@@ -132,10 +132,6 @@ if ($modeCount -gt 1) {
     exit 2
 }
 $mode = if ($Apply) { 'apply' } elseif (-not [string]::IsNullOrWhiteSpace($Rollback)) { 'rollback' } else { 'dry-run' }
-if ($IncludeCloud) {
-    [Console]::Error.WriteLine('Cloud rollout is unavailable through release-rules.ps1. Use the separate owner-approved Cloud controller route for the reviewed artifact and its retention decision. Run local release without -IncludeCloud.')
-    exit 2
-}
 if ($Apply -and $ExpectedRevision -notmatch '\A[0-9a-f]{40}\z') {
     [Console]::Error.WriteLine('-Apply requires -ExpectedRevision with the full approved commit SHA.')
     exit 2
@@ -246,6 +242,9 @@ if ($mode -eq 'dry-run') {
     if ($LedgerNotionPage) {
         $plannedSteps.Add("rule_ledger.py render --notion-page $LedgerNotionPage")
     }
+    if ($IncludeCloud) {
+        $plannedSteps.Add('sync-cloud-fast.ps1 -Rules -Apply -Fallback -Json (sensitive-content checks and staged approvals intact; never auto-approving)')
+    }
     if ($SkipClipboard) {
         $plannedSteps.Add('clipboard copy skipped (-SkipClipboard)')
     } else {
@@ -262,7 +261,7 @@ if ($mode -eq 'dry-run') {
         main_checkout_dirty   = ($dirtyFiles.Count -gt 0)
         dirty_file_count      = $dirtyFiles.Count
         clean_worktree_needed = $true
-        include_cloud         = $false
+        include_cloud         = [bool]$IncludeCloud
         update_notion         = if ($UpdateNotion) { $UpdateNotion } else { $null }
         ledger_notion_page    = if ($LedgerNotionPage) { $LedgerNotionPage } else { $null }
         skip_clipboard        = [bool]$SkipClipboard
@@ -448,6 +447,25 @@ try {
         $null
     }
 
+    $cloudResult = $null
+    if ($IncludeCloud) {
+        $cloudFastPs1 = Join-Path $tempWorktree 'sync-cloud-fast.ps1'
+        $cloudFastPy = Join-Path $tempWorktree 'sync_cloud_fast.py'
+        if (Test-Path -LiteralPath $cloudFastPs1 -PathType Leaf) {
+            $cloudExec = Invoke-CheckedCommand -Label 'sync_cloud_fast' -Exe 'powershell.exe' -CmdArgs @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $cloudFastPs1, '-Rules', '-Apply', '-Fallback', '-Json') -WorkDir $tempWorktree
+        } elseif (Test-Path -LiteralPath $cloudFastPy -PathType Leaf) {
+            $cloudExec = Invoke-CheckedCommand -Label 'sync_cloud_fast' -Exe $pythonExe -CmdArgs @('-B', $cloudFastPy, '--rules', '--apply', '--fallback', '--json') -WorkDir $tempWorktree
+        } else {
+            throw "Neither sync-cloud-fast.ps1 nor sync_cloud_fast.py found in $tempWorktree"
+        }
+        try {
+            $cloudResult = $cloudExec.output | ConvertFrom-Json
+        } catch {
+            $cloudResult = $cloudExec.output
+        }
+        $stepsRun.Add(@{ step = 'sync_cloud_fast'; status = 'ok' })
+    }
+
     $newState = [ordered]@{
         released_utc               = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
         origin_main_sha            = $originSha
@@ -456,7 +474,7 @@ try {
         chat_preferences_sha256    = $savedChatSha
         cursor_user_rules_sha256   = $savedCursorSha
         reviewed                   = $Reviewed
-        include_cloud              = $false
+        include_cloud              = [bool]$IncludeCloud
         clipboard_copied           = @($clipboardCopied)
         clipboard_pending          = @($clipboardPending)
     }
@@ -479,7 +497,8 @@ try {
         clipboard_copied         = @($clipboardCopied)
         clipboard_pending        = @($clipboardPending)
         next_clipboard_command   = $nextClipboardCommand
-        cloud                    = $null
+        include_cloud            = [bool]$IncludeCloud
+        cloud                    = $cloudResult
         steps                    = @($stepsRun)
         rollout_report           = $rolloutReport
     } | ConvertTo-Json -Depth 8
