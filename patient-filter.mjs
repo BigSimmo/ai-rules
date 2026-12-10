@@ -346,20 +346,83 @@ const PAPERCLIP_NAME_STOPLIST = new Set(
     .map((w) => w.toLowerCase()),
 );
 
+// Near-miss views for the Paperclip write tier (PR 278): filenames ("Citizen_Jane_A1234567.pdf"), letter-hyphen-letter
+// joins and zero-width characters hide a name from the word patterns. Each view keeps a map back to the original
+// offsets, so spans (and any redaction built on them) always point at the original text.
+const PAPERCLIP_ZERO_WIDTH_RE = /[​-‏‪-‮⁠﻿]/;
+function paperclipViews(text) {
+  const views = [{ text, map: null }];
+  const chars = [];
+  const map = [];
+  let changed = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (PAPERCLIP_ZERO_WIDTH_RE.test(ch)) {
+      changed = true;
+      continue;
+    }
+    if (ch === '_' || (ch === '-' && /[A-Za-z]/.test(text[i - 1] || '') && /[A-Za-z]/.test(text[i + 1] || ''))) {
+      chars.push(' ');
+      changed = true;
+    } else {
+      chars.push(ch);
+    }
+    map.push(i);
+  }
+  if (changed) views.push({ text: chars.join(''), map });
+  // Zero-width characters can also stand in for a space ("Jane\u200BCitizen"); this view keeps the original length.
+  if (/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/.test(text)) {
+    views.push({ text: text.replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, ' '), map: null });
+  }
+  return views;
+}
+function mapViewSpans(spans, map, originalLength) {
+  if (!map) return spans;
+  return spans.map(([s, e]) => [map[s] ?? originalLength, e > 0 ? (map[e - 1] ?? originalLength - 1) + 1 : 0]);
+}
+
+// Lower-case names after a mail or record label ("Fwd: Re: jane citizen", "From: jane citizen <...>").
+const PP_LOWER_WORD = "[a-z][a-z'’-]{1,24}";
+const PAPERCLIP_LOWER_LABEL_RE = new RegExp(
+  `\\b(?:${['Re', 'Fwd', 'Fw', 'From', 'To', 'Dear', 'Attn', 'Patient', 'Pt', 'Client', 'Name', 'Patient name', 'Surname'].map(ciPhrase).join('|')})\\s*[:#-]+[ \\t]*(${PP_LOWER_WORD}(?:[ \\t]+${PP_LOWER_WORD}){1,2})(?![A-Za-z])`,
+  'g',
+);
+function paperclipLowerLabelSpans(text) {
+  const spans = [];
+  PAPERCLIP_LOWER_LABEL_RE.lastIndex = 0;
+  let m;
+  while ((m = PAPERCLIP_LOWER_LABEL_RE.exec(text)) !== null) {
+    const words = m[1].split(/[ \t]+/);
+    // Only two leading words that are neither stoplisted nor identifier labels count as a name.
+    const lead = words.slice(0, 2);
+    if (lead.every((w) => !isPaperclipStopword(w) && !/^(?:u?mrn|urn|dob)$/i.test(w))) {
+      const start = m.index + m[0].length - m[1].length;
+      spans.push([start, start + m[1].length]);
+    }
+  }
+  return spans;
+}
+
+function isPaperclipStopword(word) {
+  const w = word.toLowerCase().replace(/['’]s?$/, '');
+  // Plurals of stoplisted words ("Drafts", "Reviews") are stoplisted too.
+  return PAPERCLIP_NAME_STOPLIST.has(w) || (w.length > 3 && w.endsWith('s') && PAPERCLIP_NAME_STOPLIST.has(w.slice(0, -1)));
+}
+
 function paperclipNameSpans(text) {
   const spans = [];
   for (const rx of PAPERCLIP_NAME_PATTERNS) spans.push(...findSpans(rx, text));
   for (const [start, end] of findSpans(PAPERCLIP_CAP_RUN_RE, text)) {
     // e. two or more capitalised words, not all stoplisted
     const words = text.slice(start, end).match(PAPERCLIP_WORD_RE) || [];
-    if (words.some((w) => !PAPERCLIP_NAME_STOPLIST.has(w.toLowerCase().replace(/['’]s?$/, '')))) {
+    if (words.some((w) => !isPaperclipStopword(w))) {
       spans.push([start, end]);
     }
   }
   for (const [start, end] of findSpans(PAPERCLIP_CAPS_RUN_RE, text)) {
     // f. two or more ALL-CAPS words, not all stoplisted
     const words = text.slice(start, end).match(PAPERCLIP_CAPS_WORD_RE) || [];
-    if (words.some((w) => !PAPERCLIP_NAME_STOPLIST.has(w.toLowerCase().replace(/['’]s?$/, '')))) {
+    if (words.some((w) => !isPaperclipStopword(w))) {
       spans.push([start, end]);
     }
   }
@@ -368,7 +431,8 @@ function paperclipNameSpans(text) {
 
 function normalizeTier(tier) {
   if (tier === 'read') return 'read';
-  if (tier === PAPERCLIP_WRITE_TIER) return PAPERCLIP_WRITE_TIER;
+  // 'paperclip' is an older alias for the same tier (PR 278); both mean the Paperclip write filter.
+  if (tier === PAPERCLIP_WRITE_TIER || tier === 'paperclip') return PAPERCLIP_WRITE_TIER;
   return 'store_send';
 }
 
@@ -393,20 +457,23 @@ function evaluateText(text, tier, spec) {
   if (normalizedTier === PAPERCLIP_WRITE_TIER) {
     // A bare identifier is allowed; an identifier with digits near a likely person name is not. This also covers
     // everything the read tier blocks, so it never allows what the read tier would refuse.
-    const umrnSpans = [
-      ...findSpans(c.umrnRe, text),
-      ...(c.labelledUmrnRe ? findSpans(c.labelledUmrnRe, text) : []),
-    ];
-    if (umrnSpans.length) {
-      const readNames = findSpans(c.patientNameRe, text);
-      const prox = [
-        ...findProximitySpans(umrnSpans, readNames, c.proximityChars),
-        ...findProximitySpans(umrnSpans, paperclipNameSpans(text), PAPERCLIP_PROXIMITY_CHARS),
+    const prox = [];
+    for (const view of paperclipViews(text)) {
+      const vt = view.text;
+      const umrnSpans = [
+        ...findSpans(c.umrnRe, vt),
+        ...(c.labelledUmrnRe ? findSpans(c.labelledUmrnRe, vt) : []),
       ];
-      if (prox.length) {
-        reasons.push(PAPERCLIP_REASON);
-        spans.push(...prox);
-      }
+      if (!umrnSpans.length) continue;
+      const readNames = findSpans(c.patientNameRe, vt);
+      prox.push(...mapViewSpans([
+        ...findProximitySpans(umrnSpans, readNames, c.proximityChars),
+        ...findProximitySpans(umrnSpans, [...paperclipNameSpans(vt), ...paperclipLowerLabelSpans(vt)], PAPERCLIP_PROXIMITY_CHARS),
+      ], view.map, text.length));
+    }
+    if (prox.length) {
+      reasons.push(PAPERCLIP_REASON);
+      spans.push(...prox);
     }
   }
 

@@ -1137,3 +1137,8 @@ test('Outlook draft classification is restricted to independently checked draft 
   assert.equal(evaluateHardstops({ ...req, toolName: 'outlook_reply' }, spoofedClassifier).code, 'WA_HEALTH_SEND_BLOCKED');
   assert.equal(evaluateHardstops({ action: 'rule_edit', source: 'web' }).allowed, false);
 });
+
+test('AGENT_ENV_MARKERS includes PAPERCLIP_WORKER_LEASE_ID', async () => {
+  const { AGENT_ENV_MARKERS } = await import('./hardstops.mjs');
+  assert.equal(AGENT_ENV_MARKERS.includes('PAPERCLIP_WORKER_LEASE_ID'), true);
+});

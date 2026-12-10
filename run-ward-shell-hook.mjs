@@ -177,8 +177,8 @@ async function main() {
         /(?:write|create|update|upsert|save|add|store|post|comment|upload|run|execute|push|append|insert|put|send|reply|forward|mutate|edit|patch|set)/i.test(mcpBase);
       if (isExternalStoreMcp && isMutatingMcpAction) {
         const { checkObjectPatientData } = await import("./patient-filter.mjs");
-        // Josh, 10 Dec 2026: Paperclip takes WA Health content; only UMRN/MRN with a name (read tier) is refused there.
-        const phiTier = mcpServer === "paperclip" ? "read" : "store_send";
+        // Josh, 10 Dec 2026: Paperclip uses the `paperclip_write` tier (a UMRN/MRN near a likely patient name); all others use `store_send`.
+        const phiTier = mcpServer === "paperclip" ? "paperclip_write" : "store_send";
         const phi = checkObjectPatientData(cmdInput, { tier: phiTier });
         if (phi.blocked && check({
           deny: `BLOCKED (Phase A4 patient filter): refused mutating ${mcpServer || toolName} call containing ${phiTier}-tier patient data (${phi.reasons.join(", ")}).`,

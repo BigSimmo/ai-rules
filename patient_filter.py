@@ -443,6 +443,72 @@ _PAPERCLIP_NAME_STOPLIST = frozenset(
 )
 
 
+def _is_paperclip_stopword(word: str) -> bool:
+    w = re.sub(r"['’]s?$", '', word.lower())
+    # Plurals of stoplisted words ("Drafts", "Reviews") are stoplisted too.
+    return w in _PAPERCLIP_NAME_STOPLIST or (len(w) > 3 and w.endswith('s') and w[:-1] in _PAPERCLIP_NAME_STOPLIST)
+
+
+# Near-miss views for the Paperclip write tier (PR 278): filenames ("Citizen_Jane_A1234567.pdf"), letter-hyphen-letter
+# joins and zero-width characters hide a name from the word patterns. Each view keeps a map back to the original
+# offsets, so spans (and any redaction built on them) always point at the original text. Mirrors paperclipViews().
+_PAPERCLIP_ZERO_WIDTH_RE = re.compile('[​-‏‪-‮⁠﻿]')
+
+
+def _paperclip_views(text: str) -> list[tuple[str, list[int] | None]]:
+    views: list[tuple[str, list[int] | None]] = [(text, None)]
+    chars: list[str] = []
+    index_map: list[int] = []
+    changed = False
+    for i, ch in enumerate(text):
+        if _PAPERCLIP_ZERO_WIDTH_RE.match(ch):
+            changed = True
+            continue
+        prev_ch = text[i - 1] if i > 0 else ''
+        next_ch = text[i + 1] if i + 1 < len(text) else ''
+        if ch == '_' or (ch == '-' and prev_ch.isascii() and prev_ch.isalpha() and next_ch.isascii() and next_ch.isalpha()):
+            chars.append(' ')
+            changed = True
+        else:
+            chars.append(ch)
+        index_map.append(i)
+    if changed:
+        views.append((''.join(chars), index_map))
+    # Zero-width characters can also stand in for a space ("Jane​Citizen"); this view keeps the original length.
+    if _PAPERCLIP_ZERO_WIDTH_RE.search(text):
+        views.append((_PAPERCLIP_ZERO_WIDTH_RE.sub(' ', text), None))
+    return views
+
+
+def _map_view_spans(spans: list[tuple[int, int]], index_map: list[int] | None, original_length: int) -> list[tuple[int, int]]:
+    if index_map is None:
+        return spans
+    out = []
+    for s_, e_ in spans:
+        start = index_map[s_] if s_ < len(index_map) else original_length
+        end = (index_map[e_ - 1] + 1) if 0 < e_ <= len(index_map) else (0 if e_ <= 0 else original_length)
+        out.append((start, end))
+    return out
+
+
+# Lower-case names after a mail or record label ("Fwd: Re: jane citizen", "From: jane citizen <...>").
+_PP_LOWER_WORD = r"[a-z][a-z'’-]{1,24}"
+_PAPERCLIP_LOWER_LABEL_RE = re.compile(
+    r'\b(?:' + '|'.join(_ci_phrase(l) for l in ('Re', 'Fwd', 'Fw', 'From', 'To', 'Dear', 'Attn', 'Patient', 'Pt', 'Client', 'Name', 'Patient name', 'Surname'))
+    + r')\s*[:#-]+[ \t]*(' + _PP_LOWER_WORD + r'(?:[ \t]+' + _PP_LOWER_WORD + r'){1,2})(?![A-Za-z])'
+)
+
+
+def _paperclip_lower_label_spans(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    for m in _PAPERCLIP_LOWER_LABEL_RE.finditer(text):
+        lead = re.split(r'[ \t]+', m.group(1))[:2]
+        # Only two leading words that are neither stoplisted nor identifier labels count as a name.
+        if all(not _is_paperclip_stopword(w) and not re.fullmatch(r'(?i)u?mrn|urn|dob', w) for w in lead):
+            spans.append((m.start(1), m.end(1)))
+    return spans
+
+
 def _paperclip_name_spans(text: str, patient_name_re: re.Pattern[str] | None) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     spans.extend(_find_spans(patient_name_re, text))  # a. whatever the read tier treats as a name
@@ -450,11 +516,11 @@ def _paperclip_name_spans(text: str, patient_name_re: re.Pattern[str] | None) ->
         spans.extend(_find_spans(rx, text))
     for m in _PAPERCLIP_CAP_RUN_RE.finditer(text):  # e. two or more capitalised words, not all stoplisted
         words = _PAPERCLIP_WORD_RE.findall(m.group(0))
-        if any(re.sub(r"['’]s?$", '', w.lower()) not in _PAPERCLIP_NAME_STOPLIST for w in words):
+        if any(not _is_paperclip_stopword(w) for w in words):
             spans.append((m.start(), m.end()))
     for m in _PAPERCLIP_CAPS_RUN_RE.finditer(text):  # f. two or more ALL-CAPS words, not all stoplisted
         words = _PAPERCLIP_CAPS_WORD_RE.findall(m.group(0))
-        if any(re.sub(r"['’]s?$", '', w.lower()) not in _PAPERCLIP_NAME_STOPLIST for w in words):
+        if any(not _is_paperclip_stopword(w) for w in words):
             spans.append((m.start(), m.end()))
     return spans
 
@@ -462,7 +528,8 @@ def _paperclip_name_spans(text: str, patient_name_re: re.Pattern[str] | None) ->
 def _normalize_tier(tier: str) -> str:
     if tier == 'read':
         return 'read'
-    if tier == PAPERCLIP_WRITE_TIER:
+    # 'paperclip' is an older alias for the same tier (PR 278); both mean the Paperclip write filter.
+    if tier in (PAPERCLIP_WRITE_TIER, 'paperclip'):
         return PAPERCLIP_WRITE_TIER
     return 'store_send'
 
@@ -487,15 +554,19 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
     if normalized_tier == PAPERCLIP_WRITE_TIER:
         # A bare identifier is allowed; an identifier with digits near a likely person name is not. This also covers
         # everything the read tier blocks, so it never allows what the read tier would refuse.
-        umrn_spans = _find_spans(c['umrn_re'], text) + _find_spans(c['labelled_umrn_re'], text)
-        if umrn_spans:
-            read_names = _find_spans(c['patient_name_re'], text)
-            prox = _find_proximity_spans(umrn_spans, read_names, c['proximity_chars'])
-            extra_names = _paperclip_name_spans(text, None)
-            prox += _find_proximity_spans(umrn_spans, extra_names, _PAPERCLIP_PROXIMITY_CHARS)
-            if prox:
-                reasons.append(_PAPERCLIP_REASON)
-                spans.extend(prox)
+        prox: list[tuple[int, int]] = []
+        for view_text, index_map in _paperclip_views(text):
+            umrn_spans = _find_spans(c['umrn_re'], view_text) + _find_spans(c['labelled_umrn_re'], view_text)
+            if not umrn_spans:
+                continue
+            read_names = _find_spans(c['patient_name_re'], view_text)
+            view_prox = _find_proximity_spans(umrn_spans, read_names, c['proximity_chars'])
+            extra_names = _paperclip_name_spans(view_text, None) + _paperclip_lower_label_spans(view_text)
+            view_prox += _find_proximity_spans(umrn_spans, extra_names, _PAPERCLIP_PROXIMITY_CHARS)
+            prox += _map_view_spans(view_prox, index_map, len(text))
+        if prox:
+            reasons.append(_PAPERCLIP_REASON)
+            spans.extend(prox)
 
     run_read = normalized_tier == 'read' or (normalized_tier == 'store_send' and c['inherits_read_tier'])
     if run_read:

@@ -2849,6 +2849,31 @@ def _composio_slug_names(inner_args: dict) -> list:
     return out
 
 
+_PAPERCLIP_SENSITIVE_TARGET_RE = re.compile(
+    r'^(?:paperclipapprovaldecision|paperclip_approval_decision)$',
+    re.I,
+)
+_PAPERCLIP_SENSITIVE_PATH_RE = re.compile(
+    r'(?:^|/)(?:board-api-keys|(?:api[-_]?)?(?:keys?|secrets?|tokens?)|board-claim|invites?|'
+    r'setup-secret|setup-token-login-sessions|trust-rules|user-secrets|rotate-secret)(?:/|\?|$)|'
+    r'/(?:approvals|cli-auth/challenges|join-requests|agents|secret-proposals)/[^/?]+/'
+    r'(?:approve|reject|request-revision|resubmit|claim-api-key)\b|'
+    r'/(?:agents|members)/[^/?]+/permissions\b|'
+    r'/tools/(?:policies|profiles|connections)(?:/|\?|$)',
+    re.I,
+)
+
+
+def _is_sensitive_paperclip_action(target: str, inner_args: dict) -> bool:
+    if _PAPERCLIP_SENSITIVE_TARGET_RE.match(target):
+        return True
+    # Check every route-bearing field: an empty or harmless `path` must not hide a sensitive `url`.
+    return any(
+        v is not None and _PAPERCLIP_SENSITIVE_PATH_RE.search(str(v))
+        for v in (inner_args.get('path'), inner_args.get('url'))
+    )
+
+
 def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, inner_args: dict, raw_mcp_tool_name: str = '') -> dict:
     decision = _classify_non_sm_mcp_base(server_name, mcp_tool_name, tool_name, inner_args)
     # Josh, 10 Dec 2026: the production-window and billing checks only ever add a deny or an ask; an existing deny is returned untouched.
@@ -2967,8 +2992,8 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                     'decision': 'deny',
                     'reason': f"Patient filter (Paperclip write): blocked a UMRN/MRN together with a patient name ({', '.join(phi['reasons'])}).",
                 }
-            # Secrets stay vital: minting or changing Paperclip keys, secrets or tokens still needs Josh.
-            if re.search(r'/(?:api[-_]?)?(?:keys?|secrets?|tokens?)(?:/|\?|$)', str(inner_args.get('path') or inner_args.get('url') or ''), re.I):
+            # Keys, secrets, tokens, permissions, invites and board approvals stay vital: they still need Josh.
+            if _is_sensitive_paperclip_action(target, inner_args):
                 return {'decision': 'ask'}
         return {'decision': 'allow'}
 

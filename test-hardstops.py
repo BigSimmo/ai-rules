@@ -1021,6 +1021,9 @@ class HardstopsTests(unittest.TestCase):
                 "PUSH_MAIN_BLOCKED",
             )
 
+    def test_paperclip_worker_lease_marker(self):
+        self.assertIn("PAPERCLIP_WORKER_LEASE_ID", hardstops.AGENT_ENV_MARKERS)
+
 
     def test_non_wa_draft_needs_trusted_classification(self):
         tool_input = {"id": "fixture-draft", "expected_sha256": "a" * 64}
