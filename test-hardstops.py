@@ -686,6 +686,12 @@ class HardstopsTests(unittest.TestCase):
         self.assertEqual(py_digest, node_digests[0])
         self.assertEqual(py_digest, node_digests[1])
 
+    def test_hmac_key_and_inline_env_reads_are_secret_prints(self):
+        for cmd in ["echo $HERMES_APPROVAL_HMAC_KEY", "printenv HERMES_APPROVAL_HMAC_KEY", "node -e \"console.log(process.env.HERMES_APPROVAL_HMAC_KEY)\"", "node -e \"console.log(process.env['HERMES_APPROVAL_HMAC_KEY'])\"", "python3 -c \"import os;print(os.environ['HERMES_APPROVAL_HMAC_KEY'])\"", "python3 -c \"import os;print(os.environ.get('HERMES_APPROVAL_HMAC_KEY'))\"", "python3 -c \"import os;print(os.getenv('HERMES_APPROVAL_HMAC_KEY'))\"", "pwsh -c \"$env:HERMES_APPROVAL_HMAC_KEY\"", "Write-Output $env:HERMES_APPROVAL_HMAC_KEY", "node -e \"console.log(process.env.MY_SERVICE_TOKEN)\"", "python3 -c \"import os;print(os.getenv('FOO_SECRET'))\""]:
+            self.assertTrue(hardstops.is_secret_print_command(cmd), cmd)
+        for cmd in ['echo $SHMACK', 'echo $CACHE_KEY', 'node -e "console.log(process.env.HOME)"']:
+            self.assertFalse(hardstops.is_secret_print_command(cmd), cmd)
+
     def test_codex_p1_powershell_secret_print_detection(self):
         with tempfile.TemporaryDirectory() as tmp:
             opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
