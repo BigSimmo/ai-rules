@@ -191,6 +191,26 @@
         "id": "caps_label_allowed_4",
         "text": "RPH ED UMRN 1234567 ASAP",
         "blocked": false
+      },
+      {
+        "id": "titlecase_surname_given_blocked_1",
+        "text": "Citizen, Jane UMRN 1234567",
+        "blocked": true
+      },
+      {
+        "id": "titlecase_surname_given_blocked_2",
+        "text": "MRN 123456 - Citizen, Jane",
+        "blocked": true
+      },
+      {
+        "id": "titlecase_stoplisted_comma_allowed",
+        "text": "Discharge Summary, Referral Letter for UMRN 1234567",
+        "blocked": false
+      },
+      {
+        "id": "titlecase_greeting_comma_allowed",
+        "text": "Thanks, Regards. UMRN 1234567",
+        "blocked": false
       }
     ],
     "object_cases": [

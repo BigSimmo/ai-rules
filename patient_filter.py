@@ -377,7 +377,9 @@ _PAPERCLIP_NAME_PATTERNS = [
         r'\b' + _PP_CAP_WORD + r'(?:\s*[,(]\s*|\s+)(?:' + _ci('DOB') + r'|D\.O\.B\.?)(?![A-Za-z])'
     ),
 ]
-_PAPERCLIP_CAP_RUN_RE = re.compile(_PP_WORD + r'(?:[ \t ]+' + _PP_WORD + r')+')
+_PAPERCLIP_CAP_RUN_RE = re.compile(
+    _PP_WORD + r'(?:(?:[ \t ]+|[ \t ]*,[ \t ]+)' + _PP_WORD + r')+'
+)
 _PAPERCLIP_WORD_RE = re.compile(_PP_WORD)
 # f. two or more consecutive ALL-CAPS words (hospital labels such as "JANE CITIZEN MRN 123456"); identifier words
 # (UMRN, MRN, URN, DOB) never belong to the run.

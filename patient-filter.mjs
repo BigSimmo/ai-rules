@@ -283,7 +283,10 @@ const PAPERCLIP_NAME_PATTERNS = [
   // d (DOB-adjacent). a capitalised word directly before DOB
   new RegExp(`\\b${PP_CAP_WORD}(?:\\s*[,(]\\s*|\\s+)(?:${ci('DOB')}|D\\.O\\.B\\.?)(?![A-Za-z])`, 'g'),
 ];
-const PAPERCLIP_CAP_RUN_RE = new RegExp(`${PP_WORD}(?:[ \\t\\u00a0]+${PP_WORD})+`, 'g');
+const PAPERCLIP_CAP_RUN_RE = new RegExp(
+  `${PP_WORD}(?:(?:[ \\t\\u00a0]+|[ \\t\\u00a0]*,[ \\t\\u00a0]+)${PP_WORD})+`,
+  'g',
+);
 const PAPERCLIP_WORD_RE = new RegExp(PP_WORD, 'g');
 // f. two or more consecutive ALL-CAPS words (hospital labels such as "JANE CITIZEN MRN 123456"); identifier words
 // (UMRN, MRN, URN, DOB) never belong to the run.
