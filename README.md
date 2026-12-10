@@ -138,6 +138,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File post-merge-cloud-sync.ps1 -A
 powershell -NoProfile -ExecutionPolicy Bypass -File post-merge-cloud-sync.ps1 -Check   # read-only verification
 ```
 
+Wrapper exit codes: `-Apply` exits 5 when delivery was accepted but the post-delivery snapshot is still pending (not a failure and not yet verified; re-run the emitted read-only `-Check -RequireSnapshotAfter <timestamp>` command with the original cutoff, and do not re-apply just to get evidence). Exit 1 is a failure, including approval-pending child results (`apply_rc` keeps the child exit code). `-Apply` needs separate authorization for that revision and target.
+
 ## What else is here
 
 - [`HOOKS.md`](HOOKS.md) lists each hook and background task, its owner, and how it handles failure.
