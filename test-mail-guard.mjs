@@ -55,3 +55,23 @@ test('WA Health and default-store hard lines are unchanged', () => {
   assert.equal(decide(hosted, { to: [allowedRecipient], body: 'fixture@health.wa.gov.au' }).hard, true);
   assert.equal(decide(local, { to: [allowedRecipient], body: address }).hard, true);
 });
+
+// Josh, 10 Dec 2026 (batch 2): moving mail to Trash / Deleted Items is allowed; permanent deletes still ask; WA Health send stays hard-blocked.
+test('trash moves are allowed while permanent deletes still ask', () => {
+  for (const tool of ['mcp__gmail__trash_message', 'mcp__gmail__trash_thread', 'mcp__outlook_local__outlook_move_to_trash', 'mcp__gmail__trash_email']) {
+    assert.equal(decide(tool, { id: '1' }), null, tool);
+  }
+  for (const tool of ['mcp__gmail__delete_message', 'mcp__gmail__batch_delete_messages', 'mcp__gmail__purge_mail', 'mcp__gmail__empty_trash']) {
+    const d = decide(tool, { id: '1' });
+    assert.ok(d && d.reasons.length, tool);
+    assert.match(d.message, /permanently deletes mail/, tool);
+  }
+  const composio = (slug) => decide('mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: slug, arguments: {} }] });
+  assert.equal(composio('GMAIL_MOVE_TO_TRASH'), null);
+  assert.equal(composio('GMAIL_TRASH_THREAD'), null);
+  assert.ok(composio('GMAIL_DELETE_MESSAGE'));
+  assert.ok(composio('GMAIL_BATCH_DELETE_MESSAGES'));
+  assert.ok(composio('OUTLOOK_EMPTY_DELETED_ITEMS'));
+  // WA Health SEND is unchanged and still hard-blocked.
+  assert.equal(decide(hosted, { to: ['someone@health.wa.gov.au'], body: 'x' }).hard, true);
+});

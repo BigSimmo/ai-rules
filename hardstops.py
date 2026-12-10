@@ -995,6 +995,106 @@ def check_estop(estop_path: pathlib.Path | str | None = None, now_ms: int | None
         return {"blocked": True, "reason": "BLOCKED: ESTOP unreadable or corrupt (fail-closed)"}
 
 
+# Josh, 10 Dec 2026: while ESTOP is active, clearly read-only checks (status, list, read file, git status/log/diff and the like) are
+# allowed. Anything that writes, deletes, sends, runs code, redirects output, or cannot be positively classified stays blocked
+# (fail-closed). Mirror of estopReadOnlyCall in hardstops.mjs.
+_ESTOP_RO_TOOL_RE = re.compile(r"^(?:Read|Glob|Grep|LS|NotebookRead|TodoRead|read_file|read_many_files|list_dir|list_directory|glob|grep_search|find_by_name|view_file|view_file_outline|search_file_content)$", re.I)
+_ESTOP_RO_MCP_RE = re.compile(r"^mcp__[^_].*__(?:get|list|status|describe|whoami)(?:[-_a-z0-9]*)$", re.I)
+_ESTOP_RO_MCP_UNSAFE_RE = re.compile(r"(?:secret|credential|password|token|key|send|delete|remove|write|create|update|exec|run|merge|deploy|push|drop|purge|reset|cancel|release|resume)", re.I)
+_ESTOP_RO_PROGRAMS = frozenset({"ls", "dir", "cat", "head", "tail", "pwd", "wc", "stat", "grep", "rg", "findstr", "select-string", "sls", "get-childitem", "gci", "get-content", "gc", "type", "test-path", "get-item", "gi", "tree", "du", "which", "where", "whoami", "get-date", "get-location", "hostname", "uname"})
+_ESTOP_RO_GIT = frozenset({"status", "log", "diff", "show", "rev-parse", "rev-list", "ls-files", "blame", "describe", "shortlog"})
+
+
+def estop_read_only_call(tool_name: str = "", command: str = "") -> bool:
+    tool = str(tool_name or "")
+    cmd = command if isinstance(command, str) else ""
+    if not cmd.strip():
+        if _ESTOP_RO_TOOL_RE.match(tool):
+            return True
+        return bool(_ESTOP_RO_MCP_RE.match(tool)) and not _ESTOP_RO_MCP_UNSAFE_RE.search("__".join(tool.split("__")[2:]))
+    if re.search(r"[<>`$(){}\r]", cmd) or len(cmd) > 2000:
+        return False
+    stmts = [x.strip() for x in re.split(r"&&|\|\||[;|&\n]", cmd) if x.strip()]
+    if not stmts:
+        return False
+    for stmt in stmts:
+        tokens = [re.sub(r"^([\"'])([\s\S]*)\1$", r"\2", t) for t in re.findall(r"\"[^\"]*\"|'[^']*'|\S+", stmt)]
+        if not tokens or re.match(r"^\w+=", tokens[0]):
+            return False
+        program = re.sub(r"\.(?:exe|cmd|bat|ps1)$", "", tokens[0].replace("\\", "/").split("/")[-1].lower())
+        low = [a.lower() for a in tokens[1:]]
+        if program in _ESTOP_RO_PROGRAMS:
+            if program in ("rg", "grep") and any(re.match(r"^--pre\b|^--pre-glob\b", a) for a in low):
+                return False
+            continue
+        if program == "find":
+            if any(re.match(r"^-(?:delete|exec|execdir|ok|okdir|fprint\w*|fls)$", a) for a in low):
+                return False
+            continue
+        if program == "git":
+            i = 0
+            while i < len(low) and low[i] == "--no-pager":
+                i += 1
+            if i < len(low) and low[i] in ("-c", "--git-dir", "--work-tree", "--exec-path"):
+                return False
+            if i < len(low) and low[i] == "-C":
+                i += 2
+            while i < len(low) and low[i] == "--no-pager":
+                i += 1
+            sub = low[i] if i < len(low) else ""
+            if any(re.match(r"^(?:--output|-o)(?:=|$)|^--ext-diff$|^--textconv$", a) for a in low):
+                return False
+            if sub in _ESTOP_RO_GIT:
+                continue
+            if sub == "branch" and all(a in ("-a", "-r", "-v", "-vv", "--list", "--show-current", "--all", "--remotes") for a in low[i + 1:]):
+                continue
+            if sub == "remote" and all(a == "-v" for a in low[i + 1:]):
+                continue
+            return False
+        if program == "hermes":
+            if re.match(r"^(?:status|gateway status|cron list|sessions list)$", " ".join(low)):
+                continue
+            return False
+        if program == "node":
+            script = next((a for a in low if not a.startswith("-")), None)
+            if script and re.search(r"(?:^|/)estop\.mjs$", script.replace("\\", "/")):
+                idx = low.index(script)
+                if len(low) == idx + 2 and low[idx + 1] == "status":
+                    continue
+            return False
+        return False
+    return True
+
+
+_ESTOP_CORRUPT_RE = re.compile(r"corrupt|unreadable|malformed|invalid_schema|integrity|could not be verified|tamper", re.I)
+
+
+def estop_corrupt_alert(reason: str, alert_path: pathlib.Path | str | None) -> bool:
+    """Best-effort alert for an unreadable or corrupt ESTOP state file: stderr plus a line in an alerts log beside the state (at most one per minute)."""
+    if not _ESTOP_CORRUPT_RE.search(str(reason or "")):
+        return False
+    try:
+        import sys
+        sys.stderr.write(f"GUARD-ALERT: ESTOP state file is unreadable or corrupt ({str(reason)[:160]}). Writes stay blocked; read-only checks are allowed. Josh needs to inspect it.\n")
+    except Exception:
+        pass
+    try:
+        if alert_path:
+            ap = pathlib.Path(alert_path)
+            recent = False
+            try:
+                recent = (time.time() - ap.stat().st_mtime) < 60
+            except OSError:
+                pass
+            if not recent:
+                ap.parent.mkdir(parents=True, exist_ok=True)
+                with ap.open("a", encoding="utf-8") as fh:
+                    fh.write(f"{datetime.now(timezone.utc).isoformat()} ESTOP state unreadable/corrupt: {str(reason)[:300]}\n")
+    except Exception:
+        pass
+    return True
+
+
 def check_taint(
     action: str,
     *,
@@ -1284,9 +1384,13 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             return {"allowed": False, "code": "MALFORMED_REQUEST", "reason": "BLOCKED: hardstops received malformed request (fail-closed)."}
         cfg = opts if isinstance(opts, dict) else {}
         now = cfg.get("now_ms", _now_ms())
-        estop = check_estop(cfg.get("estop_path") or default_estop_path(cfg.get("env")), now_ms=now)
+        estop_file = cfg.get("estop_path") or default_estop_path(cfg.get("env"))
+        estop = check_estop(estop_file, now_ms=now)
         if estop["blocked"]:
-            return {"allowed": False, "code": "ESTOP_ACTIVE", "reason": estop["reason"]}
+            # Josh, 10 Dec 2026: an unreadable or corrupt ESTOP file raises an alert/log entry; clearly read-only checks still run, writes stay blocked.
+            estop_corrupt_alert(estop["reason"], cfg.get("estop_alert_path") or pathlib.Path(estop_file).parent / "estop-alerts.log")
+            if request.get("action") or not estop_read_only_call(str(request.get("toolName") or request.get("tool_name") or ""), str(request.get("command") or "")):
+                return {"allowed": False, "code": "ESTOP_ACTIVE", "reason": estop["reason"]}
 
         command = str(request.get("command") or "")
         tool_name = str(request.get("toolName") or request.get("tool_name") or "")

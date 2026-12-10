@@ -1,6 +1,9 @@
 // Lane B, 22 Nov 2026: the Hermes gateway guard (decision 25). Run: node test-gateway-guard.mjs
 // Also checks the two hook hosts end to end: Claude (run-ward-shell-hook.mjs) and Codex (ward-boundary.mjs).
 import { gatewayDecision } from './gateway-guard.mjs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 let pid = '99999'; try { pid = readFileSync('C:/Users/joshs/AppData/Local/hermes/gateway.pid', 'utf8').match(/\d{2,}/)[0]; } catch {}
@@ -40,11 +43,35 @@ const cases = [
   ['ls', 'pass'],
 ];
 let bad = 0;
+// Josh, 10 Dec 2026: the existing cases run at a fixed Perth noon so the 02:00-04:00 restart window never changes them.
+const NOON_PERTH = new Date('2026-12-10T04:00:00Z');
 for (const [c, want] of cases) {
-  const got = gatewayDecision(sh(c)) ? 'stop' : 'pass';
+  const got = gatewayDecision(sh(c), { now: NOON_PERTH }) ? 'stop' : 'pass';
   if (got !== want) bad++;
   console.log(`${got === want ? 'PASS' : 'FAIL'} ${want.padEnd(4)} ${c}`);
 }
+// Josh, 10 Dec 2026: restart window 02:00-04:00 Australia/Perth (UTC+8), once per window, restart only.
+{
+  const dir = mkdtempSync(join(tmpdir(), 'gw-window-'));
+  process.env.GATEWAY_RESTART_WINDOW_FILE = join(dir, 'state.json');
+  const at = iso => ({ now: new Date(iso) });
+  const check = (label, got, want) => { if (got !== want) bad++; console.log(`${got === want ? 'PASS' : 'FAIL'} window: ${label} -> ${got} (want ${want})`); };
+  const R = 'hermes gateway restart';
+  check('outside window (01:59 Perth) refused', gatewayDecision(sh(R), at('2026-12-09T17:59:00Z')) ? 'stop' : 'pass', 'stop');
+  check('outside window (04:00 Perth) refused', gatewayDecision(sh(R), at('2026-12-09T20:00:00Z')) ? 'stop' : 'pass', 'stop');
+  check('stop inside window still refused', gatewayDecision(sh('hermes gateway stop'), at('2026-12-09T18:30:00Z')) ? 'stop' : 'pass', 'stop');
+  check('kill inside window still refused', gatewayDecision(sh('Stop-Process -Name hermes -Force'), at('2026-12-09T18:30:00Z')) ? 'stop' : 'pass', 'stop');
+  check('restart inside window (02:30 Perth) allowed', gatewayDecision(sh(R), at('2026-12-09T18:30:00Z')) ? 'stop' : 'pass', 'pass');
+  check('same command again (other grammar) still allowed', gatewayDecision(sh(R), at('2026-12-09T18:31:00Z')) ? 'stop' : 'pass', 'pass');
+  check('second restart in same window refused', gatewayDecision(sh('hermes --profile default gateway restart'), at('2026-12-09T19:00:00Z')) ? 'stop' : 'pass', 'stop');
+  check('next night window allowed again', gatewayDecision(sh(R), at('2026-12-10T18:30:00Z')) ? 'stop' : 'pass', 'pass');
+  writeFileSync(join(dir, 'blocker'), 'x');
+  process.env.GATEWAY_RESTART_WINDOW_FILE = join(dir, 'blocker', 'state.json');
+  check('unwritable state stays refused', gatewayDecision(sh(R), at('2027-01-10T18:30:00Z')) ? 'stop' : 'pass', 'stop');
+  rmSync(dir, { recursive: true, force: true });
+}
+// Tests never spend the real 02:00-04:00 Perth gateway restart window (see gateway-guard.mjs).
+process.env.GATEWAY_RESTART_WINDOW = 'off';
 const hosts = [
   ['claude', ['C:/Users/joshs/ai-rules/run-ward-shell-hook.mjs', 'guard', 'claude'], 'deny'],
   ['codex', ['C:/Users/joshs/.codex/hooks/ward-boundary.mjs'], 'deny'],

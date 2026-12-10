@@ -8,7 +8,9 @@ Security & reliability invariants:
 - PreToolUse fails closed (decision="deny", exit 2) on malformed JSON, non-object
   payloads, or unhandled exceptions.
 - When HERMES_HEADLESS_NO_ASK == "1", any PreToolUse "ask" decision is downgraded
-  to "deny" with exit code 2 and a clear headless-mode explanation.
+  to "deny" with exit code 2 and a clear headless-mode explanation. Josh, 10 Dec 2026:
+  an ask tagged {"vital": False} (a non-vital ask, e.g. a Hermes agent message) is instead
+  allowed with a GUARD-ALERT line on stderr.
 - SessionStart, PreInvocation, UserPromptSubmit, PostToolUse, and Stop fail open
   cleanly (exit 0), with fast stat/no-op skips on empty or non-write states.
 """
@@ -158,11 +160,14 @@ _DEFAULT_SENSITIVE_ORIGINS = (
     'medicare.gov.au',
     'servicesaustralia.gov.au',
     'ahpra.gov.au',
+    # Josh, 10 Dec 2026: the loose 'bank' / 'banking' label and the bankof / onlinebank / netbank prefixes are replaced by exact hosts.
+    'bankofamerica.com',
+    'netbank.com.au',
 )
 _DEFAULT_SENSITIVE_HOST_LABELS = frozenset({
-    '1password', 'bank', 'banking', 'commbank', 'westpac', 'bankwest', 'bendigobank', 'ubank',
+    '1password', 'commbank', 'westpac', 'bankwest', 'bendigobank', 'ubank',
 })
-_DEFAULT_SENSITIVE_HOST_LABEL_PREFIXES = ('bankof', 'onlinebank', 'netbank')
+_DEFAULT_SENSITIVE_HOST_LABEL_PREFIXES: tuple[str, ...] = ()
 
 _SENSITIVE_ORIGINS_CACHE: tuple[tuple[str, ...], frozenset[str], tuple[str, ...]] | None = None
 
@@ -1931,9 +1936,10 @@ _MAIL_NAME_SEND_RE = re.compile(
     r'respond_to_event|send_mail|forward_mail)',
     re.I,
 )
+# Josh, 10 Dec 2026: moving mail to Trash / Deleted Items is allowed; permanent deletes, purges and emptying the trash still ask.
 _MAIL_NAME_DELETE_RE = re.compile(
-    r'(batch_?delete|delete|trash|purge|empty)_?(?:e?mails?|messages?|threads?|folder|mailbox)?$|'
-    r'(delete|trash)_(?:e?mail|message|thread)',
+    r'(batch_?delete|delete|purge|empty)_?(?:e?mails?|messages?|threads?|folder|mailbox)?$|'
+    r'delete_(?:e?mail|message|thread)|empty_?(?:trash|deleted)',
     re.I,
 )
 _MAIL_NAME_EVENT_RE = re.compile(r'(create|update)[-_]?events?$', re.I)
@@ -1995,6 +2001,24 @@ _RAILWAY_WRITE_TOOLS = frozenset({
     'deploy-template', 'reset-bucket-credentials', 'connect-service-source',
     'test-webhook', 'railway-agent', 'discard-staged-changes',
 })
+
+
+# Josh, 10 Dec 2026: mirrors railwayWriteIsNonProduction in shared-guard-adapter.mjs.
+_RAILWAY_ALWAYS_ASK_RE = re.compile(r'(?:delete|destroy|drop|remove|uninstall|restore|revert|upgrade|reset|volume|database|backup|bucket|credential|password|secret)', re.I)
+
+
+def _railway_write_is_non_production(target: str, inner_args: dict) -> bool:
+    if _RAILWAY_ALWAYS_ASK_RE.search(target):
+        return False
+    named = None
+    for k in ('environment', 'environmentName', 'environment_name', 'env'):
+        v = inner_args.get(k) if isinstance(inner_args, dict) else None
+        if isinstance(v, str) and v.strip():
+            named = v
+            break
+    if not named:
+        return False
+    return not re.search(r'(?:prod|live|main|master|release)', named, re.I)
 
 
 def _walk_kv(value: object):
@@ -2166,6 +2190,63 @@ def _is_readonly_gcloud(inner_args: dict) -> bool:
     return False
 
 
+# Josh, 10 Dec 2026: mirrors isNoCostGcloudChange in shared-guard-adapter.mjs.
+_GCLOUD_NOCOST_NEVER = frozenset({'secrets', 'secretmanager', 'kms', 'iam', 'organizations', 'billing', 'auth', 'components', 'ssh', 'scp', 'docker', 'infra-manager'})
+_GCLOUD_LABEL_FLAGS = frozenset({'--update-labels', '--remove-labels', '--clear-labels'})
+_GCLOUD_NOCOST_SAFE_FLAGS = frozenset({'--project', '--format', '--region', '--zone', '--location', '--quiet', '-q', '--verbosity', '--configuration'})
+_GCLOUD_CONFIG_KEYS = frozenset({'project', 'compute/region', 'compute/zone', 'core/project', 'core/verbosity', 'run/region'})
+_GCLOUD_FREE_READ_APIS = frozenset({'cloudresourcemanager.googleapis.com', 'serviceusage.googleapis.com', 'cloudasset.googleapis.com', 'logging.googleapis.com', 'monitoring.googleapis.com'})
+
+
+def _is_nocost_gcloud_change(inner_args: dict) -> bool:
+    import shlex
+    raw_args = inner_args.get('args')
+    if isinstance(raw_args, list) and raw_args and all(isinstance(a, str) for a in raw_args):
+        tokens = [a.strip() for a in raw_args if a.strip()]
+    elif isinstance(inner_args.get('command'), str) and inner_args['command'].strip():
+        try:
+            tokens = shlex.split(inner_args['command'].strip())
+        except Exception:
+            return False
+    else:
+        return False
+    if tokens and tokens[0].lower() == 'gcloud':
+        tokens = tokens[1:]
+    if not tokens:
+        return False
+    positionals: list[str] = []
+    flags: list[str] = []
+    skip_next = False
+    for tok in tokens:
+        if _GCLOUD_SHELL_META_RE.search(tok):
+            return False
+        low = tok.lower()
+        if skip_next:
+            skip_next = False
+            continue
+        if low.startswith('-'):
+            flag_name = low.split('=', 1)[0]
+            if 'impersonate' in flag_name or 'credential' in flag_name or 'token' in flag_name:
+                return False
+            flags.append(flag_name)
+            if '=' not in low and (flag_name in _GCLOUD_VALUE_FLAGS or flag_name in _GCLOUD_LABEL_FLAGS):
+                skip_next = True
+            continue
+        positionals.append(low)
+    if not positionals or any(p in _GCLOUD_NOCOST_NEVER for p in positionals):
+        return False
+    if positionals[:2] == ['config', 'set']:
+        return len(positionals) == 4 and positionals[2] in _GCLOUD_CONFIG_KEYS and all(f in _GCLOUD_NOCOST_SAFE_FLAGS for f in flags)
+    if positionals[:2] == ['services', 'enable']:
+        apis = positionals[2:]
+        return bool(apis) and all(a in _GCLOUD_FREE_READ_APIS for a in apis) and all(f in _GCLOUD_NOCOST_SAFE_FLAGS for f in flags)
+    label_verb = 'add-labels' in positionals or 'remove-labels' in positionals
+    label_update = 'update' in positionals and any(f in _GCLOUD_LABEL_FLAGS for f in flags)
+    if label_verb or label_update:
+        return all(f in _GCLOUD_NOCOST_SAFE_FLAGS or f in _GCLOUD_LABEL_FLAGS or (label_verb and f == '--labels') for f in flags)
+    return False
+
+
 _URL_OR_DOMAIN_RE = re.compile(
     r'(?:https?://|wss?://)([^\s/"\'`<>:?#]+)|(?<![@\w.-])((?:xn--[a-z0-9-]+|[a-z0-9\u0080-\uffff](?:[a-z0-9\u0080-\uffff-]{0,61}[a-z0-9\u0080-\uffff])?\.)+(?:com\.au|gov\.au|org\.au|net\.au|com|org|net|ca|eu|au))\b',
     re.IGNORECASE,
@@ -2276,6 +2357,42 @@ def _is_github_option_1a_gated_path(file_path: object) -> bool:
     if not norm:
         return True
     return any(rx.search(norm) for rx in _OPTION_1A_OWNER_GATE_PATTERNS)
+
+
+# Josh, 10 Dec 2026: mirrors githubMergeRepoIsNonDeploying in shared-guard-adapter.mjs.
+_MERGE_ASK_REPO_RE = re.compile(
+    r'(?:psychsift|ward[-_ ]?flow|ai[-_]?rules|database|(?:^|[-_.])db(?:$|[-_.])|supabase|prod|migrat|deploy|railway|infra|hardstop|guard|hook)',
+    re.I,
+)
+
+
+def _github_merge_repo_is_non_deploying(inner_args: dict) -> bool:
+    owner = str(inner_args.get('owner') or '').strip()
+    repo = str(inner_args.get('repo') or '').strip()
+    if '/' in repo and not owner:
+        owner, _, repo = repo.partition('/')
+    if not owner or not repo or not re.fullmatch(r'[A-Za-z0-9_.-]+', owner) or not re.fullmatch(r'[A-Za-z0-9_.-]+', repo):
+        return False
+    return not _MERGE_ASK_REPO_RE.search(repo)
+
+
+_HERMES_RECIPIENT_KEYS = ('to', 'recipient', 'recipients', 'recipient_id', 'agent', 'agent_id', 'target', 'chat_id', 'channel')
+
+
+def _hermes_recipients_are_own_agents(inner_args: dict) -> bool:
+    own = {v.strip().lower() for v in str(os.environ.get('HERMES_OWN_AGENT_IDS') or '').split(',') if v.strip()}
+    if not own or not isinstance(inner_args, dict):
+        return False
+    recipients = []
+    for key in _HERMES_RECIPIENT_KEYS:
+        v = inner_args.get(key)
+        if v is None or v == '':
+            continue
+        for item in (v if isinstance(v, list) else [v]):
+            if not isinstance(item, (str, int)):
+                return False
+            recipients.append(str(item).strip().lower())
+    return bool(recipients) and all(r in own for r in recipients)
 
 
 def _verify_github_pr_option_1a(inner_args: dict) -> tuple[bool, str]:
@@ -2453,13 +2570,16 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
         return {'decision': 'ask'}
 
     if server == 'gcloud-mcp' and target == 'run_gcloud_command':
-        if _is_readonly_gcloud(inner_args):
+        if _is_readonly_gcloud(inner_args) or _is_nocost_gcloud_change(inner_args):
             return {'decision': 'allow'}
         return {'decision': 'ask'}
 
     if server == 'railway_mcp' and (
         target in _RAILWAY_WRITE_TOOLS or target.startswith(('create-', 'delete-', 'update-', 'rename-'))
     ):
+        # Josh, 10 Dec 2026: an explicitly named non-production environment no longer asks (deletes, volumes, databases and credentials always do).
+        if _railway_write_is_non_production(target, inner_args):
+            return {'decision': 'allow'}
         return {'decision': 'ask'}
 
     if server == 'crosswalk' or 'crosswalk' in server:
@@ -2583,6 +2703,9 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
         if target in ('delete_repository', 'delete_file'):
             return {'decision': 'ask'}
         if target == 'merge_pull_request':
+            # Josh, 10 Dec 2026: a named non-deploying repo merges without a prompt.
+            if _github_merge_repo_is_non_deploying(inner_args):
+                return {'decision': 'allow'}
             ok, reason = _verify_github_pr_option_1a(inner_args)
             if ok:
                 return {'decision': 'allow'}
@@ -2615,7 +2738,10 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
             return {'decision': 'ask'}
 
     if server == 'hermes' and target == 'messages_send':
-        return {'decision': 'ask'}
+        # Josh, 10 Dec 2026: mirrors hermesRecipientsAreOwnAgents in shared-guard-adapter.mjs (HERMES_OWN_AGENT_IDS).
+        if _hermes_recipients_are_own_agents(inner_args):
+            return {'decision': 'allow'}
+        return {'decision': 'ask', 'vital': False}
 
     if server == 'figma_figma' and (
         target in ('use_figma', 'create_new_file', 'send_code_to_figma')
@@ -2716,6 +2842,14 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
 
 def _finalize_pre_tool_decision(res: dict) -> tuple[dict, int]:
     if os.environ.get('HERMES_HEADLESS_NO_ASK') == '1':
+        if res.get('decision') == 'ask' and res.get('vital') is False:
+            # Josh, 10 Dec 2026: a NON-vital ask in headless mode is allowed and logged (vital asks below still deny).
+            orig_reason = str(res.get('reason') or 'non-vital confirmation').strip()
+            try:
+                sys.stderr.write(f'GUARD-ALERT (non-vital headless allow): {orig_reason}\n')
+            except Exception:
+                pass
+            return {'decision': 'allow'}, 0
         if res.get('decision') == 'ask':
             orig_reason = str(res.get('reason') or 'Interactive confirmation required.').strip()
             return {
@@ -2724,6 +2858,8 @@ def _finalize_pre_tool_decision(res: dict) -> tuple[dict, int]:
             }, 2
         if res.get('decision') == 'deny':
             return res, 2
+    if isinstance(res, dict) and 'vital' in res:
+        res = {k: v for k, v in res.items() if k != 'vital'}
     return res, 0
 
 

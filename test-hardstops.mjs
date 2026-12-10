@@ -71,9 +71,20 @@ test('Vital fence blocks push to main, force-push, protected delete, secret prin
       toolInput: { mailbox: 'wa_health', to: 'doc@health.wa.gov.au', body: 'draft' },
     }, opts).allowed, true);
 
-    // ESTOP active blocks even benign commands
+    // ESTOP active blocks writes and anything not clearly read-only.
+    // Josh, 10 Dec 2026: clearly read-only checks (git status, ls, read file) still run while ESTOP is active.
     writeFileSync(opts.estopPath, JSON.stringify({ active: true, reason: 'drill' }), 'utf8');
-    assert.equal(evaluateHardstops({ command: 'git status' }, opts).code, 'ESTOP_ACTIVE');
+    assert.equal(evaluateHardstops({ command: 'git commit -m drill' }, opts).code, 'ESTOP_ACTIVE');
+    assert.equal(evaluateHardstops({ command: 'touch out.txt' }, opts).code, 'ESTOP_ACTIVE');
+    assert.equal(evaluateHardstops({ command: 'git status' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ command: 'git log --oneline | head -5' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ command: 'git diff' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ command: 'ls -la' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ toolName: 'Read', command: '' }, opts).allowed, true);
+    for (const c of ['git status > out.txt', 'cat a > b', 'ls; rm x', 'git push', 'git diff --output=x', 'find . -delete', 'echo $(touch x)', 'rg --pre ./x foo', 'git checkout main', 'node -e "1"']) {
+      assert.equal(evaluateHardstops({ command: c }, opts).code, 'ESTOP_ACTIVE', c);
+    }
+    assert.equal(evaluateHardstops({ command: 'git status', action: 'prod_write' }, opts).code, 'ESTOP_ACTIVE');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -441,12 +452,18 @@ test('Codex P1 (PR #226): ESTOP v2 validates schema and integrity digest before 
     const tampered = checkEstop({ estopPath, now: BASE_NOW });
     assert.equal(tampered.blocked, true);
     assert.match(tampered.reason, /integrity_mismatch/i);
-    assert.equal(evaluateHardstops({ command: 'git status' }, { estopPath, now: BASE_NOW }).code, 'ESTOP_ACTIVE');
+    // Josh, 10 Dec 2026: a corrupt ESTOP still blocks writes (fail-closed), lets read-only checks run, and logs an alert.
+    assert.equal(evaluateHardstops({ command: 'touch out.txt' }, { estopPath, now: BASE_NOW }).code, 'ESTOP_ACTIVE');
+    assert.equal(evaluateHardstops({ command: 'git status' }, { estopPath, now: BASE_NOW }).allowed, true);
+    assert.match(readFileSync(path.join(dir, 'estop-alerts.log'), 'utf8'), /ESTOP state unreadable\/corrupt/);
 
     // Corrupt partial JSON fixture MUST fail closed.
     writeFileSync(estopPath, readFileSync(path.join(fixtureDir, 'corrupt-estop.raw'), 'utf8'), 'utf8');
     assert.equal(checkEstop({ estopPath, now: BASE_NOW }).blocked, true);
-    assert.equal(evaluateHardstops({ command: 'git status' }, { estopPath, now: BASE_NOW }).code, 'ESTOP_ACTIVE');
+    // Josh, 10 Dec 2026: a corrupt ESTOP still blocks writes (fail-closed), lets read-only checks run, and logs an alert.
+    assert.equal(evaluateHardstops({ command: 'touch out.txt' }, { estopPath, now: BASE_NOW }).code, 'ESTOP_ACTIVE');
+    assert.equal(evaluateHardstops({ command: 'git status' }, { estopPath, now: BASE_NOW }).allowed, true);
+    assert.match(readFileSync(path.join(dir, 'estop-alerts.log'), 'utf8'), /ESTOP state unreadable\/corrupt/);
 
     // Invalid schema variants claiming active=false or expired MUST fail closed.
     const baseV2 = {

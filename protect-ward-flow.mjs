@@ -20,7 +20,7 @@
 // The session folder only resolves relative paths; it is never a reason to block on its own.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -983,7 +983,16 @@ export function estopDecision(rawOrPayload, opts = {}) {
     actionClass: opts.actionClass ?? risk.actionClass,
     isUnattended: opts.isUnattended ?? risk.isUnattended,
   });
-  if (activeDeny) return activeDeny;
+  if (activeDeny) {
+    // Josh, 10 Dec 2026: an unreadable or corrupt ESTOP state raises an alert/log entry; clearly read-only checks still run, writes stay blocked.
+    estopCorruptAlert(activeDeny, opts.estopAlertPath ?? path.join(path.dirname(estopStateCandidates({ estopPath: opts.estopPath }).target), 'estop-alerts.log'));
+    let toolNameForRisk = '';
+    try {
+      const pl = typeof rawOrPayload === 'string' ? JSON.parse(rawOrPayload) : rawOrPayload;
+      toolNameForRisk = String(pl?.tool_name ?? pl?.toolName ?? pl?.toolCall?.name ?? '');
+    } catch {}
+    if (!estopReadOnlyCall({ toolName: toolNameForRisk, command: commandFromPayload(rawOrPayload).command })) return activeDeny;
+  }
   const estopTarget = estopFileWriteTarget(rawOrPayload);
   if (estopTarget) {
     return `BLOCKED: agents cannot self-release or overwrite ESTOP/state files (${estopTarget}). Only Josh may release an active hold or kill switch.`;
@@ -1005,6 +1014,83 @@ export function estopDecision(rawOrPayload, opts = {}) {
     }
   }
   return null;
+}
+
+// Josh, 10 Dec 2026: while ESTOP is active, clearly read-only checks (status, list, read file, git status/log/diff and the like) are
+// allowed so Josh and the agent can still inspect the estate. Anything that writes, deletes, sends, runs code, redirects output, or that
+// this check cannot positively classify as read-only stays blocked (fail-closed). Mirrored in protect-ward-flow.mjs and hardstops.py.
+const ESTOP_RO_TOOL_RE = /^(?:Read|Glob|Grep|LS|NotebookRead|TodoRead|read_file|read_many_files|list_dir|list_directory|glob|grep_search|find_by_name|view_file|view_file_outline|search_file_content)$/i;
+const ESTOP_RO_MCP_RE = /^mcp__[^_].*__(?:get|list|status|describe|whoami)(?:[-_a-z0-9]*)$/i;
+const ESTOP_RO_MCP_UNSAFE_RE = /(?:secret|credential|password|token|key|send|delete|remove|write|create|update|exec|run|merge|deploy|push|drop|purge|reset|cancel|release|resume)/i;
+const ESTOP_RO_PROGRAMS = new Set(['ls', 'dir', 'cat', 'head', 'tail', 'pwd', 'wc', 'stat', 'grep', 'rg', 'findstr', 'select-string', 'sls', 'get-childitem', 'gci', 'get-content', 'gc', 'type', 'test-path', 'get-item', 'gi', 'tree', 'du', 'which', 'where', 'whoami', 'get-date', 'get-location', 'hostname', 'uname']);
+const ESTOP_RO_GIT = new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'rev-list', 'ls-files', 'blame', 'describe', 'shortlog']);
+export function estopReadOnlyCall({ toolName = '', command = '' } = {}) {
+  const tool = String(toolName ?? '');
+  const cmd = typeof command === 'string' ? command : '';
+  if (!cmd.trim()) {
+    if (ESTOP_RO_TOOL_RE.test(tool)) return true;
+    return ESTOP_RO_MCP_RE.test(tool) && !ESTOP_RO_MCP_UNSAFE_RE.test(tool.split('__').slice(2).join('__'));
+  }
+  if (/[<>`$(){}]|\r/.test(cmd) || cmd.length > 2000) return false;
+  const stmts = cmd.split(/&&|\|\||[;|&\n]/).map(s => s.trim()).filter(Boolean);
+  if (!stmts.length) return false;
+  for (const stmt of stmts) {
+    const tokens = stmt.match(/"[^"]*"|'[^']*'|\S+/g)?.map(t => t.replace(/^(["'])([\s\S]*)\1$/, '$2')) ?? [];
+    if (!tokens.length || /^\w+=/.test(tokens[0])) return false;
+    const program = tokens[0].replace(/\\/g, '/').split('/').pop().toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/, '');
+    const args = tokens.slice(1);
+    const low = args.map(a => a.toLowerCase());
+    if (ESTOP_RO_PROGRAMS.has(program)) {
+      if ((program === 'rg' || program === 'grep') && low.some(a => /^--pre\b|^--pre-glob\b/.test(a))) return false;
+      continue;
+    }
+    if (program === 'find') {
+      if (low.some(a => /^-(?:delete|exec|execdir|ok|okdir|fprint\w*|fls)$/.test(a))) return false;
+      continue;
+    }
+    if (program === 'git') {
+      let i = 0;
+      while (low[i] === '--no-pager') i++;
+      if (['-c', '--git-dir', '--work-tree', '--exec-path'].includes(low[i])) return false;
+      if (low[i] === '-C') i += 2;
+      while (low[i] === '--no-pager') i++;
+      const sub = low[i];
+      if (low.some(a => /^(?:--output|-o)(?:=|$)|^--ext-diff$|^--textconv$/.test(a))) return false;
+      if (ESTOP_RO_GIT.has(sub)) continue;
+      if (sub === 'branch' && low.slice(i + 1).every(a => ['-a', '-r', '-v', '-vv', '--list', '--show-current', '--all', '--remotes'].includes(a))) continue;
+      if (sub === 'remote' && low.slice(i + 1).every(a => a === '-v')) continue;
+      return false;
+    }
+    if (program === 'hermes') {
+      const text = low.join(' ');
+      if (/^(?:status|gateway status|cron list|sessions list)$/.test(text)) continue;
+      return false;
+    }
+    if (program === 'node') {
+      const script = low.find(a => !a.startsWith('-'));
+      if (script && /(?:^|\/)estop\.mjs$/.test(script.replace(/\\/g, '/')) && low[low.indexOf(script) + 1] === 'status' && low.length === low.indexOf(script) + 2) continue;
+      return false;
+    }
+    return false;
+  }
+  return true;
+}
+const ESTOP_CORRUPT_RE = /corrupt|unreadable|malformed|invalid_schema|integrity|could not be verified|tamper/i;
+/** Best-effort alert for an unreadable or corrupt ESTOP state file: stderr plus a line in an alerts log beside the state (at most one per minute). */
+export function estopCorruptAlert(reason, alertPath) {
+  if (!ESTOP_CORRUPT_RE.test(String(reason ?? ''))) return false;
+  try { process.stderr.write(`GUARD-ALERT: ESTOP state file is unreadable or corrupt (${String(reason).slice(0, 160)}). Writes stay blocked; read-only checks are allowed. Josh needs to inspect it.\n`); } catch {}
+  try {
+    if (alertPath) {
+      let recent = false;
+      try { recent = Date.now() - statSync(alertPath).mtimeMs < 60_000; } catch {}
+      if (!recent) {
+        mkdirSync(path.dirname(alertPath), { recursive: true });
+        appendFileSync(alertPath, `${new Date().toISOString()} ESTOP state unreadable/corrupt: ${String(reason).slice(0, 300)}\n`);
+      }
+    }
+  } catch {}
+  return true;
 }
 
 /** Returns the denial reason (or { decision, reason } when an override assertion is present and overrideMode !== 'allow'), or null to allow. `raw` is the hook's stdin text. */

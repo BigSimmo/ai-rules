@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { browserGuardDecision } from './browser-secret-guard.mjs';
 import { guardFileDecision, protectDecision } from './protect-ward-flow.mjs';
-import { cliMailCalendarDecision, nonSupermemoryMcpDecision } from './shared-guard-adapter.mjs';
+import { backupsWriteBlockReason, cliMailCalendarDecision, nonSupermemoryMcpDecision } from './shared-guard-adapter.mjs';
 
 const NODE = process.execPath;
 const ADAPTER = fileURLToPath(new URL('./shared-guard-adapter.mjs', import.meta.url));
@@ -114,7 +114,6 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
   assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'delete_repository', { owner: 'x', repo: 'y' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'conversations_list'), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'messages_send', { text: 'hi' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
-
   const wisprRes = runAdapter('antigravity', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'wispr-flow', ToolName: 'get_notes', Arguments: {} } } });
   assert.equal(wisprRes.status, 0);
   assert.equal(wisprRes.stdout.trim(), '');
@@ -142,6 +141,7 @@ test('C5 cliMailCalendarDecision hard-denies WA Health, allows Josh/agentmail/rs
   const extAsk = cliMailCalendarDecision('gmail mutate send --to friend@example.com --subject Hi --body Test', { canAsk: true });
   assert.equal(extAsk?.decision, 'ask');
 
+  // Sending mail to a person is outward and cannot be undone, so with no one to ask it stays denied.
   const extDeny = cliMailCalendarDecision('gmail mutate send --to friend@example.com --subject Hi --body Test', { canAsk: false });
   assert.equal(extDeny?.decision, 'deny');
 
@@ -290,4 +290,102 @@ test('cleanup temp directory check', () => {
   const log = readFileSync(logPath, 'utf8');
   assert.match(log, /copilot\s+\S+\s+(refuse|ask|allow)/);
   rmSync(tmp, { recursive: true, force: true });
+});
+
+// Josh, 10 Dec 2026 (batch 2): kept in its own test so it runs even where the older C2 test fails on Linux.
+test('batch 2 MCP narrowing: non-deploying PR merge and own-agent Hermes sends', () => {
+  const mcp = (server, tool, args = {}) => ({ tool_name: `mcp__${server}__${tool}`, tool_input: args });
+  // Josh, 10 Dec 2026: merging on a named non-deploying repo allows; protected / database / prod / ai-rules repos keep asking.
+  assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'merge_pull_request', { owner: 'BigSimmo', repo: 'notes-site', pullNumber: 1 }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
+  for (const repo of ['PsychSift', 'Ward-Flow', 'ward-flow-app', 'Database', 'prod-api', 'ai-rules']) {
+    assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'merge_pull_request', { owner: 'BigSimmo', repo, pullNumber: 1 }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask', repo);
+  }
+  // Josh, 10 Dec 2026: HERMES_OWN_AGENT_IDS allowlist; unset keeps the prompt, a non-listed recipient keeps the prompt.
+  assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'messages_send', { to: 'agent-a', text: 'hi' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+  const prevOwn = process.env.HERMES_OWN_AGENT_IDS;
+  process.env.HERMES_OWN_AGENT_IDS = 'agent-a, agent-b';
+  try {
+    assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'messages_send', { to: 'Agent-A', text: 'hi' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
+    assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'messages_send', { to: 'stranger', text: 'hi' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+    assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'messages_send', { to: ['agent-a', 'stranger'], text: 'hi' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+    assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'messages_send', { text: 'hi' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+  } finally {
+    if (prevOwn === undefined) delete process.env.HERMES_OWN_AGENT_IDS; else process.env.HERMES_OWN_AGENT_IDS = prevOwn;
+  }
+  // Josh, 10 Dec 2026: Supabase read-only SQL via execute_sql allows; everything else keeps asking.
+  const sql = query => nonSupermemoryMcpDecision(mcp('supabase_mcp', 'execute_sql', { project_id: 'other', query }), 'call_mcp_tool', { canAsk: true })?.decision;
+  for (const q of ['select 1', 'SELECT * FROM t WHERE a = \'x;y\';', 'explain select 1', 'show search_path', 'with a as (select 1) select * from a']) assert.equal(sql(q), 'allow', q);
+  for (const q of ['select 1; select 2', 'select 1; drop table t', 'with a as (delete from t returning *) select * from a', 'explain analyze delete from t', 'select * into x from t',
+    'select 1 -- c', 'update t set a = 1', 'insert into t values (1)', 'select pg_terminate_backend(1)', 'select * from t for update', 'create table x()', 'delete from t', '', 'select set_config(\'a\', \'b\', false)']) {
+    assert.equal(sql(q), 'ask', q);
+  }
+  assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', 'execute_sql', { project_id: 'other', query: 'select 1' }), 'call_mcp_tool', { canAsk: false })?.decision, 'allow');
+  assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', 'execute_sql', { project_id: 'zakzoemeedfepxcstsou', query: 'select 1' }), 'call_mcp_tool', { canAsk: true })?.decision, 'deny');
+  assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', 'apply_migration', { project_id: 'other', query: 'select 1' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+  // Josh, 10 Dec 2026: no-cost gcloud changes allow; billable / billing / IAM / non-free API enables still ask.
+  const gc = (...args) => nonSupermemoryMcpDecision(mcp('gcloud-mcp', 'run_gcloud_command', { args }), 'call_mcp_tool', { canAsk: true })?.decision;
+  assert.equal(gc('config', 'set', 'project', 'p1'), 'allow');
+  assert.equal(gc('services', 'enable', 'serviceusage.googleapis.com'), 'allow');
+  assert.equal(gc('compute', 'instances', 'add-labels', 'vm', '--labels=a=b', '--zone=z'), 'allow');
+  assert.equal(gc('storage', 'buckets', 'update', 'gs://b', '--update-labels=a=b'), 'allow');
+  for (const bad of [['services', 'enable', 'run.googleapis.com'], ['config', 'set', 'account', 'x'], ['billing', 'projects', 'link', 'p'], ['run', 'services', 'update', 's', '--update-labels=a=b', '--memory=8Gi'], ['compute', 'instances', 'create', 'vm'], ['iam', 'service-accounts', 'add-labels', 'x']]) {
+    assert.equal(gc(...bad), 'ask', bad.join(' '));
+  }
+  // Josh, 10 Dec 2026: Railway writes prompt only for production; deletes / volumes / databases / credentials always ask.
+  const rw = (tool, args) => nonSupermemoryMcpDecision(mcp('railway_mcp', tool, args), 'call_mcp_tool', { canAsk: true })?.decision;
+  assert.equal(rw('redeploy', { environment: 'staging', serviceId: 's' }), 'allow');
+  assert.equal(rw('set-variables', { environmentName: 'dev', variables: {} }), 'allow');
+  assert.equal(rw('redeploy', { environment: 'production', serviceId: 's' }), 'ask');
+  assert.equal(rw('redeploy', { environmentId: 'abc-123', serviceId: 's' }), 'ask');
+  assert.equal(rw('redeploy', { serviceId: 's' }), 'ask');
+  for (const tool of ['delete-service', 'delete-volume', 'update-volume', 'reset-database-password', 'delete-bucket', 'reset-bucket-credentials']) {
+    assert.equal(rw(tool, { environment: 'staging' }), 'ask', tool);
+  }
+  assert.equal(rw('get-logs', { environment: 'production' }), 'allow');
+});
+
+// Josh, 10 Dec 2026 (batch 2): new files inside Backups are allowed, existing backup files stay protected.
+test('batch 2 Backups: new file allowed, existing file blocked', () => {
+  const present = new Set(['C:/Users/joshs/Backups/old.zip', 'D:/Backups/keep.txt']);
+  const exists = p => present.has(p);
+  assert.equal(backupsWriteBlockReason('C:/Users/joshs/Backups/new.txt', exists), null);
+  assert.equal(backupsWriteBlockReason('D:/Backups/sub/new.txt', exists), null);
+  assert.match(backupsWriteBlockReason('C:/Users/joshs/Backups/old.zip', exists), /already exists inside Backups/);
+  assert.match(backupsWriteBlockReason('D:/Backups/keep.txt', exists), /already exists inside Backups/);
+  assert.equal(backupsWriteBlockReason('D:/Other/x.txt', () => true), null);
+});
+
+// Josh, 10 Dec 2026 (batch 2): the loose 'bank' substring/label match is replaced by an exact host list.
+test('batch 2 browser guard: exact bank host list, no loose bank label match', () => {
+  const nav = url => browserGuardDecision({ tool_name: 'mcp__playwright__browser_navigate', tool_input: { url } });
+  for (const url of ['https://bank.example.org/', 'https://banking.example.org/', 'https://bankofficial.example.org/', 'https://netbank-docs.example.org/']) {
+    assert.equal(nav(url)?.decision ?? null, null, url);
+  }
+  for (const url of ['https://www.commbank.com.au/', 'https://www.westpac.com.au/', 'https://www.bankofamerica.com/', 'https://www.netbank.com.au/', 'https://online.nab.com.au/', 'https://my.1password.com/', 'https://mail.health.wa.gov.au/owa']) {
+    assert.equal(nav(url)?.decision, 'deny', url);
+  }
+});
+
+
+// Josh, 10 Dec 2026 (batch 2): non-vital asks become allow-and-log when nobody can be asked; vital asks stay denied.
+test('batch 2 headless: non-vital asks allow with an alert, vital asks deny, combined prompts', () => {
+  const mcp = (server, tool, args = {}) => ({ tool_name: `mcp__${server}__${tool}`, tool_input: args });
+  const noAsk = payload => nonSupermemoryMcpDecision(payload, 'call_mcp_tool', { canAsk: false });
+  const sendOne = noAsk(mcp('hermes', 'messages_send', { to: 'someone', text: 'hi' }));
+  assert.equal(sendOne?.decision, 'allow');
+  assert.match(sendOne?.caution ?? '', /GUARD-ALERT \(non-vital headless allow\)/);
+  assert.equal(noAsk(mcp('notion_notion', 'notion-calendar-create-events', { attendees: ['a@b.com'] }))?.decision, 'deny');
+  // Vital asks stay denied headless.
+  for (const p of [mcp('github-mcp-server', 'delete_branch', { branch: 'x' }), mcp('notion_notion', 'notion-delete-databases', { ids: ['1'] }),
+    mcp('railway_mcp', 'redeploy', { environment: 'production' }), mcp('supabase_mcp', 'apply_migration', { project_id: 'other' }), mcp('gcloud-mcp', 'run_gcloud_command', { args: ['compute', 'instances', 'create', 'vm'] })]) {
+    assert.equal(noAsk(p)?.decision, 'deny', p.tool_name);
+  }
+  // The WA Health send stays a hard deny whatever the mode.
+  const wa = cliMailCalendarDecision('gmail mutate send --to doc@health.wa.gov.au --body hi', { canAsk: false });
+  assert.equal(wa?.decision, 'deny');
+  assert.equal(wa?.hard, true);
+  // A non-WA gmail CLI send to a person stays denied when nobody can be asked; with an asker it asks.
+  assert.equal(cliMailCalendarDecision('gmail mutate send --to outsider@example.com --body hi', { canAsk: false })?.decision, 'deny');
+  assert.equal(cliMailCalendarDecision('gmail mutate send --to outsider@example.com --body hi', { canAsk: true })?.decision, 'ask');
+  assert.equal(cliMailCalendarDecision('gmail mutate delete --id 1', { canAsk: false })?.decision, 'deny');
 });
