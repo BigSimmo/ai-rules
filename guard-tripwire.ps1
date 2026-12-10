@@ -297,7 +297,7 @@ try {
   if (-not $mutexHeld) {
     if ($isControl) { throw "tripwire mutex '$mutexName' held by another run; retry shortly" }
     Write-TripLog 'skipped: mutex held by another guard-tripwire run'
-    [pscustomobject]@{ Guards = 0; Paused = $false; BackupsFiles = 0; Problems = $(if ($ReportOnly) { @('scan skipped: mutex-held') } else { @() }); Skipped = 'mutex-held' } | ConvertTo-Json -Depth 4
+    [pscustomobject]@{ Guards = 0; Paused = $false; BackupsFiles = 0; Problems = $(if ($ReportOnly) { @('scan skipped: mutex-held') } else { @() }); SoftChanges = 0; PrunedAlerted = 0; Skipped = 'mutex-held' } | ConvertTo-Json -Depth 4
     $exitCode = 0
   } else {
 $refreshes = @{}
@@ -392,9 +392,24 @@ if ($PauseHours -ge 0) {
 
 $problems = New-Object System.Collections.Generic.List[string]
 $softChanges = 0
+$prunedAlerted = 0
 $amberNew = New-Object System.Collections.Generic.List[object]
 $paused = $false
 if ($state.ContainsKey('pausedUntil') -and $state['pausedUntil']) { try { $paused = ([datetime]$state['pausedUntil']) -gt (Get-Date) } catch { $paused = $false } }
+
+if ($guards.Count -gt 0) {
+  $validAlertKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+  foreach ($gItem in $guards) {
+    if ($gItem.Path) { [void]$validAlertKeys.Add([string]$gItem.Path) }
+  }
+  [void]$validAlertKeys.Add([IO.Path]::GetFullPath($guardsFile))
+  foreach ($ak in @($state['alerted'].Keys)) {
+    if (-not $validAlertKeys.Contains([string]$ak)) {
+      $prunedAlerted++
+      if (-not $ReportOnly) { $state['alerted'].Remove($ak) | Out-Null }
+    }
+  }
+}
 
 foreach ($g in $guards) {
  # Review fix: one locked or unreadable file no longer aborts the run and leaves the other guards unchecked.
@@ -510,7 +525,7 @@ if ($amberNew.Count) {
 $count = $null
 
 if (-not $ReportOnly) {
-  $state['lastRun'] = (Get-Date).ToString('s'); $state['lastProblems'] = @($problems)
+  $state['lastRun'] = (Get-Date).ToString('s'); $state['lastProblems'] = @($problems); $state['lastSoftChanges'] = $softChanges
   # Alert-only changes are not problems but still hold their alert fingerprints, so cooldowns survive (review, 9 Dec 2026).
   if ($problems.Count -eq 0 -and $softChanges -eq 0) { $state['alertFingerprints'] = @{} }
   # Merge, never overwrite: an -Accept made while this run was working stays in force.
@@ -522,9 +537,9 @@ if (-not $ReportOnly) {
   }
   if ($refreshes.Count) { Save-JsonFile $baseFile $onDisk }
   Save-JsonFile $stateFile $state
-  Write-TripLog ("run guards=$($guards.Count) problems=$($problems.Count) walk=disabled" + $(if ($paused) { ' PAUSED' } else { '' }))
+  Write-TripLog ("run guards=$($guards.Count) problems=$($problems.Count) softChanges=$softChanges prunedAlerted=$prunedAlerted walk=disabled" + $(if ($paused) { ' PAUSED' } else { '' }))
 }
-[pscustomobject]@{ Guards = $guards.Count; Paused = $paused; BackupsFiles = $null; BackupsWalk = 'disabled'; Problems = @($problems) } | ConvertTo-Json -Depth 4
+[pscustomobject]@{ Guards = $guards.Count; Paused = $paused; BackupsFiles = $null; BackupsWalk = 'disabled'; Problems = @($problems); SoftChanges = $softChanges; PrunedAlerted = $prunedAlerted } | ConvertTo-Json -Depth 4
 if ($problems.Count) { $exitCode = 1 } else { $exitCode = 0 }
 }
   }
