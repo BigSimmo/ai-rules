@@ -27,10 +27,10 @@ function fixture(t) {
 
 test('prod.mjs open / status / close round trip (default scope all)', t => {
   const f = fixture(t);
-  assert.match(f.cli(['status']).stdout, /CLOSED/);
+  assert.match(f.cli(['status']).stdout, /Production is OFF/);
   const open = f.cli(['open', '--for', '24h']);
   assert.equal(open.status, 0, open.stderr);
-  assert.match(open.stdout, /OPEN/);
+  assert.match(open.stdout, /Production is ON \(all systems\) until/);
   const win = JSON.parse(readFileSync(f.winPath, 'utf8'));
   assert.deepEqual(win.scopes, ['all']);
   assert.equal(Date.parse(win.expires_at) - Date.parse(win.created_at), 24 * 3_600_000);
@@ -39,11 +39,50 @@ test('prod.mjs open / status / close round trip (default scope all)', t => {
   }
   const st = f.cli(['status']);
   assert.equal(st.status, 0);
-  assert.match(st.stdout, /OPEN: scopes all; expires .*\+08:00/);
+  assert.match(st.stdout, /Production is ON \(all systems\) until .*\+08:00/);
   const close = f.cli(['close']);
   assert.equal(close.status, 0, close.stderr);
   assert.equal(existsSync(f.winPath), false);
-  assert.match(f.cli(['status']).stdout, /CLOSED/);
+  assert.match(f.cli(['status']).stdout, /Production is OFF/);
+});
+
+test('prod.mjs on / status / off round trip (all production, plain switch)', t => {
+  const f = fixture(t);
+  assert.match(f.cli(['status']).stdout, /^Production is OFF/);
+  const on = f.cli(['on']);
+  assert.equal(on.status, 0, on.stderr);
+  assert.match(on.stdout, /Production is ON \(all systems\) until/);
+  const win = JSON.parse(readFileSync(f.winPath, 'utf8'));
+  assert.deepEqual(win.scopes, ['all']);
+  assert.equal(Date.parse(win.expires_at) - Date.parse(win.created_at), 2 * 3_600_000);
+  assert.match(f.cli(['status']).stdout, /^Production is ON \(all systems\) until .*\+08:00/);
+  const longer = f.cli(['on', '--for', '24h']);
+  assert.equal(longer.status, 0, longer.stderr);
+  const win24 = JSON.parse(readFileSync(f.winPath, 'utf8'));
+  assert.equal(Date.parse(win24.expires_at) - Date.parse(win24.created_at), 24 * 3_600_000);
+  assert.match(f.cli(['on', '--for', '25h']).stderr, /at most 24h/);
+  const off = f.cli(['off']);
+  assert.equal(off.status, 0, off.stderr);
+  assert.match(off.stdout, /Production is OFF/);
+  assert.equal(existsSync(f.winPath), false);
+  assert.match(f.cli(['status']).stdout, /^Production is OFF/);
+  assert.equal(f.cli(['on', '--scope', 'railway']).status, 0);
+  assert.match(f.cli(['status']).stdout, /^Production is ON for: railway until/);
+});
+
+test('prod.mjs on and off refuse when an agent marker is set', t => {
+  const f = fixture(t);
+  for (const marker of ['CLAUDECODE', 'CODEX_CI', 'HERMES_AGENT']) {
+    const r = f.cli(['on'], { [marker]: '1' });
+    assert.equal(r.status, 3, marker);
+    assert.match(r.stderr, /agent_prod_open_denied/);
+    assert.equal(existsSync(f.winPath), false);
+  }
+  assert.equal(f.cli(['on']).status, 0);
+  const off = f.cli(['off'], { CLAUDECODE: '1' });
+  assert.equal(off.status, 3);
+  assert.equal(existsSync(f.winPath), true);
+  assert.equal(f.cli(['off']).status, 0);
 });
 
 test('prod.mjs open with named scopes, default 2h, and over-24h refused', t => {

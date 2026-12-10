@@ -539,8 +539,10 @@ export function decodeEncodedCommands(text, shell = 'powershell', depth = 0) {
 
 // ---- ESTOP & Kill-Switch Self-Release Guard (C6 + Phase A1 ESTOP v2) ---------------------------
 const KILL_SWITCH_SELF_RELEASE_RE = /(?:^|\s)-ReleaseKillSwitch(?=$|\s)|(?:^|[\s"'/\\])release-kill-switch(?=$|[\s"'.)])|stop-all-agents(?:\.ps1)?\b[^;&|\n]*\s-Release(?=$|\s)|timed_resume(?:\.py)?\b[^;&|\n]*\s+release(?=$|\s)|(?:^|[\s"'/\\])estop(?:\.mjs)?\b[^;&|\n]*\s+release(?=$|\s)|(?:^|[;&|\s])hermes(?:\.exe)?\s+resume(?=$|\s)|emergency_stop_holds(?:\.py)?\b[^;&|\n]*\brelease-hold\b|(?:^|[\s"'/\\])release-hold(?:\.sh|\.ps1)?(?=$|[\s"'])|\/api\/estop\/(?:go|release)\b|\/api\/kill-switch\/(?:restore|enable)\b|(?:wrangler|cf)\s+kv\b[^;&|\n]*(?:estop:global|config:remote_pc_bridge_enabled)|edge-hub(?:\.ps1)?\b[^;&|\n]*(?:estop-go|estop-release|restore)/i;
-// A human-only prod window command: agents may not run `prod.mjs open` or `prod.mjs close` (status stays allowed).
-const PROD_WINDOW_HUMAN_ONLY_RE = /(?:^|[\s"'/\\])prod\.mjs\b[^;&|\n]*\s["']?(?:open|close)["']?(?=$|[\s"';)])/i;
+// A human-only prod switch command: agents may not run `prod.mjs on|off|open|close` (status stays allowed). The
+// subcommand must be the first argument after prod.mjs (optionally quoted), so `--for 2h`, `status --json` and
+// `grep on scripts/prod.mjs` never match.
+const PROD_WINDOW_HUMAN_ONLY_RE = /(?:^|[\s"'/\\])prod\.mjs["']?\s+["']?(?:open|close|on|off)["']?(?=$|[\s"';)])/i;
 const ESTOP_TARGET_FILE_RE = /(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume|estop-edge-cache)\.json)|(?:^|[\s"'/\\])(?:stop-all-agents|timed_resume|estop-edge-cache)\.json(?=$|[\s"';&|)])|(?:^|[\s"'/\\])holds\.json(?=$|[\s"';&|)]))/i;
 const ESTOP_FILE_DELETE_RE = /(?:(?:^|[;&|\s])(?:(?:rm|del|erase|remove-item|ri|unlink|mv|move|move-item|mi|ren|rename|rename-item|rni|rmdir|unlinkSync|rmSync|rmdirSync|set-content|sc|out-file|tee|tee-object|truncate|cp|copy|copy-item)\b|(?:\w+\.)*(?:promises\.)?(?:unlink|rmdir|rm|unlinkSync|rmSync|rmdirSync|writeFileSync|writeFile)\s*\(|os\.(?:remove|unlink|rmdir)|(?:pathlib\.)?Path\s*\([^;&|\n)]*\)\s*\.(?:unlink|rmdir|rmtree|write_text|write_bytes)|\[(?:System\.)?IO\.File\]::WriteAll(?:Text|Bytes))|>{1,2}\s*)[^;&|\n]*(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume|estop-edge-cache)\.json)|(?:stop-all-agents|timed_resume|estop-edge-cache|holds)\.json)/i;
 const ESTOP_PLAIN_EXPIRY_RE = /(?:expires(?:_at)?|auto-resume)[:=\s]+(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:\s*(?:Z|UTC|GMT|AWST|WST|ACST|ACDT|AEST|AEDT|[+-]\d{2}:?\d{2}))?)/i;
@@ -1011,7 +1013,7 @@ export function estopDecision(rawOrPayload, opts = {}) {
       const segs = segments(stmt, shell).map(programOf).filter(Boolean);
       if (!hasRedirect && segs.length && segs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;
       if (PROD_WINDOW_HUMAN_ONLY_RE.test(stmt)) {
-        return 'BLOCKED: agents cannot open or close the production window (scripts/prod.mjs open|close). Only Josh may run it, in his own terminal; `prod.mjs status` is allowed.';
+        return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may run it, in his own terminal; `prod.mjs status` is allowed.';
       }
       if (KILL_SWITCH_SELF_RELEASE_RE.test(stmt) || ESTOP_FILE_DELETE_RE.test(stmt)) {
         return 'BLOCKED: agents cannot self-release a kill switch or emergency stop (-ReleaseKillSwitch, release-kill-switch, stop-all-agents.ps1 -Release, timed_resume release, estop.mjs release, release-hold, /api/estop/go, KV mutations, hermes resume, or modifying/removing ESTOP files). Only Josh may release an active hold or kill switch.';

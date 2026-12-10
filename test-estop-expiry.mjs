@@ -257,6 +257,17 @@ test('prod window: agents cannot run prod.mjs open or close; status stays allowe
   assert.equal(run('grep open scripts/prod.mjs'), null);
 });
 
+test('prod switch: agents cannot run prod.mjs on or off; status and look-alikes stay allowed', t => {
+  const f = fixture(t);
+  const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
+  for (const cmd of ['node scripts/prod.mjs on', 'node scripts/prod.mjs off', 'node scripts/prod.mjs on --for 24h', "node scripts/prod.mjs 'on'", 'node "C:\\x\\scripts\\prod.mjs" off']) {
+    assert.match(run(cmd) ?? '', /cannot open or close the production window/, cmd);
+  }
+  for (const cmd of ['node scripts/prod.mjs status', 'node scripts/prod.mjs status --json', 'grep -n on scripts/prod.mjs', 'grep on scripts/prod.mjs', 'node scripts/prod.mjs status --for 2h']) {
+    assert.equal(run(cmd), null, cmd);
+  }
+});
+
 test('M1: the CLI runs end to end as a child process', t => {
   const f = fixture(t);
   const env = { ...CLEAN_ENV, HERMES_ESTOP_PATH: f.estopPath };
