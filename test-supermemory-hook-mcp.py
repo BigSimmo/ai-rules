@@ -31,6 +31,7 @@ def mcp(server, tool, args=None):
 
 def main():
     fake_tok = "sk-" + "proj-1234567890abcdefghij"
+    snake_case_secret = "password=synthetic_regression_fixture_value"
     src_colab_cases = [
         ("colab-headless clean run allow", mcp("colab-headless", "colab_run_script", {"gpu": "T4", "code": "import os\nprint(1+1, os.environ.get('PATH'))"}), "allow"),
         ("colab-headless multiline umrn col allow", mcp("colab-headless", "colab_run_script", {"code": "cols = ['umrn', 'dob']\n# ref 12345"}), "allow"),
@@ -56,6 +57,7 @@ def main():
         ("src sm read-only SOP URL allow", mcp("supermemory", "search_memory", {"query": "https://health.wa.gov.au/sop UMRN workflow"}), "allow"),
         ("src sm add_memory quoted opt-out allow", mcp("supermemory", "add_memory", {"content": 'Rule note: handle "do not save this" safely.'}), "allow"),
         ("src sm add_memory UMRN digits deny", mcp("supermemory", "add_memory", {"content": "Patient UMRN: 1234567"}), "deny"),
+        ("src sm add_memory snake-case credential deny", mcp("supermemory", "add_memory", {"content": snake_case_secret}), "deny"),
         ("src github merge_pull_request unverified ask", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 3920}), "ask"),
         ("src github merge_pull_request PHI deny", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 121, "commit_message": "Patient Jane Citizen UMRN: 1234567"}), "deny"),
         ("src github delete_repository ask", mcp("github-mcp-server", "delete_repository", {"owner": "BigSimmo", "repo": "x"}), "ask"),
@@ -89,6 +91,11 @@ def main():
     spec = importlib.util.spec_from_file_location("sm_hook_src", SRC_HOOK)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+
+    # A credential remains sensitive even when its value resembles prose.
+    assert mod.redact_secrets(snake_case_secret) == "password=[REDACTED:credential]"
+    placeholder = "password=your_password_here"
+    assert mod.redact_secrets(placeholder) == placeholder
     assert mod.handle_pre_invocation({"lastUserInput": "ok /remember\nPlease review this long doc..."}) == {}
     assert mod._REMEMBER_USER_RE.match("ok /remember\n# Document Title\nbody...")
 
