@@ -50,6 +50,91 @@ SENSITIVE_APPROVAL_ACTIONS = frozenset({
     "estop_release", "approval_grant",
 })
 
+_TIER1_TRUSTED_SURFACES = frozenset({
+    "antigravity_chat",
+    "josh_chat",
+    "telegram_josh",
+    "hermes_cloud_relay",
+})
+_TIER2_VITAL_ACTIONS = frozenset({
+    "db_migration",
+    "wa_health_send",
+    "prod_open",
+    "estop_release",
+    "backups_delete",
+    "push_main",
+    "main_push",
+    "force_push",
+    "rule_decision_tag",
+})
+
+
+def _norm_batch_target(p) -> str:
+    return str(p or "").strip().replace("\\", "/").rstrip("/").lower()
+
+
+def validate_tier1_batch_approval(
+    receipt,
+    *,
+    item_id: str = "",
+    target_path: str = "",
+    action: str = "non_vital_edit",
+    now_ms: int | float | None = None,
+) -> dict:
+    """Validate a #60 Tier-1 batch approval receipt (non-vital carry-through only)."""
+    now = _now_ms() if now_ms is None else now_ms
+    errors: list[str] = []
+    act = str(action or "").strip().lower()
+    item = str(item_id or "").strip()
+
+    if act in _TIER2_VITAL_ACTIONS or item.lower() in _TIER2_VITAL_ACTIONS:
+        vital = act if act in _TIER2_VITAL_ACTIONS else item
+        errors.append(f"VITAL_TIER2_REQUIRES_CRYPTO_PROOF:{vital}")
+    if not isinstance(receipt, dict):
+        errors.append("INVALID_RECEIPT")
+        return {
+            "allowed": False,
+            "batch_id": None,
+            "item_id": item,
+            "target_path": target_path or None,
+            "action": act,
+            "errors": errors,
+        }
+    if receipt.get("tier") != "non_vital_batch":
+        errors.append(f"INVALID_TIER:{receipt.get('tier')}")
+    surf = str(receipt.get("approval_surface") or "").strip().lower()
+    if surf not in _TIER1_TRUSTED_SURFACES:
+        errors.append(f"TAINTED_APPROVAL_SURFACE:{surf or 'missing'}")
+    exp_ms = _parse_iso_ms(str(receipt.get("expires_at") or ""))
+    valid_now = isinstance(now, (int, float)) and not isinstance(now, bool) and math.isfinite(now)
+    if exp_ms is None or not valid_now or now >= exp_ms:
+        errors.append("RECEIPT_EXPIRED")
+    raw_excluded = receipt.get("excluded_items")
+    excluded = [str(x) for x in raw_excluded] if isinstance(raw_excluded, list) else []
+    raw_approved = receipt.get("approved_items")
+    approved = [str(x) for x in raw_approved] if isinstance(raw_approved, list) else []
+    if item and item in excluded:
+        errors.append(f"ITEM_EXCLUDED:{item}")
+    if not item or item not in approved:
+        errors.append(f"ITEM_NOT_APPROVED:{item or 'missing'}")
+    want = _norm_batch_target(target_path)
+    raw_targets = receipt.get("allowed_targets")
+    allowed_targets = (
+        [t for t in (_norm_batch_target(x) for x in raw_targets) if t]
+        if isinstance(raw_targets, list)
+        else []
+    )
+    if not want or want not in allowed_targets:
+        errors.append(f"TARGET_NOT_IN_ALLOWED_TARGETS:{target_path or 'missing'}")
+    return {
+        "allowed": len(errors) == 0,
+        "batch_id": receipt.get("batch_id") or None,
+        "item_id": item,
+        "target_path": target_path or None,
+        "action": act,
+        "errors": errors,
+    }
+
 PROD_WINDOW_DEFAULT_MS = 2 * 3_600_000
 PROD_WINDOW_MAX_MS = 24 * 3_600_000
 
@@ -1620,6 +1705,57 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
                     "allowed": False,
                     "code": "SENSITIVE_ACTION_APPROVAL_REQUIRED",
                     "reason": f'BLOCKED: vital action "{action}" requires valid signed Josh approval ({ver["reason"]}).',
+                }
+
+        # #60 Tier-1 Batch Approval check (only for explicitly scoped non_vital_batch requests; never overrides ESTOP or Tier-2 vital checks).
+        if (
+            request.get("tier") == "non_vital_batch"
+            or "batchApproval" in request
+            or bool(request.get("batchReceiptPath"))
+        ):
+            batch_receipt = request.get("batchApproval")
+            if not batch_receipt and request.get("batchReceiptPath"):
+                try:
+                    raw_receipt = pathlib.Path(str(request["batchReceiptPath"])).read_text(encoding="utf-8").lstrip("\ufeff")
+                    batch_receipt = json.loads(raw_receipt)
+                except Exception:
+                    return {
+                        "allowed": False,
+                        "code": "TIER1_BATCH_RECEIPT_INVALID",
+                        "reason": "BLOCKED: Tier-1 batch approval receipt could not be read (fail-closed).",
+                    }
+            raw_tool_input = request.get("toolInput") if isinstance(request.get("toolInput"), dict) else (
+                request.get("args") if isinstance(request.get("args"), dict) else {}
+            )
+            tool_target = ""
+            for key in ("TargetFile", "target_file", "file_path", "filePath", "target_path", "path", "Path"):
+                val = raw_tool_input.get(key)
+                if isinstance(val, str) and val.strip():
+                    tool_target = val.strip()
+                    break
+            req_target = request.get("targetPath")
+            req_target_str = req_target.strip() if isinstance(req_target, str) else ""
+            if req_target_str and tool_target and _norm_batch_target(req_target_str) != _norm_batch_target(tool_target):
+                return {
+                    "allowed": False,
+                    "code": "TIER1_BATCH_RECEIPT_INVALID",
+                    "reason": "BLOCKED: Tier-1 batch targetPath conflicts with outgoing tool arguments (fail-closed).",
+                }
+            b_item = request.get("itemId")
+            if b_item is None:
+                b_item = request.get("batchItemId")
+            b_res = validate_tier1_batch_approval(
+                batch_receipt,
+                item_id="" if b_item is None else str(b_item),
+                target_path=req_target_str or tool_target,
+                action=action or "non_vital_edit",
+                now_ms=now,
+            )
+            if not b_res["allowed"]:
+                return {
+                    "allowed": False,
+                    "code": "TIER1_BATCH_RECEIPT_INVALID",
+                    "reason": f"BLOCKED: Tier-1 batch approval rejected ({', '.join(b_res['errors'])}).",
                 }
 
         return {"allowed": True, "code": "OK", "reason": "hardstops_passed"}

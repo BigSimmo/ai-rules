@@ -22,7 +22,7 @@ logs, memory, PRs, posts or other agents.
 
 ## How a session works (all agents)
 
-1. Pre-flight: on the PC `bu-session preflight` (spend hold, balance, free slots). Respect `spend-hold.json`.
+1. Pre-flight: on the PC `bu-session preflight` (balance, free slots; zero per-run spend holds under L4-09).
 2. Start on `josh-shared` only: `bu-session start`, the `browser-use` MCP
    (`start_remote_daemon("name", profileId="38acbc2e-fe4e-4e8a-8208-14789d43a39a", timeout=N, allowResizing=True)`),
    a V4 run with `browserSettings.profileId`, or a CDP URL that carries `profileId`.

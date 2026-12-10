@@ -1006,6 +1006,60 @@ try {
     assert.equal(r.status, 0, `inherited AGY_ACCOUNT=josh@stoicable.com must allow gdocs: ${r.stdout} ${r.stderr}`);
   }
 
+  // #60 Tier-1 batch approval metadata forwarded through buildHardstopsRequest()
+  {
+    const batchReceipt = {
+      batch_id: 'adapter-batch-test',
+      tier: 'non_vital_batch',
+      approval_surface: 'antigravity_chat',
+      expires_at: '2099-01-01T00:00:00Z',
+      approved_items: ['#26'],
+      excluded_items: ['#12'],
+      allowed_targets: ['D:/Repos/Ward-Flow/src/note.ts'],
+    };
+    r = run('antigravity', {
+      tool_name: 'write_to_file',
+      tool_input: { TargetFile: 'D:/Repos/Ward-Flow/src/other.ts', CodeContent: 'x' },
+      tier: 'non_vital_batch',
+      itemId: '#26',
+      targetPath: 'D:/Repos/Ward-Flow/src/other.ts',
+      batchApproval: batchReceipt,
+    });
+    assert.equal(r.status, 2, `adapter must deny unapproved batch targetPath: ${r.stdout}`);
+    assert.match(r.stdout, /TIER1_BATCH_RECEIPT_INVALID|TARGET_NOT_IN_ALLOWED_TARGETS/);
+
+    r = run('antigravity', {
+      tool_name: 'write_to_file',
+      tool_input: { TargetFile: 'D:/Repos/Ward-Flow/src/other.ts', CodeContent: 'x' },
+      tier: 'non_vital_batch',
+      batchItemId: '#26',
+      batchApproval: batchReceipt,
+    });
+    assert.equal(r.status, 2, `adapter must derive targetPath from TargetFile and deny unapproved target: ${r.stdout}`);
+    assert.match(r.stdout, /TARGET_NOT_IN_ALLOWED_TARGETS/);
+
+    r = run('antigravity', {
+      tool_name: 'run_command',
+      tool_input: { CommandLine: 'printf changed > /tmp/not-approved.txt' },
+      tier: 'non_vital_batch',
+      itemId: '#26',
+      batchApproval: batchReceipt,
+    });
+    assert.equal(r.status, 2, `adapter must deny batch command with missing targetPath: ${r.stdout}`);
+    assert.match(r.stdout, /TARGET_NOT_IN_ALLOWED_TARGETS:missing/);
+
+    r = run('antigravity', {
+      tool_name: 'write_to_file',
+      tool_input: { TargetFile: 'D:/Repos/Ward-Flow/src/note.ts', CodeContent: 'x' },
+      tier: 'non_vital_batch',
+      itemId: '#26',
+      targetPath: 'D:/Repos/Ward-Flow/src/note.ts',
+      batchApproval: batchReceipt,
+    });
+    assert.equal(r.status, 0, `adapter must allow approved batch targetPath: ${r.stdout} ${r.stderr}`);
+    assert.equal(r.stdout.trim(), '');
+  }
+
   const log = readFileSync(logPath, 'utf8');
   assert.match(log, /antigravity.*ask reason_code=/);
   assert.match(log, /antigravity.*refuse reason_code=/);
