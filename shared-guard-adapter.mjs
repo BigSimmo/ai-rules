@@ -1698,10 +1698,13 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     if (typeof checkObjectPatientData !== 'function') return null;
     const phi = checkObjectPatientData(mcpPayload?.tool_input, { tier });
     if (!phi.blocked) return null;
+    const reasonText = tier === 'paperclip_write'
+      ? `BLOCKED: Patient filter (Paperclip write): blocked a UMRN/MRN together with a patient name (${phi.reasons.join(', ')}).`
+      : `BLOCKED: Patient filter (${tier}) blocked patient-identifying data (${phi.reasons.join(', ')}) on ${label}.`;
     return {
       decision: 'deny',
       hard: true,
-      reason: `BLOCKED: Patient filter (${tier}) blocked patient-identifying data (${phi.reasons.join(', ')}) on ${label}.`,
+      reason: reasonText,
     };
   };
 
@@ -1821,12 +1824,12 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
 
   if (server === 'paperclip') {
     // Josh, 10 Dec 2026 (acting chat): Paperclip is the agent task ledger. Writes need no confirmation, WA Health and
-    // work-mail content is allowed, and the only content gate is the read-tier patient filter (UMRN/MRN with a name).
+    // work-mail content is allowed, and the only content gate is the paperclip_write patient filter (a UMRN/MRN number together with a likely patient name).
     // Keyed on the server and the kind of action, not on one tool name, so renamed Paperclip tools behave the same.
     const paperclipApiRead = innerArgs.method != null && String(innerArgs.method).trim().toUpperCase() === 'GET';
     const paperclipReadTarget = READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target);
     if (!paperclipApiRead && !paperclipReadTarget) {
-      const phiDeny = denyIfStoreSendPhi('Paperclip write', 'read');
+      const phiDeny = denyIfStoreSendPhi('Paperclip write', 'paperclip_write');
       if (phiDeny) return phiDeny;
       // Secrets stay vital: minting or changing Paperclip keys, secrets or tokens still needs Josh.
       if (/\/(?:api[-_]?)?(?:keys?|secrets?|tokens?)(?:\/|\?|$)/i.test(String(innerArgs.path ?? innerArgs.url ?? ''))) {

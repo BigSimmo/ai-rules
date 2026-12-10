@@ -70,6 +70,15 @@ def main():
         ("src github delete_repository ask", mcp("github-mcp-server", "delete_repository", {"owner": "BigSimmo", "repo": "x"}), "ask"),
         ("src github delete_file ask", mcp("github-mcp-server", "delete_file", {"path": "x"}), "ask"),
         # Josh, 10 Dec 2026: create/fork repository no longer ask.
+        # Josh, 10 Dec 2026: Paperclip writes refuse a UMRN/MRN together with a likely patient name; a bare number is allowed.
+        ("src paperclip create UMRN+name deny", mcp("paperclip", "paperclipCreateIssue", {"title": "Follow up", "description": "UMRN 1234567 Jane Citizen"}), "deny"),
+        ("src paperclip update UMRN+name deny", mcp("paperclip", "paperclipUpdateIssue", {"id": "1", "comment": "Mrs Citizen UMRN 1234567"}), "deny"),
+        ("src paperclip create name in title, MRN in description deny", mcp("paperclip", "paperclipCreateIssue", {"title": "Jane Citizen", "description": "MRN 123456"}), "deny"),
+        ("src paperclip create UMRN alone allow", mcp("paperclip", "paperclipCreateIssue", {"title": "Check import", "description": "UMRN 1234567"}), "allow"),
+        ("src paperclip update UMRN alone allow", mcp("paperclip", "paperclipUpdateIssue", {"id": "1", "comment": "UMRN 1234567"}), "allow"),
+        ("src paperclip create WA Health mail text no identifier allow", mcp("paperclip", "paperclipCreateIssue", {"title": "Reply to Fiona Stanley Hospital", "description": "From: jane.citizen@health.wa.gov.au\nSubject: Roster for Royal Perth Hospital\nKind regards"}), "allow"),
+        ("src paperclip api POST UMRN+name deny", mcp("paperclip", "paperclipApiRequest", {"method": "POST", "path": "/api/issues", "body": {"title": "CITIZEN, Jane  UMRN 1234567"}}), "deny"),
+        ("src paperclip api GET with UMRN+name still allow (read)", mcp("paperclip", "paperclipApiRequest", {"method": "GET", "path": "/api/search?q=Jane Citizen UMRN 1234567"}), "allow"),
         ("src github create private repository allow", mcp("github-mcp-server", "create_repository", {"name": "x", "private": True}), "allow"),
         ("src github create public repository ask", mcp("github-mcp-server", "create_repository", {"name": "x", "private": False}), "ask"),
         ("src github create repository unstated visibility ask", mcp("github-mcp-server", "create_repository", {"name": "x"}), "ask"),

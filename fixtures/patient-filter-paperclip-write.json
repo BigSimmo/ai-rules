@@ -1,0 +1,210 @@
+{
+  "_comment": "Synthetic cases only (Jane Citizen, UMRN 1234567). Shared by test-patient-filter.py and test-patient-filter.mjs for the paperclip_write tier.",
+  "paperclip_write_tier": {
+    "text_cases": [
+      {
+        "id": "problem_1_mrn_then_name_next_line",
+        "text": "MRN: 123456\nJane Citizen",
+        "blocked": true
+      },
+      {
+        "id": "problem_2_umrn_then_name",
+        "text": "UMRN 1234567 Jane Citizen",
+        "blocked": true
+      },
+      {
+        "id": "problem_3_name_then_parenthesised_mrn",
+        "text": "Jane Citizen (MRN 123456) was reviewed",
+        "blocked": true
+      },
+      {
+        "id": "problem_4_surname_given_labels",
+        "text": "UMRN: E1234567\nSurname: CITIZEN\nGiven: Jane",
+        "blocked": true
+      },
+      {
+        "id": "problem_5_surname_comma_given",
+        "text": "CITIZEN, Jane  UMRN 1234567",
+        "blocked": true
+      },
+      {
+        "id": "problem_6_title_surname",
+        "text": "Mrs Citizen UMRN 1234567",
+        "blocked": true
+      },
+      {
+        "id": "problem_7_re_lowercase_umrn",
+        "text": "re Jane Citizen, umrn 1234567",
+        "blocked": true
+      },
+      {
+        "id": "patient_title_with_colon_umrn",
+        "text": "Patient Jane Citizen UMRN: 1234567",
+        "blocked": true
+      },
+      {
+        "id": "name_label_then_mrn_next_line",
+        "text": "Name: Jane Citizen\nMRN: 123456",
+        "blocked": true
+      },
+      {
+        "id": "read_tier_rule_still_blocks",
+        "text": "Patient: Jane Citizen | UMRN: A1234567",
+        "blocked": true
+      },
+      {
+        "id": "name_before_dob_and_mrn",
+        "text": "Citizen DOB 01/01/1980 MRN 123456",
+        "blocked": true
+      },
+      {
+        "id": "title_miss_with_dot",
+        "text": "Miss. Citizen, MRN 123456",
+        "blocked": true
+      },
+      {
+        "id": "hospital_words_do_not_hide_a_name",
+        "text": "Royal Perth Hospital MRN 123456 Jane Citizen",
+        "blocked": true
+      },
+      {
+        "id": "name_at_exactly_200_chars",
+        "text": "UMRN 1234567                                                                                                                                                                                                        Jane Citizen",
+        "blocked": true
+      },
+      {
+        "id": "name_200_chars_before_identifier",
+        "text": "Jane Citizen                                                                                                                                                                                                        UMRN 1234567",
+        "blocked": true
+      },
+      {
+        "id": "mcdonald_style_surname",
+        "text": "UMRN 1234567 Mary McDonald",
+        "blocked": true
+      },
+      {
+        "id": "apostrophe_surname",
+        "text": "UMRN 1234567 Jane O'Brien",
+        "blocked": true
+      },
+      {
+        "id": "umrn_alone",
+        "text": "UMRN 1234567",
+        "blocked": false
+      },
+      {
+        "id": "mrn_alone_with_lowercase_text",
+        "text": "MRN: 123456 needs follow-up, see discharge summary",
+        "blocked": false
+      },
+      {
+        "id": "bare_word_umrn_format_question",
+        "text": "Check UMRN format (7 digits) in the import script",
+        "blocked": false
+      },
+      {
+        "id": "hospital_name_and_mrn",
+        "text": "Royal Perth Hospital MRN 123456 audit",
+        "blocked": false
+      },
+      {
+        "id": "name_without_identifier",
+        "text": "Jane Citizen called about the roster",
+        "blocked": false
+      },
+      {
+        "id": "name_just_over_200_chars_after",
+        "text": "UMRN 1234567                                                                                                                                                                                                         Jane Citizen",
+        "blocked": false
+      },
+      {
+        "id": "name_just_over_200_chars_before",
+        "text": "Jane Citizen                                                                                                                                                                                                         UMRN 1234567",
+        "blocked": false
+      },
+      {
+        "id": "name_far_away_filler_after",
+        "text": "UMRN 1234567 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Jane Citizen",
+        "blocked": false
+      },
+      {
+        "id": "name_far_away_filler_before",
+        "text": "Jane Citizen word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word UMRN 1234567",
+        "blocked": false
+      },
+      {
+        "id": "re_prefix_with_bare_identifier",
+        "text": "Re: UMRN 1234567 follow-up",
+        "blocked": false
+      },
+      {
+        "id": "wa_health_mail_text_no_identifier",
+        "text": "Subject: Roster for Fiona Stanley Hospital\nFrom: jane.citizen@health.wa.gov.au\nKind regards",
+        "blocked": false
+      },
+      {
+        "id": "hospital_possessive_and_dates",
+        "text": "Royal Perth Hospital's Discharge Summary, Monday December 2026, UMRN 1234567",
+        "blocked": false
+      },
+      {
+        "id": "tech_words_and_identifier",
+        "text": "Paperclip Supabase sync UMRN 1234567",
+        "blocked": false
+      },
+      {
+        "id": "empty_string",
+        "text": "",
+        "blocked": false
+      }
+    ],
+    "object_cases": [
+      {
+        "id": "object_title_name_description_mrn",
+        "object": {
+          "title": "Jane Citizen",
+          "description": "MRN 123456"
+        },
+        "blocked": true
+      },
+      {
+        "id": "object_nested_name_and_umrn_in_other_branch",
+        "object": {
+          "issue": {
+            "title": "Review for Jane Citizen"
+          },
+          "meta": {
+            "note": "UMRN 1234567"
+          }
+        },
+        "blocked": true
+      },
+      {
+        "id": "object_array_of_strings",
+        "object": {
+          "lines": [
+            "Jane Citizen",
+            "MRN 123456"
+          ]
+        },
+        "blocked": true
+      },
+      {
+        "id": "object_umrn_alone",
+        "object": {
+          "title": "Follow up",
+          "description": "UMRN 1234567"
+        },
+        "blocked": false
+      },
+      {
+        "id": "object_no_identifier",
+        "object": {
+          "title": "Jane Citizen",
+          "description": "called about the roster"
+        },
+        "blocked": false
+      }
+    ]
+  }
+}

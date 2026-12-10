@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
@@ -205,6 +206,54 @@ check('Codex P1 #2: single-field and split nested clinical objects preserve key 
     tool_input: { content: { umrn: 'A1234567' } },
   });
   assert.equal(memSingleUmrn?.hard, true, 'memoryDecision must hard-deny nested single-field umrn');
+});
+
+// Paperclip write tier (Josh, 10 Dec 2026): a bare UMRN/MRN is allowed; a UMRN/MRN near a likely patient name is not.
+check('paperclip_write tier: shared cases agree with expectations and with the Python implementation', () => {
+  const pw = JSON.parse(
+    readFileSync(fileURLToPath(new URL('./fixtures/patient-filter-paperclip-write.json', import.meta.url)), 'utf8'),
+  ).paperclip_write_tier;
+  const js = {};
+  for (const c of pw.text_cases) {
+    const r = checkPatientData(c.text, { tier: 'paperclip_write' });
+    assert.equal(r.blocked, c.blocked, `${c.id}: ${JSON.stringify(r)}`);
+    assert.deepEqual(r.reasons, c.blocked ? ['paperclip_umrn_and_name'] : [], c.id);
+    assert.equal(r.tier, 'paperclip_write');
+    js[c.id] = { blocked: r.blocked, reasons: [...r.reasons] };
+  }
+  for (const c of pw.object_cases) {
+    const r = checkObjectPatientData(c.object, { tier: 'paperclip_write' });
+    assert.equal(r.blocked, c.blocked, `${c.id}: ${JSON.stringify(r)}`);
+    js[c.id] = { blocked: r.blocked, reasons: [...r.reasons] };
+  }
+  const py = [
+    'import json, sys, pathlib',
+    'sys.path.insert(0, ".")',
+    'import patient_filter as pf',
+    'fx = json.loads(pathlib.Path("fixtures/patient-filter-paperclip-write.json").read_text(encoding="utf-8"))["paperclip_write_tier"]',
+    'out = {}',
+    'for c in fx["text_cases"]:',
+    '    r = pf.check_patient_data(c["text"], tier="paperclip_write"); out[c["id"]] = {"blocked": r["blocked"], "reasons": r["reasons"]}',
+    'for c in fx["object_cases"]:',
+    '    r = pf.check_object_patient_data(c["object"], tier="paperclip_write"); out[c["id"]] = {"blocked": r["blocked"], "reasons": r["reasons"]}',
+    'print(json.dumps(out))',
+  ].join('\n');
+  const proc = spawnSync('python3', ['-B', '-c', py], {
+    cwd: fileURLToPath(new URL('.', import.meta.url)),
+    encoding: 'utf8',
+  });
+  assert.equal(proc.status, 0, proc.stderr);
+  assert.deepEqual(JSON.parse(proc.stdout), js, 'Python and JS paperclip_write verdicts must agree on every case');
+});
+
+check('paperclip_write tier leaves read and store_send behaviour unchanged', () => {
+  assert.equal(checkPatientData('UMRN 1234567 Jane Citizen', { tier: 'read' }).blocked, false);
+  assert.equal(checkPatientData('UMRN 1234567', { tier: 'store_send' }).blocked, true);
+  assert.equal(checkPatientData('Patient: Jane Citizen | UMRN: A1234567', { tier: 'read' }).blocked, true);
+  assert.equal(checkPatientData('Patient: Jane Citizen | UMRN: A1234567', { tier: 'paperclip_write' }).blocked, true);
+  assert.equal(checkPatientData('Patient: Jane Citizen DOB: 14/05/1982 clozapine', { tier: 'paperclip_write' }).blocked, false);
+  const fb = loadPatientSpec('/nonexistent/sensitive-patterns.json');
+  assert.equal(checkPatientData('Jane Citizen UMRN 1234567', { tier: 'paperclip_write', spec: fb }).blocked, true);
 });
 
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));

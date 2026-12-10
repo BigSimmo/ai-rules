@@ -188,6 +188,37 @@ def main() -> int:
     check('memory_optout_still_blocked', sm_hook._is_phi_or_optout('do not save this') is True)
     check('store_send_unchanged_name_dob', pf.check_patient_data('Patient: Jane Citizen DOB: 14/05/1982 clozapine', tier='store_send')['blocked'] is True)
 
+    # Paperclip write tier (Josh, 10 Dec 2026): a bare UMRN/MRN is allowed; a UMRN/MRN near a likely patient name is not.
+    pw = json.loads((ROOT / 'fixtures' / 'patient-filter-paperclip-write.json').read_text(encoding='utf-8'))['paperclip_write_tier']
+    pw_py: dict[str, dict] = {}
+    for case in pw['text_cases']:
+        res = pf.check_patient_data(case['text'], tier='paperclip_write')
+        check(f"paperclip_write_{case['id']}", res['blocked'] is case['blocked'], str(res))
+        check(f"paperclip_write_{case['id']}_reason", res['reasons'] == (['paperclip_umrn_and_name'] if case['blocked'] else []), str(res))
+        check(f"paperclip_write_{case['id']}_tier", res['tier'] == 'paperclip_write')
+        pw_py[case['id']] = {'blocked': res['blocked'], 'reasons': res['reasons']}
+    for case in pw['object_cases']:
+        res = pf.check_object_patient_data(case['object'], tier='paperclip_write')
+        check(f"paperclip_write_object_{case['id']}", res['blocked'] is case['blocked'], str(res))
+        pw_py[case['id']] = {'blocked': res['blocked'], 'reasons': res['reasons']}
+    # The new tier is additive: the read and store_send tiers do not see it, and the read tier still allows these layouts.
+    check('read_tier_unchanged_unlabelled_name', pf.check_patient_data('UMRN 1234567 Jane Citizen', tier='read')['blocked'] is False)
+    check('store_send_tier_unchanged_bare_umrn', pf.check_patient_data('UMRN 1234567', tier='store_send')['blocked'] is True)
+    check('paperclip_write_superset_of_read', pf.check_patient_data('Patient: Jane Citizen | UMRN: A1234567', tier='read')['blocked'] is True and pf.check_patient_data('Patient: Jane Citizen | UMRN: A1234567', tier='paperclip_write')['blocked'] is True)
+    check('paperclip_write_no_store_send_patterns', pf.check_patient_data('Patient: Jane Citizen DOB: 14/05/1982 clozapine', tier='paperclip_write')['blocked'] is False)
+    check('paperclip_write_fail_closed_fallback', pf.check_patient_data('Jane Citizen UMRN 1234567', tier='paperclip_write', spec=fb)['blocked'] is True)
+    js_pw = (
+        "import { readFileSync } from 'node:fs';"
+        "import { checkPatientData, checkObjectPatientData } from './patient-filter.mjs';"
+        "const fx = JSON.parse(readFileSync('./fixtures/patient-filter-paperclip-write.json', 'utf8')).paperclip_write_tier;"
+        "const out = {};"
+        "for (const c of fx.text_cases) { const r = checkPatientData(c.text, { tier: 'paperclip_write' }); out[c.id] = { blocked: r.blocked, reasons: [...r.reasons] }; }"
+        "for (const c of fx.object_cases) { const r = checkObjectPatientData(c.object, { tier: 'paperclip_write' }); out[c.id] = { blocked: r.blocked, reasons: [...r.reasons] }; }"
+        "console.log(JSON.stringify(out));"
+    )
+    proc_pw = subprocess.run(['node', '--input-type=module', '-e', js_pw], cwd=str(ROOT), capture_output=True, text=True, check=True)
+    check('paperclip_write_js_python_parity', json.loads(proc_pw.stdout) == pw_py, f'py={pw_py} js={proc_pw.stdout}')
+
     print(json.dumps({'ok': True, 'suite': 'test-patient-filter.py', 'passed': passed}))
     return 0
 
