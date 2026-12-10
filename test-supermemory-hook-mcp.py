@@ -3,6 +3,11 @@ import json
 import pathlib
 import subprocess
 import sys
+import os
+
+# Run in interactive mode by default so an ambient HERMES_HEADLESS_NO_ASK=1 cannot turn
+# expected 'ask' results into 'deny'. Headless cases below set it explicitly.
+os.environ["HERMES_HEADLESS_NO_ASK"] = "0"
 
 HOOK = r"C:\Users\joshs\.gemini\config\hooks\supermemory_hook.py"
 SRC_HOOK = str(pathlib.Path(__file__).resolve().parent / "hooks-src" / "supermemory_hook.py")
@@ -56,6 +61,22 @@ def main():
         ("colab-mcp token deny", mcp("colab-mcp", "open_colab_browser_connection", {"url": f"https://example.com/?k={fake_tok}"}), "deny"),
         ("src sm read-only SOP URL allow", mcp("supermemory", "search_memory", {"query": "https://health.wa.gov.au/sop UMRN workflow"}), "allow"),
         ("src sm add_memory quoted opt-out allow", mcp("supermemory", "add_memory", {"content": 'Rule note: handle "do not save this" safely.'}), "allow"),
+        ("src cloudflare docs allow", mcp("cloudflare", "docs", {"query": "workers"}), "allow"),
+        ("src cloudflare search allow", mcp("cloudflare", "search", {"code": "spec"}), "allow"),
+        ("src cloudflare usage_alert allow", mcp("cloudflare", "usage_alert", {}), "allow"),
+        ("src cloudflare execute ask", mcp("cloudflare", "execute", {"code": "() => 1"}), "ask"),
+        ("src edge-hub edge_status allow", mcp("edge-hub", "edge_status", {}), "allow"),
+        ("src edge-hub edge_monitor_check allow", mcp("edge-hub", "edge_monitor_check", {}), "allow"),
+        ("src edge-hub edge_inbox_list allow", mcp("edge-hub", "edge_inbox_list", {}), "allow"),
+        ("src edge-hub edge_ai_gateway_info allow", mcp("edge-hub", "edge_ai_gateway_info", {}), "allow"),
+        ("src edge-hub edge_backups_list allow", mcp("edge-hub", "edge_backups_list", {}), "allow"),
+        ("src edge-hub edge_watcher_list allow", mcp("edge-hub", "edge_watcher_list", {}), "allow"),
+        ("src edge-hub edge_ops_query allow", mcp("edge-hub", "edge_ops_query", {}), "allow"),
+        ("src edge-hub edge_workflow_status allow", mcp("edge-hub", "edge_workflow_status", {}), "allow"),
+        ("src edge-hub edge_webhook_effect_status allow", mcp("edge-hub", "edge_webhook_effect_status", {}), "allow"),
+        ("src edge-hub write ask", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "non-clinical note"}), "ask"),
+        ("src edge-hub write PHI deny", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "Patient UMRN: 1234567"}), "deny"),
+        ("src cloudflare_cloudflare execute ask", mcp("cloudflare_cloudflare", "execute", {"code": "() => 1"}), "ask"),
         # Josh 10 Dec 2026 (option A): memories blocked only for identifier + name together.
         ("src sm add_memory UMRN+name deny", mcp("supermemory", "add_memory", {"content": "Patient: Jane Citizen UMRN: A1234567"}), "deny"),
         ("src sm add_memory identifier alone allow", mcp("supermemory", "add_memory", {"content": "UMRN: A1234567 workflow note"}), "allow"),
