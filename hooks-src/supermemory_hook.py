@@ -1303,7 +1303,7 @@ def handle_pre_invocation(payload: dict) -> dict:
     if temporary(payload, 'antigravity'):
         return {}
     raw_query = (payload.get('lastUserInput') or '').strip()
-    if not raw_query or raw_query[0] in ('/', '!', '#'):
+    if not raw_query or raw_query[0] in ('/', '!', '#') or _REMEMBER_USER_RE.match(raw_query):
         return {}
     conv_id = payload.get('conversationId') or 'default'
     state_dir = _state_dir_for('antigravity')
@@ -1381,7 +1381,7 @@ def handle_user_prompt(payload: dict) -> dict:
         return {}
 
     cleaned_for_capture = clean_text(raw_query)
-    if cleaned_for_capture and not is_excluded_turn(cleaned_for_capture) and not re.fullmatch(r'/remember(?:\s+(?:preview|dry[- ]?run))?\.?', cleaned_for_capture, re.I):
+    if cleaned_for_capture and not is_excluded_turn(cleaned_for_capture) and not _REMEMBER_USER_RE.match(cleaned_for_capture):
         exclusion_marker = pop_slot(sid, 'excluded_user_turn', state_dir, consume=False)
         if exclusion_marker:
             # Keep the late-reply quarantine bound to the exact exclusion it follows.
@@ -1646,7 +1646,7 @@ def _handle_stop_grok(payload: dict) -> dict:
             cleaned = clean_text(raw_text)
             if not cleaned or _is_mostly_logs(visible) or _is_phi_or_optout(cleaned):
                 continue
-            if role == 'user' and re.fullmatch(r'/remember(?:\s+(?:preview|dry[- ]?run))?\.?', cleaned, re.I):
+            if role == 'user' and _REMEMBER_USER_RE.match(cleaned):
                 continue
             if role == 'assistant' and (cleaned.lstrip().startswith('### Remember Receipt') or '### Remember Receipt —' in cleaned[:300]):
                 continue
@@ -2048,11 +2048,24 @@ _TRUSTED_MCP_SERVERS = frozenset({
     'google-cloud-developer_developer-knowledge',
     'railway_mcp',
     'cloudflare_cloudflare',
+    'cloudflare',
+    'edge-hub',
     'composio',
     'hermes',
     'figma_figma',
     'colab-mcp',
     'colab-headless',
+})
+_EDGE_HUB_READ_ONLY_TOOLS = frozenset({
+    'edge_status',
+    'edge_monitor_check',
+    'edge_inbox_list',
+    'edge_ai_gateway_info',
+    'edge_backups_list',
+    'edge_watcher_list',
+    'edge_ops_query',
+    'edge_workflow_status',
+    'edge_webhook_effect_status',
 })
 _COMPOSIO_PROXY_TOOLS = frozenset({
     'composio_multi_execute_tool',
@@ -2680,10 +2693,21 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
                 return {'decision': 'ask'}
         return {'decision': 'allow'}
 
-    if server == 'cloudflare_cloudflare' and target == 'execute':
+    if server in ('cloudflare', 'cloudflare_cloudflare') and target == 'execute':
         # Josh, 10 Dec 2026: an explicit HTTP GET (with no code/script body) is a read and is allowed.
-        if str(inner_args.get('method') or '').strip().upper() == 'GET' and not (inner_args.get('code') or inner_args.get('script')):
+        if server == 'cloudflare_cloudflare' and str(inner_args.get('method') or '').strip().upper() == 'GET' and not (inner_args.get('code') or inner_args.get('script')):
             return {'decision': 'allow'}
+        return {'decision': 'ask'}
+
+    if server in ('edge-hub', 'edge_hub'):
+        if target in _EDGE_HUB_READ_ONLY_TOOLS:
+            return {'decision': 'allow'}
+        phi = check_object_patient_data(inner_args, tier='store_send')
+        if phi['blocked']:
+            return {
+                'decision': 'deny',
+                'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on edge-hub write.",
+            }
         return {'decision': 'ask'}
 
     if server == 'gcloud-mcp' and target == 'run_gcloud_command':
