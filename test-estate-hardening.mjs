@@ -421,6 +421,38 @@ test('batch 2 headless: non-vital asks allow with an alert, vital asks deny, com
   assert.equal(cliMailCalendarDecision('gmail mutate delete --id 1', { canAsk: false })?.decision, 'deny');
 });
 
+// Josh, 10 Dec 2026: Paperclip writes use the paperclip_write patient tier. A bare UMRN/MRN is allowed; a UMRN/MRN
+// together with a likely patient name is refused. Reads are untouched.
+test('paperclip writes: bare UMRN allowed, UMRN with a patient name denied, reads untouched', () => {
+  const mcp = (server, tool, args = {}) => ({ tool_name: `mcp__${server}__${tool}`, tool_input: args });
+  const decide = (payload) => nonSupermemoryMcpDecision(payload, 'call_mcp_tool', { canAsk: true, checkObjectPatientData });
+  const blocked = [
+    { title: 'Follow up', description: 'UMRN 1234567 Jane Citizen' },
+    { title: 'Jane Citizen', description: 'MRN 123456' },
+    { comment: 'Mrs Citizen UMRN 1234567' },
+    { comment: 'CITIZEN, Jane  UMRN 1234567' },
+    { comment: 'UMRN: E1234567\nSurname: CITIZEN\nGiven: Jane' },
+  ];
+  for (const args of blocked) {
+    const res = decide(mcp('paperclip', 'paperclipCreateIssue', args));
+    assert.equal(res?.decision, 'deny', JSON.stringify(args));
+    assert.equal(res?.hard, true);
+    assert.match(res?.reason ?? '', /Patient filter \(Paperclip write\): blocked a UMRN\/MRN together with a patient name/);
+    assert.match(res?.reason ?? '', /paperclip_umrn_and_name/);
+  }
+  for (const args of [
+    { title: 'Check import', description: 'UMRN 1234567' },
+    { comment: 'MRN: 123456 needs follow-up, see discharge summary' },
+    { title: 'Reply to Fiona Stanley Hospital', description: 'From: jane.citizen@health.wa.gov.au\nSubject: Roster\nKind regards' },
+  ]) {
+    assert.equal(decide(mcp('paperclip', 'paperclipUpdateIssue', args))?.decision, 'allow', JSON.stringify(args));
+  }
+  // A GET API call is a read and is not content-filtered.
+  assert.equal(decide(mcp('paperclip', 'paperclipApiRequest', { method: 'GET', path: '/api/search?q=Jane Citizen UMRN 1234567' }))?.decision, 'allow');
+  assert.equal(decide(mcp('paperclip', 'list_issues', { query: 'Jane Citizen UMRN 1234567' }))?.decision, 'allow');
+  // Other servers keep their own tiers: a bare UMRN on a Crosswalk write is still refused by store_send.
+  assert.equal(decide(mcp('crosswalk', 'post', { text: 'UMRN 1234567' }))?.decision, 'deny');
+});
 
 // Josh, 10 Dec 2026 (batch 3): production writes through MCP tool servers respect the signed prod-open window; billing actions always ask.
 const PROD_KEY = 'synthetic-estate-prod-key-not-real';
