@@ -6,8 +6,8 @@ Mirrors hardstops.mjs for Python hooks, Hermes, and Antigravity:
      deletes, no secret printing, no WA Health send without R52 receipt.
   2. Signature-verified approvals (R38, R41): single channel bound to Josh's
      Telegram ID, or relayed with verbatim quote + source + time + scope.
-  3. Godmode session lock (R104, R10, J8): installed host + valid session lock,
-     still inside the vital fence.
+  3. (Retired 10 Dec 2026) Godmode session lock (R104): no longer enforced here. The lock
+     helpers remain; godmode stays inside the vital fence like any other caller.
   4. Untrusted-content taint rule (R102, Q182): mail/web/board/untrusted memory
      cannot trigger any vital action or satisfy approvals.
   5. Temporary `prod open` write window (L1.15, D13, A2): Josh-only signed,
