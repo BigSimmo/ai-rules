@@ -70,6 +70,16 @@ def main():
         ("src github push_files main ask", mcp("github-mcp-server", "push_files", {"branch": "main"}), "ask"),
         ("src github create_or_update_file master ask", mcp("github-mcp-server", "create_or_update_file", {"branch": "master"}), "ask"),
         ("src github push_files feature allow", mcp("github-mcp-server", "push_files", {"branch": "feat/x"}), "allow"),
+        # Review fixes, 10 Dec 2026: read-named secret tools and extra destructive verbs still ask.
+        ("src unknown read-prefixed secret ask", mcp("brand_new_plugin", "get_secret"), "ask"),
+        ("src unknown read-prefixed token ask", mcp("brand_new_plugin", "read_token"), "ask"),
+        ("src unknown plain list allow", mcp("brand_new_plugin", "list_items"), "allow"),
+        ("src unknown plain write allow", mcp("brand_new_plugin", "run_action"), "allow"),
+        ("src unknown reset ask", mcp("brand_new_plugin", "reset_account"), "ask"),
+        ("src unknown revoke ask", mcp("brand_new_plugin", "revoke_access"), "ask"),
+        ("src unknown cancel ask", mcp("brand_new_plugin", "cancel_subscription"), "ask"),
+        ("src composio multi secret-read ask", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_GET_ACCESS_TOKEN"}]}), "ask"),
+        ("src composio multi read allow", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_FETCH_EMAILS"}]}), "allow"),
     ]
     for label, payload, want in src_colab_cases:
         got = run_hook(payload, hook_path=SRC_HOOK).get("decision")
@@ -364,6 +374,7 @@ def main():
         ("composio multi read allow", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_FETCH_EMAILS"}]}), "allow"),
         ("composio multi mixed ask", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_FETCH_EMAILS"}, {"tool_slug": "GITHUB_CREATE_ISSUE"}]}), "ask"),
         ("composio multi write ask", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GITHUB_CREATE_ISSUE"}]}), "ask"),
+        ("composio multi secret-read ask", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_GET_ACCESS_TOKEN"}]}), "ask"),
         ("composio proxy GET allow", mcp("composio", "COMPOSIO_PROXY_EXECUTE", {"method": "GET", "endpoint": "/x"}), "allow"),
         ("composio proxy POST ask", mcp("composio", "COMPOSIO_PROXY_EXECUTE", {"method": "POST", "endpoint": "/x"}), "ask"),
         ("composio workbench ask", mcp("composio", "COMPOSIO_REMOTE_WORKBENCH", {"code": "print(1)"}), "ask"),
@@ -397,6 +408,12 @@ def main():
         ("unknown send ask", mcp("brand_new_plugin", "send_message"), "ask"),
         ("unknown purchase ask", mcp("brand_new_plugin", "make_purchase"), "ask"),
         ("unknown secret ask", mcp("brand_new_plugin", "set_secret"), "ask"),
+        ("unknown read-prefixed secret ask", mcp("brand_new_plugin", "get_secret"), "ask"),
+        ("unknown read-prefixed token ask", mcp("brand_new_plugin", "read_token"), "ask"),
+        ("unknown plain list allow", mcp("brand_new_plugin", "list_items"), "allow"),
+        ("unknown reset ask", mcp("brand_new_plugin", "reset_account"), "ask"),
+        ("unknown revoke ask", mcp("brand_new_plugin", "revoke_access"), "ask"),
+        ("unknown cancel ask", mcp("brand_new_plugin", "cancel_subscription"), "ask"),
     ]
     for label, payload, want in cases:
         got = run_hook(payload).get("decision")

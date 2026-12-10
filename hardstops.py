@@ -6,8 +6,8 @@ Mirrors hardstops.mjs for Python hooks, Hermes, and Antigravity:
      deletes, no secret printing, no WA Health send without R52 receipt.
   2. Signature-verified approvals (R38, R41): single channel bound to Josh's
      Telegram ID, or relayed with verbatim quote + source + time + scope.
-  3. Godmode session lock (R104, R10, J8): installed host + valid session lock,
-     still inside the vital fence.
+  3. (Retired 10 Dec 2026) Godmode session lock (R104): no longer enforced here. The lock
+     helpers remain; godmode stays inside the vital fence like any other caller.
   4. Untrusted-content taint rule (R102, Q182): mail/web/board/untrusted memory
      cannot trigger any vital action or satisfy approvals.
   5. Temporary `prod open` write window (L1.15, D13, A2): Josh-only signed,
@@ -1141,11 +1141,9 @@ def estop_read_only_call(tool_name: str = "", command: str = "") -> bool:
                 continue
             return False
         if program == "node":
-            script = next((a for a in low if not a.startswith("-")), None)
-            if script and re.search(r"(?:^|/)estop\.mjs$", script.replace("\\", "/")):
-                idx = low.index(script)
-                if len(low) == idx + 2 and low[idx + 1] == "status":
-                    continue
+            # Exactly `node <path>scripts/estop.mjs status`: no Node option, no extra token, no chaining, no env prefix (rejected above).
+            if len(stmts) == 1 and len(tokens) == 3 and low[1] == "status" and re.search(r"(?:^|/)scripts/estop\.mjs$", low[0].replace("\\", "/")):
+                continue
             return False
         return False
     return True
