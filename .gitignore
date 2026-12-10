@@ -13,6 +13,7 @@ skills-delivery-state.json
 # rules-watch proposals wait locally for the weekly rules batch (plan Amendment 12)
 proposals/*
 !proposals/README.md
+!proposals/apply-group-bd-client-configs.ps1
 
 # Local environment and secret files
 .env*

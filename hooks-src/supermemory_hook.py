@@ -172,10 +172,37 @@ _DEFAULT_SENSITIVE_HOST_LABEL_PREFIXES: tuple[str, ...] = ()
 _SENSITIVE_ORIGINS_CACHE: tuple[tuple[str, ...], frozenset[str], tuple[str, ...]] | None = None
 
 
+def _cli_client_arg() -> str:
+    for arg in sys.argv[2:]:
+        low = str(arg).strip().lower()
+        if low in ('grok', 'antigravity', 'gemini'):
+            return low
+        if low.startswith('--client='):
+            val = low.split('=', 1)[1].strip()
+            if val in ('grok', 'antigravity', 'gemini'):
+                return val
+    if '--client' in sys.argv[2:]:
+        idx = sys.argv.index('--client', 2)
+        if idx + 1 < len(sys.argv):
+            val = str(sys.argv[idx + 1]).strip().lower()
+            if val in ('grok', 'antigravity', 'gemini'):
+                return val
+    return ''
+
+
 def _detect_client(payload: dict | None = None, event: str = '') -> str:
     override = os.environ.get('SUPERMEMORY_HOOK_CLIENT', '').strip().lower()
-    if override in ('grok', 'antigravity'):
+    if override in ('grok', 'antigravity', 'gemini'):
         return override
+    cli_client = _cli_client_arg()
+    if cli_client:
+        return cli_client
+    if event == 'BeforeTool':
+        return 'gemini'
+    if isinstance(payload, dict) and str(payload.get('hook_event_name') or '').strip() == 'BeforeTool':
+        return 'gemini'
+    if any(os.environ.get(k) for k in ('GEMINI_CLI', 'GEMINI_SESSION_ID', 'GEMINI_PROJECT_DIR', 'GEMINI_CLI_VERSION')):
+        return 'gemini'
     try:
         parts_lower = {p.lower() for p in pathlib.Path(__file__).resolve().parts}
         if '.grok' in parts_lower:
@@ -1019,11 +1046,11 @@ def temporary(payload: dict, client: str = 'antigravity') -> bool:
             save_state(sid, state, state_dir)
         return blocked
 
-    conv = payload.get('conversationId') or 'default'
+    conv = payload.get('conversationId') or payload.get('session_id') or payload.get('sessionId') or 'default'
     state = load_state(conv, state_dir, client='antigravity')
     if state.get('privacyBlocked'):
         return True
-    text = payload.get('lastUserInput') or ''
+    text = payload.get('lastUserInput') or get_prompt_text(payload) or ''
     visibility = _has_session_private_directive(text)
     blocked = (
         visibility
@@ -2468,6 +2495,7 @@ _OPTION_1A_OWNER_GATE_PATTERNS = (
     re.compile(r'(?:^|/)(?:guard-tripwire|stop-all-agents|Set-YoloMode)\.ps1$', re.I),
     re.compile(r'(?:^|/)(?:supermemory|guards|sensitive-patterns|yolo-mode|permissions-matrix)\.json$', re.I),
     re.compile(r'(?:^|/)PERMISSIONS\.md$', re.I),
+    re.compile(r'(?:^|/)hard-lines\.md$', re.I),
     re.compile(r'(?:^|/)(?:pre-commit|pre-push|rules-approval-signers|CODEOWNERS)$', re.I),
     re.compile(r'(?:^|/)(?:rules-approval|rules-approval-review-notify)\.yml$', re.I),
     re.compile(
@@ -2934,6 +2962,26 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
     return {'decision': 'allow'}
 
 
+def _skip_forget_ask(payload: dict | None = None) -> bool:
+    """Suppress duplicate forget_memory prompt when shared-guard-adapter.mjs or host ask rules own it."""
+    if os.environ.get('SUPERMEMORY_SKIP_FORGET_ASK') == '1' or os.environ.get('SHARED_GUARD_HANDLES_FORGET') == '1':
+        return True
+    if '--skip-forget-ask' in sys.argv[2:]:
+        return True
+    return bool(isinstance(payload, dict) and payload.get('skipForgetAsk') is True)
+
+
+def _coerce_client_decision(res: dict, client: str) -> dict:
+    """Gemini CLI BeforeTool only accepts allow/deny; convert unsupported ask to fail-closed deny."""
+    if client == 'gemini' and res.get('decision') == 'ask':
+        orig_reason = str(res.get('reason') or 'Interactive confirmation required.').strip()
+        return {
+            'decision': 'deny',
+            'reason': f'Gemini CLI BeforeTool does not support interactive ask prompts: {orig_reason}',
+        }
+    return res
+
+
 def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None = None) -> dict:
     """Gate Supermemory/MCP calls. Accepts (payload) or (api_key, payload) for compatibility."""
     payload = maybe_payload if isinstance(maybe_payload, dict) else (
@@ -2969,7 +3017,8 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
         or (not server_name and 'supermemory' in tool_name)
     )
     if not is_sm:
-        return _classify_non_sm_mcp(server_name, mcp_tool_name, tool_name, inner_args)
+        res = _classify_non_sm_mcp(server_name, mcp_tool_name, tool_name, inner_args)
+        return _coerce_client_decision(res, client)
     if temporary(payload, client):
         return {'decision': 'deny', 'reason': 'Supermemory is disabled for this private session.'}
 
@@ -2991,11 +3040,17 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
 
     action = str(inner_args.get('action') or '').strip().lower()
     if 'forget' in target_tool or action == 'forget':
-        return {'decision': 'ask', 'reason': 'Confirm before forgetting Supermemory memories.'}
+        if _skip_forget_ask(payload):
+            return {'decision': 'allow'}
+        return _coerce_client_decision(
+            {'decision': 'ask', 'reason': 'Confirm before forgetting Supermemory memories.'},
+            client,
+        )
     return {'decision': 'allow'}
 
 
-def _finalize_pre_tool_decision(res: dict) -> tuple[dict, int]:
+def _finalize_pre_tool_decision(res: dict, client: str = 'antigravity') -> tuple[dict, int]:
+    res = _coerce_client_decision(res, client)
     if os.environ.get('HERMES_HEADLESS_NO_ASK') == '1':
         if res.get('decision') == 'ask' and res.get('vital') is False:
             # Josh, 10 Dec 2026: a NON-vital ask in headless mode is allowed and logged (vital asks below still deny).
@@ -3015,17 +3070,22 @@ def _finalize_pre_tool_decision(res: dict) -> tuple[dict, int]:
             return res, 2
     if isinstance(res, dict) and 'vital' in res:
         res = {k: v for k, v in res.items() if k != 'vital'}
+    if client == 'gemini':
+        if res.get('decision') == 'deny':
+            return res, 2
+        return {'decision': 'allow'}, 0
     return res, 0
 
 
 def main() -> int:
     event = sys.argv[1] if len(sys.argv) > 1 else ''
+    is_pre_tool = event in ('PreToolUse', 'BeforeTool')
     try:
         raw_bytes = sys.stdin.buffer.read()
         raw = raw_bytes.decode('utf-8-sig', errors='replace')
         payload = json.loads(raw) if raw.strip() else {}
         if not isinstance(payload, dict):
-            if event == 'PreToolUse':
+            if is_pre_tool:
                 sys.stdout.write(json.dumps({'decision': 'deny', 'reason': 'supermemory_hook PreToolUse payload must be a JSON object (fail-closed).'}) + '\n')
                 sys.stdout.flush()
                 return 2
@@ -3033,7 +3093,7 @@ def main() -> int:
             sys.stdout.flush()
             return 0
     except Exception:
-        if event == 'PreToolUse':
+        if is_pre_tool:
             sys.stdout.write(json.dumps({'decision': 'deny', 'reason': 'supermemory_hook PreToolUse failed to parse stdin JSON (fail-closed).'}) + '\n')
             sys.stdout.flush()
             return 2
@@ -3041,8 +3101,9 @@ def main() -> int:
         sys.stdout.flush()
         return 0
 
-    if event == 'PreToolUse':
-        res, code = _finalize_pre_tool_decision(handle_pre_tool(payload))
+    client = _detect_client(payload, event)
+    if is_pre_tool:
+        res, code = _finalize_pre_tool_decision(handle_pre_tool(payload), client=client)
         sys.stdout.write(json.dumps(res) + '\n')
         sys.stdout.flush()
         return code
@@ -3052,7 +3113,6 @@ def main() -> int:
         sys.stdout.flush()
         return 0
 
-    client = _detect_client(payload, event)
     result: dict = {}
     if event == 'SessionStart':
         result = handle_session_start(payload, client)
@@ -3073,7 +3133,7 @@ if __name__ == '__main__':
     try:
         raise SystemExit(main())
     except Exception:
-        if event == 'PreToolUse':
+        if event in ('PreToolUse', 'BeforeTool'):
             try:
                 sys.stdout.write(json.dumps({'decision': 'deny', 'reason': 'supermemory_hook PreToolUse unexpected error (fail-closed).'}) + '\n')
                 sys.stdout.flush()

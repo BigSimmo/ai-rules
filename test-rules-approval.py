@@ -92,6 +92,14 @@ class Gate(unittest.TestCase):
         self.assertEqual(rules, ['global-rules.md', 'core.md'])
         self.assertEqual(guards, ['mail-guard.mjs'])
         self.assertEqual(gate.changes_needing_approval(['working-rules.md', 'HOOKS.md']), ([], []))
+        # #11: pure rule-text edits in global-rules.md + core.md never collide with Lane-2 hard-lines.md.
+        pure_rules, pure_guards = gate.changes_needing_approval(['global-rules.md', 'core.md'])
+        self.assertEqual(pure_rules, ['global-rules.md', 'core.md'])
+        self.assertEqual(pure_guards, [])
+        hl_rules, hl_guards = gate.changes_needing_approval(['hard-lines.md', 'core.md'])
+        self.assertEqual(hl_rules, ['core.md'])
+        self.assertEqual(hl_guards, ['hard-lines.md'])
+        self.assertTrue(gate.is_guard('hard-lines.md'))
 
     def test_signers_file_is_a_guard(self):
         self.assertTrue(gate.is_guard('rules-approval-signers'))
