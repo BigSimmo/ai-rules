@@ -170,16 +170,18 @@ async function main() {
       const isExternalStoreMcp = /(?:supermemory|crosswalk|notion|github|paperclip|colab|cloudflare|edge[-_]?hub)/i.test(mcpServer || mcpBase);
       const isReadOnlyMcpAction =
         /^(?:get|list|read|search|fetch|query|find|show|inspect|status|health|describe|view)[-_]?/i.test(mcpBase) ||
-        (mcpServer === "paperclip" && mcpBase === "paperclipapirequest" && String(cmdInput?.method ?? "").trim().toUpperCase() === "GET") ||
+        (mcpServer === "paperclip" && cmdInput?.method != null && String(cmdInput.method).trim().toUpperCase() === "GET") ||
         (mcpServer.includes("crosswalk") && mcpBase === "mail" && /^(?:list|read|get|search|inbox|status)$/i.test(String(cmdInput?.action ?? "").trim()));
       const isMutatingMcpAction =
         !isReadOnlyMcpAction ||
         /(?:write|create|update|upsert|save|add|store|post|comment|upload|run|execute|push|append|insert|put|send|reply|forward|mutate|edit|patch|set)/i.test(mcpBase);
       if (isExternalStoreMcp && isMutatingMcpAction) {
         const { checkObjectPatientData } = await import("./patient-filter.mjs");
-        const phi = checkObjectPatientData(cmdInput, { tier: "store_send" });
+        // Josh, 10 Dec 2026: Paperclip takes WA Health content; only UMRN/MRN with a name (read tier) is refused there.
+        const phiTier = mcpServer === "paperclip" ? "read" : "store_send";
+        const phi = checkObjectPatientData(cmdInput, { tier: phiTier });
         if (phi.blocked && check({
-          deny: `BLOCKED (Phase A4 patient filter): refused mutating ${mcpServer || toolName} call containing store_send-tier patient data (${phi.reasons.join(", ")}).`,
+          deny: `BLOCKED (Phase A4 patient filter): refused mutating ${mcpServer || toolName} call containing ${phiTier}-tier patient data (${phi.reasons.join(", ")}).`,
         })) return;
       }
     }

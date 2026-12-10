@@ -138,11 +138,11 @@ check('paperclip-router routes non-patient WA Health SOP prompt and skips patien
 
   const skipPhi = evaluateRouting('Have codex review Patient: Jane Citizen | UMRN: A1234567');
   assert.equal(skipPhi.trigger, false);
-  assert.equal(skipPhi.reason, 'skip:wa_health_or_phi');
+  assert.equal(skipPhi.reason, 'skip:secret_or_phi');
 
   const skipSecret = evaluateRouting('Have codex rotate our api key in Paperclip');
   assert.equal(skipSecret.trigger, false);
-  assert.equal(skipSecret.reason, 'skip:wa_health_or_phi');
+  assert.equal(skipSecret.reason, 'skip:secret_or_phi');
 });
 
 check('precompact-capsule sanitizeText uses patient-filter redaction without blanket WA Health block', () => {

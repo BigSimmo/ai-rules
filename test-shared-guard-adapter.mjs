@@ -111,7 +111,7 @@ try {
   const hermesApproveCases = [
     ['shell write to guard file', { tool_name: 'terminal', args: { command: 'echo hi > C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs' } }, 'shared-guard:guard-file', true],
     ['supermemory delete', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } }, 'shared-guard:memory:supermemory:delete_document', true],
-    ['paperclip POST', { tool_name: 'mcp__paperclip__paperclipApiRequest', tool_input: { method: 'POST', path: '/api/issues/1/checkout' } }, 'shared-guard:mcp:paperclip:paperclipapirequest', false],
+    ['paperclip key change', { tool_name: 'mcp__paperclip__paperclipApiRequest', tool_input: { method: 'POST', path: '/api/keys' } }, 'shared-guard:mcp:paperclip:paperclipapirequest', true],
     ['railway redeploy', { tool_name: 'mcp__railway__redeploy', tool_input: { serviceId: 'svc-1' } }, 'shared-guard:mcp:railway:redeploy', true],
     ['1password MCP', { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } }, 'shared-guard:browser-or-1password', true],
     ['WARD_ALLOW_PUSH merge', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash' } }, 'shared-guard:ward-boundary', true],
@@ -844,7 +844,7 @@ try {
     // where non-vital asks would otherwise open+alert.
     const paperclipPhiPayload = {
       tool_name: 'mcp__paperclip__paperclipApiRequest',
-      tool_input: { method: 'POST', path: '/api/issues', body: { title: 'Follow up UMRN: A1234567' } },
+      tool_input: { method: 'POST', path: '/api/issues', body: { title: 'Follow up Patient: Jane Citizen, UMRN: A1234567' } },
     };
     r = run('hermes', paperclipPhiPayload, hermesHeadlessEnv);
     assert.equal(r.status, 2, `hermes headless Paperclip POST with UMRN must exit 2, got ${r.status}: ${r.stdout} ${r.stderr}`);
@@ -860,7 +860,7 @@ try {
 
     r = run('hermes', {
       tool_name: 'mcp__paperclip__paperclipApiRequest',
-      tool_input: { method: 'POST', title: 'Follow up UMRN: A1234567' },
+      tool_input: { method: 'POST', title: 'Follow up Patient: Jane Citizen, UMRN: A1234567' },
     }, hermesHeadlessEnv);
     assert.equal(r.status, 2, `hermes headless flat Paperclip POST with UMRN must exit 2: ${r.stdout}`);
     assert.equal(JSON.parse(r.stdout).action, 'block', `hermes headless flat Paperclip POST with UMRN must block: ${r.stdout}`);
