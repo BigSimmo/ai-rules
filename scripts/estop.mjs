@@ -20,7 +20,7 @@ import {
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
 export const AGENT_ENV_MARKERS = [
   'CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'ANTIGRAVITY_AGENT',
-  'HERMES_AGENT', 'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID',
+  'HERMES_AGENT', 'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_WORKER_LEASE_ID',
 ];
 
 export function detectAgentCaller(env = process.env) {

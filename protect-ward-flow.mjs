@@ -770,6 +770,7 @@ export function classifyToolRisk(rawOrPayload) {
   const isUnattended = process.env.HERMES_HEADLESS_NO_ASK === '1'
     || process.env.OPENCLAW_UNATTENDED === '1'
     || Boolean(process.env.PAPERCLIP_RUN_ID)
+    || Boolean(process.env.PAPERCLIP_WORKER_LEASE_ID)
     || Boolean(payload?.extra && typeof payload.extra === 'object' && payload.extra.kanban_task_id);
   let actionClass = 'ordinary';
   if (/(?:send[_-]?(?:mail|email|message|sms|telegram)|messages_send|outlook.*send|gmail.*send|slack.*post|webhook)/i.test(toolName)

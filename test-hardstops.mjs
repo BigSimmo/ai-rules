@@ -1111,3 +1111,8 @@ test('#60 Tier-1 batch approval receipt allows approved non-vital targets and st
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('AGENT_ENV_MARKERS includes PAPERCLIP_WORKER_LEASE_ID', async () => {
+  const { AGENT_ENV_MARKERS } = await import('./hardstops.mjs');
+  assert.equal(AGENT_ENV_MARKERS.includes('PAPERCLIP_WORKER_LEASE_ID'), true);
+});
