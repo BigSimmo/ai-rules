@@ -1763,6 +1763,16 @@ export function mcpBillingActionReason(mcpPayload, rawTool = '') {
   return hit ? `MCP tool '${hit}' on '${server}' looks like a billing, top-up or payment action and always requires Josh's confirmation.` : null;
 }
 
+const PAPERCLIP_SENSITIVE_TARGET_RE = /^(?:paperclipapprovaldecision|paperclip_approval_decision)$/i;
+const PAPERCLIP_SENSITIVE_PATH_RE =
+  /(?:^|\/)(?:board-api-keys|(?:api[-_]?)?(?:keys?|secrets?|tokens?)|board-claim|invites?|setup-secret|setup-token-login-sessions|trust-rules|user-secrets|rotate-secret)(?:\/|\?|$)|\/(?:approvals|cli-auth\/challenges|join-requests|agents|secret-proposals)\/[^/?]+\/(?:approve|reject|request-revision|resubmit|claim-api-key)\b|\/(?:agents|members)\/[^/?]+\/permissions\b|\/tools\/(?:policies|profiles|connections)(?:\/|\?|$)/i;
+
+function isSensitivePaperclipAction(target, innerArgs) {
+  if (PAPERCLIP_SENSITIVE_TARGET_RE.test(target)) return true;
+  // Check every route-bearing field: an empty or harmless `path` must not hide a sensitive `url`.
+  return [innerArgs?.path, innerArgs?.url].some((v) => v != null && PAPERCLIP_SENSITIVE_PATH_RE.test(String(v)));
+}
+
 export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', opts = {}) {
   const decision = nonSupermemoryMcpDecisionBase(mcpPayload, rawTool, opts);
   // Josh, 10 Dec 2026: the billing ask never replaces an existing deny; it only adds an ask where the base policy allowed or asked.
@@ -1933,9 +1943,9 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     if (!paperclipApiRead && !paperclipReadTarget) {
       const phiDeny = denyIfStoreSendPhi('Paperclip write', 'paperclip_write');
       if (phiDeny) return phiDeny;
-      // Secrets stay vital: minting or changing Paperclip keys, secrets or tokens still needs Josh.
-      if (/\/(?:api[-_]?)?(?:keys?|secrets?|tokens?)(?:\/|\?|$)/i.test(String(innerArgs.path ?? innerArgs.url ?? ''))) {
-        return askOrOpen('Paperclip key, secret or token change requires Josh\'s confirmation.');
+      // Keys, secrets, tokens, permissions, invites and board approvals stay vital: they still need Josh.
+      if (isSensitivePaperclipAction(target, innerArgs)) {
+        return askOrOpen('Paperclip key, secret, permission, or board-approval change requires Josh\'s confirmation.');
       }
     }
     return { decision: 'allow' };

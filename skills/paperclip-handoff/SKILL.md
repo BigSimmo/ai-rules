@@ -5,13 +5,13 @@ description: Paperclip multi-agent handoff, auto-routing, and checkout protocol.
 
 # Paperclip Handoff Protocol
 
-Use the `paperclip` MCP server for short-lived multi-agent execution handoffs under Josh's local Paperclip org. Notion `dot Task Ledger` remains the sole durable task ledger for long-lived work.
+Use the `paperclip` MCP server as Josh's sole live master coding & ops board (`Cloud Paperclip` primary, with `paperclip-guard-proxy` refusing a UMRN/MRN near a patient name, and enforcing execution policy). Notion is Docs-only (Knowledge/SOPs/Prompt Vault/Rules mirror), not a task ledger.
 
 ## When to Automatically Use Paperclip
 
 - Use Paperclip when Josh explicitly requests it or asks for a peer handoff. Honour an explicit no-delegation request.
 - Route a meaningful handoff when a peer has the access, expertise or independent judgement the task needs. Diagnose repeated failures and use a verified authorised alternative when available. Take Josh's decisions to him once with a recommendation.
-- Split independent work into child issues (`parentId`) when parallel execution helps. Keep a task that needs to resume across sessions on its original record, with the deliverable, evidence and next action. Mirror open tasks to Notion after 24 hours. Keep routine single-owner work local.
+- Split independent work into child issues (`parentId`) when parallel execution helps. Keep a task that needs to resume across sessions on its original record, with the deliverable, evidence and next action. Keep routine single-owner work local.
 - **Non-runnable seats (skip):** `claude-desktop` (interactive-only) and any currently paused agent.
 - **Hard exclusions:** never put secrets in Paperclip, and never a UMRN/MRN together with a patient name. A UMRN or MRN on its own may be written to Paperclip. Other WA Health and work-mail content is allowed (Josh, 10 Dec 2026); Josh approves hard lines.
 
@@ -67,12 +67,7 @@ can be set and read back. If that route is unavailable and no work item was
 delivered, use the private fallback in the [rollout
 procedure](../../README.md#publish-an-approved-rule-change-to-agents).
 
-## 4. Mirror Tasks >24h to Notion `dot Task Ledger`
-
-- Tasks open longer than **24 hours** (or multi-session / estate-tracked work) must be mirrored to Notion `dot Task Ledger` (`collection://ef3ca511-c488-4aba-ba1f-a5e20767a333`) following `notion-task-ledger` (or the Notion sync bridge) so Notion stays authoritative without duplicate rows.
-- Update closure status back across both systems when resolved.
-
-## 5. Strict Boundaries & Privacy
+## 4. Strict Boundaries & Privacy
 
 - **No UMRN/MRN with a patient name in Paperclip:** WA Health mailbox subjects, senders and body text may go into Paperclip issues, comments, or documents (Josh, 10 Dec 2026). A UMRN or MRN on its own may be written to Paperclip. A UMRN or MRN together with a patient name may not. The guard refuses a UMRN/MRN near a likely patient name, but pattern matching can miss unusual names, so leave out the patient name yourself whenever you include a UMRN/MRN.
 - **Zero secrets:** never include API keys, Paperclip agent keys, authorization headers, or passwords in any Paperclip field.

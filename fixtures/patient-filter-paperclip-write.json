@@ -211,6 +211,56 @@
         "id": "titlecase_greeting_comma_allowed",
         "text": "Thanks, Regards. UMRN 1234567",
         "blocked": false
+      },
+      {
+        "id": "pr278_filename_underscores",
+        "text": "Have codex review Citizen_Jane_A1234567.pdf",
+        "blocked": true
+      },
+      {
+        "id": "pr278_filename_hyphens",
+        "text": "Have codex review Citizen-Jane-A1234567.pdf",
+        "blocked": true
+      },
+      {
+        "id": "pr278_lowercase_forward_chain",
+        "text": "Fwd: Re: jane citizen umrn a1234567",
+        "blocked": true
+      },
+      {
+        "id": "pr278_lowercase_from_header",
+        "text": "From: jane citizen <test@example.com>\nUMRN: a1234567",
+        "blocked": true
+      },
+      {
+        "id": "pr278_zero_width_join",
+        "text": "Jane​Citizen A1234567",
+        "blocked": true
+      },
+      {
+        "id": "pr278_zero_width_inside_name",
+        "text": "Ja​ne Citizen UMRN 1234567",
+        "blocked": true
+      },
+      {
+        "id": "pr278_plural_stopword_allowed",
+        "text": "Check UMRN 123456 in Outlook Drafts and ask hermes",
+        "blocked": false
+      },
+      {
+        "id": "pr278_lowercase_label_task_words_allowed",
+        "text": "Re: fix the build for UMRN 1234567",
+        "blocked": false
+      },
+      {
+        "id": "pr278_lowercase_label_doc_words_allowed",
+        "text": "Fwd: review discharge summary UMRN 1234567",
+        "blocked": false
+      },
+      {
+        "id": "pr278_snake_case_identifier_allowed",
+        "text": "merge_request_fix UMRN 1234567",
+        "blocked": false
       }
     ],
     "object_cases": [
