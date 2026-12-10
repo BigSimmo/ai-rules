@@ -102,6 +102,9 @@ def main():
         ("gcloud free api enable allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["services", "enable", "serviceusage.googleapis.com"]}), "allow"),
         ("gcloud run api enable ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["services", "enable", "run.googleapis.com"]}), "ask"),
         ("gcloud update with other flag ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["run", "services", "update", "s", "--update-labels=a=b", "--memory=8Gi"]}), "ask"),
+        ("gcloud delete resource named add-labels ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "delete", "add-labels"]}), "ask"),
+        ("gcloud set-iam-policy add-labels ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["projects", "set-iam-policy", "add-labels"]}), "ask"),
+        ("gcloud add-labels verb allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "add-labels", "vm", "--labels=a=b"]}), "allow"),
         ("gcloud billing ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["billing", "projects", "link", "p"]}), "ask"),
     ]:
         got = mod.handle_pre_tool(payload)["decision"]
@@ -122,6 +125,10 @@ def main():
     # Josh, 10 Dec 2026: Railway writes prompt only for production.
     for label, payload, want in [
         ("railway staging allow", mcp("railway_mcp", "redeploy", {"environment": "staging"}), "allow"),
+        ("railway staging plain variable allow", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": {"LOG_LEVEL": "debug", "PORT": "3000"}}), "allow"),
+        ("railway staging secret variable ask", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": {"DB_PASSWORD": "x"}}), "ask"),
+        ("railway staging secret name entry ask", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": [{"name": "API_TOKEN", "value": "x"}]}), "ask"),
+        ("railway staging nested private key ask", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": {"n": {"private_key": "x"}}}), "ask"),
         ("railway production ask", mcp("railway_mcp", "redeploy", {"environment": "production"}), "ask"),
         ("railway id only ask", mcp("railway_mcp", "redeploy", {"environmentId": "abc"}), "ask"),
         ("railway delete staging ask", mcp("railway_mcp", "delete-service", {"environment": "staging"}), "ask"),
@@ -149,8 +156,17 @@ def main():
             _os2.environ.pop("HERMES_HEADLESS_NO_ASK", None)
         else:
             _os2.environ["HERMES_HEADLESS_NO_ASK"] = _prev_headless
-    _res, _code = mod._finalize_pre_tool_decision(mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": "x"})))
-    assert _res == {"decision": "ask"} and _code == 0, (_res, _code)
+    # Force headless off around this assertion so an ambient HERMES_HEADLESS_NO_ASK cannot change the expected result.
+    _prev_headless_off = _os2.environ.get("HERMES_HEADLESS_NO_ASK")
+    _os2.environ["HERMES_HEADLESS_NO_ASK"] = "0"
+    try:
+        _res, _code = mod._finalize_pre_tool_decision(mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": "x"})))
+        assert _res == {"decision": "ask"} and _code == 0, (_res, _code)
+    finally:
+        if _prev_headless_off is None:
+            _os2.environ.pop("HERMES_HEADLESS_NO_ASK", None)
+        else:
+            _os2.environ["HERMES_HEADLESS_NO_ASK"] = _prev_headless_off
 
     # Josh, 10 Dec 2026: HERMES_OWN_AGENT_IDS allowlist for hermes messages_send.
     import os as _os
@@ -162,6 +178,17 @@ def main():
         assert mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": "stranger"}))["decision"] == "ask"
         assert mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": ["agent-a", "stranger"]}))["decision"] == "ask"
         assert mod.handle_pre_tool(mcp("hermes", "messages_send", {}))["decision"] == "ask"
+        # The patient filter runs before the own-agent allow and the headless allow.
+        assert mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": "agent-a", "text": "Patient Jane Citizen UMRN: 1234567"}))["decision"] == "deny"
+        assert mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": "agent-a", "text": "build is green"}))["decision"] == "allow"
+        _os2.environ["HERMES_HEADLESS_NO_ASK"] = "1"
+        try:
+            res, code = mod._finalize_pre_tool_decision(mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": "stranger", "text": "Patient Jane Citizen UMRN: 1234567"})))
+            assert res["decision"] == "deny" and code == 2, (res, code)
+            res, code = mod._finalize_pre_tool_decision(mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": "stranger", "text": "build is green"})))
+            assert res["decision"] == "allow" and code == 0, (res, code)
+        finally:
+            _os2.environ.pop("HERMES_HEADLESS_NO_ASK", None)
     finally:
         _os.environ.pop("HERMES_OWN_AGENT_IDS", None)
         if _prev_own is not None:
@@ -192,6 +219,10 @@ def main():
             }),
         })()
         assert mod.handle_pre_tool(mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "PsychSift", "pullNumber": 121}))["decision"] == "ask"
+        # A non-deploying repo name must not skip the PR-diff check: owner-gated files still ask; an unverifiable diff falls back to the name allow.
+        assert mod.handle_pre_tool(mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "notes-site", "pullNumber": 121}))["decision"] == "ask"
+        mod.subprocess.run = lambda *a, **kw: type("P", (), {"returncode": 1, "stdout": ""})()
+        assert mod.handle_pre_tool(mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "notes-site", "pullNumber": 121}))["decision"] == "allow"
     finally:
         mod.subprocess.run = orig_subproc_run
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -310,6 +341,9 @@ def main():
         ("gcloud labels allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["storage", "buckets", "update", "gs://b", "--update-labels=a=b"]}), "allow"),
         ("gcloud free api enable allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["services", "enable", "serviceusage.googleapis.com"]}), "allow"),
         ("gcloud update with other flag ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["run", "services", "update", "s", "--update-labels=a=b", "--memory=8Gi"]}), "ask"),
+        ("gcloud delete resource named add-labels ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "delete", "add-labels"]}), "ask"),
+        ("gcloud set-iam-policy add-labels ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["projects", "set-iam-policy", "add-labels"]}), "ask"),
+        ("gcloud add-labels verb allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "add-labels", "vm", "--labels=a=b"]}), "allow"),
         ("gcloud create ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "create", "vm"]}), "ask"),
         ("gcloud billing ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["billing", "projects", "describe", "p"]}), "ask"),
         ("hermes list allow", mcp("hermes", "conversations_list"), "allow"),

@@ -36,11 +36,15 @@ function consumeRestartWindow(now, command) {
   if (consumedInProcess.has(`${key}\0${command}`)) return true;
   const file = WINDOW_STATE_FILE();
   try {
-    let used = null;
-    try { used = JSON.parse(readFileSync(file, 'utf8'))?.window ?? null; } catch (e) { if (e?.code !== 'ENOENT') return false; }
-    if (used === key) return false;
+    // Legacy state file (read-only now): a window already recorded there stays spent.
+    try { if (JSON.parse(readFileSync(file, 'utf8'))?.window === key) return false; } catch (e) { if (e?.code !== 'ENOENT') return false; }
+    // Atomic claim: one marker per window, named after the window key, created exclusively. EEXIST = allowance already spent;
+    // any other error fails closed.
     mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ window: key, usedAtUtc: now.toISOString() }));
+    const marker = `${file}.${key}.used`;
+    try {
+      writeFileSync(marker, JSON.stringify({ window: key, usedAtUtc: now.toISOString() }), { flag: 'wx' });
+    } catch (e) { return false; }
     consumedInProcess.add(`${key}\0${command}`);
     return true;
   } catch { return false; }
