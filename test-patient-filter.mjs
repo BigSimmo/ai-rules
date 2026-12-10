@@ -34,6 +34,15 @@ check('fail-closed fallback activates on missing spec file', () => {
   const res = checkPatientData('Patient: Jane Citizen | UMRN: A1234567', { tier: 'read', spec: fb });
   assert.equal(res.blocked, true);
   assert.equal(res.degraded, true);
+  for (const sample of [
+    'UMRN: E123 4567',
+    'MRN: 12-34-5678',
+    'Patient Name: Smith clozapine chart',
+    'DOB: 14/05/1982 clozapine inpatient ward',
+  ]) {
+    const sRes = checkPatientData(sample, { tier: 'store_send', spec: fb });
+    assert.equal(sRes.blocked, true, `fallback must block ${sample}`);
+  }
 });
 
 for (const c of fixtures.read_tier.must_block) {
