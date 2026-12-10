@@ -268,6 +268,21 @@ test('prod switch: agents cannot run prod.mjs on or off; status and look-alikes 
   }
 });
 
+test('prod switch: indirect, quoted, reordered and variable invocations are refused; only literal status passes', t => {
+  const f = fixture(t);
+  const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
+  for (const cmd of ['a=on; node scripts/prod.mjs $a', 'node scripts/prod.mjs "$(echo on)"', 'node scripts/prod.mjs --for 2h on', 'node ./scripts/../scripts/prod.mjs ON',
+    "node scripts/prod.mjs o''n", 'cmd=prod.mjs; node scripts/$cmd on', 'p=prod; node scripts/${p}.mjs on', 'node scripts/pro*.mjs on', 'node scripts/prod.mjs `echo on`',
+    'bash -c "node scripts/prod.mjs on"', './scripts/prod.mjs on', 'node scripts/prod.mjs', 'node scripts/prod.mjs status; node scripts/prod.mjs on',
+    'node scripts/prod.mjs status node scripts/prod.mjs on', 'node scripts/prod.mjs status $x', 'x=1 node scripts/prod.mjs off', 'node "scripts/prod.mjs" "on"']) {
+    assert.match(run(cmd) ?? '', /cannot open or close the production window/, cmd);
+  }
+  for (const cmd of ['node scripts/prod.mjs status', 'node scripts/prod.mjs status --json', 'cd /x && node scripts/prod.mjs status', 'grep on scripts/prod.mjs', 'cat scripts/prod.mjs',
+    'git diff scripts/prod.mjs', 'git add scripts/prod.mjs', 'node --test test-prod-cli.mjs', 'sed -n 1,20p scripts/prod.mjs']) {
+    assert.equal(run(cmd), null, cmd);
+  }
+});
+
 test('M1: the CLI runs end to end as a child process', t => {
   const f = fixture(t);
   const env = { ...CLEAN_ENV, HERMES_ESTOP_PATH: f.estopPath };
