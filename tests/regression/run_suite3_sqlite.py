@@ -3,6 +3,7 @@
 import json
 import shutil
 import sqlite3
+import sys
 import threading
 import time
 from pathlib import Path
@@ -198,8 +199,49 @@ stats["immutable_across_vacuum"] = {
     "after_vacuum_error": after_err,
 }
 
+# Test 3: a malformed DB must surface a sqlite3 error (never silently succeed)
+bad_db = WORK / "malformed.db"
+bad_db.write_bytes(b"this is not a sqlite database" * 64)
+malformed_err = None
+try:
+    bad_con = sqlite3.connect(str(bad_db))
+    bad_con.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+    bad_con.close()
+except sqlite3.DatabaseError as exc:
+    malformed_err = f"{type(exc).__name__}: {exc}"
+stats["malformed_db_error"] = malformed_err
+
+failures = []
+if stats["writer_errors"]:
+    failures.append(f"writer_errors: {stats['writer_errors']}")
+if stats["writes_committed"] <= 0:
+    failures.append("no writes committed")
+if stats["ro_errors"]:
+    failures.append(f"ro_errors: {stats['ro_errors']}")
+if stats["ro_reads_ok"] <= 0:
+    failures.append("no ro reads succeeded")
+# immutable_errors are expected/characterised (immutable=1 on a live WAL DB is unsafe); not a failure.
+if stats["immutable_reads_ok"] <= 0:
+    failures.append("no immutable reads succeeded")
+if stats["checkpoints_run"] <= 0:
+    failures.append("no checkpoints ran")
+if any(t.is_alive() for t in threads):
+    failures.append("worker threads did not stop")
+iv = stats["immutable_across_vacuum"]
+if iv["before_count"] < 1500:
+    failures.append(f"immutable_across_vacuum before_count={iv['before_count']}, expected >= 1500")
+if iv["after_vacuum_error"] is None and iv["after_vacuum_count_on_same_immutable_conn"] is None:
+    failures.append("immutable_across_vacuum produced neither a count nor an error")
+if malformed_err is None:
+    failures.append("malformed DB did not raise sqlite3.DatabaseError")
+stats["failures"] = failures
+
 if not OWNS_WORK:
     (WORK / "suite3-sqlite-results.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
 else:
     shutil.rmtree(WORK, ignore_errors=True)
 print(json.dumps(stats, indent=2))
+if failures:
+    for f in failures:
+        print(f"FAIL: {f}", file=sys.stderr)
+    sys.exit(1)
