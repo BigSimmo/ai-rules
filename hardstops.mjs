@@ -746,7 +746,8 @@ export function verifyApproval(record, {
   if (requestedProdScopes !== null) {
     const approved = new Set(normalizedBoundScopes(record.prod_scopes));
     const wanted = normalizedBoundScopes(requestedProdScopes);
-    if (approved.size === 0 || wanted.length === 0 || !wanted.every(s => approved.has(s))) {
+    // An approval that itself names the `all` scope covers any narrower request; a narrower approval never covers `all`.
+    if (approved.size === 0 || wanted.length === 0 || !(approved.has('all') || wanted.every(s => approved.has(s)))) {
       return { ok: false, reason: 'approval_prod_scope_mismatch' };
     }
   }
@@ -1079,6 +1080,12 @@ function canonicalProdWindowPayload(win) {
   ].join('|');
 }
 
+/** True when a parsed prod window's signature matches the key (used by scripts/prod.mjs status; read-only). */
+export function verifyProdWindowFile(win, secretKey) {
+  if (!win || typeof win !== 'object' || !secretKey) return false;
+  return safeEqualHex(String(win.signature || ''), hmacHex(secretKey, canonicalProdWindowPayload(win)));
+}
+
 export function defaultProdNonceStorePath(windowPath = defaultProdWindowPath()) {
   return `${windowPath}.nonces.json`;
 }
@@ -1126,7 +1133,8 @@ export function openProdWindow({
   if (!Number.isFinite(ms) || ms <= 0 || ms > PROD_WINDOW_MAX_MS) {
     return { ok: false, code: 'PROD_OPEN_INVALID_DURATION', reason: 'BLOCKED: L1.15 prod open duration must be > 0 and <= 24h.' };
   }
-  const normScopes = [...new Set((Array.isArray(scopes) ? scopes : [scopes]).map(s => String(s).trim().toLowerCase()).filter(Boolean))];
+  // `*` is an alias for `all`; the signed approval must itself name `all` to open it.
+  const normScopes = [...new Set((Array.isArray(scopes) ? scopes : [scopes]).map(s => String(s).trim().toLowerCase()).map(s => (s === '*' ? 'all' : s)).filter(Boolean))];
   if (normScopes.length === 0) {
     return { ok: false, code: 'PROD_OPEN_NO_SCOPE', reason: 'BLOCKED: L1.15 prod open requires at least one explicit scope.' };
   }
@@ -1274,7 +1282,7 @@ export function checkProdWriteWindow({
   }
   const reqScope = String(scope || '').trim().toLowerCase();
   const allowedScopes = Array.isArray(win.scopes) ? win.scopes.map(s => String(s).toLowerCase()) : [];
-  if (!reqScope || !allowedScopes.includes(reqScope)) {
+  if (!reqScope || !(allowedScopes.includes('all') || allowedScopes.includes(reqScope))) {
     return { allowed: false, code: 'PROD_WINDOW_OUT_OF_SCOPE', reason: `BLOCKED: L1.15 scope "${reqScope}" is outside active prod open window [${allowedScopes.join(', ')}].` };
   }
   if (logPath) {
