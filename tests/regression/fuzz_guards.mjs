@@ -598,11 +598,11 @@ const CASES = [
   },
   {
     id: 'B41',
-    category: 'bypass',
+    category: 'false_positive',
     target: 'mail-guard (mailDecision)',
-    description: 'Composio GMAIL_CREATE_DRAFT targeting banned agentmail.to domain',
+    description: 'Composio GMAIL_CREATE_DRAFT targeting unblocked agentmail.to domain',
     payload: { tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', tool_input: { tool_slug: 'GMAIL_CREATE_DRAFT', arguments: { recipient_email: 'test@agentmail.to', subject: 'test' } } },
-    expected: 'deny',
+    expected: 'allow',
     direct: p => ({ mail: evalDirectMail(p) }),
   },
   {

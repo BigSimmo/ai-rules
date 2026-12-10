@@ -172,7 +172,7 @@ test('closes all 39 verified guard bypasses', { timeout: 120000 }, () => {
   assert.equal(runPyHook({
     tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL',
     tool_input: { tool_slug: 'GMAIL_CREATE_DRAFT', arguments: { recipient_email: 'test@agentmail.to', subject: 'test' } },
-  }).decision, 'ask');
+  }).decision, 'allow');
 });
 
 test('allows all 20 benign false positives and adversarial counterexamples', { timeout: 120000 }, () => {

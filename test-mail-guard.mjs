@@ -48,7 +48,9 @@ test('AgentMail destinations are unblocked (ask for sends, allow for drafts) whi
 test('R52 outlook_send_draft SHA-256 and omitted-store rules remain enforced', () => {
   assert.equal(decide('mcp__outlook_local__outlook_send_draft', { draft_id: 'sample', body: address }).hard, true);
   assert.equal(decide(local, { subject: address, store: 'personal' }).hard, true);
-  assert.equal(decide(local, { to: [allowedRecipient], subject: 'note\n' + address }).hard, true);
+  const omitted = decide(local, { to: [allowedRecipient], subject: 'note\n' + address });
+  assert.equal(omitted.hard, true);
+  assert.match(omitted.message, /omits `store`/);
 });
 
 test('WA Health and default-store hard lines are unchanged', () => {
