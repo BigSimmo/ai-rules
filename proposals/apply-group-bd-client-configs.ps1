@@ -13,7 +13,7 @@
          HermesSecrets/SUPERMEMORY_API_KEY, and pass BeforeTool.
       5. .codex/config.toml: align superpowers plugin parity (#20: enabled = false across Claude,
          Antigravity, and Codex).
-      6. guards.json (post-PR-merge): add hard-lines.md and remove core.md + global-rules.md once
+      6. guards.json (post-PR-merge): add hard-lines.md alongside core.md + global-rules.md (kept watched) once
          hard-lines.md has landed on RepoRoot / origin/main.
 
     Defaults to -DryRun (zero writes). Pass -Apply to write changes with timestamped backups.
@@ -174,53 +174,33 @@ if (Test-Path -LiteralPath $codexTomlPath -PathType Leaf) {
     Add-Result $codexTomlPath 'missing' 'File not found'
 }
 
-# 6. guards.json (post-PR-merge) — add hard-lines.md and remove core.md + global-rules.md
+# 6. guards.json (post-PR-merge) - add hard-lines.md alongside core.md + global-rules.md (all stay watched; agents load core.md)
 if (Test-Path -LiteralPath $GuardsJsonPath -PathType Leaf) {
     $raw = [IO.File]::ReadAllText($GuardsJsonPath, [Text.Encoding]::UTF8)
     $parsedGuards = $raw | ConvertFrom-Json
     $guards = if ($parsedGuards -is [System.Array]) { $parsedGuards } else { @($parsedGuards) }
     $hardLinesPath = 'C:\Users\joshs\ai-rules\hard-lines.md'
-    $corePath = 'C:\Users\joshs\ai-rules\core.md'
-    $globalPath = 'C:\Users\joshs\ai-rules\global-rules.md'
     $hasHardLines = @($guards | Where-Object { $_.Path -eq $hardLinesPath }).Count -gt 0
-    $hasCoreOrGlobal = @($guards | Where-Object { $_.Path -eq $corePath -or $_.Path -eq $globalPath }).Count -gt 0
 
-    if (-not $hasHardLines -or $hasCoreOrGlobal) {
+    if (-not $hasHardLines) {
         $hardLinesPresentInRepo = Test-Path -LiteralPath (Join-Path $RepoRoot 'hard-lines.md') -PathType Leaf
         if ($isApply -and (-not $PostMergeGuards -or -not $hardLinesPresentInRepo)) {
             Add-Result $GuardsJsonPath 'deferred-post-merge' "Skipped guards.json update: pass -PostMergeGuards after PR merges and $RepoRoot\hard-lines.md exists"
         } else {
             $newGuards = [System.Collections.Generic.List[object]]::new()
-            $addedHardLines = $false
-            foreach ($g in $guards) {
-                if ($g.Path -eq $corePath -or $g.Path -eq $globalPath) {
-                    if (-not $hasHardLines -and -not $addedHardLines) {
-                        $newGuards.Add([pscustomobject]@{
-                            Path     = $hardLinesPath
-                            Mode     = 'file'
-                            OnChange = 'alert'
-                            Source   = 'git-main'
-                        })
-                        $addedHardLines = $true
-                    }
-                    continue
-                }
-                $newGuards.Add($g)
-            }
-            if (-not $hasHardLines -and -not $addedHardLines) {
-                $newGuards.Add([pscustomobject]@{
-                    Path     = $hardLinesPath
-                    Mode     = 'file'
-                    OnChange = 'alert'
-                    Source   = 'git-main'
-                })
-            }
+            foreach ($g in $guards) { $newGuards.Add($g) }
+            $newGuards.Add([pscustomobject]@{
+                Path     = $hardLinesPath
+                Mode     = 'file'
+                OnChange = 'alert'
+                Source   = 'git-main'
+            })
             $updated = (ConvertTo-Json -InputObject @($newGuards.ToArray()) -Depth 6) + "`n"
             Write-WithBackup -Path $GuardsJsonPath -NewContent $updated -Label 'guards.json'
-            Add-Result $GuardsJsonPath ($(if ($isApply) { 'updated' } else { 'would-update-post-merge' })) 'Add hard-lines.md and remove core.md + global-rules.md from guards.json (post-PR-merge)'
+            Add-Result $GuardsJsonPath ($(if ($isApply) { 'updated' } else { 'would-update-post-merge' })) 'Add hard-lines.md to guards.json, keeping core.md + global-rules.md watched (post-PR-merge)'
         }
     } else {
-        Add-Result $GuardsJsonPath 'already-aligned' 'guards.json already tracks hard-lines.md without core.md/global-rules.md'
+        Add-Result $GuardsJsonPath 'already-aligned' 'guards.json already tracks hard-lines.md'
     }
 } else {
     Add-Result $GuardsJsonPath 'missing' 'File not found'

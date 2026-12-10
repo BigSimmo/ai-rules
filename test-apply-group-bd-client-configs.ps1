@@ -142,10 +142,11 @@ enabled = false
     $postRc = $LASTEXITCODE
     $parsedGuards = Get-Content -LiteralPath $guardsPath -Raw | ConvertFrom-Json
     $guardsAfter = if ($parsedGuards -is [System.Array]) { $parsedGuards } else { @($parsedGuards) }
-    Assert-Check 'post-merge guards.json adds hard-lines.md and drops core/global-rules' (
+    Assert-Check 'post-merge guards.json adds hard-lines.md and keeps core/global-rules watched' (
         $postRc -eq 0 -and
         (@($guardsAfter | Where-Object { $_.Path -eq 'C:\Users\joshs\ai-rules\hard-lines.md' }).Count -eq 1) -and
-        (@($guardsAfter | Where-Object { $_.Path -eq 'C:\Users\joshs\ai-rules\core.md' -or $_.Path -eq 'C:\Users\joshs\ai-rules\global-rules.md' }).Count -eq 0) -and
+        (@($guardsAfter | Where-Object { $_.Path -eq 'C:\Users\joshs\ai-rules\core.md' }).Count -eq 1) -and
+        (@($guardsAfter | Where-Object { $_.Path -eq 'C:\Users\joshs\ai-rules\global-rules.md' }).Count -eq 1) -and
         (@($guardsAfter | Where-Object { $_.Path -eq 'C:\Users\joshs\ai-rules\hardstops.mjs' }).Count -eq 1)
     ) ($postOut | Out-String)
 
