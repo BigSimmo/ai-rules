@@ -2683,10 +2683,8 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
     texts = list(_iter_strings(inner_args))
     combined_text = '\n'.join(texts) if texts else json.dumps(inner_args, ensure_ascii=False)
     raw = json.dumps(inner_args, ensure_ascii=False)
-    # Conservative default: all Supermemory tools (including read-only) use store_send patient tier.
-    patient_tier = 'store_send'
     hard_blocked = (
-        check_object_patient_data(inner_args, tier=patient_tier)['blocked']
+        check_object_patient_data(inner_args, tier='store_send')['blocked']
         or any(bool(re.search(r'<\/?private\b', t, re.I)) or redact_secrets(t) != t for t in texts)
         or bool(re.search(r'<\/?private\b', raw, re.I))
         or redact_secrets(raw) != raw
