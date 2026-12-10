@@ -2643,8 +2643,8 @@ def _load_hardstops_module():
 
 
 _PROD_OPEN_HINT = (
-    ' This is a production write through an MCP tool server: the owner must say "prod open 2h" '
-    '(naming the service) to open a signed production window first.'
+    ' This is a production write through an MCP tool server: the owner must run `node scripts/prod.mjs open --for 2h` '
+    'in their own terminal (add `--scope railway` to name one service; the default scope is all) to open a signed production window first.'
 )
 
 

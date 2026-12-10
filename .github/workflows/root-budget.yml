@@ -91,6 +91,7 @@ jobs:
       - name: Vital hardstops (JS and Python)
         run: |
           node --test test-hardstops.mjs
+          node --test test-prod-cli.mjs
           python -B test-hardstops.py
       - name: Supermemory provenance and MCP hook boundaries
         run: |
@@ -122,6 +123,7 @@ jobs:
       - name: Vital hardstops (Windows JS and Python)
         run: |
           node --test test-hardstops.mjs
+          node --test test-prod-cli.mjs
           python -B test-hardstops.py
       - name: Local host setup quick smoke (when host profile present)
         shell: bash

@@ -1,0 +1,94 @@
+// Production window CLI (scripts/prod.mjs). Run: node --test test-prod-cli.mjs
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { checkProdWriteWindow } from './hardstops.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const KEY = 'synthetic-cli-test-key-not-real';
+const TG = '999000111';
+const AGENT_KEYS = ['CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'ANTIGRAVITY_AGENT', 'HERMES_AGENT', 'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID'];
+
+function fixture(t) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'prod-cli-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const winPath = path.join(dir, 'PROD_OPEN.json');
+  const base = { ...process.env, HERMES_PROD_OPEN_PATH: winPath };
+  for (const k of [...AGENT_KEYS, 'HERMES_APPROVAL_HMAC_KEY', 'JOSH_TELEGRAM_ID']) delete base[k];
+  const cli = (args, extraEnv = {}, { keys = true } = {}) => spawnSync(process.execPath, [path.join(here, 'scripts', 'prod.mjs'), ...args, '--path', winPath], {
+    env: { ...base, ...(keys ? { HERMES_APPROVAL_HMAC_KEY: KEY, JOSH_TELEGRAM_ID: TG } : {}), ...extraEnv }, encoding: 'utf8',
+  });
+  return { dir, winPath, cli };
+}
+
+test('prod.mjs open / status / close round trip (default scope all)', t => {
+  const f = fixture(t);
+  assert.match(f.cli(['status']).stdout, /CLOSED/);
+  const open = f.cli(['open', '--for', '24h']);
+  assert.equal(open.status, 0, open.stderr);
+  assert.match(open.stdout, /OPEN/);
+  const win = JSON.parse(readFileSync(f.winPath, 'utf8'));
+  assert.deepEqual(win.scopes, ['all']);
+  assert.equal(Date.parse(win.expires_at) - Date.parse(win.created_at), 24 * 3_600_000);
+  for (const scope of ['supabase', 'railway', 'cloudflare']) {
+    assert.equal(checkProdWriteWindow({ scope, windowPath: f.winPath, logPath: null, secretKey: KEY, joshTelegramId: TG }).allowed, true, scope);
+  }
+  const st = f.cli(['status']);
+  assert.equal(st.status, 0);
+  assert.match(st.stdout, /OPEN: scopes all; expires .*\+08:00/);
+  const close = f.cli(['close']);
+  assert.equal(close.status, 0, close.stderr);
+  assert.equal(existsSync(f.winPath), false);
+  assert.match(f.cli(['status']).stdout, /CLOSED/);
+});
+
+test('prod.mjs open with named scopes, default 2h, and over-24h refused', t => {
+  const f = fixture(t);
+  assert.equal(f.cli(['open', '--scope', 'supabase,railway']).status, 0);
+  const win = JSON.parse(readFileSync(f.winPath, 'utf8'));
+  assert.deepEqual([...win.scopes].sort(), ['railway', 'supabase']);
+  assert.equal(Date.parse(win.expires_at) - Date.parse(win.created_at), 2 * 3_600_000);
+  assert.equal(checkProdWriteWindow({ scope: 'cloudflare', windowPath: f.winPath, logPath: null, secretKey: KEY, joshTelegramId: TG }).allowed, false);
+  const g = fixture(t);
+  const over = g.cli(['open', '--for', '25h']);
+  assert.notEqual(over.status, 0);
+  assert.match(over.stderr, /at most 24h/);
+  assert.equal(existsSync(g.winPath), false);
+});
+
+test('prod.mjs open and close refuse when an agent marker is set', t => {
+  const f = fixture(t);
+  for (const marker of ['CLAUDECODE', 'CODEX_CI', 'HERMES_AGENT']) {
+    const r = f.cli(['open', '--for', '1h'], { [marker]: '1' });
+    assert.notEqual(r.status, 0, marker);
+    assert.match(r.stderr, /agent_prod_open_denied/);
+    assert.equal(existsSync(f.winPath), false);
+  }
+  assert.equal(f.cli(['open', '--for', '1h']).status, 0);
+  const c = f.cli(['close'], { CLAUDECODE: '1' });
+  assert.notEqual(c.status, 0);
+  assert.equal(existsSync(f.winPath), true);
+  assert.equal(f.cli(['status'], { CLAUDECODE: '1' }).status, 0);
+});
+
+test('prod.mjs open refuses without the key or owner id, and never prints the key', t => {
+  const f = fixture(t);
+  const noKeys = f.cli(['open', '--for', '1h'], {}, { keys: false });
+  assert.notEqual(noKeys.status, 0);
+  assert.match(noKeys.stderr, /HERMES_APPROVAL_HMAC_KEY/);
+  const noId = f.cli(['open', '--for', '1h'], { JOSH_TELEGRAM_ID: '' });
+  assert.notEqual(noId.status, 0);
+  assert.equal(existsSync(f.winPath), false);
+  const open = f.cli(['open', '--for', '1h']);
+  const status = f.cli(['status']);
+  const sig = JSON.parse(readFileSync(f.winPath, 'utf8')).signature;
+  for (const out of [noKeys, noId, open, status]) {
+    assert.ok(!(out.stdout + out.stderr).includes(KEY));
+    assert.ok(!(out.stdout + out.stderr).includes(sig));
+  }
+  assert.match(status.stdout, /signature valid/);
+});

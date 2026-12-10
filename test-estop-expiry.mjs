@@ -247,6 +247,16 @@ test('M1: agents cannot self-release with estop.mjs release; set and status stay
   assert.equal(run('grep release scripts/estop.mjs'), null);
 });
 
+test('prod window: agents cannot run prod.mjs open or close; status stays allowed', t => {
+  const f = fixture(t);
+  const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
+  for (const cmd of ['node scripts/prod.mjs open --for 24h', 'node ./scripts/prod.mjs open', 'node scripts/prod.mjs close', 'cd repo && node scripts/prod.mjs open --scope all', 'node "C:\\Users\\joshs\\ai-rules\\scripts\\prod.mjs" open --for 2h', "node scripts/prod.mjs 'open'", 'powershell -Command "node scripts/prod.mjs open --for 24h"']) {
+    assert.match(run(cmd) ?? '', /cannot open or close the production window/, cmd);
+  }
+  assert.equal(run('node scripts/prod.mjs status'), null);
+  assert.equal(run('grep open scripts/prod.mjs'), null);
+});
+
 test('M1: the CLI runs end to end as a child process', t => {
   const f = fixture(t);
   const env = { ...CLEAN_ENV, HERMES_ESTOP_PATH: f.estopPath };

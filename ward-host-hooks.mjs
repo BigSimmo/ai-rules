@@ -338,7 +338,7 @@ const HARD_LINE_GUARDS = new Set([
   'onepassword-redact.mjs', 'onepassword-redact-hook.mjs',
   'ward-boundary.mjs', 'ward-provider-read-adapter.mjs', 'file_tools_write_guards.py',
   'guard-tripwire.ps1', 'guards.json', 'sensitive-patterns.json', 'permissions.md',
-  'estop.mjs', 'emergency_stop_holds.py', 'stop-all-agents.ps1',
+  'estop.mjs', 'prod.mjs', 'emergency_stop_holds.py', 'stop-all-agents.ps1',
   'set-yolomode.ps1', 'yolo-mode.json',
   'pre-commit', 'pre-push', 'check-rules-approval.py', 'rules-approval-signers',
   'rules-approval.yml', 'rules-approval-review-notify.yml', 'codeowners',

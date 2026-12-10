@@ -176,7 +176,7 @@ def main():
     ]
     for label, payload in closed_writes:
         got, reason = _decide(payload)
-        assert got == "deny" and "prod open 2h" in reason, f"{label} (window closed): {got} {reason}"
+        assert got == "deny" and "prod.mjs open --for 2h" in reason, f"{label} (window closed): {got} {reason}"
     for label, payload, want in [
         ("supabase read-only sql allow", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "select 1"}), "allow"),
         ("supabase list allow", mcp("supabase_mcp", "list_tables", {"project_id": "p"}), "allow"),

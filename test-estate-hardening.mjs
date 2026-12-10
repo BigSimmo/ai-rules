@@ -260,7 +260,7 @@ test('command-bearing MCP envelopes still receive MCP policy', () => {
   // (the open-window case, which still asks, is covered in the 'prod window' test below).
   assert.equal(cf.status, 0, cf.stderr);
   assert.equal(JSON.parse(cf.stdout).decision, 'deny');
-  assert.match(cf.stdout, /prod open 2h/);
+  assert.match(cf.stdout, /prod\.mjs open --for 2h/);
 });
 
 test('PowerShell backtick-escaped gmail send to WA Health is hard-denied and RSVP is allowed', () => {
@@ -483,7 +483,7 @@ test('batch 3 prod window: closed or unusable window denies MCP production write
     let r = call(...supaWrite, closed);
     assert.equal(r.status, 0, r.stderr);
     assert.equal(JSON.parse(r.stdout).decision, 'deny');
-    assert.match(r.stdout, /prod open 2h/);
+    assert.match(r.stdout, /prod\.mjs open --for 2h/);
     for (const [tool, args] of [
       ['supabase__execute_sql', { project_id: 'other', query: 'update t set a = 1' }],
       ['supabase__deploy_edge_function', { project_id: 'other', name: 'f', files: [] }],
@@ -497,7 +497,7 @@ test('batch 3 prod window: closed or unusable window denies MCP production write
     ]) {
       r = call(tool, args, closed);
       assert.equal(JSON.parse(r.stdout).decision, 'deny', `${tool}: ${r.stdout} ${r.stderr}`);
-      assert.match(r.stdout, /prod open 2h/, tool);
+      assert.match(r.stdout, /prod\.mjs open --for 2h/, tool);
     }
     // Reads, read-only SQL, dev-branch operations, non-production Railway and unknown servers are not touched by the window.
     for (const [tool, args, want] of [
@@ -524,7 +524,7 @@ test('batch 3 prod window: closed or unusable window denies MCP production write
     writeFileSync(closed.SHARED_GUARD_PROD_OPEN_PATH, '{not json');
     r = call(...supaWrite, closed);
     assert.equal(JSON.parse(r.stdout).decision, 'deny');
-    assert.match(r.stdout, /prod open 2h/);
+    assert.match(r.stdout, /prod\.mjs open --for 2h/);
     rmSync(closed.SHARED_GUARD_PROD_OPEN_PATH, { force: true });
 
     // Open, in-scope window: exactly the old behaviour (ask; headless hosts still refuse because nobody can be asked).
@@ -541,7 +541,7 @@ test('batch 3 prod window: closed or unusable window denies MCP production write
     const railwayOnly = prodEnv(dir, ['railway']);
     r = call(...supaWrite, railwayOnly);
     assert.equal(JSON.parse(r.stdout).decision, 'deny');
-    assert.match(r.stdout, /prod open 2h/);
+    assert.match(r.stdout, /prod\.mjs open --for 2h/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
