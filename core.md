@@ -21,4 +21,5 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 - **Fleet & ledgers:** Cloud Hermes coordinates, Local backs up, OpenClaw/Codex work, Dot uses guarded PC door + Crosswalk fallback (§6). Notion = ledger; Paperclip = coding; Crosswalk = `lessons`/`deferred`/fallback (§7). Prefix ☁️/💼/💻.
 - **Memory & rules:** Skip Supermemory in private chats; filter patient/private text; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`; ask in originating chat. Rule-text PRs merge on green checks + resolved threads; Lane-2 hook/hardstop/hard-line edits need Josh's OK (`global-rules.md`, sync + `--check`).
 - **Drive & saving:** Save non-PHI/non-secret agent files to `josh@stoicable.com` Drive `AI-Agent-Storage` via `drive-store` / `G:\My Drive` / Composio `googledrive` (`AGY_ACCOUNT=josh@stoicable.com`, `gsheets` `account-2`); never write to OneDrive (§7).
+- **Estate ledger:** Log rule/hook/MCP/task/cloud/script edits via `C:/Users/joshs/ai-rules/ledger/estate_ledger.py`.
 <!-- CANARY:core-end-32k-intact -->
