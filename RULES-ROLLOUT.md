@@ -7,8 +7,23 @@ Shared rules live in `global-rules.md`. Keep changes moving through three clear 
 | Lane | Scope | Approval needed | Execution route |
 | --- | --- | --- | --- |
 | **Lane 0: Auto-upkeep** | Sync already-approved rules to Windows clients, refresh manifests, and verify freshness | None (standing approval) | Daily check (`daily-rules-check.ps1`) and `sync_delivery.py` |
-| **Lane 1: Agent-merged rule text** | Non-guard rule text and doc changes (from Josh's explicit `"Make this a standing rule..."` request, an agent's own proposal, or `ai-rules/proposals/`) | No owner approval needed (Amendment 12, relaxed by Josh 9 Dec 2026): the agent merges its own PR with a normal merge commit once checks pass, a second agent has reviewed the exact commit and all review threads are resolved | After merge, `sync.sh` + `--check`, or `release-rules.ps1 -Apply -ExpectedRevision <full merged commit SHA>` (the SHA pins the release to the merged commit and is not an approval) checks freshly fetched `origin/main` before creating the detached release worktree. Cloud changes and Notion updates use their explicit routes. |
+| **Lane 1: Agent-merged rule text** | Non-guard rule text and doc changes (from Josh's explicit `"Make this a standing rule..."` request, an agent's own proposal, or `ai-rules/proposals/`) | No owner approval needed (Amendment 12, relaxed by Josh 9 Dec 2026): the agent merges its own PR with a normal merge commit once checks pass, a second agent has reviewed the exact commit and all review threads are resolved | After merge, `sync.sh` + `--check`, or `release-rules.ps1 -Apply -ExpectedRevision <full merged commit SHA>` (the SHA pins the release to the merged commit and is not an approval) checks freshly fetched `origin/main` before creating the detached release worktree. Run `post-merge-cloud-sync.ps1 -Apply` (`sync-cloud-fast.ps1 -Rules -Apply -Fallback` / `sync-cloud-rules.ps1 -Send`) for post-merge Hermes Cloud delivery without auto-running `refresh-manifest.py`. Notion updates use their explicit route. |
 | **Lane 2: Strict owner-present** | Changing or accepting hook guards, write-guards, guard-tripwire baselines, or hard-line permissions | Josh's exact words in the acting chat (a signed tag is no longer used) | Never auto-applied by background tasks; staged for explicit owner review and `approve-cloud.ps1` / `guard-tripwire` acceptance |
+
+## Optional post-merge Cloud verification and delivery
+
+Cloud remains a separate rollout step. From a clean checkout of the exact merged
+revision, run `post-merge-cloud-sync.ps1` for a no-write preview or add `-Check`
+for read-only verification. A merge does not itself authorise live delivery.
+Only when separately authorised for that revision and target, the operator can
+run the wrapper with `-Apply`; `-UseInbox` selects its existing inbox delivery
+route. This wrapper does not run `refresh-manifest.py` or change acceptance
+requirements. Wrapper exit 5 means the post-delivery snapshot is pending, not that
+delivery failed or that the new rules are verified. Re-run the emitted read-only
+`-Check -RequireSnapshotAfter <timestamp>` command with the original cutoff
+(`required_snapshot_after` in JSON); a plain `-Check` cannot prove this delivery.
+Do not re-apply merely to obtain evidence. The original child exit remains in
+`apply_rc`, distinct from `rules_check_rc`.
 
 ## Unified permissions matrix and auditor
 

@@ -19,10 +19,11 @@ const MAILISH_SERVER = /(gmail|outlook|mail|office|microsoft|exchange|calendar|0
 const AGENT_ADDRESS = /^\d{4}-?\d{4}-?\d{4}-?\d{4}@crosswalk\.to$/i;
 // Lane U gap 1 (22 Nov 2026): deleting or trashing mail asks too (a planted instruction could ask a reader to do it).
 // Deleting a draft stays ordinary work.
-const SLUG_DELETE = new RegExp(`^${MAIL_TOOLKIT}_.*(DELETE|TRASH|PURGE)`, 'i');
+// Josh, 10 Dec 2026: moving mail to Trash / Deleted Items is allowed (it can be undone); permanent deletes, purges and emptying the trash still ask.
+const SLUG_DELETE = new RegExp(`^${MAIL_TOOLKIT}_.*(DELETE|PURGE|EMPTY)`, 'i');
 const SLUG_DRAFT = /DRAFT|LABEL|UNTRASH/i; // not mail deletes (lane Q review)
 const SLUG_MUTATE_DRAFT = new RegExp(`^${MAIL_TOOLKIT}_.*(?:CREATE|UPDATE|NEW|SAVE|EDIT|PATCH|INSERT).*DRAFT`, 'i');
-const NAME_DELETE = /(batch_?delete|delete|trash|purge|empty)_?(e?mails?|messages?|threads?|folder|mailbox)?$|(delete|trash)_(e?mail|message|thread)/i;
+const NAME_DELETE = /(batch_?delete|delete|purge|empty)_?(e?mails?|messages?|threads?|folder|mailbox)?$|delete_(e?mail|message|thread)|empty_?(trash|deleted)/i;
 // A send that names a WA Health address anywhere (recipient, sender, copy, or Exchange DN) is refused outright: no approval can allow it.
 const WORK_DOMAIN = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b/i;
 const EXCHANGE_DN = /\/o=/i;
@@ -86,7 +87,7 @@ export function mailReasons(toolName, toolInput) {
   if (lowered.includes('composio')) {
     for (const [slug, args] of composioCalls(input)) {
       if (SLUG_SEND.test(slug)) reasons.push(`${slug} sends mail`);
-      else if (SLUG_DELETE.test(slug) && !SLUG_DRAFT.test(slug)) reasons.push(`${slug} deletes or trashes mail`);
+      else if (SLUG_DELETE.test(slug) && !SLUG_DRAFT.test(slug)) reasons.push(`${slug} permanently deletes mail`);
       else if (SLUG_RULE.test(slug) && SLUG_RULE_VERB.test(slug)) reasons.push(`${slug} changes a mail rule, forwarding or auto-reply`);
       else if (SLUG_EVENT.test(slug) && hasAttendees(args)) reasons.push(`${slug} sends an invitation to attendees`);
     }
@@ -105,7 +106,7 @@ export function mailReasons(toolName, toolInput) {
   }
   if (server.includes('hermes') || server.includes('telegram')) return reasons; // agent and operator messaging (D6)
   if (NAME_SEND.test(base) && (MAILISH_SERVER.test(toolName) || /(mail|draft)/i.test(base))) reasons.push(`${base} sends mail`);
-  else if (NAME_DELETE.test(base) && !/draft|label|event|calendar|untrash/i.test(base) && MAILISH_SERVER.test(toolName)) reasons.push(`${base} deletes or trashes mail`);
+  else if (NAME_DELETE.test(base) && !/draft|label|event|calendar|untrash/i.test(base) && MAILISH_SERVER.test(toolName)) reasons.push(`${base} permanently deletes mail`);
   else if (NAME_EVENT.test(base) && hasAttendees(input)) reasons.push(`${base} sends an invitation to attendees`);
   return reasons;
 }
@@ -160,7 +161,7 @@ export function mailDecision(payload, { refused = false } = {}) {
   const agentmailDestination = namesAgentmailDestination(toolName, input, serialized);
   const isOutlookLocal = /^mcp__outlook[-_]local__/i.test(toolName);
   const isOutlookLocalSend = /^mcp__outlook[-_]local__outlook_send$/i.test(toolName);
-  const isNonDelete = reasons.some(r => !/deletes or trashes/.test(r));
+  const isNonDelete = reasons.some(r => !/permanently deletes mail/.test(r));
   const storeVal = input && typeof input === 'object' ? input.store : undefined;
   const omittedStoreOnSend = isOutlookLocalSend && !(typeof storeVal === 'string' && storeVal.trim().length > 0);
 

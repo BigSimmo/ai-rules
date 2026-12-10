@@ -41,6 +41,20 @@ check('fail-closed fallback activates on missing spec file', () => {
     'DOB: 14/05/1982 clozapine inpatient ward',
   ]) {
     const sRes = checkPatientData(sample, { tier: 'store_send', spec: fb });
+
+check('unlabelled Patient <Given> <Surname> next to an identifier blocks in read tier', () => {
+  const cases = [
+    ['Patient Jane Citizen UMRN G1234567', true],
+    ['Pt John Smith MRN 7654321 reviewed', true],
+    ['Patient Jane Citizen reviewed today, mood improved', false],
+    ['Review UMRN G1234567 for the audit', false],
+  ];
+  for (const sp of [loadPatientSpec(), loadPatientSpec('Z:\\nonexistent-path\\missing.json')]) {
+    for (const [txt, want] of cases) {
+      assert.equal(checkPatientData(txt, { tier: 'read', spec: sp }).blocked, want, txt);
+    }
+  }
+});
     assert.equal(sRes.blocked, true, `fallback must block ${sample}`);
   }
 });
