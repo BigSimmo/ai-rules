@@ -265,6 +265,8 @@ class StructuredPatientFilterTests(unittest.TestCase):
         for patient in (
             {"patient_name": "Jane Citizen", "client_dob": "1980-01-01"},
             {"patient": {"name": "Jane Citizen"}, "notes": "diagnosis discussion"},
+            {"client": {"name": "Jane Citizen"}, "notes": "diagnosis discussion"},
+            {"pt": {"name": "Jane Citizen"}, "notes": "diagnosis discussion"},
             {"patient.name": "Jane Citizen", "notes": "diagnosis discussion"},
             {"given_name": "Jane", "notes": "diagnosis discussion"},
         ):
@@ -280,7 +282,12 @@ class StructuredPatientFilterTests(unittest.TestCase):
             self.assertTrue(pf.check_object_patient_data({"body": text, "source_path": source_path})["blocked"])
         for source_path in ("source/sample.json", "fixtures/../patients/sample.json", "src/guard.spec.mjs"):
             self.assertTrue(pf.check_patient_data(text, source_path=source_path)["blocked"])
+        invalid_spec = {**pf.load_patient_spec(), "synthetic_fixture_path_regex": "["}
+        self.assertTrue(pf.check_patient_data(text, source_path="tests/fixture.json", spec=invalid_spec)["blocked"])
 
 
 if __name__ == '__main__':
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(StructuredPatientFilterTests)
+    if not unittest.TextTestRunner(verbosity=0).run(suite).wasSuccessful():
+        raise SystemExit(1)
     raise SystemExit(main())

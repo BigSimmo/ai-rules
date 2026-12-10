@@ -19,7 +19,23 @@ function providerCommands(command, shell, depth = 0) {
   if (typeof command !== 'string' || command.length > 64_000 || depth > 2) return [];
   const calls = commandSubstitutions(command, shell).flatMap(text => providerCommands(text, shell, depth + 1));
   for (const tokens of commandSegments(command)) {
-    let i = 0; while (/^\w+=/.test(tokens[i] || '') || ['then','do','if','command','exec','env'].includes(tokens[i])) i++;
+    let i = 0;
+    while (i < tokens.length) {
+      if (/^\w+=/.test(tokens[i]) || ['then', 'do', 'if', 'command', 'exec', '--'].includes(tokens[i])) {
+        i++;
+        continue;
+      }
+      if (!/(?:^|[\\/])env(?:\.exe)?$/i.test(tokens[i])) break;
+      i++;
+      while (i < tokens.length) {
+        const option = tokens[i];
+        if (option === '--') { i++; break; }
+        if (['-', '-i', '--ignore-environment', '-0', '--null', '-v', '--debug'].includes(option)) { i++; continue; }
+        if (['-u', '--unset', '-C', '--chdir', '-a', '--argv0'].includes(option)) { i += 2; continue; }
+        if (/^--(?:unset|chdir|argv0)=/.test(option)) { i++; continue; }
+        break;
+      }
+    }
     let program = path.win32.basename(path.posix.basename(tokens[i] || '')).toLowerCase().replace(/\.(?:exe|cmd|bat)$/, '');
     if (['npx','pnpm','npm'].includes(program)) {
       i++; while (['exec','--yes','-y','--'].includes(tokens[i])) i++;
@@ -161,11 +177,16 @@ function readOnlyGithubApi(args) {
       if (!/^(?:GET|HEAD)$/i.test(value ?? '')) return false;
       continue;
     }
-    if (['-H', '--header', '-q', '--jq', '-t', '--template', '--cache', '--hostname', '-R', '--repo'].includes(arg)) {
+    if (arg === '--hostname' || arg.startsWith('--hostname=')) {
+      const host = arg === '--hostname' ? args[++i] : arg.slice('--hostname='.length);
+      if (!/^github\.com$/i.test(host ?? '')) return false;
+      continue;
+    }
+    if (['-H', '--header', '-q', '--jq', '-t', '--template', '--cache', '-R', '--repo'].includes(arg)) {
       if (!args[++i]) return false;
       continue;
     }
-    if (/^--(?:header|jq|template|cache|hostname|repo)=./.test(arg) ||
+    if (/^--(?:header|jq|template|cache|repo)=./.test(arg) ||
         /^(?:--(?:paginate|slurp|silent|include|verbose|help)|-[ih])$/.test(arg)) continue;
     if (arg.startsWith('-') || endpoint) return false;
     endpoint = arg;
@@ -269,7 +290,7 @@ function publicationRecords(command,depth=0,shell='bash') {
         const prRef=isApiMerge?(apiMergeMatch?.[2]??null):(pr>=0&&operation==='merge'&&positionals.length===1?positionals[0]:null);
         const tooManyPositionals=pr>=0&&operation==='merge'&&positionals.length>1;
         records.push({kind:'github',operation:isApiMerge?'merge':(pr>=0?operation:subcommand),...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,explicitRepos,positionals,prRef,tooManyPositionals,invalidSelector,invalidUrlTarget,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase()),
-          ...(isApi ? { readOnlyApi: readOnlyGithubApi(arguments_.slice(subIdx + 1)) } : {})});
+          ...(isApi ? { readOnlyApi: readOnlyGithubApi(arguments_.filter((_, index) => index !== subIdx)) } : {})});
       }
     }
     if(['bash','sh','powershell','pwsh','cmd'].includes(program)) {

@@ -176,7 +176,7 @@ _SYNTHETIC_FIXTURE_PATH = r'(?:\.test\.[^/.\s]+$|(?:^|/)(?:tests|fixtures)/[^/].
 
 
 def _format_clinical_leaf(key_path: list[str], key: str, value: str) -> str:
-    patient_scope = any(part.lower() in ('patient', 'patients') for part in key_path[:-1])
+    patient_scope = any(part.lower() in ('patient', 'patients', 'client', 'pt') for part in key_path[:-1])
     if patient_scope and _PATIENT_SCOPED_NAME_RE.fullmatch(key):
         return f'patient name: {value}'
     if not _EXPLICIT_CLINICAL_KEY_RE.fullmatch(key):
@@ -194,7 +194,12 @@ def _is_synthetic_fixture_path(source_path: str | None, spec: dict[str, Any]) ->
     if re.search(r'[\x00-\x1f]', normalized) or any(re.fullmatch(r'\.\.[. ]*', part) for part in normalized.split('/')):
         return False
     pattern = spec.get('synthetic_fixture_path_regex', _SYNTHETIC_FIXTURE_PATH)
-    return bool(re.search(pattern, normalized, re.I))
+    if not isinstance(pattern, str) or not pattern:
+        return False
+    try:
+        return bool(re.search(pattern, normalized, re.I))
+    except re.error:
+        return False
 
 
 _CHUNK_SIZE = 65536

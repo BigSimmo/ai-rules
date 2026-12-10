@@ -89,6 +89,11 @@ try {
     for (const scope of ['lanes', 'claims']) {
       assert.equal(backupsWriteBlockReason(base + '/claude-work/agent-estate/' + scope + '/record.json'), null);
     }
+    // This only invokes the guard. The file tool itself is never executed.
+    const freshTarget = base + `/claude-work/sga-fixture-${process.pid}-${Date.now()}/new.txt`;
+    r = run('antigravity', { toolCall: { name: 'write_file', args: { Path: freshTarget } } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.trim(), '');
     for (const [name, target] of [
       ['write_file', 'D:/Backups/claude-work/synthetic-task/new.txt'],
       ['edit_file', task + '/new.txt'],
@@ -116,6 +121,8 @@ try {
     }
     assert.deepEqual(shellWriteLeaseTargets(`python -c "print(open('${critical}', mode='r').read())"`, cwd, ['powershell']), []);
     assert.deepEqual(shellWriteLeaseTargets(`bash -c 'cp "${critical}" "${otherCritical}"'`, cwd, ['bash']), [otherCritical]);
+    assert.deepEqual(shellWriteLeaseTargets(`timeout 5s bash -c 'cp "${critical}" "${otherCritical}"'`, cwd, ['bash']), [otherCritical]);
+    assert.deepEqual(shellWriteLeaseTargets(`timeout 5s bash -c 'cat "${critical}"'`, cwd, ['bash']), []);
   }
 
   for (const blockedPath of [

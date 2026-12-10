@@ -281,6 +281,8 @@ check('structured checks add clinical labels only for explicit patient fields', 
   for (const patient of [
     { patient_name: 'Jane Citizen', client_dob: '1980-01-01' },
     { patient: { name: 'Jane Citizen' }, notes: 'diagnosis discussion' },
+    { client: { name: 'Jane Citizen' }, notes: 'diagnosis discussion' },
+    { pt: { name: 'Jane Citizen' }, notes: 'diagnosis discussion' },
     { 'patient.name': 'Jane Citizen', notes: 'diagnosis discussion' },
     { given_name: 'Jane', notes: 'diagnosis discussion' },
   ]) assert.equal(checkObjectPatientData(patient).blocked, true);
@@ -297,6 +299,8 @@ check('an explicit synthetic source path is scoped to local fixture checks', () 
   for (const sourcePath of ['source/sample.json', 'fixtures/../patients/sample.json', 'src/guard.spec.mjs']) {
     assert.equal(checkPatientData(text, { sourcePath }).blocked, true, sourcePath);
   }
+  const invalidSpec = { ...loadPatientSpec(), synthetic_fixture_path_regex: '[' };
+  assert.equal(checkPatientData(text, { sourcePath: 'tests/fixture.json', spec: invalidSpec }).blocked, true);
 });
 
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));

@@ -123,7 +123,7 @@ const PATIENT_SCOPED_NAME_RE = /^(?:full[_. ]?)?name$/i;
 const SYNTHETIC_FIXTURE_PATH = String.raw`(?:\.test\.[^/.\s]+$|(?:^|/)(?:tests|fixtures)/[^/].*)`;
 
 function formatClinicalLeaf(keyPath, key, value) {
-  const patientScope = keyPath.slice(0, -1).some(part => /^patients?$/i.test(part));
+  const patientScope = keyPath.slice(0, -1).some(part => /^(?:patients?|client|pt)$/i.test(part));
   if (patientScope && PATIENT_SCOPED_NAME_RE.test(key)) return `patient name: ${value}`;
   if (!EXPLICIT_CLINICAL_KEY_RE.test(key)) return value;
   const label = key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_.]/g, ' ');
@@ -136,8 +136,9 @@ function isSyntheticFixturePath(sourcePath, spec) {
   if (typeof sourcePath !== 'string' || !sourcePath.trim()) return false;
   const normalized = sourcePath.replaceAll('\\', '/');
   if (/[\x00-\x1f]/.test(normalized) || normalized.split('/').some(part => /^\.\.[. ]*$/.test(part))) return false;
-  const pattern = spec.synthetic_fixture_path_regex ?? SYNTHETIC_FIXTURE_PATH;
-  return new RegExp(pattern, 'i').test(normalized);
+  const pattern = Object.hasOwn(spec, 'synthetic_fixture_path_regex') ? spec.synthetic_fixture_path_regex : SYNTHETIC_FIXTURE_PATH;
+  if (typeof pattern !== 'string' || !pattern) return false;
+  try { return new RegExp(pattern, 'i').test(normalized); } catch { return false; }
 }
 
 const CHUNK_SIZE = 65536;

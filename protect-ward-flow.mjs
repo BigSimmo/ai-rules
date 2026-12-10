@@ -1758,6 +1758,8 @@ export function shellStatementWriteTargets(command, shell, depth = 0) {
         return ' ';
       },
     );
+    const timeout = /^\s*timeout(?:\.exe)?\s+(?:(?:--foreground|--preserve-status|--verbose)\s+|(?:-k|--kill-after|-s|--signal)(?:=|\s+)\S+\s+)*(?:--\s+)?\d+(?:\.\d+)?[smhd]?\s+(.+)$/is.exec(cleaned);
+    if (timeout) { nested(timeout[1], shell); continue; }
     for (const target of writeTargets(cleaned, shell)) targets.add(target);
     for (const tokens of segments(cleaned, shell)) {
       const at = programOf(tokens);

@@ -187,6 +187,7 @@ test('non-Ward provider reads stay available while API writes and Railway variab
   for (const command of [
     'gh api repos/example/project/issues', 'gh api -X HEAD repos/example/project',
     'gh api repos/example/project --method=GET --jq ".name"',
+    'gh api --hostname github.com repos/example/project',
     'railway status --json', 'railway logs --service web --lines 20',
   ]) assert.equal(check(command), null, command);
   for (const command of [
@@ -200,8 +201,11 @@ test('non-Ward provider reads stay available while API writes and Railway variab
     'gh api repos/example/project/issues --method=DELETE',
     'gh api graphql -f "query=mutation { example }"',
     'gh api graphql?query=mutation',
+    'gh api --hostname=enterprise.example.test repos/example/project',
+    'gh --hostname enterprise.example.test api repos/example/project',
     'gh api repos/example/project/pulls/42/merge -X PUT',
     'railway variables', 'command railway vars', 'railway logs; railway variables --json',
+    'env -i railway variables', 'env -- railway variables',
     'npx --yes @railway/cli variables',
   ]) assert.ok(check(command), command);
 });
