@@ -98,6 +98,7 @@ export function main(argv, { now = Date.now(), env = process.env, log = console.
         return 0;
       }
       const sig = env.HERMES_APPROVAL_HMAC_KEY ? (verifyProdWindowFile(win, env.HERMES_APPROVAL_HMAC_KEY) ? 'signature valid' : 'SIGNATURE INVALID (the guard will refuse it)') : 'signature not checked (no key in this shell)';
+      if (sig.startsWith('SIGNATURE INVALID')) { log('Production is OFF (the window file has an invalid signature, so the guards refuse it).'); return 3; }
       const allOn = Array.isArray(win.scopes) && win.scopes.includes('all');
       log(`${allOn ? 'Production is ON (all systems)' : `Production is ON for: ${scopes}`} until ${fmtAwstIso(expMs)}; ${sig}.`);
       return 0;
