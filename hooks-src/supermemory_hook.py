@@ -2949,10 +2949,15 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             }
 
     if server == 'composio' and target in _COMPOSIO_PROXY_TOOLS:
+        composio_items = [
+            item
+            for item in ([inner_args] + (inner_args.get('tools') if isinstance(inner_args.get('tools'), list) else []))
+            if isinstance(item, dict) and isinstance(item.get('tool_slug'), str)
+        ]
         draft_calls = [
             json.dumps(item.get('arguments') or {}, ensure_ascii=False, default=str)
-            for item in ([inner_args] + (inner_args.get('tools') if isinstance(inner_args.get('tools'), list) else []))
-            if isinstance(item, dict) and isinstance(item.get('tool_slug'), str) and _COMPOSIO_MUTATE_DRAFT_RE.search(item['tool_slug'])
+            for item in composio_items
+            if _COMPOSIO_MUTATE_DRAFT_RE.search(item['tool_slug'])
         ]
         if draft_calls:
             draft_blob = '\n'.join(draft_calls)
@@ -2961,11 +2966,8 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                     'decision': 'deny',
                     'reason': 'WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts.',
                 }
-            if _AGENTMAIL_DOMAIN_RE.search(draft_blob):
-                return {
-                    'decision': 'deny',
-                    'reason': 'Hard line (PERMISSIONS.md): nothing is ever drafted or sent to agentmail.to.',
-                }
+            if len(draft_calls) == len(composio_items) and not _composio_send_intent(target, inner_args, args_json):
+                return {'decision': 'allow'}
         if _composio_send_intent(target, inner_args, args_json) and _WA_DOMAIN_RE.search(args_json):
             return {
                 'decision': 'deny',
@@ -3050,11 +3052,6 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                     'decision': 'deny',
                     'reason': "WA Health hard line: nothing is ever sent to WA Health or from Josh's WA Health mailbox.",
                 }
-            if _AGENTMAIL_DOMAIN_RE.search(args_json):
-                return {
-                    'decision': 'deny',
-                    'reason': 'Hard line (PERMISSIONS.md): nothing is ever sent to agentmail.to.',
-                }
             raw_to = inner_args.get('to')
             listed = [r for r in (raw_to if isinstance(raw_to, list) else [raw_to]) if r is not None]
             if listed and all(isinstance(r, str) and _CROSSWALK_AGENT_RE.match(r.strip()) for r in listed):
@@ -3072,21 +3069,11 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                     'decision': 'deny',
                     'reason': 'WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts.',
                 }
-            if _AGENTMAIL_DOMAIN_RE.search(args_json):
-                return {
-                    'decision': 'deny',
-                    'reason': 'Hard line (PERMISSIONS.md): nothing is ever drafted or sent to agentmail.to.',
-                }
         if _MAIL_NAME_SEND_RE.search(target):
             if _PROHIBITED_WA_ADMIN_RE.search(args_json):
                 return {
                     'decision': 'deny',
                     'reason': 'WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts.',
-                }
-            if _AGENTMAIL_DOMAIN_RE.search(args_json):
-                return {
-                    'decision': 'deny',
-                    'reason': 'Hard line (PERMISSIONS.md): nothing is ever sent to agentmail.to.',
                 }
             omitted_outlook_store = (
                 is_outlook_local

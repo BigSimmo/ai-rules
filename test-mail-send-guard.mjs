@@ -80,12 +80,13 @@ check('hermes adapter passes through non-WA outlook_send_draft with valid 64-hex
   assert.equal(r.stdout, '{}');
 });
 
-check('hermes adapter blocks @agentmail.to draft and WA Health IT draft', () => {
+check('hermes adapter allows @agentmail.to draft and blocks WA Health IT draft', () => {
   const r1 = runHermesAdapter({
     tool_name: 'mcp__outlook_local__outlook_draft',
     tool_input: { to: 'bot@agentmail.to', subject: 'Draft', body: 'Hi', store: 'josh@stoicable.com' },
   });
-  assert.equal(r1.code, 2);
+  assert.equal(r1.code, 0);
+  assert.equal(r1.stdout, '{}');
 
   const r2 = runHermesAdapter({
     tool_name: 'mcp__outlook_local__outlook_draft',

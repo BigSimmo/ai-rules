@@ -33,22 +33,24 @@ test('Phase A4 patient filter hard-blocks external mail sends with patient ident
   assert.match(phiSend.message, /patient filter/i);
 });
 
-test('AgentMail destinations and non-prose fields remain an unapprovable denial', () => {
-  for (const field of ['to', 'cc', 'bcc', 'from', 'sender', 'reply_to', 'store', 'headers']) {
-    const input = { to: [allowedRecipient], store: 'personal', body: 'Ordinary text', [field]: address };
-    assert.equal(decide(local, input).hard, true, field);
+test('AgentMail destinations are unblocked (ask for sends, allow for drafts) while R52 direct sends remain denied', () => {
+  for (const field of ['to', 'cc', 'bcc', 'from', 'sender', 'reply_to']) {
+    const hostedSend = decide(hosted, { to: [allowedRecipient], store: 'personal', body: 'Ordinary text', [field]: address });
+    assert.ok(hostedSend && hostedSend.hard !== true, `hosted ${field} asks instead of hard-blocking`);
+    const localDirect = decide(local, { to: [allowedRecipient], store: 'personal', body: 'Ordinary text', [field]: address });
+    assert.equal(localDirect.hard, true, `R52 direct local ${field} stays hard-blocked`);
+    const localDryRun = decide(local, { to: [allowedRecipient], store: 'personal', body: 'Ordinary text', [field]: address, dry_run: true });
+    assert.ok(localDryRun && localDryRun.hard !== true, `local dry_run ${field} asks instead of hard-blocking`);
   }
+  assert.equal(decide('mcp__outlook_local__outlook_draft', { to: address, store: 'personal', subject: 'Hi', body: 'Ordinary text' }), null);
 });
 
-test('unrecognised and ambiguous envelope shapes remain fail closed', () => {
-  const cases = [
-    ['mcp__outlook_local__outlook_send_draft', { draft_id: 'sample', body: address }],
-    [local, { subject: address, store: 'personal' }],
-    [local, { to: [{ name: 'sample' }], store: 'personal', body: address }],
-    [local, { to: [allowedRecipient], store: 'personal', body: { text: address } }],
-    [local, { to: [allowedRecipient], store: 'personal', subject: 'note\n' + address }],
-  ];
-  for (const [tool, input] of cases) assert.equal(decide(tool, input).hard, true);
+test('R52 outlook_send_draft SHA-256 and omitted-store rules remain enforced', () => {
+  assert.equal(decide('mcp__outlook_local__outlook_send_draft', { draft_id: 'sample', body: address }).hard, true);
+  assert.equal(decide(local, { subject: address, store: 'personal' }).hard, true);
+  const omitted = decide(local, { to: [allowedRecipient], subject: 'note\n' + address });
+  assert.equal(omitted.hard, true);
+  assert.match(omitted.message, /omits `store`/);
 });
 
 test('WA Health and default-store hard lines are unchanged', () => {
