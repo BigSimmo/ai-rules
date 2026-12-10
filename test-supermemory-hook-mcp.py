@@ -82,7 +82,7 @@ def main():
         ("src edge-hub edge_workflow_status allow", mcp("edge-hub", "edge_workflow_status", {}), "allow"),
         ("src edge-hub edge_webhook_effect_status allow", mcp("edge-hub", "edge_webhook_effect_status", {}), "allow"),
         ("src edge-hub write ask", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "non-clinical note"}), "ask"),
-        ("src edge-hub write PHI deny", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "Patient UMRN: 1234567"}), "deny"),
+        ("src edge-hub write PHI deny", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "Jane Citizen UMRN: 1234567"}), "deny"),
         ("src cloudflare_cloudflare execute deny (window closed)", mcp("cloudflare_cloudflare", "execute", {"code": "() => 1"}), "deny"),
         # Josh 10 Dec 2026 (option A): memories blocked only for identifier + name together.
         ("src sm add_memory UMRN+name deny", mcp("supermemory", "add_memory", {"content": "Patient: Jane Citizen UMRN: A1234567"}), "deny"),
@@ -91,7 +91,8 @@ def main():
         ("src sm search_memory UMRN+name deny", mcp("supermemory", "search_memory", {"query": "Patient: Jane Citizen UMRN: A1234567"}), "deny"),
         ("src sm search_memory name only allow", mcp("supermemory", "search_memory", {"query": "Patient: Jane Citizen clozapine"}), "allow"),
         ("src sm add_memory opt-out still deny", mcp("supermemory", "add_memory", {"content": "<private>x</private>"}), "deny"),
-        ("src crosswalk write name+DOB still store_send deny", mcp("crosswalk", "mail", {"action": "send", "to": "a@b.com", "body": "Patient: Jane Citizen DOB: 14/05/1982 clozapine"}), "deny"),
+        ("src crosswalk mail send name+DOB asks (one shared rule, Josh 11 Dec 2026)", mcp("crosswalk", "mail", {"action": "send", "to": "a@b.com", "body": "Patient: Jane Citizen DOB: 14/05/1982 clozapine"}), "ask"),
+        ("src crosswalk mail send UMRN+name deny", mcp("crosswalk", "mail", {"action": "send", "to": "a@b.com", "body": "Patient: Jane Citizen UMRN 1234567"}), "deny"),
         ("src sm forget ask default", mcp("supermemory", "forget_memory", {"id": "1"}), "ask"),
         ("src sm add_memory snake-case credential deny", mcp("supermemory", "add_memory", {"content": snake_case_secret}), "deny"),
         ("src github merge_pull_request unverified ask", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 3920}), "ask"),

@@ -64,6 +64,24 @@ def checked_text(text, *, max_chars=None):
     return text
 
 
+_PATIENT_FILTER_MOD = None
+
+
+def _patient_filter():
+    # Loaded from the ai-rules root (two folders up). Fails closed: a missing filter refuses every save.
+    global _PATIENT_FILTER_MOD
+    if _PATIENT_FILTER_MOD is None:
+        import importlib.util
+        path = pathlib.Path(__file__).resolve().parents[2] / 'patient_filter.py'
+        spec = importlib.util.spec_from_file_location('ai_rules_patient_filter_curated', str(path))
+        if not spec or not spec.loader:
+            raise PermissionError('patient_filter.py not found; curated memory saves are refused')
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _PATIENT_FILTER_MOD = mod
+    return _PATIENT_FILTER_MOD
+
+
 def candidate(arguments):
     required = {'namespace', 'topic_key', 'content', 'checked_nonclinical'}
     if not isinstance(arguments, dict) or set(arguments) != required:
@@ -79,6 +97,12 @@ def candidate(arguments):
         raise ValueError('A checked nonclinical curation assertion is required')
     if not isinstance(content, str) or not content.strip():
         raise ValueError('Use a concise nonempty Unicode summary')
+    # Merged-PR audit item 5 (Josh, 11 Dec 2026): the one shared patient rule. A UMRN/MRN number next to a likely
+    # patient name is masked before saving; if masking cannot clear it, nothing is saved.
+    masked = _patient_filter().redact_object_patient_data(content)
+    if masked['blocked']:
+        raise ValueError('Patient details (a UMRN/MRN with a name) could not be masked; do not save it')
+    content = masked['value']
     body = f'Topic key: {topic}\n{content}'
     if len(body.encode('utf-8')) > 4096:
         raise ValueError('Summary exceeds the 4096 UTF-8 byte spending bound; shorten it without truncation')

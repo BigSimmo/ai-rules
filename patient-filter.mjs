@@ -667,3 +667,59 @@ export function checkObjectPatientData(value, { tier = 'store_send', spec } = {}
     degraded: Boolean(resolvedSpec.degraded),
   };
 }
+
+// --- One shared write rule, with masking (Josh, 11 Dec 2026) --------------------------------------------------
+// "Block out the patient details only, with minimal restriction." Every guarded write (Paperclip, memory, Notion,
+// Crosswalk, GitHub, mail drafts and sends outside WA Health, any other tool) uses this one rule: a UMRN/MRN number
+// near a likely person name. A bare number or a name on its own passes unchanged. Where the host can rewrite the
+// tool call (Claude Code `updatedInput`), only the matched name and number are replaced and the rest of the write
+// goes through; hosts that can only allow or deny refuse instead. Mirrors redact_object_patient_data in patient_filter.py.
+export const PATIENT_WRITE_TIER = PAPERCLIP_WRITE_TIER;
+export const PATIENT_MASK = '[patient details removed]';
+const IDENTIFIER_KEY_RE = /^(?:u?mrn|urn|umrn_?(?:no|number)|mrn_?(?:no|number))$/i;
+
+function mapStrings(value, fn, key = '', depth = 0) {
+  if (depth > 64) return value;
+  if (typeof value === 'string') return fn(value, key);
+  if (Array.isArray(value)) return value.map((item) => mapStrings(item, fn, key, depth + 1));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = mapStrings(v, fn, k, depth + 1);
+    return out;
+  }
+  return value;
+}
+
+function maskIdentifiers(text, c, replacement) {
+  const spans = [...findSpans(c.umrnRe, text), ...(c.labelledUmrnRe ? findSpans(c.labelledUmrnRe, text) : [])];
+  if (!spans.length) return text;
+  let out = '';
+  let cursor = 0;
+  for (const [start, end] of mergeSpans(spans)) {
+    out += text.slice(cursor, start) + replacement;
+    cursor = end;
+  }
+  return out + text.slice(cursor);
+}
+
+/**
+ * Mask patient details in a tool input. Returns { value, changed, blocked, reasons }:
+ * - changed=false, blocked=false: nothing matched; use the input as it is.
+ * - changed=true, blocked=false: `value` is the input with the name and number masked; send that instead.
+ * - blocked=true: masking could not clear it; refuse the call.
+ */
+export function redactObjectPatientData(value, { tier = PATIENT_WRITE_TIER, spec, replacement = PATIENT_MASK } = {}) {
+  const first = checkObjectPatientData(value, { tier, spec });
+  if (!first.blocked) return { value, changed: false, blocked: false, reasons: [] };
+  const resolvedSpec = isValidPatientSpec(spec) ? spec : loadPatientSpec();
+  const c = compileSpec(resolvedSpec);
+  // Pass 1: mask the matched name and number inside each text field.
+  let out = mapStrings(value, (s) => redactPatientData(s, { tier, spec: resolvedSpec, replacement }).text);
+  let res = checkObjectPatientData(out, { tier, spec: resolvedSpec });
+  if (res.blocked) {
+    // Pass 2: the name and number sit in different fields (title and body, or `name` and `umrn` keys): mask the numbers.
+    out = mapStrings(out, (s, key) => (IDENTIFIER_KEY_RE.test(key) && /\d{5,}/.test(s) ? replacement : maskIdentifiers(s, c, replacement)));
+    res = checkObjectPatientData(out, { tier, spec: resolvedSpec });
+  }
+  return { value: res.blocked ? value : out, changed: !res.blocked, blocked: res.blocked, reasons: first.reasons };
+}

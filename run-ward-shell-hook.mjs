@@ -20,6 +20,7 @@ import os from "node:os";
 import path from "node:path";
 
 const GUARD_TARGETS = ["guard", "protect-ward-flow"];
+const PATIENT_MASK_NOTE = "Patient filter: a UMRN/MRN number next to a likely patient name was replaced with [patient details removed]; the rest of the call was sent unchanged.";
 const CRASH_REASON = "BLOCKED: the safety guard hook failed before it could check this tool call, so the call was refused. Nothing was run. Tell the user the guard needs repair (run the hook's tests in C:/Users/joshs/ai-rules); do not retry, disable or bypass the guard.";
 
 // Loaded on demand, so a fault in the boundary module cannot take the deletion guard down with it.
@@ -48,8 +49,8 @@ async function codexPermits() {
   }
 }
 
-function emit(event, { deny, ask, context } = {}) {
-  if (!deny && !ask && !context) return;
+function emit(event, { deny, ask, context, updatedInput } = {}) {
+  if (!deny && !ask && !context && !updatedInput) return;
   const output = { hookEventName: event };
   if (deny) {
     output.permissionDecision = "deny";
@@ -57,6 +58,13 @@ function emit(event, { deny, ask, context } = {}) {
   } else if (ask) {
     output.permissionDecision = "ask";
     output.permissionDecisionReason = ask;
+    if (updatedInput) output.updatedInput = updatedInput;
+  } else if (updatedInput) {
+    // Josh, 11 Dec 2026: patient details were masked; the masked call runs (an explicit allow, so a Claude Code that
+    // only honours updatedInput with a decision still sends the masked version, never the original).
+    output.permissionDecision = "allow";
+    output.permissionDecisionReason = PATIENT_MASK_NOTE;
+    output.updatedInput = updatedInput;
   }
   if (context) output.additionalContext = context;
   process.stdout.write(JSON.stringify({ hookSpecificOutput: output }) + "\n");
@@ -120,6 +128,7 @@ async function main() {
     // Claude Code asks Josh (refuses in bypass mode); Codex cannot ask, so it refuses. Hard lines H1/H2.
     // The deletion guard runs first, so a call that is both a protected delete and a mail send is refused, not asked.
     const pendingAsks = new Set();
+    let maskedInput = null;
     const check = verdict => {
       if (!verdict) return false;
       if (verdict.deny) {
@@ -133,7 +142,8 @@ async function main() {
       if (pendingAsks.size > 1) {
         return emit("PreToolUse", { deny: "BLOCKED: separate independently gated actions into individual requests for approval." });
       }
-      if (pendingAsks.size) return emit("PreToolUse", { ask: [...pendingAsks][0] });
+      if (pendingAsks.size) return emit("PreToolUse", { ask: [...pendingAsks][0], updatedInput: maskedInput ?? undefined });
+      if (maskedInput) return emit("PreToolUse", { updatedInput: maskedInput });
     };
     if (check(verdictOf(protectDecision(raw, { overrideMode })))) return;
     // Decision 25 (Josh, 22 Nov 2026): the Hermes local gateway restarts only through its safe script.
@@ -155,34 +165,40 @@ async function main() {
     }
     if (/^mcp__/.test(toolName)) {
       const { mailDecision } = await import("./mail-guard.mjs");
-      const mail = mailDecision(payload, { refused: hostName !== "claude" || bypass });
+      const mail = mailDecision(payload, { refused: hostName !== "claude" || bypass, skipPatientCheck: true });
       // A WA Health send (mail.hard) is refused even where Claude Code could ask: no approval may allow it.
       if (mail && check(hostName === "claude" && !bypass && !mail.hard ? { ask: mail.message } : { deny: mail.message })) return;
       // Decision 26 (Josh, 22 Nov 2026): deleting from a memory store asks (refused where the host cannot ask).
       const { memoryDecision } = await import("./memory-guard.mjs");
-      const memory = memoryDecision(payload, { refused: hostName !== "claude" || bypass });
+      const memory = memoryDecision(payload, { refused: hostName !== "claude" || bypass, skipPatientCheck: true });
       if (memory && check(hostName === "claude" && !bypass && !memory.hard ? { ask: memory.message } : { deny: memory.message })) return;
       // WAVE2-ANCHOR: patient-filter.mjs hook insertion point (do not remove)
-      // Phase A4 (S1a-calibrated): block store_send-tier patient data on mutating external MCP calls.
-      const mcpParts = toolName.split("__");
-      const mcpServer = (mcpParts.length > 2 ? mcpParts[1] : "").toLowerCase();
-      const mcpBase = (mcpParts.at(-1) ?? "").toLowerCase();
-      const isExternalStoreMcp = /(?:supermemory|crosswalk|notion|github|paperclip|colab|cloudflare|edge[-_]?hub)/i.test(mcpServer || mcpBase);
+      // Josh, 11 Dec 2026: one patient rule for every mutating MCP call, whatever the server is called (named,
+      // remote-devices__paperclip, claude_ai_Paperclip or a UUID connector): a UMRN/MRN number near a likely patient
+      // name. Claude Code masks just those details and lets the call through; Codex cannot rewrite a call, so it refuses.
+      // Drafts kept in Josh's WA Health Outlook mailbox (outlook_local with no store, or a WA Health store) are exempt:
+      // that mailbox is where clinical drafts belong, and sending to or from it stays hard-blocked above.
+      const mcpBase = (toolName.split("__").at(-1) ?? "").toLowerCase();
+      const isPaperclip = /paperclip/i.test(toolName);
       const isReadOnlyMcpAction =
-        /^(?:get|list|read|search|fetch|query|find|show|inspect|status|health|describe|view)[-_]?/i.test(mcpBase) ||
-        (mcpServer === "paperclip" && cmdInput?.method != null && String(cmdInput.method).trim().toUpperCase() === "GET") ||
-        (mcpServer.includes("crosswalk") && mcpBase === "mail" && /^(?:list|read|get|search|inbox|status)$/i.test(String(cmdInput?.action ?? "").trim()));
+        /^(?:get|list|read|search|fetch|query|find|show|inspect|status|health|describe|view)[-_]?/i.test(mcpBase.replace(/^[a-z0-9]+[-_](?=(?:get|list|read|search|fetch|query|find|show|inspect|status|health|describe|view)(?:[-_]|$))/, "")) ||
+        (isPaperclip && cmdInput?.method != null && String(cmdInput.method).trim().toUpperCase() === "GET") ||
+        (/crosswalk/i.test(toolName) && mcpBase === "mail" && /^(?:list|read|get|search|inbox|status)$/i.test(String(cmdInput?.action ?? "").trim()));
       const isMutatingMcpAction =
         !isReadOnlyMcpAction ||
         /(?:write|create|update|upsert|save|add|store|post|comment|upload|run|execute|push|append|insert|put|send|reply|forward|mutate|edit|patch|set)/i.test(mcpBase);
-      if (isExternalStoreMcp && isMutatingMcpAction) {
-        const { checkObjectPatientData } = await import("./patient-filter.mjs");
-        // Josh, 10 Dec 2026: Paperclip uses the `paperclip_write` tier (a UMRN/MRN near a likely patient name); all others use `store_send`.
-        const phiTier = mcpServer === "paperclip" ? "paperclip_write" : "store_send";
-        const phi = checkObjectPatientData(cmdInput, { tier: phiTier });
-        if (phi.blocked && check({
-          deny: `BLOCKED (Phase A4 patient filter): refused mutating ${mcpServer || toolName} call containing ${phiTier}-tier patient data (${phi.reasons.join(", ")}).`,
-        })) return;
+      const storeName = typeof cmdInput?.store === "string" ? cmdInput.store.trim() : "";
+      const isWaHealthMailboxDraft = /^mcp__outlook[-_]local__/i.test(toolName) && /draft/i.test(mcpBase) && !/send/i.test(mcpBase) &&
+        (!storeName || /health/i.test(storeName));
+      if (isMutatingMcpAction && !isWaHealthMailboxDraft && cmdInput && typeof cmdInput === "object") {
+        const { redactObjectPatientData } = await import("./patient-filter.mjs");
+        const masked = redactObjectPatientData(cmdInput);
+        if (masked.blocked) {
+          if (check({ deny: `BLOCKED (patient filter): this ${toolName} call has a UMRN/MRN number next to a likely patient name that could not be masked automatically. Remove the name or the number and try again.` })) return;
+        } else if (masked.changed) {
+          if (hostName === "claude") maskedInput = masked.value;
+          else if (check({ deny: `BLOCKED (patient filter): this ${toolName} call has a UMRN/MRN number next to a likely patient name. This host cannot rewrite the call, so replace the name and number with "[patient details removed]" and send it again. A bare number or a name on its own is fine.` })) return;
+        }
       }
     }
     if (shellCmd) {

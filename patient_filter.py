@@ -752,3 +752,63 @@ def check_object_patient_data(
         's1a_calibrated': c['s1a_calibrated'],
         'degraded': bool(resolved_spec.get('degraded')),
     }
+
+
+# --- One shared write rule, with masking (Josh, 11 Dec 2026) -----------------------------------------------------
+# "Block out the patient details only, with minimal restriction." Every guarded write uses one rule: a UMRN/MRN number
+# near a likely person name. A bare number or a name on its own passes. Where the host can rewrite the call, only the
+# matched name and number are replaced; hosts that can only allow or deny refuse. Mirrors redactObjectPatientData in
+# patient-filter.mjs.
+PATIENT_WRITE_TIER = PAPERCLIP_WRITE_TIER
+PATIENT_MASK = '[patient details removed]'
+_IDENTIFIER_KEY_RE = re.compile(r'^(?:u?mrn|urn|umrn_?(?:no|number)|mrn_?(?:no|number))$', re.I)
+
+
+def _map_strings(value: Any, fn, key: str = '', depth: int = 0) -> Any:
+    if depth > 64:
+        return value
+    if isinstance(value, str):
+        return fn(value, key)
+    if isinstance(value, (list, tuple)):
+        return [_map_strings(v, fn, key, depth + 1) for v in value]
+    if isinstance(value, dict):
+        return {k: _map_strings(v, fn, k if isinstance(k, str) else '', depth + 1) for k, v in value.items()}
+    return value
+
+
+def _mask_identifiers(text: str, c: dict[str, Any], replacement: str) -> str:
+    spans = _find_spans(c['umrn_re'], text) + (_find_spans(c['labelled_umrn_re'], text) if c.get('labelled_umrn_re') else [])
+    if not spans:
+        return text
+    parts: list[str] = []
+    cursor = 0
+    for start, end in _merge_spans(spans):
+        parts.append(text[cursor:start])
+        parts.append(replacement)
+        cursor = end
+    parts.append(text[cursor:])
+    return ''.join(parts)
+
+
+def redact_object_patient_data(
+    value: Any,
+    *,
+    tier: str = PATIENT_WRITE_TIER,
+    spec: dict[str, Any] | None = None,
+    replacement: str = PATIENT_MASK,
+) -> dict[str, Any]:
+    """Mask patient details in a tool input: {'value', 'changed', 'blocked', 'reasons'} (see the JS twin)."""
+    first = check_object_patient_data(value, tier=tier, spec=spec)
+    if not first['blocked']:
+        return {'value': value, 'changed': False, 'blocked': False, 'reasons': []}
+    resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
+    c = _compile_spec(resolved_spec)
+    out = _map_strings(value, lambda s, _k: redact_patient_data(s, tier=tier, spec=resolved_spec, replacement=replacement)[0])
+    res = check_object_patient_data(out, tier=tier, spec=resolved_spec)
+    if res['blocked']:
+        out = _map_strings(
+            out,
+            lambda s, k: replacement if (_IDENTIFIER_KEY_RE.match(k or '') and re.search(r'\d{5,}', s)) else _mask_identifiers(s, c, replacement),
+        )
+        res = check_object_patient_data(out, tier=tier, spec=resolved_spec)
+    return {'value': value if res['blocked'] else out, 'changed': not res['blocked'], 'blocked': res['blocked'], 'reasons': first['reasons']}
