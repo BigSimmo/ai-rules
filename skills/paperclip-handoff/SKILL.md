@@ -5,15 +5,15 @@ description: Paperclip multi-agent handoff, auto-routing, and checkout protocol.
 
 # Paperclip Handoff Protocol
 
-Use the `paperclip` MCP server for short-lived multi-agent execution handoffs under Josh's local Paperclip org. Notion `dot Task Ledger` remains the sole durable task ledger for long-lived work.
+Use the `paperclip` MCP server as Josh's sole live master coding & ops board (`Cloud Paperclip` primary, with `paperclip-guard-proxy` enforcing Option A PHI and execution policy). Notion is Docs-only (Knowledge/SOPs/Prompt Vault/Rules mirror), not a task ledger.
 
 ## When to Automatically Use Paperclip
 
 - Use Paperclip when Josh explicitly requests it or asks for a peer handoff. Honour an explicit no-delegation request.
 - Route a meaningful handoff when a peer has the access, expertise or independent judgement the task needs. Diagnose repeated failures and use a verified authorised alternative when available. Take Josh's decisions to him once with a recommendation.
-- Split independent work into child issues (`parentId`) when parallel execution helps. Keep a task that needs to resume across sessions on its original record, with the deliverable, evidence and next action. Mirror open tasks to Notion after 24 hours. Keep routine single-owner work local.
+- Split independent work into child issues (`parentId`) when parallel execution helps. Keep a task that needs to resume across sessions on its original record, with the deliverable, evidence and next action. Keep routine single-owner work local.
 - **Non-runnable seats (skip):** `claude-desktop` (interactive-only) and any currently paused agent.
-- **Hard exclusions:** never put WA Health/patient data or secrets in Paperclip; Josh approves hard lines.
+- **Hard exclusions:** never put paired patient-identifying data (Name + UMRN/MRN) or secrets in Paperclip (non-PHI clinical/WA Health operational prose is allowed; `paperclip` tier blocks Name + UMRN/MRN); Josh approves hard lines.
 
 ## 1. Create, Checkout, and Comment
 
@@ -67,14 +67,9 @@ can be set and read back. If that route is unavailable and no work item was
 delivered, use the private fallback in the [rollout
 procedure](../../README.md#publish-an-approved-rule-change-to-agents).
 
-## 4. Mirror Tasks >24h to Notion `dot Task Ledger`
+## 4. Strict Boundaries & Privacy
 
-- Tasks open longer than **24 hours** (or multi-session / estate-tracked work) must be mirrored to Notion `dot Task Ledger` (`collection://ef3ca511-c488-4aba-ba1f-a5e20767a333`) following `notion-task-ledger` (or the Notion sync bridge) so Notion stays authoritative without duplicate rows.
-- Update closure status back across both systems when resolved.
-
-## 5. Strict Boundaries & Privacy
-
-- **Zero WA Health PHI ever in Paperclip:** never place patient details, clinical notes, or WA Health mailbox subjects, senders, or body text into Paperclip issues, comments, or documents.
+- **Zero paired PHI ever in Paperclip:** never place paired patient-identifying data (Name + UMRN/MRN) into Paperclip issues, comments, or documents (non-PHI clinical/WA Health operational prose is allowed).
 - **Zero secrets:** never include API keys, Paperclip agent keys, authorization headers, or passwords in any Paperclip field.
 - **Project isolation:** keep `PsychSift`, `Ward Flow` (synthetic data only; never touch PsychSift Supabase or Railway), and `Caring Contacts` strictly separate.
 - **Hard lines remain Josh's alone:** pushing to `main`, force-pushing, deploying merges, live database or production changes, deleting protected work, unbudgeted spending, clinical sign-off, and sending emails.
