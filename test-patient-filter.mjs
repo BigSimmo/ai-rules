@@ -279,19 +279,23 @@ check('paperclip_write tier leaves read and store_send behaviour unchanged', () 
   assert.equal(checkPatientData('Jane Citizen UMRN 1234567', { tier: 'paperclip_write', spec: fb }).blocked, true);
 });
 
-console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));
-
 check('redactObjectPatientData masks only the name and number (one shared rule, Josh 11 Dec 2026)', () => {
   const a = redactObjectPatientData({ title: 'Review bloods for Jane Citizen, UMRN 1234567', body: 'check lithium level' });
   assert.equal(a.changed, true);
   assert.equal(a.blocked, false);
-  assert.doesNotMatch(a.value.title, /1234567|Citizen/);
+  assert.equal(a.value.title, `Review bloods for ${PATIENT_MASK}, ${PATIENT_MASK}`);
   assert.equal(a.value.body, 'check lithium level');
   const b = redactObjectPatientData({ patient_name: 'Jane Citizen', umrn: '1234567' });
-  assert.equal(b.value.umrn, PATIENT_MASK);
+  assert.deepEqual(b.value, { patient_name: PATIENT_MASK, umrn: PATIENT_MASK });
+  // A UMRN stored as a number is still read and masked.
+  const n = redactObjectPatientData({ name: 'Jane Citizen', mrn: 1234567 });
+  assert.deepEqual(n.value, { name: PATIENT_MASK, mrn: PATIENT_MASK });
+  assert.equal(redactObjectPatientData({ mrn: 1234567 }).changed, false);
   const c = redactObjectPatientData({ title: 'UMRN 1234567 import' });
   assert.equal(c.changed, false);
   assert.deepEqual(c.value, { title: 'UMRN 1234567 import' });
   const d = redactObjectPatientData({ text: 'MRN: 123456\nJane Citizen' });
   assert.doesNotMatch(d.value.text, /123456|Citizen/);
 });
+
+console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));

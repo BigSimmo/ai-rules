@@ -1947,7 +1947,9 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
 
   // Recognise Paperclip anywhere in the tool name (remote-devices__paperclip__..., claude_ai_Paperclip, a UUID connector's
   // paperclip_* tools), not only a server named exactly "paperclip" (merged-PR audit, 10 Dec 2026).
-  if (/paperclip/i.test(toolName)) {
+  // Matched as a whole name part (server "paperclip" or "..._paperclip", or a tool starting "paperclip"), so an unrelated
+  // server such as "paperclip-adapter" with "delete_project" is not treated as the ledger (cubic review, PR 283).
+  if (/^(?:.*[-_])?paperclip$/i.test(server ?? '') || /^paperclip/i.test(target ?? '')) {
     target = target.replace(/^(?:paperclip(?:__|[-_]))+/, '');
     // Josh, 10 Dec 2026 (acting chat): Paperclip is the agent task ledger. Writes need no confirmation, WA Health and
     // work-mail content is allowed, and the only content gate is the paperclip_write patient filter (a UMRN/MRN number together with a likely patient name).
@@ -1961,6 +1963,9 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
       if (isSensitivePaperclipAction(parsedMcp.target, innerArgs) || isSensitivePaperclipAction(target, innerArgs)) {
         return askOrOpen('Paperclip key, secret, permission, or board-approval change requires Josh\'s confirmation.');
       }
+    } else if (paperclipApiRead && isSensitivePaperclipAction(target, innerArgs)) {
+      // A GET of a key, secret, token or invite route can reveal a secret: it needs Josh too. Ordinary GETs are not asked.
+      return askOrOpen('Reading a Paperclip key, secret, token or invite route requires Josh\'s confirmation.');
     }
     return { decision: 'allow' };
   }

@@ -274,11 +274,14 @@ test('prod switch: indirect, quoted, reordered and variable invocations are refu
   for (const cmd of ['a=on; node scripts/prod.mjs $a', 'node scripts/prod.mjs "$(echo on)"', 'node scripts/prod.mjs --for 2h on', 'node ./scripts/../scripts/prod.mjs ON',
     "node scripts/prod.mjs o''n", 'cmd=prod.mjs; node scripts/$cmd on', 'p=prod; node scripts/${p}.mjs on', 'node scripts/pro*.mjs on', 'node scripts/prod.mjs `echo on`',
     'bash -c "node scripts/prod.mjs on"', './scripts/prod.mjs on', 'node scripts/prod.mjs', 'node scripts/prod.mjs status; node scripts/prod.mjs on',
-    'node scripts/prod.mjs status node scripts/prod.mjs on', 'node scripts/prod.mjs status $x', 'x=1 node scripts/prod.mjs off', 'node "scripts/prod.mjs" "on"']) {
+    'node scripts/prod.mjs status node scripts/prod.mjs on', 'node scripts/prod.mjs status $x', 'x=1 node scripts/prod.mjs off', 'node "scripts/prod.mjs" "on"',
+    // cubic review, PR 283: inherited variable paths, substitutions inside read-only commands, quote concatenation.
+    'node scripts/$P on', 'node $SCRIPT off', 'echo $(node scripts/prod.mjs on)', 'cat `node scripts/prod.mjs on`', "node scripts/'prod'.mjs on", 'node "scripts/pr"od.mjs on']) {
     assert.match(run(cmd) ?? '', /cannot open or close the production window/, cmd);
   }
   for (const cmd of ['node scripts/prod.mjs status', 'node scripts/prod.mjs status --json', 'cd /x && node scripts/prod.mjs status', 'grep on scripts/prod.mjs', 'cat scripts/prod.mjs',
-    'git diff scripts/prod.mjs', 'git add scripts/prod.mjs', 'node --test test-prod-cli.mjs', 'sed -n 1,20p scripts/prod.mjs']) {
+    'git diff scripts/prod.mjs', 'git add scripts/prod.mjs', 'node --test test-prod-cli.mjs', 'sed -n 1,20p scripts/prod.mjs',
+    'node "scripts/prod.mjs" status', 'echo $(date)', 'node scripts/build.mjs on', 'node $HOME/x.mjs --check']) {
     assert.equal(run(cmd), null, cmd);
   }
 });
@@ -432,7 +435,17 @@ test('ESTOP gap A: the adapter runs the stop check first in every host mode and 
   f.write(f.estopPath, { active: true, reason: 'drill' });
   for (const host of ADAPTER_HOSTS) for (const input of HOST_PAYLOADS) {
     const r = runAdapter(host, input, f.estopPath);
-    assert.match(`${r.stdout}${r.stderr}`, /Global emergency stop \(ESTOP\) is active/, `${host} ${JSON.stringify(input).slice(0, 50)}`);
+    const label = `${host} ${JSON.stringify(input).slice(0, 50)}`;
+    // Each host's own refusal shape and exit status, so a malformed or fail-open reply cannot pass (cubic review, PR 283).
+    const expected = {
+      antigravity: { status: 0, field: 'decision', value: 'deny' }, grok: { status: 2, field: 'decision', value: 'deny' },
+      openclaw: { status: 2, field: 'action', value: 'block' }, gemini: { status: 2, field: 'decision', value: 'deny' },
+      copilot: { status: 0, field: 'permissionDecision', value: 'deny' }, hermes: { status: 2, field: 'action', value: 'block' },
+    }[host];
+    assert.equal(r.status, expected.status, `${label} exit status`);
+    const verdict = JSON.parse(r.stdout.trim().split(/\r?\n/).at(-1));
+    assert.equal(verdict[expected.field], expected.value, label);
+    assert.match(JSON.stringify(verdict), /Global emergency stop \(ESTOP\) is active/, label);
   }
 });
 
@@ -459,6 +472,11 @@ test('ESTOP gap A: estop.mjs check (Paperclip, OpenClaw, schedulers) uses the sa
   assert.equal(JSON.parse(expired.stdout).blocked, false);
   f.write(f.estopPath, '{ not json');
   assert.equal(check().status, 3, 'corrupt state fails closed');
+  // A stop whose reason text says "corrupt or tampered" is an ordinary stop (exit 10), not corruption (cubic review, PR 283).
+  f.write(f.estopPath, { active: true, reason: 'state looked corrupt or tampered (fail-closed) earlier', expires_at: new Date(Date.now() + H).toISOString() });
+  const spoof = check('--json');
+  assert.equal(spoof.status, 10);
+  assert.equal(JSON.parse(spoof.stdout).corrupt, false);
 });
 
 test('ESTOP gap A: the shipped sample registers the guard on every tool and the coverage check catches narrower matchers', async () => {
@@ -468,10 +486,15 @@ test('ESTOP gap A: the shipped sample registers the guard on every tool and the 
     assert.deepEqual(coverageGaps(host, sample[host]), [], host);
     assert.match(JSON.stringify(sample[host]), new RegExp(`shared-guard-adapter\\.mjs\\\\" ${host}`));
   }
-  assert.equal(sample.openclaw.matcher, '.*');
-  assert.match(sample.openclaw.command, /shared-guard-adapter\.mjs\\?"? openclaw$/);
+  // Separate local (Windows) and hosted (Linux) OpenClaw registrations, each with an all-tool matcher (cubic review, PR 283).
+  assert.equal(sample.openclaw_local.matcher, '.*');
+  assert.match(sample.openclaw_local.command, /^"C:\/Program Files\/nodejs\/node\.exe" .*shared-guard-adapter\.mjs" openclaw$/);
+  assert.equal(sample.openclaw_hosted.matcher, '.*');
+  assert.equal(sample.openclaw_hosted.command, 'node /data/ai-rules/shared-guard-adapter.mjs openclaw');
   const narrow = { hooks: { PreToolUse: [{ matcher: 'mcp__.*', hooks: [{ command: 'node shared-guard-adapter.mjs grok' }] }] } };
   assert.match(coverageGaps('Grok CLI', narrow)[0], /misses run_command/);
+  const list = { hooks: { PreToolUse: [{ matcher: 'run_command|write_to_file|replace_file_content|view_file|read_file|Bash|bash|shell|exec|edit|mcp__.*|mcp_.*', hooks: [{ command: 'node shared-guard-adapter.mjs grok' }] }] } };
+  assert.match(coverageGaps('Grok CLI', list)[0], /fixed list/);
   assert.match(coverageGaps('Antigravity', { x: { PreToolUse: [{ hooks: [{ command: 'node other.mjs' }] }] } })[0], /not registered/);
   assert.equal(matcherCovers(undefined, 'anything'), true);
   assert.equal(matcherCovers('run_command', 'write_to_file'), false);

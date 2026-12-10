@@ -149,7 +149,7 @@ try {
     assert.match(String(pyEntry.matcher || ''), /supermemory|1password|chrome/i, 'supermemory_hook.py matcher must cover supermemory/1password/browser MCPs');
     // Josh, 10 Dec 2026: the guard (and its ESTOP check) must run on every tool, so a bare .* (or no matcher) is the target.
     const nodeMatcher = nodeEntry.matcher;
-    assert.ok(!nodeMatcher || nodeMatcher === '*' || new RegExp(`^(?:${nodeMatcher})$`).test('mcp__server__tool'), 'shared-guard-adapter matcher must cover mcp__.*');
+    assert.ok(!nodeMatcher || nodeMatcher === '*' || nodeMatcher === '.*', 'shared-guard-adapter matcher must cover every tool (.* or none)');
   });
 
   check('Guard files registered in guards.json, protect-ward-flow.mjs, and check-rules-approval.py', () => {

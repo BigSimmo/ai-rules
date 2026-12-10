@@ -179,14 +179,15 @@ async function main() {
       // Drafts kept in Josh's WA Health Outlook mailbox (outlook_local with no store, or a WA Health store) are exempt:
       // that mailbox is where clinical drafts belong, and sending to or from it stays hard-blocked above.
       const mcpBase = (toolName.split("__").at(-1) ?? "").toLowerCase();
-      const isPaperclip = /paperclip/i.test(toolName);
       const isReadOnlyMcpAction =
         /^(?:get|list|read|search|fetch|query|find|show|inspect|status|health|describe|view)[-_]?/i.test(mcpBase.replace(/^[a-z0-9]+[-_](?=(?:get|list|read|search|fetch|query|find|show|inspect|status|health|describe|view)(?:[-_]|$))/, "")) ||
-        (isPaperclip && cmdInput?.method != null && String(cmdInput.method).trim().toUpperCase() === "GET") ||
         (/crosswalk/i.test(toolName) && mcpBase === "mail" && /^(?:list|read|get|search|inbox|status)$/i.test(String(cmdInput?.action ?? "").trim()));
-      const isMutatingMcpAction =
+      // A plain HTTP GET through any wrapper (Paperclip call_api, a Composio proxy) is a read, unless it carries code to run.
+      const isHttpGet = cmdInput?.method != null && String(cmdInput.method).trim().toUpperCase() === "GET" &&
+        cmdInput?.code == null && cmdInput?.script == null;
+      const isMutatingMcpAction = !isHttpGet && (
         !isReadOnlyMcpAction ||
-        /(?:write|create|update|upsert|save|add|store|post|comment|upload|run|execute|push|append|insert|put|send|reply|forward|mutate|edit|patch|set)/i.test(mcpBase);
+        /(?:write|create|update|upsert|save|add|store|post|comment|upload|run|execute|push|append|insert|put|send|reply|forward|mutate|edit|patch|set)/i.test(mcpBase));
       const storeName = typeof cmdInput?.store === "string" ? cmdInput.store.trim() : "";
       const isWaHealthMailboxDraft = /^mcp__outlook[-_]local__/i.test(toolName) && /draft/i.test(mcpBase) && !/send/i.test(mcpBase) &&
         (!storeName || /health/i.test(storeName));

@@ -191,9 +191,9 @@ export function mailDecision(payload, { refused = false, skipPatientCheck = fals
         reasons: [...reasons, ...phi.reasons],
         hard: true,
         message:
-          'Mail guardrail (patient filter): blocked external mail send containing patient-identifying data (' +
+          'Mail guardrail (patient filter): a UMRN/MRN number is next to a likely patient name (' +
           phi.reasons.join(', ') +
-          ').',
+          '). Replace the name and number with "[patient details removed]" and send again; a bare number or a name on its own is fine.',
       };
     }
   }

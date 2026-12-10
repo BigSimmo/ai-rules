@@ -10,8 +10,14 @@ import { pathToFileURL } from 'node:url';
 // Representative tool names across Antigravity, Grok, OpenClaw and MCP servers.
 export const PROBE_TOOLS = ['run_command', 'write_to_file', 'replace_file_content', 'view_file', 'read_file', 'Bash', 'bash', 'shell', 'exec', 'edit', 'mcp__server__tool', 'mcp_server_tool'];
 
+// Only an unrestricted matcher counts: a list that happens to name every probe tool would still miss a new tool
+// (cubic review, PR 283). The probes stay as a readable report of what a narrower matcher misses.
+export function matcherUnrestricted(matcher) {
+  return matcher === undefined || matcher === null || matcher === '' || matcher === '*' || matcher === '.*' || matcher === '^.*$';
+}
+
 export function matcherCovers(matcher, tool) {
-  if (matcher === undefined || matcher === null || matcher === '' || matcher === '*') return true;
+  if (matcherUnrestricted(matcher)) return true;
   try { return new RegExp(`^(?:${matcher})$`).test(tool); } catch { return false; }
 }
 
@@ -31,8 +37,10 @@ export function guardRegistrations(node, event = '', matcher, out = []) {
 export function coverageGaps(label, json) {
   const regs = guardRegistrations(json).filter(r => /^(?:PreToolUse|BeforeTool)$/.test(r.event));
   if (!regs.length) return [`${label}: shared-guard-adapter.mjs is not registered on PreToolUse`];
+  if (regs.some(r => matcherUnrestricted(r.matcher))) return [];
   const uncovered = PROBE_TOOLS.filter(t => !regs.some(r => matcherCovers(r.matcher, t)));
-  return uncovered.length ? [`${label}: guard matcher misses ${uncovered.join(', ')} (use ".*" so ESTOP reaches every tool)`] : [];
+  const missed = uncovered.length ? `misses ${uncovered.join(', ')}` : 'is a fixed list, so a new tool would skip it';
+  return [`${label}: guard matcher ${missed} (use ".*" so ESTOP reaches every tool)`];
 }
 
 export function main(argv = process.argv.slice(2)) {

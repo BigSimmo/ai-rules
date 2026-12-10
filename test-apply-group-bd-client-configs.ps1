@@ -154,6 +154,23 @@ enabled = false
     $idempJson = ($idempOut | Out-String) | ConvertFrom-Json
     Assert-Check 're-run dry-run is 100% already-aligned' (@($idempJson.items | Where-Object { $_.status -eq 'already-aligned' }).Count -eq 4) ($idempOut | Out-String)
 
+    # 4. An install from the older helper (hard-lines.md kept, core.md and global-rules.md dropped) is repaired.
+    [IO.File]::WriteAllText($guardsPath, @'
+[
+  {"Path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md", "Mode": "file", "OnChange": "alert", "Source": "git-main"},
+  {"Path": "C:\\Users\\joshs\\ai-rules\\hardstops.mjs", "Mode": "file", "OnChange": "alert", "Source": "git-main"}
+]
+'@, $enc)
+    $repairOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Apply -PostMergeGuards -HomeDir $fakeHome -RepoRoot $fakeRepo -GuardsJsonPath $guardsPath -Json 2>&1
+    $parsedRepair = Get-Content -LiteralPath $guardsPath -Raw | ConvertFrom-Json
+    $guardsRepaired = if ($parsedRepair -is [System.Array]) { $parsedRepair } else { @($parsedRepair) }
+    Assert-Check 'older install missing core.md and global-rules.md is repaired' (
+        $LASTEXITCODE -eq 0 -and
+        (@($guardsRepaired | Where-Object { $_.Path -eq 'C:\Users\joshs\ai-rules\core.md' }).Count -eq 1) -and
+        (@($guardsRepaired | Where-Object { $_.Path -eq 'C:\Users\joshs\ai-rules\global-rules.md' }).Count -eq 1) -and
+        (@($guardsRepaired | Where-Object { $_.Path -eq 'C:\Users\joshs\ai-rules\hard-lines.md' }).Count -eq 1)
+    ) ($repairOut | Out-String)
+
     [pscustomobject]@{
         Passed      = $passed
         Failed      = $failed.Count

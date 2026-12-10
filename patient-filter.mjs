@@ -565,8 +565,16 @@ export function redactPatientData(
   return { text: out, redacted: true, reasons: res.reasons };
 }
 
+// Whole-number fields (`{ mrn: 1234567 }`) are read as text so a numeric UMRN/MRN cannot skip the check.
+function asLeafText(value) {
+  if (typeof value === 'string') return value;
+  if ((typeof value === 'number' && Number.isInteger(value)) || typeof value === 'bigint') return String(value);
+  return null;
+}
+
 function collectStrings(value, leaves, siblingGroups, seen, depth = 0, keyPath = []) {
   if (depth > 64 || value === null || value === undefined) return;
+  if (asLeafText(value) !== null) value = asLeafText(value);
   if (typeof value === 'string') {
     if (value) {
       const parentKey = keyPath.length ? keyPath[keyPath.length - 1] : '';
@@ -581,7 +589,8 @@ function collectStrings(value, leaves, siblingGroups, seen, depth = 0, keyPath =
   if (Array.isArray(value)) {
     const parentKey = keyPath.length ? keyPath[keyPath.length - 1] : '';
     const directStrings = [];
-    for (const item of value) {
+    for (const rawItem of value) {
+      const item = asLeafText(rawItem) ?? rawItem;
       if (typeof item === 'string' && item) {
         const formatted = formatClinicalLeaf(keyPath, parentKey, item);
         leaves.push(formatted);
@@ -595,8 +604,9 @@ function collectStrings(value, leaves, siblingGroups, seen, depth = 0, keyPath =
   }
 
   const directStrings = [];
-  for (const [k, v] of Object.entries(value)) {
+  for (const [k, rawV] of Object.entries(value)) {
     const nextPath = [...keyPath, k];
+    const v = asLeafText(rawV) ?? rawV;
     if (typeof v === 'string' && v) {
       const formatted = formatClinicalLeaf(nextPath, k, v);
       leaves.push(formatted);
@@ -677,10 +687,13 @@ export function checkObjectPatientData(value, { tier = 'store_send', spec } = {}
 export const PATIENT_WRITE_TIER = PAPERCLIP_WRITE_TIER;
 export const PATIENT_MASK = '[patient details removed]';
 const IDENTIFIER_KEY_RE = /^(?:u?mrn|urn|umrn_?(?:no|number)|mrn_?(?:no|number))$/i;
+// Fields that hold a person's name outright (`patient_name`, `name`, `full_name`, `patient`).
+const NAME_KEY_RE = /^(?:(?:patient|person|client|full|given|first|last|family|sur)[-_ ]?name|name|patient|surname)$/i;
 
 function mapStrings(value, fn, key = '', depth = 0) {
   if (depth > 64) return value;
   if (typeof value === 'string') return fn(value, key);
+  if (asLeafText(value) !== null && IDENTIFIER_KEY_RE.test(key)) return fn(asLeafText(value), key);
   if (Array.isArray(value)) return value.map((item) => mapStrings(item, fn, key, depth + 1));
   if (value && typeof value === 'object') {
     const out = {};
@@ -717,8 +730,12 @@ export function redactObjectPatientData(value, { tier = PATIENT_WRITE_TIER, spec
   let out = mapStrings(value, (s) => redactPatientData(s, { tier, spec: resolvedSpec, replacement }).text);
   let res = checkObjectPatientData(out, { tier, spec: resolvedSpec });
   if (res.blocked) {
-    // Pass 2: the name and number sit in different fields (title and body, or `name` and `umrn` keys): mask the numbers.
-    out = mapStrings(out, (s, key) => (IDENTIFIER_KEY_RE.test(key) && /\d{5,}/.test(s) ? replacement : maskIdentifiers(s, c, replacement)));
+    // Pass 2: the name and number sit in different fields (title and body, or `name` and `umrn` keys): mask the
+    // numbers, and any field that holds the name outright. A name left in free text with no number beside it is
+    // allowed by the shared rule (a name alone passes).
+    out = mapStrings(out, (s, key) => (IDENTIFIER_KEY_RE.test(key) && /\d{5,}/.test(s)) || (NAME_KEY_RE.test(key) && s.trim())
+      ? replacement
+      : maskIdentifiers(s, c, replacement));
     res = checkObjectPatientData(out, { tier, spec: resolvedSpec });
   }
   return { value: res.blocked ? value : out, changed: !res.blocked, blocked: res.blocked, reasons: first.reasons };

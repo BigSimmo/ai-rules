@@ -161,7 +161,7 @@ export function main(argv, { now = Date.now(), env = process.env, log = console.
         detail = ` file=${info.kind}${info.active === undefined ? '' : ` active=${info.active}`}`;
         if (info.kind === 'corrupt') corrupt = true;
       } catch {}
-      if (corrupt || /corrupt or tampered/i.test(st.reason || '')) {
+      if (corrupt || st.corrupt) {
         log(`CORRUPT/TAMPERED (STOP): ${st.reason}${detail ? `\n${detail.trim()}` : ''}`);
         return 3;
       }
@@ -172,9 +172,9 @@ export function main(argv, { now = Date.now(), env = process.env, log = console.
       // For callers that are not hooked agents (Paperclip's work hand-out, OpenClaw, schedulers): same expiry logic as the hooks.
       // Exit 0 = no active stop (a lapsed or expired stop counts as none), 10 = stopped, 3 = corrupt or tampered (also a stop).
       const st = estopStatus({ estopPath, now });
-      if (args.flags.json) log(JSON.stringify({ blocked: st.blocked, reason: st.reason || null }));
+      if (args.flags.json) log(JSON.stringify({ blocked: st.blocked, corrupt: Boolean(st.corrupt), reason: st.reason || null }));
       else log(st.blocked ? st.reason : `No active emergency stop (${estopPath}).`);
-      return !st.blocked ? 0 : /corrupt or tampered/i.test(st.reason || '') ? 3 : 10;
+      return !st.blocked ? 0 : st.corrupt ? 3 : 10;
     }
     default:
       err('usage: node scripts/estop.mjs set [--for 2h | --until "2026-12-05 18:00 AWST"] [--reason "..."] | release | status | check [--json]   [--path FILE]');

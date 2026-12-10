@@ -57,10 +57,11 @@ if [ "$scope" = "repos" ]; then
 fi
 
 if [ "$scope" = "all" ] && [ "$mode" = "--check" ]; then
-  python "$py_dir/sync_delivery.py" --scope "$scope" "$mode" || exit $?
+  # Keep the first failure but still run every feature check, so one run reports all drift.
   rc=0
+  python "$py_dir/sync_delivery.py" --scope "$scope" "$mode" || rc=$?
   for feature in prompt-perfector paperclip-router supermemory-hook; do
-    python "$py_dir/shared-feature-deploy.py" --repo-root "$py_dir" --feature "$feature" --check || rc=$?
+    python "$py_dir/shared-feature-deploy.py" --repo-root "$py_dir" --feature "$feature" --check || { frc=$?; [ "$rc" -ne 0 ] || rc=$frc; }
   done
   exit "$rc"
 fi
@@ -68,7 +69,8 @@ fi
 python "$py_dir/sync_delivery.py" --scope "$scope" "$mode"
 rc=$?
 # The Antigravity/Gemini CLI and Grok CLI copies of supermemory_hook.py are plain copies of hooks-src/supermemory_hook.py.
-if [ "$scope" = "all" ]; then
+# Only after the main sync succeeded, so a failed sync never leaves a half-applied install.
+if [ "$scope" = "all" ] && [ "$rc" -eq 0 ]; then
   python "$py_dir/shared-feature-deploy.py" --repo-root "$py_dir" --feature supermemory-hook --apply || rc=$?
 fi
 exit "$rc"

@@ -645,6 +645,15 @@ def redact_patient_data(
     return (''.join(parts), res['reasons'])
 
 
+def _as_leaf_text(value: Any) -> str | None:
+    """Whole-number fields ({'mrn': 1234567}) are read as text so a numeric UMRN/MRN cannot skip the check."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    return None
+
+
 def _collect_strings(
     value: Any,
     leaves: list[str],
@@ -656,6 +665,8 @@ def _collect_strings(
     if depth > 64 or value is None:
         return
     path = key_path if key_path is not None else []
+    if _as_leaf_text(value) is not None:
+        value = _as_leaf_text(value)
     if isinstance(value, str):
         if value:
             parent_key = path[-1] if path else ''
@@ -671,7 +682,8 @@ def _collect_strings(
     if isinstance(value, (list, tuple)):
         parent_key = path[-1] if path else ''
         direct: list[str] = []
-        for item in value:
+        for raw_item in value:
+            item = _as_leaf_text(raw_item) if _as_leaf_text(raw_item) is not None else raw_item
             if isinstance(item, str) and item:
                 formatted = _format_clinical_leaf(path, parent_key, item)
                 leaves.append(formatted)
@@ -686,6 +698,8 @@ def _collect_strings(
     for k, v in value.items():
         k_str = k if isinstance(k, str) else ''
         next_path = [*path, k_str] if k_str else path
+        if _as_leaf_text(v) is not None:
+            v = _as_leaf_text(v)
         if isinstance(v, str) and v:
             formatted = _format_clinical_leaf(next_path, k_str, v)
             leaves.append(formatted)
@@ -762,6 +776,7 @@ def check_object_patient_data(
 PATIENT_WRITE_TIER = PAPERCLIP_WRITE_TIER
 PATIENT_MASK = '[patient details removed]'
 _IDENTIFIER_KEY_RE = re.compile(r'^(?:u?mrn|urn|umrn_?(?:no|number)|mrn_?(?:no|number))$', re.I)
+_NAME_KEY_RE = re.compile(r'^(?:(?:patient|person|client|full|given|first|last|family|sur)[-_ ]?name|name|patient|surname)$', re.I)
 
 
 def _map_strings(value: Any, fn, key: str = '', depth: int = 0) -> Any:
@@ -769,6 +784,8 @@ def _map_strings(value: Any, fn, key: str = '', depth: int = 0) -> Any:
         return value
     if isinstance(value, str):
         return fn(value, key)
+    if _as_leaf_text(value) is not None and _IDENTIFIER_KEY_RE.match(key or ''):
+        return fn(_as_leaf_text(value), key)
     if isinstance(value, (list, tuple)):
         return [_map_strings(v, fn, key, depth + 1) for v in value]
     if isinstance(value, dict):
@@ -808,7 +825,9 @@ def redact_object_patient_data(
     if res['blocked']:
         out = _map_strings(
             out,
-            lambda s, k: replacement if (_IDENTIFIER_KEY_RE.match(k or '') and re.search(r'\d{5,}', s)) else _mask_identifiers(s, c, replacement),
+            lambda s, k: replacement
+            if (_IDENTIFIER_KEY_RE.match(k or '') and re.search(r'\d{5,}', s)) or (_NAME_KEY_RE.match(k or '') and s.strip())
+            else _mask_identifiers(s, c, replacement),
         )
         res = check_object_patient_data(out, tier=tier, spec=resolved_spec)
     return {'value': value if res['blocked'] else out, 'changed': not res['blocked'], 'blocked': res['blocked'], 'reasons': first['reasons']}

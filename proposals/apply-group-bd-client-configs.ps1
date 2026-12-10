@@ -180,27 +180,34 @@ if (Test-Path -LiteralPath $GuardsJsonPath -PathType Leaf) {
     $parsedGuards = $raw | ConvertFrom-Json
     $guards = if ($parsedGuards -is [System.Array]) { $parsedGuards } else { @($parsedGuards) }
     $hardLinesPath = 'C:\Users\joshs\ai-rules\hard-lines.md'
-    $hasHardLines = @($guards | Where-Object { $_.Path -eq $hardLinesPath }).Count -gt 0
+    # All three stay watched. Check each one, so an install made by an older version of this helper (hard-lines.md
+    # present, core.md or global-rules.md dropped) is repaired too (cubic review, PR 283).
+    $requiredPaths = @('C:\Users\joshs\ai-rules\core.md', 'C:\Users\joshs\ai-rules\global-rules.md', $hardLinesPath)
+    $missingPaths = @($requiredPaths | Where-Object { $p = $_; @($guards | Where-Object { $_.Path -eq $p }).Count -eq 0 })
+    $hardLinesPresentInRepo = Test-Path -LiteralPath (Join-Path $RepoRoot 'hard-lines.md') -PathType Leaf
+    $deferHardLines = $isApply -and ($missingPaths -contains $hardLinesPath) -and (-not $PostMergeGuards -or -not $hardLinesPresentInRepo)
+    $toAdd = @($missingPaths | Where-Object { -not ($deferHardLines -and $_ -eq $hardLinesPath) })
 
-    if (-not $hasHardLines) {
-        $hardLinesPresentInRepo = Test-Path -LiteralPath (Join-Path $RepoRoot 'hard-lines.md') -PathType Leaf
-        if ($isApply -and (-not $PostMergeGuards -or -not $hardLinesPresentInRepo)) {
-            Add-Result $GuardsJsonPath 'deferred-post-merge' "Skipped guards.json update: pass -PostMergeGuards after PR merges and $RepoRoot\hard-lines.md exists"
-        } else {
-            $newGuards = [System.Collections.Generic.List[object]]::new()
-            foreach ($g in $guards) { $newGuards.Add($g) }
+    if ($missingPaths.Count -eq 0) {
+        Add-Result $GuardsJsonPath 'already-aligned' 'guards.json already tracks core.md, global-rules.md and hard-lines.md'
+    } elseif ($toAdd.Count -eq 0) {
+        Add-Result $GuardsJsonPath 'deferred-post-merge' "Skipped guards.json update: pass -PostMergeGuards after PR merges and $RepoRoot\hard-lines.md exists"
+    } else {
+        $newGuards = [System.Collections.Generic.List[object]]::new()
+        foreach ($g in $guards) { $newGuards.Add($g) }
+        foreach ($p in $toAdd) {
             $newGuards.Add([pscustomobject]@{
-                Path     = $hardLinesPath
+                Path     = $p
                 Mode     = 'file'
                 OnChange = 'alert'
                 Source   = 'git-main'
             })
-            $updated = (ConvertTo-Json -InputObject @($newGuards.ToArray()) -Depth 6) + "`n"
-            Write-WithBackup -Path $GuardsJsonPath -NewContent $updated -Label 'guards.json'
-            Add-Result $GuardsJsonPath ($(if ($isApply) { 'updated' } else { 'would-update-post-merge' })) 'Add hard-lines.md to guards.json, keeping core.md + global-rules.md watched (post-PR-merge)'
         }
-    } else {
-        Add-Result $GuardsJsonPath 'already-aligned' 'guards.json already tracks hard-lines.md'
+        $updated = (ConvertTo-Json -InputObject @($newGuards.ToArray()) -Depth 6) + "`n"
+        Write-WithBackup -Path $GuardsJsonPath -NewContent $updated -Label 'guards.json'
+        $names = ($toAdd | ForEach-Object { Split-Path $_ -Leaf }) -join ', '
+        $note = if ($deferHardLines) { ' (hard-lines.md deferred until -PostMergeGuards)' } else { '' }
+        Add-Result $GuardsJsonPath ($(if ($isApply) { 'updated' } else { 'would-update-post-merge' })) "Add $names to guards.json so core.md, global-rules.md and hard-lines.md all stay watched$note"
     }
 } else {
     Add-Result $GuardsJsonPath 'missing' 'File not found'

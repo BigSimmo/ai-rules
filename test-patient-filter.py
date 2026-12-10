@@ -220,10 +220,18 @@ def main() -> int:
         check(f'sm_memory_same_rule_{_t[:12]}', sm_hook._is_phi_or_optout(_t) is True)
     # The shared masking function.
     _m = pf.redact_object_patient_data({'title': 'Review bloods for Jane Citizen, UMRN 1234567', 'body': 'check lithium level'})
-    check('redact_masks_name_and_number', _m['changed'] and not _m['blocked'] and '1234567' not in _m['value']['title'] and 'Citizen' not in _m['value']['title'] and _m['value']['body'] == 'check lithium level', str(_m))
+    check('redact_masks_name_and_number', _m['changed'] and not _m['blocked'] and _m['value']['title'] == f'Review bloods for {pf.PATIENT_MASK}, {pf.PATIENT_MASK}' and _m['value']['body'] == 'check lithium level', str(_m))
     _m2 = pf.redact_object_patient_data({'patient_name': 'Jane Citizen', 'umrn': '1234567'})
-    check('redact_cross_field_masks_number', _m2['changed'] and _m2['value']['umrn'] == pf.PATIENT_MASK, str(_m2))
+    check('redact_cross_field_masks_name_and_number', _m2['changed'] and _m2['value'] == {'patient_name': pf.PATIENT_MASK, 'umrn': pf.PATIENT_MASK}, str(_m2))
+    _mn = pf.redact_object_patient_data({'name': 'Jane Citizen', 'mrn': 1234567})
+    check('redact_numeric_umrn_field', _mn['value'] == {'name': pf.PATIENT_MASK, 'mrn': pf.PATIENT_MASK}, str(_mn))
     _m3 = pf.redact_object_patient_data({'title': 'UMRN 1234567 import'})
+    # cubic review, PR 283: Paperclip is matched as a whole name part; a sensitive GET route asks.
+    _cls = sm_hook._classify_non_sm_mcp
+    check('paperclip_adapter_not_ledger', _cls('paperclip-adapter', 'delete_project', 'mcp__paperclip-adapter__delete_project', {'id': '1'})['decision'] != 'allow')
+    check('paperclip_get_keys_asks', _cls('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipApiRequest', {'method': 'GET', 'path': '/api/keys'})['decision'] == 'ask')
+    check('paperclip_get_search_allowed', _cls('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipApiRequest', {'method': 'GET', 'path': '/api/search?q=x'})['decision'] == 'allow')
+    check('claude_ai_paperclip_is_ledger', _cls('claude_ai_paperclip', 'paperclip_create_task', 'mcp__claude_ai_Paperclip__paperclip_create_task', {'title': 'x'})['decision'] == 'allow')
     check('redact_leaves_bare_umrn', not _m3['changed'] and _m3['value'] == {'title': 'UMRN 1234567 import'}, str(_m3))
 
     # Parity check against JS patient-filter.mjs

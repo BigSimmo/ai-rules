@@ -3004,7 +3004,9 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
 
     # Recognise Paperclip anywhere in the tool name (remote-devices__paperclip__..., claude_ai_Paperclip, a UUID connector's
     # paperclip_* tools), not only a server named exactly "paperclip" (merged-PR audit, 10 Dec 2026).
-    if 'paperclip' in server or 'paperclip' in target or 'paperclip' in tool_name.lower():
+    # Matched as a whole name part (server "paperclip" or "..._paperclip", or a tool starting "paperclip"), so an unrelated
+    # server such as "paperclip-adapter" with "delete_project" is not treated as the ledger (cubic review, PR 283).
+    if re.match(r'^(?:.*[-_])?paperclip$', server or '', re.I) or re.match(r'^paperclip', target or '', re.I):
         full_target = target
         target = re.sub(r'^(?:paperclip(?:__|[-_]))+', '', target)
         # Josh, 10 Dec 2026 (acting chat): Paperclip is the agent task ledger. Writes need no confirmation (so an
@@ -3025,6 +3027,9 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             # Keys, secrets, tokens, permissions, invites and board approvals stay vital: they still need Josh.
             if _is_sensitive_paperclip_action(full_target, inner_args) or _is_sensitive_paperclip_action(target, inner_args):
                 return {'decision': 'ask'}
+        elif inner_args.get('method') is not None and str(inner_args.get('method')).strip().upper() == 'GET' and _is_sensitive_paperclip_action(target, inner_args):
+            # A GET of a key, secret, token or invite route can reveal a secret: it needs Josh too. Ordinary GETs are not asked.
+            return {'decision': 'ask'}
         return {'decision': 'allow'}
 
     if server in ('cloudflare', 'cloudflare_cloudflare') and target == 'execute':

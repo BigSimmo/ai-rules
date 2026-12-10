@@ -316,7 +316,7 @@ test('ward hook: Paperclip writes use the paperclip_write tier (name near UMRN d
   const namedOut = JSON.parse(named.stdout).hookSpecificOutput;
   assert.equal(namedOut.permissionDecision, 'allow');
   assert.ok(namedOut.updatedInput, named.stdout);
-  assert.doesNotMatch(JSON.stringify(namedOut.updatedInput), /A1234567|Citizen/);
+  assert.doesNotMatch(JSON.stringify(namedOut.updatedInput), /A1234567|Citizen|Jane/);
   assert.equal(namedOut.updatedInput.method, 'POST');
   assert.equal(namedOut.updatedInput.path, '/api/issues');
   // Codex cannot rewrite a call, so it refuses with a mask-and-retry message.
@@ -328,11 +328,14 @@ test('ward hook: Paperclip writes use the paperclip_write tier (name near UMRN d
   for (const name of ['mcp__remote-devices__paperclip__paperclip_create_task', 'mcp__ad85381f-1111-2222-3333-444455556666__paperclip_create_task',
     'mcp__e3c25caa-1111-2222-3333-444455556666__notion-create-pages', 'mcp__claude_ai_Paperclip__paperclip_create_task']) {
     const r = runWardHook(['guard', 'claude'], { hook_event_name: 'PreToolUse', tool_name: name, tool_input: { title: 'Smith, John UMRN 1234567' } });
+    assert.equal(r.status, 0, r.stderr);
     const o = JSON.parse(r.stdout).hookSpecificOutput;
     assert.equal(o.permissionDecision, 'allow', name);
-    assert.doesNotMatch(JSON.stringify(o.updatedInput), /1234567/, name);
+    assert.ok(o.updatedInput, r.stdout);
+    assert.doesNotMatch(JSON.stringify(o.updatedInput), /Smith|John|1234567/, name);
     const plain = runWardHook(['guard', 'claude'], { hook_event_name: 'PreToolUse', tool_name: name, tool_input: { title: 'Check UMRN 1234567 import' } });
-    assert.ok(!/updatedInput|"deny"/.test(plain.stdout), plain.stdout);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.ok(!/updatedInput|"deny"|"ask"/.test(plain.stdout), plain.stdout);
   }
   // Colab keeps its stricter boundary: a bare UMRN is refused there, on both hosts (Codex review, PR 283).
   for (const host of ['claude', 'codex']) {
@@ -342,13 +345,25 @@ test('ward hook: Paperclip writes use the paperclip_write tier (name near UMRN d
   // Drafts kept in the WA Health Outlook mailbox are left alone; a Composio Gmail draft is masked.
   const waDraft = runWardHook(['guard', 'claude'], { hook_event_name: 'PreToolUse', tool_name: 'mcp__outlook_local__outlook_draft',
     tool_input: { to: 'colleague@health.wa.gov.au', subject: 'Jane Citizen UMRN 1234567', body: 'handover' } });
-  assert.ok(!/updatedInput|"deny"/.test(waDraft.stdout), waDraft.stdout);
+  assert.equal(waDraft.status, 0, waDraft.stderr);
+  assert.ok(!/updatedInput|"deny"|"ask"/.test(waDraft.stdout), waDraft.stdout);
   const gmailDraft = runWardHook(['guard', 'claude'], { hook_event_name: 'PreToolUse', tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL',
     tool_input: { tools: [{ tool_slug: 'GMAIL_CREATE_EMAIL_DRAFT', arguments: { recipient_email: 'x@example.com', body: 'Jane Citizen UMRN 1234567' } }] } });
-  assert.doesNotMatch(JSON.stringify(JSON.parse(gmailDraft.stdout).hookSpecificOutput.updatedInput ?? 'deny'), /1234567/);
+  assert.equal(gmailDraft.status, 0, gmailDraft.stderr);
+  const gmailOut = JSON.parse(gmailDraft.stdout).hookSpecificOutput;
+  assert.equal(gmailOut.permissionDecision, 'allow');
+  assert.ok(gmailOut.updatedInput, gmailDraft.stdout);
+  assert.equal(gmailOut.updatedInput.tools[0].tool_slug, 'GMAIL_CREATE_EMAIL_DRAFT');
+  assert.equal(gmailOut.updatedInput.tools[0].arguments.recipient_email, 'x@example.com');
+  assert.doesNotMatch(JSON.stringify(gmailOut.updatedInput), /Jane|Citizen|1234567/);
   const bare = call({ title: 'Check UMRN 1234567 import' });
   assert.equal(bare.status, 0, bare.stderr);
-  assert.ok(!/"permissionDecision":"deny"/.test(bare.stdout), bare.stdout);
+  assert.ok(!/updatedInput|"deny"|"ask"/.test(bare.stdout), bare.stdout);
+  // A plain HTTP GET through a wrapper is a read and is left alone (cubic review, PR 283).
+  const getProxy = runWardHook(['guard', 'claude'], { hook_event_name: 'PreToolUse', tool_name: 'mcp__composio__COMPOSIO_EXECUTE_PROXY',
+    tool_input: { method: 'GET', endpoint: '/search?q=Jane Citizen UMRN 1234567' } });
+  assert.equal(getProxy.status, 0, getProxy.stderr);
+  assert.ok(!/updatedInput|"deny"/.test(getProxy.stdout), getProxy.stdout);
 });
 
 test('cleanup temp directory check', () => {
@@ -509,7 +524,7 @@ test('paperclip writes: bare UMRN allowed, UMRN with a patient name denied, read
   assert.equal(decide(mcp('paperclip', 'paperclipApiRequest', { method: 'GET', path: '/api/search?q=Jane Citizen UMRN 1234567' }))?.decision, 'allow');
   assert.equal(decide(mcp('paperclip', 'list_issues', { query: 'Jane Citizen UMRN 1234567' }))?.decision, 'allow');
   // Josh, 11 Dec 2026: every server uses the same rule, so a bare UMRN on a Crosswalk write is allowed and a UMRN with a name is refused.
-  assert.notEqual(decide(mcp('crosswalk', 'post', { text: 'UMRN 1234567' }))?.decision, 'deny');
+  assert.equal(decide(mcp('crosswalk', 'post', { text: 'UMRN 1234567' }))?.decision, 'allow');
   assert.equal(decide(mcp('crosswalk', 'post', { text: 'Jane Citizen UMRN 1234567' }))?.decision, 'deny');
   // Merged-PR audit 10 Dec: Paperclip under another connector name gets the Paperclip rules and the #278 approval gate.
   assert.equal(decide(mcp('remote-devices', 'paperclip__paperclip_create_task', { title: 'Check UMRN 1234567' }))?.decision, 'allow');
@@ -518,6 +533,9 @@ test('paperclip writes: bare UMRN allowed, UMRN with a patient name denied, read
     assert.equal(decide(mcp('paperclip', 'paperclipApiRequest', { method: 'POST', path }))?.decision, 'ask', path);
   }
   assert.equal(decide(mcp('paperclip', 'paperclipApiRequest', { method: 'POST', endpoint: '/api/keys' }))?.decision, 'ask');
+  // A GET of a key route asks; an ordinary GET does not (cubic review, PR 283).
+  assert.equal(decide(mcp('paperclip', 'paperclipApiRequest', { method: 'GET', path: '/api/keys' }))?.decision, 'ask');
+  assert.equal(decide(mcp('paperclip', 'paperclipApiRequest', { method: 'GET', path: '/api/issues?q=keys' }))?.decision, 'allow');
 });
 
 // Josh, 10 Dec 2026 (batch 3): production writes through MCP tool servers respect the signed prod-open window; billing actions always ask.
