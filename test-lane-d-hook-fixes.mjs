@@ -11,6 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { protectDecision } from './protect-ward-flow.mjs';
+// Tests never spend the real 02:00-04:00 Perth gateway restart window (see gateway-guard.mjs).
+process.env.GATEWAY_RESTART_WINDOW = 'off';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const hook = path.join(here, 'run-ward-shell-hook.mjs');

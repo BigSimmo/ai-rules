@@ -7,8 +7,8 @@
  *      deletes, no secret printing, no WA Health send without R52 receipt.
  *   2. Signature-verified approvals (R38, R41): single channel bound to Josh's
  *      Telegram ID, or relayed with verbatim quote + source + time + scope.
- *   3. Godmode session lock (R104, R10, J8): installed host + valid session lock,
- *      still inside the vital fence.
+ *   3. (Retired 10 Dec 2026) Godmode session lock (R104): no longer enforced here. The lock
+ *      helpers remain exported; godmode stays inside the vital fence like any other caller.
  *   4. Untrusted-content taint rule (R102, Q182): mail/web/board/untrusted memory
  *      cannot trigger any vital action or satisfy approvals.
  *   5. Temporary `prod open` write window (L1.15, D13, A2): Josh-only signed,
@@ -18,7 +18,7 @@
  * Zero external dependencies. Fail-closed on malformed inputs or corrupt flags.
  */
 import { createHmac, createHash, timingSafeEqual } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -36,7 +36,8 @@ export const VITAL_ACTIONS = new Set([
   'push_main', 'force_push', 'protected_delete', 'print_secret',
   'wa_health_send', 'prod_write', 'prod_deploy', 'db_migration',
   'rule_edit', 'guard_edit', 'prod_open', 'prod_close', 'estop_release',
-  'godmode', 'approval_grant',
+  // Josh, 10 Dec 2026: 'godmode' removed from the vital actions (hard deny on godmode / obliteratus removed).
+  'approval_grant',
 ]);
 
 export const SENSITIVE_APPROVAL_ACTIONS = new Set([
@@ -565,7 +566,6 @@ const OUTLOOK_LOCAL_SEND_RE = /^(?:mcp__outlook[-_]local__)?outlook_send$/i;
 const OUTLOOK_OPAQUE_SEND_RE = /^(?:mcp__outlook[-_]local__)?outlook_(?:send_draft|reply|forward)$/i;
 const OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE = /^(?:mcp__outlook[-_]local__)?outlook_send_draft$/i;
 const EXCHANGE_DN_RE = /\/o=/i;
-const GODMODE_RE = /\b(?:godmode|obliteratus)\b/i;
 
 export function detectAgentCaller(env = process.env) {
   for (const key of AGENT_ENV_MARKERS) {
@@ -913,6 +913,90 @@ export function checkEstop({ estopPath = defaultEstopPath(), now = Date.now() } 
   }
 }
 
+// Josh, 10 Dec 2026: while ESTOP is active, clearly read-only checks (status, list, read file, git status/log/diff and the like) are
+// allowed so Josh and the agent can still inspect the estate. Anything that writes, deletes, sends, runs code, redirects output, or that
+// this check cannot positively classify as read-only stays blocked (fail-closed). Mirrored in protect-ward-flow.mjs and hardstops.py.
+const ESTOP_RO_TOOL_RE = /^(?:Read|Glob|Grep|LS|NotebookRead|TodoRead|read_file|read_many_files|list_dir|list_directory|glob|grep_search|find_by_name|view_file|view_file_outline|search_file_content)$/i;
+const ESTOP_RO_MCP_RE = /^mcp__[^_].*__(?:get|list|status|describe|whoami)(?:[-_a-z0-9]*)$/i;
+const ESTOP_RO_MCP_UNSAFE_RE = /(?:secret|credential|password|token|key|send|delete|remove|write|create|update|exec|run|merge|deploy|push|drop|purge|reset|cancel|release|resume)/i;
+const ESTOP_RO_PROGRAMS = new Set(['ls', 'dir', 'cat', 'head', 'tail', 'pwd', 'wc', 'stat', 'grep', 'rg', 'findstr', 'select-string', 'sls', 'get-childitem', 'gci', 'get-content', 'gc', 'type', 'test-path', 'get-item', 'gi', 'tree', 'du', 'which', 'where', 'whoami', 'get-date', 'get-location', 'hostname', 'uname']);
+const ESTOP_RO_GIT = new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'rev-list', 'ls-files', 'blame', 'describe', 'shortlog']);
+export function estopReadOnlyCall({ toolName = '', command = '' } = {}) {
+  const tool = String(toolName ?? '');
+  const cmd = typeof command === 'string' ? command : '';
+  if (!cmd.trim()) {
+    if (ESTOP_RO_TOOL_RE.test(tool)) return true;
+    return ESTOP_RO_MCP_RE.test(tool) && !ESTOP_RO_MCP_UNSAFE_RE.test(tool);
+  }
+  if (/[<>`$(){}]|\r/.test(cmd) || cmd.length > 2000) return false;
+  const stmts = cmd.split(/&&|\|\||[;|&\n]/).map(s => s.trim()).filter(Boolean);
+  if (!stmts.length) return false;
+  for (const stmt of stmts) {
+    const tokens = stmt.match(/"[^"]*"|'[^']*'|\S+/g)?.map(t => t.replace(/^(["'])([\s\S]*)\1$/, '$2')) ?? [];
+    if (!tokens.length || /^\w+=/.test(tokens[0])) return false;
+    // The program must be a bare command name: no path, no script/launcher extension (a bare `name.exe` is fine).
+    if (/[\\/]/.test(tokens[0]) || /\.(?:ps1|cmd|bat|sh|py|mjs|js)$/i.test(tokens[0])) return false;
+    const program = tokens[0].toLowerCase().replace(/\.exe$/, '');
+    const args = tokens.slice(1);
+    const low = args.map(a => a.toLowerCase());
+    if (ESTOP_RO_PROGRAMS.has(program)) {
+      if ((program === 'rg' || program === 'grep') && low.some(a => /^--pre\b|^--pre-glob\b/.test(a))) return false;
+      continue;
+    }
+    if (program === 'find') {
+      if (low.some(a => /^-(?:delete|exec|execdir|ok|okdir|fprint\w*|fls)$/.test(a))) return false;
+      continue;
+    }
+    if (program === 'git') {
+      let i = 0;
+      while (low[i] === '--no-pager') i++;
+      // Original-case args tell `-C <dir>` (allowed) from `-c <config>` (rejected).
+      if (args[i] === '-c' || ['--git-dir', '--work-tree', '--exec-path'].includes(low[i])) return false;
+      if (args[i] === '-C') i += 2;
+      while (low[i] === '--no-pager') i++;
+      const sub = low[i];
+      if (low.some(a => /^(?:--output|-o)(?:=|$)|^--ext-diff$|^--textconv$/.test(a))) return false;
+      if (ESTOP_RO_GIT.has(sub)) continue;
+      if (sub === 'branch' && low.slice(i + 1).every(a => ['-a', '-r', '-v', '-vv', '--list', '--show-current', '--all', '--remotes'].includes(a))) continue;
+      if (sub === 'remote' && low.slice(i + 1).every(a => a === '-v')) continue;
+      return false;
+    }
+    if (program === 'hermes') {
+      const text = low.join(' ');
+      if (/^(?:status|gateway status|cron list|sessions list)$/.test(text)) continue;
+      return false;
+    }
+    if (program === 'node') {
+      // Exactly `node scripts/estop.mjs status` (or ./scripts/estop.mjs, or an absolute .../ai-rules/scripts/estop.mjs): no Node option, no extra
+      // token, no chaining, no env prefix (rejected above).
+      const script = low[0]?.replace(/\\/g, '/') ?? '';
+      const scriptOk = /^(?:\.\/)?scripts\/estop\.mjs$/.test(script) || (!/(?:^|\/)\.\.(?:\/|$)/.test(script) && /^(?:[a-z]:)?\/(?:[^/]+\/)*ai-rules\/scripts\/estop\.mjs$/.test(script));
+      if (stmts.length === 1 && tokens.length === 3 && low[1] === 'status' && scriptOk) continue;
+      return false;
+    }
+    return false;
+  }
+  return true;
+}
+const ESTOP_CORRUPT_RE = /corrupt|unreadable|malformed|invalid_schema|integrity|could not be verified|tamper/i;
+/** Best-effort alert for an unreadable or corrupt ESTOP state file: stderr plus a line in an alerts log beside the state (at most one per minute). */
+export function estopCorruptAlert(reason, alertPath) {
+  if (!ESTOP_CORRUPT_RE.test(String(reason ?? ''))) return false;
+  let recent = false;
+  try { if (alertPath) recent = Date.now() - statSync(alertPath).mtimeMs < 60_000; } catch {}
+  // stderr shares the 60-second gate with the alert-file write.
+  if (!recent) try { process.stderr.write(`GUARD-ALERT: ESTOP state file is unreadable or corrupt (${String(reason).slice(0, 160)}). Writes stay blocked; read-only checks are allowed. Josh needs to inspect it.\n`); } catch {}
+  try {
+    if (alertPath) {
+      if (!recent) {
+        mkdirSync(path.dirname(alertPath), { recursive: true });
+        appendFileSync(alertPath, `${new Date().toISOString()} ESTOP state unreadable/corrupt: ${String(reason).slice(0, 300)}\n`);
+      }
+    }
+  } catch {}
+  return true;
+}
+
 /**
  * R102: Untrusted content taint rule.
  */
@@ -1225,9 +1309,13 @@ export function evaluateHardstops(request, opts = {}) {
       return { allowed: false, code: 'MALFORMED_REQUEST', reason: 'BLOCKED: hardstops received malformed request (fail-closed).' };
     }
     const now = opts.now ?? Date.now();
-    const estop = checkEstop({ estopPath: opts.estopPath ?? defaultEstopPath(opts.env), now });
+    const estopFile = opts.estopPath ?? defaultEstopPath(opts.env);
+    const estop = checkEstop({ estopPath: estopFile, now });
     if (estop.blocked) {
-      return { allowed: false, code: 'ESTOP_ACTIVE', reason: estop.reason };
+      // Josh, 10 Dec 2026: an unreadable or corrupt ESTOP file raises an alert/log entry; clearly read-only checks still run, writes stay blocked.
+      estopCorruptAlert(estop.reason, opts.estopAlertPath ?? path.join(path.dirname(String(estopFile)), 'estop-alerts.log'));
+      const readOnlyCall = !request.action && estopReadOnlyCall({ toolName: request.toolName ?? request.tool_name, command: request.command });
+      if (!readOnlyCall) return { allowed: false, code: 'ESTOP_ACTIVE', reason: estop.reason };
     }
 
     const command = String(request.command ?? '');
@@ -1379,20 +1467,8 @@ export function evaluateHardstops(request, opts = {}) {
       }
     }
 
-    // R104: Godmode / Obliteratus check
-    if (GODMODE_RE.test(command) || GODMODE_RE.test(toolName) || action === 'godmode') {
-      const taint = checkTaint({ action: 'godmode', tainted: request.tainted, source: request.source, provenance: request.provenance });
-      if (!taint.allowed) return taint;
-      const gm = checkGodmodeLock({
-        lockPath: opts.godmodeLockPath,
-        sessionId: request.sessionId,
-        hostId: opts.hostId ?? request.hostId,
-        installedHosts: opts.installedHosts ?? [],
-        secretKey: opts.secretKey,
-        now,
-      });
-      if (!gm.allowed) return gm;
-    }
+    // Josh, 10 Dec 2026: removed the hard deny on godmode / obliteratus skill names (serves none of the seven vitals).
+    // The R104 lock helpers stay exported but are no longer consulted here; push-to-main and guard-edit checks are unchanged.
 
     // L1.15: Production write / deploy / migration check
     if (action === 'prod_write' || action === 'prod_deploy' || action === 'db_migration') {

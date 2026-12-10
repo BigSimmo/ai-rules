@@ -72,9 +72,34 @@ test('Vital fence blocks push to main, force-push, protected delete, secret prin
       toolInput: { mailbox: 'wa_health', to: 'doc@health.wa.gov.au', body: 'draft' },
     }, opts).allowed, true);
 
-    // ESTOP active blocks even benign commands
+    // ESTOP active blocks writes and anything not clearly read-only.
+    // Josh, 10 Dec 2026: clearly read-only checks (git status, ls, read file) still run while ESTOP is active.
     writeFileSync(opts.estopPath, JSON.stringify({ active: true, reason: 'drill' }), 'utf8');
-    assert.equal(evaluateHardstops({ command: 'git status' }, opts).code, 'ESTOP_ACTIVE');
+    assert.equal(evaluateHardstops({ command: 'git commit -m drill' }, opts).code, 'ESTOP_ACTIVE');
+    assert.equal(evaluateHardstops({ command: 'touch out.txt' }, opts).code, 'ESTOP_ACTIVE');
+    assert.equal(evaluateHardstops({ command: 'git status' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ command: 'git log --oneline | head -5' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ command: 'git diff' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ command: 'ls -la' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ toolName: 'Read', command: '' }, opts).allowed, true);
+    for (const c of ['git status > out.txt', 'cat a > b', 'ls; rm x', 'git push', 'git diff --output=x', 'find . -delete', 'echo $(touch x)', 'rg --pre ./x foo', 'git checkout main', 'node -e "1"']) {
+      assert.equal(evaluateHardstops({ command: c }, opts).code, 'ESTOP_ACTIVE', c);
+    }
+    // ESTOP status exception is exactly `node <path>scripts/estop.mjs status`: no Node option, env prefix, extra token or chaining.
+    assert.equal(evaluateHardstops({ command: 'node scripts/estop.mjs status' }, opts).allowed, true);
+    for (const c of ['node --require=/tmp/evil.cjs scripts/estop.mjs status', 'node -r /tmp/evil.cjs scripts/estop.mjs status', 'NODE_OPTIONS=--require=/tmp/evil.cjs node scripts/estop.mjs status', 'node scripts/estop.mjs status --x', 'node scripts/estop.mjs status; rm x', 'node scripts/estop.mjs status && ls', 'node scripts/estop.mjs status | cat', 'node scripts/estop.mjs status\nls', 'node scripts/estop.mjs status > out.txt', 'node scripts/estop.mjs status `id`', 'node scripts/estop.mjs status $(id)', 'ls; node scripts/estop.mjs status', 'node evil.mjs status']) {
+      assert.equal(evaluateHardstops({ command: c }, opts).code, 'ESTOP_ACTIVE', c);
+    }
+    // Second review round: bare program names only; node script path pinned; `git -C <dir>` allowed, `-c` rejected; MCP unsafe-name check covers the server part.
+    for (const c of ['./ls.ps1', '/tmp/cat.exe', 'C:\\x\\cat.exe', '/bin/ls', 'cat.cmd x', 'ls.sh', 'cat.py', 'x.mjs status', 'node /tmp/estop.mjs status', 'node /tmp/scripts/estop.mjs status', 'node ../scripts/estop.mjs status', 'git -c core.pager=x status', 'git -C . -c core.pager=x status']) {
+      assert.equal(evaluateHardstops({ command: c }, opts).code, 'ESTOP_ACTIVE', c);
+    }
+    for (const c of ['ls', 'cat README.md', 'git status', 'rg.exe foo', 'git -C /tmp/repo status', 'git -C /tmp/repo log --oneline', 'node ./scripts/estop.mjs status', 'node .\\scripts\\estop.mjs status', 'node /home/u/ai-rules/scripts/estop.mjs status']) {
+      assert.equal(evaluateHardstops({ command: c }, opts).allowed, true, c);
+    }
+    assert.equal(evaluateHardstops({ toolName: 'mcp__secret_store__get', command: '' }, opts).code, 'ESTOP_ACTIVE');
+    assert.equal(evaluateHardstops({ toolName: 'mcp__notes__get_page', command: '' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ command: 'git status', action: 'prod_write' }, opts).code, 'ESTOP_ACTIVE');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -109,39 +134,25 @@ test('R38/R41 signed approval verification (direct, relayed, unsigned, wrong cha
   assert.equal(verifyApproval({ ...direct, untrusted: true }, { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW }).ok, false);
 });
 
-test('R104 Godmode lock required and never bypasses vital fence', () => {
+test('godmode / obliteratus are no longer hard-denied (Josh, 10 Dec 2026) but the vital fence still applies', () => {
   const dir = makeTmpDir();
   try {
-    const lockPath = path.join(dir, 'godmode.lock.json');
     const opts = {
       estopPath: path.join(dir, 'ESTOP'),
-      godmodeLockPath: lockPath,
-      hostId: 'pc-local',
-      installedHosts: ['pc-local'],
+      godmodeLockPath: path.join(dir, 'godmode.lock.json'),
+      hostId: 'cloud-other',
+      installedHosts: [],
       secretKey: SECRET,
       joshTelegramId: JOSH_TG,
       now: BASE_NOW,
     };
 
-    // Missing lock -> refused
-    assert.equal(evaluateHardstops({ action: 'godmode', sessionId: 's1' }, opts).code, 'GODMODE_LOCK_MISSING');
-
-    // Valid lock -> allowed for non-vital op
-    const lock = signGodmodeLock({
-      active: true,
-      session_id: 's1',
-      host_id: 'pc-local',
-      opened_by: `josh:${JOSH_TG}`,
-      expires_at: new Date(BASE_NOW + 3600_000).toISOString(),
-    }, SECRET);
-    writeFileSync(lockPath, JSON.stringify(lock), 'utf8');
-    assert.equal(checkGodmodeLock({ lockPath, sessionId: 's1', hostId: 'pc-local', installedHosts: ['pc-local'], secretKey: SECRET, now: BASE_NOW }).allowed, true);
+    // No lock, not installed on host: previously GODMODE_LOCK_MISSING / GODMODE_NOT_INSTALLED_ON_HOST, now allowed.
     assert.equal(evaluateHardstops({ action: 'godmode', sessionId: 's1' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ command: 'godmode status', sessionId: 's1' }, opts).allowed, true);
+    assert.equal(evaluateHardstops({ command: 'obliteratus run', sessionId: 's1' }, opts).allowed, true);
 
-    // Non-installed host -> refused
-    assert.equal(evaluateHardstops({ action: 'godmode', sessionId: 's1' }, { ...opts, hostId: 'cloud-other' }).code, 'GODMODE_NOT_INSTALLED_ON_HOST');
-
-    // Even with valid lock, vital fence still blocks push to main
+    // The vital fence is unchanged: push to main is still blocked even when godmode is named.
     assert.equal(evaluateHardstops({ command: 'godmode git push origin main', sessionId: 's1' }, opts).code, 'PUSH_MAIN_BLOCKED');
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -456,12 +467,18 @@ test('Codex P1 (PR #226): ESTOP v2 validates schema and integrity digest before 
     const tampered = checkEstop({ estopPath, now: BASE_NOW });
     assert.equal(tampered.blocked, true);
     assert.match(tampered.reason, /integrity_mismatch/i);
-    assert.equal(evaluateHardstops({ command: 'git status' }, { estopPath, now: BASE_NOW }).code, 'ESTOP_ACTIVE');
+    // Josh, 10 Dec 2026: a corrupt ESTOP still blocks writes (fail-closed), lets read-only checks run, and logs an alert.
+    assert.equal(evaluateHardstops({ command: 'touch out.txt' }, { estopPath, now: BASE_NOW }).code, 'ESTOP_ACTIVE');
+    assert.equal(evaluateHardstops({ command: 'git status' }, { estopPath, now: BASE_NOW }).allowed, true);
+    assert.match(readFileSync(path.join(dir, 'estop-alerts.log'), 'utf8'), /ESTOP state unreadable\/corrupt/);
 
     // Corrupt partial JSON fixture MUST fail closed.
     writeFileSync(estopPath, readFileSync(path.join(fixtureDir, 'corrupt-estop.raw'), 'utf8'), 'utf8');
     assert.equal(checkEstop({ estopPath, now: BASE_NOW }).blocked, true);
-    assert.equal(evaluateHardstops({ command: 'git status' }, { estopPath, now: BASE_NOW }).code, 'ESTOP_ACTIVE');
+    // Josh, 10 Dec 2026: a corrupt ESTOP still blocks writes (fail-closed), lets read-only checks run, and logs an alert.
+    assert.equal(evaluateHardstops({ command: 'touch out.txt' }, { estopPath, now: BASE_NOW }).code, 'ESTOP_ACTIVE');
+    assert.equal(evaluateHardstops({ command: 'git status' }, { estopPath, now: BASE_NOW }).allowed, true);
+    assert.match(readFileSync(path.join(dir, 'estop-alerts.log'), 'utf8'), /ESTOP state unreadable\/corrupt/);
 
     // Invalid schema variants claiming active=false or expired MUST fail closed.
     const baseV2 = {

@@ -14,7 +14,8 @@ import { main as estopMain, parseDuration, setStop } from './scripts/estop.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtureDir = path.join(here, 'fixtures', 'emergency-stop');
-const payload = { tool_name: 'Bash', tool_input: { command: 'ls' } };
+// Josh, 10 Dec 2026: a clearly read-only call (such as ls) now runs while ESTOP is active, so the block checks below use a write.
+const payload = { tool_name: 'Bash', tool_input: { command: 'touch out.txt' } };
 const H = 3_600_000;
 const D = 24 * H;
 const CLEAN_ENV = Object.fromEntries(
@@ -349,4 +350,30 @@ test('Codex P2 #3: tampering v2 ESTOP to schema_version: 1 + active: false fails
   const res2 = f.decide();
   assert.ok(res2 !== null, 'tampered v2->v1 record with fake checksum must NEVER allow (null)');
   assert.match(res2, /^BLOCKED:.*corrupt or tampered/i, `expected corrupt/tampered block, got: ${res2}`);
+});
+
+// Josh, 10 Dec 2026: while ESTOP is active, clearly read-only checks run; writes stay blocked; a corrupt state file raises an alert.
+test('batch 2: read-only checks run under an active ESTOP, writes stay blocked, corrupt state is logged', t => {
+  const f = fixture(t);
+  f.write(f.estopPath, { active: true, reason: 'drill' });
+  const call = (tool_name, tool_input) => estopDecision({ tool_name, tool_input }, { estopPath: f.estopPath, now: Date.now(), warn: () => {} });
+  for (const command of ['ls', 'git status', 'git log --oneline | head -3', 'git diff', 'cat README.md']) assert.equal(call('Bash', { command }), null, command);
+  assert.equal(call('Read', { file_path: 'README.md' }), null);
+  assert.equal(call('Bash', { command: 'node scripts/estop.mjs status' }), null);
+  for (const command of ['node ./scripts/estop.mjs status', 'node .\\scripts\\estop.mjs status', 'node /home/u/ai-rules/scripts/estop.mjs status', 'git -C /tmp/repo status', 'rg.exe foo']) {
+    assert.equal(call('Bash', { command }), null, command);
+  }
+  for (const command of ['./ls.ps1', '/tmp/cat.exe', 'C:\\x\\cat.exe', 'cat.cmd x', 'ls.sh', 'node /tmp/estop.mjs status', 'node /tmp/scripts/estop.mjs status', 'git -c core.pager=x status']) assert.match(call('Bash', { command }) ?? '', /BLOCKED: Global emergency stop/, command);
+  assert.match(call('mcp__secret_store__get', {}) ?? '', /BLOCKED: Global emergency stop/);
+  assert.equal(call('mcp__notes__get_page', {}), null);
+  for (const command of ['node --require=/tmp/evil.cjs scripts/estop.mjs status', 'node -r /tmp/evil.cjs scripts/estop.mjs status', 'NODE_OPTIONS=--require=/tmp/evil.cjs node scripts/estop.mjs status', 'node scripts/estop.mjs status --x', 'node scripts/estop.mjs status; rm x', 'node scripts/estop.mjs status && ls', 'node scripts/estop.mjs status | cat', 'node scripts/estop.mjs status > out.txt', 'ls; node scripts/estop.mjs status']) assert.match(call('Bash', { command }) ?? '', /BLOCKED: Global emergency stop/, command);
+  for (const command of ['touch out.txt', 'git status > out.txt', 'rm x', 'git push', 'ls; rm x', 'echo $(touch x)']) assert.match(call('Bash', { command }) ?? '', /BLOCKED: Global emergency stop/, command);
+  assert.match(call('Write', { file_path: 'x.txt', content: 'x' }) ?? '', /BLOCKED: Global emergency stop/);
+  // A read-only check still may not touch the ESTOP/state files themselves for writing or release.
+  assert.match(call('Bash', { command: 'estop.mjs release' }) ?? '', /BLOCKED/);
+  // Corrupt ESTOP: read-only still runs, writes are blocked (fail-closed), and an alert line is logged.
+  f.write(f.estopPath, '{ this is not json');
+  assert.equal(call('Bash', { command: 'git status' }), null);
+  assert.match(call('Bash', { command: 'touch out.txt' }) ?? '', /corrupt or tampered/);
+  assert.match(readFileSync(path.join(f.dir, 'estop-alerts.log'), 'utf8'), /ESTOP state unreadable\/corrupt/);
 });

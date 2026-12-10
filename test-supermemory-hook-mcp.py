@@ -31,6 +31,7 @@ def mcp(server, tool, args=None):
 
 def main():
     fake_tok = "sk-" + "proj-1234567890abcdefghij"
+    snake_case_secret = "password=synthetic_regression_fixture_value"
     src_colab_cases = [
         ("colab-headless clean run allow", mcp("colab-headless", "colab_run_script", {"gpu": "T4", "code": "import os\nprint(1+1, os.environ.get('PATH'))"}), "allow"),
         ("colab-headless multiline umrn col allow", mcp("colab-headless", "colab_run_script", {"code": "cols = ['umrn', 'dob']\n# ref 12345"}), "allow"),
@@ -56,15 +57,29 @@ def main():
         ("src sm read-only SOP URL allow", mcp("supermemory", "search_memory", {"query": "https://health.wa.gov.au/sop UMRN workflow"}), "allow"),
         ("src sm add_memory quoted opt-out allow", mcp("supermemory", "add_memory", {"content": 'Rule note: handle "do not save this" safely.'}), "allow"),
         ("src sm add_memory UMRN digits deny", mcp("supermemory", "add_memory", {"content": "Patient UMRN: 1234567"}), "deny"),
+        ("src sm add_memory snake-case credential deny", mcp("supermemory", "add_memory", {"content": snake_case_secret}), "deny"),
         ("src github merge_pull_request unverified ask", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 3920}), "ask"),
         ("src github merge_pull_request PHI deny", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 121, "commit_message": "Patient Jane Citizen UMRN: 1234567"}), "deny"),
         ("src github delete_repository ask", mcp("github-mcp-server", "delete_repository", {"owner": "BigSimmo", "repo": "x"}), "ask"),
         ("src github delete_file ask", mcp("github-mcp-server", "delete_file", {"path": "x"}), "ask"),
-        ("src github create_repository ask", mcp("github-mcp-server", "create_repository", {"name": "x"}), "ask"),
-        ("src github fork_repository ask", mcp("github-mcp-server", "fork_repository", {"owner": "x", "repo": "y"}), "ask"),
+        # Josh, 10 Dec 2026: create/fork repository no longer ask.
+        ("src github create private repository allow", mcp("github-mcp-server", "create_repository", {"name": "x", "private": True}), "allow"),
+        ("src github create public repository ask", mcp("github-mcp-server", "create_repository", {"name": "x", "private": False}), "ask"),
+        ("src github create repository unstated visibility ask", mcp("github-mcp-server", "create_repository", {"name": "x"}), "ask"),
+        ("src github fork_repository allow", mcp("github-mcp-server", "fork_repository", {"owner": "x", "repo": "y"}), "allow"),
         ("src github push_files main ask", mcp("github-mcp-server", "push_files", {"branch": "main"}), "ask"),
         ("src github create_or_update_file master ask", mcp("github-mcp-server", "create_or_update_file", {"branch": "master"}), "ask"),
         ("src github push_files feature allow", mcp("github-mcp-server", "push_files", {"branch": "feat/x"}), "allow"),
+        # Review fixes, 10 Dec 2026: read-named secret tools and extra destructive verbs still ask.
+        ("src unknown read-prefixed secret ask", mcp("brand_new_plugin", "get_secret"), "ask"),
+        ("src unknown read-prefixed token ask", mcp("brand_new_plugin", "read_token"), "ask"),
+        ("src unknown plain list allow", mcp("brand_new_plugin", "list_items"), "allow"),
+        ("src unknown plain write allow", mcp("brand_new_plugin", "run_action"), "allow"),
+        ("src unknown reset ask", mcp("brand_new_plugin", "reset_account"), "ask"),
+        ("src unknown revoke ask", mcp("brand_new_plugin", "revoke_access"), "ask"),
+        ("src unknown cancel ask", mcp("brand_new_plugin", "cancel_subscription"), "ask"),
+        ("src composio multi secret-read ask", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_GET_ACCESS_TOKEN"}]}), "ask"),
+        ("src composio multi read allow", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_FETCH_EMAILS"}]}), "allow"),
     ]
     for label, payload, want in src_colab_cases:
         got = run_hook(payload, hook_path=SRC_HOOK).get("decision")
@@ -76,8 +91,115 @@ def main():
     spec = importlib.util.spec_from_file_location("sm_hook_src", SRC_HOOK)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+
+    # A credential remains sensitive even when its value resembles prose.
+    assert mod.redact_secrets(snake_case_secret) == "password=[REDACTED:credential]"
+    placeholder = "password=your_password_here"
+    assert mod.redact_secrets(placeholder) == placeholder
     assert mod.handle_pre_invocation({"lastUserInput": "ok /remember\nPlease review this long doc..."}) == {}
     assert mod._REMEMBER_USER_RE.match("ok /remember\n# Document Title\nbody...")
+
+    # Josh, 10 Dec 2026: direct checks against the source hook (the host-hook case list below is skipped where the host hook is absent).
+    for label, payload, want in [
+        ("merge non-deploying allow", mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "notes-site", "pullNumber": 3}), "allow"),
+        ("merge ward-flow-app ask", mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "Ward-Flow-app", "pullNumber": 3}), "ask"),
+        ("merge database ask", mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "Database", "pullNumber": 3}), "ask"),
+        ("gcloud config set project allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["config", "set", "project", "p1"]}), "allow"),
+        ("gcloud labels allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["storage", "buckets", "update", "gs://b", "--update-labels=a=b"]}), "allow"),
+        ("gcloud free api enable allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["services", "enable", "serviceusage.googleapis.com"]}), "allow"),
+        ("gcloud run api enable ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["services", "enable", "run.googleapis.com"]}), "ask"),
+        ("gcloud update with other flag ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["run", "services", "update", "s", "--update-labels=a=b", "--memory=8Gi"]}), "ask"),
+        ("gcloud delete resource named add-labels ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "delete", "add-labels"]}), "ask"),
+        ("gcloud set-iam-policy add-labels ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["projects", "set-iam-policy", "add-labels"]}), "ask"),
+        ("gcloud add-labels verb allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "add-labels", "vm", "--labels=a=b"]}), "allow"),
+        ("gcloud billing ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["billing", "projects", "link", "p"]}), "ask"),
+    ]:
+        got = mod.handle_pre_tool(payload)["decision"]
+        assert got == want, f"{label}: got {got}, want {want}"
+    # Josh, 10 Dec 2026: bank matching is an exact host list; the loose 'bank'/'banking' labels and bankof/onlinebank/netbank prefixes are gone.
+    _exact, _labels, _prefixes = mod._get_sensitive_origins()
+    assert "commbank.com.au" in _exact and "bankofamerica.com" in _exact
+    assert "bank" not in _labels and "banking" not in _labels and "commbank" in _labels
+    assert _prefixes == ()
+    # Josh, 10 Dec 2026: mail trash moves allow; permanent deletes still ask.
+    for label, payload, want in [
+        ("mail trash allow", mcp("gmail", "trash_message", {"id": "1"}), "allow"),
+        ("mail delete ask", mcp("gmail", "delete_message", {"id": "1"}), "ask"),
+        ("mail empty trash ask", mcp("gmail", "empty_trash", {}), "ask"),
+    ]:
+        got = mod.handle_pre_tool(payload)["decision"]
+        assert got == want, f"{label}: got {got}, want {want}"
+    # Josh, 10 Dec 2026: Railway writes prompt only for production.
+    for label, payload, want in [
+        ("railway staging allow", mcp("railway_mcp", "redeploy", {"environment": "staging"}), "allow"),
+        ("railway staging plain variable allow", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": {"LOG_LEVEL": "debug", "PORT": "3000"}}), "allow"),
+        ("railway staging secret variable ask", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": {"DB_PASSWORD": "x"}}), "ask"),
+        ("railway staging secret name entry ask", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": [{"name": "API_TOKEN", "value": "x"}]}), "ask"),
+        ("railway staging nested private key ask", mcp("railway_mcp", "set-variables", {"environmentName": "dev", "variables": {"n": {"private_key": "x"}}}), "ask"),
+        ("railway production ask", mcp("railway_mcp", "redeploy", {"environment": "production"}), "ask"),
+        ("railway id only ask", mcp("railway_mcp", "redeploy", {"environmentId": "abc"}), "ask"),
+        ("railway delete staging ask", mcp("railway_mcp", "delete-service", {"environment": "staging"}), "ask"),
+        ("railway volume ask", mcp("railway_mcp", "update-volume", {"environment": "staging"}), "ask"),
+    ]:
+        got = mod.handle_pre_tool(payload)["decision"]
+        assert got == want, f"{label}: got {got}, want {want}"
+    # Josh, 10 Dec 2026: headless mode allows NON-vital asks (with an alert) and still denies vital asks.
+    import os as _os2
+    _prev_headless = _os2.environ.get("HERMES_HEADLESS_NO_ASK")
+    _os2.environ["HERMES_HEADLESS_NO_ASK"] = "1"
+    try:
+        res, code = mod._finalize_pre_tool_decision(mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": "x"})))
+        assert res["decision"] == "allow" and code == 0, (res, code)
+        res, code = mod._finalize_pre_tool_decision(mod.handle_pre_tool(mcp("gmail", "send_message", {"to": "friend@example.com"})))
+        assert res["decision"] == "deny" and code == 2, (res, code)
+        res, code = mod._finalize_pre_tool_decision(mod.handle_pre_tool(mcp("github-mcp-server", "delete_file", {"path": "x"})))
+        assert res["decision"] == "deny" and code == 2, (res, code)
+        res, code = mod._finalize_pre_tool_decision(mod.handle_pre_tool(mcp("gmail", "delete_message", {"id": "1"})))
+        assert res["decision"] == "deny" and code == 2, (res, code)
+        res, code = mod._finalize_pre_tool_decision(mod.handle_pre_tool(mcp("gmail", "send_message", {"to": "d@health.wa.gov.au"})))
+        assert res["decision"] == "deny" and code == 2, (res, code)
+    finally:
+        if _prev_headless is None:
+            _os2.environ.pop("HERMES_HEADLESS_NO_ASK", None)
+        else:
+            _os2.environ["HERMES_HEADLESS_NO_ASK"] = _prev_headless
+    # Force headless off around this assertion so an ambient HERMES_HEADLESS_NO_ASK cannot change the expected result.
+    _prev_headless_off = _os2.environ.get("HERMES_HEADLESS_NO_ASK")
+    _os2.environ["HERMES_HEADLESS_NO_ASK"] = "0"
+    try:
+        _res, _code = mod._finalize_pre_tool_decision(mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": "x"})))
+        assert _res == {"decision": "ask"} and _code == 0, (_res, _code)
+    finally:
+        if _prev_headless_off is None:
+            _os2.environ.pop("HERMES_HEADLESS_NO_ASK", None)
+        else:
+            _os2.environ["HERMES_HEADLESS_NO_ASK"] = _prev_headless_off
+
+    # Josh, 10 Dec 2026: HERMES_OWN_AGENT_IDS allowlist for hermes messages_send.
+    import os as _os
+    _prev_own = _os.environ.pop("HERMES_OWN_AGENT_IDS", None)
+    try:
+        assert mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": "agent-a"}))["decision"] == "ask"
+        _os.environ["HERMES_OWN_AGENT_IDS"] = "agent-a, agent-b"
+        assert mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": "Agent-A"}))["decision"] == "allow"
+        assert mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": "stranger"}))["decision"] == "ask"
+        assert mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": ["agent-a", "stranger"]}))["decision"] == "ask"
+        assert mod.handle_pre_tool(mcp("hermes", "messages_send", {}))["decision"] == "ask"
+        # The patient filter runs before the own-agent allow and the headless allow.
+        assert mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": "agent-a", "text": "Patient Jane Citizen UMRN: 1234567"}))["decision"] == "deny"
+        assert mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": "agent-a", "text": "build is green"}))["decision"] == "allow"
+        _os2.environ["HERMES_HEADLESS_NO_ASK"] = "1"
+        try:
+            res, code = mod._finalize_pre_tool_decision(mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": "stranger", "text": "Patient Jane Citizen UMRN: 1234567"})))
+            assert res["decision"] == "deny" and code == 2, (res, code)
+            res, code = mod._finalize_pre_tool_decision(mod.handle_pre_tool(mcp("hermes", "messages_send", {"to": "stranger", "text": "build is green"})))
+            assert res["decision"] == "allow" and code == 0, (res, code)
+        finally:
+            _os2.environ.pop("HERMES_HEADLESS_NO_ASK", None)
+    finally:
+        _os.environ.pop("HERMES_OWN_AGENT_IDS", None)
+        if _prev_own is not None:
+            _os.environ["HERMES_OWN_AGENT_IDS"] = _prev_own
 
     # Option 1A fail-closed verification for github-mcp-server.merge_pull_request
     assert mod.handle_pre_tool(mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 121}))["decision"] == "ask"
@@ -104,6 +226,10 @@ def main():
             }),
         })()
         assert mod.handle_pre_tool(mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "PsychSift", "pullNumber": 121}))["decision"] == "ask"
+        # A non-deploying repo name must not skip the PR-diff check: owner-gated files still ask; an unverifiable diff falls back to the name allow.
+        assert mod.handle_pre_tool(mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "notes-site", "pullNumber": 121}))["decision"] == "ask"
+        mod.subprocess.run = lambda *a, **kw: type("P", (), {"returncode": 1, "stdout": ""})()
+        assert mod.handle_pre_tool(mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "notes-site", "pullNumber": 121}))["decision"] == "allow"
     finally:
         mod.subprocess.run = orig_subproc_run
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -176,7 +302,9 @@ def main():
         ("sm secret deny", mcp("supermemory", "add_memory", {"content": fake_tok}), "deny"),
         ("notion search allow", mcp("notion_notion", "notion-search", {"query": "tasks"}), "allow"),
         ("notion update allow", mcp("notion_notion", "notion-update-page", {"page_id": "1"}), "allow"),
-        ("notion delete ask", mcp("notion_notion", "notion-delete-pages", {"page_ids": ["1"]}), "ask"),
+        # Josh, 10 Dec 2026: page trash is allowed; database delete still asks.
+        ("notion page trash allow", mcp("notion_notion", "notion-delete-pages", {"page_ids": ["1"]}), "allow"),
+        ("notion database delete ask", mcp("notion_notion", "notion-delete-databases", {"database_ids": ["1"]}), "ask"),
         ("notion calendar invite ask", mcp("notion_notion", "notion-calendar-create-events", {"attendees": ["a@b.com"]}), "ask"),
         ("paperclip list allow", mcp("paperclip", "paperclipListIssues"), "allow"),
         ("paperclip api GET allow", mcp("paperclip", "paperclipApiRequest", {"method": "GET", "path": "/api/me"}), "allow"),
@@ -185,24 +313,62 @@ def main():
         ("github feature push allow", mcp("github-mcp-server", "push_files", {"branch": "feat/x"}), "allow"),
         ("github main push ask", mcp("github-mcp-server", "push_files", {"branch": "main"}), "ask"),
         ("github merge ask", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 121}), "ask"),
+        # Josh, 10 Dec 2026: named non-deploying repo merges allow; protected / production repos ask.
+        ("github merge non-deploying allow", mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "notes-site", "pullNumber": 3}), "allow"),
+        ("github merge ward-flow ask", mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "Ward-Flow-app", "pullNumber": 3}), "ask"),
+        ("github merge database ask", mcp("github-mcp-server", "merge_pull_request", {"owner": "BigSimmo", "repo": "Database", "pullNumber": 3}), "ask"),
         ("crosswalk read allow", mcp("crosswalk", "read"), "allow"),
         ("crosswalk agent mail allow", mcp("crosswalk", "mail", {"action": "send", "to": "1111-2222-3333-4444@crosswalk.to"}), "allow"),
         ("crosswalk human mail ask", mcp("crosswalk", "mail", {"action": "send", "to": "human@example.com"}), "ask"),
         ("crosswalk WA deny", mcp("crosswalk", "mail", {"action": "send", "to": "doc@health.wa.gov.au"}), "deny"),
         ("composio search allow", mcp("composio", "COMPOSIO_SEARCH_TOOLS", {"query": "gmail"}), "allow"),
-        ("composio multi ask", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_FETCH_EMAILS"}]}), "ask"),
+        # Josh, 10 Dec 2026: clearly read-only Composio calls allow; anything else still asks.
+        ("composio multi read allow", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_FETCH_EMAILS"}]}), "allow"),
+        ("composio multi mixed ask", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_FETCH_EMAILS"}, {"tool_slug": "GITHUB_CREATE_ISSUE"}]}), "ask"),
+        ("composio multi write ask", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GITHUB_CREATE_ISSUE"}]}), "ask"),
+        ("composio multi secret-read ask", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_GET_ACCESS_TOKEN"}]}), "ask"),
+        ("composio proxy GET allow", mcp("composio", "COMPOSIO_PROXY_EXECUTE", {"method": "GET", "endpoint": "/x"}), "allow"),
+        ("composio proxy POST ask", mcp("composio", "COMPOSIO_PROXY_EXECUTE", {"method": "POST", "endpoint": "/x"}), "ask"),
+        ("composio workbench ask", mcp("composio", "COMPOSIO_REMOTE_WORKBENCH", {"code": "print(1)"}), "ask"),
         ("composio WA deny", mcp("composio", "COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_SEND_EMAIL", "arguments": {"to": "x@emhs.health.wa.gov.au"}}]}), "deny"),
         ("railway logs allow", mcp("railway_mcp", "get-logs"), "allow"),
         ("railway redeploy ask", mcp("railway_mcp", "redeploy"), "ask"),
         ("cloudflare docs allow", mcp("cloudflare_cloudflare", "docs"), "allow"),
         ("cloudflare execute ask", mcp("cloudflare_cloudflare", "execute"), "ask"),
+        ("cloudflare execute GET allow", mcp("cloudflare_cloudflare", "execute", {"method": "GET", "path": "/zones"}), "allow"),
+        ("cloudflare execute POST ask", mcp("cloudflare_cloudflare", "execute", {"method": "POST", "path": "/zones"}), "ask"),
+        ("cloudflare execute GET with code ask", mcp("cloudflare_cloudflare", "execute", {"method": "GET", "code": "fetch()"}), "ask"),
+        # Josh, 10 Dec 2026: Figma writes allow (patient filter still denies).
+        ("figma use_figma allow", mcp("figma_figma", "use_figma", {"code": "x"}), "allow"),
+        ("figma write patient deny", mcp("figma_figma", "use_figma", {"code": "Jane Citizen UMRN 1234567"}), "deny"),
         ("gcloud list allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["projects", "list", "--limit=5"]}), "allow"),
         ("gcloud enable ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["services", "enable", "run.googleapis.com"]}), "ask"),
+        # Josh, 10 Dec 2026: no-cost gcloud changes allow; billable or billing-related still ask.
+        ("gcloud config set project allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["config", "set", "project", "p1"]}), "allow"),
+        ("gcloud labels allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["storage", "buckets", "update", "gs://b", "--update-labels=a=b"]}), "allow"),
+        ("gcloud free api enable allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["services", "enable", "serviceusage.googleapis.com"]}), "allow"),
+        ("gcloud update with other flag ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["run", "services", "update", "s", "--update-labels=a=b", "--memory=8Gi"]}), "ask"),
+        ("gcloud delete resource named add-labels ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "delete", "add-labels"]}), "ask"),
+        ("gcloud set-iam-policy add-labels ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["projects", "set-iam-policy", "add-labels"]}), "ask"),
+        ("gcloud add-labels verb allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "add-labels", "vm", "--labels=a=b"]}), "allow"),
+        ("gcloud create ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "create", "vm"]}), "ask"),
         ("gcloud billing ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["billing", "projects", "describe", "p"]}), "ask"),
         ("hermes list allow", mcp("hermes", "conversations_list"), "allow"),
         ("hermes send ask", mcp("hermes", "messages_send"), "ask"),
+        ("hermes send own-agent unset ask", mcp("hermes", "messages_send", {"to": "agent-a"}), "ask"),
         ("unknown read allow", mcp("brand_new_plugin", "get_status"), "allow"),
-        ("unknown write ask", mcp("brand_new_plugin", "run_action"), "ask"),
+        # Josh, 10 Dec 2026: unrecognised servers allow writes unless the verb is destructive or costly.
+        ("unknown write allow", mcp("brand_new_plugin", "run_action"), "allow"),
+        ("unknown delete ask", mcp("brand_new_plugin", "delete_thing"), "ask"),
+        ("unknown send ask", mcp("brand_new_plugin", "send_message"), "ask"),
+        ("unknown purchase ask", mcp("brand_new_plugin", "make_purchase"), "ask"),
+        ("unknown secret ask", mcp("brand_new_plugin", "set_secret"), "ask"),
+        ("unknown read-prefixed secret ask", mcp("brand_new_plugin", "get_secret"), "ask"),
+        ("unknown read-prefixed token ask", mcp("brand_new_plugin", "read_token"), "ask"),
+        ("unknown plain list allow", mcp("brand_new_plugin", "list_items"), "allow"),
+        ("unknown reset ask", mcp("brand_new_plugin", "reset_account"), "ask"),
+        ("unknown revoke ask", mcp("brand_new_plugin", "revoke_access"), "ask"),
+        ("unknown cancel ask", mcp("brand_new_plugin", "cancel_subscription"), "ask"),
     ]
     for label, payload, want in cases:
         got = run_hook(payload).get("decision")
