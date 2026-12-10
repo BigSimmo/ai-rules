@@ -1132,6 +1132,14 @@ export function codeArgsOf(input) {
   return out;
 }
 
+// Josh, 10 Dec 2026: creating a NEW file inside a Backups folder is allowed; overwriting or editing an existing file (or anything that
+// cannot be confirmed absent) stays blocked. The agent-estate lanes/claims exemption is unchanged.
+export function backupsWriteBlockReason(abs, exists = p => { try { lstatSync(p); return true; } catch (e) { return e?.code !== 'ENOENT'; } }) {
+  if (!/^(?:C:\/Users\/[^/]+|D:)\/Backups(?:\/|$)/i.test(abs) || /\/agent-estate\/(?:lanes|claims)\//i.test(abs)) return null;
+  if (!exists(abs)) return null;
+  return `BLOCKED: ${abs} already exists inside Backups, which keeps the only copy of past work. Creating a new file there is allowed; overwriting or editing an existing backup is not. Write a new file beside it or ask Josh.`;
+}
+
 function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome) {
   const abs = resolveTargetPath(target, cwd);
   if (!abs) {
@@ -1146,9 +1154,8 @@ function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome) {
   if (/(?:^|\/)healthwa\/PERMISSIONS\.md$/i.test(abs)) {
     return `BLOCKED: ${abs} is the WA Health permissions record (PERMISSIONS.md), which cannot be modified without Josh's explicit approval.`;
   }
-  if (/^(?:C:\/Users\/[^/]+|D:)\/Backups(?:\/|$)/i.test(abs) && !/\/agent-estate\/(?:lanes|claims)\//i.test(abs)) {
-    return `BLOCKED: ${abs} is inside Backups, which keeps the only copy of past work. Write new files outside Backups or use an approved snapshot tool.`;
-  }
+  const backupsDeny = backupsWriteBlockReason(abs);
+  if (backupsDeny) return backupsDeny;
   if (/^D:\/(?:Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)(?:\/|$)/i.test(abs) ||
       new RegExp(`^${homeEsc}/(?:LocalNotes/BasicMemory|\\.grok/hooks)(?:/|$)`, 'i').test(abs) ||
       /\.claude\/projects\/[^/]+\/memory(?:\/|$)/i.test(abs)) {
@@ -1389,6 +1396,32 @@ const RAILWAY_WRITE_TOOLS = new Set([
   'deploy-template', 'reset-bucket-credentials', 'connect-service-source',
   'test-webhook', 'railway-agent', 'discard-staged-changes',
 ]);
+// Josh, 10 Dec 2026: Railway writes prompt only for the production environment. A write is treated as non-production only when the call
+// names a non-production environment (not just an opaque id), and never for deletes, volumes, databases, backups, buckets or credentials.
+const RAILWAY_ALWAYS_ASK_RE = /(?:delete|destroy|drop|remove|uninstall|restore|revert|upgrade|reset|volume|database|backup|bucket|credential|password|secret)/i;
+// Secrets are vital: a call carrying a variable name / key that looks like a secret never gets the non-production allow.
+const RAILWAY_SECRET_NAME_RE = /(?:pass(?:word|wd)|secret|token|credential|api[-_ .]?key|private[-_ .]?key)/i;
+const RAILWAY_VARIABLE_CONTAINER_RE = /^(?:variables?|vars?|env[-_]?vars?|environment[-_]?variables?)$/i;
+function railwayArgsNameSecret(value, depth = 0, inVariables = false) {
+  if (depth > 8) return true; // too deep to inspect: fail closed
+  if (value === null || value === undefined) return false;
+  if (typeof value === 'string') return inVariables && RAILWAY_SECRET_NAME_RE.test(value);
+  if (Array.isArray(value)) return value.some(v => railwayArgsNameSecret(v, depth + 1, inVariables));
+  if (typeof value === 'object') {
+    return Object.entries(value).some(([k, v]) => RAILWAY_SECRET_NAME_RE.test(k)
+      || (/^(?:name|key)$/i.test(k) && typeof v === 'string' && RAILWAY_SECRET_NAME_RE.test(v))
+      || railwayArgsNameSecret(v, depth + 1, inVariables || RAILWAY_VARIABLE_CONTAINER_RE.test(k)));
+  }
+  return false;
+}
+export function railwayWriteIsNonProduction(target, innerArgs) {
+  if (RAILWAY_ALWAYS_ASK_RE.test(target)) return false;
+  if (railwayArgsNameSecret(innerArgs)) return false;
+  const named = ['environment', 'environmentName', 'environment_name', 'env']
+    .map(k => innerArgs?.[k]).find(v => typeof v === 'string' && v.trim());
+  if (!named) return false;
+  return !/(?:prod|live|main|master|release)/i.test(named);
+}
 const WARD_SUPABASE_PROJECT = 'zakzoemeedfepxcstsou';
 
 function splitShellArgs(text) {
@@ -1474,6 +1507,74 @@ function isReadonlyGcloud(innerArgs) {
   return false;
 }
 
+// Josh, 10 Dec 2026: no-cost gcloud changes (labels only, `config set` of project/region/zone, enabling a short list of free read APIs)
+// are allowed. Anything billing-, IAM-, secret- or credential-related, or any other flag/verb, still asks (isReadonlyGcloud is unchanged).
+const GCLOUD_NOCOST_NEVER = new Set(['secrets', 'secretmanager', 'kms', 'iam', 'organizations', 'billing', 'auth', 'components', 'ssh', 'scp', 'docker', 'infra-manager']);
+const GCLOUD_LABEL_FLAGS = new Set(['--update-labels', '--remove-labels', '--clear-labels']);
+const GCLOUD_NOCOST_SAFE_FLAGS = new Set(['--project', '--format', '--region', '--zone', '--location', '--quiet', '-q', '--verbosity', '--configuration']);
+const GCLOUD_CONFIG_KEYS = new Set(['project', 'compute/region', 'compute/zone', 'core/project', 'core/verbosity', 'run/region']);
+const GCLOUD_FREE_READ_APIS = new Set(['cloudresourcemanager.googleapis.com', 'serviceusage.googleapis.com', 'cloudasset.googleapis.com', 'logging.googleapis.com', 'monitoring.googleapis.com']);
+export function isNoCostGcloudChange(innerArgs) {
+  let tokens = null;
+  let fromArgsArray = false;
+  if (Array.isArray(innerArgs?.args) && innerArgs.args.length && innerArgs.args.every(a => typeof a === 'string')) {
+    tokens = innerArgs.args.map(a => a.trim()).filter(Boolean);
+    fromArgsArray = true;
+  } else if (typeof innerArgs?.command === 'string' && innerArgs.command.trim()) {
+    tokens = splitShellArgs(innerArgs.command.trim());
+  }
+  if (!tokens || !tokens.length) return false;
+  if (tokens[0].toLowerCase() === 'gcloud') tokens = tokens.slice(1);
+  if (!tokens.length) return false;
+  const positionals = [];
+  const flags = [];
+  let skipNext = false;
+  for (const tok of tokens) {
+    // Label values such as key=value contain '=' only; any shell metacharacter still fails.
+    if (GCLOUD_SHELL_META_RE.test(tok)) return false;
+    const low = tok.toLowerCase();
+    if (skipNext) { skipNext = false; continue; }
+    if (low.startsWith('-')) {
+      const flagName = low.split('=', 1)[0];
+      if (/impersonate|credential|token/.test(flagName)) return false;
+      flags.push(flagName);
+      if (!low.includes('=') && (GCLOUD_VALUE_FLAGS.has(flagName) || GCLOUD_LABEL_FLAGS.has(flagName))) skipNext = true;
+      continue;
+    }
+    positionals.push(low);
+  }
+  void fromArgsArray;
+  if (!positionals.length || positionals.some(p => GCLOUD_NOCOST_NEVER.has(p))) return false;
+  // config set <project|compute/region|compute/zone|...> <value>
+  if (positionals[0] === 'config' && positionals[1] === 'set') {
+    return positionals.length === 4 && GCLOUD_CONFIG_KEYS.has(positionals[2]) && flags.every(f => GCLOUD_NOCOST_SAFE_FLAGS.has(f));
+  }
+  // services enable <free read APIs only>
+  if (positionals[0] === 'services' && positionals[1] === 'enable') {
+    const apis = positionals.slice(2);
+    return apis.length > 0 && apis.every(a => GCLOUD_FREE_READ_APIS.has(a)) && flags.every(f => GCLOUD_NOCOST_SAFE_FLAGS.has(f));
+  }
+  // Labels only: `... add-labels|remove-labels [resource]`, or `... update [resource]` carrying only label flags. The verb must sit straight
+  // after the resource group path (at most one positional, the resource name, follows it); any blocked or write-like verb anywhere
+  // (delete, create, set-iam-policy, add-iam-policy-binding, ...) means this is not a no-cost change.
+  const labelVerb = gcloudLabelVerbPositionOk(positionals, GCLOUD_LABEL_VERBS);
+  const labelUpdate = gcloudLabelVerbPositionOk(positionals, new Set(['update'])) && flags.some(f => GCLOUD_LABEL_FLAGS.has(f));
+  if (labelVerb || labelUpdate) {
+    const allowed = f => GCLOUD_NOCOST_SAFE_FLAGS.has(f) || GCLOUD_LABEL_FLAGS.has(f) || (labelVerb && f === '--labels');
+    return flags.every(allowed);
+  }
+  return false;
+}
+const GCLOUD_LABEL_VERBS = new Set(['add-labels', 'remove-labels']);
+const GCLOUD_COMPOUND_WRITE_VERB_RE = /^(?:set|add|remove|delete|create|update|patch|deploy|apply|enable|disable|import|export|reset|restore|resize|move|migrate|bind|unbind|grant|revoke|clear|replace|rename|attach|detach)-|iam-policy|-iam-/;
+function gcloudLabelVerbPositionOk(positionals, verbs) {
+  const at = positionals.map((p, i) => (verbs.has(p) ? i : -1)).filter(i => i >= 0);
+  if (at.length !== 1) return false;
+  const i = at[0];
+  if (i < 1 || positionals.length - i > 2) return false;
+  return positionals.every((p, j) => j === i || (!GCLOUD_BLOCKED_TOKENS.has(p) && !GCLOUD_COMPOUND_WRITE_VERB_RE.test(p)));
+}
+
 function hasMcpAttendees(value, depth = 0) {
   if (depth > 8 || value === null || value === undefined) return false;
   if (Array.isArray(value)) return value.some(item => hasMcpAttendees(item, depth + 1));
@@ -1488,6 +1589,69 @@ function hasMcpAttendees(value, depth = 0) {
     }
   }
   return false;
+}
+
+const HERMES_RECIPIENT_KEYS = ['to', 'recipient', 'recipients', 'recipient_id', 'agent', 'agent_id', 'target', 'chat_id', 'channel'];
+export function hermesRecipientsAreOwnAgents(innerArgs, env = process.env) {
+  const own = new Set(String(env.HERMES_OWN_AGENT_IDS ?? '').split(',').map(v => v.trim().toLowerCase()).filter(Boolean));
+  if (!own.size || !innerArgs || typeof innerArgs !== 'object') return false;
+  const recipients = [];
+  for (const key of HERMES_RECIPIENT_KEYS) {
+    const v = innerArgs[key];
+    if (v == null || v === '') continue;
+    for (const item of Array.isArray(v) ? v : [v]) {
+      if (typeof item !== 'string' && typeof item !== 'number') return false;
+      recipients.push(String(item).trim().toLowerCase());
+    }
+  }
+  return recipients.length > 0 && recipients.every(r => own.has(r));
+}
+
+// Josh, 10 Dec 2026: read-only SQL (SELECT / EXPLAIN / SHOW, one statement, no data-modifying CTE) on Supabase execute_sql needs no prompt.
+// Deliberately conservative: comments, dollar-quoting, E'' strings, a second statement, INTO, locking clauses, EXPLAIN ANALYZE and any
+// write / DDL / admin keyword or side-effecting function outside a string literal all fall back to the existing prompt.
+const SQL_WRITE_WORD_RE = /\b(?:insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|copy|into|call|do|execute|prepare|deallocate|vacuum|analyze|analyse|refresh|reindex|cluster|lock|set|reset|listen|notify|unlisten|comment|security|discard|load|import|nextval|setval|set_config|current_setting|dblink\w*|lo_\w+|pg_(?:terminate_backend|cancel_backend|reload_conf|rotate_logfile|switch_wal\w*|create_\w+|drop_\w+|advisory\w*|read_\w+|ls_\w+|sleep\w*|stat_file|file_\w+)|for\s+(?:update|share|no\s+key\s+update|key\s+share))\b/i;
+export function isReadOnlySql(query) {
+  if (typeof query !== 'string') return false;
+  const sql = query.trim();
+  if (!sql || sql.length > 20_000) return false;
+  let bare = '';
+  for (let i = 0; i < sql.length; i++) {
+    const c = sql[i];
+    if (c === "'" || c === '"') {
+      if (c === "'" && /[eE]$/.test(bare) && !/[\w$]e$/i.test(bare.slice(-2))) return false; // E'..' escape strings
+      let j = i + 1;
+      for (; j < sql.length; j++) {
+        if (sql[j] === c) { if (sql[j + 1] === c) { j++; continue; } break; }
+      }
+      if (j >= sql.length) return false; // unterminated
+      // Single-quoted literals are blanked; double-quoted identifiers keep their (lower-cased) contents so the secret / function / keyword checks still see them.
+      bare += c === "'" ? " '' " : ` ${sql.slice(i + 1, j).replace(/""/g, '"').toLowerCase()} `;
+      i = j;
+      continue;
+    }
+    if ((c === '-' && sql[i + 1] === '-') || (c === '/' && sql[i + 1] === '*') || c === '$' || c === '\\') return false;
+    bare += c;
+  }
+  bare = bare.replace(/;\s*$/, '');
+  if (bare.includes(';')) return false;
+  const first = /^\s*(\(?\s*)*([a-z]+)/i.exec(bare)?.[2]?.toLowerCase();
+  if (!['select', 'explain', 'show', 'with', 'values', 'table'].includes(first)) return false;
+  if (first === 'explain' && /\banalyze\b|\banalyse\b/i.test(bare)) return false;
+  // Secrets are vital: anything naming the vault, auth schema, role password tables or secret-like columns keeps the prompt.
+  if (/\b(?:vault|pg_shadow|pg_authid|secrets?|passw\w*|\w*tokens?|\w*api_?keys?|encrypted_\w+|decrypted_\w+)\b|\bauth\s*\./i.test(bare)) return false;
+  return !SQL_WRITE_WORD_RE.test(bare.replace(/^\s*explain\b/i, ''));
+}
+
+// Josh, 10 Dec 2026: an MCP PR merge needs no prompt when the repo is named and is not PsychSift, Ward Flow, ai-rules (guards/hooks/hardstops)
+// or anything database / production / deploy related. An unnamed or unrecognised repo keeps asking.
+const MERGE_ASK_REPO_RE = /(?:psychsift|ward[-_ ]?flow|ai[-_]?rules|database|(?:^|[-_.])db(?:$|[-_.])|supabase|prod|migrat|deploy|railway|infra|hardstop|guard|hook)/i;
+export function githubMergeRepoIsNonDeploying(innerArgs) {
+  let owner = String(innerArgs?.owner ?? '').trim();
+  let repo = String(innerArgs?.repo ?? '').trim();
+  if (repo.includes('/') && !owner) [owner, repo] = repo.split('/', 2);
+  if (!owner || !repo || !/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo)) return false;
+  return !MERGE_ASK_REPO_RE.test(repo);
 }
 
 
@@ -1568,7 +1732,7 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
 
   if (server === 'gcloud-mcp' || server === 'gcloud_mcp') {
     if (target === 'run_gcloud_command' || target === 'run_gcloud') {
-      return isReadonlyGcloud(innerArgs)
+      return isReadonlyGcloud(innerArgs) || isNoCostGcloudChange(innerArgs)
         ? { decision: 'allow' }
         : askOrDeny('Mutating or sensitive gcloud MCP command requires Josh\'s confirmation.');
     }
@@ -1596,6 +1760,8 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     if (/^(?:list_|get_|search_docs$|query_logs$)/i.test(target)) {
       return { decision: 'allow' };
     }
+    // Josh, 10 Dec 2026: read-only SQL through execute_sql is allowed (see isReadOnlySql); everything else below is unchanged.
+    if (target === 'execute_sql' && isReadOnlySql(innerArgs.query)) return { decision: 'allow' };
     const phiDeny = denyIfStoreSendPhi('Supabase write');
     if (phiDeny) return phiDeny;
     return askOrDeny(`Supabase MCP write/SQL/migration/deploy/branch-delete action '${target}' requires Josh's confirmation.`);
@@ -1624,6 +1790,7 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     if (RAILWAY_WRITE_TOOLS.has(target) || /^(?:create|delete|update|rename|deploy|redeploy|restart|set|purge|reset|connect|discard|retry|generate|test)-/i.test(target)) {
       const phiDeny = denyIfStoreSendPhi('Railway write');
       if (phiDeny) return phiDeny;
+      if (railwayWriteIsNonProduction(target, innerArgs)) return { decision: 'allow' };
       return askOrDeny(`Railway write/deploy action '${target}' requires Josh's confirmation.`);
     }
     return { decision: 'allow' };
@@ -1680,6 +1847,10 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     if (target === 'create_repository' && !(innerArgs.private === true || String(innerArgs.visibility ?? '').trim().toLowerCase() === 'private')) {
       return askOrDeny('Creating a repository that is not explicitly private is public exposure and requires Josh\'s confirmation.');
     }
+    // Josh, 10 Dec 2026: merge_pull_request on a named non-deploying repo no longer asks (see githubMergeRepoIsNonDeploying).
+    if (target === 'merge_pull_request' && githubMergeRepoIsNonDeploying(innerArgs)) {
+      return { decision: 'allow' };
+    }
     if (['merge_pull_request', 'delete_branch', 'delete_ref', 'delete_repository', 'delete_file'].includes(target)) {
       return askOrDeny(`GitHub action '${target}' requires Josh's confirmation.`);
     }
@@ -1700,7 +1871,11 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     if (target === 'messages_send') {
       const phiDeny = denyIfStoreSendPhi('Hermes message send');
       if (phiDeny) return phiDeny;
-      return askOrDeny('Sending a Hermes message requires Josh\'s confirmation.');
+      // Josh, 10 Dec 2026: a message to one of the owner's own agents (HERMES_OWN_AGENT_IDS, comma separated) needs no prompt.
+      // Unset/empty list, no recognisable recipient, or any recipient not on the list keeps the prompt. The patient filter above still runs first.
+      if (hermesRecipientsAreOwnAgents(innerArgs)) return { decision: 'allow' };
+      // Josh, 10 Dec 2026: not a vital ask, so a headless session allows it and logs an alert (patient data above is still denied).
+      return askOrOpen('Sending a Hermes message requires Josh\'s confirmation.', { vital: false });
     }
     return { decision: 'allow' };
   }
@@ -1719,7 +1894,8 @@ const CLI_WA_DOMAIN_RE = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b/i;
 const CLI_WRAPPERS = new Set(['env', 'command', 'exec', 'nohup', 'time', 'call', '&', '.']);
 const CLI_SHELLS = new Set(['bash', 'sh', 'zsh', 'powershell', 'pwsh', 'cmd']);
 const GMAIL_SEND_ACTIONS = new Set(['send', 'send-with-attachment', 'reply', 'forward', 'send-draft']);
-const GMAIL_SENSITIVE_ACTIONS = new Set(['delete', 'trash', 'purge', 'create-filter', 'update-filter', 'set-vacation', 'vacation', 'forwarding']);
+// Josh, 10 Dec 2026: gmail `trash` (move to Trash, undoable) no longer asks; delete and purge still do.
+const GMAIL_SENSITIVE_ACTIONS = new Set(['delete', 'purge', 'create-filter', 'update-filter', 'set-vacation', 'vacation', 'forwarding']);
 const GCAL_MUTATE_ACTIONS = new Set(['create', 'update', 'delete', 'invite', 'recurring', 'quick-add', 'move', 'rsvp']);
 const CLI_JOSH_ADDRESSES = new Set([
   'josh@stoicable.com',
@@ -2955,7 +3131,11 @@ if (isDirect) {
         if (!denyReason && command) denyReason = runNonVital('shell-write-lease', () => shellWriteLeaseDecision(command, cwd, payload));
         if (denyReason) refuse(denyReason);
         else if (askRequests.size > 1) {
-          refuse(`BLOCKED: this call needs ${askRequests.size} separate approvals (${[...askRequests.keys()].map(r => r.replace(/^(?:CONFIRM[^:]*|BLOCKED):\s*/, '').slice(0, 80)).join(' | ')}). One prompt cannot cover them all, so nothing was run. Split it into one call per gated action.`);
+          // Josh, 10 Dec 2026: two approvals for the one action are combined into a single prompt that names every reason, instead of
+          // refusing the call. Every reason still needs the yes (nothing is dropped), and the rule key covers this exact operation.
+          const reasons = [...askRequests.keys()].map(r => r.replace(/^(?:CONFIRM[^:]*|BLOCKED):\s*/, ''));
+          const baseKeys = [...new Set([...askRequests.values()].map(k => k.replace(/:[0-9a-f]{12}$/, '')))].sort();
+          askHost(`CONFIRM (${reasons.length} approvals in one prompt): ${reasons.map((r, i) => `(${i + 1}) ${r}`).join(' ')}`, `${baseKeys.join('+')}:${operationDigest}`);
         } else if (askRequests.size === 1) {
           const [[askReason, askRuleKey]] = [...askRequests];
           askHost(askReason, askRuleKey);

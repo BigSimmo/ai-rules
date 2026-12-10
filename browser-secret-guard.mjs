@@ -59,22 +59,19 @@ const DEFAULT_SENSITIVE_ORIGINS = {
     'medicare.gov.au',
     'servicesaustralia.gov.au',
     'ahpra.gov.au',
+    // Josh, 10 Dec 2026: the loose 'bank' / 'banking' label and the bankof / onlinebank / netbank prefixes are replaced by exact hosts.
+    'bankofamerica.com',
+    'netbank.com.au',
   ],
   sensitive_host_labels: [
     '1password',
-    'bank',
-    'banking',
     'commbank',
     'westpac',
     'bankwest',
     'bendigobank',
     'ubank',
   ],
-  sensitive_host_label_prefixes: [
-    'bankof',
-    'onlinebank',
-    'netbank',
-  ],
+  sensitive_host_label_prefixes: [],
 };
 
 const DEFAULT_ALWAYS_ASK_MCP_SERVERS = ['1password', 'onepassword'];
@@ -102,7 +99,7 @@ function loadGuardConfig() {
   const hostLabels = Array.isArray(o?.sensitive_host_labels) && o.sensitive_host_labels.length
     ? o.sensitive_host_labels
     : DEFAULT_SENSITIVE_ORIGINS.sensitive_host_labels;
-  const hostLabelPrefixes = Array.isArray(o?.sensitive_host_label_prefixes) && o.sensitive_host_label_prefixes.length
+  const hostLabelPrefixes = Array.isArray(o?.sensitive_host_label_prefixes)
     ? o.sensitive_host_label_prefixes
     : DEFAULT_SENSITIVE_ORIGINS.sensitive_host_label_prefixes;
   const opMcp = parsed?.onepassword_mcp_scope;
