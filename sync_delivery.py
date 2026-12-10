@@ -4,6 +4,24 @@ import argparse, contextlib, hashlib, json, os, stat, tempfile, time
 
 DERIVED_RULES = {'core': 'core.md', 'detail': 'working-rules.md',
                  'curated': 'curated-supermemory-saving.md'}
+HARD_LINES_INCLUDE = b'<!-- INCLUDE:hard-lines.md -->'
+
+
+def compose_core_section(core_bytes, read_hard_lines):
+    """Inline hard-lines.md into the core section when the include marker is present."""
+    lines = core_bytes.splitlines(keepends=True)
+    matches = [i for i, l in enumerate(lines) if l.rstrip(b'\r\n') == HARD_LINES_INCLUDE]
+    if not matches:
+        return core_bytes
+    if len(matches) != 1:
+        raise ValueError('HARD LINES MARKER REPEATED')
+    hard_lines = normal(read_hard_lines())
+    if not hard_lines.strip():
+        raise ValueError('HARD LINES EMPTY')
+    idx = matches[0]
+    newline = b'\r\n' if lines[idx].endswith(b'\r\n') else b'\n'
+    inlined = hard_lines.replace(b'\n', newline) + newline
+    return b''.join(lines[:idx]) + inlined + b''.join(lines[idx + 1:])
 
 def contract(root, data=None):
     value=json.loads((root/'sync-contract.json').read_bytes() if data is None else data)
@@ -75,7 +93,10 @@ def plan(root,home,scope,install_missing=False):
         master=read(root/'global-rules.md')
         for section,filename in DERIVED_RULES.items():
             lines,a,b=span(master,f'<!-- BEGIN:global-rules-{section} -->'.encode(),f'<!-- END:global-rules-{section} -->'.encode())
-            wanted=normal(b''.join(lines[a+1:b]))+b'\n'
+            body=b''.join(lines[a+1:b])
+            if section=='core':
+                body=compose_core_section(body,lambda: read(root/'hard-lines.md'))
+            wanted=normal(body)+b'\n'
             if not wanted.strip(): raise ValueError('SECTION EMPTY')
             p=root/filename; target(p); outputs[p]=wanted
     if scope not in ('local','skills'):

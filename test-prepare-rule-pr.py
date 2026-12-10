@@ -133,6 +133,7 @@ class PrepareRulePrTests(unittest.TestCase):
             "rule_ledger.py",
             "adapter-manifest.json",
             "global-rules.md",
+            "hard-lines.md",
             "core.md",
             "working-rules.md",
             "curated-supermemory-saving.md",
@@ -193,6 +194,13 @@ class PrepareRulePrTests(unittest.TestCase):
                 + b"\n"
                 + f"<!-- END:{row['name']} -->\n".encode("utf-8")
             )
+        for sk in json.loads((self.repo / "skills-contract.json").read_text(encoding="utf-8")).get("skills", []):
+            if sk.get("install_if_missing"):
+                src_bytes = (self.repo / sk["source"]).read_bytes()
+                for rel in sk.get("targets", []):
+                    t = self.sandbox / rel
+                    t.parent.mkdir(parents=True, exist_ok=True)
+                    t.write_bytes(sd.normal(src_bytes) + b"\n")
 
     def tearDown(self) -> None:
         self.td.cleanup()
