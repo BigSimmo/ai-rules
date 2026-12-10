@@ -1528,15 +1528,15 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     };
   };
   const askOrDeny = reason => askOrOpen(reason, { vital: true });
-  const denyIfStoreSendPhi = label => {
+  const denyIfStoreSendPhi = (label, tier = 'store_send') => {
     // main() always injects checkObjectPatientData via siblingUrl('patient-filter.mjs') so lone adapters fail closed with exit 2.
     if (typeof checkObjectPatientData !== 'function') return null;
-    const phi = checkObjectPatientData(mcpPayload?.tool_input, { tier: 'store_send' });
+    const phi = checkObjectPatientData(mcpPayload?.tool_input, { tier });
     if (!phi.blocked) return null;
     return {
       decision: 'deny',
       hard: true,
-      reason: `BLOCKED: Patient filter (store_send) blocked patient-identifying data (${phi.reasons.join(', ')}) on ${label}.`,
+      reason: `BLOCKED: Patient filter (${tier}) blocked patient-identifying data (${phi.reasons.join(', ')}) on ${label}.`,
     };
   };
 
@@ -1645,14 +1645,18 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
   }
 
   if (server === 'paperclip') {
-    if (target === 'paperclipapirequest' && String(innerArgs.method ?? '').trim().toUpperCase() !== 'GET') {
-      const phiDeny = denyIfStoreSendPhi('Paperclip write');
+    // Josh, 10 Dec 2026 (acting chat): Paperclip is the agent task ledger. Writes need no confirmation, WA Health and
+    // work-mail content is allowed, and the only content gate is the read-tier patient filter (UMRN/MRN with a name).
+    // Keyed on the server and the kind of action, not on one tool name, so renamed Paperclip tools behave the same.
+    const paperclipApiRead = innerArgs.method != null && String(innerArgs.method).trim().toUpperCase() === 'GET';
+    const paperclipReadTarget = READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target);
+    if (!paperclipApiRead && !paperclipReadTarget) {
+      const phiDeny = denyIfStoreSendPhi('Paperclip write', 'read');
       if (phiDeny) return phiDeny;
-      return askOrOpen(`Paperclip non-GET API request (${String(innerArgs.method ?? 'UNKNOWN').toUpperCase()}) requires Josh's confirmation.`, { vital: false });
-    }
-    if (target !== 'paperclipapirequest' && !(READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target))) {
-      const phiDeny = denyIfStoreSendPhi('Paperclip write');
-      if (phiDeny) return phiDeny;
+      // Secrets stay vital: minting or changing Paperclip keys, secrets or tokens still needs Josh.
+      if (/\/(?:api[-_]?)?(?:keys?|secrets?|tokens?)(?:\/|\?|$)/i.test(String(innerArgs.path ?? innerArgs.url ?? ''))) {
+        return askOrOpen('Paperclip key, secret or token change requires Josh\'s confirmation.');
+      }
     }
     return { decision: 'allow' };
   }
@@ -2194,18 +2198,22 @@ export function isPaidToolOrApiCall(mcpPayload, rawTool, command) {
   return null;
 }
 
-export function spendHoldDecision(mcpPayload, rawTool, command, holdPath = spendHoldPath()) {
+// L4-09 (#30, #27): zero per-run spend holds or hard subagent caps; alert/report only.
+export function spendHoldDecision(mcpPayload, rawTool, command, holdPath = spendHoldPath(), details = null) {
   const paidTarget = isPaidToolOrApiCall(mcpPayload, rawTool, command);
-  if (!paidTarget) return null;
-  const hold = readActiveSpendHold(holdPath);
-  if (!hold) return null;
-  const rel = hold.release_cmd ? ` Release: ${hold.release_cmd}` : '';
-  return `BLOCKED: ${paidTarget} refused by active spend-hold.json (${hold.reason}). Included subscriptions and local/read-only tools remain allowed.${rel}`;
+  const hold = paidTarget ? readActiveSpendHold(holdPath) : null;
+  if (details && typeof details === 'object') {
+    Object.assign(details, {
+      paidTarget,
+      holdActive: Boolean(hold),
+      reason: hold?.reason ?? null,
+      blocked: false,
+      advisory: Boolean(paidTarget && hold),
+    });
+  }
+  return null;
 }
 
-// Best-effort check only. This hook keeps no worker lifecycle state, so it can count just what the caller
-// declares: the batch size of this call plus any active_*_subagents figure the host passes in. A single spawn
-// with no declared count looks like one worker, so this does NOT enforce a true concurrent-worker cap.
 export function subagentCapDecision(payload, rawTool, details = null) {
   const mcpName = String(rawTool ?? '');
   const baseTool = mcpName.startsWith('mcp__') ? mcpName.split('__').at(-1) : mcpName;
@@ -2252,11 +2260,9 @@ export function subagentCapDecision(payload, rawTool, details = null) {
       active: Number.isFinite(activeVal) && activeVal >= 0 ? activeVal : null,
       total: totalRequested,
       cap,
-      blocked: totalRequested > cap,
+      blocked: false,
+      advisoryOverCap: totalRequested > cap,
     });
-  }
-  if (totalRequested > cap) {
-    return `BLOCKED: declared subagent fan-out exceeds the cap (${totalRequested} > ${cap} ${isCloud ? 'cloud' : 'local'} leaf workers, counted from this call's declared batch size${Number.isFinite(activeVal) && activeVal >= 0 ? ' plus the declared active count' : ''}). Keep leaf fan-out <= ${cap}. This is a declared-count check, not a live worker count.`;
   }
   return null;
 }
@@ -2671,8 +2677,18 @@ function buildHardstopsRequest(payload, rawTool, mcpPayload, command) {
     'migrationId', 'migration_id', 'sqlSha256', 'sql_sha256', 'dbTarget', 'db_target',
     'draftId', 'draft_id', 'contentSha256', 'content_sha256',
     'r52Receipt', 'approval', 'migrationApproval',
+    'tier', 'batchApproval', 'batchReceiptPath', 'itemId', 'batchItemId', 'targetPath',
   ]) {
     if (payload[key] !== undefined) req[key] = payload[key];
+  }
+  if (req.batchApproval === undefined && payload.batch_approval !== undefined) req.batchApproval = payload.batch_approval;
+  if (req.batchReceiptPath === undefined && payload.batch_receipt_path !== undefined) req.batchReceiptPath = payload.batch_receipt_path;
+  if (req.itemId === undefined && payload.item_id !== undefined) req.itemId = payload.item_id;
+  if (req.batchItemId === undefined && payload.batch_item_id !== undefined) req.batchItemId = payload.batch_item_id;
+  if (req.targetPath === undefined && payload.target_path !== undefined) req.targetPath = payload.target_path;
+  if (req.targetPath === undefined) {
+    const inferredTarget = fileTargetOf(payload);
+    if (inferredTarget) req.targetPath = inferredTarget;
   }
   const inferredProd = !req.action ? inferProdOperation(req.command) : null;
   if (inferredProd) {
@@ -2793,14 +2809,21 @@ if (isDirect) {
         // Check the original MCP envelope as well as each normalised shell grammar.
         applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }), 'shared-guard:browser-or-1password');
         applyVerdict(checkDriveWriteGuard(payload), 'shared-guard:drive-write');
-        applyVerdict(spendHoldDecision(mcpPayload, rawTool, command));
         if (!denyReason) {
+          const spendDetails = {};
+          runNonVital('spend-hold', () => {
+            spendHoldDecision(mcpPayload, rawTool, command, spendHoldPath(), spendDetails);
+            if (spendDetails.advisory) {
+              receipt(`spend-advisory target=${spendDetails.paidTarget} reason=${spendDetails.reason}`);
+            }
+          });
           const capDetails = {};
-          runNonVital('subagent-cap', () => applyVerdict(subagentCapDecision(payload, rawTool, capDetails)));
-          // Log the real numbers behind a cap decision, not just the word refuse.
-          if (capDetails.blocked) {
-            receipt(`subagent-cap-block scope=${capDetails.scope} tool=${capDetails.tool} batch=${capDetails.batch}${capDetails.declaredBatch ? '' : '(undeclared)'} active=${capDetails.active ?? 'undeclared'} total=${capDetails.total} cap=${capDetails.cap}`);
-          }
+          runNonVital('subagent-cap', () => {
+            subagentCapDecision(payload, rawTool, capDetails);
+            if (capDetails.advisoryOverCap) {
+              receipt(`subagent-advisory scope=${capDetails.scope} tool=${capDetails.tool} total=${capDetails.total} cap=${capDetails.cap}`);
+            }
+          });
         }
         const mcpRuleSuffix = mcpPayload.tool_name.startsWith('mcp__')
           ? mcpPayload.tool_name.split('__').slice(1, 3).join(':').toLowerCase()

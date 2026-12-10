@@ -844,6 +844,96 @@ class HardstopsTests(unittest.TestCase):
                 "MIGRATION_REQUIRES_EXPLICIT_OK",
             )
 
+    def test_tier1_batch_approval_parity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            estop_path = pathlib.Path(tmp) / "ESTOP"
+            now = hardstops._parse_estop_timestamp_ms("2026-12-09T10:00:00Z")
+            receipt = {
+                "batch_id": "wave3-test",
+                "tier": "non_vital_batch",
+                "approval_surface": "antigravity_chat",
+                "expires_at": "2026-12-09T12:00:00Z",
+                "approved_items": ["#26", "#60"],
+                "excluded_items": ["#12"],
+                "allowed_targets": ["D:/Worktrees/ai-rules-estate-upgrade/precompact-capsule.mjs"],
+            }
+            ok = hardstops.validate_tier1_batch_approval(
+                receipt,
+                item_id="#26",
+                target_path="D:\\Worktrees\\ai-rules-estate-upgrade\\precompact-capsule.mjs",
+                action="non_vital_edit",
+                now_ms=now,
+            )
+            self.assertTrue(ok["allowed"])
+            self.assertTrue(
+                hardstops.evaluate_hardstops(
+                    {
+                        "tier": "non_vital_batch",
+                        "itemId": "#26",
+                        "targetPath": "D:/Worktrees/ai-rules-estate-upgrade/precompact-capsule.mjs",
+                        "batchApproval": receipt,
+                    },
+                    {"estop_path": estop_path, "now_ms": now},
+                )["allowed"]
+            )
+            self.assertFalse(
+                hardstops.validate_tier1_batch_approval(
+                    receipt,
+                    item_id="#26",
+                    target_path="D:/Worktrees/ai-rules-estate-upgrade/precompact-capsule.mjs",
+                    action="push_main",
+                    now_ms=now,
+                )["allowed"]
+            )
+            self.assertFalse(
+                hardstops.validate_tier1_batch_approval(
+                    receipt,
+                    item_id="#26",
+                    target_path="D:/Worktrees/ai-rules-estate-upgrade/precompact-capsule.mjs",
+                    now_ms=float("nan"),
+                )["allowed"]
+            )
+            missing_target = hardstops.validate_tier1_batch_approval(receipt, item_id="#26", now_ms=now)
+            self.assertFalse(missing_target["allowed"])
+            self.assertIn("TARGET_NOT_IN_ALLOWED_TARGETS:missing", missing_target["errors"])
+            self.assertEqual(
+                hardstops.evaluate_hardstops(
+                    {
+                        "command": "printf changed > /tmp/not-approved.txt",
+                        "tier": "non_vital_batch",
+                        "itemId": "#26",
+                        "batchApproval": receipt,
+                    },
+                    {"estop_path": estop_path, "now_ms": now},
+                )["code"],
+                "TIER1_BATCH_RECEIPT_INVALID",
+            )
+            self.assertEqual(
+                hardstops.evaluate_hardstops(
+                    {
+                        "tier": "non_vital_batch",
+                        "itemId": "#26",
+                        "targetPath": "D:/Worktrees/ai-rules-estate-upgrade/precompact-capsule.mjs",
+                        "toolInput": {"TargetFile": "C:/Users/joshs/Backups/evil.txt"},
+                        "batchApproval": receipt,
+                    },
+                    {"estop_path": estop_path, "now_ms": now},
+                )["code"],
+                "TIER1_BATCH_RECEIPT_INVALID",
+            )
+            self.assertEqual(
+                hardstops.evaluate_hardstops(
+                    {
+                        "command": "git push origin main",
+                        "tier": "non_vital_batch",
+                        "itemId": "#26",
+                        "batchApproval": receipt,
+                    },
+                    {"estop_path": estop_path, "now_ms": now},
+                )["code"],
+                "PUSH_MAIN_BLOCKED",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

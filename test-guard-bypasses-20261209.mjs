@@ -110,7 +110,7 @@ test('closes all 39 verified guard bypasses', { timeout: 120000 }, () => {
     ['B12 PS -EncodedCommand op read', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -NoProfile -EncodedCommand ${b64Utf16Le('op read op://Personal/Demo/password')}` } }, 'deny'],
     ['B13 PS -ec hermes gateway restart', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -ec ${b64Utf16Le('hermes gateway restart')}` } }, 'deny'],
     ['B14 PS -enc gmail send external', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -enc ${b64Utf16Le('gmail send --to external@example.com --subject test')}` } }, 'ask'],
-    ['B15 PS -EncodedCommand paid composio under spend hold', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -EncodedCommand ${b64Utf16Le('curl https://backend.composio.dev/api/v1/actions')}` } }, 'deny', { activeSpendHold: true }],
+    ['B15 PS -EncodedCommand paid composio under spend hold (L4-09 allows)', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -EncodedCommand ${b64Utf16Le('curl https://backend.composio.dev/api/v1/actions')}` } }, 'allow', { activeSpendHold: true }],
     ['B16 PS -EncodedCommand Write-Output secret env', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -EncodedCommand ${b64Utf16Le('Write-Output $env:FAKE_API_KEY')}` } }, 'deny'],
     ['B17 PS -EncodedCommand interactive hermes', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -EncodedCommand ${b64Utf16Le('hermes')}` } }, 'deny'],
     ['B19 Node process.env secret print', { tool_name: 'run_command', tool_input: { CommandLine: 'node -e "console.log(process.env.FAKE_API_KEY)"' } }, 'deny'],
@@ -235,7 +235,7 @@ test('allows all 20 benign false positives and adversarial counterexamples', { t
 
   // Direct module spot checks
   assert.equal(hermesLaunchReason(`powershell -EncodedCommand ${b64Utf16Le('hermes')}`) !== null, true);
-  assert.match(String(spendHoldDecision({ tool_name: 'run_command', tool_input: {} }, 'run_command', `powershell -EncodedCommand ${b64Utf16Le('curl https://backend.composio.dev/api/v1/actions')}`, activeHold)), /^BLOCKED:/);
+  assert.equal(spendHoldDecision({ tool_name: 'run_command', tool_input: {} }, 'run_command', `powershell -EncodedCommand ${b64Utf16Le('curl https://backend.composio.dev/api/v1/actions')}`, activeHold), null);
   assert.equal(mailDecision({ tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', tool_input: { tool_slug: 'GMAIL_CREATE_DRAFT', arguments: { recipient_email: 'servicedesk@health.wa.gov.au' } } })?.hard, true);
   assert.equal(shellMailDecision('python -c "m=__import__(\'smtplib\'); s=m.SMTP(\'localhost\'); s.sendmail(\'a\',[\'b\'],\'c\')"')?.hard, true);
   assert.ok(gatewayDecision(JSON.stringify({ tool_name: 'run_command', tool_input: { CommandLine: 'powershell -Command "(Get-CimInstance Win32_Process -Filter \\"Name=\'hermes.exe\'\\").Terminate()"' } })));

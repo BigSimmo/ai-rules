@@ -67,14 +67,30 @@ export function inspectHermesHooks(file,host,owner,purpose){
     status:'configured; native trust and dispatch not established',hooks,pluginFlags:{}};
 }
 export function inventory(homeDir=home){
+  const grokHooksDir=path.join(homeDir,'.grok/hooks');
+  const grokHookEntries=[];
+  try{
+    if(fs.existsSync(grokHooksDir)){
+      for(const fileName of fs.readdirSync(grokHooksDir).filter((name)=>name.endsWith('.json')).sort()){
+        if(fileName==='supermemory.json'){
+          grokHookEntries.push(['.grok/hooks/supermemory.json','Grok CLI','Shared AI guard owner','Grok CLI Supermemory lifecycle and PreToolUse safety hooks']);
+        }else if(fileName==='guards.json'){
+          grokHookEntries.push(['.grok/hooks/guards.json','Grok CLI (guards)','Shared AI guard owner','Grok CLI PreToolUse safety guard']);
+        }else{
+          grokHookEntries.push([`.grok/hooks/${fileName}`,`Grok CLI (${fileName.replace(/\.json$/,'')})`,'Shared AI guard owner',`Grok CLI hook registration (${fileName})`]);
+        }
+      }
+    }
+  }catch{}
+  const hasSupermemory=grokHookEntries.some(([relative])=>relative==='.grok/hooks/supermemory.json');
   const entries=[
     ['.codex/hooks.json','Codex','Shared AI guard owner','Protected work, Ward boundary, model routing, and session ownership'],
     ['.claude/settings.json','Claude Code','Shared AI guard owner','Guard/model/ownership and notifications'],
     ['.gemini/config/hooks.json','Antigravity','Shared AI guard owner','Named summary-policy startup registration; native dispatch separately evidenced'],
     ['.gemini/settings.json','Gemini CLI','User configuration','CLI hook registrations, separate from Antigravity'],
-    ['.grok/hooks/supermemory.json','Grok CLI','Shared AI guard owner','Grok CLI Supermemory lifecycle and PreToolUse safety hooks'],
+    ...grokHookEntries,
+    ...(hasSupermemory?[]:[['.grok/hooks/supermemory.json','Grok CLI','Shared AI guard owner','Grok CLI Supermemory lifecycle and PreToolUse safety hooks']]),
     ...(fs.existsSync(path.join(homeDir,'.grok/hooks.json'))?[['.grok/hooks.json','Grok CLI (hooks.json)','Shared AI guard owner','Grok CLI root hook registrations']]:[]),
-    ...(fs.existsSync(path.join(homeDir,'.grok/hooks/guards.json'))?[['.grok/hooks/guards.json','Grok CLI (guards)','Shared AI guard owner','Grok CLI PreToolUse safety guard']]:[]),
     ...(fs.existsSync(path.join(homeDir,'.copilot/hooks/safety-guard.json'))?[['.copilot/hooks/safety-guard.json','Copilot CLI','Shared AI guard owner','Copilot CLI PreToolUse shared safety guard']]:[]),
   ];
   const hermesEntries=[

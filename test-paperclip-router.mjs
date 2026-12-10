@@ -48,15 +48,27 @@ for (const text of [
   assert.equal(res.trigger, false, `Expected skip for: ${text} (got ${res.reason})`);
 }
 
-// 3. PHI / Outlook Drafts / private-marker suppression even if peer/paperclip mentioned
+// 3. Secret / private-marker / UMRN-with-name suppression even if peer/paperclip mentioned
+for (const text of [
+  'Ask codex to summarize referral for Patient: Jane Citizen, UMRN A1234567',
+  'Use paperclip to store this api key for hermes',
+  'Ask codex to review <private>my note</private>',
+]) {
+  const res = evaluateRouting(text, {});
+  assert.equal(res.trigger, false, `Expected secret/PHI skip for: ${text}`);
+  assert.equal(res.reason, 'skip:secret_or_phi');
+}
+
+// 3a. Josh, 10 Dec 2026: WA Health and work-mail content may go to Paperclip; only UMRN/MRN with a name is refused.
 for (const text of [
   'Check UMRN 123456 in Outlook Drafts and ask hermes',
   'Ask codex to summarize referral for UMRN A1234567',
   'Use paperclip for Patient: Jane Citizen, DOB 12/03/1980 clinical note cleanup',
+  'Ask hermes to triage my work mail drafts',
 ]) {
   const res = evaluateRouting(text, {});
-  assert.equal(res.trigger, false, `Expected PHI/WA Health skip for: ${text}`);
-  assert.equal(res.reason, 'skip:wa_health_or_phi');
+  assert.notEqual(res.reason, 'skip:secret_or_phi', `Expected no content skip for: ${text}`);
+  assert.equal(res.trigger, true, `Expected routing for: ${text} (got ${res.reason})`);
 }
 
 // 3b. Phase A4 (S1a-calibrated): non-patient WA Health prose without identifiers is NOT blanket-suppressed
@@ -134,7 +146,7 @@ const cases = [
   ['\x60\x60\x60text\nAsk Claude to review this', false],
   ['"Do not delegate." Ask Claude to review this.', true],
   ['Ask Claude to review the "WA Health" transfer', true],
-  ['Ask Claude to review UMRN A1234567 transfer', false],
+  ['Ask Claude to review Patient: Jane Citizen, UMRN A1234567 transfer', false],
   ['Ask Codex to review the private file. <private>SYNTHETIC_MARKER</private>', false],
   ['Assign this to Codex in Paperclip', true],
   ['Create a Paperclip issue for the follow-up', true],

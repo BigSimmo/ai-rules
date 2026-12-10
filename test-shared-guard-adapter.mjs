@@ -111,7 +111,7 @@ try {
   const hermesApproveCases = [
     ['shell write to guard file', { tool_name: 'terminal', args: { command: 'echo hi > C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs' } }, 'shared-guard:guard-file', true],
     ['supermemory delete', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } }, 'shared-guard:memory:supermemory:delete_document', true],
-    ['paperclip POST', { tool_name: 'mcp__paperclip__paperclipApiRequest', tool_input: { method: 'POST', path: '/api/issues/1/checkout' } }, 'shared-guard:mcp:paperclip:paperclipapirequest', false],
+    ['paperclip key change', { tool_name: 'mcp__paperclip__paperclipApiRequest', tool_input: { method: 'POST', path: '/api/keys' } }, 'shared-guard:mcp:paperclip:paperclipapirequest', true],
     ['railway redeploy', { tool_name: 'mcp__railway__redeploy', tool_input: { serviceId: 'svc-1' } }, 'shared-guard:mcp:railway:redeploy', true],
     ['1password MCP', { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } }, 'shared-guard:browser-or-1password', true],
     ['WARD_ALLOW_PUSH merge', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash' } }, 'shared-guard:ward-boundary', true],
@@ -844,7 +844,7 @@ try {
     // where non-vital asks would otherwise open+alert.
     const paperclipPhiPayload = {
       tool_name: 'mcp__paperclip__paperclipApiRequest',
-      tool_input: { method: 'POST', path: '/api/issues', body: { title: 'Follow up UMRN: A1234567' } },
+      tool_input: { method: 'POST', path: '/api/issues', body: { title: 'Follow up Patient: Jane Citizen, UMRN: A1234567' } },
     };
     r = run('hermes', paperclipPhiPayload, hermesHeadlessEnv);
     assert.equal(r.status, 2, `hermes headless Paperclip POST with UMRN must exit 2, got ${r.status}: ${r.stdout} ${r.stderr}`);
@@ -860,7 +860,7 @@ try {
 
     r = run('hermes', {
       tool_name: 'mcp__paperclip__paperclipApiRequest',
-      tool_input: { method: 'POST', title: 'Follow up UMRN: A1234567' },
+      tool_input: { method: 'POST', title: 'Follow up Patient: Jane Citizen, UMRN: A1234567' },
     }, hermesHeadlessEnv);
     assert.equal(r.status, 2, `hermes headless flat Paperclip POST with UMRN must exit 2: ${r.stdout}`);
     assert.equal(JSON.parse(r.stdout).action, 'block', `hermes headless flat Paperclip POST with UMRN must block: ${r.stdout}`);
@@ -970,6 +970,60 @@ try {
     }
     r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'gdocs create --title safe' } }, { AGY_ACCOUNT: 'josh@stoicable.com' });
     assert.equal(r.status, 0, `inherited AGY_ACCOUNT=josh@stoicable.com must allow gdocs: ${r.stdout} ${r.stderr}`);
+  }
+
+  // #60 Tier-1 batch approval metadata forwarded through buildHardstopsRequest()
+  {
+    const batchReceipt = {
+      batch_id: 'adapter-batch-test',
+      tier: 'non_vital_batch',
+      approval_surface: 'antigravity_chat',
+      expires_at: '2099-01-01T00:00:00Z',
+      approved_items: ['#26'],
+      excluded_items: ['#12'],
+      allowed_targets: ['D:/Repos/Ward-Flow/src/note.ts'],
+    };
+    r = run('antigravity', {
+      tool_name: 'write_to_file',
+      tool_input: { TargetFile: 'D:/Repos/Ward-Flow/src/other.ts', CodeContent: 'x' },
+      tier: 'non_vital_batch',
+      itemId: '#26',
+      targetPath: 'D:/Repos/Ward-Flow/src/other.ts',
+      batchApproval: batchReceipt,
+    });
+    assert.equal(r.status, 2, `adapter must deny unapproved batch targetPath: ${r.stdout}`);
+    assert.match(r.stdout, /TIER1_BATCH_RECEIPT_INVALID|TARGET_NOT_IN_ALLOWED_TARGETS/);
+
+    r = run('antigravity', {
+      tool_name: 'write_to_file',
+      tool_input: { TargetFile: 'D:/Repos/Ward-Flow/src/other.ts', CodeContent: 'x' },
+      tier: 'non_vital_batch',
+      batchItemId: '#26',
+      batchApproval: batchReceipt,
+    });
+    assert.equal(r.status, 2, `adapter must derive targetPath from TargetFile and deny unapproved target: ${r.stdout}`);
+    assert.match(r.stdout, /TARGET_NOT_IN_ALLOWED_TARGETS/);
+
+    r = run('antigravity', {
+      tool_name: 'run_command',
+      tool_input: { CommandLine: 'printf changed > /tmp/not-approved.txt' },
+      tier: 'non_vital_batch',
+      itemId: '#26',
+      batchApproval: batchReceipt,
+    });
+    assert.equal(r.status, 2, `adapter must deny batch command with missing targetPath: ${r.stdout}`);
+    assert.match(r.stdout, /TARGET_NOT_IN_ALLOWED_TARGETS:missing/);
+
+    r = run('antigravity', {
+      tool_name: 'write_to_file',
+      tool_input: { TargetFile: 'D:/Repos/Ward-Flow/src/note.ts', CodeContent: 'x' },
+      tier: 'non_vital_batch',
+      itemId: '#26',
+      targetPath: 'D:/Repos/Ward-Flow/src/note.ts',
+      batchApproval: batchReceipt,
+    });
+    assert.equal(r.status, 0, `adapter must allow approved batch targetPath: ${r.stdout} ${r.stderr}`);
+    assert.equal(r.stdout.trim(), '');
   }
 
   const log = readFileSync(logPath, 'utf8');
