@@ -41,8 +41,8 @@ with tempfile.TemporaryDirectory() as tmp:
         h.handle_user_prompt({'session_id':'fixture','prompt':'A completely public preference for compact status updates.'})
         assert h.slot_path_for('fixture','excluded_user_turn',state).is_file()
         assert h.slot_path_for('fixture','eligible_after_optout',state).is_file()
-run([([ordinary,public_reply,user('Patient UMRN: 1234567. Do not save this.')],'',[],['Public summary','1234567'])])
-run([([ordinary,public_reply,private],'Patient UMRN: 1234567.',[],['Public summary','1234567'])])
+run([([ordinary,public_reply,user('Patient: Jane Citizen UMRN: 1234567. Do not save this.')],'',[],['Public summary','1234567'])])
+run([([ordinary,public_reply,private],'Patient: Jane Citizen UMRN: 1234567.',[],['Public summary','1234567'])])
 run([([ordinary,public_reply,user('<private> Restricted synthetic phrase')],'',[],['Public summary','Restricted synthetic phrase'])])
 def run_ordered_hooks(case):
     with tempfile.TemporaryDirectory() as tmp:
