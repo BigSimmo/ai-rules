@@ -2062,8 +2062,12 @@ _COMPOSIO_WRITE_TOKEN_RE = re.compile(
     r'ARCHIVE|DRAFT|PAY|CHARGE|PURCHASE|DEPLOY|PUBLISH|CANCEL|RUN|EXECUTE|SET|ADD|MODIFY|RESET|REVOKE|GRANT|INVITE|SHARE)(?:_|$)',
     re.I,
 )
+# Secret-bearing names never count as a plain read: a tool that returns a token, key or password keeps asking.
+_SECRET_BEARING_TARGET_RE = re.compile(
+    r'(?:secret|credential|password|passwd|api[-_]?key|private[-_]?key|(?:^|[-_])tokens?(?:$|[-_]))', re.I,
+)
 _DESTRUCTIVE_COSTLY_TARGET_RE = re.compile(
-    r'(?:delete|remove|destroy|drop|purge|deploy|publish|pay|purchase|billing|charge|transfer|send'
+    r'(?:delete|remove|destroy|drop|purge|reset|revoke|cancel|deploy|publish|pay|purchase|billing|charge|transfer|send'
     # Secrets stay vital, so tools that touch credentials keep asking too.
     r'|secret|credential|password|passwd|token|api[-_]?key|private[-_]?key)', re.I,
 )
@@ -2072,6 +2076,8 @@ _DESTRUCTIVE_COSTLY_TARGET_RE = re.compile(
 def _composio_slug_is_read(slug: str) -> bool:
     parts = [p for p in re.split(r'[^A-Za-z0-9]+', slug.strip()) if p]
     if len(parts) < 2 or _COMPOSIO_WRITE_TOKEN_RE.search('_'.join(parts[1:])):
+        return False
+    if _SECRET_BEARING_TARGET_RE.search('_'.join(parts[1:])):
         return False
     return parts[1].upper() in _COMPOSIO_READ_VERBS
 
@@ -2768,6 +2774,9 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
         return {'decision': 'allow'}
 
     if _READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target):
+        # A read that returns a secret (get_secret, read_token) on an unrecognised server keeps asking.
+        if _SECRET_BEARING_TARGET_RE.search(target):
+            return {'decision': 'ask'}
         return {'decision': 'allow'}
     # Josh, 10 Dec 2026: unrecognised tool servers no longer ask on every write. Destructive or costly verbs still ask,
     # and the patient filter still denies (kept so removing the prompt cannot let patient-identifying data out).
