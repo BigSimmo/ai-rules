@@ -104,7 +104,7 @@ def main() -> int:
     # supermemory_hook.py integration checks
     check('sm_phi_allows_wa_health_sop', sm_hook._is_phi_or_optout('WA Health SOP at guidelines@health.wa.gov.au for MHA 2014') is False)
     check('sm_phi_allows_bare_umrn_word', sm_hook._is_phi_or_optout('Refactor the UMRN regex slot in patient_filter.py') is False)
-    check('sm_phi_blocks_labelled_umrn', sm_hook._is_phi_or_optout('Follow up UMRN: A1234567 on Monday') is True)
+    check('sm_phi_allows_labelled_umrn_alone', sm_hook._is_phi_or_optout('Follow up UMRN: A1234567 on Monday') is False)  # identifier alone allowed in memory (option A)
     check('sm_phi_blocks_traceback', sm_hook._is_phi_or_optout('Traceback (most recent call last):\n  File "a.py"') is True)
 
     check('colab_allows_wa_health_sop', sm_hook._colab_privacy_deny({'script': 'print("WA Health clozapine SOP benchmark")'}) is None)
@@ -170,6 +170,13 @@ def main() -> int:
     proc = subprocess.run(['node', '--input-type=module', '-e', js_script], cwd=str(ROOT), capture_output=True, text=True, check=True)
     js_verdicts = json.loads(proc.stdout)
     check('js_python_full_parity', js_verdicts == py_verdicts, f'mismatch: py={py_verdicts} js={js_verdicts}')
+
+    # Memory option A (Josh 10 Dec 2026): Supermemory uses the 'read' tier (identifier AND name only).
+    check('memory_name_no_id_allowed', sm_hook._is_phi_or_optout('Patient: Jane Citizen on clozapine, DOB 14/05/1982') is False)
+    check('memory_id_alone_allowed', sm_hook._is_phi_or_optout('UMRN: A1234567 workflow note') is False)
+    check('memory_id_plus_name_blocked', sm_hook._is_phi_or_optout('Patient: Jane Citizen UMRN: A1234567') is True)
+    check('memory_optout_still_blocked', sm_hook._is_phi_or_optout('do not save this') is True)
+    check('store_send_unchanged_name_dob', pf.check_patient_data('Patient: Jane Citizen DOB: 14/05/1982 clozapine', tier='store_send')['blocked'] is True)
 
     print(json.dumps({'ok': True, 'suite': 'test-patient-filter.py', 'passed': passed}))
     return 0

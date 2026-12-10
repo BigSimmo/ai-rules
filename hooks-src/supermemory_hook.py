@@ -550,11 +550,13 @@ def _has_unquoted_private_tag(text: str) -> bool:
     return bool(re.search(r'<\/?private\b', _strip_quoted_examples(_strip_wrappers(text)), re.I))
 
 
+# Josh 10 Dec 2026 (option A): memories are blocked only when a UMRN/MRN identifier AND a name appear together
+# (the 'read' tier = umrn_and_name_only). Other store_send paths (mail, GitHub, Notion, ...) are unchanged.
 def _is_phi_or_optout(text: str) -> bool:
     if not isinstance(text, str) or not text:
         return False
     return (
-        bool(check_patient_data(text, tier='store_send')['blocked'])
+        bool(check_patient_data(text, tier='read')['blocked'])
         or bool(_TRACEBACK_RE.search(text))
         or _has_direct_optout(text)
         or _has_session_private_directive(text)
@@ -2712,7 +2714,7 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
     combined_text = '\n'.join(texts) if texts else json.dumps(inner_args, ensure_ascii=False)
     raw = json.dumps(inner_args, ensure_ascii=False)
     hard_blocked = (
-        check_object_patient_data(inner_args, tier='store_send')['blocked']
+        check_object_patient_data(inner_args, tier='read')['blocked']
         or any(bool(re.search(r'<\/?private\b', t, re.I)) or redact_secrets(t) != t for t in texts)
         or bool(re.search(r'<\/?private\b', raw, re.I))
         or redact_secrets(raw) != raw
