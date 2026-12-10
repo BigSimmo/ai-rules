@@ -3,6 +3,11 @@ import json
 import pathlib
 import subprocess
 import sys
+import os
+
+# Run in interactive mode by default so an ambient HERMES_HEADLESS_NO_ASK=1 cannot turn
+# expected 'ask' results into 'deny'. Headless cases below set it explicitly.
+os.environ["HERMES_HEADLESS_NO_ASK"] = "0"
 
 HOOK = r"C:\Users\joshs\.gemini\config\hooks\supermemory_hook.py"
 SRC_HOOK = str(pathlib.Path(__file__).resolve().parent / "hooks-src" / "supermemory_hook.py")
