@@ -1598,7 +1598,8 @@ export function isReadOnlySql(query) {
         if (sql[j] === c) { if (sql[j + 1] === c) { j++; continue; } break; }
       }
       if (j >= sql.length) return false; // unterminated
-      bare += c === "'" ? " '' " : ' ident ';
+      // Single-quoted literals are blanked; double-quoted identifiers keep their (lower-cased) contents so the secret / function / keyword checks still see them.
+      bare += c === "'" ? " '' " : ` ${sql.slice(i + 1, j).replace(/""/g, '"').toLowerCase()} `;
       i = j;
       continue;
     }

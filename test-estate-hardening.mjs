@@ -322,6 +322,9 @@ test('batch 2 MCP narrowing: non-deploying PR merge and own-agent Hermes sends',
     'select 1 -- c', 'update t set a = 1', 'insert into t values (1)', 'select pg_terminate_backend(1)', 'select * from t for update', 'create table x()', 'delete from t', '', 'select set_config(\'a\', \'b\', false)']) {
     assert.equal(sql(q), 'ask', q);
   }
+  // Double-quoted identifiers keep their contents for the checks: quoting must not hide secret tables, secret columns or dangerous functions.
+  for (const q of ['select * from "vault"."decrypted_secrets"', 'select "pg_terminate_backend"(1)', 'select "password" from users', 'select * from "AUTH"."users"', 'select "set_config"(\'a\', \'b\', false)']) assert.equal(sql(q), 'ask', q);
+  for (const q of ['select "id", "name" from "public"."notes"', 'select "a""b" from "t"']) assert.equal(sql(q), 'allow', q);
   assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', 'execute_sql', { project_id: 'other', query: 'select 1' }), 'call_mcp_tool', { canAsk: false })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', 'execute_sql', { project_id: 'zakzoemeedfepxcstsou', query: 'select 1' }), 'call_mcp_tool', { canAsk: true })?.decision, 'deny');
   assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', 'apply_migration', { project_id: 'other', query: 'select 1' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');

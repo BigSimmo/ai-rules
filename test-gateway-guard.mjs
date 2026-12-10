@@ -64,6 +64,11 @@ for (const [c, want] of cases) {
   check('restart inside window (02:30 Perth) allowed', gatewayDecision(sh(R), at('2026-12-09T18:30:00Z')) ? 'stop' : 'pass', 'pass');
   check('same command again (other grammar) still allowed', gatewayDecision(sh(R), at('2026-12-09T18:31:00Z')) ? 'stop' : 'pass', 'pass');
   check('second restart in same window refused', gatewayDecision(sh('hermes --profile default gateway restart'), at('2026-12-09T19:00:00Z')) ? 'stop' : 'pass', 'stop');
+  // A single plain restart only: a chained or repeated restart falls back to the refusal and never spends the allowance.
+  for (const chained of ['hermes gateway restart; hermes gateway restart', 'hermes gateway restart && hermes gateway restart', 'hermes gateway restart | cat', 'hermes gateway restart\nhermes gateway restart', 'hermes gateway restart; echo done', 'hermes gateway restart `id`', 'hermes gateway restart $(id)']) {
+    check(`chained restart refused in a fresh window: ${chained.replace(/\n/g, '\\n')}`, gatewayDecision(sh(chained), at('2026-12-11T18:30:00Z')) ? 'stop' : 'pass', 'stop');
+  }
+  check('single restart still allowed after refused chains (allowance unspent)', gatewayDecision(sh(R), at('2026-12-11T18:35:00Z')) ? 'stop' : 'pass', 'pass');
   check('next night window allowed again', gatewayDecision(sh(R), at('2026-12-10T18:30:00Z')) ? 'stop' : 'pass', 'pass');
   writeFileSync(join(dir, 'blocker'), 'x');
   process.env.GATEWAY_RESTART_WINDOW_FILE = join(dir, 'blocker', 'state.json');

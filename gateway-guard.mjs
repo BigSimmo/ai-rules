@@ -22,7 +22,9 @@ export function perthRestartWindowKey(now = new Date()) {
 }
 function plainRestartOnly(variants, pid) {
   const hit = variants.filter(v => refused(v, pid));
-  return hit.length > 0 && hit.every(v => /\bgateway\s+restart\b/i.test(v) && !/\b(?:stop|kill|taskkill|terminate|disable|unregister|delete)\b|\/end\b|stop-process|spps/i.test(v));
+  // The allowance covers exactly ONE restart invocation: no chaining / substitution / newline, and `gateway restart` appears once.
+  const single = v => !/[;&|\n\r`]|\$\(/.test(v.replace(/^\s*&\s+/, '')) && (v.match(/\bgateway\s+restart\b/gi) || []).length === 1;
+  return hit.length > 0 && hit.every(v => single(v) && !/\b(?:stop|kill|taskkill|terminate|disable|unregister|delete)\b|\/end\b|stop-process|spps/i.test(v));
 }
 // The adapter evaluates the same command once per shell grammar; the same command is not charged to the window twice in one process.
 const consumedInProcess = new Set();

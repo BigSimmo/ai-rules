@@ -1141,11 +1141,9 @@ def estop_read_only_call(tool_name: str = "", command: str = "") -> bool:
                 continue
             return False
         if program == "node":
-            script = next((a for a in low if not a.startswith("-")), None)
-            if script and re.search(r"(?:^|/)estop\.mjs$", script.replace("\\", "/")):
-                idx = low.index(script)
-                if len(low) == idx + 2 and low[idx + 1] == "status":
-                    continue
+            # Exactly `node <path>scripts/estop.mjs status`: no Node option, no extra token, no chaining, no env prefix (rejected above).
+            if len(stmts) == 1 and len(tokens) == 3 and low[1] == "status" and re.search(r"(?:^|/)scripts/estop\.mjs$", low[0].replace("\\", "/")):
+                continue
             return False
         return False
     return True

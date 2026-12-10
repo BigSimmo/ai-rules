@@ -85,6 +85,11 @@ test('Vital fence blocks push to main, force-push, protected delete, secret prin
     for (const c of ['git status > out.txt', 'cat a > b', 'ls; rm x', 'git push', 'git diff --output=x', 'find . -delete', 'echo $(touch x)', 'rg --pre ./x foo', 'git checkout main', 'node -e "1"']) {
       assert.equal(evaluateHardstops({ command: c }, opts).code, 'ESTOP_ACTIVE', c);
     }
+    // ESTOP status exception is exactly `node <path>scripts/estop.mjs status`: no Node option, env prefix, extra token or chaining.
+    assert.equal(evaluateHardstops({ command: 'node scripts/estop.mjs status' }, opts).allowed, true);
+    for (const c of ['node --require=/tmp/evil.cjs scripts/estop.mjs status', 'node -r /tmp/evil.cjs scripts/estop.mjs status', 'NODE_OPTIONS=--require=/tmp/evil.cjs node scripts/estop.mjs status', 'node scripts/estop.mjs status --x', 'node scripts/estop.mjs status; rm x', 'node scripts/estop.mjs status && ls', 'node scripts/estop.mjs status | cat', 'node scripts/estop.mjs status\nls', 'node scripts/estop.mjs status > out.txt', 'node scripts/estop.mjs status `id`', 'node scripts/estop.mjs status $(id)', 'ls; node scripts/estop.mjs status', 'node evil.mjs status']) {
+      assert.equal(evaluateHardstops({ command: c }, opts).code, 'ESTOP_ACTIVE', c);
+    }
     assert.equal(evaluateHardstops({ command: 'git status', action: 'prod_write' }, opts).code, 'ESTOP_ACTIVE');
   } finally {
     rmSync(dir, { recursive: true, force: true });

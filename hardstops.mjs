@@ -964,8 +964,8 @@ export function estopReadOnlyCall({ toolName = '', command = '' } = {}) {
       return false;
     }
     if (program === 'node') {
-      const script = low.find(a => !a.startsWith('-'));
-      if (script && /(?:^|\/)estop\.mjs$/.test(script.replace(/\\/g, '/')) && low[low.indexOf(script) + 1] === 'status' && low.length === low.indexOf(script) + 2) continue;
+      // Exactly `node <path>scripts/estop.mjs status`: no Node option, no extra token, no chaining, no env prefix (rejected above).
+      if (stmts.length === 1 && tokens.length === 3 && low[1] === 'status' && /(?:^|\/)scripts\/estop\.mjs$/.test(low[0].replace(/\\/g, '/'))) continue;
       return false;
     }
     return false;

@@ -359,6 +359,8 @@ test('batch 2: read-only checks run under an active ESTOP, writes stay blocked, 
   const call = (tool_name, tool_input) => estopDecision({ tool_name, tool_input }, { estopPath: f.estopPath, now: Date.now(), warn: () => {} });
   for (const command of ['ls', 'git status', 'git log --oneline | head -3', 'git diff', 'cat README.md']) assert.equal(call('Bash', { command }), null, command);
   assert.equal(call('Read', { file_path: 'README.md' }), null);
+  assert.equal(call('Bash', { command: 'node scripts/estop.mjs status' }), null);
+  for (const command of ['node --require=/tmp/evil.cjs scripts/estop.mjs status', 'node -r /tmp/evil.cjs scripts/estop.mjs status', 'NODE_OPTIONS=--require=/tmp/evil.cjs node scripts/estop.mjs status', 'node scripts/estop.mjs status --x', 'node scripts/estop.mjs status; rm x', 'node scripts/estop.mjs status && ls', 'node scripts/estop.mjs status | cat', 'node scripts/estop.mjs status > out.txt', 'ls; node scripts/estop.mjs status']) assert.match(call('Bash', { command }) ?? '', /BLOCKED: Global emergency stop/, command);
   for (const command of ['touch out.txt', 'git status > out.txt', 'rm x', 'git push', 'ls; rm x', 'echo $(touch x)']) assert.match(call('Bash', { command }) ?? '', /BLOCKED: Global emergency stop/, command);
   assert.match(call('Write', { file_path: 'x.txt', content: 'x' }) ?? '', /BLOCKED: Global emergency stop/);
   // A read-only check still may not touch the ESTOP/state files themselves for writing or release.

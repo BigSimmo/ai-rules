@@ -76,6 +76,9 @@ class HardstopsTests(unittest.TestCase):
             self.assertTrue(hardstops.evaluate_hardstops({"toolName": "Read", "command": ""}, opts)["allowed"])
             for bad_cmd in ("git status > out.txt", "cat a > b", "ls; rm x", "git push", "git diff --output=x", "find . -delete", "echo $(touch x)", "rg --pre ./x foo", "git checkout main", 'node -e "1"'):
                 self.assertEqual(hardstops.evaluate_hardstops({"command": bad_cmd}, opts)["code"], "ESTOP_ACTIVE", bad_cmd)
+            self.assertTrue(hardstops.evaluate_hardstops({"command": "node scripts/estop.mjs status"}, opts)["allowed"])
+            for bad_cmd in ("node --require=/tmp/evil.cjs scripts/estop.mjs status", "node -r /tmp/evil.cjs scripts/estop.mjs status", "NODE_OPTIONS=--require=/tmp/evil.cjs node scripts/estop.mjs status", "node scripts/estop.mjs status --x", "node scripts/estop.mjs status; rm x", "node scripts/estop.mjs status && ls", "node scripts/estop.mjs status | cat", "node scripts/estop.mjs status\nls", "node scripts/estop.mjs status > out.txt", "node scripts/estop.mjs status `id`", "node scripts/estop.mjs status $(id)", "ls; node scripts/estop.mjs status", "node evil.mjs status"):
+                self.assertEqual(hardstops.evaluate_hardstops({"command": bad_cmd}, opts)["code"], "ESTOP_ACTIVE", bad_cmd)
             self.assertEqual(hardstops.evaluate_hardstops({"command": "git status", "action": "prod_write"}, opts)["code"], "ESTOP_ACTIVE")
 
     def test_r38_r41_signed_approvals(self):
