@@ -13,7 +13,8 @@ const PID_FILE = 'C:/Users/joshs/AppData/Local/hermes/gateway.pid';
 // Josh, 10 Dec 2026: a plain `hermes gateway restart` is allowed without a prompt inside the 02:00-04:00 Australia/Perth (UTC+8, no DST)
 // window, at most once per window (state file below; if it cannot be read or written the restart stays refused). Stops, kills and
 // restarts outside the window are unchanged.
-const WINDOW_STATE_FILE = () => process.env.GATEWAY_RESTART_WINDOW_FILE || 'C:/Users/joshs/AppData/Local/hermes/gateway-restart-window.json';
+// Kept under the Hermes run folder, which the state-file guards already protect from agent writes and deletes.
+const WINDOW_STATE_FILE = () => process.env.GATEWAY_RESTART_WINDOW_FILE || 'C:/Users/joshs/AppData/Local/hermes/run/gateway-restart-window.json';
 export function perthRestartWindowKey(now = new Date()) {
   const perth = new Date(now.getTime() + 8 * 3600_000); // UTC+8 shifted, read with UTC getters
   const hour = perth.getUTCHours();
