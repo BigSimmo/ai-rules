@@ -379,6 +379,13 @@ _PAPERCLIP_NAME_PATTERNS = [
 ]
 _PAPERCLIP_CAP_RUN_RE = re.compile(_PP_WORD + r'(?:[ \t ]+' + _PP_WORD + r')+')
 _PAPERCLIP_WORD_RE = re.compile(_PP_WORD)
+# f. two or more consecutive ALL-CAPS words (hospital labels such as "JANE CITIZEN MRN 123456"); identifier words
+# (UMRN, MRN, URN, DOB) never belong to the run.
+_PP_CAPS_WORD = r"(?<![A-Za-z'’-])" + _PP_NOT_ID + r"[A-Z][A-Z'’-]{1,23}(?![A-Za-z])"
+_PAPERCLIP_CAPS_RUN_RE = re.compile(
+    _PP_CAPS_WORD + r'(?:(?:[ \t\u00a0]+|[ \t\u00a0]*,[ \t\u00a0]+)' + _PP_CAPS_WORD + r')+'
+)
+_PAPERCLIP_CAPS_WORD_RE = re.compile(_PP_CAPS_WORD)
 
 _PAPERCLIP_NAME_STOPLIST = frozenset(
     w.lower()
@@ -408,7 +415,9 @@ _PAPERCLIP_NAME_STOPLIST = frozenset(
         'Project Projects Gemini Grok OpenClaw Supermemory Crosswalk Antigravity Cursor Anthropic OpenAI '
         'Google Microsoft Outlook Windows Linux Python Node JavaScript TypeScript JSON API MCP Hook Guard '
         'Filter Agent Agents Ledger Todo Backlog Progress Done Blocked Open Closed High Medium Low Critical '
-        'Urgent Priority Bug Feature Test Tests Build Deploy Release Branch Commit Merge Pull Config Setup'
+        'Urgent Priority Bug Feature Test Tests Build Deploy Release Branch Commit Merge Pull Config Setup '
+        # clinical and tech abbreviations (matched lower-cased, so they also cover ALL-CAPS runs)
+        'ED ICU CCU HDU MH MHS EMHS NMHS SMHS WACHS CAHS RPH FSH SCGH KEMH PCH GP NFR NOK MDT ECG MRI CT BP HR IV IM PO PRN BD TDS QID MANE NOCTE STAT TODO FYI ASAP TBC TBA NA OK PDF CSV SQL URL ID IDS UI CI PR PRS'
     ).split()
 )
 
@@ -420,6 +429,10 @@ def _paperclip_name_spans(text: str, patient_name_re: re.Pattern[str] | None) ->
         spans.extend(_find_spans(rx, text))
     for m in _PAPERCLIP_CAP_RUN_RE.finditer(text):  # e. two or more capitalised words, not all stoplisted
         words = _PAPERCLIP_WORD_RE.findall(m.group(0))
+        if any(re.sub(r"['’]s?$", '', w.lower()) not in _PAPERCLIP_NAME_STOPLIST for w in words):
+            spans.append((m.start(), m.end()))
+    for m in _PAPERCLIP_CAPS_RUN_RE.finditer(text):  # f. two or more ALL-CAPS words, not all stoplisted
+        words = _PAPERCLIP_CAPS_WORD_RE.findall(m.group(0))
         if any(re.sub(r"['’]s?$", '', w.lower()) not in _PAPERCLIP_NAME_STOPLIST for w in words):
             spans.append((m.start(), m.end()))
     return spans

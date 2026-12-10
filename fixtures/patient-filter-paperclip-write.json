@@ -156,6 +156,41 @@
         "id": "empty_string",
         "text": "",
         "blocked": false
+      },
+      {
+        "id": "caps_name_blocked_1",
+        "text": "JANE CITIZEN MRN 123456",
+        "blocked": true
+      },
+      {
+        "id": "caps_name_blocked_2",
+        "text": "CITIZEN JANE\nUMRN 1234567",
+        "blocked": true
+      },
+      {
+        "id": "caps_name_blocked_3",
+        "text": "UMRN 1234567 O'BRIEN MARY",
+        "blocked": true
+      },
+      {
+        "id": "caps_label_allowed_1",
+        "text": "ROYAL PERTH HOSPITAL MRN 123456",
+        "blocked": false
+      },
+      {
+        "id": "caps_label_allowed_2",
+        "text": "DISCHARGE SUMMARY UMRN 1234567",
+        "blocked": false
+      },
+      {
+        "id": "caps_label_allowed_3",
+        "text": "ED ICU MRN 123456 TODO",
+        "blocked": false
+      },
+      {
+        "id": "caps_label_allowed_4",
+        "text": "RPH ED UMRN 1234567 ASAP",
+        "blocked": false
       }
     ],
     "object_cases": [

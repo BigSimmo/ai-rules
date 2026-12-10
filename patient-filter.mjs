@@ -285,6 +285,14 @@ const PAPERCLIP_NAME_PATTERNS = [
 ];
 const PAPERCLIP_CAP_RUN_RE = new RegExp(`${PP_WORD}(?:[ \\t\\u00a0]+${PP_WORD})+`, 'g');
 const PAPERCLIP_WORD_RE = new RegExp(PP_WORD, 'g');
+// f. two or more consecutive ALL-CAPS words (hospital labels such as "JANE CITIZEN MRN 123456"); identifier words
+// (UMRN, MRN, URN, DOB) never belong to the run.
+const PP_CAPS_WORD = `(?<![A-Za-z'’-])${PP_NOT_ID}[A-Z][A-Z'’-]{1,23}(?![A-Za-z])`;
+const PAPERCLIP_CAPS_RUN_RE = new RegExp(
+  `${PP_CAPS_WORD}(?:(?:[ \\t\\u00a0]+|[ \\t\\u00a0]*,[ \\t\\u00a0]+)${PP_CAPS_WORD})+`,
+  'g',
+);
+const PAPERCLIP_CAPS_WORD_RE = new RegExp(PP_CAPS_WORD, 'g');
 
 const PAPERCLIP_NAME_STOPLIST = new Set(
   (
@@ -313,7 +321,9 @@ const PAPERCLIP_NAME_STOPLIST = new Set(
     'Project Projects Gemini Grok OpenClaw Supermemory Crosswalk Antigravity Cursor Anthropic OpenAI ' +
     'Google Microsoft Outlook Windows Linux Python Node JavaScript TypeScript JSON API MCP Hook Guard ' +
     'Filter Agent Agents Ledger Todo Backlog Progress Done Blocked Open Closed High Medium Low Critical ' +
-    'Urgent Priority Bug Feature Test Tests Build Deploy Release Branch Commit Merge Pull Config Setup'
+    'Urgent Priority Bug Feature Test Tests Build Deploy Release Branch Commit Merge Pull Config Setup ' +
+    // clinical and tech abbreviations (matched lower-cased, so they also cover ALL-CAPS runs)
+    'ED ICU CCU HDU MH MHS EMHS NMHS SMHS WACHS CAHS RPH FSH SCGH KEMH PCH GP NFR NOK MDT ECG MRI CT BP HR IV IM PO PRN BD TDS QID MANE NOCTE STAT TODO FYI ASAP TBC TBA NA OK PDF CSV SQL URL ID IDS UI CI PR PRS'
   )
     .split(/\s+/)
     .map((w) => w.toLowerCase()),
@@ -325,6 +335,13 @@ function paperclipNameSpans(text) {
   for (const [start, end] of findSpans(PAPERCLIP_CAP_RUN_RE, text)) {
     // e. two or more capitalised words, not all stoplisted
     const words = text.slice(start, end).match(PAPERCLIP_WORD_RE) || [];
+    if (words.some((w) => !PAPERCLIP_NAME_STOPLIST.has(w.toLowerCase().replace(/['’]s?$/, '')))) {
+      spans.push([start, end]);
+    }
+  }
+  for (const [start, end] of findSpans(PAPERCLIP_CAPS_RUN_RE, text)) {
+    // f. two or more ALL-CAPS words, not all stoplisted
+    const words = text.slice(start, end).match(PAPERCLIP_CAPS_WORD_RE) || [];
     if (words.some((w) => !PAPERCLIP_NAME_STOPLIST.has(w.toLowerCase().replace(/['’]s?$/, '')))) {
       spans.push([start, end]);
     }
