@@ -105,6 +105,10 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
   assert.equal(nonSupermemoryMcpDecision(mcp('paperclip', 'paperclipApiRequest', { method: 'GET', path: '/api/me' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('paperclip', 'paperclipApiRequest', { method: 'POST', path: '/api/keys' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   assert.equal(nonSupermemoryMcpDecision(mcp('paperclip', 'paperclipApiRequest', { method: 'POST', path: '/api/issues/1/checkout' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
+  for (const [method, path] of [['POST', '/api/board-api-keys'], ['POST', '/api/approvals/1/approve'], ['PATCH', '/api/agents/a1/permissions'], ['POST', '/api/invites'], ['PUT', '/api/tools/policies']]) {
+    assert.equal(nonSupermemoryMcpDecision(mcp('paperclip', 'paperclipApiRequest', { method, path }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask', `${method} ${path}`);
+  }
+  assert.equal(nonSupermemoryMcpDecision(mcp('paperclip', 'paperclipApprovalDecision', { id: '1', decision: 'approve' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'push_files', { branch: 'feat/x' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   const pushMain = nonSupermemoryMcpDecision(mcp('github-mcp-server', 'push_files', { branch: 'main' }), 'call_mcp_tool', { canAsk: true });
   assert.equal(pushMain?.decision, 'deny');

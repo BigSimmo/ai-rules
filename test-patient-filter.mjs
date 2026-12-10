@@ -157,6 +157,24 @@ check('paperclip-router routes non-patient WA Health SOP prompt and skips patien
   const skipSecret = evaluateRouting('Have codex rotate our api key in Paperclip');
   assert.equal(skipSecret.trigger, false);
   assert.equal(skipSecret.reason, 'skip:secret_or_phi');
+
+  for (const nearMiss of [
+    'Have codex review Jane Citizen (UMRN A1234567)',
+    'Have codex review Re Mrs Jane Citizen A1234567',
+    'Have codex review Citizen_Jane_A1234567.pdf',
+    'Have codex review Citizen-Jane-A1234567.pdf',
+    'Have codex review Fwd: Re: jane citizen umrn a1234567',
+    'Have codex review From: jane citizen <test@example.com>\nUMRN: a1234567',
+    `Have codex review ${'x'.repeat(260)} Jane Citizen A1234567`,
+    'Have codex review Jane\u200BCitizen A1234567',
+  ]) {
+    const res = evaluateRouting(nearMiss);
+    assert.equal(res.trigger, false, `Expected near-miss block: ${nearMiss}`);
+    assert.equal(res.reason, 'skip:secret_or_phi');
+  }
+  for (const allowedText of ['Have codex review UMRN A1234567', 'Have codex review Jane Citizen clinical pathway']) {
+    assert.equal(evaluateRouting(allowedText).trigger, true, `Expected standalone allow: ${allowedText}`);
+  }
 });
 
 check('precompact-capsule sanitizeText uses patient-filter redaction without blanket WA Health block', () => {

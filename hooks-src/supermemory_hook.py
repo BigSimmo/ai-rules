@@ -2849,6 +2849,28 @@ def _composio_slug_names(inner_args: dict) -> list:
     return out
 
 
+_PAPERCLIP_SENSITIVE_TARGET_RE = re.compile(
+    r'^(?:paperclipapprovaldecision|paperclip_approval_decision)$',
+    re.I,
+)
+_PAPERCLIP_SENSITIVE_PATH_RE = re.compile(
+    r'(?:^|/)(?:board-api-keys|api-keys?|keys?|secrets?|tokens?|board-claim|invites?|'
+    r'setup-secret|setup-token-login-sessions|trust-rules|user-secrets|rotate-secret)(?:/|\?|$)|'
+    r'/(?:approvals|cli-auth/challenges|join-requests|agents|secret-proposals)/[^/?]+/'
+    r'(?:approve|reject|request-revision|resubmit|claim-api-key)\b|'
+    r'/(?:agents|members)/[^/?]+/permissions\b|'
+    r'/tools/(?:policies|profiles|connections)(?:/|\?|$)',
+    re.I,
+)
+
+
+def _is_sensitive_paperclip_action(target: str, inner_args: dict) -> bool:
+    if _PAPERCLIP_SENSITIVE_TARGET_RE.match(target):
+        return True
+    path_str = str(inner_args.get('path') or inner_args.get('url') or '')
+    return bool(_PAPERCLIP_SENSITIVE_PATH_RE.search(path_str))
+
+
 def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, inner_args: dict, raw_mcp_tool_name: str = '') -> dict:
     decision = _classify_non_sm_mcp_base(server_name, mcp_tool_name, tool_name, inner_args)
     # Josh, 10 Dec 2026: the production-window and billing checks only ever add a deny or an ask; an existing deny is returned untouched.
@@ -2954,20 +2976,20 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
     if server == 'paperclip':
         # Josh, 10 Dec 2026 (acting chat): Paperclip is the agent task ledger. Writes need no confirmation (so an
         # unattended run is never refused), WA Health and work-mail content is allowed, and the only content gate is
-        # the read-tier patient filter (UMRN/MRN with a name). Keyed on the server, not on one tool name.
+        # the dedicated `paperclip` PHI tier (UMRN/MRN paired with a name-like signal). Keyed on the server, not on one tool name.
         is_paperclip_read = (
             (inner_args.get('method') is not None and str(inner_args.get('method')).strip().upper() == 'GET')
             or (_READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target))
         )
         if not is_paperclip_read:
-            phi = check_object_patient_data(inner_args, tier='read')
+            phi = check_object_patient_data(inner_args, tier='paperclip')
             if phi['blocked']:
                 return {
                     'decision': 'deny',
-                    'reason': f"Patient filter (read): blocked patient-identifying data ({', '.join(phi['reasons'])}) on paperclip write.",
+                    'reason': f"Patient filter (paperclip): blocked patient-identifying data ({', '.join(phi['reasons'])}) on paperclip write.",
                 }
-            # Secrets stay vital: minting or changing Paperclip keys, secrets or tokens still needs Josh.
-            if re.search(r'/(?:api[-_]?)?(?:keys?|secrets?|tokens?)(?:/|\?|$)', str(inner_args.get('path') or inner_args.get('url') or ''), re.I):
+            # Keys, secrets, tokens, permissions, invites and board approvals stay vital: they still need Josh.
+            if _is_sensitive_paperclip_action(target, inner_args):
                 return {'decision': 'ask'}
         return {'decision': 'allow'}
 

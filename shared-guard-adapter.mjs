@@ -1763,6 +1763,16 @@ export function mcpBillingActionReason(mcpPayload, rawTool = '') {
   return hit ? `MCP tool '${hit}' on '${server}' looks like a billing, top-up or payment action and always requires Josh's confirmation.` : null;
 }
 
+const PAPERCLIP_SENSITIVE_TARGET_RE = /^(?:paperclipapprovaldecision|paperclip_approval_decision)$/i;
+const PAPERCLIP_SENSITIVE_PATH_RE =
+  /(?:^|\/)(?:board-api-keys|api-keys?|keys?|secrets?|tokens?|board-claim|invites?|setup-secret|setup-token-login-sessions|trust-rules|user-secrets|rotate-secret)(?:\/|\?|$)|\/(?:approvals|cli-auth\/challenges|join-requests|agents|secret-proposals)\/[^/?]+\/(?:approve|reject|request-revision|resubmit|claim-api-key)\b|\/(?:agents|members)\/[^/?]+\/permissions\b|\/tools\/(?:policies|profiles|connections)(?:\/|\?|$)/i;
+
+function isSensitivePaperclipAction(target, innerArgs) {
+  if (PAPERCLIP_SENSITIVE_TARGET_RE.test(target)) return true;
+  const pathStr = String(innerArgs?.path ?? innerArgs?.url ?? '');
+  return PAPERCLIP_SENSITIVE_PATH_RE.test(pathStr);
+}
+
 export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', opts = {}) {
   const decision = nonSupermemoryMcpDecisionBase(mcpPayload, rawTool, opts);
   // Josh, 10 Dec 2026: the billing ask never replaces an existing deny; it only adds an ask where the base policy allowed or asked.
@@ -1923,16 +1933,16 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
 
   if (server === 'paperclip') {
     // Josh, 10 Dec 2026 (acting chat): Paperclip is the agent task ledger. Writes need no confirmation, WA Health and
-    // work-mail content is allowed, and the only content gate is the read-tier patient filter (UMRN/MRN with a name).
-    // Keyed on the server and the kind of action, not on one tool name, so renamed Paperclip tools behave the same.
+    // work-mail content is allowed, and the content gate is the dedicated `paperclip` PHI tier (any UMRN/MRN paired anywhere
+    // with a name-like signal). Keyed on the server and the kind of action, not on one tool name.
     const paperclipApiRead = innerArgs.method != null && String(innerArgs.method).trim().toUpperCase() === 'GET';
     const paperclipReadTarget = READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target);
     if (!paperclipApiRead && !paperclipReadTarget) {
-      const phiDeny = denyIfStoreSendPhi('Paperclip write', 'read');
+      const phiDeny = denyIfStoreSendPhi('Paperclip write', 'paperclip');
       if (phiDeny) return phiDeny;
-      // Secrets stay vital: minting or changing Paperclip keys, secrets or tokens still needs Josh.
-      if (/\/(?:api[-_]?)?(?:keys?|secrets?|tokens?)(?:\/|\?|$)/i.test(String(innerArgs.path ?? innerArgs.url ?? ''))) {
-        return askOrOpen('Paperclip key, secret or token change requires Josh\'s confirmation.');
+      // Keys, secrets, tokens, permissions, invites and board approvals stay vital: they still need Josh.
+      if (isSensitivePaperclipAction(target, innerArgs)) {
+        return askOrOpen('Paperclip key, secret, permission, or board-approval change requires Josh\'s confirmation.');
       }
     }
     return { decision: 'allow' };

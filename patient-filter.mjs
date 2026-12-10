@@ -252,8 +252,53 @@ function findProximitySpans(spansA, spansB, maxDist) {
   return matched;
 }
 
+const PAPERCLIP_ZERO_WIDTH_RE = /[\u200B-\u200F\u202A-\u202E\uFEFF]/g;
+const PAPERCLIP_LABELLED_MRN_RE =
+  /\b(?:UMRN|MRN|URN)\s*(?:no\.?|number|#)?\s*[:#-]?\s*(?:[A-Z][\s-]?)?(?:\d[\s-]?){4,9}\d\b/gi;
+const PAPERCLIP_HONORIFIC_NAME_RE =
+  /\b(?:Mr|Mrs|Ms|Miss|Mx|Dr|Prof|Master)\.?\s+[A-Za-z][a-z'’-]{1,24}(?:\s+[A-Za-z][a-z'’-]{1,24}){0,2}\b/gi;
+const PAPERCLIP_LOWERCASE_LABEL_NAME_RE =
+  /\b(?:patient(?:\s*name)?|pt|name|surname|given\s+name|client|re|fwd|from|dear|attn)\s*[:#-]+\s*[a-z\u00c0-\u024f][a-z\u00c0-\u024f'’-]{1,24}(?:\s+[a-z\u00c0-\u024f][a-z\u00c0-\u024f'’-]{1,24}){1,2}\b/gi;
+const PAPERCLIP_SURNAME_COMMA_RE =
+  /\b(?:[A-Z]{2,20}|[A-Z][a-z'’-]{1,20}),\s*[A-Za-z][a-z'’-]{1,20}\b/g;
+const PAPERCLIP_CAP_NAME_PAIR_RE =
+  /\b(?!(?:Ward\s+Flow|Caring\s+Contacts|Agent\s+Ops|Cloud\s+Paperclip|Paperclip\s+Cloud|Health\s+WA|Mental\s+Health|Royal\s+Perth|Fiona\s+Stanley|Sir\s+Charles|King\s+Edward|Perth\s+Children|Western\s+Australia|Discharge\s+Summary|Referral\s+Letter|Follow\s+Up|Next\s+Action|Claude\s+Code|Hermes\s+Cloud|Hermes\s+Local|Grok\s+Bot|Outlook\s+Drafts|Prompt\s+Vault)\b)[A-Z][a-z'’-]{1,24}\s+[A-Z][a-z'’-]{1,24}\b/g;
+
+function normalizeTier(tier) {
+  if (tier === 'read') return 'read';
+  if (tier === 'paperclip') return 'paperclip';
+  return 'store_send';
+}
+
+function normalizePaperclipVariants(text) {
+  const base = text.replace(/[_-]/g, ' ');
+  const stripped = base.replace(PAPERCLIP_ZERO_WIDTH_RE, '');
+  if (stripped === base) return [base];
+  return [stripped, base.replace(PAPERCLIP_ZERO_WIDTH_RE, ' ')];
+}
+
+function findPaperclipSignals(text, c) {
+  const umrnSpans = [];
+  const nameSpans = [];
+  for (const norm of normalizePaperclipVariants(text)) {
+    umrnSpans.push(
+      ...findSpans(c.umrnRe, norm),
+      ...(c.labelledUmrnRe ? findSpans(c.labelledUmrnRe, norm) : []),
+      ...findSpans(PAPERCLIP_LABELLED_MRN_RE, norm),
+    );
+    nameSpans.push(
+      ...findSpans(c.patientNameRe, norm),
+      ...findSpans(PAPERCLIP_HONORIFIC_NAME_RE, norm),
+      ...findSpans(PAPERCLIP_LOWERCASE_LABEL_NAME_RE, norm),
+      ...findSpans(PAPERCLIP_SURNAME_COMMA_RE, norm),
+      ...findSpans(PAPERCLIP_CAP_NAME_PAIR_RE, norm),
+    );
+  }
+  return { umrnSpans, nameSpans };
+}
+
 function evaluateText(text, tier, spec) {
-  const normalizedTier = tier === 'read' ? 'read' : 'store_send';
+  const normalizedTier = normalizeTier(tier);
   const resolvedSpec = isValidPatientSpec(spec) ? spec : loadPatientSpec();
   const c = compileSpec(resolvedSpec);
   const reasons = [];
@@ -270,7 +315,15 @@ function evaluateText(text, tier, spec) {
     };
   }
 
-  const runRead = normalizedTier === 'read' || c.inheritsReadTier;
+  if (normalizedTier === 'paperclip') {
+    const { umrnSpans, nameSpans } = findPaperclipSignals(text, c);
+    if (umrnSpans.length && nameSpans.length) {
+      reasons.push('paperclip_umrn_and_name');
+      spans.push(...umrnSpans, ...nameSpans);
+    }
+  }
+
+  const runRead = normalizedTier === 'read' || (normalizedTier === 'store_send' && c.inheritsReadTier);
   if (runRead) {
     const umrnSpans = [
       ...findSpans(c.umrnRe, text),
@@ -435,7 +488,7 @@ function* chunkProjection(parts) {
 }
 
 export function checkObjectPatientData(value, { tier = 'store_send', spec } = {}) {
-  const normalizedTier = tier === 'read' ? 'read' : 'store_send';
+  const normalizedTier = normalizeTier(tier);
   const resolvedSpec = isValidPatientSpec(spec) ? spec : loadPatientSpec();
   const c = compileSpec(resolvedSpec);
   const reasons = new Set();
@@ -448,9 +501,19 @@ export function checkObjectPatientData(value, { tier = 'store_send', spec } = {}
   const siblingGroups = [];
   collectStrings(value, leaves, siblingGroups, new Set(), 0);
 
+  let sawPaperclipUmrn = false;
+  let sawPaperclipName = false;
   for (const leaf of leaves) {
+    if (normalizedTier === 'paperclip') {
+      const sig = findPaperclipSignals(leaf, c);
+      if (sig.umrnSpans.length) sawPaperclipUmrn = true;
+      if (sig.nameSpans.length) sawPaperclipName = true;
+    }
     const res = evaluateText(leaf, normalizedTier, resolvedSpec);
     for (const r of res.reasons) reasons.add(r);
+  }
+  if (normalizedTier === 'paperclip' && sawPaperclipUmrn && sawPaperclipName) {
+    reasons.add('paperclip_umrn_and_name');
   }
   for (const group of siblingGroups) {
     for (const chunk of chunkProjection(group)) {

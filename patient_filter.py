@@ -335,8 +335,70 @@ def _find_proximity_spans(
     return matched
 
 
+_PAPERCLIP_ZERO_WIDTH_RE = re.compile(r'[\u200b-\u200f\u202a-\u202e\ufeff]')
+_PAPERCLIP_LABELLED_MRN_RE = re.compile(
+    r'\b(?:UMRN|MRN|URN)\s*(?:no\.?|number|#)?\s*[:#-]?\s*(?:[A-Z][\s-]?)?(?:\d[\s-]?){4,9}\d\b',
+    re.IGNORECASE,
+)
+_PAPERCLIP_HONORIFIC_NAME_RE = re.compile(
+    r"\b(?:Mr|Mrs|Ms|Miss|Mx|Dr|Prof|Master)\.?\s+[A-Za-z][a-z'’-]{1,24}(?:\s+[A-Za-z][a-z'’-]{1,24}){0,2}\b",
+    re.IGNORECASE,
+)
+_PAPERCLIP_LOWERCASE_LABEL_NAME_RE = re.compile(
+    r"\b(?:patient(?:\s*name)?|pt|name|surname|given\s+name|client|re|fwd|from|dear|attn)\s*[:#-]+\s*"
+    r"[a-z\u00c0-\u024f][a-z\u00c0-\u024f'’-]{1,24}"
+    r"(?:\s+[a-z\u00c0-\u024f][a-z\u00c0-\u024f'’-]{1,24}){1,2}\b",
+    re.IGNORECASE,
+)
+_PAPERCLIP_SURNAME_COMMA_RE = re.compile(
+    r"\b(?:[A-Z]{2,20}|[A-Z][a-z'’-]{1,20}),\s*[A-Za-z][a-z'’-]{1,20}\b",
+)
+_PAPERCLIP_CAP_NAME_PAIR_RE = re.compile(
+    r"\b(?!(?:Ward\s+Flow|Caring\s+Contacts|Agent\s+Ops|Cloud\s+Paperclip|Paperclip\s+Cloud|Health\s+WA|"
+    r"Mental\s+Health|Royal\s+Perth|Fiona\s+Stanley|Sir\s+Charles|King\s+Edward|Perth\s+Children|"
+    r"Western\s+Australia|Discharge\s+Summary|Referral\s+Letter|Follow\s+Up|Next\s+Action|"
+    r"Claude\s+Code|Hermes\s+Cloud|Hermes\s+Local|Grok\s+Bot|Outlook\s+Drafts|Prompt\s+Vault)\b)"
+    r"[A-Z][a-z'’-]{1,24}\s+[A-Z][a-z'’-]{1,24}\b",
+)
+
+
+def _normalize_tier(tier: str) -> str:
+    if tier == 'read':
+        return 'read'
+    if tier == 'paperclip':
+        return 'paperclip'
+    return 'store_send'
+
+
+def _normalize_paperclip_variants(text: str) -> list[str]:
+    base = text.replace('_', ' ').replace('-', ' ')
+    stripped = _PAPERCLIP_ZERO_WIDTH_RE.sub('', base)
+    if stripped == base:
+        return [base]
+    return [stripped, _PAPERCLIP_ZERO_WIDTH_RE.sub(' ', base)]
+
+
+def _find_paperclip_signals(text: str, c: dict[str, Any]) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    umrn_spans: list[tuple[int, int]] = []
+    name_spans: list[tuple[int, int]] = []
+    for norm in _normalize_paperclip_variants(text):
+        umrn_spans.extend(
+            _find_spans(c['umrn_re'], norm)
+            + _find_spans(c['labelled_umrn_re'], norm)
+            + _find_spans(_PAPERCLIP_LABELLED_MRN_RE, norm)
+        )
+        name_spans.extend(
+            _find_spans(c['patient_name_re'], norm)
+            + _find_spans(_PAPERCLIP_HONORIFIC_NAME_RE, norm)
+            + _find_spans(_PAPERCLIP_LOWERCASE_LABEL_NAME_RE, norm)
+            + _find_spans(_PAPERCLIP_SURNAME_COMMA_RE, norm)
+            + _find_spans(_PAPERCLIP_CAP_NAME_PAIR_RE, norm)
+        )
+    return umrn_spans, name_spans
+
+
 def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[str, Any]:
-    normalized_tier = 'read' if tier == 'read' else 'store_send'
+    normalized_tier = _normalize_tier(tier)
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
     c = _compile_spec(resolved_spec)
     reasons: list[str] = []
@@ -352,7 +414,14 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
             'degraded': bool(resolved_spec.get('degraded')),
         }
 
-    run_read = normalized_tier == 'read' or c['inherits_read_tier']
+    if normalized_tier == 'paperclip':
+        umrn_spans, name_spans = _find_paperclip_signals(text, c)
+        if umrn_spans and name_spans:
+            reasons.append('paperclip_umrn_and_name')
+            spans.extend(umrn_spans)
+            spans.extend(name_spans)
+
+    run_read = normalized_tier == 'read' or (normalized_tier == 'store_send' and c['inherits_read_tier'])
     if run_read:
         umrn_spans = _find_spans(c['umrn_re'], text) + _find_spans(c['labelled_umrn_re'], text)
         if umrn_spans:
@@ -522,7 +591,7 @@ def check_object_patient_data(
     tier: str = 'store_send',
     spec: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    normalized_tier = 'read' if tier == 'read' else 'store_send'
+    normalized_tier = _normalize_tier(tier)
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
     c = _compile_spec(resolved_spec)
     reasons: list[str] = []
@@ -539,8 +608,19 @@ def check_object_patient_data(
             if r not in reasons:
                 reasons.append(r)
 
+    saw_paperclip_umrn = False
+    saw_paperclip_name = False
     for leaf in leaves:
+        if normalized_tier == 'paperclip':
+            umrn_s, name_s = _find_paperclip_signals(leaf, c)
+            if umrn_s:
+                saw_paperclip_umrn = True
+            if name_s:
+                saw_paperclip_name = True
         _add(_evaluate_text(leaf, normalized_tier, resolved_spec))
+    if normalized_tier == 'paperclip' and saw_paperclip_umrn and saw_paperclip_name:
+        if 'paperclip_umrn_and_name' not in reasons:
+            reasons.append('paperclip_umrn_and_name')
     for group in sibling_groups:
         for chunk in _chunk_projection(group):
             _add(_evaluate_text(chunk, normalized_tier, resolved_spec))

@@ -133,6 +133,33 @@ def main() -> int:
         'mcp_paperclip_write_blocks_phi',
         sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', {'method': 'POST', 'body': 'Patient: Jane Citizen, UMRN A1234567'})['decision'] == 'deny',
     )
+    for label, payload in [
+        ('paren_umrn', {'method': 'POST', 'body': 'Jane Citizen (UMRN A1234567)'}),
+        ('re_mrs', {'method': 'POST', 'body': 'Re Mrs Jane Citizen A1234567'}),
+        ('filename', {'method': 'POST', 'body': 'Citizen_Jane_A1234567.pdf'}),
+        ('hyphen_filename', {'method': 'POST', 'body': 'Citizen-Jane-A1234567.pdf'}),
+        ('fwd_lowercase', {'method': 'POST', 'body': 'Fwd: jane citizen umrn a1234567'}),
+        ('from_header_lowercase', {'method': 'POST', 'body': 'From: jane citizen <test@example.com>\nUMRN: a1234567'}),
+        ('long_text', {'method': 'POST', 'body': ('x' * 260) + ' Jane Citizen A1234567'}),
+        ('zero_width', {'method': 'POST', 'body': 'Jane\u200BCitizen A1234567'}),
+        ('cross_field', {'method': 'POST', 'title': 'Jane Citizen', 'body': 'A1234567'}),
+    ]:
+        check(
+            f'mcp_paperclip_write_blocks_{label}',
+            sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', payload)['decision'] == 'deny',
+        )
+    check(
+        'mcp_paperclip_write_allows_standalone_umrn',
+        sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', {'method': 'POST', 'body': 'Review UMRN A1234567'})['decision'] == 'allow',
+    )
+    check(
+        'mcp_paperclip_write_asks_approval_decision',
+        sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapprovaldecision', 'mcp__paperclip__paperclipapprovaldecision', {'id': '1', 'decision': 'approve'})['decision'] == 'ask',
+    )
+    check(
+        'mcp_paperclip_write_asks_board_api_keys',
+        sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', {'method': 'POST', 'path': '/api/board-api-keys'})['decision'] == 'ask',
+    )
     # Josh, 10 Dec 2026: Paperclip takes WA Health content; only UMRN/MRN with a name is refused, and writes never ask.
     check(
         'mcp_paperclip_write_allows_non_umrn_name_content',
