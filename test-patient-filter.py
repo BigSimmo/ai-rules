@@ -38,6 +38,14 @@ def main() -> int:
     fb = pf.load_patient_spec(ROOT / 'nonexistent-sensitive-patterns.json')
     fb_res = pf.check_patient_data('Patient: Jane Citizen | UMRN: A1234567', tier='read', spec=fb)
     check('fail_closed_fallback', fb.get('degraded') is True and fb_res['blocked'] is True and fb_res['degraded'] is True)
+    for idx, sample in enumerate((
+        'UMRN: E123 4567',
+        'MRN: 12-34-5678',
+        'Patient Name: Smith clozapine chart',
+        'DOB: 14/05/1982 clozapine inpatient ward',
+    )):
+        s_res = pf.check_patient_data(sample, tier='store_send', spec=fb)
+        check(f'fail_closed_fallback_hardened_{idx}', s_res['blocked'] is True, f'{sample!r}: {s_res}')
 
     py_verdicts: dict[str, dict] = {}
     for tier_key, tier_name in (('read_tier', 'read'), ('store_send_tier', 'store_send')):
@@ -113,7 +121,16 @@ def main() -> int:
     )
     check(
         'mcp_paperclip_write_blocks_phi',
-        sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', {'method': 'POST', 'body': 'DVA file number: WX123456A'})['decision'] == 'deny',
+        sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', {'method': 'POST', 'body': 'Patient: Jane Citizen, UMRN A1234567'})['decision'] == 'deny',
+    )
+    # Josh, 10 Dec 2026: Paperclip takes WA Health content; only UMRN/MRN with a name is refused, and writes never ask.
+    check(
+        'mcp_paperclip_write_allows_non_umrn_name_content',
+        sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', {'method': 'POST', 'body': 'Re: Jane Smith admitted on clozapine; DVA file number: WX123456A'})['decision'] == 'allow',
+    )
+    check(
+        'mcp_paperclip_renamed_write_tool_allowed_without_ask',
+        sm_hook._classify_non_sm_mcp('paperclip', 'paperclip_create_task', 'mcp__paperclip__paperclip_create_task', {'title': 'WA Health roster follow-up'})['decision'] == 'allow',
     )
     check(
         'mcp_crosswalk_write_blocks_phi',

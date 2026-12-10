@@ -111,7 +111,7 @@ try {
   const hermesApproveCases = [
     ['shell write to guard file', { tool_name: 'terminal', args: { command: 'echo hi > C:\\Users\\joshs\\ai-rules\\protect-ward-flow.mjs' } }, 'shared-guard:guard-file', true],
     ['supermemory delete', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } }, 'shared-guard:memory:supermemory:delete_document', true],
-    ['paperclip POST', { tool_name: 'mcp__paperclip__paperclipApiRequest', tool_input: { method: 'POST', path: '/api/issues/1/checkout' } }, 'shared-guard:mcp:paperclip:paperclipapirequest', false],
+    ['paperclip key change', { tool_name: 'mcp__paperclip__paperclipApiRequest', tool_input: { method: 'POST', path: '/api/keys' } }, 'shared-guard:mcp:paperclip:paperclipapirequest', true],
     ['railway redeploy', { tool_name: 'mcp__railway__redeploy', tool_input: { serviceId: 'svc-1' } }, 'shared-guard:mcp:railway:redeploy', true],
     ['1password MCP', { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } }, 'shared-guard:browser-or-1password', true],
     ['WARD_ALLOW_PUSH merge', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash' } }, 'shared-guard:ward-boundary', true],
@@ -844,7 +844,7 @@ try {
     // where non-vital asks would otherwise open+alert.
     const paperclipPhiPayload = {
       tool_name: 'mcp__paperclip__paperclipApiRequest',
-      tool_input: { method: 'POST', path: '/api/issues', body: { title: 'Follow up UMRN: A1234567' } },
+      tool_input: { method: 'POST', path: '/api/issues', body: { title: 'Follow up Patient: Jane Citizen, UMRN: A1234567' } },
     };
     r = run('hermes', paperclipPhiPayload, hermesHeadlessEnv);
     assert.equal(r.status, 2, `hermes headless Paperclip POST with UMRN must exit 2, got ${r.status}: ${r.stdout} ${r.stderr}`);
@@ -860,7 +860,7 @@ try {
 
     r = run('hermes', {
       tool_name: 'mcp__paperclip__paperclipApiRequest',
-      tool_input: { method: 'POST', title: 'Follow up UMRN: A1234567' },
+      tool_input: { method: 'POST', title: 'Follow up Patient: Jane Citizen, UMRN: A1234567' },
     }, hermesHeadlessEnv);
     assert.equal(r.status, 2, `hermes headless flat Paperclip POST with UMRN must exit 2: ${r.stdout}`);
     assert.equal(JSON.parse(r.stdout).action, 'block', `hermes headless flat Paperclip POST with UMRN must block: ${r.stdout}`);
@@ -927,6 +927,103 @@ try {
     r = run('antigravity', { tool_name: 'godmode', tool_input: {} });
     assert.equal(r.status, 2, 'antigravity adapter must deny godmode tool without lock');
     assert.equal(JSON.parse(r.stdout).decision, 'deny');
+
+    // Lane-2 Drive/OneDrive write guard across all 6 adapter dialects
+    const driveGuardBlocks = [
+      ['antigravity', { toolCall: { name: 'write_to_file', args: { TargetFile: 'C:\\Users\\joshs\\OneDrive\\bad.md', CodeContent: 'x' } } }, 2, o => o.decision === 'deny'],
+      ['antigravity', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'Windows-MCP', ToolName: 'PowerShell', Arguments: { command: 'Set-Content C:\\Users\\joshs\\OneDrive\\x.txt hi' } } } }, 2, o => o.decision === 'deny'],
+      ['antigravity', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'composio', ToolName: 'COMPOSIO_MULTI_EXECUTE_TOOL', Arguments: { tools: [{ tool_slug: 'ONE_DRIVE_UPLOAD_FILE', arguments: {} }] } } } }, 2, o => o.decision === 'deny'],
+      ['antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'gdocs create --title "bad"' } }, 2, o => o.decision === 'deny'],
+      ['hermes', { tool_name: 'write_file', args: { path: 'C:\\Users\\joshs\\OneDrive\\bad.md', content: 'x' } }, 2, o => o.action === 'block'],
+      ['hermes', { tool_name: 'terminal', args: { command: 'AGY_ACCOUNT=examinedlearning@gmail.com gdrive upload notes.txt --parent 123' } }, 2, o => o.action === 'block'],
+      ['hermes', { tool_name: 'terminal', args: { command: 'echo hi > leak.txt' }, cwd: '/home/josh/OneDrive' }, 2, o => o.action === 'block'],
+      ['grok', { hook_event_name: 'PreToolUse', toolName: 'write', toolInput: { path: 'C:\\Users\\joshs\\OneDrive - Personal\\bad.md' } }, 2, o => o.decision === 'deny'],
+      ['grok', { hook_event_name: 'PreToolUse', toolName: 'run_terminal_command', toolInput: { command: 'gsheets append 123 A1' } }, 2, o => o.decision === 'deny'],
+      ['gemini', { hook_event_name: 'BeforeTool', tool_name: 'mcp_composio_ONE_DRIVE_DELETE_ITEM', tool_input: { item_id: '1' } }, 2, o => o.decision === 'deny'],
+      ['gemini', { hook_event_name: 'BeforeTool', tool_name: 'run_shell_command', tool_input: { command: 'gslides replace 123 --text hi' } }, 2, o => o.decision === 'deny'],
+      ['copilot', { toolName: 'edit_file', toolArgs: { path: 'C:\\Users\\joshs\\OneDrive\\bad.md' } }, 0, o => o.permissionDecision === 'deny'],
+      ['copilot', { toolName: 'Bash', toolArgs: { command: 'echo hi > "C:\\Users\\joshs\\OneDrive\\bad.txt"' } }, 0, o => o.permissionDecision === 'deny'],
+      ['openclaw', { tool_name: 'mcp__composio__COMPOSIO_EXECUTE_TOOL', tool_input: { tool_slug: 'ONEDRIVE_CREATE_FOLDER', name: 'x' } }, 2, o => o.action === 'block'],
+    ];
+    for (const [host, payload, wantStatus, checkOut] of driveGuardBlocks) {
+      r = run(host, payload, { AGY_ACCOUNT: '' });
+      assert.equal(r.status, wantStatus, `${host} drive-write-guard block status mismatch: ${r.stdout} ${r.stderr}`);
+      const parsed = JSON.parse(r.stdout);
+      assert.ok(checkOut(parsed), `${host} drive-write-guard block output mismatch: ${r.stdout}`);
+    }
+
+    const driveGuardAllows = [
+      ['antigravity', { toolCall: { name: 'write_to_file', args: { TargetFile: 'G:\\My Drive\\AI-Agent-Storage\\Agent-Artifacts\\ok.md', CodeContent: 'x' } } }, ''],
+      ['antigravity', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'composio', ToolName: 'COMPOSIO_MULTI_EXECUTE_TOOL', Arguments: { tools: [{ tool_slug: 'ONE_DRIVE_LIST_ITEMS', arguments: {} }] } } } }, ''],
+      ['antigravity', { toolCall: { name: 'call_mcp_tool', args: { ServerName: 'Windows-MCP', ToolName: 'PowerShell', Arguments: { command: 'Get-ChildItem C:\\Users\\joshs\\OneDrive' } } } }, ''],
+      ['antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'Get-ChildItem "C:\\Users\\joshs\\OneDrive"' } }, ''],
+      ['antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'AGY_ACCOUNT=examinedlearning@gmail.com gdrive upload model.gguf --parent 1NkQRZMaNstGn7fkrolecpqp0IGy9kqLf' } }, ''],
+      ['hermes', { tool_name: 'terminal', args: { command: 'gws-stoicable gsheets append 123 A1' } }, ''],
+      ['grok', { hook_event_name: 'PreToolUse', toolName: 'run_terminal_command', toolInput: { command: 'AGY_ACCOUNT=account-2 gsheets update 123 A1' } }, ''],
+      ['gemini', { hook_event_name: 'BeforeTool', tool_name: 'run_shell_command', tool_input: { command: 'gdocs readonly get 123' } }, '{"decision":"allow"}'],
+      ['copilot', { toolName: 'Bash', toolArgs: { command: 'gdocs create --title "x" -DryRun' } }, ''],
+    ];
+    for (const [host, payload, wantOut] of driveGuardAllows) {
+      r = run(host, payload, { AGY_ACCOUNT: '' });
+      assert.equal(r.status, 0, `${host} drive-write-guard allow status mismatch: ${r.stdout} ${r.stderr}`);
+      assert.equal(r.stdout.trim(), wantOut, `${host} drive-write-guard allow output mismatch`);
+    }
+    r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'gdocs create --title safe' } }, { AGY_ACCOUNT: 'josh@stoicable.com' });
+    assert.equal(r.status, 0, `inherited AGY_ACCOUNT=josh@stoicable.com must allow gdocs: ${r.stdout} ${r.stderr}`);
+  }
+
+  // #60 Tier-1 batch approval metadata forwarded through buildHardstopsRequest()
+  {
+    const batchReceipt = {
+      batch_id: 'adapter-batch-test',
+      tier: 'non_vital_batch',
+      approval_surface: 'antigravity_chat',
+      expires_at: '2099-01-01T00:00:00Z',
+      approved_items: ['#26'],
+      excluded_items: ['#12'],
+      allowed_targets: ['D:/Repos/Ward-Flow/src/note.ts'],
+    };
+    r = run('antigravity', {
+      tool_name: 'write_to_file',
+      tool_input: { TargetFile: 'D:/Repos/Ward-Flow/src/other.ts', CodeContent: 'x' },
+      tier: 'non_vital_batch',
+      itemId: '#26',
+      targetPath: 'D:/Repos/Ward-Flow/src/other.ts',
+      batchApproval: batchReceipt,
+    });
+    assert.equal(r.status, 2, `adapter must deny unapproved batch targetPath: ${r.stdout}`);
+    assert.match(r.stdout, /TIER1_BATCH_RECEIPT_INVALID|TARGET_NOT_IN_ALLOWED_TARGETS/);
+
+    r = run('antigravity', {
+      tool_name: 'write_to_file',
+      tool_input: { TargetFile: 'D:/Repos/Ward-Flow/src/other.ts', CodeContent: 'x' },
+      tier: 'non_vital_batch',
+      batchItemId: '#26',
+      batchApproval: batchReceipt,
+    });
+    assert.equal(r.status, 2, `adapter must derive targetPath from TargetFile and deny unapproved target: ${r.stdout}`);
+    assert.match(r.stdout, /TARGET_NOT_IN_ALLOWED_TARGETS/);
+
+    r = run('antigravity', {
+      tool_name: 'run_command',
+      tool_input: { CommandLine: 'printf changed > /tmp/not-approved.txt' },
+      tier: 'non_vital_batch',
+      itemId: '#26',
+      batchApproval: batchReceipt,
+    });
+    assert.equal(r.status, 2, `adapter must deny batch command with missing targetPath: ${r.stdout}`);
+    assert.match(r.stdout, /TARGET_NOT_IN_ALLOWED_TARGETS:missing/);
+
+    r = run('antigravity', {
+      tool_name: 'write_to_file',
+      tool_input: { TargetFile: 'D:/Repos/Ward-Flow/src/note.ts', CodeContent: 'x' },
+      tier: 'non_vital_batch',
+      itemId: '#26',
+      targetPath: 'D:/Repos/Ward-Flow/src/note.ts',
+      batchApproval: batchReceipt,
+    });
+    assert.equal(r.status, 0, `adapter must allow approved batch targetPath: ${r.stdout} ${r.stderr}`);
+    assert.equal(r.stdout.trim(), '');
   }
 
   const log = readFileSync(logPath, 'utf8');

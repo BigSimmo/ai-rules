@@ -57,8 +57,8 @@ def main():
         ("colab-mcp WA deny", mcp("colab-mcp", "open_colab_browser_connection", {"url": "https://health.wa.gov.au"}), "deny"),
         ("colab-mcp token deny", mcp("colab-mcp", "open_colab_browser_connection", {"url": f"https://example.com/?k={fake_tok}"}), "deny"),
         ("src sm read-only SOP URL allow", mcp("supermemory", "search_memory", {"query": "https://health.wa.gov.au/sop UMRN workflow"}), "allow"),
-        ("src sm read-only UMRN digits allow", mcp("supermemory", "search_memory", {"query": "UMRN: 1234567"}), "allow"),
-        ("src sm read-only get_document name+clinical allow", mcp("supermemory", "get_document", {"query": "Patient: Jane Citizen schizophrenia"}), "allow"),
+        ("src sm read-only UMRN digits deny", mcp("supermemory", "search_memory", {"query": "UMRN: 1234567"}), "deny"),
+        ("src sm read-only get_document name+clinical deny", mcp("supermemory", "get_document", {"query": "Patient: Jane Citizen schizophrenia"}), "deny"),
         ("src sm read-only S1a UMRN+name deny", mcp("supermemory", "search_memory", {"query": "Patient: Jane Citizen UMRN G1234567"}), "deny"),
         ("src sm read-only secret deny", mcp("supermemory", "search_memory", {"query": fake_tok}), "deny"),
         ("src sm read-only private session deny", {"conversationId": "test-priv", "temporary": True, "toolCall": {"name": "call_mcp_tool", "args": {"ServerName": "supermemory", "ToolName": "search_memory", "Arguments": {"query": "hello"}}}}, "deny"),
@@ -82,7 +82,7 @@ def main():
     # #10: Gemini CLI BeforeTool compatibility (never emit 'ask'; deny->exit 2, allow->exit 0).
     import os
     gemini_allow, rc_allow = run_hook(
-        {"hook_event_name": "BeforeTool", "session_id": "gem-1", "tool_name": "mcp__supermemory__search_memory", "tool_input": {"query": "UMRN: 1234567"}},
+        {"hook_event_name": "BeforeTool", "session_id": "gem-1", "tool_name": "mcp__supermemory__search_memory", "tool_input": {"query": "Perth weather"}},
         hook_path=SRC_HOOK,
         event="BeforeTool",
     )

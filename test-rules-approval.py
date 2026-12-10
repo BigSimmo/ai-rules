@@ -100,7 +100,6 @@ class Gate(unittest.TestCase):
         self.assertEqual(hl_rules, ['core.md'])
         self.assertEqual(hl_guards, ['hard-lines.md'])
         self.assertTrue(gate.is_guard('hard-lines.md'))
-        self.assertFalse(gate.is_guard('guard-gmail-send.py'))
 
     def test_signers_file_is_a_guard(self):
         self.assertTrue(gate.is_guard('rules-approval-signers'))

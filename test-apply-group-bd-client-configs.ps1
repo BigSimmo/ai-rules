@@ -109,9 +109,9 @@ enabled = false
         ([IO.File]::ReadAllText((Join-Path $fakeHome '.claude\settings.json')) -eq $beforeClaude) -and
         ([IO.File]::ReadAllText($guardsPath) -eq $beforeGuards)
     ) 'unexpected mutation in dry-run'
-    Assert-Check 'dry-run plans all 6 targets' (@($dryJson.items | Where-Object { $_.status -like 'would-update*' }).Count -eq 6) ($dryOut | Out-String)
+    Assert-Check 'dry-run plans all 4 targets' (@($dryJson.items | Where-Object { $_.status -like 'would-update*' }).Count -eq 4) ($dryOut | Out-String)
 
-    # 2. -Apply without -PostMergeGuards updates the 5 client configs and defers guards.json
+    # 2. -Apply without -PostMergeGuards updates the 3 client configs and defers guards.json
     $applyOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Apply -HomeDir $fakeHome -RepoRoot $fakeRepo -GuardsJsonPath $guardsPath -Json 2>&1
     $applyRc = $LASTEXITCODE
     $applyJson = ($applyOut | Out-String) | ConvertFrom-Json
@@ -151,7 +151,7 @@ enabled = false
 
     $idempOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -HomeDir $fakeHome -RepoRoot $fakeRepo -GuardsJsonPath $guardsPath -Json 2>&1
     $idempJson = ($idempOut | Out-String) | ConvertFrom-Json
-    Assert-Check 're-run dry-run is 100% already-aligned' (@($idempJson.items | Where-Object { $_.status -eq 'already-aligned' }).Count -eq 6) ($idempOut | Out-String)
+    Assert-Check 're-run dry-run is 100% already-aligned' (@($idempJson.items | Where-Object { $_.status -eq 'already-aligned' }).Count -eq 4) ($idempOut | Out-String)
 
     [pscustomobject]@{
         Passed      = $passed

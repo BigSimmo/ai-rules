@@ -7,12 +7,10 @@
     editing directly:
       1. .claude/settings.json: remove blanket Notion calendar create/update from permissions.ask
          (run-ward-shell-hook.mjs -> shared-guard-adapter.mjs prompts only when attendees exist).
-      2. .gemini/config/hooks.json: deduplicate Supermemory PreToolUse (narrow shared-safety-guard
-         prefixed MCP matcher with (?!.*supermemory) while keeping call_mcp_tool and file/shell).
-      3. .grok/hooks/supermemory.json: deduplicate Supermemory PreToolUse (narrow shared-guard-adapter
-         grok MCP matcher with (?!.*supermemory)).
+      (Supermemory matcher dedup via (?!.*supermemory) intentionally NOT applied: the shared
+      safety guard must keep seeing Supermemory tools.)
       4. .gemini/settings.json: replace retired Josh.Supermemory.CuratedSaveOnly.v1 cred target with
-         HermesSecrets/SUPERMEMORY_API_KEY, deduplicate BeforeTool matcher, and pass BeforeTool.
+         HermesSecrets/SUPERMEMORY_API_KEY, and pass BeforeTool.
       5. .codex/config.toml: align superpowers plugin parity (#20: enabled = false across Claude,
          Antigravity, and Codex).
       6. guards.json (post-PR-merge): add hard-lines.md and remove core.md + global-rules.md once
@@ -93,44 +91,6 @@ if (Test-Path -LiteralPath $claudePath -PathType Leaf) {
     Add-Result $claudePath 'missing' 'File not found'
 }
 
-# 2. .gemini/config/hooks.json — Supermemory PreToolUse dedup
-$agyHooksPath = Join-Path $HomeDir '.gemini\config\hooks.json'
-if (Test-Path -LiteralPath $agyHooksPath -PathType Leaf) {
-    $raw = [IO.File]::ReadAllText($agyHooksPath, [Text.Encoding]::UTF8)
-    $oldMatcher = '(?i)^(?:run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|mcp_.*|mcp__.*|call_mcp_tool)$'
-    $newMatcher = '(?i)^(?:run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|(?!.*supermemory)(?:mcp_.*|mcp__.*)|call_mcp_tool)$'
-    if ($raw.Contains($oldMatcher)) {
-        $updated = $raw.Replace($oldMatcher, $newMatcher)
-        Write-WithBackup -Path $agyHooksPath -NewContent $updated -Label 'gemini-config-hooks.json'
-        Add-Result $agyHooksPath ($(if ($isApply) { 'updated' } else { 'would-update' })) 'Deduplicated Supermemory PreToolUse in shared-safety-guard matcher'
-    } elseif ($raw.Contains($newMatcher)) {
-        Add-Result $agyHooksPath 'already-aligned' 'Supermemory PreToolUse matcher already deduplicated'
-    } else {
-        Add-Result $agyHooksPath 'skipped-unrecognized' 'Expected shared-safety-guard matcher not found'
-    }
-} else {
-    Add-Result $agyHooksPath 'missing' 'File not found'
-}
-
-# 3. .grok/hooks/supermemory.json — Supermemory PreToolUse dedup
-$grokHooksPath = Join-Path $HomeDir '.grok\hooks\supermemory.json'
-if (Test-Path -LiteralPath $grokHooksPath -PathType Leaf) {
-    $raw = [IO.File]::ReadAllText($grokHooksPath, [Text.Encoding]::UTF8)
-    $oldGrokMatcher = 'run_terminal_command|Bash|PowerShell|write|write_file|edit_file|replace|search_replace|hashline_edit|Edit|Write|MultiEdit|NotebookEdit|mcp__.*|mcp_.*|.*__.*'
-    $newGrokMatcher = 'run_terminal_command|Bash|PowerShell|write|write_file|edit_file|replace|search_replace|hashline_edit|Edit|Write|MultiEdit|NotebookEdit|(?!.*supermemory)(?:mcp__.*|mcp_.*|.*__.*)'
-    if ($raw.Contains($oldGrokMatcher)) {
-        $updated = $raw.Replace($oldGrokMatcher, $newGrokMatcher)
-        Write-WithBackup -Path $grokHooksPath -NewContent $updated -Label 'grok-supermemory.json'
-        Add-Result $grokHooksPath ($(if ($isApply) { 'updated' } else { 'would-update' })) 'Deduplicated Supermemory PreToolUse in Grok shared-guard-adapter matcher'
-    } elseif ($raw.Contains($newGrokMatcher)) {
-        Add-Result $grokHooksPath 'already-aligned' 'Grok Supermemory PreToolUse matcher already deduplicated'
-    } else {
-        Add-Result $grokHooksPath 'skipped-unrecognized' 'Expected Grok shared-guard-adapter matcher not found'
-    }
-} else {
-    Add-Result $grokHooksPath 'missing' 'File not found'
-}
-
 # 4. .gemini/settings.json — replace retired CuratedSaveOnly cred target + Gemini BeforeTool dedup
 $geminiSettingsPath = Join-Path $HomeDir '.gemini\settings.json'
 if (Test-Path -LiteralPath $geminiSettingsPath -PathType Leaf) {
@@ -160,10 +120,6 @@ if (Test-Path -LiteralPath $geminiSettingsPath -PathType Leaf) {
 
     if ($obj.hooks -and $obj.hooks.BeforeTool) {
         foreach ($entry in @($obj.hooks.BeforeTool)) {
-            if ($entry.matcher -eq '^(?:run_shell_command|ShellTool|Bash|PowerShell|write_file|edit_file|replace|mcp_.*|mcp__.*)$') {
-                $entry.matcher = '^(?:run_shell_command|ShellTool|Bash|PowerShell|write_file|edit_file|replace|(?!.*supermemory)(?:mcp_.*|mcp__.*))$'
-                $changedReasons.Add('deduplicated BeforeTool shared-safety-guard matcher')
-            }
             foreach ($hk in @($entry.hooks)) {
                 if ($hk.name -eq 'supermemory-mcp-privacy-guard' -and ($hk.command -match 'supermemory_hook\.py"\s+PreToolUse\b')) {
                     $hk.command = ($hk.command -replace 'supermemory_hook\.py"\s+PreToolUse\b', 'supermemory_hook.py" BeforeTool')
