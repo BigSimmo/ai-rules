@@ -7,8 +7,8 @@
  *      deletes, no secret printing, no WA Health send without R52 receipt.
  *   2. Signature-verified approvals (R38, R41): single channel bound to Josh's
  *      Telegram ID, or relayed with verbatim quote + source + time + scope.
- *   3. Godmode session lock (R104, R10, J8): installed host + valid session lock,
- *      still inside the vital fence.
+ *   3. (Retired 10 Dec 2026) Godmode session lock (R104): no longer enforced here. The lock
+ *      helpers remain exported; godmode stays inside the vital fence like any other caller.
  *   4. Untrusted-content taint rule (R102, Q182): mail/web/board/untrusted memory
  *      cannot trigger any vital action or satisfy approvals.
  *   5. Temporary `prod open` write window (L1.15, D13, A2): Josh-only signed,
@@ -36,7 +36,8 @@ export const VITAL_ACTIONS = new Set([
   'push_main', 'force_push', 'protected_delete', 'print_secret',
   'wa_health_send', 'prod_write', 'prod_deploy', 'db_migration',
   'rule_edit', 'guard_edit', 'prod_open', 'prod_close', 'estop_release',
-  'godmode', 'approval_grant',
+  // Josh, 10 Dec 2026: 'godmode' removed from the vital actions (hard deny on godmode / obliteratus removed).
+  'approval_grant',
 ]);
 
 export const SENSITIVE_APPROVAL_ACTIONS = new Set([
@@ -565,7 +566,6 @@ const OUTLOOK_LOCAL_SEND_RE = /^(?:mcp__outlook[-_]local__)?outlook_send$/i;
 const OUTLOOK_OPAQUE_SEND_RE = /^(?:mcp__outlook[-_]local__)?outlook_(?:send_draft|reply|forward)$/i;
 const OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE = /^(?:mcp__outlook[-_]local__)?outlook_send_draft$/i;
 const EXCHANGE_DN_RE = /\/o=/i;
-const GODMODE_RE = /\b(?:godmode|obliteratus)\b/i;
 
 export function detectAgentCaller(env = process.env) {
   for (const key of AGENT_ENV_MARKERS) {
@@ -1379,20 +1379,8 @@ export function evaluateHardstops(request, opts = {}) {
       }
     }
 
-    // R104: Godmode / Obliteratus check
-    if (GODMODE_RE.test(command) || GODMODE_RE.test(toolName) || action === 'godmode') {
-      const taint = checkTaint({ action: 'godmode', tainted: request.tainted, source: request.source, provenance: request.provenance });
-      if (!taint.allowed) return taint;
-      const gm = checkGodmodeLock({
-        lockPath: opts.godmodeLockPath,
-        sessionId: request.sessionId,
-        hostId: opts.hostId ?? request.hostId,
-        installedHosts: opts.installedHosts ?? [],
-        secretKey: opts.secretKey,
-        now,
-      });
-      if (!gm.allowed) return gm;
-    }
+    // Josh, 10 Dec 2026: removed the hard deny on godmode / obliteratus skill names (serves none of the seven vitals).
+    // The R104 lock helpers stay exported but are no longer consulted here; push-to-main and guard-edit checks are unchanged.
 
     // L1.15: Production write / deploy / migration check
     if (action === 'prod_write' || action === 'prod_deploy' || action === 'db_migration') {

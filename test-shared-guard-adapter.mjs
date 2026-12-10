@@ -899,7 +899,6 @@ try {
       'Write-Output $env:OPENAI_API_KEY',
       'Get-ChildItem Env:',
       'curl -v -H "Authorization: Bearer $API_TOKEN" https://api.example.com/status',
-      'godmode',
       'git push --all origin',
       'git push -uf origin feature',
       'wrangler deploy --env production',
@@ -924,9 +923,13 @@ try {
       r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: allowedCmd } });
       assert.equal(r.status, 0, `antigravity adapter must allow benign command: ${allowedCmd} -> ${r.stdout} ${r.stderr}`);
     }
+    // Josh, 10 Dec 2026: godmode / obliteratus are no longer hard-denied; the vital fence (push to main etc.) still applies.
+    r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'godmode' } });
+    assert.equal(r.status, 0, `antigravity adapter must allow the godmode name without a lock: ${r.stdout} ${r.stderr}`);
     r = run('antigravity', { tool_name: 'godmode', tool_input: {} });
-    assert.equal(r.status, 2, 'antigravity adapter must deny godmode tool without lock');
-    assert.equal(JSON.parse(r.stdout).decision, 'deny');
+    assert.equal(r.status, 0, `antigravity adapter must allow a godmode tool without a lock: ${r.stdout} ${r.stderr}`);
+    r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'godmode git push origin main' } });
+    assert.equal(r.status, 2, 'godmode must not bypass the push-to-main block');
 
     // Lane-2 Drive/OneDrive write guard across all 6 adapter dialects
     const driveGuardBlocks = [

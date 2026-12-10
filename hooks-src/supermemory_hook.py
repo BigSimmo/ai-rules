@@ -2029,6 +2029,51 @@ def _composio_send_intent(target: str, inner_args: dict, args_json: str) -> bool
     )
 
 
+# Josh, 10 Dec 2026: Composio calls that are clearly read-only (GET method, or a read-style verb slug) no longer ask.
+_COMPOSIO_READ_VERBS = frozenset({
+    'GET', 'LIST', 'FETCH', 'SEARCH', 'READ', 'FIND', 'RETRIEVE', 'QUERY', 'LOOKUP', 'DESCRIBE', 'CHECK', 'VIEW', 'COUNT',
+})
+_COMPOSIO_WRITE_TOKEN_RE = re.compile(
+    r'(?:^|_)(?:CREATE|SEND|REPLY|FORWARD|DELETE|REMOVE|UPDATE|EDIT|PATCH|POST|PUT|WRITE|INSERT|UPLOAD|MOVE|TRASH|'
+    r'ARCHIVE|DRAFT|PAY|CHARGE|PURCHASE|DEPLOY|PUBLISH|CANCEL|RUN|EXECUTE|SET|ADD|MODIFY|RESET|REVOKE|GRANT|INVITE|SHARE)(?:_|$)',
+    re.I,
+)
+# Secret-bearing names never count as a plain read: a tool that returns a token, key or password keeps asking.
+_SECRET_BEARING_TARGET_RE = re.compile(
+    r'(?:secret|credential|password|passwd|api[-_]?key|private[-_]?key|(?:^|[-_])tokens?(?:$|[-_]))', re.I,
+)
+_DESTRUCTIVE_COSTLY_TARGET_RE = re.compile(
+    r'(?:delete|remove|destroy|drop|purge|reset|revoke|cancel|deploy|publish|pay|purchase|billing|charge|transfer|send'
+    # Secrets stay vital, so tools that touch credentials keep asking too.
+    r'|secret|credential|password|passwd|token|api[-_]?key|private[-_]?key)', re.I,
+)
+
+
+def _composio_slug_is_read(slug: str) -> bool:
+    parts = [p for p in re.split(r'[^A-Za-z0-9]+', slug.strip()) if p]
+    if len(parts) < 2 or _COMPOSIO_WRITE_TOKEN_RE.search('_'.join(parts[1:])):
+        return False
+    if _SECRET_BEARING_TARGET_RE.search('_'.join(parts[1:])):
+        return False
+    return parts[1].upper() in _COMPOSIO_READ_VERBS
+
+
+def _composio_call_is_read_only(target: str, inner_args: dict) -> bool:
+    if target in ('composio_remote_bash_tool', 'composio_remote_workbench'):
+        return False
+    if target == 'composio_proxy_execute':
+        return str(inner_args.get('method') or '').strip().upper() == 'GET'
+    slugs: list[str] = []
+    if isinstance(inner_args.get('tool_slug'), str):
+        slugs.append(inner_args['tool_slug'])
+    if isinstance(inner_args.get('tools'), list):
+        for item in inner_args['tools']:
+            if not isinstance(item, dict) or not isinstance(item.get('tool_slug'), str):
+                return False
+            slugs.append(item['tool_slug'])
+    return bool(slugs) and all(_composio_slug_is_read(sl) for sl in slugs)
+
+
 _GCLOUD_SHELL_META_RE = re.compile(r'[;|&><`\r\n$]|\$\(')
 _GCLOUD_SAFE_FILTER_CMP_RE = re.compile(r'^(?:--filter=)?[A-Za-z0-9_.\-:"\']+(?:>=|<=|!=|=|<|>)[A-Za-z0-9_.\-:"\'*]+$')
 _GCLOUD_BLOCKED_TOKENS = frozenset({
@@ -2382,6 +2427,9 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
                 'decision': 'deny',
                 'reason': "WA Health hard line: nothing is ever sent to WA Health or from Josh's WA Health mailbox.",
             }
+        # Josh, 10 Dec 2026: clearly read-only Composio calls (GET method or read-style verb slugs) are allowed.
+        if _composio_call_is_read_only(target, inner_args):
+            return {'decision': 'allow'}
         return {'decision': 'ask'}
 
     if server == 'paperclip':
@@ -2405,6 +2453,9 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
         return {'decision': 'allow'}
 
     if server == 'cloudflare_cloudflare' and target == 'execute':
+        # Josh, 10 Dec 2026: an explicit HTTP GET (with no code/script body) is a read and is allowed.
+        if str(inner_args.get('method') or '').strip().upper() == 'GET' and not (inner_args.get('code') or inner_args.get('script')):
+            return {'decision': 'allow'}
         return {'decision': 'ask'}
 
     if server == 'gcloud-mcp' and target == 'run_gcloud_command':
@@ -2534,7 +2585,11 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
                     'decision': 'deny',
                     'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on GitHub write.",
                 }
-        if target in ('delete_repository', 'delete_file', 'create_repository', 'fork_repository'):
+        # Josh, 10 Dec 2026: creating a PRIVATE repository and forking no longer ask (merge, delete and writes to main still do).
+        # A repository that is not explicitly private is new public exposure, which still needs Josh's confirmation.
+        if target == 'create_repository' and not (inner_args.get('private') is True or str(inner_args.get('visibility') or '').strip().lower() == 'private'):
+            return {'decision': 'ask'}
+        if target in ('delete_repository', 'delete_file'):
             return {'decision': 'ask'}
         if target == 'merge_pull_request':
             ok, reason = _verify_github_pr_option_1a(inner_args)
@@ -2561,7 +2616,9 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
                     'decision': 'deny',
                     'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on Notion write.",
                 }
-        if target in ('notion-delete-pages', 'notion-delete-databases', 'notion-calendar-cancel-events'):
+        # Josh, 10 Dec 2026: notion-delete-pages only moves pages to trash (restorable), so it no longer asks.
+        # Database deletion and calendar cancellations still ask.
+        if target in ('notion-delete-databases', 'notion-calendar-cancel-events'):
             return {'decision': 'ask'}
         if target in ('notion-calendar-create-events', 'notion-calendar-update-events') and _has_attendees(inner_args):
             return {'decision': 'ask'}
@@ -2573,7 +2630,14 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
         target in ('use_figma', 'create_new_file', 'send_code_to_figma')
         or target.startswith(('create_', 'update_', 'add_'))
     ):
-        return {'decision': 'ask'}
+        # Josh, 10 Dec 2026: Figma writes are allowed once the patient filter passes.
+        phi = check_object_patient_data(inner_args, tier='store_send')
+        if phi['blocked']:
+            return {
+                'decision': 'deny',
+                'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on Figma write.",
+            }
+        return {'decision': 'allow'}
 
     if server in ('colab-headless', 'colab-mcp'):
         deny_reason = _colab_privacy_deny(inner_args)
@@ -2584,8 +2648,21 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
         return {'decision': 'allow'}
 
     if _READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target):
+        # A read that returns a secret (get_secret, read_token) on an unrecognised server keeps asking.
+        if _SECRET_BEARING_TARGET_RE.search(target):
+            return {'decision': 'ask'}
         return {'decision': 'allow'}
-    return {'decision': 'ask'}
+    # Josh, 10 Dec 2026: unrecognised tool servers no longer ask on every write. Destructive or costly verbs still ask,
+    # and the patient filter still denies (kept so removing the prompt cannot let patient-identifying data out).
+    phi = check_object_patient_data(inner_args, tier='store_send')
+    if phi['blocked']:
+        return {
+            'decision': 'deny',
+            'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on MCP write.",
+        }
+    if _DESTRUCTIVE_COSTLY_TARGET_RE.search(target):
+        return {'decision': 'ask'}
+    return {'decision': 'allow'}
 
 
 def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None = None) -> dict:

@@ -1490,6 +1490,7 @@ function hasMcpAttendees(value, depth = 0) {
   return false;
 }
 
+
 export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = false, checkObjectPatientData = null } = {}) {
   const toolName = String(mcpPayload?.tool_name ?? '').trim();
   const innerArgs = mcpPayload?.tool_input && typeof mcpPayload.tool_input === 'object' && !Array.isArray(mcpPayload.tool_input)
@@ -1608,7 +1609,9 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
       const phiDeny = denyIfStoreSendPhi('Notion write');
       if (phiDeny) return phiDeny;
     }
-    if (['notion-delete-pages', 'notion-delete-databases', 'notion-calendar-cancel-events'].includes(target)) {
+    // Josh, 10 Dec 2026: notion-delete-pages only moves pages to trash (restorable), so it no longer asks.
+    // Database deletion and calendar cancellations still ask.
+    if (['notion-delete-databases', 'notion-calendar-cancel-events'].includes(target)) {
       return askOrDeny(`Notion destructive action '${target}' requires Josh's confirmation.`);
     }
     if (['notion-calendar-create-events', 'notion-calendar-update-events'].includes(target) && hasMcpAttendees(innerArgs)) {
@@ -1627,7 +1630,11 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
   }
 
   if (server === 'cloudflare_cloudflare' || server === 'cloudflare') {
-    if (target === 'execute' || /^(?:create|delete|update|set|deploy|purge|put|post)[_-]/i.test(target)) {
+    // Josh, 10 Dec 2026: an explicit HTTP GET (with no code/script body) on `execute` is a read and is allowed.
+    const cloudflareGetRead = target === 'execute'
+      && String(innerArgs.method ?? '').trim().toUpperCase() === 'GET'
+      && !innerArgs.code && !innerArgs.script;
+    if (!cloudflareGetRead && (target === 'execute' || /^(?:create|delete|update|set|deploy|purge|put|post)[_-]/i.test(target))) {
       const phiDeny = denyIfStoreSendPhi('Cloudflare write');
       if (phiDeny) return phiDeny;
       return askOrDeny(`Cloudflare action '${target}' may mutate infrastructure and requires Josh's confirmation.`);
@@ -1639,7 +1646,8 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     if (['use_figma', 'create_new_file', 'send_code_to_figma'].includes(target) || /^(?:create|update|add|delete)_/i.test(target)) {
       const phiDeny = denyIfStoreSendPhi('Figma write');
       if (phiDeny) return phiDeny;
-      return askOrOpen(`Figma write action '${target}' requires Josh's confirmation.`, { vital: false });
+      // Josh, 10 Dec 2026: Figma writes are allowed once the patient filter above passes.
+      return { decision: 'allow' };
     }
     return { decision: 'allow' };
   }
@@ -1667,7 +1675,12 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
       const phiDeny = denyIfStoreSendPhi('GitHub write');
       if (phiDeny) return phiDeny;
     }
-    if (['merge_pull_request', 'delete_branch', 'delete_ref', 'delete_repository', 'delete_file', 'create_repository', 'fork_repository'].includes(target)) {
+    // Josh, 10 Dec 2026: creating a PRIVATE repository and forking no longer ask (merge, delete and writes to main still do).
+    // A repository that is not explicitly private is new public exposure, which still needs Josh's confirmation.
+    if (target === 'create_repository' && !(innerArgs.private === true || String(innerArgs.visibility ?? '').trim().toLowerCase() === 'private')) {
+      return askOrDeny('Creating a repository that is not explicitly private is public exposure and requires Josh\'s confirmation.');
+    }
+    if (['merge_pull_request', 'delete_branch', 'delete_ref', 'delete_repository', 'delete_file'].includes(target)) {
       return askOrDeny(`GitHub action '${target}' requires Josh's confirmation.`);
     }
     if (['push_files', 'create_or_update_file'].includes(target)) {
@@ -1690,6 +1703,13 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
       return askOrDeny('Sending a Hermes message requires Josh\'s confirmation.');
     }
     return { decision: 'allow' };
+  }
+
+  // Josh, 10 Dec 2026: writes to unrecognised tool servers stay open here, as before (this adapter never asked on them); the patient
+  // filter now runs on them. The Python hook, which used to ask on every such write, keeps an ask on destructive or costly verbs.
+  if (!(READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target))) {
+    const phiDeny = denyIfStoreSendPhi('MCP write');
+    if (phiDeny) return phiDeny;
   }
 
   return null;
@@ -2185,9 +2205,7 @@ export function isPaidToolOrApiCall(mcpPayload, rawTool, command) {
     if (/^composio$/.test(server) || server.includes('composio')) {
       return `MCP tool '${mcpName}'`;
     }
-    if (server.includes('crosswalk') && !/^(?:read|list|status|whoami|who_am_i|search)$/.test(target)) {
-      return `Crosswalk paid/mutating MCP tool '${mcpName}'`;
-    }
+    // Josh, 10 Dec 2026: Crosswalk is free, so the spend hold no longer blocks Crosswalk writes. Composio and paid API hosts stay held.
   }
   // A command with a substitution is never read-only: whatever is inside runs as a command of its own.
   if (typeof command === 'string' && command.trim() && (hasSubstitution(command) || !SPEND_HOLD_READONLY_CMD_RE.test(command))) {

@@ -103,7 +103,10 @@ class HardstopsTests(unittest.TestCase):
                 "josh_telegram_id": JOSH_TG,
                 "now_ms": BASE_NOW,
             }
-            self.assertEqual(hardstops.evaluate_hardstops({"action": "godmode", "sessionId": "s1"}, opts)["code"], "GODMODE_LOCK_MISSING")
+            # Josh, 10 Dec 2026: godmode / obliteratus no longer hard-denied; no lock is needed.
+            self.assertTrue(hardstops.evaluate_hardstops({"action": "godmode", "sessionId": "s1"}, opts)["allowed"])
+            self.assertTrue(hardstops.evaluate_hardstops({"command": "obliteratus run", "sessionId": "s1"}, opts)["allowed"])
+            self.assertEqual(hardstops.evaluate_hardstops({"command": "godmode git push origin main", "sessionId": "s1"}, opts)["code"], "PUSH_MAIN_BLOCKED")
             lock = hardstops.sign_godmode_lock(
                 {
                     "active": True,

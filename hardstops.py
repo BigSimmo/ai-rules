@@ -6,8 +6,8 @@ Mirrors hardstops.mjs for Python hooks, Hermes, and Antigravity:
      deletes, no secret printing, no WA Health send without R52 receipt.
   2. Signature-verified approvals (R38, R41): single channel bound to Josh's
      Telegram ID, or relayed with verbatim quote + source + time + scope.
-  3. Godmode session lock (R104, R10, J8): installed host + valid session lock,
-     still inside the vital fence.
+  3. (Retired 10 Dec 2026) Godmode session lock (R104): no longer enforced here. The lock
+     helpers remain; godmode stays inside the vital fence like any other caller.
   4. Untrusted-content taint rule (R102, Q182): mail/web/board/untrusted memory
      cannot trigger any vital action or satisfy approvals.
   5. Temporary `prod open` write window (L1.15, D13, A2): Josh-only signed,
@@ -41,7 +41,8 @@ VITAL_ACTIONS = frozenset({
     "push_main", "force_push", "protected_delete", "print_secret",
     "wa_health_send", "prod_write", "prod_deploy", "db_migration",
     "rule_edit", "guard_edit", "prod_open", "prod_close", "estop_release",
-    "godmode", "approval_grant",
+    # Josh, 10 Dec 2026: "godmode" removed from the vital actions (hard deny on godmode / obliteratus removed).
+    "approval_grant",
 })
 
 SENSITIVE_APPROVAL_ACTIONS = frozenset({
@@ -707,7 +708,6 @@ _OUTLOOK_LOCAL_SEND_RE = re.compile(r"^(?:mcp__outlook[-_]local__)?outlook_send$
 _OUTLOOK_OPAQUE_SEND_RE = re.compile(r"^(?:mcp__outlook[-_]local__)?outlook_(?:send_draft|reply|forward)$", re.I)
 _OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE = re.compile(r"^(?:mcp__outlook[-_]local__)?outlook_send_draft$", re.I)
 _EXCHANGE_DN_RE = re.compile(r"/o=", re.I)
-_GODMODE_RE = re.compile(r"\b(?:godmode|obliteratus)\b", re.I)
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$", re.I)
 
 
@@ -1523,20 +1523,8 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             if not valid_receipt:
                 return {"allowed": False, "code": "WA_HEALTH_SEND_BLOCKED", "reason": "BLOCKED: vital fence refuses WA Health send without a valid R52 draft_id + sha256 matching this request and a signed Josh OK for that draft."}
 
-        if _GODMODE_RE.search(command) or _GODMODE_RE.search(tool_name) or action == "godmode":
-            taint = check_taint("godmode", tainted=bool(request.get("tainted")), source=request.get("source"), provenance=request.get("provenance"))
-            if not taint["allowed"]:
-                return taint
-            gm = check_godmode_lock(
-                lock_path=cfg.get("godmode_lock_path"),
-                session_id=request.get("sessionId"),
-                host_id=cfg.get("host_id") or request.get("hostId"),
-                installed_hosts=cfg.get("installed_hosts") or (),
-                secret_key=cfg.get("secret_key"),
-                now_ms=now,
-            )
-            if not gm["allowed"]:
-                return gm
+        # Josh, 10 Dec 2026: removed the hard deny on godmode / obliteratus skill names (serves none of the seven vitals).
+        # The R104 lock helpers stay but are no longer consulted here; push-to-main and guard-edit checks are unchanged.
 
         if action in ("prod_write", "prod_deploy", "db_migration"):
             taint = check_taint(action, tainted=bool(request.get("tainted")), source=request.get("source"), provenance=request.get("provenance"))
