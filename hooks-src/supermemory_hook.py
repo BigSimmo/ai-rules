@@ -2699,7 +2699,10 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
                     'decision': 'deny',
                     'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on GitHub write.",
                 }
-        # Josh, 10 Dec 2026: create_repository and fork_repository no longer ask (merge, delete and writes to main still do).
+        # Josh, 10 Dec 2026: creating a PRIVATE repository and forking no longer ask (merge, delete and writes to main still do).
+        # A repository that is not explicitly private is new public exposure, which still needs Josh's confirmation.
+        if target == 'create_repository' and not (inner_args.get('private') is True or str(inner_args.get('visibility') or '').strip().lower() == 'private'):
+            return {'decision': 'ask'}
         if target in ('delete_repository', 'delete_file'):
             return {'decision': 'ask'}
         if target == 'merge_pull_request':

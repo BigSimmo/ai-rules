@@ -1814,7 +1814,11 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
       const phiDeny = denyIfStoreSendPhi('GitHub write');
       if (phiDeny) return phiDeny;
     }
-    // Josh, 10 Dec 2026: create_repository and fork_repository no longer ask (merge, delete and writes to main still do).
+    // Josh, 10 Dec 2026: creating a PRIVATE repository and forking no longer ask (merge, delete and writes to main still do).
+    // A repository that is not explicitly private is new public exposure, which still needs Josh's confirmation.
+    if (target === 'create_repository' && !(innerArgs.private === true || String(innerArgs.visibility ?? '').trim().toLowerCase() === 'private')) {
+      return askOrDeny('Creating a repository that is not explicitly private is public exposure and requires Josh\'s confirmation.');
+    }
     // Josh, 10 Dec 2026: merge_pull_request on a named non-deploying repo no longer asks (see githubMergeRepoIsNonDeploying).
     if (target === 'merge_pull_request' && githubMergeRepoIsNonDeploying(innerArgs)) {
       return { decision: 'allow' };
