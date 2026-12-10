@@ -89,10 +89,25 @@ $pLift = Run @('-PauseHours', '0')
 Check 'G12: -PauseHours 0 lifts without -ApprovedBy' ($pLift.Code -eq 0)
 $r = Run @(); Check 'pause lifted: restored' ([IO.File]::ReadAllText("$files\hook.py") -eq "print('guard')`n")
 
-# G12: Backups walk disabled (params accepted as no-op, BackupsWalk = 'disabled')
+# G12: Backups walk disabled (params accepted as no-op, BackupsWalk = 'disabled') and SoftChanges surfaced
 $r = Run @()
 $resObj = ConvertFrom-Json $r.Out
 Check 'G12: Backups walk disabled in JSON output' ($resObj.BackupsWalk -eq 'disabled' -and $null -eq $resObj.BackupsFiles)
+Check 'SoftChanges surfaced in JSON and tripwire.log even when problems=0' ($resObj.Problems.Count -eq 0 -and $resObj.SoftChanges -ge 2 -and ([IO.File]::ReadAllText("$root\tripwire.log") -match "problems=0 softChanges=$($resObj.SoftChanges)\b"))
+
+# Prune orphaned state.json["alerted"] keys not in guards.json while keeping active guard keys
+$stOrphan = ConvertFrom-Json ([IO.File]::ReadAllText("$root\state.json"))
+Add-Member -InputObject $stOrphan.alerted -NotePropertyName "$files\deleted-orphan.py" -NotePropertyValue 'red:deadbeef' -Force
+Add-Member -InputObject $stOrphan.alerted -NotePropertyName "$files\another-orphan.json" -NotePropertyValue 'amber:cafebabe' -Force
+[IO.File]::WriteAllText("$root\state.json", ($stOrphan | ConvertTo-Json -Depth 8), $enc)
+$rPruneReport = Run @('-ReportOnly')
+$pruneRepObj = ConvertFrom-Json $rPruneReport.Out
+$stAfterReport = ConvertFrom-Json ([IO.File]::ReadAllText("$root\state.json"))
+Check 'Orphaned alerted keys counted in -ReportOnly without mutating state.json' ($pruneRepObj.PrunedAlerted -eq 2 -and $stAfterReport.alerted.PSObject.Properties.Match("$files\deleted-orphan.py").Count -eq 1)
+$rPrune = Run @()
+$pruneObj = ConvertFrom-Json $rPrune.Out
+$stAfterPrune = ConvertFrom-Json ([IO.File]::ReadAllText("$root\state.json"))
+Check 'Orphaned alerted keys pruned from state.json while active keys preserved' ($rPrune.Code -eq 0 -and $pruneObj.PrunedAlerted -eq 2 -and $stAfterPrune.alerted.PSObject.Properties.Match("$files\deleted-orphan.py").Count -eq 0 -and $stAfterPrune.alerted.PSObject.Properties.Match("$files\another-orphan.json").Count -eq 0 -and $stAfterPrune.alerted.PSObject.Properties.Match("$files\rules.md").Count -eq 1)
 
 # G12: Failing notifier does NOT silently mark alerted in state.json
 $badNotif = Join-Path $t 'fail-notifier.ps1'
