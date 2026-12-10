@@ -4,6 +4,7 @@
 //   node scripts/estop.mjs set --for 2h --reason "why"     (or --until "2026-12-05 18:00 AWST")
 //   node scripts/estop.mjs release                          one-line release; Josh runs it in his own terminal
 //   node scripts/estop.mjs status
+//   node scripts/estop.mjs check [--json]   exit 0 clear, 10 stopped, 3 corrupt (for Paperclip, OpenClaw and other non-hook callers)
 //
 // protect-ward-flow.mjs reads the ESTOP file this writes and refuses every agent tool call until it is
 // released or expires. A stop always carries an expiry (default 2 h, longest 7 days). Agents cannot run
@@ -48,6 +49,7 @@ function parseArgs(argv) {
     if (!a.startsWith('--')) throw new Error(`unexpected argument: ${a}`);
     const eq = a.indexOf('=');
     const key = (eq > 0 ? a.slice(2, eq) : a.slice(2));
+    if (key === 'json' && eq < 0) { out.flags.json = true; continue; }
     if (!['for', 'until', 'reason', 'path'].includes(key)) throw new Error(`unknown option: --${key}`);
     const val = eq > 0 ? a.slice(eq + 1) : argv[++i];
     if (val === undefined || val === '') throw new Error(`--${key} needs a value`);
@@ -166,8 +168,16 @@ export function main(argv, { now = Date.now(), env = process.env, log = console.
       log(st.blocked ? `${st.reason}${detail ? `\n${detail.trim()}` : ''}` : `No active emergency stop (${estopPath}).`);
       return 0;
     }
+    case 'check': {
+      // For callers that are not hooked agents (Paperclip's work hand-out, OpenClaw, schedulers): same expiry logic as the hooks.
+      // Exit 0 = no active stop (a lapsed or expired stop counts as none), 10 = stopped, 3 = corrupt or tampered (also a stop).
+      const st = estopStatus({ estopPath, now });
+      if (args.flags.json) log(JSON.stringify({ blocked: st.blocked, reason: st.reason || null }));
+      else log(st.blocked ? st.reason : `No active emergency stop (${estopPath}).`);
+      return !st.blocked ? 0 : /corrupt or tampered/i.test(st.reason || '') ? 3 : 10;
+    }
     default:
-      err('usage: node scripts/estop.mjs set [--for 2h | --until "2026-12-05 18:00 AWST"] [--reason "..."] | release | status   [--path FILE]');
+      err('usage: node scripts/estop.mjs set [--for 2h | --until "2026-12-05 18:00 AWST"] [--reason "..."] | release | status | check [--json]   [--path FILE]');
       return 2;
   }
 }

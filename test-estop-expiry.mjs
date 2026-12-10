@@ -398,3 +398,66 @@ test('batch 2: read-only checks run under an active ESTOP, writes stay blocked, 
   assert.match(call('Bash', { command: 'touch out.txt' }) ?? '', /corrupt or tampered/);
   assert.match(readFileSync(path.join(f.dir, 'estop-alerts.log'), 'utf8'), /ESTOP state unreadable\/corrupt/);
 });
+
+// Josh, 10 Dec 2026 (PC audit): ESTOP must reach Antigravity, Grok and OpenClaw, and non-hook callers such as Paperclip must honour expiry.
+const ADAPTER = path.join(here, 'shared-guard-adapter.mjs');
+const ADAPTER_HOSTS = ['antigravity', 'grok', 'openclaw', 'gemini', 'copilot', 'hermes'];
+const HOST_PAYLOADS = [
+  { tool_name: 'run_command', tool_input: { command: 'touch x' } },
+  { toolCall: { name: 'write_to_file', args: { TargetFile: path.join(os.tmpdir(), 'estop-x.txt') } } },
+  { tool_name: 'mcp__server__do_thing', tool_input: {} },
+  { tool_name: 'some_future_tool', tool_input: { a: 1 } },
+];
+const runAdapter = (host, input, estopPath) => spawnSync(process.execPath, [ADAPTER, host], {
+  input: JSON.stringify(input), encoding: 'utf8', env: { ...CLEAN_ENV, HERMES_ESTOP_PATH: estopPath },
+});
+
+test('ESTOP gap A: the adapter runs the stop check first in every host mode and for every tool shape', t => {
+  const f = fixture(t);
+  f.write(f.estopPath, { active: true, reason: 'drill' });
+  for (const host of ADAPTER_HOSTS) for (const input of HOST_PAYLOADS) {
+    const r = runAdapter(host, input, f.estopPath);
+    assert.match(`${r.stdout}${r.stderr}`, /Global emergency stop \(ESTOP\) is active/, `${host} ${JSON.stringify(input).slice(0, 50)}`);
+  }
+});
+
+test('ESTOP gap A: an expired or released stop no longer blocks in any adapter host mode', t => {
+  const f = fixture(t);
+  f.write(f.estopPath, { active: true, reason: 'old', expires_at: new Date(Date.now() - H).toISOString() });
+  for (const host of ADAPTER_HOSTS) {
+    const r = runAdapter(host, HOST_PAYLOADS[3], f.estopPath);
+    assert.doesNotMatch(`${r.stdout}${r.stderr}`, /emergency stop/i, host);
+  }
+});
+
+test('ESTOP gap A: estop.mjs check (Paperclip, OpenClaw, schedulers) uses the same expiry logic as the hooks', t => {
+  const f = fixture(t);
+  const check = (...extra) => spawnSync(process.execPath, [path.join(here, 'scripts', 'estop.mjs'), 'check', '--path', f.estopPath, ...extra], { env: CLEAN_ENV, encoding: 'utf8' });
+  assert.equal(check().status, 0, 'no file: clear');
+  f.write(f.estopPath, { active: true, reason: 'live', expires_at: new Date(Date.now() + H).toISOString() });
+  const live = check('--json');
+  assert.equal(live.status, 10);
+  assert.equal(JSON.parse(live.stdout).blocked, true);
+  f.write(f.estopPath, { active: true, reason: 'old', expires_at: new Date(Date.now() - H).toISOString() });
+  const expired = check('--json');
+  assert.equal(expired.status, 0, 'expired stop is honoured as expired');
+  assert.equal(JSON.parse(expired.stdout).blocked, false);
+  f.write(f.estopPath, '{ not json');
+  assert.equal(check().status, 3, 'corrupt state fails closed');
+});
+
+test('ESTOP gap A: the shipped sample registers the guard on every tool and the coverage check catches narrower matchers', async () => {
+  const { coverageGaps, matcherCovers } = await import('./scripts/hooks-estop-coverage.mjs');
+  const sample = JSON.parse(readFileSync(path.join(here, 'hooks-samples', 'shared-guard-all-tools.hooks.json'), 'utf8'));
+  for (const host of ['antigravity', 'grok']) {
+    assert.deepEqual(coverageGaps(host, sample[host]), [], host);
+    assert.match(JSON.stringify(sample[host]), new RegExp(`shared-guard-adapter\\.mjs\\\\" ${host}`));
+  }
+  assert.equal(sample.openclaw.matcher, '.*');
+  assert.match(sample.openclaw.command, /shared-guard-adapter\.mjs\\?"? openclaw$/);
+  const narrow = { hooks: { PreToolUse: [{ matcher: 'mcp__.*', hooks: [{ command: 'node shared-guard-adapter.mjs grok' }] }] } };
+  assert.match(coverageGaps('Grok CLI', narrow)[0], /misses run_command/);
+  assert.match(coverageGaps('Antigravity', { x: { PreToolUse: [{ hooks: [{ command: 'node other.mjs' }] }] } })[0], /not registered/);
+  assert.equal(matcherCovers(undefined, 'anything'), true);
+  assert.equal(matcherCovers('run_command', 'write_to_file'), false);
+});

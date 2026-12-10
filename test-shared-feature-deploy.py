@@ -258,6 +258,29 @@ class SharedFeatureDeployTests(unittest.TestCase):
         codex_after = json.loads((self.home / ".codex/hooks.json").read_text(encoding="utf-8"))
         self.assertEqual(len(codex_after["hooks"]["UserPromptSubmit"]), 1)
 
+    def test_supermemory_hook_copies_are_checked_and_deployed(self) -> None:
+        """Gemini/Antigravity and Grok keep plain copies of hooks-src/supermemory_hook.py; --check must see drift."""
+        src_root = Path(__file__).resolve().parent
+        for rel in ("features/supermemory-hook/feature.json", "hooks-src/supermemory_hook.py"):
+            dest = self.repo / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_root / rel, dest)
+        canonical = (self.repo / "hooks-src/supermemory_hook.py").read_bytes()
+        copies = [self.home / ".gemini/config/hooks/supermemory_hook.py", self.home / ".grok/hooks/supermemory_hook.py"]
+        for c in copies:
+            c.parent.mkdir(parents=True, exist_ok=True)
+            c.write_bytes(b"# old copy\n")
+        args = lambda *extra: ["--feature", "supermemory-hook", "--repo-root", str(self.repo), "--home", str(self.home),
+                               "--backup-root", str(self.backup_root), "--guards-file", str(self.guards_file),
+                               "--claims-dir", str(self.claims_dir), *extra]
+        self.assertEqual(self.mod.main(args("--check")), 1)
+        self.assertEqual([c.read_bytes() for c in copies], [b"# old copy\n"] * 2, "--check must not change anything")
+        self.assertEqual(self.mod.main(args("--apply")), 0)
+        self.assertEqual([c.read_bytes() for c in copies], [canonical] * 2)
+        self.assertEqual(self.mod.main(args("--check")), 0)
+        copies[1].write_bytes(b"# drifted\n")
+        self.assertEqual(self.mod.main(args("--check")), 1)
+
     def test_feature_paths_must_name_a_child(self) -> None:
         with self.assertRaises(ValueError):
             self.mod._validate_rel(".")

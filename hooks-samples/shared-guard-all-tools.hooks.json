@@ -1,0 +1,42 @@
+{
+  "_comment": "NOT INSTALLED. Sample only. ESTOP reaches a host only if shared-guard-adapter.mjs runs on EVERY tool call there, because the adapter checks ESTOP before anything else. Keep the matcher at .* (never a tool-name list) for each host below. Antigravity and Grok matchers are regular expressions on the tool name; for OpenClaw register the same command on its before-tool-call / exec-approval hook with no tool filter. Verify with: node scripts/hooks-estop-coverage.mjs",
+  "antigravity": {
+    "_file": "C:/Users/joshs/.gemini/config/hooks.json",
+    "shared-guard": {
+      "PreToolUse": [
+        {
+          "matcher": ".*",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "\"C:/Program Files/nodejs/node.exe\" \"C:/Users/joshs/ai-rules/shared-guard-adapter.mjs\" antigravity",
+              "timeout": 15
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "grok": {
+    "_file": "C:/Users/joshs/.grok/hooks/supermemory.json",
+    "hooks": {
+      "PreToolUse": [
+        {
+          "matcher": ".*",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "\"C:/Program Files/nodejs/node.exe\" \"C:/Users/joshs/ai-rules/shared-guard-adapter.mjs\" grok",
+              "timeout": 15
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "openclaw": {
+    "_file": "OpenClaw before-tool hook (hosted /data/.openclaw and the local Windows node); not a JSON file in this repo",
+    "matcher": ".*",
+    "command": "\"C:/Program Files/nodejs/node.exe\" \"C:/Users/joshs/ai-rules/shared-guard-adapter.mjs\" openclaw"
+  }
+}
