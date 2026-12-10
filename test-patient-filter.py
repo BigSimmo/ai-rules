@@ -38,6 +38,16 @@ def main() -> int:
     fb = pf.load_patient_spec(ROOT / 'nonexistent-sensitive-patterns.json')
     fb_res = pf.check_patient_data('Patient: Jane Citizen | UMRN: A1234567', tier='read', spec=fb)
     check('fail_closed_fallback', fb.get('degraded') is True and fb_res['blocked'] is True and fb_res['degraded'] is True)
+
+    for label, txt, want in [
+        ('unlabelled_patient_name_umrn', 'Patient Jane Citizen UMRN G1234567', True),
+        ('unlabelled_pt_name_mrn', 'pt-note: Pt John Smith MRN 7654321 reviewed', True),
+        ('clinical_text_no_identifier', 'Patient Jane Citizen reviewed today, mood improved', False),
+        ('identifier_alone', 'Review UMRN G1234567 for the audit', False),
+    ]:
+        for sp in (spec, fb):
+            r = pf.check_patient_data(txt, tier='read', spec=sp)
+            check(f'{label}_{"fb" if sp is fb else "spec"}', r['blocked'] is want, str(r))
     for idx, sample in enumerate((
         'UMRN: E123 4567',
         'MRN: 12-34-5678',
