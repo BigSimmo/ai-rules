@@ -2637,7 +2637,9 @@ def _billing_name_hit(name: object) -> bool:
     tokens = [t for t in re.split(r'[^a-z0-9]+', spaced) if t]
     if not tokens:
         return False
-    if tokens[0] in _BILLING_READ_FIRST or (len(tokens) == 1 and _BILLING_READ_COMPACT_RE.match(tokens[0])):
+    # An ALL-CAPS slug (Composio style, e.g. STRIPE_LIST_PAYMENT_METHODS) leads with the provider, so its operation verb is the second word.
+    provider_slug = bool(re.fullmatch(r'[A-Z0-9]+(?:_[A-Z0-9]+)+', str(name or '')))
+    if tokens[0] in _BILLING_READ_FIRST or (provider_slug and len(tokens) > 1 and tokens[1] in _BILLING_READ_FIRST) or (len(tokens) == 1 and _BILLING_READ_COMPACT_RE.match(tokens[0])):
         return False
 
     def has(*words: str) -> bool:

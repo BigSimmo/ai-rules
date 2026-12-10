@@ -1698,7 +1698,9 @@ export function billingNameHit(name) {
   const spaced = String(name ?? '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').toLowerCase();
   const tokens = spaced.split(/[^a-z0-9]+/).filter(Boolean);
   if (!tokens.length) return false;
-  if (BILLING_READ_FIRST.has(tokens[0]) || (tokens.length === 1 && BILLING_READ_COMPACT_RE.test(tokens[0]))) return false;
+  // An ALL-CAPS slug (Composio style, e.g. STRIPE_LIST_PAYMENT_METHODS) leads with the provider, so its operation verb is the second word.
+  const providerSlug = /^[A-Z0-9]+(?:_[A-Z0-9]+)+$/.test(String(name ?? ''));
+  if (BILLING_READ_FIRST.has(tokens[0]) || (providerSlug && BILLING_READ_FIRST.has(tokens[1])) || (tokens.length === 1 && BILLING_READ_COMPACT_RE.test(tokens[0]))) return false;
   const has = (...words) => words.some(w => tokens.includes(w));
   if (tokens.length === 1 && /(?:billing|checkout|topup)/.test(tokens[0])) return true;
   // A git-style checkout (checkout_branch, checkout_ref) is not a purchase.
