@@ -58,7 +58,14 @@ def main():
         ("colab-mcp token deny", mcp("colab-mcp", "open_colab_browser_connection", {"url": f"https://example.com/?k={fake_tok}"}), "deny"),
         ("src sm read-only SOP URL allow", mcp("supermemory", "search_memory", {"query": "https://health.wa.gov.au/sop UMRN workflow"}), "allow"),
         ("src sm add_memory quoted opt-out allow", mcp("supermemory", "add_memory", {"content": 'Rule note: handle "do not save this" safely.'}), "allow"),
-        ("src sm add_memory UMRN digits deny", mcp("supermemory", "add_memory", {"content": "Patient UMRN: 1234567"}), "deny"),
+        # Josh 10 Dec 2026 (option A): memories blocked only for identifier + name together.
+        ("src sm add_memory UMRN+name deny", mcp("supermemory", "add_memory", {"content": "Patient: Jane Citizen UMRN: A1234567"}), "deny"),
+        ("src sm add_memory identifier alone allow", mcp("supermemory", "add_memory", {"content": "UMRN: A1234567 workflow note"}), "allow"),
+        ("src sm add_memory clinical name no identifier allow", mcp("supermemory", "add_memory", {"content": "Patient: Jane Citizen on clozapine 200mg, DOB 14/05/1982"}), "allow"),
+        ("src sm search_memory UMRN+name deny", mcp("supermemory", "search_memory", {"query": "Patient: Jane Citizen UMRN: A1234567"}), "deny"),
+        ("src sm search_memory name only allow", mcp("supermemory", "search_memory", {"query": "Patient: Jane Citizen clozapine"}), "allow"),
+        ("src sm add_memory opt-out still deny", mcp("supermemory", "add_memory", {"content": "<private>x</private>"}), "deny"),
+        ("src crosswalk write name+DOB still store_send deny", mcp("crosswalk", "mail", {"action": "send", "to": "a@b.com", "body": "Patient: Jane Citizen DOB: 14/05/1982 clozapine"}), "deny"),
         ("src sm add_memory snake-case credential deny", mcp("supermemory", "add_memory", {"content": snake_case_secret}), "deny"),
         ("src github merge_pull_request unverified ask", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 3920}), "ask"),
         ("src github merge_pull_request PHI deny", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 121, "commit_message": "Patient Jane Citizen UMRN: 1234567"}), "deny"),
@@ -321,7 +328,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmpdir:
         tp = pathlib.Path(tmpdir) / "transcript.jsonl"
         tp.write_text(
-            json.dumps({"step_index": 0, "type": "USER_INPUT", "content": "Patient UMRN: 1234567 seen"}) + "\n"
+            json.dumps({"step_index": 0, "type": "USER_INPUT", "content": "Patient: Jane Citizen UMRN: A1234567 seen"}) + "\n"
             + json.dumps({"step_index": 1, "type": "USER_INPUT", "content": "ok /remember\nLong pasted doc"}) + "\n",
             encoding="utf-8",
         )
