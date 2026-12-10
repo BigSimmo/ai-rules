@@ -64,14 +64,17 @@ test('trash moves are allowed while permanent deletes still ask', () => {
   for (const tool of ['mcp__gmail__delete_message', 'mcp__gmail__batch_delete_messages', 'mcp__gmail__purge_mail', 'mcp__gmail__empty_trash']) {
     const d = decide(tool, { id: '1' });
     assert.ok(d && d.reasons.length, tool);
+    assert.notEqual(d.hard, true, `${tool} permanent delete still asks, it is not a hard stop`);
     assert.match(d.message, /permanently deletes mail/, tool);
   }
   const composio = (slug) => decide('mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: slug, arguments: {} }] });
   assert.equal(composio('GMAIL_MOVE_TO_TRASH'), null);
   assert.equal(composio('GMAIL_TRASH_THREAD'), null);
-  assert.ok(composio('GMAIL_DELETE_MESSAGE'));
-  assert.ok(composio('GMAIL_BATCH_DELETE_MESSAGES'));
-  assert.ok(composio('OUTLOOK_EMPTY_DELETED_ITEMS'));
+  for (const slug of ['GMAIL_DELETE_MESSAGE', 'GMAIL_BATCH_DELETE_MESSAGES', 'OUTLOOK_EMPTY_DELETED_ITEMS']) {
+    const d = composio(slug);
+    assert.ok(d, slug);
+    assert.notEqual(d.hard, true, `${slug} permanent delete still asks, it is not a hard stop`);
+  }
   // WA Health SEND is unchanged and still hard-blocked.
   assert.equal(decide(hosted, { to: ['someone@health.wa.gov.au'], body: 'x' }).hard, true);
 });

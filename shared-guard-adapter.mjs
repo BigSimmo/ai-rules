@@ -1399,8 +1399,24 @@ const RAILWAY_WRITE_TOOLS = new Set([
 // Josh, 10 Dec 2026: Railway writes prompt only for the production environment. A write is treated as non-production only when the call
 // names a non-production environment (not just an opaque id), and never for deletes, volumes, databases, backups, buckets or credentials.
 const RAILWAY_ALWAYS_ASK_RE = /(?:delete|destroy|drop|remove|uninstall|restore|revert|upgrade|reset|volume|database|backup|bucket|credential|password|secret)/i;
+// Secrets are vital: a call carrying a variable name / key that looks like a secret never gets the non-production allow.
+const RAILWAY_SECRET_NAME_RE = /(?:pass(?:word|wd)|secret|token|credential|api[-_ .]?key|private[-_ .]?key)/i;
+const RAILWAY_VARIABLE_CONTAINER_RE = /^(?:variables?|vars?|env[-_]?vars?|environment[-_]?variables?)$/i;
+function railwayArgsNameSecret(value, depth = 0, inVariables = false) {
+  if (depth > 8) return true; // too deep to inspect: fail closed
+  if (value === null || value === undefined) return false;
+  if (typeof value === 'string') return inVariables && RAILWAY_SECRET_NAME_RE.test(value);
+  if (Array.isArray(value)) return value.some(v => railwayArgsNameSecret(v, depth + 1, inVariables));
+  if (typeof value === 'object') {
+    return Object.entries(value).some(([k, v]) => RAILWAY_SECRET_NAME_RE.test(k)
+      || (/^(?:name|key)$/i.test(k) && typeof v === 'string' && RAILWAY_SECRET_NAME_RE.test(v))
+      || railwayArgsNameSecret(v, depth + 1, inVariables || RAILWAY_VARIABLE_CONTAINER_RE.test(k)));
+  }
+  return false;
+}
 export function railwayWriteIsNonProduction(target, innerArgs) {
   if (RAILWAY_ALWAYS_ASK_RE.test(target)) return false;
+  if (railwayArgsNameSecret(innerArgs)) return false;
   const named = ['environment', 'environmentName', 'environment_name', 'env']
     .map(k => innerArgs?.[k]).find(v => typeof v === 'string' && v.trim());
   if (!named) return false;
@@ -1538,14 +1554,25 @@ export function isNoCostGcloudChange(innerArgs) {
     const apis = positionals.slice(2);
     return apis.length > 0 && apis.every(a => GCLOUD_FREE_READ_APIS.has(a)) && flags.every(f => GCLOUD_NOCOST_SAFE_FLAGS.has(f));
   }
-  // Labels only: `... add-labels|remove-labels ...`, or `... update` carrying only label flags.
-  const labelVerb = positionals.includes('add-labels') || positionals.includes('remove-labels');
-  const labelUpdate = positionals.includes('update') && flags.some(f => GCLOUD_LABEL_FLAGS.has(f));
+  // Labels only: `... add-labels|remove-labels [resource]`, or `... update [resource]` carrying only label flags. The verb must sit straight
+  // after the resource group path (at most one positional, the resource name, follows it); any blocked or write-like verb anywhere
+  // (delete, create, set-iam-policy, add-iam-policy-binding, ...) means this is not a no-cost change.
+  const labelVerb = gcloudLabelVerbPositionOk(positionals, GCLOUD_LABEL_VERBS);
+  const labelUpdate = gcloudLabelVerbPositionOk(positionals, new Set(['update'])) && flags.some(f => GCLOUD_LABEL_FLAGS.has(f));
   if (labelVerb || labelUpdate) {
     const allowed = f => GCLOUD_NOCOST_SAFE_FLAGS.has(f) || GCLOUD_LABEL_FLAGS.has(f) || (labelVerb && f === '--labels');
     return flags.every(allowed);
   }
   return false;
+}
+const GCLOUD_LABEL_VERBS = new Set(['add-labels', 'remove-labels']);
+const GCLOUD_COMPOUND_WRITE_VERB_RE = /^(?:set|add|remove|delete|create|update|patch|deploy|apply|enable|disable|import|export|reset|restore|resize|move|migrate|bind|unbind|grant|revoke|clear|replace|rename|attach|detach)-|iam-policy|-iam-/;
+function gcloudLabelVerbPositionOk(positionals, verbs) {
+  const at = positionals.map((p, i) => (verbs.has(p) ? i : -1)).filter(i => i >= 0);
+  if (at.length !== 1) return false;
+  const i = at[0];
+  if (i < 1 || positionals.length - i > 2) return false;
+  return positionals.every((p, j) => j === i || (!GCLOUD_BLOCKED_TOKENS.has(p) && !GCLOUD_COMPOUND_WRITE_VERB_RE.test(p)));
 }
 
 function hasMcpAttendees(value, depth = 0) {
@@ -1583,7 +1610,7 @@ export function hermesRecipientsAreOwnAgents(innerArgs, env = process.env) {
 // Josh, 10 Dec 2026: read-only SQL (SELECT / EXPLAIN / SHOW, one statement, no data-modifying CTE) on Supabase execute_sql needs no prompt.
 // Deliberately conservative: comments, dollar-quoting, E'' strings, a second statement, INTO, locking clauses, EXPLAIN ANALYZE and any
 // write / DDL / admin keyword or side-effecting function outside a string literal all fall back to the existing prompt.
-const SQL_WRITE_WORD_RE = /\b(?:insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|copy|into|call|do|execute|prepare|deallocate|vacuum|analyze|analyse|refresh|reindex|cluster|lock|set|reset|listen|notify|unlisten|comment|security|discard|load|import|nextval|setval|set_config|dblink\w*|lo_\w+|pg_(?:terminate_backend|cancel_backend|reload_conf|rotate_logfile|switch_wal\w*|create_\w+|drop_\w+|advisory\w*|read_\w+|ls_\w+|sleep\w*|stat_file|file_\w+)|for\s+(?:update|share|no\s+key\s+update|key\s+share))\b/i;
+const SQL_WRITE_WORD_RE = /\b(?:insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|copy|into|call|do|execute|prepare|deallocate|vacuum|analyze|analyse|refresh|reindex|cluster|lock|set|reset|listen|notify|unlisten|comment|security|discard|load|import|nextval|setval|set_config|current_setting|dblink\w*|lo_\w+|pg_(?:terminate_backend|cancel_backend|reload_conf|rotate_logfile|switch_wal\w*|create_\w+|drop_\w+|advisory\w*|read_\w+|ls_\w+|sleep\w*|stat_file|file_\w+)|for\s+(?:update|share|no\s+key\s+update|key\s+share))\b/i;
 export function isReadOnlySql(query) {
   if (typeof query !== 'string') return false;
   const sql = query.trim();

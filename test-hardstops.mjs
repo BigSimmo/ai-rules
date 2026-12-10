@@ -90,6 +90,15 @@ test('Vital fence blocks push to main, force-push, protected delete, secret prin
     for (const c of ['node --require=/tmp/evil.cjs scripts/estop.mjs status', 'node -r /tmp/evil.cjs scripts/estop.mjs status', 'NODE_OPTIONS=--require=/tmp/evil.cjs node scripts/estop.mjs status', 'node scripts/estop.mjs status --x', 'node scripts/estop.mjs status; rm x', 'node scripts/estop.mjs status && ls', 'node scripts/estop.mjs status | cat', 'node scripts/estop.mjs status\nls', 'node scripts/estop.mjs status > out.txt', 'node scripts/estop.mjs status `id`', 'node scripts/estop.mjs status $(id)', 'ls; node scripts/estop.mjs status', 'node evil.mjs status']) {
       assert.equal(evaluateHardstops({ command: c }, opts).code, 'ESTOP_ACTIVE', c);
     }
+    // Second review round: bare program names only; node script path pinned; `git -C <dir>` allowed, `-c` rejected; MCP unsafe-name check covers the server part.
+    for (const c of ['./ls.ps1', '/tmp/cat.exe', 'C:\\x\\cat.exe', '/bin/ls', 'cat.cmd x', 'ls.sh', 'cat.py', 'x.mjs status', 'node /tmp/estop.mjs status', 'node /tmp/scripts/estop.mjs status', 'node ../scripts/estop.mjs status', 'git -c core.pager=x status', 'git -C . -c core.pager=x status']) {
+      assert.equal(evaluateHardstops({ command: c }, opts).code, 'ESTOP_ACTIVE', c);
+    }
+    for (const c of ['ls', 'cat README.md', 'git status', 'rg.exe foo', 'git -C /tmp/repo status', 'git -C /tmp/repo log --oneline', 'node ./scripts/estop.mjs status', 'node .\\scripts\\estop.mjs status', 'node /home/u/ai-rules/scripts/estop.mjs status']) {
+      assert.equal(evaluateHardstops({ command: c }, opts).allowed, true, c);
+    }
+    assert.equal(evaluateHardstops({ toolName: 'mcp__secret_store__get', command: '' }, opts).code, 'ESTOP_ACTIVE');
+    assert.equal(evaluateHardstops({ toolName: 'mcp__notes__get_page', command: '' }, opts).allowed, true);
     assert.equal(evaluateHardstops({ command: 'git status', action: 'prod_write' }, opts).code, 'ESTOP_ACTIVE');
   } finally {
     rmSync(dir, { recursive: true, force: true });

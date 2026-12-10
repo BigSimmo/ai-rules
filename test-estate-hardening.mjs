@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { browserGuardDecision } from './browser-secret-guard.mjs';
+import { checkObjectPatientData } from './patient-filter.mjs';
 import { guardFileDecision, protectDecision } from './protect-ward-flow.mjs';
 import { openProdWindow, signApproval } from './hardstops.mjs';
 import { backupsWriteBlockReason, billingNameHit, cliMailCalendarDecision, mcpProductionOperation, nonSupermemoryMcpDecision } from './shared-guard-adapter.mjs';
@@ -308,10 +309,14 @@ test('batch 2 MCP narrowing: non-deploying PR merge and own-agent Hermes sends',
     assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'merge_pull_request', { owner: 'BigSimmo', repo, pullNumber: 1 }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask', repo);
   }
   // Josh, 10 Dec 2026: HERMES_OWN_AGENT_IDS allowlist; unset keeps the prompt, a non-listed recipient keeps the prompt.
-  assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'messages_send', { to: 'agent-a', text: 'hi' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   const prevOwn = process.env.HERMES_OWN_AGENT_IDS;
-  process.env.HERMES_OWN_AGENT_IDS = 'agent-a, agent-b';
+  delete process.env.HERMES_OWN_AGENT_IDS; // an ambient value must not change the "unset" assertion
   try {
+    assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'messages_send', { to: 'agent-a', text: 'hi' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+    process.env.HERMES_OWN_AGENT_IDS = 'agent-a, agent-b';
+    // The patient filter runs before the own-agent allow.
+    assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'messages_send', { to: 'agent-a', text: 'Patient Jane Citizen UMRN: 1234567' }), 'call_mcp_tool', { canAsk: true, checkObjectPatientData })?.decision, 'deny');
+    assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'messages_send', { to: 'agent-a', text: 'build is green' }), 'call_mcp_tool', { canAsk: true, checkObjectPatientData })?.decision, 'allow');
     assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'messages_send', { to: 'Agent-A', text: 'hi' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
     assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'messages_send', { to: 'stranger', text: 'hi' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
     assert.equal(nonSupermemoryMcpDecision(mcp('hermes', 'messages_send', { to: ['agent-a', 'stranger'], text: 'hi' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
@@ -328,6 +333,7 @@ test('batch 2 MCP narrowing: non-deploying PR merge and own-agent Hermes sends',
   }
   // Double-quoted identifiers keep their contents for the checks: quoting must not hide secret tables, secret columns or dangerous functions.
   for (const q of ['select * from "vault"."decrypted_secrets"', 'select "pg_terminate_backend"(1)', 'select "password" from users', 'select * from "AUTH"."users"', 'select "set_config"(\'a\', \'b\', false)']) assert.equal(sql(q), 'ask', q);
+  for (const q of ["select current_setting('app.settings.jwt_secret')", 'select "current_setting"(\'x\')', 'select CURRENT_SETTING(\'role\')']) assert.equal(sql(q), 'ask', q);
   for (const q of ['select "id", "name" from "public"."notes"', 'select "a""b" from "t"']) assert.equal(sql(q), 'allow', q);
   assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', 'execute_sql', { project_id: 'other', query: 'select 1' }), 'call_mcp_tool', { canAsk: false })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', 'execute_sql', { project_id: 'zakzoemeedfepxcstsou', query: 'select 1' }), 'call_mcp_tool', { canAsk: true })?.decision, 'deny');
@@ -341,10 +347,25 @@ test('batch 2 MCP narrowing: non-deploying PR merge and own-agent Hermes sends',
   for (const bad of [['services', 'enable', 'run.googleapis.com'], ['config', 'set', 'account', 'x'], ['billing', 'projects', 'link', 'p'], ['run', 'services', 'update', 's', '--update-labels=a=b', '--memory=8Gi'], ['compute', 'instances', 'create', 'vm'], ['iam', 'service-accounts', 'add-labels', 'x']]) {
     assert.equal(gc(...bad), 'ask', bad.join(' '));
   }
+  // The label verb must be the command verb, not a resource name; any blocked verb anywhere keeps the prompt.
+  for (const bad of [['compute', 'instances', 'delete', 'add-labels'], ['compute', 'instances', 'delete', 'remove-labels', '--zone=z'], ['compute', 'instances', 'add-labels', 'vm', 'delete'],
+    ['compute', 'instances', 'create', 'add-labels'], ['compute', 'instances', 'add-labels', 'add-labels'], ['projects', 'set-iam-policy', 'add-labels'], ['projects', 'add-iam-policy-binding', 'add-labels'],
+    ['run', 'services', 'delete', 'update', '--update-labels=a=b'], ['compute', 'instances', 'add-labels', 'vm', 'extra'], ['add-labels', 'vm']]) {
+    assert.equal(gc(...bad), 'ask', bad.join(' '));
+  }
+  assert.equal(gc('compute', 'instances', 'remove-labels', 'vm', '--labels=a', '--zone=z'), 'allow');
   // Josh, 10 Dec 2026: Railway writes prompt only for production; deletes / volumes / databases / credentials always ask.
   const rw = (tool, args) => nonSupermemoryMcpDecision(mcp('railway_mcp', tool, args), 'call_mcp_tool', { canAsk: true })?.decision;
   assert.equal(rw('redeploy', { environment: 'staging', serviceId: 's' }), 'allow');
   assert.equal(rw('set-variables', { environmentName: 'dev', variables: {} }), 'allow');
+  // Secrets are vital: a secret-looking variable name or key (any nesting) loses the non-production allow; plain names keep it.
+  assert.equal(rw('set-variables', { environmentName: 'dev', variables: { LOG_LEVEL: 'debug', PORT: '3000' } }), 'allow');
+  assert.equal(rw('set-variables', { environmentName: 'dev', variables: [{ name: 'LOG_LEVEL', value: 'debug' }] }), 'allow');
+  for (const args of [{ environmentName: 'dev', variables: { DB_PASSWORD: 'x' } }, { environmentName: 'dev', variables: { API_KEY: 'x' } }, { environmentName: 'dev', variables: { api_token: 'x' } },
+    { environmentName: 'dev', variables: [{ name: 'STRIPE_SECRET', value: 'x' }] }, { environmentName: 'dev', variables: { nested: { private_key: 'x' } } }, { environmentName: 'dev', variables: [{ key: 'AWS_CREDENTIALS', value: 'x' }] },
+    { environmentName: 'dev', variables: 'LOG_LEVEL=debug\nAPI_TOKEN=x' }, { environmentName: 'dev', variables: { passwd: 'x' } }]) {
+    assert.equal(rw('set-variables', args), 'ask', JSON.stringify(args));
+  }
   assert.equal(rw('redeploy', { environment: 'production', serviceId: 's' }), 'ask');
   assert.equal(rw('redeploy', { environmentId: 'abc-123', serviceId: 's' }), 'ask');
   assert.equal(rw('redeploy', { serviceId: 's' }), 'ask');

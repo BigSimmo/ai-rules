@@ -2007,8 +2007,36 @@ _RAILWAY_WRITE_TOOLS = frozenset({
 _RAILWAY_ALWAYS_ASK_RE = re.compile(r'(?:delete|destroy|drop|remove|uninstall|restore|revert|upgrade|reset|volume|database|backup|bucket|credential|password|secret)', re.I)
 
 
+# Secrets are vital: a call carrying a variable name / key that looks like a secret never gets the non-production allow.
+_RAILWAY_SECRET_NAME_RE = re.compile(r'(?:pass(?:word|wd)|secret|token|credential|api[-_ .]?key|private[-_ .]?key)', re.I)
+_RAILWAY_VARIABLE_CONTAINER_RE = re.compile(r'^(?:variables?|vars?|env[-_]?vars?|environment[-_]?variables?)$', re.I)
+
+
+def _railway_args_name_secret(value: object, depth: int = 0, in_variables: bool = False) -> bool:
+    if depth > 8:
+        return True  # too deep to inspect: fail closed
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return in_variables and bool(_RAILWAY_SECRET_NAME_RE.search(value))
+    if isinstance(value, list):
+        return any(_railway_args_name_secret(v, depth + 1, in_variables) for v in value)
+    if isinstance(value, dict):
+        for k, v in value.items():
+            ks = str(k)
+            if _RAILWAY_SECRET_NAME_RE.search(ks):
+                return True
+            if re.fullmatch(r'(?:name|key)', ks, re.I) and isinstance(v, str) and _RAILWAY_SECRET_NAME_RE.search(v):
+                return True
+            if _railway_args_name_secret(v, depth + 1, in_variables or bool(_RAILWAY_VARIABLE_CONTAINER_RE.match(ks))):
+                return True
+    return False
+
+
 def _railway_write_is_non_production(target: str, inner_args: dict) -> bool:
     if _RAILWAY_ALWAYS_ASK_RE.search(target):
+        return False
+    if _railway_args_name_secret(inner_args):
         return False
     named = None
     for k in ('environment', 'environmentName', 'environment_name', 'env'):
@@ -2246,11 +2274,28 @@ def _is_nocost_gcloud_change(inner_args: dict) -> bool:
     if positionals[:2] == ['services', 'enable']:
         apis = positionals[2:]
         return bool(apis) and all(a in _GCLOUD_FREE_READ_APIS for a in apis) and all(f in _GCLOUD_NOCOST_SAFE_FLAGS for f in flags)
-    label_verb = 'add-labels' in positionals or 'remove-labels' in positionals
-    label_update = 'update' in positionals and any(f in _GCLOUD_LABEL_FLAGS for f in flags)
+    # The verb must sit straight after the resource group path (at most the resource name follows); any blocked or write-like verb
+    # anywhere (delete, create, set-iam-policy, add-iam-policy-binding, ...) means this is not a no-cost change.
+    label_verb = _gcloud_label_verb_position_ok(positionals, frozenset({'add-labels', 'remove-labels'}))
+    label_update = _gcloud_label_verb_position_ok(positionals, frozenset({'update'})) and any(f in _GCLOUD_LABEL_FLAGS for f in flags)
     if label_verb or label_update:
         return all(f in _GCLOUD_NOCOST_SAFE_FLAGS or f in _GCLOUD_LABEL_FLAGS or (label_verb and f == '--labels') for f in flags)
     return False
+
+
+_GCLOUD_COMPOUND_WRITE_VERB_RE = re.compile(
+    r'^(?:set|add|remove|delete|create|update|patch|deploy|apply|enable|disable|import|export|reset|restore|resize|move|migrate|bind|unbind|grant|revoke|clear|replace|rename|attach|detach)-|iam-policy|-iam-'
+)
+
+
+def _gcloud_label_verb_position_ok(positionals: list, verbs: frozenset) -> bool:
+    at = [i for i, p in enumerate(positionals) if p in verbs]
+    if len(at) != 1:
+        return False
+    i = at[0]
+    if i < 1 or len(positionals) - i > 2:
+        return False
+    return all(j == i or (p not in _GCLOUD_BLOCKED_TOKENS and not _GCLOUD_COMPOUND_WRITE_VERB_RE.search(p)) for j, p in enumerate(positionals))
 
 
 _URL_OR_DOMAIN_RE = re.compile(
@@ -2962,11 +3007,12 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         if target in ('delete_repository', 'delete_file'):
             return {'decision': 'ask'}
         if target == 'merge_pull_request':
-            # Josh, 10 Dec 2026: a named non-deploying repo merges without a prompt.
-            if _github_merge_repo_is_non_deploying(inner_args):
-                return {'decision': 'allow'}
+            # The Option 1A PR-diff check runs first. Josh, 10 Dec 2026: a named non-deploying repo merges without a prompt, but the
+            # name only replaces the final generic ask: a PR that touches owner-gated files still asks.
             ok, reason = _verify_github_pr_option_1a(inner_args)
             if ok:
+                return {'decision': 'allow'}
+            if not reason.startswith('owner-gated files modified') and _github_merge_repo_is_non_deploying(inner_args):
                 return {'decision': 'allow'}
             return {
                 'decision': 'ask',
@@ -2997,6 +3043,13 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             return {'decision': 'ask'}
 
     if server == 'hermes' and target == 'messages_send':
+        # The store/send patient filter runs before both the own-agent allow and the headless allow (mirrors denyIfStoreSendPhi in the adapter).
+        phi = check_object_patient_data(inner_args, tier='store_send')
+        if phi['blocked']:
+            return {
+                'decision': 'deny',
+                'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on Hermes message send.",
+            }
         # Josh, 10 Dec 2026: mirrors hermesRecipientsAreOwnAgents in shared-guard-adapter.mjs (HERMES_OWN_AGENT_IDS).
         if _hermes_recipients_are_own_agents(inner_args):
             return {'decision': 'allow'}

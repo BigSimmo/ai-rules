@@ -1096,7 +1096,7 @@ def estop_read_only_call(tool_name: str = "", command: str = "") -> bool:
     if not cmd.strip():
         if _ESTOP_RO_TOOL_RE.match(tool):
             return True
-        return bool(_ESTOP_RO_MCP_RE.match(tool)) and not _ESTOP_RO_MCP_UNSAFE_RE.search("__".join(tool.split("__")[2:]))
+        return bool(_ESTOP_RO_MCP_RE.match(tool)) and not _ESTOP_RO_MCP_UNSAFE_RE.search(tool)
     if re.search(r"[<>`$(){}\r]", cmd) or len(cmd) > 2000:
         return False
     stmts = [x.strip() for x in re.split(r"&&|\|\||[;|&\n]", cmd) if x.strip()]
@@ -1106,8 +1106,12 @@ def estop_read_only_call(tool_name: str = "", command: str = "") -> bool:
         tokens = [re.sub(r"^([\"'])([\s\S]*)\1$", r"\2", t) for t in re.findall(r"\"[^\"]*\"|'[^']*'|\S+", stmt)]
         if not tokens or re.match(r"^\w+=", tokens[0]):
             return False
-        program = re.sub(r"\.(?:exe|cmd|bat|ps1)$", "", tokens[0].replace("\\", "/").split("/")[-1].lower())
-        low = [a.lower() for a in tokens[1:]]
+        # The program must be a bare command name: no path, no script/launcher extension (a bare `name.exe` is fine).
+        if re.search(r"[\\/]", tokens[0]) or re.search(r"\.(?:ps1|cmd|bat|sh|py|mjs|js)$", tokens[0], re.I):
+            return False
+        program = re.sub(r"\.exe$", "", tokens[0].lower())
+        args = tokens[1:]
+        low = [a.lower() for a in args]
         if program in _ESTOP_RO_PROGRAMS:
             if program in ("rg", "grep") and any(re.match(r"^--pre\b|^--pre-glob\b", a) for a in low):
                 return False
@@ -1120,9 +1124,10 @@ def estop_read_only_call(tool_name: str = "", command: str = "") -> bool:
             i = 0
             while i < len(low) and low[i] == "--no-pager":
                 i += 1
-            if i < len(low) and low[i] in ("-c", "--git-dir", "--work-tree", "--exec-path"):
+            # Original-case args tell `-C <dir>` (allowed) from `-c <config>` (rejected).
+            if i < len(low) and (args[i] == "-c" or low[i] in ("--git-dir", "--work-tree", "--exec-path")):
                 return False
-            if i < len(low) and low[i] == "-C":
+            if i < len(low) and args[i] == "-C":
                 i += 2
             while i < len(low) and low[i] == "--no-pager":
                 i += 1
@@ -1141,8 +1146,13 @@ def estop_read_only_call(tool_name: str = "", command: str = "") -> bool:
                 continue
             return False
         if program == "node":
-            # Exactly `node <path>scripts/estop.mjs status`: no Node option, no extra token, no chaining, no env prefix (rejected above).
-            if len(stmts) == 1 and len(tokens) == 3 and low[1] == "status" and re.search(r"(?:^|/)scripts/estop\.mjs$", low[0].replace("\\", "/")):
+            # Exactly `node scripts/estop.mjs status` (or ./scripts/estop.mjs, or an absolute .../ai-rules/scripts/estop.mjs): no Node option,
+            # no extra token, no chaining, no env prefix (rejected above).
+            script = low[0].replace("\\", "/") if low else ""
+            script_ok = bool(re.fullmatch(r"(?:\./)?scripts/estop\.mjs", script)) or (
+                not re.search(r"(?:^|/)\.\.(?:/|$)", script) and bool(re.fullmatch(r"(?:[a-z]:)?/(?:[^/]+/)*ai-rules/scripts/estop\.mjs", script))
+            )
+            if len(stmts) == 1 and len(tokens) == 3 and low[1] == "status" and script_ok:
                 continue
             return False
         return False
@@ -1156,19 +1166,22 @@ def estop_corrupt_alert(reason: str, alert_path: pathlib.Path | str | None) -> b
     """Best-effort alert for an unreadable or corrupt ESTOP state file: stderr plus a line in an alerts log beside the state (at most one per minute)."""
     if not _ESTOP_CORRUPT_RE.search(str(reason or "")):
         return False
+    recent = False
     try:
-        import sys
-        sys.stderr.write(f"GUARD-ALERT: ESTOP state file is unreadable or corrupt ({str(reason)[:160]}). Writes stay blocked; read-only checks are allowed. Josh needs to inspect it.\n")
-    except Exception:
+        if alert_path:
+            recent = (time.time() - pathlib.Path(alert_path).stat().st_mtime) < 60
+    except OSError:
         pass
+    # stderr shares the 60-second gate with the alert-file write.
+    if not recent:
+        try:
+            import sys
+            sys.stderr.write(f"GUARD-ALERT: ESTOP state file is unreadable or corrupt ({str(reason)[:160]}). Writes stay blocked; read-only checks are allowed. Josh needs to inspect it.\n")
+        except Exception:
+            pass
     try:
         if alert_path:
             ap = pathlib.Path(alert_path)
-            recent = False
-            try:
-                recent = (time.time() - ap.stat().st_mtime) < 60
-            except OSError:
-                pass
             if not recent:
                 ap.parent.mkdir(parents=True, exist_ok=True)
                 with ap.open("a", encoding="utf-8") as fh:

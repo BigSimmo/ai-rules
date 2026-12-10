@@ -360,6 +360,12 @@ test('batch 2: read-only checks run under an active ESTOP, writes stay blocked, 
   for (const command of ['ls', 'git status', 'git log --oneline | head -3', 'git diff', 'cat README.md']) assert.equal(call('Bash', { command }), null, command);
   assert.equal(call('Read', { file_path: 'README.md' }), null);
   assert.equal(call('Bash', { command: 'node scripts/estop.mjs status' }), null);
+  for (const command of ['node ./scripts/estop.mjs status', 'node .\\scripts\\estop.mjs status', 'node /home/u/ai-rules/scripts/estop.mjs status', 'git -C /tmp/repo status', 'rg.exe foo']) {
+    assert.equal(call('Bash', { command }), null, command);
+  }
+  for (const command of ['./ls.ps1', '/tmp/cat.exe', 'C:\\x\\cat.exe', 'cat.cmd x', 'ls.sh', 'node /tmp/estop.mjs status', 'node /tmp/scripts/estop.mjs status', 'git -c core.pager=x status']) assert.match(call('Bash', { command }) ?? '', /BLOCKED: Global emergency stop/, command);
+  assert.match(call('mcp__secret_store__get', {}) ?? '', /BLOCKED: Global emergency stop/);
+  assert.equal(call('mcp__notes__get_page', {}), null);
   for (const command of ['node --require=/tmp/evil.cjs scripts/estop.mjs status', 'node -r /tmp/evil.cjs scripts/estop.mjs status', 'NODE_OPTIONS=--require=/tmp/evil.cjs node scripts/estop.mjs status', 'node scripts/estop.mjs status --x', 'node scripts/estop.mjs status; rm x', 'node scripts/estop.mjs status && ls', 'node scripts/estop.mjs status | cat', 'node scripts/estop.mjs status > out.txt', 'ls; node scripts/estop.mjs status']) assert.match(call('Bash', { command }) ?? '', /BLOCKED: Global emergency stop/, command);
   for (const command of ['touch out.txt', 'git status > out.txt', 'rm x', 'git push', 'ls; rm x', 'echo $(touch x)']) assert.match(call('Bash', { command }) ?? '', /BLOCKED: Global emergency stop/, command);
   assert.match(call('Write', { file_path: 'x.txt', content: 'x' }) ?? '', /BLOCKED: Global emergency stop/);

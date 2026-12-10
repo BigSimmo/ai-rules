@@ -926,7 +926,7 @@ export function estopReadOnlyCall({ toolName = '', command = '' } = {}) {
   const cmd = typeof command === 'string' ? command : '';
   if (!cmd.trim()) {
     if (ESTOP_RO_TOOL_RE.test(tool)) return true;
-    return ESTOP_RO_MCP_RE.test(tool) && !ESTOP_RO_MCP_UNSAFE_RE.test(tool.split('__').slice(2).join('__'));
+    return ESTOP_RO_MCP_RE.test(tool) && !ESTOP_RO_MCP_UNSAFE_RE.test(tool);
   }
   if (/[<>`$(){}]|\r/.test(cmd) || cmd.length > 2000) return false;
   const stmts = cmd.split(/&&|\|\||[;|&\n]/).map(s => s.trim()).filter(Boolean);
@@ -934,7 +934,9 @@ export function estopReadOnlyCall({ toolName = '', command = '' } = {}) {
   for (const stmt of stmts) {
     const tokens = stmt.match(/"[^"]*"|'[^']*'|\S+/g)?.map(t => t.replace(/^(["'])([\s\S]*)\1$/, '$2')) ?? [];
     if (!tokens.length || /^\w+=/.test(tokens[0])) return false;
-    const program = tokens[0].replace(/\\/g, '/').split('/').pop().toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/, '');
+    // The program must be a bare command name: no path, no script/launcher extension (a bare `name.exe` is fine).
+    if (/[\\/]/.test(tokens[0]) || /\.(?:ps1|cmd|bat|sh|py|mjs|js)$/i.test(tokens[0])) return false;
+    const program = tokens[0].toLowerCase().replace(/\.exe$/, '');
     const args = tokens.slice(1);
     const low = args.map(a => a.toLowerCase());
     if (ESTOP_RO_PROGRAMS.has(program)) {
@@ -948,8 +950,9 @@ export function estopReadOnlyCall({ toolName = '', command = '' } = {}) {
     if (program === 'git') {
       let i = 0;
       while (low[i] === '--no-pager') i++;
-      if (['-c', '--git-dir', '--work-tree', '--exec-path'].includes(low[i])) return false;
-      if (low[i] === '-C') i += 2;
+      // Original-case args tell `-C <dir>` (allowed) from `-c <config>` (rejected).
+      if (args[i] === '-c' || ['--git-dir', '--work-tree', '--exec-path'].includes(low[i])) return false;
+      if (args[i] === '-C') i += 2;
       while (low[i] === '--no-pager') i++;
       const sub = low[i];
       if (low.some(a => /^(?:--output|-o)(?:=|$)|^--ext-diff$|^--textconv$/.test(a))) return false;
@@ -964,8 +967,11 @@ export function estopReadOnlyCall({ toolName = '', command = '' } = {}) {
       return false;
     }
     if (program === 'node') {
-      // Exactly `node <path>scripts/estop.mjs status`: no Node option, no extra token, no chaining, no env prefix (rejected above).
-      if (stmts.length === 1 && tokens.length === 3 && low[1] === 'status' && /(?:^|\/)scripts\/estop\.mjs$/.test(low[0].replace(/\\/g, '/'))) continue;
+      // Exactly `node scripts/estop.mjs status` (or ./scripts/estop.mjs, or an absolute .../ai-rules/scripts/estop.mjs): no Node option, no extra
+      // token, no chaining, no env prefix (rejected above).
+      const script = low[0]?.replace(/\\/g, '/') ?? '';
+      const scriptOk = /^(?:\.\/)?scripts\/estop\.mjs$/.test(script) || (!/(?:^|\/)\.\.(?:\/|$)/.test(script) && /^(?:[a-z]:)?\/(?:[^/]+\/)*ai-rules\/scripts\/estop\.mjs$/.test(script));
+      if (stmts.length === 1 && tokens.length === 3 && low[1] === 'status' && scriptOk) continue;
       return false;
     }
     return false;
@@ -976,11 +982,12 @@ const ESTOP_CORRUPT_RE = /corrupt|unreadable|malformed|invalid_schema|integrity|
 /** Best-effort alert for an unreadable or corrupt ESTOP state file: stderr plus a line in an alerts log beside the state (at most one per minute). */
 export function estopCorruptAlert(reason, alertPath) {
   if (!ESTOP_CORRUPT_RE.test(String(reason ?? ''))) return false;
-  try { process.stderr.write(`GUARD-ALERT: ESTOP state file is unreadable or corrupt (${String(reason).slice(0, 160)}). Writes stay blocked; read-only checks are allowed. Josh needs to inspect it.\n`); } catch {}
+  let recent = false;
+  try { if (alertPath) recent = Date.now() - statSync(alertPath).mtimeMs < 60_000; } catch {}
+  // stderr shares the 60-second gate with the alert-file write.
+  if (!recent) try { process.stderr.write(`GUARD-ALERT: ESTOP state file is unreadable or corrupt (${String(reason).slice(0, 160)}). Writes stay blocked; read-only checks are allowed. Josh needs to inspect it.\n`); } catch {}
   try {
     if (alertPath) {
-      let recent = false;
-      try { recent = Date.now() - statSync(alertPath).mtimeMs < 60_000; } catch {}
       if (!recent) {
         mkdirSync(path.dirname(alertPath), { recursive: true });
         appendFileSync(alertPath, `${new Date().toISOString()} ESTOP state unreadable/corrupt: ${String(reason).slice(0, 300)}\n`);

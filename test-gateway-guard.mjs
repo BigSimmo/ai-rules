@@ -1,7 +1,7 @@
 // Lane B, 22 Nov 2026: the Hermes gateway guard (decision 25). Run: node test-gateway-guard.mjs
 // Also checks the two hook hosts end to end: Claude (run-ward-shell-hook.mjs) and Codex (ward-boundary.mjs).
 import { gatewayDecision } from './gateway-guard.mjs';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -43,10 +43,12 @@ const cases = [
   ['ls', 'pass'],
 ];
 let bad = 0;
+let total = 0; // shared counter: cases, window checks and host checks
 // Josh, 10 Dec 2026: the existing cases run at a fixed Perth noon so the 02:00-04:00 restart window never changes them.
 const NOON_PERTH = new Date('2026-12-10T04:00:00Z');
 for (const [c, want] of cases) {
   const got = gatewayDecision(sh(c), { now: NOON_PERTH }) ? 'stop' : 'pass';
+  total++;
   if (got !== want) bad++;
   console.log(`${got === want ? 'PASS' : 'FAIL'} ${want.padEnd(4)} ${c}`);
 }
@@ -55,7 +57,7 @@ for (const [c, want] of cases) {
   const dir = mkdtempSync(join(tmpdir(), 'gw-window-'));
   process.env.GATEWAY_RESTART_WINDOW_FILE = join(dir, 'state.json');
   const at = iso => ({ now: new Date(iso) });
-  const check = (label, got, want) => { if (got !== want) bad++; console.log(`${got === want ? 'PASS' : 'FAIL'} window: ${label} -> ${got} (want ${want})`); };
+  const check = (label, got, want) => { total++; if (got !== want) bad++; console.log(`${got === want ? 'PASS' : 'FAIL'} window: ${label} -> ${got} (want ${want})`); };
   const R = 'hermes gateway restart';
   check('outside window (01:59 Perth) refused', gatewayDecision(sh(R), at('2026-12-09T17:59:00Z')) ? 'stop' : 'pass', 'stop');
   check('outside window (04:00 Perth) refused', gatewayDecision(sh(R), at('2026-12-09T20:00:00Z')) ? 'stop' : 'pass', 'stop');
@@ -70,6 +72,11 @@ for (const [c, want] of cases) {
   }
   check('single restart still allowed after refused chains (allowance unspent)', gatewayDecision(sh(R), at('2026-12-11T18:35:00Z')) ? 'stop' : 'pass', 'pass');
   check('next night window allowed again', gatewayDecision(sh(R), at('2026-12-10T18:30:00Z')) ? 'stop' : 'pass', 'pass');
+  // Atomic claim: a marker that already exists for the window (another process won the race) means the allowance is spent.
+  process.env.GATEWAY_RESTART_WINDOW_FILE = join(dir, 'race.json');
+  writeFileSync(join(dir, 'race.json.2026-12-20.used'), '{}');
+  check('pre-existing window marker (lost race) refused', gatewayDecision(sh(R), at('2026-12-19T18:30:00Z')) ? 'stop' : 'pass', 'stop');
+  check('marker file name carries the window key', existsSync(join(dir, 'state.json.2026-12-12.used')) ? 'yes' : 'no', 'yes');
   writeFileSync(join(dir, 'blocker'), 'x');
   process.env.GATEWAY_RESTART_WINDOW_FILE = join(dir, 'blocker', 'state.json');
   check('unwritable state stays refused', gatewayDecision(sh(R), at('2027-01-10T18:30:00Z')) ? 'stop' : 'pass', 'stop');
@@ -85,9 +92,10 @@ for (const [name, args, want] of hosts) {
   for (const [c, w] of [['hermes gateway restart', want], ['hermes gateway status', 'none']]) {
     const r = spawnSync(process.execPath, args, { input: sh(c), encoding: 'utf8' });
     let got = 'none'; try { got = JSON.parse(r.stdout.trim().split('\n').pop() || '{}').hookSpecificOutput?.permissionDecision ?? 'none'; } catch { got = 'unreadable'; }
+    total++;
     if (got !== w) bad++;
     console.log(`${got === w ? 'PASS' : 'FAIL'} ${name} host: ${c} -> ${got} (want ${w})`);
   }
 }
-console.log(bad ? `${bad} FAILED` : `ALL PASS (${cases.length + 4})`);
+console.log(bad ? `${bad} FAILED` : `ALL PASS (${total})`);
 process.exit(bad ? 1 : 0);
