@@ -11,6 +11,9 @@
 #   bash sync.sh --public [--check]
 #     generate/check only the approved public projection; never sync installed clients
 #
+# A full sync (no scope flag) also copies hooks-src/supermemory_hook.py over the Antigravity/Gemini CLI
+# (.gemini/config/hooks) and Grok CLI (.grok/hooks) installed copies; --check reports them when they differ.
+#
 # Each target holds the shared text between a BEGIN and an END marker line. Everything outside the
 # markers belongs to that tool (its own notes, Ward Flow rules, saved memories) and is never touched.
 # A target missing either marker is reported and skipped rather than guessed at. Exit 1 means at
@@ -56,10 +59,16 @@ fi
 if [ "$scope" = "all" ] && [ "$mode" = "--check" ]; then
   python "$py_dir/sync_delivery.py" --scope "$scope" "$mode" || exit $?
   rc=0
-  for feature in prompt-perfector paperclip-router; do
+  for feature in prompt-perfector paperclip-router supermemory-hook; do
     python "$py_dir/shared-feature-deploy.py" --repo-root "$py_dir" --feature "$feature" --check || rc=$?
   done
   exit "$rc"
 fi
 
-exec python "$py_dir/sync_delivery.py" --scope "$scope" "$mode"
+python "$py_dir/sync_delivery.py" --scope "$scope" "$mode"
+rc=$?
+# The Antigravity/Gemini CLI and Grok CLI copies of supermemory_hook.py are plain copies of hooks-src/supermemory_hook.py.
+if [ "$scope" = "all" ]; then
+  python "$py_dir/shared-feature-deploy.py" --repo-root "$py_dir" --feature supermemory-hook --apply || rc=$?
+fi
+exit "$rc"
