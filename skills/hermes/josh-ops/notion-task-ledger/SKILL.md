@@ -25,8 +25,8 @@ Legacy reference for pausing, closing, or inspecting existing rows in the retire
 
 ## Authority
 
-- **Paperclip** is the sole live master coding & ops board; **Notion** is Docs-only plus a read-only mirror (never a new task ledger; legacy `dot Task Ledger` rows are only paused or closed, never added). **Crosswalk** (`joshagentshq`) holds `lessons`, `deferred`, and the offline fallback with no two-way sync; **Todoist** is personal.
-- Keep task state, blockers, and next actions strictly in this ledger (L1); **never** mirror task status changes into Supermemory. A task is not a durable fact.
+- **Paperclip** is the sole live master coding & ops board; **Notion** is Docs-only plus a read-only Rules Register mirror (never a new task ledger; legacy `dot Task Ledger` rows are only paused or closed, never added). **Crosswalk** (`joshagentshq`) holds `lessons`, `deferred`, and the offline fallback with no two-way sync; **Todoist** is personal.
+- Keep live task state, blockers, and next actions strictly in **Paperclip** (or Crosswalk fallback when offline, and only pause/close existing legacy Notion rows); **never** mirror task status changes into Supermemory. A task is not a durable fact.
 - Only the parent Coordinator may write built-in memory or Supermemory, following memory-curation-discipline. A notable settled decision may have a separate decision reference, never a task-status mirror.
 - Never promote a candidate, a prepared patch, a passing test, or a merge into a "verified" claim without a receipt.
 
@@ -152,6 +152,7 @@ emphasis and backticks, collapse whitespace, compare case-insensitively.
 
 - **Do not create new rows** in `dot Task Ledger` (retired for new tasks; route new tasks to Paperclip).
 - Update an existing legacy row (only to pause or close it) with `mcp__notion__notion_update_page`, `command: "update_properties"`, `page_id` set to the row's page id, and only the properties that changed.
+- For a deferred legacy row, set `Status` to `Paused` and `Next action` to `Deferred: <reason>`.
 - On a status change, update the same row and write `Current verified receipt` and `Last verified` in the same call.
 - Preserve unrelated fields on every write; send only the changed properties.
 - Preserve `Last verified` and `Evidence` unless new evidence supports changing them; a reconciliation that found nothing new leaves `Last verified` untouched.
