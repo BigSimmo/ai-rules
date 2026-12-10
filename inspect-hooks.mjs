@@ -69,19 +69,22 @@ export function inspectHermesHooks(file,host,owner,purpose){
 export function inventory(homeDir=home){
   const grokHooksDir=path.join(homeDir,'.grok/hooks');
   const grokHookEntries=[];
+  const discoveryWarnings=[];
   try{
-    if(fs.existsSync(grokHooksDir)){
-      for(const fileName of fs.readdirSync(grokHooksDir).filter((name)=>name.endsWith('.json')).sort()){
-        if(fileName==='supermemory.json'){
-          grokHookEntries.push(['.grok/hooks/supermemory.json','Grok CLI','Shared AI guard owner','Grok CLI Supermemory lifecycle and PreToolUse safety hooks']);
-        }else if(fileName==='guards.json'){
-          grokHookEntries.push(['.grok/hooks/guards.json','Grok CLI (guards)','Shared AI guard owner','Grok CLI PreToolUse safety guard']);
-        }else{
-          grokHookEntries.push([`.grok/hooks/${fileName}`,`Grok CLI (${fileName.replace(/\.json$/,'')})`,'Shared AI guard owner',`Grok CLI hook registration (${fileName})`]);
-        }
+    for(const fileName of fs.readdirSync(grokHooksDir).filter((name)=>name.endsWith('.json')).sort()){
+      if(fileName==='supermemory.json'){
+        grokHookEntries.push(['.grok/hooks/supermemory.json','Grok CLI','Shared AI guard owner','Grok CLI Supermemory lifecycle and PreToolUse safety hooks']);
+      }else if(fileName==='guards.json'){
+        grokHookEntries.push(['.grok/hooks/guards.json','Grok CLI (guards)','Shared AI guard owner','Grok CLI PreToolUse safety guard']);
+      }else{
+        grokHookEntries.push([`.grok/hooks/${fileName}`,`Grok CLI (${fileName.replace(/\.json$/,'')})`,'Shared AI guard owner',`Grok CLI hook registration (${fileName})`]);
       }
     }
-  }catch{}
+  }catch(error){
+    if(error?.code!=='ENOENT'){
+      discoveryWarnings.push({host:'Grok CLI',status:'incomplete',errorType:'DirectoryReadError'});
+    }
+  }
   const hasSupermemory=grokHookEntries.some(([relative])=>relative==='.grok/hooks/supermemory.json');
   const entries=[
     ['.codex/hooks.json','Codex','Shared AI guard owner','Protected work, Ward boundary, model routing, and session ownership'],
@@ -100,6 +103,7 @@ export function inventory(homeDir=home){
   ];
   return {schema:1,checkedUtc:new Date().toISOString(),readOnly:true,handlersExecuted:0,
     privacy:'No command text, tool arguments, transcript, environment or credential values included',
+    discoveryWarnings,
     registrations:[
       ...entries.map(([relative,host,owner,purpose])=>{
         const file=path.join(homeDir,relative).replaceAll('\\','/');
