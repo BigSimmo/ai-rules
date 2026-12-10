@@ -18,6 +18,9 @@ param(
     [string]$ExpectedRevision = '',
     [string]$Rollback = '',
     [switch]$IncludeCloud,
+    # Cloud delivery needs a separate explicit owner OK; a merge does not authorise it.
+    # Only Josh himself passes -OwnerApprovedCloud; agents must never add it on their own.
+    [switch]$OwnerApprovedCloud,
     [string]$UpdateNotion = '',
     [string]$LedgerNotionPage = '',
     [string]$Reviewed = 'Release rules sync and verification',
@@ -132,6 +135,10 @@ if ($modeCount -gt 1) {
     exit 2
 }
 $mode = if ($Apply) { 'apply' } elseif (-not [string]::IsNullOrWhiteSpace($Rollback)) { 'rollback' } else { 'dry-run' }
+if ($Apply -and $IncludeCloud -and -not $OwnerApprovedCloud) {
+    [Console]::Error.WriteLine('-Apply -IncludeCloud refused: live Cloud delivery needs a separate explicit owner OK (a merge does not authorise it). Josh must pass -OwnerApprovedCloud himself, or run local release without -IncludeCloud.')
+    exit 2
+}
 if ($Apply -and $ExpectedRevision -notmatch '\A[0-9a-f]{40}\z') {
     [Console]::Error.WriteLine('-Apply requires -ExpectedRevision with the full approved commit SHA.')
     exit 2
