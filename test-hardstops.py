@@ -68,7 +68,25 @@ class HardstopsTests(unittest.TestCase):
                 )["allowed"]
             )
             estop.write_text('{"active": true, "reason": "drill"}', encoding="utf-8")
-            self.assertEqual(hardstops.evaluate_hardstops({"command": "git status"}, opts)["code"], "ESTOP_ACTIVE")
+            # Josh, 10 Dec 2026: writes stay blocked while ESTOP is active; clearly read-only checks run.
+            self.assertEqual(hardstops.evaluate_hardstops({"command": "git commit -m drill"}, opts)["code"], "ESTOP_ACTIVE")
+            self.assertEqual(hardstops.evaluate_hardstops({"command": "touch out.txt"}, opts)["code"], "ESTOP_ACTIVE")
+            for ok_cmd in ("git status", "git log --oneline | head -5", "git diff", "ls -la"):
+                self.assertTrue(hardstops.evaluate_hardstops({"command": ok_cmd}, opts)["allowed"], ok_cmd)
+            self.assertTrue(hardstops.evaluate_hardstops({"toolName": "Read", "command": ""}, opts)["allowed"])
+            for bad_cmd in ("git status > out.txt", "cat a > b", "ls; rm x", "git push", "git diff --output=x", "find . -delete", "echo $(touch x)", "rg --pre ./x foo", "git checkout main", 'node -e "1"'):
+                self.assertEqual(hardstops.evaluate_hardstops({"command": bad_cmd}, opts)["code"], "ESTOP_ACTIVE", bad_cmd)
+            self.assertTrue(hardstops.evaluate_hardstops({"command": "node scripts/estop.mjs status"}, opts)["allowed"])
+            for bad_cmd in ("node --require=/tmp/evil.cjs scripts/estop.mjs status", "node -r /tmp/evil.cjs scripts/estop.mjs status", "NODE_OPTIONS=--require=/tmp/evil.cjs node scripts/estop.mjs status", "node scripts/estop.mjs status --x", "node scripts/estop.mjs status; rm x", "node scripts/estop.mjs status && ls", "node scripts/estop.mjs status | cat", "node scripts/estop.mjs status\nls", "node scripts/estop.mjs status > out.txt", "node scripts/estop.mjs status `id`", "node scripts/estop.mjs status $(id)", "ls; node scripts/estop.mjs status", "node evil.mjs status"):
+                self.assertEqual(hardstops.evaluate_hardstops({"command": bad_cmd}, opts)["code"], "ESTOP_ACTIVE", bad_cmd)
+            # Second review round: bare program names only; node script path pinned; `git -C <dir>` allowed, `-c` rejected; MCP unsafe-name check covers the server part.
+            for bad_cmd in ("./ls.ps1", "/tmp/cat.exe", "C:\\x\\cat.exe", "/bin/ls", "cat.cmd x", "ls.sh", "cat.py", "x.mjs status", "node /tmp/estop.mjs status", "node /tmp/scripts/estop.mjs status", "node ../scripts/estop.mjs status", "git -c core.pager=x status", "git -C . -c core.pager=x status"):
+                self.assertEqual(hardstops.evaluate_hardstops({"command": bad_cmd}, opts)["code"], "ESTOP_ACTIVE", bad_cmd)
+            for ok_cmd in ("ls", "cat README.md", "git status", "rg.exe foo", "git -C /tmp/repo status", "git -C /tmp/repo log --oneline", "node ./scripts/estop.mjs status", "node .\\scripts\\estop.mjs status", "node /home/u/ai-rules/scripts/estop.mjs status"):
+                self.assertTrue(hardstops.evaluate_hardstops({"command": ok_cmd}, opts)["allowed"], ok_cmd)
+            self.assertEqual(hardstops.evaluate_hardstops({"toolName": "mcp__secret_store__get", "command": ""}, opts)["code"], "ESTOP_ACTIVE")
+            self.assertTrue(hardstops.evaluate_hardstops({"toolName": "mcp__notes__get_page", "command": ""}, opts)["allowed"])
+            self.assertEqual(hardstops.evaluate_hardstops({"command": "git status", "action": "prod_write"}, opts)["code"], "ESTOP_ACTIVE")
 
     def test_r38_r41_signed_approvals(self):
         direct = hardstops.sign_approval(
@@ -103,7 +121,10 @@ class HardstopsTests(unittest.TestCase):
                 "josh_telegram_id": JOSH_TG,
                 "now_ms": BASE_NOW,
             }
-            self.assertEqual(hardstops.evaluate_hardstops({"action": "godmode", "sessionId": "s1"}, opts)["code"], "GODMODE_LOCK_MISSING")
+            # Josh, 10 Dec 2026: godmode / obliteratus no longer hard-denied; no lock is needed.
+            self.assertTrue(hardstops.evaluate_hardstops({"action": "godmode", "sessionId": "s1"}, opts)["allowed"])
+            self.assertTrue(hardstops.evaluate_hardstops({"command": "obliteratus run", "sessionId": "s1"}, opts)["allowed"])
+            self.assertEqual(hardstops.evaluate_hardstops({"command": "godmode git push origin main", "sessionId": "s1"}, opts)["code"], "PUSH_MAIN_BLOCKED")
             lock = hardstops.sign_godmode_lock(
                 {
                     "active": True,
@@ -403,12 +424,20 @@ class HardstopsTests(unittest.TestCase):
             tampered = hardstops.check_estop(estop_path, now_ms=BASE_NOW)
             self.assertTrue(tampered["blocked"])
             self.assertIn("integrity_mismatch", tampered["reason"])
-            self.assertEqual(hardstops.evaluate_hardstops({"command": "git status"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["code"], "ESTOP_ACTIVE")
+            # Josh, 10 Dec 2026: a corrupt ESTOP still blocks writes (fail-closed), lets read-only checks run, and logs an alert.
+            self.assertEqual(hardstops.evaluate_hardstops({"command": "touch out.txt"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["code"], "ESTOP_ACTIVE")
+            self.assertTrue(hardstops.evaluate_hardstops({"command": "git status"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["allowed"])
+            self.assertIn("ESTOP state unreadable/corrupt", (pathlib.Path(tmp) / "estop-alerts.log").read_text(encoding="utf-8"))
 
             # corrupt-estop.raw MUST fail closed.
             estop_path.write_text((fixture_dir / "corrupt-estop.raw").read_text(encoding="utf-8"), encoding="utf-8")
             self.assertTrue(hardstops.check_estop(estop_path, now_ms=BASE_NOW)["blocked"])
-            self.assertEqual(hardstops.evaluate_hardstops({"command": "git status"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["code"], "ESTOP_ACTIVE")
+            # Remove the earlier alert log so the 60-second dedup cannot mask this case's alert.
+            (pathlib.Path(tmp) / "estop-alerts.log").unlink(missing_ok=True)
+            # Josh, 10 Dec 2026: a corrupt ESTOP still blocks writes (fail-closed), lets read-only checks run, and logs an alert.
+            self.assertEqual(hardstops.evaluate_hardstops({"command": "touch out.txt"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["code"], "ESTOP_ACTIVE")
+            self.assertTrue(hardstops.evaluate_hardstops({"command": "git status"}, {"estop_path": estop_path, "now_ms": BASE_NOW})["allowed"])
+            self.assertIn("ESTOP state unreadable/corrupt", (pathlib.Path(tmp) / "estop-alerts.log").read_text(encoding="utf-8"))
 
             base_v2 = {
                 "schema_version": 2,

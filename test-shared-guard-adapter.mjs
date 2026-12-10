@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// Tests never spend the real 02:00-04:00 Perth gateway restart window (see gateway-guard.mjs).
+process.env.GATEWAY_RESTART_WINDOW = 'off';
 const NODE = process.execPath;
 const ADAPTER = fileURLToPath(new URL('./shared-guard-adapter.mjs', import.meta.url));
 // Do not canonicalize the fixture home here: the adapter should match the target's
@@ -64,8 +66,28 @@ try {
   r = run('antigravity', { toolCall: { name: 'edit_file', args: { Path: 'C:\\Users\\joshs\\.gemini\\antigravity\\scratch\\ok.md' } } });
   assert.equal(r.status, 0, r.stderr);
 
+  // Josh, 10 Dec 2026: creating a NEW file inside Backups is allowed; overwriting an existing backup file stays denied.
+  {
+    const newBackup = 'C:/Users/fixture-agent/Backups/claude-work/new-file.txt';
+    r = run('antigravity', { toolCall: { name: 'write_file', args: { Path: newBackup } } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.trim(), '');
+    if (process.platform !== 'win32') {
+      // On Linux the fixture path is relative to the working folder, so a real existing file can stand in for an existing backup.
+      const existingBackup = 'C:/Users/fixture-agent/Backups/claude-work/existing-backup.txt';
+      mkdirSync('C:/Users/fixture-agent/Backups/claude-work', { recursive: true });
+      writeFileSync(existingBackup, 'x');
+      try {
+        r = run('antigravity', { toolCall: { name: 'write_file', args: { Path: existingBackup } } });
+        assert.equal(r.status, 2, existingBackup);
+        assert.equal(JSON.parse(r.stdout).decision, 'deny', existingBackup);
+      } finally {
+        rmSync('C:', { recursive: true, force: true });
+      }
+    }
+  }
+
   for (const blockedPath of [
-    'C:/Users/fixture-agent/Backups/claude-work/test.txt',
     join(HOME, 'ai-rules', 'guard-tripwire.ps1'),
     'D:\\secrets\\test.env',
     join(HOME, 'AppData', 'Local', 'hermes', 'healthwa', 'PERMISSIONS.md'),
@@ -297,11 +319,20 @@ try {
   const mergeKey = n => JSON.parse(run('hermes', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: `WARD_ALLOW_PUSH=1 gh pr merge ${n} --squash -R BigSimmo/Ward-Flow` } }, hermesInteractiveEnv).stdout).rule_key;
   assert.notEqual(mergeKey(12), mergeKey(13), 'merge approvals are per PR');
 
-  // A call that needs more than one independent approval is refused, not part-approved on one prompt.
+  // Josh, 10 Dec 2026: a call that needs more than one independent approval now shows ONE combined prompt naming every reason
+  // (it used to be refused). Where the call is still refused for another reason (BLOCKED), that stays acceptable.
   r = run('hermes', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_PROTECTED_DELETE=1 gmail mutate send --to outsider@example.com --body hi; rm -rf C:/Users/joshs/ai-rules/global-rules.md' } }, hermesInteractiveEnv);
-  assert.equal(r.status, 2, `compound gated call must be refused: ${r.stdout} ${r.stderr}`);
-  assert.equal(JSON.parse(r.stdout).action, 'block');
-  assert.match(JSON.parse(r.stdout).message, /separate approvals|BLOCKED/);
+  {
+    const body = JSON.parse(r.stdout);
+    if (body.action === 'approve') {
+      assert.equal(r.status, 0, `combined prompt must exit 0: ${r.stdout} ${r.stderr}`);
+      assert.match(body.message, /\d approvals in one prompt/);
+      assert.match(body.rule_key, /:[0-9a-f]{12}$/);
+    } else {
+      assert.equal(r.status, 2, `compound gated call must be asked once or refused: ${r.stdout} ${r.stderr}`);
+      assert.equal(body.action, 'block');
+    }
+  }
 
   // Hard bans remain hard-blocked (action=block, exit=2) even when interactive Hermes can ask
   const hermesHardBlockCases = [
@@ -899,7 +930,6 @@ try {
       'Write-Output $env:OPENAI_API_KEY',
       'Get-ChildItem Env:',
       'curl -v -H "Authorization: Bearer $API_TOKEN" https://api.example.com/status',
-      'godmode',
       'git push --all origin',
       'git push -uf origin feature',
       'wrangler deploy --env production',
@@ -924,9 +954,13 @@ try {
       r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: allowedCmd } });
       assert.equal(r.status, 0, `antigravity adapter must allow benign command: ${allowedCmd} -> ${r.stdout} ${r.stderr}`);
     }
+    // Josh, 10 Dec 2026: godmode / obliteratus are no longer hard-denied; the vital fence (push to main etc.) still applies.
+    r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'godmode' } });
+    assert.equal(r.status, 0, `antigravity adapter must allow the godmode name without a lock: ${r.stdout} ${r.stderr}`);
     r = run('antigravity', { tool_name: 'godmode', tool_input: {} });
-    assert.equal(r.status, 2, 'antigravity adapter must deny godmode tool without lock');
-    assert.equal(JSON.parse(r.stdout).decision, 'deny');
+    assert.equal(r.status, 0, `antigravity adapter must allow a godmode tool without a lock: ${r.stdout} ${r.stderr}`);
+    r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'godmode git push origin main' } });
+    assert.equal(r.status, 2, 'godmode must not bypass the push-to-main block');
 
     // Lane-2 Drive/OneDrive write guard across all 6 adapter dialects
     const driveGuardBlocks = [

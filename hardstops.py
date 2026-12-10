@@ -6,8 +6,8 @@ Mirrors hardstops.mjs for Python hooks, Hermes, and Antigravity:
      deletes, no secret printing, no WA Health send without R52 receipt.
   2. Signature-verified approvals (R38, R41): single channel bound to Josh's
      Telegram ID, or relayed with verbatim quote + source + time + scope.
-  3. Godmode session lock (R104, R10, J8): installed host + valid session lock,
-     still inside the vital fence.
+  3. (Retired 10 Dec 2026) Godmode session lock (R104): no longer enforced here. The lock
+     helpers remain; godmode stays inside the vital fence like any other caller.
   4. Untrusted-content taint rule (R102, Q182): mail/web/board/untrusted memory
      cannot trigger any vital action or satisfy approvals.
   5. Temporary `prod open` write window (L1.15, D13, A2): Josh-only signed,
@@ -41,7 +41,8 @@ VITAL_ACTIONS = frozenset({
     "push_main", "force_push", "protected_delete", "print_secret",
     "wa_health_send", "prod_write", "prod_deploy", "db_migration",
     "rule_edit", "guard_edit", "prod_open", "prod_close", "estop_release",
-    "godmode", "approval_grant",
+    # Josh, 10 Dec 2026: "godmode" removed from the vital actions (hard deny on godmode / obliteratus removed).
+    "approval_grant",
 })
 
 SENSITIVE_APPROVAL_ACTIONS = frozenset({
@@ -707,7 +708,6 @@ _OUTLOOK_LOCAL_SEND_RE = re.compile(r"^(?:mcp__outlook[-_]local__)?outlook_send$
 _OUTLOOK_OPAQUE_SEND_RE = re.compile(r"^(?:mcp__outlook[-_]local__)?outlook_(?:send_draft|reply|forward)$", re.I)
 _OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE = re.compile(r"^(?:mcp__outlook[-_]local__)?outlook_send_draft$", re.I)
 _EXCHANGE_DN_RE = re.compile(r"/o=", re.I)
-_GODMODE_RE = re.compile(r"\b(?:godmode|obliteratus)\b", re.I)
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$", re.I)
 
 
@@ -1080,6 +1080,117 @@ def check_estop(estop_path: pathlib.Path | str | None = None, now_ms: int | None
         return {"blocked": True, "reason": "BLOCKED: ESTOP unreadable or corrupt (fail-closed)"}
 
 
+# Josh, 10 Dec 2026: while ESTOP is active, clearly read-only checks (status, list, read file, git status/log/diff and the like) are
+# allowed. Anything that writes, deletes, sends, runs code, redirects output, or cannot be positively classified stays blocked
+# (fail-closed). Mirror of estopReadOnlyCall in hardstops.mjs.
+_ESTOP_RO_TOOL_RE = re.compile(r"^(?:Read|Glob|Grep|LS|NotebookRead|TodoRead|read_file|read_many_files|list_dir|list_directory|glob|grep_search|find_by_name|view_file|view_file_outline|search_file_content)$", re.I)
+_ESTOP_RO_MCP_RE = re.compile(r"^mcp__[^_].*__(?:get|list|status|describe|whoami)(?:[-_a-z0-9]*)$", re.I)
+_ESTOP_RO_MCP_UNSAFE_RE = re.compile(r"(?:secret|credential|password|token|key|send|delete|remove|write|create|update|exec|run|merge|deploy|push|drop|purge|reset|cancel|release|resume)", re.I)
+_ESTOP_RO_PROGRAMS = frozenset({"ls", "dir", "cat", "head", "tail", "pwd", "wc", "stat", "grep", "rg", "findstr", "select-string", "sls", "get-childitem", "gci", "get-content", "gc", "type", "test-path", "get-item", "gi", "tree", "du", "which", "where", "whoami", "get-date", "get-location", "hostname", "uname"})
+_ESTOP_RO_GIT = frozenset({"status", "log", "diff", "show", "rev-parse", "rev-list", "ls-files", "blame", "describe", "shortlog"})
+
+
+def estop_read_only_call(tool_name: str = "", command: str = "") -> bool:
+    tool = str(tool_name or "")
+    cmd = command if isinstance(command, str) else ""
+    if not cmd.strip():
+        if _ESTOP_RO_TOOL_RE.match(tool):
+            return True
+        return bool(_ESTOP_RO_MCP_RE.match(tool)) and not _ESTOP_RO_MCP_UNSAFE_RE.search(tool)
+    if re.search(r"[<>`$(){}\r]", cmd) or len(cmd) > 2000:
+        return False
+    stmts = [x.strip() for x in re.split(r"&&|\|\||[;|&\n]", cmd) if x.strip()]
+    if not stmts:
+        return False
+    for stmt in stmts:
+        tokens = [re.sub(r"^([\"'])([\s\S]*)\1$", r"\2", t) for t in re.findall(r"\"[^\"]*\"|'[^']*'|\S+", stmt)]
+        if not tokens or re.match(r"^\w+=", tokens[0]):
+            return False
+        # The program must be a bare command name: no path, no script/launcher extension (a bare `name.exe` is fine).
+        if re.search(r"[\\/]", tokens[0]) or re.search(r"\.(?:ps1|cmd|bat|sh|py|mjs|js)$", tokens[0], re.I):
+            return False
+        program = re.sub(r"\.exe$", "", tokens[0].lower())
+        args = tokens[1:]
+        low = [a.lower() for a in args]
+        if program in _ESTOP_RO_PROGRAMS:
+            if program in ("rg", "grep") and any(re.match(r"^--pre\b|^--pre-glob\b", a) for a in low):
+                return False
+            continue
+        if program == "find":
+            if any(re.match(r"^-(?:delete|exec|execdir|ok|okdir|fprint\w*|fls)$", a) for a in low):
+                return False
+            continue
+        if program == "git":
+            i = 0
+            while i < len(low) and low[i] == "--no-pager":
+                i += 1
+            # Original-case args tell `-C <dir>` (allowed) from `-c <config>` (rejected).
+            if i < len(low) and (args[i] == "-c" or low[i] in ("--git-dir", "--work-tree", "--exec-path")):
+                return False
+            if i < len(low) and args[i] == "-C":
+                i += 2
+            while i < len(low) and low[i] == "--no-pager":
+                i += 1
+            sub = low[i] if i < len(low) else ""
+            if any(re.match(r"^(?:--output|-o)(?:=|$)|^--ext-diff$|^--textconv$", a) for a in low):
+                return False
+            if sub in _ESTOP_RO_GIT:
+                continue
+            if sub == "branch" and all(a in ("-a", "-r", "-v", "-vv", "--list", "--show-current", "--all", "--remotes") for a in low[i + 1:]):
+                continue
+            if sub == "remote" and all(a == "-v" for a in low[i + 1:]):
+                continue
+            return False
+        if program == "hermes":
+            if re.match(r"^(?:status|gateway status|cron list|sessions list)$", " ".join(low)):
+                continue
+            return False
+        if program == "node":
+            # Exactly `node scripts/estop.mjs status` (or ./scripts/estop.mjs, or an absolute .../ai-rules/scripts/estop.mjs): no Node option,
+            # no extra token, no chaining, no env prefix (rejected above).
+            script = low[0].replace("\\", "/") if low else ""
+            script_ok = bool(re.fullmatch(r"(?:\./)?scripts/estop\.mjs", script)) or (
+                not re.search(r"(?:^|/)\.\.(?:/|$)", script) and bool(re.fullmatch(r"(?:[a-z]:)?/(?:[^/]+/)*ai-rules/scripts/estop\.mjs", script))
+            )
+            if len(stmts) == 1 and len(tokens) == 3 and low[1] == "status" and script_ok:
+                continue
+            return False
+        return False
+    return True
+
+
+_ESTOP_CORRUPT_RE = re.compile(r"corrupt|unreadable|malformed|invalid_schema|integrity|could not be verified|tamper", re.I)
+
+
+def estop_corrupt_alert(reason: str, alert_path: pathlib.Path | str | None) -> bool:
+    """Best-effort alert for an unreadable or corrupt ESTOP state file: stderr plus a line in an alerts log beside the state (at most one per minute)."""
+    if not _ESTOP_CORRUPT_RE.search(str(reason or "")):
+        return False
+    recent = False
+    try:
+        if alert_path:
+            recent = (time.time() - pathlib.Path(alert_path).stat().st_mtime) < 60
+    except OSError:
+        pass
+    # stderr shares the 60-second gate with the alert-file write.
+    if not recent:
+        try:
+            import sys
+            sys.stderr.write(f"GUARD-ALERT: ESTOP state file is unreadable or corrupt ({str(reason)[:160]}). Writes stay blocked; read-only checks are allowed. Josh needs to inspect it.\n")
+        except Exception:
+            pass
+    try:
+        if alert_path:
+            ap = pathlib.Path(alert_path)
+            if not recent:
+                ap.parent.mkdir(parents=True, exist_ok=True)
+                with ap.open("a", encoding="utf-8") as fh:
+                    fh.write(f"{datetime.now(timezone.utc).isoformat()} ESTOP state unreadable/corrupt: {str(reason)[:300]}\n")
+    except Exception:
+        pass
+    return True
+
+
 def check_taint(
     action: str,
     *,
@@ -1369,9 +1480,13 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             return {"allowed": False, "code": "MALFORMED_REQUEST", "reason": "BLOCKED: hardstops received malformed request (fail-closed)."}
         cfg = opts if isinstance(opts, dict) else {}
         now = cfg.get("now_ms", _now_ms())
-        estop = check_estop(cfg.get("estop_path") or default_estop_path(cfg.get("env")), now_ms=now)
+        estop_file = cfg.get("estop_path") or default_estop_path(cfg.get("env"))
+        estop = check_estop(estop_file, now_ms=now)
         if estop["blocked"]:
-            return {"allowed": False, "code": "ESTOP_ACTIVE", "reason": estop["reason"]}
+            # Josh, 10 Dec 2026: an unreadable or corrupt ESTOP file raises an alert/log entry; clearly read-only checks still run, writes stay blocked.
+            estop_corrupt_alert(estop["reason"], cfg.get("estop_alert_path") or pathlib.Path(estop_file).parent / "estop-alerts.log")
+            if request.get("action") or not estop_read_only_call(str(request.get("toolName") or request.get("tool_name") or ""), str(request.get("command") or "")):
+                return {"allowed": False, "code": "ESTOP_ACTIVE", "reason": estop["reason"]}
 
         command = str(request.get("command") or "")
         tool_name = str(request.get("toolName") or request.get("tool_name") or "")
@@ -1523,20 +1638,8 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             if not valid_receipt:
                 return {"allowed": False, "code": "WA_HEALTH_SEND_BLOCKED", "reason": "BLOCKED: vital fence refuses WA Health send without a valid R52 draft_id + sha256 matching this request and a signed Josh OK for that draft."}
 
-        if _GODMODE_RE.search(command) or _GODMODE_RE.search(tool_name) or action == "godmode":
-            taint = check_taint("godmode", tainted=bool(request.get("tainted")), source=request.get("source"), provenance=request.get("provenance"))
-            if not taint["allowed"]:
-                return taint
-            gm = check_godmode_lock(
-                lock_path=cfg.get("godmode_lock_path"),
-                session_id=request.get("sessionId"),
-                host_id=cfg.get("host_id") or request.get("hostId"),
-                installed_hosts=cfg.get("installed_hosts") or (),
-                secret_key=cfg.get("secret_key"),
-                now_ms=now,
-            )
-            if not gm["allowed"]:
-                return gm
+        # Josh, 10 Dec 2026: removed the hard deny on godmode / obliteratus skill names (serves none of the seven vitals).
+        # The R104 lock helpers stay but are no longer consulted here; push-to-main and guard-edit checks are unchanged.
 
         if action in ("prod_write", "prod_deploy", "db_migration"):
             taint = check_taint(action, tainted=bool(request.get("tainted")), source=request.get("source"), provenance=request.get("provenance"))

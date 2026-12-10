@@ -20,7 +20,7 @@ cases = [
     ("send draft", M + "outlook_send_draft", {"draft_id": "1"}, "default", ("deny", "ask", "deny")),
     ("search", M + "outlook_email_search", {"query": "x"}, "default", ("none", "none", "none")),
     ("batch delete", M + "outlook_batch_delete_messages", {"ids": ["1"]}, "default", ("deny", "ask", "deny")),
-    ("trash thread", M + "outlook_trash_thread", {"id": "1"}, "default", ("deny", "ask", "deny")),
+    ("trash thread (a move to Trash, allowed since 10 Dec 2026)", M + "outlook_trash_thread", {"id": "1"}, "default", ("none", "none", "none")),
     ("batch delete bypass", M + "outlook_batch_delete_messages", {"ids": ["1"]}, "bypassPermissions", ("deny", "deny", "deny")),
     ("untrash thread (a restore)", M + "outlook_untrash_thread", {"id": "1"}, "default", ("none", "none", "none")),
     ("composio gmail delete label", "mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": "GMAIL_DELETE_LABEL", "arguments": {}}]}, "default", ("none", "none", "none")),
