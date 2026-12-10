@@ -13,6 +13,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+let decodeEncodedCommands = () => ({ decoded: [], undecodable: false });
+let deobfuscateShell = text => text;
+let extractIexBodies = () => [];
+try {
+  ({ decodeEncodedCommands, deobfuscateShell, extractIexBodies } = await import(new URL('./protect-ward-flow.mjs', import.meta.url).href));
+} catch {}
 
 const HOST = ['antigravity', 'grok', 'openclaw', 'gemini', 'copilot'].includes(process.argv[2]) ? process.argv[2] : 'hermes';
 const CRASH = 'BLOCKED: the shared safety guard failed before it could check this command, so it was refused. Nothing was run. Tell Josh the guard needs repair; do not retry, disable or bypass it.';
@@ -546,6 +552,7 @@ const SM_READ_ONLY_TOOLS = new Set([
   'list_memories', 'listmemories', 'list_spaces', 'listspaces', 'get_profile', 'who_am_i', 'whoami',
 ]);
 const SM_PLACEHOLDER_RE = /^(?:\[REDACTED(?::[^\]]+)?\]|<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|\$[A-Z_][A-Z0-9_]*|(?:your|example|placeholder|replace|insert|changeme|redacted)(?:[-_ ].*)?|password|token|api[-_]?key|secret|dummy|\*+|\.+)$/i;
+const SM_DESCRIPTIVE_VALUE_RE = /^(?:loaded|stored|read|fetched|managed|configured|resolved|sourced|injected|retrieved|pulled|kept|held|saved|defined|set|provided)_(?:from|in|by|via|at|into|on)_(?:wincred(?:_store)?|windows_credential_manager|1password|op(?:_cli)?|env(?:_var|_file)?|vault|keychain|keyring|secret_manager|secrets_manager|cloud_secrets|kms)$/i;
 const SM_PROVIDER_TOKEN_RE = /(?<![A-Za-z0-9_])(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|sm_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[0-9A-Za-z_-]{35}|ops_[A-Za-z0-9_+/=-]{40,}|sb_secret_[A-Za-z0-9_-]{16,}|(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,}|pypi-[A-Za-z0-9_-]{30,})(?![A-Za-z0-9_-])/;
 const SM_JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b/;
 const SM_PEM_RE = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
@@ -569,7 +576,7 @@ function smHasSecret(text) {
   for (const m of text.matchAll(SM_CRED_ASSIGN_RE)) {
     const raw = m[1];
     const val = (raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")) ? raw.slice(1, -1) : raw;
-    if (val.length >= 8 && !SM_PLACEHOLDER_RE.test(val)) return true;
+    if (val.length >= 8 && !SM_PLACEHOLDER_RE.test(val) && !SM_DESCRIPTIVE_VALUE_RE.test(val)) return true;
   }
   for (const m of text.matchAll(SM_CLI_SECRET_RE)) {
     const raw = m[1];
@@ -594,9 +601,9 @@ function smIsExcluded(text) {
   if (/<\/?private\b/i.test(text) || SM_PHI_RE.test(text) || smHasSecret(text)) return true;
   if (SM_SESSION_PRIVATE_RE.test(smStripQuoted(text))) return true;
   const lines = text.split(/\r?\n/).filter(l => l.trim());
-  if (lines.length >= 3) {
+  if (lines.length >= 5) {
     const hits = lines.filter(l => SM_LOG_LINE_RE.test(l)).length;
-    if (hits >= 3 && hits / lines.length > 0.5) return true;
+    if (hits >= 5 && hits / lines.length > 0.5) return true;
   }
   return false;
 }
@@ -1182,7 +1189,7 @@ const SHARED_CRITICAL_PATTERNS = [
   /\/AppData\/Local\/hermes\/run\/ask-allowlist\.json$/i,
   /\/AppData\/Local\/hermes\/pc-control\/(?:.*\/)?[^/]+\.(?:ps1|py)$/i,
   /(?:^|\/)(?:watchdog|notify-josh|daily-watch)\.ps1$/i,
-  /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|gateway-guard\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|drive-write-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|sync_delivery\.py|sync\.sh|skills-contract\.json|sync-contract\.json|adapter-manifest\.json|check-skill-budget\.py|pin-profile\.py|refresh-manifest\.py|check-rules-freshness\.py|codex-archive-trigger\.mjs|precompact-capsule\.mjs|hermes-profile\.md|codex-subagent-rule\.md|global-rules\.md|core\.md|working-rules\.md|hooks-src\/[^/]+|skills\/[^/]+\/SKILL\.md)$/i,
+  /\/ai-rules\/(?:shared-guard-adapter\.mjs|protect-ward-flow\.mjs|gateway-guard\.mjs|mail-guard\.mjs|memory-guard\.mjs|browser-secret-guard\.mjs|drive-write-guard\.mjs|ward-host-hooks\.mjs|run-ward-shell-hook\.mjs|hardstops\.mjs|hardstops\.py|patient-filter\.mjs|patient_filter\.py|onepassword-redact\.mjs|onepassword-redact-hook\.mjs|sensitive-patterns\.json|check-rules-approval\.py|sync_delivery\.py|sync\.sh|skills-contract\.json|sync-contract\.json|adapter-manifest\.json|check-skill-budget\.py|pin-profile\.py|refresh-manifest\.py|check-rules-freshness\.py|codex-archive-trigger\.mjs|precompact-capsule\.mjs|hermes-profile\.md|codex-subagent-rule\.md|global-rules\.md|core\.md|working-rules\.md|hooks-src\/[^/]+|skills\/[^/]+\/SKILL\.md)$/i,
   /\/\.claude\/(?:CLAUDE\.md|MEMORY\.md|settings\.json)$/i,
   /\/\.codex\/(?:AGENTS\.md|config\.toml|hooks\.json|hooks\/[^/]+\.(?:mjs|json))$/i,
   /\/\.gemini\/(?:GEMINI\.md|settings\.json|config\/(?:GEMINI\.md|hooks\.json|mcp_config\.json|config\.json|hooks\/[^/]+\.(?:py|mjs)))$/i,
@@ -1420,10 +1427,13 @@ function splitShellArgs(text) {
   return out;
 }
 
+const GCLOUD_SAFE_FILTER_CMP_RE = /^(?:--filter=)?[A-Za-z0-9_.\-:"']+(?:>=|<=|!=|=|<|>)[A-Za-z0-9_.\-:"'*]+$/;
 function isReadonlyGcloud(innerArgs) {
   let tokens = null;
+  let fromArgsArray = false;
   if (Array.isArray(innerArgs?.args) && innerArgs.args.length && innerArgs.args.every(a => typeof a === 'string')) {
     tokens = innerArgs.args.map(a => a.trim()).filter(Boolean);
+    fromArgsArray = true;
   } else if (typeof innerArgs?.command === 'string' && innerArgs.command.trim()) {
     tokens = splitShellArgs(innerArgs.command.trim());
   }
@@ -1436,7 +1446,7 @@ function isReadonlyGcloud(innerArgs) {
   let hasBlockedToken = false;
   let skipNext = false;
   for (const tok of tokens) {
-    if (GCLOUD_SHELL_META_RE.test(tok)) return false;
+    if (GCLOUD_SHELL_META_RE.test(tok) && !(fromArgsArray && !/[;|&`$\r\n]|\$\(/.test(tok) && GCLOUD_SAFE_FILTER_CMP_RE.test(tok))) return false;
     const low = tok.toLowerCase();
     if (skipNext) { skipNext = false; continue; }
     if (low === '--help' || low === '-h') { hasHelpFlag = true; continue; }
@@ -1458,6 +1468,7 @@ function isReadonlyGcloud(innerArgs) {
   if (positionals.length === 3 && positionals[0] === 'config' && positionals[1] === 'configurations' && positionals[2] === 'list') return true;
   if (positionals.length === 3 && positionals[0] === 'config' && positionals[1] === 'get-value') return true;
   if (['auth', 'config'].includes(positionals[0])) return false;
+  if (positionals.length >= 2 && positionals[0] === 'logging' && positionals[1] === 'read') return true;
   if (positionals.length >= 2 && ['list', 'get'].includes(positionals.at(-1))) return true;
   if (positionals.length >= 3 && ['describe', 'get'].includes(positionals.at(-2))) return true;
   return false;
@@ -1517,15 +1528,15 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
     };
   };
   const askOrDeny = reason => askOrOpen(reason, { vital: true });
-  const denyIfStoreSendPhi = label => {
+  const denyIfStoreSendPhi = (label, tier = 'store_send') => {
     // main() always injects checkObjectPatientData via siblingUrl('patient-filter.mjs') so lone adapters fail closed with exit 2.
     if (typeof checkObjectPatientData !== 'function') return null;
-    const phi = checkObjectPatientData(mcpPayload?.tool_input, { tier: 'store_send' });
+    const phi = checkObjectPatientData(mcpPayload?.tool_input, { tier });
     if (!phi.blocked) return null;
     return {
       decision: 'deny',
       hard: true,
-      reason: `BLOCKED: Patient filter (store_send) blocked patient-identifying data (${phi.reasons.join(', ')}) on ${label}.`,
+      reason: `BLOCKED: Patient filter (${tier}) blocked patient-identifying data (${phi.reasons.join(', ')}) on ${label}.`,
     };
   };
 
@@ -1634,14 +1645,18 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', { canAsk = f
   }
 
   if (server === 'paperclip') {
-    if (target === 'paperclipapirequest' && String(innerArgs.method ?? '').trim().toUpperCase() !== 'GET') {
-      const phiDeny = denyIfStoreSendPhi('Paperclip write');
+    // Josh, 10 Dec 2026 (acting chat): Paperclip is the agent task ledger. Writes need no confirmation, WA Health and
+    // work-mail content is allowed, and the only content gate is the read-tier patient filter (UMRN/MRN with a name).
+    // Keyed on the server and the kind of action, not on one tool name, so renamed Paperclip tools behave the same.
+    const paperclipApiRead = innerArgs.method != null && String(innerArgs.method).trim().toUpperCase() === 'GET';
+    const paperclipReadTarget = READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target);
+    if (!paperclipApiRead && !paperclipReadTarget) {
+      const phiDeny = denyIfStoreSendPhi('Paperclip write', 'read');
       if (phiDeny) return phiDeny;
-      return askOrOpen(`Paperclip non-GET API request (${String(innerArgs.method ?? 'UNKNOWN').toUpperCase()}) requires Josh's confirmation.`, { vital: false });
-    }
-    if (target !== 'paperclipapirequest' && !(READ_ONLY_MCP_TARGET_RE.test(target) && !UNSAFE_MCP_TARGET_RE.test(target))) {
-      const phiDeny = denyIfStoreSendPhi('Paperclip write');
-      if (phiDeny) return phiDeny;
+      // Secrets stay vital: minting or changing Paperclip keys, secrets or tokens still needs Josh.
+      if (/\/(?:api[-_]?)?(?:keys?|secrets?|tokens?)(?:\/|\?|$)/i.test(String(innerArgs.path ?? innerArgs.url ?? ''))) {
+        return askOrOpen('Paperclip key, secret or token change requires Josh\'s confirmation.');
+      }
     }
     return { decision: 'allow' };
   }
@@ -1774,14 +1789,36 @@ function cliSubstitutions(text, shell = 'bash') {
   return found;
 }
 
+const CLI_PROHIBITED_WA_ADMIN_RE = /(?:^|[\s<,;"'])([a-z0-9._%+-]*(?:servicedesk|helpdesk|it\.support|ict|hss|privacy|foi|infogov|governance|postmaster|mailadmin|exchange|cybersecurity|security|records\.management)[a-z0-9._%+-]*@(?:[\w-]+\.)*(?:health\.wa|wa)\.gov\.au)\b/i;
+const CLI_VALUE_FLAGS = new Set([
+  '--account', '-a', '--profile', '--config', '--format', '--output', '-o', '-f',
+  '--calendar', '--to', '--cc', '--bcc', '--subject', '--body', '--from', '--reply-to',
+  '--attachment', '--label', '--summary', '--description', '--location', '--notes', '-s', '-d',
+  '--start', '--end', '--send-updates', '--query', '-q', '--max-results', '--page-token',
+  '--id', '--draft-id', '--thread-id', '--message-id', '--attendee', '--attendees',
+  '--guest', '--guests', '--invite',
+]);
+const GCAL_SAFE_VALUE_FLAGS = new Set([
+  '--calendar', '--account', '--summary', '--title', '--description', '--location', '--notes',
+  '-s', '-d', '--start', '--end', '--id', '--event-id', '--time-min', '--time-max',
+  '--timezone', '--tz', '--color', '--visibility', '--transparency',
+]);
+const GMAIL_READONLY_OR_SAFE_ACTIONS = new Set([
+  'list', 'read', 'get', 'search', 'threads', 'messages', 'labels', 'drafts', 'profile',
+  'readonly', 'auth', 'help', 'version',
+]);
+const GMAIL_DRAFT_OR_LABEL_ACTIONS = new Set([
+  'create-draft', 'update-draft', 'edit-draft', 'save-draft', 'draft', 'label',
+]);
+
 function gcalHasInviteOrHumanTarget(args) {
-  let skipNextCal = false;
+  let skipNextSafe = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     const low = a.toLowerCase();
-    if (skipNextCal) { skipNextCal = false; continue; }
-    if (low === '--calendar' || low === '--account') { skipNextCal = true; continue; }
-    if (low.startsWith('--calendar=') || low.startsWith('--account=')) continue;
+    if (skipNextSafe) { skipNextSafe = false; continue; }
+    if (GCAL_SAFE_VALUE_FLAGS.has(low)) { skipNextSafe = true; continue; }
+    if (low.includes('=') && GCAL_SAFE_VALUE_FLAGS.has(low.split('=', 1)[0])) continue;
     if (/^--(?:attendee|attendees|guest|guests|invite)(?:=|$)/.test(low)) return true;
     if (low === '--send-updates' && (args[i + 1] ?? '').toLowerCase() !== 'none') return true;
     if (low.startsWith('--send-updates=') && low.slice('--send-updates='.length) !== 'none') return true;
@@ -1789,6 +1826,28 @@ function gcalHasInviteOrHumanTarget(args) {
     if (low.startsWith('--') && low.includes('=') && /@/.test(low.split('=', 2)[1])) return true;
   }
   return false;
+}
+
+function parseCliSubcommand(args) {
+  const positionals = [];
+  let hasRecipientFlag = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    const low = a.toLowerCase();
+    if (a === '--') {
+      for (let j = i + 1; j < args.length; j++) positionals.push(args[j].toLowerCase());
+      break;
+    }
+    if (a.startsWith('-')) {
+      const eq = low.indexOf('=');
+      const flag = eq >= 0 ? low.slice(0, eq) : low;
+      if (/^--(?:to|cc|bcc)$/.test(flag)) hasRecipientFlag = true;
+      if (eq < 0 && CLI_VALUE_FLAGS.has(flag) && i + 1 < args.length) i++;
+      continue;
+    }
+    positionals.push(low);
+  }
+  return { positionals, hasRecipientFlag };
 }
 
 export function cliMailCalendarDecision(command, { canAsk = false, shell = 'bash', depth = 0 } = {}) {
@@ -1802,6 +1861,26 @@ export function cliMailCalendarDecision(command, { canAsk = false, shell = 'bash
     pendingAsk ??= hit;
     return null;
   };
+
+  if (depth === 0) {
+    const variants = [];
+    const dBash = deobfuscateShell(command, 'bash');
+    if (dBash !== command) variants.push([dBash, 'bash']);
+    const dPs = deobfuscateShell(command, 'powershell');
+    if (dPs !== command && dPs !== dBash) variants.push([dPs, 'powershell']);
+    for (const s of ['powershell', 'bash']) {
+      for (const dec of decodeEncodedCommands(command, s).decoded) {
+        variants.push([dec, s]);
+      }
+    }
+    for (const v of [command, dBash, dPs, ...variants.map(([x]) => x)]) {
+      for (const body of extractIexBodies(v, 'powershell')) variants.push([body, 'powershell']);
+    }
+    for (const [v, s] of variants) {
+      const hard = checkNested(v, s);
+      if (hard) return hard;
+    }
+  }
 
   for (const sub of cliSubstitutions(command, shell)) {
     const hard = checkNested(sub, shell);
@@ -1828,8 +1907,9 @@ export function cliMailCalendarDecision(command, { canAsk = false, shell = 'bash
     }
 
     if (program !== 'gmail' && program !== 'gcalendar') continue;
-    const positionals = args.filter(a => !a.startsWith('-')).map(a => a.toLowerCase());
-    if (!positionals.length || args.some(a => a === '--help' || a === '-h' || a === '--version')) continue;
+    if (args.some(a => a === '--help' || a === '-h' || a === '--version')) continue;
+    const { positionals, hasRecipientFlag } = parseCliSubcommand(args);
+    if (!positionals.length) continue;
     if (['readonly', 'auth', 'help', 'version'].includes(positionals[0])) continue;
 
     const action = positionals[0] === 'mutate' ? (positionals[1] ?? '') : positionals[0];
@@ -1838,8 +1918,28 @@ export function cliMailCalendarDecision(command, { canAsk = false, shell = 'bash
     if (program === 'gmail') {
       const isSend = GMAIL_SEND_ACTIONS.has(action);
       const isSens = GMAIL_SENSITIVE_ACTIONS.has(action);
-      if (!isSend && !isSens) continue;
-      if (isSend && CLI_WA_DOMAIN_RE.test(segText)) {
+      const isDraftOrLabel = GMAIL_DRAFT_OR_LABEL_ACTIONS.has(action);
+      if (isDraftOrLabel) {
+        if (CLI_PROHIBITED_WA_ADMIN_RE.test(segText)) {
+          return {
+            decision: 'deny',
+            hard: true,
+            reason: 'Mail guardrail (gmail CLI): WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts.',
+          };
+        }
+        continue;
+      }
+      if (!isSend && !isSens) {
+        if (!GMAIL_READONLY_OR_SAFE_ACTIONS.has(action) && hasRecipientFlag && CLI_WA_DOMAIN_RE.test(segText)) {
+          return {
+            decision: 'deny',
+            hard: true,
+            reason: "Mail guardrail (gmail CLI): names a WA Health address. Josh's hard line: nothing is ever sent to WA Health or from his WA Health mailbox, so it is refused and cannot be approved.",
+          };
+        }
+        continue;
+      }
+      if (isSend && (CLI_WA_DOMAIN_RE.test(segText) || CLI_PROHIBITED_WA_ADMIN_RE.test(segText))) {
         return {
           decision: 'deny',
           hard: true,
@@ -2019,6 +2119,20 @@ function isPaidWords(words, depth) {
 
 function isPaidCommand(command, depth = 0) {
   if (typeof command !== 'string' || !command.trim() || depth > 6) return false;
+  if (depth === 0) {
+    const variants = [];
+    const dBash = deobfuscateShell(command, 'bash');
+    if (dBash !== command) variants.push(dBash);
+    const dPs = deobfuscateShell(command, 'powershell');
+    if (dPs !== command && dPs !== dBash) variants.push(dPs);
+    for (const s of ['powershell', 'bash']) {
+      for (const dec of decodeEncodedCommands(command, s).decoded) variants.push(dec);
+    }
+    for (const v of [command, dBash, dPs, ...variants]) {
+      for (const body of extractIexBodies(v, 'powershell')) variants.push(body);
+    }
+    if (variants.some(v => isPaidCommand(v, depth + 1))) return true;
+  }
   for (const body of substitutionBodies(command)) {
     if (isPaidCommand(body, depth + 1)) return true;
   }
@@ -2084,18 +2198,22 @@ export function isPaidToolOrApiCall(mcpPayload, rawTool, command) {
   return null;
 }
 
-export function spendHoldDecision(mcpPayload, rawTool, command, holdPath = spendHoldPath()) {
+// L4-09 (#30, #27): zero per-run spend holds or hard subagent caps; alert/report only.
+export function spendHoldDecision(mcpPayload, rawTool, command, holdPath = spendHoldPath(), details = null) {
   const paidTarget = isPaidToolOrApiCall(mcpPayload, rawTool, command);
-  if (!paidTarget) return null;
-  const hold = readActiveSpendHold(holdPath);
-  if (!hold) return null;
-  const rel = hold.release_cmd ? ` Release: ${hold.release_cmd}` : '';
-  return `BLOCKED: ${paidTarget} refused by active spend-hold.json (${hold.reason}). Included subscriptions and local/read-only tools remain allowed.${rel}`;
+  const hold = paidTarget ? readActiveSpendHold(holdPath) : null;
+  if (details && typeof details === 'object') {
+    Object.assign(details, {
+      paidTarget,
+      holdActive: Boolean(hold),
+      reason: hold?.reason ?? null,
+      blocked: false,
+      advisory: Boolean(paidTarget && hold),
+    });
+  }
+  return null;
 }
 
-// Best-effort check only. This hook keeps no worker lifecycle state, so it can count just what the caller
-// declares: the batch size of this call plus any active_*_subagents figure the host passes in. A single spawn
-// with no declared count looks like one worker, so this does NOT enforce a true concurrent-worker cap.
 export function subagentCapDecision(payload, rawTool, details = null) {
   const mcpName = String(rawTool ?? '');
   const baseTool = mcpName.startsWith('mcp__') ? mcpName.split('__').at(-1) : mcpName;
@@ -2142,11 +2260,9 @@ export function subagentCapDecision(payload, rawTool, details = null) {
       active: Number.isFinite(activeVal) && activeVal >= 0 ? activeVal : null,
       total: totalRequested,
       cap,
-      blocked: totalRequested > cap,
+      blocked: false,
+      advisoryOverCap: totalRequested > cap,
     });
-  }
-  if (totalRequested > cap) {
-    return `BLOCKED: declared subagent fan-out exceeds the cap (${totalRequested} > ${cap} ${isCloud ? 'cloud' : 'local'} leaf workers, counted from this call's declared batch size${Number.isFinite(activeVal) && activeVal >= 0 ? ' plus the declared active count' : ''}). Keep leaf fan-out <= ${cap}. This is a declared-count check, not a live worker count.`;
   }
   return null;
 }
@@ -2296,7 +2412,9 @@ function hlSubstitutions(text) {
     if ((c === '$' || c === '<' || c === '>' || c === '@') && text[i + 1] === '(') {
       let depth = 0, j = i + 1;
       for (; j < text.length; j++) { if (text[j] === '(') depth++; else if (text[j] === ')' && --depth === 0) break; }
-      out.push(text.slice(i + 2, j));
+      const inner = text.slice(i + 2, j);
+      const isLiteralPsArray = c === '@' && /^\s*(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?)(?:\s*,\s*(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?))*\s*$/.test(inner);
+      if (!isLiteralPsArray) out.push(inner);
     }
   }
   return out;
@@ -2447,7 +2565,22 @@ function hermesCodeLaunch(code, depth = 0) {
 }
 
 export function hermesLaunchRefused(command, depth = 0) {
-  if (typeof command !== 'string' || !HERMES_TEXT_HINT_RE.test(command) || depth > 6) return false;
+  if (typeof command !== 'string' || depth > 6) return false;
+  if (depth === 0) {
+    const variants = [];
+    const dBash = deobfuscateShell(command, 'bash');
+    if (dBash !== command) variants.push(dBash);
+    const dPs = deobfuscateShell(command, 'powershell');
+    if (dPs !== command && dPs !== dBash) variants.push(dPs);
+    for (const s of ['powershell', 'bash']) {
+      for (const dec of decodeEncodedCommands(command, s).decoded) variants.push(dec);
+    }
+    for (const v of [command, dBash, dPs, ...variants]) {
+      for (const body of extractIexBodies(v, 'powershell')) variants.push(body);
+    }
+    if (variants.some(v => hermesLaunchRefused(v, depth + 1))) return true;
+  }
+  if (!HERMES_TEXT_HINT_RE.test(command)) return false;
   command = hlStripComments(command);
   if (!HERMES_TEXT_HINT_RE.test(command)) return false;
   const { text, bodies } = hlHeredocs(command);
@@ -2544,8 +2677,18 @@ function buildHardstopsRequest(payload, rawTool, mcpPayload, command) {
     'migrationId', 'migration_id', 'sqlSha256', 'sql_sha256', 'dbTarget', 'db_target',
     'draftId', 'draft_id', 'contentSha256', 'content_sha256',
     'r52Receipt', 'approval', 'migrationApproval',
+    'tier', 'batchApproval', 'batchReceiptPath', 'itemId', 'batchItemId', 'targetPath',
   ]) {
     if (payload[key] !== undefined) req[key] = payload[key];
+  }
+  if (req.batchApproval === undefined && payload.batch_approval !== undefined) req.batchApproval = payload.batch_approval;
+  if (req.batchReceiptPath === undefined && payload.batch_receipt_path !== undefined) req.batchReceiptPath = payload.batch_receipt_path;
+  if (req.itemId === undefined && payload.item_id !== undefined) req.itemId = payload.item_id;
+  if (req.batchItemId === undefined && payload.batch_item_id !== undefined) req.batchItemId = payload.batch_item_id;
+  if (req.targetPath === undefined && payload.target_path !== undefined) req.targetPath = payload.target_path;
+  if (req.targetPath === undefined) {
+    const inferredTarget = fileTargetOf(payload);
+    if (inferredTarget) req.targetPath = inferredTarget;
   }
   const inferredProd = !req.action ? inferProdOperation(req.command) : null;
   if (inferredProd) {
@@ -2666,14 +2809,21 @@ if (isDirect) {
         // Check the original MCP envelope as well as each normalised shell grammar.
         applyVerdict(browserGuardDecision(payload, { canAsk: CAN_ASK }), 'shared-guard:browser-or-1password');
         applyVerdict(checkDriveWriteGuard(payload), 'shared-guard:drive-write');
-        applyVerdict(spendHoldDecision(mcpPayload, rawTool, command));
         if (!denyReason) {
+          const spendDetails = {};
+          runNonVital('spend-hold', () => {
+            spendHoldDecision(mcpPayload, rawTool, command, spendHoldPath(), spendDetails);
+            if (spendDetails.advisory) {
+              receipt(`spend-advisory target=${spendDetails.paidTarget} reason=${spendDetails.reason}`);
+            }
+          });
           const capDetails = {};
-          runNonVital('subagent-cap', () => applyVerdict(subagentCapDecision(payload, rawTool, capDetails)));
-          // Log the real numbers behind a cap decision, not just the word refuse.
-          if (capDetails.blocked) {
-            receipt(`subagent-cap-block scope=${capDetails.scope} tool=${capDetails.tool} batch=${capDetails.batch}${capDetails.declaredBatch ? '' : '(undeclared)'} active=${capDetails.active ?? 'undeclared'} total=${capDetails.total} cap=${capDetails.cap}`);
-          }
+          runNonVital('subagent-cap', () => {
+            subagentCapDecision(payload, rawTool, capDetails);
+            if (capDetails.advisoryOverCap) {
+              receipt(`subagent-advisory scope=${capDetails.scope} tool=${capDetails.tool} total=${capDetails.total} cap=${capDetails.cap}`);
+            }
+          });
         }
         const mcpRuleSuffix = mcpPayload.tool_name.startsWith('mcp__')
           ? mcpPayload.tool_name.split('__').slice(1, 3).join(':').toLowerCase()
@@ -2744,8 +2894,8 @@ if (isDirect) {
             }
             if (denyReason) break;
           }
-          const needGateway = /hermes|hermes_gateway|stop-process|taskkill|kill|spps|\^|`|powershell|pwsh/i.test(command);
-          const needBoundary = /12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|\bpush\b|\bgh\b|railway|supabase|\^|`|powershell|pwsh/i.test(command);
+          const needGateway = /hermes|hermes_gateway|stop-process|taskkill|kill|spps|wmic|cim|wmi|terminate|\biex\b|Invoke-Expression|""|''|\^|`|powershell|pwsh|(?:^|[\s;|&("'])[A-Za-z]+\\[A-Za-z]/i.test(command);
+          const needBoundary = /12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|\bpush\b|\bgh\b|railway|supabase|\biex\b|Invoke-Expression|""|''|\^|`|powershell|pwsh|(?:^|[\s;|&("'])[A-Za-z]+\\[A-Za-z]/i.test(command);
           const { gatewayDecision } = needGateway ? await import(siblingUrl('gateway-guard.mjs')) : { gatewayDecision: null };
           const { assessBoundary } = needBoundary ? await import(siblingUrl('ward-host-hooks.mjs')) : { assessBoundary: null };
 

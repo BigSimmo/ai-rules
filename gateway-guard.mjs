@@ -6,6 +6,7 @@
 // mentions them (a log search, an echo, a file) passes. Starting the gateway is never refused, and neither is
 // `hermes gateway status`. Override: Josh's own approval, then prefix the command with CLAUDE_ALLOW_GATEWAY_RESTART=1.
 import { readFileSync } from 'node:fs';
+import { decodeEncodedCommands, deobfuscateShell, extractIexBodies, foldSimpleStringConcat } from './protect-ward-flow.mjs';
 
 const PID_FILE = 'C:/Users/joshs/AppData/Local/hermes/gateway.pid';
 const OVERRIDE = /^\s*(?:CLAUDE_ALLOW_GATEWAY_RESTART=1\s|\$env:CLAUDE_ALLOW_GATEWAY_RESTART\s*=\s*["']?1["']?\s*;)/;
@@ -65,7 +66,7 @@ function stmtRefused(stmt, pid, depth) {
     if (i >= 0 && low.slice(0, i).every(a => a.startsWith('-') || !/^(gateway|status|start)$/.test(a)) && /^(restart|stop)$/.test(low[i + 1] ?? '')) return true;
   }
   // Kills by name: Stop-Process -Name hermes, taskkill /IM hermes.exe (not python in general).
-  if (/^(stop-process|spps|taskkill|kill|pkill)$/.test(p) && low.some(a => /^hermes(\.exe)?$/.test(a))) return true;
+  if (/^(stop-process|spps|taskkill|kill|pkill)$/.test(p) && low.some(a => /^hermes(\.exe)?$/.test(a.replace(/^[$(`]+|[`)]+(?:\.id)?$/g, '')))) return true;
   if (/^python(3(\.\d+)?)?$|^py$/.test(p) && low.includes('-m') && low.some(a => /^hermes_cli(\.main)?$/.test(a))) {
     const i = low.indexOf('gateway'); if (i >= 0 && /^(restart|stop)$/.test(low[i + 1] ?? '')) return true;
   }
@@ -73,15 +74,32 @@ function stmtRefused(stmt, pid, depth) {
   if (p === 'schtasks' && /\/end\b/.test(text) && /hermes_gateway/.test(text)) return true;
   if ((p === 'stop-scheduledtask' || p === 'disable-scheduledtask' || p === 'unregister-scheduledtask') && /hermes_gateway/.test(text)) return true;
   if (pid && (p === 'stop-process' || p === 'kill' || p === 'taskkill' || p === 'spps') && args.some(a => a.replace(/^\/?pid[:=]?/i, '') === pid)) return true;
+  if (p === 'wmic' && /process/i.test(text) && (text.includes('hermes') || (pid && text.includes(pid))) && /\b(?:terminate|delete)\b/i.test(text)) return true;
+  if (/^(?:get-wmiobject|gwmi|get-ciminstance|gcim)$/i.test(p) && (text.includes('hermes') || (pid && text.includes(pid))) && /\.terminate\s*\(/i.test(text)) return true;
+  if (/\.(?:terminate)\s*\(/i.test(stmt) && (text.includes('hermes') || (pid && text.includes(pid))) && /win32_process/i.test(stmt)) return true;
   return false;
 }
 
 function refused(text, pid, depth = 0) {
   for (const stages of splitPipelines(text)) {
     if (stages.some(s => stmtRefused(s, pid, depth))) return true;
-    // `Get-Process hermes | Stop-Process`: a hermes process lookup piped into a bare stop (lane Q review, 22 Nov).
-    const lookup = stages.findIndex(s => { const w = words(s); return w.length && /^(get-process|gps|ps)$/.test(prog(w[0])) && w.slice(1).some(a => /^hermes(\.exe)?$/i.test(unquote(a))); });
-    if (lookup >= 0 && stages.slice(lookup + 1).some(s => { const w = words(s); return w.length && /^(stop-process|spps|kill)$/.test(prog(w[0])); })) return true;
+    // `Get-Process hermes | Stop-Process` / `Get-CimInstance Win32_Process ... hermes ... | Invoke-CimMethod -MethodName Terminate`.
+    const lookup = stages.findIndex(s => {
+      const w = words(s);
+      if (!w.length) return false;
+      const p = prog(w[0]);
+      if (/^(get-process|gps|ps)$/.test(p) && w.slice(1).some(a => /^hermes(\.exe)?$/i.test(unquote(a)))) return true;
+      return /^(get-ciminstance|gcim|get-wmiobject|gwmi)$/.test(p) && /hermes/i.test(s);
+    });
+    if (lookup >= 0 && stages.slice(lookup + 1).some(s => {
+      const w = words(s);
+      if (!w.length) return false;
+      const p = prog(w[0]);
+      if (/^(stop-process|spps|kill)$/.test(p)) return true;
+      if (p === 'invoke-cimmethod' && /\bterminate\b/i.test(s)) return true;
+      if (p === 'remove-ciminstance') return true;
+      return /\.terminate\s*\(/i.test(s);
+    })) return true;
   }
   return false;
 }
@@ -91,11 +109,27 @@ export function gatewayDecision(raw, { overrideMode = 'allow' } = {}) {
   let payload; try { payload = JSON.parse(raw); } catch { return null; }
   const input = payload?.tool_input ?? payload?.toolInput;
   if (!input || typeof input !== 'object') return null;
-  const command = ['command', 'script', 'cmd', 'code', 'powershell'].map(k => input[k]).find(v => typeof v === 'string');
-  if (!command || !/hermes|hermes_gateway|stop-process|taskkill|kill|spps/i.test(command)) return null;
+  const command = ['command', 'CommandLine', 'commandLine', 'script', 'cmd', 'code', 'powershell'].map(k => input[k]).find(v => typeof v === 'string');
+  if (!command) return null;
   const hasOverride = OVERRIDE.test(command);
   if (hasOverride && overrideMode === 'allow') return null;
-  if (!refused(command, gatewayPid())) return null;
+  const variants = [command];
+  const dBash = deobfuscateShell(command, 'bash');
+  if (dBash !== command) variants.push(dBash);
+  const dPs = deobfuscateShell(command, 'powershell');
+  if (dPs !== command && dPs !== dBash) variants.push(dPs);
+  for (const shell of ['powershell', 'bash']) {
+    for (const d of decodeEncodedCommands(command, shell).decoded) if (d && !variants.includes(d)) variants.push(d);
+  }
+  for (const v of [...variants]) {
+    for (const body of extractIexBodies(v, 'powershell')) if (body && !variants.includes(body)) variants.push(body);
+    if (v.includes('+') && /\b(?:powershell|pwsh|python[\d.]*|py|node)\b/i.test(v)) {
+      const folded = foldSimpleStringConcat(v);
+      if (folded !== v && !variants.includes(folded)) variants.push(folded);
+    }
+  }
+  const pid = gatewayPid();
+  if (!variants.some(v => refused(v, pid))) return null;
   if (hasOverride) {
     return { decision: overrideMode === 'ask' ? 'ask' : 'deny', reason: GATEWAY_REASON };
   }

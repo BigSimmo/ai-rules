@@ -170,16 +170,18 @@ async function main() {
       const isExternalStoreMcp = /(?:supermemory|crosswalk|notion|github|paperclip|colab|cloudflare|edge[-_]?hub)/i.test(mcpServer || mcpBase);
       const isReadOnlyMcpAction =
         /^(?:get|list|read|search|fetch|query|find|show|inspect|status|health|describe|view)[-_]?/i.test(mcpBase) ||
-        (mcpServer === "paperclip" && mcpBase === "paperclipapirequest" && String(cmdInput?.method ?? "").trim().toUpperCase() === "GET") ||
+        (mcpServer === "paperclip" && cmdInput?.method != null && String(cmdInput.method).trim().toUpperCase() === "GET") ||
         (mcpServer.includes("crosswalk") && mcpBase === "mail" && /^(?:list|read|get|search|inbox|status)$/i.test(String(cmdInput?.action ?? "").trim()));
       const isMutatingMcpAction =
         !isReadOnlyMcpAction ||
         /(?:write|create|update|upsert|save|add|store|post|comment|upload|run|execute|push|append|insert|put|send|reply|forward|mutate|edit|patch|set)/i.test(mcpBase);
       if (isExternalStoreMcp && isMutatingMcpAction) {
         const { checkObjectPatientData } = await import("./patient-filter.mjs");
-        const phi = checkObjectPatientData(cmdInput, { tier: "store_send" });
+        // Josh, 10 Dec 2026: Paperclip takes WA Health content; only UMRN/MRN with a name (read tier) is refused there.
+        const phiTier = mcpServer === "paperclip" ? "read" : "store_send";
+        const phi = checkObjectPatientData(cmdInput, { tier: phiTier });
         if (phi.blocked && check({
-          deny: `BLOCKED (Phase A4 patient filter): refused mutating ${mcpServer || toolName} call containing store_send-tier patient data (${phi.reasons.join(", ")}).`,
+          deny: `BLOCKED (Phase A4 patient filter): refused mutating ${mcpServer || toolName} call containing ${phiTier}-tier patient data (${phi.reasons.join(", ")}).`,
         })) return;
       }
     }
@@ -191,7 +193,7 @@ async function main() {
     const guarded = guardFileDecision(raw);
     if (guarded && check(gate(guarded.reason))) return;
     if (target === "protect-ward-flow") return finish();
-    if (!/push|\bgh\b|railway|supabase|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\^|`|powershell|pwsh/i.test(raw)) return finish();
+    if (!/push|\bgh\b|railway|supabase|\bfetch\b|\bpull\b|\bclone\b|ls-remote|\bremote\b|\bsubmodule\b|12005555-6729-45da-92ca-8f263eb3efc8|\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\})|\^|`|""|''|\biex\b|Invoke-Expression|powershell|pwsh/i.test(raw)) return finish();
     const permits = hostName === "codex" ? await codexPermits() : {};
     const boundaryVerdict = verdictOf((await host()).assessBoundary(payload, hostName, { ...permits, overrideMode }));
     if (check(boundaryVerdict)) return;

@@ -41,6 +41,12 @@
         },
         "expect_blocked": true,
         "expect_reason": "read_umrn_and_name"
+      },
+      {
+        "id": "read_block_short_surname_au_comma_and_umrn",
+        "text": "UMRN: A1234567 | AU, John",
+        "expect_blocked": true,
+        "expect_reason": "read_umrn_and_name"
       }
     ],
     "must_pass": [
@@ -132,6 +138,48 @@
         "text": "MHA order ref: MHA-2026-00991",
         "expect_blocked": true,
         "expect_reason": "mha_patient_id"
+      },
+      {
+        "id": "store_block_spaced_umrn",
+        "text": "UMRN: E123 4567",
+        "expect_blocked": true,
+        "expect_reason": "labelled_umrn_mrn"
+      },
+      {
+        "id": "store_block_hyphenated_mrn",
+        "text": "MRN: 12-34-5678",
+        "expect_blocked": true,
+        "expect_reason": "labelled_umrn_mrn"
+      },
+      {
+        "id": "store_block_single_word_patient_name_clinical",
+        "text": "Patient Name: Smith clozapine chart",
+        "expect_blocked": true,
+        "expect_reason": "name_plus_clinical_detail"
+      },
+      {
+        "id": "store_block_dob_plus_clinical",
+        "text": "DOB: 14/05/1982 clozapine inpatient ward",
+        "expect_blocked": true,
+        "expect_reason": "dob_plus_clinical_detail"
+      },
+      {
+        "id": "store_block_surname_comma_clinical",
+        "text": "SMITH, John commenced clozapine titration on ward.",
+        "expect_blocked": true,
+        "expect_reason": "name_plus_clinical_detail"
+      },
+      {
+        "id": "store_block_short_surname_au_comma_clinical",
+        "text": "AU, John commenced clozapine titration on ward.",
+        "expect_blocked": true,
+        "expect_reason": "name_plus_clinical_detail"
+      },
+      {
+        "id": "store_block_short_surname_mi_comma_clinical",
+        "text": "MI, John prescribed lithium.",
+        "expect_blocked": true,
+        "expect_reason": "name_plus_clinical_detail"
       }
     ],
     "must_pass": [
@@ -153,6 +201,26 @@
       {
         "id": "store_pass_roster_reminder",
         "text": "Submit WA Health Q4 leave request before Friday 17:00 AWST.",
+        "expect_blocked": false
+      },
+      {
+        "id": "store_pass_re_single_word_guideline",
+        "text": "Re: Clozapine inpatient monitoring guideline",
+        "expect_blocked": false
+      },
+      {
+        "id": "store_pass_generic_patient_category",
+        "text": "Patient: Adult with bipolar disorder",
+        "expect_blocked": false
+      },
+      {
+        "id": "store_pass_dob_format_example_no_clinical",
+        "text": "DOB: 14/05/1982 format example in onboarding docs",
+        "expect_blocked": false
+      },
+      {
+        "id": "store_pass_clinical_acronym_comma_test_list",
+        "text": "Baseline tests include Troponin I/T, CRP, Echo for clozapine myocarditis monitoring.",
         "expect_blocked": false
       }
     ]
