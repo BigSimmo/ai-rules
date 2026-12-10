@@ -256,4 +256,29 @@ check('paperclip_write tier leaves read and store_send behaviour unchanged', () 
   assert.equal(checkPatientData('Jane Citizen UMRN 1234567', { tier: 'paperclip_write', spec: fb }).blocked, true);
 });
 
+check('structured checks add clinical labels only for explicit patient fields', () => {
+  for (const key of ['name', 'client', 'pt']) {
+    assert.equal(checkObjectPatientData({ [key]: 'Example Product', notes: 'diagnosis discussion' }).blocked, false, key);
+  }
+  for (const patient of [
+    { patient_name: 'Jane Citizen', client_dob: '1980-01-01' },
+    { patient: { name: 'Jane Citizen' }, notes: 'diagnosis discussion' },
+    { 'patient.name': 'Jane Citizen', notes: 'diagnosis discussion' },
+    { given_name: 'Jane', notes: 'diagnosis discussion' },
+  ]) assert.equal(checkObjectPatientData(patient).blocked, true);
+});
+
+check('an explicit synthetic source path is scoped to local fixture checks', () => {
+  const text = 'Patient: Jane Citizen | UMRN: A1234567';
+  for (const sourcePath of ['src/guard.test.mjs', 'tests/sub/sample.json', 'C:\\repo\\fixtures\\sample.json']) {
+    assert.equal(checkPatientData(text, { sourcePath }).blocked, false, sourcePath);
+    assert.equal(checkObjectPatientData({ body: text }, { sourcePath }).blocked, false, sourcePath);
+    assert.equal(checkObjectPatientData({ body: text }, { sourcePath, tier: 'paperclip_write' }).blocked, true);
+    assert.equal(checkObjectPatientData({ body: text, path: sourcePath, sourcePath }).blocked, true);
+  }
+  for (const sourcePath of ['source/sample.json', 'fixtures/../patients/sample.json', 'src/guard.spec.mjs']) {
+    assert.equal(checkPatientData(text, { sourcePath }).blocked, true, sourcePath);
+  }
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));

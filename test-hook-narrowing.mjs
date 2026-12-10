@@ -25,13 +25,15 @@ const mailGuard = (tool_name, tool_input) => spawnSync(process.execPath, [hermes
   input: JSON.stringify({ tool_name, tool_input }), encoding: 'utf8',
 });
 
-test('Hermes lets R52-compliant non-WA outlook-local draft-sends/dry-runs reach Telegram confirmation', () => {
+test('Hermes mail adapter permits dry runs and refuses headless draft sends', () => {
   const other = 'colleague@example.test';
   const sha = 'a'.repeat(64);
   for (const server of ['outlook_local', 'outlook-local']) {
+    const draft = mailGuard('mcp__' + server + '__outlook_send_draft', { id: 'test-draft', expected_sha256: sha });
+    assert.equal(draft.status, 2);
+    assert.equal(JSON.parse(draft.stdout).action, 'block');
     for (const [tool, input] of [
       ['outlook_send', { store: 'Stoicable', to: [other], subject: 's', body: 'b', dry_run: true }],
-      ['outlook_send_draft', { store: 'Stoicable', draft_id: 'test-draft', expected_sha256: sha }],
       ['outlook_reply', { store: 'Stoicable', id: '1', body: 'b', dry_run: true }],
       ['outlook_forward', { store: 'Stoicable', id: '1', to: [other], dry_run: true }],
     ]) {
@@ -175,6 +177,33 @@ test('Ward Flow: reads, feature pushes and PR creation pass; main, force and mer
     ]) assert.equal(boundary(command, host), want, `${host}: ${command}`);
     assert.equal(assessBoundary({ tool_name: 'mcp__supabase__execute_sql', tool_input: { project_id: 'zakzoemeedfepxcstsou', query: 'select 1' }, cwd: 'C:/Temp' }, host, { identity: () => ({ ward: false }) }) ? 'deny' : 'allow', 'deny', `${host}: Supabase MCP on the Ward project`);
   }
+});
+
+test('non-Ward provider reads stay available while API writes and Railway variables are refused', () => {
+  const identity = () => ({ ward: false, known: true, repository: 'example/project' });
+  const check = command => assessBoundary({
+    tool_name: 'PowerShell', tool_input: { command }, cwd: 'C:/synthetic/project',
+  }, 'claude', { identity });
+  for (const command of [
+    'gh api repos/example/project/issues', 'gh api -X HEAD repos/example/project',
+    'gh api repos/example/project --method=GET --jq ".name"',
+    'railway status --json', 'railway logs --service web --lines 20',
+  ]) assert.equal(check(command), null, command);
+  for (const command of [
+    'gh api -f title=test repos/example/project/issues',
+    'gh api -Ftitle=test repos/example/project/issues',
+    'gh api repos/example/project/issues --field=title=test',
+    'gh api repos/example/project/issues --raw-field title=test',
+    'gh api repos/example/project/issues --input payload.json',
+    'gh api -XPOST repos/example/project/issues',
+    'gh api repos/example/project/issues --method PATCH',
+    'gh api repos/example/project/issues --method=DELETE',
+    'gh api graphql -f "query=mutation { example }"',
+    'gh api graphql?query=mutation',
+    'gh api repos/example/project/pulls/42/merge -X PUT',
+    'railway variables', 'command railway vars', 'railway logs; railway variables --json',
+    'npx --yes @railway/cli variables',
+  ]) assert.ok(check(command), command);
 });
 
 test('Option 1A: gh pr merge (and --auto) allows clean PRs and blocks migrations, Lane-2 guards, or unverified diffs', () => {

@@ -27,7 +27,9 @@ for (const c of fixtures.must_block) {
 
 for (const c of fixtures.must_allow) {
   check(`mailDecision must_allow: ${c.id}`, () => {
-    const res = mailDecision({ tool_name: c.tool_name, tool_input: c.tool_input });
+    const res = mailDecision({ tool_name: c.tool_name, tool_input: c.tool_input }, {
+      draftClassifier: () => 'non_wa_health',
+    });
     if (c.expect_decision === 'allow') {
       assert.equal(res, null, `${c.id}: expected allow (null), got ${JSON.stringify(res)}`);
     } else if (c.expect_decision === 'ask_or_confirmed_allow') {
@@ -67,7 +69,7 @@ check('hermes adapter blocks outlook_send_draft without expected_sha256', () => 
   assert.match(r.stdout, /"action":"block"/);
 });
 
-check('hermes adapter passes through non-WA outlook_send_draft with valid 64-hex expected_sha256', () => {
+check('headless Hermes mail adapter blocks non-WA outlook_send_draft even with a valid SHA-256', () => {
   const r = runHermesAdapter({
     tool_name: 'mcp__outlook_local__outlook_send_draft',
     tool_input: {
@@ -76,8 +78,8 @@ check('hermes adapter passes through non-WA outlook_send_draft with valid 64-hex
       expected_sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     },
   });
-  assert.equal(r.code, 0);
-  assert.equal(r.stdout, '{}');
+  assert.equal(r.code, 2);
+  assert.match(r.stdout, /"action":"block"/);
 });
 
 check('hermes adapter blocks @agentmail.to draft and WA Health IT draft', () => {

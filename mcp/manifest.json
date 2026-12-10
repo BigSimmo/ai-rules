@@ -430,21 +430,12 @@
         "enabled": [
           "agentvault",
           "browser-use",
-          "chrome-devtools-mcp",
           "clinical-rag",
-          "cloudflare",
-          "colab-headless",
-          "colab-mcp",
-          "composio",
-          "context7",
           "crosswalk",
-          "edge-hub",
           "hermes",
           "notion",
           "outlook-local",
-          "paperclip",
-          "railway",
-          "zotero"
+          "paperclip"
         ],
         "disabled": []
       },
@@ -520,8 +511,8 @@
         "clinical-rag": "present-enabled",
         "outlook-local": "present-enabled",
         "paperclip": "present-enabled",
-        "chrome-devtools-mcp": "present-enabled",
-        "colab-mcp": "present-enabled"
+        "chrome-devtools-mcp": "absent (live roster)",
+        "colab-mcp": "absent (live roster)"
       },
       "b_table_resolved": {
         "b1_client_surface": "17 live MCP servers (cloudflare and railway added; supermemory-docs pruned) + 4 enabled plugins verified (superpowers disabled)",
@@ -545,29 +536,15 @@
           "agentvault",
           "browser-use",
           "clinical-rag",
-          "cloudflare",
-          "colab-headless",
-          "composio",
           "context7",
           "crosswalk",
-          "edge_hub",
           "hermes",
-          "node_repl",
           "notion",
-          "openaiDeveloperDocs",
           "outlook-local",
           "paperclip",
-          "parallel-search",
-          "railway",
-          "supermemory",
-          "zotero"
+          "supermemory"
         ],
-        "disabled": [
-          "chrome-devtools-mcp",
-          "colab-mcp",
-          "openclaw-tray",
-          "sentry_bridge"
-        ]
+        "disabled": []
       },
       "live_plugins_enabled": [
         "browser@openai-bundled",
@@ -671,8 +648,8 @@
         "clinical-rag": "present-enabled (hub :8746)",
         "outlook-local": "present-enabled (hub :8746)",
         "paperclip": "present-enabled (hub :8746)",
-        "chrome-devtools-mcp": "present-on-demand (disabled until needed; Q258 preserved)",
-        "colab-mcp": "present-on-demand (disabled until needed; Q258 preserved)"
+        "chrome-devtools-mcp": "absent (live roster)",
+        "colab-mcp": "absent (live roster)"
       },
       "b_table_resolved": {
         "b1_client_surface": "23 live MCP servers (19 active incl. railway & zotero, 4 disabled; L1.14 deprecated entries pruned) + 18 enabled plugins verified",
@@ -696,21 +673,23 @@
         "enabled": [
           "agentvault",
           "browser-use",
-          "chrome-devtools-mcp",
           "clinical-rag",
-          "cloudflare",
           "colab-headless",
-          "colab-mcp",
-          "composio",
           "crosswalk",
-          "edge-hub",
           "hermes",
           "outlook-local",
           "paperclip",
           "supermemory",
-          "zotero"
+          "notion"
         ],
-        "disabled": []
+        "disabled": [
+          "chrome-devtools-mcp",
+          "cloudflare",
+          "colab-mcp",
+          "composio",
+          "edge-hub",
+          "zotero"
+        ]
       },
       "live_plugins_enabled": [
         "chrome-devtools-plugin",
@@ -790,8 +769,8 @@
         "clinical-rag": "present-enabled (local :8748 shim)",
         "outlook-local": "present-enabled (local :8742)",
         "paperclip": "present-enabled",
-        "chrome-devtools-mcp": "present-enabled",
-        "colab-mcp": "present-enabled"
+        "chrome-devtools-mcp": "present-disabled (live roster)",
+        "colab-mcp": "present-disabled (live roster)"
       },
       "b_table_resolved": {
         "b1_client_surface": "15 live MCP servers (browser-use, chrome-devtools-mcp, composio, zotero added) + 15 active plugins (16 explicitly disabled in config.json at 10:16 AWST)",
@@ -811,26 +790,26 @@
       "live_audit_date": "2026-12-09",
       "live_mcp_servers": {
         "enabled": [
-          "agentvault",
-          "browser-use",
-          "chrome-devtools-mcp",
           "clinical-rag",
           "cloudflare",
-          "colab-headless",
-          "composio",
           "context7",
-          "crosswalk",
           "edge-hub",
-          "hermes",
-          "outlook-local",
           "paperclip",
-          "railway",
-          "supermemory",
-          "zotero"
+          "supermemory"
         ],
         "disabled": [
           "colab-mcp",
-          "notion"
+          "notion",
+          "agentvault",
+          "browser-use",
+          "chrome-devtools-mcp",
+          "colab-headless",
+          "composio",
+          "crosswalk",
+          "hermes",
+          "outlook-local",
+          "railway",
+          "zotero"
         ]
       },
       "live_plugins_enabled": [
@@ -895,9 +874,9 @@
       ],
       "keep_list_coverage": {
         "clinical-rag": "present-enabled (local :8748 shim)",
-        "outlook-local": "present-enabled (local :8742)",
+        "outlook-local": "present-disabled (live roster)",
         "paperclip": "present-enabled",
-        "chrome-devtools-mcp": "present-enabled",
+        "chrome-devtools-mcp": "present-disabled (live roster)",
         "colab-mcp": "present-on-demand (disabled until needed; Q258 preserved)"
       },
       "b_table_resolved": {

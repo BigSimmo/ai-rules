@@ -1541,104 +1541,46 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
         if is_secret_print_command(command) or is_raw_secret_leak or action == "print_secret":
             return {"allowed": False, "code": "SECRET_PRINT_BLOCKED", "reason": "BLOCKED: vital fence refuses printing or leaking secrets."}
 
+        # Opaque Outlook sends need an independently verified, non-WA saved draft.
         raw_send_input = request.get("toolInput") if request.get("toolInput") is not None else request.get("args")
         send_input = raw_send_input if isinstance(raw_send_input, dict) else {}
         serialized_send_args = json.dumps(raw_send_input if raw_send_input is not None else command)
         is_outlook_local = bool(_OUTLOOK_LOCAL_TOOL_RE.search(tool_name))
         is_outlook_local_send = bool(_OUTLOOK_LOCAL_SEND_RE.search(tool_name))
         is_opaque_outlook_send = bool(_OUTLOOK_OPAQUE_SEND_RE.match(tool_name.strip()))
-        is_hash_enforcing_draft_send = bool(_OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE.match(tool_name.strip()))
         store_val = send_input.get("store")
-        omitted_store_on_send = is_outlook_local_send and not (isinstance(store_val, str) and bool(store_val.strip()))
-        draft_classifier = cfg.get("draft_classifier")
-        trusted_non_wa_draft = (
-            is_opaque_outlook_send
-            and callable(draft_classifier)
-            and draft_classifier(request) == "non_wa_health"
-        )
-        is_wa_send = (
+        omitted_store_on_send = is_outlook_local_send and not (isinstance(store_val, str) and store_val.strip())
+        known_wa_send = (
             action == "wa_health_send"
             or omitted_store_on_send
-            or (is_opaque_outlook_send and not trusted_non_wa_draft)
             or (
-                bool(_WA_HEALTH_SEND_RE.search(tool_name))
+                _WA_HEALTH_SEND_RE.search(tool_name)
                 and (
-                    bool(_WA_HEALTH_DOMAIN_RE.search(serialized_send_args))
-                    or (is_outlook_local and bool(_EXCHANGE_DN_RE.search(serialized_send_args)))
+                    _WA_HEALTH_DOMAIN_RE.search(serialized_send_args)
+                    or ((is_outlook_local or is_opaque_outlook_send) and _EXCHANGE_DN_RE.search(serialized_send_args))
                 )
             )
         )
-        if is_wa_send:
+        draft_classifier = cfg.get("draft_classifier")
+        draft_id = send_input.get("id")
+        expected_sha256 = send_input.get("expected_sha256")
+        trusted_non_wa_draft = False
+        if (
+            not known_wa_send
+            and _OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE.match(tool_name.strip())
+            and isinstance(draft_id, str) and draft_id.strip()
+            and isinstance(expected_sha256, str) and re.fullmatch(r"[0-9a-f]{64}", expected_sha256.strip(), re.I)
+            and callable(draft_classifier)
+        ):
+            try:
+                trusted_non_wa_draft = draft_classifier(request) == "non_wa_health"
+            except Exception:
+                pass
+        if known_wa_send or (is_opaque_outlook_send and not trusted_non_wa_draft):
             taint = check_taint("wa_health_send", tainted=bool(request.get("tainted")), source=request.get("source"), provenance=request.get("provenance"))
             if not taint["allowed"]:
                 return taint
-            # Direct sends (non-outlook_send_draft tools) cannot enforce a draft SHA-256 hash on the outgoing message.
-            has_tool_name = bool(tool_name.strip())
-            if has_tool_name and not is_hash_enforcing_draft_send:
-                return {"allowed": False, "code": "WA_HEALTH_SEND_BLOCKED", "reason": "BLOCKED: vital fence refuses direct WA Health send that cannot enforce a saved draft SHA-256 hash; use outlook_send_draft."}
-            arg_draft_conflict, arg_draft_val = _resolve_consistent_field([
-                send_input.get("draft_id"),
-                send_input.get("draftId"),
-                send_input.get("id"),
-            ])
-            arg_sha_conflict, arg_sha_val = _resolve_consistent_field(
-                [
-                    send_input.get("expected_sha256"),
-                    send_input.get("expectedSha256"),
-                    send_input.get("content_sha256"),
-                    send_input.get("contentSha256"),
-                    send_input.get("sha256"),
-                ],
-                lower=True,
-            )
-            receipt = request.get("r52Receipt")
-            draft_conflict, requested_draft_id = _resolve_consistent_field([
-                request.get("draftId"),
-                request.get("draft_id"),
-                send_input.get("draft_id"),
-                send_input.get("draftId"),
-                send_input.get("id"),
-            ])
-            sha_conflict, requested_sha = _resolve_consistent_field(
-                [
-                    request.get("contentSha256"),
-                    request.get("content_sha256"),
-                    request.get("expectedSha256"),
-                    request.get("expected_sha256"),
-                    send_input.get("expected_sha256"),
-                    send_input.get("expectedSha256"),
-                    send_input.get("content_sha256"),
-                    send_input.get("contentSha256"),
-                    send_input.get("sha256"),
-                ],
-                lower=True,
-            )
-            receipt_sha = str((receipt or {}).get("sha256") or "").lower() if isinstance(receipt, dict) else ""
-            # For tool calls, the outgoing tool arguments themselves must carry the draft_id + sha256 (not just top-level metadata),
-            # with no conflicting metadata, and Josh's signed approval must name the same draft and hash.
-            valid_receipt = bool(
-                not draft_conflict
-                and not sha_conflict
-                and not arg_draft_conflict
-                and not arg_sha_conflict
-                and (not has_tool_name or (bool(arg_draft_val) and bool(arg_sha_val)))
-                and isinstance(receipt, dict)
-                and isinstance(receipt.get("draft_id"), str) and receipt["draft_id"].strip()
-                and requested_draft_id and receipt["draft_id"].strip() == requested_draft_id
-                and _SHA256_HEX_RE.match(receipt_sha)
-                and _SHA256_HEX_RE.match(requested_sha) and receipt_sha == requested_sha
-                and verify_approval(
-                    receipt.get("approval"),
-                    secret_key=cfg.get("secret_key"),
-                    josh_telegram_id=cfg.get("josh_telegram_id"),
-                    required_scope="wa_health_send",
-                    required_draft_id=requested_draft_id,
-                    required_content_sha256=requested_sha,
-                    now_ms=now,
-                )["ok"]
-            )
-            if not valid_receipt:
-                return {"allowed": False, "code": "WA_HEALTH_SEND_BLOCKED", "reason": "BLOCKED: vital fence refuses WA Health send without a valid R52 draft_id + sha256 matching this request and a signed Josh OK for that draft."}
+            return {"allowed": False, "code": "WA_HEALTH_SEND_BLOCKED", "reason": "BLOCKED: WA Health is draft-only. An Outlook draft send needs an independently verified non-WA draft matching its SHA-256 fingerprint."}
 
         # Josh, 10 Dec 2026: removed the hard deny on godmode / obliteratus skill names (serves none of the seven vitals).
         # The R104 lock helpers stay but are no longer consulted here; push-to-main and guard-edit checks are unchanged.

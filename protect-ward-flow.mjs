@@ -1729,12 +1729,46 @@ function writeTargets(stmt, shell) {
       plain.push(a);
     }
     if (COPIERS.has(program)) {
-      const named = args.findIndex(a => /^-(?:dest|destination)$/i.test(a));
-      targets.push(named >= 0 ? args[named + 1] : plain[plain.length - 1]);
+      const stop = args.indexOf('--');
+      const options = stop < 0 ? args : args.slice(0, stop);
+      const named = options.findIndex(a => /^-(?:dest|destination)$/i.test(a) || /^(?:-t|--target-directory)$/.test(a));
+      const attached = options.find(a => /^--target-directory=.+|^-t[^-].*/.test(a));
+      targets.push(named >= 0 ? args[named + 1] : attached ? attached.replace(/^(?:--target-directory=|-t)/, '') : plain.at(-1));
     } else if (MOVE_OR_DELETE.has(program) || (WRITERS.has(program) && !readOnlyStream(program, args))) targets.push(...plain);
   }
   if (CODE_WRITE.test(stmt) || GIT_REWRITE.test(stmt)) targets.push(...(stmt.match(EMBEDDED_PATH) ?? []), ...segments(stmt, shell).flat());
   return targets.filter(t => typeof t === 'string' && t);
+}
+
+export function shellStatementWriteTargets(command, shell, depth = 0) {
+  if (depth > 4) return [];
+  const targets = new Set();
+  const nested = (text, grammar) => {
+    for (const target of shellStatementWriteTargets(text, grammar, depth + 1)) targets.add(target);
+  };
+  const expanded = substitutions(command, shell);
+  if (expanded) nested(expanded, shell);
+  for (const statement of statements(command, shell)) {
+    const cleaned = statement.replace(HARMLESS_REDIRECT, ' ').replace(
+      /"(?:\\.|[^"\\])*"|'[^']*'|(?:\d|\*)*>>?\s*("[^"]+"|'[^']+'|[^\s;&|<>]+)/g,
+      (text, target) => {
+        if (target === undefined) return text;
+        targets.add(target.replace(/^["']|["']$/g, ''));
+        return ' ';
+      },
+    );
+    for (const target of writeTargets(cleaned, shell)) targets.add(target);
+    for (const tokens of segments(cleaned, shell)) {
+      const at = programOf(tokens);
+      if (at?.program === 'dd') for (const arg of at.args) if (arg.startsWith('of=')) targets.add(arg.slice(3));
+      if (at?.program === 'ln' && at.args.length > 1) targets.add(at.args.at(-1));
+      if (at && SHELLS.has(at.program)) {
+        const bodyAt = at.args.findIndex(arg => /^(?:-c|-command|\/c)$/i.test(arg));
+        if (bodyAt >= 0) nested(at.args.slice(bodyAt + 1).join(' '), ['powershell', 'pwsh'].includes(at.program) ? 'powershell' : 'bash');
+      }
+    }
+  }
+  return [...targets];
 }
 // Accepting a change, re-baselining or pausing the tripwire is Josh's decision (lane B review, 21 Nov 2026).
 const TRIPWIRE_CONTROL = /guard-tripwire(?:\.ps1)?\b[^;&|\n]*\s-(?:Accept|Init|PauseHours)\b/i;
@@ -1847,7 +1881,7 @@ export function guardShellDecision(command, shell, cwd) {
   }
   return null;
 }
-const GUARD_REASON = target => `GUARD FILE: this changes ${target}, which is on Josh's approved guard list (agent-estate/tripwire/guards.json). Guard files change only with Josh's yes in this conversation, with a claim in agent-estate/claims and a snapshot first. Do not retry it another way (shell, script, copy, git) and do not edit the hook or the list to get past this.`;
+const GUARD_REASON = target => `GUARD FILE: this changes ${target}, which is on Josh's approved guard list (agent-estate/tripwire/guards.json). Guard files change only with Josh's yes in this conversation and a snapshot first. Do not retry it another way (shell, script, copy, git) and do not edit the hook or the list to get past this.`;
 const BACKUPS_WRITE_REASON = target => `BACKUPS: this overwrites the existing file ${target} inside Backups. Backups keep the only copy of past work, so overwriting needs Josh's yes. Write a new file beside it instead, or ask.`;
 /** Stage 1.7 ask-gate. Returns { reason } when the call changes a guard file or overwrites a file in
  *  Backups, else null. The host decides what to do: Claude Code asks Josh; Codex denies. */

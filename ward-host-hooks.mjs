@@ -19,8 +19,8 @@ function providerCommands(command, shell, depth = 0) {
   if (typeof command !== 'string' || command.length > 64_000 || depth > 2) return [];
   const calls = commandSubstitutions(command, shell).flatMap(text => providerCommands(text, shell, depth + 1));
   for (const tokens of commandSegments(command)) {
-    let i = 0; while (/^\w+=/.test(tokens[i] || '') || ['then','do','if'].includes(tokens[i])) i++;
-    let program = path.win32.basename(path.posix.basename(tokens[i] || '')).toLowerCase().replace(/\.exe$/, '');
+    let i = 0; while (/^\w+=/.test(tokens[i] || '') || ['then','do','if','command','exec','env'].includes(tokens[i])) i++;
+    let program = path.win32.basename(path.posix.basename(tokens[i] || '')).toLowerCase().replace(/\.(?:exe|cmd|bat)$/, '');
     if (['npx','pnpm','npm'].includes(program)) {
       i++; while (['exec','--yes','-y','--'].includes(tokens[i])) i++;
       const packageSelector = tokens[i] || '';
@@ -150,6 +150,28 @@ export function commandSubstitutions(command,shell='bash') {
   }
   return found;
 }
+
+function readOnlyGithubApi(args) {
+  let endpoint = '';
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (/^(?:-[fF]|--(?:field|raw-field|input)(?:=|$))/.test(arg)) return false;
+    if (/^(?:-X|--method)(?:=|$)/.test(arg) || /^-X./.test(arg)) {
+      const value = arg === '-X' || arg === '--method' ? args[++i] : arg.replace(/^(?:-X|--method)=?/, '');
+      if (!/^(?:GET|HEAD)$/i.test(value ?? '')) return false;
+      continue;
+    }
+    if (['-H', '--header', '-q', '--jq', '-t', '--template', '--cache', '--hostname', '-R', '--repo'].includes(arg)) {
+      if (!args[++i]) return false;
+      continue;
+    }
+    if (/^--(?:header|jq|template|cache|hostname|repo)=./.test(arg) ||
+        /^(?:--(?:paginate|slurp|silent|include|verbose|help)|-[ih])$/.test(arg)) continue;
+    if (arg.startsWith('-') || endpoint) return false;
+    endpoint = arg;
+  }
+  return Boolean(endpoint) && !(/(?:^|\/)graphql(?:[/?#]|$)/i.test(endpoint) && args.some(arg => /\bmutation\b/i.test(arg)));
+}
 function publicationRecords(command,depth=0,shell='bash') {
   if(typeof command!=='string'||command.length>64_000||depth>2)return [];
   const records=commandSubstitutions(command,shell).flatMap(value=>publicationRecords(value,depth+1,shell));
@@ -246,7 +268,8 @@ function publicationRecords(command,depth=0,shell='bash') {
         const wardTarget=arguments_.some(value=>/^(?:\/)?repos\/BigSimmo\/Ward-Flow(?:\/|$)/i.test(value)||githubRepository(value,true)?.toLowerCase()==='bigsimmo/ward-flow');
         const prRef=isApiMerge?(apiMergeMatch?.[2]??null):(pr>=0&&operation==='merge'&&positionals.length===1?positionals[0]:null);
         const tooManyPositionals=pr>=0&&operation==='merge'&&positionals.length>1;
-        records.push({kind:'github',operation:isApiMerge?'merge':(pr>=0?operation:subcommand),...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,explicitRepos,positionals,prRef,tooManyPositionals,invalidSelector,invalidUrlTarget,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase())});
+        records.push({kind:'github',operation:isApiMerge?'merge':(pr>=0?operation:subcommand),...(!publication?{read:true,grantable:readOperation,wardTarget}:{}),repository,explicitRepos,positionals,prRef,tooManyPositionals,invalidSelector,invalidUrlTarget,qualificationInvalid:!repository||urlTargets.some(value=>!value||value.toLowerCase()!==repository.toLowerCase()),
+          ...(isApi ? { readOnlyApi: readOnlyGithubApi(arguments_.slice(subIdx + 1)) } : {})});
       }
     }
     if(['bash','sh','powershell','pwsh','cmd'].includes(program)) {
@@ -563,6 +586,11 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
     if(input.oversize||input.interactive||ward()||targetsWardResource(rawInput))return 'BLOCKED: This shell payload is unsupported or exceeds the 64000-character inspection bound. Use a supported string command and explicit cwd, split oversized work into reviewable commands, and preserve the existing approval boundary.';
     return null;
   }
+  const rawCalls = input.shell ? input.shellKinds.flatMap(kind=>sources.flatMap(src=>providerCommands(src, kind))) : [];
+  if (rawCalls.some(call => call.program === 'railway' &&
+      /^(?:variables?|vars?)$/.test(call.tokens.find(token => !token.startsWith('-')) ?? ''))) {
+    return 'BLOCKED: Railway variable commands can expose credentials and are prohibited in agent shells.';
+  }
   // Exact current-task admission uses the same trusted native-envelope callback.
   // It must independently validate the complete operation, never arbitrary commands.
   if(host==='codex' && (ward() || targetsWardResource(rawInput)) && permitsProviderRead(payload)) return null;
@@ -573,7 +601,6 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
     return null;
   }
   if(input.shell) {
-    const rawCalls = input.shellKinds.flatMap(kind=>sources.flatMap(src=>providerCommands(src, kind)));
     // Permission concerns provider contact, not merely mutation. A linked/remote
     // migration list can be read-only and still require explicit authority.
     const readOnlySupabase = call => call.program === 'supabase' && (
@@ -592,6 +619,9 @@ export function assessBoundary(payload,host,{identity=wardIdentity,repositoryIde
   const isWard=record=>record.wardTarget || ward() ||
     (record.directory&&identity(record.directory).ward) ||
     (record.repository&&record.repository.toLowerCase()==='bigsimmo/ward-flow');
+  // Preserve Ward's existing Option 2A route. Outside that scope the generic
+  // API route only admits requests which are unambiguously read-only.
+  if (operations.some(record => record.readOnlyApi === false && !isWard(record))) return PROVIDER_DENIAL;
   // 17 Nov 2026 (Josh): git fetch/pull/clone/ls-remote/remote update and gh read commands (pr/issue
   // view/list/status/checks/diff, repo view, run view/list/watch/download) are ordinary read-only
   // work and pass in Ward Flow too. Other gh commands on Ward Flow (gh api, issue create, repo edit

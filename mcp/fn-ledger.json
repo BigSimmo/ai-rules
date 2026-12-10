@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-09",
-  "manifest_sha256": "2832f2d4382039afa1e726aeccb553540a1240627122cb7fe5a177a3e2200e70",
+  "manifest_sha256": "e6786bb6be832a73fee7b891bc944198bf238d34875ee83209f8242c5b64cd13",
   "publish_targets": [
     "crosswalk",
     "edge-hub"
@@ -66,8 +66,8 @@
         "clinical-rag": "present-enabled (local :8748 shim)",
         "outlook-local": "present-enabled (local :8742)",
         "paperclip": "present-enabled",
-        "chrome-devtools-mcp": "present-enabled",
-        "colab-mcp": "present-enabled"
+        "chrome-devtools-mcp": "present-disabled (live roster)",
+        "colab-mcp": "present-disabled (live roster)"
       },
       "pending_prune_count": 1
     },
@@ -120,8 +120,8 @@
         "clinical-rag": "present-enabled",
         "outlook-local": "present-enabled",
         "paperclip": "present-enabled",
-        "chrome-devtools-mcp": "present-enabled",
-        "colab-mcp": "present-enabled"
+        "chrome-devtools-mcp": "absent (live roster)",
+        "colab-mcp": "absent (live roster)"
       },
       "pending_prune_count": 2
     },
@@ -175,8 +175,8 @@
         "clinical-rag": "present-enabled (hub :8746)",
         "outlook-local": "present-enabled (hub :8746)",
         "paperclip": "present-enabled (hub :8746)",
-        "chrome-devtools-mcp": "present-on-demand (disabled until needed; Q258 preserved)",
-        "colab-mcp": "present-on-demand (disabled until needed; Q258 preserved)"
+        "chrome-devtools-mcp": "absent (live roster)",
+        "colab-mcp": "absent (live roster)"
       },
       "pending_prune_count": 5
     },
@@ -350,9 +350,9 @@
       "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
         "clinical-rag": "present-enabled (local :8748 shim)",
-        "outlook-local": "present-enabled (local :8742)",
+        "outlook-local": "present-disabled (live roster)",
         "paperclip": "present-enabled",
-        "chrome-devtools-mcp": "present-enabled",
+        "chrome-devtools-mcp": "present-disabled (live roster)",
         "colab-mcp": "present-on-demand (disabled until needed; Q258 preserved)"
       },
       "pending_prune_count": 1

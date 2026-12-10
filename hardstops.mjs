@@ -1388,91 +1388,31 @@ export function evaluateHardstops(request, opts = {}) {
       return { allowed: false, code: 'SECRET_PRINT_BLOCKED', reason: 'BLOCKED: vital fence refuses printing or leaking secrets.' };
     }
 
-    // Vital fence: WA Health send without valid R52 receipt
-    // (omitted store on outlook_send defaults to WA Health, and outlook_send_draft hides the saved draft's
-    // mailbox/recipients on the server so it requires R52 verification unless a trusted classifier confirms non-WA).
+    // Opaque Outlook sends need an independently verified, non-WA saved draft.
     const rawSendInput = request.toolInput ?? request.args;
-    const sendInput = (rawSendInput && typeof rawSendInput === 'object' && !Array.isArray(rawSendInput)) ? rawSendInput : {};
+    const sendInput = rawSendInput && typeof rawSendInput === 'object' && !Array.isArray(rawSendInput) ? rawSendInput : {};
     const serializedSendArgs = JSON.stringify(rawSendInput ?? command);
     const isOutlookLocal = OUTLOOK_LOCAL_TOOL_RE.test(toolName);
     const isOutlookLocalSend = OUTLOOK_LOCAL_SEND_RE.test(toolName);
     const isOpaqueOutlookSend = OUTLOOK_OPAQUE_SEND_RE.test(toolName.trim());
-    const isHashEnforcingDraftSend = OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE.test(toolName.trim());
-    const storeVal = sendInput.store;
-    const omittedStoreOnSend = isOutlookLocalSend && !(typeof storeVal === 'string' && storeVal.trim().length > 0);
-    const trustedNonWaDraft = isOpaqueOutlookSend
-      && typeof opts.draftClassifier === 'function'
-      && opts.draftClassifier(request) === 'non_wa_health';
-    const isWaSend = action === 'wa_health_send'
-      || omittedStoreOnSend
-      || (isOpaqueOutlookSend && !trustedNonWaDraft)
-      || (WA_HEALTH_SEND_RE.test(toolName) && (
+    const omittedStoreOnSend = isOutlookLocalSend && !(typeof sendInput.store === 'string' && sendInput.store.trim());
+    const knownWaSend = action === 'wa_health_send' || omittedStoreOnSend || (
+      WA_HEALTH_SEND_RE.test(toolName) && (
         WA_HEALTH_DOMAIN_RE.test(serializedSendArgs)
-        || (isOutlookLocal && EXCHANGE_DN_RE.test(serializedSendArgs))
-      ));
-    if (isWaSend) {
+        || ((isOutlookLocal || isOpaqueOutlookSend) && EXCHANGE_DN_RE.test(serializedSendArgs))
+      )
+    );
+    let trustedNonWaDraft = false;
+    if (!knownWaSend && OUTLOOK_HASH_ENFORCING_DRAFT_SEND_RE.test(toolName.trim()) &&
+        typeof sendInput.id === 'string' && sendInput.id.trim() &&
+        typeof sendInput.expected_sha256 === 'string' && /^[0-9a-f]{64}$/i.test(sendInput.expected_sha256.trim()) &&
+        typeof opts.draftClassifier === 'function') {
+      try { trustedNonWaDraft = opts.draftClassifier(request) === 'non_wa_health'; } catch {}
+    }
+    if (knownWaSend || (isOpaqueOutlookSend && !trustedNonWaDraft)) {
       const taint = checkTaint({ action: 'wa_health_send', tainted: request.tainted, source: request.source, provenance: request.provenance });
       if (!taint.allowed) return taint;
-      // Direct sends (non-outlook_send_draft tools) cannot enforce a draft SHA-256 hash on the outgoing message.
-      const hasToolName = Boolean(toolName.trim());
-      if (hasToolName && !isHashEnforcingDraftSend) {
-        return { allowed: false, code: 'WA_HEALTH_SEND_BLOCKED', reason: 'BLOCKED: vital fence refuses direct WA Health send that cannot enforce a saved draft SHA-256 hash; use outlook_send_draft.' };
-      }
-      const argDraftRes = resolveConsistentField([sendInput?.draft_id, sendInput?.draftId, sendInput?.id]);
-      const argShaRes = resolveConsistentField([
-        sendInput?.expected_sha256,
-        sendInput?.expectedSha256,
-        sendInput?.content_sha256,
-        sendInput?.contentSha256,
-        sendInput?.sha256,
-      ], { lower: true });
-      const receipt = request.r52Receipt;
-      const draftRes = resolveConsistentField([
-        request.draftId,
-        request.draft_id,
-        sendInput?.draft_id,
-        sendInput?.draftId,
-        sendInput?.id,
-      ]);
-      const shaRes = resolveConsistentField([
-        request.contentSha256,
-        request.content_sha256,
-        request.expectedSha256,
-        request.expected_sha256,
-        sendInput?.expected_sha256,
-        sendInput?.expectedSha256,
-        sendInput?.content_sha256,
-        sendInput?.contentSha256,
-        sendInput?.sha256,
-      ], { lower: true });
-      const requestedDraftId = draftRes.value;
-      const requestedSha = shaRes.value;
-      const receiptSha = String(receipt?.sha256 || '').toLowerCase();
-      // For tool calls, the outgoing tool arguments themselves must carry the draft_id + sha256 (not just top-level metadata),
-      // with no conflicting metadata, and Josh's signed approval must name the same draft and hash.
-      const validReceipt = Boolean(
-        !draftRes.conflict
-        && !shaRes.conflict
-        && !argDraftRes.conflict
-        && !argShaRes.conflict
-        && (!hasToolName || (Boolean(argDraftRes.value) && Boolean(argShaRes.value)))
-        && receipt
-        && typeof receipt.draft_id === 'string' && receipt.draft_id.trim()
-        && requestedDraftId && receipt.draft_id.trim() === requestedDraftId
-        && /^[0-9a-f]{64}$/.test(receiptSha)
-        && /^[0-9a-f]{64}$/.test(requestedSha) && receiptSha === requestedSha
-        && verifyApproval(receipt.approval, {
-          secretKey: opts.secretKey,
-          joshTelegramId: opts.joshTelegramId,
-          requiredScope: 'wa_health_send',
-          requiredDraftId: requestedDraftId,
-          requiredContentSha256: requestedSha,
-          now,
-        }).ok,
-      );
-      if (!validReceipt) {
-        return { allowed: false, code: 'WA_HEALTH_SEND_BLOCKED', reason: 'BLOCKED: vital fence refuses WA Health send without a valid R52 draft_id + sha256 matching this request and a signed Josh OK for that draft.' };
-      }
+      return { allowed: false, code: 'WA_HEALTH_SEND_BLOCKED', reason: 'BLOCKED: WA Health is draft-only. An Outlook draft send needs an independently verified non-WA draft matching its SHA-256 fingerprint.' };
     }
 
     // Josh, 10 Dec 2026: removed the hard deny on godmode / obliteratus skill names (serves none of the seven vitals).

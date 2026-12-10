@@ -118,12 +118,26 @@ const EMBEDDED_FALLBACK_SPEC = Object.freeze({
 });
 
 const EXPLICIT_CLINICAL_KEY_RE =
-  /^(?:patient(?:_?name)?|name|surname|given_?name|client|pt|umrn|mrn|urn|dob|date_?of_?birth|medicare(?:_?number)?|ihi|ndis|dva|mha(?:_?(?:ref|order|id|no|number))?)$/i;
+  /^(?:patient(?:[_. ]?(?:name|dob|id|umrn|mrn))?|surname|given[_. ]?name|(?:client|pt)[_. ]?(?:name|dob|id|umrn|mrn)|umrn|mrn|urn|dob|date_?of_?birth|medicare(?:_?number)?|ihi|ndis|dva|mha(?:_?(?:ref|order|id|no|number))?)$/i;
+const PATIENT_SCOPED_NAME_RE = /^(?:full[_. ]?)?name$/i;
+const SYNTHETIC_FIXTURE_PATH = String.raw`(?:\.test\.[^/.\s]+$|(?:^|/)(?:tests|fixtures)/[^/].*)`;
 
 function formatClinicalLeaf(keyPath, key, value) {
-  if (!key || !EXPLICIT_CLINICAL_KEY_RE.test(key)) return value;
-  const label = keyPath.map(part => String(part).replace(/_/g, ' ')).join('.');
+  const patientScope = keyPath.slice(0, -1).some(part => /^patients?$/i.test(part));
+  if (patientScope && PATIENT_SCOPED_NAME_RE.test(key)) return `patient name: ${value}`;
+  if (!EXPLICIT_CLINICAL_KEY_RE.test(key)) return value;
+  const label = key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_.]/g, ' ');
   return `${label}: ${value}`;
+}
+
+// Only callers scanning a local synthetic file supply sourcePath. An outbound
+// payload's own path fields never establish an exemption.
+function isSyntheticFixturePath(sourcePath, spec) {
+  if (typeof sourcePath !== 'string' || !sourcePath.trim()) return false;
+  const normalized = sourcePath.replaceAll('\\', '/');
+  if (/[\x00-\x1f]/.test(normalized) || normalized.split('/').some(part => /^\.\.[. ]*$/.test(part))) return false;
+  const pattern = spec.synthetic_fixture_path_regex ?? SYNTHETIC_FIXTURE_PATH;
+  return new RegExp(pattern, 'i').test(normalized);
 }
 
 const CHUNK_SIZE = 65536;
@@ -449,8 +463,11 @@ function evaluateText(text, tier, spec) {
   };
 }
 
-export function checkPatientData(text, { tier = 'store_send', spec } = {}) {
-  const res = evaluateText(text, tier, spec);
+export function checkPatientData(text, { tier = 'store_send', spec, sourcePath } = {}) {
+  const resolvedSpec = isValidPatientSpec(spec) ? spec : loadPatientSpec();
+  const normalizedTier = normalizeTier(tier);
+  const fixture = normalizedTier !== 'paperclip_write' && isSyntheticFixturePath(sourcePath, resolvedSpec);
+  const res = evaluateText(fixture ? '' : text, normalizedTier, resolvedSpec);
   return {
     blocked: res.blocked,
     tier: res.tier,
@@ -560,14 +577,14 @@ function* chunkProjection(parts) {
   if (buf) yield buf;
 }
 
-export function checkObjectPatientData(value, { tier = 'store_send', spec } = {}) {
+export function checkObjectPatientData(value, { tier = 'store_send', spec, sourcePath } = {}) {
   const normalizedTier = normalizeTier(tier);
   const resolvedSpec = isValidPatientSpec(spec) ? spec : loadPatientSpec();
   const c = compileSpec(resolvedSpec);
   const reasons = new Set();
 
-  if (typeof value === 'string') {
-    return checkPatientData(value, { tier: normalizedTier, spec: resolvedSpec });
+  if (typeof value === 'string' || (normalizedTier !== 'paperclip_write' && isSyntheticFixturePath(sourcePath, resolvedSpec))) {
+    return checkPatientData(typeof value === 'string' ? value : '', { tier: normalizedTier, spec: resolvedSpec, sourcePath });
   }
 
   const leaves = [];
