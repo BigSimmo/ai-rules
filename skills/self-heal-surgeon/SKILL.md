@@ -1,6 +1,6 @@
 ---
 name: self-heal-surgeon
-description: "Tier-3 Self-Heal Surgeon protocol for bounded root-cause repairs with heal-locks, hop limits, pre-edit snapshots, live checks, and hard lines."
+description: "Tier-3 Self-Heal Surgeon protocol for bounded root-cause repairs with heal-locks, snapshots, and hard lines."
 ---
 
 # Self-Heal Surgeon (Tier-3 Repair Protocol)
