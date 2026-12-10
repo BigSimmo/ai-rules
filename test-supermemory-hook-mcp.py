@@ -63,7 +63,9 @@ def main():
         ("src github delete_repository ask", mcp("github-mcp-server", "delete_repository", {"owner": "BigSimmo", "repo": "x"}), "ask"),
         ("src github delete_file ask", mcp("github-mcp-server", "delete_file", {"path": "x"}), "ask"),
         # Josh, 10 Dec 2026: create/fork repository no longer ask.
-        ("src github create_repository allow", mcp("github-mcp-server", "create_repository", {"name": "x"}), "allow"),
+        ("src github create private repository allow", mcp("github-mcp-server", "create_repository", {"name": "x", "private": True}), "allow"),
+        ("src github create public repository ask", mcp("github-mcp-server", "create_repository", {"name": "x", "private": False}), "ask"),
+        ("src github create repository unstated visibility ask", mcp("github-mcp-server", "create_repository", {"name": "x"}), "ask"),
         ("src github fork_repository allow", mcp("github-mcp-server", "fork_repository", {"owner": "x", "repo": "y"}), "allow"),
         ("src github push_files main ask", mcp("github-mcp-server", "push_files", {"branch": "main"}), "ask"),
         ("src github create_or_update_file master ask", mcp("github-mcp-server", "create_or_update_file", {"branch": "master"}), "ask"),
