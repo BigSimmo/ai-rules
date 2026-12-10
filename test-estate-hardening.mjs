@@ -334,6 +334,11 @@ test('ward hook: Paperclip writes use the paperclip_write tier (name near UMRN d
     const plain = runWardHook(['guard', 'claude'], { hook_event_name: 'PreToolUse', tool_name: name, tool_input: { title: 'Check UMRN 1234567 import' } });
     assert.ok(!/updatedInput|"deny"/.test(plain.stdout), plain.stdout);
   }
+  // Colab keeps its stricter boundary: a bare UMRN is refused there, on both hosts (Codex review, PR 283).
+  for (const host of ['claude', 'codex']) {
+    const colab = runWardHook(['guard', host], { hook_event_name: 'PreToolUse', tool_name: 'mcp__colab-headless__colab_run_script', tool_input: { code: "print('UMRN: A1234567')" } });
+    assert.equal(JSON.parse(colab.stdout).hookSpecificOutput.permissionDecision, 'deny', host);
+  }
   // Drafts kept in the WA Health Outlook mailbox are left alone; a Composio Gmail draft is masked.
   const waDraft = runWardHook(['guard', 'claude'], { hook_event_name: 'PreToolUse', tool_name: 'mcp__outlook_local__outlook_draft',
     tool_input: { to: 'colleague@health.wa.gov.au', subject: 'Jane Citizen UMRN 1234567', body: 'handover' } });

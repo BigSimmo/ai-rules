@@ -68,12 +68,17 @@ _PATIENT_FILTER_MOD = None
 
 
 def _patient_filter():
-    # Loaded from the ai-rules root (two folders up). Fails closed: a missing filter refuses every save.
+    # The installed runtime lives in LocalNotes/BasicMemory, not in the checkout, so look for the canonical ai-rules
+    # filter beside this file, two folders up (source checkout), then in the fixed ai-rules locations.
+    # Fails closed: no filter found refuses every save.
     global _PATIENT_FILTER_MOD
     if _PATIENT_FILTER_MOD is None:
         import importlib.util
-        path = pathlib.Path(__file__).resolve().parents[2] / 'patient_filter.py'
-        spec = importlib.util.spec_from_file_location('ai_rules_patient_filter_curated', str(path))
+        here = pathlib.Path(__file__).resolve()
+        candidates = [here.parent / 'patient_filter.py', here.parents[2] / 'patient_filter.py',
+                      pathlib.Path(r'C:\Users\joshs\ai-rules\patient_filter.py'), pathlib.Path.home() / 'ai-rules' / 'patient_filter.py']
+        path = next((c for c in candidates if c.is_file()), None)
+        spec = importlib.util.spec_from_file_location('ai_rules_patient_filter_curated', str(path)) if path else None
         if not spec or not spec.loader:
             raise PermissionError('patient_filter.py not found; curated memory saves are refused')
         mod = importlib.util.module_from_spec(spec)

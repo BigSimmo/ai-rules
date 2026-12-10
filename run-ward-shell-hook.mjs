@@ -190,6 +190,12 @@ async function main() {
       const storeName = typeof cmdInput?.store === "string" ? cmdInput.store.trim() : "";
       const isWaHealthMailboxDraft = /^mcp__outlook[-_]local__/i.test(toolName) && /draft/i.test(mcpBase) && !/send/i.test(mcpBase) &&
         (!storeName || /health/i.test(storeName));
+      // Colab keeps its stricter boundary (no patient identifiers reach Google Colab at all), checked before masking.
+      if (/colab/i.test(toolName) && cmdInput && typeof cmdInput === "object") {
+        const { checkObjectPatientData } = await import("./patient-filter.mjs");
+        const colab = checkObjectPatientData(cmdInput, { tier: "store_send" });
+        if (colab.blocked && check({ deny: `BLOCKED (Colab privacy boundary): no patient identifiers may be sent to Google Colab (${colab.reasons.join(", ")}).` })) return;
+      }
       if (isMutatingMcpAction && !isWaHealthMailboxDraft && cmdInput && typeof cmdInput === "object") {
         const { redactObjectPatientData } = await import("./patient-filter.mjs");
         const masked = redactObjectPatientData(cmdInput);
