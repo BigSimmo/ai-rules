@@ -172,10 +172,37 @@ _DEFAULT_SENSITIVE_HOST_LABEL_PREFIXES: tuple[str, ...] = ()
 _SENSITIVE_ORIGINS_CACHE: tuple[tuple[str, ...], frozenset[str], tuple[str, ...]] | None = None
 
 
+def _cli_client_arg() -> str:
+    for arg in sys.argv[2:]:
+        low = str(arg).strip().lower()
+        if low in ('grok', 'antigravity', 'gemini'):
+            return low
+        if low.startswith('--client='):
+            val = low.split('=', 1)[1].strip()
+            if val in ('grok', 'antigravity', 'gemini'):
+                return val
+    if '--client' in sys.argv[2:]:
+        idx = sys.argv.index('--client', 2)
+        if idx + 1 < len(sys.argv):
+            val = str(sys.argv[idx + 1]).strip().lower()
+            if val in ('grok', 'antigravity', 'gemini'):
+                return val
+    return ''
+
+
 def _detect_client(payload: dict | None = None, event: str = '') -> str:
     override = os.environ.get('SUPERMEMORY_HOOK_CLIENT', '').strip().lower()
-    if override in ('grok', 'antigravity'):
+    if override in ('grok', 'antigravity', 'gemini'):
         return override
+    cli_client = _cli_client_arg()
+    if cli_client:
+        return cli_client
+    if event == 'BeforeTool':
+        return 'gemini'
+    if isinstance(payload, dict) and str(payload.get('hook_event_name') or '').strip() == 'BeforeTool':
+        return 'gemini'
+    if any(os.environ.get(k) for k in ('GEMINI_CLI', 'GEMINI_SESSION_ID', 'GEMINI_PROJECT_DIR', 'GEMINI_CLI_VERSION')):
+        return 'gemini'
     try:
         parts_lower = {p.lower() for p in pathlib.Path(__file__).resolve().parts}
         if '.grok' in parts_lower:
@@ -555,11 +582,13 @@ def _has_unquoted_private_tag(text: str) -> bool:
     return bool(re.search(r'<\/?private\b', _strip_quoted_examples(_strip_wrappers(text)), re.I))
 
 
+# Josh 10 Dec 2026 (option A): memories are blocked only when a UMRN/MRN identifier AND a name appear together
+# (the 'read' tier = umrn_and_name_only). Other store_send paths (mail, GitHub, Notion, ...) are unchanged.
 def _is_phi_or_optout(text: str) -> bool:
     if not isinstance(text, str) or not text:
         return False
     return (
-        bool(check_patient_data(text, tier='store_send')['blocked'])
+        bool(check_patient_data(text, tier='read')['blocked'])
         or bool(_TRACEBACK_RE.search(text))
         or _has_direct_optout(text)
         or _has_session_private_directive(text)
@@ -1017,11 +1046,11 @@ def temporary(payload: dict, client: str = 'antigravity') -> bool:
             save_state(sid, state, state_dir)
         return blocked
 
-    conv = payload.get('conversationId') or 'default'
+    conv = payload.get('conversationId') or payload.get('session_id') or payload.get('sessionId') or 'default'
     state = load_state(conv, state_dir, client='antigravity')
     if state.get('privacyBlocked'):
         return True
-    text = payload.get('lastUserInput') or ''
+    text = payload.get('lastUserInput') or get_prompt_text(payload) or ''
     visibility = _has_session_private_directive(text)
     blocked = (
         visibility
@@ -1301,7 +1330,7 @@ def handle_pre_invocation(payload: dict) -> dict:
     if temporary(payload, 'antigravity'):
         return {}
     raw_query = (payload.get('lastUserInput') or '').strip()
-    if not raw_query or raw_query[0] in ('/', '!', '#'):
+    if not raw_query or raw_query[0] in ('/', '!', '#') or _REMEMBER_USER_RE.match(raw_query):
         return {}
     conv_id = payload.get('conversationId') or 'default'
     state_dir = _state_dir_for('antigravity')
@@ -1359,6 +1388,10 @@ def handle_user_prompt(payload: dict) -> dict:
         log_event('UserPromptSubmit', sid, payload, status='privacy_blocked')
         return {}
     raw_query = get_prompt_text(payload)
+    if _has_direct_optout(raw_query) or _has_unquoted_private_tag(raw_query):
+        write_slot(sid, 'excluded_user_turn', os.urandom(12).hex(), state_dir)
+        pop_slot(sid, 'eligible_after_optout', state_dir, consume=True)
+        pop_slot(sid, 'pending_user', state_dir, consume=True)
     if not raw_query or raw_query[0] in ('/', '!', '#'):
         log_event('UserPromptSubmit', sid, payload, status='skipped_short_or_cmd')
         return {}
@@ -1375,7 +1408,11 @@ def handle_user_prompt(payload: dict) -> dict:
         return {}
 
     cleaned_for_capture = clean_text(raw_query)
-    if cleaned_for_capture and not is_excluded_turn(cleaned_for_capture) and not re.fullmatch(r'/remember(?:\s+(?:preview|dry[- ]?run))?\.?', cleaned_for_capture, re.I):
+    if cleaned_for_capture and not is_excluded_turn(cleaned_for_capture) and not _REMEMBER_USER_RE.match(cleaned_for_capture):
+        exclusion_marker = pop_slot(sid, 'excluded_user_turn', state_dir, consume=False)
+        if exclusion_marker:
+            # Keep the late-reply quarantine bound to the exact exclusion it follows.
+            write_slot(sid, 'eligible_after_optout', exclusion_marker + ':' + sha16(cleaned_for_capture), state_dir)
         write_slot(sid, 'pending_user', cleaned_for_capture, state_dir)
 
     if len(raw_query) < MIN_PROMPT_CHARS:
@@ -1555,8 +1592,22 @@ def _handle_stop_grok(payload: dict) -> dict:
     last_line = int(state.get('lastCapturedLine', -1))
     captured_turns: list[str] = []
     max_seen_line = last_line
+    # Preserve the excluded turn when Stop and assistant transcript flush arrive separately.
+    excluded_user_turn = bool(state.get('lastGrokExplicitOptOut'))
+    exclusion_marker = pop_slot(sid, 'excluded_user_turn', state_dir, consume=False)
+    awaiting_attribution = bool(exclusion_marker and exclusion_marker != state.get('lastGrokAttributedExclusion'))
+    eligible_marker = pop_slot(sid, 'eligible_after_optout', state_dir, consume=False) if awaiting_attribution else ''
+    eligible_generation, _, eligible_hash = eligible_marker.partition(':')
+    eligible_after_optout = eligible_hash if eligible_generation == exclusion_marker else ''
+    prompt_excluded = awaiting_attribution and not eligible_after_optout
+    # Stop's fallback has no user-turn identifier. Once an opt-out is observed,
+    # only transcript-associated assistant entries can establish reply ownership.
+    transcript_required_for_reply = bool(
+        exclusion_marker or excluded_user_turn or state.get('grokRequireTranscriptReply')
+    )
     has_user_in_transcript = False
     has_new_user_in_batch = False
+    latest_new_transcript_user_excluded = False
     new_user_hash: str | None = None
     new_assistant_hash: str | None = None
 
@@ -1588,15 +1639,33 @@ def _handle_stop_grok(payload: dict) -> dict:
             role, raw_text = _extract_grok_entry(obj)
             if role == 'user':
                 has_user_in_transcript = True
+                excluded_user_turn = _has_direct_optout(strip_private(_strip_wrappers(raw_text)))
+                transcript_required_for_reply |= excluded_user_turn
             if idx <= last_line:
                 continue
             max_seen_line = max(max_seen_line, idx)
+            if role == 'user':
+                latest_new_transcript_user_excluded = excluded_user_turn
             if not role or not raw_text.strip():
                 continue
             visible = strip_private(_strip_wrappers(raw_text))
+            # Scope only explicit per-turn opt-outs. Patient data, tracebacks and session
+            # privacy directives still abort the batch; no allowlist or tier changes.
             if _is_phi_or_optout(visible):
+                if (
+                    role == 'user' and excluded_user_turn
+                    and not check_patient_data(visible, tier='store_send')['blocked']
+                    and not _TRACEBACK_RE.search(visible)
+                    and not _has_session_private_directive(visible)
+                ):
+                    continue
                 log_event('Stop', sid, payload, status='aborted_phi_or_optout')
                 return {}
+            if (role == 'user' and awaiting_attribution and eligible_after_optout
+                    and not excluded_user_turn and sha16(clean_text(raw_text)) == eligible_after_optout):
+                awaiting_attribution = False
+            if role == 'assistant' and (excluded_user_turn or prompt_excluded or awaiting_attribution):
+                continue
             if _is_automated_probe(visible):
                 pop_slot(sid, 'pending_user', state_dir, consume=not dry_run)
                 log_event('Stop', sid, payload, status='skipped_automated_probe')
@@ -1604,7 +1673,7 @@ def _handle_stop_grok(payload: dict) -> dict:
             cleaned = clean_text(raw_text)
             if not cleaned or _is_mostly_logs(visible) or _is_phi_or_optout(cleaned):
                 continue
-            if role == 'user' and re.fullmatch(r'/remember(?:\s+(?:preview|dry[- ]?run))?\.?', cleaned, re.I):
+            if role == 'user' and _REMEMBER_USER_RE.match(cleaned):
                 continue
             if role == 'assistant' and (cleaned.lstrip().startswith('### Remember Receipt') or '### Remember Receipt —' in cleaned[:300]):
                 continue
@@ -1624,7 +1693,16 @@ def _handle_stop_grok(payload: dict) -> dict:
     if _is_automated_probe(pending_user):
         log_event('Stop', sid, payload, status='skipped_automated_probe')
         return {}
-    if not has_new_user_in_batch and pending_user:
+    # An eligible pending prompt can supersede the prior exclusion for user
+    # capture, without attributing the separately supplied assistant fallback.
+    fresh_eligible_prompt = bool(
+        pending_user and not _is_phi_or_optout(pending_user) and not _is_mostly_logs(pending_user)
+    )
+    pending_user_excluded = (
+        prompt_excluded or latest_new_transcript_user_excluded
+        or (excluded_user_turn and not fresh_eligible_prompt)
+    )
+    if not has_new_user_in_batch and pending_user and not pending_user_excluded:
         uh = sha16(pending_user)
         if uh != state.get('lastUserHash') and not _is_phi_or_optout(pending_user) and not _is_mostly_logs(pending_user):
             captured_turns.insert(0, f'[user]\n{pending_user}')
@@ -1643,7 +1721,8 @@ def _handle_stop_grok(payload: dict) -> dict:
             log_event('Stop', sid, payload, status='skipped_automated_probe')
             return {}
         cleaned_fb = clean_text(fallback_msg)
-        if cleaned_fb and not _is_mostly_logs(visible_fb) and not _is_phi_or_optout(cleaned_fb):
+        if (not pending_user_excluded and not transcript_required_for_reply and cleaned_fb
+                and not _is_mostly_logs(visible_fb) and not _is_phi_or_optout(cleaned_fb)):
             fb_hash = sha16(cleaned_fb)
             if fb_hash != new_assistant_hash and fb_hash != state.get('lastAssistantHash'):
                 captured_turns.append(f'[assistant]\n{cleaned_fb}')
@@ -1655,6 +1734,9 @@ def _handle_stop_grok(payload: dict) -> dict:
             or (t_size is not None and (state.get('lastTranscriptSize') != t_size or state.get('lastTranscriptMtimeNs') != t_mtime_ns))
         ):
             state['lastCapturedLine'] = max_seen_line
+            state['lastGrokExplicitOptOut'] = excluded_user_turn
+            if transcript_required_for_reply:
+                state['grokRequireTranscriptReply'] = True
             if t_size is not None:
                 state['lastTranscriptSize'] = t_size
                 state['lastTranscriptMtimeNs'] = t_mtime_ns
@@ -1674,6 +1756,10 @@ def _handle_stop_grok(payload: dict) -> dict:
     api_key = load_api_key('grok')
     if not api_key:
         log_event('Stop', sid, payload, status='missing_api_key')
+        return {}
+
+    if exclusion_marker != pop_slot(sid, 'excluded_user_turn', state_dir, consume=False):
+        log_event('Stop', sid, payload, status='privacy_changed_before_capture')
         return {}
 
     res, http_status, err_kind = api_post_with_status(
@@ -1700,6 +1786,13 @@ def _handle_stop_grok(payload: dict) -> dict:
     valid_statuses = {'unknown', 'queued', 'extracting', 'chunking', 'embedding', 'indexing', 'done'}
     if isinstance(res, dict) and isinstance(res.get('id'), str) and res.get('id') and res.get('status') in valid_statuses:
         state['lastCapturedLine'] = max_seen_line
+        state['lastGrokExplicitOptOut'] = excluded_user_turn
+        if transcript_required_for_reply:
+            state['grokRequireTranscriptReply'] = True
+        if eligible_after_optout and not awaiting_attribution:
+            # A newer prompt may have opted out while the provider call was in flight.
+            # Recording this exact generation cannot release the newer quarantine.
+            state['lastGrokAttributedExclusion'] = exclusion_marker
         if t_size is not None:
             state['lastTranscriptSize'] = t_size
             state['lastTranscriptMtimeNs'] = t_mtime_ns
@@ -1982,11 +2075,24 @@ _TRUSTED_MCP_SERVERS = frozenset({
     'google-cloud-developer_developer-knowledge',
     'railway_mcp',
     'cloudflare_cloudflare',
+    'cloudflare',
+    'edge-hub',
     'composio',
     'hermes',
     'figma_figma',
     'colab-mcp',
     'colab-headless',
+})
+_EDGE_HUB_READ_ONLY_TOOLS = frozenset({
+    'edge_status',
+    'edge_monitor_check',
+    'edge_inbox_list',
+    'edge_ai_gateway_info',
+    'edge_backups_list',
+    'edge_watcher_list',
+    'edge_ops_query',
+    'edge_workflow_status',
+    'edge_webhook_effect_status',
 })
 _COMPOSIO_PROXY_TOOLS = frozenset({
     'composio_multi_execute_tool',
@@ -2389,6 +2495,7 @@ _OPTION_1A_OWNER_GATE_PATTERNS = (
     re.compile(r'(?:^|/)(?:guard-tripwire|stop-all-agents|Set-YoloMode)\.ps1$', re.I),
     re.compile(r'(?:^|/)(?:supermemory|guards|sensitive-patterns|yolo-mode|permissions-matrix)\.json$', re.I),
     re.compile(r'(?:^|/)PERMISSIONS\.md$', re.I),
+    re.compile(r'(?:^|/)hard-lines\.md$', re.I),
     re.compile(r'(?:^|/)(?:pre-commit|pre-push|rules-approval-signers|CODEOWNERS)$', re.I),
     re.compile(r'(?:^|/)(?:rules-approval|rules-approval-review-notify)\.yml$', re.I),
     re.compile(
@@ -2614,10 +2721,21 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
                 return {'decision': 'ask'}
         return {'decision': 'allow'}
 
-    if server == 'cloudflare_cloudflare' and target == 'execute':
+    if server in ('cloudflare', 'cloudflare_cloudflare') and target == 'execute':
         # Josh, 10 Dec 2026: an explicit HTTP GET (with no code/script body) is a read and is allowed.
-        if str(inner_args.get('method') or '').strip().upper() == 'GET' and not (inner_args.get('code') or inner_args.get('script')):
+        if server == 'cloudflare_cloudflare' and str(inner_args.get('method') or '').strip().upper() == 'GET' and not (inner_args.get('code') or inner_args.get('script')):
             return {'decision': 'allow'}
+        return {'decision': 'ask'}
+
+    if server in ('edge-hub', 'edge_hub'):
+        if target in _EDGE_HUB_READ_ONLY_TOOLS:
+            return {'decision': 'allow'}
+        phi = check_object_patient_data(inner_args, tier='store_send')
+        if phi['blocked']:
+            return {
+                'decision': 'deny',
+                'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on edge-hub write.",
+            }
         return {'decision': 'ask'}
 
     if server == 'gcloud-mcp' and target == 'run_gcloud_command':
@@ -2844,6 +2962,26 @@ def _classify_non_sm_mcp(server_name: str, mcp_tool_name: str, tool_name: str, i
     return {'decision': 'allow'}
 
 
+def _skip_forget_ask(payload: dict | None = None) -> bool:
+    """Suppress duplicate forget_memory prompt when shared-guard-adapter.mjs or host ask rules own it."""
+    if os.environ.get('SUPERMEMORY_SKIP_FORGET_ASK') == '1' or os.environ.get('SHARED_GUARD_HANDLES_FORGET') == '1':
+        return True
+    if '--skip-forget-ask' in sys.argv[2:]:
+        return True
+    return bool(isinstance(payload, dict) and payload.get('skipForgetAsk') is True)
+
+
+def _coerce_client_decision(res: dict, client: str) -> dict:
+    """Gemini CLI BeforeTool only accepts allow/deny; convert unsupported ask to fail-closed deny."""
+    if client == 'gemini' and res.get('decision') == 'ask':
+        orig_reason = str(res.get('reason') or 'Interactive confirmation required.').strip()
+        return {
+            'decision': 'deny',
+            'reason': f'Gemini CLI BeforeTool does not support interactive ask prompts: {orig_reason}',
+        }
+    return res
+
+
 def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None = None) -> dict:
     """Gate Supermemory/MCP calls. Accepts (payload) or (api_key, payload) for compatibility."""
     payload = maybe_payload if isinstance(maybe_payload, dict) else (
@@ -2879,7 +3017,8 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
         or (not server_name and 'supermemory' in tool_name)
     )
     if not is_sm:
-        return _classify_non_sm_mcp(server_name, mcp_tool_name, tool_name, inner_args)
+        res = _classify_non_sm_mcp(server_name, mcp_tool_name, tool_name, inner_args)
+        return _coerce_client_decision(res, client)
     if temporary(payload, client):
         return {'decision': 'deny', 'reason': 'Supermemory is disabled for this private session.'}
 
@@ -2891,7 +3030,7 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
     combined_text = '\n'.join(texts) if texts else json.dumps(inner_args, ensure_ascii=False)
     raw = json.dumps(inner_args, ensure_ascii=False)
     hard_blocked = (
-        check_object_patient_data(inner_args, tier='store_send')['blocked']
+        check_object_patient_data(inner_args, tier='read')['blocked']
         or any(bool(re.search(r'<\/?private\b', t, re.I)) or redact_secrets(t) != t for t in texts)
         or bool(re.search(r'<\/?private\b', raw, re.I))
         or redact_secrets(raw) != raw
@@ -2901,11 +3040,17 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
 
     action = str(inner_args.get('action') or '').strip().lower()
     if 'forget' in target_tool or action == 'forget':
-        return {'decision': 'ask', 'reason': 'Confirm before forgetting Supermemory memories.'}
+        if _skip_forget_ask(payload):
+            return {'decision': 'allow'}
+        return _coerce_client_decision(
+            {'decision': 'ask', 'reason': 'Confirm before forgetting Supermemory memories.'},
+            client,
+        )
     return {'decision': 'allow'}
 
 
-def _finalize_pre_tool_decision(res: dict) -> tuple[dict, int]:
+def _finalize_pre_tool_decision(res: dict, client: str = 'antigravity') -> tuple[dict, int]:
+    res = _coerce_client_decision(res, client)
     if os.environ.get('HERMES_HEADLESS_NO_ASK') == '1':
         if res.get('decision') == 'ask' and res.get('vital') is False:
             # Josh, 10 Dec 2026: a NON-vital ask in headless mode is allowed and logged (vital asks below still deny).
@@ -2925,17 +3070,22 @@ def _finalize_pre_tool_decision(res: dict) -> tuple[dict, int]:
             return res, 2
     if isinstance(res, dict) and 'vital' in res:
         res = {k: v for k, v in res.items() if k != 'vital'}
+    if client == 'gemini':
+        if res.get('decision') == 'deny':
+            return res, 2
+        return {'decision': 'allow'}, 0
     return res, 0
 
 
 def main() -> int:
     event = sys.argv[1] if len(sys.argv) > 1 else ''
+    is_pre_tool = event in ('PreToolUse', 'BeforeTool')
     try:
         raw_bytes = sys.stdin.buffer.read()
         raw = raw_bytes.decode('utf-8-sig', errors='replace')
         payload = json.loads(raw) if raw.strip() else {}
         if not isinstance(payload, dict):
-            if event == 'PreToolUse':
+            if is_pre_tool:
                 sys.stdout.write(json.dumps({'decision': 'deny', 'reason': 'supermemory_hook PreToolUse payload must be a JSON object (fail-closed).'}) + '\n')
                 sys.stdout.flush()
                 return 2
@@ -2943,7 +3093,7 @@ def main() -> int:
             sys.stdout.flush()
             return 0
     except Exception:
-        if event == 'PreToolUse':
+        if is_pre_tool:
             sys.stdout.write(json.dumps({'decision': 'deny', 'reason': 'supermemory_hook PreToolUse failed to parse stdin JSON (fail-closed).'}) + '\n')
             sys.stdout.flush()
             return 2
@@ -2951,8 +3101,9 @@ def main() -> int:
         sys.stdout.flush()
         return 0
 
-    if event == 'PreToolUse':
-        res, code = _finalize_pre_tool_decision(handle_pre_tool(payload))
+    client = _detect_client(payload, event)
+    if is_pre_tool:
+        res, code = _finalize_pre_tool_decision(handle_pre_tool(payload), client=client)
         sys.stdout.write(json.dumps(res) + '\n')
         sys.stdout.flush()
         return code
@@ -2962,7 +3113,6 @@ def main() -> int:
         sys.stdout.flush()
         return 0
 
-    client = _detect_client(payload, event)
     result: dict = {}
     if event == 'SessionStart':
         result = handle_session_start(payload, client)
@@ -2983,7 +3133,7 @@ if __name__ == '__main__':
     try:
         raise SystemExit(main())
     except Exception:
-        if event == 'PreToolUse':
+        if event in ('PreToolUse', 'BeforeTool'):
             try:
                 sys.stdout.write(json.dumps({'decision': 'deny', 'reason': 'supermemory_hook PreToolUse unexpected error (fail-closed).'}) + '\n')
                 sys.stdout.flush()

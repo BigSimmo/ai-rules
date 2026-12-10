@@ -185,22 +185,14 @@ def _age_hours(path, key, now):
 
 
 def rules_batch(runner, now):
-    # Plan Amendment 12: Josh's weekly rules batch, and how many pull requests ai-rules saw in 7 days (amber over 10).
+    # Plan Amendment 12: Josh's weekly rules batch (amber only when status fails or proposals wait over 7 days).
     code, out = runner([sys.executable, str(ROOT / 'rules-batch.py'), 'status'])
     line = (out.strip().splitlines() or ['no status'])[-1]
     if code:
         return area('rules_batch', 'amber', ('rules batch status failed: ' + line)[:160], 'rules-batch.py status', now)
-    since = (now - timedelta(days=7)).strftime('%Y-%m-%d')
-    c2, prs = runner(['gh', 'pr', 'list', '--repo', 'BigSimmo/ai-rules', '--state', 'all', '--search', f'created:>={since}',
-                      '--limit', '200', '--json', 'number'])
-    try:
-        n = len(json.loads(prs)) if c2 == 0 else None
-    except ValueError:
-        n = None
-    count = f'; {n} ai-rules PR(s) in 7 days' if n is not None else '; PR count unavailable'
     waiting_long = re.search(r'waiting for Josh .*?(\d+) day', line)
-    state = 'amber' if (n is not None and n > 10) or (waiting_long and int(waiting_long.group(1)) > 7) else 'green'
-    return area('rules_batch', state, (line + count)[:160], 'rules-batch.py status + gh pr list', now)
+    state = 'amber' if (waiting_long and int(waiting_long.group(1)) > 7) else 'green'
+    return area('rules_batch', state, line[:160], 'rules-batch.py status', now)
 
 
 def estate_copy(now, estate_state=None, notion_state=None):

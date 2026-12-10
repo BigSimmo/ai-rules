@@ -299,4 +299,40 @@ class DeliveredHashesTests(unittest.TestCase):
             if prev is None: os.environ.pop('RULES_DELIVERED_HASHES',None)
             else: os.environ['RULES_DELIVERED_HASHES']=prev
 
+class HardLinesCompositionTests(unittest.TestCase):
+    def setUp(self):
+        self.p=Path(tempfile.mkdtemp(dir=BASE)); self.root=self.p/'rules'; self.home=self.p/'home'
+        self.root.mkdir(); self.home.mkdir()
+        (self.root/'hard-lines.md').write_bytes(b'## Authority & hard lines\n- Hard rule.\n')
+        (self.root/'global-rules.md').write_bytes(
+            b'<!-- BEGIN:global-rules-core -->\n# Core\n\n<!-- INCLUDE:hard-lines.md -->\n\n## Ops\n- Op.\n<!-- END:global-rules-core -->\n'
+            b'<!-- BEGIN:global-rules-detail -->\nDETAIL\n<!-- END:global-rules-detail -->\n'
+            b'<!-- BEGIN:global-rules-curated -->\nCURATED\n<!-- END:global-rules-curated -->\n'
+        )
+        for name in ('core.md','working-rules.md','curated-supermemory-saving.md'):
+            (self.root/name).write_bytes(b'OLD\n')
+
+    def test_compose_core_inlines_hard_lines_and_fails_closed_when_missing_or_empty(self):
+        self.assertEqual(d.run(self.root,self.home,'local'),0)
+        self.assertEqual((self.root/'core.md').read_bytes(),b'# Core\n\n## Authority & hard lines\n- Hard rule.\n\n## Ops\n- Op.\n')
+        (self.root/'hard-lines.md').write_bytes(b'## Authority & hard lines\n- Updated hard rule.\n')
+        self.assertEqual(d.run(self.root,self.home,'local',check=True),1)
+        self.assertEqual(d.run(self.root,self.home,'local'),0)
+        self.assertIn(b'Updated hard rule.',(self.root/'core.md').read_bytes())
+        (self.root/'hard-lines.md').write_bytes(b'   \n')
+        with self.assertRaisesRegex(ValueError,'HARD LINES EMPTY'):
+            d.plan(self.root,self.home,'local')
+        (self.root/'hard-lines.md').unlink()
+        with self.assertRaises(FileNotFoundError):
+            d.plan(self.root,self.home,'local')
+
+    def test_repeated_include_marker_rejected(self):
+        (self.root/'global-rules.md').write_bytes(
+            b'<!-- BEGIN:global-rules-core -->\n<!-- INCLUDE:hard-lines.md -->\n<!-- INCLUDE:hard-lines.md -->\n<!-- END:global-rules-core -->\n'
+            b'<!-- BEGIN:global-rules-detail -->\nDETAIL\n<!-- END:global-rules-detail -->\n'
+            b'<!-- BEGIN:global-rules-curated -->\nCURATED\n<!-- END:global-rules-curated -->\n'
+        )
+        with self.assertRaisesRegex(ValueError,'REPEATED'):
+            d.plan(self.root,self.home,'local')
+
 if __name__=='__main__': unittest.main()

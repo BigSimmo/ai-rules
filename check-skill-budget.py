@@ -29,7 +29,7 @@ DEFAULT_WORKSPACE = Path(r"D:\Repos\Database")
 BUDGETS = {
     "antigravity": {"warn": 45000, "cliff": 52600},
     "claude": {"warn": 15000, "cliff": 16000},
-    "codex": {"warn": 45000, "cliff": 52600},
+    "codex": {"warn": 34000, "cliff": 40000},
     "hermes": {"warn": 45000, "cliff": 52600},
     "grok": {"warn": 45000, "cliff": 52600},
 }

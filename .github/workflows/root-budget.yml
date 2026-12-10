@@ -96,6 +96,9 @@ jobs:
         run: |
           python -B test-supermemory-provenance.py
           python -B test-supermemory-hook-mcp.py
+          python -B test-estate-ledger.py
+          python -B ledger/estate_ledger.py check
+          python -B test-supermemory-grok-optout.py
 
   windows-guard-regressions:
     runs-on: windows-latest

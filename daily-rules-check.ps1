@@ -21,22 +21,31 @@ function Get-LocalRuleHash {
 function Get-RulesFreshnessHealth {
   param([string]$Json, [int]$ExitCode)
   $problems = @()
+  $critical = @()
+  $recordedHashLag = @()
   $mirrorStale = $null
+  function Add-Critical([string]$Msg) {
+    $script:freshProblems += $Msg
+    $script:freshCritical += $Msg
+  }
+  $script:freshProblems = @()
+  $script:freshCritical = @()
   try {
     $fresh = ConvertFrom-Json -InputObject $Json -ErrorAction Stop
     if ($null -eq $fresh -or $fresh -is [System.Array] -or $fresh -isnot [pscustomobject]) {
       throw 'expected a JSON object'
     }
   } catch {
-    return [pscustomobject]@{ Problems = @('freshness checker returned invalid JSON'); MirrorStale = $null }
+    $msg = 'freshness checker returned invalid JSON'
+    return [pscustomobject]@{ Problems = @($msg); Critical = @($msg); RecordedHashLag = @(); MirrorStale = $null }
   }
-  if ($ExitCode -notin @(0, 1, 2)) { $problems += "freshness checker exited $ExitCode" }
+  if ($ExitCode -notin @(0, 1, 2)) { Add-Critical "freshness checker exited $ExitCode" }
   $expectedStatus = @('equal-with-explicit-loading-gaps', 'drift-owner-action-required', 'blocked')
   if ($ExitCode -in @(0, 1, 2) -and $fresh.status -cne $expectedStatus[$ExitCode]) {
-    $problems += 'freshness status and exit code disagree'
+    Add-Critical 'freshness status and exit code disagree'
   }
   if ($fresh.status -eq 'blocked' -or $fresh.PSObject.Properties.Name -contains 'blocker') {
-    $problems += 'freshness checker is blocked'
+    Add-Critical 'freshness checker is blocked'
   }
   $fields = [ordered]@{
     files = @('matches_recorded_hash')
@@ -47,20 +56,20 @@ function Get-RulesFreshnessHealth {
   }
   foreach ($collection in $fields.Keys) {
     if ($fresh.PSObject.Properties.Name -notcontains $collection -or $fresh.$collection -isnot [System.Array]) {
-      $problems += "missing/invalid freshness collection: $collection"
+      Add-Critical "missing/invalid freshness collection: $collection"
       continue
     }
     if ($collection -ne 'retired_paths' -and $fresh.$collection.Count -eq 0) {
-      $problems += "empty freshness collection: $collection"
+      Add-Critical "empty freshness collection: $collection"
     }
     foreach ($row in $fresh.$collection) {
       if ($null -eq $row -or $row -isnot [pscustomobject] -or [string]::IsNullOrWhiteSpace($row.path)) {
-        $problems += "invalid freshness entry: $collection"
+        Add-Critical "invalid freshness entry: $collection"
         continue
       }
       $label = Split-Path -Path $row.path -Leaf
       if ($row.PSObject.Properties.Name -contains 'blocked') {
-        $problems += "unreadable rule file: $label"
+        Add-Critical "unreadable rule file: $label"
         continue
       }
       if ($row.PSObject.Properties.Name -contains 'skipped') {
@@ -83,37 +92,61 @@ function Get-RulesFreshnessHealth {
         if ($collection -eq 'files' -and $row.skipped -is [string] -and
             $row.skipped -ceq 'declared optional repository absent' -and
             $validRoots -and $underDeclaredRoot -and -not $hasResult) { continue }
-        $problems += "invalid optional-absence result: $label"
+        Add-Critical "invalid optional-absence result: $label"
         continue
       }
       foreach ($field in $fields[$collection]) {
-        if ($row.$field -isnot [bool]) { $problems += "missing/invalid $field for $label" }
-        elseif (-not $row.$field) { $problems += "$field failed for $label" }
+        if ($row.$field -isnot [bool]) {
+          Add-Critical "missing/invalid $field for $label"
+        } elseif (-not $row.$field) {
+          $msg = "$field failed for $label"
+          $script:freshProblems += $msg
+          if ($collection -eq 'files' -and $field -eq 'matches_recorded_hash') {
+            $recordedHashLag += $msg
+          } else {
+            $script:freshCritical += $msg
+          }
+        }
       }
     }
   }
   if ($fresh.active_references_to_retired_paths -isnot [System.Array]) {
-    $problems += 'missing/invalid retired-reference results'
+    Add-Critical 'missing/invalid retired-reference results'
   } elseif ($fresh.active_references_to_retired_paths.Count) {
-    $problems += 'active instructions reference retired rule paths'
+    Add-Critical 'active instructions reference retired rule paths'
   }
   if ($fresh.recorded_mirror.retired -eq $true) {
     # Retired by the owner (4 October 2026): no mirror comparison and no stale flag.
     $mirrorStale = $false
   } elseif ($fresh.recorded_mirror.recorded_source_hash_matches_local_master -isnot [bool]) {
-    $problems += 'missing/invalid recorded mirror result'
+    Add-Critical 'missing/invalid recorded mirror result'
   } else {
     $mirrorStale = -not $fresh.recorded_mirror.recorded_source_hash_matches_local_master
   }
+  $problems = @($script:freshProblems)
+  $critical = @($script:freshCritical)
   # Mirror-only drift remains informational, as previously agreed; it is never queried here.
   if ($ExitCode -eq 0 -and ($problems.Count -or $mirrorStale -eq $true)) {
-    $problems += 'freshness exit 0 contradicts its results'
+    $msg = 'freshness exit 0 contradicts its results'
+    $problems += $msg
+    $critical += $msg
   }
   if ($ExitCode -eq 1 -and -not $problems.Count -and $mirrorStale -ne $true) {
-    $problems += 'freshness checker reported unexplained drift'
+    $msg = 'freshness checker reported unexplained drift'
+    $problems += $msg
+    $critical += $msg
   }
-  if ($ExitCode -eq 2 -and -not $problems.Count) { $problems += 'freshness checker failed' }
-  [pscustomobject]@{ Problems = @($problems); MirrorStale = $mirrorStale }
+  if ($ExitCode -eq 2 -and -not $problems.Count) {
+    $msg = 'freshness checker failed'
+    $problems += $msg
+    $critical += $msg
+  }
+  [pscustomobject]@{
+    Problems = @($problems)
+    Critical = @($critical)
+    RecordedHashLag = @($recordedHashLag)
+    MirrorStale = $mirrorStale
+  }
 }
 
 if ($FunctionsOnly) { return }
@@ -124,42 +157,51 @@ $dir = $PSScriptRoot
 $log = Join-Path $dir 'daily-rules-check.log'
 $state = Join-Path $dir '.daily-check-chat-preferences.sha256'
 $bash = 'C:\Program Files\Git\bin\bash.exe'
-$problems = @()
+$critical = @()
 $housekeeping = @()
 
+$syncOk = $false
 try {
   $sync = @(& $bash "$dir/sync.sh" --check 2>&1)
   $syncExit = $LASTEXITCODE
   $notSame = @($sync | Where-Object { $_ -and ($_ -notmatch '^(same|OK|SKILL ABSENT|OPTIONAL ABSENT)\s') })
   $sameLines = @($sync | Where-Object { $_ -match '^(same|OK)\s' })
   if ($syncExit -ne 0 -or $notSame.Count -or -not $sameLines.Count) {
-    $problems += "copy check failed (exit $syncExit): $($notSame -join '; ')"
+    $critical += "copy check failed (exit $syncExit): $($notSame -join '; ')"
+  } else {
+    $syncOk = $true
   }
-} catch { $problems += 'copy checker could not run' }
+} catch { $critical += 'copy checker could not run' }
 
 $mirrorStale = $null
 try {
   $freshOutput = @(& python "$dir/check-rules-freshness.py" 2>&1)
   $freshExit = $LASTEXITCODE
   $health = Get-RulesFreshnessHealth -Json ($freshOutput -join "`n") -ExitCode $freshExit
-  $problems += $health.Problems
+  $critical += @($health.Critical)
+  if ($syncOk) {
+    $housekeeping += @($health.RecordedHashLag)
+  } else {
+    $critical += @($health.RecordedHashLag)
+  }
   $mirrorStale = $health.MirrorStale
-} catch { $problems += 'freshness checker could not run or be evaluated' }
+} catch { $critical += 'freshness checker could not run or be evaluated' }
 
 try {
   $lastChat = if (Test-Path -LiteralPath $state) { (Get-Content -LiteralPath $state -Raw).Trim() }
   $legacy = $lastChat -match '^[A-Fa-f0-9]{64}$'
   $chatPath = Join-Path $dir 'chat-preferences.md'
   if ($legacy) { $before = Get-LocalRuleHash -Path $chatPath }
+  # Hashes only the fenced paste box in chat-preferences.md so infra-only global-rules.md edits never flag re-paste.
   $chatHash = & (Join-Path $dir 'copy-manual-rules.ps1') -Target chat -PasteHash
   if ($chatHash -isnot [string] -or $chatHash -notmatch '^[A-Fa-f0-9]{64}$') {
     throw 'Chat preferences extractor did not return one SHA-256.'
   }
   $observedChat = "paste-sha256:$chatHash"
   if ($legacy -and ($before -ne $lastChat -or (Get-LocalRuleHash -Path $chatPath) -ne $before)) {
-    $problems += 'chat-preferences legacy baseline cannot verify the prior paste text; preserve it for owner review'
+    $critical += 'chat-preferences legacy baseline cannot verify the prior paste text; preserve it for owner review'
   } elseif ($null -ne $lastChat -and -not $legacy -and $lastChat -notmatch '^paste-sha256:[A-Fa-f0-9]{64}$') {
-    $problems += 'chat-preferences state is invalid'
+    $critical += 'chat-preferences state is invalid'
   } else {
     if ($lastChat -and -not $legacy -and $lastChat -ne $observedChat) {
       $housekeeping += 'Paste-ready chat preferences changed: re-paste them into claude.ai, ChatGPT and Gemini'
@@ -167,29 +209,40 @@ try {
     # This is a local observation cache. Delivery and host loading have separate evidence.
     if (-not $CheckOnly) { Set-Content -LiteralPath $state -Value $observedChat -NoNewline }
   }
-} catch { $problems += "chat-preferences hash/state could not be read or saved ($($_.Exception.GetType().Name))" }
+} catch { $critical += "chat-preferences hash/state could not be read or saved ($($_.Exception.GetType().Name))" }
 
 try {
   $trip = (& (Join-Path $dir 'guard-tripwire.ps1') -ReportOnly | Out-String | ConvertFrom-Json)
-  foreach ($p in @($trip.Problems)) { $problems += "guard tripwire: $p" }
-} catch { $problems += 'guard tripwire could not run' }
-# Documentation link check (lane H, plan v8 stage 6.3): dead paths/commands and OneDrive save instructions.
+  foreach ($p in @($trip.Problems)) { $critical += "guard tripwire: $p" }
+} catch { $critical += 'guard tripwire could not run' }
+# Documentation link check (lane H, plan v8 stage 6.3): dead paths/commands and OneDrive save instructions (housekeeping).
 try {
   $docOut = @(& python "$dir/check-doc-links.py" --list "$dir/doc-link-targets.txt" --allow "$dir/doc-link-allow.txt" --onedrive 2>&1)
   if ($LASTEXITCODE -ne 0) {
     $bad = @($docOut | Where-Object { $_ -and ($_ -notmatch '^\d+ problem') })
-    $problems += "documentation links: $($bad.Count) dead or OneDrive reference(s); first: $($bad | Select-Object -First 1)"
+    $housekeeping += "documentation links: $($bad.Count) dead or OneDrive reference(s); first: $($bad | Select-Object -First 1)"
   }
-} catch { $problems += 'documentation link checker could not run' }
+} catch { $critical += 'documentation link checker could not run' }
+# Overdue review-by dates (lane H review digest): housekeeping only, never urgent alert.
+$reviewDigest = 'C:\Users\joshs\Backups\claude-work\agent-estate\docs\review-digest.md'
+if ($env:RULES_CHECK_REVIEW_DIGEST) { $reviewDigest = $env:RULES_CHECK_REVIEW_DIGEST }  # tests only
+try {
+  if (Test-Path -LiteralPath $reviewDigest -PathType Leaf) {
+    $overdueLines = @(Get-Content -LiteralPath $reviewDigest -Encoding UTF8 | Where-Object { $_ -match '^- ' })
+    if ($overdueLines.Count -gt 0) {
+      $housekeeping += "overdue review-by dates: $($overdueLines.Count) document(s); first: $($overdueLines[0].Substring(2))"
+    }
+  }
+} catch { $housekeeping += 'overdue review-by digest could not be read' }
 # Third-party skills check (lane G, APM adopted by Josh 22 Nov): pinned skills unchanged, no unapproved executables.
 $apmCheck = 'C:\Users\joshs\Backups\claude-work\agent-estate\rules-tooling\apm-adoption\apm-check.ps1'
 if ($env:RULES_CHECK_APM_SCRIPT) { $apmCheck = $env:RULES_CHECK_APM_SCRIPT }  # tests only
 try {
   if (Test-Path -LiteralPath $apmCheck) {
     $apmOut = (& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $apmCheck 2>&1 | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0) { $problems += "third-party skills: $apmOut" }
-  } else { $problems += 'third-party skills check missing (apm-check.ps1)' }
-} catch { $problems += 'third-party skills check could not run' }
+    if ($LASTEXITCODE -ne 0) { $critical += "third-party skills: $apmOut" }
+  } else { $critical += 'third-party skills check missing (apm-check.ps1)' }
+} catch { $critical += 'third-party skills check could not run' }
 # Control routes (lane M): silent today; reports "REOPENED ..." if a desktop or browser control route closed on
 # 22 Nov opens again (for example a skip-permissions flag coming back).
 $controlCheck = 'C:\Users\joshs\Backups\claude-work\agent-estate\control\check-control-routes.ps1'
@@ -197,9 +250,9 @@ if ($env:RULES_CHECK_CONTROL_SCRIPT) { $controlCheck = $env:RULES_CHECK_CONTROL_
 try {
   if (Test-Path -LiteralPath $controlCheck) {
     $ctlOut = (& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $controlCheck -Watch 2>&1 | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0) { $problems += "control routes: $(($ctlOut -split "`r?`n" | Where-Object { $_ -match 'REOPENED' } | Select-Object -First 2) -join '; ')" }
-  } else { $problems += 'control-routes check missing (check-control-routes.ps1)' }
-} catch { $problems += 'control-routes check could not run' }
+    if ($LASTEXITCODE -ne 0) { $critical += "control routes: $(($ctlOut -split "`r?`n" | Where-Object { $_ -match 'REOPENED' } | Select-Object -First 2) -join '; ')" }
+  } else { $critical += 'control-routes check missing (check-control-routes.ps1)' }
+} catch { $critical += 'control-routes check could not run' }
 # Lane B review (21 Nov 2026): a tripwire that has stopped cannot report itself, so this daily run checks
 # that its hourly run is still happening (last run within 180 minutes, matching PT1H + slack).
 $tripStatePath = 'C:\Users\joshs\Backups\claude-work\agent-estate\tripwire\state.json'
@@ -207,21 +260,26 @@ if ($env:RULES_CHECK_TRIPWIRE_STATE) { $tripStatePath = $env:RULES_CHECK_TRIPWIR
 try {
   $tripState = Get-Content -LiteralPath $tripStatePath -Raw | ConvertFrom-Json
   $tripLast = [datetime]$tripState.lastRun
-  if ($tripLast -lt (Get-Date).AddMinutes(-180)) { $problems += "guard tripwire has not run since $($tripLast.ToString('d MMM HH:mm')); check the 'Josh AI rules guard tripwire' scheduled task" }
-} catch { $problems += 'guard tripwire last-run time could not be read' }
+  if ($tripLast -lt (Get-Date).AddMinutes(-180)) { $critical += "guard tripwire has not run since $($tripLast.ToString('d MMM HH:mm')); check the 'Josh AI rules guard tripwire' scheduled task" }
+} catch { $critical += 'guard tripwire last-run time could not be read' }
 
+$status = if ($critical.Count) { 'ATTENTION' } elseif ($housekeeping.Count) { 'HOUSEKEEPING' } else { 'ok' }
 if (-not $CheckOnly) {
   try {
-    $status = if ($problems.Count) { 'ATTENTION' } elseif ($housekeeping.Count) { 'HOUSEKEEPING' } else { 'ok' }
     $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm'
-    $findings = @($problems) + @($housekeeping)
-    Add-Content -LiteralPath $log -Value "$stamp $status mirror_stale=$mirrorStale $($findings -join ' | ')"
-  } catch { $problems += 'daily health log could not be written' }
+    $logParts = @()
+    if ($critical.Count) { $logParts += "critical: $($critical -join ' | ')" }
+    if ($housekeeping.Count) { $logParts += "housekeeping: $($housekeeping -join ' | ')" }
+    Add-Content -LiteralPath $log -Value "$stamp $status mirror_stale=$mirrorStale $($logParts -join ' || ')"
+  } catch {
+    $critical += 'daily health log could not be written'
+    $status = 'ATTENTION'
+  }
 }
 
-if ($problems.Count -and -not $CheckOnly -and -not $NoNotification) {
+if ($critical.Count -and -not $CheckOnly -and -not $NoNotification) {
   $n = $null
-  $message = $problems -join "`n"
+  $message = $critical -join "`n"
   try {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $n = New-Object System.Windows.Forms.NotifyIcon
@@ -230,24 +288,28 @@ if ($problems.Count -and -not $CheckOnly -and -not $NoNotification) {
     $balloonMessage = if ($message.Length -gt 250) { $message.Substring(0, 247) + '...' } else { $message }
     $n.ShowBalloonTip(15000, 'AI rules need attention', $balloonMessage + "`nLog: $log", 'Warning')
     Start-Sleep -Seconds 16
-  } catch { $problems += 'Windows notification could not be shown; inspect the check result/log' }
+  } catch {
+    $critical += 'Windows notification could not be shown; inspect the check result/log'
+    $status = 'ATTENTION'
+  }
   finally { if ($null -ne $n) { $n.Dispose() } }
 
   $notify = 'C:\Users\joshs\AppData\Local\hermes\pc-control\notify-josh.ps1'
   if (Test-Path -LiteralPath $notify) {
     try {
       # Lane J format (22 Nov 2026): one message under 400 characters, four parts.
-      $first = ($problems -join '; '); if ($first.Length -gt 200) { $first = $first.Substring(0, 197) + '...' }
-      & $notify ("AMBER: AI rules check found $($problems.Count) problem(s): $first. Where: daily rules check on the PC. Since: $(Get-Date -Format 'HH:mm'). What to do: read the log at $log.") | Out-Null
+      $first = ($critical -join '; '); if ($first.Length -gt 200) { $first = $first.Substring(0, 197) + '...' }
+      & $notify ("AMBER: AI rules check found $($critical.Count) critical problem(s): $first. Where: daily rules check on the PC. Since: $(Get-Date -Format 'HH:mm'). What to do: read the log at $log.") | Out-Null
     } catch { }
   }
 }
 [pscustomobject]@{
-  Status = if ($problems.Count) { 'ATTENTION' } else { 'ok' }
+  Status = $status
   MirrorStale = $mirrorStale
   CheckOnly = [bool]$CheckOnly
-  Problems = @($problems)
+  Problems = @($critical)
+  Critical = @($critical)
   Housekeeping = @($housekeeping)
 } | ConvertTo-Json -Depth 5
-if ($problems.Count) { exit 1 }
+if ($critical.Count) { exit 1 }
 exit 0

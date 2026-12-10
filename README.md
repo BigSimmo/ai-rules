@@ -59,7 +59,7 @@ keep what they loaded.
 
 Rule text in `ai-rules` no longer needs Josh's recorded approval (Amendment 12, relaxed by Josh, 9 Dec 2026; see `RULES-ROLLOUT.md`). Hooks, `hardstops`, other hard-line guards and the hard-line list still do:
 - **No signed tag (Josh, 9 Dec 2026: "I don't want a signature"):** the `rules-approval` CI check that required Josh's SSH-signed `rules-decision/pr-<N>-<sha12>` tag was retired. Its workflow is removed and it is no longer a required status check on `main`. Agents do not wait for a signed tag.
-- **Rule text (Lane 1):** An agent may merge its own `ai-rules` rule-text PR with a normal merge commit once its checks pass, a second agent has reviewed the exact commit and every review thread is resolved. Josh's `"Make this a standing rule for all my AI chats: ..."` request authorizes drafting the edit to `global-rules.md`; agents ask first if scope or consequences are unclear. Proposals in `ai-rules/proposals/` follow the same route. After merge run `sync.sh` + `--check` (or `release-rules.ps1 -Apply -ExpectedRevision <merged SHA>`; the SHA pins the merged commit and is not an approval).
+- **Rule text (Lane 1):** An agent may merge its own `ai-rules` rule-text PR with a normal merge commit once its checks pass, a second agent has reviewed the exact commit and every review thread is resolved. Josh's `"Make this a standing rule for all my AI chats: ..."` request authorizes drafting the edit to `global-rules.md`; agents ask first if scope or consequences are unclear. Proposals in `ai-rules/proposals/` follow the same route. After merge run `sync.sh` + `--check` (or `release-rules.ps1 -Apply -ExpectedRevision <merged SHA>`; the SHA pins the merged commit and is not an approval), and sync Hermes Cloud with `post-merge-cloud-sync.ps1 -Apply` (`sync-cloud-fast.ps1 -Rules -Apply -Fallback` / `sync-cloud-rules.ps1 -Send`, without auto-running `refresh-manifest.py`).
 - **Hard-line guards & permissions (Lane 2):** Changing or accepting hooks, `hardstops`, other guards, guard-tripwire baselines or the hard-line list still requires Josh's exact words in the acting chat. Routine upkeep (`Lane 0`) that changes no rule meaning needs no PR.
 
 1. Work on a branch or worktree of this repository; the commit is the backup. Run
@@ -118,12 +118,27 @@ run `codex debug prompt-input "check"` from a folder outside any repository and 
 `BEGIN:` markers; it renders the prompt without calling a model.
 
 The Windows task **"Josh AI rules daily check"** runs `daily-rules-check.ps1` at 08:50, writes one
-line to `daily-rules-check.log` and shows a notification for failing checks. A re-paste
-reminder for changed chat preferences is recorded as housekeeping, not a failure or
-proof that a chat app loaded those preferences. Copy, freshness, guard, documentation
-safety and invalid-baseline checks retain their failure and notification handling.
+line to `daily-rules-check.log`, and fires urgent notifications / exits non-zero only on critical
+findings (copy diffs, guard tripwire, reopened control routes, blocked/unreadable freshness, or
+retired-path references); housekeeping items (dead doc links, overdue review-by dates,
+chat-preferences re-paste notices, and minor recorded-hash lag when `sync.sh --check` passes)
+are logged cleanly as `HOUSEKEEPING` without firing urgent alerts or proving chat-app loading.
 `-CheckOnly` runs it with no writes or notification; `test-daily-rules-check.ps1` holds its
 offline tests.
+
+### Post-merge Hermes Cloud rules sync
+
+After merging a rule-text PR to `main`, preview or run the post-merge Cloud sync from a clean
+`origin/main` checkout/worktree (never auto-runs `refresh-manifest.py`; human/peer freshness
+manifest sign-off stays manual):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File post-merge-cloud-sync.ps1          # dry-run preview
+powershell -NoProfile -ExecutionPolicy Bypass -File post-merge-cloud-sync.ps1 -Apply   # runs sync-cloud-fast.ps1 -Rules -Apply -Fallback (or use -UseInbox for sync-cloud-rules.ps1 -Send)
+powershell -NoProfile -ExecutionPolicy Bypass -File post-merge-cloud-sync.ps1 -Check   # read-only verification
+```
+
+Wrapper exit codes: `-Apply` exits 5 when delivery was accepted but the post-delivery snapshot is still pending (not a failure and not yet verified; re-run the emitted read-only `-Check -RequireSnapshotAfter <timestamp>` command with the original cutoff, and do not re-apply just to get evidence). Exit 1 is a failure, including approval-pending child results (`apply_rc` keeps the child exit code). `-Apply` needs separate authorization for that revision and target.
 
 ## What else is here
 

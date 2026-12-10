@@ -43,12 +43,12 @@ class SupermemoryProvenanceTests(unittest.TestCase):
         self.assertFalse(ver["allowed"])
         self.assertEqual(ver["code"], "UNTRUSTED_TAINT_VITAL_ACTION")
 
-    def test_synthetic_umrn_plus_name_blocked_by_store_send_filter(self):
+    def test_synthetic_umrn_plus_name_blocked_by_memory_filter(self):
         res = sm_hook.handle_pre_tool({
             "toolCall": {
                 "name": "mcp_supermemory_add_memory",
                 "args": {
-                    "content": "Patient Jane Citizen UMRN G1234567 seen in clinic",
+                    "content": "Patient: Jane Citizen UMRN G1234567 seen in clinic",
                     "namespace": "codex_continuity",
                 },
             }
