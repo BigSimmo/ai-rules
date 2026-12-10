@@ -12,14 +12,14 @@ Continue `archive-workflow-20261103` (Windows adaptation of https://app.notion.c
 Read and execute the current host's `remember` skill (`~/.gemini/config/skills/remember/SKILL.md`, `~/.claude/skills/remember/SKILL.md`, `~/.codex/skills/remember/SKILL.md`, `~/.grok/skills/remember/SKILL.md`, or canonical master `C:/Users/joshs/ai-rules/skills/remember/SKILL.md`) as an **explicit filing run** across the full accessible thread (and any supplied/referenced documents in scope):
 
 - **No 1-note or 1–5 cap:** Follow the loaded `remember` skill's exhaustive atomic extraction, anti-false-skip rerun rule, concurrency/batching, storage read-back verification, and 4-line Remember Receipt (`Memories saved` / `Tasks` / `Documents` / `Prompts` / `Prompt indexes saved` / `Review flags` / `Skipped` / `Blocked` / `Not confirmed` / `Coverage`).
-- **Existing ledger & verified namespaces only:** Reconcile tasks only in the existing Notion dot Task Ledger (`collection://ef3ca511-c488-4aba-ba1f-a5e20767a333`) with one exclusive Project owner. An unknown project is not projectless. Never store task status or blockers in Supermemory, and never create replacement ledgers or spaces.
+- **Existing boards & verified namespaces only:** Track live agent tasks solely in **Paperclip** (with **Crosswalk** `joshagentshq` for `lessons`/`deferred`/fallback; **Notion** is Docs-only plus a read-only mirror — only pause or close existing legacy `dot Task Ledger` rows (`collection://ef3ca511-c488-4aba-ba1f-a5e20767a333`), never create new Notion task rows; **Todoist** is personal). Give every task one exclusive Project owner (an unknown project is not projectless). Never store task status or blockers in Supermemory, and never create replacement ledgers or spaces.
 
 ## Step 2: Pre-Close Safety Net (Read-Only)
 
 Before confirming archive completion, run three quick read-only closeout checks and disclose any open findings cleanly (without sending mail, pushing to `main`, deleting chats, or retrying archive writes):
 
 1. **Unpushed commits / dirty tracked worktrees:** Check active session repositories and worktrees (`git status --short`; `git log '@{u}..HEAD'` quoted for PowerShell; or `git log --branches --not --remotes --oneline` when a branch has no upstream) for uncommitted changes or unpushed branches needing commit, push, or keep/drop confirmation.
-2. **Unresolved Paperclip / Notion task handovers:** Verify any Paperclip issues or Notion ledger rows touched in the thread have current status, owner/assignee, and blocker/next-action recorded.
+2. **Unresolved Paperclip / fallback task handovers:** Verify any Paperclip issues (or Crosswalk fallback / paused-or-closed legacy Notion rows) touched in the thread have current status, owner/assignee, and blocker/next-action recorded.
 3. **Critical open PRs / drafts:** Check for unmerged PRs, pending draft letters/emails (strictly draft-only; never send mail), or staged guard/apply scripts left open from the session and list them clearly for follow-up.
 
 ## Step 3: Sanitized Durable Checkpoint (Optional per Host)

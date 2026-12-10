@@ -1,6 +1,6 @@
 ---
 name: notion-task-ledger
-description: Use when updating tasks. Keep one canonical Notion row.
+description: RETIRED for new tasks — Paperclip is the sole live master task board; use only to pause/close legacy Notion dot Task Ledger rows or inspect read-only mirrors.
 version: 1.1.0
 author: Josh (BigSimmo), Hermes Agent
 license: MIT
@@ -13,18 +13,19 @@ metadata:
 
 # notion-task-ledger
 
-Maintain the canonical task ledger for Josh's dot conversation, Estate work, and the four project boards.
+> **Status: RETIRED for new tasks (10 Dec 2026).** **Paperclip** is the sole live master coding & ops task board. **Notion** is Docs-only (SOPs, Prompt Vault, and read-only Rules Register mirror). **Crosswalk** (`joshagentshq`) holds `lessons`, `deferred`, and the cloud fallback when Paperclip is offline. **Todoist** is personal only.
+
+Legacy reference for pausing, closing, or inspecting existing rows in the retired `dot Task Ledger`.
 
 ## When to use
 
-- Use when recording, updating, closing, or reconciling any task in the ledger.
-- Use when Josh asks what is blocked, what needs him, or what is in progress for a project.
-- Use when a verified task report or a Josh decision arrives and the ledger must reflect it.
-- Do not use for notes, docs, or calendar entries: those are separate Notion surfaces.
+- Use **only** when looking up, pausing (`Paused`), or closing (`Completed` / `Cancelled`) an existing legacy row in `dot Task Ledger` (for example, marking a legacy row paused on deferment).
+- **Never create new rows or new schemas** in Notion for tasks; create and track all live coding and ops tasks in **Paperclip** (`paperclip-handoff`).
+- Do not use for notes, docs, or calendar entries: those are separate Notion Docs surfaces.
 
 ## Authority
 
-- Treat Notion as the canonical, durable authoritative task ledger for current task state. Paperclip dispatches live coding and projects; Crosswalk `joshagentshq` is the cloud fallback. There is no two-way sync.
+- **Paperclip** is the sole live master coding & ops board; **Notion** is Docs-only plus a read-only mirror (never a new task ledger; legacy `dot Task Ledger` rows are only paused or closed, never added). **Crosswalk** (`joshagentshq`) holds `lessons`, `deferred`, and the offline fallback with no two-way sync; **Todoist** is personal.
 - Keep task state, blockers, and next actions strictly in this ledger (L1); **never** mirror task status changes into Supermemory. A task is not a durable fact.
 - Only the parent Coordinator may write built-in memory or Supermemory, following memory-curation-discipline. A notable settled decision may have a separate decision reference, never a task-status mirror.
 - Never promote a candidate, a prepared patch, a passing test, or a merge into a "verified" claim without a receipt.
@@ -139,18 +140,18 @@ emphasis and backticks, collapse whitespace, compare case-insensitively.
 - **Do not open Josh's clinical or personal pages, and do not use Notion custom agents** (they consume credits).
 - **Weekly check (read-only; Hermes Cloud Monday clean-up):** report open rows with empty/invalid `Owner` (`Unassigned`, `Suggested`, `+`, `;`, `/`) or missing `Source reference` older than 7 days; change nothing automatically.
 
-## Find before you write
+## Find before updating legacy rows
 
-- Search by the stable task ID in `Source reference` or `Source task link` before creating anything.
+- Search by the stable task ID in `Source reference` or `Source task link` before updating an existing legacy row.
 - Constrain that search to the row's exclusive `Project` so a task never matches across boards.
-- Run the search for the intended `Project` and for `dot` before creating a row.
-- Update the existing row when the task ID matches; never create a duplicate row for the same task.
+- Run the search for the intended `Project` and for `dot` to locate the exact legacy row.
+- Never create a new or duplicate Notion row for any task; update/pause/close only existing legacy rows (create live tasks in Paperclip instead).
 - Read the returned `Task`, `Status`, `Project`, and `date:Last verified:start` before writing.
 
 ## Write
 
-- Create a row with `mcp__notion__notion_create_pages`, `parent.data_source_id` set to the ledger `collection://` URL, and `properties` carrying `Task`, `Project`, `Status`, `Owner`, `Next action`, `Source reference`, and `Evidence`.
-- Update a row with `mcp__notion__notion_update_page`, `command: "update_properties"`, `page_id` set to the row's page id, and only the properties that changed.
+- **Do not create new rows** in `dot Task Ledger` (retired for new tasks; route new tasks to Paperclip).
+- Update an existing legacy row (only to pause or close it) with `mcp__notion__notion_update_page`, `command: "update_properties"`, `page_id` set to the row's page id, and only the properties that changed.
 - On a status change, update the same row and write `Current verified receipt` and `Last verified` in the same call.
 - Preserve unrelated fields on every write; send only the changed properties.
 - Preserve `Last verified` and `Evidence` unless new evidence supports changing them; a reconciliation that found nothing new leaves `Last verified` untouched.

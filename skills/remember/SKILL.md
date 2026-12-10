@@ -43,7 +43,7 @@ Open **only** connected destinations with candidates (skip Notion if none; mark 
 | Hermes Local (native) | `hermes` only | Use `supermemory_*` actions; embed scope; hold project-isolated items `Blocked`. If search unavailable, file clearly new notes and hold uncertain duplicates; if read-back unavailable, submit once and report `Not confirmed` + ack. |
 | OpenClaw | `openclaw_josh` only | Hold project-isolated items `Blocked`. |
 
-- **Notion (when candidates exist):** `dot Task Ledger` (match open/closed rows, authority+evidence for closures); project Docs/handovers (papers stay in Zotero/disk); `Prompt Vault` (read back before `<1 KB` index, tracked separately); `Review Queue`.
+- **Tasks & Notion (when candidates exist):** Paperclip is the sole live master task board (Crosswalk holds `lessons`, `deferred`, and offline fallback; Todoist is personal). **Notion** is Docs-only + read-only mirror: project Docs/handovers (papers stay in Zotero/disk), `Prompt Vault` (read back before `<1 KB` index, tracked separately), and `Review Queue`; for legacy `dot Task Ledger` rows, only pause or close existing rows with authority+evidence (never create new Notion task rows).
 - **Failures:** Check schema once on caller error; never bypass a refusal. Leave hooks, auto-capture, writers, and archives untouched.
 
 ## 4. Compact Receipt
