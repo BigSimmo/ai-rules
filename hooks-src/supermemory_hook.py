@@ -2533,7 +2533,8 @@ def _is_read_only_sql(query: object) -> bool:
 
 
 def _is_railway_write_target(target: str) -> bool:
-    return target in _RAILWAY_WRITE_TOOLS or target.startswith(('create-', 'delete-', 'update-', 'rename-'))
+    # Same prefix list as isRailwayWriteTarget in shared-guard-adapter.mjs.
+    return target in _RAILWAY_WRITE_TOOLS or bool(re.match(r'^(?:create|delete|update|rename|deploy|redeploy|restart|set|purge|reset|connect|discard|retry|generate|test)-', target, re.I))
 
 
 def _cloudflare_target_is_write(target: str, inner_args: dict) -> bool:
@@ -2554,6 +2555,9 @@ def _mcp_production_operation(server: str, target: str, inner_args: dict) -> dic
             return None
         if target == 'execute_sql' and _is_read_only_sql(inner_args.get('query')):
             return None
+        # A migration keeps the stricter existing rule: a signed per-migration approval, even inside an open window.
+        if 'migration' in target:
+            return {'action': 'db_migration', 'scope': 'supabase'}
         return {'action': 'prod_deploy' if 'deploy' in target else 'prod_write', 'scope': 'supabase'}
     if server in ('railway_mcp', 'railway'):
         if not _is_railway_write_target(target) or _railway_write_is_non_production(target, inner_args):

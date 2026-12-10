@@ -1650,8 +1650,8 @@ function parseMcpServerTarget(mcpPayload, rawTool = '') {
 // Josh, 10 Dec 2026: production writes through MCP tool servers must respect the signed "prod open" window. This only CLASSIFIES a call
 // (action + scope) so the main hook can hand it to the existing hardstops check (evaluateHardstops -> checkProdWriteWindow); it does not
 // read the window itself. Reads, read-only SQL, Supabase dev-branch operations and Railway calls naming a non-production environment return null.
-// Cloudflare has no environment notion, so every Cloudflare write is treated as production. Never db_migration: that action would demand a
-// per-migration signed approval even inside an open window, and "window open" must behave exactly as before (the ask below still applies).
+// Cloudflare has no environment notion, so every Cloudflare write is treated as production. Supabase apply_migration is classified db_migration, so it also
+// needs the existing signed per-migration approval; every other production write behaves as before once the window is open (the ask below still applies).
 const SUPABASE_NON_PROD_TARGETS = new Set(['create_branch', 'delete_branch', 'rebase_branch', 'reset_branch', 'submit_feedback', 'delete_feedback', 'generate_typescript_types']);
 export function mcpProductionOperation(mcpPayload, rawTool = '') {
   const { server, target, innerArgs } = parseMcpServerTarget(mcpPayload, rawTool);
@@ -1659,6 +1659,8 @@ export function mcpProductionOperation(mcpPayload, rawTool = '') {
   if (server === 'supabase_mcp' || server === 'supabase' || /^supabase[_-]?/i.test(server)) {
     if (/secret/i.test(target) || /^(?:list_|get_|search_docs$|query_logs$)/i.test(target) || SUPABASE_NON_PROD_TARGETS.has(target)) return null;
     if (target === 'execute_sql' && isReadOnlySql(innerArgs.query)) return null;
+    // A migration keeps the stricter existing rule: a signed per-migration approval, even inside an open window.
+    if (/migration/i.test(target)) return { action: 'db_migration', scope: 'supabase' };
     return { action: /deploy/i.test(target) ? 'prod_deploy' : 'prod_write', scope: 'supabase' };
   }
   if (server === 'railway_mcp' || server === 'railway') {

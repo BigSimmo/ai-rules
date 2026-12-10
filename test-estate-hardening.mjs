@@ -422,7 +422,7 @@ function prodEnv(dir, scopes) {
 test('batch 3 MCP production classification: only production writes map to the window check', () => {
   const mcp = (server, tool, args = {}) => ({ tool_name: `mcp__${server}__${tool}`, tool_input: args });
   const op = (server, tool, args) => mcpProductionOperation(mcp(server, tool, args), 'call_mcp_tool');
-  assert.deepEqual(op('supabase', 'apply_migration', { project_id: 'p', query: 'create table t()' }), { action: 'prod_write', scope: 'supabase' });
+  assert.deepEqual(op('supabase', 'apply_migration', { project_id: 'p', query: 'create table t()' }), { action: 'db_migration', scope: 'supabase' });
   assert.deepEqual(op('supabase_mcp', 'execute_sql', { project_id: 'p', query: 'delete from t' }), { action: 'prod_write', scope: 'supabase' });
   assert.deepEqual(op('supabase', 'deploy_edge_function', { project_id: 'p' }), { action: 'prod_deploy', scope: 'supabase' });
   assert.deepEqual(op('supabase', 'merge_branch', { branch_id: 'b' }), { action: 'prod_write', scope: 'supabase' });
@@ -453,7 +453,7 @@ test('batch 3 prod window: closed or unusable window denies MCP production write
   try {
     const closed = prodEnv(dir);
     const call = (tool, args, env) => runAdapter('antigravity', { tool_name: `mcp__${tool}`, tool_input: args }, env);
-    const supaWrite = ['supabase__apply_migration', { project_id: 'other', name: 'x', query: 'create table t()' }];
+    const supaWrite = ['supabase__execute_sql', { project_id: 'other', query: 'update t set a = 1' }];
     // Window closed (no file): denied with the prod open hint.
     let r = call(...supaWrite, closed);
     assert.equal(r.status, 0, r.stderr);
@@ -495,7 +495,7 @@ test('batch 3 prod window: closed or unusable window denies MCP production write
         assert.equal(JSON.parse(r.stdout).decision, 'ask', tool);
       }
     }
-    // Corrupt window file and missing key fail closed too.
+    // A corrupt window file fails closed too.
     writeFileSync(closed.SHARED_GUARD_PROD_OPEN_PATH, '{not json');
     r = call(...supaWrite, closed);
     assert.equal(JSON.parse(r.stdout).decision, 'deny');
@@ -511,7 +511,7 @@ test('batch 3 prod window: closed or unusable window denies MCP production write
     assert.equal(JSON.parse(r.stdout).decision, 'ask');
     r = call('railway__redeploy', { environment: 'production', serviceId: 's' }, openSupa);
     assert.equal(JSON.parse(r.stdout).decision, 'ask');
-    assert.match(readFileSync(join(dir, 'prod-writes.jsonl'), 'utf8'), /mcp__supabase__apply_migration/);
+    assert.match(readFileSync(join(dir, 'prod-writes.jsonl'), 'utf8'), /mcp__supabase__execute_sql/);
     // Out of scope: a railway-only window does not cover Supabase.
     const railwayOnly = prodEnv(dir, ['railway']);
     r = call(...supaWrite, railwayOnly);

@@ -140,7 +140,6 @@ def main():
         return res["decision"], str(res.get("reason") or "")
 
     closed_writes = [
-        ("supabase apply_migration", mcp("supabase_mcp", "apply_migration", {"project_id": "p", "query": "create table t()"})),
         ("supabase execute_sql write", mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "update t set a = 1"})),
         ("supabase deploy_edge_function", mcp("supabase_mcp", "deploy_edge_function", {"project_id": "p"})),
         ("supabase merge_branch", mcp("supabase_mcp", "merge_branch", {"branch_id": "b"})),
@@ -186,7 +185,10 @@ def main():
         got, reason = _decide(payload)
         assert got == "ask", f"{label} (window open): {got} {reason}"
     assert _decide(mcp("supabase_mcp", "execute_sql", {"project_id": "p", "query": "select 1"}))[0] == "allow"
-    assert "apply_migration" in pathlib.Path(os.environ["HERMES_PROD_LOG_PATH"]).read_text(encoding="utf-8")
+    assert "execute_sql" in pathlib.Path(os.environ["HERMES_PROD_LOG_PATH"]).read_text(encoding="utf-8")
+    # A migration keeps the signed per-migration rule even with the window open.
+    got, reason = _decide(mcp("supabase_mcp", "apply_migration", {"project_id": "p", "query": "create table t()"}))
+    assert got == "deny" and "migration" in reason.lower(), f"apply_migration (window open): {got} {reason}"
     _win.unlink()
     _open(["railway"], "n-railway")
     assert _decide(mcp("supabase_mcp", "apply_migration", {"project_id": "p"}))[0] == "deny"
