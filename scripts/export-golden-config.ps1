@@ -120,8 +120,24 @@ function Export-TextMcp([string]$path, [string]$name) {
   $yamlNamesIndent = -1
   $yamlArgsIndent = -1
   $prevFlag = $false
+  $inArgsArray = $false   # inside a multi-line args = [ ... ] (TOML) or args: [ ... ] (YAML flow) array
+  $quoted = '"((?:[^"\\]|\\.)*)"|''([^'']*)'''
+  $argState = @{ prev = $false }
+  $redactQuoted = [System.Text.RegularExpressions.MatchEvaluator]{
+    param($m)
+    $v = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
+    $r = (Redact-Args @($v))[0]
+    if ($argState.prev) { $r = '<redacted-arg>'; $argState.prev = $false }
+    elseif ($v -match '^-{1,2}[\w-]+$' -and $v -match $secretKey) { $argState.prev = $true }
+    '"' + $r + '"'
+  }
   foreach ($line in (Get-Content -LiteralPath $path -Encoding UTF8)) {
     $indent = $line.Length - $line.TrimStart().Length
+    if ($inArgsArray) {
+      [void]$res.Add([regex]::Replace($line, $quoted, $redactQuoted))
+      if (([regex]::Replace($line, $quoted, '') -replace '#.*$', '') -match '\]') { $inArgsArray = $false }
+      continue
+    }
     if ($line -match '^\s*\[+([^\]]+)\]+\s*$') {
       $inNamesTable = ($Matches[1].Split('.')[-1].Trim('" ') -match $nameOnly)
       $yamlNamesIndent = -1; $yamlArgsIndent = -1
@@ -129,7 +145,7 @@ function Export-TextMcp([string]$path, [string]$name) {
     }
     if ($yamlNamesIndent -ge 0) {
       if ($line.Trim() -eq '' -or $indent -gt $yamlNamesIndent) {
-        if ($line -match '^(\s*-?\s*[\w."-]+\s*:\s*)\S') { [void]$res.Add($Matches[1] + '<redacted>') } else { [void]$res.Add($line) }
+        if ($line -match '^(\s*-?\s*[\w."-]+\s*[:=]\s*)\S') { [void]$res.Add($Matches[1] + '<redacted>') } else { [void]$res.Add($line) }
         continue
       }
       $yamlNamesIndent = -1
@@ -152,7 +168,11 @@ function Export-TextMcp([string]$path, [string]$name) {
       [void]$res.Add($head + '{ ' + (($names | ForEach-Object { $_ + ' = "<redacted>"' }) -join ', ') + ' }'); continue
     }
     if ($line -match '^(\s*)"?(env|environment|headers|http_headers|env_http_headers)"?\s*:\s*$') { $yamlNamesIndent = $indent; [void]$res.Add($line); continue }
-    if ($line -match '^(\s*"?args"?\s*=\s*)\[(.*)\]\s*$') {
+    if ($line -match '^(\s*"?args"?\s*[=:]\s*\[)(.*)$' -and (([regex]::Replace($Matches[2], $quoted, '') -replace '#.*$', '') -notmatch '\]')) {
+      $inArgsArray = $true; $argState.prev = $false   # array continues on later lines; redact items on this line too
+      [void]$res.Add($Matches[1] + [regex]::Replace($Matches[2], $quoted, $redactQuoted)); continue
+    }
+    if ($line -match '^(\s*"?args"?\s*[=:]\s*)\[(.*)\]\s*$') {
       $head = $Matches[1]
       $items = @([regex]::Matches($Matches[2], '"((?:[^"\\]|\\.)*)"|''([^'']*)''') | ForEach-Object { if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value } })
       $r = Redact-Args $items
