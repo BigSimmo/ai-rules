@@ -67,3 +67,48 @@ test('torn JSON in a non-.json marker fails closed; dangling symlink is active',
   symlinkSync(path.join(dir, 'does-not-exist'), link);
   assert.equal(evaluateFile(link, { now: NOW }).active, true);
 });
+
+// --- v2 integrity (digest) ---
+import { computeEstopDigest, integrityProblem, ESTOP_DEFAULT_HOLD_MS } from './estop-core.mjs';
+const v2 = (over = {}, { sign = true } = {}) => {
+  const o = {
+    schema_version: 2, active: true, mode: 'until_cleared', stop_id: 'abc', reason: 'test', source: 'telegram',
+    set_by: 'josh', created_at: '2026-12-11T10:00:00+08:00', expires_at: null,
+    hard_max_at: '2026-12-18T10:00:00+08:00', reminder_interval_hours: 12, ...over,
+  };
+  if (sign) o.integrity = { alg: 'sha256', value: computeEstopDigest(o) };
+  return o;
+};
+
+test('v2: valid digest + active:true blocks, valid digest + active:false releases', () => {
+  assert.equal(evaluateFile(f('v2a.json', JSON.stringify(v2())), { now: NOW }).active, true);
+  assert.equal(evaluateFile(f('v2b.json', JSON.stringify(v2({ active: false }))), { now: NOW }).active, false);
+});
+
+test('v2: tampered active:false (digest mismatch) stays ACTIVE', () => {
+  const o = v2(); o.active = false;
+  const r = evaluateFile(f('v2c.json', JSON.stringify(o)), { now: NOW });
+  assert.equal(r.active, true);
+  assert.match(r.reason, /integrity_mismatch/);
+  // Corrupt never lapses, even long after the 7-day ceiling.
+  assert.equal(evaluateFile(f('v2c.json', JSON.stringify(o)), { now: NOW + 30 * 86400_000 }).active, true);
+});
+
+test('v2: missing integrity on a file declaring schema_version 2 stays ACTIVE', () => {
+  const r = evaluateFile(f('v2d.json', JSON.stringify(v2({ active: false }, { sign: false }))), { now: NOW });
+  assert.equal(r.active, true);
+  assert.match(r.reason, /invalid_schema/);
+});
+
+test('v2: v2 fields without schema_version 2, and malformed digests, stay ACTIVE', () => {
+  assert.equal(integrityProblem({ active: false, hard_max_at: '2026-12-18T10:00:00+08:00' }), 'invalid_schema');
+  const o = v2({ active: false }); o.integrity.value = 'ABC';
+  assert.equal(integrityProblem(o), 'invalid_schema');
+  assert.equal(integrityProblem(v2({ active: 'false' })), 'invalid_schema');
+  assert.equal(integrityProblem({ active: false }), null); // plain v1 unaffected
+});
+
+test('default hold matches protect-ward-flow ESTOP_DEFAULT_HOLD_MS (7 days)', () => {
+  assert.equal(ESTOP_DEFAULT_HOLD_MS, 7 * 24 * 3_600_000);
+  assert.equal(ESTOP_DEFAULT_HOLD_MS, MAX_HOLD_MS);
+});

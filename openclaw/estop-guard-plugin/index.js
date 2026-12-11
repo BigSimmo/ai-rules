@@ -22,6 +22,9 @@ export default definePluginEntry({
         })
       : null;
 
+    const log = typeof api.logger?.info === 'function' ? (m) => api.logger.info(m) : (m) => console.log(m);
+    log(`[josh-estop-guard] ESTOP guard active (before_tool_call, priority 1000). Watching files: ${files.join(', ')}${cfg.remoteUrl ? `; remote: ${cfg.remoteUrl}` : '; remote: none'}`);
+
     api.on(
       'before_tool_call',
       async (event) => {

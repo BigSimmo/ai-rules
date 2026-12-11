@@ -10,8 +10,11 @@
 // - Read-only tools stay allowed during ESTOP, as they do locally.
 
 import { readFileSync, lstatSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 
 export const MAX_HOLD_MS = 7 * 24 * 60 * 60 * 1000;
+// Same value as ESTOP_DEFAULT_HOLD_MS (= ESTOP_MAX_HOLD_MS, 7 days) in protect-ward-flow.mjs.
+export const ESTOP_DEFAULT_HOLD_MS = MAX_HOLD_MS;
 export const DEFAULT_READ_ONLY_TOOLS = Object.freeze([
   'read', 'web_search', 'web_fetch', 'memory_search', 'memory_get',
   'sessions_list', 'sessions_history', 'session_status',
@@ -31,6 +34,34 @@ export function parseAwst(value) {
   // applies. That fails closed instead of releasing a stop early.
   if (hasZone && /^\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}/i.test(s)) return Date.parse(s);
   return NaN;
+}
+
+// SHA-256 over the canonical estop.v2 tuple. Copied from computeEstopDigest in protect-ward-flow.mjs;
+// keep the field order identical (last_reminded_at is deliberately excluded).
+export function computeEstopDigest(obj) {
+  const tuple = [
+    obj.schema_version, obj.active, obj.mode, obj.stop_id, obj.reason, obj.source, obj.set_by,
+    obj.created_at, obj.expires_at ?? null, obj.hard_max_at, obj.reminder_interval_hours,
+  ];
+  return createHash('sha256').update(JSON.stringify(tuple)).digest('hex');
+}
+
+// Mirrors parseEstopContent in protect-ward-flow.mjs. Returns null when the record is fine, else a
+// corrupt reason. Any v2 marker field without schema_version 2, a malformed v2 record, or a digest
+// mismatch is corrupt, and a corrupt file keeps the stop ACTIVE with no automatic lapse.
+export function integrityProblem(record) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return null;
+  const hasV2Field = ['schema_version', 'integrity', 'hard_max_at', 'stop_id', 'reminder_interval_hours', 'mode']
+    .some((k) => k in record);
+  if (hasV2Field && record.schema_version !== 2) return 'invalid_schema';
+  if (record.schema_version !== 2) return null;
+  const okTime = (v) => Number.isFinite(parseAwst(v));
+  if (typeof record.active !== 'boolean' || !okTime(record.created_at) || !okTime(record.hard_max_at)
+    || !(record.expires_at == null || okTime(record.expires_at))) return 'invalid_schema';
+  const ig = record.integrity;
+  if (!ig || ig.alg !== 'sha256' || typeof ig.value !== 'string' || !/^[0-9a-f]{64}$/.test(ig.value)) return 'invalid_schema';
+  if (ig.value !== computeEstopDigest(record)) return 'integrity_mismatch';
+  return null;
 }
 
 // Returns { active: boolean, reason: string } for one parsed hold record.
@@ -75,6 +106,8 @@ export function evaluateFile(file, { now, fs = { readFileSync, statSync: lstatSy
     if (/\.json$/i.test(file) || /^[{[]/.test(raw)) return { active: true, reason: `${file} is corrupt (fail-closed)` };
     return evaluateHold({ reason: raw }, { now, mtimeMs: st.mtimeMs });
   }
+  const problem = integrityProblem(record);
+  if (problem) return { active: true, reason: `${file} is corrupt or tampered (fail-closed, ${problem})` };
   return evaluateHold(record, { now, mtimeMs: st.mtimeMs });
 }
 
