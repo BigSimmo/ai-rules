@@ -36,6 +36,22 @@ $manifest.Add("scheduled tasks exported: $((Get-ChildItem "$out\scheduled-tasks"
 # ---- 2. MCP config, secrets stripped ----
 $secretKey = '(?i)(key|token|secret|passw|authorization|bearer|credential|cookie|auth)'
 function Strip-Url([string]$u) { if ($u -match '^[a-z]+://') { ($u -split '[?#]')[0] } else { $u } }
+function Strip-Userinfo([string]$u) { $u -replace '(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s"''@]+@', '$1<redacted>@' }
+$tokenShape = '(?i)(sk-|ghp_|xox[bap]-|eyJ[A-Za-z0-9_-]{10,}|Bearer\s+\S+)'
+# Redacts an argument that carries a secret: key=value, a token-shaped value, or the value after a bare secret flag (--api-key X).
+function Redact-Args($items) {
+  $res = New-Object System.Collections.ArrayList
+  $prevSecretFlag = $false
+  foreach ($it in $items) {
+    $a = [string]$it
+    if ($prevSecretFlag) { [void]$res.Add('<redacted-arg>'); $prevSecretFlag = $false; continue }
+    if ($a -match $secretKey -and $a -match '=|:') { [void]$res.Add('<redacted-arg>'); continue }
+    if ($a -match '^-{1,2}[\w-]+$' -and $a -match $secretKey) { $prevSecretFlag = $true }
+    if ($a -match $tokenShape) { [void]$res.Add('<redacted-arg>'); continue }
+    [void]$res.Add((Strip-Userinfo (Strip-Url $a)))
+  }
+  , @($res)
+}
 function Strip-Server($s) {
   $o = [ordered]@{}
   foreach ($p in $s.PSObject.Properties) {
@@ -43,10 +59,7 @@ function Strip-Server($s) {
       '^(env|environment)$' { $o['env_var_names'] = @($p.Value.PSObject.Properties.Name); continue }
       '^(headers|http_headers)$' { $o['header_names'] = @($p.Value.PSObject.Properties.Name); continue }
       '^url$' { $o['url'] = Strip-Url ([string]$p.Value); continue }
-      '^args$' {
-        $o['args'] = @($p.Value | ForEach-Object { $a = [string]$_; if ($a -match $secretKey -and $a -match '=|:') { '<redacted-arg>' } else { Strip-Url $a } })
-        continue
-      }
+      '^args$' { $o['args'] = Redact-Args @($p.Value); continue }
       default { if ($p.Name -match $secretKey) { $o[$p.Name] = '<redacted>' } else { $o[$p.Name] = $p.Value } }
     }
   }
@@ -67,15 +80,60 @@ function Export-JsonMcp([string]$path, [string]$name) {
   } catch { $manifest.Add("FAILED mcp $name : $($_.Exception.Message)") }
 }
 function Export-TextMcp([string]$path, [string]$name) {
-  # TOML/YAML: keep structure, blank the value of any line whose key looks secret.
+  # TOML/YAML, names only: values under env/headers tables (block, [table] or inline) are never copied, values after
+  # secret flags in args are redacted, and any other secret-looking assignment, token or URL userinfo is blanked.
   if (-not (Test-Path -LiteralPath $path)) { $manifest.Add("missing (skipped): $path"); return }
-  $lines = Get-Content -LiteralPath $path -Encoding UTF8 | ForEach-Object {
-    if ($_ -match '^(\s*[-\w."\[\]]*(?i:key|token|secret|passw|authorization|bearer|credential|cookie)[-\w."\[\]]*\s*[=:]\s*)\S.*$') { $matches[1] + '<redacted>' }
-    elseif ($_ -match '(?i)(sk-|ghp_|xox[bap]-|eyJ[A-Za-z0-9_-]{10,}|Bearer\s+\S+)') { '<redacted-line>' }
-    else { $_ -replace '(https?://[^\s"''?#]+)\?[^\s"'']*', '$1' }
+  $nameOnly = '(?i)^(env|environment|headers|http_headers|env_http_headers)$'
+  $res = New-Object System.Collections.ArrayList
+  $inNamesTable = $false
+  $yamlNamesIndent = -1
+  $yamlArgsIndent = -1
+  $prevFlag = $false
+  foreach ($line in (Get-Content -LiteralPath $path -Encoding UTF8)) {
+    $indent = $line.Length - $line.TrimStart().Length
+    if ($line -match '^\s*\[+([^\]]+)\]+\s*$') {
+      $inNamesTable = ($Matches[1].Split('.')[-1].Trim('" ') -match $nameOnly)
+      $yamlNamesIndent = -1; $yamlArgsIndent = -1
+      [void]$res.Add((Strip-Userinfo $line)); continue
+    }
+    if ($yamlNamesIndent -ge 0) {
+      if ($line.Trim() -eq '' -or $indent -gt $yamlNamesIndent) {
+        if ($line -match '^(\s*-?\s*[\w."-]+\s*:\s*)\S') { [void]$res.Add($Matches[1] + '<redacted>') } else { [void]$res.Add($line) }
+        continue
+      }
+      $yamlNamesIndent = -1
+    }
+    if ($yamlArgsIndent -ge 0) {
+      if ($line -match '^(\s*-\s*)(.+?)\s*$' -and $indent -ge $yamlArgsIndent) {
+        $head = $Matches[1]
+        $v = $Matches[2].Trim('"').Trim("'")
+        $r = Redact-Args @($v)
+        if ($prevFlag) { $r = @('<redacted-arg>'); $prevFlag = $false }
+        elseif ($v -match '^-{1,2}[\w-]+$' -and $v -match $secretKey) { $prevFlag = $true }
+        [void]$res.Add($head + $r[0]); continue
+      }
+      $yamlArgsIndent = -1; $prevFlag = $false
+    }
+    if ($inNamesTable -and $line -match '^(\s*[^=:#\s][^=:]*?\s*[=:]\s*)\S') { [void]$res.Add($Matches[1] + '<redacted>'); continue }
+    if ($line -match '^(\s*"?(env|environment|headers|http_headers|env_http_headers)"?\s*=\s*)\{(.*)\}\s*$') {
+      $head = $Matches[1]
+      $names = @([regex]::Matches($Matches[3], '(?:^|,)\s*"?([\w.-]+)"?\s*=') | ForEach-Object { $_.Groups[1].Value })
+      [void]$res.Add($head + '{ ' + (($names | ForEach-Object { $_ + ' = "<redacted>"' }) -join ', ') + ' }'); continue
+    }
+    if ($line -match '^(\s*)"?(env|environment|headers|http_headers|env_http_headers)"?\s*:\s*$') { $yamlNamesIndent = $indent; [void]$res.Add($line); continue }
+    if ($line -match '^(\s*"?args"?\s*=\s*)\[(.*)\]\s*$') {
+      $head = $Matches[1]
+      $items = @([regex]::Matches($Matches[2], '"((?:[^"\\]|\\.)*)"|''([^'']*)''') | ForEach-Object { if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value } })
+      $r = Redact-Args $items
+      [void]$res.Add($head + '[' + (($r | ForEach-Object { '"' + $_ + '"' }) -join ', ') + ']'); continue
+    }
+    if ($line -match '^(\s*)"?args"?\s*:\s*$') { $yamlArgsIndent = $indent; $prevFlag = $false; [void]$res.Add($line); continue }
+    if ($line -match '^(\s*[-\w."\[\]]*(?i:key|token|secret|passw|authorization|bearer|credential|cookie|auth)[-\w."\[\]]*\s*[=:]\s*)\S.*$') { [void]$res.Add($Matches[1] + '<redacted>'); continue }
+    if ($line -match $tokenShape) { [void]$res.Add('<redacted-line>'); continue }
+    [void]$res.Add((Strip-Userinfo ($line -replace '(https?://[^\s"'']+?)\?[^\s"'']*', '$1')))
   }
-  Set-Content -LiteralPath "$out\mcp\$name" -Value $lines -Encoding UTF8
-  $manifest.Add("mcp (text, redacted): $name")
+  Set-Content -LiteralPath "$out\mcp\$name" -Value $res -Encoding UTF8
+  $manifest.Add("mcp (text, names only): $name")
 }
 Export-JsonMcp "$home_\.claude.json" 'claude-user-mcp.json'
 Export-JsonMcp "$home_\.claude\settings.json" 'claude-settings-mcp.json'
