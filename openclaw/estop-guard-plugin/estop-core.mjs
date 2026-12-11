@@ -146,8 +146,10 @@ export function createRemoteChecker({ url, token, cacheMs = 15_000, staleMs = 60
     if (now - lastCheckAt >= cacheMs) {
       lastCheckAt = now;
       inflight ??= refresh(now).catch(() => {}).finally(() => { inflight = null; });
-      await inflight;
     }
+    // Every caller waits for a refresh in flight, so concurrent calls never act on the
+    // pre-refresh cached state while a newer answer (possibly an active stop) is pending.
+    if (inflight) await inflight;
     if (now - lastOkAt > staleMs) {
       return { active: true, reason: 'remote ESTOP state unverifiable (stale, fail-closed for writes)' };
     }

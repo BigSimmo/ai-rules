@@ -112,3 +112,21 @@ test('default hold matches protect-ward-flow ESTOP_DEFAULT_HOLD_MS (7 days)', ()
   assert.equal(ESTOP_DEFAULT_HOLD_MS, 7 * 24 * 3_600_000);
   assert.equal(ESTOP_DEFAULT_HOLD_MS, MAX_HOLD_MS);
 });
+
+test('concurrent checks wait for an in-flight remote refresh', async () => {
+  let release;
+  let calls = 0;
+  const fetchImpl = () => {
+    calls += 1;
+    if (calls === 1) return Promise.resolve({ ok: true, status: 200, json: async () => ({ active: false }) });
+    return new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => ({ active: true, reason: 'remote stop' }) }); });
+  };
+  const check = createRemoteChecker({ url: 'https://x', cacheMs: 1000, staleMs: 60_000, fetchImpl });
+  assert.equal((await check(0)).active, false);
+  const first = check(2000);
+  const second = check(2001);
+  await new Promise((r) => setImmediate(r));
+  release();
+  assert.equal((await first).active, true);
+  assert.equal((await second).active, true);
+});
