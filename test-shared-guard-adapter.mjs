@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { guardPathOverride } from './shared-guard-adapter.mjs';
+import { backupsWriteBlockReason, guardPathOverride, shellWriteLeaseTargets } from './shared-guard-adapter.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,25 +66,63 @@ try {
   r = run('antigravity', { toolCall: { name: 'edit_file', args: { Path: 'C:\\Users\\joshs\\.gemini\\antigravity\\scratch\\ok.md' } } });
   assert.equal(r.status, 0, r.stderr);
 
-  // Josh, 10 Dec 2026: creating a NEW file inside Backups is allowed; overwriting an existing backup file stays denied.
+  // Check path and filesystem rules without creating a file in the real backup tree.
   {
-    const newBackup = 'C:/Users/fixture-agent/Backups/claude-work/new-file.txt';
-    r = run('antigravity', { toolCall: { name: 'write_file', args: { Path: newBackup } } });
+    const base = 'C:/Users/joshs/Backups';
+    const task = base + '/claude-work/synthetic-task';
+    const inspect = file => {
+      if (file === task + '/existing.txt') return { isSymbolicLink: () => false, isDirectory: () => false };
+      if (file === task + '/link' || file === task + '/dangling.txt') return { isSymbolicLink: () => true };
+      throw Object.assign(new Error('absent'), { code: 'ENOENT' });
+    };
+    assert.equal(backupsWriteBlockReason(task + '/notes/new.md', { create: true, inspect }), null);
+    for (const target of [
+      task, task + '/existing.txt', task + '/link/new.txt', task + '/dangling.txt', task + '/NUL.txt',
+      task + '/new.txt:stream', task + '/secrets/new.txt', task + '/tripwire/new.txt', task + '/save-point-old/new.txt',
+      base + '/claude-work/agent-estate/new.txt', base + '/claude-work/save-point-old/new.txt',
+      base + '/claude-work/new.txt', base + '/other/new.txt', 'D:/Backups/claude-work/synthetic-task/new.txt',
+    ]) assert.match(backupsWriteBlockReason(target, { create: true, inspect }), /protected backup storage/, target);
+    assert.ok(backupsWriteBlockReason(task + '/missing.txt', { inspect }), 'delete or edit is not creation');
+    assert.ok(backupsWriteBlockReason(task + '/missing.txt', {
+      create: true, inspect: () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); },
+    }));
+    for (const scope of ['lanes', 'claims']) {
+      assert.equal(backupsWriteBlockReason(base + '/claude-work/agent-estate/' + scope + '/record.json'), null);
+    }
+    // This only invokes the guard. The file tool itself is never executed.
+    const freshTarget = base + `/claude-work/sga-fixture-${process.pid}-${Date.now()}/new.txt`;
+    r = run('antigravity', { toolCall: { name: 'write_file', args: { Path: freshTarget } } });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout.trim(), '');
-    if (process.platform !== 'win32') {
-      // On Linux the fixture path is relative to the working folder, so a real existing file can stand in for an existing backup.
-      const existingBackup = 'C:/Users/fixture-agent/Backups/claude-work/existing-backup.txt';
-      mkdirSync('C:/Users/fixture-agent/Backups/claude-work', { recursive: true });
-      writeFileSync(existingBackup, 'x');
-      try {
-        r = run('antigravity', { toolCall: { name: 'write_file', args: { Path: existingBackup } } });
-        assert.equal(r.status, 2, existingBackup);
-        assert.equal(JSON.parse(r.stdout).decision, 'deny', existingBackup);
-      } finally {
-        rmSync('C:', { recursive: true, force: true });
-      }
+    for (const [name, target] of [
+      ['write_file', 'D:/Backups/claude-work/synthetic-task/new.txt'],
+      ['edit_file', task + '/new.txt'],
+      ['delete_file', task + '/new.txt'],
+    ]) {
+      r = run('antigravity', { toolCall: { name, args: { Path: target } } });
+      assert.equal(r.status, 2, name);
     }
+  }
+
+  {
+    const critical = 'C:/synthetic/AppData/Local/hermes/bin/example.py';
+    const otherCritical = 'C:/synthetic/AppData/Local/hermes/bin/other.py';
+    const cwd = 'C:/synthetic';
+    for (const shell of ['powershell', 'bash']) {
+      assert.deepEqual(shellWriteLeaseTargets('cp "' + critical + '" ordinary.txt', cwd, [shell]), []);
+      assert.deepEqual(shellWriteLeaseTargets('cp "' + critical + '" "' + otherCritical + '"', cwd, [shell]), [otherCritical]);
+      assert.deepEqual(shellWriteLeaseTargets('cat "' + critical + '"; cp ordinary.txt ordinary-copy.txt', cwd, [shell]), []);
+      assert.deepEqual(shellWriteLeaseTargets('cat "' + critical + '" > "' + otherCritical + '"', cwd, [shell]), [otherCritical]);
+    }
+    assert.deepEqual(shellWriteLeaseTargets('Copy-Item -LiteralPath "' + critical + '" -Destination "' + otherCritical + '"', cwd, ['powershell']), [otherCritical]);
+    assert.deepEqual(shellWriteLeaseTargets('cp --target-directory ordinary "' + critical + '"', cwd, ['bash']), []);
+    for (const mode of ["'w'", "mode='w'", "mode='a'", "mode='r+'"]) {
+      assert.deepEqual(shellWriteLeaseTargets(`python -c "open('${critical}', ${mode}).write('fixture')"`, cwd, ['powershell']), [critical]);
+    }
+    assert.deepEqual(shellWriteLeaseTargets(`python -c "print(open('${critical}', mode='r').read())"`, cwd, ['powershell']), []);
+    assert.deepEqual(shellWriteLeaseTargets(`bash -c 'cp "${critical}" "${otherCritical}"'`, cwd, ['bash']), [otherCritical]);
+    assert.deepEqual(shellWriteLeaseTargets(`timeout 5s bash -c 'cp "${critical}" "${otherCritical}"'`, cwd, ['bash']), [otherCritical]);
+    assert.deepEqual(shellWriteLeaseTargets(`timeout 5s bash -c 'cat "${critical}"'`, cwd, ['bash']), []);
   }
 
   for (const blockedPath of [
@@ -170,7 +208,12 @@ try {
   const onePassword = { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } };
   const emptyBin = join(tmp, 'empty-bin');
   mkdirSync(emptyBin);
+  const smartEnv = { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-smart', 'approvals:\n  mode: smart\n') };
+  r = run('hermes', gated, smartEnv);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout).action, 'approve');
   const deniedContexts = [
+    ['smart mode is still headless in cron', { ...smartEnv, HERMES_CRON_SESSION: '1' }],
     ['headless flag', { ...hermesInteractiveEnv, HERMES_HEADLESS_NO_ASK: '1' }],
     ['cron', { ...hermesInteractiveEnv, HERMES_CRON_SESSION: '1' }],
     ['single-query -q', { ...hermesInteractiveEnv, HERMES_SINGLE_QUERY_SESSION: '1' }],
@@ -178,7 +221,6 @@ try {
     ['unattended platform', { ...hermesInteractiveEnv, HERMES_SESSION_PLATFORM: 'webhook' }],
     ['gateway exec-ask', { ...hermesInteractiveEnv, HERMES_EXEC_ASK: '1' }],
     ['yolo mode', { ...hermesInteractiveEnv, HERMES_YOLO_MODE: '1' }],
-    ['smart mode', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-smart', 'approvals:\n  mode: smart\n') }],
     ['approvals off', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-off', 'approvals:\n  mode: "off"\n') }],
     ['approvals mode unset', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-nomode', 'approvals:\n  cron_mode: deny\n') }],
     ['no approvals block', { ...hermesInteractiveEnv, HERMES_HOME: hermesHomeWith('hermes-noblock', 'model: x\n') }],
@@ -245,6 +287,10 @@ try {
   remoteAsks('own sms', withOrigin(smsDm), gwEnv);
   remoteAsks('own telegram DM, env platform agrees', withOrigin(tgDm), { ...gwEnv, HERMES_SESSION_PLATFORM: 'telegram' });
   for (const [what, tool] of [['ward merge', wardMerge], ['1password', onePassword]]) remoteAsks(`telegram ${what}`, withOrigin(tgDm, tool), gwEnv);
+  const smartGateway = { ...gwEnv, HERMES_HOME: smartEnv.HERMES_HOME };
+  remoteAsks('smart mode Telegram', withOrigin(tgDm), smartGateway);
+  remoteAsks('smart mode SMS', withOrigin(smsDm), smartGateway);
+  remoteDenies('smart mode incorrect nonce', withOrigin(tgDm), { ...smartGateway, HERMES_GUARD_INTERACTIVE_ASK: 'wrong-nonce-0123456789' });
   // Everything else denies.
   const deniedRemote = [
     ['another telegram chat', withOrigin({ ...tgDm, chat_id: 'FAKE-TG-CHAT-9999', user_id: 'FAKE-TG-CHAT-9999' }), gwEnv],
@@ -264,7 +310,6 @@ try {
     ['cron', withOrigin(tgDm), { ...gwEnv, HERMES_CRON_SESSION: '1' }],
     ['yolo', withOrigin(tgDm), { ...gwEnv, HERMES_YOLO_MODE: '1' }],
     ['headless flag', withOrigin(tgDm), { ...gwEnv, HERMES_HEADLESS_NO_ASK: '1' }],
-    ['smart approvals mode', withOrigin(tgDm), { ...gwEnv, HERMES_HOME: hermesHomeWith('hermes-smart2', 'approvals:\n  mode: smart\n') }],
     ['no nonce', withOrigin(tgDm), { ...gwEnv, HERMES_GUARD_INTERACTIVE_ASK: '' }],
     ['attestation for another pid', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_INTERACTIVE_ATTEST: attestWith('attest-other2.json', { pid: process.pid + 1, nonce }) }],
     ['attestation missing', withOrigin(tgDm), { ...gwEnv, SHARED_GUARD_INTERACTIVE_ATTEST: join(tmp, 'no-such-attest2.json') }],
@@ -345,6 +390,7 @@ try {
     ['tripwire accept', { tool_name: 'terminal', args: { command: 'powershell -File C:\\Users\\joshs\\ai-rules\\guard-tripwire.ps1 -Accept' } }],
     ['wa health mail', { tool_name: 'terminal', args: { command: 'gmail mutate send --to doc@health.wa.gov.au --body hi' } }],
     ['outlook_send omitted store', { tool_name: 'mcp__outlook-local__outlook_send', tool_input: { to: ['user@example.com'], subject: 'hi', body: 'test' } }],
+    ['outlook draft without trusted classification', { tool_name: 'mcp__outlook-local__outlook_send_draft', tool_input: { id: 'fixture-draft', expected_sha256: 'a'.repeat(64), store: 'personal' } }],
     ['ward supabase migration', { tool_name: 'mcp__supabase__apply_migration', tool_input: { project_id: 'zakzoemeedfepxcstsou', query: 'select 1' } }],
     ['github push_files to main', { tool_name: 'mcp__github__push_files', tool_input: { branch: 'main', files: [] } }],
     ['write_file secrets', { tool_name: 'write_file', args: { path: 'D:\\secrets\\test.env' } }],

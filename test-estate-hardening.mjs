@@ -448,15 +448,20 @@ test('batch 2 MCP narrowing: non-deploying PR merge and own-agent Hermes sends',
   assert.equal(rw('get-logs', { environment: 'production' }), 'allow');
 });
 
-// Josh, 10 Dec 2026 (batch 2): new files inside Backups are allowed, existing backup files stay protected.
-test('batch 2 Backups: new file allowed, existing file blocked', () => {
-  const present = new Set(['C:/Users/joshs/Backups/old.zip', 'D:/Backups/keep.txt']);
-  const exists = p => present.has(p);
-  assert.equal(backupsWriteBlockReason('C:/Users/joshs/Backups/new.txt', exists), null);
-  assert.equal(backupsWriteBlockReason('D:/Backups/sub/new.txt', exists), null);
-  assert.match(backupsWriteBlockReason('C:/Users/joshs/Backups/old.zip', exists), /already exists inside Backups/);
-  assert.match(backupsWriteBlockReason('D:/Backups/keep.txt', exists), /already exists inside Backups/);
-  assert.equal(backupsWriteBlockReason('D:/Other/x.txt', () => true), null);
+test('Backups permit new regular files only inside a claude-work task folder', () => {
+  const task = 'C:/Users/joshs/Backups/claude-work/synthetic-task';
+  const existing = task + '/existing.txt';
+  const inspect = file => {
+    if (file === existing) return { isSymbolicLink: () => false, isDirectory: () => false };
+    throw Object.assign(new Error('absent'), { code: 'ENOENT' });
+  };
+  const create = { create: true, inspect };
+  assert.equal(backupsWriteBlockReason(task + '/new.txt', create), null);
+  assert.match(backupsWriteBlockReason(existing, create), /protected backup storage/);
+  for (const file of ['C:/Users/joshs/Backups/new.txt', 'D:/Backups/sub/new.txt', 'D:/Backups/keep.txt']) {
+    assert.match(backupsWriteBlockReason(file, create), /protected backup storage/, file);
+  }
+  assert.equal(backupsWriteBlockReason('D:/Other/x.txt', create), null);
 });
 
 // Josh, 10 Dec 2026 (batch 2): the loose 'bank' substring/label match is replaced by an exact host list.

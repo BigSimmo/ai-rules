@@ -170,8 +170,14 @@ export class ToolError extends Error {}
 
 /** How run starts its one command. PowerShell gets the exact text as -EncodedCommand (UTF-16LE base64), so Windows
  *  command-line quoting can never make it run something other than the string the hooks inspected. */
-export function shellInvocation(platform, command, env = {}) {
+export function shellInvocation(platform, command, env = {}, shell = platform === 'win32' ? 'powershell' : 'bash') {
   if (platform === 'win32') {
+    if (shell === 'bash') {
+      const roots = [env.ProgramFiles || env.PROGRAMFILES || 'C:\\Program Files', env['ProgramFiles(x86)']].filter(Boolean);
+      const candidates = roots.map(root => path.win32.join(root, 'Git', 'bin', 'bash.exe'));
+      const bash = candidates.find(candidate => existsSync(candidate)) ?? candidates[0];
+      return [bash, ['--noprofile', '--norc', '-c', command]];
+    }
     const root = env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows';
     return [path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')]];
@@ -534,8 +540,10 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
   async function run(args = {}) {
     args = strictArgs(args, ['command', 'shell', 'env', 'cwd', 'timeout_sec']);
     const { command, shell, env: wanted, cwd } = args;
-    const expectedShell = process.platform === 'win32' ? 'powershell' : 'bash';
-    if (shell !== expectedShell) throw new ToolError(`shell must be "${expectedShell}" on this host (the hook inspects the command in that grammar).`);
+    if (shell !== 'bash' && !(process.platform === 'win32' && shell === 'powershell')) {
+      const expected = process.platform === 'win32' ? '"powershell" or "bash"' : '"bash"';
+      throw new ToolError(`shell must be ${expected} on this host (the hook inspects the command in that grammar).`);
+    }
     if (typeof command !== 'string' || !command.trim()) throw new ToolError('command must be a non-empty string.');
     if (command.length > MAX_COMMAND) throw new ToolError('command is too long to inspect.');
     const s = sensitive();
@@ -558,7 +566,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     const timeoutMs = Math.min(Math.max(num(args.timeout_sec, 120), 1), 600) * 1000;
     const injected = {}, secrets = [];
     for (const n of names) { const v = await secretFor(wanted[n]); injected[n] = v; secrets.push(v); }
-    const [bin, argv] = shellInvocation(process.platform, command, env);
+    const [bin, argv] = shellInvocation(process.platform, command, env, shell);
     let tok = ''; try { tok = desktop() ? '' : token(); } catch {}
     const all = [...secrets, tok].filter(Boolean);
     return await new Promise((resolve, reject) => {
