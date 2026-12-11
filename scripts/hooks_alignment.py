@@ -141,6 +141,16 @@ def main() -> int:
         if marker not in combined:
             amber_issues.append(f'{host_name} {marker} not wired')
 
+    # ESTOP only reaches a host whose guard registration matches every tool (the adapter checks ESTOP first).
+    try:
+        cov = subprocess.run(['node', str(ROOT / 'scripts' / 'hooks-estop-coverage.mjs'), '--home', str(home)],
+                             capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
+        if cov.returncode != 0:
+            gaps = [ln[5:].split(':', 1)[0] for ln in cov.stdout.splitlines() if ln.startswith('GAP')]
+            amber_issues.append('ESTOP not on every tool: ' + ', '.join(sorted(set(gaps))))
+    except (OSError, subprocess.TimeoutExpired):
+        amber_issues.append('ESTOP coverage check failed to run')
+
     if missing_scripts:
         amber_issues.append('missing hook script(s): ' + ', '.join(sorted(set(missing_scripts))))
 

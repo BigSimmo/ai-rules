@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-09",
-  "manifest_sha256": "a8c93a72a07eb66d5790b3a8fdff9635582c8f6ec94c85c3054afeecef176909",
+  "manifest_sha256": "fe36a0a8bde296149cc4f2e7bc97c8801c2faad651ab18cce50489870070a05a",
   "publish_targets": [
     "crosswalk",
     "edge-hub"
@@ -66,8 +66,8 @@
         "clinical-rag": "present-enabled (local :8748 shim)",
         "outlook-local": "present-enabled (local :8742)",
         "paperclip": "present-enabled",
-        "chrome-devtools-mcp": "present-disabled (live roster)",
-        "colab-mcp": "present-disabled (live roster)"
+        "chrome-devtools-mcp": "present-disabled (on demand; Q258 preserved)",
+        "colab-mcp": "present-disabled (on demand; Q258 preserved)"
       },
       "pending_prune_count": 1
     },
@@ -120,8 +120,8 @@
         "clinical-rag": "present-enabled",
         "outlook-local": "present-enabled",
         "paperclip": "present-enabled",
-        "chrome-devtools-mcp": "absent (live roster)",
-        "colab-mcp": "absent (live roster)"
+        "chrome-devtools-mcp": "external (account/plugin-provided; not in local mcpServers)",
+        "colab-mcp": "external (account/plugin-provided; not in local mcpServers)"
       },
       "pending_prune_count": 2
     },
@@ -175,8 +175,8 @@
         "clinical-rag": "present-enabled (hub :8746)",
         "outlook-local": "present-enabled (hub :8746)",
         "paperclip": "present-enabled (hub :8746)",
-        "chrome-devtools-mcp": "absent (live roster)",
-        "colab-mcp": "absent (live roster)"
+        "chrome-devtools-mcp": "absent from config.toml at 2026-12-11 audit (previously on-demand; Q258 preserved by re-adding when needed)",
+        "colab-mcp": "absent from config.toml at 2026-12-11 audit (previously on-demand; Q258 preserved by re-adding when needed)"
       },
       "pending_prune_count": 5
     },
@@ -350,9 +350,9 @@
       "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
         "clinical-rag": "present-enabled (local :8748 shim)",
-        "outlook-local": "present-disabled (live roster)",
+        "outlook-local": "present-disabled (on demand; Q258 preserved)",
         "paperclip": "present-enabled",
-        "chrome-devtools-mcp": "present-disabled (live roster)",
+        "chrome-devtools-mcp": "present-disabled (on demand; Q258 preserved)",
         "colab-mcp": "present-on-demand (disabled until needed; Q258 preserved)"
       },
       "pending_prune_count": 1

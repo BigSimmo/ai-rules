@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import { redactObjectPatientData, PATIENT_MASK } from './patient-filter.mjs';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -120,19 +121,22 @@ check('redactPatientData redacts store_send spans and leaves non-patient WA Heal
   assert.equal(clean.text, 'WA Health Mental Health Act 2014 Form 1A guideline');
 });
 
-check('memory-guard hard-denies memory writes with store_send patient data and allows WA Health SOP', () => {
+check('memory-guard hard-denies memory writes with a UMRN/MRN next to a patient name and allows WA Health SOP', () => {
   const deny = memoryWritePhiDecision({
     tool_name: 'mcp__supermemory__add_memory',
-    tool_input: { content: 'Patient: Jane Citizen, DOB: 14/03/1988' },
+    tool_input: { content: 'Review Mr Smith UMRN 1234567' },
   });
   assert.equal(deny?.hard, true);
-  assert.ok(deny.reasons.includes('name_plus_dob'));
+  assert.ok(deny.reasons.includes('paperclip_umrn_and_name'));
+  // Josh, 11 Dec 2026: one shared rule; a name with a DOB, or an identifier alone, is no longer refused.
+  assert.equal(memoryWritePhiDecision({ tool_name: 'mcp__supermemory__add_memory', tool_input: { content: 'Patient: Jane Citizen, DOB: 14/03/1988' } }), null);
 
   const denyViaDecision = memoryDecision({
     tool_name: 'mcp__supermemory__memory',
-    tool_input: { action: 'save', text: 'NDIS participant number: 430123456' },
+    tool_input: { action: 'save', text: 'MRN: 123456\nJane Citizen' },
   });
   assert.equal(denyViaDecision?.hard, true);
+  assert.equal(memoryDecision({ tool_name: 'mcp__supermemory__memory', tool_input: { action: 'save', text: 'MRN: 123456\nJane Citizen' } }, { skipPatientCheck: true }), null);
 
   const allowSop = memoryDecision({
     tool_name: 'mcp__supermemory__add_memory',
@@ -223,7 +227,8 @@ check('Codex P1 #2: single-field and split nested clinical objects preserve key 
     tool_name: 'mcp__supermemory__add_memory',
     tool_input: { content: { umrn: 'A1234567' } },
   });
-  assert.equal(memSingleUmrn?.hard, true, 'memoryDecision must hard-deny nested single-field umrn');
+  // Josh, 11 Dec 2026: a bare UMRN on its own is allowed in memory (one shared rule: only a UMRN/MRN next to a name is refused).
+  assert.equal(memSingleUmrn, null, 'memoryDecision allows a bare nested umrn');
 });
 
 // Paperclip write tier (Josh, 10 Dec 2026): a bare UMRN/MRN is allowed; a UMRN/MRN near a likely patient name is not.
@@ -301,6 +306,25 @@ check('an explicit synthetic source path is scoped to local fixture checks', () 
   }
   const invalidSpec = { ...loadPatientSpec(), synthetic_fixture_path_regex: '[' };
   assert.equal(checkPatientData(text, { sourcePath: 'tests/fixture.json', spec: invalidSpec }).blocked, true);
+});
+
+check('redactObjectPatientData masks only the name and number (one shared rule, Josh 11 Dec 2026)', () => {
+  const a = redactObjectPatientData({ title: 'Review bloods for Jane Citizen, UMRN 1234567', body: 'check lithium level' });
+  assert.equal(a.changed, true);
+  assert.equal(a.blocked, false);
+  assert.equal(a.value.title, `Review bloods for ${PATIENT_MASK}, ${PATIENT_MASK}`);
+  assert.equal(a.value.body, 'check lithium level');
+  const b = redactObjectPatientData({ patient_name: 'Jane Citizen', umrn: '1234567' });
+  assert.deepEqual(b.value, { patient_name: PATIENT_MASK, umrn: PATIENT_MASK });
+  // A UMRN stored as a number is still read and masked.
+  const n = redactObjectPatientData({ name: 'Jane Citizen', mrn: 1234567 });
+  assert.deepEqual(n.value, { name: PATIENT_MASK, mrn: PATIENT_MASK });
+  assert.equal(redactObjectPatientData({ mrn: 1234567 }).changed, false);
+  const c = redactObjectPatientData({ title: 'UMRN 1234567 import' });
+  assert.equal(c.changed, false);
+  assert.deepEqual(c.value, { title: 'UMRN 1234567 import' });
+  const d = redactObjectPatientData({ text: 'MRN: 123456\nJane Citizen' });
+  assert.doesNotMatch(d.value.text, /123456|Citizen/);
 });
 
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));

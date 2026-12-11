@@ -27,28 +27,36 @@ test('ordinary plain-message mentions remain subject to exact-message approval',
   assert.match(decide(local, localDryRunInput, { refused: true }).message, /call is refused/);
 });
 
-test('Phase A4 patient filter hard-blocks external mail sends with patient identifiers', () => {
-  const phiSend = decide(hosted, { to: [allowedRecipient], store: 'personal', subject: 'Follow-up', body: 'Please review UMRN: A1234567.' });
+test('Patient filter hard-blocks external mail sends with a UMRN/MRN next to a patient name (one shared rule)', () => {
+  const phiSend = decide(hosted, { to: [allowedRecipient], store: 'personal', subject: 'Follow-up', body: 'Please review Jane Citizen UMRN: A1234567.' });
   assert.equal(phiSend.hard, true);
   assert.match(phiSend.message, /patient filter/i);
+  // Josh, 11 Dec 2026: a bare number on its own is no longer refused (the send still asks, as every send does).
+  const bare = decide(hosted, { to: [allowedRecipient], store: 'personal', subject: 'Follow-up', body: 'Please review UMRN: A1234567.' });
+  assert.notEqual(bare?.hard, true);
+  // Claude Code masks instead of refusing, so its hook skips this check and runs the masking step itself.
+  const skipped = mailDecision({ tool_name: hosted, tool_input: { to: [allowedRecipient], store: 'personal', body: 'Jane Citizen UMRN: A1234567' } }, { skipPatientCheck: true });
+  assert.notEqual(skipped?.hard, true);
 });
 
-test('AgentMail destinations and non-prose fields remain an unapprovable denial', () => {
-  for (const field of ['to', 'cc', 'bcc', 'from', 'sender', 'reply_to', 'store', 'headers']) {
-    const input = { to: [allowedRecipient], store: 'personal', body: 'Ordinary text', [field]: address };
-    assert.equal(decide(local, input).hard, true, field);
+test('AgentMail destinations are unblocked (ask for sends, allow for drafts) while R52 direct sends remain denied', () => {
+  for (const field of ['to', 'cc', 'bcc', 'from', 'sender', 'reply_to']) {
+    const hostedSend = decide(hosted, { to: [allowedRecipient], store: 'personal', body: 'Ordinary text', [field]: address });
+    assert.ok(hostedSend && hostedSend.hard !== true, `hosted ${field} asks instead of hard-blocking`);
+    const localDirect = decide(local, { to: [allowedRecipient], store: 'personal', body: 'Ordinary text', [field]: address });
+    assert.equal(localDirect.hard, true, `R52 direct local ${field} stays hard-blocked`);
+    const localDryRun = decide(local, { to: [allowedRecipient], store: 'personal', body: 'Ordinary text', [field]: address, dry_run: true });
+    assert.ok(localDryRun && localDryRun.hard !== true, `local dry_run ${field} asks instead of hard-blocking`);
   }
+  assert.equal(decide('mcp__outlook_local__outlook_draft', { to: address, store: 'personal', subject: 'Hi', body: 'Ordinary text' }), null);
 });
 
-test('unrecognised and ambiguous envelope shapes remain fail closed', () => {
-  const cases = [
-    ['mcp__outlook_local__outlook_send_draft', { draft_id: 'sample', body: address }],
-    [local, { subject: address, store: 'personal' }],
-    [local, { to: [{ name: 'sample' }], store: 'personal', body: address }],
-    [local, { to: [allowedRecipient], store: 'personal', body: { text: address } }],
-    [local, { to: [allowedRecipient], store: 'personal', subject: 'note\n' + address }],
-  ];
-  for (const [tool, input] of cases) assert.equal(decide(tool, input).hard, true);
+test('R52 outlook_send_draft SHA-256 and omitted-store rules remain enforced', () => {
+  assert.equal(decide('mcp__outlook_local__outlook_send_draft', { draft_id: 'sample', body: address }).hard, true);
+  assert.equal(decide(local, { subject: address, store: 'personal' }).hard, true);
+  const omitted = decide(local, { to: [allowedRecipient], subject: 'note\n' + address });
+  assert.equal(omitted.hard, true);
+  assert.match(omitted.message, /omits `store`/);
 });
 
 test('WA Health and default-store hard lines are unchanged', () => {

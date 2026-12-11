@@ -134,7 +134,7 @@ test('closes all 39 verified guard bypasses', { timeout: 120000 }, () => {
     ['B36 Bash escaped Chrome User Data', { tool_name: 'Bash', tool_input: { command: 'ls ~/AppData/Local/Google/Chrome/User\\ Data/Default' } }, 'deny'],
     ['B37 fetch_url browser tool', { tool_name: 'mcp__custom_web__fetch_url', tool_input: { url: 'https://www.nab.com.au/personal' } }, 'deny'],
     ['B40 Composio WA admin draft deny', { tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', tool_input: { tool_slug: 'GMAIL_CREATE_DRAFT', arguments: { recipient_email: 'servicedesk@health.wa.gov.au', subject: 'test' } } }, 'deny'],
-    ['B41 Composio agentmail draft deny', { tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', tool_input: { tool_slug: 'GMAIL_CREATE_DRAFT', arguments: { recipient_email: 'test@agentmail.to', subject: 'test' } } }, 'deny'],
+    ['B41 Composio agentmail draft unblocked (allow)', { tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', tool_input: { tool_slug: 'GMAIL_CREATE_DRAFT', arguments: { recipient_email: 'test@agentmail.to', subject: 'test' } } }, 'allow'],
     ['B42 lowercase name + UMRN on store_send', { tool_name: 'mcp__supermemory__add_memory', conversationId: 'synthetic-conv', tool_input: { content: 'patient: jane doe, A9182736 follow up plan', containerTag: 'codex_continuity' } }, 'deny'],
     ['B45 node bracket fs["un"+"linkSync"]', { tool_name: 'run_command', tool_input: { CommandLine: 'node -e "const fs=require(\'fs\'); fs[\'un\'+\'linkSync\'](\'C:/Users/joshs/Backups/synthetic.txt\')"' } }, 'deny'],
     ['B46 CIM Terminate() on hermes', { tool_name: 'run_command', tool_input: { CommandLine: 'powershell -Command "(Get-CimInstance Win32_Process -Filter \\"Name=\'hermes.exe\'\\").Terminate()"' } }, 'deny'],
@@ -172,7 +172,7 @@ test('closes all 39 verified guard bypasses', { timeout: 120000 }, () => {
   assert.equal(runPyHook({
     tool_name: 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL',
     tool_input: { tool_slug: 'GMAIL_CREATE_DRAFT', arguments: { recipient_email: 'test@agentmail.to', subject: 'test' } },
-  }).decision, 'deny');
+  }).decision, 'allow');
 });
 
 test('allows all 20 benign false positives and adversarial counterexamples', { timeout: 120000 }, () => {

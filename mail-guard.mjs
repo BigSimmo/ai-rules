@@ -5,7 +5,7 @@
 // Reading, searching and drafting pass. Agent-to-agent messages (Hermes, Telegram, Crosswalk agent
 // numbers) are exempt. Returns a list of reasons; empty means "not a send". The host decides ask or deny.
 import { decodeEncodedCommands, deobfuscateShell, extractIexBodies, foldSimpleStringConcat } from './protect-ward-flow.mjs';
-import { checkObjectPatientData, loadWaHealthRoutingSpec } from './patient-filter.mjs';
+import { checkObjectPatientData, loadWaHealthRoutingSpec, PATIENT_WRITE_TIER } from './patient-filter.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -31,14 +31,10 @@ const NAME_DELETE = /(batch_?delete|delete|purge|empty)_?(e?mails?|messages?|thr
 // A send that names a WA Health address anywhere (recipient, sender, copy, or Exchange DN) is refused outright: no approval can allow it.
 const WORK_DOMAIN = /@(?:[\w-]+\.)*health\.wa\.gov\.au\b/i;
 const EXCHANGE_DN = /\/o=/i;
-const AGENTMAIL_DOMAIN = /@agentmail\.to\b/i;
 const WA_ROUTING_SPEC = loadWaHealthRoutingSpec();
 const PROHIBITED_WA_ADMIN_RE = new RegExp(WA_ROUTING_SPEC.wa_health_prohibited_recipients_regex, 'i');
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 
-// These direct Outlook sends/drafts have explicit destination fields and plain message
-// subject/body fields. Other tools may encode envelope data in their payload.
-const STRUCTURED_OUTLOOK_SEND = /^(?:mcp__0d04791c-f10f-4bdc-ba76-dcf261f628cb__outlook_send_mail|mcp__outlook[-_]local__outlook_(?:send|draft|draft_update|update_draft))$/i;
 const OUTLOOK_LOCAL_DIRECT_SEND = /^mcp__outlook[-_]local__outlook_(?:send|reply|forward)$/i;
 const OUTLOOK_LOCAL_SEND_DRAFT = /^mcp__outlook[-_]local__outlook_send_draft$/i;
 const MAIL_DRAFT_TOOL = /^mcp__[^_]+__(?:outlook_(?:draft|draft_update|update_draft)|(?:create|update|new|save)_?draft)$/i;
@@ -225,14 +221,14 @@ export function mailMessage(reasons, refused) {
 }
 
 /** Decision for a raw hook payload: null, or { reasons, message }. Throws only on a bug (the caller fails closed). */
-export function mailDecision(payload, { refused = false, draftClassifier = classifyOutlookDraft } = {}) {
+export function mailDecision(payload, { refused = false, draftClassifier = classifyOutlookDraft, skipPatientCheck = false } = {}) {
   if (!payload || typeof payload !== 'object') return null;
   const toolName = String(payload.tool_name ?? payload.toolName ?? '');
   const input = payload.tool_input ?? payload.toolInput;
   const serialized = JSON.stringify(input ?? {});
   const reasons = mailReasons(toolName, input);
 
-  // Permanent hard-blocks on drafts too: @agentmail.to and WA Health IT/privacy/mail-management recipients.
+  // Permanent hard-blocks on drafts: WA Health IT/privacy/mail-management recipients. (@agentmail.to unblocked by Josh 10 Dec 2026)
   if (!reasons.length) {
     const isComposio = toolName.toLowerCase().includes('composio');
     const composioMutatingDraftArgs = isComposio
@@ -242,7 +238,6 @@ export function mailDecision(payload, { refused = false, draftClassifier = class
       || (MAILISH_SERVER.test(toolName) && /draft/i.test(toolName))
       || composioMutatingDraftArgs.length > 0;
     if (isDraftTool) {
-      const draftCheckTarget = composioMutatingDraftArgs.length > 0 ? composioMutatingDraftArgs : input;
       const draftSerialized = composioMutatingDraftArgs.length > 0 ? JSON.stringify(composioMutatingDraftArgs) : serialized;
       if (PROHIBITED_WA_ADMIN_RE.test(draftSerialized)) {
         return {
@@ -252,19 +247,10 @@ export function mailDecision(payload, { refused = false, draftClassifier = class
             'Mail guardrail: WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts. Tell Josh; do not retry.',
         };
       }
-      if (namesAgentmailDestination(toolName, draftCheckTarget, draftSerialized)) {
-        return {
-          reasons: ['draft names an agentmail.to address'],
-          hard: true,
-          message:
-            "Mail guardrail: this draft names an agentmail.to address. Josh's hard line (PERMISSIONS.md): nothing is ever drafted or sent to agentmail.to, so it is refused and cannot be approved. Tell Josh; do not retry.",
-        };
-      }
     }
     return null;
   }
 
-  const agentmailDestination = namesAgentmailDestination(toolName, input, serialized);
   const isOutlookLocal = /^mcp__outlook[-_]local__/i.test(toolName);
   const isOutlookLocalSend = /^mcp__outlook[-_]local__outlook_send$/i.test(toolName);
   const isNonDelete = reasons.some(r => !/permanently deletes mail/.test(r));
@@ -283,10 +269,10 @@ export function mailDecision(payload, { refused = false, draftClassifier = class
 
   // A send that names a WA Health address anywhere (recipient, sender, copy, or Exchange DN on outlook_local)
   // — or omits `store` on outlook_local outlook_send (which defaults to WA Health DEFAULT_STORE) —
-  // or targets @agentmail.to is refused outright: no approval can allow it (pre-S3).
+  // is refused outright: no approval can allow it (pre-S3).
   if (
     isNonDelete &&
-    (WORK_DOMAIN.test(serialized) || (isOutlookLocal && EXCHANGE_DN.test(serialized)) || omittedStoreOnSend || agentmailDestination)
+    (WORK_DOMAIN.test(serialized) || (isOutlookLocal && EXCHANGE_DN.test(serialized)) || omittedStoreOnSend)
   )
     return {
       reasons,
@@ -294,11 +280,8 @@ export function mailDecision(payload, { refused = false, draftClassifier = class
       message: omittedStoreOnSend
         ? 'Mail guardrail: this ' + reasons[0] + ' omits `store`, which defaults to Josh\'s WA Health mailbox. ' +
           "Josh's hard line: nothing is ever sent to WA Health or from his WA Health mailbox, so it is refused and cannot be approved. Specify an explicit non-WA `store` or tell Josh; do not retry."
-        : agentmailDestination && !WORK_DOMAIN.test(serialized) && !(isOutlookLocal && EXCHANGE_DN.test(serialized))
-          ? 'Mail guardrail: this ' + reasons[0] + ' names an agentmail.to address. ' +
-            "Josh's hard line (PERMISSIONS.md): nothing is ever sent to agentmail.to, so it is refused and cannot be approved. Tell Josh; do not retry."
-          : 'Mail guardrail: this ' + reasons[0] + ' and names a WA Health address. ' +
-            "Josh's hard line: nothing is ever sent to WA Health or from his WA Health mailbox, so it is refused and cannot be approved. Tell Josh; do not retry.",
+        : 'Mail guardrail: this ' + reasons[0] + ' and names a WA Health address. ' +
+          "Josh's hard line: nothing is ever sent to WA Health or from his WA Health mailbox, so it is refused and cannot be approved. Tell Josh; do not retry.",
     };
 
   // R52 send-after-draft guard on outlook_local.
@@ -330,17 +313,18 @@ export function mailDecision(payload, { refused = false, draftClassifier = class
     };
   }
 
-  // Phase A4 store_send patient filter on non-Outlook external mail sends.
-  if (isNonDelete && !isOutlookLocal) {
-    const phi = checkObjectPatientData(input, { tier: 'store_send' });
+  // Patient filter on non-Outlook external mail sends: the one shared rule (Josh, 11 Dec 2026), a UMRN/MRN near a
+  // likely patient name. Claude Code's hook masks instead (skipPatientCheck) and runs the masking step itself.
+  if (isNonDelete && !isOutlookLocal && !skipPatientCheck) {
+    const phi = checkObjectPatientData(input, { tier: PATIENT_WRITE_TIER });
     if (phi.blocked) {
       return {
         reasons: [...reasons, ...phi.reasons],
         hard: true,
         message:
-          'Mail guardrail (patient filter): blocked external mail send containing patient-identifying data (' +
+          'Mail guardrail (patient filter): a UMRN/MRN number is next to a likely patient name (' +
           phi.reasons.join(', ') +
-          ').',
+          '). Replace the name and number with "[patient details removed]" and send again; a bare number or a name on its own is fine.',
       };
     }
   }

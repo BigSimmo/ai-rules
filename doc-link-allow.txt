@@ -34,3 +34,11 @@ README-history.md::C:/Users/joshs/.commandcode/AGENTS.md
 # 2026-12-09 cron audit: valid cross-repo references
 josh-shared-core.md::docs/OVERDUE_GUIDELINES_LEDGER.md
 AGENTS.md::ai-rules/public/shared-working-rules.md
+# Josh's own skills: references to files kept in other repos or by other tools.
+SKILL.md::scripts/run-vitest.mjs
+SKILL.md::references/batch-export-runner.md
+SKILL.md::memory/pilot-retrieval.md
+RENAMES.md::josh-ops/ward-flow-dev-loop/SKILL.md
+# Overdue-guidelines ledger lives in the clinical OCR repo; rule files cite it (not edited here).
+working-rules.md::docs/OVERDUE_GUIDELINES_LEDGER.md
+global-rules.md::docs/OVERDUE_GUIDELINES_LEDGER.md

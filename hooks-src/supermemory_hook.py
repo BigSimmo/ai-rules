@@ -52,6 +52,10 @@ def _load_patient_filter_module():
 _PATIENT_FILTER = _load_patient_filter_module()
 check_patient_data = _PATIENT_FILTER.check_patient_data
 check_object_patient_data = _PATIENT_FILTER.check_object_patient_data
+# Josh, 11 Dec 2026: one patient rule for every write and memory save (a UMRN/MRN number near a likely patient name).
+# This hook can only allow or deny, so it refuses and tells the agent to mask the details; Claude Code masks them itself.
+PATIENT_WRITE_TIER = getattr(_PATIENT_FILTER, 'PATIENT_WRITE_TIER', 'paperclip_write')
+_PATIENT_RETRY = ' Replace the name and number with "[patient details removed]" and send it again; a bare number or a name on its own is fine.'
 _WA_ROUTING_SPEC = _PATIENT_FILTER.load_wa_health_routing_spec()
 _PROHIBITED_WA_ADMIN_RE = re.compile(_WA_ROUTING_SPEC['wa_health_prohibited_recipients_regex'], re.IGNORECASE)
 _AGENTMAIL_DOMAIN_RE = re.compile(r'@agentmail\.to\b', re.IGNORECASE)
@@ -582,13 +586,13 @@ def _has_unquoted_private_tag(text: str) -> bool:
     return bool(re.search(r'<\/?private\b', _strip_quoted_examples(_strip_wrappers(text)), re.I))
 
 
-# Josh 10 Dec 2026 (option A): memories are blocked only when a UMRN/MRN identifier AND a name appear together
-# (the 'read' tier = umrn_and_name_only). Other store_send paths (mail, GitHub, Notion, ...) are unchanged.
+# Josh 10-11 Dec 2026 (option A): memories are blocked only when a UMRN/MRN identifier AND a likely name appear together
+# (PATIENT_WRITE_TIER, the same rule as Paperclip and every other write).
 def _is_phi_or_optout(text: str) -> bool:
     if not isinstance(text, str) or not text:
         return False
     return (
-        bool(check_patient_data(text, tier='read')['blocked'])
+        bool(check_patient_data(text, tier=PATIENT_WRITE_TIER)['blocked'])
         or bool(_TRACEBACK_RE.search(text))
         or _has_direct_optout(text)
         or _has_session_private_directive(text)
@@ -1654,7 +1658,7 @@ def _handle_stop_grok(payload: dict) -> dict:
             if _is_phi_or_optout(visible):
                 if (
                     role == 'user' and excluded_user_turn
-                    and not check_patient_data(visible, tier='store_send')['blocked']
+                    and not check_patient_data(visible, tier=PATIENT_WRITE_TIER)['blocked']
                     and not _TRACEBACK_RE.search(visible)
                     and not _has_session_private_directive(visible)
                 ):
@@ -2003,7 +2007,10 @@ _COLAB_PUBLIC_WA_SOP_URL_RE = re.compile(
 
 
 def _colab_privacy_deny(inner_args: dict) -> str | None:
-    """Enforce Phase A4 store_send patient filter + WA Health/secret/path boundaries across Colab MCP arguments."""
+    """Enforce Phase A4 store_send patient filter + WA Health/secret/path boundaries across Colab MCP arguments.
+
+    Colab keeps the stricter store_send tier on purpose: it is a separate hard boundary (no patient data to Google
+    Colab at all), not the shared write rule."""
     phi = check_object_patient_data(inner_args, tier='store_send')
     if phi['blocked']:
         return (
@@ -2850,9 +2857,19 @@ def _composio_slug_names(inner_args: dict) -> list:
 
 
 _PAPERCLIP_SENSITIVE_TARGET_RE = re.compile(
-    r'^(?:paperclipapprovaldecision|paperclip_approval_decision)$',
+    r'(?:^|[_-])(?:paperclip[_-]?)?(?:approval[_-]?decision|update[_-]?agent[_-]?instructions)$|^paperclipapprovaldecision$',
     re.I,
 )
+
+
+def _paperclip_route(value) -> str:
+    s = str(value).strip()
+    for _ in range(3):
+        d = urllib.parse.unquote(s)
+        if d == s:
+            break
+        s = d
+    return re.sub(r'#.*$', '', s, flags=re.S).strip()
 _PAPERCLIP_SENSITIVE_PATH_RE = re.compile(
     r'(?:^|/)(?:board-api-keys|(?:api[-_]?)?(?:keys?|secrets?|tokens?)|board-claim|invites?|'
     r'setup-secret|setup-token-login-sessions|trust-rules|user-secrets|rotate-secret)(?:/|\?|$)|'
@@ -2865,12 +2882,12 @@ _PAPERCLIP_SENSITIVE_PATH_RE = re.compile(
 
 
 def _is_sensitive_paperclip_action(target: str, inner_args: dict) -> bool:
-    if _PAPERCLIP_SENSITIVE_TARGET_RE.match(target):
+    if _PAPERCLIP_SENSITIVE_TARGET_RE.search(target):
         return True
     # Check every route-bearing field: an empty or harmless `path` must not hide a sensitive `url`.
     return any(
-        v is not None and _PAPERCLIP_SENSITIVE_PATH_RE.search(str(v))
-        for v in (inner_args.get('path'), inner_args.get('url'))
+        v is not None and _PAPERCLIP_SENSITIVE_PATH_RE.search(_paperclip_route(v))
+        for v in (inner_args.get('path'), inner_args.get('url'), inner_args.get('endpoint'), inner_args.get('route'), inner_args.get('uri'))
     )
 
 
@@ -2949,10 +2966,15 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             }
 
     if server == 'composio' and target in _COMPOSIO_PROXY_TOOLS:
+        composio_items = [
+            item
+            for item in ([inner_args] + (inner_args.get('tools') if isinstance(inner_args.get('tools'), list) else []))
+            if isinstance(item, dict) and isinstance(item.get('tool_slug'), str)
+        ]
         draft_calls = [
             json.dumps(item.get('arguments') or {}, ensure_ascii=False, default=str)
-            for item in ([inner_args] + (inner_args.get('tools') if isinstance(inner_args.get('tools'), list) else []))
-            if isinstance(item, dict) and isinstance(item.get('tool_slug'), str) and _COMPOSIO_MUTATE_DRAFT_RE.search(item['tool_slug'])
+            for item in composio_items
+            if _COMPOSIO_MUTATE_DRAFT_RE.search(item['tool_slug'])
         ]
         if draft_calls:
             draft_blob = '\n'.join(draft_calls)
@@ -2961,11 +2983,15 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                     'decision': 'deny',
                     'reason': 'WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts.',
                 }
-            if _AGENTMAIL_DOMAIN_RE.search(draft_blob):
+            # Merged-PR audit item 3: drafts are patient-checked before they are allowed.
+            phi = check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)
+            if phi['blocked']:
                 return {
                     'decision': 'deny',
-                    'reason': 'Hard line (PERMISSIONS.md): nothing is ever drafted or sent to agentmail.to.',
+                    'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) in a mail draft." + _PATIENT_RETRY,
                 }
+            if len(draft_calls) == len(composio_items) and not _composio_send_intent(target, inner_args, args_json):
+                return {'decision': 'allow'}
         if _composio_send_intent(target, inner_args, args_json) and _WA_DOMAIN_RE.search(args_json):
             return {
                 'decision': 'deny',
@@ -2976,7 +3002,13 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             return {'decision': 'allow'}
         return {'decision': 'ask'}
 
-    if server == 'paperclip':
+    # Recognise Paperclip anywhere in the tool name (remote-devices__paperclip__..., claude_ai_Paperclip, a UUID connector's
+    # paperclip_* tools), not only a server named exactly "paperclip" (merged-PR audit, 10 Dec 2026).
+    # Matched as a whole name part (server "paperclip" or "..._paperclip", or a tool starting "paperclip"), so an unrelated
+    # server such as "paperclip-adapter" with "delete_project" is not treated as the ledger (cubic review, PR 283).
+    if re.match(r'^(?:.*[-_])?paperclip$', server or '', re.I) or re.match(r'^paperclip', target or '', re.I):
+        full_target = target
+        target = re.sub(r'^(?:paperclip(?:__|[-_]))+', '', target)
         # Josh, 10 Dec 2026 (acting chat): Paperclip is the agent task ledger. Writes need no confirmation (so an
         # unattended run is never refused), WA Health and work-mail content is allowed, and the only content gate is
         # the paperclip_write patient filter (a UMRN/MRN number together with a likely patient name). Keyed on the server, not on one tool name.
@@ -2986,15 +3018,18 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         )
         if not is_paperclip_read:
             # Josh, 10 Dec 2026: a bare UMRN/MRN number is allowed; a number with a likely patient name is refused.
-            phi = check_object_patient_data(inner_args, tier='paperclip_write')
+            phi = check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)
             if phi['blocked']:
                 return {
                     'decision': 'deny',
-                    'reason': f"Patient filter (Paperclip write): blocked a UMRN/MRN together with a patient name ({', '.join(phi['reasons'])}).",
+                    'reason': f"Patient filter (Paperclip write): a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])})." + _PATIENT_RETRY,
                 }
             # Keys, secrets, tokens, permissions, invites and board approvals stay vital: they still need Josh.
-            if _is_sensitive_paperclip_action(target, inner_args):
+            if _is_sensitive_paperclip_action(full_target, inner_args) or _is_sensitive_paperclip_action(target, inner_args):
                 return {'decision': 'ask'}
+        elif inner_args.get('method') is not None and str(inner_args.get('method')).strip().upper() == 'GET' and _is_sensitive_paperclip_action(target, inner_args):
+            # A GET of a key, secret, token or invite route can reveal a secret: it needs Josh too. Ordinary GETs are not asked.
+            return {'decision': 'ask'}
         return {'decision': 'allow'}
 
     if server in ('cloudflare', 'cloudflare_cloudflare') and target == 'execute':
@@ -3006,11 +3041,11 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
     if server in ('edge-hub', 'edge_hub'):
         if target in _EDGE_HUB_READ_ONLY_TOOLS:
             return {'decision': 'allow'}
-        phi = check_object_patient_data(inner_args, tier='store_send')
+        phi = check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)
         if phi['blocked']:
             return {
                 'decision': 'deny',
-                'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on edge-hub write.",
+                'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on edge-hub write." + _PATIENT_RETRY,
             }
         return {'decision': 'ask'}
 
@@ -3033,11 +3068,11 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             or (target == 'mail' and str(inner_args.get('action') or '').strip().lower() in ('list', 'read', 'get', 'search', 'inbox', 'status'))
         )
         if not is_crosswalk_read:
-            phi = check_object_patient_data(inner_args, tier='store_send')
+            phi = check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)
             if phi['blocked']:
                 return {
                     'decision': 'deny',
-                    'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on crosswalk write.",
+                    'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on crosswalk write." + _PATIENT_RETRY,
                 }
         if target == 'mail' and str(inner_args.get('action') or '').strip().lower() in ('send', 'reply', 'forward'):
             if _PROHIBITED_WA_ADMIN_RE.search(args_json):
@@ -3049,11 +3084,6 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                 return {
                     'decision': 'deny',
                     'reason': "WA Health hard line: nothing is ever sent to WA Health or from Josh's WA Health mailbox.",
-                }
-            if _AGENTMAIL_DOMAIN_RE.search(args_json):
-                return {
-                    'decision': 'deny',
-                    'reason': 'Hard line (PERMISSIONS.md): nothing is ever sent to agentmail.to.',
                 }
             raw_to = inner_args.get('to')
             listed = [r for r in (raw_to if isinstance(raw_to, list) else [raw_to]) if r is not None]
@@ -3072,21 +3102,11 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                     'decision': 'deny',
                     'reason': 'WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts.',
                 }
-            if _AGENTMAIL_DOMAIN_RE.search(args_json):
-                return {
-                    'decision': 'deny',
-                    'reason': 'Hard line (PERMISSIONS.md): nothing is ever drafted or sent to agentmail.to.',
-                }
         if _MAIL_NAME_SEND_RE.search(target):
             if _PROHIBITED_WA_ADMIN_RE.search(args_json):
                 return {
                     'decision': 'deny',
                     'reason': 'WA Health IT, privacy, governance, and mail management recipients are permanently prohibited on both sends and drafts.',
-                }
-            if _AGENTMAIL_DOMAIN_RE.search(args_json):
-                return {
-                    'decision': 'deny',
-                    'reason': 'Hard line (PERMISSIONS.md): nothing is ever sent to agentmail.to.',
                 }
             omitted_outlook_store = (
                 is_outlook_local
@@ -3118,11 +3138,11 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                     'reason': 'R52: direct send is disabled; create a draft with outlook_draft, preview it, and use outlook_send_draft with its SHA-256 fingerprint after Josh confirms.',
                 }
             if not is_outlook_local:
-                phi = check_object_patient_data(inner_args, tier='store_send')
+                phi = check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)
                 if phi['blocked']:
                     return {
                         'decision': 'deny',
-                        'reason': f"Patient filter (store_send): blocked external mail send containing patient-identifying data ({', '.join(phi['reasons'])}).",
+                        'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) in an external mail send." + _PATIENT_RETRY,
                     }
             return {'decision': 'ask'}
         if _MAIL_NAME_DELETE_RE.search(target) and not re.search(r'draft|label|event|calendar|untrash', target, re.I):
@@ -3138,11 +3158,11 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
     if server == 'github-mcp-server':
         is_github_read = _READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target)
         if not is_github_read:
-            phi = check_object_patient_data(inner_args, tier='store_send')
+            phi = check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)
             if phi['blocked']:
                 return {
                     'decision': 'deny',
-                    'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on GitHub write.",
+                    'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on GitHub write." + _PATIENT_RETRY,
                 }
         # Josh, 10 Dec 2026: creating a PRIVATE repository and forking no longer ask (merge, delete and writes to main still do).
         # A repository that is not explicitly private is new public exposure, which still needs Josh's confirmation.
@@ -3173,11 +3193,11 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             or (_READ_ONLY_TARGET_RE.match(target) and not _UNSAFE_TARGET_RE.search(target))
         )
         if not is_notion_read:
-            phi = check_object_patient_data(inner_args, tier='store_send')
+            phi = check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)
             if phi['blocked']:
                 return {
                     'decision': 'deny',
-                    'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on Notion write.",
+                    'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on Notion write." + _PATIENT_RETRY,
                 }
         # Josh, 10 Dec 2026: notion-delete-pages only moves pages to trash (restorable), so it no longer asks.
         # Database deletion and calendar cancellations still ask.
@@ -3188,11 +3208,11 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
 
     if server == 'hermes' and target == 'messages_send':
         # The store/send patient filter runs before both the own-agent allow and the headless allow (mirrors denyIfStoreSendPhi in the adapter).
-        phi = check_object_patient_data(inner_args, tier='store_send')
+        phi = check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)
         if phi['blocked']:
             return {
                 'decision': 'deny',
-                'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on Hermes message send.",
+                'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on Hermes message send." + _PATIENT_RETRY,
             }
         # Josh, 10 Dec 2026: mirrors hermesRecipientsAreOwnAgents in shared-guard-adapter.mjs (HERMES_OWN_AGENT_IDS).
         if _hermes_recipients_are_own_agents(inner_args):
@@ -3204,11 +3224,11 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         or target.startswith(('create_', 'update_', 'add_'))
     ):
         # Josh, 10 Dec 2026: Figma writes are allowed once the patient filter passes.
-        phi = check_object_patient_data(inner_args, tier='store_send')
+        phi = check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)
         if phi['blocked']:
             return {
                 'decision': 'deny',
-                'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on Figma write.",
+                'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on Figma write." + _PATIENT_RETRY,
             }
         return {'decision': 'allow'}
 
@@ -3227,11 +3247,11 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         return {'decision': 'allow'}
     # Josh, 10 Dec 2026: unrecognised tool servers no longer ask on every write. Destructive or costly verbs still ask,
     # and the patient filter still denies (kept so removing the prompt cannot let patient-identifying data out).
-    phi = check_object_patient_data(inner_args, tier='store_send')
+    phi = check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)
     if phi['blocked']:
         return {
             'decision': 'deny',
-            'reason': f"Patient filter (store_send): blocked patient-identifying data ({', '.join(phi['reasons'])}) on MCP write.",
+            'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on MCP write." + _PATIENT_RETRY,
         }
     if _DESTRUCTIVE_COSTLY_TARGET_RE.search(target):
         return {'decision': 'ask'}
@@ -3307,7 +3327,7 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
     combined_text = '\n'.join(texts) if texts else json.dumps(inner_args, ensure_ascii=False)
     raw = json.dumps(inner_args, ensure_ascii=False)
     hard_blocked = (
-        check_object_patient_data(inner_args, tier='read')['blocked']
+        check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)['blocked']
         or any(bool(re.search(r'<\/?private\b', t, re.I)) or redact_secrets(t) != t for t in texts)
         or bool(re.search(r'<\/?private\b', raw, re.I))
         or redact_secrets(raw) != raw

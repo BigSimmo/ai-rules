@@ -1,0 +1,47 @@
+{
+  "_comment": "NOT INSTALLED. Sample only. ESTOP reaches a host only if shared-guard-adapter.mjs runs on EVERY tool call there, because the adapter checks ESTOP before anything else. Keep the matcher at .* (never a tool-name list) for each host below. Antigravity and Grok matchers are regular expressions on the tool name; for OpenClaw register the command on its before-tool-call / exec-approval hook with no tool filter, using the entry for where it runs (openclaw_local on the Windows PC node, openclaw_hosted on the Hostinger box, which needs its own ai-rules checkout at that path). Verify with: node scripts/hooks-estop-coverage.mjs",
+  "antigravity": {
+    "_file": "C:/Users/joshs/.gemini/config/hooks.json",
+    "shared-guard": {
+      "PreToolUse": [
+        {
+          "matcher": ".*",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "\"C:/Program Files/nodejs/node.exe\" \"C:/Users/joshs/ai-rules/shared-guard-adapter.mjs\" antigravity",
+              "timeout": 15
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "grok": {
+    "_file": "C:/Users/joshs/.grok/hooks/supermemory.json",
+    "hooks": {
+      "PreToolUse": [
+        {
+          "matcher": ".*",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "\"C:/Program Files/nodejs/node.exe\" \"C:/Users/joshs/ai-rules/shared-guard-adapter.mjs\" grok",
+              "timeout": 15
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "openclaw_local": {
+    "_file": "OpenClaw before-tool hook on the local Windows node; not a JSON file in this repo",
+    "matcher": ".*",
+    "command": "\"C:/Program Files/nodejs/node.exe\" \"C:/Users/joshs/ai-rules/shared-guard-adapter.mjs\" openclaw"
+  },
+  "openclaw_hosted": {
+    "_file": "OpenClaw before-tool hook on the hosted box (/data/.openclaw); not a JSON file in this repo. Clone ai-rules to /data/ai-rules first.",
+    "matcher": ".*",
+    "command": "node /data/ai-rules/shared-guard-adapter.mjs openclaw"
+  }
+}

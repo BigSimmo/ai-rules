@@ -926,6 +926,27 @@ test('Codex P1 (PR #226): conflicting top-level metadata vs toolInput fails clos
   }
 });
 
+test('HMAC signing key and inline node/python env reads count as secret prints', () => {
+  for (const cmd of [
+    "echo $HERMES_APPROVAL_HMAC_KEY",
+    "printenv HERMES_APPROVAL_HMAC_KEY",
+    "node -e \"console.log(process.env.HERMES_APPROVAL_HMAC_KEY)\"",
+    "node -e \"console.log(process.env['HERMES_APPROVAL_HMAC_KEY'])\"",
+    "python3 -c \"import os;print(os.environ['HERMES_APPROVAL_HMAC_KEY'])\"",
+    "python3 -c \"import os;print(os.environ.get('HERMES_APPROVAL_HMAC_KEY'))\"",
+    "python3 -c \"import os;print(os.getenv('HERMES_APPROVAL_HMAC_KEY'))\"",
+    "pwsh -c \"$env:HERMES_APPROVAL_HMAC_KEY\"",
+    "Write-Output $env:HERMES_APPROVAL_HMAC_KEY",
+    "node -e \"console.log(process.env.MY_SERVICE_TOKEN)\"",
+    "python3 -c \"import os;print(os.getenv('FOO_SECRET'))\""
+  ]) {
+    assert.equal(isSecretPrintCommand(cmd), true, cmd);
+  }
+  for (const cmd of ['echo $SHMACK', 'echo $CACHE_KEY', 'node -e "console.log(process.env.HOME)"']) {
+    assert.equal(isSecretPrintCommand(cmd), false, cmd);
+  }
+});
+
 test('secret-print inspection still sees quoted search paths', () => {
   // The words here are documentation paths; nothing is executed.
   for (const cmd of [

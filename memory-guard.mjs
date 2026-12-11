@@ -1,5 +1,5 @@
 // Memory-delete guard (lane B, 22 Nov 2026; Josh's decision 26) + Phase A4 store_send patient filter on memory writes.
-import { checkObjectPatientData } from './patient-filter.mjs';
+import { checkObjectPatientData, PATIENT_WRITE_TIER } from './patient-filter.mjs';
 
 const MEMORY_SERVER = /supermemory|memory|mem0|(^|[-_])zep([-_]|$)|letta|cad11b2d/i; // zep as a word, not zeplin
 const DELETE_NAME = /(forget|delete|remove|purge|wipe|clear|erase)[-_]?(memor(y|ies)|documents?|spaces?|all|entities|observations|relations)?$|^(memor(y|ies)|documents?)[-_]?(delete|remove|forget|purge)$/i;
@@ -58,13 +58,13 @@ function isMemoryWriteCall(toolName, toolInput) {
   return values.some(v => /^(save|add|store|upsert|update|create|write|append|insert|put|remember)([-_]|$)|^(save|add|store|upsert|update|create|write|remember)[A-Z]/i.test(v));
 }
 
-/** Hard-deny memory writes that contain store_send-tier patient-identifying data. */
+/** Hard-deny memory writes with a UMRN/MRN near a likely patient name (the one shared rule, Josh 11 Dec 2026). */
 export function memoryWritePhiDecision(payload) {
   if (!payload || typeof payload !== 'object') return null;
   const toolName = String(payload.tool_name ?? payload.toolName ?? '');
   const toolInput = payload.tool_input ?? payload.toolInput;
   if (!isMemoryWriteCall(toolName, toolInput)) return null;
-  const phi = checkObjectPatientData(toolInput, { tier: 'store_send' });
+  const phi = checkObjectPatientData(toolInput, { tier: PATIENT_WRITE_TIER });
   if (!phi.blocked) return null;
   return {
     hard: true,
@@ -76,9 +76,10 @@ export function memoryWritePhiDecision(payload) {
   };
 }
 
-export function memoryDecision(payload, { refused = false } = {}) {
+export function memoryDecision(payload, { refused = false, skipPatientCheck = false } = {}) {
   if (!payload || typeof payload !== 'object') return null;
-  const phiDeny = memoryWritePhiDecision(payload);
+  // Claude Code's hook masks patient details itself (skipPatientCheck); hosts that cannot rewrite a call refuse here.
+  const phiDeny = skipPatientCheck ? null : memoryWritePhiDecision(payload);
   if (phiDeny) return phiDeny;
   const reasons = memoryReasons(payload.tool_name ?? payload.toolName ?? '', payload.tool_input ?? payload.toolInput);
   if (!reasons.length) return null;

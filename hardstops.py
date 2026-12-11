@@ -179,7 +179,7 @@ _BARE_ENV_DUMP_RE = re.compile(r"^\s*(?:command\s+|sudo\s+)?env(?:\s+(?:--null|-
 _SECRET_VAR_TOKEN_RE = re.compile(r"(?:\$(?:env:|\{(?:env:)?)?|%)([A-Za-z0-9_]+)%?\b", re.I)
 _PS_ENV_ITEM_RE = re.compile(r"\b(?:Get-Item|gi|Get-Content|gc|cat|Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:[\\\/]?([A-Za-z0-9_]+)\b", re.I)
 _DOTNET_ENV_GET_RE = re.compile(r"\[(?:System\.)?Environment\]::GetEnvironmentVariable\s*\(\s*['\"]([A-Za-z0-9_]+)['\"]", re.I)
-_SECRET_WORD_RE = re.compile(r"(?:^|_)(?:(?:API|AUTH|SECRET|PRIVATE|ACCESS|BOT|SIGNING|JWT|BEARER|SESSION|CLIENT|ADMIN|ROOT|MASTER|OAUTH|REFRESH|ENCRYPTION)_?KEY|APIKEY|TOKEN|SECRET|PASSWORD|PASSWD)(?:_|\d|$)", re.I)
+_SECRET_WORD_RE = re.compile(r"(?:^|_)(?:(?:API|AUTH|SECRET|PRIVATE|ACCESS|BOT|SIGNING|JWT|BEARER|SESSION|CLIENT|ADMIN|ROOT|MASTER|OAUTH|REFRESH|ENCRYPTION)_?KEY|HMAC(?:_?KEY)?|APIKEY|TOKEN|SECRET|PASSWORD|PASSWD)(?:_|\d|$)", re.I)
 _NON_SECRET_VAR_RE = re.compile(r"^(?:.*_)?(?:PUBLIC_KEY|CACHE_KEY|SORT_KEY|PRIMARY_KEY|FOREIGN_KEY|PARTITION_KEY|HASH_KEY|MAX_TOKENS|TOKEN_COUNT|KEYBOARD(?:_|$)|KEYMAP|KEYCODE|MONKEY|DONKEY|KEYRING|KEYCHAIN)|_(?:NAME|LEN|LENGTH|COUNT|SIZE|ENABLED|MODE|TYPE|LABEL|HINT)$", re.I)
 _SECRET_OUTPUT_VERB_RE = re.compile(
     r"(?:^|[\s;|&(])(?:echo|printf|Write-Output|Write-Host|Write-Information|Write-Warning|Write-Error"

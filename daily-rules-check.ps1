@@ -223,6 +223,35 @@ try {
     $housekeeping += "documentation links: $($bad.Count) dead or OneDrive reference(s); first: $($bad | Select-Object -First 1)"
   }
 } catch { $critical += 'documentation link checker could not run' }
+# MCP configuration drift (read-only, names only; L1.1): housekeeping, never urgent. Account connectors are labelled, not missing.
+try {
+  $mcpOut = @(& python "$dir/mcp/check-mcp-drift.py" 2>&1)
+  if ($LASTEXITCODE -ne 0) {
+    $driftLines = @($mcpOut | Where-Object { $_ -match ':\s+(DRIFT|ERROR|MISSING)\b' })
+    $housekeeping += "MCP config drift: $($driftLines.Count) client(s); first: $((@($driftLines) | Select-Object -First 1))"
+  }
+} catch { $housekeeping += 'MCP drift check could not run' }
+# Armed auto-merge PRs across the estate repos (read-only, uses gh, about 11 remote queries): housekeeping only.
+# Opt-in (set RULES_CHECK_ARMED_PRS=1) with one overall 60-second timeout, so a GitHub outage cannot stall the daily check.
+if ($env:RULES_CHECK_ARMED_PRS -eq '1') {
+  try {
+    $armedJob = Start-Job -ScriptBlock { param($d) & python "$d/scripts/audit-armed-prs.py" --digest 2>&1 } -ArgumentList $dir
+    if (Wait-Job $armedJob -Timeout 60) {
+      $armedOut = @(Receive-Job $armedJob)
+      # The audit exits 1 for any per-repo error but still prints the header, so read the header whatever the exit code.
+      $armedHeader = @($armedOut | Where-Object { "$_" -match '^armed PRs:' } | Select-Object -First 1)
+      if ($armedHeader.Count -eq 0) {
+        $housekeeping += "armed-PR audit produced no result: $((@($armedOut) | Select-Object -First 1))"
+      } elseif ("$($armedHeader[0])" -match '^armed PRs:\s*([1-9]\d*)') {
+        $housekeeping += "armed auto-merge PRs: $($Matches[1]); run scripts/audit-armed-prs.py --digest for the list"
+      }
+    } else {
+      Stop-Job $armedJob
+      $housekeeping += 'armed-PR audit timed out after 60 seconds'
+    }
+    Remove-Job $armedJob -Force -ErrorAction SilentlyContinue
+  } catch { $housekeeping += 'armed-PR audit could not run' }
+}
 # Overdue review-by dates (lane H review digest): housekeeping only, never urgent alert.
 $reviewDigest = 'C:\Users\joshs\Backups\claude-work\agent-estate\docs\review-digest.md'
 if ($env:RULES_CHECK_REVIEW_DIGEST) { $reviewDigest = $env:RULES_CHECK_REVIEW_DIGEST }  # tests only

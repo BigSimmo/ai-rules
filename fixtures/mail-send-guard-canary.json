@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "description": "100% synthetic canary fixtures for R52 send-after-draft mail guard, prohibited WA Health admin recipients, @agentmail.to hard-blocks, and store_send external mail PHI blocking.",
+  "description": "100% synthetic canary fixtures for R52 send-after-draft mail guard, prohibited WA Health admin recipients, @agentmail.to unblocking (Josh 10 Dec 2026), and store_send external mail PHI blocking.",
   "must_block": [
     {
       "id": "send_block_agentmail_send",
@@ -8,17 +8,6 @@
       "tool_input": {
         "to": "bot@agentmail.to",
         "subject": "Test",
-        "body": "Hello",
-        "store": "josh@stoicable.com"
-      },
-      "expect_hard_deny": true
-    },
-    {
-      "id": "send_block_agentmail_draft",
-      "tool_name": "mcp__outlook-local__outlook_draft",
-      "tool_input": {
-        "to": "bot@agentmail.to",
-        "subject": "Draft",
         "body": "Hello",
         "store": "josh@stoicable.com"
       },
@@ -169,6 +158,29 @@
         "body": "Status check"
       },
       "expect_decision": "allow"
+    },
+    {
+      "id": "send_allow_agentmail_draft",
+      "tool_name": "mcp__outlook-local__outlook_draft",
+      "tool_input": {
+        "to": "bot@agentmail.to",
+        "subject": "Draft",
+        "body": "Hello",
+        "store": "josh@stoicable.com"
+      },
+      "expect_decision": "allow"
+    },
+    {
+      "id": "send_allow_agentmail_send_dry_run_true",
+      "tool_name": "mcp__outlook-local__outlook_send",
+      "tool_input": {
+        "to": "bot@agentmail.to",
+        "subject": "Dry run",
+        "body": "Hello",
+        "store": "josh@stoicable.com",
+        "dry_run": true
+      },
+      "expect_decision": "ask_or_confirmed_allow"
     }
   ]
 }

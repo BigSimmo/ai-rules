@@ -425,7 +425,7 @@
         "~/.claude/settings.json"
       ],
       "write_method": "audit-only",
-      "live_audit_date": "2026-12-09",
+      "live_audit_date": "2026-12-11",
       "live_mcp_servers": {
         "enabled": [
           "agentvault",
@@ -511,15 +511,26 @@
         "clinical-rag": "present-enabled",
         "outlook-local": "present-enabled",
         "paperclip": "present-enabled",
-        "chrome-devtools-mcp": "absent (live roster)",
-        "colab-mcp": "absent (live roster)"
+        "chrome-devtools-mcp": "external (account/plugin-provided; not in local mcpServers)",
+        "colab-mcp": "external (account/plugin-provided; not in local mcpServers)"
       },
       "b_table_resolved": {
-        "b1_client_surface": "17 live MCP servers (cloudflare and railway added; supermemory-docs pruned) + 4 enabled plugins verified (superpowers disabled)",
-        "b2_keep_list": "5/5 Q258 tools mapped in tiers; live roster: 3 enabled, 0 disabled, 2 absent",
+        "b1_client_surface": "8 local MCP servers + 9 declared external servers (account/plugin-provided: chrome-devtools-mcp, cloudflare, colab-headless, colab-mcp, composio, context7, edge-hub, railway, zotero; supermemory-docs pruned) + 4 enabled plugins verified (superpowers disabled)",
+        "b2_keep_list": "3/5 Q258 tools present locally (clinical-rag, outlook-local, paperclip); chrome-devtools-mcp and colab-mcp are external",
         "b3_supermemory": "1 active writer (supermemory@supermemory-plugins)",
         "b4_sign_in_loop_risk": "notion HTTP OAuth -> switch to static token at S2"
-      }
+      },
+      "external_servers": [
+        "chrome-devtools-mcp",
+        "cloudflare",
+        "colab-headless",
+        "colab-mcp",
+        "composio",
+        "context7",
+        "edge-hub",
+        "railway",
+        "zotero"
+      ]
     },
     "codex": {
       "id": "codex",
@@ -530,7 +541,7 @@
         "~/.codex/hooks.json"
       ],
       "write_method": "audit-only",
-      "live_audit_date": "2026-12-09",
+      "live_audit_date": "2026-12-11",
       "live_mcp_servers": {
         "enabled": [
           "agentvault",
@@ -648,12 +659,12 @@
         "clinical-rag": "present-enabled (hub :8746)",
         "outlook-local": "present-enabled (hub :8746)",
         "paperclip": "present-enabled (hub :8746)",
-        "chrome-devtools-mcp": "absent (live roster)",
-        "colab-mcp": "absent (live roster)"
+        "chrome-devtools-mcp": "absent from config.toml at 2026-12-11 audit (previously on-demand; Q258 preserved by re-adding when needed)",
+        "colab-mcp": "absent from config.toml at 2026-12-11 audit (previously on-demand; Q258 preserved by re-adding when needed)"
       },
       "b_table_resolved": {
-        "b1_client_surface": "23 live MCP servers (19 active incl. railway & zotero, 4 disabled; L1.14 deprecated entries pruned) + 18 enabled plugins verified",
-        "b2_keep_list": "5/5 Q258 tools mapped in tiers; live roster: 3 enabled, 0 disabled, 2 absent",
+        "b1_client_surface": "10 live MCP servers, all enabled, 0 disabled (previously disabled entries incl. chrome-devtools-mcp and colab-mcp no longer in config.toml; L1.14 deprecated entries pruned) + 18 enabled plugins verified",
+        "b2_keep_list": "3/5 Q258 tools present (clinical-rag, outlook-local, paperclip via :8746 hub); chrome-devtools-mcp and colab-mcp absent from config.toml",
         "b3_supermemory": "1 active writer (mcp-proxy.js)",
         "b4_sign_in_loop_risk": "notion OAuth + expired disabled OAuth entries -> prune & switch Notion to static token at S2; lazy-start synced with L6-16"
       }
@@ -668,7 +679,7 @@
         "~/.gemini/config/config.json (Desktop UI only - never hand-edit)"
       ],
       "write_method": "desktop-ui-plugins-only",
-      "live_audit_date": "2026-12-09",
+      "live_audit_date": "2026-12-11",
       "live_mcp_servers": {
         "enabled": [
           "agentvault",
@@ -677,10 +688,10 @@
           "colab-headless",
           "crosswalk",
           "hermes",
+          "notion",
           "outlook-local",
           "paperclip",
-          "supermemory",
-          "notion"
+          "supermemory"
         ],
         "disabled": [
           "chrome-devtools-mcp",
@@ -769,14 +780,14 @@
         "clinical-rag": "present-enabled (local :8748 shim)",
         "outlook-local": "present-enabled (local :8742)",
         "paperclip": "present-enabled",
-        "chrome-devtools-mcp": "present-disabled (live roster)",
-        "colab-mcp": "present-disabled (live roster)"
+        "chrome-devtools-mcp": "present-disabled (on demand; Q258 preserved)",
+        "colab-mcp": "present-disabled (on demand; Q258 preserved)"
       },
       "b_table_resolved": {
-        "b1_client_surface": "15 live MCP servers (browser-use, chrome-devtools-mcp, composio, zotero added) + 15 active plugins (16 explicitly disabled in config.json at 10:16 AWST)",
-        "b2_keep_list": "5/5 Q258 tools mapped in tiers; live roster: 3 enabled, 2 disabled, 0 absent",
+        "b1_client_surface": "16 live MCP servers (10 enabled, 6 disabled: chrome-devtools-mcp, cloudflare, colab-mcp, composio, edge-hub, zotero) + 15 active plugins (16 explicitly disabled in config.json at 10:16 AWST)",
+        "b2_keep_list": "5/5 Q258 tools verified present in mcp_config.json",
         "b3_supermemory": "1 active writer (supermemory_hook.py + hosted supermemory MCP)",
-        "b4_sign_in_loop_risk": "cloudflare & supabase plugins disabled in UI at 10:16 AWST (Q79 deferred intact; static mcp:cloudflare only active); notion OAuth -> align after S2"
+        "b4_sign_in_loop_risk": "cloudflare & supabase plugins disabled in UI at 10:16 AWST (Q79 deferred intact; mcp:cloudflare also disabled in mcp_config.json); notion OAuth -> align after S2"
       }
     },
     "grok": {
@@ -787,7 +798,7 @@
         "~/.grok/config.toml"
       ],
       "write_method": "audit-only",
-      "live_audit_date": "2026-12-09",
+      "live_audit_date": "2026-12-11",
       "live_mcp_servers": {
         "enabled": [
           "clinical-rag",
@@ -798,15 +809,15 @@
           "supermemory"
         ],
         "disabled": [
-          "colab-mcp",
-          "notion",
           "agentvault",
           "browser-use",
           "chrome-devtools-mcp",
           "colab-headless",
+          "colab-mcp",
           "composio",
           "crosswalk",
           "hermes",
+          "notion",
           "outlook-local",
           "railway",
           "zotero"
@@ -874,14 +885,14 @@
       ],
       "keep_list_coverage": {
         "clinical-rag": "present-enabled (local :8748 shim)",
-        "outlook-local": "present-disabled (live roster)",
+        "outlook-local": "present-disabled (on demand; Q258 preserved)",
         "paperclip": "present-enabled",
-        "chrome-devtools-mcp": "present-disabled (live roster)",
+        "chrome-devtools-mcp": "present-disabled (on demand; Q258 preserved)",
         "colab-mcp": "present-on-demand (disabled until needed; Q258 preserved)"
       },
       "b_table_resolved": {
-        "b1_client_surface": "18 live MCP servers (16 enabled incl. railway/zotero/context7, 2 disabled) + 1 enabled plugin (sentry) verified",
-        "b2_keep_list": "5/5 Q258 tools mapped in tiers; live roster: 2 enabled, 3 disabled, 0 absent",
+        "b1_client_surface": "18 live MCP servers (6 enabled: clinical-rag, cloudflare, context7, edge-hub, paperclip, supermemory; 12 disabled incl. core-tier crosswalk and hermes) + 1 enabled plugin (sentry) verified",
+        "b2_keep_list": "5/5 Q258 tools verified present",
         "b3_supermemory": "PASS (L7.8 applied 2026-12-08): 1 active writer (mcp:supermemory; cursor-supermemory disabled)",
         "b4_sign_in_loop_risk": "notion disabled due to OAuth -> enable with static token at S2; Grok-box 2nd non-SSH route at L1.8 (Q200)"
       }

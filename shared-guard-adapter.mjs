@@ -636,7 +636,7 @@ async function antigravitySupermemoryGuard(payload, rawTool, mcpPayload) {
   const smAction = (mcpToolName || mcpPayload.tool_name.replace(/^mcp_+(?:supermemory_+)*/i, '')).toLowerCase();
   const isReadOnly = SM_READ_ONLY_TOOLS.has(smAction);
   const { checkObjectPatientData } = await import(siblingUrl('patient-filter.mjs'));
-  const phi = checkObjectPatientData(mcpPayload.tool_input, { tier: 'store_send' });
+  const phi = checkObjectPatientData(mcpPayload.tool_input, { tier: 'paperclip_write' });
   const texts = [...walkMcpStrings(mcpPayload.tool_input)];
   const combined = texts.length ? texts.join('\n') : JSON.stringify(mcpPayload.tool_input ?? {});
   const rawJson = JSON.stringify(mcpPayload.tool_input ?? {});
@@ -1775,14 +1775,22 @@ export function mcpBillingActionReason(mcpPayload, rawTool = '') {
   return hit ? `MCP tool '${hit}' on '${server}' looks like a billing, top-up or payment action and always requires Josh's confirmation.` : null;
 }
 
-const PAPERCLIP_SENSITIVE_TARGET_RE = /^(?:paperclipapprovaldecision|paperclip_approval_decision)$/i;
+// Approval decisions and agent-instruction rewrites are vital wherever the tool name puts them (merged-PR audit item 12).
+const PAPERCLIP_SENSITIVE_TARGET_RE = /(?:^|[_-])(?:paperclip[_-]?)?(?:approval[_-]?decision|update[_-]?agent[_-]?instructions)$|^paperclipapprovaldecision$/i;
+// Decode %-escapes and drop fragments and stray spaces before matching, so "/api%2Dkeys", "/keys#x" or "/keys " still match.
+function paperclipRoute(value) {
+  let s = String(value).trim();
+  for (let i = 0; i < 3; i += 1) { try { const d = decodeURIComponent(s); if (d === s) break; s = d; } catch { break; } }
+  return s.replace(/#.*$/s, '').trim();
+}
 const PAPERCLIP_SENSITIVE_PATH_RE =
   /(?:^|\/)(?:board-api-keys|(?:api[-_]?)?(?:keys?|secrets?|tokens?)|board-claim|invites?|setup-secret|setup-token-login-sessions|trust-rules|user-secrets|rotate-secret)(?:\/|\?|$)|\/(?:approvals|cli-auth\/challenges|join-requests|agents|secret-proposals)\/[^/?]+\/(?:approve|reject|request-revision|resubmit|claim-api-key)\b|\/(?:agents|members)\/[^/?]+\/permissions\b|\/tools\/(?:policies|profiles|connections)(?:\/|\?|$)/i;
 
 function isSensitivePaperclipAction(target, innerArgs) {
   if (PAPERCLIP_SENSITIVE_TARGET_RE.test(target)) return true;
   // Check every route-bearing field: an empty or harmless `path` must not hide a sensitive `url`.
-  return [innerArgs?.path, innerArgs?.url].some((v) => v != null && PAPERCLIP_SENSITIVE_PATH_RE.test(String(v)));
+  return [innerArgs?.path, innerArgs?.url, innerArgs?.endpoint, innerArgs?.route, innerArgs?.uri]
+    .some((v) => v != null && PAPERCLIP_SENSITIVE_PATH_RE.test(paperclipRoute(v)));
 }
 
 export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', opts = {}) {
@@ -1796,7 +1804,9 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', opts = {}) {
 }
 
 function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = false, checkObjectPatientData = null } = {}) {
-  const { toolName, innerArgs, rawLower, server, target } = parseMcpServerTarget(mcpPayload, rawTool);
+  const parsedMcp = parseMcpServerTarget(mcpPayload, rawTool);
+  const { toolName, innerArgs, rawLower, server } = parsedMcp;
+  let { target } = parsedMcp;
   if (server === 'supermemory' || /^mcp__supermemory__/i.test(toolName) || (!server && /supermemory/i.test(target))) {
     return null;
   }
@@ -1820,14 +1830,15 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     };
   };
   const askOrDeny = reason => askOrOpen(reason, { vital: true });
-  const denyIfStoreSendPhi = (label, tier = 'store_send') => {
+  // Josh, 11 Dec 2026: one patient rule for every write (a UMRN/MRN number near a likely patient name). These hosts can
+  // only allow or deny, so they refuse and tell the agent to mask the details; Claude Code masks them itself.
+  const denyIfStoreSendPhi = (label, tier = 'paperclip_write') => {
     // main() always injects checkObjectPatientData via siblingUrl('patient-filter.mjs') so lone adapters fail closed with exit 2.
     if (typeof checkObjectPatientData !== 'function') return null;
     const phi = checkObjectPatientData(mcpPayload?.tool_input, { tier });
     if (!phi.blocked) return null;
-    const reasonText = tier === 'paperclip_write'
-      ? `BLOCKED: Patient filter (Paperclip write): blocked a UMRN/MRN together with a patient name (${phi.reasons.join(', ')}).`
-      : `BLOCKED: Patient filter (${tier}) blocked patient-identifying data (${phi.reasons.join(', ')}) on ${label}.`;
+    const reasonText = `BLOCKED: Patient filter (${label}): a UMRN/MRN number is next to a likely patient name (${phi.reasons.join(', ')}). `
+      + 'Replace the name and number with "[patient details removed]" and send it again; a bare number or a name on its own is fine.';
     return {
       decision: 'deny',
       hard: true,
@@ -1946,7 +1957,12 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     return { decision: 'allow' };
   }
 
-  if (server === 'paperclip') {
+  // Recognise Paperclip anywhere in the tool name (remote-devices__paperclip__..., claude_ai_Paperclip, a UUID connector's
+  // paperclip_* tools), not only a server named exactly "paperclip" (merged-PR audit, 10 Dec 2026).
+  // Matched as a whole name part (server "paperclip" or "..._paperclip", or a tool starting "paperclip"), so an unrelated
+  // server such as "paperclip-adapter" with "delete_project" is not treated as the ledger (cubic review, PR 283).
+  if (/^(?:.*[-_])?paperclip$/i.test(server ?? '') || /^paperclip/i.test(target ?? '')) {
+    target = target.replace(/^(?:paperclip(?:__|[-_]))+/, '');
     // Josh, 10 Dec 2026 (acting chat): Paperclip is the agent task ledger. Writes need no confirmation, WA Health and
     // work-mail content is allowed, and the only content gate is the paperclip_write patient filter (a UMRN/MRN number together with a likely patient name).
     // Keyed on the server and the kind of action, not on one tool name, so renamed Paperclip tools behave the same.
@@ -1956,9 +1972,12 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
       const phiDeny = denyIfStoreSendPhi('Paperclip write', 'paperclip_write');
       if (phiDeny) return phiDeny;
       // Keys, secrets, tokens, permissions, invites and board approvals stay vital: they still need Josh.
-      if (isSensitivePaperclipAction(target, innerArgs)) {
+      if (isSensitivePaperclipAction(parsedMcp.target, innerArgs) || isSensitivePaperclipAction(target, innerArgs)) {
         return askOrOpen('Paperclip key, secret, permission, or board-approval change requires Josh\'s confirmation.');
       }
+    } else if (paperclipApiRead && isSensitivePaperclipAction(target, innerArgs)) {
+      // A GET of a key, secret, token or invite route can reveal a secret: it needs Josh too. Ordinary GETs are not asked.
+      return askOrOpen('Reading a Paperclip key, secret, token or invite route requires Josh\'s confirmation.');
     }
     return { decision: 'allow' };
   }
