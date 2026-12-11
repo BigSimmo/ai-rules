@@ -1,0 +1,19 @@
+{
+  "id": "josh-estop-guard",
+  "name": "Josh ESTOP guard",
+  "description": "Blocks agent tool calls on the OpenClaw gateway while Josh's global emergency stop (ESTOP) is active.",
+  "categories": ["other"],
+  "activation": { "onStartup": true },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "estopFiles": { "type": "array", "items": { "type": "string" } },
+      "remoteUrl": { "type": "string" },
+      "remoteTokenEnv": { "type": "string" },
+      "remoteCacheMs": { "type": "number", "minimum": 1000 },
+      "remoteStaleMs": { "type": "number", "minimum": 10000 },
+      "readOnlyTools": { "type": "array", "items": { "type": "string" } }
+    }
+  }
+}
