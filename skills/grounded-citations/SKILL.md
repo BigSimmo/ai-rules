@@ -56,7 +56,7 @@ Override per task with `--ledger <path>` or `HERMES_CITATION_LEDGER`.
 ## How to Run
 
 ```bash
-S=<this skill folder>/scripts/sources.py
+S="${GROUNDED_CITATIONS_SKILL_DIR:?Set GROUNDED_CITATIONS_SKILL_DIR to this skill folder}/scripts/sources.py"
 
 python "$S" reset                                  # start a clean ledger
 python "$S" add https://example.com/a --title "A"  # prints: [1]

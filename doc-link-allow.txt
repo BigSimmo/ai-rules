@@ -34,31 +34,6 @@ README-history.md::C:/Users/joshs/.commandcode/AGENTS.md
 # 2026-12-09 cron audit: valid cross-repo references
 josh-shared-core.md::docs/OVERDUE_GUIDELINES_LEDGER.md
 AGENTS.md::ai-rules/public/shared-working-rules.md
-# Imported community skills (skills/hermes/community): upstream text is left as published; these refs point at upstream files or other machines.
-scripts/format_bibtex.py
-scripts/validate_citations.py
-examples.md
-reference.md
-~/.cursor/mcp.json
-~/.m2/settings.xml
-~/.ssh/id_rsa
-~/.vscode/mcp.json
-~/Library/Application
-~\.hermes
-assets/case_report_template.json
-assets/deidentification_process_checklist.json
-assets/lab_report_template.json
-assets/pathology_report_template.json
-assets/radiology_report_template.json
-references/bibtex_formatting.md
-references/citation_styles.md
-references/citation_validation.md
-references/google_scholar_search.md
-references/metadata_extraction.md
-references/pubmed_search.md
-scripts/check_deidentification.py
-scripts/search_databases.py
-scripts/session-catchup.py
 # Josh's own skills: references to files kept in other repos or by other tools.
 SKILL.md::scripts/run-vitest.mjs
 SKILL.md::references/batch-export-runner.md

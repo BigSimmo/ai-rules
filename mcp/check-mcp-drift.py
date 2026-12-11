@@ -161,7 +161,7 @@ def read_account_connectors(home: Path) -> list[str] | None:
 
 def _provided_by_account(expected: str, connectors: list[str]) -> bool:
     e = _norm(expected)
-    return bool(e) and any(_norm(c).startswith(e) or e.startswith(_norm(c)) for c in connectors if _norm(c))
+    return bool(e) and any(_norm(c) == e for c in connectors)
 
 
 CLIENT_LOADERS = {
@@ -242,6 +242,9 @@ def audit_mcp_drift(
             account_provided = [n for n in diff["missing_enabled"] if _provided_by_account(n, connectors)]
             # External servers are classified on their own, independent of the local diff.
             maybe_external = [n for n in declared_external if n not in act_enabled]
+        if cid == "claude_code":
+            # Declared external servers may also be registered locally without being drift.
+            diff["extra_enabled"] = [n for n in diff["extra_enabled"] if n not in declared_external]
         has_drift = any(diff.values())
         if has_drift:
             drift_count += 1

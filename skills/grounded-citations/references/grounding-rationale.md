@@ -53,7 +53,7 @@ Perplexity forbids raw URLs in the answer because its UI renders source cards.
 Hermes has no such UI layer in chat or in a written file, so this skill renders
 the id → URL list explicitly instead.
 
-## Related in-tree implementation
+## Related upstream implementation
 
 The upstream web tools module grew an in-process version of this idea (a `url -> [n]`
 registry plus citation guidance attached to tool results) in PR #44833. That

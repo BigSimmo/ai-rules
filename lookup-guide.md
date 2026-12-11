@@ -20,7 +20,7 @@ Where a repository has its own rule, that wins: the PsychSift repository's `D:\R
 | Claude desktop | The same connectors, plus its browser | Same |
 | Copilot CLI | `microsoft-docs` plugin and built-in web (no local `context7` in `mcp-config.json`) | Official docs |
 | Hermes local | `context7` and `deepwiki` servers | Its web route |
-| Codex | `openaiDeveloperDocs`, `microsoft-docs` plugin, `context7` through its local hub (`127.0.0.1:8746/context7`), built-in web | Official docs (if the hub is down, check the tools you can actually call) |
+| Codex | `openaiDeveloperDocs`, `microsoft-docs` plugin, `context7` (an enabled server in `~/.codex/config.toml` per `mcp/manifest.json`), built-in web | Official docs (check the tools you can actually call) |
 | Grok CLI | `context7` HTTP MCP (`https://mcp.context7.com/mcp`) and built-in web | Official docs |
 | Antigravity | `context7` MCP (`@upstash/context7-mcp`) and built-in browser/search | Official docs |
 | OpenClaw | its browser route | Official docs |
@@ -29,4 +29,4 @@ Where a repository has its own rule, that wins: the PsychSift repository's `D:\R
 
 Context7 works best with an API key or an OAuth sign-in (higher limits; its own documentation also describes a free team space with a monthly request quota), and keyless use may be limited: check Context7's current rules. The key and sign-in are Josh's account, so an agent does not add it by itself. Use the remote HTTP endpoint (`https://mcp.context7.com/mcp`) when adding it to a client that still lacks it: it starts no local process, so it does not add to per-thread memory cost (Hermes connects only when used). A new tool server requires Josh's recorded approval, a 1Password reference (`Agent API Keys`) rather than a pasted key, and a pinned version.
 
-For clients whose tool lists are already large, an on-demand skill or official docs fetch can substitute when no Context7 connector is configured. Note: Claude Code, Hermes local, Grok CLI, and Antigravity already have Context7; Codex still uses `openaiDeveloperDocs` / official docs unless Josh approves a remote entry.
+For clients whose tool lists are already large, an on-demand skill or official docs fetch can substitute when no Context7 connector is configured. Note: Claude Code, Hermes local, Grok CLI, Antigravity and Codex already have Context7 (Codex lists `context7` as an enabled server in the manifest).

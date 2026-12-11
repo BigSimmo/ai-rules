@@ -122,7 +122,7 @@ try:
         '.codex/project-handoffs/operating-preferences/README.md']]
     known += [Path('D:/Repos/Caring-contacts') / n for n in ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'docs/agents/shared-context-and-memory.md']]
     known += [Path('D:/Repos/Communication') / n for n in ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'docs/agents/shared-context-and-memory.md']]
-    # D:/Repos/Database is a legacy folder name (now a PsychSift clone), history only. Ward Flow's repo is D:/Repos/Ward-Flow below.
+    # D:/Repos/Database is a legacy PsychSift clone; its entries stay allow-listed only until adapter-manifest.json drops them. Ward Flow's repo is D:/Repos/Ward-Flow below.
     known += [Path('D:/Repos/Database') / n for n in ['AGENTS.md', 'docs/agents/shared-context-and-memory.md']]
     known += [Path('D:/Repos/Ward-Flow') / n for n in ['AGENTS.md', 'docs/agents/shared-context-and-memory.md']]
     known += [Path('D:/Repos/Shared-AI') / n for n in ['README.md', 'AGENTS.md',
