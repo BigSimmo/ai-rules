@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { protectDecision } from './protect-ward-flow.mjs';
+import { protectDecision, shellStatementWriteTargets, UNINSPECTABLE_SHELL_WRITE } from './protect-ward-flow.mjs';
 import { gatewayDecision } from './gateway-guard.mjs';
 import { assessBoundary } from './ward-host-hooks.mjs';
 
@@ -368,4 +368,15 @@ test('A2: all 5 git apply deletion holes are blocked while non-destructive git a
 test('A2: RG58 assessModel is retired as a clean no-op', async () => {
   const { assessModel } = await import('./ward-host-hooks.mjs');
   assert.equal(assessModel({ tool_name: 'Agent', tool_input: { description: 'x', prompt: 'y' } }, 'claude', false), null);
+});
+
+test('shell write targets cover curl -o / wget -O and fail closed when nesting is too deep to inspect', () => {
+  for (const [command, target] of [
+    ['curl -o core.md https://example.test', 'core.md'], ['curl -ocore.md https://example.test', 'core.md'],
+    ['wget -O core.md https://example.test', 'core.md'], ['wget --output-document=core.md https://example.test', 'core.md'],
+  ]) assert.deepEqual(shellStatementWriteTargets(command, 'bash'), [target], command);
+  assert.deepEqual(shellStatementWriteTargets('curl -s https://example.test', 'bash'), []);
+  let nested = 'echo hi > core.md';
+  for (let i = 0; i < 6; i++) nested = `bash -c ${JSON.stringify(nested)}`;
+  assert.ok(shellStatementWriteTargets(nested, 'bash').includes(UNINSPECTABLE_SHELL_WRITE));
 });

@@ -17,8 +17,9 @@ let decodeEncodedCommands = () => ({ decoded: [], undecodable: false });
 let deobfuscateShell = text => text;
 let extractIexBodies = () => [];
 let shellStatementWriteTargets = () => [];
+let UNINSPECTABLE_SHELL_WRITE = null;
 try {
-  ({ decodeEncodedCommands, deobfuscateShell, extractIexBodies, shellStatementWriteTargets } = await import(new URL('./protect-ward-flow.mjs', import.meta.url).href));
+  ({ decodeEncodedCommands, deobfuscateShell, extractIexBodies, shellStatementWriteTargets, UNINSPECTABLE_SHELL_WRITE } = await import(new URL('./protect-ward-flow.mjs', import.meta.url).href));
 } catch {}
 
 const HOST = ['antigravity', 'grok', 'openclaw', 'gemini', 'copilot'].includes(process.argv[2]) ? process.argv[2] : 'hermes';
@@ -1365,12 +1366,16 @@ function activeWriterLeaseDecision(absPath, payload) {
 export function shellWriteLeaseTargets(command, cwd, shells = ['powershell', 'bash']) {
   if (typeof command !== 'string' || !command) return [];
   const paths = shells.flatMap(shell => shellStatementWriteTargets(command, shell));
+  if (UNINSPECTABLE_SHELL_WRITE && paths.includes(UNINSPECTABLE_SHELL_WRITE)) return [UNINSPECTABLE_SHELL_WRITE];
   return [...new Set(paths.map(target => resolveTargetPath(target, cwd))
     .filter(abs => abs && isSharedCriticalFile(abs)))];
 }
 
 function shellWriteLeaseDecision(command, cwd, payload, shells) {
   for (const abs of shellWriteLeaseTargets(command, cwd, shells)) {
+    if (abs === UNINSPECTABLE_SHELL_WRITE) {
+      return 'BLOCKED: shell nesting is too deep to inspect for writes to shared critical files, so the writer lease cannot be checked. Split the command into simpler steps.';
+    }
     const deny = activeWriterLeaseDecision(abs, payload);
     if (deny) return deny;
   }

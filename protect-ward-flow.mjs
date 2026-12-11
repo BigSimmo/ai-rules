@@ -1787,6 +1787,17 @@ function writeTargets(stmt, shell) {
       if (outEq) { targets.push(outEq[1]); continue; }
       if (/^--output$/i.test(a) && args[k + 1]) { targets.push(args[++k]); continue; }
       if (/^-(?:dest|destination|path|literalpath|lp|filepath|newname)$/i.test(a)) { plain.push(args[++k] ?? ''); continue; }
+      // curl -o FILE / -oFILE and wget -O FILE / -OFILE / --output-document[=]FILE write their download to FILE.
+      if (program === 'curl' || program === 'curl.exe') {
+        if (a === '-o' && args[k + 1]) { targets.push(args[++k]); continue; }
+        const short = /^-o(.+)$/.exec(a);
+        if (short) { targets.push(short[1]); continue; }
+      }
+      if (program === 'wget' || program === 'wget.exe') {
+        if (/^(?:-O|--output-document)$/.test(a) && args[k + 1]) { targets.push(args[++k]); continue; }
+        const attachedOut = /^(?:-O|--output-document=)(.+)$/.exec(a);
+        if (attachedOut) { targets.push(attachedOut[1]); continue; }
+      }
       if (/^-/.test(a) || /^\/[a-z]+$/i.test(a)) continue;
       plain.push(a);
     }
@@ -1802,8 +1813,10 @@ function writeTargets(stmt, shell) {
   return targets.filter(t => typeof t === 'string' && t);
 }
 
+export const UNINSPECTABLE_SHELL_WRITE = '\0uninspectable-shell-write';
 export function shellStatementWriteTargets(command, shell, depth = 0) {
-  if (depth > 4) return [];
+  // Nesting this deep cannot be inspected for writes: report a sentinel so the lease check refuses rather than skips it.
+  if (depth > 4) return [UNINSPECTABLE_SHELL_WRITE];
   const targets = new Set();
   const nested = (text, grammar) => {
     for (const target of shellStatementWriteTargets(text, grammar, depth + 1)) targets.add(target);
