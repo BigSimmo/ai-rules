@@ -12,6 +12,7 @@
     "wa_health_prohibited_recipients_regex": "(?:^|[\\s<,;\"'])([a-z0-9._%+-]*(?:servicedesk|helpdesk|it\\.support|ict|hss|privacy|foi|infogov|governance|postmaster|mailadmin|exchange|cybersecurity|security|records\\.management)[a-z0-9._%+-]*@(?:[\\w-]+\\.)*(?:health\\.wa|wa)\\.gov\\.au)\\b"
   },
   "patient_filter": {
+    "synthetic_fixture_path_regex": "(?:\\.test\\.[^/.\\s]+$|(?:^|/)(?:tests|fixtures)/[^/].*)",
     "schema_version": "2.0.0",
     "s1a_umrn_slot": {
       "s1a_calibrated": true,

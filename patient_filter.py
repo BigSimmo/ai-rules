@@ -166,17 +166,41 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
 }
 
 _EXPLICIT_CLINICAL_KEY_RE = re.compile(
-    r'^(?:patient(?:_?name)?|name|surname|given_?name|client|pt|umrn|mrn|urn|dob|date_?of_?birth|'
+    r'^(?:patient(?:[_. ]?(?:name|dob|id|umrn|mrn))?|surname|given[_. ]?name|'
+    r'(?:client|pt)[_. ]?(?:name|dob|id|umrn|mrn)|umrn|mrn|urn|dob|date_?of_?birth|'
     r'medicare(?:_?number)?|ihi|ndis|dva|mha(?:_?(?:ref|order|id|no|number))?)$',
     re.IGNORECASE,
 )
+_PATIENT_SCOPED_NAME_RE = re.compile(r'^(?:full[_. ]?)?name$', re.I)
+_SYNTHETIC_FIXTURE_PATH = r'(?:\.test\.[^/.\s]+$|(?:^|/)(?:tests|fixtures)/[^/].*)'
 
 
 def _format_clinical_leaf(key_path: list[str], key: str, value: str) -> str:
-    if not key or not _EXPLICIT_CLINICAL_KEY_RE.match(key):
+    patient_scope = any(part.lower() in ('patient', 'patients', 'client', 'pt') for part in key_path[:-1])
+    if patient_scope and _PATIENT_SCOPED_NAME_RE.fullmatch(key):
+        return f'patient name: {value}'
+    if not _EXPLICIT_CLINICAL_KEY_RE.fullmatch(key):
         return value
-    label = '.'.join(str(part).replace('_', ' ') for part in key_path)
+    label = re.sub(r'([a-z])([A-Z])', r'\1 \2', key).replace('_', ' ').replace('.', ' ')
     return f'{label}: {value}'
+
+
+# Only callers scanning a local synthetic file supply source_path. An outbound
+# payload's own path fields never establish an exemption.
+def _is_synthetic_fixture_path(source_path: str | None, spec: dict[str, Any]) -> bool:
+    if not isinstance(source_path, str) or not source_path.strip():
+        return False
+    normalized = source_path.replace('\\', '/')
+    if re.search(r'[\x00-\x1f]', normalized) or any(re.fullmatch(r'\.\.[. ]*', part) for part in normalized.split('/')):
+        return False
+    pattern = spec.get('synthetic_fixture_path_regex', _SYNTHETIC_FIXTURE_PATH)
+    if not isinstance(pattern, str) or not pattern:
+        return False
+    try:
+        return bool(re.search(pattern, normalized, re.I))
+    except re.error:
+        return False
+
 
 _CHUNK_SIZE = 65536
 _CHUNK_OVERLAP = 512
@@ -597,8 +621,12 @@ def check_patient_data(
     *,
     tier: str = 'store_send',
     spec: dict[str, Any] | None = None,
+    source_path: str | None = None,
 ) -> dict[str, Any]:
-    res = _evaluate_text(text, tier, spec)
+    resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
+    normalized_tier = _normalize_tier(tier)
+    fixture = normalized_tier != 'paperclip_write' and _is_synthetic_fixture_path(source_path, resolved_spec)
+    res = _evaluate_text('' if fixture else text, normalized_tier, resolved_spec)
     return {
         'blocked': res['blocked'],
         'tier': res['tier'],
@@ -732,14 +760,19 @@ def check_object_patient_data(
     *,
     tier: str = 'store_send',
     spec: dict[str, Any] | None = None,
+    source_path: str | None = None,
 ) -> dict[str, Any]:
     normalized_tier = _normalize_tier(tier)
     resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
     c = _compile_spec(resolved_spec)
     reasons: list[str] = []
 
-    if isinstance(value, str):
-        return check_patient_data(value, tier=normalized_tier, spec=resolved_spec)
+    if isinstance(value, str) or (
+        normalized_tier != 'paperclip_write' and _is_synthetic_fixture_path(source_path, resolved_spec)
+    ):
+        return check_patient_data(
+            value if isinstance(value, str) else '', tier=normalized_tier, spec=resolved_spec, source_path=source_path,
+        )
 
     leaves: list[str] = []
     sibling_groups: list[list[str]] = []

@@ -1247,7 +1247,7 @@
         "colab-mcp": "pc-local-only (N/A on vendor cloud)"
       },
       "b_table_resolved": {
-        "b1_client_surface": "dots-mode.ps1 verified; Paperclip adapter openai_dot; failed run f297994e queued for L1.11",
+        "b1_client_surface": "dots-mode.ps1 not found on PC 11 Dec 2026 (see working-rules §6); Paperclip adapter openai_dot; failed run f297994e queued for L1.11",
         "b2_keep_list": "cloud-applicable tools via S25 fallback now, L1.10 guarded PC door post-L7.0/S3",
         "b3_supermemory": "1 active writer (authenticated MCP with explicit namespace)",
         "b4_sign_in_loop_risk": "requires Dot Crosswalk key + Clinical RAG private key at S2; all outputs store/send-tier filtered"

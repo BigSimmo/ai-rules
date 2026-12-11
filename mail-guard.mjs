@@ -6,6 +6,10 @@
 // numbers) are exempt. Returns a list of reasons; empty means "not a send". The host decides ask or deny.
 import { decodeEncodedCommands, deobfuscateShell, extractIexBodies, foldSimpleStringConcat } from './protect-ward-flow.mjs';
 import { checkObjectPatientData, loadWaHealthRoutingSpec, PATIENT_WRITE_TIER } from './patient-filter.mjs';
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
 
 const MAIL_TOOLKIT = '(GMAIL|OUTLOOK|MICROSOFT_OUTLOOK|OFFICE365|EXCHANGE|YAHOO|ZOHO_MAIL|AGENT_MAIL|AGENTMAIL|SENDGRID|MAILGUN|MAILCHIMP|RESEND|POSTMARK|BREVO|SMTP)';
 const SLUG_SEND = new RegExp(`^${MAIL_TOOLKIT}_.*(SEND|REPLY|FORWARD|RESPOND)`, 'i');
@@ -34,6 +38,123 @@ const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 const OUTLOOK_LOCAL_DIRECT_SEND = /^mcp__outlook[-_]local__outlook_(?:send|reply|forward)$/i;
 const OUTLOOK_LOCAL_SEND_DRAFT = /^mcp__outlook[-_]local__outlook_send_draft$/i;
 const MAIL_DRAFT_TOOL = /^mcp__[^_]+__(?:outlook_(?:draft|draft_update|update_draft)|(?:create|update|new|save)_?draft)$/i;
+
+// Use the installed Outlook server's fingerprint implementation. The probe only reads a saved draft
+// from an already running Outlook instance and returns a classification, never message data.
+const OUTLOOK_DRAFT_PROBE = String.raw`
+import contextlib, json, re, sys
+
+def classify():
+    from win32com.client import GetActiveObject
+    sys.path.insert(0, sys.argv[1])
+    from outlook_mcp import _is_unsent_draft, compute_draft_fingerprint
+
+    request = json.load(sys.stdin)
+    session = GetActiveObject('Outlook.Application').GetNamespace('MAPI')
+    draft = session.GetItemFromID(request['id'])
+    if not _is_unsent_draft(draft):
+        return 'unknown'
+    origin = draft.Parent.Store
+    account = draft.SendUsingAccount
+    delivery = account.DeliveryStore
+    origin_labels = [str(origin.DisplayName or ''), str(delivery.DisplayName or ''), str(account.SmtpAddress or '')]
+    addresses = [str(getattr(draft, field) or '') for field in ('To', 'CC', 'BCC', 'SentOnBehalfOfName')]
+    prohibited = re.compile(r'health\.wa\.gov\.au|/o=', re.I)
+    if any(prohibited.search(value) for value in origin_labels + addresses):
+        return 'wa_health'
+    if not origin.StoreID or not delivery.StoreID or not all(origin_labels):
+        return 'unknown'
+    smtp = re.compile(r'[^@\s<>;,]+@[^@\s<>;,]+\.[^@\s<>;,.]+')
+    if not smtp.fullmatch(origin_labels[-1]):
+        return 'unknown'
+    origin_accounts = [str(a.SmtpAddress or '') for a in session.Accounts
+                       if a.DeliveryStore and a.DeliveryStore.StoreID == origin.StoreID]
+    if any(prohibited.search(address) for address in origin_accounts):
+        return 'wa_health'
+    if not origin_accounts or not all(smtp.fullmatch(address) for address in origin_accounts):
+        return 'unknown'
+    recipients = draft.Recipients
+    recipient_count = int(recipients.Count)
+    if recipient_count < 1:
+        return 'unknown'
+    for index in range(1, recipient_count + 1):
+        recipient = recipients.Item(index)
+        address = str(recipient.Address or '')
+        if prohibited.search(address):
+            return 'wa_health'
+        if (not recipient.Resolved or recipient.AddressEntry.Type != 'SMTP'
+                or not smtp.fullmatch(address) or address.lower().endswith('@agentmail.to')):
+            return 'unknown'
+    if addresses[-1] and addresses[-1].lower() != origin_labels[-1].lower():
+        return 'unknown'
+    # The service fingerprint tolerates unreadable attachment metadata on previews.
+    # A send classification requires that Outlook can read that metadata.
+    attachments = draft.Attachments
+    for index in range(1, int(attachments.Count) + 1):
+        attachment = attachments.Item(index)
+        if not attachment.FileName or int(attachment.Size) < 0 or int(attachment.Type) < 0:
+            return 'unknown'
+    if compute_draft_fingerprint(draft) != request['expected_sha256']:
+        return 'unknown'
+    return 'non_wa_health'
+
+try:
+    with contextlib.redirect_stdout(sys.stderr):
+        verdict = classify()
+except Exception:
+    verdict = 'unknown'
+print(verdict)
+`;
+
+function probeOutlookDraft(input) {
+  if (process.platform !== 'win32') return 'unknown';
+  const local = process.env.LOCALAPPDATA || path.join(homedir(), 'AppData', 'Local');
+  const bin = path.join(local, 'hermes', 'bin');
+  const python = [
+    path.join(local, 'Programs', 'Python', 'Python312', 'python.exe'),
+    path.join(local, 'hermes', 'hermes-agent', 'venv', 'Scripts', 'python.exe'),
+    path.join(local, 'hermes', 'venv', 'Scripts', 'python.exe'),
+  ].find(candidate => existsSync(candidate));
+  if (!python || !existsSync(path.join(bin, 'outlook_mcp.py'))) return 'unknown';
+  const result = spawnSync(python, ['-I', '-B', '-c', OUTLOOK_DRAFT_PROBE, bin], {
+    input: JSON.stringify(input), encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'],
+    cwd: bin, windowsHide: true, timeout: 5000, maxBuffer: 1024,
+  });
+  return result.status === 0 ? result.stdout.trim() : 'unknown';
+}
+
+export function classifyOutlookDraft(request, { probe = probeOutlookDraft } = {}) {
+  if (!/^(?:mcp__outlook[-_]local__)?outlook_send_draft$/i.test(request.toolName ?? '')) return 'unknown';
+  const input = request.toolInput ?? request.args;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return 'unknown';
+  if (/health\.wa\.gov\.au|\/o=/i.test(JSON.stringify(input))) return 'wa_health';
+  // The local sender accepts id and expected_sha256. Aliases must never select a different item.
+  const { id, expected_sha256: expected } = input;
+  if (typeof id !== 'string' || !id.trim() || id.length > 2048 ||
+      typeof expected !== 'string' || !SHA256_HEX_RE.test(expected.trim()) ||
+      [input.draft_id, input.draftId].some(value => value !== undefined && value !== id)) return 'unknown';
+  try {
+    const result = probe({ id, expected_sha256: expected.trim().toLowerCase() });
+    return result === 'non_wa_health' || result === 'wa_health' ? result : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+function namesAgentmailDestination(toolName, input, serialized) {
+  if (!AGENTMAIL_DOMAIN.test(serialized)) return false;
+  if (!STRUCTURED_OUTLOOK_SEND.test(toolName) || !input || typeof input !== 'object' || Array.isArray(input)) return true;
+  const recipients = Array.isArray(input.to) ? input.to : [input.to];
+  if (!recipients.length || !recipients.every(address =>
+    typeof address === 'string' && address.trim() && !/[\r\n]/.test(address))) return true;
+
+  const { subject, body, ...envelope } = input;
+  // Never strip a structured body, suspicious header, or extra envelope data.
+  // Address/name aliases, copy lists, sender, store and unknown fields stay checked.
+  if ((subject !== undefined && (typeof subject !== 'string' || /[\r\n]/.test(subject))) ||
+      (body !== undefined && typeof body !== 'string')) return true;
+  return AGENTMAIL_DOMAIN.test(JSON.stringify(envelope));
+}
 
 function* walk(value) {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -100,7 +221,7 @@ export function mailMessage(reasons, refused) {
 }
 
 /** Decision for a raw hook payload: null, or { reasons, message }. Throws only on a bug (the caller fails closed). */
-export function mailDecision(payload, { refused = false, skipPatientCheck = false } = {}) {
+export function mailDecision(payload, { refused = false, draftClassifier = classifyOutlookDraft, skipPatientCheck = false } = {}) {
   if (!payload || typeof payload !== 'object') return null;
   const toolName = String(payload.tool_name ?? payload.toolName ?? '');
   const input = payload.tool_input ?? payload.toolInput;
@@ -171,6 +292,16 @@ export function mailDecision(payload, { refused = false, skipPatientCheck = fals
         reasons: [...reasons, 'r52_missing_or_invalid_sha256'],
         hard: true,
         message: 'R52: outlook_send_draft requires a valid 64-char SHA-256 fingerprint from preview.',
+      };
+    }
+    if (refused) return { reasons, hard: true, message: mailMessage(reasons, true) };
+    let classification = 'unknown';
+    try { classification = draftClassifier({ toolName, toolInput: input }); } catch {}
+    if (classification !== 'non_wa_health') {
+      return {
+        reasons: [...reasons, 'unverified_non_wa_draft'],
+        hard: true,
+        message: 'Mail guardrail: the saved draft must match its SHA-256 fingerprint and have a verified non-WA store, sender and recipients. WA Health stays Draft-Only.',
       };
     }
   } else if (OUTLOOK_LOCAL_DIRECT_SEND.test(toolName) && !(input && typeof input === 'object' && input.dry_run === true)) {

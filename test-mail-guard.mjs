@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mailDecision } from './mail-guard.mjs';
+import { classifyOutlookDraft, mailDecision } from './mail-guard.mjs';
 
 const hosted = 'mcp__0d04791c-f10f-4bdc-ba76-dcf261f628cb__outlook_send_mail';
 const local = 'mcp__outlook_local__outlook_send';
@@ -85,4 +85,29 @@ test('trash moves are allowed while permanent deletes still ask', () => {
   }
   // WA Health SEND is unchanged and still hard-blocked.
   assert.equal(decide(hosted, { to: ['someone@health.wa.gov.au'], body: 'x' }).hard, true);
+});
+
+test('saved Outlook draft verification remains separate from permission to send', () => {
+  const toolName = 'mcp__outlook_local__outlook_send_draft';
+  const input = { id: 'fixture-draft', expected_sha256: 'A'.repeat(64) };
+  const probe = value => {
+    assert.deepEqual(value, { id: input.id, expected_sha256: 'a'.repeat(64) });
+    return 'non_wa_health';
+  };
+  const verifyDraft = request => classifyOutlookDraft(request, { probe });
+  assert.equal(verifyDraft({ toolName, toolInput: input }), 'non_wa_health');
+  assert.equal(decide(toolName, input, { draftClassifier: verifyDraft }).hard, undefined);
+  assert.equal(decide(toolName, input, { refused: true, draftClassifier: verifyDraft }).hard, true);
+  for (const field of [{ expected_sha256: 'bad' }, { id: '' }, { draft_id: 'different' }]) {
+    assert.equal(verifyDraft({ toolName, toolInput: { ...input, ...field } }), 'unknown');
+  }
+  for (const store of ['fixture@health.wa.gov.au', '/o=Fixture/ou=Exchange']) {
+    assert.equal(verifyDraft({ toolName, toolInput: { ...input, store } }), 'wa_health');
+  }
+  for (const verdict of ['wa_health', 'unknown']) {
+    assert.equal(decide(toolName, input, { draftClassifier: () => verdict }).hard, true);
+  }
+  assert.equal(classifyOutlookDraft({ toolName, toolInput: input }, {
+    probe: () => { throw new Error('COM unavailable'); },
+  }), 'unknown');
 });

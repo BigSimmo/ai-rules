@@ -24,7 +24,7 @@ card, bank and passkey fields refused, logins for sensitive sites (WA Health, ba
 | `check` | Mode, the pinned `op` version, the signed-in user type, and which vaults are live (names and IDs). Lists ignored `OP_*` variable **names**. |
 | `list` | Item metadata (ID, title, category, tags, updated time, URLs without query or fragment) in one live vault (pinned alias, exact name or ID) or `all`. |
 | `find_login` | Login items in every live vault whose URL matches a non-sensitive site. Metadata only; fill with `run`, Hermes `browser_vault_fill` or Josh. |
-| `run` | Runs one shell command (`powershell` on Windows, passed as `-EncodedCommand` so quoting cannot change it; `bash` elsewhere) with item fields injected as env vars (`{"OPENAI_API_KEY": "OpenAI key"}` or `{"K": {"item": "...", "field": "username", "vault": "Personal"}}`). This is how an agent fills a sign-in without seeing it: a fill script reads the env var. |
+| `run` | Runs one shell command (Windows PowerShell via `-EncodedCommand` or `shell: "bash"` using Git for Windows under Program Files; `bash` elsewhere) with item fields injected as env vars (`{"OPENAI_API_KEY": "OpenAI key"}` or `{"K": {"item": "...", "field": "username", "vault": "Personal"}}`). This is how an agent fills a sign-in without seeing it: a fill script reads the env var. |
 
 ## What it forbids
 
