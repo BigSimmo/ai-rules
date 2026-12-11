@@ -53,3 +53,17 @@ test('remote: active, inactive, and stale fail-closed', async () => {
   assert.equal(await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW + 30_000 }), null);
   assert.equal((await decide({ toolName: 'exec', files: [], remoteCheck: check, now: NOW + 120_000 })).block, true);
 });
+
+test('non-ISO expiry is ignored, not misread month-first (fail closed)', () => {
+  assert.ok(Number.isNaN(parseAwst('03/12/2026 6:00pm')));
+  const p = f('g.json', JSON.stringify({ active: true, created_at: '2026-12-11T00:00:00Z', expires_at: '03/12/2026 6:00pm' }));
+  assert.equal(evaluateFile(p, { now: NOW }).active, true);
+});
+
+test('torn JSON in a non-.json marker fails closed; dangling symlink is active', async () => {
+  assert.equal(evaluateFile(f('ESTOP2', '{"active": tru'), { now: NOW }).active, true);
+  const { symlinkSync } = await import('node:fs');
+  const link = path.join(dir, 'dangling');
+  symlinkSync(path.join(dir, 'does-not-exist'), link);
+  assert.equal(evaluateFile(link, { now: NOW }).active, true);
+});

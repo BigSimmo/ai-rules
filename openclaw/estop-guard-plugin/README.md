@@ -33,4 +33,4 @@ Any internal error fails closed.
 
 ## Test
 
-`node --test openclaw/estop-guard-plugin/estop-core.test.mjs` (7 pass). This covers the pure logic only. The OpenClaw SDK wiring in `index.js` is untested until it is deployed on the gateway.
+`node --test openclaw/estop-guard-plugin/estop-core.test.mjs` (9 pass). This covers the pure logic only. The OpenClaw SDK wiring in `index.js` is untested until it is deployed on the gateway.

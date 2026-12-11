@@ -9,7 +9,7 @@
 // - A stop-all-agents.json that cannot be parsed fails closed.
 // - Read-only tools stay allowed during ESTOP, as they do locally.
 
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, lstatSync } from 'node:fs';
 
 export const MAX_HOLD_MS = 7 * 24 * 60 * 60 * 1000;
 export const DEFAULT_READ_ONLY_TOOLS = Object.freeze([
@@ -26,7 +26,11 @@ export function parseAwst(value) {
     const withTime = s.length === 10 ? `${s}T00:00:00` : s.replace(' ', 'T');
     return Date.parse(`${withTime}+08:00`);
   }
-  return Date.parse(s);
+  // Only ISO-8601 with an explicit zone is trusted. Anything else (e.g. 03/12/2026, which Date.parse
+  // reads month-first and so lands in the past) is NaN, so the expiry is ignored and the 7-day cap
+  // applies. That fails closed instead of releasing a stop early.
+  if (hasZone && /^\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}/i.test(s)) return Date.parse(s);
+  return NaN;
 }
 
 // Returns { active: boolean, reason: string } for one parsed hold record.
@@ -47,8 +51,9 @@ export function evaluateHold(record, { now, mtimeMs }) {
 }
 
 // Reads one marker file. Missing file -> inactive. Plain text -> active.
-// Unparseable JSON in a .json file -> active (fail closed).
-export function evaluateFile(file, { now, fs = { readFileSync, statSync } } = {}) {
+// Unparseable JSON in a .json file, or text that starts like torn JSON -> active (fail closed).
+// lstat is used so a dangling symlink counts as present (unreadable -> active), as protect-ward-flow does.
+export function evaluateFile(file, { now, fs = { readFileSync, statSync: lstatSync } } = {}) {
   let st;
   try {
     st = fs.statSync(file);
@@ -67,7 +72,7 @@ export function evaluateFile(file, { now, fs = { readFileSync, statSync } } = {}
   try {
     record = JSON.parse(raw);
   } catch {
-    if (/\.json$/i.test(file)) return { active: true, reason: `${file} is corrupt (fail-closed)` };
+    if (/\.json$/i.test(file) || /^[{[]/.test(raw)) return { active: true, reason: `${file} is corrupt (fail-closed)` };
     return evaluateHold({ reason: raw }, { now, mtimeMs: st.mtimeMs });
   }
   return evaluateHold(record, { now, mtimeMs: st.mtimeMs });
