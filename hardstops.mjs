@@ -132,7 +132,7 @@ const BARE_ENV_DUMP_RE = /^\s*(?:command\s+|sudo\s+)?env(?:\s+(?:--null|-0))?\s*
 const SECRET_VAR_TOKEN_RE = /(?:\$(?:env:|\{(?:env:)?)?|%)([A-Za-z0-9_]+)%?\b/gi;
 const PS_ENV_ITEM_RE = /\b(?:Get-Item|gi|Get-Content|gc|cat|Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:[\\\/]?([A-Za-z0-9_]+)\b/gi;
 const DOTNET_ENV_GET_RE = /\[(?:System\.)?Environment\]::GetEnvironmentVariable\s*\(\s*['"]([A-Za-z0-9_]+)['"]/gi;
-const SECRET_WORD_RE = /(?:^|_)(?:(?:API|AUTH|SECRET|PRIVATE|ACCESS|BOT|SIGNING|JWT|BEARER|SESSION|CLIENT|ADMIN|ROOT|MASTER|OAUTH|REFRESH|ENCRYPTION)_?KEY|APIKEY|TOKEN|SECRET|PASSWORD|PASSWD)(?:_|\d|$)/i;
+const SECRET_WORD_RE = /(?:^|_)(?:(?:API|AUTH|SECRET|PRIVATE|ACCESS|BOT|SIGNING|JWT|BEARER|SESSION|CLIENT|ADMIN|ROOT|MASTER|OAUTH|REFRESH|ENCRYPTION)_?KEY|HMAC(?:_?KEY)?|APIKEY|TOKEN|SECRET|PASSWORD|PASSWD)(?:_|\d|$)/i;
 const NON_SECRET_VAR_RE = /^(?:.*_)?(?:PUBLIC_KEY|CACHE_KEY|SORT_KEY|PRIMARY_KEY|FOREIGN_KEY|PARTITION_KEY|HASH_KEY|MAX_TOKENS|TOKEN_COUNT|KEYBOARD(?:_|$)|KEYMAP|KEYCODE|MONKEY|DONKEY|KEYRING|KEYCHAIN)|_(?:NAME|LEN|LENGTH|COUNT|SIZE|ENABLED|MODE|TYPE|LABEL|HINT)$/i;
 function isSecretVarName(name) {
   const n = String(name || '').trim();

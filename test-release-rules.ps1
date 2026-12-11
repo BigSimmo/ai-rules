@@ -284,8 +284,17 @@ Write-Output '{"ok":true,"mode":"rules-apply","pending_actions":[{"id":"appr-1"}
         $applyClean.json.claude_import_current -eq $true
     ) $applyClean.raw
 
-    # 5c. -Apply -IncludeCloud safely invokes sync-cloud-fast.ps1 -Rules -Apply -Fallback -Json (never auto-approving)
-    $applyCloud = Run-Release @('-Apply', '-ExpectedRevision', $commitV3, '-IncludeCloud', '-SkipClipboard', '-RepoRoot', $pushClone, '-StateFile', (Join-Path $caseRoot 'state\cloud-state.json'))
+    # 5b2. -Apply -IncludeCloud without the owner switch must refuse and touch nothing
+    $cloudRefuseState = Join-Path $caseRoot 'state\cloud-refuse-state.json'
+    $cloudRefuse = Run-Release @('-Apply', '-ExpectedRevision', $commitV3, '-IncludeCloud', '-SkipClipboard', '-RepoRoot', $pushClone, '-StateFile', $cloudRefuseState)
+    Assert-Check '-Apply -IncludeCloud refuses without -OwnerApprovedCloud and never calls cloud or writes state' (
+        $cloudRefuse.returncode -eq 2 -and
+        $cloudRefuse.raw -match 'separate explicit owner OK' -and
+        -not (Test-Path -LiteralPath $cloudLog) -and -not (Test-Path -LiteralPath $cloudRefuseState)
+    ) $cloudRefuse.raw
+
+    # 5c. -Apply -IncludeCloud -OwnerApprovedCloud safely invokes sync-cloud-fast.ps1 -Rules -Apply -Fallback -Json (never auto-approving)
+    $applyCloud = Run-Release @('-Apply', '-ExpectedRevision', $commitV3, '-IncludeCloud', '-OwnerApprovedCloud', '-SkipClipboard', '-RepoRoot', $pushClone, '-StateFile', (Join-Path $caseRoot 'state\cloud-state.json'))
     $cloudSeen = if (Test-Path -LiteralPath $cloudLog) { Get-Content -LiteralPath $cloudLog -Raw } else { '' }
     Assert-Check 'apply with -IncludeCloud invokes sync-cloud-fast safely without auto-approval' (
         $applyCloud.returncode -eq 0 -and

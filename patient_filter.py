@@ -645,6 +645,15 @@ def redact_patient_data(
     return (''.join(parts), res['reasons'])
 
 
+def _as_leaf_text(value: Any) -> str | None:
+    """Whole-number fields ({'mrn': 1234567}) are read as text so a numeric UMRN/MRN cannot skip the check."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    return None
+
+
 def _collect_strings(
     value: Any,
     leaves: list[str],
@@ -656,6 +665,8 @@ def _collect_strings(
     if depth > 64 or value is None:
         return
     path = key_path if key_path is not None else []
+    if _as_leaf_text(value) is not None:
+        value = _as_leaf_text(value)
     if isinstance(value, str):
         if value:
             parent_key = path[-1] if path else ''
@@ -671,7 +682,8 @@ def _collect_strings(
     if isinstance(value, (list, tuple)):
         parent_key = path[-1] if path else ''
         direct: list[str] = []
-        for item in value:
+        for raw_item in value:
+            item = _as_leaf_text(raw_item) if _as_leaf_text(raw_item) is not None else raw_item
             if isinstance(item, str) and item:
                 formatted = _format_clinical_leaf(path, parent_key, item)
                 leaves.append(formatted)
@@ -686,6 +698,8 @@ def _collect_strings(
     for k, v in value.items():
         k_str = k if isinstance(k, str) else ''
         next_path = [*path, k_str] if k_str else path
+        if _as_leaf_text(v) is not None:
+            v = _as_leaf_text(v)
         if isinstance(v, str) and v:
             formatted = _format_clinical_leaf(next_path, k_str, v)
             leaves.append(formatted)
@@ -752,3 +766,68 @@ def check_object_patient_data(
         's1a_calibrated': c['s1a_calibrated'],
         'degraded': bool(resolved_spec.get('degraded')),
     }
+
+
+# --- One shared write rule, with masking (Josh, 11 Dec 2026) -----------------------------------------------------
+# "Block out the patient details only, with minimal restriction." Every guarded write uses one rule: a UMRN/MRN number
+# near a likely person name. A bare number or a name on its own passes. Where the host can rewrite the call, only the
+# matched name and number are replaced; hosts that can only allow or deny refuse. Mirrors redactObjectPatientData in
+# patient-filter.mjs.
+PATIENT_WRITE_TIER = PAPERCLIP_WRITE_TIER
+PATIENT_MASK = '[patient details removed]'
+_IDENTIFIER_KEY_RE = re.compile(r'^(?:u?mrn|urn|umrn_?(?:no|number)|mrn_?(?:no|number))$', re.I)
+_NAME_KEY_RE = re.compile(r'^(?:(?:patient|person|client|full|given|first|last|family|sur)[-_ ]?name|name|patient|surname)$', re.I)
+
+
+def _map_strings(value: Any, fn, key: str = '', depth: int = 0) -> Any:
+    if depth > 64:
+        return value
+    if isinstance(value, str):
+        return fn(value, key)
+    if _as_leaf_text(value) is not None and _IDENTIFIER_KEY_RE.match(key or ''):
+        return fn(_as_leaf_text(value), key)
+    if isinstance(value, (list, tuple)):
+        return [_map_strings(v, fn, key, depth + 1) for v in value]
+    if isinstance(value, dict):
+        return {k: _map_strings(v, fn, k if isinstance(k, str) else '', depth + 1) for k, v in value.items()}
+    return value
+
+
+def _mask_identifiers(text: str, c: dict[str, Any], replacement: str) -> str:
+    spans = _find_spans(c['umrn_re'], text) + (_find_spans(c['labelled_umrn_re'], text) if c.get('labelled_umrn_re') else [])
+    if not spans:
+        return text
+    parts: list[str] = []
+    cursor = 0
+    for start, end in _merge_spans(spans):
+        parts.append(text[cursor:start])
+        parts.append(replacement)
+        cursor = end
+    parts.append(text[cursor:])
+    return ''.join(parts)
+
+
+def redact_object_patient_data(
+    value: Any,
+    *,
+    tier: str = PATIENT_WRITE_TIER,
+    spec: dict[str, Any] | None = None,
+    replacement: str = PATIENT_MASK,
+) -> dict[str, Any]:
+    """Mask patient details in a tool input: {'value', 'changed', 'blocked', 'reasons'} (see the JS twin)."""
+    first = check_object_patient_data(value, tier=tier, spec=spec)
+    if not first['blocked']:
+        return {'value': value, 'changed': False, 'blocked': False, 'reasons': []}
+    resolved_spec = spec if _is_valid_patient_spec(spec) else load_patient_spec()
+    c = _compile_spec(resolved_spec)
+    out = _map_strings(value, lambda s, _k: redact_patient_data(s, tier=tier, spec=resolved_spec, replacement=replacement)[0])
+    res = check_object_patient_data(out, tier=tier, spec=resolved_spec)
+    if res['blocked']:
+        out = _map_strings(
+            out,
+            lambda s, k: replacement
+            if (_IDENTIFIER_KEY_RE.match(k or '') and re.search(r'\d{5,}', s)) or (_NAME_KEY_RE.match(k or '') and s.strip())
+            else _mask_identifiers(s, c, replacement),
+        )
+        res = check_object_patient_data(out, tier=tier, spec=resolved_spec)
+    return {'value': value if res['blocked'] else out, 'changed': not res['blocked'], 'blocked': res['blocked'], 'reasons': first['reasons']}
