@@ -418,7 +418,7 @@ test('Codex P1 (PR #226): approval expiry is part of the signed payload', () => 
   );
 });
 
-test('Codex P1 (PR #226): R52 approval is bound to the actual draft and content hash', () => {
+test('WA Health remains draft-only even with a correctly bound R52 receipt', () => {
   const shaA = 'a'.repeat(64);
   const shaB = 'b'.repeat(64);
   const opts = { secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
@@ -437,7 +437,7 @@ test('Codex P1 (PR #226): R52 approval is bound to the actual draft and content 
     r52Receipt: receipt,
   }, opts);
   const good = { draft_id: 'draft-111', sha256: shaA, approval };
-  assert.equal(send('draft-111', shaA, good).allowed, true);
+  assert.equal(send('draft-111', shaA, good).code, 'WA_HEALTH_SEND_BLOCKED');
   // Different draft, same receipt/approval.
   assert.equal(send('draft-222', shaA, good).code, 'WA_HEALTH_SEND_BLOCKED');
   // Different content hash on the request.
@@ -835,14 +835,14 @@ test('Codex P1 (PR #226): conflicting top-level metadata vs toolInput fails clos
     }, SECRET);
     const receipt = { draft_id: 'approved-draft', sha256: shaA, approval: r52Approval };
 
-    // Consistent top-level + toolInput passes.
+    // Consistent metadata still cannot grant a WA Health send.
     assert.equal(evaluateHardstops({
       toolName: 'outlook_send_draft',
       draftId: 'approved-draft',
       contentSha256: shaA,
       toolInput: { draft_id: 'approved-draft', expected_sha256: shaA, to: 'doc@health.wa.gov.au' },
       r52Receipt: receipt,
-    }, opts).allowed, true);
+    }, opts).code, 'WA_HEALTH_SEND_BLOCKED');
 
     // Exact Codex repro: top-level repeats approved values while toolInput targets a different draft/hash.
     assert.equal(evaluateHardstops({
@@ -1131,6 +1131,32 @@ test('#60 Tier-1 batch approval receipt allows approved non-vital targets and st
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('Outlook draft classification is restricted to independently checked draft sends', () => {
+  const toolInput = { id: 'fixture-draft', expected_sha256: 'a'.repeat(64) };
+  const req = { toolName: 'mcp__outlook_local__outlook_send_draft', toolInput };
+  const opts = { draftClassifier: value => {
+    assert.equal(value, req);
+    return 'non_wa_health';
+  } };
+  assert.equal(evaluateHardstops(req, opts).allowed, true);
+  for (const result of ['unknown', 'wa_health', undefined]) {
+    assert.equal(evaluateHardstops(req, { draftClassifier: () => result }).code, 'WA_HEALTH_SEND_BLOCKED');
+  }
+  assert.equal(evaluateHardstops(req, { draftClassifier: () => { throw new Error('probe unavailable'); } }).code, 'WA_HEALTH_SEND_BLOCKED');
+  const spoofedClassifier = { draftClassifier: () => 'non_wa_health' };
+  for (const input of [
+    { ...toolInput, expected_sha256: 'invalid' },
+    { ...toolInput, id: '' },
+    { ...toolInput, store: 'wa_health' },
+    { ...toolInput, to: 'fixture@health.wa.gov.au' },
+    { ...toolInput, bcc: '/o=Fixture/ou=Exchange' },
+  ]) {
+    assert.equal(evaluateHardstops({ ...req, toolInput: input }, spoofedClassifier).code, 'WA_HEALTH_SEND_BLOCKED');
+  }
+  assert.equal(evaluateHardstops({ ...req, toolName: 'outlook_reply' }, spoofedClassifier).code, 'WA_HEALTH_SEND_BLOCKED');
+  assert.equal(evaluateHardstops({ action: 'rule_edit', source: 'web' }).allowed, false);
 });
 
 test('AGENT_ENV_MARKERS includes PAPERCLIP_WORKER_LEASE_ID', async () => {

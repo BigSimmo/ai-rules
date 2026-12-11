@@ -391,6 +391,9 @@ test('PowerShell gets the exact command as -EncodedCommand; bash gets it as one 
   assert.match(bin, /WindowsPowerShell.v1\.0.powershell\.exe$/);
   assert.deepEqual(argv.slice(0, 5), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand']);
   assert.equal(Buffer.from(argv[5], 'base64').toString('utf16le'), cmd);
+  const [bash, bashArgs] = shellInvocation('win32', cmd, { ProgramFiles: 'C:\\Program Files' }, 'bash');
+  assert.match(bash, /Program Files\\Git\\bin\\bash\.exe$/i);
+  assert.deepEqual(bashArgs, ['--noprofile', '--norc', '-c', cmd]);
   assert.deepEqual(shellInvocation('linux', cmd), ['/bin/bash', ['--noprofile', '--norc', '-c', cmd]]);
 });
 

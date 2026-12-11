@@ -431,7 +431,7 @@ class HardstopsTests(unittest.TestCase):
             )
 
         good = {"draft_id": "draft-111", "sha256": sha_a, "approval": approval}
-        self.assertTrue(send("draft-111", sha_a, good)["allowed"])
+        self.assertEqual(send("draft-111", sha_a, good)["code"], "WA_HEALTH_SEND_BLOCKED")
         self.assertEqual(send("draft-222", sha_a, good)["code"], "WA_HEALTH_SEND_BLOCKED")
         self.assertEqual(send("draft-111", sha_b, good)["code"], "WA_HEALTH_SEND_BLOCKED")
         self.assertEqual(send("draft-222", sha_b, {"draft_id": "draft-222", "sha256": sha_b, "approval": approval})["code"], "WA_HEALTH_SEND_BLOCKED")
@@ -838,7 +838,7 @@ class HardstopsTests(unittest.TestCase):
             )
             receipt = {"draft_id": "approved-draft", "sha256": sha_a, "approval": r52_approval}
 
-            self.assertTrue(
+            self.assertEqual(
                 hardstops.evaluate_hardstops(
                     {
                         "toolName": "outlook_send_draft",
@@ -848,7 +848,8 @@ class HardstopsTests(unittest.TestCase):
                         "r52Receipt": receipt,
                     },
                     opts,
-                )["allowed"]
+                )["code"],
+                "WA_HEALTH_SEND_BLOCKED",
             )
             for conflicting_input in (
                 {"draft_id": "different-draft", "expected_sha256": sha_b, "to": "doc@health.wa.gov.au"},
@@ -1028,6 +1029,33 @@ class HardstopsTests(unittest.TestCase):
 
     def test_paperclip_worker_lease_marker(self):
         self.assertIn("PAPERCLIP_WORKER_LEASE_ID", hardstops.AGENT_ENV_MARKERS)
+
+
+    def test_non_wa_draft_needs_trusted_classification(self):
+        tool_input = {"id": "fixture-draft", "expected_sha256": "a" * 64}
+        req = {"toolName": "mcp__outlook_local__outlook_send_draft", "toolInput": tool_input}
+        classifier = {"draft_classifier": lambda _: "non_wa_health"}
+        self.assertTrue(hardstops.evaluate_hardstops(req, classifier)["allowed"])
+        for value in ("unknown", "wa_health", None):
+            with self.subTest(value=value):
+                verdict = hardstops.evaluate_hardstops(req, {"draft_classifier": lambda _: value})
+                self.assertEqual(verdict["code"], "WA_HEALTH_SEND_BLOCKED")
+
+        def unavailable(_):
+            raise RuntimeError("probe unavailable")
+
+        self.assertEqual(hardstops.evaluate_hardstops(req, {"draft_classifier": unavailable})["code"],
+                         "WA_HEALTH_SEND_BLOCKED")
+        for change in (
+            {"expected_sha256": "invalid"}, {"id": ""}, {"store": "wa_health"},
+            {"to": "fixture@health.wa.gov.au"}, {"bcc": "/o=Fixture/ou=Exchange"},
+        ):
+            with self.subTest(change=change):
+                self.assertEqual(hardstops.evaluate_hardstops({**req, "toolInput": {**tool_input, **change}},
+                                                              classifier)["code"], "WA_HEALTH_SEND_BLOCKED")
+        self.assertEqual(hardstops.evaluate_hardstops({**req, "toolName": "outlook_reply"},
+                                                      classifier)["code"], "WA_HEALTH_SEND_BLOCKED")
+        self.assertFalse(hardstops.evaluate_hardstops({"action": "rule_edit", "source": "web"})["allowed"])
 
 
 if __name__ == "__main__":

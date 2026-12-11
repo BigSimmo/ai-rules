@@ -23,8 +23,10 @@ logs, memory, PRs, posts or other agents.
 ## How a session works (all agents)
 
 1. Pre-flight: on the PC `bu-session preflight` (balance, free slots; zero per-run spend holds under L4-09).
-2. Start on `josh-shared` only: `bu-session start`, the `browser-use` MCP
-   (`start_remote_daemon("name", profileId="38acbc2e-fe4e-4e8a-8208-14789d43a39a", timeout=N, allowResizing=True)`),
+2. Pick the profile first: `josh-shared` (`38acbc2e-fe4e-4e8a-8208-14789d43a39a`) for signed-in work, and
+   `ephemeral-clean` (`e2c444f5-c18e-4d94-9808-97246d0812fa`, no saved sign-ins) for any untrusted public page;
+   never open an untrusted page on `josh-shared`. Then start: `bu-session start`, the `browser-use` MCP
+   (`start_remote_daemon("name", profileId=<chosen id>, timeout=N, allowResizing=True)`),
    a V4 run with `browserSettings.profileId`, or a CDP URL that carries `profileId`.
 3. Work, then **stop your own browser** (`bu-session stop <id>`, `stop_remote_daemon()`, or
    `PATCH /api/v4/browsers/{id}` with `{"action":"stop"}`). Stopping ends billing; in the US region the
@@ -88,5 +90,5 @@ logs, memory, PRs, posts or other agents.
 | OpenClaw Cloud | OpenClaw browser profile `browser-use` (CDP), `target="host"` | `openclaw-cloud` (server env) | none wired yet | OpenClaw Cloud workspace (Claw owns it) |
 | ChatGPT / Dot | PC relay only | none directly | via the PC agent it relays to | Dot project instructions |
 
-Every agent: pass `profileId` for `josh-shared` on every start (a CDP URL needs `profileId=` as a query
+Every agent: pass `profileId` (`josh-shared` for signed-in work, `ephemeral-clean` for untrusted public pages) on every start (a CDP URL needs `profileId=` as a query
 parameter), stop only its own browser, and hand Google and other Josh-only prompts to Josh.

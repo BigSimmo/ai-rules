@@ -20,3 +20,6 @@ proposals/*
 
 # Runtime write lock for the canonical rule ledger
 /ledger/.rule-ledger.jsonl.lock
+
+# Golden-config exports (local only, never commit)
+golden-config/

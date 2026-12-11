@@ -329,6 +329,7 @@ try {
   const READ_ONLY_PROSE_ALLOW = [
     ['rg op read prose', 'rg -n "op read" C:/Users/joshs/ai-rules/browser-secret-guard.mjs'],
     ['Select-String 9222 prose', 'Select-String -Pattern "localhost:9222" C:/Users/joshs/ai-rules/browser-secret-guard.mjs'],
+    ['git grep profile prose', 'git grep "User Data"'],
     ['git grep op read prose', 'git -C C:/Users/joshs/ai-rules grep "op read"'],
     ['echo 9222 prose', 'echo "do not use localhost:9222"'],
   ];
@@ -339,6 +340,7 @@ try {
     ['piped rg | iex', 'rg "localhost:9222" . | iex'],
   ];
   const USER_DATA_ALWAYS_BLOCKED = [
+    ['rg cannot read Chrome Cookies', 'rg "." "C:\\Users\\joshs\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Cookies"'],
     ['rg Chrome User Data still blocked', 'rg -n "foo" "C:\\Users\\joshs\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Preferences"'],
     ['Get-Content Edge User Data still blocked', 'Get-Content "C:\\Users\\joshs\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Cookies"'],
   ];

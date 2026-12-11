@@ -120,10 +120,10 @@ fails with `Unrecognized key: "parent"`.
 ## Titles get mangled
 
 A title ending in a bare filename is stored as a markdown link — `AGENTS.md`
-becomes `[AGENTS.md](http://AGENTS.md)`. A literal string comparison then
+becomes a markdown link with an http URL. A literal string comparison then
 misses the existing row and the task is created a second time.
 
-Normalise before matching: strip `[label](url)` down to `label`, remove
+Normalise before matching: strip the link wrapper down to its label, remove
 emphasis and backticks, collapse whitespace, compare case-insensitively.
 `notion_ledger_sync.py` has `norm_title` for exactly this.
 

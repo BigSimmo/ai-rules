@@ -16,8 +16,10 @@ import { spawnSync } from 'node:child_process';
 let decodeEncodedCommands = () => ({ decoded: [], undecodable: false });
 let deobfuscateShell = text => text;
 let extractIexBodies = () => [];
+let shellStatementWriteTargets = () => [];
+let UNINSPECTABLE_SHELL_WRITE = null;
 try {
-  ({ decodeEncodedCommands, deobfuscateShell, extractIexBodies } = await import(new URL('./protect-ward-flow.mjs', import.meta.url).href));
+  ({ decodeEncodedCommands, deobfuscateShell, extractIexBodies, shellStatementWriteTargets, UNINSPECTABLE_SHELL_WRITE } = await import(new URL('./protect-ward-flow.mjs', import.meta.url).href));
 } catch {}
 
 const HOST = ['antigravity', 'grok', 'openclaw', 'gemini', 'copilot'].includes(process.argv[2]) ? process.argv[2] : 'hermes';
@@ -160,7 +162,7 @@ export function hermesMayAsk(env = process.env, home = os.homedir()) {
   if (HERMES_HEADLESS_MARKERS.some(name => String(env[name] ?? '').trim() !== '' && !/^(?:0|false|no|off)$/i.test(String(env[name]).trim()))) return false;
   if (String(env.HERMES_SESSION_PLATFORM ?? '').trim()) return false;
   if (!hermesLauncherAttests(env, home, nonce)) return false;
-  return hermesApprovalsMode(env, home) === 'manual';
+  return ['manual', 'smart'].includes(hermesApprovalsMode(env, home));
 }
 
 // --- Remote asks: Josh's own Telegram DM or his own SMS number -----------------------------------------------------
@@ -271,7 +273,7 @@ export function hermesRemoteAskPlatform(payload, env = process.env, home = os.ho
   const allow = readAskAllowlist(env, home);
   if (!allow || !allow[platform].has(chatId) || (userId && !allow[platform].has(userId))) return '';
   if (!hermesLauncherAttests(env, home, nonce)) return '';
-  return hermesApprovalsMode(env, home) === 'manual' ? platform : '';
+  return ['manual', 'smart'].includes(hermesApprovalsMode(env, home)) ? platform : '';
 }
 
 // Which surface an ask goes to: the terminal, or a verified remote session ('telegram' or 'sms').
@@ -705,7 +707,7 @@ function canonicalizeWithSymlinks(absWinPath) {
   return absWinPath.replaceAll('\\', '/');
 }
 
-function resolveTargetPath(target, cwd) {
+function resolveTargetPath(target, cwd, { followLinks = true } = {}) {
   if (typeof target !== 'string' || !target.trim()) return null;
   let p = target.trim();
   const home = os.homedir().replaceAll('\\', '/');
@@ -715,10 +717,13 @@ function resolveTargetPath(target, cwd) {
   p = p.replace(/^\/+[?.]\/+(?:UNC\/+)?/i, m => (/UNC\/+$/i.test(m) ? '//' : ''));
   const mount = /^\/(?:mnt\/)?([a-zA-Z])(?:\/|$)(.*)$/.exec(p);
   if (mount) p = `${mount[1].toUpperCase()}:/${mount[2]}`;
-  if (/^[A-Za-z]:\//.test(p)) return canonicalizeWithSymlinks(path.win32.resolve(p));
+  if (/^[A-Za-z]:\//.test(p)) {
+    const resolved = path.win32.resolve(p);
+    return followLinks ? canonicalizeWithSymlinks(resolved) : resolved.replaceAll('\\', '/');
+  }
   if (/^[A-Za-z]:/.test(p) || p.startsWith('/')) return null;
-  const base = typeof cwd === 'string' && cwd.trim() ? resolveTargetPath(cwd, null) : null;
-  return base ? canonicalizeWithSymlinks(path.win32.resolve(base, p)) : null;
+  const base = typeof cwd === 'string' && cwd.trim() ? resolveTargetPath(cwd, null, { followLinks }) : null;
+  return base ? resolveTargetPath(path.win32.resolve(base, p), null, { followLinks }) : null;
 }
 
 // Files that carry guard state: the Hermes launcher's interactive-session attestation and the spend hold. An agent
@@ -1132,15 +1137,33 @@ export function codeArgsOf(input) {
   return out;
 }
 
-// Josh, 10 Dec 2026: creating a NEW file inside a Backups folder is allowed; overwriting or editing an existing file (or anything that
-// cannot be confirmed absent) stays blocked. The agent-estate lanes/claims exemption is unchanged.
-export function backupsWriteBlockReason(abs, exists = p => { try { lstatSync(p); return true; } catch (e) { return e?.code !== 'ENOENT'; } }) {
-  if (!/^(?:C:\/Users\/[^/]+|D:)\/Backups(?:\/|$)/i.test(abs) || /\/agent-estate\/(?:lanes|claims)\//i.test(abs)) return null;
-  if (!exists(abs)) return null;
-  return `BLOCKED: ${abs} already exists inside Backups, which keeps the only copy of past work. Creating a new file there is allowed; overwriting or editing an existing backup is not. Write a new file beside it or ask Josh.`;
+const BACKUPS_ROOT_RE = /^(?:C:\/Users\/[^/]+|D:)\/Backups(?:\/|$)/i;
+const BACKUP_TASK_FILE_RE = /^C:\/Users\/joshs\/Backups\/claude-work\/[a-z0-9][a-z0-9_-]*\/.+$/i;
+const BACKUP_RESERVED_PART_RE = /^(?:agent-estate|tripwire|secrets|save-point-.*|con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i;
+const REGULAR_FILE_CREATE_RE = /^(?:write|write_file|write_to_file|create_file|file_write|write_text_file)$/i;
+
+export function backupsWriteBlockReason(abs, { create = false, inspect = lstatSync } = {}) {
+  if (!BACKUPS_ROOT_RE.test(abs) || /\/agent-estate\/(?:lanes|claims)\//i.test(abs)) return null;
+  if (create && BACKUP_TASK_FILE_RE.test(abs) && abs.split('/').slice(5).every(part =>
+    part && !BACKUP_RESERVED_PART_RE.test(part) && !/[. ]$|[<>:"|?*\x00-\x1f]/.test(part))) {
+    let candidate = abs;
+    let target = true;
+    while (!/^[a-z]:\/$/i.test(candidate)) {
+      try {
+        const entry = inspect(candidate);
+        if (target || entry.isSymbolicLink() || !entry.isDirectory()) break;
+      } catch (error) {
+        if (error?.code !== 'ENOENT') break;
+      }
+      target = false;
+      candidate = path.win32.dirname(candidate).replaceAll('\\', '/');
+    }
+    if (/^[a-z]:\/$/i.test(candidate)) return null;
+  }
+  return `BLOCKED: ${abs} is protected backup storage. Only new regular files inside a claude-work task folder are permitted. Ask Josh to change this path.`;
 }
 
-function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome) {
+function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome, create) {
   const abs = resolveTargetPath(target, cwd);
   if (!abs) {
     return 'BLOCKED: file-write target path could not be resolved safely. Provide a plain path.';
@@ -1154,7 +1177,10 @@ function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome) {
   if (/(?:^|\/)healthwa\/PERMISSIONS\.md$/i.test(abs)) {
     return `BLOCKED: ${abs} is the WA Health permissions record (PERMISSIONS.md), which cannot be modified without Josh's explicit approval.`;
   }
-  const backupsDeny = backupsWriteBlockReason(abs);
+  const lexical = resolveTargetPath(target, cwd, { followLinks: false });
+  const allowCreate = create && !/[\\/]\s*$/.test(target);
+  const backupsDeny = backupsWriteBlockReason(lexical, { create: allowCreate })
+    ?? backupsWriteBlockReason(abs, { create: allowCreate && lexical.toLowerCase() === abs.toLowerCase() });
   if (backupsDeny) return backupsDeny;
   if (/^D:\/(?:Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)(?:\/|$)/i.test(abs) ||
       new RegExp(`^${homeEsc}/(?:LocalNotes/BasicMemory|\\.grok/hooks)(?:/|$)`, 'i').test(abs) ||
@@ -1173,8 +1199,9 @@ function fileWriteDenyReason(target, cwd, isGuardPath, canonicalGuardHome) {
 // The first reason any path a file tool names is refused, or null. A delete, move or rename tool also may not take the
 // Hermes run folder (or a parent of it) with it; the shell checks already refuse that, so the file tools must too.
 function fileTargetsDenyReason(targetFiles, rawTool, cwd, isGuardPath, canonicalGuardHome) {
+  const create = REGULAR_FILE_CREATE_RE.test(rawTool.split('__').at(-1));
   for (const targetFile of targetFiles) {
-    const reason = fileWriteDenyReason(targetFile, cwd, isGuardPath, canonicalGuardHome);
+    const reason = fileWriteDenyReason(targetFile, cwd, isGuardPath, canonicalGuardHome, create);
     if (reason) return reason;
   }
   if (isFileRemoveTool(rawTool)) {
@@ -1336,29 +1363,19 @@ function activeWriterLeaseDecision(absPath, payload) {
   }
 }
 
-const SHELL_WRITE_VERB_RE = /(?:^|[\s;|&("'`{])(?:set-content|add-content|out-file|clear-content|new-item|remove-item|rename-item|move-item|copy-item|tee-object|sc|ac|ni|ri|rni|mi|cpi|tee|cp|mv|rm|copy|move|del|erase|ren|rename|sed|install|truncate|dd|ln)(?=[\s;|&)"'`}]|$)|\[(?:system\.)?io\.file\]::|writealltext|writeallbytes|writealllines|appendalltext|open\s*\(|\bsubprocess\b|\.write\s*\(/i;
-
-// Paths a shell command may write to, limited to shared critical files.
-// Redirect targets are always treated as writes; every other path token is
-// treated as a possible write target only when the command uses a write verb.
-function shellWriteLeaseTargets(command, cwd) {
+export function shellWriteLeaseTargets(command, cwd, shells = ['powershell', 'bash']) {
   if (typeof command !== 'string' || !command) return [];
-  const targets = new Set();
-  const add = tok => {
-    const clean = String(tok ?? '').replace(/^["'`]+|["'`;,)]+$/g, '');
-    if (!clean) return;
-    const abs = resolveTargetPath(clean, cwd);
-    if (abs && isSharedCriticalFile(abs)) targets.add(abs);
-  };
-  for (const m of command.matchAll(/(?:^|[^<>-])(?:\d|\*|\*&1)?>>?\s*("[^"]+"|'[^']+'|[^\s;|&)<>]+)/g)) add(m[1]);
-  if (SHELL_WRITE_VERB_RE.test(command)) {
-    for (const tok of command.split(/[\s;|&,()=<>"'`]+/)) add(tok);
-  }
-  return [...targets];
+  const paths = shells.flatMap(shell => shellStatementWriteTargets(command, shell));
+  if (UNINSPECTABLE_SHELL_WRITE && paths.includes(UNINSPECTABLE_SHELL_WRITE)) return [UNINSPECTABLE_SHELL_WRITE];
+  return [...new Set(paths.map(target => resolveTargetPath(target, cwd))
+    .filter(abs => abs && isSharedCriticalFile(abs)))];
 }
 
-function shellWriteLeaseDecision(command, cwd, payload) {
-  for (const abs of shellWriteLeaseTargets(command, cwd)) {
+function shellWriteLeaseDecision(command, cwd, payload, shells) {
+  for (const abs of shellWriteLeaseTargets(command, cwd, shells)) {
+    if (abs === UNINSPECTABLE_SHELL_WRITE) {
+      return 'BLOCKED: shell nesting is too deep to inspect for writes to shared critical files, so the writer lease cannot be checked. Split the command into simpler steps.';
+    }
     const deny = activeWriterLeaseDecision(abs, payload);
     if (deny) return deny;
   }
@@ -3055,6 +3072,11 @@ if (isDirect) {
       const { estopDecision } = await import(siblingUrl('protect-ward-flow.mjs'));
       const estopDeny = estopDecision(payload);
       const { evaluateHardstops } = await import(siblingUrl('hardstops.mjs'));
+      const { classifyOutlookDraft } = await import(siblingUrl('mail-guard.mjs'));
+      let draftClassification;
+      const draftClassifier = request => draftClassification ??= (
+        CAN_ASK && !estopDeny && process.env.SHARED_GUARD_TEST !== '1' ? classifyOutlookDraft(request) : 'unknown'
+      );
       const hsVerdict = evaluateHardstops(
         buildHardstopsRequest(payload, rawTool, mcpPayload, command),
         {
@@ -3066,6 +3088,7 @@ if (isDirect) {
           joshTelegramId: process.env.JOSH_TELEGRAM_ID || undefined,
           hostId: process.env.HERMES_HOST_ID || HOST,
           installedHosts: String(process.env.HERMES_GODMODE_HOSTS || '').split(',').map(s => s.trim()).filter(Boolean),
+          draftClassifier,
           env: process.env,
         },
       );
@@ -3164,8 +3187,10 @@ if (isDirect) {
         if (!denyReason && (mcpPayload.tool_name.startsWith('mcp__') || rawTool === 'list_resources' || rawTool === 'read_resource')) {
           if (mcpPayload.tool_name.startsWith('mcp__')) {
             const { mailDecision } = await import(siblingUrl('mail-guard.mjs'));
-            const mail = mailDecision(mcpPayload, { refused: !CAN_ASK });
-            if (mail && !(HOST === 'hermes' && !mail.hard && /^mcp__outlook[-_]?local__/i.test(mcpPayload.tool_name))) {
+            const mail = mailDecision(mcpPayload, { refused: !CAN_ASK, draftClassifier });
+            const hermesOwnOutlookGate = HOST === 'hermes' && /^mcp__outlook[-_]?local__/i.test(mcpPayload.tool_name)
+              && !/outlook_send_draft$/i.test(mcpPayload.tool_name);
+            if (mail && !(hermesOwnOutlookGate && !mail.hard)) {
               if (mail.hard || !CAN_ASK) denyReason = mail.message;
               else setAsk(mail.message, `shared-guard:mail:${mcpRuleSuffix}`);
             }
@@ -3208,6 +3233,7 @@ if (isDirect) {
         for (const code of codeArgsOf(inputOf(payload))) denyReason ??= guardStateCodeWriteReason(code, cwd);
         // Nested Hermes: an agent may not start its own Hermes session (it could answer that session's prompts).
         denyReason ??= hermesLaunchReason(command ?? '', codeArgsOf(inputOf(payload)));
+        let shellKinds;
         if (command) {
           const { protectDecision, guardFileDecision } = await import(siblingUrl('protect-ward-flow.mjs'));
           const { shellMailDecision } = await import(siblingUrl('mail-guard.mjs'));
@@ -3215,8 +3241,8 @@ if (isDirect) {
           if (!denyReason && shellMail) denyReason = shellMail.message;
           denyReason ??= guardStateShellWriteReason(command, cwd);
           const grammars = selectGrammars(rawTool, command, inputOf(payload));
-          const mailShells = [...new Set(grammars.map(g => /powershell/i.test(g) ? 'powershell' : 'bash'))];
-          for (const shell of mailShells) {
+          shellKinds = [...new Set(grammars.map(g => /powershell/i.test(g) ? 'powershell' : 'bash'))];
+          for (const shell of shellKinds) {
             const cliHit = cliMailCalendarDecision(command, { canAsk: CAN_ASK, shell });
             if (!cliHit) continue;
             if (cliHit.hard || cliHit.decision === 'deny') denyReason ??= cliHit.reason;
@@ -3266,7 +3292,7 @@ if (isDirect) {
             }
           }
         }
-        if (!denyReason && command) denyReason = runNonVital('shell-write-lease', () => shellWriteLeaseDecision(command, cwd, payload));
+        if (!denyReason && command) denyReason = runNonVital('shell-write-lease', () => shellWriteLeaseDecision(command, cwd, payload, shellKinds));
         if (denyReason) refuse(denyReason);
         else if (askRequests.size > 1) {
           // Josh, 10 Dec 2026: two approvals for the one action are combined into a single prompt that names every reason, instead of
