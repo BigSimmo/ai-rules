@@ -130,3 +130,75 @@ test('concurrent checks wait for an in-flight remote refresh', async () => {
   assert.equal((await first).active, true);
   assert.equal((await second).active, true);
 });
+
+// --- review-thread regressions ---
+import { startupMessage, MAX_REMOTE_STALE_MS } from './estop-core.mjs';
+
+test('digest matches a fixed vector computed by protect-ward-flow.mjs computeEstopDigest', () => {
+  const o = v2({}, { sign: false });
+  assert.equal(computeEstopDigest(o), 'a403e22cbd330b55c99ee1aa9544a3446188d7900331d066c03f8754689915e8');
+});
+
+test('parseAwst rejects impossible calendar dates instead of normalizing them', () => {
+  for (const bad of ['2026-02-31T00:00:00', '2026-13-01T00:00:00', '2026-12-11T25:00:00', '2026-12-11T10:61:00', '2026-02-30', '2026-12-11T10:00:00+08:00x']) {
+    assert.ok(Number.isNaN(parseAwst(bad)), bad);
+  }
+  assert.ok(Number.isNaN(parseAwst('2026-02-31T00:00:00Z')));
+  assert.equal(parseAwst('2028-02-29T00:00:00+08:00'), Date.parse('2028-02-28T16:00:00Z'));
+  // Malformed past-looking expiry must not release the stop.
+  const p = f('cal.json', JSON.stringify({ active: true, created_at: '2026-12-11T00:00:00Z', expires_at: '2026-02-31T00:00:00' }));
+  assert.equal(evaluateFile(p, { now: NOW }).active, true);
+});
+
+test('empty .json state file is corrupt and never lapses; empty plain marker is a normal hold', () => {
+  const p = f('empty.json', '');
+  assert.equal(evaluateFile(p, { now: NOW }).active, true);
+  assert.equal(evaluateFile(p, { now: NOW + 30 * 86400_000 }).active, true);
+  const m = f('EMPTY_ESTOP', '');
+  utimesSync(m, NOW / 1000, NOW / 1000);
+  assert.equal(evaluateFile(m, { now: NOW }).active, true);
+});
+
+test('non-object JSON state ([], null, 5) is corrupt and never lapses', () => {
+  for (const body of ['[]', 'null', '5', '"x"', '[{"active":false}]']) {
+    const p = f('nonobj.json', body);
+    assert.equal(evaluateFile(p, { now: NOW + 30 * 86400_000 }).active, true, body);
+  }
+  const m = f('ESTOP_ARR', '[]');
+  assert.equal(evaluateFile(m, { now: NOW + 30 * 86400_000 }).active, true);
+});
+
+test('remote: never-verified endpoint blocks immediately', async () => {
+  const fetchImpl = async () => { throw new Error('down'); };
+  const check = createRemoteChecker({ url: 'https://x', fetchImpl });
+  assert.equal((await check(NOW)).active, true);
+});
+
+test('remote: staleMs is capped at ten minutes', async () => {
+  let fail = false;
+  const fetchImpl = async () => { if (fail) throw new Error('down'); return { ok: true, status: 200, json: async () => ({ active: false }) }; };
+  const check = createRemoteChecker({ url: 'https://x', cacheMs: 1000, staleMs: 24 * 3600_000, fetchImpl });
+  assert.equal((await check(NOW)).active, false);
+  fail = true;
+  assert.equal((await check(NOW + MAX_REMOTE_STALE_MS - 1000)).active, false);
+  assert.equal((await check(NOW + MAX_REMOTE_STALE_MS + 2000)).active, true);
+});
+
+test('remote: a backwards clock step forces a refresh and blocks when unverified', async () => {
+  let fail = false;
+  let calls = 0;
+  const fetchImpl = async () => { calls += 1; if (fail) throw new Error('down'); return { ok: true, status: 200, json: async () => ({ active: false }) }; };
+  const check = createRemoteChecker({ url: 'https://x', cacheMs: 1000, staleMs: 60_000, fetchImpl });
+  assert.equal((await check(NOW)).active, false);
+  fail = true;
+  const before = calls;
+  assert.equal((await check(NOW - 3600_000)).active, true);
+  assert.ok(calls > before);
+});
+
+test('startup log never includes the remote URL', () => {
+  const msg = startupMessage(['/a'], { remoteUrl: 'https://hub.example/estop?token=SECRET' });
+  assert.doesNotMatch(msg, /SECRET|hub\.example/);
+  assert.match(msg, /remote: configured/);
+  assert.match(startupMessage(['/a'], {}), /remote: none/);
+});

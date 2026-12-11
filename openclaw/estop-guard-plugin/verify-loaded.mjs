@@ -27,7 +27,12 @@ if (!paths.some((p) => typeof p === 'string' && real(p) === real(pluginDir))) {
 // (true or absent counts as enabled unless explicitly false) or the id listed in plugins.enabled.
 const entry = cfg?.plugins?.entries?.[PLUGIN_ID];
 const listed = Array.isArray(cfg?.plugins?.enabled) && cfg.plugins.enabled.includes(PLUGIN_ID);
-if (entry?.enabled === false) fail(`${PLUGIN_ID} is present but enabled:false`);
+// A present entry must be an object whose enabled is absent or boolean true; anything else
+// ("false", 0, null, arrays) may be rejected or ignored by the gateway, so do not print OK for it.
+if (entry !== undefined && (entry === null || typeof entry !== 'object' || Array.isArray(entry)
+  || (entry.enabled !== undefined && entry.enabled !== true))) {
+  fail(`${PLUGIN_ID} entry is malformed or not enabled (enabled must be absent or true): ${JSON.stringify(entry)}`);
+}
 if (!entry && !listed) fail(`${PLUGIN_ID} is not enabled (no plugins.entries.${PLUGIN_ID} or plugins.enabled entry)`);
 
 console.log(`OK: ${cfgPath} lists ${pluginDir} in plugins.load.paths and ${PLUGIN_ID} is enabled.`);

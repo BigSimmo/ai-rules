@@ -1,7 +1,7 @@
 // OpenClaw gateway plugin: blocks every non-read-only tool call while ESTOP is active.
 // Registered at high priority so a block here is terminal (see docs/plugins/hooks/tool-policy.md).
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
-import { createRemoteChecker, decide, DEFAULT_READ_ONLY_TOOLS } from './estop-core.mjs';
+import { createRemoteChecker, decide, startupMessage, DEFAULT_READ_ONLY_TOOLS } from './estop-core.mjs';
 
 const DEFAULT_FILES = ['/data/.openclaw/ESTOP', '/data/.openclaw/state/stop-all-agents.json'];
 
@@ -23,7 +23,7 @@ export default definePluginEntry({
       : null;
 
     const log = typeof api.logger?.info === 'function' ? (m) => api.logger.info(m) : (m) => console.log(m);
-    log(`[josh-estop-guard] ESTOP guard active (before_tool_call, priority 1000). Watching files: ${files.join(', ')}${cfg.remoteUrl ? `; remote: ${cfg.remoteUrl}` : '; remote: none'}`);
+    log(startupMessage(files, cfg));
 
     api.on(
       'before_tool_call',

@@ -12,7 +12,7 @@
       "remoteUrl": { "type": "string" },
       "remoteTokenEnv": { "type": "string" },
       "remoteCacheMs": { "type": "number", "minimum": 1000 },
-      "remoteStaleMs": { "type": "number", "minimum": 10000 },
+      "remoteStaleMs": { "type": "number", "minimum": 10000, "maximum": 600000 },
       "readOnlyTools": { "type": "array", "items": { "type": "string" } }
     }
   }

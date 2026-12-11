@@ -20,9 +20,20 @@ export const DEFAULT_READ_ONLY_TOOLS = Object.freeze([
   'sessions_list', 'sessions_history', 'session_status',
 ]);
 
+// Date.parse silently normalizes impossible dates (2026-02-31, month 13, hour 25), which could turn a
+// malformed expiry into a past one and release a stop. Reject them so the expiry is ignored (fail closed).
+function validCalendar(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[t ](\d{2}):(\d{2})(?::(\d{2}))?)?/i.exec(s);
+  if (!m) return false;
+  const [y, mo, d, h = 0, mi = 0, sec = 0] = m.slice(1).map((v) => (v === undefined ? 0 : Number(v)));
+  if (mo < 1 || mo > 12 || h > 23 || mi > 59 || sec > 59 || d < 1) return false;
+  return d <= new Date(Date.UTC(y, mo, 0)).getUTCDate();
+}
+
 export function parseAwst(value) {
   if (typeof value !== 'string' || !value.trim()) return NaN;
   const s = value.trim();
+  if (!validCalendar(s)) return NaN;
   const hasZone = /(?:z|[+-]\d{2}:?\d{2})$/i.test(s);
   const isoish = /^\d{4}-\d{2}-\d{2}(?:[t ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$/i.test(s);
   if (!hasZone && isoish) {
@@ -98,12 +109,22 @@ export function evaluateFile(file, { now, fs = { readFileSync, statSync: lstatSy
   } catch {
     return { active: true, reason: `cannot read ${file} (fail-closed)` };
   }
-  if (!raw) return evaluateHold(null, { now, mtimeMs: st.mtimeMs });
+  // An empty plain marker (`touch ESTOP`) is an ordinary hold; an empty .json state file is corrupt
+  // (protect-ward-flow treats it the same way) and must not lapse after the 7-day ceiling.
+  if (!raw) {
+    if (/\.json$/i.test(file)) return { active: true, reason: `${file} is empty (corrupt, fail-closed)` };
+    return evaluateHold(null, { now, mtimeMs: st.mtimeMs });
+  }
   let record = null;
   try {
     record = JSON.parse(raw);
   } catch {
     if (/\.json$/i.test(file) || /^[{[]/.test(raw)) return { active: true, reason: `${file} is corrupt (fail-closed)` };
+    return evaluateHold({ reason: raw }, { now, mtimeMs: st.mtimeMs });
+  }
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    // Valid JSON that is not an object ([], null, 5, "x"): corrupt for state files, plain text for markers.
+    if (/\.json$/i.test(file) || /^[{[]/.test(raw)) return { active: true, reason: `${file} is corrupt (fail-closed, invalid_schema)` };
     return evaluateHold({ reason: raw }, { now, mtimeMs: st.mtimeMs });
   }
   const problem = integrityProblem(record);
@@ -117,7 +138,11 @@ export function isReadOnly(toolName, readOnlyTools = DEFAULT_READ_ONLY_TOOLS) {
 }
 
 // Remote state cache. fetchImpl must resolve to { ok, status, json() }.
-export function createRemoteChecker({ url, token, cacheMs = 15_000, staleMs = 600_000, fetchImpl = globalThis.fetch, timeoutMs = 4_000 }) {
+export const MAX_REMOTE_STALE_MS = 600_000;
+export function createRemoteChecker({ url, token, cacheMs = 15_000, staleMs = MAX_REMOTE_STALE_MS, fetchImpl = globalThis.fetch, timeoutMs = 4_000 }) {
+  // The ten-minute fail-closed deadline is a ceiling: config can shorten it, never lengthen it.
+  staleMs = Number.isFinite(staleMs) && staleMs > 0 ? Math.min(staleMs, MAX_REMOTE_STALE_MS) : MAX_REMOTE_STALE_MS;
+  if (!Number.isFinite(cacheMs) || cacheMs <= 0) cacheMs = 15_000;
   let lastOkAt = -Infinity;
   let lastState = { active: false, reason: 'unknown' };
   let lastCheckAt = -Infinity;
@@ -143,14 +168,17 @@ export function createRemoteChecker({ url, token, cacheMs = 15_000, staleMs = 60
   }
 
   return async function check(now = Date.now()) {
-    if (now - lastCheckAt >= cacheMs) {
+    // A wall clock stepped backwards would make now - lastCheckAt / now - lastOkAt negative and freeze both
+    // the refresh and the stale deadline. Treat any backwards step as "must refresh, and unverified".
+    const clockWentBack = now < lastCheckAt || now < lastOkAt;
+    if (clockWentBack || now - lastCheckAt >= cacheMs) {
       lastCheckAt = now;
       inflight ??= refresh(now).catch(() => {}).finally(() => { inflight = null; });
     }
     // Every caller waits for a refresh in flight, so concurrent calls never act on the
     // pre-refresh cached state while a newer answer (possibly an active stop) is pending.
     if (inflight) await inflight;
-    if (now - lastOkAt > staleMs) {
+    if (now < lastOkAt || now - lastOkAt > staleMs) {
       return { active: true, reason: 'remote ESTOP state unverifiable (stale, fail-closed for writes)' };
     }
     return lastState;
@@ -169,4 +197,9 @@ export async function decide({ toolName, files, remoteCheck, readOnlyTools, now 
     blockReason: `BLOCKED: Global emergency stop (ESTOP) is active (${hit.reason}; source ${hit.src}). `
       + 'All agent tool calls are paused until Josh releases the hold (/go in Telegram, or node scripts/estop.mjs release on the PC).',
   };
+}
+
+// Startup log line. Reports only that a remote is configured, never the URL (it may carry credentials).
+export function startupMessage(files, cfg) {
+  return `[josh-estop-guard] ESTOP guard active (before_tool_call, priority 1000). Watching files: ${files.join(', ')}${cfg?.remoteUrl ? '; remote: configured' : '; remote: none'}`;
 }

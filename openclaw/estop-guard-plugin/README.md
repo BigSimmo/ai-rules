@@ -15,7 +15,8 @@ ESTOP sources, any of which can hold:
 2. Optional remote state, set with `remoteUrl` plus `remoteTokenEnv`, for example the Edge Hub ESTOP status that Telegram `/stop` and `/go` drive.
    - The JSON must include `active` as a boolean and may include `expires_at`.
    - Results are cached for 15 s.
-   - If the endpoint can't be verified for 10 minutes, writes are blocked (fail-closed). A network blip under 10 minutes changes nothing.
+   - Until the endpoint has produced one successful check, writes are blocked immediately (fail-closed). After a successful check, a failing endpoint blocks writes once that result is 10 minutes stale; a network blip before then changes nothing. `remoteStaleMs` can shorten but not lengthen this (capped at 600000), and a backwards clock step counts as unverified.
+   - While the endpoint keeps answering `active:true` the hold stays active: the remote is the live source of truth, so the 7-day ceiling applies to marker files, not to a remote that is still asserting the stop.
 
 Any internal error fails closed.
 
@@ -37,4 +38,4 @@ Any internal error fails closed.
 
 ## Test
 
-`node --test openclaw/estop-guard-plugin/estop-core.test.mjs` (15 pass; a bare directory argument fails on Node 22 because it tries to import `index.js`, which needs the OpenClaw SDK). This covers the pure logic only. The OpenClaw SDK wiring in `index.js` is untested until it is deployed on the gateway.
+`node --test 'openclaw/estop-guard-plugin/*.test.mjs'` (25 pass; a bare directory argument fails on Node 22 because it tries to import `index.js`, which needs the OpenClaw SDK). This covers the pure logic only. The OpenClaw SDK wiring in `index.js` is untested until it is deployed on the gateway.
