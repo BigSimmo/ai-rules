@@ -236,14 +236,12 @@ def audit_mcp_drift(
         maybe_external: list[str] = []
         if cid == "claude_code":
             connectors = read_account_connectors(home) or []
-            declared_external = {str(x) for x in cmeta.get("external_servers", [])}
-            for name in list(diff["missing_enabled"]):
-                if _provided_by_account(name, connectors):
-                    account_provided.append(name)
-                    diff["missing_enabled"].remove(name)
-                elif name in declared_external:
-                    maybe_external.append(name)
-                    diff["missing_enabled"].remove(name)
+            declared_external = sorted({str(x) for x in cmeta.get("external_servers", [])})
+            # History is evidence only, not proof of current availability: a missing
+            # expected server stays in the diff (drift) and is merely annotated.
+            account_provided = [n for n in diff["missing_enabled"] if _provided_by_account(n, connectors)]
+            # External servers are classified on their own, independent of the local diff.
+            maybe_external = [n for n in declared_external if n not in act_enabled]
         has_drift = any(diff.values())
         if has_drift:
             drift_count += 1
@@ -254,7 +252,7 @@ def audit_mcp_drift(
             "expected_counts": {"enabled": len(exp_enabled), "disabled": len(exp_disabled)},
             "actual_counts": {"enabled": len(act_enabled), "disabled": len(act_disabled)},
             "diff": diff,
-            "provided_by_account_connector": account_provided,
+            "previously_used_account_connector_matches": account_provided,
             "may_be_provided_by_account_connector_or_plugin": maybe_external,
         })
 
@@ -291,8 +289,8 @@ def main(argv: list[str] | None = None) -> int:
                 if st == "DRIFT":
                     non_empty = {k: v for k, v in item["diff"].items() if v}
                     detail += f" | {non_empty}"
-                if item.get("provided_by_account_connector"):
-                    detail += f" | via claude.ai account connector: {item['provided_by_account_connector']}"
+                if item.get("previously_used_account_connector_matches"):
+                    detail += f" | name matches a previously used claude.ai connector (history, not proof it is connected now): {item['previously_used_account_connector_matches']}"
                 if item.get("may_be_provided_by_account_connector_or_plugin"):
                     detail += f" | may be provided by account connector or plugin (not in local config): {item['may_be_provided_by_account_connector_or_plugin']}"
                 print(f"  {cid:14s}: {st} ({detail})")
