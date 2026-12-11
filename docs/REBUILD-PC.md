@@ -2,22 +2,23 @@
 
 Written 11 Dec 2026 from the live machine (Surface Laptop Studio, Windows 11 Home). Use it with the longer step-by-step
 guide `C:\Users\joshs\Tools\bin\REBUILD-PC-30MIN.md` (built by `build-clean-recovery-bundle.ps1`). If the two disagree,
-check the live machine, then fix whichever is wrong. Nothing here contains a secret: secrets come back from 1Password.
+check the live machine, then fix whichever is wrong. Nothing here contains a secret: secrets come back from 1Password. The export script strips secret-looking values and the output is not committed or cloud-synced by default.
 
 ## 1. Before you need it: refresh the golden config
 
 Run `scripts\export-golden-config.ps1` from the ai-rules repo with `powershell -NoProfile -File` (read-only; safe any time).
-It writes `C:\Users\joshs\Backups\claude-work\golden-config\<yyyyMMdd>\` with:
+It writes `%LOCALAPPDATA%\golden-config\<yyyyMMdd>\` (local only; the script refuses an output folder inside a git repo) with:
 
-- `scheduled-tasks\*.xml`: every non-Microsoft scheduled task (about 89)
+- `scheduled-tasks\*.xml`: every non-Microsoft scheduled task (about 89); secret-looking values in command lines are replaced with `REDACTED`
 - `mcp\*`: MCP server layout for Claude, Gemini, Codex, Hermes and the Paperclip baseline, with env var names only
   (values, headers and URL query strings removed)
 - `versions.json`: tool versions
 - `power-scheme.txt`: active power scheme settings (a real `.pow` export needs an elevated shell:
   `powercfg /export <file> <GUID>`; active scheme on 11 Dec was Balanced, `381b4222-f694-41f0-9685-ff5bb260df2e`)
 
-The Drive sync task `AI_Setup_Backups_Drive_Sync` sweeps `Backups\claude-work` to Google Drive each morning, so the export
-leaves the PC too.
+The output is **not** under `Backups\claude-work`, so `AI_Setup_Backups_Drive_Sync` does not upload it. Skim the files
+(`mcp\*` and the task XML for anything that looks like a credential), then copy the folder to
+`Backups\claude-work\golden-config\` yourself if you want it in the Drive backup. Never commit it.
 
 ## 2. What to reinstall (versions seen on 11 Dec 2026)
 
@@ -57,8 +58,8 @@ Codex, Gemini CLI, Zotero (local API on `127.0.0.1:23119`).
 | Hermes databases and config | `%LOCALAPPDATA%\hermes\backups\nightly-encrypted\daily\hermes-pc-*.zip.enc` (task `Hermes_Nightly_Encrypted_Backup`, 02:30) | `nightly-backup-unified.py` with the key item "Hermes PC Nightly Backup Key" in the Agent API Keys vault |
 | Paperclip database | hourly dumps in `~\.paperclip\instances\default\data\backups\paperclip-*.sql.gz`; daily copy to `G:\My Drive\Estate Backups\paperclip-daily` (task `Paperclip_Daily_Drive_Copy`, 03:20) | `gunzip` then `psql` into the Paperclip database |
 | Git repos | Drive `Estate Backups\<date>\*.bundle` (task `Estate weekly Drive copy`) | `git clone <bundle>` |
-| Scheduled task XML | `Backups\scheduled-task-backups\` and `Backups\claude-work\golden-config\<date>\scheduled-tasks\` | `Register-ScheduledTask -Xml` |
-| MCP and tool config | `Backups\claude-work\golden-config\<date>\mcp\` (names only) and `Backups\config-backups\` | re-enter secrets from 1Password |
+| Scheduled task XML | `Backups\scheduled-task-backups\` and `%LOCALAPPDATA%\golden-config\<date>\scheduled-tasks\` (or the reviewed copy in `Backups\claude-work\golden-config\<date>\`) | `Register-ScheduledTask -Xml` |
+| MCP and tool config | `%LOCALAPPDATA%\golden-config\<date>\mcp\` (names only) and `Backups\config-backups\` | re-enter secrets from 1Password |
 | Work in progress | `Backups\claude-work\` (swept to Drive by `AI_Setup_Backups_Drive_Sync`) | copy back |
 | Rule master | GitHub `BigSimmo/ai-rules` | `git clone` |
 

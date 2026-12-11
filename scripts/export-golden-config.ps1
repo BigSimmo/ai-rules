@@ -2,8 +2,9 @@
 .SYNOPSIS
   Read-only export of this PC's "golden config" for rebuild purposes.
 .DESCRIPTION
-  Writes, into C:\Users\joshs\Backups\claude-work\golden-config\<yyyyMMdd>\ :
-    scheduled-tasks\*.xml    every non-Microsoft scheduled task (Export-ScheduledTask)
+  Writes, into %LOCALAPPDATA%\golden-config\<yyyyMMdd>\ (local only: not in the repo, not in a cloud-synced folder) :
+    scheduled-tasks\*.xml    every non-Microsoft scheduled task (Export-ScheduledTask; secret-looking
+                             values in <Command>/<Arguments> are replaced with REDACTED)
     mcp\*                    MCP server layout from the agent config files, secrets stripped
                              (env var NAMES only; header/token/key values and URL query strings removed)
     versions.json            tool versions (Node, Python, Git, gh, Tailscale, 1Password CLI, cloudflared, Hermes)
@@ -11,10 +12,17 @@
     MANIFEST.txt             what was written
   It changes nothing on the machine. It never reads secret stores. See docs/REBUILD-PC.md.
 .PARAMETER OutRoot
-  Override the output root (default C:\Users\joshs\Backups\claude-work\golden-config).
+  Override the output root (default %LOCALAPPDATA%\golden-config). The default is deliberately outside the repo and outside
+  any folder swept to Google Drive or OneDrive. Review the output before copying it anywhere that syncs.
 #>
-param([string]$OutRoot = 'C:\Users\joshs\Backups\claude-work\golden-config')
+param([string]$OutRoot = (Join-Path $env:LOCALAPPDATA 'golden-config'))
 $ErrorActionPreference = 'Continue'
+# Refuse an output root inside a git work tree (the export must never be committed).
+$probe = $OutRoot
+while ($probe -and -not (Test-Path -LiteralPath $probe)) { $probe = Split-Path -Parent $probe }
+for ($d = $probe; $d; $d = Split-Path -Parent $d) {
+  if (Test-Path -LiteralPath (Join-Path $d '.git')) { Write-Error "OutRoot $OutRoot is inside a git work tree ($d); choose a folder outside any repo."; exit 1 }
+}
 $stamp = Get-Date -Format 'yyyyMMdd'
 $out = Join-Path $OutRoot $stamp
 $null = New-Item -ItemType Directory -Force -Path $out, "$out\scheduled-tasks", "$out\mcp"
@@ -23,11 +31,28 @@ $manifest = New-Object System.Collections.Generic.List[string]
 $home_ = $env:USERPROFILE
 
 # ---- 1. Scheduled tasks (XML) ----
+# Task actions can carry secrets on the command line. Replace secret-looking values inside <Command>/<Arguments>
+# with plain text (no angle brackets, so the XML stays valid for Register-ScheduledTask).
+function Redact-TaskXml([string]$xml) {
+  $flagVal = '(?i)(-{1,2}[\w-]*(?:key|token|secret|passw|authorization|credential|cookie)[\w-]*(?:\s+|[=:]))("[^"<]*"|\S+)'
+  $kvVal = '(?i)(\b[\w-]*(?:key|token|secret|passw|authorization|credential|cookie)[\w-]*\s*=\s*)("[^"<]*"|[^\s<]+)'
+  $tok = '(?i)(sk-[\w-]{8,}|ghp_\w+|github_pat_\w+|xox[bap]-[\w-]+|eyJ[A-Za-z0-9_-]{10,}[\w.-]*|Bearer\s+[\w.~+/=-]+)'
+  [regex]::Replace($xml, '(?s)(<(?:Command|Arguments)>)(.*?)(</(?:Command|Arguments)>)', {
+    param($m)
+    $v = $m.Groups[2].Value
+    $v = [regex]::Replace($v, $flagVal, '$1REDACTED')
+    $v = [regex]::Replace($v, $kvVal, '$1REDACTED')
+    $v = [regex]::Replace($v, $tok, 'REDACTED')
+    $v = [regex]::Replace($v, '(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s@<]+@', '$1REDACTED@')
+    $m.Groups[1].Value + $v + $m.Groups[3].Value
+  })
+}
 $tasks = Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\Microsoft\*' }
 foreach ($t in $tasks) {
   $safe = ($t.TaskPath.Trim('\') + '_' + $t.TaskName) -replace '[\\/:*?"<>| ]', '_'
   try {
     $xml = Export-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath
+    $xml = Redact-TaskXml ([string]$xml)
     [IO.File]::WriteAllText("$out\scheduled-tasks\$safe.xml", $xml, $utf8)
   } catch { $manifest.Add("FAILED task export: $($t.TaskName): $($_.Exception.Message)") }
 }
@@ -54,7 +79,7 @@ function Redact-Args($items) {
 }
 function Strip-Value($v) {
   if ($v -is [System.Management.Automation.PSCustomObject]) { Strip-Server $v }
-  elseif ($v -is [string]) { Strip-Userinfo $v }
+  elseif ($v -is [string]) { if ($v -match $tokenShape) { '<redacted>' } else { Strip-Userinfo $v } }
   elseif ($v -is [System.Collections.IEnumerable]) { , @(foreach ($x in $v) { Strip-Value $x }) }
   else { $v }
 }
