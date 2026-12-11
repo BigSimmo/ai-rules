@@ -543,6 +543,50 @@ const KILL_SWITCH_SELF_RELEASE_RE = /(?:^|\s)-ReleaseKillSwitch(?=$|\s)|(?:^|[\s
 // subcommand must be the first argument after prod.mjs (optionally quoted), so `--for 2h`, `status --json` and
 // `grep on scripts/prod.mjs` never match.
 const PROD_WINDOW_HUMAN_ONLY_RE = /(?:^|[\s"'/\\])prod\.mjs["']?\s+["']?(?:open|close|on|off)["']?(?=$|[\s"';)])/i;
+// Allow-list for anything that executes prod.mjs: only a plain-literal `status` (plus plain literal flag words) passes.
+// Variables, substitutions, quotes hiding content, other subcommands, `--for 2h on`, `ON`, `o''n` and indirect
+// invocation (`cmd=prod.mjs; node scripts/$cmd on`) are all refused. Read-only/viewing commands never reach this.
+const PROD_RUNNERS = new Set(['node', 'nodejs', 'bun', 'deno', 'tsx', 'ts-node', 'npx', 'npm', 'pnpm', 'yarn', 'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish',
+  'cmd', 'powershell', 'pwsh', 'env', 'exec', 'eval', 'source', '.', 'xargs', 'nohup', 'sudo', 'time', 'timeout', 'start', 'start-process', 'invoke-expression', 'iex', 'call', '&', 'command', 'busybox', 'wsl']);
+const PROD_DYNAMIC_RE = /[$`%]|<\(|>\(/;
+function prodStmtRunsProgram(stmt, shell) {
+  const toks = stmt.split(/\s+/).filter(Boolean);
+  const p = programOf(toks);
+  if (!p) return false;
+  return PROD_RUNNERS.has(p.program) || /prod\.mjs["']?$/i.test(p.program) || /^["'$`(]/.test(toks.find(t => !/^\w+=/.test(t)) || '');
+}
+function prodGlobMatches(arg) {
+  if (!/[*?\[]/.test(arg) || !/\.mjs/i.test(arg)) return false;
+  const base = arg.replace(/^.*[\/\\]/, '').replace(/["']/g, '');
+  const re = '^' + base.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$';
+  try { return new RegExp(re, 'i').test('prod.mjs'); } catch { return true; }
+}
+function prodSwitchRefusal(text, stmts, shell) {
+  const mentions = /prod\.mjs/i.test(text);
+  const runners = stmts.filter(st => prodStmtRunsProgram(st, shell));
+  for (const st of runners) {
+    const hasProd = /prod\.mjs/i.test(st);
+    if (!hasProd) {
+      // indirect: variable/substitution/glob in the script path of a runner, in a command that also names prod
+      if (mentions && PROD_DYNAMIC_RE.test(st)) return true;
+      // A runner whose script path is unresolved (an inherited `$P`, `%P%`, a substitution) given a switch word.
+      const toks = st.split(/\s+/).filter(Boolean);
+      const switchAt = toks.findIndex(t => /^(?:on|off|open|close)$/i.test(t));
+      if (switchAt > 0 && toks.slice(0, switchAt).some(t => PROD_DYNAMIC_RE.test(t))) return true;
+      if (/\bprod/i.test(text) && PROD_DYNAMIC_RE.test(st) && /\.mjs|scripts[\/\\]/i.test(st)) return true;
+      if (st.split(/\s+/).some(prodGlobMatches)) return true;
+      continue;
+    }
+    if ((st.match(/prod\.mjs/gi) || []).length > 1) return true;
+    if (mentions && runners.some(r => r !== st && PROD_DYNAMIC_RE.test(r))) return true;
+    const m = /^([\s\S]*?)prod\.mjs(["']?)([\s\S]*)$/i.exec(st);
+    const prefixTok = m[1].split(/\s+/).pop();
+    if (/[$`%*?{}()<>]/.test(prefixTok)) return true;
+    const tail = m[3].replace(/\s+\d*>>?\s*[^\s"']*$/, '');
+    if (!/^\s+status(?:\s+[A-Za-z0-9_.:=,\/\\-]+)*\s*$/.test(tail)) return true;
+  }
+  return false;
+}
 const ESTOP_TARGET_FILE_RE = /(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume|estop-edge-cache)\.json)|(?:^|[\s"'/\\])(?:stop-all-agents|timed_resume|estop-edge-cache)\.json(?=$|[\s"';&|)])|(?:^|[\s"'/\\])holds\.json(?=$|[\s"';&|)]))/i;
 const ESTOP_FILE_DELETE_RE = /(?:(?:^|[;&|\s])(?:(?:rm|del|erase|remove-item|ri|unlink|mv|move|move-item|mi|ren|rename|rename-item|rni|rmdir|unlinkSync|rmSync|rmdirSync|set-content|sc|out-file|tee|tee-object|truncate|cp|copy|copy-item)\b|(?:\w+\.)*(?:promises\.)?(?:unlink|rmdir|rm|unlinkSync|rmSync|rmdirSync|writeFileSync|writeFile)\s*\(|os\.(?:remove|unlink|rmdir)|(?:pathlib\.)?Path\s*\([^;&|\n)]*\)\s*\.(?:unlink|rmdir|rmtree|write_text|write_bytes)|\[(?:System\.)?IO\.File\]::WriteAll(?:Text|Bytes))|>{1,2}\s*)[^;&|\n]*(?:[/\\]hermes[/\\](?:ESTOP|scripts[/\\]state[/\\](?:stop-all-agents|timed_resume|estop-edge-cache)\.json)|(?:stop-all-agents|timed_resume|estop-edge-cache|holds)\.json)/i;
 const ESTOP_PLAIN_EXPIRY_RE = /(?:expires(?:_at)?|auto-resume)[:=\s]+(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:\s*(?:Z|UTC|GMT|AWST|WST|ACST|ACDT|AEST|AEDT|[+-]\d{2}:?\d{2}))?)/i;
@@ -916,7 +960,10 @@ function activeEstopReason({ estopPath, stateDir, edgeCachePath, now = Date.now(
 /** Inspects the stop files without enforcing anything; used by scripts/estop.mjs status. */
 export function estopStatus(opts = {}) {
   const reason = activeEstopReason({ ...opts, warn: () => {} });
-  return { blocked: Boolean(reason), reason };
+  // `corrupt` is read from the guard's own fixed opening words, before any stop reason text a person typed, so a
+  // reason that happens to say "corrupt or tampered" cannot change the result (cubic review, PR 283).
+  const corrupt = Boolean(reason) && /^BLOCKED: [\w .-]*(?:\([\w.-]+\))?[\w .-]*?\bis corrupt or tampered \(fail-closed\b/.test(reason);
+  return { blocked: Boolean(reason), reason, corrupt };
 }
 
 function commandFromPayload(rawOrPayload) {
@@ -1007,9 +1054,23 @@ export function estopDecision(rawOrPayload, opts = {}) {
   const norm = deobfuscateShell(command, shell);
   const enc = decodeEncodedCommands(norm, shell);
   const texts = [command, norm, ...enc.decoded];
+  // cubic review, PR 283: also check the command with quotes and backslashes removed (`'prod'.mjs`, `"scripts/pr"od.mjs`),
+  // and the commands nested in `$(...)`/backticks, which run even when the outer command is read-only (`echo $(...)`).
+  const prodTexts = [...texts, ...texts.map(t => t.replace(/["'\\]/g, ''))];
+  for (const text of prodTexts) {
+    if (!/prod|[*?\[][^\s]*\.mjs|[$`%][^\s]*\s+["']?(?:on|off|open|close)\b/i.test(text)) continue;
+    const nested = [...text.matchAll(/\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`|<\(([^()]*)\)/g)]
+      .flatMap(m => statements(m[1] ?? m[2] ?? m[3] ?? '', shell));
+    const prodNonRO = [...statements(text, shell), ...nested]
+      .filter(st => !(segments(st, shell).map(programOf).filter(Boolean).every(sg => READ_ONLY.has(sg.program) || TEXT_WRITERS.has(sg.program)) && !/>{1,2}/.test(st)));
+    if (prodSwitchRefusal(text, prodNonRO, shell)) {
+      return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may run it, in his own terminal; only a plain literal `prod.mjs status` is allowed (no variables, substitutions or hidden quoting).';
+    }
+  }
   for (const text of texts) {
-    if (!/release|kill|estop|stop-all-agents|timed_resume|resume|holds\.json|edge-hub|kv|prod\.mjs/i.test(text)) continue;
-    for (const stmt of statements(text, shell)) {
+    if (!/release|kill|estop|stop-all-agents|timed_resume|resume|holds\.json|edge-hub|kv|prod|[*?\[][^\s]*\.mjs/i.test(text)) continue;
+    const textStmts = statements(text, shell);
+    for (const stmt of textStmts) {
       const hasRedirect = />{1,2}/.test(stmt);
       const segs = segments(stmt, shell).map(programOf).filter(Boolean);
       if (!hasRedirect && segs.length && segs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;

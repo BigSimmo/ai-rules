@@ -854,10 +854,13 @@ try {
     for (const host of ['grok', 'antigravity']) {
       r = run(host, {
         tool_name: 'mcp__supermemory__add_memory',
-        tool_input: { content: 'Patient Medicare 2123 45678 1 for follow-up' },
+        // Josh, 11 Dec 2026: one shared rule; a UMRN/MRN next to a patient name hard-denies (a Medicare number alone no longer does).
+        tool_input: { content: 'Review Mr Smith UMRN 1234567 for follow-up' },
       });
-      assert.equal(r.status, 2, `${host}: Medicare PHI memory write must hard-deny exit 2, got ${r.status}: ${r.stdout}`);
-      assert.match(r.stdout, /"decision":"deny"/, `${host}: Medicare PHI must emit deny decision, not ask`);
+      assert.equal(r.status, 2, `${host}: UMRN+name memory write must hard-deny exit 2, got ${r.status}: ${r.stdout}`);
+      assert.match(r.stdout, /"decision":"deny"/, `${host}: UMRN+name must emit deny decision, not ask`);
+      r = run(host, { tool_name: 'mcp__supermemory__add_memory', tool_input: { content: 'Patient Medicare 2123 45678 1 for follow-up' } });
+      assert.equal(r.status, 0, `${host}: an identifier on its own is allowed under the shared rule: ${r.stdout}`);
 
       r = run(host, {
         tool_name: 'mcp__supermemory__add_memory',
@@ -921,9 +924,9 @@ try {
     r = run('antigravity', {
       tool_name: 'call_mcp_tool',
       conversationId: 'test-pr220-phi',
-      tool_input: { ServerName: 'supermemory', ToolName: 'add_memory', Arguments: { content: 'Patient UMRN: 1234567 seen', namespace: 'codex_continuity' } },
+      tool_input: { ServerName: 'supermemory', ToolName: 'add_memory', Arguments: { content: 'Jane Citizen UMRN: 1234567 seen', namespace: 'codex_continuity' } },
     });
-    assert.equal(r.status, 2, 'Supermemory add_memory must still block A4 store_send PHI');
+    assert.equal(r.status, 2, 'Supermemory add_memory must still block a UMRN next to a patient name');
 
     // Codex P1 (PR #226): hardstops.mjs wired into shared-guard-adapter enforces secret-print,
     // godmode lock, bulk/clustered pushes, and shell production deployments while allowing API token headers.

@@ -5,7 +5,7 @@
 // Reading, searching and drafting pass. Agent-to-agent messages (Hermes, Telegram, Crosswalk agent
 // numbers) are exempt. Returns a list of reasons; empty means "not a send". The host decides ask or deny.
 import { decodeEncodedCommands, deobfuscateShell, extractIexBodies, foldSimpleStringConcat } from './protect-ward-flow.mjs';
-import { checkObjectPatientData, loadWaHealthRoutingSpec } from './patient-filter.mjs';
+import { checkObjectPatientData, loadWaHealthRoutingSpec, PATIENT_WRITE_TIER } from './patient-filter.mjs';
 
 const MAIL_TOOLKIT = '(GMAIL|OUTLOOK|MICROSOFT_OUTLOOK|OFFICE365|EXCHANGE|YAHOO|ZOHO_MAIL|AGENT_MAIL|AGENTMAIL|SENDGRID|MAILGUN|MAILCHIMP|RESEND|POSTMARK|BREVO|SMTP)';
 const SLUG_SEND = new RegExp(`^${MAIL_TOOLKIT}_.*(SEND|REPLY|FORWARD|RESPOND)`, 'i');
@@ -100,7 +100,7 @@ export function mailMessage(reasons, refused) {
 }
 
 /** Decision for a raw hook payload: null, or { reasons, message }. Throws only on a bug (the caller fails closed). */
-export function mailDecision(payload, { refused = false } = {}) {
+export function mailDecision(payload, { refused = false, skipPatientCheck = false } = {}) {
   if (!payload || typeof payload !== 'object') return null;
   const toolName = String(payload.tool_name ?? payload.toolName ?? '');
   const input = payload.tool_input ?? payload.toolInput;
@@ -182,17 +182,18 @@ export function mailDecision(payload, { refused = false } = {}) {
     };
   }
 
-  // Phase A4 store_send patient filter on non-Outlook external mail sends.
-  if (isNonDelete && !isOutlookLocal) {
-    const phi = checkObjectPatientData(input, { tier: 'store_send' });
+  // Patient filter on non-Outlook external mail sends: the one shared rule (Josh, 11 Dec 2026), a UMRN/MRN near a
+  // likely patient name. Claude Code's hook masks instead (skipPatientCheck) and runs the masking step itself.
+  if (isNonDelete && !isOutlookLocal && !skipPatientCheck) {
+    const phi = checkObjectPatientData(input, { tier: PATIENT_WRITE_TIER });
     if (phi.blocked) {
       return {
         reasons: [...reasons, ...phi.reasons],
         hard: true,
         message:
-          'Mail guardrail (patient filter): blocked external mail send containing patient-identifying data (' +
+          'Mail guardrail (patient filter): a UMRN/MRN number is next to a likely patient name (' +
           phi.reasons.join(', ') +
-          ').',
+          '). Replace the name and number with "[patient details removed]" and send again; a bare number or a name on its own is fine.',
       };
     }
   }

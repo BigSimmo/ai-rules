@@ -1,0 +1,15 @@
+{
+  "name": "supermemory-hook",
+  "version": "1.0.0",
+  "description": "Canonical hooks-src/supermemory_hook.py copied to the Antigravity/Gemini CLI and Grok CLI installed hook folders so sync.sh sees and fixes drift",
+  "extra_files": [
+    {
+      "source": "hooks-src/supermemory_hook.py",
+      "target": ".gemini/config/hooks/supermemory_hook.py"
+    },
+    {
+      "source": "hooks-src/supermemory_hook.py",
+      "target": ".grok/hooks/supermemory_hook.py"
+    }
+  ]
+}
