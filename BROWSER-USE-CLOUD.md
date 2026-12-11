@@ -5,7 +5,7 @@ Reference for every agent that uses the shared cloud browser (global rules §5, 
 one-time/2FA codes, SSO ("Sign in with ...") prompts, OAuth/consent screens, Google security prompts,
 payments and sensitive sites stay Josh's (§5, skill `vault-rule`).
 
-Checked 9 Dec 2026 (AWST) against the live account (read-only calls) and docs.browser-use.com.
+Checked 9 Dec 2026 (AWST) against the live account (read-only calls) and docs.browser-use.com. The `ephemeral-clean` row was added on 11 Dec 2026 and has not been re-checked against the live account since.
 
 ## Fixed facts (none of these are secrets)
 
@@ -13,6 +13,7 @@ Checked 9 Dec 2026 (AWST) against the live account (read-only calls) and docs.br
 | --- | --- |
 | Account / project | joshsimpson@outlook.com.au, "Default Project" `cac11730-a543-464a-b3e4-1584caf8b021` |
 | Shared profile | `josh-shared`, id `38acbc2e-fe4e-4e8a-8208-14789d43a39a` (other profiles `hermes-login` and `Personal Profile` are not for shared use) |
+| Clean profile | `ephemeral-clean`, id `e2c444f5-c18e-4d94-9808-97246d0812fa` (created 11 Dec 2026; no logins, no saved cookies). **Use it for any untrusted public page**; never sign in on it. |
 | API keys (names only) | `key` (PC), `Overview 06/12/26 22:00` (box), `Hermes Cloud 2026-12`, `openclaw-cloud`. Never print, copy or commit a key; refer to it by name. |
 | 1Password integration | Service account `Browser Use Cloud`, read-only. Reaches **Agent Browser Logins** `fgp4sytzn7gzj7ssc5q66wna4e` and **Agent API Keys** `7tagrg6hpcwf2ul6laiuv74egi`. Never `Personal`. |
 | API | `https://api.browser-use.com`, header `X-Browser-Use-API-Key` (no `Bearer`). Browsers: `POST /api/v4/browsers`; hosted agent runs: `POST /api/v4/runs`. |
@@ -23,7 +24,7 @@ logs, memory, PRs, posts or other agents.
 ## How a session works (all agents)
 
 1. Pre-flight: on the PC `bu-session preflight` (balance, free slots; zero per-run spend holds under L4-09).
-2. Start on `josh-shared` only: `bu-session start`, the `browser-use` MCP
+2. Pick the profile: untrusted public pages go on `ephemeral-clean` (pass its id as `profileId` instead); anything that needs a saved login goes on `josh-shared`. Start on `josh-shared` only for permitted logged-in work: `bu-session start`, the `browser-use` MCP
    (`start_remote_daemon("name", profileId="38acbc2e-fe4e-4e8a-8208-14789d43a39a", timeout=N, allowResizing=True)`),
    a V4 run with `browserSettings.profileId`, or a CDP URL that carries `profileId`.
 3. Work, then **stop your own browser** (`bu-session stop <id>`, `stop_remote_daemon()`, or
@@ -88,5 +89,5 @@ logs, memory, PRs, posts or other agents.
 | OpenClaw Cloud | OpenClaw browser profile `browser-use` (CDP), `target="host"` | `openclaw-cloud` (server env) | none wired yet | OpenClaw Cloud workspace (Claw owns it) |
 | ChatGPT / Dot | PC relay only | none directly | via the PC agent it relays to | Dot project instructions |
 
-Every agent: pass `profileId` for `josh-shared` on every start (a CDP URL needs `profileId=` as a query
-parameter), stop only its own browser, and hand Google and other Josh-only prompts to Josh.
+Every agent: pass `profileId` on every start (a CDP URL needs `profileId=` as a query
+parameter): `ephemeral-clean` for untrusted public pages, `josh-shared` only for permitted logged-in work. Stop only its own browser, and hand Google and other Josh-only prompts to Josh.
