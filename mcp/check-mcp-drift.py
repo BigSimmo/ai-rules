@@ -136,6 +136,34 @@ def _read_hermes_yaml_servers(path: Path) -> dict[str, list[str]] | None:
     return _parse_yaml_mcp_servers_fallback(text)
 
 
+def _norm(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(name).lower())
+
+
+def read_account_connectors(home: Path) -> list[str] | None:
+    """Names of claude.ai account-level connectors Claude Code has used (names only).
+
+    They are not in ~/.claude.json `mcpServers`, so a local-config read alone
+    reports them as missing. Source: `claudeAiMcpEverConnected` in ~/.claude.json.
+    """
+    path = home / ".claude.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except CONFIG_READ_ERRORS:
+        return None
+    names = data.get("claudeAiMcpEverConnected") if isinstance(data, dict) else None
+    if not isinstance(names, list):
+        return []
+    return sorted(re.sub(r"^claude\.ai\s+", "", str(n), flags=re.I) for n in names)
+
+
+def _provided_by_account(expected: str, connectors: list[str]) -> bool:
+    e = _norm(expected)
+    return bool(e) and any(_norm(c).startswith(e) or e.startswith(_norm(c)) for c in connectors if _norm(c))
+
+
 CLIENT_LOADERS = {
     "claude_code": (".claude.json", lambda p: _read_json_servers(p, ("mcpServers",))),
     "codex": (".codex/config.toml", lambda p: _read_toml_servers(p, ("mcp_servers",))),
@@ -204,6 +232,18 @@ def audit_mcp_drift(
             "extra_disabled": sorted(set(act_disabled) - set(exp_disabled)),
             "missing_disabled": sorted(set(exp_disabled) - set(act_disabled)),
         }
+        account_provided: list[str] = []
+        maybe_external: list[str] = []
+        if cid == "claude_code":
+            connectors = read_account_connectors(home) or []
+            declared_external = {str(x) for x in cmeta.get("external_servers", [])}
+            for name in list(diff["missing_enabled"]):
+                if _provided_by_account(name, connectors):
+                    account_provided.append(name)
+                    diff["missing_enabled"].remove(name)
+                elif name in declared_external:
+                    maybe_external.append(name)
+                    diff["missing_enabled"].remove(name)
         has_drift = any(diff.values())
         if has_drift:
             drift_count += 1
@@ -214,6 +254,8 @@ def audit_mcp_drift(
             "expected_counts": {"enabled": len(exp_enabled), "disabled": len(exp_disabled)},
             "actual_counts": {"enabled": len(act_enabled), "disabled": len(act_disabled)},
             "diff": diff,
+            "provided_by_account_connector": account_provided,
+            "may_be_provided_by_account_connector_or_plugin": maybe_external,
         })
 
     return {
@@ -249,6 +291,10 @@ def main(argv: list[str] | None = None) -> int:
                 if st == "DRIFT":
                     non_empty = {k: v for k, v in item["diff"].items() if v}
                     detail += f" | {non_empty}"
+                if item.get("provided_by_account_connector"):
+                    detail += f" | via claude.ai account connector: {item['provided_by_account_connector']}"
+                if item.get("may_be_provided_by_account_connector_or_plugin"):
+                    detail += f" | may be provided by account connector or plugin (not in local config): {item['may_be_provided_by_account_connector_or_plugin']}"
                 print(f"  {cid:14s}: {st} ({detail})")
             else:
                 reason = item.get("reason") or item.get("error") or item.get("config_rel", "")

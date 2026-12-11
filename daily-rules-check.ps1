@@ -223,6 +223,23 @@ try {
     $housekeeping += "documentation links: $($bad.Count) dead or OneDrive reference(s); first: $($bad | Select-Object -First 1)"
   }
 } catch { $critical += 'documentation link checker could not run' }
+# MCP configuration drift (read-only, names only; L1.1): housekeeping, never urgent. Account connectors are labelled, not missing.
+try {
+  $mcpOut = @(& python "$dir/mcp/check-mcp-drift.py" 2>&1)
+  if ($LASTEXITCODE -ne 0) {
+    $driftLines = @($mcpOut | Where-Object { $_ -match ':\s+(DRIFT|ERROR|MISSING)\b' })
+    $housekeeping += "MCP config drift: $($driftLines.Count) client(s); first: $((@($driftLines) | Select-Object -First 1))"
+  }
+} catch { $housekeeping += 'MCP drift check could not run' }
+# Armed auto-merge PRs across the estate repos (read-only, uses gh): housekeeping only. Skipped quietly if gh is offline.
+try {
+  $armedOut = @(& python "$dir/scripts/audit-armed-prs.py" --digest 2>&1)
+  if ($LASTEXITCODE -ne 0) {
+    $housekeeping += "armed-PR audit could not run: $((@($armedOut) | Select-Object -First 1))"
+  } elseif ($armedOut.Count -gt 0 -and "$($armedOut[0])" -match '^armed PRs:\s*([1-9]\d*)') {
+    $housekeeping += "armed auto-merge PRs: $($Matches[1]); run scripts/audit-armed-prs.py --digest for the list"
+  }
+} catch { $housekeeping += 'armed-PR audit could not run' }
 # Overdue review-by dates (lane H review digest): housekeeping only, never urgent alert.
 $reviewDigest = 'C:\Users\joshs\Backups\claude-work\agent-estate\docs\review-digest.md'
 if ($env:RULES_CHECK_REVIEW_DIGEST) { $reviewDigest = $env:RULES_CHECK_REVIEW_DIGEST }  # tests only

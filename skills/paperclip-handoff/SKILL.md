@@ -5,7 +5,7 @@ description: Paperclip multi-agent handoff, auto-routing, and checkout protocol.
 
 # Paperclip Handoff Protocol
 
-Use the `paperclip` MCP server as Josh's sole live master coding & ops board (`Cloud Paperclip` primary, with `paperclip-guard-proxy` refusing a UMRN/MRN near a patient name, and enforcing execution policy). Notion is Docs-only (Knowledge/SOPs/Prompt Vault/Rules mirror), not a task ledger.
+Use the `paperclip` MCP server as Josh's sole live master coding & ops board (PC Paperclip, hosted on Josh's PC since 2 Dec; never put a UMRN/MRN near a patient name in it, and follow its execution policy). Notion is Docs-only (Knowledge/SOPs/Prompt Vault/Rules mirror), not a task ledger.
 
 ## When to Automatically Use Paperclip
 

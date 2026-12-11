@@ -36,4 +36,4 @@ Inspect your active subagent tool's live supported model IDs, effort/reasoning c
 
 Historical copies remain under `references/merged/<name>/`. Use the dynamic policy above and supported host controls for model selection.
 
-- `choose-model`: Historical model-selection rubric at `references/merged/choose-model/ORIGINAL-SKILL.md`.
+- `choose-model`: Historical model-selection rubric (retired; not shipped).

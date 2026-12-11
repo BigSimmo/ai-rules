@@ -16,7 +16,7 @@ Use the `clinical-rag` MCP server as the source of truth for Josh's unified clin
 
 ## Mandatory Clinical Safety & Citation Rules
 - **Obey `agent_safety.banner_code` on every response:**
-  - `OVERDUE_GUIDELINE_VERIFY_INTRANET`: Surface a prominent warning that the matched guideline's review date has passed and must be verified on the live WA Health intranet before clinical use (see `docs/OVERDUE_GUIDELINES_LEDGER.md` — overdue docs are retained and flagged, never silently dropped).
+  - `OVERDUE_GUIDELINE_VERIFY_INTRANET`: Surface a prominent warning that the matched guideline's review date has passed and must be verified on the live WA Health intranet before clinical use (see the overdue-guidelines ledger in the clinical OCR repo — overdue docs are retained and flagged, never silently dropped).
   - `NO_LOCAL_GUIDELINE_FOUND`: Stop and state plainly that no local guideline covers the query. Never guess or fill clinical gaps from memory.
 - **Heed OCR Review Flags (`agent_safety.has_ocr_review_flags` / `review_flags_count > 0`):** When any hit reports `review_flags_count > 0` (`ocr_flagged_doc_ids`), prominently caution the reader and verify critical doses, lab thresholds, or form fields against the source PDF or live WA Health intranet.
 - **Verbatim accuracy & citations:** Cite exact sources as `[doc_id | p.X | Section]`. Never alter doses, schedules, lab thresholds, or units (`cells/mm³`, `×10⁹/L`, `mg/day`, `mg/L`).

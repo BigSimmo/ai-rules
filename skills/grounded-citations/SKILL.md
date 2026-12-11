@@ -56,7 +56,7 @@ Override per task with `--ledger <path>` or `HERMES_CITATION_LEDGER`.
 ## How to Run
 
 ```bash
-S=~/.hermes/skills/research/grounded-citations/scripts/sources.py
+S=<this skill folder>/scripts/sources.py
 
 python "$S" reset                                  # start a clean ledger
 python "$S" add https://example.com/a --title "A"  # prints: [1]
@@ -260,4 +260,4 @@ attribution during editing.
 
 These former skills were folded into this one. Their full original instructions, scripts and references are kept under `references/merged/<name>/`; open the one that fits the task. (Rules repository note, 22 Nov 2026: the `references/merged/` tree is third-party code and is not carried in the rules repository until it is pinned and scanned through the APM route; installed agent copies still have it.)
 
-- `citation-management`: Comprehensive citation management for academic research. Search OpenAlex, PubMed, and Google Scholar for papers, extract accurate metadata, validate citations, and generate properly formatted BibTeX entries. This skill s... Full original: `references/merged/citation-management/ORIGINAL-SKILL.md`.
+- `citation-management`: Comprehensive citation management for academic research. Search OpenAlex, PubMed, and Google Scholar for papers, extract accurate metadata, validate citations, and generate properly formatted BibTeX entries. This skill s... Full original kept upstream only.

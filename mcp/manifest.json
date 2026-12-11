@@ -425,26 +425,17 @@
         "~/.claude/settings.json"
       ],
       "write_method": "audit-only",
-      "live_audit_date": "2026-12-09",
+      "live_audit_date": "2026-12-11",
       "live_mcp_servers": {
         "enabled": [
           "agentvault",
           "browser-use",
-          "chrome-devtools-mcp",
           "clinical-rag",
-          "cloudflare",
-          "colab-headless",
-          "colab-mcp",
-          "composio",
-          "context7",
           "crosswalk",
-          "edge-hub",
           "hermes",
           "notion",
           "outlook-local",
-          "paperclip",
-          "railway",
-          "zotero"
+          "paperclip"
         ],
         "disabled": []
       },
@@ -528,7 +519,18 @@
         "b2_keep_list": "5/5 Q258 tools verified present",
         "b3_supermemory": "1 active writer (supermemory@supermemory-plugins)",
         "b4_sign_in_loop_risk": "notion HTTP OAuth -> switch to static token at S2"
-      }
+      },
+      "external_servers": [
+        "chrome-devtools-mcp",
+        "cloudflare",
+        "colab-headless",
+        "colab-mcp",
+        "composio",
+        "context7",
+        "edge-hub",
+        "railway",
+        "zotero"
+      ]
     },
     "codex": {
       "id": "codex",
@@ -539,35 +541,21 @@
         "~/.codex/hooks.json"
       ],
       "write_method": "audit-only",
-      "live_audit_date": "2026-12-09",
+      "live_audit_date": "2026-12-11",
       "live_mcp_servers": {
         "enabled": [
           "agentvault",
           "browser-use",
           "clinical-rag",
-          "cloudflare",
-          "colab-headless",
-          "composio",
           "context7",
           "crosswalk",
-          "edge_hub",
           "hermes",
-          "node_repl",
           "notion",
-          "openaiDeveloperDocs",
           "outlook-local",
           "paperclip",
-          "parallel-search",
-          "railway",
-          "supermemory",
-          "zotero"
+          "supermemory"
         ],
-        "disabled": [
-          "chrome-devtools-mcp",
-          "colab-mcp",
-          "openclaw-tray",
-          "sentry_bridge"
-        ]
+        "disabled": []
       },
       "live_plugins_enabled": [
         "browser@openai-bundled",
@@ -691,26 +679,28 @@
         "~/.gemini/config/config.json (Desktop UI only - never hand-edit)"
       ],
       "write_method": "desktop-ui-plugins-only",
-      "live_audit_date": "2026-12-09",
+      "live_audit_date": "2026-12-11",
       "live_mcp_servers": {
         "enabled": [
           "agentvault",
           "browser-use",
-          "chrome-devtools-mcp",
           "clinical-rag",
-          "cloudflare",
           "colab-headless",
-          "colab-mcp",
-          "composio",
           "crosswalk",
-          "edge-hub",
           "hermes",
+          "notion",
           "outlook-local",
           "paperclip",
-          "supermemory",
-          "zotero"
+          "supermemory"
         ],
-        "disabled": []
+        "disabled": [
+          "chrome-devtools-mcp",
+          "cloudflare",
+          "colab-mcp",
+          "composio",
+          "edge-hub",
+          "zotero"
+        ]
       },
       "live_plugins_enabled": [
         "chrome-devtools-plugin",
@@ -808,29 +798,29 @@
         "~/.grok/config.toml"
       ],
       "write_method": "audit-only",
-      "live_audit_date": "2026-12-09",
+      "live_audit_date": "2026-12-11",
       "live_mcp_servers": {
         "enabled": [
+          "clinical-rag",
+          "cloudflare",
+          "context7",
+          "edge-hub",
+          "paperclip",
+          "supermemory"
+        ],
+        "disabled": [
           "agentvault",
           "browser-use",
           "chrome-devtools-mcp",
-          "clinical-rag",
-          "cloudflare",
           "colab-headless",
-          "composio",
-          "context7",
-          "crosswalk",
-          "edge-hub",
-          "hermes",
-          "outlook-local",
-          "paperclip",
-          "railway",
-          "supermemory",
-          "zotero"
-        ],
-        "disabled": [
           "colab-mcp",
-          "notion"
+          "composio",
+          "crosswalk",
+          "hermes",
+          "notion",
+          "outlook-local",
+          "railway",
+          "zotero"
         ]
       },
       "live_plugins_enabled": [
