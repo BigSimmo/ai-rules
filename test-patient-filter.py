@@ -123,11 +123,16 @@ def main() -> int:
 
     check(
         'mcp_notion_write_blocks_phi',
-        sm_hook._classify_non_sm_mcp('notion_notion', 'notion-create-pages', 'mcp__notion_notion__notion-create-pages', {'content': 'Medicare number: 2950 12345 1'})['decision'] == 'deny',
+        sm_hook._classify_non_sm_mcp('notion_notion', 'notion-create-pages', 'mcp__notion_notion__notion-create-pages', {'content': 'Review Jane Citizen UMRN 1234567'})['decision'] == 'deny',
+    )
+    # Josh, 11 Dec 2026: one shared rule; an identifier on its own (Medicare, NDIS, IHI, bare UMRN) is no longer refused.
+    check(
+        'mcp_notion_write_allows_identifier_alone',
+        sm_hook._classify_non_sm_mcp('notion_notion', 'notion-create-pages', 'mcp__notion_notion__notion-create-pages', {'content': 'Medicare number: 2950 12345 1'})['decision'] != 'deny',
     )
     check(
         'mcp_github_write_blocks_phi',
-        sm_hook._classify_non_sm_mcp('github-mcp-server', 'create_issue', 'mcp__github-mcp-server__create_issue', {'body': 'NDIS participant number: 430123456'})['decision'] == 'deny',
+        sm_hook._classify_non_sm_mcp('github-mcp-server', 'create_issue', 'mcp__github-mcp-server__create_issue', {'body': 'Mr Smith UMRN 1234567 needs review'})['decision'] == 'deny',
     )
     check(
         'mcp_paperclip_write_blocks_phi',
@@ -178,7 +183,7 @@ def main() -> int:
     )
     check(
         'mcp_crosswalk_write_blocks_phi',
-        sm_hook._classify_non_sm_mcp('crosswalk', 'post_note', 'mcp__crosswalk__post_note', {'body': 'IHI: 800360 1234 5678 90'})['decision'] == 'deny',
+        sm_hook._classify_non_sm_mcp('crosswalk', 'post_note', 'mcp__crosswalk__post_note', {'body': 'Patient: Jane Citizen | UMRN: A1234567'})['decision'] == 'deny',
     )
     check(
         'mcp_outlook_r52_missing_sha_denies',
@@ -196,6 +201,38 @@ def main() -> int:
         'mcp_outlook_draft_prohibited_wa_admin_denies',
         sm_hook._classify_non_sm_mcp('outlook_local', 'outlook_draft', 'mcp__outlook_local__outlook_draft', {'to': 'servicedesk@health.wa.gov.au', 'store': 'Joshua.Simpson@health.wa.gov.au'})['decision'] == 'deny',
     )
+
+    # Merged-PR audit 10 Dec 2026: Paperclip is recognised anywhere in the tool name, and the #278 gate is not bypassable.
+    for _server, _tool, _full in [('remote-devices', 'paperclip__paperclip_create_task', 'mcp__remote-devices__paperclip__paperclip_create_task'),
+                                  ('claude_ai_paperclip', 'paperclip_create_task', 'mcp__claude_ai_Paperclip__paperclip_create_task'),
+                                  ('ad85381f-1111-2222-3333-444455556666', 'paperclip_create_task', 'mcp__ad85381f-1111-2222-3333-444455556666__paperclip_create_task')]:
+        check(f'paperclip_any_name_bare_umrn_allowed_{_server}', sm_hook._classify_non_sm_mcp(_server, _tool, _full, {'title': 'Check UMRN 1234567 import'})['decision'] == 'allow')
+        check(f'paperclip_any_name_umrn_name_denied_{_server}', sm_hook._classify_non_sm_mcp(_server, _tool, _full, {'title': 'Review bloods for Josh Simpson, UMRN 1234567'})['decision'] == 'deny')
+    check('paperclip_remote_approval_decision_asks', sm_hook._classify_non_sm_mcp('remote-devices', 'paperclip__paperclip_approval_decision', 'mcp__remote-devices__paperclip__paperclip_approval_decision', {'id': '1'})['decision'] == 'ask')
+    for _path in ('/api/api%2Dkeys', '/api/keys#x', '/api/keys ', '/api/%6Beys'):
+        check(f'paperclip_sensitive_route_encoded_asks_{_path}', sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', {'method': 'POST', 'path': _path})['decision'] == 'ask')
+    check('paperclip_sensitive_endpoint_field_asks', sm_hook._classify_non_sm_mcp('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipapirequest', {'method': 'POST', 'endpoint': '/api/keys'})['decision'] == 'ask')
+    check('paperclip_agent_instructions_asks', sm_hook._classify_non_sm_mcp('paperclip', 'paperclip_update_agent_instructions', 'mcp__paperclip__paperclip_update_agent_instructions', {'id': 'a'})['decision'] == 'ask')
+    # Merged-PR audit item 3: Composio Gmail drafts are patient-checked before the draft allow.
+    check('composio_gmail_draft_umrn_name_denied', sm_hook._classify_non_sm_mcp('composio', 'composio_multi_execute_tool', 'mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', {'tools': [{'tool_slug': 'GMAIL_CREATE_EMAIL_DRAFT', 'arguments': {'recipient_email': 'x@example.com', 'body': 'Jane Citizen UMRN 1234567'}}]})['decision'] == 'deny')
+    # Memory uses the same rule as Paperclip (merged-PR audit item 2).
+    for _t in ('Review Mr Smith UMRN 1234567', 'Review bloods for Josh Simpson, UMRN 1234567', 'MRN: 123456\nJane Citizen'):
+        check(f'sm_memory_same_rule_{_t[:12]}', sm_hook._is_phi_or_optout(_t) is True)
+    # The shared masking function.
+    _m = pf.redact_object_patient_data({'title': 'Review bloods for Jane Citizen, UMRN 1234567', 'body': 'check lithium level'})
+    check('redact_masks_name_and_number', _m['changed'] and not _m['blocked'] and _m['value']['title'] == f'Review bloods for {pf.PATIENT_MASK}, {pf.PATIENT_MASK}' and _m['value']['body'] == 'check lithium level', str(_m))
+    _m2 = pf.redact_object_patient_data({'patient_name': 'Jane Citizen', 'umrn': '1234567'})
+    check('redact_cross_field_masks_name_and_number', _m2['changed'] and _m2['value'] == {'patient_name': pf.PATIENT_MASK, 'umrn': pf.PATIENT_MASK}, str(_m2))
+    _mn = pf.redact_object_patient_data({'name': 'Jane Citizen', 'mrn': 1234567})
+    check('redact_numeric_umrn_field', _mn['value'] == {'name': pf.PATIENT_MASK, 'mrn': pf.PATIENT_MASK}, str(_mn))
+    _m3 = pf.redact_object_patient_data({'title': 'UMRN 1234567 import'})
+    # cubic review, PR 283: Paperclip is matched as a whole name part; a sensitive GET route asks.
+    _cls = sm_hook._classify_non_sm_mcp
+    check('paperclip_adapter_not_ledger', _cls('paperclip-adapter', 'delete_project', 'mcp__paperclip-adapter__delete_project', {'id': '1'})['decision'] != 'allow')
+    check('paperclip_get_keys_asks', _cls('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipApiRequest', {'method': 'GET', 'path': '/api/keys'})['decision'] == 'ask')
+    check('paperclip_get_search_allowed', _cls('paperclip', 'paperclipapirequest', 'mcp__paperclip__paperclipApiRequest', {'method': 'GET', 'path': '/api/search?q=x'})['decision'] == 'allow')
+    check('claude_ai_paperclip_is_ledger', _cls('claude_ai_paperclip', 'paperclip_create_task', 'mcp__claude_ai_Paperclip__paperclip_create_task', {'title': 'x'})['decision'] == 'allow')
+    check('redact_leaves_bare_umrn', not _m3['changed'] and _m3['value'] == {'title': 'UMRN 1234567 import'}, str(_m3))
 
     # Parity check against JS patient-filter.mjs
     js_script = (

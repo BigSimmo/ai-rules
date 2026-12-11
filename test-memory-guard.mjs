@@ -55,24 +55,32 @@ for (const [name, args, input, want] of [
   if (got !== want) bad++;
   console.log(`${got === want ? 'PASS' : 'FAIL'} ${name} host -> ${got} (want ${want})`);
 }
-const phiSingle = memoryDecision({
-  tool_name: 'mcp__supermemory__add_memory',
-  tool_input: { content: { umrn: 'A1234567' } },
-});
-if (!phiSingle?.hard) { bad++; console.log('FAIL memoryDecision nested single-field umrn -> not hard deny'); }
-else console.log('PASS memoryDecision nested single-field umrn -> hard deny');
+// Josh, 11 Dec 2026: one shared rule. A bare UMRN passes; a UMRN next to a likely patient name is refused.
+const phiBare = memoryDecision({ tool_name: 'mcp__supermemory__add_memory', tool_input: { content: { umrn: 'A1234567' } } });
+if (phiBare?.hard) { bad++; console.log('FAIL memoryDecision nested bare umrn -> hard deny (want allowed)'); }
+else console.log('PASS memoryDecision nested bare umrn -> allowed');
+const phiNamed = memoryDecision({ tool_name: 'mcp__supermemory__add_memory', tool_input: { content: { name: 'Jane Citizen', umrn: 'A1234567' } } });
+if (!phiNamed?.hard) { bad++; console.log('FAIL memoryDecision nested umrn + name -> not hard deny'); }
+else console.log('PASS memoryDecision nested umrn + name -> hard deny');
 
-const phiAdapter = spawnSync(process.execPath, [path.join(HERE, 'shared-guard-adapter.mjs'), 'antigravity'], {
-  input: JSON.stringify({ tool_name: 'mcp__supermemory__add_memory', tool_input: { content: { umrn: 'A1234567' } } }),
-  encoding: 'utf8',
-});
-let phiDecision; try { phiDecision = JSON.parse(phiAdapter.stdout.trim().split('\n').pop() || '{}').decision; } catch { phiDecision = 'unreadable'; }
-if (phiAdapter.status !== 2 || phiDecision !== 'deny') {
+const runAdapter = (content) => {
+  const r = spawnSync(process.execPath, [path.join(HERE, 'shared-guard-adapter.mjs'), 'antigravity'], {
+    input: JSON.stringify({ tool_name: 'mcp__supermemory__add_memory', tool_input: { content } }),
+    encoding: 'utf8',
+  });
+  let decision; try { decision = JSON.parse(r.stdout.trim().split('\n').pop() || '{}').decision; } catch { decision = 'unreadable'; }
+  return { status: r.status, decision };
+};
+const bareAdapter = runAdapter({ umrn: 'A1234567' });
+if (bareAdapter.status !== 0 || bareAdapter.decision === 'deny') {
   bad++;
-  console.log(`FAIL adapter nested single-field umrn -> status=${phiAdapter.status} decision=${phiDecision}`);
-} else {
-  console.log('PASS adapter nested single-field umrn -> deny (exit 2)');
-}
+  console.log(`FAIL adapter nested bare umrn -> status=${bareAdapter.status} decision=${bareAdapter.decision} (want allowed)`);
+} else console.log('PASS adapter nested bare umrn -> allowed');
+const namedAdapter = runAdapter({ name: 'Jane Citizen', umrn: 'A1234567' });
+if (namedAdapter.decision !== 'deny') { // Antigravity reports a deny in JSON with exit 0
+  bad++;
+  console.log(`FAIL adapter nested umrn + name -> status=${namedAdapter.status} decision=${namedAdapter.decision}`);
+} else console.log('PASS adapter nested umrn + name -> deny');
 
-console.log(bad ? `${bad} FAILED` : `ALL PASS (${cases.length + 5})`);
+console.log(bad ? `${bad} FAILED` : `ALL PASS (${cases.length + 7})`);
 process.exit(bad ? 1 : 0);

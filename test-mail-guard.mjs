@@ -27,10 +27,16 @@ test('ordinary plain-message mentions remain subject to exact-message approval',
   assert.match(decide(local, localDryRunInput, { refused: true }).message, /call is refused/);
 });
 
-test('Phase A4 patient filter hard-blocks external mail sends with patient identifiers', () => {
-  const phiSend = decide(hosted, { to: [allowedRecipient], store: 'personal', subject: 'Follow-up', body: 'Please review UMRN: A1234567.' });
+test('Patient filter hard-blocks external mail sends with a UMRN/MRN next to a patient name (one shared rule)', () => {
+  const phiSend = decide(hosted, { to: [allowedRecipient], store: 'personal', subject: 'Follow-up', body: 'Please review Jane Citizen UMRN: A1234567.' });
   assert.equal(phiSend.hard, true);
   assert.match(phiSend.message, /patient filter/i);
+  // Josh, 11 Dec 2026: a bare number on its own is no longer refused (the send still asks, as every send does).
+  const bare = decide(hosted, { to: [allowedRecipient], store: 'personal', subject: 'Follow-up', body: 'Please review UMRN: A1234567.' });
+  assert.notEqual(bare?.hard, true);
+  // Claude Code masks instead of refusing, so its hook skips this check and runs the masking step itself.
+  const skipped = mailDecision({ tool_name: hosted, tool_input: { to: [allowedRecipient], store: 'personal', body: 'Jane Citizen UMRN: A1234567' } }, { skipPatientCheck: true });
+  assert.notEqual(skipped?.hard, true);
 });
 
 test('AgentMail destinations are unblocked (ask for sends, allow for drafts) while R52 direct sends remain denied', () => {

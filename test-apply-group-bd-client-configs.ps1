@@ -142,16 +142,34 @@ enabled = false
     $postRc = $LASTEXITCODE
     $parsedGuards = Get-Content -LiteralPath $guardsPath -Raw | ConvertFrom-Json
     $guardsAfter = if ($parsedGuards -is [System.Array]) { $parsedGuards } else { @($parsedGuards) }
-    Assert-Check 'post-merge guards.json adds hard-lines.md and drops core/global-rules' (
+    Assert-Check 'post-merge guards.json adds hard-lines.md and keeps core/global-rules watched' (
         $postRc -eq 0 -and
         (@($guardsAfter | Where-Object { $_.Path -eq 'C:\Users\joshs\ai-rules\hard-lines.md' }).Count -eq 1) -and
-        (@($guardsAfter | Where-Object { $_.Path -eq 'C:\Users\joshs\ai-rules\core.md' -or $_.Path -eq 'C:\Users\joshs\ai-rules\global-rules.md' }).Count -eq 0) -and
+        (@($guardsAfter | Where-Object { $_.Path -eq 'C:\Users\joshs\ai-rules\core.md' }).Count -eq 1) -and
+        (@($guardsAfter | Where-Object { $_.Path -eq 'C:\Users\joshs\ai-rules\global-rules.md' }).Count -eq 1) -and
         (@($guardsAfter | Where-Object { $_.Path -eq 'C:\Users\joshs\ai-rules\hardstops.mjs' }).Count -eq 1)
     ) ($postOut | Out-String)
 
     $idempOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -HomeDir $fakeHome -RepoRoot $fakeRepo -GuardsJsonPath $guardsPath -Json 2>&1
     $idempJson = ($idempOut | Out-String) | ConvertFrom-Json
     Assert-Check 're-run dry-run is 100% already-aligned' (@($idempJson.items | Where-Object { $_.status -eq 'already-aligned' }).Count -eq 4) ($idempOut | Out-String)
+
+    # 4. An install from the older helper (hard-lines.md kept, core.md and global-rules.md dropped) is repaired.
+    [IO.File]::WriteAllText($guardsPath, @'
+[
+  {"Path": "C:\\Users\\joshs\\ai-rules\\hard-lines.md", "Mode": "file", "OnChange": "alert", "Source": "git-main"},
+  {"Path": "C:\\Users\\joshs\\ai-rules\\hardstops.mjs", "Mode": "file", "OnChange": "alert", "Source": "git-main"}
+]
+'@, $enc)
+    $repairOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Apply -PostMergeGuards -HomeDir $fakeHome -RepoRoot $fakeRepo -GuardsJsonPath $guardsPath -Json 2>&1
+    $parsedRepair = Get-Content -LiteralPath $guardsPath -Raw | ConvertFrom-Json
+    $guardsRepaired = if ($parsedRepair -is [System.Array]) { $parsedRepair } else { @($parsedRepair) }
+    Assert-Check 'older install missing core.md and global-rules.md is repaired' (
+        $LASTEXITCODE -eq 0 -and
+        (@($guardsRepaired | Where-Object { $_.Path -eq 'C:\Users\joshs\ai-rules\core.md' }).Count -eq 1) -and
+        (@($guardsRepaired | Where-Object { $_.Path -eq 'C:\Users\joshs\ai-rules\global-rules.md' }).Count -eq 1) -and
+        (@($guardsRepaired | Where-Object { $_.Path -eq 'C:\Users\joshs\ai-rules\hard-lines.md' }).Count -eq 1)
+    ) ($repairOut | Out-String)
 
     [pscustomobject]@{
         Passed      = $passed

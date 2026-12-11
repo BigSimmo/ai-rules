@@ -17,7 +17,7 @@ revision, run `post-merge-cloud-sync.ps1` for a no-write preview or add `-Check`
 for read-only verification. A merge does not itself authorise live delivery.
 Only when separately authorised for that revision and target, the operator can
 run the wrapper with `-Apply`; `-UseInbox` selects its existing inbox delivery
-route. This wrapper does not run `refresh-manifest.py` or change acceptance
+route. `release-rules.ps1 -Apply -IncludeCloud` refuses unless Josh himself also passes `-OwnerApprovedCloud`. This wrapper does not run `refresh-manifest.py` or change acceptance
 requirements. Wrapper exit 5 means the post-delivery snapshot is pending, not that
 delivery failed or that the new rules are verified. Re-run the emitted read-only
 `-Check -RequireSnapshotAfter <timestamp>` command with the original cutoff
