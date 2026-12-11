@@ -5,7 +5,7 @@ Reference for every agent that uses the shared cloud browser (global rules §5, 
 one-time/2FA codes, SSO ("Sign in with ...") prompts, OAuth/consent screens, Google security prompts,
 payments and sensitive sites stay Josh's (§5, skill `vault-rule`).
 
-Checked 9 Dec 2026 (AWST) against the live account (read-only calls) and docs.browser-use.com.
+Checked 9 Dec 2026 (AWST) against the live account (read-only calls) and docs.browser-use.com. The `ephemeral-clean` row was added on 11 Dec 2026 and has not been re-checked against the live account since.
 
 ## Fixed facts (none of these are secrets)
 
@@ -89,5 +89,5 @@ logs, memory, PRs, posts or other agents.
 | OpenClaw Cloud | OpenClaw browser profile `browser-use` (CDP), `target="host"` | `openclaw-cloud` (server env) | none wired yet | OpenClaw Cloud workspace (Claw owns it) |
 | ChatGPT / Dot | PC relay only | none directly | via the PC agent it relays to | Dot project instructions |
 
-Every agent: pass `profileId` for `josh-shared` on every start (a CDP URL needs `profileId=` as a query
-parameter), stop only its own browser, and hand Google and other Josh-only prompts to Josh.
+Every agent: pass `profileId` on every start (a CDP URL needs `profileId=` as a query
+parameter): `ephemeral-clean` for untrusted public pages, `josh-shared` only for permitted logged-in work. Stop only its own browser, and hand Google and other Josh-only prompts to Josh.

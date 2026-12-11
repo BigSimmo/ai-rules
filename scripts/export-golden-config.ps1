@@ -52,15 +52,21 @@ function Redact-Args($items) {
   }
   , @($res)
 }
+function Strip-Value($v) {
+  if ($v -is [System.Management.Automation.PSCustomObject]) { Strip-Server $v }
+  elseif ($v -is [string]) { Strip-Userinfo $v }
+  elseif ($v -is [System.Collections.IEnumerable]) { , @(foreach ($x in $v) { Strip-Value $x }) }
+  else { $v }
+}
 function Strip-Server($s) {
   $o = [ordered]@{}
   foreach ($p in $s.PSObject.Properties) {
     switch -Regex ($p.Name) {
       '^(env|environment)$' { $o['env_var_names'] = @($p.Value.PSObject.Properties.Name); continue }
       '^(headers|http_headers)$' { $o['header_names'] = @($p.Value.PSObject.Properties.Name); continue }
-      '^url$' { $o['url'] = Strip-Url ([string]$p.Value); continue }
+      '^url$' { $o['url'] = Strip-Userinfo (Strip-Url ([string]$p.Value)); continue }
       '^args$' { $o['args'] = Redact-Args @($p.Value); continue }
-      default { if ($p.Name -match $secretKey) { $o[$p.Name] = '<redacted>' } else { $o[$p.Name] = $p.Value } }
+      default { if ($p.Name -match $secretKey) { $o[$p.Name] = '<redacted>' } else { $o[$p.Name] = Strip-Value $p.Value } }
     }
   }
   $o

@@ -6,7 +6,7 @@ check the live machine, then fix whichever is wrong. Nothing here contains a sec
 
 ## 1. Before you need it: refresh the golden config
 
-Run `scriptsexport-golden-config.ps1` from the ai-rules repo with `powershell -NoProfile -File` (read-only; safe any time).
+Run `scripts\export-golden-config.ps1` from the ai-rules repo with `powershell -NoProfile -File` (read-only; safe any time).
 It writes `C:\Users\joshs\Backups\claude-work\golden-config\<yyyyMMdd>\` with:
 
 - `scheduled-tasks\*.xml`: every non-Microsoft scheduled task (about 89)
@@ -30,7 +30,7 @@ leaves the PC too.
 | Python | 3.12.10 (Hermes bundles its own 3.14) | `winget install Python.Python.3.12` |
 | uv | 0.13.9 | `winget install astral-sh.uv` |
 | Tailscale | 1.104.7 | `winget install Tailscale.Tailscale`, sign in (Josh) |
-| 1Password desktop + CLI `op` | CLI 2.42.0 | `winget install AgileBits.1Password.CLI`; keep the desktop app unlocked |
+| 1Password desktop + CLI `op` | CLI 2.42.0 | `winget install AgileBits.1Password` (desktop app) and `winget install AgileBits.1Password.CLI`; sign in and keep the desktop app unlocked |
 | cloudflared | 2026.12.0 | `winget install Cloudflare.cloudflared` |
 | Hermes Agent | 0.23.2 | `%LOCALAPPDATA%\hermes` (restore from the nightly backup, section 4) |
 | Paperclip | `~\.paperclip` | restore config and database (section 4); runs as scheduled task `Paperclip_Server` |
@@ -42,11 +42,11 @@ Codex, Gemini CLI, Zotero (local API on `127.0.0.1:23119`).
 
 1. Sign in: Windows, 1Password, Google Drive, Tailscale, GitHub (Josh does these).
 2. Install the tools in section 2.
-3. Clone `ai-rules` and the repos from the newest Drive bundle (`Estate Backups\<date>\`), then run `bash sync.sh`.
+3. Clone `ai-rules` and the repos from the newest Drive bundle (`Estate Backups\<date>\`), then run `& 'C:/Program Files/Git/bin/bash.exe' C:/Users/joshs/ai-rules/sync.sh` (bare `bash` is WSL on this PC).
 4. Restore configs, Hermes and Paperclip data (section 4).
 5. Re-register scheduled tasks from the newest golden-config export:
-   `Get-ChildItem <export>\scheduled-tasks\*.xml | % { Register-ScheduledTask -TaskName $_.BaseName -Xml (Get-Content $_ -Raw) }`
-   (task names are the file names with the folder prefix; strip it if the folder is not `\`).
+   `Get-ChildItem <export>\scheduled-tasks\*.xml | % { $x = Get-Content $_ -Raw; $u = ([xml]$x).Task.RegistrationInfo.URI; $i = $u.LastIndexOf('\'); Register-ScheduledTask -TaskName $u.Substring($i + 1) -TaskPath $u.Substring(0, $i + 1) -Xml $x }`
+   (the real task name and folder come from each XML's `RegistrationInfo\URI`, not the file name: the export replaces spaces with underscores and prefixes root tasks with `_`).
 6. Re-apply Tailscale Serve and the `cloudflared` tunnel (`Paperclip_Cloudflared`; the tunnel credential comes from 1Password).
 7. Run the checks: `Start-ScheduledTask 'Hermes Weekly E2E'` and read `%LOCALAPPDATA%\hermes\logs\weekly-e2e.log`.
 
