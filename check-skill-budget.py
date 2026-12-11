@@ -24,7 +24,8 @@ from collections import defaultdict
 from pathlib import Path
 
 HOME = Path(os.environ.get("USERPROFILE") or os.environ.get("HOME") or Path.home())
-DEFAULT_WORKSPACE = Path(r"D:\Repos\Database")
+# Ward Flow's dedicated repo is the current workspace. D:\Repos\Database is an old folder name (now a PsychSift clone), history only.
+DEFAULT_WORKSPACE = Path(r"D:\Repos\Ward-Flow")
 
 BUDGETS = {
     "antigravity": {"warn": 45000, "cliff": 52600},
