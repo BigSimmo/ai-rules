@@ -22,11 +22,9 @@ class CuratedMemoryPatientFilter(unittest.TestCase):
 
     def test_bare_umrn_and_plain_note_pass_unchanged(self):
         _, _, body, _ = guard.candidate(save_args('Ticket mentions UMRN: A1234567 only'))
-        self.assertEqual('Topic key: patient-filter-check
-Ticket mentions UMRN: A1234567 only', body)
+        self.assertEqual('Topic key: patient-filter-check\nTicket mentions UMRN: A1234567 only', body)
         _, _, body, _ = guard.candidate(save_args('Decision: use the shared patient rule'))
-        self.assertEqual('Topic key: patient-filter-check
-Decision: use the shared patient rule', body)
+        self.assertEqual('Topic key: patient-filter-check\nDecision: use the shared patient rule', body)
 
 
 if __name__ == '__main__':
