@@ -77,8 +77,12 @@ const assertNoIds = (out) => { for (const id of FAKE_IDS) assert.ok(!out.include
 
 test('finds the installed copy and nothing else', (t) => {
   const { root, redact } = fakePlugin(t);
+  // Decoy 1: has capture.js but no 'supermemory' in its path. Decoy 2: a supermemory path without capture.js.
   mkdirSync(path.join(root, 'other', 'hooks', 'lib'), { recursive: true });
   writeFileSync(path.join(root, 'other', 'hooks', 'lib', 'redact.js'), ORIGINAL);
+  writeFileSync(path.join(root, 'other', 'hooks', 'capture.js'), '// capture\n');
+  mkdirSync(path.join(root, 'supermemory-old', 'hooks', 'lib'), { recursive: true });
+  writeFileSync(path.join(root, 'supermemory-old', 'hooks', 'lib', 'redact.js'), ORIGINAL);
   assert.deepEqual(findTargets(root), [redact]);
 });
 
