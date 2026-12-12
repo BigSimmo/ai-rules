@@ -12,8 +12,10 @@
 // whatever separates them (prose, tables, tags, curly quotes, `=>`); a table's identifier column and a FHIR-style
 // `type: MRN` / `value` pair are masked. Third round: query-tool output (psql, MySQL boxes, pandas, `column -t`) has its
 // identifier columns masked on every row, a list of numbers after one label is masked whole, and a label straight after
-// a number, a bare `UR:` and a month-first date of birth count too. Anything that still looks like an identifier
-// afterwards is withheld.
+// a number, a bare `UR:` and a month-first date of birth count too. Fourth round: a block of lines (up to a blank line)
+// that holds an identifier header, a bare identifier label line (a pandas index name) or a pandas `Name: mrn` footer has
+// every six-plus-digit run and every date in it masked, whatever the layout (groupby, set_index, Series, polars).
+// Anything that still looks like an identifier afterwards is withheld.
 // Over-masking is accepted here; these captures are coding-session memory, never clinical records.
 import {
   loadPatientSpec,
@@ -66,11 +68,11 @@ function isIdKey(key) {
 
 // An identifier label written in prose, a table, a tag or a key (review of PR 326, second round): the keys above and
 // their spelled-out forms ("medical record number", "UR number", "date of birth"). Word-bounded, any case; a label
-// straight after a URL escape (`%22mrn`) also counts.
+// straight after a URL escape (`%22mrn`) or a `\n`, `\r` or `\t` escape (`\nmrn`) also counts.
 const LABEL =
   `${ID_KEY}|medical\\s+record(?:\\s+(?:no|num|number))?|u\\.?r\\.?\\s*(?:no|num|number)|` +
   'date\\s+of\\s+birth|birth\\s*date|(?:patient|client|hospital)\\s+(?:id|no|num|number)|national\\s+disability\\s+insurance';
-const LABEL_RE = new RegExp(`(?:(?<=%[0-9A-Fa-f]{2})|(?<![A-Za-z0-9]))(?:${LABEL})(?![A-Za-z0-9])`, 'gi');
+const LABEL_RE = new RegExp(`(?:(?<=%[0-9A-Fa-f]{2})|(?<=\\\\[nrt])|(?<![A-Za-z0-9]))(?:${LABEL})(?![A-Za-z0-9])`, 'gi');
 const LABEL_ONLY_RE = new RegExp(`^(?:${LABEL})$`, 'i');
 const isIdLabel = (s) => typeof s === 'string' && s.length <= 80 && new RegExp(LABEL_RE.source, 'i').test(s);
 
@@ -271,6 +273,14 @@ function splitCells(line, sep) {
   }
   return cells;
 }
+// Box-drawing tables (polars, rich, tabulate's fancy_grid): vertical strokes (`│ ┆ ║`) are cell separators, horizontal
+// strokes (`─ ═`) are rule characters and corners and junctions (`╞ ╪ ╡ ┼ ┌ ┘ …`) are `+`. Each is one UTF-16 unit, so
+// offsets in the normalised line are offsets in the original.
+const BOX_VERTICAL = new Set([...'\u2502\u2503\u2506\u2507\u250A\u250B\u254E\u254F\u2551']);
+const BOX_HORIZONTAL = new Set([...'\u2500\u2501\u2504\u2505\u2508\u2509\u254C\u254D\u2550']);
+const BOX_RE = /[\u2500-\u257F]/g;
+const normBox = (line) =>
+  line.replace(BOX_RE, (c) => (BOX_VERTICAL.has(c) ? '|' : BOX_HORIZONTAL.has(c) ? '-' : '+'));
 const cellText = (line, [s, e]) => line.slice(s, e).trim().replace(/^["']|["']$/g, '').trim();
 const isLabelCell = (t) => LABEL_ONLY_RE.test(t.replace(/[#:]$/, '').trim());
 const RULE_LINE_RE = /^[ \t]*[-+=:|][-+=:| \t]*$/;
@@ -321,7 +331,8 @@ function maskTableColumns(text) {
   let prev = '';
   let changed = false;
   for (let n = 0; n < lines.length; n++) {
-    const line = lines[n];
+    const original = lines[n];
+    const line = normBox(original);
     if (isRuleLine(line)) {
       const ruled = ruleSpans(line, prev);
       for (const r of ruled) {
@@ -345,8 +356,8 @@ function maskTableColumns(text) {
         for (const f of wsFields(line)) if (spans.some(([s, e]) => f[0] < e && f[1] > s)) ranges.push(f);
       }
       if (row) {
-        const masked = maskRanges(line, ranges, maskDigitRuns);
-        if (masked !== line) { lines[n] = masked; changed = true; }
+        const masked = maskRanges(original, ranges, maskDigitRuns);
+        if (masked !== original) { lines[n] = masked; changed = true; }
         prev = line;
         continue;
       }
@@ -369,6 +380,54 @@ function maskTableColumns(text) {
   return changed ? lines.join('\n') : text;
 }
 
+// Identifier blocks (review of PR 326, fourth round). pandas puts an identifier where no column logic sees it: as the
+// index (`df.groupby('mrn')`, `df.set_index('mrn')`: an index-name line `mrn` under the header) or as a Series whose
+// `Name: mrn, dtype: int64` footer comes after the values. So a block of lines up to a blank line that holds an
+// identifier header (a table or aligned header with an identifier column), a bare identifier label line or such a
+// footer has every six-plus-digit run (spaces, dashes, dots or slashes allowed between digit groups) and every date in
+// it masked, wherever they sit in the block. Lines also break at a `\n` written as an escape (JSON text that could not
+// be parsed), and a line-number prefix from a file read (`    12→`) is ignored when the lines are looked at.
+const BREAK_RE = /\r?\n|\\+(?:r\\+)?n/g;
+const LINE_NO_RE = /^(?: *\d+\u2192| +\d+\t)/;
+const FOOTER_NAME_RE = /^Name:\s*([^,]+?)\s*(?:,|$)/;
+const BLOCK_RUN_RE = new RegExp(RUN, 'gi');
+function isIdBlockLine(raw) {
+  const line = normBox(raw.replace(LINE_NO_RE, ''));
+  if (!LABEL_TEST_RE.test(line)) return false;
+  const t = line.trim();
+  if (isLabelCell(t)) return true;
+  const footer = FOOTER_NAME_RE.exec(t);
+  if (footer && (isLabelCell(footer[1]) || isIdKey(footer[1]))) return true;
+  for (const s of ['\t', '|', ';', ',']) {
+    if (line.includes(s) && splitCells(line, s).some((c) => isLabelCell(cellText(line, c)))) return true;
+  }
+  return headerSpans(line).length > 0;
+}
+function maskIdBlocks(text) {
+  if (!LABEL_TEST_RE.test(text)) return text;
+  const ranges = [];
+  let blockStart = -1;
+  let blockEnd = 0;
+  let hit = false;
+  const close = () => { if (hit) ranges.push([blockStart, blockEnd]); blockStart = -1; hit = false; };
+  BREAK_RE.lastIndex = 0;
+  for (let start = 0; start <= text.length;) {
+    const br = BREAK_RE.exec(text);
+    const end = br ? br.index : text.length;
+    const line = text.slice(start, end);
+    if (!line.replace(LINE_NO_RE, '').trim()) close();
+    else {
+      if (blockStart < 0) blockStart = start;
+      blockEnd = end;
+      if (!hit && isIdBlockLine(line)) hit = true;
+    }
+    if (!br) break;
+    start = br.index + br[0].length;
+  }
+  close();
+  return maskRanges(text, ranges, (block) => block.replace(BLOCK_RUN_RE, MASK));
+}
+
 // Text that is itself JSON (an object or array) is parsed, masked field by field and written back in the same layout.
 function maskJsonText(text, depth) {
   const trimmed = text.trim();
@@ -386,7 +445,7 @@ function maskJsonText(text, depth) {
 export function maskCaptureText(text, depth = 0) {
   if (typeof text !== 'string' || !text) return text;
   if (depth > 64) return WITHHELD;
-  text = maskLabelAfter(maskNearLabels(maskTableColumns(maskKeyedText(maskMonthFirstDob(maskJsonText(text, depth))))));
+  text = maskLabelAfter(maskNearLabels(maskIdBlocks(maskTableColumns(maskKeyedText(maskMonthFirstDob(maskJsonText(text, depth)))))));
   const named = redactObjectPatientData(text);
   let out = named.blocked ? MASK : named.changed ? named.value : text;
   out = redactPatientData(out, { tier: 'store_send', spec: SPEC, replacement: MASK }).text;
@@ -409,10 +468,19 @@ function namesIdentifier(value, depth = 0) {
   return false;
 }
 
+// A list of text lines, each but the last ending in a newline (a Jupyter notebook's outputs and sources), is one text:
+// it is masked as a whole, so a pandas table split across the list keeps its header and footer, and split back into lines.
+const isLineList = (value) =>
+  value.length > 1 && value.every((v, i) => typeof v === 'string' && (i === value.length - 1 || v.endsWith('\n')));
+
 function maskValue(value, key = '', depth = 0) {
   if (depth > 64) return WITHHELD;
   if (isIdKey(key)) return maskIdSubtree(value, depth);
   if (typeof value === 'string') return maskCaptureText(value, depth);
+  if (Array.isArray(value) && isLineList(value)) {
+    const masked = maskCaptureText(value.join(''), depth + 1);
+    return masked === WITHHELD ? [WITHHELD] : masked.split(/(?<=\n)/);
+  }
   if (Array.isArray(value)) return value.map((item) => maskValue(item, key, depth + 1));
   if (value && typeof value === 'object') {
     const pair = Object.entries(value).some(([k, v]) => PAIR_LABEL_KEY.test(k) && namesIdentifier(v));
@@ -448,6 +516,6 @@ export function maskSessionRaw(raw) {
     }
   });
   const masked = maskCaptureValue(parts.map((p) => (p.kind === 'blank' ? '' : p.value)));
-  if (!masked) return raw.endsWith('\n') ? `${WITHHELD}\n` : WITHHELD;
+  if (!Array.isArray(masked) || masked.length !== parts.length) return raw.endsWith('\n') ? `${WITHHELD}\n` : WITHHELD;
   return parts.map((p, i) => (p.kind === 'blank' ? p.value : p.kind === 'json' ? JSON.stringify(masked[i]) : masked[i])).join('\n');
 }

@@ -368,6 +368,62 @@ test('query-tool tables with an identifier column are masked on every row: psql,
     '  name  |   mrn   | port\n--------+---------+------\n Jane   | [patient details removed] | 8742\n(1 row)');
 });
 
+// Fourth round: pandas puts the identifier in the index or a Series name, and polars draws its tables with box
+// characters. Same fake values as above (30 rows, so no row sits near the label line).
+const PANDAS_BLOCKS = {
+  "df.groupby('mrn').agg(...)": ['         visits  last_port', 'mrn                       ',
+    ...FAKE_MRNS.map((id, i) => `${id}       ${1 + (i % 3)}       ${8000 + i}`)],
+  "df.set_index('mrn')": ['                  name         dob  port', 'mrn                                     ',
+    ...FAKE_MRNS.map((id, i) => `${id}  ${fakeName(i)}  ${FAKE_DOBS[i]}  ${8000 + i}`)],
+  "df.set_index('UMRN')": ['                  name         dob', 'UMRN                              ',
+    ...FAKE_MRNS.map((id, i) => `${id}  ${fakeName(i)}  ${FAKE_DOBS[i]}`)],
+  "df.set_index('ur_no')": ['                  name', 'ur_no                 ', ...FAKE_MRNS.map((id, i) => `${id}  ${fakeName(i)}`)],
+  "df['mrn'].head(30)": [...FAKE_MRNS.map((id, i) => `${String(i).padEnd(2)}    ${id}`), 'Name: mrn, dtype: int64'],
+  "df['dob'] (long Series)": [...FAKE_DOBS.map((d, i) => `${String(i).padEnd(2)}    ${d}`), 'Name: dob, Length: 30, dtype: object'],
+  "df.set_index('name')['mrn']": ['name', ...FAKE_MRNS.map((id, i) => `${fakeName(i)}    ${id}`), 'Name: mrn, dtype: int64'],
+  'polars': ['shape: (30, 3)', '┌────────────────┬─────────┬────────────┐', '│ name           ┆ mrn     ┆ dob        │',
+    '│ ---            ┆ ---     ┆ ---        │', '│ str            ┆ i64     ┆ str        │', '╞════════════════╪═════════╪════════════╡',
+    ...FAKE_MRNS.map((id, i) => `│ ${fakeName(i)} ┆ ${id} ┆ ${FAKE_DOBS[i]} │`), '└────────────────┴─────────┴────────────┘'],
+};
+const assertBlockMasked = (label, out) => {
+  for (const id of [...FAKE_MRNS, ...FAKE_DOBS]) assert.ok(!out.includes(id), `${label}: ${id} leaked:\n${out}`);
+  assert.ok(out.includes('[patient details removed]'), label);
+};
+
+test('pandas index and Series output and polars tables are masked through the whole block', () => {
+  for (const [label, lines] of Object.entries(PANDAS_BLOCKS)) {
+    const out = maskCaptureText(lines.join('\n'));
+    assertBlockMasked(label, out);
+    if (lines.some((l) => l.includes('Test Person'))) assert.ok(out.includes('Test Person 29'), `${label}: names kept`);
+  }
+  // The other columns of a groupby survive (four-digit ports and counts are not identifiers).
+  assert.ok(maskCaptureText(PANDAS_BLOCKS["df.groupby('mrn').agg(...)"].join('\n')).includes('8029'));
+  // The same output inside JSON text that does not parse (escaped newlines), in a notebook's list of output lines, and
+  // read from a file with line numbers.
+  const groupby = PANDAS_BLOCKS["df.groupby('mrn').agg(...)"];
+  assertBlockMasked('escaped', maskCaptureText(`{"stdout":"${groupby.join('\\n')}`));
+  const notebook = JSON.stringify({ outputs: [{ output_type: 'execute_result', data: { 'text/plain': groupby.map((l) => `${l}\n`) } }] });
+  const nbOut = maskCaptureText(notebook);
+  assertBlockMasked('notebook', nbOut);
+  assert.ok(Array.isArray(JSON.parse(nbOut).outputs[0].data['text/plain']), 'notebook output stays a list of lines');
+  assertBlockMasked('session notebook', maskSessionRaw(JSON.stringify({ type: 'user', toolUseResult: JSON.parse(notebook) })));
+  assertBlockMasked('file read', maskCaptureText(PANDAS_BLOCKS["df['mrn'].head(30)"].map((l, i) => `${String(i + 1).padStart(6)}→${l}`).join('\n')));
+});
+
+test('a block without an identifier label keeps its numbers, and masking stops at the blank line', () => {
+  for (const text of [
+    '         builds\nservice        \napi      12345678\nworker   23456789',
+    '0    12345678\n1    23456789\nName: build, dtype: int64',
+    '┌─────────┬──────────┐\n│ service ┆ build    │\n╞═════════╪══════════╡\n│ api     ┆ 12345678 │\n└─────────┴──────────┘',
+    'Released 2026-01-02 as build 12345678\nport 8742',
+  ]) assert.equal(maskCaptureText(text), text);
+  const block = PANDAS_BLOCKS["df.set_index('mrn')"].join('\n');
+  const after = 'The deploy then finished on port 8742 and later builds 12345678 and 23456789 passed on 2026-01-02';
+  const out = maskCaptureText(`${block}\n\n${after}`);
+  assertBlockMasked('set_index then prose', out);
+  assert.ok(out.endsWith(`\n\n${after}`), out.slice(-200));
+});
+
 test('a list of numbers after one label is masked as one unit', () => {
   for (const text of [
     `MRNs: ${FAKE_MRNS.join(', ')}`,
@@ -450,6 +506,13 @@ test('a ~1 MB capture is masked in well under a second', () => {
   const psqlOut = maskCaptureText(psql);
   assert.ok(performance.now() - t < 1000, `psql took ${performance.now() - t} ms`);
   assert.ok(!/\d{7}/.test(psqlOut), 'psql rows masked');
+  // A ~1 MB groupby output: the identifier is only the index-name line, so the whole block is masked.
+  const groupby = ['         visits  last_port', 'mrn                       ',
+    ...Array.from({ length: 40000 }, (_, i) => `${3000000 + i}       ${1 + (i % 3)}       ${8000 + (i % 100)}`)].join('\n');
+  t = performance.now();
+  const groupbyOut = maskCaptureText(groupby);
+  assert.ok(performance.now() - t < 1000, `groupby took ${performance.now() - t} ms`);
+  assert.ok(!/\d{7}/.test(groupbyOut), 'groupby rows masked');
   // Many labels and open brackets with nothing to mask stay linear.
   const noisy = 'mrn mrn: [ { mrn => '.repeat(50000);
   t = performance.now();
