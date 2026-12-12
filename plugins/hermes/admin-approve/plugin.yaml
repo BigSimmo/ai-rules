@@ -1,0 +1,6 @@
+name: admin-approve
+version: 1.0.0
+description: Josh's /admin list|yes|no Telegram command that approves one admin PowerShell request at a time (no LLM; checks his Telegram id)
+kind: standalone
+provides_commands:
+  - admin

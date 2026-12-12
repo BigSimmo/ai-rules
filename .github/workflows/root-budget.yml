@@ -107,6 +107,8 @@ jobs:
           python -B test-autonomy-loosening.py
           python -B test-prod-switch-plugin.py
           node test-mail-guard.mjs
+          node test-admin-broker.mjs
+          python -B test-admin-approve-plugin.py
       - name: Supermemory provenance and MCP hook boundaries
         run: |
           python -B test-supermemory-provenance.py
@@ -141,6 +143,8 @@ jobs:
           set -euo pipefail
           node test-autonomy-loosening.mjs
           python -B test-autonomy-loosening.py
+          node test-admin-broker.mjs
+          python -B test-admin-approve-plugin.py
       - name: Spend hold, subagent cap and sibling-module fixtures
         run: node --test test-spend-hold.mjs
       - name: agentvault hook fixtures (Windows paths)

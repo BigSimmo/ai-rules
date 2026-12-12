@@ -683,7 +683,64 @@ def read_prod_key_file():
         return None
 
 
-_PROD_KEY_FILE_RE = re.compile(r"prod-approval\.key\b", re.I)
+_PROD_KEY_FILE_RE = re.compile(r"(?:prod|admin)-approval\.key\b", re.I)  # Josh, 12 Dec 2026: admin helper key too
+# Josh, 12 Dec 2026 (#313 review): mirror of touchesSigningKey in hardstops.mjs. Any folder and case, split or joined
+# names, wildcards that would pick the keys up, and the Hermes secrets folder itself.
+_SIGNING_KEY_NAMES = ("prod-approval.key", "admin-approval.key")
+_SIGNING_KEY_NORM_RE = re.compile(r"(?:prod|admin)-approval\b|approval\.key\b|hermes/+secrets\b")
+_KEY_TOKEN_SPLIT_RE = re.compile(r"[\s'\"=,;|&()<>{}]+")
+
+
+def _normalize_key_text(text: str) -> tuple[str, str]:
+    slashed = re.sub(r"[`^]", "", re.sub(r"\\+", "/", str(text).lower()))
+    return slashed, re.sub(r"['\"]\s*[+,&.]?\s*['\"]", "", slashed)  # as written, and with quoted pieces joined
+
+
+def _wildcard_name_regex(glob: str):
+    parts = []
+    i = 0
+    while i < len(glob):
+        ch = glob[i]
+        if ch == "*":
+            parts.append(".*")
+        elif ch == "?":
+            parts.append(".")
+        elif ch == "[":
+            end = glob.find("]", i + 1)
+            if end > i + 1:
+                body = glob[i + 1:end]
+                body = ("^" + body[1:]) if body.startswith("!") else body
+                parts.append("[" + re.sub(r"([\\\]])", r"\\\1", body) + "]")
+                i = end
+            else:
+                parts.append("\\[")
+        else:
+            parts.append(re.escape(ch))
+        i += 1
+    try:
+        return re.compile("^" + "".join(parts) + "$")
+    except re.error:
+        return None
+
+
+def _wildcard_reaches_signing_key(norm: str) -> bool:
+    for token in _KEY_TOKEN_SPLIT_RE.split(norm):
+        name = token[token.rfind("/") + 1:]
+        if not re.search(r"[*?\[]", name) or len(name) > 200:
+            continue
+        if len(re.findall(r"[a-z0-9._-]", name)) < 3:  # a bare * or *.* is everyday use
+            continue
+        rx = _wildcard_name_regex(name)
+        if rx and any(rx.match(n) for n in _SIGNING_KEY_NAMES):
+            return True
+    return False
+
+
+def touches_signing_key(text) -> bool:
+    raw = str(text or "")
+    if _PROD_KEY_FILE_RE.search(raw):
+        return True
+    return any(_SIGNING_KEY_NORM_RE.search(norm) or _wildcard_reaches_signing_key(norm) for norm in _normalize_key_text(raw))
 
 
 def _touches_prod_key_file(command, request) -> bool:
@@ -694,7 +751,7 @@ def _touches_prod_key_file(command, request) -> bool:
     except Exception:
         extra = ""
     text = f"{command or ''}\n{extra}"
-    if _PROD_KEY_FILE_RE.search(text):
+    if touches_signing_key(text):
         return True
     own = default_prod_key_file().name.lower()
     return bool(own) and own in text.lower()
@@ -1576,7 +1633,7 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             return {"allowed": False, "code": "SECRET_PRINT_BLOCKED", "reason": "BLOCKED: vital fence refuses printing or leaking secrets."}
         # Josh, 12 Dec 2026: mirror of touchesProdKeyFile in hardstops.mjs (Telegram /prod signing key).
         if _touches_prod_key_file(command, request):
-            return {"allowed": False, "code": "PROD_KEY_BLOCKED", "reason": "BLOCKED: vital fence refuses touching the production signing key (prod-approval.key). Josh switches production on with /prod in Telegram."}
+            return {"allowed": False, "code": "PROD_KEY_BLOCKED", "reason": "BLOCKED: vital fence refuses touching a Telegram signing key (prod-approval.key, admin-approval.key). Josh approves with /prod or /admin in Telegram."}
 
         # Opaque Outlook sends need an independently verified, non-WA saved draft.
         raw_send_input = request.get("toolInput") if request.get("toolInput") is not None else request.get("args")
