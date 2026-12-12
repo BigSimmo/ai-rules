@@ -323,6 +323,18 @@ class StructuredPatientFilterTests(unittest.TestCase):
         self.assertTrue(pf.check_patient_data(text, source_path="tests/fixture.json", spec=invalid_spec)["blocked"])
 
 
+    def test_uuid_first_group_is_not_a_umrn(self):
+        # Paperclip task ids are UUIDs; a first group like d5872133 is a letter plus seven digits.
+        uuid_text = "Test note on task d5872133-18e1-40d4-8f1f-0cc9a6d479d2 for Jane Citizen"
+        for tier in (None, "paperclip_write"):
+            kwargs = {} if tier is None else {"tier": tier}
+            self.assertFalse(pf.check_patient_data(uuid_text, **kwargs)["blocked"])
+        # A real UMRN next to a name still blocks, also when a UUID is nearby.
+        real = "Patient: Jane Citizen, UMRN A1234567, task d5872133-18e1-40d4-8f1f-0cc9a6d479d2"
+        self.assertTrue(pf.check_patient_data(real)["blocked"])
+        self.assertTrue(pf.check_patient_data(real, tier="paperclip_write")["blocked"])
+        self.assertTrue(pf.check_patient_data("Patient: Jane Citizen d5872133")["blocked"])
+
 if __name__ == '__main__':
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(StructuredPatientFilterTests)
     if not unittest.TextTestRunner(verbosity=0).run(suite).wasSuccessful():

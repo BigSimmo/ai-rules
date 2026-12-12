@@ -327,4 +327,14 @@ check('redactObjectPatientData masks only the name and number (one shared rule, 
   assert.doesNotMatch(d.value.text, /123456|Citizen/);
 });
 
+check('UUID first group (letter + 7 digits) is not a UMRN; real UMRN still blocks', () => {
+  const uuidText = 'Test note on task d5872133-18e1-40d4-8f1f-0cc9a6d479d2 for Jane Citizen';
+  assert.equal(checkPatientData(uuidText).blocked, false);
+  assert.equal(checkPatientData(uuidText, { tier: 'paperclip_write' }).blocked, false);
+  const real = 'Patient: Jane Citizen, UMRN A1234567, task d5872133-18e1-40d4-8f1f-0cc9a6d479d2';
+  assert.equal(checkPatientData(real).blocked, true);
+  assert.equal(checkPatientData(real, { tier: 'paperclip_write' }).blocked, true);
+  assert.equal(checkPatientData('Patient: Jane Citizen d5872133').blocked, true);
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));

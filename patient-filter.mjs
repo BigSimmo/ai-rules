@@ -19,7 +19,7 @@ const EMBEDDED_FALLBACK_SPEC = Object.freeze({
   schema_version: '2.0.0',
   s1a_umrn_slot: {
     s1a_calibrated: true,
-    umrn_regex: '\\b(?:UMRN\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*)?[A-Z]\\d{7}\\b',
+    umrn_regex: '\\b(?:UMRN\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*)?[A-Z]\\d{7}\\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\b)',
     umrn_flags: 'i',
     labelled_umrn_regex: '\\b(?:UMRN|MRN|URN)\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*[A-Z]?\\d{6,8}\\b',
     labelled_umrn_flags: 'i',
@@ -109,7 +109,7 @@ const EMBEDDED_FALLBACK_SPEC = Object.freeze({
           '\\b(?:[Pp]atient(?:\\s*[Nn]ame)?|PATIENT(?:\\s*NAME)?|[Pp]t|PT|name|[Ss]urname|SURNAME|[Gg]iven\\s+[Nn]ame|GIVEN\\s+NAME)\\s*[:#]+\\s*[a-z\u00c0-\u024f][a-z\u00c0-\u024f\'’-]{1,24}\\s+[A-Za-z\u00c0-\u024f][a-z\u00c0-\u024f\'’-]{1,24}(?:\\s+[A-Za-z\u00c0-\u024f][a-z\u00c0-\u024f\'’-]{1,24})?\\b',
         a_flags: '',
         b_regex:
-          '\\b(?:UMRN|MRN|URN)?\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*[A-Z]\\d{7}\\b|\\b(?:UMRN|MRN|URN)\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*[A-Z]?\\d{6,8}\\b',
+          '\\b(?:UMRN|MRN|URN)?\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*[A-Z]\\d{7}\\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\b)|\\b(?:UMRN|MRN|URN)\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*[A-Z]?\\d{6,8}\\b',
         b_flags: 'i',
         proximity_chars: 240,
       },

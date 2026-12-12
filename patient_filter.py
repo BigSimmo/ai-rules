@@ -29,7 +29,7 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
     'schema_version': '2.0.0',
     's1a_umrn_slot': {
         's1a_calibrated': True,
-        'umrn_regex': r'\b(?:UMRN\s*(?:no\.?|number|#)?\s*[:#-]?\s*)?[A-Z]\d{7}\b',
+        'umrn_regex': r'\b(?:UMRN\s*(?:no\.?|number|#)?\s*[:#-]?\s*)?[A-Z]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b)',
         'umrn_flags': 'i',
         'labelled_umrn_regex': r'\b(?:UMRN|MRN|URN)\s*(?:no\.?|number|#)?\s*[:#-]?\s*[A-Z]?\d{6,8}\b',
         'labelled_umrn_flags': 'i',
@@ -155,7 +155,7 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
                 ),
                 'a_flags': '',
                 'b_regex': (
-                    r'\b(?:UMRN|MRN|URN)?\s*(?:no\.?|number|#)?\s*[:#-]?\s*[A-Z]\d{7}\b'
+                    r'\b(?:UMRN|MRN|URN)?\s*(?:no\.?|number|#)?\s*[:#-]?\s*[A-Z]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b)'
                     r'|\b(?:UMRN|MRN|URN)\s*(?:no\.?|number|#)?\s*[:#-]?\s*[A-Z]?\d{6,8}\b'
                 ),
                 'b_flags': 'i',
