@@ -1,4 +1,4 @@
-# Hermes Cloud PC shell: approve every command (spec, 12 Dec 2026)
+# Hermes Cloud PC shell: approve every risky command (spec, 12 Dec 2026)
 
 Status: built on this branch (pc-shell-gate.mjs, pc-shell-gate.cmd, pc-shell-gate-keys.ps1, pc-shell-gate.config.default.json,
 cloud-intake.mjs, cloud-origin-shell-guard.mjs and their tests); not switched on. Lane 2 (it changes a guard and a permission), so Josh merges it himself
@@ -87,7 +87,7 @@ a fix and appears here.
 
 | Route | How Hermes Cloud could use it | Fix | What covers it |
 |---|---|---|---|
-| `ssh-command` | The cloud helper `pc '<PowerShell>'` over the SSH key, including `hermes chat --oneshot`, coding CLIs in worktrees, `pc-tools control`, the `drive-store` fallback and staging admin proposals | gate | Forced command on the key: every command waits for a card |
+| `ssh-command` | The cloud helper `pc '<PowerShell>'` over the SSH key, including `hermes chat --oneshot`, coding CLIs in worktrees, `pc-tools control`, the `drive-store` fallback and staging admin proposals | gate | Forced command on the key: every command except the low-risk ones in point 4 waits for a card |
 | `ssh-copy-forward` | SFTP, scp, port forwarding, agent forwarding, an interactive terminal | refuse | `restrict` on the key; the gate also refuses scp, sftp and rsync text |
 | `approved-run-children` | Something an approved command starts (PC Hermes, a coding CLI) trying to approve its own next step or reopen the shell | refuse | One approved command at a time with no card open while it runs, and leftovers stopped when it ends; it runs with `PC_TASK_ORIGIN=hermes-cloud`, so it cannot relay an answer or switch the shell back on |
 | `paperclip` | A Paperclip issue Hermes Cloud creates or assigns to a PC agent (Hermes Local, Codex, Grok, Claude), started through the PC Paperclip adapters | gate | The adapter adds `originEnv()` from the issue; the shell guard sends each command to the card and refuses other execution |
