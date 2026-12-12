@@ -80,7 +80,7 @@ logs, memory, PRs, posts or other agents.
 | --- | --- | --- | --- | --- |
 | Grok Bot and its helper bots (box) | `bu-session` / `bu_session.py` and the `user-Browser-use` MCP | `Overview 06/12/26 22:00` (box OAuth file) | V4 run with `secretBindings` via the REST API (the box helper has no `v4-run` yet); no `agentvault` on the box | Box skill `browser-use-cloud-shared`; `/home/box/shared/browser-use/config.md` |
 | Claude Code (PC) | `browser-use --cli-mcp` (user scope) and `bu-session` | `key` (PC auth file) | `bu-session v4-run --item` | `~/.claude/skills/browser-use-cloud/SKILL.md`; shared rules via `CLAUDE.md` |
-| Claude Desktop (PC) | none configured | none, by decision | No browser for now (Josh, 12 Dec); other agents cover browser work |
+| Claude Desktop (PC) | Not configured as an MCP client for Browser Use | none | none | None for now (Josh, 12 Dec) |
 | Codex (PC) | `browser-use --cli-mcp` in `~/.codex/config.toml` and `bu-session` | `key` | `bu-session v4-run --item` | `~/.agents/skills/browser-use-cloud/SKILL.md`; `~/.codex/AGENTS.md` |
 | Antigravity / Gemini CLI (PC) | `bu_mcp_wrapper.py` (cloud-only MCP) and `bu-session` | `key` | `bu-session v4-run --item` | `~/.gemini/config/skills/browser-use-cloud/SKILL.md`; `GEMINI.md` |
 | Grok CLI (PC) | `browser-use` MCP; unattended runs via `grok-headless` | `key` | `bu-session v4-run --item` | `~/.grok/skills/browser-use-cloud/SKILL.md`; `~/.grok/rules` |
