@@ -96,14 +96,14 @@ parameter), stop only its own browser, and hand Google and other Josh-only promp
 ## Cloud agents and work sign-ins (Josh, 12 Dec 2026)
 
 Cloud agents (Hermes Cloud, OpenClaw Cloud, Dot and any later one) use only `josh-shared` and
-`ephemeral-clean`. Neither profile ever holds a WA Health, clinical-system or other work sign-in, and no
-agent creates a new profile that does. This restates §5 ("Agent profiles never hold a ... WA Health
-session"); cloud-agent access to WA Health data still needs WA Health's written approval first. Agents
-never drive Josh's own Chrome or Edge (hard lines).
+`ephemeral-clean`. Neither profile ever holds a WA Health, clinical-system or other sensitive-site sign-in
+(§5 list), and no agent creates a new profile that does. This restates §5 ("Agent profiles never hold a ...
+WA Health session"; never send patient data or WA Health material to this service): no approval changes
+that for Browser Use Cloud. Agents never drive Josh's own Chrome or Edge (hard lines).
 
 ## End-to-end check, per agent
 
-Run on Josh's PC (cloud agents through their normal dispatch route). Each check uses `ephemeral-clean`,
+Run on Josh's PC (cloud agents and the box through their normal dispatch route). Each check uses `ephemeral-clean`,
 opens `https://example.com`, reports the page title, stops its own browser, and confirms
 `bu-session list` is empty. No sign-in, no Josh-only step, no secret printed. Credit is a standing
 allowance (§5); report the cost.
@@ -115,6 +115,7 @@ allowance (§5); report the cost.
 
 | Agent | Route | Last end-to-end check | Result |
 | --- | --- | --- | --- |
+| Grok Bot and helper bots (box) | `bu-session` / `bu_session.py`, `user-Browser-use` MCP | not yet run | |
 | Claude Code (PC) | `browser-use` MCP / `bu-session` | not yet run | |
 | Codex (PC) | `browser-use` MCP / `bu-session` | not yet run | |
 | Antigravity (PC) | `bu_mcp_wrapper.py` / `bu-session` | not yet run | |
