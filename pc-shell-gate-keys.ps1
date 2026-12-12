@@ -8,7 +8,7 @@
                  exact words in the PC chat first (Lane 2). Backs up again first. Leaves every other line untouched.
   -Mode Restore  Put back the file named by -BackupFile (content only, so the file keeps its admin-only permissions).
 
-  The report goes to %LOCALAPPDATA%\pc-shell-gate\keys-report.txt so a non-elevated agent can read it.
+  The report goes to %USERPROFILE%\.pc-shell-gate\keys-report.txt so a non-elevated agent can read it.
 #>
 [CmdletBinding()]
 param(
@@ -25,7 +25,7 @@ if (-not $isAdmin) { throw 'Run this in an elevated PowerShell (Run as administr
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $backupDir = "$env:ProgramData\ssh\pc-shell-gate-backups"
-$reportDir = Join-Path $env:LOCALAPPDATA 'pc-shell-gate'
+$reportDir = Join-Path $env:USERPROFILE '.pc-shell-gate'
 New-Item -ItemType Directory -Force -Path $backupDir, $reportDir | Out-Null
 $report = Join-Path $reportDir 'keys-report.txt'
 

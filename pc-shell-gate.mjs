@@ -26,7 +26,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkEstop, defaultEstopPath, isSecretPrintCommand } from './hardstops.mjs';
 import { redactPatientData } from './patient-filter.mjs';
-import { ROUTE_LABELS, SUBMIT_ROUTES, cloudOriginFromEnv } from './cloud-intake.mjs';
+import { ROUTE_LABELS, SUBMIT_ROUTES, cloudOriginFromEnv, isLowRisk } from './cloud-intake.mjs';
 
 export const MAX_COMMAND_CHARS = 1500;
 export const APPROVAL_TIMEOUT_MS = 5 * 60_000;
@@ -39,7 +39,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const EXIT = Object.freeze({ refused: 77, declined: 78, error: 79, timeout: 124 });
 
 export function gateDir(env = process.env) {
-  return env.PC_SHELL_GATE_DIR || path.join(env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'pc-shell-gate');
+  // Not %LOCALAPPDATA%: the Claude desktop app sees a private copy of it, so a relay running there and the gate
+  // running under sshd would never see each other's files (found 12 Dec 2026 building pc-monitor).
+  return env.PC_SHELL_GATE_DIR || path.join(env.USERPROFILE || os.homedir(), '.pc-shell-gate');
 }
 
 function paths(env = process.env) {
@@ -185,7 +187,9 @@ export function precheck(command, { env = process.env, estopPath = defaultEstopP
   if (isSecretPrintCommand(text)) return { refused: 'it would print a secret', card: false };
   const guarded = guard(text, { env });
   if (guarded) return { refused: guarded, card: false };
-  return { refused: null, card: true, risks: riskWarnings(text) };
+  const risks = riskWarnings(text);
+  // Josh, 12 Dec 2026: "Ask only for risky ones". Plain reads, git reads and worktree edits run without a card.
+  return { refused: null, card: !(risks.length === 0 && isLowRisk(text)), risks };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -542,6 +546,13 @@ export async function handleRequest(command, {
   if (pre.refused) {
     logLine({ command, hash, cwd, via, outcome: 'refused', reason: pre.refused }, { env });
     return { exit: EXIT.refused, stdout: '', stderr: `REFUSED by the PC shell gate: ${pre.refused}. Nothing was run.\n` };
+  }
+  if (!pre.card) {
+    const auto = { id: `auto-${shortHash(`${command}${started}`).slice(0, 8)}` };
+    const res = await run(command, { cwd, env: approvedRunEnv(env, auto) });
+    const out = filterOutput(res.output);
+    logLine({ id: auto.id, command, hash, cwd, via, outcome: 'low-risk', reason: res.timedOut ? 'stopped at the 10-minute limit' : null, exit: res.code, ms: res.ms }, { env });
+    return { exit: res.code, stdout: out.text, stderr: res.timedOut ? 'Stopped at the 10-minute limit.\n' : '' };
   }
   const busy = activeRun(env);
   if (busy) {

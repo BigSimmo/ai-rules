@@ -16,7 +16,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
-import { defaultSubmitPaths, intakeDecision, isGateSubmit, mentionsGate, originForPayload, submitLine } from './cloud-intake.mjs';
+import { defaultSubmitPaths, intakeDecision, isGateSubmit, isLowRisk, mentionsGate, originForPayload, submitLine } from './cloud-intake.mjs';
 
 const HOSTS = ['claude', 'codex', 'hermes', 'grok', 'gemini', 'copilot', 'antigravity'];
 const RELAY_HOSTS = ['claude', 'codex'];
@@ -80,6 +80,8 @@ export function guardDecision(payload, { host = 'claude', env = process.env, pat
     const command = commandOf(input);
     if (!name.startsWith('mcp__') && isGateSubmit(command, paths)) return { decision: 'allow' };
     if (mentionsGate(command)) return deny("This work came from Hermes Cloud, so it cannot touch the PC shell gate, pass on Josh's answer or switch the shell on.");
+    // Josh, 12 Dec 2026: "Ask only for risky ones" covers Cloud work handed to PC agents too.
+    if (!name.startsWith('mcp__') && !/^monitor$/i.test(name) && isLowRisk(command)) return { decision: 'allow' };
     const d = intakeDecision({ origin, route, action: 'shell' });
     if (d === 'allow' && !name.startsWith('mcp__') && !/^monitor$/i.test(name)) return { decision: 'allow' };
     if (d !== 'refuse' && command.trim()) {

@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import {
   GATE_CAPABLE_AGENTS, ROUTES, SUBMIT_ROUTES, cloudOriginFromEnv, intakeDecision, isGateSubmit, originEnv, originForPayload,
-  originForTask, submitLine,
+  originForTask, submitLine, isLowRisk,
 } from './cloud-intake.mjs';
 import { guardDecision } from './cloud-origin-shell-guard.mjs';
 
@@ -116,14 +116,14 @@ test('shell guard: Josh’s own work is untouched, but only Claude and Codex may
 
 test('shell guard: Cloud-origin commands are refused with the submit line to use instead, on every PC agent', () => {
   for (const host of ['claude', 'codex', 'hermes', 'grok', 'gemini', 'copilot', 'antigravity']) {
-    const r = guardDecision(bash('Get-ChildItem D:\\Worktrees\\made-up'), { host, env: cloudEnv({ PC_TASK_VIA: 'paperclip' }) });
+    const r = guardDecision(bash('Restart-Service made-up'), { host, env: cloudEnv({ PC_TASK_VIA: 'paperclip' }) });
     assert.equal(r.decision, 'deny', host);
     const line = r.reason.split('wait for his answer: ')[1];
     assert.ok(isGateSubmit(line), `${host} gets a valid submit line`);
     assert.match(line, /--via paperclip/);
     assert.equal(guardDecision(bash(line), { host, env: cloudEnv() }).decision, 'allow', `${host} may run the submit line`);
   }
-  const viaHermes = guardDecision({ tool_name: 'terminal', tool_input: { command: 'Get-Date' }, extra: { session_origin: { from: 'hermes-cloud' } } }, { host: 'hermes', env: clean() });
+  const viaHermes = guardDecision({ tool_name: 'terminal', tool_input: { command: 'Restart-Service made-up' }, extra: { session_origin: { from: 'hermes-cloud' } } }, { host: 'hermes', env: clean() });
   assert.equal(viaHermes.decision, 'deny');
   assert.match(viaHermes.reason, /--via hermes-local/);
 });
@@ -175,17 +175,42 @@ test('shell guard: execution tools that cannot show a card are refused; writes s
 
 test('the hook speaks each host’s block format', () => {
   const run = (host, payload, env) => spawnSync(process.execPath, [new URL('./cloud-origin-shell-guard.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), host], { input: JSON.stringify(payload), env, encoding: 'utf8' });
-  const claude = run('claude', bash('Get-Date'), cloudEnv());
+  const claude = run('claude', bash('Restart-Service made-up'), cloudEnv());
   assert.equal(claude.status, 2);
   assert.equal(JSON.parse(claude.stdout).action, 'block');
-  const agy = run('antigravity', bash('Get-Date'), cloudEnv());
+  const agy = run('antigravity', bash('Restart-Service made-up'), cloudEnv());
   assert.equal(agy.status, 0, 'Antigravity blocks only through stdout');
   assert.equal(JSON.parse(agy.stdout).decision, 'deny');
-  const copilot = run('copilot', bash('Get-Date'), cloudEnv());
+  const copilot = run('copilot', bash('Restart-Service made-up'), cloudEnv());
   assert.equal(JSON.parse(copilot.stdout).permissionDecision, 'deny');
   const own = run('claude', bash('Get-Date'), clean());
   assert.equal(own.status, 0);
   assert.equal(own.stdout, '');
   const garbled = spawnSync(process.execPath, [new URL('./cloud-origin-shell-guard.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), 'claude'], { input: '{not json', env: cloudEnv(), encoding: 'utf8' });
   assert.equal(garbled.status, 2, 'unreadable input from Cloud-origin work fails closed');
+});
+
+test('low-risk commands run without a card; anything else still asks (Josh, 12 Dec 2026)', () => {
+  const W = 'D:\\Worktrees\\made-up';
+  for (const c of [
+    'Get-Date', 'Get-ChildItem D:\\Worktrees', 'git status', 'git -C D:/Worktrees/made-up log --oneline -5', 'node --version',
+    'Get-Process | Sort-Object CPU | Select-Object -First 5', `Set-Content -Path '${W}\\notes.txt' -Value 'hello world'`,
+    `New-Item -ItemType Directory ${W}\\docs`, `Get-ChildItem -Recurse ${W}`, `Get-ChildItem ${W}\\*.md`, 'whoami',
+  ]) assert.equal(isLowRisk(c), true, `should run: ${c}`);
+  for (const c of [
+    'npm test', 'node script.js', `Remove-Item ${W}\\a.txt`, 'git -c core.pager=calc log', 'git log --output=C:/made-up/x', 'git push',
+    'Set-Content C:\\made-up\\x.txt hi', `Set-Content ${W}\\.claude\\settings.json x`, `New-Item -ItemType SymbolicLink ${W}\\l -Target C:\\`,
+    'Get-Date; calc', 'Get-Content $env:USERPROFILE\\x', '& notepad', `Get-ChildItem > ${W}\\o.txt`, `Set-Content ${W}\\..\\..\\y.txt hi`,
+    `Set-Content ${W}\\a.txt:ads hi`, 'Get-Content C:\\made-up\\.pc-shell-gate\\pending\\a.json', '[IO.File]::ReadAllText("x")',
+    'Get-Help Get-Date -Online', `Set-Content ${W}\\*.json hi`, 'Get-ChildItem C:\\made-up\\Cl*\\notes', 'Get-ChildItem -Recurse C:\\',
+    'tree C:\\ /f', 'Get-Content (Get-Item x)', 'Get-Date -Format `whoami`', 'Invoke-Expression x', 'Start-Process calc',
+  ]) assert.equal(isLowRisk(c), false, `should ask: ${c}`);
+});
+
+test('shell guard lets Cloud work run low-risk commands itself', () => {
+  const env = cloudEnv();
+  assert.equal(guardDecision(bash('git status'), { env }).decision, 'allow');
+  assert.equal(guardDecision(bash('Get-Date'), { host: 'grok', env }).decision, 'allow');
+  assert.equal(guardDecision(bash('npm test'), { env }).decision, 'deny');
+  assert.equal(guardDecision({ tool_name: 'Monitor', tool_input: { command: 'Get-Date' } }, { env }).decision, 'deny');
 });

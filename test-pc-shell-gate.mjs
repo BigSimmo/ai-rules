@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import {
   EXIT, MAX_COMMAND_CHARS, alwaysRefusedReason, createRequest, decisionFromWords, filterOutput, handleControlCommand,
   handleRequest, hiddenReason, precheck, recordDecision, riskWarnings, runPowerShell, sharedGuardReason, takeDecision,
-  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig, activeRun, claimRun,
+  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig, activeRun, claimRun, gateDir,
 } from './pc-shell-gate.mjs';
 import { spawnSync } from 'node:child_process';
 
@@ -103,12 +103,12 @@ test('off switch refuses with no card, and /shellon turns it back on (relay agen
   const f = fixture();
   assert.equal(handleControlCommand('/shelloff', 'someone-else', { env: f.env }), null, 'non-relay sender is ignored');
   assert.match(handleControlCommand('/shelloff', RELAY, { env: f.env }), /off/);
-  const r = await handleRequest('Get-Date', { env: f.env, estopPath: f.estopPath, guard: noGuard, notify: answer(f, 'yes'), run: fakeRun('x') });
+  const r = await handleRequest('Restart-Service made-up', { env: f.env, estopPath: f.estopPath, guard: noGuard, notify: answer(f, 'yes'), run: fakeRun('x') });
   assert.equal(r.exit, EXIT.refused);
   assert.match(r.stderr, /switched off/);
   assert.equal(f.pending().length, 0, 'no card was made');
   handleControlCommand('/shellon', RELAY, { env: f.env });
-  const r2 = await handleRequest('Get-Date', { env: f.env, estopPath: f.estopPath, guard: noGuard, notify: answer(f, 'yes'), run: fakeRun('ok'), pollMs: 10 });
+  const r2 = await handleRequest('Restart-Service made-up', { env: f.env, estopPath: f.estopPath, guard: noGuard, notify: answer(f, 'yes'), run: fakeRun('ok'), pollMs: 10 });
   assert.equal(r2.exit, 0);
 });
 
@@ -117,7 +117,7 @@ test('ESTOP refuses with no card', async () => {
   const estop = join(f.dir, 'ESTOP');
   writeFileSync(estop, '');
   let notified = false;
-  const r = await handleRequest('Get-Date', { env: f.env, estopPath: estop, guard: noGuard, notify: async () => { notified = true; }, run: fakeRun('x') });
+  const r = await handleRequest('Restart-Service made-up', { env: f.env, estopPath: estop, guard: noGuard, notify: async () => { notified = true; }, run: fakeRun('x') });
   assert.equal(r.exit, EXIT.refused);
   assert.match(r.stderr, /ESTOP/);
   assert.equal(notified, false);
@@ -174,7 +174,7 @@ test("an agent doing Hermes Cloud's work cannot relay an answer or switch the sh
 test('an approved command runs marked as Hermes Cloud work, and the card names the route', async () => {
   const f = fixture();
   let seenEnv;
-  const r = await handleRequest('Get-Date', {
+  const r = await handleRequest('Restart-Service made-up', {
     env: f.env, estopPath: f.estopPath, guard: noGuard, pollMs: 10, via: 'a Paperclip task',
     notify: async req => { assert.match(req.card, /^Hermes Cloud \(through a Paperclip task\) wants to run/); await answer(f, 'yes')(req); },
     run: async (cmd, opts) => { seenEnv = opts.env; return { code: 0, output: 'ok', ms: 1, timedOut: false }; },
@@ -187,7 +187,7 @@ test('an approved command runs marked as Hermes Cloud work, and the card names t
 
 test('no approval route set up means refused', async () => {
   const f = fixture({ relayAgents: ['hermes'] });
-  const r = await handleRequest('Get-Date', { env: f.env, estopPath: f.estopPath, guard: noGuard, run: fakeRun('x') });
+  const r = await handleRequest('Restart-Service made-up', { env: f.env, estopPath: f.estopPath, guard: noGuard, run: fakeRun('x') });
   assert.equal(r.exit, EXIT.refused);
   assert.match(r.stderr, /approval route is not set up/);
 });
@@ -197,10 +197,10 @@ test('approved: runs once, output passes the patient filter and the log holds no
   const secretish = 'OUTPUT-MARKER-7f3a';
   const output = `${secretish}\nPatient: Jane Citizen UMRN A1234567 seen today\n`;
   let ran = 0;
-  const r = await handleRequest('Get-Date', {
+  const r = await handleRequest('Restart-Service made-up', {
     env: f.env, estopPath: f.estopPath, guard: noGuard, pollMs: 10,
     notify: answer(f, 'Yes, run it'),
-    run: async (cmd) => { ran++; assert.equal(cmd, 'Get-Date'); return { code: 0, output, ms: 3, timedOut: false }; },
+    run: async (cmd) => { ran++; assert.equal(cmd, 'Restart-Service made-up'); return { code: 0, output, ms: 3, timedOut: false }; },
   });
   assert.equal(r.exit, 0);
   assert.equal(ran, 1);
@@ -209,7 +209,7 @@ test('approved: runs once, output passes the patient filter and the log holds no
   const log = logOf(f);
   assert.equal(log.length, 1);
   assert.equal(log[0].outcome, 'approved');
-  assert.equal(log[0].command, 'Get-Date');
+  assert.equal(log[0].command, 'Restart-Service made-up');
   const raw = readFileSync(join(f.env.PC_SHELL_GATE_DIR, 'requests.jsonl'), 'utf8');
   assert.ok(!raw.includes(secretish) && !raw.includes('Jane Citizen'), 'log never holds the output');
 });
@@ -217,7 +217,7 @@ test('approved: runs once, output passes the patient filter and the log holds no
 test('declined words decline and nothing runs', async () => {
   const f = fixture();
   let ran = false;
-  const r = await handleRequest('Get-Date', { env: f.env, estopPath: f.estopPath, guard: noGuard, pollMs: 10, notify: answer(f, 'no, decline that'), run: async () => { ran = true; return {}; } });
+  const r = await handleRequest('Restart-Service made-up', { env: f.env, estopPath: f.estopPath, guard: noGuard, pollMs: 10, notify: answer(f, 'no, decline that'), run: async () => { ran = true; return {}; } });
   assert.equal(r.exit, EXIT.declined);
   assert.equal(ran, false);
   assert.equal(logOf(f)[0].outcome, 'declined');
@@ -228,7 +228,7 @@ test('approval relayed by an agent that is not listed is ignored, and the card t
   let t = 0;
   const clock = () => t;
   let ran = false;
-  const r = await handleRequest('Get-Date', {
+  const r = await handleRequest('Restart-Service made-up', {
     env: f.env, estopPath: f.estopPath, guard: noGuard, pollMs: 1, timeoutMs: 50, clock,
     notify: async req => {
       const res = recordDecision({ id: req.id, code: req.code, by: 'hermes-cloud', chat: 'cloud chat', words: 'yes', saidAt: 0 }, { env: f.env, now: 0 });
@@ -320,14 +320,14 @@ test('one approved command at a time: no new card while it runs, and other waiti
   // A card for request B is waiting when A is approved and starts.
   const reqB = createRequest({ command: 'Get-Date', cwd: 'C:\\' }, { env: f.env, now: Date.now() });
   let duringRun;
-  const r = await handleRequest('Get-Date', {
+  const r = await handleRequest('Restart-Service made-up', {
     env: f.env, estopPath: f.estopPath, guard: noGuard, pollMs: 10, notify: answer(f, 'yes'),
     run: async () => {
       duringRun = {
         active: Boolean(activeRun(f.env)),
         bPending: existsSync(join(f.env.PC_SHELL_GATE_DIR, 'pending', `${reqB.id}.json`)),
         // Something the approved command started tries to get a new card (Cloud's next request, or --submit).
-        nested: await handleRequest('Get-Date', { env: f.env, estopPath: f.estopPath, guard: noGuard, pollMs: 10, notify: answer(f, 'yes'), run: fakeRun('nested ran') }),
+        nested: await handleRequest('Restart-Service made-up', { env: f.env, estopPath: f.estopPath, guard: noGuard, pollMs: 10, notify: answer(f, 'yes'), run: fakeRun('nested ran') }),
         // ...or to approve B's card.
         relayB: recordDecision({ id: reqB.id, code: reqB.code, by: 'claude', chat: 'c', words: 'yes', saidAt: Date.now() }, { env: f.env }),
       };
@@ -347,7 +347,7 @@ test('one approved command at a time: no new card while it runs, and other waiti
 test('a waiting card closed by another approved command is declined, never run later', async () => {
   const f = fixture();
   let ran = false;
-  const r = await handleRequest('Get-Date', {
+  const r = await handleRequest('Restart-Service made-up', {
     env: f.env, estopPath: f.estopPath, guard: noGuard, pollMs: 5,
     notify: async req => { claimRun({ id: 'other-run' }, { env: f.env }); },
     run: async () => { ran = true; return {}; },
@@ -374,4 +374,24 @@ test('more hidden-command spellings are refused (review, 12 Dec 2026)', () => {
     assert.ok(hiddenReason(c), `should refuse: ${JSON.stringify(c)}`);
   }
   for (const c of ['xcopy /e a b', 'robocopy a b /e', 'Get-ChildItem -Exclude *.log']) assert.equal(hiddenReason(c), null, c);
+});
+
+test('low-risk commands run with no card, marked as Hermes Cloud work and logged', async () => {
+  const f = fixture();
+  let asked = false; let seenEnv;
+  const r = await handleRequest('Get-Date', {
+    env: f.env, estopPath: f.estopPath, guard: noGuard, pollMs: 5,
+    notify: async () => { asked = true; },
+    run: async (_c, { env }) => { seenEnv = env; return { code: 0, output: 'today', ms: 1, timedOut: false }; },
+  });
+  assert.equal(r.exit, 0);
+  assert.equal(asked, false, 'no card for a plain read');
+  assert.equal(seenEnv.PC_TASK_ORIGIN, 'hermes-cloud');
+  assert.match(readFileSync(join(f.env.PC_SHELL_GATE_DIR, 'requests.jsonl'), 'utf8'), /"outcome":"low-risk"/);
+  const risky = precheck('Stop-Process -Name made-up', { env: f.env, estopPath: f.estopPath, guard: noGuard });
+  assert.equal(risky.card, true);
+});
+
+test('gate state lives under the user profile, not %LOCALAPPDATA% (the desktop app sees a private copy)', () => {
+  assert.equal(gateDir({ USERPROFILE: 'C:\\Users\\made-up', LOCALAPPDATA: 'C:\\Users\\made-up\\AppData\\Local' }), join('C:\\Users\\made-up', '.pc-shell-gate'));
 });

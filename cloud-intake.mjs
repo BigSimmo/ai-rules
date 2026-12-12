@@ -199,3 +199,82 @@ export const ROUTES = Object.freeze([
   { id: 'pc-monitor', how: 'The planned PC monitor connector (PR #301): open programs from a list, close them after a card', fix: 'gate', cover: 'readings only by default; its open and close for Hermes Cloud must use this gate’s relay rules (Claude or Codex pass on Josh’s answer), not a separate bot' },
   { id: 'scheduled', how: 'PC scheduled tasks or jobs.yaml jobs that Hermes Cloud creates or owns', fix: 'gate', cover: 'creating one needs a command (gated); jobs owned by hermes-cloud run marked as its work' },
 ]);
+
+// ---------------------------------------------------------------------------------------------------------------
+// Low-risk commands (Josh, 12 Dec 2026: "Ask only for risky ones"). These run without a card, on the SSH key and in
+// Cloud work handed to PC agents alike. Hard lines still apply first (the gate's always-refused list, the shared
+// guard, the patient filter on output). Anything not plainly on this list gets a card, including running tests or
+// scripts, because they run code Hermes Cloud may have written.
+// ---------------------------------------------------------------------------------------------------------------
+const READ_VERBS = new Set([
+  'get-date', 'get-childitem', 'gci', 'ls', 'dir', 'get-content', 'gc', 'cat', 'type', 'select-string', 'sls',
+  'get-item', 'gi', 'get-location', 'pwd', 'gl', 'test-path', 'resolve-path', 'rvpa', 'get-process', 'ps', 'gps',
+  'get-service', 'gsv', 'get-computerinfo', 'get-ciminstance', 'get-volume', 'get-psdrive', 'gdr', 'get-command',
+  'gcm', 'get-filehash', 'get-acl', 'get-netipaddress', 'get-uptime', 'get-host', 'get-culture', 'get-timezone',
+  'measure-object', 'measure', 'select-object', 'select', 'sort-object', 'sort', 'where-object', 'where',
+  'group-object', 'group', 'format-table', 'ft', 'format-list', 'fl', 'format-wide', 'fw', 'out-string',
+  'convertto-json', 'convertfrom-json', 'write-output', 'echo', 'write', 'whoami', 'findstr', 'where.exe', 'tree',
+]);
+const GIT_READ = new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'blame', 'describe', 'shortlog', 'grep', 'rev-list', 'cat-file', 'ls-tree', 'merge-base', 'show-ref']);
+const VERSION_ONLY = new Set(['node', 'python', 'py', 'npm', 'pnpm', 'git', 'gh', 'pwsh', 'uv']);
+const EDIT_VERBS = new Set(['set-content', 'add-content', 'ac', 'new-item', 'ni', 'mkdir', 'md']);
+// No variables, subexpressions, script blocks, type calls, redirection, call operators or escapes.
+const PLAIN_RE = /^[A-Za-z0-9 _\-.:\\/'",=+@#%~*!|;\t\r\n]*$/;
+
+function words(segment) {
+  return [...segment.matchAll(/'([^']*)'|"([^"]*)"|(\S+)/g)].map(m => m[1] ?? m[2] ?? m[3]);
+}
+
+function editTarget(verb, args) {
+  const lower = args.map(a => a.toLowerCase());
+  const named = re => { const i = lower.findIndex(a => re.test(a)); return i >= 0 ? args[i + 1] : undefined; };
+  if (lower.some(a => /^-(?:stream|credential|name|target|value:?)$/.test(a) && a !== '-value')) return null;
+  if (['new-item', 'ni', 'mkdir', 'md'].includes(verb)) {
+    const type = String(named(/^-(?:itemtype|type|it)$/) ?? 'file').toLowerCase();
+    if (!['file', 'directory'].includes(type)) return null; // never links or junctions
+  }
+  const p = named(/^-(?:path|literalpath|lp|pspath)$/);
+  if (p) return p;
+  const skip = new Set();
+  lower.forEach((a, i) => { if (a.startsWith('-')) { skip.add(i); if (!/^-(?:force|nonewline|passthru)$/.test(a)) skip.add(i + 1); } });
+  return args.find((_, i) => !skip.has(i));
+}
+
+/** True when a command may run without a card: every part is a plain read, a git read, a version check, or a plain
+ * edit of an ordinary file inside a worktree under worktreeRoot. */
+export function isLowRisk(command, { worktreeRoot = 'D:\\Worktrees' } = {}) {
+  const text = String(command ?? '').trim();
+  if (!text || text.length > 2000 || !PLAIN_RE.test(text) || mentionsGate(text) || /\.\.|::/.test(text)) return false;
+  const segments = text.split(/\|\||&&|[|;\r\n]/).map(s => s.trim()).filter(Boolean);
+  if (!segments.length) return false;
+  return segments.every(seg => {
+    const [first, ...args] = words(seg);
+    const verb = String(first ?? '').toLowerCase();
+    const lower = args.map(a => a.toLowerCase());
+    if (READ_VERBS.has(verb)) {
+      if (lower.some(a => /^-(?:wait|online|outfile|outvariable|ov|ev|errorvariable|computername|cimsession)$/.test(a))) return false;
+      // Wildcards only in the last part of a path, and recursive listings only inside worktrees, so a read cannot
+      // reach a protected folder without naming it.
+      if (args.some(a => /\*[^\\/]*[\\/]/.test(a))) return false;
+      if (lower.some(a => /^(?:-recurse|-r|-depth|\/s)$/.test(a)) || verb === 'tree') {
+        const paths = args.filter(a => /^[a-z]:[\\/]/i.test(a));
+        return paths.length > 0 && paths.every(t => isInside(t, worktreeRoot));
+      }
+      return true;
+    }
+    if (VERSION_ONLY.has(verb) && args.length === 1 && /^(?:-v|--version|-version|version)$/.test(lower[0])) return true;
+    if (verb === 'git') {
+      let i = 0;
+      if (lower[i] === '--no-pager') i += 1;
+      if (args[i] === '-C') i += 2; // -C <path> only; lower-case -c (config override) is never allowed
+      if (!GIT_READ.has(lower[i])) return false;
+      return !lower.slice(i + 1).some(a => /^--(?:output|ext-diff|textconv|exec|upload-pack|open-files-in-pager|config)|^-o$|^-O/.test(a));
+    }
+    if (EDIT_VERBS.has(verb)) {
+      if (/[*]/.test(seg)) return false;
+      const target = editTarget(verb, args);
+      return Boolean(target) && intakeDecision({ origin: { cloud: true }, route: 'agent', action: 'write', target, worktreeRoot }) === 'allow';
+    }
+    return false;
+  });
+}

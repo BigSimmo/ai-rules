@@ -61,6 +61,23 @@ the cloud's `:8642`) is not changed by this spec.
 3. **Off switch for Josh:** a flag file plus `/shelloff` and `/shellon` passed on by a relay agent, or the gate's own
    switches on the PC: `--off` by anyone, `--on --by claude|codex` only (never from Hermes Cloud's work).
 
+4. **Low-risk commands run without a card** (Josh, 12 Dec 2026: "Ask only for risky ones"). After every refusal
+   check above has passed, a command runs straight away, still marked as Hermes Cloud's work, with output filtered
+   and the log line marked `low-risk`, when every part of it is one of these:
+   - a plain read: listing, reading or searching files, processes, services, disks or the date;
+   - a git read (`status`, `log`, `diff`, `show` and similar, with no `-c`, `--output` or `--ext-diff`);
+   - a version check;
+   - a plain edit of an ordinary file inside a worktree under `D:\Worktrees` (`Set-Content`, `Add-Content`,
+     `New-Item` for a file or folder, never links).
+
+   Variables, `$( )`, script blocks, type calls, redirection, `&`, `..`, wildcards before the last part of a path,
+   and recursive listings outside worktrees all mean a card. Running tests or scripts also always gets a card,
+   because they run code Hermes Cloud may have written. The same rule applies to Cloud work handed to PC agents
+   (`isLowRisk` in `cloud-intake.mjs`).
+5. **State folder:** `%USERPROFILE%\.pc-shell-gate`. Not `%LOCALAPPDATA%`, because the Claude desktop app sees a
+   private copy of that folder, so a relay running inside the app and the gate running under sshd would never see
+   each other's files.
+
 ## Other routes in (12 Dec 2026)
 
 Josh: "the gate covers SSH only." Hermes Cloud can also get work done on the PC by handing it to a PC agent. Each
