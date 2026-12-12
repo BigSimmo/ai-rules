@@ -31,7 +31,7 @@ logs, memory, PRs, posts or other agents.
 3. Work, then **stop your own browser** (`bu-session stop <id>`, `stop_remote_daemon()`, or
    `PATCH /api/v4/browsers/{id}` with `{"action":"stop"}`). Stopping ends billing; in the US region the
    profile already saves cookies live. Several agents share `josh-shared` at once, so never run
-   `stop-all` unless you know no sibling is active; use `stop-mine` on the PC.
+   `stop-all` without Josh's word (see below); use `stop-mine` on the PC.
 4. Report duration and cost (`browserCost`, `proxyCost`).
 
 ## Safe start settings (every start)
