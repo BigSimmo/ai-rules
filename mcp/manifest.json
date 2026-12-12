@@ -118,7 +118,7 @@
       "local_endpoint": "browser-use.exe --cli-mcp",
       "patient_data_boundary": "split ephemeral-clean vs josh-shared (L1.12); deny bank/gov/WA Health/sign-in",
       "credential_ref": "1Password: Browser Use API key",
-      "notes": "Batch 2 (L1.5), waits on L1.12 profile split."
+      "notes": "Batch 2 (L1.5). L1.12 profile split done: josh-shared and ephemeral-clean; start settings in BROWSER-USE-CLOUD.md."
     },
     "agentvault": {
       "t_ref": "T11",
