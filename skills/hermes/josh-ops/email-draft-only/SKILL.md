@@ -10,10 +10,10 @@ metadata:
 
 # Email from chat
 
-Josh controls this mail and its content, including clinical and patient information. Do what he asks: draft, send, reply, forward, attach, delete, archive, label or mark read in Outlook or Gmail.
+Josh controls this mail and its content, including clinical and patient information. Do what he asks: draft, send, reply, forward, attach, delete, archive, label or mark read in Outlook or Gmail, with one exception: the WA Health mailbox is draft-only (save to Outlook Drafts; Josh sends it himself; see `wa-health-mail-draft`).
 
 ## How
-1. When Josh asks to send, send. If he asked only for a draft, show it and send when he says to (any clear instruction, such as "send it", "send", "yes send").
+1. When Josh asks to send from a mailbox other than WA Health, send. If he asked only for a draft, show it and send when he says to (any clear instruction, such as "send it", "send", "yes send").
 2. Use addresses Josh gave or a lookup confirmed. Never guess a recipient or add people he did not ask for.
 3. Attachments and links: open or attach them when Josh asks.
 4. After sending, read the Sent item and report it. If the result is unclear, say "outcome unknown; I will check before sending again" rather than retrying blindly (avoids duplicate emails).

@@ -3172,6 +3172,41 @@ function buildHardstopsRequest(payload, rawTool, mcpPayload, command) {
   return req;
 }
 
+// Copilot CLI sends tool arguments as a JSON string (toolArgs) and names MCP tools "<server>-<tool>", so without this the
+// guard saw no arguments and no MCP server, and every Copilot MCP call fell through to "allow-mcp" (12 Dec 2026). The
+// server names come from Copilot's own mcp-config.json; the longest matching name wins. A name that matches no
+// configured server is left as it is. Unparseable argument text is kept as { _raw } so it is still checked.
+export function copilotMcpServerNames(env = process.env) {
+  const home = env.COPILOT_HOME || path.join(env.USERPROFILE || os.homedir(), '.copilot');
+  try {
+    const cfg = JSON.parse(readFileSync(path.join(home, 'mcp-config.json'), 'utf8').replace(/^\uFEFF/, ''));
+    return Object.keys(cfg?.mcpServers || {}).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export function normaliseCopilotPayload(payload, servers = copilotMcpServerNames()) {
+  if (!payload || typeof payload !== 'object') return payload;
+  const out = { ...payload };
+  if (typeof out.toolArgs === 'string') {
+    try {
+      const parsed = JSON.parse(out.toolArgs);
+      out.toolArgs = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : { _raw: out.toolArgs };
+    } catch {
+      out.toolArgs = { _raw: out.toolArgs };
+    }
+  }
+  const name = typeof out.toolName === 'string' ? out.toolName : '';
+  if (name && !name.startsWith('mcp__')) {
+    const lower = name.toLowerCase();
+    const server = [...servers].sort((a, b) => b.length - a.length)
+      .find(s => lower.startsWith(`${s.toLowerCase()}-`) && lower.length > s.length + 1);
+    if (server) out.toolName = `mcp__${server}__${name.slice(server.length + 1)}`;
+  }
+  return out;
+}
+
 const isDirect = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
 if (isDirect) {
@@ -3179,6 +3214,7 @@ if (isDirect) {
     const raw = readFileSync(0, 'utf8').replace(/^\uFEFF/, '');
     let payload;
     try { payload = JSON.parse(raw || '{}'); } catch { payload = null; }
+    if (HOST === 'copilot' && payload && typeof payload === 'object' && !Array.isArray(payload)) payload = normaliseCopilotPayload(payload);
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       refuse('BLOCKED: malformed hook payload; the shared guard refused it.');
     } else {
