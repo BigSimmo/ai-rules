@@ -823,6 +823,7 @@
           "cloudflare",
           "context7",
           "edge-hub",
+          "outlook-local",
           "paperclip",
           "search-everywhere",
           "supermemory"
@@ -837,7 +838,6 @@
           "crosswalk",
           "hermes",
           "notion",
-          "outlook-local",
           "railway",
           "zotero"
         ]
@@ -905,13 +905,13 @@
       ],
       "keep_list_coverage": {
         "clinical-rag": "present-enabled (local :8748 shim)",
-        "outlook-local": "present-disabled (on demand; Q258 preserved)",
+        "outlook-local": "present-enabled (switched on 12 Dec 2026 by Claude Code on the PC, backup Backups\\claude-work\\mail-connector-20261212; live call untested because the Grok usage balance is exhausted)",
         "paperclip": "present-enabled",
         "chrome-devtools-mcp": "present-disabled (on demand; Q258 preserved)",
         "colab-mcp": "present-on-demand (disabled until needed; Q258 preserved)"
       },
       "b_table_resolved": {
-        "b1_client_surface": "18 live MCP servers (6 enabled: clinical-rag, cloudflare, context7, edge-hub, paperclip, supermemory; 12 disabled incl. core-tier crosswalk and hermes) + 1 enabled plugin (sentry) verified",
+        "b1_client_surface": "18 live MCP servers (7 enabled: clinical-rag, cloudflare, context7, edge-hub, outlook-local, paperclip, supermemory; 11 disabled incl. core-tier crosswalk and hermes; outlook-local switched on 12 Dec 2026) + 1 enabled plugin (sentry) verified",
         "b2_keep_list": "5/5 Q258 tools verified present",
         "b3_supermemory": "PASS (L7.8 applied 2026-12-08): 1 active writer (mcp:supermemory; cursor-supermemory disabled)",
         "b4_sign_in_loop_risk": "notion disabled due to OAuth -> enable with static token at S2; Grok-box 2nd non-SSH route at L1.8 (Q200)"
