@@ -100,8 +100,17 @@ switch ($Mode) {
     }
     if ($hits.Count -ne 1) { throw "Expected exactly one line with comment $KeyComment, found $($hits.Count). Nothing changed." }
     $d = Describe-Line $content[$hits[0]]
-    if ($d.Options) { throw "That line already has options [$($d.Options)]. Nothing changed; review by hand." }
-    $content[$hits[0]] = "restrict,command=`"$Launcher`" " + $content[$hits[0]].TrimStart()
+    # Existing options are kept only when they are just from="..." source limits (such as the Tailscale range); any
+    # other option (command, restrict, permit*, environment...) means a person must look first.
+    $line = $content[$hits[0]].TrimStart()
+    $prefix = ''
+    if ($d.Options) {
+      if ($d.Options -notmatch '^from="[^"]*"(,from="[^"]*")*$') { throw "That line already has options [$($d.Options)]. Nothing changed; review by hand." }
+      if (-not $line.StartsWith($d.Options)) { throw 'Could not separate the existing options. Nothing changed; review by hand.' }
+      $prefix = $d.Options + ','
+      $line = $line.Substring($d.Options.Length).TrimStart()
+    }
+    $content[$hits[0]] = $prefix + "restrict,command=`"$Launcher`" " + $line
     # Set-Content rewrites the content in place, so the file keeps its admin-only permissions.
     Set-Content -LiteralPath $KeysFile -Value $content -Encoding ASCII
     Write-Report $b
