@@ -92,3 +92,38 @@ logs, memory, PRs, posts or other agents.
 
 Every agent: pass `profileId` (`josh-shared` for signed-in work, `ephemeral-clean` for untrusted public pages) on every start (a CDP URL needs `profileId=` as a query
 parameter), stop only its own browser, and hand Google and other Josh-only prompts to Josh.
+
+## Cloud agents and work sign-ins (Josh, 12 Dec 2026)
+
+Cloud agents (Hermes Cloud, OpenClaw Cloud, Dot and any later one) use only `josh-shared` and
+`ephemeral-clean`. Neither profile ever holds a WA Health, clinical-system or other work sign-in, and no
+agent creates a new profile that does. This restates §5 ("Agent profiles never hold a ... WA Health
+session"); cloud-agent access to WA Health data still needs WA Health's written approval first. Agents
+never drive Josh's own Chrome or Edge (hard lines).
+
+## End-to-end check, per agent
+
+Run on Josh's PC (cloud agents through their normal dispatch route). Each check uses `ephemeral-clean`,
+opens `https://example.com`, reports the page title, stops its own browser, and confirms
+`bu-session list` is empty. No sign-in, no Josh-only step, no secret printed. Credit is a standing
+allowance (§5); report the cost.
+
+1. `bu-session preflight` once: credit and free slots.
+2. Guards: `node --test test-browser-guards.mjs` (personal Chrome/Edge, `:9222`, WA Health and other
+   sensitive origins stay blocked in every local CLI).
+3. Each agent below in turn, one at a time.
+
+| Agent | Route | Last end-to-end check | Result |
+| --- | --- | --- | --- |
+| Claude Code (PC) | `browser-use` MCP / `bu-session` | not yet run | |
+| Codex (PC) | `browser-use` MCP / `bu-session` | not yet run | |
+| Antigravity (PC) | `bu_mcp_wrapper.py` / `bu-session` | not yet run | |
+| Gemini CLI (PC) | `bu_mcp_wrapper.py` / `bu-session` | not yet run | |
+| Grok CLI (PC) | `browser-use` MCP | not yet run | |
+| Hermes Local (PC) | `bu-session`, `browser-use` MCP | not yet run | |
+| OpenClaw Local (PC) | `bu-session` | not yet run | |
+| Hermes Cloud | `run_cloud.py` V4 run | not yet run | |
+| OpenClaw Cloud | profile `browser-use` (CDP) | not yet run | |
+| Copilot CLI (PC) | none configured | gap | Josh to decide |
+| Claude Desktop (PC) | none configured | gap | Josh to decide |
+| Dot | PC relay only | via relay | |
