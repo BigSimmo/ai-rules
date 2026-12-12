@@ -23,6 +23,19 @@ Use the `paperclip` MCP server as Josh's one task board: every task, every reque
 4. **Checkout before working:** call `paperclipCheckoutIssue` before changing code or status on an assigned issue.
 5. **Post concrete evidence:** call `paperclipAddComment` with exact paths, commands run, results, and what remains undone. Always prefix comments with `[<agent-name>]` for audit readability alongside the named board key.
 
+### Close verified work from its assigned run
+
+- Check every acceptance criterion before closing. For an acknowledgement task, read back the exact ACK on the issue and confirm its author. Keep the comment ID with the verification result.
+- Send `paperclipUpdateIssue` with `status: "done"` and the issue-wide proof in `comment` on the first request. Put the marker and fields on one line, using the command or tool actually run and the UTC time it was verified. Add any evidence references on following lines.
+
+  ```text
+  [codex] [PROOF] command=paperclipListComments exit_code=0 verified_at=2026-01-01T00:00:00Z
+  Verified the requested ACK and its author in comment <comment-id>.
+  ```
+
+- The guard requires `command=` with a value plus either `exit_code=0` or `verified_at=` with a value on the `[PROOF]` line. An ACK, a bare `[PROOF]` marker, or `scope=issue-wide` alone does not satisfy it. Supply the actual result, and never claim a successful exit for a failed check. Omit `expectedStatusVersion` for closure because it is reserved for status-only `backlog` to `todo` promotion. Optional comment request IDs must be UUIDs. Read back the status before retrying a write with an uncertain result.
+- If the `done` request is explicitly refused and the work is independently verified, re-read the issue and move it to `in_review` with the proof and exact refusal in the update comment. Use the same recovery step when reconciling a previously finished task, after verifying the source run, current owner, and evidence on the issue. Paperclip requires an actionable review path, such as an existing pending review interaction or the designated human reviewer set with `assigneeUserId`. Keep the original agent recorded in the evidence when routing to a human. Avoid separate fallback comments that can wake another run. If a newer run owns the checkout, leave the transition to that run. Missing evidence or unfinished work still requires an explicit next action.
+
 ## 2. ALWAYS Release Before Reassigning (`409 Conflict` Rule)
 
 Paperclip enforces an exclusive checkout lock while an issue is checked out by an agent.

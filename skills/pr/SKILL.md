@@ -31,7 +31,7 @@ Canonical PR sweep, diagnosis, repair, thread resolution, and landing skill acro
 - **No direct checkout in primary clones:** Always work in `pr-engine workspace` (or cloud mirror worktree). Never check out PRs inside primary `Repos` clones.
 
 ## Authority & Safety (Option 1A)
-- **Autonomous merge:** `pr-engine land --auto --cleanup` auto-detects each repo's allowed merge method (`merge`/`squash`/`rebase`) and lands green, thread-resolved PRs across all repos **without 2nd-agent review**.
+- **Autonomous merge:** `pr-engine land --auto --cleanup` auto-detects each repo's allowed merge method (`merge`/`squash`/`rebase`) and lands green, thread-resolved PRs across all repos **without 2nd-agent review** (except PsychSift: no standing auto-merge; agents never arm, disarm or change it, Josh 12 Dec 2026).
 - **Owner-gate pause ONLY:** Pause before merging if the PR modifies `supabase/migrations/*.sql` or Lane-2 guard/hook/hardstop/workflow files (`OWNER_GATE_REQUIRED` — never pass `--owner-approved` without Josh's explicit OK). Bring gated PRs to 100% green with all threads resolved and return the 1-click merge link.
 - **Hard lines:** Never push directly to `main`, never force-push, never leak secrets or PHI, and never run untrusted cross-repo fork code unless explicitly inspecting read-only (`--allow-fork-read-only`).
 
