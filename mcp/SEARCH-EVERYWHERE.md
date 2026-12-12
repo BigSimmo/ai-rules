@@ -33,18 +33,18 @@ Facts below come from `mcp/manifest.json`, the working rules and skills as of 8 
 | 8 | Paperclip tasks and documents | Cloud Paperclip since 11 Dec (`paperclip-mcp.joshsimpson.me`); Codex hub route | Yes | Yes |
 | 9 | Clinical RAG library (guidelines, SOPs) | Local shim `127.0.0.1:8748`; cloud `mcp.joshsimpson.me/rag-private/mcp` | Yes | Yes |
 | 10 | Personal mailboxes (`personal`, `examined_learning`, `stoicable`, `psychexplained`, `curtin`) | `outlook-local` `127.0.0.1:8742`; cloud gateway `mail_*` tools | Yes | Yes, snippets only, filtered |
-| 11 | WA Health mailbox (`wa_health`) and mail archive index | `outlook-local` on the PC | Yes | **Never** |
+| 11 | WA Health mailbox (`wa_health`) and mail archive index | `outlook-local` on the PC; cloud gateway `mail_*` tools | Yes | Yes, snippets only, patient details dropped (Josh, 12 Dec 2026) |
+| 12 | Supermemory memories | Supermemory search API with the key Josh enters in `set-supermemory-key.ps1` | Yes, once the key is set | No (cloud agents keep their own Supermemory) |
 
 ## Cloud exclusions (firm)
 
 These never reach a cloud agent through this tool, whatever the query or client:
 
-1. The WA Health mailbox and the Outlook archive index.
-2. Drive `Health WA\Patient documents` and any `Clinical-OCR-*` folder.
-3. The Department of Health OneDrive.
-4. Any result the patient filter blocks (below).
+1. Drive `Health WA\Patient documents` and any `Clinical-OCR-*` folder.
+2. The Department of Health OneDrive.
+3. Any result the patient filter blocks (below).
 
-Reason: the Isolation rule in `skills/wa-health-mail-draft/SKILL.md` keeps WA Health mail content and patient identifiers away from cloud LLMs, and widening cloud access to patient information waits on written approval from WA Health information governance (12 Dec 2026). If that approval arrives, this list changes by a new PR, not by a setting.
+Change, 12 Dec 2026: Josh chose (decision card in the search-connector build session) to let cloud agents search the WA Health mailbox and the Outlook archive index, matching his 12 Dec 09:55 AWST approval of WA Health mail access (draft PR 306). WA Health results are snippets only, every result passes the patient filter and blocked results are dropped, and WA Health mail stays draft-only for sending. The Isolation rule in `skills/wa-health-mail-draft/SKILL.md` must be updated to match (PR 306).
 
 ## Filtering on the cloud door
 
@@ -63,7 +63,7 @@ Reason: the Isolation rule in `skills/wa-health-mail-draft/SKILL.md` keeps WA He
 ## Tests before switch-on
 
 1. A synthetic record with a fake UMRN and name, placed in a test note, is dropped from cloud results and counted as dropped.
-2. A cloud query that matches only WA Health mail returns zero mail results.
+2. A cloud query naming an excluded source (DoH OneDrive) never calls it; WA Health mail results that carry patient details are dropped and counted.
 3. A cloud query never returns a path under the excluded Drive or OneDrive folders.
 4. With one source made to time out, the others still return.
 5. ESTOP on returns nothing.
@@ -75,3 +75,14 @@ Reason: the Isolation rule in `skills/wa-health-mail-draft/SKILL.md` keeps WA He
 2. Add the cloud door to the gateway on a branch with a draft PR; deploy only with Josh's yes.
 3. Switch it on client by client; record each in `mcp/manifest.json` (`keep_list_coverage` style notes) and regenerate `mcp/fn-ledger.json`.
 4. Coordinate with the open task that gives OpenClaw and Dot their own RAG keys: the cloud door calls RAG through the gateway route, so it doesn't need a second key.
+
+## Build notes (12 Dec 2026)
+
+- **Local door** is live at `http://127.0.0.1:8746/search` on the Codex hub. The core is `mcp/search-everywhere/` (`core.mjs`, `local-adapters.mjs`, `mcp-handler.mjs`, `exclusions.json`); the hub imports it and reuses its existing routes, so no second copy of any server starts.
+- **Mail** on the local door goes through the Outlook archive index by mailbox key (`mail_personal`, `mail_wa_health`), because a live Outlook search needs a 30-second session start. A personal-mail search never asks the `wa_health` key. Curtin is not in the index.
+- **Drive** searches the `ai`, `library` and `root` scopes in parallel; the slow `emails` scope is skipped.
+- **DoH OneDrive** is not in Windows Search, so it is matched by file name only, with an empty snippet.
+- **Crosswalk** (`notes`, `crosswalk`) uses the hub's Codex Crosswalk key (Josh, 12 Dec 2026), with `peek: true` so nothing is marked seen.
+- **Supermemory** is its own source, `supermemory`. Agents keep their own Supermemory keys; search uses a separate key Josh enters with `set-supermemory-key.ps1` (Windows Credential Manager, never shown or logged). Until it is set, the source reports "key not set".
+- **Results** take turns between sources so one busy source cannot fill the list. Each client's config URL carries `?client=<name>` so the audit line can say who searched (never what).
+- **Cloud door** lives in the cloud gateway repo (`cloudflare-edge-hub`), as a draft PR; it mirrors `exclusions.json`.

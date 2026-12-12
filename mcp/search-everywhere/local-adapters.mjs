@@ -1,0 +1,224 @@
+/**
+ * Local-door source adapters for search_everywhere. Each adapter is read-only and reuses a tool or server that already
+ * runs on the PC; none starts a second copy of a server. Credentials stay inside the hub and the CLIs; nothing here
+ * reads or prints one.
+ *
+ * deps.callTool(route, tool, args, { timeoutMs }) calls an existing Codex hub route (for example '/outlook-local')
+ * and resolves to the MCP tool result. deps.runFile(exe, args, { env, timeoutMs }) runs a program with no shell, so a
+ * query can never be read as a command.
+ */
+import { execFile } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { extractRecords, genericRecord } from './core.mjs';
+
+const HOME = os.homedir();
+const LOCAL = process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local');
+export const DEFAULT_PATHS = Object.freeze({
+  python: ['Python312', 'Python314', 'Python313'].map(v => path.join(LOCAL, 'Programs', 'Python', v, 'python.exe')).find(p => existsSync(p))
+    || path.join(LOCAL, 'Programs', 'Python', 'Python314', 'python.exe'),
+  driveStore: path.join(HOME, 'Tools', 'drive-store', 'drive_store.py'),
+  zoteroPython: path.join(LOCAL, 'hermes', 'hermes-agent', 'venv', 'Scripts', 'python.exe'),
+  zoteroSearch: path.join(HOME, 'Tools', 'zotero-search', 'zotero_search.py'),
+  ntn: path.join(LOCAL, 'Microsoft', 'WinGet', 'Links', 'ntn.exe'),
+  powershell: path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+  oneDrivePersonal: process.env.OneDriveConsumer || process.env.OneDrive || path.join(HOME, 'OneDrive'),
+  home: HOME,
+});
+
+export function runFileDefault(exe, args, { env, timeoutMs = 8000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(exe, args, { env: env ? { ...process.env, ...env } : process.env, timeout: timeoutMs, windowsHide: true, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' },
+      (err, stdout) => (err && !stdout ? reject(new Error(`${path.basename(exe)} failed`)) : resolve(stdout)));
+    // Some CLIs wait for input when stdin stays open; close it so they run and exit.
+    child.stdin?.end();
+  });
+}
+
+function parseJson(text) {
+  const s = String(text ?? '').trim();
+  try { return JSON.parse(s); } catch {}
+  const i = s.indexOf('{');
+  return i >= 0 ? JSON.parse(s.slice(i)) : null;
+}
+
+const day = iso => (iso ? iso.slice(0, 10) : '');
+
+// Archive index mailbox keys (outlook archive_index.py). Curtin is not indexed.
+export const PERSONAL_MAIL_KEYS = Object.freeze(['personal', 'examined_learning', 'stoicable', 'psychexplained']);
+
+// Outlook store addresses are read at run time and never written down; only the domain decides the kind.
+export function classifyStore(address) {
+  const a = String(address || '').trim();
+  if (!a || /public folders/i.test(a)) return 'skip';
+  return /@health\.wa\.gov\.au$/i.test(a) ? 'wa_health' : 'personal';
+}
+
+function notionTitle(o) {
+  if (Array.isArray(o.title)) return o.title.map(t => t.plain_text || '').join('');
+  for (const prop of Object.values(o.properties || {})) {
+    if (prop && prop.type === 'title' && Array.isArray(prop.title)) return prop.title.map(t => t.plain_text || '').join('');
+  }
+  return '';
+}
+
+/** Walks a folder for file names only (never opens a file). Stops at maxEntries or deadline. */
+export function findFileNames(root, query, { maxEntries = 20000, deadlineMs = 6000, limit = 20 } = {}) {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const out = [];
+  const stack = [root];
+  const stop = Date.now() + deadlineMs;
+  let seen = 0;
+  while (stack.length && out.length < limit && seen < maxEntries && Date.now() < stop) {
+    const dir = stack.pop();
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      seen += 1;
+      if (e.name.startsWith('.')) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { stack.push(full); continue; }
+      const lower = e.name.toLowerCase();
+      if (terms.every(t => lower.includes(t))) out.push({ title: e.name, path: full });
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
+}
+
+export function findDohOneDrive(home = HOME) {
+  try {
+    const hit = readdirSync(home, { withFileTypes: true }).find(e => e.isDirectory() && /^OneDrive - /.test(e.name));
+    return hit ? path.join(home, hit.name) : null;
+  } catch { return null; }
+}
+
+const WINDOWS_SEARCH_PS1 = fileURLToPath(new URL('./windows-search.ps1', import.meta.url));
+
+export function makeLocalAdapters({ callTool, memorySearch, runFile = runFileDefault, paths = DEFAULT_PATHS } = {}) {
+  const adapters = {};
+  const unavailable = {};
+
+  adapters.notion = async ({ query, limit }) => {
+    const out = await runFile(paths.ntn, ['api', 'v1/search', `query=${query}`]);
+    const data = parseJson(out) || {};
+    return (data.results || []).slice(0, limit).map(o => ({ title: notionTitle(o) || '(untitled Notion page)', snippet: '', date: o.last_edited_time, link: o.url }));
+  };
+
+  // Drive: the AI-Agent-Storage, library and top-level scopes in parallel. The Emails scope is left out: it takes
+  // about 20 seconds to walk and the mail sources already cover mail.
+  adapters.drive = async ({ query, limit }) => {
+    const scopes = ['ai', 'library', 'root'];
+    const runs = await Promise.allSettled(scopes.map(scope => runFile(paths.python, ['-I', paths.driveStore, 'scan', query, '--scope', scope, '--limit', String(limit), '--json', '--read-preview', '--max-chars', '300'], { timeoutMs: 11_000 })));
+    if (runs.every(r => r.status === 'rejected')) throw new Error('drive-store scan failed');
+    const seen = new Set();
+    return runs.flatMap(r => (r.status === 'fulfilled' ? (parseJson(r.value)?.items || []) : []))
+      .filter(i => { const k = i.drive_file_id || i.local_path || i.filename; if (seen.has(k)) return false; seen.add(k); return true; })
+      .map(i => ({ title: i.filename, snippet: i.preview || i.summary || '', date: i.modified_at, link: i.drive_url, path: i.relative_path || i.local_path }));
+  };
+  adapters.drive.timeoutMs = 12_000;
+
+  adapters.onedrive_personal = async ({ query, limit }) => {
+    const out = await runFile(paths.powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', WINDOWS_SEARCH_PS1], {
+      env: { SE_Q: query, SE_SCOPE: paths.oneDrivePersonal, SE_LIMIT: String(limit) },
+    });
+    const rows = parseJson(out);
+    return (Array.isArray(rows) ? rows : rows ? [rows] : []).map(r => ({ title: r.title, snippet: r.snippet, date: r.date, path: r.path }));
+  };
+
+  const doh = findDohOneDrive(paths.home);
+  if (doh) {
+    // Not in the Windows Search index on this PC, so names only by a bounded walk. Titles only: never content.
+    adapters.onedrive_doh = async ({ query, limit }) => findFileNames(doh, query, { limit }).map(r => ({ title: r.title, path: r.path }));
+  } else {
+    unavailable.onedrive_doh = 'no Department of Health OneDrive folder on this PC';
+  }
+
+  adapters.zotero = async ({ query, limit }) => {
+    const out = await runFile(paths.zoteroPython, [paths.zoteroSearch, '--json', '--limit', String(limit), ...query.split(/\s+/)]);
+    const data = parseJson(out) || {};
+    return (data.results || []).map(r => ({ title: r.title, snippet: r.abstract || '', date: r.dateModified || r.date, link: r.url || (r.doi ? `https://doi.org/${r.doi}` : undefined) }));
+  };
+
+  if (callTool) {
+    adapters.paperclip = async ({ query, limit }) => {
+      const res = await callTool('/paperclip/codex', 'paperclipListIssues', { q: query });
+      return extractRecords(res).slice(0, limit).map(o => ({
+        title: [o.identifier, o.title].filter(Boolean).join(' '),
+        snippet: o.description || '',
+        date: o.updatedAt || o.createdAt,
+      }));
+    };
+
+    adapters.clinical_rag = async ({ query, limit }) => {
+      const res = await callTool('/clinical-rag', 'search_clinical_library', { query, limit: Math.min(limit, 25) });
+      return extractRecords(res).map(genericRecord);
+    };
+
+    // Mail goes through the Outlook archive index, filtered by mailbox: live Outlook search needs a 30-second session
+    // start plus about 9 seconds per store list, too slow for one search. Each kind is asked by its own mailbox keys,
+    // so a personal-mail search never fetches WA Health mail.
+    const searchArchive = async (keys, { query, limit, since }) => {
+      const each = await Promise.allSettled(keys.map(store => callTool('/outlook-local', 'outlook_archive_search', { query, store, limit, since: day(since) }, { timeoutMs: 12_000 })));
+      if (each.length && each.every(r => r.status === 'rejected')) throw new Error('mail archive search failed');
+      return each.flatMap(r => (r.status === 'fulfilled' ? extractRecords(r.value) : []))
+        .filter(m => keys.includes(String(m.store_key || '').toLowerCase()))
+        .map(m => ({ title: m.subject, snippet: m.snippet || '', date: m.received }));
+    };
+    adapters.mail_personal = args => searchArchive(PERSONAL_MAIL_KEYS, args);
+    adapters.mail_personal.timeoutMs = 14_000;
+    adapters.mail_wa_health = args => searchArchive(['wa_health'], args);
+    adapters.mail_wa_health.timeoutMs = 14_000;
+    unavailable.mail_archive = 'searched on this door through mail_personal and mail_wa_health';
+  } else {
+    for (const s of ['paperclip', 'clinical_rag', 'mail_personal', 'mail_wa_health', 'mail_archive']) unavailable[s] = 'hub routes not available';
+  }
+
+  // Crosswalk: read-only search with the hub's Codex Crosswalk key (Josh, 12 Dec 2026). peek: true, so nothing is
+  // marked seen or delivered. Briefs only; open a post with Crosswalk's own tools.
+  if (callTool) {
+    const cwSearch = async (query, crosswalk) => {
+      const args = { action: 'search', query, peek: true, budget_tokens: 4000, agent: 'search-everywhere (PC hub)' };
+      if (crosswalk) args.crosswalk = crosswalk;
+      const res = await callTool('/search-private/crosswalk', 'read', args, { timeoutMs: 10_000 });
+      return extractRecords(res).filter(r => r && (r.brief || r.title));
+    };
+    const cwRecord = r => ({
+      title: String(r.brief || r.title || '').split(/[.\n]/)[0],
+      snippet: r.brief || '',
+      id: r.id ? `crosswalk:${r.id}` : undefined,
+      date: Number.isFinite(r.age_days) ? new Date(Date.now() - r.age_days * 86_400_000).toISOString() : undefined,
+    });
+    adapters.notes = async ({ query }) => (await cwSearch(query, 'notes')).map(cwRecord);
+    adapters.notes.timeoutMs = 12_000;
+    adapters.crosswalk = async ({ query }) => (await cwSearch(query)).filter(r => r.crosswalk !== 'notes').map(cwRecord);
+    adapters.crosswalk.timeoutMs = 12_000;
+  } else {
+    unavailable.notes = 'hub routes not available';
+    unavailable.crosswalk = 'hub routes not available';
+  }
+
+  // Supermemory: needs the key Josh enters with set-supermemory-key.ps1 (stored in Windows Credential Manager; the
+  // hub reads it, nobody prints it). deps.memorySearch posts to Supermemory's search API.
+  if (memorySearch) {
+    adapters.supermemory = async ({ query, limit }) => {
+      const res = await memorySearch({ q: query, limit: Math.min(limit, 20), searchMode: 'memories' }, { timeoutMs: 10_000 });
+      return (res?.results || []).map(r => ({
+        title: String(r.memory || r.chunk || '').slice(0, 120),
+        snippet: r.memory || r.chunk || '',
+        id: r.id ? `supermemory:${r.id}` : undefined,
+        date: r.updatedAt || r.system?.updatedAt,
+      }));
+    };
+    adapters.supermemory.timeoutMs = 12_000;
+  } else {
+    unavailable.supermemory = 'no Supermemory search on this door';
+  }
+
+  for (const [k, p] of [['notion', paths.ntn], ['drive', paths.driveStore], ['zotero', paths.zoteroSearch]]) {
+    if (!existsSync(p)) { delete adapters[k]; unavailable[k] = `${path.basename(p)} not found`; }
+  }
+  return { adapters, unavailable };
+}
