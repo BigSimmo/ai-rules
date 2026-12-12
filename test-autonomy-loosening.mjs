@@ -1,6 +1,6 @@
 // Josh, 12 Dec 2026: tests for the autonomy loosenings (headless park, Paperclip VM ops, ai-rules merges). Run: node test-autonomy-loosening.mjs
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, chmodSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -73,12 +73,10 @@ t('gcloud MCP branch wires it in', () => {
 });
 
 // Task 3: merges (stub gh)
-const stub = path.join(tmp, 'gh-stub.sh');
-writeFileSync(stub, '#!/bin/sh\nif [ -n "$STUB_FAIL" ]; then exit 1; fi\nif [ "$1" = api ]; then printf "%s" "$STUB_API"; else printf "%s" "$STUB_JSON"; fi\n');
-chmodSync(stub, 0o755);
-process.env.SHARED_GUARD_GH_BIN = stub;
+// Josh, 12 Dec 2026: inject the gh runner (a .sh stub cannot run under native Windows process creation).
+const runGh = args => { if (process.env.STUB_FAIL) throw new Error('stub gh failed'); return args[0] === 'api' ? (process.env.STUB_API ?? '') : (process.env.STUB_JSON ?? ''); };
 const prJson = (paths, extra = {}) => JSON.stringify({ state: 'OPEN', url: 'u', changedFiles: paths.length, files: paths.map(p => ({ path: p, changeType: 'MODIFIED' })), ...extra });
-const merge = repo => m.nonSupermemoryMcpDecision(mcp('mcp__github__merge_pull_request', { owner: 'BigSimmo', repo, pullNumber: 5 }), '', { canAsk: true });
+const merge = repo => m.nonSupermemoryMcpDecision(mcp('mcp__github__merge_pull_request', { owner: 'BigSimmo', repo, pullNumber: 5 }), '', { canAsk: true, runGh });
 t('ai-rules merge allowed when only global-rules.md changed', () => {
   process.env.STUB_JSON = prJson(['global-rules.md']); delete process.env.STUB_FAIL;
   assert.equal(merge('ai-rules').decision, 'allow');
@@ -92,7 +90,7 @@ t('non-deploying repo name allow is overridden by gated files', () => {
   assert.equal(merge('notes').decision, 'ask');
 });
 t('every required gated path is gated', () => {
-  for (const f of ['hooks-src/a.py', 'hooks-samples/a.json', 'hardstops.py', 'mail-guard.mjs', 'x/some-guard.py', 'guard-tripwire.ps1', 'protect-ward-flow.mjs', 'shared-guard-adapter.mjs', 'run-ward-shell-hook.mjs', 'ward-host-hooks.mjs', 'hard-lines.md', 'sensitive-patterns.json', 'permissions-matrix.json', 'CODEOWNERS', '.github/CODEOWNERS', '.github/workflows/ci.yml', 'supabase/migrations/1_x.sql']) assert.ok(m.isGithubOption1aGatedPath(f), f);
+  for (const f of ['hooks-src/a.py', 'hooks-samples/a.json', 'hardstops.py', 'mail-guard.mjs', 'x/some-guard.py', 'guard-tripwire.ps1', 'protect-ward-flow.mjs', 'shared-guard-adapter.mjs', 'run-ward-shell-hook.mjs', 'ward-host-hooks.mjs', 'hard-lines.md', 'sensitive-patterns.json', 'permissions-matrix.json', 'CODEOWNERS', '.github/CODEOWNERS', '.github/workflows/ci.yml', 'supabase/migrations/1_x.sql', 'plugins/hermes/prod-switch/__init__.py', 'plugins/hermes/prod-switch/plugin.yaml', 'scripts/prod.mjs', 'scripts/estop.mjs']) assert.ok(m.isGithubOption1aGatedPath(f), f);
   assert.ok(!m.isGithubOption1aGatedPath('global-rules.md'));
 });
 t('fail closed when gh fails (ai-rules asks)', () => {

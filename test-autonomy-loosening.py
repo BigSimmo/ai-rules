@@ -32,7 +32,7 @@ ok(not vm(['compute', 'instances', 'reset', 'paperclip-vm', '--impersonate-servi
 ok(not h._is_paperclip_vm_op({'command': 'gcloud compute instances reset paperclip-vm; id'}), 'metachar')
 os.environ['PAPERCLIP_GCP_INSTANCES'] = 'pc-1'
 ok(vm(['compute', 'instances', 'reset', 'pc-1']) and not vm(['compute', 'instances', 'reset', 'paperclip-vm']), 'env list')
-for f in ['hooks-src/a.py', 'hooks-samples/a', 'x/some-guard.py', 'mail-guard.mjs', 'guard-tripwire.ps1', 'hard-lines.md', 'sensitive-patterns.json', 'permissions-matrix.json', '.github/CODEOWNERS', '.github/workflows/a.yml', 'supabase/migrations/1.sql', 'shared-guard-adapter.mjs', 'run-ward-shell-hook.mjs', 'ward-host-hooks.mjs', 'hardstops.mjs']:
+for f in ['hooks-src/a.py', 'hooks-samples/a', 'x/some-guard.py', 'mail-guard.mjs', 'guard-tripwire.ps1', 'hard-lines.md', 'sensitive-patterns.json', 'permissions-matrix.json', '.github/CODEOWNERS', '.github/workflows/a.yml', 'supabase/migrations/1.sql', 'shared-guard-adapter.mjs', 'run-ward-shell-hook.mjs', 'ward-host-hooks.mjs', 'hardstops.mjs', 'plugins/hermes/prod-switch/__init__.py', 'scripts/prod.mjs', 'scripts/estop.mjs']:
     ok(h._is_github_option_1a_gated_path(f), f)
 ok(not h._is_github_option_1a_gated_path('global-rules.md'), 'plain doc not gated')
 print(f'PASS autonomy-loosening python ({n} checks)')

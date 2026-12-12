@@ -2549,6 +2549,8 @@ _OPTION_1A_OWNER_GATE_PATTERNS = (
     re.compile(r'(?:^|/)supabase/migrations/.*\.sql$', re.I),
     re.compile(r'^hooks-src/', re.I),
     re.compile(r'^hooks-samples/', re.I),  # Josh, 12 Dec 2026: mirrors shared-guard-adapter.mjs OPTION_1A_OWNER_GATE_PATTERNS
+    re.compile(r'^plugins/hermes/prod-switch/', re.I),  # Josh, 12 Dec 2026: Telegram /prod sender check and key handling
+    re.compile(r'(?:^|/)scripts/(?:prod|estop)\.mjs$', re.I),
     re.compile(r'(?:^|/)[^/]*guard[^/]*\.(?:mjs|py)$', re.I),
     re.compile(r'^\.github/workflows/', re.I),
     re.compile(r'(?:^|/)hardstops\.[^/]+$', re.I),

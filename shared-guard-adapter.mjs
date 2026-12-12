@@ -1721,6 +1721,8 @@ const OPTION_1A_OWNER_GATE_PATTERNS = [
   /(?:^|\/)supabase\/migrations\/.*\.sql$/i,
   /^hooks-src\//i,
   /^hooks-samples\//i,
+  /^plugins\/hermes\/prod-switch\//i, // Josh, 12 Dec 2026: the Telegram /prod sender check and key handling
+  /(?:^|\/)scripts\/(?:prod|estop)\.mjs$/i,
   /^\.github\/workflows\//i,
   /(?:^|\/)hardstops\.[^/]+$/i,
   /(?:^|\/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|mail-guard|hermes-mail-guard-adapter|gateway-guard|memory-guard|browser-secret-guard|agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|ward-boundary|ward-provider-read-adapter|onepassword-redact|onepassword-redact-hook|estop)\.mjs$/i,
