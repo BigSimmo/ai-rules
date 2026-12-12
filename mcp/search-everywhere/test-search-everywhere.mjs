@@ -35,6 +35,32 @@ test('1b. on the local door the same record is masked, not returned raw', async 
   assert.ok(!out.results[0].snippet.includes('A1234567'));
 });
 
+test('1c. a name in the title and an identifier in the snippet are judged together (made-up data)', async () => {
+  const items = [{ title: 'Patient: Jane Testperson', snippet: 'A1234567' }];
+  const local = await runSearch({ query: 'patient' }, { door: 'local', estop: noEstop, adapters: { notes: async () => items } });
+  assert.equal(local.results.length, 1);
+  assert.ok(!/Testperson|A1234567/.test(`${local.results[0].title} ${local.results[0].snippet}`));
+  const cloud = await runSearch({ query: 'patient' }, { door: 'cloud', estop: noEstop, adapters: { notes: async () => items } });
+  assert.equal(cloud.results.length, 0);
+  assert.equal(cloud.dropped.patient, 1);
+});
+
+test('1d. patient details in a link or path, encoded or not, never come back (made-up data)', async () => {
+  const items = [
+    { title: 'Clinic letter', snippet: 'synthetic', link: 'https://files.example/notes/Jane%20Testperson%20UMRN%20A1234567' },
+    { title: 'Scan', snippet: 'synthetic', path: 'C:\\Users\\x\\OneDrive\\Jane Testperson UMRN A1234567.pdf' },
+    { title: 'Roster', snippet: 'synthetic', path: 'C:\\Users\\x\\OneDrive\\Rosters\\week.pdf' },
+  ];
+  const cloud = await runSearch({ query: 'x' }, { door: 'cloud', estop: noEstop, adapters: { notes: async () => items } });
+  assert.equal(cloud.dropped.patient, 2);
+  assert.deepEqual(cloud.results.map(r => r.title), ['Roster']);
+  const local = await runSearch({ query: 'x' }, { door: 'local', estop: noEstop, adapters: { notes: async () => items } });
+  assert.equal(local.results.length, 3);
+  assert.ok(!/Testperson|A1234567/i.test(JSON.stringify(local.results)));
+  const roster = local.results.find(r => r.title === 'Roster');
+  assert.equal(roster.path, 'C:\\Users\\x\\OneDrive\\Rosters\\week.pdf', 'a path is kept as the locator when there is no link');
+});
+
 test('2. a cloud query never asks DoH OneDrive or Supermemory, and drops WA Health mail carrying patient details', async () => {
   let called = [];
   const spy = (name, items) => async () => { called.push(name); return items ?? [{ title: `${name} hit`, snippet: 'synthetic' }]; };

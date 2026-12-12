@@ -9,7 +9,7 @@ import { ALL_SOURCES, EXCLUSIONS, runSearch } from './core.mjs';
 
 export const TOOL = Object.freeze({
   name: 'search_everywhere',
-  description: 'Search all of Josh\'s sources at once (Notion, Google Drive, OneDrive, Zotero, Paperclip, Clinical RAG library, mailboxes) and get one ranked list of short results: source, title, snippet, date, link. Read-only. Open a result with that source\'s own tool. Patient identifiers are masked.',
+  description: 'Search all of Josh\'s sources at once (Notion, Google Drive, OneDrive, Zotero, Paperclip, Clinical RAG library, mailboxes) and get one ranked list of short results: source, title, snippet, date, link (or file path). Read-only. Open a result with that source\'s own tool. Patient identifiers are masked.',
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   inputSchema: {
     type: 'object',

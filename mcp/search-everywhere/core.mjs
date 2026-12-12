@@ -63,6 +63,28 @@ export function isExcludedPath(...values) {
   return EXCLUDED_PATH_RES.some(re => re.test(hay));
 }
 
+// True when the fields, read together and with links and paths also URL-decoded, carry patient details.
+function hasPatientData(...fields) {
+  const text = fields.filter(Boolean).flatMap(decodedForms).join('\n');
+  return checkPatientData(text, { tier: 'store_send' }).blocked;
+}
+
+// Local door: masks patient details in title and snippet, judged together so a name in the title and an
+// identifier in the snippet are both caught. Returns null when the masked pair still carries patient details.
+function maskTitleAndSnippet(title, snippet) {
+  const opts = { tier: 'store_send', replacement: PATIENT_MASK };
+  let t = redactPatientData(title, opts).text;
+  let s = redactPatientData(snippet, opts).text;
+  const joint = redactPatientData(`${t}\n${s}`, opts);
+  if (joint.redacted) {
+    const parts = joint.text.split('\n');
+    if (parts.length === 2) [t, s] = parts;
+    else { t = clip(joint.text, EXCLUSIONS.title_max_chars); s = ''; }
+  }
+  if (checkPatientData(`${t}\n${s}`, { tier: 'store_send' }).blocked) return null;
+  return { title: t, snippet: s };
+}
+
 function clip(text, max) {
   const t = String(text ?? '').replace(/\s+/g, ' ').trim();
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
@@ -166,14 +188,24 @@ export async function runSearch(rawArgs, {
       if (args.since && date && date < args.since) { dropped.before_since += 1; continue; }
       let title = clip(redactSecrets(raw.title || '(untitled)'), EXCLUSIONS.title_max_chars);
       let snippet = titlesOnly ? '' : clip(redactSecrets(raw.snippet || ''), EXCLUSIONS.snippet_max_chars);
+      let link = raw.link && !isExcludedPath(raw.link) ? redactSecrets(String(raw.link)).slice(0, 500) : null;
+      // A file path is the only locator some sources give (OneDrive), so it is kept when there is no link.
+      let path = !link && raw.path && !isExcludedPath(raw.path) ? redactSecrets(String(raw.path)).slice(0, 500) : null;
       if (door === 'cloud') {
-        if (checkPatientData(`${title}\n${snippet}`, { tier: 'store_send' }).blocked) { dropped.patient += 1; continue; }
+        // Title, snippet, link and path are judged together, links and paths also URL-decoded, so a name in one
+        // field and an identifier in another is caught.
+        if (hasPatientData(title, snippet, link, path)) { dropped.patient += 1; continue; }
       } else {
-        title = redactPatientData(title, { tier: 'store_send', replacement: PATIENT_MASK }).text;
-        snippet = redactPatientData(snippet, { tier: 'store_send', replacement: PATIENT_MASK }).text;
+        const masked = maskTitleAndSnippet(title, snippet);
+        if (!masked) { dropped.patient += 1; continue; }
+        ({ title, snippet } = masked);
+        // A link or path that carries patient details on its own or next to the title and snippet is left out.
+        if (link && hasPatientData(title, snippet, link)) link = null;
+        if (path && hasPatientData(title, snippet, path)) path = null;
       }
-      const link = raw.link && !isExcludedPath(raw.link) ? redactSecrets(String(raw.link)).slice(0, 500) : null;
-      pool.push({ source: r.name, title, snippet, date, link });
+      const item = { source: r.name, title, snippet, date, link };
+      if (path) item.path = path;
+      pool.push(item);
       count += 1;
     }
     sources[r.name] = { status: 'ok', count };
