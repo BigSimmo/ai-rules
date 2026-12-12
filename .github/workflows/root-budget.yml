@@ -89,6 +89,8 @@ jobs:
         run: |
           node --test agentvault/test-agentvault-mcp.mjs
           node --test agentvault/test-agentvault-guard.mjs
+      - name: pc-monitor connector (made-up data)
+        run: node --test pc-monitor/test-pc-monitor.mjs
       - name: Vital hardstops (JS and Python)
         run: |
           node --test test-hardstops.mjs

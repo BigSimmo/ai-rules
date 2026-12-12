@@ -1,7 +1,7 @@
 # PC monitor connector: health readings and program control (spec, 12 Dec 2026)
 
-Status: proposed, not built. Lane 2 (it adds permissions and an approval gate), so Josh merges this
-PR himself, and only after the code below is built, tested and pushed to the same branch.
+Status: built on this branch (`pc-monitor/`), tests passing (`node --test pc-monitor/test-pc-monitor.mjs`, 23 cases,
+made-up data). Lane 2 (it adds permissions and an approval gate), so Josh merges this PR himself.
 
 Josh's ask (Claude chat, 12 Dec 2026): "Add PC monitor connector monitoring health and all useful
 outputs that also gives me full control to close or open programs etc. so I see memory and CPU also",
@@ -11,16 +11,24 @@ then "make sure you complete all of these tasks and ensure they work end to end 
 
 Before writing code, look for what already exists on the PC and reuse it:
 `%LOCALAPPDATA%\hermes\pc-control` (`gui.ps1`, `pc-desktop-ctl.cmd`), `hermes_tray_supervisor.py`
-(it already reaps orphan Chrome processes), the Edge Hub monitor checks, and the Telegram approval bot
-from the Hermes Cloud shell gate (PR #298, `pc-shell-gate`). Reuse that bot and its approval helper
-for this connector's approval cards. Do not add another bot, token or way into the PC.
+(it already reaps orphan Chrome processes), the Edge Hub monitor checks, and the approval cards of the
+Hermes Cloud shell gate (PR #298, `pc-shell-gate`). Do not add another bot, token or way into the PC.
+
+What was reused: the card design of the shell gate (one-time code, exact words, 5 minutes, decision file consumed
+once, Claude and Codex the only relay agents); `estate-ctl.py restart` for connector restarts (its ESTOP and
+idle checks stay in force); the Codex hub (`local-mcp-hub.mjs`) as the one local door, reading the DPAPI token the
+same way it does for the Outlook connector; `hardstops.mjs` for ESTOP and `patient-filter.mjs` for replies.
+`pc-tools.py` stays the CLI for agents that prefer a command; pc-monitor adds no second set of hardware controls.
 
 ## What it is
 
 One local MCP server, `pc-monitor`, at `http://127.0.0.1:<free port>/mcp` (8750 suggested; confirm the
 port is free and not one of 8742 to 8748). It runs as Josh's own Windows user from a logon scheduled
 task, so it can open programs on his desktop. Token: DPAPI file next to the server, like the Outlook
-connector; never printed or logged.
+connector; never printed or logged. The server makes the token on first start and holds it only in memory;
+local agents reach it through the Codex hub at `http://127.0.0.1:8746/pc-monitor`, which reads the token itself,
+so no agent config holds it. `node pc-monitor/server.mjs --stdio` is a token-free fallback for a client that must
+start its own copy; a stdio copy makes cards but never carries them out (the logon-task server is the only executor).
 
 ## Tools
 
@@ -38,12 +46,18 @@ Controls:
 | Tool | Approval |
 |---|---|
 | `pc_open_program` | None. Opens one program by its name from `programs.json` (Josh's list, which he can grow). No paths, arguments, scripts or URLs from the caller. |
-| `pc_close_program` | Josh approves each one on a Telegram card that shows the program name, process ID and memory. It closes gracefully first. If the program is still running after 20 seconds, a force close needs a second card that warns unsaved work will be lost. |
-| `pc_restart_connector` | Josh approves each one on a Telegram card. Only connectors named in `pc_connectors_status`. This does not change the 2 to 4 AM idle restart rule (global-rules 5a). |
+| `pc_close_program` | Josh approves each one on a card that shows the program name, process ID and memory. It closes gracefully first. If the program is still running after 20 seconds, a force close needs a second card that warns unsaved work will be lost. If several copies run, the caller must give the process ID. |
+| `pc_restart_connector` | Josh approves each one on a card. Only connectors marked restartable in `connectors.json` (Codex hub, phone links, desktop Cloudflare). Hermes and OpenClaw gateways keep the 2 to 4 AM idle rule (global-rules 5a); clinical RAG is never restarted from here (5b). |
+| `pc_action_status` | None. The state of a card: pending, closing, done, declined, needs_force, refused or failed. |
 
-Approval rules (same as the shell gate): accepted only from Josh's Telegram user ID, single use, for
-that card only; no answer within 5 minutes counts as no; the card is sent by the PC-side bot, so a
-cloud agent cannot approve its own request. The MCP client's own permission prompt is not relied on.
+Approval rules (same as the shell gate; Josh, 12 Dec 2026, chose "Agent card" over a Telegram bot): the card is a
+file on the PC. The agent Josh is talking to, Claude or Codex only, lists it (`node pc-monitor/approve.mjs --pending`),
+shows him, and passes on his exact words (`--decide <id> --code <code> --by claude|codex --chat <chat> --words
+"<his words>"`). His words must be a clear yes or no said while the card was open; each code works once; a decision
+file is consumed when read and re-checked; no answer within 5 minutes counts as no; a process whose start time
+changed since the card is not closed. `approve.mjs` is a local command, never an MCP tool, so a caller that reaches
+pc-monitor over MCP (Hermes Cloud and OpenClaw through the gateway included) cannot answer its own card. A config
+file may only narrow the relay list. The MCP client's own permission prompt is not relied on.
 
 Never closed, even with approval: Windows system processes, Defender and the firewall, 1Password,
 Tailscale, cloudflared, OpenSSH, guards and hooks, ESTOP, the shell gate, `pc-monitor` itself, and
@@ -60,15 +74,15 @@ never output.
 
 ## Off switch
 
-ESTOP and an off flag file both stop the controls (readings keep working). The PC bot gets
-`/pcmonoff` and `/pcmonon`.
+ESTOP and an off flag file both stop the controls (readings keep working). Josh turns them off and on with
+`/pcmonoff` and `/pcmonon` passed on by Claude or Codex (`approve.mjs --off` / `--on`), or runs those himself.
 
 ## Which agents get it
 
 | Agent | Route | Tools |
 |---|---|---|
 | Claude Code, Codex (via its hub at :8746), Antigravity, Gemini CLI, Grok CLI, Hermes Local, Copilot CLI | local MCP | all |
-| Hermes Cloud, OpenClaw (cloud) | the existing Cloudflare MCP gateway, per-agent expiring service token, allow-list of these tools only | all (closing still waits for Josh's tap) |
+| Hermes Cloud, OpenClaw (cloud) | the existing Cloudflare MCP gateway, per-agent expiring service token, allow-list of these tools only | all (closing still waits for Josh's answer on a card) |
 | Dot | same gateway | readings and open only, until its guarded PC door (L7.0) is live |
 
 No new tunnel or port is opened to the internet. Adding the gateway route is a deploy of the gateway
@@ -79,9 +93,10 @@ worker, which needs Josh's yes at that step.
 `test-pc-monitor` (pytest or `node --test`): readings return only allowed fields; a program with a
 made-up patient name in its window title does not leak the title; `pc_open_program` refuses a name not
 on the list, a path and arguments; `pc_close_program` sends a card and does nothing without approval;
-approval from another Telegram user is ignored; a reused approval is ignored; timeout declines; a
+approval passed on by any agent other than Claude or Codex (Hermes included) is ignored, also as a forged decision file; a reused approval is ignored; timeout declines; a
 protected process is refused even with approval; ESTOP and the off flag stop the controls; the log
-holds no output. Then a live check from each agent: `pc_health` returns figures, `pc_open_program`
+holds no output; a config cannot widen the relay list; Dot's read-open scope hides and refuses close and restart;
+the HTTP door needs the token, a loopback Host and no browser Origin. Then a live check from each agent: `pc_health` returns figures, `pc_open_program`
 opens Notepad, `pc_close_program` on that Notepad sends a card, one tap closes it, and a declined card
 leaves it open.
 
