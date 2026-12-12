@@ -23,10 +23,12 @@ Telegram is no longer an approval route for anything. Do exactly this:
 2. Retire the confirm-code and rollback system: config changes apply directly once approved, with the backup
    kept as the manual undo. No rollback timer is armed, `tick()` never restores on its own, and no
    `Confirm PLAN-...` code is ever asked for. Leave the `restore` command working so a person can undo by hand.
-3. Where a step still needs Josh (hook scripts, hardstops, guard files, hard-line list), accept his approval
-   ONLY as relayed from the PC route (`approve-cloud.ps1` or the cloud inbox): his exact words, time, chat,
-   target and scope, bound to the current run ID, request ID and execution generation. Do not accept approvals
-   from Telegram, and never ask him in Telegram.
+3. Where a step still needs Josh (hook scripts, hardstops, guard files, hard-line list), the approval comes
+   from whatever agent he is talking to at the time (Josh, 12 Dec 2026: "For approval… it should be whatever
+   agent I am talking to!"). If he is talking to you directly, ask him there. Otherwise accept his approval
+   relayed from the PC route (`approve-cloud.ps1` / `--operator-proof`, or the cloud inbox): his exact words,
+   time, chat, target and scope, bound to the current run ID, request ID and execution generation. Never send
+   him a separate Telegram request for work he started elsewhere.
 4. Rules syncs to the managed block in `SOUL.md` need no approval and arm nothing.
 5. After any applied change, send one short informational line (no question, no code), e.g.
    `Applied PLAN-X; backup at /opt/data/backups/...`.
