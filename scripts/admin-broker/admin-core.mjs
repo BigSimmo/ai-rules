@@ -25,8 +25,10 @@ export const AGENT_ENV_MARKERS = ['CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'AN
 function localAppData(env) {
   return env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
 }
+// State lives under ProgramData, in a folder only Administrators/SYSTEM may change; Josh's account may only add files to
+// requests\, approvals\ and denials\ (and cannot delete denials). used\ and results\ are admin-only (install-admin-broker.ps1).
 export function brokerDir(env = process.env) {
-  return env.HERMES_ADMIN_BROKER_DIR || path.join(localAppData(env), 'hermes', 'admin-broker');
+  return env.HERMES_ADMIN_BROKER_DIR || path.join(env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData', 'AgentAdminBroker', 'state');
 }
 export function adminKeyFile(env = process.env) {
   return env.HERMES_ADMIN_KEY_FILE || path.join(localAppData(env), 'hermes', 'secrets', 'admin-approval.key');
@@ -40,15 +42,20 @@ export function isAgentEnv(env = process.env) {
 const dirs = env => {
   const base = brokerDir(env);
   const d = { base, requests: path.join(base, 'requests'), approvals: path.join(base, 'approvals'),
-    used: path.join(base, 'used'), results: path.join(base, 'results'), log: path.join(base, 'admin-broker.log.jsonl') };
-  for (const k of ['requests', 'approvals', 'used', 'results']) mkdirSync(d[k], { recursive: true });
+    denials: path.join(base, 'denials'), used: path.join(base, 'used'), results: path.join(base, 'results'),
+    log: path.join(base, 'results', 'admin-broker.log.jsonl') };
+  for (const k of ['requests', 'approvals', 'denials', 'used', 'results']) {
+    try { mkdirSync(d[k], { recursive: true }); } catch {}
+  }
   return d;
 };
 const ID_RE = /^[a-f0-9]{8}$/;
 export const sha256 = s => createHash('sha256').update(String(s), 'utf8').digest('hex');
 const sign = (key, id, hash, expires) => createHmac('sha256', key).update(`admin.v1\n${id}\n${hash}\n${expires}`).digest('hex');
 function log(d, entry) {
-  try { appendFileSync(d.log, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n'); } catch {}
+  // The log sits in results\ (admin-only); entries from Josh's account (request, approve, deny) go to its own file.
+  try { appendFileSync(d.log, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n'); return; } catch {}
+  try { appendFileSync(path.join(d.requests, 'user-events.log.jsonl'), JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n'); } catch {}
 }
 
 // Patterns that hide what will run, or fetch code and run it. Refused outright: Josh must be able to read the command.
@@ -89,7 +96,7 @@ export function readRequest(id, env = process.env) {
 export function listPending(env = process.env) {
   const d = dirs(env);
   return readdirSync(d.requests).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5))
-    .filter(id => ID_RE.test(id) && !existsSync(path.join(d.used, id)))
+    .filter(id => ID_RE.test(id) && !existsSync(path.join(d.used, id)) && !existsSync(path.join(d.denials, id)))
     .map(id => readRequest(id, env)).filter(Boolean);
 }
 
@@ -99,7 +106,7 @@ export function approve(id, key, { env = process.env, now = Date.now(), ttlMs = 
   const req = readRequest(id, env);
   if (!req) return { ok: false, reason: `no request ${id}` };
   const d = dirs(env);
-  if (existsSync(path.join(d.used, req.id))) return { ok: false, reason: `request ${id} already ran or was refused` };
+  if (existsSync(path.join(d.used, req.id)) || existsSync(path.join(d.denials, req.id))) return { ok: false, reason: `request ${id} already ran or was refused` };
   if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
   const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
   const rec = { id: req.id, sha256: req.sha256, expires, sig: sign(key, req.id, req.sha256, expires) };
@@ -112,7 +119,12 @@ export function deny(id, { env = process.env } = {}) {
   const req = readRequest(id, env);
   if (!req) return { ok: false, reason: `no request ${id}` };
   const d = dirs(env);
-  try { closeSync(openSync(path.join(d.used, req.id), 'wx')); } catch {}
+  // Josh's account cannot write used\ (admin-only), so a denial goes to denials\, which it may add to but not delete
+  // from; the broker checks it before running anything. A denial that cannot be written is reported, never assumed.
+  const marker = path.join(d.denials, req.id);
+  try { closeSync(openSync(marker, 'wx')); } catch (e) {
+    if (!existsSync(marker)) return { ok: false, reason: `could not record the refusal (${e?.code ?? 'error'}); nothing was refused` };
+  }
   log(d, { event: 'deny', id: req.id });
   return { ok: true };
 }
@@ -135,6 +147,12 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
   for (const f of readdirSync(d.approvals).filter(n => n.endsWith('.json'))) {
     const id = f.slice(0, -5);
     if (!ID_RE.test(id) || existsSync(path.join(d.used, id))) continue;
+    if (existsSync(path.join(d.denials, id))) {
+      try { closeSync(openSync(path.join(d.used, id), 'wx')); } catch {}
+      log(d, { event: 'refuse', id, reason: 'denied by Josh' });
+      out.push({ id, ran: false, reason: 'denied by Josh' });
+      continue;
+    }
     let approval = null;
     try { approval = JSON.parse(readFileSync(path.join(d.approvals, f), 'utf8')); } catch {}
     const req = readRequest(id, env);

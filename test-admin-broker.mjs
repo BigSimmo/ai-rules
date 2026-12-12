@@ -1,6 +1,6 @@
 // Josh, 12 Dec 2026: tests for the admin helper (scripts/admin-broker). Run: node test-admin-broker.mjs
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, chmodSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { evaluateHardstops } from './hardstops.mjs';
@@ -86,6 +86,26 @@ t('denied request never runs', () => {
   assert.ok(m.deny(r.id, { env }).ok);
   assert.equal(m.approve(r.id, KEY, { env }).ok, false);
 });
+t('a refusal after approval stops the run (denials checked first)', () => {
+  const r = m.createRequest('Restart-Service BITS', { env });
+  assert.ok(m.approve(r.id, KEY, { env }).ok);
+  assert.ok(m.deny(r.id, { env }).ok);
+  const out = m.runApproved({ key: KEY, exec, env, hardstopOpts: hs }).find(o => o.id === r.id);
+  assert.equal(out.ran, false);
+  assert.equal(out.reason, 'denied by Josh');
+  assert.ok(!ran.includes('Restart-Service BITS'));
+});
+t('a refusal that cannot be written is reported, not assumed', () => {
+  const r = m.createRequest('Restart-Service Dnscache', { env });
+  const den = path.join(env.HERMES_ADMIN_BROKER_DIR, 'denials');
+  chmodSync(den, 0o500);
+  try {
+    const d = m.deny(r.id, { env });
+    if (process.getuid && process.getuid() === 0) return; // root ignores permissions
+    assert.equal(d.ok, false);
+    assert.match(d.reason, /could not record/);
+  } finally { chmodSync(den, 0o700); }
+});
 t('ESTOP blocks the elevated run even after approval', () => {
   const r = m.createRequest('Restart-Service W32Time', { env });
   assert.ok(m.approve(r.id, KEY, { env }).ok);
@@ -101,7 +121,7 @@ t('no key means nothing runs', () => {
   assert.deepEqual(m.runApproved({ key: null, exec, env, hardstopOpts: hs }), []);
 });
 t('log records each decision without command text', () => {
-  const log = readFileSync(path.join(env.HERMES_ADMIN_BROKER_DIR, 'admin-broker.log.jsonl'), 'utf8');
+  const log = readFileSync(path.join(env.HERMES_ADMIN_BROKER_DIR, 'results', 'admin-broker.log.jsonl'), 'utf8');
   assert.match(log, /"event":"run"/);
   assert.match(log, /"event":"refuse"/);
   assert.doesNotMatch(log, /Restart-Service/);
