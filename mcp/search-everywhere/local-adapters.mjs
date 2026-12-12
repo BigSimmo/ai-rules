@@ -16,6 +16,9 @@ import { extractRecords, genericRecord } from './core.mjs';
 
 const HOME = os.homedir();
 const LOCAL = process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local');
+// The Supermemory spaces Josh named for his agents (12 Dec 2026). Searching with no space named finds nothing.
+export const SUPERMEMORY_SPACES = Object.freeze(['josh_preferences', 'codex_continuity', 'psychsift_engineering',
+  'wardflow_design', 'caring_contacts_engineering', 'communication_engineering', 'hermes']);
 export const DEFAULT_PATHS = Object.freeze({
   python: ['Python312', 'Python314', 'Python313'].map(v => path.join(LOCAL, 'Programs', 'Python', v, 'python.exe')).find(p => existsSync(p))
     || path.join(LOCAL, 'Programs', 'Python', 'Python314', 'python.exe'),
@@ -100,7 +103,7 @@ export function findDohOneDrive(home = HOME) {
 
 const WINDOWS_SEARCH_PS1 = fileURLToPath(new URL('./windows-search.ps1', import.meta.url));
 
-export function makeLocalAdapters({ callTool, memorySearch, runFile = runFileDefault, paths = DEFAULT_PATHS } = {}) {
+export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = SUPERMEMORY_SPACES, runFile = runFileDefault, paths = DEFAULT_PATHS } = {}) {
   const adapters = {};
   const unavailable = {};
 
@@ -206,14 +209,26 @@ export function makeLocalAdapters({ callTool, memorySearch, runFile = runFileDef
   // Supermemory: needs the key Josh enters with set-supermemory-key.ps1 (stored in Windows Credential Manager; the
   // hub reads it, nobody prints it). deps.memorySearch posts to Supermemory's search API.
   if (memorySearch) {
+    // A search with no space named found nothing on 12 Dec 2026, so each memory space is searched by name, side by
+    // side, and the hits are merged best first. One space failing doesn't lose the others.
     adapters.supermemory = async ({ query, limit }) => {
-      const res = await memorySearch({ q: query, limit: Math.min(limit, 20), searchMode: 'memories' }, { timeoutMs: 10_000 });
-      return (res?.results || []).map(r => ({
-        title: String(r.memory || r.chunk || '').slice(0, 120),
-        snippet: r.memory || r.chunk || '',
-        id: r.id ? `supermemory:${r.id}` : undefined,
-        date: r.updatedAt || r.system?.updatedAt,
-      }));
+      const per = Math.min(limit, 20);
+      const settled = await Promise.allSettled(supermemorySpaces.map(space =>
+        memorySearch({ q: query, containerTag: space, limit: per, searchMode: 'memories' }, { timeoutMs: 10_000 })
+          .then(res => (res?.results || []).map(r => ({ r, space })))));
+      const hits = settled.filter(s => s.status === 'fulfilled').flatMap(s => s.value);
+      if (!hits.length && settled.length && settled.every(s => s.status === 'rejected')) throw settled[0].reason;
+      const seen = new Set();
+      return hits
+        .sort((a, b) => (Number(b.r.similarity ?? b.r.score) || 0) - (Number(a.r.similarity ?? a.r.score) || 0))
+        .filter(({ r }) => { const k = r.id || r.memory || r.chunk; if (seen.has(k)) return false; seen.add(k); return true; })
+        .slice(0, per)
+        .map(({ r, space }) => ({
+          title: String(r.memory || r.chunk || '').slice(0, 120),
+          snippet: r.memory || r.chunk || '',
+          id: r.id ? `supermemory:${space}:${r.id}` : undefined,
+          date: r.updatedAt || r.system?.updatedAt,
+        }));
     };
     adapters.supermemory.timeoutMs = 12_000;
   } else {

@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EXCLUSIONS, runSearch, redactSecrets, isExcludedPath, extractRecords } from './core.mjs';
 import { makeHandler, SUPPORTED_PROTOCOL_VERSIONS } from './mcp-handler.mjs';
-import { classifyStore, findDohOneDrive, findFileNames, makeLocalAdapters } from './local-adapters.mjs';
+import { classifyStore, findDohOneDrive, findFileNames, makeLocalAdapters, SUPERMEMORY_SPACES, DEFAULT_PATHS } from './local-adapters.mjs';
 
 // Made-up identifiers in the pattern shape the store/send filter catches (UMRN next to a likely name).
 const FAKE_PATIENT = 'Review for Jane Testpatient UMRN A1234567 tomorrow';
@@ -252,4 +252,25 @@ test('findDohOneDrive picks the Health OneDrive, not another work or study one (
   assert.equal(findDohOneDrive(root), null);
   mkdirSync(path.join(root, 'OneDrive - Department of Health'));
   assert.equal(findDohOneDrive(root), path.join(root, 'OneDrive - Department of Health'));
+});
+
+test('Supermemory is searched in each named space, merged best first, and survives one space failing (made-up data)', async () => {
+  const asked = [];
+  const memorySearch = async (body) => {
+    asked.push(body.containerTag);
+    if (body.containerTag === 'hermes') throw new Error('space down');
+    if (body.containerTag === 'codex_continuity') return { results: [{ id: 'm1', memory: 'Paperclip ledger plan', similarity: 0.6 }] };
+    if (body.containerTag === 'josh_preferences') return { results: [{ id: 'm2', memory: 'Paperclip prefers short tasks', similarity: 0.9 }, { id: 'm1', memory: 'Paperclip ledger plan', similarity: 0.5 }] };
+    return { results: [] };
+  };
+  const { adapters } = makeLocalAdapters({ memorySearch, runFile: async () => '', paths: { ...DEFAULT_PATHS, home: os.tmpdir() } });
+  const out = await adapters.supermemory({ query: 'Paperclip', limit: 10 });
+  assert.deepEqual([...asked].sort(), [...SUPERMEMORY_SPACES].sort());
+  assert.deepEqual(out.map(r => r.title), ['Paperclip prefers short tasks', 'Paperclip ledger plan']);
+  assert.ok(out[0].id.startsWith('supermemory:josh_preferences:'));
+});
+
+test('Supermemory reports an error when every space fails', async () => {
+  const { adapters } = makeLocalAdapters({ memorySearch: async () => { throw new Error('bad key'); }, runFile: async () => '', paths: { ...DEFAULT_PATHS, home: os.tmpdir() } });
+  await assert.rejects(adapters.supermemory({ query: 'x', limit: 5 }), /bad key/);
 });
