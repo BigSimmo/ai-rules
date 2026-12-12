@@ -409,7 +409,7 @@ function isPureReadOnlyInspect(command) {
   if (typeof command !== 'string') return false;
   const trimmed = command.trim();
   if (!trimmed || /\$\(|`|[;&<>\r\n]/.test(trimmed)) return false;
-  if (/(?:^|\s)--pre(?:-glob)?(?:[\s=]|$)/i.test(trimmed)) return false; // rg --pre runs a program
+  if (/(?:^|\s)--pre(?:-glob)?(?:[\s=]|$)/i.test(trimmed.replace(/["'`]/g, ''))) return false; // rg --pre runs a program
   const parts = splitPipesOutsideQuotes(trimmed);
   if (!parts || parts.some(p => !p)) return false;
   const [head, ...tail] = parts;
@@ -428,7 +428,7 @@ function isPureReadOnlyInspect(command) {
   return false;
 }
 
-// Josh, 12 Dec 2026: harmless searches that merely mention "op read" (grep, rg, git grep, sed -n ...) were blocked.
+// Josh, 12 Dec 2026: harmless searches that merely mention "op read" (grep, rg, git grep ...) were blocked.
 // A pipeline whose every stage starts with a plain read/search/format program never runs `op`, so the words are data.
 // Command substitution, process substitution, backticks and xargs/exec-style stages are not covered and stay checked.
 const SEARCH_STAGE_HEAD = /^(?:rg|grep|egrep|fgrep|findstr|select-string|sls|head|tail|sort|uniq|wc|cut|tr|nl|cat|type|gc|get-content|(?:Microsoft\.PowerShell\.Utility\\)?select-object|select|measure-object|format-table|ft|out-string|git(?:\.exe)?(?:\s+-C\s+(?:"[^"]*"|'[^']*'|\S+))?\s+(?:grep|log|diff|show|status|blame))(?:\s|$)/i;
@@ -438,7 +438,9 @@ function isSearchOnlyPipeline(stmt) {
   if (!trimmed || /\$\(|`|<\(|>\(|[\r\n]/.test(trimmed)) return false;
   // PowerShell scriptblocks ({ ... }, @{ e = { ... } }) run code inside Select-Object/Format-Table/Measure-Object.
   if (/[{}]/.test(trimmed)) return false;
-  if (/(?:^|\s)--pre(?:-glob)?(?:[\s=]|$)|--ext-diff|--textconv|(?:^|\s)-c\s/i.test(trimmed)) return false;
+  // A single & (background/separator) or ; starts another command; only the 2>&1 style redirect is allowed.
+  if (/[;&]/.test(trimmed.replace(/\d?>&\d/g, ''))) return false;
+  if (/(?:^|\s)--pre(?:-glob)?(?:[\s=]|$)|--ext-diff|--textconv|(?:^|\s)-c\s/i.test(trimmed.replace(/["'`]/g, ''))) return false;
   const parts = splitPipesOutsideQuotes(trimmed);
   if (!parts || !parts.length || parts.some(p => !p)) return false;
   return parts.every(p => SEARCH_STAGE_HEAD.test(p.trim()));

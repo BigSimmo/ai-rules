@@ -10,7 +10,7 @@
     ],
     "allow": [
       "$defaults",
-      "Changing settings of Josh's own agents (OpenClaw gateway settings via openclaw_admin.mjs, Hermes and Paperclip configuration, agent instruction files, skills and Paperclip agent instructions) is allowed when Josh asked for it in this conversation. The ai-rules guard hooks still check each call.",
+      "Changing settings of Josh's own agents (OpenClaw gateway settings via openclaw_admin.mjs, Hermes and Paperclip configuration, agent instruction files, skills and Paperclip agent instructions) is allowed when Josh asked for it in this conversation. This does not cover hook scripts, hook wiring (settings.json hooks, hooks.json, config.toml hooks), hardstops, guard files or the hard-line list: those still need Josh's exact words. The ai-rules guard hooks still check each call.",
       "Using the agentvault connector's run tool to pass a 1Password secret into one command against Josh's own services (Cloudflare, Telegram bot, Paperclip) is allowed; the value is never printed or saved in chat.",
       "Copying a secret between Josh's own hosts (hermes-cloud, paperclip-cloud) over SSH into a mode-600 env file, without printing it, is allowed when Josh asked for that setup."
     ]

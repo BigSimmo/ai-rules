@@ -7,7 +7,7 @@ undoes it automatically."). His words in the same chat: "completely remove all o
 send a cloud message to Hermes".
 
 Delivery: after the ai-rules PR that adds this file merges, send this file's TASK section to Hermes Cloud
-with `ask-cloud.ps1 -Task (Get-Content -Raw cloud/PLAN-HERMES-AUTOKEEP.md) -PlanId HERMES-AUTOKEEP-<yyyyMMdd-HHmm> -Wait`
+with `ask-cloud.ps1 -Task ((Get-Content -Raw cloud/PLAN-HERMES-AUTOKEEP.md) -split '(?m)^## TASK\s*$')[1].Trim() -PlanId HERMES-AUTOKEEP-<yyyyMMdd-HHmm> -Wait`
 from the PC. The change edits Hermes Cloud's own rollback guard, so Hermes may still ask for one last
 `Confirm PLAN-HERMES-AUTOKEEP-...` in Telegram, because the old guard is the one checking it. That is the
 final code; every later change keeps itself when Hermes is healthy.
@@ -27,9 +27,11 @@ Josh approved this change on 12 Dec 2026 (Claude project chat, 08:39 AWST). Do e
    b. Otherwise keep today's behaviour: restore the baseline (or mark `conflict` if the file changed again).
    c. `healthy()` must be deterministic, use no model, and finish within 90 seconds. It is true only
       when ALL of these pass: the target parses (YAML for `.yaml`/`.yml` files); `/opt/hermes/bin/hermes status`
-      exits 0 and shows the gateway running (use the same signal your `cloud_health_check.py` already
-      trusts); and the dashboard health endpoint `http://127.0.0.1:9119/api/health` answers 200 if it is
-      normally up. Any exception or timeout counts as unhealthy.
+      exits 0 and its output contains the exact gateway-running line that
+      `/opt/data/scripts/cloud_health_check.py` already treats as healthy (quote that exact string in your
+      report and match it literally); and, if the dashboard service is enabled in its service
+      configuration, `http://127.0.0.1:9119/api/health` answers 200. Any exception or timeout counts as
+      unhealthy.
 3. Do not arm a rollback, and do not ask Josh for a Telegram confirmation, for rules-text deliveries to
    the managed block in `SOUL.md`; the saved copy is the undo.
 4. Keep `confirm()` and the Telegram route working as an optional early keep, and keep `restore`,

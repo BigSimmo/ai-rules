@@ -19,6 +19,8 @@ test('real 1Password secret reads stay blocked', () => {
     'grep x f | op read op://a/b/c',
     'grep x $(op read op://a/b/c)',
     'rg --pre op read x',
+    "rg '--pre=op' read x",
+    'grep x f & op read op://v/x/y',
     'echo hi; op read op://a',
     "Get-Content x.txt | Select-Object @{n='v';e={op read op://a/b/c}}",
     "gc x.txt | Format-Table { op read op://a/b/c }",
