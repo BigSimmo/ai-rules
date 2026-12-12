@@ -1,0 +1,634 @@
+// Tests for scripts/supermemory-patient-filter.mjs and scripts/supermemory-capture-filter.mjs, run against a fake copy
+// of the plugin's hooks. Every name and number here is made up (Jane Citizen, A1234567, 7654321 ...).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import {
+  findTargets, apply, remove, isPatched, filterLoads, patchedFilterPath, checkTarget, ensure, apiFileFor, patchBlock,
+} from './supermemory-patient-filter.mjs';
+import { maskCaptureText, maskSessionRaw } from './supermemory-capture-filter.mjs';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const FILTER = path.join(REPO, 'scripts', 'supermemory-capture-filter.mjs');
+const SCRIPT = path.join(REPO, 'scripts', 'supermemory-patient-filter.mjs');
+const HOOK = path.join(REPO, 'run-ward-shell-hook.mjs');
+const CLINICAL = 'Reviewed Mrs Jane Citizen UMRN 1234567 on the ward today';
+const PLAIN = 'Fixed the deploy script; key sk-test-abc stays out';
+const FAKE_IDS = ['A1234567', '1234567', '7654321', '2123 45670 1', '8003 6012 3456 7890', '01/02/1980'];
+const LOADS = filterLoads(FILTER);
+const needsEsm = { skip: !LOADS && 'Node lacks require(esm)' };
+
+const ORIGINAL = `'use strict';
+function redactSecrets(text) { if (typeof text !== 'string' || !text) return text; return text.replace(/sk-[a-z-]+/g, '[REDACTED:key]'); }
+module.exports = { redactSecrets };
+`;
+// Shaped like the plugin's hooks/lib/api.js: the write functions take the content as their third or fourth argument.
+const API = `'use strict';
+const sent = [];
+async function addMemory(baseUrl, apiKey, content, namespace, metadata, options) { sent.push(content); return { id: 'm' }; }
+async function addSession(baseUrl, apiKey, namespace, raw, options) { sent.push(raw); return { id: 's' }; }
+async function getProfile() { return {}; }
+function useV5() { return true; }
+module.exports = { addMemory, addSession, getProfile, useV5, sent };
+`;
+
+function pluginUnder(root) {
+  const hooks = path.join(root, 'cache', 'supermemory-plugins', 'claude-supermemory', '0.4.0', 'plugin', 'hooks');
+  mkdirSync(path.join(hooks, 'lib'), { recursive: true });
+  writeFileSync(path.join(hooks, 'capture.js'), '// capture\n');
+  writeFileSync(path.join(hooks, 'lib', 'redact.js'), ORIGINAL);
+  writeFileSync(path.join(hooks, 'lib', 'api.js'), API);
+  return { root, redact: path.join(hooks, 'lib', 'redact.js'), api: path.join(hooks, 'lib', 'api.js') };
+}
+
+function fakePlugin(t) {
+  const root = mkdtempSync(path.join(tmpdir(), 'sm-plugins-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return pluginUnder(root);
+}
+
+// Load the patched module in a fresh Node so require() caches don't leak between tests.
+function run(file, text) {
+  const r = spawnSync(process.execPath, ['-e',
+    `process.stdout.write(String(require(${JSON.stringify(file)}).redactSecrets(${JSON.stringify(text)})))`], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout;
+}
+
+// What the plugin's default v5 path does (hooks/lib/session.js filterRecords, then capture.js addSession): each record
+// is serialised with a replacer that redacts one string at a time, and the joined records go to addSession.
+function captureV5(plugin, entries) {
+  const code = `
+    const { redactSecrets } = require(${JSON.stringify(plugin.redact)});
+    const api = require(${JSON.stringify(plugin.api)});
+    const redactValue = (_k, v) => (typeof v === 'string' ? redactSecrets(v) : v);
+    const raw = ${JSON.stringify(entries)}.map((e) => JSON.stringify(e, redactValue)).join('\\n') + '\\n';
+    api.addSession('https://example.invalid', 'key', 'ns', raw, {}).then(() => process.stdout.write(api.sent.join('')));`;
+  const r = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout;
+}
+
+const assertNoIds = (out) => { for (const id of FAKE_IDS) assert.ok(!out.includes(id), `${id} leaked: ${out}`); };
+
+test('finds the installed copy and nothing else', (t) => {
+  const { root, redact } = fakePlugin(t);
+  // Decoy 1: has capture.js but no 'supermemory' in its path. Decoy 2: a supermemory path without capture.js.
+  mkdirSync(path.join(root, 'other', 'hooks', 'lib'), { recursive: true });
+  writeFileSync(path.join(root, 'other', 'hooks', 'lib', 'redact.js'), ORIGINAL);
+  writeFileSync(path.join(root, 'other', 'hooks', 'capture.js'), '// capture\n');
+  mkdirSync(path.join(root, 'supermemory-old', 'hooks', 'lib'), { recursive: true });
+  writeFileSync(path.join(root, 'supermemory-old', 'hooks', 'lib', 'redact.js'), ORIGINAL);
+  assert.deepEqual(findTargets(root), [redact]);
+});
+
+test('apply masks patient details, keeps secret redaction and is idempotent', needsEsm, (t) => {
+  const { redact, api } = fakePlugin(t);
+  assert.equal(apply(redact, FILTER), 'patched');
+  assert.equal(apply(redact, FILTER), 'already patched');
+  for (const f of [redact, api]) assert.equal(readFileSync(f, 'utf8').split('ai-rules patient filter v2').length, 2);
+  const out = run(redact, CLINICAL);
+  assert.ok(!out.includes('1234567'), out);
+  assert.ok(out.includes('[patient details removed]'), out);
+  assert.equal(run(redact, PLAIN), 'Fixed the deploy script; key [REDACTED:key] stays out');
+});
+
+test('an identifier is masked with no name anywhere near it', needsEsm, (t) => {
+  const { redact } = fakePlugin(t);
+  apply(redact, FILTER);
+  for (const text of ['ticket mentions A1234567', 'MRN 7654321', 'Medicare 2123 45670 1', 'IHI 8003 6012 3456 7890', 'DOB: 01/02/1980']) {
+    const out = run(redact, text);
+    assertNoIds(out);
+    assert.ok(out.includes('[patient details removed]'), out);
+  }
+  // Ordinary coding numbers are left alone.
+  assert.equal(run(redact, 'PR 326, commit 50f8cf4, port 8742'), 'PR 326, commit 50f8cf4, port 8742');
+});
+
+test('v5 capture: a name and an identifier in different fields of one record are masked', needsEsm, (t) => {
+  const plugin = fakePlugin(t);
+  apply(plugin.redact, FILTER);
+  const out = captureV5(plugin, [{
+    type: 'assistant',
+    message: { content: [{ type: 'tool_use', name: 'mcp__records__lookup', input: { patient: 'Mrs Jane Citizen', identifier: 'UMRN A1234567' } }] },
+  }]);
+  assertNoIds(out);
+  assert.ok(out.includes('[patient details removed]'), out);
+});
+
+test('v5 capture: a bare number under an identifier key in a tool input is masked', needsEsm, (t) => {
+  const plugin = fakePlugin(t);
+  apply(plugin.redact, FILTER);
+  const out = captureV5(plugin, [{
+    type: 'assistant',
+    message: { content: [{ type: 'tool_use', name: 'mcp__records__lookup', input: { name: 'Jane Citizen', mrn: '7654321', umrn: 1234567 } }] },
+  }]);
+  assertNoIds(out);
+  assert.equal(JSON.parse(out.trim()).message.content[0].input.mrn, '[patient details removed]');
+});
+
+test('v5 capture: the name and the number in separate text blocks and separate records are masked', needsEsm, (t) => {
+  const plugin = fakePlugin(t);
+  apply(plugin.redact, FILTER);
+  const out = captureV5(plugin, [
+    { type: 'user', message: { content: [{ type: 'text', text: 'Patient: Jane Citizen' }, { type: 'text', text: 'MRN 7654321' }] } },
+    { type: 'user', toolUseResult: { patient: { surname: 'Citizen', dob: '1980-02-01', medicare: '2123 45670 1' } } },
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'Her IHI is 8003 6012 3456 7890 and DOB: 01/02/1980' }] } },
+  ]);
+  assertNoIds(out);
+  assert.ok(!out.includes('1980-02-01'), out);
+  assert.equal(out.trim().split('\n').length, 3, 'one line per record is kept');
+});
+
+test('addMemory (older path) is masked as a whole, and an unknown write is refused', needsEsm, (t) => {
+  const plugin = fakePlugin(t);
+  writeFileSync(plugin.api, API.replace('module.exports = { addMemory,', 'async function addDocumentV6() { return { id: "x" }; }\nmodule.exports = { addDocumentV6, addMemory,'));
+  apply(plugin.redact, FILTER);
+  const code = `
+    const api = require(${JSON.stringify(plugin.api)});
+    (async () => {
+      await api.addMemory('u', 'k', 'Patient: Jane Citizen | UMRN A1234567', 'ns', {}, {});
+      let refused = false;
+      try { await api.addDocumentV6('u', 'k', 'MRN 7654321'); } catch { refused = true; }
+      await api.getProfile();
+      process.stdout.write(JSON.stringify({ sent: api.sent, refused }));
+    })();`;
+  const r = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const { sent, refused } = JSON.parse(r.stdout);
+  assert.equal(refused, true);
+  assert.equal(sent.length, 1);
+  assertNoIds(sent[0]);
+});
+
+test('fails closed when the filter cannot load', (t) => {
+  const plugin = fakePlugin(t);
+  apply(plugin.redact, path.join(tmpdir(), 'missing-patient-filter.mjs'));
+  assert.equal(run(plugin.redact, PLAIN), '[REDACTED:patient_filter_unavailable]');
+  assert.equal(captureV5(plugin, [{ type: 'user', message: { content: 'MRN 7654321' } }]), '[REDACTED:patient_filter_unavailable]');
+});
+
+test('a value that is not text is withheld', needsEsm, (t) => {
+  const { redact } = fakePlugin(t);
+  apply(redact, FILTER);
+  const r = spawnSync(process.execPath, ['-e', `const f=require(${JSON.stringify(redact)}).redactSecrets;process.stdout.write(JSON.stringify([f(1234567), f(undefined) ?? null, f('')]))`], { encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(r.stdout), ['[REDACTED:patient_filter_unavailable]', null, '']);
+});
+
+test('maskSessionRaw withholds what it cannot read and keeps lines that are not JSON', () => {
+  assert.equal(maskSessionRaw(42), '[REDACTED:patient_filter_withheld]');
+  assert.equal(maskSessionRaw('plain line with MRN 7654321\n{"a":"ok"}\n'), 'plain line with MRN [patient details removed]\n{"a":"ok"}\n');
+  assert.equal(maskCaptureText('nothing clinical here'), 'nothing clinical here');
+});
+
+// A tool result or file read reaches the capture as one string of JSON (review of PR 326). Fake values only.
+const FAKE_RECORD = { name: 'Jane Citizen', mrn: '1234567', dob: '1980-01-02', medicare: '2123 45670 1', umrn: 7654321 };
+const KEYED_IDS = ['1234567', '1980-01-02', '2123 45670 1', '7654321'];
+const assertNoKeyedIds = (out) => { for (const id of KEYED_IDS) assert.ok(!out.includes(id), `${id} leaked: ${out}`); };
+
+test('identifier keys inside text are masked: compact and pretty-printed JSON stay valid JSON', () => {
+  for (const text of [JSON.stringify(FAKE_RECORD), JSON.stringify(FAKE_RECORD, null, 2), JSON.stringify([FAKE_RECORD], null, '\t')]) {
+    const out = maskCaptureText(text);
+    assertNoKeyedIds(out);
+    const parsed = JSON.parse(out);
+    const rec = Array.isArray(parsed) ? parsed[0] : parsed;
+    assert.equal(rec.mrn, '[patient details removed]');
+    assert.equal(rec.umrn, '[patient details removed]', 'a bare JSON number is masked too');
+    assert.equal(out.includes('\n'), text.includes('\n'), 'the layout is kept');
+  }
+});
+
+test('identifier keys inside text are masked where the text is not parseable JSON', () => {
+  for (const text of [
+    `Result: ${JSON.stringify(FAKE_RECORD)} (truncated`, // JSON inside prose
+    `{"mrn":\n  "1234567", "dob" : 1980-01-02`, // broken JSON, value on the next line
+    'log: {\\"mrn\\":\\"1234567\\",\\"umrn\\":7654321}', // JSON escaped inside another string
+    "{'MRN': '1234567', 'Date_Of_Birth': '1980-01-02'}", // single quotes, any case
+    'name: Jane Citizen\nmrn: 1234567\ndob: 1980-01-02\nmedicare: 2123 45670 1\nward: 4B', // YAML-ish
+    'lookup?mrn=1234567&dob=1980-01-02; UMRN = 7654321', // key=value
+  ]) {
+    const out = maskCaptureText(text);
+    assertNoKeyedIds(out);
+    assert.ok(out.includes('[patient details removed]'), out);
+  }
+  assert.equal(maskCaptureText('name: x\nward: 4B'), 'name: x\nward: 4B');
+  // Keys with no number after them, and ordinary keys with numbers, are left alone.
+  assert.equal(maskCaptureText('the dob: field is required; mrn: unknown'), 'the dob: field is required; mrn: unknown');
+  assert.equal(maskCaptureText('port: 8742, pr=326, commit: 50f8cf4'), 'port: 8742, pr=326, commit: 50f8cf4');
+});
+
+test('v5 capture: a tool result whose content is a JSON string of a record is masked', needsEsm, (t) => {
+  const plugin = fakePlugin(t);
+  apply(plugin.redact, FILTER);
+  for (const content of [JSON.stringify(FAKE_RECORD), JSON.stringify(FAKE_RECORD, null, 2)]) {
+    const entries = [
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content }] } },
+      { type: 'user', toolUseResult: { stdout: `mrn=1234567\ndob: 1980-01-02`, file: { content: JSON.stringify({ patient: FAKE_RECORD }) } } },
+    ];
+    const out = captureV5(plugin, entries);
+    assertNoKeyedIds(out);
+    const [first] = out.trim().split('\n');
+    assert.equal(JSON.parse(JSON.parse(first).message.content[0].content).mrn, '[patient details removed]');
+    // maskSessionRaw on its own (the addSession wrapper) catches it too, even without the redact.js patch.
+    const raw = entries.map((e) => JSON.stringify(e)).join('\n') + '\n';
+    assertNoKeyedIds(maskSessionRaw(raw));
+  }
+});
+
+// Review of PR 326, second round: a value under an identifier key that is an object or a list, and labels joined to
+// their number by anything other than `:`, `=`, `#`, `-` or a space. Fake values only.
+test('a value under an identifier key that is an object or a list is masked all the way down', () => {
+  const nested = [
+    { mrn: { value: '1234567' } },
+    { mrn: ['1234567', { system: 'local', value: 7654321 }] },
+    { patient: { MRN: { history: [{ old: '1234567' }] }, dob: { iso: '1980-01-02' } } },
+  ];
+  for (const rec of nested) {
+    for (const text of [JSON.stringify(rec), JSON.stringify(rec, null, 2)]) {
+      const out = maskCaptureText(text);
+      assertNoKeyedIds(out);
+      JSON.parse(out); // still valid JSON
+    }
+    assertNoKeyedIds(maskSessionRaw(`${JSON.stringify({ type: 'user', toolUseResult: rec })}\n`));
+  }
+  assert.deepEqual(JSON.parse(maskCaptureText('{"mrn":{"value":"1234567","note":"none"}}')),
+    { mrn: { value: '[patient details removed]', note: 'none' } });
+  // The same, written inside text that is not valid JSON: inside prose, and cut off before the bracket closes.
+  for (const text of [
+    'see "mrn": ["1234567"] in the result',
+    'Result: {"mrn": {"value": "1234567"}, "ward": "4B"} (more',
+    '{"name":"Jane Citizen","mrn": {"value": "1234567", "prior": [7654321',
+    "{'mrn': ['1234567', '7654321']",
+    'log: {\\"mrn\\":[\\"1234567\\"]}',
+    'mrn:\n  - 1234567\n  - 7654321',
+  ]) {
+    const out = maskCaptureText(text);
+    assertNoKeyedIds(out);
+    assert.ok(out.includes('[patient details removed]'), out);
+  }
+});
+
+test('an identifier label with any separator before its number is masked', () => {
+  for (const text of [
+    'MRN is 1234567',
+    'the patient MRN for this one was 1234567 per the ward list',
+    '| Name | MRN |\n|---|---|\n| Jane Citizen | 1234567 |',
+    '| MRN | 1234567 |',
+    '<mrn>1234567</mrn>',
+    '<Patient><MRN>1234567</MRN><DOB>1980-01-02</DOB></Patient>',
+    '\u201Cmrn\u201D: \u201C1234567\u201D',
+    '\u2018mrn\u2019: \u20181234567\u2019',
+    'mrn\uFF1A1234567',
+    'mrn => 1234567',
+    'mrn -> "1234567"',
+    '{"mrn#": "1234567"}',
+    '"mrn"\n: "1234567"',
+    'mrn\n:\n1234567',
+    'Medical record number (hospital) 1234567',
+    'UR number. 1234567',
+    'date of birth was 1/2/80',
+    'dob ~ 1980-01-02',
+    'Medicare card -- 2123 45670 1',
+    'IHI \u2192 8003 6012 3456 7890',
+    'mrn_value=1234567',
+  ]) {
+    const out = maskCaptureText(text);
+    assertNoIds(out);
+    assertNoKeyedIds(out);
+    assert.ok(out.includes('[patient details removed]'), `${text} -> ${out}`);
+  }
+});
+
+test('table columns, FHIR-style pairs and encoded JSON are masked', () => {
+  for (const text of [
+    'name,mrn,ward\nJane Citizen,1234567,4B\nJohn Citizen,"7654321",5C',
+    'Name\tDate of birth\tBed\nJane Citizen\t1980-01-02\t12',
+    'name;UMRN;ward\nJane;1234567;4B',
+    '{"type":"MRN","value":"1234567"}',
+    '{"identifier":[{"type":{"coding":[{"code":"MR"}],"text":"Hospital record"},"value":"1234567"}]}',
+    '{"system":"http://ns.example.invalid/id/hi/ihi/1.0","value":"1234567"}',
+    '[{"label":"Date of birth","value":"1980-01-02"}]',
+    'q=%7B%22mrn%22%3A%221234567%22%7D',
+    '&quot;mrn&quot;:&quot;1234567&quot;',
+  ]) {
+    const out = maskCaptureText(text);
+    assertNoKeyedIds(out);
+    assert.ok(out.includes('[patient details removed]'), `${text} -> ${out}`);
+  }
+  // FHIR-style pairs in a parsed record (each string is seen on its own, so the sibling must carry the context).
+  assert.deepEqual(JSON.parse(maskSessionRaw('{"t":{"type":"MRN","value":"12345"}}\n')), { t: { type: 'MRN', value: '[patient details removed]' } });
+  // Keys that only contain an identifier word, in a parsed record: a short value is masked too.
+  assert.deepEqual(JSON.parse(maskCaptureText('{"mrn_value":"12345","patientMrn":"54321","UR Number":"9876"}')),
+    { mrn_value: '[patient details removed]', patientMrn: '[patient details removed]', 'UR Number': '[patient details removed]' });
+});
+
+// Query-tool output (review of PR 326, third round). Every value is made up: 30 fake MRNs from 3000000 up, fake dates
+// of birth in the 1950s-80s, names "Test Person NN", and a port column that must survive.
+const ROWS = 30;
+const FAKE_MRNS = Array.from({ length: ROWS }, (_, i) => String(3000000 + i * 1111));
+const FAKE_DOBS = Array.from({ length: ROWS }, (_, i) => `19${50 + i}-0${1 + (i % 9)}-1${i % 10}`);
+const fakeName = (i) => `Test Person ${String(i).padStart(2, '0')}`;
+const assertTableMasked = (label, out) => {
+  for (const id of [...FAKE_MRNS, ...FAKE_DOBS]) assert.ok(!out.includes(id), `${label}: ${id} leaked:\n${out}`);
+  assert.ok(out.includes('Test Person 29'), `${label}: names column kept`);
+  assert.ok(out.includes('[patient details removed]'), label);
+};
+
+test('query-tool tables with an identifier column are masked on every row: psql, MySQL, pandas, column -t', () => {
+  const rows = (f) => FAKE_MRNS.map((id, i) => f(fakeName(i), id, FAKE_DOBS[i], 8000 + i));
+  const tables = {
+    psql: ['      name      |   mrn   |    dob     | port', '----------------+---------+------------+------',
+      ...rows((n, id, d, p) => ` ${n} | ${id} | ${d} | ${p}`), `(${ROWS} rows)`].join('\n'),
+    mysql: ['+----------------+---------+------------+------+', '| name           | mrn     | dob        | port |',
+      '+----------------+---------+------------+------+', ...rows((n, id, d, p) => `| ${n} | ${id} | ${d} | ${p} |`),
+      '+----------------+---------+------------+------+', `${ROWS} rows in set (0.00 sec)`].join('\n'),
+    pandas: ['              name      mrn         dob  port',
+      ...rows((n, id, d, p) => `${String(FAKE_MRNS.indexOf(id)).padEnd(2)}  ${n}  ${id}  ${d}  ${p}`)].join('\n'),
+    'column -t': ['name            mrn      date_of_birth  port',
+      ...rows((n, id, d, p) => `${n.padEnd(14)}  ${id}  ${d.padEnd(13)}  ${p}`)].join('\n'),
+    'sqlite column mode': ['name            UR number  dob         port', '--------------  ---------  ----------  ----',
+      ...rows((n, id, d, p) => `${n}  ${id.padEnd(9)}  ${d}  ${p}`)].join('\n'),
+  };
+  for (const [label, table] of Object.entries(tables)) {
+    const out = maskCaptureText(table);
+    assertTableMasked(label, out);
+    assert.ok(out.includes('8029'), `${label}: port column kept:\n${out}`);
+  }
+  // One-column psql output has no `|` at all: the rule line's width gives the column.
+  const single = ['   mrn', '---------', ...FAKE_MRNS.map((id) => ` ${id}`), `(${ROWS} rows)`].join('\n');
+  for (const id of FAKE_MRNS) assert.ok(!maskCaptureText(single).includes(id), `${id} leaked`);
+  const dobOnly = ['    dob', '------------', ...FAKE_DOBS.map((d) => ` ${d}`), `(${ROWS} rows)`].join('\n');
+  for (const d of FAKE_DOBS) assert.ok(!maskCaptureText(dobOnly).includes(d), `${d} leaked`);
+  // psql with the identifier column in the middle keeps the other columns as they were.
+  assert.equal(maskCaptureText('  name  |   mrn   | port\n--------+---------+------\n Jane   | 1234567 | 8742\n(1 row)'),
+    '  name  |   mrn   | port\n--------+---------+------\n Jane   | [patient details removed] | 8742\n(1 row)');
+});
+
+// Fourth round: pandas puts the identifier in the index or a Series name, and polars draws its tables with box
+// characters. Same fake values as above (30 rows, so no row sits near the label line).
+const PANDAS_BLOCKS = {
+  "df.groupby('mrn').agg(...)": ['         visits  last_port', 'mrn                       ',
+    ...FAKE_MRNS.map((id, i) => `${id}       ${1 + (i % 3)}       ${8000 + i}`)],
+  "df.set_index('mrn')": ['                  name         dob  port', 'mrn                                     ',
+    ...FAKE_MRNS.map((id, i) => `${id}  ${fakeName(i)}  ${FAKE_DOBS[i]}  ${8000 + i}`)],
+  "df.set_index('UMRN')": ['                  name         dob', 'UMRN                              ',
+    ...FAKE_MRNS.map((id, i) => `${id}  ${fakeName(i)}  ${FAKE_DOBS[i]}`)],
+  "df.set_index('ur_no')": ['                  name', 'ur_no                 ', ...FAKE_MRNS.map((id, i) => `${id}  ${fakeName(i)}`)],
+  "df['mrn'].head(30)": [...FAKE_MRNS.map((id, i) => `${String(i).padEnd(2)}    ${id}`), 'Name: mrn, dtype: int64'],
+  "df['dob'] (long Series)": [...FAKE_DOBS.map((d, i) => `${String(i).padEnd(2)}    ${d}`), 'Name: dob, Length: 30, dtype: object'],
+  "df.set_index('name')['mrn']": ['name', ...FAKE_MRNS.map((id, i) => `${fakeName(i)}    ${id}`), 'Name: mrn, dtype: int64'],
+  'polars': ['shape: (30, 3)', '┌────────────────┬─────────┬────────────┐', '│ name           ┆ mrn     ┆ dob        │',
+    '│ ---            ┆ ---     ┆ ---        │', '│ str            ┆ i64     ┆ str        │', '╞════════════════╪═════════╪════════════╡',
+    ...FAKE_MRNS.map((id, i) => `│ ${fakeName(i)} ┆ ${id} ┆ ${FAKE_DOBS[i]} │`), '└────────────────┴─────────┴────────────┘'],
+};
+const assertBlockMasked = (label, out) => {
+  for (const id of [...FAKE_MRNS, ...FAKE_DOBS]) assert.ok(!out.includes(id), `${label}: ${id} leaked:\n${out}`);
+  assert.ok(out.includes('[patient details removed]'), label);
+};
+
+test('pandas index and Series output and polars tables are masked through the whole block', () => {
+  for (const [label, lines] of Object.entries(PANDAS_BLOCKS)) {
+    const out = maskCaptureText(lines.join('\n'));
+    assertBlockMasked(label, out);
+    if (lines.some((l) => l.includes('Test Person'))) assert.ok(out.includes('Test Person 29'), `${label}: names kept`);
+  }
+  // The other columns of a groupby survive (four-digit ports and counts are not identifiers).
+  assert.ok(maskCaptureText(PANDAS_BLOCKS["df.groupby('mrn').agg(...)"].join('\n')).includes('8029'));
+  // The same output inside JSON text that does not parse (escaped newlines), in a notebook's list of output lines, and
+  // read from a file with line numbers.
+  const groupby = PANDAS_BLOCKS["df.groupby('mrn').agg(...)"];
+  assertBlockMasked('escaped', maskCaptureText(`{"stdout":"${groupby.join('\\n')}`));
+  const notebook = JSON.stringify({ outputs: [{ output_type: 'execute_result', data: { 'text/plain': groupby.map((l) => `${l}\n`) } }] });
+  const nbOut = maskCaptureText(notebook);
+  assertBlockMasked('notebook', nbOut);
+  assert.ok(Array.isArray(JSON.parse(nbOut).outputs[0].data['text/plain']), 'notebook output stays a list of lines');
+  assertBlockMasked('session notebook', maskSessionRaw(JSON.stringify({ type: 'user', toolUseResult: JSON.parse(notebook) })));
+  assertBlockMasked('file read', maskCaptureText(PANDAS_BLOCKS["df['mrn'].head(30)"].map((l, i) => `${String(i + 1).padStart(6)}→${l}`).join('\n')));
+});
+
+test('a block without an identifier label keeps its numbers, and masking stops at the blank line', () => {
+  for (const text of [
+    '         builds\nservice        \napi      12345678\nworker   23456789',
+    '0    12345678\n1    23456789\nName: build, dtype: int64',
+    '┌─────────┬──────────┐\n│ service ┆ build    │\n╞═════════╪══════════╡\n│ api     ┆ 12345678 │\n└─────────┴──────────┘',
+    'Released 2026-01-02 as build 12345678\nport 8742',
+  ]) assert.equal(maskCaptureText(text), text);
+  const block = PANDAS_BLOCKS["df.set_index('mrn')"].join('\n');
+  const after = 'The deploy then finished on port 8742 and later builds 12345678 and 23456789 passed on 2026-01-02';
+  const out = maskCaptureText(`${block}\n\n${after}`);
+  assertBlockMasked('set_index then prose', out);
+  assert.ok(out.endsWith(`\n\n${after}`), out.slice(-200));
+});
+
+test('a list of numbers after one label is masked as one unit', () => {
+  for (const text of [
+    `MRNs: ${FAKE_MRNS.join(', ')}`,
+    `MRN list; ${FAKE_MRNS.join('; ')}`,
+    `mrns ${FAKE_MRNS.join(' ')}`,
+    `UMRNs ${FAKE_MRNS.join(' and ')}`,
+    `MRNs:\n${FAKE_MRNS.map((id) => `- ${id}`).join('\n')}`,
+    `dob: ${FAKE_DOBS.join(', ')}`,
+  ]) {
+    const out = maskCaptureText(text);
+    for (const id of [...FAKE_MRNS, ...FAKE_DOBS]) assert.ok(!out.includes(id), `${id} leaked: ${out}`);
+  }
+});
+
+test('a label after the number, a bare UR and a month-first date of birth are masked', () => {
+  for (const text of [
+    'Seen 1234567 (MRN) today',
+    'ref 1234567 [UMRN]',
+    '1234567 - UR',
+    'UR: 1234567',
+    'ur# 1234567',
+    'DOB: Jan 2, 1980',
+    'date of birth: January 2nd, 1980',
+    'dob Feb. 3 1981',
+  ]) {
+    const out = maskCaptureText(text);
+    assert.ok(!/\d{4}/.test(out), `${text} -> ${out}`);
+    assert.ok(out.includes('[patient details removed]'), `${text} -> ${out}`);
+  }
+});
+
+test('ordinary query-tool tables and number lists without identifier columns stay intact', () => {
+  for (const text of [
+    ' id |  service  | port |  build\n----+-----------+------+----------\n  1 | api       | 8742 | 12345678\n(1 row)',
+    '+----+---------+------+----------+\n| id | service | port | build    |\n+----+---------+------+----------+\n' +
+      '|  1 | api     | 8742 | 12345678 |\n+----+---------+------+----------+\n1 row in set (0.00 sec)',
+    '   service  port     build\n0      api  8742  12345678\n1   worker  8080  23456789',
+    'CONTAINER ID   IMAGE         PORTS\na1b2c3d4e5f6   nginx:1.25    0.0.0.0:8080->80/tcp',
+    'service  port  build\napi      8742  12345678',
+    '   count\n---------\n 1234567\n(1 row)',
+    'Builds: 12345678, 23456789, 34567890',
+    'Released Jan 2, 2026 as build 12345678',
+  ]) assert.equal(maskCaptureText(text), text);
+  // A masked table ends at its blank line: numbers after it are kept.
+  assert.equal(maskCaptureText('   name      mrn  port\n0  Jane  1234567  8742\n\nThe deploy then finished; build 12345678 later'),
+    '   name      mrn  port\n0  Jane  [patient details removed]  8742\n\nThe deploy then finished; build 12345678 later');
+});
+
+test('ordinary numbers away from identifier labels are kept', () => {
+  for (const text of [
+    'PR 326, commit 50f8cf4, port 8742',
+    'Build 12345678 passed on port 8080 after 1234567 ms',
+    'The MRN field docs are long and say nothing useful at all; build 12345678',
+    'MRN field has 7 digits; see PR 326',
+    'mrn: unknown, dob: not given',
+    'name,ward,port\nservice,4B,8742',
+    '| Step | Port |\n|---|---|\n| api | 8742 |',
+    'return 1234567; urnlike adobe 7654321',
+    '{"type":"port","value":"8742"}',
+  ]) assert.equal(maskCaptureText(text), text);
+  // A table's identifier column is masked; its other columns are kept.
+  assert.equal(maskCaptureText('name,mrn,port\nJane,1234567,8742'), 'name,mrn,port\nJane,[patient details removed],8742');
+});
+
+test('a ~1 MB capture is masked in well under a second', () => {
+  const line = 'Fixed the deploy script on port 8742 for PR 326 (commit 50f8cf4); MRN 1234567 | mrn: ["7654321"] dob\n';
+  const big = line.repeat(Math.ceil(1e6 / line.length));
+  let t = performance.now();
+  const out = maskCaptureText(big);
+  assert.ok(performance.now() - t < 1000, `took ${performance.now() - t} ms`);
+  assertNoKeyedIds(out);
+  const raw = Array.from({ length: 2000 }, (_, i) => JSON.stringify({ n: i, message: { content: [{ type: 'text', text: line.repeat(4) }] } })).join('\n');
+  t = performance.now();
+  assertNoKeyedIds(maskSessionRaw(raw));
+  assert.ok(performance.now() - t < 1000, `session took ${performance.now() - t} ms`);
+  // A ~1 MB psql table with an identifier column.
+  const psql = ['   name    |   mrn   | port', '-----------+---------+------',
+    ...Array.from({ length: 30000 }, (_, i) => ` Person ${String(i % 100).padStart(2, '0')} | ${3000000 + i} | ${8000 + (i % 100)}`)].join('\n');
+  t = performance.now();
+  const psqlOut = maskCaptureText(psql);
+  assert.ok(performance.now() - t < 1000, `psql took ${performance.now() - t} ms`);
+  assert.ok(!/\d{7}/.test(psqlOut), 'psql rows masked');
+  // A ~1 MB groupby output: the identifier is only the index-name line, so the whole block is masked.
+  const groupby = ['         visits  last_port', 'mrn                       ',
+    ...Array.from({ length: 40000 }, (_, i) => `${3000000 + i}       ${1 + (i % 3)}       ${8000 + (i % 100)}`)].join('\n');
+  t = performance.now();
+  const groupbyOut = maskCaptureText(groupby);
+  assert.ok(performance.now() - t < 1000, `groupby took ${performance.now() - t} ms`);
+  assert.ok(!/\d{7}/.test(groupbyOut), 'groupby rows masked');
+  // Many labels and open brackets with nothing to mask stay linear.
+  const noisy = 'mrn mrn: [ { mrn => '.repeat(50000);
+  t = performance.now();
+  maskCaptureText(noisy);
+  assert.ok(performance.now() - t < 1000, `noisy took ${performance.now() - t} ms`);
+});
+
+test('--check reports an api.js that no longer exports the known writes', (t) => {
+  const { redact, api } = fakePlugin(t);
+  writeFileSync(api, API.replace('module.exports = { addMemory, addSession,', 'module.exports = { addSession,'));
+  apply(redact, FILTER);
+  assert.equal(checkTarget(redact, FILTER), LOADS ? 'API WRITES NOT FOUND' : 'FILTER FAILS');
+});
+
+test('remove takes out only the blocks', (t) => {
+  const { redact, api } = fakePlugin(t);
+  apply(redact, FILTER);
+  assert.equal(remove(redact), 'removed');
+  assert.equal(readFileSync(redact, 'utf8'), ORIGINAL);
+  assert.equal(readFileSync(api, 'utf8'), API);
+  assert.equal(isPatched(redact), false);
+});
+
+test('--check exits 1 when unpatched and 0 once applied', (t) => {
+  const { root } = fakePlugin(t);
+  const check = () => spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' }).status;
+  assert.equal(check(), 1);
+  assert.equal(spawnSync(process.execPath, [SCRIPT, '--apply', '--root', root], { encoding: 'utf8' }).status, 0);
+  assert.equal(check(), LOADS ? 0 : 1);
+});
+
+test('no installed plugin is not an error', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'sm-empty-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync(process.execPath, [SCRIPT, '--ensure', '--root', root, '--log', path.join(root, 'x.log')], { encoding: 'utf8' }).status, 0);
+});
+
+test('a plugin update keeps its new code through apply and remove', (t) => {
+  const { redact } = fakePlugin(t);
+  apply(redact, FILTER);
+  const UPDATED = ORIGINAL.replace('[REDACTED:key]', '[REDACTED:secret]');
+  writeFileSync(redact, UPDATED);
+  assert.equal(apply(redact, FILTER), 'patched');
+  assert.equal(readFileSync(redact + '.orig-ai-rules', 'utf8'), UPDATED);
+  remove(redact);
+  assert.equal(readFileSync(redact, 'utf8'), UPDATED);
+});
+
+test('--check names each way the patch can be lost: overwritten file, one file only, old version, stale path', (t) => {
+  const { root, redact, api } = fakePlugin(t);
+  const check = () => spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' });
+  apply(redact, FILTER);
+  writeFileSync(redact, ORIGINAL); // a plugin update rewrites redact.js
+  assert.equal(checkTarget(redact, FILTER), 'REDACT NOT PATCHED');
+  assert.match(check().stdout, /REDACT NOT PATCHED/);
+  apply(redact, FILTER);
+  writeFileSync(api, API); // ... or api.js
+  assert.equal(checkTarget(redact, FILTER), 'API NOT PATCHED');
+  apply(redact, FILTER);
+  writeFileSync(redact, readFileSync(redact, 'utf8').replace('ai-rules patient filter v2', 'ai-rules patient filter v1'));
+  assert.equal(checkTarget(redact, FILTER), 'OUTDATED PATCH');
+  assert.equal(apply(redact, FILTER), 'repatched');
+  apply(redact, path.join(tmpdir(), 'moved-away', 'supermemory-capture-filter.mjs'));
+  const r = check();
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /STALE FILTER PATH/);
+  assert.equal(apply(redact, FILTER), 'repatched');
+  assert.equal(patchedFilterPath(redact), FILTER);
+  assert.equal(patchedFilterPath(api), FILTER);
+  assert.equal(readFileSync(redact, 'utf8').split('ai-rules patient filter v').length, 2);
+  assert.equal(check().status, LOADS ? 0 : 1);
+});
+
+test('--ensure restores a patch a plugin update removed, and logs it', needsEsm, (t) => {
+  const { root, redact, api } = fakePlugin(t);
+  const log = path.join(root, 'ensure.log');
+  const ensureRun = () => spawnSync(process.execPath, [SCRIPT, '--ensure', '--root', root, '--log', log], { encoding: 'utf8' });
+  let r = ensureRun();
+  assert.equal(r.status, 0, r.stdout);
+  assert.equal(checkTarget(redact, FILTER), 'patched');
+  writeFileSync(redact, ORIGINAL);
+  writeFileSync(api, API);
+  r = ensureRun();
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /patched \(was NOT PATCHED\)/);
+  assert.match(readFileSync(log, 'utf8'), /restored .*\(was NOT PATCHED, now patched\)/);
+  const before = readFileSync(log, 'utf8');
+  assert.equal(ensureRun().status, 0);
+  assert.equal(readFileSync(log, 'utf8'), before, 'nothing is logged when the patch is intact');
+});
+
+test('ensure reports failure when the patch cannot be written', (t) => {
+  const { root, api } = fakePlugin(t);
+  rmSync(api);
+  mkdirSync(api); // api.js is no longer a readable file
+  const res = ensure({ root, filterPath: FILTER, log: null });
+  assert.equal(res.ok, false);
+  assert.match(res.results[0].after, /APPLY FAILED|UNREADABLE/);
+});
+
+test('the Claude Code SessionStart hook restores the patch before any capture', needsEsm, (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), 'sm-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const { redact } = pluginUnder(path.join(home, '.claude', 'plugins'));
+  const env = { ...process.env, HOME: home, USERPROFILE: home, AI_RULES_SUPERMEMORY_FILTER_LOG: path.join(home, 'filter.log') };
+  const r = spawnSync(process.execPath, [HOOK, 'session', 'claude'], { input: '{}', encoding: 'utf8', env });
+  assert.notEqual(r.status, 2, r.stderr);
+  assert.equal(checkTarget(redact, FILTER), 'patched');
+  assert.doesNotMatch(r.stdout, /may NOT be masked/);
+  assert.match(readFileSync(path.join(home, 'filter.log'), 'utf8'), /restored/);
+});
+
+test('patchBlock renders both blocks', () => {
+  assert.match(patchBlock(FILTER), /redactSecretsAndPatientDetails/);
+  assert.match(patchBlock(FILTER, 'api'), /patientFilteredWrite/);
+  assert.equal(apiFileFor(path.join('x', 'lib', 'redact.js')), path.join('x', 'lib', 'api.js'));
+  assert.ok(existsSync(FILTER));
+});

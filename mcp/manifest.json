@@ -63,7 +63,7 @@
       "cloud_endpoint": "https://mcp.crosswalk.to",
       "patient_data_boundary": "no patient/work-mail data; store/send-tier filtered",
       "credential_ref": "Env/1Password: Crosswalk API key (per-agent; Dot key minted at S2)",
-      "notes": "Batch 1 (L1.4). Holds lessons, deferred, fallback, files/mail. S25 fallback for Dot (L1.11)."
+      "notes": "Batch 1 (L1.4). Josh's inbox, shared notes (lessons, deferred), keys and alerts; not a task list (Paperclip holds tasks). Temporary task fallback for Dot and OpenClaw (L1.11)."
     },
     "supermemory": {
       "t_ref": "T5",
@@ -85,7 +85,7 @@
       "cloud_endpoint": "https://mcp.notion.com/mcp",
       "patient_data_boundary": "no patient/work-mail PII; store/send-tier filtered",
       "credential_ref": "1Password: Notion static integration token (minted at S2 to replace OAuth sign-in loops)",
-      "notes": "Durable task ledger. Switch headless clients from OAuth to static token at S2 (L1.2/L1.4)."
+      "notes": "Docs-only; the dot Task Ledger is read-only history (Paperclip holds tasks). Switch headless clients from OAuth to static token at S2 (L1.2/L1.4)."
     },
     "paperclip": {
       "t_ref": "T7",

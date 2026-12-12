@@ -1,0 +1,521 @@
+// Patient-detail masking for Supermemory automatic captures. The patch that scripts/supermemory-patient-filter.mjs
+// writes into the Claude Code Supermemory plugin loads this module (require of an ES module: Node 22.12+ / 20.19+).
+//
+// Fail closed (review of PR 326, 12 Dec 2026): the plugin's default v5 path hands `redactSecrets` one JSON string at a
+// time, so a name in one field and a number in another are never seen together. So every identifier the shared filter
+// knows is masked wherever it appears, with or without a name nearby: UMRN-shaped numbers, labelled UMRN/MRN/URN
+// numbers, Medicare, IHI, NDIS, DVA, MHA order references and labelled dates of birth. A name next to a number is
+// masked as well (the shared rule). Whole capture payloads are also walked field by field, so a bare number under an
+// identifier key (`mrn: 1234567`) is masked too, and so is a value after such a key written inside text (JSON in a
+// tool result, YAML, `mrn=1234567`). Second review round: everything under an identifier key is masked, nested objects
+// and lists too; a six-plus-digit number or a date within about 40 characters after an identifier label is masked
+// whatever separates them (prose, tables, tags, curly quotes, `=>`); a table's identifier column and a FHIR-style
+// `type: MRN` / `value` pair are masked. Third round: query-tool output (psql, MySQL boxes, pandas, `column -t`) has its
+// identifier columns masked on every row, a list of numbers after one label is masked whole, and a label straight after
+// a number, a bare `UR:` and a month-first date of birth count too. Fourth round: a block of lines (up to a blank line)
+// that holds an identifier header, a bare identifier label line (a pandas index name) or a pandas `Name: mrn` footer has
+// every six-plus-digit run and every date in it masked, whatever the layout (groupby, set_index, Series, polars).
+// Anything that still looks like an identifier afterwards is withheld.
+// Over-masking is accepted here; these captures are coding-session memory, never clinical records.
+import {
+  loadPatientSpec,
+  redactPatientData,
+  redactObjectPatientData,
+  checkObjectPatientData,
+  PATIENT_MASK,
+} from '../patient-filter.mjs';
+
+export const MASK = PATIENT_MASK;
+export const WITHHELD = '[REDACTED:patient_filter_withheld]';
+export const VERSION = 2;
+
+// Used only when the shared spec has no name_plus_dob rule to borrow the date-of-birth pattern from.
+const DOB_FALLBACK =
+  '\\b(?:DOB|D\\.O\\.B\\.?|date\\s+of\\s+birth)\\s*[:#-]?\\s*(?:\\d{1,2}[/.-]\\d{1,2}[/.-]\\d{2,4}|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\s+\\d{2,4})\\b';
+
+// The shared spec, changed so that each identifier counts on its own: the UMRN slot no longer needs a name nearby,
+// Medicare no longer needs the word "Medicare" in the same field, a labelled date of birth is an identifier, and the
+// name-plus-clinical-word rules (which need no identifier) are left out.
+function identifierSpec() {
+  const base = loadPatientSpec();
+  const store = base.store_send_tier || {};
+  const patterns = (Array.isArray(store.patterns) ? store.patterns : []).map(({ require_keyword_context, ...p }) => p);
+  const dob = (Array.isArray(store.cooccurrence_rules) ? store.cooccurrence_rules : []).find((r) => r.id === 'name_plus_dob');
+  patterns.push({ id: 'labelled_dob', regex: dob?.b_regex || DOB_FALLBACK, flags: dob?.b_flags ?? 'i' });
+  // An IHI as printed on cards and letters, in groups of four ("8003 6012 3456 7890"); the shared pattern wants 800360 unbroken.
+  patterns.push({ id: 'ihi_grouped', regex: '\\b8003[\\s-]?60\\d{2}[\\s-]?\\d{4}[\\s-]?\\d{4}\\b', flags: '' });
+  return {
+    ...base,
+    s1a_umrn_slot: { ...base.s1a_umrn_slot, require_both_in_read_tier: false },
+    store_send_tier: { ...store, inherits_read_tier: true, patterns, cooccurrence_rules: [] },
+  };
+}
+const SPEC = identifierSpec();
+
+// Keys whose value is an identifier whatever it looks like (`mrn: "1234567"`, `dob: "1980-01-01"`, `umrn: 1234567`).
+// One list, used both for parsed objects and for `key: value` pairs written inside text.
+const ID_KEY =
+  'u?mrns?|urn?s?|medicare|ihi|ndis|dva|mha|dob|d\\.o\\.b|date[-_ ]?of[-_ ]?birth|birth[-_ ]?date|' +
+  '(?:patient|client|pt|hospital)[-_ ]?(?:id|ids|no|num|number|umrn|mrn|urn|dob)|' +
+  '(?:u?mrn|urn|ur|medicare|ihi|ndis|dva|mha)[-_ ]?(?:no|num|number|id|ref|card)|medical[-_ ]?record[-_ ]?(?:no|num|number)';
+// A parsed key counts when any run of its words is an identifier key: `mrn#`, `patientMrn`, `mrn_value`, `UR Number`.
+const ID_KEY_WORDS_RE = new RegExp(`(?:^|_)(?:${ID_KEY})(?=_|$)`, 'i');
+function isIdKey(key) {
+  if (typeof key !== 'string' || !key) return false;
+  const words = key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').split(/[^A-Za-z0-9.]+/).filter(Boolean).join('_');
+  return ID_KEY_WORDS_RE.test(words);
+}
+
+// An identifier label written in prose, a table, a tag or a key (review of PR 326, second round): the keys above and
+// their spelled-out forms ("medical record number", "UR number", "date of birth"). Word-bounded, any case; a label
+// straight after a URL escape (`%22mrn`) or a `\n`, `\r` or `\t` escape (`\nmrn`) also counts.
+const LABEL =
+  `${ID_KEY}|medical\\s+record(?:\\s+(?:no|num|number))?|u\\.?r\\.?\\s*(?:no|num|number)|` +
+  'date\\s+of\\s+birth|birth\\s*date|(?:patient|client|hospital)\\s+(?:id|no|num|number)|national\\s+disability\\s+insurance';
+const LABEL_RE = new RegExp(`(?:(?<=%[0-9A-Fa-f]{2})|(?<=\\\\[nrt])|(?<![A-Za-z0-9]))(?:${LABEL})(?![A-Za-z0-9])`, 'gi');
+const LABEL_ONLY_RE = new RegExp(`^(?:${LABEL})$`, 'i');
+const isIdLabel = (s) => typeof s === 'string' && s.length <= 80 && new RegExp(LABEL_RE.source, 'i').test(s);
+
+// The same keys inside text (review of PR 326: a tool result or file read reaches the capture as one JSON string, so
+// `{"mrn":"1234567"}` was never parsed into an object). Matches JSON (compact or pretty-printed, and JSON escaped inside
+// another JSON string: `\"mrn\":\"1234567\"`), YAML or plain `mrn: 1234567`, `mrn=1234567`, `mrn => …`, full-width
+// colons, `"mrn#": …`, a Markdown table cell `| MRN | …`, a tag `<mrn>…`, curly quotes, and a key and its separator on
+// different lines, any case.
+//   1 quote before the key (with any backslashes)  2 the key  3 quote after it  4 separator
+//   5,6 a quoted value: its backslashes and quote, the value in 7    8 an unquoted value (to the end of the line or field)
+//   9 a bracketed value: its opening bracket (the rest is found by scanning)
+const Q = `["'\u201C\u201D\u2018\u2019\uFF02]`;
+const SEP = `[ \\t]*(?:\\r?\\n[ \\t]*)?(?:=>|->|[:=#|>\uFF1A\uFE55\uFF1D])[ \\t]*(?:\\r?\\n[ \\t]*)?`;
+const TEXT_KEY_RE = new RegExp(
+  `(?<![A-Za-z0-9_])(\\\\*${Q}?)(${ID_KEY})#?(?![A-Za-z0-9_])(\\\\*${Q}?)(${SEP})` +
+    `(?:(\\\\*)(${Q})([^\\n]*?)(?<!\\\\)\\5(?:\\6|[\u201D\u2019\uFF02"'])|([^\\s"'\\\\,;&}\\]<>|\\[{\u201C\u201D\u2018\u2019][^\\n,;&}\\]<>|"\\\\\u201D\u2019]*)|([\\[{]))`,
+  'gi',
+);
+
+// A run of digits, with single spaces, dots, dashes or slashes between groups ("2123 45670 1", "1980-01-02").
+const DIGIT_RUN_RE = /\d(?:[\d.\-/]|[ \t](?=\d))*/g;
+const maskDigitRuns = (text) => text.replace(DIGIT_RUN_RE, MASK);
+
+// Every digit-bearing scalar anywhere inside a value under an identifier key (`{"mrn":{"value":"1234567"}}`,
+// `"mrn": ["1234567"]`): nested keys do not lift the identifier context.
+function maskIdSubtree(value, depth = 0) {
+  if (depth > 64) return WITHHELD;
+  if (typeof value === 'number' || typeof value === 'bigint') return MASK;
+  if (typeof value === 'string') return /\d/.test(value) ? MASK : value;
+  if (Array.isArray(value)) return value.map((v) => maskIdSubtree(v, depth + 1));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = maskIdSubtree(v, depth + 1);
+    return out;
+  }
+  return value;
+}
+
+// From an opening bracket, the end of its balanced span (strings and escapes skipped), or the end of the text when the
+// span never closes (truncated JSON): everything after the key is then treated as its value.
+function bracketEnd(text, open) {
+  let depthCount = 0;
+  let quote = '';
+  for (let i = open; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\\') { i++; continue; }
+    if (quote) { if (c === quote || c === '\n') quote = ''; continue; }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === '[' || c === '{') depthCount++;
+    else if (c === ']' || c === '}') { if (--depthCount === 0) return i + 1; }
+  }
+  return text.length;
+}
+
+function maskBracketed(span) {
+  try {
+    const parsed = JSON.parse(span);
+    if (parsed && typeof parsed === 'object') return JSON.stringify(maskIdSubtree(parsed));
+  } catch { /* not JSON on its own: mask every digit run in it */ }
+  return maskDigitRuns(span);
+}
+
+// Mask every value written after an identifier key in text, when the value holds a digit (as for parsed objects).
+function maskKeyedText(text) {
+  let out = '';
+  let last = 0;
+  TEXT_KEY_RE.lastIndex = 0;
+  let m;
+  while ((m = TEXT_KEY_RE.exec(text))) {
+    const [all, q1, key, q2, sep, vq, vquote, quoted, bare, bracket] = m;
+    const keyPart = all.slice(0, all.length - (quoted !== undefined ? 0 : (bare ?? bracket).length));
+    let replacement = all;
+    let endAt = m.index + all.length;
+    if (bracket !== undefined) {
+      const open = m.index + all.length - 1;
+      endAt = bracketEnd(text, open);
+      replacement = keyPart + maskBracketed(text.slice(open, endAt));
+    } else if (quoted !== undefined) {
+      if (/\d/.test(quoted)) {
+        const close = all.slice(all.length - 1);
+        replacement = `${all.slice(0, all.length - quoted.length - vq.length - 1)}${MASK}${vq}${close}`;
+      }
+    } else if (/\d/.test(bare)) {
+      // An unquoted value after a double-quoted key is a JSON number: quote the mask so the JSON still parses.
+      const trailing = bare.match(/\s*$/)[0];
+      const masked = q2.endsWith('"') ? `${q2}${MASK}${q2}` : MASK;
+      replacement = `${keyPart}${masked}${trailing}`;
+    }
+    out += text.slice(last, m.index) + replacement;
+    last = endAt;
+    TEXT_KEY_RE.lastIndex = Math.max(endAt, m.index + 1);
+  }
+  return last === 0 ? text : out + text.slice(last);
+}
+
+// Proximity fallback (fail closed, review of PR 326, second round): whatever separates a label from its number ("MRN is
+// 1234567", `<mrn>…</mrn>`, `"type":"MRN","value":"…"`), a run of six or more digits, or a date, that starts within
+// NEAR characters after an identifier label is masked. Third round: a mask already written counts as six characters in
+// that window (masks are longer than what they replace), and a list after one label (`MRNs: <n>, <n>, <n>, …`, one per
+// line, or a bulleted list) is masked as one unit, however long.
+const NEAR = 40;
+const MASKED_WIDTH = 6; // a mask stands for at least a six-digit run when the window is measured
+const MONTHS = '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?';
+const MONTH_FIRST_DATE = `${MONTHS}\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{2,4}`;
+const RUN =
+  `\\d{1,2}[/.\\-]\\d{1,2}[/.\\-]\\d{2,4}|\\d{1,2}\\s+${MONTHS}\\s+\\d{2,4}|${MONTH_FIRST_DATE}|\\d(?:[ .\\-/]?\\d){5,}`;
+const MASK_SRC = PATIENT_MASK.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const NEAR_RUN_RE = new RegExp(`${MASK_SRC}|${RUN}`, 'gi');
+const LIST_NEXT_RE = new RegExp(
+  `[ \\t]*(?:[,;/&+]|\\band\\b|\\bor\\b)?[ \\t]*(?:\\r?\\n[ \\t]*(?:[-*\\u2022][ \\t]+)?)?(?:${MASK_SRC}|${RUN})`, 'iy');
+function maskNearLabels(text) {
+  const ranges = [];
+  let covered = 0;
+  LABEL_RE.lastIndex = 0;
+  let m;
+  while ((m = LABEL_RE.exec(text))) {
+    const from = m.index + m[0].length;
+    const windowText = text.slice(from, from + NEAR + 64 + 6 * MASK.length);
+    NEAR_RUN_RE.lastIndex = 0;
+    let shrink = 0;
+    let r;
+    while ((r = NEAR_RUN_RE.exec(windowText)) && r.index - shrink < NEAR) {
+      const isMask = r[0] === MASK;
+      if (isMask) shrink += MASK.length - MASKED_WIDTH;
+      const start = from + r.index;
+      if (start < covered) continue;
+      let end = start + r[0].length;
+      if (!isMask && r.index + r[0].length === windowText.length) {
+        // The run reaches past the window: take all of it.
+        const sticky = new RegExp(RUN, 'iy');
+        sticky.lastIndex = start;
+        end = start + (sticky.exec(text)?.[0].length ?? r[0].length);
+      }
+      // The rest of a list after the label: further runs separated by commas, semicolons, "and", spaces or one newline.
+      for (let next; (LIST_NEXT_RE.lastIndex = end), (next = LIST_NEXT_RE.exec(text)) && next[0].length;) end += next[0].length;
+      if (!isMask || end > start + r[0].length) ranges.push([start, end]);
+      covered = Math.max(covered, end);
+    }
+  }
+  return maskRanges(text, ranges, () => MASK);
+}
+
+// A number with an identifier label straight after it: `1234567 (MRN)`, `1234567 - UR`, `1980-01-02 [DOB]`.
+const NUMBER_RE = /\d(?:[ .\-/]?\d)*/g;
+const LABEL_AFTER_RE = new RegExp(`[ \\t]*[(\\[:\\-\u2013]?[ \\t]*(?:${LABEL})(?![A-Za-z0-9])`, 'iy');
+function maskLabelAfter(text) {
+  if (!new RegExp(LABEL_RE.source, 'i').test(text)) return text;
+  const ranges = [];
+  NUMBER_RE.lastIndex = 0;
+  let m;
+  while ((m = NUMBER_RE.exec(text))) {
+    if ((m[0].match(/\d/g) || []).length < 4) continue;
+    LABEL_AFTER_RE.lastIndex = m.index + m[0].length;
+    if (LABEL_AFTER_RE.test(text)) ranges.push([m.index, m.index + m[0].length]);
+  }
+  return maskRanges(text, ranges, () => MASK);
+}
+
+// A month-first date of birth (`DOB: Jan 2, 1980`) is masked before `key: value` masking splits it at its comma.
+const MONTH_FIRST_DOB_RE = new RegExp(
+  `((?<![A-Za-z0-9])(?:dob|d\\.o\\.b\\.?|date\\s+of\\s+birth|birth\\s*date|date[-_]of[-_]birth|birth[-_]date)(?![A-Za-z0-9])[^\\n\\d]{0,${NEAR}}?)${MONTH_FIRST_DATE}`,
+  'gi');
+const maskMonthFirstDob = (text) => text.replace(MONTH_FIRST_DOB_RE, `$1${MASK}`);
+
+// Replace each range (merged where they overlap) with what `replace` makes of its text.
+function maskRanges(text, ranges, replace) {
+  if (!ranges.length) return text;
+  ranges.sort((a, b) => a[0] - b[0]);
+  let out = '';
+  let last = 0;
+  for (let i = 0; i < ranges.length; i++) {
+    let [s, e] = ranges[i];
+    if (e <= last) continue;
+    s = Math.max(s, last);
+    while (i + 1 < ranges.length && ranges[i + 1][0] < e) e = Math.max(e, ranges[++i][1]);
+    out += text.slice(last, s) + replace(text.slice(s, e));
+    last = e;
+  }
+  return out + text.slice(last);
+}
+
+// Tables (CSV, TSV, semicolon-separated or Markdown): a header row with an identifier column ("MRN", "Date of birth")
+// masks every digit run in that column on the rows that follow, until a row without the separator. Third round of
+// review: query-tool output too. A rule or border line (psql `-----+-----`, MySQL `+-----+`, Markdown `|---|`, sqlite
+// `----  ----`) keeps the table going, and the header just above a rule is mapped onto character offsets from the
+// rule's segments, so rows without a separator (one-column psql) are masked by position. A whitespace-aligned header
+// (pandas, `column -t`, `docker`-style listings) is mapped the same way from its own fields. Offset-mapped columns are
+// masked on every following line until a blank line or a row-count footer: any field (text between runs of two or more
+// spaces) that overlaps an identifier column has its digits masked, so right- or left-aligned values are both caught.
+function splitCells(line, sep) {
+  const cells = [];
+  let start = 0;
+  let quote = false;
+  for (let i = 0; i <= line.length; i++) {
+    const c = line[i];
+    if (c === '"') quote = !quote;
+    else if ((c === sep && !quote) || i === line.length) { cells.push([start, i]); start = i + 1; }
+  }
+  return cells;
+}
+// Box-drawing tables (polars, rich, tabulate's fancy_grid): vertical strokes (`│ ┆ ║`) are cell separators, horizontal
+// strokes (`─ ═`) are rule characters and corners and junctions (`╞ ╪ ╡ ┼ ┌ ┘ …`) are `+`. Each is one UTF-16 unit, so
+// offsets in the normalised line are offsets in the original.
+const BOX_VERTICAL = new Set([...'\u2502\u2503\u2506\u2507\u250A\u250B\u254E\u254F\u2551']);
+const BOX_HORIZONTAL = new Set([...'\u2500\u2501\u2504\u2505\u2508\u2509\u254C\u254D\u2550']);
+const BOX_RE = /[\u2500-\u257F]/g;
+const normBox = (line) =>
+  line.replace(BOX_RE, (c) => (BOX_VERTICAL.has(c) ? '|' : BOX_HORIZONTAL.has(c) ? '-' : '+'));
+const cellText = (line, [s, e]) => line.slice(s, e).trim().replace(/^["']|["']$/g, '').trim();
+const isLabelCell = (t) => LABEL_ONLY_RE.test(t.replace(/[#:]$/, '').trim());
+const RULE_LINE_RE = /^[ \t]*[-+=:|][-+=:| \t]*$/;
+const isRuleLine = (line) => RULE_LINE_RE.test(line) && /[-=]/.test(line);
+const FOOTER_RE = /^\s*(?:\(\d+ rows?\)|\d+ rows? in set\b.*|Empty set\b.*)$/i;
+const LABEL_TEST_RE = new RegExp(LABEL_RE.source, 'i');
+const ALL_WORDS_RE = /^[ \t]*[A-Za-z_][\w#.]*(?:[ \t]+[A-Za-z_][\w#.]*)+[ \t]*$/;
+// Fields of a whitespace-aligned line: text between runs of two or more spaces, or tabs.
+function wsFields(line) {
+  const out = [];
+  const re = /\S+(?: \S+)*/g;
+  let m;
+  while ((m = re.exec(line))) out.push([m.index, m.index + m[0].length]);
+  return out;
+}
+// Identifier columns of the header just above a rule line, as character spans taken from the rule's segments.
+function ruleSpans(rule, header) {
+  if (!header || !LABEL_TEST_RE.test(header)) return [];
+  const spans = [];
+  const re = /[-=:]+/g;
+  let m;
+  while ((m = re.exec(rule))) {
+    const span = [m.index, m.index + m[0].length];
+    if (isLabelCell(header.slice(...span).replace(/^[\s|]+|[\s|]+$/g, ''))) spans.push(span);
+  }
+  return spans;
+}
+// Identifier columns of a whitespace-aligned header line (`name  mrn  dob`, or single-spaced words only).
+function headerSpans(line) {
+  const fields = wsFields(line);
+  if (fields.length >= 2) {
+    const spans = fields.filter((f) => isLabelCell(line.slice(...f)));
+    if (spans.length) return spans;
+  }
+  if (!ALL_WORDS_RE.test(line)) return [];
+  const spans = [];
+  const re = new RegExp(LABEL_RE.source, 'gi');
+  let m;
+  while ((m = re.exec(line))) spans.push([m.index, m.index + m[0].length]);
+  return spans;
+}
+function maskTableColumns(text) {
+  if (!LABEL_TEST_RE.test(text)) return text;
+  const lines = text.split('\n');
+  let sep = '';
+  let cols = null;
+  let spans = null;
+  let prev = '';
+  let changed = false;
+  for (let n = 0; n < lines.length; n++) {
+    const original = lines[n];
+    const line = normBox(original);
+    if (isRuleLine(line)) {
+      const ruled = ruleSpans(line, prev);
+      for (const r of ruled) {
+        if (!spans) spans = [];
+        if (!spans.some(([s, e]) => s === r[0] && e === r[1])) spans.push(r);
+      }
+      // Many different rules in one table: cover them all with one span (masks more, stays linear).
+      if (spans && spans.length > 32) spans = [[Math.min(...spans.map((x) => x[0])), Math.max(...spans.map((x) => x[1]))]];
+      prev = line;
+      continue;
+    }
+    if (cols || spans) {
+      const ranges = [];
+      let row = false;
+      if (cols && line.includes(sep)) {
+        row = true;
+        const cells = splitCells(line, sep);
+        for (const c of cols) if (cells[c]) ranges.push(cells[c]);
+      } else if (spans && line.trim() && !FOOTER_RE.test(line)) {
+        row = true;
+        for (const f of wsFields(line)) if (spans.some(([s, e]) => f[0] < e && f[1] > s)) ranges.push(f);
+      }
+      if (row) {
+        const masked = maskRanges(original, ranges, maskDigitRuns);
+        if (masked !== original) { lines[n] = masked; changed = true; }
+        prev = line;
+        continue;
+      }
+      cols = null;
+      spans = null;
+    }
+    prev = line;
+    if (!LABEL_TEST_RE.test(line)) continue;
+    for (const s of ['\t', '|', ';', ',']) {
+      if (!line.includes(s)) continue;
+      const cells = splitCells(line, s);
+      const hits = cells.map((c, i) => (isLabelCell(cellText(line, c)) ? i : -1)).filter((i) => i >= 0);
+      if (hits.length) { sep = s; cols = hits; break; }
+    }
+    if (!cols) {
+      const found = headerSpans(line);
+      if (found.length) spans = found;
+    }
+  }
+  return changed ? lines.join('\n') : text;
+}
+
+// Identifier blocks (review of PR 326, fourth round). pandas puts an identifier where no column logic sees it: as the
+// index (`df.groupby('mrn')`, `df.set_index('mrn')`: an index-name line `mrn` under the header) or as a Series whose
+// `Name: mrn, dtype: int64` footer comes after the values. So a block of lines up to a blank line that holds an
+// identifier header (a table or aligned header with an identifier column), a bare identifier label line or such a
+// footer has every six-plus-digit run (spaces, dashes, dots or slashes allowed between digit groups) and every date in
+// it masked, wherever they sit in the block. Lines also break at a `\n` written as an escape (JSON text that could not
+// be parsed), and a line-number prefix from a file read (`    12→`) is ignored when the lines are looked at.
+const BREAK_RE = /\r?\n|\\+(?:r\\+)?n/g;
+const LINE_NO_RE = /^(?: *\d+\u2192| +\d+\t)/;
+const FOOTER_NAME_RE = /^Name:\s*([^,]+?)\s*(?:,|$)/;
+const BLOCK_RUN_RE = new RegExp(RUN, 'gi');
+function isIdBlockLine(raw) {
+  const line = normBox(raw.replace(LINE_NO_RE, ''));
+  if (!LABEL_TEST_RE.test(line)) return false;
+  const t = line.trim();
+  if (isLabelCell(t)) return true;
+  const footer = FOOTER_NAME_RE.exec(t);
+  if (footer && (isLabelCell(footer[1]) || isIdKey(footer[1]))) return true;
+  for (const s of ['\t', '|', ';', ',']) {
+    if (line.includes(s) && splitCells(line, s).some((c) => isLabelCell(cellText(line, c)))) return true;
+  }
+  return headerSpans(line).length > 0;
+}
+function maskIdBlocks(text) {
+  if (!LABEL_TEST_RE.test(text)) return text;
+  const ranges = [];
+  let blockStart = -1;
+  let blockEnd = 0;
+  let hit = false;
+  const close = () => { if (hit) ranges.push([blockStart, blockEnd]); blockStart = -1; hit = false; };
+  BREAK_RE.lastIndex = 0;
+  for (let start = 0; start <= text.length;) {
+    const br = BREAK_RE.exec(text);
+    const end = br ? br.index : text.length;
+    const line = text.slice(start, end);
+    if (!line.replace(LINE_NO_RE, '').trim()) close();
+    else {
+      if (blockStart < 0) blockStart = start;
+      blockEnd = end;
+      if (!hit && isIdBlockLine(line)) hit = true;
+    }
+    if (!br) break;
+    start = br.index + br[0].length;
+  }
+  close();
+  return maskRanges(text, ranges, (block) => block.replace(BLOCK_RUN_RE, MASK));
+}
+
+// Text that is itself JSON (an object or array) is parsed, masked field by field and written back in the same layout.
+function maskJsonText(text, depth) {
+  const trimmed = text.trim();
+  if (!/^[[{]/.test(trimmed) || !/[\]}]$/.test(trimmed)) return text;
+  let parsed;
+  try { parsed = JSON.parse(trimmed); } catch { return text; }
+  if (!parsed || typeof parsed !== 'object') return text;
+  const indent = /^[[{]\s*\n([ \t]+)/.exec(trimmed)?.[1] || (/\n/.test(trimmed) ? 2 : undefined);
+  const lead = text.slice(0, text.indexOf(trimmed[0]));
+  const tail = text.slice(text.lastIndexOf(trimmed[trimmed.length - 1]) + 1);
+  return lead + JSON.stringify(maskValue(parsed, '', depth + 1), null, indent) + tail;
+}
+
+/** Mask one piece of capture text. Never returns text that still holds a known identifier. */
+export function maskCaptureText(text, depth = 0) {
+  if (typeof text !== 'string' || !text) return text;
+  if (depth > 64) return WITHHELD;
+  text = maskLabelAfter(maskNearLabels(maskIdBlocks(maskTableColumns(maskKeyedText(maskMonthFirstDob(maskJsonText(text, depth)))))));
+  const named = redactObjectPatientData(text);
+  let out = named.blocked ? MASK : named.changed ? named.value : text;
+  out = redactPatientData(out, { tier: 'store_send', spec: SPEC, replacement: MASK }).text;
+  return checkObjectPatientData(out, { tier: 'store_send', spec: SPEC }).blocked ? WITHHELD : out;
+}
+
+// FHIR-style pairs: an object whose type, system, code or label names an identifier (`{"type":"MRN","value":"…"}`,
+// `{"system":"…/ihi/1.0","value":"…"}`, `{"type":{"coding":[{"code":"MR"}]},"value":"…"}`) has its value masked.
+const PAIR_LABEL_KEY = /^(?:type|system|code|name|label|kind|use|text|display|key|field|id_?type|identifier_?type|coding)$/i;
+const PAIR_VALUE_KEY = /^(?:value|values|number|no|num|identifier|id|data)$/i;
+function namesIdentifier(value, depth = 0) {
+  if (depth > 4) return false;
+  if (typeof value === 'string') return isIdLabel(value);
+  if (Array.isArray(value)) return value.some((v) => namesIdentifier(v, depth + 1));
+  if (value && typeof value === 'object') {
+    return Object.entries(value).some(([k, v]) =>
+      (/^code$/i.test(k) && typeof v === 'string' && /^(?:MR|MC|MA|JHN)$/.test(v.trim())) ||
+      (PAIR_LABEL_KEY.test(k) && namesIdentifier(v, depth + 1)));
+  }
+  return false;
+}
+
+// A list of text lines, each but the last ending in a newline (a Jupyter notebook's outputs and sources), is one text:
+// it is masked as a whole, so a pandas table split across the list keeps its header and footer, and split back into lines.
+const isLineList = (value) =>
+  value.length > 1 && value.every((v, i) => typeof v === 'string' && (i === value.length - 1 || v.endsWith('\n')));
+
+function maskValue(value, key = '', depth = 0) {
+  if (depth > 64) return WITHHELD;
+  if (isIdKey(key)) return maskIdSubtree(value, depth);
+  if (typeof value === 'string') return maskCaptureText(value, depth);
+  if (Array.isArray(value) && isLineList(value)) {
+    const masked = maskCaptureText(value.join(''), depth + 1);
+    return masked === WITHHELD ? [WITHHELD] : masked.split(/(?<=\n)/);
+  }
+  if (Array.isArray(value)) return value.map((item) => maskValue(item, key, depth + 1));
+  if (value && typeof value === 'object') {
+    const pair = Object.entries(value).some(([k, v]) => PAIR_LABEL_KEY.test(k) && namesIdentifier(v));
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = pair && PAIR_VALUE_KEY.test(k) ? maskIdSubtree(v, depth + 1) : maskValue(v, k, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
+/** Mask a whole structured capture (an entry, or a list of entries). Returns null when it cannot be cleared. */
+export function maskCaptureValue(value) {
+  const out = maskValue(value);
+  return checkObjectPatientData(out, { tier: 'store_send', spec: SPEC }).blocked ? null : out;
+}
+
+/**
+ * Mask a v5 session payload: transcript records, one JSON object per line (lines that are not JSON are text).
+ * All records are checked together, so a name and a number in different records or fields are never missed.
+ * If anything is left that looks like an identifier, the whole payload is withheld.
+ */
+export function maskSessionRaw(raw) {
+  if (typeof raw !== 'string') return WITHHELD;
+  if (!raw) return raw;
+  const parts = raw.split('\n').map((line) => {
+    if (!line.trim()) return { kind: 'blank', value: line };
+    try {
+      return { kind: 'json', value: JSON.parse(line) };
+    } catch {
+      return { kind: 'text', value: line };
+    }
+  });
+  const masked = maskCaptureValue(parts.map((p) => (p.kind === 'blank' ? '' : p.value)));
+  if (!Array.isArray(masked) || masked.length !== parts.length) return raw.endsWith('\n') ? `${WITHHELD}\n` : WITHHELD;
+  return parts.map((p, i) => (p.kind === 'blank' ? p.value : p.kind === 'json' ? JSON.stringify(masked[i]) : masked[i])).join('\n');
+}

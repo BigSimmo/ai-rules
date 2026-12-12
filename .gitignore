@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 daily-rules-check.log
+supermemory-patient-filter.log
 .daily-check-chat-preferences.sha256
 error.log
 # Local exact-byte backups and helpers kept on disk but not versioned
