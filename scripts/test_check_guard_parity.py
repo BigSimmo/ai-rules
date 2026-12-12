@@ -24,6 +24,14 @@ class ParityTest(unittest.TestCase):
         finally:
             target.write_bytes(original)
 
+    def test_guard_missing_on_ref_fails(self):
+        original = parity.ref_hash
+        try:
+            parity.ref_hash = lambda ref, rel: None if rel == "mail-guard.mjs" else original(ref, rel)
+            self.assertEqual(parity.main(["--ref", "HEAD", "--json"]), 1)
+        finally:
+            parity.ref_hash = original
+
     def test_crlf_counts_as_same(self):
         self.assertEqual(parity.sha(b"a\r\nb\r\n"), parity.sha(b"a\nb\n"))
 

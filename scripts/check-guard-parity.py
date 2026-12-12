@@ -109,7 +109,7 @@ def main(argv: list[str]) -> int:
         if have is not None:
             rows.append({"where": label, "file": str(path), "status": "untracked", "hash": have[:12]})
 
-    bad = [r for r in rows if r["status"] in ("DIFFERENT", "missing")]
+    bad = [r for r in rows if r["status"] in ("DIFFERENT", "missing", "missing-on-ref")]
     result = {"ref": args.ref, "checkout_behind_ref": behind_n, "rows": rows, "ok": not bad and not behind_n}
 
     if args.json:
