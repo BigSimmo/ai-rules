@@ -241,7 +241,7 @@ function Install-Door {
     $user = Get-LocalUser -Name $Account -ErrorAction SilentlyContinue
     if (-not $user) {
         New-LocalUser -Name $Account -Password $secure -PasswordNeverExpires -UserMayNotChangePassword -AccountNeverExpires `
-            -Description 'Dot PC door: standard user, no admin, cannot open Josh''s profile' | Out-Null
+            -Description 'Dot PC door: standard user, no admin' | Out-Null
         Say "Created account $Account."
     } else {
         Set-LocalUser -Name $Account -Password $secure
