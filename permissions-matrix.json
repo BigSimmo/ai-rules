@@ -258,6 +258,24 @@
       "approved_by": "Josh",
       "approved_date": "2026-12-04",
       "notes": "Josh approved M08 as '2-4 AM idle restart rule' and 'Ok go ahead with all your recommendations' (11:55-11:56 PM AWST 4 Dec 2026). Idle means no active sessions or runs. For a PC-local restart, Josh must not be using the PC. Outside the window, or if the service is not idle, still needs Josh's yes. Does not authorise config, key, auth, model or hook changes, re-auth/sign-in, doctor --fix, update repair, reset, a second restart the same night, or a whole-PC reboot. A failed deep check does not authorise a restart outside the window."
+    },
+    {
+      "id": "pc.remote_shell.hermes_cloud",
+      "capability": "Run PowerShell commands on Josh's PC from Hermes Cloud over its existing tailnet SSH route",
+      "level": "confirm_in_chat",
+      "applies_to": [
+        "hermes-cloud"
+      ],
+      "enforced_by": [
+        "pc-shell-gate (planned, see docs/hermes-cloud-pc-shell-approval-spec.md)",
+        "SSH forced command on the Hermes Cloud key",
+        "cloud-origin-shell-guard.mjs (planned: Paperclip, Crosswalk, hand-off and bridge routes)",
+        "hardstops.mjs",
+        "patient_filter.py"
+      ],
+      "approved_by": "Josh (asked in his Claude chat, 12 Dec 2026)",
+      "approved_date": "2026-12-12",
+      "notes": "Josh, 12 Dec 2026: 'Please give a full terminal connector for Hermes' cloud but it asks me always before use'. Every risky command waits for Josh's single-use approval on a card that shows the exact command; no answer within 5 minutes counts as no. Low-risk commands (plain reads, git reads, version checks, plain file edits inside D:\\Worktrees) run without a card, still marked and logged (Josh, 12 Dec 2026: 'Ask only for risky ones'; he confirmed 'Only risky ones' in the task chat). Josh answers in the chat he is in, and only Claude or Codex may pass on his yes or no (Josh, 12 Dec 2026); PC Hermes, OpenClaw and Hermes Cloud never can, and no Telegram bot is used. Commands from work Hermes Cloud hands to PC agents (Paperclip, Crosswalk, hand-offs, the Hermes bridge) go through the same card or are refused (spec, 'Other routes in'). Some places stay refused even with approval: the WA Health mail store, the mail archive index, clinical folders, guards and hooks, ESTOP, SSH keys and credential stores. Output passes the store/send-tier patient filter before it leaves the PC, and the log keeps commands and outcomes, never output. Not live until the gate is built and tested on the PC; merge this entry together with the gate, not before. Until then the existing route is unchanged."
     }
   ]
 }
