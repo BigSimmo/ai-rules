@@ -1,6 +1,6 @@
 // Josh, 12 Dec 2026: tests for the admin helper (scripts/admin-broker). Run: node test-admin-broker.mjs
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, chmodSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { evaluateHardstops } from './hardstops.mjs';
@@ -98,13 +98,13 @@ t('a refusal after approval stops the run (denials checked first)', () => {
 t('a refusal that cannot be written is reported, not assumed', () => {
   const r = m.createRequest('Restart-Service Dnscache', { env });
   const den = path.join(env.HERMES_ADMIN_BROKER_DIR, 'denials');
-  chmodSync(den, 0o500);
+  renameSync(den, den + '.bak');
+  writeFileSync(den, 'not a folder'); // any write failure (ACL on Windows, ENOTDIR here) must be reported
   try {
     const d = m.deny(r.id, { env });
-    if (process.getuid && process.getuid() === 0) return; // root ignores permissions
     assert.equal(d.ok, false);
     assert.match(d.reason, /could not record/);
-  } finally { chmodSync(den, 0o700); }
+  } finally { rmSync(den); renameSync(den + '.bak', den); }
 });
 t('ESTOP blocks the elevated run even after approval', () => {
   const r = m.createRequest('Restart-Service W32Time', { env });
