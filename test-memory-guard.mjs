@@ -36,6 +36,17 @@ const cases = [
   ['mcp__memory__read_graph', {}, 'pass'],
   ['mcp__8e01642f-cce1-439b-a6f4-b39ace2a9673__notion-delete-pages', {}, 'pass'],
   ['mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'GITHUB_DELETE_A_REPOSITORY' }] }, 'pass'],
+  // Josh, 12 Dec 2026: narrowed server match and benign delete objects.
+  ['mcp__memorystore-redis__delete_key', {}, 'pass'],
+  ['mcp__nomemoryleak__delete_all', {}, 'pass'],
+  ['mcp__memory-bank__delete_note', {}, 'stop'],
+  ['mcp__openmemory__forget', {}, 'stop'],
+  ['mcp__memory__memory_delete', {}, 'stop'],
+  ['mcp__memory__delete_comment', {}, 'pass'],
+  ['mcp__memory__remove_tag', {}, 'pass'],
+  ['mcp__memory__remove_label', {}, 'pass'],
+  ['mcp__supermemory__clear_cache', {}, 'pass'],
+  ['mcp__supermemory__forget_memory', {}, 'stop'],
 ];
 let bad = 0;
 for (const [t, i, want] of cases) {

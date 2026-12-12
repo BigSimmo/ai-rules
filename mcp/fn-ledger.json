@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-09",
-  "manifest_sha256": "c0a736f627c5b90704a28144b6a3a31025d702a6151e2b33d1c556cf4f729365",
+  "manifest_sha256": "d305f06d62fe9300e18f2208b2c21828092ba86428532ca1460d529f1c5c00df",
   "publish_targets": [
     "crosswalk",
     "edge-hub"
@@ -14,7 +14,7 @@
     "colab-mcp"
   ],
   "client_count": 10,
-  "tool_count": 35,
+  "tool_count": 36,
   "dual_writer_alerts": [],
   "clients": {
     "antigravity": {
@@ -31,6 +31,7 @@
         "notion",
         "outlook-local",
         "paperclip",
+        "search-everywhere",
         "supermemory"
       ],
       "on_demand_tools": [
@@ -85,6 +86,7 @@
         "notion",
         "outlook-local",
         "paperclip",
+        "search-everywhere",
         "supermemory"
       ],
       "on_demand_tools": [
@@ -139,6 +141,7 @@
         "notion",
         "outlook-local",
         "paperclip",
+        "search-everywhere",
         "supermemory"
       ],
       "on_demand_tools": [
@@ -217,9 +220,9 @@
       "pending_prune_count": 0
     },
     "dot": {
-      "display_name": "Dot (OpenAI Vendor Cloud + Guarded PC Link)",
+      "display_name": "Dot (OpenAI Vendor Cloud + own-account PC door)",
       "host_type": "vendor-cloud",
-      "write_method": "dots-mode-and-crosswalk",
+      "write_method": "dot-pc-door-and-crosswalk",
       "core_tools": [
         "clinical-rag",
         "crosswalk",
@@ -249,10 +252,10 @@
       "supermemory_writer_target": "mcp:supermemory (explicit namespace)",
       "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
-        "clinical-rag": "cloud private route /rag-private/mcp (S2 L1.6 key) + S25 Crosswalk fallback",
-        "outlook-local": "read/summary via S25 Crosswalk fallback (store/send-tier filtered); PC door post-L7.0",
+        "clinical-rag": "present-enabled via Josh Personal MCP /mcp (ChatGPT connector, owner OAuth; search verified 2026-12-08, JOSA-246). ChatGPT connectors take OAuth only, so the private agent key is a spare for runtimes outside ChatGPT; S25 Crosswalk fallback kept",
+        "outlook-local": "via gateway mail_* tools (josh-private scope on Dot's owner-OAuth connector; Josh 12 Dec 2026, WA Health draft-only, read-tier patient masking); dot-agent never opens raw Outlook data",
         "paperclip": "openai_dot adapter (L1.11)",
-        "chrome-devtools-mcp": "pc-local-only (via L1.10 guarded PC door post-S3 if needed)",
+        "chrome-devtools-mcp": "pc-local-only (via dot-pc-door as dot-agent if needed)",
         "colab-mcp": "pc-local-only (N/A on vendor cloud)"
       },
       "pending_prune_count": 1
@@ -301,7 +304,7 @@
         "chrome-devtools-mcp": "present-enabled",
         "colab-mcp": "present-enabled"
       },
-      "pending_prune_count": 0
+      "pending_prune_count": 1
     },
     "grok": {
       "display_name": "Grok CLI",
@@ -317,6 +320,7 @@
         "notion",
         "outlook-local",
         "paperclip",
+        "search-everywhere",
         "supermemory"
       ],
       "on_demand_tools": [
@@ -427,6 +431,7 @@
         "notion",
         "outlook-local",
         "paperclip",
+        "search-everywhere",
         "supermemory"
       ],
       "on_demand_tools": [
@@ -504,7 +509,7 @@
       "supermemory_writer_target": "mcp:supermemory",
       "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
-        "clinical-rag": "target cloud private route /rag-private/mcp (S2 L1.6 key, post-L2-12)",
+        "clinical-rag": "not registered as a live MCP server yet. One-off test 2026-12-04 (JOSA-245, OpenClaw Main) read the public library only; private library not authenticated. Target: cloud private route /rag-private/mcp with its own rag-private-read key (S2 L1.6, post-L2-12)",
         "outlook-local": "target via PC door / Edge Hub allow-list (L1.7/L1.8, post-L2-12)",
         "paperclip": "target core (post-L2-12)",
         "chrome-devtools-mcp": "pc-local BrowserNode (:8765/:18889)",
@@ -1026,6 +1031,22 @@
         "hermes_cloud",
         "hermes_local"
       ],
+      "off_clients": []
+    },
+    "search-everywhere": {
+      "t_ref": "T34",
+      "category": "research",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "hybrid",
+      "core_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_local"
+      ],
+      "on_demand_clients": [],
       "off_clients": []
     },
     "semgrep-deepwiki-hf": {

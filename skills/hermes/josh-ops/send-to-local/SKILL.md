@@ -19,7 +19,7 @@ Any task that needs the PC's files, code, browser profile, Windows apps or heavy
 Try the next only when the one before fails.
 1. **Held-open SSH over Tailscale.** The cloud keeps one connection open, so the command starts at once. Main route.
 2. **A fresh SSH connection** over Tailscale.
-3. **Josh forwards it to the PC bot** (Telegram). Tell Josh exactly what to paste.
+3. **Queue it** as a Paperclip task for the PC worker (or the cloud inbox); it runs when the PC is back. Never ask Josh to forward or paste anything (Josh, 12 Dec 2026).
 4. **OpenClaw gateway.** Last resort only.
 
 If the PC is simply off or signed out (after a restart the gateway starts when Josh signs in), say so to Josh rather than cycling through routes.
