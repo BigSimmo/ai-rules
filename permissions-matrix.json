@@ -55,7 +55,7 @@
     },
     {
       "id": "mail.non_wa_outlook.send",
-      "capability": "Send email from the other 5 Outlook mailboxes (personal, examined_learning, stoicable, psychexplained, curtin)",
+      "capability": "Send email from the other 4 Outlook mailboxes (personal, examined_learning, stoicable, psychexplained)",
       "level": "confirm_in_chat",
       "applies_to": [
         "hermes-local",

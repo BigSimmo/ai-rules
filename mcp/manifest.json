@@ -805,6 +805,7 @@
           "cloudflare",
           "context7",
           "edge-hub",
+          "outlook-local",
           "paperclip",
           "supermemory"
         ],
@@ -818,7 +819,6 @@
           "crosswalk",
           "hermes",
           "notion",
-          "outlook-local",
           "railway",
           "zotero"
         ]
@@ -885,7 +885,7 @@
       ],
       "keep_list_coverage": {
         "clinical-rag": "present-enabled (local :8748 shim)",
-        "outlook-local": "present-disabled (on demand; Q258 preserved)",
+        "outlook-local": "present-enabled (switched on 12 Dec 2026 by Claude Code on the PC, backup Backups\\claude-work\\mail-connector-20261212; live call untested because the Grok usage balance is exhausted)",
         "paperclip": "present-enabled",
         "chrome-devtools-mcp": "present-disabled (on demand; Q258 preserved)",
         "colab-mcp": "present-on-demand (disabled until needed; Q258 preserved)"

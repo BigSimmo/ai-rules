@@ -1,0 +1,6 @@
+{
+  "state": "amber",
+  "line": "13 sync target(s) missing",
+  "updated_at": "2026-12-12T03:50:13",
+  "source": "scripts/manifest_parity.py"
+}
