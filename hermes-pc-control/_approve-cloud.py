@@ -1,0 +1,797 @@
+#!/usr/bin/env python3
+"""PC client for cross-agent & CLI approvals on Hermes Cloud."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import ctypes
+from ctypes import wintypes
+import datetime as dt
+import hashlib
+import json
+import os
+import pathlib
+import re
+import shlex
+import subprocess
+import sys
+import uuid
+
+SSH_EXE = r"C:\Windows\System32\OpenSSH\ssh.exe"
+CLOUD_SSH_HOST = os.environ.get("HERMES_CLOUD_SSH_HOST", "hermes-cloud").strip() or "hermes-cloud"
+PRIVATE_KEY_PATH = pathlib.Path(r"D:\secrets\hermes-cloud-approver.ed25519")
+PUBLIC_KEY_PATH = pathlib.Path(r"C:\Users\joshs\AppData\Local\hermes\pc-control\hermes-cloud-approver.pub")
+AUDIT_LOG_PATH = pathlib.Path(r"C:\Users\joshs\AppData\Local\hermes\pc-control\approvals-audit.jsonl")
+PERTH_TZ = dt.timezone(dt.timedelta(hours=8))
+MAX_PROOF_TTL_SEC = 600
+
+SENSITIVE_PATTERNS = [
+    ("paperclip_token", re.compile(r"pcp_", re.I)),
+    ("bearer_literal", re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]{6,}", re.I)),
+    ("notion_token", re.compile(r"\bntn_[A-Za-z0-9_-]{12,}\b")),
+    ("sk_token", re.compile(r"\bsk-(?:proj-|ant-|live-)?[A-Za-z0-9_-]{20,}\b")),
+    ("github_pat", re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
+    ("pem_private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    ("wa_health_domain", re.compile(r"\bhealth\.wa\.gov\.au\b", re.I)),
+    ("wa_health_label", re.compile(r"\bwa\s+health\b", re.I)),
+    ("patient_umrn", re.compile(r"\bumrn\b", re.I)),
+    ("patient_medicare", re.compile(r"\bmedicare\b", re.I)),
+    ("patient_ihi", re.compile(r"\bihi\s*(?:number|id|#|:)", re.I)),
+]
+
+
+def check_sensitive(text: str):
+    for name, rx in SENSITIVE_PATTERNS:
+        if rx.search(text or ""):
+            return name
+    return None
+
+
+def sanitize_value(val):
+    if isinstance(val, str):
+        hit = check_sensitive(val)
+        return f"[redacted by local secret/PHI guard ({hit})]" if hit else val
+    if isinstance(val, list):
+        return [sanitize_value(x) for x in val]
+    if isinstance(val, dict):
+        return {k: sanitize_value(v) for k, v in val.items()}
+    return val
+
+
+def check_not_incoming_ssh(env=None) -> tuple[bool, str | None]:
+    e = os.environ if env is None else env
+    for var in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"):
+        if str(e.get(var, "")).strip():
+            return False, f"env:{var}"
+    if sys.platform == "win32":
+        if _has_sshd_ancestor():
+            return False, "ancestor:sshd.exe"
+    return True, None
+
+
+def _has_sshd_ancestor() -> bool:
+    TH32CS_SNAPPROCESS = 0x00000002
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", ctypes.c_long),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    kernel32 = ctypes.windll.kernel32
+    snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if snap == INVALID_HANDLE_VALUE:
+        return False
+    procs: dict[int, tuple[int, str]] = {}
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        if kernel32.Process32FirstW(snap, ctypes.byref(entry)):
+            while True:
+                procs[int(entry.th32ProcessID)] = (int(entry.th32ParentProcessID), str(entry.szExeFile).lower())
+                if not kernel32.Process32NextW(snap, ctypes.byref(entry)):
+                    break
+    finally:
+        kernel32.CloseHandle(snap)
+
+    pid = os.getpid()
+    seen = set()
+    while pid and pid not in seen:
+        seen.add(pid)
+        info = procs.get(pid)
+        if not info:
+            break
+        ppid, exe = info
+        if pid != os.getpid() and exe == "sshd.exe":
+            return True
+        pid = ppid
+    return False
+
+
+def append_audit(entry: dict) -> None:
+    try:
+        AUDIT_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        safe = {
+            "ts_awst": dt.datetime.now(PERTH_TZ).isoformat(),
+            **sanitize_value(entry),
+        }
+        with AUDIT_LOG_PATH.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(safe, sort_keys=True) + "\n")
+    except Exception:
+        pass
+
+
+def ssh_run(remote_cmd: str, stdin_text: str | None = None, timeout: int = 30) -> tuple[int, str, str]:
+    cmd = [
+        SSH_EXE,
+        "-o", "BatchMode=yes",
+        "-o", "ConnectTimeout=5",
+        "-o", "Compression=no",
+        "-o", "GSSAPIAuthentication=no",
+        "-o", "LogLevel=ERROR",
+        CLOUD_SSH_HOST,
+        remote_cmd,
+    ]
+    proc = subprocess.run(
+        cmd,
+        input=stdin_text,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+    )
+    return proc.returncode, proc.stdout or "", proc.stderr or ""
+
+
+def ssh_python(script_src: str, stdin_text: str | None = None, timeout: int = 30) -> tuple[int, str, str]:
+    b64 = base64.b64encode(script_src.encode("utf-8")).decode("ascii")
+    remote_cmd = f"/opt/hermes/.venv/bin/python -c \"import base64; exec(base64.b64decode('{b64}'))\""
+    return ssh_run(remote_cmd, stdin_text=stdin_text, timeout=timeout)
+
+
+def canonical_payload_bytes(payload: dict) -> bytes:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def canonical_operator_words(action: str, task_id: str, sha: str) -> str:
+    if action == "confirm":
+        return f"Confirm {task_id}"
+    if action == "apply-guard":
+        return f"Apply guard {task_id} {sha[:12]}"
+    if action == "resolve":
+        return f"Resolve {task_id} {sha}"
+    if action == "resolve-scoped-conflict":
+        return f"Resolve scoped {task_id} {sha}"
+    if action == "apply-bundle":
+        return f"Apply bundle {task_id} {sha}"
+    raise ValueError(f"Unsupported action: {action}")
+
+
+def sign_proof(
+    *,
+    action: str,
+    task_id: str,
+    sha: str,
+    source: str,
+    words: str,
+    priv_path: pathlib.Path = PRIVATE_KEY_PATH,
+    ttl_sec: int = MAX_PROOF_TTL_SEC,
+) -> dict:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    now_dt = dt.datetime.now(PERTH_TZ)
+    issued_at = now_dt.timestamp()
+    priv = serialization.load_pem_private_key(priv_path.read_bytes(), password=None)
+    if not isinstance(priv, Ed25519PrivateKey):
+        raise ValueError("approver key must be Ed25519")
+    payload = {
+        "v": 1,
+        "action": action,
+        "task_id": task_id,
+        "sha": sha,
+        "issued_at": round(issued_at, 3),
+        "expires_at": round(issued_at + ttl_sec, 3),
+        "nonce": uuid.uuid4().hex,
+        "source": source.strip(),
+        "operator_words": words.strip(),
+        "chat_time_awst": now_dt.strftime("%Y-%m-%d %H:%M AWST"),
+    }
+    sig = priv.sign(canonical_payload_bytes(payload))
+    return {
+        "payload": payload,
+        "sig": base64.b64encode(sig).decode("ascii"),
+    }
+
+
+def verify_proof_local(proof_obj: dict, pub_pem_bytes: bytes) -> bool:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    pub = serialization.load_pem_public_key(pub_pem_bytes)
+    if not isinstance(pub, Ed25519PublicKey):
+        return False
+    sig = base64.b64decode(proof_obj["sig"])
+    pub.verify(sig, canonical_payload_bytes(proof_obj["payload"]))
+    return True
+
+
+_REMOTE_PENDING_PY = r"""
+import json, pathlib, sqlite3, subprocess, sys, urllib.request, urllib.error
+
+API_BASE = "http://127.0.0.1:8642"
+KEY_FILE = pathlib.Path("/opt/data/secrets/api-server.key")
+
+def http_get(path, key):
+    req = urllib.request.Request(f"{API_BASE}{path}", headers={"Authorization": f"Bearer {key}"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, json.loads(r.read().decode("utf-8", "ignore"))
+    except urllib.error.HTTPError as exc:
+        return exc.code, {"raw": exc.read().decode("utf-8", "ignore")[:300]}
+    except Exception as exc:
+        return 0, {"error": str(exc)}
+
+api_runs = []
+key = KEY_FILE.read_text("utf-8").strip() if KEY_FILE.is_file() else ""
+c = sqlite3.connect("file:/opt/data/state.db?mode=ro", uri=True)
+c.row_factory = sqlite3.Row
+rows = c.execute(
+    "SELECT request_id, target_session_id, generation FROM session_admissions "
+    "WHERE principal_id='api' AND status='started' ORDER BY rowid DESC LIMIT 20"
+).fetchall()
+for r in rows:
+    rid = r["request_id"]
+    if key:
+        code, body = http_get(f"/v1/runs/{rid}", key)
+        if code == 200 and isinstance(body, dict):
+            api_runs.append({
+                "run_id": rid,
+                "session_id": body.get("session_id") or r["target_session_id"],
+                "status": body.get("status"),
+                "execution_generation": body.get("execution_generation") or r["generation"],
+                "pending_controls": body.get("pending_controls") or [],
+            })
+            continue
+    api_runs.append({
+        "run_id": rid,
+        "session_id": r["target_session_id"],
+        "status": "started",
+        "execution_generation": r["generation"],
+        "pending_controls": [],
+    })
+
+preflight_open = []
+p = subprocess.run(
+    ["/opt/hermes/.venv/bin/python", "-B", "/opt/data/scripts/preflight_rollback.py", "status"],
+    capture_output=True, text=True, timeout=10,
+)
+if p.returncode == 0 and p.stdout.strip():
+    try:
+        tx = json.loads(p.stdout.strip().splitlines()[-1])
+        if tx.get("status") not in (None, "no-transaction", "confirmed", "committed", "restored", "reverted", "auto-reverted", "resolved", "resolved-scoped"):
+            preflight_open.append(tx)
+    except Exception:
+        pass
+rb_dir = pathlib.Path("/opt/data/state/preflight-safety/rollback")
+if rb_dir.is_dir():
+    for rf in sorted(rb_dir.glob("*.receipt.json")):
+        try:
+            d = json.loads(rf.read_text("utf-8"))
+            if d.get("status") not in ("confirmed", "committed", "restored", "reverted", "auto-reverted", "resolved", "resolved-scoped"):
+                if not any(x.get("task_id") == d.get("task_id") for x in preflight_open):
+                    preflight_open.append(d)
+        except Exception:
+            pass
+
+def read_pending_dir(sub):
+    d = pathlib.Path("/opt/data/pending") / sub
+    out = []
+    if not d.is_dir():
+        return out
+    for f in sorted(d.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+        try:
+            rec = json.loads(f.read_text("utf-8"))
+            out.append({
+                "id": rec.get("id") or f.stem,
+                "action": rec.get("action", ""),
+                "origin": rec.get("origin", "foreground"),
+                "summary": (rec.get("summary") or "")[:200],
+                "created_at": rec.get("created_at"),
+            })
+        except Exception:
+            pass
+    return out
+
+skills = read_pending_dir("skills")
+memory = read_pending_dir("memory")
+print(json.dumps({
+    "ok": True,
+    "api_runs": api_runs,
+    "api_waiting_count": sum(1 for x in api_runs if x.get("status") == "waiting_for_approval" or x.get("pending_controls")),
+    "preflight_open": preflight_open,
+    "pending_skills_count": len(skills),
+    "pending_skills": skills[:20],
+    "pending_memory_count": len(memory),
+    "pending_memory": memory[:20],
+}))
+"""
+
+_REMOTE_RUN_CONTROL_PY = r"""
+import json, pathlib, sys, time, urllib.error, urllib.parse, urllib.request
+
+API_BASE = "http://127.0.0.1:8642"
+KEY = pathlib.Path("/opt/data/secrets/api-server.key").read_text("utf-8").strip()
+HDRS = {"Authorization": f"Bearer {KEY}"}
+req_data = json.loads(sys.stdin.read())
+run_id = req_data["run_id"]
+kind = req_data["kind"]  # approval | clarify
+
+def http_json(method, path, body=None, timeout=15):
+    hdrs = dict(HDRS)
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        hdrs["Content-Type"] = "application/json"
+    req = urllib.request.Request(f"{API_BASE}{path}", data=data, headers=hdrs, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", "ignore")
+            return resp.status, (json.loads(raw) if raw else {})
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", "ignore")
+        try:
+            err = json.loads(raw)
+        except Exception:
+            err = {"raw": raw[:400]}
+        return exc.code, err
+
+sc, status_body = http_json("GET", f"/v1/runs/{urllib.parse.quote(run_id, safe='')}")
+if sc != 200 or not isinstance(status_body, dict):
+    print(json.dumps({"ok": False, "http": sc, "run_id": run_id, "error": status_body}))
+    sys.exit(1)
+
+request_id = req_data.get("request_id") or ""
+generation = req_data.get("generation")
+if generation is None:
+    generation = status_body.get("execution_generation")
+pending = [p for p in (status_body.get("pending_controls") or []) if p.get("kind") == kind]
+if not request_id:
+    if len(pending) == 1:
+        request_id = str(pending[0].get("prompt_id") or "")
+    elif len(pending) == 0:
+        print(json.dumps({"ok": False, "http": 409, "run_id": run_id, "status": status_body.get("status"), "error": f"no_pending_{kind}_prompt"}))
+        sys.exit(1)
+    else:
+        print(json.dumps({"ok": False, "http": 409, "run_id": run_id, "pending_controls": pending, "error": f"ambiguous_pending_{kind}_prompts_specify_request_id"}))
+        sys.exit(1)
+
+if kind == "approval":
+    post_body = {"request_id": request_id, "execution_generation": generation, "choice": req_data["choice"]}
+    endpoint = f"/v1/runs/{urllib.parse.quote(run_id, safe='')}/approval"
+else:
+    post_body = {"request_id": request_id, "execution_generation": generation, "answer": req_data["answer"]}
+    endpoint = f"/v1/runs/{urllib.parse.quote(run_id, safe='')}/clarify"
+
+pc, pb = http_json("POST", endpoint, body=post_body)
+if pc not in (200, 201):
+    print(json.dumps({"ok": False, "http": pc, "run_id": run_id, "error": pb}))
+    sys.exit(1)
+
+if not req_data.get("wait"):
+    print(json.dumps({"ok": True, "run_id": run_id, "kind": kind, "response": pb}))
+    sys.exit(0)
+
+deadline = time.monotonic() + float(req_data.get("timeout_sec", 180))
+terminal = {"completed", "succeeded", "done", "failed", "cancelled", "canceled", "error", "stopped", "timed_out"}
+latest = status_body
+cur_status = "running"
+while cur_status not in terminal and time.monotonic() < deadline:
+    time.sleep(1.0)
+    gc, gb = http_json("GET", f"/v1/runs/{urllib.parse.quote(run_id, safe='')}")
+    if gc == 200 and isinstance(gb, dict):
+        latest = gb
+        cur_status = gb.get("status") or cur_status
+        if cur_status == "waiting_for_approval" or gb.get("pending_controls"):
+            print(json.dumps({
+                "ok": True,
+                "needs_approval": True,
+                "run_id": run_id,
+                "session_id": gb.get("session_id"),
+                "status": "waiting_for_approval",
+                "execution_generation": gb.get("execution_generation"),
+                "pending_controls": gb.get("pending_controls") or [],
+            }))
+            sys.exit(0)
+
+ok = cur_status in {"completed", "succeeded", "done"}
+print(json.dumps({
+    "ok": ok,
+    "run_id": run_id,
+    "session_id": latest.get("session_id"),
+    "status": cur_status,
+    "reply": latest.get("output") or "",
+    "error": None if ok else latest.get("error"),
+}))
+sys.exit(0 if ok else 1)
+"""
+
+_REMOTE_WRITE_APPROVAL_PY = r"""
+import json, os, sys
+os.environ["HERMES_HOME"] = "/opt/data"
+sys.path.insert(0, "/opt/hermes")
+from hermes_cli.write_approval_commands import handle_pending_subcommand
+from tools import write_approval as wa
+
+req = json.loads(sys.stdin.read())
+sub = req["subsystem"]
+act = req["action"]
+target = req.get("target") or ""
+args = ["pending"] if act == "list" else [act, target]
+store = None
+if sub == "memory" and act == "approve":
+    from tools.memory_tool import load_on_disk_store
+    store = load_on_disk_store()
+out = handle_pending_subcommand(sub, args, memory_store=store)
+print(json.dumps({"ok": True, "subsystem": sub, "action": act, "target": target, "output": out or ""}))
+"""
+
+
+def parse_last_json(text: str) -> dict | None:
+    for line in reversed((text or "").splitlines()):
+        s = line.strip()
+        if s.startswith("{") and s.endswith("}"):
+            try:
+                return json.loads(s)
+            except Exception:
+                continue
+    return None
+
+
+def run_self_test() -> int:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+    import tempfile
+
+    # 1. Sign & verify with temporary keypair (never touches D:\secrets)
+    with tempfile.TemporaryDirectory() as td:
+        td_p = pathlib.Path(td)
+        priv = Ed25519PrivateKey.generate()
+        priv_path = td_p / "test.ed25519"
+        priv_path.write_bytes(priv.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ))
+        pub_bytes = priv.public_key().public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        proof = sign_proof(
+            action="confirm",
+            task_id="PLAN-TEST-1",
+            sha="",
+            source="selftest",
+            words="Confirm PLAN-TEST-1",
+            priv_path=priv_path,
+        )
+        assert verify_proof_local(proof, pub_bytes)
+
+        # 2. Tamper check must fail
+        tampered = json.loads(json.dumps(proof))
+        tampered["payload"]["task_id"] = "PLAN-OTHER"
+        tamper_failed = False
+        try:
+            verify_proof_local(tampered, pub_bytes)
+        except Exception:
+            tamper_failed = True
+        assert tamper_failed
+
+    # 3. Incoming SSH check must block when SSH_CONNECTION is set
+    ok_ssh, reason = check_not_incoming_ssh({"SSH_CONNECTION": "100.1.2.3 12345 100.4.5.6 22"})
+    assert not ok_ssh and reason == "env:SSH_CONNECTION"
+
+    # 4. Real keypair existence & public key match check (without printing key)
+    real_ok = PRIVATE_KEY_PATH.is_file() and PUBLIC_KEY_PATH.is_file()
+    if real_ok:
+        probe = sign_proof(
+            action="confirm",
+            task_id="PLAN-SELFTEST-0",
+            sha="",
+            source="selftest",
+            words="Confirm PLAN-SELFTEST-0",
+        )
+        assert verify_proof_local(probe, PUBLIC_KEY_PATH.read_bytes())
+
+    # 5. Canonical wording helper check
+    assert canonical_operator_words("confirm", "PLAN-X", "") == "Confirm PLAN-X"
+    assert canonical_operator_words("apply-guard", "PLAN-X", "abcdef123456") == "Apply guard PLAN-X abcdef123456"
+    assert canonical_operator_words("resolve", "PLAN-X", "a" * 64) == "Resolve PLAN-X " + ("a" * 64)
+
+    print(json.dumps({
+        "ok": True,
+        "self_test": "passed",
+        "real_keypair_ready": real_ok,
+        "public_key_path": str(PUBLIC_KEY_PATH),
+    }))
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Cross-agent approval client for Hermes Cloud")
+    ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("--approve-run", default="")
+    ap.add_argument("--choice", choices=["once", "session", "always", "deny"], default="")
+    ap.add_argument("--clarify-run", default="")
+    ap.add_argument("--answer", default="")
+    ap.add_argument("--request-id", default="")
+    ap.add_argument("--generation", type=int, default=None)
+    ap.add_argument("--wait", action="store_true")
+    ap.add_argument("--timeout", type=int, default=180)
+
+    ap.add_argument("--skills", default="")
+    ap.add_argument("--memory", default="")
+    ap.add_argument("--action", choices=["list", "approve", "reject", "diff"], default="approve")
+
+    ap.add_argument("--deploy-task", default="")
+    ap.add_argument("--rule", action="store_true")
+    ap.add_argument("--confirm-deploy", default="")
+    ap.add_argument("--candidate", default="")
+    ap.add_argument("--candidate-sha", default="")
+    ap.add_argument("--challenge", default="")
+    ap.add_argument("--confirm-task", default="")
+    ap.add_argument("--apply-guard", default="")
+    ap.add_argument("--bundle-sha", default="")
+    ap.add_argument("--resolve-task", default="")
+    ap.add_argument("--live-sha", default="")
+    ap.add_argument("--resolve-scoped", default="")
+    ap.add_argument("--review-sha", default="")
+    ap.add_argument("--apply-bundle", default="")
+    ap.add_argument("--manifest", default="")
+    ap.add_argument("--expect-sha", default="")
+
+    ap.add_argument("--from", dest="sender", default="")
+    ap.add_argument("--words", default="")
+    ap.add_argument("--token-only", action="store_true")
+    args = ap.parse_args()
+    if args.rule and not (args.deploy_task or args.confirm_deploy):
+        ap.error('--rule requires --deploy-task or --confirm-deploy')
+
+    if args.self_test:
+        return run_self_test()
+
+    if args.list:
+        rc, out, err = ssh_python(_REMOTE_PENDING_PY)
+        parsed = parse_last_json(out)
+        if parsed is None:
+            print(json.dumps({"ok": False, "error": (err or out or f"ssh exit {rc}")[:400]}))
+            return 1
+        print(json.dumps(sanitize_value(parsed)))
+        return 0 if rc == 0 else 1
+
+    if args.approve_run:
+        if not args.choice:
+            print(json.dumps({"ok": False, "error": "--choice is required with --approve-run"}))
+            return 2
+        payload = {
+            "run_id": args.approve_run.strip(),
+            "kind": "approval",
+            "choice": args.choice,
+            "request_id": args.request_id.strip(),
+            "generation": args.generation,
+            "wait": bool(args.wait),
+            "timeout_sec": max(5, args.timeout),
+        }
+        ssh_timeout = max(30, args.timeout + 20) if args.wait else 30
+        rc, out, err = ssh_python(
+            _REMOTE_RUN_CONTROL_PY,
+            stdin_text=json.dumps(payload),
+            timeout=ssh_timeout,
+        )
+        parsed = parse_last_json(out)
+        append_audit({"action": "approve_run", "run_id": args.approve_run, "choice": args.choice, "source": args.sender, "ok": bool(parsed and parsed.get("ok"))})
+        if parsed is None:
+            print(json.dumps({"ok": False, "error": (err or out or f"ssh exit {rc}")[:400]}))
+            return 1
+        print(json.dumps(sanitize_value(parsed)))
+        return 0 if rc == 0 and parsed.get("ok") else 1
+
+    if args.clarify_run:
+        if not args.answer.strip():
+            print(json.dumps({"ok": False, "error": "--answer is required with --clarify-run"}))
+            return 2
+        payload = {
+            "run_id": args.clarify_run.strip(),
+            "kind": "clarify",
+            "answer": args.answer,
+            "request_id": args.request_id.strip(),
+            "generation": args.generation,
+            "wait": bool(args.wait),
+            "timeout_sec": max(5, args.timeout),
+        }
+        ssh_timeout = max(30, args.timeout + 20) if args.wait else 30
+        rc, out, err = ssh_python(
+            _REMOTE_RUN_CONTROL_PY,
+            stdin_text=json.dumps(payload),
+            timeout=ssh_timeout,
+        )
+        parsed = parse_last_json(out)
+        append_audit({"action": "clarify_run", "run_id": args.clarify_run, "source": args.sender, "ok": bool(parsed and parsed.get("ok"))})
+        if parsed is None:
+            print(json.dumps({"ok": False, "error": (err or out or f"ssh exit {rc}")[:400]}))
+            return 1
+        print(json.dumps(sanitize_value(parsed)))
+        return 0 if rc == 0 and parsed.get("ok") else 1
+
+    if args.skills or args.memory:
+        sub = "skills" if args.skills else "memory"
+        target = (args.skills or args.memory).strip()
+        act = "list" if target.lower() == "list" else args.action
+        rc, out, err = ssh_python(
+            _REMOTE_WRITE_APPROVAL_PY,
+            stdin_text=json.dumps({"subsystem": sub, "action": act, "target": target}),
+        )
+        parsed = parse_last_json(out)
+        append_audit({"action": f"{sub}_{act}", "target": target, "source": args.sender, "ok": bool(parsed and parsed.get("ok"))})
+        if parsed is None:
+            print(json.dumps({"ok": False, "error": (err or out or f"ssh exit {rc}")[:400]}))
+            return 1
+        print(json.dumps(sanitize_value(parsed)))
+        return 0 if rc == 0 else 1
+
+    # Signed operator proof modes (preflight_rollback.py)
+    signed_action = None
+    task_id = ""
+    sha = ""
+    remote_args: list[str] = []
+
+    reviewed_action = args.deploy_task or args.confirm_deploy
+    if reviewed_action:
+        if args.deploy_task and args.confirm_deploy or args.token_only:
+            print(json.dumps({"ok": False, "error": "Choose one reviewed operation without --token-only"}))
+            return 2
+        signed_action = "approve-deploy" if args.deploy_task else "confirm-deploy"
+        task_id = reviewed_action.strip()
+        sha = args.expect_sha.strip()
+        candidate_sha = args.candidate_sha.strip()
+        verb = "Approve live deploy" if args.deploy_task else "Confirm live deploy"
+        if (not re.fullmatch(r"PLAN-[A-Za-z0-9][A-Za-z0-9._-]{0,119}", task_id)
+                or not re.fullmatch(r"[0-9a-f]{64}", sha)
+                or not re.fullmatch(r"[0-9a-f]{64}", candidate_sha)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{3,40}", args.sender.strip())
+                or args.words.strip() != f"{verb} {task_id} {candidate_sha} {sha}"):
+            print(json.dumps({"ok": False, "error": "Expected exact owner wording, reviewed task, manifest and candidate digests"}))
+            return 2
+        reviewed_target = 'rule' if args.rule else 'script'
+        if args.deploy_task:
+            if not args.manifest.strip() or not args.candidate.strip():
+                print(json.dumps({"ok": False, "error": "--manifest and --candidate are required"}))
+                return 2
+            remote_args = [f"deploy-reviewed-{reviewed_target}", task_id, args.manifest.strip(), args.candidate.strip()]
+        else:
+            challenge = args.challenge.strip()
+            if not re.fullmatch(r"[0-9a-f]{32}", challenge):
+                print(json.dumps({"ok": False, "error": "Fresh post-deployment --challenge is required"}))
+                return 2
+            remote_args = [f"confirm-reviewed-{reviewed_target}", task_id]
+        remote_args += ["--expect-sha", sha, "--candidate-sha", candidate_sha]
+        if args.confirm_deploy:
+            sha = hashlib.sha256(f"confirm-deploy:{sha}:{challenge}".encode()).hexdigest()
+    elif args.confirm_task:
+        signed_action = "confirm"
+        task_id = args.confirm_task.strip()
+        remote_args = ["confirm", task_id]
+    elif args.apply_guard:
+        if not re.fullmatch(r"[0-9a-f]{12}|[0-9a-f]{64}", args.bundle_sha.strip()):
+            print(json.dumps({"ok": False, "error": "--bundle-sha (12 or 64 lowercase hex) is required with --apply-guard"}))
+            return 2
+        signed_action = "apply-guard"
+        task_id = args.apply_guard.strip()
+        sha = args.bundle_sha.strip()[:12]
+    elif args.resolve_task:
+        if not re.fullmatch(r"[0-9a-f]{64}", args.live_sha.strip()):
+            print(json.dumps({"ok": False, "error": "--live-sha (64 lowercase hex) is required with --resolve-task"}))
+            return 2
+        signed_action = "resolve"
+        task_id = args.resolve_task.strip()
+        sha = args.live_sha.strip()
+        remote_args = ["resolve", task_id, "--expect-live", sha]
+    elif args.resolve_scoped:
+        if not re.fullmatch(r"[0-9a-f]{64}", args.review_sha.strip()):
+            print(json.dumps({"ok": False, "error": "--review-sha (64 lowercase hex) is required with --resolve-scoped"}))
+            return 2
+        signed_action = "resolve-scoped-conflict"
+        task_id = args.resolve_scoped.strip()
+        sha = args.review_sha.strip()
+        remote_args = ["resolve-scoped-conflict", task_id, "--review-sha", sha]
+    elif args.apply_bundle:
+        if not args.manifest.strip() or not re.fullmatch(r"[0-9a-f]{64}", args.expect_sha.strip()):
+            print(json.dumps({"ok": False, "error": "--manifest and --expect-sha (64 hex) are required with --apply-bundle"}))
+            return 2
+        signed_action = "apply-bundle"
+        task_id = args.apply_bundle.strip()
+        sha = args.expect_sha.strip()
+        remote_args = ["apply-bundle", task_id, args.manifest.strip(), "--expect-sha", sha]
+    else:
+        print(json.dumps({"ok": False, "error": "No action specified; use --list, --approve-run, --skills, --confirm-task, --deploy-task, etc."}))
+        return 2
+
+    ok_ssh, ssh_reason = check_not_incoming_ssh()
+    if not ok_ssh:
+        append_audit({"action": signed_action, "task_id": task_id, "blocked": True, "reason": ssh_reason})
+        print(json.dumps({"ok": False, "blocked": True, "error": "refused_incoming_ssh_session", "reason": ssh_reason}))
+        return 2
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]{3,40}", args.sender.strip()):
+        print(json.dumps({"ok": False, "error": "--from <agent-or-cli> (3-40 chars of [A-Za-z0-9_-]) is required for signed approvals"}))
+        return 2
+    if not args.words.strip():
+        print(json.dumps({"ok": False, "error": "--words \"<Josh's exact approval wording>\" is required for signed approvals"}))
+        return 2
+    if not reviewed_action:
+        expected_words = canonical_operator_words(signed_action, task_id, sha)
+        if args.words.strip() != expected_words:
+            print(json.dumps({
+                "ok": False,
+                "error": f"--words must match exact authorizing phrase: {expected_words!r}",
+                "expected_words": expected_words,
+            }))
+            return 2
+    hit = check_sensitive(args.words)
+    if hit:
+        print(json.dumps({"ok": False, "blocked": True, "error": f"Blocked sensitive marker in --words: {hit}"}))
+        return 2
+    if not PRIVATE_KEY_PATH.is_file():
+        print(json.dumps({"ok": False, "error": f"Approver private key not found at {PRIVATE_KEY_PATH}"}))
+        return 1
+
+    proof = sign_proof(
+        action=signed_action,
+        task_id=task_id,
+        sha=sha,
+        source=args.sender.strip(),
+        words=args.words.strip(),
+        priv_path=PRIVATE_KEY_PATH,
+        **({"ttl_sec": 600} if reviewed_action else {}),
+    )
+
+    if args.token_only or signed_action == "apply-guard":
+        append_audit({"action": signed_action, "task_id": task_id, "sha": sha, "source": args.sender, "words": args.words[:160], "mode": "token_only", "ok": True})
+        print(json.dumps({"ok": True, "action": signed_action, "task_id": task_id, "sha": sha, "operator_proof": proof}))
+        return 0
+
+    cmd_parts = ["/opt/hermes/.venv/bin/python", "-B", "/opt/data/scripts/preflight_rollback.py", *remote_args]
+    if not reviewed_action:
+        cmd_parts.extend(["--operator-proof", "-"])
+    remote_cmd = " ".join(shlex.quote(p) for p in cmd_parts)
+    try:
+        rc, out, err = ssh_run(remote_cmd, stdin_text=json.dumps(proof), timeout=120 if reviewed_action else 30)
+    except subprocess.TimeoutExpired:
+        append_audit({"action": signed_action, "task_id": task_id, "status": "unknown"})
+        print(json.dumps({"ok": False, "action": signed_action, "task_id": task_id,
+                          "error": "SSH timed out. Reconcile the task receipt before retrying."}))
+        return 1
+    parsed = parse_last_json(out) or parse_last_json(err)
+    ok = rc == 0
+    append_audit({"action": signed_action, "task_id": task_id, "sha": sha, "source": args.sender, "words": args.words[:160], "ok": ok})
+    if parsed is not None:
+        print(json.dumps({"ok": ok, "action": signed_action, "task_id": task_id, "result": sanitize_value(parsed)}))
+    else:
+        print(json.dumps({"ok": ok, "action": signed_action, "task_id": task_id, "stdout": sanitize_value(out[:400]), "stderr": sanitize_value(err[:400])}))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
