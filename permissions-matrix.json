@@ -276,7 +276,7 @@
         "dot"
       ],
       "enforced_by": [
-        "pc-monitor (pc-monitor/, PC_Monitor logon task, 127.0.0.1:8750)",
+        "pc-monitor (pc-monitor/, PC_Monitor logon task, 127.0.0.1:8752)",
         "pc-monitor/programs.json allow-list",
         "patient-filter.mjs (store/send tier)",
         "hardstops.mjs (ESTOP)",
@@ -302,7 +302,7 @@
         "openclaw-cloud"
       ],
       "enforced_by": [
-        "pc-monitor (pc-monitor/, PC_Monitor logon task, 127.0.0.1:8750)",
+        "pc-monitor (pc-monitor/, PC_Monitor logon task, 127.0.0.1:8752)",
         "pc-monitor/approve.mjs (local relay by Claude or Codex only)",
         "pc-monitor/protected.json",
         "hardstops.mjs (ESTOP)",

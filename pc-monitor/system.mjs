@@ -89,7 +89,10 @@ export function windowsSystem({ env = process.env } = {}) {
     },
     launch: exe => new Promise((resolve, reject) => {
       if (!SAFE_EXE_RE.test(exe)) return reject(new Error('program entry is not a plain exe name'));
-      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Start-Process -FilePath '${exe}'`], { timeout: 20_000, windowsHide: true }, err => (err ? reject(new Error('could not open the program')) : resolve()));
+      // Started from the Windows folder, which only admins can write to, so a look-alike exe dropped in pc-monitor's
+      // own folder (writable by any program running as Josh) is never picked up by the bare-name search.
+      const winDir = process.env.SystemRoot || 'C:\\Windows';
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Start-Process -FilePath '${exe}' -WorkingDirectory $env:SystemRoot`], { timeout: 20_000, windowsHide: true, cwd: winDir }, err => (err ? reject(new Error('could not open the program')) : resolve()));
     }),
     // Posts WM_CLOSE to every visible top-level window of that one process (modern apps such as Windows 11 Notepad
     // report no MainWindowHandle, so CloseMainWindow alone does nothing). Window titles are never read.

@@ -42,7 +42,7 @@ $action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument "//B //Nologo
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
-Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description 'pc-monitor MCP server (127.0.0.1:8750). See ai-rules docs/pc-monitor-connector-spec.md.' -Force | Out-Null
+Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description 'pc-monitor MCP server (127.0.0.1:8752). See ai-rules docs/pc-monitor-connector-spec.md.' -Force | Out-Null
 
 if (-not $NoStart) {
   Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
@@ -51,8 +51,8 @@ if (-not $NoStart) {
   foreach ($i in 1..20) { if ((Get-ScheduledTask -TaskName $TaskName).State -ne 'Running') { break }; Start-Sleep -Milliseconds 500 }
   Start-ScheduledTask -TaskName $TaskName
   $ok = $false
-  foreach ($i in 1..20) { Start-Sleep -Milliseconds 500; try { if ((Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8750/health' -TimeoutSec 2).StatusCode -eq 200) { $ok = $true; break } } catch {} }
-  Write-Output ("Task $TaskName registered; server " + ($(if ($ok) { 'answering on 127.0.0.1:8750' } else { 'NOT answering yet' })))
+  foreach ($i in 1..20) { Start-Sleep -Milliseconds 500; try { if ((Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8752/health' -TimeoutSec 2).StatusCode -eq 200) { $ok = $true; break } } catch {} }
+  Write-Output ("Task $TaskName registered; server " + ($(if ($ok) { 'answering on 127.0.0.1:8752' } else { 'NOT answering yet' })))
 } else {
   Write-Output "Task $TaskName registered (not started)."
 }

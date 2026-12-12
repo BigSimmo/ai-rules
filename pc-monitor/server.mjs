@@ -2,16 +2,19 @@
 /**
  * pc-monitor MCP server. Spec: docs/pc-monitor-connector-spec.md.
  *
- *   node server.mjs            HTTP on 127.0.0.1:8750/mcp (PC_MONITOR_PORT), bearer token required
+ *   node server.mjs            HTTP on 127.0.0.1:8752/mcp (PC_MONITOR_PORT), bearer token required
  *   node server.mjs --stdio    stdio, for a client that starts its own copy (no token: the client is this user)
  *
  * The HTTP token is made on first start, kept only as a DPAPI file (token.dpapi in the state folder) and in this
  * process's memory. It is never printed or logged. Local agents reach the server through the Codex hub
  * (http://127.0.0.1:8746/pc-monitor), which reads the token itself, so no agent config holds it.
  *
- * Callers: the hub and the gateway may send X-PC-Monitor-Caller (who asked) and X-PC-Monitor-Scope ('read-open' for
- * Dot: readings and open only). Without a scope header the caller gets every tool; close and restart still wait for
- * Josh's answer on a card.
+ * Callers: the hub and the gateway may send X-PC-Monitor-Caller (who asked) and X-PC-Monitor-Scope. Over HTTP the
+ * default is readings and open only (Dot's scope); a caller gets close and restart only when the hub or gateway sends
+ * X-PC-Monitor-Scope: full, so a route that forgets the header can never close anything. Close and restart still wait
+ * for Josh's answer on a card. A stdio copy is started by Josh's own client and gets every tool.
+ *
+ * Port 8752: 8750 is Dot's PC door (dot-pc-door, merged first), so pc-monitor must not use it.
  */
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
@@ -24,7 +27,7 @@ import { redactPatientData } from '../patient-filter.mjs';
 import { ensureDirs, paths } from './approvals.mjs';
 import { createMonitor } from './core.mjs';
 
-export const DEFAULT_PORT = 8750;
+export const DEFAULT_PORT = 8752;
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const SERVER_INFO = { name: 'pc-monitor', version: '1.0.0' };
 const MASK = '[patient details removed]';
@@ -141,7 +144,7 @@ export function createHttpServer(monitor, { token }) {
     if (!ctx) { sid = randomBytes(16).toString('hex'); ctx = {}; sessions.set(sid, ctx); if (sessions.size > 500) sessions.delete(sessions.keys().next().value); }
     const caller = String(req.headers['x-pc-monitor-caller'] || '');
     if (CALLER_RE.test(caller)) ctx.caller = caller;
-    ctx.scope = req.headers['x-pc-monitor-scope'] === 'read-open' ? 'read-open' : undefined;
+    ctx.scope = req.headers['x-pc-monitor-scope'] === 'full' ? 'full' : 'read-open';
     const msgs = Array.isArray(body) ? body : [body];
     const out = [];
     for (const m of msgs) { const r = await handleRpc(monitor, m, ctx); if (r) out.push(r); }
@@ -158,7 +161,7 @@ async function main() {
   if (process.argv.includes('--stdio')) {
     // A stdio copy makes cards but never carries them out: the one HTTP server (logon task) is the only executor,
     // so two copies can never act on the same answer.
-    const ctx = { caller: 'stdio' };
+    const ctx = { caller: 'stdio', scope: 'full' };
     const rl = readline.createInterface({ input: process.stdin });
     rl.on('line', async line => {
       if (!line.trim()) return;

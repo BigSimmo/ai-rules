@@ -413,11 +413,16 @@ test('HTTP: token required, loopback Host only, no browser Origin', async () => 
     assert.equal((await post({})).status, 401);
     assert.equal((await post({ Authorization: 'Bearer wrong' })).status, 401);
     assert.equal((await post({ Authorization: `Bearer ${token}`, Origin: 'https://evil.example' })).status, 403);
-    const ok = await post({ Authorization: `Bearer ${token}` });
-    assert.equal(ok.status, 200);
-    assert.ok((await ok.json()).result.tools.length >= 8);
+    const full = await post({ Authorization: `Bearer ${token}`, 'X-PC-Monitor-Scope': 'full' });
+    assert.equal(full.status, 200);
+    assert.ok((await full.json()).result.tools.length >= 8);
     const dot = await post({ Authorization: `Bearer ${token}`, 'X-PC-Monitor-Scope': 'read-open' });
     assert.ok(!(await dot.json()).result.tools.some(t => t.name === 'pc_close_program'));
+    const noHeader = await post({ Authorization: `Bearer ${token}` });
+    assert.equal(noHeader.status, 200);
+    assert.ok(!(await noHeader.json()).result.tools.some(t => t.name === 'pc_close_program' || t.name === 'pc_restart_connector'), 'no scope header means readings and open only');
+    const odd = await post({ Authorization: `Bearer ${token}`, 'X-PC-Monitor-Scope': 'FULL please' });
+    assert.ok(!(await odd.json()).result.tools.some(t => t.name === 'pc_close_program'), 'only the exact word full widens it');
     assert.equal((await fetch(`http://127.0.0.1:${port}/health`)).status, 200);
   } finally {
     server.close();
@@ -586,4 +591,15 @@ test('phone code: editing the used-code file or swapping the key file does not r
   writeFileSync(secretPath(env), 'swapped');
   assert.equal(pc.verify(totp(key, t + 30_000), t + 30_000), false, 'a swapped key is not picked up while running');
   assert.equal(pc.verify(totp(PHONE_SECRET, t + 30_000), t + 30_000), true);
+});
+
+test("pc-monitor's port is not Dot's PC door port", async () => {
+  const { DEFAULT_PORT } = await import('./server.mjs');
+  const here = path.dirname(new URL(import.meta.url).pathname);
+  const door = readFileSync(path.join(here, '..', 'dot-pc-door', 'server.py'), 'utf8');
+  const doorPort = Number(/^DEFAULT_PORT\s*=\s*(\d+)/m.exec(door)[1]);
+  assert.notEqual(DEFAULT_PORT, doorPort);
+  const connectors = JSON.parse(readFileSync(path.join(here, 'connectors.json'), 'utf8')).connectors;
+  assert.equal(connectors.find(c => c.name === 'pc-monitor').port, DEFAULT_PORT);
+  assert.ok(readFileSync(path.join(here, 'install.ps1'), 'utf8').includes(`127.0.0.1:${DEFAULT_PORT}/health`));
 });

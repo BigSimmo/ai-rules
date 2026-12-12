@@ -1,6 +1,6 @@
 # PC monitor connector: health readings and program control (spec, 12 Dec 2026)
 
-Status: built on this branch (`pc-monitor/`), tests passing (`node --test pc-monitor/test-pc-monitor.mjs`, 39 cases,
+Status: built on this branch (`pc-monitor/`), tests passing (`node --test pc-monitor/test-pc-monitor.mjs`, 40 cases,
 made-up data). Lane 2 (it adds permissions and an approval gate), so Josh merges this PR himself.
 
 Josh's ask (Claude chat, 12 Dec 2026): "Add PC monitor connector monitoring health and all useful
@@ -22,8 +22,8 @@ same way it does for the Outlook connector; `hardstops.mjs` for ESTOP and `patie
 
 ## What it is
 
-One local MCP server, `pc-monitor`, at `http://127.0.0.1:<free port>/mcp` (8750 suggested; confirm the
-port is free and not one of 8742 to 8748). It runs as Josh's own Windows user from a logon scheduled
+One local MCP server, `pc-monitor`, at `http://127.0.0.1:8752/mcp` (not 8750, which is Dot's PC door,
+`dot-pc-door`; not 8742 to 8749; a test checks the two never match). It runs as Josh's own Windows user from a logon scheduled
 task, so it can open programs on his desktop. Token: DPAPI file in `%USERPROFILE%\.pc-monitor` (app, cards, log and token live there, not under AppData,
 because packaged apps such as the Claude desktop app see a private copy of AppData), like the Outlook
 connector; never printed or logged. The server makes the token on first start and holds it only in memory;
@@ -96,9 +96,11 @@ never output.
   codes; that is an attack on Josh's account, not a misread card, and such a program could close programs without
   pc-monitor anyway. A connector
   restart still needs only his yes on a card.
-- Without an `X-PC-Monitor-Scope` header a caller gets every tool. Dot's read-and-open limit therefore depends on the
-  gateway always sending `read-open` for Dot. Check this in the gateway update, or make read-open the default and
-  have the Codex hub ask for full scope.
+- Settled (12 Dec 2026): over HTTP, readings and open only is now the default. A caller gets close and restart only
+  when the route sends `X-PC-Monitor-Scope: full`, so a route that forgets the header can never close anything.
+  At the PC update: the Codex hub's `/pc-monitor` route must point at port 8752 and send `X-PC-Monitor-Scope: full`
+  for local agents; the gateway sends `full` for Hermes Cloud and OpenClaw and nothing (or `read-open`) for Dot.
+  A stdio copy, started by Josh's own client, gets every tool.
 
 ## Off switch
 

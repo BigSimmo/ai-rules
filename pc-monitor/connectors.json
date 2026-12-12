@@ -6,7 +6,7 @@
     { "name": "clinical-rag-shared", "port": 8748, "restart": null },
     { "name": "zotero", "port": 8744, "restart": null },
     { "name": "codex-hub", "port": 8746, "health": "http://127.0.0.1:8746/health", "restart": "mcp-hub" },
-    { "name": "pc-monitor", "port": 8750, "health": "http://127.0.0.1:8750/health", "restart": null },
+    { "name": "pc-monitor", "port": 8752, "health": "http://127.0.0.1:8752/health", "restart": null },
     { "name": "hermes-gateway", "port": 8642, "restart": null },
     { "name": "openclaw-gateway", "port": 18889, "restart": null },
     { "name": "pc-bridge-receiver", "port": 8766, "restart": null },
