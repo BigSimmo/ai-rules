@@ -62,7 +62,7 @@ for (const [c, want] of cases) {
   check('kill still refused', gatewayDecision(sh('Stop-Process -Name hermes -Force')) ? 'stop' : 'pass', 'stop');
   check('taskkill still refused', gatewayDecision(sh('taskkill /IM hermes.exe /F')) ? 'stop' : 'pass', 'stop');
   // A single plain restart only: a chained or repeated restart still falls back to the refusal.
-  for (const chained of ['hermes gateway restart; hermes gateway restart', 'hermes gateway restart && hermes gateway restart', 'hermes gateway restart | cat', 'hermes gateway restart\nhermes gateway restart', 'hermes gateway restart; echo done', 'hermes gateway restart; hermes gateway stop']) {
+  for (const chained of ['hermes gateway restart; hermes gateway restart', 'hermes gateway restart && hermes gateway restart', 'hermes gateway restart | cat', 'hermes gateway restart\nhermes gateway restart', 'hermes gateway restart; echo done', 'hermes gateway restart; hermes gateway stop', 'hermes gateway restart `id`', 'hermes gateway restart $(id)', 'hermes gateway restart > C:/Users/joshs/ai-rules/core.md', 'hermes gateway restart < input.txt']) {
     check(`chained restart refused: ${chained.replace(/\n/g, '\\n')}`, gatewayDecision(sh(chained)) ? 'stop' : 'pass', 'stop');
   }
 }

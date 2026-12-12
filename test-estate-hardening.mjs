@@ -423,7 +423,8 @@ test('batch 2 MCP narrowing: non-deploying PR merge and own-agent Hermes sends',
   assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', 'execute_sql', { project_id: 'other', query: 'select 1' }), 'call_mcp_tool', { canAsk: false })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', 'execute_sql', { project_id: 'zakzoemeedfepxcstsou', query: 'select 1' }), 'call_mcp_tool', { canAsk: true })?.decision, 'deny');
   assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', 'apply_migration', { project_id: 'other', query: 'select 1' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
-  // Josh, 10 Dec 2026: no-cost gcloud changes allow; billable / billing / IAM / non-free API enables still ask.
+  // Josh, 13 Dec 2026 (batch A; replaces the 10 Dec no-cost-only policy): ordinary gcloud changes allow; billing, identity/account,
+  // IAM, secrets, keys, org/project-level and auth-widening changes still ask.
   const gc = (...args) => nonSupermemoryMcpDecision(mcp('gcloud-mcp', 'run_gcloud_command', { args }), 'call_mcp_tool', { canAsk: true })?.decision;
   assert.equal(gc('config', 'set', 'project', 'p1'), 'allow');
   assert.equal(gc('services', 'enable', 'serviceusage.googleapis.com'), 'allow');
@@ -435,7 +436,8 @@ test('batch 2 MCP narrowing: non-deploying PR merge and own-agent Hermes sends',
   }
   for (const bad of [['config', 'set', 'account', 'x'], ['billing', 'projects', 'link', 'p'], ['iam', 'service-accounts', 'add-labels', 'x'], ['iam', 'service-accounts', 'keys', 'create', 'k.json'], ['secrets', 'create', 's'], ['secrets', 'versions', 'access', 'latest'],
     ['kms', 'keys', 'list', '--keyring=k'], ['projects', 'delete', 'p'], ['organizations', 'list'], ['resource-manager', 'folders', 'create', '--display-name=f'], ['run', 'deploy', 's', '--allow-unauthenticated'], ['run', 'deploy', 's', '--set-secrets=A=b:1'],
-    ['projects', 'add-iam-policy-binding', 'p', '--member=u:a', '--role=roles/owner'], ['compute', 'ssh', 'vm']]) {
+    ['projects', 'add-iam-policy-binding', 'p', '--member=u:a', '--role=roles/owner'], ['compute', 'ssh', 'vm'],
+    ['compute', 'instances', 'create', 'vm', '--account=other-user'], ['run', 'services', 'update', 's', '--billing-project=p2']]) {
     assert.equal(gc(...bad), 'ask', bad.join(' '));
   }
   // The label verb must be the command verb, not a resource name; any blocked verb anywhere keeps the prompt.

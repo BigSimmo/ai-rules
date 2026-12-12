@@ -14,8 +14,8 @@ const PID_FILE = 'C:/Users/joshs/AppData/Local/hermes/gateway.pid';
 // inside 02:00-04:00 Australia/Perth, once per night). The agent should tell Josh in one line. Stops, kills, chained or repeated restarts stay refused.
 function plainRestartOnly(variants, pid) {
   const hit = variants.filter(v => refused(v, pid));
-  // The allowance covers exactly ONE restart invocation: no chaining / substitution / newline, and `gateway restart` appears once.
-  const single = v => !/[;&|\n\r`]|\$\(/.test(v.replace(/^\s*&\s+/, '')) && (v.match(/\bgateway\s+restart\b/gi) || []).length === 1;
+  // The allowance covers exactly ONE restart invocation: no chaining / substitution / redirection / newline, and `gateway restart` appears once.
+  const single = v => !/[;&|\n\r`<>]|\$\(/.test(v.replace(/^\s*&\s+/, '')) && (v.match(/\bgateway\s+restart\b/gi) || []).length === 1;
   return hit.length > 0 && hit.every(v => single(v) && !/\b(?:stop|kill|taskkill|terminate|disable|unregister|delete)\b|\/end\b|stop-process|spps/i.test(v));
 }
 const OVERRIDE = /^\s*(?:CLAUDE_ALLOW_GATEWAY_RESTART=1\s|\$env:CLAUDE_ALLOW_GATEWAY_RESTART\s*=\s*["']?1["']?\s*;)/;

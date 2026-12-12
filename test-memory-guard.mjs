@@ -38,6 +38,7 @@ const cases = [
   ['mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'GITHUB_DELETE_A_REPOSITORY' }] }, 'pass'],
   // Josh, 12 Dec 2026: narrowed server match and benign delete objects.
   ['mcp__memorystore-redis__delete_key', {}, 'pass'],
+  ['mcp__memory\u00e9leak__delete_note', {}, 'pass'],
   ['mcp__nomemoryleak__delete_all', {}, 'pass'],
   ['mcp__memory-bank__delete_note', {}, 'stop'],
   ['mcp__openmemory__forget', {}, 'stop'],

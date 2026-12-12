@@ -2068,7 +2068,7 @@ class _MemoryServerMatcher:
     @staticmethod
     def search(name):
         spaced = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', str(name or '')).lower()
-        return any(t in _MEMORY_SERVER_TOKENS for t in re.split(r'[^a-z0-9]+', spaced))
+        return any(t in _MEMORY_SERVER_TOKENS for t in re.split(r'[\s_.:/\\-]+', spaced))
 
 
 _MEMORY_SERVER_RE = _MemoryServerMatcher()
@@ -2422,7 +2422,7 @@ def _is_nocost_gcloud_change(inner_args: dict) -> bool:
 _GCLOUD_CHANGE_NEVER_POSITIONAL_RE = re.compile(
     r'^(?:iam|secrets?|secretmanager|kms|billing|organizations?|folders?|service-accounts?|org-policies|projects|resource-manager|access-context-manager|identity|auth|components|ssh|scp|docker|infra-manager|keys?|policy-troubleshoot)$|iam|polic(?:y|ies)|secret|-keys?$|service-account'
 )
-_GCLOUD_CHANGE_NEVER_FLAG_RE = re.compile(r'impersonate|credential|token|secret|iam|service-account|unauthenticated|member|role|polic(?:y|ies)|key')
+_GCLOUD_CHANGE_NEVER_FLAG_RE = re.compile(r'impersonate|account|billing|credential|token|secret|iam|service-account|unauthenticated|member|role|polic(?:y|ies)|key')
 
 
 def _is_gcloud_allowed_change(inner_args: dict) -> bool:

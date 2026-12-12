@@ -1597,7 +1597,7 @@ export function isNoCostGcloudChange(innerArgs) {
 // create / delete / move, organization and folder changes. Remote-shell and tooling commands (ssh, scp, docker, components, auth, infra-manager) and any
 // credential / impersonation / secret / IAM-style flag (--service-account, --set-secrets, --allow-unauthenticated ...) still ask. Mirror: _is_gcloud_allowed_change in supermemory_hook.py.
 const GCLOUD_CHANGE_NEVER_POSITIONAL_RE = /^(?:iam|secrets?|secretmanager|kms|billing|organizations?|folders?|service-accounts?|org-policies|projects|resource-manager|access-context-manager|identity|auth|components|ssh|scp|docker|infra-manager|keys?|policy-troubleshoot)$|iam|polic(?:y|ies)|secret|-keys?$|service-account/;
-const GCLOUD_CHANGE_NEVER_FLAG_RE = /impersonate|credential|token|secret|iam|service-account|unauthenticated|member|role|polic(?:y|ies)|key/;
+const GCLOUD_CHANGE_NEVER_FLAG_RE = /impersonate|account|billing|credential|token|secret|iam|service-account|unauthenticated|member|role|polic(?:y|ies)|key/;
 export function isGcloudAllowedChange(innerArgs) {
   let tokens = null;
   if (Array.isArray(innerArgs?.args) && innerArgs.args.length && innerArgs.args.every(a => typeof a === 'string')) tokens = innerArgs.args.map(a => a.trim()).filter(Boolean);

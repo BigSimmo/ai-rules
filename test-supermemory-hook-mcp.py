@@ -199,7 +199,7 @@ def main():
     # Josh, 13 Dec 2026 (batch A): a memory server needs a name token exactly equal to a memory product (mirror of memory-guard.mjs).
     for name in ("memory", "basic-memory", "basicmemory", "claudeMemory", "supermemory", "plugin_supermemory_supermemory", "mem0", "zep-cloud", "letta", "openmemory"):
         assert mod._MEMORY_SERVER_RE.search(name), f"memory server: {name}"
-    for name in ("memorystore-redis", "nomemoryleak", "zeplin", "supermemoryfoo", "lettabox", "notion", "github-mcp-server", ""):
+    for name in ("memorystore-redis", "nomemoryleak", "memory\u00e9leak", "zeplin", "supermemoryfoo", "lettabox", "notion", "github-mcp-server", ""):
         assert not mod._MEMORY_SERVER_RE.search(name), f"not a memory server: {name}"
 
     # A credential remains sensitive even when its value resembles prose.

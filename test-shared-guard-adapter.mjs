@@ -174,7 +174,7 @@ try {
     ['supermemory delete', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } }, 'shared-guard:memory:supermemory:delete_document', true],
     ['paperclip key change', { tool_name: 'mcp__paperclip__paperclipApiRequest', tool_input: { method: 'POST', path: '/api/keys' } }, 'shared-guard:mcp:paperclip:paperclipapirequest', true],
     // Josh, 10 Dec 2026: a production Railway redeploy is now refused outright while no signed prod window is open (see test-estate-hardening.mjs),
-    // so this approve-key case uses another vital MCP ask (GitHub delete_branch) instead.
+    // so this approve-key case uses another vital MCP ask (GitHub delete_repository) instead.
     // Josh, 13 Dec 2026 (batch A): delete_branch on a non-main branch is allowed now; delete_repository still asks.
     ['github delete_repository', { tool_name: 'mcp__github__delete_repository', tool_input: { owner: 'o', repo: 'r' } }, 'shared-guard:mcp:github:delete_repository', true],
     ['1password MCP', { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } }, 'shared-guard:browser-or-1password', true],

@@ -1095,7 +1095,7 @@ class HardstopsTests(unittest.TestCase):
             opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
             block_push = ['git push origin main', 'git push origin HEAD:main', 'git push origin HEAD:refs/heads/master', 'git push origin +main', 'git push origin main:main', 'git push -u origin "main"', 'git push --all', 'git push --mirror', 'git push --branches origin', 'git push origin refs/heads/*']
             allow_push = ['git push origin feature/main-menu', 'git push -u origin fix/master-data', 'git push origin HEAD:refs/heads/domain-main', 'git push origin claude/maintenance']
-            block_delete = ['rm -rf C:/Users/joshs/ai-rules', 'rm -rf C:\\Users\\joshs\\ai-rules\\', 'Remove-Item -Recurse "C:\\Users\\joshs\\ai-rules"', 'rm -rf C:/Users/joshs/ai-rules/*', 'rm -rf C:/Users/joshs/ai-rules/.git', 'rm C:/Users/joshs/Backups/x', 'rm D:/secrets/k']
+            block_delete = ['rm -rf C:/Users/joshs/ai-rules', 'rm -rf C:\\Users\\joshs\\ai-rules\\', 'Remove-Item -Recurse "C:\\Users\\joshs\\ai-rules"', 'rm -rf C:/Users/joshs/ai-rules/*', 'rm -rf C:/Users/joshs/ai-rules/.git', 'rm C:/Users/joshs/Backups/x', 'rm D:/secrets/k', 'rm -rf C:/Users/joshs/ai-rules/../ai-rules']
             allow_delete = ['rm C:/Users/joshs/ai-rules/scratch.log', 'Move-Item C:\\Users\\joshs\\ai-rules\\a.md C:\\Users\\joshs\\ai-rules\\b.md', 'rm C:/Users/joshs/ai-rules/.gitignore']
             block_secret = ['printenv', 'printenv GITHUB_TOKEN', 'printenv PATH OPENAI_API_KEY', 'gh auth token', 'gh auth status --show-token', 'gh auth status -t']
             allow_secret = ['printenv PATH', 'printenv HOME USER', 'printenv NODE_ENV PYTHONPATH', 'gh auth status']

@@ -174,8 +174,12 @@ test('batch A: git cleanup and branch delete are allowed outside a repository, s
 test('batch A: only the ai-rules folder and its .git are protected, not files inside', () => {
   assert.equal(guard(`rm ${profileRules}/scratch.log`), 'allow');
   assert.equal(guard(`mv ${profileRules}/a.md ${profileRules}/b.md`), 'allow');
-  // The folder-level denials are platform-dependent in this harness (the 'protected roots' test above fails the same way on a non-Windows home), so only assert .git when the folder itself is denied.
-  if (guard(`rm -rf ${profileRules}`) === 'deny') assert.equal(guard(`rm -rf ${profileRules}/.git`), 'deny');
+  // The folder-level denials depend on a Windows home in this harness (the 'protected roots' test above fails the same way elsewhere),
+  // so on Windows (the CI that models the PC) the .git denials are always asserted; elsewhere only when the folder itself is denied.
+  if (process.platform === 'win32' || guard(`rm -rf ${profileRules}`) === 'deny') {
+    assert.equal(guard(`rm -rf ${profileRules}/.git`), 'deny');
+    assert.equal(guard(`rm -rf ${profileRules}/.git/refs`), 'deny', '.git subtree stays protected');
+  }
 });
 
 // ---- Ward boundary -----------------------------------------------------------------------------

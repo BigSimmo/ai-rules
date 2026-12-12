@@ -302,7 +302,7 @@ try {
       session_id: 'race-b', writer: 'race-b', pid: sleeperB.pid,
     }),
   ]);
-  assert.ok(raceResults.every(x => x.status === 0), `Both concurrent writers pass: ${JSON.stringify(raceResults)}`);
+  assert.ok(raceResults.every(x => x.status === 0 && !/"(?:deny|block)"|permissionDecision"\s*:\s*"deny/i.test(x.stdout || '')), `Both concurrent writers pass (exit 0, no deny on stdout): ${JSON.stringify(raceResults)}`);
   assert.equal(raceResults.filter(x => /WARNING/.test(x.stderr)).length, 1, 'Exactly one concurrent writer is warned');
   console.log('PASS (4c) concurrent acquisitions: one wins, the other is warned');
 

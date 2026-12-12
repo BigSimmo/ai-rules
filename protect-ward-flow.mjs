@@ -83,7 +83,7 @@ const PROTECTED = new RegExp([
 // Checked against each resolved deletion target (not the raw text), so `cd ~/ai-rules && rm x` passes.
 const HOME = homedir().replaceAll('\\', '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // Josh, 13 Dec 2026 (batch A): ai-rules protection is the folder itself and its .git folder; files inside stay deletable/movable.
-const TARGET_ONLY = new RegExp(String.raw`^${HOME}/(?:ai-rules(?:/\.git)?|LocalNotes|\.claude|\.codex)$|/\.claude/projects(?:/[^/]+)?$`, 'i');
+const TARGET_ONLY = new RegExp(String.raw`^${HOME}/(?:ai-rules(?:/\.git(?:/.*)?)?|LocalNotes|\.claude|\.codex)$|/\.claude/projects(?:/[^/]+)?$`, 'i');
 // 8 Nov 2026 overhaul: plain `git worktree remove`/`prune` are allowed (git refuses a dirty worktree and
 // the branch keeps its commits). Forced removal and moves stay blocked.
 const WORKTREE_GIT = /git\s+worktree\s+(move|remove\s+[^;&|\n]*(-f\b|--force))/i;
@@ -2070,6 +2070,8 @@ function structuralDecision(text, base, shell, depth) {
   const assignedVars = new Map();
   const unscopedAssignPaths = [];
   const loopStack = [];
+  // Review fix (13 Dec 2026): GIT_DIR/GIT_WORK_TREE set anywhere in the command (VAR=x git ..., export, $env:) keeps git strict.
+  let gitEnvSeen = /(?:^|[\s;&|(])(?:\$env:)?GIT_(?:DIR|WORK_TREE)\s*=/i.test(text);
   for (const stmt of statementChunks(text, shell)) {
     const trimmedStmt = stmt.trim();
     const stmtPaths = stmt.match(EMBEDDED_PATH) ?? [];
@@ -2144,7 +2146,7 @@ function structuralDecision(text, base, shell, depth) {
       const program = path.win32.basename(path.posix.basename(tokens[i])).toLowerCase().replace(/\.exe$/, '');
       const args = tokens.slice(i + 1);
       if (CD.has(program) || /^(?:os\.chdir|process\.chdir)$/i.test(program)) { const target = args.find(t => !t.startsWith('-')); if (target) cwd = absolutePath(target, cwd) ?? cwd; continue; }
-      if (program === 'git') { const deny = gitDecision(args, cwd); if (deny) return deny; continue; }
+      if (program === 'git') { const deny = gitDecision(args, cwd, gitEnvSeen || tokens.slice(0, i).some(t => /^(?:\$env:)?GIT_(?:DIR|WORK_TREE)=/i.test(t))); if (deny) return deny; continue; }
       if (SHELLS.has(program)) {
         const at = args.findIndex(t => ['-c', '-command', '/c', '/k'].includes(t.toLowerCase()));
         if (at >= 0) {
@@ -2392,9 +2394,9 @@ function pathspecDiscards(dir, specs) {
 }
 
 const SHORT_FLAGS = f => /^-[A-Za-z]+$/.test(f);
-function gitDecision(args, cwd) {
+function gitDecision(args, cwd, envRepo = false) {
   let i = 0, dir = cwd;
-  gitCustomRepo = args.some(a => /^--(?:git-dir|work-tree)(?:=|$)/.test(a));
+  gitCustomRepo = envRepo || args.some(a => /^--(?:git-dir|work-tree)(?:=|$)/.test(a));
   while (i < args.length && args[i].startsWith('-')) {
     const a = args[i];
     if (a === '-C') { dir = absolutePath(args[i + 1] ?? '', dir); i += 2; continue; }

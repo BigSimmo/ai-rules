@@ -3,11 +3,12 @@ import { checkObjectPatientData, PATIENT_WRITE_TIER } from './patient-filter.mjs
 
 // Josh, 13 Dec 2026 (batch A): a memory server is one whose name, split on _ / - / camelCase, has a token exactly equal to a
 // supported memory product (memory, supermemory, mem0, zep, letta, basicmemory; basic-memory splits to basic + memory), so
-// delete_note on an unrelated server (notes-memory-leak, memorystore-redis, zeplin, nomemoryleak) no longer hits.
+// delete_note on an unrelated server (memorystore-redis, zeplin, nomemoryleak, memoryéleak) no longer hits. A name with a standalone
+// memory word (notes-memory-leak, my-memory) still counts: that fails safe, since basic-memory and similar real servers look the same.
 // openmemory, memories and the Supermemory connector id are kept as before. Python mirror: _MEMORY_SERVER_TOKENS in hooks-src/supermemory_hook.py.
 const MEMORY_SERVER_TOKENS = new Set(['memory', 'memories', 'supermemory', 'openmemory', 'mem0', 'zep', 'letta', 'basicmemory', 'cad11b2d']);
 const MEMORY_SERVER = {
-  test: s => String(s ?? '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).some(t => MEMORY_SERVER_TOKENS.has(t)),
+  test: s => String(s ?? '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[\s_.:/\\-]+/).some(t => MEMORY_SERVER_TOKENS.has(t)),
 };
 // Josh, 12 Dec 2026: a delete verb on a non-memory object (comment, tag, label, cache...) is not a memory delete unless the name also names a memory object.
 const BENIGN_OBJECT = /(^|[-_])(comments?|tags?|labels?|cache[ds]?|tokens?|webhooks?|notifications?|filters?|views?|reactions?)([-_]|$)/i;

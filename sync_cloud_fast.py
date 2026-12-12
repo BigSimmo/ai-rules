@@ -47,6 +47,8 @@ _FALLBACK_SENSITIVE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("patient_ihi", re.compile(r"\bihi\s*(?:number|id|#|:)", re.I)),
 ]
 
+_RETIRED_PATTERN_NAMES = frozenset({"wa_health_label", "patient_medicare"})
+
 _SHARED_CORE_RE = re.compile(
     r"^<!-- BEGIN:josh-hermes-shared-core(?: [^>\n]+)? -->\n(.*?)^<!-- END:josh-hermes-shared-core -->$",
     re.MULTILINE | re.DOTALL,
@@ -159,6 +161,7 @@ def load_sensitive_patterns(api_py_path: pathlib.Path = DISPATCH_API_PY) -> list
     """Load SENSITIVE_PATTERNS from _dispatch-cloud-api.py and merge with fallback."""
     patterns = list(_FALLBACK_SENSITIVE_PATTERNS)
     seen = {(name, rx.pattern, rx.flags) for name, rx in patterns}
+    # Josh, 13 Dec 2026 (batch A): labels retired here stay retired even if an older PC copy still lists them.
     if api_py_path.is_file():
         try:
             spec = importlib.util.spec_from_file_location("_dispatch_cloud_api_patterns", api_py_path)
@@ -170,6 +173,8 @@ def load_sensitive_patterns(api_py_path: pathlib.Path = DISPATCH_API_PY) -> list
                     for item in upstream:
                         if isinstance(item, tuple) and len(item) == 2 and isinstance(item[1], re.Pattern):
                             sig = (item[0], item[1].pattern, item[1].flags)
+                            if item[0] in _RETIRED_PATTERN_NAMES:
+                                continue
                             if sig not in seen:
                                 patterns.append(item)
                                 seen.add(sig)
