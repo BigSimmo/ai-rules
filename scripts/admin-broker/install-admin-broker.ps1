@@ -17,8 +17,13 @@
 #     minute) that runs `cmd.exe /d /c run-broker.cmd`. That wrapper clears NODE_OPTIONS and the other node/OpenSSL
 #     loader variables an agent could set in Josh's user environment, then starts the copied node.exe by absolute path
 #     (#313 review). Folder paths come from Windows' known-folder API, never from environment variables.
+#  5. Relayed approvals (Josh, 12 Dec 2026: "No Telegram approvals"). Off unless run with -AllowRelayedApprovals, which writes
+#     relay-approvals.enabled into the admin-only install folder. With it on, the broker also runs a command when the agent
+#     Josh is talking to relays his exact yes (words naming the request id, the chat, the time). Residual risk: the PC cannot
+#     check those words against the real chat, so an agent that invented them could approve its own request. Run without
+#     the switch to turn relayed approvals off again.
 [CmdletBinding()]
-param([switch]$Uninstall)
+param([switch]$Uninstall, [switch]$AllowRelayedApprovals)
 $ErrorActionPreference = 'Stop'
 
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -65,6 +70,14 @@ Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\run-broker.cmd') -
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\admin-core.mjs') -Destination (Join-Path $install 'scripts\admin-broker') -Force
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\admin.mjs') -Destination (Join-Path $install 'scripts\admin-broker') -Force
 Set-AdminOnlyWrite $install $true
+$relayFlag = Join-Path $install 'relay-approvals.enabled'
+if ($AllowRelayedApprovals) {
+  [IO.File]::WriteAllText($relayFlag, "Relayed approvals switched on $(Get-Date -Format o) by $user`n")
+  Write-Host 'Relayed approvals are ON: an agent can relay your exact yes from the chat you are using.'
+} else {
+  if (Test-Path -LiteralPath $relayFlag) { Remove-Item -LiteralPath $relayFlag -Force }
+  Write-Host 'Relayed approvals are OFF (re-run with -AllowRelayedApprovals to switch them on).'
+}
 
 # 2. Key files (never printed).
 New-Item -ItemType Directory -Force -Path (Split-Path $keyFile) | Out-Null
@@ -118,4 +131,4 @@ $taskPrincipal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -StartWhenAvailable -Hidden
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $taskPrincipal -Settings $settings -Force | Out-Null
 Write-Host "Installed $taskName (runs approved admin requests every minute while you are logged on)."
-Write-Host 'Next: copy plugins\hermes\admin-approve to %LOCALAPPDATA%\hermes\plugins, add admin-approve to plugins.enabled, and make sure JOSH_TELEGRAM_ID (your Telegram user id) is set for the Hermes gateway; /admin refuses everyone until it is.'
+Write-Host 'Optional, only if you also want /admin yes in your Hermes Telegram chat: copy plugins\hermes\admin-approve to %LOCALAPPDATA%\hermes\plugins, add admin-approve to plugins.enabled, and set JOSH_TELEGRAM_ID for the Hermes gateway.'

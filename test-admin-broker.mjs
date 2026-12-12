@@ -229,4 +229,89 @@ t('bad ids are rejected', () => {
   assert.equal(m.readRequest('../../x', env), null);
   assert.equal(existsSync(path.join(env.HERMES_ADMIN_BROKER_DIR, 'requests', '..')), true);
 });
+// No Telegram approvals (Josh, 12 Dec 2026): the agent he is talking to relays his exact yes from that chat.
+const perth = ms => new Date(ms + 8 * 3600_000).toISOString().replace(/\.\d{3}Z$/, '+08:00');
+const relay = (id, over = {}) => m.relayApprove(id, { words: `yes, run ${id}`, saidIn: 'Claude app', saidAt: perth(Date.now()),
+  source: 'thread msg 1', by: 'claude', env, ...over });
+t('relayed yes runs once when relayed approvals are on', () => {
+  const r = m.createRequest('Restart-Service WSearch', { env });
+  const on = { ...env, HERMES_ADMIN_RELAY_ENABLED: '1' };
+  const a = relay(r.id, { env: on });
+  assert.ok(a.ok, a.reason);
+  assert.equal(a.enabled, true);
+  let out; // one command per broker run, and earlier tests leave approved commands waiting
+  for (let i = 0; i < 6 && !out; i++) out = m.runApproved({ key: KEY, exec, env: on, hardstopOpts: hs }).find(o => o.id === r.id && o.ran);
+  assert.equal(out?.ran, true);
+  assert.ok(ran.includes('Restart-Service WSearch'));
+  assert.equal(m.runApproved({ key: KEY, exec, env: on, hardstopOpts: hs }).find(o => o.id === r.id), undefined);
+  const log = readFileSync(path.join(env.HERMES_ADMIN_BROKER_DIR, 'results', 'admin-broker.log.jsonl'), 'utf8');
+  assert.match(log, /"approval":"relayed"/);
+  assert.doesNotMatch(log, /yes, run/); // words are hashed in the log, not copied
+});
+t('relayed yes does not run while relayed approvals are off (default)', () => {
+  const r = m.createRequest('Restart-Service FontCache', { env });
+  assert.ok(relay(r.id).ok);
+  const out = m.runApproved({ key: KEY, exec, env, hardstopOpts: hs }).find(o => o.id === r.id);
+  assert.equal(out.ran, false);
+  assert.match(out.reason, /switched off/);
+  assert.ok(!ran.includes('Restart-Service FontCache'));
+});
+t('relayed words must name the id, say yes, and not say no or wait', () => {
+  const r = m.createRequest('Restart-Service Winmgmt', { env });
+  const other = m.createRequest('Restart-Service EventLog', { env });
+  assert.match(relay(r.id, { words: 'yes go ahead' }).reason, /name the request id/);
+  assert.match(relay(r.id, { words: `yes ${other.id}` }).reason, /name the request id/);
+  assert.match(relay(r.id, { words: `no, don't run ${r.id}` }).reason, /no, stop or wait/);
+  assert.match(relay(r.id, { words: `wait on ${r.id}` }).reason, /no, stop or wait/);
+  assert.match(relay(r.id, { words: `${r.id} hmm` }).reason, /do not say yes/);
+  assert.match(relay(r.id, { words: `yes ${r.id} for 1234567` }).reason, /long number/);
+});
+t('relayed yes needs Perth time, chat and source, and cannot be stale, future or older than the request', () => {
+  const r = m.createRequest('Restart-Service Schedule2', { env });
+  assert.match(relay(r.id, { saidAt: new Date().toISOString() }).reason, /\+08:00/);
+  assert.match(relay(r.id, { saidAt: perth(Date.now() + 10 * 60_000) }).reason, /future/);
+  assert.match(relay(r.id, { saidAt: perth(Date.now() - 20 * 60_000) }).reason, /predate|15 minutes/);
+  assert.match(relay(r.id, { saidIn: '' }).reason, /said_in/);
+  assert.match(relay(r.id, { source: '' }).reason, /source/);
+  assert.match(relay(r.id, { by: '' }).reason, /relayed_by/);
+});
+t('relayed approval expires after 15 minutes and is refused for an edited command', () => {
+  const on = { ...env, HERMES_ADMIN_RELAY_ENABLED: '1' };
+  const a = m.createRequest('Restart-Service Audiosrv2', { env });
+  assert.ok(relay(a.id, { env: on }).ok);
+  const later = Date.now() + 16 * 60_000;
+  assert.equal(m.runApproved({ key: KEY, exec, env: on, now: later, hardstopOpts: hs }).find(o => o.id === a.id).reason, 'approval expired');
+  const b = m.createRequest('Get-ChildItem C:\\Temp', { env });
+  assert.ok(relay(b.id, { env: on }).ok);
+  const f = path.join(env.HERMES_ADMIN_BROKER_DIR, 'requests', `${b.id}.json`);
+  const rec = JSON.parse(readFileSync(f, 'utf8')); rec.command = 'Stop-Computer -Force'; writeFileSync(f, JSON.stringify(rec));
+  assert.equal(m.runApproved({ key: KEY, exec, env: on, hardstopOpts: hs }).find(o => o.id === b.id).reason, 'command changed after approval');
+  assert.ok(!ran.includes('Stop-Computer -Force'));
+});
+t('a relayed approval with its time pushed forward is refused', () => {
+  const on = { ...env, HERMES_ADMIN_RELAY_ENABLED: '1' };
+  const r = m.createRequest('Restart-Service Spooler2', { env });
+  assert.ok(relay(r.id, { env: on }).ok);
+  const f = path.join(env.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`);
+  const rec = JSON.parse(readFileSync(f, 'utf8')); rec.expires += 60 * 60_000; writeFileSync(f, JSON.stringify(rec));
+  assert.equal(m.runApproved({ key: KEY, exec, env: on, now: Date.now() + 16 * 60_000, hardstopOpts: hs }).find(o => o.id === r.id).reason, 'approval expired');
+});
+t('installed copy reads the relay switch only from its admin-only folder', () => {
+  const poisoned = { SHARED_GUARD_TEST: '1', HERMES_ADMIN_RELAY_ENABLED: '1', ProgramData: tmp, PROGRAMDATA: tmp };
+  assert.equal(inst.relayEnabled(poisoned), false);
+  writeFileSync(path.join(installRoot, inst.RELAY_FLAG_FILE), 'on');
+  assert.equal(inst.relayEnabled(poisoned), true);
+  rmSync(path.join(installRoot, inst.RELAY_FLAG_FILE));
+  const ps1 = readFileSync(path.join(here, 'scripts', 'admin-broker', 'install-admin-broker.ps1'), 'utf8');
+  assert.match(ps1, /\[switch\]\$AllowRelayedApprovals/);
+  assert.match(ps1, /Join-Path \$install 'relay-approvals\.enabled'/);
+});
+t('request message never sends Josh to Telegram', () => {
+  const r = spawnSync(process.execPath, [path.join(here, 'scripts', 'admin-broker', 'admin.mjs'), 'request', 'Get-Service', '--by', 'test'],
+    { env: { ...process.env, ...env }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /relay-approve [a-f0-9]{8}/);
+  assert.match(r.stdout, /Never ask him to switch to Telegram/);
+  assert.doesNotMatch(r.stdout, /reply in his Hermes Telegram DM/);
+});
 console.log(`${pass} passed${process.exitCode ? ', FAILURES' : ''}`);

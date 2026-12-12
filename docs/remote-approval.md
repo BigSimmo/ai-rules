@@ -27,8 +27,16 @@ unchanged.
 4. **Admin (elevated) PowerShell from any agent.** UAC cannot be safely switched off for agents, so a one-time
    elevated helper does it instead (`scripts/admin-broker/`). The agent files the exact command (at most 1,500
    characters): `node scripts/admin-broker/admin.mjs request "<PowerShell command>" --reason "why" --by "<agent>"`,
-   shows Josh the command in the chat he is using, and asks him to reply in his Hermes Telegram DM: `/admin show <id>`
-   (full command), then `/admin yes <id>` or `/admin no <id>` (`/admin list` shows what is waiting). The Hermes
+   and shows Josh the exact command and its id **in the chat he is using with that agent** (No Telegram approvals, Josh,
+   12 Dec 2026; the agent never asks him to switch to Telegram). When he says yes, in words that name the id, the agent
+   relays his exact words within 15 minutes: `admin.mjs relay-approve <id> --words "<his exact words>" --said-in "<chat>"
+   --said-at <time, +08:00> --source "<message reference>" --by "<agent>"`; on a no it runs `admin.mjs deny <id>`. The
+   broker refuses relayed words that do not name the id, do not say yes, contain a no/stop/wait, hold a long number, predate
+   the request or are over 15 minutes old. **Relayed approvals are off until Josh re-runs the installer with
+   `-AllowRelayedApprovals`** (an admin-only marker file). Residual risk he accepts by switching it on: nothing on the PC can
+   check the words against the real chat, so an agent that invented them could approve its own request (the same open
+   point as the bound signer). If he is already chatting with Hermes in Telegram, `/admin show <id>`
+   (full command), then `/admin yes <id>` or `/admin no <id>` there also works, and is never a separate required step. The Hermes
    `admin-approve` plugin signs that one command with `admin-approval.key` (the hardstops refuse it to agents in any
    folder, by split name or wildcard, and refuse the Hermes `secrets` folder); the broker checks the signature against
    its own copy of the key, which only Administrators and SYSTEM can read. The elevated task `AgentAdminBroker` starts
@@ -44,9 +52,9 @@ unchanged.
    `C:\ProgramData\AgentAdminBroker`; agents may add requests, approvals and refusals there, never delete a refusal
    or a single-use marker. Remaining cooperative limit: the plugin's copy of the key is a file of Josh's account, so
    an agent that hid a read from the hardstops' patterns could forge an approval; a separate signer account would
-   close that. Install once, elevated: `scripts/admin-broker/install-admin-broker.ps1` (writes a fresh
-   key each run), then enable the `admin-approve` Hermes plugin and set `JOSH_TELEGRAM_ID` (his Telegram user id) for
-   the gateway; without it `/admin` refuses everyone.
+   close that. Install once, elevated: `scripts/admin-broker/install-admin-broker.ps1 -AllowRelayedApprovals` (writes a fresh
+   key each run; leave the switch off to keep relayed approvals off). Enabling the `admin-approve` Hermes plugin and
+   `JOSH_TELEGRAM_ID` is optional and only adds the in-Telegram route.
 
 ## Still Josh-only, by design
 

@@ -5,9 +5,16 @@
 //   1. An agent files a request:   node scripts/admin-broker/admin.mjs request "<PowerShell command>" --reason "why"
 //      The command is checked first: no encoded/hidden commands, no download-and-run, and the vital hardstops
 //      (push to main, force-push, protected deletes, secret printing, signing keys, ESTOP) still apply.
-//   2. Josh says yes in his own Telegram DM:   /admin yes <id>   (Hermes plugin plugins/hermes/admin-approve).
-//      The plugin signs {id, sha256(command), expiry} with admin-approval.key, a file agents are refused
-//      (hardstops PROD_KEY_BLOCKED). Agents therefore cannot approve their own requests.
+//   2. The agent Josh is talking to shows him the exact command in that same chat and asks once (Josh, 12 Dec 2026:
+//      "No Telegram approvals"; approval comes from whatever agent he is talking to). Two ways his yes reaches the broker:
+//      a. Relayed (no Telegram): the agent records his exact words, the chat, the time and a message reference with
+//         `admin.mjs relay-approve`. The broker accepts it only when Josh has switched relayed approvals on at install
+//         (relay-approvals.enabled in the admin-only install folder), the words name the request id and say yes, and the
+//         words are under 15 minutes old. Residual risk Josh accepts by switching it on: nothing on the PC can check the
+//         words against the real chat, so an agent that invented them could approve its own request.
+//      b. Signed (only when Josh is already chatting with Hermes in Telegram, never a separate required step):
+//         /admin yes <id> in his Hermes DM (plugins/hermes/admin-approve) signs {id, sha256(command), expiry} with
+//         admin-approval.key, a file agents are refused (hardstops PROD_KEY_BLOCKED).
 //   3. The elevated task (run-approved, every minute) runs each request whose signature verifies, whose command
 //      hash still matches, that has not expired, and that has not run before (single use). Output goes to
 //      results/<id>.json and every decision to admin-broker.log.jsonl.
@@ -41,6 +48,15 @@ export function brokerDir(env = process.env) {
 // plugin signs with Josh's copy in %LOCALAPPDATA%\hermes\secrets (same key); the hardstops refuse both to agents.
 export function adminKeyFile(env = process.env) {
   return (testMode(env) && env.HERMES_ADMIN_KEY_FILE) || path.join(INSTALL_ROOT, 'admin-approval.key');
+}
+// Relayed approvals are off until Josh installs with -AllowRelayedApprovals, which writes this marker into the admin-only
+// install folder (an unelevated process cannot create or remove it). The broker reads only the installed marker.
+export const RELAY_FLAG_FILE = 'relay-approvals.enabled';
+export function relayEnabled(env = process.env) {
+  if (testMode(env)) return String(env.HERMES_ADMIN_RELAY_ENABLED ?? '').trim() === '1';
+  if (RUNNING_INSTALLED) return existsSync(path.join(INSTALL_ROOT, RELAY_FLAG_FILE));
+  // Repo copy: a hint for the agent's message only; the broker makes the real decision.
+  return existsSync(path.join(env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData', 'AgentAdminBroker', RELAY_FLAG_FILE));
 }
 export function readAdminKey(env = process.env) {
   if (!RUNNING_INSTALLED && !testMode(env)) return null; // only the installed copy (or a test) ever reads a key
@@ -142,6 +158,47 @@ export function approve(id, key, { env = process.env, now = Date.now(), ttlMs = 
   return { ok: true, request: req, expires };
 }
 
+// A relayed yes: Josh's exact words from the chat he is using, passed on by the agent he is talking to.
+const YES_RE = /\b(?:yes|yep|yeah|approved?|go ahead|run it|do it|ok(?:ay)?)\b/i;
+const NO_RE = /\b(?:no|nope|not|don'?t|do not|deny|denied|refuse|stop|hold|wait|cancel)\b/i;
+const SAID_AT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?\+08:00$/;
+const field = (v, max) => { const s = String(v ?? '').trim(); return s && s.length <= max && !/[\u0000-\u001f]/.test(s) ? s : ''; };
+export function checkRelay(rel, req, now = Date.now()) {
+  if (!req) return 'no such request';
+  const words = field(rel?.words, 500);
+  if (!words) return 'Josh\'s exact words are missing or longer than 500 characters';
+  if (!new RegExp(`\\b${req.id}\\b`, 'i').test(words)) return `Josh's words must name the request id ${req.id}, so a yes to one command never approves another`;
+  if (NO_RE.test(words)) return 'Josh\'s words contain a no, stop or wait; nothing was approved';
+  if (!YES_RE.test(words)) return 'Josh\'s words do not say yes';
+  if (/\d{6,}/.test(words.replace(req.id, ''))) return 'the words hold a long number; relay only Josh\'s approval sentence (no IDs, patient numbers or codes)';
+  for (const [k, max] of [['said_in', 120], ['source', 200], ['relayed_by', 80]]) if (!field(rel?.[k], max)) return `${k} is missing`;
+  const saidAt = String(rel?.said_at ?? '');
+  if (!SAID_AT_RE.test(saidAt)) return 'said_at must be the time Josh spoke, Perth time with +08:00, e.g. 2026-12-12T20:05:00+08:00';
+  const t = Date.parse(saidAt);
+  if (!Number.isFinite(t)) return 'said_at is not a valid time';
+  if (t > now + 60_000) return 'said_at is in the future';
+  if (t < Date.parse(req.created) - 5_000) return 'Josh\'s words predate the request, so they cannot be his yes to this command';
+  if (now - t > APPROVAL_TTL_MS) return 'Josh\'s yes is more than 15 minutes old; ask him again';
+  return '';
+}
+
+// Called by the agent Josh is talking to, after he says yes in that chat. Writes an unsigned, relayed approval.
+export function relayApprove(id, { words, saidIn, saidAt, source, by, env = process.env, now = Date.now() } = {}) {
+  const req = readRequest(id, env);
+  if (!req) return { ok: false, reason: `no request ${id}` };
+  const d = dirs(env);
+  if (existsSync(path.join(d.used, req.id)) || existsSync(path.join(d.denials, req.id))) return { ok: false, reason: `request ${id} already ran or was refused` };
+  if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
+  const rel = { words, said_in: saidIn, said_at: saidAt, source, relayed_by: by };
+  const bad = checkRelay(rel, req, now);
+  if (bad) return { ok: false, reason: bad };
+  const rec = { id: req.id, sha256: req.sha256, kind: 'relayed', words: String(words).trim(), said_in: String(saidIn).trim(),
+    said_at: saidAt, source: String(source).trim(), relayed_by: String(by).trim(), expires: Date.parse(saidAt) + APPROVAL_TTL_MS };
+  writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec));
+  log(d, { event: 'relay_approve', id: req.id, said_in: rec.said_in, relayed_by: rec.relayed_by, words_sha256: sha256(rec.words) });
+  return { ok: true, request: req, expires: rec.expires, enabled: relayEnabled(env) };
+}
+
 export function deny(id, { env = process.env } = {}) {
   const req = readRequest(id, env);
   if (!req) return { ok: false, reason: `no request ${id}` };
@@ -156,10 +213,15 @@ export function deny(id, { env = process.env } = {}) {
   return { ok: true };
 }
 
-function verify(approval, req, key, now) {
+function verify(approval, req, key, now, env) {
   if (!approval || !req || approval.id !== req.id) return 'approval does not match a request';
   if (typeof approval.expires !== 'number' || approval.expires < now) return 'approval expired';
   if (sha256(req.command) !== req.sha256 || approval.sha256 !== req.sha256) return 'command changed after approval';
+  if (approval.kind === 'relayed') {
+    if (!relayEnabled(env)) return 'relayed approvals are switched off (install with -AllowRelayedApprovals to allow them)';
+    if (approval.expires !== Date.parse(approval.said_at) + APPROVAL_TTL_MS) return 'approval expired';
+    return checkRelay(approval, req, now);
+  }
   const want = Buffer.from(sign(key, req.id, req.sha256, approval.expires), 'hex');
   const got = Buffer.from(String(approval.sig ?? ''), 'hex');
   if (got.length !== want.length || !timingSafeEqual(got, want)) return 'bad signature';
@@ -183,7 +245,7 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
     let approval = null;
     try { approval = JSON.parse(readFileSync(path.join(d.approvals, f), 'utf8')); } catch {}
     const req = readRequest(id, env);
-    const bad = verify(approval, req, key, now);
+    const bad = verify(approval, req, key, now, env);
     if (bad) { log(d, { event: 'refuse', id, reason: bad }); out.push({ id, ran: false, reason: bad }); continue; }
     if (out.some(o => o.ran)) continue; // one command per broker run, so a long command never meets the task time limit
     // Single use: claim the id before running; a second broker run cannot claim it again.
@@ -200,7 +262,8 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
     const result = { id, ran: true, code: r.code, stdout: String(r.stdout ?? '').slice(0, 20_000),
       stderr: String(r.stderr ?? '').slice(0, 20_000), finished: new Date().toISOString() };
     writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify(result, null, 2));
-    log(d, { event: 'run', id, code: r.code, sha256: req.sha256 });
+    log(d, { event: 'run', id, code: r.code, sha256: req.sha256, approval: approval.kind === 'relayed' ? 'relayed' : 'signed',
+      ...(approval.kind === 'relayed' ? { said_in: approval.said_in, relayed_by: approval.relayed_by, words_sha256: sha256(approval.words) } : {}) });
     out.push(result);
   }
   return out;
@@ -219,5 +282,5 @@ export function requestState(id, env = process.env) {
   if (result) return { state: result.ran ? 'ran' : 'refused', result };
   if (existsSync(path.join(d.denials, id))) return { state: 'denied by Josh' };
   if (existsSync(path.join(d.approvals, `${id}.json`))) return { state: 'approved, runs within a minute while Josh is logged on' };
-  return { state: 'waiting for Josh: /admin yes ' + id };
+  return { state: `waiting for Josh's yes in the chat he is using; relay his exact words with admin.mjs relay-approve ${id}` };
 }
