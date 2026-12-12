@@ -26,13 +26,48 @@ logs, memory, PRs, posts or other agents.
 2. Pick the profile first: `josh-shared` (`38acbc2e-fe4e-4e8a-8208-14789d43a39a`) for signed-in work, and
    `ephemeral-clean` (`e2c444f5-c18e-4d94-9808-97246d0812fa`, no saved sign-ins) for any untrusted public page;
    never open an untrusted page on `josh-shared`. Then start: `bu-session start`, the `browser-use` MCP
-   (`start_remote_daemon("name", profileId=<chosen id>, timeout=N, allowResizing=True)`),
+   (`start_remote_daemon("name", profileId=<chosen id>, timeout=N)`, with the other fields in Safe start settings),
    a V4 run with `browserSettings.profileId`, or a CDP URL that carries `profileId`.
 3. Work, then **stop your own browser** (`bu-session stop <id>`, `stop_remote_daemon()`, or
    `PATCH /api/v4/browsers/{id}` with `{"action":"stop"}`). Stopping ends billing; in the US region the
    profile already saves cookies live. Several agents share `josh-shared` at once, so never run
-   `stop-all` unless you know no sibling is active; use `stop-mine` on the PC.
+   `stop-all` without Josh's word (see below); use `stop-mine` on the PC.
 4. Report duration and cost (`browserCost`, `proxyCost`).
+
+## Safe start settings (every start)
+
+Browser Use's own defaults do not match these rules, so every start sets the fields below explicitly:
+`bu-session start`, `start_remote_daemon(...)`, `POST /api/v4/browsers`, a V4 run's `browserSettings`, or
+a CDP URL's query. Defaults checked against docs.browser-use.com on 12 Dec 2026.
+
+| Field | Service default | Set it to | Why |
+| --- | --- | --- | --- |
+| `profileId` | none (a blank browser) | `josh-shared` or `ephemeral-clean`, as above | A start with no profile loses the saved sign-ins, or puts a sign-in where it does not belong. |
+| `solveCaptchas` | `true`: the service solves CAPTCHAs by itself | `false` | CAPTCHAs and other anti-automation checks are Josh's (§5). With the default left on, the service solves them for the agent. |
+| `timeout` | 60 minutes (up to 240), charged when the browser starts and refunded only for time left when it is stopped | the shortest that fits the job: 15 minutes unless the task needs longer, and above 60 only with the reason in the report | A browser an agent forgets keeps running, and billing, until its timer ends. |
+| `metadata` | none | `{"agent": "<agent name>", "task": "<a few plain words>"}` | Josh sees in the dashboard which agent started each browser and why, so he can stop the right one. The task words never carry a name, patient or clinical detail, or WA Health material. |
+| `enableRecording` | `false` | leave `false` | A recording of a signed-in page is a copy of what was on screen. |
+| `allowResizing` | `false` | `true` only when Josh wants the phone view | Resizing makes the browser easier for sites to spot as automated. |
+| `networkPolicyId` | none | the sensitive-site block policy, once Josh has approved creating it; until then not set | The policy blocks WA Health, bank, government, webmail and 1Password sites on the service itself, so cloud agents are covered where the PC guards do not reach. |
+
+A client that cannot set one of these fields (for example a hosted runner without `browserSettings`) says so in
+its report, and does not start a browser on `josh-shared` until it can set `profileId` and `solveCaptchas`.
+
+## How Josh sees and controls the browsers
+
+- **What is running:** the Browsers page of the Browser Use dashboard (cloud.browser-use.com), filtered by the
+  `agent` label; on the PC, `bu-session list`.
+- **Stopping one:** Stop on that browser in the dashboard, or ask any agent to stop it. An agent stops the browser
+  Josh names, or the ones carrying its own `agent` label. Stopping every browser (`stop-all`) needs Josh's word,
+  because it can cut off another agent mid-task; his word is enough, and the agent then reports which agents it
+  stopped.
+- **When he is told:** every run ends with a report of duration and cost. An agent tells Josh when it starts a
+  browser only when it needs him (a handover or another step that is his), when he asked to watch, or when an
+  unattended run is expected to pass 15 minutes.
+- **Live link:** only to Josh, in the agent's own chat with him (`&fit=1` on his phone), and only when he asks
+  to watch or a handover needs him. Never in a Crosswalk post, another agent's chat, a log or a report.
+- **Spending:** account credit is the ceiling, automatic top-up stays off, and the agent that sees the balance
+  under US$2 tells Josh once. Spending caps on individual API keys are Josh's to set.
 
 ## Sign-in order (use the first that works)
 
@@ -80,7 +115,7 @@ logs, memory, PRs, posts or other agents.
 | --- | --- | --- | --- | --- |
 | Grok Bot and its helper bots (box) | `bu-session` / `bu_session.py` and the `user-Browser-use` MCP | `Overview 06/12/26 22:00` (box OAuth file) | V4 run with `secretBindings` via the REST API (the box helper has no `v4-run` yet); no `agentvault` on the box | Box skill `browser-use-cloud-shared`; `/home/box/shared/browser-use/config.md` |
 | Claude Code (PC) | `browser-use --cli-mcp` (user scope) and `bu-session` | `key` (PC auth file) | `bu-session v4-run --item` | `~/.claude/skills/browser-use-cloud/SKILL.md`; shared rules via `CLAUDE.md` |
-| Claude Desktop (PC) | Not configured as an MCP client for Browser Use | none | none | Only if Josh wants it |
+| Claude Desktop (PC) | Not configured as an MCP client for Browser Use | none | none | None for now (Josh, 12 Dec) |
 | Codex (PC) | `browser-use --cli-mcp` in `~/.codex/config.toml` and `bu-session` | `key` | `bu-session v4-run --item` | `~/.agents/skills/browser-use-cloud/SKILL.md`; `~/.codex/AGENTS.md` |
 | Antigravity / Gemini CLI (PC) | `bu_mcp_wrapper.py` (cloud-only MCP) and `bu-session` | `key` | `bu-session v4-run --item` | `~/.gemini/config/skills/browser-use-cloud/SKILL.md`; `GEMINI.md` |
 | Grok CLI (PC) | `browser-use` MCP; unattended runs via `grok-headless` | `key` | `bu-session v4-run --item` | `~/.grok/skills/browser-use-cloud/SKILL.md`; `~/.grok/rules` |
@@ -119,12 +154,16 @@ allowance (§5); report the cost.
 | Claude Code (PC) | `browser-use` MCP / `bu-session` | not yet run | |
 | Codex (PC) | `browser-use` MCP / `bu-session` | not yet run | |
 | Antigravity (PC) | `bu_mcp_wrapper.py` / `bu-session` | not yet run | |
-| Gemini CLI (PC) | `bu_mcp_wrapper.py` / `bu-session` | not yet run | |
+| Gemini CLI (PC) | `bu_mcp_wrapper.py` / `bu-session` | dropped 12 Dec 2026 | Not in the setup: Google no longer lets Josh's account run Gemini CLI (Josh's decision, 12 Dec) |
 | Grok CLI (PC) | `browser-use` MCP | not yet run | |
 | Hermes Local (PC) | `bu-session`, `browser-use` MCP | not yet run | |
 | OpenClaw Local (PC) | `bu-session` | not yet run | |
-| Hermes Cloud | `run_cloud.py` V4 run | not yet run | |
+| Hermes Cloud | `run_cloud.py` V4 run | 12 Dec 2026, 12:16 AWST | PASS: example.com on `ephemeral-clean` returned "Example Domain"; browser verified stopped; US$0.001219. Stricter runner (explicit profile) installed through `apply-bundle` after a two-exact-file guard change, Josh-approved and independently reviewed; 58 offline tests pass |
 | OpenClaw Cloud | profile `browser-use` (CDP) | not yet run | |
-| Copilot CLI (PC) | none configured | gap | Josh to decide |
-| Claude Desktop (PC) | none configured | gap | Josh to decide |
+| Copilot CLI (PC) | none configured | none, by decision | No browser for now (Josh, 12 Dec); other agents cover browser work |
+| Claude Desktop (PC) | none configured | none, by decision | No browser for now (Josh, 12 Dec); other agents cover browser work |
 | Dot | PC relay only | via relay | |
+
+Guard run, 12 Dec 2026 (Hermes, PC): preflight US$8.02 credit, 10 free slots; every guard check passed
+for the six PC agents still "not yet run" above. The Hermes interactive 1Password check failed only when the suite
+ran inside a Hermes cron job, which passes its headless markers to the test; fixed in the test by PR #310.

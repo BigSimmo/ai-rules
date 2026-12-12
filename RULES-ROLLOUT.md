@@ -27,7 +27,7 @@ Do not re-apply merely to obtain evidence. The original child exit remains in
 
 ## Unified permissions matrix and auditor
 
-- `permissions-matrix.json` (schema v1) is the machine-readable inventory of Josh's standing permissions and hard lines (including WA Health strictly Draft-Only, single in-chat exact-message confirmation on the other 5 Outlook mailboxes, self-merge rules (including ai-rules rule text), Lane 1 fanout, Lane 2 guard gates, Supermemory PHI/secret bans, standing allowances, and PsychSift/Ward Flow isolation).
+- `permissions-matrix.json` (schema v1) is the machine-readable inventory of Josh's standing permissions and hard lines (including WA Health strictly Draft-Only, single in-chat exact-message confirmation on the other 4 Outlook mailboxes, self-merge rules (including ai-rules rule text), Lane 1 fanout, Lane 2 guard gates, Supermemory PHI/secret bans, standing allowances, and PsychSift/Ward Flow isolation).
 - Run `python -B audit-permissions.py --check` (or `--json`) to validate the matrix schema, verify mandatory hard-line invariants, confirm `%LOCALAPPDATA%\hermes\healthwa\PERMISSIONS.md` matches without contradiction, and check syntax of runtime configs (`.claude/settings.json`, `.codex/config.toml`, `.gemini/config/config.json`, `%LOCALAPPDATA%\hermes\config.yaml`) without ever printing secrets.
 
 ## Dual ledgers and tracking surfaces

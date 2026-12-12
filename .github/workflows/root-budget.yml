@@ -33,6 +33,8 @@ jobs:
           python -B test-notion-session.py
           python -B test-rules-approval.py
           python -B test-audit-permissions.py
+      - name: Guard parity check tests
+        run: python -B scripts/test_check_guard_parity.py
       - name: Archive receipt diagnostics
         run: python test-inspect-archive-receipt.py
       - name: Archive shortcut boundaries
