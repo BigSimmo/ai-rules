@@ -27,7 +27,10 @@ try {
     }
     $r.MoveNext()
   }
-  ConvertTo-Json -InputObject @($out) -Compress
+  # Windows PowerShell writes stdout in the console code page, which can turn characters such as curly quotes into a
+  # plain '"' and break the JSON. Escape every non-ASCII character as \uXXXX so the output is pure ASCII.
+  $json = ConvertTo-Json -InputObject @($out) -Compress
+  [regex]::Replace($json, '[^\x00-\x7F]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
 } finally {
   $c.Close()
 }
