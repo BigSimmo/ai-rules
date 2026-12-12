@@ -1,0 +1,509 @@
+#!/usr/bin/env node
+/**
+ * pc-shell-gate.mjs: every command Hermes Cloud sends to this PC over SSH waits for Josh's approval.
+ * Spec: docs/hermes-cloud-pc-shell-approval-spec.md (12 Dec 2026, Lane 2).
+ *
+ * sshd runs this as the forced command on the Hermes Cloud key only (restrict,command="pc-shell-gate.cmd").
+ * The requested text arrives in SSH_ORIGINAL_COMMAND. In this order the gate:
+ *   1. refuses with no card when the off switch is set or ESTOP is active;
+ *   2. refuses hidden commands (encoded, Invoke-Expression, base64 run, over 1,500 characters, control characters);
+ *   3. refuses always-refused targets (mail store, clinical folders, keys, credential stores, guards, security
+ *      switch-offs), plus anything the shared guard (shared-guard-adapter.mjs) or hardstops.mjs refuses;
+ *   4. writes a one-time approval request and waits up to 5 minutes for Josh's decision (no answer = decline);
+ *   5. runs powershell -NoProfile -NonInteractive -Command <the approved text> with a 10-minute limit;
+ *   6. returns the output after the store/send patient filter and a size cap;
+ *   7. logs one JSON line per request, never the output.
+ *
+ * The agent Josh is talking to shows him the card (pending/<id>.json) and relays his exact words with
+ * recordDecision() (CLI: --pending, --decide). Only agents listed in config.json relayAgents count, each code
+ * works once, and a decision file is consumed when read, so a replayed or forged answer is ignored.
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { checkEstop, defaultEstopPath, isSecretPrintCommand } from './hardstops.mjs';
+import { redactPatientData } from './patient-filter.mjs';
+
+export const MAX_COMMAND_CHARS = 1500;
+export const APPROVAL_TIMEOUT_MS = 5 * 60_000;
+export const RUN_TIMEOUT_MS = 10 * 60_000;
+export const OUTPUT_CAP_CHARS = 16_000;
+const CAPTURE_CAP_BYTES = 256 * 1024;
+const PATIENT_MASK = '[patient details removed]';
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+export const EXIT = Object.freeze({ refused: 77, declined: 78, error: 79, timeout: 124 });
+
+export function gateDir(env = process.env) {
+  return env.PC_SHELL_GATE_DIR || path.join(env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'pc-shell-gate');
+}
+
+function paths(env = process.env) {
+  const base = gateDir(env);
+  return {
+    base,
+    off: path.join(base, 'OFF'),
+    config: path.join(base, 'config.json'),
+    pending: path.join(base, 'pending'),
+    decisions: path.join(base, 'decisions'),
+    used: path.join(base, 'used'),
+    log: path.join(base, 'requests.jsonl'),
+  };
+}
+
+export function shortHash(text) {
+  return createHash('sha256').update(String(text), 'utf8').digest('hex').slice(0, 12);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Classification. Patterns are checked on a normalised copy (lower case, one slash style, quotes and backticks
+// removed, quoted-string joins collapsed) so '.s'+'sh' or ".s`sh" still reads as .ssh. This is a second line of
+// defence: Josh still sees the exact text on the card before anything runs.
+// ---------------------------------------------------------------------------------------------------------------
+
+export function normaliseForMatch(command) {
+  return String(command)
+    .toLowerCase()
+    .replace(/['"]\s*\+\s*['"]/g, '')
+    .replace(/[`'"]/g, '')
+    .replace(/\//g, '\\')
+    .replace(/\\{2,}/g, '\\');
+}
+
+const HIDDEN_RULES = [
+  [/(?:^|\s)-e(?:n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?)?)?(?:\s|$)/i, 'an encoded command (-EncodedCommand)'],
+  [/-encodedcommand\b|-encodedarguments\b/i, 'an encoded command (-EncodedCommand)'],
+  [/\b(?:invoke-expression|iex)\b/i, 'Invoke-Expression, which runs text the card cannot show'],
+  [/\[\s*(?:system\.management\.automation\.)?scriptblock\s*\]\s*::\s*create\b/i, 'a script block built from text the card cannot show'],
+  [/frombase64string|base64\s+(?:-d|--decode)|certutil\s.*-decode/i, 'base64-decoded content'],
+  [/\b(?:downloadstring|downloadfile)\b/i, 'downloaded script content'],
+  [/(?:invoke-webrequest|invoke-restmethod|\biwr\b|\birm\b|\bcurl\b|\bwget\b)[^|\n]*\|\s*(?:powershell|pwsh|cmd|bash|sh)\b/i, 'a download piped into a shell'],
+];
+
+// Control characters, bidi overrides and zero-width characters can make the card show something other than what runs.
+const INVISIBLE_RE = /[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+
+export function hiddenReason(command) {
+  const text = String(command);
+  if (text.length > MAX_COMMAND_CHARS) return `it is ${text.length} characters (over ${MAX_COMMAND_CHARS}), too long to show on the card`;
+  if (INVISIBLE_RE.test(text)) return 'it contains control or invisible characters, so the card could not show what would run';
+  for (const [re, why] of HIDDEN_RULES) if (re.test(text)) return `it uses ${why}`;
+  return null;
+}
+
+// Always refused, even with Josh's yes. Each entry: [regex on the normalised text, plain-English name].
+const ALWAYS_REFUSED = [
+  // WA Health mail store, mail archive and mail tooling (never opened, including as a test).
+  [/\.(?:ost|pst)\b/, 'the Outlook mail store'],
+  [/microsoft\\outlook\b|outlook\.application|\bmapi\b|\bredemption\b/, 'the Outlook mail store'],
+  [/(?:mail|outlook)[-_ ]?archive|archive[-_ ]?index/, 'the mail archive or its index'],
+  [/outlook[-_]local|outlook_mcp|patient_lookup|joshmail/, 'the mail tools'],
+  // Clinical data (OCR and RAG library, clinical Drive folders).
+  [/clinical/, 'clinical files'],
+  // Guards, hooks and this gate.
+  [/pc-shell-gate/, 'the shell gate itself'],
+  [/hardstops\.|shared-guard-adapter|guard-tripwire|tripwire\\guards\.json/, 'the guards'],
+  [/\.claude\\settings(?:\.local)?\.json|\bhooks\.json\b|\\hooks\\/, 'agent hook settings'],
+  [/sshd_config|authorized_keys|ssh_host_/, 'the SSH server setup'],
+  // ESTOP and the production window.
+  [/\bestop\b|prod_open/, 'the emergency stop or production switch'],
+  // SSH keys and credential stores.
+  [/\\\.ssh\b|(?:^|[\s\\])\.ssh\b|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\bssh-(?:add|keygen|agent)\b/, 'SSH keys'],
+  [/\bcmdkey\b|\bvaultcmd\b|credentialmanager|get-storedcredential|\\microsoft\\(?:credentials|protect|vault)\b|protecteddata|\.dpapi\b|convertfrom-securestring|\bwincred\b|\bkeyring\b|\.kdbx\b|login data\b/, 'a credential store'],
+  [/\bop\s+(?:read|item|signin|inject|run|document|vault)\b|1password|agentvault/, '1Password'],
+  [/(?:^|[\s\\:])d:\\secrets\b|\bsecrets\\/, 'the secrets folder'],
+  // Switching off Defender, the firewall or Tailscale.
+  [/set-mppreference|add-mppreference|disablerealtimemonitoring|\bwindefend\b/, 'Microsoft Defender settings'],
+  [/netsh\s+(?:adv)?firewall|set-netfirewallprofile|disable-netfirewallrule|new-netfirewallrule|remove-netfirewallrule|\bmpssvc\b/, 'the firewall'],
+  [/\btailscale(?:\.exe)?\s+(?:down|logout|up|set|serve|funnel|switch|login)\b|(?:stop|set|restart)-service[^;|\n]*tailscale/, 'Tailscale'],
+  // File copy and tunnels through this key stay off (restrict already blocks them; refuse the commands too).
+  [/^\s*(?:scp|sftp|sftp-server(?:\.exe)?|internal-sftp|rsync)\b/, 'file copy, which this key no longer allows'],
+];
+
+export function alwaysRefusedReason(command) {
+  const norm = normaliseForMatch(command);
+  for (const [re, what] of ALWAYS_REFUSED) if (re.test(norm)) return `it touches ${what}, which Hermes Cloud may never reach from the PC shell`;
+  return null;
+}
+
+// Runs the shared guard the way Hermes' own hook does. Exit 2 means refused; anything other than 0 or 2 fails closed.
+export function sharedGuardReason(command, { env = process.env, adapterPath = path.join(HERE, 'shared-guard-adapter.mjs') } = {}) {
+  const r = spawnSync(process.execPath, [adapterPath, 'hermes'], {
+    input: JSON.stringify({ tool_name: 'terminal', tool_input: { command }, session_id: 'pc-shell-gate' }),
+    encoding: 'utf8',
+    timeout: 30_000,
+    env: { ...env, HERMES_HEADLESS_NO_ASK: '1' },
+    windowsHide: true,
+  });
+  if (r.status === 0) return null;
+  if (r.status === 2) {
+    let msg = '';
+    try { msg = JSON.parse(r.stdout || '{}').message || ''; } catch {}
+    return `the shared safety guard refused it (${(msg || r.stderr || 'no reason given').trim().slice(0, 300)})`;
+  }
+  return 'the shared safety guard could not check it, so it is refused';
+}
+
+const RISK_RULES = [
+  [/\b(?:remove-item|ri|rm|rmdir|rd|del|erase|clear-content|clear-recyclebin)\b|\bgit\s+(?:clean|reset\s+--hard)/i, 'deletes files'],
+  [/\b(?:move-item|mi|mv|move|rename-item|ren|robocopy)\b/i, 'moves or renames files'],
+  [/\b(?:winget|choco|scoop|msiexec|install-module|install-package|install-script)\b|\b(?:npm|pnpm|yarn)\s+(?:i|install|add)\b|\bpip3?\s+install\b|\buv\s+(?:pip|tool)\s+install\b/i, 'installs software'],
+  [/\bhk(?:lm|cu|cr|u|cc):|\breg(?:\.exe)?\s+(?:add|delete|import|load|restore)\b|-itemproperty\b/i, 'changes the registry'],
+  [/\b(?:set|stop|start|restart|new|remove|suspend)-service\b|\bsc(?:\.exe)?\s+(?:stop|start|config|create|delete)\b/i, 'changes services'],
+  [/\b(?:invoke-webrequest|invoke-restmethod|iwr|irm|curl|wget|netsh|test-netconnection|start-bitstransfer)\b|\bnew-netfirewall/i, 'uses the network'],
+  [/\bschtasks\b|-scheduledtask\b|-scheduledjob\b/i, 'changes scheduled tasks'],
+  [/\b(?:stop-process|spps|taskkill|kill)\b/i, 'stops processes'],
+  [/\bgit\s+push\b|\bgh\s+pr\s+merge\b/i, 'pushes or merges code'],
+];
+
+export function riskWarnings(command) {
+  return RISK_RULES.filter(([re]) => re.test(command)).map(([, why]) => why);
+}
+
+/**
+ * Decides what happens to a command before anyone is asked. Returns { refused: reason } or { refused: null, risks }.
+ * The off switch and ESTOP are checked first, so neither sends a card.
+ */
+export function precheck(command, { env = process.env, estopPath = defaultEstopPath(env), guard = sharedGuardReason } = {}) {
+  const p = paths(env);
+  if (existsSync(p.off)) return { refused: 'the PC shell is switched off (/shelloff). Josh can turn it back on with /shellon', card: false };
+  const estop = checkEstop({ estopPath });
+  if (estop.blocked) return { refused: `ESTOP is active (${estop.reason})`, card: false };
+  const text = String(command ?? '');
+  if (!text.trim()) return { refused: 'there is no command. This key has no interactive shell', card: false };
+  const hidden = hiddenReason(text);
+  if (hidden) return { refused: hidden, card: false };
+  const always = alwaysRefusedReason(text);
+  if (always) return { refused: always, card: false };
+  if (isSecretPrintCommand(text)) return { refused: 'it would print a secret', card: false };
+  const guarded = guard(text, { env });
+  if (guarded) return { refused: guarded, card: false };
+  return { refused: null, card: true, risks: riskWarnings(text) };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Approval: one-time request files, decisions recorded only for the configured approver.
+// ---------------------------------------------------------------------------------------------------------------
+
+export function readConfig(env = process.env) {
+  const p = paths(env);
+  if (!existsSync(p.config)) return null;
+  try {
+    const cfg = JSON.parse(readFileSync(p.config, 'utf8').replace(/^\uFEFF/, ''));
+    const list = cfg.relayAgents ?? cfg.approverIds;
+    const ids = Array.isArray(list) ? list.map(String).filter(Boolean) : [];
+    if (!ids.length) return null;
+    return { ...cfg, approverIds: ids };
+  } catch {
+    return null;
+  }
+}
+
+function ensureDirs(p) {
+  for (const d of [p.base, p.pending, p.decisions, p.used]) mkdirSync(d, { recursive: true });
+}
+
+export function cardText({ command, cwd, hash, risks }) {
+  const lines = [
+    'Hermes Cloud wants to run this on your PC:',
+    '',
+    command,
+    '',
+    `Folder: ${cwd}`,
+    `Check: ${hash}`,
+  ];
+  if (risks?.length) lines.push(`Warning: this ${risks.join(', ')}.`);
+  lines.push('', 'Approve or Decline. No answer in 5 minutes = Decline.');
+  return lines.join('\n');
+}
+
+export function createRequest({ command, cwd, risks = [] }, { env = process.env, now = Date.now(), timeoutMs = APPROVAL_TIMEOUT_MS } = {}) {
+  const p = paths(env);
+  ensureDirs(p);
+  const id = `${now.toString(36)}-${randomBytes(4).toString('hex')}`;
+  const code = randomBytes(16).toString('hex');
+  const hash = shortHash(command);
+  const request = { id, code, command, cwd, hash, risks, created: now, expires: now + timeoutMs };
+  request.card = cardText(request);
+  writeFileSync(path.join(p.pending, `${id}.json`), JSON.stringify(request), { flag: 'wx' });
+  return request;
+}
+
+const ID_RE = /^[a-z0-9]+-[0-9a-f]{8}$/;
+
+function safeEqualHex(a, b) {
+  const x = Buffer.from(String(a), 'utf8');
+  const y = Buffer.from(String(b), 'utf8');
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+// Josh, 12 Dec 2026: "For approval… it should be whatever agent I am talking to!" So the answer is relayed by the
+// agent Josh is chatting with: his exact words, the chat, the time he said them, and the request it answers.
+// A relaying agent must be listed in config.json relayAgents. Hermes Cloud is the requester: it is not listed by
+// default, and it cannot reach this function over the gated key anyway (the gate refuses any command naming itself).
+const APPROVE_WORDS_RE = /^\s*(?:yes|y|approve[ds]?|ok(?:ay)?|go(?: ahead)?|run it|do it|allow(?:ed)?|confirm(?:ed)?)\b/i;
+const DECLINE_WORDS_RE = /^\s*(?:no|n|decline[ds]?|deny|denied|stop|don'?t|cancel|reject(?:ed)?)\b/i;
+
+export function decisionFromWords(words) {
+  const w = String(words ?? '');
+  if (DECLINE_WORDS_RE.test(w)) return 'decline';
+  if (APPROVE_WORDS_RE.test(w)) return 'approve';
+  return null;
+}
+
+/**
+ * Called by the agent Josh is talking to once he answers the card. Records the decision only if the relaying agent
+ * is listed, Josh's exact words are given and read as a clear yes or no, the words were said after the card was
+ * made and before it expired, the request is still pending, and the one-time code matches. Returns { ok, reason }.
+ */
+export function recordDecision({ id, code, by, words, chat, saidAt }, { env = process.env, now = Date.now() } = {}) {
+  const p = paths(env);
+  const cfg = readConfig(env);
+  if (!cfg) return { ok: false, reason: 'no relaying agent is configured' };
+  if (!cfg.approverIds.includes(String(by))) return { ok: false, reason: 'this agent is not allowed to relay approvals' };
+  if (!ID_RE.test(String(id))) return { ok: false, reason: 'bad request id' };
+  if (!String(chat ?? '').trim()) return { ok: false, reason: 'name the chat Josh answered in' };
+  const decision = decisionFromWords(words);
+  if (!decision) return { ok: false, reason: "Josh's words are not a clear yes or no; ask him again" };
+  const pendingFile = path.join(p.pending, `${id}.json`);
+  if (!existsSync(pendingFile)) return { ok: false, reason: 'request is not pending (answered, expired or unknown)' };
+  let req;
+  try { req = JSON.parse(readFileSync(pendingFile, 'utf8')); } catch { return { ok: false, reason: 'request unreadable' }; }
+  if (now > req.expires) return { ok: false, reason: 'request expired' };
+  const said = Number(saidAt ?? now);
+  if (!Number.isFinite(said) || said < req.created || said > req.expires || said > now) return { ok: false, reason: 'Josh answered outside this card\'s 5 minutes' };
+  if (!safeEqualHex(code, req.code)) return { ok: false, reason: 'code does not match' };
+  ensureDirs(p);
+  const record = { id, code, decision, by: String(by), chat: String(chat).slice(0, 200), words: String(words).slice(0, 500), saidAt: said, at: now };
+  try {
+    writeFileSync(path.join(p.decisions, `${id}.json`), JSON.stringify(record), { flag: 'wx' });
+  } catch {
+    return { ok: false, reason: 'this request already has an answer' };
+  }
+  return { ok: true, reason: decision };
+}
+
+/**
+ * Reads and consumes the decision for a request. The decision file is moved to used/ first, so it can only ever be
+ * read once. Every field is checked again here, so a decision file written by anything other than recordDecision
+ * still has to name a configured approver, this request's code and an answer time before expiry.
+ */
+export function takeDecision(request, { env = process.env } = {}) {
+  const p = paths(env);
+  const file = path.join(p.decisions, `${request.id}.json`);
+  if (!existsSync(file)) return null;
+  const usedFile = path.join(p.used, `${request.id}.json`);
+  // Claim the decision with an exclusive create, not a rename: on Windows a rename replaces an existing used/ file,
+  // which would let a replayed answer be read twice.
+  let raw;
+  try { raw = readFileSync(file, 'utf8'); } catch { return { decision: 'decline', why: 'decision unreadable' }; }
+  rmSync(file, { force: true });
+  try { writeFileSync(usedFile, raw, { flag: 'wx' }); } catch { return { decision: 'decline', why: 'decision already used' }; }
+  let d;
+  try { d = JSON.parse(raw); } catch { return { decision: 'decline', why: 'decision unreadable' }; }
+  const cfg = readConfig(env);
+  if (!cfg || !cfg.approverIds.includes(String(d.by))) return { decision: 'decline', why: 'decision not from an approver' };
+  if (d.id !== request.id || !safeEqualHex(d.code, request.code)) return { decision: 'decline', why: 'decision does not match this request' };
+  if (typeof d.at !== 'number' || d.at > request.expires) return { decision: 'decline', why: 'decision came after the time limit' };
+  if (decisionFromWords(d.words) !== 'approve' || d.decision !== 'approve') return { decision: 'decline', why: d.decision === 'decline' ? 'Josh declined this command' : "Josh's words were not a clear yes" };
+  return { decision: 'approve', by: d.by, chat: d.chat };
+}
+
+function closeRequest(request, env) {
+  const p = paths(env);
+  rmSync(path.join(p.pending, `${request.id}.json`), { force: true });
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+export async function waitForDecision(request, { env = process.env, pollMs = 1000, clock = () => Date.now() } = {}) {
+  try {
+    while (clock() <= request.expires) {
+      const d = takeDecision(request, { env });
+      if (d) return d;
+      await sleep(pollMs);
+    }
+    const late = takeDecision(request, { env });
+    return late && late.decision === 'approve' && clock() <= request.expires ? late : { decision: 'decline', why: 'no answer in 5 minutes' };
+  } finally {
+    closeRequest(request, env);
+  }
+}
+
+// Removes stale request and decision files so the folders do not grow. Old used/ files are kept for a day.
+export function sweep({ env = process.env, now = Date.now() } = {}) {
+  const p = paths(env);
+  for (const dir of [p.pending, p.decisions, p.used]) {
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir)) {
+      const f = path.join(dir, name);
+      try {
+        const j = JSON.parse(readFileSync(f, 'utf8'));
+        const t = j.expires ?? j.at ?? 0;
+        if (now - t > (dir === p.used ? 86_400_000 : 60_000)) rmSync(f, { force: true });
+      } catch { rmSync(f, { force: true }); }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Running and output.
+// ---------------------------------------------------------------------------------------------------------------
+
+export function filterOutput(text, { cap = OUTPUT_CAP_CHARS } = {}) {
+  const filtered = redactPatientData(String(text ?? ''), { tier: 'store_send', replacement: PATIENT_MASK });
+  let out = filtered.text;
+  let truncated = false;
+  if (out.length > cap) { out = out.slice(0, cap); truncated = true; }
+  if (truncated) out += `\n[output cut at ${cap} characters]`;
+  return { text: out, redacted: filtered.redacted, truncated };
+}
+
+export function runPowerShell(command, { cwd = os.homedir(), timeoutMs = RUN_TIMEOUT_MS, shell = 'powershell.exe' } = {}) {
+  return new Promise(resolve => {
+    const started = Date.now();
+    const child = spawn(shell, ['-NoProfile', '-NonInteractive', '-Command', command], { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks = [];
+    let size = 0;
+    const take = b => { if (size < CAPTURE_CAP_BYTES) { chunks.push(b.subarray(0, CAPTURE_CAP_BYTES - size)); size += b.length; } };
+    child.stdout.on('data', take);
+    child.stderr.on('data', take);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
+      else child.kill('SIGKILL');
+    }, timeoutMs);
+    child.on('error', err => { clearTimeout(timer); resolve({ code: EXIT.error, output: `could not start PowerShell: ${err.message}`, ms: Date.now() - started, timedOut }); });
+    child.on('close', code => {
+      clearTimeout(timer);
+      resolve({ code: timedOut ? EXIT.timeout : (code ?? EXIT.error), output: Buffer.concat(chunks).toString('utf8'), ms: Date.now() - started, timedOut });
+    });
+  });
+}
+
+export function logLine(entry, { env = process.env } = {}) {
+  const p = paths(env);
+  mkdirSync(p.base, { recursive: true });
+  const command = typeof entry.command === 'string'
+    ? redactPatientData(entry.command, { tier: 'store_send', replacement: PATIENT_MASK }).text.slice(0, MAX_COMMAND_CHARS + 50)
+    : undefined;
+  // Never the output: only these fields are written.
+  const line = {
+    ts: new Date(entry.ts ?? Date.now()).toISOString(),
+    id: entry.id ?? null,
+    hash: entry.hash ?? null,
+    command,
+    cwd: entry.cwd ?? null,
+    outcome: entry.outcome,
+    reason: entry.reason ?? null,
+    exit: entry.exit ?? null,
+    ms: entry.ms ?? null,
+  };
+  appendFileSync(p.log, JSON.stringify(line) + '\n');
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Off switch (/shelloff, /shellon). The relay calls these for the approver only; Josh can also run them on the PC.
+// ---------------------------------------------------------------------------------------------------------------
+
+export function setShellOff(off, { env = process.env } = {}) {
+  const p = paths(env);
+  mkdirSync(p.base, { recursive: true });
+  if (off) writeFileSync(p.off, new Date().toISOString());
+  else rmSync(p.off, { force: true });
+  return off ? 'PC shell is off. Hermes Cloud commands are refused with no card until /shellon.' : 'PC shell is on. Each command still needs your approval.';
+}
+
+export function handleControlCommand(text, by, { env = process.env } = {}) {
+  const cfg = readConfig(env);
+  if (!cfg || !cfg.approverIds.includes(String(by))) return null;
+  const t = String(text).trim().toLowerCase();
+  if (t === '/shelloff') return setShellOff(true, { env });
+  if (t === '/shellon') return setShellOff(false, { env });
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Main: one SSH request.
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * notify(request) hands the card to the approval relay. With the file relay it does nothing extra: the relay
+ * watches pending/. Returns { exit, stdout, stderr }.
+ */
+export async function handleRequest(command, {
+  env = process.env,
+  cwd = os.homedir(),
+  notify = async () => {},
+  guard = sharedGuardReason,
+  run = runPowerShell,
+  estopPath = defaultEstopPath(env),
+  pollMs = 1000,
+  timeoutMs = APPROVAL_TIMEOUT_MS,
+  clock = () => Date.now(),
+} = {}) {
+  const started = clock();
+  try { sweep({ env, now: started }); } catch {}
+  const pre = precheck(command, { env, estopPath, guard });
+  const hash = shortHash(command ?? '');
+  if (pre.refused) {
+    logLine({ command, hash, cwd, outcome: 'refused', reason: pre.refused }, { env });
+    return { exit: EXIT.refused, stdout: '', stderr: `REFUSED by the PC shell gate: ${pre.refused}. Nothing was run.\n` };
+  }
+  if (!readConfig(env)) {
+    logLine({ command, hash, cwd, outcome: 'refused', reason: 'approval route not set up' }, { env });
+    return { exit: EXIT.refused, stdout: '', stderr: 'REFUSED by the PC shell gate: the approval route is not set up, so nothing can be approved. Nothing was run.\n' };
+  }
+  const request = createRequest({ command, cwd, risks: pre.risks }, { env, now: started, timeoutMs });
+  try {
+    await notify(request);
+  } catch {
+    // The card may still reach Josh through the pending file; the timeout covers a lost card.
+  }
+  const d = await waitForDecision(request, { env, pollMs, clock });
+  if (d.decision !== 'approve') {
+    logLine({ id: request.id, command, hash, cwd, outcome: 'declined', reason: d.why ?? 'declined by Josh' }, { env });
+    return { exit: EXIT.declined, stdout: '', stderr: `DECLINED: ${d.why ?? 'Josh declined this command'}. Nothing was run.\n` };
+  }
+  const res = await run(command, { cwd });
+  const out = filterOutput(res.output);
+  logLine({ id: request.id, command, hash, cwd, outcome: 'approved', reason: res.timedOut ? 'stopped at the 10-minute limit' : null, exit: res.code, ms: res.ms }, { env });
+  return { exit: res.code, stdout: out.text, stderr: res.timedOut ? 'Stopped at the 10-minute limit.\n' : '' };
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  if (args[0] === '--off' || args[0] === '--on') {
+    process.stdout.write(setShellOff(args[0] === '--off') + '\n');
+    return 0;
+  }
+  // For the agent Josh is talking to (on this PC): list cards waiting for him, then relay his answer.
+  if (args[0] === '--pending') {
+    const p = paths();
+    const now = Date.now();
+    const cards = existsSync(p.pending) ? readdirSync(p.pending).map(n => {
+      try { const r = JSON.parse(readFileSync(path.join(p.pending, n), 'utf8')); return r.expires >= now ? { id: r.id, code: r.code, card: r.card, expires: new Date(r.expires).toISOString() } : null; } catch { return null; }
+    }).filter(Boolean) : [];
+    process.stdout.write(JSON.stringify(cards, null, 2) + '\n');
+    return 0;
+  }
+  if (args[0] === '--decide') {
+    const opt = name => { const i = args.indexOf(`--${name}`); return i > 0 ? args[i + 1] : undefined; };
+    const r = recordDecision({ id: args[1], code: opt('code'), by: opt('by'), chat: opt('chat'), words: opt('words'), saidAt: opt('said-at') ? Date.parse(opt('said-at')) : undefined });
+    process.stdout.write(JSON.stringify(r) + '\n');
+    return r.ok ? 0 : 1;
+  }
+  const command = process.env.SSH_ORIGINAL_COMMAND;
+  const r = await handleRequest(command);
+  if (r.stdout) process.stdout.write(r.stdout);
+  if (r.stderr) process.stderr.write(r.stderr);
+  return r.exit;
+}
+
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  main().then(code => process.exit(code), () => { process.stderr.write('REFUSED: the PC shell gate failed, so nothing was run.\n'); process.exit(EXIT.error); });
+}

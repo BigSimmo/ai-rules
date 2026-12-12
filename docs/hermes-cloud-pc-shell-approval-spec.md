@@ -1,6 +1,6 @@
 # Hermes Cloud PC shell: approve every command (spec, 12 Dec 2026)
 
-Status: proposed, not built. Lane 2 (it changes a guard and a permission), so Josh merges it himself
+Status: built on this branch (pc-shell-gate.mjs, pc-shell-gate.cmd, pc-shell-gate-keys.ps1, test-pc-shell-gate.mjs); not switched on. Lane 2 (it changes a guard and a permission), so Josh merges it himself
 and the PC session applies nothing until Josh gives his exact words in that PC chat.
 
 Josh's ask (Claude chat, 12 Dec 2026): "Please give a full terminal connector for Hermes' cloud but it
@@ -33,19 +33,25 @@ the cloud's `:8642`) is not changed by this spec.
      classifiers in `shared-guard-adapter.mjs` rather than writing new lists.
    - **Refuse hidden commands:** `-EncodedCommand`, base64 or download piped into `Invoke-Expression`,
      and anything over 1,500 characters, because the card could not show what would really run.
-   - **Approval card:** sent by a PC-side Telegram bot whose token Hermes Cloud never holds, so a
-     compromised cloud cannot approve its own request. The card shows the exact command in full, the
-     folder it runs in, a short hash, and a warning line for risky actions (delete, move, install,
-     registry, services, network, scheduled tasks). Buttons: Approve and Decline.
-   - **Approval rules:** accepted only from Josh's Telegram user ID, only for that card's one-time
-     code, once. No answer within 5 minutes counts as Decline. A changed command needs a new card.
+   - **Approval card (changed 12 Dec 2026):** Josh: "For approval… it should be whatever agent I am talking
+     to!" The gate writes a one-time card (`pending/<id>.json`: exact command in full, folder, short hash, a
+     warning line for risky actions such as delete, move, install, registry, services, network, scheduled tasks).
+     The PC agent Josh is talking to (Claude, Codex or PC Hermes) shows him the card (`--pending`) and passes on
+     his answer (`--decide <id> --code <code> --by <agent> --chat <chat> --words "<his exact words>"
+     --said-at <time>`). No Telegram bot.
+   - **Approval rules:** only agents listed in `config.json` `relayAgents` may pass on an answer. Hermes Cloud is
+     never listed: Josh chose "Keep it blocked" (12 Dec 10:00 AWST), so the requester cannot approve itself, and
+     the gate refuses any command that names the gate. His words must be a clear yes or no, said after the card
+     was made and before it expired. Each card's code works once and a decision file is consumed when read. No
+     answer within 5 minutes counts as Decline. A changed command needs a new card.
    - **Run:** `powershell -NoProfile -NonInteractive -Command <exactly the approved text>`, with a
      10-minute time limit.
-   - **Output:** passed through `patient_filter.py` at the store/send tier and capped in size before it
+   - **Output:** passed through the store/send tier of the shared patient filter (`patient-filter.mjs`, same
+     `sensitive-patterns.json` spec as `patient_filter.py`) and capped in size before it
      goes back to the cloud.
    - **Log:** one JSON line per request (time, hash, command text after the patient filter, approved,
      declined or refused, exit code, run time). Never the output.
-3. **Off switch for Josh:** a flag file plus a `/shelloff` and `/shellon` command on the PC bot.
+3. **Off switch for Josh:** a flag file plus `/shelloff` and `/shellon` passed on by a relay agent, or the gate's own switches run by Josh on the PC.
 
 ## What changes for Josh
 
@@ -55,7 +61,7 @@ the cloud's `:8642`) is not changed by this spec.
 
 ## Tests (made-up data only, on the PC)
 
-Refused path and refused command cases; hidden-command cases; approval from another Telegram user is
+Refused path and refused command cases; hidden-command cases; approval passed on by an agent that is not a listed relay is
 ignored; a reused approval is ignored; timeout declines; off switch and ESTOP refuse with no card;
 port forwarding and SFTP fail for the key; a made-up UMRN next to a made-up name is masked in the
 output; the log holds no output. Add them as `test-pc-shell-gate.mjs` and run with `node --test`.
