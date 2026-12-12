@@ -33,7 +33,10 @@ writeFileSync(path.join(hermesHome, 'config.yaml'), 'approvals:\n  mode: manual\
 const hermesNonce = 'browser-test-nonce-0123456789';
 const hermesAttest = path.join(tmp, 'attest.json');
 writeFileSync(hermesAttest, JSON.stringify({ pid: process.pid, nonce: hermesNonce }));
-const HERMES_INTERACTIVE_ENV = { HERMES_HOME: hermesHome, HERMES_GUARD_INTERACTIVE_ASK: hermesNonce, SHARED_GUARD_INTERACTIVE_ATTEST: hermesAttest, HERMES_INTERACTIVE: '1' };
+// When this suite itself runs inside a Hermes cron or gateway job, that job's headless markers are inherited and the
+// adapter rightly denies. Clear them here so the interactive check tests the adapter, not the caller's session (12 Dec 2026).
+const HERMES_INHERITED_HEADLESS = Object.fromEntries(['HERMES_HEADLESS_NO_ASK', 'HERMES_CRON_SESSION', 'HERMES_SINGLE_QUERY_SESSION', 'HERMES_GATEWAY_SESSION', 'HERMES_EXEC_ASK', 'HERMES_YOLO_MODE'].map(k => [k, '0']));
+const HERMES_INTERACTIVE_ENV = { ...HERMES_INHERITED_HEADLESS, HERMES_SESSION_PLATFORM: '', HERMES_HOME: hermesHome, HERMES_GUARD_INTERACTIVE_ASK: hermesNonce, SHARED_GUARD_INTERACTIVE_ATTEST: hermesAttest, HERMES_INTERACTIVE: '1' };
 
 const SHELL_BLOCKS = [
   ['cdp-9222', 'chrome.exe --remote-debugging-port=9222'],
