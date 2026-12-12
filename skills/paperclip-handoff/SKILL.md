@@ -7,9 +7,11 @@ description: Paperclip multi-agent handoff, auto-routing, and checkout protocol.
 
 Use the `paperclip` MCP server as Josh's sole live master coding & ops board (`Cloud Paperclip` on GCP VM `paperclip-cloud` since 11 Dec 2026; use `https://paperclip-mcp.joshsimpson.me`, not the Access-walled `paperclip.joshsimpson.me`; cloud ESTOP `sudo paperclip-estop`; with `paperclip-guard-proxy` refusing a UMRN/MRN near a patient name, and enforcing execution policy). Notion is Docs-only (Knowledge/SOPs/Prompt Vault/Rules mirror), not a task ledger.
 
+Since 12 Dec 2026 (Josh) Paperclip is the source of truth for work: every task, every request to another agent, and its discussion in task comments. Crosswalk keeps only Josh's email inbox, shared notes, keys, alerts, and a temporary fallback for Dot and OpenClaw until they reach Paperclip reliably. Do not post agent requests as Crosswalk messages or tasks, and do not treat a Crosswalk or Notion copy as the record.
+
 ## When to Automatically Use Paperclip
 
-- Use Paperclip when Josh explicitly requests it or asks for a peer handoff. Honour an explicit no-delegation request.
+- Use Paperclip for every request to another agent and for its discussion, and when Josh asks for a peer handoff. Honour an explicit no-delegation request.
 - Route a meaningful handoff when a peer has the access, expertise or independent judgement the task needs. Diagnose repeated failures and use a verified authorised alternative when available. Take Josh's decisions to him once with a recommendation.
 - Split independent work into child issues (`parentId`) when parallel execution helps. Keep a task that needs to resume across sessions on its original record, with the deliverable, evidence and next action. Keep routine single-owner work local.
 - **Non-runnable seats (skip):** `claude-desktop` (interactive-only) and any currently paused agent.
@@ -18,7 +20,7 @@ Use the `paperclip` MCP server as Josh's sole live master coding & ops board (`C
 ## 1. Create, Checkout, and Comment
 
 1. **Verify connectivity / identity if needed:** interactive board-key sessions (`antigravity`, `claude-cli`, `claude-desktop`, `grokbot`) intentionally get `401` on `paperclipMe` — verify connectivity with `paperclipListAgents` instead, and always prefix comments with `[<agent-name>]`. Agent-key or active Paperclip-run sessions (`codex`, `hermes-local`, `hermes-cloud`, `openclaw-local`, `openclaw-cloud`) can call `paperclipMe` to confirm their agent identity.
-2. **Create scoped tasks:** use `paperclipCreateIssue` on the single owning project (`Agent Ops`, `PsychSift`, `Ward Flow`, or `Caring Contacts`) with a clear goal, target paths, verification criteria, and hard lines.
+2. **Create scoped tasks:** use `paperclipCreateIssue` on the single owning project (`Agent Ops`, `PsychSift`, `Ward Flow`, `Caring Contacts`, or `Communication`) with a clear goal, target paths, verification criteria, and hard lines. Every task gets exactly one owning project, so it shows on the right board and in the daily digest.
 3. **Smart worker & model allocation:** Keep the coordinator role (`@hermes-cloud` or local lead) for planning, routing, and integration, and route subtasks to the lightest capable worker/model for the job (for example, `codex` defaults to `gpt-6.2-sol` at `medium` reasoning; pass `PAPERCLIP_CODEX_MODEL` / `PAPERCLIP_CODEX_REASONING_EFFORT` only when a lighter or higher-capability/frontier run is genuinely warranted).
 4. **Checkout before working:** call `paperclipCheckoutIssue` before changing code or status on an assigned issue.
 5. **Post concrete evidence:** call `paperclipAddComment` with exact paths, commands run, results, and what remains undone. Always prefix comments with `[<agent-name>]` for audit readability alongside the named board key.
