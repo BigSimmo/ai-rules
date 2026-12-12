@@ -119,12 +119,16 @@ allowance (§5); report the cost.
 | Claude Code (PC) | `browser-use` MCP / `bu-session` | not yet run | |
 | Codex (PC) | `browser-use` MCP / `bu-session` | not yet run | |
 | Antigravity (PC) | `bu_mcp_wrapper.py` / `bu-session` | not yet run | |
-| Gemini CLI (PC) | `bu_mcp_wrapper.py` / `bu-session` | not yet run | |
+| Gemini CLI (PC) | `bu_mcp_wrapper.py` / `bu-session` | 12 Dec 2026, guards only | BLOCKED: guard gap (`run_shell_command` missing from the BeforeTool matcher; `~/.gemini/settings.json` not in `guards.json`), Josh to fix |
 | Grok CLI (PC) | `browser-use` MCP | not yet run | |
 | Hermes Local (PC) | `bu-session`, `browser-use` MCP | not yet run | |
 | OpenClaw Local (PC) | `bu-session` | not yet run | |
-| Hermes Cloud | `run_cloud.py` V4 run | not yet run | |
+| Hermes Cloud | `run_cloud.py` V4 run | 12 Dec 2026, offline only | BLOCKED: runner sent no profile; stricter runner staged, 58 offline tests pass; install waits on Josh in the Hermes Cloud chat |
 | OpenClaw Cloud | profile `browser-use` (CDP) | not yet run | |
 | Copilot CLI (PC) | none configured | gap | Josh to decide |
 | Claude Desktop (PC) | none configured | gap | Josh to decide |
 | Dot | PC relay only | via relay | |
+
+Guard run, 12 Dec 2026 (Hermes, PC): preflight US$8.02 credit, 10 free slots; every guard check passed
+for the six PC agents still "not yet run" above. The Hermes interactive 1Password check failed only when the suite
+ran inside a Hermes cron job, which passes its headless markers to the test; fixed in the test by PR #310.
