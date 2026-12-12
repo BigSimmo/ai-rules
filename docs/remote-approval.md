@@ -14,10 +14,12 @@ unchanged.
    permission prompt in the Claude app; Josh taps Allow or Deny there. Lane 2 steps (guard-file edits,
    tripwire `-Accept`) still need Josh's exact words in the chat first; the prompt tap then runs that step. With
    `"inputNeededNotifEnabled": true` in `C:\Users\joshs\.claude\settings.json` he gets a push notification.
-   Claude Code's own auto-mode checker is separate: its `autoMode` block (`docs/claude-code-automode.json`, added by PR 295; until that merges, see that PR)
+   Claude Code's own auto-mode checker is separate: its `autoMode` block (`docs/claude-code-automode.json`)
    lists Josh's own systems so routine admin isn't refused before the hooks see it.
-2. **Hermes over Telegram.** Hermes's remote-ask route (`ask-allowlist.json`, Josh's private Telegram chat)
-   already turns a guard "ask" into a Telegram yes/no. Production uses its own `/prod` command (HOOKS.md).
+2. **No Telegram (Josh, 12 Dec 2026).** Telegram is never an approval route. Hermes's old remote-ask and
+   confirm-code routes are retired: a Hermes step that needs Josh is asked in the Claude app and his exact words are
+   relayed with `approve-cloud.ps1` or the cloud inbox. The weekly rules batch takes his Claude-app answer with
+   `rules-batch.py collect --relay`.
 3. **Unattended agents (Paperclip runs, cron, Codex).** They cannot ask, so a vital step is parked: the agent
    marks its task blocked and assigned to Josh naming the action only (never secrets or patient details); a
    Claude thread works out the exact command at run time and runs it through route 1 once Josh says yes.
