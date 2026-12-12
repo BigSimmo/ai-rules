@@ -82,6 +82,17 @@ export function originForTask(task, { board = null } = {}) {
   return { cloud: false };
 }
 
+/**
+ * Environment a pick-up step (Paperclip adapter, Crosswalk pick-up, hand-off receiver, Hermes Cloud to Hermes Local
+ * route) adds when it starts a PC agent on a task, so the agent's shell guard knows the work is Hermes Cloud's.
+ * Returns {} for Josh's own work. A starter must not pass PC_TASK_ORIGIN through from the task itself.
+ */
+export function originEnv(task, { board = null, via = 'agent' } = {}) {
+  if (!SUBMIT_ROUTES.includes(via)) throw new Error(`unknown route ${via}`);
+  const o = originForTask(task, { board });
+  return o.cloud ? { PC_TASK_ORIGIN: 'hermes-cloud', PC_TASK_VIA: via } : {};
+}
+
 /** Hermes payloads carry extra.session_origin; any field naming Hermes Cloud marks the session. */
 export function originForPayload(payload, env = process.env) {
   const fromEnv = cloudOriginFromEnv(env);
@@ -146,7 +157,8 @@ export const ROUTES = Object.freeze([
   { id: 'ssh-command', how: "SSH key: the cloud helper `pc '<PowerShell>'`, including `hermes chat --oneshot`, coding CLIs in worktrees, `pc-tools control`, `drive-store` fallback and staging admin proposals", fix: 'gate', cover: 'forced command pc-shell-gate.cmd on the Hermes Cloud key: every command waits for a card' },
   { id: 'ssh-copy-forward', how: 'SSH file copy (SFTP, scp), port forwarding, agent forwarding, interactive terminal', fix: 'refuse', cover: '`restrict` on the key; the gate also refuses scp/sftp/rsync text' },
   { id: 'approved-run-children', how: 'Anything an approved command starts (PC Hermes, a coding CLI) trying to approve its own next step or reopen the shell', fix: 'refuse', cover: 'gate marks the run PC_TASK_ORIGIN=hermes-cloud; such agents cannot relay an answer, switch the shell on or touch the gate' },
-  { id: 'paperclip', how: 'Paperclip issue created or assigned by Hermes Cloud to a PC agent (Hermes Local, Codex, Grok, Claude)', fix: 'gate', cover: 'pick-up marks the run with originForTask(); cloud-origin-shell-guard.mjs sends each shell command to the card, refuses other execution' },
+  { id: 'paperclip', how: 'Paperclip issue created or assigned by Hermes Cloud to a PC agent (Hermes Local, Codex, Grok, Claude), started through the PC Paperclip adapters', fix: 'gate', cover: 'the adapter sets originEnv() from the issue; cloud-origin-shell-guard.mjs sends each shell command to the card, refuses other execution' },
+  { id: 'cloud-handoff-receiver', how: 'The local cloud-to-PC hand-off receiver and its pick-up queue, which start Antigravity, Hermes Local, Grok or OpenClaw workers on the PC', fix: 'gate', cover: 'the receiver starts workers with originEnv(); OpenClaw targets are refused for Cloud-origin hand-offs (openclaw-node)' },
   { id: 'crosswalk', how: 'Crosswalk task or post `for` a PC agent (joshagentshq, joshsimpson-agents), including crosswalk_peek.py pick-ups', fix: 'gate', cover: 'same as Paperclip: board work with no creator on record counts as Hermes Cloud’s' },
   { id: 'hermes-local-handoff', how: 'Hermes Cloud to Hermes Local routing (specialist routing, up to 3 hops) and the hermes_ask bridge', fix: 'gate', cover: "Hermes' session origin names Hermes Cloud: shell commands go to the card" },
   { id: 'hermes-bridge', how: 'A message through the Hermes messaging bridge (Telegram, Discord and so on) that a PC agent acts on', fix: 'gate', cover: 'treated as Hermes Cloud’s when the sender or relay chain names it; Telegram is never an approval route' },

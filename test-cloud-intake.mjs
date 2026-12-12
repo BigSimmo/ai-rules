@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import {
-  GATE_CAPABLE_AGENTS, ROUTES, SUBMIT_ROUTES, cloudOriginFromEnv, intakeDecision, isGateSubmit, originForPayload,
+  GATE_CAPABLE_AGENTS, ROUTES, SUBMIT_ROUTES, cloudOriginFromEnv, intakeDecision, isGateSubmit, originEnv, originForPayload,
   originForTask, submitLine,
 } from './cloud-intake.mjs';
 import { guardDecision } from './cloud-origin-shell-guard.mjs';
@@ -42,6 +42,14 @@ test('origin: the environment marker, Hermes session origin, and task creators',
   assert.equal(originForTask({ text: 'Run the check', from: 'Grok Bot', relay_chain: ['Josh', 'Grok Bot'] }, { board: 'crosswalk' }).cloud, false);
   assert.equal(originForTask({ text: 'x', from: 'Josh', relay_chain: ['Cloud Hermes', 'Josh'] }, { board: 'crosswalk' }).cloud, true, 'a relay chain through Hermes Cloud counts');
   assert.equal(originForTask({ text: 'x', author: 'Insurgent Hologram' }, { board: 'crosswalk' }).cloud, true);
+});
+
+test('originEnv: pick-up steps mark Cloud work and leave Josh’s own work alone', () => {
+  assert.deepEqual(originEnv({ createdBy: 'hermes-cloud' }, { board: 'paperclip', via: 'paperclip' }), { PC_TASK_ORIGIN: 'hermes-cloud', PC_TASK_VIA: 'paperclip' });
+  assert.deepEqual(originEnv({ prompt: 'made-up hand-off' }, { board: 'handoff', via: 'handoff' }), { PC_TASK_ORIGIN: 'hermes-cloud', PC_TASK_VIA: 'handoff' }, 'a hand-off with no creator counts as Hermes Cloud’s');
+  assert.deepEqual(originEnv({ createdBy: 'Josh' }, { board: 'paperclip', via: 'paperclip' }), {});
+  assert.throws(() => originEnv({}, { via: 'telegram' }));
+  assert.equal(cloudOriginFromEnv({ ...clean(), ...originEnv({}, { board: 'crosswalk', via: 'crosswalk' }) }).via, 'crosswalk');
 });
 
 test('intake decisions: data is fine, commands go to the card, approvals are never relayed', () => {
