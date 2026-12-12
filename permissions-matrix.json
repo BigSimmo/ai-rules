@@ -2,7 +2,7 @@
   "schema_version": 1,
   "description": "Canonical machine-readable inventory of Josh's standing AI permissions and hard lines.",
   "owner": "Dr Joshua Simpson (Josh)",
-  "updated_awst": "2026-12-12T13:00:00+08:00",
+  "updated_awst": "2026-12-12T11:30:00+08:00",
   "entries": [
     {
       "id": "mail.wa_health.read_draft_ocr",
@@ -310,7 +310,7 @@
       ],
       "approved_by": "Josh (asked in his Claude chat, 12 Dec 2026)",
       "approved_date": "2026-12-12",
-      "notes": "Josh, 12 Dec 2026, chose \"Agent card\" over a Telegram bot: every close or restart makes a one-time card; Claude or Codex (the only relay agents) shows it to Josh in chat and passes on his exact words with pc-monitor/approve.mjs, a local command that is not an MCP tool, so no MCP caller can answer its own card. Single use; no answer within 5 minutes counts as no. Graceful close first; a force close needs a second card warning that unsaved work is lost. Never closed even with approval: Windows system processes, Defender and firewall, 1Password, Tailscale, cloudflared, OpenSSH, and the node, python and PowerShell hosts that run guards, hooks, the shell gate, the hub, clinical RAG and pc-monitor itself. Restart covers only connectors marked restartable in pc-monitor/connectors.json; Hermes and OpenClaw gateways keep the 2-4 AM idle rule (global-rules 5a) and clinical RAG is never restarted from here (5b). Dot gets readings and open only."
+      "notes": "Josh, 12 Dec 2026, chose \"Agent card\" over a Telegram bot: every close or restart makes a one-time card; Claude or Codex (the only relay agents) shows it to Josh in chat and passes on his exact words with pc-monitor/approve.mjs, a local command that is not an MCP tool, so no MCP caller can answer its own card. Closing (and force closing) also needs the 6-digit code from the authenticator app on Josh's phone (Josh, 12 Dec 2026: \"Add the phone code\"; pc-monitor/phone-code.mjs): only the pc-monitor server reads the key and checks the code, each code works once, and closing is refused until Josh sets it up himself in his own terminal. Single use; no answer within 5 minutes counts as no. Graceful close first; a force close needs a second card warning that unsaved work is lost. Never closed even with approval: Windows system processes, Defender and firewall, 1Password, Tailscale, cloudflared, OpenSSH, and the node, python and PowerShell hosts that run guards, hooks, the shell gate, the hub, clinical RAG and pc-monitor itself. Restart covers only connectors marked restartable in pc-monitor/connectors.json; Hermes and OpenClaw gateways keep the 2-4 AM idle rule (global-rules 5a) and clinical RAG is never restarted from here (5b). Dot gets readings and open only."
     }
   ]
 }

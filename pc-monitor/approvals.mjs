@@ -8,14 +8,23 @@
  * ALLOWED_RELAY_AGENTS count. The decide route is a local command only: it is never an MCP tool, so a caller that
  * reaches pc-monitor over MCP (including Hermes Cloud through the gateway) cannot answer its own card.
  * Each code works once, a decision file is consumed when read, and no answer within 5 minutes counts as no.
+ *
+ * Closing a program (and a force close) also needs the 6-digit code from the authenticator app on Josh's phone
+ * (phone-code.mjs; Josh, 12 Dec 2026: "Add the phone code"). The card's own code is in a file any local program can
+ * read; the phone code is not on the PC, so an agent cannot approve a close by itself. The server checks the phone
+ * code; approve.mjs only passes it on. Whether a card needs it follows from the card's kind, never from a field in
+ * the card file, so editing a card cannot switch it off.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, renameSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { CODE_RE, splitCode } from './phone-code.mjs';
 
 export const APPROVAL_TIMEOUT_MS = 5 * 60_000;
 export const ALLOWED_RELAY_AGENTS = Object.freeze(['claude', 'codex']);
+export const PHONE_CODE_KINDS = Object.freeze(['close', 'force']);
+export const needsPhoneCode = card => PHONE_CODE_KINDS.includes(String(card?.kind ?? ''));
 
 export function stateDir(env = process.env) {
   // Not under AppData: packaged apps (the Claude desktop app among them) see a private copy of AppData, so a card
@@ -76,6 +85,21 @@ export function decisionFromWords(words) {
   return null;
 }
 
+/**
+ * Josh's answer to a card. For a card that needs the phone code, the code may be in his words ("yes 482 913") or be
+ * his whole answer ("482913"); passed on separately, it must match any code in his words.
+ */
+export function readAnswer(words, { phone = false, phoneCode } = {}) {
+  if (!phone) return { decision: decisionFromWords(words), phoneCode: null };
+  const { code, rest } = splitCode(words);
+  const passed = phoneCode != null && String(phoneCode).trim() !== '' ? String(phoneCode).replace(/[\s-]/g, '') : null;
+  if (rest && DECLINE_WORDS_RE.test(rest)) return { decision: 'decline', phoneCode: null };
+  if (code && passed && code !== passed) return { decision: null, phoneCode: null };
+  const given = passed ?? code;
+  const decision = rest ? decisionFromWords(rest) : (given ? 'approve' : null);
+  return { decision, phoneCode: given };
+}
+
 function safeEqual(a, b) {
   const x = Buffer.from(String(a ?? ''), 'utf8');
   const y = Buffer.from(String(b ?? ''), 'utf8');
@@ -91,6 +115,9 @@ export function cardText(card) {
     lines.push(`${card.caller || 'An agent'} wants to close a program on your PC:`, '', `Program: ${t.name}`, `Process ID: ${t.pid}`, `Memory: ${t.memory_mb} MB`, '', 'It will be asked to close normally first (it may ask you to save).');
   } else if (card.kind === 'force') {
     lines.push(`${t.name} (process ${t.pid}) did not close within 20 seconds.`, '', 'Force close it now? Unsaved work in it will be lost.');
+  }
+  if (needsPhoneCode(card)) {
+    lines.push('', 'To approve, say yes with the 6-digit pc-monitor code from the authenticator app on your phone. Each code works once, so wait for a new one if it still shows the last code you used.');
   } else if (card.kind === 'restart') {
     lines.push(`${card.caller || 'An agent'} wants to restart a connector on your PC:`, '', `Connector: ${t.connector}`);
   }
@@ -143,21 +170,27 @@ export function listOpenCards({ env = process.env } = {}) {
 /**
  * Called by the agent Josh is talking to once he answers. Records the decision only if the relaying agent is Claude or
  * Codex, his words are a clear yes or no said while the card was open, the card is still pending and the code matches.
+ * A yes to a close also needs his phone code; the server checks it when it reads the decision.
  */
-export function recordDecision({ id, code, by, words, chat, saidAt }, { env = process.env, now = Date.now() } = {}) {
+export function recordDecision({ id, code, by, words, chat, saidAt, phoneCode }, { env = process.env, now = Date.now() } = {}) {
   const p = ensureDirs(env);
   if (!relayAgents(env).includes(relayAgentId(by))) return { ok: false, reason: 'this agent is not allowed to pass on approvals (Claude and Codex only)' };
   if (!ID_RE.test(String(id))) return { ok: false, reason: 'bad card id' };
   if (!String(chat ?? '').trim()) return { ok: false, reason: 'name the chat Josh answered in' };
-  const decision = decisionFromWords(words);
-  if (!decision) return { ok: false, reason: "Josh's words are not a clear yes or no; ask him again" };
   const card = readCard(id, { env });
   if (!card || card.status !== 'pending') return { ok: false, reason: 'card is not pending (answered, expired or unknown)' };
+  const answer = readAnswer(words, { phone: needsPhoneCode(card), phoneCode });
+  const decision = answer.decision;
+  if (!decision) return { ok: false, reason: "Josh's words are not a clear yes or no; ask him again" };
+  if (decision === 'approve' && needsPhoneCode(card) && !CODE_RE.test(String(answer.phoneCode ?? ''))) {
+    return { ok: false, reason: "closing needs the 6-digit pc-monitor code from Josh's phone as well as his yes; ask him for it" };
+  }
   if (now > card.expires) return { ok: false, reason: 'card expired' };
   const said = Number(saidAt ?? now);
   if (!Number.isFinite(said) || said < card.created || said > card.expires || said > now) return { ok: false, reason: "Josh answered outside this card's 5 minutes" };
   if (!safeEqual(code, card.code)) return { ok: false, reason: 'code does not match' };
   const record = { id, code, decision, by: relayAgentId(by), chat: String(chat).slice(0, 200), words: String(words).slice(0, 500), saidAt: said, at: now };
+  if (needsPhoneCode(card) && decision === 'approve') record.phoneCode = answer.phoneCode;
   try {
     writeFileSync(path.join(p.decisions, `${id}.json`), JSON.stringify(record), { flag: 'wx' });
   } catch {
@@ -166,8 +199,12 @@ export function recordDecision({ id, code, by, words, chat, saidAt }, { env = pr
   return { ok: true, reason: decision };
 }
 
-/** Reads and consumes the decision for a card; every field is checked again, so a hand-written file still fails. */
-export function takeDecision(card, { env = process.env } = {}) {
+/**
+ * Reads and consumes the decision for a card; every field is checked again, so a hand-written file still fails.
+ * For a close, phoneCode (the server's checker from phone-code.mjs) must accept Josh's phone code; with no checker,
+ * or a wrong, old or reused code, the card is declined.
+ */
+export function takeDecision(card, { env = process.env, phoneCode = null, now = Date.now() } = {}) {
   const p = ensureDirs(env);
   const file = path.join(p.decisions, `${card.id}.json`);
   if (!existsSync(file)) return null;
@@ -180,7 +217,13 @@ export function takeDecision(card, { env = process.env } = {}) {
   if (!relayAgents(env).includes(relayAgentId(d.by))) return { decision: 'decline', why: 'decision not passed on by Claude or Codex' };
   if (d.id !== card.id || !safeEqual(d.code, card.code)) return { decision: 'decline', why: 'decision does not match this card' };
   if (typeof d.at !== 'number' || d.at > card.expires) return { decision: 'decline', why: 'decision came after the time limit' };
-  if (d.decision !== 'approve' || decisionFromWords(d.words) !== 'approve') return { decision: 'decline', why: d.decision === 'decline' ? 'Josh declined' : "Josh's words were not a clear yes" };
+  const phone = needsPhoneCode(card);
+  const answer = readAnswer(d.words, { phone, phoneCode: d.phoneCode });
+  if (d.decision !== 'approve' || answer.decision !== 'approve') return { decision: 'decline', why: d.decision === 'decline' ? 'Josh declined' : "Josh's words were not a clear yes" };
+  if (phone) {
+    if (!phoneCode || typeof phoneCode.verify !== 'function') return { decision: 'decline', why: 'the phone code is not set up on this PC' };
+    if (!CODE_RE.test(String(answer.phoneCode ?? '')) || !phoneCode.verify(answer.phoneCode, now)) return { decision: 'decline', why: 'the phone code was wrong, too old or already used' };
+  }
   return { decision: 'approve', by: d.by };
 }
 

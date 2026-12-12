@@ -6,12 +6,15 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createMonitor } from './core.mjs';
-import { createCard, readCard, recordDecision, setOff, paths, decisionFromWords } from './approvals.mjs';
+import { createCard, readCard, recordDecision, setOff, paths, decisionFromWords, needsPhoneCode, readAnswer } from './approvals.mjs';
+import { createPhoneCode, hotp, totp, stepAt, splitCode, base32Encode, base32Decode, checkCode, setup as phoneSetup, secretPath } from './phone-code.mjs';
 import { handleRpc, filterReply, createHttpServer } from './server.mjs';
 import { run as approveCli } from './approve.mjs';
 
 const FAKE_NAME = 'Jane Citizen';
 const FAKE_UMRN = 'A1234567';
+// A made-up authenticator key for the tests (RFC 6238's own test key). Josh's real key never leaves his PC's DPAPI file.
+const PHONE_SECRET = Buffer.from('12345678901234567890');
 
 function fakeSys(overrides = {}) {
   const calls = { graceful: [], force: [], launch: [], restart: [] };
@@ -41,20 +44,27 @@ function fakeSys(overrides = {}) {
   return sys;
 }
 
-function setup({ sysOverrides, clock } = {}) {
+function setup({ sysOverrides, clock, phoneSetUp = true } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'pcmon-test-'));
   const env = { ...process.env, PC_MONITOR_DIR: dir };
   const estopPath = path.join(dir, 'ESTOP-test');
   const sys = fakeSys(sysOverrides);
   let t = Date.parse('2026-12-12T02:00:00Z');
   const now = clock || (() => t);
-  const mon = createMonitor({ sys, env, estopPath, now, gracefulWaitMs: 20_000 });
+  if (phoneSetUp) writeFileSync(secretPath(env), 'stand-in for the DPAPI file');
+  const phoneCode = createPhoneCode({ env, loadSecret: () => PHONE_SECRET });
+  const mon = createMonitor({ sys, env, estopPath, now, gracefulWaitMs: 20_000, phoneCode });
   return { dir, env, estopPath, sys, mon, now, advance: ms => { t += ms; } };
 }
 
 const call = (mon, name, args = {}, ctx = { caller: 'Test agent' }) => mon.tools[name].fn(args, ctx);
-const relay = (env, card, { by = 'claude', words = 'yes', at } = {}) =>
-  recordDecision({ id: card.card_id ?? card.id, code: readCard(card.card_id ?? card.id, { env }).code, by, words, chat: 'test chat', saidAt: at }, { env, now: at });
+// Passes on Josh's answer. For a close, the phone code his app would show at that moment goes with it, unless the test
+// gives its own (phoneCode: null leaves it out).
+const relay = (env, card, { by = 'claude', words = 'yes', at, phoneCode } = {}) => {
+  const c = readCard(card.card_id ?? card.id, { env });
+  const code = phoneCode === undefined ? (needsPhoneCode(c) ? totp(PHONE_SECRET, at ?? Date.now()) : undefined) : (phoneCode ?? undefined);
+  return recordDecision({ id: c.id, code: c.code, by, words, chat: 'test chat', saidAt: at, phoneCode: code }, { env, now: at });
+};
 
 // ---------------------------------------------------------------------------------------------------------------
 // Readings
@@ -171,7 +181,7 @@ test('a program still open after 20 seconds needs a second card before a force c
   relay(env, r, { at: now() });
   await mon.tick();
   assert.equal(readCard(r.card_id, { env }).status, 'closing');
-  advance(21_000);
+  advance(31_000); // past 20 seconds, and into the next 30-second step so Josh's phone shows a new code
   await mon.tick();
   const first = readCard(r.card_id, { env });
   assert.equal(first.status, 'needs_force');
@@ -412,4 +422,168 @@ test('HTTP: token required, loopback Host only, no browser Origin', async () => 
   } finally {
     server.close();
   }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Phone code (Josh, 12 Dec 2026: "Add the phone code")
+// ---------------------------------------------------------------------------------------------------------------
+
+test('phone code: codes match the RFC 6238 test values and the key survives base32', () => {
+  assert.equal(hotp(PHONE_SECRET, 0), '755224'); // RFC 4226 appendix D
+  assert.equal(totp(PHONE_SECRET, 59_000), '287082'); // RFC 6238 appendix B, last 6 digits
+  assert.equal(totp(PHONE_SECRET, 1_111_111_109_000), '081804');
+  assert.deepEqual(base32Decode(base32Encode(PHONE_SECRET)), PHONE_SECRET);
+  assert.deepEqual(splitCode('yes 482 913'), { code: '482913', rest: 'yes' });
+  assert.deepEqual(splitCode('482913'), { code: '482913', rest: '' });
+  assert.equal(splitCode('yes 1234567').code, null, 'seven digits are not a code');
+});
+
+test('phone code: a code works once, for about 2 minutes, and never an older step', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'pcmon-code-'));
+  const env = { ...process.env, PC_MONITOR_DIR: dir };
+  const t = Date.parse('2026-12-12T02:00:10Z');
+  assert.equal(checkCode(PHONE_SECRET, totp(PHONE_SECRET, t - 90_000), { env, now: t }), true, '3 steps old still works');
+  assert.equal(checkCode(PHONE_SECRET, totp(PHONE_SECRET, t - 120_000), { env, now: t }), false, 'older than that never does');
+  assert.equal(checkCode(PHONE_SECRET, totp(PHONE_SECRET, t), { env, now: t }), true);
+  assert.equal(checkCode(PHONE_SECRET, totp(PHONE_SECRET, t), { env, now: t }), false, 'the same code a second time');
+  assert.equal(checkCode(PHONE_SECRET, totp(PHONE_SECRET, t - 30_000), { env, now: t }), false, 'an earlier step after a later one was used');
+  assert.equal(checkCode(PHONE_SECRET, totp(PHONE_SECRET, t + 30_000), { env, now: t + 30_000 }), true, 'the next code works');
+  assert.equal(checkCode(PHONE_SECRET, 'abcdef', { env, now: t }), false);
+});
+
+test('phone code: closing is refused until Josh has set it up; opening and restarting are not affected', async () => {
+  const { mon } = setup({ phoneSetUp: false });
+  const r = await call(mon, 'pc_close_program', { name: 'notepad' });
+  assert.equal(r.ok, false);
+  assert.match(r.refused, /phone code, which is not set up/);
+  assert.equal((await call(mon, 'pc_open_program', { name: 'notepad' })).ok, true);
+  assert.equal((await call(mon, 'pc_restart_connector', { connector: 'codex-hub' })).ok, true);
+});
+
+test('phone code: a yes without the code is not passed on, and a wrong code declines the card', async () => {
+  const { mon, sys, env, now } = setup();
+  const r = await call(mon, 'pc_close_program', { name: 'notepad' });
+  assert.match(r.card, /6-digit pc-monitor code/);
+  const noCode = relay(env, r, { at: now(), phoneCode: null });
+  assert.equal(noCode.ok, false);
+  assert.match(noCode.reason, /code from Josh's phone/);
+  assert.equal(relay(env, r, { at: now(), phoneCode: '000000' }).ok, true, 'recorded; only the server can check it');
+  await mon.tick();
+  assert.equal(readCard(r.card_id, { env }).status, 'declined');
+  assert.match(readCard(r.card_id, { env }).result, /phone code was wrong/);
+  assert.equal(sys.calls.graceful.length, 0);
+});
+
+test('phone code: the code in his words is enough, and his code alone counts as a yes', async () => {
+  const { mon, sys, env, now, advance } = setup();
+  const r = await call(mon, 'pc_close_program', { name: 'notepad' });
+  const code = totp(PHONE_SECRET, now());
+  assert.equal(relay(env, r, { at: now(), words: `yes ${code.slice(0, 3)} ${code.slice(3)}`, phoneCode: null }).ok, true);
+  await mon.tick();
+  assert.deepEqual(sys.calls.graceful, [4242]);
+  assert.equal(readAnswer(code, { phone: true }).decision, 'approve');
+  assert.equal(readAnswer(`no ${code}`, { phone: true }).decision, 'decline');
+  assert.equal(readAnswer('yes 111111', { phone: true, phoneCode: '222222' }).decision, null, 'two different codes are unclear');
+  assert.equal(readAnswer('yes', { phone: false }).decision, 'approve', 'a restart needs no phone code');
+  advance(1000);
+});
+
+test('phone code: a code Josh used for one close cannot approve another', async () => {
+  const { mon, sys, env, now } = setup();
+  sys.procs.push({ name: 'calc', pid: 7001, memory: 10 * 1024 ** 2, cpu_pct: 0, start: '2026-12-12T01:30:00.000Z' });
+  const a = await call(mon, 'pc_close_program', { name: 'notepad' });
+  const b = await call(mon, 'pc_close_program', { name: 'calc' });
+  const code = totp(PHONE_SECRET, now());
+  relay(env, a, { at: now(), phoneCode: code });
+  relay(env, b, { at: now(), phoneCode: code });
+  await mon.tick();
+  const results = [readCard(a.card_id, { env }), readCard(b.card_id, { env })];
+  assert.equal(results.filter(c => c.status === 'declined').length, 1, 'one card declined');
+  assert.match(results.find(c => c.status === 'declined').result, /already used/);
+  assert.equal(sys.calls.graceful.length, 1, 'only one close went ahead');
+});
+
+test('phone code: editing a card file cannot switch the code off', async () => {
+  const { mon, sys, env, now } = setup();
+  const r = await call(mon, 'pc_close_program', { name: 'notepad' });
+  const f = path.join(paths(env).cards, `${r.card_id}.json`);
+  writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), phone: false, needs_phone_code: false }));
+  relay(env, r, { at: now(), phoneCode: '000000' });
+  await mon.tick();
+  assert.equal(readCard(r.card_id, { env }).status, 'declined');
+  assert.equal(sys.calls.graceful.length, 0);
+});
+
+test('phone code: setup refuses to run without a real terminal, so an agent cannot make or read the key', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'pcmon-setup-'));
+  const env = { ...process.env, PC_MONITOR_DIR: dir };
+  let saved = false;
+  const r = await phoneSetup({ env, tty: false, save: () => { saved = true; } });
+  assert.equal(r.code, 3);
+  assert.match(r.out, /only runs in a terminal/);
+  assert.equal(saved, false);
+  assert.equal(existsSync(secretPath(env)), false);
+});
+
+test('phone code: approve.mjs --pending says which cards need the code and never shows a phone code', async () => {
+  const { mon, env } = setup();
+  await call(mon, 'pc_close_program', { name: 'notepad' });
+  const out = JSON.parse(approveCli(['--pending'], { env, now: Date.parse('2026-12-12T02:00:01Z') }).out);
+  assert.equal(out[0].needs_phone_code, true);
+  assert.ok(!JSON.stringify(out).includes(totp(PHONE_SECRET, Date.parse('2026-12-12T02:00:01Z'))));
+});
+
+test('phone code: setup at a terminal saves the key only after Josh types a matching code', async () => {
+  const { PassThrough } = await import('node:stream');
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'pcmon-setup-'));
+  const env = { ...process.env, PC_MONITOR_DIR: dir };
+  const t = Date.parse('2026-12-12T02:00:00Z');
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let shown = '';
+  output.on('data', d => { shown += d; });
+  let savedKey = null;
+  const save = (file, key) => { savedKey = key; writeFileSync(file, 'stand-in'); };
+  const done = phoneSetup({ env, tty: true, input, output, save, now: () => t });
+  await new Promise(r => setTimeout(r, 20));
+  const key = /Key:\s+([A-Z2-7 ]+)/.exec(shown)[1].replace(/ /g, '');
+  input.write('000000\n');
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(savedKey, null, 'a wrong code saves nothing');
+  input.write(totp(base32Decode(key), t) + '\n');
+  const r = await done;
+  assert.equal(r.code, 0);
+  assert.equal(savedKey, key);
+  assert.ok(existsSync(secretPath(env)));
+  const pc = createPhoneCode({ env, loadSecret: () => base32Decode(key) });
+  assert.equal(pc.verify(totp(base32Decode(key), t), t), false, 'the code typed at setup cannot approve a close');
+  assert.equal(pc.verify(totp(base32Decode(key), t + 60_000), t + 60_000), true);
+});
+
+test('install.ps1 copies every pc-monitor module the server loads', () => {
+  const here = path.dirname(new URL(import.meta.url).pathname);
+  const install = readFileSync(path.join(here, 'install.ps1'), 'utf8');
+  const copied = new Set([...install.matchAll(/'([a-z-]+\.(?:mjs|json))'/g)].map(m => m[1]));
+  for (const f of ['server.mjs', 'core.mjs', 'approvals.mjs', 'phone-code.mjs', 'system.mjs', 'approve.mjs']) {
+    const src = readFileSync(path.join(here, f), 'utf8');
+    for (const m of src.matchAll(/from '\.\/([a-z-]+\.mjs)'/g)) assert.ok(copied.has(m[1]), `${f} imports ${m[1]}, which install.ps1 does not copy`);
+    assert.ok(copied.has(f), `${f} is not copied`);
+  }
+});
+
+test('phone code: editing the used-code file or swapping the key file does not reopen or change anything', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'pcmon-code-'));
+  const env = { ...process.env, PC_MONITOR_DIR: dir };
+  writeFileSync(secretPath(env), 'stand-in');
+  let key = PHONE_SECRET;
+  const pc = createPhoneCode({ env, loadSecret: () => key });
+  const t = Date.parse('2026-12-12T02:00:10Z');
+  const code = totp(PHONE_SECRET, t);
+  assert.equal(pc.verify(code, t), true);
+  writeFileSync(path.join(dir, 'phone-code-last.json'), JSON.stringify({ step: -1 }));
+  assert.equal(pc.verify(code, t), false, 'the server still remembers the code was used');
+  key = Buffer.from('another key made by someone else');
+  writeFileSync(secretPath(env), 'swapped');
+  assert.equal(pc.verify(totp(key, t + 30_000), t + 30_000), false, 'a swapped key is not picked up while running');
+  assert.equal(pc.verify(totp(PHONE_SECRET, t + 30_000), t + 30_000), true);
 });

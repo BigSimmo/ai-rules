@@ -1,6 +1,6 @@
 # PC monitor connector: health readings and program control (spec, 12 Dec 2026)
 
-Status: built on this branch (`pc-monitor/`), tests passing (`node --test pc-monitor/test-pc-monitor.mjs`, 26 cases,
+Status: built on this branch (`pc-monitor/`), tests passing (`node --test pc-monitor/test-pc-monitor.mjs`, 39 cases,
 made-up data). Lane 2 (it adds permissions and an approval gate), so Josh merges this PR himself.
 
 Josh's ask (Claude chat, 12 Dec 2026): "Add PC monitor connector monitoring health and all useful
@@ -60,6 +60,20 @@ changed since the card is not closed. `approve.mjs` is a local command, never an
 pc-monitor over MCP (Hermes Cloud and OpenClaw through the gateway included) cannot answer its own card. A config
 file may only narrow the relay list. The MCP client's own permission prompt is not relied on.
 
+Phone code for closing (Josh, 12 Dec 2026, card "Should closing a program also need a code sent only to your
+phone?": "Add the phone code"). A close card, and a force-close card, also need the 6-digit code from the
+authenticator app on Josh's phone (`pc-monitor/phone-code.mjs`; standard TOTP, 30 seconds, works in 1Password,
+Google Authenticator or Microsoft Authenticator). Josh retired Telegram for approvals the same morning, so nothing
+is sent: his phone's app makes the code. He types it with his yes ("yes 482913") or on its own, and the agent passes
+his words on (or adds `--phone-code`). Only the pc-monitor server reads the key (a DPAPI file,
+`%USERPROFILE%\.pc-monitor\phone-code.dpapi`) and checks the code; `approve.mjs` and the agents never touch it. A code
+works once and for about 2 minutes; a used code cannot approve a second card; a wrong, old or reused code declines
+the card. Whether a card needs the code follows from its kind, so editing a card file cannot switch it off. Until
+Josh sets it up, `pc_close_program` is refused. Setup is his own step, once, in a terminal he is using:
+`node pc-monitor/phone-code.mjs --setup` shows the key to add to the app and asks for a code to prove it works; it
+refuses to run without a real terminal, so an agent's shell cannot make the key and read it. Restarting a connector
+still needs only his yes on a card.
+
 Never closed, even with approval: Windows system processes, Defender and the firewall, 1Password,
 Tailscale, cloudflared, OpenSSH, guards and hooks, ESTOP, the shell gate, `pc-monitor` itself, and
 other agents' clinical RAG processes and eval runs (global-rules 5b). Connector servers are restarted
@@ -75,11 +89,13 @@ never output.
 
 ## Open before merge (cloud review, 12 Dec 2026)
 
-- The card's code sits in a plain file under `%LOCALAPPDATA%\pc-monitor\cards`, and `approve.mjs` takes `--by` and
-  `--words` as given. So any program running as Josh on the PC, including Claude or Codex itself, could answer a card
-  without Josh. Pure MCP callers (Hermes Cloud, OpenClaw, Dot through the gateway) cannot, because no tool returns
-  the code. Closing it fully needs the yes to come from somewhere the asking agent can't write, for example a code
-  shown only on Josh's screen or phone that he types back. Josh decides whether that is needed before merge.
+- Settled for closing (12 Dec 2026): the card's own code sits in a plain file, so any program running as Josh could
+  answer a card. Closing now also needs the phone code (above), which is not on the PC. The server keeps the key and
+  the last used code in memory, so editing those files while it runs changes nothing. What is left: a program
+  running as Josh that deliberately decrypts the key file, or swaps it and restarts pc-monitor, could still make
+  codes; that is an attack on Josh's account, not a misread card, and such a program could close programs without
+  pc-monitor anyway. A connector
+  restart still needs only his yes on a card.
 - Without an `X-PC-Monitor-Scope` header a caller gets every tool. Dot's read-and-open limit therefore depends on the
   gateway always sending `read-open` for Dot. Check this in the gateway update, or make read-open the default and
   have the Codex hub ask for full scope.
@@ -108,9 +124,13 @@ on the list, a path and arguments; `pc_close_program` sends a card and does noth
 approval passed on by any agent other than Claude or Codex (Hermes included) is ignored, also as a forged decision file; a reused approval is ignored; timeout declines; a
 protected process is refused even with approval; ESTOP and the off flag stop the controls; the log
 holds no output; a config cannot widen the relay list; Dot's read-open scope hides and refuses close and restart;
-the HTTP door needs the token, a loopback Host and no browser Origin. Then a live check from each agent: `pc_health` returns figures, `pc_open_program`
-opens Notepad, `pc_close_program` on that Notepad sends a card, one tap closes it, and a declined card
-leaves it open.
+the HTTP door needs the token, a loopback Host and no browser Origin; closing is refused until the phone code is set
+up; a yes without the phone code is not passed on; a wrong, old or reused code declines the card; a code used for
+one close cannot approve another; editing a card file cannot switch the code off; setup refuses without a real
+terminal and saves the key only after a matching code; the installer copies every module the server loads; editing the used-code file or swapping the key file while the
+server runs reopens nothing. Then a live check from each agent: `pc_health` returns figures, `pc_open_program`
+opens Notepad, `pc_close_program` on that Notepad sends a card, Josh's yes with his phone code closes it, and a
+declined card leaves it open.
 
 ## Rollout
 
@@ -118,5 +138,6 @@ leaves it open.
 2. With Josh's yes in the PC chat: register the logon task and add the connector to each local agent's
    config, following each client's own config method in `mcp/manifest.json`.
 3. With Josh's yes at that step: add the gateway allow-list route and service tokens, and deploy.
+3a. Josh sets up the phone code himself, once: `node pc-monitor/phone-code.mjs --setup` in his own terminal.
 4. Run the live checks above in every agent. Record the result in `mcp/manifest.json` client entries.
 5. Josh merges this PR.

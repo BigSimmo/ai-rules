@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkEstop, defaultEstopPath } from '../hardstops.mjs';
 import { createCard, isOff, listOpenCards, logAction, readCard, saveCard, takeDecision, sweep } from './approvals.mjs';
+import { createPhoneCode } from './phone-code.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const GRACEFUL_WAIT_MS = 20_000;
@@ -41,7 +42,7 @@ function controlsBlocked({ env, estopPath }) {
   return null;
 }
 
-export function createMonitor({ sys, env = process.env, estopPath = defaultEstopPath(env), lists = loadLists(), now = () => Date.now(), gracefulWaitMs = GRACEFUL_WAIT_MS } = {}) {
+export function createMonitor({ sys, env = process.env, estopPath = defaultEstopPath(env), lists = loadLists(), now = () => Date.now(), gracefulWaitMs = GRACEFUL_WAIT_MS, phoneCode = createPhoneCode({ env }) } = {}) {
   const cpuHistory = []; // [ts, pct] samples, kept for 10 minutes.
 
   function sampleCpu() {
@@ -144,6 +145,11 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
     if (scope === 'read-open') return { ok: false, refused: 'this caller may only read and open programs' };
     const blocked = controlsBlocked({ env, estopPath });
     if (blocked) { logAction({ caller, tool: 'pc_close_program', name: cleanName(name), outcome: 'refused', reason: blocked }, { env }); return { ok: false, refused: blocked }; }
+    if (!phoneCode.isSetUp()) {
+      const reason = 'closing needs the phone code, which is not set up on this PC yet. Josh sets it up once, himself, by running: node pc-monitor/phone-code.mjs --setup';
+      logAction({ caller, tool: 'pc_close_program', name: cleanName(name), outcome: 'refused', reason }, { env });
+      return { ok: false, refused: reason };
+    }
     const want = String(name ?? '').trim().toLowerCase().replace(/\.exe$/, '');
     if (!want) return { ok: false, refused: 'give the program name (and its process ID if more than one is running)' };
     if (lists.protectedNames.has(want)) {
@@ -186,7 +192,9 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
       card_id: card.id,
       card: card.card,
       expires: new Date(card.expires).toISOString(),
-      how: 'Josh answers in his chat with Claude or Codex on the PC (pc-monitor/approve.mjs --pending, then --decide). Check the result with pc_action_status.',
+      how: card.kind === 'close' || card.kind === 'force'
+        ? "Josh answers in his chat with Claude or Codex on the PC with his yes and the 6-digit pc-monitor code from his phone (pc-monitor/approve.mjs --pending, then --decide). Check the result with pc_action_status."
+        : 'Josh answers in his chat with Claude or Codex on the PC (pc-monitor/approve.mjs --pending, then --decide). Check the result with pc_action_status.',
     };
   }
 
@@ -213,7 +221,7 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
       const t = now();
       if (card.status === 'closing') { await followUpClose(card); continue; }
       if (card.status !== 'pending') continue;
-      const d = takeDecision(card, { env });
+      const d = takeDecision(card, { env, phoneCode, now: t });
       if (!d) {
         if (t > card.expires) finish(card, 'declined', 'no answer in 5 minutes');
         continue;

@@ -24,7 +24,7 @@ if ($Uninstall) {
 
 New-Item -ItemType Directory -Force -Path (Join-Path $App 'pc-monitor') | Out-Null
 foreach ($f in 'hardstops.mjs', 'patient-filter.mjs', 'sensitive-patterns.json') { Copy-Item (Join-Path $Repo $f) (Join-Path $App $f) -Force }
-foreach ($f in 'approvals.mjs', 'core.mjs', 'system.mjs', 'server.mjs', 'approve.mjs', 'programs.json', 'protected.json', 'connectors.json') {
+foreach ($f in 'approvals.mjs', 'phone-code.mjs', 'core.mjs', 'system.mjs', 'server.mjs', 'approve.mjs', 'programs.json', 'protected.json', 'connectors.json') {
   Copy-Item (Join-Path $PSScriptRoot $f) (Join-Path $App "pc-monitor\$f") -Force
 }
 
@@ -55,4 +55,8 @@ if (-not $NoStart) {
   Write-Output ("Task $TaskName registered; server " + ($(if ($ok) { 'answering on 127.0.0.1:8750' } else { 'NOT answering yet' })))
 } else {
   Write-Output "Task $TaskName registered (not started)."
+}
+# Closing a program needs the phone code (Josh, 12 Dec 2026). Only Josh can set it up, in a terminal he is using himself.
+if (-not (Test-Path (Join-Path $Base 'phone-code.dpapi'))) {
+  Write-Output "Closing programs stays refused until Josh sets up the phone code, once, in his own terminal: node `"$App\pc-monitor\phone-code.mjs`" --setup"
 }
