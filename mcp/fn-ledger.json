@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-09",
-  "manifest_sha256": "18a8621dff8e7e84c48604c58233a3b8cceb8b0ca7682a7a8b4bfe9b37738fcd",
+  "manifest_sha256": "0466a5d169dad4880a4424f0da400d6780778f771024114e78f91fba64f7ac43",
   "publish_targets": [
     "crosswalk",
     "edge-hub"
@@ -14,7 +14,7 @@
     "colab-mcp"
   ],
   "client_count": 10,
-  "tool_count": 35,
+  "tool_count": 36,
   "dual_writer_alerts": [],
   "clients": {
     "antigravity": {
@@ -31,6 +31,7 @@
         "notion",
         "outlook-local",
         "paperclip",
+        "search-everywhere",
         "supermemory"
       ],
       "on_demand_tools": [
@@ -85,6 +86,7 @@
         "notion",
         "outlook-local",
         "paperclip",
+        "search-everywhere",
         "supermemory"
       ],
       "on_demand_tools": [
@@ -139,6 +141,7 @@
         "notion",
         "outlook-local",
         "paperclip",
+        "search-everywhere",
         "supermemory"
       ],
       "on_demand_tools": [
@@ -301,7 +304,7 @@
         "chrome-devtools-mcp": "present-enabled",
         "colab-mcp": "present-enabled"
       },
-      "pending_prune_count": 0
+      "pending_prune_count": 1
     },
     "grok": {
       "display_name": "Grok CLI",
@@ -317,6 +320,7 @@
         "notion",
         "outlook-local",
         "paperclip",
+        "search-everywhere",
         "supermemory"
       ],
       "on_demand_tools": [
@@ -427,6 +431,7 @@
         "notion",
         "outlook-local",
         "paperclip",
+        "search-everywhere",
         "supermemory"
       ],
       "on_demand_tools": [
@@ -1026,6 +1031,22 @@
         "hermes_cloud",
         "hermes_local"
       ],
+      "off_clients": []
+    },
+    "search-everywhere": {
+      "t_ref": "T34",
+      "category": "research",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "hybrid",
+      "core_clients": [
+        "antigravity",
+        "claude_code",
+        "codex",
+        "grok",
+        "hermes_local"
+      ],
+      "on_demand_clients": [],
       "off_clients": []
     },
     "semgrep-deepwiki-hf": {

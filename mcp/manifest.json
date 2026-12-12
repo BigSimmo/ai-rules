@@ -413,6 +413,18 @@
       "patient_data_boundary": "public docs only",
       "credential_ref": "none",
       "notes": "Duplicate/bloat server in Claude Code and Grok; prune at L1.2."
+    },
+    "search-everywhere": {
+      "t_ref": "T34",
+      "category": "research",
+      "default_tier": "core",
+      "keep_list_q258": false,
+      "host_binding": "hybrid",
+      "local_endpoint": "http://127.0.0.1:8746/search?client=<agent> (Codex hub; core in mcp/search-everywhere/)",
+      "cloud_endpoint": "cloud gateway search_everywhere tool (cloudflare-edge-hub PR 10; not deployed until Josh says yes)",
+      "patient_data_boundary": "read-only; snippets <=300 chars; cloud door drops patient-flagged results and skips onedrive_doh, supermemory, Health WA Patient documents and Clinical-OCR-* (exclusions.json); local door masks patient data",
+      "credential_ref": "none new: reuses hub route credentials; Crosswalk uses the Codex Crosswalk key; Supermemory uses Credential Manager HermesSecrets/SEARCH_SUPERMEMORY_KEY entered by Josh via set-supermemory-key.ps1",
+      "notes": "One search across Notion, Drive, OneDrive, Zotero, Crosswalk, Paperclip, Clinical RAG, mail and Supermemory (mcp/SEARCH-EVERYWHERE.md). ESTOP returns nothing; content-free audit at ~/.codex/log/search-everywhere-audit.jsonl. Copilot waits on guard PR 314."
     }
   },
   "clients": {
@@ -435,7 +447,8 @@
           "hermes",
           "notion",
           "outlook-local",
-          "paperclip"
+          "paperclip",
+          "search-everywhere"
         ],
         "disabled": []
       },
@@ -465,7 +478,8 @@
           "gh-cli",
           "colab-headless",
           "hermes",
-          "edge-hub"
+          "edge-hub",
+          "search-everywhere"
         ],
         "on_demand": [
           "chrome-devtools-mcp",
@@ -553,6 +567,7 @@
           "notion",
           "outlook-local",
           "paperclip",
+          "search-everywhere",
           "supermemory"
         ],
         "disabled": []
@@ -597,7 +612,8 @@
           "gh-cli",
           "colab-headless",
           "hermes",
-          "edge-hub"
+          "edge-hub",
+          "search-everywhere"
         ],
         "on_demand": [
           "chrome-devtools-mcp",
@@ -691,6 +707,7 @@
           "notion",
           "outlook-local",
           "paperclip",
+          "search-everywhere",
           "supermemory"
         ],
         "disabled": [
@@ -739,7 +756,8 @@
           "gh-cli",
           "colab-headless",
           "hermes",
-          "edge-hub"
+          "edge-hub",
+          "search-everywhere"
         ],
         "on_demand": [
           "chrome-devtools-mcp",
@@ -807,6 +825,7 @@
           "edge-hub",
           "outlook-local",
           "paperclip",
+          "search-everywhere",
           "supermemory"
         ],
         "disabled": [
@@ -846,7 +865,8 @@
           "gh-cli",
           "colab-headless",
           "hermes",
-          "edge-hub"
+          "edge-hub",
+          "search-everywhere"
         ],
         "on_demand": [
           "chrome-devtools-mcp",
@@ -926,6 +946,7 @@
           "outlook-local",
           "paperclip",
           "railway",
+          "search-everywhere",
           "sentry",
           "zotero"
         ],
@@ -959,7 +980,8 @@
           "gh-cli",
           "colab-headless",
           "hermes",
-          "edge-hub"
+          "edge-hub",
+          "search-everywhere"
         ],
         "on_demand": [
           "chrome-devtools-mcp",
@@ -1280,6 +1302,7 @@
           "outlook-local",
           "paperclip",
           "railway",
+          "search-everywhere",
           "supermemory",
           "zotero"
         ],
@@ -1328,7 +1351,13 @@
           "supermemory-docs"
         ]
       },
-      "duplicates_and_prune": [],
+      "duplicates_and_prune": [
+        {
+          "item": "mcp:search-everywhere",
+          "reason": "Josh dropped Gemini CLI from the search_everywhere setup on 12 Dec 2026; remove the entry from ~/.gemini/settings.json on the PC, then drop it from live_mcp_servers.enabled",
+          "lane": "T34"
+        }
+      ],
       "keep_list_coverage": {
         "clinical-rag": "present-enabled (local :8748 shim)",
         "outlook-local": "present-enabled (local :8742)",
