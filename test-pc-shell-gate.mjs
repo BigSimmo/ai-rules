@@ -8,17 +8,19 @@ import { join } from 'node:path';
 import {
   EXIT, MAX_COMMAND_CHARS, alwaysRefusedReason, createRequest, decisionFromWords, filterOutput, handleControlCommand,
   handleRequest, hiddenReason, precheck, recordDecision, riskWarnings, runPowerShell, sharedGuardReason, takeDecision,
+  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig,
 } from './pc-shell-gate.mjs';
 
 process.env.GATEWAY_RESTART_WINDOW = 'off';
-const RELAY = 'claude-code-pc';
+const RELAY = 'claude';
 const noGuard = () => null;
 
-function fixture({ config = true } = {}) {
+function fixture({ config = true, relayAgents = [RELAY] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'pcsg-'));
   const env = { ...process.env, PC_SHELL_GATE_DIR: join(dir, 'gate'), SHARED_GUARD_TEST: '1', SHARED_GUARD_LOG: join(dir, 'sga.log') };
+  delete env.PC_TASK_ORIGIN; delete env.HERMES_TASK_ORIGIN; delete env.PC_TASK_APPROVED_ID;
   mkdirSync(env.PC_SHELL_GATE_DIR, { recursive: true });
-  if (config) writeFileSync(join(env.PC_SHELL_GATE_DIR, 'config.json'), JSON.stringify({ relayAgents: [RELAY] }));
+  if (config) writeFileSync(join(env.PC_SHELL_GATE_DIR, 'config.json'), JSON.stringify({ relayAgents }));
   return { dir, env, estopPath: join(dir, 'no-estop'), pending: () => (existsSync(join(env.PC_SHELL_GATE_DIR, 'pending')) ? readdirSync(join(env.PC_SHELL_GATE_DIR, 'pending')) : []) };
 }
 
@@ -121,8 +123,69 @@ test('ESTOP refuses with no card', async () => {
   assert.equal(f.pending().length, 0);
 });
 
-test('no approval route set up means refused', async () => {
+test('no config means the shipped default: Claude and Codex only', () => {
   const f = fixture({ config: false });
+  assert.deepEqual(ALLOWED_RELAY_AGENTS, ['claude', 'codex']);
+  assert.deepEqual(readConfig(f.env).approverIds, ['claude', 'codex']);
+  const shipped = JSON.parse(readFileSync(new URL('./pc-shell-gate.config.default.json', import.meta.url), 'utf8'));
+  assert.deepEqual(shipped.relayAgents, ['claude', 'codex'], 'the shipped default config lists exactly Claude and Codex');
+});
+
+test('config can narrow the relay list but never add PC Hermes, OpenClaw or anyone else', () => {
+  assert.deepEqual(readConfig(fixture({ relayAgents: ['codex'] }).env).approverIds, ['codex']);
+  assert.deepEqual(readConfig(fixture({ relayAgents: ['Claude', 'hermes', 'openclaw', 'grok'] }).env).approverIds, ['claude']);
+  assert.equal(readConfig(fixture({ relayAgents: ['hermes-local', 'openclaw'] }).env), null, 'only non-allowed agents: nobody can relay');
+});
+
+test('a decision from any agent other than Claude or Codex is refused everywhere', () => {
+  const OTHERS = ['hermes', 'hermes-cloud', 'Hermes Cloud', 'hermes-local', 'pc-hermes', 'openclaw', 'openclaw-cloud', 'grok', 'grokbot', 'gemini', 'copilot', 'antigravity', 'dot', 'paperclip', 'claude-cloud', 'codex2', 'random', ''];
+  // Even a config that tries to list them all.
+  const f = fixture({ relayAgents: ['claude', 'codex', ...OTHERS] });
+  for (const by of OTHERS) {
+    const req = createRequest({ command: 'Get-Date', cwd: 'C:\\' }, { env: f.env, now: Date.now() });
+    const r = recordDecision({ id: req.id, code: req.code, by, chat: 'test chat', words: 'yes', saidAt: Date.now() }, { env: f.env });
+    assert.equal(r.ok, false, `recordDecision must refuse ${by || '(empty)'}`);
+    mkdirSync(join(f.env.PC_SHELL_GATE_DIR, 'decisions'), { recursive: true });
+    writeFileSync(join(f.env.PC_SHELL_GATE_DIR, 'decisions', `${req.id}.json`), JSON.stringify({ id: req.id, code: req.code, decision: 'approve', by, words: 'yes', at: Date.now() }));
+    assert.equal(takeDecision(req, { env: f.env }).decision, 'decline', `forged decision file from ${by || '(empty)'} must decline`);
+    assert.equal(handleControlCommand('/shellon', by, { env: f.env }), null, `/shellon from ${by || '(empty)'} is ignored`);
+    assert.equal(handleControlCommand('/shelloff', by, { env: f.env }), null, `/shelloff from ${by || '(empty)'} is ignored`);
+  }
+  for (const by of ['claude', 'Codex']) {
+    const req = createRequest({ command: 'Get-Date', cwd: 'C:\\' }, { env: f.env, now: Date.now() });
+    assert.equal(recordDecision({ id: req.id, code: req.code, by, chat: 'test chat', words: 'yes', saidAt: Date.now() }, { env: f.env }).ok, true, `${by} may relay`);
+  }
+});
+
+test("an agent doing Hermes Cloud's work cannot relay an answer or switch the shell on, even as Claude or Codex", () => {
+  const f = fixture();
+  const req = createRequest({ command: 'Get-Date', cwd: 'C:\\' }, { env: f.env, now: Date.now() });
+  const cloudEnv = approvedRunEnv(f.env, req);
+  assert.equal(cloudEnv.PC_TASK_ORIGIN, 'hermes-cloud');
+  for (const by of ['claude', 'codex']) {
+    const r = recordDecision({ id: req.id, code: req.code, by, chat: 'c', words: 'yes', saidAt: Date.now() }, { env: cloudEnv });
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /Hermes Cloud's work/);
+    assert.equal(handleControlCommand('/shellon', by, { env: { ...f.env, PC_TASK_ORIGIN: 'hermes-cloud', PC_TASK_VIA: 'paperclip' } }), null);
+  }
+});
+
+test('an approved command runs marked as Hermes Cloud work, and the card names the route', async () => {
+  const f = fixture();
+  let seenEnv;
+  const r = await handleRequest('Get-Date', {
+    env: f.env, estopPath: f.estopPath, guard: noGuard, pollMs: 10, via: 'a Paperclip task',
+    notify: async req => { assert.match(req.card, /^Hermes Cloud \(through a Paperclip task\) wants to run/); await answer(f, 'yes')(req); },
+    run: async (cmd, opts) => { seenEnv = opts.env; return { code: 0, output: 'ok', ms: 1, timedOut: false }; },
+  });
+  assert.equal(r.exit, 0);
+  assert.equal(seenEnv.PC_TASK_ORIGIN, 'hermes-cloud');
+  assert.ok(seenEnv.PC_TASK_APPROVED_ID);
+  assert.equal(logOf(f)[0].via, 'a Paperclip task');
+});
+
+test('no approval route set up means refused', async () => {
+  const f = fixture({ relayAgents: ['hermes'] });
   const r = await handleRequest('Get-Date', { env: f.env, estopPath: f.estopPath, guard: noGuard, run: fakeRun('x') });
   assert.equal(r.exit, EXIT.refused);
   assert.match(r.stderr, /approval route is not set up/);

@@ -1,0 +1,139 @@
+// Tests for cloud-intake.mjs and cloud-origin-shell-guard.mjs (docs/hermes-cloud-pc-shell-approval-spec.md, "Other
+// routes in"). Made-up data only. Run: node --test test-cloud-intake.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import {
+  GATE_CAPABLE_AGENTS, ROUTES, SUBMIT_ROUTES, cloudOriginFromEnv, intakeDecision, isGateSubmit, originForPayload,
+  originForTask, submitLine,
+} from './cloud-intake.mjs';
+import { guardDecision } from './cloud-origin-shell-guard.mjs';
+
+const clean = () => { const e = { ...process.env }; delete e.PC_TASK_ORIGIN; delete e.HERMES_TASK_ORIGIN; delete e.PC_TASK_APPROVED_ID; delete e.PC_TASK_VIA; return e; };
+const cloudEnv = (extra = {}) => ({ ...clean(), PC_TASK_ORIGIN: 'hermes-cloud', ...extra });
+const bash = command => ({ tool_name: 'Bash', tool_input: { command } });
+
+test('every route in the spec has a fix, and the spec lists every route', () => {
+  const spec = readFileSync(new URL('./docs/hermes-cloud-pc-shell-approval-spec.md', import.meta.url), 'utf8');
+  assert.ok(ROUTES.length >= 12);
+  for (const r of ROUTES) {
+    assert.ok(['gate', 'refuse'].includes(r.fix), `${r.id} has a fix`);
+    assert.ok(r.cover && r.how, `${r.id} says how it is covered`);
+    assert.ok(spec.includes(`\`${r.id}\``), `spec lists route ${r.id}`);
+  }
+});
+
+test('origin: the environment marker, Hermes session origin, and task creators', () => {
+  assert.equal(cloudOriginFromEnv(clean()).cloud, false);
+  assert.equal(cloudOriginFromEnv(cloudEnv()).cloud, true);
+  assert.equal(cloudOriginFromEnv({ ...clean(), PC_TASK_ORIGIN: 'something-unknown' }).cloud, true, 'an unknown origin counts as Hermes Cloud');
+  assert.equal(cloudOriginFromEnv({ ...clean(), PC_TASK_ORIGIN: 'josh' }).cloud, false);
+  assert.equal(cloudOriginFromEnv(cloudEnv({ PC_TASK_APPROVED_ID: 'abc-12345678' })).approvedRun, true);
+
+  assert.equal(originForPayload({ extra: { session_origin: { platform: 'api', from: 'Hermes Cloud' } } }, clean()).cloud, true);
+  assert.equal(originForPayload({ extra: { session_origin: { platform: 'telegram', chat_type: 'dm', chat_id: '1' } } }, clean()).cloud, false);
+
+  // Paperclip and Crosswalk tasks (made-up).
+  assert.equal(originForTask({ title: 'Fix test', createdBy: 'hermes-cloud', assignee: 'codex' }, { board: 'paperclip' }).cloud, true);
+  assert.equal(originForTask({ title: 'Fix test', created_by: 'Josh', assignee: 'codex' }, { board: 'paperclip' }).cloud, false);
+  assert.equal(originForTask({ title: 'Fix test', assignee: 'codex' }, { board: 'paperclip' }).cloud, true, 'no creator on record fails closed');
+  assert.equal(originForTask({ text: 'Run the check', from: 'Grok Bot', for: 'Claude' }, { board: 'crosswalk' }).cloud, true, 'agent-made, not traced to Josh');
+  assert.equal(originForTask({ text: 'Run the check', from: 'Grok Bot', relay_chain: ['Josh', 'Grok Bot'] }, { board: 'crosswalk' }).cloud, false);
+  assert.equal(originForTask({ text: 'x', from: 'Josh', relay_chain: ['Cloud Hermes', 'Josh'] }, { board: 'crosswalk' }).cloud, true, 'a relay chain through Hermes Cloud counts');
+  assert.equal(originForTask({ text: 'x', author: 'Insurgent Hologram' }, { board: 'crosswalk' }).cloud, true);
+});
+
+test('intake decisions: data is fine, commands go to the card, approvals are never relayed', () => {
+  const o = { cloud: true };
+  for (const a of ['read', 'reply', 'plan', 'note']) assert.equal(intakeDecision({ origin: o, route: 'codex', action: a }), 'allow');
+  for (const agent of GATE_CAPABLE_AGENTS) assert.equal(intakeDecision({ origin: o, route: agent, action: 'shell' }), 'gate');
+  assert.equal(intakeDecision({ origin: o, route: 'openclaw-node', action: 'shell' }), 'refuse', 'OpenClaw node cannot show the card');
+  assert.equal(intakeDecision({ origin: o, route: 'unknown', action: 'shell' }), 'refuse');
+  for (const a of ['approve', 'relay', 'shell_on', 'gate_edit', 'something-new']) assert.equal(intakeDecision({ origin: o, route: 'claude', action: a }), 'refuse');
+  assert.equal(intakeDecision({ origin: o, route: 'codex', action: 'write', target: 'D:\\Worktrees\\made-up\\src\\a.ts' }), 'allow');
+  assert.equal(intakeDecision({ origin: o, route: 'codex', action: 'write', target: 'C:\\Users\\made-up\\.bashrc' }), 'refuse');
+  assert.equal(intakeDecision({ origin: o, route: 'codex', action: 'write', target: 'D:\\Worktrees\\..\\secrets\\x' }), 'refuse');
+  assert.equal(intakeDecision({ origin: o, route: 'codex', action: 'write', target: 'D:\\Worktrees\\x\\pc-shell-gate.mjs' }), 'refuse');
+  assert.equal(intakeDecision({ origin: { cloud: true, approvedRun: true }, route: 'codex', action: 'shell' }), 'allow', 'Josh already approved this run');
+  assert.equal(intakeDecision({ origin: { cloud: false }, route: 'codex', action: 'shell' }), 'allow', 'Josh’s own work is untouched');
+});
+
+test('submit lines: only the exact base64 form passes, nothing can ride alongside it', () => {
+  for (const via of SUBMIT_ROUTES) assert.ok(isGateSubmit(submitLine('Get-Date', via)));
+  assert.ok(isGateSubmit(submitLine('Remove-Item C:\\made-up\\x; Get-Date', 'paperclip', { gate: 'D:/Worktrees/x/pc-shell-gate.mjs' })), 'payload is base64, so the shell cannot see its ;');
+  assert.ok(isGateSubmit('& "C:\\Program Files\\nodejs\\node.exe" "C:/made up/pc-shell-gate.mjs" --submit --via crosswalk --command-b64 R2V0LURhdGU='));
+  for (const bad of [
+    'node pc-shell-gate.mjs --submit --via paperclip --command-b64 R2V0LURhdGU=; Remove-Item x',
+    'node pc-shell-gate.mjs --submit --via paperclip --command-b64 R2V0LURhdGU= && whoami',
+    'node pc-shell-gate.mjs --submit --via paperclip --command-b64 R2V0LURhdGU= | iex',
+    'node pc-shell-gate.mjs --submit --via paperclip --command-b64 $(whoami)',
+    'node pc-shell-gate.mjs --submit --via paperclip -- Get-Date',
+    'node pc-shell-gate.mjs --submit --via telegram --command-b64 R2V0LURhdGU=',
+    'node pc-shell-gate.mjs --decide abc --code x --by claude --words yes',
+    'node pc-shell-gate.mjs --on',
+    'node other.mjs --submit --via paperclip --command-b64 R2V0LURhdGU=',
+    "node pc-shell-gate.mjs --submit --via paperclip --command-b64 R2V0LURhdGU=\nRemove-Item x",
+  ]) assert.equal(isGateSubmit(bad), false, `must not pass: ${bad}`);
+});
+
+test('shell guard: Josh’s own work is untouched', () => {
+  assert.equal(guardDecision(bash('Remove-Item C:\\made-up\\x'), { env: clean() }).decision, 'allow');
+});
+
+test('shell guard: Cloud-origin commands are refused with the submit line to use instead, on every PC agent', () => {
+  for (const host of ['claude', 'codex', 'hermes', 'grok', 'gemini', 'copilot', 'antigravity']) {
+    const r = guardDecision(bash('Get-ChildItem D:\\Worktrees\\made-up'), { host, env: cloudEnv({ PC_TASK_VIA: 'paperclip' }) });
+    assert.equal(r.decision, 'deny', host);
+    const line = r.reason.split('wait for his answer: ')[1];
+    assert.ok(isGateSubmit(line), `${host} gets a valid submit line`);
+    assert.match(line, /--via paperclip/);
+    assert.equal(guardDecision(bash(line), { host, env: cloudEnv() }).decision, 'allow', `${host} may run the submit line`);
+  }
+  const viaHermes = guardDecision({ tool_name: 'terminal', tool_input: { command: 'Get-Date' }, extra: { session_origin: { from: 'hermes-cloud' } } }, { host: 'hermes', env: clean() });
+  assert.equal(viaHermes.decision, 'deny');
+  assert.match(viaHermes.reason, /--via hermes-local/);
+});
+
+test('shell guard: Cloud-origin work cannot touch the gate, relay an answer or reopen the shell, even inside an approved run', () => {
+  const approved = cloudEnv({ PC_TASK_APPROVED_ID: 'abc-12345678' });
+  for (const cmd of [
+    'node C:/made-up/pc-shell-gate.mjs --decide abc-12345678 --code 00 --by claude --chat x --words yes',
+    'node pc-shell-gate.mjs --on',
+    'node pc-shell-gate.mjs --pending',
+    'Get-ChildItem $env:LOCALAPPDATA\\pc-shell-gate\\pending',
+    "Set-Content ($env:LOCALAPPDATA + '\\pc-' + 'shell-gate\\decisions\\x.json') '{}'",
+  ]) {
+    assert.equal(guardDecision(bash(cmd), { env: approved }).decision, 'deny', `inside an approved run: ${cmd}`);
+    assert.equal(guardDecision(bash(cmd), { env: cloudEnv() }).decision, 'deny', `board work: ${cmd}`);
+  }
+  assert.equal(guardDecision(bash('Get-Date'), { env: approved }).decision, 'allow', 'ordinary commands in an approved run are already approved');
+});
+
+test('shell guard: execution tools that cannot show a card are refused; writes stay inside worktrees', () => {
+  const env = cloudEnv();
+  assert.equal(guardDecision({ tool_name: 'mcp__computer-use__left_click', tool_input: { coordinate: [1, 1] } }, { env }).decision, 'deny');
+  assert.equal(guardDecision({ tool_name: 'mcp__terminal__run_in_terminal', tool_input: { command: 'Get-Date' } }, { env }).decision, 'deny');
+  assert.equal(guardDecision({ tool_name: 'Bash', tool_input: { command: '' } }, { env }).decision, 'deny');
+  assert.equal(guardDecision({ tool_name: 'Write', tool_input: { file_path: 'D:\\Worktrees\\made-up\\a.txt', content: 'x' } }, { env }).decision, 'allow');
+  assert.equal(guardDecision({ tool_name: 'Write', tool_input: { file_path: 'C:\\Users\\made-up\\AppData\\Local\\pc-shell-gate\\config.json', content: '{}' } }, { env }).decision, 'deny');
+  assert.equal(guardDecision({ tool_name: 'Edit', tool_input: { file_path: 'C:\\made-up\\startup.ps1' } }, { env }).decision, 'deny');
+  assert.equal(guardDecision({ tool_name: 'Read', tool_input: { file_path: 'D:\\Worktrees\\made-up\\a.txt' } }, { env }).decision, 'allow', 'reading is fine');
+});
+
+test('the hook speaks each host’s block format', () => {
+  const run = (host, payload, env) => spawnSync(process.execPath, [new URL('./cloud-origin-shell-guard.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), host], { input: JSON.stringify(payload), env, encoding: 'utf8' });
+  const claude = run('claude', bash('Get-Date'), cloudEnv());
+  assert.equal(claude.status, 2);
+  assert.equal(JSON.parse(claude.stdout).action, 'block');
+  const agy = run('antigravity', bash('Get-Date'), cloudEnv());
+  assert.equal(agy.status, 0, 'Antigravity blocks only through stdout');
+  assert.equal(JSON.parse(agy.stdout).decision, 'deny');
+  const copilot = run('copilot', bash('Get-Date'), cloudEnv());
+  assert.equal(JSON.parse(copilot.stdout).permissionDecision, 'deny');
+  const own = run('claude', bash('Get-Date'), clean());
+  assert.equal(own.status, 0);
+  assert.equal(own.stdout, '');
+  const garbled = spawnSync(process.execPath, [new URL('./cloud-origin-shell-guard.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), 'claude'], { input: '{not json', env: cloudEnv(), encoding: 'utf8' });
+  assert.equal(garbled.status, 2, 'unreadable input from Cloud-origin work fails closed');
+});

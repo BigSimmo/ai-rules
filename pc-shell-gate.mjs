@@ -26,6 +26,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkEstop, defaultEstopPath, isSecretPrintCommand } from './hardstops.mjs';
 import { redactPatientData } from './patient-filter.mjs';
+import { ROUTE_LABELS, SUBMIT_ROUTES, cloudOriginFromEnv } from './cloud-intake.mjs';
 
 export const MAX_COMMAND_CHARS = 1500;
 export const APPROVAL_TIMEOUT_MS = 5 * 60_000;
@@ -188,27 +189,42 @@ export function precheck(command, { env = process.env, estopPath = defaultEstopP
 // Approval: one-time request files, decisions recorded only for the configured approver.
 // ---------------------------------------------------------------------------------------------------------------
 
+// Josh, 12 Dec 2026: Claude and Codex are the only agents that may pass on his yes or no. PC Hermes, OpenClaw,
+// Hermes Cloud and every other agent stay off. This list is the shipped default and the ceiling: config.json can
+// narrow it (for example to ["claude"]) but can never add another agent.
+export const ALLOWED_RELAY_AGENTS = Object.freeze(['claude', 'codex']);
+
+export function relayAgentId(by) {
+  return String(by ?? '').trim().toLowerCase();
+}
+
 export function readConfig(env = process.env) {
   const p = paths(env);
-  if (!existsSync(p.config)) return null;
-  try {
-    const cfg = JSON.parse(readFileSync(p.config, 'utf8').replace(/^\uFEFF/, ''));
-    const list = cfg.relayAgents ?? cfg.approverIds;
-    const ids = Array.isArray(list) ? list.map(String).filter(Boolean) : [];
-    if (!ids.length) return null;
-    return { ...cfg, approverIds: ids };
-  } catch {
-    return null;
+  let cfg = { relayAgents: [...ALLOWED_RELAY_AGENTS] };
+  if (existsSync(p.config)) {
+    try {
+      cfg = JSON.parse(readFileSync(p.config, 'utf8').replace(/^\uFEFF/, ''));
+    } catch {
+      return null; // A damaged config fails closed: nobody can relay until it is fixed.
+    }
   }
+  const list = cfg?.relayAgents ?? cfg?.approverIds;
+  const ids = Array.isArray(list) ? [...new Set(list.map(relayAgentId).filter(id => ALLOWED_RELAY_AGENTS.includes(id)))] : [];
+  if (!ids.length) return null;
+  return { ...cfg, approverIds: ids };
+}
+
+function isRelayAgent(cfg, by) {
+  return Boolean(cfg) && cfg.approverIds.includes(relayAgentId(by));
 }
 
 function ensureDirs(p) {
   for (const d of [p.base, p.pending, p.decisions, p.used]) mkdirSync(d, { recursive: true });
 }
 
-export function cardText({ command, cwd, hash, risks }) {
+export function cardText({ command, cwd, hash, risks, via }) {
   const lines = [
-    'Hermes Cloud wants to run this on your PC:',
+    via ? `Hermes Cloud (through ${via}) wants to run this on your PC:` : 'Hermes Cloud wants to run this on your PC:',
     '',
     command,
     '',
@@ -220,13 +236,13 @@ export function cardText({ command, cwd, hash, risks }) {
   return lines.join('\n');
 }
 
-export function createRequest({ command, cwd, risks = [] }, { env = process.env, now = Date.now(), timeoutMs = APPROVAL_TIMEOUT_MS } = {}) {
+export function createRequest({ command, cwd, risks = [], via = null }, { env = process.env, now = Date.now(), timeoutMs = APPROVAL_TIMEOUT_MS } = {}) {
   const p = paths(env);
   ensureDirs(p);
   const id = `${now.toString(36)}-${randomBytes(4).toString('hex')}`;
   const code = randomBytes(16).toString('hex');
   const hash = shortHash(command);
-  const request = { id, code, command, cwd, hash, risks, created: now, expires: now + timeoutMs };
+  const request = { id, code, command, cwd, hash, risks, via, created: now, expires: now + timeoutMs };
   request.card = cardText(request);
   writeFileSync(path.join(p.pending, `${id}.json`), JSON.stringify(request), { flag: 'wx' });
   return request;
@@ -261,9 +277,11 @@ export function decisionFromWords(words) {
  */
 export function recordDecision({ id, code, by, words, chat, saidAt }, { env = process.env, now = Date.now() } = {}) {
   const p = paths(env);
+  // An agent doing Hermes Cloud's work (a Paperclip or Crosswalk task, a Cloud hand-off) cannot pass on an answer.
+  if (cloudOriginFromEnv(env).cloud) return { ok: false, reason: "an agent doing Hermes Cloud's work cannot pass on Josh's answer" };
   const cfg = readConfig(env);
   if (!cfg) return { ok: false, reason: 'no relaying agent is configured' };
-  if (!cfg.approverIds.includes(String(by))) return { ok: false, reason: 'this agent is not allowed to relay approvals' };
+  if (!isRelayAgent(cfg, by)) return { ok: false, reason: 'this agent is not allowed to relay approvals (only Claude and Codex)' };
   if (!ID_RE.test(String(id))) return { ok: false, reason: 'bad request id' };
   if (!String(chat ?? '').trim()) return { ok: false, reason: 'name the chat Josh answered in' };
   const decision = decisionFromWords(words);
@@ -277,7 +295,7 @@ export function recordDecision({ id, code, by, words, chat, saidAt }, { env = pr
   if (!Number.isFinite(said) || said < req.created || said > req.expires || said > now) return { ok: false, reason: 'Josh answered outside this card\'s 5 minutes' };
   if (!safeEqualHex(code, req.code)) return { ok: false, reason: 'code does not match' };
   ensureDirs(p);
-  const record = { id, code, decision, by: String(by), chat: String(chat).slice(0, 200), words: String(words).slice(0, 500), saidAt: said, at: now };
+  const record = { id, code, decision, by: relayAgentId(by), chat: String(chat).slice(0, 200), words: String(words).slice(0, 500), saidAt: said, at: now };
   try {
     writeFileSync(path.join(p.decisions, `${id}.json`), JSON.stringify(record), { flag: 'wx' });
   } catch {
@@ -305,7 +323,7 @@ export function takeDecision(request, { env = process.env } = {}) {
   let d;
   try { d = JSON.parse(raw); } catch { return { decision: 'decline', why: 'decision unreadable' }; }
   const cfg = readConfig(env);
-  if (!cfg || !cfg.approverIds.includes(String(d.by))) return { decision: 'decline', why: 'decision not from an approver' };
+  if (!isRelayAgent(cfg, d.by)) return { decision: 'decline', why: 'decision not from an approver' };
   if (d.id !== request.id || !safeEqualHex(d.code, request.code)) return { decision: 'decline', why: 'decision does not match this request' };
   if (typeof d.at !== 'number' || d.at > request.expires) return { decision: 'decline', why: 'decision came after the time limit' };
   if (decisionFromWords(d.words) !== 'approve' || d.decision !== 'approve') return { decision: 'decline', why: d.decision === 'decline' ? 'Josh declined this command' : "Josh's words were not a clear yes" };
@@ -315,6 +333,11 @@ export function takeDecision(request, { env = process.env } = {}) {
 function closeRequest(request, env) {
   const p = paths(env);
   rmSync(path.join(p.pending, `${request.id}.json`), { force: true });
+}
+
+export function approvedRunEnv(env, request) {
+  const out = { ...env, PC_TASK_ORIGIN: 'hermes-cloud', PC_TASK_APPROVED_ID: request.id };
+  return out;
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -362,10 +385,10 @@ export function filterOutput(text, { cap = OUTPUT_CAP_CHARS } = {}) {
   return { text: out, redacted: filtered.redacted, truncated };
 }
 
-export function runPowerShell(command, { cwd = os.homedir(), timeoutMs = RUN_TIMEOUT_MS, shell = 'powershell.exe' } = {}) {
+export function runPowerShell(command, { cwd = os.homedir(), timeoutMs = RUN_TIMEOUT_MS, shell = 'powershell.exe', env = process.env } = {}) {
   return new Promise(resolve => {
     const started = Date.now();
-    const child = spawn(shell, ['-NoProfile', '-NonInteractive', '-Command', command], { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(shell, ['-NoProfile', '-NonInteractive', '-Command', command], { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const chunks = [];
     let size = 0;
     const take = b => { if (size < CAPTURE_CAP_BYTES) { chunks.push(b.subarray(0, CAPTURE_CAP_BYTES - size)); size += b.length; } };
@@ -398,6 +421,7 @@ export function logLine(entry, { env = process.env } = {}) {
     hash: entry.hash ?? null,
     command,
     cwd: entry.cwd ?? null,
+    via: entry.via ?? null,
     outcome: entry.outcome,
     reason: entry.reason ?? null,
     exit: entry.exit ?? null,
@@ -419,8 +443,9 @@ export function setShellOff(off, { env = process.env } = {}) {
 }
 
 export function handleControlCommand(text, by, { env = process.env } = {}) {
+  if (cloudOriginFromEnv(env).cloud) return null;
   const cfg = readConfig(env);
-  if (!cfg || !cfg.approverIds.includes(String(by))) return null;
+  if (!isRelayAgent(cfg, by)) return null;
   const t = String(text).trim().toLowerCase();
   if (t === '/shelloff') return setShellOff(true, { env });
   if (t === '/shellon') return setShellOff(false, { env });
@@ -445,20 +470,21 @@ export async function handleRequest(command, {
   pollMs = 1000,
   timeoutMs = APPROVAL_TIMEOUT_MS,
   clock = () => Date.now(),
+  via = null,
 } = {}) {
   const started = clock();
   try { sweep({ env, now: started }); } catch {}
   const pre = precheck(command, { env, estopPath, guard });
   const hash = shortHash(command ?? '');
   if (pre.refused) {
-    logLine({ command, hash, cwd, outcome: 'refused', reason: pre.refused }, { env });
+    logLine({ command, hash, cwd, via, outcome: 'refused', reason: pre.refused }, { env });
     return { exit: EXIT.refused, stdout: '', stderr: `REFUSED by the PC shell gate: ${pre.refused}. Nothing was run.\n` };
   }
   if (!readConfig(env)) {
-    logLine({ command, hash, cwd, outcome: 'refused', reason: 'approval route not set up' }, { env });
+    logLine({ command, hash, cwd, via, outcome: 'refused', reason: 'approval route not set up' }, { env });
     return { exit: EXIT.refused, stdout: '', stderr: 'REFUSED by the PC shell gate: the approval route is not set up, so nothing can be approved. Nothing was run.\n' };
   }
-  const request = createRequest({ command, cwd, risks: pre.risks }, { env, now: started, timeoutMs });
+  const request = createRequest({ command, cwd, risks: pre.risks, via }, { env, now: started, timeoutMs });
   try {
     await notify(request);
   } catch {
@@ -466,20 +492,51 @@ export async function handleRequest(command, {
   }
   const d = await waitForDecision(request, { env, pollMs, clock });
   if (d.decision !== 'approve') {
-    logLine({ id: request.id, command, hash, cwd, outcome: 'declined', reason: d.why ?? 'declined by Josh' }, { env });
+    logLine({ id: request.id, command, hash, cwd, via, outcome: 'declined', reason: d.why ?? 'declined by Josh' }, { env });
     return { exit: EXIT.declined, stdout: '', stderr: `DECLINED: ${d.why ?? 'Josh declined this command'}. Nothing was run.\n` };
   }
-  const res = await run(command, { cwd });
+  // Everything the approved command starts is marked as Hermes Cloud's work, so nothing inside it can pass on an
+  // answer, switch the shell back on or touch the gate (cloud-intake.mjs, cloud-origin-shell-guard.mjs).
+  const res = await run(command, { cwd, env: approvedRunEnv(env, request) });
   const out = filterOutput(res.output);
-  logLine({ id: request.id, command, hash, cwd, outcome: 'approved', reason: res.timedOut ? 'stopped at the 10-minute limit' : null, exit: res.code, ms: res.ms }, { env });
+  logLine({ id: request.id, command, hash, cwd, via, outcome: 'approved', reason: res.timedOut ? 'stopped at the 10-minute limit' : null, exit: res.code, ms: res.ms }, { env });
   return { exit: res.code, stdout: out.text, stderr: res.timedOut ? 'Stopped at the 10-minute limit.\n' : '' };
 }
 
 async function main() {
   const args = process.argv.slice(2);
   if (args[0] === '--off' || args[0] === '--on') {
+    // Anyone may switch the shell off; switching it back on is refused to an agent doing Hermes Cloud's work.
+    if (args[0] === '--on' && cloudOriginFromEnv().cloud) {
+      process.stderr.write("REFUSED: an agent doing Hermes Cloud's work cannot switch the PC shell back on.\n");
+      return EXIT.refused;
+    }
     process.stdout.write(setShellOff(args[0] === '--off') + '\n');
     return 0;
+  }
+  // For a PC agent doing work that came from Hermes Cloud (a Paperclip or Crosswalk task, a Cloud hand-off): the
+  // command goes through the same checks and the same approval card as an SSH request.
+  //   node pc-shell-gate.mjs --submit --via paperclip -- <command>
+  if (args[0] === '--submit') {
+    const sep = args.indexOf('--');
+    const viaIdx = args.indexOf('--via');
+    const via = viaIdx > 0 && (sep < 0 || viaIdx < sep) ? args[viaIdx + 1] : null;
+    const b64Idx = args.indexOf('--command-b64');
+    let command = sep > 0 ? args.slice(sep + 1).join(' ') : '';
+    if (b64Idx > 0 && (sep < 0 || b64Idx < sep)) {
+      // Base64 only carries the text past the caller's own shell; the card shows the decoded text in full and every
+      // check runs on the decoded text.
+      const raw = String(args[b64Idx + 1] ?? '');
+      command = /^[A-Za-z0-9+/]+={0,2}$/.test(raw) ? Buffer.from(raw, 'base64').toString('utf8') : '';
+    }
+    if (!SUBMIT_ROUTES.includes(String(via))) {
+      process.stderr.write(`REFUSED: --submit needs --via one of ${SUBMIT_ROUTES.join(', ')}. Nothing was run.\n`);
+      return EXIT.refused;
+    }
+    const r = await handleRequest(command, { cwd: process.cwd(), via: ROUTE_LABELS[via] });
+    if (r.stdout) process.stdout.write(r.stdout);
+    if (r.stderr) process.stderr.write(r.stderr);
+    return r.exit;
   }
   // For the agent Josh is talking to (on this PC): list cards waiting for him, then relay his answer.
   if (args[0] === '--pending') {
