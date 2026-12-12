@@ -1,5 +1,5 @@
 {
-  "_about": "Program names pc_close_program never closes, even with Josh's approval (spec: Windows system processes, Defender and the firewall, 1Password, Tailscale, cloudflared, OpenSSH, guards and hooks, ESTOP, the shell gate, pc-monitor itself, and other agents' clinical RAG processes and eval runs). Guards, hooks, the shell gate, the hub, clinical RAG and pc-monitor run inside node, python and PowerShell, so those hosts are protected by name. Connectors are restarted with pc_restart_connector, not closed.",
+  "_about": "Program names pc_close_program never closes, even with Josh's approval (spec: Windows system processes, Defender and the firewall, 1Password, Tailscale, cloudflared, OpenSSH, guards and hooks, ESTOP, the shell gate, pc-monitor itself, and other agents' clinical RAG processes and eval runs). Guards, hooks, the shell gate, the hub, clinical RAG and pc-monitor run inside node, python and PowerShell, so those hosts are protected by name. wscript and cscript launch pc-monitor and the hub; claude and codex pass on Josh's answers. Connectors are restarted with pc_restart_connector, not closed.",
   "names": [
     "system", "idle", "registry", "memory compression", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "lsaiso",
     "svchost", "dwm", "fontdrvhost", "sihost", "ctfmon", "taskhostw", "runtimebroker", "explorer", "searchhost", "startmenuexperiencehost",
@@ -7,6 +7,7 @@
     "msmpeng", "nissrv", "mpdefendercoreservice", "securityhealthservice", "securityhealthsystray", "smartscreen", "mpcmdrun", "mpssvc",
     "1password", "op", "1password-browsersupport", "agentvault",
     "tailscaled", "tailscale", "tailscale-ipn", "cloudflared", "sshd", "ssh-agent", "ssh",
-    "node", "python", "pythonw", "py", "pwsh", "powershell", "cmd", "wsl", "wslhost", "wslservice", "bash", "uv", "ollama"
+    "node", "python", "pythonw", "py", "pwsh", "powershell", "cmd", "wsl", "wslhost", "wslservice", "bash", "uv", "ollama",
+    "logonui", "userinit", "lsm", "wscript", "cscript", "claude", "codex"
   ]
 }

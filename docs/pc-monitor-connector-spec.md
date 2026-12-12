@@ -1,6 +1,6 @@
 # PC monitor connector: health readings and program control (spec, 12 Dec 2026)
 
-Status: built on this branch (`pc-monitor/`), tests passing (`node --test pc-monitor/test-pc-monitor.mjs`, 23 cases,
+Status: built on this branch (`pc-monitor/`), tests passing (`node --test pc-monitor/test-pc-monitor.mjs`, 26 cases,
 made-up data). Lane 2 (it adds permissions and an approval gate), so Josh merges this PR himself.
 
 Josh's ask (Claude chat, 12 Dec 2026): "Add PC monitor connector monitoring health and all useful
@@ -54,7 +54,7 @@ Controls:
 Approval rules (same as the shell gate; Josh, 12 Dec 2026, chose "Agent card" over a Telegram bot): the card is a
 file on the PC. The agent Josh is talking to, Claude or Codex only, lists it (`node pc-monitor/approve.mjs --pending`),
 shows him, and passes on his exact words (`--decide <id> --code <code> --by claude|codex --chat <chat> --words
-"<his words>"`). His words must be a clear yes or no said while the card was open; each code works once; a decision
+"<his words>"`). His words must be a clear yes or no said while the card was open (a yes must be the whole message, like "yes" or "ok close it"; a question or any word of doubt such as "wait" or "later" is not a yes, and a decline word anywhere is a no); a program whose start time can't be read gets no card; each code works once; a decision
 file is consumed when read and re-checked; no answer within 5 minutes counts as no; a process whose start time
 changed since the card is not closed. `approve.mjs` is a local command, never an MCP tool, so a caller that reaches
 pc-monitor over MCP (Hermes Cloud and OpenClaw through the gateway included) cannot answer its own card. A config
@@ -72,6 +72,17 @@ event log message text, screenshots or clipboard contents, because these can car
 Program names only. Every reply also passes `patient_filter.py` at the store/send tier before it leaves
 the PC. The action log records time, caller, tool, program name, approved or declined, and result;
 never output.
+
+## Open before merge (cloud review, 12 Dec 2026)
+
+- The card's code sits in a plain file under `%LOCALAPPDATA%\pc-monitor\cards`, and `approve.mjs` takes `--by` and
+  `--words` as given. So any program running as Josh on the PC, including Claude or Codex itself, could answer a card
+  without Josh. Pure MCP callers (Hermes Cloud, OpenClaw, Dot through the gateway) cannot, because no tool returns
+  the code. Closing it fully needs the yes to come from somewhere the asking agent can't write, for example a code
+  shown only on Josh's screen or phone that he types back. Josh decides whether that is needed before merge.
+- Without an `X-PC-Monitor-Scope` header a caller gets every tool. Dot's read-and-open limit therefore depends on the
+  gateway always sending `read-open` for Dot. Check this in the gateway update, or make read-open the default and
+  have the Codex hub ask for full scope.
 
 ## Off switch
 

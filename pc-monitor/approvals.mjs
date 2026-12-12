@@ -61,13 +61,18 @@ export function relayAgents(env = process.env) {
   return [...new Set(list.map(relayAgentId).filter(id => ALLOWED_RELAY_AGENTS.includes(id)))];
 }
 
-const APPROVE_WORDS_RE = /^\s*(?:yes|y|approve[ds]?|ok(?:ay)?|go(?: ahead)?|close it|restart it|do it|allow(?:ed)?|confirm(?:ed)?)\b/i;
-const DECLINE_WORDS_RE = /^\s*(?:no|n|decline[ds]?|deny|denied|stop|don'?t|cancel|reject(?:ed)?|leave it)\b/i;
+// A yes must be the whole message: "yes", "yes please", "ok close it". Anything longer, any question, or any
+// word of doubt anywhere ("yes, but not now", "ok wait", "go away") is not a yes. A decline word anywhere wins.
+const YES = '(?:yes|y|yep|yeah|approve[ds]?|ok(?:ay)?|go ahead|close it|restart it|do it|allow(?:ed)?|confirm(?:ed)?)';
+const APPROVE_WORDS_RE = new RegExp(`^${YES}(?:[ ,]+(?:please|${YES}))*$`, 'i');
+const DECLINE_WORDS_RE = /(?:^|[^a-z'])(?:no|n|nope|not|never|decline[ds]?|deny|denied|stop|don'?t|do not|cancel|reject(?:ed)?|leave it|wait|hold|later|away)(?![a-z'])/i;
 
 export function decisionFromWords(words) {
-  const w = String(words ?? '');
+  const w = String(words ?? '').trim().replace(/\s+/g, ' ');
+  if (!w) return null;
   if (DECLINE_WORDS_RE.test(w)) return 'decline';
-  if (APPROVE_WORDS_RE.test(w)) return 'approve';
+  if (w.includes('?')) return null;
+  if (APPROVE_WORDS_RE.test(w.replace(/[.!]+$/, '').trim())) return 'approve';
   return null;
 }
 

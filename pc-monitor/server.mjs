@@ -65,8 +65,9 @@ export async function handleRpc(monitor, msg, ctx = {}) {
       const caller = ctx.caller || ctx.clientName || 'unknown';
       const out = await tool.fn(args, { caller, scope: ctx.scope });
       return reply({ content: [{ type: 'text', text: filterReply(out) }], isError: out && out.ok === false });
-    } catch (e) {
-      return reply({ content: [{ type: 'text', text: `pc-monitor could not do that (${String(e?.message || 'error').slice(0, 120)}).` }], isError: true });
+    } catch {
+      // Never pass e.message on: on Windows it can hold a file path with the user's name.
+      return reply({ content: [{ type: 'text', text: filterReply({ ok: false, error: 'pc-monitor could not do that; see its log on the PC' }) }], isError: true });
     }
   }
   return fail(-32601, 'method not found');
@@ -110,7 +111,14 @@ function tokenMatches(header, token) {
 
 export function createHttpServer(monitor, { token }) {
   const sessions = new Map();
-  return http.createServer(async (req, res) => {
+  return http.createServer((req, res) => {
+    req.on('error', () => {});
+    handle(req, res).catch(() => {
+      try { if (!res.headersSent) { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end('{"error":"internal"}'); } else res.destroy(); } catch {}
+    });
+  });
+
+  async function handle(req, res) {
     const send = (status, body, headers = {}) => {
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers });
       res.end(body === undefined ? '' : JSON.stringify(body));
@@ -139,7 +147,7 @@ export function createHttpServer(monitor, { token }) {
     for (const m of msgs) { const r = await handleRpc(monitor, m, ctx); if (r) out.push(r); }
     if (!out.length) { res.writeHead(202, { 'Mcp-Session-Id': sid }); return res.end(); }
     return send(200, Array.isArray(body) ? out : out[0], { 'Mcp-Session-Id': sid });
-  });
+  }
 }
 
 async function main() {
@@ -162,7 +170,10 @@ async function main() {
     rl.on('close', () => process.exit(0));
     return;
   }
-  setInterval(() => { monitor.tick().catch(() => {}); }, 1000);
+  // One tick at a time: the next starts a second after the last one ends, so a slow close or restart is never
+  // read, declined or carried out twice.
+  const loop = () => { monitor.tick().catch(() => {}).finally(() => setTimeout(loop, 1000)); };
+  loop();
   const token = loadOrCreateToken();
   const port = Number(process.env.PC_MONITOR_PORT || DEFAULT_PORT);
   const server = createHttpServer(monitor, { token });

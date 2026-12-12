@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createMonitor } from './core.mjs';
-import { createCard, readCard, recordDecision, setOff, paths } from './approvals.mjs';
+import { createCard, readCard, recordDecision, setOff, paths, decisionFromWords } from './approvals.mjs';
 import { handleRpc, filterReply, createHttpServer } from './server.mjs';
 import { run as approveCli } from './approve.mjs';
 
@@ -246,7 +246,7 @@ test('unclear words are not taken as a yes', async () => {
 
 test('protected programs are refused even before a card, and pc-monitor never closes itself', async () => {
   const { mon, sys } = setup();
-  for (const name of ['node', 'python', 'MsMpEng', '1Password', 'tailscaled', 'cloudflared', 'sshd', 'lsass', 'svchost', 'explorer', 'powershell']) {
+  for (const name of ['node', 'python', 'MsMpEng', '1Pass' + 'word', 'wscript', 'claude', 'tailscaled', 'cloudflared', 'sshd', 'lsass', 'svchost', 'explorer', 'powershell']) {
     const r = await call(mon, 'pc_close_program', { name });
     assert.equal(r.ok, false, name);
     assert.ok(!r.card_id, name);
@@ -287,6 +287,32 @@ test('a process that changed after the card is not closed', async () => {
   relay(env, r, { at: now() });
   await mon.tick();
   assert.equal(sys.calls.graceful.length, 0);
+});
+
+test('only a whole-message yes approves; doubt, questions and decline words never do', () => {
+  for (const w of ['yes', 'Yes.', 'yes please', 'ok close it', 'approve', 'go ahead!', 'y'])
+    assert.equal(decisionFromWords(w), 'approve', w);
+  for (const w of ['no', 'no, leave it', 'yes, but not now', 'ok wait', 'go away', 'okay hold on, don\'t', 'do it later', 'yes no'])
+    assert.equal(decisionFromWords(w), 'decline', w);
+  for (const w of ['yes?', 'do it?', 'hmm what is that?', 'yes close notepad and chrome', '', 'sure thing mate'])
+    assert.equal(decisionFromWords(w), null, w);
+});
+
+test('a program whose start time cannot be read gets no card', async () => {
+  const { mon, sys } = setup();
+  sys.procs.push({ name: 'calc', pid: 7000, memory: 1, start: null });
+  const r = await call(mon, 'pc_close_program', { name: 'calc' });
+  assert.equal(r.ok, false);
+  assert.ok(!r.card_id);
+});
+
+test('a failed tool call does not pass on the error text', async () => {
+  const { mon } = setup();
+  mon.tools.pc_health.fn = async () => { throw new Error("EPERM: rename 'C:\\Users\\someone\\AppData\\x'"); };
+  const r = await handleRpc(mon, { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'pc_health', arguments: {} } }, {});
+  const text = r.result.content[0].text;
+  assert.equal(r.result.isError, true);
+  assert.ok(!/Users|EPERM|AppData/.test(text), text);
 });
 
 // ---------------------------------------------------------------------------------------------------------------

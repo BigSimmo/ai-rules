@@ -161,6 +161,7 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
     if (procs.length > 1) return { ok: false, refused: 'more than one is running; call again with the process ID of the one to close', running: procs.map(p => ({ name: cleanName(p.name), pid: Number(p.pid), memory_mb: mb(p.memory) })) };
     const p = procs[0];
     if (Number(p.pid) === sys.selfPid || Number(p.pid) === sys.parentPid) return { ok: false, refused: 'pc-monitor never closes itself' };
+    if (!p.start) return { ok: false, refused: `cannot tell when ${cleanName(p.name)} started, so it cannot be checked again before closing; close it yourself` };
     const card = createCard({ kind: 'close', target: { name: cleanName(p.name), pid: Number(p.pid), memory_mb: mb(p.memory), start: p.start ?? null }, caller }, { env, now: now() });
     logAction({ caller, tool: 'pc_close_program', name: cleanName(p.name), card: card.id, outcome: 'card' }, { env });
     return cardReply(card);
@@ -236,7 +237,7 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
   async function stillSameProcess(target) {
     const procs = await sys.processes({ sampleCpu: false });
     const p = procs.find(x => Number(x.pid) === Number(target.pid));
-    return Boolean(p && cleanName(p.name) === target.name && (target.start == null || p.start === target.start));
+    return Boolean(p && cleanName(p.name) === target.name && target.start != null && p.start === target.start);
   }
 
   async function carryOut(card, by) {
