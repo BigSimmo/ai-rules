@@ -157,6 +157,10 @@ test('prod.mjs approve-in-chat: an agent opens a signed window of at most 2h wit
   assert.match(f.cli(['approve-in-chat', '--quote', 'ok', '--where', 'chat', '--for', '3h'], env, { keys: false }).stderr, /at most 2h/);
   assert.match(f.cli(['approve-in-chat', '--where', 'chat'], env, { keys: false }).stderr, /exact words/);
   assert.match(f.cli(['approve-in-chat', '--quote', 'yes'], env, { keys: false }).stderr, /exact words/);
+  // An inherited env key is persisted to the missing key file (Codex review, PR 335).
+  const keyFile2 = path.join(f.dir, 'secrets2', 'prod-approval.key');
+  assert.equal(f.cli(['approve-in-chat', '--quote', 'ok', '--where', 'chat'], { ...env, HERMES_PROD_KEY_FILE: keyFile2, HERMES_APPROVAL_HMAC_KEY: 'inherited-env-key' }, { keys: false }).status, 0);
+  assert.equal(readFileSync(keyFile2, 'utf8').trim(), 'inherited-env-key');
   // Josh's off switch.
   writeFileSync(path.join(f.dir, 'hermes', 'prod-chat-approvals.off'), '');
   const off = f.cli(['approve-in-chat', '--quote', 'ok', '--where', 'chat'], env, { keys: false });

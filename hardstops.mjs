@@ -1267,11 +1267,13 @@ export function defaultProdChatLogPath(env = process.env) {
   return path.join(defaultHermesDir(env), 'prod-chat-approvals.jsonl');
 }
 function ensureProdKey(env) {
-  const existing = readProdKeyFile(env) || String(env?.HERMES_APPROVAL_HMAC_KEY || '').trim();
+  const existing = readProdKeyFile(env);
   if (existing) return existing;
+  // No shared key file yet: create it (from an inherited env key, so /prod and older windows still match, else a new
+  // random key), so guards in shells without the env key verify this window too.
   const file = defaultProdKeyFile(env);
   mkdirSync(path.dirname(file), { recursive: true });
-  const key = randomBytes(32).toString('hex');
+  const key = String(env?.HERMES_APPROVAL_HMAC_KEY || '').trim() || randomBytes(32).toString('hex');
   writeFileSync(file, `${key}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
   return readProdKeyFile(env);
 }
