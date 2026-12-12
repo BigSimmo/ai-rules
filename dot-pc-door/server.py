@@ -67,6 +67,9 @@ SECRET_DIR_RE = re.compile(
     r"|[\\/]microsoft[\\/](?:credentials|protect|vault)(?:[\\/]|$)"
     r"|[\\/](?:google[\\/]chrome|microsoft[\\/]edge|bravesoftware|mozilla[\\/]firefox)[\\/]"
 )
+# Clinical or WA Health folders the Windows permissions cannot lock (e.g. Google Drive's G:, which
+# shows as FAT32 with no ACLs). Same names setup-dot-account.ps1 auto-protects.
+CLINICAL_PATH_RE = re.compile(r"(?i)[\\/][^\\/]*(?:clinic|patient|wa ?health|health ?wa|mail.?archive)[^\\/]*(?:[\\/]|$)")
 SECRET_COMMAND_RE = re.compile(
     r"(?i)\bcmdkey\b|\bvaultcmd\b|Get-StoredCredential|CredRead|\bop\s+(?:read|item|signin|inject|run|document)\b"
     r"|ConvertFrom-SecureString|\bgit\s+credential\b|\bmimikatz\b|\bsekurlsa\b|\breg(?:\.exe)?\s+save\b"
@@ -151,7 +154,7 @@ class Door:
     # ---- secrets fence (second wall; Windows ACLs are the first) ----------
     def secret_path(self, path: str) -> bool:
         norm = os.path.normcase(os.path.abspath(path))
-        if SECRET_FILE_RE.search(norm) or SECRET_DIR_RE.search(norm):
+        if SECRET_FILE_RE.search(norm) or SECRET_DIR_RE.search(norm) or CLINICAL_PATH_RE.search(norm):
             return True
         if self.owner_profile:
             prefix = self.owner_profile.rstrip("\\/") + os.sep
@@ -162,7 +165,7 @@ class Door:
         return False
 
     def secret_command(self, command: str) -> bool:
-        if SECRET_COMMAND_RE.search(command) or SECRET_DIR_RE.search(command):
+        if SECRET_COMMAND_RE.search(command) or SECRET_DIR_RE.search(command) or CLINICAL_PATH_RE.search(command):
             return True
         if re.search(r"(?i)\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\.(?:kdbx|pfx|p12|ppk|opvault)\b", command):
             return True
@@ -209,7 +212,7 @@ class Door:
         if not self.mirror_fresh():
             raise ToolError("The emergency-stop mirror is not running, so the door stays shut until it is. (ESTOP_MIRROR_STALE)")
         if command and self.secret_command(command):
-            raise ToolError("Dot does not open sign-ins, saved passwords, keys or credential stores. (SECRET_PATH)")
+            raise ToolError("Dot does not open sign-ins, saved passwords, keys, credential stores or clinical folders. (SECRET_PATH)")
         opts = {"estop_path": self.estop_path} if self.estop_path else {}
         req = {"toolName": f"dot_pc_{tool}", "command": command}
         if action:
@@ -342,7 +345,7 @@ class Door:
 
     def _no_secret(self, path: str) -> None:
         if self.secret_path(path) or self.secret_path(os.path.realpath(path)):
-            raise ToolError("Dot does not open sign-ins, saved passwords, keys or credential stores. (SECRET_PATH)")
+            raise ToolError("Dot does not open sign-ins, saved passwords, keys, credential stores or clinical folders. (SECRET_PATH)")
 
     @staticmethod
     def _path(args: dict) -> str:
