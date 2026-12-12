@@ -181,7 +181,7 @@ test('a value that is not text is withheld', needsEsm, (t) => {
 
 test('maskSessionRaw withholds what it cannot read and keeps lines that are not JSON', () => {
   assert.equal(maskSessionRaw(42), '[REDACTED:patient_filter_withheld]');
-  assert.equal(maskSessionRaw('plain line with MRN 7654321\n{"a":"ok"}\n'), 'plain line with [patient details removed]\n{"a":"ok"}\n');
+  assert.equal(maskSessionRaw('plain line with MRN 7654321\n{"a":"ok"}\n'), 'plain line with MRN [patient details removed]\n{"a":"ok"}\n');
   assert.equal(maskCaptureText('nothing clinical here'), 'nothing clinical here');
 });
 
@@ -237,6 +237,127 @@ test('v5 capture: a tool result whose content is a JSON string of a record is ma
     const raw = entries.map((e) => JSON.stringify(e)).join('\n') + '\n';
     assertNoKeyedIds(maskSessionRaw(raw));
   }
+});
+
+// Review of PR 326, second round: a value under an identifier key that is an object or a list, and labels joined to
+// their number by anything other than `:`, `=`, `#`, `-` or a space. Fake values only.
+test('a value under an identifier key that is an object or a list is masked all the way down', () => {
+  const nested = [
+    { mrn: { value: '1234567' } },
+    { mrn: ['1234567', { system: 'local', value: 7654321 }] },
+    { patient: { MRN: { history: [{ old: '1234567' }] }, dob: { iso: '1980-01-02' } } },
+  ];
+  for (const rec of nested) {
+    for (const text of [JSON.stringify(rec), JSON.stringify(rec, null, 2)]) {
+      const out = maskCaptureText(text);
+      assertNoKeyedIds(out);
+      JSON.parse(out); // still valid JSON
+    }
+    assertNoKeyedIds(maskSessionRaw(`${JSON.stringify({ type: 'user', toolUseResult: rec })}\n`));
+  }
+  assert.deepEqual(JSON.parse(maskCaptureText('{"mrn":{"value":"1234567","note":"none"}}')),
+    { mrn: { value: '[patient details removed]', note: 'none' } });
+  // The same, written inside text that is not valid JSON: inside prose, and cut off before the bracket closes.
+  for (const text of [
+    'see "mrn": ["1234567"] in the result',
+    'Result: {"mrn": {"value": "1234567"}, "ward": "4B"} (more',
+    '{"name":"Jane Citizen","mrn": {"value": "1234567", "prior": [7654321',
+    "{'mrn': ['1234567', '7654321']",
+    'log: {\\"mrn\\":[\\"1234567\\"]}',
+    'mrn:\n  - 1234567\n  - 7654321',
+  ]) {
+    const out = maskCaptureText(text);
+    assertNoKeyedIds(out);
+    assert.ok(out.includes('[patient details removed]'), out);
+  }
+});
+
+test('an identifier label with any separator before its number is masked', () => {
+  for (const text of [
+    'MRN is 1234567',
+    'the patient MRN for this one was 1234567 per the ward list',
+    '| Name | MRN |\n|---|---|\n| Jane Citizen | 1234567 |',
+    '| MRN | 1234567 |',
+    '<mrn>1234567</mrn>',
+    '<Patient><MRN>1234567</MRN><DOB>1980-01-02</DOB></Patient>',
+    '\u201Cmrn\u201D: \u201C1234567\u201D',
+    '\u2018mrn\u2019: \u20181234567\u2019',
+    'mrn\uFF1A1234567',
+    'mrn => 1234567',
+    'mrn -> "1234567"',
+    '{"mrn#": "1234567"}',
+    '"mrn"\n: "1234567"',
+    'mrn\n:\n1234567',
+    'Medical record number (hospital) 1234567',
+    'UR number. 1234567',
+    'date of birth was 1/2/80',
+    'dob ~ 1980-01-02',
+    'Medicare card -- 2123 45670 1',
+    'IHI \u2192 8003 6012 3456 7890',
+    'mrn_value=1234567',
+  ]) {
+    const out = maskCaptureText(text);
+    assertNoIds(out);
+    assertNoKeyedIds(out);
+    assert.ok(out.includes('[patient details removed]'), `${text} -> ${out}`);
+  }
+});
+
+test('table columns, FHIR-style pairs and encoded JSON are masked', () => {
+  for (const text of [
+    'name,mrn,ward\nJane Citizen,1234567,4B\nJohn Citizen,"7654321",5C',
+    'Name\tDate of birth\tBed\nJane Citizen\t1980-01-02\t12',
+    'name;UMRN;ward\nJane;1234567;4B',
+    '{"type":"MRN","value":"1234567"}',
+    '{"identifier":[{"type":{"coding":[{"code":"MR"}],"text":"Hospital record"},"value":"1234567"}]}',
+    '{"system":"http://ns.example.invalid/id/hi/ihi/1.0","value":"1234567"}',
+    '[{"label":"Date of birth","value":"1980-01-02"}]',
+    'q=%7B%22mrn%22%3A%221234567%22%7D',
+    '&quot;mrn&quot;:&quot;1234567&quot;',
+  ]) {
+    const out = maskCaptureText(text);
+    assertNoKeyedIds(out);
+    assert.ok(out.includes('[patient details removed]'), `${text} -> ${out}`);
+  }
+  // FHIR-style pairs in a parsed record (each string is seen on its own, so the sibling must carry the context).
+  assert.deepEqual(JSON.parse(maskSessionRaw('{"t":{"type":"MRN","value":"12345"}}\n')), { t: { type: 'MRN', value: '[patient details removed]' } });
+  // Keys that only contain an identifier word, in a parsed record: a short value is masked too.
+  assert.deepEqual(JSON.parse(maskCaptureText('{"mrn_value":"12345","patientMrn":"54321","UR Number":"9876"}')),
+    { mrn_value: '[patient details removed]', patientMrn: '[patient details removed]', 'UR Number': '[patient details removed]' });
+});
+
+test('ordinary numbers away from identifier labels are kept', () => {
+  for (const text of [
+    'PR 326, commit 50f8cf4, port 8742',
+    'Build 12345678 passed on port 8080 after 1234567 ms',
+    'The MRN field docs are long and say nothing useful at all; build 12345678',
+    'MRN field has 7 digits; see PR 326',
+    'mrn: unknown, dob: not given',
+    'name,ward,port\nservice,4B,8742',
+    '| Step | Port |\n|---|---|\n| api | 8742 |',
+    'return 1234567; urnlike adobe 7654321',
+    '{"type":"port","value":"8742"}',
+  ]) assert.equal(maskCaptureText(text), text);
+  // A table's identifier column is masked; its other columns are kept.
+  assert.equal(maskCaptureText('name,mrn,port\nJane,1234567,8742'), 'name,mrn,port\nJane,[patient details removed],8742');
+});
+
+test('a ~1 MB capture is masked in well under a second', () => {
+  const line = 'Fixed the deploy script on port 8742 for PR 326 (commit 50f8cf4); MRN 1234567 | mrn: ["7654321"] dob\n';
+  const big = line.repeat(Math.ceil(1e6 / line.length));
+  let t = performance.now();
+  const out = maskCaptureText(big);
+  assert.ok(performance.now() - t < 1000, `took ${performance.now() - t} ms`);
+  assertNoKeyedIds(out);
+  const raw = Array.from({ length: 2000 }, (_, i) => JSON.stringify({ n: i, message: { content: [{ type: 'text', text: line.repeat(4) }] } })).join('\n');
+  t = performance.now();
+  assertNoKeyedIds(maskSessionRaw(raw));
+  assert.ok(performance.now() - t < 1000, `session took ${performance.now() - t} ms`);
+  // Many labels and open brackets with nothing to mask stay linear.
+  const noisy = 'mrn mrn: [ { mrn => '.repeat(50000);
+  t = performance.now();
+  maskCaptureText(noisy);
+  assert.ok(performance.now() - t < 1000, `noisy took ${performance.now() - t} ms`);
 });
 
 test('--check reports an api.js that no longer exports the known writes', (t) => {
