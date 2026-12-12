@@ -326,6 +326,96 @@ test('table columns, FHIR-style pairs and encoded JSON are masked', () => {
     { mrn_value: '[patient details removed]', patientMrn: '[patient details removed]', 'UR Number': '[patient details removed]' });
 });
 
+// Query-tool output (review of PR 326, third round). Every value is made up: 30 fake MRNs from 3000000 up, fake dates
+// of birth in the 1950s-80s, names "Test Person NN", and a port column that must survive.
+const ROWS = 30;
+const FAKE_MRNS = Array.from({ length: ROWS }, (_, i) => String(3000000 + i * 1111));
+const FAKE_DOBS = Array.from({ length: ROWS }, (_, i) => `19${50 + i}-0${1 + (i % 9)}-1${i % 10}`);
+const fakeName = (i) => `Test Person ${String(i).padStart(2, '0')}`;
+const assertTableMasked = (label, out) => {
+  for (const id of [...FAKE_MRNS, ...FAKE_DOBS]) assert.ok(!out.includes(id), `${label}: ${id} leaked:\n${out}`);
+  assert.ok(out.includes('Test Person 29'), `${label}: names column kept`);
+  assert.ok(out.includes('[patient details removed]'), label);
+};
+
+test('query-tool tables with an identifier column are masked on every row: psql, MySQL, pandas, column -t', () => {
+  const rows = (f) => FAKE_MRNS.map((id, i) => f(fakeName(i), id, FAKE_DOBS[i], 8000 + i));
+  const tables = {
+    psql: ['      name      |   mrn   |    dob     | port', '----------------+---------+------------+------',
+      ...rows((n, id, d, p) => ` ${n} | ${id} | ${d} | ${p}`), `(${ROWS} rows)`].join('\n'),
+    mysql: ['+----------------+---------+------------+------+', '| name           | mrn     | dob        | port |',
+      '+----------------+---------+------------+------+', ...rows((n, id, d, p) => `| ${n} | ${id} | ${d} | ${p} |`),
+      '+----------------+---------+------------+------+', `${ROWS} rows in set (0.00 sec)`].join('\n'),
+    pandas: ['              name      mrn         dob  port',
+      ...rows((n, id, d, p) => `${String(FAKE_MRNS.indexOf(id)).padEnd(2)}  ${n}  ${id}  ${d}  ${p}`)].join('\n'),
+    'column -t': ['name            mrn      date_of_birth  port',
+      ...rows((n, id, d, p) => `${n.padEnd(14)}  ${id}  ${d.padEnd(13)}  ${p}`)].join('\n'),
+    'sqlite column mode': ['name            UR number  dob         port', '--------------  ---------  ----------  ----',
+      ...rows((n, id, d, p) => `${n}  ${id.padEnd(9)}  ${d}  ${p}`)].join('\n'),
+  };
+  for (const [label, table] of Object.entries(tables)) {
+    const out = maskCaptureText(table);
+    assertTableMasked(label, out);
+    assert.ok(out.includes('8029'), `${label}: port column kept:\n${out}`);
+  }
+  // One-column psql output has no `|` at all: the rule line's width gives the column.
+  const single = ['   mrn', '---------', ...FAKE_MRNS.map((id) => ` ${id}`), `(${ROWS} rows)`].join('\n');
+  for (const id of FAKE_MRNS) assert.ok(!maskCaptureText(single).includes(id), `${id} leaked`);
+  const dobOnly = ['    dob', '------------', ...FAKE_DOBS.map((d) => ` ${d}`), `(${ROWS} rows)`].join('\n');
+  for (const d of FAKE_DOBS) assert.ok(!maskCaptureText(dobOnly).includes(d), `${d} leaked`);
+  // psql with the identifier column in the middle keeps the other columns as they were.
+  assert.equal(maskCaptureText('  name  |   mrn   | port\n--------+---------+------\n Jane   | 1234567 | 8742\n(1 row)'),
+    '  name  |   mrn   | port\n--------+---------+------\n Jane   | [patient details removed] | 8742\n(1 row)');
+});
+
+test('a list of numbers after one label is masked as one unit', () => {
+  for (const text of [
+    `MRNs: ${FAKE_MRNS.join(', ')}`,
+    `MRN list; ${FAKE_MRNS.join('; ')}`,
+    `mrns ${FAKE_MRNS.join(' ')}`,
+    `UMRNs ${FAKE_MRNS.join(' and ')}`,
+    `MRNs:\n${FAKE_MRNS.map((id) => `- ${id}`).join('\n')}`,
+    `dob: ${FAKE_DOBS.join(', ')}`,
+  ]) {
+    const out = maskCaptureText(text);
+    for (const id of [...FAKE_MRNS, ...FAKE_DOBS]) assert.ok(!out.includes(id), `${id} leaked: ${out}`);
+  }
+});
+
+test('a label after the number, a bare UR and a month-first date of birth are masked', () => {
+  for (const text of [
+    'Seen 1234567 (MRN) today',
+    'ref 1234567 [UMRN]',
+    '1234567 - UR',
+    'UR: 1234567',
+    'ur# 1234567',
+    'DOB: Jan 2, 1980',
+    'date of birth: January 2nd, 1980',
+    'dob Feb. 3 1981',
+  ]) {
+    const out = maskCaptureText(text);
+    assert.ok(!/\d{4}/.test(out), `${text} -> ${out}`);
+    assert.ok(out.includes('[patient details removed]'), `${text} -> ${out}`);
+  }
+});
+
+test('ordinary query-tool tables and number lists without identifier columns stay intact', () => {
+  for (const text of [
+    ' id |  service  | port |  build\n----+-----------+------+----------\n  1 | api       | 8742 | 12345678\n(1 row)',
+    '+----+---------+------+----------+\n| id | service | port | build    |\n+----+---------+------+----------+\n' +
+      '|  1 | api     | 8742 | 12345678 |\n+----+---------+------+----------+\n1 row in set (0.00 sec)',
+    '   service  port     build\n0      api  8742  12345678\n1   worker  8080  23456789',
+    'CONTAINER ID   IMAGE         PORTS\na1b2c3d4e5f6   nginx:1.25    0.0.0.0:8080->80/tcp',
+    'service  port  build\napi      8742  12345678',
+    '   count\n---------\n 1234567\n(1 row)',
+    'Builds: 12345678, 23456789, 34567890',
+    'Released Jan 2, 2026 as build 12345678',
+  ]) assert.equal(maskCaptureText(text), text);
+  // A masked table ends at its blank line: numbers after it are kept.
+  assert.equal(maskCaptureText('   name      mrn  port\n0  Jane  1234567  8742\n\nThe deploy then finished; build 12345678 later'),
+    '   name      mrn  port\n0  Jane  [patient details removed]  8742\n\nThe deploy then finished; build 12345678 later');
+});
+
 test('ordinary numbers away from identifier labels are kept', () => {
   for (const text of [
     'PR 326, commit 50f8cf4, port 8742',
@@ -353,6 +443,13 @@ test('a ~1 MB capture is masked in well under a second', () => {
   t = performance.now();
   assertNoKeyedIds(maskSessionRaw(raw));
   assert.ok(performance.now() - t < 1000, `session took ${performance.now() - t} ms`);
+  // A ~1 MB psql table with an identifier column.
+  const psql = ['   name    |   mrn   | port', '-----------+---------+------',
+    ...Array.from({ length: 30000 }, (_, i) => ` Person ${String(i % 100).padStart(2, '0')} | ${3000000 + i} | ${8000 + (i % 100)}`)].join('\n');
+  t = performance.now();
+  const psqlOut = maskCaptureText(psql);
+  assert.ok(performance.now() - t < 1000, `psql took ${performance.now() - t} ms`);
+  assert.ok(!/\d{7}/.test(psqlOut), 'psql rows masked');
   // Many labels and open brackets with nothing to mask stay linear.
   const noisy = 'mrn mrn: [ { mrn => '.repeat(50000);
   t = performance.now();
