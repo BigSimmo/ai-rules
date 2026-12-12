@@ -16,9 +16,9 @@ unchanged.
    `"inputNeededNotifEnabled": true` in `C:\Users\joshs\.claude\settings.json` he gets a push notification.
    Claude Code's own auto-mode checker is separate: its `autoMode` block (`docs/claude-code-automode.json`)
    lists Josh's own systems so routine admin isn't refused before the hooks see it.
-2. **No Telegram (Josh, 12 Dec 2026).** Telegram is never an approval route. Hermes's old remote-ask and
-   confirm-code routes are retired: a Hermes step that needs Josh is asked in the Claude app and his exact words are
-   relayed with `approve-cloud.ps1` or the cloud inbox. The weekly rules batch takes his Claude-app answer with
+2. **No Telegram requirement (Josh, 12 Dec 2026).** Approval comes from whatever agent Josh is talking to at the time; Telegram counts only when he is already talking to Hermes there, and is never a separate required step. Hermes's confirm-code route is
+   retired. Hermes's remote ask still works when Josh is chatting with Hermes in Telegram; when he is talking to
+   another agent, that agent asks and relays his exact words with `approve-cloud.ps1` or the cloud inbox. The weekly rules batch takes an answer given to any other agent with
    `rules-batch.py collect --relay`.
 3. **Unattended agents (Paperclip runs, cron, Codex).** They cannot ask, so a vital step is parked: the agent
    marks its task blocked and assigned to Josh naming the action only (never secrets or patient details); a
