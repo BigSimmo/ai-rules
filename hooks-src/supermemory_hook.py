@@ -2410,6 +2410,22 @@ def _paperclip_instance_ok(name: str) -> bool:
     return inst in listed if listed else 'paperclip' in re.split(r'[^a-z0-9]+', inst)
 
 
+# Josh, 12 Dec 2026 (review): mirrors PAPERCLIP_VM_COMMAND_RE in shared-guard-adapter.mjs.
+_PAPERCLIP_VM_COMMAND_RE = re.compile(
+    r'^(?:sudo\s+)?(?:systemctl\s+(?:restart|start|stop|status|is-active)\s+[A-Za-z0-9@._-]+'
+    r'|journalctl\s+-u\s+[A-Za-z0-9@._-]+(?:\s+(?:-n\s+\d{1,5}|--no-pager|--since\s+-?\d{1,3}[mh]))*'
+    r'|docker\s+(?:ps|compose\s+(?:ps|restart|up\s+-d|logs(?:\s+--tail\s+\d{1,5})?))|uptime|df\s+-h|free\s+-m)$'
+)
+
+
+def _paperclip_vm_command_ok(tokens: list) -> bool:
+    idx = next((i for i, t in enumerate(tokens) if re.match(r'^--command(?:=|$)', t, re.I)), -1)
+    if idx < 0:
+        return True
+    cmd = tokens[idx].split('=', 1)[1] if '=' in tokens[idx] else (tokens[idx + 1] if idx + 1 < len(tokens) else None)
+    return isinstance(cmd, str) and bool(_PAPERCLIP_VM_COMMAND_RE.match(cmd.strip().strip('"\'')))
+
+
 def _is_paperclip_vm_op(inner_args: dict) -> bool:
     import shlex
     raw_args = inner_args.get('args')
@@ -2454,8 +2470,8 @@ def _is_paperclip_vm_op(inner_args: dict) -> bool:
         return False
     if pl[1:2] == ['instances'] and pl[2:3] and pl[2] in ('start', 'stop', 'reset', 'describe', 'get-serial-port-output'):
         return len(pl) == 4 and _paperclip_instance_ok(positionals[3]) and '--command' not in flags
-    if pl[1:2] == ['ssh']:
-        return len(pl) == 3 and _paperclip_instance_ok(positionals[2])
+    if pl[1:2] == ['ssh']:  # Josh, 12 Dec 2026 (review): service upkeep commands only
+        return len(pl) == 3 and _paperclip_instance_ok(positionals[2]) and _paperclip_vm_command_ok(tokens)
     return False
 
 
@@ -3414,7 +3430,7 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
 
 
 # Josh, 12 Dec 2026: mirrors parkForJosh in shared-guard-adapter.mjs: a vital ask that cannot be shown is denied with a park-for-Josh note and queued (best effort).
-_PARK_FOR_JOSH = ' PARK FOR JOSH: do not retry another way. Mark your task blocked and assigned to Josh (Paperclip) quoting this exact action, then carry on with other work.'
+_PARK_FOR_JOSH = ' PARK FOR JOSH: do not retry another way. Mark your task blocked and assigned to Josh (Paperclip) naming this action (no secrets or patient details), then carry on with other work.'
 
 
 def _park_for_josh(reason: str, tool: str = '') -> str:

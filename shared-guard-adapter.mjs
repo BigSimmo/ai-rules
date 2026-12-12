@@ -1594,6 +1594,13 @@ function paperclipInstanceOk(name) {
   const listed = String(process.env.PAPERCLIP_GCP_INSTANCES ?? '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
   return listed.length ? listed.includes(inst) : inst.split(/[^a-z0-9]+/).includes('paperclip');
 }
+const PAPERCLIP_VM_COMMAND_RE = /^(?:sudo\s+)?(?:systemctl\s+(?:restart|start|stop|status|is-active)\s+[A-Za-z0-9@._-]+|journalctl\s+-u\s+[A-Za-z0-9@._-]+(?:\s+(?:-n\s+\d{1,5}|--no-pager|--since\s+-?\d{1,3}[mh]))*|docker\s+(?:ps|compose\s+(?:ps|restart|up\s+-d|logs(?:\s+--tail\s+\d{1,5})?))|uptime|df\s+-h|free\s+-m)$/;
+function paperclipVmCommandOk(tokens) {
+  const i = tokens.findIndex(t => /^--command(?:=|$)/i.test(t));
+  if (i < 0) return true;
+  const cmd = tokens[i].includes('=') ? tokens[i].slice(tokens[i].indexOf('=') + 1) : tokens[i + 1];
+  return typeof cmd === 'string' && PAPERCLIP_VM_COMMAND_RE.test(cmd.trim().replace(/^["']|["']$/g, ''));
+}
 export function isPaperclipVmOp(innerArgs) {
   let tokens = null;
   if (Array.isArray(innerArgs?.args) && innerArgs.args.length && innerArgs.args.every(a => typeof a === 'string')) tokens = innerArgs.args.map(a => a.trim()).filter(Boolean);
@@ -1623,7 +1630,8 @@ export function isPaperclipVmOp(innerArgs) {
   if (pl[1] === 'instances' && ['start', 'stop', 'reset', 'describe', 'get-serial-port-output'].includes(pl[2])) {
     return pl.length === 4 && paperclipInstanceOk(positionals[3]) && !flags.includes('--command');
   }
-  if (pl[1] === 'ssh') return pl.length === 3 && paperclipInstanceOk(positionals[2]);
+  // Josh, 12 Dec 2026 (review): ssh only for service upkeep: no --command, or one from PAPERCLIP_VM_COMMAND_RE.
+  if (pl[1] === 'ssh') return pl.length === 3 && paperclipInstanceOk(positionals[2]) && paperclipVmCommandOk(tokens);
   return false;
 }
 const GCLOUD_LABEL_VERBS = new Set(['add-labels', 'remove-labels']);
@@ -1901,10 +1909,10 @@ function isSensitivePaperclipAction(target, innerArgs) {
 }
 
 // Josh, 12 Dec 2026: a vital ask that cannot be shown is still denied, but the agent is told to park the task for Josh and the action is queued (best effort, never throws).
-export const PARK_FOR_JOSH = ' PARK FOR JOSH: do not retry another way. Mark your task blocked and assigned to Josh (Paperclip) quoting this exact action, then carry on with other work.';
+export const PARK_FOR_JOSH = ' PARK FOR JOSH: do not retry another way. Mark your task blocked and assigned to Josh (Paperclip) naming this action (no secrets or patient details), then carry on with other work.';
 export function parkForJosh(reason, tool = '') {
   try {
-    const file = process.env.SHARED_GUARD_NEEDS_JOSH_PATH || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'hermes', 'run', 'needs-josh.jsonl');
+    const file = guardPathOverride('SHARED_GUARD_NEEDS_JOSH_PATH') || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'hermes', 'run', 'needs-josh.jsonl');
     mkdirSync(path.dirname(file), { recursive: true });
     appendFileSync(file, JSON.stringify({ ts: new Date().toISOString(), host: HOST, tool: String(tool ?? ''), reason: String(reason ?? '').slice(0, 300) }) + '\n');
   } catch { /* best effort */ }

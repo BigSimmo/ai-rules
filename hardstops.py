@@ -687,11 +687,17 @@ _PROD_KEY_FILE_RE = re.compile(r"prod-approval\.key\b", re.I)
 
 
 def _touches_prod_key_file(command, request) -> bool:
+    # Josh, 12 Dec 2026 (review): also the configured file's own name and normalized path fields.
     try:
-        extra = json.dumps(request.get("toolInput") if request.get("toolInput") is not None else request.get("args", ""), default=str)
+        extra = json.dumps([request.get("toolInput") if request.get("toolInput") is not None else request.get("args", ""),
+                            request.get("targetPath", ""), request.get("target_path", ""), request.get("path", ""), request.get("filePath", "")], default=str)
     except Exception:
         extra = ""
-    return bool(_PROD_KEY_FILE_RE.search(f"{command or ''}\n{extra}"))
+    text = f"{command or ''}\n{extra}"
+    if _PROD_KEY_FILE_RE.search(text):
+        return True
+    own = default_prod_key_file().name.lower()
+    return bool(own) and own in text.lower()
 
 
 def is_secret_print_command(command: str | None) -> bool:
@@ -1459,8 +1465,7 @@ def check_prod_write_window(
     if not p.is_file():
         return {"allowed": False, "code": "PROD_WINDOW_CLOSED", "reason": "BLOCKED: L1.15 production is read-only (no active prod open window)."}
     # Josh, 12 Dec 2026: mirror of readProdKeyFile in hardstops.mjs.
-    if not secret_key:
-        secret_key = read_prod_key_file()
+    secret_key = read_prod_key_file() or secret_key  # Josh, 12 Dec 2026 (review): the key file wins over an env copy
     if not secret_key:
         return {"allowed": False, "code": "PROD_WINDOW_NO_KEY", "reason": "BLOCKED: L1.15 verifier secret key missing (fail-closed)."}
     try:

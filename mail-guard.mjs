@@ -210,9 +210,11 @@ export function mailReasons(toolName, toolInput) {
     return reasons;
   }
   if (server.includes('hermes') || server.includes('telegram')) return reasons; // agent and operator messaging (D6)
-  const rsvp = NAME_RSVP.test(base) && !WORK_DOMAIN.test(JSON.stringify(input)) && !EXCHANGE_DN.test(JSON.stringify(input));
+  const rsvp = NAME_RSVP.test(base);
   // Josh, 12 Dec 2026: Teams/chat sends still ask but are named as chat messages, not mail.
   const chatish = /(teams|chat)/i.test(server + '_' + base) && !/mail/i.test(server + '_' + base);
+  // Josh, 12 Dec 2026 (review): an RSVP naming a WA Health address or Exchange DN is still mail, so the WA hard deny runs.
+  if (rsvp && (WORK_DOMAIN.test(JSON.stringify(input)) || EXCHANGE_DN.test(JSON.stringify(input)))) { reasons.push(`${base} sends mail`); return reasons; }
   if (rsvp) return reasons;
   if ((NAME_SEND.test(base) || NAME_FWD_EVENT.test(base)) && (MAILISH_SERVER.test(toolName) || /(mail|draft)/i.test(base))) reasons.push(chatish ? `${base} sends a Teams/chat message` : `${base} sends mail`);
   else if (NAME_DELETE.test(base) && !/draft|label|event|calendar|untrash/i.test(base) && MAILISH_SERVER.test(toolName)) reasons.push(`${base} permanently deletes mail`);

@@ -127,7 +127,9 @@ jobs:
       - name: Shared guard adapter fixtures
         run: node --test test-shared-guard-adapter.mjs
       - name: Autonomy loosening fixtures (Windows, 12 Dec 2026)
+        shell: bash
         run: |
+          set -euo pipefail
           node test-autonomy-loosening.mjs
           python -B test-autonomy-loosening.py
       - name: Spend hold, subagent cap and sibling-module fixtures

@@ -12,7 +12,8 @@ os.environ.pop('PAPERCLIP_GCP_INSTANCES', None)
 n = 0
 def ok(c, m):
     global n
-    assert c, m
+    if not c:
+        raise AssertionError(m)
     n += 1
 
 os.environ['HERMES_HEADLESS_NO_ASK'] = '1'
@@ -24,6 +25,10 @@ os.environ['HERMES_HEADLESS_NO_ASK'] = '0'
 vm = lambda a: h._is_paperclip_vm_op({'args': a})
 ok(vm(['compute', 'instances', 'reset', 'paperclip-vm']), 'reset allowed')
 ok(h._is_paperclip_vm_op({'command': 'gcloud compute ssh paperclip-vm --zone=z --tunnel-through-iap --command="sudo systemctl restart paperclip"'}), 'ssh allowed')
+for _c in ["sudo journalctl -u paperclip -n 200 --no-pager", "docker compose logs --tail 100", "uptime"]:
+    ok(h._is_paperclip_vm_op({'command': 'gcloud compute ssh paperclip-vm --zone=z --command="%s"' % _c}), 'ssh ' + _c)
+for _c in ["cat /etc/shadow", "bash -c id", "sudo systemctl restart paperclip; rm -rf /", "docker exec db psql"]:
+    ok(not h._is_paperclip_vm_op({'command': 'gcloud compute ssh paperclip-vm --zone=z --command="%s"' % _c}), 'ssh denied ' + _c)
 ok(vm(['logging', 'read', 'x', '--limit', '5']), 'logging read')
 ok(not vm(['compute', 'instances', 'reset', 'prod-db']), 'other instance')
 ok(not vm(['compute', 'instances', 'delete', 'paperclip-vm']), 'delete')
