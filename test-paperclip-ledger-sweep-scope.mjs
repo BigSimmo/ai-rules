@@ -24,6 +24,10 @@ test('WA Health mail stays draft-only: any mail signal refuses the exception', (
   no(`${TAG} Copy the owner from someone@health.wa.gov.au`, 'wa_health_mail_signal');
   no(`${TAG} WA Health rows: reply all with the status.`, 'wa_health_mail_signal');
   no(`${TAG} Update WA Health rows from Outlook drafts.`, 'wa_health_mail_signal');
+  no(`${TAG} Summarise WA Health mail and update the rows.`, 'wa_health_mail_signal');
+  no(`${TAG} Read the WA Health inbox for owners.`, 'wa_health_mail_signal');
+  no(`${TAG} Close WA Health rows using the e-mail thread.`, 'wa_health_mail_signal');
+  no(`${TAG} Check the WA Health mailbox.`, 'wa_health_mail_signal');
 });
 
 test('patient-record signals refuse the exception', () => {

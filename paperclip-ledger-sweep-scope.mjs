@@ -8,7 +8,8 @@
 //   - the hard patterns (tokens, UMRN/MRN/Medicare/IHI with numbers) are checked first by the caller
 //     and are never relaxed here;
 //   - WA Health mail stays draft-only/never-send: any mail signal (a health.wa.gov.au address,
-//     message headers, "send email", "reply all", Outlook drafts) refuses the exception;
+//     message headers, or any standalone mail/email/inbox/Outlook word, even in "never read mail")
+//     refuses the exception, so the sweep prompt must not mention mail at all;
 //   - patient-record signals (DOB, clinical note, referral, discharge summary) refuse it;
 //   - the words "patient", "clinical", "UMRN", "MRN", "Medicare" are allowed only inside an exclusion
 //     rule ("never copy patient content"), using the shared exclusion check in cloud-dispatch-labels.mjs.
@@ -20,7 +21,7 @@ export const LEDGER_SWEEP_SCOPE_TAG = '[scope: notion-ledger-status-owner-dedupe
 const TAG_RE = /\[scope:\s*notion-ledger-status-owner-dedupe\]/i;
 
 const MAIL_SIGNAL_RE =
-  /(?:[a-z0-9._%+-]+@health\.wa\.gov\.au\b|\b(?:subject|from|to|cc|bcc|message-?id)\s*:|\b(?:email\s+body|inbox\s+message|send\s+(?:an?\s+|the\s+)?(?:e-?mail|mail|message|reply)|reply\s+all|forward\s+(?:the\s+)?(?:e-?mail|mail)|outlook\s+drafts?)\b)/i;
+  /(?:[a-z0-9._%+-]+@health\.wa\.gov\.au\b|\b(?:e-?mails?|mail(?:s|box(?:es)?)?|inbox(?:es)?|outlook)\b|\b(?:subject|from|to|cc|bcc|message-?id)\s*:|\b(?:email\s+body|inbox\s+message|send\s+(?:an?\s+|the\s+)?(?:e-?mail|mail|message|reply)|reply\s+all|forward\s+(?:the\s+)?(?:e-?mail|mail)|outlook\s+drafts?)\b)/i;
 const PATIENT_RECORD_RE =
   /\b(?:dob|date\s+of\s+birth|clinical\s+notes?|referrals?|discharge\s+summar(?:y|ies)|progress\s+notes?|diagnos(?:is|es)|medications?\s+list)\b/i;
 

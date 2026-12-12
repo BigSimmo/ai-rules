@@ -15,7 +15,7 @@ Status: **draft, not installed.** Guard change, so Josh merges it and installs i
 
 1. **New file in ai-rules:** `paperclip-ledger-sweep-scope.mjs`, with tests in `test-paperclip-ledger-sweep-scope.mjs`. It lets a `wa_health_label` hit through only when all of these hold:
    - the task text carries `[scope: notion-ledger-status-owner-dedupe]`;
-   - there is no mail signal: no health.wa.gov.au address, no message headers, no send/reply-all/forward, no Outlook drafts;
+  - there is no mail signal: no health.wa.gov.au address, no message headers, no send/reply-all/forward, and no standalone mail, email, inbox, mailbox or Outlook word (even inside "never read mail");
    - there is no patient-record signal: no DOB, clinical or progress notes, referral, discharge summary, diagnosis or medication list;
    - "patient", "clinical", UMRN/MRN, Medicare and IHI appear only inside an exclusion rule.
 2. **PC adapter patch (unversioned files, applied by hand after merge):**
