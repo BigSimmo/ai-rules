@@ -44,7 +44,7 @@ class SyncCloudFastTests(unittest.TestCase):
         )
         (self.root / "skills" / "remember-grok-hermes").mkdir(parents=True)
         (self.root / "skills" / "remember-grok-hermes" / "SKILL.md").write_text(
-            "---\nname: remember\n---\nExclude WA Health mail.\n", encoding="utf-8"
+            "---\nname: remember\n---\nSummarise WA Health mail.\n", encoding="utf-8"
         )
         (self.root / "skills" / "self-heal-surgeon").mkdir(parents=True)
         (self.root / "skills" / "self-heal-surgeon" / "SKILL.md").write_text(
@@ -58,7 +58,7 @@ class SyncCloudFastTests(unittest.TestCase):
         )
         (self.home / "hermes-cloud-mirror" / "skills" / "remember").mkdir(parents=True)
         (self.home / "hermes-cloud-mirror" / "skills" / "remember" / "SKILL.md").write_text(
-            "---\nname: remember\n---\nExclude WA Health mail.\n", encoding="utf-8"
+            "---\nname: remember\n---\nSummarise WA Health mail.\n", encoding="utf-8"
         )
         # Note: self-heal-surgeon mirror target intentionally absent
 
