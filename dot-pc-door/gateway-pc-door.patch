@@ -1,0 +1,119 @@
+diff --git a/src/admin.ts b/src/admin.ts
+index 656aa05..35a29cd 100644
+--- a/src/admin.ts
++++ b/src/admin.ts
+@@ -169,6 +169,9 @@ export async function handleServiceTokens(
+     const rawScopes = Array.isArray(body.scopes)
+       ? body.scopes.filter((s): s is McpScope => typeof s === "string" && (ALLOWED_SCOPES as readonly string[]).includes(s))
+       : [];
++    if (rawScopes.includes("pc-door")) {
++      return jsonResponse({ error: "invalid_request", detail: "pc-door is for the owner's own OAuth connection only, never a service token" }, 400);
++    }
+     if (rawScopes.length === 0) {
+       return jsonResponse({ error: "invalid_request", detail: `scopes must include at least one of ${ALLOWED_SCOPES.join(", ")}` }, 400);
+     }
+diff --git a/src/mcp.ts b/src/mcp.ts
+index d6ed500..665ddfe 100644
+--- a/src/mcp.ts
++++ b/src/mcp.ts
+@@ -262,6 +262,13 @@ const RAG_READ_TOOLS = new Set([
+   "clinical_rag_get_section_or_table",
+ ]);
+ 
++// Dot PC door (ai-rules dot-pc-door/): owner OAuth only, never a service token.
++const PC_DOOR_PREFIX = "pc_door_";
++
++function canUsePcDoor(env: Env, principal: AuthenticatedPrincipal): boolean {
++  return principal.scopes.includes("pc-door") && isOwnerOAuth(env, principal);
++}
++
+ function isOwnerOAuth(env: Env, principal: AuthenticatedPrincipal): boolean {
+   if (principal.tokenType !== "oauth") return false;
+   const ownerEmail = (env.OWNER_EMAIL || "").trim().toLowerCase();
+@@ -323,6 +330,9 @@ function resolveToolTarget(toolName: string): { target: AuditTarget; requiredSco
+   if (toolName.startsWith("mail_")) {
+     return { target: "mail", requiredScope: "josh-private", isPcTunnel: true };
+   }
++  if (toolName.startsWith(PC_DOOR_PREFIX)) {
++    return { target: "pc_door", requiredScope: "pc-door", isPcTunnel: true };
++  }
+   return null;
+ }
+ 
+@@ -388,6 +398,18 @@ async function collectToolsForPrincipal(
+     );
+   }
+ 
++  // pc-door: Dot's PC door, running on the PC as the dot-agent Windows account
++  if (canUsePcDoor(env, principal)) {
++    tasks.push(
++      callTunnelUpstream(env, env.PC_DOOR_MCP_URL, env.PC_DOOR_MCP_BEARER_TOKEN, "tools/list", {}, 5000).then((res) => {
++        if (!res.ok || !Array.isArray(res.result?.tools)) return [];
++        return (res.result.tools as McpToolDef[])
++          .filter((t) => typeof t?.name === "string")
++          .map((t) => ({ ...t, name: PC_DOOR_PREFIX + t.name }));
++      }),
++    );
++  }
++
+   const lists = await Promise.all(tasks);
+   return lists.flat();
+ }
+@@ -628,6 +650,29 @@ export async function handleMcp(request: Request, env: Env, ragScope?: RagScope)
+           CLINICAL_RAG_TIMEOUT_MS,
+           usePrivateUpstream,
+         );
++      } else if (route.target === "pc_door") {
++        if (!canUsePcDoor(env, principal)) {
++          await writeAuditLog(env, {
++            timestamp: new Date().toISOString(),
++            scope: scopeLabel,
++            tool_name: toolName,
++            target: "pc_door",
++            status: "forbidden",
++            latency_ms: Date.now() - t0,
++          });
++          return jsonResponse(
++            { jsonrpc: "2.0", id, error: { code: -32001, message: "PC door is for the owner's own OAuth connection only" } },
++            403,
++          );
++        }
++        upstreamRes = await callTunnelUpstream(
++          env,
++          env.PC_DOOR_MCP_URL,
++          env.PC_DOOR_MCP_BEARER_TOKEN,
++          "tools/call",
++          { name: toolName.slice(PC_DOOR_PREFIX.length), arguments: args },
++          600000,
++        );
+       } else {
+         const upstreamName = toUpstreamMailToolName(toolName);
+         if (isBlockedMailToolName(upstreamName)) {
+diff --git a/src/oauth.ts b/src/oauth.ts
+index c94992d..ccbb11a 100644
+--- a/src/oauth.ts
++++ b/src/oauth.ts
+@@ -318,6 +318,10 @@ function renderConsentHtml(
+       title: "josh-private",
+       detail: "Includes research, read/draft-only Outlook/Mail, and screened non-patient WA Health guidance for owner connections.",
+     },
++    "pc-door": {
++      title: "pc-door",
++      detail: "Dot's PC door: runs commands and reads or writes files on the PC as the separate dot-agent Windows account. Owner connections only. Mail comes from josh-private, not this scope.",
++    },
+     "rag-read": {
+       title: "rag-read",
+       detail: "Clinical RAG search, cited answers, maps, and sections or tables. Owner connections include screened non-patient WA Health guidance.",
+diff --git a/src/security.ts b/src/security.ts
+index 4a67769..64bf69b 100644
+--- a/src/security.ts
++++ b/src/security.ts
+@@ -1,6 +1,7 @@
+ import type { AccessIdentity, Env, McpScope, SecretValue } from "./types.ts";
+ 
+-export const ALLOWED_SCOPES: readonly McpScope[] = ["ops", "research", "josh-private", "rag-read", "rag-private-read"];
++// "pc-door" has no rank: no other scope includes it, and it includes nothing else.
++export const ALLOWED_SCOPES: readonly McpScope[] = ["ops", "research", "josh-private", "rag-read", "rag-private-read", "pc-door"];
+ const SCOPE_RANK: Partial<Record<McpScope, number>> = {
+   ops: 1,
+   research: 2,

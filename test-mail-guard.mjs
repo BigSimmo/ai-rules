@@ -111,3 +111,19 @@ test('saved Outlook draft verification remains separate from permission to send'
     probe: () => { throw new Error('COM unavailable'); },
   }), 'unknown');
 });
+
+// Josh, 12 Dec 2026: calendar RSVPs pass, invite forwards and Teams sends still ask, WA Health still hard-denies.
+test('calendar RSVP passes; forward invite and Teams message ask; WA Health RSVP denied', () => {
+  const cal = 'mcp__0d04791c-f10f-4bdc-ba76-dcf261f628cb__';
+  assert.equal(decide(cal + 'respond_to_event', { event_id: 'e1', response: 'accept' }), null);
+  assert.equal(decide('mcp__calendar__rsvp', { id: 'e1' }), null);
+  assert.equal(decide('mcp__calendar__decline_event', { id: 'e1' }), null);
+  assert.ok(decide('mcp__calendar__forward_event', { id: 'e1', to: ['a@example.test'] }));
+  assert.ok(decide('mcp__calendar__create_event', { attendees: ['a@example.test'] }));
+  const teams = decide('mcp__microsoft-teams__send_message', { text: 'hi' });
+  assert.ok(teams);
+  assert.match(teams.reasons[0], /Teams\/chat message/);
+  assert.equal(decide(cal + 'respond_to_event', { to: 'x@health.wa.gov.au' }).hard, true);
+  assert.ok(decide('mcp__teams__send_message', { text: 'hi' }));
+  assert.ok(decide('mcp__chat__send_message', { text: 'hi' }));
+});
