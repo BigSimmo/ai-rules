@@ -134,7 +134,7 @@ export function defaultProdKeyFile(env = process.env) {
 export function readProdKeyFile(env = process.env) {
   try { return readFileSync(defaultProdKeyFile(env), 'utf8').trim() || null; } catch { return null; }
 }
-const PROD_KEY_FILE_RE = /prod-approval\.key\b/i;
+const PROD_KEY_FILE_RE = /(?:prod|admin)-approval\.key\b/i; // Josh, 12 Dec 2026: admin-approval.key signs /admin yes for the admin helper
 // Josh, 12 Dec 2026 (review): also the configured file's own name (HERMES_PROD_KEY_FILE) and normalized path fields such as targetPath.
 function touchesProdKeyFile(command, request) {
   let extra = '';
@@ -1409,7 +1409,7 @@ export function evaluateHardstops(request, opts = {}) {
 
     // Josh, 12 Dec 2026: the Telegram /prod switch signs with a key file only the Hermes /prod command may read; agents never touch it.
     if (touchesProdKeyFile(command, request)) {
-      return { allowed: false, code: 'PROD_KEY_BLOCKED', reason: 'BLOCKED: vital fence refuses touching the production signing key (prod-approval.key). Josh switches production on with /prod in Telegram.' };
+      return { allowed: false, code: 'PROD_KEY_BLOCKED', reason: 'BLOCKED: vital fence refuses touching a Telegram signing key (prod-approval.key, admin-approval.key). Josh approves with /prod or /admin in Telegram.' };
     }
 
     // Opaque Outlook sends need an independently verified, non-WA saved draft.

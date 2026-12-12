@@ -683,7 +683,7 @@ def read_prod_key_file():
         return None
 
 
-_PROD_KEY_FILE_RE = re.compile(r"prod-approval\.key\b", re.I)
+_PROD_KEY_FILE_RE = re.compile(r"(?:prod|admin)-approval\.key\b", re.I)  # Josh, 12 Dec 2026: admin helper key too
 
 
 def _touches_prod_key_file(command, request) -> bool:
@@ -1576,7 +1576,7 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             return {"allowed": False, "code": "SECRET_PRINT_BLOCKED", "reason": "BLOCKED: vital fence refuses printing or leaking secrets."}
         # Josh, 12 Dec 2026: mirror of touchesProdKeyFile in hardstops.mjs (Telegram /prod signing key).
         if _touches_prod_key_file(command, request):
-            return {"allowed": False, "code": "PROD_KEY_BLOCKED", "reason": "BLOCKED: vital fence refuses touching the production signing key (prod-approval.key). Josh switches production on with /prod in Telegram."}
+            return {"allowed": False, "code": "PROD_KEY_BLOCKED", "reason": "BLOCKED: vital fence refuses touching a Telegram signing key (prod-approval.key, admin-approval.key). Josh approves with /prod or /admin in Telegram."}
 
         # Opaque Outlook sends need an independently verified, non-WA saved draft.
         raw_send_input = request.get("toolInput") if request.get("toolInput") is not None else request.get("args")

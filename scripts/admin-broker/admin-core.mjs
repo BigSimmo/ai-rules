@@ -1,0 +1,166 @@
+// Admin helper (Josh, 12 Dec 2026: "let agents run admin commands and just ask permission in the chat").
+//
+// Agents cannot get past Windows UAC safely, so Josh installs one elevated scheduled task once
+// (install-admin-broker.ps1). After that:
+//   1. An agent files a request:   node scripts/admin-broker/admin.mjs request "<PowerShell command>" --reason "why"
+//      The command is checked first: no encoded/hidden commands, no download-and-run, and the vital hardstops
+//      (push to main, force-push, protected deletes, secret printing, signing keys, ESTOP) still apply.
+//   2. Josh says yes in his own Telegram DM:   /admin yes <id>   (Hermes plugin plugins/hermes/admin-approve).
+//      The plugin signs {id, sha256(command), expiry} with admin-approval.key, a file agents are refused
+//      (hardstops PROD_KEY_BLOCKED). Agents therefore cannot approve their own requests.
+//   3. The elevated task (run-approved, every minute) runs each request whose signature verifies, whose command
+//      hash still matches, that has not expired, and that has not run before (single use). Output goes to
+//      results/<id>.json and every decision to admin-broker.log.jsonl.
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, openSync, closeSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { evaluateHardstops } from '../../hardstops.mjs';
+
+export const APPROVAL_TTL_MS = 15 * 60_000;
+export const MAX_COMMAND_CHARS = 4000;
+export const AGENT_ENV_MARKERS = ['CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'ANTIGRAVITY_AGENT', 'HERMES_AGENT',
+  'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_WORKER_LEASE_ID'];
+
+function localAppData(env) {
+  return env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+}
+export function brokerDir(env = process.env) {
+  return env.HERMES_ADMIN_BROKER_DIR || path.join(localAppData(env), 'hermes', 'admin-broker');
+}
+export function adminKeyFile(env = process.env) {
+  return env.HERMES_ADMIN_KEY_FILE || path.join(localAppData(env), 'hermes', 'secrets', 'admin-approval.key');
+}
+export function readAdminKey(env = process.env) {
+  try { return readFileSync(adminKeyFile(env), 'utf8').trim() || null; } catch { return null; }
+}
+export function isAgentEnv(env = process.env) {
+  return AGENT_ENV_MARKERS.some(k => env[k]);
+}
+const dirs = env => {
+  const base = brokerDir(env);
+  const d = { base, requests: path.join(base, 'requests'), approvals: path.join(base, 'approvals'),
+    used: path.join(base, 'used'), results: path.join(base, 'results'), log: path.join(base, 'admin-broker.log.jsonl') };
+  for (const k of ['requests', 'approvals', 'used', 'results']) mkdirSync(d[k], { recursive: true });
+  return d;
+};
+const ID_RE = /^[a-f0-9]{8}$/;
+export const sha256 = s => createHash('sha256').update(String(s), 'utf8').digest('hex');
+const sign = (key, id, hash, expires) => createHmac('sha256', key).update(`admin.v1\n${id}\n${hash}\n${expires}`).digest('hex');
+function log(d, entry) {
+  try { appendFileSync(d.log, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n'); } catch {}
+}
+
+// Patterns that hide what will run, or fetch code and run it. Refused outright: Josh must be able to read the command.
+const HIDDEN_RE = [
+  /(?:^|\s)-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedcommand)(?:\s|$|:)/i,
+  /FromBase64String|\[Convert\]::FromBase64|-EncodedArguments/i,
+  /\b(?:iex|Invoke-Expression)\b/i,
+  /\b(?:DownloadString|DownloadFile|Invoke-WebRequest|iwr|Invoke-RestMethod|irm|curl|wget|Start-BitsTransfer)\b[\s\S]*\|\s*(?:iex|Invoke-Expression|powershell|pwsh|sh|bash|cmd)\b/i,
+  /[\u0000\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\ufeff]/,
+];
+export function checkCommand(command, opts = {}) {
+  const cmd = String(command ?? '');
+  if (!cmd.trim()) return { ok: false, reason: 'empty command' };
+  if (cmd.length > MAX_COMMAND_CHARS) return { ok: false, reason: `command longer than ${MAX_COMMAND_CHARS} characters` };
+  if (HIDDEN_RE.some(re => re.test(cmd))) return { ok: false, reason: 'hidden, encoded or download-and-run commands are refused; send the plain command' };
+  const hs = evaluateHardstops({ toolName: 'PowerShell', command: cmd }, opts.hardstopOpts ?? {});
+  if (!hs.allowed) return { ok: false, reason: `${hs.code}: ${hs.reason}` };
+  return { ok: true };
+}
+
+export function createRequest(command, { reason = '', by = '', env = process.env, now = Date.now() } = {}) {
+  const check = checkCommand(command);
+  if (!check.ok) return { ok: false, reason: check.reason };
+  const d = dirs(env);
+  const id = randomBytes(4).toString('hex');
+  const rec = { id, command: String(command), sha256: sha256(command), reason: String(reason).slice(0, 300),
+    by: String(by || 'agent').slice(0, 80), created: new Date(now).toISOString() };
+  writeFileSync(path.join(d.requests, `${id}.json`), JSON.stringify(rec, null, 2), { flag: 'wx' });
+  log(d, { event: 'request', id, by: rec.by, sha256: rec.sha256 });
+  return { ok: true, id, request: rec };
+}
+
+export function readRequest(id, env = process.env) {
+  if (!ID_RE.test(String(id))) return null;
+  try { return JSON.parse(readFileSync(path.join(dirs(env).requests, `${id}.json`), 'utf8')); } catch { return null; }
+}
+
+export function listPending(env = process.env) {
+  const d = dirs(env);
+  return readdirSync(d.requests).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5))
+    .filter(id => ID_RE.test(id) && !existsSync(path.join(d.used, id)))
+    .map(id => readRequest(id, env)).filter(Boolean);
+}
+
+// Called only by the Hermes /admin plugin, with the key read from admin-approval.key.
+export function approve(id, key, { env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
+  if (!key) return { ok: false, reason: 'admin helper is not set up: the approval key file is missing' };
+  const req = readRequest(id, env);
+  if (!req) return { ok: false, reason: `no request ${id}` };
+  const d = dirs(env);
+  if (existsSync(path.join(d.used, req.id))) return { ok: false, reason: `request ${id} already ran or was refused` };
+  if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
+  const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
+  const rec = { id: req.id, sha256: req.sha256, expires, sig: sign(key, req.id, req.sha256, expires) };
+  writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec));
+  log(d, { event: 'approve', id: req.id, expires: new Date(expires).toISOString() });
+  return { ok: true, request: req, expires };
+}
+
+export function deny(id, { env = process.env } = {}) {
+  const req = readRequest(id, env);
+  if (!req) return { ok: false, reason: `no request ${id}` };
+  const d = dirs(env);
+  try { closeSync(openSync(path.join(d.used, req.id), 'wx')); } catch {}
+  log(d, { event: 'deny', id: req.id });
+  return { ok: true };
+}
+
+function verify(approval, req, key, now) {
+  if (!approval || !req || approval.id !== req.id) return 'approval does not match a request';
+  if (typeof approval.expires !== 'number' || approval.expires < now) return 'approval expired';
+  if (sha256(req.command) !== req.sha256 || approval.sha256 !== req.sha256) return 'command changed after approval';
+  const want = Buffer.from(sign(key, req.id, req.sha256, approval.expires), 'hex');
+  const got = Buffer.from(String(approval.sig ?? ''), 'hex');
+  if (got.length !== want.length || !timingSafeEqual(got, want)) return 'bad signature';
+  return '';
+}
+
+// Runs in the elevated scheduled task. exec(command) -> { code, stdout, stderr }.
+export function runApproved({ key, exec, env = process.env, now = Date.now(), hardstopOpts } = {}) {
+  const d = dirs(env);
+  const out = [];
+  if (!key) { log(d, { event: 'broker_no_key' }); return out; }
+  for (const f of readdirSync(d.approvals).filter(n => n.endsWith('.json'))) {
+    const id = f.slice(0, -5);
+    if (!ID_RE.test(id) || existsSync(path.join(d.used, id))) continue;
+    let approval = null;
+    try { approval = JSON.parse(readFileSync(path.join(d.approvals, f), 'utf8')); } catch {}
+    const req = readRequest(id, env);
+    const bad = verify(approval, req, key, now);
+    if (bad) { log(d, { event: 'refuse', id, reason: bad }); out.push({ id, ran: false, reason: bad }); continue; }
+    // Single use: claim the id before running; a second broker run cannot claim it again.
+    try { closeSync(openSync(path.join(d.used, id), 'wx')); } catch { continue; }
+    const recheck = checkCommand(req.command, { hardstopOpts });
+    if (!recheck.ok) {
+      log(d, { event: 'refuse', id, reason: recheck.reason });
+      writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify({ id, ran: false, reason: recheck.reason }));
+      out.push({ id, ran: false, reason: recheck.reason });
+      continue;
+    }
+    let r;
+    try { r = exec(req.command); } catch (e) { r = { code: -1, stdout: '', stderr: String(e?.message ?? e) }; }
+    const result = { id, ran: true, code: r.code, stdout: String(r.stdout ?? '').slice(0, 20_000),
+      stderr: String(r.stderr ?? '').slice(0, 20_000), finished: new Date().toISOString() };
+    writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify(result, null, 2));
+    log(d, { event: 'run', id, code: r.code, sha256: req.sha256 });
+    out.push(result);
+  }
+  return out;
+}
+
+export function readResult(id, env = process.env) {
+  if (!ID_RE.test(String(id))) return null;
+  try { return JSON.parse(readFileSync(path.join(dirs(env).results, `${id}.json`), 'utf8')); } catch { return null; }
+}

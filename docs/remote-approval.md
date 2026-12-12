@@ -22,8 +22,19 @@ unchanged.
    marks its task blocked and assigned to Josh naming the action only (never secrets or patient details); a
    Claude thread works out the exact command at run time and runs it through route 1 once Josh says yes.
 
+4. **Admin (elevated) PowerShell from any agent.** UAC cannot be safely switched off for agents, so a one-time
+   elevated helper does it instead (`scripts/admin-broker/`). The agent files the exact command:
+   `node scripts/admin-broker/admin.mjs request "<PowerShell command>" --reason "why" --by "<agent>"`, then shows
+   Josh the command in the chat he is using and asks him to reply `/admin yes <id>` in his Hermes Telegram DM
+   (`/admin list` shows waiting requests, `/admin no <id>` refuses). The Hermes `admin-approve` plugin signs that one
+   command with `admin-approval.key` (agents are refused that file); the elevated task `AgentAdminBroker` runs it once
+   within a minute and writes the output to `results/<id>.json` (`admin.mjs status <id>`). Encoded, hidden and
+   download-and-run commands are refused, the vital hardstops and ESTOP still apply, approvals expire after 15 minutes,
+   and the elevated code runs from an admin-only copy in `C:\ProgramData\AgentAdminBroker`. Install once, elevated:
+   `scripts/admin-broker/install-admin-broker.ps1`, then enable the `admin-approve` Hermes plugin.
+
 ## Still Josh-only, by design
 
 - Releasing an ESTOP (`node scripts/estop.mjs release`): the stop must be something an agent cannot undo.
-- The production signing key file (`prod-approval.key`): created once by Josh, never read by agents.
+- The production and admin signing key files (`prod-approval.key`, `admin-approval.key`): created on the PC, never read by agents.
 - Merging Lane-2 guard PRs.
