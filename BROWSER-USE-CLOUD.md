@@ -80,7 +80,7 @@ logs, memory, PRs, posts or other agents.
 | --- | --- | --- | --- | --- |
 | Grok Bot and its helper bots (box) | `bu-session` / `bu_session.py` and the `user-Browser-use` MCP | `Overview 06/12/26 22:00` (box OAuth file) | V4 run with `secretBindings` via the REST API (the box helper has no `v4-run` yet); no `agentvault` on the box | Box skill `browser-use-cloud-shared`; `/home/box/shared/browser-use/config.md` |
 | Claude Code (PC) | `browser-use --cli-mcp` (user scope) and `bu-session` | `key` (PC auth file) | `bu-session v4-run --item` | `~/.claude/skills/browser-use-cloud/SKILL.md`; shared rules via `CLAUDE.md` |
-| Claude Desktop (PC) | Not configured as an MCP client for Browser Use | none | none | Only if Josh wants it |
+| Claude Desktop (PC) | none configured | none, by decision | No browser for now (Josh, 12 Dec); other agents cover browser work |
 | Codex (PC) | `browser-use --cli-mcp` in `~/.codex/config.toml` and `bu-session` | `key` | `bu-session v4-run --item` | `~/.agents/skills/browser-use-cloud/SKILL.md`; `~/.codex/AGENTS.md` |
 | Antigravity / Gemini CLI (PC) | `bu_mcp_wrapper.py` (cloud-only MCP) and `bu-session` | `key` | `bu-session v4-run --item` | `~/.gemini/config/skills/browser-use-cloud/SKILL.md`; `GEMINI.md` |
 | Grok CLI (PC) | `browser-use` MCP; unattended runs via `grok-headless` | `key` | `bu-session v4-run --item` | `~/.grok/skills/browser-use-cloud/SKILL.md`; `~/.grok/rules` |
@@ -119,14 +119,14 @@ allowance (§5); report the cost.
 | Claude Code (PC) | `browser-use` MCP / `bu-session` | not yet run | |
 | Codex (PC) | `browser-use` MCP / `bu-session` | not yet run | |
 | Antigravity (PC) | `bu_mcp_wrapper.py` / `bu-session` | not yet run | |
-| Gemini CLI (PC) | `bu_mcp_wrapper.py` / `bu-session` | 12 Dec 2026, guards only | BLOCKED: guard gap (`run_shell_command` missing from the BeforeTool matcher; `~/.gemini/settings.json` not in `guards.json`), Josh to fix |
+| Gemini CLI (PC) | `bu_mcp_wrapper.py` / `bu-session` | dropped 12 Dec 2026 | Not in the setup: Google no longer lets Josh's account run Gemini CLI (Josh's decision, 12 Dec) |
 | Grok CLI (PC) | `browser-use` MCP | not yet run | |
 | Hermes Local (PC) | `bu-session`, `browser-use` MCP | not yet run | |
 | OpenClaw Local (PC) | `bu-session` | not yet run | |
 | Hermes Cloud | `run_cloud.py` V4 run | 12 Dec 2026, offline only | BLOCKED: runner sent no profile; stricter runner staged, 58 offline tests pass; install waits on Josh in the Hermes Cloud chat |
 | OpenClaw Cloud | profile `browser-use` (CDP) | not yet run | |
-| Copilot CLI (PC) | none configured | gap | Josh to decide |
-| Claude Desktop (PC) | none configured | gap | Josh to decide |
+| Copilot CLI (PC) | none configured | none, by decision | No browser for now (Josh, 12 Dec); other agents cover browser work |
+| Claude Desktop (PC) | none configured | none, by decision | No browser for now (Josh, 12 Dec); other agents cover browser work |
 | Dot | PC relay only | via relay | |
 
 Guard run, 12 Dec 2026 (Hermes, PC): preflight US$8.02 credit, 10 free slots; every guard check passed
