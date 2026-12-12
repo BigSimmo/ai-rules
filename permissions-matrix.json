@@ -2,7 +2,7 @@
   "schema_version": 1,
   "description": "Canonical machine-readable inventory of Josh's standing AI permissions and hard lines.",
   "owner": "Dr Joshua Simpson (Josh)",
-  "updated_awst": "2026-12-12T09:55:00+08:00",
+  "updated_awst": "2026-12-12T11:30:00+08:00",
   "entries": [
     {
       "id": "mail.wa_health.read_draft_ocr",
@@ -258,6 +258,59 @@
       "approved_by": "Josh",
       "approved_date": "2026-12-04",
       "notes": "Josh approved M08 as '2-4 AM idle restart rule' and 'Ok go ahead with all your recommendations' (11:55-11:56 PM AWST 4 Dec 2026). Idle means no active sessions or runs. For a PC-local restart, Josh must not be using the PC. Outside the window, or if the service is not idle, still needs Josh's yes. Does not authorise config, key, auth, model or hook changes, re-auth/sign-in, doctor --fix, update repair, reset, a second restart the same night, or a whole-PC reboot. A failed deep check does not authorise a restart outside the window."
+    },
+    {
+      "id": "pc.monitor.read_and_open",
+      "capability": "Read Josh's PC health (CPU, memory, disk, uptime, top programs by name, connector and Outlook status) and open a program from Josh's allow-list, through the pc-monitor connector",
+      "level": "allowed",
+      "applies_to": [
+        "claude-code",
+        "codex",
+        "antigravity",
+        "gemini-cli",
+        "grok",
+        "copilot-cli",
+        "hermes-local",
+        "hermes-cloud",
+        "openclaw-cloud",
+        "dot"
+      ],
+      "enforced_by": [
+        "pc-monitor (pc-monitor/, PC_Monitor logon task, 127.0.0.1:8752)",
+        "pc-monitor/programs.json allow-list",
+        "patient-filter.mjs (store/send tier)",
+        "hardstops.mjs (ESTOP)",
+        "pc-monitor off flag (/pcmonoff)"
+      ],
+      "approved_by": "Josh (asked in his Claude chat, 12 Dec 2026)",
+      "approved_date": "2026-12-12",
+      "notes": "Josh, 12 Dec 2026: 'Add PC monitor connector monitoring health and all useful outputs that also gives me full control to close or open programs etc. so I see memory and CPU also'. Program names only: never window titles, command lines, file paths, event log text, screenshots or clipboard. Opening takes a name from programs.json only, never a path, argument, script or URL. Dot gets this through the gateway; it does not widen Dot's other PC access before L7.0."
+    },
+    {
+      "id": "pc.monitor.close_or_restart",
+      "capability": "Close a program, or restart a named connector, on Josh's PC through the pc-monitor connector",
+      "level": "confirm_in_chat",
+      "applies_to": [
+        "claude-code",
+        "codex",
+        "antigravity",
+        "gemini-cli",
+        "grok",
+        "copilot-cli",
+        "hermes-local",
+        "hermes-cloud",
+        "openclaw-cloud"
+      ],
+      "enforced_by": [
+        "pc-monitor (pc-monitor/, PC_Monitor logon task, 127.0.0.1:8752)",
+        "pc-monitor/approve.mjs (local relay by Claude or Codex only)",
+        "pc-monitor/protected.json",
+        "hardstops.mjs (ESTOP)",
+        "pc-monitor off flag (/pcmonoff)"
+      ],
+      "approved_by": "Josh (asked in his Claude chat, 12 Dec 2026)",
+      "approved_date": "2026-12-12",
+      "notes": "Josh, 12 Dec 2026, chose \"Agent card\" over a Telegram bot: every close or restart makes a one-time card; Claude or Codex (the only relay agents) shows it to Josh in chat and passes on his exact words with pc-monitor/approve.mjs, a local command that is not an MCP tool, so no MCP caller can answer its own card. Closing (and force closing) also needs the 6-digit code from the authenticator app on Josh's phone (Josh, 12 Dec 2026: \"Add the phone code\"; pc-monitor/phone-code.mjs): only the pc-monitor server reads the key and checks the code, each code works once, and closing is refused until Josh sets it up himself in his own terminal. Single use; no answer within 5 minutes counts as no. Graceful close first; a force close needs a second card warning that unsaved work is lost. Never closed even with approval: Windows system processes, Defender and firewall, 1Password, Tailscale, cloudflared, OpenSSH, and the node, python and PowerShell hosts that run guards, hooks, the shell gate, the hub, clinical RAG and pc-monitor itself. Restart covers only connectors marked restartable in pc-monitor/connectors.json; Hermes and OpenClaw gateways keep the 2-4 AM idle rule (global-rules 5a) and clinical RAG is never restarted from here (5b). Dot gets readings and open only."
     },
     {
       "id": "pc.remote_shell.hermes_cloud",
