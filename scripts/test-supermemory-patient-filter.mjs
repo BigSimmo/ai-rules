@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { findTargets, apply, remove, isPatched, filterLoads } from './supermemory-patient-filter.mjs';
+import { findTargets, apply, remove, isPatched, filterLoads, patchedFilterPath } from './supermemory-patient-filter.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FILTER = path.join(REPO, 'patient-filter.mjs');
@@ -60,10 +60,10 @@ test('fails closed when the filter cannot load', () => {
   assert.equal(run(redact, PLAIN), '[REDACTED:patient_filter_unavailable]');
 });
 
-test('remove restores the original file', () => {
+test('remove takes out only the block', () => {
   const { redact } = fakePlugin();
   apply(redact, FILTER);
-  assert.equal(remove(redact), 'restored');
+  assert.equal(remove(redact), 'removed');
   assert.equal(readFileSync(redact, 'utf8'), ORIGINAL);
   assert.equal(isPatched(redact), false);
 });
@@ -80,4 +80,28 @@ test('no installed plugin is not an error', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'sm-empty-'));
   assert.equal(spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' }).status, 0);
   assert.ok(existsSync(root));
+});
+
+test('a plugin update keeps its new code through apply and remove', () => {
+  const { redact } = fakePlugin();
+  apply(redact, FILTER);
+  const UPDATED = ORIGINAL.replace('[REDACTED:key]', '[REDACTED:secret]');
+  writeFileSync(redact, UPDATED);
+  assert.equal(apply(redact, FILTER), 'patched');
+  assert.equal(readFileSync(redact + '.orig-ai-rules', 'utf8'), UPDATED);
+  remove(redact);
+  assert.equal(readFileSync(redact, 'utf8'), UPDATED);
+});
+
+test('--check flags a patch whose filter path is stale, and --apply repairs it', () => {
+  const { root, redact } = fakePlugin();
+  apply(redact, path.join(tmpdir(), 'moved-away', 'patient-filter.mjs'));
+  const check = () => spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' });
+  const r = check();
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /STALE FILTER PATH/);
+  assert.equal(apply(redact, FILTER), 'repatched');
+  assert.equal(patchedFilterPath(redact), FILTER);
+  assert.equal(readFileSync(redact, 'utf8').split('ai-rules patient filter v1').length, 2);
+  assert.equal(check().status, filterLoads(FILTER) ? 0 : 1);
 });

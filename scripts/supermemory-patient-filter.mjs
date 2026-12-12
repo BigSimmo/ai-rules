@@ -11,7 +11,7 @@
 //
 //   node scripts/supermemory-patient-filter.mjs            # --check: report, exit 1 if any copy is unpatched
 //   node scripts/supermemory-patient-filter.mjs --apply    # patch every installed copy (idempotent, keeps a backup)
-//   node scripts/supermemory-patient-filter.mjs --remove   # restore the backups
+//   node scripts/supermemory-patient-filter.mjs --remove   # take the block out again (the plugin's current code stays)
 //   options: --root <dir> (default ~/.claude/plugins), --filter <path> (default this repo's patient-filter.mjs)
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, copyFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -74,22 +74,40 @@ export function isPatched(file) {
   return readFileSync(file, 'utf8').includes(START);
 }
 
+// The filter path written into an installed patch, or null when the file is not patched.
+export function patchedFilterPath(file) {
+  const text = readFileSync(file, 'utf8');
+  const i = text.indexOf(START);
+  if (i < 0) return null;
+  const m = /const FILTER = ("(?:[^"\\]|\\.)*");/.exec(text.slice(i));
+  return m ? JSON.parse(m[1]) : null;
+}
+
+function stripBlock(text) {
+  const i = text.indexOf(START);
+  if (i < 0) return text;
+  const j = text.indexOf(END, i);
+  return text.slice(0, i).replace(/\s*$/, '\n') + (j < 0 ? '' : text.slice(j + END.length).replace(/^\s*/, ''));
+}
+
 export function apply(file, filterPath) {
   const text = readFileSync(file, 'utf8');
-  if (text.includes(START)) return 'already patched';
-  if (!existsSync(file + BACKUP_SUFFIX)) copyFileSync(file, file + BACKUP_SUFFIX);
+  if (text.includes(START)) {
+    if (patchedFilterPath(file) === filterPath) return 'already patched';
+    writeFileSync(file, stripBlock(text).replace(/\s*$/, '\n') + patchBlock(filterPath));
+    return 'repatched';
+  }
+  // Unpatched: this is the plugin's current file (perhaps after an update), so it becomes the backup.
+  copyFileSync(file, file + BACKUP_SUFFIX);
   writeFileSync(file, text.replace(/\s*$/, '\n') + patchBlock(filterPath));
   return 'patched';
 }
 
+// Take out only the marked block, so the plugin's current code stays even if it changed since the backup.
 export function remove(file) {
-  const backup = file + BACKUP_SUFFIX;
-  if (existsSync(backup)) { copyFileSync(backup, file); return 'restored'; }
   const text = readFileSync(file, 'utf8');
-  const i = text.indexOf(START);
-  if (i < 0) return 'not patched';
-  const j = text.indexOf(END, i);
-  writeFileSync(file, text.slice(0, i).replace(/\s*$/, '\n') + (j < 0 ? '' : text.slice(j + END.length).replace(/^\s*/, '')));
+  if (!text.includes(START)) return 'not patched';
+  writeFileSync(file, stripBlock(text));
   return 'removed';
 }
 
@@ -113,8 +131,14 @@ function main(argv) {
     let status;
     if (mode === 'apply') status = apply(t, filterPath);
     else if (mode === 'remove') status = remove(t);
-    else { status = isPatched(t) ? 'patched' : 'NOT PATCHED'; if (!isPatched(t)) bad++; }
-    console.log(`${status.padEnd(16)} ${t}`);
+    else {
+      const embedded = patchedFilterPath(t);
+      if (!embedded) { status = 'NOT PATCHED'; bad++; }
+      else if (embedded !== filterPath) { status = 'STALE FILTER PATH'; bad++; }
+      else if (!filterLoads(embedded)) { status = 'FILTER FAILS'; bad++; }
+      else status = 'patched';
+    }
+    console.log(`${status.padEnd(18)} ${t}`);
   }
   if (mode !== 'remove' && !loads) {
     console.log(`Filter cannot be loaded by this Node (${process.version}); captures will be withheld until Node supports require(esm).`);
