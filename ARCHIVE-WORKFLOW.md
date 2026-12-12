@@ -1,6 +1,6 @@
 # Maintained archive workflow
 
-The archive shortcut preserves useful settled context and unfinished work from the accessible thread. The canonical task ledger retains current task status; Supermemory receives a curated, repository-scoped mirror through the host's existing sole writer.
+The archive shortcut preserves useful settled context and unfinished work from the accessible thread. Paperclip (the one task board) retains current task status; Supermemory receives a curated, repository-scoped mirror through the host's existing sole writer.
 
 The maintained payload is [skills/archive/SKILL.md](skills/archive/SKILL.md), with its [receipt contract](skills/archive/references/receipts.md). `codex-archive-trigger.mjs` is the matching maintained reminder source for a native UserPromptSubmit registration. It recognizes explicit shortcuts and emits context only; it does not save, alter a task or grant permission.
 
