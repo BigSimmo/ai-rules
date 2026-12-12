@@ -10,8 +10,10 @@ needs Josh. At most once a week:
            monthly tidy, merge duplicates, number the rest and send Josh ONE Telegram message
            ("approve all", "approve 1,3" or "reject 2"). An unanswered batch rolls into the next week; nothing
            merges without his reply. Only one rules batch pull request may be open at a time.
-  collect  read Josh's own reply from his Telegram chat with Hermes local (his user id, his exact words, after
-           the batch was sent). Agents never type an approval.
+  collect  read Josh's own reply. Since 12 Dec 2026 Telegram is never required: Josh answers in the Claude app and
+           the thread relays his exact words, time and chat with `collect --relay <file.json>`; a relayed batch PR
+           is merged by Josh, never by an agent. A reply he types in his Telegram chat with Hermes local still counts.
+           Agents never type an approval.
   apply    put the approved items on branch rules-batch/<id>, regenerate, and open ONE pull request whose body
            quotes Josh's words as a record. A second agent reviews, and the PR merges once its checks pass. No signed
            rules-decision tag is needed (Josh retired it on 9 Dec 2026). Rejected items are filed under proposals/rejected/.
@@ -178,10 +180,10 @@ def needs_line(batch):
                 rec = f"Recommendation: review item {pending[0]['n']} ({pending[0]['summary'][:80]})."
             elif pending:
                 nums = ', '.join(str(i['n']) for i in pending)
-                rec = f"Recommendation: review {len(pending)} pending item(s) ({nums}) and reply in Telegram."
+                rec = f"Recommendation: review {len(pending)} pending item(s) ({nums}) and reply in the Claude app."
             else:
-                rec = "Recommendation: review waiting items in Telegram."
-            lines.append(f"- [rules-batch] Rules batch {batch['id']}: {len(pending)} change(s) wait for your reply in Telegram "
+                rec = "Recommendation: review waiting items in the Claude app."
+            lines.append(f"- [rules-batch] Rules batch {batch['id']}: {len(pending)} change(s) wait for your reply in the Claude app "
                          f"(approve all / approve 1,3 / reject 2). {rec}")
         NEEDS.write_text(NL.join(lines).rstrip(NL) + NL, encoding='utf-8')
     except OSError:
@@ -242,7 +244,7 @@ def build(dry=False):
     head = f"Rules batch {batch['id']} ({len(open_items)} change{'s' if len(open_items) != 1 else ''} to decide)"
     if batch['weeks']:
         head += f", waiting {batch['weeks']} week(s)"
-    msg = [head + '. Reply: approve all / approve 1,3 / reject 2 / reject all'] + [f"{i['n']}. {i['summary']}" for i in open_items]
+    msg = [head + '. Answer in any Claude chat (no Telegram needed): approve all / approve 1,3 / reject 2 / reject all'] + [f"{i['n']}. {i['summary']}" for i in open_items]
     if notes:
         msg.append(f"({len(notes)} older or wording-only proposal(s) set aside)")
     if not dry:
@@ -273,10 +275,40 @@ def busy_replies(con, uid, since):
     return f"; {n} message(s) that look like a reply arrived while Hermes was busy and are NOT counted (they cannot be told from text an agent could send): Josh sends the reply again when Hermes is idle" if n else ''
 
 
-def collect():
+def relay_replies(batch, relay):
+    """Josh's answer given in the Claude app, relayed by the thread he answered in (Josh, 12 Dec 2026: no Telegram).
+    The file holds his exact words, the time he wrote them, the chat, and the batch id. A batch PR built from a relayed
+    answer is merged by Josh himself, so a forged file can never change a rule on its own."""
+    try:
+        r = json.loads(Path(relay).read_text(encoding='utf-8'))
+    except (OSError, ValueError) as e:
+        raise SystemExit(f'refused: relay file unreadable ({e})')
+    if not isinstance(r, dict) or str(r.get('batch_id', '')) != str(batch['id']):
+        raise SystemExit('refused: relay file names a different batch')
+    words_, chat = str(r.get('words', '')).strip(), str(r.get('chat', '')).strip()
+    if not words_ or not chat:
+        raise SystemExit('refused: relay file needs words and chat')
+    try:
+        at = datetime.datetime.fromisoformat(str(r.get('at', '')))
+    except ValueError:
+        raise SystemExit('refused: relay time is not an ISO time')
+    if at.tzinfo is not None:
+        at = at.astimezone().replace(tzinfo=None)
+    if at <= datetime.datetime.fromisoformat(batch['sent_at']):
+        return [], chat
+    return ([(words_, at.timestamp())] if REPLY.match(words_) else []), chat
+
+
+def collect(relay=None):
     batch = current()
     if not batch or batch.get('status') != 'sent':
         return 'no batch waiting for a reply'
+    if relay:
+        replies, chat = relay_replies(batch, relay)
+        busy, via = '', f'Claude app ({chat})'
+        if not replies:
+            return f"batch {batch['id']}: no reply from Josh yet"
+        return _decide(batch, replies, busy, via)
     uid, con = josh_user_id()
     since = datetime.datetime.fromisoformat(batch['sent_at']).timestamp()
     # Only messages Josh typed in Telegram: they carry a Telegram message id; Hermes's own notifications, steering
@@ -289,6 +321,10 @@ def collect():
     busy = busy_replies(con, uid, since)
     if not replies:
         return f"batch {batch['id']}: no reply from Josh yet" + busy
+    return _decide(batch, replies, busy, 'Telegram (Hermes local)')
+
+
+def _decide(batch, replies, busy, via):
     every = [i['n'] for i in batch['items']]
     ignored = []
     for text, ts in replies:
@@ -303,6 +339,7 @@ def collect():
                 i['decision'] = 'approved' if low.startswith('approve') else 'rejected'
                 i['josh_words'] = text
                 i['josh_at'] = datetime.datetime.fromtimestamp(ts).isoformat(timespec='seconds')
+                i['josh_via'] = via
     batch['status'] = 'answered' if all(i['decision'] for i in batch['items']) else 'sent'
     save(batch)
     if batch['status'] == 'answered':
@@ -412,11 +449,14 @@ def apply(dry=False):
             target.write_bytes(new.encode('utf-8'))
         placed.append(i)
     words_line = '; '.join(sorted({f"'{i['josh_words']}' ({i['josh_at']})" for i in approved}))
+    vias = sorted({i.get('josh_via', 'Telegram (Hermes local)') for i in approved})
+    relayed = any(v.startswith('Claude app') for v in vias)
     body = [f"Weekly rules batch {batch['id']}.", '', f"Josh approved: {words_line}",
-            '(his own reply in his Telegram chat with Hermes local, read from Hermes local by rules-batch.py collect)', '']
+            f"(his own reply via {', '.join(vias)}, recorded by rules-batch.py collect)", '']
     body += [f"- {i['n']}. {i['summary']} (applied)" for i in placed]
     body += [f"- {i['n']}. {i['summary']} (approved; could not be placed automatically: an agent edits it in on this branch)" for i in manual]
-    body += ['', 'Needs a second-agent review of the exact commit before merge.', '', '🤖 Generated with [Claude Code](https://claude.com/claude-code)']
+    body += ['', 'Needs a second-agent review of the exact commit before merge.'
+             + (' The approval was relayed from the Claude app, so Josh merges this PR himself; agents never merge it.' if relayed else ''), '', '🤖 Generated with [Claude Code](https://claude.com/claude-code)']
     if dry:
         return NL.join(body)
     def run_steps(steps):
@@ -486,6 +526,7 @@ if __name__ == '__main__':
     ap = argparse.ArgumentParser(description='Weekly rules batch for waiting proposals (plan Amendment 12, relaxed 9 Dec 2026).')
     ap.add_argument('action', choices=['build', 'collect', 'apply', 'status'])
     ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--relay', help="collect: JSON file with Josh's Claude-app answer {batch_id, words, at, chat}")
     a = ap.parse_args()
-    out = {'build': lambda: build(a.dry_run), 'collect': collect, 'apply': lambda: apply(a.dry_run), 'status': status}[a.action]()
+    out = {'build': lambda: build(a.dry_run), 'collect': lambda: collect(a.relay), 'apply': lambda: apply(a.dry_run), 'status': status}[a.action]()
     print(out)
