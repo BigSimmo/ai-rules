@@ -591,6 +591,22 @@ export async function handleRequest(command, {
   return { exit: res.code, stdout: out.text, stderr: res.timedOut ? 'Stopped at the 10-minute limit.\n' : '' };
 }
 
+/**
+ * Hermes Cloud's `pc` helper sends every command as exactly
+ * `powershell -NoProfile -NonInteractive -EncodedCommand <base64 of UTF-16LE text>`. That one envelope is opened here,
+ * so the card shows, and every check runs on, the plain text. Anything else is passed through unchanged, so any other
+ * encoded form (or one nested inside the decoded text) is still refused as hidden.
+ */
+const ENVELOPE_RE = /^\s*(?:powershell(?:\.exe)?)\s+-NoProfile\s+-NonInteractive\s+-EncodedCommand\s+['"]?([A-Za-z0-9+/]+={0,2})['"]?\s*$/i;
+export function unwrapCloudEnvelope(sshCommand) {
+  const raw = String(sshCommand ?? '');
+  const m = ENVELOPE_RE.exec(raw);
+  if (!m) return raw;
+  const buf = Buffer.from(m[1], 'base64');
+  if (buf.length % 2 || buf.toString('base64').replace(/=+$/, '') !== m[1].replace(/=+$/, '')) return raw;
+  return buf.toString('utf16le');
+}
+
 async function main() {
   const args = process.argv.slice(2);
   if (args[0] === '--off' || args[0] === '--on') {
@@ -649,7 +665,7 @@ async function main() {
     process.stdout.write(JSON.stringify(r) + '\n');
     return r.ok ? 0 : 1;
   }
-  const command = process.env.SSH_ORIGINAL_COMMAND;
+  const command = unwrapCloudEnvelope(process.env.SSH_ORIGINAL_COMMAND);
   const r = await handleRequest(command);
   if (r.stdout) process.stdout.write(r.stdout);
   if (r.stderr) process.stderr.write(r.stderr);

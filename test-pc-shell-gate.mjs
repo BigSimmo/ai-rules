@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import {
   EXIT, MAX_COMMAND_CHARS, alwaysRefusedReason, createRequest, decisionFromWords, filterOutput, handleControlCommand,
   handleRequest, hiddenReason, precheck, recordDecision, riskWarnings, runPowerShell, sharedGuardReason, takeDecision,
-  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig, activeRun, claimRun, gateDir,
+  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig, activeRun, claimRun, gateDir, unwrapCloudEnvelope,
 } from './pc-shell-gate.mjs';
 import { spawnSync } from 'node:child_process';
 
@@ -394,4 +394,22 @@ test('low-risk commands run with no card, marked as Hermes Cloud work and logged
 
 test('gate state lives under the user profile, not %LOCALAPPDATA% (the desktop app sees a private copy)', () => {
   assert.equal(gateDir({ USERPROFILE: 'C:\\Users\\made-up', LOCALAPPDATA: 'C:\\Users\\made-up\\AppData\\Local' }), join('C:\\Users\\made-up', '.pc-shell-gate'));
+});
+
+test("Hermes Cloud's pc helper envelope is opened, so the card and checks see the plain text", () => {
+  const wrap = t => `powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(t, 'utf16le').toString('base64')}`;
+  assert.equal(unwrapCloudEnvelope(wrap('Get-Date')), 'Get-Date');
+  assert.equal(unwrapCloudEnvelope(wrap('Restart-Service made-up; Get-Date')), 'Restart-Service made-up; Get-Date');
+  // A command hidden inside the decoded text is still refused.
+  const nested = unwrapCloudEnvelope(wrap(`powershell -EncodedCommand ${Buffer.from('Get-Date', 'utf16le').toString('base64')}`));
+  assert.ok(hiddenReason(nested));
+  // Any other form is left as it is, so the hidden-command check refuses it.
+  for (const other of [
+    `powershell -EncodedCommand ${Buffer.from('Get-Date', 'utf16le').toString('base64')}`,
+    `${wrap('Get-Date')}; calc`,
+    'powershell -NoProfile -NonInteractive -EncodedCommand not*base64',
+  ]) {
+    assert.equal(unwrapCloudEnvelope(other), other);
+    assert.ok(hiddenReason(other) || alwaysRefusedReason(other) || other.includes('*'), other);
+  }
 });
