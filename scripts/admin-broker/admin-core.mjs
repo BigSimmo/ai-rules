@@ -5,10 +5,12 @@
 //   1. An agent files a request:   node scripts/admin-broker/admin.mjs request "<PowerShell command>" --reason "why"
 //      The command is checked first: no encoded/hidden commands, no download-and-run, and the vital hardstops
 //      (push to main, force-push, protected deletes, secret printing, signing keys, ESTOP) still apply.
-//   2. Josh says yes in his own Telegram DM:   /admin yes <id>   (Hermes plugin plugins/hermes/admin-approve).
-//      The plugin signs {id, sha256(command), expiry} with admin-approval.key, a file agents are refused
-//      (hardstops PROD_KEY_BLOCKED). Agents therefore cannot approve their own requests.
-//   3. The elevated task (run-approved, every minute) runs each request whose signature verifies, whose command
+//   2. The agent asks Josh in the chat he is using, showing the exact command. On his yes it records his words:
+//        node scripts/admin-broker/admin.mjs approve-in-chat <id> --quote "<his words>" --where "<chat, time>"
+//      (Josh, 12 Dec 2026: no Telegram confirmations for any agent.) Optional: /admin yes <id> in his Hermes Telegram
+//      DM still signs an approval with admin-approval.key, a file agents are refused (hardstops PROD_KEY_BLOCKED).
+//      Chat approvals rest on the agent relaying Josh's yes honestly, the same as every other chat approval.
+//   3. The elevated task (run-approved, every minute) runs each request whose approval verifies, whose command
 //      hash still matches, that has not expired, and that has not run before (single use). Output goes to
 //      results/<id>.json and every decision to admin-broker.log.jsonl.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -18,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { evaluateHardstops } from '../../hardstops.mjs';
 
 export const APPROVAL_TTL_MS = 15 * 60_000;
-export const MAX_COMMAND_CHARS = 1500; // fits whole in one Telegram message, so Josh always sees the full command
+export const MAX_COMMAND_CHARS = 1500; // short enough that Josh always sees the whole command in one message
 export const AGENT_ENV_MARKERS = ['CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'ANTIGRAVITY_AGENT', 'HERMES_AGENT',
   'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_WORKER_LEASE_ID'];
 
@@ -156,10 +158,48 @@ export function deny(id, { env = process.env } = {}) {
   return { ok: true };
 }
 
-function verify(approval, req, key, now) {
+// Josh, 12 Dec 2026: "ensure I don't have to keep sending messages to Hermes' telegram to confirm ... For any agent".
+// The agent Josh is talking to asks him in that chat, shows the exact command, and on his yes records his words here.
+// Telegram /admin yes still works but is never required. The broker accepts chat approvals only while the installer's
+// admin-only marker C:\ProgramData\AgentAdminBroker\chat-approvals.on exists (install-admin-broker.ps1 -NoChatApprovals
+// leaves it out). checkCommand (hidden-command, guard-file and vital hardstop refusals) and ESTOP still apply.
+export const CHAT_APPROVALS_MARKER = 'chat-approvals.on';
+export function chatApprovalsEnabled(env = process.env) {
+  if (testMode(env)) return String(env.ADMIN_CHAT_APPROVALS ?? '') === '1';
+  return existsSync(path.join(INSTALL_ROOT, CHAT_APPROVALS_MARKER));
+}
+
+export function approveInChat(id, { quote = '', where = '', by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
+  const words = String(quote).trim();
+  const place = String(where).trim();
+  if (words.length < 2) return { ok: false, reason: "give Josh's exact words of approval with --quote" };
+  if (!place) return { ok: false, reason: 'say where and when Josh approved with --where (chat and time)' };
+  const req = readRequest(id, env);
+  if (!req) return { ok: false, reason: `no request ${id}` };
+  const d = dirs(env);
+  if (existsSync(path.join(d.used, req.id)) || existsSync(path.join(d.denials, req.id))) return { ok: false, reason: `request ${id} already ran or was refused` };
+  if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
+  const check = checkCommand(req.command);
+  if (!check.ok) return { ok: false, reason: check.reason };
+  const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
+  const rec = { id: req.id, sha256: req.sha256, expires, kind: 'chat', quote: words.slice(0, 500), where: place.slice(0, 200),
+    by: String(by || 'agent').slice(0, 80), approved: new Date(now).toISOString() };
+  writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec, null, 2));
+  log(d, { event: 'approve_chat', id: req.id, by: rec.by, expires: new Date(expires).toISOString() });
+  return { ok: true, request: req, expires };
+}
+
+function verify(approval, req, key, now, env = process.env) {
   if (!approval || !req || approval.id !== req.id) return 'approval does not match a request';
   if (typeof approval.expires !== 'number' || approval.expires < now) return 'approval expired';
   if (sha256(req.command) !== req.sha256 || approval.sha256 !== req.sha256) return 'command changed after approval';
+  if (approval.kind === 'chat') {
+    if (!chatApprovalsEnabled(env)) return 'chat approvals are switched off on this PC';
+    if (typeof approval.quote !== 'string' || approval.quote.trim().length < 2) return "chat approval has no words from Josh";
+    if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
+    return '';
+  }
+  if (!key) return 'signed approval but the broker has no key';
   const want = Buffer.from(sign(key, req.id, req.sha256, approval.expires), 'hex');
   const got = Buffer.from(String(approval.sig ?? ''), 'hex');
   if (got.length !== want.length || !timingSafeEqual(got, want)) return 'bad signature';
@@ -170,7 +210,7 @@ function verify(approval, req, key, now) {
 export function runApproved({ key, exec, env = process.env, now = Date.now(), hardstopOpts } = {}) {
   const d = dirs(env);
   const out = [];
-  if (!key) { log(d, { event: 'broker_no_key' }); return out; }
+  if (!key && !chatApprovalsEnabled(env)) { log(d, { event: 'broker_no_key' }); return out; }
   for (const f of readdirSync(d.approvals).filter(n => n.endsWith('.json'))) {
     const id = f.slice(0, -5);
     if (!ID_RE.test(id) || existsSync(path.join(d.used, id))) continue;
@@ -183,7 +223,7 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
     let approval = null;
     try { approval = JSON.parse(readFileSync(path.join(d.approvals, f), 'utf8')); } catch {}
     const req = readRequest(id, env);
-    const bad = verify(approval, req, key, now);
+    const bad = verify(approval, req, key, now, env);
     if (bad) { log(d, { event: 'refuse', id, reason: bad }); out.push({ id, ran: false, reason: bad }); continue; }
     if (out.some(o => o.ran)) continue; // one command per broker run, so a long command never meets the task time limit
     // Single use: claim the id before running; a second broker run cannot claim it again.
@@ -219,5 +259,5 @@ export function requestState(id, env = process.env) {
   if (result) return { state: result.ran ? 'ran' : 'refused', result };
   if (existsSync(path.join(d.denials, id))) return { state: 'denied by Josh' };
   if (existsSync(path.join(d.approvals, `${id}.json`))) return { state: 'approved, runs within a minute while Josh is logged on' };
-  return { state: 'waiting for Josh: /admin yes ' + id };
+  return { state: `waiting for Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --quote "<his words>" --where "<chat, time>")` };
 }

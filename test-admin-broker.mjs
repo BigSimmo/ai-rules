@@ -219,6 +219,50 @@ t('no key means nothing runs', () => {
   assert.ok(m.approve(r.id, KEY, { env }).ok);
   assert.deepEqual(m.runApproved({ key: null, exec, env, hardstopOpts: hs }), []);
 });
+t('chat approval: his words in chat run the command once (no Telegram)', () => {
+  const e2 = { ...env, ADMIN_CHAT_APPROVALS: '1' };
+  const r = m.createRequest('Restart-Service -Name Spooler', { reason: 'chat test', by: 'claude', env: e2 });
+  assert.ok(r.ok, r.reason);
+  assert.equal(m.approveInChat(r.id, { quote: '', where: 'Claude app 20:00', env: e2 }).ok, false);
+  assert.equal(m.approveInChat(r.id, { quote: 'yes run it', where: '', env: e2 }).ok, false);
+  assert.ok(m.approveInChat(r.id, { quote: 'yes run it', where: 'Claude app, 12 Dec 20:00', by: 'claude', env: e2 }).ok);
+  const before = ran.length;
+  const out = m.runApproved({ key: null, exec, env: e2, hardstopOpts: hs }).find(o => o.id === r.id);
+  assert.equal(out?.ran, true);
+  assert.equal(ran.length, before + 1);
+  const again = m.runApproved({ key: null, exec, env: e2, hardstopOpts: hs }).find(o => o.id === r.id);
+  assert.equal(again, undefined);
+  assert.equal(m.requestState(r.id, e2).state, 'ran');
+});
+t('chat approval is ignored while chat approvals are off', () => {
+  const on = { ...env, ADMIN_CHAT_APPROVALS: '1' };
+  const r = m.createRequest('Restart-Service W32Time', { env: on });
+  assert.ok(m.approveInChat(r.id, { quote: 'yes', where: 'chat', env: on }).ok);
+  const off = { ...env, ADMIN_CHAT_APPROVALS: '0' };
+  const out = m.runApproved({ key: KEY, exec, env: off, hardstopOpts: hs }).find(o => o.id === r.id);
+  assert.equal(out?.ran, false);
+  assert.match(out.reason, /switched off/);
+});
+t('chat approval still refuses guard changes, hidden commands and ESTOP', () => {
+  const e2 = { ...env, ADMIN_CHAT_APPROVALS: '1' };
+  assert.equal(m.createRequest('icacls C:\\ProgramData\\AgentAdminBroker /grant Everyone:F', { env: e2 }).ok, false);
+  const r = m.createRequest('Restart-Service W32Time', { env: e2 });
+  assert.ok(m.approveInChat(r.id, { quote: 'yes', where: 'chat', env: e2 }).ok);
+  const estop = path.join(tmp, 'ESTOP2');
+  writeFileSync(estop, JSON.stringify({ active: true, reason: 'test' }));
+  const out = m.runApproved({ key: null, exec, env: e2, hardstopOpts: { estopPath: estop } }).find(o => o.id === r.id);
+  assert.equal(out.ran, false);
+  assert.match(out.reason, /ESTOP/);
+});
+t('a chat approval that claims a long life is refused', () => {
+  const e2 = { ...env, ADMIN_CHAT_APPROVALS: '1' };
+  const r = m.createRequest('Get-Date', { env: e2 });
+  const rec = { id: r.id, sha256: r.request.sha256, expires: Date.now() + 86_400_000, kind: 'chat', quote: 'yes', where: 'x' };
+  writeFileSync(path.join(env.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`), JSON.stringify(rec));
+  const out = m.runApproved({ key: null, exec, env: e2, hardstopOpts: hs }).find(o => o.id === r.id);
+  assert.equal(out.ran, false);
+  assert.match(out.reason, /too long/);
+});
 t('log records each decision without command text', () => {
   const log = readFileSync(path.join(env.HERMES_ADMIN_BROKER_DIR, 'results', 'admin-broker.log.jsonl'), 'utf8');
   assert.match(log, /"event":"run"/);
