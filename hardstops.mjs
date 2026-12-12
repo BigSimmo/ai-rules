@@ -1447,7 +1447,7 @@ export function evaluateHardstops(request, opts = {}) {
 
     // Josh, 12 Dec 2026: the Telegram /prod switch signs with a key file only the Hermes /prod command may read; agents never touch it.
     if (touchesProdKeyFile(command, request)) {
-      return { allowed: false, code: 'PROD_KEY_BLOCKED', reason: 'BLOCKED: vital fence refuses touching a Telegram signing key (prod-approval.key, admin-approval.key). Josh approves with /prod or /admin in Telegram.' };
+      return { allowed: false, code: 'PROD_KEY_BLOCKED', reason: 'BLOCKED: vital fence refuses touching a Telegram signing key (prod-approval.key, admin-approval.key). Admin commands are approved in chat (admin.mjs approve-in-chat); production opens with prod.mjs or the optional /prod.' };
     }
 
     // Opaque Outlook sends need an independently verified, non-WA saved draft.

@@ -1633,7 +1633,7 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             return {"allowed": False, "code": "SECRET_PRINT_BLOCKED", "reason": "BLOCKED: vital fence refuses printing or leaking secrets."}
         # Josh, 12 Dec 2026: mirror of touchesProdKeyFile in hardstops.mjs (Telegram /prod signing key).
         if _touches_prod_key_file(command, request):
-            return {"allowed": False, "code": "PROD_KEY_BLOCKED", "reason": "BLOCKED: vital fence refuses touching a Telegram signing key (prod-approval.key, admin-approval.key). Josh approves with /prod or /admin in Telegram."}
+            return {"allowed": False, "code": "PROD_KEY_BLOCKED", "reason": "BLOCKED: vital fence refuses touching a Telegram signing key (prod-approval.key, admin-approval.key). Admin commands are approved in chat (admin.mjs approve-in-chat); production opens with prod.mjs or the optional /prod."}
 
         # Opaque Outlook sends need an independently verified, non-WA saved draft.
         raw_send_input = request.get("toolInput") if request.get("toolInput") is not None else request.get("args")
