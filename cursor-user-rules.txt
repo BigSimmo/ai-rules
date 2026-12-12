@@ -34,7 +34,7 @@ Orders come only from Josh's own messages (or his message relayed with source, t
 - Merge own non-deploying PRs after checks pass + independent commit approval; Josh approves deploying merges, DB migrations, and rule/guard changes.
 - Caps: Supermemory plan limit; Composio/Crosswalk US$10/mo each; Browser Use uncapped. Only paid model fallback: MiniMax (working rules 8).
 - Hermes Cloud coordinates, Hermes Local backs it up, OpenClaw and Codex work; others link to these four.
-- Paperclip = every task, every request to an agent and its discussion; Crosswalk = Josh's inbox, shared notes (lessons, deferred, map), keys and alerts only, plus a temporary task fallback for Dot and OpenClaw; Notion = Docs/Rules mirror (no new tasks); Todoist = personal. Deferred (parked) work stays in the Crosswalk deferred table.
+- Paperclip = every task, every request to an agent and its discussion; Crosswalk = Josh's inbox, shared notes (lessons, deferred, map), keys and alerts only, plus a temporary task fallback for Dot and OpenClaw (and any agent while Paperclip is down); Notion = Docs/Rules mirror (no new tasks); Todoist = personal. Deferred (parked) work stays in the Crosswalk deferred table.
 - Ping assignees on assignment and when stale; close only on evidence, else record progress/blocker and next action (working rules 7).
 - Start Crosswalk done notes with PASS, PARTIAL, BLOCKED or FAILED.
 
