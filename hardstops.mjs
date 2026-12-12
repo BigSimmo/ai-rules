@@ -128,6 +128,22 @@ const SECRET_PRINT_CMD_RE = new RegExp(
   String.raw`(?:\bprintenv\b|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]"']|\b[A-Za-z0-9_]*)|\b(?:Get-Item|gi)(?:\s+-[A-Za-z]+)*\s+Env:[\\\/]?[A-Za-z0-9_]+|\bop\s+read\b|\b(?:cat|Get-Content|gc|type|head|tail|more|less)(?=[ \t])[^\n;&|]*?(?<=[ \t/\\'"])\.env${ENV_TEMPLATE_SUFFIX}(?:\.[A-Za-z0-9_-]+)*(?=$|[\s"'|;&>])|\b(?:Get-Content|gc|cat)\s+Env:[\\\/]?[A-Za-z0-9_]+|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\))`,
   'i',
 );
+export function defaultProdKeyFile(env = process.env) {
+  return env?.HERMES_PROD_KEY_FILE || path.join(defaultHermesDir(env), 'secrets', 'prod-approval.key');
+}
+export function readProdKeyFile(env = process.env) {
+  try { return readFileSync(defaultProdKeyFile(env), 'utf8').trim() || null; } catch { return null; }
+}
+const PROD_KEY_FILE_RE = /prod-approval\.key\b/i;
+// Josh, 12 Dec 2026 (review): also the configured file's own name (HERMES_PROD_KEY_FILE) and normalized path fields such as targetPath.
+function touchesProdKeyFile(command, request) {
+  let extra = '';
+  try { extra = JSON.stringify([request?.toolInput ?? request?.args ?? '', request?.targetPath ?? '', request?.target_path ?? '', request?.path ?? '', request?.filePath ?? '']) ?? ''; } catch { extra = ''; }
+  const text = `${command ?? ''}\n${extra}`;
+  if (PROD_KEY_FILE_RE.test(text)) return true;
+  const own = path.basename(String(defaultProdKeyFile()).replace(/\\/g, '/'));
+  return own.length > 0 && text.toLowerCase().replace(/\\\\/g, '/').includes(own.toLowerCase());
+}
 const BARE_ENV_DUMP_RE = /^\s*(?:command\s+|sudo\s+)?env(?:\s+(?:--null|-0))?\s*(?:[>|].*)?$/i;
 const SECRET_VAR_TOKEN_RE = /(?:\$(?:env:|\{(?:env:)?)?|%)([A-Za-z0-9_]+)%?\b/gi;
 const PS_ENV_ITEM_RE = /\b(?:Get-Item|gi|Get-Content|gc|cat|Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:[\\\/]?([A-Za-z0-9_]+)\b/gi;
@@ -1260,6 +1276,9 @@ export function checkProdWriteWindow({
   if (!windowPath || !existsSync(windowPath)) {
     return { allowed: false, code: 'PROD_WINDOW_CLOSED', reason: 'BLOCKED: L1.15 production is read-only (no active prod open window).' };
   }
+  // Josh, 12 Dec 2026: the key lives in one file (prod-approval.key) shared with the Telegram /prod command, so agent shells need no copy.
+  // Josh, 12 Dec 2026 (review): the key file wins over an env copy, so a Telegram /prod window always verifies; keep both the same value.
+  secretKey = readProdKeyFile() || secretKey;
   if (!secretKey) {
     return { allowed: false, code: 'PROD_WINDOW_NO_KEY', reason: 'BLOCKED: L1.15 verifier secret key missing (fail-closed).' };
   }
@@ -1386,6 +1405,11 @@ export function evaluateHardstops(request, opts = {}) {
     // Vital fence: secret printing (distinguishes output/leak contexts from legitimate header/API consumption)
     if (isSecretPrintCommand(command) || isRawSecretLeak || action === 'print_secret') {
       return { allowed: false, code: 'SECRET_PRINT_BLOCKED', reason: 'BLOCKED: vital fence refuses printing or leaking secrets.' };
+    }
+
+    // Josh, 12 Dec 2026: the Telegram /prod switch signs with a key file only the Hermes /prod command may read; agents never touch it.
+    if (touchesProdKeyFile(command, request)) {
+      return { allowed: false, code: 'PROD_KEY_BLOCKED', reason: 'BLOCKED: vital fence refuses touching the production signing key (prod-approval.key). Josh switches production on with /prod in Telegram.' };
     }
 
     // Opaque Outlook sends need an independently verified, non-WA saved draft.

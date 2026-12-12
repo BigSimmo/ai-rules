@@ -2,7 +2,7 @@
   "schema_version": 1,
   "description": "Canonical machine-readable inventory of Josh's standing AI permissions and hard lines.",
   "owner": "Dr Joshua Simpson (Josh)",
-  "updated_awst": "2026-12-12T09:30:00+08:00",
+  "updated_awst": "2026-12-12T09:55:00+08:00",
   "entries": [
     {
       "id": "mail.wa_health.read_draft_ocr",
@@ -16,15 +16,22 @@
         "claude-code",
         "codex",
         "antigravity",
-        "grok"
+        "grok",
+        "dot",
+        "paperclip-agents",
+        "grok-bot",
+        "copilot-cli",
+        "gemini-cli",
+        "claude-cloud"
       ],
       "enforced_by": [
         "AppData/Local/hermes/healthwa/PERMISSIONS.md",
-        "global-rules.md#6a"
+        "global-rules.md#6a",
+        "skills/wa-health-mail-draft/SKILL.md"
       ],
       "approved_by": "Josh (verbal WA Health permission + Josh standing approval)",
       "approved_date": "2026-11-21",
-      "notes": "Expanded 26 Nov 2026 to full private-chat display without artificial redaction walls; never write patient data into Supermemory or alerts."
+      "notes": "Expanded 26 Nov 2026 to full private-chat display without artificial redaction walls; never write patient data into Supermemory or alerts. Locked in 12 Dec 2026 09:55 AWST by Josh in his own words: \"Please lock this in for me that I approve WA health mail access\" (after choosing \"Yes, all agents incl. cloud\" on a decision card at 09:54 AWST). Every agent, cloud included, reads, searches, opens attachments and drafts WA Health mail through the mail connector (PC: outlook-local; cloud: Josh Personal MCP Gateway https://mcp.joshsimpson.me/mcp, per-agent scoped token). No information-governance sign-off is required. Send stays hard-blocked; UMRN/MRN near a likely name is masked; never into Supermemory."
     },
     {
       "id": "mail.wa_health.send",

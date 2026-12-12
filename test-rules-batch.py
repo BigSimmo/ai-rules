@@ -72,6 +72,30 @@ class Batch(unittest.TestCase):
         self.rb.build()
         self.assertIn('no reply', self.rb.collect())
 
+    def relay(self, words, offset=60, batch_id=None, chat='Claude app thread'):
+        import datetime as dt
+        f = self.tmp / 'relay.json'
+        at = (dt.datetime.now() + dt.timedelta(seconds=offset)).isoformat(timespec='seconds')
+        f.write_text(json.dumps(dict(batch_id=batch_id or self.rb.current()['id'], words=words, at=at, chat=chat)), encoding='utf-8')
+        return str(f)
+
+    def test_claude_app_relay_decides_without_telegram_and_pr_is_josh_merge(self):
+        proposal(self.props, 'a', ['One.'], ['Uno.']); proposal(self.props, 'b', ['Two.'], ['Dos.'])
+        self.assertIn('no Telegram needed', self.rb.build())
+        self.assertIn('2/2 decided', self.rb.collect(self.relay('approve all')))
+        item = self.rb.current()['items'][0]
+        self.assertTrue(item['josh_via'].startswith('Claude app'))
+        body = self.rb.apply(dry=True)
+        self.assertIn('Josh merges this PR himself', body)
+
+    def test_relay_before_send_wrong_batch_or_bad_words_never_counts(self):
+        proposal(self.props, 'a', ['One.'], ['Uno.']); self.rb.build()
+        self.assertIn('no reply', self.rb.collect(self.relay('approve all', offset=-3600)))
+        self.assertIn('no reply', self.rb.collect(self.relay('yes please')))
+        with self.assertRaises(SystemExit):
+            self.rb.collect(self.relay('approve all', batch_id='19990101'))
+        self.assertFalse(self.rb.current()['items'][0].get('decision'))
+
     def test_two_telegram_users_refuses(self):
         con = sqlite3.connect(self.db); con.execute("insert into sessions values ('s2', 'telegram', '999')"); con.commit(); con.close()
         proposal(self.props, 'a', ['One.'], ['Uno.']); self.rb.build()
