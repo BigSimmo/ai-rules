@@ -205,7 +205,7 @@ class ApproveTests(unittest.TestCase):
 
     def test_sensitive_words_refused(self):
         client = load_client()
-        for words in ("Yes, UMRN 1234567 is fine", "approve with sk-ant-" + "x" * 24, "Medicare 2 is ok"):
+        for words in ("Yes, UMRN 1234567 is fine", "approve with sk-ant-" + "x" * 24):  # Josh, 13 Dec 2026 (batch A): a bare Medicare mention is no longer refused
             with self.subTest(words=words):
                 with self.assertRaises(bs.ProofError):
                     approve_payload(words=words, sensitive_check=client.check_sensitive)

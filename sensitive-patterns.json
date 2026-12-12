@@ -242,11 +242,9 @@
     ]
   },
   "cloud_dispatch_labels": {
-    "description": "Cloud dispatch label tripwires (wa_health_label, patient_umrn, patient_medicare) block any plain mention of these words in text sent to cloud agents. A mention is let through only when it is a rule keeping that material out: an exclusion word (no, never, not, without, exclude, except, avoid, do not) comes at most cue_window_words words before it in the same clause, and the clause carries no data (no run of 4+ digits, email address, link, quote, sender or subject words, title plus name, or two capitalised words in a row). Everything else still blocks, and the domain, secret, IHI and patient-filter checks are unchanged. Used by cloud_dispatch_labels.py and cloud-dispatch-labels.mjs.",
+    "description": "Cloud dispatch label tripwire (patient_umrn; wa_health_label and patient_medicare were dropped on 13 Dec 2026 because WA Health content may go to cloud agents and only patient identifiers are vital) blocks any plain mention of this word in text sent to cloud agents. A mention is let through only when it is a rule keeping that material out: an exclusion word (no, never, not, without, exclude, except, avoid, do not) comes at most cue_window_words words before it in the same clause, and the clause carries no data (no run of 4+ digits, email address, link, quote, sender or subject words, title plus name, or two capitalised words in a row). Everything else still blocks, and the domain, secret, IHI and patient-filter checks are unchanged. Used by cloud_dispatch_labels.py and cloud-dispatch-labels.mjs.",
     "patterns": {
-      "wa_health_label": "\\bwa\\s+health\\b",
-      "patient_umrn": "\\bumrns?\\b",
-      "patient_medicare": "\\bmedicare\\b"
+      "patient_umrn": "\\bumrns?\\b"
     },
     "pattern_flags": "i",
     "clause_boundary_regex": "[.;:!?\\n]",

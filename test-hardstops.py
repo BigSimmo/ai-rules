@@ -1089,5 +1089,22 @@ class HardstopsTests(unittest.TestCase):
                 with self.subTest(cmd=cmd):
                     self.assertTrue(hardstops.evaluate_hardstops({"toolName": "PowerShell", "command": cmd}, opts)["allowed"])
 
+    # Josh, 13 Dec 2026 (batch A): narrower push-to-main, ai-rules delete, printenv and gh auth token matching.
+    def test_batch_a_narrowed_matchers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
+            block_push = ['git push origin main', 'git push origin HEAD:main', 'git push origin HEAD:refs/heads/master', 'git push origin +main', 'git push origin main:main', 'git push -u origin "main"', 'git push --all', 'git push --mirror', 'git push --branches origin', 'git push origin refs/heads/*']
+            allow_push = ['git push origin feature/main-menu', 'git push -u origin fix/master-data', 'git push origin HEAD:refs/heads/domain-main', 'git push origin claude/maintenance']
+            block_delete = ['rm -rf C:/Users/joshs/ai-rules', 'rm -rf C:\\Users\\joshs\\ai-rules\\', 'Remove-Item -Recurse "C:\\Users\\joshs\\ai-rules"', 'rm -rf C:/Users/joshs/ai-rules/*', 'rm -rf C:/Users/joshs/ai-rules/.git', 'rm C:/Users/joshs/Backups/x', 'rm D:/secrets/k']
+            allow_delete = ['rm C:/Users/joshs/ai-rules/scratch.log', 'Move-Item C:\\Users\\joshs\\ai-rules\\a.md C:\\Users\\joshs\\ai-rules\\b.md', 'rm C:/Users/joshs/ai-rules/.gitignore']
+            block_secret = ['printenv', 'printenv GITHUB_TOKEN', 'printenv PATH OPENAI_API_KEY', 'gh auth token', 'gh auth status --show-token', 'gh auth status -t']
+            allow_secret = ['printenv PATH', 'printenv HOME USER', 'printenv NODE_ENV PYTHONPATH', 'gh auth status']
+            for cmd, want in [(c, "PUSH_MAIN_BLOCKED") for c in block_push] + [(c, "PROTECTED_DELETE_BLOCKED") for c in block_delete] + [(c, "SECRET_PRINT_BLOCKED") for c in block_secret]:
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(hardstops.evaluate_hardstops({"command": cmd}, opts)["code"], want)
+            for cmd in allow_push + allow_delete + allow_secret:
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(hardstops.evaluate_hardstops({"command": cmd}, opts)["allowed"])
+
 if __name__ == "__main__":
     unittest.main()

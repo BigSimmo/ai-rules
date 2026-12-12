@@ -70,11 +70,11 @@ For a requested new bot, use the verified [@BotFather](https://t.me/BotFather) i
 Telegram client API ID/hash requests use Telegram's official [API development tools](https://my.telegram.org), with the agent filling a vault login where one exists and Josh handling verification codes, passkeys and secret entry through the approved local handover. Keep tokens, login codes and session material out of captures, logs, chat and handoffs. Existing approvals for messages, account or live changes and protected workflows apply in Telegram Desktop.
 
 ## 5a. OpenClaw and Hermes gateway restarts
-Standing rule (Josh, 4 Dec 2026, M08: "2-4 AM idle restart rule"): agents may do one graceful restart of an OpenClaw or Hermes gateway (cloud or local) without asking only when all of the following hold. Otherwise a restart still needs Josh's own yes in the originating chat.
+Standing rule (Josh, 4 Dec 2026, M08; loosened 13 Dec 2026): agents may restart an OpenClaw or Hermes gateway (cloud or local) at any time, without asking, when the agent's own task needs it, and tell Josh in one line (what was restarted and why). A restart the agent's own task does not need still needs Josh's own yes in the originating chat.
 
-The clock window is 02:00–04:00 Australia/Perth (AWST) only. Do not start a restart that cannot reasonably finish its health check before 04:00. A failed deep check does not authorise a restart outside this window, and being idle does not authorise one outside it either.
+There is no clock window and no once-per-night cap any more (13 Dec 2026; the old 02:00–04:00 AWST window is retired). Stopping a gateway (`hermes gateway stop`, taskkill or Stop-Process of it) is an outage, not a restart, and stays refused without Josh's yes. A failed deep check does not authorise a second restart.
 
-The target service must be idle: no active sessions, in-flight runs, or long jobs. For a restart that would run on Josh's PC, also confirm he is not using the PC (interactive session, open desktop work, or an active local agent session); if he is, skip and ask. Cap: one restart per service per night (per 02:00–04:00 window). If that service already restarted in the current window, report and ask.
+Prefer a quiet moment: check for active sessions, in-flight runs and long jobs first, and for a restart on Josh's PC avoid cutting across what he is doing if the task can wait a few minutes. This is a courtesy, not a gate.
 
 Use only the host's sanctioned graceful restart or reload (a guarded `hermes gateway reload` or launcher restart, the sanctioned cloud OpenClaw restart, or Hermes Cloud `s6-svc -r` where that is the documented safe method). Never `doctor --fix`, `update repair`, `reset`, or a whole-PC reboot. This rule does not authorise config, key, auth, model or hook changes, re-auth or sign-in, or asking Josh to sign in.
 

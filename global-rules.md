@@ -12,7 +12,7 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 <!-- INCLUDE:hard-lines.md -->
 
 ## Operations & memory
-- **Restarts (R87):** OpenClaw/Hermes graceful restarts `02:00–04:00 AWST`, idle only, 1/service/night (§5a).
+- **Restarts (R87):** OpenClaw/Hermes graceful restarts any time the task needs one, idle only, with a one-line notice to Josh; stopping a gateway stays his (§5a).
 - **Spend (L4-09):** Zero per-run caps; report/alert-only (Browser Use/Composio US$2 `AMBER`, no auto top-up; Railway 50/75/90% alert-only; MiniMax sole paid fallback; §8).
 - **Fleet & ledgers:** Cloud Hermes coordinates, Local backs up, OpenClaw/Codex work, Dot works via gateway mail tools, its own-account PC door (everyday profile folders; never sign-ins, keys or clinical folders) and the Crosswalk fallback (§6). **Paperclip = every task, every request to an agent and its discussion; Crosswalk = Josh's inbox, shared notes (`lessons`, `deferred`, map), keys and alerts only**, plus a temporary task fallback for Dot and OpenClaw (and any agent while Paperclip is down); Notion = Docs-only (§6). Prefix ☁️/💼/💻.
 - **Memory & rules:** Skip Supermemory in private chats; a UMRN/MRN next to a likely patient name is masked or refused on store/send routes; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`; ask in originating chat. Rule-text PRs merge on green checks + resolved threads; Lane-2 hook/hardstop/hard-line edits need Josh's OK (`global-rules.md`, sync + `--check`).
@@ -94,11 +94,11 @@ For a requested new bot, use the verified [@BotFather](https://t.me/BotFather) i
 Telegram client API ID/hash requests use Telegram's official [API development tools](https://my.telegram.org), with the agent filling a vault login where one exists and Josh handling verification codes, passkeys and secret entry through the approved local handover. Keep tokens, login codes and session material out of captures, logs, chat and handoffs. Existing approvals for messages, account or live changes and protected workflows apply in Telegram Desktop.
 
 ## 5a. OpenClaw and Hermes gateway restarts
-Standing rule (Josh, 4 Dec 2026, M08: "2-4 AM idle restart rule"): agents may do one graceful restart of an OpenClaw or Hermes gateway (cloud or local) without asking only when all of the following hold. Otherwise a restart still needs Josh's own yes in the originating chat.
+Standing rule (Josh, 4 Dec 2026, M08; loosened 13 Dec 2026): agents may restart an OpenClaw or Hermes gateway (cloud or local) at any time, without asking, when the agent's own task needs it, and tell Josh in one line (what was restarted and why). A restart the agent's own task does not need still needs Josh's own yes in the originating chat.
 
-The clock window is 02:00–04:00 Australia/Perth (AWST) only. Do not start a restart that cannot reasonably finish its health check before 04:00. A failed deep check does not authorise a restart outside this window, and being idle does not authorise one outside it either.
+There is no clock window and no once-per-night cap any more (13 Dec 2026; the old 02:00–04:00 AWST window is retired). Stopping a gateway (`hermes gateway stop`, taskkill or Stop-Process of it) is an outage, not a restart, and stays refused without Josh's yes. A failed deep check does not authorise a second restart.
 
-The target service must be idle: no active sessions, in-flight runs, or long jobs. For a restart that would run on Josh's PC, also confirm he is not using the PC (interactive session, open desktop work, or an active local agent session); if he is, skip and ask. Cap: one restart per service per night (per 02:00–04:00 window). If that service already restarted in the current window, report and ask.
+Prefer a quiet moment: check for active sessions, in-flight runs and long jobs first, and for a restart on Josh's PC avoid cutting across what he is doing if the task can wait a few minutes. This is a courtesy, not a gate.
 
 Use only the host's sanctioned graceful restart or reload (a guarded `hermes gateway reload` or launcher restart, the sanctioned cloud OpenClaw restart, or Hermes Cloud `s6-svc -r` where that is the documented safe method). Never `doctor --fix`, `update repair`, `reset`, or a whole-PC reboot. This rule does not authorise config, key, auth, model or hook changes, re-auth or sign-in, or asking Josh to sign in.
 

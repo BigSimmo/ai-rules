@@ -1,58 +1,25 @@
 // Hermes local gateway guard (lane B, 22 Nov 2026; lane N's proposal, Josh's decision 25).
+// Josh, 13 Dec 2026 (batch A): a plain single `hermes gateway restart` is now allowed at any time (tell Josh in one line); stops and kills stay refused.
 // Agents may not restart or stop the Hermes local gateway directly: three unannounced restarts overnight each cost
 // about two minutes of Hermes, a skipped Crosswalk cycle and a shutdown notice on Josh's phone, and a gateway started
 // from an agent shell can die when that shell exits. The safe route is hermes\scripts\Restart-HermesGateway.ps1.
 // Refused only when the words run as a command (also inside powershell -Command / cmd /c / bash -c); text that only
 // mentions them (a log search, an echo, a file) passes. Starting the gateway is never refused, and neither is
 // `hermes gateway status`. Override: Josh's own approval, then prefix the command with CLAUDE_ALLOW_GATEWAY_RESTART=1.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { decodeEncodedCommands, deobfuscateShell, extractIexBodies, foldSimpleStringConcat } from './protect-ward-flow.mjs';
 
 const PID_FILE = 'C:/Users/joshs/AppData/Local/hermes/gateway.pid';
-// Josh, 10 Dec 2026: a plain `hermes gateway restart` is allowed without a prompt inside the 02:00-04:00 Australia/Perth (UTC+8, no DST)
-// window, at most once per window (state file below; if it cannot be read or written the restart stays refused). Stops, kills and
-// restarts outside the window are unchanged.
-// Kept under the Hermes run folder, which the state-file guards already protect from agent writes and deletes.
-const WINDOW_STATE_FILE = () => process.env.GATEWAY_RESTART_WINDOW_FILE || 'C:/Users/joshs/AppData/Local/hermes/run/gateway-restart-window.json';
-export function perthRestartWindowKey(now = new Date()) {
-  const perth = new Date(now.getTime() + 8 * 3600_000); // UTC+8 shifted, read with UTC getters
-  const hour = perth.getUTCHours();
-  if (hour < 2 || hour >= 4) return null;
-  return perth.toISOString().slice(0, 10); // one window per Perth calendar day
-}
+// Josh, 13 Dec 2026 (batch A): a plain, single `hermes gateway restart` is allowed at any time (it replaces the 10 Dec rule that allowed it only
+// inside 02:00-04:00 Australia/Perth, once per night). The agent should tell Josh in one line. Stops, kills, chained or repeated restarts stay refused.
 function plainRestartOnly(variants, pid) {
   const hit = variants.filter(v => refused(v, pid));
   // The allowance covers exactly ONE restart invocation: no chaining / substitution / newline, and `gateway restart` appears once.
   const single = v => !/[;&|\n\r`]|\$\(/.test(v.replace(/^\s*&\s+/, '')) && (v.match(/\bgateway\s+restart\b/gi) || []).length === 1;
   return hit.length > 0 && hit.every(v => single(v) && !/\b(?:stop|kill|taskkill|terminate|disable|unregister|delete)\b|\/end\b|stop-process|spps/i.test(v));
 }
-// The adapter evaluates the same command once per shell grammar; the same command is not charged to the window twice in one process.
-const consumedInProcess = new Set();
-function consumeRestartWindow(now, command) {
-  // GATEWAY_RESTART_WINDOW=off switches the allowance off (tests set it so a run never spends the real window).
-  if (String(process.env.GATEWAY_RESTART_WINDOW ?? '').toLowerCase() === 'off') return false;
-  const key = perthRestartWindowKey(now);
-  if (!key) return false;
-  if (consumedInProcess.has(`${key}\0${command}`)) return true;
-  const file = WINDOW_STATE_FILE();
-  try {
-    // Legacy state file (read-only now): a window already recorded there stays spent.
-    try { if (JSON.parse(readFileSync(file, 'utf8'))?.window === key) return false; } catch (e) { if (e?.code !== 'ENOENT') return false; }
-    // Atomic claim: one marker per window, named after the window key, created exclusively. EEXIST = allowance already spent;
-    // any other error fails closed.
-    mkdirSync(path.dirname(file), { recursive: true });
-    const marker = `${file}.${key}.used`;
-    try {
-      writeFileSync(marker, JSON.stringify({ window: key, usedAtUtc: now.toISOString() }), { flag: 'wx' });
-    } catch (e) { return false; }
-    consumedInProcess.add(`${key}\0${command}`);
-    return true;
-  } catch { return false; }
-}
-
 const OVERRIDE = /^\s*(?:CLAUDE_ALLOW_GATEWAY_RESTART=1\s|\$env:CLAUDE_ALLOW_GATEWAY_RESTART\s*=\s*["']?1["']?\s*;)/;
-export const GATEWAY_REASON = 'Blocked: do not restart or stop the Hermes gateway directly. Use ' +
+export const GATEWAY_REASON = 'Blocked: do not stop, kill or chain restarts of the Hermes gateway directly (a single plain `hermes gateway restart` is allowed at any time). Use ' +
   'C:\\Users\\joshs\\AppData\\Local\\hermes\\scripts\\Restart-HermesGateway.ps1 -Reason "..." -Announce, or ask lane N. ' +
   'If Hermes told you to restart it after a plugin install, that is the reason to give the script. ' +
   'Starting a stopped gateway (schtasks /Run /TN Hermes_Gateway) and `hermes gateway status` are allowed. ' +
@@ -147,7 +114,7 @@ function refused(text, pid, depth = 0) {
 }
 
 /** Returns the refusal reason (or { decision, reason } when override is present and overrideMode !== 'allow'), or null. `raw` is the hook's stdin JSON text. */
-export function gatewayDecision(raw, { overrideMode = 'allow', now = new Date() } = {}) {
+export function gatewayDecision(raw, { overrideMode = 'allow' } = {}) {
   let payload; try { payload = JSON.parse(raw); } catch { return null; }
   const input = payload?.tool_input ?? payload?.toolInput;
   if (!input || typeof input !== 'object') return null;
@@ -172,7 +139,8 @@ export function gatewayDecision(raw, { overrideMode = 'allow', now = new Date() 
   }
   const pid = gatewayPid();
   if (!variants.some(v => refused(v, pid))) return null;
-  if (!hasOverride && plainRestartOnly(variants, pid) && consumeRestartWindow(now, command)) return null;
+  // Josh, 13 Dec 2026 (batch A): no clock window or once-per-night cap any more.
+  if (!hasOverride && plainRestartOnly(variants, pid)) return null;
   if (hasOverride) {
     return { decision: overrideMode === 'ask' ? 'ask' : 'deny', reason: GATEWAY_REASON };
   }

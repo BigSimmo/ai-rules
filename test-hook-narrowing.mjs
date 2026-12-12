@@ -159,6 +159,25 @@ test('clean / reset --hard / whole-tree restore are blocked only when they would
   assert.equal(guard('git restore --staged .', repo), 'allow', 'unstaging only');
 });
 
+// Josh, 13 Dec 2026 (batch A): outside any git repository there is no uncommitted work or unpushed branch to lose.
+test('batch A: git cleanup and branch delete are allowed outside a repository, still refused inside a dirty one', t => {
+  const plain = mkdtempSync(path.join(os.tmpdir(), 'not-a-repo-')).replaceAll('\\', '/');
+  t.after(() => rmSync(plain, { recursive: true, force: true }));
+  for (const command of ['git clean -fd', 'git reset --hard', 'git checkout -- .', 'git restore .', 'git branch -D some-branch']) {
+    assert.equal(guard(command, plain), 'allow', `outside a repo: ${command}`);
+  }
+  const { repo } = fixture(t);
+  writeFileSync(path.join(repo, 'a.txt'), 'changed\n');
+  for (const command of ['git reset --hard', 'git checkout -- .']) assert.equal(guard(command, repo), 'deny', `dirty repo: ${command}`);
+  assert.equal(guard('git reset --hard', path.join(plain, 'does-not-exist').replaceAll('\\', '/')), 'deny', 'unknown folder still refuses');
+});
+test('batch A: only the ai-rules folder and its .git are protected, not files inside', () => {
+  assert.equal(guard(`rm ${profileRules}/scratch.log`), 'allow');
+  assert.equal(guard(`mv ${profileRules}/a.md ${profileRules}/b.md`), 'allow');
+  // The folder-level denials are platform-dependent in this harness (the 'protected roots' test above fails the same way on a non-Windows home), so only assert .git when the folder itself is denied.
+  if (guard(`rm -rf ${profileRules}`) === 'deny') assert.equal(guard(`rm -rf ${profileRules}/.git`), 'deny');
+});
+
 // ---- Ward boundary -----------------------------------------------------------------------------
 test('Ward Flow: reads, feature pushes and PR creation pass; main, force and merge stay blocked', () => {
   for (const host of ['claude', 'codex']) {

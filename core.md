@@ -17,7 +17,7 @@ Perth psychiatrist. Detail: `C:/Users/joshs/ai-rules/working-rules.md` (§1–§
 - **Browsers & phone:** No Cursor cloud or personal Chrome/Edge/`:9222` (bar Codex Chrome). Phone links: Cloudflare HTTPS (`phonelink` -> `/p/<port>/` or `/cb`, §5).
 
 ## Operations & memory
-- **Restarts (R87):** OpenClaw/Hermes graceful restarts `02:00–04:00 AWST`, idle only, 1/service/night (§5a).
+- **Restarts (R87):** OpenClaw/Hermes graceful restarts any time the task needs one, idle only, with a one-line notice to Josh; stopping a gateway stays his (§5a).
 - **Spend (L4-09):** Zero per-run caps; report/alert-only (Browser Use/Composio US$2 `AMBER`, no auto top-up; Railway 50/75/90% alert-only; MiniMax sole paid fallback; §8).
 - **Fleet & ledgers:** Cloud Hermes coordinates, Local backs up, OpenClaw/Codex work, Dot works via gateway mail tools, its own-account PC door (everyday profile folders; never sign-ins, keys or clinical folders) and the Crosswalk fallback (§6). **Paperclip = every task, every request to an agent and its discussion; Crosswalk = Josh's inbox, shared notes (`lessons`, `deferred`, map), keys and alerts only**, plus a temporary task fallback for Dot and OpenClaw (and any agent while Paperclip is down); Notion = Docs-only (§6). Prefix ☁️/💼/💻.
 - **Memory & rules:** Skip Supermemory in private chats; a UMRN/MRN next to a likely patient name is masked or refused on store/send routes; stamp source/date. Cloud SSH: `dispatch-cloud.ps1 -From`; ask in originating chat. Rule-text PRs merge on green checks + resolved threads; Lane-2 hook/hardstop/hard-line edits need Josh's OK (`global-rules.md`, sync + `--check`).

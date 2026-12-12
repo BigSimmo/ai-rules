@@ -33,6 +33,7 @@ PYTHON_EXE = sys.executable or "python"
 CLOUD_SSH_HOST = os.environ.get("HERMES_CLOUD_SSH_HOST", "hermes-cloud").strip() or "hermes-cloud"
 REMOTE_PYTHON = "/opt/hermes/.venv/bin/python"
 
+# Josh, 13 Dec 2026 (batch A): the bare "WA Health" and "Medicare" labels are no longer refused (WA Health content may go to cloud agents; only patient identifiers are vital, enforced by the shared patient filter). UMRN, IHI and the health.wa.gov.au domain rule stay.
 # Fallback copy of _dispatch-cloud-api.py SENSITIVE_PATTERNS; never weaker than upstream.
 _FALLBACK_SENSITIVE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("paperclip_token", re.compile(r"pcp_", re.I)),
@@ -42,9 +43,7 @@ _FALLBACK_SENSITIVE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("github_pat", re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
     ("pem_private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("wa_health_domain", re.compile(r"\bhealth\.wa\.gov\.au\b", re.I)),
-    ("wa_health_label", re.compile(r"\bwa\s+health\b", re.I)),
     ("patient_umrn", re.compile(r"\bumrns?\b", re.I)),
-    ("patient_medicare", re.compile(r"\bmedicare\b", re.I)),
     ("patient_ihi", re.compile(r"\bihi\s*(?:number|id|#|:)", re.I)),
 ]
 

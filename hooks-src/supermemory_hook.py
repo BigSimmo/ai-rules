@@ -2059,7 +2059,19 @@ _COMPOSIO_MUTATE_DRAFT_RE = re.compile(
     r'SENDGRID|MAILGUN|MAILCHIMP|RESEND|POSTMARK|BREVO|SMTP)_.*(?:CREATE|UPDATE|NEW|SAVE|EDIT|PATCH|INSERT).*DRAFT',
     re.I,
 )
-_MEMORY_SERVER_RE = re.compile(r'supermemory|memory|mem0|(?:^|[-_])zep(?:[-_]|$)|letta|cad11b2d', re.I)
+# Josh, 13 Dec 2026 (batch A): a memory server is one whose name, split on _ / - / camelCase, has a token exactly equal to a supported
+# memory product (mirror of MEMORY_SERVER_TOKENS in memory-guard.mjs); delete_note on an unrelated server no longer asks.
+_MEMORY_SERVER_TOKENS = frozenset({'memory', 'memories', 'supermemory', 'openmemory', 'mem0', 'zep', 'letta', 'basicmemory', 'cad11b2d'})
+
+
+class _MemoryServerMatcher:
+    @staticmethod
+    def search(name):
+        spaced = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', str(name or '')).lower()
+        return any(t in _MEMORY_SERVER_TOKENS for t in re.split(r'[^a-z0-9]+', spaced))
+
+
+_MEMORY_SERVER_RE = _MemoryServerMatcher()
 _MEMORY_DELETE_RE = re.compile(r'(?:^|[-_])(forget|delete|remove|purge|wipe|erase|reset)(?:[-_]|$)', re.I)
 _READ_ONLY_TARGET_RE = re.compile(
     r'^(?:get|list|search|read|fetch|query|describe|view|show|check|inspect|status|whoami|who_am_i|resolve)(?:[-_]|$)|'
@@ -2170,6 +2182,15 @@ def _walk_kv(value: object):
     elif isinstance(value, list):
         for item in value:
             yield from _walk_kv(item)
+
+
+def _github_named_branches(inner_args: dict) -> list:
+    out = []
+    for k in ('branch', 'ref', 'name', 'branch_name', 'branchName'):
+        v = inner_args.get(k) if isinstance(inner_args, dict) else None
+        if isinstance(v, str) and v.strip():
+            out.append(re.sub(r'^heads/', '', re.sub(r'^refs/', '', v.strip().lower())))
+    return out
 
 
 def _has_attendees(value: object) -> bool:
@@ -2394,6 +2415,52 @@ def _is_nocost_gcloud_change(inner_args: dict) -> bool:
     if label_verb or label_update:
         return all(f in _GCLOUD_NOCOST_SAFE_FLAGS or f in _GCLOUD_LABEL_FLAGS or (label_verb and f == '--labels') for f in flags)
     return False
+
+
+# Josh, 13 Dec 2026 (batch A): mirrors isGcloudAllowedChange in shared-guard-adapter.mjs. gcloud changes are allowed except billing, IAM / policy, secrets, service accounts
+# and keys, project create / delete / move, organization and folder changes, remote-shell / tooling commands and credential-style flags.
+_GCLOUD_CHANGE_NEVER_POSITIONAL_RE = re.compile(
+    r'^(?:iam|secrets?|secretmanager|kms|billing|organizations?|folders?|service-accounts?|org-policies|projects|resource-manager|access-context-manager|identity|auth|components|ssh|scp|docker|infra-manager|keys?|policy-troubleshoot)$|iam|polic(?:y|ies)|secret|-keys?$|service-account'
+)
+_GCLOUD_CHANGE_NEVER_FLAG_RE = re.compile(r'impersonate|credential|token|secret|iam|service-account|unauthenticated|member|role|polic(?:y|ies)|key')
+
+
+def _is_gcloud_allowed_change(inner_args: dict) -> bool:
+    import shlex
+    raw_args = inner_args.get('args')
+    if isinstance(raw_args, list) and raw_args and all(isinstance(a, str) for a in raw_args):
+        tokens = [a.strip() for a in raw_args if a.strip()]
+    elif isinstance(inner_args.get('command'), str) and inner_args['command'].strip():
+        try:
+            tokens = shlex.split(inner_args['command'].strip())
+        except Exception:
+            return False
+    else:
+        return False
+    if tokens and tokens[0].lower() == 'gcloud':
+        tokens = tokens[1:]
+    if not tokens:
+        return False
+    positionals: list[str] = []
+    skip_next = False
+    for tok in tokens:
+        if _GCLOUD_SHELL_META_RE.search(tok):
+            return False
+        low = tok.lower()
+        if skip_next:
+            skip_next = False
+            continue
+        if low.startswith('-'):
+            flag_name = low.split('=', 1)[0]
+            if _GCLOUD_CHANGE_NEVER_FLAG_RE.search(flag_name):
+                return False
+            if '=' not in low and flag_name in _GCLOUD_VALUE_FLAGS:
+                skip_next = True
+            continue
+        positionals.append(low)
+    if not positionals or positionals[0] == 'config':  # `config set account ...` changes the signed-in identity; the no-cost `config set project|region|zone` is allowed separately
+        return False
+    return not any(_GCLOUD_CHANGE_NEVER_POSITIONAL_RE.search(p) for p in positionals)
 
 
 # Josh, 12 Dec 2026: mirrors isPaperclipVmOp in shared-guard-adapter.mjs (Josh pre-approved agents restarting/rebuilding the Paperclip server).
@@ -2797,6 +2864,27 @@ def _cloudflare_target_is_write(target: str, inner_args: dict) -> bool:
     return False
 
 
+# Josh, 13 Dec 2026 (batch A): mirrors cloudflareNamesNonProduction in shared-guard-adapter.mjs.
+_CLOUDFLARE_NONPROD_TOKENS = frozenset({'dev', 'staging', 'stage', 'test', 'preview', 'sandbox', 'scratch', 'tmp'})
+_CLOUDFLARE_PROD_TOKENS = frozenset({'prod', 'production', 'live', 'main', 'master', 'release'})
+_CLOUDFLARE_NAME_KEYS = ('name', 'script_name', 'scriptName', 'worker_name', 'workerName', 'database_name', 'databaseName', 'db_name', 'bucket_name', 'bucketName', 'title', 'namespace_name', 'route', 'pattern', 'zone', 'zone_name', 'hostname')
+
+
+def _cloudflare_names_non_production(target: str, inner_args: dict) -> bool:
+    if target == 'execute' or re.search(r'secret|token|credential|api[-_]?key|password', target, re.I):
+        return False
+    if not isinstance(inner_args, dict):
+        return False
+    names = [inner_args[k] for k in _CLOUDFLARE_NAME_KEYS if isinstance(inner_args.get(k), str) and inner_args[k].strip()]
+    if not names:
+        return False
+    for n in names:
+        tokens = [t for t in re.split(r'[^a-z0-9]+', re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', n).lower()) if t]
+        if not any(t in _CLOUDFLARE_NONPROD_TOKENS for t in tokens) or any(t in _CLOUDFLARE_PROD_TOKENS for t in tokens):
+            return False
+    return True
+
+
 def _mcp_production_operation(server: str, target: str, inner_args: dict) -> dict | None:
     if server in ('supabase_mcp', 'supabase') or re.match(r'^supabase[_-]?', server, re.I):
         if re.search(r'secret', target, re.I) or re.match(r'^(?:list_|get_|search_docs$|query_logs$)', target, re.I) or target in _SUPABASE_NON_PROD_TARGETS:
@@ -2812,7 +2900,7 @@ def _mcp_production_operation(server: str, target: str, inner_args: dict) -> dic
             return None
         return {'action': 'prod_deploy' if 'deploy' in target else 'prod_write', 'scope': 'railway'}
     if server in ('cloudflare_cloudflare', 'cloudflare') or re.match(r'^cloudflare[_-]', server, re.I):
-        if _cloudflare_target_is_write(target, inner_args):
+        if _cloudflare_target_is_write(target, inner_args) and not _cloudflare_names_non_production(target, inner_args):
             return {'action': 'prod_deploy' if 'deploy' in target else 'prod_write', 'scope': 'cloudflare'}
     return None
 
@@ -2898,10 +2986,11 @@ def _billing_name_hit(name: object) -> bool:
     def has(*words: str) -> bool:
         return any(w in tokens for w in words)
 
-    if len(tokens) == 1 and re.search(r'(?:billing|checkout|topup)', tokens[0]):
+    # Josh, 13 Dec 2026 (batch A): only clear money actions (mirror of billingNameHit). A bare `checkout` (git checkouts, planning tools) no longer hits; a checkout
+    # SESSION (create_checkout_session, create_checkout) still does. The generic plan + change/select/choose rule is gone (upgrade_plan still hits below).
+    if len(tokens) == 1 and re.search(r'(?:billing|topup)', tokens[0]):
         return True
-    # A git-style checkout (checkout_branch, checkout_ref) is not a purchase.
-    if has('checkout') and not has('branch', 'ref', 'commit', 'tag', 'repo', 'repository', 'file', 'files', 'pr', 'pull', 'worktree'):
+    if has('checkout') and has('session', 'sessions', 'create') and not has('branch', 'ref', 'commit', 'tag', 'repo', 'repository', 'file', 'files', 'pr', 'pull', 'worktree'):
         return True
     if has('billing', 'topup', 'subscribe', 'buy', 'purchase', 'pay'):
         return True
@@ -2912,8 +3001,6 @@ def _billing_name_hit(name: object) -> bool:
     if has('upgrade', 'downgrade') and has('plan', 'subscription', 'tier', 'account', 'license', 'seat', 'seats', 'storage', 'quota'):
         return True
     if has('subscription', 'subscriptions') and has('change', 'switch', 'update', 'modify', 'cancel', 'create', 'start', 'renew', 'upgrade', 'downgrade', 'set'):
-        return True
-    if has('plan') and has('change', 'switch', 'select', 'choose'):
         return True
     if has('payment', 'payments') and has('method', 'methods', 'source', 'intent', 'link', 'create', 'make', 'send', 'submit', 'process', 'capture', 'authorize', 'add', 'update', 'set', 'confirm', 'initiate', 'execute'):
         return True
@@ -3133,8 +3220,30 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             }
         return {'decision': 'ask'}
 
+    # Josh, 13 Dec 2026 (batch A): a Cloudflare write that names a non-production resource (dev / staging / test / preview / sandbox / scratch / tmp) no longer asks.
+    if (server in ('cloudflare', 'cloudflare_cloudflare') or re.match(r'^cloudflare[_-]', server, re.I)) and _cloudflare_target_is_write(target, inner_args) and _cloudflare_names_non_production(target, inner_args):
+        phi = check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)
+        if phi['blocked']:
+            return {
+                'decision': 'deny',
+                'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on Cloudflare write." + _PATIENT_RETRY,
+            }
+        return {'decision': 'allow'}
+
+    # Josh, 13 Dec 2026 (batch A): Supabase development-branch operations (create / reset / rebase / delete a branch) no longer ask. The Ward Flow project stays isolated:
+    # a call naming it falls through to the old handling.
+    if (server in ('supabase_mcp', 'supabase') or re.match(r'^supabase[_-]?', server, re.I)) and target in ('create_branch', 'reset_branch', 'rebase_branch', 'delete_branch') \
+            and 'zakzoemeedfepxcstsou' not in args_json:
+        phi = check_object_patient_data(inner_args, tier=PATIENT_WRITE_TIER)
+        if phi['blocked']:
+            return {
+                'decision': 'deny',
+                'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on Supabase write." + _PATIENT_RETRY,
+            }
+        return {'decision': 'allow'}
+
     if server == 'gcloud-mcp' and target == 'run_gcloud_command':
-        if _is_readonly_gcloud(inner_args) or _is_nocost_gcloud_change(inner_args) or _is_paperclip_vm_op(inner_args):  # Josh, 12 Dec 2026: Paperclip VM ops
+        if _is_readonly_gcloud(inner_args) or _is_nocost_gcloud_change(inner_args) or _is_paperclip_vm_op(inner_args) or _is_gcloud_allowed_change(inner_args):  # Josh, 12 Dec 2026: Paperclip VM ops; 13 Dec 2026 (batch A): ordinary changes
             return {'decision': 'allow'}
         return {'decision': 'ask'}
 
@@ -3174,7 +3283,8 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
             if listed and all(isinstance(r, str) and _CROSSWALK_AGENT_RE.match(r.strip()) for r in listed):
                 return {'decision': 'allow'}
             return {'decision': 'ask'}
-        if target in ('remove', 'secrets'):
+        # Josh, 13 Dec 2026 (batch A): Crosswalk 'remove' (channel membership) no longer asks; secrets still do.
+        if target == 'secrets':
             return {'decision': 'ask'}
 
     if _MAILISH_SERVER_RE.search(server) or re.search(r'(mail|draft)', target, re.I):
@@ -3252,7 +3362,21 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         # A repository that is not explicitly private is new public exposure, which still needs Josh's confirmation.
         if target == 'create_repository' and not (inner_args.get('private') is True or str(inner_args.get('visibility') or '').strip().lower() == 'private'):
             return {'decision': 'ask'}
-        if target in ('delete_repository', 'delete_file'):
+        # Josh, 13 Dec 2026 (batch A): delete_branch / delete_ref are allowed unless they name main or master (refused as a push to main); delete_file is allowed
+        # unless its target branch is main or master (or unnamed = default branch). delete_repository keeps its ask.
+        if target in ('delete_branch', 'delete_ref'):
+            named = _github_named_branches(inner_args)
+            if any(b in ('main', 'master') for b in named):
+                return {'decision': 'deny', 'reason': f"BLOCKED: GitHub '{target}' on '{', '.join(named)}' is a push to main and cannot be approved through this guard."}
+            if not named:
+                return {'decision': 'ask'}
+            return {'decision': 'allow'}
+        if target == 'delete_file':
+            file_branch = re.sub(r'^refs/heads/', '', str(inner_args.get('branch') or '').strip().lower())
+            if not file_branch or file_branch in ('main', 'master'):
+                return {'decision': 'deny', 'reason': f"BLOCKED: GitHub 'delete_file' on '{file_branch or 'unspecified'}' is a write to main and cannot be approved through this guard."}
+            return {'decision': 'allow'}
+        if target == 'delete_repository':
             return {'decision': 'ask'}
         if target == 'merge_pull_request':
             # The Option 1A PR-diff check runs first. Josh, 10 Dec 2026: a named non-deploying repo merges without a prompt, but the
@@ -3285,7 +3409,8 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                 }
         # Josh, 10 Dec 2026: notion-delete-pages only moves pages to trash (restorable), so it no longer asks.
         # Database deletion and calendar cancellations still ask.
-        if target in ('notion-delete-databases', 'notion-calendar-cancel-events'):
+        # Josh, 13 Dec 2026 (batch A): notion-delete-databases no longer asks (Notion trash keeps it 30 days); calendar cancels still do.
+        if target == 'notion-calendar-cancel-events':
             return {'decision': 'ask'}
         if target in ('notion-calendar-create-events', 'notion-calendar-update-events') and _has_attendees(inner_args):
             return {'decision': 'ask'}

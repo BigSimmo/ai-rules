@@ -1,11 +1,14 @@
 // Memory-delete guard (lane B, 22 Nov 2026; Josh's decision 26) + Phase A4 store_send patient filter on memory writes.
 import { checkObjectPatientData, PATIENT_WRITE_TIER } from './patient-filter.mjs';
 
-// Josh, 12 Dec 2026: 'memory' only as a whole word part (memory, basic-memory, memory-bank) or openmemory; not memorystore-redis, nomemoryleak.
-const MEMORY_SERVER_WORD = /supermemory|openmemory|(^|[-_])memor(y|ies)([-_]|$)|mem0|(^|[-_])zep([-_]|$)|letta|cad11b2d/i; // zep as a word, not zeplin
-// Josh, 12 Dec 2026 (review): camelCase names (claudeMemory, MemoryBank) still count; case-sensitive so nomemoryleak does not.
-const MEMORY_SERVER_CAMEL = /(?:^|[a-z0-9])Memor(?:y|ies)(?=[A-Z0-9_-]|$)|^memor(?:y|ies)(?=[A-Z])/;
-const MEMORY_SERVER = { test: s => MEMORY_SERVER_WORD.test(s) || MEMORY_SERVER_CAMEL.test(String(s)) };
+// Josh, 13 Dec 2026 (batch A): a memory server is one whose name, split on _ / - / camelCase, has a token exactly equal to a
+// supported memory product (memory, supermemory, mem0, zep, letta, basicmemory; basic-memory splits to basic + memory), so
+// delete_note on an unrelated server (notes-memory-leak, memorystore-redis, zeplin, nomemoryleak) no longer hits.
+// openmemory, memories and the Supermemory connector id are kept as before. Python mirror: _MEMORY_SERVER_TOKENS in hooks-src/supermemory_hook.py.
+const MEMORY_SERVER_TOKENS = new Set(['memory', 'memories', 'supermemory', 'openmemory', 'mem0', 'zep', 'letta', 'basicmemory', 'cad11b2d']);
+const MEMORY_SERVER = {
+  test: s => String(s ?? '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).some(t => MEMORY_SERVER_TOKENS.has(t)),
+};
 // Josh, 12 Dec 2026: a delete verb on a non-memory object (comment, tag, label, cache...) is not a memory delete unless the name also names a memory object.
 const BENIGN_OBJECT = /(^|[-_])(comments?|tags?|labels?|cache[ds]?|tokens?|webhooks?|notifications?|filters?|views?|reactions?)([-_]|$)/i;
 // Josh, 12 Dec 2026 (review): whole name parts only (delete_small_cache is a cache delete); sessions are memory scopes (zep), so not benign.
