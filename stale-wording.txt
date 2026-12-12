@@ -11,3 +11,6 @@ openrouter kept as third fallback => v9 D12: no OpenRouter, MiniMax is the only 
 master plan v8 => use master plan version 9 (version 8 is the record)
 plan v8 is the plan of record => version 9 is the working plan
 duplicate clones => v9 D25: PsychSift is a junction to Database (one folder)
+signed approval channel => 12 Dec 2026: Telegram is not an approval route (cloud/PLAN-HERMES-NO-TELEGRAM.md)
+post-s3 gate => WA Health mail is draft-only for agents; there is no later send stage
+existing notion ledger => Paperclip is the sole live board; Notion is docs-only

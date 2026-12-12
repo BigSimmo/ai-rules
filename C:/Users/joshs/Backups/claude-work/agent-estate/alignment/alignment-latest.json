@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "checked_at": "2026-12-12T03:33:35",
+  "clock": "PC clock",
+  "overall": "red",
+  "headline": "attention: rules_sync, rules_freshness, cloud_rules, doc_links",
+  "areas": [
+    {
+      "area": "rules_sync",
+      "state": "red",
+      "line": "check could not run: FileNotFoundError",
+      "source": "alignment-check.py",
+      "updated_at": "2026-12-12T03:33:35"
+    },
+    {
+      "area": "skills",
+      "state": "amber",
+      "line": "0 skill copies are behind the repository (the sync delivers them)",
+      "source": "sync_delivery.py --scope skills",
+      "updated_at": "2026-12-12T03:33:35"
+    },
+    {
+      "area": "rules_freshness",
+      "state": "red",
+      "line": "the freshness check is blocked: FileNotFoundError",
+      "source": "check-rules-freshness.py",
+      "updated_at": "2026-12-12T03:33:35"
+    },
+    {
+      "area": "cloud_rules",
+      "state": "red",
+      "line": "check could not run: FileNotFoundError",
+      "source": "alignment-check.py",
+      "updated_at": "2026-12-12T03:33:35"
+    },
+    {
+      "area": "rules_watch",
+      "state": "green",
+      "line": "every shared rules part equals its source",
+      "source": "rules-watch.py",
+      "updated_at": "2026-12-12T03:33:35"
+    },
+    {
+      "area": "estate_copy",
+      "state": "amber",
+      "line": "GitHub copy: no push recorded yet; Notion settings page: not generated yet",
+      "source": "estate-push.ps1 + notion/estate-settings",
+      "updated_at": "2026-12-12T03:33:35"
+    },
+    {
+      "area": "rules_batch",
+      "state": "green",
+      "line": "0 proposal(s) waiting for the next weekly batch",
+      "source": "rules-batch.py status",
+      "updated_at": "2026-12-12T03:33:35"
+    },
+    {
+      "area": "plugin_pins",
+      "state": "amber",
+      "line": "no report from the owning lane yet",
+      "source": "areas/plugin_pins.json",
+      "updated_at": "2026-12-12T03:33:35"
+    },
+    {
+      "area": "agent_parity",
+      "state": "amber",
+      "line": "13 sync target(s) missing",
+      "source": "scripts/manifest_parity.py",
+      "updated_at": "2026-12-12T03:33:35"
+    },
+    {
+      "area": "doc_links",
+      "state": "red",
+      "line": "28 dead reference(s), first C:\\Users\\joshs\\ai-rules\\README.md:0",
+      "source": "check-doc-links.py + doc-map.py (lane H)",
+      "updated_at": "2026-12-12T03:33:35"
+    },
+    {
+      "area": "hooks",
+      "state": "amber",
+      "line": "Codex hooks unavailable; Claude Code hooks unavailable; Antigravity hooks unavailable; Gemini CLI hooks unavailable; Grok CLI hooks unavailable; Hermes Local ",
+      "source": "scripts/hooks_alignment.py",
+      "updated_at": "2026-12-12T03:33:35"
+    }
+  ],
+  "writer_notes": [
+    "plugin_pins writer failed (FileNotFoundError); old file kept"
+  ]
+}
