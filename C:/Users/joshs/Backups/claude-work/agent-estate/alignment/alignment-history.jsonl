@@ -1,0 +1,1 @@
+{"checked_at": "2026-12-12T04:09:21", "overall": "red", "areas": {"rules_sync": "red", "skills": "amber", "rules_freshness": "red", "cloud_rules": "red", "rules_watch": "green", "estate_copy": "amber", "rules_batch": "green", "plugin_pins": "amber", "agent_parity": "amber", "doc_links": "red", "hooks": "amber"}}

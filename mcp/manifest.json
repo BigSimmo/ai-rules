@@ -85,7 +85,7 @@
       "cloud_endpoint": "https://mcp.notion.com/mcp",
       "patient_data_boundary": "no patient/work-mail PII; store/send-tier filtered",
       "credential_ref": "1Password: Notion static integration token (minted at S2 to replace OAuth sign-in loops)",
-      "notes": "Durable task ledger. Switch headless clients from OAuth to static token at S2 (L1.2/L1.4)."
+      "notes": "Docs-only; the dot Task Ledger is read-only history (Paperclip holds tasks). Switch headless clients from OAuth to static token at S2 (L1.2/L1.4)."
     },
     "paperclip": {
       "t_ref": "T7",

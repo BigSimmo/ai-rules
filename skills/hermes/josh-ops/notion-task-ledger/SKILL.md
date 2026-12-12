@@ -1,6 +1,6 @@
 ---
 name: notion-task-ledger
-description: RETIRED for new tasks — Paperclip is the sole live master task board; use only to pause/close legacy Notion dot Task Ledger rows or inspect read-only mirrors.
+description: RETIRED for new tasks — Paperclip holds every task and every request to an agent; use only to pause/close legacy Notion dot Task Ledger rows or inspect read-only mirrors.
 version: 1.1.0
 author: Josh (BigSimmo), Hermes Agent
 license: MIT
@@ -13,7 +13,7 @@ metadata:
 
 # notion-task-ledger
 
-> **Status: RETIRED for new tasks (10 Dec 2026).** **Paperclip** is the sole live master coding & ops task board. **Notion** is Docs-only (SOPs, Prompt Vault, and read-only Rules Register mirror). **Crosswalk** (`joshagentshq`) holds `lessons`, `deferred`, and the cloud fallback when Paperclip is offline. **Todoist** is personal only.
+> **Status: RETIRED for new tasks (10 Dec 2026).** **Paperclip** holds every task, every request to an agent and its discussion (12 Dec 2026). **Notion** is Docs-only (SOPs, Prompt Vault, and read-only Rules Register mirror). **Crosswalk** (`joshagentshq`) is for Josh's inbox, shared notes (`lessons`, map), keys and alerts, plus a temporary task fallback for Dot and OpenClaw. **Todoist** is personal only.
 
 Legacy reference for pausing, closing, or inspecting existing rows in the retired `dot Task Ledger`.
 
@@ -25,8 +25,8 @@ Legacy reference for pausing, closing, or inspecting existing rows in the retire
 
 ## Authority
 
-- **Paperclip** is the sole live master coding & ops board; **Notion** is Docs-only plus a read-only Rules Register mirror (never a new task ledger; legacy `dot Task Ledger` rows are only paused or closed, never added). **Crosswalk** (`joshagentshq`) holds `lessons`, `deferred`, and the offline fallback with no two-way sync; **Todoist** is personal.
-- Keep live task state, blockers, and next actions strictly in **Paperclip** (or Crosswalk fallback when offline, and only pause/close existing legacy Notion rows); **never** mirror task status changes into Supermemory. A task is not a durable fact.
+- **Paperclip** holds every task, every request to an agent and its discussion; **Notion** is Docs-only plus a read-only Rules Register mirror (never a new task ledger; legacy `dot Task Ledger` rows are only paused or closed, never added). **Crosswalk** (`joshagentshq`) is for messages, shared notes, keys and alerts, never a second task list (temporary task fallback for Dot and OpenClaw only); deferred work is a Paperclip `[deferred]` backlog issue; **Todoist** is personal.
+- Keep live task state, blockers, and next actions strictly in **Paperclip** (Crosswalk only as the temporary Dot/OpenClaw fallback, copied back onto the Paperclip issue; only pause/close existing legacy Notion rows); **never** mirror task status changes into Supermemory. A task is not a durable fact.
 - Only the parent Coordinator may write built-in memory or Supermemory, following memory-curation-discipline. A notable settled decision may have a separate decision reference, never a task-status mirror.
 - Never promote a candidate, a prepared patch, a passing test, or a merge into a "verified" claim without a receipt.
 
