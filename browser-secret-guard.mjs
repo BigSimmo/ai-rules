@@ -22,7 +22,7 @@ const DEFAULT_SHELL_PATTERNS = {
   personal_browser_profiles_regex:
     '(?:Google[\\\\/]+Chrome(?:\\s+(?:Beta|Dev|Canary|SxS))?[\\\\/]+(?:User(?:\\\\?\\s*|_)Data|USERDA~\\d)|Microsoft[\\\\/]+Edge(?:\\s+(?:Beta|Dev|Canary|SxS))?[\\\\/]+(?:User(?:\\\\?\\s*|_)Data|USERDA~\\d)|Mozilla[\\\\/]+Firefox[\\\\/]+Profiles)',
   onepassword_cli_secret_regex:
-    '(?:^|[\\s;&|(`"\'=])(?:"(?:[^"\\r\\n]*[\\\\/])?op(?:\\.exe)?"|\'(?:[^\'\\r\\n]*[\\\\/])?op(?:\\.exe)?\'|(?:[A-Za-z]:[\\\\/][^\\s"\'`]*[\\\\/])?op(?:\\.exe)?["\']?)\\s+(?:(?:--?[A-Za-z0-9_-]+(?:=[^\\s]+|\\s+[^\\s-]+)?\\s+)*)(?:read|inject|run|item\\s+get|document\\s+get)\\b',
+    '(?:^|[\\s;&|(`"\'={])(?:"(?:[^"\\r\\n]*[\\\\/])?op(?:\\.exe)?"|\'(?:[^\'\\r\\n]*[\\\\/])?op(?:\\.exe)?\'|(?:[A-Za-z]:[\\\\/][^\\s"\'`]*[\\\\/])?op(?:\\.exe)?["\']?)\\s+(?:(?:--?[A-Za-z0-9_-]+(?:=[^\\s]+|\\s+[^\\s-]+)?\\s+)*)(?:read|inject|run|item\\s+get|document\\s+get)\\b',
 };
 
 const DEFAULT_SENSITIVE_ORIGINS = {
@@ -436,6 +436,8 @@ function isSearchOnlyPipeline(stmt) {
   if (typeof stmt !== 'string') return false;
   const trimmed = stmt.trim();
   if (!trimmed || /\$\(|`|<\(|>\(|[\r\n]/.test(trimmed)) return false;
+  // PowerShell scriptblocks ({ ... }, @{ e = { ... } }) run code inside Select-Object/Format-Table/Measure-Object.
+  if (/[{}]/.test(trimmed)) return false;
   if (/(?:^|\s)--pre(?:-glob)?(?:[\s=]|$)|--ext-diff|--textconv|(?:^|\s)-c\s/i.test(trimmed)) return false;
   const parts = splitPipesOutsideQuotes(trimmed);
   if (!parts || !parts.length || parts.some(p => !p)) return false;

@@ -20,5 +20,7 @@ test('real 1Password secret reads stay blocked', () => {
     'grep x $(op read op://a/b/c)',
     'rg --pre op read x',
     'echo hi; op read op://a',
+    "Get-Content x.txt | Select-Object @{n='v';e={op read op://a/b/c}}",
+    "gc x.txt | Format-Table { op read op://a/b/c }",
   ]) assert.match(String(decide(c)?.reason ?? decide(c)), /1Password secret retrieval/, c);
 });
