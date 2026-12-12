@@ -1,0 +1,77 @@
+# Search everywhere: one search connector for all agents (design, not yet built)
+
+- **Status:** proposal, 12 Dec 2026. Nothing below is built or switched on. Merge = Josh approves the design; the build is a separate step.
+- **Asked for by:** Josh, 12 Dec 2026 ("a search connector also that pulls across everywhere"; then "add Google Drive ... as well as OneDrive").
+- **Owner lane:** L1 (Access & Shared Tools). Record in `mcp/manifest.json` and regenerate `mcp/fn-ledger.json` only after the build is live.
+
+## Goal
+
+One tool, `search_everywhere`, that any agent can call with a plain query. It asks every source in parallel and returns a single ranked list of short results (source, title, snippet, date, link). Agents then open a result with that source's own tool. It is read-only: it never writes, moves, sends or deletes anything.
+
+## Two doors, one design
+
+| Door | Who uses it | Where it runs | What it can search |
+|---|---|---|---|
+| **Local** | PC agents: Claude Code, Codex, Antigravity, Gemini CLI, Grok CLI, Hermes Local, Copilot CLI | Josh's PC, mounted on the existing Codex hub (`127.0.0.1:8746/search`); no extra server copies | Every source below, under the rules that already apply on the PC |
+| **Cloud** | Cloud agents: Hermes Cloud, OpenClaw, Dot (and Grok Bot) | The existing cloud MCP gateway (`mcp.joshsimpson.me`), per-client allow-list and own expiring token, like the current edge hub clients | Every source **except** the cloud exclusions below, with every result filtered |
+
+Both doors read one shared exclusion list from this repo, so the two can't drift apart.
+
+## Source map (how each is reached today, and what the search uses)
+
+Facts below come from `mcp/manifest.json`, the working rules and skills as of 8 to 11 Dec 2026; check live before building.
+
+| # | Source | Reached today by | Local door | Cloud door |
+|---|---|---|---|---|
+| 1 | Notion (task ledger, pages) | Notion MCP (`mcp.notion.com`), per-client token | Yes | Yes, filtered |
+| 2 | Google Drive (`josh@stoicable.com`) | `drive-store scan` (PC; Cloud Hermes via Composio), Composio `googledrive`, claude.ai Drive connector | Yes, via `drive-store scan` (already redacts and blocks clinical folders) | Yes, via `drive-store scan` only; `Health WA\Patient documents` and `Clinical-OCR-*` never searched |
+| 3 | OneDrive (personal) | Synced on the PC; Composio `one_drive_*` (read-only recall only) | Yes, read-only, via the Windows Search index of the synced folder | Yes, read-only, filtered, only if the Composio OneDrive link is confirmed to be the personal account |
+| 4 | OneDrive (Department of Health) | Synced on the PC only | Yes, read-only, titles and snippets only | **Never** |
+| 5 | Zotero library | Local MCP `127.0.0.1:8744`; cloud gateway `zotero_search` | Yes | Yes |
+| 6 | Notes: Crosswalk notes and Supermemory | Crosswalk MCP; Supermemory MCP | Yes | Yes, filtered |
+| 7 | Crosswalk tasks, posts, tables | Crosswalk MCP (`mcp.crosswalk.to`) | Yes | Yes, filtered |
+| 8 | Paperclip tasks and documents | Cloud Paperclip since 11 Dec (`paperclip-mcp.joshsimpson.me`); Codex hub route | Yes | Yes |
+| 9 | Clinical RAG library (guidelines, SOPs) | Local shim `127.0.0.1:8748`; cloud `mcp.joshsimpson.me/rag-private/mcp` | Yes | Yes |
+| 10 | Personal mailboxes (`personal`, `examined_learning`, `stoicable`, `psychexplained`, `curtin`) | `outlook-local` `127.0.0.1:8742`; cloud gateway `mail_*` tools | Yes | Yes, snippets only, filtered |
+| 11 | WA Health mailbox (`wa_health`) and mail archive index | `outlook-local` on the PC | Yes | **Never** |
+
+## Cloud exclusions (firm)
+
+These never reach a cloud agent through this tool, whatever the query or client:
+
+1. The WA Health mailbox and the Outlook archive index.
+2. Drive `Health WA\Patient documents` and any `Clinical-OCR-*` folder.
+3. The Department of Health OneDrive.
+4. Any result the patient filter blocks (below).
+
+Reason: the Isolation rule in `skills/wa-health-mail-draft/SKILL.md` keeps WA Health mail content and patient identifiers away from cloud LLMs, and widening cloud access to patient information waits on written approval from WA Health information governance (12 Dec 2026). If that approval arrives, this list changes by a new PR, not by a setting.
+
+## Filtering on the cloud door
+
+- Every title and snippet passes the same store/send patient filter the edge hub already uses (`checkStoreSendPatientData`, mirroring `patient_filter.py`), plus `redactSecrets`. A blocked result is dropped, not masked, and the response says how many were dropped.
+- Snippets are capped (about 300 characters); no full documents, no attachments.
+- Excluded sources are skipped before any request is made, so nothing from them leaves the PC.
+- A content-free audit line per call: client, time, sources asked, result counts. Never the query text or results.
+
+## Behaviour
+
+- Each source gets its own time limit (about 8 seconds). A slow or failed source doesn't hold up the rest; the response lists which sources answered.
+- Optional arguments: `sources` (pick some), `since` (date), `limit` (default 20).
+- Respects the emergency stop (ESTOP): when it is on, the tool returns nothing.
+- No new credentials are printed, logged or stored in config files; it uses the credential references already listed in the manifest.
+
+## Tests before switch-on
+
+1. A synthetic record with a fake UMRN and name, placed in a test note, is dropped from cloud results and counted as dropped.
+2. A cloud query that matches only WA Health mail returns zero mail results.
+3. A cloud query never returns a path under the excluded Drive or OneDrive folders.
+4. With one source made to time out, the others still return.
+5. ESTOP on returns nothing.
+6. Existing suites still pass: `test-patient-filter.py`, `test-patient-filter.mjs`, `test-gateway-guard.mjs`, `mcp/test-manifest.py`.
+
+## Rollout
+
+1. Build the shared core and the local door on the PC; run the tests.
+2. Add the cloud door to the gateway on a branch with a draft PR; deploy only with Josh's yes.
+3. Switch it on client by client; record each in `mcp/manifest.json` (`keep_list_coverage` style notes) and regenerate `mcp/fn-ledger.json`.
+4. Coordinate with the open task that gives OpenClaw and Dot their own RAG keys: the cloud door calls RAG through the gateway route, so it doesn't need a second key.
