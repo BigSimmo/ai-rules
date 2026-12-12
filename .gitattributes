@@ -1,1 +1,6 @@
 * -text
+
+# Append-only ledgers: keep both sides' new lines instead of raising a merge conflict.
+# Duplicate or malformed entries are still caught by `python3 ledger/estate_ledger.py check`.
+ledger/estate-edits.jsonl merge=union
+archive/rules-history-*.md merge=union

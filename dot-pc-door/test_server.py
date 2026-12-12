@@ -206,6 +206,13 @@ class SecretFenceTests(unittest.TestCase):
             self.assertTrue(res["isError"], cmd)
             self.assertIn("SECRET_PATH", res["content"][0]["text"], cmd)
 
+    def test_clinical_folders_refused_where_windows_cannot_lock(self):
+        for p in (r"G:\\My Drive\\Health WA\\notes.docx", "/mnt/g/My Drive/Patient letters/a.txt", "/x/WAHealth"):
+            self.assertTrue(self.door.secret_path(p), p)
+        res = self.call("run_command", {"command": "Get-ChildItem 'G:\\My Drive\\Health WA'"})
+        self.assertIn("SECRET_PATH", res["content"][0]["text"])
+        self.assertFalse(self.door.secret_path(str(self.profile / "Documents" / "healthy-recipes.txt")))
+
     @unittest.skipUnless(POSIX, "uses /bin/sh")
     def test_ordinary_command_allowed(self):
         res = self.call("run_command", {"command": f"ls '{self.profile / 'Documents'}'"})

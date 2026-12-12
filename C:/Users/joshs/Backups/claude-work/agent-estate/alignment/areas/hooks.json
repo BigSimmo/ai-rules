@@ -1,6 +1,0 @@
-{
-  "state": "amber",
-  "line": "Codex hooks unavailable; Claude Code hooks unavailable; Antigravity hooks unavailable; Gemini CLI hooks unavailable; Grok CLI hooks unavailable; Hermes Local ",
-  "updated_at": "2026-12-12T04:09:21",
-  "source": "scripts/hooks_alignment.py"
-}

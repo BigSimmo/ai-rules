@@ -34,7 +34,7 @@ The output is **not** under `Backups\claude-work`, so `AI_Setup_Backups_Drive_Sy
 | 1Password desktop + CLI `op` | CLI 2.42.0 | `winget install AgileBits.1Password` (desktop app) and `winget install AgileBits.1Password.CLI`; sign in and keep the desktop app unlocked |
 | cloudflared | 2026.12.0 | `winget install Cloudflare.cloudflared` |
 | Hermes Agent | 0.23.2 | `%LOCALAPPDATA%\hermes` (restore from the nightly backup, section 4) |
-| Paperclip | `~\.paperclip` | restore config and database (section 4); runs as scheduled task `Paperclip_Server` |
+| Paperclip | Cloud VM since 11 Dec 2026 (not on the PC) | Nothing to reinstall for the board itself. Re-create the PC worker, bridges and scripts under `~\.paperclip` (section 5) and set the user env `PAPERCLIP_API_URL` to the cloud API (global-rules §7) |
 
 Also from the 30-minute guide: Google Drive for desktop (`josh@stoicable.com`, mounts `G:`), OneDrive, Claude Code,
 Codex, Gemini CLI, Zotero (local API on `127.0.0.1:23119`).
@@ -48,7 +48,7 @@ Codex, Gemini CLI, Zotero (local API on `127.0.0.1:23119`).
 5. Re-register scheduled tasks from the newest golden-config export:
    `Get-ChildItem <export>\scheduled-tasks\*.xml | % { $x = Get-Content $_ -Raw; $u = ([xml]$x).Task.RegistrationInfo.URI; $i = $u.LastIndexOf('\'); Register-ScheduledTask -TaskName $u.Substring($i + 1) -TaskPath $u.Substring(0, $i + 1) -Xml $x }`
    (the real task name and folder come from each XML's `RegistrationInfo\URI`, not the file name: the export replaces spaces with underscores and prefixes root tasks with `_`).
-6. Re-apply Tailscale Serve and the `cloudflared` tunnel (`Paperclip_Cloudflared`; the tunnel credential comes from 1Password).
+6. Re-apply Tailscale Serve and any PC `cloudflared` tunnel still in use (the tunnel credential comes from 1Password). Paperclip itself runs on the cloud VM since 11 Dec 2026, so there is no PC Paperclip tunnel to restore.
 7. Run the checks: `Start-ScheduledTask 'Hermes Weekly E2E'` and read `%LOCALAPPDATA%\hermes\logs\weekly-e2e.log`.
 
 ## 4. Where the backups are
@@ -56,7 +56,7 @@ Codex, Gemini CLI, Zotero (local API on `127.0.0.1:23119`).
 | What | Where | Restore |
 | --- | --- | --- |
 | Hermes databases and config | `%LOCALAPPDATA%\hermes\backups\nightly-encrypted\daily\hermes-pc-*.zip.enc` (task `Hermes_Nightly_Encrypted_Backup`, 02:30) | `nightly-backup-unified.py` with the key item "Hermes PC Nightly Backup Key" in the Agent API Keys vault |
-| Paperclip database | hourly dumps in `~\.paperclip\instances\default\data\backups\paperclip-*.sql.gz`; daily copy to `G:\My Drive\Estate Backups\paperclip-daily` (task `Paperclip_Daily_Drive_Copy`, 03:20) | `gunzip` then `psql` into the Paperclip database |
+| Paperclip database | Cloud VM backups in R2 since 11 Dec 2026. The PC copy task `Paperclip_Daily_Drive_Copy` was disabled on 12 Dec (ledger EE-20261212-01) and the PC R2 pull task is disabled (EE-20261212-06), so the newest Drive dump in `Estate Backups\paperclip-daily` predates the cloud move | Restore from R2 into the VM database; needs a read key for the bucket (see section 5) |
 | Git repos | Drive `Estate Backups\<date>\*.bundle` (task `Estate weekly Drive copy`) | `git clone <bundle>` |
 | Scheduled task XML | `Backups\scheduled-task-backups\` and `%LOCALAPPDATA%\golden-config\<date>\scheduled-tasks\` (or the reviewed copy in `Backups\claude-work\golden-config\<date>\`) | `Register-ScheduledTask -Xml` |
 | MCP and tool config | `%LOCALAPPDATA%\golden-config\<date>\mcp\` (names only) and `Backups\config-backups\` | re-enter secrets from 1Password |
@@ -67,7 +67,13 @@ Machine-bound items cannot be restored from a backup and must be re-enrolled on 
 (`cloud-key.dpapi`, `watchdog_device.dpapi`), Tailscale node identity, and the 1Password service account token (store it in
 Windows Credential Manager target `agentvault/OP_SERVICE_ACCOUNT_TOKEN`).
 
-## 5. Known gaps (11 Dec 2026)
+## 5. Known gaps (11 Dec 2026, updated 12 Dec 2026)
+
+- Hermes Local's encrypted nightly backups stay on the PC disk (`hermes-nightly*` is excluded from Drive uploads by rule), so a dead disk falls back to the newest older archive on Drive.
+- Some PC code is in no repo: the cloud dispatcher (`_dispatch-cloud-api.py` in the Hermes PC control folder), the local Outlook MCP server, the Paperclip PC worker and bridges under `~\.paperclip`, and the Paperclip cloud build kit. Re-create them from Drive bundles or the PC backup folders.
+- Nobody holds a read key for the Paperclip R2 backups yet and no restore from them has been tried.
+- `edge-backup.ps1` copies files that are already in git; the edge hub's own data (D1 database, hub state, OAuth store) has no backup beyond Cloudflare's built-in history, and the edge backup key is held only in this PC's Credential Manager.
+- What stops when the PC is off: the PC worker that runs Paperclip tasks for PC agents, the local mail, private clinical library and Zotero connectors behind the gateway, the Dot PC door, and every scheduled backup job in section 4. Cloud Paperclip, Crosswalk, the edge hub and the cloud agents keep running.
 
 - No elevated `.pow` power-scheme export is saved yet (needs an administrator shell).
 - The 30-minute guide still names `D:\Repos\Database`; use the repos listed in `adapter-manifest.json` instead.
