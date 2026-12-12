@@ -1,0 +1,3 @@
+{"ts":"2026-12-12T03:22:05.696Z","host":"hermes","tool":"mcp__paperclip__paperclipApiRequest","reason":"BLOCKED: Paperclip key, secret, permission, or board-approval change requires Josh's confirmation. This host/mode cannot show an approval prompt."}
+{"ts":"2026-12-12T03:22:05.949Z","host":"hermes","tool":"mcp__github__delete_branch","reason":"BLOCKED: GitHub action 'delete_branch' requires Josh's confirmation. This host/mode cannot show an approval prompt."}
+{"ts":"2026-12-12T03:24:04.078Z","host":"hermes","tool":"mcp__github__delete_file","reason":"BLOCKED: GitHub action 'delete_file' requires Josh's confirmation. This host/mode cannot show an approval prompt."}
