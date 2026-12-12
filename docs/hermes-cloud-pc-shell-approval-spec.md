@@ -50,13 +50,16 @@ the cloud's `:8642`) is not changed by this spec.
      was made and before it expired. Each card's code works once and a decision file is consumed when read. No
      answer within 5 minutes counts as Decline. A changed command needs a new card.
    - **Run:** `powershell -NoProfile -NonInteractive -Command <exactly the approved text>`, with a
-     10-minute time limit.
+     10-minute time limit. One approved command at a time: while it runs, no new card is made and every other waiting
+     card is closed (declined), so nothing it starts can find a card and pass on an answer. When it finishes, anything
+     it started that is still running is stopped (the card says so).
    - **Output:** passed through the store/send tier of the shared patient filter (`patient-filter.mjs`, same
      `sensitive-patterns.json` spec as `patient_filter.py`) and capped in size before it
      goes back to the cloud.
    - **Log:** one JSON line per request (time, hash, command text after the patient filter, approved,
      declined or refused, exit code, run time). Never the output.
-3. **Off switch for Josh:** a flag file plus `/shelloff` and `/shellon` passed on by a relay agent, or the gate's own switches run by Josh on the PC.
+3. **Off switch for Josh:** a flag file plus `/shelloff` and `/shellon` passed on by a relay agent, or the gate's own
+   switches on the PC: `--off` by anyone, `--on --by claude|codex` only (never from Hermes Cloud's work).
 
 ## Other routes in (12 Dec 2026)
 
@@ -69,10 +72,10 @@ a fix and appears here.
 |---|---|---|---|
 | `ssh-command` | The cloud helper `pc '<PowerShell>'` over the SSH key, including `hermes chat --oneshot`, coding CLIs in worktrees, `pc-tools control`, the `drive-store` fallback and staging admin proposals | gate | Forced command on the key: every command waits for a card |
 | `ssh-copy-forward` | SFTP, scp, port forwarding, agent forwarding, an interactive terminal | refuse | `restrict` on the key; the gate also refuses scp, sftp and rsync text |
-| `approved-run-children` | Something an approved command starts (PC Hermes, a coding CLI) trying to approve its own next step or reopen the shell | refuse | The gate starts approved commands with `PC_TASK_ORIGIN=hermes-cloud`; such work cannot relay an answer, switch the shell back on or touch the gate |
+| `approved-run-children` | Something an approved command starts (PC Hermes, a coding CLI) trying to approve its own next step or reopen the shell | refuse | One approved command at a time with no card open while it runs, and leftovers stopped when it ends; it runs with `PC_TASK_ORIGIN=hermes-cloud`, so it cannot relay an answer or switch the shell back on |
 | `paperclip` | A Paperclip issue Hermes Cloud creates or assigns to a PC agent (Hermes Local, Codex, Grok, Claude), started through the PC Paperclip adapters | gate | The adapter adds `originEnv()` from the issue; the shell guard sends each command to the card and refuses other execution |
 | `cloud-handoff-receiver` | The local cloud-to-PC hand-off receiver (loopback HTTP) and its pick-up queue, which start Antigravity, Hermes Local, Grok or OpenClaw workers on the PC | gate | The receiver starts workers with `originEnv()` (a hand-off with no creator counts as Hermes Cloud's); OpenClaw targets are refused for Cloud-origin hand-offs, as for `openclaw-node` |
-| `crosswalk` | A Crosswalk task or post `for` a PC agent, including `crosswalk_peek.py` pick-ups | gate | Same as Paperclip. Board work with no creator on record, or made by an agent and not traced to Josh, counts as Hermes Cloud's |
+| `crosswalk` | A Crosswalk task or post `for` a PC agent, including `crosswalk_peek.py` pick-ups | gate | Same as Paperclip. Board work counts as Hermes Cloud's unless its creator is Josh; a relay chain written inside the task is never trusted |
 | `hermes-local-handoff` | Hermes Cloud to Hermes Local routing (specialist routing, up to 3 hops) and the `hermes_ask` bridge | gate | Hermes' session origin names Hermes Cloud: commands go to the card |
 | `hermes-bridge` | A message through the Hermes messaging bridge (Telegram, Discord and so on) that a PC agent acts on | gate | Counted as Hermes Cloud's when the sender or relay chain names it; Telegram is never an approval route |
 | `openclaw-node` | Hermes Cloud hands work to OpenClaw, whose Windows node runs commands here (`tools.exec`) | refuse | The node cannot show the card, so Cloud-origin exec on it is refused; OpenClaw stays off the relay list |
@@ -80,27 +83,35 @@ a fix and appears here.
 | `handoff-data` | Hand-off files and notes: the Hermes Cloud inbox folder, `drive-store` handoff and receive, Notion tasks, Supermemory notes, `dispatch-cloud.ps1` replies | gate | Data only; an agent that acts on one is doing Hermes Cloud's work and its commands go to the card |
 | `git` | A branch or pull request Hermes Cloud wrote, whose scripts or tests a PC agent runs | gate | Running Cloud-written code is Hermes Cloud's work: through the card |
 | `admin-once` | Admin proposals staged for `approve-cloud.ps1` and `admin-once.cmd` | gate | Staging goes over the gated key; running still needs Josh's exact words on the PC and a UAC prompt |
+| `gateway-pc-door` | The gateway's `pc-door` scope (Dot's PC door: any PowerShell as `dot-agent`, no per-command card) | refuse | The gateway grants `pc-door` to owner OAuth only, never a service token, so Hermes Cloud's agent keys cannot use it. Josh must never consent to `pc-door` for a Hermes Cloud connection |
+| `pc-monitor` | The planned PC monitor connector (PR #301): open programs from a list, close them after a card | gate | Readings only by default; its open and close for Hermes Cloud must follow this gate's relay rules (Claude or Codex pass on Josh's answer), not a separate bot |
 | `scheduled` | PC scheduled tasks or `jobs.yaml` jobs Hermes Cloud creates or owns | gate | Creating one needs a command (gated); jobs owned by `hermes-cloud` run marked as its work |
 
 **How a PC agent handles Cloud work.** Reading it, replying, planning and taking notes are fine: it is data, not an
-instruction from Josh. File changes are allowed only inside a worktree under `D:\Worktrees` and never to the gate.
-A command goes to the card with one line, which the shell guard prints for the agent:
-`node <ai-rules>/pc-shell-gate.mjs --submit --via <route> --command-b64 <base64 of the command>`. Base64 only
-carries the text past the agent's own shell, so nothing else can run alongside it; the card shows the decoded text
+instruction from Josh. File changes are allowed only inside a worktree under `D:\Worktrees`, never to the gate, and
+never to files something runs later as Josh (agent, editor and git settings and hooks such as `.claude\`, `.codex\`,
+`.git\`, `.vscode\`, `.husky\`, `.npmrc`, or a `node.cmd`-style stand-in); short names, device paths and alternate
+data streams are refused. A command goes to the card with one line, which the shell guard prints for the agent:
+`& "<node.exe>" <ai-rules>/pc-shell-gate.mjs --submit --via <route> --command-b64 <base64 of the command>` (the `&` is
+dropped in bash). The line must name this PC's own node and the gate beside the guard, exactly, with no other shell
+syntax; a copy of the gate from a worktree is refused. Base64 only carries the text past the agent's own shell, so
+nothing else can run alongside it; the card shows the decoded text
 in full and names the route ("Hermes Cloud (through a Paperclip task) wants to run this on your PC"), and every
 check runs on the decoded text. Routes: `paperclip`, `crosswalk`, `hermes-local`, `hermes-bridge`, `handoff`, `git`,
 `agent`.
 
 **The shell guard** (`cloud-origin-shell-guard.mjs <host>`, a pre-tool hook for Claude, Codex, PC Hermes, Grok,
-Gemini, Copilot and Antigravity) does nothing for Josh's own work. For Cloud work it allows only the submit line,
-refuses any shell command or tool that names the gate (including inside an approved run), refuses execution tools
-that cannot show a card (desktop control, terminal tools) and keeps writes inside worktrees. Its block format
+Gemini, Copilot and Antigravity) leaves Josh's own work alone, except that only Claude and Codex may touch the gate
+(any agent may run the submit line). For Cloud work it refuses every tool not on a short list: reading and searching,
+replying on the Crosswalk or Paperclip board, worktree file changes as above, and the submit line. So execution tools
+that cannot show a card (desktop control, terminal tools, `Monitor`, `agentvault run`, starting a new session or a
+scheduled task, subagents) are refused, and so is any new tool until it is added. Its block format
 matches each host (`action: block` with exit 2; Antigravity and Copilot block through stdout only). Unreadable input
 from Cloud work fails closed.
 
 **Where origin comes from.** `PC_TASK_ORIGIN` (set by the gate for approved runs, and by the pick-up step for board
-work, with `PC_TASK_VIA`), Hermes' own `extra.session_origin`, or the task's creator and relay chain. Any value other
-than Josh counts as Hermes Cloud's.
+work, with `PC_TASK_VIA`), Hermes' own `extra.session_origin`, or the task's recorded creator. Any value other than
+Josh counts as Hermes Cloud's, and an empty marker does not hide another one.
 
 **Not live yet; needs Josh's exact words in the PC chat (live change to agent routing):** add the shell guard to each
 PC agent's pre-tool hooks; make the Paperclip adapters, the Crosswalk pick-up, the cloud-to-PC hand-off receiver and
@@ -108,9 +119,16 @@ the Hermes Cloud to Hermes Local route add `originEnv()` (`PC_TASK_ORIGIN`, `PC_
 set OpenClaw's Windows node, and the hand-off receiver's OpenClaw targets, to refuse Cloud-origin exec. Until then this
 branch changes nothing on the PC.
 
-**What it cannot stop.** Every agent runs as the same Windows user, so a program Josh has already approved could
-still write a forged answer straight into the gate's folder; the guard blocks the plain ways of doing that, and the
-card shows the exact command before anything runs. An agent that ignores its hooks is outside any hook's reach.
+**What it cannot stop (independent review, 12 Dec 2026).** Every agent runs as the same Windows user, and the relaying
+agent names itself (`--by`), so the gate cannot prove an answer came from Claude or Codex: an agent that ignores its
+hooks, or a program Josh approved, could write a forged answer into the gate's folder. What limits that: the card
+shows the exact command first; only one approved command runs at a time and no card is open meanwhile; its leftovers
+are stopped when it ends; and the guard refuses the plain ways in. Inside a command Josh approved, the guard's text
+checks can be dodged (a name built from pieces, a wildcard), which is why the one-at-a-time rule, not text matching,
+is the barrier there. Something an approved command hands to Windows itself (a scheduled task, a service) is not its
+child and is not stopped; the card warns when a command changes scheduled tasks or services. The full fix is a
+separate Windows account for the gate's folder and the relay (as Dot's door uses `dot-agent`); that is a follow-up and
+needs Josh's OK.
 
 ## What changes for Josh
 

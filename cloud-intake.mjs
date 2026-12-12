@@ -15,6 +15,7 @@
  * on record counts as Hermes Cloud's (fails closed).
  */
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const HERMES_CLOUD_RE = /\b(?:hermes[-_ .]?cloud|cloud[-_ .]?hermes|insurgent[-_ .]?hologram)\b/i;
 const OWNER_RE = /^(?:josh|owner|joshsimpson|josh simpson|dr joshua simpson)$/i;
@@ -50,7 +51,8 @@ function strings(value, depth = 0, out = []) {
 
 /** Origin marked on the process: the gate sets PC_TASK_ORIGIN for approved runs; task pick-up sets it for board work. */
 export function cloudOriginFromEnv(env = process.env) {
-  const marker = String(env.PC_TASK_ORIGIN ?? env.HERMES_TASK_ORIGIN ?? '').trim();
+  // An empty value counts as unset, so it cannot hide the second marker.
+  const marker = (String(env.PC_TASK_ORIGIN ?? '').trim() || String(env.HERMES_TASK_ORIGIN ?? '').trim());
   if (!marker) return { cloud: false };
   // Any value other than the owner counts: an unknown origin is treated as Hermes Cloud's.
   if (OWNER_RE.test(marker)) return { cloud: false };
@@ -73,11 +75,9 @@ export function originForTask(task, { board = null } = {}) {
   if (board) {
     const creators = CREATOR_KEYS.flatMap(k => strings(task[k]));
     if (!creators.length) return { cloud: true, signal: 'no creator on record' };
-    if (!creators.every(c => OWNER_RE.test(c.trim()))) {
-      // Another agent made it. It is Hermes Cloud's unless its own relay chain shows it started with Josh.
-      const chain = strings(task.relay_chain ?? task.relayChain ?? task.hops);
-      if (!chain.length || !OWNER_RE.test(chain[0].trim())) return { cloud: true, signal: 'made by an agent, not traced to Josh' };
-    }
+    // Only a creator recorded as Josh counts as his own work. A relay chain inside the task is written by whoever made
+    // the task, so it is never trusted to clear it.
+    if (!creators.every(c => OWNER_RE.test(c.trim()))) return { cloud: true, signal: 'made by an agent, not Josh' };
   }
   return { cloud: false };
 }
@@ -121,7 +121,7 @@ export function intakeDecision({ origin, route, action, target = '', worktreeRoo
     if (origin.approvedRun) return 'allow'; // Josh already approved this exact run on a card.
     return GATE_CAPABLE_AGENTS.includes(String(route ?? '').toLowerCase()) ? 'gate' : 'refuse';
   }
-  if (a === 'write') return isInside(target, worktreeRoot) && !mentionsGate(target) ? 'allow' : 'refuse';
+  if (a === 'write') return isInside(target, worktreeRoot) && !mentionsGate(target) && !runsLater(target) ? 'allow' : 'refuse';
   return 'refuse';
 }
 
@@ -131,24 +131,52 @@ function isInside(target, root) {
   return Boolean(rel) && !rel.startsWith('..') && !path.win32.isAbsolute(rel);
 }
 
+// Files that something runs later as Josh with no Cloud marker: agent and editor settings and hooks, git config and
+// hooks, and launchers that could stand in for node or the shell.
+const RUNS_LATER_RE = /(?:^|[\\/])(?:\.claude|\.codex|\.gemini|\.agents?|\.antigravity|\.cursor|\.vscode|\.idea|\.git|\.githooks|\.husky|\.hermes|\.openclaw|\.grok|\.copilot|\.github[\\/]hooks)(?:[\\/]|$)|(?:^|[\\/])(?:node|npm|npx|pwsh|powershell|cmd|git|python|py)(?:\.(?:exe|cmd|bat|com|ps1|lnk))$|(?:^|[\\/])(?:\.gitmodules|\.gitconfig|\.npmrc|\.envrc|desktop\.ini|autorun\.inf)$/i;
+export function runsLater(target) {
+  // Short (8.3) names and device paths could hide one of these folders, so refuse them outright.
+  const t = String(target ?? '');
+  // Also refused: UNC and device paths (\\server, \\?\, //), and a second colon (an alternate data stream).
+  return RUNS_LATER_RE.test(t) || /~\d/.test(t) || /^[\\/]{2}/.test(t) || t.slice(2).includes(':');
+}
+
 export function mentionsGate(text) {
   const t = String(text ?? '').toLowerCase().replace(/['"`]\s*\+\s*['"`]/g, '').replace(/[`'"]/g, '');
   return /pc-shell-gate|cloud-intake|cloud-origin-shell-guard/.test(t);
 }
 
 // The only shell command a Cloud-origin agent may run itself: send one command to the card, base64-wrapped so the
-// caller's own shell cannot run anything else alongside it.
-const SUBMIT_RE = new RegExp(String.raw`^\s*(?:&\s*)?(?:"[^"]*node(?:\.exe)?"|node(?:\.exe)?)\s+(?:"[^"]*[\\/]|[^\s"]*[\\/])?pc-shell-gate\.mjs"?\s+--submit\s+--via\s+(` + SUBMIT_ROUTES.join('|') + String.raw`)\s+--command-b64\s+[A-Za-z0-9+/]+={0,2}\s*$`);
-export function isGateSubmit(command) {
-  const s = String(command ?? '');
-  if (/[\r\n;&|<>`$()]/.test(s.replace(/^\s*&\s*/, '').replace(/"[^"]*"/g, '""'))) return false;
-  return SUBMIT_RE.test(s);
+// caller's own shell cannot run anything else alongside it. The line must use this exact node and this exact gate (no
+// copy of the gate from a worktree, no node.cmd from the current folder), and carries no shell syntax at all.
+const fwd = p => String(p).replace(/\\/g, '/');
+export function defaultSubmitPaths() {
+  return { node: fwd(process.execPath), gate: fwd(path.join(path.dirname(fileURLToPath(import.meta.url)), 'pc-shell-gate.mjs')) };
+}
+
+function quoteIfNeeded(p) {
+  if (/["$`%^!&|;<>()\r\n]/.test(p)) throw new Error('submit paths must not contain shell syntax');
+  return /\s/.test(p) ? `"${p}"` : p;
 }
 
 /** Turns a command into the one line a Cloud-origin agent should run instead. */
-export function submitLine(command, via, { node = 'node', gate = 'pc-shell-gate.mjs' } = {}) {
+export function submitLine(command, via, { node, gate } = defaultSubmitPaths()) {
   if (!SUBMIT_ROUTES.includes(via)) throw new Error(`unknown route ${via}`);
-  return `${node} ${gate} --submit --via ${via} --command-b64 ${Buffer.from(String(command), 'utf8').toString('base64')}`;
+  const n = quoteIfNeeded(fwd(node));
+  // PowerShell needs & before a quoted program path; bash and cmd treat a leading & differently, so the line starts
+  // with & only when the node path is quoted. isGateSubmit accepts both spellings.
+  return `${n.startsWith('"') ? '& ' : ''}${n} ${quoteIfNeeded(fwd(gate))} --submit --via ${via} --command-b64 ${Buffer.from(String(command), 'utf8').toString('base64')}`;
+}
+
+export function isGateSubmit(command, paths = defaultSubmitPaths()) {
+  const s = String(command ?? '').trim();
+  const m = /^--submit --via ([a-z-]+) --command-b64 ([A-Za-z0-9+/]+={0,2})$/.exec(s.replace(/^.*? (?=--submit )/s, ''));
+  if (!m || !SUBMIT_ROUTES.includes(m[1])) return false;
+  // Rebuild the exact line from the trusted paths and compare text for text (both with and without the leading &).
+  const expected = submitLine('', m[1], paths).replace(/--command-b64 $/, `--command-b64 ${m[2]}`);
+  const plain = expected.replace(/^& /, '');
+  const norm = x => x.replace(/\\/g, '/').toLowerCase();
+  return norm(s) === norm(expected) || norm(s) === norm(plain);
 }
 
 // Every route by which Hermes Cloud could get a command run on this PC, and what now covers it. The spec's table
@@ -167,5 +195,7 @@ export const ROUTES = Object.freeze([
   { id: 'handoff-data', how: 'Hand-off files and notes: hermes-cloud-inbox, drive-store handoff/receive, Notion tasks, Supermemory notes, dispatch-cloud replies', fix: 'gate', cover: 'data only; a PC agent that acts on one is doing Hermes Cloud’s work and its commands go to the card' },
   { id: 'git', how: 'A branch or pull request Hermes Cloud wrote, whose scripts or tests a PC agent runs', fix: 'gate', cover: 'running code from a Cloud-written branch is Hermes Cloud’s work: through the card' },
   { id: 'admin-once', how: 'Admin proposals staged for approve-cloud.ps1 / admin-once.cmd', fix: 'gate', cover: 'staging goes over the gated key; running still needs Josh’s exact words on the PC and a UAC prompt' },
+  { id: 'gateway-pc-door', how: "The gateway's pc-door scope (Dot's PC door, any PowerShell as dot-agent, no per-command card)", fix: 'refuse', cover: 'the gateway grants pc-door to owner OAuth only, never a service token, so Hermes Cloud’s agent keys cannot use it; Josh must never consent to pc-door for a Hermes Cloud connection' },
+  { id: 'pc-monitor', how: 'The planned PC monitor connector (PR #301): open programs from a list, close them after a card', fix: 'gate', cover: 'readings only by default; its open and close for Hermes Cloud must use this gate’s relay rules (Claude or Codex pass on Josh’s answer), not a separate bot' },
   { id: 'scheduled', how: 'PC scheduled tasks or jobs.yaml jobs that Hermes Cloud creates or owns', fix: 'gate', cover: 'creating one needs a command (gated); jobs owned by hermes-cloud run marked as its work' },
 ]);

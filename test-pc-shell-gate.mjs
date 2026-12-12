@@ -8,8 +8,9 @@ import { join } from 'node:path';
 import {
   EXIT, MAX_COMMAND_CHARS, alwaysRefusedReason, createRequest, decisionFromWords, filterOutput, handleControlCommand,
   handleRequest, hiddenReason, precheck, recordDecision, riskWarnings, runPowerShell, sharedGuardReason, takeDecision,
-  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig,
+  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig, activeRun, claimRun,
 } from './pc-shell-gate.mjs';
+import { spawnSync } from 'node:child_process';
 
 process.env.GATEWAY_RESTART_WINDOW = 'off';
 const RELAY = 'claude';
@@ -302,7 +303,75 @@ test('runs real PowerShell with -NoProfile -NonInteractive and stops at the time
   const ok = await runPowerShell('Write-Output gate-ok', { timeoutMs: 60_000 });
   assert.equal(ok.code, 0);
   assert.match(ok.output, /gate-ok/);
+  // Something it starts in the background is stopped when the command finishes.
+  const marker = `pcsg-leftover-${Date.now()}`;
+  const bg = await runPowerShell(`Start-Process -WindowStyle Hidden powershell.exe -ArgumentList '-NoProfile','-Command','Start-Sleep 120 # ${marker}'; Start-Sleep 1`, { timeoutMs: 60_000 });
+  assert.equal(bg.code, 0);
+  assert.ok(bg.leftovers >= 1, 'the background process was stopped');
+  const still = spawnSync('powershell.exe', ['-NoProfile', '-Command', `@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${marker}*' -and $_.Name -eq 'powershell.exe' -and $_.CommandLine -notlike '*Get-CimInstance*' }).Count`], { encoding: 'utf8' });
+  assert.equal(String(still.stdout).trim(), '0');
   const slow = await runPowerShell('Start-Sleep -Seconds 30', { timeoutMs: 1500 });
   assert.equal(slow.timedOut, true);
   assert.equal(slow.code, EXIT.timeout);
+});
+
+test('one approved command at a time: no new card while it runs, and other waiting cards are closed', async () => {
+  const f = fixture();
+  // A card for request B is waiting when A is approved and starts.
+  const reqB = createRequest({ command: 'Get-Date', cwd: 'C:\\' }, { env: f.env, now: Date.now() });
+  let duringRun;
+  const r = await handleRequest('Get-Date', {
+    env: f.env, estopPath: f.estopPath, guard: noGuard, pollMs: 10, notify: answer(f, 'yes'),
+    run: async () => {
+      duringRun = {
+        active: Boolean(activeRun(f.env)),
+        bPending: existsSync(join(f.env.PC_SHELL_GATE_DIR, 'pending', `${reqB.id}.json`)),
+        // Something the approved command started tries to get a new card (Cloud's next request, or --submit).
+        nested: await handleRequest('Get-Date', { env: f.env, estopPath: f.estopPath, guard: noGuard, pollMs: 10, notify: answer(f, 'yes'), run: fakeRun('nested ran') }),
+        // ...or to approve B's card.
+        relayB: recordDecision({ id: reqB.id, code: reqB.code, by: 'claude', chat: 'c', words: 'yes', saidAt: Date.now() }, { env: f.env }),
+      };
+      return { code: 0, output: 'ok', ms: 1, timedOut: false };
+    },
+  });
+  assert.equal(r.exit, 0);
+  assert.equal(duringRun.active, true);
+  assert.equal(duringRun.bPending, false, "B's card was closed when A started");
+  assert.equal(duringRun.nested.exit, EXIT.refused);
+  assert.match(duringRun.nested.stderr, /still running/);
+  assert.equal(duringRun.relayB.ok, false, "B's card can no longer be answered");
+  assert.equal(activeRun(f.env), null, 'released after the run');
+  assert.equal(claimRun({ id: 'x' }, { env: f.env }), true);
+});
+
+test('a waiting card closed by another approved command is declined, never run later', async () => {
+  const f = fixture();
+  let ran = false;
+  const r = await handleRequest('Get-Date', {
+    env: f.env, estopPath: f.estopPath, guard: noGuard, pollMs: 5,
+    notify: async req => { claimRun({ id: 'other-run' }, { env: f.env }); },
+    run: async () => { ran = true; return {}; },
+  });
+  assert.equal(r.exit, EXIT.declined);
+  assert.match(r.stderr, /another approved command started/);
+  assert.equal(ran, false);
+});
+
+test('--on from the command line needs --by claude or codex, and never while doing Hermes Cloud work', () => {
+  const f = fixture();
+  const gate = new URL('./pc-shell-gate.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+  const cli = (args, env = f.env) => spawnSync(process.execPath, [gate, ...args], { env, encoding: 'utf8' });
+  assert.equal(cli(['--off']).status, 0, 'anyone may switch it off');
+  assert.equal(cli(['--on']).status, EXIT.refused);
+  assert.equal(cli(['--on', '--by', 'hermes']).status, EXIT.refused);
+  assert.equal(cli(['--on', '--by', 'claude'], { ...f.env, PC_TASK_ORIGIN: 'hermes-cloud' }).status, EXIT.refused);
+  assert.equal(cli(['--on', '--by', 'codex']).status, EXIT.refused, 'this config lists Claude only');
+  assert.equal(cli(['--on', '--by', 'claude']).status, 0);
+});
+
+test('more hidden-command spellings are refused (review, 12 Dec 2026)', () => {
+  for (const c of ['powershell -ec AAAA', 'powershell /enc AAAA', 'powershell \u2013enc AAAA', 'powershell \u2014EncodedCommand AAAA', 'Get-Date\u00ad', 'Get\u2060-Date']) {
+    assert.ok(hiddenReason(c), `should refuse: ${JSON.stringify(c)}`);
+  }
+  for (const c of ['xcopy /e a b', 'robocopy a b /e', 'Get-ChildItem -Exclude *.log']) assert.equal(hiddenReason(c), null, c);
 });

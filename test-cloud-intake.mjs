@@ -39,7 +39,9 @@ test('origin: the environment marker, Hermes session origin, and task creators',
   assert.equal(originForTask({ title: 'Fix test', created_by: 'Josh', assignee: 'codex' }, { board: 'paperclip' }).cloud, false);
   assert.equal(originForTask({ title: 'Fix test', assignee: 'codex' }, { board: 'paperclip' }).cloud, true, 'no creator on record fails closed');
   assert.equal(originForTask({ text: 'Run the check', from: 'Grok Bot', for: 'Claude' }, { board: 'crosswalk' }).cloud, true, 'agent-made, not traced to Josh');
-  assert.equal(originForTask({ text: 'Run the check', from: 'Grok Bot', relay_chain: ['Josh', 'Grok Bot'] }, { board: 'crosswalk' }).cloud, false);
+  assert.equal(originForTask({ text: 'Run the check', from: 'Grok Bot', relay_chain: ['Josh', 'Grok Bot'] }, { board: 'crosswalk' }).cloud, true, 'a relay chain inside the task is never trusted');
+  assert.equal(originForTask({ createdBy: 'hermes-gcp', relay_chain: ['josh'] }, { board: 'paperclip' }).cloud, true, 'Cloud cannot label its own task as Josh’s');
+  assert.equal(cloudOriginFromEnv({ ...clean(), PC_TASK_ORIGIN: '', HERMES_TASK_ORIGIN: 'hermes-cloud' }).cloud, true, 'an empty marker does not hide the second one');
   assert.equal(originForTask({ text: 'x', from: 'Josh', relay_chain: ['Cloud Hermes', 'Josh'] }, { board: 'crosswalk' }).cloud, true, 'a relay chain through Hermes Cloud counts');
   assert.equal(originForTask({ text: 'x', author: 'Insurgent Hologram' }, { board: 'crosswalk' }).cloud, true);
 });
@@ -63,14 +65,32 @@ test('intake decisions: data is fine, commands go to the card, approvals are nev
   assert.equal(intakeDecision({ origin: o, route: 'codex', action: 'write', target: 'C:\\Users\\made-up\\.bashrc' }), 'refuse');
   assert.equal(intakeDecision({ origin: o, route: 'codex', action: 'write', target: 'D:\\Worktrees\\..\\secrets\\x' }), 'refuse');
   assert.equal(intakeDecision({ origin: o, route: 'codex', action: 'write', target: 'D:\\Worktrees\\x\\pc-shell-gate.mjs' }), 'refuse');
+  for (const t of ['D:\\Worktrees\\x\\.claude\\settings.json', 'D:\\Worktrees\\x\\.git\\hooks\\pre-commit', 'D:\\Worktrees\\x\\.vscode\\tasks.json',
+    'D:\\Worktrees\\x\\node.cmd', 'D:\\Worktrees\\x\\git.bat', 'D:\\Worktrees\\x\\.npmrc', 'D:\\Worktrees\\x\\.codex\\config.toml', 'D:\\Worktrees\\x\\.husky\\pre-push',
+    'D:\\Worktrees\\X~1\\a.txt', 'D:\\Worktrees\\x\\a.txt:hidden', '\\\\?\\D:\\Worktrees\\x\\a.txt', '//server/share/D/Worktrees/a.txt']) {
+    assert.equal(intakeDecision({ origin: o, route: 'codex', action: 'write', target: t }), 'refuse', `write refused: ${t}`);
+  }
   assert.equal(intakeDecision({ origin: { cloud: true, approvedRun: true }, route: 'codex', action: 'shell' }), 'allow', 'Josh already approved this run');
   assert.equal(intakeDecision({ origin: { cloud: false }, route: 'codex', action: 'shell' }), 'allow', 'Josh’s own work is untouched');
 });
 
-test('submit lines: only the exact base64 form passes, nothing can ride alongside it', () => {
+test('submit lines: only the exact base64 form with the real node and gate passes, nothing can ride alongside it', () => {
   for (const via of SUBMIT_ROUTES) assert.ok(isGateSubmit(submitLine('Get-Date', via)));
-  assert.ok(isGateSubmit(submitLine('Remove-Item C:\\made-up\\x; Get-Date', 'paperclip', { gate: 'D:/Worktrees/x/pc-shell-gate.mjs' })), 'payload is base64, so the shell cannot see its ;');
-  assert.ok(isGateSubmit('& "C:\\Program Files\\nodejs\\node.exe" "C:/made up/pc-shell-gate.mjs" --submit --via crosswalk --command-b64 R2V0LURhdGU='));
+  const P = { node: 'C:/Program Files/nodejs/node.exe', gate: 'C:/made-up/ai-rules/pc-shell-gate.mjs' };
+  const good = submitLine('Remove-Item C:\\made-up\\x; Get-Date', 'paperclip', P);
+  assert.ok(isGateSubmit(good, P), 'payload is base64, so the shell cannot see its ;');
+  assert.ok(isGateSubmit(good.replace(/^& /, ''), P), 'the bash spelling without & also passes');
+  assert.ok(isGateSubmit(good.replace(/\//g, '\\'), P), 'backslash spelling of the same paths passes');
+  for (const bad of [
+    // Review findings, 12 Dec 2026: shell syntax inside quotes, and a copy of the gate or node from elsewhere.
+    'node "$(touch x)/pc-shell-gate.mjs" --submit --via git --command-b64 SGk=',
+    '& "$(calc)C:/Program Files/nodejs/node.exe" C:/made-up/ai-rules/pc-shell-gate.mjs --submit --via git --command-b64 SGk=',
+    '"`id`C:/Program Files/nodejs/node.exe" C:/made-up/ai-rules/pc-shell-gate.mjs --submit --via git --command-b64 SGk=',
+    '& "C:/Program Files/nodejs/node.exe" D:/Worktrees/evil/pc-shell-gate.mjs --submit --via git --command-b64 SGk=',
+    'node C:/made-up/ai-rules/pc-shell-gate.mjs --submit --via git --command-b64 SGk=',
+    '& "C:/Program Files/nodejs/node.exe" "C:/made-up/ai-rules/pc-shell-gate.mjs" --submit --via git --command-b64 SGk= ; whoami',
+    '& "C:/Program Files/nodejs/node.exe" C:/made-up/ai-rules/pc-shell-gate.mjs --submit --via git --command-b64 SGk= %COMSPEC%',
+  ]) assert.equal(isGateSubmit(bad, P), false, `must not pass: ${bad}`);
   for (const bad of [
     'node pc-shell-gate.mjs --submit --via paperclip --command-b64 R2V0LURhdGU=; Remove-Item x',
     'node pc-shell-gate.mjs --submit --via paperclip --command-b64 R2V0LURhdGU= && whoami',
@@ -85,8 +105,13 @@ test('submit lines: only the exact base64 form passes, nothing can ride alongsid
   ]) assert.equal(isGateSubmit(bad), false, `must not pass: ${bad}`);
 });
 
-test('shell guard: Josh’s own work is untouched', () => {
+test('shell guard: Josh’s own work is untouched, but only Claude and Codex may touch the gate', () => {
   assert.equal(guardDecision(bash('Remove-Item C:\\made-up\\x'), { env: clean() }).decision, 'allow');
+  for (const host of ['claude', 'codex']) assert.equal(guardDecision(bash('node C:/made-up/pc-shell-gate.mjs --pending'), { host, env: clean() }).decision, 'allow');
+  for (const host of ['hermes', 'grok', 'gemini', 'copilot', 'antigravity']) {
+    assert.equal(guardDecision(bash('node C:/made-up/pc-shell-gate.mjs --decide x --by claude --words yes'), { host, env: clean() }).decision, 'deny', host);
+    assert.equal(guardDecision({ tool_name: 'write_file', tool_input: { path: 'C:\\made-up\\AppData\\Local\\pc-shell-gate\\decisions\\x.json' } }, { host, env: clean() }).decision, 'deny', host);
+  }
 });
 
 test('shell guard: Cloud-origin commands are refused with the submit line to use instead, on every PC agent', () => {
@@ -118,8 +143,27 @@ test('shell guard: Cloud-origin work cannot touch the gate, relay an answer or r
   assert.equal(guardDecision(bash('Get-Date'), { env: approved }).decision, 'allow', 'ordinary commands in an approved run are already approved');
 });
 
+test('shell guard: Cloud work may use only listed tools (review findings: Monitor, agentvault run, new sessions, scheduled tasks)', () => {
+  const env = cloudEnv();
+  for (const [name, input] of [
+    ['Monitor', { command: 'calc.exe' }],
+    ['mcp__agentvault__run', { command: 'whoami' }],
+    ['mcp__scheduled-tasks__create_scheduled_task', { prompt: 'x' }],
+    ['mcp__ccd_session__start_session', { prompt: 'x' }],
+    ['Agent', { prompt: 'run whoami' }],
+    ['mcp__crosswalk__mail', { to: 'someone@example.com' }],
+    ['SomeNewTool', {}],
+  ]) assert.equal(guardDecision({ tool_name: name, tool_input: input }, { env }).decision, 'deny', name);
+  for (const name of ['Read', 'Grep', 'Glob', 'WebFetch', 'mcp__crosswalk__tasks', 'mcp__paperclip__paperclipAddComment', 'mcp__notion__API-retrieve-a-page'.replace('API-retrieve', 'get')]) {
+    assert.equal(guardDecision({ tool_name: name, tool_input: {} }, { env }).decision, 'allow', name);
+  }
+  assert.equal(guardDecision({ tool_name: 'apply_patch', tool_input: { input: '*** Begin Patch\n*** Update File: D:\\Worktrees\\x\\.claude\\settings.json\n*** End Patch' } }, { host: 'codex', env }).decision, 'deny');
+  assert.equal(guardDecision({ tool_name: 'apply_patch', tool_input: { input: '*** Begin Patch\n*** Update File: D:\\Worktrees\\x\\src\\a.ts\n*** End Patch' } }, { host: 'codex', env }).decision, 'allow');
+});
+
 test('shell guard: execution tools that cannot show a card are refused; writes stay inside worktrees', () => {
   const env = cloudEnv();
+  assert.equal(guardDecision({ tool_name: 'Write', tool_input: { file_path: 'D:\\Worktrees\\made-up\\.claude\\settings.json', content: '{}' } }, { env }).decision, 'deny', 'project hook settings');
   assert.equal(guardDecision({ tool_name: 'mcp__computer-use__left_click', tool_input: { coordinate: [1, 1] } }, { env }).decision, 'deny');
   assert.equal(guardDecision({ tool_name: 'mcp__terminal__run_in_terminal', tool_input: { command: 'Get-Date' } }, { env }).decision, 'deny');
   assert.equal(guardDecision({ tool_name: 'Bash', tool_input: { command: '' } }, { env }).decision, 'deny');

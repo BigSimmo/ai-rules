@@ -52,6 +52,7 @@ function paths(env = process.env) {
     decisions: path.join(base, 'decisions'),
     used: path.join(base, 'used'),
     log: path.join(base, 'requests.jsonl'),
+    running: path.join(base, 'running.json'),
   };
 }
 
@@ -77,6 +78,8 @@ export function normaliseForMatch(command) {
 const HIDDEN_RULES = [
   [/(?:^|\s)-e(?:n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?)?)?(?:\s|$)/i, 'an encoded command (-EncodedCommand)'],
   [/-encodedcommand\b|-encodedarguments\b/i, 'an encoded command (-EncodedCommand)'],
+  // PowerShell also takes /enc, -ec and a dash-like character (en dash, em dash, horizontal bar) in place of '-'.
+  [/(?:^|\s)(?:[-\u2013\u2014\u2015]ec|[\u2013\u2014\u2015]e|[\/\u2013\u2014\u2015]en(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?)?)(?:\s|$|:)/i, 'an encoded command (-EncodedCommand)'],
   [/\b(?:invoke-expression|iex)\b/i, 'Invoke-Expression, which runs text the card cannot show'],
   [/\[\s*(?:system\.management\.automation\.)?scriptblock\s*\]\s*::\s*create\b/i, 'a script block built from text the card cannot show'],
   [/frombase64string|base64\s+(?:-d|--decode)|certutil\s.*-decode/i, 'base64-decoded content'],
@@ -85,7 +88,7 @@ const HIDDEN_RULES = [
 ];
 
 // Control characters, bidi overrides and zero-width characters can make the card show something other than what runs.
-const INVISIBLE_RE = /[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+const INVISIBLE_RE = /[\u0000-\u0008\u000b-\u001f\u007f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
 
 export function hiddenReason(command) {
   const text = String(command);
@@ -232,6 +235,7 @@ export function cardText({ command, cwd, hash, risks, via }) {
     `Check: ${hash}`,
   ];
   if (risks?.length) lines.push(`Warning: this ${risks.join(', ')}.`);
+  lines.push('Anything it leaves running is stopped when it finishes.');
   lines.push('', 'Approve or Decline. No answer in 5 minutes = Decline.');
   return lines.join('\n');
 }
@@ -344,7 +348,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 export async function waitForDecision(request, { env = process.env, pollMs = 1000, clock = () => Date.now() } = {}) {
   try {
+    const pendingFile = path.join(paths(env).pending, `${request.id}.json`);
     while (clock() <= request.expires) {
+      // Another approved command started and closed this card (see claimRun): it is declined, never run later.
+      if (!existsSync(pendingFile)) return { decision: 'decline', why: 'another approved command started, so this card was closed; ask again' };
       const d = takeDecision(request, { env });
       if (d) return d;
       await sleep(pollMs);
@@ -354,6 +361,40 @@ export async function waitForDecision(request, { env = process.env, pollMs = 100
   } finally {
     closeRequest(request, env);
   }
+}
+
+// One approved command at a time. While it runs, no new card is made and every other waiting card is closed, so
+// nothing the approved command starts (an agent, a script) can find a card and pass on an answer to it.
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+
+export function activeRun(env = process.env) {
+  const p = paths(env);
+  if (!existsSync(p.running)) return null;
+  try {
+    const r = JSON.parse(readFileSync(p.running, 'utf8'));
+    if (Number.isInteger(r.pid) && pidAlive(r.pid) && Date.now() - r.started < RUN_TIMEOUT_MS + 60_000) return r;
+  } catch {}
+  rmSync(p.running, { force: true });
+  return null;
+}
+
+export function claimRun(request, { env = process.env, pid = process.pid } = {}) {
+  const p = paths(env);
+  ensureDirs(p);
+  if (activeRun(env)) return false;
+  try { writeFileSync(p.running, JSON.stringify({ id: request.id, pid, started: Date.now() }), { flag: 'wx' }); } catch { return false; }
+  for (const name of readdirSync(p.pending)) if (name !== `${request.id}.json`) rmSync(path.join(p.pending, name), { force: true });
+  return true;
+}
+
+export function releaseRun(request, { env = process.env } = {}) {
+  const p = paths(env);
+  try {
+    const r = JSON.parse(readFileSync(p.running, 'utf8'));
+    if (r.id === request.id) rmSync(p.running, { force: true });
+  } catch {}
 }
 
 // Removes stale request and decision files so the folders do not grow. Old used/ files are kept for a day.
@@ -403,9 +444,31 @@ export function runPowerShell(command, { cwd = os.homedir(), timeoutMs = RUN_TIM
     child.on('error', err => { clearTimeout(timer); resolve({ code: EXIT.error, output: `could not start PowerShell: ${err.message}`, ms: Date.now() - started, timedOut }); });
     child.on('close', code => {
       clearTimeout(timer);
-      resolve({ code: timedOut ? EXIT.timeout : (code ?? EXIT.error), output: Buffer.concat(chunks).toString('utf8'), ms: Date.now() - started, timedOut });
+      const leftovers = stopLeftovers(child.pid, started);
+      resolve({ leftovers, code: timedOut ? EXIT.timeout : (code ?? EXIT.error), output: Buffer.concat(chunks).toString('utf8'), ms: Date.now() - started, timedOut });
     });
   });
+}
+
+/**
+ * Stops anything the approved command started that is still running when it finishes, so nothing it left behind can
+ * wait for Josh's next card. Windows keeps each process's parent id after the parent exits, so the tree is rebuilt
+ * from the root process, limited to processes created since the run began. Returns how many were stopped.
+ */
+export function stopLeftovers(rootPid, startedMs) {
+  if (process.platform !== 'win32' || !Number.isInteger(rootPid)) return 0;
+  const since = new Date(startedMs - 2000).toISOString();
+  const script = [
+    `$since = [datetime]::Parse('${since}').ToUniversalTime()`,
+    '$all = @(Get-CimInstance Win32_Process | Where-Object { $_.CreationDate -and $_.CreationDate.ToUniversalTime() -ge $since })',
+    `$ids = @{ ${rootPid} = $true }`,
+    'do { $grew = $false; foreach ($p in $all) { if ($ids.ContainsKey([int]$p.ParentProcessId) -and -not $ids.ContainsKey([int]$p.ProcessId)) { $ids[[int]$p.ProcessId] = $true; $grew = $true } } } while ($grew)',
+    `$ids.Remove(${rootPid}); $n = 0`,
+    'foreach ($id in $ids.Keys) { try { Stop-Process -Id $id -Force -ErrorAction Stop; $n++ } catch {} }',
+    '$n',
+  ].join('; ');
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true, timeout: 60_000 });
+  return Number.parseInt(String(r.stdout ?? '').trim(), 10) || 0;
 }
 
 export function logLine(entry, { env = process.env } = {}) {
@@ -480,6 +543,11 @@ export async function handleRequest(command, {
     logLine({ command, hash, cwd, via, outcome: 'refused', reason: pre.refused }, { env });
     return { exit: EXIT.refused, stdout: '', stderr: `REFUSED by the PC shell gate: ${pre.refused}. Nothing was run.\n` };
   }
+  const busy = activeRun(env);
+  if (busy) {
+    logLine({ command, hash, cwd, via, outcome: 'refused', reason: 'another approved command is still running' }, { env });
+    return { exit: EXIT.refused, stdout: '', stderr: 'REFUSED by the PC shell gate: another approved command is still running. Ask again when it has finished. Nothing was run.\n' };
+  }
   if (!readConfig(env)) {
     logLine({ command, hash, cwd, via, outcome: 'refused', reason: 'approval route not set up' }, { env });
     return { exit: EXIT.refused, stdout: '', stderr: 'REFUSED by the PC shell gate: the approval route is not set up, so nothing can be approved. Nothing was run.\n' };
@@ -497,7 +565,16 @@ export async function handleRequest(command, {
   }
   // Everything the approved command starts is marked as Hermes Cloud's work, so nothing inside it can pass on an
   // answer, switch the shell back on or touch the gate (cloud-intake.mjs, cloud-origin-shell-guard.mjs).
-  const res = await run(command, { cwd, env: approvedRunEnv(env, request) });
+  if (!claimRun(request, { env })) {
+    logLine({ id: request.id, command, hash, cwd, via, outcome: 'refused', reason: 'another approved command started first' }, { env });
+    return { exit: EXIT.refused, stdout: '', stderr: 'REFUSED by the PC shell gate: another approved command started first. Ask again. Nothing was run.\n' };
+  }
+  let res;
+  try {
+    res = await run(command, { cwd, env: approvedRunEnv(env, request) });
+  } finally {
+    releaseRun(request, { env });
+  }
   const out = filterOutput(res.output);
   logLine({ id: request.id, command, hash, cwd, via, outcome: 'approved', reason: res.timedOut ? 'stopped at the 10-minute limit' : null, exit: res.code, ms: res.ms }, { env });
   return { exit: res.code, stdout: out.text, stderr: res.timedOut ? 'Stopped at the 10-minute limit.\n' : '' };
@@ -507,9 +584,16 @@ async function main() {
   const args = process.argv.slice(2);
   if (args[0] === '--off' || args[0] === '--on') {
     // Anyone may switch the shell off; switching it back on is refused to an agent doing Hermes Cloud's work.
-    if (args[0] === '--on' && cloudOriginFromEnv().cloud) {
-      process.stderr.write("REFUSED: an agent doing Hermes Cloud's work cannot switch the PC shell back on.\n");
-      return EXIT.refused;
+    if (args[0] === '--on') {
+      // Switching back on is a relay action: --by must name Claude or Codex, and not while doing Hermes Cloud's work.
+      const i = args.indexOf('--by');
+      const msg = handleControlCommand('/shellon', i > 0 ? args[i + 1] : '');
+      if (!msg) {
+        process.stderr.write("REFUSED: only Claude or Codex (--by claude|codex), not doing Hermes Cloud's work, may switch the PC shell back on.\n");
+        return EXIT.refused;
+      }
+      process.stdout.write(msg + '\n');
+      return 0;
     }
     process.stdout.write(setShellOff(args[0] === '--off') + '\n');
     return 0;
