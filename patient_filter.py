@@ -29,7 +29,7 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
     'schema_version': '2.0.0',
     's1a_umrn_slot': {
         's1a_calibrated': True,
-        'umrn_regex': r'\b(?:UMRN\s*(?:no\.?|number|#)?\s*[:#-]?\s*)?[A-Z]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b)',
+        'umrn_regex': r'\b(?:UMRN\s*(?:no\.?|number|#)?\s*[:#-]?\s*)?(?:[G-Z]\d{7}\b|[A-F]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b))',
         'umrn_flags': 'i',
         'labelled_umrn_regex': r'\b(?:UMRN|MRN|URN)\s*(?:no\.?|number|#)?\s*[:#-]?\s*[A-Z]?\d{6,8}\b',
         'labelled_umrn_flags': 'i',
@@ -155,7 +155,7 @@ _EMBEDDED_FALLBACK_SPEC: dict[str, Any] = {
                 ),
                 'a_flags': '',
                 'b_regex': (
-                    r'\b(?:UMRN|MRN|URN)?\s*(?:no\.?|number|#)?\s*[:#-]?\s*[A-Z]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b)'
+                    r'\b(?:UMRN|MRN|URN)?\s*(?:no\.?|number|#)?\s*[:#-]?\s*(?:[G-Z]\d{7}\b|[A-F]\d{7}\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b))'
                     r'|\b(?:UMRN|MRN|URN)\s*(?:no\.?|number|#)?\s*[:#-]?\s*[A-Z]?\d{6,8}\b'
                 ),
                 'b_flags': 'i',
@@ -458,12 +458,27 @@ def _is_paperclip_stopword(word: str) -> bool:
 # joins and zero-width characters hide a name from the word patterns. Each view keeps a map back to the original
 # offsets, so spans (and any redaction built on them) always point at the original text. Mirrors paperclipViews().
 _PAPERCLIP_ZERO_WIDTH_RE = re.compile('[​-‏‪-‮⁠﻿]')
+# A complete canonical UUID (8-4-4-4-12 hex), e.g. a Paperclip task id. Its hyphens are kept as they are in the
+# letter-hyphen view, so the UUID keeps its shape and the UMRN pattern's UUID exemption still sees it. Only the
+# hyphens of the exact token are kept; anything else (a truncated or longer id) is rewritten as before.
+# Mirrors PAPERCLIP_UUID_TOKEN_RE (re.ASCII so \b matches the JS word boundary).
+_PAPERCLIP_UUID_TOKEN_RE = re.compile(
+    r'\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b', re.ASCII
+)
+
+
+def _uuid_hyphen_indexes(text: str) -> set[int]:
+    keep: set[int] = set()
+    for m in _PAPERCLIP_UUID_TOKEN_RE.finditer(text):
+        keep.update(m.start() + offset for offset in (8, 13, 18, 23))
+    return keep
 
 
 def _paperclip_views(text: str) -> list[tuple[str, list[int] | None]]:
     views: list[tuple[str, list[int] | None]] = [(text, None)]
     chars: list[str] = []
     index_map: list[int] = []
+    uuid_hyphens = _uuid_hyphen_indexes(text)
     changed = False
     for i, ch in enumerate(text):
         if _PAPERCLIP_ZERO_WIDTH_RE.match(ch):
@@ -471,7 +486,11 @@ def _paperclip_views(text: str) -> list[tuple[str, list[int] | None]]:
             continue
         prev_ch = text[i - 1] if i > 0 else ''
         next_ch = text[i + 1] if i + 1 < len(text) else ''
-        if ch == '_' or (ch == '-' and prev_ch.isascii() and prev_ch.isalpha() and next_ch.isascii() and next_ch.isalpha()):
+        if ch == '_' or (
+            ch == '-'
+            and i not in uuid_hyphens
+            and prev_ch.isascii() and prev_ch.isalpha() and next_ch.isascii() and next_ch.isalpha()
+        ):
             chars.append(' ')
             changed = True
         else:
