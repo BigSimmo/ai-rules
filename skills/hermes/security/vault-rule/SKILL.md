@@ -35,11 +35,11 @@ Agents may fill and submit username-and-password sign-in forms with login items 
 
 ## How sign-ins, MFA, and payments work
 - **Sign-ins (agents may):** Fill the username and password from a vault login and submit the ordinary sign-in form (`agentvault` `run` into a fill script, Hermes `browser_vault_fill`, or the vault helper; `Personal` only via `agentvault` desktop mode on the PC). Use the login only on the site it belongs to. Sensitive origins (`sensitive_origins`: WA Health, banks, government, webmail, `1password.com`) stay blocked in agent browsers whatever the vault.
-- **Josh's alone, hand over (Rung 4 takeover):** passkeys / WebAuthn, one-time and 2FA codes (TOTP, SMS, email, including a TOTP stored on any vault item: do not read or enter it), single sign-on and "Sign in with Google/Microsoft/Apple" prompts, OAuth or consent grant screens and "Allow access" steps after a sign-in, CAPTCHAs, logins for sensitive sites, and payment steps. Stop at the screen and hand over:
+- **Josh's alone, hand over (Rung 4 takeover):** passkeys / WebAuthn, one-time and 2FA codes (TOTP, SMS, email, including a TOTP stored on any vault item: do not read or enter it), single sign-on and "Sign in with Google/Microsoft/Apple" prompts, OAuth or consent grant screens and "Allow access" steps after a sign-in, CAPTCHAs (except those Browser Use Cloud's built-in solver gets past, Josh's choice 12 Dec 2026), logins for sensitive sites, and payment steps. Stop at the screen and hand over:
   - **Desktop:** `hermes-agent\venv\Scripts\python.exe "%LOCALAPPDATA%\hermes\pc-control\agent-browser-live.py" start --headed-local` (CDP paused HTTP 423).
   - **Phone (Tailscale Serve HTTPS `:443/takeover/`, backed locally by `127.0.0.1:8448`):** Launch with `hermes-agent\venv\Scripts\python.exe "%LOCALAPPDATA%\hermes\pc-control\agent-browser-live.py" start`; Josh uses the masked `<input type="password" autocomplete="current-password">` + `Send Secret` control (`Input.insertText` over HTTPS, zero plaintext logging) with his phone's native iOS/Android 1Password keyboard autofill.
 - **Passkeys / WebAuthn:** Platform passkeys (Face ID / Windows Hello) do not cross a remote browser stream; use cross-device QR hybrid passkeys, TOTP/email fallback, or desktop `--headed-local`, all Josh's step.
-- **Codes (TOTP / SMS) & CAPTCHAs:** Josh's step only. Tell him which site needs it or trigger Rung 4 takeover.
+- **Codes (TOTP / SMS) & CAPTCHAs:** Josh's step only (Browser Use Cloud's built-in CAPTCHA solver is the one exception). Tell him which site needs it or trigger Rung 4 takeover.
 - **Payment cards and checkout:** Never filled by agents, from any vault. Stop and hand the payment step to Josh.
 
 ## Never

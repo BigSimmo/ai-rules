@@ -19,7 +19,7 @@ Cloudflare tunnel --> 127.0.0.1:8750 server.py, running as Windows user dot-agen
 | `pc_door_pc_status` | Computer name, account, disk, CPU, memory, uptime |
 | `pc_door_run_command` | Any PowerShell command as `dot-agent` (1 to 600 seconds) |
 | `pc_door_list_dir`, `pc_door_read_file`, `pc_door_write_file` | Files that `dot-agent` may open (5 MB limit) |
-| `mail_*` (gateway `josh-private` scope, not this door) | All six Outlook mailboxes: read, search, draft. WA Health draft-only; UMRN+name masked |
+| `mail_*` (gateway `josh-private` scope, not this door) | All five Outlook mailboxes: read, search, draft. WA Health draft-only; UMRN+name masked |
 
 No per-command approval. Every call passes the shared vital fence (`hardstops.py`: no push to
 main, no force-push, no protected deletes, no secret printing, ESTOP) and every result passes the

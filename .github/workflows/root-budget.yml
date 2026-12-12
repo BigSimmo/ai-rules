@@ -33,6 +33,8 @@ jobs:
           python -B test-notion-session.py
           python -B test-rules-approval.py
           python -B test-audit-permissions.py
+      - name: Guard parity check tests
+        run: python -B scripts/test_check_guard_parity.py
       - name: Archive receipt diagnostics
         run: python test-inspect-archive-receipt.py
       - name: Archive shortcut boundaries
@@ -90,6 +92,8 @@ jobs:
           python -B test-cloud-dispatch-labels.py
           python -B test-sync-cloud-fast.py
           node --test test-cloud-dispatch-labels.mjs
+      - name: PC Hermes ledger sweep WA Health scope (12 Dec 2026)
+        run: node --test test-paperclip-ledger-sweep-scope.mjs
       - name: agentvault connector (mock op) and hook fixtures
         run: |
           node --test agentvault/test-agentvault-mcp.mjs
@@ -107,6 +111,8 @@ jobs:
           python -B test-autonomy-loosening.py
           python -B test-prod-switch-plugin.py
           node test-mail-guard.mjs
+          node test-admin-broker.mjs
+          python -B test-admin-approve-plugin.py
       - name: Supermemory provenance and MCP hook boundaries
         run: |
           python -B test-supermemory-provenance.py
@@ -133,12 +139,16 @@ jobs:
         run: node test-overhaul-guards.mjs
       - name: Shared guard adapter fixtures
         run: node --test test-shared-guard-adapter.mjs
+      - name: Supermemory plugin patient filter tests
+        run: node --test scripts/test-supermemory-patient-filter.mjs
       - name: Autonomy loosening fixtures (Windows, 12 Dec 2026)
         shell: bash
         run: |
           set -euo pipefail
           node test-autonomy-loosening.mjs
           python -B test-autonomy-loosening.py
+          node test-admin-broker.mjs
+          python -B test-admin-approve-plugin.py
       - name: Spend hold, subagent cap and sibling-module fixtures
         run: node --test test-spend-hold.mjs
       - name: agentvault hook fixtures (Windows paths)

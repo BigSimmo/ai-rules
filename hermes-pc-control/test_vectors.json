@@ -1,0 +1,112 @@
+{
+  "approve": {
+    "payload": {
+      "action": "approve-change",
+      "audience": "hermes-cloud:/opt/data",
+      "bundle_sha256": "044ad21b7d78b6973d4517e9a9d57148e8ec21483da47f5af6dedaf66423eeb4",
+      "expires_at": 1797049800.0,
+      "files": [
+        {
+          "path": "config.yaml",
+          "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        },
+        {
+          "path": "scripts/new_helper.py",
+          "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "path": "scripts/preflight_rollback.py",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "generation": 4,
+      "intent": [
+        {
+          "after": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "before": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "path": "scripts/preflight_rollback.py"
+        },
+        {
+          "after": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "before": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "path": "config.yaml"
+        },
+        {
+          "after": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "before": null,
+          "path": "scripts/new_helper.py"
+        }
+      ],
+      "intent_sha256": "0de43f887e91e0f3dd66ddbc317c8f026ec66a802325f541969af0b3b2f18860",
+      "issued_at": 1797042600.0,
+      "nonce": "0123456789abcdef0123456789abcdef",
+      "operator_words": "Yes, install the no-Telegram bundle",
+      "plan_id": "PLAN-HERMES-NO-TELEGRAM-R1",
+      "relayed_by": "claude-code",
+      "request_id": "req_1",
+      "run_id": "run_123",
+      "said_at": "2026-12-12T10:25:00+08:00",
+      "said_in": "Claude app (AI System project)",
+      "source_message": "cmsg_013jGhBw2NdNqoc71PKFCxPPexample",
+      "v": 2
+    },
+    "sig": "Jv2zpB6J4+oXe7R0Rw9XvtFhqo81XeNV/hwc2hiAg09t+onKp7w+THVRieLnyM82PSqV35utueL1jVFY06kMCA=="
+  },
+  "approve_signing_bytes_sha256": "82189ab7c2e811c33ce8d31879f6e39d35cb9829b6d1b119c68b11047c4bfbd4",
+  "confirm": {
+    "payload": {
+      "action": "confirm-change",
+      "applied_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "audience": "hermes-cloud:/opt/data",
+      "challenge": "chal_7f3a",
+      "expires_at": 1797049800.0,
+      "issued_at": 1797042600.0,
+      "nonce": "fedcba9876543210fedcba9876543210",
+      "operator_words": "Yes, install the no-Telegram bundle",
+      "plan_id": "PLAN-HERMES-NO-TELEGRAM-R1",
+      "relayed_by": "claude-code",
+      "said_at": "2026-12-12T10:29:30+08:00",
+      "said_in": "Claude app (AI System project)",
+      "source_message": "cmsg_013jGhBw2NdNqoc71PKFCxPPexample",
+      "transaction_id": "txn_1",
+      "v": 2
+    },
+    "sig": "8izE79An2i8XKzqsGv3F1IS+FxrIxyRc14uV0W4WFxdIv9ncxptrI3cFqC7NTcR2F03L5+y1icoLXyx+fpeuAA=="
+  },
+  "note": "Test-only key (seed bytes 0..31). Never trust this public key outside tests.",
+  "pending": {
+    "created_at": 1797042000.0,
+    "expires_at": 1797053400.0,
+    "generation": 4,
+    "intent": [
+      {
+        "after": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "before": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "path": "scripts/preflight_rollback.py"
+      },
+      {
+        "after": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "before": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "path": "config.yaml"
+      },
+      {
+        "after": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "before": null,
+        "path": "scripts/new_helper.py"
+      }
+    ],
+    "plan_id": "PLAN-HERMES-NO-TELEGRAM-R1",
+    "request_id": "req_1",
+    "run_id": "run_123"
+  },
+  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAA6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=\n-----END PUBLIC KEY-----\n",
+  "signing_domain": "hermes-pc-approval-v2\\x00",
+  "transaction": {
+    "applied_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "challenge": "chal_7f3a",
+    "challenge_issued_at": 1797042540.0,
+    "plan_id": "PLAN-HERMES-NO-TELEGRAM-R1",
+    "transaction_id": "txn_1"
+  },
+  "verify_at": 1797042660.0
+}

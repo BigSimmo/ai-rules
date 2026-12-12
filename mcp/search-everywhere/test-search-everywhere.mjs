@@ -1,0 +1,276 @@
+// Tests for search_everywhere (mcp/SEARCH-EVERYWHERE.md, "Tests before switch-on"). Made-up data only.
+// Run: node --test mcp/search-everywhere/test-search-everywhere.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { EXCLUSIONS, runSearch, redactSecrets, isExcludedPath, extractRecords } from './core.mjs';
+import { makeHandler, SUPPORTED_PROTOCOL_VERSIONS } from './mcp-handler.mjs';
+import { classifyStore, findDohOneDrive, findFileNames, makeLocalAdapters, SUPERMEMORY_SPACES, DEFAULT_PATHS } from './local-adapters.mjs';
+
+// Made-up identifiers in the pattern shape the store/send filter catches (UMRN next to a likely name).
+const FAKE_PATIENT = 'Review for Jane Testpatient UMRN A1234567 tomorrow';
+const noEstop = () => false;
+
+function capture() { const lines = []; return { lines, audit: l => lines.push(l) }; }
+
+test('1. a made-up UMRN and name is dropped from cloud results and counted', async () => {
+  const { lines, audit } = capture();
+  const out = await runSearch({ query: 'review' }, {
+    door: 'cloud', estop: noEstop, audit,
+    adapters: { notes: async () => [{ title: 'Ward note', snippet: FAKE_PATIENT }, { title: 'Review checklist', snippet: 'Generic review steps' }] },
+  });
+  assert.equal(out.dropped.patient, 1);
+  assert.equal(out.results.length, 1);
+  assert.equal(out.results[0].title, 'Review checklist');
+  assert.ok(!JSON.stringify(out).includes('A1234567'));
+  assert.ok(!JSON.stringify(lines).includes('review'), 'audit line holds no query text');
+  assert.ok(!JSON.stringify(lines).includes('Review checklist'), 'audit line holds no results');
+});
+
+test('1b. on the local door the same record is masked, not returned raw', async () => {
+  const out = await runSearch({ query: 'review' }, { door: 'local', estop: noEstop, adapters: { notes: async () => [{ title: 'Ward note', snippet: FAKE_PATIENT }] } });
+  assert.equal(out.results.length, 1);
+  assert.ok(!out.results[0].snippet.includes('A1234567'));
+  // Josh's rule: patient numbers next to names stay masked. The shared filter masks the identifier in place.
+  assert.ok(out.results[0].snippet.includes('[patient details removed]'));
+});
+
+test('1c. a name in the title and an identifier in the snippet are judged together (made-up data)', async () => {
+  const items = [{ title: 'Patient: Jane Testperson', snippet: 'A1234567' }];
+  const local = await runSearch({ query: 'patient' }, { door: 'local', estop: noEstop, adapters: { notes: async () => items } });
+  assert.equal(local.results.length, 1);
+  assert.ok(!/Testperson|A1234567/.test(`${local.results[0].title} ${local.results[0].snippet}`));
+  const cloud = await runSearch({ query: 'patient' }, { door: 'cloud', estop: noEstop, adapters: { notes: async () => items } });
+  assert.equal(cloud.results.length, 0);
+  assert.equal(cloud.dropped.patient, 1);
+});
+
+test('1d. patient details in a link or path, encoded or not, never come back (made-up data)', async () => {
+  const items = [
+    { title: 'Clinic letter', snippet: 'synthetic', link: 'https://files.example/notes/Jane%20Testperson%20UMRN%20A1234567' },
+    { title: 'Scan', snippet: 'synthetic', path: 'C:\\Users\\x\\OneDrive\\Jane Testperson UMRN A1234567.pdf' },
+    { title: 'Roster', snippet: 'synthetic', path: 'C:\\Users\\x\\OneDrive\\Rosters\\week.pdf' },
+  ];
+  const cloud = await runSearch({ query: 'x' }, { door: 'cloud', estop: noEstop, adapters: { notes: async () => items } });
+  assert.equal(cloud.dropped.patient, 2);
+  assert.deepEqual(cloud.results.map(r => r.title), ['Roster']);
+  const local = await runSearch({ query: 'x' }, { door: 'local', estop: noEstop, adapters: { notes: async () => items } });
+  assert.equal(local.results.length, 3);
+  assert.ok(!/Testperson|A1234567/i.test(JSON.stringify(local.results)));
+  const roster = local.results.find(r => r.title === 'Roster');
+  assert.equal(roster.path, 'C:\\Users\\x\\OneDrive\\Rosters\\week.pdf', 'a path is kept as the locator when there is no link');
+});
+
+test('2. a cloud query never asks DoH OneDrive or Supermemory, and drops WA Health mail carrying patient details', async () => {
+  let called = [];
+  const spy = (name, items) => async () => { called.push(name); return items ?? [{ title: `${name} hit`, snippet: 'synthetic' }]; };
+  const adapters = {
+    onedrive_doh: spy('onedrive_doh'),
+    supermemory: spy('supermemory'),
+    mail_personal: spy('mail_personal'),
+    // Synthetic: one clean WA Health result and one with a made-up UMRN beside a made-up name.
+    mail_wa_health: spy('mail_wa_health', [
+      { title: 'Roster change for Friday', snippet: 'synthetic roster note' },
+      { title: 'Review', snippet: 'Jane Testperson UMRN 9999999 seen today' },
+    ]),
+  };
+  const out = await runSearch({ query: 'roster' }, { door: 'cloud', estop: noEstop, adapters });
+  assert.deepEqual(called.sort(), ['mail_personal', 'mail_wa_health']);
+  for (const n of EXCLUSIONS.cloud_excluded_sources) assert.equal(out.sources[n].status, 'excluded');
+  assert.ok(!out.results.some(r => /UMRN|Testperson/.test(`${r.title} ${r.snippet}`)));
+  assert.ok(out.dropped.patient >= 1);
+  // Asking for an excluded source by name changes nothing.
+  called = [];
+  const named = await runSearch({ query: 'roster', sources: ['onedrive_doh', 'supermemory'] }, { door: 'cloud', estop: noEstop, adapters });
+  assert.deepEqual(called, []);
+  assert.equal(named.results.length, 0);
+});
+
+test('3. results under excluded Drive or OneDrive folders are never returned (either door)', async () => {
+  const items = [
+    { title: 'a.pdf', path: 'G:\\My Drive\\Health WA\\Patient documents\\a.pdf' },
+    { title: 'b.txt', link: 'https://drive.example/Clinical-OCR-batch7/b.txt' },
+    { title: 'c.md', path: 'G:/My Drive/Health WA/Patient%20documents/c.md' },
+    { title: 'ok.md', path: 'G:\\My Drive\\AI-Agent-Storage\\ok.md' },
+  ];
+  for (const door of ['cloud', 'local']) {
+    const out = await runSearch({ query: 'md' }, { door, estop: noEstop, adapters: { drive: async () => items } });
+    assert.equal(out.dropped.excluded_path, 3, door);
+    assert.deepEqual(out.results.map(r => r.title), ['ok.md']);
+  }
+  assert.ok(isExcludedPath('x\\clinical-ocr-2026\\y'));
+  // URL-encoded forms of the same paths are caught too.
+  assert.ok(isExcludedPath('https://x.example/Health%20WA%5CPatient%20documents/a.pdf'));
+  assert.ok(isExcludedPath('https://x.example/Health+WA%2FPatient+documents/a.pdf'));
+  assert.ok(isExcludedPath('https://x.example/Health%2520WA%252FPatient%2520documents/a.pdf'), 'double-encoded');
+  assert.ok(isExcludedPath('https://x.example/Clinical%2DOCR%2D7/a.pdf'));
+  assert.ok(isExcludedPath('bad %E0%A4%A health wa/patient documents'), 'malformed escapes still checked');
+  assert.ok(isExcludedPath('https://x.example/%ZZbad/Clinical%2DOCR%2D7/a.pdf'), 'a malformed escape elsewhere does not stop %2D decoding');
+  assert.ok(!isExcludedPath('https://x.example/Health%20WA%20rosters/a.pdf'));
+});
+
+test('4. with one source timing out the others still return', async () => {
+  const out = await runSearch({ query: 'plan' }, {
+    door: 'local', estop: noEstop, timeoutMs: 100,
+    adapters: { zotero: () => new Promise(() => {}), notion: async () => [{ title: 'Plan page' }], drive: async () => { throw new Error('boom'); } },
+  });
+  assert.equal(out.sources.zotero.status, 'timeout');
+  assert.equal(out.sources.drive.status, 'error');
+  assert.equal(out.sources.notion.status, 'ok');
+  assert.equal(out.results.length, 1);
+});
+
+test('5. ESTOP on returns nothing and asks no source', async () => {
+  let asked = false;
+  for (const door of ['local', 'cloud']) {
+    const out = await runSearch({ query: 'anything' }, { door, estop: () => true, adapters: { notion: async () => { asked = true; return [{ title: 'x' }]; } } });
+    assert.equal(out.estop, true);
+    assert.deepEqual(out.results, []);
+  }
+  assert.equal(asked, false);
+});
+
+test('5b. the real ESTOP file is honoured (fail closed on a corrupt file)', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'se-estop-'));
+  const f = path.join(dir, 'ESTOP');
+  writeFileSync(f, 'not json');
+  const prev = process.env.HERMES_ESTOP_PATH;
+  process.env.HERMES_ESTOP_PATH = f;
+  try {
+    const out = await runSearch({ query: 'x' }, { door: 'local', adapters: { notion: async () => [{ title: 'x' }] } });
+    assert.equal(out.estop, true);
+  } finally {
+    if (prev === undefined) delete process.env.HERMES_ESTOP_PATH; else process.env.HERMES_ESTOP_PATH = prev;
+  }
+});
+
+test('secrets are removed from titles and snippets; snippets are capped; titles-only sources have no snippet', async () => {
+  const out = await runSearch({ query: 'key' }, {
+    door: 'local', estop: noEstop,
+    adapters: {
+      notion: async () => [{ title: `key ${'gh' + 'p_' + 'A'.repeat(36)}`, snippet: `key ${'x'.repeat(1000)}` }],
+      onedrive_doh: async () => [{ title: 'key list.xlsx', snippet: 'should not appear' }],
+    },
+  });
+  const n = out.results.find(r => r.source === 'notion');
+  assert.ok(!n.title.includes('ghp_'));
+  assert.ok(n.snippet.length <= EXCLUSIONS.snippet_max_chars);
+  assert.equal(out.results.find(r => r.source === 'onedrive_doh').snippet, '');
+  assert.equal(redactSecrets('Bearer abcdefghijklmnop1234'), '[secret removed]');
+});
+
+test('since, limit, unknown and unavailable sources', async () => {
+  const out = await runSearch({ query: 'a', since: '2026-12-01', limit: 1, sources: ['notion', 'nope', 'crosswalk'] }, {
+    door: 'local', estop: noEstop, unavailable: { crosswalk: 'not wired' },
+    adapters: { notion: async () => [{ title: 'a old', date: '2026-01-01' }, { title: 'a new', date: '2026-12-05' }, { title: 'a newer', date: '2026-12-06' }] },
+  });
+  assert.equal(out.results.length, 1);
+  assert.equal(out.dropped.before_since, 1);
+  assert.equal(out.sources.nope.status, 'unknown_source');
+  assert.equal(out.sources.crosswalk.status, 'unavailable');
+  await assert.rejects(runSearch({ query: '' }, { estop: noEstop }));
+  await assert.rejects(runSearch({ query: 'x'.repeat(EXCLUSIONS.max_query_chars + 1) }, { estop: noEstop }));
+});
+
+test('MCP handler: initialize, tools/list, tools/call, unknown tool, notification', async () => {
+  const handle = makeHandler({ door: 'local', estop: noEstop, adapters: { notion: async () => [{ title: 'Hello page' }] } });
+  assert.equal((await handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })).result.serverInfo.name, 'search-everywhere');
+  assert.equal((await handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } })).result.protocolVersion, '2025-03-26');
+  assert.equal((await handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '1999-01-01' } })).result.protocolVersion, SUPPORTED_PROTOCOL_VERSIONS[0]);
+  const list = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+  assert.equal(list.result.tools[0].name, 'search_everywhere');
+  assert.equal(list.result.tools[0].annotations.readOnlyHint, true);
+  const call = await handle({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'search_everywhere', arguments: { query: 'hello' } } });
+  assert.equal(call.result.structuredContent.results[0].title, 'Hello page');
+  assert.equal((await handle({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'other' } })).error.code, -32602);
+  assert.equal(await handle({ jsonrpc: '2.0', method: 'notifications/initialized' }), null);
+});
+
+test('local adapters: store kinds, names-only walk, Outlook calls never default to the WA Health store', async () => {
+  assert.equal(classifyStore('someone@health.wa.gov.au'), 'wa_health');
+  assert.equal(classifyStore('person@example.com'), 'personal');
+  assert.equal(classifyStore('Public Folders - person@example.com'), 'skip');
+
+  const root = mkdtempSync(path.join(os.tmpdir(), 'se-walk-'));
+  mkdirSync(path.join(root, 'sub'));
+  writeFileSync(path.join(root, 'sub', 'Roster Plan.xlsx'), 'synthetic');
+  writeFileSync(path.join(root, 'other.txt'), 'synthetic');
+  assert.deepEqual(findFileNames(root, 'roster').map(r => r.title), ['Roster Plan.xlsx']);
+
+  const calls = [];
+  const callTool = async (route, tool, args) => {
+    calls.push({ route, tool, args });
+    if (tool === 'outlook_archive_search') {
+      // The fake index ignores the filter and returns one row per mailbox, so the adapter's own filter is tested too.
+      const rows = ['personal', 'stoicable', 'wa_health'].map(k => ({ store_key: k, subject: `synthetic ${k}`, snippet: 'made up', received: '2026-12-01T00:00:00' }));
+      return { content: [{ type: 'text', text: JSON.stringify({ results: rows }) }] };
+    }
+    return { content: [{ type: 'text', text: '{"results":[]}' }] };
+  };
+  const { adapters, unavailable } = makeLocalAdapters({ callTool, runFile: async () => '{}', paths: { home: root, ntn: 'x', driveStore: 'x', zoteroSearch: 'x' } });
+  const personal = await adapters.mail_personal({ query: 'q', limit: 5, since: null });
+  assert.ok(personal.length > 0 && personal.every(m => !m.title.includes('wa_health')));
+  const mailCalls = calls.filter(c => c.tool === 'outlook_archive_search');
+  assert.ok(mailCalls.length > 0 && mailCalls.every(c => c.args.store !== 'all' && c.args.store !== 'wa_health'), 'personal search never asks the WA Health mailbox');
+  calls.length = 0;
+  const wa = await adapters.mail_wa_health({ query: 'q', limit: 5, since: null });
+  assert.deepEqual(wa.map(m => m.title), ['synthetic wa_health']);
+  assert.deepEqual(calls.map(c => c.args.store), ['wa_health']);
+  assert.ok(unavailable.mail_archive);
+});
+
+test('extractRecords reads MCP text results and plain objects', () => {
+  assert.equal(extractRecords({ content: [{ type: 'text', text: '{"results":[{"title":"a"}]}' }] }).length, 1);
+  assert.equal(extractRecords({ issues: [{ title: 'b' }] }).length, 1);
+  assert.equal(extractRecords({ content: [{ type: 'text', text: 'not json' }] }).length, 0);
+});
+
+test('one busy source cannot fill the whole list', async () => {
+  const many = n => Array.from({ length: n }, (_, i) => ({ title: `plan ${i}` }));
+  const out = await runSearch({ query: 'plan', limit: 4 }, { door: 'local', estop: noEstop, adapters: { notion: async () => many(10), paperclip: async () => many(2) } });
+  assert.equal(out.results.length, 4);
+  assert.equal(out.results.filter(r => r.source === 'paperclip').length, 2);
+});
+
+test('client label is short and safe, and reaches the audit line', async () => {
+  const { clientLabel, makeHandler } = await import('./mcp-handler.mjs');
+  assert.equal(clientLabel('codex', 'node'), 'codex');
+  assert.equal(clientLabel('', 'claude-code/2.1 (cli)'), 'claude-code');
+  assert.equal(clientLabel('<script>', ''), 'unknown');
+  const lines = [];
+  const handle = makeHandler({ door: 'local', client: 'default', estop: noEstop, audit: l => lines.push(l), adapters: { notion: async () => [] } });
+  await handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_everywhere', arguments: { query: 'zz' } } }, { client: 'gemini' });
+  assert.equal(lines[0].client, 'gemini');
+});
+
+test('findDohOneDrive picks the Health OneDrive, not another work or study one (made-up folders)', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'se-doh-'));
+  mkdirSync(path.join(root, 'OneDrive'));
+  mkdirSync(path.join(root, 'OneDrive - Example University'));
+  assert.equal(findDohOneDrive(root), null);
+  mkdirSync(path.join(root, 'OneDrive - Department of Health'));
+  assert.equal(findDohOneDrive(root), path.join(root, 'OneDrive - Department of Health'));
+});
+
+test('Supermemory is searched in each named space, merged best first, and survives one space failing (made-up data)', async () => {
+  const asked = [];
+  const memorySearch = async (body) => {
+    asked.push(body.containerTag);
+    if (body.containerTag === 'hermes') throw new Error('space down');
+    if (body.containerTag === 'codex_continuity') return { results: [{ id: 'm1', memory: 'Paperclip ledger plan', similarity: 0.6 }] };
+    if (body.containerTag === 'josh_preferences') return { results: [{ id: 'm2', memory: 'Paperclip prefers short tasks', similarity: 0.9 }, { id: 'm1', memory: 'Paperclip ledger plan', similarity: 0.5 }] };
+    return { results: [] };
+  };
+  const { adapters } = makeLocalAdapters({ memorySearch, runFile: async () => '', paths: { ...DEFAULT_PATHS, home: os.tmpdir() } });
+  const out = await adapters.supermemory({ query: 'Paperclip', limit: 10 });
+  assert.deepEqual([...asked].sort(), [...SUPERMEMORY_SPACES].sort());
+  assert.deepEqual(out.map(r => r.title), ['Paperclip prefers short tasks', 'Paperclip ledger plan']);
+  assert.ok(out[0].id.startsWith('supermemory:josh_preferences:'));
+});
+
+test('Supermemory reports an error when every space fails', async () => {
+  const { adapters } = makeLocalAdapters({ memorySearch: async () => { throw new Error('bad key'); }, runFile: async () => '', paths: { ...DEFAULT_PATHS, home: os.tmpdir() } });
+  await assert.rejects(adapters.supermemory({ query: 'x', limit: 5 }), /bad key/);
+});

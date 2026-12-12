@@ -24,8 +24,36 @@ unchanged.
    marks its task blocked and assigned to Josh naming the action only (never secrets or patient details); a
    Claude thread works out the exact command at run time and runs it through route 1 once Josh says yes.
 
+4. **Admin (elevated) PowerShell from any agent.** UAC cannot be safely switched off for agents, so a one-time
+   elevated helper does it instead (`scripts/admin-broker/`). The agent files the exact command (at most 1,500
+   characters): `node scripts/admin-broker/admin.mjs request "<PowerShell command>" --reason "why" --by "<agent>"`,
+   shows Josh the exact command in the chat he is using and asks for his yes. On his yes it records his words:
+   `node scripts/admin-broker/admin.mjs approve-in-chat <id> --quote "<his words>" --where "<chat, time>"` (Josh,
+   12 Dec 2026: no Telegram confirmations for any agent). The broker accepts chat approvals while the admin-only
+   marker `C:\ProgramData\AgentAdminBroker\chat-approvals.on` exists (the installer writes it; `-NoChatApprovals`
+   removes it). A chat approval rests on the agent relaying Josh's yes honestly, like every other chat approval.
+   Optional: `/admin yes <id>` in his Hermes Telegram DM still works; the Hermes `admin-approve` plugin signs that
+   one command with `admin-approval.key` (the hardstops refuse it to agents in any
+   folder, by split name or wildcard, and refuse the Hermes `secrets` folder); the broker checks the signature against
+   its own copy of the key, which only Administrators and SYSTEM can read. The elevated task `AgentAdminBroker` starts
+   through `cmd.exe /d` and `run-broker.cmd`, which clears `NODE_OPTIONS` and the other loader variables an agent could
+   set in Josh's user environment, and finds its folders from where it is installed, never from environment
+   variables. It runs the command once, one command per minute, **only while Josh is logged on**
+   (it stores no password), and writes the output to `results\<id>.json` (`admin.mjs status <id>`). The filter is a
+   pattern list, not a full parser: it refuses `-EncodedCommand` and its short forms, `FromBase64String`, `iex` /
+   `Invoke-Expression`, download-piped-to-a-shell, invisible characters, anything the vital hardstops refuse, and any
+   command that names guards, hooks, agent settings, tripwire, ESTOP, ACL or scheduled-task tools or the helper itself
+   (those are Lane 2 and need Josh's exact words through the normal route). The real safeguard is that Josh reads
+   the exact command before saying yes. Approvals expire after 15 minutes. Code and state live in admin-owned
+   `C:\ProgramData\AgentAdminBroker`; agents may add requests, approvals and refusals there, never delete a refusal
+   or a single-use marker. Remaining cooperative limit: the plugin's copy of the key is a file of Josh's account, so
+   an agent that hid a read from the hardstops' patterns could forge an approval; a separate signer account would
+   close that. Install once, elevated: `scripts/admin-broker/install-admin-broker.ps1` (writes a fresh
+   key each run, and writes the chat-approvals marker). The Telegram route is optional: enable the `admin-approve`
+   Hermes plugin and set `JOSH_TELEGRAM_ID` for the gateway.
+
 ## Still Josh-only, by design
 
 - Releasing an ESTOP (`node scripts/estop.mjs release`): the stop must be something an agent cannot undo.
-- The production signing key file (`prod-approval.key`): created once by Josh, never read by agents.
+- The production and admin signing key files (`prod-approval.key`, `admin-approval.key`): created on the PC, never read by agents.
 - Merging Lane-2 guard PRs.

@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "description": "Shared exclusion list for search_everywhere. Both doors (local Codex hub, cloud edge hub) read this file, so they cannot drift. Changing it is a PR, never a setting. See mcp/SEARCH-EVERYWHERE.md.",
+  "updated": "2026-12-12",
+  "sources": {
+    "notion": "Notion pages and data sources",
+    "drive": "Google Drive (Josh's work Drive) via drive-store scan",
+    "onedrive_personal": "Personal OneDrive (synced folder, Windows Search index)",
+    "onedrive_doh": "Department of Health OneDrive (synced folder, file names only)",
+    "zotero": "Zotero library",
+    "notes": "Crosswalk notes (the memory all of Josh's agents share)",
+    "crosswalk": "Crosswalk tasks, posts and tables",
+    "paperclip": "Paperclip tasks",
+    "clinical_rag": "Clinical RAG library (guidelines, SOPs)",
+    "mail_personal": "Personal mailboxes (not WA Health)",
+    "mail_wa_health": "WA Health mailbox",
+    "mail_archive": "Outlook archive index (all mailboxes)",
+    "supermemory": "Supermemory memories (needs the key Josh enters with set-supermemory-key.ps1)"
+  },
+  "cloud_excluded_sources": [
+    "onedrive_doh",
+    "supermemory"
+  ],
+  "excluded_path_patterns": [
+    "health wa[\\\\/]+patient documents",
+    "clinical-ocr-"
+  ],
+  "titles_only_sources": [
+    "onedrive_doh"
+  ],
+  "snippet_max_chars": 300,
+  "title_max_chars": 200,
+  "per_source_timeout_ms": 8000,
+  "default_limit": 20,
+  "max_limit": 50,
+  "max_query_chars": 300
+}

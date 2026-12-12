@@ -13,7 +13,7 @@ Run a quick 3-second check on every incoming prompt:
 
 1. **Identify the real job:** domain (clinical, coding, PR/CI, browser, Notion, mail, cloud/Cloudflare, Figma, research, design/UI, security, rules), output format, and required verification.
 2. **Match approved skills:** Check your active skill index for skills whose trigger/purpose clearly fits the task, even when Josh did not name the skill. Read the relevant `SKILL.md` before executing that step.
-3. **Match enabled plugins & MCP tools:** Check enabled native plugins and MCP servers that provide authoritative data, structured actions, or live verification (e.g., Context7 for library docs, Notion/Paperclip/Crosswalk for tasks, Sentry/GitHub/Cloudflare/Supabase/Railway/Figma when in scope, browser ladder for live web UI).
+3. **Match enabled plugins & MCP tools:** Check enabled native plugins and MCP servers that provide authoritative data, structured actions, or live verification (e.g., Context7 for library docs, Paperclip for tasks, Notion for docs, Crosswalk for messages, Sentry/GitHub/Cloudflare/Supabase/Railway/Figma when in scope, browser ladder for live web UI).
 4. **Pick one primary route:** Follow the one-primary / one-fallback rule (working rules 6a). Do not run duplicate or overlapping tools for the same lookup.
 
 ## 2. Stay Lean (When to Skip)

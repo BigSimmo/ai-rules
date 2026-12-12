@@ -323,6 +323,62 @@ class StructuredPatientFilterTests(unittest.TestCase):
         self.assertTrue(pf.check_patient_data(text, source_path="tests/fixture.json", spec=invalid_spec)["blocked"])
 
 
+    def test_uuid_first_group_is_not_a_umrn(self):
+        # Paperclip task ids are UUIDs; a first group like d5872133 is a letter plus seven digits.
+        uuid_text = "Test note on task d5872133-18e1-40d4-8f1f-0cc9a6d479d2 for Jane Citizen"
+        for tier in (None, "paperclip_write"):
+            kwargs = {} if tier is None else {"tier": tier}
+            self.assertFalse(pf.check_patient_data(uuid_text, **kwargs)["blocked"])
+        # A real UMRN next to a name still blocks, also when a UUID is nearby.
+        real = "Patient: Jane Citizen, UMRN A1234567, task d5872133-18e1-40d4-8f1f-0cc9a6d479d2"
+        self.assertTrue(pf.check_patient_data(real)["blocked"])
+        self.assertTrue(pf.check_patient_data(real, tier="paperclip_write")["blocked"])
+        self.assertTrue(pf.check_patient_data("Patient: Jane Citizen d5872133")["blocked"])
+
+    def test_uuid_letter_letter_joins_are_not_a_umrn(self):
+        # Fake task ids with a letter-letter join at each inner hyphen (2nd, 3rd, 4th; the 1st follows a digit here).
+        ids = (
+            "d5872133-18ea-b0d4-8f1f-0cc9a6d479d2",
+            "d5872133-18e1-40da-bf1f-0cc9a6d479d2",
+            "d5872133-18e1-40d4-8f1e-ecc9a6d479d2",
+            "D5872133-18EA-B0DA-BF1E-ECC9A6D479D2",
+            "a1234567-abcd-efab-cdef-abcdefabcdef",
+            "f7654321-000a-b00c-d00e-f00000000000",
+        )
+        for uuid in ids:
+            text = f"Test note on task {uuid} for Jane Citizen"
+            with self.subTest(uuid=uuid):
+                self.assertFalse(pf.check_patient_data(text)["blocked"])
+                self.assertFalse(pf.check_patient_data(text, tier="paperclip_write")["blocked"])
+
+    def test_umrn_near_broken_uuid_still_blocks(self):
+        uuid = "d5872133-18ea-b0da-bf1e-ecc9a6d479d2"
+        blocked = (
+            "Patient: Jane Citizen A1234567",
+            "Patient: Jane Citizen d5872133",
+            f"Patient: Jane Citizen, UMRN A1234567, task {uuid}",
+            f"Patient: Jane Citizen, UMRN {uuid}",
+            f"Patient: Jane Citizen A1234567 {uuid}",
+            "Patient: Jane Citizen d5872133-18ea-b0da-bf1e-ecc9a6d479d",
+            "Patient: Jane Citizen d5872133-18ea-b0da-bf1e",
+            "Patient: Jane Citizen d5872133-18ea-b0da-bf1e-ecc9a6d479d2a",
+            "Patient: Jane Citizen d5872133-18ea-b0da-bf1e-ecc9a6d479dz",
+            "Patient: Jane Citizen d5872133-18ex-b0da-bf1e-ecc9a6d479d2",
+            "Patient: Jane Citizen d5872133 -18ea-b0da-bf1e-ecc9a6d479d2",
+            "Patient: Jane Citizen d5872133- 18ea-b0da-bf1e-ecc9a6d479d2",
+        )
+        for text in blocked:
+            with self.subTest(text=text):
+                self.assertTrue(pf.check_patient_data(text)["blocked"])
+                self.assertTrue(pf.check_patient_data(text, tier="paperclip_write")["blocked"])
+        # Only A-F can start a UUID, so a G-Z letter plus seven digits blocks even with a UUID-shaped tail.
+        for lead in ("Z1234567", "g1234567"):
+            with self.subTest(lead=lead):
+                text = f"Test note on task {lead}-18ea-b0da-bf1e-ecc9a6d479d2 for Jane Citizen"
+                self.assertTrue(pf.check_patient_data(text, tier="paperclip_write")["blocked"])
+                self.assertTrue(pf.check_patient_data(f"Patient: Jane Citizen {lead}-18ea-b0da-bf1e-ecc9a6d479d2")["blocked"])
+
+
 if __name__ == '__main__':
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(StructuredPatientFilterTests)
     if not unittest.TextTestRunner(verbosity=0).run(suite).wasSuccessful():

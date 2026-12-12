@@ -1,0 +1,263 @@
+// Admin helper (Josh, 12 Dec 2026: "let agents run admin commands and just ask permission in the chat").
+//
+// Agents cannot get past Windows UAC safely, so Josh installs one elevated scheduled task once
+// (install-admin-broker.ps1). After that:
+//   1. An agent files a request:   node scripts/admin-broker/admin.mjs request "<PowerShell command>" --reason "why"
+//      The command is checked first: no encoded/hidden commands, no download-and-run, and the vital hardstops
+//      (push to main, force-push, protected deletes, secret printing, signing keys, ESTOP) still apply.
+//   2. The agent asks Josh in the chat he is using, showing the exact command. On his yes it records his words:
+//        node scripts/admin-broker/admin.mjs approve-in-chat <id> --quote "<his words>" --where "<chat, time>"
+//      (Josh, 12 Dec 2026: no Telegram confirmations for any agent.) Optional: /admin yes <id> in his Hermes Telegram
+//      DM still signs an approval with admin-approval.key, a file agents are refused (hardstops PROD_KEY_BLOCKED).
+//      Chat approvals rest on the agent relaying Josh's yes honestly, the same as every other chat approval.
+//   3. The elevated task (run-approved, every minute) runs each request whose approval verifies, whose command
+//      hash still matches, that has not expired, and that has not run before (single use). Output goes to
+//      results/<id>.json and every decision to admin-broker.log.jsonl.
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, openSync, closeSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { evaluateHardstops } from '../../hardstops.mjs';
+
+export const APPROVAL_TTL_MS = 15 * 60_000;
+export const MAX_COMMAND_CHARS = 1500; // short enough that Josh always sees the whole command in one message
+export const AGENT_ENV_MARKERS = ['CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'ANTIGRAVITY_AGENT', 'HERMES_AGENT',
+  'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_WORKER_LEASE_ID'];
+
+// The installed copy sits in admin-only C:\ProgramData\AgentAdminBroker\scripts\admin-broker (install-admin-broker.ps1).
+// There the elevated task takes its state folder and key from where this file sits, never from environment variables:
+// user-level ProgramData / LOCALAPPDATA / SHARED_GUARD_TEST overrides could otherwise point it at an agent-made key or
+// used\ folder (#313 review). Test overrides work only in the repo copy.
+export const INSTALL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const RUNNING_INSTALLED = path.basename(INSTALL_ROOT).toLowerCase() === 'agentadminbroker';
+const testMode = env => !RUNNING_INSTALLED && String(env.SHARED_GUARD_TEST ?? '').trim() === '1';
+// State lives under ProgramData, in a folder only Administrators/SYSTEM may change; Josh's account may only add files to
+// requests\, approvals\ and denials\ (and cannot delete denials). used\ and results\ are admin-only (install-admin-broker.ps1).
+export function brokerDir(env = process.env) {
+  if (testMode(env) && env.HERMES_ADMIN_BROKER_DIR) return env.HERMES_ADMIN_BROKER_DIR;
+  if (RUNNING_INSTALLED) return path.join(INSTALL_ROOT, 'state');
+  // Repo copy (agents filing requests, the /admin plugin): unprivileged, so a moved folder only hides its own files.
+  return path.join(env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData', 'AgentAdminBroker', 'state');
+}
+// The broker's own copy of the key: next to the installed code, readable only by Administrators and SYSTEM. The /admin
+// plugin signs with Josh's copy in %LOCALAPPDATA%\hermes\secrets (same key); the hardstops refuse both to agents.
+export function adminKeyFile(env = process.env) {
+  return (testMode(env) && env.HERMES_ADMIN_KEY_FILE) || path.join(INSTALL_ROOT, 'admin-approval.key');
+}
+export function readAdminKey(env = process.env) {
+  if (!RUNNING_INSTALLED && !testMode(env)) return null; // only the installed copy (or a test) ever reads a key
+  try { return readFileSync(adminKeyFile(env), 'utf8').trim() || null; } catch { return null; }
+}
+// Variables that make node (before admin.mjs runs) or powershell.exe (.NET) load extra code. run-broker.cmd clears the
+// node ones before node starts; elevatedStartupProblem re-checks, and the approved command gets cleanChildEnv (#313 review).
+const NODE_LOADER_ENV_RE = /^(?:NODE_(?!ENV$)|OPENSSL_)/i;
+const CHILD_LOADER_ENV_RE = /^(?:NODE_|OPENSSL_|COR_|CORECLR_|COMPLUS_|DOTNET_)/i;
+export function elevatedStartupProblem({ env = process.env, execArgv = process.execArgv } = {}) {
+  if (!RUNNING_INSTALLED) return 'run-approved only runs from the installed copy in C:\\ProgramData\\AgentAdminBroker';
+  if (execArgv.length) return 'node was started with extra options';
+  const bad = Object.keys(env).filter(k => NODE_LOADER_ENV_RE.test(k));
+  return bad.length ? `loader variables reached the elevated task: ${bad.join(', ')}` : '';
+}
+export function cleanChildEnv(env = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !CHILD_LOADER_ENV_RE.test(k)));
+}
+export function isAgentEnv(env = process.env) {
+  return AGENT_ENV_MARKERS.some(k => env[k]);
+}
+const dirs = env => {
+  const base = brokerDir(env);
+  const d = { base, requests: path.join(base, 'requests'), approvals: path.join(base, 'approvals'),
+    denials: path.join(base, 'denials'), used: path.join(base, 'used'), results: path.join(base, 'results'),
+    log: path.join(base, 'results', 'admin-broker.log.jsonl') };
+  for (const k of ['requests', 'approvals', 'denials', 'used', 'results']) {
+    try { mkdirSync(d[k], { recursive: true }); } catch {}
+  }
+  return d;
+};
+const ID_RE = /^[a-f0-9]{8}$/;
+export const sha256 = s => createHash('sha256').update(String(s), 'utf8').digest('hex');
+const sign = (key, id, hash, expires) => createHmac('sha256', key).update(`admin.v1\n${id}\n${hash}\n${expires}`).digest('hex');
+function log(d, entry) {
+  // The log sits in results\ (admin-only); entries from Josh's account (request, approve, deny) go to its own file.
+  try { appendFileSync(d.log, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n'); return; } catch {}
+  try { appendFileSync(path.join(d.requests, 'user-events.log.jsonl'), JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n'); } catch {}
+}
+
+// Patterns that hide what will run, or fetch code and run it. Refused outright: Josh must be able to read the command.
+const HIDDEN_RE = [
+  /(?:^|\s)-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedcommand)(?:\s|$|:)/i,
+  /FromBase64String|\[Convert\]::FromBase64|-EncodedArguments/i,
+  /\b(?:iex|Invoke-Expression)\b/i,
+  /\b(?:DownloadString|DownloadFile|Invoke-WebRequest|iwr|Invoke-RestMethod|irm|curl|wget|Start-BitsTransfer)\b[\s\S]*\|\s*(?:iex|Invoke-Expression|powershell|pwsh|sh|bash|cmd)\b/i,
+  /[\u0000\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\ufeff]/,
+];
+const LANE2_RE = /guard-tripwire|tripwire|hardstops|shared-guard|protect-ward-flow|supermemory_hook|onepassword-redact|mail-guard|memory-guard|browser-secret-guard|gateway-guard|hooks\.json|settings(?:\.local)?\.json|config\.toml|hooks-src|[\\/]\.(?:claude|codex|gemini|grok)[\\/]|AgentAdminBroker|admin-approval|prod-approval|ESTOP|stop-all-agents|Set-Acl|icacls|takeown|Unregister-ScheduledTask|Register-ScheduledTask|schtasks/i;
+export function checkCommand(command, opts = {}) {
+  const cmd = String(command ?? '');
+  if (!cmd.trim()) return { ok: false, reason: 'empty command' };
+  if (cmd.length > MAX_COMMAND_CHARS) return { ok: false, reason: `command longer than ${MAX_COMMAND_CHARS} characters` };
+  if (HIDDEN_RE.some(re => re.test(cmd))) return { ok: false, reason: 'hidden, encoded or download-and-run commands are refused; send the plain command' };
+  // Lane 2 (guards, hooks, tripwire accept, this helper itself) needs Josh's exact words in the acting chat, never an
+  // /admin tap, so those commands are refused here and go through the normal guarded route.
+  if (LANE2_RE.test(cmd)) return { ok: false, reason: 'guard, hook, tripwire or admin-helper changes are refused here; they need Josh\'s exact words through the normal guarded route' };
+  const hs = evaluateHardstops({ toolName: 'PowerShell', command: cmd }, opts.hardstopOpts ?? {});
+  if (!hs.allowed) return { ok: false, reason: `${hs.code}: ${hs.reason}` };
+  return { ok: true };
+}
+
+export function createRequest(command, { reason = '', by = '', env = process.env, now = Date.now() } = {}) {
+  const check = checkCommand(command);
+  if (!check.ok) return { ok: false, reason: check.reason };
+  const d = dirs(env);
+  const id = randomBytes(4).toString('hex');
+  const rec = { id, command: String(command), sha256: sha256(command), reason: String(reason).slice(0, 300),
+    by: String(by || 'agent').slice(0, 80), created: new Date(now).toISOString() };
+  writeFileSync(path.join(d.requests, `${id}.json`), JSON.stringify(rec, null, 2), { flag: 'wx' });
+  log(d, { event: 'request', id, by: rec.by, sha256: rec.sha256 });
+  return { ok: true, id, request: rec };
+}
+
+export function readRequest(id, env = process.env) {
+  if (!ID_RE.test(String(id))) return null;
+  try { return JSON.parse(readFileSync(path.join(dirs(env).requests, `${id}.json`), 'utf8')); } catch { return null; }
+}
+
+export function listPending(env = process.env) {
+  const d = dirs(env);
+  return readdirSync(d.requests).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5))
+    .filter(id => ID_RE.test(id) && !existsSync(path.join(d.used, id)) && !existsSync(path.join(d.denials, id)))
+    .map(id => readRequest(id, env)).filter(Boolean);
+}
+
+// Called only by the Hermes /admin plugin, with the key read from admin-approval.key.
+export function approve(id, key, { env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
+  if (!key) return { ok: false, reason: 'admin helper is not set up: the approval key file is missing' };
+  const req = readRequest(id, env);
+  if (!req) return { ok: false, reason: `no request ${id}` };
+  const d = dirs(env);
+  if (existsSync(path.join(d.used, req.id)) || existsSync(path.join(d.denials, req.id))) return { ok: false, reason: `request ${id} already ran or was refused` };
+  if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
+  const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
+  const rec = { id: req.id, sha256: req.sha256, expires, sig: sign(key, req.id, req.sha256, expires) };
+  writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec));
+  log(d, { event: 'approve', id: req.id, expires: new Date(expires).toISOString() });
+  return { ok: true, request: req, expires };
+}
+
+export function deny(id, { env = process.env } = {}) {
+  const req = readRequest(id, env);
+  if (!req) return { ok: false, reason: `no request ${id}` };
+  const d = dirs(env);
+  // Josh's account cannot write used\ (admin-only), so a denial goes to denials\, which it may add to but not delete
+  // from; the broker checks it before running anything. A denial that cannot be written is reported, never assumed.
+  const marker = path.join(d.denials, req.id);
+  try { closeSync(openSync(marker, 'wx')); } catch (e) {
+    if (!existsSync(marker)) return { ok: false, reason: `could not record the refusal (${e?.code ?? 'error'}); nothing was refused` };
+  }
+  log(d, { event: 'deny', id: req.id });
+  return { ok: true };
+}
+
+// Josh, 12 Dec 2026: "ensure I don't have to keep sending messages to Hermes' telegram to confirm ... For any agent".
+// The agent Josh is talking to asks him in that chat, shows the exact command, and on his yes records his words here.
+// Telegram /admin yes still works but is never required. The broker accepts chat approvals only while the installer's
+// admin-only marker C:\ProgramData\AgentAdminBroker\chat-approvals.on exists (install-admin-broker.ps1 -NoChatApprovals
+// leaves it out). checkCommand (hidden-command, guard-file and vital hardstop refusals) and ESTOP still apply.
+export const CHAT_APPROVALS_MARKER = 'chat-approvals.on';
+export function chatApprovalsEnabled(env = process.env) {
+  if (testMode(env)) return String(env.ADMIN_CHAT_APPROVALS ?? '') === '1';
+  return existsSync(path.join(INSTALL_ROOT, CHAT_APPROVALS_MARKER));
+}
+
+export function approveInChat(id, { quote = '', where = '', by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
+  const words = String(quote).trim();
+  const place = String(where).trim();
+  if (words.length < 2) return { ok: false, reason: "give Josh's exact words of approval with --quote" };
+  if (!place) return { ok: false, reason: 'say where and when Josh approved with --where (chat and time)' };
+  const req = readRequest(id, env);
+  if (!req) return { ok: false, reason: `no request ${id}` };
+  const d = dirs(env);
+  if (existsSync(path.join(d.used, req.id)) || existsSync(path.join(d.denials, req.id))) return { ok: false, reason: `request ${id} already ran or was refused` };
+  if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
+  const check = checkCommand(req.command);
+  if (!check.ok) return { ok: false, reason: check.reason };
+  const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
+  const rec = { id: req.id, sha256: req.sha256, expires, kind: 'chat', quote: words.slice(0, 500), where: place.slice(0, 200),
+    by: String(by || 'agent').slice(0, 80), approved: new Date(now).toISOString() };
+  writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec, null, 2));
+  log(d, { event: 'approve_chat', id: req.id, by: rec.by, expires: new Date(expires).toISOString() });
+  return { ok: true, request: req, expires };
+}
+
+function verify(approval, req, key, now, env = process.env) {
+  if (!approval || !req || approval.id !== req.id) return 'approval does not match a request';
+  if (typeof approval.expires !== 'number' || approval.expires < now) return 'approval expired';
+  if (sha256(req.command) !== req.sha256 || approval.sha256 !== req.sha256) return 'command changed after approval';
+  if (approval.kind === 'chat') {
+    if (!chatApprovalsEnabled(env)) return 'chat approvals are switched off on this PC';
+    if (typeof approval.quote !== 'string' || approval.quote.trim().length < 2) return "chat approval has no words from Josh";
+    if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
+    return '';
+  }
+  if (!key) return 'signed approval but the broker has no key';
+  const want = Buffer.from(sign(key, req.id, req.sha256, approval.expires), 'hex');
+  const got = Buffer.from(String(approval.sig ?? ''), 'hex');
+  if (got.length !== want.length || !timingSafeEqual(got, want)) return 'bad signature';
+  return '';
+}
+
+// Runs in the elevated scheduled task. exec(command) -> { code, stdout, stderr }.
+export function runApproved({ key, exec, env = process.env, now = Date.now(), hardstopOpts } = {}) {
+  const d = dirs(env);
+  const out = [];
+  if (!key && !chatApprovalsEnabled(env)) { log(d, { event: 'broker_no_key' }); return out; }
+  for (const f of readdirSync(d.approvals).filter(n => n.endsWith('.json'))) {
+    const id = f.slice(0, -5);
+    if (!ID_RE.test(id) || existsSync(path.join(d.used, id))) continue;
+    if (existsSync(path.join(d.denials, id))) {
+      try { closeSync(openSync(path.join(d.used, id), 'wx')); } catch {}
+      log(d, { event: 'refuse', id, reason: 'denied by Josh' });
+      out.push({ id, ran: false, reason: 'denied by Josh' });
+      continue;
+    }
+    let approval = null;
+    try { approval = JSON.parse(readFileSync(path.join(d.approvals, f), 'utf8')); } catch {}
+    const req = readRequest(id, env);
+    const bad = verify(approval, req, key, now, env);
+    if (bad) { log(d, { event: 'refuse', id, reason: bad }); out.push({ id, ran: false, reason: bad }); continue; }
+    if (out.some(o => o.ran)) continue; // one command per broker run, so a long command never meets the task time limit
+    // Single use: claim the id before running; a second broker run cannot claim it again.
+    try { closeSync(openSync(path.join(d.used, id), 'wx')); } catch { continue; }
+    const recheck = checkCommand(req.command, { hardstopOpts });
+    if (!recheck.ok) {
+      log(d, { event: 'refuse', id, reason: recheck.reason });
+      writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify({ id, ran: false, reason: recheck.reason }));
+      out.push({ id, ran: false, reason: recheck.reason });
+      continue;
+    }
+    let r;
+    try { r = exec(req.command); } catch (e) { r = { code: -1, stdout: '', stderr: String(e?.message ?? e) }; }
+    const result = { id, ran: true, code: r.code, stdout: String(r.stdout ?? '').slice(0, 20_000),
+      stderr: String(r.stderr ?? '').slice(0, 20_000), finished: new Date().toISOString() };
+    writeFileSync(path.join(d.results, `${id}.json`), JSON.stringify(result, null, 2));
+    log(d, { event: 'run', id, code: r.code, sha256: req.sha256 });
+    out.push(result);
+  }
+  return out;
+}
+
+export function readResult(id, env = process.env) {
+  if (!ID_RE.test(String(id))) return null;
+  try { return JSON.parse(readFileSync(path.join(dirs(env).results, `${id}.json`), 'utf8')); } catch { return null; }
+}
+
+export function requestState(id, env = process.env) {
+  const req = readRequest(id, env);
+  if (!req) return null;
+  const d = dirs(env);
+  const result = readResult(id, env);
+  if (result) return { state: result.ran ? 'ran' : 'refused', result };
+  if (existsSync(path.join(d.denials, id))) return { state: 'denied by Josh' };
+  if (existsSync(path.join(d.approvals, `${id}.json`))) return { state: 'approved, runs within a minute while Josh is logged on' };
+  return { state: `waiting for Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --quote "<his words>" --where "<chat, time>")` };
+}

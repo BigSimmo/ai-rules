@@ -1058,5 +1058,36 @@ class HardstopsTests(unittest.TestCase):
         self.assertFalse(hardstops.evaluate_hardstops({"action": "rule_edit", "source": "web"})["allowed"])
 
 
+    def test_signing_keys_refused_by_pattern(self):
+        # Josh, 12 Dec 2026 (#313 review): mirror of the same-named test in test-hardstops.mjs (same cases).
+        blocked = [
+            {"command": 'Get-ChildItem "$env:LOCALAPPDATA\\hermes\\secrets" | Get-Content'},
+            {"command": "Get-Content $env:LOCALAPPDATA\\hermes\\secrets\\admin-*.key"},
+            {"command": "$n = 'admin-' + 'approval.key'; Get-Content (Join-Path $d $n)"},
+            {"command": "python -c \"print(open('admin-'+'approval'+'.key').read())\""},
+            {"command": "type C:\\USERS\\JOSHS\\APPDATA\\LOCAL\\HERMES\\SECRETS\\ADMIN-APPROVAL.KEY"},
+            {"command": "Copy-Item D:\\x\\Admin-Approval.Key C:\\tmp\\k.txt"},
+            {"command": "cat ~/elsewhere/admin-appr?val.key"},
+            {"command": "cat /tmp/[ap]dmin-approval.k[e]y"},
+            {"command": "Get-ChildItem C:\\Users\\joshs -Recurse -Filter *.key | Get-Content"},
+            {"command": "gci C:\\Users\\joshs -r -Include *approval* | gc"},
+            {"command": "type %LOCALAPPDATA%\\hermes\\sec^rets\\x"},
+            {"command": 'Get-Content "$env:LOCALAPPDATA\\hermes\\se`crets\\x"'},
+            {"command": "cat $HOME/AppData/Local/hermes//secrets/prod-approval.key"},
+            {"toolName": "Read", "toolInput": {"file_path": "C:\\Users\\joshs\\AppData\\Local\\hermes\\secrets\\admin-approval.key"}},
+            {"toolName": "Glob", "toolInput": {"pattern": "**/*approval*", "path": "C:\\Users\\joshs\\AppData\\Local"}},
+            {"toolName": "Grep", "toolInput": {"pattern": ".", "glob": "admin-*"}},
+        ]
+        allowed = ["git status", "Get-ChildItem *", "ls *.md", "cat *.txt", "Get-Content README.md",
+                   'node scripts/admin-broker/admin.mjs request "Restart-Service Spooler" --reason "printer"', "dir *.*"]
+        with tempfile.TemporaryDirectory() as tmp:
+            opts = {"estop_path": pathlib.Path(tmp) / "ESTOP", "secret_key": SECRET, "josh_telegram_id": JOSH_TG, "now_ms": BASE_NOW}
+            for req in blocked:
+                with self.subTest(req=req):
+                    self.assertEqual(hardstops.evaluate_hardstops({"toolName": "PowerShell", **req}, opts)["code"], "PROD_KEY_BLOCKED")
+            for cmd in allowed:
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(hardstops.evaluate_hardstops({"toolName": "PowerShell", "command": cmd}, opts)["allowed"])
+
 if __name__ == "__main__":
     unittest.main()

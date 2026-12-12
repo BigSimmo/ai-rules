@@ -4,7 +4,7 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "a5f0c0062c6a3c8e0ca51684840922f4a18f3ce77810f5da69b3861cb2755ea2",
+    "sha256": "93e250a6177636d5cc00003b76fa8d71f302f1afefdffc1d7a1de0f0e8055dd3",
     "core_sha256": "27c515528711a0c284cef29c5da4974407bf1a75c037f1b159413bdb545db459",
     "last_verified": "2026-10-16T01:00:00Z",
     "detail_sha256": "88d4338ce27b78634b43fda5add47f305fc0f0697b638331a2a35b07845b7384",
@@ -1162,10 +1162,10 @@
     "status": "approved-local-only",
     "generator": "sync.sh --public -> generate-public-rules.py",
     "output": "public/shared-working-rules.md",
-    "approved_public_sha256": "9842b3f3ad25c9958bc3020279bafbb21bd6529b3fb782daf587605b4a541d5d",
+    "approved_public_sha256": "6cf69d1848a4621cdc7a521f971e35abebcdc772751a38d2371faccce2c4f863",
     "reviewed_private_sections_sha256": {
-      "core": "f166d2768d7a54ea9f09b02bf550b9dc8b5e6841d52c535a6daef4ec8d3b04fd",
-      "detail": "88d4338ce27b78634b43fda5add47f305fc0f0697b638331a2a35b07845b7384"
+      "core": "328f5cee92b69cd6aa15ead37110b1297e3b1d726fc4f707b6ec551e22e99831",
+      "detail": "92e77b5a620c36e5ae15987d3ca640023905a49467423237b6a049d182737a69"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1180,7 +1180,7 @@
       }
     ],
     "approved_previous_outputs_sha256": {
-      "public/shared-working-rules.md": "d4ce33e84b60987777488756787d4de1fb27e7a6e44926b182f5be8c38bc6e28",
+      "public/shared-working-rules.md": "9842b3f3ad25c9958bc3020279bafbb21bd6529b3fb782daf587605b4a541d5d",
       "public/shared-context-and-memory.md": "bb05026f79f30f3596904b705b472f33097fd43d60866ae04dca96b5ee34b6c0"
     },
     "repair_review_20261017": {
@@ -1482,12 +1482,11 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-12T01:58:25Z",
-    "reviewed": "Josh 12 Dec 2026 09:57 AWST: approval from whatever agent he is talking to",
+    "utc": "2026-12-12T14:08:13Z",
+    "reviewed": "Browser Use Cloud built-in CAPTCHA solver on (Josh's choice 12 Dec 2026); public text unchanged",
     "recorded_changes": [
-      "source_master.sha256: b7b8783002fa -> a5f0c0062c6a",
-      "source_master.detail_sha256: 60140b5ebc1a -> 88d4338ce27b",
-      "public_projection.reviewed_private_sections: {'core': 'f1 -> {'core': 'f1"
+      "source_master.sha256: 8a7eec13a039 -> 93e250a61776",
+      "public_projection.reviewed_private_sections: {'core': '32 -> {'core': '32"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },

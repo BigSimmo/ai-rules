@@ -19,7 +19,7 @@ const EMBEDDED_FALLBACK_SPEC = Object.freeze({
   schema_version: '2.0.0',
   s1a_umrn_slot: {
     s1a_calibrated: true,
-    umrn_regex: '\\b(?:UMRN\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*)?[A-Z]\\d{7}\\b',
+    umrn_regex: '\\b(?:UMRN\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*)?(?:[G-Z]\\d{7}\\b|[A-F]\\d{7}\\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\b))',
     umrn_flags: 'i',
     labelled_umrn_regex: '\\b(?:UMRN|MRN|URN)\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*[A-Z]?\\d{6,8}\\b',
     labelled_umrn_flags: 'i',
@@ -109,7 +109,7 @@ const EMBEDDED_FALLBACK_SPEC = Object.freeze({
           '\\b(?:[Pp]atient(?:\\s*[Nn]ame)?|PATIENT(?:\\s*NAME)?|[Pp]t|PT|name|[Ss]urname|SURNAME|[Gg]iven\\s+[Nn]ame|GIVEN\\s+NAME)\\s*[:#]+\\s*[a-z\u00c0-\u024f][a-z\u00c0-\u024f\'’-]{1,24}\\s+[A-Za-z\u00c0-\u024f][a-z\u00c0-\u024f\'’-]{1,24}(?:\\s+[A-Za-z\u00c0-\u024f][a-z\u00c0-\u024f\'’-]{1,24})?\\b',
         a_flags: '',
         b_regex:
-          '\\b(?:UMRN|MRN|URN)?\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*[A-Z]\\d{7}\\b|\\b(?:UMRN|MRN|URN)\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*[A-Z]?\\d{6,8}\\b',
+          '\\b(?:UMRN|MRN|URN)?\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*(?:[G-Z]\\d{7}\\b|[A-F]\\d{7}\\b(?!-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\b))|\\b(?:UMRN|MRN|URN)\\s*(?:no\\.?|number|#)?\\s*[:#-]?\\s*[A-Z]?\\d{6,8}\\b',
         b_flags: 'i',
         proximity_chars: 240,
       },
@@ -351,10 +351,24 @@ const PAPERCLIP_NAME_STOPLIST = new Set(
 // joins and zero-width characters hide a name from the word patterns. Each view keeps a map back to the original
 // offsets, so spans (and any redaction built on them) always point at the original text.
 const PAPERCLIP_ZERO_WIDTH_RE = /[​-‏‪-‮⁠﻿]/;
+// A complete canonical UUID (8-4-4-4-12 hex), e.g. a Paperclip task id. Its hyphens are kept as they are in the
+// letter-hyphen view, so the UUID keeps its shape and the UMRN pattern's UUID exemption still sees it. Only the
+// hyphens of the exact token are kept; anything else (a truncated or longer id) is rewritten as before.
+const PAPERCLIP_UUID_TOKEN_RE = /\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b/g;
+function uuidHyphenIndexes(text) {
+  const keep = new Set();
+  PAPERCLIP_UUID_TOKEN_RE.lastIndex = 0;
+  let m;
+  while ((m = PAPERCLIP_UUID_TOKEN_RE.exec(text)) !== null) {
+    for (const offset of [8, 13, 18, 23]) keep.add(m.index + offset);
+  }
+  return keep;
+}
 function paperclipViews(text) {
   const views = [{ text, map: null }];
   const chars = [];
   const map = [];
+  const uuidHyphens = uuidHyphenIndexes(text);
   let changed = false;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
@@ -362,7 +376,10 @@ function paperclipViews(text) {
       changed = true;
       continue;
     }
-    if (ch === '_' || (ch === '-' && /[A-Za-z]/.test(text[i - 1] || '') && /[A-Za-z]/.test(text[i + 1] || ''))) {
+    if (
+      ch === '_' ||
+      (ch === '-' && !uuidHyphens.has(i) && /[A-Za-z]/.test(text[i - 1] || '') && /[A-Za-z]/.test(text[i + 1] || ''))
+    ) {
       chars.push(' ');
       changed = true;
     } else {

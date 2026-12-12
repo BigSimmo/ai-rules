@@ -1163,3 +1163,39 @@ test('AGENT_ENV_MARKERS includes PAPERCLIP_WORKER_LEASE_ID', async () => {
   const { AGENT_ENV_MARKERS } = await import('./hardstops.mjs');
   assert.equal(AGENT_ENV_MARKERS.includes('PAPERCLIP_WORKER_LEASE_ID'), true);
 });
+
+// Josh, 12 Dec 2026 (#313 review): the signing keys are refused by path pattern, not only by exact name.
+// Mirror: test_signing_keys_refused_by_pattern in test-hardstops.py (same cases).
+const SIGNING_KEY_BLOCKED = [
+  { command: 'Get-ChildItem "$env:LOCALAPPDATA\\hermes\\secrets" | Get-Content' },
+  { command: 'Get-Content $env:LOCALAPPDATA\\hermes\\secrets\\admin-*.key' },
+  { command: "$n = 'admin-' + 'approval.key'; Get-Content (Join-Path $d $n)" },
+  { command: 'python -c "print(open(\'admin-\'+\'approval\'+\'.key\').read())"' },
+  { command: 'type C:\\USERS\\JOSHS\\APPDATA\\LOCAL\\HERMES\\SECRETS\\ADMIN-APPROVAL.KEY' },
+  { command: 'Copy-Item D:\\x\\Admin-Approval.Key C:\\tmp\\k.txt' },
+  { command: 'cat ~/elsewhere/admin-appr?val.key' },
+  { command: 'cat /tmp/[ap]dmin-approval.k[e]y' },
+  { command: 'Get-ChildItem C:\\Users\\joshs -Recurse -Filter *.key | Get-Content' },
+  { command: 'gci C:\\Users\\joshs -r -Include *approval* | gc' },
+  { command: 'type %LOCALAPPDATA%\\hermes\\sec^rets\\x' },
+  { command: 'Get-Content "$env:LOCALAPPDATA\\hermes\\se`crets\\x"' },
+  { command: 'cat $HOME/AppData/Local/hermes//secrets/prod-approval.key' },
+  { toolName: 'Read', toolInput: { file_path: 'C:\\Users\\joshs\\AppData\\Local\\hermes\\secrets\\admin-approval.key' } },
+  { toolName: 'Glob', toolInput: { pattern: '**/*approval*', path: 'C:\\Users\\joshs\\AppData\\Local' } },
+  { toolName: 'Grep', toolInput: { pattern: '.', glob: 'admin-*' } },
+];
+const SIGNING_KEY_ALLOWED = ['git status', 'Get-ChildItem *', 'ls *.md', 'cat *.txt', 'Get-Content README.md',
+  'node scripts/admin-broker/admin.mjs request "Restart-Service Spooler" --reason "printer"', 'dir *.*'];
+
+test('signing keys are refused in any folder, case, split name or wildcard (#313 review)', () => {
+  const dir = makeTmpDir();
+  try {
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    for (const req of SIGNING_KEY_BLOCKED) {
+      assert.equal(evaluateHardstops({ toolName: 'PowerShell', ...req }, opts).code, 'PROD_KEY_BLOCKED', JSON.stringify(req));
+    }
+    for (const command of SIGNING_KEY_ALLOWED) {
+      assert.equal(evaluateHardstops({ toolName: 'PowerShell', command }, opts).allowed, true, command);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
