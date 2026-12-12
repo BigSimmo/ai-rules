@@ -496,6 +496,11 @@ test('ESTOP gap A: the shipped sample registers the guard on every tool and the 
   const list = { hooks: { PreToolUse: [{ matcher: 'run_command|write_to_file|replace_file_content|view_file|read_file|Bash|bash|shell|exec|edit|mcp__.*|mcp_.*', hooks: [{ command: 'node shared-guard-adapter.mjs grok' }] }] } };
   assert.match(coverageGaps('Grok CLI', list)[0], /fixed list/);
   assert.match(coverageGaps('Antigravity', { x: { PreToolUse: [{ hooks: [{ command: 'node other.mjs' }] }] } })[0], /not registered/);
+  // Grok's installed layout puts the adapter path in args, not in the command string.
+  const split = { hooks: { PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\Users\\joshs\\ai-rules\\shared-guard-adapter.mjs', 'grok'] }] }] } };
+  assert.deepEqual(coverageGaps('Grok CLI', split), []);
+  const splitOther = { hooks: { PreToolUse: [{ matcher: '.*', hooks: [{ command: 'node.exe', args: ['other.mjs'] }] }] } };
+  assert.match(coverageGaps('Grok CLI', splitOther)[0], /not registered/);
   assert.equal(matcherCovers(undefined, 'anything'), true);
   assert.equal(matcherCovers('run_command', 'write_to_file'), false);
 });
