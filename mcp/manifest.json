@@ -1165,7 +1165,7 @@
         }
       ],
       "keep_list_coverage": {
-        "clinical-rag": "target cloud private route /rag-private/mcp (S2 L1.6 key, post-L2-12)",
+        "clinical-rag": "public RAG read via Josh Personal MCP verified 2026-12-04 (JOSA-245, OpenClaw Main); private library not yet authenticated. Target: cloud private route /rag-private/mcp with its own rag-private-read key (S2 L1.6, post-L2-12)",
         "outlook-local": "target via PC door / Edge Hub allow-list (L1.7/L1.8, post-L2-12)",
         "paperclip": "target core (post-L2-12)",
         "chrome-devtools-mcp": "pc-local BrowserNode (:8765/:18889)",
@@ -1190,7 +1190,8 @@
       "live_audit_date": "2026-12-08",
       "live_mcp_servers": {
         "enabled": [
-          "crosswalk (S25 fallback target)"
+          "crosswalk (S25 fallback target)",
+          "josh-personal-mcp (ChatGPT connector, owner OAuth; clinical-rag verified 2026-12-08)"
         ],
         "disabled": []
       },
@@ -1240,7 +1241,7 @@
         }
       ],
       "keep_list_coverage": {
-        "clinical-rag": "cloud private route /rag-private/mcp (S2 L1.6 key) + S25 Crosswalk fallback",
+        "clinical-rag": "present-enabled via Josh Personal MCP /mcp (ChatGPT connector, owner OAuth; search verified 2026-12-08, JOSA-246). ChatGPT connectors take OAuth only, so the private agent key is a spare for runtimes outside ChatGPT; S25 Crosswalk fallback kept",
         "outlook-local": "read/summary via S25 Crosswalk fallback (store/send-tier filtered); PC door post-L7.0",
         "paperclip": "openai_dot adapter (L1.11)",
         "chrome-devtools-mcp": "pc-local-only (via L1.10 guarded PC door post-S3 if needed)",
