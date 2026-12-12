@@ -55,8 +55,10 @@ unchanged.
 5. **Production on, from any agent (13 Dec 2026, Josh: "Yes, chat approval opens it").** The agent asks Josh in the
    chat he is using; on his yes it runs `node scripts/prod.mjs approve-in-chat --quote "<his words>" --where "<chat, time>"`
    (at most 2 hours; `--scope` for one service). The window is signed with the key file the guards and `/prod` use
-   (the agent never sees it); his words are kept in the window and in `%LOCALAPPDATA%\hermes\prod-chat-approvals.jsonl`.
-   Off switch: create `%LOCALAPPDATA%\hermes\prod-chat-approvals.off`. Hardstops, ESTOP and per-migration approval still apply.
+   (created on first use if missing; never printed or returned); his words are kept in the window and in `%LOCALAPPDATA%\hermes\prod-chat-approvals.jsonl`.
+   Each yes opens one window and is never reused. Like every chat approval, it rests on the agent relaying Josh's
+   words honestly: the signature proves the window came from this route, not that Josh said the words (accepted risk,
+   Josh 13 Dec 2026). Off switch: create `%LOCALAPPDATA%\hermes\prod-chat-approvals.off`. Hardstops, ESTOP and per-migration approval still apply.
 
 ## Still Josh-only, by design
 

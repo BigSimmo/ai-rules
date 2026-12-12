@@ -15,7 +15,7 @@
 // Chat approval (Josh, 13 Dec 2026): after Josh says yes in the chat he is using, an agent runs
 //   node scripts/prod.mjs approve-in-chat --quote "<Josh's exact words>" --where "<chat, time>" [--for 2h] [--scope ...]
 // which switches production on for at most 2 hours, signed with the key file the guards use (the agent never sees
-// the key) and logged with his words to %LOCALAPPDATA%\hermes\prod-chat-approvals.jsonl. Josh turns this route off by
+// the key, which is never printed) and logged with his words to %LOCALAPPDATA%\hermes\prod-chat-approvals.jsonl. Josh turns this route off by
 // creating %LOCALAPPDATA%\hermes\prod-chat-approvals.off.
 // Agents cannot run `on`, `off`, `open` or `close`: this script refuses when an agent marker is set, and the
 // guards deny the command. `status` only reads the window file and is safe for anyone. Path:
@@ -25,7 +25,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  PROD_CHAT_MAX_MS, PROD_WINDOW_MAX_MS, closeProdWindow, defaultProdWindowPath, detectAgentCaller, openProdWindow, openProdWindowFromChat, signApproval, verifyProdWindowFile,
+  PROD_CHAT_MAX_MS, PROD_WINDOW_MAX_MS, closeProdWindow, defaultProdWindowPath, detectAgentCaller, openProdWindow, openProdWindowFromChat, readProdKeyFile, signApproval, verifyChatApprovalBinding, verifyProdWindowFile,
 } from '../hardstops.mjs';
 import { fmtAwstIso } from '../protect-ward-flow.mjs';
 import { parseDuration } from './estop.mjs';
@@ -40,7 +40,7 @@ function parseArgs(argv) {
     if (!a.startsWith('--')) throw new Error(`unexpected argument: ${a}`);
     const eq = a.indexOf('=');
     const key = (eq > 0 ? a.slice(2, eq) : a.slice(2));
-    if (!['for', 'scope', 'path', 'quote', 'where', 'by'].includes(key)) throw new Error(`unknown option: --${key}`);
+    if (!['for', 'scope', 'path', 'quote', 'where'].includes(key)) throw new Error(`unknown option: --${key}`);
     const val = eq > 0 ? a.slice(eq + 1) : argv[++i];
     if (val === undefined || val === '') throw new Error(`--${key} needs a value`);
     out.flags[key] = val;
@@ -92,7 +92,7 @@ export function main(argv, { now = Date.now(), env = process.env, log = console.
         if (durationMs === null) { err(`cannot read --for "${args.flags.for}" (try 30m, 1h, 2h)`); return 2; }
       }
       const scopes = String(args.flags.scope ?? 'all').split(/[,\s]+/).map(s => s.trim()).filter(Boolean);
-      const by = args.flags.by ?? detectAgentCaller(env) ?? 'agent';
+      const by = detectAgentCaller(env) ?? 'agent';
       const res = openProdWindowFromChat({ windowPath, durationMs, scopes, quote: args.flags.quote, where: args.flags.where, by, env, now });
       if (!res.ok) { err(res.reason); return 2; }
       const allOn = res.window.scopes.includes('all');
@@ -117,7 +117,11 @@ export function main(argv, { now = Date.now(), env = process.env, log = console.
         log(`Production is OFF (the window ${Number.isFinite(expMs) && expMs <= now ? `expired ${fmtAwstIso(expMs)}` : 'is inactive'}).`);
         return 0;
       }
-      const sig = env.HERMES_APPROVAL_HMAC_KEY ? (verifyProdWindowFile(win, env.HERMES_APPROVAL_HMAC_KEY) ? 'signature valid' : 'SIGNATURE INVALID (the guard will refuse it)') : 'signature not checked (no key in this shell)';
+      const statusKey = readProdKeyFile(env) || env.HERMES_APPROVAL_HMAC_KEY; // same order as the guards
+      let sig = statusKey ? (verifyProdWindowFile(win, statusKey) ? 'signature valid' : 'SIGNATURE INVALID (the guard will refuse it)') : 'signature not checked (no key in this shell)';
+      if (String(win.nonce ?? '').startsWith('chat-') && !sig.startsWith('SIGNATURE INVALID')) {
+        sig += verifyChatApprovalBinding(win) ? `; opened on Josh's chat approval ("${win.approved_quote}", ${win.approved_where})` : '; WARNING: the recorded chat approval words were changed after signing';
+      }
       if (sig.startsWith('SIGNATURE INVALID')) { log('Production is OFF (the window file has an invalid signature, so the guards refuse it).'); return 3; }
       const allOn = Array.isArray(win.scopes) && win.scopes.includes('all');
       log(`${allOn ? 'Production is ON (all systems)' : `Production is ON for: ${scopes}`} until ${fmtAwstIso(expMs)}; ${sig}.`);
