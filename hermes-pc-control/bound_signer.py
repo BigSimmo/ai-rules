@@ -350,19 +350,21 @@ def verify_confirm(proof, pub_pem, txn: dict, audience=DEFAULT_AUDIENCE, now=Non
     for key in ("plan_id", "transaction_id", "applied_sha256", "challenge"):
         if payload[key] != txn.get(key):
             return False, f"{key} does not match the applied transaction"
-    if payload["issued_at"] < txn.get("challenge_issued_at", 0) - CLOCK_SKEW_SEC:
+    # Josh's decision itself must come after the challenge (after the read-back), not just the signature.
+    if parse_perth_time(payload["said_at"]).timestamp() < txn.get("challenge_issued_at", float("inf")):
         return False, "confirmation predates the challenge"
     return True, "ok"
 
 
 def authorize_under_lock(proof, pub_pem, *, lock, load_pending, current_hashes, nonces: NonceStore,
-                         audience=DEFAULT_AUDIENCE, now=None):
-    """The apply gate. Everything is rechecked inside the commit lock, then the nonce is consumed.
+                         apply, audience=DEFAULT_AUDIENCE, now=None):
+    """The apply gate. Verify, recheck, consume the nonce AND write, all inside one hold of the lock.
 
-    lock: a context manager (the same lock the writer holds while writing).
-    load_pending(): re-reads the authoritative pending request (with generation) inside the lock.
+    lock: a context manager (the same lock every writer of these targets takes).
+    load_pending(): re-reads the authoritative pending record (with generation) inside the lock.
     current_hashes(paths): sha256 of each target on disk now (None if absent), read inside the lock.
-    Returns (ok, reason). On ok, the caller writes while still holding the lock.
+    apply(intent): performs the backup and write; runs only on success, before the lock is released.
+    Returns (ok, reason).
     """
     with lock:
         pending = load_pending()
@@ -378,6 +380,7 @@ def authorize_under_lock(proof, pub_pem, *, lock, load_pending, current_hashes, 
                 return False, f"{e['path']} changed since approval (drift)"
         if not nonces.consume(str(proof["payload"]["nonce"])):
             return False, "nonce already used (replay)"
+        apply(intent)
         return True, "ok"
 
 
@@ -385,9 +388,10 @@ def new_lock():
     return threading.Lock()
 
 
-def confirm_under_lock(proof, pub_pem, *, lock, load_txn, nonces: NonceStore,
+def confirm_under_lock(proof, pub_pem, *, lock, load_txn, nonces: NonceStore, keep,
                        audience=DEFAULT_AUDIENCE, now=None):
-    """The keep gate after readback. The challenge is single use as well as the nonce."""
+    """The keep gate after readback. The challenge is single use as well as the nonce.
+    keep(txn) records the confirmation; it runs inside the same hold of the lock."""
     with lock:
         txn = load_txn()
         if txn is None:
@@ -400,4 +404,5 @@ def confirm_under_lock(proof, pub_pem, *, lock, load_txn, nonces: NonceStore,
         if not nonces.consume(str(proof["payload"]["nonce"])):
             return False, "nonce already used (replay)"
         nonces.consume("challenge:" + txn["challenge"])
+        keep(txn)
         return True, "ok"

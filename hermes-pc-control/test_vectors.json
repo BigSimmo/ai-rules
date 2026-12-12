@@ -65,13 +65,13 @@
       "operator_words": "Yes, install the no-Telegram bundle",
       "plan_id": "PLAN-HERMES-NO-TELEGRAM-R1",
       "relayed_by": "claude-code",
-      "said_at": "2026-12-12T10:25:00+08:00",
+      "said_at": "2026-12-12T10:29:30+08:00",
       "said_in": "Claude app (AI System project)",
       "source_message": "cmsg_013jGhBw2NdNqoc71PKFCxPPexample",
       "transaction_id": "txn_1",
       "v": 2
     },
-    "sig": "KsRvfuU14t1IgBQ8rZaRqf67qj38Frf8W40YGWpTFDauREcCtsiBU/k9kyg4JcKixH1Bu6ltPBJgvh5PGFxVCQ=="
+    "sig": "8izE79An2i8XKzqsGv3F1IS+FxrIxyRc14uV0W4WFxdIv9ncxptrI3cFqC7NTcR2F03L5+y1icoLXyx+fpeuAA=="
   },
   "note": "Test-only key (seed bytes 0..31). Never trust this public key outside tests.",
   "pending": {

@@ -76,11 +76,13 @@ Generation and request come from that record, never from the proof. It checks, i
 `authorize_under_lock()` is the apply gate. Inside the same lock the writer holds, it re-reads the pending
 record, runs `verify_approve()`, and checks every target's current hash against `before`. A new file must
 not exist yet; any difference is drift. Only after all of that does it consume the nonce, which is persisted
-atomically. A refused proof never burns a good nonce, and simultaneous submissions authorise exactly once.
+atomically, and run the caller's `apply(intent)` (the backup and write). The lock is held until the write
+finishes. A refused proof never burns a good nonce, and simultaneous submissions authorise and write exactly once.
 
 `verify_confirm()` / `confirm_under_lock()` form the keep gate. They bind the proof to `transaction_id`, to
-`applied_sha256` from the read-back, and to a challenge issued after the read-back. Both the challenge and the
-nonce are single use.
+`applied_sha256` from the read-back, and to a challenge issued after the read-back. **Josh's decision
+(`said_at`) must itself come after the challenge.** Signing after it is not enough. Both the challenge and the
+nonce are single use, and `keep(txn)` runs inside the same hold of the lock.
 
 ## One-time bootstrap (old guard to new guard)
 
@@ -134,9 +136,50 @@ are recorded, but nothing on the PC checks them against the real chat. Closing t
 reads the source message from the chat service itself, which no current route supports. Josh should
 accept or reject this residual risk explicitly.
 
+### Scratch bootstrap built by Hermes Cloud
+
+Job PLAN-HERMES-BOUND-BOOTSTRAP-BUILD-20261212-1028 (12 Dec 2026). Scratch only: nothing live, no Telegram,
+no approval asked.
+
+- **Release and digests.** RELEASE_ID `PLAN-HERMES-BOUND-BOOTSTRAP-BUILD-20261212-1028`. These are scratch
+  rehearsal values, never to be signed for live use:
+  - BUNDLE_SHA256 `627ce7f8…5dda55`;
+  - INTENT_SHA256 `1ba06b13…bb71ab`.
+- **What it built.** A one-release supervised bootstrap:
+  - It installs a replacement entry point and leaves the legacy helper untouched.
+  - Backup, read-back, confirm and manual restore live in a separate pinned runner (`pinned_guard.py`),
+    outside the files being replaced.
+  - Unconfirmed bytes stay with a backup and no timer, and the new entry point refuses use until confirmed.
+  - Pending legacy work blocks the bootstrap; it is never cleared or migrated.
+- **Bindings exercised.** `plan_id` = the release ID. `run_id` and `request_id` come from the runner's
+  pending record. `generation` comes from that record (a new request bumps it), never from the proof.
+  Audience is `hermes-cloud:/opt/data`. The intent is one ordered entry for `scripts/bound_change_guard.py`.
+- **Tests: 23/23 passed.** 20 cover the bootstrap and guard:
+  - proof and request expiry, and a stale generation;
+  - drift before and after the read-back;
+  - replay and concurrent submissions;
+  - the process killed just before and just after the file swap;
+  - an absent, wrong or expired confirmation;
+  - manual restore after expiry and after keep, including restoring a new file;
+  - legacy journal bytes and deadlines kept.
+  The other 3 check the PC vectors from this PR at `6e5a645`. Both envelopes verify, and the
+  signing-bytes digest matches.
+- **Findings, both now fixed in this PR:**
+  1. The confirm vector had Josh's words (10:25) before the challenge (10:29). The verifier now requires
+     `said_at` at or after the challenge. That case is kept as a negative test, and the vectors are regenerated.
+  2. `authorize_under_lock()` released the lock before the caller wrote. It now takes `apply(intent)` (and
+     `confirm_under_lock()` takes `keep(txn)`), which run inside the same hold. The tests assert the lock is held.
+- **Still needed before any live proposal.** The production install and recovery path must be:
+  - separately authorised;
+  - independently reviewed;
+  - run by Josh.
+  It must also protect the runner, key and journal from the agent, use the exact production paths and
+  baseline hashes, and keep the native approval wherever current policy still requires it. The open question
+  of who can make the PC sign (above) also has to be settled.
+
 ## Tests
 
-- `python -B test_bound_signer.py`: 30 tests using throwaway keys plus the fixed test-vector key, with no SSH
+- `python -B test_bound_signer.py`: 31 tests using throwaway keys plus the fixed test-vector key, with no SSH
   or network. They cover:
   - every signed field;
   - matching the authoritative pending record;

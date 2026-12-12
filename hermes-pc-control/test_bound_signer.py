@@ -69,9 +69,12 @@ def approve_payload(**over):
     return bs.build_approve(**kw)
 
 
+CONFIRM_SAY = {**SAY, "said_at": "2026-12-12T10:29:30+08:00"}  # after the 10:29 challenge
+
+
 def confirm_payload(**over):
     kw = dict(plan_id=TXN["plan_id"], transaction_id="txn_1", applied_sha256="f" * 64,
-              challenge="chal_7f3a", **SAY)
+              challenge="chal_7f3a", **CONFIRM_SAY)
     kw.update(over)
     return bs.build_confirm(**kw)
 
@@ -217,17 +220,23 @@ class LockTests(unittest.TestCase):
         self.priv, self.pub = keypair()
         self.disk = {e["path"]: e["before"] for e in INTENT}
         self.lock = bs.new_lock()
+        self.writes = 0
 
     def gate(self, proof, store, pending=None, now=NOW + 60):
+        def apply(intent):
+            # Proves the write happens while the gate still holds the lock.
+            self.assertTrue(self.lock.locked())
+            self.writes += 1
         return bs.authorize_under_lock(
             proof, self.pub, lock=self.lock, load_pending=lambda: copy.deepcopy(pending or PENDING),
-            current_hashes=lambda paths: {p: self.disk.get(p) for p in paths}, nonces=store, now=now)
+            current_hashes=lambda paths: {p: self.disk.get(p) for p in paths}, nonces=store, apply=apply, now=now)
 
     def test_apply_gate_ok_then_replay_refused(self):
         store = bs.NonceStore()
         proof = bs.sign(approve_payload(), self.priv)
         self.assertEqual(self.gate(proof, store), (True, "ok"))
         self.assertEqual(self.gate(proof, store), (False, "nonce already used (replay)"))
+        self.assertEqual(self.writes, 1, "write runs once, inside the lock")
 
     def test_drift_refused_and_nonce_kept(self):
         store = bs.NonceStore()
@@ -260,6 +269,7 @@ class LockTests(unittest.TestCase):
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
             results = list(pool.map(submit, range(8)))
         self.assertEqual(results.count(True), 1)
+        self.assertEqual(self.writes, 1)
 
     def test_nonce_store_persists_across_restart(self):
         with tempfile.TemporaryDirectory() as td:
@@ -275,8 +285,10 @@ class ConfirmTests(unittest.TestCase):
         self.lock = bs.new_lock()
 
     def gate(self, proof, store, txn=None, now=NOW + 60):
+        def keep(t):
+            self.assertTrue(self.lock.locked())
         return bs.confirm_under_lock(proof, self.pub, lock=self.lock, load_txn=lambda: copy.deepcopy(txn or TXN),
-                                     nonces=store, now=now)
+                                     nonces=store, keep=keep, now=now)
 
     def test_confirm_ok_once(self):
         store = bs.NonceStore()
@@ -298,6 +310,11 @@ class ConfirmTests(unittest.TestCase):
         self.assertFalse(self.gate(approve, bs.NonceStore())[0])
         confirm = bs.sign(confirm_payload(), self.priv)
         self.assertFalse(bs.verify_approve(confirm, self.pub, copy.deepcopy(PENDING), now=NOW + 60)[0])
+
+    def test_decision_before_challenge_refused_even_if_signed_after(self):
+        # Hermes's finding: words said at 10:25, challenge issued 10:29, signed 10:30. Must be refused.
+        early = bs.sign(confirm_payload(said_at="2026-12-12T10:25:00+08:00"), self.priv)
+        self.assertEqual(self.gate(early, bs.NonceStore()), (False, "confirmation predates the challenge"))
 
     def test_confirm_before_challenge_refused(self):
         txn = copy.deepcopy(TXN)
@@ -379,7 +396,7 @@ class ClientModeTests(unittest.TestCase):
         rc, out = self.run_mode(self.args(approve_change="", confirm_change=TXN["plan_id"], transaction_id="txn_1",
                                           applied_sha="f" * 64, challenge="chal_7f3a"))
         self.assertEqual(rc, 0, out)
-        txn = {**copy.deepcopy(TXN), "challenge_issued_at": self.now.timestamp() - 60}
+        txn = {**copy.deepcopy(TXN), "challenge_issued_at": self.now.timestamp() - 180}  # challenge, then Josh at -120
         self.assertEqual(bs.verify_confirm(out["operator_proof"], self.pub, txn), (True, "ok"))
 
     def test_refuses_incoming_ssh_session(self):
