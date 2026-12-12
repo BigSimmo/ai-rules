@@ -7,15 +7,20 @@
 //   deny <id>                                              Hermes /admin plugin only
 //   run-approved                                           the elevated scheduled task only
 import { spawnSync } from 'node:child_process';
-import { approve, createRequest, deny, isAgentEnv, listPending, readAdminKey, readRequest, requestState, runApproved } from './admin-core.mjs';
+import path from 'node:path';
+import { INSTALL_ROOT, approve, cleanChildEnv, createRequest, deny, elevatedStartupProblem, isAgentEnv, listPending, readAdminKey,
+  readRequest, requestState, runApproved } from './admin-core.mjs';
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = name => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined; };
 const print = o => process.stdout.write((typeof o === 'string' ? o : JSON.stringify(o, null, 2)) + '\n');
 
+// Windows PowerShell by absolute path on the install folder's drive (no PATH lookup), with a child environment that
+// carries no node, OpenSSL or .NET loader variables (COR_PROFILER and the like would load a DLL into it, #313 review).
+const POWERSHELL = path.join(path.parse(INSTALL_ROOT).root, 'Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 function psExec(command) {
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
-    { encoding: 'utf8', timeout: 10 * 60_000, windowsHide: true });
+  const r = spawnSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
+    { encoding: 'utf8', timeout: 10 * 60_000, windowsHide: true, env: cleanChildEnv() });
   return { code: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr || (r.error ? String(r.error.message) : '') };
 }
 
@@ -51,6 +56,8 @@ switch (cmd) {
   }
   case 'run-approved': {
     if (isAgentEnv()) { print('REFUSED: only the elevated scheduled task runs approved commands.'); process.exit(2); }
+    const problem = elevatedStartupProblem();
+    if (problem) { print(`REFUSED: ${problem}`); process.exit(2); }
     const results = runApproved({ key: readAdminKey(), exec: psExec });
     print(results.map(r => ({ id: r.id, ran: r.ran, code: r.code, reason: r.reason })));
     break;

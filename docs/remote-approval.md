@@ -29,8 +29,12 @@ unchanged.
    characters): `node scripts/admin-broker/admin.mjs request "<PowerShell command>" --reason "why" --by "<agent>"`,
    shows Josh the command in the chat he is using, and asks him to reply in his Hermes Telegram DM: `/admin show <id>`
    (full command), then `/admin yes <id>` or `/admin no <id>` (`/admin list` shows what is waiting). The Hermes
-   `admin-approve` plugin signs that one command with `admin-approval.key` (a fixed path the hardstops refuse to
-   agents); the elevated task `AgentAdminBroker` runs it once, one command per minute, **only while Josh is logged on**
+   `admin-approve` plugin signs that one command with `admin-approval.key` (the hardstops refuse it to agents in any
+   folder, by split name or wildcard, and refuse the Hermes `secrets` folder); the broker checks the signature against
+   its own copy of the key, which only Administrators and SYSTEM can read. The elevated task `AgentAdminBroker` starts
+   through `cmd.exe /d` and `run-broker.cmd`, which clears `NODE_OPTIONS` and the other loader variables an agent could
+   set in Josh's user environment, and finds its folders from where it is installed, never from environment
+   variables. It runs the command once, one command per minute, **only while Josh is logged on**
    (it stores no password), and writes the output to `results\<id>.json` (`admin.mjs status <id>`). The filter is a
    pattern list, not a full parser: it refuses `-EncodedCommand` and its short forms, `FromBase64String`, `iex` /
    `Invoke-Expression`, download-piped-to-a-shell, invisible characters, anything the vital hardstops refuse, and any
@@ -38,7 +42,9 @@ unchanged.
    (those are Lane 2 and need Josh's exact words through the normal route). The real safeguard is that Josh reads
    the exact command before `/admin yes`. Approvals expire after 15 minutes. Code and state live in admin-owned
    `C:\ProgramData\AgentAdminBroker`; agents may add requests, approvals and refusals there, never delete a refusal
-   or a single-use marker. Install once, elevated: `scripts/admin-broker/install-admin-broker.ps1` (writes a fresh
+   or a single-use marker. Remaining cooperative limit: the plugin's copy of the key is a file of Josh's account, so
+   an agent that hid a read from the hardstops' patterns could forge an approval; a separate signer account would
+   close that. Install once, elevated: `scripts/admin-broker/install-admin-broker.ps1` (writes a fresh
    key each run), then enable the `admin-approve` Hermes plugin and set `JOSH_TELEGRAM_ID` (his Telegram user id) for
    the gateway; without it `/admin` refuses everyone.
 

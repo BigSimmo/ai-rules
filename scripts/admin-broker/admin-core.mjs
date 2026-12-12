@@ -13,8 +13,8 @@
 //      results/<id>.json and every decision to admin-broker.log.jsonl.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, openSync, closeSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { evaluateHardstops } from '../../hardstops.mjs';
 
 export const APPROVAL_TTL_MS = 15 * 60_000;
@@ -22,21 +22,42 @@ export const MAX_COMMAND_CHARS = 1500; // fits whole in one Telegram message, so
 export const AGENT_ENV_MARKERS = ['CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'ANTIGRAVITY_AGENT', 'HERMES_AGENT',
   'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_WORKER_LEASE_ID'];
 
-const testMode = env => String(env.SHARED_GUARD_TEST ?? '').trim() === '1';
-function localAppData(env) {
-  return env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-}
+// The installed copy sits in admin-only C:\ProgramData\AgentAdminBroker\scripts\admin-broker (install-admin-broker.ps1).
+// There the elevated task takes its state folder and key from where this file sits, never from environment variables:
+// user-level ProgramData / LOCALAPPDATA / SHARED_GUARD_TEST overrides could otherwise point it at an agent-made key or
+// used\ folder (#313 review). Test overrides work only in the repo copy.
+export const INSTALL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const RUNNING_INSTALLED = path.basename(INSTALL_ROOT).toLowerCase() === 'agentadminbroker';
+const testMode = env => !RUNNING_INSTALLED && String(env.SHARED_GUARD_TEST ?? '').trim() === '1';
 // State lives under ProgramData, in a folder only Administrators/SYSTEM may change; Josh's account may only add files to
 // requests\, approvals\ and denials\ (and cannot delete denials). used\ and results\ are admin-only (install-admin-broker.ps1).
 export function brokerDir(env = process.env) {
-  return (testMode(env) && env.HERMES_ADMIN_BROKER_DIR) || path.join(env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData', 'AgentAdminBroker', 'state');
+  if (testMode(env) && env.HERMES_ADMIN_BROKER_DIR) return env.HERMES_ADMIN_BROKER_DIR;
+  if (RUNNING_INSTALLED) return path.join(INSTALL_ROOT, 'state');
+  // Repo copy (agents filing requests, the /admin plugin): unprivileged, so a moved folder only hides its own files.
+  return path.join(env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData', 'AgentAdminBroker', 'state');
 }
+// The broker's own copy of the key: next to the installed code, readable only by Administrators and SYSTEM. The /admin
+// plugin signs with Josh's copy in %LOCALAPPDATA%\hermes\secrets (same key); the hardstops refuse both to agents.
 export function adminKeyFile(env = process.env) {
-  // Fixed path outside tests: the hardstops guard this exact name, so no override can move the key out of their sight.
-  return (testMode(env) && env.HERMES_ADMIN_KEY_FILE) || path.join(localAppData(env), 'hermes', 'secrets', 'admin-approval.key');
+  return (testMode(env) && env.HERMES_ADMIN_KEY_FILE) || path.join(INSTALL_ROOT, 'admin-approval.key');
 }
 export function readAdminKey(env = process.env) {
+  if (!RUNNING_INSTALLED && !testMode(env)) return null; // only the installed copy (or a test) ever reads a key
   try { return readFileSync(adminKeyFile(env), 'utf8').trim() || null; } catch { return null; }
+}
+// Variables that make node (before admin.mjs runs) or powershell.exe (.NET) load extra code. run-broker.cmd clears the
+// node ones before node starts; elevatedStartupProblem re-checks, and the approved command gets cleanChildEnv (#313 review).
+const NODE_LOADER_ENV_RE = /^(?:NODE_(?!ENV$)|OPENSSL_)/i;
+const CHILD_LOADER_ENV_RE = /^(?:NODE_|OPENSSL_|COR_|CORECLR_|COMPLUS_|DOTNET_)/i;
+export function elevatedStartupProblem({ env = process.env, execArgv = process.execArgv } = {}) {
+  if (!RUNNING_INSTALLED) return 'run-approved only runs from the installed copy in C:\\ProgramData\\AgentAdminBroker';
+  if (execArgv.length) return 'node was started with extra options';
+  const bad = Object.keys(env).filter(k => NODE_LOADER_ENV_RE.test(k));
+  return bad.length ? `loader variables reached the elevated task: ${bad.join(', ')}` : '';
+}
+export function cleanChildEnv(env = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !CHILD_LOADER_ENV_RE.test(k)));
 }
 export function isAgentEnv(env = process.env) {
   return AGENT_ENV_MARKERS.some(k => env[k]);

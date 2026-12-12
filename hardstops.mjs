@@ -135,12 +135,50 @@ export function readProdKeyFile(env = process.env) {
   try { return readFileSync(defaultProdKeyFile(env), 'utf8').trim() || null; } catch { return null; }
 }
 const PROD_KEY_FILE_RE = /(?:prod|admin)-approval\.key\b/i; // Josh, 12 Dec 2026: admin-approval.key signs /admin yes for the admin helper
+// Josh, 12 Dec 2026 (#313 review): the signing keys are matched in any folder and any case, through split or joined
+// names ('admin-'+'approval.key'), through wildcards that would pick them up (admin-*.key, *.key, *approval*), and
+// the Hermes secrets folder itself is refused, so listing it and piping into Get-Content is caught too.
+// Mirror: _touches_signing_key in hardstops.py.
+const SIGNING_KEY_NAMES = ['prod-approval.key', 'admin-approval.key'];
+const SIGNING_KEY_NORM_RE = /(?:prod|admin)-approval\b|approval\.key\b|hermes\/+secrets\b/;
+function normalizeKeyText(text) {
+  const slashed = String(text).toLowerCase().replace(/\\+/g, '/').replace(/[`^]/g, '');
+  return [slashed, slashed.replace(/['"]\s*[+,&.]?\s*['"]/g, '')]; // as written, and with quoted pieces joined
+}
+function wildcardNameRegExp(glob) {
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i];
+    if (ch === '*') re += '.*';
+    else if (ch === '?') re += '.';
+    else if (ch === '[') {
+      const end = glob.indexOf(']', i + 1);
+      if (end > i + 1) { re += `[${glob.slice(i + 1, end).replace(/^!/, '^').replace(/[\\\]]/g, '\\$&')}]`; i = end; } else re += '\\[';
+    } else re += ch.replace(/[.+^${}()|\\\]]/g, '\\$&');
+  }
+  try { return new RegExp(`^${re}$`); } catch { return null; }
+}
+function wildcardReachesSigningKey(norm) {
+  for (const token of norm.split(/[\s'"=,;|&()<>{}]+/)) {
+    const name = token.slice(token.lastIndexOf('/') + 1);
+    if (!/[*?[]/.test(name) || name.length > 200) continue;
+    if ((name.match(/[a-z0-9._-]/g) || []).length < 3) continue; // a bare * or *.* is everyday use
+    const re = wildcardNameRegExp(name);
+    if (re && SIGNING_KEY_NAMES.some(n => re.test(n))) return true;
+  }
+  return false;
+}
+export function touchesSigningKey(text) {
+  const raw = String(text ?? '');
+  if (PROD_KEY_FILE_RE.test(raw)) return true;
+  return normalizeKeyText(raw).some(norm => SIGNING_KEY_NORM_RE.test(norm) || wildcardReachesSigningKey(norm));
+}
 // Josh, 12 Dec 2026 (review): also the configured file's own name (HERMES_PROD_KEY_FILE) and normalized path fields such as targetPath.
 function touchesProdKeyFile(command, request) {
   let extra = '';
   try { extra = JSON.stringify([request?.toolInput ?? request?.args ?? '', request?.targetPath ?? '', request?.target_path ?? '', request?.path ?? '', request?.filePath ?? '']) ?? ''; } catch { extra = ''; }
   const text = `${command ?? ''}\n${extra}`;
-  if (PROD_KEY_FILE_RE.test(text)) return true;
+  if (touchesSigningKey(text)) return true;
   const own = path.basename(String(defaultProdKeyFile()).replace(/\\/g, '/'));
   return own.length > 0 && text.toLowerCase().replace(/\\\\/g, '/').includes(own.toLowerCase());
 }
