@@ -327,4 +327,59 @@ check('redactObjectPatientData masks only the name and number (one shared rule, 
   assert.doesNotMatch(d.value.text, /123456|Citizen/);
 });
 
+check('UUID first group (letter + 7 digits) is not a UMRN; real UMRN still blocks', () => {
+  const uuidText = 'Test note on task d5872133-18e1-40d4-8f1f-0cc9a6d479d2 for Jane Citizen';
+  assert.equal(checkPatientData(uuidText).blocked, false);
+  assert.equal(checkPatientData(uuidText, { tier: 'paperclip_write' }).blocked, false);
+  const real = 'Patient: Jane Citizen, UMRN A1234567, task d5872133-18e1-40d4-8f1f-0cc9a6d479d2';
+  assert.equal(checkPatientData(real).blocked, true);
+  assert.equal(checkPatientData(real, { tier: 'paperclip_write' }).blocked, true);
+  assert.equal(checkPatientData('Patient: Jane Citizen d5872133').blocked, true);
+});
+
+// Fake task ids with a letter-letter join at each inner hyphen (2nd, 3rd, 4th; the 1st follows a digit here).
+const UUID_LETTER_JOINS = [
+  'd5872133-18ea-b0d4-8f1f-0cc9a6d479d2',
+  'd5872133-18e1-40da-bf1f-0cc9a6d479d2',
+  'd5872133-18e1-40d4-8f1e-ecc9a6d479d2',
+  'D5872133-18EA-B0DA-BF1E-ECC9A6D479D2',
+  'a1234567-abcd-efab-cdef-abcdefabcdef',
+  'f7654321-000a-b00c-d00e-f00000000000',
+];
+check('UUID with letter-letter joins is not a UMRN in the paperclip_write tier either', () => {
+  for (const id of UUID_LETTER_JOINS) {
+    const text = `Test note on task ${id} for Jane Citizen`;
+    assert.equal(checkPatientData(text).blocked, false, id);
+    assert.equal(checkPatientData(text, { tier: 'paperclip_write' }).blocked, false, id);
+  }
+});
+
+check('UMRN next to, inside or glued to a broken UUID still blocks (fail closed)', () => {
+  const id = 'd5872133-18ea-b0da-bf1e-ecc9a6d479d2';
+  const blocked = [
+    'Patient: Jane Citizen A1234567',
+    'Patient: Jane Citizen d5872133',
+    `Patient: Jane Citizen, UMRN A1234567, task ${id}`,
+    `Patient: Jane Citizen, UMRN ${id}`,
+    `Patient: Jane Citizen A1234567 ${id}`,
+    'Patient: Jane Citizen d5872133-18ea-b0da-bf1e-ecc9a6d479d',
+    'Patient: Jane Citizen d5872133-18ea-b0da-bf1e',
+    'Patient: Jane Citizen d5872133-18ea-b0da-bf1e-ecc9a6d479d2a',
+    'Patient: Jane Citizen d5872133-18ea-b0da-bf1e-ecc9a6d479dz',
+    'Patient: Jane Citizen d5872133-18ex-b0da-bf1e-ecc9a6d479d2',
+    'Patient: Jane Citizen d5872133 -18ea-b0da-bf1e-ecc9a6d479d2',
+    'Patient: Jane Citizen d5872133- 18ea-b0da-bf1e-ecc9a6d479d2',
+  ];
+  for (const text of blocked) {
+    assert.equal(checkPatientData(text).blocked, true, text);
+    assert.equal(checkPatientData(text, { tier: 'paperclip_write' }).blocked, true, text);
+  }
+  // Only A-F can start a UUID, so a G-Z letter plus seven digits blocks even with a UUID-shaped tail.
+  for (const lead of ['Z1234567', 'g1234567']) {
+    const text = `Test note on task ${lead}-18ea-b0da-bf1e-ecc9a6d479d2 for Jane Citizen`;
+    assert.equal(checkPatientData(text, { tier: 'paperclip_write' }).blocked, true, text);
+    assert.equal(checkPatientData(`Patient: Jane Citizen ${lead}-18ea-b0da-bf1e-ecc9a6d479d2`).blocked, true, lead);
+  }
+});
+
 console.log(JSON.stringify({ ok: true, suite: 'test-patient-filter.mjs', passed }));
