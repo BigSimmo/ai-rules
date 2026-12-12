@@ -583,6 +583,10 @@ function prodSwitchRefusal(text, stmts, shell) {
     const prefixTok = m[1].split(/\s+/).pop();
     if (/[$`%*?{}()<>]/.test(prefixTok)) return true;
     const tail = m[3].replace(/\s+\d*>>?\s*[^\s"']*$/, '');
+    // Josh, 13 Dec 2026: `approve-in-chat` is the agent route to switch production on after his yes in chat (the
+    // script caps it at 2h and records his words). Its --quote text is free, so only the literal subcommand is checked;
+    // any `$(...)`/backtick inside it is checked on its own as a nested statement.
+    if (/^\s+["']?approve-in-chat["']?(?=\s|$)/.test(tail)) continue;
     if (!/^\s+status(?:\s+[A-Za-z0-9_.:=,\/\\-]+)*\s*$/.test(tail)) return true;
   }
   return false;

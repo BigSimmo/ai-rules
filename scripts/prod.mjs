@@ -12,6 +12,11 @@
 // approval, even when all production is on.
 // `on` needs two environment variables in your terminal: HERMES_APPROVAL_HMAC_KEY (the signing key) and
 // JOSH_TELEGRAM_ID (your id). It refuses, and never prompts, if either is missing. The key is never printed.
+// Chat approval (Josh, 13 Dec 2026): after Josh says yes in the chat he is using, an agent runs
+//   node scripts/prod.mjs approve-in-chat --quote "<Josh's exact words>" --where "<chat, time>" [--for 2h] [--scope ...]
+// which switches production on for at most 2 hours, signed with the key file the guards use (the agent never sees
+// the key) and logged with his words to %LOCALAPPDATA%\hermes\prod-chat-approvals.jsonl. Josh turns this route off by
+// creating %LOCALAPPDATA%\hermes\prod-chat-approvals.off.
 // Agents cannot run `on`, `off`, `open` or `close`: this script refuses when an agent marker is set, and the
 // guards deny the command. `status` only reads the window file and is safe for anyone. Path:
 // HERMES_PROD_OPEN_PATH, else %LOCALAPPDATA%\hermes\PROD_OPEN.json; override per call with --path.
@@ -20,7 +25,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  PROD_WINDOW_MAX_MS, closeProdWindow, defaultProdWindowPath, detectAgentCaller, openProdWindow, signApproval, verifyProdWindowFile,
+  PROD_CHAT_MAX_MS, PROD_WINDOW_MAX_MS, closeProdWindow, defaultProdWindowPath, detectAgentCaller, openProdWindow, openProdWindowFromChat, signApproval, verifyProdWindowFile,
 } from '../hardstops.mjs';
 import { fmtAwstIso } from '../protect-ward-flow.mjs';
 import { parseDuration } from './estop.mjs';
@@ -35,7 +40,7 @@ function parseArgs(argv) {
     if (!a.startsWith('--')) throw new Error(`unexpected argument: ${a}`);
     const eq = a.indexOf('=');
     const key = (eq > 0 ? a.slice(2, eq) : a.slice(2));
-    if (!['for', 'scope', 'path'].includes(key)) throw new Error(`unknown option: --${key}`);
+    if (!['for', 'scope', 'path', 'quote', 'where', 'by'].includes(key)) throw new Error(`unknown option: --${key}`);
     const val = eq > 0 ? a.slice(eq + 1) : argv[++i];
     if (val === undefined || val === '') throw new Error(`--${key} needs a value`);
     out.flags[key] = val;
@@ -80,6 +85,21 @@ export function main(argv, { now = Date.now(), env = process.env, log = console.
       if (allOn) log('Database migrations still need their own signed per-migration approval.');
       return 0;
     }
+    case 'approve-in-chat': {
+      let durationMs = PROD_CHAT_MAX_MS;
+      if (args.flags.for !== undefined) {
+        durationMs = parseDuration(args.flags.for);
+        if (durationMs === null) { err(`cannot read --for "${args.flags.for}" (try 30m, 1h, 2h)`); return 2; }
+      }
+      const scopes = String(args.flags.scope ?? 'all').split(/[,\s]+/).map(s => s.trim()).filter(Boolean);
+      const by = args.flags.by ?? detectAgentCaller(env) ?? 'agent';
+      const res = openProdWindowFromChat({ windowPath, durationMs, scopes, quote: args.flags.quote, where: args.flags.where, by, env, now });
+      if (!res.ok) { err(res.reason); return 2; }
+      const allOn = res.window.scopes.includes('all');
+      log(`${allOn ? 'Production is ON (all systems)' : `Production is ON for: ${res.window.scopes.join(', ')}`} until ${fmtAwstIso(Date.parse(res.window.expires_at))}, on Josh's chat approval ("${res.window.approved_quote}", ${res.window.approved_where}).`);
+      if (allOn) log('Database migrations still need their own signed per-migration approval.');
+      return 0;
+    }
     case 'off':
     case 'close': {
       const res = closeProdWindow({ windowPath, env });
@@ -104,7 +124,7 @@ export function main(argv, { now = Date.now(), env = process.env, log = console.
       return 0;
     }
     default:
-      err('usage:\n  node scripts/prod.mjs on                (all production, 2 hours)\n  node scripts/prod.mjs on --for 24h      (all production, 24 hours, the maximum)\n  node scripts/prod.mjs off\n  node scripts/prod.mjs status\nadvanced: on --scope supabase,railway,cloudflare (only those services); open/close are aliases of on/off; --path FILE');
+      err('usage:\n  node scripts/prod.mjs on                (all production, 2 hours)\n  node scripts/prod.mjs on --for 24h      (all production, 24 hours, the maximum)\n  node scripts/prod.mjs off\n  node scripts/prod.mjs status\n  node scripts/prod.mjs approve-in-chat --quote "<Josh\'s words>" --where "<chat, time>"   (agents, after Josh says yes in chat; at most 2h)\nadvanced: on --scope supabase,railway,cloudflare (only those services); open/close are aliases of on/off; --path FILE');
       return 2;
   }
 }

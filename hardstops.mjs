@@ -17,7 +17,7 @@
  *
  * Zero external dependencies. Fail-closed on malformed inputs or corrupt flags.
  */
-import { createHmac, createHash, timingSafeEqual } from 'node:crypto';
+import { createHmac, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1246,6 +1246,87 @@ export function openProdWindow({
     nonce,
   };
   win.signature = hmacHex(secretKey, canonicalProdWindowPayload(win));
+  mkdirSync(path.dirname(windowPath), { recursive: true });
+  const tmp = `${windowPath}.tmp-${process.pid}`;
+  writeFileSync(tmp, `${JSON.stringify(win, null, 2)}\n`, 'utf8');
+  renameSync(tmp, windowPath);
+  return { ok: true, window: win };
+}
+
+// Josh, 13 Dec 2026 (card "Yes, chat approval opens it"): an agent may switch production on for up to 2 hours after
+// Josh approves it in the chat he is using. The agent records his exact words and where they came from; the
+// window is signed with the same key file the guards verify with (created here if it does not exist yet), so the
+// agent never handles the key. Josh's off switch: a file named prod-chat-approvals.off in the Hermes folder.
+// Accepted risk (shown on the card): anything that can fake a chat approval could switch production on for 2 hours.
+// The vital-set hardstops, ESTOP and the per-migration signed approval still apply inside the window.
+export const PROD_CHAT_MAX_MS = 2 * 3_600_000;
+export function defaultProdChatOffPath(env = process.env) {
+  return path.join(defaultHermesDir(env), 'prod-chat-approvals.off');
+}
+export function defaultProdChatLogPath(env = process.env) {
+  return path.join(defaultHermesDir(env), 'prod-chat-approvals.jsonl');
+}
+function ensureProdKey(env) {
+  const existing = readProdKeyFile(env) || String(env?.HERMES_APPROVAL_HMAC_KEY || '').trim();
+  if (existing) return existing;
+  const file = defaultProdKeyFile(env);
+  mkdirSync(path.dirname(file), { recursive: true });
+  const key = randomBytes(32).toString('hex');
+  writeFileSync(file, `${key}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+  return readProdKeyFile(env);
+}
+export function openProdWindowFromChat({
+  windowPath = defaultProdWindowPath(),
+  durationMs = PROD_CHAT_MAX_MS,
+  scopes = ['all'],
+  quote,
+  where,
+  by = 'agent',
+  env = process.env,
+  logPath = null,
+  now = Date.now(),
+} = {}) {
+  if (existsSync(defaultProdChatOffPath(env))) {
+    return { ok: false, code: 'PROD_CHAT_OFF', reason: 'BLOCKED: Josh has switched chat approvals for production off (prod-chat-approvals.off). He can still run prod.mjs on himself.' };
+  }
+  const q = String(quote ?? '').trim();
+  const w = String(where ?? '').trim();
+  if (q.length < 2 || !w) {
+    return { ok: false, code: 'PROD_CHAT_NO_QUOTE', reason: 'BLOCKED: give Josh\'s exact words (--quote) and the chat and time they came from (--where).' };
+  }
+  const ms = Number(durationMs);
+  if (!Number.isFinite(ms) || ms <= 0 || ms > PROD_CHAT_MAX_MS) {
+    return { ok: false, code: 'PROD_CHAT_TOO_LONG', reason: 'BLOCKED: a production window approved in chat lasts at most 2h. For longer, Josh runs prod.mjs on --for 24h himself.' };
+  }
+  const normScopes = [...new Set((Array.isArray(scopes) ? scopes : [scopes]).map(s => String(s).trim().toLowerCase()).map(s => (s === '*' ? 'all' : s)).filter(Boolean))];
+  if (normScopes.length === 0) {
+    return { ok: false, code: 'PROD_OPEN_NO_SCOPE', reason: 'BLOCKED: L1.15 prod open requires at least one explicit scope.' };
+  }
+  let key;
+  try { key = ensureProdKey(env); } catch (e) { key = readProdKeyFile(env); }
+  if (!key) {
+    return { ok: false, code: 'PROD_WINDOW_NO_KEY', reason: 'BLOCKED: the production signing key file could not be read or created (fail-closed).' };
+  }
+  const who = String(by || 'agent').replace(/[^\w .()@:-]/g, '').slice(0, 60) || 'agent';
+  const win = {
+    schema_version: 1,
+    active: true,
+    opened_by: `chat:${who}`,
+    created_at: new Date(now).toISOString(),
+    expires_at: new Date(now + ms).toISOString(),
+    scopes: normScopes,
+    nonce: `chat-${randomBytes(16).toString('hex')}`,
+  };
+  win.signature = hmacHex(key, canonicalProdWindowPayload(win));
+  win.approved_quote = q.slice(0, 500);
+  win.approved_where = w.slice(0, 200);
+  const log = logPath ?? defaultProdChatLogPath(env);
+  try {
+    mkdirSync(path.dirname(log), { recursive: true });
+    appendFileSync(log, `${JSON.stringify({ at: win.created_at, by: who, quote: win.approved_quote, where: win.approved_where, scopes: normScopes, expires_at: win.expires_at })}\n`, 'utf8');
+  } catch (err) {
+    return { ok: false, code: 'PROD_AUDIT_LOG_WRITE_FAILED', reason: `BLOCKED: could not record the chat approval (${err?.code || 'write_error'}); production stays off.` };
+  }
   mkdirSync(path.dirname(windowPath), { recursive: true });
   const tmp = `${windowPath}.tmp-${process.pid}`;
   writeFileSync(tmp, `${JSON.stringify(win, null, 2)}\n`, 'utf8');

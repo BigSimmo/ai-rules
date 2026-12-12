@@ -2842,6 +2842,7 @@ def _load_hardstops_module():
 _PROD_OPEN_HINT = (
     ' This is a production write through an MCP tool server: the owner must run `node scripts/prod.mjs on` '
     'in their own terminal (add `--for 24h` for up to a day; it turns on all production, or `--scope railway` for one service) to switch production on first.'
+    ' Or, after the owner says yes in the chat they are using, run `node scripts/prod.mjs approve-in-chat --quote "<their exact words>" --where "<chat, time>"` (at most 2h).'
 )
 
 

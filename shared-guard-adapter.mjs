@@ -3260,7 +3260,7 @@ if (isDirect) {
         && /^\s*(?:CLAUDE_ALLOW_PROTECTED_DELETE=1\s|\$env:CLAUDE_ALLOW_PROTECTED_DELETE\s*=\s*["']?1["']?\s*;)/.test(command ?? '');
       // Josh, 10 Dec 2026: a production MCP write refused only because the prod window is closed, out of scope or unusable tells the agent how to proceed.
       const prodWindowHint = (!hsVerdict.allowed && /^PROD_WINDOW_/.test(String(hsVerdict.code)) && mcpProductionOperation(mcpPayload, rawTool))
-        ? " This is a production write through an MCP tool server: the owner must run `node scripts/prod.mjs on` in their own terminal (add `--for 24h` for up to a day; it turns on all production, or `--scope railway` for one service) to switch production on first."
+        ? " This is a production write through an MCP tool server: the owner must run `node scripts/prod.mjs on` in their own terminal (add `--for 24h` for up to a day; it turns on all production, or `--scope railway` for one service) to switch production on first. Or, after the owner says yes in the chat they are using, run `node scripts/prod.mjs approve-in-chat --quote \"<their exact words>\" --where \"<chat, time>\"` (at most 2h)."
         : '';
       const hardstopDeny = (!hsVerdict.allowed && !allowInteractiveDeleteOverride) ? hsVerdict.reason + prodWindowHint : null;
 

@@ -286,6 +286,20 @@ test('prod switch: indirect, quoted, reordered and variable invocations are refu
   }
 });
 
+test('prod switch: approve-in-chat is the agent route (Josh, 13 Dec 2026); tricks around it stay refused', t => {
+  const f = fixture(t);
+  const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
+  for (const cmd of ['node scripts/prod.mjs approve-in-chat --quote "Yes, switch production on" --where "Claude app, 13 Dec 06:20 AWST"',
+    "node scripts/prod.mjs approve-in-chat --quote 'yes go ahead, $5 is fine' --where 'Claude chat' --for 1h --scope railway",
+    'cd /x && node "scripts/prod.mjs" approve-in-chat --quote "ok" --where "chat"']) {
+    assert.equal(run(cmd), null, cmd);
+  }
+  for (const cmd of ['node scripts/prod.mjs approve-in-chat --quote "$(node scripts/prod.mjs on)" --where x', 'node scripts/prod.mjs approve-in-chat --quote x --where y; node scripts/prod.mjs on',
+    'node scripts/prod.mjs approve-in-chat --quote x --where y && node scripts/prod.mjs off']) {
+    assert.match(run(cmd) ?? '', /cannot open or close the production window/, cmd);
+  }
+});
+
 test('M1: the CLI runs end to end as a child process', t => {
   const f = fixture(t);
   const env = { ...CLEAN_ENV, HERMES_ESTOP_PATH: f.estopPath };
