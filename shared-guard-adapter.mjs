@@ -1286,6 +1286,12 @@ function acquireLockFile(lockPath) {
   }
 }
 
+// Josh, 13 Dec 2026 (batch A): one-line warning on stderr and in the guard log; never a refusal.
+function writerLeaseWarning(message) {
+  try { process.stderr.write(`[shared-guard] WARNING: ${message}\n`); } catch {}
+  try { receipt('warn-writer-lease'); } catch {}
+}
+
 function activeWriterLeaseDecision(absPath, payload) {
   if (!isSharedCriticalFile(absPath)) return null;
   const dir = leaseDir();
@@ -1294,7 +1300,9 @@ function activeWriterLeaseDecision(absPath, payload) {
   const lockPath = `${leasePath}.lock`;
   const lockFd = acquireLockFile(lockPath);
   if (lockFd === null) {
-    return `BLOCKED: active writer lease lock contention on ${absPath}. Retry briefly or verify no concurrent writer is active.`;
+    // Josh, 13 Dec 2026 (batch A): the writer lease is a warning, not a refusal; lock contention warns and lets the write through.
+    writerLeaseWarning(`writer lease lock contention on ${absPath}; allowing the write (lease is advisory). Verify no concurrent writer is active.`);
+    return null;
   }
 
   try {
@@ -1327,7 +1335,10 @@ function activeWriterLeaseDecision(absPath, payload) {
           && String(existing.writer ?? '') === current.writer
           && (existing.session_id ?? null) === current.session_id;
         if (!sameWriter) {
-          return `BLOCKED: active writer lease on ${absPath} is held by ${existing.writer || 'unknown'} (pid=${existingPid}, session=${existing.session_id ?? 'none'}) until ${existing.expires_at}. Wait for the 180s lease to expire or coordinate with the active writer.`;
+          // Josh, 13 Dec 2026 (batch A): another live writer holds the 180s lease. Warn and allow instead of refusing; the existing lease is left
+          // with its holder (it is not overwritten), so the holder's own writes keep passing without a warning.
+          writerLeaseWarning(`active writer lease on ${absPath} is held by ${existing.writer || 'unknown'} (pid=${existingPid}, session=${existing.session_id ?? 'none'}) until ${existing.expires_at}. Allowing this write anyway (the 180s lease is advisory); coordinate with the active writer to avoid clobbering.`);
+          return null;
         }
       }
     }
@@ -1582,6 +1593,35 @@ export function isNoCostGcloudChange(innerArgs) {
   }
   return false;
 }
+// Josh, 13 Dec 2026 (batch A): gcloud changes are allowed except billing, IAM / policy, secrets (Secret Manager, KMS), service accounts and their keys, project
+// create / delete / move, organization and folder changes. Remote-shell and tooling commands (ssh, scp, docker, components, auth, infra-manager) and any
+// credential / impersonation / secret / IAM-style flag (--service-account, --set-secrets, --allow-unauthenticated ...) still ask. Mirror: _is_gcloud_allowed_change in supermemory_hook.py.
+const GCLOUD_CHANGE_NEVER_POSITIONAL_RE = /^(?:iam|secrets?|secretmanager|kms|billing|organizations?|folders?|service-accounts?|org-policies|projects|resource-manager|access-context-manager|identity|auth|components|ssh|scp|docker|infra-manager|keys?|policy-troubleshoot)$|iam|polic(?:y|ies)|secret|-keys?$|service-account/;
+const GCLOUD_CHANGE_NEVER_FLAG_RE = /impersonate|account|billing|credential|token|secret|iam|service-account|unauthenticated|member|role|polic(?:y|ies)|key/;
+export function isGcloudAllowedChange(innerArgs) {
+  let tokens = null;
+  if (Array.isArray(innerArgs?.args) && innerArgs.args.length && innerArgs.args.every(a => typeof a === 'string')) tokens = innerArgs.args.map(a => a.trim()).filter(Boolean);
+  else if (typeof innerArgs?.command === 'string' && innerArgs.command.trim()) tokens = splitShellArgs(innerArgs.command.trim());
+  if (!tokens || !tokens.length) return false;
+  if (tokens[0].toLowerCase() === 'gcloud') tokens = tokens.slice(1);
+  if (!tokens.length) return false;
+  const positionals = [];
+  let skipNext = false;
+  for (const tok of tokens) {
+    if (GCLOUD_SHELL_META_RE.test(tok)) return false;
+    const low = tok.toLowerCase();
+    if (skipNext) { skipNext = false; continue; }
+    if (low.startsWith('-')) {
+      const flagName = low.split('=', 1)[0];
+      if (GCLOUD_CHANGE_NEVER_FLAG_RE.test(flagName)) return false;
+      if (!low.includes('=') && GCLOUD_VALUE_FLAGS.has(flagName)) skipNext = true;
+      continue;
+    }
+    positionals.push(low);
+  }
+  if (!positionals.length || positionals[0] === 'config') return false; // `config set account ...` changes the signed-in identity; the no-cost `config set project|region|zone` is allowed separately
+  return !positionals.some(p => GCLOUD_CHANGE_NEVER_POSITIONAL_RE.test(p));
+}
 // Josh, 12 Dec 2026: Josh pre-approved agents restarting/rebuilding the Paperclip server: `compute instances start|stop|reset|describe|get-serial-port-output <INSTANCE>`,
 // `compute ssh <INSTANCE>` (--command/--zone/--project/--tunnel-through-iap/--quiet only) and `logging read ...`. INSTANCE must be in env PAPERCLIP_GCP_INSTANCES
 // (comma list) or, when unset, have "paperclip" as a word part. Credential/impersonation flags and anything iam/billing/secrets still ask.
@@ -1642,6 +1682,16 @@ function gcloudLabelVerbPositionOk(positionals, verbs) {
   const i = at[0];
   if (i < 1 || positionals.length - i > 2) return false;
   return positionals.every((p, j) => j === i || (!GCLOUD_BLOCKED_TOKENS.has(p) && !GCLOUD_COMPOUND_WRITE_VERB_RE.test(p)));
+}
+
+// Josh, 13 Dec 2026 (batch A): branch / ref names a GitHub delete call names (branch, ref, name, branch_name), normalised without refs/heads/.
+function githubNamedBranches(innerArgs) {
+  const out = [];
+  for (const k of ['branch', 'ref', 'name', 'branch_name', 'branchName']) {
+    const v = innerArgs?.[k];
+    if (typeof v === 'string' && v.trim()) out.push(v.trim().toLowerCase().replace(/^refs\//, '').replace(/^heads\//, ''));
+  }
+  return out;
 }
 
 function hasMcpAttendees(value, depth = 0) {
@@ -1822,7 +1872,7 @@ export function mcpProductionOperation(mcpPayload, rawTool = '') {
     if (!isRailwayWriteTarget(target) || railwayWriteIsNonProduction(target, innerArgs)) return null;
     return { action: /deploy/i.test(target) ? 'prod_deploy' : 'prod_write', scope: 'railway' };
   }
-  if (isCloudflareServer(server) && cloudflareTargetIsWrite(target, innerArgs)) {
+  if (isCloudflareServer(server) && cloudflareTargetIsWrite(target, innerArgs) && !cloudflareNamesNonProduction(target, innerArgs)) {
     return { action: /deploy/i.test(target) ? 'prod_deploy' : 'prod_write', scope: 'cloudflare' };
   }
   return null;
@@ -1836,6 +1886,22 @@ function isRailwayWriteTarget(target) {
 // covers a create/delete/edit/update suffix and non-read-only D1 SQL. An explicit HTTP GET on `execute` stays a read.
 function isCloudflareServer(server) {
   return server === 'cloudflare_cloudflare' || server === 'cloudflare' || /^cloudflare[_-]/i.test(server);
+}
+// Josh, 13 Dec 2026 (batch A): a Cloudflare write whose target clearly NAMES a non-production resource (worker / script / route / zone / database / bucket / namespace
+// with a dev, staging, stage, test, preview, sandbox, scratch or tmp name part, and no prod / live / main / master / release part) no longer asks or needs the prod window.
+// The opaque API `execute`, anything secret / token related and calls that name no resource keep the ask. Mirror: _cloudflare_names_non_production in supermemory_hook.py.
+const CLOUDFLARE_NONPROD_TOKENS = new Set(['dev', 'staging', 'stage', 'test', 'preview', 'sandbox', 'scratch', 'tmp']);
+const CLOUDFLARE_PROD_TOKENS = new Set(['prod', 'production', 'live', 'main', 'master', 'release']);
+const CLOUDFLARE_NAME_KEYS = ['name', 'script_name', 'scriptName', 'worker_name', 'workerName', 'database_name', 'databaseName', 'db_name', 'bucket_name', 'bucketName', 'title', 'namespace_name', 'route', 'pattern', 'zone', 'zone_name', 'hostname'];
+export function cloudflareNamesNonProduction(target, innerArgs) {
+  if (target === 'execute' || /secret|token|credential|api[-_]?key|password/i.test(target)) return false;
+  if (!innerArgs || typeof innerArgs !== 'object') return false;
+  const names = CLOUDFLARE_NAME_KEYS.map(k => innerArgs[k]).filter(v => typeof v === 'string' && v.trim());
+  if (!names.length) return false;
+  return names.every(n => {
+    const tokens = n.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    return tokens.some(t => CLOUDFLARE_NONPROD_TOKENS.has(t)) && !tokens.some(t => CLOUDFLARE_PROD_TOKENS.has(t));
+  });
 }
 function cloudflareTargetIsWrite(target, innerArgs) {
   if (target === 'execute') {
@@ -1859,15 +1925,15 @@ export function billingNameHit(name) {
   const providerSlug = /^[A-Z0-9]+(?:_[A-Z0-9]+)+$/.test(String(name ?? ''));
   if (BILLING_READ_FIRST.has(tokens[0]) || (providerSlug && BILLING_READ_FIRST.has(tokens[1])) || (tokens.length === 1 && BILLING_READ_COMPACT_RE.test(tokens[0]))) return false;
   const has = (...words) => words.some(w => tokens.includes(w));
-  if (tokens.length === 1 && /(?:billing|checkout|topup)/.test(tokens[0])) return true;
-  // A git-style checkout (checkout_branch, checkout_ref) is not a purchase.
-  if (has('checkout') && !has('branch', 'ref', 'commit', 'tag', 'repo', 'repository', 'file', 'files', 'pr', 'pull', 'worktree')) return true;
+  // Josh, 13 Dec 2026 (batch A): only clear money actions. A bare `checkout` (git checkouts, planning tools) no longer hits; a checkout SESSION
+  // (create_checkout_session, create_checkout) still does. The generic plan + change/select/choose rule is gone (upgrade_plan still hits below).
+  if (tokens.length === 1 && /(?:billing|topup)/.test(tokens[0])) return true;
+  if (has('checkout') && has('session', 'sessions', 'create') && !has('branch', 'ref', 'commit', 'tag', 'repo', 'repository', 'file', 'files', 'pr', 'pull', 'worktree')) return true;
   if (has('billing', 'topup', 'subscribe', 'buy', 'purchase', 'pay')) return true;
   if (tokens.some((t, i) => t === 'top' && tokens[i + 1] === 'up')) return true;
   if (has('credit', 'credits') && has('add', 'purchase', 'buy', 'top', 'topup', 'recharge', 'load', 'fund', 'grant', 'redeem', 'apply', 'card')) return true;
   if (has('upgrade', 'downgrade') && has('plan', 'subscription', 'tier', 'account', 'license', 'seat', 'seats', 'storage', 'quota')) return true;
   if (has('subscription', 'subscriptions') && has('change', 'switch', 'update', 'modify', 'cancel', 'create', 'start', 'renew', 'upgrade', 'downgrade', 'set')) return true;
-  if (has('plan') && has('change', 'switch', 'select', 'choose')) return true;
   if (has('payment', 'payments') && has('method', 'methods', 'source', 'intent', 'link', 'create', 'make', 'send', 'submit', 'process', 'capture', 'authorize', 'add', 'update', 'set', 'confirm', 'initiate', 'execute')) return true;
   if (has('charge', 'charges') && has('create', 'capture', 'make', 'add', 'submit')) return true;
   return false;
@@ -1993,15 +2059,13 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
       const phiDeny = denyIfStoreSendPhi('Crosswalk write');
       if (phiDeny) return phiDeny;
     }
-    if (target === 'remove') {
-      return askOrOpen(`Crosswalk 'remove' modifies channel membership and requires Josh's confirmation.`, { vital: false });
-    }
+    // Josh, 13 Dec 2026 (batch A): Crosswalk 'remove' (leaving or removing channel membership) no longer asks; the patient filter above still runs.
     return { decision: 'allow' };
   }
 
   if (server === 'gcloud-mcp' || server === 'gcloud_mcp') {
     if (target === 'run_gcloud_command' || target === 'run_gcloud') {
-      return isReadonlyGcloud(innerArgs) || isNoCostGcloudChange(innerArgs) || isPaperclipVmOp(innerArgs) // Josh, 12 Dec 2026: Paperclip VM ops
+      return isReadonlyGcloud(innerArgs) || isNoCostGcloudChange(innerArgs) || isPaperclipVmOp(innerArgs) || isGcloudAllowedChange(innerArgs) // Josh, 12 Dec 2026: Paperclip VM ops; 13 Dec 2026 (batch A): ordinary changes
         ? { decision: 'allow' }
         : askOrDeny('Mutating or sensitive gcloud MCP command requires Josh\'s confirmation.');
     }
@@ -2033,6 +2097,9 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     if (target === 'execute_sql' && isReadOnlySql(innerArgs.query)) return { decision: 'allow' };
     const phiDeny = denyIfStoreSendPhi('Supabase write');
     if (phiDeny) return phiDeny;
+    // Josh, 13 Dec 2026 (batch A): Supabase BRANCH operations (create / reset / rebase / delete a development branch) no longer ask. The payload cannot show whether
+    // a branch project ref is in use, so apply_migration / execute_sql / merge_branch keep their ask (and the production window); the Ward isolation deny above is unchanged.
+    if (['create_branch', 'reset_branch', 'rebase_branch', 'delete_branch'].includes(target)) return { decision: 'allow' };
     return askOrDeny(`Supabase MCP write/SQL/migration/deploy/branch-delete action '${target}' requires Josh's confirmation.`);
   }
 
@@ -2046,7 +2113,8 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     }
     // Josh, 10 Dec 2026: notion-delete-pages only moves pages to trash (restorable), so it no longer asks.
     // Database deletion and calendar cancellations still ask.
-    if (['notion-delete-databases', 'notion-calendar-cancel-events'].includes(target)) {
+    // Josh, 13 Dec 2026 (batch A): notion-delete-databases no longer asks either (Notion trash keeps it 30 days); calendar cancels still ask (they message other people).
+    if (['notion-calendar-cancel-events'].includes(target)) {
       return askOrDeny(`Notion destructive action '${target}' requires Josh's confirmation.`);
     }
     if (['notion-calendar-create-events', 'notion-calendar-update-events'].includes(target) && hasMcpAttendees(innerArgs)) {
@@ -2070,6 +2138,7 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
     if (cloudflareTargetIsWrite(target, innerArgs)) {
       const phiDeny = denyIfStoreSendPhi('Cloudflare write');
       if (phiDeny) return phiDeny;
+      if (cloudflareNamesNonProduction(target, innerArgs)) return { decision: 'allow' }; // Josh, 13 Dec 2026 (batch A)
       return askOrDeny(`Cloudflare action '${target}' may mutate infrastructure and requires Josh's confirmation.`);
     }
     return { decision: 'allow' };
@@ -2129,7 +2198,32 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
       if (pr.ok) return { decision: 'allow' };
       if (!pr.reason.startsWith('owner-gated files modified') && githubMergeRepoIsNonDeploying(innerArgs)) return { decision: 'allow' };
     }
-    if (['merge_pull_request', 'delete_branch', 'delete_ref', 'delete_repository', 'delete_file'].includes(target)) {
+    // Josh, 13 Dec 2026 (batch A): delete_branch / delete_ref are allowed unless they name main or master (refused as a push to main, which cannot be approved here);
+    // delete_file is allowed unless its target branch is main or master (or unnamed, i.e. the default branch), like push_files / create_or_update_file.
+    if (target === 'delete_branch' || target === 'delete_ref') {
+      const named = githubNamedBranches(innerArgs);
+      if (named.some(b => b === 'main' || b === 'master')) {
+        return {
+          decision: 'deny',
+          hard: true,
+          reason: `BLOCKED: GitHub '${target}' on '${named.join(', ')}' is a push to main and cannot be approved through this guard.`,
+        };
+      }
+      if (!named.length) return askOrDeny(`GitHub action '${target}' names no branch, so it requires Josh's confirmation.`);
+      return { decision: 'allow' };
+    }
+    if (target === 'delete_file') {
+      const branch = String(innerArgs.branch ?? '').trim().toLowerCase().replace(/^refs\/heads\//, '');
+      if (!branch || branch === 'main' || branch === 'master') {
+        return {
+          decision: 'deny',
+          hard: true,
+          reason: `BLOCKED: GitHub 'delete_file' on '${branch || 'unspecified'}' is a write to main and cannot be approved through this guard.`,
+        };
+      }
+      return { decision: 'allow' };
+    }
+    if (['merge_pull_request', 'delete_repository'].includes(target)) {
       return askOrDeny(`GitHub action '${target}' requires Josh's confirmation.`);
     }
     if (['push_files', 'create_or_update_file'].includes(target)) {

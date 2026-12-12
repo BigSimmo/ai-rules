@@ -82,7 +82,8 @@ const PROTECTED = new RegExp([
 // routine. A Claude project folder holds that project's memory and transcripts.
 // Checked against each resolved deletion target (not the raw text), so `cd ~/ai-rules && rm x` passes.
 const HOME = homedir().replaceAll('\\', '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const TARGET_ONLY = new RegExp(String.raw`^${HOME}/(?:ai-rules|LocalNotes|\.claude|\.codex)$|/\.claude/projects(?:/[^/]+)?$`, 'i');
+// Josh, 13 Dec 2026 (batch A): ai-rules protection is the folder itself and its .git folder; files inside stay deletable/movable.
+const TARGET_ONLY = new RegExp(String.raw`^${HOME}/(?:ai-rules(?:/\.git(?:/.*)?)?|LocalNotes|\.claude|\.codex)$|/\.claude/projects(?:/[^/]+)?$`, 'i');
 // 8 Nov 2026 overhaul: plain `git worktree remove`/`prune` are allowed (git refuses a dirty worktree and
 // the branch keeps its commits). Forced removal and moves stay blocked.
 const WORKTREE_GIT = /git\s+worktree\s+(move|remove\s+[^;&|\n]*(-f\b|--force))/i;
@@ -2069,6 +2070,8 @@ function structuralDecision(text, base, shell, depth) {
   const assignedVars = new Map();
   const unscopedAssignPaths = [];
   const loopStack = [];
+  // Review fix (13 Dec 2026): GIT_DIR/GIT_WORK_TREE set anywhere in the command (VAR=x git ..., export, $env:) keeps git strict.
+  let gitEnvSeen = /(?:^|[\s;&|(])(?:\$env:)?GIT_(?:DIR|WORK_TREE)\s*=/i.test(text);
   for (const stmt of statementChunks(text, shell)) {
     const trimmedStmt = stmt.trim();
     const stmtPaths = stmt.match(EMBEDDED_PATH) ?? [];
@@ -2143,7 +2146,7 @@ function structuralDecision(text, base, shell, depth) {
       const program = path.win32.basename(path.posix.basename(tokens[i])).toLowerCase().replace(/\.exe$/, '');
       const args = tokens.slice(i + 1);
       if (CD.has(program) || /^(?:os\.chdir|process\.chdir)$/i.test(program)) { const target = args.find(t => !t.startsWith('-')); if (target) cwd = absolutePath(target, cwd) ?? cwd; continue; }
-      if (program === 'git') { const deny = gitDecision(args, cwd); if (deny) return deny; continue; }
+      if (program === 'git') { const deny = gitDecision(args, cwd, gitEnvSeen || tokens.slice(0, i).some(t => /^(?:\$env:)?GIT_(?:DIR|WORK_TREE)=/i.test(t))); if (deny) return deny; continue; }
       if (SHELLS.has(program)) {
         const at = args.findIndex(t => ['-c', '-command', '/c', '/k'].includes(t.toLowerCase()));
         if (at >= 0) {
@@ -2336,6 +2339,18 @@ function isCheckoutRoot(value, cwd) {
   return false;
 }
 
+// Josh, 13 Dec 2026 (batch A): git says "not a git repository" -> there is no uncommitted work or unpushed branch to lose, so clean/reset/checkout/branch-delete are allowed.
+// Any other failure (unknown folder, git missing, timeout) still refuses. A custom --git-dir/--work-tree/GIT_DIR keeps today's strictness.
+let gitCustomRepo = false; // set by gitDecision when the command names --git-dir/--work-tree
+function notAGitRepo(dir) {
+  if (!dir || gitCustomRepo || process.env.GIT_DIR || process.env.GIT_WORK_TREE) return false;
+  try {
+    execFileSync('git', ['-C', dir, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5000,
+      env: { ...process.env, LC_ALL: 'C', LANGUAGE: 'C', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' } });
+    return false;
+  } catch (e) { return /not a git repository/i.test(String(e?.stderr || '')); }
+}
+
 function gitRead(dir, args, timeout = 5000) {
   try {
     return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout, maxBuffer: 1_000_000,
@@ -2345,7 +2360,7 @@ function gitRead(dir, args, timeout = 5000) {
 
 // Commits on the branch that no other local branch and no remote-tracking ref holds.
 function localBranchAtRisk(dir, name) {
-  if (!dir || gitRead(dir, ['rev-parse', '--git-dir']) === null) return true;
+  if (!dir || gitRead(dir, ['rev-parse', '--git-dir']) === null) return !notAGitRepo(dir);
   const branch = name.replace(/^refs\/heads\//, '');
   if (gitRead(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]) === null) return false; // nothing to lose
   const count = gitRead(dir, ['rev-list', '--count', `refs/heads/${branch}`, '--not', '--remotes', `--exclude=${branch}`, '--branches']); // --exclude takes the name without refs/heads/
@@ -2356,6 +2371,7 @@ function localBranchAtRisk(dir, name) {
 // branch or remote-tracking ref. A branch already gone from the remote has nothing to lose.
 function remoteBranchAtRisk(dir, remote, name) {
   if (!dir || !remote) return true;
+  if (notAGitRepo(dir)) return false;
   const branch = name.replace(/^refs\/heads\//, '');
   const listing = gitRead(dir, ['ls-remote', remote, `refs/heads/${branch}`], 20000);
   if (listing === null) return true;
@@ -2369,6 +2385,7 @@ function remoteBranchAtRisk(dir, remote, name) {
 // A checkout/restore over a folder, glob or the whole tree, when those paths have modified files.
 function pathspecDiscards(dir, specs) {
   if (!dir) return true;
+  if (notAGitRepo(dir)) return false;
   const wide = specs.some(s => /^(?:\.|\.\/|:\/|:\/\*|\*)$/.test(s) || /[*?[]/.test(s) || s.startsWith(':(') ||
     (() => { try { return statSync(absolutePath(s, dir) ?? '').isDirectory(); } catch { return false; } })());
   if (!wide) return false;
@@ -2377,8 +2394,9 @@ function pathspecDiscards(dir, specs) {
 }
 
 const SHORT_FLAGS = f => /^-[A-Za-z]+$/.test(f);
-function gitDecision(args, cwd) {
+function gitDecision(args, cwd, envRepo = false) {
   let i = 0, dir = cwd;
+  gitCustomRepo = envRepo || args.some(a => /^--(?:git-dir|work-tree)(?:=|$)/.test(a));
   while (i < args.length && args[i].startsWith('-')) {
     const a = args[i];
     if (a === '-C') { dir = absolutePath(args[i + 1] ?? '', dir); i += 2; continue; }
@@ -2413,6 +2431,7 @@ function gitDecision(args, cwd) {
   if (sub === 'clean') {
     if (!flags.some(f => f === '--force' || (SHORT_FLAGS(f) && f.includes('f')))) return null;
     if (!dir) return DISCARD_REASON;
+    if (notAGitRepo(dir)) return null;
     const dry = ['clean', '-n'];
     for (let k = 0; k < rest.length; k++) {
       const a = rest[k];
@@ -2428,6 +2447,7 @@ function gitDecision(args, cwd) {
   if (sub === 'reset') {
     if (!rest.includes('--hard')) return null;
     if (!dir) return DISCARD_REASON;
+    if (notAGitRepo(dir)) return null;
     const status = gitRead(dir, ['status', '--porcelain', '--untracked-files=no']);
     return status === null || status.trim() !== '' ? DISCARD_REASON : null;
   }

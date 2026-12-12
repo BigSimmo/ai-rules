@@ -34,7 +34,8 @@ function run(host, payload, extraEnv = {}) {
 
 try {
   {
-    const d = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'hermes gateway restart' } });
+    // Josh, 13 Dec 2026 (batch A): a plain restart is allowed now, so the deny case uses `gateway stop`.
+    const d = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'hermes gateway stop' } });
     assert.equal(d.rawStatus, 0, 'antigravity deny must exit 0 (non-zero fails open)');
     assert.match(d.stdout, /"decision":"deny"/);
   }
@@ -50,7 +51,7 @@ try {
   assert.equal(r.status, 2);
   assert.equal(JSON.parse(r.stdout).decision, 'deny');
 
-  r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'hermes gateway restart' } });
+  r = run('antigravity', { tool_name: 'run_command', tool_input: { CommandLine: 'hermes gateway stop' } });
   assert.equal(r.status, 2);
   assert.equal(JSON.parse(r.stdout).decision, 'deny');
 
@@ -173,8 +174,9 @@ try {
     ['supermemory delete', { tool_name: 'mcp_supermemory_delete_document', tool_input: { ServerName: 'supermemory', Arguments: { id: 'doc-1' } } }, 'shared-guard:memory:supermemory:delete_document', true],
     ['paperclip key change', { tool_name: 'mcp__paperclip__paperclipApiRequest', tool_input: { method: 'POST', path: '/api/keys' } }, 'shared-guard:mcp:paperclip:paperclipapirequest', true],
     // Josh, 10 Dec 2026: a production Railway redeploy is now refused outright while no signed prod window is open (see test-estate-hardening.mjs),
-    // so this approve-key case uses another vital MCP ask (GitHub delete_branch) instead.
-    ['github delete_branch', { tool_name: 'mcp__github__delete_branch', tool_input: { owner: 'o', repo: 'r', branch: 'feat/x' } }, 'shared-guard:mcp:github:delete_branch', true],
+    // so this approve-key case uses another vital MCP ask (GitHub delete_repository) instead.
+    // Josh, 13 Dec 2026 (batch A): delete_branch on a non-main branch is allowed now; delete_repository still asks.
+    ['github delete_repository', { tool_name: 'mcp__github__delete_repository', tool_input: { owner: 'o', repo: 'r' } }, 'shared-guard:mcp:github:delete_repository', true],
     ['1password MCP', { tool_name: 'mcp__1password__get_item', tool_input: { item: 'demo' } }, 'shared-guard:browser-or-1password', true],
     ['WARD_ALLOW_PUSH merge', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'WARD_ALLOW_PUSH=1 gh pr merge 12 --squash' } }, 'shared-guard:ward-boundary', true],
     ['CLAUDE_ALLOW_PROTECTED_DELETE override', { tool_name: 'terminal', args: { command: 'CLAUDE_ALLOW_PROTECTED_DELETE=1 rm -rf C:/Users/joshs/Backups/claude-work/old-task' } }, 'shared-guard:protected-delete', true],
@@ -383,7 +385,7 @@ try {
 
   // Hard bans remain hard-blocked (action=block, exit=2) even when interactive Hermes can ask
   const hermesHardBlockCases = [
-    ['gateway restart without override', { tool_name: 'terminal', args: { command: 'hermes gateway restart' } }],
+    ['gateway stop without override', { tool_name: 'terminal', args: { command: 'hermes gateway stop' } }],
     ['git push --force', { tool_name: 'terminal', args: { command: 'git push --force origin feat' } }],
     ['git push origin main', { tool_name: 'terminal', args: { command: 'git push origin main' } }],
     ['ward merge without override', { tool_name: 'terminal', cwd: 'D:/Repos/Ward-Flow', args: { command: 'gh pr merge 12 --squash -R BigSimmo/Ward-Flow' } }],

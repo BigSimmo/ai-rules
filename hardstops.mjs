@@ -119,13 +119,20 @@ export function validateTier1BatchApproval(receipt, { itemId, targetPath = '', a
 export const PROD_WINDOW_DEFAULT_MS = 2 * 3_600_000;
 export const PROD_WINDOW_MAX_MS = 24 * 3_600_000;
 
-const PUSH_MAIN_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\b(?:main|master)\b|:(?:refs\/heads\/)?(?:main|master)\b|(?:^|\s)(?:--all|--branches|--mirror)(?=\s|$)|refs\/heads\/\*)/i;
+// Josh, 13 Dec 2026 (batch A): main/master only counts as a whole refspec token; feature/main-menu, fix/master-data and HEAD:refs/heads/domain-main are ordinary branches.
+const PUSH_MAIN_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|[\s:+"'])(?:refs\/heads\/)?(?:main|master)(?=$|[\s:"'])|(?:^|\s)(?:--all|--branches|--mirror)(?=\s|$)|refs\/heads\/\*)/i;
 const FORCE_PUSH_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:-[A-Za-z]*f[A-Za-z]*|--force(?:-with-lease(?:=[^\s;&|]+)?|-if-includes)?)\b|\s\+\S+)/i;
 const DESTRUCTIVE_RE = /\b(?:rm|rmdir|rd|del|erase|Remove-Item|Move-Item|Rename-Item|shred|unlink|rimraf|rmtree|rmSync|rmdirSync|unlinkSync)\b|\bgit\s+(?:branch\s+[^\n;&|]*-D\b|worktree\s+remove\s+[^\n;&|]*(?:-f|--force)\b|reset\s+--hard\b|clean\s+-[^\n;&|]*f)/i;
-const PROTECTED_TARGET_RE = /(?:(?:C:)?[/\\]Users[/\\]joshs[/\\](?:Backups|ai-rules)\b|D:[/\\](?:secrets|Backups|Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)\b|global-rules\.md\b|BasicMemory\b|\.claude[/\\]projects[/\\][^/\\\s]+[/\\]memory\b)/i;
+// Josh, 13 Dec 2026 (batch A): ai-rules protection narrowed to the folder itself (or its /* contents) and its .git folder; ordinary files inside stay deletable/movable (guard files have their own guard-path protection).
+const PROTECTED_TARGET_RE = /(?:(?:C:)?[/\\]Users[/\\]joshs[/\\](?:Backups\b|ai-rules(?:[/\\]?(?=$|[\s"'|;&)>,])|[/\\]\*(?=$|[\s"'|;&)>,])|[/\\]\.git(?![\w.-])))|D:[/\\](?:secrets|Backups|Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)\b|global-rules\.md\b|BasicMemory\b|\.claude[/\\]projects[/\\][^/\\\s]+[/\\]memory\b)/i;
+// Review fix (13 Dec 2026): a destructive target that reaches a protected root through ".." segments (ai-rules/../ai-rules) is
+// treated as protected, since the regex above can't normalise paths.
+const PROTECTED_DOTSEG_RE = /(?:(?:C:)?[/\\]Users[/\\]joshs[/\\](?:Backups|ai-rules)|D:[/\\](?:secrets|Backups|Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff))[^\s"'|;&]*[/\\]\.\.(?=[/\\]|$|[\s"'|;&)>,])/i;
 const ENV_TEMPLATE_SUFFIX = String.raw`(?!\.(?:example|sample|template|schema|defaults|dist|md|txt)(?=$|[\s"'|;&>]))`;
+const PRINTENV_ARGS_RE_SRC = String.raw`\bprintenv\b(?!(?:[ \t]+(?:PATH|PATHEXT|HOME|USER|USERNAME|SHELL|PWD|LANG|TERM|TMP|TEMP|TMPDIR|OS|COMPUTERNAME|USERPROFILE|APPDATA|LOCALAPPDATA|NODE_ENV|PYTHONPATH))+[ \t]*(?:$|[\n;|&)>]))`;
+// Josh, 13 Dec 2026 (batch A): `printenv PATH` (ordinary names only) is allowed; bare printenv, secret-looking names and `gh auth token` / `gh auth status --show-token|-t` stay refused.
 const SECRET_PRINT_CMD_RE = new RegExp(
-  String.raw`(?:\bprintenv\b|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]"']|\b[A-Za-z0-9_]*)|\b(?:Get-Item|gi)(?:\s+-[A-Za-z]+)*\s+Env:[\\\/]?[A-Za-z0-9_]+|\bop\s+read\b|\b(?:cat|Get-Content|gc|type|head|tail|more|less)(?=[ \t])[^\n;&|]*?(?<=[ \t/\\'"])\.env${ENV_TEMPLATE_SUFFIX}(?:\.[A-Za-z0-9_-]+)*(?=$|[\s"'|;&>])|\b(?:Get-Content|gc|cat)\s+Env:[\\\/]?[A-Za-z0-9_]+|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\))`,
+  String.raw`(?:${PRINTENV_ARGS_RE_SRC}|\bgh(?:\.exe)?\s+auth\s+(?:token\b|status\b[^\n;&|]*\s(?:--show-token\b|-[A-Za-z]*t[A-Za-z]*\b))|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]"']|\b[A-Za-z0-9_]*)|\b(?:Get-Item|gi)(?:\s+-[A-Za-z]+)*\s+Env:[\\\/]?[A-Za-z0-9_]+|\bop\s+read\b|\b(?:cat|Get-Content|gc|type|head|tail|more|less)(?=[ \t])[^\n;&|]*?(?<=[ \t/\\'"])\.env${ENV_TEMPLATE_SUFFIX}(?:\.[A-Za-z0-9_-]+)*(?=$|[\s"'|;&>])|\b(?:Get-Content|gc|cat)\s+Env:[\\\/]?[A-Za-z0-9_]+|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\))`,
   'i',
 );
 export function defaultProdKeyFile(env = process.env) {
@@ -591,7 +598,7 @@ export function isSecretPrintCommand(command) {
       // Confirm any Env: single-item read is either whole-env dump or secret-named key.
       const nonProse = splitShellStatements(blanked).filter(s => !(NON_EXEC_PROSE_STMT_RE.test(s.trim()) && !SUBSTITUTION_RE.test(s)));
       for (const stmt of nonProse) {
-        if (new RegExp(String.raw`\b(?:printenv|op\s+read)\b|\b(?:cat|Get-Content|gc|type|head|tail|more|less)(?=[ \t])[^\n;&|]*?(?<=[ \t/\\'"])\.env${ENV_TEMPLATE_SUFFIX}(?:\.[A-Za-z0-9_-]+)*(?=$|[\s"'|;&>])|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]"'])|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\)`, 'i').test(stmt)) {
+        if (new RegExp(String.raw`${PRINTENV_ARGS_RE_SRC}|\bgh(?:\.exe)?\s+auth\s+(?:token\b|status\b[^\n;&|]*\s(?:--show-token\b|-[A-Za-z]*t[A-Za-z]*\b))|\bop\s+read\b|\b(?:cat|Get-Content|gc|type|head|tail|more|less)(?=[ \t])[^\n;&|]*?(?<=[ \t/\\'"])\.env${ENV_TEMPLATE_SUFFIX}(?:\.[A-Za-z0-9_-]+)*(?=$|[\s"'|;&>])|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]"'])|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\)`, 'i').test(stmt)) {
           return true;
         }
         if (stmtHasSecretVarRef(stmt)) return true;
@@ -1521,7 +1528,7 @@ export function evaluateHardstops(request, opts = {}) {
       splitShellStatements(blankSearchPatternText(v)).some(s => {
         if (stmtIsProse(s)) return false;
         if (INLINE_LANG_EXEC_RE.test(s) && !INLINE_RUNTIME_DELETE_RE.test(s)) return false;
-        return DESTRUCTIVE_RE.test(s) && PROTECTED_TARGET_RE.test(s);
+        return DESTRUCTIVE_RE.test(s) && (PROTECTED_TARGET_RE.test(s) || PROTECTED_DOTSEG_RE.test(s));
       }),
     );
     const isRawSecretLeak = variants.some(v => {

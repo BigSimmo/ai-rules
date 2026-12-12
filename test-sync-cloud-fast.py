@@ -44,7 +44,7 @@ class SyncCloudFastTests(unittest.TestCase):
         )
         (self.root / "skills" / "remember-grok-hermes").mkdir(parents=True)
         (self.root / "skills" / "remember-grok-hermes" / "SKILL.md").write_text(
-            "---\nname: remember\n---\nSummarise WA Health mail.\n", encoding="utf-8"
+            "---\nname: remember\n---\nSummarise the UMRN list.\n", encoding="utf-8"
         )
         (self.root / "skills" / "self-heal-surgeon").mkdir(parents=True)
         (self.root / "skills" / "self-heal-surgeon" / "SKILL.md").write_text(
@@ -58,7 +58,7 @@ class SyncCloudFastTests(unittest.TestCase):
         )
         (self.home / "hermes-cloud-mirror" / "skills" / "remember").mkdir(parents=True)
         (self.home / "hermes-cloud-mirror" / "skills" / "remember" / "SKILL.md").write_text(
-            "---\nname: remember\n---\nSummarise WA Health mail.\n", encoding="utf-8"
+            "---\nname: remember\n---\nSummarise the UMRN list.\n", encoding="utf-8"
         )
         # Note: self-heal-surgeon mirror target intentionally absent
 
@@ -241,8 +241,9 @@ class SyncCloudFastTests(unittest.TestCase):
         self.assertFalse(any("dispatch-cloud.ps1" in " ".join(c) for c in calls))
         by_skill = {p["skill"]: p for p in res["planned_payloads"]}
         self.assertIsNone(by_skill["auto-capabilities"]["would_block_filter"])
-        self.assertEqual(by_skill["remember"]["would_block_filter"], "wa_health_label")
+        self.assertEqual(by_skill["remember"]["would_block_filter"], "patient_umrn")
 
+    # Josh, 13 Dec 2026 (batch A): plain WA Health / Medicare mentions no longer block; the UMRN label stands in for the label tripwire here.
     def test_secret_and_phi_filter_refusal_blocks_before_dispatch(self) -> None:
         calls: list[list[str]] = []
 
@@ -251,11 +252,11 @@ class SyncCloudFastTests(unittest.TestCase):
             return _cp("", "", 0)
 
         cfg = self._make_cfg(handler)
-        # 1. Local skill file containing WA Health refused without -Instruction
+        # 1. Local skill file containing a UMRN label refused without -Instruction
         res, rc = scf.run_cli(["--skill", "remember", "--apply"], cfg)
         self.assertEqual(rc, 2)
         self.assertTrue(res["blocked"])
-        self.assertEqual(res["reason"], "wa_health_label")
+        self.assertEqual(res["reason"], "patient_umrn")
         self.assertFalse(any("dispatch-cloud.ps1" in " ".join(c) for c in calls))
 
         # 2. Secret/PHI in -Instruction refused
@@ -276,13 +277,13 @@ class SyncCloudFastTests(unittest.TestCase):
             self.assertTrue(res_i["blocked"], msg=bad_text)
             self.assertFalse(any("dispatch-cloud.ps1" in " ".join(c) for c in calls))
 
-        # 3. core.md containing WA Health refused on -Rules -Apply
-        (self.root / "core.md").write_text("# Rules\nWA Health mail is draft-only.\n", encoding="utf-8")
+        # 3. core.md containing a UMRN label refused on -Rules -Apply
+        (self.root / "core.md").write_text("# Rules\nThe UMRN list is draft-only.\n", encoding="utf-8")
         calls.clear()
         res_r, rc_r = scf.run_cli(["--rules", "--apply"], cfg)
         self.assertEqual(rc_r, 2)
         self.assertTrue(res_r["blocked"])
-        self.assertEqual(res_r["reason"], "wa_health_label")
+        self.assertEqual(res_r["reason"], "patient_umrn")
 
     def test_rules_apply_dispatches_verifies_and_prints_approval(self) -> None:
         state = {"dispatched": False}
@@ -351,7 +352,7 @@ class SyncCloudFastTests(unittest.TestCase):
         self.assertTrue(any("sync-cloud-rules.ps1" in c and "-Send" in c for c in calls))
 
     def test_rules_apply_sensitive_core_routes_through_fallback_even_when_8642_healthy(self) -> None:
-        (self.root / "core.md").write_text("# Rules\nWA Health mail is draft-only.\n", encoding="utf-8")
+        (self.root / "core.md").write_text("# Rules\nThe UMRN list is draft-only.\n", encoding="utf-8")
         core_sha = scf.sha256_normalized((self.root / "core.md").read_text("utf-8"))
         calls: list[str] = []
 
@@ -384,7 +385,7 @@ class SyncCloudFastTests(unittest.TestCase):
         res_no, rc_no = scf.run_cli(["--rules", "--apply"], self._make_cfg(handler))
         self.assertEqual(rc_no, 2)
         self.assertTrue(res_no["blocked"])
-        self.assertEqual(res_no["reason"], "wa_health_label")
+        self.assertEqual(res_no["reason"], "patient_umrn")
         self.assertEqual(calls, [])
 
         # With -Fallback: routes through sync-cloud-rules.ps1 -Send even when :8642 is healthy
@@ -393,7 +394,7 @@ class SyncCloudFastTests(unittest.TestCase):
         self.assertEqual(rc_fb, 0)
         self.assertTrue(res_fb["ok"])
         self.assertEqual(res_fb["transport"], "inbox-fallback")
-        self.assertIn("wa_health_label", res_fb["fallback_reason"])
+        self.assertIn("patient_umrn", res_fb["fallback_reason"])
         self.assertTrue(any("sync-cloud-rules.ps1" in c and "-Send" in c for c in calls))
 
     def test_rules_apply_rejects_fallback_with_instruction(self) -> None:
