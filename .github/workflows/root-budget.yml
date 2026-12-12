@@ -131,6 +131,8 @@ jobs:
         run: node test-overhaul-guards.mjs
       - name: Shared guard adapter fixtures
         run: node --test test-shared-guard-adapter.mjs
+      - name: Supermemory plugin patient filter tests
+        run: node --test scripts/test-supermemory-patient-filter.mjs
       - name: Autonomy loosening fixtures (Windows, 12 Dec 2026)
         shell: bash
         run: |
