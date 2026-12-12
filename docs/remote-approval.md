@@ -30,7 +30,8 @@ unchanged.
    command with `admin-approval.key` (agents are refused that file); the elevated task `AgentAdminBroker` runs it once
    within a minute and writes the output to `results/<id>.json` (`admin.mjs status <id>`). Encoded, hidden and
    download-and-run commands are refused, the vital hardstops and ESTOP still apply, approvals expire after 15 minutes,
-   and the elevated code runs from an admin-only copy in `C:\ProgramData\AgentAdminBroker`. Install once, elevated:
+   and the elevated code and its state live in admin-owned `C:\ProgramData\AgentAdminBroker` (agents may add
+   requests, approvals and refusals there, but never delete a refusal or a single-use marker). Install once, elevated:
    `scripts/admin-broker/install-admin-broker.ps1`, then enable the `admin-approve` Hermes plugin.
 
 ## Still Josh-only, by design
