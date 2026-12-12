@@ -528,6 +528,46 @@ def run_self_test() -> int:
     return 0
 
 
+def approve_change(args, priv_path: pathlib.Path | None = None, env=None) -> int:
+    """Mint a bound v2 proof (token only). Delivery to Hermes Cloud is a separate step."""
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import bound_signer
+
+    plan_id = args.approve_change.strip()
+    ok_ssh, ssh_reason = check_not_incoming_ssh(env)
+    if not ok_ssh:
+        append_audit({"action": "approve-change", "task_id": plan_id, "blocked": True, "reason": ssh_reason})
+        print(json.dumps({"ok": False, "blocked": True, "error": "refused_incoming_ssh_session", "reason": ssh_reason}))
+        return 2
+    try:
+        if bool(args.manifest.strip()) == bool(args.bundle_dir.strip()):
+            raise bound_signer.ProofError("give exactly one of --manifest (JSON file list) or --bundle-dir")
+        if args.manifest.strip():
+            data = json.loads(pathlib.Path(args.manifest.strip()).read_text("utf-8"))
+            files = data.get("files", data) if isinstance(data, dict) else data
+        else:
+            files = bound_signer.hash_bundle_dir(pathlib.Path(args.bundle_dir.strip()))
+        payload = bound_signer.build_payload(
+            plan_id=plan_id, run_id=args.run_id, request_id=args.request_id,
+            generation=args.generation if args.generation is not None else "",
+            files=files, words=args.words, said_in=args.said_in, said_at=args.said_at,
+            relayed_by=args.sender, ttl_sec=args.ttl_min * 60, sensitive_check=check_sensitive,
+        )
+        key = priv_path or PRIVATE_KEY_PATH
+        if not key.is_file():
+            raise bound_signer.ProofError(f"Approver private key not found at {key}")
+        proof = bound_signer.sign_bound(payload, key.read_bytes())
+    except (bound_signer.ProofError, OSError, json.JSONDecodeError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 2
+    append_audit({"action": "approve-change", "task_id": plan_id, "bundle_sha256": payload["bundle_sha256"],
+                  "generation": payload["generation"], "source": payload["relayed_by"],
+                  "said_in": payload["said_in"], "words": payload["operator_words"][:160], "ok": True})
+    print(json.dumps({"ok": True, "action": "approve-change", "plan_id": plan_id,
+                      "bundle_sha256": payload["bundle_sha256"], "operator_proof": proof}))
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Cross-agent approval client for Hermes Cloud")
     ap.add_argument("--self-test", action="store_true")
@@ -565,6 +605,14 @@ def main() -> int:
     ap.add_argument("--from", dest="sender", default="")
     ap.add_argument("--words", default="")
     ap.add_argument("--token-only", action="store_true")
+
+    # Bound approval (v2 proof, no Telegram): see bound_signer.py and BOUND-SIGNER.md
+    ap.add_argument("--approve-change", default="", help="PLAN id of the exact change Josh approved")
+    ap.add_argument("--run-id", default="")
+    ap.add_argument("--said-in", default="", help="Chat or agent Josh said the words in")
+    ap.add_argument("--said-at", default="", help="When Josh said them, ISO-8601 with +08:00")
+    ap.add_argument("--bundle-dir", default="", help="Local copy of the bundle to hash")
+    ap.add_argument("--ttl-min", type=int, default=120)
     args = ap.parse_args()
     if args.rule and not (args.deploy_task or args.confirm_deploy):
         ap.error('--rule requires --deploy-task or --confirm-deploy')
@@ -650,6 +698,9 @@ def main() -> int:
             return 1
         print(json.dumps(sanitize_value(parsed)))
         return 0 if rc == 0 else 1
+
+    if args.approve_change:
+        return approve_change(args)
 
     # Signed operator proof modes (preflight_rollback.py)
     signed_action = None
