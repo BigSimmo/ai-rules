@@ -43,7 +43,7 @@ a CDP URL's query. Defaults checked against docs.browser-use.com on 12 Dec 2026.
 | Field | Service default | Set it to | Why |
 | --- | --- | --- | --- |
 | `profileId` | none (a blank browser) | `josh-shared` or `ephemeral-clean`, as above | A start with no profile loses the saved sign-ins, or puts a sign-in where it does not belong. |
-| `solveCaptchas` | `true`: the service solves CAPTCHAs by itself | `false` | CAPTCHAs and other anti-automation checks are Josh's (§5). With the default left on, the service solves them for the agent. |
+| `solveCaptchas` | `true`: the service solves CAPTCHAs by itself | `true`, set explicitly | Josh's choice (12 Dec 2026): on Browser Use Cloud browsers the service's built-in solver may get past "prove you're human" checks. Agents never solve a check themselves, and sign-in codes, passkeys, consent screens and payments stay Josh's. A check the service cannot get past is handed to Josh. |
 | `timeout` | 60 minutes (up to 240), charged when the browser starts and refunded only for time left when it is stopped | the shortest that fits the job: 15 minutes unless the task needs longer, and above 60 only with the reason in the report | A browser an agent forgets keeps running, and billing, until its timer ends. |
 | `metadata` | none | `{"agent": "<agent name>", "task": "<a few plain words>"}` | Josh sees in the dashboard which agent started each browser and why, so he can stop the right one. The task words never carry a name, patient or clinical detail, or WA Health material. |
 | `enableRecording` | `false` | leave `false` | A recording of a signed-in page is a copy of what was on screen. |
@@ -51,7 +51,7 @@ a CDP URL's query. Defaults checked against docs.browser-use.com on 12 Dec 2026.
 | `networkPolicyId` | none | the sensitive-site block policy, once Josh has approved creating it; until then not set | The policy blocks WA Health, bank, government, webmail and 1Password sites on the service itself, so cloud agents are covered where the PC guards do not reach. |
 
 A client that cannot set one of these fields (for example a hosted runner without `browserSettings`) says so in
-its report, and does not start a browser on `josh-shared` until it can set `profileId` and `solveCaptchas`.
+its report, and does not start a browser on `josh-shared` until it can set `profileId`.
 
 ## How Josh sees and controls the browsers
 
