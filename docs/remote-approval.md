@@ -14,7 +14,7 @@ unchanged.
    permission prompt in the Claude app; Josh taps Allow or Deny there. Lane 2 steps (guard-file edits,
    tripwire `-Accept`) still need Josh's exact words in the chat first; the prompt tap then runs that step. With
    `"inputNeededNotifEnabled": true` in `C:\Users\joshs\.claude\settings.json` he gets a push notification.
-   Claude Code's own auto-mode checker is separate: its `autoMode` block (`docs/claude-code-automode.json`)
+   Claude Code's own auto-mode checker is separate: its `autoMode` block (`docs/claude-code-automode.json`, added by PR 295; until that merges, see that PR)
    lists Josh's own systems so routine admin isn't refused before the hooks see it.
 2. **Hermes over Telegram.** Hermes's remote-ask route (`ask-allowlist.json`, Josh's private Telegram chat)
    already turns a guard "ask" into a Telegram yes/no. Production uses its own `/prod` command (HOOKS.md).

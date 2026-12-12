@@ -124,4 +124,6 @@ test('calendar RSVP passes; forward invite and Teams message ask; WA Health RSVP
   assert.ok(teams);
   assert.match(teams.reasons[0], /Teams\/chat message/);
   assert.equal(decide(cal + 'respond_to_event', { to: 'x@health.wa.gov.au' }).hard, true);
+  assert.ok(decide('mcp__teams__send_message', { text: 'hi' }));
+  assert.ok(decide('mcp__chat__send_message', { text: 'hi' }));
 });

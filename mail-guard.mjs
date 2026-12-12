@@ -216,7 +216,7 @@ export function mailReasons(toolName, toolInput) {
   // Josh, 12 Dec 2026 (review): an RSVP naming a WA Health address or Exchange DN is still mail, so the WA hard deny runs.
   if (rsvp && (WORK_DOMAIN.test(JSON.stringify(input)) || EXCHANGE_DN.test(JSON.stringify(input)))) { reasons.push(`${base} sends mail`); return reasons; }
   if (rsvp) return reasons;
-  if ((NAME_SEND.test(base) || NAME_FWD_EVENT.test(base)) && (MAILISH_SERVER.test(toolName) || /(mail|draft)/i.test(base))) reasons.push(chatish ? `${base} sends a Teams/chat message` : `${base} sends mail`);
+  if ((NAME_SEND.test(base) || NAME_FWD_EVENT.test(base)) && (MAILISH_SERVER.test(toolName) || /(mail|draft)/i.test(base) || chatish)) reasons.push(chatish ? `${base} sends a Teams/chat message` : `${base} sends mail`);
   else if (NAME_DELETE.test(base) && !/draft|label|event|calendar|untrash/i.test(base) && MAILISH_SERVER.test(toolName)) reasons.push(`${base} permanently deletes mail`);
   else if (NAME_EVENT.test(base) && hasAttendees(input)) reasons.push(`${base} sends an invitation to attendees`);
   return reasons;
