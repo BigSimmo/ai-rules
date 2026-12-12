@@ -9,8 +9,10 @@ Cross-agent & CLI approval tool for Hermes Cloud tasks (runs, skills/memory writ
   approve-cloud.ps1 -Skills f4f72eb0 -Json
   approve-cloud.ps1 -ConfirmTask PLAN-XYZ -From codex -Words "Confirm PLAN-XYZ" -Json
   approve-cloud.ps1 -ApplyGuard PLAN-XYZ -BundleSha <sha> -From antigravity -Words "Apply guard ..." -TokenOnly -Json
-  approve-cloud.ps1 -ApproveChange PLAN-XYZ -RunId run_123 -RequestId req_1 -Generation 4 -Manifest files.json `
-      -Words "<Josh's exact words>" -SaidIn "Claude app" -SaidAt 2026-12-12T10:03:57+08:00 -From claude-code -Json
+  approve-cloud.ps1 -ApproveChange PLAN-XYZ -RunId run_123 -RequestId req_1 -Generation 4 -Intent intent.json `
+      -Words "<Josh's exact words>" -SaidIn "Claude app" -SaidAt 2026-12-12T10:03:57+08:00 -SourceMessage cmsg_123 -From claude-code -Json
+  approve-cloud.ps1 -ConfirmChange PLAN-XYZ -TransactionId txn_1 -AppliedSha <64 hex> -Challenge <from cloud> `
+      -Words "<Josh's exact words>" -SaidIn "Claude app" -SaidAt 2026-12-12T10:20:00+08:00 -SourceMessage cmsg_124 -From claude-code -Json
 #>
 param(
   [switch]$List,
@@ -47,9 +49,14 @@ param(
   [string]$ExpectSha = "",
 
   [string]$ApproveChange = "",
+  [string]$ConfirmChange = "",
+  [string]$Intent = "",
+  [string]$TransactionId = "",
+  [string]$AppliedSha = "",
   [string]$SaidIn = "",
   [string]$SaidAt = "",
-  [string]$BundleDir = "",
+  [string]$SourceMessage = "",
+  [string]$Audience = "hermes-cloud:/opt/data",
   [int]$TtlMin = 120,
 
   [string]$From = "",
@@ -76,7 +83,7 @@ if ($SelfTest) {
   $cliArgs += '--self-test'
 } elseif ($List) {
   $cliArgs += '--list'
-} elseif ($RunId -and -not $ApproveChange) {
+} elseif ($RunId -and -not $ApproveChange -and -not $ConfirmChange) {
   if (-not $Choice) {
     Write-Output '{"ok":false,"error":"-Choice (once|session|always|deny) is required with -RunId"}'
     exit 2
@@ -120,12 +127,14 @@ if ($SelfTest) {
 } elseif ($ResolveScoped) {
   $cliArgs += @('--resolve-scoped', $ResolveScoped)
   if ($ReviewSha) { $cliArgs += @('--review-sha', $ReviewSha) }
-} elseif ($ApproveChange) {
+} elseif ($ApproveChange -or $ConfirmChange) {
   # --name=value keeps empty values (PowerShell 5.1 drops empty native arguments), so Python reports which field is missing.
-  $cliArgs += @("--approve-change=$ApproveChange", "--run-id=$RunId", "--request-id=$RequestId", "--said-in=$SaidIn", "--said-at=$SaidAt", "--ttl-min=$TtlMin")
-  if ($Generation -ge 0) { $cliArgs += @('--generation', [string]$Generation) }
-  if ($Manifest) { $cliArgs += @('--manifest', $Manifest) }
-  if ($BundleDir) { $cliArgs += @('--bundle-dir', $BundleDir) }
+  $cliArgs += @("--said-in=$SaidIn", "--said-at=$SaidAt", "--source-message=$SourceMessage", "--audience=$Audience", "--ttl-min=$TtlMin")
+  if ($ApproveChange) {
+    $cliArgs += @("--approve-change=$ApproveChange", "--run-id=$RunId", "--request-id=$RequestId", "--intent=$Intent")
+    if ($Generation -ge 0) { $cliArgs += @('--generation', [string]$Generation) }
+  }
+  if ($ConfirmChange) { $cliArgs += @("--confirm-change=$ConfirmChange", "--transaction-id=$TransactionId", "--applied-sha=$AppliedSha", "--challenge=$Challenge") }
 } elseif ($ApplyBundle) {
   $cliArgs += @('--apply-bundle', $ApplyBundle)
   if ($Manifest) { $cliArgs += @('--manifest', $Manifest) }

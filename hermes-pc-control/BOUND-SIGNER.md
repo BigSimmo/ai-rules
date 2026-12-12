@@ -14,49 +14,73 @@ that approval safely. It records only the action, task ID, a 12-character hash a
 It does not record the chat, when Josh spoke, or the run, request and generation of the change, and
 it is not bound to the full file list.
 
-## What the PC signs (v2, `approve-change`)
+## What the PC signs (v2): two separate actions
 
-`approve-cloud.ps1 -ApproveChange <PLAN-id> -RunId <run> -RequestId <req> -Generation <n>
- -Manifest files.json | -BundleDir <dir> -Words "<Josh's exact words>" -SaidIn "<chat/agent>"
- -SaidAt 2026-12-12T10:03:57+08:00 -From <relaying agent> [-TtlMin 120] -Json`
+Approve, before the change is applied:
 
-The Ed25519 signature covers the canonical JSON (`sort_keys`, separators `,` and `:`, UTF-8) of:
+`approve-cloud.ps1 -ApproveChange <PLAN-id> -RunId <run> -RequestId <prompt> -Generation <n> -Intent intent.json
+ -Words "<Josh's exact words>" -SaidIn "<chat>" -SaidAt 2026-12-12T10:03:57+08:00 -SourceMessage <message ref>
+ -From <relaying agent> [-Audience hermes-cloud:/opt/data] [-TtlMin 120] -Json`
 
-| field | meaning |
-|---|---|
-| `v` = 2, `action` = `approve-change` | proof type |
-| `plan_id`, `run_id`, `request_id`, `generation` | the exact pending change |
-| `files` | sorted list of `{path, sha256}` for every bundle file |
-| `bundle_sha256` | SHA-256 of the canonical JSON of `files` |
-| `operator_words`, `said_in`, `said_at` | Josh's exact words, where he said them, when (Perth time) |
-| `relayed_by` | the PC agent passing his words on |
-| `issued_at`, `expires_at` | signing time; at most 2 hours later |
-| `nonce` | random, single use |
+Confirm, after the cloud has read the result back and issued a fresh challenge:
+
+`approve-cloud.ps1 -ConfirmChange <PLAN-id> -TransactionId <txn> -AppliedSha <64 hex> -Challenge <from cloud>
+ -Words ... -SaidIn ... -SaidAt ... -SourceMessage ... -From ... -Json`
+
+The Ed25519 signature covers `b"hermes-pc-approval-v2\x00"` followed by the canonical JSON of the payload:
+`sort_keys`, separators `,` and `:`, UTF-8, `ensure_ascii=False`. The prefix separates these signatures from
+v1 and from any other use of the key. The same public key as today is used.
+
+| field | in | meaning |
+|---|---|---|
+| `v` = 2, `action` | both | `approve-change` or `confirm-change`. One action never counts as the other |
+| `audience` | both | the cloud instance, default `hermes-cloud:/opt/data` |
+| `plan_id` | both | the release |
+| `operator_words`, `said_in`, `said_at`, `source_message` | both | Josh's exact words, the chat, when (+08:00), a stable message reference |
+| `relayed_by` | both | the PC agent passing his words on (provenance, not authority) |
+| `issued_at`, `expires_at`, `nonce` | both | at most 2 hours; single use |
+| `run_id`, `request_id`, `generation` | approve | the cloud run, the current approval prompt, the execution generation |
+| `intent`, `intent_sha256` | approve | ordered `{path, before, after}` (`before` null for a new file); paths POSIX, relative to `/opt/data` |
+| `files`, `bundle_sha256` | approve | final bytes: sorted `{path, sha256=after}` and its hash |
+| `transaction_id`, `applied_sha256`, `challenge` | confirm | the applied transaction, its read-back digest, the cloud's fresh challenge |
 
 The PC refuses to sign when any of these hold:
 - A field is empty.
 - `said_at` has no +08:00 offset, is in the future, or is more than 2 hours old.
 - The expiry is over 2 hours.
-- A path is malformed or contains `..`, or appears twice.
-- The words contain a secret or patient identifier (`check_sensitive`).
+- A path is absolute or Windows-style, or contains `.`, `..` or an empty segment.
+- A path appears twice, or there are more than 64 entries.
+- A hash is not 64 lowercase hex characters.
+- The JSON contains a duplicate key.
+- The words contain a secret or patient identifier.
 - It is running inside an incoming SSH session, so Hermes Cloud cannot sign for itself.
 
-The mode only prints the proof (token only). Delivering it to Hermes Cloud is a separate step.
+Both modes only print the proof. Delivering it to Hermes Cloud is a separate step.
 
-## What Hermes Cloud must verify
+`test_vectors.json` is a set of fixed-key vectors, made with a test-only key, never the real one. The cloud
+verifier must reproduce its bytes and digests exactly, which checks that Windows and the cloud
+canonicalise JSON the same way.
 
-`bound_signer.verify_bound()` is the reference. Hermes Cloud runs these checks in order before acting:
-1. The proof has exactly the fields above and a valid signature from `pc-control\hermes-cloud-approver.pub`
-   (the same public key as today).
-2. `v` is 2 and `action` is `approve-change`.
-3. `files` is sorted and well formed, and `bundle_sha256` matches it.
-4. `plan_id`, `run_id`, `request_id` and `generation` equal the pending request. A different generation is
-   refused as stale.
-5. `files` equals the exact bundle it is about to write.
-6. The proof is not expired, `issued_at` is not in the future, the window is at most 2 hours, and `said_at` is
-   within that window.
-7. The nonce has never been used. The nonce store must persist across restarts. The nonce is consumed
-   only after every other check passes, so a refused proof can't burn a good one.
+## What Hermes Cloud must verify (reference: `bound_signer.py`)
+
+`verify_approve()` checks a proof against the **authoritative pending record the cloud reads itself**.
+Generation and request come from that record, never from the proof. It checks, in order:
+1. The fields are exact for the action.
+2. The signature is valid, with the domain prefix.
+3. `v` is 2 and the audience matches.
+4. The time window holds.
+5. The intent is well formed and its hashes match.
+6. `plan_id`, `run_id`, `request_id`, `generation` and `intent` equal the pending record.
+7. The pending request has not expired, and Josh's words do not predate the prompt.
+
+`authorize_under_lock()` is the apply gate. Inside the same lock the writer holds, it re-reads the pending
+record, runs `verify_approve()`, and checks every target's current hash against `before`. A new file must
+not exist yet; any difference is drift. Only after all of that does it consume the nonce, which is persisted
+atomically. A refused proof never burns a good nonce, and simultaneous submissions authorise exactly once.
+
+`verify_confirm()` / `confirm_under_lock()` form the keep gate. They bind the proof to `transaction_id`, to
+`applied_sha256` from the read-back, and to a challenge issued after the read-back. Both the challenge and the
+nonce are single use.
 
 ## One-time bootstrap (old guard to new guard)
 
@@ -93,31 +117,38 @@ Job PLAN-HERMES-BOUND-BOOTSTRAP-Q-20261212-1014 (12 Dec 2026, source inspection 
   Test it in scratch first, covering expiry, restart, drift and failed confirmation. Josh must approve the
   bootstrap route itself; an agent relay does not authorise it.
 
-### Changes Hermes asks for in v2 (not yet in this PR)
+### Changes Hermes asked for in v2: now in this PR
 
-- **Paths.** Use POSIX paths relative to `/opt/data`. Sign an `intent_sha256` over the ordered
-  `{path,before,after}` intent as well as the final-bytes list.
-- **IDs.** `request_id` is the current approval prompt. The verifier takes `generation` from its own run
-  record, never from the proof. Add an audience field (this cloud instance/profile).
-- **Owner decision.** Bind a stable source message reference. `said_in` and `relayed_by` are provenance,
-  not authority. Reusing the key is acceptable only if agents can't mint proofs from arbitrary words.
-- **Commit lock.** Under the commit lock, recheck the request, target hashes and replay state. Persist the
-  nonce atomically.
-- **Confirmation.** `approve-change` is not a confirmation. Confirmation would be a separate action bound to
-  the applied digest and a fresh challenge.
+All of these are built and tested above:
+- paths relative to `/opt/data`;
+- a signed ordered intent hash;
+- generation and request taken from the cloud record;
+- an audience field and a source-message reference;
+- rechecks and the nonce under the commit lock;
+- confirmation as a separate signed action with a fresh challenge;
+- strict JSON and shared vectors.
 
+Still open: Hermes noted that reusing the key is acceptable only if agents can't mint proofs from arbitrary
+words. Today any local PC agent with Josh's words can run the signer. The words, chat and message reference
+are recorded, but nothing on the PC checks them against the real chat. Closing this would mean the signer
+reads the source message from the chat service itself, which no current route supports. Josh should
+accept or reject this residual risk explicitly.
 
 ## Tests
 
-- `python -B test_bound_signer.py`: 15 tests, throwaway keys, no SSH or network. They cover:
-  - a full proof verifies;
-  - every signed field, if changed, fails;
-  - a mismatched run, request, generation, plan or files fails;
-  - a proof from another key fails;
-  - a replayed nonce fails, including after a restart;
-  - a failed check does not burn the nonce;
-  - an expired proof fails, and an expiry over 2 hours is refused;
-  - partial or empty fields are refused;
-  - words with secrets or patient identifiers are refused;
-  - the CLI mode mints a verifiable proof and refuses an incoming SSH session.
-- `powershell -NoProfile -File test-approve-cloud-bound.ps1`: wrapper routing and refusals. No key is read.
+- `python -B test_bound_signer.py`: 30 tests using throwaway keys plus the fixed test-vector key, with no SSH
+  or network. They cover:
+  - every signed field;
+  - matching the authoritative pending record;
+  - generation taken from the cloud record;
+  - audience and the signing-domain prefix;
+  - the time window, an expired request, and a decision that predates the prompt;
+  - path rules and bad intents;
+  - empty fields, sensitive words and duplicate JSON keys;
+  - the apply gate: replay, drift (including a new file that already exists), generation moving inside the
+    lock, 8 concurrent submissions authorising once, and the nonce store across a restart;
+  - the confirm gate: once only, bound to the transaction, approve and confirm not interchangeable, and a
+    confirmation that predates its challenge;
+  - the shared vectors;
+  - the CLI minting both proof types and refusing an incoming SSH session or partial fields.
+- `powershell -NoProfile -File test-approve-cloud-bound.ps1`: wrapper routing and refusals, with no key read.

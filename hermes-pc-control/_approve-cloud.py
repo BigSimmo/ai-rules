@@ -528,43 +528,51 @@ def run_self_test() -> int:
     return 0
 
 
+def _bound_common(args) -> dict:
+    return dict(words=args.words, said_in=args.said_in, said_at=args.said_at,
+                source_message=args.source_message, relayed_by=args.sender,
+                audience=args.audience, ttl_sec=args.ttl_min * 60, sensitive_check=check_sensitive)
+
+
 def approve_change(args, priv_path: pathlib.Path | None = None, env=None) -> int:
-    """Mint a bound v2 proof (token only). Delivery to Hermes Cloud is a separate step."""
+    """Mint a v2 bound proof (token only): approve-change or confirm-change. Delivery is a separate step."""
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
     import bound_signer
 
-    plan_id = args.approve_change.strip()
+    confirming = bool(getattr(args, "confirm_change", ""))
+    plan_id = (args.confirm_change if confirming else args.approve_change).strip()
+    action = bound_signer.CONFIRM if confirming else bound_signer.APPROVE
     ok_ssh, ssh_reason = check_not_incoming_ssh(env)
     if not ok_ssh:
-        append_audit({"action": "approve-change", "task_id": plan_id, "blocked": True, "reason": ssh_reason})
+        append_audit({"action": action, "task_id": plan_id, "blocked": True, "reason": ssh_reason})
         print(json.dumps({"ok": False, "blocked": True, "error": "refused_incoming_ssh_session", "reason": ssh_reason}))
         return 2
     try:
-        if bool(args.manifest.strip()) == bool(args.bundle_dir.strip()):
-            raise bound_signer.ProofError("give exactly one of --manifest (JSON file list) or --bundle-dir")
-        if args.manifest.strip():
-            data = json.loads(pathlib.Path(args.manifest.strip()).read_text("utf-8"))
-            files = data.get("files", data) if isinstance(data, dict) else data
+        if confirming:
+            payload = bound_signer.build_confirm(
+                plan_id=plan_id, transaction_id=args.transaction_id, applied_sha256=args.applied_sha,
+                challenge=args.challenge, **_bound_common(args))
         else:
-            files = bound_signer.hash_bundle_dir(pathlib.Path(args.bundle_dir.strip()))
-        payload = bound_signer.build_payload(
-            plan_id=plan_id, run_id=args.run_id, request_id=args.request_id,
-            generation=args.generation if args.generation is not None else "",
-            files=files, words=args.words, said_in=args.said_in, said_at=args.said_at,
-            relayed_by=args.sender, ttl_sec=args.ttl_min * 60, sensitive_check=check_sensitive,
-        )
+            if not args.intent.strip():
+                raise bound_signer.ProofError("--intent <file> (ordered {path, before, after} list from the cloud) is required")
+            data = bound_signer.loads_strict(pathlib.Path(args.intent.strip()).read_text("utf-8"))
+            intent = data.get("intent") if isinstance(data, dict) else data
+            payload = bound_signer.build_approve(
+                plan_id=plan_id, run_id=args.run_id, request_id=args.request_id,
+                generation=args.generation if args.generation is not None else "",
+                intent=intent, **_bound_common(args))
         key = priv_path or PRIVATE_KEY_PATH
         if not key.is_file():
             raise bound_signer.ProofError(f"Approver private key not found at {key}")
-        proof = bound_signer.sign_bound(payload, key.read_bytes())
+        proof = bound_signer.sign(payload, key.read_bytes())
     except (bound_signer.ProofError, OSError, json.JSONDecodeError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2
-    append_audit({"action": "approve-change", "task_id": plan_id, "bundle_sha256": payload["bundle_sha256"],
-                  "generation": payload["generation"], "source": payload["relayed_by"],
-                  "said_in": payload["said_in"], "words": payload["operator_words"][:160], "ok": True})
-    print(json.dumps({"ok": True, "action": "approve-change", "plan_id": plan_id,
-                      "bundle_sha256": payload["bundle_sha256"], "operator_proof": proof}))
+    digest = payload.get("intent_sha256") or payload.get("applied_sha256")
+    append_audit({"action": action, "task_id": plan_id, "sha": digest, "source": payload["relayed_by"],
+                  "said_in": payload["said_in"], "source_message": payload["source_message"],
+                  "words": payload["operator_words"][:160], "ok": True})
+    print(json.dumps({"ok": True, "action": action, "plan_id": plan_id, "sha256": digest, "operator_proof": proof}))
     return 0
 
 
@@ -608,10 +616,15 @@ def main() -> int:
 
     # Bound approval (v2 proof, no Telegram): see bound_signer.py and BOUND-SIGNER.md
     ap.add_argument("--approve-change", default="", help="PLAN id of the exact change Josh approved")
+    ap.add_argument("--confirm-change", default="", help="PLAN id of the applied change Josh confirmed")
     ap.add_argument("--run-id", default="")
+    ap.add_argument("--intent", default="", help="JSON file: ordered [{path, before, after}] from the cloud")
+    ap.add_argument("--transaction-id", default="")
+    ap.add_argument("--applied-sha", default="")
     ap.add_argument("--said-in", default="", help="Chat or agent Josh said the words in")
     ap.add_argument("--said-at", default="", help="When Josh said them, ISO-8601 with +08:00")
-    ap.add_argument("--bundle-dir", default="", help="Local copy of the bundle to hash")
+    ap.add_argument("--source-message", default="", help="Stable reference to Josh's message")
+    ap.add_argument("--audience", default="hermes-cloud:/opt/data")
     ap.add_argument("--ttl-min", type=int, default=120)
     args = ap.parse_args()
     if args.rule and not (args.deploy_task or args.confirm_deploy):
@@ -699,7 +712,10 @@ def main() -> int:
         print(json.dumps(sanitize_value(parsed)))
         return 0 if rc == 0 else 1
 
-    if args.approve_change:
+    if args.approve_change and args.confirm_change:
+        print(json.dumps({"ok": False, "error": "use --approve-change or --confirm-change, not both"}))
+        return 2
+    if args.approve_change or args.confirm_change:
         return approve_change(args)
 
     # Signed operator proof modes (preflight_rollback.py)
