@@ -71,7 +71,41 @@ Hermes Cloud's answer on whether this works with its current guard is recorded b
 
 ### Hermes Cloud's answer
 
-_Pending (question job sent 12 Dec 2026)._
+Job PLAN-HERMES-BOUND-BOOTSTRAP-Q-20261212-1014 (12 Dec 2026, source inspection only, nothing run):
+**No. The bootstrap above does not work with the current guard, and no supported no-Telegram route exists today.**
+
+- **Step 3 is the first hard failure.**
+  - `-ApplyGuard` only returns a proof and starts no writer.
+  - `-ApplyBundle` signs `apply-bundle`, but the cloud CLI wants `apply-guard` for guarded targets such as
+    `preflight_rollback.py`. It also uses a different manifest format: `{path,before,after,source}`, with
+    2-16 targets.
+  - The inbox route requires a native Telegram approval message ID.
+  - Even a correctly authorised legacy apply arms a 15-minute rollback and calls the Telegram notifier.
+- **Step 4 may work for a legacy transaction.** `-ConfirmTask` v1 can confirm a pending legacy transaction
+  with the same PLAN ID. But the confirmation runs the newly installed file, so a v2-only replacement may
+  reject it or be unable to read the old journal.
+- **Smallest workable route, in Hermes's view.** A separately authorised, independently reviewed,
+  owner-operated bootstrap for one exact release. It would need:
+  - authenticated owner approval of the full ordered intent;
+  - the same locked writer and pre-armed rollback;
+  - an independent owner confirmation after readback;
+  - a confirm/recovery path pinned outside the files being replaced.
+  Test it in scratch first, covering expiry, restart, drift and failed confirmation. Josh must approve the
+  bootstrap route itself; an agent relay does not authorise it.
+
+### Changes Hermes asks for in v2 (not yet in this PR)
+
+- **Paths.** Use POSIX paths relative to `/opt/data`. Sign an `intent_sha256` over the ordered
+  `{path,before,after}` intent as well as the final-bytes list.
+- **IDs.** `request_id` is the current approval prompt. The verifier takes `generation` from its own run
+  record, never from the proof. Add an audience field (this cloud instance/profile).
+- **Owner decision.** Bind a stable source message reference. `said_in` and `relayed_by` are provenance,
+  not authority. Reusing the key is acceptable only if agents can't mint proofs from arbitrary words.
+- **Commit lock.** Under the commit lock, recheck the request, target hashes and replay state. Persist the
+  nonce atomically.
+- **Confirmation.** `approve-change` is not a confirmation. Confirmation would be a separate action bound to
+  the applied digest and a fresh challenge.
+
 
 ## Tests
 
