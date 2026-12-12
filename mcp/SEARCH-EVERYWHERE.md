@@ -12,7 +12,7 @@ One tool, `search_everywhere`, that any agent can call with a plain query. It as
 
 | Door | Who uses it | Where it runs | What it can search |
 |---|---|---|---|
-| **Local** | PC agents: Claude Code, Codex, Antigravity, Gemini CLI, Grok CLI, Hermes Local, Copilot CLI | Josh's PC, mounted on the existing Codex hub (`127.0.0.1:8746/search`); no extra server copies | Every source below, under the rules that already apply on the PC |
+| **Local** | PC agents: Claude Code, Codex, Antigravity, Grok CLI, Hermes Local, Copilot CLI (Gemini CLI left out by Josh, 12 Dec 2026) | Josh's PC, mounted on the existing Codex hub (`127.0.0.1:8746/search`); no extra server copies | Every source below, under the rules that already apply on the PC |
 | **Cloud** | Cloud agents: Hermes Cloud, OpenClaw, Dot (and Grok Bot) | The existing cloud MCP gateway (`mcp.joshsimpson.me`), per-client allow-list and own expiring token, like the current edge hub clients | Every source **except** the cloud exclusions below, with every result filtered |
 
 Both doors read one shared exclusion list from this repo, so the two can't drift apart.

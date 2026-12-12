@@ -1345,7 +1345,13 @@
           "supermemory-docs"
         ]
       },
-      "duplicates_and_prune": [],
+      "duplicates_and_prune": [
+        {
+          "item": "mcp:search-everywhere",
+          "reason": "Josh dropped Gemini CLI from the search_everywhere setup on 12 Dec 2026; remove the entry from ~/.gemini/settings.json on the PC, then drop it from live_mcp_servers.enabled",
+          "lane": "T34"
+        }
+      ],
       "keep_list_coverage": {
         "clinical-rag": "present-enabled (local :8748 shim)",
         "outlook-local": "present-enabled (local :8742)",
