@@ -158,7 +158,7 @@ allowance (§5); report the cost.
 | Grok CLI (PC) | `browser-use` MCP | not yet run | |
 | Hermes Local (PC) | `bu-session`, `browser-use` MCP | not yet run | |
 | OpenClaw Local (PC) | `bu-session` | not yet run | |
-| Hermes Cloud | `run_cloud.py` V4 run | 12 Dec 2026, offline only | BLOCKED: runner sent no profile; stricter runner staged, 58 offline tests pass; install waits on Josh in the Hermes Cloud chat |
+| Hermes Cloud | `run_cloud.py` V4 run | 12 Dec 2026, 12:16 AWST | PASS: example.com on `ephemeral-clean` returned "Example Domain"; browser verified stopped; US$0.001219. Stricter runner (explicit profile) installed through `apply-bundle` after a two-exact-file guard change, Josh-approved and independently reviewed; 58 offline tests pass |
 | OpenClaw Cloud | profile `browser-use` (CDP) | not yet run | |
 | Copilot CLI (PC) | none configured | none, by decision | No browser for now (Josh, 12 Dec); other agents cover browser work |
 | Claude Desktop (PC) | none configured | none, by decision | No browser for now (Josh, 12 Dec); other agents cover browser work |
