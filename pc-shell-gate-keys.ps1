@@ -14,12 +14,14 @@
 param(
   [ValidateSet('Inspect', 'Apply', 'Restore')][string]$Mode = 'Inspect',
   [string]$KeyComment = 'hermes-cloud-pc-access-20261021',
-  [string]$Launcher = (Join-Path $PSScriptRoot 'pc-shell-gate.cmd'),
+  [string]$Launcher = '',
   [string]$BackupFile = '',
   [string]$KeysFile = "$env:ProgramData\ssh\administrators_authorized_keys",
   [string]$SshdConfig = "$env:ProgramData\ssh\sshd_config"
 )
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 leaves $PSScriptRoot empty inside param() defaults, so the launcher is set here.
+if (-not $Launcher) { $Launcher = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'pc-shell-gate.cmd' }
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) { throw 'Run this in an elevated PowerShell (Run as administrator).' }
 
