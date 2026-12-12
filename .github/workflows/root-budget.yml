@@ -85,6 +85,11 @@ jobs:
         run: python -B test-alignment-doc-links.py
       - name: Emergency stop temporary hold expiry and release fixtures
         run: python -B -m unittest test_emergency_stop_holds -q
+      - name: Cloud dispatch filter allows exclusion rules only (12 Dec 2026)
+        run: |
+          python -B test-cloud-dispatch-labels.py
+          python -B test-sync-cloud-fast.py
+          node --test test-cloud-dispatch-labels.mjs
       - name: agentvault connector (mock op) and hook fixtures
         run: |
           node --test agentvault/test-agentvault-mcp.mjs
@@ -94,6 +99,12 @@ jobs:
           node --test test-hardstops.mjs
           node --test test-prod-cli.mjs
           python -B test-hardstops.py
+      - name: Autonomy loosening and Telegram /prod switch (12 Dec 2026)
+        run: |
+          node test-autonomy-loosening.mjs
+          python -B test-autonomy-loosening.py
+          python -B test-prod-switch-plugin.py
+          node test-mail-guard.mjs
       - name: Supermemory provenance and MCP hook boundaries
         run: |
           python -B test-supermemory-provenance.py
@@ -120,6 +131,12 @@ jobs:
         run: node test-overhaul-guards.mjs
       - name: Shared guard adapter fixtures
         run: node --test test-shared-guard-adapter.mjs
+      - name: Autonomy loosening fixtures (Windows, 12 Dec 2026)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node test-autonomy-loosening.mjs
+          python -B test-autonomy-loosening.py
       - name: Spend hold, subagent cap and sibling-module fixtures
         run: node --test test-spend-hold.mjs
       - name: agentvault hook fixtures (Windows paths)
@@ -133,6 +150,10 @@ jobs:
           python -B test-patient-filter.py
           node --test test-paperclip-router.mjs
           node --test test-estate-hardening.mjs
+      - name: Instruction files editable and op-search false positive (12 Dec 2026)
+        run: |
+          node --test test-amendment12-guards.mjs
+          node --test test-op-search-false-positive.mjs
       - name: Vital hardstops (Windows JS and Python)
         run: |
           node --test test-hardstops.mjs

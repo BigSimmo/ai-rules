@@ -161,7 +161,7 @@ test('Amendment 12: implicit PR lookup needs complete GitHub evidence', t => {
   }
 });
 
-test('Amendment 12: protect-ward-flow allows global-rules.md edits in worktrees while protecting live ai-rules/global-rules.md', () => {
+test('Amendment 12 + 12 Dec 2026: protect-ward-flow allows global-rules.md edits in worktrees and in the live ai-rules copy', () => {
   const home = os.homedir().replaceAll('\\', '/');
   const liveRules = `${home}/ai-rules/global-rules.md`;
   const worktreeRules = 'D:/Worktrees/ai-rules-rule-fix/global-rules.md';
@@ -180,7 +180,7 @@ test('Amendment 12: protect-ward-flow allows global-rules.md edits in worktrees 
     assert.equal(guardFileDecision(JSON.stringify({ tool_name, tool_input, cwd })), null, `worktree edit must allow: ${tool_name} ${JSON.stringify(tool_input)}`);
   }
 
-  // Live ai-rules/global-rules.md direct edits -> ASK/BLOCK (guardFileDecision returns { reason })
+  // Josh, 12 Dec 2026: live instruction files are no longer guard files -> ALLOW
   for (const [tool_name, tool_input, cwd] of [
     ['Bash', { command: `echo "rule" >> "${liveRules}"` }, 'C:/Temp'],
     ['Bash', { command: `python -c "open('${liveRules}','a').write('x')"` }, 'C:/Temp'],
@@ -194,7 +194,7 @@ test('Amendment 12: protect-ward-flow allows global-rules.md edits in worktrees 
     ['edit_file', { TargetFile: liveRules }, 'C:/Temp'],
     ['apply_patch', { patch: `*** Begin Patch\n*** Update File: ${liveRules}\n*** End Patch` }, 'C:/Temp'],
   ]) {
-    assert.ok(guardFileDecision(JSON.stringify({ tool_name, tool_input, cwd })), `live/stray global-rules.md edit must trigger guard: ${tool_name} ${JSON.stringify(tool_input)}`);
+    assert.equal(guardFileDecision(JSON.stringify({ tool_name, tool_input, cwd })), null, `live global-rules.md edit must allow: ${tool_name} ${JSON.stringify(tool_input)}`);
   }
 
   // Live global-rules.md deletes stay blocked by protectDecision
@@ -214,9 +214,9 @@ test('Amendment 12: a Git read redirected within the shell worktree is allowed',
   assert.equal(guardShellDecision(`git -C "${elsewhere}" status > "global-rules.md"`, 'bash', cwd), null);
 });
 
-test('Amendment 12: a compound command needs an explicit worktree redirect path', () => {
+test('12 Dec 2026: a compound command writing global-rules.md is allowed with or without a full path', () => {
   const cwd = 'D:/Worktrees/ai-rules-rule-fix';
-  assert.ok(guardShellDecision('(\n  echo note > global-rules.md\n)', 'bash', cwd));
+  assert.equal(guardShellDecision('(\n  echo note > global-rules.md\n)', 'bash', cwd), null);
   assert.equal(guardShellDecision(`(\n  echo note > ${cwd}/global-rules.md\n)`, 'bash', cwd), null);
 });
 
@@ -225,5 +225,19 @@ test('Amendment 12: a read-only interpreter leaves later shell worktree writes i
   const elsewhere = `${os.homedir().replaceAll('\\', '/')}/ai-rules`;
   for (const read of [`python -c "import os; os.chdir('${elsewhere}')"`, `node -e "process.chdir('${elsewhere}')"`]) {
     assert.equal(guardShellDecision(`${read}; echo x > "global-rules.md"`, 'bash', cwd), null);
+  }
+});
+
+test('12 Dec 2026: agent instruction and skill files are editable; hook wiring, hardstops and the hard-line list stay guarded', () => {
+  const home = os.homedir().replaceAll('\\', '/');
+  for (const f of [`${home}/.claude/CLAUDE.md`, `${home}/.codex/AGENTS.md`, `${home}/.gemini/GEMINI.md`, `${home}/.grok/GROK.md`,
+    `${home}/AppData/Local/hermes/SOUL.md`, `${home}/ai-rules/core.md`, `${home}/ai-rules/hermes-profile.md`,
+    `${home}/ai-rules/skills/pr/SKILL.md`, `${home}/.claude/skills/x/SKILL.md`, `${home}/.claude/rules/style.md`]) {
+    assert.equal(guardFileDecision(JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: f }, cwd: 'C:/Temp' })), null, `instruction file editable: ${f}`);
+  }
+  for (const f of [`${home}/.claude/settings.json`, `${home}/.codex/hooks.json`, `${home}/.codex/config.toml`,
+    `${home}/ai-rules/hardstops.mjs`, `${home}/ai-rules/sensitive-patterns.json`, `${home}/.claude/rules/hardstops.md`,
+    `${home}/ai-rules/protect-ward-flow.mjs`]) {
+    assert.ok(guardFileDecision(JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: f }, cwd: 'C:/Temp' })), `guard file still guarded: ${f}`);
   }
 });
