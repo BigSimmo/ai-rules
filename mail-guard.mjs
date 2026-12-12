@@ -18,6 +18,9 @@ const SLUG_RULE_VERB = /(CREATE|UPDATE|PATCH|SET|ADD|ENABLE|INSERT)/i;
 const SLUG_EVENT = /(CALENDAR|OUTLOOK|CALENDLY|TEAMS|ZOOM|MEET).*(CREATE|UPDATE|PATCH|QUICK_ADD|INSERT).*(EVENT|MEETING)|(EVENT|MEETING).*(CREATE|UPDATE|PATCH|INVITE)/i;
 const RAW_SEND = /(messages\/send|drafts\/send|\/sendMail|\/send\b|\/forward\b|\/reply(All)?\b|createReply|createForward|GMAIL_SEND|GMAIL_REPLY|GMAIL_FORWARD|OUTLOOK_.*SEND|smtplib|sendmail\(|send_message\(|settings\/forwardingAddresses|settings\/filters|settings\/vacation|automaticRepliesSetting|messageRules)/i;
 const NAME_SEND = /(send_?(e?mail|draft|message)?$|forward_?(e?mail|message)?$|reply_?(to_?)?(e?mail|thread|all)?$|respond_to_event|send_mail|forward_mail)/i;
+// Josh, 12 Dec 2026: RSVPs to an existing invite notify only the organiser, who invited Josh, so they pass (unless a WA Health address is named); forwarding an invite still asks.
+const NAME_RSVP = /^(respond_to_event|respond_event|rsvp|(tentatively_?)?(accept|decline)(_(event|invite|invitation|meeting))?|tentative(ly)?_?(accept)?(_(event|invite|meeting))?)$/i;
+const NAME_FWD_EVENT = /forward_?(event|invite|invitation|meeting)$/i;
 const NAME_EVENT = /(create|update)[-_]?events?$/i;
 const MAILISH_SERVER = /(gmail|outlook|mail|office|microsoft|exchange|calendar|0d04791c)/i;
 const AGENT_ADDRESS = /^\d{4}-?\d{4}-?\d{4}-?\d{4}@crosswalk\.to$/i;
@@ -207,7 +210,11 @@ export function mailReasons(toolName, toolInput) {
     return reasons;
   }
   if (server.includes('hermes') || server.includes('telegram')) return reasons; // agent and operator messaging (D6)
-  if (NAME_SEND.test(base) && (MAILISH_SERVER.test(toolName) || /(mail|draft)/i.test(base))) reasons.push(`${base} sends mail`);
+  const rsvp = NAME_RSVP.test(base) && !WORK_DOMAIN.test(JSON.stringify(input)) && !EXCHANGE_DN.test(JSON.stringify(input));
+  // Josh, 12 Dec 2026: Teams/chat sends still ask but are named as chat messages, not mail.
+  const chatish = /(teams|chat)/i.test(server + '_' + base) && !/mail/i.test(server + '_' + base);
+  if (rsvp) return reasons;
+  if ((NAME_SEND.test(base) || NAME_FWD_EVENT.test(base)) && (MAILISH_SERVER.test(toolName) || /(mail|draft)/i.test(base))) reasons.push(chatish ? `${base} sends a Teams/chat message` : `${base} sends mail`);
   else if (NAME_DELETE.test(base) && !/draft|label|event|calendar|untrash/i.test(base) && MAILISH_SERVER.test(toolName)) reasons.push(`${base} permanently deletes mail`);
   else if (NAME_EVENT.test(base) && hasAttendees(input)) reasons.push(`${base} sends an invitation to attendees`);
   return reasons;

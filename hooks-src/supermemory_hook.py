@@ -2396,6 +2396,69 @@ def _is_nocost_gcloud_change(inner_args: dict) -> bool:
     return False
 
 
+# Josh, 12 Dec 2026: mirrors isPaperclipVmOp in shared-guard-adapter.mjs (Josh pre-approved agents restarting/rebuilding the Paperclip server).
+_PAPERCLIP_VM_BAD_RE = re.compile(r'\b(?:iam|billing|secrets?|secretmanager|kms)\b', re.I)
+_PAPERCLIP_VM_VALUE_FLAGS = frozenset({'--project', '--zone', '--format', '--command', '--verbosity', '--limit', '--freshness', '--filter', '--order', '--configuration'})
+_PAPERCLIP_VM_FLAGS = _PAPERCLIP_VM_VALUE_FLAGS | frozenset({'--quiet', '-q', '--tunnel-through-iap'})
+
+
+def _paperclip_instance_ok(name: str) -> bool:
+    inst = re.sub(r'^[a-z0-9_.-]+@', '', str(name or '').strip().lower())
+    if not inst or not re.fullmatch(r'[a-z0-9][a-z0-9._-]*', inst):
+        return False
+    listed = [x.strip().lower() for x in str(os.environ.get('PAPERCLIP_GCP_INSTANCES') or '').split(',') if x.strip()]
+    return inst in listed if listed else 'paperclip' in re.split(r'[^a-z0-9]+', inst)
+
+
+def _is_paperclip_vm_op(inner_args: dict) -> bool:
+    import shlex
+    raw_args = inner_args.get('args')
+    if isinstance(raw_args, list) and raw_args and all(isinstance(a, str) for a in raw_args):
+        tokens = [a.strip() for a in raw_args if a.strip()]
+    elif isinstance(inner_args.get('command'), str) and inner_args['command'].strip():
+        try:
+            tokens = shlex.split(inner_args['command'].strip())
+        except Exception:
+            return False
+    else:
+        return False
+    if tokens and tokens[0].lower() == 'gcloud':
+        tokens = tokens[1:]
+    if not tokens:
+        return False
+    positionals: list[str] = []
+    flags: list[str] = []
+    skip_next = False
+    for tok in tokens:
+        if _GCLOUD_SHELL_META_RE.search(tok) or _PAPERCLIP_VM_BAD_RE.search(tok):
+            return False
+        low = tok.lower()
+        if skip_next:
+            skip_next = False
+            continue
+        if low.startswith('-'):
+            flag_name = low.split('=', 1)[0]
+            if re.search(r'impersonate|credential|token', flag_name) or flag_name not in _PAPERCLIP_VM_FLAGS:
+                return False
+            flags.append(flag_name)
+            if '=' not in low and flag_name in _PAPERCLIP_VM_VALUE_FLAGS:
+                skip_next = True
+            continue
+        positionals.append(tok)
+    pl = [p.lower() for p in positionals]
+    if any(p in _GCLOUD_NOCOST_NEVER and p != 'ssh' for p in pl):
+        return False
+    if pl[:2] == ['logging', 'read']:
+        return len(pl) >= 3
+    if pl[:1] != ['compute']:
+        return False
+    if pl[1:2] == ['instances'] and pl[2:3] and pl[2] in ('start', 'stop', 'reset', 'describe', 'get-serial-port-output'):
+        return len(pl) == 4 and _paperclip_instance_ok(positionals[3]) and '--command' not in flags
+    if pl[1:2] == ['ssh']:
+        return len(pl) == 3 and _paperclip_instance_ok(positionals[2])
+    return False
+
+
 _GCLOUD_COMPOUND_WRITE_VERB_RE = re.compile(
     r'^(?:set|add|remove|delete|create|update|patch|deploy|apply|enable|disable|import|export|reset|restore|resize|move|migrate|bind|unbind|grant|revoke|clear|replace|rename|attach|detach)-|iam-policy|-iam-'
 )
@@ -2485,6 +2548,8 @@ def _find_sensitive_origin(value: object) -> str | None:
 _OPTION_1A_OWNER_GATE_PATTERNS = (
     re.compile(r'(?:^|/)supabase/migrations/.*\.sql$', re.I),
     re.compile(r'^hooks-src/', re.I),
+    re.compile(r'^hooks-samples/', re.I),  # Josh, 12 Dec 2026: mirrors shared-guard-adapter.mjs OPTION_1A_OWNER_GATE_PATTERNS
+    re.compile(r'(?:^|/)[^/]*guard[^/]*\.(?:mjs|py)$', re.I),
     re.compile(r'^\.github/workflows/', re.I),
     re.compile(r'(?:^|/)hardstops\.[^/]+$', re.I),
     re.compile(
@@ -3050,7 +3115,7 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
         return {'decision': 'ask'}
 
     if server == 'gcloud-mcp' and target == 'run_gcloud_command':
-        if _is_readonly_gcloud(inner_args) or _is_nocost_gcloud_change(inner_args):
+        if _is_readonly_gcloud(inner_args) or _is_nocost_gcloud_change(inner_args) or _is_paperclip_vm_op(inner_args):  # Josh, 12 Dec 2026: Paperclip VM ops
             return {'decision': 'allow'}
         return {'decision': 'ask'}
 
@@ -3346,7 +3411,23 @@ def handle_pre_tool(api_key_or_payload: str | dict, maybe_payload: dict | None =
     return {'decision': 'allow'}
 
 
-def _finalize_pre_tool_decision(res: dict, client: str = 'antigravity') -> tuple[dict, int]:
+# Josh, 12 Dec 2026: mirrors parkForJosh in shared-guard-adapter.mjs: a vital ask that cannot be shown is denied with a park-for-Josh note and queued (best effort).
+_PARK_FOR_JOSH = ' PARK FOR JOSH: do not retry another way. Mark your task blocked and assigned to Josh (Paperclip) quoting this exact action, then carry on with other work.'
+
+
+def _park_for_josh(reason: str, tool: str = '') -> str:
+    try:
+        path = os.environ.get('SHARED_GUARD_NEEDS_JOSH_PATH') or os.path.join(
+            os.environ.get('LOCALAPPDATA') or os.path.join(os.path.expanduser('~'), 'AppData', 'Local'), 'hermes', 'run', 'needs-josh.jsonl')
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'a', encoding='utf-8') as fh:
+            fh.write(json.dumps({'ts': datetime.now(timezone.utc).isoformat(), 'host': 'python-hook', 'tool': str(tool or ''), 'reason': reason[:300]}) + '\n')
+    except Exception:
+        pass
+    return reason + _PARK_FOR_JOSH
+
+
+def _finalize_pre_tool_decision(res: dict, client: str = 'antigravity', tool: str = '') -> tuple[dict, int]:
     res = _coerce_client_decision(res, client)
     if os.environ.get('HERMES_HEADLESS_NO_ASK') == '1':
         if res.get('decision') == 'ask' and res.get('vital') is False:
@@ -3361,7 +3442,7 @@ def _finalize_pre_tool_decision(res: dict, client: str = 'antigravity') -> tuple
             orig_reason = str(res.get('reason') or 'Interactive confirmation required.').strip()
             return {
                 'decision': 'deny',
-                'reason': f'Headless mode (HERMES_HEADLESS_NO_ASK=1) cannot prompt for confirmation: {orig_reason}',
+                'reason': _park_for_josh(f'Headless mode (HERMES_HEADLESS_NO_ASK=1) cannot prompt for confirmation: {orig_reason}', tool),  # Josh, 12 Dec 2026: park for Josh
             }, 2
         if res.get('decision') == 'deny':
             return res, 2
@@ -3400,7 +3481,7 @@ def main() -> int:
 
     client = _detect_client(payload, event)
     if is_pre_tool:
-        res, code = _finalize_pre_tool_decision(handle_pre_tool(payload), client=client)
+        res, code = _finalize_pre_tool_decision(handle_pre_tool(payload), client=client, tool=str(payload.get('tool_name') or ''))  # Josh, 12 Dec 2026: tool name for the needs-josh queue
         sys.stdout.write(json.dumps(res) + '\n')
         sys.stdout.flush()
         return code

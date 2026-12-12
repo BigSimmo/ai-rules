@@ -1,0 +1,6 @@
+name: prod-switch
+version: 1.0.0
+description: Josh's /prod on|off|status Telegram command for the production switch (no LLM; checks his Telegram id)
+kind: standalone
+provides_commands:
+  - prod

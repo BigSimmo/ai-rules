@@ -12,7 +12,7 @@ import { readFileSync, appendFileSync, statSync, renameSync, mkdirSync, openSync
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, execFileSync } from 'node:child_process';
 let decodeEncodedCommands = () => ({ decoded: [], undecodable: false });
 let deobfuscateShell = text => text;
 let extractIexBodies = () => [];
@@ -1582,6 +1582,50 @@ export function isNoCostGcloudChange(innerArgs) {
   }
   return false;
 }
+// Josh, 12 Dec 2026: Josh pre-approved agents restarting/rebuilding the Paperclip server: `compute instances start|stop|reset|describe|get-serial-port-output <INSTANCE>`,
+// `compute ssh <INSTANCE>` (--command/--zone/--project/--tunnel-through-iap/--quiet only) and `logging read ...`. INSTANCE must be in env PAPERCLIP_GCP_INSTANCES
+// (comma list) or, when unset, have "paperclip" as a word part. Credential/impersonation flags and anything iam/billing/secrets still ask.
+const PAPERCLIP_VM_BAD_RE = /\b(?:iam|billing|secrets?|secretmanager|kms)\b/i;
+const PAPERCLIP_VM_FLAGS = new Set(['--project', '--zone', '--format', '--quiet', '-q', '--command', '--tunnel-through-iap', '--verbosity', '--limit', '--freshness', '--filter', '--order', '--configuration']);
+const PAPERCLIP_VM_VALUE_FLAGS = new Set(['--project', '--zone', '--format', '--command', '--verbosity', '--limit', '--freshness', '--filter', '--order', '--configuration']);
+function paperclipInstanceOk(name) {
+  const inst = String(name ?? '').trim().toLowerCase().replace(/^[a-z0-9_.-]+@/, '');
+  if (!inst || !/^[a-z0-9][a-z0-9._-]*$/.test(inst)) return false;
+  const listed = String(process.env.PAPERCLIP_GCP_INSTANCES ?? '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+  return listed.length ? listed.includes(inst) : inst.split(/[^a-z0-9]+/).includes('paperclip');
+}
+export function isPaperclipVmOp(innerArgs) {
+  let tokens = null;
+  if (Array.isArray(innerArgs?.args) && innerArgs.args.length && innerArgs.args.every(a => typeof a === 'string')) tokens = innerArgs.args.map(a => a.trim()).filter(Boolean);
+  else if (typeof innerArgs?.command === 'string' && innerArgs.command.trim()) tokens = splitShellArgs(innerArgs.command.trim());
+  if (!tokens || !tokens.length) return false;
+  if (tokens[0].toLowerCase() === 'gcloud') tokens = tokens.slice(1);
+  const positionals = [];
+  const flags = [];
+  let skipNext = false;
+  for (const tok of tokens) {
+    if (GCLOUD_SHELL_META_RE.test(tok) || PAPERCLIP_VM_BAD_RE.test(tok)) return false;
+    const low = tok.toLowerCase();
+    if (skipNext) { skipNext = false; continue; }
+    if (low.startsWith('-')) {
+      const flagName = low.split('=', 1)[0];
+      if (/impersonate|credential|token/.test(flagName) || !PAPERCLIP_VM_FLAGS.has(flagName)) return false;
+      flags.push(flagName);
+      if (!low.includes('=') && PAPERCLIP_VM_VALUE_FLAGS.has(flagName)) skipNext = true;
+      continue;
+    }
+    positionals.push(tok);
+  }
+  const pl = positionals.map(p => p.toLowerCase());
+  if (pl.some(p => GCLOUD_NOCOST_NEVER.has(p) && p !== 'ssh')) return false;
+  if (pl[0] === 'logging' && pl[1] === 'read') return pl.length >= 3;
+  if (pl[0] !== 'compute') return false;
+  if (pl[1] === 'instances' && ['start', 'stop', 'reset', 'describe', 'get-serial-port-output'].includes(pl[2])) {
+    return pl.length === 4 && paperclipInstanceOk(positionals[3]) && !flags.includes('--command');
+  }
+  if (pl[1] === 'ssh') return pl.length === 3 && paperclipInstanceOk(positionals[2]);
+  return false;
+}
 const GCLOUD_LABEL_VERBS = new Set(['add-labels', 'remove-labels']);
 const GCLOUD_COMPOUND_WRITE_VERB_RE = /^(?:set|add|remove|delete|create|update|patch|deploy|apply|enable|disable|import|export|reset|restore|resize|move|migrate|bind|unbind|grant|revoke|clear|replace|rename|attach|detach)-|iam-policy|-iam-/;
 function gcloudLabelVerbPositionOk(positionals, verbs) {
@@ -1671,6 +1715,62 @@ export function githubMergeRepoIsNonDeploying(innerArgs) {
   return !MERGE_ASK_REPO_RE.test(repo);
 }
 
+
+// Josh, 12 Dec 2026: mirrors _verify_github_pr_option_1a in hooks-src/supermemory_hook.py: a PR merge needs no prompt when its changed files (fail closed) contain no owner-gated path.
+const OPTION_1A_OWNER_GATE_PATTERNS = [
+  /(?:^|\/)supabase\/migrations\/.*\.sql$/i,
+  /^hooks-src\//i,
+  /^hooks-samples\//i,
+  /^\.github\/workflows\//i,
+  /(?:^|\/)hardstops\.[^/]+$/i,
+  /(?:^|\/)(?:ward-host-hooks|protect-ward-flow|run-ward-shell-hook|shared-guard-adapter|mail-guard|hermes-mail-guard-adapter|gateway-guard|memory-guard|browser-secret-guard|agentvault-mcp|precompact-capsule|paperclip-router|patient-filter|ward-boundary|ward-provider-read-adapter|onepassword-redact|onepassword-redact-hook|estop)\.mjs$/i,
+  /(?:^|\/)(?:guard-gmail-send|supermemory_hook|patient_filter|emergency_stop_holds|check-rules-approval|file_tools_write_guards)\.py$/i,
+  /(?:^|\/)[^/]*guard[^/]*\.(?:mjs|py)$/i,
+  /(?:^|\/)(?:guard-tripwire|stop-all-agents|Set-YoloMode)\.ps1$/i,
+  /(?:^|\/)(?:supermemory|guards|sensitive-patterns|yolo-mode|permissions-matrix)\.json$/i,
+  /(?:^|\/)PERMISSIONS\.md$/i,
+  /(?:^|\/)hard-lines\.md$/i,
+  /(?:^|\/)(?:pre-commit|pre-push|rules-approval-signers|CODEOWNERS)$/i,
+  /(?:^|\/)(?:rules-approval|rules-approval-review-notify)\.yml$/i,
+  /^(?:\.gemini\/settings\.json|\.gemini\/config\/hooks\.json|\.codex\/browser\/config\.toml|\.codex\/hooks\.json|\.claude\/settings\.json|\.github\/codeowners)$/i,
+];
+export function isGithubOption1aGatedPath(filePath) {
+  if (typeof filePath !== 'string') return true;
+  let norm = filePath.replace(/\\/g, '/').trim().replace(/^\/+/, '');
+  while (norm.startsWith('./')) norm = norm.slice(2);
+  if (!norm) return true;
+  return OPTION_1A_OWNER_GATE_PATTERNS.some(rx => rx.test(norm));
+}
+// opts.runGh(args, timeoutMs) -> stdout string (throws on failure) lets tests avoid the network; env SHARED_GUARD_GH_BIN points at a stub gh.
+export function verifyGithubPrOption1a(innerArgs, opts = {}) {
+  let owner = String(innerArgs?.owner ?? '').trim();
+  let repo = String(innerArgs?.repo ?? '').trim();
+  if (repo.includes('/') && !owner) [owner, repo] = repo.split('/', 2);
+  const prNum = Number.parseInt(String(innerArgs?.pullNumber ?? innerArgs?.pull_number ?? innerArgs?.number ?? ''), 10);
+  const ID = /^[A-Za-z0-9_.-]+$/;
+  if (!owner || !repo || !(prNum > 0) || !ID.test(owner) || !ID.test(repo)) return { ok: false, reason: 'missing owner/repo/pullNumber' };
+  if (owner.toLowerCase() !== 'bigsimmo') return { ok: false, reason: `repository ${owner}/${repo} is outside BigSimmo` };
+  const ghBin = process.env.SHARED_GUARD_GH_BIN || (process.platform !== 'win32' && existsSync('/opt/data/bin/gh') ? '/opt/data/bin/gh' : 'gh');
+  const run = opts.runGh || ((args, timeout) => execFileSync(ghBin, args, { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }));
+  let parsed;
+  try { parsed = JSON.parse(run(['pr', 'view', String(prNum), '--repo', `${owner}/${repo}`, '--json', 'changedFiles,files,state,url'], 5000) || '{}'); } catch { return { ok: false, reason: 'gh pr view failed, timed out or returned invalid JSON' }; }
+  if (!parsed || parsed.state !== 'OPEN') return { ok: false, reason: `PR state is ${parsed?.state || 'unknown'}, not OPEN` };
+  const files = parsed.files;
+  if (!Array.isArray(files) || !files.length) return { ok: false, reason: 'PR changed files could not be verified or list is empty' };
+  if (Number.isInteger(parsed.changedFiles) && files.length < 100 && files.length !== parsed.changedFiles) return { ok: false, reason: 'incomplete PR changedFiles listing' };
+  if (files.some(f => f && typeof f === 'object' && f.changeType && !['ADDED', 'MODIFIED', 'DELETED'].includes(f.changeType))) return { ok: false, reason: 'PR contains renamed or unclassified file changes' };
+  let paths = files.map(f => (f && typeof f === 'object' ? f.path : f));
+  if (files.length >= 100) {
+    try {
+      paths = String(run(['api', '--paginate', `repos/${owner}/${repo}/pulls/${prNum}/files`, '--jq', '.[] | [.filename, .previous_filename // ""] | @tsv'], 8000) || '')
+        .split(/\r?\n/).flatMap(l => l.split('\t')).filter(Boolean);
+    } catch { return { ok: false, reason: 'PR has >=100 files and full file list could not be paginated' }; }
+    if (!paths.length) return { ok: false, reason: 'PR has >=100 files and returned empty list' };
+  }
+  const gated = paths.filter(p => isGithubOption1aGatedPath(p));
+  if (gated.length) return { ok: false, reason: `owner-gated files modified (${gated.slice(0, 3).join(', ')})` };
+  return { ok: true, reason: '' };
+}
 
 function parseMcpServerTarget(mcpPayload, rawTool = '') {
   const toolName = String(mcpPayload?.tool_name ?? '').trim();
@@ -1798,6 +1898,19 @@ function isSensitivePaperclipAction(target, innerArgs) {
     .some((v) => v != null && PAPERCLIP_SENSITIVE_PATH_RE.test(paperclipRoute(v)));
 }
 
+// Josh, 12 Dec 2026: a vital ask that cannot be shown is still denied, but the agent is told to park the task for Josh and the action is queued (best effort, never throws).
+export const PARK_FOR_JOSH = ' PARK FOR JOSH: do not retry another way. Mark your task blocked and assigned to Josh (Paperclip) quoting this exact action, then carry on with other work.';
+export function parkForJosh(reason, tool = '') {
+  try {
+    const file = process.env.SHARED_GUARD_NEEDS_JOSH_PATH || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'hermes', 'run', 'needs-josh.jsonl');
+    mkdirSync(path.dirname(file), { recursive: true });
+    appendFileSync(file, JSON.stringify({ ts: new Date().toISOString(), host: HOST, tool: String(tool ?? ''), reason: String(reason ?? '').slice(0, 300) }) + '\n');
+  } catch { /* best effort */ }
+  return `${reason}${PARK_FOR_JOSH}`;
+}
+// Josh, 12 Dec 2026: the shared headless deny text for a vital ask (used by the MCP and CLI mail/calendar paths).
+const headlessVitalDeny = (msg, tool) => parkForJosh(`BLOCKED: ${msg} This host/mode cannot show an approval prompt.`, tool);
+
 export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', opts = {}) {
   const decision = nonSupermemoryMcpDecisionBase(mcpPayload, rawTool, opts);
   // Josh, 10 Dec 2026: the billing ask never replaces an existing deny; it only adds an ask where the base policy allowed or asked.
@@ -1805,10 +1918,10 @@ export function nonSupermemoryMcpDecision(mcpPayload, rawTool = '', opts = {}) {
   const reason = mcpBillingActionReason(mcpPayload, rawTool);
   if (!reason) return decision;
   if (opts.canAsk) return { decision: 'ask', vital: true, reason };
-  return { decision: 'deny', vital: true, reason: `BLOCKED: ${reason} This host/mode cannot show an approval prompt.` };
+  return { decision: 'deny', vital: true, reason: headlessVitalDeny(reason, mcpPayload?.tool_name) }; // Josh, 12 Dec 2026: park for Josh
 }
 
-function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = false, checkObjectPatientData = null } = {}) {
+function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = false, checkObjectPatientData = null, runGh = null } = {}) {
   const parsedMcp = parseMcpServerTarget(mcpPayload, rawTool);
   const { toolName, innerArgs, rawLower, server } = parsedMcp;
   let { target } = parsedMcp;
@@ -1825,7 +1938,7 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
       return {
         decision: 'deny',
         vital: true,
-        reason: `BLOCKED: ${reason} This host/mode cannot show an approval prompt.`,
+        reason: headlessVitalDeny(reason, mcpPayload?.tool_name), // Josh, 12 Dec 2026: park for Josh
       };
     }
     return {
@@ -1878,7 +1991,7 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
 
   if (server === 'gcloud-mcp' || server === 'gcloud_mcp') {
     if (target === 'run_gcloud_command' || target === 'run_gcloud') {
-      return isReadonlyGcloud(innerArgs) || isNoCostGcloudChange(innerArgs)
+      return isReadonlyGcloud(innerArgs) || isNoCostGcloudChange(innerArgs) || isPaperclipVmOp(innerArgs) // Josh, 12 Dec 2026: Paperclip VM ops
         ? { decision: 'allow' }
         : askOrDeny('Mutating or sensitive gcloud MCP command requires Josh\'s confirmation.');
     }
@@ -1999,8 +2112,12 @@ function nonSupermemoryMcpDecisionBase(mcpPayload, rawTool = '', { canAsk = fals
       return askOrDeny('Creating a repository that is not explicitly private is public exposure and requires Josh\'s confirmation.');
     }
     // Josh, 10 Dec 2026: merge_pull_request on a named non-deploying repo no longer asks (see githubMergeRepoIsNonDeploying).
-    if (target === 'merge_pull_request' && githubMergeRepoIsNonDeploying(innerArgs)) {
-      return { decision: 'allow' };
+    // Josh, 12 Dec 2026: a verified PR with no owner-gated changed file (hooks, hardstops, guards, workflows, migrations...) merges without a prompt, ai-rules included;
+    // the name-only allow stays for non-deploying repos but never when gated files are modified.
+    if (target === 'merge_pull_request') {
+      const pr = verifyGithubPrOption1a(innerArgs, runGh ? { runGh } : {});
+      if (pr.ok) return { decision: 'allow' };
+      if (!pr.reason.startsWith('owner-gated files modified') && githubMergeRepoIsNonDeploying(innerArgs)) return { decision: 'allow' };
     }
     if (['merge_pull_request', 'delete_branch', 'delete_ref', 'delete_repository', 'delete_file'].includes(target)) {
       return askOrDeny(`GitHub action '${target}' requires Josh's confirmation.`);
@@ -2302,7 +2419,7 @@ export function cliMailCalendarDecision(command, { canAsk = false, shell = 'bash
         : `Mail guardrail: gmail CLI '${action}' deletes mail or modifies mail rules/filters and requires Josh's confirmation.`;
       const verdict = canAsk
         ? { decision: 'ask', hard: false, reason: msg }
-        : { decision: 'deny', hard: false, reason: `BLOCKED: ${msg} This host/mode cannot show an approval prompt.` };
+        : { decision: 'deny', hard: false, reason: headlessVitalDeny(msg, program) }; // Josh, 12 Dec 2026: park for Josh
       if (verdict.decision === 'deny') return verdict;
       pendingAsk ??= verdict;
     }
@@ -2325,7 +2442,7 @@ export function cliMailCalendarDecision(command, { canAsk = false, shell = 'bash
           : `Calendar guardrail: gcalendar CLI '${action}' invites or emails external attendees and requires Josh's confirmation.`;
         const verdict = canAsk
           ? { decision: 'ask', hard: false, reason: msg }
-          : { decision: 'deny', hard: false, reason: `BLOCKED: ${msg} This host/mode cannot show an approval prompt.` };
+          : { decision: 'deny', hard: false, reason: headlessVitalDeny(msg, program) }; // Josh, 12 Dec 2026: park for Josh
         if (verdict.decision === 'deny') return verdict;
         pendingAsk ??= verdict;
       }

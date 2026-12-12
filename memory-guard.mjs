@@ -1,7 +1,11 @@
 // Memory-delete guard (lane B, 22 Nov 2026; Josh's decision 26) + Phase A4 store_send patient filter on memory writes.
 import { checkObjectPatientData, PATIENT_WRITE_TIER } from './patient-filter.mjs';
 
-const MEMORY_SERVER = /supermemory|memory|mem0|(^|[-_])zep([-_]|$)|letta|cad11b2d/i; // zep as a word, not zeplin
+// Josh, 12 Dec 2026: 'memory' only as a whole word part (memory, basic-memory, memory-bank) or openmemory; not memorystore-redis, nomemoryleak.
+const MEMORY_SERVER = /supermemory|openmemory|(^|[-_])memor(y|ies)([-_]|$)|mem0|(^|[-_])zep([-_]|$)|letta|cad11b2d/i; // zep as a word, not zeplin
+// Josh, 12 Dec 2026: a delete verb on a non-memory object (comment, tag, label, cache...) is not a memory delete unless the name also names a memory object.
+const BENIGN_OBJECT = /(^|[-_])(comments?|tags?|labels?|cache[ds]?|sessions?|tokens?|webhooks?|notifications?|filters?|views?|reactions?)([-_]|$)/i;
+const MEMORY_OBJECT = /memor|document|space|entit|observation|relation|note|project|all|bulk|graph|fact/i;
 const DELETE_NAME = /(forget|delete|remove|purge|wipe|clear|erase)[-_]?(memor(y|ies)|documents?|spaces?|all|entities|observations|relations)?$|^(memor(y|ies)|documents?)[-_]?(delete|remove|forget|purge)$/i;
 const SLUG_DELETE = /^(SUPERMEMORY|MEM0|ZEP|LETTA)_.*(DELETE|FORGET|REMOVE|PURGE)/i;
 const WRITE_NAME = /(^|[-_])(save|add|store|upsert|update|create|write|append|insert|put|remember)([-_]|$)|^(save|add|store|upsert|update|create|write|remember)[A-Z]/i;
@@ -26,7 +30,8 @@ export function memoryReasons(toolName, toolInput) {
   // its action, operation or mode (trimmed; lists too) starts with a delete verb. 'clear' counts only in the name.
   const memoryish = MEMORY_SERVER.test(server) || MEMORY_SERVER.test(base);
   const VERB = /(^|[-_])(forget|delete|remove|purge|wipe|erase|reset)([-_]|$)|^(forget|delete|remove|purge|reset)[A-Z]/i;
-  if (memoryish && (DELETE_NAME.test(base) || VERB.test(base))) { reasons.push(`${base} deletes from a memory store`); return reasons; }
+  const benignOnly = BENIGN_OBJECT.test(base) && !MEMORY_OBJECT.test(base);
+  if (memoryish && !benignOnly && (DELETE_NAME.test(base) || VERB.test(base))) { reasons.push(`${base} deletes from a memory store`); return reasons; }
   if (memoryish) {
     const values = [];
     const take = v => { if (typeof v === 'string') values.push(v.trim()); else if (Array.isArray(v)) v.forEach(take); };

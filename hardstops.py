@@ -668,6 +668,32 @@ def _split_shell_statements(command: str) -> list[str]:
     return out
 
 
+def default_prod_key_file() -> pathlib.Path:
+    env_path = os.environ.get("HERMES_PROD_KEY_FILE")
+    if env_path:
+        return pathlib.Path(env_path)
+    base = os.environ.get("LOCALAPPDATA") or str(pathlib.Path.home() / "AppData" / "Local")
+    return pathlib.Path(base) / "hermes" / "secrets" / "prod-approval.key"
+
+
+def read_prod_key_file():
+    try:
+        return default_prod_key_file().read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+_PROD_KEY_FILE_RE = re.compile(r"prod-approval\.key\b", re.I)
+
+
+def _touches_prod_key_file(command, request) -> bool:
+    try:
+        extra = json.dumps(request.get("toolInput") if request.get("toolInput") is not None else request.get("args", ""), default=str)
+    except Exception:
+        extra = ""
+    return bool(_PROD_KEY_FILE_RE.search(f"{command or ''}\n{extra}"))
+
+
 def is_secret_print_command(command: str | None) -> bool:
     cmd = str(command or "")
     if not cmd.strip():
@@ -1432,6 +1458,9 @@ def check_prod_write_window(
     p = pathlib.Path(window_path) if window_path is not None else default_prod_window_path()
     if not p.is_file():
         return {"allowed": False, "code": "PROD_WINDOW_CLOSED", "reason": "BLOCKED: L1.15 production is read-only (no active prod open window)."}
+    # Josh, 12 Dec 2026: mirror of readProdKeyFile in hardstops.mjs.
+    if not secret_key:
+        secret_key = read_prod_key_file()
     if not secret_key:
         return {"allowed": False, "code": "PROD_WINDOW_NO_KEY", "reason": "BLOCKED: L1.15 verifier secret key missing (fail-closed)."}
     try:
@@ -1540,6 +1569,9 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
             return {"allowed": False, "code": "PROTECTED_DELETE_BLOCKED", "reason": "BLOCKED: vital fence refuses protected root deletion."}
         if is_secret_print_command(command) or is_raw_secret_leak or action == "print_secret":
             return {"allowed": False, "code": "SECRET_PRINT_BLOCKED", "reason": "BLOCKED: vital fence refuses printing or leaking secrets."}
+        # Josh, 12 Dec 2026: mirror of touchesProdKeyFile in hardstops.mjs (Telegram /prod signing key).
+        if _touches_prod_key_file(command, request):
+            return {"allowed": False, "code": "PROD_KEY_BLOCKED", "reason": "BLOCKED: vital fence refuses touching the production signing key (prod-approval.key). Josh switches production on with /prod in Telegram."}
 
         # Opaque Outlook sends need an independently verified, non-WA saved draft.
         raw_send_input = request.get("toolInput") if request.get("toolInput") is not None else request.get("args")
