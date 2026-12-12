@@ -9,7 +9,7 @@ description: "Use when storing, perfecting, updating, or recalling prompts in th
 
 **Canonical prompts live in Josh's Notion `Prompt Vault` under `Prompt Library`; Supermemory holds only a compact (< 1 KB) sanitized index card for cross-agent discovery.**
 
-Every coding agent on this machine (Antigravity, Claude Code, Codex, Gemini CLI, OpenCode, Copilot CLI, Grok CLI, Grok Bot, Trae, CommandCode, Local Hermes) and Hermes Cloud (via `hermes-cloud-mirror`) follow this single pipeline so prompts are safe, polished, copy-ready, deduplicated, and discoverable everywhere.
+Every coding agent on this machine (Antigravity, Claude Code, Codex, Gemini CLI, Copilot CLI, Grok CLI, Grok Bot, Local Hermes) and Hermes Cloud (via `hermes-cloud-mirror`) follow this single pipeline so prompts are safe, polished, copy-ready, deduplicated, and discoverable everywhere.
 
 **Violating the letter of these rules is violating their spirit.** Never improvise ad-hoc Notion pages, skip sanitization, skip the Perfection Pass, or rely on client-local auto-capture instead of explicit indexing.
 

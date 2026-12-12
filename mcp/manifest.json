@@ -170,7 +170,7 @@
       "host_binding": "hybrid",
       "patient_data_boundary": "owner alerts/approvals only; no PHI",
       "credential_ref": "1Password: Telegram bot token",
-      "notes": "Interactive Telegram uses Telegram Desktop; signed approval channel for R38."
+      "notes": "Interactive Telegram uses Telegram Desktop. Not an approval channel since 12 Dec 2026 (cloud/PLAN-HERMES-NO-TELEGRAM.md); alerts and ESTOP /go still use it."
     },
     "colab-headless": {
       "t_ref": "T16",
