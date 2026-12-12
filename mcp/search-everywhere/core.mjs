@@ -42,8 +42,24 @@ export function redactSecrets(text) {
   return out;
 }
 
+// Links and paths can arrive URL-encoded (%20, %5C, %2F, '+'), so each value is checked both as given and decoded.
+function decodedForms(v) {
+  const raw = String(v);
+  const forms = [raw];
+  const plus = raw.replace(/\+/g, ' ');
+  let dec = plus;
+  for (let i = 0; i < 3; i += 1) {
+    let next;
+    try { next = decodeURIComponent(dec); } catch { next = dec.replace(/%(?:20|5c|2f)/gi, m => ({ '%20': ' ', '%5c': '\\', '%2f': '/' })[m.toLowerCase()]); }
+    if (next === dec) break;
+    dec = next;
+  }
+  if (dec !== raw) forms.push(dec);
+  return forms;
+}
+
 export function isExcludedPath(...values) {
-  const hay = values.filter(Boolean).map(v => String(v).replace(/%20/g, ' ')).join('\n');
+  const hay = values.filter(Boolean).flatMap(decodedForms).join('\n');
   return EXCLUDED_PATH_RES.some(re => re.test(hay));
 }
 

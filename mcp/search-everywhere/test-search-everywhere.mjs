@@ -73,6 +73,13 @@ test('3. results under excluded Drive or OneDrive folders are never returned (ei
     assert.deepEqual(out.results.map(r => r.title), ['ok.md']);
   }
   assert.ok(isExcludedPath('x\\clinical-ocr-2026\\y'));
+  // URL-encoded forms of the same paths are caught too.
+  assert.ok(isExcludedPath('https://x.example/Health%20WA%5CPatient%20documents/a.pdf'));
+  assert.ok(isExcludedPath('https://x.example/Health+WA%2FPatient+documents/a.pdf'));
+  assert.ok(isExcludedPath('https://x.example/Health%2520WA%252FPatient%2520documents/a.pdf'), 'double-encoded');
+  assert.ok(isExcludedPath('https://x.example/Clinical%2DOCR%2D7/a.pdf'));
+  assert.ok(isExcludedPath('bad %E0%A4%A health wa/patient documents'), 'malformed escapes still checked');
+  assert.ok(!isExcludedPath('https://x.example/Health%20WA%20rosters/a.pdf'));
 });
 
 test('4. with one source timing out the others still return', async () => {
