@@ -421,7 +421,7 @@
       "keep_list_q258": false,
       "host_binding": "hybrid",
       "local_endpoint": "http://127.0.0.1:8746/search?client=<agent> (Codex hub; core in mcp/search-everywhere/)",
-      "cloud_endpoint": "cloud gateway search_everywhere tool (draft PR in cloudflare-edge-hub; not deployed)",
+      "cloud_endpoint": "cloud gateway search_everywhere tool (cloudflare-edge-hub PR 10; not deployed until Josh says yes)",
       "patient_data_boundary": "read-only; snippets <=300 chars; cloud door drops patient-flagged results and skips onedrive_doh, supermemory, Health WA Patient documents and Clinical-OCR-* (exclusions.json); local door masks patient data",
       "credential_ref": "none new: reuses hub route credentials; Crosswalk uses the Codex Crosswalk key; Supermemory uses Credential Manager HermesSecrets/SEARCH_SUPERMEMORY_KEY entered by Josh via set-supermemory-key.ps1",
       "notes": "One search across Notion, Drive, OneDrive, Zotero, Crosswalk, Paperclip, Clinical RAG, mail and Supermemory (mcp/SEARCH-EVERYWHERE.md). ESTOP returns nothing; content-free audit at ~/.codex/log/search-everywhere-audit.jsonl. Copilot waits on guard PR 314."
