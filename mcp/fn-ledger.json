@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-09",
-  "manifest_sha256": "21e0d49aa4d5b7edb515384de17927493b0a2da52f4f14bc25f27df35cc55ca1",
+  "manifest_sha256": "818e77384fd9676e155704941e5c68e223ea6f8ec77152a6203acd7a942be6dc",
   "publish_targets": [
     "crosswalk",
     "edge-hub"
@@ -250,7 +250,7 @@
       "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
         "clinical-rag": "cloud private route /rag-private/mcp (S2 L1.6 key) + S25 Crosswalk fallback",
-        "outlook-local": "not exposed to Dot: closed until WA Health information governance confirms in writing (gateway josh-private unticked; dot-agent cannot open Outlook data)",
+        "outlook-local": "via gateway mail_* tools (josh-private scope on Dot's owner-OAuth connector; Josh 12 Dec 2026, WA Health draft-only, read-tier patient masking); dot-agent never opens raw Outlook data",
         "paperclip": "openai_dot adapter (L1.11)",
         "chrome-devtools-mcp": "pc-local-only (via dot-pc-door as dot-agent if needed)",
         "colab-mcp": "pc-local-only (N/A on vendor cloud)"

@@ -154,5 +154,64 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.post({}, path="/other")[0], 404)
 
 
+class SecretFenceTests(unittest.TestCase):
+    """Josh 12 Dec 2026: everyday profile folders open, sign-ins, keys and credential stores never."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = pathlib.Path(self.tmp.name)
+        self.profile = root / "Users" / "josh"
+        (self.profile / "Documents").mkdir(parents=True)
+        (self.profile / "AppData" / "Local").mkdir(parents=True)
+        (self.profile / ".ssh").mkdir()
+        (self.profile / "Documents" / "notes.txt").write_text("hello", encoding="utf-8")
+        (self.profile / "Documents" / "server.pem").write_text("x", encoding="utf-8")
+        self.door = server.Door(TOKEN, root / "state", estop_path=str(root / "none.json"), owner_profile=str(self.profile))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def call(self, name, args):
+        return self.door.handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}})["result"]
+
+    def test_everyday_folder_open(self):
+        res = self.call("read_file", {"path": str(self.profile / "Documents" / "notes.txt")})
+        self.assertFalse(res["isError"], res)
+        self.assertIn("hello", res["content"][0]["text"])
+        res = self.call("list_dir", {"path": str(self.profile)})
+        self.assertFalse(res["isError"], res)
+
+    def test_profile_secret_folders_refused(self):
+        for rel in ("AppData", "AppData/Local", ".ssh", ".ssh/id_ed25519", ".claude/credentials.json", ".git-credentials"):
+            res = self.call("list_dir" if "." not in rel.split("/")[-1][1:] else "read_file", {"path": str(self.profile / rel)})
+            self.assertTrue(res["isError"], rel)
+            self.assertIn("SECRET_PATH", res["content"][0]["text"], rel)
+
+    def test_key_files_refused_anywhere(self):
+        res = self.call("read_file", {"path": str(self.profile / "Documents" / "server.pem")})
+        self.assertIn("SECRET_PATH", res["content"][0]["text"])
+        res = self.call("write_file", {"path": str(self.profile / "Documents" / ".env"), "content": "A=1"})
+        self.assertIn("SECRET_PATH", res["content"][0]["text"])
+
+    def test_browser_and_credential_paths_refused(self):
+        for p in (r"C:\Users\x\AppData\Local\Google\Chrome\User Data\Default\Login Data",
+                  r"C:\Users\x\AppData\Roaming\Microsoft\Credentials\abc"):
+            self.assertTrue(self.door.secret_path(p.replace("\\", os.sep)), p)
+
+    def test_secret_commands_refused(self):
+        for cmd in ("cmdkey /list", "op read op://Private/x/password", "Get-StoredCredential -Target x",
+                    "type $HOME\\.ssh\\id_rsa", f"Get-ChildItem '{self.profile}{os.sep}AppData'",
+                    "Copy-Item 'C:/Users/x/AppData/Local/Google/Chrome/User Data/Default/Cookies' ."):
+            res = self.call("run_command", {"command": cmd})
+            self.assertTrue(res["isError"], cmd)
+            self.assertIn("SECRET_PATH", res["content"][0]["text"], cmd)
+
+    @unittest.skipUnless(POSIX, "uses /bin/sh")
+    def test_ordinary_command_allowed(self):
+        res = self.call("run_command", {"command": f"ls '{self.profile / 'Documents'}'"})
+        self.assertFalse(res["isError"], res)
+        self.assertIn("notes.txt", res["content"][0]["text"])
+
+
 if __name__ == "__main__":
     unittest.main()

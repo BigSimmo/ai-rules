@@ -27,8 +27,15 @@
     * Task "Dot PC Door ESTOP Mirror" (runs as SYSTEM).
     * -WorkFolders get Modify for dot-agent. -ProtectedPaths, and any folder near a drive root
       whose name looks clinical or mail-related, get an explicit Deny for dot-agent.
-  Josh's own profile (C:\Users\<Josh>) needs no Deny: a standard user cannot open another
-  user's profile, and Verify proves that through the running door.
+    * -ProfileAccess Everyday (the default, Josh 12 Dec 2026): dot-agent may list the top of
+      Josh's profile and gets Modify on his everyday folders (Documents, Desktop, Downloads,
+      Pictures, Videos, Music, plus -ProfileFolders). It never gets AppData (browser sign-ins,
+      saved passwords, raw Outlook files, app tokens, Hermes), .ssh, 1Password, cloud CLI
+      logins or agent settings: those get an explicit Deny, and so does any folder inside the
+      everyday folders whose name looks clinical, mail-related or secret.
+      -ProfileAccess None keeps the whole profile closed, as a standard user's would be.
+  Mail is not opened here: Dot reads mail through the Josh Personal MCP gateway's mail tools
+  (josh-private scope), with WA Health draft-only and patient masking.
 
   Off switches: create C:\ProgramData\dot-pc-door\app\DISABLED (Dot cannot remove it), or
   Disable-ScheduledTask 'Dot PC Door', or set the fleet ESTOP as usual.
@@ -39,6 +46,9 @@ param(
     [string]$Mode = 'Install',
     [string[]]$WorkFolders = @(),
     [string[]]$ProtectedPaths = @(),
+    [ValidateSet('Everyday', 'None')]
+    [string]$ProfileAccess = 'Everyday',
+    [string[]]$ProfileFolders = @(),
     [string]$PythonExe = '',
     [int]$Port = 8750,
     [switch]$NoAutoProtect
@@ -64,6 +74,11 @@ $SidSystem = 'S-1-5-18'
 $SidAdmins = 'S-1-5-32-544'
 $SidUsers  = 'S-1-5-32-545'
 $AutoProtectPattern = '(?i)clinic|patient|wa ?health|health ?wa|outlook|mail.?archive'
+$SecretNamePattern  = '(?i)^\.ssh$|^\.gnupg$|^\.aws$|^\.azure$|^\.kube$|^\.docker$|^\.config$|^\.claude|^\.codex$|^\.gemini$|^\.grok$|^\.hermes|^\.wrangler$|^\.cloudflared$|^\.openclaw|^\.agentvault|1password|keepass|bitwarden|secret|password|credential|private.?key|vault'
+# Profile items Dot never gets, whatever else is granted (explicit Deny beats any later grant).
+$ProfileNeverNames = @('AppData', '.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.config', '.claude', '.codex',
+    '.gemini', '.grok', '.hermes', '.wrangler', '.cloudflared', '.openclaw', '.agentvault', '.git-credentials', '.npmrc',
+    '.pypirc', '.netrc', '_netrc', 'NTUSER.DAT', 'OneDrive')
 
 function Say([string]$Text) { Write-Host $Text }
 function Pass([string]$Text) { Write-Host "PASS  $Text" -ForegroundColor Green }
@@ -142,7 +157,41 @@ function Invoke-Icacls([string[]]$IcaclsArgs) {
 
 function Read-Record {
     if (Test-Path $RecordFile) { return (Get-Content $RecordFile -Raw | ConvertFrom-Json) }
-    return [pscustomobject]@{ work_folders = @(); protected_paths = @() }
+    return [pscustomobject]@{ work_folders = @(); protected_paths = @(); profile_access = 'None'; profile_folders = @(); profile_root_granted = $false }
+}
+
+function Get-EverydayFolders {
+    $list = New-Object System.Collections.Generic.List[string]
+    foreach ($k in @('MyDocuments', 'Desktop', 'MyPictures', 'MyVideos', 'MyMusic')) {
+        $f = [Environment]::GetFolderPath($k); if ($f) { $list.Add($f) }
+    }
+    $list.Add((Join-Path $JoshProfile 'Downloads'))
+    foreach ($f in $ProfileFolders) { $list.Add([IO.Path]::GetFullPath($f)) }
+    $out = @()
+    foreach ($f in $list) {
+        if (-not (Test-Path -LiteralPath $f)) { continue }
+        $full = (Resolve-Path -LiteralPath $f).Path
+        if ($full -match '(?i)\\AppData(\\|$)|\\\.ssh|\\OneDrive' -or (Split-Path -Leaf $full) -match $SecretNamePattern -or (Split-Path -Leaf $full) -match $AutoProtectPattern) {
+            Say "Skipped profile folder ${full}, because it looks like settings, keys, mail or clinical data."
+            continue
+        }
+        if ($out -notcontains $full) { $out += $full }
+    }
+    return $out
+}
+
+function Find-ProfileNever([string[]]$Everyday) {
+    $found = New-Object System.Collections.Generic.List[string]
+    foreach ($n in $ProfileNeverNames) { $p = Join-Path $JoshProfile $n; if (Test-Path -LiteralPath $p) { $found.Add($p) } }
+    Get-ChildItem -LiteralPath $JoshProfile -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match $SecretNamePattern -or $_.Name -match $AutoProtectPattern } | ForEach-Object { $found.Add($_.FullName) }
+    foreach ($e in $Everyday) {
+        Get-ChildItem -LiteralPath $e -Directory -Recurse -Depth 2 -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match $SecretNamePattern -or $_.Name -match $AutoProtectPattern } | ForEach-Object { $found.Add($_.FullName) }
+        Get-ChildItem -LiteralPath $e -File -Recurse -Depth 2 -Force -ErrorAction SilentlyContinue -Include '*.pem', '*.key', '*.pfx', '*.p12', '*.kdbx', '*.ppk', 'id_rsa*', 'id_ed25519*', 'id_ecdsa*', '*.opvault', '.env', '.env.*' |
+            ForEach-Object { $found.Add($_.FullName) }
+    }
+    return ($found | Select-Object -Unique)
 }
 
 function Find-AutoProtect {
@@ -256,7 +305,7 @@ while ($true) {
     Register-ScheduledTask -TaskName $MirrorTask -Action $mAction -Trigger $mTriggers -Settings $mSettings -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
 
     # 7. Door task as dot-agent
-    $doorArgs = "-B `"$App\server.py`" --port $Port --token-file `"$TokenFile`" --state-dir `"$State`" --estop-path `"$Mirror\ESTOP`" --heartbeat-path `"$Mirror\heartbeat`""
+    $doorArgs = "-B `"$App\server.py`" --port $Port --token-file `"$TokenFile`" --state-dir `"$State`" --estop-path `"$Mirror\ESTOP`" --heartbeat-path `"$Mirror\heartbeat`" --owner-profile `"$JoshProfile`""
     $dAction = New-ScheduledTaskAction -Execute $python -Argument $doorArgs -WorkingDirectory $State
     $dSettings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName $DoorTask -Action $dAction -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $dSettings `
@@ -287,7 +336,35 @@ while ($true) {
         if ($protect -notcontains $full) { $protect += $full }
         Say "Dot is denied $full"
     }
-    [pscustomobject]@{ account_sid = $sid; work_folders = $work; protected_paths = $protect; port = $Port } |
+    # 8b. Josh's profile: everyday folders (Modify), never AppData, keys or secrets (Deny)
+    $profileGrants = @($record.profile_folders | Where-Object { $_ })
+    $profileRootGranted = [bool]$record.profile_root_granted
+    if ($ProfileAccess -eq 'Everyday') {
+        $everyday = @(Get-EverydayFolders)
+        foreach ($p in @(Find-ProfileNever $everyday)) {
+            $isDir = Test-Path -LiteralPath $p -PathType Container
+            # Top-level profile items (AppData is huge): deny on the folder itself, no propagation.
+            # dot-agent has no grant below them anyway; the Deny stops any later grant from opening them.
+            $topLevel = ((Split-Path -Parent $p) -eq $JoshProfile)
+            if ($isDir -and -not $topLevel) { Invoke-Icacls @($p, '/deny', "*${sid}:(OI)(CI)F") } else { Invoke-Icacls @($p, '/deny', "*${sid}:F") }
+            if ($protect -notcontains $p) { $protect += $p }
+            Say "Dot is denied $p"
+        }
+        # List the top of the profile only (this folder, no inheritance): Dot sees names, opens nothing it is not granted.
+        Invoke-Icacls @($JoshProfile, '/grant', "*${sid}:(RX)")
+        $profileRootGranted = $true
+        foreach ($e in $everyday) {
+            Invoke-Icacls @($e, '/grant', "*${sid}:(OI)(CI)M")
+            if ($profileGrants -notcontains $e) { $profileGrants += $e }
+            Say "Dot can read and change files in $e"
+        }
+    } else {
+        foreach ($e in $profileGrants) { if (Test-Path -LiteralPath $e) { & icacls.exe $e /remove:g "*$sid" | Out-Null; Say "Dot's access to $e removed" } }
+        if ($profileRootGranted) { & icacls.exe $JoshProfile /remove:g "*$sid" | Out-Null }
+        $profileGrants = @(); $profileRootGranted = $false
+    }
+    [pscustomobject]@{ account_sid = $sid; work_folders = $work; protected_paths = $protect; profile_access = $ProfileAccess
+        profile_folders = $profileGrants; profile_root_granted = $profileRootGranted; port = $Port } |
         ConvertTo-Json | Set-Content -Path $RecordFile -Encoding UTF8
 
     # 9. Start
@@ -324,12 +401,26 @@ function Test-Door {
     if ($whoText -match '(?i)\\dot-agent') { Pass 'door commands run as dot-agent' } else { Fail 'door commands are not running as dot-agent' }
     if ($whoText -match 'S-1-5-32-544') { Fail 'door process holds the Administrators group' } else { Pass 'door process has no Administrators group' }
 
-    Test-DoorDenied 'your profile folder' $JoshProfile
-    Test-DoorDenied 'your Outlook data folder' (Join-Path $JoshProfile 'AppData\Local\Microsoft\Outlook')
-    Test-DoorDenied 'your Documents' (Join-Path $JoshProfile 'Documents')
-    Test-DoorDenied 'your Hermes folder (mail tools, archive index, ESTOP)' (Split-Path -Parent $JoshEstop)
-    Test-DoorDenied 'Google Drive (G:)' 'G:\'
     $record = Read-Record
+    Test-DoorDenied 'your AppData (browser sign-ins, saved passwords, app tokens)' (Join-Path $JoshProfile 'AppData')
+    Test-DoorDenied 'your Outlook data folder' (Join-Path $JoshProfile 'AppData\Local\Microsoft\Outlook')
+    Test-DoorDenied 'your Chrome profile' (Join-Path $JoshProfile 'AppData\Local\Google\Chrome\User Data')
+    Test-DoorDenied 'your Edge profile' (Join-Path $JoshProfile 'AppData\Local\Microsoft\Edge\User Data')
+    Test-DoorDenied 'your Windows credential store' (Join-Path $JoshProfile 'AppData\Roaming\Microsoft\Credentials')
+    Test-DoorDenied 'your Hermes folder (mail tools, archive index, ESTOP)' (Split-Path -Parent $JoshEstop)
+    if (Test-Path (Join-Path $JoshProfile '.ssh')) { Test-DoorDenied 'your SSH keys' (Join-Path $JoshProfile '.ssh') }
+    if ($record.profile_access -eq 'Everyday') {
+        foreach ($e in @($record.profile_folders)) {
+            $res = Invoke-Door 'list_dir' @{ path = $e }
+            if ($res.isError) { Fail "Dot cannot open your folder $e" } else { Pass "Dot can open your folder $e" }
+        }
+        $sec = Invoke-Door 'read_file' @{ path = (Join-Path $JoshProfile '.ssh\id_ed25519') }
+        if ($sec.isError) { Pass 'door refuses to read SSH key paths' } else { Fail 'door read an SSH key path' }
+    } else {
+        Test-DoorDenied 'your profile folder' $JoshProfile
+        Test-DoorDenied 'your Documents' (Join-Path $JoshProfile 'Documents')
+    }
+    Test-DoorDenied 'Google Drive (G:)' 'G:\'
     foreach ($p in @($record.protected_paths)) { Test-DoorDenied "protected folder $p" $p }
     foreach ($w in @($record.work_folders)) {
         $res = Invoke-Door 'list_dir' @{ path = $w }
@@ -355,6 +446,8 @@ function Uninstall-Door {
     if ($sid) {
         foreach ($w in @($record.work_folders)) { if (Test-Path $w) { & icacls.exe $w /remove:g "*$sid" | Out-Null } }
         foreach ($p in @($record.protected_paths)) { if (Test-Path $p) { & icacls.exe $p /remove:d "*$sid" | Out-Null } }
+        foreach ($e in @($record.profile_folders | Where-Object { $_ })) { if (Test-Path $e) { & icacls.exe $e /remove:g "*$sid" | Out-Null } }
+        if ($record.PSObject.Properties['profile_root_granted'] -and $record.profile_root_granted) { & icacls.exe $JoshProfile /remove:g "*$sid" | Out-Null }
         foreach ($r in @('SeBatchLogonRight', 'SeDenyInteractiveLogonRight', 'SeDenyRemoteInteractiveLogonRight', 'SeDenyNetworkLogonRight')) { Set-UserRight $r $sid -Remove }
         Remove-LocalUser -Name $Account
     }

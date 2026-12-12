@@ -99,7 +99,7 @@ index c94992d..ccbb11a 100644
      },
 +    "pc-door": {
 +      title: "pc-door",
-+      detail: "Dot's PC door: runs commands and reads or writes files on the PC as the separate dot-agent Windows account. Owner connections only. No mail.",
++      detail: "Dot's PC door: runs commands and reads or writes files on the PC as the separate dot-agent Windows account. Owner connections only. Mail comes from josh-private, not this scope.",
 +    },
      "rag-read": {
        title: "rag-read",

@@ -1,8 +1,11 @@
 # Dot PC door
 
 Dot runs in OpenAI's cloud. This folder gives it hands on Josh's PC without giving it Josh's
-own Windows account. Windows, not a blocklist, keeps Dot out of Josh's profile, Outlook data,
-the mail archive and clinical folders.
+own Windows account. Josh's everyday folders (Documents, Desktop, Downloads, Pictures, Videos,
+Music and any `-ProfileFolders`) are open to Dot (Josh, 12 Dec 2026). Windows, not a blocklist,
+keeps Dot out of his sign-ins, saved passwords, keys, raw Outlook data and clinical folders, and
+the door's own secrets fence is a second wall behind that. Dot reads mail through the gateway's
+`mail_*` tools, never the raw Outlook store.
 
 ```
 ChatGPT (Dot) --OAuth, scope pc-door--> josh-mcp-gateway --Access service token + door token-->
@@ -16,6 +19,7 @@ Cloudflare tunnel --> 127.0.0.1:8750 server.py, running as Windows user dot-agen
 | `pc_door_pc_status` | Computer name, account, disk, CPU, memory, uptime |
 | `pc_door_run_command` | Any PowerShell command as `dot-agent` (1 to 600 seconds) |
 | `pc_door_list_dir`, `pc_door_read_file`, `pc_door_write_file` | Files that `dot-agent` may open (5 MB limit) |
+| `mail_*` (gateway `josh-private` scope, not this door) | All six Outlook mailboxes: read, search, draft. WA Health draft-only; UMRN+name masked |
 
 No per-command approval. Every call passes the shared vital fence (`hardstops.py`: no push to
 main, no force-push, no protected deletes, no secret printing, ESTOP) and every result passes the
@@ -24,9 +28,23 @@ store/send-tier patient filter. `state\audit.jsonl` records tool, outcome and ti
 ## What keeps it safe
 
 - **Separate account.** `dot-agent` is a standard user, hidden from the sign-in screen, denied
-  interactive, remote-desktop and network sign-in. A standard user cannot open another user's
-  profile, so Outlook data, the Hermes mail tools and archive index, `.ssh`, browser profiles
-  and anything else under `C:\Users\<Josh>` are closed to it.
+  interactive, remote-desktop and network sign-in. It has no admin rights.
+- **Everyday profile folders only** (`-ProfileAccess Everyday`, the default). Install grants
+  `dot-agent` list-only on the top of Josh's profile and Modify on Documents, Desktop, Downloads,
+  Pictures, Videos, Music and any `-ProfileFolders`. It never grants `AppData` (browser sign-ins
+  and cookies, saved passwords, Windows Credential Manager, raw Outlook files, Hermes, app
+  tokens), `.ssh`, `.aws`, `.config`, `.claude`, `.codex` or similar; those get an explicit Deny,
+  as does any folder or key file (`.pem`, `.key`, `.pfx`, `.kdbx`, `id_rsa`, `.env` ...) inside
+  the everyday folders whose name looks secret, clinical or mail-related. `-ProfileAccess None`
+  takes the profile grants away again.
+- **Secrets fence in the door.** Even if a Windows grant slips, the door refuses paths under the
+  profile's `AppData`, `.ssh` and similar, browser and credential-store paths, key files, and
+  commands such as `cmdkey`, `op read`, `Get-StoredCredential` (`SECRET_PATH`). A determined
+  PowerShell command could get round a text fence; the Windows permissions are the real wall.
+- **Mail through the gateway only.** Dot ticks `josh-private` on its gateway connector and gets
+  the same `mail_*` tools as other agents: WA Health stays draft-only (no send, reply or forward)
+  and a UMRN or MRN next to a likely patient name is masked. Josh approved WA Health mail for all
+  agents, cloud included, on 12 Dec 2026.
 - **Explicit Deny** on `-ProtectedPaths` and on any folder near a drive root whose name looks
   clinical or mail-related (Install lists every one it finds).
 - **Guards Dot cannot edit.** Code lives in `C:\ProgramData\dot-pc-door\app`; only admins can write there.
@@ -34,8 +52,7 @@ store/send-tier patient filter. `state\audit.jsonl` records tool, outcome and ti
   `estop-mirror\` every 5 seconds. If that copy is more than 3 minutes old, every tool is refused.
 - **Gateway.** The `pc-door` scope has no rank, so no other scope includes it. It works only on an
   owner OAuth connection, and the gateway refuses to mint service tokens that carry it.
-- **Mail and clinical folders stay closed to Dot** until WA Health information governance confirms
-  in writing. Dot's ChatGPT connector keeps `josh-private` unticked until then.
+- **Clinical-named folders stay closed to Dot** (explicit Deny) whatever folder they sit in.
 
 Off switches, fastest first: create `C:\ProgramData\dot-pc-door\app\DISABLED`; set the fleet
 ESTOP; `Disable-ScheduledTask 'Dot PC Door'`; `-Mode Uninstall`.
@@ -46,6 +63,7 @@ ESTOP; `Disable-ScheduledTask 'Dot PC Door'`; `-Mode Uninstall`.
    If `setup-dot-account.ps1` says none was found: `winget install Python.Python.3.12 --scope machine`.
 2. From an elevated PowerShell in the ai-rules checkout:
    `.\dot-pc-door\setup-dot-account.ps1 -Mode Install -WorkFolders 'D:\Worktrees'`
+   (add `-ProfileFolders 'C:\Users\<Josh>\ai-rules'` for any other profile folder Dot should have).
    It ends by running Verify. Every line must say PASS.
 3. Tunnel: add an ingress rule for a new hostname on the existing tunnel that already carries the
    mail and Codex upstreams, pointing at `http://127.0.0.1:8750`, behind the same Access app and
@@ -56,10 +74,11 @@ ESTOP; `Disable-ScheduledTask 'Dot PC Door'`; `-Mode Uninstall`.
    `MAIL_MCP_BEARER_TOKEN`. Run its type check and tests, then set the secrets without printing
    the token: `Get-Content C:\ProgramData\dot-pc-door\token -Raw | npx wrangler secret put PC_DOOR_MCP_BEARER_TOKEN`
    and `PC_DOOR_MCP_URL` = `https://<new hostname>/mcp`. Deploy only with Josh's yes.
-5. In ChatGPT, Josh reconnects Dot's gateway connector and ticks `pc-door` (and `research`), not
-   `josh-private`.
+5. In ChatGPT, Josh reconnects Dot's gateway connector and ticks `pc-door`, `josh-private`
+   (mail) and `research`.
 6. Test from Dot: `pc_door_pc_status`, then `pc_door_run_command` with `whoami` (expect
-   `<pc>\dot-agent`), then `pc_door_list_dir` on Josh's profile (expect access denied).
+   `<pc>\dot-agent`), then `pc_door_list_dir` on Documents (expect a listing), on `AppData` and `.ssh` (expect
+   refused), and `mail_outlook_needs_me` (expect mail, WA Health sends refused).
 
 ## Files
 

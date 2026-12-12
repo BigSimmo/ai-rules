@@ -8,6 +8,8 @@ Josh's profile, Outlook data and clinical folders. This server adds:
 * the shared vital fence (hardstops.py: ESTOP, push to main, force-push, protected
   deletes, printing secrets) before every command
 * patient-data redaction (patient_filter.py, store/send tier) on everything returned
+* a secrets fence (owner-profile AppData, .ssh, credential stores, key files, password
+  managers) on top of the Windows permissions, as a second wall, not the first
 * an off switch (a file named DISABLED next to this server)
 * a content-free audit log (time, tool, exit code, sizes; never commands or output)
 
@@ -23,6 +25,7 @@ import json
 import os
 import pathlib
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -48,6 +51,28 @@ MAX_FILE_BYTES = 5 * 1024 * 1024
 HEARTBEAT_MAX_AGE_S = 180  # the SYSTEM mirror task refreshes it every minute
 MAX_TIMEOUT_S = 600
 
+# Second wall behind Windows permissions (Josh 12 Dec 2026: everyday profile folders yes,
+# browser sign-ins, saved passwords, keys and credential stores never).
+PROFILE_NEVER = {
+    "appdata", ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config", ".claude", ".codex",
+    ".gemini", ".grok", ".hermes", ".wrangler", ".cloudflared", ".openclaw", ".agentvault",
+    ".git-credentials", ".npmrc", ".pypirc", ".netrc", "_netrc", "ntuser.dat",
+}
+SECRET_FILE_RE = re.compile(
+    r"(?i)(?:^|[\\/])(?:id_(?:rsa|ed25519|ecdsa|dsa)(?:\.pub)?|[^\\/]*\.(?:pem|key|pfx|p12|kdbx|ppk|opvault|keychain)"
+    r"|\.env(?:\.[^\\/]*)?|\.git-credentials|known_hosts|authorized_keys)$"
+)
+SECRET_DIR_RE = re.compile(
+    r"(?i)[\\/](?:\.ssh|\.gnupg|1password|bitwarden|keepass)(?:[\\/]|$)"
+    r"|[\\/]microsoft[\\/](?:credentials|protect|vault)(?:[\\/]|$)"
+    r"|[\\/](?:google[\\/]chrome|microsoft[\\/]edge|bravesoftware|mozilla[\\/]firefox)[\\/]"
+)
+SECRET_COMMAND_RE = re.compile(
+    r"(?i)\bcmdkey\b|\bvaultcmd\b|Get-StoredCredential|CredRead|\bop\s+(?:read|item|signin|inject|run|document)\b"
+    r"|ConvertFrom-SecureString|\bgit\s+credential\b|\bmimikatz\b|\bsekurlsa\b|\breg(?:\.exe)?\s+save\b"
+    r"|ProtectedData\]?::Unprotect|Login Data|\bCookies\b|Local State"
+)
+
 TOOLS = [
     {
         "name": "pc_status",
@@ -58,7 +83,8 @@ TOOLS = [
         "name": "run_command",
         "description": (
             "Run a PowerShell command on Josh's PC as the dot-agent account and return its output. "
-            "Runs without asking. Windows blocks Josh's profile, mail and clinical folders for this account."
+            "Runs without asking. Josh's everyday folders (Documents, Desktop, Downloads and so on) are open; "
+            "his sign-ins, saved passwords, keys, raw Outlook files and clinical folders are not. Read mail with the mail_* tools."
         ),
         "inputSchema": {
             "type": "object",
@@ -110,7 +136,7 @@ class ToolError(Exception):
 
 class Door:
     def __init__(self, token: str, state_dir: pathlib.Path, shell: list[str] | None = None, estop_path: str | None = None,
-                 heartbeat_path: str | None = None):
+                 heartbeat_path: str | None = None, owner_profile: str | None = None):
         if not token or len(token) < 32:
             raise ValueError("door token missing or too short")
         self._token_digest = hashlib.sha256(token.encode()).digest()
@@ -120,6 +146,33 @@ class Door:
         self.shell = shell or default_shell()
         self.estop_path = estop_path
         self.heartbeat_path = heartbeat_path
+        self.owner_profile = os.path.normcase(os.path.abspath(owner_profile)) if owner_profile else None
+
+    # ---- secrets fence (second wall; Windows ACLs are the first) ----------
+    def secret_path(self, path: str) -> bool:
+        norm = os.path.normcase(os.path.abspath(path))
+        if SECRET_FILE_RE.search(norm) or SECRET_DIR_RE.search(norm):
+            return True
+        if self.owner_profile:
+            prefix = self.owner_profile.rstrip("\\/") + os.sep
+            if norm.startswith(prefix):
+                first = norm[len(prefix):].replace("\\", "/").split("/", 1)[0].lower()
+                if first in PROFILE_NEVER:
+                    return True
+        return False
+
+    def secret_command(self, command: str) -> bool:
+        if SECRET_COMMAND_RE.search(command) or SECRET_DIR_RE.search(command):
+            return True
+        if re.search(r"(?i)\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\.(?:kdbx|pfx|p12|ppk|opvault)\b", command):
+            return True
+        if self.owner_profile:
+            low = command.lower().replace("/", "\\")
+            root = self.owner_profile.lower().replace("/", "\\").rstrip("\\")
+            for name in PROFILE_NEVER:
+                if f"{root}\\{name}" in low:
+                    return True
+        return False
 
     # ---- auth / switches -------------------------------------------------
     def token_ok(self, header: str | None) -> bool:
@@ -155,6 +208,8 @@ class Door:
     def fence(self, tool: str, command: str = "", action: str = "") -> None:
         if not self.mirror_fresh():
             raise ToolError("The emergency-stop mirror is not running, so the door stays shut until it is. (ESTOP_MIRROR_STALE)")
+        if command and self.secret_command(command):
+            raise ToolError("Dot does not open sign-ins, saved passwords, keys or credential stores. (SECRET_PATH)")
         opts = {"estop_path": self.estop_path} if self.estop_path else {}
         req = {"toolName": f"dot_pc_{tool}", "command": command}
         if action:
@@ -235,6 +290,7 @@ class Door:
 
     def _t_list_dir(self, args: dict) -> str:
         path = self._path(args)
+        self._no_secret(path)
         self.fence("list_dir", f"Get-ChildItem '{path}'")
         try:
             entries = sorted(os.scandir(path), key=lambda e: e.name.lower())
@@ -253,6 +309,7 @@ class Door:
 
     def _t_read_file(self, args: dict) -> str:
         path = self._path(args)
+        self._no_secret(path)
         self.fence("read_file", f"Get-Content '{path}'")
         try:
             size = os.path.getsize(path)
@@ -267,6 +324,7 @@ class Door:
 
     def _t_write_file(self, args: dict) -> str:
         path = self._path(args)
+        self._no_secret(path)
         content = args.get("content")
         if not isinstance(content, str):
             raise ToolError("content must be text")
@@ -281,6 +339,10 @@ class Door:
             raise ToolError(f"cannot write file: {exc.strerror or exc}") from None
         self.audit("write_file", "ok", bytes=len(content))
         return f"wrote {len(content)} characters"
+
+    def _no_secret(self, path: str) -> None:
+        if self.secret_path(path) or self.secret_path(os.path.realpath(path)):
+            raise ToolError("Dot does not open sign-ins, saved passwords, keys or credential stores. (SECRET_PATH)")
 
     @staticmethod
     def _path(args: dict) -> str:
@@ -380,13 +442,15 @@ def main(argv: list[str] | None = None) -> int:
                     help="Copy of Josh's fleet ESTOP kept by the SYSTEM mirror task (dot-agent cannot read Josh's profile).")
     ap.add_argument("--heartbeat-path", default=os.environ.get("DOT_PC_DOOR_HEARTBEAT"),
                     help="Mirror heartbeat file; when missing or older than 3 minutes every tool is refused.")
+    ap.add_argument("--owner-profile", default=os.environ.get("DOT_PC_DOOR_OWNER_PROFILE"),
+                    help="Josh's profile folder; its AppData, .ssh and other secret folders are refused even if Windows allowed them.")
     args = ap.parse_args(argv)
     if not args.token_file:
         print("token file not set (DOT_PC_DOOR_TOKEN_FILE)", file=sys.stderr)
         return 2
     token = pathlib.Path(args.token_file).read_text(encoding="utf-8").strip()
     state = pathlib.Path(args.state_dir) if args.state_dir else pathlib.Path(os.environ.get("LOCALAPPDATA", str(HERE))) / "dot-pc-door"
-    door = Door(token, state, estop_path=args.estop_path, heartbeat_path=args.heartbeat_path)
+    door = Door(token, state, estop_path=args.estop_path, heartbeat_path=args.heartbeat_path, owner_profile=args.owner_profile)
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(door))
     print(f"dot-pc-door listening on 127.0.0.1:{args.port}", file=sys.stderr)
     srv.serve_forever()
