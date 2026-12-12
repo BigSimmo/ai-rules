@@ -1,12 +1,12 @@
 // Production window CLI (scripts/prod.mjs). Run: node --test test-prod-cli.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkProdWriteWindow } from './hardstops.mjs';
+import { checkProdWriteWindow, verifyChatApprovalBinding } from './hardstops.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const KEY = 'synthetic-cli-test-key-not-real';
@@ -130,4 +130,55 @@ test('prod.mjs open refuses without the key or owner id, and never prints the ke
     assert.ok(!(out.stdout + out.stderr).includes(sig));
   }
   assert.match(status.stdout, /signature valid/);
+});
+
+test('prod.mjs approve-in-chat: an agent opens a signed window of at most 2h with Josh\'s words, key never shown', t => {
+  const f = fixture(t);
+  const keyFile = path.join(f.dir, 'secrets', 'prod-approval.key');
+  const env = { CLAUDECODE: '1', HERMES_PROD_KEY_FILE: keyFile, LOCALAPPDATA: f.dir };
+  const chat = (args, extra = {}) => f.cli(['approve-in-chat', ...args], { ...env, ...extra }, { keys: false });
+  const ok = chat(['--quote', 'Yes, switch production on', '--where', 'Claude app, 13 Dec 06:20 AWST']);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /Production is ON \(all systems\) until .*Josh's chat approval \("Yes, switch production on"/);
+  assert.ok(existsSync(keyFile), 'key file created when missing');
+  const key = readFileSync(keyFile, 'utf8').trim();
+  assert.ok(!ok.stdout.includes(key) && !ok.stderr.includes(key), 'key never printed');
+  const win = JSON.parse(readFileSync(f.winPath, 'utf8'));
+  assert.equal(Date.parse(win.expires_at) - Date.parse(win.created_at), 2 * 3_600_000);
+  assert.match(win.opened_by, /^chat:CLAUDECODE$/);
+  assert.equal(win.approved_quote, 'Yes, switch production on');
+  assert.equal(verifyChatApprovalBinding(win), true);
+  assert.equal(verifyChatApprovalBinding({ ...win, approved_quote: 'something else' }), false, 'edited words break the signed binding');
+  assert.equal(checkProdWriteWindow({ scope: 'railway', windowPath: f.winPath, logPath: null, secretKey: key, joshTelegramId: TG }).allowed, true);
+  assert.equal(checkProdWriteWindow({ scope: 'railway', windowPath: f.winPath, logPath: null, secretKey: 'other-key', joshTelegramId: TG }).allowed, false, 'signature bound to the key file');
+  const st = f.cli(['status'], { HERMES_PROD_KEY_FILE: keyFile }, { keys: false });
+  assert.match(st.stdout, /signature valid; opened on Josh's chat approval/, 'status verifies with the key file');
+  assert.match(readFileSync(path.join(f.dir, 'hermes', 'prod-chat-approvals.jsonl'), 'utf8'), /"approval_sha256":"[0-9a-f]{64}","quote":"Yes, switch production on"/);
+  // One yes, one window: an open window is never replaced, and the same words are refused again later.
+  assert.match(chat(['--quote', 'another yes', '--where', 'chat']).stderr, /already on until/);
+  assert.equal(f.cli(['off']).status, 0);
+  assert.match(chat(['--quote', 'Yes, switch production on', '--where', 'Claude app, 13 Dec 06:20 AWST']).stderr, /already opened a production window/);
+  // Reuses the existing key file; named scopes and shorter windows work.
+  assert.equal(chat(['--quote', 'ok for railway', '--where', 'chat 2', '--for', '30m', '--scope', 'railway']).status, 0);
+  assert.equal(readFileSync(keyFile, 'utf8').trim(), key);
+  assert.match(f.cli(['status'], {}, { keys: false }).stdout, /^Production is ON for: railway until/);
+  assert.equal(f.cli(['off']).status, 0);
+  // Longer than 2h, missing words or source, over-long text and --by are refused.
+  assert.match(chat(['--quote', 'ok', '--where', 'chat 3', '--for', '3h']).stderr, /at most 2h/);
+  assert.match(chat(['--where', 'chat']).stderr, /exact words/);
+  assert.match(chat(['--quote', 'yes']).stderr, /exact words/);
+  assert.match(chat(['--quote', 'y'.repeat(2001), '--where', 'chat']).stderr, /limited to 2000/);
+  assert.match(chat(['--quote', 'ok', '--where', 'chat', '--by', 'someone']).stderr, /unknown option: --by/);
+  // An inherited env key is persisted to the missing key file (Codex review, PR 335).
+  const keyFile2 = path.join(f.dir, 'secrets2', 'prod-approval.key');
+  assert.equal(chat(['--quote', 'ok env', '--where', 'chat 4'], { HERMES_PROD_KEY_FILE: keyFile2, HERMES_APPROVAL_HMAC_KEY: 'inherited-env-key' }).status, 0);
+  assert.equal(readFileSync(keyFile2, 'utf8').trim(), 'inherited-env-key');
+  assert.equal(f.cli(['off']).status, 0);
+  // Josh's off switch.
+  writeFileSync(path.join(f.dir, 'hermes', 'prod-chat-approvals.off'), '');
+  const off = chat(['--quote', 'ok 5', '--where', 'chat 5']);
+  assert.equal(off.status, 2);
+  assert.match(off.stderr, /switched chat approvals for production off/);
+  // The owner-only switch still refuses agents.
+  assert.equal(f.cli(['on'], { CLAUDECODE: '1' }).status, 3);
 });
