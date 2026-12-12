@@ -196,7 +196,11 @@ function Find-ProfileNever([string[]]$Everyday) {
 
 function Find-AutoProtect {
     $found = New-Object System.Collections.Generic.List[string]
-    $drives = Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { $_.DeviceID + '\' }
+    # Only volumes that hold Windows permissions (NTFS, ReFS). Google Drive's G: reports FAT32, where icacls cannot set a Deny.
+    $drives = Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {
+        if ($_.FileSystem -in @('NTFS', 'ReFS')) { $_.DeviceID + '\' }
+        else { Say "Skipped drive $($_.DeviceID) ($($_.FileSystem)): Windows cannot set permissions there, so nothing on it can be locked for Dot." }
+    }
     foreach ($d in $drives) {
         $level1 = Get-ChildItem -Path $d -Directory -Force -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -notlike "$env:SystemRoot*" -and $_.Name -notin @('Users', 'ProgramData', 'Program Files', 'Program Files (x86)', '$Recycle.Bin', 'System Volume Information') }
@@ -241,7 +245,7 @@ function Install-Door {
     $user = Get-LocalUser -Name $Account -ErrorAction SilentlyContinue
     if (-not $user) {
         New-LocalUser -Name $Account -Password $secure -PasswordNeverExpires -UserMayNotChangePassword -AccountNeverExpires `
-            -Description 'Dot PC door: standard user, no admin, cannot open Josh''s profile' | Out-Null
+            -Description 'Dot PC door: standard user, no admin' | Out-Null
         Say "Created account $Account."
     } else {
         Set-LocalUser -Name $Account -Password $secure
