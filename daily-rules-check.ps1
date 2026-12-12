@@ -151,7 +151,12 @@ function Get-RulesFreshnessHealth {
 
 if ($FunctionsOnly) { return }
 # Guard tripwire (agent estate plan v6, stage 1.4): the hourly trigger runs only this part.
-if ($Tripwire) { & (Join-Path $PSScriptRoot 'guard-tripwire.ps1') -NoNotification:$NoNotification; exit $LASTEXITCODE }
+if ($Tripwire) {
+  # Supermemory automatic saves (12 Dec 2026, PR 326 review): a plugin update drops the patient-filter patch; put it back
+  # every run. Quiet; repairs and failures go to supermemory-patient-filter.log, and the daily run below alerts.
+  try { & node (Join-Path $PSScriptRoot 'scripts/supermemory-patient-filter.mjs') --ensure --quiet *> $null } catch { }
+  & (Join-Path $PSScriptRoot 'guard-tripwire.ps1') -NoNotification:$NoNotification; exit $LASTEXITCODE
+}
 $ErrorActionPreference = 'Stop'
 $dir = $PSScriptRoot
 $log = Join-Path $dir 'daily-rules-check.log'
@@ -282,6 +287,13 @@ try {
     if ($LASTEXITCODE -ne 0) { $critical += "control routes: $(($ctlOut -split "`r?`n" | Where-Object { $_ -match 'REOPENED' } | Select-Object -First 2) -join '; ')" }
   } else { $critical += 'control-routes check missing (check-control-routes.ps1)' }
 } catch { $critical += 'control-routes check could not run' }
+# Supermemory automatic saves (12 Dec 2026, PR 326 review): the Claude Code plugin's patient-filter patch is lost when the
+# plugin updates. Normal runs put it back (--ensure); -CheckOnly only reports. Critical when a copy stays unpatched.
+try {
+  $smMode = if ($CheckOnly) { '--check' } else { '--ensure' }
+  $smOut = @(& node "$dir/scripts/supermemory-patient-filter.mjs" $smMode --quiet 2>&1)
+  if ($LASTEXITCODE -ne 0) { $critical += "Supermemory patient filter not in place, automatic saves may not be masked: $((@($smOut) | Select-Object -First 1))" }
+} catch { $critical += 'Supermemory patient filter check could not run' }
 # Lane B review (21 Nov 2026): a tripwire that has stopped cannot report itself, so this daily run checks
 # that its hourly run is still happening (last run within 180 minutes, matching PT1H + slack).
 $tripStatePath = 'C:\Users\joshs\Backups\claude-work\agent-estate\tripwire\state.json'

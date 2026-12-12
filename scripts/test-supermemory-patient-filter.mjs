@@ -1,89 +1,212 @@
-// Tests for scripts/supermemory-patient-filter.mjs, run against a fake copy of the plugin's hooks.
+// Tests for scripts/supermemory-patient-filter.mjs and scripts/supermemory-capture-filter.mjs, run against a fake copy
+// of the plugin's hooks. Every name and number here is made up (Jane Citizen, A1234567, 7654321 ...).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { findTargets, apply, remove, isPatched, filterLoads, patchedFilterPath } from './supermemory-patient-filter.mjs';
+import {
+  findTargets, apply, remove, isPatched, filterLoads, patchedFilterPath, checkTarget, ensure, apiFileFor, patchBlock,
+} from './supermemory-patient-filter.mjs';
+import { maskCaptureText, maskSessionRaw } from './supermemory-capture-filter.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const FILTER = path.join(REPO, 'patient-filter.mjs');
+const FILTER = path.join(REPO, 'scripts', 'supermemory-capture-filter.mjs');
 const SCRIPT = path.join(REPO, 'scripts', 'supermemory-patient-filter.mjs');
+const HOOK = path.join(REPO, 'run-ward-shell-hook.mjs');
 const CLINICAL = 'Reviewed Mrs Jane Citizen UMRN 1234567 on the ward today';
 const PLAIN = 'Fixed the deploy script; key sk-test-abc stays out';
+const FAKE_IDS = ['A1234567', '1234567', '7654321', '2123 45670 1', '8003 6012 3456 7890', '01/02/1980'];
+const LOADS = filterLoads(FILTER);
+const needsEsm = { skip: !LOADS && 'Node lacks require(esm)' };
 
 const ORIGINAL = `'use strict';
-function redactSecrets(text) { return String(text).replace(/sk-[a-z-]+/g, '[REDACTED:key]'); }
+function redactSecrets(text) { if (typeof text !== 'string' || !text) return text; return text.replace(/sk-[a-z-]+/g, '[REDACTED:key]'); }
 module.exports = { redactSecrets };
 `;
+// Shaped like the plugin's hooks/lib/api.js: the write functions take the content as their third or fourth argument.
+const API = `'use strict';
+const sent = [];
+async function addMemory(baseUrl, apiKey, content, namespace, metadata, options) { sent.push(content); return { id: 'm' }; }
+async function addSession(baseUrl, apiKey, namespace, raw, options) { sent.push(raw); return { id: 's' }; }
+async function getProfile() { return {}; }
+function useV5() { return true; }
+module.exports = { addMemory, addSession, getProfile, useV5, sent };
+`;
 
-function fakePlugin() {
-  const root = mkdtempSync(path.join(tmpdir(), 'sm-plugins-'));
+function pluginUnder(root) {
   const hooks = path.join(root, 'cache', 'supermemory-plugins', 'claude-supermemory', '0.4.0', 'plugin', 'hooks');
   mkdirSync(path.join(hooks, 'lib'), { recursive: true });
   writeFileSync(path.join(hooks, 'capture.js'), '// capture\n');
   writeFileSync(path.join(hooks, 'lib', 'redact.js'), ORIGINAL);
-  return { root, redact: path.join(hooks, 'lib', 'redact.js') };
+  writeFileSync(path.join(hooks, 'lib', 'api.js'), API);
+  return { root, redact: path.join(hooks, 'lib', 'redact.js'), api: path.join(hooks, 'lib', 'api.js') };
+}
+
+function fakePlugin(t) {
+  const root = mkdtempSync(path.join(tmpdir(), 'sm-plugins-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return pluginUnder(root);
 }
 
 // Load the patched module in a fresh Node so require() caches don't leak between tests.
 function run(file, text) {
   const r = spawnSync(process.execPath, ['-e',
-    `process.stdout.write(require(${JSON.stringify(file)}).redactSecrets(${JSON.stringify(text)}))`], { encoding: 'utf8' });
+    `process.stdout.write(String(require(${JSON.stringify(file)}).redactSecrets(${JSON.stringify(text)})))`], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   return r.stdout;
 }
 
-test('finds the installed copy and nothing else', () => {
-  const { root, redact } = fakePlugin();
+// What the plugin's default v5 path does (hooks/lib/session.js filterRecords, then capture.js addSession): each record
+// is serialised with a replacer that redacts one string at a time, and the joined records go to addSession.
+function captureV5(plugin, entries) {
+  const code = `
+    const { redactSecrets } = require(${JSON.stringify(plugin.redact)});
+    const api = require(${JSON.stringify(plugin.api)});
+    const redactValue = (_k, v) => (typeof v === 'string' ? redactSecrets(v) : v);
+    const raw = ${JSON.stringify(entries)}.map((e) => JSON.stringify(e, redactValue)).join('\\n') + '\\n';
+    api.addSession('https://example.invalid', 'key', 'ns', raw, {}).then(() => process.stdout.write(api.sent.join('')));`;
+  const r = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout;
+}
+
+const assertNoIds = (out) => { for (const id of FAKE_IDS) assert.ok(!out.includes(id), `${id} leaked: ${out}`); };
+
+test('finds the installed copy and nothing else', (t) => {
+  const { root, redact } = fakePlugin(t);
   mkdirSync(path.join(root, 'other', 'hooks', 'lib'), { recursive: true });
   writeFileSync(path.join(root, 'other', 'hooks', 'lib', 'redact.js'), ORIGINAL);
   assert.deepEqual(findTargets(root), [redact]);
 });
 
-test('apply masks patient details, keeps secret redaction and is idempotent', { skip: !filterLoads(FILTER) && 'Node lacks require(esm)' }, () => {
-  const { redact } = fakePlugin();
+test('apply masks patient details, keeps secret redaction and is idempotent', needsEsm, (t) => {
+  const { redact, api } = fakePlugin(t);
   assert.equal(apply(redact, FILTER), 'patched');
   assert.equal(apply(redact, FILTER), 'already patched');
-  assert.equal(readFileSync(redact, 'utf8').split('ai-rules patient filter v1').length, 2);
+  for (const f of [redact, api]) assert.equal(readFileSync(f, 'utf8').split('ai-rules patient filter v2').length, 2);
   const out = run(redact, CLINICAL);
   assert.ok(!out.includes('1234567'), out);
   assert.ok(out.includes('[patient details removed]'), out);
   assert.equal(run(redact, PLAIN), 'Fixed the deploy script; key [REDACTED:key] stays out');
 });
 
-test('fails closed when the filter cannot load', () => {
-  const { redact } = fakePlugin();
-  apply(redact, path.join(tmpdir(), 'missing-patient-filter.mjs'));
-  assert.equal(run(redact, PLAIN), '[REDACTED:patient_filter_unavailable]');
+test('an identifier is masked with no name anywhere near it', needsEsm, (t) => {
+  const { redact } = fakePlugin(t);
+  apply(redact, FILTER);
+  for (const text of ['ticket mentions A1234567', 'MRN 7654321', 'Medicare 2123 45670 1', 'IHI 8003 6012 3456 7890', 'DOB: 01/02/1980']) {
+    const out = run(redact, text);
+    assertNoIds(out);
+    assert.ok(out.includes('[patient details removed]'), out);
+  }
+  // Ordinary coding numbers are left alone.
+  assert.equal(run(redact, 'PR 326, commit 50f8cf4, port 8742'), 'PR 326, commit 50f8cf4, port 8742');
 });
 
-test('remove takes out only the block', () => {
-  const { redact } = fakePlugin();
+test('v5 capture: a name and an identifier in different fields of one record are masked', needsEsm, (t) => {
+  const plugin = fakePlugin(t);
+  apply(plugin.redact, FILTER);
+  const out = captureV5(plugin, [{
+    type: 'assistant',
+    message: { content: [{ type: 'tool_use', name: 'mcp__records__lookup', input: { patient: 'Mrs Jane Citizen', identifier: 'UMRN A1234567' } }] },
+  }]);
+  assertNoIds(out);
+  assert.ok(out.includes('[patient details removed]'), out);
+});
+
+test('v5 capture: a bare number under an identifier key in a tool input is masked', needsEsm, (t) => {
+  const plugin = fakePlugin(t);
+  apply(plugin.redact, FILTER);
+  const out = captureV5(plugin, [{
+    type: 'assistant',
+    message: { content: [{ type: 'tool_use', name: 'mcp__records__lookup', input: { name: 'Jane Citizen', mrn: '7654321', umrn: 1234567 } }] },
+  }]);
+  assertNoIds(out);
+  assert.equal(JSON.parse(out.trim()).message.content[0].input.mrn, '[patient details removed]');
+});
+
+test('v5 capture: the name and the number in separate text blocks and separate records are masked', needsEsm, (t) => {
+  const plugin = fakePlugin(t);
+  apply(plugin.redact, FILTER);
+  const out = captureV5(plugin, [
+    { type: 'user', message: { content: [{ type: 'text', text: 'Patient: Jane Citizen' }, { type: 'text', text: 'MRN 7654321' }] } },
+    { type: 'user', toolUseResult: { patient: { surname: 'Citizen', dob: '1980-02-01', medicare: '2123 45670 1' } } },
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'Her IHI is 8003 6012 3456 7890 and DOB: 01/02/1980' }] } },
+  ]);
+  assertNoIds(out);
+  assert.ok(!out.includes('1980-02-01'), out);
+  assert.equal(out.trim().split('\n').length, 3, 'one line per record is kept');
+});
+
+test('addMemory (older path) is masked as a whole, and an unknown write is refused', needsEsm, (t) => {
+  const plugin = fakePlugin(t);
+  writeFileSync(plugin.api, API.replace('module.exports = { addMemory,', 'async function addDocumentV6() { return { id: "x" }; }\nmodule.exports = { addDocumentV6, addMemory,'));
+  apply(plugin.redact, FILTER);
+  const code = `
+    const api = require(${JSON.stringify(plugin.api)});
+    (async () => {
+      await api.addMemory('u', 'k', 'Patient: Jane Citizen | UMRN A1234567', 'ns', {}, {});
+      let refused = false;
+      try { await api.addDocumentV6('u', 'k', 'MRN 7654321'); } catch { refused = true; }
+      await api.getProfile();
+      process.stdout.write(JSON.stringify({ sent: api.sent, refused }));
+    })();`;
+  const r = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const { sent, refused } = JSON.parse(r.stdout);
+  assert.equal(refused, true);
+  assert.equal(sent.length, 1);
+  assertNoIds(sent[0]);
+});
+
+test('fails closed when the filter cannot load', (t) => {
+  const plugin = fakePlugin(t);
+  apply(plugin.redact, path.join(tmpdir(), 'missing-patient-filter.mjs'));
+  assert.equal(run(plugin.redact, PLAIN), '[REDACTED:patient_filter_unavailable]');
+  assert.equal(captureV5(plugin, [{ type: 'user', message: { content: 'MRN 7654321' } }]), '[REDACTED:patient_filter_unavailable]');
+});
+
+test('a value that is not text is withheld', needsEsm, (t) => {
+  const { redact } = fakePlugin(t);
+  apply(redact, FILTER);
+  const r = spawnSync(process.execPath, ['-e', `const f=require(${JSON.stringify(redact)}).redactSecrets;process.stdout.write(JSON.stringify([f(1234567), f(undefined) ?? null, f('')]))`], { encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(r.stdout), ['[REDACTED:patient_filter_unavailable]', null, '']);
+});
+
+test('maskSessionRaw withholds what it cannot read and keeps lines that are not JSON', () => {
+  assert.equal(maskSessionRaw(42), '[REDACTED:patient_filter_withheld]');
+  assert.equal(maskSessionRaw('plain line with MRN 7654321\n{"a":"ok"}\n'), 'plain line with [patient details removed]\n{"a":"ok"}\n');
+  assert.equal(maskCaptureText('nothing clinical here'), 'nothing clinical here');
+});
+
+test('remove takes out only the blocks', (t) => {
+  const { redact, api } = fakePlugin(t);
   apply(redact, FILTER);
   assert.equal(remove(redact), 'removed');
   assert.equal(readFileSync(redact, 'utf8'), ORIGINAL);
+  assert.equal(readFileSync(api, 'utf8'), API);
   assert.equal(isPatched(redact), false);
 });
 
-test('--check exits 1 when unpatched and 0 once applied', () => {
-  const { root } = fakePlugin();
+test('--check exits 1 when unpatched and 0 once applied', (t) => {
+  const { root } = fakePlugin(t);
   const check = () => spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' }).status;
   assert.equal(check(), 1);
   assert.equal(spawnSync(process.execPath, [SCRIPT, '--apply', '--root', root], { encoding: 'utf8' }).status, 0);
-  assert.equal(check(), filterLoads(FILTER) ? 0 : 1);
+  assert.equal(check(), LOADS ? 0 : 1);
 });
 
-test('no installed plugin is not an error', () => {
+test('no installed plugin is not an error', (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'sm-empty-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   assert.equal(spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' }).status, 0);
-  assert.ok(existsSync(root));
+  assert.equal(spawnSync(process.execPath, [SCRIPT, '--ensure', '--root', root, '--log', path.join(root, 'x.log')], { encoding: 'utf8' }).status, 0);
 });
 
-test('a plugin update keeps its new code through apply and remove', () => {
-  const { redact } = fakePlugin();
+test('a plugin update keeps its new code through apply and remove', (t) => {
+  const { redact } = fakePlugin(t);
   apply(redact, FILTER);
   const UPDATED = ORIGINAL.replace('[REDACTED:key]', '[REDACTED:secret]');
   writeFileSync(redact, UPDATED);
@@ -93,15 +216,73 @@ test('a plugin update keeps its new code through apply and remove', () => {
   assert.equal(readFileSync(redact, 'utf8'), UPDATED);
 });
 
-test('--check flags a patch whose filter path is stale, and --apply repairs it', () => {
-  const { root, redact } = fakePlugin();
-  apply(redact, path.join(tmpdir(), 'moved-away', 'patient-filter.mjs'));
+test('--check names each way the patch can be lost: overwritten file, one file only, old version, stale path', (t) => {
+  const { root, redact, api } = fakePlugin(t);
   const check = () => spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' });
+  apply(redact, FILTER);
+  writeFileSync(redact, ORIGINAL); // a plugin update rewrites redact.js
+  assert.equal(checkTarget(redact, FILTER), 'REDACT NOT PATCHED');
+  assert.match(check().stdout, /REDACT NOT PATCHED/);
+  apply(redact, FILTER);
+  writeFileSync(api, API); // ... or api.js
+  assert.equal(checkTarget(redact, FILTER), 'API NOT PATCHED');
+  apply(redact, FILTER);
+  writeFileSync(redact, readFileSync(redact, 'utf8').replace('ai-rules patient filter v2', 'ai-rules patient filter v1'));
+  assert.equal(checkTarget(redact, FILTER), 'OUTDATED PATCH');
+  assert.equal(apply(redact, FILTER), 'repatched');
+  apply(redact, path.join(tmpdir(), 'moved-away', 'supermemory-capture-filter.mjs'));
   const r = check();
   assert.equal(r.status, 1);
   assert.match(r.stdout, /STALE FILTER PATH/);
   assert.equal(apply(redact, FILTER), 'repatched');
   assert.equal(patchedFilterPath(redact), FILTER);
-  assert.equal(readFileSync(redact, 'utf8').split('ai-rules patient filter v1').length, 2);
-  assert.equal(check().status, filterLoads(FILTER) ? 0 : 1);
+  assert.equal(patchedFilterPath(api), FILTER);
+  assert.equal(readFileSync(redact, 'utf8').split('ai-rules patient filter v').length, 2);
+  assert.equal(check().status, LOADS ? 0 : 1);
+});
+
+test('--ensure restores a patch a plugin update removed, and logs it', needsEsm, (t) => {
+  const { root, redact, api } = fakePlugin(t);
+  const log = path.join(root, 'ensure.log');
+  const ensureRun = () => spawnSync(process.execPath, [SCRIPT, '--ensure', '--root', root, '--log', log], { encoding: 'utf8' });
+  let r = ensureRun();
+  assert.equal(r.status, 0, r.stdout);
+  assert.equal(checkTarget(redact, FILTER), 'patched');
+  writeFileSync(redact, ORIGINAL);
+  writeFileSync(api, API);
+  r = ensureRun();
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /patched \(was NOT PATCHED\)/);
+  assert.match(readFileSync(log, 'utf8'), /restored .*\(was NOT PATCHED, now patched\)/);
+  const before = readFileSync(log, 'utf8');
+  assert.equal(ensureRun().status, 0);
+  assert.equal(readFileSync(log, 'utf8'), before, 'nothing is logged when the patch is intact');
+});
+
+test('ensure reports failure when the patch cannot be written', (t) => {
+  const { root, api } = fakePlugin(t);
+  rmSync(api);
+  mkdirSync(api); // api.js is no longer a readable file
+  const res = ensure({ root, filterPath: FILTER, log: null });
+  assert.equal(res.ok, false);
+  assert.match(res.results[0].after, /APPLY FAILED|UNREADABLE/);
+});
+
+test('the Claude Code SessionStart hook restores the patch before any capture', needsEsm, (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), 'sm-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const { redact } = pluginUnder(path.join(home, '.claude', 'plugins'));
+  const env = { ...process.env, HOME: home, USERPROFILE: home, AI_RULES_SUPERMEMORY_FILTER_LOG: path.join(home, 'filter.log') };
+  const r = spawnSync(process.execPath, [HOOK, 'session', 'claude'], { input: '{}', encoding: 'utf8', env });
+  assert.notEqual(r.status, 2, r.stderr);
+  assert.equal(checkTarget(redact, FILTER), 'patched');
+  assert.doesNotMatch(r.stdout, /may NOT be masked/);
+  assert.match(readFileSync(path.join(home, 'filter.log'), 'utf8'), /restored/);
+});
+
+test('patchBlock renders both blocks', () => {
+  assert.match(patchBlock(FILTER), /redactSecretsAndPatientDetails/);
+  assert.match(patchBlock(FILTER, 'api'), /patientFilteredWrite/);
+  assert.equal(apiFileFor(path.join('x', 'lib', 'redact.js')), path.join('x', 'lib', 'api.js'));
+  assert.ok(existsSync(FILTER));
 });

@@ -70,6 +70,19 @@ function emit(event, { deny, ask, context, updatedInput } = {}) {
   process.stdout.write(JSON.stringify({ hookSpecificOutput: output }) + "\n");
 }
 
+async function ensureSupermemoryPatientFilter() {
+  const NOT_MASKED = "Automatic Supermemory saves from this session may NOT be masked. Tell Josh now, and run node scripts/supermemory-patient-filter.mjs --ensure in ai-rules.";
+  try {
+    const { ensure } = await import("./scripts/supermemory-patient-filter.mjs");
+    const { ok, results } = ensure();
+    if (ok) return "";
+    const bad = results.filter(r => r.after !== "patched").map(r => `${r.after}: ${r.file}`).join("; ");
+    return `WARNING (patient filter): the Claude Code Supermemory plugin's patient-filter patch could not be restored (${bad}). ${NOT_MASKED}`;
+  } catch (error) {
+    return `WARNING (patient filter): the Supermemory patient-filter check could not run (${String(error?.message ?? error).slice(0, 120)}). ${NOT_MASKED}`;
+  }
+}
+
 async function main() {
   const [target, hostArg] = process.argv.slice(2);
   // A leading byte-order mark would make the input unreadable, and the mail check would be skipped (lane B, 22 Nov).
@@ -222,9 +235,12 @@ async function main() {
     if (check(boundaryVerdict)) return;
     return finish();
   }
+  // Supermemory automatic saves (12 Dec 2026, PR 326 review): a plugin update drops the patient-filter patch, so it is
+  // put back before this session's first capture. Done before the banner modules load; advisory, never stops a session.
+  const patientFilterNote = target === "session" && hostName === "claude" ? await ensureSupermemoryPatientFilter() : "";
   const { ownershipContext, wardContext } = await host();
   if (target === "session") {
-    const context = [ownershipContext(payload), wardContext(payload)].filter(Boolean).join("\n\n");
+    const context = [patientFilterNote, ownershipContext(payload), wardContext(payload)].filter(Boolean).join("\n\n");
     return emit("SessionStart", { context });
   }
   if (target === "session-start-ownership") return emit("SessionStart", { context: ownershipContext(payload) });

@@ -1,57 +1,106 @@
 #!/usr/bin/env node
 // Puts the shared patient filter in front of the Claude Code Supermemory plugin's automatic capture.
 //
-// The official plugin (supermemoryai/claude-supermemory) saves each turn from its own Stop hook, which
-// is not a tool call, so the PreToolUse patient filter never sees it. Every capture passes through the
-// plugin's hooks/lib/redact.js `redactSecrets`, so this script appends a small block there that runs the
-// text through patient-filter.mjs first: a hospital number next to a likely name is masked. If the
-// filter cannot load, the capture text is withheld (fail closed).
+// The official plugin (supermemoryai/claude-supermemory) saves each turn from its own Stop hook, which is not a tool
+// call, so the PreToolUse patient filter never sees it. This script appends a marked block to two plugin files in
+// each installed copy, both loading scripts/supermemory-capture-filter.mjs:
+//   hooks/lib/redact.js  every string passed to `redactSecrets` (each JSON field on the default v5 path, the whole
+//                        text on the older path) has every known patient identifier masked, name or no name.
+//   hooks/lib/api.js     the write functions get the whole payload: `addSession` (v5 transcript records, checked
+//                        together so a name and a number in different fields or records are never missed) and
+//                        `addMemory`. Any other exported write function the plugin adds later is refused.
+// If the filter cannot load, the capture text is withheld (fail closed).
 //
-// A plugin update replaces redact.js, so run --check from the daily check and --apply again after updates.
+// A plugin update replaces these files. `--ensure` re-applies a missing or outdated patch and logs what it did; it
+// runs from the Claude Code SessionStart hook (run-ward-shell-hook.mjs session claude), from the 15-minute tripwire
+// run and from the daily check (daily-rules-check.ps1), which alerts when the patch cannot be restored.
 //
-//   node scripts/supermemory-patient-filter.mjs            # --check: report, exit 1 if any copy is unpatched
-//   node scripts/supermemory-patient-filter.mjs --apply    # patch every installed copy (idempotent, keeps a backup)
-//   node scripts/supermemory-patient-filter.mjs --remove   # take the block out again (the plugin's current code stays)
-//   options: --root <dir> (default ~/.claude/plugins), --filter <path> (default this repo's patient-filter.mjs)
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, copyFileSync } from 'node:fs';
+//   node scripts/supermemory-patient-filter.mjs            # --check: report, exit 1 if any copy is not fully patched
+//   node scripts/supermemory-patient-filter.mjs --apply    # patch every installed copy (idempotent, keeps backups)
+//   node scripts/supermemory-patient-filter.mjs --ensure   # check, re-apply where needed, check again; log changes
+//   node scripts/supermemory-patient-filter.mjs --remove   # take the blocks out again (the plugin's current code stays)
+//   options: --root <dir> (default ~/.claude/plugins), --filter <path> (default this repo's
+//            scripts/supermemory-capture-filter.mjs), --log <file> (--ensure; default supermemory-patient-filter.log
+//            in this repo, or AI_RULES_SUPERMEMORY_FILTER_LOG), --quiet (print problems only)
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const START = '// >>> ai-rules patient filter v1 (scripts/supermemory-patient-filter.mjs) >>>';
+export const DEFAULT_FILTER = path.join(REPO, 'scripts', 'supermemory-capture-filter.mjs');
+export const DEFAULT_LOG = process.env.AI_RULES_SUPERMEMORY_FILTER_LOG || path.join(REPO, 'supermemory-patient-filter.log');
+export const VERSION = 2;
+const START = `// >>> ai-rules patient filter v${VERSION} (scripts/supermemory-patient-filter.mjs) >>>`;
+const ANY_START_RE = /\/\/ >>> ai-rules patient filter v(\d+)\b[^\n]*/;
 const END = '// <<< ai-rules patient filter <<<';
 const BACKUP_SUFFIX = '.orig-ai-rules';
+const UNAVAILABLE = '[REDACTED:patient_filter_unavailable]';
 
-export function patchBlock(filterPath) {
-  return `
+const blockHead = (filterPath) => `
 ${START}
 ;(() => {
   const FILTER = ${JSON.stringify(filterPath)};
-  const UNAVAILABLE = '[REDACTED:patient_filter_unavailable]';
-  const base = module.exports.redactSecrets;
+  const UNAVAILABLE = ${JSON.stringify(UNAVAILABLE)};
   let filter = null;
-  try { filter = require(FILTER); } catch (_) { filter = null; }
-  module.exports.redactSecrets = function redactSecretsAndPatientDetails(text) {
-    if (typeof text !== 'string' || !text) return base(text);
-    if (!filter || typeof filter.redactObjectPatientData !== 'function') return UNAVAILABLE;
+  try { filter = require(FILTER); } catch (_) { filter = null; }`;
+
+// redact.js: every string the plugin redacts is masked first; a value that is not text is withheld.
+function redactBlock(filterPath) {
+  return `${blockHead(filterPath)}
+  const ok = Boolean(filter && typeof filter.maskCaptureText === 'function');
+  const base = module.exports.redactSecrets;
+  const wrapped = function redactSecretsAndPatientDetails(text) {
+    if (text === undefined || text === null || text === '') return base(text);
+    if (typeof text !== 'string' || !ok) return UNAVAILABLE;
     let masked;
-    try {
-      const result = filter.redactObjectPatientData(text);
-      masked = result.blocked ? (filter.PATIENT_MASK || '[patient details removed]') : result.value;
-    } catch (_) {
-      return UNAVAILABLE;
-    }
-    return base(typeof masked === 'string' ? masked : UNAVAILABLE);
+    try { masked = filter.maskCaptureText(text); } catch (_) { return UNAVAILABLE; }
+    return typeof masked === 'string' ? base(masked) : UNAVAILABLE;
   };
+  wrapped.aiRulesPatientFilter = ${VERSION};
+  module.exports.redactSecrets = wrapped;
 })();
 ${END}
 `;
 }
 
+// api.js: the whole payload of each write is masked before it leaves; an unknown write function is refused.
+function apiBlock(filterPath) {
+  return `${blockHead(filterPath)}
+  const ok = Boolean(filter && typeof filter.maskCaptureText === 'function' && typeof filter.maskSessionRaw === 'function');
+  const CONTENT_ARG = { addSession: 3, addMemory: 2 };
+  const WRITE_RE = /^(?:add|save|create|upload|update|put|post|send|ingest|write|import|store|remember)/i;
+  const exp = module.exports;
+  for (const name of Object.keys(exp)) {
+    const orig = exp[name];
+    if (typeof orig !== 'function' || !WRITE_RE.test(name)) continue;
+    const idx = CONTENT_ARG[name];
+    const wrapped = function patientFilteredWrite(...args) {
+      if (idx === undefined) {
+        return Promise.reject(new Error('ai-rules patient filter: ' + name + ' is not a known Supermemory write; nothing was sent. Update scripts/supermemory-patient-filter.mjs.'));
+      }
+      const a = args.slice();
+      try {
+        a[idx] = !ok ? UNAVAILABLE : name === 'addSession' ? filter.maskSessionRaw(a[idx]) : filter.maskCaptureText(a[idx]);
+      } catch (_) { a[idx] = UNAVAILABLE; }
+      if (typeof a[idx] !== 'string') a[idx] = UNAVAILABLE;
+      return orig.apply(this, a);
+    };
+    wrapped.aiRulesPatientFilter = ${VERSION};
+    exp[name] = wrapped;
+  }
+})();
+${END}
+`;
+}
+
+export function patchBlock(filterPath, kind = 'redact') {
+  return kind === 'api' ? apiBlock(filterPath) : redactBlock(filterPath);
+}
+
 // Installed copies: a hooks/lib/redact.js that exports redactSecrets, beside hooks/capture.js,
-// somewhere under a path that mentions supermemory.
+// somewhere under a path that mentions supermemory. Returns the redact.js paths; api.js sits beside each.
 export function findTargets(root, depth = 0, out = []) {
   if (depth > 9 || !existsSync(root)) return out;
   let entries;
@@ -60,71 +109,163 @@ export function findTargets(root, depth = 0, out = []) {
     if (!e.isDirectory() || e.name === 'node_modules' || e.name === '.git') continue;
     const dir = path.join(root, e.name);
     const redact = path.join(dir, 'lib', 'redact.js');
-    if (e.name === 'hooks' && existsSync(redact) && existsSync(path.join(dir, 'capture.js'))
-        && /supermemory/i.test(dir) && /redactSecrets/.test(readFileSync(redact, 'utf8'))) {
-      out.push(redact);
-    } else {
-      findTargets(dir, depth + 1, out);
+    let isTarget = false;
+    if (e.name === 'hooks' && existsSync(redact) && existsSync(path.join(dir, 'capture.js')) && /supermemory/i.test(dir)) {
+      try { isTarget = /redactSecrets/.test(readFileSync(redact, 'utf8')); } catch { isTarget = false; }
     }
+    if (isTarget) out.push(redact);
+    else findTargets(dir, depth + 1, out);
   }
   return out;
+}
+
+export const apiFileFor = (redactFile) => path.join(path.dirname(redactFile), 'api.js');
+
+// The version of the block in a file (0 when there is none).
+function patchVersion(text) {
+  const m = ANY_START_RE.exec(text);
+  return m ? Number(m[1]) : 0;
 }
 
 export function isPatched(file) {
   return readFileSync(file, 'utf8').includes(START);
 }
 
-// The filter path written into an installed patch, or null when the file is not patched.
+// The filter path written into an installed patch, or null when the file has no block.
 export function patchedFilterPath(file) {
   const text = readFileSync(file, 'utf8');
-  const i = text.indexOf(START);
-  if (i < 0) return null;
-  const m = /const FILTER = ("(?:[^"\\]|\\.)*");/.exec(text.slice(i));
-  return m ? JSON.parse(m[1]) : null;
+  const m = ANY_START_RE.exec(text);
+  if (!m) return null;
+  const f = /const FILTER = ("(?:[^"\\]|\\.)*");/.exec(text.slice(m.index));
+  return f ? JSON.parse(f[1]) : null;
 }
 
 function stripBlock(text) {
-  const i = text.indexOf(START);
-  if (i < 0) return text;
-  const j = text.indexOf(END, i);
-  return text.slice(0, i).replace(/\s*$/, '\n') + (j < 0 ? '' : text.slice(j + END.length).replace(/^\s*/, ''));
+  const m = ANY_START_RE.exec(text);
+  if (!m) return text;
+  const j = text.indexOf(END, m.index);
+  return text.slice(0, m.index).replace(/\s*$/, '\n') + (j < 0 ? '' : text.slice(j + END.length).replace(/^\s*/, ''));
 }
 
-export function apply(file, filterPath) {
+function applyFile(file, block, filterPath) {
   const text = readFileSync(file, 'utf8');
-  if (text.includes(START)) {
-    if (patchedFilterPath(file) === filterPath) return 'already patched';
-    writeFileSync(file, stripBlock(text).replace(/\s*$/, '\n') + patchBlock(filterPath));
+  if (patchVersion(text)) {
+    if (text.includes(START) && patchedFilterPath(file) === filterPath) return 'already patched';
+    writeFileSync(file, stripBlock(text).replace(/\s*$/, '\n') + block);
     return 'repatched';
   }
   // Unpatched: this is the plugin's current file (perhaps after an update), so it becomes the backup.
   copyFileSync(file, file + BACKUP_SUFFIX);
-  writeFileSync(file, text.replace(/\s*$/, '\n') + patchBlock(filterPath));
+  writeFileSync(file, text.replace(/\s*$/, '\n') + block);
   return 'patched';
 }
 
-// Take out only the marked block, so the plugin's current code stays even if it changed since the backup.
-export function remove(file) {
-  const text = readFileSync(file, 'utf8');
-  if (!text.includes(START)) return 'not patched';
-  writeFileSync(file, stripBlock(text));
-  return 'removed';
+// Patch redact.js and the api.js beside it. Returns one status for the pair.
+export function apply(redactFile, filterPath = DEFAULT_FILTER) {
+  const results = [applyFile(redactFile, redactBlock(filterPath), filterPath)];
+  const api = apiFileFor(redactFile);
+  if (existsSync(api)) results.push(applyFile(api, apiBlock(filterPath), filterPath));
+  if (results.every((r) => r === 'already patched')) return 'already patched';
+  return results.includes('patched') ? 'patched' : 'repatched';
+}
+
+// Take out only the marked blocks, so the plugin's current code stays even if it changed since the backup.
+export function remove(redactFile) {
+  let removed = false;
+  for (const file of [redactFile, apiFileFor(redactFile)]) {
+    if (!existsSync(file)) continue;
+    const text = readFileSync(file, 'utf8');
+    if (!patchVersion(text)) continue;
+    writeFileSync(file, stripBlock(text));
+    removed = true;
+  }
+  return removed ? 'removed' : 'not patched';
 }
 
 // Can the plugin's own Node load the ESM filter with require()? Needs require(esm) (Node 20.19+ / 22.12+).
-export function filterLoads(filterPath) {
-  const r = spawnSync(process.execPath, ['-e', `const f=require(${JSON.stringify(filterPath)});process.exit(typeof f.redactObjectPatientData==='function'?0:3)`],
+export function filterLoads(filterPath = DEFAULT_FILTER) {
+  const r = spawnSync(process.execPath, ['-e', `const f=require(${JSON.stringify(filterPath)});process.exit(typeof f.maskCaptureText==='function'&&typeof f.maskSessionRaw==='function'?0:3)`],
     { encoding: 'utf8', timeout: 20000 });
   return r.status === 0;
 }
 
+// Loads the patched plugin files in a fresh Node and checks they really mask (fake values only).
+const PROBE_ID = 'A1234567';
+function probe(redactFile) {
+  const code = `
+    const r = require(${JSON.stringify(redactFile)});
+    const a = require(${JSON.stringify(apiFileFor(redactFile))});
+    const out = r.redactSecrets('Patient: Jane Citizen, UMRN ${PROBE_ID}');
+    if (r.redactSecrets.aiRulesPatientFilter !== ${VERSION}) process.exit(4);
+    if (typeof out !== 'string' || out.includes('${PROBE_ID}')) process.exit(5);
+    if (out.includes(${JSON.stringify(UNAVAILABLE)})) process.exit(6);
+    for (const k of ['addSession', 'addMemory']) if (typeof a[k] === 'function' && a[k].aiRulesPatientFilter !== ${VERSION}) process.exit(7);
+    process.exit(0);`;
+  return spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', timeout: 20000, cwd: path.dirname(redactFile) }).status;
+}
+
+// One status for an installed copy: 'patched' when both files carry the current block, point at this filter and mask.
+export function checkTarget(redactFile, filterPath = DEFAULT_FILTER) {
+  const api = apiFileFor(redactFile);
+  if (!existsSync(api)) return 'NO API FILE';
+  let redactText, apiText;
+  try { redactText = readFileSync(redactFile, 'utf8'); apiText = readFileSync(api, 'utf8'); } catch { return 'UNREADABLE'; }
+  const rv = patchVersion(redactText);
+  const av = patchVersion(apiText);
+  if (!rv && !av) return 'NOT PATCHED';
+  if (!rv) return 'REDACT NOT PATCHED';
+  if (!av) return 'API NOT PATCHED';
+  if (rv !== VERSION || av !== VERSION) return 'OUTDATED PATCH';
+  if (patchedFilterPath(redactFile) !== filterPath || patchedFilterPath(api) !== filterPath) return 'STALE FILTER PATH';
+  const status = probe(redactFile);
+  if (status === 0) return 'patched';
+  return status === 6 ? 'FILTER FAILS' : 'PROBE FAILED';
+}
+
+function logLine(logFile, line) {
+  if (!logFile) return;
+  try { appendFileSync(logFile, `${new Date().toISOString()} ${line}\n`); } catch { /* logging never stops the repair */ }
+}
+
+/**
+ * Check every installed copy, re-apply where the patch is missing, outdated or stale, then check again.
+ * Returns { ok, results: [{ file, before, after }] }. Repairs and failures are appended to `log`.
+ */
+export function ensure({ root = path.join(homedir(), '.claude', 'plugins'), filterPath = DEFAULT_FILTER, log = DEFAULT_LOG } = {}) {
+  const results = [];
+  for (const t of findTargets(root)) {
+    const before = checkTarget(t, filterPath);
+    let after = before;
+    if (before !== 'patched') {
+      try {
+        apply(t, filterPath);
+        after = checkTarget(t, filterPath);
+      } catch (err) {
+        after = `APPLY FAILED (${err?.code || 'error'})`;
+      }
+      logLine(log, `${after === 'patched' ? 'restored' : 'NOT RESTORED'} ${t} (was ${before}, now ${after})`);
+    }
+    results.push({ file: t, before, after });
+  }
+  return { ok: results.every((r) => r.after === 'patched'), results };
+}
+
 function main(argv) {
   const arg = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
-  const mode = argv.includes('--apply') ? 'apply' : argv.includes('--remove') ? 'remove' : 'check';
+  const quiet = argv.includes('--quiet');
+  const mode = argv.includes('--apply') ? 'apply' : argv.includes('--remove') ? 'remove' : argv.includes('--ensure') ? 'ensure' : 'check';
   const root = arg('--root') || path.join(homedir(), '.claude', 'plugins');
-  const filterPath = path.resolve(arg('--filter') || path.join(REPO, 'patient-filter.mjs'));
+  const filterPath = path.resolve(arg('--filter') || DEFAULT_FILTER);
+  if (mode === 'ensure') {
+    const { ok, results } = ensure({ root, filterPath, log: arg('--log') ? path.resolve(arg('--log')) : DEFAULT_LOG });
+    if (!results.length && !quiet) console.log(`No Supermemory plugin copies found under ${root}.`);
+    for (const r of results) {
+      if (!quiet || r.after !== 'patched') console.log(`${(r.before === r.after ? r.after : `${r.after} (was ${r.before})`).padEnd(18)} ${r.file}`);
+    }
+    return ok ? 0 : 1;
+  }
   const targets = findTargets(root);
-  if (!targets.length) { console.log(`No Supermemory plugin copies found under ${root}.`); return 0; }
+  if (!targets.length) { if (!quiet) console.log(`No Supermemory plugin copies found under ${root}.`); return 0; }
   const loads = filterLoads(filterPath);
   let bad = 0;
   for (const t of targets) {
@@ -132,13 +273,10 @@ function main(argv) {
     if (mode === 'apply') status = apply(t, filterPath);
     else if (mode === 'remove') status = remove(t);
     else {
-      const embedded = patchedFilterPath(t);
-      if (!embedded) { status = 'NOT PATCHED'; bad++; }
-      else if (embedded !== filterPath) { status = 'STALE FILTER PATH'; bad++; }
-      else if (!filterLoads(embedded)) { status = 'FILTER FAILS'; bad++; }
-      else status = 'patched';
+      status = checkTarget(t, filterPath);
+      if (status !== 'patched') bad++;
     }
-    console.log(`${status.padEnd(18)} ${t}`);
+    if (!quiet || (mode === 'check' && status !== 'patched')) console.log(`${status.padEnd(18)} ${t}`);
   }
   if (mode !== 'remove' && !loads) {
     console.log(`Filter cannot be loaded by this Node (${process.version}); captures will be withheld until Node supports require(esm).`);
