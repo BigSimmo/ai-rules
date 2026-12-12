@@ -263,6 +263,23 @@ test('several copies running need a process ID', async () => {
   assert.equal((await call(mon, 'pc_close_program', { name: 'chrome', pid: 5002 })).waiting_for_josh, true);
 });
 
+test('passes never overlap: a slow pass cannot double-act or time out a card being carried out', async () => {
+  let release;
+  const gate = new Promise(r => { release = r; });
+  const s = setup({ sysOverrides: { gracefulWorks: false } });
+  const r = await call(s.mon, 'pc_close_program', { name: 'notepad' });
+  relay(s.env, r, { at: s.now() });
+  const slowClose = s.sys.closeGracefully;
+  s.sys.closeGracefully = async pid => { await gate; return slowClose(pid); };
+  const first = s.mon.tick();
+  assert.equal(await s.mon.tick(), false, 'second pass refused while the first runs');
+  s.advance(6 * 60_000); // past the card's 5 minutes while it is being acted on
+  release();
+  await first;
+  assert.equal(readCard(r.card_id, { env: s.env }).status, 'closing');
+  assert.deepEqual(s.sys.calls.graceful, [4242]);
+});
+
 test('a process that changed after the card is not closed', async () => {
   const { mon, sys, env, now } = setup();
   const r = await call(mon, 'pc_close_program', { name: 'notepad' });

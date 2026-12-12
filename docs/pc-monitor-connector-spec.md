@@ -24,7 +24,8 @@ same way it does for the Outlook connector; `hardstops.mjs` for ESTOP and `patie
 
 One local MCP server, `pc-monitor`, at `http://127.0.0.1:<free port>/mcp` (8750 suggested; confirm the
 port is free and not one of 8742 to 8748). It runs as Josh's own Windows user from a logon scheduled
-task, so it can open programs on his desktop. Token: DPAPI file next to the server, like the Outlook
+task, so it can open programs on his desktop. Token: DPAPI file in `%USERPROFILE%\.pc-monitor` (app, cards, log and token live there, not under AppData,
+because packaged apps such as the Claude desktop app see a private copy of AppData), like the Outlook
 connector; never printed or logged. The server makes the token on first start and holds it only in memory;
 local agents reach it through the Codex hub at `http://127.0.0.1:8746/pc-monitor`, which reads the token itself,
 so no agent config holds it. `node pc-monitor/server.mjs --stdio` is a token-free fallback for a client that must

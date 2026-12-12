@@ -18,7 +18,9 @@ export const APPROVAL_TIMEOUT_MS = 5 * 60_000;
 export const ALLOWED_RELAY_AGENTS = Object.freeze(['claude', 'codex']);
 
 export function stateDir(env = process.env) {
-  return env.PC_MONITOR_DIR || path.join(env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'pc-monitor');
+  // Not under AppData: packaged apps (the Claude desktop app among them) see a private copy of AppData, so a card
+  // answered from such an app would never reach the server. The home folder is shared by every process of this user.
+  return env.PC_MONITOR_DIR || path.join(env.USERPROFILE || os.homedir(), '.pc-monitor');
 }
 
 export function paths(env = process.env) {

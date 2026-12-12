@@ -91,7 +91,26 @@ export function windowsSystem({ env = process.env } = {}) {
       if (!SAFE_EXE_RE.test(exe)) return reject(new Error('program entry is not a plain exe name'));
       execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Start-Process -FilePath '${exe}'`], { timeout: 20_000, windowsHide: true }, err => (err ? reject(new Error('could not open the program')) : resolve()));
     }),
-    closeGracefully: pid => ps(`$p = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue; if ($p) { [bool]$p.CloseMainWindow() | ConvertTo-Json } else { 'false' }`),
+    // Posts WM_CLOSE to every visible top-level window of that one process (modern apps such as Windows 11 Notepad
+    // report no MainWindowHandle, so CloseMainWindow alone does nothing). Window titles are never read.
+    closeGracefully: pid => ps(`
+$sig = @'
+using System; using System.Runtime.InteropServices;
+public static class PcMonWin {
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public static int CloseAll(uint target) {
+    int n = 0;
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == target && IsWindowVisible(h)) { PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); n++; } return true; }, IntPtr.Zero);
+    return n;
+  }
+}
+'@
+if (-not ('PcMonWin' -as [type])) { Add-Type -TypeDefinition $sig }
+[PcMonWin]::CloseAll(${Number(pid) >>> 0}) | ConvertTo-Json`),
     forceClose: pid => ps(`Stop-Process -Id ${Number(pid)} -Force -ErrorAction SilentlyContinue; 'true'`),
     restartConnector: service => new Promise(resolve => {
       if (!SAFE_SERVICE_RE.test(service)) return resolve({ ok: false, why: 'bad service name' });

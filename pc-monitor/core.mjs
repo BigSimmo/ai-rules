@@ -196,10 +196,20 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
   }
 
   /** Runs every second: applies Josh's answers, declines cards past 5 minutes, and follows up graceful closes. */
+  // One pass at a time. On a busy PC a pass can take longer than the 1-second timer; overlapping passes once made a
+  // duplicate force card and timed out a card that was being acted on (live check, 12 Dec 2026).
+  let ticking = false;
   async function tick() {
+    if (ticking) return false;
+    ticking = true;
+    try { await tickOnce(); } finally { ticking = false; }
+    return true;
+  }
+
+  async function tickOnce() {
     try { sweep({ env, now: now() }); } catch {}
-    const t = now();
     for (const card of listOpenCards({ env })) {
+      const t = now();
       if (card.status === 'closing') { await followUpClose(card); continue; }
       if (card.status !== 'pending') continue;
       const d = takeDecision(card, { env });
@@ -210,6 +220,8 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
       if (d.decision !== 'approve') { finish(card, 'declined', d.why); continue; }
       const blocked = controlsBlocked({ env, estopPath });
       if (blocked) { finish(card, 'refused', blocked); continue; }
+      card.status = 'acting'; // Claimed: never read as pending again, so it cannot time out while being carried out.
+      saveCard(card, { env });
       await carryOut(card, d.by);
     }
   }

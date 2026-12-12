@@ -16,7 +16,7 @@
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -166,9 +166,15 @@ async function main() {
   const token = loadOrCreateToken();
   const port = Number(process.env.PC_MONITOR_PORT || DEFAULT_PORT);
   const server = createHttpServer(monitor, { token });
+  server.on('error', e => { try { appendFileSync(path.join(paths().base, 'server-errors.log'), `${new Date().toISOString()} ${e.code || e.message}\n`); } catch {} process.exit(1); });
   server.listen(port, '127.0.0.1', () => process.stderr.write(`pc-monitor listening on 127.0.0.1:${port}\n`));
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
-  main().catch(e => { process.stderr.write(`pc-monitor failed to start: ${e.message}\n`); process.exit(1); });
+  main().catch(e => {
+    const line = `${new Date().toISOString()} pc-monitor failed to start: ${String(e?.message || e).slice(0, 300)}\n`;
+    process.stderr.write(line);
+    try { ensureDirs(); appendFileSync(path.join(paths().base, 'server-errors.log'), line); } catch {}
+    process.exit(1);
+  });
 }
