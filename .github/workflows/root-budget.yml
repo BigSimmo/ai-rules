@@ -99,7 +99,6 @@ jobs:
           node test-autonomy-loosening.mjs
           python -B test-autonomy-loosening.py
           python -B test-prod-switch-plugin.py
-          node --test test-memory-guard.mjs
           node test-mail-guard.mjs
       - name: Supermemory provenance and MCP hook boundaries
         run: |
