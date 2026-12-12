@@ -26,7 +26,11 @@ export function guardRegistrations(node, event = '', matcher, out = []) {
   if (Array.isArray(node)) { for (const item of node) guardRegistrations(item, event, matcher, out); return out; }
   if (!node || typeof node !== 'object') return out;
   const here = Object.hasOwn(node, 'matcher') ? node.matcher : matcher;
-  if (typeof node.command === 'string' && /shared-guard-adapter\.mjs/.test(node.command)) out.push({ event, matcher: here, command: node.command });
+  // Grok's installed hooks split the call into command + args (node.exe, [adapter path, 'grok']), so read both.
+  const full = typeof node.command === 'string'
+    ? [node.command, ...(Array.isArray(node.args) ? node.args.map(String) : [])].join(' ')
+    : '';
+  if (/shared-guard-adapter\.mjs/.test(full)) out.push({ event, matcher: here, command: full });
   for (const [k, v] of Object.entries(node)) {
     if (k === 'command' || k === 'matcher') continue;
     guardRegistrations(v, /^(?:PreToolUse|BeforeTool|PreInvocation|PostToolUse)$/.test(k) ? k : event, /^(?:PreToolUse|BeforeTool)$/.test(k) ? undefined : here, out);

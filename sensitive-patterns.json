@@ -1,6 +1,6 @@
 {
-  "version": "2.0.0",
-  "updated": "2026-12-09",
+  "version": "2.1.0",
+  "updated": "2026-12-12",
   "description": "Canonical shared sensitive-pattern specification for WA Health routing/send guards, two-tier S1a-calibrated patient filter, secret tokens, opt-out handling, sensitive browser/mail origins, and agent shell browser/1Password guards.",
   "wa_health_routing_and_send": {
     "wa_health_email_regex": "@(?:[\\w-]+\\.)*health\\.wa\\.gov\\.au\\b",
@@ -240,5 +240,23 @@
       "7tagrg6hpcwf2ul6laiuv74egi",
       "fgp4sytzn7gzj7ssc5q66wna4e"
     ]
+  },
+  "cloud_dispatch_labels": {
+    "description": "Cloud dispatch label tripwires (wa_health_label, patient_umrn, patient_medicare) block any plain mention of these words in text sent to cloud agents. A mention is let through only when it is a rule keeping that material out: an exclusion word (no, never, not, without, exclude, except, avoid, do not) comes at most cue_window_words words before it in the same clause, and the clause carries no data (no run of 4+ digits, email address, link, quote, sender or subject words, title plus name, or two capitalised words in a row). Everything else still blocks, and the domain, secret, IHI and patient-filter checks are unchanged. Used by cloud_dispatch_labels.py and cloud-dispatch-labels.mjs.",
+    "patterns": {
+      "wa_health_label": "\\bwa\\s+health\\b",
+      "patient_umrn": "\\bumrns?\\b",
+      "patient_medicare": "\\bmedicare\\b"
+    },
+    "pattern_flags": "i",
+    "clause_boundary_regex": "[.;:!?\\n]",
+    "max_clause_chars": 240,
+    "cue_window_words": 8,
+    "exclusion_cue_regex": "\\b(?:no|never|not|nor|without|exclud(?:e|es|ed|ing)|except|avoid(?:s|ing)?|don['’]t|do\\s+not|must\\s+not)\\b",
+    "exclusion_cue_flags": "i",
+    "data_veto_regex": "\\d{4,}|@|https?://|[\"“”]|\\b(?:from|says|said|wrote|writes|subject|re|regarding|attached|dear)\\b",
+    "data_veto_flags": "i",
+    "name_veto_regex": "\\b(?:Dr|Mr|Mrs|Ms|Miss|Prof)\\.?\\s+[A-Z]|\\b[A-Z][A-Za-z'’-]*\\s+[A-Z][A-Za-z'’-]*\\b",
+    "name_veto_flags": ""
   }
 }

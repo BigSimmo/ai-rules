@@ -85,6 +85,11 @@ jobs:
         run: python -B test-alignment-doc-links.py
       - name: Emergency stop temporary hold expiry and release fixtures
         run: python -B -m unittest test_emergency_stop_holds -q
+      - name: Cloud dispatch filter allows exclusion rules only (12 Dec 2026)
+        run: |
+          python -B test-cloud-dispatch-labels.py
+          python -B test-sync-cloud-fast.py
+          node --test test-cloud-dispatch-labels.mjs
       - name: agentvault connector (mock op) and hook fixtures
         run: |
           node --test agentvault/test-agentvault-mcp.mjs

@@ -1,0 +1,27 @@
+{
+  "description": "Synthetic cases for cloud_dispatch_labels.py and cloud-dispatch-labels.mjs. Patterns: the three label tripwires from sensitive-patterns.json plus the strict WA Health domain rule. expect is the name of the first blocking pattern, or null when the text may be dispatched.",
+  "extra_strict_patterns": {
+    "wa_health_domain": "\\bhealth\\.wa\\.gov\\.au\\b"
+  },
+  "cases": [
+    {"text": "Hard rules: never print a key. No patient content, WA Health mail or secrets in any report, comment, commit or PR (ai-rules is public).", "expect": null, "why": "JOSA-314 exclusion rule"},
+    {"text": "Exclude WA Health mail.", "expect": null, "why": "plain exclusion"},
+    {"text": "Never email WA Health IT, privacy or mail admins about this automation.", "expect": null, "why": "prohibition"},
+    {"text": "Do not put a UMRN or Medicare number in any task.", "expect": null, "why": "UMRN and Medicare in a prohibition"},
+    {"text": "Report counts only, without WA Health mail.", "expect": null, "why": "without"},
+    {"text": "WA Health mail is draft-only.", "expect": "wa_health_label", "why": "policy statement with no exclusion word before it"},
+    {"text": "Summarise today's WA Health mail for me.", "expect": "wa_health_label", "why": "ordinary mention"},
+    {"text": "Never forget: WA Health mail from the ward manager says the roster changed.", "expect": "wa_health_label", "why": "a colon ends the clause, so the exclusion word does not reach"},
+    {"text": "No delay, WA Health mail from Dr Smith about the patient.", "expect": "wa_health_label", "why": "sender word and title plus name veto"},
+    {"text": "Not urgent, WA Health mail regarding the clinic list.", "expect": "wa_health_label", "why": "regarding vetoes"},
+    {"text": "No WA Health mail, but forward \"the roster\" anyway.", "expect": "wa_health_label", "why": "quote vetoes"},
+    {"text": "Never share WA Health mail with John Citizen.", "expect": "wa_health_label", "why": "two capitalised words veto"},
+    {"text": "Do not send UMRN A1234567 to the cloud.", "expect": "patient_umrn", "why": "digits veto"},
+    {"text": "Patient UMRN 1234567 needs review.", "expect": "patient_umrn", "why": "ordinary mention with a number"},
+    {"text": "Never mention Medicare 2123 45670 1.", "expect": "patient_medicare", "why": "digits veto"},
+    {"text": "No WA Health mail; see jo@health.wa.gov.au for the roster.", "expect": "wa_health_domain", "why": "domain rule stays strict"},
+    {"text": "No WA Health mail in reports. Ask WA Health about leave.", "expect": "wa_health_label", "why": "second mention is not an exclusion"},
+    {"text": "Exclude, after reviewing all the notes and the many other things listed here, WA Health mail.", "expect": "wa_health_label", "why": "exclusion word more than 8 words before"},
+    {"text": "Keep it clean.", "expect": null, "why": "no hit"}
+  ]
+}
