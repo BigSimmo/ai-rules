@@ -7,6 +7,7 @@ import { evaluateHardstops } from './hardstops.mjs';
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'admin-broker-'));
 const env = { HERMES_ADMIN_BROKER_DIR: path.join(tmp, 'broker'), HERMES_ADMIN_KEY_FILE: path.join(tmp, 'admin-approval.key') };
+Object.assign(env, { SHARED_GUARD_TEST: '1' });
 Object.assign(process.env, env, { HERMES_ESTOP_PATH: path.join(tmp, 'no-estop') });
 const m = await import('./scripts/admin-broker/admin-core.mjs');
 const KEY = 'k'.repeat(64);
@@ -39,6 +40,18 @@ t('agents are refused the admin key file by hardstops', () => {
   assert.equal(r.allowed, false);
   assert.equal(r.code, 'PROD_KEY_BLOCKED');
 });
+t('guard, hook, tripwire and helper changes are refused (Lane 2 needs exact words)', () => {
+  for (const c of ['powershell -File C:\\Users\\joshs\\ai-rules\\guard-tripwire.ps1 -Accept "x"', 'Set-Content C:\\Users\\joshs\\.claude\\settings.json "{}"',
+    'Copy-Item x C:\\ProgramData\\AgentAdminBroker\\scripts\\admin-broker\\admin-core.mjs', 'icacls C:\\ProgramData /grant Everyone:F',
+    'Remove-Item $env:LOCALAPPDATA\\hermes\\ESTOP']) {
+    assert.equal(m.createRequest(c, { env }).ok, false, c);
+  }
+});
+t('key and state paths cannot be moved outside tests', () => {
+  const live = { HERMES_ADMIN_KEY_FILE: 'C:/elsewhere/k.txt', HERMES_ADMIN_BROKER_DIR: 'C:/elsewhere', LOCALAPPDATA: 'C:/Users/j/AppData/Local', ProgramData: 'C:/ProgramData' };
+  assert.match(m.adminKeyFile(live).replace(/\\/g, '/'), /hermes\/secrets\/admin-approval\.key$/);
+  assert.match(m.brokerDir(live).replace(/\\/g, '/'), /AgentAdminBroker\/state$/);
+});
 t('nothing runs without an approval', () => {
   assert.deepEqual(m.runApproved({ key: KEY, exec, env, hardstopOpts: hs }), []);
   assert.equal(ran.length, 0);
@@ -55,13 +68,22 @@ t('approved command runs exactly once', () => {
   assert.equal(ran.length, 1);
   assert.equal(m.approve(id, KEY, { env }).ok, false);
 });
+t('only one command runs per broker run', () => {
+  const a = m.createRequest('Restart-Service AudioSrv', { env }); const b = m.createRequest('Restart-Service Themes', { env });
+  m.approve(a.id, KEY, { env }); m.approve(b.id, KEY, { env });
+  const before = ran.length;
+  assert.equal(m.runApproved({ key: KEY, exec, env, hardstopOpts: hs }).filter(o => o.ran).length, 1);
+  assert.equal(m.runApproved({ key: KEY, exec, env, hardstopOpts: hs }).filter(o => o.ran).length, 1);
+  assert.equal(ran.length, before + 2);
+  assert.equal(m.requestState(a.id, env).state, 'ran');
+});
 t('approval signed with another key (agent forgery) is refused', () => {
   const r = m.createRequest('Get-Service', { env });
   assert.ok(m.approve(r.id, 'not-the-key', { env }).ok);
   const out = m.runApproved({ key: KEY, exec, env, hardstopOpts: hs });
   assert.equal(out[0].ran, false);
   assert.equal(out[0].reason, 'bad signature');
-  assert.equal(ran.length, 1);
+  assert.equal(ran.length, 3);
 });
 t('command edited after approval is refused', () => {
   const r = m.createRequest('Get-Process', { env });
@@ -73,7 +95,7 @@ t('command edited after approval is refused', () => {
   const out = m.runApproved({ key: KEY, exec, env, hardstopOpts: hs }).find(o => o.id === r.id);
   assert.equal(out.ran, false);
   assert.equal(out.reason, 'command changed after approval');
-  assert.equal(ran.length, 1);
+  assert.equal(ran.length, 3);
 });
 t('expired approval is refused', () => {
   const r = m.createRequest('Get-Date', { env });

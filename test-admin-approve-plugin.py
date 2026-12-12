@@ -6,7 +6,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parent
 tmp = Path(tempfile.mkdtemp(prefix="admin-plugin-"))
 os.environ.update({"HERMES_ADMIN_BROKER_DIR": str(tmp / "broker"), "HERMES_ADMIN_KEY_FILE": str(tmp / "admin-approval.key"),
-                   "AI_RULES_DIR": str(ROOT), "JOSH_TELEGRAM_ID": "111", "HERMES_ESTOP_PATH": str(tmp / "no-estop")})
+                   "AI_RULES_DIR": str(ROOT), "SHARED_GUARD_TEST": "1", "JOSH_TELEGRAM_ID": "111", "HERMES_ESTOP_PATH": str(tmp / "no-estop")})
 for k in ("CLAUDECODE", "CODEX_CI", "CODEX_SANDBOX", "ANTIGRAVITY_AGENT", "HERMES_AGENT", "OPENCLAW_AGENT", "PAPERCLIP_RUN_ID", "PAPERCLIP_WORKER_LEASE_ID"):
     os.environ.pop(k, None)
 spec = importlib.util.spec_from_file_location("admin_approve", ROOT / "plugins/hermes/admin-approve/__init__.py")
@@ -23,17 +23,20 @@ group = SimpleNamespace(platform="telegram", chat_type="group", user_id="111", i
 ok("Only Josh" in p.handle("list", source=other), "other user refused")
 ok("Only Josh" in p.handle("list", source=group), "group chat refused")
 ok("Only Josh" in p.handle("list", source=None), "no source refused")
+ok("Only Josh" in p.handle("list", source=SimpleNamespace(platform="discord", chat_type="dm", user_id="111", is_bot=False)), "other platform refused")
+ok("Only Josh" in p.handle("list", source=SimpleNamespace(platform="telegram", chat_type="dm", user_id="111", is_bot=True)), "bot refused")
 ok(p.handle("yes ../../x", source=josh).startswith("Usage"), "bad id refused")
 ok("No admin requests" in p.handle("list", source=josh), "empty list")
 r = subprocess.run(["node", str(ROOT / "scripts/admin-broker/admin.mjs"), "request", "Restart-Service Spooler", "--reason", "printer", "--by", "codex"],
                    capture_output=True, text=True, env={**os.environ, "CLAUDECODE": "1"})
 ok(r.returncode == 0, r.stdout + r.stderr)
 rid = r.stdout.split()[2]
-ok("Restart-Service Spooler" in p.handle("list", source=josh), "list shows exact command")
+ok(rid in p.handle("list", source=josh), "list shows the id")
+ok("Restart-Service Spooler" in p.handle(f"show {rid}", source=josh), "show gives the exact command")
 ok("not set up" in p.handle(f"yes {rid}", source=josh), "missing key file reported")
 (tmp / "admin-approval.key").write_text("s3cretkeyvalue" * 4)
 out = p.handle(f"yes {rid}", source=josh)
-ok(out.startswith("Approved"), out)
+ok(out.startswith("Approved") and "Restart-Service Spooler" in out, out)
 ok("s3cretkeyvalue" not in out, "key never echoed")
 appr = json.loads((tmp / "broker/approvals" / f"{rid}.json").read_text())
 ok(appr["id"] == rid and len(appr["sig"]) == 64, "signed approval written")

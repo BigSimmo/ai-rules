@@ -18,20 +18,22 @@ import path from 'node:path';
 import { evaluateHardstops } from '../../hardstops.mjs';
 
 export const APPROVAL_TTL_MS = 15 * 60_000;
-export const MAX_COMMAND_CHARS = 4000;
+export const MAX_COMMAND_CHARS = 1500; // fits whole in one Telegram message, so Josh always sees the full command
 export const AGENT_ENV_MARKERS = ['CLAUDECODE', 'CODEX_CI', 'CODEX_SANDBOX', 'ANTIGRAVITY_AGENT', 'HERMES_AGENT',
   'OPENCLAW_AGENT', 'PAPERCLIP_RUN_ID', 'PAPERCLIP_WORKER_LEASE_ID'];
 
+const testMode = env => String(env.SHARED_GUARD_TEST ?? '').trim() === '1';
 function localAppData(env) {
   return env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
 }
 // State lives under ProgramData, in a folder only Administrators/SYSTEM may change; Josh's account may only add files to
 // requests\, approvals\ and denials\ (and cannot delete denials). used\ and results\ are admin-only (install-admin-broker.ps1).
 export function brokerDir(env = process.env) {
-  return env.HERMES_ADMIN_BROKER_DIR || path.join(env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData', 'AgentAdminBroker', 'state');
+  return (testMode(env) && env.HERMES_ADMIN_BROKER_DIR) || path.join(env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData', 'AgentAdminBroker', 'state');
 }
 export function adminKeyFile(env = process.env) {
-  return env.HERMES_ADMIN_KEY_FILE || path.join(localAppData(env), 'hermes', 'secrets', 'admin-approval.key');
+  // Fixed path outside tests: the hardstops guard this exact name, so no override can move the key out of their sight.
+  return (testMode(env) && env.HERMES_ADMIN_KEY_FILE) || path.join(localAppData(env), 'hermes', 'secrets', 'admin-approval.key');
 }
 export function readAdminKey(env = process.env) {
   try { return readFileSync(adminKeyFile(env), 'utf8').trim() || null; } catch { return null; }
@@ -66,11 +68,15 @@ const HIDDEN_RE = [
   /\b(?:DownloadString|DownloadFile|Invoke-WebRequest|iwr|Invoke-RestMethod|irm|curl|wget|Start-BitsTransfer)\b[\s\S]*\|\s*(?:iex|Invoke-Expression|powershell|pwsh|sh|bash|cmd)\b/i,
   /[\u0000\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\ufeff]/,
 ];
+const LANE2_RE = /guard-tripwire|tripwire|hardstops|shared-guard|protect-ward-flow|supermemory_hook|onepassword-redact|mail-guard|memory-guard|browser-secret-guard|gateway-guard|hooks\.json|settings(?:\.local)?\.json|config\.toml|hooks-src|[\\/]\.(?:claude|codex|gemini|grok)[\\/]|AgentAdminBroker|admin-approval|prod-approval|ESTOP|stop-all-agents|Set-Acl|icacls|takeown|Unregister-ScheduledTask|Register-ScheduledTask|schtasks/i;
 export function checkCommand(command, opts = {}) {
   const cmd = String(command ?? '');
   if (!cmd.trim()) return { ok: false, reason: 'empty command' };
   if (cmd.length > MAX_COMMAND_CHARS) return { ok: false, reason: `command longer than ${MAX_COMMAND_CHARS} characters` };
   if (HIDDEN_RE.some(re => re.test(cmd))) return { ok: false, reason: 'hidden, encoded or download-and-run commands are refused; send the plain command' };
+  // Lane 2 (guards, hooks, tripwire accept, this helper itself) needs Josh's exact words in the acting chat, never an
+  // /admin tap, so those commands are refused here and go through the normal guarded route.
+  if (LANE2_RE.test(cmd)) return { ok: false, reason: 'guard, hook, tripwire or admin-helper changes are refused here; they need Josh\'s exact words through the normal guarded route' };
   const hs = evaluateHardstops({ toolName: 'PowerShell', command: cmd }, opts.hardstopOpts ?? {});
   if (!hs.allowed) return { ok: false, reason: `${hs.code}: ${hs.reason}` };
   return { ok: true };
@@ -158,6 +164,7 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
     const req = readRequest(id, env);
     const bad = verify(approval, req, key, now);
     if (bad) { log(d, { event: 'refuse', id, reason: bad }); out.push({ id, ran: false, reason: bad }); continue; }
+    if (out.some(o => o.ran)) continue; // one command per broker run, so a long command never meets the task time limit
     // Single use: claim the id before running; a second broker run cannot claim it again.
     try { closeSync(openSync(path.join(d.used, id), 'wx')); } catch { continue; }
     const recheck = checkCommand(req.command, { hardstopOpts });
@@ -181,4 +188,15 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
 export function readResult(id, env = process.env) {
   if (!ID_RE.test(String(id))) return null;
   try { return JSON.parse(readFileSync(path.join(dirs(env).results, `${id}.json`), 'utf8')); } catch { return null; }
+}
+
+export function requestState(id, env = process.env) {
+  const req = readRequest(id, env);
+  if (!req) return null;
+  const d = dirs(env);
+  const result = readResult(id, env);
+  if (result) return { state: result.ran ? 'ran' : 'refused', result };
+  if (existsSync(path.join(d.denials, id))) return { state: 'denied by Josh' };
+  if (existsSync(path.join(d.approvals, `${id}.json`))) return { state: 'approved, runs within a minute while Josh is logged on' };
+  return { state: 'waiting for Josh: /admin yes ' + id };
 }

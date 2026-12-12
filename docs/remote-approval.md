@@ -23,16 +23,22 @@ unchanged.
    Claude thread works out the exact command at run time and runs it through route 1 once Josh says yes.
 
 4. **Admin (elevated) PowerShell from any agent.** UAC cannot be safely switched off for agents, so a one-time
-   elevated helper does it instead (`scripts/admin-broker/`). The agent files the exact command:
-   `node scripts/admin-broker/admin.mjs request "<PowerShell command>" --reason "why" --by "<agent>"`, then shows
-   Josh the command in the chat he is using and asks him to reply `/admin yes <id>` in his Hermes Telegram DM
-   (`/admin list` shows waiting requests, `/admin no <id>` refuses). The Hermes `admin-approve` plugin signs that one
-   command with `admin-approval.key` (agents are refused that file); the elevated task `AgentAdminBroker` runs it once
-   within a minute and writes the output to `results/<id>.json` (`admin.mjs status <id>`). Encoded, hidden and
-   download-and-run commands are refused, the vital hardstops and ESTOP still apply, approvals expire after 15 minutes,
-   and the elevated code and its state live in admin-owned `C:\ProgramData\AgentAdminBroker` (agents may add
-   requests, approvals and refusals there, but never delete a refusal or a single-use marker). Install once, elevated:
-   `scripts/admin-broker/install-admin-broker.ps1`, then enable the `admin-approve` Hermes plugin.
+   elevated helper does it instead (`scripts/admin-broker/`). The agent files the exact command (at most 1,500
+   characters): `node scripts/admin-broker/admin.mjs request "<PowerShell command>" --reason "why" --by "<agent>"`,
+   shows Josh the command in the chat he is using, and asks him to reply in his Hermes Telegram DM: `/admin show <id>`
+   (full command), then `/admin yes <id>` or `/admin no <id>` (`/admin list` shows what is waiting). The Hermes
+   `admin-approve` plugin signs that one command with `admin-approval.key` (a fixed path the hardstops refuse to
+   agents); the elevated task `AgentAdminBroker` runs it once, one command per minute, **only while Josh is logged on**
+   (it stores no password), and writes the output to `results\<id>.json` (`admin.mjs status <id>`). The filter is a
+   pattern list, not a full parser: it refuses `-EncodedCommand` and its short forms, `FromBase64String`, `iex` /
+   `Invoke-Expression`, download-piped-to-a-shell, invisible characters, anything the vital hardstops refuse, and any
+   command that names guards, hooks, agent settings, tripwire, ESTOP, ACL or scheduled-task tools or the helper itself
+   (those are Lane 2 and need Josh's exact words through the normal route). The real safeguard is that Josh reads
+   the exact command before `/admin yes`. Approvals expire after 15 minutes. Code and state live in admin-owned
+   `C:\ProgramData\AgentAdminBroker`; agents may add requests, approvals and refusals there, never delete a refusal
+   or a single-use marker. Install once, elevated: `scripts/admin-broker/install-admin-broker.ps1` (writes a fresh
+   key each run), then enable the `admin-approve` Hermes plugin and set `JOSH_TELEGRAM_ID` (his Telegram user id) for
+   the gateway; without it `/admin` refuses everyone.
 
 ## Still Josh-only, by design
 

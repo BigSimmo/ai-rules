@@ -6,7 +6,7 @@
 #  1. Copies the helper code (admin-core.mjs, admin.mjs, hardstops.mjs) to C:\ProgramData\AgentAdminBroker, writable only by
 #     Administrators and SYSTEM. The elevated task runs that copy, so an agent editing the ai-rules repo cannot change
 #     what runs elevated.
-#  2. Creates %LOCALAPPDATA%\hermes\secrets\admin-approval.key (random, never printed) if it is missing. Only Josh's
+#  2. Writes a fresh %LOCALAPPDATA%\hermes\secrets\admin-approval.key (random, never printed) on every run. Only Josh's
 #     account and SYSTEM can read it; the hardstops refuse agent tool calls that name it.
 #  3. Creates the state folders under C:\ProgramData\AgentAdminBroker\state, owned by Administrators. Josh's account may
 #     only add files to requests\ and approvals\ (and add, never delete, files in denials\); used\ and results\ are
@@ -58,7 +58,9 @@ Set-AdminOnlyWrite $install $true
 
 # 2. Key file (never printed).
 New-Item -ItemType Directory -Force -Path (Split-Path $keyFile) | Out-Null
-if (-not (Test-Path $keyFile) -or (Get-Item $keyFile).Length -eq 0) {
+# Always write a fresh key and reset its ACL, so a key file someone else created or could read is never trusted.
+# (A waiting approval signed with the old key simply stops verifying; Josh can /admin yes it again.)
+if ($true) {
   $bytes = New-Object byte[] 32
   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
   [IO.File]::WriteAllText($keyFile, (($bytes | ForEach-Object { $_.ToString('x2') }) -join ''))
@@ -68,9 +70,7 @@ if (-not (Test-Path $keyFile) -or (Get-Item $keyFile).Length -eq 0) {
   $kacl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule('NT AUTHORITY\SYSTEM', 'FullControl', 'Allow')))
   $kacl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule('BUILTIN\Administrators', 'FullControl', 'Allow')))
   Set-Acl -LiteralPath $keyFile -AclObject $kacl
-  Write-Host 'Created the approval key file (not shown).'
-} else {
-  Write-Host 'Approval key file already exists (left unchanged).'
+  Write-Host 'Wrote a fresh approval key file (not shown) and reset its permissions.'
 }
 
 # 3. State folders. The whole tree is admin-owned and admin-written (set by Set-AdminOnlyWrite on $install above and
@@ -101,4 +101,4 @@ $taskPrincipal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -StartWhenAvailable -Hidden
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $taskPrincipal -Settings $settings -Force | Out-Null
 Write-Host "Installed $taskName (runs approved admin requests every minute while you are logged on)."
-Write-Host 'Next: copy plugins\hermes\admin-approve to %LOCALAPPDATA%\hermes\plugins and add admin-approve to plugins.enabled.'
+Write-Host 'Next: copy plugins\hermes\admin-approve to %LOCALAPPDATA%\hermes\plugins, add admin-approve to plugins.enabled, and make sure JOSH_TELEGRAM_ID (your Telegram user id) is set for the Hermes gateway; /admin refuses everyone until it is.'

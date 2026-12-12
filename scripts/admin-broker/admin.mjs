@@ -7,7 +7,7 @@
 //   deny <id>                                              Hermes /admin plugin only
 //   run-approved                                           the elevated scheduled task only
 import { spawnSync } from 'node:child_process';
-import { approve, createRequest, deny, isAgentEnv, listPending, readAdminKey, readRequest, readResult, runApproved } from './admin-core.mjs';
+import { approve, createRequest, deny, isAgentEnv, listPending, readAdminKey, readRequest, requestState, runApproved } from './admin-core.mjs';
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = name => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined; };
@@ -29,12 +29,18 @@ switch (cmd) {
   case 'status': {
     const req = readRequest(rest[0]);
     if (!req) { print(`no request ${rest[0]}`); process.exit(1); }
-    print({ request: req, result: readResult(rest[0]) ?? 'not run yet (waiting for /admin yes, or for the next broker run within a minute)' });
+    print({ request: req, ...requestState(rest[0]) });
     break;
   }
   case 'list':
     print(listPending().map(r => ({ id: r.id, by: r.by, reason: r.reason, command: r.command })));
     break;
+  case 'show': {
+    const req = readRequest(rest[0]);
+    print(req ? { id: req.id, by: req.by, reason: req.reason, command: req.command, ...requestState(req.id) } : `no request ${rest[0]}`);
+    process.exit(req ? 0 : 1);
+    break;
+  }
   case 'approve':
   case 'deny': {
     if (isAgentEnv()) { print('REFUSED: only the Hermes /admin command can approve or deny.'); process.exit(2); }
