@@ -1165,7 +1165,7 @@
         }
       ],
       "keep_list_coverage": {
-        "clinical-rag": "public RAG read via Josh Personal MCP verified 2026-12-04 (JOSA-245, OpenClaw Main); private library not yet authenticated. Target: cloud private route /rag-private/mcp with its own rag-private-read key (S2 L1.6, post-L2-12)",
+        "clinical-rag": "not registered as a live MCP server yet. One-off test 2026-12-04 (JOSA-245, OpenClaw Main) read the public library only; private library not authenticated. Target: cloud private route /rag-private/mcp with its own rag-private-read key (S2 L1.6, post-L2-12)",
         "outlook-local": "target via PC door / Edge Hub allow-list (L1.7/L1.8, post-L2-12)",
         "paperclip": "target core (post-L2-12)",
         "chrome-devtools-mcp": "pc-local BrowserNode (:8765/:18889)",
