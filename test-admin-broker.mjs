@@ -116,10 +116,11 @@ if (process.platform === 'win32') {
     const preload = path.join(tmp, 'agent-preload.cjs');
     writeFileSync(preload, `require('fs').writeFileSync(${JSON.stringify(marker)}, 'loaded');\n`);
     const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:NODE_|OPENSSL_)/i.test(k) && !m.AGENT_ENV_MARKERS.includes(k)));
-    const poisoned = { ...base, NODE_OPTIONS: `--require "${preload}"`, NODE_PATH: tmp };
+    // Forward slashes: NODE_OPTIONS treats a backslash inside quotes as an escape character.
+    const poisoned = { ...base, NODE_OPTIONS: `--require "${preload.replace(/\\/g, '/')}"`, NODE_PATH: tmp };
     // Control: started directly, node does load the agent's file, so the check below is not vacuous.
-    spawnSync(path.join(installRoot, 'node.exe'), ['-e', '0'], { env: poisoned });
-    assert.equal(existsSync(marker), true, 'control: direct node start loads NODE_OPTIONS');
+    const control = spawnSync(path.join(installRoot, 'node.exe'), ['-e', '0'], { env: poisoned, encoding: 'utf8' });
+    assert.equal(existsSync(marker), true, `control: direct node start loads NODE_OPTIONS (${control.status} ${control.stderr})`);
     rmSync(marker);
     const r = spawnSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'),
       ['/d', '/s', '/c', `""${path.join(installRoot, 'run-broker.cmd')}""`], { env: poisoned, encoding: 'utf8', windowsVerbatimArguments: true });
