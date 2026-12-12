@@ -63,7 +63,7 @@
       "cloud_endpoint": "https://mcp.crosswalk.to",
       "patient_data_boundary": "no patient/work-mail data; store/send-tier filtered",
       "credential_ref": "Env/1Password: Crosswalk API key (per-agent; Dot key minted at S2)",
-      "notes": "Batch 1 (L1.4). Josh's inbox, shared notes (lessons), keys and alerts; not a task list (Paperclip holds tasks). Temporary task fallback for Dot and OpenClaw (L1.11)."
+      "notes": "Batch 1 (L1.4). Josh's inbox, shared notes (lessons, deferred), keys and alerts; not a task list (Paperclip holds tasks). Temporary task fallback for Dot and OpenClaw (L1.11)."
     },
     "supermemory": {
       "t_ref": "T5",
