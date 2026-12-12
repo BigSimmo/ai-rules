@@ -1,0 +1,18 @@
+{
+  "_comment": "Josh, 12 Dec 2026: paste the autoMode block into C:\\Users\\joshs\\.claude\\settings.json (Josh's own edit: settings.json is a guard file). Keep \"$defaults\" in every list. Check with: claude auto-mode config. Undo with: claude auto-mode reset.",
+  "autoMode": {
+    "environment": [
+      "$defaults",
+      "Organization: Josh Simpson's personal cross-agent AI system with a single owner (Josh). Primary use: running and maintaining his own agents (Claude, Codex, Hermes, OpenClaw, Paperclip) and his repos.",
+      "Source control: github.com/BigSimmo and all repos under it.",
+      "Trusted hosts: Josh's own servers hermes-cloud and paperclip-cloud reached over Tailscale SSH; *.joshsimpson.me (OpenClaw, Paperclip MCP); api.cloudflare.com for Josh's own Cloudflare account.",
+      "Secrets route: 1Password through the agentvault connector, whose run tool fills a secret into one command without showing it, is Josh's approved way for agents to use his credentials."
+    ],
+    "allow": [
+      "$defaults",
+      "Changing settings of Josh's own agents (OpenClaw gateway settings via openclaw_admin.mjs, Hermes and Paperclip configuration, agent instruction files, skills and Paperclip agent instructions) is allowed when Josh asked for it in this conversation. The ai-rules guard hooks still check each call.",
+      "Using the agentvault connector's run tool to pass a 1Password secret into one command against Josh's own services (Cloudflare, Telegram bot, Paperclip) is allowed; the value is never printed or saved in chat.",
+      "Copying a secret between Josh's own hosts (hermes-cloud, paperclip-cloud) over SSH into a mode-600 env file, without printing it, is allowed when Josh asked for that setup."
+    ]
+  }
+}

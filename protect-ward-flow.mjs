@@ -1665,7 +1665,7 @@ const GUARD_LIST_FILE = () => `${HOME_FWD()}/Backups/claude-work/agent-estate/tr
 const GUARD_DIRS = () => GUARD_ROOTS().flatMap(home => [
   `${home}/.claude/hooks`, `${home}/.codex/hooks`, `${home}/Backups/claude-work/agent-estate/tripwire`]);
 const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/config.toml', '.codex/browser/config.toml',
-  'ai-rules/core.md', 'ai-rules/global-rules.md', 'ai-rules/sync.sh', 'ai-rules/run-ward-shell-hook.mjs',
+  'ai-rules/sync.sh', 'ai-rules/run-ward-shell-hook.mjs',
   'ai-rules/ward-host-hooks.mjs', 'ai-rules/protect-ward-flow.mjs', 'ai-rules/shared-guard-adapter.mjs',
   'ai-rules/browser-secret-guard.mjs', 'ai-rules/drive-write-guard.mjs', 'ai-rules/sensitive-patterns.json', 'ai-rules/agentvault/agentvault-mcp.mjs',
   'ai-rules/hermes-mail-guard-adapter.mjs', 'ai-rules/guard-tripwire.ps1',
@@ -1673,20 +1673,12 @@ const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/co
   'ai-rules/patient-filter.mjs', 'ai-rules/patient_filter.py', 'ai-rules/mail-guard.mjs',
   'ai-rules/gateway-guard.mjs', 'ai-rules/onepassword-redact.mjs',
   'ai-rules/hooks-src/supermemory_hook.py', 'ai-rules/check-rules-approval.py',
-  '.claude/rules/hardstops.md', '.gemini/GEMINI.md',
+  '.claude/rules/hardstops.md',
   '.gemini/settings.json', '.gemini/config/config.json',
   '.grok/hooks/supermemory.json', '.grok/hooks/supermemory_hook.py', '.openclaw-windows-browser/openclaw.json',
   'AppData/Local/hermes/config.yaml', 'AppData/Local/hermes/healthwa/PERMISSIONS.md', 'AppData/Local/hermes/hermes-agent/tools/file_tools_write_guards.py'];
 // Distinctive guard file names, recognised in a shell command even without a folder.
 const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|drive-write-guard\.mjs|agentvault-mcp\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
-const GLOBAL_RULES_NAME = /(?:^|[\\/\s"'=(])global-rules\.md(?=$|[\s"';)|&])/i;
-function isWorktreeGlobalRules(abs) {
-  if (!abs || typeof abs !== 'string') return false;
-  const norm = abs.replaceAll('\\', '/');
-  if (isGuardPath(norm)) return false;
-  return /^[A-Za-z]:\/Worktrees\/[^/]+\/(?:.*\/)?global-rules\.md$/i.test(norm) ||
-    /^[A-Za-z]:\/Users\/[^/]+\/\.(?:claude|codex)\/worktrees\/[^/]+\/(?:.*\/)?global-rules\.md$/i.test(norm);
-}
 let guardSetCache;
 export function guardPaths() {
   if (guardSetCache) return guardSetCache;
@@ -1697,9 +1689,25 @@ export function guardPaths() {
   } catch {}
   return (guardSetCache = set);
 }
+// Josh, 12 Dec 2026: "I want to be able to edit the agent behaviour ... And instructions". Agent instruction and
+// behaviour files (rule text, startup files, persona files, skills) are no longer guard files, even when the local
+// guards.json still lists them: any agent may edit them without asking. Hook scripts, hook wiring (settings.json,
+// hooks.json, config.toml), hardstops, the hard-line list (hard-lines.md, .claude/rules/hardstops.md) and
+// sensitive-patterns.json stay guarded. Deleting or moving the rule master stays protected (PROTECTED_REASON).
+export const INSTRUCTION_FILE = /(?:^|\/)(?:(?:CLAUDE|AGENTS|GEMINI|GROK|SOUL|MEMORY|copilot-instructions)\.md|ai-rules\/(?:global-rules|core|working-rules|hermes-profile|codex-subagent-rule|chat-preferences|claude-operating-reference|lookup-guide)\.md|ai-rules\/rules\/[^/]+\.md|skills\/(?:[^/]+\/)*SKILL\.md|\.claude\/rules\/(?!hardstops\.md$)[^/]+\.md)$/i;
+export function isInstructionFile(p) {
+  if (!p || typeof p !== 'string') return false;
+  const norm = p.replaceAll('\\', '/');
+  if (/(?:^|\/)(?:hard-lines|hardstops|PERMISSIONS)\.md$/i.test(norm)) return false;
+  return INSTRUCTION_FILE.test(norm);
+}
 export function isGuardPath(p) {
   const n = absolutePath(p, null)?.toLowerCase();
   if (!n) return false;
+  if (isInstructionFile(n)) {
+    const r = realPathFor(n);
+    if (!r || isInstructionFile(r)) return false;
+  }
   const real = realPathFor(n)?.toLowerCase();
   const candidates = real && real !== n ? [n, real] : [n];
   return candidates.some(c =>
@@ -1930,30 +1938,12 @@ export function guardShellDecision(command, shell, cwd) {
       ...writeTargets(cleaned, shell).flatMap(t => commandCwds.map(base => [t, base])),
     ]) {
       if (GUARD_NAMES.test(` ${t}`)) return t;
-      if (GLOBAL_RULES_NAME.test(` ${t}`)) {
-        const denyGlobal = abs => {
-          if (!abs || isGuardPath(abs) || !isWorktreeGlobalRules(abs)) return abs || t;
-          const real = realPathFor(abs);
-          if (real && real !== abs && (isGuardPath(real) || GUARD_NAMES.test(` ${real}`) || !isWorktreeGlobalRules(real))) return real;
-          return null;
-        };
-        const embedded = (t.match(EMBEDDED_PATH) ?? []).filter(p => GLOBAL_RULES_NAME.test(` ${p}`));
-        if (embedded.length) {
-          for (const p of embedded) { const bad = denyGlobal(absolutePath(p, targetCwd)); if (bad) return bad; }
-          continue;
-        }
-        if (/[\\/]/.test(t) && !/[()'"]/.test(t)) {
-          const bad = denyGlobal(absolutePath(t, targetCwd)); if (bad) return bad;
-          continue;
-        }
-        const bad = denyGlobal(absolutePath('global-rules.md', targetCwd)); if (bad) return bad;
-        continue;
-      }
+      // 12 Dec 2026: global-rules.md is an instruction file agents may edit; only guard files are checked below.
       if (!/[\\/.]/.test(t)) continue;
       const abs = absolutePath(t, targetCwd);
       const real = abs ? realPathFor(abs) : null;
       if (abs && isGuardPath(abs)) return abs;
-      if (real && real !== abs && (isGuardPath(real) || GUARD_NAMES.test(` ${real}`) || (GLOBAL_RULES_NAME.test(` ${real}`) && !isWorktreeGlobalRules(real)))) return real;
+      if (real && real !== abs && (isGuardPath(real) || GUARD_NAMES.test(` ${real}`))) return real;
     }
   }
   return null;
