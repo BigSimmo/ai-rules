@@ -478,7 +478,8 @@
           "gh-cli",
           "colab-headless",
           "hermes",
-          "edge-hub"
+          "edge-hub",
+          "search-everywhere"
         ],
         "on_demand": [
           "chrome-devtools-mcp",
@@ -611,7 +612,8 @@
           "gh-cli",
           "colab-headless",
           "hermes",
-          "edge-hub"
+          "edge-hub",
+          "search-everywhere"
         ],
         "on_demand": [
           "chrome-devtools-mcp",
@@ -754,7 +756,8 @@
           "gh-cli",
           "colab-headless",
           "hermes",
-          "edge-hub"
+          "edge-hub",
+          "search-everywhere"
         ],
         "on_demand": [
           "chrome-devtools-mcp",
@@ -862,7 +865,8 @@
           "gh-cli",
           "colab-headless",
           "hermes",
-          "edge-hub"
+          "edge-hub",
+          "search-everywhere"
         ],
         "on_demand": [
           "chrome-devtools-mcp",
@@ -976,7 +980,8 @@
           "gh-cli",
           "colab-headless",
           "hermes",
-          "edge-hub"
+          "edge-hub",
+          "search-everywhere"
         ],
         "on_demand": [
           "chrome-devtools-mcp",

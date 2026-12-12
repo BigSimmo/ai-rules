@@ -31,7 +31,9 @@ export const DEFAULT_PATHS = Object.freeze({
 export function runFileDefault(exe, args, { env, timeoutMs = 8000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = execFile(exe, args, { env: env ? { ...process.env, ...env } : process.env, timeout: timeoutMs, windowsHide: true, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' },
-      (err, stdout) => (err && !stdout ? reject(new Error(`${path.basename(exe)} failed`)) : resolve(stdout)));
+      // A timed-out or killed program may have printed only part of its output, so that counts as a failure. A
+      // normal non-zero exit that still printed output is kept: some of these CLIs exit 1 after printing full JSON.
+      (err, stdout) => (err && (!stdout || err.killed || err.signal) ? reject(new Error(`${path.basename(exe)} failed`)) : resolve(stdout)));
     // Some CLIs wait for input when stdin stays open; close it so they run and exit.
     child.stdin?.end();
   });
@@ -90,7 +92,8 @@ export function findFileNames(root, query, { maxEntries = 20000, deadlineMs = 60
 
 export function findDohOneDrive(home = HOME) {
   try {
-    const hit = readdirSync(home, { withFileTypes: true }).find(e => e.isDirectory() && /^OneDrive - /.test(e.name));
+    // Only the Health business OneDrive counts; another work or study OneDrive is not this source.
+    const hit = readdirSync(home, { withFileTypes: true }).find(e => e.isDirectory() && /^OneDrive - .*health/i.test(e.name));
     return hit ? path.join(home, hit.name) : null;
   } catch { return null; }
 }

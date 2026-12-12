@@ -1,8 +1,8 @@
-# Search everywhere: one search connector for all agents (design, not yet built)
+# Search everywhere: one search connector for all agents
 
-- **Status:** proposal, 12 Dec 2026. Nothing below is built or switched on. Merge = Josh approves the design; the build is a separate step.
+- **Status:** 12 Dec 2026. The local door is built and live on Josh's PC (PR 315). The cloud door is built in `cloudflare-edge-hub` PR 10 and stays off until Josh merges it and it is deployed. The design below is the full plan; "Build notes" says what each door reaches today.
 - **Asked for by:** Josh, 12 Dec 2026 ("a search connector also that pulls across everywhere"; then "add Google Drive ... as well as OneDrive").
-- **Owner lane:** L1 (Access & Shared Tools). Record in `mcp/manifest.json` and regenerate `mcp/fn-ledger.json` only after the build is live.
+- **Owner lane:** L1 (Access & Shared Tools). Recorded in `mcp/manifest.json` as T34, with `mcp/fn-ledger.json` regenerated.
 
 ## Goal
 
@@ -12,14 +12,14 @@ One tool, `search_everywhere`, that any agent can call with a plain query. It as
 
 | Door | Who uses it | Where it runs | What it can search |
 |---|---|---|---|
-| **Local** | PC agents: Claude Code, Codex, Antigravity, Grok CLI, Hermes Local, Copilot CLI (Gemini CLI left out by Josh, 12 Dec 2026) | Josh's PC, mounted on the existing Codex hub (`127.0.0.1:8746/search`); no extra server copies | Every source below, under the rules that already apply on the PC |
-| **Cloud** | Cloud agents: Hermes Cloud, OpenClaw, Dot (and Grok Bot) | The existing cloud MCP gateway (`mcp.joshsimpson.me`), per-client allow-list and own expiring token, like the current edge hub clients | Every source **except** the cloud exclusions below, with every result filtered |
+| **Local** | PC agents: Claude Code, Codex, Antigravity, Grok CLI and Hermes Local (Copilot CLI waits for guard PR 314; Gemini CLI left out by Josh, 12 Dec 2026) | Josh's PC, mounted on the existing Codex hub (`127.0.0.1:8746/search`); no extra server copies | Every source below, under the rules that already apply on the PC |
+| **Cloud** | Cloud agents: Hermes Cloud, OpenClaw, Dot (and Grok Bot) | The existing cloud MCP gateway (`mcp.joshsimpson.me`), per-client allow-list and own expiring token, like the current edge hub clients | Planned: every source **except** the cloud exclusions below, with every result filtered. Today (PR 10): personal mail, WA Health mail, Paperclip and the public Clinical RAG library; the rest report `unavailable` |
 
 Both doors read one shared exclusion list from this repo, so the two can't drift apart.
 
 ## Source map (how each is reached today, and what the search uses)
 
-Facts below come from `mcp/manifest.json`, the working rules and skills as of 8 to 11 Dec 2026; check live before building.
+Facts below come from `mcp/manifest.json`, the working rules and skills as of 8 to 11 Dec 2026. The "Cloud door" column is the planned coverage; what the cloud door reaches today is in "Build notes".
 
 | # | Source | Reached today by | Local door | Cloud door |
 |---|---|---|---|---|
@@ -28,11 +28,11 @@ Facts below come from `mcp/manifest.json`, the working rules and skills as of 8 
 | 3 | OneDrive (personal) | Synced on the PC; Composio `one_drive_*` (read-only recall only) | Yes, read-only, via the Windows Search index of the synced folder | Yes, read-only, filtered, only if the Composio OneDrive link is confirmed to be the personal account |
 | 4 | OneDrive (Department of Health) | Synced on the PC only | Yes, read-only, titles and snippets only | **Never** |
 | 5 | Zotero library | Local MCP `127.0.0.1:8744`; cloud gateway `zotero_search` | Yes | Yes |
-| 6 | Notes: Crosswalk notes and Supermemory | Crosswalk MCP; Supermemory MCP | Yes | Yes, filtered |
+| 6 | Crosswalk notes (Supermemory is row 12) | Crosswalk MCP | Yes | Yes, filtered |
 | 7 | Crosswalk tasks, posts, tables | Crosswalk MCP (`mcp.crosswalk.to`) | Yes | Yes, filtered |
 | 8 | Paperclip tasks and documents | Cloud Paperclip since 11 Dec (`paperclip-mcp.joshsimpson.me`); Codex hub route | Yes | Yes |
 | 9 | Clinical RAG library (guidelines, SOPs) | Local shim `127.0.0.1:8748`; cloud `mcp.joshsimpson.me/rag-private/mcp` | Yes | Yes |
-| 10 | Personal mailboxes (`personal`, `examined_learning`, `stoicable`, `psychexplained`, `curtin`) | `outlook-local` `127.0.0.1:8742`; cloud gateway `mail_*` tools | Yes | Yes, snippets only, filtered |
+| 10 | Personal mailboxes (`personal`, `examined_learning`, `stoicable`, `psychexplained`; Curtin is not in the mail archive index, so it isn't searched) | `outlook-local` `127.0.0.1:8742`; cloud gateway `mail_*` tools | Yes | Yes, snippets only, filtered |
 | 11 | WA Health mailbox (`wa_health`) and mail archive index | `outlook-local` on the PC; cloud gateway `mail_*` tools | Yes | Yes, snippets only, patient details dropped (Josh, 12 Dec 2026) |
 | 12 | Supermemory memories | Supermemory search API with the key Josh enters in `set-supermemory-key.ps1` | Yes, once the key is set | No (cloud agents keep their own Supermemory) |
 

@@ -7,8 +7,10 @@ $n = [int]$env:SE_LIMIT
 if ($n -lt 1 -or $n -gt 50) { $n = 20 }
 $words = @($q -split '\s+' | Where-Object { $_ })
 if (-not $words.Count -or -not $scope) { '[]'; exit 0 }
-$like = ($words | ForEach-Object { "System.ItemName LIKE '%$_%'" }) -join ' AND '
-$contains = '"' + ($words -join ' ') + '"'
+# '_' is a LIKE wildcard, so match it literally with [_]. '%' and brackets are already stripped above.
+$like = ($words | ForEach-Object { "System.ItemName LIKE '%$($_ -replace '_', '[_]')%'" }) -join ' AND '
+# Each word separately, so a multiword search isn't treated as one exact phrase.
+$contains = ($words | ForEach-Object { '"' + $_ + '"' }) -join ' AND '
 $sql = "SELECT TOP $n System.ItemName, System.ItemPathDisplay, System.DateModified, System.Search.AutoSummary FROM SYSTEMINDEX WHERE SCOPE='file:$scope' AND (CONTAINS(*,'$contains') OR ($like))"
 $c = New-Object -ComObject ADODB.Connection
 $c.Open("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';")

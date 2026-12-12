@@ -23,6 +23,9 @@ export const TOOL = Object.freeze({
   },
 });
 
+// Versions this handler's methods (initialize, tools/list, tools/call, ping) work with. Newest first.
+export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze(['2025-06-18', '2025-03-26', '2024-11-05']);
+
 export function defaultAuditPath() {
   return path.join(os.homedir(), '.codex', 'log', 'search-everywhere-audit.jsonl');
 }
@@ -49,7 +52,7 @@ export function makeHandler(opts) {
     switch (msg.method) {
       case 'initialize':
         return ok({
-          protocolVersion: msg.params?.protocolVersion || '2025-03-26',
+          protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.includes(msg.params?.protocolVersion) ? msg.params.protocolVersion : SUPPORTED_PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'search-everywhere', version: '1.0.0' },
           instructions: 'One read-only tool, search_everywhere. Open a result with that source\'s own tool.',

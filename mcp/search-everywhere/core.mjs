@@ -50,7 +50,8 @@ function decodedForms(v) {
   let dec = plus;
   for (let i = 0; i < 3; i += 1) {
     let next;
-    try { next = decodeURIComponent(dec); } catch { next = dec.replace(/%(?:20|5c|2f)/gi, m => ({ '%20': ' ', '%5c': '\\', '%2f': '/' })[m.toLowerCase()]); }
+    // A malformed escape anywhere makes decodeURIComponent throw, so then decode each valid %XX on its own.
+    try { next = decodeURIComponent(dec); } catch { next = dec.replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16))); }
     if (next === dec) break;
     dec = next;
   }

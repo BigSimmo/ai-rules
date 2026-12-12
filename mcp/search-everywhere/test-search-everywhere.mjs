@@ -6,8 +6,8 @@ import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EXCLUSIONS, runSearch, redactSecrets, isExcludedPath, extractRecords } from './core.mjs';
-import { makeHandler } from './mcp-handler.mjs';
-import { classifyStore, findFileNames, makeLocalAdapters } from './local-adapters.mjs';
+import { makeHandler, SUPPORTED_PROTOCOL_VERSIONS } from './mcp-handler.mjs';
+import { classifyStore, findDohOneDrive, findFileNames, makeLocalAdapters } from './local-adapters.mjs';
 
 // Made-up identifiers in the pattern shape the store/send filter catches (UMRN next to a likely name).
 const FAKE_PATIENT = 'Review for Jane Testpatient UMRN A1234567 tomorrow';
@@ -33,6 +33,8 @@ test('1b. on the local door the same record is masked, not returned raw', async 
   const out = await runSearch({ query: 'review' }, { door: 'local', estop: noEstop, adapters: { notes: async () => [{ title: 'Ward note', snippet: FAKE_PATIENT }] } });
   assert.equal(out.results.length, 1);
   assert.ok(!out.results[0].snippet.includes('A1234567'));
+  // Josh's rule: patient numbers next to names stay masked. The shared filter masks the identifier in place.
+  assert.ok(out.results[0].snippet.includes('[patient details removed]'));
 });
 
 test('1c. a name in the title and an identifier in the snippet are judged together (made-up data)', async () => {
@@ -105,6 +107,7 @@ test('3. results under excluded Drive or OneDrive folders are never returned (ei
   assert.ok(isExcludedPath('https://x.example/Health%2520WA%252FPatient%2520documents/a.pdf'), 'double-encoded');
   assert.ok(isExcludedPath('https://x.example/Clinical%2DOCR%2D7/a.pdf'));
   assert.ok(isExcludedPath('bad %E0%A4%A health wa/patient documents'), 'malformed escapes still checked');
+  assert.ok(isExcludedPath('https://x.example/%ZZbad/Clinical%2DOCR%2D7/a.pdf'), 'a malformed escape elsewhere does not stop %2D decoding');
   assert.ok(!isExcludedPath('https://x.example/Health%20WA%20rosters/a.pdf'));
 });
 
@@ -174,6 +177,8 @@ test('since, limit, unknown and unavailable sources', async () => {
 test('MCP handler: initialize, tools/list, tools/call, unknown tool, notification', async () => {
   const handle = makeHandler({ door: 'local', estop: noEstop, adapters: { notion: async () => [{ title: 'Hello page' }] } });
   assert.equal((await handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })).result.serverInfo.name, 'search-everywhere');
+  assert.equal((await handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } })).result.protocolVersion, '2025-03-26');
+  assert.equal((await handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '1999-01-01' } })).result.protocolVersion, SUPPORTED_PROTOCOL_VERSIONS[0]);
   const list = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
   assert.equal(list.result.tools[0].name, 'search_everywhere');
   assert.equal(list.result.tools[0].annotations.readOnlyHint, true);
@@ -238,4 +243,13 @@ test('client label is short and safe, and reaches the audit line', async () => {
   const handle = makeHandler({ door: 'local', client: 'default', estop: noEstop, audit: l => lines.push(l), adapters: { notion: async () => [] } });
   await handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_everywhere', arguments: { query: 'zz' } } }, { client: 'gemini' });
   assert.equal(lines[0].client, 'gemini');
+});
+
+test('findDohOneDrive picks the Health OneDrive, not another work or study one (made-up folders)', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'se-doh-'));
+  mkdirSync(path.join(root, 'OneDrive'));
+  mkdirSync(path.join(root, 'OneDrive - Example University'));
+  assert.equal(findDohOneDrive(root), null);
+  mkdirSync(path.join(root, 'OneDrive - Department of Health'));
+  assert.equal(findDohOneDrive(root), path.join(root, 'OneDrive - Department of Health'));
 });

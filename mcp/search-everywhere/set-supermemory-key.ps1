@@ -58,7 +58,13 @@ switch ($result) {
     Write-Output 'Saved. search_everywhere will use it on the next Supermemory search.'
   }
   'Abort' {
-    if ([SE.Cred]::CredDelete($Target, 1, 0)) { Write-Output 'Removed.' } else { Write-Output 'No saved key to remove.' }
+    if ([SE.Cred]::CredDelete($Target, 1, 0)) {
+      Write-Output 'Removed.'
+    } else {
+      $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+      if ($errorCode -eq 1168) { Write-Output 'No saved key to remove.' }
+      else { throw "Could not remove the key (error $errorCode); it may still be saved." }
+    }
   }
   default { Write-Output 'Cancelled; nothing changed.' }
 }
