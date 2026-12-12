@@ -185,6 +185,67 @@ test('maskSessionRaw withholds what it cannot read and keeps lines that are not 
   assert.equal(maskCaptureText('nothing clinical here'), 'nothing clinical here');
 });
 
+// A tool result or file read reaches the capture as one string of JSON (review of PR 326). Fake values only.
+const FAKE_RECORD = { name: 'Jane Citizen', mrn: '1234567', dob: '1980-01-02', medicare: '2123 45670 1', umrn: 7654321 };
+const KEYED_IDS = ['1234567', '1980-01-02', '2123 45670 1', '7654321'];
+const assertNoKeyedIds = (out) => { for (const id of KEYED_IDS) assert.ok(!out.includes(id), `${id} leaked: ${out}`); };
+
+test('identifier keys inside text are masked: compact and pretty-printed JSON stay valid JSON', () => {
+  for (const text of [JSON.stringify(FAKE_RECORD), JSON.stringify(FAKE_RECORD, null, 2), JSON.stringify([FAKE_RECORD], null, '\t')]) {
+    const out = maskCaptureText(text);
+    assertNoKeyedIds(out);
+    const parsed = JSON.parse(out);
+    const rec = Array.isArray(parsed) ? parsed[0] : parsed;
+    assert.equal(rec.mrn, '[patient details removed]');
+    assert.equal(rec.umrn, '[patient details removed]', 'a bare JSON number is masked too');
+    assert.equal(out.includes('\n'), text.includes('\n'), 'the layout is kept');
+  }
+});
+
+test('identifier keys inside text are masked where the text is not parseable JSON', () => {
+  for (const text of [
+    `Result: ${JSON.stringify(FAKE_RECORD)} (truncated`, // JSON inside prose
+    `{"mrn":\n  "1234567", "dob" : 1980-01-02`, // broken JSON, value on the next line
+    'log: {\\"mrn\\":\\"1234567\\",\\"umrn\\":7654321}', // JSON escaped inside another string
+    "{'MRN': '1234567', 'Date_Of_Birth': '1980-01-02'}", // single quotes, any case
+    'name: Jane Citizen\nmrn: 1234567\ndob: 1980-01-02\nmedicare: 2123 45670 1\nward: 4B', // YAML-ish
+    'lookup?mrn=1234567&dob=1980-01-02; UMRN = 7654321', // key=value
+  ]) {
+    const out = maskCaptureText(text);
+    assertNoKeyedIds(out);
+    assert.ok(out.includes('[patient details removed]'), out);
+  }
+  assert.equal(maskCaptureText('name: x\nward: 4B'), 'name: x\nward: 4B');
+  // Keys with no number after them, and ordinary keys with numbers, are left alone.
+  assert.equal(maskCaptureText('the dob: field is required; mrn: unknown'), 'the dob: field is required; mrn: unknown');
+  assert.equal(maskCaptureText('port: 8742, pr=326, commit: 50f8cf4'), 'port: 8742, pr=326, commit: 50f8cf4');
+});
+
+test('v5 capture: a tool result whose content is a JSON string of a record is masked', needsEsm, (t) => {
+  const plugin = fakePlugin(t);
+  apply(plugin.redact, FILTER);
+  for (const content of [JSON.stringify(FAKE_RECORD), JSON.stringify(FAKE_RECORD, null, 2)]) {
+    const entries = [
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content }] } },
+      { type: 'user', toolUseResult: { stdout: `mrn=1234567\ndob: 1980-01-02`, file: { content: JSON.stringify({ patient: FAKE_RECORD }) } } },
+    ];
+    const out = captureV5(plugin, entries);
+    assertNoKeyedIds(out);
+    const [first] = out.trim().split('\n');
+    assert.equal(JSON.parse(JSON.parse(first).message.content[0].content).mrn, '[patient details removed]');
+    // maskSessionRaw on its own (the addSession wrapper) catches it too, even without the redact.js patch.
+    const raw = entries.map((e) => JSON.stringify(e)).join('\n') + '\n';
+    assertNoKeyedIds(maskSessionRaw(raw));
+  }
+});
+
+test('--check reports an api.js that no longer exports the known writes', (t) => {
+  const { redact, api } = fakePlugin(t);
+  writeFileSync(api, API.replace('module.exports = { addMemory, addSession,', 'module.exports = { addSession,'));
+  apply(redact, FILTER);
+  assert.equal(checkTarget(redact, FILTER), LOADS ? 'API WRITES NOT FOUND' : 'FILTER FAILS');
+});
+
 test('remove takes out only the blocks', (t) => {
   const { redact, api } = fakePlugin(t);
   apply(redact, FILTER);

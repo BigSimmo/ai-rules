@@ -6,7 +6,8 @@
 // knows is masked wherever it appears, with or without a name nearby: UMRN-shaped numbers, labelled UMRN/MRN/URN
 // numbers, Medicare, IHI, NDIS, DVA, MHA order references and labelled dates of birth. A name next to a number is
 // masked as well (the shared rule). Whole capture payloads are also walked field by field, so a bare number under an
-// identifier key (`mrn: 1234567`) is masked too. Anything that still looks like an identifier afterwards is withheld.
+// identifier key (`mrn: 1234567`) is masked too, and so is a value after such a key written inside text (JSON in a
+// tool result, YAML, `mrn=1234567`). Anything that still looks like an identifier afterwards is withheld.
 // Over-masking is accepted here; these captures are coding-session memory, never clinical records.
 import {
   loadPatientSpec,
@@ -44,12 +45,55 @@ function identifierSpec() {
 const SPEC = identifierSpec();
 
 // Keys whose value is an identifier whatever it looks like (`mrn: "1234567"`, `dob: "1980-01-01"`, `umrn: 1234567`).
-const ID_KEY_RE =
-  /^(?:u?mrns?|urns?|medicare|ihi|ndis|dva|dob|d\.o\.b|date[-_ ]?of[-_ ]?birth|birth[-_ ]?date|(?:patient|client|pt|hospital)[-_ ]?(?:id|ids|no|num|number|umrn|mrn|urn|dob)|(?:u?mrn|urn|medicare|ihi|ndis|dva|mha)[-_ ]?(?:no|num|number|id|ref|card))$/i;
+// One list, used both for parsed objects and for `key: value` pairs written inside text.
+const ID_KEY =
+  'u?mrns?|urns?|medicare|ihi|ndis|dva|mha|dob|d\\.o\\.b|date[-_ ]?of[-_ ]?birth|birth[-_ ]?date|' +
+  '(?:patient|client|pt|hospital)[-_ ]?(?:id|ids|no|num|number|umrn|mrn|urn|dob)|' +
+  '(?:u?mrn|urn|ur|medicare|ihi|ndis|dva|mha)[-_ ]?(?:no|num|number|id|ref|card)|medical[-_ ]?record[-_ ]?(?:no|num|number)';
+const ID_KEY_RE = new RegExp(`^(?:${ID_KEY})$`, 'i');
+
+// The same keys inside text (review of PR 326: a tool result or file read reaches the capture as one JSON string, so
+// `{"mrn":"1234567"}` was never parsed into an object). Matches JSON (compact or pretty-printed, and JSON escaped inside
+// another JSON string: `\"mrn\":\"1234567\"`), YAML or plain `mrn: 1234567`, and `mrn=1234567`, any case.
+//   1 quote before the key (with any backslashes)  2 the key  3 quote after it  4 separator
+//   5,6 a quoted value: its backslashes and quote, the value in 7    8 an unquoted value (to the end of the line or field)
+const TEXT_KEY_RE = new RegExp(
+  `(?<![A-Za-z0-9_])(\\\\*["']?)(${ID_KEY})(?![A-Za-z0-9_])(\\\\*["']?)([ \\t]*[:=][ \\t]*(?:\\r?\\n[ \\t]*)?)` +
+    `(?:(\\\\*)(["'])([^\\n]*?)(?<!\\\\)\\5\\6|([^\\s"'\\\\,;&}\\]<>][^\\n,;&}\\]<>"\\\\]*))`,
+  'gi',
+);
+
+// Mask every value written after an identifier key in text, when the value holds a digit (as for parsed objects).
+function maskKeyedText(text) {
+  return text.replace(TEXT_KEY_RE, (all, q1, key, q2, sep, vq, vquote, quoted, bare) => {
+    const value = quoted ?? bare ?? '';
+    if (!/\d/.test(value)) return all;
+    if (quoted !== undefined) return `${q1}${key}${q2}${sep}${vq}${vquote}${MASK}${vq}${vquote}`;
+    // An unquoted value after a double-quoted key is a JSON number: quote the mask so the JSON still parses.
+    const trailing = bare.match(/\s*$/)[0];
+    const masked = q2.endsWith('"') ? `${q2}${MASK}${q2}` : MASK;
+    return `${q1}${key}${q2}${sep}${masked}${trailing}`;
+  });
+}
+
+// Text that is itself JSON (an object or array) is parsed, masked field by field and written back in the same layout.
+function maskJsonText(text, depth) {
+  const trimmed = text.trim();
+  if (!/^[[{]/.test(trimmed) || !/[\]}]$/.test(trimmed)) return text;
+  let parsed;
+  try { parsed = JSON.parse(trimmed); } catch { return text; }
+  if (!parsed || typeof parsed !== 'object') return text;
+  const indent = /^[[{]\s*\n([ \t]+)/.exec(trimmed)?.[1] || (/\n/.test(trimmed) ? 2 : undefined);
+  const lead = text.slice(0, text.indexOf(trimmed[0]));
+  const tail = text.slice(text.lastIndexOf(trimmed[trimmed.length - 1]) + 1);
+  return lead + JSON.stringify(maskValue(parsed, '', depth + 1), null, indent) + tail;
+}
 
 /** Mask one piece of capture text. Never returns text that still holds a known identifier. */
-export function maskCaptureText(text) {
+export function maskCaptureText(text, depth = 0) {
   if (typeof text !== 'string' || !text) return text;
+  if (depth > 64) return WITHHELD;
+  text = maskKeyedText(maskJsonText(text, depth));
   const named = redactObjectPatientData(text);
   let out = named.blocked ? MASK : named.changed ? named.value : text;
   out = redactPatientData(out, { tier: 'store_send', spec: SPEC, replacement: MASK }).text;
@@ -61,7 +105,7 @@ function maskValue(value, key = '', depth = 0) {
   if (ID_KEY_RE.test(key) && (typeof value === 'number' || typeof value === 'bigint' || (typeof value === 'string' && /\d/.test(value)))) {
     return MASK;
   }
-  if (typeof value === 'string') return maskCaptureText(value);
+  if (typeof value === 'string') return maskCaptureText(value, depth);
   if (Array.isArray(value)) return value.map((item) => maskValue(item, key, depth + 1));
   if (value && typeof value === 'object') {
     const out = {};

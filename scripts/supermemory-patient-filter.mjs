@@ -8,7 +8,8 @@
 //                        text on the older path) has every known patient identifier masked, name or no name.
 //   hooks/lib/api.js     the write functions get the whole payload: `addSession` (v5 transcript records, checked
 //                        together so a name and a number in different fields or records are never missed) and
-//                        `addMemory`. Any other exported write function the plugin adds later is refused.
+//                        `addMemory`. Any other exported write function the plugin adds later is refused, and
+//                        --check reports a copy whose api.js no longer exports both as functions.
 // If the filter cannot load, the capture text is withheld (fail closed).
 //
 // A plugin update replaces these files. `--ensure` re-applies a missing or outdated patch and logs what it did; it
@@ -199,7 +200,12 @@ function probe(redactFile) {
     if (r.redactSecrets.aiRulesPatientFilter !== ${VERSION}) process.exit(4);
     if (typeof out !== 'string' || out.includes('${PROBE_ID}')) process.exit(5);
     if (out.includes(${JSON.stringify(UNAVAILABLE)})) process.exit(6);
-    for (const k of ['addSession', 'addMemory']) if (typeof a[k] === 'function' && a[k].aiRulesPatientFilter !== ${VERSION}) process.exit(7);
+    // Both known writes must be top-level exports and wrapped; if a plugin moves them (a class or factory), the
+    // patch would no longer sit in front of them, so the copy is reported rather than passed.
+    for (const k of ['addSession', 'addMemory']) {
+      if (typeof a[k] !== 'function') process.exit(8);
+      if (a[k].aiRulesPatientFilter !== ${VERSION}) process.exit(7);
+    }
     process.exit(0);`;
   return spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', timeout: 20000, cwd: path.dirname(redactFile) }).status;
 }
@@ -219,6 +225,7 @@ export function checkTarget(redactFile, filterPath = DEFAULT_FILTER) {
   if (patchedFilterPath(redactFile) !== filterPath || patchedFilterPath(api) !== filterPath) return 'STALE FILTER PATH';
   const status = probe(redactFile);
   if (status === 0) return 'patched';
+  if (status === 8) return 'API WRITES NOT FOUND';
   return status === 6 ? 'FILTER FAILS' : 'PROBE FAILED';
 }
 
