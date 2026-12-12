@@ -52,8 +52,14 @@ export function waHealthLedgerSweepAllowed(text) {
     if (!TAG_RE.test(s)) return { allowed: false, reason: 'no_ledger_sweep_scope_tag' };
     if (MAIL_SIGNAL_RE.test(s)) return { allowed: false, reason: 'wa_health_mail_signal' };
     if (PATIENT_RECORD_RE.test(s)) return { allowed: false, reason: 'patient_record_signal' };
-    const hit = context().firstBlocking(s, EXCLUSION_ONLY);
-    if (hit) return { allowed: false, reason: hit };
+    // Check each clause on its own, so an exclusion cue in one clause cannot cover a patient word in
+    // the next ("Never copy patient content - WA Health patient Jane"). Splits on sentence ends,
+    // dashes, commas, semicolons, colons and new lines; stricter is fine for a status-only sweep.
+    for (const clause of s.split(/[.!?;:,\n\r]+|\s[-\u2013\u2014]+\s|[\u2013\u2014]/)) {
+      if (!clause.trim()) continue;
+      const hit = context().firstBlocking(clause, EXCLUSION_ONLY);
+      if (hit) return { allowed: false, reason: hit };
+    }
     return { allowed: true, reason: 'notion_ledger_status_sweep' };
   } catch {
     return { allowed: false, reason: 'scope_check_error' };

@@ -42,6 +42,9 @@ test('patient words are allowed only inside an exclusion rule', () => {
   no(`${TAG} Add the clinical summary to Evidence.`, 'clinical_word');
   ok(`${TAG} WA Health rows included. Never copy patient details.`);
   ok(`${TAG} WA Health rows included. Do not copy any UMRN or Medicare number.`);
+  no(`${TAG} Never copy patient content - WA Health patient Jane follow-up`, 'patient_word');
+  no(`${TAG} Never copy patient content, then update the patient rows`, 'patient_word');
+  no(`${TAG} Do not copy clinical text; add the clinical summary`, 'clinical_word');
 });
 
 test('bad input is strict', () => {
