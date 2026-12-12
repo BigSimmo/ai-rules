@@ -44,7 +44,24 @@ def check_sensitive(text: str):
     for name, rx in SENSITIVE_PATTERNS:
         if rx.search(text or ""):
             return name
-    return None
+    return _patient_identifier_hit(text)
+
+
+def _patient_identifier_hit(text):
+    # Josh, 13 Dec 2026 (batch A, Codex review): with the bare WA Health/Medicare labels gone, patient
+    # identifiers (UMRN/MRN near a likely patient name) are caught by the shared patient filter here.
+    # If the filter cannot be loaded, fail safe to the old WA Health/Medicare label words.
+    try:
+        _root = str(pathlib.Path(__file__).resolve().parent.parent)
+        if _root not in sys.path:
+            sys.path.insert(0, _root)
+        import patient_filter as _pf
+        res = _pf.check_patient_data(text or "", tier="paperclip_write")
+        return "patient_identifier" if res.get("blocked") else None
+    except Exception:
+        if re.search(r"\bwa\s+health\b|\bmedicare\b", text or "", re.I):
+            return "patient_filter_unavailable"
+        return None
 
 
 def sanitize_value(val):

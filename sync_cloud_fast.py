@@ -191,6 +191,23 @@ def _label_context_module() -> Any:
     return None
 
 
+def _patient_identifier_hit(text):
+    # Josh, 13 Dec 2026 (batch A, Codex review): with the bare WA Health/Medicare labels gone, patient
+    # identifiers (UMRN/MRN near a likely patient name) are caught by the shared patient filter here.
+    # If the filter cannot be loaded, fail safe to the old WA Health/Medicare label words.
+    try:
+        _root = str(pathlib.Path(__file__).resolve().parent)
+        if _root not in sys.path:
+            sys.path.insert(0, _root)
+        import patient_filter as _pf
+        res = _pf.check_patient_data(text or "", tier="paperclip_write")
+        return "patient_identifier" if res.get("blocked") else None
+    except Exception:
+        if re.search(r"\bwa\s+health\b|\bmedicare\b", text or "", re.I):
+            return "patient_filter_unavailable"
+        return None
+
+
 def check_sensitive(text: str, api_py_path: pathlib.Path = DISPATCH_API_PY) -> str | None:
     """Return the name of the first SENSITIVE_PATTERNS entry that blocks text, else None.
 
@@ -201,11 +218,11 @@ def check_sensitive(text: str, api_py_path: pathlib.Path = DISPATCH_API_PY) -> s
     patterns = load_sensitive_patterns(api_py_path)
     mod = _label_context_module()
     if mod is not None:
-        return mod.first_blocking(text or "", patterns)
+        return mod.first_blocking(text or "", patterns) or _patient_identifier_hit(text)
     for name, rx in patterns:
         if rx.search(text or ""):
             return name
-    return None
+    return _patient_identifier_hit(text)
 
 
 def parse_last_json(text: str) -> dict[str, Any] | None:
