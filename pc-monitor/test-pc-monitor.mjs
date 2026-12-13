@@ -1,5 +1,6 @@
 // Tests for pc-monitor (docs/pc-monitor-connector-spec.md). Made-up data only; no real Windows calls.
 // Run: node --test pc-monitor/test-pc-monitor.mjs
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -566,7 +567,7 @@ test('phone code: setup at a terminal saves the key only after Josh types a matc
 });
 
 test('install.ps1 copies every pc-monitor module the server loads', () => {
-  const here = path.dirname(new URL(import.meta.url).pathname);
+  const here = path.dirname(fileURLToPath(import.meta.url));
   const install = readFileSync(path.join(here, 'install.ps1'), 'utf8');
   const copied = new Set([...install.matchAll(/'([a-z-]+\.(?:mjs|json))'/g)].map(m => m[1]));
   for (const f of ['server.mjs', 'core.mjs', 'approvals.mjs', 'phone-code.mjs', 'system.mjs', 'approve.mjs']) {
@@ -595,7 +596,7 @@ test('phone code: editing the used-code file or swapping the key file does not r
 
 test("pc-monitor's port is not Dot's PC door port", async () => {
   const { DEFAULT_PORT } = await import('./server.mjs');
-  const here = path.dirname(new URL(import.meta.url).pathname);
+  const here = path.dirname(fileURLToPath(import.meta.url));
   const door = readFileSync(path.join(here, '..', 'dot-pc-door', 'server.py'), 'utf8');
   const doorPort = Number(/^DEFAULT_PORT\s*=\s*(\d+)/m.exec(door)[1]);
   assert.notEqual(DEFAULT_PORT, doorPort);
