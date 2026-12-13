@@ -525,17 +525,19 @@ function evaluateText(text, tier, spec) {
         const nameSpans = findSpans(c.patientNameRe, text);
         // Owner's rule (10 Dec 2026): a UMRN/MRN next to a likely patient name is masked, labelled or not. The
         // labelled-name pattern misses a plain "Jane Citizen A1234567" mail subject, so the Paperclip tier's broad
-        // name detection is used too (same 200-char window). A bare UMRN with no likely name nearby still shows.
-        const prox = [
-          ...findProximitySpans(umrnSpans, nameSpans, c.proximityChars),
-          // Upper-case start only: real UMRNs and labels are in capitals; lower-case hex such as a short git commit id
-          // ("e1234567") is not a UMRN and must not meet the broad name patterns.
-          ...findProximitySpans(
-            [...findSpans(c.umrnRe, text).filter(([st]) => /[A-Z]/.test(text[st])), ...(c.labelledUmrnRe ? findSpans(c.labelledUmrnRe, text) : [])],
-            readWideNameSpans(text),
-            PAPERCLIP_PROXIMITY_CHARS,
-          ),
-        ];
+        // name detection is used too (same 200-char window), over its normalised views. A bare letter+7-digit id
+        // counts only with an upper-case start (lower-case hex such as a short git commit id is not a UMRN); a
+        // labelled UMRN/MRN/URN counts in any case. A bare UMRN with no likely name nearby still shows.
+        const prox = [...findProximitySpans(umrnSpans, nameSpans, c.proximityChars)];
+        for (const view of paperclipViews(text)) {
+          const vt = view.text;
+          const viewUmrns = [
+            ...findSpans(c.umrnRe, vt).filter(([st]) => /[A-Z]/.test(vt[st])),
+            ...(c.labelledUmrnRe ? findSpans(c.labelledUmrnRe, vt) : []),
+          ];
+          if (!viewUmrns.length) continue;
+          prox.push(...mapViewSpans(findProximitySpans(viewUmrns, readWideNameSpans(vt), PAPERCLIP_PROXIMITY_CHARS), view.map, text.length));
+        }
         if (prox.length) {
           reasons.push('read_umrn_and_name');
           spans.push(...prox);

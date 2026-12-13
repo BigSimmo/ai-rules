@@ -623,13 +623,16 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
                 # The labelled-name pattern above misses a plain "Jane Citizen A1234567" mail subject, so the broad
                 # name detection of the Paperclip write tier is used too (same 200-char window). A bare UMRN with
                 # no likely name nearby still shows.
-                # Upper-case start only: real UMRNs and labels are in capitals; lower-case hex such as a short git
-                # commit id ("e1234567") is not a UMRN and must not meet the broad name patterns.
-                prox += _find_proximity_spans(
-                    [sp for sp in _find_spans(c['umrn_re'], text) if text[sp[0]].isupper()] + _find_spans(c['labelled_umrn_re'], text),
-                    _read_wide_name_spans(text),
-                    _PAPERCLIP_PROXIMITY_CHARS,
-                )
+                # A bare letter+7-digit id counts only with an upper-case start (lower-case hex such as a short git
+                # commit id is not a UMRN); a labelled UMRN/MRN/URN counts in any case. The Paperclip tier's
+                # normalised views (underscores, letter-hyphen joins, zero-width characters) are checked too.
+                for view_text, index_map in _paperclip_views(text):
+                    view_umrns = [sp for sp in _find_spans(c['umrn_re'], view_text) if view_text[sp[0]].isupper()]
+                    view_umrns += _find_spans(c['labelled_umrn_re'], view_text)
+                    if not view_umrns:
+                        continue
+                    view_prox = _find_proximity_spans(view_umrns, _read_wide_name_spans(view_text), _PAPERCLIP_PROXIMITY_CHARS)
+                    prox += _map_view_spans(view_prox, index_map, len(text))
                 if prox:
                     reasons.append('read_umrn_and_name')
                     spans.extend(prox)

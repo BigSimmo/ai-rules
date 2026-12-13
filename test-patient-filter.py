@@ -273,10 +273,10 @@ def main() -> int:
         res = pf.check_object_patient_data(case['object'], tier='paperclip_write')
         check(f"paperclip_write_object_{case['id']}", res['blocked'] is case['blocked'], str(res))
         pw_py[case['id']] = {'blocked': res['blocked'], 'reasons': res['reasons']}
-    # The new tier is additive: the read and store_send tiers do not see it, and the read tier still allows these layouts.
+    # The Paperclip tier is additive over store_send; the read tier now shares its broad name detection (below).
     # Owner rule (10 Dec 2026): a UMRN next to a likely name is masked in the read tier too, labelled or not.
     for i, t in enumerate(['UMRN 1234567 Jane Citizen', 'Jane Citizen A1234567 referral for involuntary bed.',
-                           'Voluntary referral Jane Citizen-Smith E1234567', 'Re: jane citizen A1234567', 'Jane Citizen mrn 1234567', 'Jane Citizen umrn: 1234567']):
+                           'Voluntary referral Jane Citizen-Smith E1234567', 'Re: jane citizen A1234567', 'Jane Citizen mrn 1234567', 'Jane Citizen umrn: 1234567', 'Jane_Citizen A1234567', 'Jane\u200bCitizen A1234567']):
         check(f'read_tier_unlabelled_name_masked_{i}', pf.check_patient_data(t, tier='read')['blocked'] is True, t)
     for i, t in enumerate(['Voluntary Referral - C1234567', 'RE: Voluntary referral, UMRN E1234567',
                            'Weekend Shift A1234567', 'UMRN 1234567', 'Claude Code pushed e1234567 to main']):
