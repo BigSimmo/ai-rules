@@ -434,6 +434,119 @@ class SyncTests(unittest.TestCase):
         with self.assertRaises(lcs.FailClosed):
             self.run_sync()
 
+    def make_real_layout(self, docs, chunks=None, router=None):
+        """The PC's real layout: no labels in sqlite; labels in the chunk parquet and/or the router."""
+        import sqlite3
+        root = self.base / "clin"
+        root.mkdir(exist_ok=True)
+        db = root / "guidelines_catalog.sqlite"
+        db.unlink(missing_ok=True)
+        con = sqlite3.connect(db)
+        con.execute("CREATE TABLE documents (doc_id TEXT, title TEXT, organisation TEXT)")
+        con.execute("CREATE TABLE parent_sections (parent_id TEXT, doc_id TEXT, section_path TEXT, parent_section_text TEXT)")
+        for did, title, sections in docs:
+            con.execute("INSERT INTO documents VALUES (?,?,?)", (did, title, "WA"))
+            for i, t in enumerate(sections):
+                con.execute("INSERT INTO parent_sections VALUES (?,?,?,?)", (f"{did}_{i:03d}", did, "s", t))
+        con.commit(); con.close()
+        if chunks is not None:
+            import pyarrow as pa, pyarrow.parquet as pq
+            pq.write_table(pa.table(chunks), root / "guidelines_chunks.parquet")
+        if router is not None:
+            (root / "guidelines_router.json").write_text(json.dumps({"documents": router}), encoding="utf-8")
+        self.config = {"sources": [{"source": "clinical_library", "kind": "rag_store", "root": str(root),
+                                    "allowed_buckets": ["BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"]}]}
+
+    def test_rag_store_labels_from_chunks_and_router(self):
+        try:
+            import pyarrow  # noqa: F401
+        except ImportError:
+            self.skipTest("pyarrow not installed")
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        docs = [("d1", "Good", [CLEAN]), ("d2", "One bad chunk", [CLEAN]), ("d3", "Router phi 1", [CLEAN]),
+                ("d4", "No labels", [CLEAN])]
+        chunks = {"doc_id": ["d1", "d1", "d2", "d2", "d3"],
+                  "privacy_bucket": [B1, B1, B1, "BUCKET_3_PATIENT", B1]}
+        router = [{"doc_id": d, "privacy_bucket": B1, "phi_flags": 1 if d == "d3" else 0} for d in ("d1", "d2", "d3")]
+        self.make_real_layout(docs, chunks=chunks, router=router)
+        state, r = self.run_sync(apply=True)
+        self.assertEqual(r.included, {"clinical_library": 1})
+        self.assertEqual([v["origin"] for v in state["items"].values()], ["d1"])
+        self.assertEqual(r.label_sources, ["router", "chunks"])
+        self.assertEqual(r.skipped.get("catalogue_phi_flags_not_zero_or_missing"), 1)
+        self.assertEqual(sum(v for k, v in r.skipped.items() if k.startswith("catalogue_bucket_not_allowed")), 2)
+
+    def test_rag_store_without_any_phi_flags_fails_closed(self):
+        try:
+            import pyarrow  # noqa: F401
+        except ImportError:
+            self.skipTest("pyarrow not installed")
+        self.make_real_layout([("d1", "x", [CLEAN])],
+                              chunks={"doc_id": ["d1"], "privacy_bucket": ["BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"]})
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync()
+
+    def test_rag_store_chunk_phi_column_used(self):
+        try:
+            import pyarrow  # noqa: F401
+        except ImportError:
+            self.skipTest("pyarrow not installed")
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_real_layout([("d1", "a", [CLEAN]), ("d2", "b", [CLEAN + "2"])],
+                              chunks={"doc_id": ["d1", "d2", "d2"], "privacy_bucket": [B1, B1, B1],
+                                      "phi_flags": [0, 0, 3]})
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {"clinical_library": 1})
+
+    def test_rag_store_phi_from_scan_manifest(self):
+        try:
+            import pyarrow  # noqa: F401
+        except ImportError:
+            self.skipTest("pyarrow not installed")
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        docs = [(f"d{i}", f"Doc {i}", [CLEAN + str(i)]) for i in range(1, 7)]
+        self.make_real_layout(docs, chunks={"doc_id": [d for d, _, _ in docs], "privacy_bucket": [B1] * 6})
+        rec = lambda d, **k: {"doc_id": d, "privacy_bucket": B1, "phi_flags": 0, "has_phi_hits": False, "bad": False, **k}
+        scan = {"d1": rec("d1"), "d2": rec("d2", phi_flags=2), "d3": rec("d3", has_phi_hits=True),
+                "d4": rec("d4", bad=True), "d5": rec("d5", phi_flags=False),
+                "x9": rec("d6")}  # d6 only appears under a wrong key: refused
+        (self.base / "clin" / "http_manifest_cache.json").write_text(
+            json.dumps({"schema": 1, "documents": {}, "scan_index": scan}), encoding="utf-8")
+        (self.base / "clin" / "diffs").mkdir()
+        (self.base / "clin" / "diffs" / "manifest_prev.json").write_text(json.dumps({"documents": {
+            "d1": {"doc_id": "d1", "phi_flags": 0, "cloud_eligible": True}}}), encoding="utf-8")
+        state, r = self.run_sync(apply=True)
+        self.assertEqual([v["origin"] for v in state["items"].values()], ["d1"])
+        self.assertEqual(r.skipped.get("catalogue_phi_flags_not_zero_or_missing"), 4)
+        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:none"), 1)  # d6, wrong-key record
+        self.assertEqual(r.label_sources, ["http_manifest_cache.json", "diffs/manifest_prev.json", "chunks"])
+        # cloud_eligible false in the second file refuses d1 too.
+        (self.base / "clin" / "diffs" / "manifest_prev.json").write_text(json.dumps({"documents": {
+            "d1": {"doc_id": "d1", "phi_flags": 0, "cloud_eligible": False}}}), encoding="utf-8")
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {})
+
+    def test_phi_zero_is_strict(self):
+        self.assertTrue(lcs._phi_zero(0) and lcs._phi_zero("0") and lcs._phi_zero(0.0))
+        for v in (None, "", 0.4, 1, "x", float("inf"), float("nan"), [0], False):
+            self.assertFalse(lcs._phi_zero(v), v)
+
+    def test_rag_store_chunks_without_pyarrow_fail_closed(self):
+        self.make_real_layout([("d1", "x", [CLEAN])])
+        (self.base / "clin" / "guidelines_chunks.parquet").write_bytes(b"PAR1")
+        import builtins
+        real_import = builtins.__import__
+        def fake(name, *a, **k):
+            if name.startswith("pyarrow"):
+                raise ImportError(name)
+            return real_import(name, *a, **k)
+        builtins.__import__ = fake
+        try:
+            with self.assertRaises(lcs.FailClosed):
+                self.run_sync()
+        finally:
+            builtins.__import__ = real_import
+
     def test_big_document_split_into_parts(self):
         parts = lcs.split_for_upload(("word " * 50 + "\n\n") * 200, limit=10_000)
         self.assertGreater(len(parts), 1)
