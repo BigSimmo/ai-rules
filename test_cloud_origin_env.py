@@ -1,0 +1,39 @@
+"""Tests for cloud_origin_env.py (made-up data only). Run: python -m unittest test_cloud_origin_env -v"""
+import os
+import unittest
+from unittest import mock
+
+import cloud_origin_env as c
+
+CLEAN = {"PATH": os.environ.get("PATH", "")}
+
+
+class CloudOriginEnv(unittest.TestCase):
+    def test_cloud_paperclip_task_is_marked(self):
+        env = c.start_env({"createdBy": "hermes-cloud", "title": "made-up"}, board="paperclip", via="paperclip", base_env=CLEAN)
+        self.assertEqual((env["PC_TASK_ORIGIN"], env["PC_TASK_VIA"]), ("hermes-cloud", "paperclip"))
+
+    def test_joshs_own_task_is_left_alone(self):
+        self.assertNotIn("PC_TASK_ORIGIN", c.start_env({"createdBy": "Josh"}, board="paperclip", via="paperclip", base_env=CLEAN))
+
+    def test_crosswalk_post_without_creator_fails_closed(self):
+        self.assertEqual(c.start_env({"text": "made-up"}, board="crosswalk", via="crosswalk", base_env=CLEAN)["PC_TASK_VIA"], "crosswalk")
+
+    def test_openclaw_target_refused_for_cloud_work(self):
+        self.assertIsNone(c.start_env({"from": "hermes-cloud"}, board="handoff", via="handoff", target="openclaw", base_env=CLEAN))
+        self.assertIsNone(c.start_env({}, board=None, via="handoff", target="openclaw", base_env={**CLEAN, "PC_TASK_ORIGIN": "hermes-cloud"}))
+
+    def test_inherited_marker_kept_and_approved_id_dropped(self):
+        base = {**CLEAN, "PC_TASK_ORIGIN": "hermes-cloud", "PC_TASK_APPROVED_ID": "made-up-1"}
+        env = c.start_env({"createdBy": "hermes-cloud"}, board="paperclip", via="paperclip", base_env=base)
+        self.assertEqual(env["PC_TASK_ORIGIN"], "hermes-cloud")
+        self.assertNotIn("PC_TASK_APPROVED_ID", env)
+
+    def test_node_failure_fails_closed(self):
+        with mock.patch.object(c, "INTAKE", c.HERE / "made-up-missing.mjs"):
+            env = c.start_env({"createdBy": "Josh"}, board="paperclip", via="paperclip", base_env=CLEAN)
+        self.assertEqual(env["PC_TASK_ORIGIN"], "hermes-cloud")
+
+
+if __name__ == "__main__":
+    unittest.main()

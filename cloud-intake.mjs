@@ -93,6 +93,33 @@ export function originEnv(task, { board = null, via = 'agent' } = {}) {
   return o.cloud ? { PC_TASK_ORIGIN: 'hermes-cloud', PC_TASK_VIA: via } : {};
 }
 
+// Agents that cannot show the card: Cloud-origin work is never started on them (route openclaw-node).
+const NO_CARD_TARGET_RE = /^(?:openclaw(?:[-_ ].*)?|openclaw-node|claw)$/i;
+
+/**
+ * What a pick-up step (Paperclip adapter, Crosswalk pick-up, hand-off receiver, Hermes Cloud to Hermes Local route)
+ * should do before it starts a PC agent on a task. Returns { start: false, reason } when the work is Hermes Cloud's
+ * and the target cannot show Josh's card (OpenClaw), else { start: true, env } with the child's full environment:
+ * the parent's, plus PC_TASK_ORIGIN and PC_TASK_VIA for Cloud work. A marker the parent already carries is kept
+ * (an empty task cannot clear it); a Cloud task never inherits the parent's approved-run id, because Josh approved
+ * that one command, not the new task.
+ */
+export function startForTask(task, { board = null, via = 'agent', target = '', baseEnv = process.env } = {}) {
+  const add = originEnv(task, { board, via });
+  const env = { ...baseEnv };
+  const parentCloud = cloudOriginFromEnv(env).cloud;
+  if (add.PC_TASK_ORIGIN) {
+    delete env.PC_TASK_APPROVED_ID;
+    Object.assign(env, parentCloud ? { PC_TASK_VIA: env.PC_TASK_VIA || via } : add);
+    if (!String(env.PC_TASK_ORIGIN ?? '').trim()) env.PC_TASK_ORIGIN = 'hermes-cloud';
+  }
+  const cloud = Boolean(add.PC_TASK_ORIGIN) || parentCloud;
+  if (cloud && NO_CARD_TARGET_RE.test(String(target ?? '').trim())) {
+    return { start: false, cloud, reason: "This work came from Hermes Cloud and OpenClaw's Windows node cannot show Josh's approval card, so it is not started there." };
+  }
+  return { start: true, cloud, env };
+}
+
 /** Hermes payloads carry extra.session_origin; any field naming Hermes Cloud marks the session. */
 export function originForPayload(payload, env = process.env) {
   const fromEnv = cloudOriginFromEnv(env);
@@ -277,4 +304,27 @@ export function isLowRisk(command, { worktreeRoot = 'D:\\Worktrees' } = {}) {
     }
     return false;
   });
+}
+
+// CLI for launchers written in Python or PowerShell:
+//   node cloud-intake.mjs --origin-env --board <paperclip|crosswalk|handoff|none> --via <route> [--target <agent>] < task.json
+// Prints {"start":true,"env":{PC_TASK_ORIGIN,PC_TASK_VIA}} (env holds only the vars to add; {} for Josh's own work) or
+// {"start":false,"reason":...}. Input it cannot read counts as Hermes Cloud's work (fails closed).
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) && process.argv.includes('--origin-env')) {
+  const arg = k => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };
+  const boardArg = arg('--board');
+  const board = boardArg && boardArg !== 'none' ? boardArg : null;
+  const via = arg('--via') ?? 'agent';
+  const target = arg('--target') ?? '';
+  let out;
+  try {
+    const { readFileSync } = await import('node:fs');
+    let task;
+    try { const raw = readFileSync(0, 'utf8'); task = raw.trim() ? JSON.parse(raw) : {}; } catch { task = null; }
+    const r = startForTask(task ?? undefined, { board: board ?? (task == null ? 'unreadable' : null), via, target, baseEnv: {} });
+    out = r.start ? { start: true, cloud: r.cloud, env: Object.fromEntries(['PC_TASK_ORIGIN', 'PC_TASK_VIA'].filter(k => r.env[k]).map(k => [k, r.env[k]])) } : r;
+  } catch (e) {
+    out = { start: false, cloud: true, reason: `origin check failed: ${String(e?.message ?? e).slice(0, 120)}` };
+  }
+  process.stdout.write(JSON.stringify(out) + '\n');
 }

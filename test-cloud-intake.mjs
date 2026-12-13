@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import {
   GATE_CAPABLE_AGENTS, ROUTES, SUBMIT_ROUTES, cloudOriginFromEnv, intakeDecision, isGateSubmit, originEnv, originForPayload,
-  originForTask, submitLine, isLowRisk,
+  originForTask, submitLine, isLowRisk, startForTask,
 } from './cloud-intake.mjs';
 import { guardDecision } from './cloud-origin-shell-guard.mjs';
 
@@ -52,6 +52,35 @@ test('originEnv: pick-up steps mark Cloud work and leave Josh’s own work alone
   assert.deepEqual(originEnv({ createdBy: 'Josh' }, { board: 'paperclip', via: 'paperclip' }), {});
   assert.throws(() => originEnv({}, { via: 'telegram' }));
   assert.equal(cloudOriginFromEnv({ ...clean(), ...originEnv({}, { board: 'crosswalk', via: 'crosswalk' }) }).via, 'crosswalk');
+});
+
+test('startForTask: launchers mark Cloud work, keep an inherited marker, drop an approved-run id, refuse OpenClaw', () => {
+  const r = startForTask({ createdBy: 'hermes-cloud', title: 'made-up' }, { board: 'paperclip', via: 'paperclip', baseEnv: clean() });
+  assert.equal(r.start, true);
+  assert.equal(r.env.PC_TASK_ORIGIN, 'hermes-cloud');
+  assert.equal(r.env.PC_TASK_VIA, 'paperclip');
+  const own = startForTask({ createdBy: 'Josh' }, { board: 'paperclip', via: 'paperclip', baseEnv: clean() });
+  assert.equal(own.cloud, false);
+  assert.equal(own.env.PC_TASK_ORIGIN, undefined);
+  // A launcher already running as Cloud work keeps the marker even for a task that looks like Josh's.
+  const inherited = startForTask({ createdBy: 'Josh' }, { board: 'paperclip', via: 'paperclip', baseEnv: cloudEnv({ PC_TASK_VIA: 'handoff' }) });
+  assert.equal(inherited.env.PC_TASK_ORIGIN, 'hermes-cloud');
+  assert.equal(inherited.cloud, true);
+  const approved = startForTask({}, { board: 'crosswalk', via: 'crosswalk', baseEnv: cloudEnv({ PC_TASK_APPROVED_ID: 'made-up-1234' }) });
+  assert.equal(approved.env.PC_TASK_APPROVED_ID, undefined, 'a new task never inherits an approved run');
+  for (const target of ['openclaw', 'OpenClaw', 'openclaw-node']) {
+    assert.equal(startForTask({ from: 'Hermes Cloud' }, { board: 'handoff', via: 'handoff', target, baseEnv: clean() }).start, false, target);
+  }
+  assert.equal(startForTask({ createdBy: 'Josh' }, { board: 'paperclip', via: 'paperclip', target: 'openclaw', baseEnv: clean() }).start, true, 'Josh’s own work may still go to OpenClaw');
+});
+
+test('origin-env CLI for Python and PowerShell launchers fails closed', () => {
+  const cli = (input, args) => JSON.parse(spawnSync(process.execPath, [new URL('./cloud-intake.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), '--origin-env', ...args], { input, env: clean(), encoding: 'utf8' }).stdout);
+  assert.deepEqual(cli('{"createdBy":"hermes-cloud"}', ['--board', 'paperclip', '--via', 'paperclip']).env, { PC_TASK_ORIGIN: 'hermes-cloud', PC_TASK_VIA: 'paperclip' });
+  assert.deepEqual(cli('{"createdBy":"Josh"}', ['--board', 'paperclip', '--via', 'paperclip']).env, {});
+  assert.equal(cli('not json', ['--board', 'none', '--via', 'hermes-local']).env.PC_TASK_ORIGIN, 'hermes-cloud', 'unreadable task counts as Cloud work');
+  assert.equal(cli('{}', ['--via', 'telegram']).start, false, 'unknown route refuses');
+  assert.equal(cli('{"from":"hermes-cloud"}', ['--board', 'handoff', '--via', 'handoff', '--target', 'openclaw']).start, false);
 });
 
 test('intake decisions: data is fine, commands go to the card, approvals are never relayed', () => {
