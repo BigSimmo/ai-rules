@@ -418,6 +418,17 @@ class SyncTests(unittest.TestCase):
         state, r = self.run_sync(state=state, apply=True, client=client, allow_mass_delete=True)
         self.assertEqual(r.deleted, 1)
 
+    def test_rag_store_rebucketed_documents_removed_despite_guard(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_catalogue([(f"d{i}", f"Doc {i}", B1, 0, [CLEAN + str(i)]) for i in range(5)])
+        state, _ = self.run_sync(apply=True)
+        self.assertEqual(len(state["items"]), 5)
+        self.make_catalogue([(f"d{i}", f"Doc {i}", "BUCKET_3_PATIENT" if i else B1, 0, [CLEAN + str(i)]) for i in range(5)])
+        client = FakeClient()
+        state, r = self.run_sync(state=state, apply=True, client=client)
+        self.assertEqual(len(client.deletes), 4)
+        self.assertEqual(len(state["items"]), 1)
+
     def test_rag_store_unknown_layout_fails_closed(self):
         self.make_catalogue([("d1", "x", "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", 0, [CLEAN])], layout_ok=False)
         with self.assertRaises(lcs.FailClosed):

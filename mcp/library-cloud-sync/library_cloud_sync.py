@@ -137,6 +137,7 @@ class Report:
     tokens_to_upload: int = 0
     missing_roots: list[str] = field(default_factory=list)
     refused_keys: set[str] = field(default_factory=set)        # previously uploaded, now refused by screening
+    refused_origins: set[str] = field(default_factory=set)     # catalogue ids now refused by bucket or phi_flags
 
     def skip(self, reason: str, path: Path) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -246,6 +247,7 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report):
             title, bucket, phi = meta[did]
             if not bucket or bucket.upper().startswith("BUCKET_3") or not any(fnmatch.fnmatch(bucket, a) for a in allowed):
                 report.skip(f"catalogue_bucket_not_allowed:{bucket[:40] or 'none'}", Path(did))
+                report.refused_origins.add(did)
                 return False
             if need_phi:
                 try:
@@ -254,6 +256,7 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report):
                     ok = False
                 if not ok:
                     report.skip("catalogue_phi_flags_not_zero_or_missing", Path(did))
+                    report.refused_origins.add(did)
                     return False
             return True
 
@@ -536,6 +539,11 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                 report.seen += 1
                 collect_text(name, rid, did, title, text, Path(did))
             readable_sources.add(rid)  # the catalogue was read; documents no longer in it are removed
+            # Re-bucketed or flagged documents come out first, never held back by the delete guard.
+            for k, v in items.items():
+                o = str(v.get("origin", ""))
+                if v.get("root_id") == rid and (o in report.refused_origins or o.split("#p")[0] in report.refused_origins):
+                    report.refused_keys.add(k)
             continue
         if kind == "folder":
             if _segment_excluded(configured) or _segment_excluded(root):
