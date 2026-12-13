@@ -56,12 +56,15 @@ test('Paperclip PC worker: agent-made tasks start marked, Josh’s own run unmar
   const bridgedOwn = await runLease(madeUpIssue({ createdByUserId: 'made-up-josh-user', description: 'pc-task-origin: Josh' }));
   assert.equal(bridgedOwn.env.PC_TASK_ORIGIN, undefined);
 
+  // Josh, 13 Dec 2026 03:49Z card "Yes, all four": agent-made work starts on OpenClaw, marked; the adapter
+  // (run-openclaw.mjs) refuses only a vital-set request.
   const claw = await runLease(madeUpIssue({ createdByAgentId: 'made-up' }), { agentSlug: 'openclaw-local' });
   // Josh, 13 Dec 2026 03:49Z "Yes, all four": Cloud work now starts on OpenClaw seats, marked; run-openclaw.mjs refuses
   // only vital-set requests. (The worker's runner here is a stand-in, so nothing reaches OpenClaw.)
   // Never pass an env object as an assertion's actual value: a failure would print every variable, keys included.
   assert.ok(claw.env, 'started');
   assert.equal(claw.env.PC_TASK_ORIGIN, 'hermes-cloud', 'started marked');
+  assert.equal(claw.result.status, 'completed');
   const ownClaw = await runLease(madeUpIssue({ createdByUserId: 'made-up-josh-user' }), { agentSlug: 'openclaw-local' });
   assert.equal(ownClaw.result.status, 'completed');
 
@@ -136,7 +139,7 @@ out={'own':m._clean_child_env({}).get('PC_TASK_ORIGIN'),'route':m._clean_child_e
 os.environ['PC_TASK_ORIGIN']='hermes-cloud';os.environ['PC_TASK_APPROVED_ID']='made-up'
 e=m._hermes_child_env(1,{});out['env']=[e.get('PC_TASK_ORIGIN'),e.get('PC_TASK_VIA'),e.get('PC_TASK_APPROVED_ID')]
 os.environ['PC_TASK_ORIGIN']='josh';e=m._clean_child_env({'HERMES_ROUTE_VISITED':'cloud-hermes'});out['nojoshclear']=e.get('PC_TASK_ORIGIN')
-os.environ['PC_TASK_ORIGIN']='hermes-cloud';out['claw']=m.openclaw_run(sys.argv[2])
+os.environ['PC_TASK_ORIGIN']='hermes-cloud';out['claw']=m.openclaw_run(sys.argv[2]);out['vital']=[m._vital_actions('Summarise the made-up README'),m._vital_actions('Pay the made-up invoice')]
 os.environ['PC_TASK_ORIGIN']='josh';os.environ['HERMES_TASK_ORIGIN']='hermes-cloud';out['masked']=m._cloud_origin({})
 os.environ.pop('HERMES_TASK_ORIGIN');out['routeMarker']=m._cloud_origin({'PC_TASK_ORIGIN':'hermes-cloud'})
 print(json.dumps(out))`;
@@ -147,7 +150,9 @@ print(json.dumps(out))`;
   assert.deepEqual(out.env, ['hermes-cloud', 'hermes-local', null]);
   assert.equal(out.nojoshclear, 'hermes-cloud', 'a route through Hermes Cloud outweighs a josh marker');
   // Only a vital-set prompt here: a plain one would now really be sent to OpenClaw.
-  assert.match(out.claw, /vital-set/);
+  assert.match(out.claw, /vital-set action \(delete\)/);
+  assert.match(out.claw, /not sent to OpenClaw/);
+  assert.deepEqual(out.vital, [[], ['money']]);
   assert.equal(out.masked, true, 'an owner marker cannot hide a Cloud one');
   assert.equal(out.routeMarker, true, 'a marker carried in the route counts');
 });
@@ -166,7 +171,11 @@ test('openclaw-task sender refuses vital-set Cloud-marked tasks', { skip: (proce
   const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', OPENCLAW_TASK, 'task', 'Delete the made-up folder'],
     { env: cleanEnv({ PC_TASK_ORIGIN: 'hermes-cloud' }), encoding: 'utf8', timeout: 60_000 });
   assert.equal(r.status, 3, r.stderr);
+  assert.match(r.stderr, /vital-set action \(delete\)/);
   assert.match(r.stderr, /not sent to OpenClaw/);
+  const unreadable = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', OPENCLAW_TASK, 'task', '-File', path.join(os.tmpdir(), 'made-up-missing-task.txt')],
+    { env: cleanEnv({ PC_TASK_ORIGIN: 'hermes-cloud' }), encoding: 'utf8', timeout: 60_000 });
+  assert.equal(unreadable.status, 3, 'an unreadable task file is refused');
   const masked = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', OPENCLAW_TASK, 'task', 'Delete the made-up folder'],
     { env: cleanEnv({ PC_TASK_ORIGIN: 'josh', HERMES_TASK_ORIGIN: 'hermes-cloud' }), encoding: 'utf8', timeout: 60_000 });
   assert.equal(masked.status, 3, 'an owner marker cannot hide a Cloud one');
