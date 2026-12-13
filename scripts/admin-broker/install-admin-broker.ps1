@@ -130,7 +130,8 @@ $cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'
 $action = New-ScheduledTaskAction -Execute $cmdExe -Argument ('/d /s /c ""{0}""' -f (Join-Path $install 'run-broker.cmd')) -WorkingDirectory $install
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
 $taskPrincipal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
-# The PC is a laptop: Windows' default "don't start on battery" made runs end 0x800710E0 (13 Dec 2026), so allow battery.
+# The PC is a laptop: without these, Windows skips or stops runs while unplugged (13 Dec 2026). (0x800710E0 in the task
+# history is only a skipped start while the previous run is still going: MultipleInstances IgnoreNew, harmless.)
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -StartWhenAvailable -Hidden -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $taskPrincipal -Settings $settings -Force | Out-Null
 Write-Host "Installed $taskName (runs approved admin requests every minute while you are logged on)."
