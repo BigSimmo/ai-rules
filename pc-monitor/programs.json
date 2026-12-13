@@ -1,0 +1,11 @@
+{
+  "_about": "Josh's list of programs pc_open_program may open. Name -> executable started with Start-Process. Callers give a name only; never a path, argument, script or URL. Josh can add more.",
+  "programs": {
+    "notepad": { "exe": "notepad.exe" },
+    "calculator": { "exe": "calc.exe" },
+    "file-explorer": { "exe": "explorer.exe" },
+    "edge": { "exe": "msedge.exe" },
+    "chrome": { "exe": "chrome.exe" },
+    "outlook": { "exe": "outlook.exe" }
+  }
+}

@@ -383,7 +383,7 @@ def add_entry(
                     raise ValueError(f"Conflicting entry with existing id {row['id']!r}; differing: {', '.join(diffs)}")
                 if md_path is not None:
                     expected_md = render_markdown(existing, _rule_count(rule_ledger_path))
-                    rule_ledger.write_atomic(md_path, expected_md.replace("\n", os.linesep).encode("utf-8"))
+                    rule_ledger.write_atomic(md_path, expected_md.encode("utf-8"))
                 return {"action": "unchanged", "id": prepared["id"], "total": len(existing)}
 
         candidate = [*existing, prepared]
@@ -400,7 +400,7 @@ def add_entry(
 
         if md_path is not None:
             rendered = render_markdown(candidate, _rule_count(rule_ledger_path))
-            rule_ledger.write_atomic(md_path, rendered.replace("\n", os.linesep).encode("utf-8"))
+            rule_ledger.write_atomic(md_path, rendered.encode("utf-8"))
 
         return {"action": "appended", "id": prepared["id"], "total": len(candidate)}
 
@@ -689,7 +689,7 @@ def sync_cloud(
     if safety_errors:
         raise ValueError("; ".join(safety_errors))
     rendered = render_markdown(entries, rule_ledger_count)
-    payload = rendered.replace("\n", os.linesep).encode("utf-8")
+    payload = rendered.encode("utf-8")
     digest = hashlib.sha256(payload).hexdigest()[:16]
     if dry_run:
         return {"status": "dry_run", "target": str(target_path), "sha256_prefix": digest, "bytes": len(payload)}
@@ -814,7 +814,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(json.dumps({"status": "failed", "errors": errors}), file=sys.stderr)
                     return 1
                 rendered = render_markdown(entries, _rule_count(args.rule_ledger))
-                rule_ledger.write_atomic(md_path, rendered.replace("\n", os.linesep).encode("utf-8"))
+                rule_ledger.write_atomic(md_path, rendered.encode("utf-8"))
             print(json.dumps({"status": "ok", "markdown": str(args.md), "entries": len(entries)}))
             return 0
         except Exception as exc:

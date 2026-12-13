@@ -20,6 +20,32 @@ ESTOP sources, any of which can hold:
 
 Any internal error fails closed.
 
+## Cloud-origin node exec check (13 Dec 2026)
+
+A run that Hermes Cloud (or anyone but Josh) starts on the gateway can send `exec` with `host=node`, which becomes
+`system.run` on Josh's Windows node (security full, ask off), out of reach of every PC hook. `cloud-origin-core.mjs`
+adds a second `before_tool_call` handler (priority 999):
+
+- A run counts as Josh's only when OpenClaw proves it: `ctx.requester.senderIsOwner === true`, the device (when
+  present) is in `ownerDeviceIds` (if set) and not in `cloudDeviceIds`, and no session key, channel, account or sender
+  names Hermes Cloud or matches `cloudSessionKeyPatterns`. Anything missing counts as Cloud (fails closed).
+- In any other run, `exec` aimed at the node (`host=node`, a `node` argument, or no host while `defaultExecHost` is
+  `node`, the default) is blocked when the command asks for a vital-set action (`VITAL_COMMANDS`: deleting, secrets,
+  mail sends, money, ESTOP) or cannot be read (encoded, evaluated, or a gate line that is not the exact one built from
+  `pcNode` and `pcGate`). The message gives the exact `pc-shell-gate.mjs --submit` line so the command lands on Josh's
+  card. Other commands run (Josh, 13 Dec 2026 decision card "Yes, all four": agent-sent PC tasks allowed on OpenClaw,
+  keeping the vital set). `process` actions that type into a running shell are blocked too. Text checks can be
+  dodged by a determined caller; they are the line Josh chose here.
+- `cloud-intake.mjs` here is a copy of the repo-root file; `cloud-origin-core.test.mjs` fails when they differ.
+
+Config (`plugins.entries.josh-estop-guard.config.cloudGuard`): `pcNode` and `pcGate` (the PC's node.exe and
+`pc-shell-gate.mjs` paths), optional `ownerDeviceIds`, `cloudDeviceIds` (Hermes Cloud's paired device),
+`cloudSessionKeyPatterns`, `defaultExecHost` (set `gateway` only if the gateway's `tools.exec.host` really is gateway), `enabled`.
+After deploying, the gateway log shows `Cloud-origin node exec check active`.
+
+Verify after rollout: from a Hermes Cloud-started session ask for `Get-Date` on the node (runs) and for a file
+delete under C:/Temp (blocked; the message carries the submit line); from Josh's own chat both run.
+
 ## Rollout (needs Josh's go-ahead; gateway restart 02:00-04:00 AWST, idle only)
 
 1. Copy this folder to the gateway, for example `/data/.openclaw/plugins/josh-estop-guard`.
@@ -38,4 +64,4 @@ Any internal error fails closed.
 
 ## Test
 
-`node --test 'openclaw/estop-guard-plugin/*.test.mjs'` (25 pass; a bare directory argument fails on Node 22 because it tries to import `index.js`, which needs the OpenClaw SDK). This covers the pure logic only. The OpenClaw SDK wiring in `index.js` is untested until it is deployed on the gateway.
+`node --test 'openclaw/estop-guard-plugin/*.test.mjs'` (38 pass; a bare directory argument fails on Node 22 because it tries to import `index.js`, which needs the OpenClaw SDK). This covers the pure logic only. The OpenClaw SDK wiring in `index.js` is untested until it is deployed on the gateway.

@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-09",
-  "manifest_sha256": "b802563611378c29cf886b920e66adb1edaafb3cea3192b4c2d45f9dfefa6464",
+  "manifest_sha256": "5e2b8c89cafa6d220f1b682326222b99a69bb415f8ab1ff1943dd3dd65c8f686",
   "publish_targets": [
     "crosswalk",
     "edge-hub"
@@ -14,7 +14,7 @@
     "colab-mcp"
   ],
   "client_count": 10,
-  "tool_count": 36,
+  "tool_count": 37,
   "dual_writer_alerts": [],
   "clients": {
     "antigravity": {
@@ -191,13 +191,14 @@
         "clinical-rag",
         "colab-headless",
         "gh-cli",
+        "outlook-local",
+        "search-everywhere",
         "supermemory"
       ],
       "on_demand_tools": [
         "browser-use",
         "chrome-devtools-mcp",
         "colab-mcp",
-        "outlook-local",
         "paperclip"
       ],
       "off_tools": [
@@ -212,7 +213,7 @@
       "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
         "clinical-rag": "present-enabled (local :8748 shim)",
-        "outlook-local": "absent (secondary PC CLI; not wired in ~/.copilot/mcp-config.json)",
+        "outlook-local": "present-enabled (local :8742)",
         "paperclip": "absent (secondary PC CLI; not wired in ~/.copilot/mcp-config.json)",
         "chrome-devtools-mcp": "absent (secondary PC CLI; not wired in ~/.copilot/mcp-config.json)",
         "colab-mcp": "present-enabled"
@@ -943,12 +944,12 @@
         "antigravity",
         "claude_code",
         "codex",
+        "copilot_cli",
         "gemini_cli",
         "grok",
         "hermes_local"
       ],
       "on_demand_clients": [
-        "copilot_cli",
         "dot",
         "openclaw"
       ],
@@ -997,6 +998,16 @@
       ],
       "off_clients": []
     },
+    "pc-monitor": {
+      "t_ref": "PCMON-20261212",
+      "category": "pc-control",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "core_clients": [],
+      "on_demand_clients": [],
+      "off_clients": []
+    },
     "playwright": {
       "t_ref": "T23",
       "category": "browser-dev",
@@ -1043,6 +1054,7 @@
         "antigravity",
         "claude_code",
         "codex",
+        "copilot_cli",
         "grok",
         "hermes_local"
       ],
