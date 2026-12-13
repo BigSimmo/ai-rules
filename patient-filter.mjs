@@ -330,6 +330,7 @@ const PAPERCLIP_NAME_STOPLIST = new Set(
     'Notes Subject Dear Regards Kind Thanks Thank Hello Hi Email Mail Attachment Appointment Follow Up ' +
     'Handover Audit Import Script Roster Meeting Minutes Agenda Update Request Query Status Result Results ' +
     'Policy Procedure Guideline Guidelines Protocol Template Draft Final Version Page Section Table Figure ' +
+    'Voluntary Involuntary Locum Shift Weekday Weekend Bed Flow Newsletter Forum Session Academic ' +
     // sentence starters and roles
     'The This That These Those There Here Please Patient Patients Doctor Dr Nurse Consultant Registrar ' +
     'Psychiatrist Clinician Staff Manager Admin Reception See Check Ask Add Fix Run Send Call Also Next ' +
@@ -447,6 +448,21 @@ function paperclipNameSpans(text) {
   return spans;
 }
 
+const READ_LABEL_WORDS = new Set(
+  [...PP_TITLES, ...PP_LABELS.flatMap((l) => l.split(' ')), 'Fwd', 'Fw', 'From', 'To', 'Attn'].map((w) => w.toLowerCase()),
+);
+
+// Broad name spans for the read tier: the Paperclip patterns, minus spans whose only words (after title and label
+// words) are stoplisted, so "RE: Voluntary referral, UMRN A1234567" (no name) still shows its UMRN.
+function readWideNameSpans(text) {
+  const out = [];
+  for (const [start, end] of [...paperclipNameSpans(text), ...paperclipLowerLabelSpans(text)]) {
+    const words = (text.slice(start, end).match(/[A-Za-z][A-Za-z'’-]*/g) || []).filter((w) => !READ_LABEL_WORDS.has(w.toLowerCase()));
+    if (words.some((w) => !isPaperclipStopword(w) && !/^(?:u?mrn|urn|dob)$/i.test(w))) out.push([start, end]);
+  }
+  return out;
+}
+
 function normalizeTier(tier) {
   if (tier === 'read') return 'read';
   // 'paperclip' is an older alias for the same tier (PR 278); both mean the Paperclip write filter.
@@ -507,7 +523,15 @@ function evaluateText(text, tier, spec) {
         spans.push(...umrnSpans);
       } else {
         const nameSpans = findSpans(c.patientNameRe, text);
-        const prox = findProximitySpans(umrnSpans, nameSpans, c.proximityChars);
+        // Owner's rule (10 Dec 2026): a UMRN/MRN next to a likely patient name is masked, labelled or not. The
+        // labelled-name pattern misses a plain "Jane Citizen A1234567" mail subject, so the Paperclip tier's broad
+        // name detection is used too (same 200-char window). A bare UMRN with no likely name nearby still shows.
+        const prox = [
+          ...findProximitySpans(umrnSpans, nameSpans, c.proximityChars),
+          // Upper-case start only: real UMRNs and labels are in capitals; lower-case hex such as a short git commit id
+          // ("e1234567") is not a UMRN and must not meet the broad name patterns.
+          ...findProximitySpans(umrnSpans.filter(([st]) => /[A-Z]/.test(text[st])), readWideNameSpans(text), PAPERCLIP_PROXIMITY_CHARS),
+        ];
         if (prox.length) {
           reasons.push('read_umrn_and_name');
           spans.push(...prox);

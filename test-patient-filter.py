@@ -274,7 +274,13 @@ def main() -> int:
         check(f"paperclip_write_object_{case['id']}", res['blocked'] is case['blocked'], str(res))
         pw_py[case['id']] = {'blocked': res['blocked'], 'reasons': res['reasons']}
     # The new tier is additive: the read and store_send tiers do not see it, and the read tier still allows these layouts.
-    check('read_tier_unchanged_unlabelled_name', pf.check_patient_data('UMRN 1234567 Jane Citizen', tier='read')['blocked'] is False)
+    # Owner rule (10 Dec 2026): a UMRN next to a likely name is masked in the read tier too, labelled or not.
+    for i, t in enumerate(['UMRN 1234567 Jane Citizen', 'Jane Citizen A1234567 referral for involuntary bed.',
+                           'Voluntary referral Jane Citizen-Smith E1234567', 'Re: jane citizen A1234567']):
+        check(f'read_tier_unlabelled_name_masked_{i}', pf.check_patient_data(t, tier='read')['blocked'] is True, t)
+    for i, t in enumerate(['Voluntary Referral - C1234567', 'RE: Voluntary referral, UMRN E1234567',
+                           'Weekend Shift A1234567', 'UMRN 1234567', 'Claude Code pushed e1234567 to main']):
+        check(f'read_tier_bare_umrn_shows_{i}', pf.check_patient_data(t, tier='read')['blocked'] is False, t)
     check('store_send_tier_unchanged_bare_umrn', pf.check_patient_data('UMRN 1234567', tier='store_send')['blocked'] is True)
     check('paperclip_write_superset_of_read', pf.check_patient_data('Patient: Jane Citizen | UMRN: A1234567', tier='read')['blocked'] is True and pf.check_patient_data('Patient: Jane Citizen | UMRN: A1234567', tier='paperclip_write')['blocked'] is True)
     check('paperclip_write_no_store_send_patterns', pf.check_patient_data('Patient: Jane Citizen DOB: 14/05/1982 clozapine', tier='paperclip_write')['blocked'] is False)
