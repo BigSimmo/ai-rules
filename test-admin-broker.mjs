@@ -276,6 +276,18 @@ t('auto mode: a checked request runs with no chat yes, once', () => {
   assert.equal(ran.length, before + 1);
   assert.equal(m.runApproved({ key: null, exec, env: ea, hardstopOpts: hs }).find(o => o.id === r.id), undefined);
 });
+t('auto mode: a queue of requests all run, one per broker run, none stranded', () => {
+  const ea = autoEnv();
+  const ids = [];
+  let now = Date.now();
+  for (let i = 0; i < 18; i++) ids.push(m.createRequest(`Restart-Service Svc${i}`, { env: ea, now }).id);
+  const done = new Set();
+  for (let i = 0; i < 25; i++) {
+    for (const o of m.runApproved({ key: null, exec, env: ea, now, hardstopOpts: hs })) if (o.ran) done.add(o.id);
+    now += 60_000;
+  }
+  assert.equal(done.size, 18);
+});
 t('auto mode holds security-lowering, account, disk, remote-access and restart commands', () => {
   const ea = autoEnv();
   for (const c of ['Set-MpPreference -DisableRealtimeMonitoring $true', 'Set-NetFirewallProfile -All -Enabled False',

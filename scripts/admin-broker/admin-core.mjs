@@ -200,7 +200,9 @@ export const AUTO_MARKER = 'auto-approve.on';
 export const AUTO_MAX_AGE_MS = 60 * 60_000; // a request older than an hour is stale; it needs a fresh request or a chat yes
 export function autoApproveEnabled(env = process.env) {
   if (testMode(env)) return String(env.ADMIN_AUTO_APPROVE ?? '') === '1';
-  return existsSync(path.join(INSTALL_ROOT, AUTO_MARKER));
+  if (RUNNING_INSTALLED) return existsSync(path.join(INSTALL_ROOT, AUTO_MARKER));
+  // Repo copy (agents filing requests, status): only reports what the installed broker will do; the broker decides.
+  return existsSync(path.join(env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData', 'AgentAdminBroker', AUTO_MARKER));
 }
 const AUTO_HOLD = [
   [/Set-MpPreference[\s\S]*-Disable|Add-MpPreference[\s\S]*-Exclusion|DisableAntiSpyware|DisableRealtimeMonitoring|Uninstall-WindowsFeature[\s\S]*Defender/i, 'switches off or carves out Microsoft Defender'],
@@ -215,22 +217,33 @@ export function autoHoldReason(command) {
   const hit = AUTO_HOLD.find(([re]) => re.test(String(command ?? '')));
   return hit ? hit[1] : '';
 }
+// Approves at most one request per broker run (the broker runs one command per run), oldest first, so approvals never
+// pile up and expire unrun. An expired, unused auto approval is renewed after the same checks.
 function autoApprovePending(d, env, now, hardstopOpts) {
-  for (const f of readdirSync(d.requests).filter(n => n.endsWith('.json'))) {
+  const readApproval = f => { try { return JSON.parse(readFileSync(path.join(d.approvals, f), 'utf8')); } catch { return null; } };
+  const files = readdirSync(d.requests).filter(n => n.endsWith('.json') && ID_RE.test(n.slice(0, -5)));
+  // Wait while an auto approval is still live and unused: it runs first.
+  if (files.some(f => { const a = readApproval(f); return a?.kind === 'auto' && a.expires >= now && !existsSync(path.join(d.used, f.slice(0, -5))); })) return;
+  const cands = [];
+  for (const f of files) {
     const id = f.slice(0, -5);
-    if (!ID_RE.test(id) || existsSync(path.join(d.approvals, f)) || existsSync(path.join(d.used, id)) || existsSync(path.join(d.denials, id))) continue;
+    if (existsSync(path.join(d.used, id)) || existsSync(path.join(d.denials, id))) continue;
+    if (existsSync(path.join(d.approvals, f))) { const a = readApproval(f); if (!(a?.kind === 'auto' && a.expires < now)) continue; }
     const req = readRequest(id, env);
     if (!req || sha256(req.command) !== req.sha256) continue;
     const age = now - Date.parse(req.created);
     if (!(age >= 0 && age <= AUTO_MAX_AGE_MS)) continue;
     if (autoHoldReason(req.command) || !checkCommand(req.command, { hardstopOpts }).ok) continue; // left for Josh's yes
-    const expires = now + APPROVAL_TTL_MS;
-    try {
-      writeFileSync(path.join(d.approvals, f), JSON.stringify({ id, sha256: req.sha256, expires, kind: 'auto',
-        approved: new Date(now).toISOString() }, null, 2), { flag: 'wx' });
-      log(d, { event: 'approve_auto', id, by: req.by, sha256: req.sha256 });
-    } catch {}
+    cands.push(req);
   }
+  const req = cands.sort((a, b) => Date.parse(a.created) - Date.parse(b.created))[0];
+  if (!req) return;
+  const expires = now + APPROVAL_TTL_MS;
+  try {
+    writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify({ id: req.id, sha256: req.sha256, expires, kind: 'auto',
+      approved: new Date(now).toISOString() }, null, 2));
+    log(d, { event: 'approve_auto', id: req.id, by: req.by, sha256: req.sha256 });
+  } catch {}
 }
 
 function verify(approval, req, key, now, env = process.env) {
