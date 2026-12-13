@@ -281,8 +281,10 @@ def rag_store_labels(root: Path, src: dict[str, Any], con: Any, dcols: list[str]
             if not isinstance(rec, dict):
                 continue
             did = rec.get("doc_id", key)
-            if str(did) != str(key):
-                add(key, "", None, True)  # mismatched record: refuse
+            if did is None or str(did) != str(key):
+                add(key, "", None, True)  # mismatched record: refuse both ids it names
+                if did is not None:
+                    add(did, "", None, True)
                 continue
             phi = rec.get("phi_flags") if "phi_flags" in rec else None
             if rec.get("bad") or rec.get("has_phi_hits") or rec.get("cloud_eligible") is False:

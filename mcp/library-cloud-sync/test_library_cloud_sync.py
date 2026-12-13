@@ -508,7 +508,8 @@ class SyncTests(unittest.TestCase):
         self.make_real_layout(docs, chunks={"doc_id": [d for d, _, _ in docs], "privacy_bucket": [B1] * 6})
         rec = lambda d, **k: {"doc_id": d, "privacy_bucket": B1, "phi_flags": 0, "has_phi_hits": False, "bad": False, **k}
         scan = {"d1": rec("d1"), "d2": rec("d2", phi_flags=2), "d3": rec("d3", has_phi_hits=True),
-                "d4": rec("d4", bad=True), "d5": rec("d5", phi_flags=False)}  # d6 has no record
+                "d4": rec("d4", bad=True), "d5": rec("d5", phi_flags=False),
+                "x9": rec("d6")}  # d6 only appears under a wrong key: refused
         (self.base / "clin" / "http_manifest_cache.json").write_text(
             json.dumps({"schema": 1, "documents": {}, "scan_index": scan}), encoding="utf-8")
         (self.base / "clin" / "diffs").mkdir()
@@ -516,7 +517,8 @@ class SyncTests(unittest.TestCase):
             "d1": {"doc_id": "d1", "phi_flags": 0, "cloud_eligible": True}}}), encoding="utf-8")
         state, r = self.run_sync(apply=True)
         self.assertEqual([v["origin"] for v in state["items"].values()], ["d1"])
-        self.assertEqual(r.skipped.get("catalogue_phi_flags_not_zero_or_missing"), 5)
+        self.assertEqual(r.skipped.get("catalogue_phi_flags_not_zero_or_missing"), 4)
+        self.assertEqual(r.skipped.get("catalogue_bucket_not_allowed:none"), 1)  # d6, wrong-key record
         self.assertEqual(r.label_sources, ["http_manifest_cache.json", "diffs/manifest_prev.json", "chunks"])
         # cloud_eligible false in the second file refuses d1 too.
         (self.base / "clin" / "diffs" / "manifest_prev.json").write_text(json.dumps({"documents": {
