@@ -86,7 +86,7 @@ its report, and does not start a browser on `josh-shared` until it can set `prof
    - *Raw CDP browser (`bu-session start`, MCP `browser_exec`):* the vault is not attached. `agentvault` in service
      mode does not inject Agent Browser Logins (`injectable: false`; those fills stay with Hermes `browser_vault`),
      so for these logins use a hosted per-item run, Hermes `browser_vault`, or a handover to Josh. `agentvault run`
-     is only for other service-account vaults, or desktop mode on Josh's PC (never `Personal` in Cloud).
+     is only for other service-account vaults (never `Personal`).
 3. **Handover to Josh** for anything that stays his: `bu-session handover <id>` (phone card, `fit=1`), wait for
    "done", then `bu-session resume <id>` on the same tab. If no handover route exists, stop and report.
 
