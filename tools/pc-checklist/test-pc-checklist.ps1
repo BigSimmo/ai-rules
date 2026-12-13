@@ -8,7 +8,7 @@ function Assert-That([bool]$Condition, [string]$Message) { if (-not $Condition) 
 # Fake key-shaped values are built here, not stored in test-cases.json, so secret scanners don't flag the fixtures.
 $casesText = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'test-cases.json') -Raw -Encoding UTF8
 $casesText = $casesText.Replace('@@FAKE_HEX@@', '7aab86a7f81f4d7c' + '9e2b11d0a4f5c6e7b8').Replace('@@FAKE_CLI@@', '--api' + '-key hunter2')
-$cases = ($casesText | ConvertFrom-Json).cases
+$cases = (ConvertFrom-PcJson $casesText).cases
 Assert-That ($cases.Count -gt 30) "expected more than 30 shared cases, got $($cases.Count)"
 foreach ($case in $cases) {
   $problems = Get-PcChecklistProblems $case.checklist
@@ -27,6 +27,12 @@ Assert-That ($missing.Problems.Count -gt 0) 'a missing file must be refused, not
 
 Assert-That (Test-PcChecklistSecret 'sk-ant-abcdefghijklmnopqrstuvwx') 'Anthropic-style key must be caught'
 Assert-That (-not (Test-PcChecklistSecret 'Paste it into your private Cloud Hermes chat')) 'plain sentence must pass'
+# A provider pattern that only sensitive-patterns.json has (not the 3 fallbacks) proves the shared file loaded.
+Assert-That (Test-PcChecklistSecret ('xox' + 'b-1234567890-abcdefghijklmnop')) 'shared sensitive-patterns.json must load (Slack token shape)'
+$arrayFile = Join-Path ([IO.Path]::GetTempPath()) ('pcl-array-' + [guid]::NewGuid().ToString('N') + '.json')
+Set-Content -LiteralPath $arrayFile -Value '[{"version":1,"title":"t","from":"f","steps":[{"title":"x","action":"none"}]}]' -Encoding UTF8
+Assert-That ((Read-PcChecklist $arrayFile).Problems.Count -gt 0) 'a top-level JSON array must be refused'
+Remove-Item -LiteralPath $arrayFile -ErrorAction SilentlyContinue
 
 $root = Join-Path ([IO.Path]::GetTempPath()) ('pcl-' + [guid]::NewGuid().ToString('N'))
 $inside = Resolve-PcScript 'ai-rules:tools/pc-checklist/Show-PcChecklist.ps1' $root
@@ -36,7 +42,8 @@ Assert-That ($null -eq (Resolve-PcScript 'ai-rules:a/../../evil.ps1' $root)) 'ne
 Assert-That ($null -eq (Resolve-PcScript 'drive:evil.ps1' $root)) 'unknown root must not resolve'
 Assert-That ($null -eq (Resolve-PcScript 'ai-rules:C:/evil.ps1' $root)) 'drive letter must not resolve'
 
-foreach ($ps in Get-ChildItem -LiteralPath $PSScriptRoot -Include '*.ps1', '*.psm1' -Recurse) {
+# Windows PowerShell 5.1 ignores -Include with -LiteralPath, so filter by extension instead.
+foreach ($ps in (Get-ChildItem -LiteralPath $PSScriptRoot -Recurse -File | Where-Object { $_.Extension -in '.ps1', '.psm1' })) {
   $tokens = $null; $parseErrors = $null
   [void][System.Management.Automation.Language.Parser]::ParseFile($ps.FullName, [ref]$tokens, [ref]$parseErrors)
   Assert-That ($parseErrors.Count -eq 0) "$($ps.Name) does not parse: $($parseErrors -join '; ')"

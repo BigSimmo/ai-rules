@@ -879,6 +879,423 @@
     ],
     "auto_open": 1
    }
+  },
+  {
+   "name": "open folder ok",
+   "valid": true,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "%USERPROFILE%\\pc-checklists"
+     }
+    ]
+   }
+  },
+  {
+   "name": "open folder trailing slash ok",
+   "valid": true,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "C:\\Users\\joshs\\Downloads\\"
+     }
+    ]
+   }
+  },
+  {
+   "name": "open pdf ok",
+   "valid": true,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "G:\\My Drive\\notes\\guide.pdf"
+     }
+    ]
+   }
+  },
+  {
+   "name": "open pif blocked",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "G:\\My Drive\\x\\setup.pif"
+     }
+    ]
+   }
+  },
+  {
+   "name": "open pyw blocked",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "C:\\tools\\run.pyw"
+     }
+    ]
+   }
+  },
+  {
+   "name": "open msc blocked",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "C:\\Windows\\System32\\gpedit.msc"
+     }
+    ]
+   }
+  },
+  {
+   "name": "open chm blocked",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "C:\\docs\\help.chm"
+     }
+    ]
+   }
+  },
+  {
+   "name": "open exe upper blocked",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "C:\\tools\\SETUP.EXE"
+     }
+    ]
+   }
+  },
+  {
+   "name": "open comspec env blocked",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "%COMSPEC%\\"
+     }
+    ]
+   }
+  },
+  {
+   "name": "open logonserver env blocked",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "%LOGONSERVER%\\share"
+     }
+    ]
+   }
+  },
+  {
+   "name": "open brackets blocked",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "C:\\tools\\[a]\\file.txt"
+     }
+    ]
+   }
+  },
+  {
+   "name": "open alternate stream blocked",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "C:\\tools\\file.txt:evil.exe"
+     }
+    ]
+   }
+  },
+  {
+   "name": "open short name blocked",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "C:\\PROGRA~1\\file.txt"
+     }
+    ]
+   }
+  },
+  {
+   "name": "open trailing dot blocked",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "C:\\tools\\setup.exe."
+     }
+    ]
+   }
+  },
+  {
+   "name": "open forward slash blocked",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "C:/tools/file.txt"
+     }
+    ]
+   }
+  },
+  {
+   "name": "open unc blocked",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "\\\\server\\share\\file.txt"
+     }
+    ]
+   }
+  },
+  {
+   "name": "open trailing newline blocked",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "C:\\tools\\file.txt\n"
+     }
+    ]
+   }
+  },
+  {
+   "name": "url port 9222 with zero",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "url": "http://localhost:09222/json"
+     }
+    ]
+   }
+  },
+  {
+   "name": "url key in path",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "url": "https://example.com/ghp_abcdefghijklmnopqrstuvwxyz0123"
+     }
+    ]
+   }
+  },
+  {
+   "name": "url scheme with soft hyphen",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "url": "­https://example.com"
+     }
+    ]
+   }
+  },
+  {
+   "name": "secret name trailing newline",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "copy",
+      "secret": "HermesSecrets/KEY\n",
+      "text": "{{secret}}"
+     }
+    ]
+   }
+  },
+  {
+   "name": "closing null",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "none"
+     }
+    ],
+    "closing": null
+   }
+  },
+  {
+   "name": "created null",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "none"
+     }
+    ],
+    "created": null
+   }
+  },
+  {
+   "name": "text null with secret",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "copy",
+      "secret": "HermesSecrets/KEY",
+      "text": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "capital key Title",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "Title": "Finish",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "none"
+     }
+    ]
+   }
+  },
+  {
+   "name": "capital step key URL",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "URL": "https://example.com"
+     }
+    ]
+   }
   }
  ]
 }

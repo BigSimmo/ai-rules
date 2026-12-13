@@ -171,7 +171,8 @@ function Read-State([string]$File) {
 
 function Save-State([string]$File, [int[]]$Done, [int]$Total) {
   $state = [ordered]@{ done = @($Done | Sort-Object); total = $Total; updated = (Get-Date).ToString('o') }
-  try { $state | ConvertTo-Json | Set-Content -LiteralPath (Get-StatePath $File) -Encoding UTF8 } catch { }
+  # UTF-8 without a byte-order mark, so agents can read it with plain utf-8 on any PowerShell.
+  try { [IO.File]::WriteAllText((Get-StatePath $File), ($state | ConvertTo-Json), (New-Object Text.UTF8Encoding($false))) } catch { }
 }
 
 # ---------- What a button does ----------
@@ -219,13 +220,14 @@ function Invoke-Copy($Step, [bool]$KeysAllowed) {
 function Invoke-Open($Step) {
   $url = Get-PcField $Step 'url'
   if ($url) { Start-Process $url; $script:StatusLabel.Text = 'Opened.'; return $true }
+  # Re-check after expanding: the result must be a local drive path that passes the same folder/document allowlist.
   $path = [Environment]::ExpandEnvironmentVariables((Get-PcField $Step 'path'))
-  if ($path -match '%' -or $path -match '(?i)\.(exe|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msp|lnk|scr|com|hta|jar|reg|cpl|url|appref-ms)$') {
+  if ($path -cnotmatch '^[A-Za-z]:\\' -or (Get-PcPathProblem $path)) {
     Show-Message "This step's path can't be opened safely:`n$path" 'Warning'; return $false
   }
-  if (-not (Test-Path -LiteralPath $path)) { Show-Message "Not found on this PC:`n$path" 'Warning'; return $false }
   if (Test-Path -LiteralPath $path -PathType Container) { Start-Process explorer.exe -ArgumentList "`"$path`"" }
-  else { Start-Process -FilePath $path }
+  elseif (Test-Path -LiteralPath $path -PathType Leaf) { Invoke-Item -LiteralPath $path }
+  else { Show-Message "Not found on this PC:`n$path" 'Warning'; return $false }
   $script:StatusLabel.Text = 'Opened.'
   return $true
 }

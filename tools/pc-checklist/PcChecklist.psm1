@@ -6,15 +6,17 @@ $script:RepoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $script:Actions = @('copy', 'open', 'copy_open', 'run', 'none')
 $script:StepKeys = @('title', 'detail', 'action', 'text', 'secret', 'url', 'path', 'script', 'args', 'admin')
 $script:TopKeys = @('version', 'title', 'from', 'created', 'closing', 'done_message', 'auto_open', 'steps')
-$script:SecretName = '^HermesSecrets/[A-Za-z0-9_.-]{1,64}$'
-$script:ScriptRef = '^(ai-rules|pc-control):([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\.ps1)$'
-$script:ArgOk = '^[A-Za-z0-9_.:\\/=,@+-]{1,200}$'
+# \z, not $: in .NET $ also matches before a final newline.
+$script:SecretName = '^HermesSecrets/[A-Za-z0-9_.-]{1,64}\z'
+$script:ScriptRef = '^(ai-rules|pc-control):([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\.ps1)\z'
+$script:ArgOk = '^[A-Za-z0-9_.:\\/=,@+-]{1,200}\z'
 $script:UrlSchemes = @('https://', 'tg://', 'onepassword://', 'ms-settings:')
 $script:LocalHttp = '(?i)^http://(localhost|127\.0\.0\.1)(:\d{1,5})?(/|$)'
-$script:PathOk = '^(?:[A-Za-z]:\\|%[A-Za-z_]+%\\)[^<>"|?*\r\n]*$'
-$script:BlockedExt = '(?i)\.(exe|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msp|lnk|scr|com|hta|jar|reg|cpl|url|appref-ms)$'
-$script:Uuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
-$script:GitSha = '^[0-9a-f]{40}$'
+# Open steps may only open a folder or a plain document: an allowlist, so nothing an open step names can run code.
+$script:PathOk = '^(?:[A-Za-z]:\\|%(?:USERPROFILE|LOCALAPPDATA|APPDATA|ONEDRIVE|PUBLIC)%\\)[^<>"|?*\[\]:~%/\x00-\x1f]*\z'
+$script:OpenExt = @('txt', 'md', 'pdf', 'png', 'jpg', 'jpeg', 'gif', 'csv', 'log', 'json', 'docx', 'xlsx', 'pptx')
+$script:Uuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z'
+$script:GitSha = '^[0-9a-f]{40}\z'
 $script:SensitiveQuery = '(?i)(?:^|[?&#])(?:[^=&#]*(?:token|key|secret|password|passwd|sig|signature|code|auth)[^=&#]*)='
 $script:MaxSteps = 15
 $script:IsoStart = '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}'
@@ -58,11 +60,11 @@ function Get-PcNames($Object) {
 }
 
 function Get-PcField($Object, [string]$Name) {
-  if ((Get-PcNames $Object) -contains $Name) { return , (ConvertTo-PcText $Object.$Name) }
+  if ((Get-PcNames $Object) -ccontains $Name) { return , (ConvertTo-PcText $Object.$Name) }
   return $null
 }
 
-function Test-PcHas($Object, [string]$Name) { return ((Get-PcNames $Object) -contains $Name) }
+function Test-PcHas($Object, [string]$Name) { return ((Get-PcNames $Object) -ccontains $Name) }
 
 function Test-PcText($Value, [int]$Min, [int]$Max) {
   if ($Value -isnot [string]) { return $false }
@@ -77,12 +79,13 @@ function Test-PcIsObject($Value) {
 function Get-PcUrlProblem([string]$Url) {
   $lower = $Url.ToLowerInvariant()
   $schemeOk = $false
-  foreach ($s in $script:UrlSchemes) { if ($lower.StartsWith($s)) { $schemeOk = $true } }
+  foreach ($s in $script:UrlSchemes) { if ($lower.StartsWith($s, [StringComparison]::Ordinal)) { $schemeOk = $true } }
   if (-not ($schemeOk -or $Url -match $script:LocalHttp)) {
     return 'url must start with https://, tg://, onepassword://, ms-settings: or http://localhost'
   }
   if ($Url -match '\s' -or $Url.Length -gt 2000) { return 'url has spaces or is too long' }
-  if ($Url -match ':9222\b') { return 'url points at port 9222' }
+  if ($Url -match ':0*9222(?![0-9])') { return 'url points at port 9222' }
+  foreach ($p in $script:Patterns) { if ($p.IsMatch($Url)) { return 'url looks like it carries a key' } }
   $tail = ''
   $q = $Url.IndexOf('?')
   if ($q -ge 0) { $tail = $Url.Substring($q + 1) }
@@ -96,12 +99,25 @@ function Get-PcUrlProblem([string]$Url) {
 }
 
 function Get-PcPathProblem([string]$Path) {
-  if ($Path -notmatch $script:PathOk -or $Path.Length -gt 260) {
-    return 'path must be a full Windows path (C:\... or %LOCALAPPDATA%\...)'
+  if ($Path -cnotmatch $script:PathOk -or $Path.Length -gt 260) {
+    return 'path must be a full Windows path (C:\... or %USERPROFILE%\...) without [ ] : ~ % or /'
   }
-  if (($Path.Replace('\', '/').Split('/')) -contains '..') { return 'path must not contain ..' }
-  if ($Path.TrimEnd('\', ' ') -match $script:BlockedExt) { return 'path opens a program or script; use a run step instead' }
-  $lowered = $Path.ToLowerInvariant().Replace('/', '\')
+  $body = $Path
+  if ($body.EndsWith('\')) { $body = $body.Substring(0, $body.Length - 1) }
+  $parts = @($body.Split('\') | Select-Object -Skip 1)
+  foreach ($part in $parts) {
+    if (-not $part -or $part -eq '.' -or $part -eq '..' -or $part -ne $part.TrimEnd('.', ' ')) {
+      return 'path has an empty, . or .. part, or a part ending in a dot or space'
+    }
+  }
+  $last = if ($parts.Count) { $parts[$parts.Count - 1] } else { '' }
+  if ($last.Contains('.')) {
+    $ext = $last.Substring($last.LastIndexOf('.') + 1).ToLowerInvariant()
+    if ($script:OpenExt -cnotcontains $ext) {
+      return "path may only open a folder or a document ($((@($script:OpenExt) | Sort-Object) -join ', ')); use a run step for anything else"
+    }
+  }
+  $lowered = $Path.ToLowerInvariant()
   if ($lowered.Contains('\user data') -or $lowered.Contains('firefox\profiles') -or $lowered.Contains('d:\secrets')) {
     return 'path points at a browser profile or the secrets folder'
   }
@@ -113,7 +129,7 @@ function Get-PcStepProblems([int]$Index, $Step) {
   $errors = New-Object System.Collections.Generic.List[string]
   if (-not (Test-PcIsObject $Step)) { $errors.Add("${where}: must be an object"); return , $errors }
   $names = Get-PcNames $Step
-  $extra = @($names | Where-Object { $script:StepKeys -notcontains $_ } | Sort-Object)
+  $extra = @($names | Where-Object { $script:StepKeys -cnotcontains $_ } | Sort-Object)
   if ($extra.Count) { $errors.Add("${where}: unknown fields $($extra -join ', ')") }
   $title = Get-PcField $Step 'title'
   $detail = ''
@@ -133,7 +149,7 @@ function Get-PcStepProblems([int]$Index, $Step) {
     'run' = @('script', 'args', 'admin'); 'none' = @()
   }
   $allowed = @('title', 'detail', 'action') + $allowedFor[$action]
-  $stray = @($names | Where-Object { $script:StepKeys -contains $_ -and $allowed -notcontains $_ } | Sort-Object)
+  $stray = @($names | Where-Object { $script:StepKeys -ccontains $_ -and $allowed -cnotcontains $_ } | Sort-Object)
   if ($stray.Count) { $errors.Add("${where}: fields $($stray -join ', ') do not apply to action $action") }
 
   if ($action -eq 'copy' -or $action -eq 'copy_open') {
@@ -192,7 +208,7 @@ function Get-PcChecklistProblems($Data) {
   $errors = New-Object System.Collections.Generic.List[string]
   if (-not (Test-PcIsObject $Data)) { $errors.Add('checklist must be a JSON object'); return , $errors }
   $names = Get-PcNames $Data
-  $extra = @($names | Where-Object { $script:TopKeys -notcontains $_ } | Sort-Object)
+  $extra = @($names | Where-Object { $script:TopKeys -cnotcontains $_ } | Sort-Object)
   if ($extra.Count) { $errors.Add("unknown fields $($extra -join ', ')") }
   $version = Get-PcField $Data 'version'
   if (-not (($version -is [int] -or $version -is [long]) -and $version -eq 1)) { $errors.Add('version must be 1') }
@@ -224,11 +240,19 @@ function Get-PcChecklistProblems($Data) {
   return , $errors
 }
 
+function ConvertFrom-PcJson([string]$Raw) {
+  # Keep date-like strings as text where this PowerShell can (7.5+); older 7.x falls back to ConvertTo-PcText.
+  if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { return , ($Raw | ConvertFrom-Json -DateKind String) }
+  return , ($Raw | ConvertFrom-Json)
+}
+
 function Read-PcChecklist([string]$Path) {
   # Returns @{ Data; Problems }. Never throws for a bad file.
   try {
     $raw = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
-    $data = $raw | ConvertFrom-Json
+    # pwsh 7 unrolls a top-level JSON array, so insist on an object before parsing.
+    if ($raw -isnot [string] -or $raw.TrimStart([char]0xFEFF, ' ', "`t", "`r", "`n")[0] -ne '{') { throw 'checklist must be a JSON object' }
+    $data = ConvertFrom-PcJson $raw
   } catch {
     $list = New-Object System.Collections.Generic.List[string]
     $list.Add("could not read JSON: $($_.Exception.Message)")
@@ -252,4 +276,4 @@ function Resolve-PcScript([string]$Ref, [string]$AiRulesRoot = $script:RepoRoot)
   return $full
 }
 
-Export-ModuleMember -Function Get-PcChecklistProblems, Test-PcChecklistSecret, Read-PcChecklist, Resolve-PcScript, Get-PcField, Test-PcHas
+Export-ModuleMember -Function Get-PcChecklistProblems, Test-PcChecklistSecret, Read-PcChecklist, Resolve-PcScript, Get-PcField, Test-PcHas, Get-PcPathProblem, ConvertFrom-PcJson
