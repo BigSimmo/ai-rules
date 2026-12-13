@@ -3,7 +3,7 @@
 
 The dispatch filters that guard text sent to cloud agents (SENSITIVE_PATTERNS in
 _dispatch-cloud-api.py, the fallback copy in sync_cloud_fast.py, and the PC's Paperclip
-dispatch guard) block any plain mention of "WA Health", "UMRN" or "Medicare". That also
+dispatch guard) block any plain mention of "UMRN" (the bare "WA Health" and "Medicare" labels were dropped on 13 Dec 2026). That also
 blocked the rules that keep that material out, such as "No patient content, WA Health
 mail or secrets in any report" (Paperclip JOSA-314, 12 Dec 2026).
 
@@ -23,12 +23,11 @@ from typing import Iterable, Pattern
 
 SPEC_PATH = pathlib.Path(__file__).resolve().parent / "sensitive-patterns.json"
 
+# Josh, 13 Dec 2026 (batch A): wa_health_label and patient_medicare removed (WA Health content may go to cloud agents; only identifiers are vital).
 # Must equal sensitive-patterns.json "cloud_dispatch_labels" (test-cloud-dispatch-labels.py checks it).
 DEFAULT_SPEC: dict = {
     "patterns": {
-        "wa_health_label": r"\bwa\s+health\b",
         "patient_umrn": r"\bumrns?\b",
-        "patient_medicare": r"\bmedicare\b",
     },
     "pattern_flags": "i",
     "clause_boundary_regex": r"[.;:!?\n]",

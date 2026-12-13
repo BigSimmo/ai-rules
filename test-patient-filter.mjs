@@ -269,8 +269,16 @@ check('paperclip_write tier: shared cases agree with expectations and with the P
   assert.deepEqual(JSON.parse(proc.stdout), js, 'Python and JS paperclip_write verdicts must agree on every case');
 });
 
-check('paperclip_write tier leaves read and store_send behaviour unchanged', () => {
-  assert.equal(checkPatientData('UMRN 1234567 Jane Citizen', { tier: 'read' }).blocked, false);
+check('read tier masks an unlabelled name next to a UMRN (owner rule 10 Dec 2026), bare UMRNs still show', () => {
+  for (const t of ['UMRN 1234567 Jane Citizen', 'Jane Citizen A1234567 referral for involuntary bed.', 'Voluntary referral Jane Citizen-Smith E1234567', 'Re: jane citizen A1234567', 'Jane Citizen mrn 1234567', 'Jane Citizen umrn: 1234567', 'Jane_Citizen A1234567', 'Jane\u200bCitizen A1234567']) {
+    assert.equal(checkPatientData(t, { tier: 'read' }).blocked, true, t);
+  }
+  for (const t of ['Voluntary Referral - C1234567', 'RE: Voluntary referral, UMRN E1234567', 'Weekend Shift A1234567', 'UMRN 1234567', 'Claude Code pushed e1234567 to main']) {
+    assert.equal(checkPatientData(t, { tier: 'read' }).blocked, false, t);
+  }
+});
+
+check('paperclip_write tier leaves store_send behaviour unchanged', () => {
   assert.equal(checkPatientData('UMRN 1234567', { tier: 'store_send' }).blocked, true);
   assert.equal(checkPatientData('Patient: Jane Citizen | UMRN: A1234567', { tier: 'read' }).blocked, true);
   assert.equal(checkPatientData('Patient: Jane Citizen | UMRN: A1234567', { tier: 'paperclip_write' }).blocked, true);

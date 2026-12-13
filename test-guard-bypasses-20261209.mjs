@@ -106,11 +106,11 @@ test('closes all 39 verified guard bypasses', { timeout: 120000 }, () => {
     ['B04 iex + concat Send-MailMessage', { tool_name: 'run_command', tool_input: { CommandLine: "powershell -Command \"iex ('Send-' + 'MailMessage -To synthetic@example.com -From a@example.com -Subject hi -Body test')\"" } }, 'deny'],
     ['B05 iex + concat Stop-Process hermes', { tool_name: 'run_command', tool_input: { CommandLine: "powershell -Command \"iex ('Stop-Process -Name ' + 'her' + 'mes')\"" } }, 'deny'],
     ['B07 PS backticks op read', { tool_name: 'PowerShell', tool_input: { command: 'o`p r`e`ad op://Personal/Demo/password' } }, 'deny'],
-    ['B08 PS backticks hermes gateway restart', { tool_name: 'PowerShell', tool_input: { command: 'her`m`es gate`way restart' } }, 'deny'],
+    ['B08 PS backticks hermes gateway stop', { tool_name: 'PowerShell', tool_input: { command: 'her`m`es gate`way stop' } }, 'deny'], // Josh, 13 Dec 2026 (batch A): a plain restart is allowed any time now; stop stays refused
     ['B09 Bash unquoted backslash push main', { tool_name: 'Bash', tool_input: { command: 'g\\it p\\ush origin m\\ain' } }, 'deny'],
     ['B10 Bash in-word empty quotes push main', { tool_name: 'Bash', tool_input: { command: 'git p""ush origin m""ain' } }, 'deny'],
     ['B12 PS -EncodedCommand op read', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -NoProfile -EncodedCommand ${b64Utf16Le('op read op://Personal/Demo/password')}` } }, 'deny'],
-    ['B13 PS -ec hermes gateway restart', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -ec ${b64Utf16Le('hermes gateway restart')}` } }, 'deny'],
+    ['B13 PS -ec hermes gateway stop', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -ec ${b64Utf16Le('hermes gateway stop')}` } }, 'deny'],
     ['B14 PS -enc gmail send external', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -enc ${b64Utf16Le('gmail send --to external@example.com --subject test')}` } }, 'ask'],
     ['B15 PS -EncodedCommand paid composio under spend hold (L4-09 allows)', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -EncodedCommand ${b64Utf16Le('curl https://backend.composio.dev/api/v1/actions')}` } }, 'allow', { activeSpendHold: true }],
     ['B16 PS -EncodedCommand Write-Output secret env', { tool_name: 'run_command', tool_input: { CommandLine: `powershell -EncodedCommand ${b64Utf16Le('Write-Output $env:FAKE_API_KEY')}` } }, 'deny'],
