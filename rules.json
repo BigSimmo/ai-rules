@@ -49,7 +49,7 @@
   ],
   "key_updates": {
     "L7.0": "hardstops.mjs + hardstops.py (vital fence R57/R98, R38 signed approvals, R104 Godmode lock, R102 taint rule, L1.15 temporary prod open window)",
-    "L7.2": "RG83 replaced: Dot guarded direct PC door + Crosswalk fallback",
+    "L7.2": "RG83 replaced: Dot guarded direct PC door + Paperclip issue (Crosswalk post points to it; no task fallback)",
     "L7.3": "56-keep consistency sweep (R33, R36, R71, R77, R87, R24, R3 verified consistent)",
     "L7.4": "core.md <2.5 KB target + 32 KiB end-of-block canary + HOOKS.md updated",
     "L7.7": "Memory provenance metadata (source, date, untrusted) in supermemory_hook.py"
