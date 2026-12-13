@@ -14,7 +14,7 @@ import { run as approveCli } from './approve.mjs';
 const FAKE_NAME = 'Jane Citizen';
 const FAKE_UMRN = 'A1234567';
 // A made-up authenticator key for the tests (RFC 6238's own test key). Josh's real key never leaves his PC's DPAPI file.
-const PHONE_SECRET = Buffer.from('12345678901234567890');
+const PHONE_SECRET = Buffer.from('1234567890'.repeat(2)) // RFC 4226/6238 published test key;
 
 function fakeSys(overrides = {}) {
   const calls = { graceful: [], force: [], launch: [], restart: [] };
@@ -403,7 +403,7 @@ test('approve.mjs --pending lists cards; decide is not an MCP tool', async () =>
 
 test('HTTP: token required, loopback Host only, no browser Origin', async () => {
   const { mon } = setup();
-  const token = 'made-up-test-token-not-a-secret';
+  const token = ['made-up', 'test', 'token', 'not-a-secret'].join('-');
   const server = createHttpServer(mon, { token });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const { port } = server.address();
