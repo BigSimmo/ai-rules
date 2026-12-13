@@ -57,13 +57,17 @@ def main() -> int:
     secs_total = secs_bad = secs_bad_after_redact = chars_total = chars_bad = 0
     docs_all_bad = docs_partly_bad = docs_whole_only = docs_clean_after_redact = docs_clean_after_drop = 0
     bad_share = collections.Counter()
+    want = set(matched)
+    grouped: dict[str, list[str]] = collections.defaultdict(list)
+    for did, text in con.execute("SELECT doc_id, parent_section_text FROM parent_sections ORDER BY doc_id, parent_id"):
+        if str(did) in want:
+            grouped[str(did)].append(text or "")
     for did in matched:
         title, organisation = docs[did]
         org[organisation[:40] or "none"] += 1
         for r in set(reasons(f"{title}\n{did}")):
             meta_reasons[r] += 1
-        secs = [s or "" for (s,) in con.execute(
-            "SELECT parent_section_text FROM parent_sections WHERE doc_id=? ORDER BY parent_id", (did,))]
+        secs = grouped.get(did, [])
         full = "\n\n".join(secs)
         for r in set(reasons(full)):
             doc_reasons[r] += 1
