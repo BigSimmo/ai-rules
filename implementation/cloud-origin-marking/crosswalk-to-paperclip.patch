@@ -1,0 +1,26 @@
+--- a/~/.paperclip/bridges/crosswalk-to-paperclip.py
++++ b/~/.paperclip/bridges/crosswalk-to-paperclip.py
+@@ -86,12 +86,23 @@
+     return out
+ 
+ 
++def origin_label(task: dict[str, Any]) -> str:
++    """Who posted the Crosswalk task, on one plain line ("unknown" when nobody is on record)."""
++    # Disallowed characters become "_", so a decorated name such as "(Josh)" can never read as Josh.
++    by = re.sub(r"[^A-Za-z0-9 ._@-]", "_", str(task.get("by") or "")).strip()[:80]
++    return by or "unknown"
++
++
+ def build_description(task: dict[str, Any], board: str, deferred_row: int | None = None) -> str:
+     cw_id = str(task.get("id") or "")
+     lines = [
+         f"Mirrored from Crosswalk task `{board}/{cw_id}` (one-way copy; Crosswalk is the source of truth).",
+         f"Crosswalk board: https://crosswalk.to/{board}/tasks",
+         f"Crosswalk owner: {task.get('for') or '-'} | added by: {task.get('by') or '-'} | created: {task.get('created_at') or '-'}",
++        # 13 Dec 2026 (Lane 2, ai-rules hermes-cloud-pc-shell-approval-spec.md, route crosswalk): the PC worker reads
++        # this line, so a PC agent started on a Crosswalk task that Josh did not post runs marked as Hermes Cloud's
++        # work (PC_TASK_VIA=crosswalk). It can only add a mark: a missing poster counts as not Josh.
++        f"pc-task-origin: {origin_label(task)}",
+     ]
+     if deferred_row:
+         lines.append(f"DEFERRED by Josh: Crosswalk {board} deferred table row {deferred_row}. No due date while deferred.")
