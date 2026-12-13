@@ -3219,8 +3219,8 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                 'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on edge-hub write." + _PATIENT_RETRY,
             }
         # Josh, 13 Dec 2026 (second guard review): Edge Hub is his own Worker, so its writes (inbox items, workflows,
-        # watcher and share revokes) no longer ask. Creating a share link is new public exposure and still asks.
-        if target == 'edge_share_create':
+        # watcher and share revokes) no longer ask. Creating a share link (new public exposure) and queueing a PC command (its own route) still ask.
+        if target in ('edge_share_create', 'edge_pc_cmd_enqueue'):
             return {'decision': 'ask'}
         return {'decision': 'allow'}
 
