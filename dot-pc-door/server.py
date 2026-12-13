@@ -415,7 +415,8 @@ def make_handler(door: Door):
             self._send(405, {"error": "use POST"})
 
         def do_POST(self):
-            if self.path.rstrip("/") != "/mcp":
+            # /pc-door/mcp is the path rule on the Access-protected mail-mcp tunnel host (same pattern as pc-monitor).
+            if self.path.rstrip("/") not in ("/mcp", "/pc-door/mcp"):
                 return self._send(404, {"error": "not found"})
             if not door.token_ok(self.headers.get("Authorization")):
                 door.audit("auth", "refused")
@@ -476,10 +477,12 @@ def _run_logged(argv: list[str] | None = None) -> int:
         args = list(sys.argv[1:] if argv is None else argv)
         if "--state-dir" in args and args.index("--state-dir") + 1 < len(args):
             state = args[args.index("--state-dir") + 1]
-        state = state or os.environ.get("DOT_PC_DOOR_STATE")
+        # Same fallback as main(), so a crash with no --state-dir still leaves a log.
+        state = state or os.environ.get("DOT_PC_DOOR_STATE") or str(pathlib.Path(os.environ.get("LOCALAPPDATA", str(HERE))) / "dot-pc-door")
         try:
             if state:
                 log = pathlib.Path(state) / "startup-error.log"
+                log.parent.mkdir(parents=True, exist_ok=True)
                 stamp = _dt.datetime.now(_dt.timezone.utc).isoformat()
                 with log.open("a", encoding="utf-8") as fh:
                     fh.write(f"--- {stamp} user={os.environ.get('USERNAME', '?')}\n{traceback.format_exc()}\n")
