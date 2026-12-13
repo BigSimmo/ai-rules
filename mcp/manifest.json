@@ -424,7 +424,7 @@
       "cloud_endpoint": "cloud gateway search_everywhere tool (cloudflare-edge-hub PR 10; not deployed until Josh says yes)",
       "patient_data_boundary": "read-only; snippets <=300 chars; cloud door drops patient-flagged results and skips onedrive_doh, supermemory, Health WA Patient documents and Clinical-OCR-* (exclusions.json); local door masks patient data",
       "credential_ref": "none new: reuses hub route credentials; Crosswalk uses the Codex Crosswalk key; Supermemory uses Credential Manager HermesSecrets/SEARCH_SUPERMEMORY_KEY entered by Josh via set-supermemory-key.ps1",
-      "notes": "One search across Notion, Drive, OneDrive, Zotero, Crosswalk, Paperclip, Clinical RAG, mail and Supermemory (mcp/SEARCH-EVERYWHERE.md). ESTOP returns nothing; content-free audit at ~/.codex/log/search-everywhere-audit.jsonl. Copilot waits on guard PR 314."
+      "notes": "One search across Notion, Drive, OneDrive, Zotero, Crosswalk, Paperclip, Clinical RAG, mail and Supermemory (mcp/SEARCH-EVERYWHERE.md). ESTOP returns nothing; content-free audit at ~/.codex/log/search-everywhere-audit.jsonl."
     },
     "pc-monitor": {
       "t_ref": "PCMON-20261212",
@@ -1385,13 +1385,16 @@
         "~/.copilot/mcp-config.json"
       ],
       "write_method": "audit-only",
-      "live_audit_date": "2026-12-09",
+      "live_audit_date": "2026-12-13",
       "live_mcp_servers": {
         "enabled": [
           "browser-use",
           "clinical-rag",
           "colab-headless",
           "colab-mcp",
+          "outlook-local",
+          "pc-monitor",
+          "search-everywhere",
           "supermemory"
         ],
         "disabled": []
@@ -1411,12 +1414,13 @@
           "clinical-rag",
           "supermemory",
           "colab-headless",
-          "gh-cli"
+          "gh-cli",
+          "outlook-local",
+          "search-everywhere"
         ],
         "on_demand": [
           "browser-use",
           "colab-mcp",
-          "outlook-local",
           "paperclip",
           "chrome-devtools-mcp"
         ],
@@ -1432,14 +1436,14 @@
       "duplicates_and_prune": [],
       "keep_list_coverage": {
         "clinical-rag": "present-enabled (local :8748 shim)",
-        "outlook-local": "absent (secondary PC CLI; not wired in ~/.copilot/mcp-config.json)",
+        "outlook-local": "present-enabled (local :8742)",
         "paperclip": "absent (secondary PC CLI; not wired in ~/.copilot/mcp-config.json)",
         "chrome-devtools-mcp": "absent (secondary PC CLI; not wired in ~/.copilot/mcp-config.json)",
         "colab-mcp": "present-enabled"
       },
       "b_table_resolved": {
-        "b1_client_surface": "5 live MCP servers verified in ~/.copilot/mcp-config.json",
-        "b2_keep_list": "2/5 present live (clinical-rag, colab-mcp); secondary PC CLI",
+        "b1_client_surface": "8 live MCP servers verified in ~/.copilot/mcp-config.json (13 Dec 2026)",
+        "b2_keep_list": "3/5 present live (clinical-rag, colab-mcp, outlook-local); secondary PC CLI",
         "b3_supermemory": "1 active writer (mcp:supermemory)",
         "b4_sign_in_loop_risk": "minimal static config; no OAuth MCPs"
       }
