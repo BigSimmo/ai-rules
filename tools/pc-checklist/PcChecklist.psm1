@@ -188,6 +188,7 @@ function Get-PcStepProblems([int]$Index, $Step) {
     $ok = $scriptRef -is [string] -and $scriptRef -cmatch $script:ScriptRef
     if ($ok) { $ok = -not (@($Matches[2].Split('/')) | Where-Object { $_ -eq '.' -or $_ -eq '..' }) }
     if (-not $ok) { $errors.Add("${where}: script must be ai-rules:<path>.ps1 or pc-control:<path>.ps1") }
+    elseif (Test-PcChecklistSecret $scriptRef) { $errors.Add("${where}: script looks like it holds a key") }
     $argList = @()
     if (Test-PcHas $Step 'args') { $argList = Get-PcField $Step 'args' }
     $argsOk = ($argList -is [array]) -and $argList.Count -le 10

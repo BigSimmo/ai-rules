@@ -126,7 +126,7 @@ def check_step(i, step):
     if not isinstance(detail, str) or u16len(detail) > 400:
         errors.append(f"{where}: detail must be text of at most 400 characters")
     action = step.get("action")
-    if action not in ACTIONS:
+    if not isinstance(action, str) or action not in ACTIONS:
         return errors + [f"{where}: action must be one of {sorted(ACTIONS)}"]
     for name in ("title", "detail"):
         if isinstance(step.get(name), str) and looks_secret(step[name]):
@@ -174,6 +174,8 @@ def check_step(i, step):
         match = SCRIPT_REF.fullmatch(script) if isinstance(script, str) else None
         if not match or any(part in (".", "..") for part in match.group(2).split("/")):
             errors.append(f"{where}: script must be ai-rules:<path>.ps1 or pc-control:<path>.ps1")
+        elif looks_secret(script):
+            errors.append(f"{where}: script looks like it holds a key")
         args = step.get("args", [])
         if not isinstance(args, list) or len(args) > 10 or not all(isinstance(a, str) and ARG_OK.fullmatch(a) for a in args):
             errors.append(f"{where}: args must be up to 10 simple words (letters, digits and _.:\\/=,@+-)")
@@ -218,7 +220,22 @@ def validate(data):
     else:
         for i, step in enumerate(steps, 1):
             errors.extend(check_step(i, step))
+    errors.extend(patient_problems(data))
     return errors
+
+
+def patient_problems(data):
+    """Run the shared store/send patient filter over every field (the window cannot, so agents must validate)."""
+    try:
+        if str(REPO) not in sys.path:
+            sys.path.insert(0, str(REPO))
+        from patient_filter import check_object_patient_data
+        result = check_object_patient_data(data, tier="store_send")
+    except Exception:  # noqa: BLE001 - fail closed if the shared filter is missing or broken
+        return ["patient check could not run: validate from the ai-rules checkout"]
+    if result.get("blocked"):
+        return ["checklist looks like it holds patient details: take them out"]
+    return []
 
 
 def new_checklist(title, source):

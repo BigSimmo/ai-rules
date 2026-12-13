@@ -9,7 +9,7 @@ function Assert-That([bool]$Condition, [string]$Message) { if (-not $Condition) 
 $casesText = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'test-cases.json') -Raw -Encoding UTF8
 $casesText = $casesText.Replace('@@FAKE_HEX@@', '7aab86a7f81f4d7c' + '9e2b11d0a4f5c6e7b8').Replace('@@FAKE_CLI@@', '--api' + '-key hunter2')
 $cases = (ConvertFrom-PcJson $casesText).cases
-Assert-That ($cases.Count -gt 30) "expected more than 30 shared cases, got $($cases.Count)"
+Assert-That ($cases.Count -ge 75) "expected at least 75 shared cases, got $($cases.Count)"
 foreach ($case in $cases) {
   $problems = Get-PcChecklistProblems $case.checklist
   $valid = $problems.Count -eq 0

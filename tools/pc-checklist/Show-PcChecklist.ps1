@@ -64,6 +64,23 @@ function Test-UnderFolder([string]$File, [string]$Folder) {
   return $f.StartsWith($d, [StringComparison]::OrdinalIgnoreCase)
 }
 
+# Keys are read only for a file that really sits on this PC: no network or removable drive,
+# and no junction, symlink or cloud-sync placeholder anywhere on its path.
+function Test-LocalFile([string]$File) {
+  try {
+    $full = [IO.Path]::GetFullPath($File)
+    if ($full.StartsWith('\\')) { return $false }
+    $drive = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($full))
+    if ($drive.DriveType -ne [IO.DriveType]::Fixed) { return $false }
+    $item = Get-Item -LiteralPath $full -Force
+    while ($item) {
+      if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+      $item = if ($item -is [IO.FileInfo]) { $item.Directory } else { $item.Parent }
+    }
+    return $true
+  } catch { return $false }
+}
+
 # ---------- Credential Manager (read only) ----------
 Add-Type -Namespace PcChecklist -Name Cred -MemberDefinition @"
 [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
@@ -172,7 +189,8 @@ function Read-State([string]$File) {
 function Save-State([string]$File, [int[]]$Done, [int]$Total) {
   $state = [ordered]@{ done = @($Done | Sort-Object); total = $Total; updated = (Get-Date).ToString('o') }
   # UTF-8 without a byte-order mark, so agents can read it with plain utf-8 on any PowerShell.
-  try { [IO.File]::WriteAllText((Get-StatePath $File), ($state | ConvertTo-Json), (New-Object Text.UTF8Encoding($false))) } catch { }
+  try { [IO.File]::WriteAllText((Get-StatePath $File), ($state | ConvertTo-Json), (New-Object Text.UTF8Encoding($false))); return $true }
+  catch { Show-Message "Couldn't save your ticks, so the agent won't see them:`n$($_.Exception.Message)" 'Warning'; return $false }
 }
 
 # ---------- What a button does ----------
@@ -262,7 +280,7 @@ function Show-Checklist([string]$File) {
   }
   $data = $r.Data
   $steps = @($data.steps)
-  $keysAllowed = (Test-UnderFolder $File $LocalDir) -or (Test-UnderFolder $File (Join-Path $AiRulesRoot 'tools'))
+  $keysAllowed = (Test-LocalFile $File) -and ((Test-UnderFolder $File $LocalDir) -or (Test-UnderFolder $File (Join-Path $AiRulesRoot 'tools')))
   $done = New-Object System.Collections.Generic.HashSet[int]
   foreach ($d in (Read-State $File)) { [void]$done.Add($d) }
 
@@ -286,7 +304,7 @@ function Show-Checklist([string]$File) {
   $table.Controls.Add($heading, 0, 0); $table.SetColumnSpan($heading, 3)
   $header = New-Object Windows.Forms.Label
   $header.AutoSize = $true; $header.ForeColor = 'DimGray'; $header.Margin = '3,0,3,14'
-  $header.Text = "From $($data.from). Do each step, then tick Done." + $(if (-not $keysAllowed) { '  (Synced from Google Drive.)' } else { '' })
+  $header.Text = "From $($data.from). Do each step, then tick Done." + $(if (-not $keysAllowed) { '  (Not saved on this PC, so key steps are off.)' } else { '' })
   $table.Controls.Add($header, 0, 1); $table.SetColumnSpan($header, 3)
 
   $row = 2
@@ -318,7 +336,7 @@ function Show-Checklist([string]$File) {
     $check.Add_CheckedChanged({
       param($s, $e)
       if ($s.Checked) { [void]$done.Add([int]$s.Tag) } else { [void]$done.Remove([int]$s.Tag) }
-      Save-State $File ([int[]]@($done)) $steps.Count
+      [void](Save-State $File ([int[]]@($done)) $steps.Count)
       $script:Progress.Text = "$($done.Count) of $($steps.Count) done"
     })
 
@@ -374,7 +392,7 @@ function Show-Checklist([string]$File) {
       New-Item -ItemType Directory -Path $doneDir -Force | Out-Null
       $stamp = (Get-Date).ToString('yyyyMMdd-HHmm')
       $base = [IO.Path]::GetFileNameWithoutExtension($File)
-      Save-State $File ([int[]]@($done)) $steps.Count
+      if (-not (Save-State $File ([int[]]@($done)) $steps.Count)) { return }
       Move-Item -LiteralPath $File -Destination (Join-Path $doneDir "$base-$stamp.json")
       $sp = Get-StatePath $File
       if (Test-Path -LiteralPath $sp) { Move-Item -LiteralPath $sp -Destination (Join-Path $doneDir "$base-$stamp.state.json") }

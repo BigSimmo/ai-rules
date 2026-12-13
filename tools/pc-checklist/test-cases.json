@@ -1296,6 +1296,22 @@
      }
     ]
    }
+  },
+  {
+   "name": "script name that looks like a key",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Run it",
+    "from": "Codex",
+    "steps": [
+     {
+      "title": "Run",
+      "action": "run",
+      "script": "ai-rules:tools/@@FAKE_HEX@@.ps1"
+     }
+    ]
+   }
   }
  ]
 }

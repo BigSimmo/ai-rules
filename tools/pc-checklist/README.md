@@ -67,13 +67,16 @@ your work is blocked on two or more things only he can do at the PC. One step ca
   `--token`-style flags, or any long random string) is refused. Name the Windows Credential Manager entry
   instead (`secret: "HermesSecrets/NAME"`, the same store `set-supermemory-key.ps1` writes). The window
   reads it only when Josh clicks, keeps it out of clipboard history and clears it after 60 seconds.
-  Key steps only work for checklists saved on the PC, never ones synced from Drive. No 1Password CLI.
+  Key steps only work for checklists saved on a fixed drive of the PC, with no network drive, junction,
+  link or cloud-sync placeholder on the path; never ones synced from Drive. No 1Password CLI.
 - **Links:** only the schemes above; no `file:`, `javascript:`, plain `http` sites, port 9222, or
   query strings that carry a token, key or code.
 - **Paths:** never programs or scripts (`.exe`, `.ps1`, `.lnk`…), browser profiles or `D:\secrets`.
 - **Run steps:** only scripts already inside the ai-rules checkout or `%LOCALAPPDATA%\hermes\pc-control`,
   no `..`, simple arguments only. Josh sees the exact command and confirms; admin shows Windows' prompt.
-- **No patient or WA Health content** in any field. Every row shows what its button will do.
+- **No patient or WA Health content** in any field. `pc_checklist.py validate` runs the shared store/send
+  patient filter (`patient_filter.py`) over every field; the window does not, so always validate first.
+  Every row shows what its button will do.
 - The window is Josh's tool: an agent never clicks its buttons, ticks its boxes or runs its steps for him.
 
 ## Files

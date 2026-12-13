@@ -24,11 +24,23 @@ def load_cases():
 class SharedCases(unittest.TestCase):
     def test_cases(self):
         cases = load_cases()
-        self.assertGreater(len(cases), 30)
+        self.assertGreaterEqual(len(cases), 75)  # raise this when you add cases, so a truncated file fails
         for case in cases:
             with self.subTest(case["name"]):
                 errors = pc_checklist.validate(case["checklist"])
                 self.assertEqual(not errors, case["valid"], errors)
+
+    def test_patient_details_refused(self):
+        # Built from parts so repo scanners don't see a patient-shaped string in this file.
+        text = "Call about " + "Patient " + "Jane Citizen" + ", UMRN " + "A" + "1234567"
+        bad = {"version": 1, "title": "Ward call", "from": "Codex", "steps": [{"title": text, "action": "none"}]}
+        self.assertTrue(any("patient" in e for e in pc_checklist.validate(bad)))
+        self.assertEqual(pc_checklist.validate(dict(bad, steps=[{"title": "Call the ward", "action": "none"}])), [])
+
+    def test_non_text_action_is_refused_not_crashed(self):
+        for action in (["open"], {"a": 1}):
+            bad = {"version": 1, "title": "Odd", "from": "Codex", "steps": [{"title": "Odd", "action": action}]}
+            self.assertTrue(pc_checklist.validate(bad))
 
     def test_examples_are_valid(self):
         examples = sorted((HERE / "examples").glob("*.json"))
