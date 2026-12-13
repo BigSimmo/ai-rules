@@ -7,7 +7,7 @@ function Assert-That([bool]$Condition, [string]$Message) { if (-not $Condition) 
 
 # Fake key-shaped values are built here, not stored in test-cases.json, so secret scanners don't flag the fixtures.
 $casesText = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'test-cases.json') -Raw -Encoding UTF8
-$casesText = $casesText.Replace('@@FAKE_HEX@@', '7aab86a7f81f4d7c' + '9e2b11d0a4f5c6e7b8').Replace('@@FAKE_CLI@@', '--api' + '-key hunter2')
+$casesText = $casesText.Replace('@@FAKE_HEX@@', '7aab86a7f81f4d7c' + '9e2b11d0a4f5c6e7b8').Replace('@@FAKE_CLI@@', '--api' + '-key hunter2').Replace('@@FAKE_SK1@@', 'sk' + '-proj-abcdefghijklmnopqrstuvwx').Replace('@@FAKE_GH1@@', 'ghp' + '_abcdefghijklmnopqrstuvwxyz0123')
 $cases = (ConvertFrom-PcJson $casesText).cases
 Assert-That ($cases.Count -ge 75) "expected at least 75 shared cases, got $($cases.Count)"
 foreach ($case in $cases) {
@@ -25,7 +25,7 @@ Assert-That ($notChecklist.Problems.Count -gt 0) 'a file that is not a checklist
 $missing = Read-PcChecklist (Join-Path $PSScriptRoot 'no-such-file.json')
 Assert-That ($missing.Problems.Count -gt 0) 'a missing file must be refused, not throw'
 
-Assert-That (Test-PcChecklistSecret 'sk-ant-abcdefghijklmnopqrstuvwx') 'Anthropic-style key must be caught'
+Assert-That (Test-PcChecklistSecret ('sk' + '-ant-abcdefghijklmnopqrstuvwx')) 'Anthropic-style key must be caught'
 Assert-That (-not (Test-PcChecklistSecret 'Paste it into your private Cloud Hermes chat')) 'plain sentence must pass'
 # A provider pattern that only sensitive-patterns.json has (not the 3 fallbacks) proves the shared file loaded.
 Assert-That (Test-PcChecklistSecret ('xox' + 'b-1234567890-abcdefghijklmnop')) 'shared sensitive-patterns.json must load (Slack token shape)'
