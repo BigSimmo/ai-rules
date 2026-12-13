@@ -385,7 +385,7 @@ function Show-Checklist([string]$File) {
   })
   $finish = New-Object Windows.Forms.Button; $finish.Text = 'All finished: file it away'; $finish.AutoSize = $true
   $finish.Add_Click({
-    $builtIn = Test-UnderFolder $File (Join-Path $AiRulesRoot 'tools')
+    $builtIn = Test-UnderFolder $File (Join-Path (Join-Path $AiRulesRoot 'tools') 'pc-checklist')
     $question = if ($builtIn) { 'Close this built-in checklist? It stays where it is, ready for next time.' } else { 'Move this checklist to the done folder?' }
     $answer = [Windows.Forms.MessageBox]::Show($question, 'PC checklist', 'YesNo', 'Question')
     if ($answer -ne 'Yes') { return }
