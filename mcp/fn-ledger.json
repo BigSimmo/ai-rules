@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-09",
-  "manifest_sha256": "b802563611378c29cf886b920e66adb1edaafb3cea3192b4c2d45f9dfefa6464",
+  "manifest_sha256": "6a750b63a4d114746ac8ffa6d280de240e79c8d98e7ecb25bdf2240029d2e599",
   "publish_targets": [
     "crosswalk",
     "edge-hub"
@@ -191,13 +191,14 @@
         "clinical-rag",
         "colab-headless",
         "gh-cli",
+        "outlook-local",
+        "search-everywhere",
         "supermemory"
       ],
       "on_demand_tools": [
         "browser-use",
         "chrome-devtools-mcp",
         "colab-mcp",
-        "outlook-local",
         "paperclip"
       ],
       "off_tools": [
@@ -212,7 +213,7 @@
       "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
         "clinical-rag": "present-enabled (local :8748 shim)",
-        "outlook-local": "absent (secondary PC CLI; not wired in ~/.copilot/mcp-config.json)",
+        "outlook-local": "present-enabled (local :8742)",
         "paperclip": "absent (secondary PC CLI; not wired in ~/.copilot/mcp-config.json)",
         "chrome-devtools-mcp": "absent (secondary PC CLI; not wired in ~/.copilot/mcp-config.json)",
         "colab-mcp": "present-enabled"
@@ -943,12 +944,12 @@
         "antigravity",
         "claude_code",
         "codex",
+        "copilot_cli",
         "gemini_cli",
         "grok",
         "hermes_local"
       ],
       "on_demand_clients": [
-        "copilot_cli",
         "dot",
         "openclaw"
       ],
@@ -1043,6 +1044,7 @@
         "antigravity",
         "claude_code",
         "codex",
+        "copilot_cli",
         "grok",
         "hermes_local"
       ],
