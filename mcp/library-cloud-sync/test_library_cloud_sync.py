@@ -292,6 +292,7 @@ class SyncTests(unittest.TestCase):
         self.assertTrue(att and all(s.get("enabled") is False for s in att))
         clin = [s for s in cfg["sources"] if s["source"] == "clinical_library"]
         self.assertTrue(clin and all(not any(b.upper().startswith("BUCKET_3") for b in s["allowed_buckets"]) for s in clin))
+        self.assertTrue(all(s.get("enabled") is False for s in clin))
         hw = [s for s in cfg["sources"] if "health wa" in s.get("root", "").lower()]
         self.assertTrue(hw and all(s.get("enabled") is False for s in hw))
 

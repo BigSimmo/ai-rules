@@ -33,7 +33,8 @@
       "allowed_buckets": [
         "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
       ],
-      "_note": "Only BUCKET_1 until Josh confirms which other buckets the private clinical RAG already serves to cloud agents. BUCKET_3 is refused in code."
+      "_note": "OFF (13 Dec PC check): this router points at verbatim folders, and only ~230 of ~4,681 exist on disk; the clinical RAG itself reads guidelines_chunks.parquet / guidelines_catalog.sqlite. Uploading 139 stray docs would mislead. Josh decides whether the full clinical library (incl. ~2,230 WA Health SOPs, all tagged BUCKET_1) goes to the cloud copy; that needs a reader for the RAG store. BUCKET_3 is refused in code.",
+      "enabled": false
     }
   ]
 }
