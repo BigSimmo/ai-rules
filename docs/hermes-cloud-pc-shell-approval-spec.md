@@ -169,7 +169,7 @@ device allowlist, no Hermes Cloud name), `exec` aimed at the node is refused whe
 (deleting, secrets, mail sends, money, ESTOP) or cannot be read (encoded or evaluated); the refusal names the gate
 submit line. Other commands run, as Josh chose for OpenClaw on 13 Dec 2026 (decision card 03:49Z, "Yes, all four":
 agent-sent PC tasks allowed, keeping the vital set; the PC adapter `run-openclaw.mjs` refuses the same set by task
-text). **Not live until the plugin is deployed
+text). Since 14 Dec the same check also covers the node's file-transfer tools, raw `nodes` invoke, node MCP tools and agent CLI runs: a secrets, ESTOP or guard file path, or a vital-set MCP call or agent prompt, is refused; whole-folder copies and node commands not on its allow list fail closed, paths are resolved (dot segments, NTFS streams) before matching, an 8.3 short name under a working folder fails closed, and credential files (agent CLI sign-ins, GitHub CLI `hosts.yml`, `.netrc`, `.npmrc`, Docker config, Chrome/Edge `Login Data`/`Cookies`/`Local State`) count as secrets (plugin README). **Not live until the plugin is deployed
 on the Hostinger gateway** (its README, Rollout); until then the gap stays open. PR 341's wiring makes each PC
 agent's hooks run `cloud-origin-shell-guard.mjs`, so the mark now has effect on those agents.
 
