@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decideCloudExec, runOrigin, settings, targetsNode, vitalInCommand } from './cloud-origin-core.mjs';
@@ -126,4 +127,11 @@ test('Cloud run: inline interpreter code and runtime deletes are refused (PR 366
     'pwsh -Command "[System.IO.File]::Delete(\'C:/Temp/made-up.txt\')"',
   ]) assert.ok(blocked(decideCloudExec({ ...exec(c), ctx: cloud, cfg: cfg() })), c);
   assert.equal(decideCloudExec({ ...exec('python made-up-script.py --check'), ctx: cloud, cfg: cfg() }), undefined, 'a script file is not inline code');
+});
+
+test('plugin modules load through require() (no top-level await; the gateway loader require()s the plugin)', () => {
+  const require = createRequire(import.meta.url);
+  for (const m of ['./cloud-origin-core.mjs', './cloud-intake.mjs', './estop-core.mjs']) {
+    assert.doesNotThrow(() => require(m), m);
+  }
 });
