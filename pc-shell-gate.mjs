@@ -31,6 +31,8 @@ import { ROUTE_LABELS, SUBMIT_ROUTES, cloudOriginFromEnv, isLowRisk } from './cl
 export const MAX_COMMAND_CHARS = 1500;
 export const APPROVAL_TIMEOUT_MS = 5 * 60_000;
 export const RUN_TIMEOUT_MS = 10 * 60_000;
+// How long an approved or standing run waits for the one-at-a-time lock before it is refused.
+const RUN_WAIT_MS = 120_000;
 export const OUTPUT_CAP_CHARS = 16_000;
 const CAPTURE_CAP_BYTES = 256 * 1024;
 const PATIENT_MASK = '[patient details removed]';
@@ -55,6 +57,7 @@ function paths(env = process.env) {
     used: path.join(base, 'used'),
     log: path.join(base, 'requests.jsonl'),
     running: path.join(base, 'running.json'),
+    standing: path.join(base, 'standing.json'),
   };
 }
 
@@ -188,8 +191,63 @@ export function precheck(command, { env = process.env, estopPath = defaultEstopP
   const guarded = guard(text, { env });
   if (guarded) return { refused: guarded, card: false };
   const risks = riskWarnings(text);
+  // A command Josh has said to always allow runs with no card, but only while its text is exactly the same.
+  if (standingApproval(text, env)) return { refused: null, card: false, risks, standing: true };
   // Josh, 12 Dec 2026: "Ask only for risky ones". Plain reads, git reads and worktree edits run without a card.
   return { refused: null, card: !(risks.length === 0 && isLowRisk(text)), risks };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Standing approvals: "always allow this exact command" (for Hermes Cloud's recurring probes). Matched on the
+// SHA-256 of the full text, so any change at all needs a new card. Only Claude or Codex, passing on Josh's own words
+// and not doing Hermes Cloud's work, may add one. Every refusal check above still runs first.
+// ---------------------------------------------------------------------------------------------------------------
+const fullHash = text => createHash('sha256').update(String(text), 'utf8').digest('hex');
+
+export function readStanding(env = process.env) {
+  try {
+    const list = JSON.parse(readFileSync(paths(env).standing, 'utf8'));
+    return Array.isArray(list) ? list.filter(e => e && /^[0-9a-f]{64}$/.test(e.sha256)) : [];
+  } catch { return []; }
+}
+
+export function standingApproval(text, env = process.env) {
+  const h = fullHash(text);
+  return readStanding(env).find(e => e.sha256 === h) ?? null;
+}
+
+// Bound to a live card: the command text comes from the pending card (never from the caller), and the same call
+// records Josh's yes for that card through recordDecision, so the card is consumed exactly like a one-off approval.
+export function addStanding({ id, code, by, words, chat, saidAt }, { env = process.env, now = Date.now() } = {}) {
+  if (cloudOriginFromEnv(env).cloud) return { ok: false, why: "an agent doing Hermes Cloud's work cannot pass on Josh's answer" };
+  const cfg = readConfig(env);
+  if (!cfg || !isRelayAgent(cfg, by)) return { ok: false, why: 'only Claude or Codex may pass on Josh’s answer' };
+  if (!/\balways\b/i.test(String(words ?? '')) || decisionFromWords(words) !== 'approve') {
+    return { ok: false, why: 'Josh’s words must say yes and always (for example "yes, always allow it")' };
+  }
+  if (!ID_RE.test(String(id))) return { ok: false, why: 'name the card (its id and code) Josh answered' };
+  const p = paths(env);
+  let req;
+  try { req = JSON.parse(readFileSync(path.join(p.pending, `${id}.json`), 'utf8')); } catch { return { ok: false, why: 'that card is not pending (answered, expired or unknown)' }; }
+  const text = String(req.command ?? '');
+  if (!text.trim()) return { ok: false, why: 'no command' };
+  const decided = recordDecision({ id, code, by, words, chat, saidAt }, { env, now });
+  if (!decided.ok) return { ok: false, why: decided.reason };
+  ensureDirs(p);
+  const list = readStanding(env).filter(e => e.sha256 !== fullHash(text));
+  list.push({ sha256: fullHash(text), hash: shortHash(text), text, by: relayAgentId(by), chat: chat ?? null, words: String(words), at: new Date(now).toISOString() });
+  writeFileSync(p.standing, JSON.stringify(list, null, 2));
+  logLine({ command: text, hash: shortHash(text), outcome: 'standing-added', reason: `${relayAgentId(by)}: ${String(words).slice(0, 120)}` }, { env });
+  return { ok: true, hash: shortHash(text) };
+}
+
+export function removeStanding(hash, { env = process.env } = {}) {
+  const p = paths(env);
+  ensureDirs(p);
+  const list = readStanding(env);
+  const keep = list.filter(e => e.hash !== hash && e.sha256 !== hash);
+  writeFileSync(p.standing, JSON.stringify(keep, null, 2));
+  return list.length - keep.length;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -384,13 +442,29 @@ export function activeRun(env = process.env) {
   return null;
 }
 
-export function claimRun(request, { env = process.env, pid = process.pid } = {}) {
+// kind 'standing' (a "yes, always" command) holds the same one-at-a-time lock but leaves waiting cards open: its text
+// is fixed and Josh has already seen it, and Hermes Cloud runs these every few seconds, so closing cards on each one
+// would make every card for Josh fail. A carded ('approved') run still closes every other waiting card.
+export function claimRun(request, { env = process.env, pid = process.pid, kind = 'approved' } = {}) {
   const p = paths(env);
   ensureDirs(p);
   if (activeRun(env)) return false;
-  try { writeFileSync(p.running, JSON.stringify({ id: request.id, pid, started: Date.now() }), { flag: 'wx' }); } catch { return false; }
-  for (const name of readdirSync(p.pending)) if (name !== `${request.id}.json`) rmSync(path.join(p.pending, name), { force: true });
+  try { writeFileSync(p.running, JSON.stringify({ id: request.id, pid, kind, started: Date.now() }), { flag: 'wx' }); } catch { return false; }
+  if (kind !== 'standing') for (const name of readdirSync(p.pending)) if (name !== `${request.id}.json`) rmSync(path.join(p.pending, name), { force: true });
   return true;
+}
+
+// Waits for the lock instead of failing at once. A standing run waits behind any run; a carded run waits only behind
+// standing runs (short, fixed scripts) and is refused if another carded run holds the lock.
+export async function waitClaim(request, { env = process.env, kind = 'approved', waitMs = RUN_WAIT_MS, pollMs = 250, clock = () => Date.now() } = {}) {
+  const until = clock() + waitMs;
+  for (;;) {
+    if (claimRun(request, { env, kind })) return true;
+    const holder = activeRun(env);
+    if (kind !== 'standing' && holder && holder.kind !== 'standing') return false;
+    if (clock() >= until) return false;
+    await new Promise(r => setTimeout(r, pollMs));
+  }
 }
 
 export function releaseRun(request, { env = process.env } = {}) {
@@ -538,6 +612,7 @@ export async function handleRequest(command, {
   timeoutMs = APPROVAL_TIMEOUT_MS,
   clock = () => Date.now(),
   via = null,
+  runWaitMs = RUN_WAIT_MS,
 } = {}) {
   const started = clock();
   try { sweep({ env, now: started }); } catch {}
@@ -549,13 +624,23 @@ export async function handleRequest(command, {
   }
   if (!pre.card) {
     const auto = { id: `auto-${shortHash(`${command}${started}`).slice(0, 8)}` };
-    const res = await run(command, { cwd, env: approvedRunEnv(env, auto) });
+    // A standing approval holds the one-approved-command-at-a-time lock for its whole run, and waits its turn.
+    if (pre.standing && !(await waitClaim(auto, { env, kind: 'standing', waitMs: runWaitMs, pollMs: Math.min(pollMs, 250), clock }))) {
+      logLine({ command, hash, cwd, via, outcome: 'refused', reason: 'another approved command is still running' }, { env });
+      return { exit: EXIT.refused, stdout: '', stderr: 'REFUSED by the PC shell gate: another approved command is still running. Ask again when it has finished. Nothing was run.\n' };
+    }
+    let res;
+    try {
+      res = await run(command, { cwd, env: approvedRunEnv(env, auto) });
+    } finally {
+      if (pre.standing) releaseRun(auto, { env });
+    }
     const out = filterOutput(res.output);
-    logLine({ id: auto.id, command, hash, cwd, via, outcome: 'low-risk', reason: res.timedOut ? 'stopped at the 10-minute limit' : null, exit: res.code, ms: res.ms }, { env });
+    logLine({ id: auto.id, command, hash, cwd, via, outcome: pre.standing ? 'standing' : 'low-risk', reason: res.timedOut ? 'stopped at the 10-minute limit' : null, exit: res.code, ms: res.ms }, { env });
     return { exit: res.code, stdout: out.text, stderr: res.timedOut ? 'Stopped at the 10-minute limit.\n' : '' };
   }
   const busy = activeRun(env);
-  if (busy) {
+  if (busy && busy.kind !== 'standing') {
     logLine({ command, hash, cwd, via, outcome: 'refused', reason: 'another approved command is still running' }, { env });
     return { exit: EXIT.refused, stdout: '', stderr: 'REFUSED by the PC shell gate: another approved command is still running. Ask again when it has finished. Nothing was run.\n' };
   }
@@ -576,7 +661,7 @@ export async function handleRequest(command, {
   }
   // Everything the approved command starts is marked as Hermes Cloud's work, so nothing inside it can pass on an
   // answer, switch the shell back on or touch the gate (cloud-intake.mjs, cloud-origin-shell-guard.mjs).
-  if (!claimRun(request, { env })) {
+  if (!(await waitClaim(request, { env, kind: 'approved', waitMs: runWaitMs, pollMs: Math.min(pollMs, 250), clock }))) {
     logLine({ id: request.id, command, hash, cwd, via, outcome: 'refused', reason: 'another approved command started first' }, { env });
     return { exit: EXIT.refused, stdout: '', stderr: 'REFUSED by the PC shell gate: another approved command started first. Ask again. Nothing was run.\n' };
   }
@@ -597,7 +682,8 @@ export async function handleRequest(command, {
  * so the card shows, and every check runs on, the plain text. Anything else is passed through unchanged, so any other
  * encoded form (or one nested inside the decoded text) is still refused as hidden.
  */
-const ENVELOPE_RE = /^\s*(?:powershell(?:\.exe)?)\s+-NoProfile\s+-NonInteractive\s+-EncodedCommand\s+['"]?([A-Za-z0-9+/]+={0,2})['"]?\s*$/i;
+// Hermes Cloud's helper also adds -ExecutionPolicy Bypass (seen live, 12 Dec 2026).
+const ENVELOPE_RE = /^\s*(?:powershell(?:\.exe)?)\s+-NoProfile\s+-NonInteractive(?:\s+-ExecutionPolicy\s+Bypass)?\s+-EncodedCommand\s+['"]?([A-Za-z0-9+/]+={0,2})['"]?\s*$/i;
 export function unwrapCloudEnvelope(sshCommand) {
   const raw = String(sshCommand ?? '');
   const m = ENVELOPE_RE.exec(raw);
@@ -658,6 +744,17 @@ async function main() {
     }).filter(Boolean) : [];
     process.stdout.write(JSON.stringify(cards, null, 2) + '\n');
     return 0;
+  }
+  if (args[0] === '--always' || args[0] === '--forget' || args[0] === '--standing') {
+    const opt = name => { const i = args.indexOf(`--${name}`); return i > 0 ? args[i + 1] : undefined; };
+    if (args[0] === '--standing') {
+      for (const e of readStanding()) process.stdout.write(`${e.hash}  ${e.at}  ${e.by}  ${e.text.replace(/\s+/g, ' ').slice(0, 160)}\n`);
+      return 0;
+    }
+    if (args[0] === '--forget') { process.stdout.write(`removed ${removeStanding(args[1])}\n`); return 0; }
+    const r = addStanding({ id: args[1], code: opt('code'), by: opt('by'), words: opt('words'), chat: opt('chat'), saidAt: opt('said-at') ? Date.parse(opt('said-at')) : undefined });
+    process.stdout.write(JSON.stringify(r) + '\n');
+    return r.ok ? 0 : 1;
   }
   if (args[0] === '--decide') {
     const opt = name => { const i = args.indexOf(`--${name}`); return i > 0 ? args[i + 1] : undefined; };
