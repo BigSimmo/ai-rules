@@ -4,7 +4,7 @@
 // Made-up data only; nothing is sent anywhere. Run: node --test test-cloud-origin-routes.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -90,12 +90,22 @@ const HANDOFF_WORKER = path.join(LOCAL, 'hermes', 'pc-bridge', 'pc_worker.py');
 const OPENCLAW_TASK = path.join(LOCAL, 'hermes', 'bin', 'openclaw-task.ps1');
 const py = (code, args = [], env = cleanEnv()) => spawnSync('python', ['-c', code, ...args], { env, encoding: 'utf8', timeout: 90_000 });
 
-test('Paperclip OpenClaw adapter refuses Cloud-marked work before doing anything', { skip: !existsSync(ADAPTER_OPENCLAW) && 'adapter not on this machine' }, () => {
-  const r = spawnSync(process.execPath, [ADAPTER_OPENCLAW], { env: cleanEnv({ PC_TASK_ORIGIN: 'hermes-cloud', PC_TASK_VIA: 'paperclip' }), encoding: 'utf8', timeout: 30_000 });
-  assert.equal(r.status, 3);
-  assert.match(r.stderr, /cannot show Josh's approval card/);
-  const masked = spawnSync(process.execPath, [ADAPTER_OPENCLAW], { env: cleanEnv({ PC_TASK_ORIGIN: 'josh', HERMES_TASK_ORIGIN: 'hermes-cloud' }), encoding: 'utf8', timeout: 30_000 });
-  assert.equal(masked.status, 3, 'an owner marker cannot hide a Cloud one');
+// Josh, 13 Dec 2026 03:49Z decision card "Yes, all four": agent-sent PC tasks run on OpenClaw; only a vital-set action
+// (deleting, secrets, WA Health mail, money, ESTOP) is refused, because OpenClaw cannot show his approval card. The
+// adapter runs its task at import, so only its policy block (OWNER_ORIGIN_RE .. agentOriginRefusal) is loaded here.
+test('Paperclip OpenClaw adapter refuses vital-set actions in Cloud-marked work', { skip: !existsSync(ADAPTER_OPENCLAW) && 'adapter not on this machine' }, async () => {
+  const src = readFileSync(ADAPTER_OPENCLAW, 'utf8');
+  const start = src.indexOf('const OWNER_ORIGIN_RE');
+  const fnAt = src.indexOf('export function agentOriginRefusal');
+  const end = src.indexOf('\n}', fnAt);
+  assert.ok(start >= 0 && fnAt > start && end > fnAt, 'adapter keeps its agent-origin policy block');
+  const { agentOriginRefusal } = await import(`data:text/javascript,${encodeURIComponent(src.slice(start, end + 2))}`);
+  const cloud = { PC_TASK_ORIGIN: 'hermes-cloud', PC_TASK_VIA: 'paperclip' };
+  assert.equal(agentOriginRefusal('Summarise the made-up README', cloud), null, 'ordinary agent-sent work runs');
+  assert.match(agentOriginRefusal('Delete the made-up folder', cloud), /vital-set action \(delete\)/);
+  assert.match(agentOriginRefusal('Read the made-up api key', cloud), /secrets/);
+  assert.match(agentOriginRefusal('Delete the made-up folder', { PC_TASK_ORIGIN: 'josh', HERMES_TASK_ORIGIN: 'hermes-cloud' }), /delete/, 'an owner marker cannot hide a Cloud one');
+  assert.equal(agentOriginRefusal('Delete the made-up folder', { PC_TASK_ORIGIN: 'josh' }), null, "Josh's own work is unchanged");
 });
 
 test('Crosswalk to Paperclip bridge stamps who posted the task, which the PC worker reads', { skip: (!existsSync(CW_BRIDGE) || !existsSync(WORKER)) && 'bridge not on this machine' }, async () => {
