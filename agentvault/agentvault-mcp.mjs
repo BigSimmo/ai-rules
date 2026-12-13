@@ -13,9 +13,12 @@
 //   * Pinned vaults (Agent API Keys, Agent Browser Logins) keep their ID+name check: a pinned ID under a different
 //     name (renamed) or a pinned name under a different ID (impostor) is refused. Other vaults are used by exact
 //     live ID or exact name.
-//   * Fill only: never returns a secret value. `run` injects Agent API Keys items into ONE child command as env vars, strips
-//     every OP_* variable from the child, and redacts the injected values (raw, base64, base64url, URL-encoded,
-//     hex, JSON-escaped) from the child's stdout/stderr. No item is ever created, edited or deleted.
+//   * Fill only: never returns a secret value. `run` injects items from every live agent vault (Agent API Keys,
+//     Agent Browser Logins and other shared vaults) into ONE child command as env vars, strips every OP_* variable
+//     from the child, and redacts the injected values (raw, base64, base64url, URL-encoded, hex, JSON-escaped) from
+//     the child's stdout/stderr. In service mode a login, or any Agent Browser Logins item, with no parseable website
+//     is refused, because it cannot be checked against the sensitive-site list. `run` never creates, edits or deletes
+//     an item (only `save` creates; nothing edits or deletes).
 //   * No caller text ever reaches the op command line: vaults and items are resolved to op's own IDs first.
 //   * Rate-limit friendly: whoami, vault and item lists are cached briefly, and "Too many requests" starts a
 //     cooldown during which no op call is made.
@@ -480,7 +483,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     for (const pin of usable) {
       const list = await items(pin);
       const byId = list.filter(i => i.id === ref);
-      for (const i of byId.length ? byId : list.filter(x => String(x.title ?? '') === ref)) hits.push({ pin, id: i.id });
+      for (const i of byId.length ? byId : list.filter(x => String(x.title ?? '') === ref)) hits.push({ pin, id: i.id, category: String(i.category ?? '') });
     }
     const where = usable.length === 1 ? usable[0].name : `${usable.length} vaults`;
     if (!hits.length) throw new ToolError(`no item ${JSON.stringify(ref.slice(0, 80))} in ${where} (exact title or ID).`);
@@ -512,7 +515,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     const field = typeof spec === 'object' && spec ? spec.field : undefined;
     if (field !== undefined && (typeof field !== 'string' || !field || field.length > 100)) throw new ToolError('field must be a short string.');
     if (field !== undefined) assertInjectable(field, { id: field, label: field }, {});
-    const { pin, id } = await resolveItem(ref, typeof spec === 'object' && spec ? spec.vault : undefined);
+    const { pin, id, category: listCategory } = await resolveItem(ref, typeof spec === 'object' && spec ? spec.vault : undefined);
     const raw = await op(['item', 'get', id, '--vault', pin.id, '--format', 'json', '--reveal']);
     let item; try { item = JSON.parse(raw); } catch { throw new ToolError('op returned an item that was not JSON (not shown).'); }
     if (String(item?.id) !== id || String(item?.vault?.id ?? '') !== pin.id) throw new ToolError('op returned an item from outside the allowed vault; refused.');
@@ -525,11 +528,23 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     assertInjectable(field, pick, item);
     // Sensitive sites (WA Health, banks, government, webmail, 1Password) stay Josh's, whatever the vault.
     const itemUrls = [...(Array.isArray(item.urls) ? item.urls : []), ...(item.url ? [{ href: item.url }] : [])];
+    let checkedHosts = 0;
     for (const u of itemUrls) {
       const h = hostOfItemUrl(u?.href);
       // An entry that cannot be parsed even after adding a scheme is refused, never skipped.
       if (h === null) throw new ToolError('this item has a website entry that cannot be parsed, so agentvault cannot check it against the sensitive-site list and will not inject it.');
       if (isSensitiveHost(h)) throw new ToolError(`this item signs in to a sensitive site (${h.toLowerCase()}); that sign-in belongs to Josh, so it is not injected.`);
+      checkedHosts += 1;
+    }
+    // Service mode: a login (or any Agent Browser Logins item) with no website could be a bank or WA Health sign-in
+    // that the sensitive-site check never sees, so it is refused. API-key style items (API_CREDENTIAL, PASSWORD and
+    // the like outside Agent Browser Logins) carry no website and still inject.
+    if (!desktop() && checkedHosts === 0) {
+      const isLogin = [item?.category, item?.categoryName, listCategory].some(c => /^LOGIN$/i.test(foldFieldName(c).trim()));
+      const browserVault = ALLOWED_VAULTS.find(a => a.alias === 'browser-logins');
+      if (isLogin || pin.id === browserVault?.id) {
+        throw new ToolError('this login has no website saved, so agentvault cannot check it against the sensitive-site list and will not inject it. Add the site\'s address (website) to the item in 1Password, then try again.');
+      }
     }
     const value = pick.value;
     if (typeof value !== 'string' || !value) throw new ToolError(`item ${id} has no usable ${field ? `field "${field.slice(0, 40)}"` : 'credential/password field'}.`);
@@ -697,7 +712,7 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: { vault: { type: 'string', description: '"all" (default), "api-keys", "browser-logins", or an exact live vault name or ID.' }, query: { type: 'string', description: 'Case-insensitive title filter, applied locally.' } }, additionalProperties: false } },
   { name: 'find_login', description: 'Find login items in every live vault for a non-sensitive site by URL. Metadata only; fill with run (values injected, never shown), Hermes browser_vault or Josh.',
     inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'], additionalProperties: false } },
-  { name: 'run', description: 'Fill without seeing: run ONE shell command with item fields injected as env vars (VAR: "item title or ID", or {item, field, vault}). Service mode injects every live agent vault (Agent API Keys, Agent Browser Logins and other shared vaults). OTP, card, passkey fields and sensitive-site logins are refused. OP_* is stripped from the child and injected values are redacted from its output. The command is inspected by the same hooks as a normal shell call.',
+  { name: 'run', description: 'Fill without seeing: run ONE shell command with item fields injected as env vars (VAR: "item title or ID", or {item, field, vault}). Service mode injects every live agent vault (Agent API Keys, Agent Browser Logins and other shared vaults). OTP, card, passkey fields, sensitive-site logins and (service mode) logins with no website saved are refused. OP_* is stripped from the child and injected values are redacted from its output. The command is inspected by the same hooks as a normal shell call.',
     inputSchema: { type: 'object', properties: {
       command: { type: 'string' }, shell: { type: 'string', enum: ['powershell', 'bash'] },
       env: { type: 'object', additionalProperties: { anyOf: [{ type: 'string' }, { type: 'object', properties: { item: { type: 'string' }, field: { type: 'string' }, vault: { type: 'string' } }, required: ['item'], additionalProperties: false }] } },

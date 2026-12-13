@@ -152,6 +152,13 @@ class HttpTests(unittest.TestCase):
 
     def test_wrong_path(self):
         self.assertEqual(self.post({}, path="/other")[0], 404)
+        self.assertEqual(self.post({}, path="/pc-door/other")[0], 404)
+
+    def test_tunnel_path(self):
+        code, body = self.post({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}, path="/pc-door/mcp")
+        self.assertEqual(code, 200)
+        self.assertEqual(len(body["result"]["tools"]), 5)
+        self.assertEqual(self.post({}, token="wrong", path="/pc-door/mcp")[0], 401)
 
 
 class SecretFenceTests(unittest.TestCase):

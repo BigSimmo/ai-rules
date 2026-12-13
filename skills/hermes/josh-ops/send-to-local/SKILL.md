@@ -16,13 +16,7 @@ How the cloud Coordinator gives a task to the PC's Local lead. Roles, hand-off a
 Any task that needs the PC's files, code, browser profile, Windows apps or heavy documents.
 
 ## 1. Routes, in order
-Try the next only when the one before fails.
-1. **Held-open SSH over Tailscale.** The cloud keeps one connection open, so the command starts at once. Main route.
-2. **A fresh SSH connection** over Tailscale.
-3. **Queue it** as a Paperclip task for the PC worker (or the cloud inbox); it runs when the PC is back. Never ask Josh to forward or paste anything (Josh, 12 Dec 2026).
-4. **OpenClaw gateway.** Last resort only.
-
-If the PC is simply off or signed out (after a restart the gateway starts when Josh signs in), say so to Josh rather than cycling through routes.
+Use the supported direct bridge for authorised file work and the task API for work that needs a local agent. If unavailable, report the blocker in the original chat. Do not ask the user to forward messages. Reroute only after confirmed non-delivery and a fresh scope check.
 
 ## 2. What to send
 The six-item hand-off from `delegation`: task ID, goal, what "done" means, files or area, hard lines, deadline. Give every task a fresh ID and keep it in the Coordinator's plan file so a reset does not lose it.
@@ -32,10 +26,10 @@ The three-item result: status, evidence, what was not done. It carries the same 
 
 - The Local lead plans nothing. It gives the task to the right PC role and returns the result.
 - **No bounce.** The PC never sends a cloud-origin task back to the cloud as a new task. It answers or fails.
-- No result by the deadline counts as a failure: report it to Josh and say which route was tried.
+- At the deadline report an unknown outcome, not a failed operation. Check the original run before taking further action.
 
 ## 4. Retries
 The PC `pc '<cmd>'` command retries only commands that are safe to repeat (reads, checks, status). Anything that changes things (edits, installs, restarts, deletes, pushes) is sent once; if it fails, check the state first, then decide. Simple commands skip the model.
 
 ## 5. Link health
-A heartbeat every 30 seconds; silence for 2 minutes raises an alert. After a drop the cloud reconnects with a growing pause and nothing queued is lost. Do not restart the PC gateway from inside the job that asked for it.
+Use one task record and one execution route. Bind each request to its origin, target, unique ID, revision and expiry. Check scope and freshness before starting or resuming. Distinguish acceptance, start and verified effect. A refusal, blank reply or stale result is not success. After 30 seconds without progress, check the matching run and report the delay. Reconcile before rerouting; never replay an uncertain write or override a refusal. Do not restart the gateway from the requesting job.
