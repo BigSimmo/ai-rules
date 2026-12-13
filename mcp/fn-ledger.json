@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-09",
-  "manifest_sha256": "c4df227b87aa085469ed7906ffa523f1af8f3d2a3166829d77fbf8e7e411eafa",
+  "manifest_sha256": "1401dcf64508949f8f15a0b939a8351b16b8c0e01af064eae694b287a044fc07",
   "publish_targets": [
     "crosswalk",
     "edge-hub"
@@ -304,7 +304,7 @@
         "chrome-devtools-mcp": "present-enabled",
         "colab-mcp": "present-enabled"
       },
-      "pending_prune_count": 1
+      "pending_prune_count": 0
     },
     "grok": {
       "display_name": "Grok CLI",
