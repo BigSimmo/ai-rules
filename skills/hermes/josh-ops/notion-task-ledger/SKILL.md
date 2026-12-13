@@ -26,7 +26,7 @@ Legacy reference for pausing, closing, or inspecting existing rows in the retire
 ## Authority
 
 - **Paperclip** holds every task, every request to an agent and its discussion; **Notion** is Docs-only plus a read-only Rules Register mirror (never a new task ledger; legacy `dot Task Ledger` rows are only paused or closed, never added). **Crosswalk** (`joshagentshq`) is for messages, shared notes, keys and alerts, never a second task list; deferred work stays in the Crosswalk `deferred` table; **Todoist** is personal.
-- Keep live task state, blockers, and next actions strictly in **Paperclip** (Crosswalk only as the temporary Dot/OpenClaw fallback or while Paperclip is down, copied back onto the Paperclip issue; only pause/close existing legacy Notion rows); **never** mirror task status changes into Supermemory. A task is not a durable fact.
+- Keep live task state, blockers, and next actions strictly in **Paperclip** (never Crosswalk, not even when Paperclip is down: keep the work in your session and put it on its issue when Paperclip returns; only pause/close existing legacy Notion rows); **never** mirror task status changes into Supermemory. A task is not a durable fact.
 - Only the parent Coordinator may write built-in memory or Supermemory, following memory-curation-discipline. A notable settled decision may have a separate decision reference, never a task-status mirror.
 - Never promote a candidate, a prepared patch, a passing test, or a merge into a "verified" claim without a receipt.
 
