@@ -63,7 +63,7 @@ MAX_SOURCE_BYTES = 60 * 1024 * 1024      # don't even open bigger files
 MAX_MARKDOWN_BYTES = 9 * 1024 * 1024     # AI Search plain-text limit is 10 MiB
 MIN_TEXT_CHARS = 200                     # less than this from a PDF means a scan; scans are not OCR'd here
 MASS_DELETE_FRACTION = 0.20
-CHARS_PER_TOKEN = 4.0                    # rough cl100k estimate for English prose
+BYTES_PER_TOKEN = 3.0                    # cautious: real English prose is ~4 bytes/token, so this over-estimates
 USD_PER_MILLION_TOKENS = 0.75            # AI Search base ingestion beyond the 5M free tokens a month (Dec 2026)
 FREE_TOKENS_PER_MONTH = 5_000_000
 
@@ -91,7 +91,7 @@ WA_HEALTH_MARKERS = re.compile(
     re.IGNORECASE,
 )
 
-SCRIPT_VERSION = "2026-12-13.3"
+SCRIPT_VERSION = "2026-12-13.4"
 MAX_OFFICE_UNCOMPRESSED = 100 * 1024 * 1024
 
 SECRET_MARKERS = re.compile(
@@ -135,6 +135,7 @@ class Report:
     upload_errors: int = 0
     tokens_to_upload: int = 0
     missing_roots: list[str] = field(default_factory=list)
+    refused_keys: set[str] = field(default_factory=set)        # previously uploaded, now refused by screening
 
     def skip(self, reason: str, path: Path) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -160,6 +161,13 @@ def _file_excluded(path: Path) -> bool:
     return any(fnmatch.fnmatch(name, g) for g in HARD_EXCLUDED_FILE_GLOBS)
 
 
+def _is_link(p: Path) -> bool:
+    try:
+        return p.is_symlink() or bool(getattr(p, "is_junction", lambda: False)())
+    except OSError:
+        return True
+
+
 def iter_source_files(root: Path, excludes: list[str]) -> list[Path]:
     out: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
@@ -169,9 +177,11 @@ def iter_source_files(root: Path, excludes: list[str]) -> list[Path]:
             dirnames[:] = []
             continue
         # prune excluded children early
-        dirnames[:] = [n for n in dirnames if not _segment_excluded(Path(n))]
+        dirnames[:] = [n for n in dirnames if not _segment_excluded(Path(n)) and not _is_link(d / n)]
         for fn in filenames:
             p = d / fn
+            if _is_link(p):
+                continue  # never follow a link: it could point into a patient or other excluded folder
             out.append(p)
     out.sort()
     return out
@@ -293,18 +303,24 @@ def safe_key(source: str, origin: str, title: str, rid: str = "") -> str:
     return f"{source}__{digest}__{stem}.md"
 
 
+SCREEN_TIERS = ("store_send", getattr(patient_filter, "PATIENT_WRITE_TIER", "paperclip_write"))
+
+
 def screen(c: Candidate, text: str, report: Report) -> bool:
     """True when the document may go to the cloud copy. Whole-document decision; nothing is redacted and sent."""
     blob_meta = f"{c.title}\n{c.origin}"
     # Meta alone, text alone, and both together (co-occurrence rules can fire only across them). No source_path:
     # the filter's synthetic-fixture exemption is for test files, and a folder name proves nothing about content.
+    # Both shared tiers must pass: store/send (the cloud-payload tier, working-rules.md) and the stricter write tier
+    # (wider patient-name detection near a UMRN/MRN).
     for label, value in (("meta", blob_meta), ("text", text), ("combined", f"{blob_meta}\n\n{text}")):
-        res = patient_filter.check_patient_data(value, tier="store_send")
-        if res.get("degraded"):
-            raise FailClosed("Patient filter spec is degraded (sensitive-patterns.json missing or corrupt)")
-        if res.get("blocked"):
-            report.skip(f"patient_filter_{label}", c.path)
-            return False
+        for tier in SCREEN_TIERS:
+            res = patient_filter.check_patient_data(value, tier=tier)
+            if res.get("degraded"):
+                raise FailClosed("Patient filter spec is degraded (sensitive-patterns.json missing or corrupt)")
+            if res.get("blocked"):
+                report.skip(f"patient_filter_{label}", c.path)
+                return False
     if SECRET_MARKERS.search(text) or SECRET_MARKERS.search(blob_meta):
         report.skip("secret_marker", c.path)
         return False
@@ -331,6 +347,16 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
     by_origin = {(v.get("root_id"), v.get("origin")): k for k, v in items.items()}
     keep: list[Candidate] = []
     readable_sources: set[str] = set()
+
+    def keep_previous(prev_key: str | None, prev: dict[str, Any] | None) -> None:
+        # A file that exists but could not be read this run (locked, Drive hiccup, missing PDF library) keeps its
+        # previous cloud copy as it is: a passing read failure must never delete it. It was screened when uploaded.
+        if prev_key and prev:
+            c0 = Candidate(source=prev.get("source", ""), origin=prev.get("origin", ""), path=Path(prev.get("origin", "")),
+                           title="", root_id=prev.get("root_id", ""))
+            c0.key, c0.md_sha = prev_key, prev.get("md_sha", "")
+            keep.append(c0)
+
     for src in config.get("sources", []):
         name = src.get("source")
         if name not in VALID_SOURCES:
@@ -370,6 +396,8 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                 st = path.stat()
             except OSError:
                 report.skip("unreadable", path)
+                prev_key = by_origin.get((rid, str(path.relative_to(root)).replace("\\", "/"))) if kind == "folder" else None
+                keep_previous(prev_key, items.get(prev_key) if prev_key else None)
                 continue
             if st.st_size > MAX_SOURCE_BYTES:
                 report.skip("too_large", path)
@@ -390,14 +418,18 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                 raise
             except NoExtractor:
                 report.skip("no_pdf_extractor", path)
+                keep_previous(prev_key, prev)
                 continue
             except Exception:
                 report.skip("extract_failed", path)
+                keep_previous(prev_key, prev)
                 continue
             if len(text.strip()) < MIN_TEXT_CHARS:
                 report.skip("too_little_text_or_scan", path)
                 continue
             if not screen(c, text, report):
+                if prev_key:
+                    report.refused_keys.add(prev_key)  # removing refused content is never held back by the delete guard
                 continue
             md = build_markdown(c, text, synced_at)
             if len(md.encode("utf-8")) > MAX_MARKDOWN_BYTES:
@@ -413,7 +445,8 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             report.include(name)
         # A root that suddenly yields nothing (unmounted, empty Drive placeholder) never empties its part of the copy.
         # (Only when no files were there at all: if screening dropped every file, its old items must be deleted.)
-        if report.seen == seen_before and root_had_items:
+        # A router whose catalogue was read is readable even if every entry was refused (refused items get deleted).
+        if kind != "router" and report.seen == seen_before and root_had_items:
             report.missing_roots.append(f"{name}: {root} (no documents found)")
         else:
             readable_sources.add(rid)
@@ -463,8 +496,9 @@ class CfClient:
         )
         try:
             rows = json.loads(out)
-        except json.JSONDecodeError:
-            return ""
+        except json.JSONDecodeError as exc:
+            # Unknown is not "absent": the caller must keep its record rather than forget a possibly live item.
+            raise RuntimeError("cf items list returned unreadable output") from exc
         if isinstance(rows, dict):
             rows = rows.get("result", [])
         for row in rows if isinstance(rows, list) else []:
@@ -514,7 +548,7 @@ def plan(keep: list[Candidate], readable: set[str], state: dict[str, Any], repor
     # Only delete items whose source root was readable this run (an offline Drive must not empty the copy).
     deletes = [k for k, v in items.items() if k not in keep_keys and v.get("root_id") in readable]
     report.to_upload, report.to_delete = len(uploads), len(deletes)
-    report.tokens_to_upload = int(sum(len(c.markdown) for c in uploads) / CHARS_PER_TOKEN)
+    report.tokens_to_upload = int(sum(len(c.markdown.encode("utf-8")) for c in uploads) / BYTES_PER_TOKEN) + 1 if uploads else 0
     return uploads, deletes
 
 
@@ -524,10 +558,13 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
     if not allow_mass_delete:
         per_root: dict[str, int] = {}
         for k in deletes:
+            if k in report.refused_keys:
+                continue
             per_root[items[k].get("root_id", "")] = per_root.get(items[k].get("root_id", ""), 0) + 1
         for rid, n in per_root.items():
             total = sum(1 for v in items.values() if v.get("root_id") == rid)
-            if n > MASS_DELETE_FRACTION * total and n > 2:
+            # Small folders get the guard too: wiping every item of a folder always needs --allow-mass-delete.
+            if n > MASS_DELETE_FRACTION * total and (n > 2 or n == total):
                 raise FailClosed(f"Would delete {n} of {total} cloud items from one folder (>20%); rerun with --allow-mass-delete if intended")
     if uploads and not client.public_endpoint_off():
         raise FailClosed("Could not confirm the AI Search instance has its public endpoint OFF; nothing sent")

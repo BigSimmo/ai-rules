@@ -7,9 +7,10 @@
 
 1. On the PC, `library_cloud_sync.py` reads the library folders in `sources.json`, pulls the text out of each document (Markdown, text, HTML, Word, PowerPoint, PDF with a text layer), and checks it.
 2. A document goes to the cloud copy only if **all** of these hold. Otherwise it stays on the PC, whole:
-   - It is not in a hard-excluded folder (`Patient documents`, `Clinical-OCR-*`, `Outlook-Legacy`, DoH OneDrive, mail stores, backups). Those folders are never even opened.
-   - The shared store/send patient filter (`patient_filter.py`) passes its text, its title and its path. A blocked document is skipped, never redacted and sent.
+   - For folder sources, it is not in a hard-excluded folder (`Patient documents`, `Clinical-OCR-*`, `Outlook-Legacy`, DoH OneDrive, mail stores, backups); those folders are never opened, and links (symlinks, junctions) are never followed. The one exception is the clinical-library router: it reads only the curated `BUCKET_1` Markdown its own catalogue lists, inside its library folder.
+   - The shared patient filter (`patient_filter.py`) passes its text, its title and its path, at both the store/send tier (the cloud-payload tier in working-rules.md) and the stricter write tier. A blocked document is skipped, never redacted and sent.
    - It carries no secrets (keys, tokens, private keys).
+   - The `Health WA\Library` folder (non-patient WA Health documents filed from mail): **switched off** until Josh says in his own words that it may go to the cloud copy.
    - Saved attachments: **switched off for now** (`enabled: false` in `sources.json`). The review on 13 Dec found the text-marker check alone could miss a WA Health attachment; it stays off until a sender check exists. If switched on, any WA Health address, service or hospital name keeps a file on the PC.
    - It has real text (scans with no text layer are skipped; nothing is OCR'd here).
 3. Passing documents are uploaded as Markdown to the AI Search instance's own built-in storage (no R2 bucket, no extra token) with four labels: title, source (`library`, `attachments`, `clinical_library`), original path and sync time.
@@ -21,10 +22,10 @@ The instance has **no public endpoint**. Only the gateway reads it, and only for
 
 - Dry run by default; `--apply` to upload.
 - Console output is counts only. File names and paths of skipped documents go to a PC-only report, `%LOCALAPPDATA%\library-cloud-sync\last-run-skipped.tsv`.
-- Cost cap: a run stops before uploading anything if it would send more than `--max-tokens` (default 20 million, about US$11 beyond the free 5 million a month).
-- A run that would delete more than 20% of the copy stops (an offline Google Drive looks like "everything was deleted"). A missing folder never causes deletes.
+- Cost cap: a run stops before uploading anything if it would send more than `--max-tokens` (default 20 million, about US$11 beyond the free 5 million a month). The estimate is cautious (UTF-8 bytes / 3), so real use is usually lower.
+- A run that would delete more than 20% of a folder's items, or every item of a small folder, stops (an offline Google Drive looks like "everything was deleted"). A missing folder never causes deletes, and a file that exists but can't be read this run keeps its old cloud copy.
 - Partial runs (`--limit`, `--source`) never delete. A folder that suddenly yields nothing never causes deletes, and the 20% limit applies to each folder.
-- If the screening rules change (patient filter spec, markers, script version), every document is read and screened again; nothing stays in the copy on the old decision.
+- If the screening rules change (patient filter spec, markers, script version), every reachable document in a full run is read and screened again. Partial runs (`--source`, `--limit`) and folders that are offline leave their unvisited items as they are until the next complete run.
 - Before the first upload of each run it checks the instance's public endpoint is OFF, and sends nothing if it can't confirm that.
 - One run at a time (lock file); `run-sync.ps1` runs it at below-normal CPU priority.
 

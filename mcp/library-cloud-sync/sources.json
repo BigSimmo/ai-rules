@@ -5,7 +5,8 @@
       "source": "library",
       "kind": "folder",
       "root": "G:\\My Drive\\Health WA\\Library",
-      "_note": "OCR-verified non-patient documents filed by mail_drive_docs.py (working-rules.md)."
+      "_note": "OCR-verified non-patient WA Health documents filed from mail by mail_drive_docs.py. OFF until Josh says in his own words that this folder may go to the cloud copy (review 13 Dec: WA Health material; working-rules.md allows non-patient WA Health SOPs on authorised cloud routes, but this route is new).",
+      "enabled": false
     },
     {
       "source": "library",

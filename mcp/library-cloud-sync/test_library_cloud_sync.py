@@ -291,7 +291,66 @@ class SyncTests(unittest.TestCase):
         att = [s for s in cfg["sources"] if s["source"] == "attachments"]
         self.assertTrue(att and all(s.get("enabled") is False for s in att))
         clin = [s for s in cfg["sources"] if s["source"] == "clinical_library"]
-        self.assertTrue(all(not any(b.upper().startswith("BUCKET_3") for b in s["allowed_buckets"]) for s in clin))
+        self.assertTrue(clin and all(not any(b.upper().startswith("BUCKET_3") for b in s["allowed_buckets"]) for s in clin))
+        hw = [s for s in cfg["sources"] if "health wa" in s.get("root", "").lower()]
+        self.assertTrue(hw and all(s.get("enabled") is False for s in hw))
+
+    def test_disabled_sources_in_shipped_config_are_never_read(self):
+        cfg = json.loads((HERE / "sources.json").read_text(encoding="utf-8"))
+        roots = {}
+        for i, s in enumerate(cfg["sources"]):
+            if s.get("kind", "folder") != "folder":
+                continue
+            r = self.base / f"root{i}"
+            self.write("guide.md", CLEAN, r)
+            roots[i] = r
+            s["root"] = str(r)
+        self.config = {"sources": [s for i, s in enumerate(cfg["sources"]) if i in roots]}
+        read: list[Path] = []
+
+        def spy(p: Path) -> str:
+            read.append(p)
+            return lcs.extract_text(p)
+
+        self.run_sync(extractor=spy)
+        disabled = {str(roots[i]) for i, s in enumerate(cfg["sources"]) if i in roots and s.get("enabled") is False}
+        self.assertTrue(disabled)
+        self.assertFalse([p for p in read if any(str(p).startswith(d) for d in disabled)])
+
+    def test_symlinked_file_is_not_followed(self):
+        secret = self.write("Patient documents/note.md", CLEAN, self.base)
+        link = self.lib / "looks-fine.md"
+        try:
+            link.symlink_to(secret)
+        except OSError:
+            self.skipTest("symlinks not available")
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {})
+
+    def test_read_failure_keeps_previous_cloud_copy(self):
+        self.write("guide.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        self.assertEqual(len(state["items"]), 1)
+        (self.lib / "guide.md").write_text(CLEAN + " changed", encoding="utf-8")
+
+        def broken(p: Path) -> str:
+            raise OSError("locked")
+
+        client = FakeClient()
+        state, r = self.run_sync(state=state, apply=True, client=client, extractor=broken)
+        self.assertEqual(r.skipped.get("extract_failed"), 1)
+        self.assertEqual(client.deletes, [])
+        self.assertEqual(len(state["items"]), 1)
+
+    def test_whole_small_folder_delete_needs_flag(self):
+        self.write("a.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        (self.lib / "a.md").unlink()
+        self.write("b.md", "x")  # folder still has a file (too little text), so it counts as readable
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync(state=state, apply=True)
+        state, r = self.run_sync(state=state, apply=True, allow_mass_delete=True)
+        self.assertEqual(r.deleted, 1)
 
     def test_unknown_source_name_fails_closed(self):
         self.config = {"sources": [{"source": "patient_documents", "root": str(self.lib)}]}
