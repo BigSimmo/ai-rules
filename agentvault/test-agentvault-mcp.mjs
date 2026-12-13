@@ -576,12 +576,12 @@ test('scheme-less and odd item URLs cannot slip past the sensitive-site check', 
   await refuses(v.run({ shell: 'bash', command: 'true', env: { K: { item: 'Unparseable url', vault: 'Personal' } } }), /cannot be parsed/);
 });
 
-test('service mode: an ordinary vault named "Shared" is usable; Personal/Private/Employee still stop everything', { skip: !posix }, async () => {
+test('service mode: an ordinary vault named "Shared" is usable; Personal/Private/Employee/Primary still stop everything', { skip: !posix }, async () => {
   const sc = baseScenario(); sc.vaults.push({ id: id('h'), name: 'Shared' }); sc.items[id('h')] = [];
   const { v } = vaultWith(sc);
   assert.equal((await v.check()).other_visible_vaults, 1);
   assert.equal((await v.list({ vault: 'Shared' })).count, 0);
-  for (const name of ['Personal', 'Private', 'Employee']) {
+  for (const name of ['Personal', 'Private', 'Employee', 'Primary']) {
     const bad = baseScenario(); bad.vaults.push({ id: id('z'), name });
     await refuses(vaultWith(bad).v.check(), /Personal\/Private vault/);
   }
