@@ -1,0 +1,816 @@
+{
+ "_note": "Shared cases: test_pc_checklist.py (Python) and test-pc-checklist.ps1 (the window) must agree on every one.",
+ "cases": [
+  {
+   "name": "all actions",
+   "valid": true,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "Hermes Cloud",
+      "detail": "Copies the approval and opens Telegram.",
+      "action": "copy_open",
+      "text": "approve search_everywhere",
+      "url": "tg://resolve?domain=example_bot"
+     },
+     {
+      "title": "OpenClaw connector",
+      "detail": "Copies the header with the key from Credential Manager.",
+      "action": "copy",
+      "text": "X-Edge-Key: {{secret}}",
+      "secret": "HermesSecrets/EDGE_HUB_KEY"
+     },
+     {
+      "title": "Key alone",
+      "action": "copy",
+      "secret": "HermesSecrets/EDGE_HUB_KEY"
+     },
+     {
+      "title": "Merge gateway PR 20",
+      "action": "open",
+      "url": "https://github.com/BigSimmo/edge/pull/20"
+     },
+     {
+      "title": "Open the logs folder",
+      "action": "open",
+      "path": "%LOCALAPPDATA%\\hermes\\logs"
+     },
+     {
+      "title": "Run the Dot check",
+      "action": "run",
+      "script": "ai-rules:dot-pc-door/setup-dot-account.ps1",
+      "args": [
+       "-Check"
+      ],
+      "admin": true
+     },
+     {
+      "title": "Restart your PC",
+      "detail": "Save your work first.",
+      "action": "none"
+     }
+    ],
+    "created": "2026-12-13T08:15:00+08:00",
+    "closing": "When done, tell Claude \"done\".",
+    "done_message": "done: search setup"
+   }
+  },
+  {
+   "name": "one step only",
+   "valid": true,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "Restart your PC",
+      "action": "none"
+     }
+    ]
+   }
+  },
+  {
+   "name": "localhost url and uuid and sha",
+   "valid": true,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "Open the preview",
+      "action": "open",
+      "url": "http://localhost:8448/"
+     },
+     {
+      "title": "Paperclip task 38acbc2e-fe4e-4e8a-8208-14789d43a39a",
+      "action": "open",
+      "url": "https://github.com/BigSimmo/ai-rules/commit/79d63b9a1b2c3d4e5f60718293a4b5c6d7e8f901"
+     },
+     {
+      "title": "Settings",
+      "action": "open",
+      "url": "ms-settings:windowsupdate"
+     }
+    ]
+   }
+  },
+  {
+   "name": "version 2",
+   "valid": false,
+   "checklist": {
+    "version": 2,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "none"
+     }
+    ]
+   }
+  },
+  {
+   "name": "no steps",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": []
+   }
+  },
+  {
+   "name": "16 steps",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "s0",
+      "action": "none"
+     },
+     {
+      "title": "s1",
+      "action": "none"
+     },
+     {
+      "title": "s2",
+      "action": "none"
+     },
+     {
+      "title": "s3",
+      "action": "none"
+     },
+     {
+      "title": "s4",
+      "action": "none"
+     },
+     {
+      "title": "s5",
+      "action": "none"
+     },
+     {
+      "title": "s6",
+      "action": "none"
+     },
+     {
+      "title": "s7",
+      "action": "none"
+     },
+     {
+      "title": "s8",
+      "action": "none"
+     },
+     {
+      "title": "s9",
+      "action": "none"
+     },
+     {
+      "title": "s10",
+      "action": "none"
+     },
+     {
+      "title": "s11",
+      "action": "none"
+     },
+     {
+      "title": "s12",
+      "action": "none"
+     },
+     {
+      "title": "s13",
+      "action": "none"
+     },
+     {
+      "title": "s14",
+      "action": "none"
+     },
+     {
+      "title": "s15",
+      "action": "none"
+     }
+    ]
+   }
+  },
+  {
+   "name": "missing from",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "t",
+    "steps": [
+     {
+      "title": "x",
+      "action": "none"
+     }
+    ]
+   }
+  },
+  {
+   "name": "unknown top field",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "none"
+     }
+    ],
+    "command": "rm"
+   }
+  },
+  {
+   "name": "unknown action",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "shell"
+     }
+    ]
+   }
+  },
+  {
+   "name": "openai key in text",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "copy",
+      "text": "sk-proj-abcdefghijklmnopqrstuvwx"
+     }
+    ]
+   }
+  },
+  {
+   "name": "long random token in text",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "copy",
+      "text": "secret = 7aab86a7f81f4d7c9e2b11d0a4f5c6e7b8"
+     }
+    ]
+   }
+  },
+  {
+   "name": "github token in detail",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "detail": "use ghp_abcdefghijklmnopqrstuvwxyz0123",
+      "action": "none"
+     }
+    ]
+   }
+  },
+  {
+   "name": "cli secret flag in text",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "copy",
+      "text": "tool --api-key hunter2"
+     }
+    ]
+   }
+  },
+  {
+   "name": "placeholder without secret",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "copy",
+      "text": "X: {{secret}}"
+     }
+    ]
+   }
+  },
+  {
+   "name": "secret without placeholder",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "copy",
+      "text": "X: y",
+      "secret": "HermesSecrets/A"
+     }
+    ]
+   }
+  },
+  {
+   "name": "secret not credential name",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "copy",
+      "secret": "op://Personal/Bank/password"
+     }
+    ]
+   }
+  },
+  {
+   "name": "http url",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "url": "http://example.com/"
+     }
+    ]
+   }
+  },
+  {
+   "name": "javascript url",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "url": "javascript:alert(1)"
+     }
+    ]
+   }
+  },
+  {
+   "name": "file url",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "url": "file:///C:/Windows/System32/cmd.exe"
+     }
+    ]
+   }
+  },
+  {
+   "name": "token in query",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "url": "https://example.com/cb?token=abc"
+     }
+    ]
+   }
+  },
+  {
+   "name": "port 9222",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "url": "http://localhost:9222/json"
+     }
+    ]
+   }
+  },
+  {
+   "name": "url and path",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "url": "https://a.example/",
+      "path": "C:\\Users"
+     }
+    ]
+   }
+  },
+  {
+   "name": "exe path",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "C:\\Windows\\System32\\cmd.exe"
+     }
+    ]
+   }
+  },
+  {
+   "name": "relative path",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "..\\..\\x"
+     }
+    ]
+   }
+  },
+  {
+   "name": "dotdot path",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "C:\\Users\\..\\Windows"
+     }
+    ]
+   }
+  },
+  {
+   "name": "chrome profile path",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "%LOCALAPPDATA%\\Google\\Chrome\\User Data"
+     }
+    ]
+   }
+  },
+  {
+   "name": "secrets folder",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "open",
+      "path": "D:\\secrets"
+     }
+    ]
+   }
+  },
+  {
+   "name": "run absolute script",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "run",
+      "script": "C:\\temp\\evil.ps1"
+     }
+    ]
+   }
+  },
+  {
+   "name": "run unknown root",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "run",
+      "script": "drive:evil.ps1"
+     }
+    ]
+   }
+  },
+  {
+   "name": "run dotdot",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "run",
+      "script": "ai-rules:../evil.ps1"
+     }
+    ]
+   }
+  },
+  {
+   "name": "run not ps1",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "run",
+      "script": "ai-rules:evil.exe"
+     }
+    ]
+   }
+  },
+  {
+   "name": "run arg with space",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "run",
+      "script": "ai-rules:a.ps1",
+      "args": [
+       "-X; Remove-Item C:\\"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "run arg with quote",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "run",
+      "script": "ai-rules:a.ps1",
+      "args": [
+       "a\"b"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "admin not bool",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "run",
+      "script": "ai-rules:a.ps1",
+      "admin": "yes"
+     }
+    ]
+   }
+  },
+  {
+   "name": "url on copy step",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "copy",
+      "text": "a",
+      "url": "https://a.example/"
+     }
+    ]
+   }
+  },
+  {
+   "name": "text on none step",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "none",
+      "text": "a"
+     }
+    ]
+   }
+  },
+  {
+   "name": "empty title",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": " ",
+      "action": "none"
+     }
+    ]
+   }
+  },
+  {
+   "name": "version true",
+   "valid": false,
+   "checklist": {
+    "version": true,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "none"
+     }
+    ]
+   }
+  },
+  {
+   "name": "version 1.5",
+   "valid": false,
+   "checklist": {
+    "version": 1.5,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "none"
+     }
+    ]
+   }
+  },
+  {
+   "name": "created date only",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "none"
+     }
+    ],
+    "created": "2026-12-13"
+   }
+  },
+  {
+   "name": "upper case script root",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "run",
+      "script": "AI-RULES:a.ps1"
+     }
+    ]
+   }
+  },
+  {
+   "name": "lower case secret prefix",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "copy",
+      "secret": "hermessecrets/A"
+     }
+    ]
+   }
+  },
+  {
+   "name": "args not a list",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "run",
+      "script": "ai-rules:a.ps1",
+      "args": "-Check"
+     }
+    ]
+   }
+  },
+  {
+   "name": "bad created",
+   "valid": false,
+   "checklist": {
+    "version": 1,
+    "title": "Finish search setup",
+    "from": "Claude Code",
+    "steps": [
+     {
+      "title": "x",
+      "action": "none"
+     }
+    ],
+    "created": "yesterday"
+   }
+  }
+ ]
+}

@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "title": "Set up your PC checklist window",
+  "from": "Claude",
+  "created": "2026-12-13T08:30:00+08:00",
+  "closing": "When done, tell Claude \"done\" and it will check the shortcut and close the task.",
+  "done_message": "done: PC checklist window set up",
+  "steps": [
+    {
+      "title": "Add the desktop shortcut",
+      "detail": "Puts a \"PC checklists\" icon on your desktop and makes your checklist folder. Nothing else changes.",
+      "action": "run",
+      "script": "ai-rules:tools/pc-checklist/Install-PcChecklistShortcut.ps1"
+    },
+    {
+      "title": "Try a Copy button",
+      "detail": "Copies a short test line. Paste it anywhere to see it worked.",
+      "action": "copy",
+      "text": "My PC checklist window works."
+    },
+    {
+      "title": "Try an Open button",
+      "detail": "Opens the ai-rules page on GitHub in your browser.",
+      "action": "open",
+      "url": "https://github.com/BigSimmo/ai-rules"
+    },
+    {
+      "title": "Look at your checklist folder",
+      "detail": "Opens the folder where agents on this PC leave checklists for you.",
+      "action": "open",
+      "path": "%USERPROFILE%\\pc-checklists"
+    }
+  ]
+}

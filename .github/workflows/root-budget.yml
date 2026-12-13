@@ -45,6 +45,10 @@ jobs:
       - name: OpenClaw hosted health projection
         working-directory: openclaw
         run: node --test test_hosted_health.mjs
+      - name: PC checklist window checks (Python and pwsh, 13 Dec 2026)
+        run: |
+          python -B tools/pc-checklist/test_pc_checklist.py
+          pwsh -NoProfile -File tools/pc-checklist/test-pc-checklist.ps1
   native-memory-boundaries:
     runs-on: ubuntu-latest
     timeout-minutes: 4
@@ -169,6 +173,13 @@ jobs:
           node --test test-hardstops.mjs
           node --test test-prod-cli.mjs
           python -B test-hardstops.py
+      - name: PC checklist window checks (Windows PowerShell 5.1 and pwsh, 13 Dec 2026)
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools/pc-checklist/test-pc-checklist.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -File tools/pc-checklist/test-pc-checklist.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/pc-checklist/test_pc_checklist.py
       - name: Local host setup quick smoke (when host profile present)
         shell: bash
         run: |
