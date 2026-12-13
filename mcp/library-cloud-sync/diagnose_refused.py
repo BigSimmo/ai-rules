@@ -16,6 +16,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 import patient_filter  # noqa: E402
+sys.path.insert(0, str(HERE))
+import library_cloud_sync as lcs  # noqa: E402
 
 TIERS = ("store_send", getattr(patient_filter, "PATIENT_WRITE_TIER", "paperclip_write"))
 
@@ -31,9 +33,7 @@ def reasons(text: str) -> list[str]:
 
 
 def redact(text: str) -> str:
-    for t in TIERS:
-        text, _ = patient_filter.redact_patient_data(text, tier=t)
-    return text
+    return lcs.redact_text(text)  # exactly what the sync does in "redact" mode
 
 
 def main() -> int:
@@ -57,6 +57,7 @@ def main() -> int:
     secs_total = secs_bad = secs_bad_after_redact = chars_total = chars_bad = 0
     docs_all_bad = docs_partly_bad = docs_whole_only = docs_clean_after_redact = docs_clean_after_drop = 0
     bad_share = collections.Counter()
+    after_redact_rules = collections.Counter()
     want = set(matched)
     grouped: dict[str, list[str]] = collections.defaultdict(list)
     for did, text in con.execute("SELECT doc_id, parent_section_text FROM parent_sections ORDER BY doc_id, parent_id"):
@@ -87,9 +88,13 @@ def main() -> int:
         kept = [s for s in secs if not reasons(s)]
         if kept and not reasons("\n\n".join(kept)) and not reasons(f"{title}\n{did}"):
             docs_clean_after_drop += 1
-        red = "\n\n".join(redact(s) for s in secs)
-        if not reasons(red) and not reasons(redact(f"{title}\n{did}")):
+        red = redact(full)
+        rtitle = redact(title)
+        left = set(reasons(red)) | set(reasons(f"{rtitle}\n{did}")) | set(reasons(f"{rtitle}\n{did}\n\n{red}"))
+        if not left:
             docs_clean_after_redact += 1
+        for r in left:
+            after_redact_rules[r] += 1
     print(json.dumps({
         "refused_in_tsv": len(ids), "matched_in_catalogue": len(matched),
         "docs_by_rule_text": doc_reasons.most_common(), "docs_by_rule_title": meta_reasons.most_common(),
@@ -102,6 +107,7 @@ def main() -> int:
         "docs_no_single_section_flagged": docs_whole_only,
         "docs_pass_if_flagged_sections_dropped": docs_clean_after_drop,
         "docs_pass_if_flagged_spans_redacted": docs_clean_after_redact,
+        "rules_still_flagging_after_redaction": after_redact_rules.most_common(),
     }, indent=1))
     return 0
 
