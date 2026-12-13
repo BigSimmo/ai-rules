@@ -22,6 +22,8 @@ your work is blocked on two or more things only he can do at the PC. One step ca
 4. In chat, keep it to that one line plus anything urgent. Don't repeat the steps.
 5. Progress: the window saves ticks beside the file as `<name>.state.json` (`{"done":[1,3],"total":4}`).
    When Josh says "done", check those ticks and re-test before closing the task.
+   Built-in checklists (any inside `tools/pc-checklist`, such as `examples/`) are never moved by "file it away": the window saves the ticks and closes,
+   so the PC's ai-rules copy stays clean and can update. Ticks and `done/` copies there are git-ignored.
 
 `python -B tools/pc-checklist/pc_checklist.py new "Finish setup" --from "Codex"` prints a starter file.
 
