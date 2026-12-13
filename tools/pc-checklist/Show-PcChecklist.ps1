@@ -391,8 +391,8 @@ function Show-Checklist([string]$File) {
     if ($answer -ne 'Yes') { return }
     if ($builtIn) {
       # Built-in checklists live inside ai-rules: never move them, or the PC copy can't update cleanly.
-      $sp = Get-StatePath $File
-      if (Test-Path -LiteralPath $sp) { Remove-Item -LiteralPath $sp -ErrorAction SilentlyContinue }
+      # Ticks stay saved (git-ignored) so agents can still read them.
+      if (-not (Save-State $File ([int[]]@($done)) $steps.Count)) { return }
       $form.Close()
       return
     }

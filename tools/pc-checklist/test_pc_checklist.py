@@ -52,7 +52,7 @@ class SharedCases(unittest.TestCase):
     def test_built_in_checklists_are_not_moved(self):
         text = (HERE / "Show-PcChecklist.ps1").read_text(encoding="ascii")
         self.assertIn("$builtIn = Test-UnderFolder $File (Join-Path $AiRulesRoot 'tools')", text)
-        guard = text.index("if ($builtIn) {")
+        guard = text.index("    if ($builtIn) {\n      # Built-in checklists live inside ai-rules")
         self.assertLess(guard, text.index("Move-Item -LiteralPath $File"))
 
     def test_examples_are_valid(self):
