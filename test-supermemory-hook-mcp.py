@@ -81,7 +81,9 @@ def main():
         ("src edge-hub edge_ops_query allow", mcp("edge-hub", "edge_ops_query", {}), "allow"),
         ("src edge-hub edge_workflow_status allow", mcp("edge-hub", "edge_workflow_status", {}), "allow"),
         ("src edge-hub edge_webhook_effect_status allow", mcp("edge-hub", "edge_webhook_effect_status", {}), "allow"),
-        ("src edge-hub write ask", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "non-clinical note"}), "ask"),
+        ("src edge-hub write allow", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "non-clinical note"}), "allow"),
+        ("src edge-hub share link ask", mcp("edge-hub", "edge_share_create", {"path": "x"}), "ask"),
+        ("src edge-hub pc command ask", mcp("edge-hub", "edge_pc_cmd_enqueue", {"command": "Get-Date"}), "ask"),
         ("src edge-hub write PHI deny", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "Jane Citizen UMRN: 1234567"}), "deny"),
         ("src cloudflare_cloudflare execute deny (window closed)", mcp("cloudflare_cloudflare", "execute", {"code": "() => 1"}), "deny"),
         # Josh 10 Dec 2026 (option A): memories blocked only for identifier + name together.

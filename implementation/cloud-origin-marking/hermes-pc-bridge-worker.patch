@@ -1,0 +1,16 @@
+--- a/%LOCALAPPDATA%/hermes/pc-bridge/pc_worker.py
++++ b/%LOCALAPPDATA%/hermes/pc-bridge/pc_worker.py
+@@ -884,6 +884,13 @@
+     env = os.environ.copy()
+     env["HERMES_HOME"] = str(HERMES_HOME)
+     env["PYTHONIOENCODING"] = "utf-8"
++    # 13 Dec 2026 (Lane 2, ai-rules hermes-cloud-pc-shell-approval-spec.md, route cloud-handoff-receiver): every
++    # request here comes from the cloud, so the PC Hermes it starts is always marked as Hermes Cloud's work and its
++    # risky commands go to Josh's approval card. Never cleared by anything in the request.
++    env.pop("PC_TASK_APPROVED_ID", None)
++    env["PC_TASK_ORIGIN"] = "hermes-cloud"
++    env["PC_TASK_VIA"] = "handoff"
++    env["HERMES_TASK_ORIGIN"] = "hermes-cloud"
+     env["NO_COLOR"] = "1"
+     env["PYTHONPATH"] = f"{HERMES_AGENT_DIR};{env.get('PYTHONPATH', '')}"
+     ansi_re = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
