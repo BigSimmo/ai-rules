@@ -7,6 +7,10 @@ description: Paperclip multi-agent handoff, auto-routing, and checkout protocol.
 
 Use the `paperclip` MCP server as Josh's one task board: every task, every request to an agent and the discussion about it go here, because Paperclip wakes the assigned agent (Crosswalk is for messages, never tasks: Josh's inbox, shared notes and tables (`lessons`, `deferred`, map), keys and alerts; never tasks, not even as a fallback) (`Cloud Paperclip` on GCP VM `paperclip-cloud` since 11 Dec 2026; use `https://paperclip-mcp.joshsimpson.me`, not the Access-walled `paperclip.joshsimpson.me`; cloud ESTOP `sudo paperclip-estop`; with `paperclip-guard-proxy` refusing a UMRN/MRN near a patient name, and enforcing execution policy). Notion is Docs-only (Knowledge/SOPs/Prompt Vault/Rules mirror), not a task ledger.
 
+## Handoff verification
+
+Use one task record and one execution route. Bind each request to its origin, target, unique ID, revision and expiry. Check scope and freshness before starting or resuming. Distinguish acceptance, start and verified effect. A refusal, blank reply or stale result is not success. After 30 seconds without progress, check the matching run and report the delay. Reconcile before rerouting; never replay an uncertain write or override a refusal.
+
 ## When to Automatically Use Paperclip
 
 - Use Paperclip for every task, every request to another agent and its discussion (Josh, 12 Dec 2026), and for any peer handoff. Honour an explicit no-delegation request: the work stays with you, still on its Paperclip issue.
