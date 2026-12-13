@@ -210,11 +210,70 @@ const fullHash = text => createHash('sha256').update(String(text), 'utf8').diges
 // Josh, 13 Dec 2026: "sure" (to refusing "always" for any command that runs a script file or module).
 const SCRIPT_FILE_RE = /\.(?:ps1|psm1|psd1|py|pyw|pyz|mjs|cjs|js|ts|cmd|bat|vbs|vbe|wsf|wsh|jar|exe|com|scr|msi|dll|sh|rb|pl|php|lnk)(?=$|[\s'"`;|&),\]])/i;
 const SCRIPT_RUNNER_RE = /(?:^|[\s;|&({'"`])(?:node|nodejs|deno|bun|python[0-9.]*|py|pythonw|pip[0-9.]*|uv|uvx|npx|npm|pnpm|yarn|git|make|cargo|go|dotnet|java|ruby|perl|php|bash|sh|wsl|cmd|cscript|wscript|mshta|rundll32|regsvr32|msiexec|Import-Module|Invoke-Expression|iex|Invoke-Command|Start-Job|Start-Process|saps|Add-Type)(?:\.exe)?(?=$|[\s;|&)}'"`])|\[\s*ScriptBlock\s*\]|(?:^|[;{(\s])[.&]\s*['"$]|(?:powershell|pwsh)(?:\.exe)?\b[^;|]*?\s-(?:File|FilePath|f)\b/i;
+// .NET routes that load or start code from a file, and the call operator / dot-sourcing at a statement start.
+const DOTNET_RUN_RE = /\[\s*(?:System\.)?(?:Diagnostics\.Process(?:StartInfo)?|Reflection\.Assembly|Activator|AppDomain|Runtime\.InteropServices\.[\w.]*|Management\.Automation\.(?:PowerShell|ScriptBlock|Runspaces|Language|PSParser|CommandInvocationIntrinsics)[\w.]*)\s*\]|::\s*(?:Load(?:File|From)?|Start|CreateInstance|InvokeScript)\s*\(|(?:^|[;{(|=\n])\s*&(?!&)|(?:^|[;{(|\n])\s*\.\s+\S/i;
+// Built-in commands a standing approval may use. Anything else at the start of a statement (an unlisted program, a
+// module command that PowerShell would load from a module folder, an alias someone could redefine) means a card.
+const INLINE_COMMANDS = new Set(['add-content', 'clear-content', 'compare-object', 'convertfrom-json', 'convertto-csv', 'convertto-json', 'copy-item',
+  'export-csv', 'foreach-object', 'format-list', 'format-table', 'get-childitem', 'get-ciminstance', 'get-content', 'get-date', 'get-filehash',
+  'get-item', 'get-itemproperty', 'get-location', 'get-process', 'get-service', 'group-object', 'join-path', 'measure-object', 'move-item',
+  'new-item', 'out-file', 'out-null', 'out-string', 'remove-item', 'rename-item', 'resolve-path', 'select-object', 'select-string', 'set-content',
+  'sort-object', 'split-path', 'start-sleep', 'test-netconnection', 'test-path', 'where-object', 'write-host', 'write-output', 'invoke-webrequest',
+  'invoke-restmethod', 'hostname', '%', '?']);
+const PS_KEYWORDS = new Set(['if', 'elseif', 'else', 'foreach', 'for', 'while', 'do', 'until', 'switch', 'try', 'catch', 'finally', 'return',
+  'throw', 'break', 'continue', 'in', 'trap', 'param', 'begin', 'process', 'end', 'exit']);
+const STR = '\u0001';
+
+function inlineOnlyReason(text, depth = 0) {
+  let t = String(text ?? '');
+  if (depth > 3) return 'it nests PowerShell too deeply to check';
+  if (/@['"]/.test(t)) return 'it uses a here-string, which the gate cannot check';
+  // A nested `powershell -Command "<inline>"` is checked the same way; any other powershell/pwsh use means a card.
+  let nestedWhy = null;
+  t = t.replace(/(?:^|(?<=[\s;|&({]))(?:powershell|pwsh)(?:\.exe)?((?:\s+-(?:NoProfile|NonInteractive|NoLogo))*)\s+-Command\s+(?:"((?:[^"`]|`.)*)"|'((?:[^']|'')*)')/gi, (m, _f, dq, sq) => {
+    nestedWhy ??= inlineOnlyReason(dq ?? sq.replace(/''/g, "'"), depth + 1);
+    return STR;
+  });
+  if (nestedWhy) return nestedWhy;
+  // Code inside a string ("...$(...)...") is checked like any other statement; nested brackets there mean a card.
+  for (const dq of t.matchAll(/"(?:[^"`]|`.)*"/g)) {
+    const rest = dq[0].replace(/\$\(([^()]*)\)/g, (m, inner) => { nestedWhy ??= inlineOnlyReason(inner, depth + 1); return ''; });
+    if (nestedWhy) return nestedWhy;
+    if (/\$\(/.test(rest)) return 'it runs code inside a string ($(...)), which the gate cannot check';
+  }
+  t = t.replace(/'(?:[^']|'')*'/g, STR).replace(/"(?:[^"`]|`.)*"/g, STR);
+  if (/['"]/.test(t)) return 'it has an unclosed quote';
+  for (let seg of t.split(/[;|{}()\n]|&&/)) {
+    seg = seg.trim();
+    for (;;) {
+      const assign = seg.match(/^\$[\w:]+\s*(?:\[[^\]]*\])?\s*[-+*/]?=\s*(.*)$/s);
+      if (assign) { seg = assign[1].trim(); continue; }
+      const key = seg.match(/^[A-Za-z_]\w*\s*=(?!=)\s*(.*)$/s); // a hashtable entry: @{ name = value }
+      if (key) { seg = key[1].trim(); continue; }
+      const kw = seg.match(/^([A-Za-z]+)\b\s*(.*)$/s);
+      if (kw && PS_KEYWORDS.has(kw[1].toLowerCase())) { seg = kw[2].trim(); continue; }
+      break;
+    }
+    if (!seg) continue;
+    const word = (seg.match(/^[^\s,]+/) ?? [''])[0];
+    if (!word) continue;
+    if (/^[$\[@\u0001\d!,=+*/<>:-]/.test(word) || /^\.[A-Za-z_]/.test(word)) continue; // values, operators, .Member
+    if (INLINE_COMMANDS.has(word.toLowerCase())) continue;
+    return `it runs "${word.slice(0, 40)}", which is not on the gate's list of built-in commands`;
+  }
+  return null;
+}
+
 export function scriptRunReason(text) {
   const t = String(text ?? '');
-  if (SCRIPT_FILE_RE.test(t)) return 'it names a script or program file, which can change without the command text changing';
-  if (SCRIPT_RUNNER_RE.test(t)) return 'it runs a script, module or tool whose behaviour lives in files that can change without the command text changing';
-  return null;
+  // Also test with adjacent strings joined ('run.p' + 's1'), so a path cannot be split to dodge the checks.
+  const joined = t.replace(/(['"`])\s*\+\s*(['"`])/g, '').replace(/['"`]/g, ' ');
+  for (const v of [t, joined]) {
+    if (SCRIPT_FILE_RE.test(v)) return 'it names a script or program file, which can change without the command text changing';
+    if (SCRIPT_RUNNER_RE.test(v) || DOTNET_RUN_RE.test(v)) return 'it runs a script, module or tool whose behaviour lives in files that can change without the command text changing';
+  }
+  if (/-join\b|\[\s*char\s*\]|::\s*Concat\s*\(|-replace\b[^;|]*[.&]/i.test(t) && /[.&]\s*[$(]|Invoke-|Start-/i.test(t)) return 'it builds text at run time and may run it';
+  return inlineOnlyReason(t);
 }
 
 export function readStanding(env = process.env) {

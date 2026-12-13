@@ -492,6 +492,13 @@ test('"always" never covers a command that runs a script file, module or tool (i
   for (const t of ['& D:/Worktrees/x/run.ps1', 'python -m tool', 'node D:/Worktrees/a/b.mjs', 'git status', 'Import-Module X', 'pwsh -NoProfile -File x', 'cmd /c dir', 'iex (Get-Content a.txt -Raw)', '[ScriptBlock]::Create($s)', '. $profilePath', 'D:/Worktrees/x/tool.exe']) {
     assert.ok(scriptRunReason(t), t);
   }
+  // Split paths, unlisted programs, module commands, .NET starters and code inside strings are refused too.
+  for (const t of ["& ('D:/x/run.p' + 's1')", '& ($a + $b)', 'mytool --x', 'Get-Foo', '$x = evil', '@{ a = mytool }', '"$(mytool)"', '[Diagnostics.Process]::Start($p)', '[Reflection.Assembly]::LoadFile($p)', '@"\nx\n"@']) {
+    assert.ok(scriptRunReason(t), t);
+  }
+  for (const t of ['"$($_.Name)"', "@{ ok = $true; at = [DateTime]::UtcNow.ToString('o') }", "$ProgressPreference='SilentlyContinue'; if (Get-Process explorer -ErrorAction SilentlyContinue) { 'UP' } else { 'DOWN' }"]) {
+    assert.equal(scriptRunReason(t), null, t);
+  }
   for (const t of ['Get-Date', 'hostname', "Get-ChildItem -LiteralPath C:/x -File | Sort-Object Name", 'powershell -NoProfile -NonInteractive -Command "Write-Output OK"']) {
     assert.equal(scriptRunReason(t), null, t);
   }
