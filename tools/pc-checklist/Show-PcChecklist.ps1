@@ -385,8 +385,17 @@ function Show-Checklist([string]$File) {
   })
   $finish = New-Object Windows.Forms.Button; $finish.Text = 'All finished: file it away'; $finish.AutoSize = $true
   $finish.Add_Click({
-    $answer = [Windows.Forms.MessageBox]::Show('Move this checklist to the done folder?', 'PC checklist', 'YesNo', 'Question')
+    $builtIn = Test-UnderFolder $File (Join-Path $AiRulesRoot 'tools')
+    $question = if ($builtIn) { 'Close this built-in checklist? It stays where it is, ready for next time.' } else { 'Move this checklist to the done folder?' }
+    $answer = [Windows.Forms.MessageBox]::Show($question, 'PC checklist', 'YesNo', 'Question')
     if ($answer -ne 'Yes') { return }
+    if ($builtIn) {
+      # Built-in checklists live inside ai-rules: never move them, or the PC copy can't update cleanly.
+      $sp = Get-StatePath $File
+      if (Test-Path -LiteralPath $sp) { Remove-Item -LiteralPath $sp -ErrorAction SilentlyContinue }
+      $form.Close()
+      return
+    }
     try {
       $doneDir = Join-Path (Split-Path $File -Parent) 'done'
       New-Item -ItemType Directory -Path $doneDir -Force | Out-Null

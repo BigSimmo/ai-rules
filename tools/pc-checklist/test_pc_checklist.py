@@ -42,6 +42,19 @@ class SharedCases(unittest.TestCase):
             bad = {"version": 1, "title": "Odd", "from": "Codex", "steps": [{"title": "Odd", "action": action}]}
             self.assertTrue(pc_checklist.validate(bad))
 
+    def test_local_checklist_files_stay_out_of_git(self):
+        repo = HERE.parent.parent
+        for rel in ("tools/pc-checklist/examples/first-run.state.json",
+                    "tools/pc-checklist/examples/done/first-run-20261213-1055.json"):
+            r = subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", rel])
+            self.assertEqual(r.returncode, 0, rel + " should be git-ignored")
+
+    def test_built_in_checklists_are_not_moved(self):
+        text = (HERE / "Show-PcChecklist.ps1").read_text(encoding="ascii")
+        self.assertIn("$builtIn = Test-UnderFolder $File (Join-Path $AiRulesRoot 'tools')", text)
+        guard = text.index("if ($builtIn) {")
+        self.assertLess(guard, text.index("Move-Item -LiteralPath $File"))
+
     def test_examples_are_valid(self):
         examples = sorted((HERE / "examples").glob("*.json"))
         self.assertTrue(examples)
