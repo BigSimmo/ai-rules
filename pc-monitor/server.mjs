@@ -87,7 +87,7 @@ export function tokenPath(env = process.env) {
 function loadOrCreateToken(env = process.env) {
   const file = tokenPath(env);
   const esc = file.replace(/'/g, "''");
-  const opts = { encoding: 'utf8', windowsHide: true, timeout: 20_000 };
+  const opts = { encoding: 'utf8', windowsHide: true, timeout: 60_000 };
   if (!existsSync(file)) {
     ensureDirs(env);
     const fresh = randomBytes(32).toString('base64url');
@@ -177,7 +177,11 @@ async function main() {
   // read, declined or carried out twice.
   const loop = () => { monitor.tick().catch(() => {}).finally(() => setTimeout(loop, 1000)); };
   loop();
-  const token = loadOrCreateToken();
+  // PowerShell (DPAPI) can be slow to start on a busy PC: allow up to 3 tries before giving up.
+  let token;
+  for (let attempt = 1; ; attempt++) {
+    try { token = loadOrCreateToken(); break; } catch (e) { if (attempt >= 3) throw e; }
+  }
   const port = Number(process.env.PC_MONITOR_PORT || DEFAULT_PORT);
   const server = createHttpServer(monitor, { token });
   server.on('error', e => { try { appendFileSync(path.join(paths().base, 'server-errors.log'), `${new Date().toISOString()} ${e.code || e.message}\n`); } catch {} process.exit(1); });

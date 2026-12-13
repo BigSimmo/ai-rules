@@ -604,3 +604,14 @@ test("pc-monitor's port is not Dot's PC door port", async () => {
   assert.equal(connectors.find(c => c.name === 'pc-monitor').port, DEFAULT_PORT);
   assert.ok(readFileSync(path.join(here, 'install.ps1'), 'utf8').includes(`127.0.0.1:${DEFAULT_PORT}/health`));
 });
+
+test('nodeHealth gives memory, uptime and disks without PowerShell', async () => {
+  const { nodeHealth } = await import('./system.mjs');
+  const fake = drive => { if (drive.startsWith('C:')) return { blocks: 100, bsize: 1024, bavail: 40 }; throw new Error('none'); };
+  const h = nodeHealth({ statfs: fake, now: Date.parse('2026-12-13T00:00:00Z') });
+  assert.equal(h.source, 'node');
+  assert.ok(h.mem_total > 0 && h.mem_free >= 0);
+  assert.deepEqual(h.disks, [{ id: 'C:', size: 102400, free: 40960 }]);
+  assert.ok(!Number.isNaN(Date.parse(h.boot)));
+  assert.equal(h.pending_restart, false);
+});

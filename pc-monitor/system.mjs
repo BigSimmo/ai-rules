@@ -5,6 +5,7 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import net from 'node:net';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -37,6 +38,22 @@ $d = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object 
 $pend = (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending') -or (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired')
 [pscustomobject]@{ boot = $o.LastBootUpTime.ToUniversalTime().ToString('o'); mem_total = [double]$o.TotalVisibleMemorySize * 1024; mem_free = [double]$o.FreePhysicalMemory * 1024; commit_total = [double]$o.TotalVirtualMemorySize * 1024; commit_free = [double]$o.FreeVirtualMemory * 1024; disks = $d; pending_restart = [bool]$pend } | ConvertTo-Json -Compress -Depth 4`;
 
+export function nodeHealth({ statfs = fs.statfsSync, now = Date.now() } = {}) {
+  const disks = [];
+  for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
+    try {
+      const s = statfs(`${letter}:\\`);
+      const size = Number(s.blocks) * Number(s.bsize);
+      if (size > 0) disks.push({ id: `${letter}:`, size, free: Number(s.bavail) * Number(s.bsize) });
+    } catch { /* no such drive */ }
+  }
+  return {
+    boot: new Date(now - os.uptime() * 1000).toISOString(),
+    mem_total: os.totalmem(), mem_free: os.freemem(),
+    commit_total: 0, commit_free: 0, disks, pending_restart: false, source: 'node',
+  };
+}
+
 function processesPs(sampleCpu) {
   return `
 $n = [Environment]::ProcessorCount
@@ -66,7 +83,9 @@ export function windowsSystem({ env = process.env } = {}) {
     selfPid: process.pid,
     parentPid: process.ppid,
     cpuPercent,
-    health: () => ps(HEALTH_PS),
+    // PowerShell can take tens of seconds when the PC is busy; fall back to Node's own readings
+    // (no commit charge or pending-restart flag) so pc_health always answers quickly.
+    health: () => ps(HEALTH_PS, { timeout: 12_000 }).catch(() => nodeHealth()),
     processes: async ({ sampleCpu = false } = {}) => {
       const r = await ps(processesPs(sampleCpu), { timeout: 30_000 });
       return Array.isArray(r) ? r : r ? [r] : [];

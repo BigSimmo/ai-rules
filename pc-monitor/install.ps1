@@ -51,7 +51,7 @@ if (-not $NoStart) {
   foreach ($i in 1..20) { if ((Get-ScheduledTask -TaskName $TaskName).State -ne 'Running') { break }; Start-Sleep -Milliseconds 500 }
   Start-ScheduledTask -TaskName $TaskName
   $ok = $false
-  foreach ($i in 1..20) { Start-Sleep -Milliseconds 500; try { if ((Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8752/health' -TimeoutSec 2).StatusCode -eq 200) { $ok = $true; break } } catch {} }
+  foreach ($i in 1..120) { Start-Sleep -Milliseconds 500; try { if ((Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8752/health' -TimeoutSec 2).StatusCode -eq 200) { $ok = $true; break } } catch {} }
   Write-Output ("Task $TaskName registered; server " + ($(if ($ok) { 'answering on 127.0.0.1:8752' } else { 'NOT answering yet' })))
 } else {
   Write-Output "Task $TaskName registered (not started)."

@@ -127,14 +127,14 @@ function protectToFile(file, text) {
   const esc = file.replace(/'/g, "''");
   execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     `Add-Type -AssemblyName System.Security; $t = [Console]::In.ReadToEnd().Trim(); $b = [System.Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($t), $null, 'CurrentUser'); [IO.File]::WriteAllBytes('${esc}', $b)`],
-  { encoding: 'utf8', windowsHide: true, timeout: 20_000, input: text });
+  { encoding: 'utf8', windowsHide: true, timeout: 60_000, input: text });
 }
 
 function unprotectFile(file) {
   const esc = file.replace(/'/g, "''");
   return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     `Add-Type -AssemblyName System.Security; $b = [IO.File]::ReadAllBytes('${esc}'); [Console]::Out.Write([Text.Encoding]::UTF8.GetString([System.Security.Cryptography.ProtectedData]::Unprotect($b, $null, 'CurrentUser')).Trim())`],
-  { encoding: 'utf8', windowsHide: true, timeout: 20_000 }).trim();
+  { encoding: 'utf8', windowsHide: true, timeout: 60_000 }).trim();
 }
 
 /**
