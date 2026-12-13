@@ -33,6 +33,7 @@ PYTHON_EXE = sys.executable or "python"
 CLOUD_SSH_HOST = os.environ.get("HERMES_CLOUD_SSH_HOST", "hermes-cloud").strip() or "hermes-cloud"
 REMOTE_PYTHON = "/opt/hermes/.venv/bin/python"
 
+# Josh, 13 Dec 2026 (batch A): the bare "WA Health" and "Medicare" labels are no longer refused (WA Health content may go to cloud agents; only patient identifiers are vital, enforced by the shared patient filter). UMRN, IHI and the health.wa.gov.au domain rule stay.
 # Fallback copy of _dispatch-cloud-api.py SENSITIVE_PATTERNS; never weaker than upstream.
 _FALLBACK_SENSITIVE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("paperclip_token", re.compile(r"pcp_", re.I)),
@@ -42,11 +43,11 @@ _FALLBACK_SENSITIVE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("github_pat", re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
     ("pem_private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("wa_health_domain", re.compile(r"\bhealth\.wa\.gov\.au\b", re.I)),
-    ("wa_health_label", re.compile(r"\bwa\s+health\b", re.I)),
     ("patient_umrn", re.compile(r"\bumrns?\b", re.I)),
-    ("patient_medicare", re.compile(r"\bmedicare\b", re.I)),
     ("patient_ihi", re.compile(r"\bihi\s*(?:number|id|#|:)", re.I)),
 ]
+
+_RETIRED_PATTERN_NAMES = frozenset({"wa_health_label", "patient_medicare"})
 
 _SHARED_CORE_RE = re.compile(
     r"^<!-- BEGIN:josh-hermes-shared-core(?: [^>\n]+)? -->\n(.*?)^<!-- END:josh-hermes-shared-core -->$",
@@ -160,6 +161,7 @@ def load_sensitive_patterns(api_py_path: pathlib.Path = DISPATCH_API_PY) -> list
     """Load SENSITIVE_PATTERNS from _dispatch-cloud-api.py and merge with fallback."""
     patterns = list(_FALLBACK_SENSITIVE_PATTERNS)
     seen = {(name, rx.pattern, rx.flags) for name, rx in patterns}
+    # Josh, 13 Dec 2026 (batch A): labels retired here stay retired even if an older PC copy still lists them.
     if api_py_path.is_file():
         try:
             spec = importlib.util.spec_from_file_location("_dispatch_cloud_api_patterns", api_py_path)
@@ -171,6 +173,8 @@ def load_sensitive_patterns(api_py_path: pathlib.Path = DISPATCH_API_PY) -> list
                     for item in upstream:
                         if isinstance(item, tuple) and len(item) == 2 and isinstance(item[1], re.Pattern):
                             sig = (item[0], item[1].pattern, item[1].flags)
+                            if item[0] in _RETIRED_PATTERN_NAMES:
+                                continue
                             if sig not in seen:
                                 patterns.append(item)
                                 seen.add(sig)
@@ -192,6 +196,23 @@ def _label_context_module() -> Any:
     return None
 
 
+def _patient_identifier_hit(text):
+    # Josh, 13 Dec 2026 (batch A, Codex review): with the bare WA Health/Medicare labels gone, patient
+    # identifiers (UMRN/MRN near a likely patient name) are caught by the shared patient filter here.
+    # If the filter cannot be loaded, fail safe to the old WA Health/Medicare label words.
+    try:
+        _root = str(pathlib.Path(__file__).resolve().parent)
+        if _root not in sys.path:
+            sys.path.insert(0, _root)
+        import patient_filter as _pf
+        res = _pf.check_patient_data(text or "", tier="paperclip_write")
+        return "patient_identifier" if res.get("blocked") else None
+    except Exception:
+        if re.search(r"\bwa\s+health\b|\bmedicare\b", text or "", re.I):
+            return "patient_filter_unavailable"
+        return None
+
+
 def check_sensitive(text: str, api_py_path: pathlib.Path = DISPATCH_API_PY) -> str | None:
     """Return the name of the first SENSITIVE_PATTERNS entry that blocks text, else None.
 
@@ -202,11 +223,11 @@ def check_sensitive(text: str, api_py_path: pathlib.Path = DISPATCH_API_PY) -> s
     patterns = load_sensitive_patterns(api_py_path)
     mod = _label_context_module()
     if mod is not None:
-        return mod.first_blocking(text or "", patterns)
+        return mod.first_blocking(text or "", patterns) or _patient_identifier_hit(text)
     for name, rx in patterns:
         if rx.search(text or ""):
             return name
-    return None
+    return _patient_identifier_hit(text)
 
 
 def parse_last_json(text: str) -> dict[str, Any] | None:

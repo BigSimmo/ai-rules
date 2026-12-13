@@ -15,7 +15,7 @@ const t = (name, fn) => { try { fn(); pass++; console.log('ok  ', name); } catch
 // Task 1: headless parking
 const mcp = (tool_name, tool_input) => ({ tool_name, tool_input });
 t('headless vital ask is denied with park suffix and queued', () => {
-  const d = m.nonSupermemoryMcpDecision(mcp('mcp__gcloud-mcp__run_gcloud_command', { args: ['compute', 'instances', 'delete', 'other-vm'] }), '', { canAsk: false });
+  const d = m.nonSupermemoryMcpDecision(mcp('mcp__gcloud-mcp__run_gcloud_command', { args: ['secrets', 'create', 'other-vm'] }), '', { canAsk: false });
   assert.equal(d.decision, 'deny');
   assert.ok(d.reason.includes('This host/mode cannot show an approval prompt.'));
   assert.ok(d.reason.endsWith(m.PARK_FOR_JOSH));
@@ -26,7 +26,7 @@ t('headless vital ask is denied with park suffix and queued', () => {
 });
 t('askable host still asks and does not queue', () => {
   const before = readFileSync(queue, 'utf8');
-  const d = m.nonSupermemoryMcpDecision(mcp('mcp__gcloud-mcp__run_gcloud_command', { args: ['compute', 'instances', 'delete', 'x'] }), '', { canAsk: true });
+  const d = m.nonSupermemoryMcpDecision(mcp('mcp__gcloud-mcp__run_gcloud_command', { args: ['secrets', 'create', 'x'] }), '', { canAsk: true });
   assert.equal(d.decision, 'ask');
   assert.equal(readFileSync(queue, 'utf8'), before);
 });
@@ -34,6 +34,20 @@ t('queue write never throws on an unwritable path', () => {
   process.env.SHARED_GUARD_NEEDS_JOSH_PATH = path.join(queue, 'nope', 'x.jsonl');
   assert.ok(m.parkForJosh('r', 't').endsWith(m.PARK_FOR_JOSH));
   process.env.SHARED_GUARD_NEEDS_JOSH_PATH = queue;
+});
+
+// Josh, 13 Dec 2026 (batch A): ordinary gcloud changes allow (headless too); billing / IAM / secrets / SA keys / project delete / org / folders still ask or deny.
+t('gcloud ordinary changes allowed, vital areas still ask', () => {
+  const d = (args, canAsk = true) => m.nonSupermemoryMcpDecision(mcp('mcp__gcloud-mcp__run_gcloud_command', { args }), '', { canAsk }).decision;
+  for (const a of [['compute', 'instances', 'create', 'vm'], ['compute', 'instances', 'delete', 'vm'], ['run', 'deploy', 's', '--image=i'], ['services', 'enable', 'run.googleapis.com'], ['storage', 'buckets', 'create', 'gs://b']]) {
+    assert.equal(d(a), 'allow', a.join(' '));
+    assert.equal(d(a, false), 'allow', `${a.join(' ')} headless`);
+  }
+  for (const a of [['billing', 'accounts', 'list'], ['iam', 'roles', 'create', 'r'], ['projects', 'add-iam-policy-binding', 'p'], ['secrets', 'create', 's'], ['kms', 'keys', 'create', 'k'], ['iam', 'service-accounts', 'keys', 'create', 'f'],
+    ['projects', 'delete', 'p'], ['organizations', 'add-iam-policy-binding', 'o'], ['resource-manager', 'folders', 'delete', 'f'], ['config', 'set', 'account', 'a'], ['run', 'deploy', 's', '--allow-unauthenticated'], ['compute', 'instances', 'create', 'vm', '--impersonate-service-account=x']]) {
+    assert.equal(d(a), 'ask', a.join(' '));
+    assert.equal(d(a, false), 'deny', `${a.join(' ')} headless`);
+  }
 });
 
 // Task 2: Paperclip VM ops

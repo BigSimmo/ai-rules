@@ -3,12 +3,14 @@
 //   request "<cmd>" [--reason "why"] [--by "agent name"]   agents: file a request, prints its id
 //   status <id>                                            anyone: pending / approved / result
 //   list                                                   anyone: pending requests
-//   approve <id>                                           Hermes /admin plugin only (key in ADMIN_APPROVAL_KEY, no agent markers)
+//   approve-in-chat <id> --quote "<Josh's words>" --where "<chat, time>" [--by agent]
+//                                                          the agent Josh is talking to, after his yes in that chat
+//   approve <id>                                           optional Hermes /admin plugin (key in ADMIN_APPROVAL_KEY, no agent markers)
 //   deny <id>                                              Hermes /admin plugin only
 //   run-approved                                           the elevated scheduled task only
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { INSTALL_ROOT, approve, cleanChildEnv, createRequest, deny, elevatedStartupProblem, isAgentEnv, listPending, readAdminKey,
+import { INSTALL_ROOT, approve, approveInChat, cleanChildEnv, createRequest, deny, elevatedStartupProblem, isAgentEnv, listPending, readAdminKey,
   readRequest, requestState, runApproved } from './admin-core.mjs';
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -28,7 +30,7 @@ switch (cmd) {
   case 'request': {
     const r = createRequest(rest[0], { reason: flag('--reason') ?? '', by: flag('--by') ?? '' });
     if (!r.ok) { print(`REFUSED: ${r.reason}`); process.exit(2); }
-    print(`Admin request ${r.id} filed. Ask Josh in this chat, showing the exact command, to reply in his Hermes Telegram DM: /admin yes ${r.id}\nThen check: node scripts/admin-broker/admin.mjs status ${r.id}`);
+    print(`Admin request ${r.id} filed. Ask Josh in this chat, showing the exact command. On his yes run:\n  node scripts/admin-broker/admin.mjs approve-in-chat ${r.id} --quote "<his exact words>" --where "<this chat, time>"\nIt runs within a minute; check: node scripts/admin-broker/admin.mjs status ${r.id}`);
     break;
   }
   case 'status': {
@@ -44,6 +46,12 @@ switch (cmd) {
     const req = readRequest(rest[0]);
     print(req ? { id: req.id, by: req.by, reason: req.reason, command: req.command, ...requestState(req.id) } : `no request ${rest[0]}`);
     process.exit(req ? 0 : 1);
+    break;
+  }
+  case 'approve-in-chat': {
+    const r = approveInChat(rest[0], { quote: flag('--quote') ?? '', where: flag('--where') ?? '', by: flag('--by') ?? '' });
+    print(r.ok ? `Approved ${rest[0]} on Josh's words; runs within a minute while he is logged on.` : `Not done: ${r.reason}`);
+    process.exit(r.ok ? 0 : 1);
     break;
   }
   case 'approve':

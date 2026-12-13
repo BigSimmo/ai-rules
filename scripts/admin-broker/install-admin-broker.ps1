@@ -1,6 +1,7 @@
 # Admin helper installer (Josh, 12 Dec 2026). Run ONCE in an elevated PowerShell (one UAC click):
 #   powershell -ExecutionPolicy Bypass -File C:\Users\joshs\ai-rules\scripts\admin-broker\install-admin-broker.ps1
 # Re-run after pulling changes to the helper (it re-copies the code). -Uninstall removes the task and the copied code.
+# -NoChatApprovals: accept only signed /admin yes approvals from Telegram (default: Josh approves in the chat he is using).
 #
 # What it does:
 #  1. Copies the helper code (admin-core.mjs, admin.mjs, run-broker.cmd, hardstops.mjs) and node.exe itself to
@@ -18,7 +19,7 @@
 #     loader variables an agent could set in Josh's user environment, then starts the copied node.exe by absolute path
 #     (#313 review). Folder paths come from Windows' known-folder API, never from environment variables.
 [CmdletBinding()]
-param([switch]$Uninstall)
+param([switch]$Uninstall, [switch]$NoChatApprovals)
 $ErrorActionPreference = 'Stop'
 
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -65,6 +66,12 @@ Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\run-broker.cmd') -
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\admin-core.mjs') -Destination (Join-Path $install 'scripts\admin-broker') -Force
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\admin-broker\admin.mjs') -Destination (Join-Path $install 'scripts\admin-broker') -Force
 Set-AdminOnlyWrite $install $true
+
+# Chat approvals (Josh, 12 Dec 2026: no Telegram confirmations for any agent). The marker is admin-only, so an agent
+# cannot switch them on or off; -NoChatApprovals leaves it out and only signed /admin yes approvals run.
+$chatMarker = Join-Path $install 'chat-approvals.on'
+if ($NoChatApprovals) { Remove-Item -LiteralPath $chatMarker -Force -ErrorAction SilentlyContinue; Write-Host 'Chat approvals OFF: only /admin yes in Telegram approves.' }
+else { Set-Content -LiteralPath $chatMarker -Value 'Josh, 12 Dec 2026: approvals from the chat Josh is using' -Encoding ascii; Write-Host 'Chat approvals ON: Josh approves in the chat he is using; Telegram is optional.' }
 
 # 2. Key files (never printed).
 New-Item -ItemType Directory -Force -Path (Split-Path $keyFile) | Out-Null
@@ -118,4 +125,4 @@ $taskPrincipal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -StartWhenAvailable -Hidden
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $taskPrincipal -Settings $settings -Force | Out-Null
 Write-Host "Installed $taskName (runs approved admin requests every minute while you are logged on)."
-Write-Host 'Next: copy plugins\hermes\admin-approve to %LOCALAPPDATA%\hermes\plugins, add admin-approve to plugins.enabled, and make sure JOSH_TELEGRAM_ID (your Telegram user id) is set for the Hermes gateway; /admin refuses everyone until it is.'
+Write-Host 'Agents now ask you in chat and record your yes (admin.mjs approve-in-chat). Optional Telegram route: enable the admin-approve Hermes plugin and set JOSH_TELEGRAM_ID.'

@@ -26,6 +26,7 @@ AUDIT_LOG_PATH = pathlib.Path(r"C:\Users\joshs\AppData\Local\hermes\pc-control\a
 PERTH_TZ = dt.timezone(dt.timedelta(hours=8))
 MAX_PROOF_TTL_SEC = 600
 
+# Josh, 13 Dec 2026 (batch A): the bare "WA Health" and "Medicare" labels are no longer refused (WA Health content may go to cloud agents; only patient identifiers are vital, enforced by the shared patient filter). UMRN, IHI and the health.wa.gov.au domain rule stay.
 SENSITIVE_PATTERNS = [
     ("paperclip_token", re.compile(r"pcp_", re.I)),
     ("bearer_literal", re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]{6,}", re.I)),
@@ -34,9 +35,7 @@ SENSITIVE_PATTERNS = [
     ("github_pat", re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
     ("pem_private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("wa_health_domain", re.compile(r"\bhealth\.wa\.gov\.au\b", re.I)),
-    ("wa_health_label", re.compile(r"\bwa\s+health\b", re.I)),
     ("patient_umrn", re.compile(r"\bumrn\b", re.I)),
-    ("patient_medicare", re.compile(r"\bmedicare\b", re.I)),
     ("patient_ihi", re.compile(r"\bihi\s*(?:number|id|#|:)", re.I)),
 ]
 
@@ -45,7 +44,24 @@ def check_sensitive(text: str):
     for name, rx in SENSITIVE_PATTERNS:
         if rx.search(text or ""):
             return name
-    return None
+    return _patient_identifier_hit(text)
+
+
+def _patient_identifier_hit(text):
+    # Josh, 13 Dec 2026 (batch A, Codex review): with the bare WA Health/Medicare labels gone, patient
+    # identifiers (UMRN/MRN near a likely patient name) are caught by the shared patient filter here.
+    # If the filter cannot be loaded, fail safe to the old WA Health/Medicare label words.
+    try:
+        _root = str(pathlib.Path(__file__).resolve().parent.parent)
+        if _root not in sys.path:
+            sys.path.insert(0, _root)
+        import patient_filter as _pf
+        res = _pf.check_patient_data(text or "", tier="paperclip_write")
+        return "patient_identifier" if res.get("blocked") else None
+    except Exception:
+        if re.search(r"\bwa\s+health\b|\bmedicare\b", text or "", re.I):
+            return "patient_filter_unavailable"
+        return None
 
 
 def sanitize_value(val):

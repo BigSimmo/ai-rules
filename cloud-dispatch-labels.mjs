@@ -1,5 +1,5 @@
 // Exclusion-aware check for the cloud dispatch label tripwires (Node twin of
-// cloud_dispatch_labels.py; keep the two in step). A "WA Health", "UMRN" or "Medicare"
+// cloud_dispatch_labels.py; keep the two in step). A "UMRN"
 // mention is let through only when it is a rule keeping that material out: an exclusion
 // word comes shortly before it in the same clause and the clause carries no data.
 // Every other mention, and every other pattern, still blocks. Spec: sensitive-patterns.json
@@ -11,12 +11,11 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SPEC_PATH = path.join(HERE, 'sensitive-patterns.json');
 
+// Josh, 13 Dec 2026 (batch A): wa_health_label and patient_medicare removed (WA Health content may go to cloud agents; only identifiers are vital).
 // Must equal sensitive-patterns.json "cloud_dispatch_labels" (test-cloud-dispatch-labels.mjs checks it).
 export const DEFAULT_SPEC = Object.freeze({
   patterns: {
-    wa_health_label: '\\bwa\\s+health\\b',
     patient_umrn: '\\bumrns?\\b',
-    patient_medicare: '\\bmedicare\\b',
   },
   pattern_flags: 'i',
   clause_boundary_regex: '[.;:!?\\n]',

@@ -17,7 +17,7 @@
  *
  * Zero external dependencies. Fail-closed on malformed inputs or corrupt flags.
  */
-import { createHmac, createHash, timingSafeEqual } from 'node:crypto';
+import { createHmac, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -119,13 +119,20 @@ export function validateTier1BatchApproval(receipt, { itemId, targetPath = '', a
 export const PROD_WINDOW_DEFAULT_MS = 2 * 3_600_000;
 export const PROD_WINDOW_MAX_MS = 24 * 3_600_000;
 
-const PUSH_MAIN_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\b(?:main|master)\b|:(?:refs\/heads\/)?(?:main|master)\b|(?:^|\s)(?:--all|--branches|--mirror)(?=\s|$)|refs\/heads\/\*)/i;
+// Josh, 13 Dec 2026 (batch A): main/master only counts as a whole refspec token; feature/main-menu, fix/master-data and HEAD:refs/heads/domain-main are ordinary branches.
+const PUSH_MAIN_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|[\s:+"'])(?:refs\/heads\/)?(?:main|master)(?=$|[\s:"'])|(?:^|\s)(?:--all|--branches|--mirror)(?=\s|$)|refs\/heads\/\*)/i;
 const FORCE_PUSH_RE = /\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\s(?:-[A-Za-z]*f[A-Za-z]*|--force(?:-with-lease(?:=[^\s;&|]+)?|-if-includes)?)\b|\s\+\S+)/i;
 const DESTRUCTIVE_RE = /\b(?:rm|rmdir|rd|del|erase|Remove-Item|Move-Item|Rename-Item|shred|unlink|rimraf|rmtree|rmSync|rmdirSync|unlinkSync)\b|\bgit\s+(?:branch\s+[^\n;&|]*-D\b|worktree\s+remove\s+[^\n;&|]*(?:-f|--force)\b|reset\s+--hard\b|clean\s+-[^\n;&|]*f)/i;
-const PROTECTED_TARGET_RE = /(?:(?:C:)?[/\\]Users[/\\]joshs[/\\](?:Backups|ai-rules)\b|D:[/\\](?:secrets|Backups|Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)\b|global-rules\.md\b|BasicMemory\b|\.claude[/\\]projects[/\\][^/\\\s]+[/\\]memory\b)/i;
+// Josh, 13 Dec 2026 (batch A): ai-rules protection narrowed to the folder itself (or its /* contents) and its .git folder; ordinary files inside stay deletable/movable (guard files have their own guard-path protection).
+const PROTECTED_TARGET_RE = /(?:(?:C:)?[/\\]Users[/\\]joshs[/\\](?:Backups\b|ai-rules(?:[/\\]?(?=$|[\s"'|;&)>,])|[/\\]\*(?=$|[\s"'|;&)>,])|[/\\]\.git(?![\w.-])))|D:[/\\](?:secrets|Backups|Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)\b|global-rules\.md\b|BasicMemory\b|\.claude[/\\]projects[/\\][^/\\\s]+[/\\]memory\b)/i;
+// Review fix (13 Dec 2026): a destructive target that reaches a protected root through ".." segments (ai-rules/../ai-rules) is
+// treated as protected, since the regex above can't normalise paths.
+const PROTECTED_DOTSEG_RE = /(?:(?:C:)?[/\\]Users[/\\]joshs[/\\](?:Backups|ai-rules)|D:[/\\](?:secrets|Backups|Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff))[^\s"'|;&]*[/\\]\.\.(?=[/\\]|$|[\s"'|;&)>,])/i;
 const ENV_TEMPLATE_SUFFIX = String.raw`(?!\.(?:example|sample|template|schema|defaults|dist|md|txt)(?=$|[\s"'|;&>]))`;
+const PRINTENV_ARGS_RE_SRC = String.raw`\bprintenv\b(?!(?:[ \t]+(?:PATH|PATHEXT|HOME|USER|USERNAME|SHELL|PWD|LANG|TERM|TMP|TEMP|TMPDIR|OS|COMPUTERNAME|USERPROFILE|APPDATA|LOCALAPPDATA|NODE_ENV|PYTHONPATH))+[ \t]*(?:$|[\n;|&)>]))`;
+// Josh, 13 Dec 2026 (batch A): `printenv PATH` (ordinary names only) is allowed; bare printenv, secret-looking names and `gh auth token` / `gh auth status --show-token|-t` stay refused.
 const SECRET_PRINT_CMD_RE = new RegExp(
-  String.raw`(?:\bprintenv\b|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]"']|\b[A-Za-z0-9_]*)|\b(?:Get-Item|gi)(?:\s+-[A-Za-z]+)*\s+Env:[\\\/]?[A-Za-z0-9_]+|\bop\s+read\b|\b(?:cat|Get-Content|gc|type|head|tail|more|less)(?=[ \t])[^\n;&|]*?(?<=[ \t/\\'"])\.env${ENV_TEMPLATE_SUFFIX}(?:\.[A-Za-z0-9_-]+)*(?=$|[\s"'|;&>])|\b(?:Get-Content|gc|cat)\s+Env:[\\\/]?[A-Za-z0-9_]+|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\))`,
+  String.raw`(?:${PRINTENV_ARGS_RE_SRC}|\bgh(?:\.exe)?\s+auth\s+(?:token\b|status\b[^\n;&|]*\s(?:--show-token\b|-[A-Za-z]*t[A-Za-z]*\b))|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]"']|\b[A-Za-z0-9_]*)|\b(?:Get-Item|gi)(?:\s+-[A-Za-z]+)*\s+Env:[\\\/]?[A-Za-z0-9_]+|\bop\s+read\b|\b(?:cat|Get-Content|gc|type|head|tail|more|less)(?=[ \t])[^\n;&|]*?(?<=[ \t/\\'"])\.env${ENV_TEMPLATE_SUFFIX}(?:\.[A-Za-z0-9_-]+)*(?=$|[\s"'|;&>])|\b(?:Get-Content|gc|cat)\s+Env:[\\\/]?[A-Za-z0-9_]+|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\))`,
   'i',
 );
 export function defaultProdKeyFile(env = process.env) {
@@ -591,7 +598,7 @@ export function isSecretPrintCommand(command) {
       // Confirm any Env: single-item read is either whole-env dump or secret-named key.
       const nonProse = splitShellStatements(blanked).filter(s => !(NON_EXEC_PROSE_STMT_RE.test(s.trim()) && !SUBSTITUTION_RE.test(s)));
       for (const stmt of nonProse) {
-        if (new RegExp(String.raw`\b(?:printenv|op\s+read)\b|\b(?:cat|Get-Content|gc|type|head|tail|more|less)(?=[ \t])[^\n;&|]*?(?<=[ \t/\\'"])\.env${ENV_TEMPLATE_SUFFIX}(?:\.[A-Za-z0-9_-]+)*(?=$|[\s"'|;&>])|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]"'])|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\)`, 'i').test(stmt)) {
+        if (new RegExp(String.raw`${PRINTENV_ARGS_RE_SRC}|\bgh(?:\.exe)?\s+auth\s+(?:token\b|status\b[^\n;&|]*\s(?:--show-token\b|-[A-Za-z]*t[A-Za-z]*\b))|\bop\s+read\b|\b(?:cat|Get-Content|gc|type|head|tail|more|less)(?=[ \t])[^\n;&|]*?(?<=[ \t/\\'"])\.env${ENV_TEMPLATE_SUFFIX}(?:\.[A-Za-z0-9_-]+)*(?=$|[\s"'|;&>])|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]"'])|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\)`, 'i').test(stmt)) {
           return true;
         }
         if (stmtHasSecretVarRef(stmt)) return true;
@@ -1253,14 +1260,131 @@ export function openProdWindow({
   return { ok: true, window: win };
 }
 
+// Josh, 13 Dec 2026 (card "Yes, chat approval opens it"): an agent may switch production on for up to 2 hours after
+// Josh approves it in the chat he is using. The agent records his exact words and where they came from; the
+// window is signed with the same key file the guards verify with (created here if it does not exist yet), so the
+// key is never printed or returned. Josh's off switch: a file named prod-chat-approvals.off in the Hermes folder.
+// Accepted risk (shown on the card): anything that can fake a chat approval could switch production on for 2 hours.
+// The vital-set hardstops, ESTOP and the per-migration signed approval still apply inside the window.
+export const PROD_CHAT_MAX_MS = 2 * 3_600_000;
+export function defaultProdChatOffPath(env = process.env) {
+  return path.join(defaultHermesDir(env), 'prod-chat-approvals.off');
+}
+export function defaultProdChatLogPath(env = process.env) {
+  return path.join(defaultHermesDir(env), 'prod-chat-approvals.jsonl');
+}
+function ensureProdKey(env) {
+  const existing = readProdKeyFile(env);
+  if (existing) return existing;
+  // No shared key file yet: create it (from an inherited env key, so /prod and older windows still match, else a new
+  // random key), so guards in shells without the env key verify this window too.
+  const file = defaultProdKeyFile(env);
+  mkdirSync(path.dirname(file), { recursive: true });
+  const key = String(env?.HERMES_APPROVAL_HMAC_KEY || '').trim() || randomBytes(32).toString('hex');
+  writeFileSync(file, `${key}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+  return readProdKeyFile(env);
+}
+function chatBindingHash(salt, quote, where) {
+  return createHash('sha256').update(`${salt}\u0000${quote}\u0000${where}`, 'utf8').digest('hex');
+}
+/** True when a chat-opened window's quote and source still match its signed nonce (read-only check for status/audits). */
+export function verifyChatApprovalBinding(win) {
+  const m = /^chat-([0-9a-f]{32})-([0-9a-f]{64})$/.exec(String(win?.nonce ?? ''));
+  if (!m) return false;
+  return safeEqualHex(m[2], chatBindingHash(m[1], String(win.approved_quote ?? ''), String(win.approved_where ?? '')));
+}
+export function openProdWindowFromChat({
+  windowPath = defaultProdWindowPath(),
+  durationMs = PROD_CHAT_MAX_MS,
+  scopes = ['all'],
+  quote,
+  where,
+  by = 'agent',
+  env = process.env,
+  logPath = null,
+  now = Date.now(),
+} = {}) {
+  if (existsSync(defaultProdChatOffPath(env))) {
+    return { ok: false, code: 'PROD_CHAT_OFF', reason: 'BLOCKED: Josh has switched chat approvals for production off (prod-chat-approvals.off). He can still run prod.mjs on himself.' };
+  }
+  const q = String(quote ?? '').trim();
+  const w = String(where ?? '').trim();
+  if (q.length > 2000 || w.length > 300) {
+    return { ok: false, code: 'PROD_CHAT_TOO_LONG_TEXT', reason: 'BLOCKED: --quote is limited to 2000 characters and --where to 300; give Josh\'s words in full within that, not cut short.' };
+  }
+  if (q.length < 2 || !w) {
+    return { ok: false, code: 'PROD_CHAT_NO_QUOTE', reason: 'BLOCKED: give Josh\'s exact words (--quote) and the chat and time they came from (--where).' };
+  }
+  const ms = Number(durationMs);
+  if (!Number.isFinite(ms) || ms <= 0 || ms > PROD_CHAT_MAX_MS) {
+    return { ok: false, code: 'PROD_CHAT_TOO_LONG', reason: 'BLOCKED: a production window approved in chat lasts at most 2h. For longer, Josh runs prod.mjs on --for 24h himself.' };
+  }
+  const normScopes = [...new Set((Array.isArray(scopes) ? scopes : [scopes]).map(s => String(s).trim().toLowerCase()).map(s => (s === '*' ? 'all' : s)).filter(Boolean))];
+  if (normScopes.length === 0) {
+    return { ok: false, code: 'PROD_OPEN_NO_SCOPE', reason: 'BLOCKED: L1.15 prod open requires at least one explicit scope.' };
+  }
+  // cubic review, PR 335: one chat approval opens one window. The same words from the same chat are refused a second
+  // time, and an unexpired window is never replaced (so a narrower window Josh opened is not widened).
+  const approvalHash = createHash('sha256').update(`${q}\u0000${w}`, 'utf8').digest('hex');
+  const log = logPath ?? defaultProdChatLogPath(env);
+  if (existsSync(log)) {
+    let used = false;
+    try { used = readFileSync(log, 'utf8').split('\n').some(line => line.includes(`"approval_sha256":"${approvalHash}"`)); } catch { used = true; }
+    if (used) return { ok: false, code: 'PROD_CHAT_APPROVAL_REUSED', reason: 'BLOCKED: this chat approval has already opened a production window. Ask Josh again for a new yes.' };
+  }
+  if (existsSync(windowPath)) {
+    try {
+      const cur = JSON.parse(readFileSync(windowPath, 'utf8').replace(/^\uFEFF/, ''));
+      if (cur?.active === true && Date.parse(cur.expires_at ?? '') > now) {
+        return { ok: false, code: 'PROD_CHAT_WINDOW_ACTIVE', reason: `BLOCKED: production is already on until ${cur.expires_at}; a chat approval does not replace or extend an open window.` };
+      }
+    } catch { /* a corrupt window file is treated as closed by the guards and may be replaced */ }
+  }
+  let key;
+  try { key = ensureProdKey(env); } catch (e) { key = readProdKeyFile(env); }
+  if (!key) {
+    return { ok: false, code: 'PROD_WINDOW_NO_KEY', reason: 'BLOCKED: the production signing key file could not be read or created (fail-closed).' };
+  }
+  const who = String(by || 'agent').replace(/[^\w .()@:-]/g, '').slice(0, 60) || 'agent';
+  const win = {
+    schema_version: 1,
+    active: true,
+    opened_by: `chat:${who}`,
+    created_at: new Date(now).toISOString(),
+    expires_at: new Date(now + ms).toISOString(),
+    scopes: normScopes,
+    // The signed nonce binds Josh's words and source: chat-<random>-<sha256(random, quote, where)>. Editing the quote or
+    // source in the file breaks the match; changing the nonce breaks the HMAC. See verifyChatApprovalBinding.
+    nonce: '',
+  };
+  const salt = randomBytes(16).toString('hex');
+  win.nonce = `chat-${salt}-${chatBindingHash(salt, q, w)}`;
+  win.signature = hmacHex(key, canonicalProdWindowPayload(win));
+  win.approved_quote = q;
+  win.approved_where = w;
+  try {
+    mkdirSync(path.dirname(log), { recursive: true });
+    appendFileSync(log, `${JSON.stringify({ at: win.created_at, by: who, approval_sha256: approvalHash, quote: win.approved_quote, where: win.approved_where, scopes: normScopes, expires_at: win.expires_at })}\n`, 'utf8');
+  } catch (err) {
+    return { ok: false, code: 'PROD_AUDIT_LOG_WRITE_FAILED', reason: `BLOCKED: could not record the chat approval (${err?.code || 'write_error'}); production stays off.` };
+  }
+  mkdirSync(path.dirname(windowPath), { recursive: true });
+  const tmp = `${windowPath}.tmp-${process.pid}`;
+  writeFileSync(tmp, `${JSON.stringify(win, null, 2)}\n`, 'utf8');
+  renameSync(tmp, windowPath);
+  return { ok: true, window: win };
+}
+
 export function closeProdWindow({
   windowPath = defaultProdWindowPath(),
   env = process.env,
   callerType = 'human',
 } = {}) {
   const agentMarker = callerType === 'agent' ? 'callerType=agent' : detectAgentCaller(env);
-  if (agentMarker) {
-    return { ok: false, code: 'AGENT_PROD_CLOSE_DENIED', reason: `BLOCKED: L1.15 agent cannot close prod window (${agentMarker}).` };
+  // Josh, 13 Dec 2026: closing production only makes things safer, so an agent may switch it off early once its job is done.
+  // Only the default window file, so `--path` can't turn this into a delete of some other file.
+  if (agentMarker && path.resolve(String(windowPath)) !== path.resolve(defaultProdWindowPath(env))) {
+    return { ok: false, code: 'AGENT_PROD_CLOSE_DENIED', reason: `BLOCKED: an agent may close only the default production window (${agentMarker}).` };
   }
   if (existsSync(windowPath)) {
     rmSync(windowPath, { force: true });
@@ -1406,7 +1530,7 @@ export function evaluateHardstops(request, opts = {}) {
       splitShellStatements(blankSearchPatternText(v)).some(s => {
         if (stmtIsProse(s)) return false;
         if (INLINE_LANG_EXEC_RE.test(s) && !INLINE_RUNTIME_DELETE_RE.test(s)) return false;
-        return DESTRUCTIVE_RE.test(s) && PROTECTED_TARGET_RE.test(s);
+        return DESTRUCTIVE_RE.test(s) && (PROTECTED_TARGET_RE.test(s) || PROTECTED_DOTSEG_RE.test(s));
       }),
     );
     const isRawSecretLeak = variants.some(v => {
@@ -1447,7 +1571,7 @@ export function evaluateHardstops(request, opts = {}) {
 
     // Josh, 12 Dec 2026: the Telegram /prod switch signs with a key file only the Hermes /prod command may read; agents never touch it.
     if (touchesProdKeyFile(command, request)) {
-      return { allowed: false, code: 'PROD_KEY_BLOCKED', reason: 'BLOCKED: vital fence refuses touching a Telegram signing key (prod-approval.key, admin-approval.key). Josh approves with /prod or /admin in Telegram.' };
+      return { allowed: false, code: 'PROD_KEY_BLOCKED', reason: 'BLOCKED: vital fence refuses touching a Telegram signing key (prod-approval.key, admin-approval.key). Admin commands are approved in chat (admin.mjs approve-in-chat); production opens with prod.mjs or the optional /prod.' };
     }
 
     // Opaque Outlook sends need an independently verified, non-WA saved draft.

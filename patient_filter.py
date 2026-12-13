@@ -432,6 +432,7 @@ _PAPERCLIP_NAME_STOPLIST = frozenset(
         'Notes Subject Dear Regards Kind Thanks Thank Hello Hi Email Mail Attachment Appointment Follow Up '
         'Handover Audit Import Script Roster Meeting Minutes Agenda Update Request Query Status Result Results '
         'Policy Procedure Guideline Guidelines Protocol Template Draft Final Version Page Section Table Figure '
+        'Voluntary Involuntary Locum Shift Weekday Weekend Bed Flow Newsletter Forum Session Academic '
         # sentence starters and roles
         'The This That These Those There Here Please Patient Patients Doctor Dr Nurse Consultant Registrar '
         'Psychiatrist Clinician Staff Manager Admin Reception See Check Ask Add Fix Run Send Call Also Next '
@@ -549,6 +550,22 @@ def _paperclip_name_spans(text: str, patient_name_re: re.Pattern[str] | None) ->
     return spans
 
 
+_READ_LABEL_WORDS = frozenset(
+    w.lower() for w in _PP_TITLES + tuple(x for l in _PP_LABELS for x in l.split()) + ('Fwd', 'Fw', 'From', 'To', 'Attn')
+)
+
+
+def _read_wide_name_spans(text: str) -> list[tuple[int, int]]:
+    """Broad name spans for the read tier: the Paperclip patterns, minus spans whose only words (after title and
+    label words) are stoplisted, so "RE: Voluntary referral, UMRN A1234567" (no name) still shows its UMRN."""
+    out: list[tuple[int, int]] = []
+    for s_, e_ in _paperclip_name_spans(text, None) + _paperclip_lower_label_spans(text):
+        words = [w for w in re.findall(r"[A-Za-z][A-Za-z'’-]*", text[s_:e_]) if w.lower() not in _READ_LABEL_WORDS]
+        if any(not _is_paperclip_stopword(w) and not re.fullmatch(r'(?i)u?mrn|urn|dob', w) for w in words):
+            out.append((s_, e_))
+    return out
+
+
 def _normalize_tier(tier: str) -> str:
     if tier == 'read':
         return 'read'
@@ -602,6 +619,20 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
             else:
                 name_spans = _find_spans(c['patient_name_re'], text)
                 prox = _find_proximity_spans(umrn_spans, name_spans, c['proximity_chars'])
+                # Owner's rule (10 Dec 2026): a UMRN/MRN next to a likely patient name is masked, labelled or not.
+                # The labelled-name pattern above misses a plain "Jane Citizen A1234567" mail subject, so the broad
+                # name detection of the Paperclip write tier is used too (same 200-char window). A bare UMRN with
+                # no likely name nearby still shows.
+                # A bare letter+7-digit id counts only with an upper-case start (lower-case hex such as a short git
+                # commit id is not a UMRN); a labelled UMRN/MRN/URN counts in any case. The Paperclip tier's
+                # normalised views (underscores, letter-hyphen joins, zero-width characters) are checked too.
+                for view_text, index_map in _paperclip_views(text):
+                    view_umrns = [sp for sp in _find_spans(c['umrn_re'], view_text) if view_text[sp[0]].isupper()]
+                    view_umrns += _find_spans(c['labelled_umrn_re'], view_text)
+                    if not view_umrns:
+                        continue
+                    view_prox = _find_proximity_spans(view_umrns, _read_wide_name_spans(view_text), _PAPERCLIP_PROXIMITY_CHARS)
+                    prox += _map_view_spans(view_prox, index_map, len(text))
                 if prox:
                     reasons.append('read_umrn_and_name')
                     spans.extend(prox)

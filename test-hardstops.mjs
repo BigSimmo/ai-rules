@@ -1199,3 +1199,23 @@ test('signing keys are refused in any folder, case, split name or wildcard (#313
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// Josh, 13 Dec 2026 (batch A): narrower push-to-main, ai-rules delete, printenv and gh auth token matching.
+test('batch A: push-main refspec token, ai-rules folder-only delete, printenv names, gh auth token', () => {
+  const dir = makeTmpDir();
+  try {
+    const opts = { estopPath: path.join(dir, 'ESTOP'), secretKey: SECRET, joshTelegramId: JOSH_TG, now: BASE_NOW };
+    const blockPush = ['git push origin main', 'git push origin HEAD:main', 'git push origin HEAD:refs/heads/master', 'git push origin +main', 'git push origin main:main', 'git push -u origin "main"', 'git push --all', 'git push --mirror', 'git push --branches origin', 'git push origin refs/heads/*'];
+    const allowPush = ['git push origin feature/main-menu', 'git push -u origin fix/master-data', 'git push origin HEAD:refs/heads/domain-main', 'git push origin claude/maintenance'];
+    const blockDelete = ['rm -rf C:/Users/joshs/ai-rules', 'rm -rf C:\\Users\\joshs\\ai-rules\\', 'Remove-Item -Recurse "C:\\Users\\joshs\\ai-rules"', 'rm -rf C:/Users/joshs/ai-rules/*', 'rm -rf C:/Users/joshs/ai-rules/.git', 'rm C:/Users/joshs/Backups/x', 'rm D:/secrets/k', 'rm -rf C:/Users/joshs/ai-rules/../ai-rules', 'rm -rf C:\\Users\\joshs\\ai-rules\\..\\ai-rules'];
+    const allowDelete = ['rm C:/Users/joshs/ai-rules/scratch.log', 'Move-Item C:\\Users\\joshs\\ai-rules\\a.md C:\\Users\\joshs\\ai-rules\\b.md', 'rm C:/Users/joshs/ai-rules/.gitignore'];
+    const blockSecret = ['printenv', 'printenv GITHUB_TOKEN', 'printenv PATH OPENAI_API_KEY', 'gh auth token', 'gh auth status --show-token', 'gh auth status -t'];
+    const allowSecret = ['printenv PATH', 'printenv HOME USER', 'printenv NODE_ENV PYTHONPATH', 'gh auth status'];
+    for (const command of blockPush) assert.equal(evaluateHardstops({ command }, opts).code, 'PUSH_MAIN_BLOCKED', command);
+    for (const command of allowPush) assert.equal(evaluateHardstops({ command }, opts).allowed, true, command);
+    for (const command of blockDelete) assert.equal(evaluateHardstops({ command }, opts).code, 'PROTECTED_DELETE_BLOCKED', command);
+    for (const command of allowDelete) assert.equal(evaluateHardstops({ command }, opts).allowed, true, command);
+    for (const command of blockSecret) assert.equal(evaluateHardstops({ command }, opts).code, 'SECRET_PRINT_BLOCKED', command);
+    for (const command of allowSecret) assert.equal(evaluateHardstops({ command }, opts).allowed, true, command);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

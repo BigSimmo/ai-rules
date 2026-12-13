@@ -111,12 +111,13 @@ try {
     writer: 'agent-writer-b',
     pid: sleeperB.pid,
   });
-  assert.equal(r.status, 2, 'Writer B with live PID must be blocked');
-  const denyB = JSON.parse(r.stdout);
-  assert.equal(denyB.decision, 'deny');
-  assert.match(denyB.reason, /agent-writer-a/);
-  assert.match(denyB.reason, new RegExp(String(sleeperA.pid)));
-  assert.match(denyB.reason, /180s|lease/i);
+// Josh, 13 Dec 2026 (batch A): the lease is a warning now, not a refusal: the second writer passes (exit 0) with a one-line WARNING and the holder keeps the lease.
+  assert.equal(r.status, 0, 'Writer B with live PID is warned, not blocked');
+  assert.match(r.stderr, /WARNING/);
+  assert.match(r.stderr, /agent-writer-a/);
+  assert.match(r.stderr, new RegExp(String(sleeperA.pid)));
+  assert.match(r.stderr, /180s|lease/i);
+  assert.equal(JSON.parse(readFileSync(targetPyLease, 'utf8')).writer, 'agent-writer-a', 'holder keeps the lease');
 
   r = runAdapter('hermes', {
     tool_name: 'write_file',
@@ -133,9 +134,9 @@ try {
     writer: 'hermes-writer-2',
     pid: sleeperA.pid,
   });
-  assert.equal(r.status, 2, 'Second Hermes session must be blocked even on same host PID');
-  assert.equal(JSON.parse(r.stdout).action, 'block');
-  console.log('PASS (2) writer B with live PID (and different session) is blocked');
+  assert.equal(r.status, 0, 'Second Hermes session is warned, not blocked, even on same host PID');
+  assert.match(r.stderr, /WARNING/);
+  console.log('PASS (2) writer B with live PID (and different session) is warned, not blocked');
 
   // (3) Same writer/session/PID re-acquires cleanly and refreshes TTL
   const earlierExpiry = Date.parse(leaseA.expires_at);
@@ -265,7 +266,8 @@ try {
     writer: 'home-writer-b',
     pid: sleeperB.pid,
   }, temp2);
-  assert.equal(r.status, 2, 'Cross-client differing TEMP/TMP must still hit shared homedir leaseDir and block');
+  assert.equal(r.status, 0, 'Cross-client differing TEMP/TMP still hit the shared homedir leaseDir (warned, not blocked)');
+  assert.match(r.stderr, /WARNING/);
   console.log('PASS (4) expired/corrupt/unbounded lease breaks & homedir leaseDir shared across TEMP envs');
 
   // (4b) A client with a short TTL must not overwrite another client's live 180s lease
@@ -283,7 +285,8 @@ try {
     writer: 'ttl-short-b',
     pid: sleeperB.pid,
   }, { SHARED_GUARD_LEASE_TTL_MS: '1000' });
-  assert.equal(r.status, 2, '1s-TTL client must still be blocked by a live 180s lease');
+  assert.equal(r.status, 0, '1s-TTL client is warned, not blocked, by a live 180s lease');
+  assert.match(r.stderr, /WARNING/);
   assert.equal(JSON.parse(readFileSync(leaseFileFor(targetShortTtl), 'utf8')).writer, 'ttl-long-a');
   console.log('PASS (4b) short-TTL client cannot overwrite a live 180s lease');
 
@@ -299,11 +302,9 @@ try {
       session_id: 'race-b', writer: 'race-b', pid: sleeperB.pid,
     }),
   ]);
-  const winners = raceResults.filter(x => x.status === 0);
-  const blocked = raceResults.filter(x => x.status === 2);
-  assert.equal(winners.length, 1, `Exactly one concurrent writer must acquire: ${JSON.stringify(raceResults)}`);
-  assert.equal(blocked.length, 1, 'The other concurrent writer must be blocked');
-  console.log('PASS (4c) concurrent acquisitions: one wins, one blocked');
+  assert.ok(raceResults.every(x => x.status === 0 && !/"(?:deny|block)"|permissionDecision"\s*:\s*"deny/i.test(x.stdout || '')), `Both concurrent writers pass (exit 0, no deny on stdout): ${JSON.stringify(raceResults)}`);
+  assert.equal(raceResults.filter(x => /WARNING/.test(x.stderr)).length, 1, 'Exactly one concurrent writer is warned');
+  console.log('PASS (4c) concurrent acquisitions: one wins, the other is warned');
 
   // (4d) Shell-based writes to a shared critical file honour the same lease
   const targetShell = 'C:/Users/joshs/AppData/Local/hermes/bin/synthetic_shell_target.py';
@@ -317,21 +318,22 @@ try {
     args: { command: `powershell -NoProfile -Command "Set-Content -Path '${targetShell}' -Value x"` },
     session_id: 'shell-b', writer: 'shell-b', pid: sleeperB.pid,
   });
-  assert.equal(r.status, 2, `Shell Set-Content on a leased file must be blocked: ${r.stdout}${r.stderr}`);
-  assert.match(r.stdout, /shell-a|lease/i);
+  assert.equal(r.status, 0, `Shell Set-Content on a leased file is warned, not blocked: ${r.stdout}${r.stderr}`);
+  assert.match(r.stderr, /shell-a|lease/i);
   r = runAdapter('hermes', {
     tool_name: 'terminal',
     args: { command: `echo x > ${targetShell}` },
     session_id: 'shell-b', writer: 'shell-b', pid: sleeperB.pid,
   });
-  assert.equal(r.status, 2, 'Shell redirect to a leased file must be blocked');
+  assert.equal(r.status, 0, 'Shell redirect to a leased file is warned, not blocked');
+  assert.match(r.stderr, /WARNING/);
   r = runAdapter('hermes', {
     tool_name: 'terminal',
     args: { command: `Get-Content '${targetShell}'` },
     session_id: 'shell-b', writer: 'shell-b', pid: sleeperB.pid,
   });
   assert.equal(r.status, 0, `Read-only shell access must not be blocked: ${r.stdout}${r.stderr}`);
-  console.log('PASS (4d) shell-based writes honour the lease; reads do not');
+  console.log('PASS (4d) shell-based writes see the lease (warning); reads do not');
 
   // (5) Dead PID lease breaks immediately
   const deadChild = await spawnLiveSleeper();
