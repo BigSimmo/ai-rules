@@ -33,6 +33,8 @@ class FakeClient:
             raise RuntimeError("cf upload failed")
         self.n += 1
         self.uploads.append((path.name, metadata))
+        self.bodies = getattr(self, "bodies", {})
+        self.bodies[path.name] = path.read_text(encoding="utf-8")
         assert path.read_text(encoding="utf-8").startswith("# ")
         return f"id{self.n}"
 
@@ -525,6 +527,60 @@ class SyncTests(unittest.TestCase):
             "d1": {"doc_id": "d1", "phi_flags": 0, "cloud_eligible": False}}}), encoding="utf-8")
         _, r = self.run_sync()
         self.assertEqual(r.included, {})
+
+    def test_rag_store_redact_mode_masks_and_sends(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_catalogue([("d1", "SOP", B1, 0, ["Part one. " + CLEAN, PATIENT]), ("d2", "Plain", B1, 0, [CLEAN])])
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {"clinical_library": 1})  # default skip: d1 held back
+        self.config["sources"][0]["patient_match"] = "redact"
+        client = FakeClient()
+        state, r = self.run_sync(apply=True, client=client)
+        self.assertEqual(r.included, {"clinical_library": 2})
+        self.assertEqual(r.redacted, 1)
+        self.assertEqual(len(client.bodies), 2)
+        self.assertTrue(any("[PATIENT_REDACTED]" in b for b in client.bodies.values()))
+        self.assertFalse(any("A1234567" in b or "Jane Citizen" in b for b in client.bodies.values()))
+        for item in state["items"].values():
+            self.assertTrue(item["fp"].endswith(":redact"))
+        # Every uploaded document passes both tiers.
+        for k, md in client.bodies.items():
+            self.assertEqual(lcs._blocked(md), [])
+
+    def test_catalogue_id_not_joined_to_title(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_catalogue([("A1234567", "Clozapine Titration Guideline", B1, 0, [CLEAN])])
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {"clinical_library": 1})
+        # The id alone is still screened, and patient text in the body is still caught.
+        self.make_catalogue([("d1", "Letter", B1, 0, [PATIENT])])
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {})
+
+    def test_flagged_catalogue_id_masked_in_redact_mode(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        did = "EMHS RPBG Clozapine A1234567"
+        self.assertTrue(lcs._blocked(did))
+        self.make_catalogue([(did, "Clozapine guideline", B1, 0, [CLEAN])])
+        _, r = self.run_sync()
+        self.assertEqual(r.skipped.get("patient_filter_origin"), 1)  # skip mode: stays on the PC
+        self.config["sources"][0]["patient_match"] = "redact"
+        client = FakeClient()
+        state, r = self.run_sync(apply=True, client=client)
+        self.assertEqual(r.included, {"clinical_library": 1})
+        (body,) = client.bodies.values()
+        ((_, meta),) = client.uploads
+        self.assertNotIn("A1234567", body)
+        self.assertNotIn("A1234567", json.dumps(meta))
+        self.assertEqual(lcs._blocked(body), [])
+        (item,) = state["items"].values()
+        self.assertEqual(item["origin"], did)  # PC-only state keeps the real id for matching
+
+    def test_redact_mode_refused_outside_clinical_catalogue(self):
+        self.write("a.md", CLEAN)
+        self.config["sources"][0]["patient_match"] = "redact"
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync()
 
     def test_phi_zero_is_strict(self):
         self.assertTrue(lcs._phi_zero(0) and lcs._phi_zero("0") and lcs._phi_zero(0.0))

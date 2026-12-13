@@ -8,7 +8,9 @@ script fills; the gateway also falls back to it when a PC library search cannot 
 HARD LINES (fail closed; a doubt means the document stays on the PC):
 - Patient documents never leave the PC: hard-excluded folders (Health WA\\Patient documents, Clinical-OCR-*,
   Outlook-Legacy, DoH OneDrive, mail stores) are never read, and any document the shared store/send patient
-  filter (patient_filter.py) blocks, in its text, title or path, is skipped WHOLE, never redacted and sent.
+  filter (patient_filter.py) blocks, in its text, title or path, is skipped WHOLE. The one exception is the clinical
+  catalogue (already verified non-patient, phi_flags 0) with "patient_match": "redact" (Josh, 14 Dec 2026): there
+  the flagged spans are masked and the document goes only if it then passes both tiers; otherwise it stays.
 - WA Health mail is never included: attachments that carry a WA Health address or marker are skipped.
 - Documents carrying secrets (keys, tokens, private keys) are skipped.
 - Nothing from a document (text, title, file name) is ever printed or logged off the PC. Console output is counts
@@ -92,7 +94,7 @@ WA_HEALTH_MARKERS = re.compile(
     re.IGNORECASE,
 )
 
-SCRIPT_VERSION = "2026-12-14.3"
+SCRIPT_VERSION = "2026-12-14.5"
 MAX_OFFICE_UNCOMPRESSED = 100 * 1024 * 1024
 
 SECRET_MARKERS = re.compile(
@@ -120,6 +122,7 @@ class Candidate:
     markdown: str = ""
     md_sha: str = ""
     key: str = ""
+    shown_origin: str = ""       # what the cloud copy shows as the original (a masked catalogue id); "" = origin
 
 
 @dataclass
@@ -139,6 +142,7 @@ class Report:
     refused_keys: set[str] = field(default_factory=set)        # previously uploaded, now refused by screening
     refused_origins: set[str] = field(default_factory=set)     # catalogue ids now refused by bucket or phi_flags
     label_sources: list[str] = field(default_factory=list)     # where clinical privacy labels were read from
+    redacted: int = 0                                          # documents sent with flagged spans masked
 
     def skip(self, reason: str, path: Path) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -532,28 +536,75 @@ def safe_key(source: str, origin: str, title: str, rid: str = "") -> str:
 SCREEN_TIERS = ("store_send", getattr(patient_filter, "PATIENT_WRITE_TIER", "paperclip_write"))
 
 
-def screen(c: Candidate, text: str, report: Report) -> bool:
-    """True when the document may go to the cloud copy. Whole-document decision; nothing is redacted and sent."""
-    blob_meta = f"{c.title}\n{c.origin}"
+def _blocked(value: str) -> list[str]:
+    """Reasons any shared tier blocks this text (empty list = passes both tiers). Fails closed if the spec is degraded."""
+    out: list[str] = []
+    for tier in SCREEN_TIERS:
+        res = patient_filter.check_patient_data(value, tier=tier)
+        if res.get("degraded"):
+            raise FailClosed("Patient filter spec is degraded (sensitive-patterns.json missing or corrupt)")
+        if res.get("blocked"):
+            out += list(res.get("reasons") or ["blocked"])
+    return out
+
+
+def redact_text(value: str, passes: int = 3) -> str:
+    """Mask what either shared tier flags (identifiers, names, dates of birth), re-checking until clean."""
+    for _ in range(passes):
+        if not _blocked(value):
+            break
+        for tier in SCREEN_TIERS:
+            value, _ = patient_filter.redact_patient_data(value, tier=tier)
+    return value
+
+
+def screen(c: Candidate, text: str, report: Report, mode: str = "skip", origin_is_catalogue_id: bool = False) -> str | None:
+    """The text that may go to the cloud copy, or None to keep the document on the PC.
+
+    mode "skip": a document the patient filter flags stays on the PC whole.
+    mode "redact": the flagged spans (identifier, name, date of birth, nearby detail) are masked, and the result
+    must then pass both tiers on title, text and both together; otherwise the document stays on the PC.
+    Only for sources whose documents are already verified non-patient (clinical catalogue, phi_flags 0).
+    """
     # Meta alone, text alone, and both together (co-occurrence rules can fire only across them). No source_path:
     # the filter's synthetic-fixture exemption is for test files, and a folder name proves nothing about content.
     # Both shared tiers must pass: store/send (the cloud-payload tier, working-rules.md) and the stricter write tier
     # (wider patient-name detection near a UMRN/MRN).
-    for label, value in (("meta", blob_meta), ("text", text), ("combined", f"{blob_meta}\n\n{text}")):
-        for tier in SCREEN_TIERS:
-            res = patient_filter.check_patient_data(value, tier=tier)
-            if res.get("degraded"):
-                raise FailClosed("Patient filter spec is degraded (sensitive-patterns.json missing or corrupt)")
-            if res.get("blocked"):
-                report.skip(f"patient_filter_{label}", c.path)
-                return False
-    if SECRET_MARKERS.search(text) or SECRET_MARKERS.search(blob_meta):
+    # A clinical catalogue doc_id is a pipeline-made id, not document content: screened on its own (below), but not
+    # joined to the title, where an id with digits next to capitalised title words reads as "UMRN next to a name".
+    def checks(title: str, body: str):
+        meta = title if origin_is_catalogue_id else f"{title}\n{c.origin}"
+        return (("meta", meta), ("text", body), ("combined", f"{meta}\n\n{body}"))
+
+    if origin_is_catalogue_id and _blocked(c.origin):
+        # The id is never shown as is. In redact mode the cloud copy shows it masked; otherwise the doc stays.
+        shown = redact_text(c.origin) if mode == "redact" else ""
+        if not shown or _blocked(shown):
+            report.skip("patient_filter_origin", c.path)
+            return None
+        c.shown_origin = shown
+    failed = next((label for label, v in checks(c.title, text) if _blocked(v)), None)
+    if failed:
+        if mode != "redact":
+            report.skip(f"patient_filter_{failed}", c.path)
+            return None
+        title, body = redact_text(c.title), redact_text(text)
+        if not origin_is_catalogue_id and _blocked(c.origin):
+            report.skip("patient_filter_origin", c.path)
+            return None
+        still = next((label for label, v in checks(title, body) if _blocked(v)), None)
+        if still:
+            report.skip(f"patient_filter_after_redaction_{still}", c.path)
+            return None
+        c.title, text = title, body
+        report.redacted += 1
+    if SECRET_MARKERS.search(text) or SECRET_MARKERS.search(f"{c.title}\n{c.origin}"):
         report.skip("secret_marker", c.path)
-        return False
-    if c.source == "attachments" and (WA_HEALTH_MARKERS.search(text) or WA_HEALTH_MARKERS.search(blob_meta)):
+        return None
+    if c.source == "attachments" and (WA_HEALTH_MARKERS.search(text) or WA_HEALTH_MARKERS.search(f"{c.title}\n{c.origin}")):
         report.skip("wa_health_attachment", c.path)
-        return False
-    return True
+        return None
+    return text
 
 
 def split_for_upload(text: str, limit: int = MAX_MARKDOWN_BYTES - 64 * 1024) -> list[str]:
@@ -581,7 +632,7 @@ def split_for_upload(text: str, limit: int = MAX_MARKDOWN_BYTES - 64 * 1024) -> 
 def build_markdown(c: Candidate, text: str, synced_at: str) -> str:
     text = re.sub(r"[ \t]+\n", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    header = f"# {c.title}\n\nLibrary: {c.source}. Original: {c.origin}. Synced: {synced_at}.\n\n"
+    header = f"# {c.title}\n\nLibrary: {c.source}. Original: {c.shown_origin or c.origin}. Synced: {synced_at}.\n\n"
     return header + text + "\n"
 
 
@@ -605,7 +656,7 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             c0.key, c0.md_sha = prev_key, prev.get("md_sha", "")
             keep.append(c0)
 
-    def collect_text(name: str, rid: str, origin: str, title: str, text: str, where: Path) -> None:
+    def collect_text(name: str, rid: str, origin: str, title: str, text: str, where: Path, mode: str = "skip") -> None:
         """A document that arrives as text (clinical catalogue): screen it whole, split only for upload size."""
         src_sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
         if len(text.strip()) < MIN_TEXT_CHARS:
@@ -614,25 +665,30 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
         base = Candidate(source=name, origin=origin, path=where, title=title, root_id=rid)
         prev_keys = [k for k, v in items.items() if v.get("root_id") == rid and (v.get("origin") == origin
                      or str(v.get("origin", "")).startswith(origin + "#p"))]
-        if prev_keys and all(items[k].get("fp") == fingerprint and items[k].get("src_sha") == src_sha for k in prev_keys):
+        fp = f"{fingerprint}:{mode}"
+        if prev_keys and all(items[k].get("fp") == fp and items[k].get("src_sha") == src_sha for k in prev_keys):
             for k in prev_keys:  # unchanged and screened under the same rules: keep as is
                 c0 = Candidate(source=name, origin=items[k].get("origin", origin), path=where, title=title, root_id=rid)
                 c0.key, c0.md_sha = k, items[k].get("md_sha", "")
                 keep.append(c0)
             report.include(name)
             return
-        if not screen(base, text, report):
+        screened = screen(base, text, report, mode, origin_is_catalogue_id=True)
+        if screened is None:
             report.refused_keys.update(prev_keys)
             return
+        title, text = base.title, screened
         pieces = split_for_upload(text)
         for i, piece in enumerate(pieces, 1):
             o = origin if len(pieces) == 1 else f"{origin}#p{i}"
             t = title if len(pieces) == 1 else f"{title} (part {i} of {len(pieces)})"
             c = Candidate(source=name, origin=o, path=where, title=t, root_id=rid)
+            if base.shown_origin:
+                c.shown_origin = base.shown_origin if len(pieces) == 1 else f"{base.shown_origin}#p{i}"
             md = build_markdown(c, piece, synced_at)
             c.markdown, c.md_sha = md, hashlib.sha256(md.encode("utf-8")).hexdigest()
             c.key = safe_key(name, o, t, rid)
-            c._fp, c._src_sha = fingerprint, src_sha  # type: ignore[attr-defined]
+            c._fp, c._src_sha = fp, src_sha  # type: ignore[attr-defined]
             keep.append(c)
         report.include(name)
 
@@ -645,6 +701,9 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
         if not src.get("enabled", True):
             continue
         kind = src.get("kind", "folder")
+        mode = src.get("patient_match", "skip")
+        if mode not in ("skip", "redact") or (mode == "redact" and kind != "rag_store"):
+            raise FailClosed(f"patient_match {mode!r} not allowed for {name} ({kind}): redact is only for the verified clinical catalogue")
         root = Path(os.path.expandvars(src.get("root", "")))
         rid = root_id(name, str(root))  # from the configured path, so it stays stable
         if not src.get("root") or not root.is_dir():
@@ -658,7 +717,7 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                 if limit is not None and len(keep) >= limit:
                     break
                 report.seen += 1
-                collect_text(name, rid, did, title, text, Path(did))
+                collect_text(name, rid, did, title, text, Path(did), mode)
             readable_sources.add(rid)  # the catalogue was read; documents no longer in it are removed
             # Re-bucketed or flagged documents come out first, never held back by the delete guard.
             for k, v in items.items():
@@ -722,7 +781,7 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             if len(text.strip()) < MIN_TEXT_CHARS:
                 report.skip("too_little_text_or_scan", path)
                 continue
-            if not screen(c, text, report):
+            if screen(c, text, report) is None:
                 if prev_key:
                     report.refused_keys.add(prev_key)  # removing refused content is never held back by the delete guard
                 continue
@@ -894,7 +953,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 p = Path(tmp) / c.key
                 p.write_text(c.markdown, encoding="utf-8")
                 item_id = client.upload(p, {
-                    "title": c.title[:120], "source": c.source, "origin": c.origin[:400], "synced_at": state["synced_at"],
+                    "title": c.title[:120], "source": c.source, "origin": (c.shown_origin or c.origin)[:400], "synced_at": state["synced_at"],
                 })
                 p.unlink(missing_ok=True)
                 # Record the upload at once (and save) so a crash or idle-end stop never leaves an untracked copy.
@@ -950,6 +1009,7 @@ def summary(report: Report, applied: bool) -> dict[str, Any]:
         "files_seen": report.seen,
         "included_by_source": report.included,
         "clinical_label_sources": report.label_sources,
+        "redacted_documents": report.redacted,
         "skipped_by_reason": report.skipped,
         "missing_roots": len(report.missing_roots),
         "unchanged": report.unchanged,
