@@ -14,6 +14,7 @@
  * work), from Hermes' own session origin, or from the task's creator and relay chain. A board task with no creator
  * on record counts as Hermes Cloud's (fails closed).
  */
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -324,7 +325,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const target = arg('--target') ?? '';
   let out;
   try {
-    const { readFileSync } = await import('node:fs');
     let task;
     try { const raw = readFileSync(0, 'utf8'); task = raw.trim() ? JSON.parse(raw) : {}; } catch { task = null; }
     const r = startForTask(task ?? undefined, { board: board ?? (task == null ? 'unreadable' : null), via, target, baseEnv: {} });
