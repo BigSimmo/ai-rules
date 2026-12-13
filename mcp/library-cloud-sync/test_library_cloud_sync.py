@@ -498,6 +498,32 @@ class SyncTests(unittest.TestCase):
         _, r = self.run_sync()
         self.assertEqual(r.included, {"clinical_library": 1})
 
+    def test_rag_store_phi_from_scan_manifest(self):
+        try:
+            import pyarrow  # noqa: F401
+        except ImportError:
+            self.skipTest("pyarrow not installed")
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        docs = [(f"d{i}", f"Doc {i}", [CLEAN + str(i)]) for i in range(1, 7)]
+        self.make_real_layout(docs, chunks={"doc_id": [d for d, _, _ in docs], "privacy_bucket": [B1] * 6})
+        rec = lambda d, **k: {"doc_id": d, "privacy_bucket": B1, "phi_flags": 0, "has_phi_hits": False, "bad": False, **k}
+        scan = {"d1": rec("d1"), "d2": rec("d2", phi_flags=2), "d3": rec("d3", has_phi_hits=True),
+                "d4": rec("d4", bad=True), "d5": rec("d5", phi_flags=False)}  # d6 has no record
+        (self.base / "clin" / "http_manifest_cache.json").write_text(
+            json.dumps({"schema": 1, "documents": {}, "scan_index": scan}), encoding="utf-8")
+        (self.base / "clin" / "diffs").mkdir()
+        (self.base / "clin" / "diffs" / "manifest_prev.json").write_text(json.dumps({"documents": {
+            "d1": {"doc_id": "d1", "phi_flags": 0, "cloud_eligible": True}}}), encoding="utf-8")
+        state, r = self.run_sync(apply=True)
+        self.assertEqual([v["origin"] for v in state["items"].values()], ["d1"])
+        self.assertEqual(r.skipped.get("catalogue_phi_flags_not_zero_or_missing"), 5)
+        self.assertEqual(r.label_sources, ["http_manifest_cache.json", "diffs/manifest_prev.json", "chunks"])
+        # cloud_eligible false in the second file refuses d1 too.
+        (self.base / "clin" / "diffs" / "manifest_prev.json").write_text(json.dumps({"documents": {
+            "d1": {"doc_id": "d1", "phi_flags": 0, "cloud_eligible": False}}}), encoding="utf-8")
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {})
+
     def test_phi_zero_is_strict(self):
         self.assertTrue(lcs._phi_zero(0) and lcs._phi_zero("0") and lcs._phi_zero(0.0))
         for v in (None, "", 0.4, 1, "x", float("inf"), float("nan"), [0], False):

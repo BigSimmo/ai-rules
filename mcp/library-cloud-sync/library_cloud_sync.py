@@ -92,7 +92,7 @@ WA_HEALTH_MARKERS = re.compile(
     re.IGNORECASE,
 )
 
-SCRIPT_VERSION = "2026-12-14.2"
+SCRIPT_VERSION = "2026-12-14.3"
 MAX_OFFICE_UNCOMPRESSED = 100 * 1024 * 1024
 
 SECRET_MARKERS = re.compile(
@@ -208,6 +208,8 @@ def _pick(cols: list[str], names: list[str]) -> str | None:
 
 
 BUCKET_NAMES = ["privacy_bucket", "bucket"]
+DEFAULT_LABEL_FILES = [{"path": "http_manifest_cache.json", "records": "scan_index"},
+                       {"path": "diffs/manifest_prev.json", "records": "documents"}]
 PHI_NAMES = ["phi_flags", "phi_flag", "phi_count"]
 
 
@@ -222,7 +224,8 @@ def rag_store_labels(root: Path, src: dict[str, Any], con: Any, dcols: list[str]
     """Privacy labels per document, from every place the clinical RAG keeps them.
 
     Sources, each used when present: the catalogue's documents table, the router (guidelines_router.json, one entry
-    per document) and the chunk store (guidelines_chunks.parquet, one row per chunk). A document's labels are the union
+    per document), the pipeline's scan manifests (label_files, default http_manifest_cache.json scan_index and
+    diffs/manifest_prev.json documents) and the chunk store (guidelines_chunks.parquet, one row per chunk). A document's labels are the union
     of all of them, so one BUCKET_3 chunk, or one non-zero phi_flags anywhere, refuses the whole document.
     Returns ({doc_id: (set of buckets, list of phi values)}, [names of the sources read]).
     If the chunk store exists it MUST be read (pyarrow needed): this fails closed rather than skip it.
@@ -263,6 +266,32 @@ def rag_store_labels(root: Path, src: dict[str, Any], con: Any, dcols: list[str]
             elif pk and did is not None:
                 labels.setdefault(str(did), (set(), []))[1].append(doc.get(pk))
         used.append("router")
+
+    # Per-document scan manifests written by the clinical pipeline (the same records the RAG's HTTP guard checks).
+    # A record flagged bad, with phi hits, or not cloud-eligible counts as a non-zero phi_flags.
+    for lf in src.get("label_files", DEFAULT_LABEL_FILES):
+        path = root / lf["path"]
+        if not _io(path).is_file():
+            continue
+        data = json.loads(_io(path).read_text(encoding="utf-8"))
+        recs = data.get(lf["records"]) if isinstance(data, dict) else None
+        if not isinstance(recs, dict):
+            raise FailClosed(f"Label file {lf['path']} has no '{lf['records']}' map")
+        for key, rec in recs.items():
+            if not isinstance(rec, dict):
+                continue
+            did = rec.get("doc_id", key)
+            if str(did) != str(key):
+                add(key, "", None, True)  # mismatched record: refuse
+                continue
+            phi = rec.get("phi_flags") if "phi_flags" in rec else None
+            if rec.get("bad") or rec.get("has_phi_hits") or rec.get("cloud_eligible") is False:
+                phi = 1
+            if "privacy_bucket" in rec:
+                add(did, rec.get("privacy_bucket"), phi, True)
+            else:
+                labels.setdefault(str(did), (set(), []))[1].append(phi)
+        used.append(lf["path"])
 
     chunks = root / src.get("chunks", "guidelines_chunks.parquet")
     if _io(chunks).is_file():
