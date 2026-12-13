@@ -53,7 +53,7 @@ your work is blocked on two or more things only he can do at the PC. One step ca
 | `version`, `title` (≤80), `from` (≤60), `steps` (1–15) | required |
 | `created` | ISO date-time, Perth offset |
 | `closing`, `done_message` | optional; the window has sensible defaults |
-| `auto_open` | optional, default `true`: when the window appears it opens each unfinished step's `https://` link in the browser (up to 8). Folders, apps, keys and scripts always wait for Josh's click. Set `false` to stop it. |
+| `auto_open` | optional, default `true`: when the window appears it opens each unfinished `open` step's `https://` link in the browser (up to 8). Copy-and-open steps, folders, apps, keys and scripts always wait for Josh's click. Set `false` to stop it. |
 | step `title` (≤80), `detail` (≤400) | plain English: what Josh clicks and what happens |
 | `action: copy` | `text` (≤4000), `secret`, or both with `{{secret}}` in `text` |
 | `action: open` | exactly one of `url` (`https://`, `tg://`, `onepassword://`, `ms-settings:`, `http://localhost`) or `path`: a local drive path (`C:\...`) or one starting `%USERPROFILE%`, `%LOCALAPPDATA%`, `%APPDATA%`, `%ONEDRIVE%` or `%PUBLIC%`; it may only open a folder or a document (txt, md, pdf, png, jpg, gif, csv, log, json, docx, xlsx, pptx), and may not contain `[ ] : ~ %` after the start or `/`. Anything else is a run step. |

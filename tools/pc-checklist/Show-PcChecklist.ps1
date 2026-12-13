@@ -197,7 +197,7 @@ function Get-StepPreview($Step, [bool]$KeysAllowed) {
     $admin = if ((Get-PcField $Step 'admin') -eq $true) { ' as administrator' } else { '' }
     $parts += "Runs $($Step.script) $((@(Get-PcField $Step 'args')) -join ' ')$admin".TrimEnd()
   }
-  return ($parts -join ' · ')
+  return ($parts -join ' - ')  # ASCII: Windows PowerShell 5.1 reads this BOM-less file as ANSI
 }
 
 function Invoke-Copy($Step, [bool]$KeysAllowed) {
@@ -395,14 +395,15 @@ function Show-Checklist([string]$File) {
       $script:PendingClear = $null
     }
   })
-  # auto_open (default true): open each not-yet-done step's https link once when the window appears.
-  # Only https web links; folders, apps, keys and scripts always wait for a click.
+  # auto_open (default true): open each not-yet-done plain open step's https link once when the window appears.
+  # Only https web links. Copy-and-open steps wait for their click so the text is copied first;
+  # folders, apps, keys and scripts always wait for a click.
   if ((Get-PcField $data 'auto_open') -ne $false) {
     $form.Add_Shown({
       $opened = 0
       for ($k = 0; $k -lt $steps.Count -and $opened -lt $AutoOpenMax; $k++) {
         $st = $steps[$k]
-        if ($done.Contains($k + 1) -or $st.action -notin 'open', 'copy_open') { continue }
+        if ($done.Contains($k + 1) -or $st.action -ne 'open') { continue }
         $u = Get-PcField $st 'url'
         if ($u -is [string] -and $u -clike 'https://*') {
           try { Start-Process $u; $opened++; Start-Sleep -Milliseconds 300 } catch { }
