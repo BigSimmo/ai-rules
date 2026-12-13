@@ -1,0 +1,590 @@
+#!/usr/bin/env python3
+"""Cloud copy of Josh's document library: patient-filtered Markdown -> Cloudflare AI Search (built-in storage).
+
+Asked for by Josh on 13 Dec 2026 ("Documents only", "use the most effective system") so library search keeps
+working when the PC is asleep. The josh-mcp-gateway tool `library_search` reads the AI Search instance this
+script fills; the gateway also falls back to it when a PC library search cannot reach the PC.
+
+HARD LINES (fail closed; a doubt means the document stays on the PC):
+- Patient documents never leave the PC: hard-excluded folders (Health WA\\Patient documents, Clinical-OCR-*,
+  Outlook-Legacy, DoH OneDrive, mail stores) are never read, and any document the shared store/send patient
+  filter (patient_filter.py) blocks, in its text, title or path, is skipped WHOLE, never redacted and sent.
+- WA Health mail is never included: attachments that carry a WA Health address or marker are skipped.
+- Documents carrying secrets (keys, tokens, private keys) are skipped.
+- Nothing from a document (text, title, file name) is ever printed or logged off the PC. Console output is counts
+  only; a PC-only report with paths goes to the state folder.
+- Default is a dry run. --apply is needed to upload, and uploads stop at --max-tokens (cost cap).
+- A run that would delete more than 20% of what is already in the cloud copy stops (a Drive that is offline
+  looks like "everything was deleted"), unless --allow-mass-delete.
+
+Uses the `cf` CLI already signed in on the PC (same as cloudflare-edge-hub/scripts/sync-public-rag-to-r2.py).
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import fnmatch
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+from xml.etree import ElementTree
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import patient_filter  # noqa: E402  (shared ai-rules filter, fails closed to its embedded spec)
+
+HERE = Path(__file__).resolve().parent
+DEFAULT_CONFIG = HERE / "sources.json"
+DEFAULT_STATE_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".local" / "share"))) / "library-cloud-sync"
+DEFAULT_INSTANCE = "josh-private-library"
+VALID_SOURCES = {"library", "attachments", "clinical_library"}
+
+TEXT_EXT = {".md", ".txt", ".csv", ".json"}
+HTML_EXT = {".html", ".htm"}
+OFFICE_EXT = {".docx", ".pptx"}
+PDF_EXT = {".pdf"}
+SUPPORTED_EXT = TEXT_EXT | HTML_EXT | OFFICE_EXT | PDF_EXT
+
+MAX_SOURCE_BYTES = 60 * 1024 * 1024      # don't even open bigger files
+MAX_MARKDOWN_BYTES = 9 * 1024 * 1024     # AI Search plain-text limit is 10 MiB
+MIN_TEXT_CHARS = 200                     # less than this from a PDF means a scan; scans are not OCR'd here
+MASS_DELETE_FRACTION = 0.20
+CHARS_PER_TOKEN = 4.0                    # rough cl100k estimate for English prose
+USD_PER_MILLION_TOKENS = 0.75            # AI Search base ingestion beyond the 5M free tokens a month (Dec 2026)
+FREE_TOKENS_PER_MONTH = 5_000_000
+
+# Folders that are never read, whatever the config says. Matched case-insensitively against each path segment
+# or the whole path.
+HARD_EXCLUDED_SEGMENTS = [
+    "patient documents", "patient docs", "patients", "clinical-ocr-*", "outlook-legacy", "healthwa-patient*",
+    "onedrive - department of health*", "onedrive - wa health*", "onedrive - health*", "$recycle.bin",
+    ".git", "node_modules", "backups", "estate backups",
+]
+HARD_EXCLUDED_FILE_GLOBS = [
+    "*.pst", "*.ost", "*.msg", "*.eml", "*.env", ".env*", "*.key", "*.pem", "*.p12", "*.pfx", "*.sqlite", "*.db",
+    "*.kdbx", "*.ocbackup", "state.db", "cookies*", "login data*",
+]
+
+# Attachments come from mail. WA Health mail is never included, so any attachment that carries a WA Health
+# address or one of these markers stays on the PC.
+WA_HEALTH_MARKERS = re.compile(
+    r"@(?:[\w-]+\.)*health\.wa\.gov\.au\b|\bwa[_ -]?health\b|\bhealthwa\b|\bPSOLIS\b|\bWebPAS\b",
+    re.IGNORECASE,
+)
+
+SECRET_MARKERS = re.compile(
+    r"-----BEGIN (?:RSA |EC |OPENSSH |)PRIVATE KEY-----|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}\b|"
+    r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}\b|\bxox[abpr]-[A-Za-z0-9-]{10,}\b|\bpcp_[A-Za-z0-9_-]{20,}\b|"
+    r"\bops_[A-Za-z0-9_-]{40,}\b|\bmcpsk_[A-Za-z0-9_-]{16,}\b|\bAIza[0-9A-Za-z_-]{30,}\b",
+)
+
+
+class FailClosed(RuntimeError):
+    """Stops the whole run: something about the setup means filtering cannot be trusted."""
+
+
+class NoExtractor(ValueError):
+    """No PDF text extractor installed: the PDF is skipped (stays on the PC), the run goes on."""
+
+
+@dataclass
+class Candidate:
+    source: str
+    origin: str                  # path relative to the source root, for the result's "original path"
+    path: Path
+    title: str
+    markdown: str = ""
+    md_sha: str = ""
+    key: str = ""
+
+
+@dataclass
+class Report:
+    seen: int = 0
+    included: dict[str, int] = field(default_factory=dict)
+    skipped: dict[str, int] = field(default_factory=dict)
+    skipped_paths: list[tuple[str, str]] = field(default_factory=list)   # PC-only report
+    unchanged: int = 0
+    to_upload: int = 0
+    to_delete: int = 0
+    uploaded: int = 0
+    deleted: int = 0
+    upload_errors: int = 0
+    tokens_to_upload: int = 0
+    missing_roots: list[str] = field(default_factory=list)
+
+    def skip(self, reason: str, path: Path) -> None:
+        self.skipped[reason] = self.skipped.get(reason, 0) + 1
+        self.skipped_paths.append((reason, str(path)))
+
+    def include(self, source: str) -> None:
+        self.included[source] = self.included.get(source, 0) + 1
+
+
+# --------------------------------------------------------------------------------------------- selection
+
+def _segment_excluded(path: Path) -> bool:
+    parts = [p.lower() for p in path.parts]
+    for seg in parts:
+        for pat in HARD_EXCLUDED_SEGMENTS:
+            if fnmatch.fnmatch(seg, pat):
+                return True
+    return False
+
+
+def _file_excluded(path: Path) -> bool:
+    name = path.name.lower()
+    return any(fnmatch.fnmatch(name, g) for g in HARD_EXCLUDED_FILE_GLOBS)
+
+
+def iter_source_files(root: Path, excludes: list[str]) -> list[Path]:
+    out: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        d = Path(dirpath)
+        rel = d.relative_to(root)
+        if _segment_excluded(rel) or any(fnmatch.fnmatch(str(rel).replace("\\", "/").lower(), e.lower()) for e in excludes):
+            dirnames[:] = []
+            continue
+        # prune excluded children early
+        dirnames[:] = [n for n in dirnames if not _segment_excluded(Path(n))]
+        for fn in filenames:
+            p = d / fn
+            out.append(p)
+    out.sort()
+    return out
+
+
+def router_paths(root: Path, src: dict[str, Any], report: Report) -> list[Path]:
+    """Clinical library: only documents the clinical-library router lists with an allowed privacy bucket.
+
+    The router (guidelines_router.json) is the clinical RAG's own catalogue. Its documents are curated Markdown, so
+    the folder exclusions above (which target raw OCR and patient folders) do not apply; the patient filter still
+    runs on every document. A BUCKET_3 document is never allowed, whatever the config says.
+    """
+    router = root / src.get("router", "guidelines_router.json")
+    if not router.is_file():
+        raise FailClosed("Clinical library router file not found")
+    allowed = list(src.get("allowed_buckets", []))
+    if not allowed:
+        raise FailClosed("Clinical library source has no allowed_buckets")
+    library_root = root / src.get("library_root", ".")
+    data = json.loads(router.read_text(encoding="utf-8"))
+    out: list[Path] = []
+    for doc in data.get("documents", []) if isinstance(data, dict) else []:
+        if not isinstance(doc, dict):
+            continue
+        bucket = str(doc.get("privacy_bucket") or "").strip()
+        if not bucket or bucket.upper().startswith("BUCKET_3") or not any(fnmatch.fnmatch(bucket, a) for a in allowed):
+            report.skip(f"router_bucket_not_allowed:{bucket[:40] or 'none'}", Path(str(doc.get("doc_id") or "?")))
+            continue
+        rel = str(doc.get("verbatim_md") or "").strip()
+        if not rel:
+            report.skip("router_no_markdown", Path(str(doc.get("doc_id") or "?")))
+            continue
+        target = (library_root / rel).resolve()
+        if library_root.resolve() not in target.parents:
+            report.skip("router_path_outside_library", target)
+            continue
+        out.append(target)
+    return out
+
+
+# --------------------------------------------------------------------------------------------- extraction
+
+def _office_text(path: Path) -> str:
+    parts: list[str] = []
+    with zipfile.ZipFile(path, "r") as zf:
+        names = sorted(n for n in zf.namelist() if n.endswith(".xml") and (
+            n.startswith("word/document") or n.startswith("word/header") or n.startswith("word/footer")
+            or n.startswith("ppt/slides/slide") or n.startswith("ppt/notesSlides/")))
+        for name in names:
+            root = ElementTree.fromstring(zf.read(name))
+            # Paragraph breaks: Word <w:p>, PowerPoint <a:p>
+            paras: list[str] = []
+            for el in root.iter():
+                if el.tag.endswith("}p"):
+                    t = "".join(x.text or "" for x in el.iter() if x.tag.endswith("}t")).strip()
+                    if t:
+                        paras.append(t)
+            parts.append("\n\n".join(paras))
+    return "\n\n".join(p for p in parts if p).strip()
+
+
+def _pdf_text(path: Path) -> str:
+    try:
+        import fitz  # PyMuPDF
+        with fitz.open(path) as doc:
+            if doc.is_encrypted:
+                raise ValueError("encrypted")
+            return "\n\n".join(page.get_text("text") for page in doc).strip()
+    except ImportError:
+        pass
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:
+        raise NoExtractor("no PDF text extractor (install PyMuPDF or pypdf)") from exc
+    reader = PdfReader(str(path))
+    if reader.is_encrypted:
+        raise ValueError("encrypted")
+    return "\n\n".join((page.extract_text() or "") for page in reader.pages).strip()
+
+
+_TAG_RE = re.compile(r"<(script|style)[^>]*>.*?</\1>|<[^>]+>", re.IGNORECASE | re.DOTALL)
+
+
+def extract_text(path: Path) -> str:
+    ext = path.suffix.lower()
+    if ext in TEXT_EXT:
+        return path.read_text(encoding="utf-8", errors="replace")
+    if ext in HTML_EXT:
+        return html.unescape(_TAG_RE.sub(" ", path.read_text(encoding="utf-8", errors="replace")))
+    if ext in OFFICE_EXT:
+        return _office_text(path)
+    if ext in PDF_EXT:
+        return _pdf_text(path)
+    raise ValueError("unsupported")
+
+
+def safe_key(source: str, origin: str, title: str) -> str:
+    digest = hashlib.sha1(f"{source}|{origin}".encode("utf-8")).hexdigest()[:12]
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", title)[:60].strip("_") or "doc"
+    return f"{source}__{digest}__{stem}.md"
+
+
+def screen(c: Candidate, text: str, report: Report) -> bool:
+    """True when the document may go to the cloud copy. Whole-document decision; nothing is redacted and sent."""
+    blob_meta = f"{c.title}\n{c.origin}"
+    for label, value in (("meta", blob_meta), ("text", text)):
+        res = patient_filter.check_patient_data(value, tier="store_send", source_path=str(c.path))
+        if res.get("degraded"):
+            raise FailClosed("Patient filter spec is degraded (sensitive-patterns.json missing or corrupt)")
+        if res.get("blocked"):
+            report.skip(f"patient_filter_{label}", c.path)
+            return False
+    if SECRET_MARKERS.search(text) or SECRET_MARKERS.search(blob_meta):
+        report.skip("secret_marker", c.path)
+        return False
+    if c.source == "attachments" and (WA_HEALTH_MARKERS.search(text) or WA_HEALTH_MARKERS.search(blob_meta)):
+        report.skip("wa_health_attachment", c.path)
+        return False
+    return True
+
+
+def build_markdown(c: Candidate, text: str, synced_at: str) -> str:
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    header = f"# {c.title}\n\nLibrary: {c.source}. Original: {c.origin}. Synced: {synced_at}.\n\n"
+    return header + text + "\n"
+
+
+def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synced_at: str,
+            only_source: str | None = None, limit: int | None = None,
+            extractor: Callable[[Path], str] = extract_text) -> tuple[list[Candidate], set[str]]:
+    """Returns candidates to keep in the cloud copy, and the set of source names whose roots were readable."""
+    items = state.setdefault("items", {})
+    by_origin = {(v.get("source"), v.get("origin")): k for k, v in items.items()}
+    keep: list[Candidate] = []
+    readable_sources: set[str] = set()
+    for src in config.get("sources", []):
+        name = src.get("source")
+        if name not in VALID_SOURCES:
+            raise FailClosed(f"Unknown source name in config: {name!r}")
+        if only_source and name != only_source:
+            continue
+        if not src.get("enabled", True):
+            continue
+        kind = src.get("kind", "folder")
+        root = Path(os.path.expandvars(src.get("root", "")))
+        if not src.get("root") or not root.is_dir():
+            report.missing_roots.append(f"{name}: {root}")
+            continue
+        if kind == "folder":
+            if _segment_excluded(root):
+                raise FailClosed(f"Configured root is inside a hard-excluded folder: {name}")
+            paths = iter_source_files(root, src.get("exclude", []))
+        elif kind == "router":
+            paths = router_paths(root, src, report)
+        else:
+            raise FailClosed(f"Unknown source kind: {kind!r}")
+        readable_sources.add(name)
+        allowed_ext = {e.lower() for e in src.get("extensions", sorted(SUPPORTED_EXT))} & SUPPORTED_EXT
+        for path in paths:
+            if limit is not None and len(keep) >= limit:
+                break
+            report.seen += 1
+            if _file_excluded(path):
+                report.skip("excluded_file_type", path)
+                continue
+            if path.suffix.lower() not in allowed_ext:
+                report.skip("unsupported_type", path)
+                continue
+            try:
+                st = path.stat()
+            except OSError:
+                report.skip("unreadable", path)
+                continue
+            if st.st_size > MAX_SOURCE_BYTES:
+                report.skip("too_large", path)
+                continue
+            origin = str(path.relative_to(root)).replace("\\", "/")
+            c = Candidate(source=name, origin=origin, path=path, title=path.stem)
+            # Unchanged since the last good run: reuse the previous decision without re-reading the file.
+            prev_key = by_origin.get((name, origin))
+            prev = items.get(prev_key) if prev_key else None
+            if prev and prev.get("mtime") == int(st.st_mtime) and prev.get("size") == st.st_size:
+                c.key, c.md_sha = prev_key, prev.get("md_sha", "")
+                keep.append(c)
+                report.include(name)
+                continue
+            try:
+                text = extractor(path)
+            except FailClosed:
+                raise
+            except NoExtractor:
+                report.skip("no_pdf_extractor", path)
+                continue
+            except Exception:
+                report.skip("extract_failed", path)
+                continue
+            if len(text.strip()) < MIN_TEXT_CHARS:
+                report.skip("too_little_text_or_scan", path)
+                continue
+            if not screen(c, text, report):
+                continue
+            md = build_markdown(c, text, synced_at)
+            if len(md.encode("utf-8")) > MAX_MARKDOWN_BYTES:
+                report.skip("markdown_too_large", path)
+                continue
+            c.markdown = md
+            c.md_sha = hashlib.sha256(md.encode("utf-8")).hexdigest()
+            c.key = safe_key(name, origin, c.title)
+            c._mtime = int(st.st_mtime)  # type: ignore[attr-defined]
+            c._size = st.st_size         # type: ignore[attr-defined]
+            keep.append(c)
+            report.include(name)
+    return keep, readable_sources
+
+
+# --------------------------------------------------------------------------------------------- cf CLI
+
+class CfClient:
+    def __init__(self, instance: str, cf_bin: str | None = None, namespace: str = "default"):
+        self.instance = instance
+        self.namespace = namespace
+        self.cf = cf_bin or shutil.which("cf") or shutil.which("cf.cmd")
+        if not self.cf:
+            raise FailClosed("Cloudflare CLI `cf` not found on PATH")
+
+    def _run(self, args: list[str], legacy: list[str] | None = None) -> str:
+        last = ""
+        for attempt, cmd_args in enumerate([args] + ([legacy] if legacy else [])):
+            for retry in range(3):
+                res = subprocess.run([self.cf, *cmd_args], capture_output=True, text=True, check=False)
+                if res.returncode == 0:
+                    return res.stdout
+                last = (res.stderr or res.stdout or "").strip()[:300]
+                if re.search(r"unknown (?:argument|option)|unexpected argument", last, re.I):
+                    break  # try legacy flag spelling
+                time.sleep(3 * (retry + 1))
+        raise RuntimeError(f"cf {' '.join(args[:3])} failed: {last}")
+
+    def upload(self, md_path: Path, metadata: dict[str, str]) -> str:
+        meta = json.dumps(metadata, separators=(",", ":"))
+        out = self._run(
+            ["ai-search", "items", "upload", self.instance, "--namespace", self.namespace, "--file", str(md_path), "--metadata", meta],
+            ["ai-search", "items", "upload", self.instance, "--name", self.namespace, "--file", str(md_path), "--metadata", meta],
+        )
+        try:
+            data = json.loads(out)
+        except json.JSONDecodeError:
+            return ""
+        data = data.get("result", data) if isinstance(data, dict) else data
+        return str(data.get("id") or "") if isinstance(data, dict) else ""
+
+    def find_id(self, key: str) -> str:
+        out = self._run(
+            ["ai-search", "items", "list", "--instance-id", self.instance, "--namespace", self.namespace, "--key", key],
+            ["ai-search", "items", "list", "--id", self.instance, "--name", self.namespace, "--search", key],
+        )
+        try:
+            rows = json.loads(out)
+        except json.JSONDecodeError:
+            return ""
+        if isinstance(rows, dict):
+            rows = rows.get("result", [])
+        for row in rows if isinstance(rows, list) else []:
+            if isinstance(row, dict) and row.get("key") == key:
+                return str(row.get("id") or "")
+        return ""
+
+    def delete(self, item_id: str) -> None:
+        self._run(
+            ["ai-search", "items", "delete", item_id, "--instance-id", self.instance, "--namespace", self.namespace, "--force"],
+            ["ai-search", "items", "delete", item_id, "--id", self.instance, "--name", self.namespace, "--force"],
+        )
+
+
+# --------------------------------------------------------------------------------------------- plan + apply
+
+def plan(keep: list[Candidate], readable: set[str], state: dict[str, Any], report: Report) -> tuple[list[Candidate], list[str]]:
+    items = state.setdefault("items", {})
+    keep_keys = {c.key for c in keep}
+    uploads = [c for c in keep if c.markdown and items.get(c.key, {}).get("md_sha") != c.md_sha]
+    report.unchanged = len(keep) - len(uploads)
+    # Only delete items whose source root was readable this run (an offline Drive must not empty the copy).
+    deletes = [k for k, v in items.items() if k not in keep_keys and v.get("source") in readable]
+    report.to_upload, report.to_delete = len(uploads), len(deletes)
+    report.tokens_to_upload = int(sum(len(c.markdown) for c in uploads) / CHARS_PER_TOKEN)
+    return uploads, deletes
+
+
+def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], report: Report, client: CfClient,
+          max_tokens: int, allow_mass_delete: bool, state_path: Path) -> None:
+    items = state.setdefault("items", {})
+    if items and not allow_mass_delete and len(deletes) > MASS_DELETE_FRACTION * len(items):
+        raise FailClosed(f"Would delete {len(deletes)} of {len(items)} cloud items (>20%); rerun with --allow-mass-delete if intended")
+    if report.tokens_to_upload > max_tokens:
+        raise FailClosed(f"Upload is about {report.tokens_to_upload:,} tokens, over --max-tokens {max_tokens:,}; nothing sent")
+    with tempfile.TemporaryDirectory(prefix="libsync_") as tmp:
+        for c in uploads:
+            try:
+                old_id = items.get(c.key, {}).get("item_id") or (client.find_id(c.key) if c.key in items else "")
+                if old_id:
+                    client.delete(old_id)
+                p = Path(tmp) / c.key
+                p.write_text(c.markdown, encoding="utf-8")
+                item_id = client.upload(p, {
+                    "title": c.title[:120], "source": c.source, "origin": c.origin[:400], "synced_at": state["synced_at"],
+                })
+                p.unlink(missing_ok=True)
+                items[c.key] = {
+                    "source": c.source, "origin": c.origin, "md_sha": c.md_sha, "item_id": item_id or client.find_id(c.key),
+                    "mtime": getattr(c, "_mtime", 0), "size": getattr(c, "_size", 0),
+                }
+                report.uploaded += 1
+            except RuntimeError:
+                report.upload_errors += 1
+            if report.uploaded % 25 == 0:
+                save_state(state_path, state)
+        for k in deletes:
+            try:
+                item_id = items[k].get("item_id") or client.find_id(k)
+                if item_id:
+                    client.delete(item_id)
+                items.pop(k, None)
+                report.deleted += 1
+            except RuntimeError:
+                report.upload_errors += 1
+    save_state(state_path, state)
+
+
+# --------------------------------------------------------------------------------------------- state + main
+
+def load_state(path: Path) -> dict[str, Any]:
+    if path.is_file():
+        return json.loads(path.read_text(encoding="utf-8"))
+    return {"items": {}}
+
+
+def save_state(path: Path, state: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def write_local_report(state_dir: Path, report: Report) -> Path:
+    """PC-only: which files were skipped and why. Never uploaded, never printed."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    p = state_dir / "last-run-skipped.tsv"
+    with p.open("w", encoding="utf-8") as f:
+        for reason, path in report.skipped_paths:
+            f.write(f"{reason}\t{path}\n")
+    return p
+
+
+def summary(report: Report, applied: bool) -> dict[str, Any]:
+    billable = max(0, report.tokens_to_upload - FREE_TOKENS_PER_MONTH)
+    return {
+        "mode": "apply" if applied else "dry-run",
+        "files_seen": report.seen,
+        "included_by_source": report.included,
+        "skipped_by_reason": report.skipped,
+        "missing_roots": len(report.missing_roots),
+        "unchanged": report.unchanged,
+        "to_upload": report.to_upload,
+        "to_delete": report.to_delete,
+        "uploaded": report.uploaded,
+        "deleted": report.deleted,
+        "errors": report.upload_errors,
+        "estimated_tokens_to_upload": report.tokens_to_upload,
+        "estimated_cost_usd_if_free_allowance_unused": round(billable / 1e6 * USD_PER_MILLION_TOKENS, 2),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    ap.add_argument("--state-dir", type=Path, default=DEFAULT_STATE_DIR)
+    ap.add_argument("--instance", default=DEFAULT_INSTANCE)
+    ap.add_argument("--apply", action="store_true", help="upload (default is a dry run that sends nothing)")
+    ap.add_argument("--source", choices=sorted(VALID_SOURCES), help="only this source")
+    ap.add_argument("--limit", type=int, help="stop after this many included documents (for a first small test)")
+    ap.add_argument("--max-tokens", type=int, default=20_000_000, help="cost cap for one run (default 20M, about US$11 beyond the free 5M)")
+    ap.add_argument("--allow-mass-delete", action="store_true")
+    args = ap.parse_args(argv)
+
+    lock = args.state_dir / "run.lock"
+    args.state_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+    except FileExistsError:
+        if time.time() - lock.stat().st_mtime < 6 * 3600:
+            print(json.dumps({"ok": False, "error": "another run is in progress"}))
+            return 2
+        lock.unlink(missing_ok=True)
+        return main(argv)
+    try:
+        config = json.loads(args.config.read_text(encoding="utf-8"))
+        state_path = args.state_dir / f"state-{args.instance}.json"
+        state = load_state(state_path)
+        state["synced_at"] = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+        report = Report()
+        keep, readable = collect(config, state, report, state["synced_at"], args.source, args.limit)
+        uploads, deletes = plan(keep, readable, state, report)
+        if args.source or args.limit:
+            deletes = []  # partial runs never delete
+            report.to_delete = 0
+        if args.apply:
+            apply(uploads, deletes, state, report, CfClient(args.instance), args.max_tokens, args.allow_mass_delete, state_path)
+        local = write_local_report(args.state_dir, report)
+        out = summary(report, args.apply)
+        out["ok"] = report.upload_errors == 0
+        out["pc_only_skip_report"] = str(local)
+        print(json.dumps(out, indent=2))
+        return 0 if out["ok"] else 1
+    except FailClosed as exc:
+        print(json.dumps({"ok": False, "fail_closed": str(exc)}))
+        return 3
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
