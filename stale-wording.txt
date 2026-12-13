@@ -14,3 +14,4 @@ duplicate clones => v9 D25: PsychSift is a junction to Database (one folder)
 signed approval channel => 12 Dec 2026: Telegram is not an approval route (cloud/PLAN-HERMES-NO-TELEGRAM.md)
 post-s3 gate => WA Health mail is draft-only for agents; there is no later send stage
 existing notion ledger => Paperclip is the sole live board; Notion is docs-only
+does not inject agent browser logins => 13 Dec 2026: agentvault service mode fills Agent Browser Logins (values unseen) and refuses a login with no website saved
