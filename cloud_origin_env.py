@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -17,6 +18,19 @@ HERE = Path(__file__).resolve().parent
 INTAKE = HERE / "cloud-intake.mjs"
 CLOUD = {"PC_TASK_ORIGIN": "hermes-cloud"}
 ORIGIN_KEYS = ("PC_TASK_ORIGIN", "PC_TASK_VIA")
+# Same rules as cloud-intake.mjs: OWNER_RE and NO_CARD_TARGET_RE.
+OWNER_RE = re.compile(r"^(?:josh|owner|joshsimpson|josh simpson|dr joshua simpson)$", re.I)
+NO_CARD_TARGET_RE = re.compile(r"^(?:openclaw|claw$)", re.I)
+
+
+def no_card_target(target: str) -> bool:
+    return bool(NO_CARD_TARGET_RE.match(str(target or "").strip()))
+
+
+def env_is_cloud(env) -> bool:
+    """True when any non-empty origin marker is not the owner (as cloudOriginFromEnv in cloud-intake.mjs)."""
+    markers = [str(env.get(k) or "").strip() for k in ("PC_TASK_ORIGIN", "HERMES_TASK_ORIGIN")]
+    return any(m and not OWNER_RE.match(m) for m in markers)
 
 
 def check(task, *, board: str | None, via: str, target: str = "", node: str | None = None) -> dict:
@@ -34,29 +48,28 @@ def check(task, *, board: str | None, via: str, target: str = "", node: str | No
         result.setdefault("env", {})
         return result
     except Exception as exc:  # fail closed
-        no_card = target.strip().lower().startswith("openclaw")
-        return {"start": not no_card, "cloud": True, "env": {**CLOUD, "PC_TASK_VIA": via},
+        return {"start": not no_card_target(target), "cloud": True, "env": {**CLOUD, "PC_TASK_VIA": via},
                 "reason": f"origin check failed ({type(exc).__name__}); treated as Hermes Cloud's work"}
 
 
 def start_env(task, *, board: str | None, via: str, target: str = "", base_env: dict | None = None) -> dict | None:
     """Full environment for the child, or None when the child must not be started (Cloud work on OpenClaw).
 
-    An origin marker the parent already carries is kept; a Cloud task never inherits PC_TASK_APPROVED_ID."""
+    An origin marker the parent already carries is kept; no Cloud child keeps PC_TASK_APPROVED_ID."""
     env = dict(os.environ if base_env is None else base_env)
     result = check(task, board=board, via=via, target=target)
-    parent_cloud = bool(str(env.get("PC_TASK_ORIGIN", "")).strip() or str(env.get("HERMES_TASK_ORIGIN", "")).strip())
-    if parent_cloud and target.strip().lower().startswith("openclaw") and str(env.get("PC_TASK_ORIGIN", "")).strip().lower() not in ("josh", "owner"):
+    parent_cloud = env_is_cloud(env)
+    if parent_cloud and no_card_target(target):
         return None
     if not result.get("start"):
         return None
     add = {k: v for k, v in (result.get("env") or {}).items() if k in ORIGIN_KEYS}
-    if add:
-        env.pop("PC_TASK_APPROVED_ID", None)
-        if parent_cloud:
-            env.setdefault("PC_TASK_VIA", add.get("PC_TASK_VIA", via))
-            if not str(env.get("PC_TASK_ORIGIN", "")).strip():
-                env["PC_TASK_ORIGIN"] = "hermes-cloud"
-        else:
+    if add or parent_cloud:
+        env.pop("PC_TASK_APPROVED_ID", None)  # Josh approved one command, not a new task
+        if not parent_cloud:
             env.update(add)
+        elif not str(env.get("PC_TASK_VIA") or "").strip():
+            env["PC_TASK_VIA"] = add.get("PC_TASK_VIA", via)
+        if not str(env.get("PC_TASK_ORIGIN") or "").strip() or OWNER_RE.match(str(env.get("PC_TASK_ORIGIN")).strip()):
+            env["PC_TASK_ORIGIN"] = "hermes-cloud"
     return env

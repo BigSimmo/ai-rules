@@ -401,7 +401,7 @@ function closeRequest(request, env) {
 
 // Hermes Cloud to Hermes Local over the key (`hermes chat --oneshot ...`): the PC Hermes it starts, and every agent that
 // one starts through the Hermes bridge, is marked PC_TASK_VIA=hermes-local (spec "Other routes in", 13 Dec 2026).
-const HERMES_CHAT_RE = /^\s*(?:&\s*)?(?:["']?[^"'\s]*[\\/])?hermes(?:\.exe|\.cmd|\.ps1)?["']?\s+(?:-p\s+\S+\s+)?chat\b/i;
+const HERMES_CHAT_RE = /(?:^|[;|&\n])\s*(?:&\s*)?(?:"[^"]*[\\/]|'[^']*[\\/]|[^\s"';|&]*[\\/])?hermes(?:\.exe|\.cmd|\.ps1)?["']?\s+(?:-p\s+\S+\s+)?chat\b/i;
 
 export function approvedRunEnv(env, request, command = request?.command) {
   const out = { ...env, PC_TASK_ORIGIN: 'hermes-cloud', PC_TASK_APPROVED_ID: request.id };

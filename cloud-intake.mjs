@@ -51,11 +51,11 @@ function strings(value, depth = 0, out = []) {
 
 /** Origin marked on the process: the gate sets PC_TASK_ORIGIN for approved runs; task pick-up sets it for board work. */
 export function cloudOriginFromEnv(env = process.env) {
-  // An empty value counts as unset, so it cannot hide the second marker.
-  const marker = (String(env.PC_TASK_ORIGIN ?? '').trim() || String(env.HERMES_TASK_ORIGIN ?? '').trim());
+  // Every non-empty marker is read: an empty one counts as unset, and an owner value on one marker cannot hide a
+  // non-owner value on the other. Any value other than the owner counts: an unknown origin is Hermes Cloud's.
+  const markers = [env.PC_TASK_ORIGIN, env.HERMES_TASK_ORIGIN].map(v => String(v ?? '').trim()).filter(Boolean);
+  const marker = markers.find(m => !OWNER_RE.test(m));
   if (!marker) return { cloud: false };
-  // Any value other than the owner counts: an unknown origin is treated as Hermes Cloud's.
-  if (OWNER_RE.test(marker)) return { cloud: false };
   return {
     cloud: true,
     approvedRun: Boolean(String(env.PC_TASK_APPROVED_ID ?? '').trim()),
@@ -94,7 +94,7 @@ export function originEnv(task, { board = null, via = 'agent' } = {}) {
 }
 
 // Agents that cannot show the card: Cloud-origin work is never started on them (route openclaw-node).
-const NO_CARD_TARGET_RE = /^(?:openclaw(?:[-_ ].*)?|openclaw-node|claw)$/i;
+const NO_CARD_TARGET_RE = /^(?:openclaw|claw$)/i;
 
 /**
  * What a pick-up step (Paperclip adapter, Crosswalk pick-up, hand-off receiver, Hermes Cloud to Hermes Local route)
@@ -105,15 +105,21 @@ const NO_CARD_TARGET_RE = /^(?:openclaw(?:[-_ ].*)?|openclaw-node|claw)$/i;
  * that one command, not the new task.
  */
 export function startForTask(task, { board = null, via = 'agent', target = '', baseEnv = process.env } = {}) {
-  const add = originEnv(task, { board, via });
+  // The hand-off receiver only ever carries the cloud's requests, so a hand-off is Hermes Cloud's whatever it claims.
+  const add = board === 'handoff' || via === 'handoff'
+    ? { PC_TASK_ORIGIN: 'hermes-cloud', PC_TASK_VIA: via }
+    : originEnv(task, { board, via });
   const env = { ...baseEnv };
   const parentCloud = cloudOriginFromEnv(env).cloud;
-  if (add.PC_TASK_ORIGIN) {
-    delete env.PC_TASK_APPROVED_ID;
-    Object.assign(env, parentCloud ? { PC_TASK_VIA: env.PC_TASK_VIA || via } : add);
-    if (!String(env.PC_TASK_ORIGIN ?? '').trim()) env.PC_TASK_ORIGIN = 'hermes-cloud';
-  }
   const cloud = Boolean(add.PC_TASK_ORIGIN) || parentCloud;
+  if (cloud) {
+    // Josh approved one command, not a new task: no Cloud child keeps the parent's approved-run id.
+    delete env.PC_TASK_APPROVED_ID;
+    if (!parentCloud) Object.assign(env, add);
+    else if (!String(env.PC_TASK_VIA ?? '').trim()) env.PC_TASK_VIA = via;
+    // An owner value left on one marker must not read as Josh's work beside the Cloud one.
+    if (!String(env.PC_TASK_ORIGIN ?? '').trim() || OWNER_RE.test(String(env.PC_TASK_ORIGIN).trim())) env.PC_TASK_ORIGIN = 'hermes-cloud';
+  }
   if (cloud && NO_CARD_TARGET_RE.test(String(target ?? '').trim())) {
     return { start: false, cloud, reason: "This work came from Hermes Cloud and OpenClaw's Windows node cannot show Josh's approval card, so it is not started there." };
   }

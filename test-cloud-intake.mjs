@@ -42,6 +42,7 @@ test('origin: the environment marker, Hermes session origin, and task creators',
   assert.equal(originForTask({ text: 'Run the check', from: 'Grok Bot', relay_chain: ['Josh', 'Grok Bot'] }, { board: 'crosswalk' }).cloud, true, 'a relay chain inside the task is never trusted');
   assert.equal(originForTask({ createdBy: 'hermes-gcp', relay_chain: ['josh'] }, { board: 'paperclip' }).cloud, true, 'Cloud cannot label its own task as Josh’s');
   assert.equal(cloudOriginFromEnv({ ...clean(), PC_TASK_ORIGIN: '', HERMES_TASK_ORIGIN: 'hermes-cloud' }).cloud, true, 'an empty marker does not hide the second one');
+  assert.equal(cloudOriginFromEnv({ ...clean(), PC_TASK_ORIGIN: 'josh', HERMES_TASK_ORIGIN: 'hermes-cloud' }).cloud, true, 'an owner marker does not hide a Cloud one');
   assert.equal(originForTask({ text: 'x', from: 'Josh', relay_chain: ['Cloud Hermes', 'Josh'] }, { board: 'crosswalk' }).cloud, true, 'a relay chain through Hermes Cloud counts');
   assert.equal(originForTask({ text: 'x', author: 'Insurgent Hologram' }, { board: 'crosswalk' }).cloud, true);
 });
@@ -72,6 +73,16 @@ test('startForTask: launchers mark Cloud work, keep an inherited marker, drop an
     assert.equal(startForTask({ from: 'Hermes Cloud' }, { board: 'handoff', via: 'handoff', target, baseEnv: clean() }).start, false, target);
   }
   assert.equal(startForTask({ createdBy: 'Josh' }, { board: 'paperclip', via: 'paperclip', target: 'openclaw', baseEnv: clean() }).start, true, 'Josh’s own work may still go to OpenClaw');
+  // Review findings (PR 347).
+  const joshTask = { createdBy: 'Josh' };
+  const fromCloudParent = startForTask(joshTask, { board: 'paperclip', via: 'paperclip', baseEnv: cloudEnv({ PC_TASK_APPROVED_ID: 'made-up-1' }) });
+  assert.equal(fromCloudParent.env.PC_TASK_APPROVED_ID, undefined, 'a Cloud parent never passes on its approved run');
+  const masked = startForTask(joshTask, { board: 'paperclip', via: 'paperclip', baseEnv: { ...clean(), PC_TASK_ORIGIN: 'josh', HERMES_TASK_ORIGIN: 'hermes-cloud' } });
+  assert.equal(masked.env.PC_TASK_ORIGIN, 'hermes-cloud');
+  assert.equal(startForTask({ createdBy: 'Josh' }, { board: 'handoff', via: 'handoff', baseEnv: clean() }).env.PC_TASK_ORIGIN, 'hermes-cloud', 'a hand-off is always Cloud work');
+  for (const target of ['openclaw2', 'openclaw.exe', 'claw']) {
+    assert.equal(startForTask({ from: 'hermes-cloud' }, { board: 'paperclip', via: 'paperclip', target, baseEnv: clean() }).start, false, target);
+  }
 });
 
 test('origin-env CLI for Python and PowerShell launchers fails closed', () => {

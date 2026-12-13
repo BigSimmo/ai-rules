@@ -17,7 +17,25 @@ class CloudOriginEnv(unittest.TestCase):
         self.assertNotIn("PC_TASK_ORIGIN", c.start_env({"createdBy": "Josh"}, board="paperclip", via="paperclip", base_env=CLEAN))
 
     def test_crosswalk_post_without_creator_fails_closed(self):
-        self.assertEqual(c.start_env({"text": "made-up"}, board="crosswalk", via="crosswalk", base_env=CLEAN)["PC_TASK_VIA"], "crosswalk")
+        env = c.start_env({"text": "made-up"}, board="crosswalk", via="crosswalk", base_env=CLEAN)
+        self.assertEqual((env["PC_TASK_ORIGIN"], env["PC_TASK_VIA"]), ("hermes-cloud", "crosswalk"))
+
+    def test_owner_marker_on_parent_does_not_hide_cloud_task(self):
+        env = c.start_env({"createdBy": "hermes-cloud"}, board="paperclip", via="paperclip", base_env={**CLEAN, "PC_TASK_ORIGIN": "josh"})
+        self.assertEqual(env["PC_TASK_ORIGIN"], "hermes-cloud")
+        env = c.start_env({"createdBy": "Josh"}, board="paperclip", via="paperclip",
+                          base_env={**CLEAN, "PC_TASK_ORIGIN": "josh", "HERMES_TASK_ORIGIN": "hermes-cloud"})
+        self.assertEqual(env["PC_TASK_ORIGIN"], "hermes-cloud", "an owner marker cannot hide a Cloud one")
+
+    def test_cloud_parent_drops_approved_id_even_for_joshs_task(self):
+        env = c.start_env({"createdBy": "Josh"}, board="paperclip", via="paperclip",
+                          base_env={**CLEAN, "PC_TASK_ORIGIN": "hermes-cloud", "PC_TASK_APPROVED_ID": "made-up", "PC_TASK_VIA": ""})
+        self.assertNotIn("PC_TASK_APPROVED_ID", env)
+        self.assertEqual(env["PC_TASK_VIA"], "paperclip", "an empty route falls back to this one")
+
+    def test_claw_alias_refused_on_failure_too(self):
+        with mock.patch.object(c, "INTAKE", c.HERE / "made-up-missing.mjs"):
+            self.assertIsNone(c.start_env({}, board=None, via="agent", target="claw", base_env=CLEAN))
 
     def test_openclaw_target_refused_for_cloud_work(self):
         self.assertIsNone(c.start_env({"from": "hermes-cloud"}, board="handoff", via="handoff", target="openclaw", base_env=CLEAN))

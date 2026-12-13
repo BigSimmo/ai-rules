@@ -8,7 +8,7 @@
  })
  
  _STRIPPED_EXACT_ENV_KEYS = frozenset({
-@@ -284,6 +285,25 @@
+@@ -284,6 +285,27 @@
      return cleaned
  
  
@@ -22,19 +22,21 @@
 +
 +
 +def _cloud_origin(route_env: Optional[Mapping[str, str]] = None) -> bool:
-+    marker = str(os.environ.get("PC_TASK_ORIGIN") or "").strip() or str(os.environ.get("HERMES_TASK_ORIGIN") or "").strip()
-+    if marker and not _OWNER_ORIGIN_RE.match(marker):
-+        return True
-+    chain = " ".join(str(os.environ.get(k) or "") for k in ("HERMES_ROUTE_VISITED",))
-+    if route_env:
-+        chain += " " + " ".join(str(route_env.get(k) or "") for k in ("HERMES_ROUTE_VISITED",))
++    # Every non-empty marker, in this process and in the route, is read: an owner value cannot hide a Cloud one.
++    sources = [os.environ] + ([route_env] if route_env else [])
++    for src in sources:
++        for key in ("PC_TASK_ORIGIN", "HERMES_TASK_ORIGIN"):
++            marker = str(src.get(key) or "").strip()
++            if marker and not _OWNER_ORIGIN_RE.match(marker):
++                return True
++    chain = " ".join(str(src.get("HERMES_ROUTE_VISITED") or "") for src in sources)
 +    return bool(_HERMES_CLOUD_ORIGIN_RE.search(chain))
 +
 +
  def _clean_child_env(route_env: Optional[Mapping[str, str]] = None) -> dict[str, str]:
      """Return a sanitized copy of os.environ for child subprocesses.
  
-@@ -302,6 +322,11 @@
+@@ -302,6 +324,11 @@
      if route_env:
          for k, v in route_guard.extract_env_vars(route_env).items():
              env[k] = v
@@ -46,7 +48,7 @@
      return env
  
  
-@@ -780,6 +805,9 @@
+@@ -780,6 +807,9 @@
      )
      if err:
          return err

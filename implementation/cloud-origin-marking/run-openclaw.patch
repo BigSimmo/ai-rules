@@ -1,6 +1,6 @@
 --- a/~/.paperclip/adapters/run-openclaw.mjs
 +++ b/~/.paperclip/adapters/run-openclaw.mjs
-@@ -15,6 +15,22 @@
+@@ -15,6 +15,23 @@
    resolvePaperclipTaskBrief,
  } from "./paperclip-run-helper.mjs";
  
@@ -8,8 +8,9 @@
 +// show Josh's approval card, so work marked as not his (PC_TASK_ORIGIN / HERMES_TASK_ORIGIN, set by the PC worker or
 +// the Hermes bridge) is never started here. Josh's own work is unchanged.
 +export function cloudOriginRefusal(env = process.env) {
-+  const marker = String(env.PC_TASK_ORIGIN ?? "").trim() || String(env.HERMES_TASK_ORIGIN ?? "").trim();
-+  if (!marker || /^(?:josh|owner|joshsimpson|josh simpson|dr joshua simpson)$/i.test(marker)) return null;
++  // Every non-empty marker is read: an owner value on one cannot hide a Cloud value on the other.
++  const markers = [env.PC_TASK_ORIGIN, env.HERMES_TASK_ORIGIN].map((v) => String(v ?? "").trim()).filter(Boolean);
++  if (!markers.some((m) => !/^(?:josh|owner|joshsimpson|josh simpson|dr joshua simpson)$/i.test(m))) return null;
 +  return "This task came from Hermes Cloud (or another agent), and OpenClaw cannot show Josh's approval card, so it is not started on OpenClaw.";
 +}
 +{

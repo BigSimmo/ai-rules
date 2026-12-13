@@ -1,12 +1,13 @@
 --- a/~/.paperclip/bridges/crosswalk-to-paperclip.py
 +++ b/~/.paperclip/bridges/crosswalk-to-paperclip.py
-@@ -86,12 +86,22 @@
+@@ -86,12 +86,23 @@
      return out
  
  
 +def origin_label(task: dict[str, Any]) -> str:
 +    """Who posted the Crosswalk task, on one plain line ("unknown" when nobody is on record)."""
-+    by = re.sub(r"[^A-Za-z0-9 ._@-]+", " ", str(task.get("by") or "")).strip()[:80]
++    # Disallowed characters become "_", so a decorated name such as "(Josh)" can never read as Josh.
++    by = re.sub(r"[^A-Za-z0-9 ._@-]", "_", str(task.get("by") or "")).strip()[:80]
 +    return by or "unknown"
 +
 +

@@ -1,14 +1,15 @@
 --- a/%LOCALAPPDATA%/hermes/bin/openclaw-task.ps1
 +++ b/%LOCALAPPDATA%/hermes/bin/openclaw-task.ps1
-@@ -19,6 +19,15 @@
+@@ -19,6 +19,16 @@
  
  $first = $TaskArgs[0]
  
 +# 13 Dec 2026 (Lane 2, ai-rules docs/hermes-cloud-pc-shell-approval-spec.md, route openclaw-node): OpenClaw's Windows
 +# node cannot show Josh's approval card, so work marked as Hermes Cloud's (PC_TASK_ORIGIN / HERMES_TASK_ORIGIN) is
 +# never handed to it. Health and status reads still run.
-+$originMarker = @($env:PC_TASK_ORIGIN, $env:HERMES_TASK_ORIGIN) | Where-Object { $_ -and $_.Trim() } | Select-Object -First 1
-+if ($originMarker -and $originMarker.Trim() -notmatch '^(?i:josh|owner|joshsimpson|josh simpson|dr joshua simpson)$' -and $workflowVerbs -notcontains $first -and $first -ne 'status') {
++# Any non-owner marker counts: an owner value on one marker cannot hide a Cloud value on the other.
++$cloudMarker = @($env:PC_TASK_ORIGIN, $env:HERMES_TASK_ORIGIN) | Where-Object { $_ -and $_.Trim() -and $_.Trim() -notmatch '^(?i:josh|owner|joshsimpson|josh simpson|dr joshua simpson)$' } | Select-Object -First 1
++if ($cloudMarker -and $workflowVerbs -notcontains $first -and $first -ne 'status') {
 +    [Console]::Error.WriteLine("This work came from Hermes Cloud, and OpenClaw cannot show Josh's approval card, so it is not sent to OpenClaw.")
 +    exit 3
 +}
