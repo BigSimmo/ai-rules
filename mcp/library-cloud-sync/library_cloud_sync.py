@@ -94,7 +94,7 @@ WA_HEALTH_MARKERS = re.compile(
     re.IGNORECASE,
 )
 
-SCRIPT_VERSION = "2026-12-14.4"
+SCRIPT_VERSION = "2026-12-14.5"
 MAX_OFFICE_UNCOMPRESSED = 100 * 1024 * 1024
 
 SECRET_MARKERS = re.compile(
@@ -557,7 +557,7 @@ def redact_text(value: str, passes: int = 3) -> str:
     return value
 
 
-def screen(c: Candidate, text: str, report: Report, mode: str = "skip") -> str | None:
+def screen(c: Candidate, text: str, report: Report, mode: str = "skip", origin_is_catalogue_id: bool = False) -> str | None:
     """The text that may go to the cloud copy, or None to keep the document on the PC.
 
     mode "skip": a document the patient filter flags stays on the PC whole.
@@ -569,10 +569,15 @@ def screen(c: Candidate, text: str, report: Report, mode: str = "skip") -> str |
     # the filter's synthetic-fixture exemption is for test files, and a folder name proves nothing about content.
     # Both shared tiers must pass: store/send (the cloud-payload tier, working-rules.md) and the stricter write tier
     # (wider patient-name detection near a UMRN/MRN).
+    # A clinical catalogue doc_id is a pipeline-made id, not document content: screened on its own (below), but not
+    # joined to the title, where an id with digits next to capitalised title words reads as "UMRN next to a name".
     def checks(title: str, body: str):
-        meta = f"{title}\n{c.origin}"
+        meta = title if origin_is_catalogue_id else f"{title}\n{c.origin}"
         return (("meta", meta), ("text", body), ("combined", f"{meta}\n\n{body}"))
 
+    if origin_is_catalogue_id and _blocked(c.origin):
+        report.skip("patient_filter_origin", c.path)
+        return None
     failed = next((label for label, v in checks(c.title, text) if _blocked(v)), None)
     if failed:
         if mode != "redact":
@@ -663,7 +668,7 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                 keep.append(c0)
             report.include(name)
             return
-        screened = screen(base, text, report, mode)
+        screened = screen(base, text, report, mode, origin_is_catalogue_id=True)
         if screened is None:
             report.refused_keys.update(prev_keys)
             return

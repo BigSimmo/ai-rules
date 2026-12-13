@@ -547,6 +547,16 @@ class SyncTests(unittest.TestCase):
         for k, md in client.bodies.items():
             self.assertEqual(lcs._blocked(md), [])
 
+    def test_catalogue_id_not_joined_to_title(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_catalogue([("A1234567", "Clozapine Titration Guideline", B1, 0, [CLEAN])])
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {"clinical_library": 1})
+        # The id alone is still screened, and patient text in the body is still caught.
+        self.make_catalogue([("d1", "Letter", B1, 0, [PATIENT])])
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {})
+
     def test_redact_mode_refused_outside_clinical_catalogue(self):
         self.write("a.md", CLEAN)
         self.config["sources"][0]["patient_match"] = "redact"

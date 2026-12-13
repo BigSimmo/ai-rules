@@ -58,6 +58,8 @@ def main() -> int:
     docs_all_bad = docs_partly_bad = docs_whole_only = docs_clean_after_redact = docs_clean_after_drop = 0
     bad_share = collections.Counter()
     after_redact_rules = collections.Counter()
+    title_only_reasons = collections.Counter()
+    id_only_reasons = collections.Counter()
     want = set(matched)
     grouped: dict[str, list[str]] = collections.defaultdict(list)
     for did, text in con.execute("SELECT doc_id, parent_section_text FROM parent_sections ORDER BY doc_id, parent_id"):
@@ -68,6 +70,10 @@ def main() -> int:
         org[organisation[:40] or "none"] += 1
         for r in set(reasons(f"{title}\n{did}")):
             meta_reasons[r] += 1
+        for r in set(reasons(title)):
+            title_only_reasons[r] += 1
+        for r in set(reasons(did)):
+            id_only_reasons[r] += 1
         secs = grouped.get(did, [])
         full = "\n\n".join(secs)
         for r in set(reasons(full)):
@@ -90,14 +96,16 @@ def main() -> int:
             docs_clean_after_drop += 1
         red = redact(full)
         rtitle = redact(title)
-        left = set(reasons(red)) | set(reasons(f"{rtitle}\n{did}")) | set(reasons(f"{rtitle}\n{did}\n\n{red}"))
+        # As the sync now screens the clinical catalogue: id alone, title, text, title + text.
+        left = set(reasons(red)) | set(reasons(did)) | set(reasons(rtitle)) | set(reasons(f"{rtitle}\n\n{red}"))
         if not left:
             docs_clean_after_redact += 1
         for r in left:
             after_redact_rules[r] += 1
     print(json.dumps({
         "refused_in_tsv": len(ids), "matched_in_catalogue": len(matched),
-        "docs_by_rule_text": doc_reasons.most_common(), "docs_by_rule_title": meta_reasons.most_common(),
+        "docs_by_rule_text": doc_reasons.most_common(), "docs_by_rule_title_plus_id": meta_reasons.most_common(),
+        "docs_by_rule_title_only": title_only_reasons.most_common(), "docs_by_rule_id_only": id_only_reasons.most_common(),
         "docs_by_organisation": org.most_common(15),
         "sections_total": secs_total, "sections_flagged": secs_bad,
         "sections_still_flagged_after_redaction": secs_bad_after_redact,
