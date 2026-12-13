@@ -4,10 +4,10 @@
   "canonical_local_master": "C:\\Users\\joshs\\ai-rules\\global-rules.md",
   "source_master": {
     "version": "2026-10-27.credits-only.11-every-chat",
-    "sha256": "c8ca6201803cbf1e73250740ffc194f0023110240cf8b544d9e0f6519aaf25a0",
+    "sha256": "0c7f0fd186aaea087cb82d9e9d81b3bf496373757b3baddb9d7da03726e004f1",
     "core_sha256": "af940c8185e77ff6754bae9e919e6de6005d128b13a76c9684699edb4b2049a0",
     "last_verified": "2026-10-16T01:00:00Z",
-    "detail_sha256": "1e543c578343c4634ce3335b66b4e98adafa4155cd45e04c0a9fb2e19f532e87",
+    "detail_sha256": "b422455fada32cb82317318ffa3db549d9dac07d22d3c9f36089cc7a934c8172",
     "last_source_hash_recorded_utc": "2026-12-01T14:18:45.867989+00:00",
     "last_verified_scope": "Current repair: exact local generation, focused runtime and new registered-command recall; no universal fresh native/cloud loading claim."
   },
@@ -1165,7 +1165,7 @@
     "approved_public_sha256": "6cf69d1848a4621cdc7a521f971e35abebcdc772751a38d2371faccce2c4f863",
     "reviewed_private_sections_sha256": {
       "core": "38b6392d9901322990547dc7890e39184243973adac59ef7315a8a271b1f3af8",
-      "detail": "0181e90be554abd00da5346dbdae5ff0fa2d4dc89e5ea9b6c26e1cb4db55005b"
+      "detail": "b422455fada32cb82317318ffa3db549d9dac07d22d3c9f36089cc7a934c8172"
     },
     "approval_provenance": "Owner approved the compact ten-rule public projection and deterministic generation proposal on 2026-10-04.",
     "source_sha256_before": "a9ef12f5e7d6c3f78d66fed0138f4f75ce4b526c3653686e1d4690fccb27dea6",
@@ -1482,12 +1482,12 @@
     "summary": "Streamlined core.md (-1,158 bytes), eliminated Antigravity duplicate ../GEMINI.md inline (-2,516 expanded bytes), unified 3-step subagent model test + cross-tool tier table, promoted shared-checkpoint-v2.mjs across agents, added repo public-rules drift checks to check-rules-freshness.py, and added copy-manual-rules.ps1."
   },
   "last_manifest_refresh": {
-    "utc": "2026-12-13T20:22:44Z",
-    "reviewed": "Cloud assistant: reviewed original-chat routing text and unchanged public projection; no installation claim",
+    "utc": "2026-12-13T20:35:46Z",
+    "reviewed": "agentvault wording in the detail section (Agent Browser Logins are filled in service mode; a login with no website saved is refused), follow-up to cubic's P1 on PR 363, re-registered after merging main (PR 378 core routing text). Agent-reviewed by a Claude subagent against the public projection (generate --check unchanged), not reviewed by Josh.",
     "recorded_changes": [
-      "source_master.sha256: 781e131e4bc7 -> c8ca6201803c",
-      "source_master.core_sha256: 27c515528711 -> af940c8185e7",
-      "public_projection.reviewed_private_sections: {'core': '29 -> {'core': '38"
+      "source_master.sha256: c8ca6201803c -> 0c7f0fd186aa",
+      "source_master.detail_sha256: 1e543c578343 -> b422455fada3",
+      "public_projection.reviewed_private_sections: {'core': '38 -> {'core': '38"
     ],
     "note": "Sign-off of reviewed changes. A freshness pass after this refresh is not independent verification."
   },

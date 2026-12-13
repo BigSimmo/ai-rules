@@ -1,6 +1,6 @@
 # agentvault: fill-only use of 1Password vaults (all PC agents)
 
-`agentvault-mcp.mjs` is a small stdio MCP server (Node, no dependencies, server version `1.1.0`) that lets an
+`agentvault-mcp.mjs` is a small stdio MCP server (Node, no dependencies, server version `1.2.0`) that lets an
 agent use 1Password items without ever seeing a secret. Josh decided on 3 Dec 2026 to build it instead of opening
 the desktop-app 1Password MCP to Codex, and on 7 Dec 2026 widened it: agents may **fill** (never read out) items
 from every vault, Personal included on the PC, and cloud agents get the shared vaults their service account can see.
@@ -13,7 +13,7 @@ The `1password` and `onepassword` MCP names stay gated (ask/deny), because those
 | `service` (default) | Cloud / headless | Service-account token (`OP_SERVICE_ACCOUNT_TOKEN`, from Credential Manager on Windows) | Every vault the service account can see. 1Password never lets a service account see Personal/Private/Employee; if one ever shows up, every tool refuses. |
 | `desktop` (historical and unsupported since 13 Dec 2026: Josh chose agent vaults only; do not configure it) | Josh's PC only | The signed-in 1Password desktop app (`OP_LOAD_DESKTOP_APP_SETTINGS=true`, `--account $AGENTVAULT_ACCOUNT` on every call). Each new session shows **the 1Password app's own approval prompt**. | Every vault Josh can see, Personal included. `op account list` must include the pinned account (`op whoami` is not usable with the desktop app: it always says "not signed in"). No token is read (the launcher skips Credential Manager). |
 
-Both modes keep: metadata-only `list`/`find_login`, fill-only `run` with output redaction, no write tool, OTP/TOTP,
+Both modes keep: metadata-only `list`/`find_login`, fill-only `run` with output redaction, no edit or delete tool, OTP/TOTP,
 card, bank and passkey fields refused, logins for sensitive sites (WA Health, banks, government, webmail,
 1Password) refused, and the hooks' 9222 / personal-profile / op-secret / sensitive-site checks.
 
@@ -44,7 +44,13 @@ card, bank and passkey fields refused, logins for sensitive sites (WA Health, ba
 - **Token leakage to the child.** `run` strips every `OP_*` and `AGENTVAULT_*` variable (any case) and
   `BASH_ENV` from the child, then sets only the injected names plus the two desktop-off switches. Injected names
   may not be `OP_*`, `PATH`, loader or shell variables.
-- **Browser logins in `run` (service mode).** Since 13 Dec 2026 every live agent vault is injectable, `Agent Browser Logins` included; sensitive-site, OTP, card and passkey checks still apply per item. In desktop mode every vault's items are injectable (fill only).
+- **Logins with no website (service mode).** Since 13 Dec 2026 `run` can inject from every live agent vault,
+  `Agent Browser Logins` included (fill only), with the sensitive-site, OTP, card and passkey checks applied per item.
+  A `LOGIN` item, or any `Agent Browser Logins` item, with no parseable website (no URL, an empty URL list, or only
+  entries that cannot be parsed) is refused, because the sensitive-site check would have nothing to look at; the
+  fix is to add the site's address to the item in 1Password. API-key style items (API Credential, Password and other
+  non-login categories outside `Agent Browser Logins`) have no website and still inject. The unsupported desktop
+  mode does not apply this extra check.
 - **Edits and deletes.** `save` only creates; no item is edited or deleted, and an existing title is never overwritten.
 - **Caller text on the `op` command line.** Vaults and items are resolved to `op`'s own 26-character IDs
   before any `op item get`.

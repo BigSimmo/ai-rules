@@ -83,10 +83,10 @@ its report, and does not start a browser on `josh-shared` until it can set `prof
      so use per-item `secretBindings` for it. Do not pass **Agent API Keys** as `opVaultId`: its items are
      API tokens (most have no website and are skipped), some are sensitive, and a V4 agent can read a
      filled value through browser tools.
-   - *Raw CDP browser (`bu-session start`, MCP `browser_exec`):* the vault is not attached. `agentvault` in service
-     mode injects Agent Browser Logins too (`injectable: true`, Josh 13 Dec 2026; Hermes `browser_vault` still works),
-     so for these logins use `agentvault run` into a fill script, a hosted per-item run, Hermes `browser_vault`, or a
-     handover to Josh. `agentvault run` never reaches `Personal`.
+   - *Raw CDP browser (`bu-session start`, MCP `browser_exec`):* the vault is not attached. `agentvault run` in
+     service mode fills Agent Browser Logins items into a fill script without showing the value (Josh 13 Dec 2026),
+     but refuses any login with no website saved (add the site's address to the item in 1Password). Hermes
+     `browser_vault`, a hosted per-item run or a handover to Josh also work. `agentvault run` never uses `Personal`.
 3. **Handover to Josh** for anything that stays his: `bu-session handover <id>` (phone card, `fit=1`), wait for
    "done", then `bu-session resume <id>` on the same tab. If no handover route exists, stop and report.
 
