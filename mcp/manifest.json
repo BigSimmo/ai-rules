@@ -1111,7 +1111,7 @@
       "duplicates_and_prune": [],
       "keep_list_coverage": {
         "clinical-rag": "cloud private route /rag-private/mcp (dedicated key at S2 L1.6)",
-        "outlook-local": "via gateway josh-mail MCP (added 12 Dec 2026, EE-20261212-13; trust untrusted, per-call approval). 13 Dec 2026: tools listed, but a read-only stores call was declined by Hermes Cloud's own per-call approval check (\"authorization not verified\"); gateway route itself answers (6 stores via owner connector). Never direct to :8742.",
+        "outlook-local": "via gateway josh-mail MCP (mail-read key, 16 read+draft tools; send/reply/forward and mail rules blocked at the gateway). 13 Dec 2026, Josh ('Read freely'): /opt/data/config.yaml josh-mail set to trust: full with tools.include pinned to the 16 mail-read tools, so reads run without per-call approval (backup config.yaml.bak-20261213-mailtrust). Takes effect after '/reload mcp' in Hermes Cloud's own chat; live 5-mailbox test pending Josh's direct request to Hermes Cloud (it refuses relayed approval). Calendar, tasks, shifts, categorise/move/flag need a gateway MAIL_READ_TOOLS change + deploy. Never direct to :8742.",
         "paperclip": "present-enabled",
         "chrome-devtools-mcp": "pc-local-only (N/A on cloud host)",
         "colab-mcp": "pc-local-only (N/A on cloud host)"
