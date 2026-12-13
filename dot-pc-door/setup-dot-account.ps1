@@ -160,7 +160,7 @@ function Invoke-Icacls([string[]]$IcaclsArgs) {
     if ($LASTEXITCODE -ne 0) {
         # A long recursive run can meet files that are moved or deleted part-way through.
         # Those are warnings, not failures: a file that is gone needs no permission.
-        $bad = @($out | Where-Object { $_ -match ':\s' -and $_ -notmatch '(?i)cannot find the (file|path) specified|Successfully processed' })
+        $bad = @($out | Where-Object { $_ -match ':\s' -and $_ -notmatch '(?i)^\s*processed (file|dir)|cannot find the (file|path) specified|Successfully processed' })
         if ($bad.Count -eq 0 -and ($out -join ' ') -match '(?i)cannot find the (file|path) specified') {
             Say "Some files under $target were moved or deleted while setup ran; they were skipped."
             return
