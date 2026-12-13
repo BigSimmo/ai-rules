@@ -153,13 +153,15 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
 
   if (callTool) {
     adapters.paperclip = async ({ query, limit }) => {
-      const res = await callTool('/paperclip/codex', 'paperclipListIssues', { q: query });
+      // Paperclip has no result limit and returns every match (~110 KB, ~12 s on 13 Dec 2026), so it gets 20 s.
+      const res = await callTool('/paperclip/codex', 'paperclipListIssues', { q: query }, { timeoutMs: 19_000 });
       return extractRecords(res).slice(0, limit).map(o => ({
         title: [o.identifier, o.title].filter(Boolean).join(' '),
         snippet: o.description || '',
         date: o.updatedAt || o.createdAt,
       }));
     };
+    adapters.paperclip.timeoutMs = 20_000;
 
     adapters.clinical_rag = async ({ query, limit }) => {
       const res = await callTool('/clinical-rag', 'search_clinical_library', { query, limit: Math.min(limit, 25) }, { timeoutMs: 14_000 });
