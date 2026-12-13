@@ -292,9 +292,8 @@ class SyncTests(unittest.TestCase):
         self.assertTrue(att and all(s.get("enabled") is False for s in att))
         clin = [s for s in cfg["sources"] if s["source"] == "clinical_library"]
         self.assertTrue(clin and all(not any(b.upper().startswith("BUCKET_3") for b in s["allowed_buckets"]) for s in clin))
-        self.assertTrue(all(s.get("enabled") is False for s in clin))
-        hw = [s for s in cfg["sources"] if "health wa" in s.get("root", "").lower()]
-        self.assertTrue(hw and all(s.get("enabled") is False for s in hw))
+        # Josh, 14 Dec 2026: full clinical library from the RAG's own catalogue, phi_flags must be 0.
+        self.assertTrue(all(s.get("kind") == "rag_store" and s.get("require_phi_flags_zero") is True for s in clin))
 
     def test_disabled_sources_in_shipped_config_are_never_read(self):
         cfg = json.loads((HERE / "sources.json").read_text(encoding="utf-8"))
@@ -369,6 +368,66 @@ class SyncTests(unittest.TestCase):
                                     "allowed_buckets": ["BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"]}]}
         _, r = self.run_sync()
         self.assertEqual(r.included, {"clinical_library": 1})
+
+    def make_catalogue(self, docs, layout_ok=True):
+        import sqlite3
+        root = self.base / "clin"
+        root.mkdir(exist_ok=True)
+        db = root / "guidelines_catalog.sqlite"
+        db.unlink(missing_ok=True)
+        con = sqlite3.connect(db)
+        if layout_ok:
+            con.execute("CREATE TABLE documents (doc_id TEXT, title TEXT, privacy_bucket TEXT, phi_flags INTEGER)")
+        else:
+            con.execute("CREATE TABLE documents (doc_id TEXT, title TEXT, privacy_bucket TEXT)")
+        con.execute("CREATE TABLE parent_sections (parent_id TEXT, doc_id TEXT, ordinal INTEGER, parent_section_text TEXT)")
+        for did, title, bucket, phi, sections in docs:
+            if layout_ok:
+                con.execute("INSERT INTO documents VALUES (?,?,?,?)", (did, title, bucket, phi))
+            else:
+                con.execute("INSERT INTO documents VALUES (?,?,?)", (did, title, bucket))
+            for i, t in enumerate(sections):
+                con.execute("INSERT INTO parent_sections VALUES (?,?,?,?)", (f"{did}_{i}", did, i, t))
+        con.commit(); con.close()
+        self.config = {"sources": [{"source": "clinical_library", "kind": "rag_store", "root": str(root),
+                                    "allowed_buckets": ["BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"]}]}
+
+    def test_rag_store_reads_whole_documents_and_screens_them(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_catalogue([
+            ("d1", "Lithium guideline", B1, 0, ["Part one. " + CLEAN, "Part two. " + CLEAN]),
+            ("d2", "Restricted", "BUCKET_3_PATIENT", 0, [CLEAN]),
+            ("d3", "Flagged", B1, 2, [CLEAN]),
+            ("d4", "Letter", B1, 0, [PATIENT]),
+            ("d5", "No text", B1, 0, []),
+        ])
+        state, r = self.run_sync(apply=True)
+        self.assertEqual(r.included, {"clinical_library": 1})
+        self.assertEqual(r.skipped.get("catalogue_phi_flags_not_zero_or_missing"), 1)
+        self.assertEqual(r.skipped.get("catalogue_no_text"), 1)
+        self.assertEqual(r.skipped.get("patient_filter_text"), 1)
+        self.assertTrue(any(k.startswith("catalogue_bucket_not_allowed") for k in r.skipped))
+        (item,) = state["items"].values()
+        self.assertEqual(item["origin"], "d1")
+        # Second run, nothing changed: nothing re-uploaded, nothing deleted.
+        client = FakeClient()
+        state, r = self.run_sync(state=state, apply=True, client=client)
+        self.assertEqual((client.uploads, client.deletes), ([], []))
+        # Document removed from the catalogue: its cloud item goes (with the guard flag, it is the only one).
+        self.make_catalogue([("d9", "Other", B1, 0, [CLEAN])])
+        state, r = self.run_sync(state=state, apply=True, client=client, allow_mass_delete=True)
+        self.assertEqual(r.deleted, 1)
+
+    def test_rag_store_unknown_layout_fails_closed(self):
+        self.make_catalogue([("d1", "x", "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", 0, [CLEAN])], layout_ok=False)
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync()
+
+    def test_big_document_split_into_parts(self):
+        parts = lcs.split_for_upload(("word " * 50 + "\n\n") * 200, limit=10_000)
+        self.assertGreater(len(parts), 1)
+        self.assertTrue(all(len(p.encode()) <= 10_000 for p in parts))
+        self.assertEqual(lcs.split_for_upload("x" * 25_000, limit=10_000)[0], "x" * 10_000)
 
     def test_whole_small_folder_delete_needs_flag(self):
         self.write("a.md", CLEAN)

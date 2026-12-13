@@ -1,12 +1,12 @@
 {
-  "_about": "Sources for the cloud library copy (library_cloud_sync.py). Patient folders are hard-excluded in code; the patient filter runs on every document. Edit roots on the PC if a folder moves. 13 Dec 2026.",
+  "_about": "Sources for the cloud library copy (library_cloud_sync.py). Patient folders are hard-excluded in code; the patient filter runs on every document. Edit roots on the PC if a folder moves. 13-14 Dec 2026.",
   "sources": [
     {
       "source": "library",
       "kind": "folder",
       "root": "G:\\My Drive\\Health WA\\Library",
-      "_note": "OCR-verified non-patient WA Health documents filed from mail by mail_drive_docs.py. OFF until Josh says in his own words that this folder may go to the cloud copy (review 13 Dec: WA Health material; working-rules.md allows non-patient WA Health SOPs on authorised cloud routes, but this route is new).",
-      "enabled": false
+      "_note": "Non-patient WA Health documents filed from mail by mail_drive_docs.py. ON: Josh chose option 1 (14 Dec 2026 02:01 AWST, full clinical library + Health WA Library). The patient filter still screens every document.",
+      "enabled": true
     },
     {
       "source": "library",
@@ -26,15 +26,14 @@
     },
     {
       "source": "clinical_library",
-      "kind": "router",
-      "root": "%USERPROFILE%\\.gemini\\antigravity\\scratch\\clinical-ocr-pipeline\\output_clinical_library",
-      "router": "guidelines_router.json",
-      "library_root": ".",
+      "kind": "rag_store",
+      "root": "%USERPROFILE%\\.gemini\\antigravity\\scratch\\clinical-ocr-pipeline\\output_clinical_library_unified",
+      "store": "guidelines_catalog.sqlite",
       "allowed_buckets": [
         "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
       ],
-      "_note": "OFF (13 Dec PC check): this router points at verbatim folders, and only ~230 of ~4,681 exist on disk; the clinical RAG itself reads guidelines_chunks.parquet / guidelines_catalog.sqlite. Uploading 139 stray docs would mislead. Josh decides whether the full clinical library (incl. ~2,230 WA Health SOPs, all tagged BUCKET_1) goes to the cloud copy; that needs a reader for the RAG store. BUCKET_3 is refused in code.",
-      "enabled": false
+      "require_phi_flags_zero": true,
+      "_note": "The clinical RAG's own catalogue (what 127.0.0.1:8748 searches): whole documents rebuilt from parent sections. ON: Josh chose option 1 (14 Dec 2026). Only BUCKET_1 with phi_flags 0 (working-rules.md); BUCKET_3 refused in code; every document also passes the patient filter."
     }
   ]
 }

@@ -27,6 +27,7 @@ import datetime as dt
 import fnmatch
 import hashlib
 import html
+import itertools
 import json
 import os
 import re
@@ -91,7 +92,7 @@ WA_HEALTH_MARKERS = re.compile(
     re.IGNORECASE,
 )
 
-SCRIPT_VERSION = "2026-12-13.5"
+SCRIPT_VERSION = "2026-12-14.1"
 MAX_OFFICE_UNCOMPRESSED = 100 * 1024 * 1024
 
 SECRET_MARKERS = re.compile(
@@ -194,6 +195,88 @@ def iter_source_files(root: Path, excludes: list[str]) -> list[Path]:
             out.append(p)
     out.sort()
     return out
+
+
+def _pick(cols: list[str], names: list[str]) -> str | None:
+    low = {c.lower(): c for c in cols}
+    for n in names:
+        if n.lower() in low:
+            return low[n.lower()]
+    return None
+
+
+def rag_store_documents(root: Path, src: dict[str, Any], report: Report):
+    """Clinical library: whole documents rebuilt from the clinical RAG's own catalogue (guidelines_catalog.sqlite).
+
+    This is exactly what the PC's clinical RAG searches. Each document's parent sections are joined in order.
+    Fails closed (stops the run) if the catalogue's layout is not what this reader expects, naming only column names.
+    Returns (doc_id, title, text) for documents whose privacy bucket is allowed and, when required, phi_flags is 0.
+    """
+    import sqlite3
+
+    db = root / src.get("store", "guidelines_catalog.sqlite")
+    if not _io(db).is_file():
+        raise FailClosed("Clinical library catalogue not found")
+    allowed = list(src.get("allowed_buckets", []))
+    if not allowed:
+        raise FailClosed("Clinical library source has no allowed_buckets")
+    con = sqlite3.connect(_io(db).resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        def cols(table: str) -> list[str]:
+            return [r[1] for r in con.execute(f"PRAGMA table_info({table})")]
+        dcols, pcols = cols("documents"), cols("parent_sections")
+        d_id = _pick(dcols, ["doc_id", "id"])
+        d_title = _pick(dcols, ["title", "doc_title", "display_title", "name", "filename", "source_file"])
+        d_bucket = _pick(dcols, ["privacy_bucket", "bucket"])
+        d_phi = _pick(dcols, ["phi_flags", "phi_flag", "phi_count"])
+        p_doc = _pick(pcols, ["doc_id", "document_id"])
+        p_text = _pick(pcols, ["parent_section_text", "text"])
+        p_order = _pick(pcols, ["ordinal", "section_index", "seq", "position", "parent_index", "start_page", "parent_id"])
+        need_phi = src.get("require_phi_flags_zero", True)
+        if not (d_id and d_bucket and p_doc and p_text) or (need_phi and not d_phi):
+            raise FailClosed(
+                "Clinical catalogue layout not recognised. documents columns: " + ", ".join(dcols)
+                + " | parent_sections columns: " + ", ".join(pcols))
+        meta: dict[str, tuple[str, str, Any]] = {}
+        sel = f"SELECT {d_id}, {d_title or d_id}, {d_bucket}, {d_phi or 'NULL'} FROM documents"
+        for did, title, bucket, phi in con.execute(sel):
+            meta[str(did)] = (str(title or did), str(bucket or "").strip(), phi)
+
+        def allowed_doc(did: str) -> bool:
+            title, bucket, phi = meta[did]
+            if not bucket or bucket.upper().startswith("BUCKET_3") or not any(fnmatch.fnmatch(bucket, a) for a in allowed):
+                report.skip(f"catalogue_bucket_not_allowed:{bucket[:40] or 'none'}", Path(did))
+                return False
+            if need_phi:
+                try:
+                    ok = phi is not None and int(phi) == 0
+                except (TypeError, ValueError):
+                    ok = False
+                if not ok:
+                    report.skip("catalogue_phi_flags_not_zero_or_missing", Path(did))
+                    return False
+            return True
+
+        # Stream one document at a time (the catalogue holds ~250M characters).
+        order = f"{p_doc}, {p_order}" if p_order else f"{p_doc}, rowid"
+        cur_id: str | None = None
+        parts: list[str] = []
+        done: set[str] = set()
+        rows = con.execute(f"SELECT {p_doc}, {p_text} FROM parent_sections ORDER BY {order}")
+        for did, text in itertools.chain(rows, [(None, None)]):
+            did = None if did is None else str(did)
+            if did != cur_id:
+                if cur_id is not None and cur_id in meta:
+                    done.add(cur_id)
+                    if allowed_doc(cur_id):
+                        yield cur_id, meta[cur_id][0], "\n\n".join(parts)
+                cur_id, parts = did, []
+            if did is not None:
+                parts.append(str(text or ""))
+        for did in sorted(set(meta) - done):
+            report.skip("catalogue_no_text", Path(did))
+    finally:
+        con.close()
 
 
 def router_paths(root: Path, src: dict[str, Any], report: Report) -> list[Path]:
@@ -349,6 +432,28 @@ def screen(c: Candidate, text: str, report: Report) -> bool:
     return True
 
 
+def split_for_upload(text: str, limit: int = MAX_MARKDOWN_BYTES - 64 * 1024) -> list[str]:
+    """Whole document if it fits; otherwise parts on paragraph breaks, each under the upload size limit."""
+    if len(text.encode("utf-8")) <= limit:
+        return [text]
+    parts: list[str] = []
+    cur: list[str] = []
+    size = 0
+    for para in text.split("\n\n"):
+        n = len(para.encode("utf-8")) + 2
+        while n > limit:  # one enormous paragraph: hard cut
+            if cur:
+                parts.append("\n\n".join(cur)); cur, size = [], 0
+            cut = para.encode("utf-8")[:limit].decode("utf-8", "ignore")
+            parts.append(cut); para = para[len(cut):]; n = len(para.encode("utf-8")) + 2
+        if size + n > limit and cur:
+            parts.append("\n\n".join(cur)); cur, size = [], 0
+        cur.append(para); size += n
+    if cur:
+        parts.append("\n\n".join(cur))
+    return parts
+
+
 def build_markdown(c: Candidate, text: str, synced_at: str) -> str:
     text = re.sub(r"[ \t]+\n", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
@@ -376,6 +481,37 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             c0.key, c0.md_sha = prev_key, prev.get("md_sha", "")
             keep.append(c0)
 
+    def collect_text(name: str, rid: str, origin: str, title: str, text: str, where: Path) -> None:
+        """A document that arrives as text (clinical catalogue): screen it whole, split only for upload size."""
+        src_sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if len(text.strip()) < MIN_TEXT_CHARS:
+            report.skip("too_little_text_or_scan", where)
+            return
+        base = Candidate(source=name, origin=origin, path=where, title=title, root_id=rid)
+        prev_keys = [k for k, v in items.items() if v.get("root_id") == rid and (v.get("origin") == origin
+                     or str(v.get("origin", "")).startswith(origin + "#p"))]
+        if prev_keys and all(items[k].get("fp") == fingerprint and items[k].get("src_sha") == src_sha for k in prev_keys):
+            for k in prev_keys:  # unchanged and screened under the same rules: keep as is
+                c0 = Candidate(source=name, origin=items[k].get("origin", origin), path=where, title=title, root_id=rid)
+                c0.key, c0.md_sha = k, items[k].get("md_sha", "")
+                keep.append(c0)
+            report.include(name)
+            return
+        if not screen(base, text, report):
+            report.refused_keys.update(prev_keys)
+            return
+        pieces = split_for_upload(text)
+        for i, piece in enumerate(pieces, 1):
+            o = origin if len(pieces) == 1 else f"{origin}#p{i}"
+            t = title if len(pieces) == 1 else f"{title} (part {i} of {len(pieces)})"
+            c = Candidate(source=name, origin=o, path=where, title=t, root_id=rid)
+            md = build_markdown(c, piece, synced_at)
+            c.markdown, c.md_sha = md, hashlib.sha256(md.encode("utf-8")).hexdigest()
+            c.key = safe_key(name, o, t, rid)
+            c._fp, c._src_sha = fingerprint, src_sha  # type: ignore[attr-defined]
+            keep.append(c)
+        report.include(name)
+
     for src in config.get("sources", []):
         name = src.get("source")
         if name not in VALID_SOURCES:
@@ -393,6 +529,14 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
         # The configured folder may itself be a link or junction (the clinical library is): work from its real
         # location so every path below it, and each document's origin, is measured from the same place.
         configured, root = root, root.resolve()
+        if kind == "rag_store":
+            for did, title, text in rag_store_documents(root, src, report):
+                if limit is not None and len(keep) >= limit:
+                    break
+                report.seen += 1
+                collect_text(name, rid, did, title, text, Path(did))
+            readable_sources.add(rid)  # the catalogue was read; documents no longer in it are removed
+            continue
         if kind == "folder":
             if _segment_excluded(configured) or _segment_excluded(root):
                 raise FailClosed(f"Configured root is inside a hard-excluded folder: {name}")
@@ -628,6 +772,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 items[c.key] = {
                     "source": c.source, "root_id": c.root_id, "origin": c.origin, "md_sha": c.md_sha, "item_id": item_id or "",
                     "mtime": getattr(c, "_mtime", 0), "size": getattr(c, "_size", 0), "fp": getattr(c, "_fp", ""),
+                    "src_sha": getattr(c, "_src_sha", ""),
                 }
                 report.uploaded += 1
                 save_state(state_path, state)
