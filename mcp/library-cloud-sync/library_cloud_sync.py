@@ -213,8 +213,8 @@ PHI_NAMES = ["phi_flags", "phi_flag", "phi_count"]
 
 def _phi_zero(v: Any) -> bool:
     try:
-        return v is not None and str(v).strip() != "" and int(float(v)) == 0
-    except (TypeError, ValueError):
+        return v is not None and not isinstance(v, bool) and str(v).strip() != "" and float(v) == 0.0
+    except (TypeError, ValueError, OverflowError):
         return False
 
 

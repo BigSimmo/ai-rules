@@ -498,6 +498,11 @@ class SyncTests(unittest.TestCase):
         _, r = self.run_sync()
         self.assertEqual(r.included, {"clinical_library": 1})
 
+    def test_phi_zero_is_strict(self):
+        self.assertTrue(lcs._phi_zero(0) and lcs._phi_zero("0") and lcs._phi_zero(0.0))
+        for v in (None, "", 0.4, 1, "x", float("inf"), float("nan"), [0], False):
+            self.assertFalse(lcs._phi_zero(v), v)
+
     def test_rag_store_chunks_without_pyarrow_fail_closed(self):
         self.make_real_layout([("d1", "x", [CLEAN])])
         (self.base / "clin" / "guidelines_chunks.parquet").write_bytes(b"PAR1")
