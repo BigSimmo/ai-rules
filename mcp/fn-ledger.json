@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-09",
-  "manifest_sha256": "6a750b63a4d114746ac8ffa6d280de240e79c8d98e7ecb25bdf2240029d2e599",
+  "manifest_sha256": "5e2b8c89cafa6d220f1b682326222b99a69bb415f8ab1ff1943dd3dd65c8f686",
   "publish_targets": [
     "crosswalk",
     "edge-hub"
@@ -14,7 +14,7 @@
     "colab-mcp"
   ],
   "client_count": 10,
-  "tool_count": 36,
+  "tool_count": 37,
   "dual_writer_alerts": [],
   "clients": {
     "antigravity": {
@@ -996,6 +996,16 @@
         "hermes_local",
         "openclaw"
       ],
+      "off_clients": []
+    },
+    "pc-monitor": {
+      "t_ref": "PCMON-20261212",
+      "category": "pc-control",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "core_clients": [],
+      "on_demand_clients": [],
       "off_clients": []
     },
     "playwright": {

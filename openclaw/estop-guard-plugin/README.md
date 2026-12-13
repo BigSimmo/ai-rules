@@ -46,6 +46,56 @@ After deploying, the gateway log shows `Cloud-origin node exec check active`.
 Verify after rollout: from a Hermes Cloud-started session ask for `Get-Date` on the node (runs) and for a file
 delete under C:/Temp (blocked; the message carries the submit line); from Josh's own chat both run.
 
+The same check covers the node's other routes (14 Dec 2026, tool names read from the hosted OpenClaw 2026.11.10):
+the file-transfer tools `file_write`, `file_fetch`, `dir_list` and `dir_fetch`; the `nodes` tool's raw `invoke`
+(`invokeCommand` with `invokeParamsJson`); node MCP tools (`toolOwnerPluginId` `node-mcp`, command
+`mcp.tools.call.v1`); and `agent.cli.*.run.v1` (an agent CLI run on the PC). In a run not proven to be Josh's, a file
+path is refused only when it is a secrets, ESTOP or guard file (`D:\secrets`, `.env`, ssh keys, credential files,
+`stop-all-agents`, `.claude` settings and hooks, `exec-approvals.json`, this plugin's folder); MCP calls and agent runs
+are refused only when their tool name and arguments ask for a vital-set action; anything unreadable fails closed.
+Guard files also cover the approval path and remote trust (`pc-control`, `approve-cloud.ps1`, `.paperclip\adapters`,
+`.ssh\authorized_keys`, `CLAUDE.md`, ai-rules `core.md`/`global-rules.md`), and `system.execApprovals.set` is refused
+by any route. MCP arguments are read as their values joined with spaces, and each value gets the path check.
+
+Second review round (PR 376), in a run not proven to be Josh's:
+- Paths are resolved the way Windows would before matching: `\\?\`, `\` to `/`, repeated separators, `.` and `..`
+  segments, any NTFS stream on any segment (`:$DATA`, `::$INDEX_ALLOCATION`, `:$I30:$INDEX_ALLOCATION`, named
+  streams), trailing dots and spaces. A `..` above the start, a segment of only dots and spaces, or an 8.3 short name
+  cannot be placed and fails closed.
+- Anything under `.ssh` counts as secrets, for file tools and exec alike.
+- Guard files also include the guards themselves wherever ai-rules is checked out (`cloud-origin-shell-guard.mjs`,
+  `hardstops.mjs`/`.py`, `pc-shell-gate.mjs`, `cloud-intake.mjs`, `run-ward-shell-hook.mjs` and the other hook
+  entry points), this plugin's folder under either name, `.codex` hooks, `hooks.json`, `config.toml` and `AGENTS.md`,
+  Gemini and Hermes agent settings, `OpenClawTray\settings.json`, `.openclaw\openclaw.json` and plugins, the
+  PowerShell profile and the Startup folder. Any file whose name has the word guard, estop or hardstop(s) between
+  `-`, `_` or `.` counts too (`routeGuard.js` does not).
+- Whole-folder copies (`dir_fetch`, `dir.fetch`) are refused: the message says when the folder is, is inside, or
+  holds a guarded location (a drive root, the home folder, Users, AppData, Documents, `.ssh`, `.claude`, `.codex`,
+  ai-rules, `D:\secrets`), and any other folder is refused too because its contents cannot be checked file by file.
+  Single files go through `file_fetch` and their own check. `dir_list` (names only) keeps the plain path check.
+- Node MCP values are path-checked whatever their length, a bare name (`exec-approvals.json`) is checked on its own
+  and under each working-folder value (`cwd`, `workingDirectory`, `dir` and similar), and `terminal.upload` checks
+  every path field it is given (`path`, `destination`, `dest` and others), failing closed when none can be read.
+- `nodes invoke` commands fail closed unless they are on this list: `device.*`, `system.which`, `system.notify`,
+  `camera.*`, `screen.*`, `location.*`, `canvas.*` (except `canvas.eval`) and `mcp.tools.list.v*` pass;
+  `computer.act` and `canvas.eval` get the MCP check on their values; `browser.proxy` passes but a local file path
+  in its values (including `file://`) gets the path check. File commands, `mcp.tools.call.v*` and
+  `agent.cli.*.run.v*` (dotted agent names included) keep their own checks; anything else (`fs.write`,
+  `file.move`, `system.run`, `mcp.*`/`agent.*` shapes not listed) is refused.
+
+Review follow-ups (PR 376), in a run not proven to be Josh's:
+- An 8.3 short name is judged on the joined path too: a bare value under a working folder
+  (`{cwd: ".claude", path: "SETTIN~1.JSO"}`, `{cwd: "...\OpenClawTray", path: "EXEC-A~1.JSO"}`) fails closed, as the
+  same name in a full path does. Prose with a tilde (`about ~5 items`) is not read as a short name.
+- Credential files count as secrets for file tools, MCP values and exec alike: `.codex\auth.json`,
+  `.gemini\oauth_creds.json`, the GitHub CLI `hosts.yml` (`gh` or `GitHub CLI` config folder), `.netrc`, `_netrc`,
+  `.npmrc`, `.docker\config.json`, and Chrome/Edge `Login Data`, `Cookies` and `Local State` under `User Data` (or a
+  Linux `google-chrome`/`chromium`/`microsoft-edge` profile). Josh's own runs are not touched.
+
+Limits: a node MCP tool is only recognised when OpenClaw passes `toolOwnerPluginId` to the hook, and a
+natural-language agent prompt can word a vital action so no rule sees it (the same limit as `run-openclaw.mjs`'s
+task-text check). The exec route checks command text for vital-set words, not for guard file paths.
+
 ## Rollout (needs Josh's go-ahead; gateway restart 02:00-04:00 AWST, idle only)
 
 1. Copy this folder to the gateway, for example `/data/.openclaw/plugins/josh-estop-guard`.
@@ -64,4 +114,4 @@ delete under C:/Temp (blocked; the message carries the submit line); from Josh's
 
 ## Test
 
-`node --test 'openclaw/estop-guard-plugin/*.test.mjs'` (38 pass; a bare directory argument fails on Node 22 because it tries to import `index.js`, which needs the OpenClaw SDK). This covers the pure logic only. The OpenClaw SDK wiring in `index.js` is untested until it is deployed on the gateway.
+`node --test 'openclaw/estop-guard-plugin/*.test.mjs'` (59 pass; a bare directory argument fails on Node 22 because it tries to import `index.js`, which needs the OpenClaw SDK). This covers the pure logic only. The OpenClaw SDK wiring in `index.js` is untested until it is deployed on the gateway.
