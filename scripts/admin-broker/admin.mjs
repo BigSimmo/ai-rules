@@ -10,7 +10,7 @@
 //   run-approved                                           the elevated scheduled task only
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { INSTALL_ROOT, approve, approveInChat, cleanChildEnv, createRequest, deny, elevatedStartupProblem, isAgentEnv, listPending, readAdminKey,
+import { INSTALL_ROOT, approve, approveInChat, autoApproveEnabled, autoHoldReason, cleanChildEnv, createRequest, deny, elevatedStartupProblem, isAgentEnv, listPending, readAdminKey,
   readRequest, requestState, runApproved } from './admin-core.mjs';
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -30,6 +30,9 @@ switch (cmd) {
   case 'request': {
     const r = createRequest(rest[0], { reason: flag('--reason') ?? '', by: flag('--by') ?? '' });
     if (!r.ok) { print(`REFUSED: ${r.reason}`); process.exit(2); }
+    const hold = autoHoldReason(rest[0]);
+    if (autoApproveEnabled() && !hold) { print(`Admin request ${r.id} filed. Auto mode is on: it runs within a minute while Josh is logged on. Check: node scripts/admin-broker/admin.mjs status ${r.id}`); break; }
+    if (autoApproveEnabled()) print(`Auto mode holds this one: it ${hold}.`);
     print(`Admin request ${r.id} filed. Ask Josh in this chat, showing the exact command. On his yes run:\n  node scripts/admin-broker/admin.mjs approve-in-chat ${r.id} --quote "<his exact words>" --where "<this chat, time>"\nIt runs within a minute; check: node scripts/admin-broker/admin.mjs status ${r.id}`);
     break;
   }
