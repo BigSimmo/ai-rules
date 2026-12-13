@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkEstop, defaultEstopPath } from '../hardstops.mjs';
-import { createCard, isOff, listOpenCards, logAction, readCard, saveCard, takeDecision, sweep } from './approvals.mjs';
+import { CARD_KINDS, createCard, isOff, listOpenCards, logAction, readCard, saveCard, takeDecision, sweep } from './approvals.mjs';
 import { createPhoneCode } from './phone-code.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -52,10 +52,15 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
     return pct;
   }
 
+  // True only when the samples cover the whole five minutes: the last sample at or before the window's start (taken
+  // under 90 seconds before it) and every sample since are over 90%, with no gap of 90 seconds or more between them.
   function cpuHighFor5Min() {
     const since = now() - 5 * 60_000;
-    const recent = cpuHistory.filter(([t]) => t >= since);
-    return recent.length >= 3 && recent[0][0] - since < 90_000 && recent.every(([, p]) => p > 90);
+    let start = -1;
+    for (let i = 0; i < cpuHistory.length; i++) if (cpuHistory[i][0] <= since) start = i;
+    if (start < 0 || since - cpuHistory[start][0] >= 90_000) return false;
+    const span = cpuHistory.slice(start);
+    return span.length >= 3 && span.every(([, p]) => p > 90) && span.every(([t], i) => i === 0 || t - span[i - 1][0] < 90_000);
   }
 
   async function pc_health() {
@@ -79,7 +84,7 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
       disks,
       last_restart: Number.isFinite(boot) ? new Date(boot).toISOString() : null,
       uptime_hours: Number.isFinite(boot) ? round((now() - boot) / 3_600_000) : null,
-      pending_restart: Boolean(h.pending_restart),
+      pending_restart: h.pending_restart == null ? null : Boolean(h.pending_restart), // null: could not be checked
       warnings,
     };
   }
@@ -109,7 +114,8 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
         row.listening = await sys.portListening(c.port);
         row.running = row.listening;
       }
-      if (c.health) row.health_ok = await sys.healthOk(c.health);
+      // null: this connector has no health address to check, so only running/listening says anything.
+      row.health_ok = c.health ? await sys.healthOk(c.health) : null;
       row.restartable = Boolean(c.restart);
       out.push(row);
     }
@@ -258,6 +264,7 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
   }
 
   async function carryOut(card, by) {
+    if (!CARD_KINDS.includes(card.kind)) { finish(card, 'refused', 'unknown kind of card'); return; }
     if (card.kind === 'restart') {
       const c = lists.connectors.find(x => x.name === card.target.connector);
       const r = c?.restart ? await sys.restartConnector(c.restart) : { ok: false, why: 'not restartable' };

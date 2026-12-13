@@ -19,11 +19,14 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, renameSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { cloudOriginFromEnv } from '../cloud-intake.mjs';
 import { CODE_RE, splitCode } from './phone-code.mjs';
 
 export const APPROVAL_TIMEOUT_MS = 5 * 60_000;
 export const ALLOWED_RELAY_AGENTS = Object.freeze(['claude', 'codex']);
 export const PHONE_CODE_KINDS = Object.freeze(['close', 'force']);
+// The only kinds of card there are. Any other kind (an edited card file, say) is refused, never treated as a close.
+export const CARD_KINDS = Object.freeze(['close', 'force', 'restart']);
 export const needsPhoneCode = card => PHONE_CODE_KINDS.includes(String(card?.kind ?? ''));
 
 export function stateDir(env = process.env) {
@@ -126,6 +129,7 @@ export function cardText(card) {
 }
 
 export function createCard({ kind, target, caller }, { env = process.env, now = Date.now(), timeoutMs = APPROVAL_TIMEOUT_MS } = {}) {
+  if (!CARD_KINDS.includes(kind)) throw new Error('unknown card kind');
   const p = ensureDirs(env);
   const id = `${now.toString(36)}-${randomBytes(4).toString('hex')}`;
   const card = { id, code: randomBytes(16).toString('hex'), kind, target, caller: String(caller || 'unknown').slice(0, 80), created: now, expires: now + timeoutMs, status: 'pending' };
@@ -175,6 +179,7 @@ export function listOpenCards({ env = process.env } = {}) {
 export function recordDecision({ id, code, by, words, chat, saidAt, phoneCode }, { env = process.env, now = Date.now() } = {}) {
   const p = ensureDirs(env);
   if (!relayAgents(env).includes(relayAgentId(by))) return { ok: false, reason: 'this agent is not allowed to pass on approvals (Claude and Codex only)' };
+  if (cloudOriginFromEnv(env).cloud) return { ok: false, reason: "an agent doing Hermes Cloud's work cannot pass on Josh's answer" };
   if (!ID_RE.test(String(id))) return { ok: false, reason: 'bad card id' };
   if (!String(chat ?? '').trim()) return { ok: false, reason: 'name the chat Josh answered in' };
   const card = readCard(id, { env });
@@ -214,9 +219,14 @@ export function takeDecision(card, { env = process.env, phoneCode = null, now = 
   try { writeFileSync(path.join(p.used, `${card.id}.json`), raw, { flag: 'wx' }); } catch { return { decision: 'decline', why: 'decision already used' }; }
   let d;
   try { d = JSON.parse(raw); } catch { return { decision: 'decline', why: 'decision unreadable' }; }
+  if (!CARD_KINDS.includes(card?.kind)) return { decision: 'decline', why: 'unknown kind of card' };
+  if (!d || typeof d !== 'object') return { decision: 'decline', why: 'decision unreadable' };
   if (!relayAgents(env).includes(relayAgentId(d.by))) return { decision: 'decline', why: 'decision not passed on by Claude or Codex' };
   if (d.id !== card.id || !safeEqual(d.code, card.code)) return { decision: 'decline', why: 'decision does not match this card' };
-  if (typeof d.at !== 'number' || d.at > card.expires) return { decision: 'decline', why: 'decision came after the time limit' };
+  // Recorded and said while the card was open, as recordDecision writes them; a hand-made file with at:0 fails here.
+  const inWindow = t => typeof t === 'number' && t >= card.created && t <= card.expires;
+  if (!inWindow(d.at) || !inWindow(d.saidAt) || d.saidAt > d.at) return { decision: 'decline', why: 'decision was not made while the card was open' };
+  if (typeof d.words !== 'string' || typeof d.chat !== 'string' || !d.chat.trim()) return { decision: 'decline', why: 'decision unreadable' };
   const phone = needsPhoneCode(card);
   const answer = readAnswer(d.words, { phone, phoneCode: d.phoneCode });
   if (d.decision !== 'approve' || answer.decision !== 'approve') return { decision: 'decline', why: d.decision === 'decline' ? 'Josh declined' : "Josh's words were not a clear yes" };

@@ -105,6 +105,7 @@ test('odd program names are dropped, and a made-up patient name in one never lea
   assert.ok(!text.includes('<script>'));
   assert.ok(text.includes('[unnamed]'));
   assert.ok(!text.includes(FAKE_UMRN), 'patient filter masks it');
+  assert.ok(!text.includes(FAKE_NAME) && !text.includes('Citizen'), 'the made-up name is dropped with the odd program name');
 });
 
 test('every reply passes the store/send patient filter', () => {
@@ -119,6 +120,35 @@ test('CPU over 90% for 5 minutes gives a warning', async () => {
   for (let i = 0; i < 11; i++) { mon.sampleCpu(); t += 30_000; }
   const h = await call(mon, 'pc_health');
   assert.ok(h.warnings.some(w => /CPU/.test(w)));
+});
+
+test('the CPU warning needs the whole five minutes over 90%, with no long gap in the samples', async () => {
+  // Readings start (pc-monitor just started, say) and stay at 95% for 3.5 or 4.5 minutes: not yet five minutes.
+  for (const [label, samples] of [['3.5 minutes', 7], ['4.5 minutes', 9]]) {
+    let t = Date.parse('2026-12-12T02:00:00Z');
+    const { mon } = setup({ sysOverrides: { cpuPercent: () => 95 }, clock: () => t });
+    for (let i = 0; i < samples; i++) { mon.sampleCpu(); t += 30_000; }
+    assert.ok(!(await call(mon, 'pc_health')).warnings.some(w => /CPU/.test(w)), label);
+  }
+  let t = Date.parse('2026-12-12T02:00:00Z');
+  const { mon } = setup({ sysOverrides: { cpuPercent: () => 95 }, clock: () => t });
+  mon.sampleCpu(); t += 30_000; mon.sampleCpu(); t += 5 * 60_000;
+  assert.ok(!(await call(mon, 'pc_health')).warnings.some(w => /CPU/.test(w)), 'two samples five minutes apart are not five minutes of readings');
+});
+
+test('an unknown pending-restart reading is reported as unknown, not as no restart needed', async () => {
+  const { mon } = setup({ sysOverrides: { health: async () => ({ boot: '2026-12-10T00:00:00.000Z', mem_total: 8e9, mem_free: 4e9, commit_total: 0, commit_free: 0, disks: [], pending_restart: null, source: 'node' }) } });
+  const h = await call(mon, 'pc_health');
+  assert.equal(h.pending_restart, null);
+  assert.ok(!h.warnings.some(w => /restart/.test(w)));
+});
+
+test('a connector with no health address shows health_ok as null, not left out', async () => {
+  const { mon } = setup();
+  const rows = (await call(mon, 'pc_connectors_status')).connectors;
+  for (const r of rows) assert.ok('health_ok' in r, r.name);
+  assert.equal(rows.find(r => r.name === 'openssh').health_ok, null);
+  assert.equal(rows.find(r => r.name === 'codex-hub').health_ok, true);
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -141,6 +171,14 @@ test('unexpected arguments are refused at the MCP layer', async () => {
   const r = await handleRpc(mon, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'pc_open_program', arguments: { name: 'notepad', args: '/c calc' } } }, {});
   assert.equal(r.result.isError, true);
   assert.equal(sys.calls.launch.length, 0);
+});
+
+test('a tool name that is only an inherited property (__proto__, constructor) is an unknown tool, not a crash', async () => {
+  const { mon } = setup();
+  for (const name of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+    const r = await handleRpc(mon, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: {} } }, {});
+    assert.equal(r.error?.code, -32602, name);
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -389,7 +427,8 @@ test('ESTOP and the off flag stop the controls; readings keep working', async ()
   await o.mon.tick();
   assert.equal(o.sys.calls.graceful.length, 0);
   assert.equal(readCard(pending.card_id, { env: o.env }).status, 'refused');
-  approveCli(['--on'], { env: o.env });
+  assert.equal(approveCli(['--on'], { env: o.env }).code, 1, 'switching back on needs --by claude|codex');
+  approveCli(['--on', '--by', 'claude'], { env: o.env });
   assert.equal((await call(o.mon, 'pc_open_program', { name: 'notepad' })).ok, true);
   assert.equal(o.sys.calls.launch.length, 1);
 });
@@ -546,6 +585,43 @@ test('phone code: editing a card file cannot switch the code off', async () => {
   assert.equal(sys.calls.graceful.length, 0);
 });
 
+test('a card of an unknown kind is never carried out, and cannot be made', async () => {
+  const { mon, sys, env, now } = setup();
+  assert.throws(() => createCard({ kind: 'shutdown', target: { name: 'notepad' }, caller: 'x' }, { env }), /unknown card kind/);
+  const r = await call(mon, 'pc_close_program', { name: 'notepad' });
+  const f = path.join(paths(env).cards, `${r.card_id}.json`);
+  // Edited to a kind that needs no phone code; Josh's plain yes is then recorded, but the card must still go nowhere.
+  writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), kind: 'shutdown' }));
+  assert.equal(relay(env, r, { at: now(), phoneCode: null }).ok, true);
+  await mon.tick();
+  assert.equal(readCard(r.card_id, { env }).status, 'declined');
+  assert.equal(sys.calls.graceful.length + sys.calls.force.length, 0);
+});
+
+test('a hand-written decision dated outside the card is declined', async () => {
+  for (const extra of [{ at: 0 }, { saidAt: 0 }, { words: undefined }, { chat: '' }]) {
+    const { mon, sys, env, now } = setup({ sysOverrides: { gracefulWorks: false } });
+    const r = await call(mon, 'pc_restart_connector', { connector: 'codex-hub' });
+    const c = readCard(r.card_id, { env });
+    writeFileSync(path.join(paths(env).decisions, `${c.id}.json`), JSON.stringify({ id: c.id, code: c.code, decision: 'approve', by: 'claude', words: 'yes', chat: 'x', saidAt: now(), at: now(), ...extra }));
+    await mon.tick();
+    // at:0 also looks a day old to the sweep, which deletes the file unread; either way nothing is carried out.
+    assert.ok(['declined', 'pending'].includes(readCard(r.card_id, { env }).status), JSON.stringify(extra));
+    assert.equal(sys.calls.restart.length, 0, JSON.stringify(extra));
+  }
+});
+
+test("an agent doing Hermes Cloud's work cannot pass on an answer or switch the controls back on", async () => {
+  const { mon, env, now } = setup();
+  const r = await call(mon, 'pc_close_program', { name: 'notepad' });
+  const cloud = { ...env, PC_TASK_ORIGIN: 'hermes-cloud' };
+  assert.equal(relay(cloud, r, { at: now() }).ok, false);
+  approveCli(['--off'], { env });
+  assert.equal(approveCli(['--on', '--by', 'claude'], { env: cloud }).code, 1);
+  assert.equal(approveCli(['--on', '--by', 'hermes'], { env }).code, 1);
+  assert.equal((await call(mon, 'pc_open_program', { name: 'notepad' })).ok, false, 'still off');
+});
+
 test('phone code: setup refuses to run without a real terminal, so an agent cannot make or read the key', async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'pcmon-setup-'));
   const env = { ...process.env, PC_MONITOR_DIR: dir };
@@ -639,5 +715,5 @@ test('nodeHealth gives memory, uptime and disks without PowerShell', async () =>
   assert.ok(h.mem_total > 0 && h.mem_free >= 0);
   assert.deepEqual(h.disks, [{ id: 'C:', size: 102400, free: 40960 }]);
   assert.ok(!Number.isNaN(Date.parse(h.boot)));
-  assert.equal(h.pending_restart, false);
+  assert.equal(h.pending_restart, null, 'the Node fallback cannot tell, so it says unknown');
 });

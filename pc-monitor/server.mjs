@@ -59,7 +59,7 @@ export async function handleRpc(monitor, msg, ctx = {}) {
     return reply({ tools: list });
   }
   if (method === 'tools/call') {
-    const tool = monitor.tools[params?.name];
+    const tool = typeof params?.name === 'string' && Object.hasOwn(monitor.tools, params.name) ? monitor.tools[params.name] : undefined;
     if (!tool) return fail(-32602, 'unknown tool');
     const args = params?.arguments && typeof params.arguments === 'object' ? params.arguments : {};
     const allowed = new Set(Object.keys(tool.schema.properties || {}));

@@ -50,7 +50,7 @@ export function nodeHealth({ statfs = fs.statfsSync, now = Date.now() } = {}) {
   return {
     boot: new Date(now - os.uptime() * 1000).toISOString(),
     mem_total: os.totalmem(), mem_free: os.freemem(),
-    commit_total: 0, commit_free: 0, disks, pending_restart: false, source: 'node',
+    commit_total: 0, commit_free: 0, disks, pending_restart: null, source: 'node',
   };
 }
 

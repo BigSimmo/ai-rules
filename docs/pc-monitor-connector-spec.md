@@ -1,6 +1,6 @@
 # PC monitor connector: health readings and program control (spec, 12 Dec 2026)
 
-Status: built on this branch (`pc-monitor/`), tests passing (`node --test pc-monitor/test-pc-monitor.mjs`, 42 cases,
+Status: built on this branch (`pc-monitor/`), tests passing (`node --test pc-monitor/test-pc-monitor.mjs`, 49 cases,
 made-up data). Lane 2 (it adds permissions and an approval gate), so Josh merges this PR himself.
 
 Josh's ask (Claude chat, 12 Dec 2026): "Add PC monitor connector monitoring health and all useful
@@ -74,10 +74,19 @@ Josh sets it up, `pc_close_program` is refused. Setup is his own step, once, in 
 refuses to run without a real terminal, so an agent's shell cannot make the key and read it. Restarting a connector
 still needs only his yes on a card.
 
-Never closed, even with approval: Windows system processes, Defender and the firewall, 1Password,
-Tailscale, cloudflared, OpenSSH, guards and hooks, ESTOP, the shell gate, `pc-monitor` itself, and
-other agents' clinical RAG processes and eval runs (global-rules 5b). Connector servers are restarted
-with `pc_restart_connector`, not closed.
+What the card and the phone code do not stop: a program already running as Josh's own Windows user can read the card
+files and unlock the DPAPI key exactly as pc-monitor does, so it could forge an approval. They stop agents that reach
+pc-monitor only over MCP or the gateway, a decision passed on by any agent but Claude or Codex, a decision passed on
+while doing Hermes Cloud's work, and a hand-made decision file without a valid code or dated outside the card's five
+minutes. Agents' own shells stay under their guards (the cloud-origin shell guard and the shell gate). Running
+pc-monitor under a separate Windows account would close the gap; that is not part of this PR.
+
+Never closed, even with approval: every program name in `pc-monitor/protected.json`, which lists the Windows system
+processes, Defender and the firewall, 1Password, Tailscale, cloudflared, OpenSSH, the hosts that run guards and hooks,
+ESTOP, the shell gate, `pc-monitor` itself and other agents' clinical RAG processes and eval runs (global-rules 5b).
+The check is by exact name, so a system process missing from that list is not refused by name; pc-monitor runs as
+Josh without elevation, so Windows itself refuses to close processes that belong to SYSTEM or another account.
+Connector servers are restarted with `pc_restart_connector`, not closed.
 
 ## Privacy
 
@@ -105,15 +114,17 @@ never output.
 ## Off switch
 
 ESTOP and an off flag file both stop the controls (readings keep working). Josh turns them off and on with
-`/pcmonoff` and `/pcmonon` passed on by Claude or Codex (`approve.mjs --off` / `--on`), or runs those himself.
+`/pcmonoff` and `/pcmonon` passed on by Claude or Codex (`approve.mjs --off`, or `--on --by claude|codex`), or runs
+those himself. Anyone may switch the controls off; switching them back on needs `--by claude` or `--by codex` and is
+refused while doing Hermes Cloud's work, as `/shellon` is for the shell gate.
 
 ## Which agents get it
 
 | Agent | Route | Tools |
 |---|---|---|
-| Claude Code, Codex (via its hub at :8746), Antigravity, Gemini CLI, Grok CLI, Hermes Local, Copilot CLI | local MCP | all |
-| Hermes Cloud, OpenClaw (cloud) | the existing Cloudflare MCP gateway, per-agent expiring service token, allow-list of these tools only | all (closing still waits for Josh's answer on a card) |
-| Dot | same gateway | readings and open only, until its guarded PC door (L7.0) is live |
+| Claude Code, Codex (via its hub at :8746), Antigravity, Gemini CLI, Grok CLI, Hermes Local, Copilot CLI | local MCP; installed and configured on the PC on 13 Dec (estate ledger EE-20261213-12 and -14) | all |
+| Hermes Cloud, OpenClaw (cloud) | planned: the existing Cloudflare MCP gateway, per-agent expiring service token, allow-list of these tools only (rollout step 3) | all (closing still waits for Josh's answer on a card) |
+| Dot | planned: same gateway | readings and open only, until its guarded PC door (L7.0) is live |
 
 No new tunnel or port is opened to the internet. Adding the gateway route is a deploy of the gateway
 worker, which needs Josh's yes at that step.

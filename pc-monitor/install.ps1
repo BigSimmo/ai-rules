@@ -23,7 +23,7 @@ if ($Uninstall) {
 }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $App 'pc-monitor') | Out-Null
-foreach ($f in 'hardstops.mjs', 'patient-filter.mjs', 'sensitive-patterns.json') { Copy-Item (Join-Path $Repo $f) (Join-Path $App $f) -Force }
+foreach ($f in 'hardstops.mjs', 'patient-filter.mjs', 'sensitive-patterns.json', 'cloud-intake.mjs') { Copy-Item (Join-Path $Repo $f) (Join-Path $App $f) -Force }
 foreach ($f in 'approvals.mjs', 'phone-code.mjs', 'core.mjs', 'system.mjs', 'server.mjs', 'approve.mjs', 'programs.json', 'protected.json', 'connectors.json') {
   Copy-Item (Join-Path $PSScriptRoot $f) (Join-Path $App "pc-monitor\$f") -Force
 }
@@ -41,7 +41,7 @@ WScript.Quit code
 $action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument "//B //Nologo `"$vbs`"" -WorkingDirectory (Join-Path $App 'pc-monitor')
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 # Priority 4 = normal. The default (7, below normal) starves pc-monitor and its PowerShell readings when the PC is busy.
-$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -Priority 4
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -Priority 4
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description 'pc-monitor MCP server (127.0.0.1:8752). See ai-rules docs/pc-monitor-connector-spec.md.' -Force | Out-Null
 
@@ -52,7 +52,7 @@ if (-not $NoStart) {
   foreach ($i in 1..20) { if ((Get-ScheduledTask -TaskName $TaskName).State -ne 'Running') { break }; Start-Sleep -Milliseconds 500 }
   Start-ScheduledTask -TaskName $TaskName
   $ok = $false
-  foreach ($i in 1..120) { Start-Sleep -Milliseconds 500; try { if ((Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8752/health' -TimeoutSec 2).StatusCode -eq 200) { $ok = $true; break } } catch {} }
+  foreach ($i in 1..120) { Start-Sleep -Milliseconds 500; try { $h = Invoke-RestMethod -Uri 'http://127.0.0.1:8752/health' -TimeoutSec 2; if ($h.ok -eq $true -and $h.name -eq 'pc-monitor') { $ok = $true; break } } catch {} }
   Write-Output ("Task $TaskName registered; server " + ($(if ($ok) { 'answering on 127.0.0.1:8752' } else { 'NOT answering yet' })))
 } else {
   Write-Output "Task $TaskName registered (not started)."
