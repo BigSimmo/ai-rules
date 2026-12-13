@@ -393,6 +393,25 @@ test('low-risk commands run with no card, marked as Hermes Cloud work and logged
   assert.equal(risky.card, true);
 });
 
+test('vital card mode: only deletes get a card; refusals are unchanged', () => {
+  const f = fixture();
+  writeFileSync(join(f.env.PC_SHELL_GATE_DIR, 'config.json'), JSON.stringify({ relayAgents: ['claude'], cards: 'vital' }));
+  const opts = { env: f.env, estopPath: f.estopPath, guard: noGuard };
+  assert.equal(precheck('Stop-Process -Name made-up', opts).card, false);
+  assert.equal(precheck('winget install made-up', opts).card, false);
+  assert.equal(precheck('Remove-Item C:\\made-up\\x.txt', opts).card, true);
+  assert.equal(precheck('Get-Date', opts).card, false);
+  for (const c of ["[System.IO.File]::Delete('C:\\\\made-up\\\\x.txt')", "python -c \"import os; os.remove('x')\"", "node -e \"require('fs').rmSync('x')\""]) {
+    const r = precheck(c, opts);
+    assert.ok(r.card === true || Boolean(r.refused), `runtime delete gets a card or is refused: ${c}`);
+  }
+  assert.ok(precheck('Get-Content .env', opts).refused, 'secret printing is still refused in vital mode');
+  assert.ok(precheck('Get-ChildItem D:\\\\made-up\\\\clinical', opts).refused, 'always-refused path is still refused in vital mode');
+  // A damaged config falls back to the risky default.
+  writeFileSync(join(f.env.PC_SHELL_GATE_DIR, 'config.json'), '{not json');
+  assert.equal(precheck('Stop-Process -Name made-up', opts).card, true);
+});
+
 test('gate state lives under the user profile, not %LOCALAPPDATA% (the desktop app sees a private copy)', () => {
   assert.equal(gateDir({ USERPROFILE: 'C:\\Users\\made-up', LOCALAPPDATA: 'C:\\Users\\made-up\\AppData\\Local' }), join('C:\\Users\\made-up', '.pc-shell-gate'));
 });
