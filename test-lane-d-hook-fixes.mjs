@@ -92,7 +92,7 @@ test('1 block: Codex adapter with a deletion module that will not import exits 2
 });
 test('1 allow and block: working Codex adapter passes a harmless command and still refuses a protected deletion', t => {
   if (!codexFixed()) return t.skip(`${codexHook} predates the lane D fix; set CODEX_BOUNDARY_HOOK to the reviewed copy`);
-  const files = Object.fromEntries(['protect-ward-flow.mjs', 'ward-provider-read-adapter.mjs', 'ward-host-hooks.mjs', 'mail-guard.mjs', 'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs', 'sensitive-patterns.json']
+  const files = Object.fromEntries(['protect-ward-flow.mjs', 'ward-provider-read-adapter.mjs', 'ward-host-hooks.mjs', 'mail-guard.mjs', 'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs', 'sensitive-patterns.json', 'patient-filter.mjs', 'cloud-origin-shell-guard.mjs', 'cloud-intake.mjs']
     .map(f => [f, readFileSync(path.join(here, f), 'utf8')]));
   const file = codexCopy(t, files);
   const ok = runHook(file, [], envelope('ls C:/Temp'));
@@ -209,7 +209,7 @@ const psB64 = cmd => Buffer.from(cmd, 'utf16le').toString('base64');
 const runHookEnv = (file, args, input, extraEnv = {}) =>
   spawnSync(process.execPath, [file, ...args], { input, encoding: 'utf8', env: { ...process.env, ...extraEnv } });
 const codexAllFiles = () => Object.fromEntries(
-  ['protect-ward-flow.mjs', 'ward-provider-read-adapter.mjs', 'ward-host-hooks.mjs', 'mail-guard.mjs', 'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs', 'sensitive-patterns.json']
+  ['protect-ward-flow.mjs', 'ward-provider-read-adapter.mjs', 'ward-host-hooks.mjs', 'mail-guard.mjs', 'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs', 'sensitive-patterns.json', 'patient-filter.mjs', 'cloud-origin-shell-guard.mjs', 'cloud-intake.mjs']
     .map(f => [f, readFileSync(path.join(here, f), 'utf8')]));
 const adapterHook = path.join(here, 'shared-guard-adapter.mjs');
 

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import {
   EXIT, MAX_COMMAND_CHARS, alwaysRefusedReason, createRequest, decisionFromWords, filterOutput, handleControlCommand,
   handleRequest, hiddenReason, precheck, recordDecision, riskWarnings, runPowerShell, sharedGuardReason, takeDecision,
-  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig, activeRun, claimRun, gateDir, unwrapCloudEnvelope,
+  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig, activeRun, claimRun, gateDir, unwrapCloudEnvelope, addStanding, readStanding, removeStanding,
 } from './pc-shell-gate.mjs';
 import { spawnSync } from 'node:child_process';
 
@@ -412,4 +412,31 @@ test("Hermes Cloud's pc helper envelope is opened, so the card and checks see th
     assert.equal(unwrapCloudEnvelope(other), other);
     assert.ok(hiddenReason(other) || alwaysRefusedReason(other) || other.includes('*'), other);
   }
+});
+
+test('standing approvals: Josh\'s "yes, always" lets that exact text run with no card; any change needs a card', async () => {
+  const f = fixture();
+  const probe = "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -UseBasicParsing -TimeoutSec 4 'https://made-up.example/health'";
+  assert.equal(precheck(probe, { env: f.env, estopPath: f.estopPath, guard: noGuard }).card, true);
+  assert.equal(addStanding({ command: probe, by: 'claude', words: 'yes' }, { env: f.env }).ok, false, 'plain yes is a one-off');
+  assert.equal(addStanding({ command: probe, by: 'hermes', words: 'yes, always allow it' }, { env: f.env }).ok, false, 'only Claude or Codex');
+  assert.equal(addStanding({ command: probe, by: 'claude', words: 'yes, always allow it' }, { env: { ...f.env, PC_TASK_ORIGIN: 'hermes-cloud' } }).ok, false, 'never from Cloud work');
+  assert.equal(addStanding({ command: probe, by: 'claude', words: 'yes, always allow it' }, { env: f.env }).ok, true);
+  assert.equal(precheck(probe, { env: f.env, estopPath: f.estopPath, guard: noGuard }).card, false);
+  assert.equal(precheck(probe + ' ', { env: f.env, estopPath: f.estopPath, guard: noGuard }).card, true, 'one extra space needs a card');
+  assert.ok(precheck(probe, { env: f.env, estopPath: f.estopPath, guard: () => 'blocked by guard' }).refused, 'refusal checks still run first');
+  let asked = false;
+  const r = await handleRequest(probe, { env: f.env, estopPath: f.estopPath, guard: noGuard, notify: async () => { asked = true; }, run: fakeRun('ok') });
+  assert.equal(r.exit, 0);
+  assert.equal(asked, false);
+  assert.match(readFileSync(join(f.env.PC_SHELL_GATE_DIR, 'requests.jsonl'), 'utf8'), /"outcome":"standing"/);
+  assert.equal(removeStanding(readStanding(f.env)[0].hash, { env: f.env }), 1);
+  assert.equal(precheck(probe, { env: f.env, estopPath: f.estopPath, guard: noGuard }).card, true);
+});
+
+test("Hermes Cloud's envelope with -ExecutionPolicy Bypass is opened too", () => {
+  const b64 = Buffer.from('Get-Date', 'utf16le').toString('base64');
+  assert.equal(unwrapCloudEnvelope(`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${b64}`), 'Get-Date');
+  const other = `powershell -NoProfile -NonInteractive -ExecutionPolicy Unrestricted -EncodedCommand ${b64}`;
+  assert.equal(unwrapCloudEnvelope(other), other);
 });

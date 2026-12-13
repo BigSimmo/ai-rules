@@ -55,6 +55,7 @@ function paths(env = process.env) {
     used: path.join(base, 'used'),
     log: path.join(base, 'requests.jsonl'),
     running: path.join(base, 'running.json'),
+    standing: path.join(base, 'standing.json'),
   };
 }
 
@@ -188,8 +189,55 @@ export function precheck(command, { env = process.env, estopPath = defaultEstopP
   const guarded = guard(text, { env });
   if (guarded) return { refused: guarded, card: false };
   const risks = riskWarnings(text);
+  // A command Josh has said to always allow runs with no card, but only while its text is exactly the same.
+  if (standingApproval(text, env)) return { refused: null, card: false, risks, standing: true };
   // Josh, 12 Dec 2026: "Ask only for risky ones". Plain reads, git reads and worktree edits run without a card.
   return { refused: null, card: !(risks.length === 0 && isLowRisk(text)), risks };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Standing approvals: "always allow this exact command" (for Hermes Cloud's recurring probes). Matched on the
+// SHA-256 of the full text, so any change at all needs a new card. Only Claude or Codex, passing on Josh's own words
+// and not doing Hermes Cloud's work, may add one. Every refusal check above still runs first.
+// ---------------------------------------------------------------------------------------------------------------
+const fullHash = text => createHash('sha256').update(String(text), 'utf8').digest('hex');
+
+export function readStanding(env = process.env) {
+  try {
+    const list = JSON.parse(readFileSync(paths(env).standing, 'utf8'));
+    return Array.isArray(list) ? list.filter(e => e && /^[0-9a-f]{64}$/.test(e.sha256)) : [];
+  } catch { return []; }
+}
+
+export function standingApproval(text, env = process.env) {
+  const h = fullHash(text);
+  return readStanding(env).find(e => e.sha256 === h) ?? null;
+}
+
+export function addStanding({ command, by, words, chat }, { env = process.env, now = Date.now() } = {}) {
+  if (cloudOriginFromEnv(env).cloud) return { ok: false, why: "an agent doing Hermes Cloud's work cannot pass on Josh's answer" };
+  const cfg = readConfig(env);
+  if (!cfg || !isRelayAgent(cfg, by)) return { ok: false, why: 'only Claude or Codex may pass on Josh’s answer' };
+  if (!/\balways\b/i.test(String(words ?? '')) || decisionFromWords(words) !== 'approve') {
+    return { ok: false, why: 'Josh’s words must say yes and always (for example "yes, always allow it")' };
+  }
+  const text = String(command ?? '');
+  if (!text.trim()) return { ok: false, why: 'no command' };
+  const p = paths(env);
+  ensureDirs(p);
+  const list = readStanding(env).filter(e => e.sha256 !== fullHash(text));
+  list.push({ sha256: fullHash(text), hash: shortHash(text), text, by: relayAgentId(by), chat: chat ?? null, words: String(words), at: new Date(now).toISOString() });
+  writeFileSync(p.standing, JSON.stringify(list, null, 2));
+  logLine({ command: text, hash: shortHash(text), outcome: 'standing-added', reason: `${relayAgentId(by)}: ${String(words).slice(0, 120)}` }, { env });
+  return { ok: true, hash: shortHash(text) };
+}
+
+export function removeStanding(hash, { env = process.env } = {}) {
+  const p = paths(env);
+  const list = readStanding(env);
+  const keep = list.filter(e => e.hash !== hash && e.sha256 !== hash);
+  writeFileSync(p.standing, JSON.stringify(keep, null, 2));
+  return list.length - keep.length;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -551,7 +599,7 @@ export async function handleRequest(command, {
     const auto = { id: `auto-${shortHash(`${command}${started}`).slice(0, 8)}` };
     const res = await run(command, { cwd, env: approvedRunEnv(env, auto) });
     const out = filterOutput(res.output);
-    logLine({ id: auto.id, command, hash, cwd, via, outcome: 'low-risk', reason: res.timedOut ? 'stopped at the 10-minute limit' : null, exit: res.code, ms: res.ms }, { env });
+    logLine({ id: auto.id, command, hash, cwd, via, outcome: pre.standing ? 'standing' : 'low-risk', reason: res.timedOut ? 'stopped at the 10-minute limit' : null, exit: res.code, ms: res.ms }, { env });
     return { exit: res.code, stdout: out.text, stderr: res.timedOut ? 'Stopped at the 10-minute limit.\n' : '' };
   }
   const busy = activeRun(env);
@@ -597,7 +645,8 @@ export async function handleRequest(command, {
  * so the card shows, and every check runs on, the plain text. Anything else is passed through unchanged, so any other
  * encoded form (or one nested inside the decoded text) is still refused as hidden.
  */
-const ENVELOPE_RE = /^\s*(?:powershell(?:\.exe)?)\s+-NoProfile\s+-NonInteractive\s+-EncodedCommand\s+['"]?([A-Za-z0-9+/]+={0,2})['"]?\s*$/i;
+// Hermes Cloud's helper also adds -ExecutionPolicy Bypass (seen live, 12 Dec 2026).
+const ENVELOPE_RE = /^\s*(?:powershell(?:\.exe)?)\s+-NoProfile\s+-NonInteractive(?:\s+-ExecutionPolicy\s+Bypass)?\s+-EncodedCommand\s+['"]?([A-Za-z0-9+/]+={0,2})['"]?\s*$/i;
 export function unwrapCloudEnvelope(sshCommand) {
   const raw = String(sshCommand ?? '');
   const m = ENVELOPE_RE.exec(raw);
@@ -658,6 +707,19 @@ async function main() {
     }).filter(Boolean) : [];
     process.stdout.write(JSON.stringify(cards, null, 2) + '\n');
     return 0;
+  }
+  if (args[0] === '--always' || args[0] === '--forget' || args[0] === '--standing') {
+    const opt = name => { const i = args.indexOf(`--${name}`); return i > 0 ? args[i + 1] : undefined; };
+    if (args[0] === '--standing') {
+      for (const e of readStanding()) process.stdout.write(`${e.hash}  ${e.at}  ${e.by}  ${e.text.replace(/\s+/g, ' ').slice(0, 160)}\n`);
+      return 0;
+    }
+    if (args[0] === '--forget') { process.stdout.write(`removed ${removeStanding(args[1])}\n`); return 0; }
+    const b64 = opt('command-b64');
+    const command = b64 ? Buffer.from(b64, 'base64').toString('utf8') : undefined;
+    const r = addStanding({ command, by: opt('by'), words: opt('words'), chat: opt('chat') });
+    process.stdout.write(JSON.stringify(r) + '\n');
+    return r.ok ? 0 : 1;
   }
   if (args[0] === '--decide') {
     const opt = name => { const i = args.indexOf(`--${name}`); return i > 0 ? args[i + 1] : undefined; };

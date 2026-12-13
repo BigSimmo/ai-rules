@@ -167,6 +167,11 @@ async function main() {
     const { browserGuardDecision } = await import("./browser-secret-guard.mjs");
     const browserHit = browserGuardDecision(payload ?? raw, { canAsk: hostName === "claude" && !bypass, allowNonPersonalVaultMcp: hostName === "codex" });
     if (check(verdictOf(browserHit))) return;
+    // Josh, 12 Dec 2026: work Hermes Cloud hands to a PC agent follows the PC shell gate's rules
+    // (cloud-origin-shell-guard.mjs; docs/hermes-cloud-pc-shell-approval-spec.md, "Other routes in").
+    const { guardDecision: cloudWorkDecision } = await import("./cloud-origin-shell-guard.mjs");
+    const cloudWork = cloudWorkDecision(payload ?? {}, { host: hostName });
+    if (check(cloudWork.decision === "deny" ? { deny: `BLOCKED: ${cloudWork.reason}` } : null)) return;
     const toolName = String(payload?.tool_name ?? "");
     const cmdInput = payload?.tool_input ?? payload?.toolInput;
     let shellCmd = "";
