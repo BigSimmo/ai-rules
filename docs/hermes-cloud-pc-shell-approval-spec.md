@@ -9,9 +9,17 @@ asks me always before use".
 
 ## Where things stand today
 
-Hermes Cloud already reaches this PC over OpenSSH on the tailnet with full PowerShell, file copy and
-port forwarding (see the Cloud Hermes paragraph in `global-rules.md`). Nothing asks Josh first.
-So this work puts an approval gate on that existing route. It must not add a second way in.
+**Live since 12 Dec 2026.** The Hermes Cloud key is forced through `pc-shell-gate.cmd` (Tailscale `from=` kept).
+Low-risk reads run at once; risky commands get a card; SFTP, scp and port forwarding are refused (confirmed live:
+every Cloud SFTP attempt since then was refused). Before this, the key had full PowerShell, file copy and port
+forwarding with nothing asking Josh first. The gate sits on that existing route; it adds no second way in.
+
+**Standing approvals (PR 341).** Josh can answer a card with "yes, always". The relaying agent runs
+`pc-shell-gate.mjs --always <id> --code <code> --by <claude|codex> --chat <chat> --words "<Josh's words>"`: the
+command text is taken from that live card (never from the caller), the same answer approves the card, and from then
+on that exact text (SHA-256, byte for byte) runs with no card. It never skips ESTOP, the off switch or any refusal
+check, and it waits while a carded command runs. `--standing` lists them; `--forget <hash>` removes one. Only Claude
+or Codex can record one, never from Cloud-origin work.
 
 The opposite direction (PC agents handing work to Hermes Cloud with `dispatch-cloud.ps1` over SSH to
 the cloud's `:8642`) is not changed by this spec.
@@ -130,8 +138,10 @@ from Cloud work fails closed.
 work, with `PC_TASK_VIA`), Hermes' own `extra.session_origin`, or the task's recorded creator. Any value other than
 Josh counts as Hermes Cloud's, and an empty marker does not hide another one.
 
-**Not live yet; needs Josh's exact words in the PC chat (live change to agent routing):** add the shell guard to each
-PC agent's pre-tool hooks; make the Paperclip adapters, the Crosswalk pick-up, the cloud-to-PC hand-off receiver and
+**Live (PR 341):** the shell guard runs in every PC agent's pre-tool hook (`run-ward-shell-hook.mjs` for Claude and
+Codex, `shared-guard-adapter.mjs` for the rest), before any other early exit.
+
+**Not live yet:** make the Paperclip adapters, the Crosswalk pick-up, the cloud-to-PC hand-off receiver and
 the Hermes Cloud to Hermes Local route add `originEnv()` (`PC_TASK_ORIGIN`, `PC_TASK_VIA`) when they start an agent;
 set OpenClaw's Windows node, and the hand-off receiver's OpenClaw targets, to refuse Cloud-origin exec. Until then this
 branch changes nothing on the PC.
