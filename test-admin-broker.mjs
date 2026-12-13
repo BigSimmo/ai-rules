@@ -99,7 +99,7 @@ t('scheduled task starts run-broker.cmd through cmd /d, never node directly (#31
   assert.doesNotMatch(ps1, /-Execute \$node\b/);
   assert.match(ps1, /Copy-Item -LiteralPath \$nodeSrc -Destination \(Join-Path \$install 'node\.exe'\)/);
   assert.doesNotMatch(ps1, /\$env:(?:ProgramData|LOCALAPPDATA|USERNAME|USERDOMAIN)\b/i); // folders and account from Windows APIs
-  assert.match(ps1, /Write-KeyFile \$brokerKeyFile \$keyValue \$false/); // broker key: Administrators and SYSTEM only
+  assert.match(ps1, /Write-KeyFile \$brokerKeyFile \$keyValue\b/); // broker key: Administrators and SYSTEM only
   const cmd = readFileSync(path.join(here, 'scripts', 'admin-broker', 'run-broker.cmd'), 'utf8');
   const launch = cmd.indexOf('"%~dp0node.exe" "%~dp0scripts\\admin-broker\\admin.mjs" run-approved');
   assert.ok(launch > 0, 'launches the copied node.exe by absolute path');
@@ -339,6 +339,29 @@ t('log records each decision without command text', () => {
   assert.match(log, /"event":"run"/);
   assert.match(log, /"event":"refuse"/);
   assert.doesNotMatch(log, /Restart-Service/);
+});
+// Josh, 14 Dec 2026 (#313 post-merge review, "Yes to all recommendations"). The real NTFS behaviour is checked on
+// Windows CI by scripts/admin-broker/test-admin-broker-acl.ps1; these pin the installer text.
+t('installer leaves no admin key copy that Josh\'s account (and so an agent) can read', () => {
+  const ps1 = readFileSync(path.join(here, 'scripts', 'admin-broker', 'install-admin-broker.ps1'), 'utf8');
+  const code = ps1.replace(/^\s*#.*$/gm, '');
+  assert.equal((code.match(/Write-KeyFile \$/g) || []).length, 1, 'one key file, the broker\'s own');
+  assert.doesNotMatch(code, /FileSystemAccessRule\(\$user, 'Read'/); // no user read grant on a key
+  assert.match(code, /Remove-Item -LiteralPath \$legacyUserKeyFile -Force/); // the retired /admin plugin's copy goes
+  assert.match(code, /\.key-stage-/); // key written inside an admin-only staging folder, then moved into place
+});
+t('requests\\ is create-only for Josh\'s account; approvals\\ and denials\\ unchanged', () => {
+  const acl = readFileSync(path.join(here, 'scripts', 'admin-broker', 'admin-broker-acl.ps1'), 'utf8').replace(/^\s*#.*$/gm, '');
+  const block = name => (acl.match(new RegExp(`'${name}' \\{([\\s\\S]*?)\\n    \\}`)) || [])[1] ?? '';
+  assert.ok(block('requests').includes("'CreateFiles, ReadAndExecute' 'None' 'None'"));
+  assert.ok(block('requests').includes("'AppendData, WriteAttributes, WriteExtendedAttributes, ReadAndExecute' 'ObjectInherit' 'InheritOnly'"));
+  assert.doesNotMatch(block('requests'), /Modify|FullControl|\bWrite\b|WriteData|Delete|ChangePermissions|TakeOwnership/);
+  assert.match(block('approvals'), /'Modify' 'ContainerInherit,ObjectInherit' 'InheritOnly'/);
+  assert.ok(block('denials').includes("'CreateFiles, ReadAndExecute' 'None' 'None'"));
+  assert.doesNotMatch(block('denials'), /Modify|Delete|AppendData/);
+  const ps1 = readFileSync(path.join(here, 'scripts', 'admin-broker', 'install-admin-broker.ps1'), 'utf8');
+  assert.match(ps1, /Add-RequesterRules -Acl \$acl -Identity \$user -Name \$d/);
+  assert.doesNotMatch(ps1.replace(/^\s*#.*$/gm, ''), /\$user, 'Modify'/); // the Modify grant lives only in the approvals block
 });
 t('bad ids are rejected', () => {
   assert.equal(m.readRequest('../../x', env), null);

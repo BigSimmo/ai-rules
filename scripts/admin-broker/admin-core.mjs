@@ -40,8 +40,9 @@ export function brokerDir(env = process.env) {
   // Repo copy (agents filing requests, the /admin plugin): unprivileged, so a moved folder only hides its own files.
   return path.join(env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData', 'AgentAdminBroker', 'state');
 }
-// The broker's own copy of the key: next to the installed code, readable only by Administrators and SYSTEM. The /admin
-// plugin signs with Josh's copy in %LOCALAPPDATA%\hermes\secrets (same key); the hardstops refuse both to agents.
+// The broker's own copy of the key: next to the installed code, readable only by Administrators and SYSTEM. It is the
+// only copy: the installer deletes the user-readable one the retired /admin plugin used (14 Dec 2026, #313 post-merge
+// review), and the hardstops refuse the name to agents.
 export function adminKeyFile(env = process.env) {
   return (testMode(env) && env.HERMES_ADMIN_KEY_FILE) || path.join(INSTALL_ROOT, 'admin-approval.key');
 }

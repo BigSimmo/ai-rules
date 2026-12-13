@@ -153,6 +153,8 @@ jobs:
           node test-autonomy-loosening.mjs
           python -B test-autonomy-loosening.py
           node test-admin-broker.mjs
+      - name: Admin helper create-only requests folder (real NTFS rights, 14 Dec 2026)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/admin-broker/test-admin-broker-acl.ps1
       - name: Spend hold, subagent cap and sibling-module fixtures
         run: node --test test-spend-hold.mjs
       - name: agentvault hook fixtures (Windows paths)

@@ -39,8 +39,10 @@ unchanged.
    removes it). A chat approval rests on the agent relaying Josh's yes honestly, like every other chat approval.
    The Telegram `/admin yes` plugin was retired on 13 Dec 2026 (Josh: one approval route, his Claude chat). The
    broker still checks any signed approval against its own copy of `admin-approval.key` (Administrators and SYSTEM
-   only; the hardstops refuse the key to agents in any folder, by split name or wildcard), but nothing ships that
-   makes one. The elevated task `AgentAdminBroker` starts
+   only, and the only copy: since 14 Dec 2026 the installer deletes the user-readable one the plugin used, because an
+   agent runs as Josh's account and a `node -e` or `python -c` can build the file name in ways no pattern catches; the
+   hardstops still refuse the key to agents in any folder, by split name, wildcard, reversed text or path-join
+   pieces), but nothing ships that makes one. The elevated task `AgentAdminBroker` starts
    through `cmd.exe /d` and `run-broker.cmd`, which clears `NODE_OPTIONS` and the other loader variables an agent could
    set in Josh's user environment, and finds its folders from where it is installed, never from environment
    variables. It runs the command once, one command per minute, **only while Josh is logged on**
@@ -51,7 +53,8 @@ unchanged.
    (those are Lane 2 and need Josh's exact words through the normal route). The real safeguard is that Josh reads
    the exact command before saying yes. Approvals expire after 15 minutes. Code and state live in admin-owned
    `C:\ProgramData\AgentAdminBroker`; agents may add requests, approvals and refusals there, never delete a refusal
-   or a single-use marker. Install once, elevated: `scripts/admin-broker/install-admin-broker.ps1` (writes a fresh
+   or a single-use marker, and never change, rename or delete a request once filed (14 Dec 2026), so the command
+   Josh was shown is the one that runs. Install once, elevated: `scripts/admin-broker/install-admin-broker.ps1` (writes a fresh
    key each run, and writes the chat-approvals marker).
 
    **Auto mode (Josh, 13 Dec 2026: "give yourself and all agents access to have maximal and full control").** Installed

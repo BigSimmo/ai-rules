@@ -11,13 +11,17 @@
 #  1. Copies the helper code (admin-core.mjs, admin.mjs, run-broker.cmd, hardstops.mjs) and node.exe itself to
 #     C:\ProgramData\AgentAdminBroker, writable only by Administrators and SYSTEM. The elevated task runs that copy, so an
 #     agent editing the ai-rules repo or a user-writable node install cannot change what runs elevated.
-#  2. Writes a fresh random key (never printed) on every run, twice: %LOCALAPPDATA%\hermes\secrets\admin-approval.key for
-#     the Hermes /admin plugin (Josh's account and SYSTEM may read it; the hardstops refuse agent tool calls that name
-#     it or reach it by wildcard), and the broker's own copy in C:\ProgramData\AgentAdminBroker, which only
-#     Administrators and SYSTEM may read, so an unelevated process cannot plant or swap the key the broker checks.
+#  2. Writes a fresh random key (never printed) on every run, only as the broker's own copy in
+#     C:\ProgramData\AgentAdminBroker, which only Administrators and SYSTEM may read, so an unelevated process cannot
+#     read, plant or swap the key the broker checks. The copy Josh's account could read
+#     (%LOCALAPPDATA%\hermes\secrets\admin-approval.key, for the retired Telegram /admin plugin) is deleted: any agent
+#     runs as Josh's account, and a script that builds the name some other way (node -e, python -c) gets past a
+#     command-line pattern (#313 post-merge review, Josh 14 Dec 2026).
 #  3. Creates the state folders under C:\ProgramData\AgentAdminBroker\state, owned by Administrators. Josh's account may
-#     only add files to requests\ and approvals\ (and add, never delete, files in denials\); used\ and results\ are
-#     admin-only, so an agent cannot reset the single-use markers, undo a refusal or fake a result.
+#     only add files to requests\ (never rewrite or delete one, so a request cannot be swapped after Josh has seen it),
+#     add and update files in approvals\, and add, never delete, files in denials\; used\ and results\ are admin-only,
+#     so an agent cannot reset the single-use markers, undo a refusal or fake a result. The rights are in
+#     admin-broker-acl.ps1 (tested by test-admin-broker-acl.ps1).
 #  4. Registers the scheduled task "AgentAdminBroker" (highest privileges, runs only while Josh is logged on, every
 #     minute) that runs `cmd.exe /d /c run-broker.cmd`. That wrapper clears NODE_OPTIONS and the other node/OpenSSL
 #     loader variables an agent could set in Josh's user environment, then starts the copied node.exe by absolute path
@@ -37,7 +41,7 @@ $install = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Ag
 $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $hermes = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'hermes'
 $broker = Join-Path $install 'state'
-$keyFile = Join-Path $hermes 'secrets\admin-approval.key'
+$legacyUserKeyFile = Join-Path $hermes 'secrets\admin-approval.key'   # retired /admin plugin's copy; deleted below
 $brokerKeyFile = Join-Path $install 'admin-approval.key'
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 
@@ -86,44 +90,48 @@ else { Set-Content -LiteralPath $chatMarker -Value 'Josh, 12 Dec 2026: approvals
 if ($AutoApprove) { Set-Content -LiteralPath $autoMarker -Value 'Josh, 13 Dec 2026: maximal and full control; vital set and hold list still apply' -Encoding ascii; Write-Host 'Auto mode ON: checked admin requests run without a chat yes; held ones (security off, accounts, disks, remote access, restart) still ask you.' }
 else { Write-Host 'Auto mode OFF: every admin request waits for your yes.' }
 
-# 2. Key files (never printed).
-New-Item -ItemType Directory -Force -Path (Split-Path $keyFile) | Out-Null
-# Always write a fresh key and reset its ACL, so a key file someone else created or could read is never trusted.
-# (A waiting approval signed with the old key simply stops verifying; Josh can /admin yes it again.)
-function Write-KeyFile([string]$path, [string]$value, [bool]$userRead) {
-  [IO.File]::WriteAllText($path, $value)
-  $kacl = New-Object Security.AccessControl.FileSecurity
-  $kacl.SetAccessRuleProtection($true, $false)
-  if ($userRead) { $kacl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($user, 'Read', 'Allow'))) }
-  $kacl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule('NT AUTHORITY\SYSTEM', 'FullControl', 'Allow')))
-  $kacl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule('BUILTIN\Administrators', 'FullControl', 'Allow')))
-  Set-Acl -LiteralPath $path -AclObject $kacl
+# 2. Key file (never printed). Always write a fresh key and reset its ACL, so a key file someone else created or could read
+#    is never trusted. The key is written into a new file inside an admin-only staging folder and then moved into place,
+#    so it is never readable under the install folder's inherited (Josh-readable) permissions, not even for a moment, and
+#    a handle someone opened on the old file never sees the new key.
+function Write-KeyFile([string]$path, [string]$value) {
+  $adminOnly = { param($sec, $inherit)
+    $sec.SetAccessRuleProtection($true, $false)
+    foreach ($who in 'NT AUTHORITY\SYSTEM', 'BUILTIN\Administrators') {
+      $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who, 'FullControl', $inherit, 'None', 'Allow')))
+    }
+    $sec }
+  $stage = Join-Path (Split-Path $path) ('.key-stage-' + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $stage | Out-Null
+  Set-Acl -LiteralPath $stage -AclObject (& $adminOnly (New-Object Security.AccessControl.DirectorySecurity) 'ContainerInherit,ObjectInherit')
+  $staged = Join-Path $stage 'key'
+  [IO.File]::WriteAllText($staged, $value)   # inherits the staging folder's admin-only permissions
+  if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+  Move-Item -LiteralPath $staged -Destination $path
+  Set-Acl -LiteralPath $path -AclObject (& $adminOnly (New-Object Security.AccessControl.FileSecurity) 'None')
+  Remove-Item -LiteralPath $stage -Force
 }
 $bytes = New-Object byte[] 32
 [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
 $keyValue = ($bytes | ForEach-Object { $_.ToString('x2') }) -join ''
-Write-KeyFile $keyFile $keyValue $true          # Hermes /admin plugin (Josh's account)
-Write-KeyFile $brokerKeyFile $keyValue $false   # elevated broker only (Administrators, SYSTEM)
+Write-KeyFile $brokerKeyFile $keyValue   # elevated broker only (Administrators, SYSTEM)
 $keyValue = $null
-Write-Host 'Wrote a fresh approval key (not shown) for the /admin plugin and the broker, and reset their permissions.'
+# No copy for Josh's account any more (the /admin plugin that used it was retired 13 Dec 2026); remove an old one.
+if (Test-Path -LiteralPath $legacyUserKeyFile) { Remove-Item -LiteralPath $legacyUserKeyFile -Force; Write-Host 'Removed the old user-readable admin key copy.' }
+Write-Host 'Wrote a fresh approval key (not shown) for the broker only (Administrators and SYSTEM), and reset its permissions.'
 
 # 3. State folders. The whole tree is admin-owned and admin-written (set by Set-AdminOnlyWrite on $install above and
 #    re-applied here); Josh's account then gets narrow extra rights on three children only.
 foreach ($d in 'requests', 'approvals', 'denials', 'used', 'results') { New-Item -ItemType Directory -Force -Path (Join-Path $broker $d) | Out-Null }
 Set-AdminOnlyWrite $broker $true
+. (Join-Path $PSScriptRoot 'admin-broker-acl.ps1')
 foreach ($d in 'requests', 'approvals', 'denials', 'used', 'results') {
   $p = Join-Path $broker $d
   Set-AdminOnlyWrite $p $true
   $acl = Get-Acl -LiteralPath $p
   # OWNER RIGHTS limits the files Josh's account creates to the rights below, so it cannot later grant itself delete.
   $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier('S-1-3-4')), 'ReadAndExecute', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-  if ($d -in 'requests', 'approvals') {
-    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($user, 'Modify', 'ContainerInherit,ObjectInherit', 'InheritOnly', 'Allow')))
-    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($user, 'CreateFiles, AppendData, ReadAndExecute', 'None', 'None', 'Allow')))
-  } elseif ($d -eq 'denials') {
-    # Add-only: create a refusal marker, never delete or rewrite one.
-    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($user, 'CreateFiles, ReadAndExecute', 'None', 'None', 'Allow')))
-  }
+  Add-RequesterRules -Acl $acl -Identity $user -Name $d   # requests\ create-only, approvals\ add/update, denials\ add-only
   Set-Acl -LiteralPath $p -AclObject $acl
 }
 
