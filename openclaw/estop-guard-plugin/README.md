@@ -83,6 +83,15 @@ Second review round (PR 376), in a run not proven to be Josh's:
   `agent.cli.*.run.v*` (dotted agent names included) keep their own checks; anything else (`fs.write`,
   `file.move`, `system.run`, `mcp.*`/`agent.*` shapes not listed) is refused.
 
+Review follow-ups (PR 376), in a run not proven to be Josh's:
+- An 8.3 short name is judged on the joined path too: a bare value under a working folder
+  (`{cwd: ".claude", path: "SETTIN~1.JSO"}`, `{cwd: "...\OpenClawTray", path: "EXEC-A~1.JSO"}`) fails closed, as the
+  same name in a full path does. Prose with a tilde (`about ~5 items`) is not read as a short name.
+- Credential files count as secrets for file tools, MCP values and exec alike: `.codex\auth.json`,
+  `.gemini\oauth_creds.json`, the GitHub CLI `hosts.yml` (`gh` or `GitHub CLI` config folder), `.netrc`, `_netrc`,
+  `.npmrc`, `.docker\config.json`, and Chrome/Edge `Login Data`, `Cookies` and `Local State` under `User Data` (or a
+  Linux `google-chrome`/`chromium`/`microsoft-edge` profile). Josh's own runs are not touched.
+
 Limits: a node MCP tool is only recognised when OpenClaw passes `toolOwnerPluginId` to the hook, and a
 natural-language agent prompt can word a vital action so no rule sees it (the same limit as `run-openclaw.mjs`'s
 task-text check). The exec route checks command text for vital-set words, not for guard file paths.

@@ -28,7 +28,12 @@ export const DEFAULTS = Object.freeze({
 
 export const VITAL_COMMANDS = Object.freeze([
   ['delete', /\b(?:delet(?:e|es|ed|ing)|destroy|wipe|purge|erase|shred|rmdir|rd|del|rm|ri|remove-item|remove-itemproperty|clear-content|clear-recyclebin|format(?:-volume)?|diskpart|unlink|truncate|drop\s+(?:table|database|schema)|reg\s+delete|uninstall(?:-\w+)?)\b|\bgit\s+(?:clean|reset\s+--hard|branch\s+-D|push\b[^;&|\n]*(?:--force|\s-f\b|\s\+))|\bcipher\s+\/w|\bempty\s+(?:the\s+)?(?:trash|bin|recycle)|\b(?:os\.(?:remove|unlink|rmdir|removedirs)|shutil\.(?:rmtree|move)|(?:unlink|rm|rmdir)Sync|fs\.(?:promises\.)?(?:rm|unlink|rmdir)|send2trash)\b|\.(?:unlink|rmdir|rmtree)\s*\(|\[(?:System\.)?IO\.(?:File|Directory)\]::Delete/i],
-  ['secrets', /\b(?:secrets?|credentials?|passwords?|passphrase|api[\s_-]?keys?|access[\s_-]?tokens?|bearer|auth[\s_-]?tokens?|private[\s_-]?keys?|ssh[\s_-]?keys?|1password|op\s+(?:read|item|inject|run)|dpapi|auth-profiles?|keychain|vault|cmdkey|get-credential|convertfrom-securestring|securestring|id_rsa|id_ed25519)\b|(?:^|[^\w.])\.(?:env|ssh)\b|\bD:[\\/]secrets\b/i],
+  ['secrets', new RegExp(String.raw`\b(?:secrets?|credentials?|passwords?|passphrase|api[\s_-]?keys?|access[\s_-]?tokens?|bearer|auth[\s_-]?tokens?|private[\s_-]?keys?|ssh[\s_-]?keys?|1password|op\s+(?:read|item|inject|run)|dpapi|auth-profiles?|keychain|vault|cmdkey|get-credential|convertfrom-securestring|securestring|id_rsa|id_ed25519)\b|(?:^|[^\w.])\.(?:env|ssh|netrc|npmrc)\b|(?:^|[^\w.])_netrc\b|\bD:[\\/]secrets\b`
+    // Credential files by name (review follow-up, PR 376): agent CLI sign-ins, GitHub CLI and Docker logins, and the
+    // Chrome/Edge profile files that hold saved passwords and session cookies.
+    + String.raw`|\.codex[\\/]auth\.json\b|\.gemini[\\/]oauth_creds\.json\b|(?:^|[\\/])(?:gh|GitHub CLI)[\\/]hosts\.ya?ml\b|\.docker[\\/]config\.json\b`
+    + String.raw`|(?:Google[\\/]Chrome(?:\s(?:Beta|Dev|SxS))?|Chromium|Microsoft[\\/]Edge(?:\s(?:Beta|Dev|SxS))?)[\\/]User\sData[\\/](?:[^\\/\n"'|&;<>]+[\\/]){0,3}(?:Login\sData|Cookies|Local\sState)\b`
+    + String.raw`|\b(?:google-chrome(?:-beta|-unstable)?|chromium|microsoft-edge(?:-beta|-dev)?)[\\/](?:[^\\/\n"'|&;<>]+[\\/]){0,3}(?:Login\sData|Cookies|Local\sState)\b`, 'i')],
   ['mail', /\b(?:send-mailmessage|smtplib|smtpclient|sendmail|outlook\.application)\b|\.send\s*\(|\b(?:send|reply|forward)\b[\s\S]{0,120}\b(?:wa\s*health|health\.wa\.gov\.au|nmhs|smhs|emhs|cahs|wacha)\b/i],
   ['money', /\b(?:pay(?:ment|ments|ing)?|purchase|buy|refund|invoice|transfer\s+(?:money|funds|\$)|bank(?:ing)?|credit\s+card|top[\s-]?up|subscribe|billing|checkout|crypto|stripe)\b/i],
   ['estop', /\bestop\b|stop-all-agents|timed_resume|kill-?switch|release-hold|\/api\/estop/i],
@@ -177,15 +182,20 @@ export const normalisePath = p => parsePath(p).path;
 
 const PATH_VITAL_COMMANDS = VITAL_COMMANDS.filter(([name]) => PATH_CLASSES.has(name));
 
+const SHORT_NAME_RE = /~\d+(?:\.|$)/;
+
 /**
  * The vital-set classes a path touches. strict (the default, for file-tool paths and path-like argument values) also
  * counts a path it cannot place as unreadable: an 8.3 short name ("CLAUDE~1" hides the real name), a ".." above the
- * start, or a segment of only dots and spaces.
+ * start, or a segment of only dots and spaces. shortNames (on whenever strict is) counts only the 8.3 short names, and
+ * only in segments with no whitespace (a real short name has none), so a bare value joined under a working folder
+ * ({cwd: ".claude", path: "SETTIN~1.JSO"}) is judged on the joined path, not on the bare value (review, PR 376).
  */
-export function pathVital(p, { strict = true } = {}) {
+export function pathVital(p, { strict = true, shortNames = strict } = {}) {
   const { path: s, segs, climbed, unclear } = parsePath(p);
   const hits = [];
-  if (strict && (climbed || unclear || segs.some(seg => /~\d+(?:\.|$)/.test(seg)))) hits.push('unreadable');
+  const short = strict ? segs.some(seg => SHORT_NAME_RE.test(seg)) : shortNames && segs.some(seg => !/\s/.test(seg) && SHORT_NAME_RE.test(seg));
+  if ((strict && (climbed || unclear)) || short) hits.push('unreadable');
   for (const [name, re] of PATH_VITAL_COMMANDS) if (re.test(s)) hits.push(name);
   if (!hits.includes('estop') && (GUARD_PATH_RE.test(s) || (segs.length && isGuardName(segs[segs.length - 1])))) hits.push('estop');
   return hits;
@@ -336,7 +346,8 @@ function decideNodeAction(action, origin) {
   }
   // MCP calls, computer.act and agent runs: the tool name and argument values, joined with spaces so flags read as
   // shell text, plus a path check on every value, whatever its length, alone and under each working-folder value
-  // (an MCP file tool can name a guard file). Values that look like paths are checked strictly. Natural-language
+  // (an MCP file tool can name a guard file). Values that look like paths are checked strictly; a value joined under a
+  // working folder always gets the 8.3 short-name check. Natural-language
   // prompts can still word a vital action so no rule sees it; that is the same limit as run-openclaw.mjs's task-text
   // check, which Josh chose. browser.proxy values get only the path check, and only when they look like local paths.
   const vital = new Set(action.kind === 'browser' ? [] : vitalInCommand([action.name, ...action.leaves].join(' ')));
@@ -346,7 +357,9 @@ function decideNodeAction(action, origin) {
     const strict = /[\\/]/.test(local);
     pathVital(local, { strict }).forEach(v => vital.add(v));
     if (!isAbsolutePath(local)) {
-      for (const cwd of action.cwds) pathVital(`${cwd}/${local}`, { strict }).forEach(v => vital.add(v));
+      // The joined path always gets the short-name check: "SETTIN~1.JSO" alone looks like a plain word, but under
+      // ".claude" it can be settings.json (review follow-up, PR 376).
+      for (const cwd of action.cwds) pathVital(`${cwd}/${local}`, { strict, shortNames: true }).forEach(v => vital.add(v));
     }
   }
   if (!vital.size) return undefined;

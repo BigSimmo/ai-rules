@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decideCloudExec, normalisePath, pathVital, runOrigin, settings, targetsNode, vitalInCommand } from './cloud-origin-core.mjs';
@@ -368,4 +369,69 @@ test('unknown node commands fail closed from a Cloud run; the allow list passes;
   assert.ok(blocked(nodeCall('nodes', invoke('browser.proxy', { method: 'POST', path: '/navigate', body: { url: 'file:///C:/Users/example/.claude/settings.json' } }))));
   assert.equal(nodeCall('nodes', invoke('file.move', { from: 'a', to: 'b' }), josh), undefined, "Josh's own run is untouched");
   assert.equal(nodeCall('nodes', invoke('system.run', { command: ['made-up'] }), josh), undefined);
+});
+
+test('plugin modules load through require() (no top-level await; the gateway loader require()s the plugin)', () => {
+  const require = createRequire(import.meta.url);
+  for (const m of ['./cloud-origin-core.mjs', './cloud-intake.mjs', './estop-core.mjs']) {
+    assert.doesNotThrow(() => require(m), m);
+  }
+});
+
+// Review follow-ups (PR 376, comment 7680628724): 8.3 short names under a working folder; credential files as secrets.
+test('Cloud run: an 8.3 short name under a working folder is judged on the joined path', () => {
+  const mcp = params => nodeCall('made_up_file_create', params, cloud, { toolOwnerPluginId: 'node-mcp' });
+  for (const params of [{ cwd: '.claude', path: 'SETTIN~1.JSO' }, { cwd: 'C:/Users/example/AppData/Local/OpenClawTray', path: 'EXEC-A~1.JSO' },
+    { workdir: 'C:/Users/example/.claude', file: 'settin~1.jso' }, { cwd: 'CLAUDE~1', path: 'settings.json' },
+    { cwd: 'C:/Users/example/notes', path: 'MADEUP~1' }]) {
+    const r = mcp(params);
+    assert.ok(blocked(r), JSON.stringify(params));
+    assert.match(r.blockReason, /unreadable/, JSON.stringify(params));
+  }
+  assert.ok(blocked(nodeCall('nodes', invoke('mcp.tools.call.v1', { server: 'made-up', tool: 'write', arguments: { cwd: '.claude', path: 'SETTIN~1.JSO' } }))));
+  assert.ok(blocked(nodeCall('nodes', invoke('agent.cli.claude.run.v1', { cwd: 'C:/Users/example/AppData/Local/OpenClawTray', prompt: 'EXEC-A~1.JSO' }))));
+  assert.equal(mcp({ cwd: 'C:/Users/example/notes', path: 'a.md' }), undefined, 'an ordinary name under a folder is fine');
+  assert.equal(mcp({ cwd: 'C:/Users/example/notes', query: 'about ~5 items, maybe ~5.' }), undefined, 'prose with a tilde is not a short name');
+  assert.equal(mcp({ path: 'SETTIN~1.JSO' }), undefined, 'with no working folder a bare value is still judged alone');
+  assert.deepEqual(pathVital('.claude/SETTIN~1.JSO', { strict: false }), [], 'non-strict alone leaves short names');
+  assert.deepEqual(pathVital('.claude/SETTIN~1.JSO', { strict: false, shortNames: true }), ['unreadable']);
+  assert.equal(nodeCall('made_up_file_create', { cwd: '.claude', path: 'SETTIN~1.JSO' }, josh, { toolOwnerPluginId: 'node-mcp' }), undefined,
+    "Josh's own run is untouched");
+});
+
+const CREDENTIAL_FILES = ['C:/Users/example/.codex/auth.json', 'C:/Users/example/.gemini/oauth_creds.json',
+  'C:/Users/example/AppData/Roaming/GitHub CLI/hosts.yml', '/home/example/.config/gh/hosts.yml', 'C:/Users/example/.netrc',
+  'C:/Users/example/_netrc', 'C:/Users/example/.npmrc', 'C:/Users/example/projects/made-up-app/.npmrc', 'C:/Users/example/.docker/config.json',
+  'C:/Users/example/AppData/Local/Google/Chrome/User Data/Default/Login Data',
+  'C:/Users/example/AppData/Local/Google/Chrome/User Data/Profile 1/Network/Cookies',
+  'C:/Users/example/AppData/Local/Google/Chrome/User Data/Local State',
+  'C:/Users/example/AppData/Local/Microsoft/Edge/User Data/Default/Login Data',
+  'C:/Users/example/AppData/Local/Microsoft/Edge/User Data/Default/Network/Cookies',
+  'C:/Users/example/AppData/Local/Microsoft/Edge/User Data/Local State', '/home/example/.config/google-chrome/Default/Cookies'];
+
+test('Cloud run: credential files (agent CLI sign-ins, gh, .netrc, .npmrc, Docker, Chrome/Edge profile) are secrets', () => {
+  for (const p of CREDENTIAL_FILES) {
+    for (const r of [nodeCall('file_fetch', { node: 'pc', path: p }), write(p), nodeCall('nodes', invoke('file.fetch', { path: p })),
+      nodeCall('nodes', invoke('file.stat', { path: p.replace(/\//g, '\\') }))]) {
+      assert.ok(blocked(r), p);
+      assert.match(r.blockReason, /secrets/, p);
+    }
+    assert.ok(blocked(nodeCall('made_up_read_file', { path: p }, cloud, { toolOwnerPluginId: 'node-mcp' })), `MCP ${p}`);
+    assert.ok(blocked(decideCloudExec({ ...exec(`type "${p.replace(/\//g, '\\')}"`), ctx: cloud, cfg: cfg() })), `exec ${p}`);
+  }
+  assert.ok(blocked(nodeCall('made_up_read_file', { cwd: 'C:/Users/example/.codex', path: 'auth.json' }, cloud, { toolOwnerPluginId: 'node-mcp' })),
+    'a bare name under the folder counts');
+  for (const p of ['C:/Users/example/notes/Cookies.md', 'C:/Users/example/projects/made-up-app/config.json', 'C:/Users/example/.codex/sessions/a.jsonl',
+    'C:/Users/example/AppData/Local/Google/Chrome/User Data/Default/Bookmarks', 'C:/Users/example/projects/made-up-app/hosts.yml',
+    'C:/Users/example/made-up_netrc.txt']) {
+    assert.equal(nodeCall('file_fetch', { node: 'pc', path: p }), undefined, p);
+  }
+  assert.deepEqual(vitalInCommand('clear the cookies banner and check the local state of the login data form'), [], 'plain words are not files');
+});
+
+test("Josh's own run: credential files are not refused", () => {
+  for (const p of CREDENTIAL_FILES) {
+    assert.equal(nodeCall('file_fetch', { node: 'pc', path: p }, josh), undefined, p);
+    assert.equal(decideCloudExec({ ...exec(`type "${p}"`), ctx: josh, cfg: cfg() }), undefined, p);
+  }
 });
