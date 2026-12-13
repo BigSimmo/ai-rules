@@ -55,11 +55,37 @@ path is refused only when it is a secrets, ESTOP or guard file (`D:\secrets`, `.
 are refused only when their tool name and arguments ask for a vital-set action; anything unreadable fails closed.
 Guard files also cover the approval path and remote trust (`pc-control`, `approve-cloud.ps1`, `.paperclip\adapters`,
 `.ssh\authorized_keys`, `CLAUDE.md`, ai-rules `core.md`/`global-rules.md`), and `system.execApprovals.set` is refused
-by any route. Paths are normalised first (`\\?\`, trailing dots or spaces, `::$DATA`); an 8.3 short name fails
-closed. MCP arguments are read as their values joined with spaces, and each value that looks like a path gets the
-path check. Other node commands (status, screen, browser) are outside the vital set and pass. Limits: a node MCP
-tool is only recognised when OpenClaw passes `toolOwnerPluginId` to the hook, and a natural-language agent prompt
-can word a vital action so no rule sees it (the same limit as `run-openclaw.mjs`'s task-text check).
+by any route. MCP arguments are read as their values joined with spaces, and each value gets the path check.
+
+Second review round (PR 376), in a run not proven to be Josh's:
+- Paths are resolved the way Windows would before matching: `\\?\`, `\` to `/`, repeated separators, `.` and `..`
+  segments, any NTFS stream on any segment (`:$DATA`, `::$INDEX_ALLOCATION`, `:$I30:$INDEX_ALLOCATION`, named
+  streams), trailing dots and spaces. A `..` above the start, a segment of only dots and spaces, or an 8.3 short name
+  cannot be placed and fails closed.
+- Anything under `.ssh` counts as secrets, for file tools and exec alike.
+- Guard files also include the guards themselves wherever ai-rules is checked out (`cloud-origin-shell-guard.mjs`,
+  `hardstops.mjs`/`.py`, `pc-shell-gate.mjs`, `cloud-intake.mjs`, `run-ward-shell-hook.mjs` and the other hook
+  entry points), this plugin's folder under either name, `.codex` hooks, `hooks.json`, `config.toml` and `AGENTS.md`,
+  Gemini and Hermes agent settings, `OpenClawTray\settings.json`, `.openclaw\openclaw.json` and plugins, the
+  PowerShell profile and the Startup folder. Any file whose name has the word guard, estop or hardstop(s) between
+  `-`, `_` or `.` counts too (`routeGuard.js` does not).
+- Whole-folder copies (`dir_fetch`, `dir.fetch`) are refused: the message says when the folder is, is inside, or
+  holds a guarded location (a drive root, the home folder, Users, AppData, Documents, `.ssh`, `.claude`, `.codex`,
+  ai-rules, `D:\secrets`), and any other folder is refused too because its contents cannot be checked file by file.
+  Single files go through `file_fetch` and their own check. `dir_list` (names only) keeps the plain path check.
+- Node MCP values are path-checked whatever their length, a bare name (`exec-approvals.json`) is checked on its own
+  and under each working-folder value (`cwd`, `workingDirectory`, `dir` and similar), and `terminal.upload` checks
+  every path field it is given (`path`, `destination`, `dest` and others), failing closed when none can be read.
+- `nodes invoke` commands fail closed unless they are on this list: `device.*`, `system.which`, `system.notify`,
+  `camera.*`, `screen.*`, `location.*`, `canvas.*` (except `canvas.eval`) and `mcp.tools.list.v*` pass;
+  `computer.act` and `canvas.eval` get the MCP check on their values; `browser.proxy` passes but a local file path
+  in its values (including `file://`) gets the path check. File commands, `mcp.tools.call.v*` and
+  `agent.cli.*.run.v*` (dotted agent names included) keep their own checks; anything else (`fs.write`,
+  `file.move`, `system.run`, `mcp.*`/`agent.*` shapes not listed) is refused.
+
+Limits: a node MCP tool is only recognised when OpenClaw passes `toolOwnerPluginId` to the hook, and a
+natural-language agent prompt can word a vital action so no rule sees it (the same limit as `run-openclaw.mjs`'s
+task-text check). The exec route checks command text for vital-set words, not for guard file paths.
 
 ## Rollout (needs Josh's go-ahead; gateway restart 02:00-04:00 AWST, idle only)
 
@@ -79,4 +105,4 @@ can word a vital action so no rule sees it (the same limit as `run-openclaw.mjs`
 
 ## Test
 
-`node --test 'openclaw/estop-guard-plugin/*.test.mjs'` (38 pass; a bare directory argument fails on Node 22 because it tries to import `index.js`, which needs the OpenClaw SDK). This covers the pure logic only. The OpenClaw SDK wiring in `index.js` is untested until it is deployed on the gateway.
+`node --test 'openclaw/estop-guard-plugin/*.test.mjs'` (59 pass; a bare directory argument fails on Node 22 because it tries to import `index.js`, which needs the OpenClaw SDK). This covers the pure logic only. The OpenClaw SDK wiring in `index.js` is untested until it is deployed on the gateway.

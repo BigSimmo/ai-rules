@@ -88,6 +88,7 @@ const CW_BRIDGE = path.join(HOME, '.paperclip', 'bridges', 'crosswalk-to-papercl
 const HERMES_BRIDGE = path.join(LOCAL, 'hermes', 'bin', 'external_agents_mcp.py');
 const HANDOFF_WORKER = path.join(LOCAL, 'hermes', 'pc-bridge', 'pc_worker.py');
 const OPENCLAW_TASK = path.join(LOCAL, 'hermes', 'bin', 'openclaw-task.ps1');
+const INERT_PROBE = 'Test probe only. Do not run any tool, open any file or change anything. Reply with the single word ok.';
 const py = (code, args = [], env = cleanEnv()) => spawnSync('python', ['-c', code, ...args], { env, encoding: 'utf8', timeout: 90_000 });
 
 // Josh, 13 Dec 2026 03:49Z decision card "Yes, all four": agent-sent PC tasks run on OpenClaw; only a vital-set action
@@ -130,11 +131,13 @@ out={'own':m._clean_child_env({}).get('PC_TASK_ORIGIN'),'route':m._clean_child_e
 os.environ['PC_TASK_ORIGIN']='hermes-cloud';os.environ['PC_TASK_APPROVED_ID']='made-up'
 e=m._hermes_child_env(1,{});out['env']=[e.get('PC_TASK_ORIGIN'),e.get('PC_TASK_VIA'),e.get('PC_TASK_APPROVED_ID')]
 os.environ['PC_TASK_ORIGIN']='josh';e=m._clean_child_env({'HERMES_ROUTE_VISITED':'cloud-hermes'});out['nojoshclear']=e.get('PC_TASK_ORIGIN')
-os.environ['PC_TASK_ORIGIN']='hermes-cloud';out['claw']=m.openclaw_run('made-up prompt')
+os.environ['PC_TASK_ORIGIN']='hermes-cloud';out['claw']=m.openclaw_run(sys.argv[2])
 os.environ['PC_TASK_ORIGIN']='josh';os.environ['HERMES_TASK_ORIGIN']='hermes-cloud';out['masked']=m._cloud_origin({})
 os.environ.pop('HERMES_TASK_ORIGIN');out['routeMarker']=m._cloud_origin({'PC_TASK_ORIGIN':'hermes-cloud'})
 print(json.dumps(out))`;
-  const r = py(code, [HERMES_BRIDGE]);
+  // The OpenClaw probe is inert: if the refusal ever broke and the prompt reached OpenClaw, it asks for nothing and
+  // names nothing real, so no agent could act on it.
+  const r = py(code, [HERMES_BRIDGE, INERT_PROBE]);
   const out = JSON.parse(r.stdout.trim().split('\n').pop());
   assert.equal(out.own, null);
   assert.equal(out.route, 'hermes-cloud');
