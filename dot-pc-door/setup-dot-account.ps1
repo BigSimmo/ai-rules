@@ -153,8 +153,14 @@ function Set-UserRight([string]$Right, [string]$Sid, [switch]$Remove) {
 function Invoke-Icacls([string[]]$IcaclsArgs) {
     $target = $IcaclsArgs[0]
     if ($target -and -not (Test-Path -LiteralPath $target)) {
-        Say "Skipped $target, because it no longer exists (moved or deleted while setup ran)."
-        return
+        # Only skip when the folder it lived in is still reachable, so an offline drive or share
+        # fails closed instead of silently losing a grant or deny.
+        $parent = Split-Path -Parent $target
+        if ($parent -and (Test-Path -LiteralPath $parent -PathType Container)) {
+            Say "Skipped $target, because it no longer exists (moved or deleted while setup ran)."
+            return
+        }
+        throw "Cannot reach $target or the folder it is in; stopping so no permission is silently skipped."
     }
     $out = & icacls.exe @IcaclsArgs 2>&1
     if ($LASTEXITCODE -ne 0) {
