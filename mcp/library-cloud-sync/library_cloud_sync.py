@@ -162,10 +162,19 @@ def _file_excluded(path: Path) -> bool:
 
 
 def _is_link(p: Path) -> bool:
+    """True for a symlink or junction, and for anything whose link status can't be read (fail closed)."""
+    q = _io(p)
     try:
-        return p.is_symlink() or bool(getattr(p, "is_junction", lambda: False)())
+        os.lstat(q)  # pathlib's is_symlink() hides errors; a path we can't lstat is treated as a link
+        if q.is_symlink() or bool(getattr(q, "is_junction", lambda: False)()):
+            return True
     except OSError:
         return True
+    try:
+        os.readlink(q)  # also catches junctions on Pythons without Path.is_junction (before 3.12)
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def iter_source_files(root: Path, excludes: list[str]) -> list[Path]:
@@ -271,6 +280,8 @@ def _io(path: Path) -> Path:
     """Path to use for file access. On Windows, paths over the old 260-character limit need the \\\\?\\ prefix."""
     p = str(path)
     if os.name == "nt" and len(p) >= 240 and not p.startswith("\\\\?\\") and path.is_absolute():
+        if p.startswith("\\\\"):  # network share: \\server\share -> \\?\UNC\server\share
+            return Path("\\\\?\\UNC\\" + p[2:])
         return Path("\\\\?\\" + p)
     return path
 

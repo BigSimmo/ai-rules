@@ -16,13 +16,16 @@ Get-Command python -All -ErrorAction SilentlyContinue | Where-Object { $_.Source
 if (-not $choices) { throw 'Python not found (only the Microsoft Store stub)' }
 $exe = $null; $pre = @()
 $probe = "import importlib.util as u,sys; sys.exit(0 if (u.find_spec('fitz') or u.find_spec('pypdf')) else 1)"
+$fallback = $null
 foreach ($c in $choices) {
   & $c[0] @($c[1]) -c $probe 2>$null
   if ($LASTEXITCODE -eq 0) { $exe = $c[0]; $pre = $c[1]; break }
+  if (-not $fallback) { & $c[0] @($c[1]) -c 'pass' 2>$null; if ($LASTEXITCODE -eq 0) { $fallback = $c } }
 }
 if (-not $exe) {
+  if (-not $fallback) { throw 'No working Python found' }
   Write-Warning 'No Python with a PDF reader found; PDFs will be skipped (pip install pymupdf)'
-  $exe = $choices[0][0]; $pre = $choices[0][1]
+  $exe = $fallback[0]; $pre = $fallback[1]
 }
 $q = { param($s) '"' + ($s -replace '"', '\"') + '"' }
 $argList = $pre + @(& $q (Join-Path $here 'library_cloud_sync.py'))
