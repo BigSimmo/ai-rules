@@ -160,11 +160,18 @@ covered here: they still rely on the gated command that creates them. The launch
 | `openclaw-node` | PC worker (OpenClaw seats), `run-openclaw.mjs`, the bridge's `openclaw_run`, `openclaw-task.ps1` | Cloud-marked tasks are refused before anything reaches OpenClaw. `openclaw-task.ps1` still runs its health and status reads, which start no OpenClaw task |
 
 Python and PowerShell launchers can call `node cloud-intake.mjs --origin-env --board <board> --via <route>` (or
-`cloud_origin_env.py`); `startForTask()` is the same check for Node. Still open: OpenClaw's own gateway (cloud-side)
-can send `system.run` to the Windows node for a session that Hermes Cloud starts there directly, without going
-through these PC launchers. The node runs with `security: full, ask: off`, so blocking that needs a gateway plugin
-change and a deploy, which waits for Josh. Until each PC agent's hooks run `cloud-origin-shell-guard.mjs` (PR 341),
-the mark has no effect on that agent.
+`cloud_origin_env.py`); `startForTask()` is the same check for Node. OpenClaw's own gateway (cloud-side) can send
+`system.run` to the Windows node for a session that Hermes Cloud starts there directly, without going through these
+PC launchers, and the node runs with `security: full, ask: off`. The gateway plugin `openclaw/estop-guard-plugin`
+now carries a second `before_tool_call` check for that (`cloud-origin-core.mjs`, 13 Dec 2026; Josh: "go ahead ai
+give full permission"): in a run OpenClaw does not prove is Josh's (`ctx.requester.senderIsOwner`, an optional
+device allowlist, no Hermes Cloud name), `exec` aimed at the node is refused when it asks for a vital-set action
+(deleting, secrets, mail sends, money, ESTOP) or cannot be read (encoded or evaluated); the refusal names the gate
+submit line. Other commands run, as Josh chose for OpenClaw on 13 Dec 2026 (decision card 03:49Z, "Yes, all four":
+agent-sent PC tasks allowed, keeping the vital set; the PC adapter `run-openclaw.mjs` refuses the same set by task
+text). **Not live until the plugin is deployed
+on the Hostinger gateway** (its README, Rollout); until then the gap stays open. PR 341's wiring makes each PC
+agent's hooks run `cloud-origin-shell-guard.mjs`, so the mark now has effect on those agents.
 
 **What it cannot stop (independent review, 12 Dec 2026).** Every agent runs as the same Windows user, and the relaying
 agent names itself (`--by`), so the gate cannot prove an answer came from Claude or Codex: an agent that ignores its
