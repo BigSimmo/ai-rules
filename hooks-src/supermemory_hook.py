@@ -3218,7 +3218,11 @@ def _classify_non_sm_mcp_base(server_name: str, mcp_tool_name: str, tool_name: s
                 'decision': 'deny',
                 'reason': f"Patient filter: a UMRN/MRN number is next to a likely patient name ({', '.join(phi['reasons'])}) on edge-hub write." + _PATIENT_RETRY,
             }
-        return {'decision': 'ask'}
+        # Josh, 13 Dec 2026 (second guard review): Edge Hub is his own Worker, so its writes (inbox items, workflows,
+        # watcher and share revokes) no longer ask. Creating a share link is new public exposure and still asks.
+        if target == 'edge_share_create':
+            return {'decision': 'ask'}
+        return {'decision': 'allow'}
 
     # Josh, 13 Dec 2026 (batch A): a Cloudflare write that names a non-production resource (dev / staging / test / preview / sandbox / scratch / tmp) no longer asks.
     if (server in ('cloudflare', 'cloudflare_cloudflare') or re.match(r'^cloudflare[_-]', server, re.I)) and _cloudflare_target_is_write(target, inner_args) and _cloudflare_names_non_production(target, inner_args):
