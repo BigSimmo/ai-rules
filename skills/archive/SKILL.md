@@ -19,7 +19,7 @@ Read and execute the current host's `remember` skill (`~/.gemini/config/skills/r
 Before confirming archive completion, run three quick read-only closeout checks and disclose any open findings cleanly (without sending mail, pushing to `main`, deleting chats, or retrying archive writes):
 
 1. **Unpushed commits / dirty tracked worktrees:** Check active session repositories and worktrees (`git status --short`; `git log '@{u}..HEAD'` quoted for PowerShell; or `git log --branches --not --remotes --oneline` when a branch has no upstream) for uncommitted changes or unpushed branches needing commit, push, or keep/drop confirmation.
-2. **Unresolved Paperclip / fallback task handovers:** Verify any Paperclip issues (legacy Notion rows are archived history) touched in the thread have current status, owner/assignee, and blocker/next-action recorded.
+2. **Unresolved Paperclip / legacy handovers:** Verify any Paperclip issues touched in the thread have current status, owner/assignee, and blocker/next-action recorded; verify touched legacy Notion rows are paused or closed.
 3. **Critical open PRs / drafts:** Check for unmerged PRs, pending draft letters/emails (strictly draft-only; never send mail), or staged guard/apply scripts left open from the session and list them clearly for follow-up.
 
 ## Step 3: Sanitized Durable Checkpoint (Optional per Host)
