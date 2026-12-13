@@ -174,7 +174,7 @@ def check_step(i, step):
         match = SCRIPT_REF.fullmatch(script) if isinstance(script, str) else None
         if not match or any(part in (".", "..") for part in match.group(2).split("/")):
             errors.append(f"{where}: script must be ai-rules:<path>.ps1 or pc-control:<path>.ps1")
-        elif looks_secret(script):
+        elif any(pat.search(script) for pat in PATTERNS) or any(looks_secret(part) for part in re.split(r"[/-]", script)):
             errors.append(f"{where}: script looks like it holds a key")
         args = step.get("args", [])
         if not isinstance(args, list) or len(args) > 10 or not all(isinstance(a, str) and ARG_OK.fullmatch(a) for a in args):
@@ -228,7 +228,7 @@ def patient_problems(data):
     """Run the shared store/send patient filter over every field (the window cannot, so agents must validate)."""
     try:
         if str(REPO) not in sys.path:
-            sys.path.insert(0, str(REPO))
+            sys.path.append(str(REPO))
         from patient_filter import check_object_patient_data
         result = check_object_patient_data(data, tier="store_send")
     except Exception:  # noqa: BLE001 - fail closed if the shared filter is missing or broken
