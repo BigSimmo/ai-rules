@@ -7,14 +7,22 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $logDir = Join-Path $env:LOCALAPPDATA 'library-cloud-sync'
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
-# Prefer the py launcher (never the Microsoft Store stub); fall back to a real python.exe.
-$exe = $null; $pre = @()
+# Pick a Python that can read PDFs (PyMuPDF or pypdf): newer Pythons on this PC may lack them. Never the Store stub.
+$choices = @()
 $py = Get-Command py -ErrorAction SilentlyContinue
-if ($py) { $exe = $py.Source; $pre = @('-3') }
-else {
-  $cand = Get-Command python -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike '*WindowsApps*' } | Select-Object -First 1
-  if (-not $cand) { throw 'Python not found (only the Microsoft Store stub)' }
-  $exe = $cand.Source
+if ($py) { foreach ($v in @('-3.12', '-3.13', '-3.11', '-3')) { $choices += ,@($py.Source, @($v)) } }
+Get-Command python -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike '*WindowsApps*' } |
+  ForEach-Object { $choices += ,@($_.Source, @()) }
+if (-not $choices) { throw 'Python not found (only the Microsoft Store stub)' }
+$exe = $null; $pre = @()
+$probe = "import importlib.util as u,sys; sys.exit(0 if (u.find_spec('fitz') or u.find_spec('pypdf')) else 1)"
+foreach ($c in $choices) {
+  & $c[0] @($c[1]) -c $probe 2>$null
+  if ($LASTEXITCODE -eq 0) { $exe = $c[0]; $pre = $c[1]; break }
+}
+if (-not $exe) {
+  Write-Warning 'No Python with a PDF reader found; PDFs will be skipped (pip install pymupdf)'
+  $exe = $choices[0][0]; $pre = $choices[0][1]
 }
 $q = { param($s) '"' + ($s -replace '"', '\"') + '"' }
 $argList = $pre + @(& $q (Join-Path $here 'library_cloud_sync.py'))

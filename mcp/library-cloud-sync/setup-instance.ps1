@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 
 function Get-Instance {
   $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-  try { $out = & cf ai-search get $Instance 2>&1 } finally { $ErrorActionPreference = $prev }
+  try { $out = & cf ai-search get $Instance --name $Namespace 2>&1 } finally { $ErrorActionPreference = $prev }
   if ($LASTEXITCODE -ne 0) { return $null }
   try { $cfg = ($out | Out-String | ConvertFrom-Json) } catch { return $null }
   if ($cfg.result) { $cfg = $cfg.result }

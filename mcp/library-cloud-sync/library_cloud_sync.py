@@ -91,7 +91,7 @@ WA_HEALTH_MARKERS = re.compile(
     re.IGNORECASE,
 )
 
-SCRIPT_VERSION = "2026-12-13.4"
+SCRIPT_VERSION = "2026-12-13.5"
 MAX_OFFICE_UNCOMPRESSED = 100 * 1024 * 1024
 
 SECRET_MARKERS = re.compile(
@@ -267,6 +267,14 @@ def _pdf_text(path: Path) -> str:
 _TAG_RE = re.compile(r"<(script|style)[^>]*>.*?</\1>|<[^>]+>", re.IGNORECASE | re.DOTALL)
 
 
+def _io(path: Path) -> Path:
+    """Path to use for file access. On Windows, paths over the old 260-character limit need the \\\\?\\ prefix."""
+    p = str(path)
+    if os.name == "nt" and len(p) >= 240 and not p.startswith("\\\\?\\") and path.is_absolute():
+        return Path("\\\\?\\" + p)
+    return path
+
+
 def extract_text(path: Path) -> str:
     ext = path.suffix.lower()
     if ext in TEXT_EXT:
@@ -396,9 +404,9 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                 report.skip("unsupported_type", path)
                 continue
             try:
-                st = path.stat()
-            except OSError:
-                report.skip("unreadable", path)
+                st = _io(path).stat()
+            except OSError as exc:
+                report.skip("unreadable_not_found" if isinstance(exc, FileNotFoundError) else "unreadable", path)
                 prev_key = by_origin.get((rid, str(path.relative_to(root)).replace("\\", "/"))) if kind == "folder" else None
                 keep_previous(prev_key, items.get(prev_key) if prev_key else None)
                 continue
@@ -416,7 +424,7 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                 report.include(name)
                 continue
             try:
-                text = extractor(path)
+                text = extractor(_io(path))
             except FailClosed:
                 raise
             except NoExtractor:
@@ -515,6 +523,7 @@ class CfClient:
         """True only when the instance config says the public endpoint is disabled. Unknown counts as not off."""
         try:
             out = self._run(
+                ["ai-search", "get", self.instance, "--name", self.namespace],
                 ["ai-search", "get", self.instance],
             )
             data = json.loads(out)
