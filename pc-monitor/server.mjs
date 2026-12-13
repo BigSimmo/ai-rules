@@ -131,7 +131,9 @@ export function createHttpServer(monitor, { token }) {
     if (req.headers.origin) return send(403, { error: 'browser requests are not accepted' });
     const url = new URL(req.url, 'http://127.0.0.1');
     if (url.pathname === '/health' && req.method === 'GET') return send(200, { ok: true, name: 'pc-monitor' });
-    if (url.pathname !== '/mcp') return send(404, { error: 'not found' });
+    // /pc-monitor/mcp is the same door, for the cloud gateway's path on the existing Access-protected tunnel hostname
+    // (cloudflared forwards the path unchanged and sets Host to 127.0.0.1). The token is still required.
+    if (url.pathname !== '/mcp' && url.pathname !== '/pc-monitor/mcp') return send(404, { error: 'not found' });
     if (!tokenMatches(req.headers.authorization, token)) return send(401, { error: 'unauthorised' });
     if (req.method === 'DELETE') { sessions.delete(String(req.headers['mcp-session-id'] || '')); return send(200, { ok: true }); }
     if (req.method !== 'POST') return send(405, { error: 'POST only' }, { Allow: 'POST, DELETE' });

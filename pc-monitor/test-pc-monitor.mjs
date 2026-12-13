@@ -425,6 +425,13 @@ test('HTTP: token required, loopback Host only, no browser Origin', async () => 
     const odd = await post({ Authorization: `Bearer ${token}`, 'X-PC-Monitor-Scope': 'FULL please' });
     assert.ok(!(await odd.json()).result.tools.some(t => t.name === 'pc_close_program'), 'only the exact word full widens it');
     assert.equal((await fetch(`http://127.0.0.1:${port}/health`)).status, 200);
+    // The gateway's tunnel path is the same door (token and scope rules unchanged); other paths are not.
+    const viaGateway = (headers) => fetch(`http://127.0.0.1:${port}/pc-monitor/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body });
+    assert.equal((await viaGateway({})).status, 401);
+    const gwDot = await viaGateway({ Authorization: `Bearer ${token}`, 'X-PC-Monitor-Scope': 'read-open' });
+    assert.equal(gwDot.status, 200);
+    assert.ok(!(await gwDot.json()).result.tools.some(t => t.name === 'pc_close_program'));
+    assert.equal((await fetch(`http://127.0.0.1:${port}/pc-monitor/other`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body })).status, 404);
   } finally {
     server.close();
   }
