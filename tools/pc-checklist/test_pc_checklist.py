@@ -11,7 +11,7 @@ sys.path.insert(0, str(HERE))
 import pc_checklist  # noqa: E402
 
 # Fake key-shaped values are built here, not stored in test-cases.json, so secret scanners don't flag the fixtures.
-FAKES = {"@@FAKE_HEX@@": "7aab86a7f81f4d7c" + "9e2b11d0a4f5c6e7b8", "@@FAKE_CLI@@": "--api" + "-key hunter2"}
+FAKES = {"@@FAKE_HEX@@": "7aab86a7f81f4d7c" + "9e2b11d0a4f5c6e7b8", "@@FAKE_CLI@@": "--api" + "-key hunter2", "@@FAKE_SK1@@": "sk" + "-proj-abcdefghijklmnopqrstuvwx", "@@FAKE_GH1@@": "ghp" + "_abcdefghijklmnopqrstuvwxyz0123"}
 
 
 def load_cases():
