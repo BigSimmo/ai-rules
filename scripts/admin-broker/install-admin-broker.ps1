@@ -3,6 +3,9 @@
 # Re-run after pulling changes to the helper (it re-copies the code). -Uninstall removes the task and the copied code.
 # -NoChatApprovals: off switch; the broker then runs nothing (default: Josh approves in his Claude chat; the Telegram
 #   /admin plugin was retired 13 Dec 2026).
+# -AutoApprove: auto mode (Josh, 13 Dec 2026, "maximal and full control"): requests that pass the checks run without a
+#   chat yes; commands that switch off Windows security, change accounts, touch disks/boot or open remote access stay
+#   held for his yes. Re-running without -AutoApprove switches auto mode off. ESTOP still refuses everything.
 #
 # What it does:
 #  1. Copies the helper code (admin-core.mjs, admin.mjs, run-broker.cmd, hardstops.mjs) and node.exe itself to
@@ -20,7 +23,7 @@
 #     loader variables an agent could set in Josh's user environment, then starts the copied node.exe by absolute path
 #     (#313 review). Folder paths come from Windows' known-folder API, never from environment variables.
 [CmdletBinding()]
-param([switch]$Uninstall, [switch]$NoChatApprovals)
+param([switch]$Uninstall, [switch]$NoChatApprovals, [switch]$AutoApprove)
 $ErrorActionPreference = 'Stop'
 
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -57,6 +60,11 @@ function Set-AdminOnlyWrite([string]$path, [bool]$userRead) {
   Set-Acl -LiteralPath $path -AclObject $acl
 }
 
+# Auto mode marker: admin-only, so an agent cannot switch it on; ESTOP or a re-run without -AutoApprove switches it off.
+# Removed before anything else, so a re-run without -AutoApprove switches it off even if a later step fails.
+$autoMarker = Join-Path $install 'auto-approve.on'
+if (Test-Path -LiteralPath $autoMarker) { Remove-Item -LiteralPath $autoMarker -Force }
+
 # 1. Code copy (and node.exe, so a user-writable node install or a DLL planted beside it never runs elevated), admin-only write.
 $nodeSrc = (Get-Command node -CommandType Application -ErrorAction Stop | Where-Object { $_.Source -like '*.exe' } | Select-Object -First 1).Source
 if (-not $nodeSrc) { throw 'node.exe was not found on PATH.' }
@@ -73,6 +81,10 @@ Set-AdminOnlyWrite $install $true
 $chatMarker = Join-Path $install 'chat-approvals.on'
 if ($NoChatApprovals) { Remove-Item -LiteralPath $chatMarker -Force -ErrorAction SilentlyContinue; Write-Host 'Chat approvals OFF: the broker approves nothing until you re-run without -NoChatApprovals.' }
 else { Set-Content -LiteralPath $chatMarker -Value 'Josh, 12 Dec 2026: approvals from the chat Josh is using' -Encoding ascii; Write-Host 'Chat approvals ON: Josh approves in his Claude chat.' }
+
+# Auto mode marker: admin-only, so an agent cannot switch it on; ESTOP or a re-run without -AutoApprove switches it off.
+if ($AutoApprove) { Set-Content -LiteralPath $autoMarker -Value 'Josh, 13 Dec 2026: maximal and full control; vital set and hold list still apply' -Encoding ascii; Write-Host 'Auto mode ON: checked admin requests run without a chat yes; held ones (security off, accounts, disks, remote access, restart) still ask you.' }
+else { Write-Host 'Auto mode OFF: every admin request waits for your yes.' }
 
 # 2. Key files (never printed).
 New-Item -ItemType Directory -Force -Path (Split-Path $keyFile) | Out-Null
@@ -123,7 +135,9 @@ $cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'
 $action = New-ScheduledTaskAction -Execute $cmdExe -Argument ('/d /s /c ""{0}""' -f (Join-Path $install 'run-broker.cmd')) -WorkingDirectory $install
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
 $taskPrincipal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
-$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -StartWhenAvailable -Hidden
+# The PC is a laptop: without these, Windows skips or stops runs while unplugged (13 Dec 2026). (0x800710E0 in the task
+# history is only a skipped start while the previous run is still going: MultipleInstances IgnoreNew, harmless.)
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -StartWhenAvailable -Hidden -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $taskPrincipal -Settings $settings -Force | Out-Null
 Write-Host "Installed $taskName (runs approved admin requests every minute while you are logged on)."
 Write-Host 'Agents now ask you in your Claude chat and record your yes (admin.mjs approve-in-chat).'
