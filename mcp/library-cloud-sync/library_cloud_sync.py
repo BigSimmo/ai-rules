@@ -1,0 +1,1017 @@
+#!/usr/bin/env python3
+"""Cloud copy of Josh's document library: patient-filtered Markdown -> Cloudflare AI Search (built-in storage).
+
+Asked for by Josh on 13 Dec 2026 ("Documents only", "use the most effective system") so library search keeps
+working when the PC is asleep. The josh-mcp-gateway tool `library_search` reads the AI Search instance this
+script fills; the gateway also falls back to it when a PC library search cannot reach the PC.
+
+HARD LINES (fail closed; a doubt means the document stays on the PC):
+- Patient documents never leave the PC: hard-excluded folders (Health WA\\Patient documents, Clinical-OCR-*,
+  Outlook-Legacy, DoH OneDrive, mail stores) are never read, and any document the shared store/send patient
+  filter (patient_filter.py) blocks, in its text, title or path, is skipped WHOLE, never redacted and sent.
+- WA Health mail is never included: attachments that carry a WA Health address or marker are skipped.
+- Documents carrying secrets (keys, tokens, private keys) are skipped.
+- Nothing from a document (text, title, file name) is ever printed or logged off the PC. Console output is counts
+  only; a PC-only report with paths goes to the state folder.
+- Default is a dry run. --apply is needed to upload, and uploads stop at --max-tokens (cost cap).
+- A run that would delete more than 20% of what is already in the cloud copy stops (a Drive that is offline
+  looks like "everything was deleted"), unless --allow-mass-delete.
+
+Uses the `cf` CLI already signed in on the PC (same as cloudflare-edge-hub/scripts/sync-public-rag-to-r2.py).
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import fnmatch
+import hashlib
+import html
+import itertools
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+from xml.etree import ElementTree
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import patient_filter  # noqa: E402  (shared ai-rules filter, fails closed to its embedded spec)
+
+HERE = Path(__file__).resolve().parent
+DEFAULT_CONFIG = HERE / "sources.json"
+DEFAULT_STATE_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".local" / "share"))) / "library-cloud-sync"
+DEFAULT_INSTANCE = "josh-private-library"
+VALID_SOURCES = {"library", "attachments", "clinical_library"}
+
+TEXT_EXT = {".md", ".txt", ".csv", ".json"}
+HTML_EXT = {".html", ".htm"}
+OFFICE_EXT = {".docx", ".pptx"}
+PDF_EXT = {".pdf"}
+SUPPORTED_EXT = TEXT_EXT | HTML_EXT | OFFICE_EXT | PDF_EXT
+
+MAX_SOURCE_BYTES = 60 * 1024 * 1024      # don't even open bigger files
+MAX_MARKDOWN_BYTES = 9 * 1024 * 1024     # AI Search plain-text limit is 10 MiB
+MIN_TEXT_CHARS = 200                     # less than this from a PDF means a scan; scans are not OCR'd here
+MASS_DELETE_FRACTION = 0.20
+BYTES_PER_TOKEN = 3.0                    # cautious: real English prose is ~4 bytes/token, so this over-estimates
+USD_PER_MILLION_TOKENS = 0.75            # AI Search base ingestion beyond the 5M free tokens a month (Dec 2026)
+FREE_TOKENS_PER_MONTH = 5_000_000
+
+# Folders that are never read, whatever the config says. Matched case-insensitively against each path segment
+# or the whole path.
+HARD_EXCLUDED_SEGMENTS = [
+    "*patient*", "clinical-ocr-*", "outlook-legacy", "healthwa-patient*", "referral*", "clinic letter*",
+    "discharge summar*", "letters", "correspondence", "progress notes", "case notes", "mse*",
+    "onedrive - department of health*", "onedrive - wa health*", "onedrive - health*", "$recycle.bin",
+    ".git", "node_modules", "backups", "estate backups",
+]
+HARD_EXCLUDED_FILE_GLOBS = [
+    "*.pst", "*.ost", "*.msg", "*.eml", "*.env", ".env*", "*.key", "*.pem", "*.p12", "*.pfx", "*.sqlite", "*.db",
+    "*.kdbx", "*.ocbackup", "state.db", "cookies*", "login data*",
+]
+
+# Attachments come from mail. WA Health mail is never included, so any attachment that carries a WA Health
+# address or one of these markers stays on the PC.
+WA_HEALTH_MARKERS = re.compile(
+    r"@(?:[\w-]+\.)*health\.wa\.gov\.au\b|\bwa[_ -]?health\b|\bhealth[_ ]?wa\b|\bPSOLIS\b|\bWebPAS\b|"
+    r"\b(?:East|South|North) Metropolitan Health Service\b|\bWA Country Health Service\b|"
+    r"\bChild and Adolescent Health Service\b|\b(?:EMHS|SMHS|NMHS|WACHS|CAHS|CAMHS)\b|"
+    r"\b(?:Royal Perth|Fiona Stanley|Sir Charles Gairdner|Graylands|Fremantle|Joondalup|King Edward Memorial|"
+    r"Perth Children['’]?s|Bentley|Armadale) Hospital\b",
+    re.IGNORECASE,
+)
+
+SCRIPT_VERSION = "2026-12-14.3"
+MAX_OFFICE_UNCOMPRESSED = 100 * 1024 * 1024
+
+SECRET_MARKERS = re.compile(
+    r"-----BEGIN (?:RSA |EC |OPENSSH |)PRIVATE KEY-----|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}\b|"
+    r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}\b|\bxox[abpr]-[A-Za-z0-9-]{10,}\b|\bpcp_[A-Za-z0-9_-]{20,}\b|"
+    r"\bops_[A-Za-z0-9_-]{40,}\b|\bmcpsk_[A-Za-z0-9_-]{16,}\b|\bAIza[0-9A-Za-z_-]{30,}\b",
+)
+
+
+class FailClosed(RuntimeError):
+    """Stops the whole run: something about the setup means filtering cannot be trusted."""
+
+
+class NoExtractor(ValueError):
+    """No PDF text extractor installed: the PDF is skipped (stays on the PC), the run goes on."""
+
+
+@dataclass
+class Candidate:
+    source: str
+    origin: str                  # path relative to the source root, for the result's "original path"
+    path: Path
+    title: str
+    root_id: str = ""
+    markdown: str = ""
+    md_sha: str = ""
+    key: str = ""
+
+
+@dataclass
+class Report:
+    seen: int = 0
+    included: dict[str, int] = field(default_factory=dict)
+    skipped: dict[str, int] = field(default_factory=dict)
+    skipped_paths: list[tuple[str, str]] = field(default_factory=list)   # PC-only report
+    unchanged: int = 0
+    to_upload: int = 0
+    to_delete: int = 0
+    uploaded: int = 0
+    deleted: int = 0
+    upload_errors: int = 0
+    tokens_to_upload: int = 0
+    missing_roots: list[str] = field(default_factory=list)
+    refused_keys: set[str] = field(default_factory=set)        # previously uploaded, now refused by screening
+    refused_origins: set[str] = field(default_factory=set)     # catalogue ids now refused by bucket or phi_flags
+    label_sources: list[str] = field(default_factory=list)     # where clinical privacy labels were read from
+
+    def skip(self, reason: str, path: Path) -> None:
+        self.skipped[reason] = self.skipped.get(reason, 0) + 1
+        self.skipped_paths.append((reason, str(path)))
+
+    def include(self, source: str) -> None:
+        self.included[source] = self.included.get(source, 0) + 1
+
+
+# --------------------------------------------------------------------------------------------- selection
+
+def _segment_excluded(path: Path) -> bool:
+    parts = [p.lower() for p in path.parts]
+    for seg in parts:
+        for pat in HARD_EXCLUDED_SEGMENTS:
+            if fnmatch.fnmatch(seg, pat):
+                return True
+    return False
+
+
+def _file_excluded(path: Path) -> bool:
+    name = path.name.lower()
+    return any(fnmatch.fnmatch(name, g) for g in HARD_EXCLUDED_FILE_GLOBS)
+
+
+def _is_link(p: Path) -> bool:
+    """True for a symlink or junction, and for anything whose link status can't be read (fail closed)."""
+    q = _io(p)
+    try:
+        os.lstat(q)  # pathlib's is_symlink() hides errors; a path we can't lstat is treated as a link
+        if q.is_symlink() or bool(getattr(q, "is_junction", lambda: False)()):
+            return True
+    except OSError:
+        return True
+    try:
+        os.readlink(q)  # also catches junctions on Pythons without Path.is_junction (before 3.12)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def iter_source_files(root: Path, excludes: list[str]) -> list[Path]:
+    out: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        d = Path(dirpath)
+        rel = d.relative_to(root)
+        if _segment_excluded(rel) or any(fnmatch.fnmatch(str(rel).replace("\\", "/").lower(), e.lower()) for e in excludes):
+            dirnames[:] = []
+            continue
+        # prune excluded children early
+        dirnames[:] = [n for n in dirnames if not _segment_excluded(Path(n)) and not _is_link(d / n)]
+        for fn in filenames:
+            p = d / fn
+            if _is_link(p):
+                continue  # never follow a link: it could point into a patient or other excluded folder
+            out.append(p)
+    out.sort()
+    return out
+
+
+def _pick(cols: list[str], names: list[str]) -> str | None:
+    low = {c.lower(): c for c in cols}
+    for n in names:
+        if n.lower() in low:
+            return low[n.lower()]
+    return None
+
+
+BUCKET_NAMES = ["privacy_bucket", "bucket"]
+DEFAULT_LABEL_FILES = [{"path": "http_manifest_cache.json", "records": "scan_index"},
+                       {"path": "diffs/manifest_prev.json", "records": "documents"}]
+PHI_NAMES = ["phi_flags", "phi_flag", "phi_count"]
+
+
+def _phi_zero(v: Any) -> bool:
+    try:
+        return v is not None and not isinstance(v, bool) and str(v).strip() != "" and float(v) == 0.0
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def rag_store_labels(root: Path, src: dict[str, Any], con: Any, dcols: list[str], d_id: str | None):
+    """Privacy labels per document, from every place the clinical RAG keeps them.
+
+    Sources, each used when present: the catalogue's documents table, the router (guidelines_router.json, one entry
+    per document), the pipeline's scan manifests (label_files, default http_manifest_cache.json scan_index and
+    diffs/manifest_prev.json documents) and the chunk store (guidelines_chunks.parquet, one row per chunk). A document's labels are the union
+    of all of them, so one BUCKET_3 chunk, or one non-zero phi_flags anywhere, refuses the whole document.
+    Returns ({doc_id: (set of buckets, list of phi values)}, [names of the sources read]).
+    If the chunk store exists it MUST be read (pyarrow needed): this fails closed rather than skip it.
+    """
+    labels: dict[str, tuple[set[str], list[Any]]] = {}
+    used: list[str] = []
+
+    def add(did: Any, bucket: Any, phi: Any, has_phi: bool) -> None:
+        if did is None:
+            return
+        b, ph = labels.setdefault(str(did), (set(), []))
+        b.add(str(bucket or "").strip())
+        if has_phi:
+            ph.append(phi)
+
+    d_bucket, d_phi = _pick(dcols, BUCKET_NAMES), _pick(dcols, PHI_NAMES)
+    if d_id and (d_bucket or d_phi):
+        sel = f"SELECT {d_id}, {d_bucket or 'NULL'}, {d_phi or 'NULL'} FROM documents"
+        for did, bucket, phi in con.execute(sel):
+            if d_bucket:
+                add(did, bucket, phi, bool(d_phi))
+            else:
+                labels.setdefault(str(did), (set(), []))[1].append(phi)
+        used.append("catalogue")
+
+    router = root / src.get("router", "guidelines_router.json")
+    if _io(router).is_file():
+        data = json.loads(_io(router).read_text(encoding="utf-8"))
+        docs = data.get("documents", []) if isinstance(data, dict) else data if isinstance(data, list) else []
+        for doc in docs:
+            if not isinstance(doc, dict):
+                continue
+            bk = next((k for k in BUCKET_NAMES if k in doc), None)
+            pk = next((k for k in PHI_NAMES if k in doc), None)
+            did = doc.get("doc_id")
+            if bk:
+                add(did, doc.get(bk), doc.get(pk) if pk else None, bool(pk))
+            elif pk and did is not None:
+                labels.setdefault(str(did), (set(), []))[1].append(doc.get(pk))
+        used.append("router")
+
+    # Per-document scan manifests written by the clinical pipeline (the same records the RAG's HTTP guard checks).
+    # A record flagged bad, with phi hits, or not cloud-eligible counts as a non-zero phi_flags.
+    for lf in src.get("label_files", DEFAULT_LABEL_FILES):
+        path = root / lf["path"]
+        if not _io(path).is_file():
+            continue
+        data = json.loads(_io(path).read_text(encoding="utf-8"))
+        recs = data.get(lf["records"]) if isinstance(data, dict) else None
+        if not isinstance(recs, dict):
+            raise FailClosed(f"Label file {lf['path']} has no '{lf['records']}' map")
+        for key, rec in recs.items():
+            if not isinstance(rec, dict):
+                continue
+            did = rec.get("doc_id", key)
+            if did is None or str(did) != str(key):
+                add(key, "", None, True)  # mismatched record: refuse both ids it names
+                if did is not None:
+                    add(did, "", None, True)
+                continue
+            phi = rec.get("phi_flags") if "phi_flags" in rec else None
+            if rec.get("bad") or rec.get("has_phi_hits") or rec.get("cloud_eligible") is False:
+                phi = 1
+            if "privacy_bucket" in rec:
+                add(did, rec.get("privacy_bucket"), phi, True)
+            else:
+                labels.setdefault(str(did), (set(), []))[1].append(phi)
+        used.append(lf["path"])
+
+    chunks = root / src.get("chunks", "guidelines_chunks.parquet")
+    if _io(chunks).is_file():
+        try:
+            import pyarrow.parquet as pq  # type: ignore
+        except ImportError:
+            raise FailClosed("Clinical chunk store needs pyarrow to check privacy labels: pip install pyarrow")
+        pf = pq.ParquetFile(str(_io(chunks)))
+        names = list(pf.schema_arrow.names)
+        c_id, c_bucket, c_phi = _pick(names, ["doc_id", "document_id"]), _pick(names, BUCKET_NAMES), _pick(names, PHI_NAMES)
+        if not c_id or not (c_bucket or c_phi):
+            raise FailClosed("Clinical chunk store layout not recognised. columns: " + ", ".join(names))
+        want = [c for c in (c_id, c_bucket, c_phi) if c]
+        for batch in pf.iter_batches(columns=want, batch_size=65536):
+            cols = batch.to_pydict()
+            ids = cols[c_id]
+            bks = cols.get(c_bucket) if c_bucket else None
+            phs = cols.get(c_phi) if c_phi else None
+            for i, did in enumerate(ids):
+                if bks is not None:
+                    add(did, bks[i], phs[i] if phs is not None else None, phs is not None)
+                elif did is not None:
+                    labels.setdefault(str(did), (set(), []))[1].append(phs[i])
+        used.append("chunks")
+    return labels, used
+
+
+def rag_store_documents(root: Path, src: dict[str, Any], report: Report):
+    """Clinical library: whole documents rebuilt from the clinical RAG's own catalogue (guidelines_catalog.sqlite).
+
+    This is exactly what the PC's clinical RAG searches. Each document's parent sections are joined in order.
+    Privacy labels (bucket, phi_flags) come from rag_store_labels. A document is sent only if it has at least one
+    bucket, every bucket is allowed and none is BUCKET_3, and (when required) it has phi_flags and all are 0.
+    Fails closed (stops the run) if the layout is not what this reader expects, naming only column names.
+    """
+    import sqlite3
+
+    db = root / src.get("store", "guidelines_catalog.sqlite")
+    if not _io(db).is_file():
+        raise FailClosed("Clinical library catalogue not found")
+    allowed = list(src.get("allowed_buckets", []))
+    if not allowed:
+        raise FailClosed("Clinical library source has no allowed_buckets")
+    con = sqlite3.connect(_io(db).resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        def cols(table: str) -> list[str]:
+            return [r[1] for r in con.execute(f"PRAGMA table_info({table})")]
+        dcols, pcols = cols("documents"), cols("parent_sections")
+        d_id = _pick(dcols, ["doc_id", "id"])
+        d_title = _pick(dcols, ["title", "doc_title", "display_title", "name", "filename", "source_file"])
+        p_doc = _pick(pcols, ["doc_id", "document_id"])
+        p_text = _pick(pcols, ["parent_section_text", "text"])
+        p_order = _pick(pcols, ["ordinal", "section_index", "seq", "position", "parent_index", "start_page", "parent_id"])
+        need_phi = src.get("require_phi_flags_zero", True)
+        if not (d_id and p_doc and p_text):
+            raise FailClosed(
+                "Clinical catalogue layout not recognised. documents columns: " + ", ".join(dcols)
+                + " | parent_sections columns: " + ", ".join(pcols))
+        labels, used = rag_store_labels(root, src, con, dcols, d_id)
+        if not any(b - {""} for b, _ in labels.values()):
+            raise FailClosed("No privacy bucket found for any clinical document (looked in: "
+                             + (", ".join(used) or "nothing") + ")")
+        if need_phi and not any(ph for _, ph in labels.values()):
+            raise FailClosed("No phi_flags found for any clinical document (looked in: "
+                             + (", ".join(used) or "nothing") + "). Set require_phi_flags_zero false only on josh's word.")
+        report.label_sources = used
+        meta: dict[str, str] = {}
+        for did, title in con.execute(f"SELECT {d_id}, {d_title or d_id} FROM documents"):
+            meta[str(did)] = str(title or did)
+
+        def allowed_doc(did: str) -> bool:
+            buckets, phis = labels.get(did, (set(), []))
+            bad = [b for b in buckets if not b or b.upper().startswith("BUCKET_3")
+                   or not any(fnmatch.fnmatch(b, a) for a in allowed)]
+            if not buckets or bad:
+                shown = (bad[0] if bad else "")[:40] or "none"
+                report.skip(f"catalogue_bucket_not_allowed:{shown}", Path(did))
+                report.refused_origins.add(did)
+                return False
+            if need_phi and (not phis or not all(_phi_zero(v) for v in phis)):
+                report.skip("catalogue_phi_flags_not_zero_or_missing", Path(did))
+                report.refused_origins.add(did)
+                return False
+            return True
+
+        # Decide every document first, so a refused one is recorded even if it has no sections left.
+        ok_ids = {did for did in sorted(meta) if allowed_doc(did)}
+        # Stream one document at a time (the catalogue holds ~250M characters).
+        order = f"{p_doc}, {p_order}" if p_order else f"{p_doc}, rowid"
+        cur_id: str | None = None
+        parts: list[str] = []
+        done: set[str] = set()
+        rows = con.execute(f"SELECT {p_doc}, {p_text} FROM parent_sections ORDER BY {order}")
+        for did, text in itertools.chain(rows, [(None, None)]):
+            did = None if did is None else str(did)
+            if did != cur_id:
+                if cur_id is not None and cur_id in meta:
+                    done.add(cur_id)
+                    if cur_id in ok_ids:
+                        yield cur_id, meta[cur_id], "\n\n".join(parts)
+                cur_id, parts = did, []
+            if did is not None:
+                parts.append(str(text or ""))
+        for did in sorted(ok_ids - done):
+            report.skip("catalogue_no_text", Path(did))
+    finally:
+        con.close()
+
+
+def router_paths(root: Path, src: dict[str, Any], report: Report) -> list[Path]:
+    """Clinical library: only documents the clinical-library router lists with an allowed privacy bucket.
+
+    The router (guidelines_router.json) is the clinical RAG's own catalogue. Its documents are curated Markdown, so
+    the folder exclusions above (which target raw OCR and patient folders) do not apply; the patient filter still
+    runs on every document. A BUCKET_3 document is never allowed, whatever the config says.
+    """
+    router = root / src.get("router", "guidelines_router.json")
+    if not router.is_file():
+        raise FailClosed("Clinical library router file not found")
+    allowed = list(src.get("allowed_buckets", []))
+    if not allowed:
+        raise FailClosed("Clinical library source has no allowed_buckets")
+    library_root = root / src.get("library_root", ".")
+    data = json.loads(router.read_text(encoding="utf-8"))
+    out: list[Path] = []
+    for doc in data.get("documents", []) if isinstance(data, dict) else []:
+        if not isinstance(doc, dict):
+            continue
+        bucket = str(doc.get("privacy_bucket") or "").strip()
+        if not bucket or bucket.upper().startswith("BUCKET_3") or not any(fnmatch.fnmatch(bucket, a) for a in allowed):
+            report.skip(f"router_bucket_not_allowed:{bucket[:40] or 'none'}", Path(str(doc.get("doc_id") or "?")))
+            continue
+        rel = str(doc.get("verbatim_md") or "").strip()
+        if not rel:
+            report.skip("router_no_markdown", Path(str(doc.get("doc_id") or "?")))
+            continue
+        target = (library_root / rel).resolve()
+        if library_root.resolve() not in target.parents:
+            report.skip("router_path_outside_library", target)
+            continue
+        out.append(target)
+    return out
+
+
+# --------------------------------------------------------------------------------------------- extraction
+
+def _office_text(path: Path) -> str:
+    parts: list[str] = []
+    with zipfile.ZipFile(path, "r") as zf:
+        if sum(i.file_size for i in zf.infolist()) > MAX_OFFICE_UNCOMPRESSED:
+            raise ValueError("office file too large uncompressed")
+        names = sorted(n for n in zf.namelist() if n.endswith(".xml") and (
+            n.startswith("word/document") or n.startswith("word/header") or n.startswith("word/footer")
+            or n.startswith("ppt/slides/slide") or n.startswith("ppt/notesSlides/")))
+        for name in names:
+            root = ElementTree.fromstring(zf.read(name))
+            # Paragraph breaks: Word <w:p>, PowerPoint <a:p>
+            paras: list[str] = []
+            for el in root.iter():
+                if el.tag.endswith("}p"):
+                    t = "".join(x.text or "" for x in el.iter() if x.tag.endswith("}t")).strip()
+                    if t:
+                        paras.append(t)
+            parts.append("\n\n".join(paras))
+    return "\n\n".join(p for p in parts if p).strip()
+
+
+def _pdf_text(path: Path) -> str:
+    try:
+        import fitz  # PyMuPDF
+        with fitz.open(path) as doc:
+            if doc.is_encrypted:
+                raise ValueError("encrypted")
+            return "\n\n".join(page.get_text("text") for page in doc).strip()
+    except ImportError:
+        pass
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:
+        raise NoExtractor("no PDF text extractor (install PyMuPDF or pypdf)") from exc
+    reader = PdfReader(str(path))
+    if reader.is_encrypted:
+        raise ValueError("encrypted")
+    return "\n\n".join((page.extract_text() or "") for page in reader.pages).strip()
+
+
+_TAG_RE = re.compile(r"<(script|style)[^>]*>.*?</\1>|<[^>]+>", re.IGNORECASE | re.DOTALL)
+
+
+def _io(path: Path) -> Path:
+    """Path to use for file access. On Windows, paths over the old 260-character limit need the \\\\?\\ prefix."""
+    p = str(path)
+    if os.name == "nt" and len(p) >= 240 and not p.startswith("\\\\?\\") and path.is_absolute():
+        if p.startswith("\\\\"):  # network share: \\server\share -> \\?\UNC\server\share
+            return Path("\\\\?\\UNC\\" + p[2:])
+        return Path("\\\\?\\" + p)
+    return path
+
+
+def extract_text(path: Path) -> str:
+    ext = path.suffix.lower()
+    if ext in TEXT_EXT:
+        return path.read_text(encoding="utf-8", errors="replace")
+    if ext in HTML_EXT:
+        return html.unescape(_TAG_RE.sub(" ", path.read_text(encoding="utf-8", errors="replace")))
+    if ext in OFFICE_EXT:
+        return _office_text(path)
+    if ext in PDF_EXT:
+        return _pdf_text(path)
+    raise ValueError("unsupported")
+
+
+def root_id(source: str, root: str) -> str:
+    return hashlib.sha1(f"{source}|{root.lower()}".encode("utf-8")).hexdigest()[:8]
+
+
+def screen_fingerprint() -> str:
+    """Changes whenever the screening rules change, so every document is screened again (nothing kept on trust)."""
+    h = hashlib.sha256(SCRIPT_VERSION.encode())
+    spec = getattr(patient_filter, "DEFAULT_SPEC_PATH", None)
+    try:
+        h.update(Path(spec).read_bytes() if spec else b"no-spec")
+    except OSError:
+        h.update(b"spec-unreadable")
+    for part in (HARD_EXCLUDED_SEGMENTS, HARD_EXCLUDED_FILE_GLOBS, WA_HEALTH_MARKERS.pattern, SECRET_MARKERS.pattern):
+        h.update(json.dumps(part).encode())
+    return h.hexdigest()[:16]
+
+
+def safe_key(source: str, origin: str, title: str, rid: str = "") -> str:
+    digest = hashlib.sha1(f"{source}|{rid}|{origin}".encode("utf-8")).hexdigest()[:12]
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", title)[:60].strip("_") or "doc"
+    return f"{source}__{digest}__{stem}.md"
+
+
+SCREEN_TIERS = ("store_send", getattr(patient_filter, "PATIENT_WRITE_TIER", "paperclip_write"))
+
+
+def screen(c: Candidate, text: str, report: Report) -> bool:
+    """True when the document may go to the cloud copy. Whole-document decision; nothing is redacted and sent."""
+    blob_meta = f"{c.title}\n{c.origin}"
+    # Meta alone, text alone, and both together (co-occurrence rules can fire only across them). No source_path:
+    # the filter's synthetic-fixture exemption is for test files, and a folder name proves nothing about content.
+    # Both shared tiers must pass: store/send (the cloud-payload tier, working-rules.md) and the stricter write tier
+    # (wider patient-name detection near a UMRN/MRN).
+    for label, value in (("meta", blob_meta), ("text", text), ("combined", f"{blob_meta}\n\n{text}")):
+        for tier in SCREEN_TIERS:
+            res = patient_filter.check_patient_data(value, tier=tier)
+            if res.get("degraded"):
+                raise FailClosed("Patient filter spec is degraded (sensitive-patterns.json missing or corrupt)")
+            if res.get("blocked"):
+                report.skip(f"patient_filter_{label}", c.path)
+                return False
+    if SECRET_MARKERS.search(text) or SECRET_MARKERS.search(blob_meta):
+        report.skip("secret_marker", c.path)
+        return False
+    if c.source == "attachments" and (WA_HEALTH_MARKERS.search(text) or WA_HEALTH_MARKERS.search(blob_meta)):
+        report.skip("wa_health_attachment", c.path)
+        return False
+    return True
+
+
+def split_for_upload(text: str, limit: int = MAX_MARKDOWN_BYTES - 64 * 1024) -> list[str]:
+    """Whole document if it fits; otherwise parts on paragraph breaks, each under the upload size limit."""
+    if len(text.encode("utf-8")) <= limit:
+        return [text]
+    parts: list[str] = []
+    cur: list[str] = []
+    size = 0
+    for para in text.split("\n\n"):
+        n = len(para.encode("utf-8")) + 2
+        while n > limit:  # one enormous paragraph: hard cut
+            if cur:
+                parts.append("\n\n".join(cur)); cur, size = [], 0
+            cut = para.encode("utf-8")[:limit].decode("utf-8", "ignore")
+            parts.append(cut); para = para[len(cut):]; n = len(para.encode("utf-8")) + 2
+        if size + n > limit and cur:
+            parts.append("\n\n".join(cur)); cur, size = [], 0
+        cur.append(para); size += n
+    if cur:
+        parts.append("\n\n".join(cur))
+    return parts
+
+
+def build_markdown(c: Candidate, text: str, synced_at: str) -> str:
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    header = f"# {c.title}\n\nLibrary: {c.source}. Original: {c.origin}. Synced: {synced_at}.\n\n"
+    return header + text + "\n"
+
+
+def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synced_at: str,
+            only_source: str | None = None, limit: int | None = None,
+            extractor: Callable[[Path], str] = extract_text) -> tuple[list[Candidate], set[str]]:
+    """Returns candidates to keep in the cloud copy, and the set of root ids that were readable this run."""
+    items = state.setdefault("items", {})
+    fingerprint = screen_fingerprint()
+    state["screen_fingerprint"] = fingerprint  # informational; trust is decided per item below
+    by_origin = {(v.get("root_id"), v.get("origin")): k for k, v in items.items()}
+    keep: list[Candidate] = []
+    readable_sources: set[str] = set()
+
+    def keep_previous(prev_key: str | None, prev: dict[str, Any] | None) -> None:
+        # A file that exists but could not be read this run (locked, Drive hiccup, missing PDF library) keeps its
+        # previous cloud copy as it is: a passing read failure must never delete it. It was screened when uploaded.
+        if prev_key and prev:
+            c0 = Candidate(source=prev.get("source", ""), origin=prev.get("origin", ""), path=Path(prev.get("origin", "")),
+                           title="", root_id=prev.get("root_id", ""))
+            c0.key, c0.md_sha = prev_key, prev.get("md_sha", "")
+            keep.append(c0)
+
+    def collect_text(name: str, rid: str, origin: str, title: str, text: str, where: Path) -> None:
+        """A document that arrives as text (clinical catalogue): screen it whole, split only for upload size."""
+        src_sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if len(text.strip()) < MIN_TEXT_CHARS:
+            report.skip("too_little_text_or_scan", where)
+            return
+        base = Candidate(source=name, origin=origin, path=where, title=title, root_id=rid)
+        prev_keys = [k for k, v in items.items() if v.get("root_id") == rid and (v.get("origin") == origin
+                     or str(v.get("origin", "")).startswith(origin + "#p"))]
+        if prev_keys and all(items[k].get("fp") == fingerprint and items[k].get("src_sha") == src_sha for k in prev_keys):
+            for k in prev_keys:  # unchanged and screened under the same rules: keep as is
+                c0 = Candidate(source=name, origin=items[k].get("origin", origin), path=where, title=title, root_id=rid)
+                c0.key, c0.md_sha = k, items[k].get("md_sha", "")
+                keep.append(c0)
+            report.include(name)
+            return
+        if not screen(base, text, report):
+            report.refused_keys.update(prev_keys)
+            return
+        pieces = split_for_upload(text)
+        for i, piece in enumerate(pieces, 1):
+            o = origin if len(pieces) == 1 else f"{origin}#p{i}"
+            t = title if len(pieces) == 1 else f"{title} (part {i} of {len(pieces)})"
+            c = Candidate(source=name, origin=o, path=where, title=t, root_id=rid)
+            md = build_markdown(c, piece, synced_at)
+            c.markdown, c.md_sha = md, hashlib.sha256(md.encode("utf-8")).hexdigest()
+            c.key = safe_key(name, o, t, rid)
+            c._fp, c._src_sha = fingerprint, src_sha  # type: ignore[attr-defined]
+            keep.append(c)
+        report.include(name)
+
+    for src in config.get("sources", []):
+        name = src.get("source")
+        if name not in VALID_SOURCES:
+            raise FailClosed(f"Unknown source name in config: {name!r}")
+        if only_source and name != only_source:
+            continue
+        if not src.get("enabled", True):
+            continue
+        kind = src.get("kind", "folder")
+        root = Path(os.path.expandvars(src.get("root", "")))
+        rid = root_id(name, str(root))  # from the configured path, so it stays stable
+        if not src.get("root") or not root.is_dir():
+            report.missing_roots.append(f"{name}: {root}")
+            continue
+        # The configured folder may itself be a link or junction (the clinical library is): work from its real
+        # location so every path below it, and each document's origin, is measured from the same place.
+        configured, root = root, root.resolve()
+        if kind == "rag_store":
+            for did, title, text in rag_store_documents(root, src, report):
+                if limit is not None and len(keep) >= limit:
+                    break
+                report.seen += 1
+                collect_text(name, rid, did, title, text, Path(did))
+            readable_sources.add(rid)  # the catalogue was read; documents no longer in it are removed
+            # Re-bucketed or flagged documents come out first, never held back by the delete guard.
+            for k, v in items.items():
+                o = str(v.get("origin", ""))
+                if v.get("root_id") == rid and (o in report.refused_origins or o.split("#p")[0] in report.refused_origins):
+                    report.refused_keys.add(k)
+            continue
+        if kind == "folder":
+            if _segment_excluded(configured) or _segment_excluded(root):
+                raise FailClosed(f"Configured root is inside a hard-excluded folder: {name}")
+            paths = iter_source_files(root, src.get("exclude", []))
+        elif kind == "router":
+            paths = router_paths(root, src, report)
+        else:
+            raise FailClosed(f"Unknown source kind: {kind!r}")
+        seen_before = report.seen
+        root_had_items = any(v.get("root_id") == rid for v in items.values())
+        allowed_ext = {e.lower() for e in src.get("extensions", sorted(SUPPORTED_EXT))} & SUPPORTED_EXT
+        for path in paths:
+            if limit is not None and len(keep) >= limit:
+                break
+            report.seen += 1
+            if _file_excluded(path):
+                report.skip("excluded_file_type", path)
+                continue
+            if path.suffix.lower() not in allowed_ext:
+                report.skip("unsupported_type", path)
+                continue
+            try:
+                st = _io(path).stat()
+            except OSError as exc:
+                report.skip("unreadable_not_found" if isinstance(exc, FileNotFoundError) else "unreadable", path)
+                prev_key = by_origin.get((rid, str(path.relative_to(root)).replace("\\", "/"))) if kind == "folder" else None
+                keep_previous(prev_key, items.get(prev_key) if prev_key else None)
+                continue
+            if st.st_size > MAX_SOURCE_BYTES:
+                report.skip("too_large", path)
+                continue
+            origin = str(path.relative_to(root)).replace("\\", "/")
+            c = Candidate(source=name, origin=origin, path=path, title=path.stem, root_id=rid)
+            # Unchanged since the last run AND the screening rules are the same: reuse the previous decision.
+            prev_key = by_origin.get((rid, origin))
+            prev = items.get(prev_key) if prev_key else None
+            if prev and prev.get("fp") == fingerprint and prev.get("mtime") == int(st.st_mtime) and prev.get("size") == st.st_size:
+                c.key, c.md_sha = prev_key, prev.get("md_sha", "")
+                keep.append(c)
+                report.include(name)
+                continue
+            try:
+                text = extractor(_io(path))
+            except FailClosed:
+                raise
+            except NoExtractor:
+                report.skip("no_pdf_extractor", path)
+                keep_previous(prev_key, prev)
+                continue
+            except Exception:
+                report.skip("extract_failed", path)
+                keep_previous(prev_key, prev)
+                continue
+            if len(text.strip()) < MIN_TEXT_CHARS:
+                report.skip("too_little_text_or_scan", path)
+                continue
+            if not screen(c, text, report):
+                if prev_key:
+                    report.refused_keys.add(prev_key)  # removing refused content is never held back by the delete guard
+                continue
+            md = build_markdown(c, text, synced_at)
+            if len(md.encode("utf-8")) > MAX_MARKDOWN_BYTES:
+                report.skip("markdown_too_large", path)
+                continue
+            c.markdown = md
+            c.md_sha = hashlib.sha256(md.encode("utf-8")).hexdigest()
+            c.key = safe_key(name, origin, c.title, rid)
+            c._mtime = int(st.st_mtime)  # type: ignore[attr-defined]
+            c._size = st.st_size         # type: ignore[attr-defined]
+            c._fp = fingerprint          # type: ignore[attr-defined]
+            keep.append(c)
+            report.include(name)
+        # A root that suddenly yields nothing (unmounted, empty Drive placeholder) never empties its part of the copy.
+        # (Only when no files were there at all: if screening dropped every file, its old items must be deleted.)
+        # A router whose catalogue was read is readable even if every entry was refused (refused items get deleted).
+        if kind != "router" and report.seen == seen_before and root_had_items:
+            report.missing_roots.append(f"{name}: {root} (no documents found)")
+        else:
+            readable_sources.add(rid)
+    return keep, readable_sources
+
+
+# --------------------------------------------------------------------------------------------- cf CLI
+
+class CfClient:
+    def __init__(self, instance: str, cf_bin: str | None = None, namespace: str = "default"):
+        self.instance = instance
+        self.namespace = namespace
+        self.cf = cf_bin or shutil.which("cf") or shutil.which("cf.cmd")
+        if not self.cf:
+            raise FailClosed("Cloudflare CLI `cf` not found on PATH")
+
+    def _run(self, args: list[str], *alternates: list[str]) -> str:
+        last = ""
+        for cmd_args in [args, *alternates]:
+            for retry in range(3):
+                res = subprocess.run([self.cf, *cmd_args], capture_output=True, text=True, check=False)
+                if res.returncode == 0:
+                    return res.stdout
+                last = (res.stderr or res.stdout or "").strip()[:300]
+                if re.search(r"unknown (?:argument|option)|unexpected argument|non-option arguments", last, re.I):
+                    break  # try the next flag spelling
+                time.sleep(3 * (retry + 1))
+        raise RuntimeError(f"cf {' '.join(args[:3])} failed: {last}")
+
+    def upload(self, md_path: Path, metadata: dict[str, str]) -> str:
+        meta = json.dumps(metadata, separators=(",", ":"))
+        out = self._run(
+            # cf CLI checked on the PC 13 Dec: --name (namespace), --id (instance) and --search exist; --namespace,
+            # --instance-id and --key do not.
+            ["ai-search", "items", "upload", self.instance, "--name", self.namespace, "--file", str(md_path), "--metadata", meta],
+            ["ai-search", "items", "upload", "--id", self.instance, "--name", self.namespace, "--file", str(md_path), "--metadata", meta],
+        )
+        try:
+            data = json.loads(out)
+        except json.JSONDecodeError:
+            return ""
+        data = data.get("result", data) if isinstance(data, dict) else data
+        return str(data.get("id") or "") if isinstance(data, dict) else ""
+
+    def find_id(self, key: str) -> str:
+        out = self._run(
+            ["ai-search", "items", "list", "--id", self.instance, "--name", self.namespace, "--search", key],
+            ["ai-search", "items", "list", self.instance, "--name", self.namespace, "--search", key],
+        )
+        try:
+            rows = json.loads(out)
+        except json.JSONDecodeError as exc:
+            # Unknown is not "absent": the caller must keep its record rather than forget a possibly live item.
+            raise RuntimeError("cf items list returned unreadable output") from exc
+        if isinstance(rows, dict):
+            rows = rows.get("result", [])
+        for row in rows if isinstance(rows, list) else []:
+            if isinstance(row, dict) and row.get("key") == key:
+                return str(row.get("id") or "")
+        return ""
+
+    def public_endpoint_off(self) -> bool:
+        """True only when the instance config says the public endpoint is disabled. Unknown counts as not off."""
+        try:
+            out = self._run(
+                ["ai-search", "get", self.instance, "--name", self.namespace],
+                ["ai-search", "get", self.instance],
+            )
+            data = json.loads(out)
+        except (RuntimeError, json.JSONDecodeError):
+            return False
+        if isinstance(data, dict) and isinstance(data.get("result"), dict):
+            data = data["result"]
+        params = data.get("public_endpoint_params") if isinstance(data, dict) else None
+        if isinstance(params, dict) and params.get("enabled") is False:
+            return True
+        # A never-configured public endpoint may be reported without params; then the id must be absent too.
+        return isinstance(data, dict) and params is None and not data.get("public_endpoint_id")
+
+    def delete(self, item_id: str) -> None:
+        try:
+            self._delete(item_id)
+        except RuntimeError as exc:
+            if not re.search(r"not.?found|404|does not exist", str(exc), re.I):
+                raise
+
+    def _delete(self, item_id: str) -> None:
+        self._run(
+            ["ai-search", "items", "delete", item_id, "--id", self.instance, "--name", self.namespace, "--force"],
+            ["ai-search", "items", "delete", self.instance, item_id, "--name", self.namespace, "--force"],
+        )
+
+
+# --------------------------------------------------------------------------------------------- plan + apply
+
+def plan(keep: list[Candidate], readable: set[str], state: dict[str, Any], report: Report) -> tuple[list[Candidate], list[str]]:
+    items = state.setdefault("items", {})
+    keep_keys = {c.key for c in keep}
+    uploads = [c for c in keep if c.markdown and items.get(c.key, {}).get("md_sha") != c.md_sha]
+    report.unchanged = len(keep) - len(uploads)
+    # Only delete items whose source root was readable this run (an offline Drive must not empty the copy).
+    deletes = [k for k, v in items.items() if k not in keep_keys and v.get("root_id") in readable]
+    report.to_upload, report.to_delete = len(uploads), len(deletes)
+    report.tokens_to_upload = int(sum(len(c.markdown.encode("utf-8")) for c in uploads) / BYTES_PER_TOKEN) + 1 if uploads else 0
+    return uploads, deletes
+
+
+def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], report: Report, client: CfClient,
+          max_tokens: int, allow_mass_delete: bool, state_path: Path) -> None:
+    items = state.setdefault("items", {})
+
+    def delete_key(k: str) -> None:
+        try:
+            item_id = items[k].get("item_id") or client.find_id(k)
+            if item_id:
+                client.delete(item_id)
+            items.pop(k, None)
+            report.deleted += 1
+        except RuntimeError:
+            report.upload_errors += 1
+        save_state(state_path, state)
+
+    # Content that screening now refuses comes out first, before any guard or cap can stop the run.
+    for k in [k for k in deletes if k in report.refused_keys]:
+        delete_key(k)
+    deletes = [k for k in deletes if k not in report.refused_keys]
+    if not allow_mass_delete:
+        per_root: dict[str, int] = {}
+        for k in deletes:
+            if k in report.refused_keys:
+                continue
+            per_root[items[k].get("root_id", "")] = per_root.get(items[k].get("root_id", ""), 0) + 1
+        for rid, n in per_root.items():
+            total = sum(1 for v in items.values() if v.get("root_id") == rid)
+            # Small folders get the guard too: wiping every item of a folder always needs --allow-mass-delete.
+            if n > MASS_DELETE_FRACTION * total and (n > 2 or n == total):
+                raise FailClosed(f"Would delete {n} of {total} cloud items from one folder (>20%); rerun with --allow-mass-delete if intended")
+    if uploads and not client.public_endpoint_off():
+        raise FailClosed("Could not confirm the AI Search instance has its public endpoint OFF; nothing sent")
+    if report.tokens_to_upload > max_tokens:
+        raise FailClosed(f"Upload is about {report.tokens_to_upload:,} tokens, over --max-tokens {max_tokens:,}; nothing sent")
+    with tempfile.TemporaryDirectory(prefix="libsync_") as tmp:
+        for c in uploads:
+            try:
+                old_id = items.get(c.key, {}).get("item_id") or (client.find_id(c.key) if c.key in items else "")
+                if old_id:
+                    client.delete(old_id)
+                # Forget the old copy before uploading: if the upload fails, the next run uploads again.
+                items.pop(c.key, None)
+                p = Path(tmp) / c.key
+                p.write_text(c.markdown, encoding="utf-8")
+                item_id = client.upload(p, {
+                    "title": c.title[:120], "source": c.source, "origin": c.origin[:400], "synced_at": state["synced_at"],
+                })
+                p.unlink(missing_ok=True)
+                # Record the upload at once (and save) so a crash or idle-end stop never leaves an untracked copy.
+                items[c.key] = {
+                    "source": c.source, "root_id": c.root_id, "origin": c.origin, "md_sha": c.md_sha, "item_id": item_id or "",
+                    "mtime": getattr(c, "_mtime", 0), "size": getattr(c, "_size", 0), "fp": getattr(c, "_fp", ""),
+                    "src_sha": getattr(c, "_src_sha", ""),
+                }
+                report.uploaded += 1
+                save_state(state_path, state)
+                if not item_id:
+                    try:
+                        items[c.key]["item_id"] = client.find_id(c.key)
+                    except RuntimeError:
+                        pass  # the key is tracked; a later delete looks the id up again
+            except RuntimeError:
+                report.upload_errors += 1
+                save_state(state_path, state)
+        for k in deletes:
+            delete_key(k)
+    save_state(state_path, state)
+
+
+# --------------------------------------------------------------------------------------------- state + main
+
+def load_state(path: Path) -> dict[str, Any]:
+    if path.is_file():
+        return json.loads(path.read_text(encoding="utf-8"))
+    return {"items": {}}
+
+
+def save_state(path: Path, state: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def write_local_report(state_dir: Path, report: Report) -> Path:
+    """PC-only: which files were skipped and why. Never uploaded, never printed."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    p = state_dir / "last-run-skipped.tsv"
+    with p.open("w", encoding="utf-8") as f:
+        for reason, path in report.skipped_paths:
+            f.write(f"{reason}\t{path}\n")
+    return p
+
+
+def summary(report: Report, applied: bool) -> dict[str, Any]:
+    billable = max(0, report.tokens_to_upload - FREE_TOKENS_PER_MONTH)
+    return {
+        "mode": "apply" if applied else "dry-run",
+        "files_seen": report.seen,
+        "included_by_source": report.included,
+        "clinical_label_sources": report.label_sources,
+        "skipped_by_reason": report.skipped,
+        "missing_roots": len(report.missing_roots),
+        "unchanged": report.unchanged,
+        "to_upload": report.to_upload,
+        "to_delete": report.to_delete,
+        "uploaded": report.uploaded,
+        "deleted": report.deleted,
+        "errors": report.upload_errors,
+        "estimated_tokens_to_upload": report.tokens_to_upload,
+        "estimated_cost_usd_if_free_allowance_unused": round(billable / 1e6 * USD_PER_MILLION_TOKENS, 2),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    ap.add_argument("--state-dir", type=Path, default=DEFAULT_STATE_DIR)
+    ap.add_argument("--instance", default=DEFAULT_INSTANCE)
+    ap.add_argument("--apply", action="store_true", help="upload (default is a dry run that sends nothing)")
+    ap.add_argument("--source", choices=sorted(VALID_SOURCES), help="only this source")
+    ap.add_argument("--limit", type=int, help="stop after this many included documents (for a first small test)")
+    ap.add_argument("--max-tokens", type=int, default=20_000_000, help="cost cap for one run (default 20M, about US$11 beyond the free 5M)")
+    ap.add_argument("--allow-mass-delete", action="store_true")
+    args = ap.parse_args(argv)
+
+    lock = args.state_dir / "run.lock"
+    args.state_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+    except FileExistsError:
+        if time.time() - lock.stat().st_mtime < 6 * 3600:
+            print(json.dumps({"ok": False, "error": "another run is in progress"}))
+            return 2
+        lock.unlink(missing_ok=True)
+        return main(argv)
+    try:
+        config = json.loads(args.config.read_text(encoding="utf-8"))
+        state_path = args.state_dir / f"state-{args.instance}.json"
+        state = load_state(state_path)
+        state["synced_at"] = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+        report = Report()
+        keep, readable = collect(config, state, report, state["synced_at"], args.source, args.limit)
+        uploads, deletes = plan(keep, readable, state, report)
+        if args.source or args.limit:
+            deletes = []  # partial runs never delete
+            report.to_delete = 0
+        if args.apply:
+            apply(uploads, deletes, state, report, CfClient(args.instance), args.max_tokens, args.allow_mass_delete, state_path)
+        local = write_local_report(args.state_dir, report)
+        out = summary(report, args.apply)
+        out["ok"] = report.upload_errors == 0
+        out["pc_only_skip_report"] = str(local)
+        print(json.dumps(out, indent=2))
+        return 0 if out["ok"] else 1
+    except FailClosed as exc:
+        print(json.dumps({"ok": False, "fail_closed": str(exc)}))
+        return 3
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
