@@ -97,7 +97,7 @@ function loadOrCreateToken(env = process.env) {
   }
   return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     `Add-Type -AssemblyName System.Security; $b = [IO.File]::ReadAllBytes('${esc}'); [Console]::Out.Write([Text.Encoding]::UTF8.GetString([System.Security.Cryptography.ProtectedData]::Unprotect($b, $null, 'CurrentUser')).Trim())`],
-  opts).trim();
+  { ...opts, input: '' }).trim();
 }
 
 function tokenMatches(header, token) {

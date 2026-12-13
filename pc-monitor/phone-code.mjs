@@ -134,7 +134,7 @@ function unprotectFile(file) {
   const esc = file.replace(/'/g, "''");
   return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     `Add-Type -AssemblyName System.Security; $b = [IO.File]::ReadAllBytes('${esc}'); [Console]::Out.Write([Text.Encoding]::UTF8.GetString([System.Security.Cryptography.ProtectedData]::Unprotect($b, $null, 'CurrentUser')).Trim())`],
-  { encoding: 'utf8', windowsHide: true, timeout: 60_000 }).trim();
+  { encoding: 'utf8', windowsHide: true, timeout: 60_000, input: '' }).trim();
 }
 
 /**
