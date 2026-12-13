@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "title": "Finish search_everywhere setup",
+  "from": "Claude Code",
+  "created": "2026-12-13T08:00:00+08:00",
+  "closing": "When done, tell Claude \"done\" and it will re-test each agent and close the task.",
+  "done_message": "done: search_everywhere setup",
+  "steps": [
+    {
+      "title": "Hermes Cloud (Telegram)",
+      "detail": "Copies the approval and opens Telegram. Paste it into your private Cloud Hermes chat and send.",
+      "action": "copy_open",
+      "text": "approve search_everywhere",
+      "url": "tg://resolve?domain=example_hermes_bot"
+    },
+    {
+      "title": "OpenClaw connector",
+      "detail": "Copies the header with the key. In OpenClaw, open the edge hub connector, add it as a custom header, save.",
+      "action": "copy",
+      "text": "X-Edge-Key: {{secret}}",
+      "secret": "HermesSecrets/EDGE_HUB_KEY"
+    },
+    {
+      "title": "Merge gateway PR #20",
+      "detail": "Opens the PR (already deployed, checks green). Click Merge.",
+      "action": "open",
+      "url": "https://github.com/BigSimmo/example-gateway/pull/20"
+    },
+    {
+      "title": "Restart your PC",
+      "detail": "Save your work first. Tick this when the PC is back.",
+      "action": "none"
+    }
+  ]
+}
