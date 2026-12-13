@@ -1,0 +1,475 @@
+"""Tests for library_cloud_sync.py. Made-up data only. Run: python -I mcp/library-cloud-sync/test_library_cloud_sync.py"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import library_cloud_sync as lcs  # noqa: E402
+
+CLEAN = "Lithium monitoring. Check serum levels 12 hours after the last dose. " * 10
+PATIENT = "Referral letter. Jane Citizen UMRN A1234567 was admitted to the ward. " + CLEAN
+
+
+class FakeClient:
+    def __init__(self, public_off=True, fail_uploads=0):
+        self.uploads: list[tuple[str, dict]] = []
+        self.deletes: list[str] = []
+        self.n = 0
+        self.public_off = public_off
+        self.fail_uploads = fail_uploads
+
+    def public_endpoint_off(self) -> bool:
+        return self.public_off
+
+    def upload(self, path: Path, metadata: dict) -> str:
+        if self.fail_uploads:
+            self.fail_uploads -= 1
+            raise RuntimeError("cf upload failed")
+        self.n += 1
+        self.uploads.append((path.name, metadata))
+        assert path.read_text(encoding="utf-8").startswith("# ")
+        return f"id{self.n}"
+
+    def find_id(self, key: str) -> str:
+        return ""
+
+    def delete(self, item_id: str) -> None:
+        self.deletes.append(item_id)
+
+
+class SyncTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.lib = self.base / "Library"
+        self.att = self.base / "Attachments"
+        for d in (self.lib, self.att):
+            d.mkdir()
+        self.state_path = self.base / "state" / "state.json"
+        self.config = {"sources": [
+            {"source": "library", "root": str(self.lib)},
+            {"source": "attachments", "root": str(self.att)},
+        ]}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, rel: str, text: str, root: Path | None = None) -> Path:
+        p = (root or self.lib) / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        return p
+
+    def run_sync(self, state=None, apply=False, client=None, max_tokens=10**9, allow_mass_delete=False, extractor=lcs.extract_text):
+        state = state if state is not None else {"items": {}}
+        state["synced_at"] = "2026-12-13T06:00:00+00:00"
+        report = lcs.Report()
+        keep, readable = lcs.collect(self.config, state, report, state["synced_at"], extractor=extractor)
+        uploads, deletes = lcs.plan(keep, readable, state, report)
+        if apply:
+            lcs.apply(uploads, deletes, state, report, client or FakeClient(), max_tokens, allow_mass_delete, self.state_path)
+        return state, report
+
+    def test_patient_document_skipped_whole_clean_included(self):
+        self.write("guide.md", CLEAN)
+        self.write("referral.md", PATIENT)
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {"library": 1})
+        self.assertEqual(r.skipped.get("patient_filter_text"), 1)
+
+    def test_patient_name_in_title_skipped(self):
+        self.write("Jane Citizen A1234567 letter.md", CLEAN)
+        _, r = self.run_sync()
+        self.assertEqual(r.skipped.get("patient_filter_meta"), 1)
+        self.assertEqual(r.included, {})
+
+    def test_folder_named_like_test_fixtures_is_still_screened(self):
+        self.write("tests/fixtures/referral.md", PATIENT)
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {})
+
+    def test_patient_folders_never_read(self):
+        self.write("Patient documents/note.md", CLEAN)
+        self.write("Clinical-OCR-2026/page.md", CLEAN)
+        self.write("ok/guide.md", CLEAN)
+        read: list[Path] = []
+
+        def spy(p: Path) -> str:
+            read.append(p)
+            return lcs.extract_text(p)
+
+        _, r = self.run_sync(extractor=spy)
+        self.assertEqual([p.name for p in read], ["guide.md"])
+        self.assertEqual(r.included, {"library": 1})
+
+    def test_wa_health_attachment_skipped_but_library_doc_kept(self):
+        text = "From someone@health.wa.gov.au. " + CLEAN
+        self.write("memo.md", text, self.att)
+        self.write("policy.md", text, self.lib)
+        _, r = self.run_sync()
+        self.assertEqual(r.skipped.get("wa_health_attachment"), 1)
+        self.assertEqual(r.included, {"library": 1})
+
+    def test_secrets_and_mail_stores_skipped(self):
+        self.write("keys.md", "token ghp_" + "a" * 36 + "\n" + CLEAN)
+        self.write("archive.pst", CLEAN)
+        _, r = self.run_sync()
+        self.assertEqual(r.skipped.get("secret_marker"), 1)
+        self.assertEqual(r.skipped.get("excluded_file_type"), 1)
+
+    def test_scans_and_short_files_skipped(self):
+        self.write("scan.md", "x" * 50)
+        _, r = self.run_sync()
+        self.assertEqual(r.skipped.get("too_little_text_or_scan"), 1)
+
+    def test_docx_text_extracted(self):
+        p = self.lib / "sop.docx"
+        body = "".join(f"<w:p><w:r><w:t>{CLEAN[:80]} {i}</w:t></w:r></w:p>" for i in range(5))
+        with zipfile.ZipFile(p, "w") as z:
+            z.writestr("word/document.xml", f'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>')
+        text = lcs.extract_text(p)
+        self.assertIn("Lithium monitoring", text)
+        self.assertEqual(text.count("\n\n"), 4)
+
+    def test_dry_run_sends_nothing_and_apply_is_incremental(self):
+        self.write("a.md", CLEAN)
+        self.write("b.md", CLEAN + " b")
+        client = FakeClient()
+        state, r = self.run_sync()
+        self.assertEqual((r.to_upload, r.uploaded), (2, 0))
+        state, r = self.run_sync(state, apply=True, client=client)
+        self.assertEqual(r.uploaded, 2)
+        self.assertEqual({m["source"] for _, m in client.uploads}, {"library"})
+        self.assertTrue(all(k.startswith("library__") and k.endswith(".md") for k, _ in client.uploads))
+        # Second run: nothing changed, nothing sent.
+        state, r = self.run_sync(state, apply=True, client=client)
+        self.assertEqual((r.to_upload, r.uploaded, r.deleted), (0, 0, 0))
+        self.assertEqual(r.unchanged, 2)
+
+    def test_removed_file_deleted_and_offline_root_never_empties_copy(self):
+        for i in range(10):
+            self.write(f"d{i}.md", CLEAN + str(i))
+        client = FakeClient()
+        state, _ = self.run_sync(apply=True, client=client)
+        (self.lib / "d0.md").unlink()
+        state, r = self.run_sync(state, apply=True, client=client)
+        self.assertEqual(r.deleted, 1)
+        self.assertEqual(len(client.deletes), 1)
+        # Drive offline: root missing -> no deletes at all.
+        self.config["sources"][0]["root"] = str(self.base / "missing")
+        state, r = self.run_sync(state, apply=True, client=client)
+        self.assertEqual((r.to_delete, r.deleted), (0, 0))
+        self.assertEqual(len(r.missing_roots), 1)
+
+    def test_mass_delete_stops(self):
+        for i in range(10):
+            self.write(f"d{i}.md", CLEAN + str(i))
+        client = FakeClient()
+        state, _ = self.run_sync(apply=True, client=client)
+        for i in range(5):
+            (self.lib / f"d{i}.md").unlink()
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync(state, apply=True, client=client)
+        self.assertEqual(client.deletes, [])
+
+    def test_token_cap_stops_before_any_upload(self):
+        self.write("a.md", CLEAN)
+        client = FakeClient()
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync(apply=True, client=client, max_tokens=10)
+        self.assertEqual(client.uploads, [])
+
+    def test_router_only_allowed_buckets_never_bucket_3(self):
+        root = self.base / "clinical"
+        (root / "library").mkdir(parents=True)
+        docs = []
+        for i, bucket in enumerate(["BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "BUCKET_2_X", "BUCKET_3_PATIENT", ""]):
+            rel = f"library/doc{i}.md"
+            (root / rel).write_text(CLEAN + str(i), encoding="utf-8")
+            docs.append({"doc_id": f"d{i}", "privacy_bucket": bucket, "verbatim_md": rel})
+        docs.append({"doc_id": "escape", "privacy_bucket": "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "verbatim_md": "../../etc/x.md"})
+        (root / "guidelines_router.json").write_text(json.dumps({"documents": docs}), encoding="utf-8")
+        self.config = {"sources": [{"source": "clinical_library", "kind": "router", "root": str(root),
+                                    "allowed_buckets": ["BUCKET_1*", "BUCKET_3*"]}]}
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {"clinical_library": 1})
+        self.assertEqual(r.skipped.get("router_path_outside_library"), 1)
+        self.assertEqual(sum(v for k, v in r.skipped.items() if k.startswith("router_bucket_not_allowed")), 3)
+
+    def test_rule_change_rescreens_everything(self):
+        p = self.write("a.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        # Same file, same rules: not even read again.
+        read: list[Path] = []
+        spy = lambda q: (read.append(q), lcs.extract_text(q))[1]
+        state, _ = self.run_sync(state, extractor=spy)
+        self.assertEqual(read, [])
+        # Rules changed (the item was screened under older rules): read and screened again.
+        for v in state["items"].values():
+            v["fp"] = "old"
+        state, _ = self.run_sync(state, extractor=spy)
+        self.assertEqual(read, [p])
+
+    def test_item_screened_under_old_rules_is_rescreened_even_after_partial_runs(self):
+        self.write("a.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        for v in state["items"].values():
+            v["fp"] = "old"
+        # A run that skips this source must not mark the item as trusted.
+        saved = self.config
+        self.config = {"sources": [{"source": "attachments", "root": str(self.att)}]}
+        state, _ = self.run_sync(state)
+        self.config = saved
+        self.assertTrue(all(v["fp"] == "old" for v in state["items"].values()))
+
+    def test_rule_change_that_blocks_a_whole_folder_deletes_its_items(self):
+        p = self.write("a.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        # The document now fails screening (simulated by new content plus older rules on record).
+        p.write_text(PATIENT, encoding="utf-8")
+        for v in state["items"].values():
+            v["fp"] = "old"
+        client = FakeClient()
+        state, r = self.run_sync(state, apply=True, client=client)
+        self.assertEqual((r.deleted, state["items"]), (1, {}))
+
+    def test_two_roots_same_relative_path_get_different_keys(self):
+        other = self.base / "Other"
+        self.write("same.md", CLEAN, self.lib)
+        self.write("same.md", CLEAN + " other", other)
+        self.config["sources"].append({"source": "library", "root": str(other)})
+        client = FakeClient()
+        state, r = self.run_sync(apply=True, client=client)
+        self.assertEqual(r.uploaded, 2)
+        self.assertEqual(len({k for k, _ in client.uploads}), 2)
+        # One root offline: the other root's items are untouched, the offline root's are not deleted.
+        import shutil
+        shutil.rmtree(other)
+        state, r = self.run_sync(state, apply=True, client=client)
+        self.assertEqual((r.deleted, len(state["items"])), (0, 2))
+
+    def test_root_that_suddenly_yields_nothing_never_deletes(self):
+        for i in range(3):
+            self.write(f"d{i}.md", CLEAN + str(i))
+        state, _ = self.run_sync(apply=True)
+        for i in range(3):
+            (self.lib / f"d{i}.md").unlink()
+        state, r = self.run_sync(state, apply=True)
+        self.assertEqual((r.to_delete, r.deleted), (0, 0))
+        self.assertTrue(any("no documents found" in m for m in r.missing_roots))
+
+    def test_failed_upload_is_retried_next_run(self):
+        p = self.write("a.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        p.write_text(CLEAN + " changed", encoding="utf-8")
+        state, r = self.run_sync(state, apply=True, client=FakeClient(fail_uploads=1))
+        self.assertEqual(r.upload_errors, 1)
+        self.assertEqual(state["items"], {})
+        state, r = self.run_sync(state, apply=True)
+        self.assertEqual(r.uploaded, 1)
+
+    def test_public_endpoint_not_confirmed_off_sends_nothing(self):
+        self.write("a.md", CLEAN)
+        client = FakeClient(public_off=False)
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync(apply=True, client=client)
+        self.assertEqual(client.uploads, [])
+
+    def test_wa_health_service_names_count_as_markers(self):
+        self.write("memo.md", "Fiona Stanley Hospital outpatient clinic memo. " + CLEAN, self.att)
+        _, r = self.run_sync()
+        self.assertEqual(r.skipped.get("wa_health_attachment"), 1)
+
+    def test_shipped_config_keeps_attachments_off(self):
+        cfg = json.loads((HERE / "sources.json").read_text(encoding="utf-8"))
+        att = [s for s in cfg["sources"] if s["source"] == "attachments"]
+        self.assertTrue(att and all(s.get("enabled") is False for s in att))
+        clin = [s for s in cfg["sources"] if s["source"] == "clinical_library"]
+        self.assertTrue(clin and all(not any(b.upper().startswith("BUCKET_3") for b in s["allowed_buckets"]) for s in clin))
+        # Josh, 14 Dec 2026: full clinical library from the RAG's own catalogue, phi_flags must be 0.
+        self.assertTrue(all(s.get("kind") == "rag_store" and s.get("require_phi_flags_zero") is True for s in clin))
+
+    def test_disabled_sources_in_shipped_config_are_never_read(self):
+        cfg = json.loads((HERE / "sources.json").read_text(encoding="utf-8"))
+        roots = {}
+        for i, s in enumerate(cfg["sources"]):
+            if s.get("kind", "folder") != "folder":
+                continue
+            r = self.base / f"root{i}"
+            self.write("guide.md", CLEAN, r)
+            roots[i] = r
+            s["root"] = str(r)
+        self.config = {"sources": [s for i, s in enumerate(cfg["sources"]) if i in roots]}
+        read: list[Path] = []
+
+        def spy(p: Path) -> str:
+            read.append(p)
+            return lcs.extract_text(p)
+
+        self.run_sync(extractor=spy)
+        disabled = {str(roots[i]) for i, s in enumerate(cfg["sources"]) if i in roots and s.get("enabled") is False}
+        self.assertTrue(disabled)
+        self.assertFalse([p for p in read if any(str(p).startswith(d) for d in disabled)])
+
+    def test_symlinked_file_is_not_followed(self):
+        secret = self.write("Patient documents/note.md", CLEAN, self.base)
+        link = self.lib / "looks-fine.md"
+        try:
+            link.symlink_to(secret)
+        except OSError:
+            self.skipTest("symlinks not available")
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {})
+
+    def test_read_failure_keeps_previous_cloud_copy(self):
+        self.write("guide.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        self.assertEqual(len(state["items"]), 1)
+        (self.lib / "guide.md").write_text(CLEAN + " changed", encoding="utf-8")
+
+        def broken(p: Path) -> str:
+            raise OSError("locked")
+
+        client = FakeClient()
+        state, r = self.run_sync(state=state, apply=True, client=client, extractor=broken)
+        self.assertEqual(r.skipped.get("extract_failed"), 1)
+        self.assertEqual(client.deletes, [])
+        self.assertEqual(len(state["items"]), 1)
+
+    def test_refused_content_deleted_even_when_run_stops(self):
+        self.write("a.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        self.write("a.md", PATIENT)
+        client = FakeClient(public_off=False)
+        self.write("new.md", CLEAN + " new")
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync(state=state, apply=True, client=client)
+        self.assertEqual(client.deletes, ["id1"])
+        self.assertEqual(client.uploads, [])
+
+    def test_router_root_that_is_a_link_works(self):
+        real = self.base / "clin_real"
+        (real / "docs").mkdir(parents=True)
+        (real / "docs" / "g.md").write_text(CLEAN, encoding="utf-8")
+        (real / "guidelines_router.json").write_text(json.dumps({"documents": [
+            {"doc_id": "g", "privacy_bucket": "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "verbatim_md": "docs/g.md"}]}), encoding="utf-8")
+        link = self.base / "clin_link"
+        try:
+            link.symlink_to(real, target_is_directory=True)
+        except OSError:
+            self.skipTest("symlinks not available")
+        self.config = {"sources": [{"source": "clinical_library", "kind": "router", "root": str(link),
+                                    "allowed_buckets": ["BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"]}]}
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {"clinical_library": 1})
+
+    def make_catalogue(self, docs, layout_ok=True):
+        import sqlite3
+        root = self.base / "clin"
+        root.mkdir(exist_ok=True)
+        db = root / "guidelines_catalog.sqlite"
+        db.unlink(missing_ok=True)
+        con = sqlite3.connect(db)
+        if layout_ok:
+            con.execute("CREATE TABLE documents (doc_id TEXT, title TEXT, privacy_bucket TEXT, phi_flags INTEGER)")
+        else:
+            con.execute("CREATE TABLE documents (doc_id TEXT, title TEXT, privacy_bucket TEXT)")
+        con.execute("CREATE TABLE parent_sections (parent_id TEXT, doc_id TEXT, ordinal INTEGER, parent_section_text TEXT)")
+        for did, title, bucket, phi, sections in docs:
+            if layout_ok:
+                con.execute("INSERT INTO documents VALUES (?,?,?,?)", (did, title, bucket, phi))
+            else:
+                con.execute("INSERT INTO documents VALUES (?,?,?)", (did, title, bucket))
+            for i, t in enumerate(sections):
+                con.execute("INSERT INTO parent_sections VALUES (?,?,?,?)", (f"{did}_{i}", did, i, t))
+        con.commit(); con.close()
+        self.config = {"sources": [{"source": "clinical_library", "kind": "rag_store", "root": str(root),
+                                    "allowed_buckets": ["BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"]}]}
+
+    def test_rag_store_reads_whole_documents_and_screens_them(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_catalogue([
+            ("d1", "Lithium guideline", B1, 0, ["Part one. " + CLEAN, "Part two. " + CLEAN]),
+            ("d2", "Restricted", "BUCKET_3_PATIENT", 0, [CLEAN]),
+            ("d3", "Flagged", B1, 2, [CLEAN]),
+            ("d4", "Letter", B1, 0, [PATIENT]),
+            ("d5", "No text", B1, 0, []),
+        ])
+        state, r = self.run_sync(apply=True)
+        self.assertEqual(r.included, {"clinical_library": 1})
+        self.assertEqual(r.skipped.get("catalogue_phi_flags_not_zero_or_missing"), 1)
+        self.assertEqual(r.skipped.get("catalogue_no_text"), 1)
+        self.assertEqual(r.skipped.get("patient_filter_text"), 1)
+        self.assertTrue(any(k.startswith("catalogue_bucket_not_allowed") for k in r.skipped))
+        (item,) = state["items"].values()
+        self.assertEqual(item["origin"], "d1")
+        # Second run, nothing changed: nothing re-uploaded, nothing deleted.
+        client = FakeClient()
+        state, r = self.run_sync(state=state, apply=True, client=client)
+        self.assertEqual((client.uploads, client.deletes), ([], []))
+        # Document removed from the catalogue: its cloud item goes (with the guard flag, it is the only one).
+        self.make_catalogue([("d9", "Other", B1, 0, [CLEAN])])
+        state, r = self.run_sync(state=state, apply=True, client=client, allow_mass_delete=True)
+        self.assertEqual(r.deleted, 1)
+
+    def test_rag_store_rebucketed_documents_removed_despite_guard(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        self.make_catalogue([(f"d{i}", f"Doc {i}", B1, 0, [CLEAN + str(i)]) for i in range(5)])
+        state, _ = self.run_sync(apply=True)
+        self.assertEqual(len(state["items"]), 5)
+        self.make_catalogue([(f"d{i}", f"Doc {i}", "BUCKET_3_PATIENT" if i else B1, 0, [CLEAN + str(i)]) for i in range(5)])
+        client = FakeClient()
+        state, r = self.run_sync(state=state, apply=True, client=client)
+        self.assertEqual(len(client.deletes), 4)
+        self.assertEqual(len(state["items"]), 1)
+
+    def test_rag_store_unknown_layout_fails_closed(self):
+        self.make_catalogue([("d1", "x", "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", 0, [CLEAN])], layout_ok=False)
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync()
+
+    def test_big_document_split_into_parts(self):
+        parts = lcs.split_for_upload(("word " * 50 + "\n\n") * 200, limit=10_000)
+        self.assertGreater(len(parts), 1)
+        self.assertTrue(all(len(p.encode()) <= 10_000 for p in parts))
+        self.assertEqual(lcs.split_for_upload("x" * 25_000, limit=10_000)[0], "x" * 10_000)
+
+    def test_whole_small_folder_delete_needs_flag(self):
+        self.write("a.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        (self.lib / "a.md").unlink()
+        self.write("b.md", "x")  # folder still has a file (too little text), so it counts as readable
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync(state=state, apply=True)
+        state, r = self.run_sync(state=state, apply=True, allow_mass_delete=True)
+        self.assertEqual(r.deleted, 1)
+
+    def test_unknown_source_name_fails_closed(self):
+        self.config = {"sources": [{"source": "patient_documents", "root": str(self.lib)}]}
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync()
+
+    def test_main_dry_run_prints_counts_only(self):
+        self.write("Secret Project Plan.md", CLEAN)
+        cfg = self.base / "cfg.json"
+        cfg.write_text(json.dumps(self.config), encoding="utf-8")
+        import io
+        from contextlib import redirect_stdout
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = lcs.main(["--config", str(cfg), "--state-dir", str(self.base / "st")])
+        self.assertEqual(code, 0)
+        out = buf.getvalue()
+        self.assertNotIn("Secret Project Plan", out)
+        self.assertNotIn("Lithium", out)
+        self.assertEqual(json.loads(out)["mode"], "dry-run")
+
+
+if __name__ == "__main__":
+    unittest.main()

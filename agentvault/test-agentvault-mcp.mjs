@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync, existsSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -80,13 +80,15 @@ if (a[0] === 'whoami') { if (sc.whoami_signed_out) { process.stderr.write('[ERRO
 if (a[0] === 'account' && a[1] === 'list') out(sc.accounts || []);
 if (a[0] === 'vault' && a[1] === 'list') out(sc.vaults);
 if (a[0] === 'item' && a[1] === 'list') out(sc.items[a[a.indexOf('--vault') + 1]] || []);
+if (a[0] === 'item' && a[1] === 'create') { const input = fs.readFileSync(0, 'utf8'); fs.appendFileSync(p.join(dir, 'creates.jsonl'), JSON.stringify({ argv: a, input }) + '\\n'); const tpl = JSON.parse(input); out({ ...tpl, id: 'q'.repeat(26), fields: [...(tpl.fields || []), { id: 'password', value: 'ECHOED-SECRET-' + (a.some(x => x.startsWith('--generate-password')) ? 'GENERATED' : 'X') }] }); }
 if (a[0] === 'item' && a[1] === 'get') { const d = sc.details[a[2]]; if (d) out(d); process.stderr.write('[ERROR] item not found'); process.exit(1); }
 process.stderr.write('[ERROR] unknown command'); process.exit(1);
 `);
   chmodSync(bin, 0o755);
   const calls = () => (existsSync(path.join(dir, 'calls.jsonl')) ? readFileSync(path.join(dir, 'calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
   const update = fn => { const s = JSON.parse(readFileSync(path.join(dir, 'scenario.json'), 'utf8')); fn(s); writeFileSync(path.join(dir, 'scenario.json'), JSON.stringify(s)); };
-  return { bin, dir, calls, update };
+  const creates = () => (existsSync(path.join(dir, 'creates.jsonl')) ? readFileSync(path.join(dir, 'creates.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
+  return { bin, dir, calls, update, creates };
 }
 function vaultWith(scenario = baseScenario(), extraEnv = {}) {
   const m = mockOp(scenario);
@@ -169,8 +171,9 @@ test('op version pin', () => {
   assert.equal(opVersionAllowed(parseOpVersion('garbage')), false);
 });
 
-test('only the four tools exist, none of which writes', () => {
-  assert.deepEqual(TOOLS.map(t => t.name), ['check', 'list', 'find_login', 'run']);
+test('five tools; save is the only writer and it only creates', () => {
+  assert.deepEqual(TOOLS.map(t => t.name), ['check', 'list', 'find_login', 'run', 'save']);
+  assert.ok(!TOOLS.some(t => /edit|delete|update|remove/i.test(t.name)));
 });
 
 // ------------------------------------------------------------ against a mock op
@@ -303,8 +306,6 @@ test('run: op:// refs, other vaults, browser logins, flags, ambiguous and short 
     [{ K: { item: 'op://Personal/x' } }, /op:\/\//],
     [{ K: 'Bank (leaked)' }, /no item/],
     [{ K: id('p') }, /no item/],
-    [{ K: 'Example login' }, /no item/],
-    [{ K: id('w') }, /no item/],
     [{ K: '--vault=Personal' }, /may not start/],
     [{ K: 'OpenAI key --vault Personal' }, /no item/],
     [{ K: 'Dup' }, /share that title/],
@@ -377,7 +378,7 @@ test('stdio MCP: initialize, tools/list and a refused call, with no secret in an
   await new Promise(r => child.on('close', r));
   const frames = Object.fromEntries(out.trim().split('\n').map(l => JSON.parse(l)).map(f => [f.id, f]));
   assert.equal(frames[1].result.serverInfo.name, 'agentvault');
-  assert.deepEqual(frames[2].result.tools.map(t => t.name), ['check', 'list', 'find_login', 'run']);
+  assert.deepEqual(frames[2].result.tools.map(t => t.name), ['check', 'list', 'find_login', 'run', 'save']);
   assert.equal(frames[3].result.isError, true);
   assert.match(frames[3].result.content[0].text, /allowlist/);
   assert.equal(frames[4].result.isError, false);
@@ -558,7 +559,7 @@ test('desktop mode keeps OTP, sensitive-site and op-secret refusals', { skip: !p
   await refuses(v.run({ shell: 'bash', command: 'true', env: { K: { item: 'Bank login', vault: 'Personal' } } }), /sensitive site/);
   await refuses(v.run({ shell: 'bash', command: 'op read op://Personal/x/y', env: { K: { item: 'Forum login', vault: 'Personal' } } }), /op secret/);
   await refuses(v.find_login({ url: 'https://www.commbank.com.au/' }), /sensitive/);
-  assert.deepEqual(TOOLS.map(t => t.name), ['check', 'list', 'find_login', 'run'], 'still no write tool');
+  await refuses(v.save({ vault: 'Personal', title: 'x', url: 'https://example.com/', generate_password: true }), /service mode/);
 });
 
 test('scheme-less and odd item URLs cannot slip past the sensitive-site check', { skip: !posix }, async () => {
@@ -585,4 +586,64 @@ test('service mode: an ordinary vault named "Shared" is usable; Personal/Private
     const bad = baseScenario(); bad.vaults.push({ id: id('z'), name });
     await refuses(vaultWith(bad).v.check(), /Personal\/Private vault/);
   }
+});
+
+// ------------------------------------------------------------ save (write, Josh 13 Dec 2026)
+
+test('run: Agent Browser Logins items are injectable in service mode (full agent-vault access)', { skip: !posix }, async () => {
+  const sc = baseScenario();
+  sc.details[id('w')] = { id: id('w'), category: 'LOGIN', vault: { id: WEB.id }, urls: [{ href: 'https://example.com/login' }],
+    fields: [{ id: 'password', label: 'password', purpose: 'PASSWORD', type: 'CONCEALED', value: SECRET }] };
+  const { v } = vaultWith(sc);
+  const r = await v.run({ shell: 'bash', command: 'printf "%s" "${#K}"; echo; echo "$K"', env: { K: { item: 'Example login', vault: 'browser-logins' } } });
+  assert.equal(r.exit_code, 0);
+  assert.match(r.stdout, new RegExp(`^${SECRET.length}\n`));
+  assert.ok(!r.stdout.includes(SECRET));
+});
+
+test('save: generated password login goes to op on stdin, returns only the ID, never echoes a value', { skip: !posix }, async () => {
+  const { v, m } = vaultWith();
+  const r = await v.save({ vault: 'browser-logins', title: 'New site', url: 'https://example.org/login?x=1#f', username: 'agent@example.org', generate_password: true, tags: ['agents'] });
+  assert.equal(r.saved, true); assert.equal(r.id, 'q'.repeat(26)); assert.equal(r.vault, WEB.name); assert.equal(r.url, 'https://example.org/login');
+  assert.ok(!JSON.stringify(r).includes('ECHOED-SECRET'));
+  const [c] = m.creates();
+  assert.ok(c.argv.includes('-') && c.argv.includes(WEB.id) && c.argv.some(a => a.startsWith('--generate-password')));
+  const tpl = JSON.parse(c.input);
+  assert.equal(tpl.category, 'LOGIN'); assert.equal(tpl.fields[0].value, 'agent@example.org');
+  assert.ok(!c.argv.some(a => a.includes('agent@example.org')), 'no field value on the command line');
+});
+
+test('save: secret_file API key is read, sent on stdin only, and the file is deleted', { skip: !posix }, async () => {
+  const { v, m } = vaultWith();
+  const f = path.join(mkdtempSync(path.join(tmpdir(), 'av-save-')), 'key.txt');
+  writeFileSync(f, SECRET + '\n');
+  const r = await v.save({ vault: 'api-keys', title: 'New API key', category: 'api_credential', secret_file: f });
+  assert.equal(r.secret_file_deleted, true); assert.ok(!existsSync(f));
+  const [c] = m.creates();
+  assert.ok(!c.argv.some(a => a.includes(SECRET)));
+  assert.equal(JSON.parse(c.input).fields.find(x => x.id === 'credential').value, SECRET);
+  assert.ok(!JSON.stringify(r).includes(SECRET));
+});
+
+test('save refuses: personal or unknown vaults, sensitive sites, duplicates, missing secret, links, both sources', { skip: !posix }, async () => {
+  const { v, m } = vaultWith();
+  const dir = mkdtempSync(path.join(tmpdir(), 'av-save-'));
+  writeFileSync(path.join(dir, 'k'), SECRET); symlinkSync(path.join(dir, 'k'), path.join(dir, 'link'));
+  const cases = [
+    [{ vault: 'Personal', title: 'x', url: 'https://example.com/', generate_password: true }, /allowlist|vault/],
+    [{ vault: 'all', title: 'x', url: 'https://example.com/', generate_password: true }, /one agent vault/],
+    [{ vault: 'browser-logins', title: 'Bank', url: 'https://www.commbank.com.au/', generate_password: true }, /sensitive/],
+    [{ vault: 'browser-logins', title: 'Example login', url: 'https://example.com/', generate_password: true }, /already exists/],
+    [{ vault: 'browser-logins', title: 'x', url: 'https://example.com/' }, /generate_password: true or a secret_file/],
+    [{ vault: 'browser-logins', title: 'x', generate_password: true }, /needs its url/],
+    [{ vault: 'api-keys', title: 'x', category: 'api_credential', generate_password: true }, /secret_file/],
+    [{ vault: 'api-keys', title: 'x', category: 'api_credential', secret_file: path.join(dir, 'link') }, /regular file/],
+    [{ vault: 'api-keys', title: 'x', category: 'api_credential', secret_file: 'relative.txt' }, /absolute/],
+    [{ vault: 'browser-logins', title: 'x', url: 'https://example.com/', generate_password: true, secret_file: path.join(dir, 'k') }, /not both/],
+    [{ vault: 'browser-logins', title: 'x', url: 'javascript:alert(1)', generate_password: true }, /http/],
+    [{ vault: 'browser-logins', title: 'x\n', url: 'https://example.com/', generate_password: true }, /plain string/],
+    [{ vault: 'browser-logins', title: 'x', url: 'https://example.com/', generate_password: true, edit: true }, /unexpected|not allowed|unknown/i],
+  ];
+  for (const [args, re] of cases) await refuses(v.save(args), re);
+  assert.equal(m.creates().length, 0);
 });

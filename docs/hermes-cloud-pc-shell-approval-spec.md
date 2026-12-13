@@ -107,7 +107,7 @@ a fix and appears here.
 | `crosswalk` | A Crosswalk task or post `for` a PC agent, including `crosswalk_peek.py` pick-ups | gate | Same as Paperclip. Board work counts as Hermes Cloud's unless its creator is Josh; a relay chain written inside the task is never trusted |
 | `hermes-local-handoff` | Hermes Cloud to Hermes Local routing (specialist routing, up to 3 hops) and the `hermes_ask` bridge | gate | Hermes' session origin names Hermes Cloud: commands go to the card |
 | `hermes-bridge` | A message through the Hermes messaging bridge (Telegram, Discord and so on) that a PC agent acts on | gate | Counted as Hermes Cloud's when the sender or relay chain names it; Telegram is never an approval route |
-| `openclaw-node` | Hermes Cloud hands work to OpenClaw, whose Windows node runs commands here (`tools.exec`) | refuse | The node cannot show the card, so Cloud-origin exec on it is refused; OpenClaw stays off the relay list |
+| `openclaw-node` | Hermes Cloud hands work to OpenClaw, whose Windows node runs commands here (`tools.exec`) | refuse | The node cannot show the card, so the PC launchers refuse Cloud-origin work for it (see Origin marking below); OpenClaw stays off the relay list. The hosted gateway path is still open: its plugin check, once deployed, refuses only vital-set or unreadable commands and lets other commands run |
 | `other-agents` | Hermes Cloud asks Grok Bot, Antigravity, Gemini or Copilot on the PC, directly or through the bridge launcher | gate | The same shell guard |
 | `handoff-data` | Hand-off files and notes: the Hermes Cloud inbox folder, `drive-store` handoff and receive, Notion tasks, Supermemory notes, `dispatch-cloud.ps1` replies | gate | Data only; an agent that acts on one is doing Hermes Cloud's work and its commands go to the card |
 | `git` | A branch or pull request Hermes Cloud wrote, whose scripts or tests a PC agent runs | gate | Running Cloud-written code is Hermes Cloud's work: through the card |
@@ -157,14 +157,21 @@ covered here: they still rely on the gated command that creates them. The launch
 | `crosswalk` | `crosswalk-to-paperclip.py` writes `pc-task-origin: <poster>` into the mirrored issue; the PC worker reads it | A task Josh did not post runs marked with `PC_TASK_VIA=crosswalk`, even when Josh's key made the mirror. The line can only add a mark: a forged `pc-task-origin: Josh` line cannot clear one. `crosswalk_peek.py` only counts tasks and starts nothing |
 | `hermes-local-handoff` | Shell gate (`approvedRunEnv`) for `hermes chat --oneshot` over the key; Hermes bridge `external_agents_mcp.py` (`_clean_child_env`) | Gate runs are marked as before, and a `hermes chat` run is tagged `PC_TASK_VIA=hermes-local`. The bridge keeps the mark (and `HERMES_TASK_ORIGIN`) on every agent it starts, adds it when the route chain names Hermes Cloud, and drops `PC_TASK_APPROVED_ID` |
 | `cloud-handoff-receiver` | The hand-off receiver's worker (`pc_worker.py`, `_handle_ask_local_hermes`) | Always marked (`PC_TASK_VIA=handoff`), because every request there comes from the cloud. The receiver starts no other agent |
-| `openclaw-node` | PC worker (OpenClaw seats), `run-openclaw.mjs`, the bridge's `openclaw_run`, `openclaw-task.ps1` | Cloud-marked tasks are refused before anything reaches OpenClaw. `openclaw-task.ps1` still runs its health and status reads, which start no OpenClaw task |
+| `openclaw-node` | PC worker (OpenClaw seats), `run-openclaw.mjs`, the bridge's `openclaw_run`, `openclaw-task.ps1` | Cloud-marked tasks are refused before anything reaches OpenClaw by the PC worker, the bridge and `openclaw-task.ps1` (whose health and status reads, which start no OpenClaw task, still run). Since Josh's 13 Dec decision card (03:49Z, "Yes, all four") `run-openclaw.mjs` itself refuses only a vital-set action, as the first step of loosening this route |
 
 Python and PowerShell launchers can call `node cloud-intake.mjs --origin-env --board <board> --via <route>` (or
-`cloud_origin_env.py`); `startForTask()` is the same check for Node. Still open: OpenClaw's own gateway (cloud-side)
-can send `system.run` to the Windows node for a session that Hermes Cloud starts there directly, without going
-through these PC launchers. The node runs with `security: full, ask: off`, so blocking that needs a gateway plugin
-change and a deploy, which waits for Josh. Until each PC agent's hooks run `cloud-origin-shell-guard.mjs` (PR 341),
-the mark has no effect on that agent.
+`cloud_origin_env.py`); `startForTask()` is the same check for Node. OpenClaw's own gateway (cloud-side) can send
+`system.run` to the Windows node for a session that Hermes Cloud starts there directly, without going through these
+PC launchers, and the node runs with `security: full, ask: off`. The gateway plugin `openclaw/estop-guard-plugin`
+now carries a second `before_tool_call` check for that (`cloud-origin-core.mjs`, 13 Dec 2026; Josh: "go ahead ai
+give full permission"): in a run OpenClaw does not prove is Josh's (`ctx.requester.senderIsOwner`, an optional
+device allowlist, no Hermes Cloud name), `exec` aimed at the node is refused when it asks for a vital-set action
+(deleting, secrets, mail sends, money, ESTOP) or cannot be read (encoded or evaluated); the refusal names the gate
+submit line. Other commands run, as Josh chose for OpenClaw on 13 Dec 2026 (decision card 03:49Z, "Yes, all four":
+agent-sent PC tasks allowed, keeping the vital set; the PC adapter `run-openclaw.mjs` refuses the same set by task
+text). **Not live until the plugin is deployed
+on the Hostinger gateway** (its README, Rollout); until then the gap stays open. PR 341's wiring makes each PC
+agent's hooks run `cloud-origin-shell-guard.mjs`, so the mark now has effect on those agents.
 
 **What it cannot stop (independent review, 12 Dec 2026).** Every agent runs as the same Windows user, and the relaying
 agent names itself (`--by`), so the gate cannot prove an answer came from Claude or Codex: an agent that ignores its

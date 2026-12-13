@@ -129,10 +129,13 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
   adapters.onedrive_personal = async ({ query, limit }) => {
     const out = await runFile(paths.powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', WINDOWS_SEARCH_PS1], {
       env: { SE_Q: query, SE_SCOPE: paths.oneDrivePersonal, SE_LIMIT: String(limit) },
+      timeoutMs: 19_000,
     });
     const rows = parseJson(out);
     return (Array.isArray(rows) ? rows : rows ? [rows] : []).map(r => ({ title: r.title, snippet: r.snippet, date: r.date, path: r.path }));
   };
+  // PowerShell start alone took 11 s on a busy PC (13 Dec 2026), so this source gets a longer limit.
+  adapters.onedrive_personal.timeoutMs = 20_000;
 
   const doh = findDohOneDrive(paths.home);
   if (doh) {
@@ -150,33 +153,37 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
 
   if (callTool) {
     adapters.paperclip = async ({ query, limit }) => {
-      const res = await callTool('/paperclip/codex', 'paperclipListIssues', { q: query });
+      // Paperclip has no result limit and returns every match (~110 KB, ~12 s on 13 Dec 2026), so it gets 20 s.
+      const res = await callTool('/paperclip/codex', 'paperclipListIssues', { q: query }, { timeoutMs: 19_000 });
       return extractRecords(res).slice(0, limit).map(o => ({
         title: [o.identifier, o.title].filter(Boolean).join(' '),
         snippet: o.description || '',
         date: o.updatedAt || o.createdAt,
       }));
     };
+    adapters.paperclip.timeoutMs = 20_000;
 
     adapters.clinical_rag = async ({ query, limit }) => {
-      const res = await callTool('/clinical-rag', 'search_clinical_library', { query, limit: Math.min(limit, 25) });
+      const res = await callTool('/clinical-rag', 'search_clinical_library', { query, limit: Math.min(limit, 25) }, { timeoutMs: 14_000 });
       return extractRecords(res).map(genericRecord);
     };
+    // A library search takes 5.6 to 8.5 s on the PC (13 Dec 2026 log), right at the old 8 s limit.
+    adapters.clinical_rag.timeoutMs = 15_000;
 
     // Mail goes through the Outlook archive index, filtered by mailbox: live Outlook search needs a 30-second session
     // start plus about 9 seconds per store list, too slow for one search. Each kind is asked by its own mailbox keys,
     // so a personal-mail search never fetches WA Health mail.
     const searchArchive = async (keys, { query, limit, since }) => {
-      const each = await Promise.allSettled(keys.map(store => callTool('/outlook-local', 'outlook_archive_search', { query, store, limit, since: day(since) }, { timeoutMs: 12_000 })));
+      const each = await Promise.allSettled(keys.map(store => callTool('/outlook-local', 'outlook_archive_search', { query, store, limit, since: day(since) }, { timeoutMs: 18_000 })));
       if (each.length && each.every(r => r.status === 'rejected')) throw new Error('mail archive search failed');
       return each.flatMap(r => (r.status === 'fulfilled' ? extractRecords(r.value) : []))
         .filter(m => keys.includes(String(m.store_key || '').toLowerCase()))
         .map(m => ({ title: m.subject, snippet: m.snippet || '', date: m.received }));
     };
     adapters.mail_personal = args => searchArchive(PERSONAL_MAIL_KEYS, args);
-    adapters.mail_personal.timeoutMs = 14_000;
+    adapters.mail_personal.timeoutMs = 20_000;
     adapters.mail_wa_health = args => searchArchive(['wa_health'], args);
-    adapters.mail_wa_health.timeoutMs = 14_000;
+    adapters.mail_wa_health.timeoutMs = 20_000;
     unavailable.mail_archive = 'searched on this door through mail_personal and mail_wa_health';
   } else {
     for (const s of ['paperclip', 'clinical_rag', 'mail_personal', 'mail_wa_health', 'mail_archive']) unavailable[s] = 'hub routes not available';
