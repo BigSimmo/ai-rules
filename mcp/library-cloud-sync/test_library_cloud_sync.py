@@ -353,6 +353,22 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(client.deletes, ["id1"])
         self.assertEqual(client.uploads, [])
 
+    def test_router_root_that_is_a_link_works(self):
+        real = self.base / "clin_real"
+        (real / "docs").mkdir(parents=True)
+        (real / "docs" / "g.md").write_text(CLEAN, encoding="utf-8")
+        (real / "guidelines_router.json").write_text(json.dumps({"documents": [
+            {"doc_id": "g", "privacy_bucket": "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", "verbatim_md": "docs/g.md"}]}), encoding="utf-8")
+        link = self.base / "clin_link"
+        try:
+            link.symlink_to(real, target_is_directory=True)
+        except OSError:
+            self.skipTest("symlinks not available")
+        self.config = {"sources": [{"source": "clinical_library", "kind": "router", "root": str(link),
+                                    "allowed_buckets": ["BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"]}]}
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {"clinical_library": 1})
+
     def test_whole_small_folder_delete_needs_flag(self):
         self.write("a.md", CLEAN)
         state, _ = self.run_sync(apply=True)

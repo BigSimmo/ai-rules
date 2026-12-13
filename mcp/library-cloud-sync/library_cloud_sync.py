@@ -367,12 +367,15 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             continue
         kind = src.get("kind", "folder")
         root = Path(os.path.expandvars(src.get("root", "")))
-        rid = root_id(name, str(root))
+        rid = root_id(name, str(root))  # from the configured path, so it stays stable
         if not src.get("root") or not root.is_dir():
             report.missing_roots.append(f"{name}: {root}")
             continue
+        # The configured folder may itself be a link or junction (the clinical library is): work from its real
+        # location so every path below it, and each document's origin, is measured from the same place.
+        configured, root = root, root.resolve()
         if kind == "folder":
-            if _segment_excluded(root):
+            if _segment_excluded(configured) or _segment_excluded(root):
                 raise FailClosed(f"Configured root is inside a hard-excluded folder: {name}")
             paths = iter_source_files(root, src.get("exclude", []))
         elif kind == "router":
@@ -463,24 +466,26 @@ class CfClient:
         if not self.cf:
             raise FailClosed("Cloudflare CLI `cf` not found on PATH")
 
-    def _run(self, args: list[str], legacy: list[str] | None = None) -> str:
+    def _run(self, args: list[str], *alternates: list[str]) -> str:
         last = ""
-        for attempt, cmd_args in enumerate([args] + ([legacy] if legacy else [])):
+        for cmd_args in [args, *alternates]:
             for retry in range(3):
                 res = subprocess.run([self.cf, *cmd_args], capture_output=True, text=True, check=False)
                 if res.returncode == 0:
                     return res.stdout
                 last = (res.stderr or res.stdout or "").strip()[:300]
-                if re.search(r"unknown (?:argument|option)|unexpected argument", last, re.I):
-                    break  # try legacy flag spelling
+                if re.search(r"unknown (?:argument|option)|unexpected argument|non-option arguments", last, re.I):
+                    break  # try the next flag spelling
                 time.sleep(3 * (retry + 1))
         raise RuntimeError(f"cf {' '.join(args[:3])} failed: {last}")
 
     def upload(self, md_path: Path, metadata: dict[str, str]) -> str:
         meta = json.dumps(metadata, separators=(",", ":"))
         out = self._run(
-            ["ai-search", "items", "upload", self.instance, "--namespace", self.namespace, "--file", str(md_path), "--metadata", meta],
+            # cf CLI checked on the PC 13 Dec: --name (namespace), --id (instance) and --search exist; --namespace,
+            # --instance-id and --key do not.
             ["ai-search", "items", "upload", self.instance, "--name", self.namespace, "--file", str(md_path), "--metadata", meta],
+            ["ai-search", "items", "upload", "--id", self.instance, "--name", self.namespace, "--file", str(md_path), "--metadata", meta],
         )
         try:
             data = json.loads(out)
@@ -491,8 +496,8 @@ class CfClient:
 
     def find_id(self, key: str) -> str:
         out = self._run(
-            ["ai-search", "items", "list", "--instance-id", self.instance, "--namespace", self.namespace, "--key", key],
             ["ai-search", "items", "list", "--id", self.instance, "--name", self.namespace, "--search", key],
+            ["ai-search", "items", "list", self.instance, "--name", self.namespace, "--search", key],
         )
         try:
             rows = json.loads(out)
@@ -510,8 +515,7 @@ class CfClient:
         """True only when the instance config says the public endpoint is disabled. Unknown counts as not off."""
         try:
             out = self._run(
-                ["ai-search", "get", self.instance, "--namespace", self.namespace],
-                ["ai-search", "get", self.instance, "--name", self.namespace],
+                ["ai-search", "get", self.instance],
             )
             data = json.loads(out)
         except (RuntimeError, json.JSONDecodeError):
@@ -533,8 +537,8 @@ class CfClient:
 
     def _delete(self, item_id: str) -> None:
         self._run(
-            ["ai-search", "items", "delete", item_id, "--instance-id", self.instance, "--namespace", self.namespace, "--force"],
             ["ai-search", "items", "delete", item_id, "--id", self.instance, "--name", self.namespace, "--force"],
+            ["ai-search", "items", "delete", self.instance, item_id, "--name", self.namespace, "--force"],
         )
 
 

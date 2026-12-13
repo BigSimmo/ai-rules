@@ -38,7 +38,7 @@ Free each month: 5 million ingestion tokens, 10 GB storage, 1,000 searches of ea
 ## PC steps (one at a time; the PC test runner does these)
 
 1. `git pull` in `C:\Users\joshs\ai-rules` (after this PR merges).
-2. Check the CLI spelling first (`cf ai-search create --help`, `cf ai-search items upload --help`); the script also tries the older `--name`/`--id` spelling. Then `powershell -NoProfile -ExecutionPolicy Bypass -File mcp\library-cloud-sync\setup-instance.ps1` — creates `josh-private-library` and checks the public endpoint is off.
+2. Check the CLI spelling first (`cf ai-search create --help`, `cf ai-search items upload --help`); on 13 Dec the PC's CLI used `--name` (namespace), `--id` (instance) and `--search`, and `create <namespace> <id>`; the script tries a second spelling if one is refused. Then `powershell -NoProfile -ExecutionPolicy Bypass -File mcp\library-cloud-sync\setup-instance.ps1` — creates `josh-private-library` and checks the public endpoint is off.
 3. Dry run: `powershell -NoProfile -ExecutionPolicy Bypass -File mcp\library-cloud-sync\run-sync.ps1`. Check: `files_seen`, `included_by_source`, `skipped_by_reason`, `missing_roots` (should be 0) and `estimated_tokens_to_upload`. Stop and ask Josh if the estimated cost is over A$15.
 4. Small real run: `run-sync.ps1 -Apply -Limit 20`, then search for one of those documents with `library_search`.
 5. Full run: `run-sync.ps1 -Apply`.

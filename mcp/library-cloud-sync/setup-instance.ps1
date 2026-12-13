@@ -4,7 +4,7 @@
 # Works in Windows PowerShell 5.1 and PowerShell 7.
 # Run:  powershell -NoProfile -ExecutionPolicy Bypass -File setup-instance.ps1
 # First check the CLI spelling on this PC:  cf ai-search create --help
-param([string]$Instance = 'josh-private-library')
+param([string]$Instance = 'josh-private-library', [string]$Namespace = 'default')
 $ErrorActionPreference = 'Stop'
 
 function Get-Instance {
@@ -36,7 +36,8 @@ if (-not $cfg) {
   } | ConvertTo-Json -Depth 5 -Compress
   # Windows PowerShell 5.1 strips inner double quotes when passing an argument to a native program; escape them.
   if ($PSVersionTable.PSVersion.Major -lt 7 -or $PSNativeCommandArgumentPassing -eq 'Legacy') { $body = $body -replace '"', '\"' }
-  & cf ai-search create $Instance --body $body
+  # cf CLI (checked on the PC 13 Dec): create takes the namespace and the instance id as two positional arguments.
+  & cf ai-search create $Namespace $Instance --body $body
   if ($LASTEXITCODE -ne 0) { throw "cf ai-search create failed" }
   $cfg = Get-Instance
   if (-not $cfg) { throw "Created, but could not read the instance back" }

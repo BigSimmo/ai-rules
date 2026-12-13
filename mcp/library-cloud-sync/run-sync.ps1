@@ -1,7 +1,7 @@
 # Runs the cloud library sync at low CPU priority, one run at a time, and keeps a short local log (counts only).
 # Default is a dry run. Add -Apply to upload. -Limit N for a first small test.
-# Run:  powershell -NoProfile -ExecutionPolicy Bypass -File run-sync.ps1 [-Apply] [-Limit 20] [-Source library]
-param([switch]$Apply, [int]$Limit = 0, [string]$Source = '', [int]$MaxTokens = 0)
+# Run:  powershell -NoProfile -ExecutionPolicy Bypass -File run-sync.ps1 [-Apply] [-Limit 20] [-Source library] [-Config path\to\sources.json]
+param([switch]$Apply, [int]$Limit = 0, [string]$Source = '', [int]$MaxTokens = 0, [string]$Config = '')
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $logDir = Join-Path $env:LOCALAPPDATA 'library-cloud-sync'
@@ -22,6 +22,7 @@ if ($Apply) { $argList += '--apply' }
 if ($Limit -lt 0 -or $MaxTokens -lt 0) { throw '-Limit and -MaxTokens must be zero or greater' }
 if ($Limit -gt 0) { $argList += @('--limit', $Limit) }
 if ($Source) { $argList += @('--source', $Source) }
+if ($Config) { $argList += @('--config', (& $q $Config)) }
 if ($MaxTokens -gt 0) { $argList += @('--max-tokens', $MaxTokens) }
 # Each run writes its own file; last-run.json is replaced only once that run has finished.
 $out = Join-Path $logDir ("run-{0}-{1}.json" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $PID)
