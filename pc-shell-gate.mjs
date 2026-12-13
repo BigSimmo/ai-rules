@@ -189,6 +189,10 @@ export function precheck(command, { env = process.env, estopPath = defaultEstopP
   if (guarded) return { refused: guarded, card: false };
   const risks = riskWarnings(text);
   // Josh, 12 Dec 2026: "Ask only for risky ones". Plain reads, git reads and worktree edits run without a card.
+  // Josh, 13 Dec 2026 (batch 3, maximal autonomy): with "cards": "vital" in config.json, only a command that
+  // deletes files gets a card (irreversible). Secrets, protected paths, push to main, money and ESTOP are refused
+  // above by the always-refused list and the shared guard, so they never reach this line in either mode.
+  if (cardMode(env) === 'vital') return { refused: null, card: risks.includes('deletes files'), risks };
   return { refused: null, card: !(risks.length === 0 && isLowRisk(text)), risks };
 }
 
@@ -219,6 +223,19 @@ export function readConfig(env = process.env) {
   const ids = Array.isArray(list) ? [...new Set(list.map(relayAgentId).filter(id => ALLOWED_RELAY_AGENTS.includes(id)))] : [];
   if (!ids.length) return null;
   return { ...cfg, approverIds: ids };
+}
+
+// "risky" (default): a card for anything that is not a plain low-risk read. "vital": a card only for deletes.
+// A damaged or missing config keeps the default.
+export function cardMode(env = process.env) {
+  const p = paths(env);
+  if (!existsSync(p.config)) return 'risky';
+  try {
+    const cfg = JSON.parse(readFileSync(p.config, 'utf8').replace(/^\uFEFF/, ''));
+    return cfg?.cards === 'vital' ? 'vital' : 'risky';
+  } catch {
+    return 'risky';
+  }
 }
 
 function isRelayAgent(cfg, by) {
