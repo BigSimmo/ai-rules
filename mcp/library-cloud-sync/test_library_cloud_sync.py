@@ -557,6 +557,25 @@ class SyncTests(unittest.TestCase):
         _, r = self.run_sync()
         self.assertEqual(r.included, {})
 
+    def test_flagged_catalogue_id_masked_in_redact_mode(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        did = "EMHS RPBG Clozapine A1234567"
+        self.assertTrue(lcs._blocked(did))
+        self.make_catalogue([(did, "Clozapine guideline", B1, 0, [CLEAN])])
+        _, r = self.run_sync()
+        self.assertEqual(r.skipped.get("patient_filter_origin"), 1)  # skip mode: stays on the PC
+        self.config["sources"][0]["patient_match"] = "redact"
+        client = FakeClient()
+        state, r = self.run_sync(apply=True, client=client)
+        self.assertEqual(r.included, {"clinical_library": 1})
+        (body,) = client.bodies.values()
+        ((_, meta),) = client.uploads
+        self.assertNotIn("A1234567", body)
+        self.assertNotIn("A1234567", json.dumps(meta))
+        self.assertEqual(lcs._blocked(body), [])
+        (item,) = state["items"].values()
+        self.assertEqual(item["origin"], did)  # PC-only state keeps the real id for matching
+
     def test_redact_mode_refused_outside_clinical_catalogue(self):
         self.write("a.md", CLEAN)
         self.config["sources"][0]["patient_match"] = "redact"

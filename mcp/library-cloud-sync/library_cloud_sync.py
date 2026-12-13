@@ -122,6 +122,7 @@ class Candidate:
     markdown: str = ""
     md_sha: str = ""
     key: str = ""
+    shown_origin: str = ""       # what the cloud copy shows as the original (a masked catalogue id); "" = origin
 
 
 @dataclass
@@ -576,15 +577,19 @@ def screen(c: Candidate, text: str, report: Report, mode: str = "skip", origin_i
         return (("meta", meta), ("text", body), ("combined", f"{meta}\n\n{body}"))
 
     if origin_is_catalogue_id and _blocked(c.origin):
-        report.skip("patient_filter_origin", c.path)
-        return None
+        # The id is never shown as is. In redact mode the cloud copy shows it masked; otherwise the doc stays.
+        shown = redact_text(c.origin) if mode == "redact" else ""
+        if not shown or _blocked(shown):
+            report.skip("patient_filter_origin", c.path)
+            return None
+        c.shown_origin = shown
     failed = next((label for label, v in checks(c.title, text) if _blocked(v)), None)
     if failed:
         if mode != "redact":
             report.skip(f"patient_filter_{failed}", c.path)
             return None
         title, body = redact_text(c.title), redact_text(text)
-        if _blocked(c.origin):
+        if not origin_is_catalogue_id and _blocked(c.origin):
             report.skip("patient_filter_origin", c.path)
             return None
         still = next((label for label, v in checks(title, body) if _blocked(v)), None)
@@ -627,7 +632,7 @@ def split_for_upload(text: str, limit: int = MAX_MARKDOWN_BYTES - 64 * 1024) -> 
 def build_markdown(c: Candidate, text: str, synced_at: str) -> str:
     text = re.sub(r"[ \t]+\n", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    header = f"# {c.title}\n\nLibrary: {c.source}. Original: {c.origin}. Synced: {synced_at}.\n\n"
+    header = f"# {c.title}\n\nLibrary: {c.source}. Original: {c.shown_origin or c.origin}. Synced: {synced_at}.\n\n"
     return header + text + "\n"
 
 
@@ -678,6 +683,8 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             o = origin if len(pieces) == 1 else f"{origin}#p{i}"
             t = title if len(pieces) == 1 else f"{title} (part {i} of {len(pieces)})"
             c = Candidate(source=name, origin=o, path=where, title=t, root_id=rid)
+            if base.shown_origin:
+                c.shown_origin = base.shown_origin if len(pieces) == 1 else f"{base.shown_origin}#p{i}"
             md = build_markdown(c, piece, synced_at)
             c.markdown, c.md_sha = md, hashlib.sha256(md.encode("utf-8")).hexdigest()
             c.key = safe_key(name, o, t, rid)
@@ -946,7 +953,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 p = Path(tmp) / c.key
                 p.write_text(c.markdown, encoding="utf-8")
                 item_id = client.upload(p, {
-                    "title": c.title[:120], "source": c.source, "origin": c.origin[:400], "synced_at": state["synced_at"],
+                    "title": c.title[:120], "source": c.source, "origin": (c.shown_origin or c.origin)[:400], "synced_at": state["synced_at"],
                 })
                 p.unlink(missing_ok=True)
                 # Record the upload at once (and save) so a crash or idle-end stop never leaves an untracked copy.
