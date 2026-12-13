@@ -7,8 +7,9 @@
 //      (push to main, force-push, protected deletes, secret printing, signing keys, ESTOP) still apply.
 //   2. The agent asks Josh in the chat he is using, showing the exact command. On his yes it records his words:
 //        node scripts/admin-broker/admin.mjs approve-in-chat <id> --quote "<his words>" --where "<chat, time>"
-//      (Josh, 12 Dec 2026: no Telegram confirmations for any agent.) Optional: /admin yes <id> in his Hermes Telegram
-//      DM still signs an approval with admin-approval.key, a file agents are refused (hardstops PROD_KEY_BLOCKED).
+//      (Josh, 12 Dec 2026: no Telegram confirmations for any agent. 13 Dec 2026: his Claude chat is the one approval
+//      route; the Telegram /admin plugin is retired.) A signed approval is still checked against admin-approval.key,
+//      a file agents are refused (hardstops PROD_KEY_BLOCKED), but nothing ships that makes one any more.
 //      Chat approvals rest on the agent relaying Josh's yes honestly, the same as every other chat approval.
 //   3. The elevated task (run-approved, every minute) runs each request whose approval verifies, whose command
 //      hash still matches, that has not expired, and that has not run before (single use). Output goes to
@@ -160,7 +161,7 @@ export function deny(id, { env = process.env } = {}) {
 
 // Josh, 12 Dec 2026: "ensure I don't have to keep sending messages to Hermes' telegram to confirm ... For any agent".
 // The agent Josh is talking to asks him in that chat, shows the exact command, and on his yes records his words here.
-// Telegram /admin yes still works but is never required. The broker accepts chat approvals only while the installer's
+// The Telegram /admin plugin is retired (Josh, 13 Dec 2026: one approval route, his Claude chat). The broker accepts chat approvals only while the installer's
 // admin-only marker C:\ProgramData\AgentAdminBroker\chat-approvals.on exists (install-admin-broker.ps1 -NoChatApprovals
 // leaves it out). checkCommand (hidden-command, guard-file and vital hardstop refusals) and ESTOP still apply.
 export const CHAT_APPROVALS_MARKER = 'chat-approvals.on';

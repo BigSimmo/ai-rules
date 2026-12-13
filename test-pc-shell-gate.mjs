@@ -2,13 +2,13 @@
 // no real mail, clinical files, keys or tokens are read. Run: node --test test-pc-shell-gate.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   EXIT, MAX_COMMAND_CHARS, alwaysRefusedReason, createRequest, decisionFromWords, filterOutput, handleControlCommand,
   handleRequest, hiddenReason, precheck, recordDecision, riskWarnings, runPowerShell, sharedGuardReason, takeDecision,
-  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig, activeRun, claimRun, gateDir, unwrapCloudEnvelope,
+  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig, activeRun, claimRun, gateDir, unwrapCloudEnvelope, addStanding, readStanding, removeStanding, waitClaim,
 } from './pc-shell-gate.mjs';
 import { spawnSync } from 'node:child_process';
 
@@ -412,4 +412,76 @@ test("Hermes Cloud's pc helper envelope is opened, so the card and checks see th
     assert.equal(unwrapCloudEnvelope(other), other);
     assert.ok(hiddenReason(other) || alwaysRefusedReason(other) || other.includes('*'), other);
   }
+});
+
+test('standing approvals: Josh\'s "yes, always" lets that exact text run with no card; any change needs a card', async () => {
+  const f = fixture();
+  const probe = "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -UseBasicParsing -TimeoutSec 4 'https://made-up.example/health'";
+  assert.equal(precheck(probe, { env: f.env, estopPath: f.estopPath, guard: noGuard }).card, true);
+  const card = createRequest({ command: probe, cwd: 'C:\\made-up' }, { env: f.env });
+  const yes = { id: card.id, code: card.code, by: 'claude', chat: 'test chat', words: 'yes, always allow it' };
+  assert.equal(addStanding({ ...yes, words: 'yes' }, { env: f.env }).ok, false, 'plain yes is a one-off');
+  assert.equal(addStanding({ ...yes, by: 'hermes' }, { env: f.env }).ok, false, 'only Claude or Codex');
+  assert.equal(addStanding(yes, { env: { ...f.env, PC_TASK_ORIGIN: 'hermes-cloud' } }).ok, false, 'never from Cloud work');
+  assert.equal(addStanding({ ...yes, id: undefined }, { env: f.env }).ok, false, 'must name a live card');
+  assert.equal(addStanding({ ...yes, code: '0'.repeat(32) }, { env: f.env }).ok, false, 'card code must match');
+  assert.equal(addStanding({ ...yes, chat: '' }, { env: f.env }).ok, false, 'must name the chat');
+  assert.equal(readStanding(f.env).length, 0, 'nothing recorded by a failed attempt');
+  assert.equal(addStanding(yes, { env: f.env }).ok, true);
+  assert.equal(takeDecision(card, { env: f.env }).decision, 'approve', 'the same answer approves the card itself');
+  assert.equal(readStanding(f.env)[0].text, probe, 'text comes from the card, not the caller');
+  assert.equal(precheck(probe, { env: f.env, estopPath: f.estopPath, guard: noGuard }).card, false);
+  assert.equal(precheck(probe + ' ', { env: f.env, estopPath: f.estopPath, guard: noGuard }).card, true, 'one extra space needs a card');
+  assert.ok(precheck(probe, { env: f.env, estopPath: f.estopPath, guard: () => 'blocked by guard' }).refused, 'refusal checks still run first');
+  let asked = false;
+  const r = await handleRequest(probe, { env: f.env, estopPath: f.estopPath, guard: noGuard, notify: async () => { asked = true; }, run: fakeRun('ok') });
+  assert.equal(r.exit, 0);
+  assert.equal(asked, false);
+  assert.match(readFileSync(join(f.env.PC_SHELL_GATE_DIR, 'requests.jsonl'), 'utf8'), /"outcome":"standing"/);
+  // A standing command waits its turn behind a carded approved command (one approved command at a time).
+  assert.equal(claimRun({ id: 'busy-00000000' }, { env: f.env }), true);
+  const busy = await handleRequest(probe, { env: f.env, estopPath: f.estopPath, guard: noGuard, run: fakeRun('ok'), runWaitMs: 300, pollMs: 50 });
+  assert.equal(busy.exit, EXIT.refused);
+  rmSync(join(f.env.PC_SHELL_GATE_DIR, 'running.json'), { force: true });
+
+  // Two standing runs never overlap: the second waits for the first, then runs.
+  const events = [];
+  let release;
+  const gate1 = new Promise(r => { release = r; });
+  const slow = async () => { events.push('A start'); await gate1; events.push('A end'); return { code: 0, output: 'a', ms: 5, timedOut: false }; };
+  const quick = async () => { events.push('B start'); return { code: 0, output: 'b', ms: 5, timedOut: false }; };
+  const a = handleRequest(probe, { env: f.env, estopPath: f.estopPath, guard: noGuard, run: slow, pollMs: 50 });
+  await new Promise(r => setTimeout(r, 100));
+  assert.equal(activeRun(f.env)?.kind, 'standing', 'a standing run holds the lock');
+  const b = handleRequest(probe, { env: f.env, estopPath: f.estopPath, guard: noGuard, run: quick, pollMs: 50 });
+  await new Promise(r => setTimeout(r, 200));
+  assert.deepEqual(events, ['A start'], 'B waits while A runs');
+  // While a standing run holds the lock, a card stays open (not closed), and an approved card cannot start.
+  const card2 = createRequest({ command: 'Restart-Service made-up', cwd: 'C:\\made-up' }, { env: f.env });
+  assert.equal(await waitClaim(card2, { env: f.env, waitMs: 200, pollMs: 50 }), false, 'a card cannot start during a standing run');
+  assert.ok(existsSync(join(f.env.PC_SHELL_GATE_DIR, 'pending', `${card2.id}.json`)), 'standing runs leave waiting cards open');
+  release();
+  assert.equal((await a).exit, 0);
+  assert.equal((await b).exit, 0);
+  assert.deepEqual(events, ['A start', 'A end', 'B start'], 'B ran only after A finished');
+  assert.equal(activeRun(f.env), null, 'lock released after standing runs');
+  // Once free, the approved card takes the lock and closes other waiting cards; a carded holder refuses at once.
+  const other = createRequest({ command: 'Restart-Service other', cwd: 'C:\\made-up' }, { env: f.env });
+  assert.equal(await waitClaim(card2, { env: f.env, waitMs: 200, pollMs: 50 }), true);
+  assert.equal(existsSync(join(f.env.PC_SHELL_GATE_DIR, 'pending', `${other.id}.json`)), false, 'an approved run closes other cards');
+  const t0 = Date.now();
+  assert.equal(await waitClaim({ id: 'x-00000000' }, { env: f.env, waitMs: 5000, pollMs: 50 }), false);
+  assert.ok(Date.now() - t0 < 1000, 'a carded holder refuses another carded run at once');
+  rmSync(join(f.env.PC_SHELL_GATE_DIR, 'running.json'), { force: true });
+  assert.equal(removeStanding(readStanding(f.env)[0].hash, { env: f.env }), 1);
+  // --forget works on a fresh install with no gate folder yet.
+  assert.equal(removeStanding('abc', { env: { ...f.env, PC_SHELL_GATE_DIR: join(f.env.PC_SHELL_GATE_DIR, 'fresh') } }), 0);
+  assert.equal(precheck(probe, { env: f.env, estopPath: f.estopPath, guard: noGuard }).card, true);
+});
+
+test("Hermes Cloud's envelope with -ExecutionPolicy Bypass is opened too", () => {
+  const b64 = Buffer.from('Get-Date', 'utf16le').toString('base64');
+  assert.equal(unwrapCloudEnvelope(`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${b64}`), 'Get-Date');
+  const other = `powershell -NoProfile -NonInteractive -ExecutionPolicy Unrestricted -EncodedCommand ${b64}`;
+  assert.equal(unwrapCloudEnvelope(other), other);
 });

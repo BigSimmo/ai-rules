@@ -11,7 +11,7 @@ sys.path.insert(0, str(HERE))
 import pc_checklist  # noqa: E402
 
 # Fake key-shaped values are built here, not stored in test-cases.json, so secret scanners don't flag the fixtures.
-FAKES = {"@@FAKE_HEX@@": "7aab86a7f81f4d7c" + "9e2b11d0a4f5c6e7b8", "@@FAKE_CLI@@": "--api" + "-key hunter2"}
+FAKES = {"@@FAKE_HEX@@": "7aab86a7f81f4d7c" + "9e2b11d0a4f5c6e7b8", "@@FAKE_CLI@@": "--api" + "-key hunter2", "@@FAKE_SK1@@": "sk" + "-proj-abcdefghijklmnopqrstuvwx", "@@FAKE_GH1@@": "ghp" + "_abcdefghijklmnopqrstuvwxyz0123"}
 
 
 def load_cases():
@@ -41,6 +41,22 @@ class SharedCases(unittest.TestCase):
         for action in (["open"], {"a": 1}):
             bad = {"version": 1, "title": "Odd", "from": "Codex", "steps": [{"title": "Odd", "action": action}]}
             self.assertTrue(pc_checklist.validate(bad))
+
+    def test_local_checklist_files_stay_out_of_git(self):
+        repo = HERE.parent.parent
+        for rel in ("tools/pc-checklist/examples/first-run.state.json",
+                    "tools/pc-checklist/examples/done/first-run-20261213-1055.json"):
+            r = subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", rel])
+            self.assertEqual(r.returncode, 0, rel + " should be git-ignored")
+
+    def test_built_in_checklists_are_not_moved(self):
+        text = (HERE / "Show-PcChecklist.ps1").read_text(encoding="ascii")
+        self.assertIn("$builtIn = Test-UnderFolder $File (Join-Path (Join-Path $AiRulesRoot 'tools') 'pc-checklist')", text)
+        guard = text.index("    if ($builtIn) {\n      # Built-in checklists live inside ai-rules")
+        move = text.index("Move-Item -LiteralPath $File")
+        self.assertLess(guard, move)
+        block = text[guard:text.index("\n    }\n", guard)]
+        self.assertIn("$form.Close()\n      return", block)
 
     def test_examples_are_valid(self):
         examples = sorted((HERE / "examples").glob("*.json"))

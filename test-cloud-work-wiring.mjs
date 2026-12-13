@@ -1,0 +1,43 @@
+// End-to-end: the Hermes Cloud work check runs inside both live hook dispatchers (Claude/Codex and the shared
+// adapter for PC Hermes, Grok, Gemini, Copilot, Antigravity, OpenClaw). Made-up data only.
+// Run: node --test test-cloud-work-wiring.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const here = p => fileURLToPath(new URL(p, import.meta.url));
+const ORIGIN_KEYS = ['PC_TASK_ORIGIN', 'PC_TASK_VIA', 'PC_TASK_APPROVED_ID', 'HERMES_TASK_ORIGIN'];
+const baseEnv = extra => {
+  const env = { ...process.env, SHARED_GUARD_TEST: '1', ...extra };
+  for (const k of ORIGIN_KEYS) if (!(k in extra)) delete env[k];
+  return env;
+};
+const bash = command => JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: 'C:\\made-up' });
+const run = (script, args, input, env) => spawnSync(process.execPath, [here(script), ...args], { input, env, encoding: 'utf8', timeout: 60_000 });
+const cloud = { PC_TASK_ORIGIN: 'hermes-cloud', PC_TASK_VIA: 'paperclip' };
+
+test('Claude and Codex dispatcher: Cloud work gets the submit line; low-risk and Josh’s own work pass', () => {
+  for (const host of ['claude', 'codex']) {
+    const risky = run('./run-ward-shell-hook.mjs', ['guard', host], bash('Restart-Service made-up'), baseEnv(cloud));
+    assert.match(risky.stdout, /"permissionDecision":"deny"[^}]*approval card/, `${host}: ${risky.stdout}${risky.stderr}`);
+    const low = run('./run-ward-shell-hook.mjs', ['guard', host], bash('git status'), baseEnv(cloud));
+    assert.doesNotMatch(low.stdout, /"deny"/, `${host} low-risk`);
+    const own = run('./run-ward-shell-hook.mjs', ['guard', host], bash('Restart-Service made-up'), baseEnv({}));
+    assert.doesNotMatch(own.stdout, /Hermes Cloud/, `${host} own work`);
+  }
+});
+
+test('shared adapter: Cloud work is refused on every other PC agent; own work passes', () => {
+  const copilot = command => JSON.stringify({ toolName: 'Bash', toolArgs: JSON.stringify({ command }), cwd: 'C:\\made-up' });
+  for (const host of ['grok', 'gemini', 'antigravity', 'hermes', 'openclaw', 'copilot']) {
+    const input = host === 'copilot' ? copilot : bash;
+    const r = run('./shared-guard-adapter.mjs', [host], input('Restart-Service made-up'), baseEnv(cloud));
+    assert.match(r.stdout + r.stderr, /Hermes Cloud[^"]*approval card/, `${host}: ${r.stdout}${r.stderr}`);
+    const low = run('./shared-guard-adapter.mjs', [host], input('Get-Date'), baseEnv(cloud));
+    assert.doesNotMatch(low.stdout + low.stderr, /Hermes Cloud/, `${host} low-risk Cloud work`);
+    const own = run('./shared-guard-adapter.mjs', [host], input('Get-Date'), baseEnv({}));
+    assert.equal(own.status, 0, `${host} own work: ${own.stdout}${own.stderr}`);
+    assert.doesNotMatch(own.stdout, /deny|block/i, `${host} own work`);
+  }
+});
