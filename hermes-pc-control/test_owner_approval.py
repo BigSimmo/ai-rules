@@ -121,6 +121,41 @@ class OwnerApprovalTests(unittest.TestCase):
             self.assertEqual(second.returncode, 2)
             self.assertIn("already used", second.stdout)
 
+    def test_concurrent_consume_used_once(self):
+        import threading
+        import time
+        c = comment(createdAt=dt.datetime.now(dt.timezone.utc).isoformat(),
+                    body=body(said_at=dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).isoformat(timespec="seconds")))
+        real_load = oa._load_ledger
+
+        def slow_load(path):
+            used = real_load(path)
+            time.sleep(0.05)  # widen the check-then-write window
+            return used
+        results = []
+        with tempfile.TemporaryDirectory() as d:
+            ledger = os.path.join(d, "used.jsonl")
+
+            def worker():
+                try:
+                    oa.verify_and_consume(c, issue_id=ISSUE, plan=PLAN, bundle_sha=SHA, policy=dict(oa.DEFAULT_POLICY),
+                                          ledger=ledger, consume_it=True)
+                    results.append("ok")
+                except oa.Refused:
+                    results.append("refused")
+            oa._load_ledger = slow_load
+            try:
+                threads = [threading.Thread(target=worker) for _ in range(6)]
+                for th in threads:
+                    th.start()
+                for th in threads:
+                    th.join()
+            finally:
+                oa._load_ledger = real_load
+            self.assertEqual(results.count("ok"), 1, results)
+            with open(ledger, encoding="utf-8") as fh:
+                self.assertEqual(len([ln for ln in fh if ln.strip()]), 1)
+
     def test_fetch_uses_single_comment_route(self):
         seen = {}
 
