@@ -19,7 +19,9 @@ forwarding with nothing asking Josh first. The gate sits on that existing route;
 command text is taken from that live card (never from the caller), the same answer approves the card, and from then
 on that exact text (SHA-256, byte for byte) runs with no card. It never skips ESTOP, the off switch or any refusal
 check, and it waits while a carded command runs. `--standing` lists them; `--forget <hash>` removes one. Only Claude
-or Codex can record one, never from Cloud-origin work.
+or Codex can record one, never from Cloud-origin work. "Always" is refused for any command that runs a script, module, program file or a tool
+that runs files (node, python, git, `& file.ps1`, `-File`, `Import-Module`, `iex`...), because the file could change
+while the text stays the same (Josh, 13 Dec 2026); such commands always get a card.
 
 The opposite direction (PC agents handing work to Hermes Cloud with `dispatch-cloud.ps1` over SSH to
 the cloud's `:8642`) is not changed by this spec.
