@@ -8,9 +8,10 @@ import { join } from 'node:path';
 import {
   EXIT, MAX_COMMAND_CHARS, alwaysRefusedReason, createRequest, decisionFromWords, filterOutput, handleControlCommand,
   handleRequest, hiddenReason, precheck, recordDecision, riskWarnings, runPowerShell, sharedGuardReason, takeDecision,
-  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig, activeRun, claimRun, gateDir, unwrapCloudEnvelope, addStanding, readStanding, removeStanding, waitClaim,
+  ALLOWED_RELAY_AGENTS, approvedRunEnv, readConfig, activeRun, claimRun, gateDir, unwrapCloudEnvelope, addStanding, readStanding, removeStanding, waitClaim, scriptRunReason,
 } from './pc-shell-gate.mjs';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 
 process.env.GATEWAY_RESTART_WINDOW = 'off';
 const RELAY = 'claude';
@@ -485,3 +486,24 @@ test("Hermes Cloud's envelope with -ExecutionPolicy Bypass is opened too", () =>
   const other = `powershell -NoProfile -NonInteractive -ExecutionPolicy Unrestricted -EncodedCommand ${b64}`;
   assert.equal(unwrapCloudEnvelope(other), other);
 });
+
+test('"always" never covers a command that runs a script file, module or tool (its file could change, the text would not)', () => {
+  const f = fixture();
+  for (const t of ['& D:/Worktrees/x/run.ps1', 'python -m tool', 'node D:/Worktrees/a/b.mjs', 'git status', 'Import-Module X', 'pwsh -NoProfile -File x', 'cmd /c dir', 'iex (Get-Content a.txt -Raw)', '[ScriptBlock]::Create($s)', '. $profilePath', 'D:/Worktrees/x/tool.exe']) {
+    assert.ok(scriptRunReason(t), t);
+  }
+  for (const t of ['Get-Date', 'hostname', "Get-ChildItem -LiteralPath C:/x -File | Sort-Object Name", 'powershell -NoProfile -NonInteractive -Command "Write-Output OK"']) {
+    assert.equal(scriptRunReason(t), null, t);
+  }
+  const script = '& D:/Worktrees/made-up/probe.ps1';
+  const card = createRequest({ command: script, cwd: 'C:\\made-up' }, { env: f.env });
+  const r = addStanding({ id: card.id, code: card.code, by: 'claude', chat: 'test chat', words: 'yes, always allow it' }, { env: f.env });
+  assert.equal(r.ok, false);
+  assert.match(r.why, /cannot cover this command/);
+  assert.equal(readStanding(f.env).length, 0);
+  // Even an entry written straight into standing.json never skips the card for a script-running command.
+  const sha = createHash('sha256').update(script, 'utf8').digest('hex');
+  writeFileSync(join(f.env.PC_SHELL_GATE_DIR, 'standing.json'), JSON.stringify([{ sha256: sha, hash: sha.slice(0, 12), text: script }]));
+  assert.equal(precheck(script, { env: f.env, estopPath: f.estopPath, guard: noGuard }).card, true);
+});
+

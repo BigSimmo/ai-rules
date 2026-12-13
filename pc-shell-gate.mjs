@@ -204,6 +204,19 @@ export function precheck(command, { env = process.env, estopPath = defaultEstopP
 // ---------------------------------------------------------------------------------------------------------------
 const fullHash = text => createHash('sha256').update(String(text), 'utf8').digest('hex');
 
+// A standing approval matches the command text only, so it must never cover a command whose behaviour lives in a file
+// that can change without the text changing (a script, module, program file, or a tool that runs repo hooks or package
+// scripts). Hermes Cloud can edit ordinary worktree files with no card, so such a command always gets a card.
+// Josh, 13 Dec 2026: "sure" (to refusing "always" for any command that runs a script file or module).
+const SCRIPT_FILE_RE = /\.(?:ps1|psm1|psd1|py|pyw|pyz|mjs|cjs|js|ts|cmd|bat|vbs|vbe|wsf|wsh|jar|exe|com|scr|msi|dll|sh|rb|pl|php|lnk)(?=$|[\s'"`;|&),\]])/i;
+const SCRIPT_RUNNER_RE = /(?:^|[\s;|&({'"`])(?:node|nodejs|deno|bun|python[0-9.]*|py|pythonw|pip[0-9.]*|uv|uvx|npx|npm|pnpm|yarn|git|make|cargo|go|dotnet|java|ruby|perl|php|bash|sh|wsl|cmd|cscript|wscript|mshta|rundll32|regsvr32|msiexec|Import-Module|Invoke-Expression|iex|Invoke-Command|Start-Job|Start-Process|saps|Add-Type)(?:\.exe)?(?=$|[\s;|&)}'"`])|\[\s*ScriptBlock\s*\]|(?:^|[;{(\s])[.&]\s*['"$]|(?:powershell|pwsh)(?:\.exe)?\b[^;|]*?\s-(?:File|FilePath|f)\b/i;
+export function scriptRunReason(text) {
+  const t = String(text ?? '');
+  if (SCRIPT_FILE_RE.test(t)) return 'it names a script or program file, which can change without the command text changing';
+  if (SCRIPT_RUNNER_RE.test(t)) return 'it runs a script, module or tool whose behaviour lives in files that can change without the command text changing';
+  return null;
+}
+
 export function readStanding(env = process.env) {
   try {
     const list = JSON.parse(readFileSync(paths(env).standing, 'utf8'));
@@ -212,6 +225,7 @@ export function readStanding(env = process.env) {
 }
 
 export function standingApproval(text, env = process.env) {
+  if (scriptRunReason(text)) return null; // never skips a card for a script-running command, even if one was recorded
   const h = fullHash(text);
   return readStanding(env).find(e => e.sha256 === h) ?? null;
 }
@@ -231,6 +245,8 @@ export function addStanding({ id, code, by, words, chat, saidAt }, { env = proce
   try { req = JSON.parse(readFileSync(path.join(p.pending, `${id}.json`), 'utf8')); } catch { return { ok: false, why: 'that card is not pending (answered, expired or unknown)' }; }
   const text = String(req.command ?? '');
   if (!text.trim()) return { ok: false, why: 'no command' };
+  const scripted = scriptRunReason(text);
+  if (scripted) return { ok: false, why: `"always" cannot cover this command: ${scripted}. Answer the card with a one-off yes or no instead` };
   const decided = recordDecision({ id, code, by, words, chat, saidAt }, { env, now });
   if (!decided.ok) return { ok: false, why: decided.reason };
   ensureDirs(p);
