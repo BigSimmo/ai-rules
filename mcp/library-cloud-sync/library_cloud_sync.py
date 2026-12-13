@@ -325,8 +325,7 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
     """Returns candidates to keep in the cloud copy, and the set of root ids that were readable this run."""
     items = state.setdefault("items", {})
     fingerprint = screen_fingerprint()
-    trust_cache = state.get("screen_fingerprint") == fingerprint
-    state["screen_fingerprint"] = fingerprint
+    state["screen_fingerprint"] = fingerprint  # informational; trust is decided per item below
     by_origin = {(v.get("root_id"), v.get("origin")): k for k, v in items.items()}
     keep: list[Candidate] = []
     readable_sources: set[str] = set()
@@ -352,7 +351,7 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             paths = router_paths(root, src, report)
         else:
             raise FailClosed(f"Unknown source kind: {kind!r}")
-        before = len(keep)
+        seen_before = report.seen
         root_had_items = any(v.get("root_id") == rid for v in items.values())
         allowed_ext = {e.lower() for e in src.get("extensions", sorted(SUPPORTED_EXT))} & SUPPORTED_EXT
         for path in paths:
@@ -378,7 +377,7 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             # Unchanged since the last run AND the screening rules are the same: reuse the previous decision.
             prev_key = by_origin.get((rid, origin))
             prev = items.get(prev_key) if prev_key else None
-            if trust_cache and prev and prev.get("mtime") == int(st.st_mtime) and prev.get("size") == st.st_size:
+            if prev and prev.get("fp") == fingerprint and prev.get("mtime") == int(st.st_mtime) and prev.get("size") == st.st_size:
                 c.key, c.md_sha = prev_key, prev.get("md_sha", "")
                 keep.append(c)
                 report.include(name)
@@ -407,10 +406,12 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             c.key = safe_key(name, origin, c.title, rid)
             c._mtime = int(st.st_mtime)  # type: ignore[attr-defined]
             c._size = st.st_size         # type: ignore[attr-defined]
+            c._fp = fingerprint          # type: ignore[attr-defined]
             keep.append(c)
             report.include(name)
         # A root that suddenly yields nothing (unmounted, empty Drive placeholder) never empties its part of the copy.
-        if len(keep) == before and root_had_items:
+        # (Only when no files were there at all: if screening dropped every file, its old items must be deleted.)
+        if report.seen == seen_before and root_had_items:
             report.missing_roots.append(f"{name}: {root} (no documents found)")
         else:
             readable_sources.add(rid)
@@ -546,7 +547,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 p.unlink(missing_ok=True)
                 items[c.key] = {
                     "source": c.source, "root_id": c.root_id, "origin": c.origin, "md_sha": c.md_sha, "item_id": item_id or client.find_id(c.key),
-                    "mtime": getattr(c, "_mtime", 0), "size": getattr(c, "_size", 0),
+                    "mtime": getattr(c, "_mtime", 0), "size": getattr(c, "_size", 0), "fp": getattr(c, "_fp", ""),
                 }
                 report.uploaded += 1
             except RuntimeError:

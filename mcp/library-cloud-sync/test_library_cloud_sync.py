@@ -205,10 +205,34 @@ class SyncTests(unittest.TestCase):
         spy = lambda q: (read.append(q), lcs.extract_text(q))[1]
         state, _ = self.run_sync(state, extractor=spy)
         self.assertEqual(read, [])
-        # Rules changed: read and screened again.
-        state["screen_fingerprint"] = "old"
+        # Rules changed (the item was screened under older rules): read and screened again.
+        for v in state["items"].values():
+            v["fp"] = "old"
         state, _ = self.run_sync(state, extractor=spy)
         self.assertEqual(read, [p])
+
+    def test_item_screened_under_old_rules_is_rescreened_even_after_partial_runs(self):
+        self.write("a.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        for v in state["items"].values():
+            v["fp"] = "old"
+        # A run that skips this source must not mark the item as trusted.
+        saved = self.config
+        self.config = {"sources": [{"source": "attachments", "root": str(self.att)}]}
+        state, _ = self.run_sync(state)
+        self.config = saved
+        self.assertTrue(all(v["fp"] == "old" for v in state["items"].values()))
+
+    def test_rule_change_that_blocks_a_whole_folder_deletes_its_items(self):
+        p = self.write("a.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        # The document now fails screening (simulated by new content plus older rules on record).
+        p.write_text(PATIENT, encoding="utf-8")
+        for v in state["items"].values():
+            v["fp"] = "old"
+        client = FakeClient()
+        state, r = self.run_sync(state, apply=True, client=client)
+        self.assertEqual((r.deleted, state["items"]), (1, {}))
 
     def test_two_roots_same_relative_path_get_different_keys(self):
         other = self.base / "Other"
