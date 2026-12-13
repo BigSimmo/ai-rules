@@ -1671,14 +1671,14 @@ const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/co
   'ai-rules/hermes-mail-guard-adapter.mjs', 'ai-rules/guard-tripwire.ps1',
   'ai-rules/daily-rules-check.ps1', 'ai-rules/hardstops.mjs', 'ai-rules/hardstops.py',
   'ai-rules/patient-filter.mjs', 'ai-rules/patient_filter.py', 'ai-rules/mail-guard.mjs',
-  'ai-rules/gateway-guard.mjs', 'ai-rules/onepassword-redact.mjs', 'ai-rules/pc-shell-gate.mjs', 'ai-rules/cloud-intake.mjs', 'ai-rules/cloud-origin-shell-guard.mjs',
+  'ai-rules/gateway-guard.mjs', 'ai-rules/onepassword-redact.mjs', 'ai-rules/pc-shell-gate.mjs', 'ai-rules/pc-shell-gate.cmd', 'ai-rules/pc-shell-gate-keys.ps1', 'ai-rules/cloud-intake.mjs', 'ai-rules/cloud-origin-shell-guard.mjs',
   'ai-rules/hooks-src/supermemory_hook.py', 'ai-rules/check-rules-approval.py',
   '.claude/rules/hardstops.md',
   '.gemini/settings.json', '.gemini/config/config.json',
   '.grok/hooks/supermemory.json', '.grok/hooks/supermemory_hook.py', '.openclaw-windows-browser/openclaw.json',
   'AppData/Local/hermes/config.yaml', 'AppData/Local/hermes/healthwa/PERMISSIONS.md', 'AppData/Local/hermes/hermes-agent/tools/file_tools_write_guards.py'];
 // Distinctive guard file names, recognised in a shell command even without a folder.
-const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|drive-write-guard\.mjs|agentvault-mcp\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
+const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|drive-write-guard\.mjs|agentvault-mcp\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|pc-shell-gate\.mjs|pc-shell-gate\.cmd|pc-shell-gate-keys\.ps1|cloud-intake\.mjs|cloud-origin-shell-guard\.mjs|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
 let guardSetCache;
 export function guardPaths() {
   if (guardSetCache) return guardSetCache;

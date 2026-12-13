@@ -29,10 +29,15 @@ test('Claude and Codex dispatcher: Cloud work gets the submit line; low-risk and
 });
 
 test('shared adapter: Cloud work is refused on every other PC agent; own work passes', () => {
-  for (const host of ['grok', 'gemini', 'antigravity', 'hermes']) {
-    const r = run('./shared-guard-adapter.mjs', [host], bash('Restart-Service made-up'), baseEnv(cloud));
-    assert.match(r.stdout + r.stderr, /Hermes Cloud/, `${host}: ${r.stdout}${r.stderr}`);
-    const own = run('./shared-guard-adapter.mjs', [host], bash('Get-Date'), baseEnv({}));
-    assert.doesNotMatch(own.stdout + own.stderr, /Hermes Cloud/, `${host} own work`);
+  const copilot = command => JSON.stringify({ toolName: 'Bash', toolArgs: JSON.stringify({ command }), cwd: 'C:\\made-up' });
+  for (const host of ['grok', 'gemini', 'antigravity', 'hermes', 'openclaw', 'copilot']) {
+    const input = host === 'copilot' ? copilot : bash;
+    const r = run('./shared-guard-adapter.mjs', [host], input('Restart-Service made-up'), baseEnv(cloud));
+    assert.match(r.stdout + r.stderr, /Hermes Cloud[^"]*approval card/, `${host}: ${r.stdout}${r.stderr}`);
+    const low = run('./shared-guard-adapter.mjs', [host], input('Get-Date'), baseEnv(cloud));
+    assert.doesNotMatch(low.stdout + low.stderr, /Hermes Cloud/, `${host} low-risk Cloud work`);
+    const own = run('./shared-guard-adapter.mjs', [host], input('Get-Date'), baseEnv({}));
+    assert.equal(own.status, 0, `${host} own work: ${own.stdout}${own.stderr}`);
+    assert.doesNotMatch(own.stdout, /deny|block/i, `${host} own work`);
   }
 });

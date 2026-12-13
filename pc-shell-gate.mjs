@@ -214,16 +214,23 @@ export function standingApproval(text, env = process.env) {
   return readStanding(env).find(e => e.sha256 === h) ?? null;
 }
 
-export function addStanding({ command, by, words, chat }, { env = process.env, now = Date.now() } = {}) {
+// Bound to a live card: the command text comes from the pending card (never from the caller), and the same call
+// records Josh's yes for that card through recordDecision, so the card is consumed exactly like a one-off approval.
+export function addStanding({ id, code, by, words, chat, saidAt }, { env = process.env, now = Date.now() } = {}) {
   if (cloudOriginFromEnv(env).cloud) return { ok: false, why: "an agent doing Hermes Cloud's work cannot pass on Josh's answer" };
   const cfg = readConfig(env);
   if (!cfg || !isRelayAgent(cfg, by)) return { ok: false, why: 'only Claude or Codex may pass on Josh’s answer' };
   if (!/\balways\b/i.test(String(words ?? '')) || decisionFromWords(words) !== 'approve') {
     return { ok: false, why: 'Josh’s words must say yes and always (for example "yes, always allow it")' };
   }
-  const text = String(command ?? '');
-  if (!text.trim()) return { ok: false, why: 'no command' };
+  if (!ID_RE.test(String(id))) return { ok: false, why: 'name the card (its id and code) Josh answered' };
   const p = paths(env);
+  let req;
+  try { req = JSON.parse(readFileSync(path.join(p.pending, `${id}.json`), 'utf8')); } catch { return { ok: false, why: 'that card is not pending (answered, expired or unknown)' }; }
+  const text = String(req.command ?? '');
+  if (!text.trim()) return { ok: false, why: 'no command' };
+  const decided = recordDecision({ id, code, by, words, chat, saidAt }, { env, now });
+  if (!decided.ok) return { ok: false, why: decided.reason };
   ensureDirs(p);
   const list = readStanding(env).filter(e => e.sha256 !== fullHash(text));
   list.push({ sha256: fullHash(text), hash: shortHash(text), text, by: relayAgentId(by), chat: chat ?? null, words: String(words), at: new Date(now).toISOString() });
@@ -234,6 +241,7 @@ export function addStanding({ command, by, words, chat }, { env = process.env, n
 
 export function removeStanding(hash, { env = process.env } = {}) {
   const p = paths(env);
+  ensureDirs(p);
   const list = readStanding(env);
   const keep = list.filter(e => e.hash !== hash && e.sha256 !== hash);
   writeFileSync(p.standing, JSON.stringify(keep, null, 2));
@@ -596,6 +604,11 @@ export async function handleRequest(command, {
     return { exit: EXIT.refused, stdout: '', stderr: `REFUSED by the PC shell gate: ${pre.refused}. Nothing was run.\n` };
   }
   if (!pre.card) {
+    // A standing approval does not start while a carded approved command is running (one approved command at a time).
+    if (pre.standing && activeRun(env)) {
+      logLine({ command, hash, cwd, via, outcome: 'refused', reason: 'another approved command is still running' }, { env });
+      return { exit: EXIT.refused, stdout: '', stderr: 'REFUSED by the PC shell gate: another approved command is still running. Ask again when it has finished. Nothing was run.\n' };
+    }
     const auto = { id: `auto-${shortHash(`${command}${started}`).slice(0, 8)}` };
     const res = await run(command, { cwd, env: approvedRunEnv(env, auto) });
     const out = filterOutput(res.output);
@@ -715,9 +728,7 @@ async function main() {
       return 0;
     }
     if (args[0] === '--forget') { process.stdout.write(`removed ${removeStanding(args[1])}\n`); return 0; }
-    const b64 = opt('command-b64');
-    const command = b64 ? Buffer.from(b64, 'base64').toString('utf8') : undefined;
-    const r = addStanding({ command, by: opt('by'), words: opt('words'), chat: opt('chat') });
+    const r = addStanding({ id: args[1], code: opt('code'), by: opt('by'), words: opt('words'), chat: opt('chat'), saidAt: opt('said-at') ? Date.parse(opt('said-at')) : undefined });
     process.stdout.write(JSON.stringify(r) + '\n');
     return r.ok ? 0 : 1;
   }
