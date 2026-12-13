@@ -460,5 +460,33 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _run_logged(argv: list[str] | None = None) -> int:
+    """Run main(); if start-up fails, leave the traceback in the state folder.
+
+    The door runs as dot-agent from a scheduled task, where stderr is lost, so a crash
+    at start-up would otherwise leave nothing to diagnose. The log holds no request content.
+    """
+    try:
+        return main(argv)
+    except (SystemExit, KeyboardInterrupt):
+        raise
+    except BaseException:
+        import traceback
+        state = None
+        args = list(sys.argv[1:] if argv is None else argv)
+        if "--state-dir" in args and args.index("--state-dir") + 1 < len(args):
+            state = args[args.index("--state-dir") + 1]
+        state = state or os.environ.get("DOT_PC_DOOR_STATE")
+        try:
+            if state:
+                log = pathlib.Path(state) / "startup-error.log"
+                stamp = _dt.datetime.now(_dt.timezone.utc).isoformat()
+                with log.open("a", encoding="utf-8") as fh:
+                    fh.write(f"--- {stamp} user={os.environ.get('USERNAME', '?')}\n{traceback.format_exc()}\n")
+        except OSError:
+            pass
+        raise
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(_run_logged())
