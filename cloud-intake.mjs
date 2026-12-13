@@ -51,11 +51,11 @@ function strings(value, depth = 0, out = []) {
 
 /** Origin marked on the process: the gate sets PC_TASK_ORIGIN for approved runs; task pick-up sets it for board work. */
 export function cloudOriginFromEnv(env = process.env) {
-  // An empty value counts as unset, so it cannot hide the second marker.
-  const marker = (String(env.PC_TASK_ORIGIN ?? '').trim() || String(env.HERMES_TASK_ORIGIN ?? '').trim());
+  // Every non-empty marker is read: an empty one counts as unset, and an owner value on one marker cannot hide a
+  // non-owner value on the other. Any value other than the owner counts: an unknown origin is Hermes Cloud's.
+  const markers = [env.PC_TASK_ORIGIN, env.HERMES_TASK_ORIGIN].map(v => String(v ?? '').trim()).filter(Boolean);
+  const marker = markers.find(m => !OWNER_RE.test(m));
   if (!marker) return { cloud: false };
-  // Any value other than the owner counts: an unknown origin is treated as Hermes Cloud's.
-  if (OWNER_RE.test(marker)) return { cloud: false };
   return {
     cloud: true,
     approvedRun: Boolean(String(env.PC_TASK_APPROVED_ID ?? '').trim()),
@@ -91,6 +91,39 @@ export function originEnv(task, { board = null, via = 'agent' } = {}) {
   if (!SUBMIT_ROUTES.includes(via)) throw new Error(`unknown route ${via}`);
   const o = originForTask(task, { board });
   return o.cloud ? { PC_TASK_ORIGIN: 'hermes-cloud', PC_TASK_VIA: via } : {};
+}
+
+// Agents that cannot show the card: Cloud-origin work is never started on them (route openclaw-node).
+const NO_CARD_TARGET_RE = /^(?:openclaw|claw$)/i;
+
+/**
+ * What a pick-up step (Paperclip adapter, Crosswalk pick-up, hand-off receiver, Hermes Cloud to Hermes Local route)
+ * should do before it starts a PC agent on a task. Returns { start: false, reason } when the work is Hermes Cloud's
+ * and the target cannot show Josh's card (OpenClaw), else { start: true, env } with the child's full environment:
+ * the parent's, plus PC_TASK_ORIGIN and PC_TASK_VIA for Cloud work. A marker the parent already carries is kept
+ * (an empty task cannot clear it); a Cloud task never inherits the parent's approved-run id, because Josh approved
+ * that one command, not the new task.
+ */
+export function startForTask(task, { board = null, via = 'agent', target = '', baseEnv = process.env } = {}) {
+  // The hand-off receiver only ever carries the cloud's requests, so a hand-off is Hermes Cloud's whatever it claims.
+  const add = board === 'handoff' || via === 'handoff'
+    ? { PC_TASK_ORIGIN: 'hermes-cloud', PC_TASK_VIA: via }
+    : originEnv(task, { board, via });
+  const env = { ...baseEnv };
+  const parentCloud = cloudOriginFromEnv(env).cloud;
+  const cloud = Boolean(add.PC_TASK_ORIGIN) || parentCloud;
+  if (cloud) {
+    // Josh approved one command, not a new task: no Cloud child keeps the parent's approved-run id.
+    delete env.PC_TASK_APPROVED_ID;
+    if (!parentCloud) Object.assign(env, add);
+    else if (!String(env.PC_TASK_VIA ?? '').trim()) env.PC_TASK_VIA = via;
+    // An owner value left on one marker must not read as Josh's work beside the Cloud one.
+    if (!String(env.PC_TASK_ORIGIN ?? '').trim() || OWNER_RE.test(String(env.PC_TASK_ORIGIN).trim())) env.PC_TASK_ORIGIN = 'hermes-cloud';
+  }
+  if (cloud && NO_CARD_TARGET_RE.test(String(target ?? '').trim())) {
+    return { start: false, cloud, reason: "This work came from Hermes Cloud and OpenClaw's Windows node cannot show Josh's approval card, so it is not started there." };
+  }
+  return { start: true, cloud, env };
 }
 
 /** Hermes payloads carry extra.session_origin; any field naming Hermes Cloud marks the session. */
@@ -185,9 +218,9 @@ export const ROUTES = Object.freeze([
   { id: 'ssh-command', how: "SSH key: the cloud helper `pc '<PowerShell>'`, including `hermes chat --oneshot`, coding CLIs in worktrees, `pc-tools control`, `drive-store` fallback and staging admin proposals", fix: 'gate', cover: 'forced command pc-shell-gate.cmd on the Hermes Cloud key: every command waits for a card' },
   { id: 'ssh-copy-forward', how: 'SSH file copy (SFTP, scp), port forwarding, agent forwarding, interactive terminal', fix: 'refuse', cover: '`restrict` on the key; the gate also refuses scp/sftp/rsync text' },
   { id: 'approved-run-children', how: 'Anything an approved command starts (PC Hermes, a coding CLI) trying to approve its own next step or reopen the shell', fix: 'refuse', cover: 'gate marks the run PC_TASK_ORIGIN=hermes-cloud; such agents cannot relay an answer, switch the shell on or touch the gate' },
-  { id: 'paperclip', how: 'Paperclip issue created or assigned by Hermes Cloud to a PC agent (Hermes Local, Codex, Grok, Claude), started through the PC Paperclip adapters', fix: 'gate', cover: 'the adapter sets originEnv() from the issue; cloud-origin-shell-guard.mjs sends each shell command to the card, refuses other execution' },
-  { id: 'cloud-handoff-receiver', how: 'The local cloud-to-PC hand-off receiver and its pick-up queue, which start Antigravity, Hermes Local, Grok or OpenClaw workers on the PC', fix: 'gate', cover: 'the receiver starts workers with originEnv(); OpenClaw targets are refused for Cloud-origin hand-offs (openclaw-node)' },
-  { id: 'crosswalk', how: 'Crosswalk task or post `for` a PC agent (joshagentshq, joshsimpson-agents), including crosswalk_peek.py pick-ups', fix: 'gate', cover: 'same as Paperclip: board work with no creator on record counts as Hermes Cloud’s' },
+  { id: 'paperclip', how: 'Paperclip issue created or assigned by Hermes Cloud to a PC agent (Hermes Local, Codex, Grok, Claude), started through the PC Paperclip adapters', fix: 'gate', cover: 'the PC worker (originForLease) marks every task not made by Josh; cloud-origin-shell-guard.mjs sends each shell command to the card, refuses other execution' },
+  { id: 'cloud-handoff-receiver', how: 'The local cloud-to-PC hand-off receiver and its pick-up queue, which start Antigravity, Hermes Local, Grok or OpenClaw workers on the PC', fix: 'gate', cover: 'the receiver always marks the PC Hermes it starts (PC_TASK_VIA=handoff); OpenClaw targets are refused for Cloud-origin work (openclaw-node)' },
+  { id: 'crosswalk', how: 'Crosswalk task or post `for` a PC agent (joshagentshq, joshsimpson-agents), including crosswalk_peek.py pick-ups', fix: 'gate', cover: 'the Crosswalk-to-Paperclip bridge stamps the poster (pc-task-origin) and the PC worker marks any task Josh did not post' },
   { id: 'hermes-local-handoff', how: 'Hermes Cloud to Hermes Local routing (specialist routing, up to 3 hops) and the hermes_ask bridge', fix: 'gate', cover: "Hermes' session origin names Hermes Cloud: shell commands go to the card" },
   { id: 'hermes-bridge', how: 'A message through the Hermes messaging bridge (Telegram, Discord and so on) that a PC agent acts on', fix: 'gate', cover: 'treated as Hermes Cloud’s when the sender or relay chain names it; Telegram is never an approval route' },
   { id: 'openclaw-node', how: 'Hermes Cloud hands work to OpenClaw, whose Windows node runs commands on this PC (tools.exec)', fix: 'refuse', cover: 'OpenClaw’s node cannot show the card, so Cloud-origin exec on the node is refused; OpenClaw stays off the relay list' },
@@ -277,4 +310,27 @@ export function isLowRisk(command, { worktreeRoot = 'D:\\Worktrees' } = {}) {
     }
     return false;
   });
+}
+
+// CLI for launchers written in Python or PowerShell:
+//   node cloud-intake.mjs --origin-env --board <paperclip|crosswalk|handoff|none> --via <route> [--target <agent>] < task.json
+// Prints {"start":true,"env":{PC_TASK_ORIGIN,PC_TASK_VIA}} (env holds only the vars to add; {} for Josh's own work) or
+// {"start":false,"reason":...}. Input it cannot read counts as Hermes Cloud's work (fails closed).
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) && process.argv.includes('--origin-env')) {
+  const arg = k => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };
+  const boardArg = arg('--board');
+  const board = boardArg && boardArg !== 'none' ? boardArg : null;
+  const via = arg('--via') ?? 'agent';
+  const target = arg('--target') ?? '';
+  let out;
+  try {
+    const { readFileSync } = await import('node:fs');
+    let task;
+    try { const raw = readFileSync(0, 'utf8'); task = raw.trim() ? JSON.parse(raw) : {}; } catch { task = null; }
+    const r = startForTask(task ?? undefined, { board: board ?? (task == null ? 'unreadable' : null), via, target, baseEnv: {} });
+    out = r.start ? { start: true, cloud: r.cloud, env: Object.fromEntries(['PC_TASK_ORIGIN', 'PC_TASK_VIA'].filter(k => r.env[k]).map(k => [k, r.env[k]])) } : r;
+  } catch (e) {
+    out = { start: false, cloud: true, reason: `origin check failed: ${String(e?.message ?? e).slice(0, 120)}` };
+  }
+  process.stdout.write(JSON.stringify(out) + '\n');
 }
