@@ -255,7 +255,7 @@
      {
       "title": "x",
       "action": "copy",
-      "text": "sk-proj-abcdefghijklmnopqrstuvwx"
+      "text": "@@FAKE_SK1@@"
      }
     ]
    }
@@ -286,7 +286,7 @@
     "steps": [
      {
       "title": "x",
-      "detail": "use ghp_abcdefghijklmnopqrstuvwxyz0123",
+      "detail": "use @@FAKE_GH1@@",
       "action": "none"
      }
     ]
@@ -1179,7 +1179,7 @@
      {
       "title": "x",
       "action": "open",
-      "url": "https://example.com/ghp_abcdefghijklmnopqrstuvwxyz0123"
+      "url": "https://example.com/@@FAKE_GH1@@"
      }
     ]
    }
