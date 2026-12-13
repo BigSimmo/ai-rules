@@ -1381,8 +1381,10 @@ export function closeProdWindow({
   callerType = 'human',
 } = {}) {
   const agentMarker = callerType === 'agent' ? 'callerType=agent' : detectAgentCaller(env);
-  if (agentMarker) {
-    return { ok: false, code: 'AGENT_PROD_CLOSE_DENIED', reason: `BLOCKED: L1.15 agent cannot close prod window (${agentMarker}).` };
+  // Josh, 13 Dec 2026: closing production only makes things safer, so an agent may switch it off early once its job is done.
+  // Only the default window file, so `--path` can't turn this into a delete of some other file.
+  if (agentMarker && path.resolve(String(windowPath)) !== path.resolve(defaultProdWindowPath(env))) {
+    return { ok: false, code: 'AGENT_PROD_CLOSE_DENIED', reason: `BLOCKED: an agent may close only the default production window (${agentMarker}).` };
   }
   if (existsSync(windowPath)) {
     rmSync(windowPath, { force: true });

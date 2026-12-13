@@ -1478,9 +1478,10 @@ def close_prod_window(
     caller_type: str = "human",
 ) -> dict:
     agent_marker = "caller_type=agent" if caller_type == "agent" else detect_agent_caller(env)
-    if agent_marker:
-        return {"ok": False, "code": "AGENT_PROD_CLOSE_DENIED", "reason": f"BLOCKED: L1.15 agent cannot close prod window ({agent_marker})."}
     p = pathlib.Path(window_path) if window_path is not None else default_prod_window_path(env)
+    # Josh, 13 Dec 2026: closing production only makes things safer, so an agent may switch it off early (default window file only).
+    if agent_marker and p.resolve() != pathlib.Path(default_prod_window_path(env)).resolve():
+        return {"ok": False, "code": "AGENT_PROD_CLOSE_DENIED", "reason": f"BLOCKED: an agent may close only the default production window ({agent_marker})."}
     if p.exists():
         p.unlink()
     return {"ok": True, "closed": True}

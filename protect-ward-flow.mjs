@@ -543,7 +543,8 @@ const KILL_SWITCH_SELF_RELEASE_RE = /(?:^|\s)-ReleaseKillSwitch(?=$|\s)|(?:^|[\s
 // A human-only prod switch command: agents may not run `prod.mjs on|off|open|close` (status stays allowed). The
 // subcommand must be the first argument after prod.mjs (optionally quoted), so `--for 2h`, `status --json` and
 // `grep on scripts/prod.mjs` never match.
-const PROD_WINDOW_HUMAN_ONLY_RE = /(?:^|[\s"'/\\])prod\.mjs["']?\s+["']?(?:open|close|on|off)["']?(?=$|[\s"';)])/i;
+// Josh, 13 Dec 2026: off/close are allowed (ending a window early only makes things safer); prodSwitchRefusal still refuses options or inline assignments on them.
+const PROD_WINDOW_HUMAN_ONLY_RE = /(?:^|[\s"'/\\])prod\.mjs["']?\s+["']?(?:open|on)["']?(?=$|[\s"';)])/i;
 // Allow-list for anything that executes prod.mjs: only a plain-literal `status` (plus plain literal flag words) passes.
 // Variables, substitutions, quotes hiding content, other subcommands, `--for 2h on`, `ON`, `o''n` and indirect
 // invocation (`cmd=prod.mjs; node scripts/$cmd on`) are all refused. Read-only/viewing commands never reach this.
@@ -588,6 +589,9 @@ function prodSwitchRefusal(text, stmts, shell) {
     // script caps it at 2h and records his words). Its --quote text is free, so only the literal subcommand is checked;
     // any `$(...)`/backtick inside it is checked on its own as a nested statement.
     if (/^\s+["']?approve-in-chat["']?(?=\s|$)/.test(tail)) continue;
+    // Josh, 13 Dec 2026: switching production OFF early only makes things safer, so a plain literal `off`/`close`
+    // (no options, no inline variable assignments) passes; `on`/`open` stay refused.
+    if (/^\s+["']?(?:off|close)["']?\s*$/.test(tail) && !/(?:^|\s)\w+=/.test(m[1])) continue;
     if (!/^\s+status(?:\s+[A-Za-z0-9_.:=,\/\\-]+)*\s*$/.test(tail)) return true;
   }
   return false;
@@ -1069,7 +1073,7 @@ export function estopDecision(rawOrPayload, opts = {}) {
     const prodNonRO = [...statements(text, shell), ...nested]
       .filter(st => !(segments(st, shell).map(programOf).filter(Boolean).every(sg => READ_ONLY.has(sg.program) || TEXT_WRITERS.has(sg.program)) && !/>{1,2}/.test(st)));
     if (prodSwitchRefusal(text, prodNonRO, shell)) {
-      return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may run it, in his own terminal; only a plain literal `prod.mjs status` is allowed (no variables, substitutions or hidden quoting).';
+      return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may switch it on, in his own terminal; agents may run a plain `prod.mjs off` and a plain literal `prod.mjs status` (no variables, substitutions or hidden quoting).';
     }
   }
   for (const text of texts) {
@@ -1080,7 +1084,7 @@ export function estopDecision(rawOrPayload, opts = {}) {
       const segs = segments(stmt, shell).map(programOf).filter(Boolean);
       if (!hasRedirect && segs.length && segs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;
       if (PROD_WINDOW_HUMAN_ONLY_RE.test(stmt)) {
-        return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may run it, in his own terminal; `prod.mjs status` is allowed.';
+        return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may switch it on, in his own terminal; agents may run a plain `prod.mjs off` or `prod.mjs status`.';
       }
       if (KILL_SWITCH_SELF_RELEASE_RE.test(stmt) || ESTOP_FILE_DELETE_RE.test(stmt)) {
         return 'BLOCKED: agents cannot self-release a kill switch or emergency stop (-ReleaseKillSwitch, release-kill-switch, stop-all-agents.ps1 -Release, timed_resume release, estop.mjs release, release-hold, /api/estop/go, KV mutations, hermes resume, or modifying/removing ESTOP files). Only Josh may release an active hold or kill switch.';

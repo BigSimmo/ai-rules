@@ -17,7 +17,7 @@
 // which switches production on for at most 2 hours, signed with the key file the guards use (the agent never sees
 // the key, which is never printed) and logged with his words to %LOCALAPPDATA%\hermes\prod-chat-approvals.jsonl. Josh turns this route off by
 // creating %LOCALAPPDATA%\hermes\prod-chat-approvals.off.
-// Agents cannot run `on`, `off`, `open` or `close`: this script refuses when an agent marker is set, and the
+// Agents cannot run `on` or `open` (Josh, 13 Dec 2026: they may run `off`/`close` to end a window early): this script refuses when an agent marker is set, and the
 // guards deny the command. `status` only reads the window file and is safe for anyone. Path:
 // HERMES_PROD_OPEN_PATH, else %LOCALAPPDATA%\hermes\PROD_OPEN.json; override per call with --path.
 import { randomBytes } from 'node:crypto';

@@ -79,10 +79,13 @@ test('prod.mjs on and off refuse when an agent marker is set', t => {
     assert.equal(existsSync(f.winPath), false);
   }
   assert.equal(f.cli(['on']).status, 0);
-  const off = f.cli(['off'], { CLAUDECODE: '1' });
-  assert.equal(off.status, 3);
+  // Josh, 13 Dec 2026: an agent may switch production off early (default window only; a --path elsewhere is refused).
+  const offElsewhere = f.cli(['off'], { CLAUDECODE: '1', HERMES_PROD_OPEN_PATH: f.winPath + '.other' });
+  assert.equal(offElsewhere.status, 3);
   assert.equal(existsSync(f.winPath), true);
-  assert.equal(f.cli(['off']).status, 0);
+  const agentOff = f.cli(['off'], { CLAUDECODE: '1' });
+  assert.equal(agentOff.status, 0, agentOff.stderr);
+  assert.equal(existsSync(f.winPath), false);
 });
 
 test('prod.mjs open with named scopes, default 2h, and over-24h refused', t => {
@@ -99,7 +102,7 @@ test('prod.mjs open with named scopes, default 2h, and over-24h refused', t => {
   assert.equal(existsSync(g.winPath), false);
 });
 
-test('prod.mjs open and close refuse when an agent marker is set', t => {
+test('prod.mjs open refuses when an agent marker is set; close is allowed', t => {
   const f = fixture(t);
   for (const marker of ['CLAUDECODE', 'CODEX_CI', 'HERMES_AGENT']) {
     const r = f.cli(['open', '--for', '1h'], { [marker]: '1' });
@@ -108,10 +111,11 @@ test('prod.mjs open and close refuse when an agent marker is set', t => {
     assert.equal(existsSync(f.winPath), false);
   }
   assert.equal(f.cli(['open', '--for', '1h']).status, 0);
-  const c = f.cli(['close'], { CLAUDECODE: '1' });
-  assert.notEqual(c.status, 0);
-  assert.equal(existsSync(f.winPath), true);
   assert.equal(f.cli(['status'], { CLAUDECODE: '1' }).status, 0);
+  // Josh, 13 Dec 2026: an agent may close the window early.
+  const c = f.cli(['close'], { CLAUDECODE: '1' });
+  assert.equal(c.status, 0, c.stderr);
+  assert.equal(existsSync(f.winPath), false);
 });
 
 test('prod.mjs open refuses without the key or owner id, and never prints the key', t => {

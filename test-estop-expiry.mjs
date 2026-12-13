@@ -250,7 +250,7 @@ test('M1: agents cannot self-release with estop.mjs release; set and status stay
 test('prod window: agents cannot run prod.mjs open or close; status stays allowed', t => {
   const f = fixture(t);
   const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
-  for (const cmd of ['node scripts/prod.mjs open --for 24h', 'node ./scripts/prod.mjs open', 'node scripts/prod.mjs close', 'cd repo && node scripts/prod.mjs open --scope all', 'node "C:\\Users\\joshs\\ai-rules\\scripts\\prod.mjs" open --for 2h', "node scripts/prod.mjs 'open'", 'powershell -Command "node scripts/prod.mjs open --for 24h"']) {
+  for (const cmd of ['node scripts/prod.mjs open --for 24h', 'node ./scripts/prod.mjs open', 'cd repo && node scripts/prod.mjs open --scope all', 'node "C:\\Users\\joshs\\ai-rules\\scripts\\prod.mjs" open --for 2h', "node scripts/prod.mjs 'open'", 'powershell -Command "node scripts/prod.mjs open --for 24h"']) {
     assert.match(run(cmd) ?? '', /cannot open or close the production window/, cmd);
   }
   assert.equal(run('node scripts/prod.mjs status'), null);
@@ -260,8 +260,12 @@ test('prod window: agents cannot run prod.mjs open or close; status stays allowe
 test('prod switch: agents cannot run prod.mjs on or off; status and look-alikes stay allowed', t => {
   const f = fixture(t);
   const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
-  for (const cmd of ['node scripts/prod.mjs on', 'node scripts/prod.mjs off', 'node scripts/prod.mjs on --for 24h', "node scripts/prod.mjs 'on'", 'node "C:\\x\\scripts\\prod.mjs" off']) {
+  for (const cmd of ['node scripts/prod.mjs on', 'node scripts/prod.mjs on --for 24h', "node scripts/prod.mjs 'on'", 'node scripts/prod.mjs off --path C:/Users/joshs/Backups/x', 'x=1 node scripts/prod.mjs close']) {
     assert.match(run(cmd) ?? '', /cannot open or close the production window/, cmd);
+  }
+  // Josh, 13 Dec 2026: switching production off early only makes things safer, so a plain off/close passes.
+  for (const cmd of ['node scripts/prod.mjs off', 'node scripts/prod.mjs close', 'node "C:\\x\\scripts\\prod.mjs" off', "node scripts/prod.mjs 'off'"]) {
+    assert.equal(run(cmd), null, cmd);
   }
   for (const cmd of ['node scripts/prod.mjs status', 'node scripts/prod.mjs status --json', 'grep -n on scripts/prod.mjs', 'grep on scripts/prod.mjs', 'node scripts/prod.mjs status --for 2h']) {
     assert.equal(run(cmd), null, cmd);
@@ -295,7 +299,7 @@ test('prod switch: approve-in-chat is the agent route (Josh, 13 Dec 2026); trick
     assert.equal(run(cmd), null, cmd);
   }
   for (const cmd of ['node scripts/prod.mjs approve-in-chat --quote "$(node scripts/prod.mjs on)" --where x', 'node scripts/prod.mjs approve-in-chat --quote x --where y; node scripts/prod.mjs on',
-    'node scripts/prod.mjs approve-in-chat --quote x --where y && node scripts/prod.mjs off']) {
+    'node scripts/prod.mjs approve-in-chat --quote x --where y && node scripts/prod.mjs open']) {
     assert.match(run(cmd) ?? '', /cannot open or close the production window/, cmd);
   }
 });
