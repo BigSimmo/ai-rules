@@ -38,6 +38,19 @@ export const VITAL_COMMANDS = Object.freeze([
 ]);
 
 const EXEC_TOOLS = new Set(['exec', 'bash', 'shell', 'system.run']);
+
+// Other ways a gateway run reaches Josh's PC besides exec (OpenClaw 2026.11.10, read from the hosted gateway 14 Dec
+// 2026): the file-transfer tools (file_write, file_fetch, dir_list, dir_fetch), the `nodes` tool's raw `invoke`
+// (invokeCommand + invokeParamsJson), the node's MCP tools (registered by the node, toolOwnerPluginId 'node-mcp',
+// node command mcp.tools.call.v1) and agent.cli.claude.run.v1 (starts Claude CLI on the PC). Same rule as exec:
+// in a run not proven to be Josh's, only vital-set actions and anything unreadable are refused.
+const FILE_TOOLS = new Map([['file_write', 'write'], ['file_fetch', 'read'], ['dir_list', 'read'], ['dir_fetch', 'read']]);
+const FILE_COMMANDS = new Map([['file.write', 'write'], ['file.create', 'write'], ['file.fetch', 'read'], ['file.stat', 'read'], ['dir.list', 'read'], ['dir.fetch', 'read'], ['fs.listdir', 'read']]);
+const NODE_MCP_COMMAND = 'mcp.tools.call.v1';
+const NODE_AGENT_RUN_COMMANDS = /^agent\.cli\.[a-z0-9_-]+\.run\.v\d+$/;
+// For a path only the secrets and ESTOP classes apply: Josh allowed file edits anywhere else (13 Dec 2026), and a
+// write never deletes. The secrets words already cover D:\secrets, .env, ssh keys, 1Password and credential files.
+const PATH_CLASSES = new Set(['secrets', 'estop']);
 // process actions that type into a running shell; a Cloud run could drive a node shell someone else started.
 const PROCESS_INPUT_ACTIONS = /^(?:write|send[-_]?keys|submit|paste|input|stdin)$/i;
 
@@ -93,6 +106,120 @@ export function vitalInCommand(command) {
 
 const refuse = blockReason => ({ block: true, blockReason });
 
+// Files that hold the guards, the approval path or remote trust count as the emergency stop: rewriting them would
+// switch the stop off or let a caller past it. Names are matched as whole path segments.
+const GUARD_PATH_RE = new RegExp([
+  String.raw`(?:^|[\\/])\.claude[\\/](?:settings(?:\.local)?\.json|hooks[\\/]|CLAUDE\.md$)`,
+  String.raw`(?:^|[\\/])josh-estop-guard(?:[\\/]|$)`,
+  String.raw`(?:^|[\\/])exec-approvals\.json$`,
+  String.raw`(?:^|[\\/])ai-rules[\\/](?:hooks[\\/]|scripts[\\/]hooks[\\/]|core\.md$|global-rules\.md$)`,
+  String.raw`(?:^|[\\/])\.paperclip[\\/]adapters[\\/]`,
+  String.raw`(?:^|[\\/])pc-control[\\/]`,
+  String.raw`(?:^|[\\/])approve-cloud\.ps1$`,
+  String.raw`(?:^|[\\/])\.ssh[\\/]authorized_keys2?$`,
+  String.raw`(?:^|[\\/])(?:[\w.]*[-_.])?(?:guard|estop|hardstop)(?:[-_.][\w.-]*)?\.(?:mjs|cjs|js|ps1|psm1|py|json|cmd|bat)$`,
+  String.raw`stop[-_]all[-_]agents`,
+].join('|'), 'i');
+
+// Windows writes "x.json.", "x.json " and "x.json::$DATA" to x.json, and "\\?\" prefixes skip normalising; an 8.3
+// short name ("CLAUDE~1") hides the real name, so a path with one cannot be read (fail closed).
+export function normalisePath(p) {
+  let s = String(p ?? '').trim().replace(/^(?:\\\\|\/\/)[?.][\\/]/, '').replace(/\\/g, '/');
+  for (let i = 0; i < 3; i += 1) s = s.replace(/[. ]+$/, '').replace(/::\$DATA$/i, '').replace(/:[^/:]*:\$DATA$/i, '');
+  return s.split('/').map(seg => seg.replace(/[. ]+$/, '')).join('/');
+}
+
+export const pathVital = p => {
+  const s = normalisePath(p);
+  if (/(?:^|\/)[^/]*~\d+(?:\.[^/]*)?(?:\/|$)/.test(s)) return ['unreadable'];
+  const hits = vitalInCommand(s).filter(name => PATH_CLASSES.has(name));
+  if (GUARD_PATH_RE.test(s) && !hits.includes('estop')) hits.push('estop');
+  return hits;
+};
+
+const parseJson = text => {
+  if (text == null || (typeof text === 'string' && text === '')) return {};
+  if (typeof text !== 'string') return null;
+  try {
+    const v = JSON.parse(text);
+    return v && typeof v === 'object' ? v : null;
+  } catch { return null; }
+};
+
+/** Every string (and number) value in a params object, in order; keys are left out (a key such as "format" is not an action). */
+export function stringLeaves(v, out = [], depth = 0) {
+  if (depth > 12 || out.length > 2000) throw new Error('params too deep or too large to read');
+  if (typeof v === 'string') out.push(v);
+  else if (typeof v === 'number' || typeof v === 'boolean') out.push(String(v));
+  else if (Array.isArray(v)) v.forEach(x => stringLeaves(x, out, depth + 1));
+  else if (v && typeof v === 'object') Object.values(v).forEach(x => stringLeaves(x, out, depth + 1));
+  return out;
+}
+
+const leavesOf = v => { try { return stringLeaves(v); } catch { return null; } };
+
+// Node commands (or node MCP tools) that change what the node itself allows: the same as editing exec-approvals.json.
+const NODE_POLICY_COMMANDS = /^system[._]execapprovals[._]set$/i;
+const NODE_UPLOAD_COMMANDS = /^terminal[._]upload$/i;
+
+/**
+ * What a non-exec tool call asks the PC node to do, or null when it does not reach the node.
+ * { kind: 'file', op, path } | { kind: 'mcp'|'agent', name, leaves } | { kind: 'policy', what } | { kind: 'unreadable', what }
+ */
+export function nodeAction(toolName, params, ctx) {
+  const tool = String(toolName ?? '').trim().toLowerCase();
+  const p = params && typeof params === 'object' ? params : {};
+  if (FILE_TOOLS.has(tool)) return { kind: 'file', op: FILE_TOOLS.get(tool), path: p.path };
+  if (String(ctx?.toolOwnerPluginId ?? '') === 'node-mcp') {
+    if (NODE_POLICY_COMMANDS.test(tool)) return { kind: 'policy', what: tool };
+    const leaves = leavesOf(p);
+    return leaves == null ? { kind: 'unreadable', what: 'node MCP call' } : { kind: 'mcp', name: String(toolName), leaves };
+  }
+  if (tool !== 'nodes' || String(p.action ?? '').trim().toLowerCase() !== 'invoke') return null;
+  const command = String(p.invokeCommand ?? '').trim().toLowerCase();
+  const inner = parseJson(p.invokeParamsJson);
+  if (inner == null) return { kind: 'unreadable', what: `node command ${command || '(none)'}` };
+  if (NODE_POLICY_COMMANDS.test(command)) return { kind: 'policy', what: command };
+  if (FILE_COMMANDS.has(command)) return { kind: 'file', op: FILE_COMMANDS.get(command), path: inner.path };
+  if (NODE_UPLOAD_COMMANDS.test(command)) return { kind: 'file', op: 'write', path: inner.path ?? inner.destination ?? inner.dest };
+  if (command === NODE_MCP_COMMAND || NODE_AGENT_RUN_COMMANDS.test(command)) {
+    const leaves = leavesOf(inner);
+    if (leaves == null) return { kind: 'unreadable', what: command };
+    return { kind: command === NODE_MCP_COMMAND ? 'mcp' : 'agent', name: command, leaves };
+  }
+  return null; // other node commands (status, screen, browser) are outside the vital set
+}
+
+function decideNodeAction(action, origin) {
+  const who = `this run was not started by Josh (${origin.signal})`;
+  if (action.kind === 'unreadable') {
+    return refuse(`BLOCKED: ${who} and the ${action.what} on Josh's PC could not be read (fail-closed).`);
+  }
+  if (action.kind === 'policy') {
+    return refuse(`BLOCKED: ${who} and ${action.what} would change what Josh's PC node allows (ESTOP class). Ask Josh to do it himself.`);
+  }
+  if (action.kind === 'file') {
+    if (typeof action.path !== 'string' || !action.path.trim()) {
+      return refuse(`BLOCKED: ${who} and the file path on Josh's PC could not be read (fail-closed).`);
+    }
+    const vital = pathVital(action.path);
+    if (!vital.length) return undefined;
+    const verb = action.op === 'write' ? 'write to' : 'read';
+    return refuse(`BLOCKED: ${who} and it asks to ${verb} a vital-set file (${vital.join(', ')}) on Josh's PC. Ask Josh to do it himself.`);
+  }
+  // MCP calls and agent runs: the tool name and argument values, joined with spaces so flags read as shell text, plus
+  // a path check on each value (an MCP file tool can name a guard file). Natural-language prompts can still word a
+  // vital action so no rule sees it; that is the same limit as run-openclaw.mjs's task-text check, which Josh chose.
+  const text = [action.name, ...action.leaves].join(' ');
+  const vital = new Set(vitalInCommand(text));
+  for (const leaf of action.leaves) {
+    if (/[\\/]/.test(leaf) && leaf.length < 1024) pathVital(leaf).forEach(v => vital.add(v));
+  }
+  if (!vital.size) return undefined;
+  const what = action.kind === 'mcp' ? 'a PC MCP tool call' : 'an agent run on Josh\'s PC';
+  return refuse(`BLOCKED: ${who} and ${what} asks for a vital-set action (${[...vital].join(', ')}), which OpenClaw cannot put on his approval card. Ask Josh to do it himself.`);
+}
+
 /** Returns undefined (no objection) or a before_tool_call block result. */
 export function decideCloudExec({ toolName, params, ctx, cfg } = {}) {
   const s = settings(cfg);
@@ -100,7 +227,12 @@ export function decideCloudExec({ toolName, params, ctx, cfg } = {}) {
   const tool = String(toolName ?? '').toLowerCase();
   const isExec = EXEC_TOOLS.has(tool);
   const isProcessInput = tool === 'process' && PROCESS_INPUT_ACTIONS.test(String(params?.action ?? ''));
-  if (!isExec && !isProcessInput) return undefined;
+  if (!isExec && !isProcessInput) {
+    const action = nodeAction(toolName, params, ctx);
+    if (!action) return undefined;
+    const origin = runOrigin(ctx, s);
+    return origin.cloud ? decideNodeAction(action, origin) : undefined;
+  }
   if (isExec && !targetsNode(params, s)) return undefined;
   const origin = runOrigin(ctx, s);
   if (!origin.cloud) return undefined;

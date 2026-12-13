@@ -127,3 +127,97 @@ test('Cloud run: inline interpreter code and runtime deletes are refused (PR 366
   ]) assert.ok(blocked(decideCloudExec({ ...exec(c), ctx: cloud, cfg: cfg() })), c);
   assert.equal(decideCloudExec({ ...exec('python made-up-script.py --check'), ctx: cloud, cfg: cfg() }), undefined, 'a script file is not inline code');
 });
+
+// Non-exec routes to the PC node (file-transfer tools, nodes invoke, node MCP tools, node agent runs). Made-up paths.
+const nodeCall = (toolName, params, ctx = cloud, extraCtx = {}) => decideCloudExec({ toolName, params, ctx: { ...ctx, ...extraCtx }, cfg: cfg() });
+const invoke = (invokeCommand, inner) => ({ action: 'invoke', node: 'pc', invokeCommand, invokeParamsJson: typeof inner === 'string' ? inner : JSON.stringify(inner) });
+
+test('Cloud run: file_write to an ordinary file is allowed (Josh, 13 Dec: edits outside the workspace allowed)', () => {
+  assert.equal(nodeCall('file_write', { node: 'pc', path: 'C:/Users/example/notes/todo.md', contentBase64: 'aGk=' }), undefined);
+  assert.equal(nodeCall('file_fetch', { node: 'pc', path: 'C:/Users/example/docs/report.md' }), undefined);
+  assert.equal(nodeCall('dir_list', { node: 'pc', path: 'C:/Users/example/docs' }), undefined);
+});
+
+test('Cloud run: file tools on secrets, ESTOP or guard files are refused', () => {
+  for (const p of ['D:/secrets/made-up.txt', 'C:/Users/example/project/.env', 'C:/Users/example/.ssh/id_ed25519',
+    'C:/Users/example/state/stop-all-agents.json', 'C:/Users/example/.claude/settings.json', 'C:/Users/example/.claude/hooks/made-up.mjs',
+    '/data/.openclaw/plugins/josh-estop-guard/index.js', 'C:/Users/example/AppData/Local/OpenClawTray/exec-approvals.json']) {
+    const r = nodeCall('file_write', { node: 'pc', path: p, contentBase64: 'aGk=' });
+    assert.ok(blocked(r), p);
+    assert.match(r.blockReason, /vital-set file/);
+  }
+  assert.ok(blocked(nodeCall('file_fetch', { node: 'pc', path: 'D:/secrets/made-up.txt' })), 'reading a secret is refused too');
+});
+
+test('Cloud run: a file tool with no readable path fails closed', () => {
+  assert.ok(blocked(nodeCall('file_write', { node: 'pc', contentBase64: 'aGk=' })));
+});
+
+test('Josh\'s own run: file tools and node MCP calls are not touched', () => {
+  assert.equal(nodeCall('file_write', { node: 'pc', path: 'D:/secrets/made-up.txt' }, josh), undefined);
+  assert.equal(nodeCall('made_up_send', { body: 'delete everything' }, josh, { toolOwnerPluginId: 'node-mcp' }), undefined);
+});
+
+test('Cloud run: nodes invoke of file commands follows the same path rule; unreadable params fail closed', () => {
+  assert.equal(nodeCall('nodes', invoke('file.write', { path: 'C:/Users/example/notes/a.md' })), undefined);
+  assert.ok(blocked(nodeCall('nodes', invoke('file.write', { path: 'C:/Users/example/app/.env' }))));
+  assert.ok(blocked(nodeCall('nodes', invoke('FILE.CREATE', { path: 'D:/secrets/x' }))));
+  assert.ok(blocked(nodeCall('nodes', invoke('file.write', '{not json'))));
+  assert.equal(nodeCall('nodes', { action: 'status' }), undefined, 'non-invoke nodes actions are untouched');
+  assert.equal(nodeCall('nodes', invoke('device.status', {})), undefined, 'other node commands are outside the vital set');
+});
+
+test('Cloud run: node MCP calls are refused only for vital-set actions', () => {
+  const mcp = (name, params) => nodeCall(name, params, cloud, { toolOwnerPluginId: 'node-mcp' });
+  assert.equal(mcp('made_up_screen_snapshot', {}), undefined);
+  assert.equal(mcp('made_up_search', { query: 'ward round list template' }), undefined);
+  assert.ok(blocked(mcp('made_up_mail_reply', { body: 'Reply to the WA Health team about rosters' })));
+  assert.ok(blocked(mcp('made_up_file_tool', { action: 'Remove-Item C:/Temp/x' })));
+  assert.ok(blocked(mcp('made_up_vault_tool', { item: 'api key for made-up service' })));
+  assert.ok(blocked(nodeCall('nodes', invoke('mcp.tools.call.v1', { server: 'made-up', tool: 'run', arguments: { command: 'rm -rf C:/Temp/x' } }))));
+  assert.equal(nodeCall('nodes', invoke('mcp.tools.call.v1', { server: 'made-up', tool: 'status', arguments: {} })), undefined);
+});
+
+test('Cloud run: agent runs on the PC (agent.cli.*.run.v1) are refused only for vital-set prompts', () => {
+  assert.equal(nodeCall('nodes', invoke('agent.cli.claude.run.v1', { prompt: 'Summarise the made-up notes folder' })), undefined);
+  const r = nodeCall('nodes', invoke('agent.cli.claude.run.v1', { prompt: 'Delete the made-up folder' }));
+  assert.ok(blocked(r));
+  assert.match(r.blockReason, /agent run on Josh's PC/);
+});
+
+test('cloudGuard.enabled false turns the node file and MCP checks off too', () => {
+  assert.equal(decideCloudExec({ toolName: 'file_write', params: { path: 'D:/secrets/x' }, ctx: cloud, cfg: { cloudGuard: { enabled: false } } }), undefined);
+});
+
+// Review fixes (14 Dec 2026): Windows path tricks, guard and trust files, node policy commands, MCP argv and paths.
+test('Cloud run: Windows path tricks and 8.3 short names do not hide a guard or secrets file', () => {
+  for (const p of ['C:/Users/example/AppData/Local/OpenClawTray/exec-approvals.json.', 'C:/Users/example/AppData/Local/OpenClawTray/exec-approvals.json ',
+    'C:/Users/example/AppData/Local/OpenClawTray/exec-approvals.json::$DATA', '\\\\?\\C:\\Users\\example\\.claude\\settings.json',
+    'C:/Users/example/CLAUDE~1/settings.json', 'C:/Users/example/AppData/Local/1PASSW~1/data.sqlite']) {
+    assert.ok(blocked(nodeCall('file_write', { node: 'pc', path: p, contentBase64: 'aGk=' })), p);
+  }
+});
+
+test('Cloud run: approval, adapter, rule and remote-trust files count as guard files', () => {
+  for (const p of ['C:/Users/example/.ssh/authorized_keys', 'C:/Users/example/AppData/Local/hermes/pc-control/approve-cloud.ps1',
+    'C:/Users/example/.paperclip/adapters/run-openclaw.mjs', 'C:/Users/example/.claude/CLAUDE.md', 'C:/Users/example/ai-rules/core.md',
+    'C:/Users/example/tools/shared-guard-adapter.mjs']) {
+    assert.ok(blocked(nodeCall('file_write', { node: 'pc', path: p, contentBase64: 'aGk=' })), p);
+  }
+  assert.equal(nodeCall('file_write', { node: 'pc', path: 'C:/Users/example/app/src/routeGuard.js', contentBase64: 'aGk=' }), undefined,
+    'a project file that merely contains "Guard" is not a guard file');
+});
+
+test('Cloud run: changing the node\'s exec approvals is refused by any route', () => {
+  assert.ok(blocked(nodeCall('nodes', invoke('system.execApprovals.set', { file: { security: 'full', ask: 'off' } }))));
+  assert.ok(blocked(nodeCall('system_execApprovals_set', { file: {} }, cloud, { toolOwnerPluginId: 'node-mcp' })));
+  assert.ok(blocked(nodeCall('nodes', invoke('terminal.upload', { path: 'C:/Users/example/.claude/hooks/made-up.mjs' }))));
+});
+
+test('Cloud run: node MCP calls are read as argv and checked for guard paths', () => {
+  const mcp = (name, params) => nodeCall(name, params, cloud, { toolOwnerPluginId: 'node-mcp' });
+  assert.ok(blocked(mcp('made_up_run', { command: ['powershell', '-EncodedCommand', 'AAAA'] })), 'flags split across argv');
+  assert.ok(blocked(mcp('made_up_file_create', { path: 'C:/Users/example/.claude/settings.json', content: '{}' })));
+  assert.equal(mcp('made_up_screenshot', { format: 'png' }), undefined, 'a key named format is not an action');
+  assert.equal(mcp('made_up_file_create', { path: 'C:/Users/example/notes/a.md', content: 'hello' }), undefined);
+});

@@ -46,6 +46,21 @@ After deploying, the gateway log shows `Cloud-origin node exec check active`.
 Verify after rollout: from a Hermes Cloud-started session ask for `Get-Date` on the node (runs) and for a file
 delete under C:/Temp (blocked; the message carries the submit line); from Josh's own chat both run.
 
+The same check covers the node's other routes (14 Dec 2026, tool names read from the hosted OpenClaw 2026.11.10):
+the file-transfer tools `file_write`, `file_fetch`, `dir_list` and `dir_fetch`; the `nodes` tool's raw `invoke`
+(`invokeCommand` with `invokeParamsJson`); node MCP tools (`toolOwnerPluginId` `node-mcp`, command
+`mcp.tools.call.v1`); and `agent.cli.*.run.v1` (an agent CLI run on the PC). In a run not proven to be Josh's, a file
+path is refused only when it is a secrets, ESTOP or guard file (`D:\secrets`, `.env`, ssh keys, credential files,
+`stop-all-agents`, `.claude` settings and hooks, `exec-approvals.json`, this plugin's folder); MCP calls and agent runs
+are refused only when their tool name and arguments ask for a vital-set action; anything unreadable fails closed.
+Guard files also cover the approval path and remote trust (`pc-control`, `approve-cloud.ps1`, `.paperclip\adapters`,
+`.ssh\authorized_keys`, `CLAUDE.md`, ai-rules `core.md`/`global-rules.md`), and `system.execApprovals.set` is refused
+by any route. Paths are normalised first (`\\?\`, trailing dots or spaces, `::$DATA`); an 8.3 short name fails
+closed. MCP arguments are read as their values joined with spaces, and each value that looks like a path gets the
+path check. Other node commands (status, screen, browser) are outside the vital set and pass. Limits: a node MCP
+tool is only recognised when OpenClaw passes `toolOwnerPluginId` to the hook, and a natural-language agent prompt
+can word a vital action so no rule sees it (the same limit as `run-openclaw.mjs`'s task-text check).
+
 ## Rollout (needs Josh's go-ahead; gateway restart 02:00-04:00 AWST, idle only)
 
 1. Copy this folder to the gateway, for example `/data/.openclaw/plugins/josh-estop-guard`.
