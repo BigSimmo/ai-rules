@@ -10,7 +10,7 @@
    - It is not in a hard-excluded folder (`Patient documents`, `Clinical-OCR-*`, `Outlook-Legacy`, DoH OneDrive, mail stores, backups). Those folders are never even opened.
    - The shared store/send patient filter (`patient_filter.py`) passes its text, its title and its path. A blocked document is skipped, never redacted and sent.
    - It carries no secrets (keys, tokens, private keys).
-   - Saved attachments: no WA Health address or marker (WA Health mail is never included).
+   - Saved attachments: **switched off for now** (`enabled: false` in `sources.json`). The review on 13 Dec found the text-marker check alone could miss a WA Health attachment; it stays off until a sender check exists. If switched on, any WA Health address, service or hospital name keeps a file on the PC.
    - It has real text (scans with no text layer are skipped; nothing is OCR'd here).
 3. Passing documents are uploaded as Markdown to the AI Search instance's own built-in storage (no R2 bucket, no extra token) with four labels: title, source (`library`, `attachments`, `clinical_library`), original path and sync time.
 4. The gateway tool `library_search` searches it (hybrid keyword + meaning, reranked, query rewritten). When `mail_documents_search` or `clinical_rag_search_clinical_library` can't reach the PC, the gateway answers from the copy and says so. A second patient check on the gateway drops any result with a hospital number next to a name.
@@ -23,7 +23,9 @@ The instance has **no public endpoint**. Only the gateway reads it, and only for
 - Console output is counts only. File names and paths of skipped documents go to a PC-only report, `%LOCALAPPDATA%\library-cloud-sync\last-run-skipped.tsv`.
 - Cost cap: a run stops before uploading anything if it would send more than `--max-tokens` (default 20 million, about US$11 beyond the free 5 million a month).
 - A run that would delete more than 20% of the copy stops (an offline Google Drive looks like "everything was deleted"). A missing folder never causes deletes.
-- Partial runs (`--limit`, `--source`) never delete.
+- Partial runs (`--limit`, `--source`) never delete. A folder that suddenly yields nothing never causes deletes, and the 20% limit applies to each folder.
+- If the screening rules change (patient filter spec, markers, script version), every document is read and screened again; nothing stays in the copy on the old decision.
+- Before the first upload of each run it checks the instance's public endpoint is OFF, and sends nothing if it can't confirm that.
 - One run at a time (lock file); `run-sync.ps1` runs it at below-normal CPU priority.
 
 ## Cost (Cloudflare AI Search, checked 13 Dec 2026)
@@ -33,7 +35,7 @@ Free each month: 5 million ingestion tokens, 10 GB storage, 1,000 searches of ea
 ## PC steps (one at a time; the PC test runner does these)
 
 1. `git pull` in `C:\Users\joshs\ai-rules` (after this PR merges).
-2. `powershell -NoProfile -ExecutionPolicy Bypass -File mcp\library-cloud-sync\setup-instance.ps1` — creates `josh-private-library` and checks the public endpoint is off.
+2. Check the CLI spelling first (`cf ai-search create --help`, `cf ai-search items upload --help`); the script also tries the older `--name`/`--id` spelling. Then `powershell -NoProfile -ExecutionPolicy Bypass -File mcp\library-cloud-sync\setup-instance.ps1` — creates `josh-private-library` and checks the public endpoint is off.
 3. Dry run: `powershell -NoProfile -ExecutionPolicy Bypass -File mcp\library-cloud-sync\run-sync.ps1`. Check: `files_seen`, `included_by_source`, `skipped_by_reason`, `missing_roots` (should be 0) and `estimated_tokens_to_upload`. Stop and ask Josh if the estimated cost is over A$15.
 4. Small real run: `run-sync.ps1 -Apply -Limit 20`, then search for one of those documents with `library_search`.
 5. Full run: `run-sync.ps1 -Apply`.
@@ -50,4 +52,4 @@ Free each month: 5 million ingestion tokens, 10 GB storage, 1,000 searches of ea
 - **Clinical library:** only `BUCKET_1_PUBLIC_LITERATURE_COLAB_OK` documents from the clinical-library router are included until Josh confirms which other privacy buckets the private Clinical RAG already serves to cloud agents. `BUCKET_3*` is refused in code.
 - `search_everywhere` (edge hub) does not use the copy yet; the gateway tool does.
 
-Tests: `python -I mcp/library-cloud-sync/test_library_cloud_sync.py` (14 tests, made-up data only).
+Tests: `python -I mcp/library-cloud-sync/test_library_cloud_sync.py` (21 tests, made-up data only).

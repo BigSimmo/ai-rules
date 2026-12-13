@@ -17,12 +17,20 @@ PATIENT = "Referral letter. Jane Citizen UMRN A1234567 was admitted to the ward.
 
 
 class FakeClient:
-    def __init__(self):
+    def __init__(self, public_off=True, fail_uploads=0):
         self.uploads: list[tuple[str, dict]] = []
         self.deletes: list[str] = []
         self.n = 0
+        self.public_off = public_off
+        self.fail_uploads = fail_uploads
+
+    def public_endpoint_off(self) -> bool:
+        return self.public_off
 
     def upload(self, path: Path, metadata: dict) -> str:
+        if self.fail_uploads:
+            self.fail_uploads -= 1
+            raise RuntimeError("cf upload failed")
         self.n += 1
         self.uploads.append((path.name, metadata))
         assert path.read_text(encoding="utf-8").startswith("# ")
@@ -188,6 +196,73 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(r.included, {"clinical_library": 1})
         self.assertEqual(r.skipped.get("router_path_outside_library"), 1)
         self.assertEqual(sum(v for k, v in r.skipped.items() if k.startswith("router_bucket_not_allowed")), 3)
+
+    def test_rule_change_rescreens_everything(self):
+        p = self.write("a.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        # Same file, same rules: not even read again.
+        read: list[Path] = []
+        spy = lambda q: (read.append(q), lcs.extract_text(q))[1]
+        state, _ = self.run_sync(state, extractor=spy)
+        self.assertEqual(read, [])
+        # Rules changed: read and screened again.
+        state["screen_fingerprint"] = "old"
+        state, _ = self.run_sync(state, extractor=spy)
+        self.assertEqual(read, [p])
+
+    def test_two_roots_same_relative_path_get_different_keys(self):
+        other = self.base / "Other"
+        self.write("same.md", CLEAN, self.lib)
+        self.write("same.md", CLEAN + " other", other)
+        self.config["sources"].append({"source": "library", "root": str(other)})
+        client = FakeClient()
+        state, r = self.run_sync(apply=True, client=client)
+        self.assertEqual(r.uploaded, 2)
+        self.assertEqual(len({k for k, _ in client.uploads}), 2)
+        # One root offline: the other root's items are untouched, the offline root's are not deleted.
+        import shutil
+        shutil.rmtree(other)
+        state, r = self.run_sync(state, apply=True, client=client)
+        self.assertEqual((r.deleted, len(state["items"])), (0, 2))
+
+    def test_root_that_suddenly_yields_nothing_never_deletes(self):
+        for i in range(3):
+            self.write(f"d{i}.md", CLEAN + str(i))
+        state, _ = self.run_sync(apply=True)
+        for i in range(3):
+            (self.lib / f"d{i}.md").unlink()
+        state, r = self.run_sync(state, apply=True)
+        self.assertEqual((r.to_delete, r.deleted), (0, 0))
+        self.assertTrue(any("no documents found" in m for m in r.missing_roots))
+
+    def test_failed_upload_is_retried_next_run(self):
+        p = self.write("a.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        p.write_text(CLEAN + " changed", encoding="utf-8")
+        state, r = self.run_sync(state, apply=True, client=FakeClient(fail_uploads=1))
+        self.assertEqual(r.upload_errors, 1)
+        self.assertEqual(state["items"], {})
+        state, r = self.run_sync(state, apply=True)
+        self.assertEqual(r.uploaded, 1)
+
+    def test_public_endpoint_not_confirmed_off_sends_nothing(self):
+        self.write("a.md", CLEAN)
+        client = FakeClient(public_off=False)
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync(apply=True, client=client)
+        self.assertEqual(client.uploads, [])
+
+    def test_wa_health_service_names_count_as_markers(self):
+        self.write("memo.md", "Fiona Stanley Hospital outpatient clinic memo. " + CLEAN, self.att)
+        _, r = self.run_sync()
+        self.assertEqual(r.skipped.get("wa_health_attachment"), 1)
+
+    def test_shipped_config_keeps_attachments_off(self):
+        cfg = json.loads((HERE / "sources.json").read_text(encoding="utf-8"))
+        att = [s for s in cfg["sources"] if s["source"] == "attachments"]
+        self.assertTrue(att and all(s.get("enabled") is False for s in att))
+        clin = [s for s in cfg["sources"] if s["source"] == "clinical_library"]
+        self.assertTrue(all(not any(b.upper().startswith("BUCKET_3") for b in s["allowed_buckets"]) for s in clin))
 
     def test_unknown_source_name_fails_closed(self):
         self.config = {"sources": [{"source": "patient_documents", "root": str(self.lib)}]}

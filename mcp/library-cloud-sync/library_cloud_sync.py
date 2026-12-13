@@ -70,7 +70,8 @@ FREE_TOKENS_PER_MONTH = 5_000_000
 # Folders that are never read, whatever the config says. Matched case-insensitively against each path segment
 # or the whole path.
 HARD_EXCLUDED_SEGMENTS = [
-    "patient documents", "patient docs", "patients", "clinical-ocr-*", "outlook-legacy", "healthwa-patient*",
+    "*patient*", "clinical-ocr-*", "outlook-legacy", "healthwa-patient*", "referral*", "clinic letter*",
+    "discharge summar*", "letters", "correspondence", "progress notes", "case notes", "mse*",
     "onedrive - department of health*", "onedrive - wa health*", "onedrive - health*", "$recycle.bin",
     ".git", "node_modules", "backups", "estate backups",
 ]
@@ -82,9 +83,16 @@ HARD_EXCLUDED_FILE_GLOBS = [
 # Attachments come from mail. WA Health mail is never included, so any attachment that carries a WA Health
 # address or one of these markers stays on the PC.
 WA_HEALTH_MARKERS = re.compile(
-    r"@(?:[\w-]+\.)*health\.wa\.gov\.au\b|\bwa[_ -]?health\b|\bhealthwa\b|\bPSOLIS\b|\bWebPAS\b",
+    r"@(?:[\w-]+\.)*health\.wa\.gov\.au\b|\bwa[_ -]?health\b|\bhealth[_ ]?wa\b|\bPSOLIS\b|\bWebPAS\b|"
+    r"\b(?:East|South|North) Metropolitan Health Service\b|\bWA Country Health Service\b|"
+    r"\bChild and Adolescent Health Service\b|\b(?:EMHS|SMHS|NMHS|WACHS|CAHS|CAMHS)\b|"
+    r"\b(?:Royal Perth|Fiona Stanley|Sir Charles Gairdner|Graylands|Fremantle|Joondalup|King Edward Memorial|"
+    r"Perth Children['’]?s|Bentley|Armadale) Hospital\b",
     re.IGNORECASE,
 )
+
+SCRIPT_VERSION = "2026-12-13.2"
+MAX_OFFICE_UNCOMPRESSED = 100 * 1024 * 1024
 
 SECRET_MARKERS = re.compile(
     r"-----BEGIN (?:RSA |EC |OPENSSH |)PRIVATE KEY-----|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}\b|"
@@ -107,6 +115,7 @@ class Candidate:
     origin: str                  # path relative to the source root, for the result's "original path"
     path: Path
     title: str
+    root_id: str = ""
     markdown: str = ""
     md_sha: str = ""
     key: str = ""
@@ -208,6 +217,8 @@ def router_paths(root: Path, src: dict[str, Any], report: Report) -> list[Path]:
 def _office_text(path: Path) -> str:
     parts: list[str] = []
     with zipfile.ZipFile(path, "r") as zf:
+        if sum(i.file_size for i in zf.infolist()) > MAX_OFFICE_UNCOMPRESSED:
+            raise ValueError("office file too large uncompressed")
         names = sorted(n for n in zf.namelist() if n.endswith(".xml") and (
             n.startswith("word/document") or n.startswith("word/header") or n.startswith("word/footer")
             or n.startswith("ppt/slides/slide") or n.startswith("ppt/notesSlides/")))
@@ -259,8 +270,25 @@ def extract_text(path: Path) -> str:
     raise ValueError("unsupported")
 
 
-def safe_key(source: str, origin: str, title: str) -> str:
-    digest = hashlib.sha1(f"{source}|{origin}".encode("utf-8")).hexdigest()[:12]
+def root_id(source: str, root: str) -> str:
+    return hashlib.sha1(f"{source}|{root.lower()}".encode("utf-8")).hexdigest()[:8]
+
+
+def screen_fingerprint() -> str:
+    """Changes whenever the screening rules change, so every document is screened again (nothing kept on trust)."""
+    h = hashlib.sha256(SCRIPT_VERSION.encode())
+    spec = getattr(patient_filter, "DEFAULT_SPEC_PATH", None)
+    try:
+        h.update(Path(spec).read_bytes() if spec else b"no-spec")
+    except OSError:
+        h.update(b"spec-unreadable")
+    for part in (HARD_EXCLUDED_SEGMENTS, HARD_EXCLUDED_FILE_GLOBS, WA_HEALTH_MARKERS.pattern, SECRET_MARKERS.pattern):
+        h.update(json.dumps(part).encode())
+    return h.hexdigest()[:16]
+
+
+def safe_key(source: str, origin: str, title: str, rid: str = "") -> str:
+    digest = hashlib.sha1(f"{source}|{rid}|{origin}".encode("utf-8")).hexdigest()[:12]
     stem = re.sub(r"[^A-Za-z0-9._-]+", "_", title)[:60].strip("_") or "doc"
     return f"{source}__{digest}__{stem}.md"
 
@@ -294,9 +322,12 @@ def build_markdown(c: Candidate, text: str, synced_at: str) -> str:
 def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synced_at: str,
             only_source: str | None = None, limit: int | None = None,
             extractor: Callable[[Path], str] = extract_text) -> tuple[list[Candidate], set[str]]:
-    """Returns candidates to keep in the cloud copy, and the set of source names whose roots were readable."""
+    """Returns candidates to keep in the cloud copy, and the set of root ids that were readable this run."""
     items = state.setdefault("items", {})
-    by_origin = {(v.get("source"), v.get("origin")): k for k, v in items.items()}
+    fingerprint = screen_fingerprint()
+    trust_cache = state.get("screen_fingerprint") == fingerprint
+    state["screen_fingerprint"] = fingerprint
+    by_origin = {(v.get("root_id"), v.get("origin")): k for k, v in items.items()}
     keep: list[Candidate] = []
     readable_sources: set[str] = set()
     for src in config.get("sources", []):
@@ -309,6 +340,7 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             continue
         kind = src.get("kind", "folder")
         root = Path(os.path.expandvars(src.get("root", "")))
+        rid = root_id(name, str(root))
         if not src.get("root") or not root.is_dir():
             report.missing_roots.append(f"{name}: {root}")
             continue
@@ -320,7 +352,8 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             paths = router_paths(root, src, report)
         else:
             raise FailClosed(f"Unknown source kind: {kind!r}")
-        readable_sources.add(name)
+        before = len(keep)
+        root_had_items = any(v.get("root_id") == rid for v in items.values())
         allowed_ext = {e.lower() for e in src.get("extensions", sorted(SUPPORTED_EXT))} & SUPPORTED_EXT
         for path in paths:
             if limit is not None and len(keep) >= limit:
@@ -341,11 +374,11 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                 report.skip("too_large", path)
                 continue
             origin = str(path.relative_to(root)).replace("\\", "/")
-            c = Candidate(source=name, origin=origin, path=path, title=path.stem)
-            # Unchanged since the last good run: reuse the previous decision without re-reading the file.
-            prev_key = by_origin.get((name, origin))
+            c = Candidate(source=name, origin=origin, path=path, title=path.stem, root_id=rid)
+            # Unchanged since the last run AND the screening rules are the same: reuse the previous decision.
+            prev_key = by_origin.get((rid, origin))
             prev = items.get(prev_key) if prev_key else None
-            if prev and prev.get("mtime") == int(st.st_mtime) and prev.get("size") == st.st_size:
+            if trust_cache and prev and prev.get("mtime") == int(st.st_mtime) and prev.get("size") == st.st_size:
                 c.key, c.md_sha = prev_key, prev.get("md_sha", "")
                 keep.append(c)
                 report.include(name)
@@ -371,11 +404,16 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                 continue
             c.markdown = md
             c.md_sha = hashlib.sha256(md.encode("utf-8")).hexdigest()
-            c.key = safe_key(name, origin, c.title)
+            c.key = safe_key(name, origin, c.title, rid)
             c._mtime = int(st.st_mtime)  # type: ignore[attr-defined]
             c._size = st.st_size         # type: ignore[attr-defined]
             keep.append(c)
             report.include(name)
+        # A root that suddenly yields nothing (unmounted, empty Drive placeholder) never empties its part of the copy.
+        if len(keep) == before and root_had_items:
+            report.missing_roots.append(f"{name}: {root} (no documents found)")
+        else:
+            readable_sources.add(rid)
     return keep, readable_sources
 
 
@@ -431,7 +469,32 @@ class CfClient:
                 return str(row.get("id") or "")
         return ""
 
+    def public_endpoint_off(self) -> bool:
+        """True only when the instance config says the public endpoint is disabled. Unknown counts as not off."""
+        try:
+            out = self._run(
+                ["ai-search", "get", self.instance, "--namespace", self.namespace],
+                ["ai-search", "get", self.instance, "--name", self.namespace],
+            )
+            data = json.loads(out)
+        except (RuntimeError, json.JSONDecodeError):
+            return False
+        if isinstance(data, dict) and isinstance(data.get("result"), dict):
+            data = data["result"]
+        params = data.get("public_endpoint_params") if isinstance(data, dict) else None
+        if isinstance(params, dict) and params.get("enabled") is False:
+            return True
+        # A never-configured public endpoint may be reported without params; then the id must be absent too.
+        return isinstance(data, dict) and params is None and not data.get("public_endpoint_id")
+
     def delete(self, item_id: str) -> None:
+        try:
+            self._delete(item_id)
+        except RuntimeError as exc:
+            if not re.search(r"not.?found|404|does not exist", str(exc), re.I):
+                raise
+
+    def _delete(self, item_id: str) -> None:
         self._run(
             ["ai-search", "items", "delete", item_id, "--instance-id", self.instance, "--namespace", self.namespace, "--force"],
             ["ai-search", "items", "delete", item_id, "--id", self.instance, "--name", self.namespace, "--force"],
@@ -446,7 +509,7 @@ def plan(keep: list[Candidate], readable: set[str], state: dict[str, Any], repor
     uploads = [c for c in keep if c.markdown and items.get(c.key, {}).get("md_sha") != c.md_sha]
     report.unchanged = len(keep) - len(uploads)
     # Only delete items whose source root was readable this run (an offline Drive must not empty the copy).
-    deletes = [k for k, v in items.items() if k not in keep_keys and v.get("source") in readable]
+    deletes = [k for k, v in items.items() if k not in keep_keys and v.get("root_id") in readable]
     report.to_upload, report.to_delete = len(uploads), len(deletes)
     report.tokens_to_upload = int(sum(len(c.markdown) for c in uploads) / CHARS_PER_TOKEN)
     return uploads, deletes
@@ -455,8 +518,16 @@ def plan(keep: list[Candidate], readable: set[str], state: dict[str, Any], repor
 def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], report: Report, client: CfClient,
           max_tokens: int, allow_mass_delete: bool, state_path: Path) -> None:
     items = state.setdefault("items", {})
-    if items and not allow_mass_delete and len(deletes) > MASS_DELETE_FRACTION * len(items):
-        raise FailClosed(f"Would delete {len(deletes)} of {len(items)} cloud items (>20%); rerun with --allow-mass-delete if intended")
+    if not allow_mass_delete:
+        per_root: dict[str, int] = {}
+        for k in deletes:
+            per_root[items[k].get("root_id", "")] = per_root.get(items[k].get("root_id", ""), 0) + 1
+        for rid, n in per_root.items():
+            total = sum(1 for v in items.values() if v.get("root_id") == rid)
+            if n > MASS_DELETE_FRACTION * total and n > 2:
+                raise FailClosed(f"Would delete {n} of {total} cloud items from one folder (>20%); rerun with --allow-mass-delete if intended")
+    if uploads and not client.public_endpoint_off():
+        raise FailClosed("Could not confirm the AI Search instance has its public endpoint OFF; nothing sent")
     if report.tokens_to_upload > max_tokens:
         raise FailClosed(f"Upload is about {report.tokens_to_upload:,} tokens, over --max-tokens {max_tokens:,}; nothing sent")
     with tempfile.TemporaryDirectory(prefix="libsync_") as tmp:
@@ -465,6 +536,8 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 old_id = items.get(c.key, {}).get("item_id") or (client.find_id(c.key) if c.key in items else "")
                 if old_id:
                     client.delete(old_id)
+                # Forget the old copy before uploading: if the upload fails, the next run uploads again.
+                items.pop(c.key, None)
                 p = Path(tmp) / c.key
                 p.write_text(c.markdown, encoding="utf-8")
                 item_id = client.upload(p, {
@@ -472,7 +545,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 })
                 p.unlink(missing_ok=True)
                 items[c.key] = {
-                    "source": c.source, "origin": c.origin, "md_sha": c.md_sha, "item_id": item_id or client.find_id(c.key),
+                    "source": c.source, "root_id": c.root_id, "origin": c.origin, "md_sha": c.md_sha, "item_id": item_id or client.find_id(c.key),
                     "mtime": getattr(c, "_mtime", 0), "size": getattr(c, "_size", 0),
                 }
                 report.uploaded += 1

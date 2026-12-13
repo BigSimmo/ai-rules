@@ -11,13 +11,17 @@
       "source": "library",
       "kind": "folder",
       "root": "G:\\My Drive\\Clinical Reference & Study",
-      "exclude": ["duplicates", "duplicates/*"]
+      "exclude": [
+        "duplicates",
+        "duplicates/*"
+      ]
     },
     {
       "source": "attachments",
       "kind": "folder",
       "root": "G:\\My Drive\\Emails\\Attachments",
-      "_note": "Organised non-WA-Health mail attachments. Anything carrying a WA Health address or marker is skipped in code."
+      "_note": "OFF until a sender/provenance check exists (review 13 Dec): the text-marker check alone can miss a WA Health attachment. Organised non-WA-Health mail attachments; WA Health markers are skipped in code.",
+      "enabled": false
     },
     {
       "source": "clinical_library",
@@ -25,7 +29,9 @@
       "root": "%USERPROFILE%\\.gemini\\antigravity\\scratch\\clinical-ocr-pipeline\\output_clinical_library",
       "router": "guidelines_router.json",
       "library_root": ".",
-      "allowed_buckets": ["BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"],
+      "allowed_buckets": [
+        "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+      ],
       "_note": "Only BUCKET_1 until Josh confirms which other buckets the private clinical RAG already serves to cloud agents. BUCKET_3 is refused in code."
     }
   ]
