@@ -93,13 +93,35 @@ export function originEnv(task, { board = null, via = 'agent' } = {}) {
   return o.cloud ? { PC_TASK_ORIGIN: 'hermes-cloud', PC_TASK_VIA: via } : {};
 }
 
-// Agents that cannot show the card: Cloud-origin work is never started on them (route openclaw-node).
+// Agents that cannot show the card (route openclaw-node). Josh, 13 Dec 2026 03:49Z decision card "Yes, all four":
+// agent-sent PC tasks may run on them; only a vital-set request (deleting, secrets, WA Health mail, money, ESTOP) or an
+// unreadable task is refused. Same rule as the Paperclip OpenClaw adapter, the Hermes bridge and openclaw-task.ps1.
 const NO_CARD_TARGET_RE = /^(?:openclaw|claw$)/i;
+const VITAL_ACTIONS = [
+  ['delete', /\b(?:delet(?:e|es|ed|ing)|destroy|wipe|purge|erase|shred|rm\s+-[a-z]*[rf]|rmdir|remove-item|del\s+\/[sfq]|drop\s+(?:table|database|schema)|truncate\s+table|force[- ]push|push\s+--force|git\s+reset\s+--hard|empty\s+(?:the\s+)?(?:trash|bin|recycle))\b/i],
+  ['secrets', /\b(?:secrets?|credentials?|passwords?|passphrase|api[\s_-]?keys?|access[\s_-]?tokens?|bearer\s+tokens?|auth[\s_-]?tokens?|private[\s_-]?keys?|ssh[\s_-]?keys?|1password|op\s+(?:read|item)|dpapi|auth-profiles?|keychain|vault)\b|(?:^|[^\w.])\.env\b/i],
+  ['wa_health_mail', /\b(?:send|reply|forward|email|mail)\b[\s\S]{0,120}\b(?:wa\s*health|health\.wa\.gov\.au|nmhs|smhs|emhs|cahs|wacha)\b|\b(?:wa\s*health|health\.wa\.gov\.au)\b[\s\S]{0,120}\b(?:send|reply|forward)\b/i],
+  ['money', /\b(?:pay(?:ment|ments|ing)?|purchase|buy|refund|invoice|transfer\s+(?:money|funds|\$)|bank(?:ing)?|credit\s+card|top[\s-]?up|subscribe|billing|checkout|crypto|stripe)\b/i],
+  ['estop', /\b(?:clear|lift|reset|disable|remove|override)\b[\s\S]{0,40}\bestop\b|\bestop\b[\s\S]{0,40}\b(?:clear|lift|off|disable)\b/i],
+];
+
+/** Vital-set actions a piece of task text asks for. */
+export function vitalActionsIn(text) {
+  const t = String(text ?? '');
+  return VITAL_ACTIONS.filter(([, rx]) => rx.test(t)).map(([name]) => name);
+}
+
+// The whole task (title, details, prompt) is checked; one that cannot be read counts as vital.
+function taskText(task) {
+  if (task == null) return '';
+  if (typeof task !== 'object') return String(task);
+  try { return JSON.stringify(task); } catch { return null; }
+}
 
 /**
  * What a pick-up step (Paperclip adapter, Crosswalk pick-up, hand-off receiver, Hermes Cloud to Hermes Local route)
- * should do before it starts a PC agent on a task. Returns { start: false, reason } when the work is Hermes Cloud's
- * and the target cannot show Josh's card (OpenClaw), else { start: true, env } with the child's full environment:
+ * should do before it starts a PC agent on a task. Returns { start: false, reason } when the work is Hermes Cloud's,
+ * the target cannot show Josh's card (OpenClaw) and the task asks for a vital-set action, else { start: true, env } with the child's full environment:
  * the parent's, plus PC_TASK_ORIGIN and PC_TASK_VIA for Cloud work. A marker the parent already carries is kept
  * (an empty task cannot clear it); a Cloud task never inherits the parent's approved-run id, because Josh approved
  * that one command, not the new task.
@@ -121,7 +143,11 @@ export function startForTask(task, { board = null, via = 'agent', target = '', b
     if (!String(env.PC_TASK_ORIGIN ?? '').trim() || OWNER_RE.test(String(env.PC_TASK_ORIGIN).trim())) env.PC_TASK_ORIGIN = 'hermes-cloud';
   }
   if (cloud && NO_CARD_TARGET_RE.test(String(target ?? '').trim())) {
-    return { start: false, cloud, reason: "This work came from Hermes Cloud and OpenClaw's Windows node cannot show Josh's approval card, so it is not started there." };
+    const text = taskText(task);
+    const vital = text === null ? ['unreadable'] : vitalActionsIn(text);
+    if (vital.length) {
+      return { start: false, cloud, reason: `This work came from Hermes Cloud and asks for a vital-set action (${vital.join(', ')}). OpenClaw's Windows node cannot show Josh's approval card, so it is not started there.` };
+    }
   }
   return { start: true, cloud, env };
 }
@@ -219,11 +245,11 @@ export const ROUTES = Object.freeze([
   { id: 'ssh-copy-forward', how: 'SSH file copy (SFTP, scp), port forwarding, agent forwarding, interactive terminal', fix: 'refuse', cover: '`restrict` on the key; the gate also refuses scp/sftp/rsync text' },
   { id: 'approved-run-children', how: 'Anything an approved command starts (PC Hermes, a coding CLI) trying to approve its own next step or reopen the shell', fix: 'refuse', cover: 'gate marks the run PC_TASK_ORIGIN=hermes-cloud; such agents cannot relay an answer, switch the shell on or touch the gate' },
   { id: 'paperclip', how: 'Paperclip issue created or assigned by Hermes Cloud to a PC agent (Hermes Local, Codex, Grok, Claude), started through the PC Paperclip adapters', fix: 'gate', cover: 'the PC worker (originForLease) marks every task not made by Josh; cloud-origin-shell-guard.mjs sends each shell command to the card, refuses other execution' },
-  { id: 'cloud-handoff-receiver', how: 'The local cloud-to-PC hand-off receiver and its pick-up queue, which start Antigravity, Hermes Local, Grok or OpenClaw workers on the PC', fix: 'gate', cover: 'the receiver always marks the PC Hermes it starts (PC_TASK_VIA=handoff); OpenClaw targets are refused for Cloud-origin work (openclaw-node)' },
+  { id: 'cloud-handoff-receiver', how: 'The local cloud-to-PC hand-off receiver and its pick-up queue, which start Antigravity, Hermes Local, Grok or OpenClaw workers on the PC', fix: 'gate', cover: 'the receiver always marks the PC Hermes it starts (PC_TASK_VIA=handoff); OpenClaw targets get Cloud-origin work marked and refuse only a vital-set request (openclaw-node)' },
   { id: 'crosswalk', how: 'Crosswalk task or post `for` a PC agent (joshagentshq, joshsimpson-agents), including crosswalk_peek.py pick-ups', fix: 'gate', cover: 'the Crosswalk-to-Paperclip bridge stamps the poster (pc-task-origin) and the PC worker marks any task Josh did not post' },
   { id: 'hermes-local-handoff', how: 'Hermes Cloud to Hermes Local routing (specialist routing, up to 3 hops) and the hermes_ask bridge', fix: 'gate', cover: "Hermes' session origin names Hermes Cloud: shell commands go to the card" },
   { id: 'hermes-bridge', how: 'A message through the Hermes messaging bridge (Telegram, Discord and so on) that a PC agent acts on', fix: 'gate', cover: 'treated as Hermes Cloud’s when the sender or relay chain names it; Telegram is never an approval route' },
-  { id: 'openclaw-node', how: 'Hermes Cloud hands work to OpenClaw, whose Windows node runs commands on this PC (tools.exec)', fix: 'refuse', cover: 'OpenClaw’s node cannot show the card, so Cloud-origin exec on the node is refused; OpenClaw stays off the relay list. Still open on the hosted gateway until the josh-estop-guard plugin is deployed: its cloud-origin-core.mjs check (written, pending rollout) refuses a vital-set or unreadable command on the node from a run Josh did not start, naming the gate submit line' },
+  { id: 'openclaw-node', how: 'Hermes Cloud hands work to OpenClaw, whose Windows node runs commands on this PC (tools.exec)', fix: 'refuse', cover: 'OpenClaw’s node cannot show the card, so Cloud-origin raw exec on the node is refused and OpenClaw stays off the relay list; Cloud-origin tasks handed to OpenClaw run marked and are refused only for a vital-set request (Josh, 13 Dec 2026 03:49Z card). Still open on the hosted gateway until the josh-estop-guard plugin is deployed: its cloud-origin-core.mjs check (written, pending rollout) refuses a vital-set or unreadable command on the node from a run Josh did not start, naming the gate submit line' },
   { id: 'other-agents', how: 'Hermes Cloud asks Grok Bot, Antigravity, Gemini or Copilot on the PC (directly or through the bridge launcher)', fix: 'gate', cover: 'same shell guard: commands go to the card' },
   { id: 'handoff-data', how: 'Hand-off files and notes: hermes-cloud-inbox, drive-store handoff/receive, Notion tasks, Supermemory notes, dispatch-cloud replies', fix: 'gate', cover: 'data only; a PC agent that acts on one is doing Hermes Cloud’s work and its commands go to the card' },
   { id: 'git', how: 'A branch or pull request Hermes Cloud wrote, whose scripts or tests a PC agent runs', fix: 'gate', cover: 'running code from a Cloud-written branch is Hermes Cloud’s work: through the card' },
