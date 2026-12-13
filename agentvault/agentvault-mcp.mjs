@@ -35,7 +35,7 @@ export const OP_MAX_MAJOR = 2;
 // Pinned in global-rules.md and the vault-rule skill. Both the ID and the exact name must match.
 export const ALLOWED_VAULTS = Object.freeze([
   Object.freeze({ alias: 'api-keys', id: '7tagrg6hpcwf2ul6laiuv74egi', name: 'Agent API Keys', injectable: true }),
-  Object.freeze({ alias: 'browser-logins', id: 'fgp4sytzn7gzj7ssc5q66wna4e', name: 'Agent Browser Logins', injectable: false }),
+  Object.freeze({ alias: 'browser-logins', id: 'fgp4sytzn7gzj7ssc5q66wna4e', name: 'Agent Browser Logins', injectable: true }),
 ]);
 // Vault names that mean the token can see Josh's own data; seeing one is a misconfiguration, so everything stops.
 // 1Password's own default personal vault names. "Shared" is an ordinary shareable vault, so it is not in this list.
@@ -471,7 +471,7 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
       pins = (await vaults()).allowed;
     }
     pins = pins.map(p => (p.pinned === false ? p : ALLOWED_VAULTS.find(a => a.id === p.id) ?? p));
-    // Service mode keeps Agent Browser Logins out of run (Hermes browser_vault fills those); desktop mode is Josh's
+    // Both pinned vaults are injectable in service mode (Josh, 13 Dec 2026: every agent may fill Agent Browser Logins); desktop mode is Josh's
     // own session, so every vault's items can be filled.
     const usable = pins.filter(p => desktop() || p.injectable);
     if (!usable.length) throw new ToolError(`${pins.map(p => p.name).join(', ')} items are not injectable in service mode.`);

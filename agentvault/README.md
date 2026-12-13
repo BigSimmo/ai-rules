@@ -43,7 +43,7 @@ card, bank and passkey fields refused, logins for sensitive sites (WA Health, ba
 - **Token leakage to the child.** `run` strips every `OP_*` and `AGENTVAULT_*` variable (any case) and
   `BASH_ENV` from the child, then sets only the injected names plus the two desktop-off switches. Injected names
   may not be `OP_*`, `PATH`, loader or shell variables.
-- **Browser logins in `run` (service mode).** `Agent Browser Logins` stays with Hermes `browser_vault`; other service-account vaults are injectable. In desktop mode every vault's items are injectable (fill only).
+- **Browser logins in `run` (service mode).** `Agent Browser Logins` is injectable too (Josh, 13 Dec 2026: every agent may fill these logins, fill-only, values never returned); Hermes `browser_vault` still works. In desktop mode every vault's items are injectable (fill only).
 - **Writes.** No item is created, edited or deleted. There is no tool for it.
 - **Caller text on the `op` command line.** Vaults and items are resolved to `op`'s own 26-character IDs
   before any `op item get`.
