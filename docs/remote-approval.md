@@ -52,6 +52,15 @@ unchanged.
    key each run, and writes the chat-approvals marker). The Telegram route is optional: enable the `admin-approve`
    Hermes plugin and set `JOSH_TELEGRAM_ID` for the gateway.
 
+   **Auto mode (Josh, 13 Dec 2026: "give yourself and all agents access to have maximal and full control").** Installed
+   with `install-admin-broker.ps1 -AutoApprove`, the elevated task approves a filed request by itself (no chat yes)
+   when it passes every check above, is under an hour old, and is not on the hold list. The hold list still needs
+   Josh's yes in chat: switching off Defender, the firewall or UAC, opening an inbound port or remote access
+   (PSRemoting, RDP, sshd), creating or changing Windows accounts or groups, disks, boot settings, BitLocker or shadow
+   copies, and restarting or shutting down the PC. Every auto approval is logged (`approve_auto`). Off switches: an
+   ESTOP refuses every request; re-running the installer without `-AutoApprove` removes the admin-only marker
+   `auto-approve.on`. Guard, hook, tripwire, ACL and scheduled-task commands stay refused here as before.
+
 5. **Production on, from any agent (13 Dec 2026, Josh: "Yes, chat approval opens it").** The agent asks Josh in the
    chat he is using; on his yes it runs `node scripts/prod.mjs approve-in-chat --quote "<his words>" --where "<chat, time>"`
    (at most 2 hours; `--scope` for one service). The window is signed with the key file the guards and `/prod` use

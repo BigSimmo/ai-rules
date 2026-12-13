@@ -189,10 +189,60 @@ export function approveInChat(id, { quote = '', where = '', by = '', env = proce
   return { ok: true, request: req, expires };
 }
 
+// Auto mode (Josh, 13 Dec 2026: "try and automate ... give yourself and all agents access to have maximal and full
+// control"). While the admin-only marker auto-approve.on exists (install-admin-broker.ps1 -AutoApprove writes it), the
+// elevated task approves a filed request by itself when it passes checkCommand (no hidden commands, no guard/hook/
+// broker changes, vital hardstops, ESTOP) and is not on the hold list below. Held commands, which switch off Windows
+// security or change who is an administrator, still need Josh's yes in chat. Every auto approval is logged.
+// Off switches: ESTOP (refuses every request), or re-run the installer without -AutoApprove.
+export const AUTO_MARKER = 'auto-approve.on';
+export const AUTO_MAX_AGE_MS = 60 * 60_000; // a request older than an hour is stale; it needs a fresh request or a chat yes
+export function autoApproveEnabled(env = process.env) {
+  if (testMode(env)) return String(env.ADMIN_AUTO_APPROVE ?? '') === '1';
+  return existsSync(path.join(INSTALL_ROOT, AUTO_MARKER));
+}
+const AUTO_HOLD = [
+  [/Set-MpPreference[\s\S]*-Disable|Add-MpPreference[\s\S]*-Exclusion|DisableAntiSpyware|DisableRealtimeMonitoring|Uninstall-WindowsFeature[\s\S]*Defender/i, 'switches off or carves out Microsoft Defender'],
+  [/Set-NetFirewallProfile[\s\S]*-Enabled\s*:?\s*(?:\$?false|0)|advfirewall\s+set\s+\S+\s+state\s+off|New-NetFirewallRule[\s\S]*-Direction\s+Inbound/i, 'turns off the firewall or opens an inbound port'],
+  [/EnableLUA|ConsentPromptBehavior|PromptOnSecureDesktop|FilterAdministratorToken/i, 'changes UAC'],
+  [/\bnet\s+(?:user|localgroup)\b|(?:Add|Remove)-LocalGroupMember|New-LocalUser|Set-LocalUser|Enable-LocalUser|Remove-LocalUser/i, 'creates or changes a Windows account or group'],
+  [/\b(?:Format-Volume|Clear-Disk|Initialize-Disk|Remove-Partition|diskpart|bcdedit|manage-bde|Disable-BitLocker|Suspend-BitLocker|cipher\s+\/w|vssadmin|wbadmin)\b/i, 'touches disks, boot settings, BitLocker or shadow copies'],
+  [/Set-ExecutionPolicy[\s\S]*-Scope\s+LocalMachine|Enable-PSRemoting|winrm\s|Set-Item\s+WSMan:|sshd_config|Add-WindowsCapability[\s\S]*OpenSSH\.Server|RDP-Tcp|fDenyTSConnections/i, 'opens remote access to the PC'],
+  [/Restart-Computer|Stop-Computer|shutdown(?:\.exe)?\s+\/[rsfp]/i, 'restarts or shuts down the PC'],
+];
+export function autoHoldReason(command) {
+  const hit = AUTO_HOLD.find(([re]) => re.test(String(command ?? '')));
+  return hit ? hit[1] : '';
+}
+function autoApprovePending(d, env, now, hardstopOpts) {
+  for (const f of readdirSync(d.requests).filter(n => n.endsWith('.json'))) {
+    const id = f.slice(0, -5);
+    if (!ID_RE.test(id) || existsSync(path.join(d.approvals, f)) || existsSync(path.join(d.used, id)) || existsSync(path.join(d.denials, id))) continue;
+    const req = readRequest(id, env);
+    if (!req || sha256(req.command) !== req.sha256) continue;
+    const age = now - Date.parse(req.created);
+    if (!(age >= 0 && age <= AUTO_MAX_AGE_MS)) continue;
+    if (autoHoldReason(req.command) || !checkCommand(req.command, { hardstopOpts }).ok) continue; // left for Josh's yes
+    const expires = now + APPROVAL_TTL_MS;
+    try {
+      writeFileSync(path.join(d.approvals, f), JSON.stringify({ id, sha256: req.sha256, expires, kind: 'auto',
+        approved: new Date(now).toISOString() }, null, 2), { flag: 'wx' });
+      log(d, { event: 'approve_auto', id, by: req.by, sha256: req.sha256 });
+    } catch {}
+  }
+}
+
 function verify(approval, req, key, now, env = process.env) {
   if (!approval || !req || approval.id !== req.id) return 'approval does not match a request';
   if (typeof approval.expires !== 'number' || approval.expires < now) return 'approval expired';
   if (sha256(req.command) !== req.sha256 || approval.sha256 !== req.sha256) return 'command changed after approval';
+  if (approval.kind === 'auto') {
+    if (!autoApproveEnabled(env)) return 'auto mode is switched off on this PC';
+    const hold = autoHoldReason(req.command);
+    if (hold) return `auto mode holds commands that ${hold}; it needs Josh's yes in chat`;
+    if (approval.expires > now + APPROVAL_TTL_MS) return 'approval lasts too long';
+    return '';
+  }
   if (approval.kind === 'chat') {
     if (!chatApprovalsEnabled(env)) return 'chat approvals are switched off on this PC';
     if (typeof approval.quote !== 'string' || approval.quote.trim().length < 2) return "chat approval has no words from Josh";
@@ -210,7 +260,9 @@ function verify(approval, req, key, now, env = process.env) {
 export function runApproved({ key, exec, env = process.env, now = Date.now(), hardstopOpts } = {}) {
   const d = dirs(env);
   const out = [];
-  if (!key && !chatApprovalsEnabled(env)) { log(d, { event: 'broker_no_key' }); return out; }
+  const auto = autoApproveEnabled(env);
+  if (!key && !chatApprovalsEnabled(env) && !auto) { log(d, { event: 'broker_no_key' }); return out; }
+  if (auto) autoApprovePending(d, env, now, hardstopOpts);
   for (const f of readdirSync(d.approvals).filter(n => n.endsWith('.json'))) {
     const id = f.slice(0, -5);
     if (!ID_RE.test(id) || existsSync(path.join(d.used, id))) continue;
@@ -259,5 +311,10 @@ export function requestState(id, env = process.env) {
   if (result) return { state: result.ran ? 'ran' : 'refused', result };
   if (existsSync(path.join(d.denials, id))) return { state: 'denied by Josh' };
   if (existsSync(path.join(d.approvals, `${id}.json`))) return { state: 'approved, runs within a minute while Josh is logged on' };
+  if (autoApproveEnabled(env)) {
+    const hold = autoHoldReason(req.command);
+    if (!hold) return { state: 'auto mode: runs within a minute while Josh is logged on' };
+    return { state: `held: this command ${hold}, so it needs Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --quote "<his words>" --where "<chat, time>")` };
+  }
   return { state: `waiting for Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --quote "<his words>" --where "<chat, time>")` };
 }

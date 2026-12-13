@@ -263,6 +263,60 @@ t('a chat approval that claims a long life is refused', () => {
   assert.equal(out.ran, false);
   assert.match(out.reason, /too long/);
 });
+let autoN = 0;
+const autoEnv = () => ({ ...env, HERMES_ADMIN_BROKER_DIR: path.join(tmp, `broker-auto-${++autoN}`), ADMIN_AUTO_APPROVE: '1' });
+t('auto mode: a checked request runs with no chat yes, once', () => {
+  const ea = autoEnv();
+  const r = m.createRequest('Restart-Service -Name W32Time', { by: 'hermes', env: ea });
+  assert.ok(r.ok, r.reason);
+  assert.match(m.requestState(r.id, ea).state, /auto mode/);
+  const before = ran.length;
+  const out = m.runApproved({ key: null, exec, env: ea, hardstopOpts: hs }).find(o => o.id === r.id);
+  assert.equal(out?.ran, true);
+  assert.equal(ran.length, before + 1);
+  assert.equal(m.runApproved({ key: null, exec, env: ea, hardstopOpts: hs }).find(o => o.id === r.id), undefined);
+});
+t('auto mode holds security-lowering, account, disk, remote-access and restart commands', () => {
+  const ea = autoEnv();
+  for (const c of ['Set-MpPreference -DisableRealtimeMonitoring $true', 'Set-NetFirewallProfile -All -Enabled False',
+    'netsh advfirewall set allprofiles state off', 'net localgroup administrators dot-agent /add', 'New-LocalUser x',
+    'Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System EnableLUA 0',
+    'Clear-Disk -Number 1', 'bcdedit /set testsigning on', 'Enable-PSRemoting -Force', 'Restart-Computer -Force',
+    'shutdown /r /t 0']) {
+    assert.ok(m.autoHoldReason(c), c);
+    const r = m.createRequest(c, { env: ea });
+    if (!r.ok) continue; // refused outright by the vital hardstops is fine too
+    const out = m.runApproved({ key: null, exec, env: ea, hardstopOpts: hs }).find(o => o.id === r.id);
+    assert.equal(out, undefined, c); // never approved, so never runs
+    assert.match(m.requestState(r.id, ea).state, /held/);
+  }
+});
+t('auto mode: a forged auto approval for a held command is refused; off switch and ESTOP win', () => {
+  const ea = autoEnv();
+  const r = m.createRequest('Restart-Computer', { env: ea });
+  writeFileSync(path.join(ea.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`),
+    JSON.stringify({ id: r.id, sha256: r.request.sha256, expires: Date.now() + 60_000, kind: 'auto' }));
+  const out = m.runApproved({ key: null, exec, env: ea, hardstopOpts: hs }).find(o => o.id === r.id);
+  assert.equal(out?.ran, false);
+  assert.match(out.reason, /holds/);
+  const r2 = m.createRequest('Get-Service', { env: ea });
+  writeFileSync(path.join(ea.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r2.id}.json`),
+    JSON.stringify({ id: r2.id, sha256: r2.request.sha256, expires: Date.now() + 60_000, kind: 'auto' }));
+  const off = m.runApproved({ key: KEY, exec, env: { ...ea, ADMIN_AUTO_APPROVE: '0' }, hardstopOpts: hs }).find(o => o.id === r2.id);
+  assert.match(off.reason, /switched off/);
+  const ea3 = autoEnv();
+  const r3 = m.createRequest('Restart-Service W32Time', { env: ea3 });
+  const estop = path.join(tmp, 'ESTOP3');
+  writeFileSync(estop, JSON.stringify({ active: true, reason: 'test' }));
+  const st = m.runApproved({ key: null, exec, env: ea3, hardstopOpts: { estopPath: estop } }).find(o => o.id === r3.id);
+  assert.equal(st, undefined); // ESTOP: checkCommand fails, so it is never auto-approved
+  assert.equal(existsSync(path.join(ea3.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r3.id}.json`)), false);
+});
+t('auto mode still refuses guard changes and hidden commands at filing', () => {
+  const ea = autoEnv();
+  assert.equal(m.createRequest('icacls C:\\ProgramData\\AgentAdminBroker /grant Everyone:F', { env: ea }).ok, false);
+  assert.equal(m.createRequest('iex (gc a.ps1)', { env: ea }).ok, false);
+});
 t('log records each decision without command text', () => {
   const log = readFileSync(path.join(env.HERMES_ADMIN_BROKER_DIR, 'results', 'admin-broker.log.jsonl'), 'utf8');
   assert.match(log, /"event":"run"/);
