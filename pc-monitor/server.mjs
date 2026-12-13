@@ -177,10 +177,15 @@ async function main() {
   // read, declined or carried out twice.
   const loop = () => { monitor.tick().catch(() => {}).finally(() => setTimeout(loop, 1000)); };
   loop();
-  // PowerShell (DPAPI) can be slow to start on a busy PC: allow up to 3 tries before giving up.
+  // PowerShell (DPAPI) can stall for minutes on an overloaded PC (e.g. after a restart, when every
+  // agent session starts its helpers at once). Keep trying for about 20 minutes before giving up.
   let token;
   for (let attempt = 1; ; attempt++) {
-    try { token = loadOrCreateToken(); break; } catch (e) { if (attempt >= 3) throw e; }
+    try { token = loadOrCreateToken(); break; } catch (e) {
+      if (attempt >= 15) throw e;
+      console.error(`${new Date().toISOString()} pc-monitor token read try ${attempt} failed (${e.code || 'error'}); retrying in 20 s`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20_000);
+    }
   }
   const port = Number(process.env.PC_MONITOR_PORT || DEFAULT_PORT);
   const server = createHttpServer(monitor, { token });
