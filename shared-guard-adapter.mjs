@@ -3357,11 +3357,18 @@ if (isDirect) {
         ? " This is a production write through an MCP tool server: the owner must run `node scripts/prod.mjs on` in their own terminal (add `--for 24h` for up to a day; it turns on all production, or `--scope railway` for one service) to switch production on first. Or, after the owner says yes in the chat they are using, run `node scripts/prod.mjs approve-in-chat --quote \"<their exact words>\" --where \"<chat, time>\"` (at most 2h)."
         : '';
       const hardstopDeny = (!hsVerdict.allowed && !allowInteractiveDeleteOverride) ? hsVerdict.reason + prodWindowHint : null;
+      // Josh, 12 Dec 2026: work Hermes Cloud hands to a PC agent follows the PC shell gate's rules
+      // (cloud-origin-shell-guard.mjs; docs/hermes-cloud-pc-shell-approval-spec.md, "Other routes in").
+      const { guardDecision: cloudWorkDecision } = await import(siblingUrl('cloud-origin-shell-guard.mjs'));
+      const cloudWork = cloudWorkDecision(payload, { host: HOST });
+      const cloudWorkDeny = cloudWork.decision === 'deny' ? `BLOCKED: ${cloudWork.reason}` : null;
 
       if (estopDeny) {
         refuse(estopDeny);
       } else if (hardstopDeny) {
         refuse(hardstopDeny);
+      } else if (cloudWorkDeny) {
+        refuse(cloudWorkDeny);
       } else if (!command && targetFiles.length && !String(rawTool).startsWith('mcp__')) {
         const { isGuardPath, canonicalGuardHome } = await import(siblingUrl('protect-ward-flow.mjs'));
         let denyReason = fileTargetsDenyReason(targetFiles, rawTool, cwd, isGuardPath, canonicalGuardHome);
