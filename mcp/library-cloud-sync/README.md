@@ -52,4 +52,4 @@ Free each month: 5 million ingestion tokens, 10 GB storage, 1,000 searches of ea
 - **Clinical library:** only `BUCKET_1_PUBLIC_LITERATURE_COLAB_OK` documents from the clinical-library router are included until Josh confirms which other privacy buckets the private Clinical RAG already serves to cloud agents. `BUCKET_3*` is refused in code.
 - `search_everywhere` (edge hub) does not use the copy yet; the gateway tool does.
 
-Tests: `python -I mcp/library-cloud-sync/test_library_cloud_sync.py` (23 tests, made-up data only).
+Tests: `python -I mcp/library-cloud-sync/test_library_cloud_sync.py` (24 tests, made-up data only).

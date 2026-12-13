@@ -91,7 +91,7 @@ WA_HEALTH_MARKERS = re.compile(
     re.IGNORECASE,
 )
 
-SCRIPT_VERSION = "2026-12-13.2"
+SCRIPT_VERSION = "2026-12-13.3"
 MAX_OFFICE_UNCOMPRESSED = 100 * 1024 * 1024
 
 SECRET_MARKERS = re.compile(
@@ -296,8 +296,10 @@ def safe_key(source: str, origin: str, title: str, rid: str = "") -> str:
 def screen(c: Candidate, text: str, report: Report) -> bool:
     """True when the document may go to the cloud copy. Whole-document decision; nothing is redacted and sent."""
     blob_meta = f"{c.title}\n{c.origin}"
-    for label, value in (("meta", blob_meta), ("text", text)):
-        res = patient_filter.check_patient_data(value, tier="store_send", source_path=str(c.path))
+    # Meta alone, text alone, and both together (co-occurrence rules can fire only across them). No source_path:
+    # the filter's synthetic-fixture exemption is for test files, and a folder name proves nothing about content.
+    for label, value in (("meta", blob_meta), ("text", text), ("combined", f"{blob_meta}\n\n{text}")):
+        res = patient_filter.check_patient_data(value, tier="store_send")
         if res.get("degraded"):
             raise FailClosed("Patient filter spec is degraded (sensitive-patterns.json missing or corrupt)")
         if res.get("blocked"):

@@ -89,6 +89,11 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(r.skipped.get("patient_filter_meta"), 1)
         self.assertEqual(r.included, {})
 
+    def test_folder_named_like_test_fixtures_is_still_screened(self):
+        self.write("tests/fixtures/referral.md", PATIENT)
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {})
+
     def test_patient_folders_never_read(self):
         self.write("Patient documents/note.md", CLEAN)
         self.write("Clinical-OCR-2026/page.md", CLEAN)
