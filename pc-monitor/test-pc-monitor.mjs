@@ -291,6 +291,25 @@ test('passes never overlap: a slow pass cannot double-act or time out a card bei
   assert.deepEqual(s.sys.calls.graceful, [4242]);
 });
 
+test('a step that throws ends the card as failed, without the error text, and is not replayed', async () => {
+  const { mon, sys, env, now } = setup();
+  const r = await call(mon, 'pc_close_program', { name: 'notepad' });
+  assert.equal(relay(env, r, { at: now() }).ok, true);
+  const realProcs = sys.processes;
+  sys.processes = async () => { const e = new Error(`timed out reading ${FAKE_NAME} C:\\Patients`); e.name = 'TimeoutError'; throw e; };
+  assert.equal(await mon.tick(), true);
+  const c = readCard(r.card_id, { env });
+  assert.equal(c.status, 'failed');
+  assert.match(c.result, /TimeoutError/);
+  assert.ok(!c.result.includes(FAKE_NAME) && !c.result.includes('Patients'), 'no error text');
+  assert.equal(sys.calls.graceful.length, 0);
+  sys.processes = realProcs;
+  await mon.tick();
+  assert.equal(readCard(r.card_id, { env }).status, 'failed', 'a spent approval is not replayed');
+  const st = await call(mon, 'pc_action_status', { card_id: r.card_id });
+  assert.equal(st.status, 'failed');
+});
+
 test('a process that changed after the card is not closed', async () => {
   const { mon, sys, env, now } = setup();
   const r = await call(mon, 'pc_close_program', { name: 'notepad' });

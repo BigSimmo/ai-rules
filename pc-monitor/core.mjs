@@ -231,8 +231,17 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
       if (blocked) { finish(card, 'refused', blocked); continue; }
       card.status = 'acting'; // Claimed: never read as pending again, so it cannot time out while being carried out.
       saveCard(card, { env });
-      await carryOut(card, d.by);
+      // A step that throws (a PowerShell timeout on a busy PC, say) must not leave the card at 'acting' for ever: the
+      // approval is spent, so the card ends as failed with the error's kind only, never its text.
+      try { await carryOut(card, d.by); } catch (err) {
+        finish(card, 'failed', `could not finish the ${card.kind === 'restart' ? 'restart' : 'close'} (${safeErrorKind(err)}); check pc_top_programs or pc_connectors_status before asking again`);
+      }
     }
+  }
+
+  function safeErrorKind(err) {
+    const n = String(err?.name ?? 'Error');
+    return /^[A-Za-z]{1,40}$/.test(n) ? n : 'Error';
   }
 
   function finish(card, status, result) {
@@ -285,7 +294,7 @@ export function createMonitor({ sys, env = process.env, estopPath = defaultEstop
     pc_open_program: { fn: pc_open_program, control: true, description: "Open one program by its name from Josh's list (programs.json). No paths, arguments, scripts or URLs.", schema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'], additionalProperties: false } },
     pc_close_program: { fn: pc_close_program, control: true, description: 'Ask Josh to approve closing one program (by name, plus process ID if several run). Graceful close first; a second card before any force close. Returns a card to wait on.', schema: { type: 'object', properties: { name: { type: 'string' }, pid: { type: 'integer' } }, required: ['name'], additionalProperties: false } },
     pc_restart_connector: { fn: pc_restart_connector, control: true, description: 'Ask Josh to approve restarting a named connector from pc_connectors_status (restartable ones only).', schema: { type: 'object', properties: { connector: { type: 'string' } }, required: ['connector'], additionalProperties: false } },
-    pc_action_status: { fn: pc_action_status, control: false, description: 'The state of a close or restart card: pending, closing, done, declined, needs_force, refused or failed.', schema: { type: 'object', properties: { card_id: { type: 'string' } }, required: ['card_id'], additionalProperties: false } },
+    pc_action_status: { fn: pc_action_status, control: false, description: 'The state of a close or restart card: pending, acting, closing, done, declined, needs_force, refused or failed.', schema: { type: 'object', properties: { card_id: { type: 'string' } }, required: ['card_id'], additionalProperties: false } },
   };
 
   return { tools, tick, sampleCpu, lists };

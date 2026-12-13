@@ -1,6 +1,6 @@
 # PC monitor connector: health readings and program control (spec, 12 Dec 2026)
 
-Status: built on this branch (`pc-monitor/`), tests passing (`node --test pc-monitor/test-pc-monitor.mjs`, 40 cases,
+Status: built on this branch (`pc-monitor/`), tests passing (`node --test pc-monitor/test-pc-monitor.mjs`, 42 cases,
 made-up data). Lane 2 (it adds permissions and an approval gate), so Josh merges this PR himself.
 
 Josh's ask (Claude chat, 12 Dec 2026): "Add PC monitor connector monitoring health and all useful
