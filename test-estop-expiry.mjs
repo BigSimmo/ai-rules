@@ -290,6 +290,15 @@ test('prod switch: indirect, quoted, reordered and variable invocations are refu
   }
 });
 
+test('prod switch: a PowerShell restart whose -Reason mentions prod is not a prod switch (13 Dec 2026)', t => {
+  const f = fixture(t);
+  const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
+  assert.equal(run('powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\\hermes\\scripts\\Restart-HermesGateway.ps1" -Reason "load prod/admin plugins" -Announce'), null);
+  for (const cmd of ['p=prod; s=on; node scripts/${p}.mjs $s', 'node $env:X\\scripts\\prod.mjs on', 'node "$HOME/scripts/x.mjs" # prod']) {
+    assert.match(run(cmd) ?? '', /cannot open or close the production window/, cmd);
+  }
+});
+
 test('prod switch: approve-in-chat is the agent route (Josh, 13 Dec 2026); tricks around it stay refused', t => {
   const f = fixture(t);
   const run = command => estopDecision({ tool_name: 'Bash', tool_input: { command } }, { estopPath: f.estopPath });
