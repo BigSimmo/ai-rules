@@ -575,8 +575,10 @@ function prodSwitchRefusal(text, stmts, shell) {
       const toks = st.split(/\s+/).filter(Boolean);
       const switchAt = toks.findIndex(t => /^(?:on|off|open|close)$/i.test(t));
       if (switchAt > 0 && toks.slice(0, switchAt).some(t => PROD_DYNAMIC_RE.test(t))) return true;
-      // 13 Dec 2026: only a JS runner or a .mjs script counts here; free text such as -Reason "load prod/admin plugins" on a PowerShell script no longer matches.
-      if (/\bprod/i.test(text) && PROD_DYNAMIC_RE.test(st) && (/\.mjs\b/i.test(st) || /(?:^|[\s"'\/\\])(?:node|bun|deno)(?:\.exe)?["']?\s/i.test(st))) return true;
+      // 13 Dec 2026: a PowerShell `-File <x>.ps1` run with no JS/TS script in it is not prod.mjs, so free text such as
+      // -Reason "load prod/admin plugins" no longer matches; every other runner keeps the original check.
+      const ps1Only = /-File\s+["']?[^\s"']*\.ps1["']?(?=\s|$)/i.test(st) && !/\.(?:m|c)?[jt]sx?\b/i.test(st);
+      if (/\bprod/i.test(text) && PROD_DYNAMIC_RE.test(st) && /\.mjs|scripts[\/\\]/i.test(st) && !ps1Only) return true;
       if (st.split(/\s+/).some(prodGlobMatches)) return true;
       continue;
     }
