@@ -158,6 +158,8 @@ export function sharedGuardReason(command, { env = process.env, adapterPath = pa
 
 const RISK_RULES = [
   [/\b(?:remove-item|ri|rm|rmdir|rd|del|erase|clear-content|clear-recyclebin)\b|\bgit\s+(?:clean|reset\s+--hard)/i, 'deletes files'],
+  // Deletes through a runtime API (cubic, PR 352): these never name a delete command, so vital card mode needs them.
+  [/\[(?:system\.)?io\.(?:file|directory|fileinfo|directoryinfo)\]::delete|\.delete\s*\(|\bos\.(?:remove|unlink|rmdir|removedirs)\b|\bshutil\.rmtree\b|\.unlink\s*\(|\b(?:rmsync|unlinksync|rmdirsync|rimraf)\b|\bfs\.(?:rm|unlink|rmdir)\b/i, 'deletes files'],
   [/\b(?:move-item|mi|mv|move|rename-item|ren|robocopy)\b/i, 'moves or renames files'],
   [/\b(?:winget|choco|scoop|msiexec|install-module|install-package|install-script)\b|\b(?:npm|pnpm|yarn)\s+(?:i|install|add)\b|\bpip3?\s+install\b|\buv\s+(?:pip|tool)\s+install\b/i, 'installs software'],
   [/\bhk(?:lm|cu|cr|u|cc):|\breg(?:\.exe)?\s+(?:add|delete|import|load|restore)\b|-itemproperty\b/i, 'changes the registry'],
@@ -194,6 +196,10 @@ export function precheck(command, { env = process.env, estopPath = defaultEstopP
   // A command Josh has said to always allow runs with no card, but only while its text is exactly the same.
   if (standingApproval(text, env)) return { refused: null, card: false, risks, standing: true };
   // Josh, 12 Dec 2026: "Ask only for risky ones". Plain reads, git reads and worktree edits run without a card.
+  // Josh, 13 Dec 2026 (batch 3, maximal autonomy): with "cards": "vital" in config.json, only a command that
+  // deletes files gets a card (irreversible). Secrets, protected paths, push to main, money and ESTOP are refused
+  // above by the always-refused list and the shared guard, so they never reach this line in either mode.
+  if (cardMode(env) === 'vital') return { refused: null, card: risks.includes('deletes files'), risks };
   return { refused: null, card: !(risks.length === 0 && isLowRisk(text)), risks };
 }
 
@@ -352,6 +358,19 @@ export function readConfig(env = process.env) {
   const ids = Array.isArray(list) ? [...new Set(list.map(relayAgentId).filter(id => ALLOWED_RELAY_AGENTS.includes(id)))] : [];
   if (!ids.length) return null;
   return { ...cfg, approverIds: ids };
+}
+
+// "risky" (default): a card for anything that is not a plain low-risk read. "vital": a card only for deletes.
+// A damaged or missing config keeps the default.
+export function cardMode(env = process.env) {
+  const p = paths(env);
+  if (!existsSync(p.config)) return 'risky';
+  try {
+    const cfg = JSON.parse(readFileSync(p.config, 'utf8').replace(/^\uFEFF/, ''));
+    return cfg?.cards === 'vital' ? 'vital' : 'risky';
+  } catch {
+    return 'risky';
+  }
 }
 
 function isRelayAgent(cfg, by) {
@@ -639,6 +658,7 @@ export function logLine(entry, { env = process.env } = {}) {
     cwd: entry.cwd ?? null,
     via: entry.via ?? null,
     outcome: entry.outcome,
+    risks: entry.risks ?? undefined,
     reason: entry.reason ?? null,
     exit: entry.exit ?? null,
     ms: entry.ms ?? null,
@@ -711,7 +731,7 @@ export async function handleRequest(command, {
       if (pre.standing) releaseRun(auto, { env });
     }
     const out = filterOutput(res.output);
-    logLine({ id: auto.id, command, hash, cwd, via, outcome: pre.standing ? 'standing' : 'low-risk', reason: res.timedOut ? 'stopped at the 10-minute limit' : null, exit: res.code, ms: res.ms }, { env });
+    logLine({ id: auto.id, command, hash, cwd, via, outcome: pre.standing ? 'standing' : (pre.risks?.length ? 'no-card' : 'low-risk'), risks: pre.risks?.length ? pre.risks : undefined, reason: res.timedOut ? 'stopped at the 10-minute limit' : null, exit: res.code, ms: res.ms }, { env });
     return { exit: res.code, stdout: out.text, stderr: res.timedOut ? 'Stopped at the 10-minute limit.\n' : '' };
   }
   const busy = activeRun(env);
