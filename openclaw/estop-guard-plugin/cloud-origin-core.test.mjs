@@ -108,3 +108,11 @@ test('vital-set commands are recognised; ordinary ones are not', () => {
   for (const [c, want] of Object.entries(cases)) assert.deepEqual(vitalInCommand(c), want, c);
   for (const c of ['Get-Date', 'npm install', 'Stop-Process -Name notepad', 'git commit -m made-up']) assert.deepEqual(vitalInCommand(c), [], c);
 });
+
+test('Cloud run: a plain read of a secret is still refused (PR 366 review)', () => {
+  for (const c of ['Get-Content D:/secrets/made-up.env', 'cat C:/Users/example/.ssh/id_ed25519', 'type C:/Temp/made-up/.env']) {
+    const r = decideCloudExec({ ...exec(c), ctx: cloud, cfg: cfg() });
+    assert.ok(blocked(r), c);
+    assert.match(r.blockReason, /secrets/, c);
+  }
+});

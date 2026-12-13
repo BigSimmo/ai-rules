@@ -20,7 +20,6 @@
         "properties": {
           "enabled": { "type": "boolean" },
           "defaultExecHost": { "type": "string", "enum": ["node", "gateway", "sandbox"] },
-          "worktreeRoot": { "type": "string" },
           "ownerDeviceIds": { "type": "array", "items": { "type": "string" } },
           "cloudDeviceIds": { "type": "array", "items": { "type": "string" } },
           "cloudSessionKeyPatterns": { "type": "array", "items": { "type": "string" } },

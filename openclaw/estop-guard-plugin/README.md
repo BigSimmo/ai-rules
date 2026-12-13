@@ -40,8 +40,8 @@ adds a second `before_tool_call` handler (priority 999):
 
 Config (`plugins.entries.josh-estop-guard.config.cloudGuard`): `pcNode` and `pcGate` (the PC's node.exe and
 `pc-shell-gate.mjs` paths), optional `ownerDeviceIds`, `cloudDeviceIds` (Hermes Cloud's paired device),
-`cloudSessionKeyPatterns`, `defaultExecHost` (set `gateway` only if the gateway's `tools.exec.host` really is gateway),
-`worktreeRoot`, `enabled`. After deploying, the gateway log shows `Cloud-origin node exec check active`.
+`cloudSessionKeyPatterns`, `defaultExecHost` (set `gateway` only if the gateway's `tools.exec.host` really is gateway), `enabled`.
+After deploying, the gateway log shows `Cloud-origin node exec check active`.
 
 Verify after rollout: from a Hermes Cloud-started session ask for `Get-Date` on the node (runs) and for a file
 delete under C:/Temp (blocked; the message carries the submit line); from Josh's own chat both run.
@@ -64,4 +64,4 @@ delete under C:/Temp (blocked; the message carries the submit line); from Josh's
 
 ## Test
 
-`node --test 'openclaw/estop-guard-plugin/*.test.mjs'` (36 pass; a bare directory argument fails on Node 22 because it tries to import `index.js`, which needs the OpenClaw SDK). This covers the pure logic only. The OpenClaw SDK wiring in `index.js` is untested until it is deployed on the gateway.
+`node --test 'openclaw/estop-guard-plugin/*.test.mjs'` (37 pass; a bare directory argument fails on Node 22 because it tries to import `index.js`, which needs the OpenClaw SDK). This covers the pure logic only. The OpenClaw SDK wiring in `index.js` is untested until it is deployed on the gateway.

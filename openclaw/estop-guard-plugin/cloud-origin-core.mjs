@@ -13,13 +13,12 @@
 //
 // cloud-intake.mjs here is a byte copy of the repo-root file (cloud-origin-core.test.mjs checks it), so this folder
 // can be copied to the gateway on its own.
-import { HERMES_CLOUD_RE, isGateSubmit, isLowRisk, submitLine } from './cloud-intake.mjs';
+import { HERMES_CLOUD_RE, isGateSubmit, submitLine } from './cloud-intake.mjs';
 
 export const DEFAULTS = Object.freeze({
   enabled: true,
   // Where exec goes when a call names no host. 'node' fails closed; set 'gateway' only if the gateway config says so.
   defaultExecHost: 'node',
-  worktreeRoot: 'D:\\Worktrees',
   ownerDeviceIds: [],
   cloudDeviceIds: [],
   cloudSessionKeyPatterns: [],
@@ -47,7 +46,6 @@ export function settings(cfg = {}) {
   return {
     enabled: c.enabled !== false,
     defaultExecHost: c.defaultExecHost === 'gateway' || c.defaultExecHost === 'sandbox' ? c.defaultExecHost : 'node',
-    worktreeRoot: typeof c.worktreeRoot === 'string' && c.worktreeRoot ? c.worktreeRoot : DEFAULTS.worktreeRoot,
     ownerDeviceIds: list(c.ownerDeviceIds),
     cloudDeviceIds: list(c.cloudDeviceIds),
     cloudSessionKeyPatterns: list(c.cloudSessionKeyPatterns),
@@ -113,7 +111,7 @@ export function decideCloudExec({ toolName, params, ctx, cfg } = {}) {
   }
   const paths = s.pcNode && s.pcGate ? { node: s.pcNode, gate: s.pcGate } : null;
   if (paths && isGateSubmit(command, paths)) return undefined;
-  if (isLowRisk(command, { worktreeRoot: s.worktreeRoot })) return undefined;
+  // No low-risk shortcut: a plain read of a secret or the ESTOP file is still a vital-set action (review, PR 366).
   const vital = vitalInCommand(command);
   if (!vital.length) return undefined;
   let how = 'Ask Josh to run it himself.';
