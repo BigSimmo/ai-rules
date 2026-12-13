@@ -31,6 +31,8 @@ import { ROUTE_LABELS, SUBMIT_ROUTES, cloudOriginFromEnv, isLowRisk } from './cl
 export const MAX_COMMAND_CHARS = 1500;
 export const APPROVAL_TIMEOUT_MS = 5 * 60_000;
 export const RUN_TIMEOUT_MS = 10 * 60_000;
+// How long an approved or standing run waits for the one-at-a-time lock before it is refused.
+const RUN_WAIT_MS = 120_000;
 export const OUTPUT_CAP_CHARS = 16_000;
 const CAPTURE_CAP_BYTES = 256 * 1024;
 const PATIENT_MASK = '[patient details removed]';
@@ -440,13 +442,29 @@ export function activeRun(env = process.env) {
   return null;
 }
 
-export function claimRun(request, { env = process.env, pid = process.pid } = {}) {
+// kind 'standing' (a "yes, always" command) holds the same one-at-a-time lock but leaves waiting cards open: its text
+// is fixed and Josh has already seen it, and Hermes Cloud runs these every few seconds, so closing cards on each one
+// would make every card for Josh fail. A carded ('approved') run still closes every other waiting card.
+export function claimRun(request, { env = process.env, pid = process.pid, kind = 'approved' } = {}) {
   const p = paths(env);
   ensureDirs(p);
   if (activeRun(env)) return false;
-  try { writeFileSync(p.running, JSON.stringify({ id: request.id, pid, started: Date.now() }), { flag: 'wx' }); } catch { return false; }
-  for (const name of readdirSync(p.pending)) if (name !== `${request.id}.json`) rmSync(path.join(p.pending, name), { force: true });
+  try { writeFileSync(p.running, JSON.stringify({ id: request.id, pid, kind, started: Date.now() }), { flag: 'wx' }); } catch { return false; }
+  if (kind !== 'standing') for (const name of readdirSync(p.pending)) if (name !== `${request.id}.json`) rmSync(path.join(p.pending, name), { force: true });
   return true;
+}
+
+// Waits for the lock instead of failing at once. A standing run waits behind any run; a carded run waits only behind
+// standing runs (short, fixed scripts) and is refused if another carded run holds the lock.
+export async function waitClaim(request, { env = process.env, kind = 'approved', waitMs = RUN_WAIT_MS, pollMs = 250, clock = () => Date.now() } = {}) {
+  const until = clock() + waitMs;
+  for (;;) {
+    if (claimRun(request, { env, kind })) return true;
+    const holder = activeRun(env);
+    if (kind !== 'standing' && holder && holder.kind !== 'standing') return false;
+    if (clock() >= until) return false;
+    await new Promise(r => setTimeout(r, pollMs));
+  }
 }
 
 export function releaseRun(request, { env = process.env } = {}) {
@@ -594,6 +612,7 @@ export async function handleRequest(command, {
   timeoutMs = APPROVAL_TIMEOUT_MS,
   clock = () => Date.now(),
   via = null,
+  runWaitMs = RUN_WAIT_MS,
 } = {}) {
   const started = clock();
   try { sweep({ env, now: started }); } catch {}
@@ -604,19 +623,24 @@ export async function handleRequest(command, {
     return { exit: EXIT.refused, stdout: '', stderr: `REFUSED by the PC shell gate: ${pre.refused}. Nothing was run.\n` };
   }
   if (!pre.card) {
-    // A standing approval does not start while a carded approved command is running (one approved command at a time).
-    if (pre.standing && activeRun(env)) {
+    const auto = { id: `auto-${shortHash(`${command}${started}`).slice(0, 8)}` };
+    // A standing approval holds the one-approved-command-at-a-time lock for its whole run, and waits its turn.
+    if (pre.standing && !(await waitClaim(auto, { env, kind: 'standing', waitMs: runWaitMs, pollMs: Math.min(pollMs, 250), clock }))) {
       logLine({ command, hash, cwd, via, outcome: 'refused', reason: 'another approved command is still running' }, { env });
       return { exit: EXIT.refused, stdout: '', stderr: 'REFUSED by the PC shell gate: another approved command is still running. Ask again when it has finished. Nothing was run.\n' };
     }
-    const auto = { id: `auto-${shortHash(`${command}${started}`).slice(0, 8)}` };
-    const res = await run(command, { cwd, env: approvedRunEnv(env, auto) });
+    let res;
+    try {
+      res = await run(command, { cwd, env: approvedRunEnv(env, auto) });
+    } finally {
+      if (pre.standing) releaseRun(auto, { env });
+    }
     const out = filterOutput(res.output);
     logLine({ id: auto.id, command, hash, cwd, via, outcome: pre.standing ? 'standing' : 'low-risk', reason: res.timedOut ? 'stopped at the 10-minute limit' : null, exit: res.code, ms: res.ms }, { env });
     return { exit: res.code, stdout: out.text, stderr: res.timedOut ? 'Stopped at the 10-minute limit.\n' : '' };
   }
   const busy = activeRun(env);
-  if (busy) {
+  if (busy && busy.kind !== 'standing') {
     logLine({ command, hash, cwd, via, outcome: 'refused', reason: 'another approved command is still running' }, { env });
     return { exit: EXIT.refused, stdout: '', stderr: 'REFUSED by the PC shell gate: another approved command is still running. Ask again when it has finished. Nothing was run.\n' };
   }
@@ -637,7 +661,7 @@ export async function handleRequest(command, {
   }
   // Everything the approved command starts is marked as Hermes Cloud's work, so nothing inside it can pass on an
   // answer, switch the shell back on or touch the gate (cloud-intake.mjs, cloud-origin-shell-guard.mjs).
-  if (!claimRun(request, { env })) {
+  if (!(await waitClaim(request, { env, kind: 'approved', waitMs: runWaitMs, pollMs: Math.min(pollMs, 250), clock }))) {
     logLine({ id: request.id, command, hash, cwd, via, outcome: 'refused', reason: 'another approved command started first' }, { env });
     return { exit: EXIT.refused, stdout: '', stderr: 'REFUSED by the PC shell gate: another approved command started first. Ask again. Nothing was run.\n' };
   }
