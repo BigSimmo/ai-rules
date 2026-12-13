@@ -151,8 +151,22 @@ function Set-UserRight([string]$Right, [string]$Sid, [switch]$Remove) {
 }
 
 function Invoke-Icacls([string[]]$IcaclsArgs) {
+    $target = $IcaclsArgs[0]
+    if ($target -and -not (Test-Path -LiteralPath $target)) {
+        Say "Skipped $target, because it no longer exists (moved or deleted while setup ran)."
+        return
+    }
     $out = & icacls.exe @IcaclsArgs 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "icacls failed for $($IcaclsArgs[0]): $out" }
+    if ($LASTEXITCODE -ne 0) {
+        # A long recursive run can meet files that are moved or deleted part-way through.
+        # Those are warnings, not failures: a file that is gone needs no permission.
+        $bad = @($out | Where-Object { $_ -match ':\s' -and $_ -notmatch '(?i)cannot find the (file|path) specified|Successfully processed' })
+        if ($bad.Count -eq 0 -and ($out -join ' ') -match '(?i)cannot find the (file|path) specified') {
+            Say "Some files under $target were moved or deleted while setup ran; they were skipped."
+            return
+        }
+        throw "icacls failed for ${target}: $out"
+    }
 }
 
 function Read-Record {
