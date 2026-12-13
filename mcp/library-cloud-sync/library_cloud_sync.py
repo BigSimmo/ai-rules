@@ -260,6 +260,8 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report):
                     return False
             return True
 
+        # Decide every document first, so a refused one is recorded even if it has no sections left.
+        ok_ids = {did for did in sorted(meta) if allowed_doc(did)}
         # Stream one document at a time (the catalogue holds ~250M characters).
         order = f"{p_doc}, {p_order}" if p_order else f"{p_doc}, rowid"
         cur_id: str | None = None
@@ -271,12 +273,12 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report):
             if did != cur_id:
                 if cur_id is not None and cur_id in meta:
                     done.add(cur_id)
-                    if allowed_doc(cur_id):
+                    if cur_id in ok_ids:
                         yield cur_id, meta[cur_id][0], "\n\n".join(parts)
                 cur_id, parts = did, []
             if did is not None:
                 parts.append(str(text or ""))
-        for did in sorted(set(meta) - done):
+        for did in sorted(ok_ids - done):
             report.skip("catalogue_no_text", Path(did))
     finally:
         con.close()
