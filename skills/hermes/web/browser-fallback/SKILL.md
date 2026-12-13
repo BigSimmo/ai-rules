@@ -55,7 +55,7 @@ Use the first rung that can finish the task. Step down only when the rung above 
 
 ## Sign-ins: local agent browser or Browser Use Cloud
 - Username-and-password sign-ins from a non-`Personal` vault may use Browser Use Cloud (rung 5) on the shared `josh-shared` profile: on V4 runs bind only the item needed with per-item `secretBindings` (`bu-session v4-run --item`); whole-vault `opVaultId` fails for Agent Browser Logins (over 20 fields, HTTP 422) and is never used for Agent API Keys or Personal. On a raw browser use Hermes `browser_vault` or hand over to Josh (`BROWSER-USE-CLOUD.md`, Sign-in order).
-- Agents never fill from `Personal` (Josh, 13 Dec 2026). If the sign-in needs a passkey, one-time/2FA code, SSO, consent grant, payment, a sensitive-site login, a login that exists only in `Personal`, or no vault login exists, use the handoff above (rung 3 or 4). Put it on Josh's list if takeover is unavailable. Never ask for or accept a password in chat.
+- Agents never fill from `Personal` (Josh, 13 Dec 2026). If the sign-in needs a passkey, one-time/2FA code, SSO, consent grant, payment, a sensitive-site login, or no vault login exists, use the handoff above (rung 3 or 4). A login that exists only in `Personal` goes to Josh through rung 4 only (or ask him to copy it into `Agent Browser Logins`). Put it on Josh's list if takeover is unavailable. Never ask for or accept a password in chat.
 
 ## Report
 State the rung used, why you stepped down from the rung above (if applicable), and any cap or guard stop plainly without printing URLs/tokens/secrets.
