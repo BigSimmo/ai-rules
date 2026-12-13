@@ -123,8 +123,8 @@ refused while doing Hermes Cloud's work, as `/shellon` is for the shell gate.
 | Agent | Route | Tools |
 |---|---|---|
 | Claude Code, Codex (via its hub at :8746), Antigravity, Gemini CLI, Grok CLI, Hermes Local, Copilot CLI | local MCP; installed and configured on the PC on 13 Dec (estate ledger EE-20261213-12 and -14) | all |
-| Hermes Cloud, OpenClaw (cloud) | planned: the existing Cloudflare MCP gateway, per-agent expiring service token, allow-list of these tools only (rollout step 3) | all (closing still waits for Josh's answer on a card) |
-| Dot | planned: same gateway | readings and open only, until its guarded PC door (L7.0) is live |
+| Hermes Cloud, OpenClaw (cloud) | the existing Cloudflare MCP gateway, per-agent expiring service token, allow-list of these tools only; deployed 13 Dec (estate ledger EE-20261213-18 and -19), live readings wait on a cloudflared tunnel restart on the PC | all (closing still waits for Josh's answer on a card) |
+| Dot | same gateway (deployed 13 Dec; a close from Dot is refused, checked live) | readings and open only, until its guarded PC door (L7.0) is live |
 
 No new tunnel or port is opened to the internet. Adding the gateway route is a deploy of the gateway
 worker, which needs Josh's yes at that step.
