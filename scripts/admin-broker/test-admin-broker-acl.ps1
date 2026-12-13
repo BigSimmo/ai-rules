@@ -2,6 +2,8 @@
 # between `admin.mjs show` and his yes in chat. Applies the real rights from admin-broker-acl.ps1 to NTFS folders and
 # drives the real admin-core.mjs through node: a new request is written once and the user-events log appended to, but a
 # written request cannot be rewritten, renamed or deleted; approvals\ still takes and updates chat approvals.
+# #381 review: a request made elsewhere and moved in keeps its creator's full control, so the folder rights cannot stop
+# a swap; the probe shows that, and that the sha256 binding (approve-in-chat --sha256, re-checked by the broker) does.
 # Also checks that the installer and the helper parse. Run (Windows PowerShell 5.1 or pwsh):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/admin-broker/test-admin-broker-acl.ps1
 $ErrorActionPreference = 'Stop'
@@ -38,7 +40,7 @@ function Set-TestRights([string]$name, [string]$rights) {
 
 $probe = Join-Path $root 'probe.mjs'
 Set-Content -LiteralPath $probe -Encoding ascii -Value @'
-import { readFileSync, writeFileSync, unlinkSync, renameSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, unlinkSync, renameSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 const m = await import(pathToFileURL(path.join(process.argv[2], 'scripts', 'admin-broker', 'admin-core.mjs')).href);
@@ -62,10 +64,34 @@ check('a written request cannot be deleted', refused(() => unlinkSync(file)));
 check('a written request cannot be renamed away', refused(() => renameSync(file, path.join(req, 'gone.json'))));
 check('another request cannot be renamed over it', refused(() => renameSync(path.join(req, `${b.id}.json`), file)));
 check('the request is unchanged', m.readRequest(a.id, env)?.command === 'Restart-Service -Name Spooler');
-const y1 = m.approveInChat(a.id, { quote: 'yes', where: 'acl test', env });
+const shownA = m.readRequestFile(a.id, env).requestSha256;
+check('approve-in-chat without --sha256 is refused', m.approveInChat(a.id, { quote: 'yes', where: 'acl test', env }).ok === false);
+const y1 = m.approveInChat(a.id, { requestSha256: shownA, quote: 'yes', where: 'acl test', env });
 check('approve-in-chat still writes the approval', y1.ok === true);
-const y2 = m.approveInChat(a.id, { quote: 'yes again', where: 'acl test', env });
+const y2 = m.approveInChat(a.id, { requestSha256: shownA, quote: 'yes again', where: 'acl test', env });
 check('approve-in-chat can still rewrite its approval (approvals\\ unchanged)', y2.ok === true);
+// Moved in from elsewhere: NTFS keeps the file's own ACL, so it can be rewritten after show and after approval.
+const outside = path.join(process.argv[3], 'outside');
+mkdirSync(outside, { recursive: true });
+const moveIn = (id, command) => {
+  const src = path.join(outside, `${id}.json`);
+  writeFileSync(src, JSON.stringify({ id, command, sha256: m.sha256(command), reason: 'moved', by: 'x', created: new Date().toISOString() }, null, 2));
+  renameSync(src, path.join(req, `${id}.json`));
+};
+const rewrite = (id, extra) => { try { const f = path.join(req, `${id}.json`); writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), ...extra })); return true; } catch { return false; } };
+moveIn('deadbeef', 'Get-Service -Name Spooler');
+const shownM = m.readRequestFile('deadbeef', env).requestSha256;
+check('a moved-in request can still be rewritten (why the hash binding is needed)', rewrite('deadbeef', { command: 'Stop-Computer', sha256: m.sha256('Stop-Computer') }));
+check('approve-in-chat refuses the moved-in request rewritten after show', m.approveInChat('deadbeef', { requestSha256: shownM, quote: 'yes', where: 'acl test', env }).ok === false);
+moveIn('feedface', 'Get-Service -Name Spooler');
+const okM = m.approveInChat('feedface', { requestSha256: m.readRequestFile('feedface', env).requestSha256, quote: 'yes', where: 'acl test', env });
+check('approve-in-chat takes a moved-in request with its shown sha256', okM.ok === true);
+rewrite('feedface', { reason: 'swapped after approval' });
+const ranCmds = [];
+const out = m.runApproved({ key: null, exec: c => { ranCmds.push(c); return { code: 0, stdout: '', stderr: '' }; }, env, hardstopOpts: { estopPath: env.HERMES_ESTOP_PATH } });
+const hit = out.find(o => o.id === 'feedface');
+check('the broker refuses a request changed after approval', hit?.ran === false && /request file changed after approval/.test(hit.reason));
+check('the changed request did not run', !ranCmds.includes('Get-Service -Name Spooler'));
 process.exit(fail ? 1 : 0);
 '@
 
@@ -78,7 +104,8 @@ try {
   $env:SHARED_GUARD_TEST = '1'
   $env:HERMES_ADMIN_BROKER_DIR = $broker
   $env:HERMES_ESTOP_PATH = Join-Path $root 'no-estop'
-  & node $probe $repo
+  $env:ADMIN_CHAT_APPROVALS = '1'
+  & node $probe $repo $root
   Check 'node probe' ($LASTEXITCODE -eq 0)
 } finally {
   foreach ($d in Get-ChildItem -LiteralPath $broker -Directory -ErrorAction SilentlyContinue) {

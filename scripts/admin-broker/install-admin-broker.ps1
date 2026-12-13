@@ -18,10 +18,12 @@
 #     runs as Josh's account, and a script that builds the name some other way (node -e, python -c) gets past a
 #     command-line pattern (#313 post-merge review, Josh 14 Dec 2026).
 #  3. Creates the state folders under C:\ProgramData\AgentAdminBroker\state, owned by Administrators. Josh's account may
-#     only add files to requests\ (never rewrite or delete one, so a request cannot be swapped after Josh has seen it),
-#     add and update files in approvals\, and add, never delete, files in denials\; used\ and results\ are admin-only,
-#     so an agent cannot reset the single-use markers, undo a refusal or fake a result. The rights are in
-#     admin-broker-acl.ps1 (tested by test-admin-broker-acl.ps1).
+#     only add files to requests\ (a request filed in place cannot be rewritten, renamed or deleted), add and update
+#     files in approvals\, and add, never delete, files in denials\; used\ and results\ are admin-only, so an agent
+#     cannot reset the single-use markers, undo a refusal or fake a result. The rights are in admin-broker-acl.ps1
+#     (tested by test-admin-broker-acl.ps1). The requests\ rights only raise the bar: a file moved or hard-linked in
+#     keeps Josh's full control (#381 review). What makes the approved request the one that runs is the hash binding:
+#     every approval records the request file's sha256 as shown and the broker refuses if the file no longer matches.
 #  4. Registers the scheduled task "AgentAdminBroker" (highest privileges, runs only while Josh is logged on, every
 #     minute) that runs `cmd.exe /d /c run-broker.cmd`. That wrapper clears NODE_OPTIONS and the other node/OpenSSL
 #     loader variables an agent could set in Josh's user environment, then starts the copied node.exe by absolute path
@@ -148,4 +150,4 @@ $taskPrincipal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -StartWhenAvailable -Hidden -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $taskPrincipal -Settings $settings -Force | Out-Null
 Write-Host "Installed $taskName (runs approved admin requests every minute while you are logged on)."
-Write-Host 'Agents now ask you in your Claude chat and record your yes (admin.mjs approve-in-chat).'
+Write-Host 'Agents now ask you in your Claude chat and record your yes (admin.mjs approve-in-chat <id> --sha256 <hash>).'
