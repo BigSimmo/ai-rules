@@ -27,12 +27,14 @@ export const DEFAULTS = Object.freeze({
 });
 
 export const VITAL_COMMANDS = Object.freeze([
-  ['delete', /\b(?:delet(?:e|es|ed|ing)|destroy|wipe|purge|erase|shred|rmdir|rd|del|rm|ri|remove-item|remove-itemproperty|clear-content|clear-recyclebin|format(?:-volume)?|diskpart|unlink|truncate|drop\s+(?:table|database|schema)|reg\s+delete|uninstall(?:-\w+)?)\b|\bgit\s+(?:clean|reset\s+--hard|branch\s+-D|push\b[^;&|\n]*(?:--force|\s-f\b|\s\+))|\bcipher\s+\/w|\bempty\s+(?:the\s+)?(?:trash|bin|recycle)/i],
+  ['delete', /\b(?:delet(?:e|es|ed|ing)|destroy|wipe|purge|erase|shred|rmdir|rd|del|rm|ri|remove-item|remove-itemproperty|clear-content|clear-recyclebin|format(?:-volume)?|diskpart|unlink|truncate|drop\s+(?:table|database|schema)|reg\s+delete|uninstall(?:-\w+)?)\b|\bgit\s+(?:clean|reset\s+--hard|branch\s+-D|push\b[^;&|\n]*(?:--force|\s-f\b|\s\+))|\bcipher\s+\/w|\bempty\s+(?:the\s+)?(?:trash|bin|recycle)|\b(?:os\.(?:remove|unlink|rmdir|removedirs)|shutil\.(?:rmtree|move)|(?:unlink|rm|rmdir)Sync|fs\.(?:promises\.)?(?:rm|unlink|rmdir)|send2trash)\b|\.(?:unlink|rmdir|rmtree)\s*\(|\[(?:System\.)?IO\.(?:File|Directory)\]::Delete/i],
   ['secrets', /\b(?:secrets?|credentials?|passwords?|passphrase|api[\s_-]?keys?|access[\s_-]?tokens?|bearer|auth[\s_-]?tokens?|private[\s_-]?keys?|ssh[\s_-]?keys?|1password|op\s+(?:read|item|inject|run)|dpapi|auth-profiles?|keychain|vault|cmdkey|get-credential|convertfrom-securestring|securestring|id_rsa|id_ed25519)\b|(?:^|[^\w.])\.env\b|\bD:[\\/]secrets\b/i],
   ['mail', /\b(?:send-mailmessage|smtplib|smtpclient|sendmail|outlook\.application)\b|\.send\s*\(|\b(?:send|reply|forward)\b[\s\S]{0,120}\b(?:wa\s*health|health\.wa\.gov\.au|nmhs|smhs|emhs|cahs|wacha)\b/i],
   ['money', /\b(?:pay(?:ment|ments|ing)?|purchase|buy|refund|invoice|transfer\s+(?:money|funds|\$)|bank(?:ing)?|credit\s+card|top[\s-]?up|subscribe|billing|checkout|crypto|stripe)\b/i],
   ['estop', /\bestop\b|stop-all-agents|timed_resume|kill-?switch|release-hold|\/api\/estop/i],
-  ['unreadable', /--command-b64\b|(?:^|\s)-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc\w*)\s+\S|\b(?:iex|invoke-expression|frombase64string|certutil\s+-decode|base64\s+(?:-d|--decode))\b|\b(?:powershell|pwsh|cmd|bash|sh|python|py|node)(?:\.exe)?\s+[^;&|\n]*(?:-c|\/c|-command|-e(?:val)?)\s+["'][^"']*\$\(/i],
+  // Inline interpreter code (python -c, node -e/-p/--eval, perl/ruby -e) and encoded or evaluated commands are not
+  // read as shell text, so they count as vital (fail closed; cubic review, PR 366).
+  ['unreadable', /--command-b64\b|\b(?:python[23]?|py|perl|ruby|php)(?:\.exe)?\b[^;&|\n]*\s-[a-zA-Z]*[ce]\b|\b(?:node|deno|bun)(?:\.exe)?\s+(?:-[a-zA-Z-]+\s+)*(?:-e|-p|--eval|--print)\b|(?:^|\s)-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc\w*)\s+\S|\b(?:iex|invoke-expression|frombase64string|certutil\s+-decode|base64\s+(?:-d|--decode))\b|\b(?:powershell|pwsh|cmd|bash|sh|python|py|node)(?:\.exe)?\s+[^;&|\n]*(?:-c|\/c|-command|-e(?:val)?)\s+["'][^"']*\$\(/i],
 ]);
 
 const EXEC_TOOLS = new Set(['exec', 'bash', 'shell', 'system.run']);

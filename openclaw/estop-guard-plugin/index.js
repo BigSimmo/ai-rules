@@ -38,8 +38,9 @@ export default definePluginEntry({
       { priority: 1000 },
     );
 
-    // Cloud-origin node exec (route openclaw-node): a run not proven to be Josh's may only run plain reads on the PC,
-    // or the pc-shell-gate submit line that puts a command on his approval card. See cloud-origin-core.mjs.
+    // Cloud-origin node exec (route openclaw-node): in a run not proven to be Josh's, exec on the PC node is refused when
+    // it asks for a vital-set action or cannot be read; every other command runs, writes and installs included (Josh's
+    // 13 Dec 2026 "Yes, all four"). The refusal names the pc-shell-gate submit line. See cloud-origin-core.mjs.
     const cloud = cloudSettings(cfg);
     log(`[josh-estop-guard] Cloud-origin node exec check ${cloud.enabled ? 'active' : 'OFF'} (default exec host ${cloud.defaultExecHost}; submit line ${cloud.pcNode && cloud.pcGate ? 'configured' : 'not configured'}).`);
     api.on(

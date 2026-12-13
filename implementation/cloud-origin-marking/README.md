@@ -14,6 +14,6 @@ originals are on the PC under `Backups\claude-work\cloud-origin-marking\20261213
 | `hermes-pc-bridge-worker.patch` | `%LOCALAPPDATA%/hermes/pc-bridge/pc_worker.py` | `cloud-handoff-receiver` |
 | `openclaw-task.patch` | `%LOCALAPPDATA%/hermes/bin/openclaw-task.ps1` | `openclaw-node` |
 
-`run-openclaw.patch` records the first, blanket refusal. Since Josh's 13 Dec 2026 decision card (03:49Z, "Yes, all four") the live adapter refuses agent-origin work only when it asks for a vital-set action (`agentOriginRefusal`); `test-cloud-origin-routes.mjs` checks that version.
+`run-openclaw.patch` records the first, blanket refusal. Since Josh's 13 Dec 2026 decision card (03:49Z, "Yes, all four") the live adapter refuses agent-origin work only when it asks for a vital-set action (`agentOriginRefusal`); `run-openclaw-vital.patch` records that version against the original, and `test-cloud-origin-routes.mjs` checks it.
 
 Undo: copy the backup back over the file. The PC worker and the Hermes bridge pick up changes when they next start.
