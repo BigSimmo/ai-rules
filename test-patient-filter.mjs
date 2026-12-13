@@ -270,7 +270,7 @@ check('paperclip_write tier: shared cases agree with expectations and with the P
 });
 
 check('read tier masks an unlabelled name next to a UMRN (owner rule 10 Dec 2026), bare UMRNs still show', () => {
-  for (const t of ['UMRN 1234567 Jane Citizen', 'Jane Citizen A1234567 referral for involuntary bed.', 'Voluntary referral Jane Citizen-Smith E1234567', 'Re: jane citizen A1234567']) {
+  for (const t of ['UMRN 1234567 Jane Citizen', 'Jane Citizen A1234567 referral for involuntary bed.', 'Voluntary referral Jane Citizen-Smith E1234567', 'Re: jane citizen A1234567', 'Jane Citizen mrn 1234567', 'Jane Citizen umrn: 1234567']) {
     assert.equal(checkPatientData(t, { tier: 'read' }).blocked, true, t);
   }
   for (const t of ['Voluntary Referral - C1234567', 'RE: Voluntary referral, UMRN E1234567', 'Weekend Shift A1234567', 'UMRN 1234567', 'Claude Code pushed e1234567 to main']) {

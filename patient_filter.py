@@ -626,7 +626,7 @@ def _evaluate_text(text: str, tier: str, spec: dict[str, Any] | None) -> dict[st
                 # Upper-case start only: real UMRNs and labels are in capitals; lower-case hex such as a short git
                 # commit id ("e1234567") is not a UMRN and must not meet the broad name patterns.
                 prox += _find_proximity_spans(
-                    [sp for sp in umrn_spans if text[sp[0]].isupper()],
+                    [sp for sp in _find_spans(c['umrn_re'], text) if text[sp[0]].isupper()] + _find_spans(c['labelled_umrn_re'], text),
                     _read_wide_name_spans(text),
                     _PAPERCLIP_PROXIMITY_CHARS,
                 )

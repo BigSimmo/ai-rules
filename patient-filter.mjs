@@ -530,7 +530,11 @@ function evaluateText(text, tier, spec) {
           ...findProximitySpans(umrnSpans, nameSpans, c.proximityChars),
           // Upper-case start only: real UMRNs and labels are in capitals; lower-case hex such as a short git commit id
           // ("e1234567") is not a UMRN and must not meet the broad name patterns.
-          ...findProximitySpans(umrnSpans.filter(([st]) => /[A-Z]/.test(text[st])), readWideNameSpans(text), PAPERCLIP_PROXIMITY_CHARS),
+          ...findProximitySpans(
+            [...findSpans(c.umrnRe, text).filter(([st]) => /[A-Z]/.test(text[st])), ...(c.labelledUmrnRe ? findSpans(c.labelledUmrnRe, text) : [])],
+            readWideNameSpans(text),
+            PAPERCLIP_PROXIMITY_CHARS,
+          ),
         ];
         if (prox.length) {
           reasons.push('read_umrn_and_name');
