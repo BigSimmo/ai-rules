@@ -60,6 +60,11 @@ function Set-AdminOnlyWrite([string]$path, [bool]$userRead) {
   Set-Acl -LiteralPath $path -AclObject $acl
 }
 
+# Auto mode marker: admin-only, so an agent cannot switch it on; ESTOP or a re-run without -AutoApprove switches it off.
+# Removed before anything else, so a re-run without -AutoApprove switches it off even if a later step fails.
+$autoMarker = Join-Path $install 'auto-approve.on'
+if (Test-Path -LiteralPath $autoMarker) { Remove-Item -LiteralPath $autoMarker -Force }
+
 # 1. Code copy (and node.exe, so a user-writable node install or a DLL planted beside it never runs elevated), admin-only write.
 $nodeSrc = (Get-Command node -CommandType Application -ErrorAction Stop | Where-Object { $_.Source -like '*.exe' } | Select-Object -First 1).Source
 if (-not $nodeSrc) { throw 'node.exe was not found on PATH.' }
@@ -78,9 +83,8 @@ if ($NoChatApprovals) { Remove-Item -LiteralPath $chatMarker -Force -ErrorAction
 else { Set-Content -LiteralPath $chatMarker -Value 'Josh, 12 Dec 2026: approvals from the chat Josh is using' -Encoding ascii; Write-Host 'Chat approvals ON: Josh approves in his Claude chat.' }
 
 # Auto mode marker: admin-only, so an agent cannot switch it on; ESTOP or a re-run without -AutoApprove switches it off.
-$autoMarker = Join-Path $install 'auto-approve.on'
 if ($AutoApprove) { Set-Content -LiteralPath $autoMarker -Value 'Josh, 13 Dec 2026: maximal and full control; vital set and hold list still apply' -Encoding ascii; Write-Host 'Auto mode ON: checked admin requests run without a chat yes; held ones (security off, accounts, disks, remote access, restart) still ask you.' }
-else { Remove-Item -LiteralPath $autoMarker -Force -ErrorAction SilentlyContinue; Write-Host 'Auto mode OFF: every admin request waits for your yes.' }
+else { Write-Host 'Auto mode OFF: every admin request waits for your yes.' }
 
 # 2. Key files (never printed).
 New-Item -ItemType Directory -Force -Path (Split-Path $keyFile) | Out-Null

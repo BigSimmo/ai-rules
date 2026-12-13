@@ -58,10 +58,14 @@ unchanged.
    with `install-admin-broker.ps1 -AutoApprove`, the elevated task approves a filed request by itself (no chat yes)
    when it passes every check above, is under an hour old, and is not on the hold list. The hold list still needs
    Josh's yes in chat: switching off Defender, the firewall or UAC, opening an inbound port or remote access
-   (PSRemoting, RDP, sshd), creating or changing Windows accounts or groups, disks, boot settings, BitLocker or shadow
-   copies, and restarting or shutting down the PC. Every auto approval is logged (`approve_auto`). Off switches: an
+   (PSRemoting, WinRM, RDP, sshd), creating or changing Windows accounts or groups, disks and partitions, boot and
+   recovery settings, BitLocker, restore points or shadow copies, and restarting, shutting down or logging off. Every auto approval is logged (`approve_auto`). Off switches: an
    ESTOP refuses every request; re-running the installer without `-AutoApprove` removes the admin-only marker
    `auto-approve.on`. Guard, hook, tripwire, ACL and scheduled-task commands stay refused here as before.
+   Limitation (accepted by Josh for maximal autonomy): for every command outside the hold list, auto mode removes
+   Josh's review of the exact command, which was the main safeguard above. The filter and the hold list are
+   cooperative pattern matches, not a full parser, so a command written to dodge them (variables, aliases, a script
+   file) would run unreviewed. Review afterwards with `admin.mjs status <id>` and the `approve_auto` log entries.
 
 5. **Production on, from any agent (13 Dec 2026, Josh: "Yes, chat approval opens it").** The agent asks Josh in the
    chat he is using; on his yes it runs `node scripts/prod.mjs approve-in-chat --quote "<his words>" --where "<chat, time>"`

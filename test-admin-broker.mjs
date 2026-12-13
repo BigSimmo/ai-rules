@@ -274,6 +274,7 @@ t('auto mode: a checked request runs with no chat yes, once', () => {
   const out = m.runApproved({ key: null, exec, env: ea, hardstopOpts: hs }).find(o => o.id === r.id);
   assert.equal(out?.ran, true);
   assert.equal(ran.length, before + 1);
+  assert.match(readFileSync(path.join(ea.HERMES_ADMIN_BROKER_DIR, 'results', 'admin-broker.log.jsonl'), 'utf8'), /"event":"approve_auto"/);
   assert.equal(m.runApproved({ key: null, exec, env: ea, hardstopOpts: hs }).find(o => o.id === r.id), undefined);
 });
 t('auto mode: a queue of requests all run, one per broker run, none stranded', () => {
@@ -294,7 +295,11 @@ t('auto mode holds security-lowering, account, disk, remote-access and restart c
     'netsh advfirewall set allprofiles state off', 'net localgroup administrators dot-agent /add', 'New-LocalUser x',
     'Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System EnableLUA 0',
     'Clear-Disk -Number 1', 'bcdedit /set testsigning on', 'Enable-PSRemoting -Force', 'Restart-Computer -Force',
-    'shutdown /r /t 0']) {
+    'shutdown /r /t 0', 'Stop-Service WinDefend', 'sc.exe config WinDefend start= disabled', 'Set-Service -Name MpsSvc -StartupType Disabled',
+    'reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender" /v DisableAntiSpyware /t REG_DWORD /d 1',
+    'netsh firewall set opmode disable', 'Disable-NetFirewallRule -All', 'New-LocalGroup x', 'Disable-LocalUser joshs', 'Rename-LocalUser a b',
+    'net.exe user x /add', 'New-Partition -DiskNumber 1 -UseMaximumSize', 'Resize-Partition -DriveLetter C -Size 10GB',
+    'Set-Service TermService -StartupType Automatic', 'shutdown.exe -r -t 0']) {
     assert.ok(m.autoHoldReason(c), c);
     const r = m.createRequest(c, { env: ea });
     if (!r.ok) continue; // refused outright by the vital hardstops is fine too

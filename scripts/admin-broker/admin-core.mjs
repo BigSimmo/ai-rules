@@ -205,13 +205,13 @@ export function autoApproveEnabled(env = process.env) {
   return existsSync(path.join(env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData', 'AgentAdminBroker', AUTO_MARKER));
 }
 const AUTO_HOLD = [
-  [/Set-MpPreference[\s\S]*-Disable|Add-MpPreference[\s\S]*-Exclusion|DisableAntiSpyware|DisableRealtimeMonitoring|Uninstall-WindowsFeature[\s\S]*Defender/i, 'switches off or carves out Microsoft Defender'],
-  [/Set-NetFirewallProfile[\s\S]*-Enabled\s*:?\s*(?:\$?false|0)|advfirewall\s+set\s+\S+\s+state\s+off|New-NetFirewallRule[\s\S]*-Direction\s+Inbound/i, 'turns off the firewall or opens an inbound port'],
-  [/EnableLUA|ConsentPromptBehavior|PromptOnSecureDesktop|FilterAdministratorToken/i, 'changes UAC'],
-  [/\bnet\s+(?:user|localgroup)\b|(?:Add|Remove)-LocalGroupMember|New-LocalUser|Set-LocalUser|Enable-LocalUser|Remove-LocalUser/i, 'creates or changes a Windows account or group'],
-  [/\b(?:Format-Volume|Clear-Disk|Initialize-Disk|Remove-Partition|diskpart|bcdedit|manage-bde|Disable-BitLocker|Suspend-BitLocker|cipher\s+\/w|vssadmin|wbadmin)\b/i, 'touches disks, boot settings, BitLocker or shadow copies'],
-  [/Set-ExecutionPolicy[\s\S]*-Scope\s+LocalMachine|Enable-PSRemoting|winrm\s|Set-Item\s+WSMan:|sshd_config|Add-WindowsCapability[\s\S]*OpenSSH\.Server|RDP-Tcp|fDenyTSConnections/i, 'opens remote access to the PC'],
-  [/Restart-Computer|Stop-Computer|shutdown(?:\.exe)?\s+\/[rsfp]/i, 'restarts or shuts down the PC'],
+  [/Set-MpPreference[\s\S]*-Disable|Add-MpPreference[\s\S]*-Exclusion|DisableAntiSpyware|DisableRealtimeMonitoring|Uninstall-WindowsFeature[\s\S]*Defender|MpCmdRun[\s\S]*-(?:RemoveDefinitions|DisableService)|\bWinDefend\b|\bSense\b|\bWdNisSvc\b|\bWdFilter\b|Windows Defender|Microsoft\\Windows Defender|Tamper\s*Protection/i, 'switches off, reconfigures or carves out Microsoft Defender'],
+  [/Set-NetFirewallProfile|Disable-NetFirewallRule|Remove-NetFirewallRule|New-NetFirewallRule[\s\S]*-Direction\s+Inbound|Set-NetFirewallRule[\s\S]*-(?:Action\s+Allow|Enabled|Direction)|netsh(?:\.exe)?\s+(?:advfirewall|firewall)|\bMpsSvc\b|\bBFE\b|FirewallPolicy|EnableFirewall/i, 'changes the firewall or opens an inbound port'],
+  [/EnableLUA|ConsentPromptBehavior|PromptOnSecureDesktop|FilterAdministratorToken|LocalAccountTokenFilterPolicy/i, 'changes UAC'],
+  [/\bnet(?:\.exe)?\s+(?:user|localgroup|accounts)\b|-LocalGroup(?:Member)?\b|-LocalUser\b|\bwmic\b[\s\S]*useraccount|lusrmgr|DirectoryServices\.AccountManagement|\[ADSI\]|WinNT:\/\//i, 'creates or changes a Windows account or group'],
+  [/\b(?:Format-Volume|Clear-Disk|Initialize-Disk|(?:New|Set|Resize|Remove)-Partition|Set-Disk|diskpart|format(?:\.com)?\s+[a-z]:|bcdedit|bcdboot|reagentc|manage-bde|(?:Disable|Suspend)-BitLocker|cipher(?:\.exe)?\s+\/w|vssadmin|wbadmin|Remove-ComputerRestorePoint|Disable-ComputerRestore)\b/i, 'touches disks, partitions, boot or recovery settings, BitLocker, restore points or shadow copies'],
+  [/Set-ExecutionPolicy[\s\S]*-Scope\s+LocalMachine|Enable-PSRemoting|\bwinrm\b|WSMan:|sshd_config|\bsshd\b|OpenSSH\.Server|RDP-Tcp|fDenyTSConnections|TermService|Terminal Server/i, 'opens remote access to the PC'],
+  [/Restart-Computer|Stop-Computer|\bshutdown(?:\.exe)?\b|\blogoff\b|Win32_OperatingSystem[\s\S]*(?:Win32Shutdown|Reboot)/i, 'restarts, shuts down or logs off the PC'],
 ];
 export function autoHoldReason(command) {
   const hit = AUTO_HOLD.find(([re]) => re.test(String(command ?? '')));
