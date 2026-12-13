@@ -215,7 +215,7 @@ def build_map(include_tasks=True):
         "- Sentry summary: `powershell -NoProfile -File %LOCALAPPDATA%\\hermes\\pc-control\\sentry-summary.ps1`",
         "- Rules in step with the master: `python check-rules-freshness.py`",
         "- Boundaries (WA Health, deletion, project separation): `node check-boundaries-offline.mjs`",
-        "- Git/files are the truth for code, Notion for task status, memory for continuity only.",
+        "- Git/files are the truth for code, Paperclip for task status and agent coordination, memory for continuity only.",
     ]
     return "\n".join(lines) + "\n"
 

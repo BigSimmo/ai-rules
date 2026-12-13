@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-09",
-  "manifest_sha256": "e4af9d63614392a1ae42527bc03e2c69613cf2449e3b37a2de86414716423adb",
+  "manifest_sha256": "6a750b63a4d114746ac8ffa6d280de240e79c8d98e7ecb25bdf2240029d2e599",
   "publish_targets": [
     "crosswalk",
     "edge-hub"
@@ -65,7 +65,7 @@
       "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
         "clinical-rag": "present-enabled (local :8748 shim)",
-        "outlook-local": "present-enabled (local :8742)",
+        "outlook-local": "present-enabled (local :8742 bridge; config checked 13 Dec 2026 by Claude Code on the PC; same bridge as Claude Code, live OK)",
         "paperclip": "present-enabled",
         "chrome-devtools-mcp": "present-disabled (on demand; Q258 preserved)",
         "colab-mcp": "present-disabled (on demand; Q258 preserved)"
@@ -120,7 +120,7 @@
       "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
         "clinical-rag": "present-enabled",
-        "outlook-local": "present-enabled",
+        "outlook-local": "present-enabled (bridge :8742; outlook_stores live OK, checked 13 Dec 2026 by Claude Code on the PC)",
         "paperclip": "present-enabled",
         "chrome-devtools-mcp": "external (account/plugin-provided; not in local mcpServers)",
         "colab-mcp": "external (account/plugin-provided; not in local mcpServers)"
@@ -176,7 +176,7 @@
       "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
         "clinical-rag": "present-enabled (hub :8746)",
-        "outlook-local": "present-enabled (hub :8746)",
+        "outlook-local": "present-enabled (hub :8746; outlook_stores live OK, checked 13 Dec 2026 by Claude Code on the PC)",
         "paperclip": "present-enabled (hub :8746)",
         "chrome-devtools-mcp": "absent from config.toml at 2026-12-11 audit (previously on-demand; Q258 preserved by re-adding when needed)",
         "colab-mcp": "absent from config.toml at 2026-12-11 audit (previously on-demand; Q258 preserved by re-adding when needed)"
@@ -254,7 +254,7 @@
       "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
         "clinical-rag": "present-enabled via Josh Personal MCP /mcp (ChatGPT connector, owner OAuth; search verified 2026-12-08, JOSA-246). ChatGPT connectors take OAuth only, so the private agent key is a spare for runtimes outside ChatGPT; S25 Crosswalk fallback kept",
-        "outlook-local": "via gateway mail_* tools (josh-private scope on Dot's owner-OAuth connector; Josh 12 Dec 2026, WA Health draft-only, read-tier patient masking); dot-agent never opens raw Outlook data",
+        "outlook-local": "via gateway mail_* tools (josh-private scope on Dot's owner-OAuth connector; Josh 12 Dec 2026, WA Health draft-only, read-tier patient masking); dot-agent never opens raw Outlook data; gateway stores route answered 13 Dec 2026 (6 stores, owner connector)",
         "paperclip": "openai_dot adapter (L1.11)",
         "chrome-devtools-mcp": "pc-local-only (via dot-pc-door as dot-agent if needed)",
         "colab-mcp": "pc-local-only (N/A on vendor cloud)"
@@ -300,7 +300,7 @@
       "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
         "clinical-rag": "present-enabled (local :8748 shim)",
-        "outlook-local": "present-enabled (local :8742)",
+        "outlook-local": "present-enabled (local :8742 bridge; config checked 13 Dec 2026 by Claude Code on the PC; same bridge as Claude Code, live OK)",
         "paperclip": "present-enabled",
         "chrome-devtools-mcp": "present-enabled",
         "colab-mcp": "present-enabled"
@@ -355,7 +355,7 @@
       "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
         "clinical-rag": "present-enabled (local :8748 shim)",
-        "outlook-local": "present-enabled (switched on 12 Dec 2026 by Claude Code on the PC, backup Backups\\claude-work\\mail-connector-20261212; live call untested because the Grok usage balance is exhausted)",
+        "outlook-local": "present-enabled (switched on 12 Dec 2026 by Claude Code on the PC, backup Backups\\claude-work\\mail-connector-20261212; config re-checked 13 Dec 2026, same :8742 bridge live OK; live Grok call untested because the Grok usage balance is exhausted)",
         "paperclip": "present-enabled",
         "chrome-devtools-mcp": "present-disabled (on demand; Q258 preserved)",
         "colab-mcp": "present-on-demand (disabled until needed; Q258 preserved)"
@@ -411,7 +411,7 @@
       "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
         "clinical-rag": "cloud private route /rag-private/mcp (dedicated key at S2 L1.6)",
-        "outlook-local": "pc-local-only (mediated via PC door / Edge Hub allow-list; never direct)",
+        "outlook-local": "via gateway josh-mail MCP (mail-read key, 16 read+draft tools; send/reply/forward and mail rules blocked at the gateway). 13 Dec 2026, Josh ('Read freely'): /opt/data/config.yaml josh-mail set to trust: full with tools.include pinned to the 16 mail-read tools, so reads run without per-call approval (backup config.yaml.bak-20261213-mailtrust). Takes effect after '/reload mcp' in Hermes Cloud's own chat; live 5-mailbox test pending Josh's direct request to Hermes Cloud (it refuses relayed approval). Calendar, tasks, shifts, categorise/move/flag need a gateway MAIL_READ_TOOLS change + deploy. Never direct to :8742.",
         "paperclip": "present-enabled",
         "chrome-devtools-mcp": "pc-local-only (N/A on cloud host)",
         "colab-mcp": "pc-local-only (N/A on cloud host)"
@@ -467,7 +467,7 @@
       "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
         "clinical-rag": "present-enabled",
-        "outlook-local": "present-enabled (hosts :8742)",
+        "outlook-local": "present-enabled (hosts :8742; `hermes mcp test outlook-local` connected, 50 tools, checked 13 Dec 2026 by Claude Code on the PC)",
         "paperclip": "present-enabled",
         "chrome-devtools-mcp": "present-enabled",
         "colab-mcp": "present-enabled"
@@ -511,7 +511,7 @@
       "supermemory_dual_writer_violation": false,
       "keep_list_q258_coverage": {
         "clinical-rag": "not registered as a live MCP server yet. One-off test 2026-12-04 (JOSA-245, OpenClaw Main) read the public library only; private library not authenticated. Target: cloud private route /rag-private/mcp with its own rag-private-read key (S2 L1.6, post-L2-12)",
-        "outlook-local": "target via PC door / Edge Hub allow-list (L1.7/L1.8, post-L2-12)",
+        "outlook-local": "via gateway josh-mail MCP on hosted OpenClaw (15-tool filter, added 12 Dec 2026, EE-20261212-13); read-only stores call OK 13 Dec 2026 (6 stores) by Claude Code dispatch",
         "paperclip": "target core (post-L2-12)",
         "chrome-devtools-mcp": "pc-local BrowserNode (:8765/:18889)",
         "colab-mcp": "pc-local-only (N/A on OpenClaw)"

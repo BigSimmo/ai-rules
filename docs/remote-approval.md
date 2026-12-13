@@ -16,7 +16,12 @@ unchanged.
    `"inputNeededNotifEnabled": true` in `C:\Users\joshs\.claude\settings.json` he gets a push notification.
    Claude Code's own auto-mode checker is separate: its `autoMode` block (`docs/claude-code-automode.json`)
    lists Josh's own systems so routine admin isn't refused before the hooks see it.
-2. **No Telegram requirement (Josh, 12 Dec 2026).** Approval comes from whatever agent Josh is talking to at the time; Telegram counts only when he is already talking to Hermes there, and is never a separate required step. Hermes's confirm-code route is
+2. **One approval route: Josh's Claude chat (Josh, 13 Dec 2026: "yes to all recommendations", five-day review).**
+   Relayed approvals come only from the Claude chat Josh is using. For Hermes Cloud's own guard and config, that chat
+   posts a `[JOSH-APPROVAL v1]` comment on the Paperclip issue as Josh's user, and Hermes Cloud fetches and checks it
+   itself (`hermes-pc-control/owner_approval.py`, `cloud/PLAN-HERMES-OWNER-RELAY.md`); comments written by agent keys
+   never count. Retired the same day: the Telegram `/prod` and `/admin` Hermes plugins and the bound PC signer (v2).
+   **Earlier (Josh, 12 Dec 2026): no Telegram requirement.** Approval comes from whatever agent Josh is talking to at the time; Telegram counts only when he is already talking to Hermes there, and is never a separate required step. Hermes's confirm-code route is
    retired. Hermes's remote ask still works when Josh is chatting with Hermes in Telegram; when he is talking to
    another agent, that agent asks and relays his exact words with `approve-cloud.ps1` or the cloud inbox. The weekly rules batch takes an answer given to any other agent with
    `rules-batch.py collect --relay`.
@@ -32,10 +37,10 @@ unchanged.
    12 Dec 2026: no Telegram confirmations for any agent). The broker accepts chat approvals while the admin-only
    marker `C:\ProgramData\AgentAdminBroker\chat-approvals.on` exists (the installer writes it; `-NoChatApprovals`
    removes it). A chat approval rests on the agent relaying Josh's yes honestly, like every other chat approval.
-   Optional: `/admin yes <id>` in his Hermes Telegram DM still works; the Hermes `admin-approve` plugin signs that
-   one command with `admin-approval.key` (the hardstops refuse it to agents in any
-   folder, by split name or wildcard, and refuse the Hermes `secrets` folder); the broker checks the signature against
-   its own copy of the key, which only Administrators and SYSTEM can read. The elevated task `AgentAdminBroker` starts
+   The Telegram `/admin yes` plugin was retired on 13 Dec 2026 (Josh: one approval route, his Claude chat). The
+   broker still checks any signed approval against its own copy of `admin-approval.key` (Administrators and SYSTEM
+   only; the hardstops refuse the key to agents in any folder, by split name or wildcard), but nothing ships that
+   makes one. The elevated task `AgentAdminBroker` starts
    through `cmd.exe /d` and `run-broker.cmd`, which clears `NODE_OPTIONS` and the other loader variables an agent could
    set in Josh's user environment, and finds its folders from where it is installed, never from environment
    variables. It runs the command once, one command per minute, **only while Josh is logged on**
@@ -46,11 +51,21 @@ unchanged.
    (those are Lane 2 and need Josh's exact words through the normal route). The real safeguard is that Josh reads
    the exact command before saying yes. Approvals expire after 15 minutes. Code and state live in admin-owned
    `C:\ProgramData\AgentAdminBroker`; agents may add requests, approvals and refusals there, never delete a refusal
-   or a single-use marker. Remaining cooperative limit: the plugin's copy of the key is a file of Josh's account, so
-   an agent that hid a read from the hardstops' patterns could forge an approval; a separate signer account would
-   close that. Install once, elevated: `scripts/admin-broker/install-admin-broker.ps1` (writes a fresh
-   key each run, and writes the chat-approvals marker). The Telegram route is optional: enable the `admin-approve`
-   Hermes plugin and set `JOSH_TELEGRAM_ID` for the gateway.
+   or a single-use marker. Install once, elevated: `scripts/admin-broker/install-admin-broker.ps1` (writes a fresh
+   key each run, and writes the chat-approvals marker).
+
+   **Auto mode (Josh, 13 Dec 2026: "give yourself and all agents access to have maximal and full control").** Installed
+   with `install-admin-broker.ps1 -AutoApprove`, the elevated task approves a filed request by itself (no chat yes)
+   when it passes every check above, is under an hour old, and is not on the hold list. The hold list still needs
+   Josh's yes in chat: switching off Defender, the firewall or UAC, opening an inbound port or remote access
+   (PSRemoting, WinRM, RDP, sshd), creating or changing Windows accounts or groups, disks and partitions, boot and
+   recovery settings, BitLocker, restore points or shadow copies, and restarting, shutting down or logging off. Every auto approval is logged (`approve_auto`). Off switches: an
+   ESTOP refuses every request; re-running the installer without `-AutoApprove` removes the admin-only marker
+   `auto-approve.on`. Guard, hook, tripwire, ACL and scheduled-task commands stay refused here as before.
+   Limitation (accepted by Josh for maximal autonomy): for every command outside the hold list, auto mode removes
+   Josh's review of the exact command, which was the main safeguard above. The filter and the hold list are
+   cooperative pattern matches, not a full parser, so a command written to dodge them (variables, aliases, a script
+   file) would run unreviewed. Review afterwards with `admin.mjs status <id>` and the `approve_auto` log entries.
 
 5. **Production on, from any agent (13 Dec 2026, Josh: "Yes, chat approval opens it").** The agent asks Josh in the
    chat he is using; on his yes it runs `node scripts/prod.mjs approve-in-chat --quote "<his words>" --where "<chat, time>"`

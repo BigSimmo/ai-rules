@@ -23,13 +23,13 @@ Facts below come from `mcp/manifest.json`, the working rules and skills as of 8 
 
 | # | Source | Reached today by | Local door | Cloud door |
 |---|---|---|---|---|
-| 1 | Notion (task ledger, pages) | Notion MCP (`mcp.notion.com`), per-client token | Yes | Yes, filtered |
+| 1 | Notion (pages; the old task ledger is archived) | Notion MCP (`mcp.notion.com`), per-client token | Yes | Yes, filtered |
 | 2 | Google Drive (`josh@stoicable.com`) | `drive-store scan` (PC; Cloud Hermes via Composio), Composio `googledrive`, claude.ai Drive connector | Yes, via `drive-store scan` (already redacts and blocks clinical folders) | Yes, via `drive-store scan` only; `Health WA\Patient documents` and `Clinical-OCR-*` never searched |
 | 3 | OneDrive (personal) | Synced on the PC; Composio `one_drive_*` (read-only recall only) | Yes, read-only, via the Windows Search index of the synced folder | Yes, read-only, filtered, only if the Composio OneDrive link is confirmed to be the personal account |
 | 4 | OneDrive (Department of Health) | Synced on the PC only | Yes, read-only, titles and snippets only | **Never** |
 | 5 | Zotero library | Local MCP `127.0.0.1:8744`; cloud gateway `zotero_search` | Yes | Yes |
 | 6 | Crosswalk notes (Supermemory is row 12) | Crosswalk MCP | Yes | Yes, filtered |
-| 7 | Crosswalk tasks, posts, tables | Crosswalk MCP (`mcp.crosswalk.to`) | Yes | Yes, filtered |
+| 7 | Crosswalk posts, tables (no tasks; tasks are in Paperclip) | Crosswalk MCP (`mcp.crosswalk.to`) | Yes | Yes, filtered |
 | 8 | Paperclip tasks and documents | Cloud Paperclip since 11 Dec (`paperclip-mcp.joshsimpson.me`); Codex hub route | Yes | Yes |
 | 9 | Clinical RAG library (guidelines, SOPs) | Local shim `127.0.0.1:8748`; cloud `mcp.joshsimpson.me/rag-private/mcp` | Yes | Yes |
 | 10 | Personal mailboxes (`personal`, `examined_learning`, `stoicable`, `psychexplained`; Curtin is not in the mail archive index, so it isn't searched) | `outlook-local` `127.0.0.1:8742`; cloud gateway `mail_*` tools | Yes | Yes, snippets only, filtered |

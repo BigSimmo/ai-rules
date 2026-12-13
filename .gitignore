@@ -24,3 +24,7 @@ proposals/*
 
 # Golden-config exports (local only, never commit)
 golden-config/
+
+# PC checklist window: ticks and filed-away copies of built-in checklists stay local
+tools/pc-checklist/**/*.state.json
+tools/pc-checklist/**/done/
