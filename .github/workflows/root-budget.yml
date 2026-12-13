@@ -45,6 +45,10 @@ jobs:
       - name: OpenClaw hosted health projection
         working-directory: openclaw
         run: node --test test_hosted_health.mjs
+      - name: PC checklist window checks (Python and pwsh, 13 Dec 2026)
+        run: |
+          python -B tools/pc-checklist/test_pc_checklist.py
+          pwsh -NoProfile -File tools/pc-checklist/test-pc-checklist.ps1
   native-memory-boundaries:
     runs-on: ubuntu-latest
     timeout-minutes: 4
@@ -105,17 +109,16 @@ jobs:
           node --test test-hardstops.mjs
           node --test test-prod-cli.mjs
           python -B test-hardstops.py
-      - name: Autonomy loosening and Telegram /prod switch (12 Dec 2026)
+      - name: Autonomy loosening and admin broker (12 Dec 2026)
         run: |
           node test-autonomy-loosening.mjs
           python -B test-autonomy-loosening.py
-          python -B test-prod-switch-plugin.py
           node test-mail-guard.mjs
           node test-admin-broker.mjs
-          python -B test-admin-approve-plugin.py
       - name: Supermemory provenance and MCP hook boundaries
         run: |
           python -B test-supermemory-provenance.py
+          python -B hermes-pc-control/test_owner_approval.py
           python -B test-supermemory-hook-mcp.py
           python -B test-estate-ledger.py
           python -B ledger/estate_ledger.py check
@@ -148,7 +151,6 @@ jobs:
           node test-autonomy-loosening.mjs
           python -B test-autonomy-loosening.py
           node test-admin-broker.mjs
-          python -B test-admin-approve-plugin.py
       - name: Spend hold, subagent cap and sibling-module fixtures
         run: node --test test-spend-hold.mjs
       - name: agentvault hook fixtures (Windows paths)
@@ -171,6 +173,13 @@ jobs:
           node --test test-hardstops.mjs
           node --test test-prod-cli.mjs
           python -B test-hardstops.py
+      - name: PC checklist window checks (Windows PowerShell 5.1 and pwsh, 13 Dec 2026)
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools/pc-checklist/test-pc-checklist.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -File tools/pc-checklist/test-pc-checklist.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/pc-checklist/test_pc_checklist.py
       - name: Local host setup quick smoke (when host profile present)
         shell: bash
         run: |

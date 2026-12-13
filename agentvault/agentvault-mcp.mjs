@@ -39,7 +39,7 @@ export const ALLOWED_VAULTS = Object.freeze([
 ]);
 // Vault names that mean the token can see Josh's own data; seeing one is a misconfiguration, so everything stops.
 // 1Password's own default personal vault names. "Shared" is an ordinary shareable vault, so it is not in this list.
-const PERSONAL_VAULT_RE = /^(?:personal|private|employee)$/i;
+const PERSONAL_VAULT_RE = /^(?:personal|private|employee|primary)$/i;
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OP_ID_RE = /^[a-z0-9]{26}$/;

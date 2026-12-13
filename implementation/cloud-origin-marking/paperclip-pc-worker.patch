@@ -1,0 +1,103 @@
+--- a/~/.paperclip/pc-worker/paperclip-pc-worker.mjs
++++ b/~/.paperclip/pc-worker/paperclip-pc-worker.mjs
+@@ -3,7 +3,7 @@
+ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+ import os from "node:os";
+ import path from "node:path";
+-import { fileURLToPath } from "node:url";
++import { fileURLToPath, pathToFileURL } from "node:url";
+ import { checkPaperclipPhiTier, redactForStoreSend } from "./phi-filter.mjs";
+ 
+ // Per-worker key file (written once from the cloud key store; user-only ACL). Never logged.
+@@ -95,6 +95,45 @@
+   return env;
+ }
+ 
++// 13 Dec 2026 (Lane 2, docs/hermes-cloud-pc-shell-approval-spec.md "Other routes in", route paperclip): every task an
++// agent made (Hermes Cloud or any other) starts its PC agent marked PC_TASK_ORIGIN=hermes-cloud, so the agent's
++// cloud-origin shell guard sends risky commands to Josh's approval card. Only an issue Josh made himself
++// (createdByUserId, no createdByAgentId: the board's only user is Josh) runs unmarked. A Crosswalk task bridged into
++// Paperclip carries a "pc-task-origin:" line naming who posted it (crosswalk-to-paperclip.py), which can only add a
++// mark, never clear one. Anything unreadable fails closed. OpenClaw's Windows node cannot show the card, so Cloud work
++// is never started on it. The rules live in ai-rules/cloud-intake.mjs.
++export const ORIGIN_ENV_KEYS = Object.freeze(["PC_TASK_ORIGIN", "PC_TASK_VIA", "PC_TASK_APPROVED_ID", "HERMES_TASK_ORIGIN"]);
++export const DEFAULT_CLOUD_INTAKE = path.join(process.env.AI_RULES_DIR || path.join(os.homedir(), "ai-rules"), "cloud-intake.mjs");
++const FAIL_CLOSED_ORIGIN = Object.freeze({ PC_TASK_ORIGIN: "hermes-cloud", PC_TASK_VIA: "paperclip" });
++
++export function paperclipOriginTask(issue) {
++  if (!issue || typeof issue !== "object") return null;
++  const creators = [];
++  if (issue.createdByAgentId) creators.push(`agent ${issue.createdByAgentId}`);
++  else if (issue.createdByUserId) creators.push("josh");
++  const markers = [...String(issue.description || "").matchAll(/^\s*pc-task-origin:\s*(.+?)\s*$/gim)].map((m) => m[1]);
++  return { createdBy: [...creators, ...markers], crosswalk: markers.length > 0 };
++}
++
++export async function originForLease({ lease, issue, intakePath = DEFAULT_CLOUD_INTAKE, importFn = (u) => import(u) } = {}) {
++  const task = paperclipOriginTask(issue);
++  const via = task?.crosswalk ? "crosswalk" : "paperclip";
++  let env;
++  try {
++    const intake = await importFn(pathToFileURL(intakePath).href);
++    env = intake.originEnv(task ?? undefined, { board: "paperclip", via });
++    if (!env || typeof env !== "object") throw new Error("no answer");
++  } catch {
++    env = { ...FAIL_CLOSED_ORIGIN, PC_TASK_VIA: via };
++  }
++  const cloud = Boolean(env.PC_TASK_ORIGIN);
++  const slug = String(lease?.agentSlug || "").toLowerCase();
++  if (cloud && /^openclaw/.test(slug)) {
++    return { env, cloud, refuse: "This Paperclip task was not made by Josh, and OpenClaw's Windows node cannot show his approval card, so the PC worker will not start it on OpenClaw." };
++  }
++  return { env, cloud, refuse: null };
++}
++
+ export const STRIPPED_ENV_KEYS = [
+   "PAPERCLIP_RUN_ID",
+   "PAPERCLIP_API_KEY",
+@@ -490,6 +529,8 @@
+     this.postExitMs = options.postExitMs ?? DEFAULT_POST_EXIT_MS;
+     this.fetchFn = options.fetchFn || globalThis.fetch;
+     this.spawnFn = options.spawnFn || spawn;
++    this.cloudIntakePath = options.cloudIntakePath || DEFAULT_CLOUD_INTAKE;
++    this.importFn = options.importFn;
+     this.execFileFn = options.execFileFn || execFile;
+     this.execGitFn = options.execGitFn || defaultExecGit;
+     this.queryUserRunner = options.queryUserRunner || defaultQueryUserRunner;
+@@ -621,9 +662,10 @@
+           apiUrl: this.sidecarUrl,
+           companyId: lease.companyId,
+         }),
+-        ...(lease.extraEnv || {}),
++        ...Object.fromEntries(Object.entries(lease.extraEnv || {}).filter(([k]) => !ORIGIN_ENV_KEYS.includes(k))),
+       },
+     });
++    const origin = await originForLease({ lease, issue, intakePath: this.cloudIntakePath, importFn: this.importFn });
+ 
+     // Server-created remote run: hand the adapter that run's own identity (run id + run token) so its
+     // comments/updates are attributed exactly as if Paperclip had spawned it locally. The adapter then
+@@ -640,6 +682,12 @@
+       childEnv.PAPERCLIP_WRAPPER_TIMEOUT_MS = String(Number(lease.timeoutMs) - 60 * 1000);
+     }
+ 
++    // Applied last, so nothing from the lease or the server can clear or replace the mark.
++    if (origin.cloud) {
++      delete childEnv.PC_TASK_APPROVED_ID;
++      Object.assign(childEnv, origin.env);
++    }
++
+     let executable = lease.executable || process.execPath;
+     let args = Array.isArray(lease.args) ? lease.args : [];
+     if (!lease.executable && lease.agentSlug) {
+@@ -667,7 +715,10 @@
+ 
+     let runResult;
+     try {
+-      if (runnerOverride) {
++      if (origin.refuse) {
++        this.logFn(`[pc-worker] Lease ${leaseId}: ${origin.refuse}`);
++        runResult = { exitCode: 1, stdout: origin.refuse, stderr: "", refused: true };
++      } else if (runnerOverride) {
+         runResult = await runnerOverride({
+           lease,
+           issue,

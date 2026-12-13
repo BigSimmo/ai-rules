@@ -33,7 +33,7 @@ function toolName(payload) {
 }
 
 function toolInput(payload) {
-  const i = payload?.tool_input ?? payload?.toolInput ?? payload?.input ?? payload?.arguments ?? {};
+  const i = payload?.tool_input ?? payload?.toolInput ?? payload?.toolArgs ?? payload?.toolCall?.args ?? payload?.input ?? payload?.arguments ?? {};
   if (typeof i === 'string') { try { return JSON.parse(i); } catch { return { command: i }; } }
   return i && typeof i === 'object' ? i : {};
 }

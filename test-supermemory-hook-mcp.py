@@ -81,7 +81,9 @@ def main():
         ("src edge-hub edge_ops_query allow", mcp("edge-hub", "edge_ops_query", {}), "allow"),
         ("src edge-hub edge_workflow_status allow", mcp("edge-hub", "edge_workflow_status", {}), "allow"),
         ("src edge-hub edge_webhook_effect_status allow", mcp("edge-hub", "edge_webhook_effect_status", {}), "allow"),
-        ("src edge-hub write ask", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "non-clinical note"}), "ask"),
+        ("src edge-hub write allow", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "non-clinical note"}), "allow"),
+        ("src edge-hub share link ask", mcp("edge-hub", "edge_share_create", {"path": "x"}), "ask"),
+        ("src edge-hub pc command ask", mcp("edge-hub", "edge_pc_cmd_enqueue", {"command": "Get-Date"}), "ask"),
         ("src edge-hub write PHI deny", mcp("edge-hub", "edge_inbox_enqueue", {"title": "check", "body": "Jane Citizen UMRN: 1234567"}), "deny"),
         ("src cloudflare_cloudflare execute deny (window closed)", mcp("cloudflare_cloudflare", "execute", {"code": "() => 1"}), "deny"),
         # Josh 10 Dec 2026 (option A): memories blocked only for identifier + name together.
@@ -98,7 +100,26 @@ def main():
         ("src github merge_pull_request unverified ask", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 3920}), "ask"),
         ("src github merge_pull_request PHI deny", mcp("github-mcp-server", "merge_pull_request", {"pullNumber": 121, "commit_message": "Patient Jane Citizen UMRN: 1234567"}), "deny"),
         ("src github delete_repository ask", mcp("github-mcp-server", "delete_repository", {"owner": "BigSimmo", "repo": "x"}), "ask"),
-        ("src github delete_file ask", mcp("github-mcp-server", "delete_file", {"path": "x"}), "ask"),
+        # Josh, 13 Dec 2026 (batch A): delete_file / delete_branch / delete_ref allow unless they name main or master (then refused as a push to main).
+        ("src github delete_file no branch deny", mcp("github-mcp-server", "delete_file", {"path": "x"}), "deny"),
+        ("src github delete_file main deny", mcp("github-mcp-server", "delete_file", {"path": "x", "branch": "main"}), "deny"),
+        ("src github delete_file feature allow", mcp("github-mcp-server", "delete_file", {"path": "x", "branch": "feat/x"}), "allow"),
+        ("src github delete_branch feature allow", mcp("github-mcp-server", "delete_branch", {"branch": "feat/x"}), "allow"),
+        ("src github delete_branch main deny", mcp("github-mcp-server", "delete_branch", {"branch": "main"}), "deny"),
+        ("src github delete_ref master deny", mcp("github-mcp-server", "delete_ref", {"ref": "refs/heads/master"}), "deny"),
+        ("src github delete_ref feature allow", mcp("github-mcp-server", "delete_ref", {"ref": "heads/feat/x"}), "allow"),
+        ("src github delete_branch unnamed ask", mcp("github-mcp-server", "delete_branch", {}), "ask"),
+        # Josh, 13 Dec 2026 (batch A): a memory server needs a name token exactly equal to a memory product.
+        ("src basic-memory delete_note ask", mcp("basic-memory", "delete_note", {"id": "x"}), "ask"),
+        ("src claudeMemory delete_note ask", mcp("claudeMemory", "delete_note", {"id": "x"}), "ask"),
+        # Josh, 13 Dec 2026 (batch A): Crosswalk 'remove', Supabase branch ops and non-production Cloudflare resources no longer ask.
+        ("src crosswalk remove allow", mcp("crosswalk", "remove", {"channel": "c"}), "allow"),
+        ("src supabase create_branch allow", mcp("supabase_mcp", "create_branch", {"project_id": "p", "name": "dev"}), "allow"),
+        ("src supabase reset_branch allow", mcp("supabase_mcp", "reset_branch", {"branch_id": "b"}), "allow"),
+        ("src supabase delete_branch allow", mcp("supabase_mcp", "delete_branch", {"branch_id": "b"}), "allow"),
+        ("src cloudflare staging kv create allow", mcp("cloudflare_developer_platform", "kv_namespace_create", {"title": "app-staging"}), "allow"),
+        ("src cloudflare staging r2 delete allow", mcp("cloudflare_developer_platform", "r2_bucket_delete", {"name": "scratch-b"}), "allow"),
+        ("src cloudflare unnamed r2 delete deny", mcp("cloudflare_developer_platform", "r2_bucket_delete", {"name": "b"}), "deny"),
         # Josh, 10 Dec 2026: create/fork repository no longer ask.
         # Josh, 10 Dec 2026: Paperclip writes refuse a UMRN/MRN together with a likely patient name; a bare number is allowed.
         ("src paperclip create UMRN+name deny", mcp("paperclip", "paperclipCreateIssue", {"title": "Follow up", "description": "UMRN 1234567 Jane Citizen"}), "deny"),
@@ -177,6 +198,12 @@ def main():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
+    # Josh, 13 Dec 2026 (batch A): a memory server needs a name token exactly equal to a memory product (mirror of memory-guard.mjs).
+    for name in ("memory", "basic-memory", "basicmemory", "claudeMemory", "supermemory", "plugin_supermemory_supermemory", "mem0", "zep-cloud", "letta", "openmemory"):
+        assert mod._MEMORY_SERVER_RE.search(name), f"memory server: {name}"
+    for name in ("memorystore-redis", "nomemoryleak", "memory\u00e9leak", "zeplin", "supermemoryfoo", "lettabox", "notion", "github-mcp-server", ""):
+        assert not mod._MEMORY_SERVER_RE.search(name), f"not a memory server: {name}"
+
     # A credential remains sensitive even when its value resembles prose.
     assert mod.redact_secrets(snake_case_secret) == "password=[REDACTED:credential]"
     placeholder = "password=your_password_here"
@@ -199,9 +226,16 @@ def main():
         ("gcloud config set project allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["config", "set", "project", "p1"]}), "allow"),
         ("gcloud labels allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["storage", "buckets", "update", "gs://b", "--update-labels=a=b"]}), "allow"),
         ("gcloud free api enable allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["services", "enable", "serviceusage.googleapis.com"]}), "allow"),
-        ("gcloud run api enable ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["services", "enable", "run.googleapis.com"]}), "ask"),
-        ("gcloud update with other flag ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["run", "services", "update", "s", "--update-labels=a=b", "--memory=8Gi"]}), "ask"),
-        ("gcloud delete resource named add-labels ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "delete", "add-labels"]}), "ask"),
+        # Josh, 13 Dec 2026 (batch A): ordinary gcloud changes allow; billing / IAM / secrets / SA keys / project delete / org / folders still ask.
+        ("gcloud run api enable allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["services", "enable", "run.googleapis.com"]}), "allow"),
+        ("gcloud iam sa key ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["iam", "service-accounts", "keys", "create", "f"]}), "ask"),
+        ("gcloud secrets ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["secrets", "create", "s"]}), "ask"),
+        ("gcloud project delete ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["projects", "delete", "p"]}), "ask"),
+        ("gcloud folders ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["resource-manager", "folders", "create", "--display-name=f"]}), "ask"),
+        ("gcloud config set account ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["config", "set", "account", "a"]}), "ask"),
+        ("gcloud unauthenticated ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["run", "deploy", "s", "--allow-unauthenticated"]}), "ask"),
+        ("gcloud update with other flag allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["run", "services", "update", "s", "--update-labels=a=b", "--memory=8Gi"]}), "allow"),
+        ("gcloud delete resource named add-labels allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "delete", "add-labels"]}), "allow"),
         ("gcloud set-iam-policy add-labels ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["projects", "set-iam-policy", "add-labels"]}), "ask"),
         ("gcloud add-labels verb allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "add-labels", "vm", "--labels=a=b"]}), "allow"),
         ("gcloud billing ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["billing", "projects", "link", "p"]}), "ask"),
@@ -306,6 +340,11 @@ def main():
         for tool in ("create_checkout_session", "add_credits", "purchase_credits", "top_up_balance", "upgrade_plan", "change_subscription",
                      "add_payment_method", "pay_invoice", "buy_domain", "update_billing_address", "createCheckoutSession"):
             assert _decide(mcp(server, tool, {}))[0] == "ask", f"billing {server}.{tool}"
+    # Josh, 13 Dec 2026 (batch A): only clear money actions; generic plan tools and git checkouts are not billing.
+    for tool in ("change_plan", "select_plan", "choose_plan", "checkout", "checkout_branch", "switch_plan"):
+        assert _decide(mcp("brand_new_plugin", tool, {}))[0] == "allow", f"not billing (batch A): {tool}"
+    for tool in ("upgrade_plan", "create_checkout", "checkout_session", "purchase", "pay", "subscribe", "add_credits"):
+        assert _decide(mcp("brand_new_plugin", tool, {}))[0] == "ask", f"billing (batch A): {tool}"
     for tool in ("list_invoices", "get_invoice", "get_billing_info", "list_payment_methods", "get_bucket_usage",
                  "list_credits", "get-checkout-session", "download_invoice", "create_checkpoint", "upgrade-database-major-version"):
         assert _decide(mcp("brand_new_plugin", tool, {}))[0] == "allow", f"not billing: {tool}"
@@ -474,7 +513,8 @@ def main():
         ("notion update allow", mcp("notion_notion", "notion-update-page", {"page_id": "1"}), "allow"),
         # Josh, 10 Dec 2026: page trash is allowed; database delete still asks.
         ("notion page trash allow", mcp("notion_notion", "notion-delete-pages", {"page_ids": ["1"]}), "allow"),
-        ("notion database delete ask", mcp("notion_notion", "notion-delete-databases", {"database_ids": ["1"]}), "ask"),
+        ("notion database delete allow", mcp("notion_notion", "notion-delete-databases", {"database_ids": ["1"]}), "allow"),  # Josh, 13 Dec 2026 (batch A)
+        ("notion calendar cancel ask", mcp("notion_notion", "notion-calendar-cancel-events", {"id": "1"}), "ask"),
         ("notion calendar invite ask", mcp("notion_notion", "notion-calendar-create-events", {"attendees": ["a@b.com"]}), "ask"),
         ("paperclip list allow", mcp("paperclip", "paperclipListIssues"), "allow"),
         ("paperclip api GET allow", mcp("paperclip", "paperclipApiRequest", {"method": "GET", "path": "/api/me"}), "allow"),
@@ -512,16 +552,16 @@ def main():
         ("figma use_figma allow", mcp("figma_figma", "use_figma", {"code": "x"}), "allow"),
         ("figma write patient deny", mcp("figma_figma", "use_figma", {"code": "Jane Citizen UMRN 1234567"}), "deny"),
         ("gcloud list allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["projects", "list", "--limit=5"]}), "allow"),
-        ("gcloud enable ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["services", "enable", "run.googleapis.com"]}), "ask"),
+        ("gcloud enable allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["services", "enable", "run.googleapis.com"]}), "allow"),  # Josh, 13 Dec 2026 (batch A)
         # Josh, 10 Dec 2026: no-cost gcloud changes allow; billable or billing-related still ask.
         ("gcloud config set project allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["config", "set", "project", "p1"]}), "allow"),
         ("gcloud labels allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["storage", "buckets", "update", "gs://b", "--update-labels=a=b"]}), "allow"),
         ("gcloud free api enable allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["services", "enable", "serviceusage.googleapis.com"]}), "allow"),
-        ("gcloud update with other flag ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["run", "services", "update", "s", "--update-labels=a=b", "--memory=8Gi"]}), "ask"),
-        ("gcloud delete resource named add-labels ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "delete", "add-labels"]}), "ask"),
+        ("gcloud update with other flag allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["run", "services", "update", "s", "--update-labels=a=b", "--memory=8Gi"]}), "allow"),
+        ("gcloud delete resource named add-labels allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "delete", "add-labels"]}), "allow"),
         ("gcloud set-iam-policy add-labels ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["projects", "set-iam-policy", "add-labels"]}), "ask"),
         ("gcloud add-labels verb allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "add-labels", "vm", "--labels=a=b"]}), "allow"),
-        ("gcloud create ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "create", "vm"]}), "ask"),
+        ("gcloud create allow", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["compute", "instances", "create", "vm"]}), "allow"),
         ("gcloud billing ask", mcp("gcloud-mcp", "run_gcloud_command", {"args": ["billing", "projects", "describe", "p"]}), "ask"),
         ("hermes list allow", mcp("hermes", "conversations_list"), "allow"),
         ("hermes send ask", mcp("hermes", "messages_send"), "ask"),

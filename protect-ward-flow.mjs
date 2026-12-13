@@ -82,7 +82,8 @@ const PROTECTED = new RegExp([
 // routine. A Claude project folder holds that project's memory and transcripts.
 // Checked against each resolved deletion target (not the raw text), so `cd ~/ai-rules && rm x` passes.
 const HOME = homedir().replaceAll('\\', '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const TARGET_ONLY = new RegExp(String.raw`^${HOME}/(?:ai-rules|LocalNotes|\.claude|\.codex)$|/\.claude/projects(?:/[^/]+)?$`, 'i');
+// Josh, 13 Dec 2026 (batch A): ai-rules protection is the folder itself and its .git folder; files inside stay deletable/movable.
+const TARGET_ONLY = new RegExp(String.raw`^${HOME}/(?:ai-rules(?:/\.git(?:/.*)?)?|LocalNotes|\.claude|\.codex)$|/\.claude/projects(?:/[^/]+)?$`, 'i');
 // 8 Nov 2026 overhaul: plain `git worktree remove`/`prune` are allowed (git refuses a dirty worktree and
 // the branch keeps its commits). Forced removal and moves stay blocked.
 const WORKTREE_GIT = /git\s+worktree\s+(move|remove\s+[^;&|\n]*(-f\b|--force))/i;
@@ -542,7 +543,8 @@ const KILL_SWITCH_SELF_RELEASE_RE = /(?:^|\s)-ReleaseKillSwitch(?=$|\s)|(?:^|[\s
 // A human-only prod switch command: agents may not run `prod.mjs on|off|open|close` (status stays allowed). The
 // subcommand must be the first argument after prod.mjs (optionally quoted), so `--for 2h`, `status --json` and
 // `grep on scripts/prod.mjs` never match.
-const PROD_WINDOW_HUMAN_ONLY_RE = /(?:^|[\s"'/\\])prod\.mjs["']?\s+["']?(?:open|close|on|off)["']?(?=$|[\s"';)])/i;
+// Josh, 13 Dec 2026: off/close are allowed (ending a window early only makes things safer); prodSwitchRefusal still refuses options or inline assignments on them.
+const PROD_WINDOW_HUMAN_ONLY_RE = /(?:^|[\s"'/\\])prod\.mjs["']?\s+["']?(?:open|on)["']?(?=$|[\s"';)])/i;
 // Allow-list for anything that executes prod.mjs: only a plain-literal `status` (plus plain literal flag words) passes.
 // Variables, substitutions, quotes hiding content, other subcommands, `--for 2h on`, `ON`, `o''n` and indirect
 // invocation (`cmd=prod.mjs; node scripts/$cmd on`) are all refused. Read-only/viewing commands never reach this.
@@ -573,7 +575,10 @@ function prodSwitchRefusal(text, stmts, shell) {
       const toks = st.split(/\s+/).filter(Boolean);
       const switchAt = toks.findIndex(t => /^(?:on|off|open|close)$/i.test(t));
       if (switchAt > 0 && toks.slice(0, switchAt).some(t => PROD_DYNAMIC_RE.test(t))) return true;
-      if (/\bprod/i.test(text) && PROD_DYNAMIC_RE.test(st) && /\.mjs|scripts[\/\\]/i.test(st)) return true;
+      // 13 Dec 2026: a PowerShell `-File <x>.ps1` run with no JS/TS script in it is not prod.mjs, so free text such as
+      // -Reason "load prod/admin plugins" no longer matches; every other runner keeps the original check.
+      const ps1Only = /-File\s+["']?[^\s"']*\.ps1["']?(?=\s|$)/i.test(st) && !/\.(?:m|c)?[jt]sx?\b/i.test(st);
+      if (/\bprod/i.test(text) && PROD_DYNAMIC_RE.test(st) && /\.mjs|scripts[\/\\]/i.test(st) && !ps1Only) return true;
       if (st.split(/\s+/).some(prodGlobMatches)) return true;
       continue;
     }
@@ -583,6 +588,13 @@ function prodSwitchRefusal(text, stmts, shell) {
     const prefixTok = m[1].split(/\s+/).pop();
     if (/[$`%*?{}()<>]/.test(prefixTok)) return true;
     const tail = m[3].replace(/\s+\d*>>?\s*[^\s"']*$/, '');
+    // Josh, 13 Dec 2026: `approve-in-chat` is the agent route to switch production on after his yes in chat (the
+    // script caps it at 2h and records his words). Its --quote text is free, so only the literal subcommand is checked;
+    // any `$(...)`/backtick inside it is checked on its own as a nested statement.
+    if (/^\s+["']?approve-in-chat["']?(?=\s|$)/.test(tail)) continue;
+    // Josh, 13 Dec 2026: switching production OFF early only makes things safer, so a plain literal `off`/`close`
+    // (no options, no inline variable assignments) passes; `on`/`open` stay refused.
+    if (/^\s+["']?(?:off|close)["']?\s*$/.test(tail) && !/(?:^|\s)\w+=/.test(m[1])) continue;
     if (!/^\s+status(?:\s+[A-Za-z0-9_.:=,\/\\-]+)*\s*$/.test(tail)) return true;
   }
   return false;
@@ -1064,7 +1076,7 @@ export function estopDecision(rawOrPayload, opts = {}) {
     const prodNonRO = [...statements(text, shell), ...nested]
       .filter(st => !(segments(st, shell).map(programOf).filter(Boolean).every(sg => READ_ONLY.has(sg.program) || TEXT_WRITERS.has(sg.program)) && !/>{1,2}/.test(st)));
     if (prodSwitchRefusal(text, prodNonRO, shell)) {
-      return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may run it, in his own terminal; only a plain literal `prod.mjs status` is allowed (no variables, substitutions or hidden quoting).';
+      return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may switch it on, in his own terminal; agents may run a plain `prod.mjs off` and a plain literal `prod.mjs status` (no variables, substitutions or hidden quoting).';
     }
   }
   for (const text of texts) {
@@ -1075,7 +1087,7 @@ export function estopDecision(rawOrPayload, opts = {}) {
       const segs = segments(stmt, shell).map(programOf).filter(Boolean);
       if (!hasRedirect && segs.length && segs.every(s => READ_ONLY.has(s.program) || TEXT_WRITERS.has(s.program))) continue;
       if (PROD_WINDOW_HUMAN_ONLY_RE.test(stmt)) {
-        return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may run it, in his own terminal; `prod.mjs status` is allowed.';
+        return 'BLOCKED: agents cannot open or close the production window, i.e. turn production on or off (scripts/prod.mjs on|off|open|close). Only Josh may switch it on, in his own terminal; agents may run a plain `prod.mjs off` or `prod.mjs status`.';
       }
       if (KILL_SWITCH_SELF_RELEASE_RE.test(stmt) || ESTOP_FILE_DELETE_RE.test(stmt)) {
         return 'BLOCKED: agents cannot self-release a kill switch or emergency stop (-ReleaseKillSwitch, release-kill-switch, stop-all-agents.ps1 -Release, timed_resume release, estop.mjs release, release-hold, /api/estop/go, KV mutations, hermes resume, or modifying/removing ESTOP files). Only Josh may release an active hold or kill switch.';
@@ -1671,14 +1683,14 @@ const GUARD_FALLBACK = ['.claude/settings.json', '.codex/hooks.json', '.codex/co
   'ai-rules/hermes-mail-guard-adapter.mjs', 'ai-rules/guard-tripwire.ps1',
   'ai-rules/daily-rules-check.ps1', 'ai-rules/hardstops.mjs', 'ai-rules/hardstops.py',
   'ai-rules/patient-filter.mjs', 'ai-rules/patient_filter.py', 'ai-rules/mail-guard.mjs',
-  'ai-rules/gateway-guard.mjs', 'ai-rules/onepassword-redact.mjs',
+  'ai-rules/gateway-guard.mjs', 'ai-rules/onepassword-redact.mjs', 'ai-rules/pc-shell-gate.mjs', 'ai-rules/pc-shell-gate.cmd', 'ai-rules/pc-shell-gate-keys.ps1', 'ai-rules/cloud-intake.mjs', 'ai-rules/cloud-origin-shell-guard.mjs',
   'ai-rules/hooks-src/supermemory_hook.py', 'ai-rules/check-rules-approval.py',
   '.claude/rules/hardstops.md',
   '.gemini/settings.json', '.gemini/config/config.json',
   '.grok/hooks/supermemory.json', '.grok/hooks/supermemory_hook.py', '.openclaw-windows-browser/openclaw.json',
   'AppData/Local/hermes/config.yaml', 'AppData/Local/hermes/healthwa/PERMISSIONS.md', 'AppData/Local/hermes/hermes-agent/tools/file_tools_write_guards.py'];
 // Distinctive guard file names, recognised in a shell command even without a folder.
-const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|drive-write-guard\.mjs|agentvault-mcp\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
+const GUARD_NAMES = /(?:^|[\\/\s"'=(])(?:protect-ward-flow\.mjs|run-ward-shell-hook\.mjs|ward-host-hooks\.mjs|browser-secret-guard\.mjs|drive-write-guard\.mjs|agentvault-mcp\.mjs|sensitive-patterns\.json|guard-tripwire\.ps1|pc-shell-gate\.mjs|pc-shell-gate\.cmd|pc-shell-gate-keys\.ps1|cloud-intake\.mjs|cloud-origin-shell-guard\.mjs|daily-rules-check\.ps1|file_tools_write_guards\.py|guard-gmail-send\.py|ward-boundary\.mjs|PERMISSIONS\.md)(?=$|[\s"';)|&])/i;
 let guardSetCache;
 export function guardPaths() {
   if (guardSetCache) return guardSetCache;
@@ -2065,6 +2077,8 @@ function structuralDecision(text, base, shell, depth) {
   const assignedVars = new Map();
   const unscopedAssignPaths = [];
   const loopStack = [];
+  // Review fix (13 Dec 2026): GIT_DIR/GIT_WORK_TREE set anywhere in the command (VAR=x git ..., export, $env:) keeps git strict.
+  let gitEnvSeen = /(?:^|[\s;&|(])(?:\$env:)?GIT_(?:DIR|WORK_TREE)\s*=/i.test(text);
   for (const stmt of statementChunks(text, shell)) {
     const trimmedStmt = stmt.trim();
     const stmtPaths = stmt.match(EMBEDDED_PATH) ?? [];
@@ -2139,7 +2153,7 @@ function structuralDecision(text, base, shell, depth) {
       const program = path.win32.basename(path.posix.basename(tokens[i])).toLowerCase().replace(/\.exe$/, '');
       const args = tokens.slice(i + 1);
       if (CD.has(program) || /^(?:os\.chdir|process\.chdir)$/i.test(program)) { const target = args.find(t => !t.startsWith('-')); if (target) cwd = absolutePath(target, cwd) ?? cwd; continue; }
-      if (program === 'git') { const deny = gitDecision(args, cwd); if (deny) return deny; continue; }
+      if (program === 'git') { const deny = gitDecision(args, cwd, gitEnvSeen || tokens.slice(0, i).some(t => /^(?:\$env:)?GIT_(?:DIR|WORK_TREE)=/i.test(t))); if (deny) return deny; continue; }
       if (SHELLS.has(program)) {
         const at = args.findIndex(t => ['-c', '-command', '/c', '/k'].includes(t.toLowerCase()));
         if (at >= 0) {
@@ -2332,6 +2346,18 @@ function isCheckoutRoot(value, cwd) {
   return false;
 }
 
+// Josh, 13 Dec 2026 (batch A): git says "not a git repository" -> there is no uncommitted work or unpushed branch to lose, so clean/reset/checkout/branch-delete are allowed.
+// Any other failure (unknown folder, git missing, timeout) still refuses. A custom --git-dir/--work-tree/GIT_DIR keeps today's strictness.
+let gitCustomRepo = false; // set by gitDecision when the command names --git-dir/--work-tree
+function notAGitRepo(dir) {
+  if (!dir || gitCustomRepo || process.env.GIT_DIR || process.env.GIT_WORK_TREE) return false;
+  try {
+    execFileSync('git', ['-C', dir, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5000,
+      env: { ...process.env, LC_ALL: 'C', LANGUAGE: 'C', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' } });
+    return false;
+  } catch (e) { return /not a git repository/i.test(String(e?.stderr || '')); }
+}
+
 function gitRead(dir, args, timeout = 5000) {
   try {
     return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout, maxBuffer: 1_000_000,
@@ -2341,7 +2367,7 @@ function gitRead(dir, args, timeout = 5000) {
 
 // Commits on the branch that no other local branch and no remote-tracking ref holds.
 function localBranchAtRisk(dir, name) {
-  if (!dir || gitRead(dir, ['rev-parse', '--git-dir']) === null) return true;
+  if (!dir || gitRead(dir, ['rev-parse', '--git-dir']) === null) return !notAGitRepo(dir);
   const branch = name.replace(/^refs\/heads\//, '');
   if (gitRead(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]) === null) return false; // nothing to lose
   const count = gitRead(dir, ['rev-list', '--count', `refs/heads/${branch}`, '--not', '--remotes', `--exclude=${branch}`, '--branches']); // --exclude takes the name without refs/heads/
@@ -2352,6 +2378,7 @@ function localBranchAtRisk(dir, name) {
 // branch or remote-tracking ref. A branch already gone from the remote has nothing to lose.
 function remoteBranchAtRisk(dir, remote, name) {
   if (!dir || !remote) return true;
+  if (notAGitRepo(dir)) return false;
   const branch = name.replace(/^refs\/heads\//, '');
   const listing = gitRead(dir, ['ls-remote', remote, `refs/heads/${branch}`], 20000);
   if (listing === null) return true;
@@ -2365,6 +2392,7 @@ function remoteBranchAtRisk(dir, remote, name) {
 // A checkout/restore over a folder, glob or the whole tree, when those paths have modified files.
 function pathspecDiscards(dir, specs) {
   if (!dir) return true;
+  if (notAGitRepo(dir)) return false;
   const wide = specs.some(s => /^(?:\.|\.\/|:\/|:\/\*|\*)$/.test(s) || /[*?[]/.test(s) || s.startsWith(':(') ||
     (() => { try { return statSync(absolutePath(s, dir) ?? '').isDirectory(); } catch { return false; } })());
   if (!wide) return false;
@@ -2373,8 +2401,9 @@ function pathspecDiscards(dir, specs) {
 }
 
 const SHORT_FLAGS = f => /^-[A-Za-z]+$/.test(f);
-function gitDecision(args, cwd) {
+function gitDecision(args, cwd, envRepo = false) {
   let i = 0, dir = cwd;
+  gitCustomRepo = envRepo || args.some(a => /^--(?:git-dir|work-tree)(?:=|$)/.test(a));
   while (i < args.length && args[i].startsWith('-')) {
     const a = args[i];
     if (a === '-C') { dir = absolutePath(args[i + 1] ?? '', dir); i += 2; continue; }
@@ -2409,6 +2438,7 @@ function gitDecision(args, cwd) {
   if (sub === 'clean') {
     if (!flags.some(f => f === '--force' || (SHORT_FLAGS(f) && f.includes('f')))) return null;
     if (!dir) return DISCARD_REASON;
+    if (notAGitRepo(dir)) return null;
     const dry = ['clean', '-n'];
     for (let k = 0; k < rest.length; k++) {
       const a = rest[k];
@@ -2424,6 +2454,7 @@ function gitDecision(args, cwd) {
   if (sub === 'reset') {
     if (!rest.includes('--hard')) return null;
     if (!dir) return DISCARD_REASON;
+    if (notAGitRepo(dir)) return null;
     const status = gitRead(dir, ['status', '--porcelain', '--untracked-files=no']);
     return status === null || status.trim() !== '' ? DISCARD_REASON : null;
   }

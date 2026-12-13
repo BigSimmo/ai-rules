@@ -26,6 +26,7 @@ AUDIT_LOG_PATH = pathlib.Path(r"C:\Users\joshs\AppData\Local\hermes\pc-control\a
 PERTH_TZ = dt.timezone(dt.timedelta(hours=8))
 MAX_PROOF_TTL_SEC = 600
 
+# Josh, 13 Dec 2026 (batch A): the bare "WA Health" and "Medicare" labels are no longer refused (WA Health content may go to cloud agents; only patient identifiers are vital, enforced by the shared patient filter). UMRN, IHI and the health.wa.gov.au domain rule stay.
 SENSITIVE_PATTERNS = [
     ("paperclip_token", re.compile(r"pcp_", re.I)),
     ("bearer_literal", re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]{6,}", re.I)),
@@ -34,9 +35,7 @@ SENSITIVE_PATTERNS = [
     ("github_pat", re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
     ("pem_private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("wa_health_domain", re.compile(r"\bhealth\.wa\.gov\.au\b", re.I)),
-    ("wa_health_label", re.compile(r"\bwa\s+health\b", re.I)),
     ("patient_umrn", re.compile(r"\bumrn\b", re.I)),
-    ("patient_medicare", re.compile(r"\bmedicare\b", re.I)),
     ("patient_ihi", re.compile(r"\bihi\s*(?:number|id|#|:)", re.I)),
 ]
 
@@ -45,7 +44,24 @@ def check_sensitive(text: str):
     for name, rx in SENSITIVE_PATTERNS:
         if rx.search(text or ""):
             return name
-    return None
+    return _patient_identifier_hit(text)
+
+
+def _patient_identifier_hit(text):
+    # Josh, 13 Dec 2026 (batch A, Codex review): with the bare WA Health/Medicare labels gone, patient
+    # identifiers (UMRN/MRN near a likely patient name) are caught by the shared patient filter here.
+    # If the filter cannot be loaded, fail safe to the old WA Health/Medicare label words.
+    try:
+        _root = str(pathlib.Path(__file__).resolve().parent.parent)
+        if _root not in sys.path:
+            sys.path.insert(0, _root)
+        import patient_filter as _pf
+        res = _pf.check_patient_data(text or "", tier="paperclip_write")
+        return "patient_identifier" if res.get("blocked") else None
+    except Exception:
+        if re.search(r"\bwa\s+health\b|\bmedicare\b", text or "", re.I):
+            return "patient_filter_unavailable"
+        return None
 
 
 def sanitize_value(val):
@@ -528,54 +544,6 @@ def run_self_test() -> int:
     return 0
 
 
-def _bound_common(args) -> dict:
-    return dict(words=args.words, said_in=args.said_in, said_at=args.said_at,
-                source_message=args.source_message, relayed_by=args.sender,
-                audience=args.audience, ttl_sec=args.ttl_min * 60, sensitive_check=check_sensitive)
-
-
-def approve_change(args, priv_path: pathlib.Path | None = None, env=None) -> int:
-    """Mint a v2 bound proof (token only): approve-change or confirm-change. Delivery is a separate step."""
-    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-    import bound_signer
-
-    confirming = bool(getattr(args, "confirm_change", ""))
-    plan_id = (args.confirm_change if confirming else args.approve_change).strip()
-    action = bound_signer.CONFIRM if confirming else bound_signer.APPROVE
-    ok_ssh, ssh_reason = check_not_incoming_ssh(env)
-    if not ok_ssh:
-        append_audit({"action": action, "task_id": plan_id, "blocked": True, "reason": ssh_reason})
-        print(json.dumps({"ok": False, "blocked": True, "error": "refused_incoming_ssh_session", "reason": ssh_reason}))
-        return 2
-    try:
-        if confirming:
-            payload = bound_signer.build_confirm(
-                plan_id=plan_id, transaction_id=args.transaction_id, applied_sha256=args.applied_sha,
-                challenge=args.challenge, **_bound_common(args))
-        else:
-            if not args.intent.strip():
-                raise bound_signer.ProofError("--intent <file> (ordered {path, before, after} list from the cloud) is required")
-            data = bound_signer.loads_strict(pathlib.Path(args.intent.strip()).read_text("utf-8"))
-            intent = data.get("intent") if isinstance(data, dict) else data
-            payload = bound_signer.build_approve(
-                plan_id=plan_id, run_id=args.run_id, request_id=args.request_id,
-                generation=args.generation if args.generation is not None else "",
-                intent=intent, **_bound_common(args))
-        key = priv_path or PRIVATE_KEY_PATH
-        if not key.is_file():
-            raise bound_signer.ProofError(f"Approver private key not found at {key}")
-        proof = bound_signer.sign(payload, key.read_bytes())
-    except (bound_signer.ProofError, OSError, json.JSONDecodeError) as exc:
-        print(json.dumps({"ok": False, "error": str(exc)}))
-        return 2
-    digest = payload.get("intent_sha256") or payload.get("applied_sha256")
-    append_audit({"action": action, "task_id": plan_id, "sha": digest, "source": payload["relayed_by"],
-                  "said_in": payload["said_in"], "source_message": payload["source_message"],
-                  "words": payload["operator_words"][:160], "ok": True})
-    print(json.dumps({"ok": True, "action": action, "plan_id": plan_id, "sha256": digest, "operator_proof": proof}))
-    return 0
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description="Cross-agent approval client for Hermes Cloud")
     ap.add_argument("--self-test", action="store_true")
@@ -614,18 +582,6 @@ def main() -> int:
     ap.add_argument("--words", default="")
     ap.add_argument("--token-only", action="store_true")
 
-    # Bound approval (v2 proof, no Telegram): see bound_signer.py and BOUND-SIGNER.md
-    ap.add_argument("--approve-change", default="", help="PLAN id of the exact change Josh approved")
-    ap.add_argument("--confirm-change", default="", help="PLAN id of the applied change Josh confirmed")
-    ap.add_argument("--run-id", default="")
-    ap.add_argument("--intent", default="", help="JSON file: ordered [{path, before, after}] from the cloud")
-    ap.add_argument("--transaction-id", default="")
-    ap.add_argument("--applied-sha", default="")
-    ap.add_argument("--said-in", default="", help="Chat or agent Josh said the words in")
-    ap.add_argument("--said-at", default="", help="When Josh said them, ISO-8601 with +08:00")
-    ap.add_argument("--source-message", default="", help="Stable reference to Josh's message")
-    ap.add_argument("--audience", default="hermes-cloud:/opt/data")
-    ap.add_argument("--ttl-min", type=int, default=120)
     args = ap.parse_args()
     if args.rule and not (args.deploy_task or args.confirm_deploy):
         ap.error('--rule requires --deploy-task or --confirm-deploy')
@@ -711,12 +667,6 @@ def main() -> int:
             return 1
         print(json.dumps(sanitize_value(parsed)))
         return 0 if rc == 0 else 1
-
-    if args.approve_change and args.confirm_change:
-        print(json.dumps({"ok": False, "error": "use --approve-change or --confirm-change, not both"}))
-        return 2
-    if args.approve_change or args.confirm_change:
-        return approve_change(args)
 
     # Signed operator proof modes (preflight_rollback.py)
     signed_action = None

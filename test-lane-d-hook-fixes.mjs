@@ -92,7 +92,7 @@ test('1 block: Codex adapter with a deletion module that will not import exits 2
 });
 test('1 allow and block: working Codex adapter passes a harmless command and still refuses a protected deletion', t => {
   if (!codexFixed()) return t.skip(`${codexHook} predates the lane D fix; set CODEX_BOUNDARY_HOOK to the reviewed copy`);
-  const files = Object.fromEntries(['protect-ward-flow.mjs', 'ward-provider-read-adapter.mjs', 'ward-host-hooks.mjs', 'mail-guard.mjs', 'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs', 'sensitive-patterns.json']
+  const files = Object.fromEntries(['protect-ward-flow.mjs', 'ward-provider-read-adapter.mjs', 'ward-host-hooks.mjs', 'mail-guard.mjs', 'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs', 'sensitive-patterns.json', 'patient-filter.mjs', 'cloud-origin-shell-guard.mjs', 'cloud-intake.mjs']
     .map(f => [f, readFileSync(path.join(here, f), 'utf8')]));
   const file = codexCopy(t, files);
   const ok = runHook(file, [], envelope('ls C:/Temp'));
@@ -209,7 +209,7 @@ const psB64 = cmd => Buffer.from(cmd, 'utf16le').toString('base64');
 const runHookEnv = (file, args, input, extraEnv = {}) =>
   spawnSync(process.execPath, [file, ...args], { input, encoding: 'utf8', env: { ...process.env, ...extraEnv } });
 const codexAllFiles = () => Object.fromEntries(
-  ['protect-ward-flow.mjs', 'ward-provider-read-adapter.mjs', 'ward-host-hooks.mjs', 'mail-guard.mjs', 'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs', 'sensitive-patterns.json']
+  ['protect-ward-flow.mjs', 'ward-provider-read-adapter.mjs', 'ward-host-hooks.mjs', 'mail-guard.mjs', 'gateway-guard.mjs', 'memory-guard.mjs', 'browser-secret-guard.mjs', 'sensitive-patterns.json', 'patient-filter.mjs', 'cloud-origin-shell-guard.mjs', 'cloud-intake.mjs']
     .map(f => [f, readFileSync(path.join(here, f), 'utf8')]));
 const adapterHook = path.join(here, 'shared-guard-adapter.mjs');
 
@@ -228,7 +228,7 @@ test('5a C4: Codex ward-boundary allows first-token approved overrides and denie
   for (const [cmd, cwd] of [
     ['rm -rf D:/secrets/a.txt', 'C:/Temp'],
     ['echo ok && CLAUDE_ALLOW_PROTECTED_DELETE=1 rm -rf D:/secrets/a.txt', 'C:/Temp'],
-    ['hermes gateway restart', 'C:/Temp'],
+    ['hermes gateway stop', 'C:/Temp'], // Josh, 13 Dec 2026 (batch A): a plain restart is allowed any time; stop still needs the override
     ['echo ok && WARD_ALLOW_PUSH=1 gh pr merge 1 --repo https://github.com/BigSimmo/ai-rules', 'C:/Users/joshs/ai-rules'],
   ]) {
     const r = runHook(file, [], envelope(cmd, { cwd }));

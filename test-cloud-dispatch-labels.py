@@ -58,8 +58,8 @@ class CloudDispatchLabelTests(unittest.TestCase):
             "paperclip_token": "use pcp_abc", "bearer_literal": "Bearer abcdef123456",
             "notion_token": "ntn_1234567890abcdef", "sk_token": "sk-proj-abcdefghijklmnopqrstuvwxyz12",
             "github_pat": "ghp_abcdefghijklmnopqrstuvwxyz", "pem_private_key": "-----BEGIN PRIVATE KEY-----",
-            "wa_health_domain": "see health.wa.gov.au", "wa_health_label": "WA Health roster",
-            "patient_umrn": "the UMRN list", "patient_medicare": "Medicare card",
+            "wa_health_domain": "see health.wa.gov.au",
+            "patient_umrn": "the UMRN list",
             "patient_ihi": "IHI number 8003",
         }
         for name, _rx in scf._FALLBACK_SENSITIVE_PATTERNS:
@@ -67,31 +67,40 @@ class CloudDispatchLabelTests(unittest.TestCase):
             self.assertEqual(scf.check_sensitive(samples[name], ROOT / "missing.py"), name)
 
     def test_sync_check_allows_exclusion_rule(self) -> None:
-        self.assertIsNone(scf.check_sensitive("No patient content, WA Health mail or secrets in any report.", ROOT / "missing.py"))
-        self.assertEqual(scf.check_sensitive("WA Health mail is draft-only.", ROOT / "missing.py"), "wa_health_label")
+        self.assertIsNone(scf.check_sensitive("No patient content, UMRN lists or secrets in any report.", ROOT / "missing.py"))
+        self.assertEqual(scf.check_sensitive("The UMRN list is draft-only.", ROOT / "missing.py"), "patient_umrn")
+
+    # Josh, 13 Dec 2026 (batch A): bare WA Health / Medicare mentions go to cloud agents; the domain, UMRN and IHI rules stay.
+    def test_bare_wa_health_and_medicare_labels_no_longer_block(self) -> None:
+        for text in ("WA Health mail is draft-only.", "Summarise WA Health roster changes.", "Medicare rebate item numbers for review."):
+            self.assertIsNone(scf.check_sensitive(text, ROOT / "missing.py"), msg=text)
+        self.assertNotIn("wa_health_label", cdl.DEFAULT_SPEC["patterns"])
+        self.assertNotIn("patient_medicare", cdl.DEFAULT_SPEC["patterns"])
+        self.assertEqual(scf.check_sensitive("see jo@health.wa.gov.au", ROOT / "missing.py"), "wa_health_domain")
+        self.assertEqual(scf.check_sensitive("UMRN 1234567", ROOT / "missing.py"), "patient_umrn")
 
     def test_upstream_duplicate_pattern_gets_same_treatment(self) -> None:
-        upstream = scf._FALLBACK_SENSITIVE_PATTERNS + [("wa_health_label", re.compile(r"wa\s+health", re.I))]
+        upstream = scf._FALLBACK_SENSITIVE_PATTERNS + [("patient_umrn", re.compile(r"umrn", re.I))]
         with mock.patch.object(scf, "load_sensitive_patterns", return_value=upstream):
-            self.assertIsNone(scf.check_sensitive("Exclude WA Health mail."))
-            self.assertEqual(scf.check_sensitive("WA Health roster"), "wa_health_label")
+            self.assertIsNone(scf.check_sensitive("Exclude UMRN lists."))
+            self.assertEqual(scf.check_sensitive("UMRN roster"), "patient_umrn")
 
     def test_missing_module_stays_strict(self) -> None:
         with mock.patch.object(scf, "_label_context_module", return_value=None):
-            self.assertEqual(scf.check_sensitive("Exclude WA Health mail.", ROOT / "missing.py"), "wa_health_label")
+            self.assertEqual(scf.check_sensitive("Exclude UMRN lists.", ROOT / "missing.py"), "patient_umrn")
 
     def test_internal_error_stays_strict(self) -> None:
         with mock.patch.object(cdl, "default_context", side_effect=RuntimeError("boom")):
-            pats = [("wa_health_label", re.compile(r"\bwa\s+health\b", re.I))]
-            self.assertEqual(cdl.first_blocking("Exclude WA Health mail.", pats), "wa_health_label")
+            pats = [("patient_umrn", re.compile(r"\bumrns?\b", re.I))]
+            self.assertEqual(cdl.first_blocking("Exclude UMRN lists.", pats), "patient_umrn")
 
     def test_unreadable_spec_uses_builtin_copy(self) -> None:
         self.assertEqual(cdl.load_spec(ROOT / "no-such-file.json"), cdl.DEFAULT_SPEC)
 
     def test_long_clause_stays_strict(self) -> None:
-        text = "Do not " + "really " * 40 + "keep WA Health mail."
-        pats = [("wa_health_label", re.compile(r"\bwa\s+health\b", re.I))]
-        self.assertEqual(cdl.first_blocking(text, pats), "wa_health_label")
+        text = "Do not " + "really " * 40 + "keep the UMRN list."
+        pats = [("patient_umrn", re.compile(r"\bumrns?\b", re.I))]
+        self.assertEqual(cdl.first_blocking(text, pats), "patient_umrn")
 
 
 if __name__ == "__main__":

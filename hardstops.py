@@ -138,8 +138,9 @@ def validate_tier1_batch_approval(
 PROD_WINDOW_DEFAULT_MS = 2 * 3_600_000
 PROD_WINDOW_MAX_MS = 24 * 3_600_000
 
+# Josh, 13 Dec 2026 (batch A): main/master only counts as a whole refspec token; feature/main-menu, fix/master-data and HEAD:refs/heads/domain-main are ordinary branches.
 _PUSH_MAIN_RE = re.compile(
-    r"\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:\b(?:main|master)\b|:(?:refs/heads/)?(?:main|master)\b|(?:^|\s)(?:--all|--branches|--mirror)(?=\s|$)|refs/heads/\*)",
+    r"\bgit(?:\.exe)?\b[^\n;&|]*\bpush\b[^\n;&|]*(?:(?:^|[\s:+\"'])(?:refs/heads/)?(?:main|master)(?=$|[\s:\"'])|(?:^|\s)(?:--all|--branches|--mirror)(?=\s|$)|refs/heads/\*)",
     re.I,
 )
 _FORCE_PUSH_RE = re.compile(
@@ -151,15 +152,25 @@ _DESTRUCTIVE_RE = re.compile(
     r"|\bgit\s+(?:branch\s+[^\n;&|]*-D\b|worktree\s+remove\s+[^\n;&|]*(?:-f|--force)\b|reset\s+--hard\b|clean\s+-[^\n;&|]*f)",
     re.I,
 )
+# Josh, 13 Dec 2026 (batch A): ai-rules protection narrowed to the folder itself (or its /* contents) and its .git folder; ordinary files inside stay deletable/movable (guard files have their own guard-path protection).
 _PROTECTED_TARGET_RE = re.compile(
-    r"(?:(?:C:)?[/\\]Users[/\\]joshs[/\\](?:Backups|ai-rules)\b"
+    r"(?:(?:C:)?[/\\]Users[/\\]joshs[/\\](?:Backups\b|ai-rules(?:[/\\]?(?=$|[\s\"'|;&)>,])|[/\\]\*(?=$|[\s\"'|;&)>,])|[/\\]\.git(?![\w.-])))"
     r"|D:[/\\](?:secrets|Backups|Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff)\b"
     r"|global-rules\.md\b|BasicMemory\b|\.claude[/\\]projects[/\\][^/\\\s]+[/\\]memory\b)",
     re.I,
 )
+# Review fix (13 Dec 2026): mirror of PROTECTED_DOTSEG_RE in hardstops.mjs (ai-rules/../ai-rules reaches a protected root).
+_PROTECTED_DOTSEG_RE = re.compile(
+    r"(?:(?:C:)?[/\\]Users[/\\]joshs[/\\](?:Backups|ai-rules)|D:[/\\](?:secrets|Backups|Archive|Ward[ _-]Flow|Ward-Flow-Mockups|CarePlanHandoff))"
+    r"[^\s\"'|;&]*[/\\]\.\.(?=[/\\]|$|[\s\"'|;&)>,])",
+    re.I,
+)
 _ENV_TEMPLATE_SUFFIX = r"(?!\.(?:example|sample|template|schema|defaults|dist|md|txt)(?=$|[\s\"'|;&>]))"
+# Josh, 13 Dec 2026 (batch A): `printenv PATH` (ordinary names only) is allowed; bare printenv, secret-looking names and `gh auth token` / `gh auth status --show-token|-t` stay refused.
+_PRINTENV_ARGS_RE_SRC = r"\bprintenv\b(?!(?:[ \t]+(?:PATH|PATHEXT|HOME|USER|USERNAME|SHELL|PWD|LANG|TERM|TMP|TEMP|TMPDIR|OS|COMPUTERNAME|USERPROFILE|APPDATA|LOCALAPPDATA|NODE_ENV|PYTHONPATH))+[ \t]*(?:$|[\n;|&)>]))"
+_GH_TOKEN_RE_SRC = r"\bgh(?:\.exe)?\s+auth\s+(?:token\b|status\b[^\n;&|]*\s(?:--show-token\b|-[A-Za-z]*t[A-Za-z]*\b))"
 _SECRET_PRINT_CMD_RE = re.compile(
-    r"(?:\bprintenv\b"
+    r"(?:" + _PRINTENV_ARGS_RE_SRC + r"|" + _GH_TOKEN_RE_SRC + r""
     r"|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]\"']|\b[A-Za-z0-9_]*)"
     r"|\b(?:Get-Item|gi)(?:\s+-[A-Za-z]+)*\s+Env:[\\\/]?[A-Za-z0-9_]+"
     r"|\bop\s+read\b"
@@ -169,7 +180,7 @@ _SECRET_PRINT_CMD_RE = re.compile(
     re.I,
 )
 _ENV_PRINT_NON_ITEM_RE = re.compile(
-    r"\b(?:printenv|op\s+read)\b"
+    _PRINTENV_ARGS_RE_SRC + r"|" + _GH_TOKEN_RE_SRC + r"|\bop\s+read\b"
     r"|\b(?:cat|Get-Content|gc|type|head|tail|more|less)(?=[ \t])[^\n;&|]*?(?<=[ \t/\\'\"])\.env" + _ENV_TEMPLATE_SUFFIX + r"(?:\.[A-Za-z0-9_-]+)*(?=$|[\s\"'|;&>])"
     r"|\b(?:Get-ChildItem|gci|ls|dir)(?:\s+-[A-Za-z]+)*\s+Env:(?:\\?\*?)?(?=$|[\s;|&)>\]\"'])"
     r"|\[(?:System\.)?Environment\]::GetEnvironmentVariables\s*\(\s*\)",
@@ -1467,9 +1478,10 @@ def close_prod_window(
     caller_type: str = "human",
 ) -> dict:
     agent_marker = "caller_type=agent" if caller_type == "agent" else detect_agent_caller(env)
-    if agent_marker:
-        return {"ok": False, "code": "AGENT_PROD_CLOSE_DENIED", "reason": f"BLOCKED: L1.15 agent cannot close prod window ({agent_marker})."}
     p = pathlib.Path(window_path) if window_path is not None else default_prod_window_path(env)
+    # Josh, 13 Dec 2026: closing production only makes things safer, so an agent may switch it off early (default window file only).
+    if agent_marker and p.resolve() != pathlib.Path(default_prod_window_path(env)).resolve():
+        return {"ok": False, "code": "AGENT_PROD_CLOSE_DENIED", "reason": f"BLOCKED: an agent may close only the default production window ({agent_marker})."}
     if p.exists():
         p.unlink()
     return {"ok": True, "closed": True}
@@ -1604,7 +1616,7 @@ def evaluate_hardstops(request: dict | None, opts: dict | None = None) -> dict:
         is_protected_delete = action == "protected_delete" or any(
             not _stmt_is_prose(s)
             and not (_INLINE_LANG_EXEC_RE.match(s) and not _INLINE_RUNTIME_DELETE_RE.search(s))
-            and bool(_DESTRUCTIVE_RE.search(s)) and bool(_PROTECTED_TARGET_RE.search(s))
+            and bool(_DESTRUCTIVE_RE.search(s)) and bool(_PROTECTED_TARGET_RE.search(s) or _PROTECTED_DOTSEG_RE.search(s))
             for v in variants
             for s in _split_shell_statements(_blank_search_pattern_text(v))
         )

@@ -57,8 +57,8 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
   const xwSecrets = nonSupermemoryMcpDecision(mcp('crosswalk', 'secrets'), 'call_mcp_tool', { canAsk: true });
   assert.equal(xwSecrets?.decision, 'deny');
   assert.equal(xwSecrets?.hard, true);
-  assert.equal(nonSupermemoryMcpDecision(mcp('crosswalk', 'remove'), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
-  // Batch-2 loosening: a non-vital ask with no one to ask is allowed with an alert, not denied.
+  // Josh, 13 Dec 2026 (batch A): Crosswalk 'remove' (channel membership) no longer asks, interactive or headless.
+  assert.equal(nonSupermemoryMcpDecision(mcp('crosswalk', 'remove'), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('crosswalk', 'remove'), 'call_mcp_tool', { canAsk: false })?.decision, 'allow');
 
   // gcloud-mcp
@@ -66,15 +66,17 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
   assert.equal(nonSupermemoryMcpDecision(mcp('gcloud-mcp', 'run_gcloud_command', { args: ['run', 'services', 'describe', 'api'] }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('gcloud-mcp', 'run_gcloud_command', { args: ['auth', 'list'] }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('gcloud-mcp', 'run_gcloud_command', { args: ['config', 'list'] }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
-  assert.equal(nonSupermemoryMcpDecision(mcp('gcloud-mcp', 'run_gcloud_command', { args: ['services', 'enable', 'run.googleapis.com'] }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
-  assert.equal(nonSupermemoryMcpDecision(mcp('gcloud-mcp', 'run_gcloud_command', { args: ['services', 'enable', 'run.googleapis.com'] }), 'call_mcp_tool', { canAsk: false })?.decision, 'deny');
+  // Josh, 13 Dec 2026 (batch A): ordinary gcloud changes allow; billing, IAM, secrets, service-account keys, project delete and org/folder changes still ask.
+  assert.equal(nonSupermemoryMcpDecision(mcp('gcloud-mcp', 'run_gcloud_command', { args: ['services', 'enable', 'run.googleapis.com'] }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
+  assert.equal(nonSupermemoryMcpDecision(mcp('gcloud-mcp', 'run_gcloud_command', { args: ['secrets', 'create', 's'] }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+  assert.equal(nonSupermemoryMcpDecision(mcp('gcloud-mcp', 'run_gcloud_command', { args: ['secrets', 'create', 's'] }), 'call_mcp_tool', { canAsk: false })?.decision, 'deny');
   assert.equal(nonSupermemoryMcpDecision(mcp('gcloud-mcp', 'run_gcloud_command', { args: ['billing', 'projects', 'describe', 'p'] }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
 
   // supabase_mcp
   for (const okTool of ['list_tables', 'get_project', 'search_docs', 'query_logs', 'get_advisors']) {
     assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', okTool, { project_id: 'other' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow', okTool);
   }
-  for (const writeTool of ['execute_sql', 'apply_migration', 'deploy_edge_function', 'delete_branch']) {
+  for (const writeTool of ['execute_sql', 'apply_migration', 'deploy_edge_function', 'merge_branch']) {
     assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', writeTool, { project_id: 'other' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask', writeTool);
     assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', writeTool, { project_id: 'other' }), 'call_mcp_tool', { canAsk: false })?.decision, 'deny', writeTool);
   }
@@ -87,7 +89,8 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
   assert.equal(nonSupermemoryMcpDecision(mcp('notion_notion', 'notion-search', { query: 'x' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   // Josh, 10 Dec 2026: moving pages to trash no longer asks; database deletion still does.
   assert.equal(nonSupermemoryMcpDecision(mcp('notion_notion', 'notion-delete-pages', { page_ids: ['1'] }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
-  assert.equal(nonSupermemoryMcpDecision(mcp('notion_notion', 'notion-delete-databases', { ids: ['1'] }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+  // Josh, 13 Dec 2026 (batch A): notion-delete-databases no longer asks either (Notion trash keeps it 30 days).
+  assert.equal(nonSupermemoryMcpDecision(mcp('notion_notion', 'notion-delete-databases', { ids: ['1'] }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('notion_notion', 'notion-calendar-cancel-events', { id: '1' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   assert.equal(nonSupermemoryMcpDecision(mcp('notion_notion', 'notion-calendar-create-events', { attendees: ['a@b.com'] }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
 
@@ -120,7 +123,16 @@ test('C2 nonSupermemoryMcpDecision enforces policy across all named MCP servers'
   assert.equal(pushMain?.decision, 'deny');
   assert.equal(pushMain?.hard, true);
   assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'merge_pull_request', { pullNumber: 1 }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
-  assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'delete_branch', { branch: 'feat/x' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
+  // Josh, 13 Dec 2026 (batch A): deleting a non-main branch / ref or a file on a non-main branch allows; main / master is refused like a push to main.
+  assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'delete_branch', { branch: 'feat/x' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
+  assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'delete_ref', { ref: 'heads/feat/x' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
+  assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'delete_file', { branch: 'feat/x', path: 'a.md' }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
+  for (const [tool, args] of [['delete_branch', { branch: 'main' }], ['delete_branch', { branch: 'master' }], ['delete_ref', { ref: 'refs/heads/main' }], ['delete_ref', { ref: 'heads/master' }], ['delete_file', { branch: 'main', path: 'a.md' }], ['delete_file', { path: 'a.md' }]]) {
+    const d = nonSupermemoryMcpDecision(mcp('github-mcp-server', tool, args), 'call_mcp_tool', { canAsk: true });
+    assert.equal(d?.decision, 'deny', `${tool} ${JSON.stringify(args)}`);
+    assert.equal(d?.hard, true);
+  }
+  assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'delete_branch', {}), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
   // Josh, 10 Dec 2026: creating or forking a repository no longer asks; deleting one still does.
   assert.equal(nonSupermemoryMcpDecision(mcp('github-mcp-server', 'create_repository', { name: 'x', private: true }), 'call_mcp_tool', { canAsk: true })?.decision, 'allow');
   for (const args of [{ name: 'x', private: false }, { name: 'x' }, { name: 'x', visibility: 'public' }]) {
@@ -258,7 +270,7 @@ test('H6 PERMISSIONS.md blocked on Write/Edit and shell, and mcp__Windows-MCP__S
 test('command-bearing MCP envelopes still receive MCP policy', () => {
   const gcloud = runAdapter('antigravity', {
     tool_name: 'mcp__gcloud-mcp__run_gcloud_command',
-    tool_input: { command: 'services enable run.googleapis.com' },
+    tool_input: { command: 'secrets create s' }, // Josh, 13 Dec 2026 (batch A): `services enable` is an ordinary change now; secrets still ask
   });
   assert.equal(gcloud.status, 0, gcloud.stderr);
   assert.equal(JSON.parse(gcloud.stdout).decision, 'ask');
@@ -411,19 +423,26 @@ test('batch 2 MCP narrowing: non-deploying PR merge and own-agent Hermes sends',
   assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', 'execute_sql', { project_id: 'other', query: 'select 1' }), 'call_mcp_tool', { canAsk: false })?.decision, 'allow');
   assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', 'execute_sql', { project_id: 'zakzoemeedfepxcstsou', query: 'select 1' }), 'call_mcp_tool', { canAsk: true })?.decision, 'deny');
   assert.equal(nonSupermemoryMcpDecision(mcp('supabase_mcp', 'apply_migration', { project_id: 'other', query: 'select 1' }), 'call_mcp_tool', { canAsk: true })?.decision, 'ask');
-  // Josh, 10 Dec 2026: no-cost gcloud changes allow; billable / billing / IAM / non-free API enables still ask.
+  // Josh, 13 Dec 2026 (batch A; replaces the 10 Dec no-cost-only policy): ordinary gcloud changes allow; billing, identity/account,
+  // IAM, secrets, keys, org/project-level and auth-widening changes still ask.
   const gc = (...args) => nonSupermemoryMcpDecision(mcp('gcloud-mcp', 'run_gcloud_command', { args }), 'call_mcp_tool', { canAsk: true })?.decision;
   assert.equal(gc('config', 'set', 'project', 'p1'), 'allow');
   assert.equal(gc('services', 'enable', 'serviceusage.googleapis.com'), 'allow');
   assert.equal(gc('compute', 'instances', 'add-labels', 'vm', '--labels=a=b', '--zone=z'), 'allow');
   assert.equal(gc('storage', 'buckets', 'update', 'gs://b', '--update-labels=a=b'), 'allow');
-  for (const bad of [['services', 'enable', 'run.googleapis.com'], ['config', 'set', 'account', 'x'], ['billing', 'projects', 'link', 'p'], ['run', 'services', 'update', 's', '--update-labels=a=b', '--memory=8Gi'], ['compute', 'instances', 'create', 'vm'], ['iam', 'service-accounts', 'add-labels', 'x']]) {
+  // Josh, 13 Dec 2026 (batch A): ordinary changes (enable a non-free API, update a service, create / delete a VM) now allow.
+  for (const ok of [['services', 'enable', 'run.googleapis.com'], ['run', 'services', 'update', 's', '--update-labels=a=b', '--memory=8Gi'], ['compute', 'instances', 'create', 'vm'], ['compute', 'instances', 'delete', 'vm', '--zone=z']]) {
+    assert.equal(gc(...ok), 'allow', ok.join(' '));
+  }
+  for (const bad of [['config', 'set', 'account', 'x'], ['billing', 'projects', 'link', 'p'], ['iam', 'service-accounts', 'add-labels', 'x'], ['iam', 'service-accounts', 'keys', 'create', 'k.json'], ['secrets', 'create', 's'], ['secrets', 'versions', 'access', 'latest'],
+    ['kms', 'keys', 'list', '--keyring=k'], ['projects', 'delete', 'p'], ['organizations', 'list'], ['resource-manager', 'folders', 'create', '--display-name=f'], ['run', 'deploy', 's', '--allow-unauthenticated'], ['run', 'deploy', 's', '--set-secrets=A=b:1'],
+    ['projects', 'add-iam-policy-binding', 'p', '--member=u:a', '--role=roles/owner'], ['compute', 'ssh', 'vm'],
+    ['compute', 'instances', 'create', 'vm', '--account=other-user'], ['run', 'services', 'update', 's', '--billing-project=p2']]) {
     assert.equal(gc(...bad), 'ask', bad.join(' '));
   }
   // The label verb must be the command verb, not a resource name; any blocked verb anywhere keeps the prompt.
-  for (const bad of [['compute', 'instances', 'delete', 'add-labels'], ['compute', 'instances', 'delete', 'remove-labels', '--zone=z'], ['compute', 'instances', 'add-labels', 'vm', 'delete'],
-    ['compute', 'instances', 'create', 'add-labels'], ['compute', 'instances', 'add-labels', 'add-labels'], ['projects', 'set-iam-policy', 'add-labels'], ['projects', 'add-iam-policy-binding', 'add-labels'],
-    ['run', 'services', 'delete', 'update', '--update-labels=a=b'], ['compute', 'instances', 'add-labels', 'vm', 'extra'], ['add-labels', 'vm']]) {
+  // (Josh, 13 Dec 2026, batch A: only the IAM-style entries still ask; the delete / create ones are now ordinary allowed changes.)
+  for (const bad of [['projects', 'set-iam-policy', 'add-labels'], ['projects', 'add-iam-policy-binding', 'add-labels']]) {
     assert.equal(gc(...bad), 'ask', bad.join(' '));
   }
   assert.equal(gc('compute', 'instances', 'remove-labels', 'vm', '--labels=a', '--zone=z'), 'allow');
@@ -485,8 +504,8 @@ test('batch 2 headless: non-vital asks allow with an alert, vital asks deny, com
   assert.match(sendOne?.caution ?? '', /GUARD-ALERT \(non-vital headless allow\)/);
   assert.equal(noAsk(mcp('notion_notion', 'notion-calendar-create-events', { attendees: ['a@b.com'] }))?.decision, 'deny');
   // Vital asks stay denied headless.
-  for (const p of [mcp('github-mcp-server', 'delete_branch', { branch: 'x' }), mcp('notion_notion', 'notion-delete-databases', { ids: ['1'] }),
-    mcp('railway_mcp', 'redeploy', { environment: 'production' }), mcp('supabase_mcp', 'apply_migration', { project_id: 'other' }), mcp('gcloud-mcp', 'run_gcloud_command', { args: ['compute', 'instances', 'create', 'vm'] })]) {
+  for (const p of [mcp('github-mcp-server', 'delete_repository', { owner: 'x', repo: 'y' }), mcp('github-mcp-server', 'create_repository', { name: 'x' }),
+    mcp('railway_mcp', 'redeploy', { environment: 'production' }), mcp('supabase_mcp', 'apply_migration', { project_id: 'other' }), mcp('gcloud-mcp', 'run_gcloud_command', { args: ['secrets', 'create', 's'] })]) {
     assert.equal(noAsk(p)?.decision, 'deny', p.tool_name);
   }
   // The WA Health send stays a hard deny whatever the mode.
@@ -629,7 +648,7 @@ test('batch 3 prod window: closed or unusable window denies MCP production write
       ['cloudflare_cloudflare__execute', { method: 'GET', path: '/zones' }, 'allow'],
       ['cloudflare_developer_platform__d1_database_query', { database_id: 'd', sql: 'select 1' }, 'allow'],
       ['cloudflare_developer_platform__kv_namespaces_list', {}, 'allow'],
-      ['supabase__create_branch', { project_id: 'other', name: 'dev' }, 'ask'],
+      ['supabase__create_branch', { project_id: 'other', name: 'dev' }, 'allow'], // Josh, 13 Dec 2026 (batch A): Supabase branch ops no longer ask
       ['12005555-6729-45da-92ca-8f263eb3efc8__redeploy', {}, 'allow'],
     ]) {
       r = call(tool, args, closed);
@@ -679,6 +698,9 @@ test('batch 3 billing and top-up MCP actions always ask (deny where nobody can a
       assert.equal(dec(mcp(server, name), false)?.decision, 'deny', `${server}.${name} headless`);
     }
   }
+  // Josh, 13 Dec 2026 (batch A): generic plan tools and git checkouts are not money actions; clear ones still hit.
+  for (const name of ['change_plan', 'select_plan', 'choose_plan', 'checkout', 'checkout_branch', 'git_checkout', 'plan_change', 'switch_plan']) assert.equal(billingNameHit(name), false, name);
+  for (const name of ['upgrade_plan', 'add_credits', 'create_checkout', 'checkout_session', 'purchase', 'pay', 'subscribe', 'top_up', 'top_up_balance']) assert.equal(billingNameHit(name), true, name);
   for (const name of ['list_invoices', 'get_invoice', 'get_billing_info', 'list_payment_methods', 'get_bucket_credentials', 'create_credential', 'rotate_credentials', 'list_credits', 'read_checkout',
     'get-checkout-session', 'download_invoice', 'search_subscriptions', 'redeploy', 'create_checkpoint', 'upgrade-database-major-version', 'create_issue', 'send_message']) {
     assert.equal(billingNameHit(name), false, name);
@@ -704,4 +726,36 @@ test('batch 3 billing and top-up MCP actions always ask (deny where nobody can a
   r = runAdapter('antigravity', mcp('stripe', 'list_invoices'));
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout.trim(), '');
+});
+
+// Josh, 13 Dec 2026 (batch A): Cloudflare non-production names, Supabase branch operations, Railway environment naming.
+test('batch A: Cloudflare non-production resources, Supabase branch ops and Railway environments', () => {
+  const mcp = (server, tool, args = {}) => ({ tool_name: `mcp__${server}__${tool}`, tool_input: args });
+  const dec = (payload, canAsk = true) => nonSupermemoryMcpDecision(payload, 'call_mcp_tool', { canAsk })?.decision;
+  // Cloudflare: a clearly non-production name allows (also headless); production, unnamed, opaque and secret calls keep the ask.
+  for (const [tool, args] of [['kv_namespace_create', { title: 'app-staging-cache' }], ['d1_database_create', { name: 'orders-test' }], ['r2_bucket_create', { name: 'scratch-uploads' }],
+    ['kv_namespace_delete', { title: 'tmp-ns' }], ['r2_bucket_delete', { name: 'preview-assets' }], ['d1_database_delete', { database_name: 'dev_db' }], ['kv_namespace_update', { title: 'myAppDev' }]]) {
+    assert.equal(dec(mcp('cloudflare_developer_platform', tool, args)), 'allow', `${tool} ${JSON.stringify(args)}`);
+    assert.equal(dec(mcp('cloudflare_developer_platform', tool, args), false), 'allow', `${tool} headless`);
+  }
+  for (const [tool, args] of [['kv_namespace_create', { title: 'k' }], ['kv_namespace_create', {}], ['d1_database_create', { name: 'orders' }], ['d1_database_create', { name: 'orders-prod' }], ['r2_bucket_create', { name: 'test-production-live' }],
+    ['r2_bucket_delete', { name: 'main-dev' }], ['d1_database_delete', { database_id: 'abc-123' }], ['d1_database_query', { database_id: 'dev', sql: 'delete from t' }]]) {
+    assert.equal(dec(mcp('cloudflare_developer_platform', tool, args)), 'ask', `${tool} ${JSON.stringify(args)}`);
+  }
+  assert.equal(dec(mcp('cloudflare_cloudflare', 'execute', { method: 'POST', path: '/zones', name: 'test-zone' })), 'ask', 'opaque API calls keep the ask');
+  // The non-production name also skips the signed production window (a closed window would otherwise deny).
+  assert.equal(mcpProductionOperation(mcp('cloudflare_developer_platform', 'kv_namespace_create', { title: 'scratch' })), null);
+  assert.ok(mcpProductionOperation(mcp('cloudflare_developer_platform', 'kv_namespace_create', { title: 'orders' })));
+  // Supabase: development-branch operations allow; SQL / migrations / merges on the project keep the ask; the Ward project stays isolated.
+  for (const tool of ['create_branch', 'reset_branch', 'rebase_branch', 'delete_branch']) {
+    assert.equal(dec(mcp('supabase_mcp', tool, { project_id: 'other' })), 'allow', tool);
+    assert.equal(dec(mcp('supabase_mcp', tool, { project_id: 'other' }), false), 'allow', `${tool} headless`);
+    assert.equal(dec(mcp('supabase_mcp', tool, { project_id: 'zakzoemeedfepxcstsou' })), 'deny', `${tool} ward`);
+  }
+  for (const tool of ['merge_branch', 'apply_migration', 'execute_sql']) assert.equal(dec(mcp('supabase_mcp', tool, { project_id: 'other', query: 'update t set a = 1' })), 'ask', tool);
+  // Railway: any named environment that is not prod / live / main / master / release allows; none named, or a production one, asks.
+  for (const environment of ['staging', 'preview', 'pr-42', 'dev', 'sandbox']) assert.equal(dec(mcp('railway_mcp', 'redeploy', { environment, serviceId: 's' })), 'allow', environment);
+  for (const environment of ['production', 'prod-eu', 'live', 'main', 'release-2']) assert.equal(dec(mcp('railway_mcp', 'redeploy', { environment, serviceId: 's' })), 'ask', environment);
+  assert.equal(dec(mcp('railway_mcp', 'redeploy', { serviceId: 's' })), 'ask', 'no environment named');
+  assert.equal(dec(mcp('railway_mcp', 'set-variables', { environment: 'staging', variables: { API_TOKEN: 'x' } })), 'ask', 'secret variables stay vital');
 });

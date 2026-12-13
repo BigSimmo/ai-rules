@@ -5,7 +5,7 @@ description: "Tier-3 Self-Heal Surgeon protocol for bounded root-cause repairs w
 
 # Self-Heal Surgeon (Tier-3 Repair Protocol)
 
-Use this protocol whenever dispatched as a Tier-3 Surgeon from a Repair Ticket (`self-heal-escalate.ps1` / Paperclip `Agent Ops` / Crosswalk fallback) after Tier-1 deterministic heals exhausted backoff or Tier-2 triage isolated a multi-file config, hook, MCP, or code defect.
+Use this protocol whenever dispatched as a Tier-3 Surgeon from a Repair Ticket (`self-heal-escalate.ps1` / Paperclip `Agent Ops`) after Tier-1 deterministic heals exhausted backoff or Tier-2 triage isolated a multi-file config, hook, MCP, or code defect.
 
 ## Mandatory 5-Step Surgeon Contract
 

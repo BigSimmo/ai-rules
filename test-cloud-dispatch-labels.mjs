@@ -36,13 +36,22 @@ test('unreadable spec uses the built-in copy', () => {
 });
 
 test('a broken spec stays strict', () => {
-  const pats = [['wa_health_label', /\bwa\s+health\b/i]];
+  const pats = [['patient_umrn', /\bumrns?\b/i]];
   assert.throws(() => createLabelContext({ ...DEFAULT_SPEC, exclusion_cue_regex: '(' }));
-  assert.equal(firstBlocking('WA Health roster', pats), 'wa_health_label');
+  assert.equal(firstBlocking('UMRN roster', pats), 'patient_umrn');
 });
 
 test('global-flag patterns are not affected by lastIndex', () => {
-  const g = /\bwa\s+health\b/gi;
-  assert.equal(firstBlocking('Summarise WA Health mail.', [['wa_health_label', g]]), 'wa_health_label');
-  assert.equal(firstBlocking('Summarise WA Health mail.', [['wa_health_label', g]]), 'wa_health_label');
+  const g = /\bumrns?\b/gi;
+  assert.equal(firstBlocking('Summarise the UMRN list.', [['patient_umrn', g]]), 'patient_umrn');
+  assert.equal(firstBlocking('Summarise the UMRN list.', [['patient_umrn', g]]), 'patient_umrn');
+});
+
+// Josh, 13 Dec 2026 (batch A): bare WA Health / Medicare labels are no longer in the refusal set.
+test('WA Health and Medicare labels are not tripwires any more', () => {
+  const names = Object.keys(loadSpec().patterns);
+  assert.deepEqual(names, ['patient_umrn']);
+  const pats = casePatterns();
+  assert.equal(firstBlocking('WA Health roster and Medicare rebate item numbers', pats), null);
+  assert.equal(firstBlocking('UMRN 1234567', pats), 'patient_umrn');
 });

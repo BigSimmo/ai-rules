@@ -38,6 +38,7 @@ const cases = [
   ['mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'GITHUB_DELETE_A_REPOSITORY' }] }, 'pass'],
   // Josh, 12 Dec 2026: narrowed server match and benign delete objects.
   ['mcp__memorystore-redis__delete_key', {}, 'pass'],
+  ['mcp__memory\u00e9leak__delete_note', {}, 'pass'],
   ['mcp__nomemoryleak__delete_all', {}, 'pass'],
   ['mcp__memory-bank__delete_note', {}, 'stop'],
   ['mcp__openmemory__forget', {}, 'stop'],
@@ -47,6 +48,15 @@ const cases = [
   ['mcp__memory__remove_label', {}, 'pass'],
   ['mcp__supermemory__clear_cache', {}, 'pass'],
   ['mcp__supermemory__forget_memory', {}, 'stop'],
+  // Josh, 13 Dec 2026 (batch A): the server name must contain a token exactly equal to a memory product.
+  ['mcp__claudeMemory__delete_note', {}, 'stop'],
+  ['mcp__basicmemory__delete_note', {}, 'stop'],
+  ['mcp__zep-cloud__delete_session', {}, 'stop'],
+  ['mcp__letta__delete_note', {}, 'stop'],
+  ['mcp__memoryleak__delete_note', {}, 'pass'],
+  ['mcp__supermemoryfoo__delete_note', {}, 'pass'],
+  ['mcp__zeplin__delete_note', {}, 'pass'],
+  ['mcp__lettabox__delete_note', {}, 'pass'],
 ];
 let bad = 0;
 for (const [t, i, want] of cases) {
