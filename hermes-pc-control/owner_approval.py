@@ -162,10 +162,58 @@ def fetch_comment(policy: dict[str, Any], issue_id: str, comment_id: str, token:
     return c
 
 
+class _LedgerLock:
+    """Exclusive lock held across the replay check and the ledger write, so two concurrent requests cannot both
+    use one approval (Hermes review of JOSA-490, 13 Dec 2026)."""
+
+    def __init__(self, ledger: str):
+        self.path = ledger + ".lock"
+        self.fh = None
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
+        self.fh = open(self.path, "a+")
+        try:
+            import fcntl
+            fcntl.flock(self.fh.fileno(), fcntl.LOCK_EX)
+        except ImportError:  # Windows
+            import msvcrt
+            self.fh.seek(0)
+            msvcrt.locking(self.fh.fileno(), msvcrt.LK_LOCK, 1)
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            try:
+                import fcntl
+                fcntl.flock(self.fh.fileno(), fcntl.LOCK_UN)
+            except ImportError:
+                import msvcrt
+                self.fh.seek(0)
+                msvcrt.locking(self.fh.fileno(), msvcrt.LK_UNLCK, 1)
+        finally:
+            self.fh.close()
+        return False
+
+
 def consume(ledger: str, result: dict[str, Any]) -> None:
     with open(ledger, "a", encoding="utf-8") as fh:
         fh.write(json.dumps({"comment_id": result["comment_id"], "plan": result["plan"],
                              "bundle_sha256": result["bundle_sha256"], "used_at": result["verified_at"]}) + "\n")
+
+
+def verify_and_consume(comment: dict[str, Any], *, issue_id: str, plan: str, bundle_sha: str,
+                       policy: dict[str, Any], ledger: str, consume_it: bool) -> dict[str, Any]:
+    """Verify; with consume_it, the replay check and the ledger write happen under one exclusive lock."""
+    def check() -> dict[str, Any]:
+        return verify(comment, issue_id=issue_id, plan=plan, bundle_sha=bundle_sha, policy=policy,
+                      used_ids=_load_ledger(ledger), now=dt.datetime.now(dt.timezone.utc))
+    if not consume_it:
+        return check()
+    with _LedgerLock(ledger):
+        res = check()
+        consume(ledger, res)
+        return res
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -194,10 +242,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             if not token:
                 raise Refused("PAPERCLIP_READ_TOKEN is not set")
             comment = fetch_comment(policy, a.issue, a.comment, token)
-        res = verify(comment, issue_id=a.issue, plan=a.plan, bundle_sha=a.bundle_sha, policy=policy,
-                     used_ids=_load_ledger(a.ledger), now=dt.datetime.now(dt.timezone.utc))
-        if a.consume:
-            consume(a.ledger, res)
+        res = verify_and_consume(comment, issue_id=a.issue, plan=a.plan, bundle_sha=a.bundle_sha, policy=policy,
+                                 ledger=a.ledger, consume_it=a.consume)
         print(json.dumps(res, ensure_ascii=False))
         return 0
     except Refused as exc:

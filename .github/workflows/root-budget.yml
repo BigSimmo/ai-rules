@@ -102,6 +102,8 @@ jobs:
         run: |
           node --test agentvault/test-agentvault-mcp.mjs
           node --test agentvault/test-agentvault-guard.mjs
+      - name: pc-monitor connector (made-up data)
+        run: node --test pc-monitor/test-pc-monitor.mjs
       - name: Vital hardstops (JS and Python)
         run: |
           node --test test-hardstops.mjs
@@ -121,6 +123,8 @@ jobs:
           python -B test-estate-ledger.py
           python -B ledger/estate_ledger.py check
           python -B test-supermemory-grok-optout.py
+      - name: Cloud library copy sync (patient filter, no-delete rails)
+        run: python -B mcp/library-cloud-sync/test_library_cloud_sync.py
 
   windows-guard-regressions:
     runs-on: windows-latest
