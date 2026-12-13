@@ -145,10 +145,26 @@ Josh counts as Hermes Cloud's, and an empty marker does not hide another one.
 **Live (PR 341):** the shell guard runs in every PC agent's pre-tool hook (`run-ward-shell-hook.mjs` for Claude and
 Codex, `shared-guard-adapter.mjs` for the rest), before any other early exit.
 
-**Not live yet:** make the Paperclip adapters, the Crosswalk pick-up, the cloud-to-PC hand-off receiver and
-the Hermes Cloud to Hermes Local route add `originEnv()` (`PC_TASK_ORIGIN`, `PC_TASK_VIA`) when they start an agent;
-set OpenClaw's Windows node, and the hand-off receiver's OpenClaw targets, to refuse Cloud-origin exec. Until then this
-branch changes nothing on the PC.
+**Origin marking (13 Dec 2026; Josh, relayed from his PC chat: "go ahead and complete all of this for me", and "you go
+ahead and do this for me and merge both" for this PR and #341).** The five routes below that start a PC agent now mark
+Cloud work or refuse it. Scheduled jobs (`scheduled`) and direct launches of other agents (`other-agents`) are not
+covered here: they still rely on the gated command that creates them. The launchers live outside this repo, so `implementation/cloud-origin-marking/` keeps a patch of each live edit, and
+`test-cloud-origin-routes.mjs` checks each one on the PC (skipped where a launcher is absent):
+
+| Route | Launcher | What it does |
+|---|---|---|
+| `paperclip` | PC worker `paperclip-pc-worker.mjs` (`originForLease`) | Any issue an agent made (`createdByAgentId`), or one with no issue details, starts its agent with `PC_TASK_ORIGIN=hermes-cloud`, `PC_TASK_VIA=paperclip`. Only an issue Josh made (`createdByUserId`; he is the board's only user) runs unmarked. The mark is set last, so nothing in the lease can clear it, and a Cloud task never inherits an approved-run id. If `cloud-intake.mjs` cannot be loaded, the task is marked anyway |
+| `crosswalk` | `crosswalk-to-paperclip.py` writes `pc-task-origin: <poster>` into the mirrored issue; the PC worker reads it | A task Josh did not post runs marked with `PC_TASK_VIA=crosswalk`, even when Josh's key made the mirror. The line can only add a mark: a forged `pc-task-origin: Josh` line cannot clear one. `crosswalk_peek.py` only counts tasks and starts nothing |
+| `hermes-local-handoff` | Shell gate (`approvedRunEnv`) for `hermes chat --oneshot` over the key; Hermes bridge `external_agents_mcp.py` (`_clean_child_env`) | Gate runs are marked as before, and a `hermes chat` run is tagged `PC_TASK_VIA=hermes-local`. The bridge keeps the mark (and `HERMES_TASK_ORIGIN`) on every agent it starts, adds it when the route chain names Hermes Cloud, and drops `PC_TASK_APPROVED_ID` |
+| `cloud-handoff-receiver` | The hand-off receiver's worker (`pc_worker.py`, `_handle_ask_local_hermes`) | Always marked (`PC_TASK_VIA=handoff`), because every request there comes from the cloud. The receiver starts no other agent |
+| `openclaw-node` | PC worker (OpenClaw seats), `run-openclaw.mjs`, the bridge's `openclaw_run`, `openclaw-task.ps1` | Cloud-marked tasks are refused before anything reaches OpenClaw. `openclaw-task.ps1` still runs its health and status reads, which start no OpenClaw task |
+
+Python and PowerShell launchers can call `node cloud-intake.mjs --origin-env --board <board> --via <route>` (or
+`cloud_origin_env.py`); `startForTask()` is the same check for Node. Still open: OpenClaw's own gateway (cloud-side)
+can send `system.run` to the Windows node for a session that Hermes Cloud starts there directly, without going
+through these PC launchers. The node runs with `security: full, ask: off`, so blocking that needs a gateway plugin
+change and a deploy, which waits for Josh. Until each PC agent's hooks run `cloud-origin-shell-guard.mjs` (PR 341),
+the mark has no effect on that agent.
 
 **What it cannot stop (independent review, 12 Dec 2026).** Every agent runs as the same Windows user, and the relaying
 agent names itself (`--by`), so the gate cannot prove an answer came from Claude or Codex: an agent that ignores its
