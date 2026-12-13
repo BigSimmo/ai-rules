@@ -399,8 +399,16 @@ function closeRequest(request, env) {
   rmSync(path.join(p.pending, `${request.id}.json`), { force: true });
 }
 
-export function approvedRunEnv(env, request) {
+// Hermes Cloud to Hermes Local over the key (`hermes chat --oneshot ...`): the PC Hermes it starts, and every agent that
+// one starts through the Hermes bridge, is marked PC_TASK_VIA=hermes-local (spec "Other routes in", 13 Dec 2026).
+const HERMES_CHAT_RE = /^\s*(?:&\s*)?(?:["']?[^"'\s]*[\\/])?hermes(?:\.exe|\.cmd|\.ps1)?["']?\s+(?:-p\s+\S+\s+)?chat\b/i;
+
+export function approvedRunEnv(env, request, command = request?.command) {
   const out = { ...env, PC_TASK_ORIGIN: 'hermes-cloud', PC_TASK_APPROVED_ID: request.id };
+  if (!String(out.PC_TASK_VIA ?? '').trim()) {
+    if (HERMES_CHAT_RE.test(String(command ?? ''))) out.PC_TASK_VIA = 'hermes-local';
+    else delete out.PC_TASK_VIA;
+  }
   return out;
 }
 
@@ -610,7 +618,7 @@ export async function handleRequest(command, {
       return { exit: EXIT.refused, stdout: '', stderr: 'REFUSED by the PC shell gate: another approved command is still running. Ask again when it has finished. Nothing was run.\n' };
     }
     const auto = { id: `auto-${shortHash(`${command}${started}`).slice(0, 8)}` };
-    const res = await run(command, { cwd, env: approvedRunEnv(env, auto) });
+    const res = await run(command, { cwd, env: approvedRunEnv(env, auto, command) });
     const out = filterOutput(res.output);
     logLine({ id: auto.id, command, hash, cwd, via, outcome: pre.standing ? 'standing' : 'low-risk', reason: res.timedOut ? 'stopped at the 10-minute limit' : null, exit: res.code, ms: res.ms }, { env });
     return { exit: res.code, stdout: out.text, stderr: res.timedOut ? 'Stopped at the 10-minute limit.\n' : '' };
@@ -643,7 +651,7 @@ export async function handleRequest(command, {
   }
   let res;
   try {
-    res = await run(command, { cwd, env: approvedRunEnv(env, request) });
+    res = await run(command, { cwd, env: approvedRunEnv(env, request, command) });
   } finally {
     releaseRun(request, { env });
   }

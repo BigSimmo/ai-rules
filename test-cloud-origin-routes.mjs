@@ -1,0 +1,151 @@
+// Routes that start a PC agent on Hermes Cloud's behalf mark it (PC_TASK_ORIGIN / PC_TASK_VIA) or refuse it
+// (docs/hermes-cloud-pc-shell-approval-spec.md, "Other routes in"). The launchers live outside this repo
+// (~/.paperclip, %LOCALAPPDATA%\hermes); each test is skipped where its launcher is not on this machine.
+// Made-up data only; nothing is sent anywhere. Run: node --test test-cloud-origin-routes.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const here = p => fileURLToPath(new URL(p, import.meta.url));
+const INTAKE = here('./cloud-intake.mjs');
+const HOME = os.homedir();
+const WORKER = path.join(HOME, '.paperclip', 'pc-worker', 'paperclip-pc-worker.mjs');
+const ORIGIN_KEYS = ['PC_TASK_ORIGIN', 'PC_TASK_VIA', 'PC_TASK_APPROVED_ID', 'HERMES_TASK_ORIGIN'];
+const cleanEnv = (extra = {}) => { const e = { ...process.env }; for (const k of ORIGIN_KEYS) delete e[k]; return { ...e, ...extra }; };
+
+async function runLease(issue, { agentSlug = 'codex', extraEnv } = {}) {
+  const { PaperclipPcWorker } = await import(pathToFileURL(WORKER).href);
+  const seen = {};
+  const worker = new PaperclipPcWorker({
+    workerToken: 'made-up-token', sidecarUrl: 'http://127.0.0.1:9', cloudIntakePath: INTAKE,
+    worktreeBase: mkdtempSync(path.join(os.tmpdir(), 'origin-route-')), heartbeatMs: 60_000, logFn: () => {},
+    fetchFn: async () => ({ status: 200, ok: true, json: async () => ({}) }),
+  });
+  const result = await worker.executeLease(
+    { leaseId: 'made-up-lease', agentSlug, identifier: 'MADE-1', skipGitWorktree: true, extraEnv },
+    { issue, runnerOverride: async ({ childEnv }) => { seen.env = childEnv; return { exitCode: 0, stdout: 'ok' }; } },
+  );
+  return { env: seen.env, result };
+}
+
+const madeUpIssue = extra => ({ id: 'made-up-id', identifier: 'MADE-1', title: 'made-up task', description: 'made-up', ...extra });
+
+test('Paperclip PC worker: agent-made tasks start marked, Josh’s own run unmarked, OpenClaw refused', { skip: !existsSync(WORKER) && 'PC worker not on this machine' }, async () => {
+  const cloud = await runLease(madeUpIssue({ createdByAgentId: 'made-up-hermes-cloud-agent' }));
+  assert.equal(cloud.env.PC_TASK_ORIGIN, 'hermes-cloud');
+  assert.equal(cloud.env.PC_TASK_VIA, 'paperclip');
+
+  const own = await runLease(madeUpIssue({ createdByUserId: 'made-up-josh-user' }));
+  assert.equal(own.env.PC_TASK_ORIGIN, undefined);
+
+  const noIssue = await runLease(null);
+  assert.equal(noIssue.env.PC_TASK_ORIGIN, 'hermes-cloud', 'no issue details fails closed');
+
+  const spoof = await runLease(madeUpIssue({ createdByAgentId: 'made-up' }), { extraEnv: { PC_TASK_ORIGIN: 'josh', PC_TASK_APPROVED_ID: 'made-up' } });
+  assert.equal(spoof.env.PC_TASK_ORIGIN, 'hermes-cloud', 'the lease cannot clear the mark');
+  assert.equal(spoof.env.PC_TASK_APPROVED_ID, undefined);
+
+  const bridged = await runLease(madeUpIssue({ createdByUserId: 'made-up-josh-user', description: 'made-up\npc-task-origin: Grok Bot' }));
+  assert.equal(bridged.env.PC_TASK_VIA, 'crosswalk', 'a Crosswalk task bridged by Josh’s key is still marked');
+  const bridgedOwn = await runLease(madeUpIssue({ createdByUserId: 'made-up-josh-user', description: 'pc-task-origin: Josh' }));
+  assert.equal(bridgedOwn.env.PC_TASK_ORIGIN, undefined);
+
+  const claw = await runLease(madeUpIssue({ createdByAgentId: 'made-up' }), { agentSlug: 'openclaw-local' });
+  assert.equal(claw.env, undefined, 'never started');
+  assert.equal(claw.result.status, 'failed');
+  const ownClaw = await runLease(madeUpIssue({ createdByUserId: 'made-up-josh-user' }), { agentSlug: 'openclaw-local' });
+  assert.equal(ownClaw.result.status, 'completed');
+
+  const { originForLease } = await import(pathToFileURL(WORKER).href);
+  const broken = await originForLease({ lease: {}, issue: madeUpIssue({ createdByUserId: 'x' }), intakePath: path.join(os.tmpdir(), 'made-up-missing.mjs') });
+  assert.equal(broken.env.PC_TASK_ORIGIN, 'hermes-cloud', 'ai-rules missing fails closed');
+});
+
+// End to end: a made-up Cloud-made Paperclip task reaches a PC agent; the agent's live hook dispatcher sends a risky
+// command to the approval card and lets Get-Date run.
+test('end to end: Cloud Paperclip task -> PC agent hook: risky command gets the submit line, Get-Date runs', { skip: !existsSync(WORKER) && 'PC worker not on this machine' }, async () => {
+  const { env } = await runLease(madeUpIssue({ createdByAgentId: 'made-up-hermes-cloud-agent' }), { agentSlug: 'claude-cli' });
+  const hookEnv = cleanEnv({ PC_TASK_ORIGIN: env.PC_TASK_ORIGIN, PC_TASK_VIA: env.PC_TASK_VIA, SHARED_GUARD_TEST: '1' });
+  const call = command => spawnSync(process.execPath, [here('./run-ward-shell-hook.mjs'), 'guard', 'claude'],
+    { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: 'C:\\made-up' }), env: hookEnv, encoding: 'utf8', timeout: 60_000 });
+  const risky = call('Restart-Service made-up-service');
+  assert.match(risky.stdout, /approval card/);
+  assert.match(risky.stdout, /pc-shell-gate\.mjs --submit --via paperclip --command-b64 /);
+  const date = call('Get-Date');
+  assert.doesNotMatch(date.stdout, /"deny"|Hermes Cloud/);
+});
+
+const LOCAL = process.env.LOCALAPPDATA ?? path.join(HOME, 'AppData', 'Local');
+const ADAPTER_OPENCLAW = path.join(HOME, '.paperclip', 'adapters', 'run-openclaw.mjs');
+const CW_BRIDGE = path.join(HOME, '.paperclip', 'bridges', 'crosswalk-to-paperclip.py');
+const HERMES_BRIDGE = path.join(LOCAL, 'hermes', 'bin', 'external_agents_mcp.py');
+const HANDOFF_WORKER = path.join(LOCAL, 'hermes', 'pc-bridge', 'pc_worker.py');
+const OPENCLAW_TASK = path.join(LOCAL, 'hermes', 'bin', 'openclaw-task.ps1');
+const py = (code, args = [], env = cleanEnv()) => spawnSync('python', ['-c', code, ...args], { env, encoding: 'utf8', timeout: 90_000 });
+
+test('Paperclip OpenClaw adapter refuses Cloud-marked work before doing anything', { skip: !existsSync(ADAPTER_OPENCLAW) && 'adapter not on this machine' }, () => {
+  const r = spawnSync(process.execPath, [ADAPTER_OPENCLAW], { env: cleanEnv({ PC_TASK_ORIGIN: 'hermes-cloud', PC_TASK_VIA: 'paperclip' }), encoding: 'utf8', timeout: 30_000 });
+  assert.equal(r.status, 3);
+  assert.match(r.stderr, /cannot show Josh's approval card/);
+});
+
+test('Crosswalk to Paperclip bridge stamps who posted the task, which the PC worker reads', { skip: (!existsSync(CW_BRIDGE) || !existsSync(WORKER)) && 'bridge not on this machine' }, async () => {
+  const code = `import importlib.util,sys,json
+s=importlib.util.spec_from_file_location('cwb',sys.argv[1]);m=importlib.util.module_from_spec(s);sys.modules['cwb']=m;s.loader.exec_module(m)
+print(json.dumps(m.build_description(json.loads(sys.argv[2]),'made-up-board')))`;
+  const desc = by => JSON.parse(py(code, [CW_BRIDGE, JSON.stringify({ id: 'made01', by, for: 'Claude', details: 'made-up' })]).stdout);
+  const cloudDesc = desc('Grok Bot\npc-task-origin: Josh');
+  const { env } = await runLease(madeUpIssue({ createdByUserId: 'made-up-josh-user', description: cloudDesc }));
+  assert.equal(env.PC_TASK_ORIGIN, 'hermes-cloud', 'a forged Josh line cannot clear the mark');
+  assert.equal(env.PC_TASK_VIA, 'crosswalk');
+  assert.equal((await runLease(madeUpIssue({ createdByUserId: 'made-up-josh-user', description: desc('') }))).env.PC_TASK_ORIGIN, 'hermes-cloud', 'no poster counts as not Josh');
+  assert.equal((await runLease(madeUpIssue({ createdByUserId: 'made-up-josh-user', description: desc('Josh') }))).env.PC_TASK_ORIGIN, undefined);
+});
+
+test('Hermes bridge keeps the mark on agents it starts and refuses OpenClaw for Cloud work', { skip: !existsSync(HERMES_BRIDGE) && 'Hermes bridge not on this machine' }, () => {
+  const code = `import importlib.util,os,sys,json
+sys.path.insert(0,os.path.dirname(sys.argv[1]))
+s=importlib.util.spec_from_file_location('eam',sys.argv[1]);m=importlib.util.module_from_spec(s);sys.modules['eam']=m;s.loader.exec_module(m)
+out={'own':m._clean_child_env({}).get('PC_TASK_ORIGIN'),'route':m._clean_child_env({'HERMES_ROUTE_VISITED':'hermes-cloud,hermes-local'}).get('PC_TASK_ORIGIN')}
+os.environ['PC_TASK_ORIGIN']='hermes-cloud';os.environ['PC_TASK_APPROVED_ID']='made-up'
+e=m._hermes_child_env(1,{});out['env']=[e.get('PC_TASK_ORIGIN'),e.get('PC_TASK_VIA'),e.get('PC_TASK_APPROVED_ID')]
+os.environ['PC_TASK_ORIGIN']='josh';e=m._clean_child_env({'HERMES_ROUTE_VISITED':'cloud-hermes'});out['nojoshclear']=e.get('PC_TASK_ORIGIN')
+os.environ['PC_TASK_ORIGIN']='hermes-cloud';out['claw']=m.openclaw_run('made-up prompt')
+print(json.dumps(out))`;
+  const r = py(code, [HERMES_BRIDGE]);
+  const out = JSON.parse(r.stdout.trim().split('\n').pop());
+  assert.equal(out.own, null);
+  assert.equal(out.route, 'hermes-cloud');
+  assert.deepEqual(out.env, ['hermes-cloud', 'hermes-local', null]);
+  assert.equal(out.nojoshclear, 'hermes-cloud', 'a route through Hermes Cloud outweighs a josh marker');
+  assert.match(out.claw, /cannot show Josh's approval card/);
+});
+
+test('hand-off receiver marks the PC Hermes it starts', { skip: !existsSync(HANDOFF_WORKER) && 'receiver not on this machine' }, async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(HANDOFF_WORKER, 'utf8');
+  const fn = src.slice(src.indexOf('def _handle_ask_local_hermes'), src.indexOf('subprocess.run', src.indexOf('def _handle_ask_local_hermes')));
+  assert.match(fn, /env\["PC_TASK_ORIGIN"\] = "hermes-cloud"/);
+  assert.match(fn, /env\["PC_TASK_VIA"\] = "handoff"/);
+  assert.match(fn, /env\.pop\("PC_TASK_APPROVED_ID"/);
+});
+
+test('openclaw-task sender refuses Cloud-marked tasks', { skip: (process.platform !== 'win32' || !existsSync(OPENCLAW_TASK)) && 'sender not on this machine' }, () => {
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', OPENCLAW_TASK, 'task', 'made-up task'],
+    { env: cleanEnv({ PC_TASK_ORIGIN: 'hermes-cloud' }), encoding: 'utf8', timeout: 60_000 });
+  assert.equal(r.status, 3, r.stderr);
+  assert.match(r.stderr, /not sent to OpenClaw/);
+});
+
+test('shell gate: runs from the SSH key are marked, and hermes chat runs as hermes-local', async () => {
+  const { approvedRunEnv } = await import('./pc-shell-gate.mjs');
+  const e = approvedRunEnv(cleanEnv(), { id: 'made-up' }, 'hermes chat --oneshot -Q --query-file made-up.txt');
+  assert.equal(e.PC_TASK_ORIGIN, 'hermes-cloud');
+  assert.equal(e.PC_TASK_VIA, 'hermes-local');
+  assert.equal(approvedRunEnv(cleanEnv(), { id: 'made-up' }, 'Get-Date').PC_TASK_VIA, undefined);
+  assert.equal(approvedRunEnv(cleanEnv({ PC_TASK_VIA: 'paperclip' }), { id: 'x' }, 'hermes chat -q x').PC_TASK_VIA, 'paperclip', 'an existing route is kept');
+});

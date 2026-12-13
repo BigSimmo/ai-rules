@@ -269,7 +269,7 @@
       "enforced_by": [
         "pc-shell-gate (planned, see docs/hermes-cloud-pc-shell-approval-spec.md)",
         "SSH forced command on the Hermes Cloud key",
-        "cloud-origin-shell-guard.mjs (planned: Paperclip, Crosswalk, hand-off and bridge routes)",
+        "cloud-origin-shell-guard.mjs, with Paperclip, Crosswalk, hand-off and Hermes bridge launchers marking Cloud work (13 Dec 2026)",
         "hardstops.mjs",
         "patient_filter.py"
       ],

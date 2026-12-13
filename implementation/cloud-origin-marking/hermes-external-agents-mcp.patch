@@ -1,0 +1,58 @@
+--- a/%LOCALAPPDATA%/hermes/bin/external_agents_mcp.py
++++ b/%LOCALAPPDATA%/hermes/bin/external_agents_mcp.py
+@@ -121,6 +121,7 @@
+     "HERMES_MAX_ROUTE_HOPS",
+     "HERMES_NO_FURTHER_DISPATCH",
+     "HERMES_HEADLESS_NO_ASK",
++    "HERMES_TASK_ORIGIN",
+ })
+ 
+ _STRIPPED_EXACT_ENV_KEYS = frozenset({
+@@ -284,6 +285,25 @@
+     return cleaned
+ 
+ 
++# 13 Dec 2026 (Lane 2, ai-rules docs/hermes-cloud-pc-shell-approval-spec.md, routes hermes-local-handoff and
++# openclaw-node): work that came from Hermes Cloud keeps its mark on every agent this bridge starts, so their
++# cloud-origin shell guard sends risky commands to Josh's approval card; OpenClaw, which cannot show the card, is
++# refused for it. The mark comes from this process (PC_TASK_ORIGIN / HERMES_TASK_ORIGIN, set by the PC worker, the
++# shell gate or the Hermes route) or from a route chain that names Hermes Cloud. It is only ever added, never cleared.
++_OWNER_ORIGIN_RE = re.compile(r"^(?:josh|owner|joshsimpson|josh simpson|dr joshua simpson)$", re.I)
++_HERMES_CLOUD_ORIGIN_RE = re.compile(r"\b(?:hermes[-_ .]?cloud|cloud[-_ .]?hermes|insurgent[-_ .]?hologram)\b", re.I)
++
++
++def _cloud_origin(route_env: Optional[Mapping[str, str]] = None) -> bool:
++    marker = str(os.environ.get("PC_TASK_ORIGIN") or "").strip() or str(os.environ.get("HERMES_TASK_ORIGIN") or "").strip()
++    if marker and not _OWNER_ORIGIN_RE.match(marker):
++        return True
++    chain = " ".join(str(os.environ.get(k) or "") for k in ("HERMES_ROUTE_VISITED",))
++    if route_env:
++        chain += " " + " ".join(str(route_env.get(k) or "") for k in ("HERMES_ROUTE_VISITED",))
++    return bool(_HERMES_CLOUD_ORIGIN_RE.search(chain))
++
++
+ def _clean_child_env(route_env: Optional[Mapping[str, str]] = None) -> dict[str, str]:
+     """Return a sanitized copy of os.environ for child subprocesses.
+ 
+@@ -302,6 +322,11 @@
+     if route_env:
+         for k, v in route_guard.extract_env_vars(route_env).items():
+             env[k] = v
++    if _cloud_origin(route_env):
++        if not str(env.get("PC_TASK_ORIGIN") or "").strip() or _OWNER_ORIGIN_RE.match(str(env.get("PC_TASK_ORIGIN")).strip()):
++            env["PC_TASK_ORIGIN"] = "hermes-cloud"
++        env.setdefault("PC_TASK_VIA", "hermes-local")
++        env.pop("PC_TASK_APPROVED_ID", None)  # a new agent task is not the one command Josh approved
+     return env
+ 
+ 
+@@ -780,6 +805,9 @@
+     )
+     if err:
+         return err
++    if _cloud_origin(next_meta):
++        return ("Error: this work came from Hermes Cloud, and OpenClaw cannot show Josh's approval card, "
++                "so it is not sent to OpenClaw.")
+ 
+     prefix, _route_mode = _select_openclaw_route()
+     if not prefix:
