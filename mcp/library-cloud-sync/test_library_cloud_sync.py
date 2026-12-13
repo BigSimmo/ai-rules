@@ -342,6 +342,17 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(client.deletes, [])
         self.assertEqual(len(state["items"]), 1)
 
+    def test_refused_content_deleted_even_when_run_stops(self):
+        self.write("a.md", CLEAN)
+        state, _ = self.run_sync(apply=True)
+        self.write("a.md", PATIENT)
+        client = FakeClient(public_off=False)
+        self.write("new.md", CLEAN + " new")
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync(state=state, apply=True, client=client)
+        self.assertEqual(client.deletes, ["id1"])
+        self.assertEqual(client.uploads, [])
+
     def test_whole_small_folder_delete_needs_flag(self):
         self.write("a.md", CLEAN)
         state, _ = self.run_sync(apply=True)

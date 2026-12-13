@@ -555,6 +555,22 @@ def plan(keep: list[Candidate], readable: set[str], state: dict[str, Any], repor
 def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], report: Report, client: CfClient,
           max_tokens: int, allow_mass_delete: bool, state_path: Path) -> None:
     items = state.setdefault("items", {})
+
+    def delete_key(k: str) -> None:
+        try:
+            item_id = items[k].get("item_id") or client.find_id(k)
+            if item_id:
+                client.delete(item_id)
+            items.pop(k, None)
+            report.deleted += 1
+        except RuntimeError:
+            report.upload_errors += 1
+        save_state(state_path, state)
+
+    # Content that screening now refuses comes out first, before any guard or cap can stop the run.
+    for k in [k for k in deletes if k in report.refused_keys]:
+        delete_key(k)
+    deletes = [k for k in deletes if k not in report.refused_keys]
     if not allow_mass_delete:
         per_root: dict[str, int] = {}
         for k in deletes:
@@ -584,24 +600,23 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                     "title": c.title[:120], "source": c.source, "origin": c.origin[:400], "synced_at": state["synced_at"],
                 })
                 p.unlink(missing_ok=True)
+                # Record the upload at once (and save) so a crash or idle-end stop never leaves an untracked copy.
                 items[c.key] = {
-                    "source": c.source, "root_id": c.root_id, "origin": c.origin, "md_sha": c.md_sha, "item_id": item_id or client.find_id(c.key),
+                    "source": c.source, "root_id": c.root_id, "origin": c.origin, "md_sha": c.md_sha, "item_id": item_id or "",
                     "mtime": getattr(c, "_mtime", 0), "size": getattr(c, "_size", 0), "fp": getattr(c, "_fp", ""),
                 }
                 report.uploaded += 1
+                save_state(state_path, state)
+                if not item_id:
+                    try:
+                        items[c.key]["item_id"] = client.find_id(c.key)
+                    except RuntimeError:
+                        pass  # the key is tracked; a later delete looks the id up again
             except RuntimeError:
                 report.upload_errors += 1
-            if report.uploaded % 25 == 0:
                 save_state(state_path, state)
         for k in deletes:
-            try:
-                item_id = items[k].get("item_id") or client.find_id(k)
-                if item_id:
-                    client.delete(item_id)
-                items.pop(k, None)
-                report.deleted += 1
-            except RuntimeError:
-                report.upload_errors += 1
+            delete_key(k)
     save_state(state_path, state)
 
 

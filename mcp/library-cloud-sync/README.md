@@ -27,6 +27,8 @@ The instance has **no public endpoint**. Only the gateway reads it, and only for
 - Partial runs (`--limit`, `--source`) never delete. A folder that suddenly yields nothing never causes deletes, and the 20% limit applies to each folder.
 - If the screening rules change (patient filter spec, markers, script version), every reachable document in a full run is read and screened again. Partial runs (`--source`, `--limit`) and folders that are offline leave their unvisited items as they are until the next complete run.
 - Before the first upload of each run it checks the instance's public endpoint is OFF, and sends nothing if it can't confirm that.
+- Switching a source off (`enabled: false`) stops new uploads from it but does not remove what it already sent; remove those with `cf ai-search items delete` before switching off. (Health WA Library and attachments have never been uploaded.)
+- Content that screening newly refuses is deleted first in each run, before any guard or cap can stop it. Every upload and delete is saved to state at once.
 - One run at a time (lock file); `run-sync.ps1` runs it at below-normal CPU priority.
 
 ## Cost (Cloudflare AI Search, checked 13 Dec 2026)
