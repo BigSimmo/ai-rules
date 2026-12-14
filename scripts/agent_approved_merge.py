@@ -27,7 +27,8 @@ TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 HOLD_LABEL = "josh-merge"
 MARKER = "<!-- agent-approved-merge:needs-josh "
 OWN_CHECK = "agent-approved-merge"
-OK_CONCLUSIONS = frozenset({"success", "skipped", "neutral"})
+# "skipped" = job condition was false (GitHub treats it as passing); "neutral" is not accepted.
+OK_CONCLUSIONS = frozenset({"success", "skipped"})
 
 # Conservative additions to the repo's own rule-text and guard lists (check-rules-approval.py).
 PROTECTED_PREFIXES = (
@@ -38,6 +39,9 @@ PROTECTED_NAMES = frozenset({
     "skills-contract.json", "sync-contract.json", "adapter-manifest.json", "permissions-matrix.json",
     "rules.json", "hard-lines.md", "working-rules.md", "cursor-user-rules.txt", "hermes-profile.md",
     "claude-core-import.md", "rules-approval-signers", "CODEOWNERS",
+    # The merge gate and the classifiers it relies on must never auto-merge their own changes.
+    "agent_approved_merge.py", "test-agent-approved-merge.py", "check-rules-approval.py",
+    "estate_ledger.py", "STANDING-DECISIONS.md",
 })
 PROTECTED_WORDS = ("estop", "vital", "hardstop", "guard", "yolo")
 
