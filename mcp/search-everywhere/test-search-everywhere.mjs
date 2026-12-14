@@ -692,6 +692,19 @@ test('14 Dec deploy: an agent key finds its company through /agents/me, never ne
   assert.deepEqual(calls, ['/agents/me', '/companies/c-9/issues?q=x&limit=5', '/companies/c-9/issues?q=y&limit=5']);
 });
 
+test('14 Dec: a named local file search may outrun the 12 s deadline for its content fallback; other sources may not', async () => {
+  const slow = ms => async () => { await new Promise(r => setTimeout(r, ms)); return [{ title: 'x.txt', path: 'C:\\u\\Documents\\x.txt' }]; };
+  const pc = Object.assign(slow(80), { timeoutMs: 200 });
+  const notes = Object.assign(slow(80), { timeoutMs: 200 });
+  const local = await runSearch({ query: 'q', sources: ['pc_files', 'notes'] }, { adapters: { pc_files: pc, notes }, door: 'local', estop: noEstop, cache: false, deadlineMs: 40 });
+  assert.equal(local.sources.pc_files.status, 'ok');
+  assert.equal(local.sources.notes.status, 'timeout');
+  const all = await runSearch({ query: 'q' }, { adapters: { pc_files: pc }, door: 'local', estop: noEstop, cache: false, deadlineMs: 40 });
+  assert.equal(all.sources.pc_files.status, 'timeout', 'an everything search keeps the deadline');
+  const cloud = await runSearch({ query: 'q', sources: ['pc_files'] }, { adapters: { pc_files: pc }, door: 'cloud', estop: noEstop, cache: false, deadlineMs: 40 });
+  assert.equal(cloud.sources.pc_files.status, 'timeout', 'the cloud door keeps the deadline');
+});
+
 test('14 Dec review: Paperclip treats an error answer as a failure and remembers a failed company lookup', async () => {
   const calls = [];
   const callTool = async (route, tool, args) => {
