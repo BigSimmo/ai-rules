@@ -115,7 +115,8 @@
         ".grok/skills/remember/references/hosts.md",
         "hermes-cloud-mirror/skills/remember/references/hosts.md"
       ],
-      "known_previous_sha256": []
+      "known_previous_sha256": [],
+      "install_if_missing": true
     },
     {
       "name": "archive-openai-yaml",
