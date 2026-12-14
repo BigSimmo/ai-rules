@@ -428,8 +428,12 @@ const DECLINE_WORDS_RE = /^\s*(?:no|n|decline[ds]?|deny|denied|stop|don'?t|cance
 // read like typed words. A quote that starts `[card` but lacks the card id, time, question or option is not a decision.
 const CARD_QUOTE_RE = /^\s*\[card ([A-Za-z0-9_.:-]{3,80}) (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) AWST\] (\S.*) -> (\S[^]*?)\s*$/;
 export function parseCardQuote(words) {
-  const m = CARD_QUOTE_RE.exec(String(words ?? ''));
-  return m ? { cardId: m[1], at: m[2], question: m[3], option: m[4] } : null;
+  const w = String(words ?? '');
+  const m = CARD_QUOTE_RE.exec(w);
+  if (!m) return null;
+  // Fail closed: exactly one " -> " after the header, and none inside the option, so a trailing "-> ok later" cannot reshape the choice.
+  if (w.slice(w.indexOf('AWST] ') + 6).split(' -> ').length !== 2 || m[4].includes('->')) return null;
+  return { cardId: m[1], at: m[2], question: m[3], option: m[4] };
 }
 /** The part of Josh's answer that carries the choice: the tapped option label for a card quote, else the typed words. */
 function answerText(words) {
