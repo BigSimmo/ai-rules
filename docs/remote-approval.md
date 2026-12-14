@@ -16,11 +16,15 @@ unchanged.
    `"inputNeededNotifEnabled": true` in `C:\Users\joshs\.claude\settings.json` he gets a push notification.
    Claude Code's own auto-mode checker is separate: its `autoMode` block (`docs/claude-code-automode.json`)
    lists Josh's own systems so routine admin isn't refused before the hooks see it.
-2. **One approval route: Josh's Claude chat (Josh, 13 Dec 2026: "yes to all recommendations", five-day review).**
-   Relayed approvals come only from the Claude chat Josh is using. For Hermes Cloud's own guard and config, that chat
-   posts a `[JOSH-APPROVAL v1]` comment on the Paperclip issue as Josh's user, and Hermes Cloud fetches and checks it
-   itself (`hermes-pc-control/owner_approval.py`, `cloud/PLAN-HERMES-OWNER-RELAY.md`); comments written by agent keys
-   never count. Retired the same day: the Telegram `/prod` and `/admin` Hermes plugins and the bound PC signer (v2).
+2. **One approval route: Josh's Claude chat, and he never pastes (Josh, 14 Dec 2026: "I should not need to!").**
+   Relayed approvals come only from the Claude chat Josh is using. The 13 Dec `[JOSH-APPROVAL v1]` Paperclip route was
+   declined by Hermes and replaced by PC-signed proofs (`hermes-pc-control/approve-cloud.ps1`, Ed25519; live since
+   14 Dec 15:07 AWST). Staging on Hermes Cloud is review-only and needs no Josh step: any project agent asks it directly
+   (API :8642, Paperclip issue or cloud inbox). Skills and instruction text are approved by a second agent with
+   `approve-cloud.ps1 -Skills <id>`. Hard-line and guard activation takes one card tap or plain yes from Josh in his
+   Claude chat; the thread builds the canonical line (`Apply bundle PLAN-x <sha>`, `Confirm PLAN-x`, `Keep ...`) and runs
+   the signed proof itself, one tap per plan id and sha. No agent impersonates Josh: quote the real tap, time and target.
+   See `cloud/PLAN-HERMES-NO-PASTE.md`. Retired: the Telegram `/prod` and `/admin` plugins and the bound PC signer (v2).
    **Earlier (Josh, 12 Dec 2026): no Telegram requirement.** Approval comes from whatever agent Josh is talking to at the time; Telegram counts only when he is already talking to Hermes there, and is never a separate required step. Hermes's confirm-code route is
    retired. Hermes's remote ask still works when Josh is chatting with Hermes in Telegram; when he is talking to
    another agent, that agent asks and relays his exact words with `approve-cloud.ps1` or the cloud inbox. The weekly rules batch takes an answer given to any other agent with
