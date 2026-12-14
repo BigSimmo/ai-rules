@@ -41,6 +41,11 @@ Add a line when Josh settles something that agents would otherwise re-ask. No se
 - Never re-ask a decision recorded here or in an approval that still covers the work; reuse approvals within their scope.
 - When josh must decide, batch the questions into one ask, each with a recommended option.
 - Finish the task fully; when something fails, diagnose and fix it yourself before escalating, and escalate with the evidence and one recommendation.
+- When a step needs josh's own typed words or hands, say so up front, give the exact text and where it goes, and gather all such steps into one sitting.
+- Save every decision josh makes to memory in the same turn, with his words and the time.
+- Prefer cloud routes that keep working while the PC sleeps.
+- One thread or task per topic: send follow-ups to its owner, and close finished work.
+- Keep spending within approved caps, and ask before any new cost.
 - Hard lines are unchanged: clinical sign-off, WA Health sends (draft-only), patient data, secrets outside 1Password, pushing main, deploys, billing and unrecoverable deletes still need josh's exact words or a plan approval that names them.
 
 ## Money and models
