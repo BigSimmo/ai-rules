@@ -59,6 +59,8 @@ Change, 12 Dec 2026: Josh chose (decision card in the search-connector build ses
 - Filters (14 Dec 2026): `sources`, `since` and `until` (a date range); results come back as one merged list with dates, plus a status for each source.
 
 - Each source gets its own time limit (about 8 seconds). A slow or failed source doesn't hold up the rest; the response lists which sources answered.
+- The whole search answers within 12 seconds (`search_deadline_ms`) on both doors; a source still running then is marked timed out and the rest are returned. On the cloud door no source may run past 15 seconds (`cloud_source_timeout_ms`).
+- Each source's raw answer is kept for 90 seconds (up to 200 entries), keyed by source, query, limit and dates, so a repeated search doesn't start the same slow programs again. Door filters run on every call, cached or not. Mail and calendar answers are never cached, and failed answers aren't kept.
 - Optional arguments: `sources` (pick some), `since` (date), `limit` (default 20).
 - Respects the emergency stop (ESTOP): when it is on, the tool returns nothing.
 - No new credentials are printed, logged or stored in config files; it uses the credential references already listed in the manifest.

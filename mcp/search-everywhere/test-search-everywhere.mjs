@@ -1,17 +1,18 @@
 // Tests for search_everywhere (mcp/SEARCH-EVERYWHERE.md, "Tests before switch-on"). Made-up data only.
 // Run: node --test mcp/search-everywhere/test-search-everywhere.mjs
-import test from 'node:test';
+import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { EXCLUSIONS, runSearch, redactSecrets, isExcludedPath, extractRecords } from './core.mjs';
+import { EXCLUSIONS, runSearch, redactSecrets, isExcludedPath, extractRecords, clearSearchCache } from './core.mjs';
 import { makeHandler, SUPPORTED_PROTOCOL_VERSIONS } from './mcp-handler.mjs';
 import { classifyStore, findDohOneDrive, findFileNames, makeLocalAdapters, SUPERMEMORY_SPACES, DEFAULT_PATHS } from './local-adapters.mjs';
 
 // Made-up identifiers in the pattern shape the store/send filter catches (UMRN next to a likely name).
 const FAKE_PATIENT = 'Review for Jane Testpatient UMRN A1234567 tomorrow';
 const noEstop = () => false;
+beforeEach(() => clearSearchCache());
 
 function capture() { const lines = []; return { lines, audit: l => lines.push(l) }; }
 
@@ -363,4 +364,41 @@ test('14 Dec: the cloud door caps every source at cloud_source_timeout_ms; the l
     const local = await runSearch({ query: 'x', sources: ['notion'] }, { door: 'local', adapters: { notion: slow }, estop: noEstop });
     assert.equal(local.sources.notion.status, 'ok');
   } finally { EXCLUSIONS.cloud_source_timeout_ms = orig; }
+});
+
+test('14 Dec: one search deadline on both doors returns partial results with the slow source marked', async () => {
+  const slow = Object.assign(async () => new Promise(r => setTimeout(() => r([{ title: 'late' }]), 200)), { timeoutMs: 5000 });
+  const fast = async () => [{ title: 'Made-up quick note' }];
+  for (const door of ['local', 'cloud']) {
+    clearSearchCache();
+    const out = await runSearch({ query: 'made-up', sources: ['notion', 'zotero'] }, { door, adapters: { notion: slow, zotero: fast }, estop: noEstop, deadlineMs: 50 });
+    assert.equal(out.sources.notion.status, 'timeout');
+    assert.equal(out.sources.zotero.status, 'ok');
+    assert.equal(out.results.length, 1);
+  }
+});
+
+test('14 Dec: a repeated search reuses the cached source answer, but mail is never cached', async () => {
+  let notionCalls = 0, mailCalls = 0;
+  const adapters = {
+    notion: async () => { notionCalls += 1; return [{ title: 'Made-up page' }]; },
+    mail_personal: async () => { mailCalls += 1; return [{ title: 'Made-up mail' }]; },
+  };
+  const args = { query: 'made-up', sources: ['notion', 'mail_personal'] };
+  await runSearch(args, { door: 'local', adapters, estop: noEstop });
+  const again = await runSearch(args, { door: 'cloud', adapters, estop: noEstop });
+  assert.equal(notionCalls, 1);
+  assert.equal(mailCalls, 2);
+  assert.equal(again.sources.notion.status, 'ok');
+  await runSearch({ ...args, limit: 3 }, { door: 'local', adapters, estop: noEstop });
+  assert.equal(notionCalls, 2, 'a different limit is a different cache entry');
+});
+
+test('14 Dec: failed source answers are not cached', async () => {
+  let calls = 0;
+  const flaky = async () => { calls += 1; if (calls === 1) throw new Error('made-up failure'); return [{ title: 'ok now' }]; };
+  const a = await runSearch({ query: 'x', sources: ['notion'] }, { door: 'local', adapters: { notion: flaky }, estop: noEstop });
+  assert.equal(a.sources.notion.status, 'error');
+  const b = await runSearch({ query: 'x', sources: ['notion'] }, { door: 'local', adapters: { notion: flaky }, estop: noEstop });
+  assert.equal(b.sources.notion.status, 'ok');
 });

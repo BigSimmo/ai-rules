@@ -131,6 +131,24 @@ function score(item, terms) {
   return s;
 }
 
+// Short cache of raw adapter answers (before any door filtering, which runs again on every call), so a repeated or
+// parallel search does not start the same slow PC programs twice. Mail and calendar sources are never cached.
+// Latency audit, 14 Dec 2026: no cache, cloud-door p95 about 20 s.
+const CACHE = new Map();
+const cacheable = name => !/^(mail_|calendar_)/.test(name);
+export function clearSearchCache() { CACHE.clear(); }
+function cacheGet(key, now) {
+  const hit = CACHE.get(key);
+  if (!hit) return undefined;
+  if (hit.expires <= now) { CACHE.delete(key); return undefined; }
+  CACHE.delete(key); CACHE.set(key, hit); // most recently used last
+  return hit.value;
+}
+function cacheSet(key, value, now) {
+  CACHE.set(key, { value, expires: now + EXCLUSIONS.cache_ttl_ms });
+  while (CACHE.size > EXCLUSIONS.cache_max_entries) CACHE.delete(CACHE.keys().next().value);
+}
+
 function withTimeout(promise, ms) {
   let timer;
   return Promise.race([
@@ -152,6 +170,8 @@ export async function runSearch(rawArgs, {
   timeoutMs = EXCLUSIONS.per_source_timeout_ms,
   estop = () => checkEstop({ estopPath: defaultEstopPath() }).blocked,
   audit = () => {},
+  deadlineMs = EXCLUSIONS.search_deadline_ms,
+  cache = true,
 } = {}) {
   if (door !== 'local' && door !== 'cloud') throw new Error('door must be local or cloud');
   const started = Date.now();
@@ -177,8 +197,15 @@ export async function runSearch(rawArgs, {
       // longer than cloud_source_timeout_ms (Grok, 14 Dec 2026: one 20 s source made every PC source time out).
       const limitMs = adapters[name].timeoutMs || timeoutMs;
       const capped = door === 'cloud' ? Math.min(limitMs, EXCLUSIONS.cloud_source_timeout_ms || limitMs) : limitMs;
-      const items = await withTimeout(Promise.resolve().then(() => adapters[name]({ query: args.query, limit: args.limit, since: args.since, until: args.until })), capped);
-      return { name, items: Array.isArray(items) ? items : [] };
+      // One deadline for the whole search on both doors: a slow source is marked timed out and the rest answer.
+      const key = JSON.stringify([name, args.query, args.limit, args.since || '', args.until || '']);
+      const useCache = cache && cacheable(name);
+      const hit = useCache ? cacheGet(key, Date.now()) : undefined;
+      if (hit) return { name, items: hit };
+      const items = await withTimeout(Promise.resolve().then(() => adapters[name]({ query: args.query, limit: args.limit, since: args.since, until: args.until })), Math.min(capped, deadlineMs || capped));
+      const list = Array.isArray(items) ? items : [];
+      if (useCache) cacheSet(key, list, Date.now());
+      return { name, items: list };
     } catch (err) {
       return { name, error: err?.timeout ? 'timeout' : 'error', why: redactSecrets(String(err?.message || err)).slice(0, 200) };
     }
