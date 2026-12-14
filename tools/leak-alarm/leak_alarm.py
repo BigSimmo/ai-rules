@@ -7,9 +7,9 @@ values are never printed, logged, stored or sent. Only "<file> holds <VARIABLE N
 Run:   python -I leak_alarm.py            (scan files changed since the last run, alert on new findings)
        python -I leak_alarm.py --dry-run  (scan, print findings by name, send nothing, save nothing)
        python -I leak_alarm.py --test     (self-test with a made-up value; touches nothing real)
-Alert: a Crosswalk post for 'owner' (emailed if unanswered); if that fails, a Windows notification and
-       an ALERT file in the state folder. The first run records what is already there as a baseline and
-       reports it once as a quiet summary (no email); later new findings page Josh.
+Alert: one unassigned Paperclip task per file in Josh Agents / Agent Ops, titled 'Key leak found: <file>'
+       (file path and key names only). If Paperclip can't be reached: a Windows notification and an ALERT
+       file in the state folder. Each file and key pair is reported once. Silent when nothing new is found.
 """
 import hashlib, json, os, re, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
@@ -26,8 +26,8 @@ ROOTS = [HOME / '.claude' / 'projects', HOME / '.codex' / 'sessions', HOME / '.c
          HOME / '.gemini' / 'tmp', HOME / '.openclaw' / 'logs', HOME / '.paperclip' / 'logs',
          LOCAL / 'hermes' / 'logs', Path('D:/Temp/claude')]
 TEXT_SUFFIXES = {'.jsonl', '.json', '.log', '.txt', '.md', '.output', '.out', ''}
-CROSSWALK_URL = 'https://mcp.crosswalk.to'
-CROSSWALK_ROOM = 'joshagentshq'
+PAPERCLIP_PROJECT_ID = '1b13d837-f873-485f-8cf1-6908672beaea'  # Josh Agents (JOSA) / Agent Ops
+PAPERCLIP_KEY_VAR = 'PAPERCLIP_AGENT_KEY_HERMES_LOCAL'  # Hermes Local watches PC health
 
 
 def windows_env_keys():
@@ -97,34 +97,27 @@ def fingerprint(path, name):
     return hashlib.sha256(f'{path.lower()}|{name}'.encode()).hexdigest()[:24]
 
 
-def post_crosswalk(brief, body, page=True):
-    auth = os.environ.get('CROSSWALK_AUTHORIZATION') or windows_env_raw('CROSSWALK_AUTHORIZATION')
-    if not auth:
+def env_value(name):
+    return os.environ.get(name) or windows_env_raw(name)
+
+
+def create_paperclip_issue(path, names):
+    """One unassigned Agent Ops task per file. Sends the file path and key names only."""
+    url, company, key = env_value('PAPERCLIP_API_URL'), env_value('PAPERCLIP_COMPANY_ID'), env_value(PAPERCLIP_KEY_VAR)
+    if not (url and company and key):
         return False
-    if not auth.lower().startswith('bearer '):
-        auth = 'Bearer ' + auth
-    headers = {'Authorization': auth, 'Content-Type': 'application/json',
-               'Accept': 'application/json, text/event-stream'}
-
-    def rpc(payload, session=None):
-        h = dict(headers)
-        if session:
-            h['Mcp-Session-Id'] = session
-        req = urllib.request.Request(CROSSWALK_URL, data=json.dumps(payload).encode(), headers=h, method='POST')
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return r.headers.get('Mcp-Session-Id') or session, r.read().decode('utf-8', 'replace')
-
+    body = {
+        'title': f'Key leak found: {path}'[:240],
+        'description': issue_text(path, names),
+        'projectId': PAPERCLIP_PROJECT_ID, 'status': 'todo', 'priority': 'high',
+        'idempotencyKey': 'leak-alarm-' + fingerprint(path, '|'.join(sorted(names))),
+    }
+    req = urllib.request.Request(f"{url.rstrip('/')}/api/companies/{company}/issues", data=json.dumps(body).encode(),
+                                 headers={'Authorization': f'Bearer {key}', 'Content-Type': 'application/json'},
+                                 method='POST')
     try:
-        session, _ = rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
-            'protocolVersion': '2025-03-26', 'capabilities': {},
-            'clientInfo': {'name': 'leak-alarm', 'version': '1'}}})
-        rpc({'jsonrpc': '2.0', 'method': 'notifications/initialized'}, session)
-        _, out = rpc({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'post', 'arguments': {
-            'crosswalk': CROSSWALK_ROOM, 'for': 'owner', 'agent': 'Leak alarm (PC script)',
-            'brief': brief, 'body': body,
-            'idempotency_key': hashlib.sha256((brief + body).encode()).hexdigest(),
-            **({'options': ['Rotate now', 'Later']} if page else {'kind': 'report', 'fyi': True})}}}, session)
-        return '"isError":true' not in out.replace(' ', '') and '"error"' not in out[:200]
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return 200 <= r.status < 300
     except Exception:
         return False
 
@@ -154,26 +147,26 @@ def notify_fallback(brief, body):
     return alert
 
 
-def describe(hits):
-    by_name = {}
+def issue_text(path, names):
+    return (f'The daily leak alarm on the PC found the value of these keys in `{path}`:\n\n'
+            + '\n'.join(f'- {n}' for n in sorted(names))
+            + '\n\nKey values were never read out, stored or sent. To fix: replace each key (checklists in '
+              '%USERPROFILE%\\pc-checklists), then delete or archive the file if it is no longer needed. '
+              'Source: ai-rules tools/leak-alarm.')
+
+
+def group_by_file(hits):
+    files = {}
     for path, name in hits:
-        by_name.setdefault(name, []).append(path)
-    names = sorted(by_name)
-    brief = (f'Leak alarm: {len(names)} key(s) found in agent logs or transcripts on the PC: {", ".join(names)}. '
-             'Replace those keys when convenient (checklist in %USERPROFILE%\\pc-checklists). Values were never read out.')
-    lines = []
-    for name in names:
-        lines.append(f'{name}:')
-        lines += [f'  {p}' for p in sorted(set(by_name[name]))[:20]]
-    return brief, '\n'.join(lines)
+        files.setdefault(path, set()).add(name)
+    return files
 
 
 def run(dry_run=False):
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     state_file = STATE_DIR / 'state.json'
     state = json.loads(state_file.read_text(encoding='utf-8')) if state_file.exists() else {}
-    first = 'last_run' not in state
-    since = 0 if first else state['last_run'] - 3600
+    since = state['last_run'] - 3600 if 'last_run' in state else 0
     started = time.time()
     keys = windows_env_keys()
     hits = scan(changed_files(ROOTS, since), keys)
@@ -185,15 +178,12 @@ def run(dry_run=False):
             print(f'{n}\t{p}')
         print(f'{len(new)} new finding(s); nothing sent or saved (dry run)')
         return 0
-    if new:
-        brief, body = describe(new)
-        if first:
-            brief = 'Baseline (first run): ' + brief
-        sent = post_crosswalk(brief, body, page=not first)
-        where = 'Crosswalk' if sent else str(notify_fallback(brief, body))
-        print(f'{len(new)} new finding(s); alert sent to {where}')
-    else:
-        print('no new findings')
+    for path, names in sorted(group_by_file(new).items()):
+        if create_paperclip_issue(path, names):
+            print(f'Paperclip task created: {len(names)} key name(s) in {path}')
+        else:
+            alert = notify_fallback(f'Key leak found: {path}', issue_text(path, names))
+            print(f'Paperclip unreachable; local alert written: {alert}')
     state['seen'] = sorted(seen | {fingerprint(p, n) for p, n in new})
     state['last_run'] = started
     tmp = state_file.with_suffix('.tmp')
@@ -211,9 +201,8 @@ def self_test():
         b.write_text('nothing here\n', encoding='utf-8')
         hits = scan(changed_files([Path(d)], 0), {'FAKE_API_KEY': fake})
         assert hits == [(str(a), 'FAKE_API_KEY')], hits
-        brief, body = describe(hits)
-        assert fake not in brief and fake not in body
-        assert 'FAKE_API_KEY' in brief
+        text = issue_text(*next(iter(group_by_file(hits).items())))
+        assert fake not in text and 'FAKE_API_KEY' in text
         assert fingerprint(str(a), 'X') == fingerprint(str(a).upper(), 'X')
     print('self-test ok')
     return 0

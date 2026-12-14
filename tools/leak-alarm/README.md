@@ -6,9 +6,10 @@ A daily check that none of the PC's API keys has ended up in an agent log or cha
   keys (`KEY`, `TOKEN`, `SECRET`, `AUTH`, `PASSWORD`...). It compares them with agent log and transcript files
   changed since the last run (Claude Code, Codex, Gemini, OpenClaw, Paperclip and Hermes logs, `D:\Temp\claude`).
 - **What it never does:** print, log, store or send a key value. Reports say only "file X holds VARIABLE NAME".
-- **Alert:** a Crosswalk post for Josh in `joshagentshq` (emailed if unanswered). If Crosswalk can't be reached:
-  a Windows notification and an `ALERT-*.txt` file in `%USERPROFILE%\Tools\leak-alarm`. The first run records
-  what is already there and reports it once, quietly. Each file and key pair is reported only once.
+- **Alert:** one unassigned Paperclip task per file in Josh Agents / Agent Ops, titled `Key leak found: <file>`,
+  listing the key names (sent with the Hermes Local agent key). If Paperclip can't be reached: a Windows
+  notification and an `ALERT-*.txt` file in `%USERPROFILE%\Tools\leak-alarm`. Each file and key pair is
+  reported only once; nothing is sent when nothing new is found.
 - **Cost:** reads only files changed since the last run; about a minute on the first run, seconds after that.
 - **Install or update:** `powershell -NoProfile -ExecutionPolicy Bypass -File tools\leak-alarm\install.ps1`
   (scheduled task "Josh leak alarm": daily 13:00 and 15 minutes after sign-in; no admin).
