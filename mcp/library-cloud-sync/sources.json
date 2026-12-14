@@ -1,5 +1,5 @@
 {
-  "_about": "Sources for the cloud library copy (library_cloud_sync.py). Patient folders are hard-excluded in code; the patient filter runs on every document. Edit roots on the PC if a folder moves. 13-14 Dec 2026.",
+  "_about": "Sources for the cloud library copy (library_cloud_sync.py). Patient folders are hard-excluded in code; the patient filter runs on every document except the clinical RAG catalogue, where Josh's Drive folder decides (14 Dec 2026). Edit roots on the PC if a folder moves. 13-14 Dec 2026.",
   "sources": [
     {
       "source": "library",
@@ -32,9 +32,18 @@
       "allowed_buckets": [
         "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
       ],
-      "require_phi_flags_zero": true,
-      "patient_match": "skip",
-      "_note": "patient_match skip: redact mode (PR 380) is OFF after the 14 Dec 2026 spot-check found a likely real patient name it missed (screenshot guide, no identifier) and heavy masking of clinical words; flagged documents stay on the PC until a better method passes a fresh spot-check. The clinical RAG's own catalogue (what 127.0.0.1:8748 searches): whole documents rebuilt from parent sections. ON: Josh chose option 1 (14 Dec 2026). Only BUCKET_1 with phi_flags 0 (working-rules.md); BUCKET_3 refused in code; every document also passes the patient filter."
+      "patient_match": "off",
+      "_note": "patient_match off (Josh, 14 Dec 2026 11:32 AWST): 'For RAG documents. NO masking and no filters applied. However... Please ensure you only accept RAG documents which are all stored in the correct location/folder in google drive'. 11:44 AWST Josh chose the whole Clinical-OCR-Library ('everything in the file RAG counts... whole clinical OCR library'). A document goes only if its drive_catalog_cache.json rel_path folder exists inside that Drive folder; documents with no cache record are refused. Doc ids Josh keeps out (flagged screenshot guide) are in the PC-only exclude file; the run stops if it can't be read. BUCKET_3 labels and secrets are still refused.",
+      "require_source_under": [
+        "G:\\My Drive\\AI-Agent-Storage\\Research-Exports\\Clinical-OCR-Library"
+      ],
+      "source_path_map": {
+        "file": "drive_catalog_cache.json",
+        "records_key": "documents",
+        "id_field": "doc_id",
+        "path_field": "rel_path"
+      },
+      "exclude_doc_ids_file": "%LOCALAPPDATA%\\library-cloud-sync\\exclude-doc-ids.txt"
     }
   ]
 }
