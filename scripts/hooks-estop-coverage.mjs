@@ -71,10 +71,30 @@ export function claudeGaps(json) {
   return requiredGaps('Claude Code', regs, REQUIRED_CLAUDE_TOOLS);
 }
 
+// Only the lines under the `pre_tool_call:` key count; registrations under other events
+// (post_tool_call, on_session_start, ...) do not check the stop before a tool runs.
+export function preToolCallBlock(yamlText) {
+  const lines = String(yamlText).replace(/\r/g, '').split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(\s*)pre_tool_call:\s*(#.*)?$/.exec(lines[i]);
+    if (!m) continue;
+    const base = m[1].length;
+    for (let j = i + 1; j < lines.length; j++) {
+      const line = lines[j];
+      if (!line.trim() || /^\s*#/.test(line)) { out.push(line); continue; }
+      const indent = line.length - line.trimStart().length;
+      if (indent < base || (indent === base && !line.trimStart().startsWith('-'))) break;
+      out.push(line);
+    }
+  }
+  return out.join('\n');
+}
+
 // Hermes config.yaml: hooks.pre_tool_call list items of `matcher:` + `command:` running shared-guard-adapter.mjs hermes.
 export function hermesGaps(label, yamlText) {
   const regs = [];
-  const items = String(yamlText).split(/^\s*-\s+(?=matcher:)/m).slice(1);
+  const items = preToolCallBlock(yamlText).split(/^\s*-\s+(?=matcher:)/m).slice(1);
   for (const item of items) {
     const command = /^\s*command:\s*(.+)$/m.exec(item)?.[1] ?? '';
     if (!/shared-guard-adapter\.mjs/.test(command) || !/\bhermes\b\s*['"]?\s*$/.test(command)) continue;

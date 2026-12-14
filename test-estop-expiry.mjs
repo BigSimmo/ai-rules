@@ -547,4 +547,9 @@ test('ESTOP gap B: Claude Code and Hermes Local matchers must name WebFetch/WebS
   const oldYaml = `  pre_tool_call:\n    - matcher: "^(?:terminal|execute_code|process)$"\n      command: '"node.exe" "x\\shared-guard-adapter.mjs" hermes'\n`;
   assert.match(hermesGaps('Hermes Local', oldYaml)[0], /misses write_file, patch, delegate_task/);
   assert.deepEqual(claudeGaps({ hooks: { PreToolUse: [{ matcher: '.*', hooks: [{ command: 'node run-ward-shell-hook.mjs guard claude' }] }] } }), []);
+  // A registration under another event is not pre-tool coverage.
+  const postOnly = `hooks:\n  post_tool_call:\n    - matcher: ".*"\n      command: '"node.exe" "x\\shared-guard-adapter.mjs" hermes'\n`;
+  assert.match(hermesGaps('Hermes Local', postOnly)[0], /not registered/);
+  const both = `hooks:\n  post_tool_call:\n    - matcher: ".*"\n      command: '"node.exe" "x\\shared-guard-adapter.mjs" hermes'\n  pre_tool_call:\n  - matcher: ".*"\n    command: '"node.exe" "x\\shared-guard-adapter.mjs" hermes'\n`;
+  assert.deepEqual(hermesGaps('Hermes Local', both), []);
 });
