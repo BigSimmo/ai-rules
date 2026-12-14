@@ -160,8 +160,9 @@ function withTimeout(promise, ms) {
 }
 
 /**
- * adapters: { [source]: async ({ query, limit, since }) => Array<{ title, snippet?, date?, link?, path? }> }; an adapter
- * may carry its own timeoutMs (Drive does).
+ * adapters: { [source]: async ({ query, limit, since, until, targeted }) => Array<{ title, snippet?, date?, link?, path? }> }; an adapter
+ * may carry its own timeoutMs (Drive does). targeted is true when the caller named sources, so a slower, deeper search
+ * is acceptable (PC files and OneDrive then search file contents when no file name matches).
  * A source with no adapter is reported 'unavailable'. Returns { results, sources, dropped, estop? }.
  */
 export async function runSearch(rawArgs, {
@@ -200,11 +201,11 @@ export async function runSearch(rawArgs, {
       const limitMs = adapters[name].timeoutMs || timeoutMs;
       const capped = door === 'cloud' ? Math.min(limitMs, EXCLUSIONS.cloud_source_timeout_ms || limitMs) : limitMs;
       // One deadline for the whole search on both doors: a slow source is marked timed out and the rest answer.
-      const key = JSON.stringify([name, args.query, args.limit, args.since || '', args.until || '']);
+      const key = JSON.stringify([name, args.query, args.limit, args.since || '', args.until || '', Boolean(args.sources)]);
       const useCache = cache && cacheable(name);
       const hit = useCache ? cacheGet(key, Date.now()) : undefined;
       if (hit) return { name, items: hit };
-      const items = await withTimeout(Promise.resolve().then(() => adapters[name]({ query: args.query, limit: args.limit, since: args.since, until: args.until })), Math.min(capped, deadlineMs || capped));
+      const items = await withTimeout(Promise.resolve().then(() => adapters[name]({ query: args.query, limit: args.limit, since: args.since, until: args.until, targeted: Boolean(args.sources) })), Math.min(capped, deadlineMs || capped));
       const list = Array.isArray(items) ? items : [];
       if (useCache) cacheSet(key, list, Date.now());
       return { name, items: list };

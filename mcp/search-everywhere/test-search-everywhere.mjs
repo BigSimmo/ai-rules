@@ -8,6 +8,11 @@ import path from 'node:path';
 import { EXCLUSIONS, runSearch, redactSecrets, isExcludedPath, extractRecords, clearSearchCache } from './core.mjs';
 import { makeHandler, SUPPORTED_PROTOCOL_VERSIONS } from './mcp-handler.mjs';
 import { classifyStore, findDohOneDrive, findFileNames, makeLocalAdapters, storeNames, SUPERMEMORY_SPACES, DEFAULT_PATHS } from './local-adapters.mjs';
+import { makeNameIndex, walkNames } from './name-index.mjs';
+import { readFileSync } from 'node:fs';
+
+// No test may build a real index in this machine's own folders: adapters get an index that reports 'not built yet'.
+const noIndex = () => ({ search: async () => null });
 
 // Made-up identifiers in the pattern shape the store/send filter catches (UMRN next to a likely name).
 const FAKE_PATIENT = 'Review for Jane Testpatient UMRN A1234567 tomorrow';
@@ -210,7 +215,7 @@ test('local adapters: store kinds, names-only walk, Outlook calls never default 
     }
     return { content: [{ type: 'text', text: '{"results":[]}' }] };
   };
-  const { adapters, unavailable } = makeLocalAdapters({ callTool, runFile: async () => '{}', paths: { home: root, ntn: 'x', driveStore: 'x', zoteroSearch: 'x', gh: 'x' } });
+  const { adapters, unavailable } = makeLocalAdapters({ callTool, runFile: async () => '{}', paths: { home: root, ntn: 'x', driveStore: 'x', zoteroSearch: 'x', gh: 'x' }, nameIndex: noIndex });
   const personal = await adapters.mail_personal({ query: 'q', limit: 5, since: null });
   assert.ok(personal.length > 0 && personal.every(m => !m.title.includes('wa_health')));
   const mailCalls = calls.filter(c => c.tool === 'outlook_archive_search');
@@ -264,7 +269,7 @@ test('Supermemory is searched in each named space, merged best first, and surviv
     if (body.containerTag === 'josh_preferences') return { results: [{ id: 'm2', memory: 'Paperclip prefers short tasks', similarity: 0.9 }, { id: 'm1', memory: 'Paperclip ledger plan', similarity: 0.5 }] };
     return { results: [] };
   };
-  const { adapters } = makeLocalAdapters({ memorySearch, runFile: async () => '', paths: { ...DEFAULT_PATHS, home: os.tmpdir() } });
+  const { adapters } = makeLocalAdapters({ memorySearch, runFile: async () => '', paths: { ...DEFAULT_PATHS, home: os.tmpdir() }, nameIndex: noIndex });
   const out = await adapters.supermemory({ query: 'Paperclip', limit: 10 });
   assert.deepEqual([...asked].sort(), [...SUPERMEMORY_SPACES].sort());
   assert.deepEqual(out.map(r => r.title), ['[josh_preferences] Paperclip prefers short tasks', '[codex_continuity] Paperclip ledger plan']);
@@ -296,7 +301,7 @@ test('14 Dec: Supermemory now reaches the cloud door, each hit labelled with its
   assert.ok(EXCLUSIONS.cloud_excluded_sources.includes('onedrive_doh'), 'DoH OneDrive stays out of the cloud');
   const memorySearch = async ({ containerTag }) => ({ results: containerTag === 'psychsift_engineering' || containerTag === 'wardflow_design'
     ? [{ id: `m-${containerTag}`, memory: `zzq made-up note for ${containerTag}`, similarity: 0.5 }] : [] });
-  const { adapters } = makeLocalAdapters({ memorySearch, runFile: async () => '[]', paths: { ...DEFAULT_PATHS } });
+  const { adapters } = makeLocalAdapters({ memorySearch, runFile: async () => '[]', paths: { ...DEFAULT_PATHS }, nameIndex: noIndex });
   const out = await runSearch({ query: 'zzq', sources: ['supermemory'] }, { door: 'cloud', estop: noEstop, adapters: { supermemory: adapters.supermemory } });
   assert.equal(out.sources.supermemory.status, 'ok');
   const spaces = out.results.map(r => r.space).sort();
@@ -312,7 +317,7 @@ test('14 Dec: GitHub searches issues, PRs and code read-only, query after --', a
     return JSON.stringify([{ path: 'src/a.ts', url: 'https://github.com/BigSimmo/demo/blob/x/src/a.ts', repository: { nameWithOwner: 'BigSimmo/demo' }, textMatches: [{ fragment: 'zzq code' }] }]);
   };
   const paths = { ...DEFAULT_PATHS, gh: process.execPath };
-  const { adapters } = makeLocalAdapters({ runFile, paths });
+  const { adapters } = makeLocalAdapters({ runFile, paths, nameIndex: noIndex });
   const out = await runSearch({ query: '--zzq', sources: ['github'] }, { door: 'cloud', estop: noEstop, adapters: { github: adapters.github } });
   assert.equal(out.sources.github.status, 'ok');
   assert.equal(out.sources.github.count, 2);
@@ -328,7 +333,7 @@ test('14 Dec: GitHub searches issues, PRs and code read-only, query after --', a
 test('14 Dec: GitHub issue search gets the date range before its limit', async () => {
   const calls = [];
   const runFile = async (exe, args) => { calls.push(args); return '[]'; };
-  const { adapters } = makeLocalAdapters({ runFile, paths: { ...DEFAULT_PATHS, gh: process.execPath } });
+  const { adapters } = makeLocalAdapters({ runFile, paths: { ...DEFAULT_PATHS, gh: process.execPath }, nameIndex: noIndex });
   await adapters.github({ query: 'zzq', limit: 1, since: '2026-12-01T00:00:00.000Z', until: '2026-12-10T23:59:59.999Z' });
   const issues = calls.find(a => a[1] === 'issues');
   assert.equal(issues[issues.indexOf('--updated') + 1], '2026-12-01..2026-12-10');
@@ -347,7 +352,7 @@ test('14 Dec: GitHub never returns PsychSift (issues, PRs or code), whatever the
     ])
     : JSON.stringify([{ path: 'a.ts', url: 'https://github.com/BigSimmo/PsychSift/blob/x/a.ts', repository: { nameWithOwner: 'BigSimmo/PsychSift' }, textMatches: [] },
       { path: 'b.ts', url: 'https://github.com/BigSimmo/PsychSift/blob/x/b.ts', repository: { name: 'PsychSift' }, textMatches: [] }]);
-  const { adapters } = makeLocalAdapters({ runFile, paths: { ...DEFAULT_PATHS, gh: process.execPath } });
+  const { adapters } = makeLocalAdapters({ runFile, paths: { ...DEFAULT_PATHS, gh: process.execPath }, nameIndex: noIndex });
   const out = await adapters.github({ query: 'zzq', limit: 10 });
   assert.deepEqual(out.map(r => r.title), ['BigSimmo/demo#1 Kept']);
   assert.ok(!JSON.stringify(out).toLowerCase().includes('psychsift'));
@@ -365,7 +370,7 @@ test('14 Dec: calendars read only matching events, split personal / WA Health, s
     if (tool === 'outlook_calendar') return { content: [{ type: 'text', text: JSON.stringify({ store: args.store, events: fake }) }] };
     return { content: [{ type: 'text', text: '{"results":[]}' }] };
   };
-  const { adapters } = makeLocalAdapters({ callTool, runFile: async () => '[]', paths: { ...DEFAULT_PATHS, home: os.tmpdir() } });
+  const { adapters } = makeLocalAdapters({ callTool, runFile: async () => '[]', paths: { ...DEFAULT_PATHS, home: os.tmpdir() }, nameIndex: noIndex });
   const out = await adapters.calendar_personal({ query: 'dentist', limit: 10, since: '2026-12-01', until: '2026-12-31' });
   assert.deepEqual(out.map(r => r.title), ['Synthetic dentist']);
   assert.ok(out[0].snippet.includes('Made-up St') && !JSON.stringify(out).includes('someone'), 'no organiser or ids');
@@ -379,7 +384,7 @@ test('14 Dec: calendars read only matching events, split personal / WA Health, s
   assert.deepEqual(storeNames({ structuredContent: { result: ['a'] }, content: [] }), ['a']);
 });
 
-test('14 Dec: PC files search only the listed folders; secrets and clinical paths never come back; never on the cloud door', async () => {
+test('14 Dec: PC files (Windows Search fallback) search only the listed folders; secrets and clinical paths never come back', async () => {
   const scopes = [];
   const runFile = async (exe, args, { env }) => {
     scopes.push(env.SE_SCOPE);
@@ -393,15 +398,17 @@ test('14 Dec: PC files search only the listed folders; secrets and clinical path
   // A temporary home with the folders, so the test never depends on this machine's own folders (PR 396 review).
   const home = mkdtempSync(path.join(os.tmpdir(), 'se-pc-'));
   for (const f of ['Documents', 'Desktop', 'Downloads']) mkdirSync(path.join(home, f));
-  const { adapters } = makeLocalAdapters({ runFile, paths: { ...DEFAULT_PATHS, home } });
+  const { adapters } = makeLocalAdapters({ runFile, paths: { ...DEFAULT_PATHS, home }, nameIndex: noIndex });
   const res = await runSearch({ query: 'plan', sources: ['pc_files'] }, { adapters, door: 'local', estop: noEstop });
   assert.ok(scopes.length >= 3, 'each existing folder is asked');
   assert.equal(res.sources.pc_files.status, 'ok');
   assert.ok(res.results.length >= 1 && res.results.every(r => r.title === 'plan.md'));
   assert.ok(res.dropped.excluded_path >= 3);
   assert.ok(scopes.every(s => !/secrets/i.test(s)));
-  const cloud = await runSearch({ query: 'plan', sources: ['pc_files', 'calendar_personal', 'calendar_wa_health'] }, { adapters, door: 'cloud', estop: noEstop });
-  for (const s of ['pc_files', 'calendar_personal', 'calendar_wa_health']) assert.equal(cloud.sources[s].status, 'excluded');
+  // Josh, 14 Dec 2026: PC files reach the cloud door too, under the same exclusions.
+  const cloud = await runSearch({ query: 'plan', sources: ['pc_files'] }, { adapters, door: 'cloud', estop: noEstop });
+  assert.equal(cloud.sources.pc_files.status, 'ok');
+  assert.ok(cloud.results.every(r => r.title === 'plan.md'));
   for (const p of ['D:\\Repos\\PsychSift\\a.md', 'D:\\Repos\\_psychsift-audit-ui-c9\\b.md', 'D:\\secrets\\k.txt', 'C:\\u\\.ssh\\id_ed25519', 'C:\\u\\Documents\\Therapy.7z', 'C:\\u\\Documents\\Therapy\\n.docx']) assert.ok(isExcludedPath(p), p);
 });
 
@@ -466,4 +473,111 @@ test('14 Dec: failed source answers are not cached', async () => {
   assert.equal(a.sources.notion.status, 'error');
   const b = await runSearch({ query: 'x', sources: ['notion'] }, { door: 'local', adapters: { notion: flaky }, estop: noEstop });
   assert.equal(b.sources.notion.status, 'ok');
+});
+
+test('14 Dec: cloud door now asks PC files and both calendars, with the general rules (patient drop, secrets, exclusions)', async () => {
+  const adapters = {
+    calendar_wa_health: async () => [
+      { title: 'Team meeting', snippet: '10:00 · Room 1', date: '2026-12-20T02:00:00Z' },
+      { title: 'Review', snippet: FAKE_PATIENT },
+    ],
+    calendar_personal: async () => [{ title: 'Dentist token sk-ant-abcdefghijklmnopqrstuv', snippet: '' }],
+    pc_files: async () => [{ title: 'k.txt', path: 'D:\\secrets\\k.txt' }, { title: 'notes.md', path: 'C:\\u\\Documents\\notes.md' }],
+    onedrive_doh: async () => { throw new Error('must never be called'); },
+  };
+  const out = await runSearch({ query: 'review meeting dentist notes' }, { adapters, door: 'cloud', estop: noEstop });
+  assert.equal(out.sources.calendar_wa_health.status, 'ok');
+  assert.equal(out.sources.calendar_personal.status, 'ok');
+  assert.equal(out.sources.pc_files.status, 'ok');
+  assert.equal(out.sources.onedrive_doh.status, 'excluded');
+  assert.equal(out.dropped.patient, 1, 'the patient check stays on for the WA Health calendar');
+  assert.equal(out.dropped.excluded_path, 1, 'blocked folders stay blocked');
+  const text = JSON.stringify(out);
+  assert.ok(!text.includes('A1234567') && !text.includes('sk-ant-abc'), 'no patient number, no secret');
+  assert.deepEqual(out.results.map(r => r.title).sort(), ['Dentist token [secret removed]', 'Team meeting', 'notes.md']);
+});
+
+test('14 Dec: names-only index: never stores excluded or build folders, answers from the file, null before first build', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'se-idx-'));
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'se-idx-out-'));
+  for (const d of ['proj/node_modules/pkg', 'proj/.git', 'HealthWA-Attachments', 'sub/.ssh', 'Therapy']) mkdirSync(path.join(root, d), { recursive: true });
+  for (const f of ['Budget plan 2026.xlsx', 'sub/plan notes.md', 'proj/node_modules/pkg/plan.js', 'proj/.git/plan', 'HealthWA-Attachments/plan.pdf', 'sub/.ssh/plan_key', 'Therapy/plan.docx', 'server.pem', 'proj/.env']) writeFileSync(path.join(root, f), 'synthetic');
+  let t = 1_000_000;
+  const idx = makeNameIndex('test_src', [root], { dir, now: () => t, refreshMs: 600_000 });
+  assert.equal(await idx.search({ query: 'plan', limit: 10 }), null, 'no index yet: caller falls back');
+  await idx.rebuild();
+  idx.stop();
+  const stored = readFileSync(idx.file, 'utf8');
+  for (const bad of ['node_modules', '.git', 'HealthWA', '.ssh', 'Therapy', 'server.pem', '.env']) assert.ok(!stored.includes(bad), `index never holds ${bad}`);
+  assert.ok(!stored.includes('synthetic'), 'names only, never contents');
+  const hits = await idx.search({ query: 'PLAN', limit: 10 });
+  idx.stop();
+  assert.deepEqual(hits.map(h => h.title).sort(), ['Budget plan 2026.xlsx', 'plan notes.md']);
+  assert.ok(hits.every(h => h.date && h.path.startsWith(root)));
+  assert.deepEqual((await idx.search({ query: 'budget 2026', limit: 1 })).map(h => h.title), ['Budget plan 2026.xlsx']);
+  idx.stop();
+  // A second process reads the same file without walking.
+  let walked = false;
+  const other = makeNameIndex('test_src', [root], { dir, now: () => t, walk: async () => { walked = true; return { files: [], complete: true, entries: 0 }; } });
+  assert.equal((await other.search({ query: 'plan', limit: 5 })).length, 2);
+  other.stop();
+  assert.equal(walked, false, 'a fresh index is reused, not rebuilt');
+  // Over 3 hours old: not trusted, so the caller falls back.
+  t += 4 * 3_600_000;
+  assert.equal(await other.search({ query: 'plan', limit: 5 }), null);
+  other.stop();
+});
+
+test('14 Dec: the walk stops at its entry cap and says the index is incomplete', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'se-walk-'));
+  for (let i = 0; i < 5; i += 1) { mkdirSync(path.join(root, `d${i}`)); writeFileSync(path.join(root, `d${i}`, `f${i}.txt`), ''); }
+  const out = await walkNames([root], { maxEntries: 3, maxWalkMs: 10_000 });
+  assert.equal(out.complete, false);
+  const full = await walkNames([root]);
+  assert.equal(full.complete, true);
+  assert.equal(full.files.length, 5);
+});
+
+test('14 Dec: OneDrive and PC files answer from the index when it exists, without starting PowerShell', async () => {
+  let ran = 0;
+  const fakeIndex = name => ({ search: async ({ limit }) => [{ title: `${name}.docx`, path: `C:\\u\\${name}.docx` }].slice(0, limit) });
+  const { adapters } = makeLocalAdapters({ runFile: async () => { ran += 1; return '[]'; }, paths: { ...DEFAULT_PATHS, home: os.tmpdir() }, nameIndex: fakeIndex });
+  assert.deepEqual((await adapters.onedrive_personal({ query: 'x', limit: 5 })).map(r => r.title), ['onedrive_personal.docx']);
+  assert.deepEqual((await adapters.pc_files({ query: 'x', limit: 5 })).map(r => r.title), ['pc_files.docx']);
+  assert.equal(ran, 0);
+  // No name matched: a general search stays instant; a search that names the source also looks inside files.
+  const empty = () => ({ search: async () => [] });
+  const { adapters: a2 } = makeLocalAdapters({ runFile: async () => { ran += 1; return JSON.stringify([{ title: 'inside.txt', path: 'C:\\u\\inside.txt', snippet: 'match' }]); }, paths: { ...DEFAULT_PATHS, home: os.tmpdir() }, nameIndex: empty });
+  assert.deepEqual(await a2.onedrive_personal({ query: 'x', limit: 5 }), []);
+  assert.equal(ran, 0);
+  assert.deepEqual((await a2.onedrive_personal({ query: 'x', limit: 5, targeted: true })).map(r => r.title), ['inside.txt']);
+  assert.equal(ran, 1);
+});
+
+test('14 Dec: Paperclip asks its issues API for only `limit` issues, GET only, and falls back to the list tool', async () => {
+  const calls = [];
+  const issues = Array.from({ length: 30 }, (_, i) => ({ identifier: `JOSA-${i}`, title: 'Synthetic task', description: 'd', updatedAt: '2026-12-01T00:00:00Z' }));
+  let apiWorks = true;
+  const callTool = async (route, tool, args) => {
+    calls.push({ route, tool, args });
+    if (tool === 'paperclipApiRequest') {
+      if (!apiWorks) throw new Error('no such tool');
+      if (args.path === '/companies') return { content: [{ type: 'text', text: JSON.stringify([{ id: 'old', status: 'archived' }, { id: 'c-1', status: 'active' }]) }] };
+      return { content: [{ type: 'text', text: JSON.stringify(issues.slice(0, Number(new URL(`http://x${args.path}`).searchParams.get('limit')))) }] };
+    }
+    if (tool === 'paperclipListIssues') return { content: [{ type: 'text', text: JSON.stringify(issues) }] };
+    return { content: [{ type: 'text', text: '[]' }] };
+  };
+  const { adapters } = makeLocalAdapters({ callTool, runFile: async () => '[]', paths: { ...DEFAULT_PATHS, home: os.tmpdir() }, nameIndex: noIndex });
+  const out = await adapters.paperclip({ query: 'a&b c', limit: 3 });
+  assert.equal(out.length, 3);
+  assert.equal(out[0].title, 'JOSA-0 Synthetic task');
+  const api = calls.filter(c => c.tool === 'paperclipApiRequest');
+  assert.ok(api.every(c => c.args.method === 'GET'), 'read-only');
+  assert.equal(api[1].args.path, '/companies/c-1/issues?q=a%26b%20c&limit=3');
+  await adapters.paperclip({ query: 'x', limit: 2 });
+  assert.equal(calls.filter(c => c.args.path === '/companies').length, 1, 'company id is kept');
+  apiWorks = false;
+  const { adapters: a2 } = makeLocalAdapters({ callTool, runFile: async () => '[]', paths: { ...DEFAULT_PATHS, home: os.tmpdir() }, nameIndex: noIndex });
+  assert.equal((await a2.paperclip({ query: 'x', limit: 4 })).length, 4, 'old list tool answers when the API route fails');
 });
