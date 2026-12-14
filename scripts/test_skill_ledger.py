@@ -238,6 +238,55 @@ class HarvestTests(unittest.TestCase):
             L.harvest("not-an-agent", self.agent, None, apply=False, root=self.r.tmp)
 
 
+class StampAndScanTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.r = Repo()
+
+    def tearDown(self) -> None:
+        self.r.close()
+
+    def test_stamp_sets_fields_and_bumps(self):
+        p = self.r.add("a/SKILL.md", skill("a", 'metadata:\n  owner: ai-rules\n  version: "1.2.3"\n  hermes:\n    tags: [x]\n'))
+        L.stamp("a", "claude-code: ran it", "minor", None, root=self.r.tmp, today=TODAY)
+        row = L.build_ledger(self.r.tmp)[0]
+        self.assertEqual(row["version"], "1.3.0")
+        self.assertEqual(row["last_verified"], "2026-12-14 claude-code: ran it")
+        L.stamp("a", "codex: re-ran", "patch", "josh", root=self.r.tmp, today=TODAY)
+        row = L.build_ledger(self.r.tmp)[0]
+        self.assertEqual((row["version"], row["owner"], row["last_verified"]), ("1.3.1", "josh", "2026-12-14 codex: re-ran"))
+        fm, err = L.read_frontmatter(p.read_text())
+        self.assertIsNone(err)
+        self.assertEqual(fm["metadata"]["hermes"], {"tags": ["x"]})
+        self.assertEqual(self.r.check()[0], [])
+
+    def test_stamp_adds_metadata_block_and_needs_unique_target(self):
+        self.r.add("b/SKILL.md", skill("b"))
+        L.stamp("skills/b/SKILL.md", "josh: read it", "patch", None, root=self.r.tmp, today=TODAY)
+        self.assertEqual(L.build_ledger(self.r.tmp)[0]["version"], "0.0.1")
+        self.r.add("c/SKILL.md", skill("b"))
+        with self.assertRaises(ValueError):
+            L.stamp("b", "josh: x", None, None, root=self.r.tmp)
+        with self.assertRaises(ValueError):
+            L.stamp("skills/c/SKILL.md", "no colon here", None, None, root=self.r.tmp)
+
+    def test_scan_counts_recent_agent_skills(self):
+        home = Path(tempfile.mkdtemp(prefix="home-"))
+        try:
+            d = home / "AppData/Local/hermes/skills/mine"
+            d.mkdir(parents=True)
+            (d / "SKILL.md").write_text(skill("mine"))
+            leak = home / ".claude/skills/leak"
+            leak.mkdir(parents=True)
+            (leak / "SKILL.md").write_text(skill("leak", body=f"{FAKE_KEY}\n"))
+            t = L.scan(home, 7, root=self.r.tmp)
+            self.assertEqual((t["new"], t["changed"], t["held_back"]), (1, 0, 1))
+            self.assertEqual(t["by_agent"]["hermes-local"]["new"], ["mine"])
+            self.assertIn(".grok/skills", t["missing_dirs"])
+            self.assertNotIn(FAKE_KEY, json.dumps(t))
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
+
+
 class PackageTests(unittest.TestCase):
     def setUp(self) -> None:
         self.r = Repo()

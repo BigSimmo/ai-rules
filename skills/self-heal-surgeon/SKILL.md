@@ -4,6 +4,7 @@ description: "Tier-3 Self-Heal Surgeon protocol for bounded root-cause repairs w
 metadata:
   owner: ai-rules
   version: "1.0.0"
+  last-verified: "2026-12-14 claude-code: static walk-through and reference check (not run end-to-end)"
 ---
 
 # Self-Heal Surgeon (Tier-3 Repair Protocol)

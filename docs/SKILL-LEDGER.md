@@ -52,9 +52,14 @@ Rules that keep one file loadable everywhere:
 | Hermes Local | sync.sh or the Hermes skill tree | `%LOCALAPPDATA%\hermes\skills\` |
 | Hermes Cloud | sync.sh mirror | `hermes-cloud-mirror/skills/` |
 | OpenClaw PC | sync.sh | `~/.openclaw-windows-browser/skills/` |
-| OpenClaw Cloud | manual copy (`agents-extra: openclaw-cloud`) | `/data/.openclaw/skills/` on the Hostinger box |
+| OpenClaw Cloud | not yet connected; planned via its own workspace skills folder (`agents-extra: openclaw-cloud` once installed) | `/data/.openclaw/skills/` on the Hostinger box |
 | Claude.ai / Desktop | upload a zip (`agents-extra: claude-ai`) | Customize > Skills; Claude Code then syncs it down to `~/.claude/skills/synced/` |
 | Dot (ChatGPT) | upload (`agents-extra: chatgpt-dot`) | ChatGPT Skills |
+
+Codex reads both `~/.agents/skills` and `~/.codex/skills`, so it can see the
+shared `remember` and its own `remember-codex` override together. Disable one
+in `~/.codex/config.toml` (`[[skills.config]]` with `enabled = false`, which
+`check-skill-budget.py` already honours) after checking the live config.
 
 Delivery to a new agent or path is a change to `skills-contract.json`, reviewed
 like any other PR.
@@ -73,6 +78,24 @@ Three layers, all existing or added here, no new watcher:
    possible clashes.
 3. **Register:** `scripts/generate-skills-index.py --check` fails when
    `skills/INDEX.md` is out of date.
+
+## Verifying and stamping
+
+`python -B scripts/skill_ledger.py stamp --name <skill or skills/.../SKILL.md> --verified "<who>: <how>" [--bump patch|minor|major] [--owner <owner>]`
+sets the fields without hand-editing YAML. Say how it was checked, honestly:
+
+- `static walk-through and reference check (not run end-to-end)`: the steps were
+  read on a test task and every repo file, script and rule ID it names exists.
+  Paths on the PC or cloud hosts are not checked.
+- `ran on a test task in <agent>`: the skill was actually invoked and worked.
+
+The 23 delivered skills were stamped at the first level on 14 Dec 2026.
+
+## Daily scan
+
+The daily rules check runs `skill_ledger.py scan --days 7`, which looks in each
+agent's own skill folders for skills written or changed in the last week and
+reports a housekeeping line when there is anything to harvest. It is read-only.
 
 ## Promoting a skill an agent wrote itself
 

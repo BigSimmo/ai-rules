@@ -13,6 +13,11 @@ Commands (all read-only unless --apply is given):
   harvest --agent A --from DIR [--since YYYY-MM-DD] [--apply]
                              find skills an agent wrote or changed itself; with
                              --apply copy screened ones to skills/_candidates/A/
+  stamp --name N [--verified "who: how"] [--bump patch|minor|major] [--owner O]
+                             set ledger fields in a canonical SKILL.md
+  scan [--days 7] [--home DIR]
+                             daily-check summary: skills agents wrote or changed
+                             in their own folders in the last N days (read-only)
   package --name N --out DIR build an upload zip (Claude.ai / ChatGPT) after a
                              strict spec check
 
@@ -381,6 +386,96 @@ def harvest(agent: str, src_dir: Path, since: dt.date | None, apply: bool, root:
     return report
 
 
+# ---------------------------------------------------------------- stamp
+def _set_meta(text: str, key: str, value: str) -> str:
+    m = re.match(r"^---\r?\n(.*?)\r?\n---", text, re.S)
+    if not m:
+        raise ValueError("no frontmatter")
+    fm = m.group(1)
+    line = f'  {key}: "{value}"'
+    mm = re.search(r"^metadata:[ \t]*$", fm, re.M)
+    if not mm:
+        if re.search(r"^metadata:", fm, re.M):
+            raise ValueError("metadata is not a block map; edit by hand")
+        fm = fm + "\nmetadata:\n" + line
+    else:
+        start = mm.end()
+        block_end = start
+        for bm in re.finditer(r"\n([^\n]*)", fm[start:]):
+            if bm.group(1).startswith((" ", "\t")) or not bm.group(1).strip():
+                block_end = start + bm.end()
+            else:
+                break
+        block = fm[start:block_end]
+        kre = re.compile(rf"^  {re.escape(key)}:.*$", re.M)
+        block = kre.sub(lambda _m: line, block, count=1) if kre.search(block) else block + "\n" + line
+        fm = fm[:start] + block + fm[block_end:]
+    return text[:m.start(1)] + fm + text[m.end(1):]
+
+
+def stamp(name: str, verified: str | None, bump: str | None, owner: str | None,
+          root: Path = ROOT, today: dt.date | None = None) -> Path:
+    # `name` is a skill name or its canonical source path (several sources can share a name).
+    rows = [r for r in build_ledger(root) if name in (r["name"], r["source"])]
+    if len(rows) != 1:
+        raise ValueError(f"expected one canonical skill for '{name}', found {len(rows)}; pass the source path")
+    r = rows[0]
+    path = root / r["source"]
+    text = path.read_text(encoding="utf-8")
+    if owner:
+        text = _set_meta(text, "owner", owner)
+    if bump:
+        cur = r["version"] or "0.0.0"
+        parts = [int(x) for x in (cur.split("-")[0].split("+")[0].split(".") + ["0", "0"])[:3]]
+        i = {"major": 0, "minor": 1, "patch": 2}[bump]
+        parts = parts[:i] + [parts[i] + 1] + [0] * (2 - i)
+        text = _set_meta(text, "version", ".".join(map(str, parts)))
+    if verified:
+        if not re.match(r"^\S+: \S", verified):
+            raise ValueError("--verified must look like 'who: how'")
+        text = _set_meta(text, "last-verified", f"{(today or dt.date.today()).isoformat()} {verified}")
+    fm, err = read_frontmatter(text)
+    if err:
+        raise ValueError(f"stamp would break the frontmatter: {err}")
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
+
+
+# ---------------------------------------------------------------- scan
+# Folders (relative to the user's home) where agents keep or write their own skills.
+AGENT_SKILL_DIRS: list[tuple[str, str]] = [
+    ("hermes-local", "AppData/Local/hermes/skills"),
+    ("openclaw-pc", ".openclaw-windows-browser/skills"),
+    ("openclaw-pc", ".openclaw-windows-browser/agents"),
+    ("claude-code", ".claude/skills"),
+    ("codex", ".codex/skills"),
+    ("codex", ".agents/skills"),
+    ("antigravity", ".gemini/config/skills"),
+    ("grok", ".grok/skills"),
+]
+
+
+def scan(home: Path, days: int, root: Path = ROOT) -> dict:
+    since = dt.date.today() - dt.timedelta(days=days)
+    totals = {"new": 0, "changed": 0, "held_back": 0, "by_agent": {}, "missing_dirs": []}
+    for agent, rel in AGENT_SKILL_DIRS:
+        folder = home / rel
+        if not folder.is_dir():
+            totals["missing_dirs"].append(rel)
+            continue
+        rep = harvest(agent, folder, since, apply=False, root=root)
+        n, c, h = len(rep["new"]), len(rep["changed"]), len(rep["held_back"])
+        if n or c or h:
+            a = totals["by_agent"].setdefault(agent, {"new": [], "changed": [], "held_back": []})
+            a["new"] += [e["name"] for e in rep["new"]]
+            a["changed"] += [e["name"] for e in rep["changed"]]
+            a["held_back"] += [e["name"] for e in rep["held_back"]]
+        totals["new"] += n
+        totals["changed"] += c
+        totals["held_back"] += h
+    return totals
+
+
 # ---------------------------------------------------------------- package
 def package(name: str, out_dir: Path, root: Path = ROOT) -> Path:
     rows = [r for r in build_ledger(root) if r["name"] == name]
@@ -426,6 +521,10 @@ def main(argv: list[str] | None = None) -> int:
     p_h = sub.add_parser("harvest")
     p_h.add_argument("--agent", required=True); p_h.add_argument("--from", dest="src", required=True)
     p_h.add_argument("--since"); p_h.add_argument("--apply", action="store_true")
+    p_s = sub.add_parser("stamp"); p_s.add_argument("--name", required=True, help="skill name or skills/.../SKILL.md path")
+    p_s.add_argument("--verified"); p_s.add_argument("--bump", choices=["patch", "minor", "major"]); p_s.add_argument("--owner")
+    p_sc = sub.add_parser("scan"); p_sc.add_argument("--days", type=int, default=7)
+    p_sc.add_argument("--home", default=str(Path.home())); p_sc.add_argument("--json", action="store_true")
     p_p = sub.add_parser("package"); p_p.add_argument("--name", required=True); p_p.add_argument("--out", required=True)
     a = ap.parse_args(argv)
 
@@ -448,6 +547,19 @@ def main(argv: list[str] | None = None) -> int:
         since = dt.date.fromisoformat(a.since) if a.since else None
         rep = harvest(a.agent, Path(a.src), since, a.apply)
         print(json.dumps(rep, indent=2))
+        return 0
+    if a.cmd == "stamp":
+        print(stamp(a.name, a.verified, a.bump, a.owner))
+        return 0
+    if a.cmd == "scan":
+        t = scan(Path(a.home), a.days)
+        if a.json:
+            print(json.dumps(t, indent=2))
+        else:
+            who = "; ".join(f"{k}: {len(v['new'])} new, {len(v['changed'])} changed, {len(v['held_back'])} held back"
+                            for k, v in sorted(t["by_agent"].items()))
+            print(f"agent-written skills in the last {a.days} days: {t['new']} new, {t['changed']} changed, "
+                  f"{t['held_back']} held back" + (f" ({who})" if who else ""))
         return 0
     if a.cmd == "package":
         print(package(a.name, Path(a.out)))
