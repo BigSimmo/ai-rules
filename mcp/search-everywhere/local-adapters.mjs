@@ -12,7 +12,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { extractRecords, genericRecord } from './core.mjs';
+import { EXCLUSIONS, extractRecords, genericRecord } from './core.mjs';
 
 const HOME = os.homedir();
 const LOCAL = process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local');
@@ -262,14 +262,17 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
     if (issues.status === 'rejected' && code.status === 'rejected') throw new Error('gh search failed');
     const list = r => { if (r.status !== 'fulfilled') return []; const v = parseJson(r.value); return Array.isArray(v) ? v : []; };
     const repoName = o => o?.repository?.nameWithOwner || o?.repository?.name || '';
+    // Josh, 14 Dec 2026: every repository except PsychSift. A result with no repository name is dropped too.
+    const blocked = new Set((EXCLUSIONS.github_excluded_repos || []).map(r => r.toLowerCase()));
+    const allowed = o => { const n = repoName(o).toLowerCase(); return n !== '' && !blocked.has(n) && !blocked.has(`${GITHUB_OWNER.toLowerCase()}/${n}`); };
     return [
-      ...list(issues).map(i => ({
+      ...list(issues).filter(allowed).map(i => ({
         title: `${repoName(i)}#${i.number ?? ''} ${i.isPullRequest ? '[PR] ' : ''}${i.title || ''}`.trim(),
         snippet: String(i.body || '').replace(/\s+/g, ' '),
         date: i.updatedAt,
         link: i.url,
       })),
-      ...list(code).map(c => ({
+      ...list(code).filter(allowed).map(c => ({
         title: `${repoName(c)}: ${c.path || ''}`,
         snippet: (c.textMatches || []).map(m => m.fragment || '').join(' … ').replace(/\s+/g, ' '),
         link: c.url,

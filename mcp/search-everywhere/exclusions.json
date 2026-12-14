@@ -16,7 +16,7 @@
     "mail_wa_health": "WA Health mailbox",
     "mail_archive": "Outlook archive index (all mailboxes)",
     "supermemory": "Supermemory memories, each hit labelled with its space (spaces are never merged)",
-    "github": "GitHub (all BigSimmo repositories, private included): issues, pull requests and code, read-only"
+    "github": "GitHub (BigSimmo repositories except PsychSift, private included): issues, pull requests and code, read-only"
   },
   "cloud_excluded_sources": [
     "onedrive_doh"
@@ -33,5 +33,8 @@
   "per_source_timeout_ms": 8000,
   "default_limit": 20,
   "max_limit": 50,
-  "max_query_chars": 300
+  "max_query_chars": 300,
+  "github_excluded_repos": [
+    "BigSimmo/PsychSift"
+  ]
 }
