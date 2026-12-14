@@ -359,6 +359,14 @@ t('show and request give the same sha256 of the request file bytes', () => {
   assert.equal(r.requestSha256, m.sha256Bytes(readFileSync(reqFile(e, r.id))));
   assert.equal(m.listPending(e)[0].request_sha256, r.requestSha256);
 });
+t('card-tap quote (Josh, 14 Dec 2026) is accepted by approve-in-chat; an empty quote is not', () => {
+  const e = bindEnv();
+  const r = m.createRequest('Restart-Service -Name Spooler', { env: e });
+  const shown = m.readRequestFile(r.id, e).requestSha256;
+  const quote = `[card card_abc123 2026-12-14 22:30 AWST] Run Restart-Service -Name Spooler (hash ${shown.slice(0, 12)})? -> Approve`;
+  assert.equal(m.approveInChat(r.id, { requestSha256: shown, quote: ' ', where: 'Claude app card, 2026-12-14 22:30 AWST', env: e }).ok, false);
+  assert.equal(m.approveInChat(r.id, { requestSha256: shown, quote, where: 'Claude app card, 2026-12-14 22:30 AWST', env: e }).ok, true);
+});
 t('(a) request rewritten after show: approve-in-chat with the shown sha256 is refused', () => {
   const e = bindEnv();
   const r = m.createRequest('Restart-Service -Name Spooler', { env: e });

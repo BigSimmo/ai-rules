@@ -258,6 +258,30 @@ test('a wrong code, unclear words, or an answer from before the card are refused
   assert.equal(decisionFromWords('Yes'), 'approve');
   assert.equal(decisionFromWords('no'), 'decline');
   assert.equal(decisionFromWords('not sure'), null);
+  // card-tap quotes (14 Dec 2026)
+  const card = o => `[card card_abc123 2026-12-14 22:30 AWST] Run hash 1a2b3c4d5e6f on the PC? -> ${o}`;
+  assert.equal(decisionFromWords(card('Approve')), 'approve');
+  assert.equal(decisionFromWords(card('Yes, always allow it')), 'approve');
+  assert.equal(decisionFromWords(card('Decline')), 'decline');
+  assert.equal(decisionFromWords(card('Not now')), null);
+  assert.equal(decisionFromWords('[card 2026-12-14 22:30 AWST] Run it? -> Approve'), null, 'missing card id');
+  assert.equal(decisionFromWords('[card card_abc123 2026-12-14 22:30 AWST] Run it?'), null, 'missing option');
+  assert.equal(decisionFromWords('[card card_abc123 2026-12-14 22:30 AWST] Run it? -> '), null, 'empty option');
+  assert.equal(decisionFromWords('[card card_abc123 22:30] Run it? -> Approve'), null, 'bad time');
+  assert.equal(decisionFromWords('[card card_abc123 2026-12-14 22:30 AWST] always? -> No'), 'decline', 'question text does not decide');
+  assert.equal(decisionFromWords('[card c_1 2026-12-14 22:30 AWST] Run? -> No -> ok later'), null, 'two arrows is not a clean choice');
+  assert.equal(decisionFromWords('[card c_1 2026-12-14 22:30 AWST] Run this?\nCommand: dir\nHash: abc -> Approve'), 'approve', 'multiline card question is accepted');
+  assert.equal(decisionFromWords('[card c_1 2026-12-14 22:30 AWST] Run? -> No\nyes'), null, 'option cannot span lines');
+  assert.equal(decisionFromWords('[card c_1 2026-12-14 22:30 AWST] Run? -> No->ok later'), null, 'arrow inside the option');
+});
+
+test('a card-tap quote is accepted by recordDecision, a malformed one is not', () => {
+  const f = fixture();
+  const req = createRequest({ command: 'Get-Date', cwd: 'C:\\' }, { env: f.env, now: 1000 });
+  const q = o => `[card card_abc123 2026-12-14 22:30 AWST] Run it? -> ${o}`;
+  const base = { id: req.id, code: req.code, by: RELAY, chat: 'test chat', saidAt: 1500 };
+  assert.equal(recordDecision({ ...base, words: '[card 2026-12-14 22:30 AWST] Run it? -> Approve' }, { env: f.env, now: 2000 }).ok, false);
+  assert.equal(recordDecision({ ...base, words: q('Approve') }, { env: f.env, now: 2000 }).ok, true);
 });
 
 test('a reused approval is ignored', async () => {
@@ -446,6 +470,7 @@ test('standing approvals: Josh\'s "yes, always" lets that exact text run with no
   assert.equal(addStanding({ ...yes, id: undefined }, { env: f.env }).ok, false, 'must name a live card');
   assert.equal(addStanding({ ...yes, code: '0'.repeat(32) }, { env: f.env }).ok, false, 'card code must match');
   assert.equal(addStanding({ ...yes, chat: '' }, { env: f.env }).ok, false, 'must name the chat');
+  assert.equal(addStanding({ ...yes, words: '[card c_1 2026-12-14 22:30 AWST] Always allow? -> Yes' }, { env: f.env }).ok, false, 'always only in the card question is not a standing yes');
   assert.equal(readStanding(f.env).length, 0, 'nothing recorded by a failed attempt');
   assert.equal(addStanding(yes, { env: f.env }).ok, true);
   assert.equal(takeDecision(card, { env: f.env }).decision, 'approve', 'the same answer approves the card itself');

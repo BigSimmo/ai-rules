@@ -2,7 +2,7 @@
 
 Status: built on this branch (pc-shell-gate.mjs, pc-shell-gate.cmd, pc-shell-gate-keys.ps1, pc-shell-gate.config.default.json,
 cloud-intake.mjs, cloud-origin-shell-guard.mjs and their tests); not switched on. Lane 2 (it changes a guard and a permission), so Josh merges it himself
-and the PC session applies nothing until Josh gives his exact words in that PC chat.
+and the PC session applies nothing until Josh gives his exact words in that PC chat (typed, or a card tap in his Claude app relayed as `[card <card-id> <time AWST>] <question> -> <option>`, 14 Dec 2026).
 
 Josh's ask (Claude chat, 12 Dec 2026): "Please give a full terminal connector for Hermes' cloud but it
 asks me always before use".
@@ -50,7 +50,7 @@ the cloud's `:8642`) is not changed by this spec.
      to!" The gate writes a one-time card (`pending/<id>.json`: exact command in full, folder, short hash, a
      warning line for risky actions such as delete, move, install, registry, services, network, scheduled tasks).
      The PC agent Josh is talking to (Claude or Codex) shows him the card (`--pending`) and passes on
-     his answer (`--decide <id> --code <code> --by <agent> --chat <chat> --words "<his exact words>"
+     his answer (`--decide <id> --code <code> --by <agent> --chat <chat> --words "<his exact words, or a card tap: [card <card-id> <YYYY-MM-DD HH:MM AWST>] <question> -> <option label>>"
      --said-at <time>`). No Telegram bot.
    - **Approval rules (changed 12 Dec 2026):** Josh: "Claude and Codex are the only agents that may pass on my yes or
      no." The gate ships with `relayAgents` `["claude", "codex"]` (`pc-shell-gate.config.default.json`, and the same

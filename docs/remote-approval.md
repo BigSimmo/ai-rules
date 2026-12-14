@@ -12,7 +12,7 @@ unchanged.
    session on the PC, or Josh runs `/remote-control` in an open session. When a guard returns "ask" (Backups
    overwrite, merges of gated PRs, gcloud/Supabase/Railway writes, config changes), Claude Code shows its
    permission prompt in the Claude app; Josh taps Allow or Deny there. Lane 2 steps (guard-file edits,
-   tripwire `-Accept`) still need Josh's exact words in the chat first; the prompt tap then runs that step. With
+   tripwire `-Accept`) still need Josh's exact words (or a card tap in his Claude app, see below) in the chat first; the prompt tap then runs that step. With
    `"inputNeededNotifEnabled": true` in `C:\Users\joshs\.claude\settings.json` he gets a push notification.
    Claude Code's own auto-mode checker is separate: its `autoMode` block (`docs/claude-code-automode.json`)
    lists Josh's own systems so routine admin isn't refused before the hooks see it.
@@ -86,7 +86,7 @@ unchanged.
 
 5. **Production on, from any agent (13 Dec 2026, Josh: "Yes, chat approval opens it").** The agent asks Josh in the
    chat he is using; on his yes it runs `node scripts/prod.mjs approve-in-chat --quote "<his words>" --where "<chat, time>"`
-   (at most 2 hours; `--scope` for one service). The window is signed with the key file the guards and `/prod` use
+   (or the card-tap quote `[card <card-id> <YYYY-MM-DD HH:MM AWST>] <card question> -> <option label>` for a card naming the scope; at most 2 hours; `--scope` for one service). The window is signed with the key file the guards and `/prod` use
    (created on first use if missing; never printed or returned); his words are kept in the window and in `%LOCALAPPDATA%\hermes\prod-chat-approvals.jsonl`.
    Each yes opens one window and is never reused. Like every chat approval, it rests on the agent relaying Josh's
    words honestly: the signature proves the window came from this route, not that Josh said the words (accepted risk,
@@ -97,3 +97,7 @@ unchanged.
 - Releasing an ESTOP (`node scripts/estop.mjs release`): the stop must be something an agent cannot undo.
 - The production and admin signing key files (`prod-approval.key`, `admin-approval.key`): created on the PC, never read by agents.
 - Merging Lane-2 guard PRs.
+
+## Card taps accepted wherever exact words are (Josh, 14 Dec 2026)
+
+Josh: "I want the PC to accept cards as well as long as they are available on the phone." Every PC-side approval route that needs his typed or quoted words also accepts a decision-card tap he made in his Claude app. The Claude thread that posted the card relays it as `[card <card-id> <YYYY-MM-DD HH:MM AWST>] <card question> -> <chosen option label>` (the platform verifies the tap came from his own client). The card must name the exact action and target (command hash, plan id and sha, or scope). The relaying thread quotes a real card id it posted and Josh answered; no agent fabricates a tap. `pc-shell-gate.mjs --decide`/`--always` read the chosen option label like typed words (a quote starting `[card` without card id, time, question or option is refused); the other routes record the quote as given. Hard lines are unchanged: only the form of his answer widens.
