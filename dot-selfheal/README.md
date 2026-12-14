@@ -12,7 +12,7 @@ queries `agents` and `dot_agent_bindings`, checks whether the grant has a refres
 | State | Meaning | Action |
 |---|---|---|
 | ok | connected, subscribed (`ready_at` set), agent not in error | none |
-| error | connected and subscribed, agent status `error` | alert: press Refresh connection |
+| error | connected or ready, subscribed, agent status `error` | alert: clear the error (board `POST /api/agents/{id}/clear-error` after `/dot-binding/event-test`) |
 | unsub | connected, `ready_at` empty | alert: the exact Dot message, with the live binding ID filled in |
 | gone | no live binding, still pairing, or no refresh token | alert: 3-step reconnect with the direct ChatGPT link |
 | patch | `PAPERCLIP_DOT_AGENT_REFRESH_PATCH_V1` missing after an upgrade | alert: re-run the ensure patch |

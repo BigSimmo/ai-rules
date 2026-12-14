@@ -66,7 +66,7 @@ echo "DOTPATCH `$M"
 
 function Get-Branch($s) {
   $b = $s.binding
-  if (-not $b -or $b.status -ne 'connected' -or -not $b.refresh) { return 'gone' }
+  if (-not $b -or $b.status -notin @('connected','ready') -or -not $b.refresh) { return 'gone' }
   if (-not $b.ready) { return 'unsub' }
   if ($s.agentStatus -eq 'error') { return 'error' }
   return 'ok'
