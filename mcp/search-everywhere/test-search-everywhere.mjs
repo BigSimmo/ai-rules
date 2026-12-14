@@ -533,6 +533,12 @@ test('14 Dec: the walk stops at its entry cap and says the index is incomplete',
   for (let i = 0; i < 5; i += 1) { mkdirSync(path.join(root, `d${i}`)); writeFileSync(path.join(root, `d${i}`, `f${i}.txt`), ''); }
   const out = await walkNames([root], { maxEntries: 3, maxWalkMs: 10_000 });
   assert.equal(out.complete, false);
+  // A flat folder is cut off inside the folder too (Codex review, PR 416).
+  const flat = mkdtempSync(path.join(os.tmpdir(), 'se-flat-'));
+  for (let i = 0; i < 20; i += 1) writeFileSync(path.join(flat, `f${i}.txt`), '');
+  const cut = await walkNames([flat], { maxEntries: 3, maxWalkMs: 10_000 });
+  assert.equal(cut.complete, false);
+  assert.ok(cut.files.length <= 3);
   const full = await walkNames([root]);
   assert.equal(full.complete, true);
   assert.equal(full.files.length, 5);

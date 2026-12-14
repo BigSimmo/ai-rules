@@ -51,6 +51,8 @@ export async function walkNames(roots, { maxEntries = EXCLUSIONS.name_index_max_
       try {
         for await (const e of handle) {
           entries += 1;
+          // Budgets are checked per entry too, so one huge flat folder cannot run past them.
+          if (entries > cap || (entries % 1000 === 0 && Date.now() > stop)) { complete = false; stack.length = 0; break; }
           if (e.name.startsWith('.') || e.name.startsWith('~$')) continue;
           const full = path.join(dir, e.name);
           if (e.isDirectory()) {
