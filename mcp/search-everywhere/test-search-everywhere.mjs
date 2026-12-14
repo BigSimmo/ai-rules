@@ -319,7 +319,7 @@ test('14 Dec: GitHub searches issues, PRs and code read-only, query after --', a
   for (const a of calls) {
     assert.equal(a[0], 'search');
     assert.equal(a[a.length - 2], '--');
-    assert.equal(a[a.length - 1], '--zzq');
+    assert.equal(a[a.length - 1], '--zzq -repo:BigSimmo/PsychSift', 'excluded repos are left out upstream, before the limit');
     assert.ok(a.includes('--owner') && a[a.indexOf('--owner') + 1] === 'BigSimmo');
   }
 });

@@ -254,10 +254,13 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
     const per = String(Math.min(limit, 20));
     // Date bounds go to GitHub before its result limit, so in-range issues aren't crowded out (PR 393 review).
     const from = day(since), to = day(until);
+    // Excluded repositories are left out by GitHub itself (-repo:), so they can't use up the result limit; the
+    // filter below stays as a second check (PR 394 review).
+    const ghQuery = [query, ...(EXCLUSIONS.github_excluded_repos || []).map(r => `-repo:${r}`)].join(' ');
     const updated = from && to ? `${from}..${to}` : from ? `>=${from}` : to ? `<=${to}` : '';
     const [issues, code] = await Promise.allSettled([
-      runFile(paths.gh, ['search', 'issues', '--owner', GITHUB_OWNER, '--include-prs', ...(updated ? ['--updated', updated] : []), '--limit', per, '--json', 'title,url,updatedAt,repository,isPullRequest,body,number', '--', query], { timeoutMs: 11_000 }),
-      runFile(paths.gh, ['search', 'code', '--owner', GITHUB_OWNER, '--limit', per, '--json', 'path,repository,url,textMatches', '--', query], { timeoutMs: 11_000 }),
+      runFile(paths.gh, ['search', 'issues', '--owner', GITHUB_OWNER, '--include-prs', ...(updated ? ['--updated', updated] : []), '--limit', per, '--json', 'title,url,updatedAt,repository,isPullRequest,body,number', '--', ghQuery], { timeoutMs: 11_000 }),
+      runFile(paths.gh, ['search', 'code', '--owner', GITHUB_OWNER, '--limit', per, '--json', 'path,repository,url,textMatches', '--', ghQuery], { timeoutMs: 11_000 }),
     ]);
     if (issues.status === 'rejected' && code.status === 'rejected') throw new Error('gh search failed');
     const list = r => { if (r.status !== 'fulfilled') return []; const v = parseJson(r.value); return Array.isArray(v) ? v : []; };
