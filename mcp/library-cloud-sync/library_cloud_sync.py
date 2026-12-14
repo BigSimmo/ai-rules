@@ -41,8 +41,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -978,6 +980,40 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
 
 # --------------------------------------------------------------------------------------------- cf CLI
 
+MAX_WORKERS = 8
+DEFAULT_WORKERS = 4
+
+
+def parse_item_id(out: str) -> str:
+    """Pull the item id out of `cf ai-search items upload` output; "" when it is not there.
+
+    The CLI may print bare JSON, an API envelope ({"result": {...}}), or JSON after a line of text, so look through
+    wrappers and accept the usual spellings. Only a JSON field counts: never guess an id from free text."""
+    text = (out or "").strip()
+    candidates = [text]
+    start, end = text.find("{"), text.rfind("}")
+    if 0 <= start < end:
+        candidates.append(text[start:end + 1])
+    for cand in candidates:
+        try:
+            data = json.loads(cand)
+        except json.JSONDecodeError:
+            continue
+        queue = [data]
+        while queue:
+            node = queue.pop(0)
+            if isinstance(node, list):
+                queue.extend(node[:1])
+            elif isinstance(node, dict):
+                for field_name in ("id", "item_id", "itemId"):
+                    val = node.get(field_name)
+                    if isinstance(val, (str, int)) and str(val):
+                        return str(val)
+                queue.extend(v for k, v in node.items() if k in ("result", "item", "data", "items") and isinstance(v, (dict, list)))
+        return ""
+    return ""
+
+
 class CfClient:
     def __init__(self, instance: str, cf_bin: str | None = None, namespace: str = "default"):
         self.instance = instance
@@ -1007,12 +1043,7 @@ class CfClient:
             ["ai-search", "items", "upload", self.instance, "--name", self.namespace, "--file", str(md_path), "--metadata", meta],
             ["ai-search", "items", "upload", "--id", self.instance, "--name", self.namespace, "--file", str(md_path), "--metadata", meta],
         )
-        try:
-            data = json.loads(out)
-        except json.JSONDecodeError:
-            return ""
-        data = data.get("result", data) if isinstance(data, dict) else data
-        return str(data.get("id") or "") if isinstance(data, dict) else ""
+        return parse_item_id(out)
 
     def find_id(self, key: str) -> str:
         out = self._run(
@@ -1078,7 +1109,7 @@ def plan(keep: list[Candidate], readable: set[str], state: dict[str, Any], repor
 
 
 def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], report: Report, client: CfClient,
-          max_tokens: int, allow_mass_delete: bool, state_path: Path) -> None:
+          max_tokens: int, allow_mass_delete: bool, state_path: Path, workers: int = 1) -> None:
     items = state.setdefault("items", {})
 
     def delete_key(k: str) -> None:
@@ -1111,21 +1142,29 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
         raise FailClosed("Could not confirm the AI Search instance has its public endpoint OFF; nothing sent")
     if report.tokens_to_upload > max_tokens:
         raise FailClosed(f"Upload is about {report.tokens_to_upload:,} tokens, over --max-tokens {max_tokens:,}; nothing sent")
-    with tempfile.TemporaryDirectory(prefix="libsync_") as tmp:
-        for c in uploads:
-            try:
-                old_id = items.get(c.key, {}).get("item_id") or (client.find_id(c.key) if c.key in items else "")
-                if old_id:
-                    client.delete(old_id)
-                # Forget the old copy before uploading: if the upload fails, the next run uploads again.
+    state_lock = threading.Lock()  # guards items, report counters and every state write
+    workers = max(1, min(int(workers), MAX_WORKERS))
+
+    def upload_one(c: Candidate, tmp: str) -> None:
+        try:
+            with state_lock:
+                known = c.key in items
+                old_id = items.get(c.key, {}).get("item_id") or ""
+            if known and not old_id:
+                old_id = client.find_id(c.key)
+            if old_id:
+                client.delete(old_id)
+            # Forget the old copy before uploading: if the upload fails, the next run uploads again.
+            with state_lock:
                 items.pop(c.key, None)
-                p = Path(tmp) / c.key
-                p.write_text(c.markdown, encoding="utf-8")
-                item_id = client.upload(p, {
-                    "title": c.title[:120], "source": c.source, "origin": (c.shown_origin or c.origin)[:400], "synced_at": state["synced_at"],
-                })
-                p.unlink(missing_ok=True)
-                # Record the upload at once (and save) so a crash or idle-end stop never leaves an untracked copy.
+            p = Path(tmp) / c.key
+            p.write_text(c.markdown, encoding="utf-8")
+            item_id = client.upload(p, {
+                "title": c.title[:120], "source": c.source, "origin": (c.shown_origin or c.origin)[:400], "synced_at": state["synced_at"],
+            })
+            p.unlink(missing_ok=True)
+            # Record the upload at once (and save) so a crash or idle-end stop never leaves an untracked copy.
+            with state_lock:
                 items[c.key] = {
                     "source": c.source, "root_id": c.root_id, "origin": c.origin, "md_sha": c.md_sha, "item_id": item_id or "",
                     "mtime": getattr(c, "_mtime", 0), "size": getattr(c, "_size", 0), "fp": getattr(c, "_fp", ""),
@@ -1133,14 +1172,28 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 }
                 report.uploaded += 1
                 save_state(state_path, state)
-                if not item_id:
-                    try:
-                        items[c.key]["item_id"] = client.find_id(c.key)
-                    except RuntimeError:
-                        pass  # the key is tracked; a later delete looks the id up again
-            except RuntimeError:
+            if not item_id:
+                try:
+                    found = client.find_id(c.key)
+                except RuntimeError:
+                    found = ""  # the key is tracked; a later delete looks the id up again
+                if found:
+                    with state_lock:
+                        items[c.key]["item_id"] = found
+                        save_state(state_path, state)
+        except RuntimeError:
+            with state_lock:
                 report.upload_errors += 1
                 save_state(state_path, state)
+
+    with tempfile.TemporaryDirectory(prefix="libsync_") as tmp:
+        if workers == 1 or len(uploads) <= 1:
+            for c in uploads:
+                upload_one(c, tmp)
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for fut in [pool.submit(upload_one, c, tmp) for c in uploads]:
+                    fut.result()
         for k in deletes:
             delete_key(k)
     save_state(state_path, state)
@@ -1202,7 +1255,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--limit", type=int, help="stop after this many included documents (for a first small test)")
     ap.add_argument("--max-tokens", type=int, default=20_000_000, help="cost cap for one run (default 20M, about US$11 beyond the free 5M)")
     ap.add_argument("--allow-mass-delete", action="store_true")
+    ap.add_argument("--workers", type=int, default=DEFAULT_WORKERS, help=f"parallel uploads (default {DEFAULT_WORKERS}, max {MAX_WORKERS})")
     args = ap.parse_args(argv)
+    if not 1 <= args.workers <= MAX_WORKERS:
+        ap.error(f"--workers must be 1 to {MAX_WORKERS}")
 
     lock = args.state_dir / "run.lock"
     args.state_dir.mkdir(parents=True, exist_ok=True)
@@ -1228,7 +1284,7 @@ def main(argv: list[str] | None = None) -> int:
             deletes = []  # partial runs never delete
             report.to_delete = 0
         if args.apply:
-            apply(uploads, deletes, state, report, CfClient(args.instance), args.max_tokens, args.allow_mass_delete, state_path)
+            apply(uploads, deletes, state, report, CfClient(args.instance), args.max_tokens, args.allow_mass_delete, state_path, args.workers)
         local = write_local_report(args.state_dir, report)
         out = summary(report, args.apply)
         out["ok"] = report.upload_errors == 0
