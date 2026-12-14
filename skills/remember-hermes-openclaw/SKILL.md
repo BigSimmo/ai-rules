@@ -3,7 +3,6 @@ name: remember
 description: File every useful finding from authorised chats or docs on /remember or $remember. Preview is read-only.
 metadata:
   owner: ai-rules
-  agents-extra: "openclaw-cloud"
   version: "1.0.1"
   last-verified: "2026-12-14 claude-code: static walk-through and reference check (not run end-to-end)"
 ---
