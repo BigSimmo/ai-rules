@@ -415,7 +415,8 @@ def make_handler(door: Door):
             self._send(405, {"error": "use POST"})
 
         def do_POST(self):
-            if self.path.rstrip("/") != "/mcp":
+            # /pc-door/mcp is the path rule on the Access-protected mail-mcp tunnel host (same pattern as pc-monitor).
+            if self.path.rstrip("/") not in ("/mcp", "/pc-door/mcp"):
                 return self._send(404, {"error": "not found"})
             if not door.token_ok(self.headers.get("Authorization")):
                 door.audit("auth", "refused")
