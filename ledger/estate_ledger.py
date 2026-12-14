@@ -503,7 +503,7 @@ def git_added_ledger_ids(repo_root: Path, ledger_path: Path, diff_ref: str) -> s
 
 def check_ledger(
     ledger_path: Path,
-    md_path: Path,
+    md_path: Path | None,
     *,
     diff_against: str | None = None,
     changed_files: list[str] | None = None,
@@ -511,7 +511,12 @@ def check_ledger(
     rule_ledger_path: Path = DEFAULT_RULE_LEDGER,
 ) -> tuple[bool, dict[str, Any]]:
     entries, errors = load_entries(ledger_path)
-    if not md_path.is_file():
+    # The rendered Markdown is a local, unversioned view (it changed on every
+    # ledger append and caused merge conflicts on every open PR). It is only
+    # compared when a path is passed explicitly with --md.
+    if md_path is None:
+        pass
+    elif not md_path.is_file():
         errors.append(f"Rendered markdown file not found: {md_path}")
     elif not errors:
         try:
@@ -555,7 +560,7 @@ def check_ledger(
     return not errors, {
         "status": "ok" if not errors else "failed",
         "ledger": str(ledger_path),
-        "markdown": str(md_path),
+        "markdown": str(md_path) if md_path is not None else None,
         "entries": len(entries),
         "checked_files": len(files_to_check),
         "uncovered_files": uncovered,
@@ -730,7 +735,7 @@ def _entry_from_args(args: argparse.Namespace) -> dict[str, Any]:
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--ledger", type=Path, default=DEFAULT_LEDGER, help="Path to estate-edits.jsonl")
-    common.add_argument("--md", type=Path, default=DEFAULT_MD, help="Path to ESTATE-EDITS-LEDGER.md")
+    common.add_argument("--md", type=Path, default=None, help="Path to ESTATE-EDITS-LEDGER.md (local render, not versioned)")
     common.add_argument("--rule-ledger", type=Path, default=DEFAULT_RULE_LEDGER, help="Path to rule-ledger.jsonl")
 
     common_sub = argparse.ArgumentParser(add_help=False)
@@ -794,7 +799,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "add":
         try:
             entry = _entry_from_args(args)
-            md_target = None if args.no_render else args.md
+            md_target = None if args.no_render else (args.md or DEFAULT_MD)
             res = add_entry(args.ledger, entry, md_path=md_target, rule_ledger_path=args.rule_ledger)
             print(json.dumps(res))
             return 0
@@ -804,7 +809,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "render":
         ledger_path = args.ledger.resolve()
-        md_path = args.md.resolve()
+        md_path = (args.md or DEFAULT_MD).resolve()
         try:
             if md_path == ledger_path:
                 raise ValueError("Ledger and Markdown must use different paths")
@@ -815,7 +820,7 @@ def main(argv: list[str] | None = None) -> int:
                     return 1
                 rendered = render_markdown(entries, _rule_count(args.rule_ledger))
                 rule_ledger.write_atomic(md_path, rendered.encode("utf-8"))
-            print(json.dumps({"status": "ok", "markdown": str(args.md), "entries": len(entries)}))
+            print(json.dumps({"status": "ok", "markdown": str(md_path), "entries": len(entries)}))
             return 0
         except Exception as exc:
             print(json.dumps({"status": "failed", "errors": [str(exc)]}), file=sys.stderr)
