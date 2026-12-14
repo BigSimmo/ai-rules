@@ -531,3 +531,20 @@ test('ESTOP gap A: the shipped sample registers the guard on every tool and the 
   assert.equal(matcherCovers(undefined, 'anything'), true);
   assert.equal(matcherCovers('run_command', 'write_to_file'), false);
 });
+
+test('ESTOP gap B: Claude Code and Hermes Local matchers must name WebFetch/WebSearch/Skill and write_file/patch/delegate_task', async () => {
+  const { claudeGaps, hermesGaps, REQUIRED_CLAUDE_TOOLS, REQUIRED_HERMES_TOOLS } = await import('./scripts/hooks-estop-coverage.mjs');
+  for (const t of ['WebFetch', 'WebSearch', 'Skill']) assert.ok(REQUIRED_CLAUDE_TOOLS.includes(t), t);
+  for (const t of ['write_file', 'patch', 'delegate_task']) assert.ok(REQUIRED_HERMES_TOOLS.includes(t), t);
+  const sample = JSON.parse(readFileSync(path.join(here, 'hooks-samples', 'shared-guard-all-tools.hooks.json'), 'utf8'));
+  assert.deepEqual(claudeGaps({ hooks: { PreToolUse: sample.claude_code.PreToolUse } }), []);
+  const yaml = sample.hermes_local.pre_tool_call.map(e => `    - matcher: "${e.matcher}"\n      command: '${e.command}'\n`).join('');
+  assert.deepEqual(hermesGaps('Hermes Local', `hooks:\n  pre_tool_call:\n${yaml}`), []);
+  // The old live matchers are reported as gaps.
+  const old = { hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell|ExitWorktree|Edit|Write|MultiEdit|NotebookEdit|Agent|mcp__.*', hooks: [{ command: '"node.exe" "C:/x/run-ward-shell-hook.mjs" guard claude' }] }] } };
+  assert.match(claudeGaps(old)[0], /misses WebFetch, WebSearch, Skill/);
+  assert.match(claudeGaps({ hooks: { PreToolUse: [] } })[0], /not registered/);
+  const oldYaml = `  pre_tool_call:\n    - matcher: "^(?:terminal|execute_code|process)$"\n      command: '"node.exe" "x\\shared-guard-adapter.mjs" hermes'\n`;
+  assert.match(hermesGaps('Hermes Local', oldYaml)[0], /misses write_file, patch, delegate_task/);
+  assert.deepEqual(claudeGaps({ hooks: { PreToolUse: [{ matcher: '.*', hooks: [{ command: 'node run-ward-shell-hook.mjs guard claude' }] }] } }), []);
+});
