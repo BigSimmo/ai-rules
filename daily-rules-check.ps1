@@ -228,6 +228,16 @@ try {
     $housekeeping += "documentation links: $($bad.Count) dead or OneDrive reference(s); first: $($bad | Select-Object -First 1)"
   }
 } catch { $critical += 'documentation link checker could not run' }
+# Shared skill ledger (14 Dec 2026, docs/SKILL-LEDGER.md): housekeeping only. Read-only: lists skills agents wrote or
+# changed in their own folders in the last 7 days, so they can be harvested and reviewed into ai-rules/skills.
+try {
+  $skillOut = @(& python -B "$dir/scripts/skill_ledger.py" scan --days 7 2>&1)
+  if ($LASTEXITCODE -ne 0) { $housekeeping += 'skill ledger scan could not run' }
+  else {
+    $skillLine = [string]($skillOut | Select-Object -Last 1)
+    if ($skillLine -notmatch ': 0 new, 0 changed, 0 held back') { $housekeeping += "$skillLine; review: python -B scripts/skill_ledger.py harvest" }
+  }
+} catch { $housekeeping += 'skill ledger scan could not run' }
 # MCP configuration drift (read-only, names only; L1.1): housekeeping, never urgent. Account connectors are labelled, not missing.
 try {
   $mcpOut = @(& python "$dir/mcp/check-mcp-drift.py" 2>&1)
