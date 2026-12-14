@@ -144,7 +144,9 @@
         ".grok/skills/paperclip-handoff/SKILL.md"
       ],
       "known_previous_sha256": [
-        "c86deed8c9893920debf3e2aed2c083164b410830df2e642c8d03d743549e761"
+        "c86deed8c9893920debf3e2aed2c083164b410830df2e642c8d03d743549e761",
+        "9e9ddfcf5aabe63222ec86b71ede53eaa5ff6a4c44dbedbb9ad6a98259ae6128",
+        "6d40cb555f9d1edd16ad17b6790c79a6e34edef406445aae70a7a6fb3702819a"
       ]
     },
     {
