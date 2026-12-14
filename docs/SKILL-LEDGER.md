@@ -61,6 +61,12 @@ shared `remember` and its own `remember-codex` override together. Disable one
 in `~/.codex/config.toml` (`[[skills.config]]` with `enabled = false`, which
 `check-skill-budget.py` already honours) after checking the live config.
 
+Claude.ai copies (saved 14 Dec 2026 from review cards): josh-decision-brief,
+untrusted-content-quarantine and adversarial-review. Their frontmatter adds a
+`metadata.source` pointer back here; the Claude.ai adversarial-review is a
+condensed wording of the canonical one. Claude.ai copies are not drift-checked:
+after changing one of these skills, propose it to Claude.ai again.
+
 Delivery to a new agent or path is a change to `skills-contract.json`, reviewed
 like any other PR.
 
