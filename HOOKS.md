@@ -23,7 +23,7 @@ What the shared hooks block now, and nothing else (proved by `node test-hook-nar
   | Hermes (local, on Josh's PC) | Yes | `shared-guard-adapter.mjs` in `hermes` mode |
   | Antigravity | Pending | adapter registration on every tool (matcher `.*`) is in a separate hooks PR in flight |
   | Grok CLI | Pending | same hooks PR in flight |
-  | OpenClaw (`openclaw_local`, `openclaw_hosted`) | Pending | same hooks PR in flight; check by hand, the coverage script cannot read it |
+  | OpenClaw (`openclaw_local`, `openclaw_hosted`) | Pending | Windows Browser node on Josh's PC loads the ESTOP guard via `--require estop-guard.cjs` (agent-estate PR 42, merge 3222a43; installed 14 Dec 2026, ledger EE-20261214-135). Live refusal not yet tested; 17/17 fixture tests pass. The tray app "Windows Node (JOSH)" is NOT yet ESTOP-covered. `openclaw_hosted` and the same hooks PR are still open; check by hand, the coverage script cannot read it |
   | Paperclip server (work hand-out, expiry) | Pending | the server must honour `expires_at` itself, or call `node scripts/estop.mjs check`; needs a change in its own repo |
 
   Until a "Pending" row is closed, an ESTOP does not stop that host, so do not rely on it alone for those hosts.
