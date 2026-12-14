@@ -209,7 +209,11 @@ export async function runSearch(rawArgs, {
       const useCache = cache && cacheable(name);
       const hit = useCache ? cacheGet(key, Date.now()) : undefined;
       if (hit) return { name, items: hit };
-      const items = await withTimeout(Promise.resolve().then(() => adapters[name]({ query: args.query, limit: args.limit, since: args.since, until: args.until, targeted: door === 'local' && Boolean(args.sources) })), Math.min(capped, deadlineMs || capped));
+      const items = await withTimeout(Promise.resolve().then(() => adapters[name]({ query: args.query, limit: args.limit, since: args.since, until: args.until, targeted: door === 'local' && Boolean(args.sources) })),
+        // A deliberate local file search that falls back to Windows Search (11 to 20 s on a busy PC) keeps its own
+        // 20 s limit: under the 12 s search deadline it always timed out, the saved key-leak search included
+        // (14 Dec 2026). Every other source keeps the deadline.
+        deep ? capped : Math.min(capped, deadlineMs || capped));
       const list = Array.isArray(items) ? items : [];
       if (useCache) cacheSet(key, list, Date.now());
       return { name, items: list };
