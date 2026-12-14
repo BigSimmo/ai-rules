@@ -431,6 +431,103 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(len(client.deletes), 4)
         self.assertEqual(len(state["items"]), 1)
 
+    def make_folder_catalogue(self, docs):
+        """Catalogue with a source_path column; docs = (doc_id, title, bucket, source_path, text)."""
+        import sqlite3
+        root = self.base / "clin"
+        root.mkdir(exist_ok=True)
+        db = root / "guidelines_catalog.sqlite"
+        db.unlink(missing_ok=True)
+        con = sqlite3.connect(db)
+        con.execute("CREATE TABLE documents (doc_id TEXT, title TEXT, privacy_bucket TEXT, phi_flags INTEGER, source_path TEXT)")
+        con.execute("CREATE TABLE parent_sections (parent_id TEXT, doc_id TEXT, ordinal INTEGER, parent_section_text TEXT)")
+        for did, title, bucket, sp, text in docs:
+            con.execute("INSERT INTO documents VALUES (?,?,?,?,?)", (did, title, bucket, 1, sp))
+            con.execute("INSERT INTO parent_sections VALUES (?,?,?,?)", (f"{did}_0", did, 0, text))
+        con.commit(); con.close()
+        return root
+
+    def folder_config(self, root, folder, **extra):
+        src = {"source": "clinical_library", "kind": "rag_store", "root": str(root), "patient_match": "off",
+               "allowed_buckets": ["BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"], "require_source_under": [str(folder)]}
+        src.update(extra)
+        self.config = {"sources": [src]}
+
+    def test_off_mode_no_filter_but_only_files_in_drive_folder(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        drive = self.base / "Drive" / "RAG"
+        (drive / "sub").mkdir(parents=True)
+        other = self.base / "Elsewhere"
+        other.mkdir()
+        for f in (drive / "a.pdf", drive / "sub" / "b.pdf", drive / "p.pdf", other / "c.pdf"):
+            f.write_text("x")
+        link = drive / "sneaky"
+        try:
+            link.symlink_to(other, target_is_directory=True)
+            has_link = True
+        except OSError:
+            has_link = False
+        root = self.make_folder_catalogue([
+            ("d1", "In folder", B1, str(drive / "a.pdf"), CLEAN),
+            ("d2", "Relative", B1, "sub/b.pdf", CLEAN),
+            ("d3", "Patient text, no filter", B1, str(drive / "p.pdf"), PATIENT),
+            ("d4", "Outside", B1, str(other / "c.pdf"), CLEAN),
+            ("d5", "Gone", B1, str(drive / "gone.pdf"), CLEAN),
+            ("d6", "No path", B1, None, CLEAN),
+            ("d7", "Escapes", B1, str(drive / ".." / ".." / "Elsewhere" / "c.pdf"), CLEAN),
+            ("d8", "Bucket 3", "BUCKET_3_PATIENT", str(drive / "a.pdf"), CLEAN),
+            ("d9", "Via link", B1, str(drive / "sneaky" / "c.pdf"), CLEAN),
+        ])
+        self.folder_config(root, drive)
+        state, r = self.run_sync(apply=True)
+        self.assertEqual(r.included, {"clinical_library": 3})
+        self.assertEqual(sorted(v["origin"] for v in state["items"].values()), ["d1", "d2", "d3"])
+        self.assertEqual(r.skipped.get("source_outside_allowed_folder"), 2 + (1 if has_link else 0))
+        self.assertEqual(r.skipped.get("source_file_not_in_folder_now"), 1 if has_link else 2)
+        self.assertEqual(r.skipped.get("source_path_missing"), 1)
+        self.assertTrue(any(k.startswith("catalogue_bucket_not_allowed") for k in r.skipped))
+        self.assertFalse(any(k.startswith("patient_filter") for k in r.skipped))
+        self.assertEqual(r.redacted, 0)
+        # Josh removes a file from the folder: its cloud copy goes, even past the delete guard.
+        (drive / "a.pdf").unlink()
+        client = FakeClient()
+        state, r = self.run_sync(state=state, apply=True, client=client)
+        self.assertEqual(len(client.deletes), 1)
+        self.assertEqual(sorted(v["origin"] for v in state["items"].values()), ["d2", "d3"])
+
+    def test_off_mode_fails_closed_without_folder_rule_or_reachable_folder(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        drive = self.base / "Drive"
+        drive.mkdir()
+        root = self.make_folder_catalogue([("d1", "x", B1, str(drive / "a.pdf"), CLEAN)])
+        self.folder_config(root, drive)
+        del self.config["sources"][0]["require_source_under"]
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync()
+        self.folder_config(root, self.base / "Missing")
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync()
+        self.folder_config(root, drive, source_path_column="nope")
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync()
+
+    def test_off_mode_only_for_clinical_catalogue(self):
+        self.config = {"sources": [{"source": "library", "kind": "folder", "root": str(self.base),
+                                    "patient_match": "off", "require_source_under": [str(self.base)]}]}
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync()
+
+    def test_off_mode_still_refuses_secrets(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        drive = self.base / "Drive"
+        drive.mkdir()
+        (drive / "a.pdf").write_text("x")
+        root = self.make_folder_catalogue([("d1", "x", B1, str(drive / "a.pdf"),
+                                            CLEAN + "\n-----BEGIN PRIVATE KEY-----\nabc")])
+        self.folder_config(root, drive)
+        _, r = self.run_sync()
+        self.assertEqual(r.skipped.get("secret_marker"), 1)
+
     def test_rag_store_unknown_layout_fails_closed(self):
         self.make_catalogue([("d1", "x", "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK", 0, [CLEAN])], layout_ok=False)
         with self.assertRaises(lcs.FailClosed):
