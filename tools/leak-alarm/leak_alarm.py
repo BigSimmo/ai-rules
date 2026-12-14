@@ -28,6 +28,8 @@ ROOTS = [HOME / '.claude' / 'projects', HOME / '.codex' / 'sessions', HOME / '.c
 TEXT_SUFFIXES = {'.jsonl', '.json', '.log', '.txt', '.md', '.output', '.out', ''}
 PAPERCLIP_PROJECT_ID = '1b13d837-f873-485f-8cf1-6908672beaea'  # Josh Agents (JOSA) / Agent Ops
 PAPERCLIP_KEY_VAR = 'PAPERCLIP_AGENT_KEY_HERMES_LOCAL'  # Hermes Local watches PC health
+# Cloudflare in front of Paperclip refuses Python's default User-Agent (error 1010), so name the client.
+USER_AGENT = 'leak-alarm/1 (ai-rules)'
 
 
 def windows_env_keys():
@@ -113,7 +115,8 @@ def create_paperclip_issue(path, names):
         'idempotencyKey': 'leak-alarm-' + fingerprint(path, '|'.join(sorted(names))),
     }
     req = urllib.request.Request(f"{url.rstrip('/')}/api/companies/{company}/issues", data=json.dumps(body).encode(),
-                                 headers={'Authorization': f'Bearer {key}', 'Content-Type': 'application/json'},
+                                 headers={'Authorization': f'Bearer {key}', 'Content-Type': 'application/json',
+                                          'User-Agent': USER_AGENT},
                                  method='POST')
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
