@@ -198,11 +198,14 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
     // list tool instead of paying the lookup again.
     let companyId = null;
     let companyFailedUntil = 0;
-    const apiCall = async (pathname, timeoutMs) => {
+    const apiParsed = async (pathname, timeoutMs) => {
       const res = await callTool('/paperclip/codex', 'paperclipApiRequest', { method: 'GET', path: pathname }, { timeoutMs });
       if (!res || res.isError) throw new Error('paperclip API request failed');
       const text = (res.content || []).filter(c => c?.type === 'text').map(c => c.text).join('');
-      const parsed = res.structuredContent ?? (() => { try { return JSON.parse(text); } catch { return undefined; } })();
+      return res.structuredContent ?? (() => { try { return JSON.parse(text); } catch { return undefined; } })();
+    };
+    const apiCall = async (pathname, timeoutMs) => {
+      const parsed = await apiParsed(pathname, timeoutMs);
       // An error object (or anything that is not a list) counts as a failure, never as "no results".
       const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.result) ? parsed.result : null;
       if (!list) throw new Error('paperclip API gave no list');
@@ -212,6 +215,12 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
       if (companyId) return companyId;
       if (Date.now() < companyFailedUntil) throw new Error('Paperclip company unknown');
       try {
+        // The hub's Paperclip key is an agent key: /companies needs board access and answers 403 (14 Dec 2026), but
+        // /agents/me names the agent's own company.
+        try {
+          const me = await apiParsed('/agents/me', 4_000);
+          if (me && !me.error && typeof me.companyId === 'string' && me.companyId) { companyId = me.companyId; return companyId; }
+        } catch { /* fall through to the board route */ }
         const active = (await apiCall('/companies', 4_000)).filter(c => c && c.status === 'active' && typeof c.id === 'string');
         if (active.length !== 1) throw new Error(`expected one active Paperclip company, found ${active.length}`);
         companyId = active[0].id;

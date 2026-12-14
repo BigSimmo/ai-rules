@@ -2,7 +2,7 @@
 // Run: node --test mcp/search-everywhere/test-search-everywhere.mjs
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EXCLUSIONS, runSearch, redactSecrets, isExcludedPath, extractRecords, clearSearchCache } from './core.mjs';
@@ -580,7 +580,7 @@ test('14 Dec: Paperclip asks its issues API for only `limit` issues, GET only, a
   assert.equal(out[0].title, 'JOSA-0 Synthetic task');
   const api = calls.filter(c => c.tool === 'paperclipApiRequest');
   assert.ok(api.every(c => c.args.method === 'GET'), 'read-only');
-  assert.equal(api[1].args.path, '/companies/c-1/issues?q=a%26b%20c&limit=3');
+  assert.ok(api.some(c => c.args.path === '/companies/c-1/issues?q=a%26b%20c&limit=3'));
   await adapters.paperclip({ query: 'x', limit: 2 });
   assert.equal(calls.filter(c => c.args.path === '/companies').length, 1, 'company id is kept');
   apiWorks = false;
@@ -629,6 +629,69 @@ test('14 Dec review: each folder gets its own share of the walk budget', async (
   assert.ok(out.files.some(([n]) => n === 'wanted.txt'), 'the second folder is still walked');
 });
 
+test('14 Dec deploy: an unfinished walk is carried on by the next pass until every folder is read', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'se-resume-'));
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'se-resume-out-'));
+  for (let i = 0; i < 6; i += 1) { mkdirSync(path.join(root, `d${i}`)); writeFileSync(path.join(root, `d${i}`, `report ${i}.txt`), ''); }
+  let t = 9_000_000, passes = 0;
+  // Each pass reads only two folders, like a pass that runs out of time on a big OneDrive.
+  const walk = async (roots, opts) => {
+    passes += 1;
+    let left = 2;
+    const resume = opts?.resume;
+    const stack = resume ? [...resume.pending[roots[0]]] : [roots[0]];
+    const files = [];
+    while (stack.length && left > 0) {
+      const d = stack.pop();
+      const { readdirSync } = await import('node:fs');
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        if (e.isDirectory()) stack.push(path.join(d, e.name)); else files.push([e.name, path.join(d, e.name)]);
+      }
+      if (d !== roots[0]) left -= 1;
+    }
+    return { files, complete: !stack.length, capped: false, entries: 0, pending: stack.length ? { [roots[0]]: stack } : null, rootEntries: {} };
+  };
+  const idx = makeNameIndex('resume_src', [root], { dir, now: () => t, walk, continueMs: 0 });
+  await idx.rebuild();
+  let hits = await idx.search({ query: 'report', limit: 10 });
+  assert.ok(hits.length > 0 && hits.length < 6, 'first pass: what was read so far answers');
+  for (let i = 0; i < 5 && passes < 10; i += 1) { t += 1_000; await idx.rebuild(); }
+  idx.stop();
+  hits = await idx.search({ query: 'report', limit: 10 });
+  idx.stop();
+  assert.equal(hits.length, 6, 'every folder read in the end');
+  const stored = JSON.parse(readFileSync(idx.file, 'utf8'));
+  assert.equal(stored.complete, true);
+  assert.ok(Array.isArray(stored.dirs) && stored.files.every(f => typeof f[1] === 'number'), 'folders stored once');
+  assert.ok(!existsSync(path.join(dir, 'name-index-resume_src.partial.json')), 'partial file removed when done');
+});
+
+test('14 Dec deploy: walkNames hands back unread folders and a resumed walk finishes them', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'se-wresume-'));
+  for (let i = 0; i < 4; i += 1) { mkdirSync(path.join(root, `d${i}`)); writeFileSync(path.join(root, `d${i}`, `f${i}.txt`), ''); }
+  const first = await walkNames([root], { maxWalkMs: -1 });
+  assert.equal(first.complete, false);
+  assert.deepEqual(first.pending, { [root]: [root] }, 'no time: nothing read, root still pending');
+  const second = await walkNames([root], { resume: first });
+  assert.equal(second.complete, true);
+  assert.equal(second.files.length, 4);
+  assert.equal(second.pending, null);
+});
+
+test('14 Dec deploy: an agent key finds its company through /agents/me, never needing board access', async () => {
+  const calls = [];
+  const callTool = async (route, tool, args) => {
+    calls.push(args.path || tool);
+    if (args.path === '/agents/me') return { content: [{ type: 'text', text: JSON.stringify({ id: 'a-1', companyId: 'c-9', status: 'running' }) }] };
+    if (args.path === '/companies') return { content: [{ type: 'text', text: JSON.stringify({ error: 'Board access required', status: 403 }) }] };
+    return { content: [{ type: 'text', text: JSON.stringify([{ identifier: 'JOSA-2', title: 'Synthetic' }]) }] };
+  };
+  const { adapters } = makeLocalAdapters({ callTool, runFile: async () => '[]', paths: { ...DEFAULT_PATHS, home: os.tmpdir() }, nameIndex: noIndex });
+  assert.equal((await adapters.paperclip({ query: 'x', limit: 5 })).length, 1);
+  await adapters.paperclip({ query: 'y', limit: 5 });
+  assert.deepEqual(calls, ['/agents/me', '/companies/c-9/issues?q=x&limit=5', '/companies/c-9/issues?q=y&limit=5']);
+});
+
 test('14 Dec review: Paperclip treats an error answer as a failure and remembers a failed company lookup', async () => {
   const calls = [];
   const callTool = async (route, tool, args) => {
@@ -641,4 +704,27 @@ test('14 Dec review: Paperclip treats an error answer as a failure and remembers
   await adapters.paperclip({ query: 'y', limit: 5 });
   assert.equal(calls.filter(c => c === 'paperclipApiRequest /companies').length, 1, 'failed lookup not repeated');
   assert.equal(calls.filter(c => c === 'paperclipListIssues').length, 2);
+});
+
+test('14 Dec PR 424 review: excluded folders never stay in a saved checkpoint, and passes wait their pause', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'se-ckpt-'));
+  mkdirSync(path.join(root, 'HealthWA-Attachments'));
+  mkdirSync(path.join(root, 'ok'));
+  writeFileSync(path.join(root, 'ok', 'a.txt'), '');
+  // An old checkpoint that still names an excluded folder: it is dropped on resume, never walked.
+  const resumed = await walkNames([root], { resume: { pending: { [root]: [path.join(root, 'HealthWA-Attachments'), path.join(root, 'ok')] }, rootEntries: [0], capped: [false] } });
+  assert.ok(resumed.files.every(([, p]) => !/HealthWA/i.test(p ?? '')));
+  assert.deepEqual(resumed.files.map(f => f[0]), ['a.txt']);
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'se-ckpt-out-'));
+  let walks = 0;
+  const walk = async () => { walks += 1; return { files: [], complete: false, entries: 0, pending: { [root]: [path.join(root, 'ok')] }, rootEntries: [0], capped: [false] }; };
+  const idx = makeNameIndex('ckpt_src', [root], { dir, walk, continueMs: 60_000 });
+  await idx.rebuild();
+  await idx.rebuild();
+  await idx.rebuild();
+  idx.stop();
+  assert.equal(walks, 1, 'an unfinished walk is not continued before its pause, however often it is asked');
+  const saved = readFileSync(path.join(dir, 'name-index-ckpt_src.partial.json'), 'utf8');
+  assert.ok(!/HealthWA/i.test(saved));
 });
