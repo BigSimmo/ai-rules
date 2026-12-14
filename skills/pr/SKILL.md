@@ -3,6 +3,7 @@ name: pr
 description: "Triage, fix CI/conflicts, resolve threads, and land PRs (/pr)."
 metadata:
   owner: ai-rules
+  agents-extra: "openclaw-cloud"
   version: "1.0.0"
   last-verified: "2026-12-14 claude-code: static walk-through and reference check (not run end-to-end)"
 ---
