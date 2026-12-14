@@ -141,7 +141,10 @@ function Read-TokenList([string]$Path) {
 }
 
 function Write-TokenList([string]$Path, $Entries) {
-    $doc = [ordered]@{ version = 1; tokens = @($Entries) }
+    # @($list) on a Generic.List[object] throws "Argument types do not match" in Windows PowerShell 5.1; copy element by element.
+    $arr = New-Object 'System.Collections.ArrayList'
+    foreach ($e in $Entries) { [void]$arr.Add($e) }
+    $doc = [ordered]@{ version = 1; tokens = [object[]]$arr.ToArray() }
     $tmp = "$Path.tmp"
     Set-Content -LiteralPath $tmp -Value ($doc | ConvertTo-Json -Depth 6) -Encoding UTF8
     Move-Item -LiteralPath $tmp -Destination $Path -Force
