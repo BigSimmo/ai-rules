@@ -89,18 +89,19 @@ def _git_file_blobs(root, hashes, source):
     return blobs
 
 
-def published_versions(root, source):
+def published_versions(root, source, revision=None):
     """Read the tracked release tip and first-parent merge snapshots.
 
     Intermediate commits can reach the first-parent history in a fast-forward.
     The local delivery hash ring records writes without publication provenance.
     """
-    key = (str(root), source)
+    ref = revision or PUBLISHED_REF
+    key = (str(root), source, ref)
     if key not in _PUBLISHED:
         seen = set()
         try:
             out = subprocess.run(
-                ['git', '-C', str(root), 'log', '--first-parent', '--format=%H %P', PUBLISHED_REF],
+                ['git', '-C', str(root), 'log', '--first-parent', '--format=%H %P', ref],
                 check=True, capture_output=True, text=True, timeout=30,
             )
             ancestry = (line.split() for line in out.stdout.splitlines())
@@ -113,9 +114,9 @@ def published_versions(root, source):
     return _PUBLISHED[key]
 
 
-def edited(root=ROOT, home=HOME):
+def edited(root=ROOT, home=HOME, revision=None):
     return [x for x in blocks(root, home)
-            if _canon(x[6]) != _canon(x[7]) and _sha_norm(x[6]) not in published_versions(root, x[0]['source'])]
+            if _canon(x[6]) != _canon(x[7]) and _sha_norm(x[6]) not in published_versions(root, x[0]['source'], revision)]
 
 
 def capture(item, now):
@@ -183,7 +184,8 @@ def main(argv=None):
             if not r['current']:
                 print(f"  behind: {r['target']} ({r['block']} v{r['copy_version']}, source v{r['source_version']})")
         return 0
-    found = edited()
+    revision = None
+    found = edited() if a.check else [x for x in blocks(ROOT, HOME) if _canon(x[6]) != _canon(x[7])]
     if INVALID:
         line = 'markers missing or doubled (fix by hand, then run the sync): ' + ', '.join(sorted(INVALID))
         write_state('red', line, stamps(), now)
@@ -197,7 +199,8 @@ def main(argv=None):
         # Direct watcher invocations (including alignment --fix) must verify the
         # source before creating proposals, not just later during restore.
         try:
-            require_current_source(ROOT)
+            revision = require_current_source(ROOT)
+            found = edited(revision=revision)
         except ValueError as error:
             line = str(error)
             write_state('red', line, stamps(), now)
@@ -205,7 +208,7 @@ def main(argv=None):
             return 2
     props = [capture(x, now) for x in found]
     code, out = restore() if found else (0, '')
-    left = edited()
+    left = edited(revision=revision)
     rows = stamps()
     if left or code:
         line = f"{len(found)} shared rules part(s) edited; restore FAILED for {len(left)}: {out[-200:]}"

@@ -345,13 +345,27 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assert_proposed(interim)
         self.assertIn(final, self.client.read_text(encoding='utf-8'))
 
-    def test_missing_publication_ref_preserves_unknown_version_for_review(self):
+    def test_verified_history_beats_stale_tracking_ref(self):
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD~2')
+        for run, expected in ((self.sync, 0), (self.watch, 1)):
+            self.replace_block(CORE, OLDER)
+            self.replace_block(ALLOCATION, 'Local unpublished change.')
+            result = run()
+            self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+            if expected == 1:
+                self.assertIn('AMBER 1 agent edit', result.stdout)
+            self.assert_proposed('Local unpublished change.')
+            self.assertEqual(len(self.proposal_files()), 1)
+            self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
+
+    def test_missing_cached_ref_is_conservative_offline_but_apply_verifies_history(self):
         self.git('update-ref', '-d', 'refs/remotes/origin/main')
         self.replace_block(CORE, OLDER)
         self.assertEqual(self.watch('--check').returncode, 1)
         result = self.sync()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assert_proposed(OLDER)
+        self.assertEqual(self.proposal_files(), [])
+        self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
 
     def test_duplicate_markers_do_not_mutate_target(self):
         self.replace_block(CORE, 'Nested marker.\n<!-- END:josh-rules-core -->')

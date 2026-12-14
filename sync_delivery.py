@@ -268,7 +268,7 @@ def apply(sources,items,replace=os.replace):
             tmp.unlink(missing_ok=True)
             if backup is not None and str(backup) not in retained: backup.unlink(missing_ok=True)
 
-def capture_agent_edits(root,home):
+def capture_agent_edits(root,home,revision=None):
     """Save edits to managed blocks as proposals before a full sync.
     Absent watcher (fixtures) = no-op.
     A failing capture stops the sync, so an edit is never overwritten unsaved."""
@@ -277,7 +277,7 @@ def capture_agent_edits(root,home):
     import importlib.util, datetime
     spec=importlib.util.spec_from_file_location('rules_watch',w); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     now=datetime.datetime.now()
-    for item in m.edited(root,home):
+    for item in m.edited(root,home,revision=revision):
         print(f'captured         {m.capture(item,now).name} (pending owner review)')
 
 
@@ -302,6 +302,7 @@ def require_current_source(root):
         raise ValueError('source HEAD does not match current origin/main; use a clean current checkout or checked release')
     if dirty:
         raise ValueError('source has tracked changes; use a clean current checkout or checked release')
+    return head.decode('ascii')
 
 
 def run(root,home,scope,check=False,sandbox=False,install_missing=False,source_check=None):
@@ -328,8 +329,8 @@ def run(root,home,scope,check=False,sandbox=False,install_missing=False,source_c
     with lock(root/'.rules-sync-lock'):
         if scope=='local': return execute()
         with lock(home/'.rules-sync-lock'):
-            if not sandbox and source_check: source_check(root)
-            if scope=='all' and not sandbox: capture_agent_edits(root,home)  # under both locks, just before the write
+            revision=source_check(root) if not sandbox and source_check else None
+            if scope=='all' and not sandbox: capture_agent_edits(root,home,revision)
             return execute()
 
 if __name__=='__main__':
