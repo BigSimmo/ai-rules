@@ -220,9 +220,17 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
     // Calendars (Josh, 14 Dec 2026): Outlook calendars, read-only, subject, time and place only (never the body,
     // attendees or organiser). Stores are split by domain exactly like mail, so a personal search never reads the WA
     // Health calendar. Window: since..until, or 30 days back to 90 days ahead.
+    // The store list rarely changes and Outlook is slow to give it under load, so it is kept for 10 minutes
+    // (latency follow-up, 14 Dec 2026). Only names are kept, in memory; a failed read is not kept.
+    let storeCache = null;
+    const calendarStores = async () => {
+      if (storeCache && storeCache.expires > Date.now()) return storeCache.list;
+      const list = storeNames(await callTool('/outlook-local', 'outlook_stores', {}, { timeoutMs: 10_000 }));
+      storeCache = { list, expires: Date.now() + 10 * 60_000 };
+      return list;
+    };
     const searchCalendar = kind => async ({ query, limit, since, until }) => {
-      const names = await callTool('/outlook-local', 'outlook_stores', {}, { timeoutMs: 10_000 });
-      const list = storeNames(names);
+      const list = await calendarStores();
       const stores = list.map(String).filter(n => classifyStore(n) === kind);
       const startD = since ? new Date(since) : new Date(Date.now() - 30 * 86_400_000);
       const endD = until ? new Date(`${day(until)}T23:59:59`) : new Date(Date.now() + 90 * 86_400_000);
