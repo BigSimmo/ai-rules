@@ -5,6 +5,7 @@ metadata:
   owner: ai-rules
   version: "1.0.0"
   last-verified: "2026-12-14 claude-code: static walk-through and reference check (not run end-to-end)"
+  agents-extra: "claude-ai"
 ---
 
 # Josh Decision Brief (Auto-Applied)
