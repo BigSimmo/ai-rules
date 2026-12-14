@@ -524,6 +524,60 @@ class SyncTests(unittest.TestCase):
         with self.assertRaises(lcs.FailClosed):
             self.run_sync()
 
+    def test_same_prefix_sibling_folder_is_refused(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        drive = self.base / "Drive" / "Clinical-OCR-Library"
+        sibling = self.base / "Drive" / "Clinical-OCR-Library-Master"
+        (drive / "in").mkdir(parents=True)
+        (sibling / "x").mkdir(parents=True)
+        root = self.make_folder_catalogue([(f"d{i}", f"T{i}", B1, None, CLEAN + str(i)) for i in range(1, 4)])
+        records = [{"doc_id": "d1", "rel_path": "in"},                                   # inside: accepted
+                   {"doc_id": "d2", "rel_path": "../Clinical-OCR-Library-Master/x"},     # sibling sharing the name prefix
+                   {"doc_id": "d3", "rel_path": str(sibling / "x")}]                     # same, as an absolute path
+        (root / "drive_catalog_cache.json").write_text(json.dumps({"documents": records}), encoding="utf-8")
+        self.folder_config(root, drive, source_path_map={"file": "drive_catalog_cache.json"})
+        state, r = self.run_sync(apply=True)
+        self.assertEqual(r.included, {"clinical_library": 1})
+        self.assertEqual(sorted(v["origin"] for v in state["items"].values()), ["d1"])
+        self.assertEqual(r.skipped.get("source_outside_allowed_folder"), 2)
+
+    def test_norm_and_inside_windows_and_unc_paths(self):
+        """Windows semantics are forced (ntpath, PureWindowsPath) so this runs the same on Linux CI."""
+        import ntpath
+        from pathlib import PureWindowsPath as W
+        from unittest import mock
+        with mock.patch.object(lcs.os, "path", ntpath):
+            n = lcs._norm
+            # drive-letter case and slash direction collapse; trailing separators go
+            self.assertEqual(n(W("C:\\Drive\\Lib\\")), n(W("c:/drive/LIB")))
+            self.assertEqual(n(W("D:\\Lib")), "d:\\lib")
+            # extended-length prefixes are stripped, for drive and UNC forms
+            self.assertEqual(n(W("\\\\?\\C:\\Drive\\Lib")), n(W("c:\\drive\\lib")))
+            self.assertEqual(n(W("\\\\?\\UNC\\Server\\Share\\Lib")), n(W("\\\\server\\share\\lib")))
+            self.assertTrue(n(W("\\\\Server\\Share\\Lib")).startswith("\\\\server\\share"))
+            # containment on the normalised form
+            self.assertTrue(lcs._inside(W("c:/DRIVE/lib/sub/doc"), W("C:\\Drive\\Lib")))
+            self.assertTrue(lcs._inside(W("\\\\?\\UNC\\Server\\Share\\Lib\\a"), W("\\\\server\\share\\lib")))
+            self.assertFalse(lcs._inside(W("C:\\Drive\\Lib-Master\\x"), W("C:\\Drive\\Lib")))  # same-prefix sibling
+            self.assertFalse(lcs._inside(W("D:\\Drive\\Lib\\x"), W("C:\\Drive\\Lib")))          # other drive
+            self.assertFalse(lcs._inside(W("\\\\server\\other\\lib\\x"), W("\\\\server\\share\\lib")))
+
+    def test_keyed_path_map_with_key_and_doc_id_disagreeing_refuses_both(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        drive = self.base / "Drive" / "Clinical-OCR-Library"
+        (drive / "in" / "a").mkdir(parents=True)
+        (drive / "in" / "b").mkdir(parents=True)
+        root = self.make_folder_catalogue([(i, f"T{i}", B1, None, CLEAN + i) for i in ("d1", "d2", "k2")])
+        # d1 is consistent; the second entry is keyed "k2" but its record says doc_id "d2"
+        data = {"d1": {"doc_id": "d1", "rel_path": "in/a"}, "k2": {"doc_id": "d2", "rel_path": "in/b"}}
+        (root / "drive_catalog_cache.json").write_text(json.dumps({"documents": data}), encoding="utf-8")
+        self.assertEqual(lcs._load_path_map(root, {"file": "drive_catalog_cache.json", "records_key": "documents"})["k2"], "")
+        self.assertEqual(lcs._load_path_map(root, {"file": "drive_catalog_cache.json", "records_key": "documents"})["d2"], "")
+        self.folder_config(root, drive, source_path_map={"file": "drive_catalog_cache.json", "records_key": "documents"})
+        state, r = self.run_sync(apply=True)
+        self.assertEqual(sorted(v["origin"] for v in state["items"].values()), ["d1"])
+        self.assertEqual(r.skipped.get("source_path_missing"), 2)  # d2 and k2 both refused
+
     def test_off_mode_exclusion_list(self):
         B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
         drive = self.base / "Drive"
