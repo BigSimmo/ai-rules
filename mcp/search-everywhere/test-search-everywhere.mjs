@@ -389,8 +389,12 @@ test('14 Dec: PC files search only the listed folders; secrets and clinical path
       { title: '.env', path: `${env.SE_SCOPE}\\proj\\.env` },
     ]);
   };
-  const { adapters } = makeLocalAdapters({ runFile, paths: { ...DEFAULT_PATHS, home: os.homedir() } });
+  // A temporary home with the folders, so the test never depends on this machine's own folders (PR 396 review).
+  const home = mkdtempSync(path.join(os.tmpdir(), 'se-pc-'));
+  for (const f of ['Documents', 'Desktop', 'Downloads']) mkdirSync(path.join(home, f));
+  const { adapters } = makeLocalAdapters({ runFile, paths: { ...DEFAULT_PATHS, home } });
   const res = await runSearch({ query: 'plan', sources: ['pc_files'] }, { adapters, door: 'local', estop: noEstop });
+  assert.ok(scopes.length >= 3, 'each existing folder is asked');
   assert.equal(res.sources.pc_files.status, 'ok');
   assert.ok(res.results.length >= 1 && res.results.every(r => r.title === 'plan.md'));
   assert.ok(res.dropped.excluded_path >= 3);
@@ -398,4 +402,17 @@ test('14 Dec: PC files search only the listed folders; secrets and clinical path
   const cloud = await runSearch({ query: 'plan', sources: ['pc_files', 'calendar_personal', 'calendar_wa_health'] }, { adapters, door: 'cloud', estop: noEstop });
   for (const s of ['pc_files', 'calendar_personal', 'calendar_wa_health']) assert.equal(cloud.sources[s].status, 'excluded');
   for (const p of ['D:\\Repos\\PsychSift\\a.md', 'D:\\Repos\\_psychsift-audit-ui-c9\\b.md', 'D:\\secrets\\k.txt', 'C:\\u\\.ssh\\id_ed25519', 'C:\\u\\Documents\\Therapy.7z', 'C:\\u\\Documents\\Therapy\\n.docx']) assert.ok(isExcludedPath(p), p);
+});
+
+test('14 Dec: anchored exclusions drop the whole result even when a title comes first (PR 396 review)', async () => {
+  const adapters = { pc_files: async () => [
+    { title: 'a.md', snippet: 'synthetic', path: 'D:\\Repos\\PsychSift\\a.md' },
+    { title: 'b.md', snippet: 'synthetic', path: 'D:\\Repos\\Database\\b.md' },
+    { title: 'c.md', snippet: 'synthetic', path: 'D:\\Repos\\_backups\\c.md' },
+    { title: 'd.md', snippet: 'synthetic', path: 'D:\\secrets\\d.md' },
+    { title: 'kept.md', snippet: 'synthetic', path: 'D:\\Repos\\Ward-Flow\\kept.md' },
+  ] };
+  const res = await runSearch({ query: 'md', sources: ['pc_files'] }, { adapters, door: 'local', estop: noEstop });
+  assert.deepEqual(res.results.map(r => r.title), ['kept.md']);
+  assert.equal(res.dropped.excluded_path, 4);
 });

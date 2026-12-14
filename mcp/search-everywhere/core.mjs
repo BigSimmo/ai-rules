@@ -59,9 +59,11 @@ function decodedForms(v) {
   return forms;
 }
 
+// Each field (and each decoded form of it) is tested on its own, so a pattern anchored with ^ matches a path even
+// when a title comes before it (PR 396 review).
 export function isExcludedPath(...values) {
-  const hay = values.filter(Boolean).flatMap(decodedForms).join('\n');
-  return EXCLUDED_PATH_RES.some(re => re.test(hay));
+  const forms = values.filter(Boolean).flatMap(decodedForms);
+  return forms.some(v => EXCLUDED_PATH_RES.some(re => re.test(String(v))));
 }
 
 // True when the fields, read together and with links and paths also URL-decoded, carry patient details.
