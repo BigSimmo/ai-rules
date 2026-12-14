@@ -46,6 +46,7 @@
   "snippet_max_chars": 300,
   "title_max_chars": 200,
   "per_source_timeout_ms": 8000,
+  "cloud_source_timeout_ms": 15000,
   "default_limit": 20,
   "max_limit": 50,
   "max_query_chars": 300,
