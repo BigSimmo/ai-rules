@@ -19,6 +19,7 @@ const LOCAL = process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local');
 // The Supermemory spaces Josh named for his agents (12 Dec 2026). Searching with no space named finds nothing.
 export const SUPERMEMORY_SPACES = Object.freeze(['josh_preferences', 'codex_continuity', 'psychsift_engineering',
   'wardflow_design', 'caring_contacts_engineering', 'communication_engineering', 'hermes']);
+export const GITHUB_OWNER = 'BigSimmo';
 export const DEFAULT_PATHS = Object.freeze({
   python: ['Python312', 'Python314', 'Python313'].map(v => path.join(LOCAL, 'Programs', 'Python', v, 'python.exe')).find(p => existsSync(p))
     || path.join(LOCAL, 'Programs', 'Python', 'Python314', 'python.exe'),
@@ -26,6 +27,8 @@ export const DEFAULT_PATHS = Object.freeze({
   zoteroPython: path.join(LOCAL, 'hermes', 'hermes-agent', 'venv', 'Scripts', 'python.exe'),
   zoteroSearch: path.join(HOME, 'Tools', 'zotero-search', 'zotero_search.py'),
   ntn: path.join(LOCAL, 'Microsoft', 'WinGet', 'Links', 'ntn.exe'),
+  gh: [path.join(process.env.ProgramFiles || 'C:\\Program Files', 'GitHub CLI', 'gh.exe'), path.join(LOCAL, 'Programs', 'GitHub CLI', 'gh.exe')].find(p => existsSync(p))
+    || path.join(process.env.ProgramFiles || 'C:\\Program Files', 'GitHub CLI', 'gh.exe'),
   powershell: path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
   oneDrivePersonal: process.env.OneDriveConsumer || process.env.OneDrive || path.join(HOME, 'OneDrive'),
   home: HOME,
@@ -231,7 +234,10 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
         .filter(({ r }) => { const k = r.id || r.memory || r.chunk; if (seen.has(k)) return false; seen.add(k); return true; })
         .slice(0, per)
         .map(({ r, space }) => ({
-          title: String(r.memory || r.chunk || '').slice(0, 120),
+          // The space leads the title so a hit is never read as belonging to another project (PsychSift, Ward Flow
+          // and Caring Contacts stay separate).
+          title: `[${space}] ${String(r.memory || r.chunk || '').slice(0, 120)}`,
+          space,
           snippet: r.memory || r.chunk || '',
           id: r.id ? `supermemory:${space}:${r.id}` : undefined,
           date: r.updatedAt || r.system?.updatedAt,
@@ -242,7 +248,34 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
     unavailable.supermemory = 'no Supermemory search on this door';
   }
 
-  for (const [k, p] of [['notion', paths.ntn], ['drive', paths.driveStore], ['zotero', paths.zoteroSearch]]) {
+  // GitHub: issues, pull requests and code across every BigSimmo repository (private ones too), through the gh CLI's
+  // own sign-in. Search only: gh search never writes. The query follows '--' so it can never be read as a flag.
+  adapters.github = async ({ query, limit }) => {
+    const per = String(Math.min(limit, 20));
+    const [issues, code] = await Promise.allSettled([
+      runFile(paths.gh, ['search', 'issues', '--owner', GITHUB_OWNER, '--include-prs', '--limit', per, '--json', 'title,url,updatedAt,repository,isPullRequest,body,number', '--', query], { timeoutMs: 11_000 }),
+      runFile(paths.gh, ['search', 'code', '--owner', GITHUB_OWNER, '--limit', per, '--json', 'path,repository,url,textMatches', '--', query], { timeoutMs: 11_000 }),
+    ]);
+    if (issues.status === 'rejected' && code.status === 'rejected') throw new Error('gh search failed');
+    const list = r => { if (r.status !== 'fulfilled') return []; const v = parseJson(r.value); return Array.isArray(v) ? v : []; };
+    const repoName = o => o?.repository?.nameWithOwner || o?.repository?.name || '';
+    return [
+      ...list(issues).map(i => ({
+        title: `${repoName(i)}#${i.number ?? ''} ${i.isPullRequest ? '[PR] ' : ''}${i.title || ''}`.trim(),
+        snippet: String(i.body || '').replace(/\s+/g, ' '),
+        date: i.updatedAt,
+        link: i.url,
+      })),
+      ...list(code).map(c => ({
+        title: `${repoName(c)}: ${c.path || ''}`,
+        snippet: (c.textMatches || []).map(m => m.fragment || '').join(' … ').replace(/\s+/g, ' '),
+        link: c.url,
+      })),
+    ];
+  };
+  adapters.github.timeoutMs = 14_000;
+
+  for (const [k, p] of [['notion', paths.ntn], ['github', paths.gh], ['drive', paths.driveStore], ['zotero', paths.zoteroSearch]]) {
     if (!existsSync(p)) { delete adapters[k]; unavailable[k] = `${path.basename(p)} not found`; }
   }
   return { adapters, unavailable };

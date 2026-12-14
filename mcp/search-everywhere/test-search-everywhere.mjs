@@ -63,7 +63,7 @@ test('1d. patient details in a link or path, encoded or not, never come back (ma
   assert.equal(roster.path, 'C:\\Users\\x\\OneDrive\\Rosters\\week.pdf', 'a path is kept as the locator when there is no link');
 });
 
-test('2. a cloud query never asks DoH OneDrive or Supermemory, and drops WA Health mail carrying patient details', async () => {
+test('2. a cloud query never asks DoH OneDrive (Supermemory allowed since 14 Dec), and drops WA Health mail carrying patient details', async () => {
   let called = [];
   const spy = (name, items) => async () => { called.push(name); return items ?? [{ title: `${name} hit`, snippet: 'synthetic' }]; };
   const adapters = {
@@ -77,13 +77,13 @@ test('2. a cloud query never asks DoH OneDrive or Supermemory, and drops WA Heal
     ]),
   };
   const out = await runSearch({ query: 'roster' }, { door: 'cloud', estop: noEstop, adapters });
-  assert.deepEqual(called.sort(), ['mail_personal', 'mail_wa_health']);
+  assert.deepEqual(called.sort(), ['mail_personal', 'mail_wa_health', 'supermemory']);
   for (const n of EXCLUSIONS.cloud_excluded_sources) assert.equal(out.sources[n].status, 'excluded');
   assert.ok(!out.results.some(r => /UMRN|Testperson/.test(`${r.title} ${r.snippet}`)));
   assert.ok(out.dropped.patient >= 1);
   // Asking for an excluded source by name changes nothing.
   called = [];
-  const named = await runSearch({ query: 'roster', sources: ['onedrive_doh', 'supermemory'] }, { door: 'cloud', estop: noEstop, adapters });
+  const named = await runSearch({ query: 'roster', sources: ['onedrive_doh'] }, { door: 'cloud', estop: noEstop, adapters });
   assert.deepEqual(called, []);
   assert.equal(named.results.length, 0);
 });
@@ -209,7 +209,7 @@ test('local adapters: store kinds, names-only walk, Outlook calls never default 
     }
     return { content: [{ type: 'text', text: '{"results":[]}' }] };
   };
-  const { adapters, unavailable } = makeLocalAdapters({ callTool, runFile: async () => '{}', paths: { home: root, ntn: 'x', driveStore: 'x', zoteroSearch: 'x' } });
+  const { adapters, unavailable } = makeLocalAdapters({ callTool, runFile: async () => '{}', paths: { home: root, ntn: 'x', driveStore: 'x', zoteroSearch: 'x', gh: 'x' } });
   const personal = await adapters.mail_personal({ query: 'q', limit: 5, since: null });
   assert.ok(personal.length > 0 && personal.every(m => !m.title.includes('wa_health')));
   const mailCalls = calls.filter(c => c.tool === 'outlook_archive_search');
@@ -266,11 +266,60 @@ test('Supermemory is searched in each named space, merged best first, and surviv
   const { adapters } = makeLocalAdapters({ memorySearch, runFile: async () => '', paths: { ...DEFAULT_PATHS, home: os.tmpdir() } });
   const out = await adapters.supermemory({ query: 'Paperclip', limit: 10 });
   assert.deepEqual([...asked].sort(), [...SUPERMEMORY_SPACES].sort());
-  assert.deepEqual(out.map(r => r.title), ['Paperclip prefers short tasks', 'Paperclip ledger plan']);
+  assert.deepEqual(out.map(r => r.title), ['[josh_preferences] Paperclip prefers short tasks', '[codex_continuity] Paperclip ledger plan']);
   assert.ok(out[0].id.startsWith('supermemory:josh_preferences:'));
 });
 
 test('Supermemory reports an error when every space fails', async () => {
   const { adapters } = makeLocalAdapters({ memorySearch: async () => { throw new Error('bad key'); }, runFile: async () => '', paths: { ...DEFAULT_PATHS, home: os.tmpdir() } });
   await assert.rejects(adapters.supermemory({ query: 'x', limit: 5 }), /bad key/);
+});
+
+test('14 Dec: until drops newer results and with since makes a date range', async () => {
+  const out = await runSearch({ query: 'plan', since: '2026-12-01', until: '2026-12-10' }, {
+    door: 'cloud', estop: noEstop,
+    adapters: { notion: async () => [
+      { title: 'plan old', date: '2026-11-20T00:00:00Z' },
+      { title: 'plan in range', date: '2026-12-10T18:00:00Z' },
+      { title: 'plan new', date: '2026-12-11T00:00:00Z' },
+    ] },
+  });
+  assert.deepEqual(out.results.map(r => r.title), ['plan in range']);
+  assert.equal(out.dropped.before_since, 1);
+  assert.equal(out.dropped.after_until, 1);
+  await assert.rejects(runSearch({ query: 'x', since: '2026-12-10', until: '2026-12-01' }, { door: 'cloud', estop: noEstop }), /until is before since/);
+});
+
+test('14 Dec: Supermemory now reaches the cloud door, each hit labelled with its own space', async () => {
+  assert.ok(!EXCLUSIONS.cloud_excluded_sources.includes('supermemory'));
+  assert.ok(EXCLUSIONS.cloud_excluded_sources.includes('onedrive_doh'), 'DoH OneDrive stays out of the cloud');
+  const memorySearch = async ({ containerTag }) => ({ results: containerTag === 'psychsift_engineering' || containerTag === 'wardflow_design'
+    ? [{ id: `m-${containerTag}`, memory: `zzq made-up note for ${containerTag}`, similarity: 0.5 }] : [] });
+  const { adapters } = makeLocalAdapters({ memorySearch, runFile: async () => '[]', paths: { ...DEFAULT_PATHS } });
+  const out = await runSearch({ query: 'zzq', sources: ['supermemory'] }, { door: 'cloud', estop: noEstop, adapters: { supermemory: adapters.supermemory } });
+  assert.equal(out.sources.supermemory.status, 'ok');
+  const spaces = out.results.map(r => r.space).sort();
+  assert.deepEqual(spaces, ['psychsift_engineering', 'wardflow_design']);
+  for (const r of out.results) assert.ok(r.title.startsWith(`[${r.space}] `), 'title names its own space');
+});
+
+test('14 Dec: GitHub searches issues, PRs and code read-only, query after --', async () => {
+  const calls = [];
+  const runFile = async (exe, args) => {
+    calls.push(args);
+    if (args[1] === 'issues') return JSON.stringify([{ title: 'Made-up issue', url: 'https://github.com/BigSimmo/demo/issues/1', updatedAt: '2026-12-13T00:00:00Z', repository: { nameWithOwner: 'BigSimmo/demo' }, isPullRequest: true, number: 1, body: 'zzq body' }]);
+    return JSON.stringify([{ path: 'src/a.ts', url: 'https://github.com/BigSimmo/demo/blob/x/src/a.ts', repository: { nameWithOwner: 'BigSimmo/demo' }, textMatches: [{ fragment: 'zzq code' }] }]);
+  };
+  const paths = { ...DEFAULT_PATHS, gh: process.execPath };
+  const { adapters } = makeLocalAdapters({ runFile, paths });
+  const out = await runSearch({ query: '--zzq', sources: ['github'] }, { door: 'cloud', estop: noEstop, adapters: { github: adapters.github } });
+  assert.equal(out.sources.github.status, 'ok');
+  assert.equal(out.sources.github.count, 2);
+  assert.ok(out.results.some(r => r.title === 'BigSimmo/demo#1 [PR] Made-up issue'));
+  for (const a of calls) {
+    assert.equal(a[0], 'search');
+    assert.equal(a[a.length - 2], '--');
+    assert.equal(a[a.length - 1], '--zzq');
+    assert.ok(a.includes('--owner') && a[a.indexOf('--owner') + 1] === 'BigSimmo');
+  }
 });
