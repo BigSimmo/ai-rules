@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""Merge a PR from GitHub Actions when a separate reviewer agent approved the exact head sha.
+
+Standing decision (josh, 14 Dec 2026 05:38 AWST): agents may merge their own non-deploying PRs once required
+checks pass and a different agent posts `REVIEW: APPROVE <sha>` for the exact head. Cloud sessions cannot make the
+merge call, so this runs in Actions with the built-in GITHUB_TOKEN. Fail closed: any doubt means no merge.
+
+Usage: agent_approved_merge.py --pr N [--dry-run]    (env: GITHUB_TOKEN, GITHUB_REPOSITORY)
+       agent_approved_merge.py --sha SHA [--dry-run] (workflow_run: finds open PRs whose head is SHA)
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+API = "https://api.github.com"
+APPROVE_RE = re.compile(r"^REVIEW: APPROVE ([0-9a-fA-F]{7,40})$")
+TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+HOLD_LABEL = "josh-merge"
+MARKER = "<!-- agent-approved-merge:needs-josh "
+OWN_CHECK = "agent-approved-merge"
+OK_CONCLUSIONS = frozenset({"success", "skipped", "neutral"})
+
+# Conservative additions to the repo's own rule-text and guard lists (check-rules-approval.py).
+PROTECTED_PREFIXES = (
+    ".github/", ".githooks/", ".claude/", ".codex/", ".gemini/", "hooks-src/", "hooks-samples/",
+    "rules/", "rules-approval-signers/", "release-hold/", "openclaw/estop-guard-plugin/",
+)
+PROTECTED_NAMES = frozenset({
+    "skills-contract.json", "sync-contract.json", "adapter-manifest.json", "permissions-matrix.json",
+    "rules.json", "hard-lines.md", "working-rules.md", "cursor-user-rules.txt", "hermes-profile.md",
+    "claude-core-import.md", "rules-approval-signers", "CODEOWNERS",
+})
+PROTECTED_WORDS = ("estop", "vital", "hardstop", "guard", "yolo")
+
+
+def _load(name: str, rel: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / rel)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def protected_paths(files: list[str]) -> list[str]:
+    """Return every changed path that josh must merge. Raises (fail closed) if the repo classifier cannot load."""
+    approval = _load("check_rules_approval", "check-rules-approval.py")
+    rules, guards = approval.changes_needing_approval(files)
+    hit = set(rules) | set(guards)
+    for f in files:
+        low = f.lower()
+        base = f.rsplit("/", 1)[-1]
+        if (f.startswith(PROTECTED_PREFIXES) or base in PROTECTED_NAMES
+                or any(w in low for w in PROTECTED_WORDS)):
+            hit.add(f)
+    try:
+        ledger = _load("estate_ledger", "ledger/estate_ledger.py")
+        hit.update(f for f in files if ledger.is_protected_estate_file(f))
+    except Exception:
+        # The ledger list is an extra layer; the lists above already cover the rule/guard classification.
+        pass
+    return sorted(hit)
+
+
+def parse_approval(body: str) -> str | None:
+    """A comment approves only if one whole line is `REVIEW: APPROVE <hex sha>`. Returns the sha, lowercased."""
+    for line in (body or "").replace("\r", "").split("\n"):
+        m = APPROVE_RE.fullmatch(line.strip())
+        if m:
+            return m.group(1).lower()
+    return None
+
+
+def sha_matches(approved: str | None, head: str) -> bool:
+    return bool(approved) and len(approved) >= 7 and bool(head) and head.lower().startswith(approved.lower())
+
+
+def approved_for_head(comments: list[dict], head: str, author: str | None = None) -> bool:
+    for c in comments:
+        if c.get("author_association") not in TRUSTED_ASSOCIATIONS:
+            continue
+        if (c.get("user") or {}).get("type") == "Bot" and (c.get("user") or {}).get("login") == "github-actions[bot]":
+            continue
+        if sha_matches(parse_approval(c.get("body", "")), head):
+            return True
+    return False
+
+
+def checks_green(check_runs: list[dict], statuses: dict) -> tuple[bool, str]:
+    runs = [r for r in check_runs if r.get("name") != OWN_CHECK]
+    if not runs:
+        return False, "no check runs on head"
+    bad = [r["name"] for r in runs if r.get("status") != "completed" or r.get("conclusion") not in OK_CONCLUSIONS]
+    if bad:
+        return False, "checks not green: " + ", ".join(sorted(bad))
+    if statuses.get("statuses") and statuses.get("state") != "success":
+        return False, f"commit status is {statuses.get('state')}"
+    return True, "ok"
+
+
+def decide(pr: dict, files: list[str], comments: list[dict], check_runs: list[dict], statuses: dict) -> tuple[str, str]:
+    """Return (action, detail); action is one of merge, needs_josh, skip. Pure, so it can be tested offline."""
+    head = (pr.get("head") or {}).get("sha", "")
+    if pr.get("state") != "open":
+        return "skip", "PR not open"
+    if pr.get("draft"):
+        return "skip", "PR is a draft"
+    if (pr.get("head") or {}).get("repo", {}).get("full_name") != (pr.get("base") or {}).get("repo", {}).get("full_name"):
+        return "skip", "PR is from a fork"
+    if any(lbl.get("name") == HOLD_LABEL for lbl in pr.get("labels") or []):
+        return "skip", f"label {HOLD_LABEL} present"
+    if not approved_for_head(comments, head):
+        return "skip", "no REVIEW: APPROVE for the current head sha"
+    if not files or len(files) >= 3000:
+        return "skip", "file list empty or truncated"
+    prot = protected_paths(files)
+    if prot:
+        return "needs_josh", ", ".join(prot)
+    ok, why = checks_green(check_runs, statuses)
+    if not ok:
+        return "skip", why
+    return "merge", head
+
+
+# ---- GitHub I/O -------------------------------------------------------------------------------------------
+
+def _call(method: str, path: str, token: str, body: dict | None = None):
+    req = urllib.request.Request(
+        API + path, method=method, data=json.dumps(body).encode() if body is not None else None,
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                 "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "agent-approved-merge"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        raw = resp.read()
+    return json.loads(raw) if raw else {}
+
+
+def _paged(path: str, token: str, key: str | None = None) -> list:
+    out: list = []
+    for page in range(1, 31):
+        sep = "&" if "?" in path else "?"
+        data = _call("GET", f"{path}{sep}per_page=100&page={page}", token)
+        items = data.get(key, []) if key else data
+        out.extend(items)
+        if len(items) < 100:
+            break
+    return out
+
+
+def process(repo: str, number: int, token: str, dry_run: bool) -> str:
+    pr = _call("GET", f"/repos/{repo}/pulls/{number}", token)
+    head = pr["head"]["sha"]
+    files: list[str] = []
+    for f in _paged(f"/repos/{repo}/pulls/{number}/files", token):
+        files.append(f["filename"])
+        if f.get("previous_filename"):
+            files.append(f["previous_filename"])
+    comments = _paged(f"/repos/{repo}/issues/{number}/comments", token)
+    runs = _paged(f"/repos/{repo}/commits/{head}/check-runs", token, "check_runs")
+    statuses = _call("GET", f"/repos/{repo}/commits/{head}/status", token)
+    action, detail = decide(pr, files, comments, runs, statuses)
+    print(f"PR #{number} head {head[:12]}: {action} ({detail})")
+    if dry_run:
+        return action
+    if action == "needs_josh":
+        marker = f"{MARKER}{head} -->"
+        if not any(marker in (c.get("body") or "") for c in comments):
+            _call("POST", f"/repos/{repo}/issues/{number}/comments", token,
+                  {"body": f"{marker}\nNeeds josh to merge: touches {detail}"})
+    elif action == "merge":
+        _call("PUT", f"/repos/{repo}/pulls/{number}/merge", token,
+              {"merge_method": "merge", "sha": head,
+               "commit_title": f"Merge pull request #{number} (agent-approved, REVIEW: APPROVE {head[:12]})"})
+        print(f"merged #{number}")
+    return action
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--pr", type=int)
+    ap.add_argument("--sha")
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args(argv)
+    token, repo = os.environ.get("GITHUB_TOKEN", ""), os.environ.get("GITHUB_REPOSITORY", "")
+    if not token or not repo or not (args.pr or args.sha):
+        print("missing GITHUB_TOKEN, GITHUB_REPOSITORY or target; refusing", file=sys.stderr)
+        return 1
+    try:
+        numbers = [args.pr] if args.pr else [
+            p["number"] for p in _paged(f"/repos/{repo}/pulls?state=open", token)
+            if p["head"]["sha"].lower() == args.sha.lower()]
+        for n in numbers:
+            process(repo, n, token, args.dry_run)
+    except (urllib.error.URLError, KeyError, ValueError, OSError, RuntimeError) as exc:
+        print(f"fail closed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

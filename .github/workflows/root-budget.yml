@@ -128,6 +128,7 @@ jobs:
           python -B hermes-pc-control/test_owner_approval.py
           python -B test-supermemory-hook-mcp.py
           python -B test-estate-ledger.py
+          python -B test-agent-approved-merge.py
           python -B ledger/estate_ledger.py check
           python -B test-supermemory-grok-optout.py
       - name: Cloud library copy sync (patient filter, no-delete rails)

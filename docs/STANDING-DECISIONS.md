@@ -15,6 +15,7 @@ Add a line when Josh settles something that agents would otherwise re-ask. No se
 ## Approvals and authority
 
 - 14 Dec 2026 05:38: agents may merge their own non-deploying PRs once required checks pass and a different agent posts `REVIEW: APPROVE <sha>` for the exact head. Still Josh's: guard and hard-line PRs, ai-rules rule-text PRs, anything that deploys or touches production. An independent agent (never the author) may clear Paperclip review gates.
+- 14 Dec 2026 14:11: the merge itself now runs in GitHub Actions (`.github/workflows/agent-approved-merge.yml`, `scripts/agent_approved_merge.py`), because cloud sessions cannot make the call. On a `REVIEW: APPROVE <sha>` comment (sha equal to the current head, from a repo collaborator) or a finished check run, it makes a merge commit only if every check on that head is green, the PR is not a draft, has no `josh-merge` label and touches no protected path (rule text, guards, hooks, ESTOP and vital files, `.github/**`, CODEOWNERS, contracts and manifests); otherwise it posts `Needs josh to merge: <paths>` once and stops. Estate ledger ids are now allocated collision-free (`EE-YYYYMMDD-HHMMSSxx`); old numeric ids stay valid and agents no longer renumber by hand.
 - 14 Dec 2026 05:38: agents may commit unsigned in agent repos (local setting only, never global).
 - 13 Dec 2026 18:01: Hermes Cloud's own setting changes go through Josh's Apply and Confirm lines in his Claude chat, signed on the PC by Claude.
 - 13 Dec 2026 10:33: a relayed approval comes only from Josh's Claude chat.
