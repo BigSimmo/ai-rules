@@ -31,18 +31,28 @@ export const DEFAULT_HUB = 'http://127.0.0.1:8746';
 
 // Claude Code server name -> hub route. Every route already exists in the hub.
 export const HUB_ROUTES = {
-  'outlook-local': '/outlook-local', // HTTP proxy to the Draft-Only :8742 daemon; hub injects the DPAPI token
-  'pc-monitor': '/pc-monitor', //       HTTP proxy to :8752; hub injects the DPAPI token
-  'clinical-rag': '/clinical-rag', //   HTTP proxy to the shared :8748 server; only the hub reads the token file
-  hermes: '/hermes', //                 one lazy stdio worker for all clients
-  paperclip: '/paperclip/claude', //    one lazy stdio worker, same PAPERCLIP_AGENT_KEY_CLAUDE_CLI identity
+  'outlook-local': '/outlook-local', // HTTP proxy to the Draft-Only :8742 daemon; hub injects the same DPAPI token
+  'clinical-rag': '/clinical-rag', //   HTTP proxy to the shared :8748 server; hub reads the same token file
+  hermes: '/hermes', //                 one lazy stdio worker for all clients; same command, no per-session env
 };
+// Deliberately NOT switched (review of 14 Dec):
+//  - pc-monitor: the hub route adds X-PC-Monitor-Scope: full, which would raise every session from read-open scope.
+//  - paperclip: the stdio launcher picks up PAPERCLIP_RUN_ID / PAPERCLIP_API_KEY for Paperclip-launched runs;
+//    the hub worker always uses the static CLAUDE_CLI key, so per-run identity would be lost.
 
-export function targetsFor(hub = DEFAULT_HUB) {
+// Claude Code expands ${VAR} from its own process env only (the stdio launcher also fell back to HKCU\Environment),
+// so crosswalk is switched only when the variable is present here in the expected shape. The value is never printed.
+export function crosswalkReady(env = process.env) {
+  return /^Bearer\s+\S{8,}/.test(String(env.CROSSWALK_AUTHORIZATION || ''));
+}
+
+export function targetsFor(hub = DEFAULT_HUB, env = process.env) {
   const t = {};
   for (const [name, route] of Object.entries(HUB_ROUTES)) t[name] = { type: 'http', url: `${hub}${route}` };
-  // CROSSWALK_AUTHORIZATION is a user env var that already holds "Bearer ..."; only the literal ${...} is stored.
-  t.crosswalk = { type: 'http', url: 'https://mcp.crosswalk.to', headers: { Authorization: '${CROSSWALK_AUTHORIZATION}' } };
+  // CROSSWALK_AUTHORIZATION already holds "Bearer ..."; only the literal ${...} reference is stored.
+  if (crosswalkReady(env)) {
+    t.crosswalk = { type: 'http', url: 'https://mcp.crosswalk.to', headers: { Authorization: '${CROSSWALK_AUTHORIZATION}' } };
+  }
   return t;
 }
 
@@ -75,8 +85,20 @@ function readJson(file) {
 // Temp file beside the target, then rename, so a crash never leaves a half-written config.
 function writeJsonAtomic(file, data) {
   const tmp = `${file}.hubroutes-${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmp, file);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+function backupConfig(config, dir, tag) {
+  fs.mkdirSync(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const file = path.join(dir, `claude.json.${stamp}.${tag}.bak`);
+  fs.copyFileSync(config, file);
+  return file;
 }
 
 export function planChanges(config, targets) {
@@ -121,9 +143,10 @@ export async function main(argv = process.argv.slice(2), log = console.log) {
   const config = readJson(opts.config);
 
   if (opts.undo) {
+    const before = backupConfig(opts.config, opts.backupDir, 'pre-undo');
     const { next, restored } = undoFromBackup(readJson(opts.config), readJson(opts.undo), Object.keys(targets));
     writeJsonAtomic(opts.config, next);
-    log(`restored ${restored.length} entries from backup: ${restored.join(', ') || '(none)'}`);
+    log(`restored ${restored.length} entries from backup: ${restored.join(', ') || '(none)'}; pre-undo copy: ${before}`);
     log('new Claude Code sessions use the restored entries; running sessions keep what they started with');
     return 0;
   }
@@ -131,6 +154,7 @@ export async function main(argv = process.argv.slice(2), log = console.log) {
   const plan = planChanges(config, targets);
   for (const s of plan) log(`${s.action.padEnd(8)} ${s.name} -> ${s.url}`);
   const todo = plan.filter((s) => s.action === 'switch');
+  if (!targets.crosswalk) log('skip     crosswalk: CROSSWALK_AUTHORIZATION not set in this process env (kept as stdio)');
   if (!opts.apply) {
     log(`dry run: ${todo.length} entr${todo.length === 1 ? 'y' : 'ies'} would switch; re-run with --apply`);
     return 0;
@@ -140,13 +164,16 @@ export async function main(argv = process.argv.slice(2), log = console.log) {
     log(`hub not healthy at ${opts.hub}/health; nothing written`);
     return 2;
   }
-  fs.mkdirSync(opts.backupDir, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const backupFile = path.join(opts.backupDir, `claude.json.${stamp}.bak`);
-  fs.copyFileSync(opts.config, backupFile);
+  const backupFile = backupConfig(opts.config, opts.backupDir, 'pre-apply');
   // Re-read just before writing: running Claude sessions rewrite this file often.
   const fresh = readJson(opts.config);
   writeJsonAtomic(opts.config, applyPlan(fresh, planChanges(fresh, targets), targets));
+  // Confirm it stuck (a running session could have rewritten the file in between).
+  const left = planChanges(readJson(opts.config), targets).filter((s) => s.action === 'switch');
+  if (left.length) {
+    log(`not all entries stuck (${left.map((s) => s.name).join(', ')}); re-run --apply. backup: ${backupFile}`);
+    return 3;
+  }
   log(`switched ${todo.length} entries; backup: ${backupFile}`);
   log(`undo: node "${fileURLToPath(import.meta.url)}" --undo "${backupFile}"`);
   log('new Claude Code sessions use the shared servers; running sessions keep their old helpers until restarted');
