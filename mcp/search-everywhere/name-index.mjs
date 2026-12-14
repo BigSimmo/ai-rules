@@ -128,7 +128,9 @@ export function makeNameIndex(source, roots, { dir = defaultIndexDir(), refreshM
       const p = JSON.parse(await readFile(partialFile, 'utf8'));
       const same = p && p.pending && JSON.stringify(Object.keys(p.pending).sort()) === JSON.stringify([...live].sort());
       // A walk left unfinished for longer than the trust window is started again, not carried on.
-      if (!same || now() - Number(p.started_at) > MAX_AGE_MS || !Array.isArray(p.files)) return null;
+      if (!same || now() - Number(p.started_at) > MAX_AGE_MS || !Array.isArray(p.files) || !Array.isArray(p.dirs)) return null;
+      // Files read by earlier passes are checked again, in case the exclusion list changed in between.
+      p.files = p.files.map(([name, d]) => [name, path.join(p.dirs[d], name)]).filter(([, full]) => !isExcludedPath(full));
       return p;
     } catch { return null; }
   }
@@ -159,16 +161,20 @@ export function makeNameIndex(source, roots, { dir = defaultIndexDir(), refreshM
       if (!takeLock()) return cur;
       let more = false;
       try {
+        // Another process may have finished a walk while this one waited: check again under the lock.
+        const again = await load();
+        if (!force && again && now() - again.builtAt < refreshMs && !existsSync(partialFile)) return again;
         const live = roots.filter(r => existsSync(r));
         const resume = force ? null : await readPartial(live);
         const r = await walk(live, resume ? { resume } : undefined);
         const files = resume ? resume.files.concat(r.files) : r.files;
         if (r.pending) {
           more = true;
-          await writeJson(partialFile, { source, started_at: resume ? resume.started_at : now(), capped: r.capped, pending: r.pending, rootEntries: r.rootEntries, files });
+          const packed = pack(files);
+          await writeJson(partialFile, { source, started_at: resume ? resume.started_at : now(), capped: r.capped, pending: r.pending, rootEntries: r.rootEntries, ...packed });
           // Until the first full walk ends, what has been read so far is better than nothing. A finished index
           // already on disk keeps answering until the new walk ends.
-          if (!cur || !cur.complete) await writeJson(file, { source, built_at: now(), complete: false, entries: r.entries, roots: live.length, ...pack(files) });
+          if (!cur || !cur.complete) await writeJson(file, { source, built_at: now(), complete: false, entries: r.entries, roots: live.length, ...packed });
         } else {
           await writeJson(file, { source, built_at: now(), complete: Boolean(r.complete), entries: r.entries, roots: live.length, ...pack(files) });
           try { unlinkSync(partialFile); } catch {}
@@ -185,6 +191,11 @@ export function makeNameIndex(source, roots, { dir = defaultIndexDir(), refreshM
     return building;
   }
 
+  // An unfinished walk is due again only continueMs after its last pass, so searches cannot run passes back to back.
+  function partialDue() {
+    try { return now() - statSync(partialFile).mtimeMs >= continueMs; } catch { return false; }
+  }
+
   function start() {
     if (timer) return;
     timer = setInterval(() => { rebuild().catch(() => {}); }, refreshMs);
@@ -199,7 +210,7 @@ export function makeNameIndex(source, roots, { dir = defaultIndexDir(), refreshM
     start();
     const idx = await load();
     const age = idx ? now() - idx.builtAt : Infinity;
-    if (!idx || age > refreshMs || existsSync(partialFile)) rebuild().catch(() => {});
+    if (!idx || age > refreshMs || partialDue()) rebuild().catch(() => {});
     if (!idx || age > MAX_AGE_MS) return null;
     const terms = String(query).toLowerCase().split(/\s+/).filter(Boolean);
     if (!terms.length) return [];
