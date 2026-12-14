@@ -34,11 +34,12 @@ Facts below come from `mcp/manifest.json`, the working rules and skills as of 8 
 | 9 | Clinical RAG library (guidelines, SOPs) | Local shim `127.0.0.1:8748`; cloud `mcp.joshsimpson.me/rag-private/mcp` | Yes | Yes |
 | 10 | Personal mailboxes (`personal`, `examined_learning`, `stoicable`, `psychexplained`; Curtin is not in the mail archive index, so it isn't searched) | `outlook-local` `127.0.0.1:8742`; cloud gateway `mail_*` tools | Yes | Yes, snippets only, filtered |
 | 11 | WA Health mailbox (`wa_health`) and mail archive index | `outlook-local` on the PC; cloud gateway `mail_*` tools | Yes | Yes, snippets only, patient details dropped (Josh, 12 Dec 2026) |
-| 12 | Supermemory memories | Supermemory search API with the key Josh enters in `set-supermemory-key.ps1` | Yes, once the key is set | No (cloud agents keep their own Supermemory) |
+| 12 | Supermemory memories | Supermemory search API with the key Josh enters in `set-supermemory-key.ps1` | Yes, once the key is set | Yes since 14 Dec 2026, through the PC door; each hit is labelled with its space and spaces are never merged |
+| 13 | GitHub (all `BigSimmo` repositories, private included): issues, pull requests, code | `gh` CLI sign-in on the PC | Yes, read-only (`gh search` only) | Yes, through the PC door |
 
 ## Cloud exclusions (firm)
 
-These never reach a cloud agent through this tool, whatever the query or client:
+These never reach a cloud agent through this tool, whatever the query or client (Supermemory left this list on 14 Dec 2026: Josh asked for Supermemory and GitHub to be searchable by every agent, read-only):
 
 1. Drive `Health WA\Patient documents` and any `Clinical-OCR-*` folder.
 2. The Department of Health OneDrive.
@@ -54,6 +55,8 @@ Change, 12 Dec 2026: Josh chose (decision card in the search-connector build ses
 - A content-free audit line per call: client, time, sources asked, result counts. Never the query text or results.
 
 ## Behaviour
+
+- Filters (14 Dec 2026): `sources`, `since` and `until` (a date range); results come back as one merged list with dates, plus a status for each source.
 
 - Each source gets its own time limit (about 8 seconds). A slow or failed source doesn't hold up the rest; the response lists which sources answered.
 - Optional arguments: `sources` (pick some), `since` (date), `limit` (default 20).

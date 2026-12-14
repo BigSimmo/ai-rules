@@ -1,7 +1,8 @@
 // Josh, 12 Dec 2026: tests for the admin helper (scripts/admin-broker). Run: node test-admin-broker.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
+import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -19,6 +20,11 @@ let pass = 0;
 const t = (name, fn) => { try { fn(); pass++; console.log('ok  ', name); } catch (e) { console.log('FAIL', name, '\n', e.message); process.exitCode = 1; } };
 const ran = [];
 const exec = c => { ran.push(c); return { code: 0, stdout: 'done', stderr: '' }; };
+// #381 review: every approval names the request file's sha256 as shown (admin.mjs show). These helpers pass the hash of
+// the file as it is now, the way an agent copies it from show.
+const shaOf = (id, e = env) => m.readRequestFile(id, e)?.requestSha256 ?? '';
+const apv = (id, key, o = {}) => m.approve(id, key, { requestSha256: shaOf(id, o.env ?? env), ...o });
+const aic = (id, o = {}) => m.approveInChat(id, { requestSha256: shaOf(id, o.env ?? env), ...o });
 
 t('plain admin command is accepted and filed', () => {
   const r = m.createRequest('Restart-Service -Name Spooler', { reason: 'printer stuck', by: 'codex', env });
@@ -99,7 +105,7 @@ t('scheduled task starts run-broker.cmd through cmd /d, never node directly (#31
   assert.doesNotMatch(ps1, /-Execute \$node\b/);
   assert.match(ps1, /Copy-Item -LiteralPath \$nodeSrc -Destination \(Join-Path \$install 'node\.exe'\)/);
   assert.doesNotMatch(ps1, /\$env:(?:ProgramData|LOCALAPPDATA|USERNAME|USERDOMAIN)\b/i); // folders and account from Windows APIs
-  assert.match(ps1, /Write-KeyFile \$brokerKeyFile \$keyValue \$false/); // broker key: Administrators and SYSTEM only
+  assert.match(ps1, /Write-KeyFile \$brokerKeyFile \$keyValue\b/); // broker key: Administrators and SYSTEM only
   const cmd = readFileSync(path.join(here, 'scripts', 'admin-broker', 'run-broker.cmd'), 'utf8');
   const launch = cmd.indexOf('"%~dp0node.exe" "%~dp0scripts\\admin-broker\\admin.mjs" run-approved');
   assert.ok(launch > 0, 'launches the copied node.exe by absolute path');
@@ -135,7 +141,7 @@ t('nothing runs without an approval', () => {
 });
 t('approved command runs exactly once', () => {
   const id = m.listPending(env)[0].id;
-  assert.ok(m.approve(id, KEY, { env }).ok);
+  assert.ok(apv(id, KEY, { env }).ok);
   const out = m.runApproved({ key: KEY, exec, env, hardstopOpts: hs });
   assert.equal(out.length, 1);
   assert.equal(out[0].ran, true);
@@ -143,11 +149,11 @@ t('approved command runs exactly once', () => {
   assert.equal(m.readResult(id, env).stdout, 'done');
   assert.deepEqual(m.runApproved({ key: KEY, exec, env, hardstopOpts: hs }), []);
   assert.equal(ran.length, 1);
-  assert.equal(m.approve(id, KEY, { env }).ok, false);
+  assert.equal(apv(id, KEY, { env }).ok, false);
 });
 t('only one command runs per broker run', () => {
   const a = m.createRequest('Restart-Service AudioSrv', { env }); const b = m.createRequest('Restart-Service Themes', { env });
-  m.approve(a.id, KEY, { env }); m.approve(b.id, KEY, { env });
+  apv(a.id, KEY, { env }); apv(b.id, KEY, { env });
   const before = ran.length;
   assert.equal(m.runApproved({ key: KEY, exec, env, hardstopOpts: hs }).filter(o => o.ran).length, 1);
   assert.equal(m.runApproved({ key: KEY, exec, env, hardstopOpts: hs }).filter(o => o.ran).length, 1);
@@ -156,7 +162,7 @@ t('only one command runs per broker run', () => {
 });
 t('approval signed with another key (agent forgery) is refused', () => {
   const r = m.createRequest('Get-Service', { env });
-  assert.ok(m.approve(r.id, 'not-the-key', { env }).ok);
+  assert.ok(apv(r.id, 'not-the-key', { env }).ok);
   const out = m.runApproved({ key: KEY, exec, env, hardstopOpts: hs });
   assert.equal(out[0].ran, false);
   assert.equal(out[0].reason, 'bad signature');
@@ -164,7 +170,7 @@ t('approval signed with another key (agent forgery) is refused', () => {
 });
 t('command edited after approval is refused', () => {
   const r = m.createRequest('Get-Process', { env });
-  assert.ok(m.approve(r.id, KEY, { env }).ok);
+  assert.ok(apv(r.id, KEY, { env }).ok);
   const f = path.join(env.HERMES_ADMIN_BROKER_DIR, 'requests', `${r.id}.json`);
   const rec = JSON.parse(readFileSync(f, 'utf8'));
   rec.command = 'Stop-Computer -Force';
@@ -176,18 +182,18 @@ t('command edited after approval is refused', () => {
 });
 t('expired approval is refused', () => {
   const r = m.createRequest('Get-Date', { env });
-  assert.ok(m.approve(r.id, KEY, { env, now: Date.now() - 60 * 60_000 }).ok);
+  assert.ok(apv(r.id, KEY, { env, now: Date.now() - 60 * 60_000 }).ok);
   const out = m.runApproved({ key: KEY, exec, env, hardstopOpts: hs }).find(o => o.id === r.id);
   assert.equal(out.reason, 'approval expired');
 });
 t('denied request never runs', () => {
   const r = m.createRequest('Get-Volume', { env });
   assert.ok(m.deny(r.id, { env }).ok);
-  assert.equal(m.approve(r.id, KEY, { env }).ok, false);
+  assert.equal(apv(r.id, KEY, { env }).ok, false);
 });
 t('a refusal after approval stops the run (denials checked first)', () => {
   const r = m.createRequest('Restart-Service BITS', { env });
-  assert.ok(m.approve(r.id, KEY, { env }).ok);
+  assert.ok(apv(r.id, KEY, { env }).ok);
   assert.ok(m.deny(r.id, { env }).ok);
   const out = m.runApproved({ key: KEY, exec, env, hardstopOpts: hs }).find(o => o.id === r.id);
   assert.equal(out.ran, false);
@@ -207,7 +213,7 @@ t('a refusal that cannot be written is reported, not assumed', () => {
 });
 t('ESTOP blocks the elevated run even after approval', () => {
   const r = m.createRequest('Restart-Service W32Time', { env });
-  assert.ok(m.approve(r.id, KEY, { env }).ok);
+  assert.ok(apv(r.id, KEY, { env }).ok);
   const estop = path.join(tmp, 'ESTOP');
   writeFileSync(estop, JSON.stringify({ active: true, reason: 'test' }));
   const out = m.runApproved({ key: KEY, exec, env, hardstopOpts: { estopPath: estop } }).find(o => o.id === r.id);
@@ -216,16 +222,16 @@ t('ESTOP blocks the elevated run even after approval', () => {
 });
 t('no key means nothing runs', () => {
   const r = m.createRequest('Get-Host', { env });
-  assert.ok(m.approve(r.id, KEY, { env }).ok);
+  assert.ok(apv(r.id, KEY, { env }).ok);
   assert.deepEqual(m.runApproved({ key: null, exec, env, hardstopOpts: hs }), []);
 });
 t('chat approval: his words in chat run the command once (no Telegram)', () => {
   const e2 = { ...env, ADMIN_CHAT_APPROVALS: '1' };
   const r = m.createRequest('Restart-Service -Name Spooler', { reason: 'chat test', by: 'claude', env: e2 });
   assert.ok(r.ok, r.reason);
-  assert.equal(m.approveInChat(r.id, { quote: '', where: 'Claude app 20:00', env: e2 }).ok, false);
-  assert.equal(m.approveInChat(r.id, { quote: 'yes run it', where: '', env: e2 }).ok, false);
-  assert.ok(m.approveInChat(r.id, { quote: 'yes run it', where: 'Claude app, 12 Dec 20:00', by: 'claude', env: e2 }).ok);
+  assert.equal(aic(r.id, { quote: '', where: 'Claude app 20:00', env: e2 }).ok, false);
+  assert.equal(aic(r.id, { quote: 'yes run it', where: '', env: e2 }).ok, false);
+  assert.ok(aic(r.id, { quote: 'yes run it', where: 'Claude app, 12 Dec 20:00', by: 'claude', env: e2 }).ok);
   const before = ran.length;
   const out = m.runApproved({ key: null, exec, env: e2, hardstopOpts: hs }).find(o => o.id === r.id);
   assert.equal(out?.ran, true);
@@ -237,7 +243,7 @@ t('chat approval: his words in chat run the command once (no Telegram)', () => {
 t('chat approval is ignored while chat approvals are off', () => {
   const on = { ...env, ADMIN_CHAT_APPROVALS: '1' };
   const r = m.createRequest('Restart-Service W32Time', { env: on });
-  assert.ok(m.approveInChat(r.id, { quote: 'yes', where: 'chat', env: on }).ok);
+  assert.ok(aic(r.id, { quote: 'yes', where: 'chat', env: on }).ok);
   const off = { ...env, ADMIN_CHAT_APPROVALS: '0' };
   const out = m.runApproved({ key: KEY, exec, env: off, hardstopOpts: hs }).find(o => o.id === r.id);
   assert.equal(out?.ran, false);
@@ -247,7 +253,7 @@ t('chat approval still refuses guard changes, hidden commands and ESTOP', () => 
   const e2 = { ...env, ADMIN_CHAT_APPROVALS: '1' };
   assert.equal(m.createRequest('icacls C:\\ProgramData\\AgentAdminBroker /grant Everyone:F', { env: e2 }).ok, false);
   const r = m.createRequest('Restart-Service W32Time', { env: e2 });
-  assert.ok(m.approveInChat(r.id, { quote: 'yes', where: 'chat', env: e2 }).ok);
+  assert.ok(aic(r.id, { quote: 'yes', where: 'chat', env: e2 }).ok);
   const estop = path.join(tmp, 'ESTOP2');
   writeFileSync(estop, JSON.stringify({ active: true, reason: 'test' }));
   const out = m.runApproved({ key: null, exec, env: e2, hardstopOpts: { estopPath: estop } }).find(o => o.id === r.id);
@@ -257,7 +263,7 @@ t('chat approval still refuses guard changes, hidden commands and ESTOP', () => 
 t('a chat approval that claims a long life is refused', () => {
   const e2 = { ...env, ADMIN_CHAT_APPROVALS: '1' };
   const r = m.createRequest('Get-Date', { env: e2 });
-  const rec = { id: r.id, sha256: r.request.sha256, expires: Date.now() + 86_400_000, kind: 'chat', quote: 'yes', where: 'x' };
+  const rec = { id: r.id, sha256: r.request.sha256, request_sha256: r.requestSha256, expires: Date.now() + 86_400_000, kind: 'chat', quote: 'yes', where: 'x' };
   writeFileSync(path.join(env.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`), JSON.stringify(rec));
   const out = m.runApproved({ key: null, exec, env: e2, hardstopOpts: hs }).find(o => o.id === r.id);
   assert.equal(out.ran, false);
@@ -312,13 +318,13 @@ t('auto mode: a forged auto approval for a held command is refused; off switch a
   const ea = autoEnv();
   const r = m.createRequest('Restart-Computer', { env: ea });
   writeFileSync(path.join(ea.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`),
-    JSON.stringify({ id: r.id, sha256: r.request.sha256, expires: Date.now() + 60_000, kind: 'auto' }));
+    JSON.stringify({ id: r.id, sha256: r.request.sha256, request_sha256: r.requestSha256, expires: Date.now() + 60_000, kind: 'auto' }));
   const out = m.runApproved({ key: null, exec, env: ea, hardstopOpts: hs }).find(o => o.id === r.id);
   assert.equal(out?.ran, false);
   assert.match(out.reason, /holds/);
   const r2 = m.createRequest('Get-Service', { env: ea });
   writeFileSync(path.join(ea.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r2.id}.json`),
-    JSON.stringify({ id: r2.id, sha256: r2.request.sha256, expires: Date.now() + 60_000, kind: 'auto' }));
+    JSON.stringify({ id: r2.id, sha256: r2.request.sha256, request_sha256: r2.requestSha256, expires: Date.now() + 60_000, kind: 'auto' }));
   const off = m.runApproved({ key: KEY, exec, env: { ...ea, ADMIN_AUTO_APPROVE: '0' }, hardstopOpts: hs }).find(o => o.id === r2.id);
   assert.match(off.reason, /switched off/);
   const ea3 = autoEnv();
@@ -334,11 +340,203 @@ t('auto mode still refuses guard changes and hidden commands at filing', () => {
   assert.equal(m.createRequest('icacls C:\\ProgramData\\AgentAdminBroker /grant Everyone:F', { env: ea }).ok, false);
   assert.equal(m.createRequest('iex (gc a.ps1)', { env: ea }).ok, false);
 });
+// #381 review (14 Dec 2026): folder rights cannot stop a swap (a file moved, renamed or hard-linked into requests\ keeps
+// its creator's rights; an open handle can still write), so each approval is bound to the sha256 of the request file's
+// exact bytes as shown, and the broker re-hashes the file before running.
+let bindN = 0;
+const bindEnv = () => ({ ...env, HERMES_ADMIN_BROKER_DIR: path.join(tmp, `broker-bind-${++bindN}`), ADMIN_CHAT_APPROVALS: '1' });
+const reqFile = (e, id) => path.join(e.HERMES_ADMIN_BROKER_DIR, 'requests', `${id}.json`);
+// A consistent swap: new command and a matching command hash, so only the request-file hash can catch it.
+const swap = (e, id, command) => {
+  const rec = JSON.parse(readFileSync(reqFile(e, id), 'utf8'));
+  writeFileSync(reqFile(e, id), JSON.stringify({ ...rec, command, sha256: m.sha256(command) }, null, 2));
+};
+t('show and request give the same sha256 of the request file bytes', () => {
+  const e = bindEnv();
+  const r = m.createRequest('Restart-Service -Name Spooler', { env: e });
+  assert.match(r.requestSha256, /^[a-f0-9]{64}$/);
+  assert.equal(m.readRequestFile(r.id, e).requestSha256, r.requestSha256);
+  assert.equal(r.requestSha256, m.sha256Bytes(readFileSync(reqFile(e, r.id))));
+  assert.equal(m.listPending(e)[0].request_sha256, r.requestSha256);
+});
+t('(a) request rewritten after show: approve-in-chat with the shown sha256 is refused', () => {
+  const e = bindEnv();
+  const r = m.createRequest('Restart-Service -Name Spooler', { env: e });
+  const shown = m.readRequestFile(r.id, e).requestSha256; // what admin.mjs show printed beside the command
+  swap(e, r.id, 'Stop-Computer -Force');
+  const y = m.approveInChat(r.id, { requestSha256: shown, quote: 'yes', where: 'chat', env: e });
+  assert.equal(y.ok, false);
+  assert.match(y.reason, /changed since it was shown/);
+  assert.equal(existsSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`)), false);
+  assert.equal(apv(r.id, KEY, { env: e, requestSha256: shown }).ok, false); // signed approvals bind it too
+  const before = ran.length;
+  assert.deepEqual(m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }), []);
+  assert.equal(ran.length, before);
+});
+t('(a) request rewritten after approval (same command, other bytes) is refused by the broker, logged', () => {
+  const e = bindEnv();
+  const r = m.createRequest('Restart-Service -Name Spooler', { reason: 'printer', env: e });
+  assert.ok(aic(r.id, { quote: 'yes', where: 'chat', env: e }).ok);
+  const rec = JSON.parse(readFileSync(reqFile(e, r.id), 'utf8'));
+  writeFileSync(reqFile(e, r.id), JSON.stringify({ ...rec, reason: 'something else' }));
+  const before = ran.length;
+  const out = m.runApproved({ key: null, exec, env: e, hardstopOpts: hs }).find(o => o.id === r.id);
+  assert.equal(out?.ran, false);
+  assert.match(out.reason, /request file changed after approval/);
+  assert.equal(ran.length, before);
+  const log = readFileSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'results', 'admin-broker.log.jsonl'), 'utf8');
+  assert.match(log, /"event":"refuse".*request file changed after approval/);
+});
+t('(b) moved-in request: rewritten after show, or after approval, is refused', () => {
+  const e = bindEnv();
+  const outside = path.join(tmp, `outside-${bindN}`);
+  mkdirSync(outside, { recursive: true });
+  // Made elsewhere as Josh, then moved in: it keeps its creator's rights, so it can be rewritten in place.
+  const mk = (id, command) => {
+    const src = path.join(outside, `${id}.json`);
+    writeFileSync(src, JSON.stringify({ id, command, sha256: m.sha256(command), reason: 'moved', by: 'x', created: new Date().toISOString() }, null, 2));
+    m.listPending(e); // makes the state folders
+    renameSync(src, reqFile(e, id));
+  };
+  mk('deadbeef', 'Get-Service -Name Spooler');
+  const shown = m.readRequestFile('deadbeef', e).requestSha256;
+  swap(e, 'deadbeef', 'Stop-Computer -Force');
+  assert.equal(m.approveInChat('deadbeef', { requestSha256: shown, quote: 'yes', where: 'chat', env: e }).ok, false);
+  mk('feedface', 'Get-Service -Name Spooler');
+  assert.ok(aic('feedface', { quote: 'yes', where: 'chat', env: e }).ok);
+  swap(e, 'feedface', 'Get-Service -Name Spooler '); // the same command with one more space still changes the bytes
+  const before = ran.length;
+  const out = m.runApproved({ key: null, exec, env: e, hardstopOpts: hs }).find(o => o.id === 'feedface');
+  assert.equal(out?.ran, false);
+  assert.match(out.reason, /changed after approval|command changed/);
+  assert.equal(ran.length, before);
+});
+t('(b) hard-linked request written through its other name after approval is refused', () => {
+  const e = bindEnv();
+  const outside = path.join(tmp, `outside-link-${bindN}`);
+  mkdirSync(outside, { recursive: true });
+  const src = path.join(outside, 'a.json');
+  writeFileSync(src, JSON.stringify({ id: 'cafebabe', command: 'Get-Date', sha256: m.sha256('Get-Date'), reason: '', by: 'x', created: new Date().toISOString() }, null, 2));
+  m.listPending(e);
+  try { linkSync(src, reqFile(e, 'cafebabe')); } catch { copyFileSync(src, reqFile(e, 'cafebabe')); }
+  assert.ok(aic('cafebabe', { quote: 'yes', where: 'chat', env: e }).ok);
+  writeFileSync(src, JSON.stringify({ id: 'cafebabe', command: 'Get-Date', sha256: m.sha256('Get-Date'), reason: 'swapped', by: 'x', created: new Date().toISOString() }));
+  if (readFileSync(reqFile(e, 'cafebabe'), 'utf8').includes('swapped')) {
+    const out = m.runApproved({ key: null, exec, env: e, hardstopOpts: hs }).find(o => o.id === 'cafebabe');
+    assert.equal(out?.ran, false);
+    assert.match(out.reason, /request file changed after approval/);
+  }
+});
+t('(c) approve-in-chat and approve with a wrong, short or missing sha256 are refused', () => {
+  const e = bindEnv();
+  const r = m.createRequest('Restart-Service -Name Spooler', { env: e });
+  for (const bad of ['', undefined, 'abc', r.requestSha256.slice(0, 12), '0'.repeat(64), r.requestSha256 + '0']) {
+    const y = m.approveInChat(r.id, { requestSha256: bad, quote: 'yes', where: 'chat', env: e });
+    assert.equal(y.ok, false, String(bad));
+    assert.equal(m.approve(r.id, KEY, { requestSha256: bad, env: e }).ok, false, String(bad));
+  }
+  assert.equal(existsSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`)), false);
+  const cli = spawnSync(process.execPath, [path.join(here, 'scripts', 'admin-broker', 'admin.mjs'), 'approve-in-chat', r.id, '--quote', 'yes', '--where', 'chat'],
+    { env: { ...process.env, ...e }, encoding: 'utf8' });
+  assert.equal(cli.status, 1);
+  assert.match(cli.stdout, /--sha256/);
+});
+t('(c) an approval with no sha256, or a v1 signature, never runs', () => {
+  const e = bindEnv();
+  const r = m.createRequest('Get-Date', { env: e });
+  writeFileSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r.id}.json`),
+    JSON.stringify({ id: r.id, sha256: r.request.sha256, expires: Date.now() + 60_000, kind: 'chat', quote: 'yes', where: 'x' }));
+  const out = m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }).find(o => o.id === r.id);
+  assert.equal(out?.ran, false);
+  assert.match(out.reason, /not bound to a request sha256/);
+  const r2 = m.createRequest('Get-Host', { env: e });
+  const expires = Date.now() + 60_000;
+  const v1 = createHmac('sha256', KEY).update(`admin.v1\n${r2.id}\n${r2.request.sha256}\n${expires}`).digest('hex');
+  writeFileSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r2.id}.json`),
+    JSON.stringify({ id: r2.id, sha256: r2.request.sha256, request_sha256: r2.requestSha256, expires, sig: v1 }));
+  const out2 = m.runApproved({ key: KEY, exec, env: e, hardstopOpts: hs }).find(o => o.id === r2.id);
+  assert.equal(out2?.ran, false);
+  assert.equal(out2.reason, 'bad signature');
+});
+t('(d) normal flow through the CLI: request, show, approve-in-chat --sha256, run once', () => {
+  const e = bindEnv();
+  const cliEnv = { ...process.env, ...e };
+  for (const k of m.AGENT_ENV_MARKERS) delete cliEnv[k];
+  const admin = (...a) => spawnSync(process.execPath, [path.join(here, 'scripts', 'admin-broker', 'admin.mjs'), ...a], { env: cliEnv, encoding: 'utf8' });
+  const filed = admin('request', 'Restart-Service -Name Themes', '--reason', 'cli test', '--by', 'test');
+  assert.equal(filed.status, 0, filed.stdout + filed.stderr);
+  const id = filed.stdout.match(/request ([a-f0-9]{8}) filed/)[1];
+  assert.match(filed.stdout, new RegExp(`approve-in-chat ${id} --sha256 [a-f0-9]{64} --quote`));
+  const shown = JSON.parse(admin('show', id).stdout);
+  assert.equal(shown.command, 'Restart-Service -Name Themes');
+  assert.match(shown.request_sha256, /^[a-f0-9]{64}$/);
+  assert.ok(filed.stdout.includes(shown.request_sha256));
+  const ok = admin('approve-in-chat', id, '--sha256', shown.request_sha256.toUpperCase(), '--quote', 'yes run it', '--where', 'Claude app, test');
+  assert.equal(ok.status, 0, ok.stdout);
+  const appr = JSON.parse(readFileSync(path.join(e.HERMES_ADMIN_BROKER_DIR, 'approvals', `${id}.json`), 'utf8'));
+  assert.equal(appr.request_sha256, shown.request_sha256);
+  assert.equal(appr.quote, 'yes run it');
+  const before = ran.length;
+  assert.equal(m.runApproved({ key: null, exec, env: e, hardstopOpts: hs }).find(o => o.id === id)?.ran, true);
+  assert.deepEqual(ran.slice(before), ['Restart-Service -Name Themes']);
+  assert.equal(m.runApproved({ key: null, exec, env: e, hardstopOpts: hs }).find(o => o.id === id), undefined);
+});
+t('auto mode records the request sha256 and refuses a request changed after its auto approval', () => {
+  const ea = autoEnv();
+  const a = m.createRequest('Restart-Service -Name AudioSrv', { env: ea });
+  const appr = path.join(ea.HERMES_ADMIN_BROKER_DIR, 'approvals', `${a.id}.json`);
+  const before = ran.length;
+  const first = m.runApproved({ key: null, exec, env: ea, hardstopOpts: hs });
+  assert.equal(first.find(o => o.id === a.id)?.ran, true);
+  assert.equal(JSON.parse(readFileSync(appr, 'utf8')).request_sha256, a.requestSha256);
+  const ea2 = autoEnv();
+  const r2 = m.createRequest('Restart-Service -Name Themes', { env: ea2 });
+  // Simulate the swap landing between the auto approval and the run: approve, then rewrite, then run.
+  writeFileSync(path.join(ea2.HERMES_ADMIN_BROKER_DIR, 'approvals', `${r2.id}.json`), JSON.stringify({ id: r2.id, sha256: r2.request.sha256,
+    request_sha256: r2.requestSha256, expires: Date.now() + 60_000, kind: 'auto', approved: new Date().toISOString() }));
+  const rec = JSON.parse(readFileSync(reqFile(ea2, r2.id), 'utf8'));
+  writeFileSync(reqFile(ea2, r2.id), JSON.stringify({ ...rec, by: 'someone else' }));
+  const out = m.runApproved({ key: null, exec, env: ea2, hardstopOpts: hs }).find(o => o.id === r2.id);
+  assert.equal(out?.ran, false);
+  assert.match(out.reason, /request file changed after approval/);
+  assert.equal(ran.length, before + 1);
+});
+t('static: every documented approve-in-chat command passes --sha256', () => {
+  for (const f of ['docs/remote-approval.md', 'HOOKS.md', 'scripts/admin-broker/admin.mjs', 'scripts/admin-broker/admin-core.mjs']) {
+    const text = readFileSync(path.join(here, f), 'utf8');
+    for (const line of text.split('\n').filter(l => /admin\.mjs approve-in-chat </.test(l) || /admin\.mjs approve-in-chat \$\{/.test(l))) {
+      assert.match(line, /approve-in-chat (?:<id>|\$\{[^}]+\}) --sha256 /, `${f}: ${line.trim().slice(0, 120)}`);
+    }
+  }
+});
 t('log records each decision without command text', () => {
   const log = readFileSync(path.join(env.HERMES_ADMIN_BROKER_DIR, 'results', 'admin-broker.log.jsonl'), 'utf8');
   assert.match(log, /"event":"run"/);
   assert.match(log, /"event":"refuse"/);
   assert.doesNotMatch(log, /Restart-Service/);
+});
+// Josh, 14 Dec 2026 (#313 post-merge review, "Yes to all recommendations"). The real NTFS behaviour is checked on
+// Windows CI by scripts/admin-broker/test-admin-broker-acl.ps1; these pin the installer text.
+t('installer leaves no admin key copy that Josh\'s account (and so an agent) can read', () => {
+  const ps1 = readFileSync(path.join(here, 'scripts', 'admin-broker', 'install-admin-broker.ps1'), 'utf8');
+  const code = ps1.replace(/^\s*#.*$/gm, '');
+  assert.equal((code.match(/Write-KeyFile \$/g) || []).length, 1, 'one key file, the broker\'s own');
+  assert.doesNotMatch(code, /FileSystemAccessRule\(\$user, 'Read'/); // no user read grant on a key
+  assert.match(code, /Remove-Item -LiteralPath \$legacyUserKeyFile -Force/); // the retired /admin plugin's copy goes
+  assert.match(code, /\.key-stage-/); // key written inside an admin-only staging folder, then moved into place
+});
+t('requests\\ is create-only for Josh\'s account; approvals\\ and denials\\ unchanged', () => {
+  const acl = readFileSync(path.join(here, 'scripts', 'admin-broker', 'admin-broker-acl.ps1'), 'utf8').replace(/^\s*#.*$/gm, '');
+  const block = name => (acl.match(new RegExp(`'${name}' \\{([\\s\\S]*?)\\n    \\}`)) || [])[1] ?? '';
+  assert.ok(block('requests').includes("'CreateFiles, ReadAndExecute' 'None' 'None'"));
+  assert.ok(block('requests').includes("'AppendData, WriteAttributes, WriteExtendedAttributes, ReadAndExecute' 'ObjectInherit' 'InheritOnly'"));
+  assert.doesNotMatch(block('requests'), /Modify|FullControl|\bWrite\b|WriteData|Delete|ChangePermissions|TakeOwnership/);
+  assert.match(block('approvals'), /'Modify' 'ContainerInherit,ObjectInherit' 'InheritOnly'/);
+  assert.ok(block('denials').includes("'CreateFiles, ReadAndExecute' 'None' 'None'"));
+  assert.doesNotMatch(block('denials'), /Modify|Delete|AppendData/);
+  const ps1 = readFileSync(path.join(here, 'scripts', 'admin-broker', 'install-admin-broker.ps1'), 'utf8');
+  assert.match(ps1, /Add-RequesterRules -Acl \$acl -Identity \$user -Name \$d/);
+  assert.doesNotMatch(ps1.replace(/^\s*#.*$/gm, ''), /\$user, 'Modify'/); // the Modify grant lives only in the approvals block
 });
 t('bad ids are rejected', () => {
   assert.equal(m.readRequest('../../x', env), null);

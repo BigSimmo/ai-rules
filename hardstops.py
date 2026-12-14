@@ -698,13 +698,16 @@ _PROD_KEY_FILE_RE = re.compile(r"(?:prod|admin)-approval\.key\b", re.I)  # Josh,
 # Josh, 12 Dec 2026 (#313 review): mirror of touchesSigningKey in hardstops.mjs. Any folder and case, split or joined
 # names, wildcards that would pick the keys up, and the Hermes secrets folder itself.
 _SIGNING_KEY_NAMES = ("prod-approval.key", "admin-approval.key")
-_SIGNING_KEY_NORM_RE = re.compile(r"(?:prod|admin)-approval\b|approval\.key\b|hermes/+secrets\b")
+# Josh, 14 Dec 2026 (#313 post-merge review): also reversed text and path-join pieces ('hermes', 'secrets'); see the
+# comment on SIGNING_KEY_NAMES in hardstops.mjs.
+_SIGNING_KEY_NORM_RE = re.compile(r"(?:prod|admin)-approval\b|approval\.key\b|hermes(?:/+|['\"]\s*[,/+]\s*['\"])?secrets\b")
 _KEY_TOKEN_SPLIT_RE = re.compile(r"[\s'\"=,;|&()<>{}]+")
 
 
-def _normalize_key_text(text: str) -> tuple[str, str]:
+def _normalize_key_text(text: str) -> tuple[str, str, str, str]:
     slashed = re.sub(r"[`^]", "", re.sub(r"\\+", "/", str(text).lower()))
-    return slashed, re.sub(r"['\"]\s*[+,&.]?\s*['\"]", "", slashed)  # as written, and with quoted pieces joined
+    joined = re.sub(r"['\"]\s*[+,&.]?\s*['\"]", "", slashed)
+    return slashed, joined, slashed[::-1], joined[::-1]  # as written, with quoted pieces joined, and both reversed
 
 
 def _wildcard_name_regex(glob: str):
@@ -751,7 +754,8 @@ def touches_signing_key(text) -> bool:
     raw = str(text or "")
     if _PROD_KEY_FILE_RE.search(raw):
         return True
-    return any(_SIGNING_KEY_NORM_RE.search(norm) or _wildcard_reaches_signing_key(norm) for norm in _normalize_key_text(raw))
+    return any(_SIGNING_KEY_NORM_RE.search(norm) or (i < 2 and _wildcard_reaches_signing_key(norm))
+               for i, norm in enumerate(_normalize_key_text(raw)))
 
 
 def _touches_prod_key_file(command, request) -> bool:
