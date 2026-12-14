@@ -1,6 +1,10 @@
 ---
 name: mcp-oauth-repair
 description: Diagnose and repair broken MCP OAuth loops safely without leaking tokens or starting loopback phone OAuth.
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
+  last-verified: "2026-12-14 claude-code: static walk-through and reference check (not run end-to-end)"
 ---
 
 # MCP OAuth Repair

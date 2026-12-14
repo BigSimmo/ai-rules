@@ -1,6 +1,10 @@
 ---
 name: archive
 description: Run the host's Remember workflow, run read-only closeout checks, and checkpoint when the user says archive or /archive.
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
+  last-verified: "2026-12-14 claude-code: static walk-through and reference check (not run end-to-end)"
 ---
 
 # Archive thread

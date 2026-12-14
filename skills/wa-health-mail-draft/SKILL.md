@@ -1,6 +1,10 @@
 ---
 name: wa-health-mail-draft
 description: Draft-only WA Health email workflow; agents never send, reply or forward from the WA Health mailbox (Josh sends drafts himself).
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
+  last-verified: "2026-12-14 claude-code: static walk-through and reference check (not run end-to-end)"
 ---
 
 # WA Health Mail Draft
