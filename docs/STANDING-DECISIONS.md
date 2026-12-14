@@ -46,6 +46,11 @@ Add a line when Josh settles something that agents would otherwise re-ask. No se
 - Prefer cloud routes that keep working while the PC sleeps.
 - One thread or task per topic: send follow-ups to its owner, and close finished work.
 - Keep spending within approved caps, and ask before any new cost.
+- Never give josh an expired code, approval line or link: check it is still valid and regenerate it first.
+- Before any live change, take a backup, note the one-step undo, and verify the result afterwards.
+- Quiet hours: nothing non-urgent to josh from 21:00 to 07:00 AWST or during his clinical shifts. Urgent means a safety, privacy or outage problem.
+- Privacy first: if probable patient details turn up somewhere they shouldn't be, stop, keep the details out of chat and cloud tools, and tell josh only where they are.
+- Keep project memory and the ai-rules docs current as each piece of work finishes.
 - Hard lines are unchanged: clinical sign-off, WA Health sends (draft-only), patient data, secrets outside 1Password, pushing main, deploys, billing and unrecoverable deletes still need josh's exact words or a plan approval that names them.
 
 ## Money and models
