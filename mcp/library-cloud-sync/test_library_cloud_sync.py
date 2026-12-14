@@ -294,8 +294,8 @@ class SyncTests(unittest.TestCase):
         self.assertTrue(att and all(s.get("enabled") is False for s in att))
         clin = [s for s in cfg["sources"] if s["source"] == "clinical_library"]
         self.assertTrue(clin and all(not any(b.upper().startswith("BUCKET_3") for b in s["allowed_buckets"]) for s in clin))
-        # Josh, 14 Dec 2026: full clinical library from the RAG's own catalogue, phi_flags must be 0.
-        self.assertTrue(all(s.get("kind") == "rag_store" and s.get("require_phi_flags_zero") is True for s in clin))
+        # Josh, 14 Dec 2026: full clinical library from the RAG's own catalogue; his Drive folder decides (no filter).
+        self.assertTrue(all(s.get("kind") == "rag_store" and s.get("require_source_under") for s in clin))
 
     def test_disabled_sources_in_shipped_config_are_never_read(self):
         cfg = json.loads((HERE / "sources.json").read_text(encoding="utf-8"))
@@ -523,6 +523,31 @@ class SyncTests(unittest.TestCase):
         (root / "drive_catalog_cache.json").unlink()
         with self.assertRaises(lcs.FailClosed):
             self.run_sync()
+
+    def test_off_mode_exclusion_list(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        drive = self.base / "Drive"
+        drive.mkdir()
+        for n in ("a", "b"):
+            (drive / f"{n}.pdf").write_text("x")
+        root = self.make_folder_catalogue([("d1", "x", B1, str(drive / "a.pdf"), CLEAN),
+                                           ("d2", "y", B1, str(drive / "b.pdf"), CLEAN + "2")])
+        ex = self.base / "exclude.txt"
+        self.folder_config(root, drive, exclude_doc_ids_file=str(ex))
+        with self.assertRaises(lcs.FailClosed):  # named but missing: stop
+            self.run_sync()
+        ex.write_text("# flagged guide\n d2 \n", encoding="utf-8")
+        _, r = self.run_sync()
+        self.assertEqual(r.included, {"clinical_library": 1})
+        self.assertEqual(r.skipped.get("excluded_by_josh"), 1)
+
+    def test_shipped_sources_json_clinical_rule(self):
+        cfg = json.loads((Path(lcs.__file__).parent / "sources.json").read_text(encoding="utf-8"))
+        (clin,) = [s for s in cfg["sources"] if s["source"] == "clinical_library"]
+        self.assertEqual(clin["patient_match"], "off")
+        self.assertTrue(clin["require_source_under"] and clin["source_path_map"] and clin["exclude_doc_ids_file"])
+        others = [s for s in cfg["sources"] if s["source"] != "clinical_library"]
+        self.assertTrue(all(s.get("patient_match", "skip") == "skip" for s in others))
 
     def test_off_mode_fails_closed_without_folder_rule_or_reachable_folder(self):
         B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"

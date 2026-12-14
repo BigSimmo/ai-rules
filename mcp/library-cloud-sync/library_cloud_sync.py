@@ -354,6 +354,20 @@ def _inside(child: Path, folder: Path) -> bool:
         return False
 
 
+def load_excluded_doc_ids(src: dict[str, Any]) -> set[str]:
+    """Doc ids Josh keeps out (e.g. the flagged screenshot guide), one per line, from a PC-only file so no id is in the
+    repo. Lines starting with # are notes. If the source names the file and it can't be read, the run stops."""
+    f = src.get("exclude_doc_ids_file")
+    if not f:
+        return set()
+    fp = Path(os.path.expandvars(str(f)))
+    try:
+        lines = _io(fp).read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        raise FailClosed("Exclusion list for the clinical source can't be read (exclude_doc_ids_file)")
+    return {ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")}
+
+
 def _load_path_map(root: Path, spec: dict[str, Any]) -> dict[str, str]:
     """doc_id -> path from a JSON catalogue (e.g. drive_catalog_cache.json). Accepts a list of records, a dict keyed
     by doc_id, or a dict holding the list under "records_key". Field names default to doc_id/id and rel_path/path."""
@@ -497,8 +511,13 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report):
             meta[str(did)] = str(title or did)
         in_folder = source_folder_check(root, src, con, dcols, d_id, report)
         no_filters = src.get("patient_match") == "off"
+        excluded_ids = load_excluded_doc_ids(src)
 
         def allowed_doc(did: str) -> bool:
+            if did in excluded_ids:
+                report.skip("excluded_by_josh", Path(did))
+                report.refused_origins.add(did)
+                return False
             if in_folder is not None and not in_folder(did):
                 report.refused_origins.add(did)
                 return False
