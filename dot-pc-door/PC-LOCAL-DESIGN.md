@@ -40,7 +40,7 @@ a local agent through Paperclip, as now.
 
 | Profile | Who | Tools | Paths |
 | --- | --- | --- | --- |
-| Full | Codex, Claude Code, Hermes and OpenClaw on the PC | `pc_status`, `run_command`, `list_dir`, `read_file`, `write_file`, `search_files`, `process_list`, `process_stop` (only processes this door itself started, tracked by PID and start time), `open_app`, `screenshot` | Everything Josh's account can reach, minus the protected list |
+| Full | Codex, Claude Code, Hermes and OpenClaw on the PC | `pc_status`, `run_command` (off by default on the owner instance until Josh turns it on), `list_dir`, `read_file`, `write_file`, `search_files`, `process_list`, `process_stop` (only processes this door itself started, tracked by PID and start time), `open_app`, `screenshot` | Everything Josh's account can reach, minus the protected list |
 | Everyday | Dot, other cloud agents | Today's five Dot door tools | Everyday profile folders (Windows ACLs, as installed 14 Dec) |
 | Read-only | Anything new or under test | `pc_status`, `list_dir`, `read_file`, `search_files` | Same as its instance, read only |
 
@@ -52,7 +52,7 @@ Tokens: one per agent, stored as SHA-256 digests in `state\tokens.json` (`{name,
 1. **ESTOP on every call.** Both the local ESTOP file (via `hardstops.py`, already wired) and the
    cloud ESTOP record (Edge Hub `GET /api/estop`, the same record the gateway now checks, gateway
    PR 9). Either one set, corrupt or unreadable: every tool refused at once (fail closed, no grace window),
-   matching `server.py` today. Allowing reads during ESTOP would be a change; it is not proposed here.
+   intended to match `server.py` (which refuses all tools when its ESTOP mirror is stale). Allowing reads during ESTOP would be a change; it is not proposed here.
 2. **One rule set.** Every `run_command` and write goes through the existing shared fence
    (`hardstops.py`) and, for the owner instance, the same `pc-shell-gate` vital list. pc-local adds
    no rules of its own except the protected list below, so there is no second copy to drift.
@@ -90,7 +90,7 @@ Tokens: one per agent, stored as SHA-256 digests in `state\tokens.json` (`{name,
 
 ## Build steps (each a PR; install and gateway deploy wait for Josh)
 
-1. `server.py`: token map with profiles and expiry; profile-based tool lists; `search_files`,
+1. `server.py`: token map with profiles and expiry; `run_command` off on the owner instance by default; profile-based tool lists; `search_files`,
    `process_list`, `process_stop`; cloud ESTOP read; tests for every profile and refusal.
 2. Install script: second instance as Josh (no admin needed), bundled Python, tokens into agent vaults.
 3. Agent configs: Codex, Claude Code, Hermes, OpenClaw point at 8751 through the hub.
