@@ -16,14 +16,29 @@
     "mail_wa_health": "WA Health mailbox",
     "mail_archive": "Outlook archive index (all mailboxes)",
     "supermemory": "Supermemory memories, each hit labelled with its space (spaces are never merged)",
-    "github": "GitHub (BigSimmo repositories except PsychSift, private included): issues, pull requests and code, read-only"
+    "github": "GitHub (BigSimmo repositories except PsychSift, private included): issues, pull requests and code, read-only",
+    "pc_files": "Files on this PC (Windows Search index: Documents, Desktop, Downloads, D:\\Repos). Read-only; secrets and clinical folders excluded",
+    "calendar_personal": "Personal Outlook calendars (subject, time and place only)",
+    "calendar_wa_health": "WA Health Outlook calendar (subject, time and place only)"
   },
   "cloud_excluded_sources": [
-    "onedrive_doh"
+    "onedrive_doh",
+    "pc_files",
+    "calendar_personal",
+    "calendar_wa_health"
   ],
   "excluded_path_patterns": [
     "health wa[\\\\/]+patient documents",
-    "clinical-ocr-"
+    "clinical-ocr-",
+    "healthwa-attachments",
+    "[\\\\/]therapy(\\.|[\\\\/]|$)",
+    "^d:[\\\\/]+secrets",
+    "[\\\\/]\\.(ssh|aws|azure|gnupg|kube|docker)[\\\\/]",
+    "[\\\\/]\\.env(\\.|$)",
+    "\\.(pem|key|pfx|p12|kdbx|ovpn)$",
+    "id_(rsa|ed25519|ecdsa)",
+    "^d:[\\\\/]+repos[\\\\/]+[^\\\\/]*psychsift",
+    "^d:[\\\\/]+repos[\\\\/]+(_backups|database)([\\\\/]|$)"
   ],
   "titles_only_sources": [
     "onedrive_doh"
@@ -36,5 +51,11 @@
   "max_query_chars": 300,
   "github_excluded_repos": [
     "BigSimmo/PsychSift"
+  ],
+  "pc_files_folders": [
+    "Documents",
+    "Desktop",
+    "Downloads",
+    "D:\\Repos"
   ]
 }
