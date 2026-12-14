@@ -1,6 +1,9 @@
 ---
 name: expiry-radar
 description: Auto-applied check for expiring holds, timed windows, tokens, and known-faults before acting.
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
 ---
 
 # Expiry Radar (Auto-Applied)

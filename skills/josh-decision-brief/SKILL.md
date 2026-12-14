@@ -1,6 +1,9 @@
 ---
 name: josh-decision-brief
-description: Auto-applied plain-English brief format for Josh: answer first, one option + why, numbered Josh steps only.
+description: "Auto-applied plain-English brief format for Josh: answer first, one option + why, numbered Josh steps only."
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
 ---
 
 # Josh Decision Brief (Auto-Applied)

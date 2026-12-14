@@ -1,6 +1,9 @@
 ---
 name: prompt-perfector
 description: Complexity-gated prompt refinement for complex or multi-step tasks; skips simple questions.
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
 ---
 
 # Prompt Perfector (v2)

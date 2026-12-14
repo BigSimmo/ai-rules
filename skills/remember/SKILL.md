@@ -1,6 +1,9 @@
 ---
 name: remember
 description: File every useful finding from authorised chats or docs on /remember or $remember. Preview is read-only.
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
 ---
 
 # Remember

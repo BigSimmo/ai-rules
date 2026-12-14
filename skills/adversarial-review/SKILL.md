@@ -1,6 +1,9 @@
 ---
 name: adversarial-review
 description: Lightweight adversarial self-review before finishing non-trivial work; fixes confirmed issues cleanly.
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
 ---
 
 # Adversarial Self-Review

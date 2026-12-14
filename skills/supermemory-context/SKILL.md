@@ -1,6 +1,9 @@
 ---
 name: supermemory-context
 description: Automatic and curated Supermemory recall, capture, pilot lookup, and Hermes handover policy.
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
 ---
 
 # Supermemory workflow

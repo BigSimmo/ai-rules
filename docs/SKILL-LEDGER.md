@@ -1,0 +1,120 @@
+# Shared agent skill ledger
+
+One source of truth for skills (reusable how-to procedures) across every agent.
+
+- **Source:** `skills/` in this repository. Nothing else is canonical. A skill
+  that lives only inside one agent is a candidate, not a shared skill.
+- **Ledger:** each skill's own `SKILL.md` `metadata` map, plus
+  `skills-contract.json` for where it is delivered. `skills/INDEX.md` is the
+  readable register, generated from both. There is no second registry to keep
+  in step.
+- **Gate:** `python -B scripts/skill_ledger.py check`, run in CI on every PR.
+
+## Format
+
+Every skill is an [Agent Skills](https://agentskills.io/specification) folder:
+`<name>/SKILL.md` with YAML frontmatter, plus optional `references/`, `scripts/`
+and `assets/`. Every agent josh uses loads this format natively (checked
+14 Dec 2026 against vendor docs).
+
+```yaml
+---
+name: my-skill                 # lowercase-hyphen, 1-64 chars, same as its folder
+description: "When to use it."  # 1-1024 chars; quote it if it contains ': '
+metadata:
+  owner: ai-rules              # who maintains it: ai-rules, josh, or an agent name
+  version: "1.0.0"             # bump on every behaviour change
+  last-verified: "2026-12-14 claude-code: ran the steps on a test task"
+  agents-extra: "claude-ai chatgpt-dot"   # reached by manual upload/copy, not sync.sh
+---
+```
+
+Rules that keep one file loadable everywhere:
+
+1. Only the spec's top-level keys (`name`, `description`, `license`,
+   `compatibility`, `metadata`, `allowed-tools`) for any skill uploaded to
+   Claude.ai or ChatGPT. Claude.ai rejects other keys outright. Put tool
+   settings inside `metadata` (for example `metadata.hermes.tags`).
+2. Names never contain `claude` or `anthropic` if the skill goes to Claude.ai.
+3. Set `last-verified` only after a real check (the skill was run, or its steps
+   were walked through on a test task). Say who and how. Never back-fill it.
+4. Hermes-tree skills (`skills/hermes/...`) may keep Hermes's top-level
+   `version`; they are delivered with the Hermes skill tree, not uploaded.
+
+## Which agent reads what
+
+| Agent | Delivered by | Where it lands |
+|---|---|---|
+| Claude Code | sync.sh | `~/.claude/skills/` |
+| Codex, Gemini CLI, Copilot | sync.sh | `~/.agents/skills/` (shared path all three read); Codex also `~/.codex/skills/` (legacy) |
+| Antigravity | sync.sh | `~/.gemini/config/skills/` |
+| Grok CLI | sync.sh | `~/.grok/skills/` (it also reads Claude Code's skills) |
+| Hermes Local | sync.sh or the Hermes skill tree | `%LOCALAPPDATA%\hermes\skills\` |
+| Hermes Cloud | sync.sh mirror | `hermes-cloud-mirror/skills/` |
+| OpenClaw PC | sync.sh | `~/.openclaw-windows-browser/skills/` |
+| OpenClaw Cloud | manual copy (`agents-extra: openclaw-cloud`) | `/data/.openclaw/skills/` on the Hostinger box |
+| Claude.ai / Desktop | upload a zip (`agents-extra: claude-ai`) | Customize > Skills; Claude Code then syncs it down to `~/.claude/skills/synced/` |
+| Dot (ChatGPT) | upload (`agents-extra: chatgpt-dot`) | ChatGPT Skills |
+
+Delivery to a new agent or path is a change to `skills-contract.json`, reviewed
+like any other PR.
+
+## Drift detection
+
+Three layers, all existing or added here, no new watcher:
+
+1. **Source vs installed copies:** `sync.sh --check` (run by the daily rules
+   check) compares every delivered `SKILL.md` with the repository. A copy an
+   agent edited in place is reported as a CONFLICT and never overwritten.
+2. **Ledger health:** `scripts/skill_ledger.py check` fails CI on invalid
+   frontmatter, bad names, unknown agents, missing sources, upload-unsafe keys,
+   and any secret or patient-data match. It warns on missing owner/version,
+   never-verified or stale (over 120 days) skills, folder/name mismatches and
+   possible clashes.
+3. **Register:** `scripts/generate-skills-index.py --check` fails when
+   `skills/INDEX.md` is out of date.
+
+## Promoting a skill an agent wrote itself
+
+Hermes (`skill_manage`, `/learn`) and OpenClaw (Skill Workshop) write their own
+skills, and Claude Code can edit skill files. Those stay local until promoted:
+
+1. **Harvest (read-only first):**
+   `python -B scripts/skill_ledger.py harvest --agent hermes-local --from <agent skills folder> --since <date>`
+   lists new and changed skills. Anything with a secret or patient-data match,
+   or a binary file, is **held back** and reported by file and pattern class
+   only. Add `--apply` to copy the screened ones to
+   `skills/_candidates/<agent>/<name>/` with a `HARVEST.json` receipt. Links are
+   never followed. Candidates are ignored by the ledger, the index and sync.
+2. **Review on a branch:** a reviewer that is not the authoring agent reads the
+   candidate, removes anything personal or machine-specific, merges it with any
+   existing canonical skill, bumps `version`, sets `owner`, and moves it into
+   `skills/<name>/` (deleting the candidate folder).
+3. **Deliver:** add its targets to `skills-contract.json`, run
+   `scripts/generate-skills-index.py`, and open a PR. CI runs the gate.
+4. **Merge:** ordinary skills follow the standing merge rule (green checks plus a
+   separate reviewer's `REVIEW: APPROVE <sha>`). A skill that changes a guard,
+   a hard line or rule text needs josh's own words.
+5. **Verify:** after `sync.sh` delivers it, run it once on a test task in at
+   least one agent and set `last-verified`.
+
+If an agent edited a delivered copy in place, `sync.sh --check` shows the
+conflict; harvest that agent's folder to bring the edit back through review
+rather than overwriting it.
+
+## Screening
+
+`check` and `harvest` scan every text file in a skill with the shared
+`sensitive-patterns.json` secret patterns (plus private-key blocks) and the
+shared `patient_filter.py` (store/send tier). Findings never print the matched
+text. Reviewed false positives (vendored documentation examples, synthetic test
+cases) go in `skills/screen-allow.json` with a reason; each entry is bound to
+the file's exact SHA-256, so any edit voids it. Real secrets or patient details
+are removed, never allow-listed.
+
+## Uploading to Claude.ai or ChatGPT
+
+`python -B scripts/skill_ledger.py package --name <skill> --out <folder>` builds
+`<skill>.zip` with the folder as the zip root, after refusing non-spec keys and
+screening hits. Upload it at Customize > Skills (Claude.ai) or the ChatGPT
+Skills page, then add the agent to `agents-extra`.

@@ -1,6 +1,9 @@
 ---
 name: auto-capabilities
 description: Automatically apply relevant approved skills, plugins, and MCP tools within permissions.
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
 ---
 
 # Automatic Skill, Plugin, and Tool Selection

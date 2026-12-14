@@ -1,6 +1,9 @@
 ---
 name: self-heal-surgeon
 description: "Tier-3 Self-Heal Surgeon protocol for bounded root-cause repairs with heal-locks, snapshots, and hard lines."
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
 ---
 
 # Self-Heal Surgeon (Tier-3 Repair Protocol)

@@ -1,6 +1,9 @@
 ---
 name: pr
 description: "Triage, fix CI/conflicts, resolve threads, and land PRs (/pr)."
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
 ---
 
 # /pr — Autonomous GitHub PR Autopilot

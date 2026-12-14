@@ -1,6 +1,9 @@
 ---
 name: google-drive-stoicable
 description: Save and organise Drive files in josh@stoicable.com.
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
 ---
 
 # Google Drive (`josh@stoicable.com`) — Unified Saving & Routing

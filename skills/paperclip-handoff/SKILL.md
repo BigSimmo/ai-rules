@@ -1,6 +1,9 @@
 ---
 name: paperclip-handoff
 description: Paperclip multi-agent handoff, auto-routing, and checkout protocol.
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
 ---
 
 # Paperclip Handoff Protocol

@@ -1,6 +1,9 @@
 ---
 name: memory-staleness-guard
 description: Auto-applied check verifying recalled memories against live git, files, Notion, and canonical rules.
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
 ---
 
 # Memory Staleness Guard (Auto-Applied)

@@ -1,6 +1,9 @@
 ---
 name: away-mode-handover
 description: Auto-applied structured checkpoint when pausing, switching devices, or handing off unfinished work.
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
 ---
 
 # Away-Mode Handover (Auto-Applied)

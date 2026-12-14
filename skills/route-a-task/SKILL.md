@@ -1,6 +1,9 @@
 ---
 name: route-a-task
 description: Route a task to the right agent, repo, worktree, and Paperclip issue with one owner (Crosswalk carries mail and agent messages only).
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
 ---
 
 # Route a Task

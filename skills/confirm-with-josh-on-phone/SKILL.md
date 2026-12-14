@@ -1,6 +1,9 @@
 ---
 name: confirm-with-josh-on-phone
 description: Send Josh a phone-safe confirmation or takeover link via Cloudflare Access (never bare localhost or *.ts.net).
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
 ---
 
 # Confirm with Josh on Phone
