@@ -33,7 +33,8 @@
         "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
       ],
       "require_phi_flags_zero": true,
-      "_note": "The clinical RAG's own catalogue (what 127.0.0.1:8748 searches): whole documents rebuilt from parent sections. ON: Josh chose option 1 (14 Dec 2026). Only BUCKET_1 with phi_flags 0 (working-rules.md); BUCKET_3 refused in code; every document also passes the patient filter."
+      "patient_match": "skip",
+      "_note": "patient_match skip: redact mode (PR 380) is OFF after the 14 Dec 2026 spot-check found a likely real patient name it missed (screenshot guide, no identifier) and heavy masking of clinical words; flagged documents stay on the PC until a better method passes a fresh spot-check. The clinical RAG's own catalogue (what 127.0.0.1:8748 searches): whole documents rebuilt from parent sections. ON: Josh chose option 1 (14 Dec 2026). Only BUCKET_1 with phi_flags 0 (working-rules.md); BUCKET_3 refused in code; every document also passes the patient filter."
     }
   ]
 }

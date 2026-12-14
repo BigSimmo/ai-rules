@@ -106,10 +106,14 @@ export function normaliseArgs(args = {}) {
   limit = Math.min(limit, EXCLUSIONS.max_limit);
   const since = args.since ? toIsoDate(args.since) : null;
   if (args.since && !since) throw new Error('since must be a date such as 2026-12-01');
+  // until: a date alone means the end of that day.
+  let until = args.until ? toIsoDate(/^\d{4}-\d{2}-\d{2}$/.test(String(args.until).trim()) ? `${String(args.until).trim()}T23:59:59.999Z` : args.until) : null;
+  if (args.until && !until) throw new Error('until must be a date such as 2026-12-31');
+  if (since && until && until < since) throw new Error('until is before since');
   let sources = args.sources;
   if (typeof sources === 'string') sources = sources.split(',');
   sources = Array.isArray(sources) && sources.length ? sources.map(s => String(s).trim()).filter(Boolean) : null;
-  return { query, limit, since, sources };
+  return { query, limit, since, until, sources };
 }
 
 function score(item, terms) {
@@ -152,7 +156,7 @@ export async function runSearch(rawArgs, {
   if (door !== 'local' && door !== 'cloud') throw new Error('door must be local or cloud');
   const started = Date.now();
   const sources = {};
-  const dropped = { patient: 0, excluded_path: 0, before_since: 0 };
+  const dropped = { patient: 0, excluded_path: 0, before_since: 0, after_until: 0 };
   if (estop()) {
     audit({ ts: new Date(started).toISOString(), door, client, estop: true, sources_asked: [], counts: {} });
     return { results: [], sources, dropped, estop: true, note: 'ESTOP is on, so nothing was searched.' };
@@ -169,7 +173,7 @@ export async function runSearch(rawArgs, {
 
   const settled = await Promise.all(run.map(async name => {
     try {
-      const items = await withTimeout(Promise.resolve().then(() => adapters[name]({ query: args.query, limit: args.limit, since: args.since })), adapters[name].timeoutMs || timeoutMs);
+      const items = await withTimeout(Promise.resolve().then(() => adapters[name]({ query: args.query, limit: args.limit, since: args.since, until: args.until })), adapters[name].timeoutMs || timeoutMs);
       return { name, items: Array.isArray(items) ? items : [] };
     } catch (err) {
       return { name, error: err?.timeout ? 'timeout' : 'error', why: redactSecrets(String(err?.message || err)).slice(0, 200) };
@@ -187,6 +191,7 @@ export async function runSearch(rawArgs, {
       if (isExcludedPath(raw.title, raw.link, raw.path)) { dropped.excluded_path += 1; continue; }
       const date = toIsoDate(raw.date);
       if (args.since && date && date < args.since) { dropped.before_since += 1; continue; }
+      if (args.until && date && date > args.until) { dropped.after_until += 1; continue; }
       let title = clip(redactSecrets(raw.title || '(untitled)'), EXCLUSIONS.title_max_chars);
       let snippet = titlesOnly ? '' : clip(redactSecrets(raw.snippet || ''), EXCLUSIONS.snippet_max_chars);
       let link = raw.link && !isExcludedPath(raw.link) ? redactSecrets(String(raw.link)).slice(0, 500) : null;
@@ -206,6 +211,8 @@ export async function runSearch(rawArgs, {
       }
       const item = { source: r.name, title, snippet, date, link };
       if (path) item.path = path;
+      // Supermemory hits carry their space; a space name is a fixed label, never caller text.
+      if (typeof raw.space === 'string' && /^[a-z0-9_-]{1,64}$/i.test(raw.space)) item.space = raw.space;
       pool.push(item);
       count += 1;
     }

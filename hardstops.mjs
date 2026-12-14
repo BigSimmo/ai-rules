@@ -146,11 +146,18 @@ const PROD_KEY_FILE_RE = /(?:prod|admin)-approval\.key\b/i; // Josh, 12 Dec 2026
 // names ('admin-'+'approval.key'), through wildcards that would pick them up (admin-*.key, *.key, *approval*), and
 // the Hermes secrets folder itself is refused, so listing it and piping into Get-Content is caught too.
 // Mirror: _touches_signing_key in hardstops.py.
+// Josh, 14 Dec 2026 (#313 post-merge review): an inline interpreter (node -e/-p, python -c, a here-string, ...) is
+// matched like any other command line, and the text is also checked reversed, so a key name or the secrets folder
+// written backwards ('yek.lavorppa-nimda') or as path-join pieces ('hermes', 'secrets') is refused too. A name
+// computed some other way (character codes, a directory listing filtered by prefix) cannot be caught by pattern; the
+// installer therefore no longer leaves any copy of the admin key that Josh's account (and so an agent) can read.
 const SIGNING_KEY_NAMES = ['prod-approval.key', 'admin-approval.key'];
-const SIGNING_KEY_NORM_RE = /(?:prod|admin)-approval\b|approval\.key\b|hermes\/+secrets\b/;
+const SIGNING_KEY_NORM_RE = /(?:prod|admin)-approval\b|approval\.key\b|hermes(?:\/+|['"]\s*[,/+]\s*['"])?secrets\b/;
 function normalizeKeyText(text) {
   const slashed = String(text).toLowerCase().replace(/\\+/g, '/').replace(/[`^]/g, '');
-  return [slashed, slashed.replace(/['"]\s*[+,&.]?\s*['"]/g, '')]; // as written, and with quoted pieces joined
+  const joined = slashed.replace(/['"]\s*[+,&.]?\s*['"]/g, '');
+  const reversed = [slashed, joined].map(t => Array.from(t).reverse().join(''));
+  return [slashed, joined, ...reversed]; // as written, with quoted pieces joined, and both reversed
 }
 function wildcardNameRegExp(glob) {
   let re = '';
@@ -178,7 +185,7 @@ function wildcardReachesSigningKey(norm) {
 export function touchesSigningKey(text) {
   const raw = String(text ?? '');
   if (PROD_KEY_FILE_RE.test(raw)) return true;
-  return normalizeKeyText(raw).some(norm => SIGNING_KEY_NORM_RE.test(norm) || wildcardReachesSigningKey(norm));
+  return normalizeKeyText(raw).some((norm, i) => SIGNING_KEY_NORM_RE.test(norm) || (i < 2 && wildcardReachesSigningKey(norm)));
 }
 // Josh, 12 Dec 2026 (review): also the configured file's own name (HERMES_PROD_KEY_FILE) and normalized path fields such as targetPath.
 function touchesProdKeyFile(command, request) {

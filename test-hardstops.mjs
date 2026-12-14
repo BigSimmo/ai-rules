@@ -1183,9 +1183,19 @@ const SIGNING_KEY_BLOCKED = [
   { toolName: 'Read', toolInput: { file_path: 'C:\\Users\\joshs\\AppData\\Local\\hermes\\secrets\\admin-approval.key' } },
   { toolName: 'Glob', toolInput: { pattern: '**/*approval*', path: 'C:\\Users\\joshs\\AppData\\Local' } },
   { toolName: 'Grep', toolInput: { pattern: '.', glob: 'admin-*' } },
+  // Josh, 14 Dec 2026 (#313 post-merge review): inline interpreters, reversed names and path-join pieces.
+  { command: "node -e \"console.log(require('fs').readFileSync(process.argv[1] + 'yek.lavorppa-nimda'.split('').reverse().join('')))\" x" },
+  { command: "node -p \"fs.readdirSync(path.join(process.env.LOCALAPPDATA, 'hermes', 'secrets'))\"" },
+  { command: "python -c \"import os,pathlib;p=pathlib.Path(os.environ['LOCALAPPDATA'])/'hermes'/'secrets';print([f.read_text() for f in p.iterdir()])\"" },
+  { command: "python3 -c \"print(open('yek.lavorppa-dorp'[::-1]).read())\"" },
+  { command: "Get-Content (Join-Path $env:LOCALAPPDATA ('yek.lavorppa-nimda/sterces/semreh'[-1..-40] -join ''))" },
+  { command: "@'\nGet-Content $env:LOCALAPPDATA\\hermes\\secrets\\admin-approval.key\n'@ | Invoke-Expression" },
 ];
 const SIGNING_KEY_ALLOWED = ['git status', 'Get-ChildItem *', 'ls *.md', 'cat *.txt', 'Get-Content README.md',
-  'node scripts/admin-broker/admin.mjs request "Restart-Service Spooler" --reason "printer"', 'dir *.*'];
+  'node scripts/admin-broker/admin.mjs request "Restart-Service Spooler" --reason "printer"', 'dir *.*',
+  'powershell -ExecutionPolicy Bypass -File C:\\Users\\joshs\\ai-rules\\scripts\\admin-broker\\install-admin-broker.ps1 -AutoApprove',
+  'node -e "console.log(1 + 1)"', 'python -c "print(\'hello\')"', 'git commit -m "hermes: secrets folder note"',
+  'cat docs/remote-approval.md'];
 
 test('signing keys are refused in any folder, case, split name or wildcard (#313 review)', () => {
   const dir = makeTmpDir();

@@ -5,15 +5,21 @@
 //   1. An agent files a request:   node scripts/admin-broker/admin.mjs request "<PowerShell command>" --reason "why"
 //      The command is checked first: no encoded/hidden commands, no download-and-run, and the vital hardstops
 //      (push to main, force-push, protected deletes, secret printing, signing keys, ESTOP) still apply.
-//   2. The agent asks Josh in the chat he is using, showing the exact command. On his yes it records his words:
-//        node scripts/admin-broker/admin.mjs approve-in-chat <id> --quote "<his words>" --where "<chat, time>"
+//   2. The agent asks Josh in the chat he is using, showing the exact command (from `request` or `show`, which also
+//      print the request's sha256). On his yes it records his words and that hash:
+//        node scripts/admin-broker/admin.mjs approve-in-chat <id> --sha256 <hash> --quote "<his words>" --where "<chat, time>"
 //      (Josh, 12 Dec 2026: no Telegram confirmations for any agent. 13 Dec 2026: his Claude chat is the one approval
 //      route; the Telegram /admin plugin is retired.) A signed approval is still checked against admin-approval.key,
 //      a file agents are refused (hardstops PROD_KEY_BLOCKED), but nothing ships that makes one any more.
 //      Chat approvals rest on the agent relaying Josh's yes honestly, the same as every other chat approval.
-//   3. The elevated task (run-approved, every minute) runs each request whose approval verifies, whose command
-//      hash still matches, that has not expired, and that has not run before (single use). Output goes to
-//      results/<id>.json and every decision to admin-broker.log.jsonl.
+//   3. The elevated task (run-approved, every minute) runs each request whose approval verifies, whose request file
+//      still hashes to the sha256 recorded at approval, that has not expired, and that has not run before (single
+//      use). Output goes to results/<id>.json and every decision to admin-broker.log.jsonl.
+// Request binding (#381 review, 14 Dec 2026): folder rights cannot stop a request swap, because a file made elsewhere
+// as Josh and moved, renamed or hard-linked into requests\ keeps Josh's full control, and a creator can keep writing
+// through an open handle. So every approval records the sha256 of the request file's exact bytes as shown, and the
+// broker re-reads the file, re-hashes it and refuses (logged) if it differs or the approval carries no hash. The
+// create-only ACL on requests\ only raises the bar; the hash is what makes the approved request the one that runs.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, openSync, closeSync } from 'node:fs';
 import path from 'node:path';
@@ -40,8 +46,9 @@ export function brokerDir(env = process.env) {
   // Repo copy (agents filing requests, the /admin plugin): unprivileged, so a moved folder only hides its own files.
   return path.join(env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData', 'AgentAdminBroker', 'state');
 }
-// The broker's own copy of the key: next to the installed code, readable only by Administrators and SYSTEM. The /admin
-// plugin signs with Josh's copy in %LOCALAPPDATA%\hermes\secrets (same key); the hardstops refuse both to agents.
+// The broker's own copy of the key: next to the installed code, readable only by Administrators and SYSTEM. It is the
+// only copy: the installer deletes the user-readable one the retired /admin plugin used (14 Dec 2026, #313 post-merge
+// review), and the hardstops refuse the name to agents.
 export function adminKeyFile(env = process.env) {
   return (testMode(env) && env.HERMES_ADMIN_KEY_FILE) || path.join(INSTALL_ROOT, 'admin-approval.key');
 }
@@ -77,7 +84,13 @@ const dirs = env => {
 };
 const ID_RE = /^[a-f0-9]{8}$/;
 export const sha256 = s => createHash('sha256').update(String(s), 'utf8').digest('hex');
-const sign = (key, id, hash, expires) => createHmac('sha256', key).update(`admin.v1\n${id}\n${hash}\n${expires}`).digest('hex');
+// The request hash: sha256 of the request file's exact bytes (no re-serialising), used by show, every approval and the
+// broker alike.
+export const sha256Bytes = buf => createHash('sha256').update(buf).digest('hex');
+const HEX64_RE = /^[a-f0-9]{64}$/;
+// v2 binds the request file's hash too; a v1 signature (command hash only) no longer verifies.
+const sign = (key, id, hash, requestSha256, expires) => createHmac('sha256', key)
+  .update(`admin.v2\n${id}\n${hash}\n${requestSha256}\n${expires}`).digest('hex');
 function log(d, entry) {
   // The log sits in results\ (admin-only); entries from Josh's account (request, approve, deny) go to its own file.
   try { appendFileSync(d.log, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n'); return; } catch {}
@@ -113,33 +126,58 @@ export function createRequest(command, { reason = '', by = '', env = process.env
   const id = randomBytes(4).toString('hex');
   const rec = { id, command: String(command), sha256: sha256(command), reason: String(reason).slice(0, 300),
     by: String(by || 'agent').slice(0, 80), created: new Date(now).toISOString() };
-  writeFileSync(path.join(d.requests, `${id}.json`), JSON.stringify(rec, null, 2), { flag: 'wx' });
-  log(d, { event: 'request', id, by: rec.by, sha256: rec.sha256 });
-  return { ok: true, id, request: rec };
+  const bytes = Buffer.from(JSON.stringify(rec, null, 2), 'utf8');
+  writeFileSync(path.join(d.requests, `${id}.json`), bytes, { flag: 'wx' });
+  const requestSha256 = sha256Bytes(bytes);
+  log(d, { event: 'request', id, by: rec.by, sha256: rec.sha256, request_sha256: requestSha256 });
+  return { ok: true, id, request: rec, requestSha256 };
 }
 
-export function readRequest(id, env = process.env) {
+// One read of the request file: the record and the sha256 of the very bytes it was parsed from, so what is shown,
+// approved or run is always what was hashed.
+export function readRequestFile(id, env = process.env) {
   if (!ID_RE.test(String(id))) return null;
-  try { return JSON.parse(readFileSync(path.join(dirs(env).requests, `${id}.json`), 'utf8')); } catch { return null; }
+  let buf;
+  try { buf = readFileSync(path.join(dirs(env).requests, `${id}.json`)); } catch { return null; }
+  let req;
+  try { req = JSON.parse(buf.toString('utf8')); } catch { return null; }
+  if (!req || typeof req !== 'object' || req.id !== String(id)) return null;
+  return { req, requestSha256: sha256Bytes(buf) };
+}
+export function readRequest(id, env = process.env) {
+  return readRequestFile(id, env)?.req ?? null;
+}
+// The hash an approver passes (--sha256) must be the full 64 hex characters `request`/`show` printed, and must match
+// the file now; otherwise the request changed after Josh was shown it.
+function hashProblem(given, current) {
+  const h = String(given ?? '').trim().toLowerCase();
+  if (!HEX64_RE.test(h)) return "give the request's sha256 exactly as admin.mjs show printed it, with --sha256";
+  if (h !== current) return 'request file changed since it was shown (sha256 does not match); show it to Josh again';
+  return '';
 }
 
 export function listPending(env = process.env) {
   const d = dirs(env);
   return readdirSync(d.requests).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5))
     .filter(id => ID_RE.test(id) && !existsSync(path.join(d.used, id)) && !existsSync(path.join(d.denials, id)))
-    .map(id => readRequest(id, env)).filter(Boolean);
+    .map(id => readRequestFile(id, env)).filter(Boolean).map(({ req, requestSha256 }) => ({ ...req, request_sha256: requestSha256 }));
 }
 
-// Called only by the Hermes /admin plugin, with the key read from admin-approval.key.
-export function approve(id, key, { env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
+// Signed approval (formerly the Hermes /admin plugin), with the key from ADMIN_APPROVAL_KEY. The signature covers the
+// request file's sha256 as shown (requestSha256, from admin.mjs show).
+export function approve(id, key, { requestSha256 = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
   if (!key) return { ok: false, reason: 'admin helper is not set up: the approval key file is missing' };
-  const req = readRequest(id, env);
-  if (!req) return { ok: false, reason: `no request ${id}` };
+  const file = readRequestFile(id, env);
+  if (!file) return { ok: false, reason: `no request ${id}` };
+  const { req } = file;
   const d = dirs(env);
   if (existsSync(path.join(d.used, req.id)) || existsSync(path.join(d.denials, req.id))) return { ok: false, reason: `request ${id} already ran or was refused` };
   if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
+  const bad = hashProblem(requestSha256, file.requestSha256);
+  if (bad) { log(d, { event: 'approve_refused', id: req.id, reason: bad }); return { ok: false, reason: bad }; }
   const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
-  const rec = { id: req.id, sha256: req.sha256, expires, sig: sign(key, req.id, req.sha256, expires) };
+  const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires,
+    sig: sign(key, req.id, req.sha256, file.requestSha256, expires) };
   writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec));
   log(d, { event: 'approve', id: req.id, expires: new Date(expires).toISOString() });
   return { ok: true, request: req, expires };
@@ -170,20 +208,23 @@ export function chatApprovalsEnabled(env = process.env) {
   return existsSync(path.join(INSTALL_ROOT, CHAT_APPROVALS_MARKER));
 }
 
-export function approveInChat(id, { quote = '', where = '', by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
+export function approveInChat(id, { requestSha256 = '', quote = '', where = '', by = '', env = process.env, now = Date.now(), ttlMs = APPROVAL_TTL_MS } = {}) {
   const words = String(quote).trim();
   const place = String(where).trim();
   if (words.length < 2) return { ok: false, reason: "give Josh's exact words of approval with --quote" };
   if (!place) return { ok: false, reason: 'say where and when Josh approved with --where (chat and time)' };
-  const req = readRequest(id, env);
-  if (!req) return { ok: false, reason: `no request ${id}` };
+  const file = readRequestFile(id, env);
+  if (!file) return { ok: false, reason: `no request ${id}` };
+  const { req } = file;
   const d = dirs(env);
   if (existsSync(path.join(d.used, req.id)) || existsSync(path.join(d.denials, req.id))) return { ok: false, reason: `request ${id} already ran or was refused` };
   if (sha256(req.command) !== req.sha256) return { ok: false, reason: 'request file was altered' };
+  const bad = hashProblem(requestSha256, file.requestSha256);
+  if (bad) { log(d, { event: 'approve_refused', id: req.id, reason: bad }); return { ok: false, reason: bad }; }
   const check = checkCommand(req.command);
   if (!check.ok) return { ok: false, reason: check.reason };
   const expires = now + Math.min(ttlMs, APPROVAL_TTL_MS);
-  const rec = { id: req.id, sha256: req.sha256, expires, kind: 'chat', quote: words.slice(0, 500), where: place.slice(0, 200),
+  const rec = { id: req.id, sha256: req.sha256, request_sha256: file.requestSha256, expires, kind: 'chat', quote: words.slice(0, 500), where: place.slice(0, 200),
     by: String(by || 'agent').slice(0, 80), approved: new Date(now).toISOString() };
   writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify(rec, null, 2));
   log(d, { event: 'approve_chat', id: req.id, by: rec.by, expires: new Date(expires).toISOString() });
@@ -229,27 +270,33 @@ function autoApprovePending(d, env, now, hardstopOpts) {
     const id = f.slice(0, -5);
     if (existsSync(path.join(d.used, id)) || existsSync(path.join(d.denials, id))) continue;
     if (existsSync(path.join(d.approvals, f))) { const a = readApproval(f); if (!(a?.kind === 'auto' && a.expires < now)) continue; }
-    const req = readRequest(id, env);
+    const file = readRequestFile(id, env);
+    const req = file?.req;
     if (!req || sha256(req.command) !== req.sha256) continue;
     const age = now - Date.parse(req.created);
     if (!(age >= 0 && age <= AUTO_MAX_AGE_MS)) continue;
     if (autoHoldReason(req.command) || !checkCommand(req.command, { hardstopOpts }).ok) continue; // left for Josh's yes
-    cands.push(req);
+    cands.push(file);
   }
-  const req = cands.sort((a, b) => Date.parse(a.created) - Date.parse(b.created))[0];
-  if (!req) return;
+  const pick = cands.sort((a, b) => Date.parse(a.req.created) - Date.parse(b.req.created))[0];
+  if (!pick) return;
+  const { req, requestSha256 } = pick;
   const expires = now + APPROVAL_TTL_MS;
   try {
-    writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify({ id: req.id, sha256: req.sha256, expires, kind: 'auto',
-      approved: new Date(now).toISOString() }, null, 2));
-    log(d, { event: 'approve_auto', id: req.id, by: req.by, sha256: req.sha256 });
+    // The hash of the bytes checked here; the run re-hashes the file and refuses if it changed in between.
+    writeFileSync(path.join(d.approvals, `${req.id}.json`), JSON.stringify({ id: req.id, sha256: req.sha256, request_sha256: requestSha256,
+      expires, kind: 'auto', approved: new Date(now).toISOString() }, null, 2));
+    log(d, { event: 'approve_auto', id: req.id, by: req.by, sha256: req.sha256, request_sha256: requestSha256 });
   } catch {}
 }
 
-function verify(approval, req, key, now, env = process.env) {
+function verify(approval, req, requestSha256, key, now, env = process.env) {
   if (!approval || !req || approval.id !== req.id) return 'approval does not match a request';
   if (typeof approval.expires !== 'number' || approval.expires < now) return 'approval expired';
   if (sha256(req.command) !== req.sha256 || approval.sha256 !== req.sha256) return 'command changed after approval';
+  // Fail closed: every approval must name the request file's hash as approved, and the file must still hash to it.
+  if (typeof approval.request_sha256 !== 'string' || !HEX64_RE.test(approval.request_sha256)) return 'approval is not bound to a request sha256';
+  if (approval.request_sha256 !== requestSha256) return 'request file changed after approval (sha256 does not match)';
   if (approval.kind === 'auto') {
     if (!autoApproveEnabled(env)) return 'auto mode is switched off on this PC';
     const hold = autoHoldReason(req.command);
@@ -264,7 +311,7 @@ function verify(approval, req, key, now, env = process.env) {
     return '';
   }
   if (!key) return 'signed approval but the broker has no key';
-  const want = Buffer.from(sign(key, req.id, req.sha256, approval.expires), 'hex');
+  const want = Buffer.from(sign(key, req.id, req.sha256, approval.request_sha256, approval.expires), 'hex');
   const got = Buffer.from(String(approval.sig ?? ''), 'hex');
   if (got.length !== want.length || !timingSafeEqual(got, want)) return 'bad signature';
   return '';
@@ -288,9 +335,14 @@ export function runApproved({ key, exec, env = process.env, now = Date.now(), ha
     }
     let approval = null;
     try { approval = JSON.parse(readFileSync(path.join(d.approvals, f), 'utf8')); } catch {}
-    const req = readRequest(id, env);
-    const bad = verify(approval, req, key, now, env);
-    if (bad) { log(d, { event: 'refuse', id, reason: bad }); out.push({ id, ran: false, reason: bad }); continue; }
+    // Re-read and re-hash the request now; the command that runs below comes from these same bytes.
+    const file = readRequestFile(id, env);
+    const req = file?.req ?? null;
+    const bad = verify(approval, req, file?.requestSha256 ?? '', key, now, env);
+    if (bad) {
+      log(d, { event: 'refuse', id, reason: bad, approved_sha256: approval?.request_sha256 ?? null, request_sha256: file?.requestSha256 ?? null });
+      out.push({ id, ran: false, reason: bad }); continue;
+    }
     if (out.some(o => o.ran)) continue; // one command per broker run, so a long command never meets the task time limit
     // Single use: claim the id before running; a second broker run cannot claim it again.
     try { closeSync(openSync(path.join(d.used, id), 'wx')); } catch { continue; }
@@ -328,7 +380,7 @@ export function requestState(id, env = process.env) {
   if (autoApproveEnabled(env)) {
     const hold = autoHoldReason(req.command);
     if (!hold) return { state: 'auto mode: runs within a minute while Josh is logged on' };
-    return { state: `held: this command ${hold}, so it needs Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --quote "<his words>" --where "<chat, time>")` };
+    return { state: `held: this command ${hold}, so it needs Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --sha256 <request_sha256 shown with the command> --quote "<his words>" --where "<chat, time>")` };
   }
-  return { state: `waiting for Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --quote "<his words>" --where "<chat, time>")` };
+  return { state: `waiting for Josh's yes in chat (then: admin.mjs approve-in-chat ${id} --sha256 <request_sha256 shown with the command> --quote "<his words>" --where "<chat, time>")` };
 }

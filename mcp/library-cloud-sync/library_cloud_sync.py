@@ -8,7 +8,9 @@ script fills; the gateway also falls back to it when a PC library search cannot 
 HARD LINES (fail closed; a doubt means the document stays on the PC):
 - Patient documents never leave the PC: hard-excluded folders (Health WA\\Patient documents, Clinical-OCR-*,
   Outlook-Legacy, DoH OneDrive, mail stores) are never read, and any document the shared store/send patient
-  filter (patient_filter.py) blocks, in its text, title or path, is skipped WHOLE, never redacted and sent.
+  filter (patient_filter.py) blocks, in its text, title or path, is skipped WHOLE. The one exception is the clinical
+  catalogue (already verified non-patient, phi_flags 0) with "patient_match": "redact" (Josh, 14 Dec 2026): there
+  the flagged spans are masked and the document goes only if it then passes both tiers; otherwise it stays.
 - WA Health mail is never included: attachments that carry a WA Health address or marker are skipped.
 - Documents carrying secrets (keys, tokens, private keys) are skipped.
 - Nothing from a document (text, title, file name) is ever printed or logged off the PC. Console output is counts
@@ -92,7 +94,7 @@ WA_HEALTH_MARKERS = re.compile(
     re.IGNORECASE,
 )
 
-SCRIPT_VERSION = "2026-12-14.1"
+SCRIPT_VERSION = "2026-12-14.5"
 MAX_OFFICE_UNCOMPRESSED = 100 * 1024 * 1024
 
 SECRET_MARKERS = re.compile(
@@ -120,6 +122,7 @@ class Candidate:
     markdown: str = ""
     md_sha: str = ""
     key: str = ""
+    shown_origin: str = ""       # what the cloud copy shows as the original (a masked catalogue id); "" = origin
 
 
 @dataclass
@@ -138,6 +141,8 @@ class Report:
     missing_roots: list[str] = field(default_factory=list)
     refused_keys: set[str] = field(default_factory=set)        # previously uploaded, now refused by screening
     refused_origins: set[str] = field(default_factory=set)     # catalogue ids now refused by bucket or phi_flags
+    label_sources: list[str] = field(default_factory=list)     # where clinical privacy labels were read from
+    redacted: int = 0                                          # documents sent with flagged spans masked
 
     def skip(self, reason: str, path: Path) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -206,12 +211,127 @@ def _pick(cols: list[str], names: list[str]) -> str | None:
     return None
 
 
+BUCKET_NAMES = ["privacy_bucket", "bucket"]
+DEFAULT_LABEL_FILES = [{"path": "http_manifest_cache.json", "records": "scan_index"},
+                       {"path": "diffs/manifest_prev.json", "records": "documents"}]
+PHI_NAMES = ["phi_flags", "phi_flag", "phi_count"]
+
+
+def _phi_zero(v: Any) -> bool:
+    try:
+        return v is not None and not isinstance(v, bool) and str(v).strip() != "" and float(v) == 0.0
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def rag_store_labels(root: Path, src: dict[str, Any], con: Any, dcols: list[str], d_id: str | None):
+    """Privacy labels per document, from every place the clinical RAG keeps them.
+
+    Sources, each used when present: the catalogue's documents table, the router (guidelines_router.json, one entry
+    per document), the pipeline's scan manifests (label_files, default http_manifest_cache.json scan_index and
+    diffs/manifest_prev.json documents) and the chunk store (guidelines_chunks.parquet, one row per chunk). A document's labels are the union
+    of all of them, so one BUCKET_3 chunk, or one non-zero phi_flags anywhere, refuses the whole document.
+    Returns ({doc_id: (set of buckets, list of phi values)}, [names of the sources read]).
+    If the chunk store exists it MUST be read (pyarrow needed): this fails closed rather than skip it.
+    """
+    labels: dict[str, tuple[set[str], list[Any]]] = {}
+    used: list[str] = []
+
+    def add(did: Any, bucket: Any, phi: Any, has_phi: bool) -> None:
+        if did is None:
+            return
+        b, ph = labels.setdefault(str(did), (set(), []))
+        b.add(str(bucket or "").strip())
+        if has_phi:
+            ph.append(phi)
+
+    d_bucket, d_phi = _pick(dcols, BUCKET_NAMES), _pick(dcols, PHI_NAMES)
+    if d_id and (d_bucket or d_phi):
+        sel = f"SELECT {d_id}, {d_bucket or 'NULL'}, {d_phi or 'NULL'} FROM documents"
+        for did, bucket, phi in con.execute(sel):
+            if d_bucket:
+                add(did, bucket, phi, bool(d_phi))
+            else:
+                labels.setdefault(str(did), (set(), []))[1].append(phi)
+        used.append("catalogue")
+
+    router = root / src.get("router", "guidelines_router.json")
+    if _io(router).is_file():
+        data = json.loads(_io(router).read_text(encoding="utf-8"))
+        docs = data.get("documents", []) if isinstance(data, dict) else data if isinstance(data, list) else []
+        for doc in docs:
+            if not isinstance(doc, dict):
+                continue
+            bk = next((k for k in BUCKET_NAMES if k in doc), None)
+            pk = next((k for k in PHI_NAMES if k in doc), None)
+            did = doc.get("doc_id")
+            if bk:
+                add(did, doc.get(bk), doc.get(pk) if pk else None, bool(pk))
+            elif pk and did is not None:
+                labels.setdefault(str(did), (set(), []))[1].append(doc.get(pk))
+        used.append("router")
+
+    # Per-document scan manifests written by the clinical pipeline (the same records the RAG's HTTP guard checks).
+    # A record flagged bad, with phi hits, or not cloud-eligible counts as a non-zero phi_flags.
+    for lf in src.get("label_files", DEFAULT_LABEL_FILES):
+        path = root / lf["path"]
+        if not _io(path).is_file():
+            continue
+        data = json.loads(_io(path).read_text(encoding="utf-8"))
+        recs = data.get(lf["records"]) if isinstance(data, dict) else None
+        if not isinstance(recs, dict):
+            raise FailClosed(f"Label file {lf['path']} has no '{lf['records']}' map")
+        for key, rec in recs.items():
+            if not isinstance(rec, dict):
+                continue
+            did = rec.get("doc_id", key)
+            if did is None or str(did) != str(key):
+                add(key, "", None, True)  # mismatched record: refuse both ids it names
+                if did is not None:
+                    add(did, "", None, True)
+                continue
+            phi = rec.get("phi_flags") if "phi_flags" in rec else None
+            if rec.get("bad") or rec.get("has_phi_hits") or rec.get("cloud_eligible") is False:
+                phi = 1
+            if "privacy_bucket" in rec:
+                add(did, rec.get("privacy_bucket"), phi, True)
+            else:
+                labels.setdefault(str(did), (set(), []))[1].append(phi)
+        used.append(lf["path"])
+
+    chunks = root / src.get("chunks", "guidelines_chunks.parquet")
+    if _io(chunks).is_file():
+        try:
+            import pyarrow.parquet as pq  # type: ignore
+        except ImportError:
+            raise FailClosed("Clinical chunk store needs pyarrow to check privacy labels: pip install pyarrow")
+        pf = pq.ParquetFile(str(_io(chunks)))
+        names = list(pf.schema_arrow.names)
+        c_id, c_bucket, c_phi = _pick(names, ["doc_id", "document_id"]), _pick(names, BUCKET_NAMES), _pick(names, PHI_NAMES)
+        if not c_id or not (c_bucket or c_phi):
+            raise FailClosed("Clinical chunk store layout not recognised. columns: " + ", ".join(names))
+        want = [c for c in (c_id, c_bucket, c_phi) if c]
+        for batch in pf.iter_batches(columns=want, batch_size=65536):
+            cols = batch.to_pydict()
+            ids = cols[c_id]
+            bks = cols.get(c_bucket) if c_bucket else None
+            phs = cols.get(c_phi) if c_phi else None
+            for i, did in enumerate(ids):
+                if bks is not None:
+                    add(did, bks[i], phs[i] if phs is not None else None, phs is not None)
+                elif did is not None:
+                    labels.setdefault(str(did), (set(), []))[1].append(phs[i])
+        used.append("chunks")
+    return labels, used
+
+
 def rag_store_documents(root: Path, src: dict[str, Any], report: Report):
     """Clinical library: whole documents rebuilt from the clinical RAG's own catalogue (guidelines_catalog.sqlite).
 
     This is exactly what the PC's clinical RAG searches. Each document's parent sections are joined in order.
-    Fails closed (stops the run) if the catalogue's layout is not what this reader expects, naming only column names.
-    Returns (doc_id, title, text) for documents whose privacy bucket is allowed and, when required, phi_flags is 0.
+    Privacy labels (bucket, phi_flags) come from rag_store_labels. A document is sent only if it has at least one
+    bucket, every bucket is allowed and none is BUCKET_3, and (when required) it has phi_flags and all are 0.
+    Fails closed (stops the run) if the layout is not what this reader expects, naming only column names.
     """
     import sqlite3
 
@@ -228,36 +348,39 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report):
         dcols, pcols = cols("documents"), cols("parent_sections")
         d_id = _pick(dcols, ["doc_id", "id"])
         d_title = _pick(dcols, ["title", "doc_title", "display_title", "name", "filename", "source_file"])
-        d_bucket = _pick(dcols, ["privacy_bucket", "bucket"])
-        d_phi = _pick(dcols, ["phi_flags", "phi_flag", "phi_count"])
         p_doc = _pick(pcols, ["doc_id", "document_id"])
         p_text = _pick(pcols, ["parent_section_text", "text"])
         p_order = _pick(pcols, ["ordinal", "section_index", "seq", "position", "parent_index", "start_page", "parent_id"])
         need_phi = src.get("require_phi_flags_zero", True)
-        if not (d_id and d_bucket and p_doc and p_text) or (need_phi and not d_phi):
+        if not (d_id and p_doc and p_text):
             raise FailClosed(
                 "Clinical catalogue layout not recognised. documents columns: " + ", ".join(dcols)
                 + " | parent_sections columns: " + ", ".join(pcols))
-        meta: dict[str, tuple[str, str, Any]] = {}
-        sel = f"SELECT {d_id}, {d_title or d_id}, {d_bucket}, {d_phi or 'NULL'} FROM documents"
-        for did, title, bucket, phi in con.execute(sel):
-            meta[str(did)] = (str(title or did), str(bucket or "").strip(), phi)
+        labels, used = rag_store_labels(root, src, con, dcols, d_id)
+        if not any(b - {""} for b, _ in labels.values()):
+            raise FailClosed("No privacy bucket found for any clinical document (looked in: "
+                             + (", ".join(used) or "nothing") + ")")
+        if need_phi and not any(ph for _, ph in labels.values()):
+            raise FailClosed("No phi_flags found for any clinical document (looked in: "
+                             + (", ".join(used) or "nothing") + "). Set require_phi_flags_zero false only on josh's word.")
+        report.label_sources = used
+        meta: dict[str, str] = {}
+        for did, title in con.execute(f"SELECT {d_id}, {d_title or d_id} FROM documents"):
+            meta[str(did)] = str(title or did)
 
         def allowed_doc(did: str) -> bool:
-            title, bucket, phi = meta[did]
-            if not bucket or bucket.upper().startswith("BUCKET_3") or not any(fnmatch.fnmatch(bucket, a) for a in allowed):
-                report.skip(f"catalogue_bucket_not_allowed:{bucket[:40] or 'none'}", Path(did))
+            buckets, phis = labels.get(did, (set(), []))
+            bad = [b for b in buckets if not b or b.upper().startswith("BUCKET_3")
+                   or not any(fnmatch.fnmatch(b, a) for a in allowed)]
+            if not buckets or bad:
+                shown = (bad[0] if bad else "")[:40] or "none"
+                report.skip(f"catalogue_bucket_not_allowed:{shown}", Path(did))
                 report.refused_origins.add(did)
                 return False
-            if need_phi:
-                try:
-                    ok = phi is not None and int(phi) == 0
-                except (TypeError, ValueError):
-                    ok = False
-                if not ok:
-                    report.skip("catalogue_phi_flags_not_zero_or_missing", Path(did))
-                    report.refused_origins.add(did)
-                    return False
+            if need_phi and (not phis or not all(_phi_zero(v) for v in phis)):
+                report.skip("catalogue_phi_flags_not_zero_or_missing", Path(did))
+                report.refused_origins.add(did)
+                return False
             return True
 
         # Decide every document first, so a refused one is recorded even if it has no sections left.
@@ -274,7 +397,7 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report):
                 if cur_id is not None and cur_id in meta:
                     done.add(cur_id)
                     if cur_id in ok_ids:
-                        yield cur_id, meta[cur_id][0], "\n\n".join(parts)
+                        yield cur_id, meta[cur_id], "\n\n".join(parts)
                 cur_id, parts = did, []
             if did is not None:
                 parts.append(str(text or ""))
@@ -413,28 +536,75 @@ def safe_key(source: str, origin: str, title: str, rid: str = "") -> str:
 SCREEN_TIERS = ("store_send", getattr(patient_filter, "PATIENT_WRITE_TIER", "paperclip_write"))
 
 
-def screen(c: Candidate, text: str, report: Report) -> bool:
-    """True when the document may go to the cloud copy. Whole-document decision; nothing is redacted and sent."""
-    blob_meta = f"{c.title}\n{c.origin}"
+def _blocked(value: str) -> list[str]:
+    """Reasons any shared tier blocks this text (empty list = passes both tiers). Fails closed if the spec is degraded."""
+    out: list[str] = []
+    for tier in SCREEN_TIERS:
+        res = patient_filter.check_patient_data(value, tier=tier)
+        if res.get("degraded"):
+            raise FailClosed("Patient filter spec is degraded (sensitive-patterns.json missing or corrupt)")
+        if res.get("blocked"):
+            out += list(res.get("reasons") or ["blocked"])
+    return out
+
+
+def redact_text(value: str, passes: int = 3) -> str:
+    """Mask what either shared tier flags (identifiers, names, dates of birth), re-checking until clean."""
+    for _ in range(passes):
+        if not _blocked(value):
+            break
+        for tier in SCREEN_TIERS:
+            value, _ = patient_filter.redact_patient_data(value, tier=tier)
+    return value
+
+
+def screen(c: Candidate, text: str, report: Report, mode: str = "skip", origin_is_catalogue_id: bool = False) -> str | None:
+    """The text that may go to the cloud copy, or None to keep the document on the PC.
+
+    mode "skip": a document the patient filter flags stays on the PC whole.
+    mode "redact": the flagged spans (identifier, name, date of birth, nearby detail) are masked, and the result
+    must then pass both tiers on title, text and both together; otherwise the document stays on the PC.
+    Only for sources whose documents are already verified non-patient (clinical catalogue, phi_flags 0).
+    """
     # Meta alone, text alone, and both together (co-occurrence rules can fire only across them). No source_path:
     # the filter's synthetic-fixture exemption is for test files, and a folder name proves nothing about content.
     # Both shared tiers must pass: store/send (the cloud-payload tier, working-rules.md) and the stricter write tier
     # (wider patient-name detection near a UMRN/MRN).
-    for label, value in (("meta", blob_meta), ("text", text), ("combined", f"{blob_meta}\n\n{text}")):
-        for tier in SCREEN_TIERS:
-            res = patient_filter.check_patient_data(value, tier=tier)
-            if res.get("degraded"):
-                raise FailClosed("Patient filter spec is degraded (sensitive-patterns.json missing or corrupt)")
-            if res.get("blocked"):
-                report.skip(f"patient_filter_{label}", c.path)
-                return False
-    if SECRET_MARKERS.search(text) or SECRET_MARKERS.search(blob_meta):
+    # A clinical catalogue doc_id is a pipeline-made id, not document content: screened on its own (below), but not
+    # joined to the title, where an id with digits next to capitalised title words reads as "UMRN next to a name".
+    def checks(title: str, body: str):
+        meta = title if origin_is_catalogue_id else f"{title}\n{c.origin}"
+        return (("meta", meta), ("text", body), ("combined", f"{meta}\n\n{body}"))
+
+    if origin_is_catalogue_id and _blocked(c.origin):
+        # The id is never shown as is. In redact mode the cloud copy shows it masked; otherwise the doc stays.
+        shown = redact_text(c.origin) if mode == "redact" else ""
+        if not shown or _blocked(shown):
+            report.skip("patient_filter_origin", c.path)
+            return None
+        c.shown_origin = shown
+    failed = next((label for label, v in checks(c.title, text) if _blocked(v)), None)
+    if failed:
+        if mode != "redact":
+            report.skip(f"patient_filter_{failed}", c.path)
+            return None
+        title, body = redact_text(c.title), redact_text(text)
+        if not origin_is_catalogue_id and _blocked(c.origin):
+            report.skip("patient_filter_origin", c.path)
+            return None
+        still = next((label for label, v in checks(title, body) if _blocked(v)), None)
+        if still:
+            report.skip(f"patient_filter_after_redaction_{still}", c.path)
+            return None
+        c.title, text = title, body
+        report.redacted += 1
+    if SECRET_MARKERS.search(text) or SECRET_MARKERS.search(f"{c.title}\n{c.origin}"):
         report.skip("secret_marker", c.path)
-        return False
-    if c.source == "attachments" and (WA_HEALTH_MARKERS.search(text) or WA_HEALTH_MARKERS.search(blob_meta)):
+        return None
+    if c.source == "attachments" and (WA_HEALTH_MARKERS.search(text) or WA_HEALTH_MARKERS.search(f"{c.title}\n{c.origin}")):
         report.skip("wa_health_attachment", c.path)
-        return False
-    return True
+        return None
+    return text
 
 
 def split_for_upload(text: str, limit: int = MAX_MARKDOWN_BYTES - 64 * 1024) -> list[str]:
@@ -462,7 +632,7 @@ def split_for_upload(text: str, limit: int = MAX_MARKDOWN_BYTES - 64 * 1024) -> 
 def build_markdown(c: Candidate, text: str, synced_at: str) -> str:
     text = re.sub(r"[ \t]+\n", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    header = f"# {c.title}\n\nLibrary: {c.source}. Original: {c.origin}. Synced: {synced_at}.\n\n"
+    header = f"# {c.title}\n\nLibrary: {c.source}. Original: {c.shown_origin or c.origin}. Synced: {synced_at}.\n\n"
     return header + text + "\n"
 
 
@@ -486,7 +656,7 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             c0.key, c0.md_sha = prev_key, prev.get("md_sha", "")
             keep.append(c0)
 
-    def collect_text(name: str, rid: str, origin: str, title: str, text: str, where: Path) -> None:
+    def collect_text(name: str, rid: str, origin: str, title: str, text: str, where: Path, mode: str = "skip") -> None:
         """A document that arrives as text (clinical catalogue): screen it whole, split only for upload size."""
         src_sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
         if len(text.strip()) < MIN_TEXT_CHARS:
@@ -495,25 +665,30 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
         base = Candidate(source=name, origin=origin, path=where, title=title, root_id=rid)
         prev_keys = [k for k, v in items.items() if v.get("root_id") == rid and (v.get("origin") == origin
                      or str(v.get("origin", "")).startswith(origin + "#p"))]
-        if prev_keys and all(items[k].get("fp") == fingerprint and items[k].get("src_sha") == src_sha for k in prev_keys):
+        fp = f"{fingerprint}:{mode}"
+        if prev_keys and all(items[k].get("fp") == fp and items[k].get("src_sha") == src_sha for k in prev_keys):
             for k in prev_keys:  # unchanged and screened under the same rules: keep as is
                 c0 = Candidate(source=name, origin=items[k].get("origin", origin), path=where, title=title, root_id=rid)
                 c0.key, c0.md_sha = k, items[k].get("md_sha", "")
                 keep.append(c0)
             report.include(name)
             return
-        if not screen(base, text, report):
+        screened = screen(base, text, report, mode, origin_is_catalogue_id=True)
+        if screened is None:
             report.refused_keys.update(prev_keys)
             return
+        title, text = base.title, screened
         pieces = split_for_upload(text)
         for i, piece in enumerate(pieces, 1):
             o = origin if len(pieces) == 1 else f"{origin}#p{i}"
             t = title if len(pieces) == 1 else f"{title} (part {i} of {len(pieces)})"
             c = Candidate(source=name, origin=o, path=where, title=t, root_id=rid)
+            if base.shown_origin:
+                c.shown_origin = base.shown_origin if len(pieces) == 1 else f"{base.shown_origin}#p{i}"
             md = build_markdown(c, piece, synced_at)
             c.markdown, c.md_sha = md, hashlib.sha256(md.encode("utf-8")).hexdigest()
             c.key = safe_key(name, o, t, rid)
-            c._fp, c._src_sha = fingerprint, src_sha  # type: ignore[attr-defined]
+            c._fp, c._src_sha = fp, src_sha  # type: ignore[attr-defined]
             keep.append(c)
         report.include(name)
 
@@ -526,6 +701,9 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
         if not src.get("enabled", True):
             continue
         kind = src.get("kind", "folder")
+        mode = src.get("patient_match", "skip")
+        if mode not in ("skip", "redact") or (mode == "redact" and kind != "rag_store"):
+            raise FailClosed(f"patient_match {mode!r} not allowed for {name} ({kind}): redact is only for the verified clinical catalogue")
         root = Path(os.path.expandvars(src.get("root", "")))
         rid = root_id(name, str(root))  # from the configured path, so it stays stable
         if not src.get("root") or not root.is_dir():
@@ -539,7 +717,7 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                 if limit is not None and len(keep) >= limit:
                     break
                 report.seen += 1
-                collect_text(name, rid, did, title, text, Path(did))
+                collect_text(name, rid, did, title, text, Path(did), mode)
             readable_sources.add(rid)  # the catalogue was read; documents no longer in it are removed
             # Re-bucketed or flagged documents come out first, never held back by the delete guard.
             for k, v in items.items():
@@ -603,7 +781,7 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             if len(text.strip()) < MIN_TEXT_CHARS:
                 report.skip("too_little_text_or_scan", path)
                 continue
-            if not screen(c, text, report):
+            if screen(c, text, report) is None:
                 if prev_key:
                     report.refused_keys.add(prev_key)  # removing refused content is never held back by the delete guard
                 continue
@@ -775,7 +953,7 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 p = Path(tmp) / c.key
                 p.write_text(c.markdown, encoding="utf-8")
                 item_id = client.upload(p, {
-                    "title": c.title[:120], "source": c.source, "origin": c.origin[:400], "synced_at": state["synced_at"],
+                    "title": c.title[:120], "source": c.source, "origin": (c.shown_origin or c.origin)[:400], "synced_at": state["synced_at"],
                 })
                 p.unlink(missing_ok=True)
                 # Record the upload at once (and save) so a crash or idle-end stop never leaves an untracked copy.
@@ -830,6 +1008,8 @@ def summary(report: Report, applied: bool) -> dict[str, Any]:
         "mode": "apply" if applied else "dry-run",
         "files_seen": report.seen,
         "included_by_source": report.included,
+        "clinical_label_sources": report.label_sources,
+        "redacted_documents": report.redacted,
         "skipped_by_reason": report.skipped,
         "missing_roots": len(report.missing_roots),
         "unchanged": report.unchanged,
