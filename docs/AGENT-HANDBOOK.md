@@ -70,7 +70,7 @@ Everything else is green by default: reversible work inside the agreed scope nee
 | Amber | A plan whose steps include named hard-line steps | The plan lists each hard-line step with its exact target, a cost ceiling and a check. Josh replies "Approve JOSA-n including hard lines" in his Claude chat; Claude records his exact words, time and chat on the issue. Valid until done or 7 days; void if any step, target or cost changes (ask again about the difference only). |
 | Red | Clinical sign-off, WA Health sends, unrecoverable deletes, spend over the ceiling or new recurring billing, lifting ESTOP, guard/hook/hard-line changes | Asked at the time, every time |
 
-(Amber is proposed wording until the matching rule-text PR is merged; until then the per-step rule in global-rules.md applies.)
+(Amber is the rule in [global-rules.md](../global-rules.md) section 1, "Plan approvals".)
 
 ## 5. Daily and weekly rhythm (what agents prepare)
 
