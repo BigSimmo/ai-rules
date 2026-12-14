@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from sync_delivery import contract, normal, span  # noqa: E402
+from sync_delivery import contract, normal, require_current_source, span  # noqa: E402
 
 HOME = Path(os.environ.get('HOME', Path.home()))
 STATE = Path(os.environ.get('RULES_WATCH_STATE', 'C:/Users/joshs/Backups/claude-work/agent-estate/alignment/rules-watch-state.json'))
@@ -193,6 +193,16 @@ def main(argv=None):
         for x in found:
             print(f"EDITED           {x[0]['target']} ({x[0]['name']})")
         return int(bool(found))
+    if found:
+        # Direct watcher invocations (including alignment --fix) must verify the
+        # source before creating proposals, not just later during restore.
+        try:
+            require_current_source(ROOT)
+        except ValueError as error:
+            line = str(error)
+            write_state('red', line, stamps(), now)
+            print('RED   ' + line)
+            return 2
     props = [capture(x, now) for x in found]
     code, out = restore() if found else (0, '')
     left = edited()

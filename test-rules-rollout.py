@@ -75,6 +75,12 @@ class RolloutTests(TestCase):
         self.assertEqual(states(hermes, openclaw), [matched, matched])
         self.assertEqual(states(hermes), [matched, unknown])
         self.assertEqual(states(hermes, hermes, openclaw), [unknown, matched])
+        mislabeled_hermes = dict(hermes, platform="OpenClaw Cloud")
+        mislabeled_openclaw = dict(openclaw, platform="Hermes Cloud")
+        with self.subTest("wrong-runtime receipts cannot prove another platform loaded the rules"):
+            self.assertEqual(states(mislabeled_hermes, mislabeled_openclaw), [unknown, unknown])
+        with self.subTest("wrong-runtime receipts do not hide valid receipts"):
+            self.assertEqual(states(hermes, openclaw, mislabeled_hermes, mislabeled_openclaw), [matched, matched])
         self.assertEqual(states(hermes, expected_revision=None), [unknown, unknown])
         for patch_item in (
             {"revision": "c" * 40}, {"installed_core_sha256": "c" * 64},

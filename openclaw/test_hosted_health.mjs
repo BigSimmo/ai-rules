@@ -366,19 +366,27 @@ test('readHostedRulesSha returns normalized SOUL.md hash, flags duplicate blocks
   const validContent = `Header\n<!-- BEGIN:josh-hermes-shared-core -->\n${body}<!-- END:josh-hermes-shared-core -->\n`;
   const duplicateContent = `${validContent}${validContent}`;
 
-  for (const [label, content, expectOk, expectMulti, expectSha] of [
-    ['valid', validContent, true, false, expected],
-    ['duplicate', duplicateContent, false, true, null],
+  for (const [label, content, expectOk, expectMulti, expectSha, expectError] of [
+    ['valid', validContent, true, false, expected, undefined],
+    ['duplicate', duplicateContent, false, true, null, undefined],
+    ['RPC rejected', null, false, false, null, 'rules_read_failed'],
   ]) {
     const sdk = `export class GatewayClient {
       constructor(options) { this.options = options; }
       start() { this.options.onHelloOk(); }
       async stopAndWait() {}
       async request(method, params) {
-        if (method === 'agents.workspace.get' && params?.path === 'SOUL.md') {
-          return { file: { content: ${JSON.stringify(content)}, updatedAtMs: 1795800000000 } };
+        if (method === 'agents.files.get' && params?.agentId === 'main' &&
+            params?.name === 'SOUL.md' && Object.keys(params).length === 2) {
+          if (${content === null}) throw new Error('SYNTHETIC_PRIVATE_RPC_FAILURE');
+          return {
+            agentId: 'main', workspace: '/data/.openclaw/workspace',
+            file: { name: 'SOUL.md', path: '/data/.openclaw/workspace/SOUL.md', missing: false,
+              content: ${JSON.stringify(content)}, hash: ${JSON.stringify(content && crypto.createHash('sha256').update(content).digest('hex'))},
+              updatedAtMs: 1795800000000 },
+          };
         }
-        throw new Error('UNEXPECTED_METHOD_' + method);
+        throw new Error();
       }
     }`;
     const isolated = fixture.replace(/import\(pathToFileURL\(\x60[^\x60]+\x60\)\.href\)/g,
@@ -389,9 +397,39 @@ test('readHostedRulesSha returns normalized SOUL.md hash, flags duplicate blocks
     assert.equal(res.ok, expectOk, label);
     assert.equal(res.multiple_blocks, expectMulti, label);
     assert.equal(res.sha256, expectSha, label);
-    assert.equal(res.updated_at_ms, 1795800000000, label);
-    assert.ok(!JSON.stringify(res).includes('Shared rules'), label);
+    assert.equal(res.updated_at_ms, content === null ? null : 1795800000000, label);
+    assert.equal(res.error, expectError, label);
+    assert.doesNotMatch(JSON.stringify(res), /Shared rules|SYNTHETIC_PRIVATE_RPC_FAILURE/, label);
+
+    const cliFixture = isolated.replace(
+      'if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href)',
+      'if (true)').replace('const argv = process.argv.slice(2);', "const argv = ['--rules-sha'];");
+    const cli = spawnSync(process.execPath, ['--input-type=module', '--eval', cliFixture],
+      { encoding: 'utf8', timeout: 10000 });
+    assert.equal(cli.status, expectOk ? 0 : 1, label);
+    assert.equal(cli.stderr, '', label);
+    assert.deepEqual(JSON.parse(cli.stdout), res, label);
   }
+});
+
+test('readHostedRulesSha distinguishes identity setup and connection failures without leaking details', async () => {
+  const fixture = await isolatedCollector();
+  const identityFailure = fixture.replace('function existingIdentityOptions() { return {}; }',
+    'function existingIdentityOptions() { throw new Error(); }');
+  const { readHostedRulesSha: readWithoutIdentity } = await import(moduleUrl(identityFailure));
+  assert.equal((await readWithoutIdentity()).error, 'gateway_setup_failed');
+
+  const sdk = `export class GatewayClient {
+    constructor(options) { this.options = options; }
+    start() { this.options.onConnectError({ code: 'SYNTHETIC_PRIVATE_CONNECT_FAILURE' }); }
+    async stopAndWait() {}
+  }`;
+  const connectFailure = fixture.replace(/import\(pathToFileURL\(\x60[^\x60]+\x60\)\.href\)/g,
+    `import(${JSON.stringify(moduleUrl(sdk))})`);
+  const { readHostedRulesSha: readWithoutConnection } = await import(moduleUrl(connectFailure));
+  assert.deepEqual(await readWithoutConnection(), {
+    ok: false, sha256: null, multiple_blocks: false, updated_at_ms: null, error: 'gateway_connect_failed',
+  });
 });
 
 test('hostedMemory & hostedEstate project memory, disk, guard, and offsite fields accurately', () => {

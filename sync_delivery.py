@@ -1,6 +1,6 @@
 """Private managed delivery. No providers; cooperating lock plus expected-byte recovery."""
 from pathlib import Path
-import argparse, contextlib, hashlib, json, os, stat, tempfile, time
+import argparse, contextlib, hashlib, json, os, stat, subprocess, tempfile, time
 
 DERIVED_RULES = {'core': 'core.md', 'detail': 'working-rules.md',
                  'curated': 'curated-supermemory-saving.md'}
@@ -281,7 +281,30 @@ def capture_agent_edits(root,home):
         print(f'captured         {m.capture(item,now).name} (pending owner review)')
 
 
-def run(root,home,scope,check=False,sandbox=False,install_missing=False):
+def require_current_source(root):
+    """Verify the live branch without trusting or updating the cached tracking ref."""
+    def git(*args):
+        return subprocess.run(
+            ['git','--no-optional-locks','-C',str(root),*args], check=True,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30,
+            env={**os.environ,'GIT_TERMINAL_PROMPT':'0','GCM_INTERACTIVE':'never'},
+        ).stdout.strip()
+
+    try:
+        remote=git('ls-remote','--exit-code','--refs','origin','refs/heads/main').split()
+        head=git('rev-parse','--verify','HEAD')
+        dirty=git('status','--porcelain','--untracked-files=no')
+    except (OSError,subprocess.SubprocessError) as error:
+        raise ValueError('cannot verify current origin/main; no delivery attempted') from error
+    if len(remote)!=2 or remote[1]!=b'refs/heads/main':
+        raise ValueError('cannot verify current origin/main; no delivery attempted')
+    if head!=remote[0]:
+        raise ValueError('source HEAD does not match current origin/main; use a clean current checkout or checked release')
+    if dirty:
+        raise ValueError('source has tracked changes; use a clean current checkout or checked release')
+
+
+def run(root,home,scope,check=False,sandbox=False,install_missing=False,source_check=None):
     if sandbox: home=check_sandbox_home(home)
     def execute():
         sources,items,notes=plan(root,home,scope,install_missing=install_missing)
@@ -305,6 +328,7 @@ def run(root,home,scope,check=False,sandbox=False,install_missing=False):
     with lock(root/'.rules-sync-lock'):
         if scope=='local': return execute()
         with lock(home/'.rules-sync-lock'):
+            if not sandbox and source_check: source_check(root)
             if scope=='all' and not sandbox: capture_agent_edits(root,home)  # under both locks, just before the write
             return execute()
 
@@ -314,5 +338,5 @@ if __name__=='__main__':
     parser.add_argument('--sandbox-home',help=f'deliver into this marked test home (needs {SANDBOX_MARKER}) without recording delivery state; never the real home')
     args=parser.parse_args()
     home=Path(args.sandbox_home) if args.sandbox_home else Path(os.environ.get('HOME',Path.home()))
-    try: raise SystemExit(run(Path(__file__).resolve().parent,home,args.scope,args.check or args.mode=='--check',sandbox=bool(args.sandbox_home),install_missing=args.install_missing))
+    try: raise SystemExit(run(Path(__file__).resolve().parent,home,args.scope,args.check or args.mode=='--check',sandbox=bool(args.sandbox_home),install_missing=args.install_missing,source_check=require_current_source))
     except (ValueError,OSError,KeyError) as e: print(f'UPDATE FAILED    {e}'); raise SystemExit(1)
