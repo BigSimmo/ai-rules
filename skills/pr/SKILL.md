@@ -4,8 +4,8 @@ description: "Triage, fix CI/conflicts, resolve threads, and land PRs (/pr)."
 metadata:
   owner: ai-rules
   agents-extra: "openclaw-cloud"
-  version: "1.0.0"
-  last-verified: "2026-12-14 claude-code: static walk-through and reference check (not run end-to-end)"
+  version: "1.1.0"
+  last-verified: "2026-12-14 claude-code: merged Hermes Cloud review feedback (pause list from working-rules; stalled-plan section from live Cloud copy), static check"
 ---
 
 # /pr — Autonomous GitHub PR Autopilot
@@ -37,7 +37,7 @@ Canonical PR sweep, diagnosis, repair, thread resolution, and landing skill acro
 
 ## Authority & Safety (Option 1A)
 - **Autonomous merge:** `pr-engine land --auto --cleanup` auto-detects each repo's allowed merge method (`merge`/`squash`/`rebase`) and lands green, thread-resolved PRs across all repos **without 2nd-agent review** (except PsychSift: no standing auto-merge; agents never arm, disarm or change it, Josh 12 Dec 2026).
-- **Owner-gate pause ONLY:** Pause before merging if the PR modifies `supabase/migrations/*.sql` or Lane-2 guard/hook/hardstop/workflow files (`OWNER_GATE_REQUIRED` — never pass `--owner-approved` without Josh's explicit OK). Bring gated PRs to 100% green with all threads resolved and return the 1-click merge link.
+- **Owner-gate pause ONLY:** Pause before merging if the PR modifies `supabase/migrations/*.sql`, Lane-2 guard/hook/hardstop/workflow/`CODEOWNERS`/`permissions-matrix.json` files (including guard-tripwire baselines), or triggers a production deploy, live DB/prod write, billing change or new public exposure (`OWNER_GATE_REQUIRED` — never pass `--owner-approved` without Josh's explicit OK). Bring gated PRs to 100% green with all threads resolved and return the 1-click merge link.
 - **Hard lines:** Never push directly to `main`, never force-push, never leak secrets or PHI, and never run untrusted cross-repo fork code unless explicitly inspecting read-only (`--allow-fork-read-only`).
 
 ## Opening a PR (when creating new PRs)
