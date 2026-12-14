@@ -13,6 +13,11 @@ Josh's profile, Outlook data and clinical folders. This server adds:
 * an off switch (a file named DISABLED next to this server)
 * a content-free audit log (time, tool, exit code, sizes; never commands or output)
 
+pc-local (PC-LOCAL-DESIGN.md, build step 1): the same code also runs as a second instance, `owner`
+(127.0.0.1:8751, Josh's account, local agents only), chosen with --mode / PC_LOCAL_MODE. Per-agent
+tokens with profiles (Full, Everyday, Read-only) live as SHA-256 digests in state/tokens.json. Every
+tool call is refused while the local or cloud ESTOP is set, unreadable or unreachable.
+
 Zero third-party dependencies. MCP over streamable HTTP, JSON responses only.
 """
 from __future__ import annotations
@@ -25,11 +30,18 @@ import json
 import os
 import pathlib
 import platform
+import fnmatch
 import re
+import secrets
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -46,6 +58,50 @@ SERVER_NAME = "dot-pc-door"
 SERVER_VERSION = "1.0.0"
 PROTOCOL_VERSION = "2025-06-18"
 DEFAULT_PORT = 8750
+OWNER_SERVER_NAME = "pc-local-owner"
+OWNER_PORT = 8751
+MODES = ("dot", "owner")
+ESTOP_CLOUD_CACHE_S = 10
+APPROVAL_TTL_S = 15 * 60
+MAX_PENDING_APPROVALS = 50
+MAX_APPROVAL_TRIES = 5
+MAX_SEARCH_RESULTS = 200
+MAX_SEARCH_VISITS = 20_000
+MAX_SEARCH_FILE_BYTES = 1024 * 1024
+
+# Design section 3: guard and rule files, cloud CLI credential folders and browser profiles are refused for every
+# profile. (The other protected patterns above are reused as they are.)
+GUARD_PATH_RE = re.compile(
+    r"(?i)[\\/](?:hardstops\.[^\\/\s'\"]*|pc-shell-gate\.[^\\/\s'\"]*|rules\.json)(?=$|[\s'\"])"
+    r"|[\\/]ai-rules[\\/](?:hooks|\.claude|\.githooks)(?:[\\/]|$)"
+    r"|[\\/]\.(?:aws|azure|wrangler|cloudflared|agentvault)(?:[\\/]|$)"
+    r"|[\\/]appdata[\\/]local[\\/][^\\/]+[\\/]user data(?:[\\/]|$)"
+)
+
+PROFILES = ("Full", "Everyday", "Read-only")
+# Profiles each instance accepts (design table).
+INSTANCE_PROFILES = {"dot": ("Everyday", "Read-only"), "owner": ("Full", "Read-only")}
+PROFILE_TOOLS = {
+    "Full": ("pc_status", "run_command", "list_dir", "read_file", "write_file", "search_files", "process_list",
+             "process_stop", "open_app", "screenshot", "approve"),
+    "Everyday": ("pc_status", "run_command", "list_dir", "read_file", "write_file"),
+    "Read-only": ("pc_status", "list_dir", "read_file", "search_files"),
+}
+
+# Commands that wait for Josh's one-time approval code (design section 6, Full profile). Recursive deletes always
+# wait: the "outside work folders" exemption is not built, because a text match cannot prove where a path lands.
+DESTRUCTIVE_COMMAND_RE = re.compile(
+    r"(?i)\brm\s+(?:-[a-z]*r[a-z]*|--recursive)\b"
+    r"|\b(?:remove-item|ri|del|erase|rd|rmdir)\b[^;|&\n]*(?:-recurse\b|\s/s\b)"
+    r"|\breg(?:\.exe)?\s+(?:add|delete|import|copy|restore|load)\b"
+    r"|\b(?:set|new|remove|clear)-itemproperty\b[^;|&\n]*\b(?:hk(?:lm|cu|cr|u|cc)|registry)\b"
+    r"|\bhk(?:lm|cu|cr|u|cc):"
+    r"|\bsc(?:\.exe)?\s+(?:create|config|delete|stop|failure)\b"
+    r"|\b(?:new|set|remove|stop|restart)-service\b|\bpnputil\b|\bbcdedit\b|\bdism\b"
+    r"|\bnet(?:\.exe)?\s+(?:user|localgroup|stop)\b|\b(?:new|set|remove|disable|enable)-localuser\b"
+    r"|\b(?:add|remove)-localgroupmember\b"
+    r"|\bnetsh\b[^;|&\n]*\b(?:advfirewall|firewall)\b|\b(?:new|set|remove|disable|enable)-netfirewall\w*"
+)
 MAX_OUTPUT_CHARS = 100_000
 MAX_FILE_BYTES = 5 * 1024 * 1024
 HEARTBEAT_MAX_AGE_S = 180  # the SYSTEM mirror task refreshes it every minute
@@ -130,31 +186,165 @@ TOOLS = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "search_files",
+        "description": "Find files under a folder by name pattern (e.g. *.md), optionally containing some text. Protected folders are skipped.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Folder to search under."},
+                "name": {"type": "string", "description": "File name pattern, e.g. *.txt (default *)."},
+                "text": {"type": "string", "description": "Only files containing this text (optional)."},
+            },
+            "required": ["path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "process_list",
+        "description": "List processes this door started that are still running. all=true adds the system process list.",
+        "inputSchema": {"type": "object", "properties": {"all": {"type": "boolean"}}, "additionalProperties": False},
+    },
+    {
+        "name": "process_stop",
+        "description": "Stop a process this door itself started (by pid). Any other pid is refused.",
+        "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}}, "required": ["pid"], "additionalProperties": False},
+    },
+    {
+        "name": "open_app",
+        "description": "Open an application (not enabled in this build).",
+        "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "additionalProperties": False},
+    },
+    {
+        "name": "screenshot",
+        "description": "Take a screenshot (not enabled in this build).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "approve",
+        "description": "Run a command that returned needs_approval, using the one-time code Josh gives you. The door never shows the code to the agent.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"request_id": {"type": "string"}, "code": {"type": "string"}},
+            "required": ["request_id", "code"],
+            "additionalProperties": False,
+        },
+    },
 ]
+TOOL_DEFS = {t["name"]: t for t in TOOLS}
 
 
 class ToolError(Exception):
     pass
 
 
+def _proc_start_token(pid: int) -> str | None:
+    """A value that changes if the pid is reused: the process start time. None when it cannot be read."""
+    try:
+        if sys.platform.startswith("linux"):
+            stat = pathlib.Path(f"/proc/{pid}/stat").read_text()
+            return stat.rsplit(")", 1)[1].split()[19]
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.windll.kernel32
+            k32.OpenProcess.restype = wintypes.HANDLE
+            h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                return None
+            try:
+                c, e, k, u = (wintypes.FILETIME() for _ in range(4))
+                if not k32.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(e), ctypes.byref(k), ctypes.byref(u)):
+                    return None
+                return str((c.dwHighDateTime << 32) | c.dwLowDateTime)
+            finally:
+                k32.CloseHandle(h)
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout.strip()
+        return out or None
+    except (OSError, IndexError, ValueError, subprocess.TimeoutExpired, AttributeError):
+        return None
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=20)
+            proc.kill()
+    except (OSError, subprocess.TimeoutExpired):
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None  # never follow a redirect with the bearer attached
+
+
+def _http_get_no_redirect(url: str, bearer: str) -> tuple[int, bytes]:
+    opener = urllib.request.build_opener(_NoRedirect)
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {bearer}", "Accept": "application/json"})
+    try:
+        with opener.open(req, timeout=3) as r:
+            return r.status, r.read(65536)
+    except urllib.error.HTTPError as e:
+        return e.code, b""
+
+
 class Door:
-    def __init__(self, token: str, state_dir: pathlib.Path, shell: list[str] | None = None, estop_path: str | None = None,
-                 heartbeat_path: str | None = None, owner_profile: str | None = None):
-        if not token or len(token) < 32:
+    def __init__(self, token: str | None, state_dir: pathlib.Path, shell: list[str] | None = None, estop_path: str | None = None,
+                 heartbeat_path: str | None = None, owner_profile: str | None = None, *, mode: str = "dot",
+                 tokens_path: pathlib.Path | None = None, owner_run_command: bool = False,
+                 edge_hub_url: str | None = None, edge_hub_token: str | None = None, cloud_fetch=None, clock=time.time):
+        if mode not in MODES:
+            raise ValueError("mode must be dot or owner")
+        if mode == "owner" and token is not None:
+            raise ValueError("the owner instance uses tokens.json only (no single shared token)")
+        if token is not None and len(token) < 32:  # '' counts as too short; None means tokens.json only
             raise ValueError("door token missing or too short")
-        self._token_digest = hashlib.sha256(token.encode()).digest()
+        self.mode = mode
+        self._token_digest = hashlib.sha256(token.encode()).digest() if token is not None else None
         self.state_dir = state_dir
         self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.tokens_path = pathlib.Path(tokens_path) if tokens_path else state_dir / "tokens.json"
         self.audit_path = state_dir / "audit.jsonl"
+        self.approvals_dir = state_dir / "approvals"
         self.shell = shell or default_shell()
         self.estop_path = estop_path
         self.heartbeat_path = heartbeat_path
         self.owner_profile = os.path.normcase(os.path.abspath(owner_profile)) if owner_profile else None
+        self.owner_run_command = bool(owner_run_command)
+        self.clock = clock
+        self.edge_hub_url = (edge_hub_url or "").rstrip("/") or None
+        self.edge_hub_token = edge_hub_token or None
+        if self.edge_hub_url:
+            u = urllib.parse.urlparse(self.edge_hub_url)
+            if u.scheme != "https" and not (u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost")):
+                raise ValueError("EDGE_HUB_URL must be https (the bearer must not travel in clear)")
+        self._cloud_fetch = cloud_fetch or _http_get_no_redirect
+        self._cloud_cache: tuple[float, str | None] | None = None
+        self._ctx = threading.local()
+        self._lock = threading.Lock()
+        self._children: dict[int, dict] = {}
+        self._approvals: dict[str, dict] = {}
+        # What a request with no token record is treated as: the original single-token door was Everyday.
+        self.default_principal = {"name": "legacy-token", "profile": "Everyday"} if mode == "dot" else None
+
+    @property
+    def server_name(self) -> str:
+        return SERVER_NAME if self.mode == "dot" else OWNER_SERVER_NAME
 
     # ---- secrets fence (second wall; Windows ACLs are the first) ----------
     def secret_path(self, path: str) -> bool:
         norm = os.path.normcase(os.path.abspath(path))
-        if SECRET_FILE_RE.search(norm) or SECRET_DIR_RE.search(norm) or CLINICAL_PATH_RE.search(norm):
+        if SECRET_FILE_RE.search(norm) or SECRET_DIR_RE.search(norm) or CLINICAL_PATH_RE.search(norm) or GUARD_PATH_RE.search(norm):
             return True
         if self.owner_profile:
             prefix = self.owner_profile.rstrip("\\/") + os.sep
@@ -165,7 +355,8 @@ class Door:
         return False
 
     def secret_command(self, command: str) -> bool:
-        if SECRET_COMMAND_RE.search(command) or SECRET_DIR_RE.search(command) or CLINICAL_PATH_RE.search(command):
+        if (SECRET_COMMAND_RE.search(command) or SECRET_DIR_RE.search(command) or CLINICAL_PATH_RE.search(command)
+                or GUARD_PATH_RE.search(command)):
             return True
         if re.search(r"(?i)\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\.(?:kdbx|pfx|p12|ppk|opvault)\b", command):
             return True
@@ -178,19 +369,84 @@ class Door:
         return False
 
     # ---- auth / switches -------------------------------------------------
-    def token_ok(self, header: str | None) -> bool:
+    def _load_tokens(self) -> list[dict]:
+        try:
+            data = json.loads(self.tokens_path.read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError):
+            return []  # unreadable or corrupt map: no token from it is valid (fail closed)
+        if isinstance(data, dict):
+            data = data.get("tokens")
+        return [e for e in data if isinstance(e, dict)] if isinstance(data, list) else []
+
+    def _expiry_ts(self, value) -> float | None:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            return float(value)
+        if isinstance(value, str) and value.strip():
+            text = value.strip()
+            if text.endswith(("Z", "z")):
+                text = text[:-1] + "+00:00"
+            try:
+                when = _dt.datetime.fromisoformat(text)
+            except ValueError:
+                return None
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=_dt.timezone.utc)
+            return when.timestamp()
+        return None
+
+    def check_token(self, header: str | None) -> tuple[dict | None, str]:
+        """Return (principal, reason). principal is {name, profile}; reason is 'ok' or why it was refused."""
         if not header or not header.startswith("Bearer "):
-            return False
+            return None, "no_bearer"
         presented = hashlib.sha256(header[7:].strip().encode()).digest()
-        return hmac.compare_digest(presented, self._token_digest)
+        presented_hex = presented.hex().encode()
+        matched = None
+        # Compare against every entry (no early exit) so timing does not reveal which entry was close.
+        for entry in self._load_tokens():
+            digest = entry.get("sha256")
+            if isinstance(digest, str) and len(digest) == 64 and hmac.compare_digest(presented_hex, digest.lower().encode("ascii", "replace")):
+                matched = matched or entry
+        if matched is not None:
+            exp = self._expiry_ts(matched.get("expires"))
+            profile = matched.get("profile")
+            name = matched.get("name")
+            if exp is None or exp <= self.clock():
+                return None, "expired"
+            if profile not in PROFILES:
+                return None, "bad_profile"
+            if not isinstance(name, str) or not name.strip():
+                return None, "bad_entry"
+            if profile == "Full" and self.mode == "dot":
+                return None, "full_on_dot"
+            marked = matched.get("instance", "dot")
+            if marked not in MODES or marked != self.mode:
+                return None, "wrong_instance"
+            if profile not in INSTANCE_PROFILES[self.mode]:
+                return None, "profile_not_accepted"
+            return {"name": name.strip()[:64], "profile": profile}, "ok"
+        if self._token_digest is not None and hmac.compare_digest(presented, self._token_digest):
+            return dict(self.default_principal), "ok"
+        return None, "unknown"
+
+    def authenticate(self, header: str | None) -> dict | None:
+        return self.check_token(header)[0]
+
+    def token_ok(self, header: str | None) -> bool:
+        return self.authenticate(header) is not None
 
     def disabled(self) -> bool:
         return (HERE / "DISABLED").exists() or (self.state_dir / "DISABLED").exists()
 
     # ---- audit (content-free) ----------------------------------------------
     def audit(self, tool: str, outcome: str, **fields) -> None:
-        rec = {"ts": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"), "tool": tool, "outcome": outcome}
-        rec.update({k: v for k, v in fields.items() if isinstance(v, (int, float, bool)) or k in ("code",)})
+        rec = {"ts": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"), "tool": tool, "outcome": outcome,
+               "instance": self.mode}
+        rec.update({k: v for k, v in fields.items()
+                    if isinstance(v, (int, float, bool)) or (k in ("code", "agent", "profile", "reason") and isinstance(v, str))})
         try:
             with self.audit_path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(rec) + "\n")
@@ -207,6 +463,55 @@ class Door:
         except OSError:
             return False
         return -60 <= age <= HEARTBEAT_MAX_AGE_S
+
+    def cloud_estop_refusal(self) -> str | None:
+        """None when the cloud ESTOP is configured and clear (or not configured); else why every tool is refused."""
+        if not self.edge_hub_url:
+            return None
+        now = self.clock()
+        cached = self._cloud_cache
+        if cached and 0 <= now - cached[0] < ESTOP_CLOUD_CACHE_S:
+            return cached[1]
+        verdict: str | None
+        cacheable = True
+        try:
+            if not self.edge_hub_token:
+                raise OSError("no bearer configured")
+            status, body = self._cloud_fetch(self.edge_hub_url + "/api/estop", self.edge_hub_token)
+            if status != 200:
+                raise OSError(f"status {status}")
+            data = json.loads(body.decode("utf-8-sig") if isinstance(body, (bytes, bytearray)) else body)
+            # Edge Hub GET /api/estop answers {ok, stopped, corrupt, expired, reason, ...}.
+            obj = data if isinstance(data, dict) else {}
+            active = obj.get("stopped")
+            if obj.get("corrupt") is True or not isinstance(active, bool):
+                verdict = "The cloud emergency stop record is unreadable, so the door stays shut. (CLOUD_ESTOP_CORRUPT)"
+                cacheable = False
+            elif active:
+                verdict = "The cloud emergency stop is set. (CLOUD_ESTOP_ACTIVE)"
+            else:
+                verdict = None
+        except (OSError, ValueError, urllib.error.URLError, UnicodeDecodeError):
+            verdict = "The cloud emergency stop cannot be reached, so the door stays shut. (CLOUD_ESTOP_UNREACHABLE)"
+            cacheable = False  # never cache unreachable
+        self._cloud_cache = (now, verdict) if cacheable else None
+        return verdict
+
+    def gate(self) -> None:
+        """Runs before every tool call. Any doubt about an ESTOP refuses everything (no read-only grace)."""
+        if self.disabled():
+            raise ToolError("The Dot PC door is switched off on this PC.")
+        if not self.mirror_fresh():
+            raise ToolError("The emergency-stop mirror is not running, so the door stays shut until it is. (ESTOP_MIRROR_STALE)")
+        try:
+            local = hardstops.check_estop(self.estop_path if self.estop_path else hardstops.default_estop_path())
+        except Exception:
+            local = {"blocked": True, "reason": "BLOCKED: ESTOP unreadable or corrupt (fail-closed)"}
+        if local.get("blocked"):
+            raise ToolError(f"{local.get('reason', 'BLOCKED: ESTOP')} (ESTOP_ACTIVE)")
+        refusal = self.cloud_estop_refusal()
+        if refusal:
+            raise ToolError(refusal)
 
     def fence(self, tool: str, command: str = "", action: str = "") -> None:
         if not self.mirror_fresh():
@@ -229,16 +534,49 @@ class Door:
         redacted, _reasons = patient_filter.redact_patient_data(text, tier="store_send")
         return redacted
 
+    # ---- profiles ----------------------------------------------------------
+    def run_command_enabled(self) -> bool:
+        return self.mode == "dot" or self.owner_run_command
+
+    def tool_names(self, principal: dict | None) -> list[str]:
+        if not principal:
+            return []
+        names = list(PROFILE_TOOLS.get(principal.get("profile"), ()))
+        if not self.run_command_enabled():
+            names = [n for n in names if n not in ("run_command", "approve")]
+        if self.mode != "owner":  # process control, app and screen tools exist on the owner instance only
+            names = [n for n in names if n not in ("process_list", "process_stop", "open_app", "screenshot", "approve")]
+        return names
+
+    def tool_list(self, principal: dict | None) -> list[dict]:
+        return [TOOL_DEFS[n] for n in self.tool_names(principal)]
+
     # ---- tools -----------------------------------------------------------
-    def call(self, name: str, args: dict) -> str:
-        if self.disabled():
-            raise ToolError("The Dot PC door is switched off on this PC.")
-        if not isinstance(args, dict):
-            raise ToolError("arguments must be an object")
-        handler = getattr(self, f"_t_{name}", None)
-        if handler is None:
-            raise ToolError(f"unknown tool: {name}")
-        return self.clean(handler(args))
+    def call(self, name: str, args: dict, principal: dict | None = None) -> str:
+        principal = principal or self.default_principal
+        agent = principal["name"] if principal else "none"
+        profile = principal["profile"] if principal else "none"
+        started = time.monotonic()
+        outcome = "refused"
+        self._ctx.principal = principal
+        try:
+            self.gate()
+            if not principal:
+                raise ToolError("no access profile for this caller")
+            if not isinstance(args, dict):
+                raise ToolError("arguments must be an object")
+            handler = getattr(self, f"_t_{name}", None) if name in TOOL_DEFS else None
+            if handler is None:
+                raise ToolError(f"unknown tool: {name}")
+            if name not in self.tool_names(principal):
+                raise ToolError(f"{name} is not available to the {profile} profile on this door. (TOOL_NOT_ALLOWED)")
+            text = self.clean(handler(args))
+            outcome = "ok"
+            return text
+        finally:
+            self._ctx.principal = None
+            self.audit(name if name in TOOL_DEFS else "unknown", outcome, agent=agent, profile=profile,
+                       ms=int((time.monotonic() - started) * 1000))
 
     def _t_pc_status(self, args: dict) -> str:
         self.fence("pc_status")
@@ -264,32 +602,201 @@ class Door:
                 lines.append("cpu/memory: unavailable")
         return "\n".join(lines)
 
+    def _principal(self) -> dict:
+        return getattr(self._ctx, "principal", None) or {"name": "unknown", "profile": "Read-only"}
+
     def _t_run_command(self, args: dict) -> str:
+        if not self.run_command_enabled():
+            raise ToolError("run_command is switched off on the owner instance. (RUN_COMMAND_OFF)")
         command = args.get("command")
         if not isinstance(command, str) or not command.strip():
             raise ToolError("command is required")
         timeout = args.get("timeout_seconds", 120)
-        if not isinstance(timeout, int) or not 1 <= timeout <= MAX_TIMEOUT_S:
+        if not isinstance(timeout, int) or isinstance(timeout, bool) or not 1 <= timeout <= MAX_TIMEOUT_S:
             raise ToolError(f"timeout_seconds must be 1 to {MAX_TIMEOUT_S}")
         cwd = args.get("cwd") or None
         if cwd is not None and not os.path.isdir(cwd):
             raise ToolError("cwd is not a folder this account can open")
         self.fence("run_command", command)
+        if self.mode == "owner" and DESTRUCTIVE_COMMAND_RE.search(command):
+            return self._request_approval(command, cwd, timeout)
+        return self._run_now(command, cwd, timeout)
+
+    def _run_now(self, command: str, cwd: str | None, timeout: int) -> str:
         started = time.monotonic()
+        popen_kw = {"start_new_session": True} if os.name == "posix" else {}
         try:
-            proc = subprocess.run(self.shell + [command], capture_output=True, text=True, timeout=timeout, cwd=cwd)
-        except subprocess.TimeoutExpired as exc:
-            self.audit("run_command", "timeout", seconds=timeout)
-            out = (exc.stdout or "") if isinstance(exc.stdout, str) else ""
-            return f"timed out after {timeout} s\n{out}"
-        self.audit("run_command", "ran", exit_code=proc.returncode, out_chars=len(proc.stdout) + len(proc.stderr),
+            proc = subprocess.Popen(self.shell + [command], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, **popen_kw)
+        except OSError as exc:
+            raise ToolError(f"cannot start command: {exc.strerror or exc}") from None
+        with self._lock:
+            self._children[proc.pid] = {"proc": proc, "start": _proc_start_token(proc.pid), "since": time.time()}
+        try:
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                _kill_tree(proc)
+                stdout, stderr = proc.communicate()
+                self.audit("run_command", "timeout", seconds=timeout)
+                return f"timed out after {timeout} s\n{stdout or ''}"
+        finally:
+            with self._lock:
+                self._children.pop(proc.pid, None)
+        self.audit("run_command", "ran", exit_code=proc.returncode, out_chars=len(stdout) + len(stderr),
                    seconds=round(time.monotonic() - started, 1))
         parts = [f"exit code: {proc.returncode}"]
-        if proc.stdout:
-            parts.append(proc.stdout)
-        if proc.stderr:
-            parts.append("stderr:\n" + proc.stderr)
+        if stdout:
+            parts.append(stdout)
+        if stderr:
+            parts.append("stderr:\n" + stderr)
         return "\n".join(parts)
+
+    # ---- needs_approval: single-use code that only Josh sees ----------------------
+    @staticmethod
+    def _code_digest(request_id: str, code: str) -> str:
+        return hashlib.sha256(f"{request_id}:{code}".encode()).hexdigest()
+
+    def _purge_approvals(self) -> None:
+        now = self.clock()
+        for rid in [r for r, rec in self._approvals.items() if rec["expires"] <= now]:
+            self._drop_approval(rid)
+
+    def _drop_approval(self, rid: str) -> None:
+        self._approvals.pop(rid, None)
+        for suffix in (".txt", ".json"):
+            try:
+                (self.approvals_dir / f"{rid}{suffix}").unlink()
+            except OSError:
+                pass
+
+    def _request_approval(self, command: str, cwd: str | None, timeout: int) -> str:
+        with self._lock:
+            self._purge_approvals()
+            if len(self._approvals) >= MAX_PENDING_APPROVALS:
+                raise ToolError("too many approval requests are waiting; ask Josh to clear them. (APPROVAL_QUEUE_FULL)")
+            rid = secrets.token_hex(6)
+            code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
+            expires = self.clock() + APPROVAL_TTL_S
+            who = self._principal()["name"]
+            self._approvals[rid] = {"digest": self._code_digest(rid, code), "expires": expires, "tries": 0,
+                                    "agent": who, "command": command, "cwd": cwd, "timeout": timeout}
+            try:
+                self.approvals_dir.mkdir(parents=True, exist_ok=True)
+                note = self.approvals_dir / f"{rid}.txt"
+                note.write_text(
+                    f"Approval request {rid} from agent '{who}' (expires in 15 minutes).\n"
+                    f"To approve, give the agent this code in chat: {code}\n"
+                    f"Command it wants to run:\n{command[:1000]}\n", encoding="utf-8")
+                try:
+                    os.chmod(note, 0o600)
+                except OSError:
+                    pass
+                # Digest only: even this record cannot be used to approve.
+                (self.approvals_dir / f"{rid}.json").write_text(
+                    json.dumps({"id": rid, "agent": who, "sha256": self._approvals[rid]["digest"], "expires": expires}), encoding="utf-8")
+            except OSError:
+                self._approvals.pop(rid, None)
+                raise ToolError("cannot record the approval request, so the command was not run. (APPROVAL_UNAVAILABLE)") from None
+        self.audit("run_command", "needs_approval")
+        return (f"needs_approval: this command changes the PC in a way that waits for Josh. Request id: {rid}. "
+                f"Josh finds the one-time code in the approvals folder on this PC and gives it to you; "
+                f"then call approve with request_id and code. It expires in 15 minutes and works once.")
+
+    def _t_approve(self, args: dict) -> str:
+        rid, code = args.get("request_id"), args.get("code")
+        if not isinstance(rid, str) or not isinstance(code, str) or not rid or not code:
+            raise ToolError("request_id and code are required")
+        with self._lock:
+            self._purge_approvals()
+            rec = self._approvals.get(rid)
+            if rec is None:
+                raise ToolError("unknown or expired approval request. (APPROVAL_INVALID)")
+            if rec["agent"] != self._principal()["name"]:
+                raise ToolError("unknown or expired approval request. (APPROVAL_INVALID)")
+            rec["tries"] += 1
+            if not hmac.compare_digest(self._code_digest(rid, code.strip().upper()), rec["digest"]):
+                if rec["tries"] >= MAX_APPROVAL_TRIES:
+                    self._drop_approval(rid)
+                raise ToolError("wrong approval code. (APPROVAL_INVALID)")
+            self._drop_approval(rid)  # single use
+        self.fence("run_command", rec["command"])
+        self.audit("run_command", "approved")
+        return self._run_now(rec["command"], rec["cwd"], rec["timeout"])
+
+    # ---- search / processes / stubs -----------------------------------------------
+    def _t_search_files(self, args: dict) -> str:
+        root = self._path(args)
+        self._no_secret(root)
+        pattern = args.get("name") or "*"
+        text = args.get("text")
+        if not isinstance(pattern, str) or (text is not None and (not isinstance(text, str) or not text)):
+            raise ToolError("name and text must be non-empty text")
+        if not os.path.isdir(root):
+            raise ToolError("path is not a folder this account can open")
+        self.fence("search_files", f"Get-ChildItem '{root}'")
+        needle = text.lower() if text else None
+        hits, visited, cut = [], 0, False
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            dirnames[:] = sorted(d for d in dirnames if not self.secret_path(os.path.join(dirpath, d)))
+            for fn in sorted(filenames):
+                visited += 1
+                full = os.path.join(dirpath, fn)
+                if visited > MAX_SEARCH_VISITS or len(hits) >= MAX_SEARCH_RESULTS:
+                    cut = True
+                    break
+                if not fnmatch.fnmatch(fn.lower(), pattern.lower()) or self.secret_path(full):
+                    continue
+                if needle is not None:
+                    try:
+                        if os.path.getsize(full) > MAX_SEARCH_FILE_BYTES:
+                            continue
+                        with open(full, "r", encoding="utf-8", errors="replace") as fh:
+                            if needle not in fh.read().lower():
+                                continue
+                    except OSError:
+                        continue
+                hits.append(full)
+            if cut:
+                break
+        self.audit("search_files", "ok", matches=len(hits), visited=visited)
+        out = "\n".join(hits) or "(no matches)"
+        return out + ("\n[search stopped at its limit]" if cut else "")
+
+    def _t_process_list(self, args: dict) -> str:
+        with self._lock:
+            rows = [(pid, rec) for pid, rec in self._children.items() if rec["proc"].poll() is None]
+        lines = [f"{pid}  started {_dt.datetime.fromtimestamp(rec['since']):%H:%M:%S}  (started by this door)" for pid, rec in sorted(rows)]
+        if args.get("all") is True:
+            cmd = ["tasklist", "/FO", "CSV", "/NH"] if platform.system() == "Windows" else ["ps", "-eo", "pid,etime,comm"]
+            try:
+                out = subprocess.run(cmd, capture_output=True, text=True, timeout=20).stdout.strip()
+            except (OSError, subprocess.TimeoutExpired):
+                out = "(system process list unavailable)"
+            lines.append("system processes:\n" + out)
+        return "\n".join(lines) or "(this door has no running processes of its own)"
+
+    def _t_process_stop(self, args: dict) -> str:
+        pid = args.get("pid")
+        if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+            raise ToolError("pid must be a positive integer")
+        with self._lock:
+            rec = self._children.get(pid)
+        if rec is None or rec["start"] is None:
+            raise ToolError("that process was not started by this door, so it will not be stopped. (NOT_DOOR_PROCESS)")
+        proc = rec["proc"]
+        if proc.poll() is not None:
+            raise ToolError("that process has already finished.")
+        if _proc_start_token(pid) != rec["start"]:  # pid reused by another process
+            raise ToolError("that process was not started by this door, so it will not be stopped. (NOT_DOOR_PROCESS)")
+        _kill_tree(proc)
+        self.audit("process_stop", "stopped")
+        return f"stopped process {pid}"
+
+    def _t_open_app(self, args: dict) -> str:
+        raise ToolError("open_app is not enabled in this build. (NOT_ENABLED)")
+
+    def _t_screenshot(self, args: dict) -> str:
+        raise ToolError("screenshot is not enabled in this build. (NOT_ENABLED)")
 
     def _t_list_dir(self, args: dict) -> str:
         path = self._path(args)
@@ -355,7 +862,7 @@ class Door:
         return os.path.abspath(os.path.expandvars(p))
 
     # ---- MCP JSON-RPC ----------------------------------------------------
-    def handle_rpc(self, msg: dict) -> dict | None:
+    def handle_rpc(self, msg: dict, principal: dict | None = None) -> dict | None:
         mid = msg.get("id")
         method = msg.get("method")
         if mid is None:  # notification
@@ -365,19 +872,18 @@ class Door:
                 result = {
                     "protocolVersion": PROTOCOL_VERSION,
                     "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+                    "serverInfo": {"name": self.server_name, "version": SERVER_VERSION},
                 }
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
-                result = {"tools": TOOLS}
+                result = {"tools": self.tool_list(principal or self.default_principal)}
             elif method == "tools/call":
                 params = msg.get("params") or {}
                 try:
-                    text = self.call(str(params.get("name", "")), params.get("arguments") or {})
+                    text = self.call(str(params.get("name", "")), params.get("arguments") or {}, principal)
                     result = {"content": [{"type": "text", "text": text}], "isError": False}
                 except ToolError as exc:
-                    self.audit(str(params.get("name", "")), "refused")
                     result = {"content": [{"type": "text", "text": self.clean(str(exc))}], "isError": True}
             else:
                 return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "method not found"}}
@@ -396,7 +902,7 @@ def default_shell() -> list[str]:
 
 def make_handler(door: Door):
     class Handler(BaseHTTPRequestHandler):
-        server_version = "dot-pc-door"
+        server_version = "pc-local"
         sys_version = ""
 
         def log_message(self, *a):  # no request logging (could hold content)
@@ -411,15 +917,37 @@ def make_handler(door: Door):
             self.end_headers()
             self.wfile.write(data)
 
+        def _owner_request_ok(self) -> bool:
+            """Owner instance: only a Host of 127.0.0.1:<port> / localhost:<port>, and never an Origin header
+            (a web page in a browser, including via DNS rebinding, cannot reach it)."""
+            if door.mode != "owner":
+                return True
+            port = self.server.server_address[1]
+            host = (self.headers.get("Host") or "").strip().lower()
+            if host not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+                door.audit("request", "refused", reason="host")
+                self._send(403, {"error": "forbidden"})
+                return False
+            if self.headers.get("Origin") is not None:
+                door.audit("request", "refused", reason="origin")
+                self._send(403, {"error": "forbidden"})
+                return False
+            return True
+
         def do_GET(self):
+            if not self._owner_request_ok():
+                return
             self._send(405, {"error": "use POST"})
 
         def do_POST(self):
+            if not self._owner_request_ok():
+                return
             # /pc-door/mcp is the path rule on the Access-protected mail-mcp tunnel host (same pattern as pc-monitor).
             if self.path.rstrip("/") not in ("/mcp", "/pc-door/mcp"):
                 return self._send(404, {"error": "not found"})
-            if not door.token_ok(self.headers.get("Authorization")):
-                door.audit("auth", "refused")
+            principal, why = door.check_token(self.headers.get("Authorization"))
+            if principal is None:
+                door.audit("auth", "refused", reason=why)
                 return self._send(401, {"error": "unauthorised"})
             try:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -429,9 +957,9 @@ def make_handler(door: Door):
             except (ValueError, OSError):
                 return self._send(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
             if isinstance(msg, list):
-                replies = [r for r in (door.handle_rpc(m) for m in msg if isinstance(m, dict)) if r]
+                replies = [r for r in (door.handle_rpc(m, principal) for m in msg if isinstance(m, dict)) if r]
                 return self._send(200, replies) if replies else self._send(202, None)
-            reply = door.handle_rpc(msg) if isinstance(msg, dict) else None
+            reply = door.handle_rpc(msg, principal) if isinstance(msg, dict) else None
             return self._send(200, reply) if reply else self._send(202, None)
 
     return Handler
@@ -439,7 +967,9 @@ def make_handler(door: Door):
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--port", type=int, default=int(os.environ.get("DOT_PC_DOOR_PORT", DEFAULT_PORT)))
+    ap.add_argument("--mode", choices=MODES, default=os.environ.get("PC_LOCAL_MODE", "dot"),
+                    help="dot: today's Dot door (port 8750). owner: pc-local owner instance (127.0.0.1:8751, tokens.json only).")
+    ap.add_argument("--port", type=int, default=None)
     ap.add_argument("--token-file", default=os.environ.get("DOT_PC_DOOR_TOKEN_FILE"))
     ap.add_argument("--state-dir", default=os.environ.get("DOT_PC_DOOR_STATE"))
     ap.add_argument("--estop-path", default=os.environ.get("DOT_PC_DOOR_ESTOP"),
@@ -448,15 +978,32 @@ def main(argv: list[str] | None = None) -> int:
                     help="Mirror heartbeat file; when missing or older than 3 minutes every tool is refused.")
     ap.add_argument("--owner-profile", default=os.environ.get("DOT_PC_DOOR_OWNER_PROFILE"),
                     help="Josh's profile folder; its AppData, .ssh and other secret folders are refused even if Windows allowed them.")
+    ap.add_argument("--edge-hub-url", default=os.environ.get("EDGE_HUB_URL"),
+                    help="Edge Hub base URL for the cloud ESTOP check (GET /api/estop).")
+    ap.add_argument("--edge-hub-token-file", default=os.environ.get("EDGE_HUB_TOKEN_FILE"),
+                    help="File holding the Edge Hub bearer (kept out of the task command line).")
     args = ap.parse_args(argv)
-    if not args.token_file:
-        print("token file not set (DOT_PC_DOOR_TOKEN_FILE)", file=sys.stderr)
+    edge_token = os.environ.get("EDGE_HUB_TOKEN")
+    if args.edge_hub_token_file:
+        edge_token = pathlib.Path(args.edge_hub_token_file).read_text(encoding="utf-8").strip()
+    owner = args.mode == "owner"
+    port = args.port if args.port is not None else (OWNER_PORT if owner else int(os.environ.get("DOT_PC_DOOR_PORT", DEFAULT_PORT)))
+    folder = "pc-local-owner" if owner else "dot-pc-door"
+    state = pathlib.Path(args.state_dir) if args.state_dir else pathlib.Path(os.environ.get("LOCALAPPDATA", str(HERE))) / folder
+    token = None
+    if args.token_file:
+        token = pathlib.Path(args.token_file).read_text(encoding="utf-8").strip()
+    if owner and token is not None:
+        print("the owner instance uses state/tokens.json only; drop --token-file", file=sys.stderr)
         return 2
-    token = pathlib.Path(args.token_file).read_text(encoding="utf-8").strip()
-    state = pathlib.Path(args.state_dir) if args.state_dir else pathlib.Path(os.environ.get("LOCALAPPDATA", str(HERE))) / "dot-pc-door"
-    door = Door(token, state, estop_path=args.estop_path, heartbeat_path=args.heartbeat_path, owner_profile=args.owner_profile)
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(door))
-    print(f"dot-pc-door listening on 127.0.0.1:{args.port}", file=sys.stderr)
+    if token is None and not (state / "tokens.json").exists():
+        print("no token: set DOT_PC_DOOR_TOKEN_FILE or create tokens.json in the state folder", file=sys.stderr)
+        return 2
+    door = Door(token, state, estop_path=args.estop_path, heartbeat_path=args.heartbeat_path, owner_profile=args.owner_profile,
+                mode=args.mode, owner_run_command=os.environ.get("PC_LOCAL_OWNER_RUN_COMMAND") == "1",
+                edge_hub_url=args.edge_hub_url, edge_hub_token=edge_token)
+    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(door))
+    print(f"{door.server_name} listening on 127.0.0.1:{port}", file=sys.stderr)
     srv.serve_forever()
     return 0
 

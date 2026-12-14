@@ -1,6 +1,9 @@
 """Tests for the Dot PC door server (stdlib unittest; runs on Linux and Windows)."""
 from __future__ import annotations
 
+import datetime
+import hashlib
+import http.client
 import json
 import os
 import pathlib
@@ -8,6 +11,7 @@ import platform
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -225,6 +229,554 @@ class SecretFenceTests(unittest.TestCase):
         res = self.call("run_command", {"command": f"ls '{self.profile / 'Documents'}'"})
         self.assertFalse(res["isError"], res)
         self.assertIn("notes.txt", res["content"][0]["text"])
+
+
+# ---------------------------------------------------------------- pc-local (build step 1)
+def digest(tok: str) -> str:
+    return hashlib.sha256(tok.encode()).hexdigest()
+
+
+def when(delta_s: float) -> str:
+    return (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=delta_s)).isoformat()
+
+
+def write_tokens(state: pathlib.Path, entries: list) -> None:
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "tokens.json").write_text(json.dumps(entries), encoding="utf-8")
+
+
+T_FULL, T_EVERY, T_RO = "F" * 40, "E" * 40, "R" * 40
+
+
+def entry(name, profile, tok, expires=None, instance=None):
+    e = {"name": name, "profile": profile, "expires": expires or when(3600), "sha256": digest(tok)}
+    if instance:
+        e["instance"] = instance
+    return e
+
+
+class PcLocalBase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name)
+        self.state = self.root / "state"
+        self.now = [time.time()]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def door(self, mode="owner", **kw):
+        kw.setdefault("estop_path", str(self.root / "no-estop.json"))
+        kw.setdefault("clock", lambda: self.now[0])
+        token = kw.pop("token", None)
+        return server.Door(token, self.state, mode=mode, **kw)
+
+    @staticmethod
+    def rpc(door, principal, name, args):
+        return door.handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}, principal)["result"]
+
+    @staticmethod
+    def names(door, principal):
+        res = door.handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, principal)
+        return {t["name"] for t in res["result"]["tools"]}
+
+
+FULL = {"name": "codex", "profile": "Full"}
+EVERY = {"name": "dot", "profile": "Everyday"}
+RO = {"name": "newbie", "profile": "Read-only"}
+
+
+class ProfileTests(PcLocalBase):
+    def test_full_tools_owner_run_command_off_by_default(self):
+        d = self.door()
+        self.assertEqual(self.names(d, FULL), {"pc_status", "list_dir", "read_file", "write_file", "search_files",
+                                               "process_list", "process_stop", "open_app", "screenshot"})
+
+    def test_full_tools_with_run_command_setting(self):
+        d = self.door(owner_run_command=True)
+        self.assertEqual(self.names(d, FULL), {"pc_status", "run_command", "list_dir", "read_file", "write_file", "search_files",
+                                               "process_list", "process_stop", "open_app", "screenshot", "approve"})
+
+    def test_everyday_tools_are_todays_five(self):
+        d = self.door(mode="dot")
+        self.assertEqual(self.names(d, EVERY), {"pc_status", "run_command", "list_dir", "read_file", "write_file"})
+        self.assertTrue(self.rpc(d, EVERY, "search_files", {"path": self.tmp.name})["isError"])
+        self.assertTrue(self.rpc(d, EVERY, "process_stop", {"pid": 1})["isError"])
+
+    def test_read_only_tools_and_refusals(self):
+        for mode in ("dot", "owner"):
+            d = self.door(mode=mode, owner_run_command=True)
+            self.assertEqual(self.names(d, RO), {"pc_status", "list_dir", "read_file", "search_files"})
+            p = self.root / "ro.txt"
+            for name, args in (("write_file", {"path": str(p), "content": "x"}), ("run_command", {"command": "echo hi"}),
+                               ("process_list", {}), ("approve", {"request_id": "a", "code": "b"})):
+                res = self.rpc(d, RO, name, args)
+                self.assertTrue(res["isError"], name)
+                self.assertIn("TOOL_NOT_ALLOWED", res["content"][0]["text"], name)
+            self.assertFalse(p.exists())
+
+    def test_read_only_can_read_list_search(self):
+        d = self.door()
+        (self.root / "sub").mkdir()
+        (self.root / "sub" / "a.md").write_text("needle here", encoding="utf-8")
+        (self.root / "sub" / "b.txt").write_text("nothing", encoding="utf-8")
+        self.assertIn("a.md", self.rpc(d, RO, "list_dir", {"path": str(self.root / "sub")})["content"][0]["text"])
+        self.assertEqual(self.rpc(d, RO, "read_file", {"path": str(self.root / "sub" / "a.md")})["content"][0]["text"], "needle here")
+        out = self.rpc(d, RO, "search_files", {"path": str(self.root), "name": "*.md"})["content"][0]["text"]
+        self.assertIn("a.md", out)
+        self.assertNotIn("b.txt", out)
+        out = self.rpc(d, RO, "search_files", {"path": str(self.root), "text": "needle"})["content"][0]["text"]
+        self.assertIn("a.md", out)
+        self.assertNotIn("b.txt", out)
+
+    def test_full_writes_and_stubs(self):
+        d = self.door()
+        p = self.root / "w" / "f.txt"
+        self.assertFalse(self.rpc(d, FULL, "write_file", {"path": str(p), "content": "hi"})["isError"])
+        self.assertEqual(p.read_text(), "hi")
+        for stub in ("open_app", "screenshot"):
+            res = self.rpc(d, FULL, stub, {})
+            self.assertTrue(res["isError"])
+            self.assertIn("not enabled", res["content"][0]["text"])
+
+    def test_search_skips_protected_paths(self):
+        d = self.door()
+        (self.root / ".ssh").mkdir()
+        (self.root / ".ssh" / "config.txt").write_text("secret", encoding="utf-8")
+        (self.root / "ok.txt").write_text("secret", encoding="utf-8")
+        out = self.rpc(d, FULL, "search_files", {"path": str(self.root), "text": "secret"})["content"][0]["text"]
+        self.assertIn("ok.txt", out)
+        self.assertNotIn(".ssh", out)
+
+    def test_protected_list_applies_to_every_profile(self):
+        d = self.door(owner_run_command=True)
+        for prof in (FULL, RO):
+            for path in ("/home/x/.aws/credentials", "/home/x/ai-rules/hardstops.py", "/x/pc-shell-gate.mjs", "/x/rules.json",
+                         "/x/.wrangler/config.json", "/home/x/.ssh/id_ed25519"):
+                res = self.rpc(d, prof, "read_file", {"path": path})
+                self.assertTrue(res["isError"], path)
+                self.assertIn("SECRET_PATH", res["content"][0]["text"], path)
+        res = self.rpc(d, FULL, "run_command", {"command": "cat /home/x/.aws/credentials"})
+        self.assertIn("SECRET_PATH", res["content"][0]["text"])
+        self.assertTrue(d.secret_path(r"C:\Users\j\AppData\Local\Vendor\User Data\Default\x".replace("\\", os.sep)))
+
+    @unittest.skipUnless(POSIX, "uses /bin/sh")
+    def test_patient_filter_on_owner_instance(self):
+        d = self.door(owner_run_command=True)
+        text = self.rpc(d, FULL, "run_command", {"command": "echo 'Patient John Smith UMRN A1234567'"})["content"][0]["text"]
+        self.assertNotIn("A1234567", text)
+        self.assertIn("[PATIENT_REDACTED]", text)
+        p = self.root / "p.txt"
+        p.write_text("Patient John Smith UMRN B7654321", encoding="utf-8")
+        self.assertNotIn("B7654321", self.rpc(d, FULL, "read_file", {"path": str(p)})["content"][0]["text"])
+
+    def test_audit_line_per_call_without_content(self):
+        d = self.door()
+        p = self.root / "au.txt"
+        self.rpc(d, FULL, "write_file", {"path": str(p), "content": "content-marker"})
+        self.rpc(d, RO, "write_file", {"path": str(p), "content": "content-marker"})
+        lines = [json.loads(x) for x in (self.state / "audit.jsonl").read_text().splitlines()]
+        calls = [x for x in lines if x["tool"] == "write_file" and "agent" in x]
+        self.assertEqual([(c["agent"], c["profile"], c["outcome"]) for c in calls], [("codex", "Full", "ok"), ("newbie", "Read-only", "refused")])
+        raw = (self.state / "audit.jsonl").read_text()
+        self.assertNotIn("content-marker", raw)
+        self.assertNotIn(str(p), raw)
+
+
+class TokenTests(PcLocalBase):
+    def test_owner_accepts_full_marked_for_owner(self):
+        write_tokens(self.state, [entry("codex", "Full", T_FULL, instance="owner"), entry("ro", "Read-only", T_RO, instance="owner")])
+        d = self.door()
+        self.assertEqual(d.check_token("Bearer " + T_FULL), ({"name": "codex", "profile": "Full"}, "ok"))
+        self.assertEqual(d.authenticate("Bearer " + T_RO)["profile"], "Read-only")
+        self.assertEqual(d.check_token("Bearer " + "z" * 40)[1], "unknown")
+        self.assertEqual(d.check_token(None)[1], "no_bearer")
+
+    def test_expired_token_refused(self):
+        write_tokens(self.state, [entry("old", "Full", T_FULL, expires=when(-1), instance="owner"),
+                                  {"name": "noexp", "profile": "Read-only", "sha256": digest(T_RO), "instance": "owner"}])
+        d = self.door()
+        self.assertEqual(d.check_token("Bearer " + T_FULL), (None, "expired"))
+        self.assertEqual(d.check_token("Bearer " + T_RO), (None, "expired"))  # missing expiry counts as expired
+        self.now[0] += 7200  # and a valid one lapses with the clock
+        write_tokens(self.state, [entry("later", "Read-only", T_RO, expires=when(60), instance="owner")])
+        self.now[0] += 3600
+        self.assertEqual(d.check_token("Bearer " + T_RO), (None, "expired"))
+
+    def test_full_token_refused_on_dot_instance(self):
+        write_tokens(self.state, [entry("codex", "Full", T_FULL), entry("codex2", "Full", T_FULL + "2", instance="owner"),
+                                  entry("dot", "Everyday", T_EVERY), entry("ro", "Read-only", T_RO)])
+        d = self.door(mode="dot")
+        self.assertEqual(d.check_token("Bearer " + T_FULL), (None, "full_on_dot"))
+        self.assertEqual(d.check_token("Bearer " + T_FULL + "2"), (None, "full_on_dot"))
+        self.assertEqual(d.authenticate("Bearer " + T_EVERY)["profile"], "Everyday")
+        self.assertEqual(d.authenticate("Bearer " + T_RO)["profile"], "Read-only")
+
+    def test_owner_refuses_tokens_not_marked_for_it(self):
+        write_tokens(self.state, [entry("a", "Full", T_FULL), entry("b", "Full", T_RO, instance="dot"), entry("c", "Everyday", T_EVERY, instance="owner")])
+        d = self.door()
+        self.assertEqual(d.check_token("Bearer " + T_FULL), (None, "wrong_instance"))
+        self.assertEqual(d.check_token("Bearer " + T_RO), (None, "wrong_instance"))
+        self.assertEqual(d.check_token("Bearer " + T_EVERY), (None, "profile_not_accepted"))
+
+    def test_dot_refuses_owner_marked_token(self):
+        write_tokens(self.state, [entry("a", "Read-only", T_RO, instance="owner")])
+        self.assertEqual(self.door(mode="dot").check_token("Bearer " + T_RO), (None, "wrong_instance"))
+
+    def test_legacy_single_token_still_works_on_dot_only(self):
+        d = self.door(mode="dot", token=TOKEN)
+        self.assertEqual(d.authenticate("Bearer " + TOKEN), {"name": "legacy-token", "profile": "Everyday"})
+        self.assertTrue(d.token_ok("Bearer " + TOKEN))
+        with self.assertRaises(ValueError):
+            self.door(mode="owner", token=TOKEN)
+
+    def test_corrupt_or_missing_token_map_accepts_nothing(self):
+        d = self.door()
+        self.assertEqual(d.check_token("Bearer " + T_FULL)[0], None)
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "tokens.json").write_text("{nope", encoding="utf-8")
+        self.assertEqual(d.check_token("Bearer " + T_FULL)[0], None)
+
+    def test_bad_profile_name_refused(self):
+        write_tokens(self.state, [entry("a", "Root", T_FULL, instance="owner")])
+        self.assertEqual(self.door().check_token("Bearer " + T_FULL), (None, "bad_profile"))
+
+    def test_mode_validated(self):
+        with self.assertRaises(ValueError):
+            server.Door(None, self.state, mode="cloud")
+
+
+class RunCommandSettingTests(PcLocalBase):
+    def test_run_command_off_on_owner_instance(self):
+        d = self.door()
+        res = self.rpc(d, FULL, "run_command", {"command": "echo hi"})
+        self.assertTrue(res["isError"])
+        with self.assertRaises(server.ToolError):
+            d._t_run_command({"command": "echo hi"})  # defence in depth: the handler refuses too
+
+    @unittest.skipUnless(POSIX, "uses /bin/sh")
+    def test_run_command_on_with_setting(self):
+        d = self.door(owner_run_command=True)
+        res = self.rpc(d, FULL, "run_command", {"command": "echo hello"})
+        self.assertFalse(res["isError"])
+        self.assertIn("hello", res["content"][0]["text"])
+
+    @unittest.skipUnless(POSIX, "uses /bin/sh")
+    def test_dot_instance_unchanged(self):
+        d = self.door(mode="dot")
+        self.assertFalse(self.rpc(d, EVERY, "run_command", {"command": "echo hello"})["isError"])
+        # destructive-looking commands do not wait for approval on the Dot instance (today's behaviour)
+        victim = self.root / "victim"
+        victim.mkdir()
+        res = self.rpc(d, EVERY, "run_command", {"command": f"rm -rf '{victim}'"})
+        self.assertNotIn("needs_approval", res["content"][0]["text"])
+
+
+class EstopTests(PcLocalBase):
+    def refused(self, d, principal=FULL):
+        for name, args in (("pc_status", {}), ("list_dir", {"path": self.tmp.name}), ("read_file", {"path": str(self.root / "x")}),
+                           ("search_files", {"path": self.tmp.name})):
+            res = self.rpc(d, principal, name, args)
+            self.assertTrue(res["isError"], name)
+        return self.rpc(d, principal, "pc_status", {})["content"][0]["text"]
+
+    def test_local_estop_set_refuses_every_tool_including_reads(self):
+        estop = self.root / "estop.json"
+        estop.write_text(json.dumps({"active": True, "reason": "test"}), encoding="utf-8")
+        self.assertIn("ESTOP", self.refused(self.door(estop_path=str(estop))))
+
+    def test_local_estop_corrupt_refuses(self):
+        estop = self.root / "estop.json"
+        estop.write_text("{not json", encoding="utf-8")
+        self.assertIn("ESTOP", self.refused(self.door(estop_path=str(estop))))
+
+    def test_local_estop_unreadable_refuses(self):
+        estop = self.root / "estop.json"
+        estop.mkdir()  # a directory where the file should be: cannot be read
+        self.assertIn("ESTOP", self.refused(self.door(estop_path=str(estop))))
+
+    def test_estop_inactive_allows(self):
+        estop = self.root / "estop.json"
+        estop.write_text(json.dumps({"active": False}), encoding="utf-8")
+        self.assertFalse(self.rpc(self.door(estop_path=str(estop)), FULL, "pc_status", {})["isError"])
+
+    def test_stale_mirror_refuses_all_tools(self):
+        hb = self.root / "hb"
+        d = self.door(heartbeat_path=str(hb))
+        self.assertIn("ESTOP_MIRROR_STALE", self.refused(d))
+
+    def cloud(self, responder, **kw):
+        calls = []
+
+        def fetch(url, bearer):
+            calls.append((url, bearer))
+            return responder(len(calls))
+        return self.door(edge_hub_url="https://hub.example", edge_hub_token="hubtoken", cloud_fetch=fetch, **kw), calls
+
+    def test_cloud_unreachable_refuses_and_is_never_cached(self):
+        def down(n):
+            raise OSError("unreachable")
+        d, calls = self.cloud(down)
+        self.assertIn("CLOUD_ESTOP_UNREACHABLE", self.refused(d))
+        n = len(calls)
+        self.refused(d)
+        self.assertGreater(len(calls), n)  # asked again each time, no cached refusal-as-clear or grace
+
+    def test_cloud_recovers_after_unreachable(self):
+        d, calls = self.cloud(lambda n: (_ for _ in ()).throw(OSError("down")) if n == 1 else (200, b'{"ok": true, "stopped": false, "corrupt": false}'))
+        self.assertTrue(self.rpc(d, FULL, "pc_status", {})["isError"])
+        self.assertFalse(self.rpc(d, FULL, "pc_status", {})["isError"])
+
+    def test_cloud_active_corrupt_and_http_error_refuse(self):
+        for body, status, code in ((b'{"ok": true, "stopped": true, "corrupt": false}', 200, "CLOUD_ESTOP_ACTIVE"), (b'{"stopped": false, "corrupt": true}', 200, "CLOUD_ESTOP_CORRUPT"),
+                                   (b"not json", 200, "CLOUD_ESTOP_UNREACHABLE"), (b'{"stopped": "no"}', 200, "CLOUD_ESTOP_CORRUPT"),
+                                   (b"{}", 200, "CLOUD_ESTOP_CORRUPT"), (b'{"ok": true, "stopped": false, "corrupt": false}', 500, "CLOUD_ESTOP_UNREACHABLE")):
+            d, _ = self.cloud(lambda n, b=body, s=status: (s, b))
+            self.assertIn(code, self.refused(d), body)
+
+    def test_cloud_clear_is_cached_ten_seconds_and_sends_bearer(self):
+        d, calls = self.cloud(lambda n: (200, b'{"ok": true, "stopped": false, "corrupt": false}'))
+        for _ in range(3):
+            self.assertFalse(self.rpc(d, FULL, "pc_status", {})["isError"])
+        self.assertEqual(calls, [("https://hub.example/api/estop", "hubtoken")])
+        self.now[0] += 11
+        self.rpc(d, FULL, "pc_status", {})
+        self.assertEqual(len(calls), 2)
+
+    def test_cloud_estop_set_within_cache_window_is_seen_after_ten_seconds(self):
+        d, calls = self.cloud(lambda n: (200, b'{"ok": true, "stopped": false, "corrupt": false}') if n == 1 else (200, b'{"ok": true, "stopped": true, "corrupt": false}'))
+        self.assertFalse(self.rpc(d, FULL, "pc_status", {})["isError"])
+        self.now[0] += 10
+        self.assertTrue(self.rpc(d, FULL, "pc_status", {})["isError"])
+
+    def test_cloud_without_bearer_fails_closed(self):
+        d = self.door(edge_hub_url="https://hub.example", edge_hub_token=None, cloud_fetch=lambda u, b: (200, b'{"ok": true, "stopped": false, "corrupt": false}'))
+        self.assertIn("CLOUD_ESTOP_UNREACHABLE", self.refused(d))
+
+    def test_cloud_url_must_be_https(self):
+        with self.assertRaises(ValueError):
+            self.door(edge_hub_url="http://hub.example")
+        self.door(edge_hub_url="http://127.0.0.1:9")  # loopback is fine for local testing
+
+    def test_cloud_checked_on_dot_instance_too(self):
+        d, _ = self.cloud(lambda n: (200, b'{"ok": true, "stopped": true, "corrupt": false}'), mode="dot")
+        self.assertIn("CLOUD_ESTOP_ACTIVE", self.refused(d, EVERY))
+
+
+class ApprovalTests(PcLocalBase):
+    def setUp(self):
+        super().setUp()
+        self.d = self.door(owner_run_command=True)
+        self.victim = self.root / "victim"
+        self.victim.mkdir()
+        (self.victim / "f.txt").write_text("x", encoding="utf-8")
+
+    def request(self):
+        res = self.rpc(self.d, FULL, "run_command", {"command": f"rm -rf '{self.victim}'"})
+        self.assertFalse(res["isError"], res)
+        text = res["content"][0]["text"]
+        self.assertIn("needs_approval", text)
+        rid = text.split("Request id: ")[1].split(".")[0]
+        return rid, text
+
+    def code_for(self, rid):
+        note = (self.state / "approvals" / f"{rid}.txt").read_text(encoding="utf-8")
+        return note.split("this code in chat: ")[1].split()[0]
+
+    @unittest.skipUnless(POSIX, "uses /bin/sh")
+    def test_destructive_waits_and_code_never_returned(self):
+        rid, text = self.request()
+        code = self.code_for(rid)
+        self.assertTrue(self.victim.exists())  # nothing ran
+        self.assertNotIn(code, text)
+        digest_file = (self.state / "approvals" / f"{rid}.json").read_text(encoding="utf-8")
+        self.assertNotIn(code, digest_file)  # only the digest is stored on disk besides the note
+        self.assertNotIn(code, (self.state / "audit.jsonl").read_text(encoding="utf-8"))
+        self.assertEqual(json.loads(digest_file)["sha256"], hashlib.sha256(f"{rid}:{code}".encode()).hexdigest())
+        # no tool result anywhere hands the code back
+        for name, args in (("approve", {"request_id": rid, "code": "WRONGCODE"}), ("approve", {"request_id": "nope", "code": code})):
+            self.assertNotIn(code, self.rpc(self.d, FULL, name, args)["content"][0]["text"])
+
+    @unittest.skipUnless(POSIX, "uses /bin/sh")
+    def test_approve_with_code_runs_once(self):
+        rid, _ = self.request()
+        code = self.code_for(rid)
+        bad = self.rpc(self.d, FULL, "approve", {"request_id": rid, "code": "AAAAAAAA"})
+        self.assertTrue(bad["isError"])
+        self.assertTrue(self.victim.exists())
+        ok = self.rpc(self.d, FULL, "approve", {"request_id": rid, "code": code})
+        self.assertFalse(ok["isError"], ok)
+        self.assertFalse(self.victim.exists())
+        again = self.rpc(self.d, FULL, "approve", {"request_id": rid, "code": code})
+        self.assertTrue(again["isError"])  # single use
+        self.assertFalse((self.state / "approvals" / f"{rid}.txt").exists())
+
+    @unittest.skipUnless(POSIX, "uses /bin/sh")
+    def test_approval_expires_after_15_minutes(self):
+        rid, _ = self.request()
+        code = self.code_for(rid)
+        self.now[0] += 15 * 60 + 1
+        res = self.rpc(self.d, FULL, "approve", {"request_id": rid, "code": code})
+        self.assertTrue(res["isError"])
+        self.assertTrue(self.victim.exists())
+
+    @unittest.skipUnless(POSIX, "uses /bin/sh")
+    def test_five_wrong_codes_burn_the_request(self):
+        rid, _ = self.request()
+        code = self.code_for(rid)
+        for _ in range(5):
+            self.rpc(self.d, FULL, "approve", {"request_id": rid, "code": "AAAAAAAA"})
+        self.assertTrue(self.rpc(self.d, FULL, "approve", {"request_id": rid, "code": code})["isError"])
+        self.assertTrue(self.victim.exists())
+
+    @unittest.skipUnless(POSIX, "uses /bin/sh")
+    def test_other_agent_cannot_use_the_request(self):
+        rid, _ = self.request()
+        code = self.code_for(rid)
+        res = self.rpc(self.d, {"name": "other", "profile": "Full"}, "approve", {"request_id": rid, "code": code})
+        self.assertTrue(res["isError"])
+        self.assertTrue(self.victim.exists())
+
+    @unittest.skipUnless(POSIX, "uses /bin/sh")
+    def test_ordinary_command_needs_no_approval(self):
+        res = self.rpc(self.d, FULL, "run_command", {"command": "echo fine"})
+        self.assertNotIn("needs_approval", res["content"][0]["text"])
+
+    def test_destructive_patterns(self):
+        for cmd in ("Remove-Item C:\\x -Recurse -Force", "rm -rf /tmp/a", "reg add HKLM\\Software\\x", "Set-ItemProperty HKCU:\\Software\\x a b",
+                    "sc.exe delete Foo", "Stop-Service Spooler", "net user bob /add", "netsh advfirewall set allprofiles state off",
+                    "New-NetFirewallRule -Name x", "pnputil /delete-driver x", "Remove-LocalUser bob"):
+            self.assertTrue(server.DESTRUCTIVE_COMMAND_RE.search(cmd), cmd)
+        for cmd in ("Get-ChildItem", "echo hello", "git status", "rm file.txt"):
+            self.assertFalse(server.DESTRUCTIVE_COMMAND_RE.search(cmd), cmd)
+
+
+@unittest.skipUnless(POSIX, "uses /bin/sh")
+class ProcessTests(PcLocalBase):
+    def test_process_stop_refuses_non_child(self):
+        d = self.door(owner_run_command=True)
+        for pid in (os.getpid(), os.getppid(), 1):
+            res = self.rpc(d, FULL, "process_stop", {"pid": pid})
+            self.assertTrue(res["isError"], pid)
+            self.assertIn("NOT_DOOR_PROCESS", res["content"][0]["text"])
+        self.assertTrue(self.rpc(d, FULL, "process_stop", {"pid": "1"})["isError"])
+        self.assertTrue(self.rpc(d, FULL, "process_stop", {"pid": -5})["isError"])
+
+    def test_process_stop_stops_door_started_process(self):
+        d = self.door(owner_run_command=True)
+        out = []
+        t = threading.Thread(target=lambda: out.append(self.rpc(d, FULL, "run_command", {"command": "sleep 60", "timeout_seconds": 120})))
+        t.start()
+        for _ in range(100):
+            if d._children:
+                break
+            time.sleep(0.05)
+        pid = next(iter(d._children))
+        listing = self.rpc(d, FULL, "process_list", {})["content"][0]["text"]
+        self.assertIn(str(pid), listing)
+        res = self.rpc(d, FULL, "process_stop", {"pid": pid})
+        self.assertFalse(res["isError"], res)
+        t.join(15)
+        self.assertFalse(t.is_alive())
+        self.assertFalse(d._children)
+        self.assertIn("(this door has no running processes of its own)", self.rpc(d, FULL, "process_list", {})["content"][0]["text"])
+
+    def test_reused_pid_with_wrong_start_time_refused(self):
+        d = self.door(owner_run_command=True)
+        t = threading.Thread(target=lambda: self.rpc(d, FULL, "run_command", {"command": "sleep 5"}))
+        t.start()
+        for _ in range(100):
+            if d._children:
+                break
+            time.sleep(0.05)
+        pid = next(iter(d._children))
+        d._children[pid]["start"] = "0"  # as if the pid now belonged to a different process
+        res = self.rpc(d, FULL, "process_stop", {"pid": pid})
+        self.assertIn("NOT_DOOR_PROCESS", res["content"][0]["text"])
+        d._children[pid]["start"] = server._proc_start_token(pid)
+        self.rpc(d, FULL, "process_stop", {"pid": pid})
+        t.join(15)
+
+
+class OwnerHttpTests(PcLocalBase):
+    def setUp(self):
+        super().setUp()
+        write_tokens(self.state, [entry("codex", "Full", T_FULL, instance="owner")])
+        self.d = self.door()
+        self.srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(self.d))
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        super().tearDown()
+
+    def send(self, host=None, origin=None, token=T_FULL, method="POST", path="/mcp"):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.putrequest(method, path, skip_host=True)
+        conn.putheader("Host", host if host is not None else f"127.0.0.1:{self.port}")
+        if origin is not None:
+            conn.putheader("Origin", origin)
+        if token:
+            conn.putheader("Authorization", "Bearer " + token)
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode()
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", str(len(body)))
+        conn.endheaders(body)
+        r = conn.getresponse()
+        data = r.read()
+        conn.close()
+        return r.status, data
+
+    def test_good_host_ok_and_lists_full_tools(self):
+        for host in (f"127.0.0.1:{self.port}", f"localhost:{self.port}", f"LOCALHOST:{self.port}"):
+            code, data = self.send(host=host)
+            self.assertEqual(code, 200, host)
+        self.assertIn("process_stop", data.decode())
+
+    def test_bad_host_refused_even_with_valid_token(self):
+        for host in ("evil.example", f"evil.example:{self.port}", "127.0.0.1", f"127.0.0.1.evil.example:{self.port}", "", "localhost:1"):
+            self.assertEqual(self.send(host=host)[0], 403, host)
+
+    def test_any_origin_header_refused(self):
+        for origin in ("http://evil.example", "null", f"http://127.0.0.1:{self.port}", ""):
+            self.assertEqual(self.send(origin=origin)[0], 403, origin)
+
+    def test_get_also_checked_and_bad_token_401(self):
+        self.assertEqual(self.send(method="GET", host="evil.example")[0], 403)
+        self.assertEqual(self.send(token="q" * 40)[0], 401)
+        self.assertEqual(self.send(token=None)[0], 401)
+
+    def test_expired_token_401_over_http(self):
+        write_tokens(self.state, [entry("codex", "Full", T_FULL, expires=when(-5), instance="owner")])
+        self.assertEqual(self.send()[0], 401)
+
+    def test_server_name_is_owner(self):
+        res = self.d.handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        self.assertEqual(res["result"]["serverInfo"]["name"], "pc-local-owner")
+
+
+class DotHttpUnchangedTests(PcLocalBase):
+    def test_dot_instance_does_not_apply_host_origin_rules(self):
+        write_tokens(self.state, [entry("dot", "Everyday", T_EVERY), entry("codex", "Full", T_FULL)])
+        d = self.door(mode="dot", token=TOKEN)
+        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(d))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            def post(tok):
+                conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+                conn.request("POST", "/pc-door/mcp", body=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+                             headers={"Authorization": "Bearer " + tok, "Host": "gateway.example", "Origin": "https://gw.example"})
+                r = conn.getresponse()
+                r.read()
+                return r.status
+            self.assertEqual(post(TOKEN), 200)
+            self.assertEqual(post(T_EVERY), 200)
+            self.assertEqual(post(T_FULL), 401)  # Full is refused on the Dot instance
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":
