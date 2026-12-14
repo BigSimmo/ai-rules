@@ -1014,6 +1014,17 @@ def parse_item_id(out: str) -> str:
     return ""
 
 
+def resolve_cf_argv(cf: str) -> list[str]:
+    """Run npm's cf.cmd shim through node directly. A .cmd file goes through cmd.exe, which splits or eats
+    metadata containing & | < > ^ % or quotes (14 Dec: 82 titles failed that way, never reaching Cloudflare)."""
+    if cf.lower().endswith((".cmd", ".bat")):
+        js = Path(cf).parent / "node_modules" / "cf" / "bin" / "cf"
+        node = shutil.which("node")
+        if js.is_file() and node:
+            return [node, str(js)]
+    return [cf]
+
+
 class CfClient:
     def __init__(self, instance: str, cf_bin: str | None = None, namespace: str = "default"):
         self.instance = instance
@@ -1021,12 +1032,13 @@ class CfClient:
         self.cf = cf_bin or shutil.which("cf") or shutil.which("cf.cmd")
         if not self.cf:
             raise FailClosed("Cloudflare CLI `cf` not found on PATH")
+        self.argv0 = resolve_cf_argv(self.cf)
 
     def _run(self, args: list[str], *alternates: list[str]) -> str:
         last = ""
         for cmd_args in [args, *alternates]:
             for retry in range(3):
-                res = subprocess.run([self.cf, *cmd_args], capture_output=True, text=True, check=False)
+                res = subprocess.run([*self.argv0, *cmd_args], capture_output=True, text=True, check=False)
                 if res.returncode == 0:
                     return res.stdout
                 last = (res.stderr or res.stdout or "").strip()[:300]
@@ -1211,7 +1223,14 @@ def save_state(path: Path, state: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, path)
+    for attempt in range(10):  # Windows: a reader or antivirus holding the file makes os.replace fail briefly
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.5 * (attempt + 1))
 
 
 def write_local_report(state_dir: Path, report: Report) -> Path:

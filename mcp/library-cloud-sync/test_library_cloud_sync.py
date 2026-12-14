@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import json
 import sys
+import os
 import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import zipfile
 from pathlib import Path
 
@@ -962,6 +964,29 @@ class ParseItemIdTests(unittest.TestCase):
         self.assertEqual(p("Uploaded ok"), "")
         self.assertEqual(p(""), "")
         self.assertEqual(p('{"result":{"status":"queued"}}'), "")
+
+
+
+class WindowsRobustnessTests(unittest.TestCase):
+    def test_cmd_shim_resolves_to_node(self):
+        with tempfile.TemporaryDirectory() as d:
+            shim = Path(d) / "cf.cmd"; shim.write_text("x")
+            js = Path(d) / "node_modules" / "cf" / "bin" / "cf"; js.parent.mkdir(parents=True); js.write_text("x")
+            with mock.patch.object(lcs.shutil, "which", return_value="node.exe"):
+                self.assertEqual(lcs.resolve_cf_argv(str(shim)), ["node.exe", str(js)])
+            self.assertEqual(lcs.resolve_cf_argv("/usr/bin/cf"), ["/usr/bin/cf"])
+
+    def test_save_state_retries_locked_replace(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "s.json"; real = os.replace; calls = []
+            def flaky(a, b):
+                calls.append(1)
+                if len(calls) < 3:
+                    raise PermissionError("locked")
+                real(a, b)
+            with mock.patch.object(lcs.os, "replace", flaky), mock.patch.object(lcs.time, "sleep"):
+                lcs.save_state(p, {"items": {}})
+            self.assertEqual(len(calls), 3); self.assertTrue(p.exists())
 
 
 if __name__ == "__main__":
