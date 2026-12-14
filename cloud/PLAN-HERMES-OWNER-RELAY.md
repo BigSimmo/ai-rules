@@ -1,3 +1,5 @@
+> **Superseded 14 Dec 2026** by `cloud/PLAN-HERMES-NO-PASTE.md` (Hermes declined this route on 13 Dec; PC-signed proofs replaced it).
+
 # Hermes Cloud: Josh approves in the chat he is using (no Telegram) — 13 Dec 2026
 
 Josh, 13 Dec 2026 10:23 AWST (Claude app, AI System project): "remove for all agents this cloud message

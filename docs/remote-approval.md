@@ -21,9 +21,10 @@ unchanged.
    declined by Hermes and replaced by PC-signed proofs (`hermes-pc-control/approve-cloud.ps1`, Ed25519; live since
    14 Dec 15:07 AWST). Staging on Hermes Cloud is review-only and needs no Josh step: any project agent asks it directly
    (API :8642, Paperclip issue or cloud inbox). Skills and instruction text are approved by a second agent with
-   `approve-cloud.ps1 -Skills <id>`. Hard-line and guard activation takes one card tap or plain yes from Josh in his
-   Claude chat; the thread builds the canonical line (`Apply bundle PLAN-x <sha>`, `Confirm PLAN-x`, `Keep ...`) and runs
-   the signed proof itself, one tap per plan id and sha. No agent impersonates Josh: quote the real tap, time and target.
+   `approve-cloud.ps1 -Skills <id>`. Hermes Cloud's own guard and config bundles take one card tap or plain yes from Josh in
+   his Claude chat naming the plan id and sha; the thread builds the canonical line (`Apply bundle PLAN-x <sha>`,
+   `Confirm PLAN-x`) and runs the signed proof itself (`--canonical-words --approval-ref`, or `--apply-and-confirm`), one
+   tap per plan id and sha. Other hard lines keep their own rules. No agent impersonates Josh: quote the real tap, time and target.
    See `cloud/PLAN-HERMES-NO-PASTE.md`. Retired: the Telegram `/prod` and `/admin` plugins and the bound PC signer (v2).
    **Earlier (Josh, 12 Dec 2026): no Telegram requirement.** Approval comes from whatever agent Josh is talking to at the time; Telegram counts only when he is already talking to Hermes there, and is never a separate required step. Hermes's confirm-code route is
    retired. Hermes's remote ask still works when Josh is chatting with Hermes in Telegram; when he is talking to
