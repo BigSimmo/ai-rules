@@ -258,6 +258,26 @@ test('a wrong code, unclear words, or an answer from before the card are refused
   assert.equal(decisionFromWords('Yes'), 'approve');
   assert.equal(decisionFromWords('no'), 'decline');
   assert.equal(decisionFromWords('not sure'), null);
+  // card-tap quotes (14 Dec 2026)
+  const card = o => `[card card_abc123 2026-12-14 22:30 AWST] Run hash 1a2b3c4d5e6f on the PC? -> ${o}`;
+  assert.equal(decisionFromWords(card('Approve')), 'approve');
+  assert.equal(decisionFromWords(card('Yes, always allow it')), 'approve');
+  assert.equal(decisionFromWords(card('Decline')), 'decline');
+  assert.equal(decisionFromWords(card('Not now')), null);
+  assert.equal(decisionFromWords('[card 2026-12-14 22:30 AWST] Run it? -> Approve'), null, 'missing card id');
+  assert.equal(decisionFromWords('[card card_abc123 2026-12-14 22:30 AWST] Run it?'), null, 'missing option');
+  assert.equal(decisionFromWords('[card card_abc123 2026-12-14 22:30 AWST] Run it? -> '), null, 'empty option');
+  assert.equal(decisionFromWords('[card card_abc123 22:30] Run it? -> Approve'), null, 'bad time');
+  assert.equal(decisionFromWords('[card card_abc123 2026-12-14 22:30 AWST] always? -> No'), 'decline', 'question text does not decide');
+});
+
+test('a card-tap quote is accepted by recordDecision, a malformed one is not', () => {
+  const f = fixture();
+  const req = createRequest({ command: 'Get-Date', cwd: 'C:\\' }, { env: f.env, now: 1000 });
+  const q = o => `[card card_abc123 2026-12-14 22:30 AWST] Run it? -> ${o}`;
+  const base = { id: req.id, code: req.code, by: RELAY, chat: 'test chat', saidAt: 1500 };
+  assert.equal(recordDecision({ ...base, words: '[card 2026-12-14 22:30 AWST] Run it? -> Approve' }, { env: f.env, now: 2000 }).ok, false);
+  assert.equal(recordDecision({ ...base, words: q('Approve') }, { env: f.env, now: 2000 }).ok, true);
 });
 
 test('a reused approval is ignored', async () => {

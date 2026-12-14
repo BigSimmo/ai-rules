@@ -13,7 +13,7 @@
 // `on` needs two environment variables in your terminal: HERMES_APPROVAL_HMAC_KEY (the signing key) and
 // JOSH_TELEGRAM_ID (your id). It refuses, and never prompts, if either is missing. The key is never printed.
 // Chat approval (Josh, 13 Dec 2026): after Josh says yes in the chat he is using, an agent runs
-//   node scripts/prod.mjs approve-in-chat --quote "<Josh's exact words>" --where "<chat, time>" [--for 2h] [--scope ...]
+//   node scripts/prod.mjs approve-in-chat --quote "<Josh's exact words, or [card <id> <time AWST>] <question> -> <option>>" --where "<chat, time>" [--for 2h] [--scope ...]
 // which switches production on for at most 2 hours, signed with the key file the guards use (the agent never sees
 // the key, which is never printed) and logged with his words to %LOCALAPPDATA%\hermes\prod-chat-approvals.jsonl. Josh turns this route off by
 // creating %LOCALAPPDATA%\hermes\prod-chat-approvals.off.

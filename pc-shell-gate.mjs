@@ -301,7 +301,7 @@ export function addStanding({ id, code, by, words, chat, saidAt }, { env = proce
   if (cloudOriginFromEnv(env).cloud) return { ok: false, why: "an agent doing Hermes Cloud's work cannot pass on Josh's answer" };
   const cfg = readConfig(env);
   if (!cfg || !isRelayAgent(cfg, by)) return { ok: false, why: 'only Claude or Codex may pass on Josh’s answer' };
-  if (!/\balways\b/i.test(String(words ?? '')) || decisionFromWords(words) !== 'approve') {
+  if (!/\balways\b/i.test(answerText(words) ?? '') || decisionFromWords(words) !== 'approve') {
     return { ok: false, why: 'Josh’s words must say yes and always (for example "yes, always allow it")' };
   }
   if (!ID_RE.test(String(id))) return { ok: false, why: 'name the card (its id and code) Josh answered' };
@@ -423,8 +423,24 @@ function safeEqualHex(a, b) {
 const APPROVE_WORDS_RE = /^\s*(?:yes|y|approve[ds]?|ok(?:ay)?|go(?: ahead)?|run it|do it|allow(?:ed)?|confirm(?:ed)?)\b/i;
 const DECLINE_WORDS_RE = /^\s*(?:no|n|decline[ds]?|deny|denied|stop|don'?t|cancel|reject(?:ed)?)\b/i;
 
-export function decisionFromWords(words) {
+// A card tap Josh made in his Claude app, relayed by the Claude thread that posted the card (Josh, 14 Dec 2026), is
+// recorded as `[card <card-id> <YYYY-MM-DD HH:MM AWST>] <card question> -> <chosen option label>`. The chosen label is
+// read like typed words. A quote that starts `[card` but lacks the card id, time, question or option is not a decision.
+const CARD_QUOTE_RE = /^\s*\[card ([A-Za-z0-9_.:-]{3,80}) (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) AWST\] (\S.*) -> (\S[^]*?)\s*$/;
+export function parseCardQuote(words) {
+  const m = CARD_QUOTE_RE.exec(String(words ?? ''));
+  return m ? { cardId: m[1], at: m[2], question: m[3], option: m[4] } : null;
+}
+/** The part of Josh's answer that carries the choice: the tapped option label for a card quote, else the typed words. */
+function answerText(words) {
   const w = String(words ?? '');
+  if (/^\s*\[card\b/i.test(w)) return parseCardQuote(w)?.option ?? null;
+  return w;
+}
+
+export function decisionFromWords(words) {
+  const w = answerText(words);
+  if (w === null) return null;
   if (DECLINE_WORDS_RE.test(w)) return 'decline';
   if (APPROVE_WORDS_RE.test(w)) return 'approve';
   return null;
