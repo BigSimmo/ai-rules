@@ -16,6 +16,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 import uuid
 
 SSH_EXE = r"C:\Windows\System32\OpenSSH\ssh.exe"
@@ -25,6 +26,9 @@ PUBLIC_KEY_PATH = pathlib.Path(r"C:\Users\joshs\AppData\Local\hermes\pc-control\
 AUDIT_LOG_PATH = pathlib.Path(r"C:\Users\joshs\AppData\Local\hermes\pc-control\approvals-audit.jsonl")
 PERTH_TZ = dt.timezone(dt.timedelta(hours=8))
 MAX_PROOF_TTL_SEC = 600
+DEFAULT_HEALTH_CMD = "/opt/hermes/.venv/bin/python -B /opt/data/scripts/cloud_health_check.py --json"
+HEALTH_POLL_SEC = 30
+MAX_CONFIRM_WAIT_SEC = 780  # the guard's confirm window is ~15 min (900 s); leave margin
 
 # Josh, 13 Dec 2026 (batch A): the bare "WA Health" and "Medicare" labels are no longer refused (WA Health content may go to cloud agents; only patient identifiers are vital, enforced by the shared patient filter). UMRN, IHI and the health.wa.gov.au domain rule stay.
 SENSITIVE_PATTERNS = [
@@ -581,6 +585,16 @@ def main() -> int:
     ap.add_argument("--from", dest="sender", default="")
     ap.add_argument("--words", default="")
     ap.add_argument("--token-only", action="store_true")
+    # No-paste flow (Josh, 14 Dec 2026). The approval itself happens in the Claude chat (card tap / "yes");
+    # --approval-ref records where and when. NOTE: it is deliberately NOT part of the signed payload. The
+    # Cloud verifier (preflight_rollback.py) is not in this repo and may reject unknown payload keys, and
+    # `source` is regex-limited to [A-Za-z0-9_-]{3,40}. So approval_ref lives only in the local audit log
+    # and the JSON output; it is not cryptographically bound to the proof.
+    ap.add_argument("--approval-ref", default="")
+    ap.add_argument("--canonical-words", action="store_true")
+    ap.add_argument("--apply-and-confirm", action="store_true")
+    ap.add_argument("--health-cmd", default="")
+    ap.add_argument("--confirm-wait", type=int, default=300)
 
     args = ap.parse_args()
     if args.rule and not (args.deploy_task or args.confirm_deploy):
@@ -668,6 +682,17 @@ def main() -> int:
         print(json.dumps(sanitize_value(parsed)))
         return 0 if rc == 0 else 1
 
+    if args.apply_and_confirm:
+        if args.token_only:
+            print(json.dumps({"ok": False, "error": "--apply-and-confirm cannot be combined with --token-only"}))
+            return 2
+        if not args.apply_bundle:
+            print(json.dumps({"ok": False, "error": "--apply-and-confirm requires --apply-bundle"}))
+            return 2
+        if not 0 <= args.confirm_wait <= MAX_CONFIRM_WAIT_SEC:
+            print(json.dumps({"ok": False, "error": f"--confirm-wait must be 0-{MAX_CONFIRM_WAIT_SEC} seconds"}))
+            return 2
+
     # Signed operator proof modes (preflight_rollback.py)
     signed_action = None
     task_id = ""
@@ -754,19 +779,34 @@ def main() -> int:
     if not re.fullmatch(r"[A-Za-z0-9_-]{3,40}", args.sender.strip()):
         print(json.dumps({"ok": False, "error": "--from <agent-or-cli> (3-40 chars of [A-Za-z0-9_-]) is required for signed approvals"}))
         return 2
-    if not args.words.strip():
+    words = args.words
+    if (args.canonical_words or args.apply_and_confirm) and not reviewed_action:
+        words = canonical_operator_words(signed_action, task_id, sha)
+    elif args.canonical_words:
+        verb = "Approve live deploy" if args.deploy_task else "Confirm live deploy"
+        words = f"{verb} {task_id} {args.candidate_sha.strip()} {args.expect_sha.strip()}"
+    approval_ref = args.approval_ref.strip()
+    if args.canonical_words or args.apply_and_confirm or approval_ref:
+        if not 3 <= len(approval_ref) <= 200:
+            print(json.dumps({"ok": False, "error": "--approval-ref (3-200 chars: where and when Josh approved) is required with --canonical-words / --apply-and-confirm"}))
+            return 2
+        ref_hit = check_sensitive(approval_ref)
+        if ref_hit:
+            print(json.dumps({"ok": False, "blocked": True, "error": f"Blocked sensitive marker in --approval-ref: {ref_hit}"}))
+            return 2
+    if not words.strip():
         print(json.dumps({"ok": False, "error": "--words \"<Josh's exact approval wording>\" is required for signed approvals"}))
         return 2
     if not reviewed_action:
         expected_words = canonical_operator_words(signed_action, task_id, sha)
-        if args.words.strip() != expected_words:
+        if words.strip() != expected_words:
             print(json.dumps({
                 "ok": False,
                 "error": f"--words must match exact authorizing phrase: {expected_words!r}",
                 "expected_words": expected_words,
             }))
             return 2
-    hit = check_sensitive(args.words)
+    hit = check_sensitive(words)
     if hit:
         print(json.dumps({"ok": False, "blocked": True, "error": f"Blocked sensitive marker in --words: {hit}"}))
         return 2
@@ -774,19 +814,20 @@ def main() -> int:
         print(json.dumps({"ok": False, "error": f"Approver private key not found at {PRIVATE_KEY_PATH}"}))
         return 1
 
+    ref_extra = {"approval_ref": approval_ref} if approval_ref else {}
     proof = sign_proof(
         action=signed_action,
         task_id=task_id,
         sha=sha,
         source=args.sender.strip(),
-        words=args.words.strip(),
+        words=words.strip(),
         priv_path=PRIVATE_KEY_PATH,
         **({"ttl_sec": 600} if reviewed_action else {}),
     )
 
     if args.token_only or signed_action == "apply-guard":
-        append_audit({"action": signed_action, "task_id": task_id, "sha": sha, "source": args.sender, "words": args.words[:160], "mode": "token_only", "ok": True})
-        print(json.dumps({"ok": True, "action": signed_action, "task_id": task_id, "sha": sha, "operator_proof": proof}))
+        append_audit({"action": signed_action, "task_id": task_id, "sha": sha, "source": args.sender, "words": words[:160], "mode": "token_only", "ok": True, **ref_extra})
+        print(json.dumps({"ok": True, "action": signed_action, "task_id": task_id, "sha": sha, "operator_proof": proof, **ref_extra}))
         return 0
 
     cmd_parts = ["/opt/hermes/.venv/bin/python", "-B", "/opt/data/scripts/preflight_rollback.py", *remote_args]
@@ -796,18 +837,76 @@ def main() -> int:
     try:
         rc, out, err = ssh_run(remote_cmd, stdin_text=json.dumps(proof), timeout=120 if reviewed_action else 30)
     except subprocess.TimeoutExpired:
-        append_audit({"action": signed_action, "task_id": task_id, "status": "unknown"})
+        append_audit({"action": signed_action, "task_id": task_id, "status": "unknown", **ref_extra})
         print(json.dumps({"ok": False, "action": signed_action, "task_id": task_id,
-                          "error": "SSH timed out. Reconcile the task receipt before retrying."}))
+                          "error": "SSH timed out. Reconcile the task receipt before retrying.", **ref_extra}))
         return 1
     parsed = parse_last_json(out) or parse_last_json(err)
     ok = rc == 0
-    append_audit({"action": signed_action, "task_id": task_id, "sha": sha, "source": args.sender, "words": args.words[:160], "ok": ok})
+    append_audit({"action": signed_action, "task_id": task_id, "sha": sha, "source": args.sender, "words": words[:160], "ok": ok, **ref_extra})
+    if args.apply_and_confirm:
+        return _apply_and_confirm_tail(args, task_id, ok, parsed, out, err, ref_extra)
     if parsed is not None:
-        print(json.dumps({"ok": ok, "action": signed_action, "task_id": task_id, "result": sanitize_value(parsed)}))
+        print(json.dumps({"ok": ok, "action": signed_action, "task_id": task_id, "result": sanitize_value(parsed), **ref_extra}))
     else:
-        print(json.dumps({"ok": ok, "action": signed_action, "task_id": task_id, "stdout": sanitize_value(out[:400]), "stderr": sanitize_value(err[:400])}))
+        print(json.dumps({"ok": ok, "action": signed_action, "task_id": task_id, "stdout": sanitize_value(out[:400]), "stderr": sanitize_value(err[:400]), **ref_extra}))
     return 0 if ok else 1
+
+
+def _apply_and_confirm_tail(args, task_id: str, apply_ok: bool, apply_parsed, out: str, err: str, ref_extra: dict) -> int:
+    """After a successful apply-bundle: poll health, then send a freshly signed Confirm."""
+    base = {"action": "apply-and-confirm", "task_id": task_id, **ref_extra}
+    if not apply_ok:
+        print(json.dumps({"ok": False, **base, "stage": "apply", "result": sanitize_value(apply_parsed),
+                          "stderr": sanitize_value((err or out)[:400])}))
+        return 1
+    health_cmd = args.health_cmd.strip() or DEFAULT_HEALTH_CMD
+    wait = args.confirm_wait
+    elapsed = 0
+    attempts = 0
+    healthy = False
+    last = ""
+    while True:
+        attempts += 1
+        try:
+            hrc, hout, herr = ssh_run(health_cmd, timeout=60)
+            last = f"rc={hrc} {(hout or herr).strip()[-200:]}"
+            healthy = hrc == 0
+        except subprocess.TimeoutExpired:
+            last = "health check timed out"
+        if healthy or elapsed + HEALTH_POLL_SEC > wait:
+            break
+        time.sleep(HEALTH_POLL_SEC)
+        elapsed += HEALTH_POLL_SEC
+    if not healthy:
+        append_audit({"action": "apply-and-confirm", "task_id": task_id, "stage": "health", "ok": False, **ref_extra})
+        print(json.dumps({"ok": False, **base, "stage": "health", "applied": True, "confirmed": False,
+                          "error": f"Health check did not pass within {wait}s ({attempts} attempts); NOT confirming. The guard will auto-revert.",
+                          "last_health": sanitize_value(last)}))
+        return 1
+    confirm_proof = sign_proof(
+        action="confirm",
+        task_id=task_id,
+        sha="",
+        source=args.sender.strip(),
+        words=canonical_operator_words("confirm", task_id, ""),
+        priv_path=PRIVATE_KEY_PATH,
+    )
+    cmd = ["/opt/hermes/.venv/bin/python", "-B", "/opt/data/scripts/preflight_rollback.py", "confirm", task_id, "--operator-proof", "-"]
+    try:
+        crc, cout, cerr = ssh_run(" ".join(shlex.quote(p) for p in cmd), stdin_text=json.dumps(confirm_proof), timeout=30)
+    except subprocess.TimeoutExpired:
+        append_audit({"action": "confirm", "task_id": task_id, "status": "unknown", **ref_extra})
+        print(json.dumps({"ok": False, **base, "stage": "confirm", "applied": True,
+                          "error": "SSH timed out on confirm. Reconcile the task receipt before retrying."}))
+        return 1
+    cparsed = parse_last_json(cout) or parse_last_json(cerr)
+    cok = crc == 0
+    append_audit({"action": "confirm", "task_id": task_id, "source": args.sender, "words": canonical_operator_words("confirm", task_id, ""), "ok": cok, **ref_extra})
+    print(json.dumps({"ok": cok, **base, "stage": "confirm", "applied": True, "confirmed": cok,
+                      "health_attempts": attempts, "apply_result": sanitize_value(apply_parsed),
+                      "confirm_result": sanitize_value(cparsed)}))
+    return 0 if cok else 1
 
 
 if __name__ == "__main__":
