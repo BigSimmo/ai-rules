@@ -90,6 +90,10 @@ def rules_sync(runner, fix, now):
             line.startswith('SKILL CONFLICT ') for line in repair_findings
         )
         if (repair_code != 0 or repair_findings) and not repair_skill_only:
+            failure = next((line.removeprefix('UPDATE FAILED').strip() for line in repair_findings
+                            if line.startswith('UPDATE FAILED ')), '')
+            if failure:
+                return area('rules_sync', 'red', f'regeneration failed: {failure}', 'sync.sh', now)
             recheck = 'returned clean' if code2 == 0 else f'returned exit {code2}'
             return area('rules_sync', 'red', f'regeneration result unverified (exit {repair_code}); subsequent check {recheck}', 'sync.sh', now)
         if code2 == 0:

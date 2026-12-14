@@ -6,7 +6,10 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
-BASH = Path('C:/Program Files/Git/bin/bash.exe')
+WINDOWS_BASH = Path('C:/Program Files/Git/bin/bash.exe')
+BASH = str(WINDOWS_BASH) if WINDOWS_BASH.is_file() else shutil.which('bash')
+if BASH is None:
+    raise RuntimeError('bash is required for the sync fixture')
 fixture_base = ROOT / 'implementation/sync-fixtures'
 fixture_base.mkdir(parents=True, exist_ok=True)
 fixture = Path(tempfile.mkdtemp(prefix='codex-subagent-sync-', dir=fixture_base))
@@ -32,10 +35,26 @@ for rel, marker in [('.claude/CLAUDE.md', 'josh-rules-core'),
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f'<!-- BEGIN:{marker} (fixture) -->\nKEEP OTHER TOOL\n<!-- END:{marker} -->\n', encoding='utf-8')
     others.append((path, path.read_bytes()))
-env = dict(os.environ, HOME=home.as_posix())
+env = dict(os.environ, HOME=home.as_posix(), GIT_ALLOW_PROTOCOL='file',
+           RULES_DELIVERED_HASHES=(fixture / 'delivered-hashes.json').as_posix(),
+           GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
+
+def git(*args):
+    return subprocess.run(['git', '-C', str(source), '-c', 'user.name=Fixture',
+                           '-c', 'user.email=fixture@example.invalid', *args],
+                          env=env, check=True, capture_output=True, text=True)
+
+def publish_fixture():
+    git('add', '-A', '--', 'codex-subagent-rule.md')
+    git('commit', '-qm', 'Publish fixture source')
+
+# A local file remote exposes the fixture's published branch without network access.
+git('init', '-q', '-b', 'main')
+git('remote', 'add', 'origin', source.as_posix())
+publish_fixture()
 
 def run(*args):
-    return subprocess.run([str(BASH), (source / 'sync.sh').as_posix(), *args],
+    return subprocess.run([BASH, (source / 'sync.sh').as_posix(), *args],
                           env=env, capture_output=True, text=True, timeout=45)
 
 r = run('--codex-subagents', '--check')
@@ -96,10 +115,12 @@ for bad in ['NO MARKERS\n', begin + begin + end, end + begin]:
 print('PASS: missing, duplicate and reversed markers fail without mutation')
 target.write_text(original, encoding='utf-8')
 (source / 'codex-subagent-rule.md').rename(source / 'saved-rule.md')
+publish_fixture()
 assert run('--codex-subagents').returncode != 0, 'missing source accepted'
 assert target.read_text(encoding='utf-8') == original, 'missing source erased target policy'
 for blank in ['', '\n', ' \t\r\n']:
     (source / 'codex-subagent-rule.md').write_text(blank, encoding='utf-8')
+    publish_fixture()
     assert run('--codex-subagents').returncode != 0, 'empty/whitespace source accepted'
     assert target.read_text(encoding='utf-8') == original, 'blank source erased target policy'
 print('PASS: missing, empty and whitespace-only source fail without mutation')

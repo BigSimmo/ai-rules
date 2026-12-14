@@ -597,10 +597,12 @@ export function extractSharedCoreSha256(text) {
 
 export async function readHostedRulesSha() {
   let client, timer;
+  let failure = 'gateway_setup_failed';
   try {
     const helper = await loadGatewayHelper();
     if (helper) {
       assertPinnedUpstreamHost();
+      failure = 'gateway_connect_failed';
       try {
         client = await helper.connectOpenClawGateway({
           sharedStateMode: 'read-only',
@@ -622,6 +624,7 @@ export async function readHostedRulesSha() {
       } catch {
         return { ok: false, sha256: null, multiple_blocks: false, updated_at_ms: null, error: 'sdk_import_failed' };
       }
+      failure = 'gateway_connect_failed';
       await new Promise((resolve, reject) => {
         client = new GatewayClient({
           ...options,
@@ -633,7 +636,9 @@ export async function readHostedRulesSha() {
       });
       clearTimeout(timer);
     }
-    const res = await client.request('agents.workspace.get', { agentId: 'main', path: 'SOUL.md' });
+    failure = 'rules_read_failed';
+    // Match the read-only RPC used by apply_managed_rules.mjs probe.
+    const res = await client.request('agents.files.get', { agentId: 'main', name: 'SOUL.md' });
     const parsed = extractSharedCoreSha256(res?.file?.content);
     return {
       ok: Boolean(parsed.sha256 && !parsed.multiple_blocks),
@@ -641,13 +646,13 @@ export async function readHostedRulesSha() {
       multiple_blocks: parsed.multiple_blocks,
       updated_at_ms: typeof res?.file?.updatedAtMs === 'number' ? res.file.updatedAtMs : null,
     };
-  } catch (error) {
+  } catch {
     return {
       ok: false,
       sha256: null,
       multiple_blocks: false,
       updated_at_ms: null,
-      error: String(error?.message || 'probe_error').slice(0, 64),
+      error: failure,
     };
   } finally {
     clearTimeout(timer);

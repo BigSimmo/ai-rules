@@ -1,4 +1,4 @@
-"""Use the real delivery CLI with disposable homes: drafts deliver normally, and --sandbox-home is an opt-in test target."""
+"""Use the real delivery CLI with disposable homes: drafts require --sandbox-home."""
 import os
 from pathlib import Path
 import shutil
@@ -40,11 +40,11 @@ class SandboxDelivery(unittest.TestCase):
                                '--scope', 'codex-subagents', *args],
                               env=env, capture_output=True, text=True)
 
-    def test_uncommitted_draft_delivers_without_a_published_checkout(self):
+    def test_uncommitted_draft_cannot_deliver_to_normal_home(self):
         result = self.sync()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(b'Draft rule.', self.target.read_bytes())
-        self.assertIn(b'Existing client note.', self.target.read_bytes())
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('cannot verify current origin/main', result.stdout)
+        self.assertEqual(self.target.read_bytes(), self.original)
 
     def test_marked_sandbox_home_receives_delivery_and_home_is_untouched(self):
         sandbox = self.root.parent / 'sandbox'
