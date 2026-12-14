@@ -21,7 +21,8 @@
 #   patch     PAPERCLIP_DOT_AGENT_REFRESH_PATCH_V1 missing from oauth.js        -> alert (any branch)
 param(
   [switch]$DryRun,          # decide and log, send nothing
-  [string]$StateJson        # test hook: use this JSON instead of asking the VM
+  [string]$StateJson,       # test hook: use this JSON instead of asking the VM
+  [string]$DoorCodes        # test hook: 'local,tunnel' HTTP codes instead of probing the door
 )
 $ErrorActionPreference = 'Stop'
 $Agent    = '9237e699-fa45-4fe1-97db-5ca0d5aec812'
@@ -88,16 +89,39 @@ function Get-Message([string]$branch, $s) {
   }
 }
 
+# ---- PC door probe (Dot's PC tools) ----
+# Without a key the door answers 401 locally and Cloudflare Access answers 401/403 on the tunnel path.
+# Anything else (timeout, 404, 502) means the door or the tunnel route is down.
+function Get-DoorCode([string]$url) {
+  try { $r = Invoke-WebRequest -Uri $url -Method Post -UseBasicParsing -TimeoutSec 15 -MaximumRedirection 0; return [int]$r.StatusCode }
+  catch { if ($_.Exception.Response) { return [int]$_.Exception.Response.StatusCode } else { return 0 } }
+}
+$DoorFails = Join-Path $Root 'alerts\dot-selfheal-door-fails.txt'
+$codes = if ($DoorCodes) { $DoorCodes -split ',' | ForEach-Object { [int]$_ } } else {
+  @((Get-DoorCode 'http://127.0.0.1:8750/pc-door/mcp'), (Get-DoorCode 'https://mail-mcp.joshsimpson.me/pc-door/mcp')) }
+$doorOk = ($codes[0] -eq 401) -and ($codes[1] -in 401, 403)
+$fails = if ($doorOk) { 0 } else { 1 + [int]("0" + ((Get-Content $DoorFails -ErrorAction SilentlyContinue) -join '')) }
+if (-not $DryRun) { Set-Content -LiteralPath $DoorFails -Value $fails -Encoding ASCII }
+Write-Log ("door local={0} tunnel={1} fails={2}" -f $codes[0], $codes[1], $fails)
+$doorDown = $fails -ge 2
+if ($doorDown -and -not $DryRun) {
+  # One restart attempt; the task belongs to dot-agent, so this may be refused without admin.
+  try { Start-ScheduledTask -TaskName 'Dot PC Door' -ErrorAction Stop; Write-Log 'door restart requested' }
+  catch { Write-Log ("door restart not possible: {0}" -f $_.Exception.Message) }
+}
+
 # ---- main ----
 try {
   $s = if ($StateJson) { $StateJson | ConvertFrom-Json } else { Get-DotState }
 } catch {
   Write-Log ("check-failed: {0}" -f $_.Exception.Message)
-  exit 0   # an unreachable VM is Paperclip_Cloud_Watch's job; do not double-alert
+  if (-not $doorDown) { exit 0 }   # an unreachable VM is Paperclip_Cloud_Watch's job; do not double-alert
+  $s = [pscustomobject]@{ agentStatus = 'unknown'; patch = 1; binding = [pscustomobject]@{ status = 'ready'; ready = $true; refresh = $true; subHoursLeft = 24 } }
 }
 $branch = Get-Branch $s
 $problems = @()
 if ($branch -ne 'ok') { $problems += $branch }
+if ($doorDown) { $problems += 'door' }
 if ($s.patch -lt 1) { $problems += 'patch' }
 Write-Log ("branch={0} agent={1} binding={2} ready={3} refresh={4} subHoursLeft={5} patch={6}" -f $branch, $s.agentStatus, $s.binding.status, $s.binding.ready, $s.binding.refresh, $s.binding.subHoursLeft, $s.patch)
 
@@ -108,7 +132,7 @@ $next = @{}
 foreach ($p in $problems) {
   $last = if ($prev[$p]) { [datetime]$prev[$p] } else { $null }
   if ($last -and ($now - $last).TotalHours -lt $RepeatHours) { $next[$p] = $prev[$p]; continue }
-  $msg = if ($p -eq 'patch') { "AMBER Paperclip lost the Dot renewal fix (PAPERCLIP_DOT_AGENT_REFRESH_PATCH_V1 missing from oauth.js), probably after an upgrade. Dot will sign out every 4 hours until it is re-applied: ask Claude to re-run /opt/paperclip/patches/ensure-dot-agent-refresh-patch.mjs --apply." } else { "AMBER " + (Get-Message $p $s) }
+  $msg = if ($p -eq 'door') { "AMBER Dot's PC door is not answering (local code $($codes[0]), tunnel code $($codes[1]), $fails checks in a row), so Dot has no PC tools. Restart the 'Dot PC Door' task or reboot the PC; if it stays down, reply 'dot door' to Claude." } elseif ($p -eq 'patch') { "AMBER Paperclip lost the Dot renewal fix (PAPERCLIP_DOT_AGENT_REFRESH_PATCH_V1 missing from oauth.js), probably after an upgrade. Dot will sign out every 4 hours until it is re-applied: ask Claude to re-run /opt/paperclip/patches/ensure-dot-agent-refresh-patch.mjs --apply." } else { "AMBER " + (Get-Message $p $s) }
   if ($DryRun) { Write-Log ("would-alert {0}: {1}" -f $p, $msg); Write-Output ("[{0}] {1}" -f $p, $msg) }
   else { & $Notify $msg | Out-Null; Write-Log ("alerted {0}" -f $p) }
   $next[$p] = $now.ToString('o')
