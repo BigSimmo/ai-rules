@@ -26,6 +26,7 @@ The instance has **no public endpoint**. Only the gateway reads it, and only for
 - Console output is counts only. File names and paths of skipped documents go to a PC-only report, `%LOCALAPPDATA%\library-cloud-sync\last-run-skipped.tsv`.
 - Cost cap: a run stops before uploading anything if it would send more than `--max-tokens` (default 20 million, about US$11 beyond the free 5 million a month). The estimate is cautious (UTF-8 bytes / 3), so real use is usually lower.
 - A run that would delete more than 20% of a folder's items, or every item of a small folder, stops (an offline Google Drive looks like "everything was deleted"). A missing folder never causes deletes, and a file that exists but can't be read this run keeps its old cloud copy.
+- Uploads run in parallel (`--workers`, default 4, max 8; run-sync.ps1 `-Workers`); state is saved after each upload. The upload id is read from the `cf` output, so the extra lookup is only a fallback.
 - Partial runs (`--limit`, `--source`) never delete. A folder that suddenly yields nothing never causes deletes, and the 20% limit applies to each folder.
 - If the screening rules change (patient filter spec, markers, script version), every reachable document in a full run is read and screened again. Partial runs (`--source`, `--limit`) and folders that are offline leave their unvisited items as they are until the next complete run.
 - Before the first upload of each run it checks the instance's public endpoint is OFF, and sends nothing if it can't confirm that.

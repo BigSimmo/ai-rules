@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -524,6 +526,60 @@ class SyncTests(unittest.TestCase):
         with self.assertRaises(lcs.FailClosed):
             self.run_sync()
 
+    def test_same_prefix_sibling_folder_is_refused(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        drive = self.base / "Drive" / "Clinical-OCR-Library"
+        sibling = self.base / "Drive" / "Clinical-OCR-Library-Master"
+        (drive / "in").mkdir(parents=True)
+        (sibling / "x").mkdir(parents=True)
+        root = self.make_folder_catalogue([(f"d{i}", f"T{i}", B1, None, CLEAN + str(i)) for i in range(1, 4)])
+        records = [{"doc_id": "d1", "rel_path": "in"},                                   # inside: accepted
+                   {"doc_id": "d2", "rel_path": "../Clinical-OCR-Library-Master/x"},     # sibling sharing the name prefix
+                   {"doc_id": "d3", "rel_path": str(sibling / "x")}]                     # same, as an absolute path
+        (root / "drive_catalog_cache.json").write_text(json.dumps({"documents": records}), encoding="utf-8")
+        self.folder_config(root, drive, source_path_map={"file": "drive_catalog_cache.json"})
+        state, r = self.run_sync(apply=True)
+        self.assertEqual(r.included, {"clinical_library": 1})
+        self.assertEqual(sorted(v["origin"] for v in state["items"].values()), ["d1"])
+        self.assertEqual(r.skipped.get("source_outside_allowed_folder"), 2)
+
+    def test_norm_and_inside_windows_and_unc_paths(self):
+        """Windows semantics are forced (ntpath, PureWindowsPath) so this runs the same on Linux CI."""
+        import ntpath
+        from pathlib import PureWindowsPath as W
+        from unittest import mock
+        with mock.patch.object(lcs.os, "path", ntpath):
+            n = lcs._norm
+            # drive-letter case and slash direction collapse; trailing separators go
+            self.assertEqual(n(W("C:\\Drive\\Lib\\")), n(W("c:/drive/LIB")))
+            self.assertEqual(n(W("D:\\Lib")), "d:\\lib")
+            # extended-length prefixes are stripped, for drive and UNC forms
+            self.assertEqual(n(W("\\\\?\\C:\\Drive\\Lib")), n(W("c:\\drive\\lib")))
+            self.assertEqual(n(W("\\\\?\\UNC\\Server\\Share\\Lib")), n(W("\\\\server\\share\\lib")))
+            self.assertTrue(n(W("\\\\Server\\Share\\Lib")).startswith("\\\\server\\share"))
+            # containment on the normalised form
+            self.assertTrue(lcs._inside(W("c:/DRIVE/lib/sub/doc"), W("C:\\Drive\\Lib")))
+            self.assertTrue(lcs._inside(W("\\\\?\\UNC\\Server\\Share\\Lib\\a"), W("\\\\server\\share\\lib")))
+            self.assertFalse(lcs._inside(W("C:\\Drive\\Lib-Master\\x"), W("C:\\Drive\\Lib")))  # same-prefix sibling
+            self.assertFalse(lcs._inside(W("D:\\Drive\\Lib\\x"), W("C:\\Drive\\Lib")))          # other drive
+            self.assertFalse(lcs._inside(W("\\\\server\\other\\lib\\x"), W("\\\\server\\share\\lib")))
+
+    def test_keyed_path_map_with_key_and_doc_id_disagreeing_refuses_both(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        drive = self.base / "Drive" / "Clinical-OCR-Library"
+        (drive / "in" / "a").mkdir(parents=True)
+        (drive / "in" / "b").mkdir(parents=True)
+        root = self.make_folder_catalogue([(i, f"T{i}", B1, None, CLEAN + i) for i in ("d1", "d2", "k2")])
+        # d1 is consistent; the second entry is keyed "k2" but its record says doc_id "d2"
+        data = {"d1": {"doc_id": "d1", "rel_path": "in/a"}, "k2": {"doc_id": "d2", "rel_path": "in/b"}}
+        (root / "drive_catalog_cache.json").write_text(json.dumps({"documents": data}), encoding="utf-8")
+        self.assertEqual(lcs._load_path_map(root, {"file": "drive_catalog_cache.json", "records_key": "documents"})["k2"], "")
+        self.assertEqual(lcs._load_path_map(root, {"file": "drive_catalog_cache.json", "records_key": "documents"})["d2"], "")
+        self.folder_config(root, drive, source_path_map={"file": "drive_catalog_cache.json", "records_key": "documents"})
+        state, r = self.run_sync(apply=True)
+        self.assertEqual(sorted(v["origin"] for v in state["items"].values()), ["d1"])
+        self.assertEqual(r.skipped.get("source_path_missing"), 2)  # d2 and k2 both refused
+
     def test_off_mode_exclusion_list(self):
         B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
         drive = self.base / "Drive"
@@ -789,6 +845,123 @@ class SyncTests(unittest.TestCase):
         self.assertNotIn("Secret Project Plan", out)
         self.assertNotIn("Lithium", out)
         self.assertEqual(json.loads(out)["mode"], "dry-run")
+
+
+class SlowClient(FakeClient):
+    """Thread-safe fake that records peak concurrency and can fail named uploads."""
+
+    def __init__(self, fail_names=(), id_from_output=True, fail_nth=0, **kw):
+        super().__init__(**kw)
+        self.fail_nth = fail_nth
+        self.fail_names = set(fail_names)
+        self.id_from_output = id_from_output
+        self.active = 0
+        self.peak = 0
+        self.find_calls = 0
+        self.mu = threading.Lock()
+
+    def upload(self, path, metadata):
+        with self.mu:
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+        try:
+            time.sleep(0.05)
+            with self.mu:
+                self.calls = getattr(self, "calls", 0) + 1
+                doomed = path.name in self.fail_names or (self.fail_nth and self.calls == self.fail_nth)
+            if doomed:
+                raise RuntimeError("cf upload failed")
+            with self.mu:
+                self.n += 1
+                self.uploads.append((path.name, metadata))
+                return f"id-{path.name}" if self.id_from_output else ""
+        finally:
+            with self.mu:
+                self.active -= 1
+
+    def find_id(self, key):
+        with self.mu:
+            self.find_calls += 1
+        return f"found-{key}"
+
+
+class ConcurrencyTests(unittest.TestCase):
+    setUp = SyncTests.setUp
+    tearDown = SyncTests.tearDown
+    write = SyncTests.write
+
+    def make_docs(self, n):
+        for i in range(n):
+            self.write(f"doc{i}.md", CLEAN + f" unique {i}")
+
+    def sync(self, client, workers, state=None):
+        state = state if state is not None else {"items": {}}
+        state["synced_at"] = "2026-12-13T06:00:00+00:00"
+        report = lcs.Report()
+        keep, readable = lcs.collect(self.config, state, report, state["synced_at"])
+        uploads, deletes = lcs.plan(keep, readable, state, report)
+        lcs.apply(uploads, deletes, state, report, client, 10**9, False, self.state_path, workers)
+        return state, report
+
+    def test_concurrency_limit_respected_and_all_keys_saved(self):
+        self.make_docs(12)
+        client = SlowClient()
+        state, r = self.sync(client, 3)
+        self.assertEqual(r.uploaded, 12)
+        self.assertGreater(client.peak, 1)
+        self.assertLessEqual(client.peak, 3)
+        self.assertEqual(len(state["items"]), 12)
+        self.assertEqual(set(json.loads(self.state_path.read_text(encoding="utf-8"))["items"]), set(state["items"]))
+        for k, v in state["items"].items():
+            self.assertEqual(v["item_id"], f"id-{k}")
+
+    def test_workers_capped_at_max(self):
+        self.make_docs(20)
+        client = SlowClient()
+        self.sync(client, 100)
+        self.assertLessEqual(client.peak, lcs.MAX_WORKERS)
+
+    def test_one_failure_counts_error_without_losing_others(self):
+        self.make_docs(6)
+        client = SlowClient(fail_nth=3)
+        state, r = self.sync(client, 4)
+        self.assertEqual(r.upload_errors, 1)
+        self.assertEqual(r.uploaded, 5)
+        self.assertEqual(len(state["items"]), 5)
+        self.assertEqual(len(json.loads(self.state_path.read_text(encoding="utf-8"))["items"]), 5)
+
+    def test_id_from_output_skips_find_id(self):
+        self.make_docs(5)
+        client = SlowClient(id_from_output=True)
+        self.sync(client, 4)
+        self.assertEqual(client.find_calls, 0)
+
+    def test_missing_id_falls_back_to_find_id(self):
+        self.make_docs(3)
+        client = SlowClient(id_from_output=False)
+        state, _ = self.sync(client, 2)
+        self.assertEqual(client.find_calls, 3)
+        self.assertTrue(all(v["item_id"].startswith("found-") for v in state["items"].values()))
+
+    def test_public_endpoint_check_still_blocks_with_workers(self):
+        self.make_docs(3)
+        client = SlowClient(public_off=False)
+        with self.assertRaises(lcs.FailClosed):
+            self.sync(client, 4)
+        self.assertEqual(client.uploads, [])
+
+
+class ParseItemIdTests(unittest.TestCase):
+    def test_shapes(self):
+        p = lcs.parse_item_id
+        self.assertEqual(p('{"id":"abc"}'), "abc")
+        self.assertEqual(p('{"success":true,"result":{"id":"abc"}}'), "abc")
+        self.assertEqual(p('{"result":{"item":{"item_id":"xyz"}}}'), "xyz")
+        self.assertEqual(p('{"data":[{"id":"q1"}]}'), "q1")
+        self.assertEqual(p('Uploaded.\n{"result": {"id": "abc"}}\n'), "abc")
+        self.assertEqual(p("Uploaded ok"), "")
+        self.assertEqual(p(""), "")
+        self.assertEqual(p('{"result":{"status":"queued"}}'), "")
 
 
 if __name__ == "__main__":
