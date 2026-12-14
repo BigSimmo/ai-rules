@@ -33,6 +33,16 @@ Add a line when Josh settles something that agents would otherwise re-ask. No se
 - 14 Dec 2026 08:27: no PC steps for agents. Needed logins are copied from the Personal vault into agent vaults (Personal stays excluded); each agent has its own SSH and signing keys; agents fill sign-in codes unseen on ordinary sites, never sensitive ones; screen lock stays on.
 - 13 Dec 2026: agents use the 1Password agent vaults only.
 
+## Efficiency, cost and autonomy (14 Dec 2026 10:23 AWST, all agents)
+
+- Be as efficient as you can on every task: the fewest steps, tokens and waits that still reach the required standard.
+- Run independent parts in parallel with subagents or helpers; give routine subtasks the lightest capable model and effort, and keep the strongest model for important decisions.
+- Make routine, low-risk, reversible choices yourself and say what you chose; don't ask josh.
+- Never re-ask a decision recorded here or in an approval that still covers the work; reuse approvals within their scope.
+- When josh must decide, batch the questions into one ask, each with a recommended option.
+- Finish the task fully; when something fails, diagnose and fix it yourself before escalating, and escalate with the evidence and one recommendation.
+- Hard lines are unchanged: clinical sign-off, WA Health sends (draft-only), patient data, secrets outside 1Password, pushing main, deploys, billing and unrecoverable deletes still need josh's exact words or a plan approval that names them.
+
 ## Money and models
 
 - 12 Dec 2026 04:01: Paperclip cloud cost cap AUD 60 a month.
