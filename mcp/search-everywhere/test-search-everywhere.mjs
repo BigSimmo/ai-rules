@@ -323,3 +323,15 @@ test('14 Dec: GitHub searches issues, PRs and code read-only, query after --', a
     assert.ok(a.includes('--owner') && a[a.indexOf('--owner') + 1] === 'BigSimmo');
   }
 });
+
+test('14 Dec: GitHub issue search gets the date range before its limit', async () => {
+  const calls = [];
+  const runFile = async (exe, args) => { calls.push(args); return '[]'; };
+  const { adapters } = makeLocalAdapters({ runFile, paths: { ...DEFAULT_PATHS, gh: process.execPath } });
+  await adapters.github({ query: 'zzq', limit: 1, since: '2026-12-01T00:00:00.000Z', until: '2026-12-10T23:59:59.999Z' });
+  const issues = calls.find(a => a[1] === 'issues');
+  assert.equal(issues[issues.indexOf('--updated') + 1], '2026-12-01..2026-12-10');
+  calls.length = 0;
+  await adapters.github({ query: 'zzq', limit: 1, since: null, until: null });
+  assert.ok(!calls.find(a => a[1] === 'issues').includes('--updated'));
+});

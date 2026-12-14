@@ -250,10 +250,13 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
 
   // GitHub: issues, pull requests and code across every BigSimmo repository (private ones too), through the gh CLI's
   // own sign-in. Search only: gh search never writes. The query follows '--' so it can never be read as a flag.
-  adapters.github = async ({ query, limit }) => {
+  adapters.github = async ({ query, limit, since, until }) => {
     const per = String(Math.min(limit, 20));
+    // Date bounds go to GitHub before its result limit, so in-range issues aren't crowded out (PR 393 review).
+    const from = day(since), to = day(until);
+    const updated = from && to ? `${from}..${to}` : from ? `>=${from}` : to ? `<=${to}` : '';
     const [issues, code] = await Promise.allSettled([
-      runFile(paths.gh, ['search', 'issues', '--owner', GITHUB_OWNER, '--include-prs', '--limit', per, '--json', 'title,url,updatedAt,repository,isPullRequest,body,number', '--', query], { timeoutMs: 11_000 }),
+      runFile(paths.gh, ['search', 'issues', '--owner', GITHUB_OWNER, '--include-prs', ...(updated ? ['--updated', updated] : []), '--limit', per, '--json', 'title,url,updatedAt,repository,isPullRequest,body,number', '--', query], { timeoutMs: 11_000 }),
       runFile(paths.gh, ['search', 'code', '--owner', GITHUB_OWNER, '--limit', per, '--json', 'path,repository,url,textMatches', '--', query], { timeoutMs: 11_000 }),
     ]);
     if (issues.status === 'rejected' && code.status === 'rejected') throw new Error('gh search failed');
