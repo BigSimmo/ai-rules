@@ -329,12 +329,10 @@ function Get-ServerArguments {
     $a = ('-B "{0}" --mode owner --port {1} --state-dir "{2}" --owner-profile "{3}" --estop-path "{4}"' -f
         (Join-Path $App 'server.py'), $Port, $State, $env:USERPROFILE, $JoshEstop)
     # Cloud ESTOP (Edge Hub GET /api/estop). The bearer stays in a user-only file, never on the command line.
-    if ($EdgeHubUrl) {
-        if (-not $EdgeHubTokenFile -or -not (Test-Path -LiteralPath $EdgeHubTokenFile)) { throw 'EdgeHubUrl given without a readable -EdgeHubTokenFile' }
-        $a += (' --edge-hub-url "{0}" --edge-hub-token-file "{1}"' -f $EdgeHubUrl, $EdgeHubTokenFile)
-    } else {
-        Write-Warning 'No -EdgeHubUrl: the owner door will check the local ESTOP only, not the cloud one.'
-    }
+    # The cloud ESTOP is mandatory on the owner instance: server.py refuses to start without --edge-hub-url.
+    if (-not $EdgeHubUrl -or -not $EdgeHubTokenFile) { throw 'The cloud ESTOP is mandatory: give -EdgeHubUrl and -EdgeHubTokenFile.' }
+    if (-not (Test-Path -LiteralPath $EdgeHubTokenFile)) { throw "EdgeHubTokenFile not readable: $EdgeHubTokenFile" }
+    $a += (' --edge-hub-url "{0}" --edge-hub-token-file "{1}"' -f $EdgeHubUrl, $EdgeHubTokenFile)
     return $a
 }
 
@@ -374,6 +372,8 @@ function Stop-OwnerDoor {
 # ---------------------------------------------------------------- Install
 function Install-Owner {
     Assert-NotAdmin
+    if (-not $EdgeHubUrl -or -not $EdgeHubTokenFile) { throw 'The cloud ESTOP is mandatory on the owner instance: give -EdgeHubUrl and -EdgeHubTokenFile (there is no opt-out).' }
+    if (-not (Test-Path -LiteralPath $EdgeHubTokenFile)) { throw "EdgeHubTokenFile not readable: $EdgeHubTokenFile" }
     if ($TokenDays -lt 1 -or $TokenDays -gt 90) { throw '-TokenDays must be 1 to 90.' }
     if ($Port -ne 8751) { Say "Note: -Port $Port is not the designed 8751; agents must be pointed at it." }
     Initialize-Folders
@@ -539,7 +539,13 @@ function Test-SelfCheck {
         Set-Content -LiteralPath $nonfull -Value (@{ version = 1; tokens = @(@{ name = 'D'; profile = 'Everyday'; sha256 = ('a' * 64); expires = '2030-01-01T00:00:00Z' }) } | ConvertTo-Json -Depth 5)
         Check 'a non-Full profile on the owner instance is flagged' (@(Get-TokenFileProblems $nonfull @()).Count -eq 1)
         Check 'log redaction removes token text' ((Remove-TokenText "x $t1 y") -eq 'x pcl_[redacted] y')
-        $args1 = Get-ServerArguments
+        $savedUrl = $script:EdgeHubUrl; $savedFile = $script:EdgeHubTokenFile
+        $script:EdgeHubUrl = 'https://hub.invalid'; $script:EdgeHubTokenFile = $nonfull
+        try { $args1 = Get-ServerArguments } finally { $script:EdgeHubUrl = $savedUrl; $script:EdgeHubTokenFile = $savedFile }
+        $script:EdgeHubUrl = ''; $script:EdgeHubTokenFile = ''
+        $threw = $false; try { $null = Get-ServerArguments } catch { $threw = $true }
+        $script:EdgeHubUrl = $savedUrl; $script:EdgeHubTokenFile = $savedFile
+        Check 'server arguments throw without the cloud ESTOP settings' $threw
         Check 'server arguments bind the owner port and name no 0.0.0.0' (($args1 -match "--port $Port") -and ($args1 -notmatch '0\.0\.0\.0'))
         $errs = $null; $null = [System.Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref]$null, [ref]$errs)
         Check 'this script parses without errors' (-not $errs -or $errs.Count -eq 0)

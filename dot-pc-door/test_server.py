@@ -535,13 +535,27 @@ class EstopTests(PcLocalBase):
             self.assertIn(code, self.refused(d), body)
 
     def test_cloud_clear_is_cached_ten_seconds_and_sends_bearer(self):
-        d, calls = self.cloud(lambda n: (200, b'{"ok": true, "stopped": false, "corrupt": false}'))
+        d, calls = self.cloud(lambda n: (200, b'{"ok": true, "stopped": false, "corrupt": false}'), mode="dot")
         for _ in range(3):
             self.assertFalse(self.rpc(d, FULL, "pc_status", {})["isError"])
         self.assertEqual(calls, [("https://hub.example/api/estop", "hubtoken")])
         self.now[0] += 11
         self.rpc(d, FULL, "pc_status", {})
         self.assertEqual(len(calls), 2)
+
+    def test_cloud_clear_not_cached_on_owner(self):
+        d, calls = self.cloud(lambda n: (200, b'{"ok": true, "stopped": false, "corrupt": false}'))
+        for _ in range(3):
+            self.assertFalse(self.rpc(d, FULL, "pc_status", {})["isError"])
+        self.assertEqual(len(calls), 3)
+
+    def test_cloud_reply_without_ok_true_is_corrupt_and_uncached(self):
+        for body in (b'{"stopped": false, "corrupt": false}', b'{"ok": false, "stopped": false}', b'{"ok": "true", "stopped": false}'):
+            d, calls = self.cloud(lambda n, b=body: (200, b), mode="dot")
+            self.assertIn("CLOUD_ESTOP_CORRUPT", self.refused(d, EVERY), body)
+            n = len(calls)
+            self.refused(d, EVERY)
+            self.assertGreater(len(calls), n)
 
     def test_cloud_estop_set_within_cache_window_is_seen_after_ten_seconds(self):
         d, calls = self.cloud(lambda n: (200, b'{"ok": true, "stopped": false, "corrupt": false}') if n == 1 else (200, b'{"ok": true, "stopped": true, "corrupt": false}'))
@@ -777,6 +791,55 @@ class DotHttpUnchangedTests(PcLocalBase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+
+class HardeningTests(PcLocalBase):
+    def test_owner_main_requires_cloud_estop_and_profile(self):
+        base = ["--mode", "owner", "--state-dir", str(self.state), "--port", "0"]
+        self.assertEqual(server.main(base + ["--owner-profile", str(self.root)]), 2)
+        self.assertEqual(server.main(base + ["--edge-hub-url", "https://hub.example"]), 2)
+
+    def test_door_own_files_are_refused(self):
+        d = self.door()
+        for p in (self.state / "audit.jsonl", self.state / "tokens.json", self.state / "approvals" / "x.json", server.HERE / "server.py"):
+            self.assertTrue(d.secret_path(str(p)), p)
+            self.assertTrue(self.rpc(d, FULL, "read_file", {"path": str(p)})["isError"], p)
+            self.assertTrue(self.rpc(d, FULL, "write_file", {"path": str(p), "content": "x"})["isError"], p)
+        self.assertTrue(self.rpc(d, FULL, "list_dir", {"path": str(self.state)})["isError"])
+        elsewhere = self.root / "tokens-dir"
+        d2 = self.door(tokens_path=elsewhere / "t.json")
+        self.assertTrue(d2.secret_path(str(elsewhere / "t.json")))
+        self.assertFalse(d.secret_path(str(self.root / "plain.txt")))
+
+    @unittest.skipIf(platform.system() == "Windows", "symlinks need privileges on Windows")
+    def test_symlinks_into_protected_or_secret_areas_are_refused(self):
+        d = self.door()
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "audit.jsonl").write_text("secret", encoding="utf-8")
+        work = self.root / "work"
+        work.mkdir()
+        (work / "link.txt").symlink_to(self.state / "audit.jsonl")
+        (work / "dirlink").symlink_to(self.state, target_is_directory=True)
+        (work / "ok.txt").write_text("needle", encoding="utf-8")
+        for name, args in (("read_file", {"path": str(work / "link.txt")}), ("list_dir", {"path": str(work / "dirlink")}),
+                           ("write_file", {"path": str(work / "dirlink" / "new.txt"), "content": "x"})):
+            self.assertTrue(self.rpc(d, FULL, name, args)["isError"], name)
+        self.assertFalse((self.state / "new.txt").exists())
+        res = self.rpc(d, FULL, "search_files", {"path": str(work), "text": "secret"})
+        self.assertNotIn("link.txt", res["content"][0]["text"])
+        res = self.rpc(d, FULL, "search_files", {"path": str(work), "name": "*"})
+        text = res["content"][0]["text"]
+        self.assertIn("ok.txt", text)
+        self.assertNotIn("link.txt", text)
+        self.assertNotIn("audit.jsonl", text)
+
+    def test_destructive_regex_catches_recurse_abbreviations_and_delete(self):
+        rx = server.DESTRUCTIVE_COMMAND_RE
+        for cmd in ("Remove-Item C:\\x -r", "ri C:\\x -Re", "rm C:\\x -REC -Force", "del x -recu", "rd x -Recurse", "rmdir x -recurse:$true",
+                    "[System.IO.Directory]::Delete('x', $true)", "Remove-Item -Path x -recurse"):
+            self.assertTrue(rx.search(cmd), cmd)
+        for cmd in ("Remove-Item x -Force", "Get-ChildItem x -Recurse", "Remove-Item x -Confirm"):
+            self.assertFalse(rx.search(cmd), cmd)
 
 
 if __name__ == "__main__":

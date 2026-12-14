@@ -90,9 +90,12 @@ PROFILE_TOOLS = {
 
 # Commands that wait for Josh's one-time approval code (design section 6, Full profile). Recursive deletes always
 # wait: the "outside work folders" exemption is not built, because a text match cannot prove where a path lands.
+# BEST-EFFORT ONLY: a regex over command text cannot stop obfuscation (variables, encoded commands, aliases, scripts).
+# That is why run_command on the owner instance stays off until a stronger gate exists.
 DESTRUCTIVE_COMMAND_RE = re.compile(
     r"(?i)\brm\s+(?:-[a-z]*r[a-z]*|--recursive)\b"
-    r"|\b(?:remove-item|ri|del|erase|rd|rmdir)\b[^;|&\n]*(?:-recurse\b|\s/s\b)"
+    r"|\b(?:remove-item|ri|rm|del|erase|rd|rmdir)\b[^;|&\n]*(?:\s-r(?:e(?:c(?:u(?:r(?:s(?:e)?)?)?)?)?)?(?=[\s:=;|&)]|$)|\s/s\b)"
+    r"|\]::Delete\("
     r"|\breg(?:\.exe)?\s+(?:add|delete|import|copy|restore|load)\b"
     r"|\b(?:set|new|remove|clear)-itemproperty\b[^;|&\n]*\b(?:hk(?:lm|cu|cr|u|cc)|registry)\b"
     r"|\bhk(?:lm|cu|cr|u|cc):"
@@ -316,6 +319,8 @@ class Door:
         self.tokens_path = pathlib.Path(tokens_path) if tokens_path else state_dir / "tokens.json"
         self.audit_path = state_dir / "audit.jsonl"
         self.approvals_dir = state_dir / "approvals"
+        # The door's own files: state dir, the server's folder and the tokens file's folder are never readable or writable.
+        self._protected_roots = sorted({os.path.normcase(os.path.realpath(str(p))) for p in (state_dir, HERE, self.tokens_path.parent, self.approvals_dir)})
         self.shell = shell or default_shell()
         self.estop_path = estop_path
         self.heartbeat_path = heartbeat_path
@@ -342,8 +347,21 @@ class Door:
         return SERVER_NAME if self.mode == "dot" else OWNER_SERVER_NAME
 
     # ---- secrets fence (second wall; Windows ACLs are the first) ----------
+    def _under_protected(self, norm: str) -> bool:
+        for root in self._protected_roots:
+            if norm == root or norm.startswith(root.rstrip("\\/") + os.sep):
+                return True
+        return False
+
     def secret_path(self, path: str) -> bool:
-        norm = os.path.normcase(os.path.abspath(path))
+        for candidate in (os.path.abspath(path), os.path.realpath(path)):
+            if self._secret_norm(os.path.normcase(candidate)):
+                return True
+        return False
+
+    def _secret_norm(self, norm: str) -> bool:
+        if self._under_protected(norm):
+            return True
         if SECRET_FILE_RE.search(norm) or SECRET_DIR_RE.search(norm) or CLINICAL_PATH_RE.search(norm) or GUARD_PATH_RE.search(norm):
             return True
         if self.owner_profile:
@@ -484,13 +502,15 @@ class Door:
             # Edge Hub GET /api/estop answers {ok, stopped, corrupt, expired, reason, ...}.
             obj = data if isinstance(data, dict) else {}
             active = obj.get("stopped")
-            if obj.get("corrupt") is True or not isinstance(active, bool):
+            if obj.get("ok") is not True or obj.get("corrupt") is True or not isinstance(active, bool):
                 verdict = "The cloud emergency stop record is unreadable, so the door stays shut. (CLOUD_ESTOP_CORRUPT)"
                 cacheable = False
             elif active:
                 verdict = "The cloud emergency stop is set. (CLOUD_ESTOP_ACTIVE)"
             else:
                 verdict = None
+                # A clear verdict is cached for the dot instance only; the owner instance asks every time.
+                cacheable = self.mode == "dot"
         except (OSError, ValueError, urllib.error.URLError, UnicodeDecodeError):
             verdict = "The cloud emergency stop cannot be reached, so the door stays shut. (CLOUD_ESTOP_UNREACHABLE)"
             cacheable = False  # never cache unreachable
@@ -737,14 +757,15 @@ class Door:
         needle = text.lower() if text else None
         hits, visited, cut = [], 0, False
         for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-            dirnames[:] = sorted(d for d in dirnames if not self.secret_path(os.path.join(dirpath, d)))
+            dirnames[:] = sorted(d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))
+                                 and not self.secret_path(os.path.join(dirpath, d)))
             for fn in sorted(filenames):
                 visited += 1
                 full = os.path.join(dirpath, fn)
                 if visited > MAX_SEARCH_VISITS or len(hits) >= MAX_SEARCH_RESULTS:
                     cut = True
                     break
-                if not fnmatch.fnmatch(fn.lower(), pattern.lower()) or self.secret_path(full):
+                if os.path.islink(full) or not fnmatch.fnmatch(fn.lower(), pattern.lower()) or self.secret_path(full):
                     continue
                 if needle is not None:
                     try:
@@ -995,6 +1016,9 @@ def main(argv: list[str] | None = None) -> int:
         token = pathlib.Path(args.token_file).read_text(encoding="utf-8").strip()
     if owner and token is not None:
         print("the owner instance uses state/tokens.json only; drop --token-file", file=sys.stderr)
+        return 2
+    if owner and (not args.edge_hub_url or not args.owner_profile):
+        print("the owner instance needs --edge-hub-url (cloud ESTOP is mandatory) and --owner-profile", file=sys.stderr)
         return 2
     if token is None and not (state / "tokens.json").exists():
         print("no token: set DOT_PC_DOOR_TOKEN_FILE or create tokens.json in the state folder", file=sys.stderr)
