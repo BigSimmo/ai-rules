@@ -52,7 +52,7 @@ Rules that keep one file loadable everywhere:
 | Hermes Local | sync.sh or the Hermes skill tree | `%LOCALAPPDATA%\hermes\skills\` |
 | Hermes Cloud | sync.sh mirror | `hermes-cloud-mirror/skills/` |
 | OpenClaw PC | sync.sh | `~/.openclaw-windows-browser/skills/` |
-| OpenClaw Cloud | not yet connected; planned via its own workspace skills folder (`agents-extra: openclaw-cloud` once installed) | `/data/.openclaw/skills/` on the Hostinger box |
+| OpenClaw Cloud | manual copy, fetched from the PC node and hash-checked (`agents-extra: openclaw-cloud`); first set 14 Dec 2026: remember, google-drive-stoicable, pr | `/data/.openclaw/skills/` (managed) and `/data/.openclaw/workspace/skills/remember` on the Hostinger box |
 | Claude.ai / Desktop | upload a zip (`agents-extra: claude-ai`) | Customize > Skills; Claude Code then syncs it down to `~/.claude/skills/synced/` |
 | Dot (ChatGPT) | upload (`agents-extra: chatgpt-dot`) | ChatGPT Skills |
 
