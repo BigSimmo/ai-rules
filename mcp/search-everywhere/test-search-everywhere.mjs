@@ -651,7 +651,7 @@ test('14 Dec deploy: an unfinished walk is carried on by the next pass until eve
     }
     return { files, complete: !stack.length, capped: false, entries: 0, pending: stack.length ? { [roots[0]]: stack } : null, rootEntries: {} };
   };
-  const idx = makeNameIndex('resume_src', [root], { dir, now: () => t, walk });
+  const idx = makeNameIndex('resume_src', [root], { dir, now: () => t, walk, continueMs: 0 });
   await idx.rebuild();
   let hits = await idx.search({ query: 'report', limit: 10 });
   assert.ok(hits.length > 0 && hits.length < 6, 'first pass: what was read so far answers');
@@ -704,4 +704,27 @@ test('14 Dec review: Paperclip treats an error answer as a failure and remembers
   await adapters.paperclip({ query: 'y', limit: 5 });
   assert.equal(calls.filter(c => c === 'paperclipApiRequest /companies').length, 1, 'failed lookup not repeated');
   assert.equal(calls.filter(c => c === 'paperclipListIssues').length, 2);
+});
+
+test('14 Dec PR 424 review: excluded folders never stay in a saved checkpoint, and passes wait their pause', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'se-ckpt-'));
+  mkdirSync(path.join(root, 'HealthWA-Attachments'));
+  mkdirSync(path.join(root, 'ok'));
+  writeFileSync(path.join(root, 'ok', 'a.txt'), '');
+  // An old checkpoint that still names an excluded folder: it is dropped on resume, never walked.
+  const resumed = await walkNames([root], { resume: { pending: { [root]: [path.join(root, 'HealthWA-Attachments'), path.join(root, 'ok')] }, rootEntries: [0], capped: [false] } });
+  assert.ok(resumed.files.every(([, p]) => !/HealthWA/i.test(p ?? '')));
+  assert.deepEqual(resumed.files.map(f => f[0]), ['a.txt']);
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'se-ckpt-out-'));
+  let walks = 0;
+  const walk = async () => { walks += 1; return { files: [], complete: false, entries: 0, pending: { [root]: [path.join(root, 'ok')] }, rootEntries: [0], capped: [false] }; };
+  const idx = makeNameIndex('ckpt_src', [root], { dir, walk, continueMs: 60_000 });
+  await idx.rebuild();
+  await idx.rebuild();
+  await idx.rebuild();
+  idx.stop();
+  assert.equal(walks, 1, 'an unfinished walk is not continued before its pause, however often it is asked');
+  const saved = readFileSync(path.join(dir, 'name-index-ckpt_src.partial.json'), 'utf8');
+  assert.ok(!/HealthWA/i.test(saved));
 });

@@ -44,7 +44,7 @@ const tick = () => new Promise(r => setImmediate(r));
 export async function walkNames(roots, { maxEntries = EXCLUSIONS.name_index_max_entries || 400_000, maxWalkMs = EXCLUSIONS.name_index_max_walk_ms || 120_000, resume = null } = {}) {
   const files = [];
   const rootCap = Math.floor(maxEntries / Math.max(1, roots.length));
-  const stacks = roots.map(r => (resume && Array.isArray(resume.pending?.[r]) ? [...resume.pending[r]] : [r]));
+  const stacks = roots.map(r => (resume && Array.isArray(resume.pending?.[r]) ? resume.pending[r].filter(d => !isExcludedPath(d)) : [r]));
   const rootEntries = roots.map(r => Number(resume?.rootEntries?.[r]) || 0);
   let capped = Boolean(resume?.capped);
   const share = Math.max(1, stacks.filter(s => s.length).length);
@@ -65,7 +65,8 @@ export async function walkNames(roots, { maxEntries = EXCLUSIONS.name_index_max_
         if (e.name.startsWith('.') || e.name.startsWith('~$')) continue;
         const full = path.join(dir, e.name);
         if (e.isDirectory()) {
-          if (!SKIP_DIRS.has(e.name.toLowerCase())) stack.push(full);
+          // Excluded folders are never queued, so they can't reach a saved checkpoint (Codex review, PR 424).
+          if (!SKIP_DIRS.has(e.name.toLowerCase()) && !isExcludedPath(full)) stack.push(full);
         } else if (e.isFile() && !isExcludedPath(full)) {
           files.push([e.name, full]);
         }
@@ -164,6 +165,8 @@ export function makeNameIndex(source, roots, { dir = defaultIndexDir(), refreshM
         // Another process may have finished a walk while this one waited: check again under the lock.
         const again = await load();
         if (!force && again && now() - again.builtAt < refreshMs && !existsSync(partialFile)) return again;
+        // An unfinished walk waits continueMs between passes, whoever asks (Codex review, PR 424).
+        if (!force && existsSync(partialFile) && !partialDue()) return again;
         const live = roots.filter(r => existsSync(r));
         const resume = force ? null : await readPartial(live);
         const r = await walk(live, resume ? { resume } : undefined);
@@ -193,7 +196,8 @@ export function makeNameIndex(source, roots, { dir = defaultIndexDir(), refreshM
 
   // An unfinished walk is due again only continueMs after its last pass, so searches cannot run passes back to back.
   function partialDue() {
-    try { return now() - statSync(partialFile).mtimeMs >= continueMs; } catch { return false; }
+    // File times are wall-clock times, so this compares with the real clock.
+    try { return Date.now() - statSync(partialFile).mtimeMs >= continueMs; } catch { return false; }
   }
 
   function start() {
