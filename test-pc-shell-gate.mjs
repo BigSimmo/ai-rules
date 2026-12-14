@@ -270,6 +270,8 @@ test('a wrong code, unclear words, or an answer from before the card are refused
   assert.equal(decisionFromWords('[card card_abc123 22:30] Run it? -> Approve'), null, 'bad time');
   assert.equal(decisionFromWords('[card card_abc123 2026-12-14 22:30 AWST] always? -> No'), 'decline', 'question text does not decide');
   assert.equal(decisionFromWords('[card c_1 2026-12-14 22:30 AWST] Run? -> No -> ok later'), null, 'two arrows is not a clean choice');
+  assert.equal(decisionFromWords('[card c_1 2026-12-14 22:30 AWST] Run this?\nCommand: dir\nHash: abc -> Approve'), 'approve', 'multiline card question is accepted');
+  assert.equal(decisionFromWords('[card c_1 2026-12-14 22:30 AWST] Run? -> No\nyes'), null, 'option cannot span lines');
   assert.equal(decisionFromWords('[card c_1 2026-12-14 22:30 AWST] Run? -> No->ok later'), null, 'arrow inside the option');
 });
 

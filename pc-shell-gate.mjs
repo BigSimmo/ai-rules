@@ -426,7 +426,7 @@ const DECLINE_WORDS_RE = /^\s*(?:no|n|decline[ds]?|deny|denied|stop|don'?t|cance
 // A card tap Josh made in his Claude app, relayed by the Claude thread that posted the card (Josh, 14 Dec 2026), is
 // recorded as `[card <card-id> <YYYY-MM-DD HH:MM AWST>] <card question> -> <chosen option label>`. The chosen label is
 // read like typed words. A quote that starts `[card` but lacks the card id, time, question or option is not a decision.
-const CARD_QUOTE_RE = /^\s*\[card ([A-Za-z0-9_.:-]{3,80}) (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) AWST\] (\S.*) -> (\S[^]*?)\s*$/;
+const CARD_QUOTE_RE = /^\s*\[card ([A-Za-z0-9_.:-]{3,80}) (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) AWST\] (\S[^]*?) -> (\S[^\r\n]*?)\s*$/;
 export function parseCardQuote(words) {
   const w = String(words ?? '');
   const m = CARD_QUOTE_RE.exec(w);
