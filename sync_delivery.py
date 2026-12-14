@@ -268,16 +268,18 @@ def apply(sources,items,replace=os.replace):
             tmp.unlink(missing_ok=True)
             if backup is not None and str(backup) not in retained: backup.unlink(missing_ok=True)
 
-def capture_agent_edits(root,home,revision=None):
+def capture_agent_edits(root,home,revision=None,snapshot=None):
     """Save edits to managed blocks as proposals before a full sync.
     Absent watcher (fixtures) = no-op.
     A failing capture stops the sync, so an edit is never overwritten unsaved."""
     w=root/'rules-watch.py'
-    if os.environ.get('RULES_WATCH_INNER') or not w.exists(): return
+    if not w.exists(): return
     import importlib.util, datetime
     spec=importlib.util.spec_from_file_location('rules_watch',w); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     now=datetime.datetime.now()
-    for item in m.edited(root,home,revision=revision):
+    edits=m.edited(root,home,revision=revision,snapshot=snapshot)
+    if m.INVALID: raise ValueError('invalid markers in delivery snapshot')
+    for item in edits:
         print(f'captured         {m.capture(item,now).name} (pending owner review)')
 
 
@@ -307,7 +309,7 @@ def require_current_source(root):
 
 def run(root,home,scope,check=False,sandbox=False,install_missing=False,source_check=None):
     if sandbox: home=check_sandbox_home(home)
-    def execute():
+    def execute(revision=None):
         sources,items,notes=plan(root,home,scope,install_missing=install_missing)
         for p,old,data in items:
             if old is None and check: continue
@@ -319,6 +321,7 @@ def run(root,home,scope,check=False,sandbox=False,install_missing=False,source_c
             elif n[0]=='deliver' and check: print(f'SKILL DIFFERS    {n[1]}: {n[2]}')
         conflicts=any(n[0]=='CONFLICT' for n in notes)
         if check: return int(any(old!=data for _,old,data in items) or conflicts)
+        if scope=='all' and not sandbox: capture_agent_edits(root,home,revision,sources)
         apply(sources,items)
         if not sandbox: record_delivered_hashes(root,scope)
         for p,old,data in items:
@@ -330,8 +333,7 @@ def run(root,home,scope,check=False,sandbox=False,install_missing=False,source_c
         if scope=='local': return execute()
         with lock(home/'.rules-sync-lock'):
             revision=source_check(root) if not sandbox and source_check else None
-            if scope=='all' and not sandbox: capture_agent_edits(root,home,revision)
-            return execute()
+            return execute(revision)
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('--scope',choices=['all','local','codex-subagents','skills'],default='all'); parser.add_argument('mode',choices=['sync','--check'],nargs='?',default='sync'); parser.add_argument('--check',action='store_true')

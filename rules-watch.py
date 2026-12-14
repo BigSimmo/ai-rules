@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from sync_delivery import contract, normal, require_current_source, span  # noqa: E402
+from sync_delivery import contract, normal, span  # noqa: E402
 
 HOME = Path(os.environ.get('HOME', Path.home()))
 STATE = Path(os.environ.get('RULES_WATCH_STATE', 'C:/Users/joshs/Backups/claude-work/agent-estate/alignment/rules-watch-state.json'))
@@ -36,20 +36,24 @@ def slug(text):
     return re.sub(r'[^a-z0-9]+', '-', text.lower()).strip('-')[:60]
 
 
-def blocks(root=ROOT, home=HOME):
+def blocks(root=ROOT, home=HOME, snapshot=None):
     """Yield (row, path, data, lines, a, b, body, wanted) for every present managed block."""
     for row in contract(root)['blocks']:
         path = home / row['target']
-        if not path.exists():
-            continue
-        data = path.read_bytes()
+        if snapshot is None:
+            if not path.exists():
+                continue
+            data = path.read_bytes()
+        else:
+            data = snapshot[path]
         try:
             lines, a, b = span(data, f"<!-- BEGIN:{row['name']} ".encode(), f"<!-- END:{row['name']} -->".encode(), True)
         except ValueError:
             INVALID.add(row['target'])  # missing or doubled markers: never guessed at, reported red
             continue
         body = b''.join(lines[a + 1:b])
-        wanted = (root / row['source']).read_bytes()
+        source = root / row['source']
+        wanted = source.read_bytes() if snapshot is None else snapshot[source]
         yield row, path, data, lines, a, b, body, wanted
 
 
@@ -114,8 +118,8 @@ def published_versions(root, source, revision=None):
     return _PUBLISHED[key]
 
 
-def edited(root=ROOT, home=HOME, revision=None):
-    return [x for x in blocks(root, home)
+def edited(root=ROOT, home=HOME, revision=None, snapshot=None):
+    return [x for x in blocks(root, home, snapshot)
             if _canon(x[6]) != _canon(x[7]) and _sha_norm(x[6]) not in published_versions(root, x[0]['source'], revision)]
 
 
@@ -130,7 +134,7 @@ def capture(item, now):
     PROPOSALS.mkdir(parents=True, exist_ok=True)
     prop = next((q for q in PROPOSALS.rglob('*.md') if f'Edit id: {edit_id}' in q.read_text(encoding='utf-8', errors='replace')), None)
     if prop is None:
-        prop = PROPOSALS / f"{now.strftime('%Y%m%d-%H%M%S')}-{slug(row['target'])}-{slug(row['name'])}.md"
+        prop = PROPOSALS / f"{now.strftime('%Y%m%d-%H%M%S-%f')}-{edit_id}.md"
         prop.write_text(NL.join([
             f"# Rules proposal from {row['target']}", '',
             f"- Detected: {now.strftime('%d %b %Y %H:%M')} (PC clock)",
@@ -146,7 +150,7 @@ def capture(item, now):
 def restore(root=ROOT, home=HOME):
     """Restore shared parts through the normal sync (update-only; blocks are rewritten from their sources)."""
     r = subprocess.run([sys.executable, str(root / 'sync_delivery.py'), '--scope', 'all'], capture_output=True, text=True,
-                       timeout=120, env=dict(os.environ, HOME=str(home), RULES_WATCH_INNER='1'))
+                       timeout=120, env=dict(os.environ, HOME=str(home)))
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
@@ -184,7 +188,6 @@ def main(argv=None):
             if not r['current']:
                 print(f"  behind: {r['target']} ({r['block']} v{r['copy_version']}, source v{r['source_version']})")
         return 0
-    revision = None
     found = edited() if a.check else [x for x in blocks(ROOT, HOME) if normal(x[6]) != normal(x[7])]
     if INVALID:
         line = 'markers missing or doubled (fix by hand, then run the sync): ' + ', '.join(sorted(INVALID))
@@ -195,21 +198,9 @@ def main(argv=None):
         for x in found:
             print(f"EDITED           {x[0]['target']} ({x[0]['name']})")
         return int(bool(found))
-    # Published drift still needs refreshing, even if there is no draft to save.
-    needs_refresh = bool(found)
-    if needs_refresh:
-        # Direct watcher invocations (including alignment --fix) must verify the
-        # source before creating proposals, not just later during restore.
-        try:
-            revision = require_current_source(ROOT)
-            found = edited(revision=revision)
-        except ValueError as error:
-            line = str(error)
-            write_state('red', line, stamps(), now)
-            print('RED   ' + line)
-            return 2
-    props = [capture(x, now) for x in found]
-    code, out = restore() if needs_refresh else (0, '')
+    # Only the locked delivery classifies and captures the exact bytes it will replace.
+    code, out = restore() if found else (0, '')
+    props = [line for line in out.splitlines() if line.startswith('captured         ')]
     rows = stamps()
     left = [row for row in rows if not row['current']]
     if left or code or INVALID:
@@ -217,11 +208,11 @@ def main(argv=None):
         write_state('red', line, rows, now)
         print('RED   ' + line)
         return 2
-    if found:
-        line = f"{len(found)} agent edit(s) to the shared rules saved as proposals and restored: " + ', '.join(x[0]['target'] for x in found)
+    if props:
+        line = f"{len(props)} agent edit(s) to the shared rules saved as proposals and restored"
         write_state('amber', line, rows, now)
         for p in props:
-            print(f"captured         {p.name}")
+            print(p)
         print('AMBER ' + line)
         return 1
     write_state('green', 'every shared rules part equals its source', rows, now)

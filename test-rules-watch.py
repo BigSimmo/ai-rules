@@ -345,6 +345,20 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assert_proposed(interim)
         self.assertIn(final, self.client.read_text(encoding='utf-8'))
 
+    def test_draft_arriving_at_restore_is_saved(self):
+        self.replace_block(CORE, OLDER)
+        draft = 'Draft arriving before locked delivery.'
+        hook = self.tmp / 'sitecustomize.py'
+        hook.write_text('import sys, pathlib\n'
+                        'if sys.argv[0].endswith("sync_delivery.py"):\n'
+                        f'    p = pathlib.Path({str(self.client)!r})\n'
+                        f'    p.write_bytes(p.read_bytes().replace({OLDER.encode()!r}, {draft.encode()!r}))\n')
+        self.env['PYTHONPATH'] = str(self.tmp)
+        result = self.watch()
+        self.assert_proposed(draft)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(json.loads(self.state.read_text())['result'], 'amber')
+
     def test_published_only_drift_refreshes_without_proposals(self):
         self.git('update-ref', 'refs/remotes/origin/main', 'HEAD~2')
         self.replace_block(CORE, OLDER)
