@@ -1,6 +1,6 @@
 # agentvault: fill-only use of 1Password vaults (all PC agents)
 
-`agentvault-mcp.mjs` is a small stdio MCP server (Node, no dependencies, server version `1.2.0`) that lets an
+`agentvault-mcp.mjs` is a small stdio MCP server (Node, no dependencies, server version `1.3.0`) that lets an
 agent use 1Password items without ever seeing a secret. Josh decided on 3 Dec 2026 to build it instead of opening
 the desktop-app 1Password MCP to Codex, and on 7 Dec 2026 widened it: agents may **fill** (never read out) items
 from every vault, Personal included on the PC, and cloud agents get the shared vaults their service account can see.
