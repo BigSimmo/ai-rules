@@ -425,6 +425,18 @@
       "patient_data_boundary": "read-only; snippets <=300 chars; cloud door drops patient-flagged results and skips onedrive_doh, supermemory, Health WA Patient documents and Clinical-OCR-* (exclusions.json); local door masks patient data",
       "credential_ref": "none new: reuses hub route credentials; Crosswalk uses the Codex Crosswalk key; Supermemory uses Credential Manager HermesSecrets/SEARCH_SUPERMEMORY_KEY entered by Josh via set-supermemory-key.ps1",
       "notes": "One search across Notion, Drive, OneDrive, Zotero, Crosswalk, Paperclip, Clinical RAG, mail and Supermemory (mcp/SEARCH-EVERYWHERE.md). ESTOP returns nothing; content-free audit at ~/.codex/log/search-everywhere-audit.jsonl."
+    },
+    "pc-monitor": {
+      "t_ref": "PCMON-20261212",
+      "category": "pc-control",
+      "default_tier": "on-demand",
+      "keep_list_q258": false,
+      "host_binding": "pc-local",
+      "local_endpoint": "http://127.0.0.1:8752/mcp (PC_Monitor logon task); agents use the Codex hub route http://127.0.0.1:8746/pc-monitor",
+      "cloud_endpoint": "via existing Cloudflare MCP gateway allow-list, per-agent expiring service token (planned)",
+      "patient_data_boundary": "program names only; no window titles, command lines, paths, event log text, screenshots or clipboard; store/send-tier patient filter on every reply",
+      "credential_ref": "DPAPI token file in %USERPROFILE%\\.pc-monitor (made by the server, read only by the server and the Codex hub); no bot",
+      "notes": "Built in pc-monitor/ (docs/pc-monitor-connector-spec.md). Readings and allow-listed open need no approval; close and connector restart wait for Josh's answer on a card passed on by Claude or Codex (pc-monitor/approve.mjs). Add to client tiers only after the live check passes in that client."
     }
   },
   "clients": {

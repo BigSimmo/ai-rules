@@ -32,15 +32,20 @@ unchanged.
 4. **Admin (elevated) PowerShell from any agent.** UAC cannot be safely switched off for agents, so a one-time
    elevated helper does it instead (`scripts/admin-broker/`). The agent files the exact command (at most 1,500
    characters): `node scripts/admin-broker/admin.mjs request "<PowerShell command>" --reason "why" --by "<agent>"`,
-   shows Josh the exact command in the chat he is using and asks for his yes. On his yes it records his words:
-   `node scripts/admin-broker/admin.mjs approve-in-chat <id> --quote "<his words>" --where "<chat, time>"` (Josh,
-   12 Dec 2026: no Telegram confirmations for any agent). The broker accepts chat approvals while the admin-only
+   which prints the id and `request_sha256` (the sha256 of the request file's exact bytes; `admin.mjs show <id>`
+   prints the command and the same hash from one read). It shows Josh the exact command in the chat he is using
+   (with the first 12 characters of the hash) and asks for his yes. On his yes it records his words and that hash:
+   `node scripts/admin-broker/admin.mjs approve-in-chat <id> --sha256 <request_sha256> --quote "<his words>" --where "<chat, time>"`
+   (Josh, 12 Dec 2026: no Telegram confirmations for any agent). Josh does nothing extra; if the request changed after
+   it was shown, approve-in-chat refuses and the agent shows it to him again. The broker accepts chat approvals while the admin-only
    marker `C:\ProgramData\AgentAdminBroker\chat-approvals.on` exists (the installer writes it; `-NoChatApprovals`
    removes it). A chat approval rests on the agent relaying Josh's yes honestly, like every other chat approval.
    The Telegram `/admin yes` plugin was retired on 13 Dec 2026 (Josh: one approval route, his Claude chat). The
    broker still checks any signed approval against its own copy of `admin-approval.key` (Administrators and SYSTEM
-   only; the hardstops refuse the key to agents in any folder, by split name or wildcard), but nothing ships that
-   makes one. The elevated task `AgentAdminBroker` starts
+   only, and the only copy: since 14 Dec 2026 the installer deletes the user-readable one the plugin used, because an
+   agent runs as Josh's account and a `node -e` or `python -c` can build the file name in ways no pattern catches; the
+   hardstops still refuse the key to agents in any folder, by split name, wildcard, reversed text or path-join
+   pieces), but nothing ships that makes one. The elevated task `AgentAdminBroker` starts
    through `cmd.exe /d` and `run-broker.cmd`, which clears `NODE_OPTIONS` and the other loader variables an agent could
    set in Josh's user environment, and finds its folders from where it is installed, never from environment
    variables. It runs the command once, one command per minute, **only while Josh is logged on**
@@ -51,7 +56,13 @@ unchanged.
    (those are Lane 2 and need Josh's exact words through the normal route). The real safeguard is that Josh reads
    the exact command before saying yes. Approvals expire after 15 minutes. Code and state live in admin-owned
    `C:\ProgramData\AgentAdminBroker`; agents may add requests, approvals and refusals there, never delete a refusal
-   or a single-use marker. Install once, elevated: `scripts/admin-broker/install-admin-broker.ps1` (writes a fresh
+   or a single-use marker. **What makes the command Josh was shown the one that runs is the hash binding** (#381
+   review, 14 Dec 2026): every approval (chat, signed or auto) records `request_sha256`, and the elevated task re-reads
+   the request, re-hashes its bytes and refuses, logged, if the hash differs or the approval has none; it then runs the
+   command from those same bytes. `requests\` is also create-only for Josh's account (a request filed in place cannot
+   be rewritten, renamed or deleted), but that only raises the bar: a file made elsewhere as Josh and moved, renamed or
+   hard-linked into `requests\` keeps his full control, and a creator can keep writing through an open handle, so the
+   folder rights alone cannot stop a swap. Install once, elevated: `scripts/admin-broker/install-admin-broker.ps1` (writes a fresh
    key each run, and writes the chat-approvals marker).
 
    **Auto mode (Josh, 13 Dec 2026: "give yourself and all agents access to have maximal and full control").** Installed
@@ -61,7 +72,8 @@ unchanged.
    (PSRemoting, WinRM, RDP, sshd), creating or changing Windows accounts or groups, disks and partitions, boot and
    recovery settings, BitLocker, restore points or shadow copies, and restarting, shutting down or logging off. Every auto approval is logged (`approve_auto`). Off switches: an
    ESTOP refuses every request; re-running the installer without `-AutoApprove` removes the admin-only marker
-   `auto-approve.on`. Guard, hook, tripwire, ACL and scheduled-task commands stay refused here as before.
+   `auto-approve.on`. Guard, hook, tripwire, ACL and scheduled-task commands stay refused here as before. An auto
+   approval records the request's hash too, and a request changed after it is refused like any other.
    Limitation (accepted by Josh for maximal autonomy): for every command outside the hold list, auto mode removes
    Josh's review of the exact command, which was the main safeguard above. The filter and the hold list are
    cooperative pattern matches, not a full parser, so a command written to dodge them (variables, aliases, a script

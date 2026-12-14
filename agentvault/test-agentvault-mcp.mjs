@@ -34,7 +34,7 @@ function baseScenario() {
         { id: id('b'), title: 'Dup', category: 'API_CREDENTIAL', vault: { id: API.id } },
         { id: id('c'), title: 'Dup', category: 'API_CREDENTIAL', vault: { id: API.id } },
         { id: id('d'), title: 'Short', category: 'API_CREDENTIAL', vault: { id: API.id } },
-        { id: id('o'), title: 'Login with OTP', category: 'LOGIN', vault: { id: API.id } },
+        { id: id('o'), title: 'Login with OTP', category: 'LOGIN', vault: { id: API.id }, urls: [{ href: 'https://otp.example.net/login' }] },
         { id: id('n'), title: 'Hidden OTP', category: 'LOGIN', vault: { id: API.id } },
         { id: id('k'), title: 'Test card item', category: 'CREDIT_CARD', vault: { id: API.id } },
         // op must never return this, but if it does it is dropped.
@@ -47,7 +47,7 @@ function baseScenario() {
     details: {
       [id('a')]: { id: id('a'), vault: { id: API.id }, fields: [{ id: 'credential', label: 'credential', type: 'CONCEALED', value: SECRET }] },
       [id('d')]: { id: id('d'), vault: { id: API.id }, fields: [{ id: 'credential', label: 'credential', value: 'abc' }] },
-      [id('o')]: { id: id('o'), title: 'Login with OTP', category: 'LOGIN', vault: { id: API.id }, fields: [
+      [id('o')]: { id: id('o'), title: 'Login with OTP', category: 'LOGIN', vault: { id: API.id }, urls: [{ href: 'https://otp.example.net/login' }], fields: [
         { id: 'credential', label: 'credential', type: 'CONCEALED', value: SECRET },
         { id: 'totp', label: 'one-time password', type: 'OTP', value: 'AB2DEFGH23JKLMN2' },
       ] },
@@ -585,6 +585,43 @@ test('service mode: an ordinary vault named "Shared" is usable; Personal/Private
   for (const name of ['Personal', 'Private', 'Employee', 'Primary']) {
     const bad = baseScenario(); bad.vaults.push({ id: id('z'), name });
     await refuses(vaultWith(bad).v.check(), /Personal\/Private vault/);
+  }
+});
+
+test('run (service mode): a login or Agent Browser Logins item with no parseable website is refused; API keys still inject', { skip: !posix }, async () => {
+  const sc = baseScenario();
+  const pw = { id: 'password', label: 'password', purpose: 'PASSWORD', type: 'CONCEALED', value: SECRET };
+  const add = (vault, key, title, category, extra = {}, listExtra = extra) => {
+    sc.items[vault].push({ id: id(key), title, category, vault: { id: vault }, ...listExtra });
+    sc.details[id(key)] = { id: id(key), title, category, vault: { id: vault }, fields: [pw], ...extra };
+  };
+  add(WEB.id, 'e', 'No-url login', 'LOGIN');
+  add(WEB.id, 'f', 'Empty-urls login', 'LOGIN', { urls: [] });
+  add(WEB.id, 'g', 'Unparseable-url login', 'LOGIN', { urls: [{ href: 'http://' }] });
+  add(WEB.id, 'i', 'Sensitive login', 'LOGIN', { urls: [{ href: 'https://www.commbank.com.au/' }] });
+  add(WEB.id, 'j', 'Browser password, no url', 'PASSWORD');
+  add(API.id, 'l', 'Login in API vault, no url', 'LOGIN', { urls: [] });
+  add(API.id, 'm', 'Plain password item', 'PASSWORD');
+  add(WEB.id, 't', 'Url-field login', 'LOGIN', { url: 'https://url-field.example.org/' });
+  // category only on the list entry (the full item omits it): still treated as a login
+  add(API.id, 'v', 'List-only login', 'LOGIN', {}, {});
+  delete sc.details[id('v')].category;
+  sc.details[id('w')] = { id: id('w'), category: 'LOGIN', vault: { id: WEB.id }, urls: [{ href: 'https://example.com/login' }], fields: [pw] };
+  const { v } = vaultWith(sc);
+  const inject = item => v.run({ shell: 'bash', command: 'test -n "$K" && echo filled-ok; echo "$K"', env: { K: item } });
+  for (const item of [{ item: 'No-url login', vault: 'browser-logins' }, { item: 'Empty-urls login', vault: 'browser-logins' },
+    { item: 'Browser password, no url', vault: 'browser-logins' }, { item: 'Login in API vault, no url', vault: 'api-keys' },
+    { item: 'List-only login', vault: 'api-keys' }]) {
+    await refuses(inject(item), /no website saved.*Add the site's address/);
+  }
+  await refuses(inject({ item: 'Unparseable-url login', vault: 'browser-logins' }), /cannot be parsed/);
+  await refuses(inject({ item: 'Sensitive login', vault: 'browser-logins' }), /sensitive site/);
+  for (const item of [{ item: 'Example login', vault: 'browser-logins' }, { item: 'Url-field login', vault: 'browser-logins' },
+    'OpenAI key', { item: 'OpenAI key', vault: 'api-keys' }, { item: 'Plain password item', vault: 'api-keys' }]) {
+    const r = await inject(item);
+    assert.equal(r.exit_code, 0, `${JSON.stringify(item)}: ${r.stderr}`);
+    assert.match(r.stdout, /filled-ok/);
+    assert.ok(!r.stdout.includes(SECRET), 'value redacted');
   }
 });
 

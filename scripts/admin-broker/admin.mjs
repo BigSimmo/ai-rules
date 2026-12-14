@@ -1,17 +1,21 @@
 #!/usr/bin/env node
 // Admin helper CLI (see admin-core.mjs for the design).
 //   request "<cmd>" [--reason "why"] [--by "agent name"]   agents: file a request, prints its id
+//   show <id>                                              anyone: the request as Josh should see it, with its request_sha256
 //   status <id>                                            anyone: pending / approved / result
 //   list                                                   anyone: pending requests
-//   approve-in-chat <id> --quote "<Josh's words>" --where "<chat, time>" [--by agent]
+//   approve-in-chat <id> --sha256 <request_sha256> --quote "<Josh's words>" --where "<chat, time>" [--by agent]
 //                                                          the agent Josh is talking to, after his yes in that chat
-//   approve <id>                                           optional Hermes /admin plugin (key in ADMIN_APPROVAL_KEY, no agent markers)
-//   deny <id>                                              Hermes /admin plugin only
+//   approve <id> --sha256 <request_sha256>                 signed approval (key in ADMIN_APPROVAL_KEY, no agent markers)
+//   deny <id>                                              not from an agent shell
+// request_sha256 is the sha256 of the request file's exact bytes, printed by request and show. Every approval records
+// it and the broker refuses to run if the file no longer hashes to it (#381 review: a request moved or hard-linked into
+// requests\ keeps its creator's rights, so the folder's ACL alone cannot stop a swap).
 //   run-approved                                           the elevated scheduled task only
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { INSTALL_ROOT, approve, approveInChat, autoApproveEnabled, autoHoldReason, cleanChildEnv, createRequest, deny, elevatedStartupProblem, isAgentEnv, listPending, readAdminKey,
-  readRequest, requestState, runApproved } from './admin-core.mjs';
+  readRequestFile, requestState, runApproved } from './admin-core.mjs';
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = name => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined; };
@@ -31,28 +35,30 @@ switch (cmd) {
     const r = createRequest(rest[0], { reason: flag('--reason') ?? '', by: flag('--by') ?? '' });
     if (!r.ok) { print(`REFUSED: ${r.reason}`); process.exit(2); }
     const hold = autoHoldReason(rest[0]);
-    if (autoApproveEnabled() && !hold) { print(`Admin request ${r.id} filed. Auto mode is on: it runs within a minute while Josh is logged on. Check: node scripts/admin-broker/admin.mjs status ${r.id}`); break; }
+    if (autoApproveEnabled() && !hold) { print(`Admin request ${r.id} filed (request_sha256 ${r.requestSha256}). Auto mode is on: it runs within a minute while Josh is logged on. Check: node scripts/admin-broker/admin.mjs status ${r.id}`); break; }
     if (autoApproveEnabled()) print(`Auto mode holds this one: it ${hold}.`);
-    print(`Admin request ${r.id} filed. Ask Josh in this chat, showing the exact command. On his yes run:\n  node scripts/admin-broker/admin.mjs approve-in-chat ${r.id} --quote "<his exact words>" --where "<this chat, time>"\nIt runs within a minute; check: node scripts/admin-broker/admin.mjs status ${r.id}`);
+    print(`Admin request ${r.id} filed, request_sha256 ${r.requestSha256}. Ask Josh in this chat, showing the exact command (and the first 12 characters of that hash). On his yes run:\n  node scripts/admin-broker/admin.mjs approve-in-chat ${r.id} --sha256 ${r.requestSha256} --quote "<his exact words>" --where "<this chat, time>"\nIf the request changed after it was filed, that is refused. It runs within a minute; check: node scripts/admin-broker/admin.mjs status ${r.id}`);
     break;
   }
   case 'status': {
-    const req = readRequest(rest[0]);
-    if (!req) { print(`no request ${rest[0]}`); process.exit(1); }
-    print({ request: req, ...requestState(rest[0]) });
+    const f = readRequestFile(rest[0]);
+    if (!f) { print(`no request ${rest[0]}`); process.exit(1); }
+    print({ request: f.req, request_sha256: f.requestSha256, ...requestState(rest[0]) });
     break;
   }
   case 'list':
-    print(listPending().map(r => ({ id: r.id, by: r.by, reason: r.reason, command: r.command })));
+    print(listPending().map(r => ({ id: r.id, by: r.by, reason: r.reason, command: r.command, request_sha256: r.request_sha256 })));
     break;
   case 'show': {
-    const req = readRequest(rest[0]);
-    print(req ? { id: req.id, by: req.by, reason: req.reason, command: req.command, ...requestState(req.id) } : `no request ${rest[0]}`);
+    // The command and request_sha256 come from one read of the file, so the hash names exactly what is shown.
+    const f = readRequestFile(rest[0]);
+    const req = f?.req;
+    print(req ? { id: req.id, by: req.by, reason: req.reason, command: req.command, request_sha256: f.requestSha256, ...requestState(req.id) } : `no request ${rest[0]}`);
     process.exit(req ? 0 : 1);
     break;
   }
   case 'approve-in-chat': {
-    const r = approveInChat(rest[0], { quote: flag('--quote') ?? '', where: flag('--where') ?? '', by: flag('--by') ?? '' });
+    const r = approveInChat(rest[0], { requestSha256: flag('--sha256') ?? '', quote: flag('--quote') ?? '', where: flag('--where') ?? '', by: flag('--by') ?? '' });
     print(r.ok ? `Approved ${rest[0]} on Josh's words; runs within a minute while he is logged on.` : `Not done: ${r.reason}`);
     process.exit(r.ok ? 0 : 1);
     break;
@@ -60,7 +66,7 @@ switch (cmd) {
   case 'approve':
   case 'deny': {
     if (isAgentEnv()) { print('REFUSED: only the Hermes /admin command can approve or deny.'); process.exit(2); }
-    const r = cmd === 'approve' ? approve(rest[0], process.env.ADMIN_APPROVAL_KEY) : deny(rest[0]);
+    const r = cmd === 'approve' ? approve(rest[0], process.env.ADMIN_APPROVAL_KEY, { requestSha256: flag('--sha256') ?? '' }) : deny(rest[0]);
     print(r.ok ? `${cmd === 'approve' ? 'Approved' : 'Denied'} ${rest[0]}${cmd === 'approve' ? ' (runs within a minute)' : ''}.` : `Not done: ${r.reason}`);
     process.exit(r.ok ? 0 : 1);
     break;
@@ -74,6 +80,6 @@ switch (cmd) {
     break;
   }
   default:
-    print('Usage: admin.mjs request "<PowerShell command>" [--reason why] | status <id> | list');
+    print('Usage: admin.mjs request "<PowerShell command>" [--reason why] | show <id> | status <id> | list | approve-in-chat <id> --sha256 <request_sha256> --quote "<words>" --where "<chat, time>"');
     process.exit(1);
 }

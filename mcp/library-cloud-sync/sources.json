@@ -1,0 +1,40 @@
+{
+  "_about": "Sources for the cloud library copy (library_cloud_sync.py). Patient folders are hard-excluded in code; the patient filter runs on every document. Edit roots on the PC if a folder moves. 13-14 Dec 2026.",
+  "sources": [
+    {
+      "source": "library",
+      "kind": "folder",
+      "root": "G:\\My Drive\\Health WA\\Library",
+      "_note": "Non-patient WA Health documents filed from mail by mail_drive_docs.py. ON: Josh chose option 1 (14 Dec 2026 02:01 AWST, full clinical library + Health WA Library). The patient filter still screens every document.",
+      "enabled": true
+    },
+    {
+      "source": "library",
+      "kind": "folder",
+      "root": "G:\\My Drive\\Clinical Reference & Study",
+      "exclude": [
+        "duplicates",
+        "duplicates/*"
+      ]
+    },
+    {
+      "source": "attachments",
+      "kind": "folder",
+      "root": "G:\\My Drive\\Emails\\Attachments",
+      "_note": "OFF until a sender/provenance check exists (review 13 Dec): the text-marker check alone can miss a WA Health attachment. Organised non-WA-Health mail attachments; WA Health markers are skipped in code.",
+      "enabled": false
+    },
+    {
+      "source": "clinical_library",
+      "kind": "rag_store",
+      "root": "%USERPROFILE%\\.gemini\\antigravity\\scratch\\clinical-ocr-pipeline\\output_clinical_library_unified",
+      "store": "guidelines_catalog.sqlite",
+      "allowed_buckets": [
+        "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+      ],
+      "require_phi_flags_zero": true,
+      "patient_match": "redact",
+      "_note": "patient_match redact: Josh 14 Dec 2026 asked to loosen the restrictions so the ~976 flagged non-patient documents go too; flagged spans are masked, then the document must pass both filter tiers. The clinical RAG's own catalogue (what 127.0.0.1:8748 searches): whole documents rebuilt from parent sections. ON: Josh chose option 1 (14 Dec 2026). Only BUCKET_1 with phi_flags 0 (working-rules.md); BUCKET_3 refused in code; every document also passes the patient filter."
+    }
+  ]
+}
