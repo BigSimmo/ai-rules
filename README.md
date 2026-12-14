@@ -65,6 +65,16 @@ Rule text in `ai-rules` no longer needs Josh's recorded approval (Amendment 12, 
 1. Work on a branch or worktree of this repository; the commit is the backup. Run
    `sync.sh --check` first: installed copies that say `same` are recoverable from Git; back up any
    that differ, or that you will edit outside their managed blocks, before changing them.
+   Installed delivery through `sync_delivery.py` (including `sync.sh`) requires a tracked-clean
+   checkout at the current `origin/main` tip. Apply checks the remote without updating local refs;
+   if it cannot verify the tip, it stops before delivery. `--check`, `--local` and marked sandboxes
+   still work offline. Use the checked release for a clean detached checkout if your main is dirty.
+   `alignment-check.py --fix` uses the same delivery path; its watcher also verifies the source
+   before saving any proposals. Write paths classify drafts against that verified commit's
+   history, not the potentially stale local tracking ref used for offline inspection.
+   A new worktree does not inherit the ignored `skills-delivery-state.json`. Run `--check`
+   first. If a skill conflicts, preserve it and compare it with the previous verified
+   delivery before proceeding. Do not assume a clean checkout alone resolves skill conflicts.
 2. Edit the right section of `global-rules.md`. If the change affects how Josh wants to be spoken
    to, update `chat-preferences.md` too and ask him to paste it again.
    In an isolated worktree, use `sync.sh --local` to regenerate only that checkout's private

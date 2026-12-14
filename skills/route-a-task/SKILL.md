@@ -1,6 +1,10 @@
 ---
 name: route-a-task
-description: Route a task to the right agent, repo, worktree, and Paperclip issue with one owner (Crosswalk carries messages only).
+description: Route a task to the right agent, repo, worktree, and Paperclip issue with one owner (Crosswalk carries mail and agent messages only).
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
+  last-verified: "2026-12-14 claude-code: static walk-through and reference check (not run end-to-end)"
 ---
 
 # Route a Task
@@ -8,7 +12,7 @@ description: Route a task to the right agent, repo, worktree, and Paperclip issu
 Assign each task to a single owner and the right surface without duplicating work.
 
 ## Routing rules
-1. **Task board:** Paperclip holds every task, every request to an agent and its discussion (one canonical issue per task, one exclusive owner; Paperclip wakes the owner). Crosswalk holds Josh's inbox, shared notes (`lessons`, `deferred`, map), keys and alerts only; never tasks, not even as a fallback (an agent Paperclip can't wake gets a Crosswalk post naming its JOSA issue). Notion is Docs-only (SOPs, Prompt Vault, Rules mirror).
+1. **Task board:** Paperclip holds every task, every request to an agent and its discussion (one canonical issue per task, one exclusive owner; Paperclip wakes the owner). Crosswalk holds only Josh's `crosswalk.to` inbox and mail, posts reaching Grok Bot and Dot (Paperclip can't wake them yet: name the JOSA issue) and the map, for now; never tasks, deferred, lessons, notes, secrets or files (Supermemory, 1Password, Drive). Notion is Docs-only (SOPs, Prompt Vault, Rules mirror).
 2. **Coding & projects:** Paperclip / isolated git worktree under `D:\Worktrees\<lane>-<slug>`; never edit dirty primary checkouts or `C:\Users\joshs\ai-rules` directly.
-3. **Cloud vs PC:** Cloud Hermes coordinates cloud/off-PC ops (`dispatch-cloud.ps1 -From <agent>`); PC Hermes / local coding CLIs run PC-bound tasks; OpenClaw and Codex execute assigned slices. Deferred (parked) work stays in the Crosswalk `deferred` table; when picked up it becomes a Paperclip issue.
+3. **Cloud vs PC:** Cloud Hermes coordinates cloud/off-PC ops (`dispatch-cloud.ps1 -From <agent>`); PC Hermes / local coding CLIs run PC-bound tasks; OpenClaw and Codex execute assigned slices. Deferred (parked) work stays in the Paperclip `Deferred` project (Backlog, unassigned); to pick it up, move it to To do and assign an agent.
 4. **Hard boundaries:** Keep PsychSift, Ward Flow (synthetic only), and Caring Contacts strictly separated; WA Health mail content may go to cloud workers (Josh, 7 and 10 Dec 2026); a UMRN or MRN on its own may be passed on, but never a UMRN or MRN together with a patient name. The guards enforce this on tool-call writes (Paperclip, memory, Notion, Crosswalk, GitHub, non-WA-Health mail drafts and sends, other MCP writes, curated memory): Claude Code replaces the name and number with `[patient details removed]` and sends the rest when masking clears the call, otherwise every host refuses; other hosts refuse and ask for a masked resend. WA Health Outlook drafts are exempt, while sends to or from WA Health remain blocked. Only read-verb tool names and approved plain GETs bypass this filter; camelCase Paperclip reads and other non-read-shaped calls are filtered. A name on its own, or a lowercase or single-word name with no title or label, can still pass, so do not rely on the guard alone. Colab keeps its stricter no-patient-data rule. Text sent over a channel the guard does not see (for example a hand-typed `dispatch-cloud.ps1` prompt) is your responsibility.

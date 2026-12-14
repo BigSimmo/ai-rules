@@ -41,6 +41,8 @@ GUARDS = [
     "cloud_dispatch_labels.py",
     "sensitive-patterns.json",
     "hooks-src/supermemory_hook.py",
+    "scripts/hooks-estop-coverage.mjs",
+    "hooks-samples/shared-guard-all-tools.hooks.json",
 ]
 
 HOME = Path(os.path.expanduser("~"))

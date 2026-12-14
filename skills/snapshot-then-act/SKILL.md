@@ -1,6 +1,10 @@
 ---
 name: snapshot-then-act
 description: Take a recoverable backup snapshot under Backups\claude-work or git branch before risky config or repo edits.
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
+  last-verified: "2026-12-14 claude-code: static walk-through and reference check (not run end-to-end)"
 ---
 
 # Snapshot Then Act

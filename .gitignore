@@ -28,3 +28,7 @@ golden-config/
 # PC checklist window: ticks and filed-away copies of built-in checklists stay local
 tools/pc-checklist/**/*.state.json
 tools/pc-checklist/**/done/
+
+# Rendered estate ledger view: generated locally by ledger/estate_ledger.py, never versioned
+# (it changed on every append and conflicted on every open PR). The JSONL is the source of truth.
+/ledger/ESTATE-EDITS-LEDGER.md

@@ -160,8 +160,10 @@ function withTimeout(promise, ms) {
 }
 
 /**
- * adapters: { [source]: async ({ query, limit, since }) => Array<{ title, snippet?, date?, link?, path? }> }; an adapter
- * may carry its own timeoutMs (Drive does).
+ * adapters: { [source]: async ({ query, limit, since, until, targeted }) => Array<{ title, snippet?, date?, link?, path? }> }; an adapter
+ * may carry its own timeoutMs (Drive does). targeted is true when a local-door caller named sources, so a slower,
+ * deeper search is acceptable (PC files and OneDrive then search file contents when no file name matches). It is
+ * never true on the cloud door: the edge hub always names its whole PC-door list.
  * A source with no adapter is reported 'unavailable'. Returns { results, sources, dropped, estop? }.
  */
 export async function runSearch(rawArgs, {
@@ -200,11 +202,18 @@ export async function runSearch(rawArgs, {
       const limitMs = adapters[name].timeoutMs || timeoutMs;
       const capped = door === 'cloud' ? Math.min(limitMs, EXCLUSIONS.cloud_source_timeout_ms || limitMs) : limitMs;
       // One deadline for the whole search on both doors: a slow source is marked timed out and the rest answer.
-      const key = JSON.stringify([name, args.query, args.limit, args.since || '', args.until || '']);
+      // targeted changes the answer only for the file sources (content fallback), so only they key on it; other
+      // answers stay shared between the doors.
+      const deep = EXCLUSIONS.cloud_titles_only_sources?.includes(name) && door === 'local' && Boolean(args.sources);
+      const key = JSON.stringify([name, args.query, args.limit, args.since || '', args.until || '', Boolean(deep)]);
       const useCache = cache && cacheable(name);
       const hit = useCache ? cacheGet(key, Date.now()) : undefined;
       if (hit) return { name, items: hit };
-      const items = await withTimeout(Promise.resolve().then(() => adapters[name]({ query: args.query, limit: args.limit, since: args.since, until: args.until })), Math.min(capped, deadlineMs || capped));
+      const items = await withTimeout(Promise.resolve().then(() => adapters[name]({ query: args.query, limit: args.limit, since: args.since, until: args.until, targeted: door === 'local' && Boolean(args.sources) })),
+        // A deliberate local file search that falls back to Windows Search (11 to 20 s on a busy PC) keeps its own
+        // 20 s limit: under the 12 s search deadline it always timed out, the saved key-leak search included
+        // (14 Dec 2026). Every other source keeps the deadline.
+        deep ? capped : Math.min(capped, deadlineMs || capped));
       const list = Array.isArray(items) ? items : [];
       if (useCache) cacheSet(key, list, Date.now());
       return { name, items: list };
@@ -218,7 +227,10 @@ export async function runSearch(rawArgs, {
   for (const r of settled) {
     if (r.error) { sources[r.name] = { status: r.error, reason: r.why }; continue; }
     let count = 0;
-    const titlesOnly = EXCLUSIONS.titles_only_sources.includes(r.name);
+    // Cloud door: file sources give names and paths only, never a content snippet (Josh, 14 Dec 2026), even when the
+    // Windows Search fallback answered.
+    const titlesOnly = EXCLUSIONS.titles_only_sources.includes(r.name)
+      || (door === 'cloud' && (EXCLUSIONS.cloud_titles_only_sources || []).includes(r.name));
     for (const raw of r.items) {
       if (!raw || typeof raw !== 'object') continue;
       if (isExcludedPath(raw.title, raw.link, raw.path)) { dropped.excluded_path += 1; continue; }

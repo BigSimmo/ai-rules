@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXCLUSIONS, extractRecords, genericRecord } from './core.mjs';
+import { makeNameIndex } from './name-index.mjs';
 
 const HOME = os.homedir();
 const LOCAL = process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local');
@@ -116,7 +117,7 @@ export function findDohOneDrive(home = HOME) {
 
 const WINDOWS_SEARCH_PS1 = fileURLToPath(new URL('./windows-search.ps1', import.meta.url));
 
-export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = SUPERMEMORY_SPACES, runFile = runFileDefault, paths = DEFAULT_PATHS } = {}) {
+export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = SUPERMEMORY_SPACES, runFile = runFileDefault, paths = DEFAULT_PATHS, nameIndex = makeNameIndex } = {}) {
   const adapters = {};
   const unavailable = {};
 
@@ -139,33 +140,39 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
   };
   adapters.drive.timeoutMs = 12_000;
 
-  adapters.onedrive_personal = async ({ query, limit }) => {
+  // OneDrive personal and PC files (Josh, 14 Dec 2026): answered from a names-only index refreshed every 10 minutes
+  // (name-index.mjs), so a search takes milliseconds. The index holds names and paths, never contents. Windows Search
+  // (names and contents, 11 to 20 s on a busy PC) answers instead until the first index is built or when it is over 3
+  // hours old, and also when the caller named the source (targeted) and no file name matched, so a deliberate search
+  // such as the key-leak saved search still looks inside files.
+  const fromIndexOr = async (idx, { query, limit, targeted }, fallback) => {
+    const hits = await idx.search({ query, limit });
+    if (hits && (hits.length || !targeted)) return hits;
+    return fallback();
+  };
+  const winSearch = async (scope, query, limit) => {
     const out = await runFile(paths.powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', WINDOWS_SEARCH_PS1], {
-      env: { SE_Q: query, SE_SCOPE: paths.oneDrivePersonal, SE_LIMIT: String(limit) },
+      env: { SE_Q: query, SE_SCOPE: scope, SE_LIMIT: String(limit) },
       timeoutMs: 19_000,
     });
     const rows = parseJson(out);
     return (Array.isArray(rows) ? rows : rows ? [rows] : []).map(r => ({ title: r.title, snippet: r.snippet, date: r.date, path: r.path }));
   };
-  // PowerShell start alone took 11 s on a busy PC (13 Dec 2026), so this source gets a longer limit.
+
+  const oneDriveIndex = nameIndex('onedrive_personal', [paths.oneDrivePersonal]);
+  adapters.onedrive_personal = async a => fromIndexOr(oneDriveIndex, a, () => winSearch(paths.oneDrivePersonal, a.query, a.limit));
+  // PowerShell start alone took 11 s on a busy PC (13 Dec 2026), so the fallback keeps a longer limit.
   adapters.onedrive_personal.timeoutMs = 20_000;
 
-  // PC files (Josh, 14 Dec 2026): the Windows Search index, one folder at a time, so nothing outside these folders is
-  // ever asked for. Secrets and clinical folders are dropped by excluded_path_patterns in core before anything leaves.
-  // Local door only until Josh says otherwise (cloud_excluded_sources).
+  // PC files (Josh, 14 Dec 2026): only these folders, so nothing outside them is ever listed. Secrets and clinical
+  // folders are never indexed and are dropped again by excluded_path_patterns in core before anything leaves.
   const pcFolders = (EXCLUSIONS.pc_files_folders || []).map(f => (/^[a-z]:/i.test(f) ? f : path.join(paths.home, f))).filter(f => existsSync(f));
-  adapters.pc_files = async ({ query, limit }) => {
-    const runs = await Promise.allSettled(pcFolders.map(scope => runFile(paths.powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', WINDOWS_SEARCH_PS1], {
-      env: { SE_Q: query, SE_SCOPE: scope, SE_LIMIT: String(limit) },
-      timeoutMs: 19_000,
-    })));
+  const pcIndex = nameIndex('pc_files', pcFolders);
+  adapters.pc_files = async a => fromIndexOr(pcIndex, a, async () => {
+    const runs = await Promise.allSettled(pcFolders.map(scope => winSearch(scope, a.query, a.limit)));
     if (runs.length && runs.every(r => r.status === 'rejected')) throw new Error('Windows Search failed');
-    return runs.flatMap(r => {
-      if (r.status !== 'fulfilled') return [];
-      const rows = parseJson(r.value);
-      return Array.isArray(rows) ? rows : rows ? [rows] : [];
-    }).map(r => ({ title: r.title, snippet: r.snippet, date: r.date, path: r.path }));
-  };
+    return runs.flatMap(r => (r.status === 'fulfilled' ? r.value : []));
+  });
   adapters.pc_files.timeoutMs = 20_000;
 
   const doh = findDohOneDrive(paths.home);
@@ -183,15 +190,62 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
   };
 
   if (callTool) {
-    adapters.paperclip = async ({ query, limit }) => {
-      // Paperclip has no result limit and returns every match (~110 KB, ~12 s on 13 Dec 2026), so it gets 20 s.
-      const res = await callTool('/paperclip/codex', 'paperclipListIssues', { q: query }, { timeoutMs: 19_000 });
-      return extractRecords(res).slice(0, limit).map(o => ({
-        title: [o.identifier, o.title].filter(Boolean).join(' '),
-        snippet: o.description || '',
-        date: o.updatedAt || o.createdAt,
-      }));
+    // Paperclip (latency fix, 14 Dec 2026): ask its issues API directly for only `limit` issues, like the cloud door
+    // (edge hub PR 27). The plain list tool has no limit and returned every match (~110 KB, ~12 s on 13 Dec 2026).
+    // GET only. The company id is read once and kept; if the API route fails, the old list tool answers instead.
+    // One time budget for the whole source (adapter limit 20 s): the API route gets at most 10 s, then the list tool
+    // gets what is left. A failed company lookup is remembered for 10 minutes so later searches go straight to the
+    // list tool instead of paying the lookup again.
+    let companyId = null;
+    let companyFailedUntil = 0;
+    const apiParsed = async (pathname, timeoutMs) => {
+      const res = await callTool('/paperclip/codex', 'paperclipApiRequest', { method: 'GET', path: pathname }, { timeoutMs });
+      if (!res || res.isError) throw new Error('paperclip API request failed');
+      const text = (res.content || []).filter(c => c?.type === 'text').map(c => c.text).join('');
+      return res.structuredContent ?? (() => { try { return JSON.parse(text); } catch { return undefined; } })();
     };
+    const apiCall = async (pathname, timeoutMs) => {
+      const parsed = await apiParsed(pathname, timeoutMs);
+      // An error object (or anything that is not a list) counts as a failure, never as "no results".
+      const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.result) ? parsed.result : null;
+      if (!list) throw new Error('paperclip API gave no list');
+      return list;
+    };
+    const paperclipCompany = async () => {
+      if (companyId) return companyId;
+      if (Date.now() < companyFailedUntil) throw new Error('Paperclip company unknown');
+      try {
+        // The hub's Paperclip key is an agent key: /companies needs board access and answers 403 (14 Dec 2026), but
+        // /agents/me names the agent's own company.
+        try {
+          const me = await apiParsed('/agents/me', 4_000);
+          if (me && !me.error && typeof me.companyId === 'string' && me.companyId) { companyId = me.companyId; return companyId; }
+        } catch { /* fall through to the board route */ }
+        const active = (await apiCall('/companies', 4_000)).filter(c => c && c.status === 'active' && typeof c.id === 'string');
+        if (active.length !== 1) throw new Error(`expected one active Paperclip company, found ${active.length}`);
+        companyId = active[0].id;
+        return companyId;
+      } catch (err) {
+        companyFailedUntil = Date.now() + 10 * 60_000;
+        throw err;
+      }
+    };
+    const issueRecord = o => ({ title: [o.identifier, o.title].filter(Boolean).join(' '), snippet: o.description || '', date: o.updatedAt || o.createdAt });
+    adapters.paperclip = async ({ query, limit }) => {
+      const n = Math.max(1, Math.min(50, limit));
+      const started = Date.now();
+      try {
+        const id = await paperclipCompany();
+        const left = Math.max(1_000, 10_000 - (Date.now() - started));
+        return (await apiCall(`/companies/${encodeURIComponent(id)}/issues?q=${encodeURIComponent(query)}&limit=${n}`, left)).slice(0, n).map(issueRecord);
+      } catch {
+        const left = 19_500 - (Date.now() - started);
+        if (left < 2_000) throw new Error('paperclip API failed with no time left for the list tool');
+        const res = await callTool('/paperclip/codex', 'paperclipListIssues', { q: query }, { timeoutMs: left });
+        return extractRecords(res).slice(0, n).map(issueRecord);
+      }
+    };
+    // Usually answers in about a second now; the longer limit only matters on the fallback route.
     adapters.paperclip.timeoutMs = 20_000;
 
     adapters.clinical_rag = async ({ query, limit }) => {

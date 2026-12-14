@@ -57,6 +57,13 @@ class ParityTest(unittest.TestCase):
         files[INSTALLED_COPY] = b"canonical\r\n"
         self.assertEqual(self.run_with(files, ref, [("test install", INSTALLED_COPY, rel)]), 0)
 
+    def test_estop_coverage_files_are_guarded(self):
+        for rel in ("scripts/hooks-estop-coverage.mjs", "hooks-samples/shared-guard-all-tools.hooks.json"):
+            self.assertIn(rel, parity.GUARDS)
+        files, ref = self.same_everywhere()
+        files[parity.REPO / "scripts/hooks-estop-coverage.mjs"] += b"// drift\n"
+        self.assertEqual(self.run_with(files, ref), 1)
+
     def test_crlf_counts_as_same(self):
         self.assertEqual(parity.sha(b"a\r\nb\r\n"), parity.sha(b"a\nb\n"))
 

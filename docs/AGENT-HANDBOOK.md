@@ -1,0 +1,97 @@
+# Agent handbook: who does what, where things live, what is guarded
+
+One shared page every agent reads before working in Josh's estate. It is a map, not a second copy of the rules: the authoritative wording stays in [global-rules.md](../global-rules.md), [hard-lines.md](../hard-lines.md) and the guard code. When this page and the rules disagree, the rules win and this page is fixed.
+
+Status: written 14 Dec 2026 for the "one home for everything" design review (Josh accepted it on 14 Dec 2026, 10:02 AWST). Items marked **(moving)** are being migrated; until the move is done, the current home in brackets still applies.
+
+## 1. Where every kind of thing lives
+
+| Kind of thing | One home | Never put it in |
+| --- | --- | --- |
+| Agent tasks, requests to agents, hand-offs, proof | Paperclip issue, one owner (company Josh Agents, `JOSA-n`) | Crosswalk, Notion, chat-only promises |
+| Anything waiting on Josh (decision, approval, physical step) | Paperclip **Needs you** queue: issue assigned to Josh's Paperclip user, label `needs=josh`, with a recommended answer. Josh answers only in his Claude project chat. | Crosswalk owner tasks, Telegram, separate pop-ups |
+| Deferred and someday agent/system work | **(moving)** Paperclip backlog, label `deferred`, revisit date [now: Crosswalk `deferred` table] | Notion, memory |
+| Josh's own to-dos, renewals and bills | Todoist (`Renewals & bills` project for every renewal, invoice and subscription; label `agents` marks items Josh wants turned into agent work) | Paperclip |
+| Ideas waiting for a slot | Paperclip backlog, label `idea` (one look each Sunday) | New chats |
+| Shared memory, lessons, preferences | Supermemory **(moving)** [now: Crosswalk `lessons` table and notes] | Patient or WA Health mail content, ever |
+| Reference map (how agents reach each system) | **(moving)** `ai-rules` [now: Crosswalk map] | Supermemory |
+| Documents Josh reads | Notion, plus one "Reports index" page linking finished reports | Chat-only artifacts |
+| Files and backups | Google Drive (josh@stoicable.com) | Crosswalk files |
+| Rules, guards, this handbook | `ai-rules` | Notes or preferences copies |
+| Change history | `ai-rules` estate ledger + git; task story on its Paperclip issue | Chat |
+| Mail | Outlook (5 mailboxes, WA Health draft-only) and Gmail | Crosswalk inbox **(moving to Gmail forward)** |
+| Calendar | Outlook (work) and Google (personal), never merged | Crosswalk calendar proposals |
+| Alerts | One standing Paperclip alerts issue per source, with an agent owner; only unfixable alerts go to Needs you. Telegram is a one-way emergency pager only. | Unowned logs |
+| Keys and secrets | 1Password only (agent vaults for agents) | Anywhere else |
+| Standing decisions | [docs/STANDING-DECISIONS.md](STANDING-DECISIONS.md) | Per-agent memory only |
+
+Crosswalk's remaining job: a doorbell post (naming the JOSA issue) for agents Paperclip cannot wake (Dot), and the inbox until it is forwarded.
+
+## 2. The agents
+
+| Agent (Paperclip slug) | Role | Runs on | Woken by | Notes |
+| --- | --- | --- | --- | --- |
+| Hermes Cloud (`hermes-cloud`) | Coordinator: hands out work, triages alerts, chases stuck tasks | Nous-hosted cloud | Paperclip, via the **(moving)** cloud worker [now: PC worker] | Own guard: config changes need Josh's Apply line in his Claude chat |
+| Hermes Local (`hermes-local`) | Backup coordinator; Hermes Mail (sorting, drafts) | Josh's PC | PC worker | WA Health mail is draft-only |
+| Claude Code (`claude-cli`) | Builder and reviewer (reviews Codex's PRs) | PC; cloud sessions | PC worker; Claude project threads | |
+| Codex (`codex`) | Builder and reviewer (reviews everyone else's PRs) | PC; Codex cloud | PC worker | |
+| OpenClaw Cloud (`openclaw-cloud`) | Browser work, long jobs | Hostinger (joshsimpson.me) | **(moving)** cloud worker [now: PC worker] | |
+| OpenClaw Local (`openclaw-local`) | Desktop and browser on the PC | Josh's PC | PC worker | |
+| Claude Desktop (`claude-desktop`) | Interactive only; acts as Josh's board user | PC | Never auto-woken | Its Paperclip key writes as Josh: never use it to approve for him |
+| Dot (`dot`, ChatGPT) | Worker through its own PC door and gateway mail | ChatGPT + PC door | Crosswalk doorbell post naming the JOSA issue | |
+| Antigravity, Grok Bot | Paused | | | Do not assign |
+
+Independent review: an agent never approves its own work. Codex's PRs are reviewed by `claude-cli`; everyone else's by `codex`. A reviewer posts `REVIEW: APPROVE <full sha>` for the exact head.
+
+## 3. What is guarded, in plain words (the vital set)
+
+These protect Josh's hard lines. They are enforced in code; this list says what and where. Changing any of them is Josh's (exact words in his chat).
+
+| Protects | In plain words | Enforced by (main files) |
+| --- | --- | --- |
+| Patient privacy | A UMRN or MRN next to a likely patient name is masked or refused on any store or send route. Patient mail never goes into Supermemory. | `patient-filter.mjs`, `patient_filter.py`, Paperclip `paperclip-phi.mjs`, `memory-guard.mjs` |
+| WA Health mail | Draft-only. No agent can send, reply or forward WA Health mail. | `mail-guard.mjs`, `hermes-mail-guard-adapter.mjs` |
+| Other mail and invites | Sent only after Josh confirms the exact message in a chat he is in. | `mail-guard.mjs` |
+| Secrets | Never printed, stored or sent outside 1Password. | `onepassword-redact.mjs`, `browser-secret-guard.mjs`, `sensitive-patterns.json` |
+| Production and git | No push to main, force-push, deploy, live database write or public exposure without Josh's words. | `hardstops.mjs`/`hardstops.py`, `shared-guard-adapter.mjs`, `pc-shell-gate.mjs`, `gateway-guard.mjs` |
+| Money | No billing change or spend outside standing allowances. | `hardstops.*`, spend hold tests |
+| Irreversible deletes | Recoverable trash only; permanent purge needs Josh. | `hardstops.*`, `drive-write-guard.mjs` |
+| Product separation | PsychSift, Ward Flow and Caring Contacts stay separate; Ward Flow is synthetic-only. | `protect-ward-flow.mjs`, `ward-host-hooks.mjs` |
+| Emergency stop | Any agent may set ESTOP; only Josh clears it. | `emergency_stop_holds.py`, Paperclip lease sidecar, OpenClaw ESTOP plugin |
+| Clinical sign-off | Only Josh. Agents never mark clinical review as done. | Rules; Paperclip `clinical` label (planned) |
+
+Everything else is green by default: reversible work inside the agreed scope needs no approval (friction test in [global-rules.md](../global-rules.md#1-requests-and-decisions)).
+
+## 4. Approvals
+
+| Level | Covers | How |
+| --- | --- | --- |
+| Green | Reversible work in scope, own non-deploying PR merges after independent review | Just do it; one line to Josh |
+| Amber | A plan whose steps include named hard-line steps | The plan lists each hard-line step with its exact target, a cost ceiling and a check. Josh replies "Approve JOSA-n including hard lines" in his Claude chat; Claude records his exact words, time and chat on the issue. Valid until done or 7 days; void if any step, target or cost changes (ask again about the difference only). |
+| Red | Clinical sign-off, WA Health sends, unrecoverable deletes, spend over the ceiling or new recurring billing, lifting ESTOP, guard/hook/hard-line changes | Asked at the time, every time |
+
+(Amber is the rule in [global-rules.md](../global-rules.md) section 1, "Plan approvals".)
+
+## 5. Daily and weekly rhythm (what agents prepare)
+
+- Morning brief, about 07:30 AWST, in Josh's Claude project chat: calendars (work items: times and titles only), Needs you (at most 5, recommended answers, numbered), drafts waiting to send, Todoist due today, what agents could not fix (max 3 lines), done since yesterday.
+- Sunday review: deferred items due, work blocked more than 3 days, open chats to close, money against caps, safety checks, agent scorecard, done log, ideas.
+- First Sunday of the month: tidy-up (close idle chats, file reports into the Notion Reports index, prune empty Supermemory spaces).
+- Quiet hours: nothing non-urgent 21:00 to 07:00 AWST.
+
+## 6. House rules every agent follows
+
+- File what you hear in the same turn; never leave a request only in chat.
+- One issue, one owner. Hand-offs carry the original reference, what is verified and the next step.
+- A test task must ask for a `[PROOF]` line and carries the label `test`; unfinished test tasks are closed after 24 hours.
+- Deferred rows always have a review date; merge duplicates when adding; a resumed row links its Paperclip issue.
+- Every alert has an owner. If you cannot fix it, put one line in Needs you with a recommended answer.
+- Never act on an approval typed by an agent; only Josh's own words count.
+
+## 7. Adding a new agent (checklist)
+
+1. Paperclip agent with its own key, `PAPERCLIP_REMOTE_RUN_TIMEOUT_MS` set, timeout matched to its real run length.
+2. ESTOP registration on every host it runs on.
+3. Its own 1Password agent-vault access (never the Personal vault) and its own keys in the key-age register.
+4. A link to this handbook and the rules in its instruction file.
+5. One smoke task with a `[PROOF]` line, and an entry in the estate ledger.

@@ -1,5 +1,5 @@
 {
-  "_comment": "NOT INSTALLED. Sample only. ESTOP reaches a host only if shared-guard-adapter.mjs runs on EVERY tool call there, because the adapter checks ESTOP before anything else. Keep the matcher at .* (never a tool-name list) for each host below. Antigravity and Grok matchers are regular expressions on the tool name; for OpenClaw register the command on its before-tool-call / exec-approval hook with no tool filter, using the entry for where it runs (openclaw_local on the Windows PC node, openclaw_hosted on the Hostinger box, which needs its own ai-rules checkout at that path). Verify with: node scripts/hooks-estop-coverage.mjs",
+  "_comment": "NOT INSTALLED. Sample only. ESTOP reaches a host only if shared-guard-adapter.mjs runs on EVERY tool call there, because the adapter checks ESTOP before anything else. Keep the matcher at .* (never a tool-name list) for each host below. Antigravity and Grok matchers are regular expressions on the tool name; for OpenClaw register the command on its before-tool-call / exec-approval hook with no tool filter, using the entry for where it runs (openclaw_local on the Windows PC node, openclaw_hosted on the Hostinger box, which needs its own ai-rules checkout at that path). claude_code and hermes_local are the exception: they use a tool-name matcher, so every tool in REQUIRED_CLAUDE_TOOLS / REQUIRED_HERMES_TOOLS (scripts/hooks-estop-coverage.mjs) must be named there; WebFetch, WebSearch and Skill (Claude Code) and write_file, patch and delegate_task (Hermes Local) were added 14 Dec 2026. Verify with: node scripts/hooks-estop-coverage.mjs",
   "antigravity": {
     "_file": "C:/Users/joshs/.gemini/config/hooks.json",
     "shared-guard": {
@@ -33,6 +33,32 @@
         }
       ]
     }
+  },
+  "claude_code": {
+    "_file": "C:/Users/joshs/.claude/settings.json (hooks.PreToolUse entry that runs run-ward-shell-hook.mjs guard claude; ESTOP is checked first in that hook, before any tool filtering). Applied by hand on Josh's yes: sync does not write settings.json.",
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|ExitWorktree|Edit|Write|MultiEdit|NotebookEdit|Agent|WebFetch|WebSearch|Skill|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"C:/Program Files/nodejs/node.exe\" \"C:/Users/joshs/ai-rules/run-ward-shell-hook.mjs\" guard claude",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  },
+  "hermes_local": {
+    "_file": "C:/Users/joshs/AppData/Local/hermes/config.yaml and profiles/joshmail/config.yaml, hooks.pre_tool_call (YAML, shown here as JSON). Applied by hand on Josh's yes.",
+    "pre_tool_call": [
+      {
+        "matcher": "^(?:terminal|execute_code|process|write_file|patch|delegate_task)$",
+        "command": "\"C:\\Program Files\\nodejs\\node.exe\" \"C:\\Users\\joshs\\ai-rules\\shared-guard-adapter.mjs\" hermes",
+        "timeout": 30,
+        "fail_closed": true
+      }
+    ]
   },
   "openclaw_local": {
     "_file": "OpenClaw before-tool hook on the local Windows node; not a JSON file in this repo",

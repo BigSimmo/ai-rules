@@ -36,20 +36,24 @@ def slug(text):
     return re.sub(r'[^a-z0-9]+', '-', text.lower()).strip('-')[:60]
 
 
-def blocks(root=ROOT, home=HOME):
+def blocks(root=ROOT, home=HOME, snapshot=None):
     """Yield (row, path, data, lines, a, b, body, wanted) for every present managed block."""
     for row in contract(root)['blocks']:
         path = home / row['target']
-        if not path.exists():
-            continue
-        data = path.read_bytes()
+        if snapshot is None:
+            if not path.exists():
+                continue
+            data = path.read_bytes()
+        else:
+            data = snapshot[path]
         try:
             lines, a, b = span(data, f"<!-- BEGIN:{row['name']} ".encode(), f"<!-- END:{row['name']} -->".encode(), True)
         except ValueError:
             INVALID.add(row['target'])  # missing or doubled markers: never guessed at, reported red
             continue
         body = b''.join(lines[a + 1:b])
-        wanted = (root / row['source']).read_bytes()
+        source = root / row['source']
+        wanted = source.read_bytes() if snapshot is None else snapshot[source]
         yield row, path, data, lines, a, b, body, wanted
 
 
@@ -89,18 +93,19 @@ def _git_file_blobs(root, hashes, source):
     return blobs
 
 
-def published_versions(root, source):
+def published_versions(root, source, revision=None):
     """Read the tracked release tip and first-parent merge snapshots.
 
     Intermediate commits can reach the first-parent history in a fast-forward.
     The local delivery hash ring records writes without publication provenance.
     """
-    key = (str(root), source)
+    ref = revision or PUBLISHED_REF
+    key = (str(root), source, ref)
     if key not in _PUBLISHED:
         seen = set()
         try:
             out = subprocess.run(
-                ['git', '-C', str(root), 'log', '--first-parent', '--format=%H %P', PUBLISHED_REF],
+                ['git', '-C', str(root), 'log', '--first-parent', '--format=%H %P', ref],
                 check=True, capture_output=True, text=True, timeout=30,
             )
             ancestry = (line.split() for line in out.stdout.splitlines())
@@ -113,9 +118,9 @@ def published_versions(root, source):
     return _PUBLISHED[key]
 
 
-def edited(root=ROOT, home=HOME):
-    return [x for x in blocks(root, home)
-            if _canon(x[6]) != _canon(x[7]) and _sha_norm(x[6]) not in published_versions(root, x[0]['source'])]
+def edited(root=ROOT, home=HOME, revision=None, snapshot=None):
+    return [x for x in blocks(root, home, snapshot)
+            if _canon(x[6]) != _canon(x[7]) and _sha_norm(x[6]) not in published_versions(root, x[0]['source'], revision)]
 
 
 def capture(item, now):
@@ -129,7 +134,7 @@ def capture(item, now):
     PROPOSALS.mkdir(parents=True, exist_ok=True)
     prop = next((q for q in PROPOSALS.rglob('*.md') if f'Edit id: {edit_id}' in q.read_text(encoding='utf-8', errors='replace')), None)
     if prop is None:
-        prop = PROPOSALS / f"{now.strftime('%Y%m%d-%H%M%S')}-{slug(row['target'])}-{slug(row['name'])}.md"
+        prop = PROPOSALS / f"{now.strftime('%Y%m%d-%H%M%S-%f')}-{edit_id}.md"
         prop.write_text(NL.join([
             f"# Rules proposal from {row['target']}", '',
             f"- Detected: {now.strftime('%d %b %Y %H:%M')} (PC clock)",
@@ -145,7 +150,7 @@ def capture(item, now):
 def restore(root=ROOT, home=HOME):
     """Restore shared parts through the normal sync (update-only; blocks are rewritten from their sources)."""
     r = subprocess.run([sys.executable, str(root / 'sync_delivery.py'), '--scope', 'all'], capture_output=True, text=True,
-                       timeout=120, env=dict(os.environ, HOME=str(home), RULES_WATCH_INNER='1'))
+                       timeout=120, env=dict(os.environ, HOME=str(home)))
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
@@ -183,7 +188,7 @@ def main(argv=None):
             if not r['current']:
                 print(f"  behind: {r['target']} ({r['block']} v{r['copy_version']}, source v{r['source_version']})")
         return 0
-    found = edited()
+    found = edited() if a.check else [x for x in blocks(ROOT, HOME) if normal(x[6]) != normal(x[7])]
     if INVALID:
         line = 'markers missing or doubled (fix by hand, then run the sync): ' + ', '.join(sorted(INVALID))
         write_state('red', line, stamps(), now)
@@ -193,20 +198,21 @@ def main(argv=None):
         for x in found:
             print(f"EDITED           {x[0]['target']} ({x[0]['name']})")
         return int(bool(found))
-    props = [capture(x, now) for x in found]
+    # Only the locked delivery classifies and captures the exact bytes it will replace.
     code, out = restore() if found else (0, '')
-    left = edited()
+    props = [line for line in out.splitlines() if line.startswith('captured         ')]
     rows = stamps()
-    if left or code:
-        line = f"{len(found)} shared rules part(s) edited; restore FAILED for {len(left)}: {out[-200:]}"
+    left = [row for row in rows if not row['current']]
+    if left or code or INVALID:
+        line = f"restore FAILED: {len(left)} stale block(s), {len(INVALID)} invalid target(s): {out[-200:]}"
         write_state('red', line, rows, now)
         print('RED   ' + line)
         return 2
-    if found:
-        line = f"{len(found)} agent edit(s) to the shared rules saved as proposals and restored: " + ', '.join(x[0]['target'] for x in found)
+    if props:
+        line = f"{len(props)} agent edit(s) to the shared rules saved as proposals and restored"
         write_state('amber', line, rows, now)
         for p in props:
-            print(f"captured         {p.name}")
+            print(p)
         print('AMBER ' + line)
         return 1
     write_state('green', 'every shared rules part equals its source', rows, now)

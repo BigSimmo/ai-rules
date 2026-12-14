@@ -49,10 +49,10 @@ function baseScenario() {
       [id('d')]: { id: id('d'), vault: { id: API.id }, fields: [{ id: 'credential', label: 'credential', value: 'abc' }] },
       [id('o')]: { id: id('o'), title: 'Login with OTP', category: 'LOGIN', vault: { id: API.id }, urls: [{ href: 'https://otp.example.net/login' }], fields: [
         { id: 'credential', label: 'credential', type: 'CONCEALED', value: SECRET },
-        { id: 'totp', label: 'one-time password', type: 'OTP', value: 'AB2DEFGH23JKLMN2' },
+        { id: 'totp', label: 'one-time password', type: 'OTP', value: 'AB2DEFGH23JKLMN2', totp: '482915' },
       ] },
       [id('n')]: { id: id('n'), title: 'Hidden OTP', category: 'LOGIN', vault: { id: API.id }, fields: [
-        { id: 'notes', label: 'notes', type: 'OTP', value: 'AB2DEFGH23JKLMN2' },
+        { id: 'notes', label: 'notes', type: 'OTP', value: 'AB2DEFGH23JKLMN2', totp: '482915' },
       ] },
       [id('k')]: { id: id('k'), title: 'Test card item', category: 'CREDIT_CARD', vault: { id: API.id }, fields: [
         { id: 'credential', label: 'credential', type: 'CONCEALED', value: SECRET },
@@ -479,6 +479,31 @@ test('run: OTP, TOTP, card and passkey fields are refused; an ordinary credentia
   assert.equal(r.exit_code, 0, r.stderr);
   assert.match(r.stdout, /raw=\[REDACTED\]/);
   assert.ok(!r.stdout.includes(SECRET) && !r.stdout.includes('AB2DEFGH23JKLMN2'));
+});
+
+test('run: otp: true injects the CURRENT 2FA code (never the seed) only for a non-sensitive login', { skip: !posix }, async () => {
+  const { v } = vaultWith();
+  const r = await v.run({ shell: 'bash', env: { C: { item: 'Login with OTP', otp: true } }, command: 'echo code=$C len=${#C}' });
+  assert.equal(r.exit_code, 0, r.stderr);
+  assert.match(r.stdout, /code=\[REDACTED\] len=6/);
+  assert.ok(!r.stdout.includes('482915') && !r.stdout.includes('AB2DEFGH23JKLMN2'));
+  await refuses(v.run({ shell: 'bash', env: { C: { item: 'Login with OTP', otp: true, field: 'totp' } }, command: 'true' }), /takes no field/);
+  await refuses(v.run({ shell: 'bash', env: { C: { item: 'Login with OTP', otp: 'yes' } }, command: 'true' }), /otp must be true/);
+  await refuses(v.run({ shell: 'bash', env: { C: { item: 'Hidden OTP', otp: true } }, command: 'true' }), /no website saved/);
+  await refuses(v.run({ shell: 'bash', env: { C: { item: 'OpenAI key', otp: true } }, command: 'true' }), /only for login items/);
+});
+
+test('run: otp: true refuses sensitive-site logins and a missing current code', { skip: !posix }, async () => {
+  const sc = baseScenario();
+  sc.items[API.id].push({ id: id('s'), title: 'Bank OTP', category: 'LOGIN', vault: { id: API.id }, urls: [{ href: 'https://www.commbank.com.au/' }] });
+  sc.details[id('s')] = { id: id('s'), category: 'LOGIN', vault: { id: API.id }, urls: [{ href: 'https://www.commbank.com.au/' }], fields: [
+    { id: 'totp', label: 'one-time password', type: 'OTP', value: 'AB2DEFGH23JKLMN2', totp: '111222' }] };
+  sc.items[API.id].push({ id: id('t'), title: 'Seed only', category: 'LOGIN', vault: { id: API.id }, urls: [{ href: 'https://seed.example.net/' }] });
+  sc.details[id('t')] = { id: id('t'), category: 'LOGIN', vault: { id: API.id }, urls: [{ href: 'https://seed.example.net/' }], fields: [
+    { id: 'totp', label: 'one-time password', type: 'OTP', value: 'AB2DEFGH23JKLMN2' }] };
+  const { v } = vaultWith(sc);
+  await refuses(v.run({ shell: 'bash', env: { C: { item: 'Bank OTP', otp: true } }, command: 'true' }), /sensitive|Josh/);
+  await refuses(v.run({ shell: 'bash', env: { C: { item: 'Seed only', otp: true } }, command: 'true' }), /current one-time code/);
 });
 
 // ------------------------------------------------------------ desktop mode (Josh's decision 7 Dec 2026)

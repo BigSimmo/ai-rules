@@ -9,8 +9,12 @@ HARD LINES (fail closed; a doubt means the document stays on the PC):
 - Patient documents never leave the PC: hard-excluded folders (Health WA\\Patient documents, Clinical-OCR-*,
   Outlook-Legacy, DoH OneDrive, mail stores) are never read, and any document the shared store/send patient
   filter (patient_filter.py) blocks, in its text, title or path, is skipped WHOLE. The one exception is the clinical
-  catalogue (already verified non-patient, phi_flags 0) with "patient_match": "redact" (Josh, 14 Dec 2026): there
-  the flagged spans are masked and the document goes only if it then passes both tiers; otherwise it stays.
+  catalogue with "patient_match": "off" (Josh, 14 Dec 2026 11:32 AWST: "For RAG documents. NO masking and no filters
+  applied. However... Please ensure you only accept RAG documents which are all stored in the correct location/folder
+  in google drive"). There Josh controls what goes up by folder: "off" is refused unless "require_source_under"
+  names the Drive folder, and each document goes only if its original file exists inside that folder (real path,
+  after links and junctions); an unreachable folder stops the run. BUCKET_3 and secrets are still refused.
+  ("redact", PR 380, is kept in code but unused after the 14 Dec spot-check.)
 - WA Health mail is never included: attachments that carry a WA Health address or marker are skipped.
 - Documents carrying secrets (keys, tokens, private keys) are skipped.
 - Nothing from a document (text, title, file name) is ever printed or logged off the PC. Console output is counts
@@ -37,8 +41,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -325,6 +331,142 @@ def rag_store_labels(root: Path, src: dict[str, Any], con: Any, dcols: list[str]
     return labels, used
 
 
+SOURCE_PATH_COLUMNS = ["source_path", "source_file_path", "file_path", "original_path", "pdf_path", "filepath",
+                       "path", "source_file", "relative_path", "rel_path", "filename", "file_name"]
+
+
+def _real(p: Path) -> Path:
+    """Real location: symlinks and Windows junctions resolved (os.path.realpath does both on Python 3.8+)."""
+    return Path(os.path.realpath(_io(p)))
+
+
+def _norm(p: Path) -> str:
+    s = os.path.normcase(str(p))
+    for pre in ("\\\\?\\unc\\", "\\\\?\\"):
+        if s.startswith(pre):
+            s = ("\\\\" if "unc" in pre else "") + s[len(pre):]
+    return s.rstrip("\\/")
+
+
+def _inside(child: Path, folder: Path) -> bool:
+    c, f = _norm(child), _norm(folder)
+    try:
+        return os.path.commonpath([c, f]) == f
+    except ValueError:  # different drives
+        return False
+
+
+def load_excluded_doc_ids(src: dict[str, Any]) -> set[str]:
+    """Doc ids Josh keeps out (e.g. the flagged screenshot guide), one per line, from a PC-only file so no id is in the
+    repo. Lines starting with # are notes. If the source names the file and it can't be read, the run stops."""
+    f = src.get("exclude_doc_ids_file")
+    if not f:
+        return set()
+    fp = Path(os.path.expandvars(str(f)))
+    try:
+        lines = _io(fp).read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        raise FailClosed("Exclusion list for the clinical source can't be read (exclude_doc_ids_file)")
+    return {ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")}
+
+
+def _load_path_map(root: Path, spec: dict[str, Any]) -> dict[str, str]:
+    """doc_id -> path from a JSON catalogue (e.g. drive_catalog_cache.json). Accepts a list of records, a dict keyed
+    by doc_id, or a dict holding the list under "records_key". Field names default to doc_id/id and rel_path/path."""
+    f = Path(os.path.expandvars(str(spec.get("file", ""))))
+    if not f.is_absolute():
+        f = root / f
+    try:
+        data = json.loads(_io(f).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise FailClosed("Drive path catalogue for the folder rule can't be read")
+    id_fields = [spec["id_field"]] if spec.get("id_field") else ["doc_id", "id", "document_id"]
+    path_fields = [spec["path_field"]] if spec.get("path_field") else ["rel_path", "relative_path", "path", "drive_path"]
+    if isinstance(data, dict) and spec.get("records_key"):
+        data = data.get(spec["records_key"])
+    elif isinstance(data, dict) and not any(isinstance(v, dict) and any(k in v for k in path_fields) for v in data.values()):
+        lists = [v for v in data.values() if isinstance(v, list) and v and isinstance(v[0], dict)]
+        if len(lists) == 1:
+            data = lists[0]
+    out: dict[str, str] = {}
+
+    def pick(rec: dict[str, Any], names: list[str]) -> Any:
+        return next((rec[n] for n in names if rec.get(n) not in (None, "")), None)
+
+    if isinstance(data, dict):
+        for k, rec in data.items():
+            if isinstance(rec, dict):
+                did, sp = pick(rec, id_fields) or k, pick(rec, path_fields)
+                if sp is not None:
+                    out[str(did)] = str(sp)
+                    if str(did) != str(k):  # a record whose key and doc_id disagree proves nothing: refuse both
+                        out[str(k)] = out[str(did)] = ""
+    elif isinstance(data, list):
+        for rec in data:
+            if isinstance(rec, dict):
+                did, sp = pick(rec, id_fields), pick(rec, path_fields)
+                if did is not None and sp is not None:
+                    d = str(did)
+                    out[d] = "" if d in out and out[d] != str(sp) else str(sp)  # conflicting duplicates: refuse
+    if not out:
+        raise FailClosed("Drive path catalogue for the folder rule has no doc_id/path records (check its field names)")
+    return out
+
+
+def source_folder_check(root: Path, src: dict[str, Any], con: Any, dcols: list[str], d_id: str, report: Report):
+    """Josh's folder rule (14 Dec 2026): a clinical document goes only if its file or document folder is inside the
+    folder(s) in "require_source_under" and exists there now. Returns None when the source has no such rule, else a
+    doc_id -> bool check. Paths come from "source_path_map" (a JSON catalogue, e.g. drive_catalog_cache.json) or a
+    catalogue column ("source_path_column", or the usual names). Relative paths are read against "source_path_base"
+    (default: the first allowed folder). Fails closed if a folder or the path source can't be read.
+    Nothing about a document is printed."""
+    folders = src.get("require_source_under") or []
+    if isinstance(folders, str):
+        folders = [folders]
+    if not folders:
+        if src.get("patient_match") == "off":
+            raise FailClosed('patient_match "off" needs "require_source_under" (Josh\'s Drive folder rule)')
+        return None
+    allowed = []
+    for f in folders:
+        fp = Path(os.path.expandvars(str(f)))
+        if not fp.is_absolute() or not _io(fp).is_dir():
+            raise FailClosed("Allowed source folder can't be reached (is Google Drive running?)")
+        allowed.append(_real(fp))
+    if src.get("source_path_map"):
+        paths = _load_path_map(root, src["source_path_map"])
+    else:
+        col = src.get("source_path_column") or _pick(dcols, SOURCE_PATH_COLUMNS)
+        if not col or col not in dcols:
+            raise FailClosed("Clinical catalogue has no file path column to check the Drive folder rule. documents "
+                             "columns: " + ", ".join(dcols) + ' (set "source_path_map" or "source_path_column")')
+        paths = {str(did): "" if sp is None else str(sp)
+                 for did, sp in con.execute(f"SELECT {d_id}, {col} FROM documents")}
+    base = Path(os.path.expandvars(str(src.get("source_path_base") or folders[0])))
+
+    def check(did: str) -> bool:
+        raw = paths.get(did, "").strip()
+        if not raw:
+            report.skip("source_path_missing", Path(did))
+            return False
+        p = Path(raw.replace("\\", os.sep).replace("/", os.sep)) if not Path(raw).is_absolute() else Path(raw)
+        if not p.is_absolute():
+            p = base / p
+        try:
+            real = _real(p)
+            exists = _io(real).exists()
+        except OSError:
+            real, exists = p, False
+        if not any(_inside(real, a) for a in allowed) or any(_norm(real) == _norm(a) for a in allowed):
+            report.skip("source_outside_allowed_folder", Path(did))
+            return False
+        if not exists:
+            report.skip("source_file_not_in_folder_now", Path(did))
+            return False
+        return True
+    return check
+
+
 def rag_store_documents(root: Path, src: dict[str, Any], report: Report):
     """Clinical library: whole documents rebuilt from the clinical RAG's own catalogue (guidelines_catalog.sqlite).
 
@@ -357,19 +499,37 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report):
                 "Clinical catalogue layout not recognised. documents columns: " + ", ".join(dcols)
                 + " | parent_sections columns: " + ", ".join(pcols))
         labels, used = rag_store_labels(root, src, con, dcols, d_id)
-        if not any(b - {""} for b, _ in labels.values()):
+        if src.get("patient_match") == "off":
+            pass  # labels are read only to refuse BUCKET_3; Josh's folder is the gate
+        elif not any(b - {""} for b, _ in labels.values()):
             raise FailClosed("No privacy bucket found for any clinical document (looked in: "
                              + (", ".join(used) or "nothing") + ")")
-        if need_phi and not any(ph for _, ph in labels.values()):
+        if need_phi and src.get("patient_match") != "off" and not any(ph for _, ph in labels.values()):
             raise FailClosed("No phi_flags found for any clinical document (looked in: "
                              + (", ".join(used) or "nothing") + "). Set require_phi_flags_zero false only on josh's word.")
         report.label_sources = used
         meta: dict[str, str] = {}
         for did, title in con.execute(f"SELECT {d_id}, {d_title or d_id} FROM documents"):
             meta[str(did)] = str(title or did)
+        in_folder = source_folder_check(root, src, con, dcols, d_id, report)
+        no_filters = src.get("patient_match") == "off"
+        excluded_ids = load_excluded_doc_ids(src)
 
         def allowed_doc(did: str) -> bool:
+            if did in excluded_ids:
+                report.skip("excluded_by_josh", Path(did))
+                report.refused_origins.add(did)
+                return False
+            if in_folder is not None and not in_folder(did):
+                report.refused_origins.add(did)
+                return False
             buckets, phis = labels.get(did, (set(), []))
+            if no_filters:  # Josh's rule: folder decides. Only an explicit BUCKET_3 label is still refused.
+                if any(b.upper().startswith("BUCKET_3") for b in buckets):
+                    report.skip("catalogue_bucket_not_allowed:BUCKET_3", Path(did))
+                    report.refused_origins.add(did)
+                    return False
+                return True
             bad = [b for b in buckets if not b or b.upper().startswith("BUCKET_3")
                    or not any(fnmatch.fnmatch(b, a) for a in allowed)]
             if not buckets or bad:
@@ -607,6 +767,14 @@ def screen(c: Candidate, text: str, report: Report, mode: str = "skip", origin_i
     return text
 
 
+def no_filter_screen(c: Candidate, text: str, report: Report) -> str | None:
+    """patient_match "off" (Josh, 14 Dec 2026): no patient filter and no masking; only secrets stay on the PC."""
+    if SECRET_MARKERS.search(text) or SECRET_MARKERS.search(f"{c.title}\n{c.origin}"):
+        report.skip("secret_marker", c.path)
+        return None
+    return text
+
+
 def split_for_upload(text: str, limit: int = MAX_MARKDOWN_BYTES - 64 * 1024) -> list[str]:
     """Whole document if it fits; otherwise parts on paragraph breaks, each under the upload size limit."""
     if len(text.encode("utf-8")) <= limit:
@@ -673,7 +841,8 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
                 keep.append(c0)
             report.include(name)
             return
-        screened = screen(base, text, report, mode, origin_is_catalogue_id=True)
+        screened = no_filter_screen(base, text, report) if mode == "off" else \
+            screen(base, text, report, mode, origin_is_catalogue_id=True)
         if screened is None:
             report.refused_keys.update(prev_keys)
             return
@@ -702,8 +871,10 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
             continue
         kind = src.get("kind", "folder")
         mode = src.get("patient_match", "skip")
-        if mode not in ("skip", "redact") or (mode == "redact" and kind != "rag_store"):
-            raise FailClosed(f"patient_match {mode!r} not allowed for {name} ({kind}): redact is only for the verified clinical catalogue")
+        if mode not in ("skip", "redact", "off") or (mode != "skip" and kind != "rag_store"):
+            raise FailClosed(f"patient_match {mode!r} not allowed for {name} ({kind}): only the clinical catalogue may use redact/off")
+        if mode == "off" and not src.get("require_source_under"):
+            raise FailClosed('patient_match "off" needs "require_source_under" (Josh\'s Drive folder rule)')
         root = Path(os.path.expandvars(src.get("root", "")))
         rid = root_id(name, str(root))  # from the configured path, so it stays stable
         if not src.get("root") or not root.is_dir():
@@ -809,6 +980,40 @@ def collect(config: dict[str, Any], state: dict[str, Any], report: Report, synce
 
 # --------------------------------------------------------------------------------------------- cf CLI
 
+MAX_WORKERS = 8
+DEFAULT_WORKERS = 4
+
+
+def parse_item_id(out: str) -> str:
+    """Pull the item id out of `cf ai-search items upload` output; "" when it is not there.
+
+    The CLI may print bare JSON, an API envelope ({"result": {...}}), or JSON after a line of text, so look through
+    wrappers and accept the usual spellings. Only a JSON field counts: never guess an id from free text."""
+    text = (out or "").strip()
+    candidates = [text]
+    start, end = text.find("{"), text.rfind("}")
+    if 0 <= start < end:
+        candidates.append(text[start:end + 1])
+    for cand in candidates:
+        try:
+            data = json.loads(cand)
+        except json.JSONDecodeError:
+            continue
+        queue = [data]
+        while queue:
+            node = queue.pop(0)
+            if isinstance(node, list):
+                queue.extend(node[:1])
+            elif isinstance(node, dict):
+                for field_name in ("id", "item_id", "itemId"):
+                    val = node.get(field_name)
+                    if isinstance(val, (str, int)) and str(val):
+                        return str(val)
+                queue.extend(v for k, v in node.items() if k in ("result", "item", "data", "items") and isinstance(v, (dict, list)))
+        return ""
+    return ""
+
+
 class CfClient:
     def __init__(self, instance: str, cf_bin: str | None = None, namespace: str = "default"):
         self.instance = instance
@@ -838,12 +1043,7 @@ class CfClient:
             ["ai-search", "items", "upload", self.instance, "--name", self.namespace, "--file", str(md_path), "--metadata", meta],
             ["ai-search", "items", "upload", "--id", self.instance, "--name", self.namespace, "--file", str(md_path), "--metadata", meta],
         )
-        try:
-            data = json.loads(out)
-        except json.JSONDecodeError:
-            return ""
-        data = data.get("result", data) if isinstance(data, dict) else data
-        return str(data.get("id") or "") if isinstance(data, dict) else ""
+        return parse_item_id(out)
 
     def find_id(self, key: str) -> str:
         out = self._run(
@@ -909,7 +1109,7 @@ def plan(keep: list[Candidate], readable: set[str], state: dict[str, Any], repor
 
 
 def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], report: Report, client: CfClient,
-          max_tokens: int, allow_mass_delete: bool, state_path: Path) -> None:
+          max_tokens: int, allow_mass_delete: bool, state_path: Path, workers: int = 1) -> None:
     items = state.setdefault("items", {})
 
     def delete_key(k: str) -> None:
@@ -942,21 +1142,29 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
         raise FailClosed("Could not confirm the AI Search instance has its public endpoint OFF; nothing sent")
     if report.tokens_to_upload > max_tokens:
         raise FailClosed(f"Upload is about {report.tokens_to_upload:,} tokens, over --max-tokens {max_tokens:,}; nothing sent")
-    with tempfile.TemporaryDirectory(prefix="libsync_") as tmp:
-        for c in uploads:
-            try:
-                old_id = items.get(c.key, {}).get("item_id") or (client.find_id(c.key) if c.key in items else "")
-                if old_id:
-                    client.delete(old_id)
-                # Forget the old copy before uploading: if the upload fails, the next run uploads again.
+    state_lock = threading.Lock()  # guards items, report counters and every state write
+    workers = max(1, min(int(workers), MAX_WORKERS))
+
+    def upload_one(c: Candidate, tmp: str) -> None:
+        try:
+            with state_lock:
+                known = c.key in items
+                old_id = items.get(c.key, {}).get("item_id") or ""
+            if known and not old_id:
+                old_id = client.find_id(c.key)
+            if old_id:
+                client.delete(old_id)
+            # Forget the old copy before uploading: if the upload fails, the next run uploads again.
+            with state_lock:
                 items.pop(c.key, None)
-                p = Path(tmp) / c.key
-                p.write_text(c.markdown, encoding="utf-8")
-                item_id = client.upload(p, {
-                    "title": c.title[:120], "source": c.source, "origin": (c.shown_origin or c.origin)[:400], "synced_at": state["synced_at"],
-                })
-                p.unlink(missing_ok=True)
-                # Record the upload at once (and save) so a crash or idle-end stop never leaves an untracked copy.
+            p = Path(tmp) / c.key
+            p.write_text(c.markdown, encoding="utf-8")
+            item_id = client.upload(p, {
+                "title": c.title[:120], "source": c.source, "origin": (c.shown_origin or c.origin)[:400], "synced_at": state["synced_at"],
+            })
+            p.unlink(missing_ok=True)
+            # Record the upload at once (and save) so a crash or idle-end stop never leaves an untracked copy.
+            with state_lock:
                 items[c.key] = {
                     "source": c.source, "root_id": c.root_id, "origin": c.origin, "md_sha": c.md_sha, "item_id": item_id or "",
                     "mtime": getattr(c, "_mtime", 0), "size": getattr(c, "_size", 0), "fp": getattr(c, "_fp", ""),
@@ -964,14 +1172,28 @@ def apply(uploads: list[Candidate], deletes: list[str], state: dict[str, Any], r
                 }
                 report.uploaded += 1
                 save_state(state_path, state)
-                if not item_id:
-                    try:
-                        items[c.key]["item_id"] = client.find_id(c.key)
-                    except RuntimeError:
-                        pass  # the key is tracked; a later delete looks the id up again
-            except RuntimeError:
+            if not item_id:
+                try:
+                    found = client.find_id(c.key)
+                except RuntimeError:
+                    found = ""  # the key is tracked; a later delete looks the id up again
+                if found:
+                    with state_lock:
+                        items[c.key]["item_id"] = found
+                        save_state(state_path, state)
+        except RuntimeError:
+            with state_lock:
                 report.upload_errors += 1
                 save_state(state_path, state)
+
+    with tempfile.TemporaryDirectory(prefix="libsync_") as tmp:
+        if workers == 1 or len(uploads) <= 1:
+            for c in uploads:
+                upload_one(c, tmp)
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for fut in [pool.submit(upload_one, c, tmp) for c in uploads]:
+                    fut.result()
         for k in deletes:
             delete_key(k)
     save_state(state_path, state)
@@ -1033,7 +1255,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--limit", type=int, help="stop after this many included documents (for a first small test)")
     ap.add_argument("--max-tokens", type=int, default=20_000_000, help="cost cap for one run (default 20M, about US$11 beyond the free 5M)")
     ap.add_argument("--allow-mass-delete", action="store_true")
+    ap.add_argument("--workers", type=int, default=DEFAULT_WORKERS, help=f"parallel uploads (default {DEFAULT_WORKERS}, max {MAX_WORKERS})")
     args = ap.parse_args(argv)
+    if not 1 <= args.workers <= MAX_WORKERS:
+        ap.error(f"--workers must be 1 to {MAX_WORKERS}")
 
     lock = args.state_dir / "run.lock"
     args.state_dir.mkdir(parents=True, exist_ok=True)
@@ -1059,7 +1284,7 @@ def main(argv: list[str] | None = None) -> int:
             deletes = []  # partial runs never delete
             report.to_delete = 0
         if args.apply:
-            apply(uploads, deletes, state, report, CfClient(args.instance), args.max_tokens, args.allow_mass_delete, state_path)
+            apply(uploads, deletes, state, report, CfClient(args.instance), args.max_tokens, args.allow_mass_delete, state_path, args.workers)
         local = write_local_report(args.state_dir, report)
         out = summary(report, args.apply)
         out["ok"] = report.upload_errors == 0
