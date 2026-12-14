@@ -1199,7 +1199,7 @@
         }
       ],
       "keep_list_coverage": {
-        "clinical-rag": "not registered as a live MCP server yet. One-off test 2026-12-04 (JOSA-245, OpenClaw Main) read the public library only; private library not authenticated. Target: cloud private route /rag-private/mcp with its own rag-private-read key (S2 L1.6, post-L2-12)",
+        "clinical-rag": "live: mcp.servers.clinical-rag-private -> /rag-private/mcp; Authorization header references env var CLINICAL_RAG_PRIVATE_KEY (value from 1Password item 'Clinical RAG agent key - cloud OpenClaw (private)', never inline in chat/PR). Verified 14 Dec 2026 (JOSA-320): key 200 on /rag-private/mcp, 403 on /rag/mcp; agent search tool_called=true, results_returned=true",
         "outlook-local": "via gateway josh-mail MCP on hosted OpenClaw (15-tool filter, added 12 Dec 2026, EE-20261212-13); read-only stores call OK 13 Dec 2026 (6 stores) by Claude Code dispatch",
         "paperclip": "target core (post-L2-12)",
         "chrome-devtools-mcp": "pc-local BrowserNode (:8765/:18889)",
