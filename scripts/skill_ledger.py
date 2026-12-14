@@ -212,8 +212,9 @@ def load_allow(path: Path = ALLOW_PATH) -> dict[tuple[str, str], str]:
 
 
 def iter_text_files(folder: Path):
+    """Every regular file, whatever its suffix (binary bytes are decoded with replacement)."""
     for p in sorted(folder.rglob("*")):
-        if p.is_file() and not p.is_symlink() and p.suffix.lower() in TEXT_SUFFIXES:
+        if p.is_file() and not p.is_symlink():
             yield p
 
 
@@ -331,6 +332,9 @@ def harvest(agent: str, src_dir: Path, since: dt.date | None, apply: bool, root:
             report["skipped"].append({"path": str(skill_md), "why": err or "invalid name"})
             continue
         files = [p for p in sorted(folder.rglob("*")) if p.is_file() and not p.is_symlink()]
+        if not files:
+            report["skipped"].append({"path": str(folder), "why": "no regular files (links are not followed)"})
+            continue
         newest = max(dt.date.fromtimestamp(p.stat().st_mtime) for p in files)
         if since and newest < since:
             continue
@@ -351,7 +355,12 @@ def harvest(agent: str, src_dir: Path, since: dt.date | None, apply: bool, root:
             for f in screen_text(p.read_text(encoding="utf-8", errors="replace"), secret_patterns, patient_check):
                 findings.append(f"{f} in {p.relative_to(folder).as_posix()}")
         if findings:
-            report["held_back"].append({**entry, "findings": findings})
+            held = {**entry, "findings": findings}
+            stale = root / "skills" / "_candidates" / agent / name
+            if apply and stale.is_dir():
+                shutil.rmtree(stale)  # an older staged copy must not look current
+                held["removed_stale_candidate"] = True
+            report["held_back"].append(held)
             continue
         report[kind].append(entry)
         if apply:
@@ -381,6 +390,8 @@ def package(name: str, out_dir: Path, root: Path = ROOT) -> Path:
     extra_keys = sorted(set(r["frontmatter_keys"]) - SPEC_KEYS)
     if extra_keys:
         raise ValueError(f"non-spec frontmatter keys {extra_keys}; Claude.ai upload would reject them")
+    if re.search(r"claude|anthropic", name):
+        raise ValueError("Claude.ai/API reject names containing 'claude' or 'anthropic'")
     if r["metadata_kind"] not in ("dict", "none"):
         raise ValueError("metadata must be a map")
     folder = (root / r["source"]).parent
@@ -391,7 +402,8 @@ def package(name: str, out_dir: Path, root: Path = ROOT) -> Path:
     zpath = out_dir / f"{name}.zip"
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted(folder.rglob("*")):
-            if p.is_file() and not p.is_symlink() and not p.name.startswith("."):
+            parts = p.relative_to(folder).parts
+            if p.is_file() and not p.is_symlink() and not any(x.startswith(".") for x in parts):
                 z.write(p, f"{name}/{p.relative_to(folder).as_posix()}")
     return zpath
 

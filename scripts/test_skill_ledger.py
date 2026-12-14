@@ -148,6 +148,12 @@ class LedgerTests(unittest.TestCase):
         errors, _ = self.r.check()
         self.assertTrue(any(e.startswith("SCREEN skills/doc/SKILL.md") for e in errors))
 
+    def test_non_text_suffixes_are_screened_too(self):
+        self.r.add("keys/SKILL.md", skill("keys"))
+        self.r.add("keys/assets/creds.pem", "-----BEGIN PRIVATE KEY-----\nabc\n")
+        errors, _ = self.r.check()
+        self.assertTrue(any(e.startswith("SCREEN skills/keys/assets/creds.pem: secret:private_key_block") for e in errors))
+
     def test_allow_entry_without_reason_is_refused(self):
         (self.r.tmp / "skills" / "screen-allow.json").write_text(json.dumps(
             {"allow": [{"path": "x", "sha256": "0", "findings": []}]}))
@@ -211,6 +217,19 @@ class HarvestTests(unittest.TestCase):
         finally:
             shutil.rmtree(outside, ignore_errors=True)
 
+    def test_symlink_only_folder_is_skipped_and_held_back_removes_stale_copy(self):
+        (self.agent / "onlylink").mkdir()
+        (self.agent / "onlylink" / "SKILL.md").symlink_to(self.r.tmp / "skills" / "known" / "SKILL.md")
+        self.put("leak/SKILL.md", skill("leak"))
+        L.harvest("hermes-local", self.agent, None, apply=True, root=self.r.tmp)
+        staged = self.r.tmp / "skills" / "_candidates" / "hermes-local" / "leak"
+        self.assertTrue(staged.is_dir())
+        self.put("leak/SKILL.md", skill("leak", body=f"token {FAKE_KEY}\n"))
+        rep = L.harvest("hermes-local", self.agent, None, apply=True, root=self.r.tmp)
+        self.assertEqual([e["name"] for e in rep["held_back"]], ["leak"])
+        self.assertFalse(staged.exists())
+        self.assertTrue(any("no regular files" in s["why"] for s in rep["skipped"]))
+
     def test_since_filter_and_unknown_agent(self):
         self.put("fresh/SKILL.md", skill("fresh"))
         rep = L.harvest("codex", self.agent, dt.date.today() + dt.timedelta(days=1), apply=False, root=self.r.tmp)
@@ -231,6 +250,7 @@ class PackageTests(unittest.TestCase):
     def test_zip_has_folder_root(self):
         self.r.add("tidy/SKILL.md", skill("tidy", 'metadata:\n  owner: josh\n'))
         self.r.add("tidy/references/a.md", "ref\n")
+        self.r.add("tidy/.git/config", "hidden\n")
         z = L.package("tidy", self.out, root=self.r.tmp)
         with zipfile.ZipFile(z) as zf:
             self.assertEqual(sorted(zf.namelist()), ["tidy/SKILL.md", "tidy/references/a.md"])
@@ -242,6 +262,9 @@ class PackageTests(unittest.TestCase):
         self.r.add("leaky/SKILL.md", skill("leaky", body=f"{FAKE_KEY}\n"))
         with self.assertRaises(ValueError):
             L.package("leaky", self.out, root=self.r.tmp)
+        self.r.add("claude-tips/SKILL.md", skill("claude-tips"))
+        with self.assertRaises(ValueError):
+            L.package("claude-tips", self.out, root=self.r.tmp)
 
 
 class RealRepoTest(unittest.TestCase):
