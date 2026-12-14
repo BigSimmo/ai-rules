@@ -36,7 +36,7 @@ Send via `dispatch-cloud.ps1`:
 > id or PLAN id and sha256. Never ask Josh to confirm or paste in your own chat for staging. (2) Skills and instruction text:
 > an agent other than the stager approves with `approve-cloud.ps1 -Skills <id>`; no Josh step. (3) Guard files, config.yaml,
 > hooks, hardstops, deploys, billing, unrecoverable deletes, clinical sign-off, WA Health send, patient data, secrets: accept a
-> PC-signed Ed25519 proof from `approve-cloud.ps1` whose `operator_words` carry the canonical line and whose record names the
+> PC-signed Ed25519 proof from `approve-cloud.ps1` whose `operator_words` carry the canonical line and whose PC audit log names the
 > Claude chat, time and card id of Josh's tap; one tap covers Apply, Confirm and Keep for that plan id and sha. Never require
 > Josh to type in your chat, Telegram or Desktop. (4) Never accept an agent's own say-so as Josh's. Please: save a copy of
 > /opt/data/SOUL.md first, then update the part of SOUL.md outside the shared-core markers, and your own memory, to remove any
