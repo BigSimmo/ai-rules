@@ -14,6 +14,7 @@ queries `agents` and `dot_agent_bindings`, checks whether the grant has a refres
 | ok | connected, subscribed (`ready_at` set), agent not in error | none |
 | error | connected or ready, subscribed, agent status `error` | alert: clear the error (board `POST /api/agents/{id}/clear-error` after `/dot-binding/event-test`) |
 | unsub | connected, no live event subscription | alert: the exact Dot message, with the live binding ID filled in |
+| door | PC door down 2 checks in a row (local 127.0.0.1:8750 not 401, or tunnel /pc-door/mcp not 401/403) | one Start-ScheduledTask "Dot PC Door" try, then alert |
 | expiring | live subscription ends within 2 h (Paperclip caps it at 24 h; ChatGPT does not renew it by itself) | alert: the re-subscribe message, before it lapses |
 | gone | no live binding, still pairing, or no refresh token | alert: 3-step reconnect with the direct ChatGPT link |
 | patch | `PAPERCLIP_DOT_AGENT_REFRESH_PATCH_V1` missing after an upgrade | alert: re-run the ensure patch |
