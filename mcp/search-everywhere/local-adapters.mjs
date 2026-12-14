@@ -12,7 +12,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { extractRecords, genericRecord } from './core.mjs';
+import { EXCLUSIONS, extractRecords, genericRecord } from './core.mjs';
 
 const HOME = os.homedir();
 const LOCAL = process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local');
@@ -254,22 +254,28 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
     const per = String(Math.min(limit, 20));
     // Date bounds go to GitHub before its result limit, so in-range issues aren't crowded out (PR 393 review).
     const from = day(since), to = day(until);
+    // Excluded repositories are left out by GitHub itself (-repo:), so they can't use up the result limit; the
+    // filter below stays as a second check (PR 394 review).
+    const ghQuery = [query, ...(EXCLUSIONS.github_excluded_repos || []).map(r => `-repo:${r}`)].join(' ');
     const updated = from && to ? `${from}..${to}` : from ? `>=${from}` : to ? `<=${to}` : '';
     const [issues, code] = await Promise.allSettled([
-      runFile(paths.gh, ['search', 'issues', '--owner', GITHUB_OWNER, '--include-prs', ...(updated ? ['--updated', updated] : []), '--limit', per, '--json', 'title,url,updatedAt,repository,isPullRequest,body,number', '--', query], { timeoutMs: 11_000 }),
-      runFile(paths.gh, ['search', 'code', '--owner', GITHUB_OWNER, '--limit', per, '--json', 'path,repository,url,textMatches', '--', query], { timeoutMs: 11_000 }),
+      runFile(paths.gh, ['search', 'issues', '--owner', GITHUB_OWNER, '--include-prs', ...(updated ? ['--updated', updated] : []), '--limit', per, '--json', 'title,url,updatedAt,repository,isPullRequest,body,number', '--', ghQuery], { timeoutMs: 11_000 }),
+      runFile(paths.gh, ['search', 'code', '--owner', GITHUB_OWNER, '--limit', per, '--json', 'path,repository,url,textMatches', '--', ghQuery], { timeoutMs: 11_000 }),
     ]);
     if (issues.status === 'rejected' && code.status === 'rejected') throw new Error('gh search failed');
     const list = r => { if (r.status !== 'fulfilled') return []; const v = parseJson(r.value); return Array.isArray(v) ? v : []; };
     const repoName = o => o?.repository?.nameWithOwner || o?.repository?.name || '';
+    // Josh, 14 Dec 2026: every repository except PsychSift. A result with no repository name is dropped too.
+    const blocked = new Set((EXCLUSIONS.github_excluded_repos || []).map(r => r.toLowerCase()));
+    const allowed = o => { const n = repoName(o).toLowerCase(); return n !== '' && !blocked.has(n) && !blocked.has(`${GITHUB_OWNER.toLowerCase()}/${n}`); };
     return [
-      ...list(issues).map(i => ({
+      ...list(issues).filter(allowed).map(i => ({
         title: `${repoName(i)}#${i.number ?? ''} ${i.isPullRequest ? '[PR] ' : ''}${i.title || ''}`.trim(),
         snippet: String(i.body || '').replace(/\s+/g, ' '),
         date: i.updatedAt,
         link: i.url,
       })),
-      ...list(code).map(c => ({
+      ...list(code).filter(allowed).map(c => ({
         title: `${repoName(c)}: ${c.path || ''}`,
         snippet: (c.textMatches || []).map(m => m.fragment || '').join(' … ').replace(/\s+/g, ' '),
         link: c.url,

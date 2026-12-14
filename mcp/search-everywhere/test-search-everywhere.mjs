@@ -319,7 +319,7 @@ test('14 Dec: GitHub searches issues, PRs and code read-only, query after --', a
   for (const a of calls) {
     assert.equal(a[0], 'search');
     assert.equal(a[a.length - 2], '--');
-    assert.equal(a[a.length - 1], '--zzq');
+    assert.equal(a[a.length - 1], '--zzq -repo:BigSimmo/PsychSift', 'excluded repos are left out upstream, before the limit');
     assert.ok(a.includes('--owner') && a[a.indexOf('--owner') + 1] === 'BigSimmo');
   }
 });
@@ -334,4 +334,20 @@ test('14 Dec: GitHub issue search gets the date range before its limit', async (
   calls.length = 0;
   await adapters.github({ query: 'zzq', limit: 1, since: null, until: null });
   assert.ok(!calls.find(a => a[1] === 'issues').includes('--updated'));
+});
+
+test('14 Dec: GitHub never returns PsychSift (issues, PRs or code), whatever the case', async () => {
+  const runFile = async (exe, args) => args[1] === 'issues'
+    ? JSON.stringify([
+      { title: 'Kept', url: 'https://github.com/BigSimmo/demo/issues/1', repository: { nameWithOwner: 'BigSimmo/demo' }, number: 1 },
+      { title: 'Hidden', url: 'https://github.com/BigSimmo/PsychSift/pull/2', repository: { nameWithOwner: 'BigSimmo/PsychSift' }, isPullRequest: true, number: 2 },
+      { title: 'Hidden too', url: 'https://github.com/BigSimmo/psychsift/issues/3', repository: { nameWithOwner: 'bigsimmo/psychsift' }, number: 3 },
+      { title: 'No repo', url: 'https://github.com/x' },
+    ])
+    : JSON.stringify([{ path: 'a.ts', url: 'https://github.com/BigSimmo/PsychSift/blob/x/a.ts', repository: { nameWithOwner: 'BigSimmo/PsychSift' }, textMatches: [] },
+      { path: 'b.ts', url: 'https://github.com/BigSimmo/PsychSift/blob/x/b.ts', repository: { name: 'PsychSift' }, textMatches: [] }]);
+  const { adapters } = makeLocalAdapters({ runFile, paths: { ...DEFAULT_PATHS, gh: process.execPath } });
+  const out = await adapters.github({ query: 'zzq', limit: 10 });
+  assert.deepEqual(out.map(r => r.title), ['BigSimmo/demo#1 Kept']);
+  assert.ok(!JSON.stringify(out).toLowerCase().includes('psychsift'));
 });
