@@ -25,7 +25,8 @@ logs, memory, PRs, posts or other agents.
 1. Pre-flight: on the PC `bu-session preflight` (balance, free slots; zero per-run spend holds under L4-09).
 2. Pick the profile first: `josh-shared` (`38acbc2e-fe4e-4e8a-8208-14789d43a39a`) for signed-in work, and
    `ephemeral-clean` (`e2c444f5-c18e-4d94-9808-97246d0812fa`, no saved sign-ins) for any untrusted public page;
-   never open an untrusted page on `josh-shared`. Then start: `bu-session start`, the `browser-use` MCP
+   never open an untrusted page on `josh-shared`. Then start: `bu-session start --profile josh-shared|ephemeral-clean`
+   (only those two are accepted; no `--profile` means `josh-shared`; same flag on `v4-run`), the `browser-use` MCP
    (`start_remote_daemon("name", profileId=<chosen id>, timeout=N)`, with the other fields in Safe start settings),
    a V4 run with `browserSettings.profileId`, or a CDP URL that carries `profileId`.
 3. Work, then **stop your own browser** (`bu-session stop <id>`, `stop_remote_daemon()`, or
@@ -115,10 +116,11 @@ its report, and does not start a browser on `josh-shared` until it can set `prof
 | --- | --- | --- | --- | --- |
 | Grok Bot and its helper bots (box) | `bu-session` / `bu_session.py` and the `user-Browser-use` MCP | `Overview 06/12/26 22:00` (box OAuth file) | V4 run with `secretBindings` via the REST API (the box helper has no `v4-run` yet); no `agentvault` on the box | Box skill `browser-use-cloud-shared`; `/home/box/shared/browser-use/config.md` |
 | Claude Code (PC) | `browser-use --cli-mcp` (user scope) and `bu-session` | `key` (PC auth file) | `bu-session v4-run --item` | `~/.claude/skills/browser-use-cloud/SKILL.md`; shared rules via `CLAUDE.md` |
-| Claude Desktop (PC) | Not configured as an MCP client for Browser Use | none | none | None for now (Josh, 12 Dec) |
+| Claude Desktop (PC) | `browser-use` MCP in `claude_desktop_config.json` (`bu_mcp_wrapper.py`, no key in the file; the wrapper reads the PC key file) | `key` | none | Same MCP instructions; no skill folder (desktop app) |
 | Codex (PC) | `browser-use --cli-mcp` in `~/.codex/config.toml` and `bu-session` | `key` | `bu-session v4-run --item` | `~/.agents/skills/browser-use-cloud/SKILL.md`; `~/.codex/AGENTS.md` |
 | Antigravity / Gemini CLI (PC) | `bu_mcp_wrapper.py` (cloud-only MCP) and `bu-session` | `key` | `bu-session v4-run --item` | `~/.gemini/config/skills/browser-use-cloud/SKILL.md`; `GEMINI.md` |
 | Grok CLI (PC) | `browser-use` MCP; unattended runs via `grok-headless` | `key` | `bu-session v4-run --item` | `~/.grok/skills/browser-use-cloud/SKILL.md`; `~/.grok/rules` |
+| Copilot CLI (PC) | `browser-use` MCP in `~/.copilot/mcp-config.json` (`bu_mcp_wrapper.py`, no key in the file) and `bu-session` | `key` | `bu-session v4-run --item` | `~/.copilot/skills/browser-use-cloud/SKILL.md` (added 14 Dec 2026) |
 | Hermes Local (PC) | `bu-session` on PATH, `browser-use` MCP in `config.yaml`, Hermes broker as fallback | own key in Credential Manager `HermesSecrets/BROWSER_USE_API_KEY` (project match unconfirmed) | `bu-session v4-run --item`; Hermes `browser_vault` | `%LOCALAPPDATA%\hermes\skills\josh-ops\browser-use-cloud\SKILL.md`; `AGENTS.md` / `SOUL.md` |
 | OpenClaw Local (PC) | `bu-session` on PATH | `key` | `bu-session v4-run --item` | `~/.openclaw-windows-browser/skills/browser-use-cloud/SKILL.md` |
 | Hermes Cloud | `run_cloud.py` V4 hosted runs on the cloud host | `Hermes Cloud 2026-12` | Hermes `browser_vault`; Browser Use vault binding not enabled there | `/opt/data/skills/josh-ops/browser-use-cloud/SKILL.md` (cloud host) |
@@ -151,17 +153,17 @@ allowance (§5); report the cost.
 | Agent | Route | Last end-to-end check | Result |
 | --- | --- | --- | --- |
 | Grok Bot and helper bots (box) | `bu-session` / `bu_session.py`, `user-Browser-use` MCP | not yet run | |
-| Claude Code (PC) | `browser-use` MCP / `bu-session` | not yet run | |
-| Codex (PC) | `browser-use` MCP / `bu-session` | not yet run | |
-| Antigravity (PC) | `bu_mcp_wrapper.py` / `bu-session` | not yet run | |
+| Claude Code (PC) | `browser-use` MCP / `bu-session` | 14 Dec 2026, ~10:30 AWST | PASS: `ephemeral-clean`, 15 min, sensitive-site-block; example.com returned "Example Domain"; stopped; `bu-session list` empty; US$0.000333 |
+| Codex (PC) | `browser-use` MCP / `bu-session` | 14 Dec 2026, ~10:40 AWST | PASS via `codex exec` + `bu-session`: "Example Domain"; stopped; list empty; US$0.000333. Needed `-m gpt-6-luna`: its configured default `gpt-6.3-astra` is rejected on the ChatGPT account (Josh to fix); stdin must be closed (`< NUL`) or `codex exec` waits |
+| Antigravity (PC) | `bu_mcp_wrapper.py` / `bu-session` | 14 Dec 2026, ~10:50-11:05 AWST | FAIL: `agy -p` (two tries, second with `--mode auto`) started an `ephemeral-clean` browser but printed nothing and did not finish in 200 s / 420 s; no title obtained. First orphan stopped by hand (US$0.00067 + proxy US$0.00004); second was gone by the next `bu-session list`. Print mode needs Josh to look |
 | Gemini CLI (PC) | `bu_mcp_wrapper.py` / `bu-session` | dropped 12 Dec 2026 | Not in the setup: Google no longer lets Josh's account run Gemini CLI (Josh's decision, 12 Dec) |
-| Grok CLI (PC) | `browser-use` MCP | not yet run | |
-| Hermes Local (PC) | `bu-session`, `browser-use` MCP | not yet run | |
-| OpenClaw Local (PC) | `bu-session` | not yet run | |
+| Grok CLI (PC) | `browser-use` MCP | 14 Dec 2026, ~10:48 AWST | PASS via `grok-headless --prompt-file` (shell `bu-session`): "Example Domain"; stopped; list empty; US$0.000333. Plain `grok -p` hangs with no output even for a one-word prompt |
+| Hermes Local (PC) | `bu-session`, `browser-use` MCP | 14 Dec 2026, ~11:00 AWST | PASS (2nd try): `hermes chat -Q --oneshot --query-file`; reply "Example Domain", stopped, list empty, US$0.000333. First try replied TITLE=unverified; second used all 12 turns reading `bu_session.py` first |
+| OpenClaw Local (PC) | `bu-session` | 14 Dec 2026, ~11:10 AWST | BLOCKED: `openclaw agent --local` fails before any tool call with "No route-compatible authentication source is configured for openai" (BrowserNode 2026.11.3 hold, openclaw/openclaw#196817). No browser started; US$0 |
 | Hermes Cloud | `run_cloud.py` V4 run | 12 Dec 2026, 12:16 AWST | PASS: example.com on `ephemeral-clean` returned "Example Domain"; browser verified stopped; US$0.001219. Stricter runner (explicit profile) installed through `apply-bundle` after a two-exact-file guard change, Josh-approved and independently reviewed; 58 offline tests pass |
-| OpenClaw Cloud | profile `browser-use` (CDP) | not yet run | |
-| Copilot CLI (PC) | none configured | none, by decision | No browser for now (Josh, 12 Dec); other agents cover browser work |
-| Claude Desktop (PC) | none configured | none, by decision | No browser for now (Josh, 12 Dec); other agents cover browser work |
+| OpenClaw Cloud | profile `browser-use` (CDP) | 14 Dec 2026 (account check only) | NOT RUN. The key in the cloud env is good: `X-Browser-Use-API-Key` returns 200, `Authorization: Bearer` returns 401; the config's `cdpUrl` references `BROWSER_USE_API_KEY`. The 401 came from a Bearer-style call, not from the key. Paperclip runs also lack `operator.admin` (JOSA-321). US$0 |
+| Copilot CLI (PC) | `browser-use` MCP / `bu-session` | 14 Dec 2026 | BLOCKED: wired (MCP entry present, skill added), but `copilot -p` answers "You have exceeded your monthly quota". Not run; US$0 |
+| Claude Desktop (PC) | `browser-use` MCP (`bu_mcp_wrapper.py`) | 14 Dec 2026 | BLOCKED: GUI app, cannot be driven non-interactively. The configured command starts and lists `browser_exec`, `browser_screenshot`, `browser_login`, `browser_feedback`; no browser started. Josh can run the check from a Desktop chat |
 | Dot | PC relay only | via relay | |
 
 Guard run, 12 Dec 2026 (Hermes, PC): preflight US$8.02 credit, 10 free slots; every guard check passed
