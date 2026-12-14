@@ -580,7 +580,7 @@ test('14 Dec: Paperclip asks its issues API for only `limit` issues, GET only, a
   assert.equal(out[0].title, 'JOSA-0 Synthetic task');
   const api = calls.filter(c => c.tool === 'paperclipApiRequest');
   assert.ok(api.every(c => c.args.method === 'GET'), 'read-only');
-  assert.equal(api[1].args.path, '/companies/c-1/issues?q=a%26b%20c&limit=3');
+  assert.ok(api.some(c => c.args.path === '/companies/c-1/issues?q=a%26b%20c&limit=3'));
   await adapters.paperclip({ query: 'x', limit: 2 });
   assert.equal(calls.filter(c => c.args.path === '/companies').length, 1, 'company id is kept');
   apiWorks = false;
@@ -676,6 +676,20 @@ test('14 Dec deploy: walkNames hands back unread folders and a resumed walk fini
   assert.equal(second.complete, true);
   assert.equal(second.files.length, 4);
   assert.equal(second.pending, null);
+});
+
+test('14 Dec deploy: an agent key finds its company through /agents/me, never needing board access', async () => {
+  const calls = [];
+  const callTool = async (route, tool, args) => {
+    calls.push(args.path || tool);
+    if (args.path === '/agents/me') return { content: [{ type: 'text', text: JSON.stringify({ id: 'a-1', companyId: 'c-9', status: 'running' }) }] };
+    if (args.path === '/companies') return { content: [{ type: 'text', text: JSON.stringify({ error: 'Board access required', status: 403 }) }] };
+    return { content: [{ type: 'text', text: JSON.stringify([{ identifier: 'JOSA-2', title: 'Synthetic' }]) }] };
+  };
+  const { adapters } = makeLocalAdapters({ callTool, runFile: async () => '[]', paths: { ...DEFAULT_PATHS, home: os.tmpdir() }, nameIndex: noIndex });
+  assert.equal((await adapters.paperclip({ query: 'x', limit: 5 })).length, 1);
+  await adapters.paperclip({ query: 'y', limit: 5 });
+  assert.deepEqual(calls, ['/agents/me', '/companies/c-9/issues?q=x&limit=5', '/companies/c-9/issues?q=y&limit=5']);
 });
 
 test('14 Dec review: Paperclip treats an error answer as a failure and remembers a failed company lookup', async () => {
