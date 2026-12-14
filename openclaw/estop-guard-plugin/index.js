@@ -49,11 +49,11 @@ export default definePluginEntry({
         try {
           const r = decideCloudExec({ toolName: event?.toolName, params: event?.params, ctx, cfg });
           // One log line per refusal, so a block can be proved from the gateway log (14 Dec 2026).
-          if (r?.block) log(`[josh-estop-guard] Cloud-origin block: tool ${String(event?.toolName ?? '?').slice(0, 40)}: ${String(r.blockReason).slice(0, 240)}`);
+          if (r?.block) { try { log(`[josh-estop-guard] Cloud-origin block: tool ${String(event?.toolName ?? '?').slice(0, 40)}: ${String(r.blockReason).slice(0, 240)}`); } catch { /* still block */ } }
           return r;
         } catch (err) {
           const blockReason = `BLOCKED: Cloud-origin exec check error (fail-closed): ${String(err?.message ?? err).slice(0, 200)}`;
-          log(`[josh-estop-guard] Cloud-origin block: tool ${String(event?.toolName ?? '?').slice(0, 40)}: ${blockReason}`);
+          try { log(`[josh-estop-guard] Cloud-origin block: tool ${String(event?.toolName ?? '?').slice(0, 40)}: ${blockReason}`); } catch { /* still block */ }
           return { block: true, blockReason };
         }
       },

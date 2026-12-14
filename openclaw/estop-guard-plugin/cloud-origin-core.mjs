@@ -375,7 +375,7 @@ function decideNodeAction(action, origin) {
 export function decideCloudExec({ toolName, params, ctx, cfg } = {}) {
   const s = settings(cfg);
   if (!s.enabled) return undefined;
-  const tool = String(toolName ?? '').toLowerCase();
+  const tool = String(toolName ?? '').trim().toLowerCase();
   const isNodeExec = NODE_EXEC_TOOLS.has(tool);
   const isExec = isNodeExec || EXEC_TOOLS.has(tool);
   const isProcessInput = tool === 'process' && PROCESS_INPUT_ACTIONS.test(String(params?.action ?? ''));
@@ -391,12 +391,25 @@ export function decideCloudExec({ toolName, params, ctx, cfg } = {}) {
   if (isProcessInput) {
     return refuse(`BLOCKED: this run was not started by Josh (${origin.signal}), so it cannot type into a running shell. Start a new exec instead.`);
   }
-  const command = params?.command ?? params?.cmd;
-  if (typeof command !== 'string' || !command.trim()) {
+  const base = params?.command ?? params?.cmd;
+  if (typeof base !== 'string' || !base.trim()) {
     return refuse(`BLOCKED: this run was not started by Josh (${origin.signal}) and the command on Josh's PC could not be read (fail-closed).`);
   }
+  // Separate argument lists (args/argv) are part of the command: scan them too, and refuse any that are not plain
+  // strings, so a vital or encoded part cannot hide outside `command` (review of PR 407, 14 Dec 2026).
+  const extra = [];
+  for (const key of ['args', 'argv', 'arguments']) {
+    const v = params?.[key];
+    if (v === undefined || v === null) continue;
+    const list = Array.isArray(v) ? v : [v];
+    if (!list.every(a => typeof a === 'string' || typeof a === 'number')) {
+      return refuse(`BLOCKED: this run was not started by Josh (${origin.signal}) and the command's ${key} on Josh's PC could not be read (fail-closed).`);
+    }
+    extra.push(...list.map(String));
+  }
+  const command = extra.length ? `${base} ${extra.join(' ')}` : base;
   const paths = s.pcNode && s.pcGate ? { node: s.pcNode, gate: s.pcGate } : null;
-  if (paths && isGateSubmit(command, paths)) return undefined;
+  if (paths && !extra.length && isGateSubmit(command, paths)) return undefined;
   // No low-risk shortcut: a plain read of a secret or the ESTOP file is still a vital-set action (review, PR 366).
   const vital = vitalInCommand(command);
   if (!vital.length) return undefined;
