@@ -85,3 +85,4 @@ ESTOP; `Disable-ScheduledTask 'Dot PC Door'`; `-Mode Uninstall`.
 - `server.py`: the MCP server (Python standard library only). Tests: `python -B -m unittest test_server`.
 - `setup-dot-account.ps1`: Install, Verify, Uninstall.
 - `gateway-pc-door.patch`: the gateway change (scope, routing, consent text, service-token refusal).
+- `run_command` on the owner instance stays off until a stronger gate exists: the destructive-command match is best-effort text matching and can be obfuscated around.
