@@ -9,7 +9,7 @@ import { ALL_SOURCES, EXCLUSIONS, runSearch } from './core.mjs';
 
 export const TOOL = Object.freeze({
   name: 'search_everywhere',
-  description: 'Search all of Josh\'s sources at once (Notion, Google Drive, OneDrive, Zotero, Paperclip, Clinical RAG library, mailboxes) and get one ranked list of short results: source, title, snippet, date, link (or file path). Read-only. Open a result with that source\'s own tool. Patient identifiers are masked.',
+  description: 'Search all of Josh\'s sources at once (Notion, Google Drive, OneDrive, Zotero, Paperclip, Clinical RAG library, mailboxes, Supermemory, GitHub, files on this PC, Outlook calendars) and get one merged list of short results (source, title, snippet, date, link or file path) plus a status for each source. Filter with sources, since and until. Read-only. Open a result with that source\'s own tool. Patient identifiers are masked.',
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   inputSchema: {
     type: 'object',
@@ -17,6 +17,7 @@ export const TOOL = Object.freeze({
       query: { type: 'string', description: 'Plain search words.', maxLength: EXCLUSIONS.max_query_chars },
       sources: { type: 'array', items: { type: 'string', enum: [...ALL_SOURCES] }, description: 'Optional: only these sources.' },
       since: { type: 'string', description: 'Optional date (YYYY-MM-DD): skip older results.' },
+      until: { type: 'string', description: 'Optional date (YYYY-MM-DD): skip newer results (with since, a date range).' },
       limit: { type: 'integer', minimum: 1, maximum: EXCLUSIONS.max_limit, default: EXCLUSIONS.default_limit },
     },
     required: ['query'],

@@ -59,9 +59,11 @@ function decodedForms(v) {
   return forms;
 }
 
+// Each field (and each decoded form of it) is tested on its own, so a pattern anchored with ^ matches a path even
+// when a title comes before it (PR 396 review).
 export function isExcludedPath(...values) {
-  const hay = values.filter(Boolean).flatMap(decodedForms).join('\n');
-  return EXCLUDED_PATH_RES.some(re => re.test(hay));
+  const forms = values.filter(Boolean).flatMap(decodedForms);
+  return forms.some(v => EXCLUDED_PATH_RES.some(re => re.test(String(v))));
 }
 
 // True when the fields, read together and with links and paths also URL-decoded, carry patient details.
@@ -106,10 +108,14 @@ export function normaliseArgs(args = {}) {
   limit = Math.min(limit, EXCLUSIONS.max_limit);
   const since = args.since ? toIsoDate(args.since) : null;
   if (args.since && !since) throw new Error('since must be a date such as 2026-12-01');
+  // until: a date alone means the end of that day.
+  let until = args.until ? toIsoDate(/^\d{4}-\d{2}-\d{2}$/.test(String(args.until).trim()) ? `${String(args.until).trim()}T23:59:59.999Z` : args.until) : null;
+  if (args.until && !until) throw new Error('until must be a date such as 2026-12-31');
+  if (since && until && until < since) throw new Error('until is before since');
   let sources = args.sources;
   if (typeof sources === 'string') sources = sources.split(',');
   sources = Array.isArray(sources) && sources.length ? sources.map(s => String(s).trim()).filter(Boolean) : null;
-  return { query, limit, since, sources };
+  return { query, limit, since, until, sources };
 }
 
 function score(item, terms) {
@@ -127,6 +133,24 @@ function score(item, terms) {
   return s;
 }
 
+// Short cache of raw adapter answers (before any door filtering, which runs again on every call), so a repeated or
+// parallel search does not start the same slow PC programs twice. Mail and calendar sources are never cached.
+// Latency audit, 14 Dec 2026: no cache, cloud-door p95 about 20 s.
+const CACHE = new Map();
+const cacheable = name => !/^(mail_|calendar_)/.test(name);
+export function clearSearchCache() { CACHE.clear(); }
+function cacheGet(key, now) {
+  const hit = CACHE.get(key);
+  if (!hit) return undefined;
+  if (hit.expires <= now) { CACHE.delete(key); return undefined; }
+  CACHE.delete(key); CACHE.set(key, hit); // most recently used last
+  return hit.value;
+}
+function cacheSet(key, value, now) {
+  CACHE.set(key, { value, expires: now + EXCLUSIONS.cache_ttl_ms });
+  while (CACHE.size > EXCLUSIONS.cache_max_entries) CACHE.delete(CACHE.keys().next().value);
+}
+
 function withTimeout(promise, ms) {
   let timer;
   return Promise.race([
@@ -136,8 +160,10 @@ function withTimeout(promise, ms) {
 }
 
 /**
- * adapters: { [source]: async ({ query, limit, since }) => Array<{ title, snippet?, date?, link?, path? }> }; an adapter
- * may carry its own timeoutMs (Drive does).
+ * adapters: { [source]: async ({ query, limit, since, until, targeted }) => Array<{ title, snippet?, date?, link?, path? }> }; an adapter
+ * may carry its own timeoutMs (Drive does). targeted is true when a local-door caller named sources, so a slower,
+ * deeper search is acceptable (PC files and OneDrive then search file contents when no file name matches). It is
+ * never true on the cloud door: the edge hub always names its whole PC-door list.
  * A source with no adapter is reported 'unavailable'. Returns { results, sources, dropped, estop? }.
  */
 export async function runSearch(rawArgs, {
@@ -148,11 +174,13 @@ export async function runSearch(rawArgs, {
   timeoutMs = EXCLUSIONS.per_source_timeout_ms,
   estop = () => checkEstop({ estopPath: defaultEstopPath() }).blocked,
   audit = () => {},
+  deadlineMs = EXCLUSIONS.search_deadline_ms,
+  cache = true,
 } = {}) {
   if (door !== 'local' && door !== 'cloud') throw new Error('door must be local or cloud');
   const started = Date.now();
   const sources = {};
-  const dropped = { patient: 0, excluded_path: 0, before_since: 0 };
+  const dropped = { patient: 0, excluded_path: 0, before_since: 0, after_until: 0 };
   if (estop()) {
     audit({ ts: new Date(started).toISOString(), door, client, estop: true, sources_asked: [], counts: {} });
     return { results: [], sources, dropped, estop: true, note: 'ESTOP is on, so nothing was searched.' };
@@ -169,8 +197,22 @@ export async function runSearch(rawArgs, {
 
   const settled = await Promise.all(run.map(async name => {
     try {
-      const items = await withTimeout(Promise.resolve().then(() => adapters[name]({ query: args.query, limit: args.limit, since: args.since })), adapters[name].timeoutMs || timeoutMs);
-      return { name, items: Array.isArray(items) ? items : [] };
+      // The cloud door answers the edge hub, which waits 20 s for the whole PC reply, so no cloud source may run
+      // longer than cloud_source_timeout_ms (Grok, 14 Dec 2026: one 20 s source made every PC source time out).
+      const limitMs = adapters[name].timeoutMs || timeoutMs;
+      const capped = door === 'cloud' ? Math.min(limitMs, EXCLUSIONS.cloud_source_timeout_ms || limitMs) : limitMs;
+      // One deadline for the whole search on both doors: a slow source is marked timed out and the rest answer.
+      // targeted changes the answer only for the file sources (content fallback), so only they key on it; other
+      // answers stay shared between the doors.
+      const deep = EXCLUSIONS.cloud_titles_only_sources?.includes(name) && door === 'local' && Boolean(args.sources);
+      const key = JSON.stringify([name, args.query, args.limit, args.since || '', args.until || '', Boolean(deep)]);
+      const useCache = cache && cacheable(name);
+      const hit = useCache ? cacheGet(key, Date.now()) : undefined;
+      if (hit) return { name, items: hit };
+      const items = await withTimeout(Promise.resolve().then(() => adapters[name]({ query: args.query, limit: args.limit, since: args.since, until: args.until, targeted: door === 'local' && Boolean(args.sources) })), Math.min(capped, deadlineMs || capped));
+      const list = Array.isArray(items) ? items : [];
+      if (useCache) cacheSet(key, list, Date.now());
+      return { name, items: list };
     } catch (err) {
       return { name, error: err?.timeout ? 'timeout' : 'error', why: redactSecrets(String(err?.message || err)).slice(0, 200) };
     }
@@ -181,12 +223,16 @@ export async function runSearch(rawArgs, {
   for (const r of settled) {
     if (r.error) { sources[r.name] = { status: r.error, reason: r.why }; continue; }
     let count = 0;
-    const titlesOnly = EXCLUSIONS.titles_only_sources.includes(r.name);
+    // Cloud door: file sources give names and paths only, never a content snippet (Josh, 14 Dec 2026), even when the
+    // Windows Search fallback answered.
+    const titlesOnly = EXCLUSIONS.titles_only_sources.includes(r.name)
+      || (door === 'cloud' && (EXCLUSIONS.cloud_titles_only_sources || []).includes(r.name));
     for (const raw of r.items) {
       if (!raw || typeof raw !== 'object') continue;
       if (isExcludedPath(raw.title, raw.link, raw.path)) { dropped.excluded_path += 1; continue; }
       const date = toIsoDate(raw.date);
       if (args.since && date && date < args.since) { dropped.before_since += 1; continue; }
+      if (args.until && date && date > args.until) { dropped.after_until += 1; continue; }
       let title = clip(redactSecrets(raw.title || '(untitled)'), EXCLUSIONS.title_max_chars);
       let snippet = titlesOnly ? '' : clip(redactSecrets(raw.snippet || ''), EXCLUSIONS.snippet_max_chars);
       let link = raw.link && !isExcludedPath(raw.link) ? redactSecrets(String(raw.link)).slice(0, 500) : null;
@@ -206,6 +252,8 @@ export async function runSearch(rawArgs, {
       }
       const item = { source: r.name, title, snippet, date, link };
       if (path) item.path = path;
+      // Supermemory hits carry their space; a space name is a fixed label, never caller text.
+      if (typeof raw.space === 'string' && /^[a-z0-9_-]{1,64}$/i.test(raw.space)) item.space = raw.space;
       pool.push(item);
       count += 1;
     }
