@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "audit_date": "2026-12-09",
-  "manifest_sha256": "6201c2789489e2aebb07c313396f8c54002a1b2945ae59b8f4800a86e18d5718",
+  "manifest_sha256": "8f651c5b9a6c87a3bab2f33306823de3675ba80324b910b49ad1642752d968fc",
   "publish_targets": [
     "crosswalk",
     "edge-hub"
