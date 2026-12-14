@@ -65,3 +65,25 @@ test('nothing new means no task; failed sources are reported by name only', asyn
   assert.ok(res.problems.includes('agent_errors/paperclip: timeout'));
   assert.equal(awstDate(new Date('2026-12-14T16:30:00Z')), '2026-12-15');
 });
+
+test('a failed search keeps its old watermark; a working one moves on (Codex review)', async () => {
+  const mk = () => { const calls = []; return { calls, search: async (a) => { calls.push(a); const down = a.sources.includes('paperclip'); return { sources: Object.fromEntries(a.sources.map(s => [s, { status: down ? 'timeout' : 'ok' }])), results: [] }; } }; };
+  const r1 = await runAlerts({ client: mk(), state: { lastRun: '2026-12-13T23:30:00Z', seen: [] }, now: new Date('2026-12-14T23:30:00Z') });
+  assert.equal(r1.nextState.watermarks.agent_errors, '2026-12-13T23:30:00Z');
+  assert.equal(r1.nextState.watermarks.renewals, '2026-12-14T23:30:00.000Z');
+  const c2 = mk();
+  await runAlerts({ client: c2, state: r1.nextState, now: new Date('2026-12-15T23:30:00Z') });
+  assert.equal(c2.calls.find(x => x.sources.includes('paperclip')).since, '2026-12-13');
+  assert.equal(c2.calls.find(x => x.sources.includes('mail_personal')).since, '2026-12-14');
+});
+
+test('same-subject mail on different days counts as new (Codex review)', async () => {
+  const rows = [{ q: 'invoice', source: 'mail_personal', title: 'Made-up invoice', date: '2026-12-10T01:00:00Z' }];
+  const state = { lastRun: '2026-12-13T23:30:00Z', seen: [] };
+  const a = await runAlerts({ client: fakeClient(rows), state, now: new Date('2026-12-14T23:30:00Z') });
+  assert.equal(a.total, 1);
+  const b = await runAlerts({ client: fakeClient([{ ...rows[0], date: '2026-12-20T01:00:00Z' }]), state: a.nextState, now: new Date('2026-12-21T23:30:00Z') });
+  assert.equal(b.total, 1);
+  const again = await runAlerts({ client: fakeClient([{ ...rows[0], date: '2026-12-20T01:00:00Z' }]), state: b.nextState, now: new Date('2026-12-22T23:30:00Z') });
+  assert.equal(again.total, 0);
+});

@@ -52,8 +52,10 @@ export const SAVED_SEARCHES = Object.freeze([
 const LOCAL = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
 export const DEFAULT_STATE = path.join(LOCAL, 'search-everywhere', 'saved-alerts-state.json');
 
+// Mail and calendar results carry no link, path or id, so their date tells repeat messages and occurrences with the
+// same subject apart (Codex review, ai-rules 400).
 export const resultKey = (search, r) =>
-  createHash('sha256').update([search, r.source, r.title || '', r.link || r.path || r.id || ''].join('\u0000')).digest('hex').slice(0, 32);
+  createHash('sha256').update([search, r.source, r.title || '', r.link || r.path || r.id || r.date || ''].join('\u0000')).digest('hex').slice(0, 32);
 
 // Perth has no daylight saving: AWST is UTC+8 all year.
 export const awstDate = (d = new Date()) => new Date(d.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
@@ -87,22 +89,28 @@ const oneLine = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 160);
 export async function runAlerts({ client, state, now = new Date(), searches = SAVED_SEARCHES }) {
   const seen = new Set(state.seen || []);
   const first = !state.lastRun;
-  const since = state.lastRun ? state.lastRun.slice(0, 10) : undefined;
+  // Each search keeps its own watermark, moved on only when every query and source of that search answered, so an
+  // outage is searched again next run instead of skipped (Codex review, ai-rules 400). Seen hashes stop repeats.
+  const watermarks = { ...(state.watermarks || {}) };
   const sections = [];
   const problems = [];
   const newKeys = [];
   for (const s of searches) {
     const lines = [];
+    const mark = watermarks[s.key] || state.lastRun;
+    const since = mark ? mark.slice(0, 10) : undefined;
+    let complete = true;
     for (const query of s.queries) {
       let out;
       try {
         out = await client.search({ query, sources: s.sources, limit: 30, ...(s.sinceLastRun && since ? { since } : {}) });
       } catch (err) {
         problems.push(`${s.key}: search failed (${oneLine(err.message).slice(0, 80)})`);
+        complete = false;
         continue;
       }
       for (const [src, st] of Object.entries(out.sources || {})) {
-        if (st.status !== 'ok' && st.status !== 'excluded') problems.push(`${s.key}/${src}: ${st.status}`);
+        if (st.status !== 'ok' && st.status !== 'excluded') { problems.push(`${s.key}/${src}: ${st.status}`); complete = false; }
       }
       for (const r of out.results || []) {
         const k = resultKey(s.key, r);
@@ -114,10 +122,11 @@ export async function runAlerts({ client, state, now = new Date(), searches = SA
         lines.push(`- [${r.source}] ${oneLine(r.title)}${tail}`);
       }
     }
+    watermarks[s.key] = complete || !mark ? now.toISOString() : mark;
     if (lines.length) sections.push({ label: s.label, lines });
   }
   const total = sections.reduce((n, x) => n + x.lines.length, 0);
-  const nextState = { lastRun: now.toISOString(), seen: [...seen].slice(-5000) };
+  const nextState = { lastRun: now.toISOString(), watermarks, seen: [...seen].slice(-5000) };
   if (first || !total) return { create: null, total, first, problems: [...new Set(problems)], nextState };
   const date = awstDate(now);
   const body = [
