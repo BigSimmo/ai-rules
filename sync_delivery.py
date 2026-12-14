@@ -1,6 +1,6 @@
 """Private managed delivery. No providers; cooperating lock plus expected-byte recovery."""
 from pathlib import Path
-import argparse, contextlib, hashlib, json, os, stat, tempfile, time
+import argparse, contextlib, hashlib, json, os, stat, subprocess, tempfile, time
 
 DERIVED_RULES = {'core': 'core.md', 'detail': 'working-rules.md',
                  'curated': 'curated-supermemory-saving.md'}
@@ -268,22 +268,48 @@ def apply(sources,items,replace=os.replace):
             tmp.unlink(missing_ok=True)
             if backup is not None and str(backup) not in retained: backup.unlink(missing_ok=True)
 
-def capture_agent_edits(root,home):
+def capture_agent_edits(root,home,revision=None,snapshot=None):
     """Save edits to managed blocks as proposals before a full sync.
     Absent watcher (fixtures) = no-op.
     A failing capture stops the sync, so an edit is never overwritten unsaved."""
     w=root/'rules-watch.py'
-    if os.environ.get('RULES_WATCH_INNER') or not w.exists(): return
+    if not w.exists(): return
     import importlib.util, datetime
     spec=importlib.util.spec_from_file_location('rules_watch',w); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     now=datetime.datetime.now()
-    for item in m.edited(root,home):
+    edits=m.edited(root,home,revision=revision,snapshot=snapshot)
+    if m.INVALID: raise ValueError('invalid markers in delivery snapshot')
+    for item in edits:
         print(f'captured         {m.capture(item,now).name} (pending owner review)')
 
 
-def run(root,home,scope,check=False,sandbox=False,install_missing=False):
+def require_current_source(root):
+    """Verify the live branch without trusting or updating the cached tracking ref."""
+    def git(*args):
+        return subprocess.run(
+            ['git','--no-optional-locks','-C',str(root),*args], check=True,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30,
+            env={**os.environ,'GIT_TERMINAL_PROMPT':'0','GCM_INTERACTIVE':'never'},
+        ).stdout.strip()
+
+    try:
+        remote=git('ls-remote','--exit-code','--refs','origin','refs/heads/main').split()
+        head=git('rev-parse','--verify','HEAD')
+        dirty=git('status','--porcelain','--untracked-files=no')
+    except (OSError,subprocess.SubprocessError) as error:
+        raise ValueError('cannot verify current origin/main; no delivery attempted') from error
+    if len(remote)!=2 or remote[1]!=b'refs/heads/main':
+        raise ValueError('cannot verify current origin/main; no delivery attempted')
+    if head!=remote[0]:
+        raise ValueError('source HEAD does not match current origin/main; use a clean current checkout or checked release')
+    if dirty:
+        raise ValueError('source has tracked changes; use a clean current checkout or checked release')
+    return head.decode('ascii')
+
+
+def run(root,home,scope,check=False,sandbox=False,install_missing=False,source_check=None):
     if sandbox: home=check_sandbox_home(home)
-    def execute():
+    def execute(revision=None):
         sources,items,notes=plan(root,home,scope,install_missing=install_missing)
         for p,old,data in items:
             if old is None and check: continue
@@ -295,6 +321,7 @@ def run(root,home,scope,check=False,sandbox=False,install_missing=False):
             elif n[0]=='deliver' and check: print(f'SKILL DIFFERS    {n[1]}: {n[2]}')
         conflicts=any(n[0]=='CONFLICT' for n in notes)
         if check: return int(any(old!=data for _,old,data in items) or conflicts)
+        if scope=='all' and not sandbox: capture_agent_edits(root,home,revision,sources)
         apply(sources,items)
         if not sandbox: record_delivered_hashes(root,scope)
         for p,old,data in items:
@@ -305,8 +332,8 @@ def run(root,home,scope,check=False,sandbox=False,install_missing=False):
     with lock(root/'.rules-sync-lock'):
         if scope=='local': return execute()
         with lock(home/'.rules-sync-lock'):
-            if scope=='all' and not sandbox: capture_agent_edits(root,home)  # under both locks, just before the write
-            return execute()
+            revision=source_check(root) if not sandbox and source_check else None
+            return execute(revision)
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('--scope',choices=['all','local','codex-subagents','skills'],default='all'); parser.add_argument('mode',choices=['sync','--check'],nargs='?',default='sync'); parser.add_argument('--check',action='store_true')
@@ -314,5 +341,5 @@ if __name__=='__main__':
     parser.add_argument('--sandbox-home',help=f'deliver into this marked test home (needs {SANDBOX_MARKER}) without recording delivery state; never the real home')
     args=parser.parse_args()
     home=Path(args.sandbox_home) if args.sandbox_home else Path(os.environ.get('HOME',Path.home()))
-    try: raise SystemExit(run(Path(__file__).resolve().parent,home,args.scope,args.check or args.mode=='--check',sandbox=bool(args.sandbox_home),install_missing=args.install_missing))
+    try: raise SystemExit(run(Path(__file__).resolve().parent,home,args.scope,args.check or args.mode=='--check',sandbox=bool(args.sandbox_home),install_missing=args.install_missing,source_check=require_current_source))
     except (ValueError,OSError,KeyError) as e: print(f'UPDATE FAILED    {e}'); raise SystemExit(1)

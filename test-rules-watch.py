@@ -28,8 +28,10 @@ class RulesWatch(unittest.TestCase):
         self.home = self.tmp / 'home'
         self.repo = self.tmp / 'repo'
         self.repo.mkdir()
-        for script in ('rules-watch.py', 'sync_delivery.py'):
+        scripts = ('rules-watch.py', 'sync_delivery.py', 'alignment-check.py', 'sync.sh')
+        for script in scripts:
             shutil.copyfile(ROOT / script, self.repo / script)
+        (self.repo / 'shared-feature-deploy.py').write_text('# unrelated feature fixture\n', encoding='utf-8')
 
         target = '.codex/AGENTS.md'
         rows = [
@@ -42,10 +44,14 @@ class RulesWatch(unittest.TestCase):
         )
         (self.repo / 'allocation.md').write_bytes(b'Existing allocation.\n')
         self.git('init', '-q', '-b', 'main')
+        self.git('add', 'allocation.md', 'sync-contract.json', 'shared-feature-deploy.py', *scripts)
         self.commit_source('Initial fixture rules.')
         self.merge_source('published-first', OLDER)
         self.merge_source('published-second', CURRENT)
-        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        self.upstream = self.tmp / 'upstream.git'
+        self.git('clone', '-q', '--bare', str(self.repo), str(self.upstream))
+        self.git('remote', 'add', 'origin', str(self.upstream))
+        self.git('fetch', '-q', 'origin')
         for row in rows:
             path = self.home / row['target']
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -63,14 +69,14 @@ class RulesWatch(unittest.TestCase):
         self.delivered = self.tmp / 'delivered-hashes.json'
         self.env = dict(os.environ, HOME=str(self.home), RULES_WATCH_STATE=str(self.state),
                         RULES_WATCH_PROPOSALS=str(self.proposals), RULES_DELIVERED_HASHES=str(self.delivered),
-                        PYTHONIOENCODING='utf-8')
+                        PYTHONIOENCODING='utf-8', GIT_ALLOW_PROTOCOL='file')
         self.env.pop('RULES_WATCH_INNER', None)
 
     def git(self, *args):
         return subprocess.run(
             ['git', '-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture',
              '-c', 'commit.gpgSign=false', '-C', str(self.repo), *args],
-            check=True, capture_output=True, text=True,
+            check=True, capture_output=True, text=True, env={**os.environ, 'GIT_ALLOW_PROTOCOL': 'file'},
         ).stdout.strip()
 
     def commit_source(self, core):
@@ -93,11 +99,15 @@ class RulesWatch(unittest.TestCase):
         self.git('switch', '-q', 'main')
         self.git('merge', '--no-ff', '--no-edit', branch)
 
-    def run_cli(self, script, *args):
+    def run_cli(self, script, *args, root=None):
         return subprocess.run(
-            [sys.executable, '-B', str(self.repo / script), *args],
+            [sys.executable, '-B', str((root or self.repo) / script), *args],
             env=self.env, capture_output=True, text=True,
         )
+
+    def publish_fixture_tip(self):
+        self.git('-C', str(self.upstream), 'fetch', '-q', str(self.repo), 'main:main')
+        self.git('fetch', '-q', 'origin')
 
     def watch(self, *args):
         return self.run_cli('rules-watch.py', *args)
@@ -156,6 +166,142 @@ class RulesWatch(unittest.TestCase):
         self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
         self.assertEqual(self.proposal_files(), [])
 
+    def test_stale_dirty_main_is_blocked_even_when_cached_ref_matches_it(self):
+        self.git('checkout', '-q', '-B', 'main', 'HEAD~1')
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        stale = self.git('rev-parse', 'HEAD')
+        (self.repo / 'allocation.md').write_bytes(b'Dirty old allocation.\n')
+        before = {p: p.read_bytes() for p in self.home.rglob('*.md')}
+        result = self.sync()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('does not match current origin/main', result.stdout)
+        self.assertEqual({p: p.read_bytes() for p in before}, before)
+        self.assertEqual(self.proposal_files(), [])
+        self.assertFalse(self.delivered.exists())
+        self.assertEqual(self.git('rev-parse', 'refs/remotes/origin/main'), stale)
+
+    def test_current_dirty_source_is_blocked_without_reset(self):
+        path = self.repo / 'allocation.md'
+        path.write_bytes(b'Unpublished allocation.\n')
+        self.git('add', 'allocation.md')
+        before = self.client.read_bytes()
+        result = self.sync()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('tracked changes', result.stdout)
+        self.assertEqual(self.client.read_bytes(), before)
+        self.assertEqual(path.read_bytes(), b'Unpublished allocation.\n')
+        self.assertEqual(self.git('diff', '--cached', '--name-only'), 'allocation.md')
+
+    def test_checked_detached_release_delivers_from_current_tip_not_dirty_main(self):
+        self.replace_block(CORE, OLDER)
+        (self.repo / 'core.md').write_bytes(b'Dirty primary checkout.\n')
+        expected = self.git('rev-parse', 'HEAD')
+        self.git('fetch', '-q', 'origin', 'main')
+        self.assertEqual(self.git('rev-parse', 'refs/remotes/origin/main'), expected)
+        release = self.tmp / 'release'
+        self.git('worktree', 'add', '-q', '--detach', str(release), expected)
+        result = self.run_cli('sync_delivery.py', '--scope', 'all', root=release)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
+        self.assertEqual((self.repo / 'core.md').read_bytes(), b'Dirty primary checkout.\n')
+
+    def test_origin_unavailable_blocks_apply_but_check_stays_offline(self):
+        self.git('remote', 'set-url', 'origin', str(self.tmp / 'missing.git'))
+        self.replace_block(CORE, OLDER)
+        before = self.client.read_bytes()
+        preview = self.run_cli('sync_delivery.py', '--scope', 'all', '--check')
+        self.assertEqual(preview.returncode, 1, preview.stdout + preview.stderr)
+        self.assertIn('DIFFERS', preview.stdout)
+        result = self.sync()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('cannot verify current origin/main', result.stdout)
+        self.assertEqual(self.client.read_bytes(), before)
+
+    def test_busy_home_lock_refuses_before_source_verification(self):
+        self.git('remote', 'set-url', 'origin', str(self.tmp / 'missing.git'))
+        home_lock = self.home / '.rules-sync-lock'
+        home_lock.mkdir()
+        result = self.sync()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('live sync lock busy; no takeover', result.stdout)
+        self.assertTrue(home_lock.is_dir())
+        self.assertFalse((self.repo / '.rules-sync-lock').exists())
+
+    def alignment_fix(self):
+        # Real alignment CLI, sync.sh, watcher and delivery. Stub only the unrelated
+        # estate probes/writers and feature deployer; their live paths must never run.
+        result_dir = self.tmp / 'alignment'
+        bootstrap = '''
+import json, runpy, shutil, subprocess, sys
+from pathlib import Path
+
+root = Path.cwd()
+run = subprocess.run
+
+def offline(cmd, *args, **kwargs):
+    if Path(cmd[1]).name == 'sync.sh':
+        bash = cmd[0] if Path(cmd[0]).is_file() else shutil.which('bash')
+        return run([bash, *cmd[1:]], *args, **kwargs)
+    if Path(cmd[1]).name in ('rules-watch.py', 'sync_delivery.py'):
+        return run(cmd, *args, **kwargs)
+    if Path(cmd[1]).name == 'check-rules-freshness.py':
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({'status': 'equal-with-explicit-loading-gaps'}))
+    if Path(cmd[1]).name == 'rules-batch.py' or (cmd[0] == 'powershell' and '-Check' in cmd):
+        return subprocess.CompletedProcess(cmd, 0, 'offline fixture')
+    if '-I' in cmd or (cmd[0] == 'powershell' and '-File' in cmd):
+        return subprocess.CompletedProcess(cmd, 0, '')
+    raise AssertionError(f'unexpected subprocess: {cmd}')
+
+subprocess.run = offline
+sys.argv = [str(root / 'alignment-check.py'), '--fix', '--dir', sys.argv[1]]
+runpy.run_path(sys.argv[0], run_name='__main__')
+'''
+        result = subprocess.run(
+            [sys.executable, '-B', '-c', bootstrap, str(result_dir)], cwd=self.repo,
+            env=self.env, capture_output=True, text=True,
+        )
+        self.assertTrue((result_dir / 'alignment-latest.json').is_file(), result.stdout + result.stderr)
+        receipt = json.loads((result_dir / 'alignment-latest.json').read_text(encoding='utf-8'))
+        return result, {row['area']: row for row in receipt['areas']}
+
+    def test_alignment_fix_stale_source_blocks_delivery_and_proposals(self):
+        self.git('switch', '-q', '--detach', 'HEAD~1')
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        cached = self.git('rev-parse', 'HEAD')
+        self.replace_block(ALLOCATION, 'Unpublished local draft on a stale checkout.')
+        before = {p: p.read_bytes() for p in self.home.rglob('*.md')}
+
+        result, areas = self.alignment_fix()
+
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(areas['rules_sync']['state'], 'red')
+        self.assertIn('does not match current origin/main', areas['rules_sync']['line'])
+        self.assertEqual(areas['rules_watch']['state'], 'red')
+        self.assertEqual({p: p.read_bytes() for p in self.home.rglob('*.md')}, before)
+        self.assertFalse(self.proposals.exists())
+        self.assertFalse(self.delivered.exists())
+        self.assertEqual(self.git('rev-parse', 'refs/remotes/origin/main'), cached)
+        self.assertIn('does not match current origin/main', areas['rules_watch']['line'])
+        self.assertEqual(json.loads(self.state.read_text(encoding='utf-8'))['result'], 'red')
+
+    def test_alignment_fix_current_source_refreshes_and_saves_only_the_edit(self):
+        draft = 'Unpublished local draft on the current checkout.'
+        self.replace_block(CORE, OLDER)
+        self.replace_block(ALLOCATION, draft)
+
+        result, areas = self.alignment_fix()
+
+        # Unrelated estate reports are intentionally absent, so overall is amber.
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(areas['rules_sync']['state'], 'green')
+        self.assertIn('now equal', areas['rules_sync']['line'])
+        self.assertEqual(areas['rules_watch']['state'], 'green')
+        self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
+        self.assertNotIn(OLDER, self.client.read_text(encoding='utf-8'))
+        self.assertEqual(len(self.proposal_files()), 1)
+        self.assert_proposed(draft)
+        self.assertTrue(self.delivered.is_file())
+
     def test_feature_branch_and_unproven_legacy_digest_are_captured(self):
         draft = 'Version from an unpublished branch.'
         self.git('switch', '-qc', 'feature')
@@ -176,7 +322,7 @@ class RulesWatch(unittest.TestCase):
         self.commit_source(CURRENT)
         self.git('switch', '-q', 'main')
         self.git('merge', '--no-ff', '--no-edit', 'feature')
-        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        self.publish_fixture_tip()
         self.replace_block(CORE, interim)
         self.assertEqual(self.watch('--check').returncode, 1)
         result = self.sync()
@@ -191,7 +337,7 @@ class RulesWatch(unittest.TestCase):
         self.commit_source(final)
         self.git('switch', '-q', 'main')
         self.git('merge', '--ff-only', 'linear')
-        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        self.publish_fixture_tip()
         self.replace_block(CORE, interim)
         self.assertEqual(self.watch('--check').returncode, 1)
         result = self.sync()
@@ -199,13 +345,52 @@ class RulesWatch(unittest.TestCase):
         self.assert_proposed(interim)
         self.assertIn(final, self.client.read_text(encoding='utf-8'))
 
-    def test_missing_publication_ref_preserves_unknown_version_for_review(self):
+    def test_draft_arriving_at_restore_is_saved(self):
+        self.replace_block(CORE, OLDER)
+        draft = 'Draft arriving before locked delivery.'
+        hook = self.tmp / 'sitecustomize.py'
+        hook.write_text('import sys, pathlib\n'
+                        'if sys.argv[0].endswith("sync_delivery.py"):\n'
+                        f'    p = pathlib.Path({str(self.client)!r})\n'
+                        f'    p.write_bytes(p.read_bytes().replace({OLDER.encode()!r}, {draft.encode()!r}))\n')
+        self.env['PYTHONPATH'] = str(self.tmp)
+        result = self.watch()
+        self.assert_proposed(draft)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(json.loads(self.state.read_text())['result'], 'amber')
+
+    def test_published_only_drift_refreshes_without_proposals(self):
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD~2')
+        self.replace_block(CORE, OLDER)
+        result = self.watch()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.proposal_files(), [])
+        self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
+        state = json.loads(self.state.read_text())
+        self.assertEqual(state['result'], 'green')
+        self.assertTrue(state['stamps'] and all(r['current'] for r in state['stamps']))
+
+    def test_verified_history_beats_stale_tracking_ref(self):
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD~2')
+        for run, expected in ((self.sync, 0), (self.watch, 1)):
+            self.replace_block(CORE, OLDER)
+            self.replace_block(ALLOCATION, 'Local unpublished change.')
+            result = run()
+            self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+            if expected == 1:
+                self.assertIn('AMBER 1 agent edit', result.stdout)
+            self.assert_proposed('Local unpublished change.')
+            self.assertEqual(len(self.proposal_files()), 1)
+            self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
+
+    def test_missing_cached_ref_is_conservative_offline_but_apply_verifies_history(self):
         self.git('update-ref', '-d', 'refs/remotes/origin/main')
         self.replace_block(CORE, OLDER)
         self.assertEqual(self.watch('--check').returncode, 1)
         result = self.sync()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assert_proposed(OLDER)
+        self.assertEqual(self.proposal_files(), [])
+        self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
 
     def test_duplicate_markers_do_not_mutate_target(self):
         self.replace_block(CORE, 'Nested marker.\n<!-- END:josh-rules-core -->')
