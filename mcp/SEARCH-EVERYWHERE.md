@@ -57,6 +57,7 @@ Change, 12 Dec 2026: Josh chose (decision card in the search-connector build ses
 ## Behaviour
 
 - Filters (14 Dec 2026): `sources`, `since` and `until` (a date range); results come back as one merged list with dates, plus a status for each source.
+- New sources (14 Dec 2026, local door only for now): `pc_files` searches the Windows Search index in Documents, Desktop, Downloads and D:\Repos only. Secrets (D:\secrets, `.ssh`, `.env`, key files), clinical folders (HealthWA-Attachments, Therapy) and PsychSift copies (D:\Repos\*psychsift*, D:\Repos\Database, D:\Repos\_backups) never come back. `calendar_personal` and `calendar_wa_health` read Outlook calendars, split by mailbox domain like mail, and return subject, time and place only (never body, attendees or organiser). The default window is 30 days back to 90 days ahead, or `since`..`until`. All three are in `cloud_excluded_sources` until Josh decides otherwise.
 
 - Each source gets its own time limit (about 8 seconds). A slow or failed source doesn't hold up the rest; the response lists which sources answered.
 - Optional arguments: `sources` (pick some), `since` (date), `limit` (default 20).
