@@ -15,7 +15,8 @@
 # Branches (state read from the dot_agent_bindings and agents tables):
 #   ok        binding connected, ready_at set, agent not in error              -> nothing
 #   (a) error binding connected and ready, agent status error                   -> alert: refresh the connection
-#   (b) unsub binding connected, ready_at empty (event subscription missing)    -> alert: Dot message + binding id
+#   (b) unsub binding connected, no live event subscription                     -> alert: Dot message + binding id
+#   expiring  live subscription ends within 2 h (Paperclip caps it at 24 h)    -> alert: re-subscribe message, before it lapses
 #   (c) gone  no live binding, or still pairing, or the grant has no refresh    -> alert: 3-step reconnect
 #   patch     PAPERCLIP_DOT_AGENT_REFRESH_PATCH_V1 missing from oauth.js        -> alert (any branch)
 param(
@@ -31,6 +32,7 @@ $Notify   = Join-Path $Root 'notify-josh.ps1'
 $Gcloud   = Join-Path $env:LOCALAPPDATA 'Google\Cloud SDK\google-cloud-sdk\bin\gcloud.cmd'
 $PluginLink = 'https://chatgpt.com/settings/plugins-settings/plugin_asdk_app_6b192f6dbfc4819194328f2afaec50f3'
 $RepeatHours = 12
+$WarnHours = 2   # warn this long before the 24 h event subscription runs out
 
 function Write-Log([string]$m) { Add-Content -LiteralPath $Log -Value ("{0} {1}" -f (Get-Date -Format s), $m) -Encoding UTF8 }
 
@@ -40,7 +42,11 @@ function Get-DotState {
 select json_build_object(
  'agentStatus', (select status from agents where id='$Agent'),
  'binding', (select json_build_object('id',b.id,'status',b.status,'generation',b.generation,'ready',b.ready_at is not null,
-             'refresh', exists(select 1 from mcp_oauth_tokens t where t.grant_id=b.grant_id and t.kind='refresh'))
+             'refresh', exists(select 1 from mcp_oauth_tokens t where t.grant_id=b.grant_id and t.kind='refresh'),
+             'subHoursLeft', (select round(extract(epoch from (max(e.expires_at) - now()))/3600.0, 2) from mcp_event_subscriptions e
+                              where e.binding_id=b.id and e.stopped_at is null and e.expires_at > now()),
+             'subExpires', (select to_char(max(e.expires_at) at time zone 'Australia/Perth','DD Mon HH24:MI') from mcp_event_subscriptions e
+                              where e.binding_id=b.id and e.stopped_at is null and e.expires_at > now()))
              from dot_agent_bindings b where b.agent_id='$Agent' and b.revoked_at is null order by b.created_at desc limit 1))
 "@
   $sh = @"
@@ -67,7 +73,8 @@ echo "DOTPATCH `$M"
 function Get-Branch($s) {
   $b = $s.binding
   if (-not $b -or $b.status -notin @('connected','ready') -or -not $b.refresh) { return 'gone' }
-  if (-not $b.ready) { return 'unsub' }
+  if (-not $b.ready -or $null -eq $b.subHoursLeft) { return 'unsub' }   # no live event subscription
+  if ([double]$b.subHoursLeft -lt $WarnHours) { return 'expiring' }      # Paperclip caps it at 24 h
   if ($s.agentStatus -eq 'error') { return 'error' }
   return 'ok'
 }
@@ -76,6 +83,7 @@ function Get-Message([string]$branch, $s) {
   switch ($branch) {
     'error' { return "Dot is connected and subscribed but Paperclip shows it in error. Open Paperclip > Agents > Dot > Harness / Runtime and press Refresh connection; if it stays in error, reply 'dot error' to Claude." }
     'unsub' { return "Dot is signed in to Paperclip but has not subscribed to events, so it cannot get work. Send Dot exactly: `"Josh here. The current Paperclip binding ID is $($s.binding.id) (generation $($s.binding.generation), resource https://paperclip-mcp.joshsimpson.me/mcp/runner). Please subscribe that binding to paperclip.dot.mailbox_updated and confirm the event test passes.`"" }
+    'expiring' { return "Dot's Paperclip event subscription runs out at $($s.binding.subExpires) (Paperclip caps it at 24 hours). Before then, send Dot exactly: `"Josh here. Please subscribe again to paperclip.dot.mailbox_updated for binding $($s.binding.id) with the same settings and confirm.`"" }
     'gone'  { return "Dot is signed out of Paperclip and needs one reconnect (only you can approve it): 1) open $PluginLink 2) tap the ... next to the account, Reconnect, Continue 3) reply 'code' to Claude for a pairing code, paste it and tap Allow agent connection." }
   }
 }
@@ -91,7 +99,7 @@ $branch = Get-Branch $s
 $problems = @()
 if ($branch -ne 'ok') { $problems += $branch }
 if ($s.patch -lt 1) { $problems += 'patch' }
-Write-Log ("branch={0} agent={1} binding={2} ready={3} refresh={4} patch={5}" -f $branch, $s.agentStatus, $s.binding.status, $s.binding.ready, $s.binding.refresh, $s.patch)
+Write-Log ("branch={0} agent={1} binding={2} ready={3} refresh={4} subHoursLeft={5} patch={6}" -f $branch, $s.agentStatus, $s.binding.status, $s.binding.ready, $s.binding.refresh, $s.binding.subHoursLeft, $s.patch)
 
 $prev = @{}
 if (Test-Path $State) { (Get-Content $State -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $prev[$_.Name] = $_.Value } }
