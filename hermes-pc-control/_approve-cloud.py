@@ -26,11 +26,22 @@ PUBLIC_KEY_PATH = pathlib.Path(r"C:\Users\joshs\AppData\Local\hermes\pc-control\
 AUDIT_LOG_PATH = pathlib.Path(r"C:\Users\joshs\AppData\Local\hermes\pc-control\approvals-audit.jsonl")
 PERTH_TZ = dt.timezone(dt.timedelta(hours=8))
 MAX_PROOF_TTL_SEC = 600
-DEFAULT_HEALTH_CMD = "/opt/hermes/.venv/bin/python -B /opt/data/scripts/cloud_health_check.py --json"
+DEFAULT_HEALTH_CMD = "/opt/hermes/.venv/bin/python -B /opt/data/scripts/cloud_health_check.py --snapshot"
 HEALTH_POLL_SEC = 30
 DEFAULT_SETTLE_SEC = 20
 MAX_SETTLE_SEC = 60
 ALLOWED_HEALTH_CMDS = frozenset({DEFAULT_HEALTH_CMD})
+_OVERALL_RE = re.compile(r"^\s*Overall:\s*(?:(OK)|PROBLEM\s*\((\d+)\))\s*$", re.M)
+
+
+def parse_problem_count(text: str):
+    """Problem count from the snapshot's 'Overall:' line (OK = 0), or None if absent/unparseable."""
+    m = None
+    for m in _OVERALL_RE.finditer(text or ""):
+        pass
+    if m is None:
+        return None
+    return 0 if m.group(1) else int(m.group(2))
 MAX_CONFIRM_WAIT_SEC = 780  # the guard's confirm window is ~15 min (900 s); leave margin
 
 # Josh, 13 Dec 2026 (batch A): the bare "WA Health" and "Medicare" labels are no longer refused (WA Health content may go to cloud agents; only patient identifiers are vital, enforced by the shared patient filter). UMRN, IHI and the health.wa.gov.au domain rule stay.
@@ -829,6 +840,19 @@ def main() -> int:
         return 1
 
     ref_extra = {"approval_ref": approval_ref} if approval_ref else {}
+    baseline = None
+    if args.apply_and_confirm:
+        health_cmd = args.health_cmd.strip() or DEFAULT_HEALTH_CMD
+        try:
+            brc, bout, _berr = ssh_run(health_cmd, timeout=60)
+            baseline = parse_problem_count(bout) if brc == 0 else None
+        except subprocess.TimeoutExpired:
+            baseline = None
+        if baseline is None:
+            print(json.dumps({"ok": False, "action": "apply-and-confirm", "task_id": task_id, "stage": "baseline", "applied": False,
+                              "error": "could not read a baseline health snapshot ('Overall: OK' / 'Overall: PROBLEM (<n>)'); NOT applying.", **ref_extra}))
+            return 2
+        args._health_baseline = baseline
     proof = sign_proof(
         action=signed_action,
         task_id=task_id,
@@ -881,6 +905,11 @@ def _apply_and_confirm_tail(args, task_id: str, apply_ok: bool, apply_parsed, ou
         return 2
     wait = min(args.confirm_wait, MAX_CONFIRM_WAIT_SEC)
     deadline = time.monotonic() + wait  # measured from when the apply returned
+    baseline = getattr(args, "_health_baseline", None)
+    if baseline is None:
+        print(json.dumps({"ok": False, **base, "stage": "health", "applied": True, "confirmed": False,
+                          "error": "no health baseline recorded; NOT confirming. The guard will auto-revert."}))
+        return 2
     attempts = 0
     healthy = False
     last = ""
@@ -895,7 +924,9 @@ def _apply_and_confirm_tail(args, task_id: str, apply_ok: bool, apply_parsed, ou
         try:
             hrc, hout, herr = ssh_run(health_cmd, timeout=min(60, remaining))
             last = f"rc={hrc} {(hout or herr).strip()[-200:]}"
-            healthy = hrc == 0
+            count = parse_problem_count(hout) if hrc == 0 else None
+            healthy = count is not None and count <= baseline
+            last += f" (problems={count}, baseline={baseline})"
         except subprocess.TimeoutExpired:
             last = "health check timed out"
         if healthy:

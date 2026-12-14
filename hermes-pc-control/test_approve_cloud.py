@@ -30,6 +30,10 @@ class Harness(unittest.TestCase):
         self.ssh_calls = []
         self.sleeps = []
         self.health_rcs = [0]
+        self.health_outs = ["Overall: OK"]  # post-apply outputs
+        self.baseline_rc = 0
+        self.baseline_out = "Overall: OK"
+        self.applied = False
         self.apply_rc = 0
         self.now = 1000.0
         self.health_cost = 0.0
@@ -41,12 +45,16 @@ class Harness(unittest.TestCase):
 
         def fake_ssh(cmd, stdin_text=None, timeout=30):
             self.ssh_calls.append(cmd)
+            if "cloud_health_check" in cmd and not self.applied:
+                return self.baseline_rc, self.baseline_out, ""
             if "cloud_health_check" in cmd:
                 self.health_timeouts.append(timeout)
                 self.now += self.health_cost
                 rc = self.health_rcs.pop(0) if len(self.health_rcs) > 1 else self.health_rcs[0]
-                return rc, "{}", ""
+                out = self.health_outs.pop(0) if len(self.health_outs) > 1 else self.health_outs[0]
+                return rc, out, ""
             if "apply-bundle" in cmd:
+                self.applied = True
                 return self.apply_rc, '{"status":"applied"}', ""
             return 0, '{"status":"confirmed"}', ""
 
@@ -128,11 +136,58 @@ class ApplyAndConfirm(Harness):
         self.assertEqual(rc, 0, out)
         self.assertTrue(out["confirmed"])
         self.assertEqual(self.sleeps, [20, 30])
-        self.assertIn("cloud_health_check.py --json", self.ssh_calls[1])
+        self.assertIn("cloud_health_check.py --snapshot", self.ssh_calls[2])
         self.assertIn("preflight_rollback.py confirm", self.ssh_calls[-1])
         self.assertEqual([s["action"] for s in self.signed], ["apply-bundle", "confirm"])
         self.assertEqual(self.signed[1]["words"], f"Confirm {PLAN}")
         self.assertNotEqual(self.signed[0], self.signed[1])
+
+    def test_baseline_parsed_and_pass_when_count_equal(self):
+        self.baseline_out = "noise\nOverall: PROBLEM (3)\n"; self.health_outs = ["Overall: PROBLEM (3)"]
+        rc, out = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--settle", "0"))
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out["confirmed"])
+        self.assertIn("cloud_health_check", self.ssh_calls[0])
+        self.assertIn("apply-bundle", self.ssh_calls[1])
+
+    def test_pass_when_count_drops(self):
+        self.baseline_out = "Overall: PROBLEM (3)"; self.health_outs = ["Overall: OK"]
+        rc, _ = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--settle", "0"))
+        self.assertEqual(rc, 0)
+
+    def test_fail_when_count_rises(self):
+        self.baseline_out = "Overall: PROBLEM (3)"; self.health_outs = ["Overall: PROBLEM (4)"]
+        rc, out = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--confirm-wait", "60", "--settle", "0"))
+        self.assertEqual(rc, 1)
+        self.assertFalse(out["confirmed"])
+        self.assertFalse(any("preflight_rollback.py confirm" in c for c in self.ssh_calls))
+
+    def test_fail_when_ok_baseline_then_problem(self):
+        self.baseline_out = "Overall: OK"; self.health_outs = ["Overall: PROBLEM (1)"]
+        rc, out = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--confirm-wait", "60", "--settle", "0"))
+        self.assertEqual(rc, 1)
+        self.assertFalse(out["confirmed"])
+
+    def test_fail_when_post_apply_unparseable(self):
+        self.baseline_out = "Overall: OK"; self.health_outs = ["garbage"]
+        rc, out = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--confirm-wait", "60", "--settle", "0"))
+        self.assertEqual(rc, 1)
+        self.assertFalse(out["confirmed"])
+
+    def test_refuse_on_unparseable_baseline(self):
+        self.baseline_out = "no overall line here"
+        rc, out = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm"))
+        self.assertEqual(rc, 2)
+        self.assertEqual(out["stage"], "baseline")
+        self.assertFalse(out["applied"])
+        self.assertEqual(self.signed, [])
+        self.assertFalse(any("apply-bundle" in c for c in self.ssh_calls))
+
+    def test_refuse_on_baseline_nonzero_rc(self):
+        self.baseline_rc = 2
+        rc, out = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm"))
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.signed, [])
 
     def test_custom_health_cmd_rejected(self):
         rc, out = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--health-cmd", "HC"))
@@ -199,7 +254,7 @@ class ApplyAndConfirm(Harness):
         rc, out = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm"))
         self.assertEqual(rc, 1)
         self.assertEqual(out["stage"], "apply")
-        self.assertEqual(len(self.ssh_calls), 1)
+        self.assertEqual(len(self.ssh_calls), 2)  # baseline snapshot + apply, no post-apply health
 
     def test_rejects_token_only(self):
         rc, out = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--token-only"))
