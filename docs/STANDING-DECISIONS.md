@@ -37,4 +37,5 @@ Add a line when Josh settles something that agents would otherwise re-ask. No se
 
 - 12 Dec 2026 04:01: Paperclip cloud cost cap AUD 60 a month.
 - 10 Dec 2026: be token-conservative; use cost-optimised models for routine work and keep the strongest model for important decisions.
+- 14 Dec 2026 10:21 AWST: use subagents to run independent parts of a task in parallel, with smart model allocation for cost: the lightest capable model and effort for routine subtasks, the strongest only for important decisions. Applies to all threads and agents.
 - Railway: alerts at 50%, 75% and 90%, never a hard limit.
