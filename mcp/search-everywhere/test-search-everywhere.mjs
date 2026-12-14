@@ -416,3 +416,16 @@ test('14 Dec: anchored exclusions drop the whole result even when a title comes 
   assert.deepEqual(res.results.map(r => r.title), ['kept.md']);
   assert.equal(res.dropped.excluded_path, 4);
 });
+
+test('14 Dec: the cloud door caps every source at cloud_source_timeout_ms; the local door keeps its own limits', async () => {
+  assert.equal(EXCLUSIONS.cloud_source_timeout_ms, 15000);
+  const slow = Object.assign(async () => new Promise(r => setTimeout(() => r([{ title: 'late' }]), 60)), { timeoutMs: 200 });
+  const orig = EXCLUSIONS.cloud_source_timeout_ms;
+  EXCLUSIONS.cloud_source_timeout_ms = 20; // shrink for the test only
+  try {
+    const cloud = await runSearch({ query: 'x', sources: ['notion'] }, { door: 'cloud', adapters: { notion: slow }, estop: noEstop });
+    assert.equal(cloud.sources.notion.status, 'timeout');
+    const local = await runSearch({ query: 'x', sources: ['notion'] }, { door: 'local', adapters: { notion: slow }, estop: noEstop });
+    assert.equal(local.sources.notion.status, 'ok');
+  } finally { EXCLUSIONS.cloud_source_timeout_ms = orig; }
+});

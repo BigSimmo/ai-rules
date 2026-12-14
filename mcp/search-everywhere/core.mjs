@@ -175,7 +175,11 @@ export async function runSearch(rawArgs, {
 
   const settled = await Promise.all(run.map(async name => {
     try {
-      const items = await withTimeout(Promise.resolve().then(() => adapters[name]({ query: args.query, limit: args.limit, since: args.since, until: args.until })), adapters[name].timeoutMs || timeoutMs);
+      // The cloud door answers the edge hub, which waits 20 s for the whole PC reply, so no cloud source may run
+      // longer than cloud_source_timeout_ms (Grok, 14 Dec 2026: one 20 s source made every PC source time out).
+      const limitMs = adapters[name].timeoutMs || timeoutMs;
+      const capped = door === 'cloud' ? Math.min(limitMs, EXCLUSIONS.cloud_source_timeout_ms || limitMs) : limitMs;
+      const items = await withTimeout(Promise.resolve().then(() => adapters[name]({ query: args.query, limit: args.limit, since: args.since, until: args.until })), capped);
       return { name, items: Array.isArray(items) ? items : [] };
     } catch (err) {
       return { name, error: err?.timeout ? 'timeout' : 'error', why: redactSecrets(String(err?.message || err)).slice(0, 200) };
