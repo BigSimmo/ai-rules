@@ -56,7 +56,21 @@ REQUIRED_FIELDS = (
     "status",
 )
 
-ID_RE = re.compile(r"^EE-(\d{8})-(\d{2,})$")
+# Two valid forms. Legacy "EE-YYYYMMDD-NN" (numeric sequence, still valid) and the collision-free
+# "EE-YYYYMMDD-HHMMSSxx" (AWST time plus 2 random [a-z0-9] chars) that `add` now allocates, so parallel
+# branches cannot pick the same id. Group 2 = legacy sequence, groups 3/4 = time and suffix.
+ID_RE = re.compile(r"^EE-(\d{8})-(?:(\d{2,4})|(\d{6})([a-z0-9]{2}))$")
+ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def id_sort_key(eid: str) -> tuple[Any, ...]:
+    """Order by day, then legacy sequence, then time of day. Never by the numeric part of a new id."""
+    m = ID_RE.fullmatch(eid)
+    if not m:
+        return ("", 2, 0, "", eid)
+    if m.group(2) is not None:
+        return (m.group(1), 0, int(m.group(2)), "", eid)
+    return (m.group(1), 1, int(m.group(3)), m.group(4), eid)
 
 # Protected estate files that require a covering entry in estate-edits.jsonl when changed in a branch diff.
 PROTECTED_ESTATE_PATTERNS = (
@@ -136,7 +150,7 @@ def validate_entry(entry: Any, index: int | None = None) -> list[str]:
 
     eid = entry.get("id")
     if not isinstance(eid, str) or not ID_RE.fullmatch(eid):
-        errors.append(f"{prefix} ({eid!r}) id must match EE-YYYYMMDD-NN")
+        errors.append(f"{prefix} ({eid!r}) id must match EE-YYYYMMDD-NN or EE-YYYYMMDD-HHMMSSxx")
 
     for field in ("date_awst", "actor", "summary", "approval_ref", "e2e_verified", "rollback_cmd"):
         val = entry.get(field)
@@ -177,19 +191,18 @@ def validate_entry(entry: Any, index: int | None = None) -> list[str]:
 def validate_collection(entries: list[dict[str, Any]]) -> list[str]:
     errors: list[str] = []
     by_id: dict[str, dict[str, Any]] = {}
-    last_id_key: tuple[str, int] | None = None
-    for entry in entries:
-        eid = entry["id"]
-        if eid in by_id:
-            errors.append(f"Duplicate ledger id: {eid}")
-        else:
-            by_id[eid] = entry
-        m = ID_RE.fullmatch(eid)
-        if m:
-            cur_key = (m.group(1), int(m.group(2)))
-            if last_id_key is not None and cur_key < last_id_key:
-                errors.append(f"Non-monotonic ledger id order: {eid} after EE-{last_id_key[0]}-{last_id_key[1]:02d}")
-            last_id_key = cur_key
+    positions: dict[str, list[int]] = {}
+    for pos, entry in enumerate(entries, 1):
+        positions.setdefault(entry["id"], []).append(pos)
+        by_id.setdefault(entry["id"], entry)
+    for eid, where in positions.items():
+        if len(where) > 1:
+            errors.append(
+                f"Duplicate ledger id: {eid} appears {len(where)} times (entries {', '.join(map(str, where))}); "
+                "two branches allocated the same id. Give the newer entry a fresh id "
+                "(`python ledger/estate_ledger.py add` allocates collision-free ids). "
+                "File order is not checked: parallel branches merge lines in any order."
+            )
 
     for entry in entries:
         sup = entry.get("supersedes_id")
@@ -236,14 +249,24 @@ def load_entries(ledger_path: Path) -> tuple[list[dict[str, Any]], list[str]]:
     return entries, errors
 
 
-def next_id(entries: list[dict[str, Any]], ymd: str | None = None) -> str:
+def next_id(
+    entries: list[dict[str, Any]],
+    ymd: str | None = None,
+    hms: str | None = None,
+    rng: Any = None,
+) -> str:
+    """Allocate EE-YYYYMMDD-HHMMSSxx: time plus 2 random chars, re-rolled if already present."""
+    import random
+
     day = ymd or now_awst_ymd()
-    seq = 0
-    for e in entries:
-        m = ID_RE.fullmatch(str(e.get("id", "")))
-        if m and m.group(1) == day:
-            seq = max(seq, int(m.group(2)))
-    return f"EE-{day}-{seq + 1:02d}"
+    clock = hms if hms and re.fullmatch(r"\d{6}", hms) else datetime.now(AWST).strftime("%H%M%S")
+    taken = {str(e.get("id", "")) for e in entries}
+    pick = rng or random.SystemRandom()
+    for _ in range(200):
+        cand = f"EE-{day}-{clock}{pick.choice(ID_ALPHABET)}{pick.choice(ID_ALPHABET)}"
+        if cand not in taken:
+            return cand
+    raise RuntimeError("Unable to allocate a unique ledger id")
 
 
 def _escape_cell(value: Any) -> str:
@@ -266,7 +289,8 @@ def render_markdown(entries: list[dict[str, Any]], rule_ledger_count: int | None
     sup_ids = _superseded_ids(entries)
     active: list[dict[str, Any]] = []
     history: list[tuple[dict[str, Any], str]] = []
-    for e in entries:
+    # Union merges interleave lines from parallel branches; render by id order, not file order.
+    for e in sorted(entries, key=lambda x: id_sort_key(x["id"])):
         st = effective_status(e, sup_ids)
         if st in ("applied", "verified"):
             active.append(e)
@@ -370,7 +394,8 @@ def add_entry(
             ymd = prepared["date_awst"][:10].replace("-", "")
             if not re.fullmatch(r"\d{8}", ymd):
                 ymd = now_awst_ymd()
-            prepared["id"] = next_id(existing, ymd)
+            hms = re.sub(r"\D", "", prepared["date_awst"][11:19])
+            prepared["id"] = next_id(existing, ymd, hms)
 
         entry_errors = validate_entry(prepared)
         if entry_errors:

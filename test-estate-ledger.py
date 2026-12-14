@@ -63,7 +63,7 @@ class EstateLedgerTests(TestCase):
         self.assertEqual(data["status"], "ok")
         self.assertGreaterEqual(data["entries"], 14)
 
-    def test_parallel_adds_assign_unique_sequential_ids(self) -> None:
+    def test_parallel_adds_assign_unique_collision_free_ids(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             jsonl = root / "estate-edits.jsonl"
@@ -83,7 +83,39 @@ class EstateLedgerTests(TestCase):
             lines = jsonl.read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(lines), 4)
             ids = [json.loads(ln)["id"] for ln in lines]
-            self.assertEqual(ids, ["EE-20261209-01", "EE-20261209-02", "EE-20261209-03", "EE-20261209-04"])
+            self.assertEqual(len(set(ids)), 4)
+            for eid in ids:
+                self.assertRegex(eid, r"^EE-20261209-153000[a-z0-9]{2}$")
+
+    def test_both_id_forms_valid_sorted_by_time_and_duplicates_fail(self) -> None:
+        sys.path.insert(0, str(REPO_ROOT / "ledger"))
+        import estate_ledger as el
+
+        for eid in ("EE-20261209-01", "EE-20261214-130", "EE-20261214-153000ab"):
+            self.assertTrue(el.ID_RE.fullmatch(eid), eid)
+        for eid in ("EE-20261214-1", "EE-20261214-153000-ab", "EE-20261214-153000AB"):
+            self.assertIsNone(el.ID_RE.fullmatch(eid), eid)
+        ordered = sorted(
+            ["EE-20261214-090000zz", "EE-20261214-130", "EE-20261214-080000aa", "EE-20261213-99"],
+            key=el.id_sort_key,
+        )
+        self.assertEqual(ordered, ["EE-20261213-99", "EE-20261214-130", "EE-20261214-080000aa", "EE-20261214-090000zz"])
+        nid = el.next_id([], "20261214", "101500")
+        self.assertRegex(nid, r"^EE-20261214-101500[a-z0-9]{2}$")
+        taken = [{"id": f"EE-20261214-101500{a}{b}"} for a in el.ID_ALPHABET for b in el.ID_ALPHABET]
+        with self.assertRaises(RuntimeError):
+            el.next_id(taken, "20261214", "101500")
+
+        with TemporaryDirectory() as tmp:
+            jsonl = Path(tmp) / "estate-edits.jsonl"
+            # Out-of-order lines (as a union merge produces) are fine; a duplicate id is not.
+            rows = [sample_entry("EE-20261214-153000ab"), sample_entry("EE-20261214-130"), sample_entry("EE-20261214-153000ab")]
+            jsonl.write_text("\n".join(json.dumps(r) for r in rows[:2]) + "\n", encoding="utf-8")
+            self.assertEqual(run_cli("check", "--ledger", str(jsonl)).returncode, 0)
+            jsonl.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+            res = run_cli("check", "--ledger", str(jsonl))
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("Duplicate ledger id: EE-20261214-153000ab appears 2 times", res.stdout + res.stderr)
 
     def test_rejects_secrets_and_store_send_phi(self) -> None:
         with TemporaryDirectory() as tmp:
