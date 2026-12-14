@@ -1,6 +1,10 @@
 ---
 name: smart-agent-allocation
 description: "Delegate to subagents when parallelism or review cuts work; pick lightest adequate model and effort."
+metadata:
+  owner: ai-rules
+  version: "1.0.0"
+  last-verified: "2026-12-14 claude-code: static walk-through and reference check (not run end-to-end)"
 ---
 
 # Smart Agent Allocation

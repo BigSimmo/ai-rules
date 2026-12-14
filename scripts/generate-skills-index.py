@@ -86,11 +86,23 @@ def classify_tier(rel_posix: str, name: str) -> str:
     return "shared-core"
 
 
+def _ledger_by_source() -> dict[str, dict]:
+    sys.path.insert(0, str(ROOT / "scripts"))
+    try:
+        import skill_ledger  # type: ignore
+    finally:
+        sys.path.pop(0)
+    return {row["source"]: row for row in skill_ledger.build_ledger(ROOT)}
+
+
 def render_index() -> str:
     contract_sources = load_contract_sources()
+    ledger = _ledger_by_source()
     rows: list[tuple[str, str, str, int, bool, str]] = []
     for skill_md in sorted(SKILLS_DIR.rglob("SKILL.md")):
         rel = skill_md.relative_to(ROOT).as_posix()
+        if rel not in ledger:  # staging areas such as skills/_candidates
+            continue
         text = skill_md.read_text(encoding="utf-8", errors="replace")
         fm = parse_frontmatter(text)
         name = (fm.get("name") or skill_md.parent.name).strip()
@@ -111,13 +123,23 @@ def render_index() -> str:
         f"- **Josh ops pack (`L7.11`):** {sum(1 for r in rows if r[1] == 'josh-ops')}/5",
         f"- **In `skills-contract.json`:** {sum(1 for r in rows if r[4])}",
         "",
-        "| Skill | Tier | Canonical Source | Desc Chars | Synced | Description |",
-        "|---|---|---|---:|:---:|---|",
+        "Ledger columns come from each skill's `metadata` (owner, version, last-verified,",
+        "agents-extra) and from `skills-contract.json` (agents reached by sync.sh). See",
+        "`docs/SKILL-LEDGER.md`; check with `python -B scripts/skill_ledger.py check`.",
+        "",
+        "| Skill | Tier | Owner | Version | Last verified | Agents | Canonical Source | Desc Chars | Synced | Description |",
+        "|---|---|---|---|---|---|---|---:|:---:|---|",
     ]
     for name, tier, rel, dlen, synced, desc_clean in rows:
+        row = ledger[rel]
+        agents = " ".join(row["agents_synced"] + [a + "*" for a in row["agents_extra"]]) or "-"
+        verified = row["last_verified"][:10] if row["last_verified"] else "never"
         lines.append(
-            f"| `{name}` | {tier} | `{rel}` | {dlen} | {'yes' if synced else 'no'} | {desc_clean} |"
+            f"| `{name}` | {tier} | {row['owner']} | {row['version'] or '-'} | {verified} | {agents} "
+            f"| `{rel}` | {dlen} | {'yes' if synced else 'no'} | {desc_clean} |"
         )
+    lines.append("")
+    lines.append("`*` = reached by manual upload or copy (metadata `agents-extra`), not by sync.sh.")
     lines.append("")
     return "\n".join(lines)
 

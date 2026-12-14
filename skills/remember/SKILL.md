@@ -1,6 +1,10 @@
 ---
 name: remember
 description: File every useful finding from authorised chats or docs on /remember or $remember. Preview is read-only.
+metadata:
+  owner: ai-rules
+  version: "1.0.1"
+  last-verified: "2026-12-14 claude-code: static walk-through and reference check (not run end-to-end)"
 ---
 
 # Remember
@@ -17,7 +21,7 @@ Run immediately on `/remember`, `$remember`, explicit remember requests, or stan
 ## 2. Capture Everything Useful
 
 - **Missing a memory is worse than a duplicate.** No floor or cap: `/remember` is exempt from the 1–5 end-of-task ceiling. Never compress a thread or doc into one summary or stop early for length. Single mentions, small gotchas, failed attempts, ruled-out options, interim findings, parked work and undated items all qualify. **One future question = one atomic note**, up to `4,096` UTF-8 bytes when paths/flags/numbers/caveats need it; combine facets of one fix (symptom+cause+fix+verification), never unrelated topics. Distinguish observed, inferred, proposed and verified; apply corrections in date order; route commitments to **Tasks** (an untested idea or condition creates no task).
-- **Lenses:** preferences/decisions/reversals; bugs/fixes; CLI/OS gotchas; benchmarks/ruled-out options; architecture/wiring; paths/commands/baselines; caveats/edge cases/parked work. Docs: papers -> `supermemory-workflows` §2 **5-Line Evidence Card** `[YYYY-MM-DD | evidence | <topic>]`; non-PHI SOPs -> thresholds/red flags/escalation/review date; specs/audits -> invariants/contracts/trade-offs/gates/risks; playbooks/sheets -> `Sheet!Range` mappings/fallbacks.
+- **Lenses:** preferences/decisions/reversals; bugs/fixes; CLI/OS gotchas; benchmarks/ruled-out options; architecture/wiring; paths/commands/baselines; caveats/edge cases/parked work. Docs: papers -> a **5-line evidence card** `[YYYY-MM-DD | evidence | <topic>]`; non-PHI SOPs -> thresholds/red flags/escalation/review date; specs/audits -> invariants/contracts/trade-offs/gates/risks; playbooks/sheets -> `Sheet!Range` mappings/fallbacks.
 - **Format:** `[YYYY-MM-DD | <scope> | <kebab-topic-key>] <fact, mechanics & status> (Source: <safe locator>).` A replacement puts `Supersedes` after the key: `[... | <same-key>] Supersedes YYYY-MM-DD note (<prior-id>): ...`. Optional `<1 KB` `[YYYY-MM-DD | doc-index | <slug>]` only for durable doc locators.
 - **Recover history (never cut short):** Use what is in context first, including any compaction summary. When the summary looks thin on a topic, or outputs were clipped, recover it — always allowed, no justification needed:
   - Host-specific recovery: see **Host notes** in §3.
