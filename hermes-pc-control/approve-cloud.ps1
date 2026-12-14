@@ -53,6 +53,7 @@ param(
   [switch]$ApplyAndConfirm,
   [string]$HealthCmd = "",
   [int]$ConfirmWait = -1,
+  [int]$Settle = -1,
   [switch]$SelfTest,
   [switch]$Json
 )
@@ -134,6 +135,7 @@ if ($CanonicalWords) { $cliArgs += '--canonical-words' }
 if ($ApplyAndConfirm) { $cliArgs += '--apply-and-confirm' }
 if ($HealthCmd) { $cliArgs += @('--health-cmd', $HealthCmd) }
 if ($ConfirmWait -ge 0) { $cliArgs += @('--confirm-wait', [string]$ConfirmWait) }
+if ($Settle -ge 0) { $cliArgs += @('--settle', [string]$Settle) }
 
 $prevErrPref = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'

@@ -31,6 +31,9 @@ class Harness(unittest.TestCase):
         self.sleeps = []
         self.health_rcs = [0]
         self.apply_rc = 0
+        self.now = 1000.0
+        self.health_cost = 0.0
+        self.health_timeouts = []
 
         def fake_sign(**kw):
             self.signed.append(kw)
@@ -38,7 +41,9 @@ class Harness(unittest.TestCase):
 
         def fake_ssh(cmd, stdin_text=None, timeout=30):
             self.ssh_calls.append(cmd)
-            if "cloud_health_check" in cmd or cmd == "HC":
+            if "cloud_health_check" in cmd:
+                self.health_timeouts.append(timeout)
+                self.now += self.health_cost
                 rc = self.health_rcs.pop(0) if len(self.health_rcs) > 1 else self.health_rcs[0]
                 return rc, "{}", ""
             if "apply-bundle" in cmd:
@@ -51,10 +56,15 @@ class Harness(unittest.TestCase):
             mock.patch.object(ac, "sign_proof", fake_sign),
             mock.patch.object(ac, "ssh_run", fake_ssh),
             mock.patch.object(ac, "check_not_incoming_ssh", lambda env=None: (True, None)),
-            mock.patch.object(ac.time, "sleep", lambda s: self.sleeps.append(s)),
+            mock.patch.object(ac.time, "sleep", self._sleep),
+            mock.patch.object(ac.time, "monotonic", lambda: self.now),
         ):
             p.start()
             self.addCleanup(p.stop)
+
+    def _sleep(self, s):
+        self.sleeps.append(s)
+        self.now += s
 
     def run_main(self, *argv):
         buf = io.StringIO()
@@ -100,34 +110,89 @@ class CanonicalWords(Harness):
         self.assertNotIn("approval_ref", out)
 
 
+class DeployCanonical(Harness):
+    def test_canonical_words_rejected_for_deploys(self):
+        c = "c" * 64
+        for flag in ("--deploy-task", "--confirm-deploy"):
+            rc, out = self.run_main(flag, PLAN, "--from", "claude-chat", "--expect-sha", SHA, "--candidate-sha", c,
+                                    "--canonical-words", "--approval-ref", REF)
+            self.assertEqual(rc, 2)
+            self.assertIn("explicit --words", out["error"])
+        self.assertEqual(self.signed, [])
+
+
 class ApplyAndConfirm(Harness):
     def test_confirms_after_health_pass(self):
         self.health_rcs = [1, 0]
         rc, out = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--confirm-wait", "60"))
         self.assertEqual(rc, 0, out)
         self.assertTrue(out["confirmed"])
-        self.assertEqual(self.sleeps, [30])
+        self.assertEqual(self.sleeps, [20, 30])
         self.assertIn("cloud_health_check.py --json", self.ssh_calls[1])
         self.assertIn("preflight_rollback.py confirm", self.ssh_calls[-1])
         self.assertEqual([s["action"] for s in self.signed], ["apply-bundle", "confirm"])
         self.assertEqual(self.signed[1]["words"], f"Confirm {PLAN}")
         self.assertNotEqual(self.signed[0], self.signed[1])
 
-    def test_custom_health_cmd(self):
-        rc, _ = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--health-cmd", "HC"))
+    def test_custom_health_cmd_rejected(self):
+        rc, out = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--health-cmd", "HC"))
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.signed, [])
+        self.assertEqual(self.ssh_calls, [])
+
+    def test_default_health_cmd_explicit_ok(self):
+        rc, _ = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--health-cmd", ac.DEFAULT_HEALTH_CMD))
         self.assertEqual(rc, 0)
-        self.assertEqual(self.ssh_calls[1], "HC")
+
+    def test_settle_range_and_default(self):
+        rc, _ = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--settle", "61"))
+        self.assertEqual(rc, 2)
+        rc, _ = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm"))
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.sleeps, [20])
+        self.sleeps.clear()
+        rc, _ = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--settle", "0"))
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.sleeps, [])
 
     def test_no_confirm_when_health_fails(self):
         self.health_rcs = [1]
-        rc, out = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--confirm-wait", "60"))
+        rc, out = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--confirm-wait", "60", "--settle", "0"))
         self.assertEqual(rc, 1)
-        self.assertFalse(out["ok"])
         self.assertFalse(out["confirmed"])
         self.assertIn("NOT confirming", out["error"])
         self.assertEqual(self.sleeps, [30, 30])
         self.assertEqual([s["action"] for s in self.signed], ["apply-bundle"])
-        self.assertFalse(any("confirm" in c and "preflight_rollback.py confirm" in c for c in self.ssh_calls))
+        self.assertFalse(any("preflight_rollback.py confirm" in c for c in self.ssh_calls))
+
+    def test_slow_health_counts_against_deadline(self):
+        self.health_rcs = [1]
+        self.health_cost = 50.0
+        rc, out = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--confirm-wait", "100", "--settle", "0"))
+        self.assertEqual(rc, 1)
+        self.assertFalse(out["confirmed"])
+        self.assertTrue(all(t <= 60 for t in self.health_timeouts))
+        self.assertLessEqual(min(self.health_timeouts), 50)  # last call bounded by remaining time
+        self.assertFalse(any("preflight_rollback.py confirm" in c for c in self.ssh_calls))
+
+    def test_healthy_but_past_deadline_not_confirmed(self):
+        self.health_cost = 70.0  # passes, but only after the 60 s deadline
+        rc, out = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--confirm-wait", "60", "--settle", "0"))
+        self.assertEqual(rc, 1)
+        self.assertFalse(out["confirmed"])
+        self.assertFalse(any("preflight_rollback.py confirm" in c for c in self.ssh_calls))
+
+    def test_wait_capped_at_780(self):
+        self.health_rcs = [1]
+        rc, _ = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", "--confirm-wait", "780", "--settle", "60"))
+        self.assertEqual(rc, 1)
+        self.assertLessEqual(self.now - 1000.0, 780 + 1e-6)
+
+    def test_apply_and_confirm_only_with_apply_bundle(self):
+        for extra in (["--confirm-task", PLAN], ["--apply-guard", PLAN, "--bundle-sha", SHA]):
+            rc, out = self.run_main(*self.apply_args("--approval-ref", REF, "--apply-and-confirm", *extra))
+            self.assertEqual(rc, 2, extra)
+            self.assertEqual(self.signed, [])
 
     def test_apply_failure_skips_health(self):
         self.apply_rc = 1

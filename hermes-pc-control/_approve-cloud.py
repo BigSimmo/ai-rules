@@ -28,6 +28,9 @@ PERTH_TZ = dt.timezone(dt.timedelta(hours=8))
 MAX_PROOF_TTL_SEC = 600
 DEFAULT_HEALTH_CMD = "/opt/hermes/.venv/bin/python -B /opt/data/scripts/cloud_health_check.py --json"
 HEALTH_POLL_SEC = 30
+DEFAULT_SETTLE_SEC = 20
+MAX_SETTLE_SEC = 60
+ALLOWED_HEALTH_CMDS = frozenset({DEFAULT_HEALTH_CMD})
 MAX_CONFIRM_WAIT_SEC = 780  # the guard's confirm window is ~15 min (900 s); leave margin
 
 # Josh, 13 Dec 2026 (batch A): the bare "WA Health" and "Medicare" labels are no longer refused (WA Health content may go to cloud agents; only patient identifiers are vital, enforced by the shared patient filter). UMRN, IHI and the health.wa.gov.au domain rule stay.
@@ -595,6 +598,7 @@ def main() -> int:
     ap.add_argument("--apply-and-confirm", action="store_true")
     ap.add_argument("--health-cmd", default="")
     ap.add_argument("--confirm-wait", type=int, default=300)
+    ap.add_argument("--settle", type=int, default=DEFAULT_SETTLE_SEC)
 
     args = ap.parse_args()
     if args.rule and not (args.deploy_task or args.confirm_deploy):
@@ -692,6 +696,12 @@ def main() -> int:
         if not 0 <= args.confirm_wait <= MAX_CONFIRM_WAIT_SEC:
             print(json.dumps({"ok": False, "error": f"--confirm-wait must be 0-{MAX_CONFIRM_WAIT_SEC} seconds"}))
             return 2
+        if not 0 <= args.settle <= MAX_SETTLE_SEC:
+            print(json.dumps({"ok": False, "error": f"--settle must be 0-{MAX_SETTLE_SEC} seconds"}))
+            return 2
+        if args.health_cmd.strip() and args.health_cmd.strip() not in ALLOWED_HEALTH_CMDS:
+            print(json.dumps({"ok": False, "error": "--health-cmd is restricted to the standard cloud_health_check.py command"}))
+            return 2
 
     # Signed operator proof modes (preflight_rollback.py)
     signed_action = None
@@ -703,6 +713,9 @@ def main() -> int:
     if reviewed_action:
         if args.deploy_task and args.confirm_deploy or args.token_only:
             print(json.dumps({"ok": False, "error": "Choose one reviewed operation without --token-only"}))
+            return 2
+        if args.canonical_words:
+            print(json.dumps({"ok": False, "error": "--canonical-words is not supported for --deploy-task/--confirm-deploy; deploys need explicit --words with the exact owner wording"}))
             return 2
         signed_action = "approve-deploy" if args.deploy_task else "confirm-deploy"
         task_id = reviewed_action.strip()
@@ -770,6 +783,10 @@ def main() -> int:
         print(json.dumps({"ok": False, "error": "No action specified; use --list, --approve-run, --skills, --confirm-task, --deploy-task, etc."}))
         return 2
 
+    if args.apply_and_confirm and signed_action != "apply-bundle":
+        print(json.dumps({"ok": False, "error": "--apply-and-confirm is only valid with --apply-bundle"}))
+        return 2
+
     ok_ssh, ssh_reason = check_not_incoming_ssh()
     if not ok_ssh:
         append_audit({"action": signed_action, "task_id": task_id, "blocked": True, "reason": ssh_reason})
@@ -782,9 +799,6 @@ def main() -> int:
     words = args.words
     if (args.canonical_words or args.apply_and_confirm) and not reviewed_action:
         words = canonical_operator_words(signed_action, task_id, sha)
-    elif args.canonical_words:
-        verb = "Approve live deploy" if args.deploy_task else "Confirm live deploy"
-        words = f"{verb} {task_id} {args.candidate_sha.strip()} {args.expect_sha.strip()}"
     approval_ref = args.approval_ref.strip()
     if args.canonical_words or args.apply_and_confirm or approval_ref:
         if not 3 <= len(approval_ref) <= 200:
@@ -861,23 +875,38 @@ def _apply_and_confirm_tail(args, task_id: str, apply_ok: bool, apply_parsed, ou
                           "stderr": sanitize_value((err or out)[:400])}))
         return 1
     health_cmd = args.health_cmd.strip() or DEFAULT_HEALTH_CMD
-    wait = args.confirm_wait
-    elapsed = 0
+    if health_cmd not in ALLOWED_HEALTH_CMDS:
+        print(json.dumps({"ok": False, **base, "stage": "health", "applied": True, "confirmed": False,
+                          "error": "health command not allowed; NOT confirming. The guard will auto-revert."}))
+        return 2
+    wait = min(args.confirm_wait, MAX_CONFIRM_WAIT_SEC)
+    deadline = time.monotonic() + wait  # measured from when the apply returned
     attempts = 0
     healthy = False
     last = ""
+    settle = min(max(args.settle, 0), MAX_SETTLE_SEC)
+    if settle:
+        time.sleep(min(settle, max(0.0, deadline - time.monotonic())))
     while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         attempts += 1
         try:
-            hrc, hout, herr = ssh_run(health_cmd, timeout=60)
+            hrc, hout, herr = ssh_run(health_cmd, timeout=min(60, remaining))
             last = f"rc={hrc} {(hout or herr).strip()[-200:]}"
             healthy = hrc == 0
         except subprocess.TimeoutExpired:
             last = "health check timed out"
-        if healthy or elapsed + HEALTH_POLL_SEC > wait:
+        if healthy:
             break
-        time.sleep(HEALTH_POLL_SEC)
-        elapsed += HEALTH_POLL_SEC
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(HEALTH_POLL_SEC, remaining))
+    if healthy and time.monotonic() >= deadline:
+        healthy = False
+        last = "deadline passed before confirm: " + last
     if not healthy:
         append_audit({"action": "apply-and-confirm", "task_id": task_id, "stage": "health", "ok": False, **ref_extra})
         print(json.dumps({"ok": False, **base, "stage": "health", "applied": True, "confirmed": False,
