@@ -117,6 +117,11 @@ export function applyPlan(config, plan, targets) {
   return next;
 }
 
+// Undo must not depend on the current shell's credentials: restore every server this script can ever switch.
+export function restorableNames(hub = DEFAULT_HUB) {
+  return [...new Set([...Object.keys(targetsFor(hub, {})), 'crosswalk'])];
+}
+
 export function undoFromBackup(config, backup, names) {
   const next = structuredClone(config);
   next.mcpServers = next.mcpServers || {};
@@ -144,7 +149,7 @@ export async function main(argv = process.argv.slice(2), log = console.log) {
 
   if (opts.undo) {
     const before = backupConfig(opts.config, opts.backupDir, 'pre-undo');
-    const { next, restored } = undoFromBackup(readJson(opts.config), readJson(opts.undo), Object.keys(targets));
+    const { next, restored } = undoFromBackup(readJson(opts.config), readJson(opts.undo), restorableNames(opts.hub));
     writeJsonAtomic(opts.config, next);
     log(`restored ${restored.length} entries from backup: ${restored.join(', ') || '(none)'}; pre-undo copy: ${before}`);
     log('new Claude Code sessions use the restored entries; running sessions keep what they started with');

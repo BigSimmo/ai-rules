@@ -106,3 +106,9 @@ await assert.rejects(main([...common, '--apply', '--undo', 'x'], log), /not both
 assert.ok(Object.values(HUB_ROUTES).every((r) => r.startsWith('/')));
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('ok - apply-claude-hub-routes');
+
+// Undo restores crosswalk even when CROSSWALK_AUTHORIZATION is missing in the undo shell.
+{
+  const { restorableNames } = await import('./apply-claude-hub-routes.mjs');
+  assert.ok(restorableNames().includes('crosswalk'));
+}
