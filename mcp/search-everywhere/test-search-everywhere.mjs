@@ -351,3 +351,16 @@ test('14 Dec: GitHub never returns PsychSift (issues, PRs or code), whatever the
   assert.deepEqual(out.map(r => r.title), ['BigSimmo/demo#1 Kept']);
   assert.ok(!JSON.stringify(out).toLowerCase().includes('psychsift'));
 });
+
+test('14 Dec: the cloud door caps every source at cloud_source_timeout_ms; the local door keeps its own limits', async () => {
+  assert.equal(EXCLUSIONS.cloud_source_timeout_ms, 15000);
+  const slow = Object.assign(async () => new Promise(r => setTimeout(() => r([{ title: 'late' }]), 60)), { timeoutMs: 200 });
+  const orig = EXCLUSIONS.cloud_source_timeout_ms;
+  EXCLUSIONS.cloud_source_timeout_ms = 20; // shrink for the test only
+  try {
+    const cloud = await runSearch({ query: 'x', sources: ['notion'] }, { door: 'cloud', adapters: { notion: slow }, estop: noEstop });
+    assert.equal(cloud.sources.notion.status, 'timeout');
+    const local = await runSearch({ query: 'x', sources: ['notion'] }, { door: 'local', adapters: { notion: slow }, estop: noEstop });
+    assert.equal(local.sources.notion.status, 'ok');
+  } finally { EXCLUSIONS.cloud_source_timeout_ms = orig; }
+});
