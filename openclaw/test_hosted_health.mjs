@@ -6,6 +6,15 @@ import crypto from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 
+// Keep synthetic modules off the Windows command line, even as the collector grows.
+function runCliFixture(source) {
+  const loader = "import fs from 'node:fs'; await import('data:text/javascript;base64,' + fs.readFileSync(0).toString('base64'))";
+  const cli = spawnSync(process.execPath, ['--input-type=module', '--eval', loader],
+    { input: source, encoding: 'utf8', timeout: 10000 });
+  assert.ifError(cli.error);
+  return cli;
+}
+
 async function isolatedCollector() {
   const source = await readFile(new URL('./hosted_health.mjs', import.meta.url), 'utf8');
   const start = source.indexOf('function existingIdentityOptions()');
@@ -315,8 +324,7 @@ test('chat success requires owned session cleanup for overall success', async ()
       'if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href)',
       'if (true)').replace('const argv = process.argv.slice(2);', "const argv = ['--e2e-chat'];");
     assert.notEqual(cliFixture, isolated);
-    const cli = spawnSync(process.execPath, ['--input-type=module', '--eval', cliFixture],
-      { encoding: 'utf8', timeout: 10000 });
+    const cli = runCliFixture(cliFixture);
     assert.equal(cli.status, cleanupFails ? 1 : 0);
     const output = JSON.parse(cli.stdout);
     assert.equal(output.functionalOk, true);
@@ -404,8 +412,7 @@ test('readHostedRulesSha returns normalized SOUL.md hash, flags duplicate blocks
     const cliFixture = isolated.replace(
       'if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href)',
       'if (true)').replace('const argv = process.argv.slice(2);', "const argv = ['--rules-sha'];");
-    const cli = spawnSync(process.execPath, ['--input-type=module', '--eval', cliFixture],
-      { encoding: 'utf8', timeout: 10000 });
+    const cli = runCliFixture(cliFixture);
     assert.equal(cli.status, expectOk ? 0 : 1, label);
     assert.equal(cli.stderr, '', label);
     assert.deepEqual(JSON.parse(cli.stdout), res, label);
