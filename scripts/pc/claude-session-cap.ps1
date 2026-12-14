@@ -24,14 +24,23 @@ function Log($m) { Add-Content -Path $logFile -Value ("{0:yyyy-MM-dd HH:mm:ss} [
 
 
 $mtx = New-Object System.Threading.Mutex($false, 'Global\Claude_Session_Cap')
-if (-not $mtx.WaitOne(0)) { Log 'another run is active: exit'; return }
+$got = $false
+try { $got = $mtx.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+if (-not $got) { Log 'another run is active: exit'; return }
+try {
 
 $now = Get-Date
-$procs = Get-CimInstance Win32_Process
-$byId = @{}; foreach ($p in $procs) { $byId[[int]$p.ProcessId] = $p }
-$byParent = $procs | Group-Object ParentProcessId -AsHashTable -AsString
-$cpu = @{}
-Get-Process | ForEach-Object { try { $cpu[[int]$_.Id] = $_.TotalProcessorTime.TotalSeconds } catch {} }
+function Snapshot {
+  $script:procs = Get-CimInstance Win32_Process
+  $script:byId = @{}; foreach ($p in $script:procs) { $script:byId[[int]$p.ProcessId] = $p }
+  $script:byParent = $script:procs | Group-Object ParentProcessId -AsHashTable -AsString
+  $script:cpu = @{}
+  Get-Process | ForEach-Object { try { $script:cpu[[int]$_.Id] = $_.TotalProcessorTime.TotalSeconds } catch {} }
+  # MCP hub: owner of the :8746 listener (command-line match in IsHub is the fallback)
+  $script:hubPids = @()
+  try { $script:hubPids = @(Get-NetTCPConnection -LocalPort 8746 -State Listen -ErrorAction Stop | ForEach-Object { [int]$_.OwningProcess } | Sort-Object -Unique) } catch {}
+}
+Snapshot
 
 # Services/hub that must never be touched. '.*' (not \S*) so "hermes gateway" with a space matches; [\\/] for both separators.
 $ProtRe = 'pc-worker|paperclip[\\/]adapters|run-claude\.mjs|hermes.*(gateway|agent)|openclaw.*gateway'
@@ -54,6 +63,20 @@ function Tree($rootId) {
 }
 function IsHub($c) { $c.CommandLine -match '8746' -and $c.CommandLine -notmatch 'mcp-remote|proxy\.js' }
 function ProtectedProc($c) { $c.Name -notin $Shells -and (($c.CommandLine -match $ProtRe) -or (IsHub $c)) }
+
+function ProtectReasons($r) {
+  $id = [int]$r.ProcessId
+  $kids = Tree $id
+  $anc = @(Ancestors $id)
+  $out = @()
+  if ($r.CommandLine -match $RcRe -or ($kids | Where-Object { $_.Name -notin $Shells -and $_.CommandLine -match $RcRe })) { $out += 'remote-control' }
+  if ($anc | Where-Object { [int]$_.ProcessId -ne $id -and $_.Name -notin $Shells -and $_.CommandLine -match $RcRe }) { $out += 'remote-control-ancestor' }
+  if ($selfAnc -contains $id -or ($kids | Where-Object { $selfAnc -contains [int]$_.ProcessId })) { $out += 'owns-this-script' }
+  if ($kids | Where-Object { ProtectedProc $_ }) { $out += 'protected-child' }
+  if ($anc | Where-Object { [int]$_.ProcessId -ne $id -and $_.Name -notin $Shells -and (($_.CommandLine -match $ProtRe) -or (IsHub $_)) }) { $out += 'protected-ancestor' }
+  if (($hubPids -contains $id) -or ($kids | Where-Object { $hubPids -contains [int]$_.ProcessId }) -or ($anc | Where-Object { $hubPids -contains [int]$_.ProcessId })) { $out += 'mcp-hub' }
+  $out
+}
 
 $roots = @($procs | Where-Object { $_.Name -eq 'claude.exe' -and $_.CommandLine -match '--input-format stream-json' -and $_.CommandLine -match '--output-format stream-json' })
 $resumeIds = @{}
@@ -90,11 +113,7 @@ foreach ($r in $roots) {
   if (-not $tr) { $protect += 'no-transcript' }
   if (($now - $start).TotalMinutes -lt $IdleMinutes) { $protect += 'started<idle-window' }
   if (($now - $last).TotalMinutes -lt $IdleMinutes) { $protect += 'active<idle-window' }
-  if ($r.CommandLine -match $RcRe -or ($kids | Where-Object { $_.Name -notin $Shells -and $_.CommandLine -match $RcRe })) { $protect += 'remote-control' }
-  $anc = @(Ancestors $id)
-  if ($selfAnc -contains $id -or ($kids | Where-Object { $selfAnc -contains [int]$_.ProcessId })) { $protect += 'owns-this-script' }
-  if ($kids | Where-Object { ProtectedProc $_ }) { $protect += 'protected-child' }
-  if ($anc | Where-Object { [int]$_.ProcessId -ne $id -and $_.Name -notin $Shells -and (($_.CommandLine -match $ProtRe) -or (IsHub $_)) }) { $protect += 'protected-ancestor' }
+  $protect += @(ProtectReasons $r)
   $proj = if ($tr) { $tr.Directory.Name } else { '' }
   $rows += [pscustomobject]@{ Pid=$id; Start=$start.ToString('s'); CreationRaw=[string]$r.CreationDate; CpuSecRoot=[math]::Round($rootCpu,1); CpuSecTree=[math]::Round($total,1); TotalCpu=$total; LastActive=$last; Transcript=$(if($tr){$tr.FullName}else{''}); IdleMin=[math]::Round(($now-$last).TotalMinutes); Children=$kids.Count; Project=$proj; Protected=($protect -join ';') }
 }
@@ -109,16 +128,19 @@ $cands = @($rows | Where-Object { -not $_.Protected } | Sort-Object LastActive)
 foreach ($row in $rows) { if ($row.Protected) { Log "keep pid=$($row.Pid) start=$($row.Start) reason=$($row.Protected)" } }
 foreach ($c in $cands) {
   if ($excess -le 0) { Log "keep pid=$($c.Pid) (cap reached)"; continue }
-  # last-moment recheck: PID reuse and new activity
-  $chk = Get-CimInstance Win32_Process -Filter "ProcessId=$($c.Pid)" -ErrorAction SilentlyContinue
+  # last-moment recheck on a fresh snapshot: PID reuse, whole-tree CPU, and all protections again
+  Snapshot
+  $chk = $byId[[int]$c.Pid]
   if (-not $chk -or [string]$chk.CreationDate -ne $c.CreationRaw) { Log "skip pid=$($c.Pid): process gone or PID reused"; continue }
-  $tot2 = 0.0; try { $tot2 += (Get-Process -Id $c.Pid -ErrorAction Stop).TotalProcessorTime.TotalSeconds } catch {}
-  foreach ($k in (Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq $c.Pid })) { try { $tot2 += (Get-Process -Id $k.ProcessId -ErrorAction Stop).TotalProcessorTime.TotalSeconds } catch {} }
+  $tot2 = [double]($cpu[[int]$c.Pid]); foreach ($k in (Tree $c.Pid)) { $tot2 += [double]($cpu[[int]$k.ProcessId]) }
+  if ([math]::Abs($tot2 - $c.TotalCpu) -gt 2.0) { Log "skip pid=$($c.Pid): whole-tree CPU changed before kill ($([math]::Round($tot2 - $c.TotalCpu,1))s)"; continue }
   $trNow = if ($c.Transcript) { (Get-Item $c.Transcript -ErrorAction SilentlyContinue).LastWriteTime } else { $null }
-  if (($c.TotalCpu - $tot2) -ne 0 -and [math]::Abs($tot2 - $c.TotalCpu) -gt 2.0) { Log "skip pid=$($c.Pid): new CPU activity before kill"; continue }
   if ($trNow -and $trNow -gt $c.LastActive) { Log "skip pid=$($c.Pid): transcript written before kill"; continue }
+  $again = @(ProtectReasons $chk)
+  if ($again.Count) { Log "skip pid=$($c.Pid): protected on recheck ($($again -join ';'))"; continue }
   Log "END pid=$($c.Pid) start=$($c.Start) idleMin=$($c.IdleMin) children=$($c.Children) project=$($c.Project)"
   if ($Mode -eq 'enforce') { & taskkill.exe /PID $c.Pid /T /F 2>&1 | ForEach-Object { Log "  taskkill: $_" } }
   $excess--
 }
 if ($excess -gt 0) { Log "still over cap by ${excess}: remaining sessions all protected or skipped" }
+} finally { try { $mtx.ReleaseMutex() } catch {} }
