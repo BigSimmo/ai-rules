@@ -2,7 +2,7 @@
 // Run: node --test mcp/search-everywhere/test-search-everywhere.mjs
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EXCLUSIONS, runSearch, redactSecrets, isExcludedPath, extractRecords, clearSearchCache } from './core.mjs';
@@ -627,6 +627,55 @@ test('14 Dec review: each folder gets its own share of the walk budget', async (
   const out = await walkNames([big, small], { maxEntries: 20, maxWalkMs: 10_000 });
   assert.equal(out.complete, false);
   assert.ok(out.files.some(([n]) => n === 'wanted.txt'), 'the second folder is still walked');
+});
+
+test('14 Dec deploy: an unfinished walk is carried on by the next pass until every folder is read', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'se-resume-'));
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'se-resume-out-'));
+  for (let i = 0; i < 6; i += 1) { mkdirSync(path.join(root, `d${i}`)); writeFileSync(path.join(root, `d${i}`, `report ${i}.txt`), ''); }
+  let t = 9_000_000, passes = 0;
+  // Each pass reads only two folders, like a pass that runs out of time on a big OneDrive.
+  const walk = async (roots, opts) => {
+    passes += 1;
+    let left = 2;
+    const resume = opts?.resume;
+    const stack = resume ? [...resume.pending[roots[0]]] : [roots[0]];
+    const files = [];
+    while (stack.length && left > 0) {
+      const d = stack.pop();
+      const { readdirSync } = await import('node:fs');
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        if (e.isDirectory()) stack.push(path.join(d, e.name)); else files.push([e.name, path.join(d, e.name)]);
+      }
+      if (d !== roots[0]) left -= 1;
+    }
+    return { files, complete: !stack.length, capped: false, entries: 0, pending: stack.length ? { [roots[0]]: stack } : null, rootEntries: {} };
+  };
+  const idx = makeNameIndex('resume_src', [root], { dir, now: () => t, walk });
+  await idx.rebuild();
+  let hits = await idx.search({ query: 'report', limit: 10 });
+  assert.ok(hits.length > 0 && hits.length < 6, 'first pass: what was read so far answers');
+  for (let i = 0; i < 5 && passes < 10; i += 1) { t += 1_000; await idx.rebuild(); }
+  idx.stop();
+  hits = await idx.search({ query: 'report', limit: 10 });
+  idx.stop();
+  assert.equal(hits.length, 6, 'every folder read in the end');
+  const stored = JSON.parse(readFileSync(idx.file, 'utf8'));
+  assert.equal(stored.complete, true);
+  assert.ok(Array.isArray(stored.dirs) && stored.files.every(f => typeof f[1] === 'number'), 'folders stored once');
+  assert.ok(!existsSync(path.join(dir, 'name-index-resume_src.partial.json')), 'partial file removed when done');
+});
+
+test('14 Dec deploy: walkNames hands back unread folders and a resumed walk finishes them', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'se-wresume-'));
+  for (let i = 0; i < 4; i += 1) { mkdirSync(path.join(root, `d${i}`)); writeFileSync(path.join(root, `d${i}`, `f${i}.txt`), ''); }
+  const first = await walkNames([root], { maxWalkMs: -1 });
+  assert.equal(first.complete, false);
+  assert.deepEqual(first.pending, { [root]: [root] }, 'no time: nothing read, root still pending');
+  const second = await walkNames([root], { resume: first });
+  assert.equal(second.complete, true);
+  assert.equal(second.files.length, 4);
+  assert.equal(second.pending, null);
 });
 
 test('14 Dec review: Paperclip treats an error answer as a failure and remembers a failed company lookup', async () => {
