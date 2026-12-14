@@ -8,6 +8,7 @@ Cross-agent & CLI approval tool for Hermes Cloud tasks (runs, skills/memory writ
   approve-cloud.ps1 -Clarify run_123 -Answer "Yes, proceed" -Wait -Json
   approve-cloud.ps1 -Skills f4f72eb0 -Json
   approve-cloud.ps1 -ConfirmTask PLAN-XYZ -From codex -Words "Confirm PLAN-XYZ" -Json
+  approve-cloud.ps1 -ApplyBundle PLAN-XYZ -Manifest M -ExpectSha <sha64> -From claude-chat -CanonicalWords -ApprovalRef "Claude chat card cmsg_x 2026-12-14 21:58 AWST" -ApplyAndConfirm -Json
   approve-cloud.ps1 -ApplyGuard PLAN-XYZ -BundleSha <sha> -From antigravity -Words "Apply guard ..." -TokenOnly -Json
 #>
 param(
@@ -47,6 +48,12 @@ param(
   [string]$From = "",
   [string]$Words = "",
   [switch]$TokenOnly,
+  [string]$ApprovalRef = "",
+  [switch]$CanonicalWords,
+  [switch]$ApplyAndConfirm,
+  [string]$HealthCmd = "",
+  [int]$ConfirmWait = -1,
+  [int]$Settle = -1,
   [switch]$SelfTest,
   [switch]$Json
 )
@@ -123,6 +130,12 @@ if ($SelfTest) {
 if ($From) { $cliArgs += @('--from', $From) }
 if ($Words) { $cliArgs += @('--words', $Words) }
 if ($TokenOnly) { $cliArgs += '--token-only' }
+if ($ApprovalRef) { $cliArgs += @('--approval-ref', $ApprovalRef) }
+if ($CanonicalWords) { $cliArgs += '--canonical-words' }
+if ($ApplyAndConfirm) { $cliArgs += '--apply-and-confirm' }
+if ($HealthCmd) { $cliArgs += @('--health-cmd', $HealthCmd) }
+if ($ConfirmWait -ge 0) { $cliArgs += @('--confirm-wait', [string]$ConfirmWait) }
+if ($Settle -ge 0) { $cliArgs += @('--settle', [string]$Settle) }
 
 $prevErrPref = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
