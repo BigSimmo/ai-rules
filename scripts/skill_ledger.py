@@ -312,6 +312,21 @@ def check(root: Path = ROOT, today: dt.date | None = None) -> tuple[list[str], l
 
 
 # ---------------------------------------------------------------- harvest
+def _agent_copy_matches(folder: Path, files: list[Path], canon_folder: Path) -> bool:
+    """True when every file in the agent's copy exists, byte-identical, in the canonical folder.
+
+    Files the agent copy lacks are fine (sync delivers only listed files); a file the agent
+    added or changed, including a supporting script or reference, makes it a changed skill.
+    """
+    for p in files:
+        rel = p.relative_to(folder)
+        if any(part.startswith(".") for part in rel.parts):
+            continue
+        other = canon_folder / rel
+        if not other.is_file() or other.read_bytes() != p.read_bytes():
+            return False
+    return True
+
 def harvest(agent: str, src_dir: Path, since: dt.date | None, apply: bool, root: Path = ROOT) -> dict:
     """Find skills an agent wrote or changed; optionally stage screened copies for review."""
     if agent not in KNOWN_AGENTS:
@@ -344,7 +359,7 @@ def harvest(agent: str, src_dir: Path, since: dt.date | None, apply: bool, root:
         if since and newest < since:
             continue
         c = canon.get(name)
-        if c and c["sha256"] == sha256_bytes(skill_md.read_bytes()):
+        if c and _agent_copy_matches(folder, files, root / Path(c["source"]).parent):
             report["same"] += 1
             continue
         kind = "changed" if c else "new"
@@ -482,6 +497,12 @@ def package(name: str, out_dir: Path, root: Path = ROOT) -> Path:
     if len(rows) != 1:
         raise ValueError(f"expected exactly one canonical skill named '{name}', found {len(rows)}")
     r = rows[0]
+    if r["frontmatter_error"]:
+        raise ValueError(f"frontmatter problem: {r['frontmatter_error']}")
+    if not NAME_RE.match(r["name"]) or len(r["name"]) > 64 or r["name"] != Path(r["source"]).parent.name:
+        raise ValueError("name must be a valid Agent Skills name matching its folder")
+    if not 1 <= r["description_chars"] <= 1024:
+        raise ValueError("description must be 1-1024 characters")
     extra_keys = sorted(set(r["frontmatter_keys"]) - SPEC_KEYS)
     if extra_keys:
         raise ValueError(f"non-spec frontmatter keys {extra_keys}; Claude.ai upload would reject them")

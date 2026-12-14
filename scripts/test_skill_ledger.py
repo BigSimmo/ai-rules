@@ -204,6 +204,15 @@ class HarvestTests(unittest.TestCase):
         # Staged candidates never enter the ledger or the delivered set.
         self.assertEqual([r["name"] for r in L.build_ledger(self.r.tmp)], ["known"])
 
+    def test_changed_supporting_file_counts_as_changed(self):
+        self.r.add("known/scripts/helper.py", "print('v1')\n")
+        self.put("known/SKILL.md", skill("known"))
+        self.put("known/scripts/helper.py", "print('v2')\n")
+        self.put("known2/SKILL.md", skill("known"))  # same SKILL.md, fewer files: still the same
+        rep = L.harvest("codex", self.agent, None, apply=False, root=self.r.tmp)
+        self.assertEqual([e["name"] for e in rep["changed"]], ["known"])
+        self.assertEqual(rep["same"], 1)
+
     def test_apply_does_not_follow_symlinks(self):
         outside = Path(tempfile.mkdtemp(prefix="outside-"))
         try:
@@ -311,6 +320,12 @@ class PackageTests(unittest.TestCase):
         self.r.add("leaky/SKILL.md", skill("leaky", body=f"{FAKE_KEY}\n"))
         with self.assertRaises(ValueError):
             L.package("leaky", self.out, root=self.r.tmp)
+        self.r.add("broken/SKILL.md", "---\nname: broken\ndescription: Bad: yaml: here\n---\n")
+        with self.assertRaises(ValueError):
+            L.package("broken", self.out, root=self.r.tmp)
+        self.r.add("other-folder/SKILL.md", skill("renamed"))
+        with self.assertRaises(ValueError):
+            L.package("renamed", self.out, root=self.r.tmp)
         self.r.add("claude-tips/SKILL.md", skill("claude-tips"))
         with self.assertRaises(ValueError):
             L.package("claude-tips", self.out, root=self.r.tmp)
