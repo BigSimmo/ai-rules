@@ -495,6 +495,35 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(len(client.deletes), 1)
         self.assertEqual(sorted(v["origin"] for v in state["items"].values()), ["d2", "d3"])
 
+    def test_off_mode_paths_from_drive_catalogue_json(self):
+        B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
+        drive = self.base / "Drive" / "Clinical-OCR-Library"
+        (drive / "01_Public" / "org" / "doc1").mkdir(parents=True)
+        (drive / "02_Local" / "org" / "doc2").mkdir(parents=True)
+        root = self.make_folder_catalogue([(f"d{i}", f"T{i}", B1, None, CLEAN + str(i)) for i in range(1, 6)])
+        records = [{"doc_id": "d1", "rel_path": "01_Public\\org\\doc1"},
+                   {"doc_id": "d2", "rel_path": "02_Local/org/doc2"},
+                   {"doc_id": "d3", "rel_path": "01_Public/org/gone"},
+                   {"doc_id": "d4", "rel_path": "../outside"},
+                   {"doc_id": "d1x", "rel_path": "."}]
+        for shape in ("list", "wrapped", "keyed"):
+            data = (records if shape == "list" else {"version": 2, "records": records} if shape == "wrapped"
+                    else {r["doc_id"]: {"rel_path": r["rel_path"]} for r in records})
+            (root / "drive_catalog_cache.json").write_text(json.dumps(data), encoding="utf-8")
+            self.folder_config(root, drive, source_path_map={"file": "drive_catalog_cache.json"})
+            state, r = self.run_sync()
+            self.assertEqual(r.included, {"clinical_library": 2}, shape)
+            self.assertEqual(r.skipped.get("source_file_not_in_folder_now"), 1, shape)
+            self.assertEqual(r.skipped.get("source_outside_allowed_folder"), 1, shape)
+            self.assertEqual(r.skipped.get("source_path_missing"), 1, shape)  # d5 has no record
+        # Unreadable or empty catalogue: stop.
+        (root / "drive_catalog_cache.json").write_text("[]", encoding="utf-8")
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync()
+        (root / "drive_catalog_cache.json").unlink()
+        with self.assertRaises(lcs.FailClosed):
+            self.run_sync()
+
     def test_off_mode_fails_closed_without_folder_rule_or_reachable_folder(self):
         B1 = "BUCKET_1_PUBLIC_LITERATURE_COLAB_OK"
         drive = self.base / "Drive"

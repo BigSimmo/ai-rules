@@ -354,11 +354,56 @@ def _inside(child: Path, folder: Path) -> bool:
         return False
 
 
-def source_folder_check(src: dict[str, Any], con: Any, dcols: list[str], d_id: str, report: Report):
-    """Josh's folder rule (14 Dec 2026): a clinical document goes only if its original file is inside the folder(s)
-    in "require_source_under". Returns None when the source has no such rule, else a doc_id -> bool check.
-    Fails closed if a folder cannot be reached or the catalogue has no file path column. Relative paths are read
-    against "source_path_base" (default: the first allowed folder). Nothing about a document is printed."""
+def _load_path_map(root: Path, spec: dict[str, Any]) -> dict[str, str]:
+    """doc_id -> path from a JSON catalogue (e.g. drive_catalog_cache.json). Accepts a list of records, a dict keyed
+    by doc_id, or a dict holding the list under "records_key". Field names default to doc_id/id and rel_path/path."""
+    f = Path(os.path.expandvars(str(spec.get("file", ""))))
+    if not f.is_absolute():
+        f = root / f
+    try:
+        data = json.loads(_io(f).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise FailClosed("Drive path catalogue for the folder rule can't be read")
+    id_fields = [spec["id_field"]] if spec.get("id_field") else ["doc_id", "id", "document_id"]
+    path_fields = [spec["path_field"]] if spec.get("path_field") else ["rel_path", "relative_path", "path", "drive_path"]
+    if isinstance(data, dict) and spec.get("records_key"):
+        data = data.get(spec["records_key"])
+    elif isinstance(data, dict) and not any(isinstance(v, dict) and any(k in v for k in path_fields) for v in data.values()):
+        lists = [v for v in data.values() if isinstance(v, list) and v and isinstance(v[0], dict)]
+        if len(lists) == 1:
+            data = lists[0]
+    out: dict[str, str] = {}
+
+    def pick(rec: dict[str, Any], names: list[str]) -> Any:
+        return next((rec[n] for n in names if rec.get(n) not in (None, "")), None)
+
+    if isinstance(data, dict):
+        for k, rec in data.items():
+            if isinstance(rec, dict):
+                did, sp = pick(rec, id_fields) or k, pick(rec, path_fields)
+                if sp is not None:
+                    out[str(did)] = str(sp)
+                    if str(did) != str(k):  # a record whose key and doc_id disagree proves nothing: refuse both
+                        out[str(k)] = out[str(did)] = ""
+    elif isinstance(data, list):
+        for rec in data:
+            if isinstance(rec, dict):
+                did, sp = pick(rec, id_fields), pick(rec, path_fields)
+                if did is not None and sp is not None:
+                    d = str(did)
+                    out[d] = "" if d in out and out[d] != str(sp) else str(sp)  # conflicting duplicates: refuse
+    if not out:
+        raise FailClosed("Drive path catalogue for the folder rule has no doc_id/path records (check its field names)")
+    return out
+
+
+def source_folder_check(root: Path, src: dict[str, Any], con: Any, dcols: list[str], d_id: str, report: Report):
+    """Josh's folder rule (14 Dec 2026): a clinical document goes only if its file or document folder is inside the
+    folder(s) in "require_source_under" and exists there now. Returns None when the source has no such rule, else a
+    doc_id -> bool check. Paths come from "source_path_map" (a JSON catalogue, e.g. drive_catalog_cache.json) or a
+    catalogue column ("source_path_column", or the usual names). Relative paths are read against "source_path_base"
+    (default: the first allowed folder). Fails closed if a folder or the path source can't be read.
+    Nothing about a document is printed."""
     folders = src.get("require_source_under") or []
     if isinstance(folders, str):
         folders = [folders]
@@ -372,29 +417,31 @@ def source_folder_check(src: dict[str, Any], con: Any, dcols: list[str], d_id: s
         if not fp.is_absolute() or not _io(fp).is_dir():
             raise FailClosed("Allowed source folder can't be reached (is Google Drive running?)")
         allowed.append(_real(fp))
-    col = src.get("source_path_column") or _pick(dcols, SOURCE_PATH_COLUMNS)
-    if not col or col not in dcols:
-        raise FailClosed("Clinical catalogue has no file path column to check the Drive folder rule. documents "
-                         "columns: " + ", ".join(dcols) + ' (set "source_path_column")')
+    if src.get("source_path_map"):
+        paths = _load_path_map(root, src["source_path_map"])
+    else:
+        col = src.get("source_path_column") or _pick(dcols, SOURCE_PATH_COLUMNS)
+        if not col or col not in dcols:
+            raise FailClosed("Clinical catalogue has no file path column to check the Drive folder rule. documents "
+                             "columns: " + ", ".join(dcols) + ' (set "source_path_map" or "source_path_column")')
+        paths = {str(did): "" if sp is None else str(sp)
+                 for did, sp in con.execute(f"SELECT {d_id}, {col} FROM documents")}
     base = Path(os.path.expandvars(str(src.get("source_path_base") or folders[0])))
-    paths: dict[str, str] = {}
-    for did, sp in con.execute(f"SELECT {d_id}, {col} FROM documents"):
-        paths[str(did)] = "" if sp is None else str(sp)
 
     def check(did: str) -> bool:
         raw = paths.get(did, "").strip()
         if not raw:
             report.skip("source_path_missing", Path(did))
             return False
-        p = Path(raw)
+        p = Path(raw.replace("\\", os.sep).replace("/", os.sep)) if not Path(raw).is_absolute() else Path(raw)
         if not p.is_absolute():
             p = base / p
         try:
             real = _real(p)
-            exists = _io(real).is_file()
+            exists = _io(real).exists()
         except OSError:
             real, exists = p, False
-        if not any(_inside(real, a) for a in allowed):
+        if not any(_inside(real, a) for a in allowed) or any(_norm(real) == _norm(a) for a in allowed):
             report.skip("source_outside_allowed_folder", Path(did))
             return False
         if not exists:
@@ -448,7 +495,7 @@ def rag_store_documents(root: Path, src: dict[str, Any], report: Report):
         meta: dict[str, str] = {}
         for did, title in con.execute(f"SELECT {d_id}, {d_title or d_id} FROM documents"):
             meta[str(did)] = str(title or did)
-        in_folder = source_folder_check(src, con, dcols, d_id, report)
+        in_folder = source_folder_check(root, src, con, dcols, d_id, report)
         no_filters = src.get("patient_match") == "off"
 
         def allowed_doc(did: str) -> bool:
