@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -843,6 +845,123 @@ class SyncTests(unittest.TestCase):
         self.assertNotIn("Secret Project Plan", out)
         self.assertNotIn("Lithium", out)
         self.assertEqual(json.loads(out)["mode"], "dry-run")
+
+
+class SlowClient(FakeClient):
+    """Thread-safe fake that records peak concurrency and can fail named uploads."""
+
+    def __init__(self, fail_names=(), id_from_output=True, fail_nth=0, **kw):
+        super().__init__(**kw)
+        self.fail_nth = fail_nth
+        self.fail_names = set(fail_names)
+        self.id_from_output = id_from_output
+        self.active = 0
+        self.peak = 0
+        self.find_calls = 0
+        self.mu = threading.Lock()
+
+    def upload(self, path, metadata):
+        with self.mu:
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+        try:
+            time.sleep(0.05)
+            with self.mu:
+                self.calls = getattr(self, "calls", 0) + 1
+                doomed = path.name in self.fail_names or (self.fail_nth and self.calls == self.fail_nth)
+            if doomed:
+                raise RuntimeError("cf upload failed")
+            with self.mu:
+                self.n += 1
+                self.uploads.append((path.name, metadata))
+                return f"id-{path.name}" if self.id_from_output else ""
+        finally:
+            with self.mu:
+                self.active -= 1
+
+    def find_id(self, key):
+        with self.mu:
+            self.find_calls += 1
+        return f"found-{key}"
+
+
+class ConcurrencyTests(unittest.TestCase):
+    setUp = SyncTests.setUp
+    tearDown = SyncTests.tearDown
+    write = SyncTests.write
+
+    def make_docs(self, n):
+        for i in range(n):
+            self.write(f"doc{i}.md", CLEAN + f" unique {i}")
+
+    def sync(self, client, workers, state=None):
+        state = state if state is not None else {"items": {}}
+        state["synced_at"] = "2026-12-13T06:00:00+00:00"
+        report = lcs.Report()
+        keep, readable = lcs.collect(self.config, state, report, state["synced_at"])
+        uploads, deletes = lcs.plan(keep, readable, state, report)
+        lcs.apply(uploads, deletes, state, report, client, 10**9, False, self.state_path, workers)
+        return state, report
+
+    def test_concurrency_limit_respected_and_all_keys_saved(self):
+        self.make_docs(12)
+        client = SlowClient()
+        state, r = self.sync(client, 3)
+        self.assertEqual(r.uploaded, 12)
+        self.assertGreater(client.peak, 1)
+        self.assertLessEqual(client.peak, 3)
+        self.assertEqual(len(state["items"]), 12)
+        self.assertEqual(set(json.loads(self.state_path.read_text(encoding="utf-8"))["items"]), set(state["items"]))
+        for k, v in state["items"].items():
+            self.assertEqual(v["item_id"], f"id-{k}")
+
+    def test_workers_capped_at_max(self):
+        self.make_docs(20)
+        client = SlowClient()
+        self.sync(client, 100)
+        self.assertLessEqual(client.peak, lcs.MAX_WORKERS)
+
+    def test_one_failure_counts_error_without_losing_others(self):
+        self.make_docs(6)
+        client = SlowClient(fail_nth=3)
+        state, r = self.sync(client, 4)
+        self.assertEqual(r.upload_errors, 1)
+        self.assertEqual(r.uploaded, 5)
+        self.assertEqual(len(state["items"]), 5)
+        self.assertEqual(len(json.loads(self.state_path.read_text(encoding="utf-8"))["items"]), 5)
+
+    def test_id_from_output_skips_find_id(self):
+        self.make_docs(5)
+        client = SlowClient(id_from_output=True)
+        self.sync(client, 4)
+        self.assertEqual(client.find_calls, 0)
+
+    def test_missing_id_falls_back_to_find_id(self):
+        self.make_docs(3)
+        client = SlowClient(id_from_output=False)
+        state, _ = self.sync(client, 2)
+        self.assertEqual(client.find_calls, 3)
+        self.assertTrue(all(v["item_id"].startswith("found-") for v in state["items"].values()))
+
+    def test_public_endpoint_check_still_blocks_with_workers(self):
+        self.make_docs(3)
+        client = SlowClient(public_off=False)
+        with self.assertRaises(lcs.FailClosed):
+            self.sync(client, 4)
+        self.assertEqual(client.uploads, [])
+
+
+class ParseItemIdTests(unittest.TestCase):
+    def test_shapes(self):
+        p = lcs.parse_item_id
+        self.assertEqual(p('{"id":"abc"}'), "abc")
+        self.assertEqual(p('{"success":true,"result":{"id":"abc"}}'), "abc")
+        self.assertEqual(p('{"result":{"item":{"item_id":"xyz"}}}'), "xyz")
+        self.assertEqual(p('{"data":[{"id":"q1"}]}'), "q1")
+        self.assertEqual(p('Uploaded.\n{"result": {"id": "abc"}}\n'), "abc")
+        self.assertEqual(p("Uploaded ok"), "")
+        self.assertEqual(p(""), "")
+        self.assertEqual(p('{"result":{"status":"queued"}}'), "")
 
 
 if __name__ == "__main__":
