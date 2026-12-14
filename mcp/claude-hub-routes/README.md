@@ -1,33 +1,41 @@
-# Claude Code → shared MCP hub routes
+# Claude Code: stop starting a copy of every MCP server per session
 
-Every Claude Code session starts its own copy of each stdio MCP server, plus a `conhost.exe` for each one. On 14 Dec 2026 that came to 22–47 helpers per session and about 1,000 processes, with CPU pinned at 100% (see `Backups/claude-work/pc-cpu-cleanup-20261214/SUMMARY.md`).
+Every Claude Code session starts its own copy of each stdio MCP server, and each one gets a `conhost.exe`. Defender then scans every one of those new processes. On 14 Dec 2026 that came to 22–47 helpers per session and about 1,000 processes, with CPU pinned at 100% (`Backups/claude-work/pc-cpu-cleanup-20261214/SUMMARY.md`).
 
-The loopback hub at `127.0.0.1:8746` (`~/.codex/scripts/local-mcp-hub.mjs`) already runs each of these as **one shared instance**. Claude Code can reach it through native `type: "http"` entries, so a session starts **no** child process for them.
+`apply-claude-hub-routes.mjs` turns every entry that can be shared into a native `type: "http"` entry, so a session starts **no** child process for it.
 
-| Claude server | Hub route | How the hub runs it |
+## Coverage
+
+| Claude server | After | Why |
 |---|---|---|
-| outlook-local | `/outlook-local` | HTTP proxy to the Draft-Only :8742 daemon; DPAPI token injected by the hub |
-| pc-monitor | `/pc-monitor` | HTTP proxy to :8752; DPAPI token injected by the hub |
-| clinical-rag | `/clinical-rag` | HTTP proxy to the shared :8748 server; token file read only by the hub |
-| hermes | `/hermes` | one lazy stdio worker for all clients |
-| paperclip | `/paperclip/claude` | one lazy stdio worker, same `PAPERCLIP_AGENT_KEY_CLAUDE_CLI` identity |
+| outlook-local | hub `/outlook-local` | Hub proxies to the Draft-Only :8742 daemon and injects the DPAPI token |
+| pc-monitor | hub `/pc-monitor` | Hub proxies to :8752 and injects the DPAPI token |
+| clinical-rag (RAG shim) | hub `/clinical-rag` | Hub proxies to the shared :8748 server; only the hub reads the token file. Also drops the venv launcher process |
+| hermes (`hermes-mcp-serve`) | hub `/hermes` | One lazy stdio worker shared by all clients |
+| paperclip | hub `/paperclip/claude` | One lazy stdio worker, same `PAPERCLIP_AGENT_KEY_CLAUDE_CLI` identity |
+| crosswalk (static launcher) | direct `https://mcp.crosswalk.to` | Already remote HTTP. The header is the literal `${CROSSWALK_AUTHORIZATION}`, which Claude Code expands at connect time, so no secret is written |
+| openclaw-tray | **unchanged** (stdio bridge) | The tray rejects Node's `fetch` (it sends `Sec-Fetch-*` headers, answered 403). Claude Code's HTTP client would hit the same refusal |
+| browser-use | **unchanged** | Stateful: one browser per server. A shared copy would make sessions fight over one browser |
+| agentvault | **unchanged** | Injects 1Password secrets. A shared loopback copy would open the vault to any local process |
+| notion | **unchanged** | No hub route. Proposal: add a hub stdio worker, or drop it where the claude.ai Notion connector is enough |
+| supermemory `mcp-proxy`, `1password-mcp` | **unchanged** | Owned by plugins, not by `~/.claude.json` |
 
-The saving is about 10–12 processes per session: 5 servers × (server + conhost), and clinical-rag also runs a venv launcher.
+That is 6 fewer stdio servers per session: about 12–13 fewer processes counting their conhosts and the RAG launcher. The other browser-use and launcher copies seen on 14 Dec belong to Codex, Hermes and Gemini, not to Claude.
+
+**Why not turn servers off per project:** Claude Code keys project settings by folder path. Every worktree is a new path (73 project entries on 14 Dec), so a per-project off switch would not stick. Sharing fixes the cost in every folder.
+
+## Proposals (not applied; need josh)
+
+- **Defender:** every new helper costs a process-creation scan. This change removes the largest source, the per-session spawns. A Defender process or folder exclusion (for example for the hub's node.exe or the MCP runtime folders) would cut more, but it weakens a security control. Leave it to josh, and consider it only for exact signed binaries, never all of `node.exe` or `python.exe`.
+- **1password-mcp:** about 64% of one core of 1Password app CPU was spent serving 8 copies. If the Environments tools aren't used day to day, turn the plugin's MCP server off.
+- **supermemory plugin `mcp-proxy`:** duplicates the claude.ai Supermemory connector. Turn it off if the plugin allows it while keeping its capture hooks.
 
 ## Use
 
 ```powershell
 node mcp\claude-hub-routes\apply-claude-hub-routes.mjs            # dry run
 node mcp\claude-hub-routes\apply-claude-hub-routes.mjs --apply    # backup + switch (hub must be healthy)
-node mcp\claude-hub-routes\apply-claude-hub-routes.mjs --undo <backup file printed by --apply>
+node mcp\claude-hub-routes\apply-claude-hub-routes.mjs --undo "<backup printed by --apply>"
 ```
 
-`--apply` writes a backup to `~/Backups/claude-work/claude-hub-routes/`. It re-reads `~/.claude.json` just before writing, and writes atomically (temp file + rename). Running sessions keep their old helpers until they are restarted.
-
-## Not covered (follow-ups)
-
-- **crosswalk, notion**: no hub route yet. Adding an HTTP proxy route to the hub would bring them in the same way.
-- **browser-use**: stateful, with one browser per server. Sharing it would make sessions fight over one browser. Keep it per session, or load it only in projects that need it.
-- **agentvault**: injects 1Password secrets. A shared loopback copy would open the vault to any local process, so it stays per session.
-- **openclaw-tray**: per-session bridge to the tray app. It could become a hub stdio worker after a check that it is safe to multiplex.
-- **supermemory `mcp-proxy`, `1password-mcp`**: owned by plugins, not by `~/.claude.json`. They need a plugin setting, or the plugin turned off where a claude.ai connector already covers it.
+`--apply` backs up to `~/Backups/claude-work/claude-hub-routes/`. It re-reads `~/.claude.json` just before writing, and writes atomically (temp file + rename). Sessions that are already running keep the helpers they started with. New sessions use the shared servers.
