@@ -46,7 +46,8 @@
         "2837e4e1022c0dc603fbabafdd771068b05bf20ca0d19be1ac4976ed778b50b8",
         "dfceb1f628b29e5f00558d789e9ddc235344a07de1031f2e20c2096faa32eb27",
         "221ad488df208dbc3db28cfb23a0da524267cf1d3258fdfde8c05d19c87d19bb",
-        "059c0f843728f9afbe75c1432db7c215b0939ef9d304cd6d05bc3ef621a2ac93"
+        "059c0f843728f9afbe75c1432db7c215b0939ef9d304cd6d05bc3ef621a2ac93",
+        "b59a960b79005c934d582fff3d77c0dde32d02ab3c87f24d2edd0f06733005ec"
       ]
     },
     {
@@ -60,7 +61,8 @@
         "7f807b80e42ab0dd396c99f8f9f9b2efa6d3143a8220406d637d1a683658e18a",
         "a9dc79c59ed02d0105f862cf860095a744b2ef8c2e5b4493e1cd6c7cee62ea26",
         "a9f8b7f2cd0c06ad9b41948205596ea5f9d5cd2b9b051362916363138997bd3d",
-        "fefe846e7c9cbec6f5e0d328748b39c8f928edd7e7e4b339992424a654164599"
+        "fefe846e7c9cbec6f5e0d328748b39c8f928edd7e7e4b339992424a654164599",
+        "0f81bf34e190401790c84daff129d2f33114f51515f5c2c78b8dd42fabcb1d86"
       ]
     },
     {
@@ -76,7 +78,8 @@
         "58178de663e8c48d96feaebeb08ed99af0d365a649580194565d6abcdec79907",
         "6dc5087cc42aef01547b9bab6f8c59f69c5c12d7af172cda927dac93c1307257",
         "82dbec6e4ffee2694b357e733025d2e2a3d55b0907dce832b434d6b2b46432c9",
-        "d3dad43254d7d60c999975bba5ea1f7a1582dd6e326fcd1cd8f3d9bcdde2026b"
+        "d3dad43254d7d60c999975bba5ea1f7a1582dd6e326fcd1cd8f3d9bcdde2026b",
+        "a9695f1552e65e99e42773b9bd65a87ec68ccac28b73104d6ed26ef1cb9bca45"
       ],
       "note": "Codex-only $remember v4 (explicit invocation only), written in Josh's Local Codex chat 23 Nov 2026 21:04 and adopted as an intentional override (lane B, Josh: 'Go ahead with all recommendations'). Other agents keep skills/remember."
     },
@@ -144,7 +147,9 @@
         ".grok/skills/paperclip-handoff/SKILL.md"
       ],
       "known_previous_sha256": [
-        "c86deed8c9893920debf3e2aed2c083164b410830df2e642c8d03d743549e761"
+        "c86deed8c9893920debf3e2aed2c083164b410830df2e642c8d03d743549e761",
+        "9e9ddfcf5aabe63222ec86b71ede53eaa5ff6a4c44dbedbb9ad6a98259ae6128",
+        "6d40cb555f9d1edd16ad17b6790c79a6e34edef406445aae70a7a6fb3702819a"
       ]
     },
     {
