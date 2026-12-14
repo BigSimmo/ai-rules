@@ -40,6 +40,10 @@
   "titles_only_sources": [
     "onedrive_doh"
   ],
+  "cloud_titles_only_sources": [
+    "pc_files",
+    "onedrive_personal"
+  ],
   "snippet_max_chars": 300,
   "title_max_chars": 200,
   "per_source_timeout_ms": 8000,

@@ -193,24 +193,46 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
     // Paperclip (latency fix, 14 Dec 2026): ask its issues API directly for only `limit` issues, like the cloud door
     // (edge hub PR 27). The plain list tool has no limit and returned every match (~110 KB, ~12 s on 13 Dec 2026).
     // GET only. The company id is read once and kept; if the API route fails, the old list tool answers instead.
+    // One time budget for the whole source (adapter limit 20 s): the API route gets at most 10 s, then the list tool
+    // gets what is left. A failed company lookup is remembered for 10 minutes so later searches go straight to the
+    // list tool instead of paying the lookup again.
     let companyId = null;
+    let companyFailedUntil = 0;
+    const apiCall = async (pathname, timeoutMs) => {
+      const res = await callTool('/paperclip/codex', 'paperclipApiRequest', { method: 'GET', path: pathname }, { timeoutMs });
+      if (!res || res.isError) throw new Error('paperclip API request failed');
+      const text = (res.content || []).filter(c => c?.type === 'text').map(c => c.text).join('');
+      const parsed = res.structuredContent ?? (() => { try { return JSON.parse(text); } catch { return undefined; } })();
+      // An error object (or anything that is not a list) counts as a failure, never as "no results".
+      const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.result) ? parsed.result : null;
+      if (!list) throw new Error('paperclip API gave no list');
+      return list;
+    };
     const paperclipCompany = async () => {
       if (companyId) return companyId;
-      const list = extractRecords(await callTool('/paperclip/codex', 'paperclipApiRequest', { method: 'GET', path: '/companies' }, { timeoutMs: 6_000 }));
-      const active = list.filter(c => c && c.status === 'active' && typeof c.id === 'string');
-      if (active.length !== 1) throw new Error(`expected one active Paperclip company, found ${active.length}`);
-      companyId = active[0].id;
-      return companyId;
+      if (Date.now() < companyFailedUntil) throw new Error('Paperclip company unknown');
+      try {
+        const active = (await apiCall('/companies', 4_000)).filter(c => c && c.status === 'active' && typeof c.id === 'string');
+        if (active.length !== 1) throw new Error(`expected one active Paperclip company, found ${active.length}`);
+        companyId = active[0].id;
+        return companyId;
+      } catch (err) {
+        companyFailedUntil = Date.now() + 10 * 60_000;
+        throw err;
+      }
     };
     const issueRecord = o => ({ title: [o.identifier, o.title].filter(Boolean).join(' '), snippet: o.description || '', date: o.updatedAt || o.createdAt });
     adapters.paperclip = async ({ query, limit }) => {
       const n = Math.max(1, Math.min(50, limit));
+      const started = Date.now();
       try {
         const id = await paperclipCompany();
-        const res = await callTool('/paperclip/codex', 'paperclipApiRequest', { method: 'GET', path: `/companies/${encodeURIComponent(id)}/issues?q=${encodeURIComponent(query)}&limit=${n}` }, { timeoutMs: 9_000 });
-        return extractRecords(res).slice(0, n).map(issueRecord);
+        const left = Math.max(1_000, 10_000 - (Date.now() - started));
+        return (await apiCall(`/companies/${encodeURIComponent(id)}/issues?q=${encodeURIComponent(query)}&limit=${n}`, left)).slice(0, n).map(issueRecord);
       } catch {
-        const res = await callTool('/paperclip/codex', 'paperclipListIssues', { q: query }, { timeoutMs: 19_000 });
+        const left = 19_500 - (Date.now() - started);
+        if (left < 2_000) throw new Error('paperclip API failed with no time left for the list tool');
+        const res = await callTool('/paperclip/codex', 'paperclipListIssues', { q: query }, { timeoutMs: left });
         return extractRecords(res).slice(0, n).map(issueRecord);
       }
     };

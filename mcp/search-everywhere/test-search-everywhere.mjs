@@ -581,3 +581,58 @@ test('14 Dec: Paperclip asks its issues API for only `limit` issues, GET only, a
   const { adapters: a2 } = makeLocalAdapters({ callTool, runFile: async () => '[]', paths: { ...DEFAULT_PATHS, home: os.tmpdir() }, nameIndex: noIndex });
   assert.equal((await a2.paperclip({ query: 'x', limit: 4 })).length, 4, 'old list tool answers when the API route fails');
 });
+
+test('14 Dec review: the cloud door never asks for a content search and gets file names without snippets', async () => {
+  const seen = [];
+  const adapters = {
+    pc_files: async a => { seen.push(a.targeted); return [{ title: 'plan.md', path: 'C:\\u\\Documents\\plan.md', snippet: 'synthetic file text' }]; },
+    onedrive_personal: async () => [{ title: 'b.docx', path: 'C:\\u\\OneDrive\\b.docx', snippet: 'synthetic file text' }],
+  };
+  const cloud = await runSearch({ query: 'plan', sources: ['pc_files', 'onedrive_personal'] }, { adapters, door: 'cloud', estop: noEstop, cache: false });
+  assert.deepEqual(seen, [false], 'the hub names every PC-door source, which is not a targeted search');
+  assert.ok(cloud.results.length === 2 && cloud.results.every(r => r.snippet === ''), 'no file contents reach the cloud');
+  const local = await runSearch({ query: 'plan', sources: ['pc_files'] }, { adapters, door: 'local', estop: noEstop, cache: false });
+  assert.equal(seen[1], true);
+  assert.equal(local.results[0].snippet, 'synthetic file text');
+});
+
+test('14 Dec review: a process skips its own walk when the index file is already fresh', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'se-fresh-'));
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'se-fresh-out-'));
+  writeFileSync(path.join(root, 'a.txt'), '');
+  let t = 5_000_000, walks = 0;
+  const walk = async roots => { walks += 1; return walkNames(roots); };
+  const one = makeNameIndex('fresh_src', [root], { dir, now: () => t, walk });
+  await one.rebuild();
+  const two = makeNameIndex('fresh_src', [root], { dir, now: () => t, walk });
+  await two.rebuild();
+  assert.equal(walks, 1, 'fresh file reused');
+  t += 11 * 60_000;
+  await two.rebuild();
+  assert.equal(walks, 2, 'rebuilt once stale');
+  one.stop(); two.stop();
+});
+
+test('14 Dec review: each folder gets its own share of the walk budget', async () => {
+  const big = mkdtempSync(path.join(os.tmpdir(), 'se-big-'));
+  const small = mkdtempSync(path.join(os.tmpdir(), 'se-small-'));
+  for (let i = 0; i < 30; i += 1) { mkdirSync(path.join(big, `d${i}`)); writeFileSync(path.join(big, `d${i}`, `f${i}.txt`), ''); }
+  writeFileSync(path.join(small, 'wanted.txt'), '');
+  const out = await walkNames([big, small], { maxEntries: 20, maxWalkMs: 10_000 });
+  assert.equal(out.complete, false);
+  assert.ok(out.files.some(([n]) => n === 'wanted.txt'), 'the second folder is still walked');
+});
+
+test('14 Dec review: Paperclip treats an error answer as a failure and remembers a failed company lookup', async () => {
+  const calls = [];
+  const callTool = async (route, tool, args) => {
+    calls.push(tool + (args.path ? ` ${args.path}` : ''));
+    if (tool === 'paperclipApiRequest') return { content: [{ type: 'text', text: JSON.stringify({ error: 'forbidden' }) }] };
+    return { content: [{ type: 'text', text: JSON.stringify([{ identifier: 'JOSA-1', title: 'Synthetic' }]) }] };
+  };
+  const { adapters } = makeLocalAdapters({ callTool, runFile: async () => '[]', paths: { ...DEFAULT_PATHS, home: os.tmpdir() }, nameIndex: noIndex });
+  assert.equal((await adapters.paperclip({ query: 'x', limit: 5 })).length, 1, 'list tool answers, not a silent empty');
+  await adapters.paperclip({ query: 'y', limit: 5 });
+  assert.equal(calls.filter(c => c === 'paperclipApiRequest /companies').length, 1, 'failed lookup not repeated');
+  assert.equal(calls.filter(c => c === 'paperclipListIssues').length, 2);
+});

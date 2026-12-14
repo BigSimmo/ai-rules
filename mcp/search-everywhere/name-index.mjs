@@ -9,10 +9,11 @@
  * Safety: excluded paths (secrets, clinical folders, PsychSift copies) are never written to the index, and core drops
  * them again on every search. Build folders (node_modules, .git and the like) and hidden folders are skipped. A pass
  * stops at name_index_max_entries or name_index_max_walk_ms, whichever is first, and yields between folders so the PC
- * is not held up. Only one process builds a given index at a time (a lock file); others reuse its file.
+ * is not held up. Each root gets an equal share of that budget. Only one process builds a given index at a time (a lock
+ * file), and a process skips its own pass when the file on disk is already fresh, so they share one walk.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync, openSync, closeSync, unlinkSync } from 'node:fs';
-import { opendir, stat } from 'node:fs/promises';
+import { existsSync, mkdirSync, statSync, openSync, closeSync, unlinkSync } from 'node:fs';
+import { opendir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { EXCLUSIONS, isExcludedPath } from './core.mjs';
@@ -28,32 +29,39 @@ export function defaultIndexDir() {
 
 const tick = () => new Promise(r => setImmediate(r));
 
-/** Walks roots for file names only. Returns { files: [[name, fullPath]], complete, entries }. Never opens a file. */
+/**
+ * Walks roots for file names only. Returns { files: [[name, fullPath]], complete, entries }. Never opens a file. Each
+ * root gets an equal share of the entry and time budget, so one huge folder cannot starve the others.
+ */
 export async function walkNames(roots, { maxEntries = EXCLUSIONS.name_index_max_entries || 400_000, maxWalkMs = EXCLUSIONS.name_index_max_walk_ms || 120_000 } = {}) {
   const files = [];
-  const stop = Date.now() + maxWalkMs;
   let entries = 0;
   let complete = true;
-  const stack = [...roots].reverse();
-  while (stack.length) {
-    if (entries >= maxEntries || Date.now() > stop) { complete = false; break; }
-    const dir = stack.pop();
-    if (isExcludedPath(dir)) continue;
-    let handle;
-    try { handle = await opendir(dir); } catch { continue; }
-    try {
-      for await (const e of handle) {
-        entries += 1;
-        if (e.name.startsWith('.') || e.name.startsWith('~$')) continue;
-        const full = path.join(dir, e.name);
-        if (e.isDirectory()) {
-          if (!SKIP_DIRS.has(e.name.toLowerCase())) stack.push(full);
-        } else if (e.isFile() && !isExcludedPath(full)) {
-          files.push([e.name, full]);
+  const share = Math.max(1, roots.length);
+  for (const root of roots) {
+    const stop = Date.now() + maxWalkMs / share;
+    const cap = entries + Math.floor(maxEntries / share);
+    const stack = [root];
+    while (stack.length) {
+      if (entries >= cap || Date.now() > stop) { complete = false; break; }
+      const dir = stack.pop();
+      if (isExcludedPath(dir)) continue;
+      let handle;
+      try { handle = await opendir(dir); } catch { continue; }
+      try {
+        for await (const e of handle) {
+          entries += 1;
+          if (e.name.startsWith('.') || e.name.startsWith('~$')) continue;
+          const full = path.join(dir, e.name);
+          if (e.isDirectory()) {
+            if (!SKIP_DIRS.has(e.name.toLowerCase())) stack.push(full);
+          } else if (e.isFile() && !isExcludedPath(full)) {
+            files.push([e.name, full]);
+          }
         }
-      }
-    } catch { /* folder vanished or access denied part way: keep what was read */ }
-    await tick();
+      } catch { /* folder vanished or access denied part way: keep what was read */ }
+      await tick();
+    }
   }
   return { files, complete, entries };
 }
@@ -69,11 +77,12 @@ export function makeNameIndex(source, roots, { dir = defaultIndexDir(), refreshM
   let building = null;
   let timer = null;
 
-  function load() {
+  // Reads the index file only when it changed since the last read.
+  async function load() {
     try {
-      const st = statSync(file);
+      const st = await stat(file);
       if (mem && mem.mtimeMs === st.mtimeMs) return mem;
-      const data = JSON.parse(readFileSync(file, 'utf8'));
+      const data = JSON.parse(await readFile(file, 'utf8'));
       if (!data || !Array.isArray(data.files)) return mem;
       mem = { builtAt: Number(data.built_at) || st.mtimeMs, files: data.files, complete: data.complete !== false, mtimeMs: st.mtimeMs };
     } catch { /* no index yet */ }
@@ -90,16 +99,19 @@ export function makeNameIndex(source, roots, { dir = defaultIndexDir(), refreshM
     } catch { return false; }
   }
 
-  async function rebuild() {
+  // Rebuilds only when the file on disk is older than refreshMs, so several processes share one walk per 10 minutes.
+  async function rebuild({ force = false } = {}) {
     if (building) return building;
     building = (async () => {
-      if (!takeLock()) return load();
+      const cur = await load();
+      if (!force && cur && now() - cur.builtAt < refreshMs) return cur;
+      if (!takeLock()) return cur;
       try {
         const live = roots.filter(r => existsSync(r));
         const { files, complete, entries } = await walk(live);
         const tmp = `${file}.${process.pid}.tmp`;
-        writeFileSync(tmp, JSON.stringify({ source, built_at: now(), complete, entries, roots: live.length, files }));
-        renameSync(tmp, file);
+        await writeFile(tmp, JSON.stringify({ source, built_at: now(), complete, entries, roots: live.length, files }));
+        await rename(tmp, file);
         return load();
       } finally {
         try { unlinkSync(lock); } catch {}
@@ -114,10 +126,13 @@ export function makeNameIndex(source, roots, { dir = defaultIndexDir(), refreshM
     timer.unref?.();
   }
 
-  /** Returns matching { title, path, date? } items, or null when no index exists yet (caller falls back). */
+  /**
+   * Returns matching { title, path, date? } items, or null when no usable index exists yet (caller falls back). A
+   * name or a folder in the path may match; names that match every word come first, then shorter names.
+   */
   async function search({ query, limit }) {
     start();
-    const idx = load();
+    const idx = await load();
     const age = idx ? now() - idx.builtAt : Infinity;
     if (!idx || age > refreshMs) rebuild().catch(() => {});
     if (!idx || age > MAX_AGE_MS) return null;
@@ -126,11 +141,13 @@ export function makeNameIndex(source, roots, { dir = defaultIndexDir(), refreshM
     const hits = [];
     for (const [name, full] of idx.files) {
       const lower = name.toLowerCase();
-      if (terms.every(t => lower.includes(t))) { hits.push({ title: name, path: full }); if (hits.length >= limit * 3) break; }
+      if (terms.every(t => lower.includes(t))) hits.push({ title: name, path: full, rank: 0 });
+      else if (terms.every(t => full.toLowerCase().includes(t))) hits.push({ title: name, path: full, rank: 1 });
+      if (hits.length >= 2000) break;
     }
-    // Shorter names first (closest to the words asked); dates come from a stat of the few hits only.
-    hits.sort((a, b) => a.title.length - b.title.length);
-    const top = hits.slice(0, limit);
+    hits.sort((a, b) => a.rank - b.rank || a.title.length - b.title.length);
+    const top = hits.slice(0, limit).map(({ title, path: p }) => ({ title, path: p }));
+    // Dates come from a stat of the few hits only (a stat never downloads a OneDrive placeholder).
     await Promise.all(top.map(async h => { try { h.date = new Date((await stat(h.path)).mtimeMs).toISOString(); } catch {} }));
     return top;
   }
