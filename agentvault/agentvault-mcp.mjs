@@ -29,7 +29,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SERVER_NAME = 'agentvault';
-export const SERVER_VERSION = '1.2.0';
+export const SERVER_VERSION = '1.3.0';
 export const AUTH_MODES = Object.freeze(['service', 'desktop']);
 // 1Password CLI service accounts need op 2.18 or later; major 3 is unknown ground, so it is refused until reviewed.
 export const OP_MIN_VERSION = [2, 18, 0];
@@ -490,7 +490,8 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     if (hits.length > 1) throw new ToolError(`${hits.length} items in ${where} share that title; use the item ID or name the vault.`);
     return hits[0];
   }
-  // OTP, TOTP, card and passkey fields stay Josh's, even in the two agent vaults.
+  // OTP seeds, card and passkey fields stay Josh's, even in the two agent vaults. The current 2FA code of a
+  // non-sensitive login is available only through otp: true (otpFor above), never by naming the field.
   const SENSITIVE_FIELD_RE = /(?:totp|hotp|otpauth|\botp\b|one[\s_-]*time|two[\s_-]*factor|2fa|mfa|authenticator|credit[\s_-]*card|debit[\s_-]*card|card[\s_-]*(?:number|no|pin|verification)|cvv|cvc|csc|\biban\b|cardholder|expir(?:y|ation)|valid[\s_-]*thru|routing[\s_-]*number|sort[\s_-]*code|passkey|webauthn|fido2?|private[\s_-]*key)/i;
   const SENSITIVE_TYPE_RE = /^(?:OTP|TOTP|HOTP|CREDIT_CARD_NUMBER|CREDIT_CARD_TYPE|CREDIT_CARD_VERIFICATION_NUMBER|MONTH_YEAR|PASSKEY|FIDO|FIDO2)$/i;
   const SENSITIVE_CATEGORY_RE = /(?:CREDIT_CARD|DEBIT_CARD|BANK_ACCOUNT|PASSKEY|PAYMENT_CARD)/i;
@@ -509,8 +510,38 @@ export function createVault({ env = process.env, now = () => Date.now() } = {}) 
     }
   }
 
+  // Current 2FA code (Josh, 14 Dec 2026: "Approve all recommendations" on the no-PC access plan): an agent may use
+  // the CURRENT one-time code of a login in an agent vault, never the seed, and only for a login whose every saved
+  // website was checked and none is sensitive. Service mode only. The code is injected and redacted like any value.
+  async function otpFor(spec) {
+    if (desktop()) throw new ToolError('2FA codes are filled only in service mode (agent vaults only).');
+    if (spec.field !== undefined) throw new ToolError('otp: true takes no field; the item\'s one-time password field is used.');
+    const { pin, id, category: listCategory } = await resolveItem(spec.item, spec.vault);
+    const raw = await op(['item', 'get', id, '--vault', pin.id, '--format', 'json', '--reveal']);
+    let item; try { item = JSON.parse(raw); } catch { throw new ToolError('op returned an item that was not JSON (not shown).'); }
+    if (String(item?.id) !== id || String(item?.vault?.id ?? '') !== pin.id) throw new ToolError('op returned an item from outside the allowed vault; refused.');
+    const isLogin = [item?.category, item?.categoryName, listCategory].some(c => /^LOGIN$/i.test(foldFieldName(c).trim()));
+    if (!isLogin) throw new ToolError('2FA codes are filled only for login items.');
+    const itemUrls = [...(Array.isArray(item.urls) ? item.urls : []), ...(item.url ? [{ href: item.url }] : [])];
+    if (!itemUrls.length) throw new ToolError('this login has no website saved, so its 2FA code is not filled. Add the site\'s address to the item first.');
+    for (const u of itemUrls) {
+      const h = hostOfItemUrl(u?.href);
+      if (h === null) throw new ToolError('this item has a website entry that cannot be parsed, so its 2FA code is not filled.');
+      if (isSensitiveHost(h)) throw new ToolError(`this item signs in to a sensitive site (${h.toLowerCase()}); its 2FA code belongs to Josh.`);
+    }
+    const fields = (Array.isArray(item.fields) ? item.fields : []).filter(f => /^OTP$/i.test(foldFieldName(f?.type).trim()));
+    if (fields.length !== 1) throw new ToolError(fields.length ? 'this login has more than one one-time password field; refused.' : 'this login has no one-time password field.');
+    const code = fields[0].totp;
+    if (typeof code !== 'string' || !/^\d{6,8}$/.test(code)) throw new ToolError('op did not return a current one-time code for this login (not shown).');
+    return code;
+  }
+
   async function secretFor(spec) {
-    if (spec && typeof spec === 'object') strictArgs(spec, ['item', 'field', 'vault']);
+    if (spec && typeof spec === 'object') strictArgs(spec, ['item', 'field', 'vault', 'otp']);
+    if (spec && typeof spec === 'object' && spec.otp !== undefined) {
+      if (spec.otp !== true) throw new ToolError('otp must be true or left out.');
+      return otpFor(spec);
+    }
     const ref = typeof spec === 'string' ? spec : spec?.item;
     const field = typeof spec === 'object' && spec ? spec.field : undefined;
     if (field !== undefined && (typeof field !== 'string' || !field || field.length > 100)) throw new ToolError('field must be a short string.');
@@ -712,10 +743,10 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: { vault: { type: 'string', description: '"all" (default), "api-keys", "browser-logins", or an exact live vault name or ID.' }, query: { type: 'string', description: 'Case-insensitive title filter, applied locally.' } }, additionalProperties: false } },
   { name: 'find_login', description: 'Find login items in every live vault for a non-sensitive site by URL. Metadata only; fill with run (values injected, never shown), Hermes browser_vault or Josh.',
     inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'], additionalProperties: false } },
-  { name: 'run', description: 'Fill without seeing: run ONE shell command with item fields injected as env vars (VAR: "item title or ID", or {item, field, vault}). Service mode injects every live agent vault (Agent API Keys, Agent Browser Logins and other shared vaults). OTP, card, passkey fields, sensitive-site logins and (service mode) logins with no website saved are refused. OP_* is stripped from the child and injected values are redacted from its output. The command is inspected by the same hooks as a normal shell call.',
+  { name: 'run', description: 'Fill without seeing: run ONE shell command with item fields injected as env vars (VAR: "item title or ID", or {item, field, vault}, or {item, otp: true, vault} for the CURRENT 2FA code of a login). Service mode injects every live agent vault (Agent API Keys, Agent Browser Logins and other shared vaults). 2FA codes come only through otp: true, for a login whose saved websites are all non-sensitive (never the seed). Naming an OTP field, card and passkey fields, sensitive-site logins and (service mode) logins with no website saved are refused. OP_* is stripped from the child and injected values are redacted from its output. The command is inspected by the same hooks as a normal shell call.',
     inputSchema: { type: 'object', properties: {
       command: { type: 'string' }, shell: { type: 'string', enum: ['powershell', 'bash'] },
-      env: { type: 'object', additionalProperties: { anyOf: [{ type: 'string' }, { type: 'object', properties: { item: { type: 'string' }, field: { type: 'string' }, vault: { type: 'string' } }, required: ['item'], additionalProperties: false }] } },
+      env: { type: 'object', additionalProperties: { anyOf: [{ type: 'string' }, { type: 'object', properties: { item: { type: 'string' }, field: { type: 'string' }, vault: { type: 'string' }, otp: { type: 'boolean' } }, required: ['item'], additionalProperties: false }] } },
       cwd: { type: 'string' }, timeout_sec: { type: 'number' } }, required: ['command', 'shell', 'env'], additionalProperties: false } },
   { name: 'save', description: 'Write: create ONE new login, password or API-credential item in an agent vault (never edits, never deletes, never a personal vault, never a sensitive site). The password comes from generate_password (1Password makes it; nobody sees it) or secret_file (an absolute path a script wrote; deleted after saving). Returns the new item ID only; fill it later with run.',
     inputSchema: { type: 'object', properties: {
@@ -734,7 +765,7 @@ export function serve({ input = process.stdin, output = process.stdout, env = pr
     const reply = result => id !== undefined && send({ jsonrpc: '2.0', id, result });
     if (method === 'initialize') return reply({ protocolVersion: typeof params?.protocolVersion === 'string' ? params.protocolVersion : '2025-06-18',
       capabilities: { tools: {} }, serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
-      instructions: 'Blind use of the agent vaults through a 1Password service account (Josh, 13 Dec 2026: agent vaults only, read and write). Values are never returned; use run to inject item fields into one command and save to add a new item. OTP, card, passkey and sensitive-site logins stay Josh\'s.' });
+      instructions: 'Blind use of the agent vaults through a 1Password service account (Josh, 13 Dec 2026: agent vaults only, read and write). Values are never returned; use run to inject item fields into one command and save to add a new item. A login\'s current 2FA code is available with otp: true on non-sensitive sites; OTP seeds, card, passkey and sensitive-site logins stay Josh\'s.' });
     if (method === 'ping') return reply({});
     if (method === 'tools/list') return reply({ tools: TOOLS });
     if (method === 'tools/call') {

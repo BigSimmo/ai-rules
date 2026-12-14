@@ -2,7 +2,7 @@
 
 Reference for every agent that uses the shared cloud browser (global rules §5, rung 5). The rules in
 `global-rules.md` win if this page and the rules disagree. Apart from the Google/Gmail session exception recorded below (Josh, 9 Dec 2026), nothing here grants new access: passkeys,
-one-time/2FA codes, SSO ("Sign in with ...") prompts, OAuth/consent screens, Google security prompts,
+one-time/2FA codes (except an agent-vault login's TOTP on a non-sensitive site, Josh 14 Dec 2026), SSO ("Sign in with ...") prompts, OAuth/consent screens, Google security prompts,
 payments and sensitive sites stay Josh's (§5, skill `vault-rule`).
 
 Checked 9 Dec 2026 (AWST) against the live account (read-only calls) and docs.browser-use.com.
