@@ -345,6 +345,17 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assert_proposed(interim)
         self.assertIn(final, self.client.read_text(encoding='utf-8'))
 
+    def test_published_only_drift_refreshes_without_proposals(self):
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD~2')
+        self.replace_block(CORE, OLDER)
+        result = self.watch()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.proposal_files(), [])
+        self.assertIn(CURRENT, self.client.read_text(encoding='utf-8'))
+        state = json.loads(self.state.read_text())
+        self.assertEqual(state['result'], 'green')
+        self.assertTrue(state['stamps'] and all(r['current'] for r in state['stamps']))
+
     def test_verified_history_beats_stale_tracking_ref(self):
         self.git('update-ref', 'refs/remotes/origin/main', 'HEAD~2')
         for run, expected in ((self.sync, 0), (self.watch, 1)):

@@ -185,7 +185,7 @@ def main(argv=None):
                 print(f"  behind: {r['target']} ({r['block']} v{r['copy_version']}, source v{r['source_version']})")
         return 0
     revision = None
-    found = edited() if a.check else [x for x in blocks(ROOT, HOME) if _canon(x[6]) != _canon(x[7])]
+    found = edited() if a.check else [x for x in blocks(ROOT, HOME) if normal(x[6]) != normal(x[7])]
     if INVALID:
         line = 'markers missing or doubled (fix by hand, then run the sync): ' + ', '.join(sorted(INVALID))
         write_state('red', line, stamps(), now)
@@ -195,7 +195,9 @@ def main(argv=None):
         for x in found:
             print(f"EDITED           {x[0]['target']} ({x[0]['name']})")
         return int(bool(found))
-    if found:
+    # Published drift still needs refreshing, even if there is no draft to save.
+    needs_refresh = bool(found)
+    if needs_refresh:
         # Direct watcher invocations (including alignment --fix) must verify the
         # source before creating proposals, not just later during restore.
         try:
@@ -207,11 +209,11 @@ def main(argv=None):
             print('RED   ' + line)
             return 2
     props = [capture(x, now) for x in found]
-    code, out = restore() if found else (0, '')
-    left = edited(revision=revision)
+    code, out = restore() if needs_refresh else (0, '')
     rows = stamps()
-    if left or code:
-        line = f"{len(found)} shared rules part(s) edited; restore FAILED for {len(left)}: {out[-200:]}"
+    left = [row for row in rows if not row['current']]
+    if left or code or INVALID:
+        line = f"restore FAILED: {len(left)} stale block(s), {len(INVALID)} invalid target(s): {out[-200:]}"
         write_state('red', line, rows, now)
         print('RED   ' + line)
         return 2
