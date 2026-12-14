@@ -498,9 +498,15 @@ function Test-Owner {
                 # tools/list is not gated; probe a harmless tool call and read its JSON result (refusals are HTTP 200 + isError).
                 $call = '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"pc_status","arguments":{}}}'
                 $txt = Send-ProbeBody $auth $call
+                # Pass only on a real reply that names the DISABLED switch (not a connection failure or another refusal).
                 $refused = $false
-                if (-not $txt) { $refused = $true } else {
-                    try { $j = $txt | ConvertFrom-Json; $refused = [bool]($j.error -or ($j.result -and $j.result.isError)) } catch { $refused = $false }
+                if ($txt) {
+                    try {
+                        $j = $txt | ConvertFrom-Json
+                        $res = $j.PSObject.Properties['result']
+                        $isErr = $res -and $res.Value -and $res.Value.PSObject.Properties['isError'] -and $res.Value.isError
+                        $refused = [bool]($isErr -and ($txt -match 'switched off on this PC'))
+                    } catch { $refused = $false }
                 }
                 if ($refused) { Pass 'DISABLED file honoured (pc_status refused)' } else { Fail 'Door still runs tools with a DISABLED file present' }
             } finally { if (-not $had) { Remove-Item -LiteralPath $flag -Force -ErrorAction SilentlyContinue } }
