@@ -54,6 +54,16 @@ function parseJson(text) {
 
 const day = iso => (iso ? iso.slice(0, 10) : '');
 
+// outlook_stores returns a list of names; MCP may carry it as structuredContent.result, one JSON text part, or one
+// text part per name.
+export function storeNames(v) {
+  if (Array.isArray(v)) return v.map(String);
+  if (Array.isArray(v?.structuredContent?.result)) return v.structuredContent.result.map(String);
+  const texts = (v?.content || []).filter(c => c?.type === 'text').map(c => c.text);
+  if (texts.length === 1) { try { const t = JSON.parse(texts[0]); return Array.isArray(t) ? t.map(String) : [String(t)]; } catch { return [texts[0]]; } }
+  return texts.map(String);
+}
+
 // Archive index mailbox keys (outlook archive_index.py). Curtin is not indexed.
 export const PERSONAL_MAIL_KEYS = Object.freeze(['personal', 'examined_learning', 'stoicable', 'psychexplained']);
 
@@ -140,6 +150,24 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
   // PowerShell start alone took 11 s on a busy PC (13 Dec 2026), so this source gets a longer limit.
   adapters.onedrive_personal.timeoutMs = 20_000;
 
+  // PC files (Josh, 14 Dec 2026): the Windows Search index, one folder at a time, so nothing outside these folders is
+  // ever asked for. Secrets and clinical folders are dropped by excluded_path_patterns in core before anything leaves.
+  // Local door only until Josh says otherwise (cloud_excluded_sources).
+  const pcFolders = (EXCLUSIONS.pc_files_folders || []).map(f => (/^[a-z]:/i.test(f) ? f : path.join(paths.home, f))).filter(f => existsSync(f));
+  adapters.pc_files = async ({ query, limit }) => {
+    const runs = await Promise.allSettled(pcFolders.map(scope => runFile(paths.powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', WINDOWS_SEARCH_PS1], {
+      env: { SE_Q: query, SE_SCOPE: scope, SE_LIMIT: String(limit) },
+      timeoutMs: 19_000,
+    })));
+    if (runs.length && runs.every(r => r.status === 'rejected')) throw new Error('Windows Search failed');
+    return runs.flatMap(r => {
+      if (r.status !== 'fulfilled') return [];
+      const rows = parseJson(r.value);
+      return Array.isArray(rows) ? rows : rows ? [rows] : [];
+    }).map(r => ({ title: r.title, snippet: r.snippet, date: r.date, path: r.path }));
+  };
+  adapters.pc_files.timeoutMs = 20_000;
+
   const doh = findDohOneDrive(paths.home);
   if (doh) {
     // Not in the Windows Search index on this PC, so names only by a bounded walk. Titles only: never content.
@@ -188,8 +216,39 @@ export function makeLocalAdapters({ callTool, memorySearch, supermemorySpaces = 
     adapters.mail_wa_health = args => searchArchive(['wa_health'], args);
     adapters.mail_wa_health.timeoutMs = 20_000;
     unavailable.mail_archive = 'searched on this door through mail_personal and mail_wa_health';
+
+    // Calendars (Josh, 14 Dec 2026): Outlook calendars, read-only, subject, time and place only (never the body,
+    // attendees or organiser). Stores are split by domain exactly like mail, so a personal search never reads the WA
+    // Health calendar. Window: since..until, or 30 days back to 90 days ahead.
+    // The store list rarely changes and Outlook is slow to give it under load, so it is kept for 10 minutes
+    // (latency follow-up, 14 Dec 2026). Only names are kept, in memory; a failed read is not kept.
+    let storeCache = null;
+    const calendarStores = async () => {
+      if (storeCache && storeCache.expires > Date.now()) return storeCache.list;
+      const list = storeNames(await callTool('/outlook-local', 'outlook_stores', {}, { timeoutMs: 10_000 }));
+      storeCache = { list, expires: Date.now() + 10 * 60_000 };
+      return list;
+    };
+    const searchCalendar = kind => async ({ query, limit, since, until }) => {
+      const list = await calendarStores();
+      const stores = list.map(String).filter(n => classifyStore(n) === kind);
+      const startD = since ? new Date(since) : new Date(Date.now() - 30 * 86_400_000);
+      const endD = until ? new Date(`${day(until)}T23:59:59`) : new Date(Date.now() + 90 * 86_400_000);
+      const days = Math.max(1, Math.min(400, Math.ceil((endD - startD) / 86_400_000)));
+      const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
+      const each = await Promise.allSettled(stores.map(store => callTool('/outlook-local', 'outlook_calendar', { start: startD.toISOString().slice(0, 10), days, store }, { timeoutMs: 18_000 })));
+      if (each.length && each.every(r => r.status === 'rejected')) throw new Error('calendar read failed');
+      return each.flatMap(r => (r.status === 'fulfilled' ? extractRecords(r.value) : []))
+        .filter(e => { const hay = `${e.subject || ''} ${e.location || ''}`.toLowerCase(); return words.every(w => hay.includes(w)); })
+        .slice(0, limit)
+        .map(e => ({ title: e.subject, snippet: [e.all_day ? 'all day' : `${e.start}–${String(e.end || '').slice(11)}`, e.location].filter(Boolean).join(' · '), date: e.start ? new Date(e.start).toISOString() : undefined }));
+    };
+    adapters.calendar_personal = searchCalendar('personal');
+    adapters.calendar_personal.timeoutMs = 20_000;
+    adapters.calendar_wa_health = searchCalendar('wa_health');
+    adapters.calendar_wa_health.timeoutMs = 20_000;
   } else {
-    for (const s of ['paperclip', 'clinical_rag', 'mail_personal', 'mail_wa_health', 'mail_archive']) unavailable[s] = 'hub routes not available';
+    for (const s of ['paperclip', 'clinical_rag', 'mail_personal', 'mail_wa_health', 'mail_archive', 'calendar_personal', 'calendar_wa_health']) unavailable[s] = 'hub routes not available';
   }
 
   // Crosswalk: read-only search with the hub's Codex Crosswalk key (Josh, 12 Dec 2026). peek: true, so nothing is
