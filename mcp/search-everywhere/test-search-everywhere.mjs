@@ -1,17 +1,18 @@
 // Tests for search_everywhere (mcp/SEARCH-EVERYWHERE.md, "Tests before switch-on"). Made-up data only.
 // Run: node --test mcp/search-everywhere/test-search-everywhere.mjs
-import test from 'node:test';
+import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { EXCLUSIONS, runSearch, redactSecrets, isExcludedPath, extractRecords } from './core.mjs';
+import { EXCLUSIONS, runSearch, redactSecrets, isExcludedPath, extractRecords, clearSearchCache } from './core.mjs';
 import { makeHandler, SUPPORTED_PROTOCOL_VERSIONS } from './mcp-handler.mjs';
-import { classifyStore, findDohOneDrive, findFileNames, makeLocalAdapters, SUPERMEMORY_SPACES, DEFAULT_PATHS } from './local-adapters.mjs';
+import { classifyStore, findDohOneDrive, findFileNames, makeLocalAdapters, storeNames, SUPERMEMORY_SPACES, DEFAULT_PATHS } from './local-adapters.mjs';
 
 // Made-up identifiers in the pattern shape the store/send filter catches (UMRN next to a likely name).
 const FAKE_PATIENT = 'Review for Jane Testpatient UMRN A1234567 tomorrow';
 const noEstop = () => false;
+beforeEach(() => clearSearchCache());
 
 function capture() { const lines = []; return { lines, audit: l => lines.push(l) }; }
 
@@ -352,6 +353,71 @@ test('14 Dec: GitHub never returns PsychSift (issues, PRs or code), whatever the
   assert.ok(!JSON.stringify(out).toLowerCase().includes('psychsift'));
 });
 
+test('14 Dec: calendars read only matching events, split personal / WA Health, subject time and place only', async () => {
+  const fake = [
+    { subject: 'Synthetic dentist', location: 'Made-up St', start: '2026-12-20 09:00', end: '2026-12-20 09:30', all_day: false, organizer: 'someone', id: 'x' },
+    { subject: 'Other thing', location: '', start: '2026-12-21 10:00', end: '2026-12-21 11:00', all_day: false },
+  ];
+  const calls = [];
+  const callTool = async (route, tool, args) => {
+    calls.push({ tool, args });
+    if (tool === 'outlook_stores') return { content: [{ type: 'text', text: JSON.stringify(['person@example.com', 'someone@health.wa.gov.au', 'Public Folders - x']) }] };
+    if (tool === 'outlook_calendar') return { content: [{ type: 'text', text: JSON.stringify({ store: args.store, events: fake }) }] };
+    return { content: [{ type: 'text', text: '{"results":[]}' }] };
+  };
+  const { adapters } = makeLocalAdapters({ callTool, runFile: async () => '[]', paths: { ...DEFAULT_PATHS, home: os.tmpdir() } });
+  const out = await adapters.calendar_personal({ query: 'dentist', limit: 10, since: '2026-12-01', until: '2026-12-31' });
+  assert.deepEqual(out.map(r => r.title), ['Synthetic dentist']);
+  assert.ok(out[0].snippet.includes('Made-up St') && !JSON.stringify(out).includes('someone'), 'no organiser or ids');
+  const cal = calls.filter(c => c.tool === 'outlook_calendar');
+  assert.deepEqual(cal.map(c => c.args.store), ['person@example.com'], 'a personal search never reads the WA Health calendar');
+  assert.equal(cal[0].args.start, '2026-12-01');
+  calls.length = 0;
+  await adapters.calendar_wa_health({ query: 'zzq', limit: 10 });
+  assert.deepEqual(calls.filter(c => c.tool === 'outlook_calendar').map(c => c.args.store), ['someone@health.wa.gov.au']);
+  assert.deepEqual(storeNames({ content: [{ type: 'text', text: 'a@b.c' }, { type: 'text', text: 'd@e.f' }] }), ['a@b.c', 'd@e.f']);
+  assert.deepEqual(storeNames({ structuredContent: { result: ['a'] }, content: [] }), ['a']);
+});
+
+test('14 Dec: PC files search only the listed folders; secrets and clinical paths never come back; never on the cloud door', async () => {
+  const scopes = [];
+  const runFile = async (exe, args, { env }) => {
+    scopes.push(env.SE_SCOPE);
+    return JSON.stringify([
+      { title: 'plan.md', path: `${env.SE_SCOPE}\\plan.md`, date: '2026-12-01T00:00:00Z', snippet: 'synthetic' },
+      { title: 'a.pem', path: `${env.SE_SCOPE}\\a.pem` },
+      { title: 'x.pdf', path: `${env.SE_SCOPE}\\HealthWA-Attachments\\x.pdf` },
+      { title: '.env', path: `${env.SE_SCOPE}\\proj\\.env` },
+    ]);
+  };
+  // A temporary home with the folders, so the test never depends on this machine's own folders (PR 396 review).
+  const home = mkdtempSync(path.join(os.tmpdir(), 'se-pc-'));
+  for (const f of ['Documents', 'Desktop', 'Downloads']) mkdirSync(path.join(home, f));
+  const { adapters } = makeLocalAdapters({ runFile, paths: { ...DEFAULT_PATHS, home } });
+  const res = await runSearch({ query: 'plan', sources: ['pc_files'] }, { adapters, door: 'local', estop: noEstop });
+  assert.ok(scopes.length >= 3, 'each existing folder is asked');
+  assert.equal(res.sources.pc_files.status, 'ok');
+  assert.ok(res.results.length >= 1 && res.results.every(r => r.title === 'plan.md'));
+  assert.ok(res.dropped.excluded_path >= 3);
+  assert.ok(scopes.every(s => !/secrets/i.test(s)));
+  const cloud = await runSearch({ query: 'plan', sources: ['pc_files', 'calendar_personal', 'calendar_wa_health'] }, { adapters, door: 'cloud', estop: noEstop });
+  for (const s of ['pc_files', 'calendar_personal', 'calendar_wa_health']) assert.equal(cloud.sources[s].status, 'excluded');
+  for (const p of ['D:\\Repos\\PsychSift\\a.md', 'D:\\Repos\\_psychsift-audit-ui-c9\\b.md', 'D:\\secrets\\k.txt', 'C:\\u\\.ssh\\id_ed25519', 'C:\\u\\Documents\\Therapy.7z', 'C:\\u\\Documents\\Therapy\\n.docx']) assert.ok(isExcludedPath(p), p);
+});
+
+test('14 Dec: anchored exclusions drop the whole result even when a title comes first (PR 396 review)', async () => {
+  const adapters = { pc_files: async () => [
+    { title: 'a.md', snippet: 'synthetic', path: 'D:\\Repos\\PsychSift\\a.md' },
+    { title: 'b.md', snippet: 'synthetic', path: 'D:\\Repos\\Database\\b.md' },
+    { title: 'c.md', snippet: 'synthetic', path: 'D:\\Repos\\_backups\\c.md' },
+    { title: 'd.md', snippet: 'synthetic', path: 'D:\\secrets\\d.md' },
+    { title: 'kept.md', snippet: 'synthetic', path: 'D:\\Repos\\Ward-Flow\\kept.md' },
+  ] };
+  const res = await runSearch({ query: 'md', sources: ['pc_files'] }, { adapters, door: 'local', estop: noEstop });
+  assert.deepEqual(res.results.map(r => r.title), ['kept.md']);
+  assert.equal(res.dropped.excluded_path, 4);
+});
+
 test('14 Dec: the cloud door caps every source at cloud_source_timeout_ms; the local door keeps its own limits', async () => {
   assert.equal(EXCLUSIONS.cloud_source_timeout_ms, 15000);
   const slow = Object.assign(async () => new Promise(r => setTimeout(() => r([{ title: 'late' }]), 60)), { timeoutMs: 200 });
@@ -363,4 +429,41 @@ test('14 Dec: the cloud door caps every source at cloud_source_timeout_ms; the l
     const local = await runSearch({ query: 'x', sources: ['notion'] }, { door: 'local', adapters: { notion: slow }, estop: noEstop });
     assert.equal(local.sources.notion.status, 'ok');
   } finally { EXCLUSIONS.cloud_source_timeout_ms = orig; }
+});
+
+test('14 Dec: one search deadline on both doors returns partial results with the slow source marked', async () => {
+  const slow = Object.assign(async () => new Promise(r => setTimeout(() => r([{ title: 'late' }]), 200)), { timeoutMs: 5000 });
+  const fast = async () => [{ title: 'Made-up quick note' }];
+  for (const door of ['local', 'cloud']) {
+    clearSearchCache();
+    const out = await runSearch({ query: 'made-up', sources: ['notion', 'zotero'] }, { door, adapters: { notion: slow, zotero: fast }, estop: noEstop, deadlineMs: 50 });
+    assert.equal(out.sources.notion.status, 'timeout');
+    assert.equal(out.sources.zotero.status, 'ok');
+    assert.equal(out.results.length, 1);
+  }
+});
+
+test('14 Dec: a repeated search reuses the cached source answer, but mail is never cached', async () => {
+  let notionCalls = 0, mailCalls = 0;
+  const adapters = {
+    notion: async () => { notionCalls += 1; return [{ title: 'Made-up page' }]; },
+    mail_personal: async () => { mailCalls += 1; return [{ title: 'Made-up mail' }]; },
+  };
+  const args = { query: 'made-up', sources: ['notion', 'mail_personal'] };
+  await runSearch(args, { door: 'local', adapters, estop: noEstop });
+  const again = await runSearch(args, { door: 'cloud', adapters, estop: noEstop });
+  assert.equal(notionCalls, 1);
+  assert.equal(mailCalls, 2);
+  assert.equal(again.sources.notion.status, 'ok');
+  await runSearch({ ...args, limit: 3 }, { door: 'local', adapters, estop: noEstop });
+  assert.equal(notionCalls, 2, 'a different limit is a different cache entry');
+});
+
+test('14 Dec: failed source answers are not cached', async () => {
+  let calls = 0;
+  const flaky = async () => { calls += 1; if (calls === 1) throw new Error('made-up failure'); return [{ title: 'ok now' }]; };
+  const a = await runSearch({ query: 'x', sources: ['notion'] }, { door: 'local', adapters: { notion: flaky }, estop: noEstop });
+  assert.equal(a.sources.notion.status, 'error');
+  const b = await runSearch({ query: 'x', sources: ['notion'] }, { door: 'local', adapters: { notion: flaky }, estop: noEstop });
+  assert.equal(b.sources.notion.status, 'ok');
 });

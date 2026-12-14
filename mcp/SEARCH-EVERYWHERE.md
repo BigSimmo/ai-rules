@@ -57,8 +57,11 @@ Change, 12 Dec 2026: Josh chose (decision card in the search-connector build ses
 ## Behaviour
 
 - Filters (14 Dec 2026): `sources`, `since` and `until` (a date range); results come back as one merged list with dates, plus a status for each source.
+- New sources (14 Dec 2026, local door only for now): `pc_files` searches the Windows Search index in Documents, Desktop, Downloads and D:\Repos only. Secrets (D:\secrets, `.ssh`, `.env`, key files), clinical folders (HealthWA-Attachments, Therapy) and PsychSift copies (D:\Repos\*psychsift*, D:\Repos\Database, D:\Repos\_backups) never come back. `calendar_personal` and `calendar_wa_health` read Outlook calendars, split by mailbox domain like mail, and return subject, time and place only (never body, attendees or organiser). The default window is 30 days back to 90 days ahead, or `since`..`until`. All three are in `cloud_excluded_sources` until Josh decides otherwise.
 
 - Each source gets its own time limit (about 8 seconds). A slow or failed source doesn't hold up the rest; the response lists which sources answered.
+- The whole search answers within 12 seconds (`search_deadline_ms`) on both doors; a source still running then is marked timed out and the rest are returned. On the cloud door no source may run past 15 seconds (`cloud_source_timeout_ms`).
+- Each source's raw answer is kept for 90 seconds (up to 200 entries), keyed by source, query, limit and dates, so a repeated search doesn't start the same slow programs again. Door filters run on every call, cached or not. Mail and calendar answers are never cached, and failed answers aren't kept. The Outlook store list used by the calendar search is kept for 10 minutes.
 - Optional arguments: `sources` (pick some), `since` (date), `limit` (default 20).
 - Respects the emergency stop (ESTOP): when it is on, the tool returns nothing.
 - No new credentials are printed, logged or stored in config files; it uses the credential references already listed in the manifest.
