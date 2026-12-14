@@ -3,8 +3,8 @@ name: auto-capabilities
 description: Automatically apply relevant approved skills, plugins, and MCP tools within permissions.
 metadata:
   owner: ai-rules
-  version: "1.0.0"
-  last-verified: "2026-12-14 claude-code: static walk-through and reference check (not run end-to-end)"
+  version: "1.1.0"
+  last-verified: "2026-12-14 claude-code: merged Hermes Cloud review feedback (pause list from working-rules; stalled-plan section from live Cloud copy), static check"
 ---
 
 # Automatic Skill, Plugin, and Tool Selection
@@ -26,7 +26,19 @@ Run a quick 3-second check on every incoming prompt:
 - **No process stacking:** If two skills overlap, follow the stricter safety/verification rule once — never duplicate plans, checklists, or confirmations.
 - **Keep context light:** Load only the specific skill or reference section needed for the current step.
 
-## 3. Hard Boundaries (Never Cross)
+## 3. Break a Stalled Plan
+
+- Define the smallest deliverable that meets the owner's request before treating any implementation choice as a prerequisite. If a new example changes the target, check the candidate against that example immediately and stop work on any superseded route.
+- After two failed attempts on one dependency, do not repeat that path without new diagnostic evidence. Separate genuinely required safety checks from optional implementation choices. If an approved simpler route meets the goal, start it in the current turn; do not just recommend it. If neither route works, identify the exact missing fact or decision and continue any independent in-scope work.
+- On a repeated request to finish, lead with a materially new verified result or the exact blocker and its owner. Do not present another progress recap as delivery. Evidence from a fixture is not live proof. Pause only for a required boundary or checkpoint, and distinguish the paused state from work already running.
+
+### Continue without reopening settled work
+
+- On resume or scope correction, reconcile the latest owner request, one current plan, accepted evidence, and approval scope before acting. Keep one active continuation; mark superseded steps historical. Reuse unchanged proof and permission. Ask again only for a changed protected action or mandatory operator gate, naming the exact item and supported action. Don't turn approval for rollout into a prerequisite for staging.
+- Classify external work by receipt: not admitted, uncertain, running, completed, or failed. A health check isn't admission; a stale worker isn't progress. For uncertain writes, read back the exact target or reconcile the existing ID before retrying. When a worker misses its bound, take over independent work or use the permitted fallback, rather than repeatedly polling it.
+- Before ending an unfinished turn, run the next safe step unless a real boundary or checkpoint prevents it. Report what changed, what is still unproved, and who acts next. Separate any owner action due now from one due later. Never claim installed, live, or complete from staging, fixture passes, or successful submission alone.
+
+## 4. Hard Boundaries (Never Cross)
 
 Auto-applying capabilities operates **strictly within existing permissions and hard lines**:
 
