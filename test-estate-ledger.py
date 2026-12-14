@@ -57,7 +57,7 @@ def sample_entry(
 
 class EstateLedgerTests(TestCase):
     def test_real_ledger_passes_check(self) -> None:
-        res = run_cli("check", "--ledger", str(REAL_JSONL), "--md", str(REAL_MD))
+        res = run_cli("check", "--ledger", str(REAL_JSONL))
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         data = json.loads(res.stdout)
         self.assertEqual(data["status"], "ok")

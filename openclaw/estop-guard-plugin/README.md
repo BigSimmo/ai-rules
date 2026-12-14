@@ -36,6 +36,10 @@ adds a second `before_tool_call` handler (priority 999):
   card. Other commands run (Josh, 13 Dec 2026 decision card "Yes, all four": agent-sent PC tasks allowed on OpenClaw,
   keeping the vital set). `process` actions that type into a running shell are blocked too. Text checks can be
   dodged by a determined caller; they are the line Josh chose here.
+- `node_exec` (and the other node-only shell tool names in `NODE_EXEC_TOOLS`) is checked exactly like `exec` with
+  `host=node` (14 Dec 2026: the live check found OpenClaw running an encoded command on the node through `node_exec`,
+  outside this check). Each refusal also writes one `[josh-estop-guard] Cloud-origin block: tool ...` line to the
+  gateway log, so a block can be proved from the log.
 - `cloud-intake.mjs` here is a copy of the repo-root file; `cloud-origin-core.test.mjs` fails when they differ.
 
 Config (`plugins.entries.josh-estop-guard.config.cloudGuard`): `pcNode` and `pcGate` (the PC's node.exe and

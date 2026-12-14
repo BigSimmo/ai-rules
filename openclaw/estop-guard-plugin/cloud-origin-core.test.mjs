@@ -435,3 +435,52 @@ test("Josh's own run: credential files are not refused", () => {
     assert.equal(decideCloudExec({ ...exec(`type "${p}"`), ctx: josh, cfg: cfg() }), undefined, p);
   }
 });
+
+// node_exec (14 Dec 2026 live check: OpenClaw ran an encoded command on the PC node through node_exec, unchecked).
+const nodeExec = command => ({ toolName: 'node_exec', params: { node: 'node-1', command } });
+
+test('Cloud run: an encoded command via node_exec is refused', () => {
+  const r = decideCloudExec({ ...nodeExec('powershell -NoProfile -EncodedCommand aABvAHMAdABuAGEAbQBlAA=='), ctx: cloud, cfg: cfg() });
+  assert.ok(blocked(r));
+  assert.match(r.blockReason, /unreadable/);
+});
+
+test('Cloud run: a vital-set command via node_exec is refused', () => {
+  assert.ok(blocked(decideCloudExec({ ...nodeExec('Remove-Item C:/Temp/x.txt'), ctx: cloud, cfg: cfg() })));
+});
+
+test('Cloud run: node_exec targets the node even when the gateway is the default exec host', () => {
+  const r = decideCloudExec({ ...nodeExec('powershell -enc aABvAHMAdABuAGEAbQBlAA=='), ctx: cloud, cfg: cfg({ defaultExecHost: 'gateway' }) });
+  assert.ok(blocked(r));
+});
+
+test('Cloud run: node_exec with no readable command fails closed', () => {
+  assert.ok(blocked(decideCloudExec({ toolName: 'node_exec', params: { node: 'node-1' }, ctx: cloud, cfg: cfg() })));
+});
+
+test('node_exec: plain hostname runs for Josh and for a Cloud run (not vital-set)', () => {
+  assert.equal(decideCloudExec({ ...nodeExec('hostname'), ctx: josh, cfg: cfg() }), undefined);
+  assert.equal(decideCloudExec({ ...nodeExec('hostname'), ctx: cloud, cfg: cfg() }), undefined);
+});
+
+test('node_exec: Josh\'s own run is not touched, even for an encoded command', () => {
+  assert.equal(decideCloudExec({ ...nodeExec('powershell -NoProfile -EncodedCommand aABvAHMAdABuAGEAbQBlAA=='), ctx: josh, cfg: cfg() }), undefined);
+});
+
+test('Cloud run: an encoded part hidden in node_exec args is refused', () => {
+  const r = decideCloudExec({ toolName: 'node_exec', params: { node: 'node-1', command: 'powershell', args: ['-NoProfile', '-EncodedCommand', 'aABvAHMAdABuAGEAbQBlAA=='] }, ctx: cloud, cfg: cfg() });
+  assert.ok(blocked(r));
+});
+
+test('Cloud run: a vital-set part hidden in exec argv is refused', () => {
+  assert.ok(blocked(decideCloudExec({ toolName: 'node_exec', params: { node: 'node-1', command: 'powershell', argv: ['Remove-Item', 'C:/Temp/x.txt'] }, ctx: cloud, cfg: cfg() })));
+});
+
+test('Cloud run: non-string args fail closed', () => {
+  assert.ok(blocked(decideCloudExec({ toolName: 'node_exec', params: { node: 'node-1', command: 'hostname', args: [{ x: 1 }] }, ctx: cloud, cfg: cfg() })));
+});
+
+test('Cloud run: plain args still run, and a padded tool name is still checked', () => {
+  assert.equal(decideCloudExec({ toolName: 'node_exec', params: { node: 'node-1', command: 'hostname', args: [] }, ctx: cloud, cfg: cfg() }), undefined);
+  assert.ok(blocked(decideCloudExec({ toolName: ' node_exec ', params: { node: 'node-1', command: 'powershell -enc aABvAHMAdABuAGEAbQBlAA==' }, ctx: cloud, cfg: cfg() })));
+});

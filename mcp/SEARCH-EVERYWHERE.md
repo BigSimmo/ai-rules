@@ -92,3 +92,14 @@ Change, 12 Dec 2026: Josh chose (decision card in the search-connector build ses
 - **Supermemory** is its own source, `supermemory`. Agents keep their own Supermemory keys; search uses a separate key Josh enters with `set-supermemory-key.ps1` (Windows Credential Manager, never shown or logged). Until it is set, the source reports "key not set". It searches each memory space Josh named (josh_preferences, codex_continuity, psychsift_engineering, wardflow_design, caring_contacts_engineering, communication_engineering, hermes) side by side, because a search that names no space found nothing on 12 Dec 2026.
 - **Results** take turns between sources so one busy source cannot fill the list. Each client's config URL carries `?client=<name>` so the audit line can say who searched (never what).
 - **Cloud door** lives in the cloud gateway repo (`cloudflare-edge-hub` PR 10, not deployed until Josh says yes); it mirrors `exclusions.json`. It reaches personal mail, WA Health mail, Paperclip and the public Clinical RAG library today. Notion, Drive, personal OneDrive, Zotero, Crosswalk and the mail archive index report `unavailable` because the gateway has no search route for them yet; adding one is a separate change.
+
+## Saved-search alerts (14 Dec 2026)
+
+Josh picked three saved searches. They run daily at 7:30 AM AWST (scheduled task `SearchEverywhere_SavedAlerts`, installed by `search-everywhere/install-saved-alerts.ps1`) through the local door:
+
+- **Renewals and expiry:** personal mail and the personal calendar only (never WA Health), for renewal, expiry, invoice and due.
+- **Key leaks:** GitHub and PC files, for common key prefixes. This is a backup to the daily leak alarm and reports the pattern and the file or repo path only, never a value.
+- **Agent errors:** Paperclip tasks and notes, for failed, timeout and blocked.
+
+When anything is new since the last run, it creates ONE unassigned Paperclip task in Agent Ops titled "Saved-search alerts, <date>". The task lists titles only; patient details are already masked by core. It never writes to Crosswalk. The first run only records a baseline. State (hashes only) is kept in `%LOCALAPPDATA%\search-everywhere\saved-alerts-state.json`. `node saved-search-alerts.mjs --dry-run` prints counts and writes nothing.
+
