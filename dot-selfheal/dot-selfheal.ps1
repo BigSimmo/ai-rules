@@ -1,0 +1,109 @@
+# dot-selfheal.ps1 - watch Dot's Paperclip connection and tell Josh only when it needs him.
+# Josh, 14 Dec 2026 (rec #3): "Make Dot self-healing. Add a check that spots 'error' and runs the
+# reconnect steps already drafted (PR 401), and alert you only if that fails."
+#
+# Runs every 15 minutes from scheduled task Estate_Dot_Selfheal, hidden. Read-only on Paperclip:
+# one IAP SSH call runs read-only SQL and a grep on the VM. Prints no secrets; logs state words only.
+# It never makes a pairing code (a code lasts 15 minutes and a new one cancels the old).
+#
+# What it can and cannot heal from the PC:
+#   Paperclip's Dot routes (event-test, pairing, revoke) need Josh's signed-in board session, which a
+#   scheduled task does not and must not hold. So every branch that needs one of those is an alert to
+#   Josh with the exact steps, sent at most once per 12 hours per problem. Runbook:
+#   docs/dot-paperclip-reconnect.md.
+#
+# Branches (state read from the dot_agent_bindings and agents tables):
+#   ok        binding connected, ready_at set, agent not in error              -> nothing
+#   (a) error binding connected and ready, agent status error                   -> alert: refresh the connection
+#   (b) unsub binding connected, ready_at empty (event subscription missing)    -> alert: Dot message + binding id
+#   (c) gone  no live binding, or still pairing, or the grant has no refresh    -> alert: 3-step reconnect
+#   patch     PAPERCLIP_DOT_AGENT_REFRESH_PATCH_V1 missing from oauth.js        -> alert (any branch)
+param(
+  [switch]$DryRun,          # decide and log, send nothing
+  [string]$StateJson        # test hook: use this JSON instead of asking the VM
+)
+$ErrorActionPreference = 'Stop'
+$Agent    = '9237e699-fa45-4fe1-97db-5ca0d5aec812'
+$Root     = Join-Path $env:LOCALAPPDATA 'hermes\pc-control'
+$Log      = Join-Path $Root 'alerts\dot-selfheal.log'
+$State    = Join-Path $Root 'alerts\dot-selfheal-state.json'
+$Notify   = Join-Path $Root 'notify-josh.ps1'
+$Gcloud   = Join-Path $env:LOCALAPPDATA 'Google\Cloud SDK\google-cloud-sdk\bin\gcloud.cmd'
+$PluginLink = 'https://chatgpt.com/settings/plugins-settings/plugin_asdk_app_6b192f6dbfc4819194328f2afaec50f3'
+$RepeatHours = 12
+
+function Write-Log([string]$m) { Add-Content -LiteralPath $Log -Value ("{0} {1}" -f (Get-Date -Format s), $m) -Encoding UTF8 }
+
+function Get-DotState {
+  # One read-only round trip. Output is a single JSON line; nothing secret is selected.
+  $sql = @"
+select json_build_object(
+ 'agentStatus', (select status from agents where id='$Agent'),
+ 'binding', (select json_build_object('id',b.id,'status',b.status,'generation',b.generation,'ready',b.ready_at is not null,
+             'refresh', exists(select 1 from mcp_oauth_tokens t where t.grant_id=b.grant_id and t.kind='refresh'))
+             from dot_agent_bindings b where b.agent_id='$Agent' and b.revoked_at is null order by b.created_at desc limit 1))
+"@
+  $sh = @"
+cd /tmp
+J=`$(sudo -u postgres psql -d paperclip -tAc "$($sql -replace "`r?`n",' ')")
+M=`$(sudo grep -c PAPERCLIP_DOT_AGENT_REFRESH_PATCH_V1 /home/paperclip/.paperclip/runtime/node_modules/@paperclipai/server/dist/services/public-mcp/oauth.js || true)
+echo "DOTSTATE `$J"
+echo "DOTPATCH `$M"
+"@
+  $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($sh -replace "`r", '')))
+  # gcloud writes progress to stderr; under 'Stop' Windows PowerShell would turn that into an exception.
+  $ErrorActionPreference = 'Continue'
+  $out = & $Gcloud compute ssh paperclip-cloud --project gen-lang-client-0689052844 --zone australia-southeast1-a `
+    --tunnel-through-iap --quiet --command "echo $b64 | base64 -d | bash" 2>&1 | ForEach-Object { "$_" }
+  $ErrorActionPreference = 'Stop'
+  $j = ($out | Where-Object { $_ -like 'DOTSTATE *' } | Select-Object -First 1)
+  $p = ($out | Where-Object { $_ -like 'DOTPATCH *' } | Select-Object -First 1)
+  if (-not $j) { throw 'no state from the Paperclip VM (IAP SSH failed or returned nothing)' }
+  $s = ($j.Substring(9) | ConvertFrom-Json)
+  $s | Add-Member -NotePropertyName patch -NotePropertyValue ([int]("0" + ($p -replace '\D', ''))) -Force
+  return $s
+}
+
+function Get-Branch($s) {
+  $b = $s.binding
+  if (-not $b -or $b.status -ne 'connected' -or -not $b.refresh) { return 'gone' }
+  if (-not $b.ready) { return 'unsub' }
+  if ($s.agentStatus -eq 'error') { return 'error' }
+  return 'ok'
+}
+
+function Get-Message([string]$branch, $s) {
+  switch ($branch) {
+    'error' { return "Dot is connected and subscribed but Paperclip shows it in error. Open Paperclip > Agents > Dot > Harness / Runtime and press Refresh connection; if it stays in error, reply 'dot error' to Claude." }
+    'unsub' { return "Dot is signed in to Paperclip but has not subscribed to events, so it cannot get work. Send Dot exactly: `"Josh here. The current Paperclip binding ID is $($s.binding.id) (generation $($s.binding.generation), resource https://paperclip-mcp.joshsimpson.me/mcp/runner). Please subscribe that binding to paperclip.dot.mailbox_updated and confirm the event test passes.`"" }
+    'gone'  { return "Dot is signed out of Paperclip and needs one reconnect (only you can approve it): 1) open $PluginLink 2) tap the ... next to the account, Reconnect, Continue 3) reply 'code' to Claude for a pairing code, paste it and tap Allow agent connection." }
+  }
+}
+
+# ---- main ----
+try {
+  $s = if ($StateJson) { $StateJson | ConvertFrom-Json } else { Get-DotState }
+} catch {
+  Write-Log ("check-failed: {0}" -f $_.Exception.Message)
+  exit 0   # an unreachable VM is Paperclip_Cloud_Watch's job; do not double-alert
+}
+$branch = Get-Branch $s
+$problems = @()
+if ($branch -ne 'ok') { $problems += $branch }
+if ($s.patch -lt 1) { $problems += 'patch' }
+Write-Log ("branch={0} agent={1} binding={2} ready={3} refresh={4} patch={5}" -f $branch, $s.agentStatus, $s.binding.status, $s.binding.ready, $s.binding.refresh, $s.patch)
+
+$prev = @{}
+if (Test-Path $State) { (Get-Content $State -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $prev[$_.Name] = $_.Value } }
+$now = Get-Date
+$next = @{}
+foreach ($p in $problems) {
+  $last = if ($prev[$p]) { [datetime]$prev[$p] } else { $null }
+  if ($last -and ($now - $last).TotalHours -lt $RepeatHours) { $next[$p] = $prev[$p]; continue }
+  $msg = if ($p -eq 'patch') { "AMBER Paperclip lost the Dot renewal fix (PAPERCLIP_DOT_AGENT_REFRESH_PATCH_V1 missing from oauth.js), probably after an upgrade. Dot will sign out every 4 hours until it is re-applied: ask Claude to re-run /opt/paperclip/patches/ensure-dot-agent-refresh-patch.mjs --apply." } else { "AMBER " + (Get-Message $p $s) }
+  if ($DryRun) { Write-Log ("would-alert {0}: {1}" -f $p, $msg); Write-Output ("[{0}] {1}" -f $p, $msg) }
+  else { & $Notify $msg | Out-Null; Write-Log ("alerted {0}" -f $p) }
+  $next[$p] = $now.ToString('o')
+}
+if (-not $DryRun) { ($next | ConvertTo-Json) | Set-Content -LiteralPath $State -Encoding UTF8 }
+Write-Output ("branch={0} problems={1}" -f $branch, ($problems -join ','))
