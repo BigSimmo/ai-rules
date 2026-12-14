@@ -189,16 +189,20 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--pr", type=int)
     ap.add_argument("--sha")
+    ap.add_argument("--scan", action="store_true", help="retry every open non-draft PR (scheduled run)")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
     token, repo = os.environ.get("GITHUB_TOKEN", ""), os.environ.get("GITHUB_REPOSITORY", "")
-    if not token or not repo or not (args.pr or args.sha):
+    if not token or not repo or not (args.pr or args.sha or args.scan):
         print("missing GITHUB_TOKEN, GITHUB_REPOSITORY or target; refusing", file=sys.stderr)
         return 1
     try:
-        numbers = [args.pr] if args.pr else [
-            p["number"] for p in _paged(f"/repos/{repo}/pulls?state=open", token)
-            if p["head"]["sha"].lower() == args.sha.lower()]
+        if args.pr:
+            numbers = [args.pr]
+        else:
+            open_prs = _paged(f"/repos/{repo}/pulls?state=open", token)
+            numbers = [p["number"] for p in open_prs if not p.get("draft") and (
+                args.scan or p["head"]["sha"].lower() == args.sha.lower())]
         for n in numbers:
             process(repo, n, token, args.dry_run)
     except (urllib.error.URLError, KeyError, ValueError, OSError, RuntimeError) as exc:

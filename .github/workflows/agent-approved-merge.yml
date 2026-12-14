@@ -8,6 +8,8 @@ on:
   workflow_run:
     workflows: ["Root file size budget"]
     types: [completed]
+  schedule:      # bounded retry: check_suite does not fire for heads that GitHub Actions also checks
+    - cron: "*/15 * * * *"
   check_suite:   # external checks (GitGuardian, cubic, etc.) finishing after the approval
     types: [completed]
 permissions:
@@ -23,12 +25,13 @@ jobs:
         && contains(github.event.comment.body, 'REVIEW: APPROVE'))
       || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
         && github.event.workflow_run.event == 'pull_request')
+      || github.event_name == 'schedule'
       || (github.event_name == 'check_suite' && github.event.check_suite.conclusion == 'success'
         && github.event.check_suite.pull_requests[0] != null)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: agent-approved-merge-${{ github.event.issue.number || github.event.workflow_run.head_sha || github.event.check_suite.head_sha }}
+      group: agent-approved-merge-${{ github.event.issue.number || github.event.workflow_run.head_sha || github.event.check_suite.head_sha || 'scan' }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
@@ -45,7 +48,9 @@ jobs:
           PR_NUMBER: ${{ github.event.issue.number }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.event.check_suite.head_sha }}
         run: |
-          if [ "$EVENT_NAME" = "issue_comment" ]; then
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            python -B scripts/agent_approved_merge.py --scan
+          elif [ "$EVENT_NAME" = "issue_comment" ]; then
             python -B scripts/agent_approved_merge.py --pr "$PR_NUMBER"
           else
             python -B scripts/agent_approved_merge.py --sha "$HEAD_SHA"
