@@ -79,6 +79,8 @@ jobs:
           node-version: "22"
       - name: Private delivery conflict and rollback fixtures
         run: python -B test-sync-delivery.py
+      - name: Remember skills stay identical across hosts
+        run: python -B test-remember-consistency.py
       - name: Shared core budget and rollout receipt fixtures
         run: python -B test-rules-rollout.py
       - name: Estate health reporting fixtures
