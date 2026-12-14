@@ -332,7 +332,9 @@ function Get-ServerArguments {
     # The cloud ESTOP is mandatory on the owner instance: server.py refuses to start without --edge-hub-url.
     if (-not $EdgeHubUrl -or -not $EdgeHubTokenFile) { throw 'The cloud ESTOP is mandatory: give -EdgeHubUrl and -EdgeHubTokenFile.' }
     if (-not (Test-Path -LiteralPath $EdgeHubTokenFile)) { throw "EdgeHubTokenFile not readable: $EdgeHubTokenFile" }
-    $a += (' --edge-hub-url "{0}" --edge-hub-token-file "{1}"' -f $EdgeHubUrl, $EdgeHubTokenFile)
+    # The task runs with $State as working directory, so persist an absolute path.
+    $tokenPath = (Resolve-Path -LiteralPath $EdgeHubTokenFile).ProviderPath
+    $a += (' --edge-hub-url "{0}" --edge-hub-token-file "{1}"' -f $EdgeHubUrl, $tokenPath)
     return $a
 }
 
@@ -417,6 +419,19 @@ function Send-Probe([hashtable]$Headers, [string]$HostHeader, [string]$Method, [
     } finally { $client.Dispose() }
 }
 
+# Like Send-Probe but returns the response body ('' on failure), for checks that read a JSON-RPC result.
+function Send-ProbeBody([hashtable]$Headers, [string]$Body) {
+    Add-Type -AssemblyName System.Net.Http
+    $client = New-Object System.Net.Http.HttpClient
+    $client.Timeout = [TimeSpan]::FromSeconds(15)
+    try {
+        $req = New-Object System.Net.Http.HttpRequestMessage ([System.Net.Http.HttpMethod]::Post), "http://127.0.0.1:$Port/mcp"
+        foreach ($k in $Headers.Keys) { [void]$req.Headers.TryAddWithoutValidation($k, [string]$Headers[$k]) }
+        $req.Content = New-Object System.Net.Http.StringContent ($Body, [Text.Encoding]::UTF8, 'application/json')
+        try { return [string]$client.SendAsync($req).GetAwaiter().GetResult().Content.ReadAsStringAsync().GetAwaiter().GetResult() } catch { return '' }
+    } finally { $client.Dispose() }
+}
+
 function Test-Owner {
     Assert-NotAdmin
     if (-not (Test-Path -LiteralPath $Root)) { Fail "Not installed ($Root missing)."; exit 1 }
@@ -480,8 +495,14 @@ function Test-Owner {
             try {
                 if (-not $had) { Set-Content -LiteralPath $flag -Value 'verify' -Encoding ASCII }
                 Start-Sleep -Milliseconds 500
-                $dis = Send-Probe $auth '' 'POST' $rpc
-                if ($dis -ne 200) { Pass "DISABLED file honoured (status $dis)" } else { Fail 'Door still answers with a DISABLED file present' }
+                # tools/list is not gated; probe a harmless tool call and read its JSON result (refusals are HTTP 200 + isError).
+                $call = '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"pc_status","arguments":{}}}'
+                $txt = Send-ProbeBody $auth $call
+                $refused = $false
+                if (-not $txt) { $refused = $true } else {
+                    try { $j = $txt | ConvertFrom-Json; $refused = [bool]($j.error -or ($j.result -and $j.result.isError)) } catch { $refused = $false }
+                }
+                if ($refused) { Pass 'DISABLED file honoured (pc_status refused)' } else { Fail 'Door still runs tools with a DISABLED file present' }
             } finally { if (-not $had) { Remove-Item -LiteralPath $flag -Force -ErrorAction SilentlyContinue } }
         } else {
             Warn 'Without -TokenFromFile the Host/Origin checks cannot be told apart from a plain 401, and the DISABLED check is skipped.'
