@@ -7,7 +7,8 @@ list of DOIs, cleaning an existing BibTeX file, and finding and citing seminal p
 
 ### Example 1: Building a Bibliography for a Paper
 
-```bash
+```text
+Upstream example only. The Hermes bundle omits the Google Scholar helper.
 # Step 1: Find key papers on your topic
 python scripts/search_google_scholar.py "transformer neural networks" \
   --year-start 2017 \
@@ -105,7 +106,8 @@ cat final_validation.json
 
 ### Example 4: Finding and Citing Seminal Papers
 
-```bash
+```text
+Upstream example only. The Hermes bundle omits the Google Scholar helper.
 # Find highly cited papers on a topic
 python scripts/search_google_scholar.py "AlphaFold protein structure" \
   --year-start 2020 \

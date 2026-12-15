@@ -157,7 +157,8 @@ Filter by publication year:
 ```
 
 **In script**:
-```bash
+```text
+Upstream example only. The Hermes bundle omits the Google Scholar helper.
 python scripts/search_google_scholar.py "quantum computing" \
   --year-start 2020 \
   --year-end 2024
@@ -177,7 +178,8 @@ python scripts/search_google_scholar.py "quantum computing" \
 - Click "Sort by date" in interface
 
 **By citation count** (local sort of the retrieved sample, not a Scholar-wide sort):
-```bash
+```text
+Upstream example only. The Hermes bundle omits the Google Scholar helper.
 python scripts/search_google_scholar.py "transformers" \
   --sort-by citations \
   --limit 50
@@ -218,7 +220,8 @@ Stay current with latest research:
 4. **Set up alerts** for ongoing tracking
 
 **Example**:
-```bash
+```text
+Upstream example only. The Hermes bundle omits the Google Scholar helper.
 python scripts/search_google_scholar.py "AlphaFold protein structure" \
   --year-start 2023 \
   --year-end 2024 \
@@ -291,7 +294,8 @@ For thorough coverage (e.g., systematic reviews):
    - Filter later if too many results
 
 5. **Export results** for systematic analysis:
-   ```bash
+   ```text
+   Upstream example only. The Hermes bundle omits the Google Scholar helper.
    python scripts/search_google_scholar.py \
      '"machine learning" OR "deep learning" drug discovery' \
      --limit 500 \
@@ -323,7 +327,8 @@ Each result shows:
 - Time-consuming for many papers
 
 **Automated export** (using script):
-```bash
+```text
+Upstream example only. The Hermes bundle omits the Google Scholar helper.
 # Search and export to BibTeX
 python scripts/search_google_scholar.py "quantum computing" \
   --limit 50 \
@@ -479,7 +484,8 @@ time.sleep(random.uniform(2, 5))  # Client pacing, not a guaranteed safe quota
    - Add labels and notes
 
 4. **Export systematically**:
-   ```bash
+   ```text
+   Upstream example only. The Hermes bundle omits the Google Scholar helper.
    # Save search results for later analysis
    python scripts/search_google_scholar.py "your topic" \
      --output topic_papers.json
@@ -524,7 +530,8 @@ machine learning
 **In script**: the Scholar client has no open-access filter, but each result
 carries an `eprint_url` when a free copy exists, so filter the JSON:
 
-```bash
+```text
+Upstream example only. The Hermes bundle omits the Google Scholar helper.
 python scripts/search_google_scholar.py "topic" --output papers.json
 python -c "import json;d=json.load(open('papers.json'));print(json.dumps([r for r in d['results'] if r['eprint_url']],indent=2))" > open_access_papers.json
 ```
@@ -648,12 +655,14 @@ site:biorxiv.org CRISPR
 ### search_google_scholar.py Usage
 
 **Basic search**:
-```bash
+```text
+Upstream example only. The Hermes bundle omits the Google Scholar helper.
 python scripts/search_google_scholar.py "machine learning drug discovery"
 ```
 
 **With year filter**:
-```bash
+```text
+Upstream example only. The Hermes bundle omits the Google Scholar helper.
 python scripts/search_google_scholar.py "CRISPR" \
   --year-start 2020 \
   --year-end 2024 \
@@ -661,21 +670,24 @@ python scripts/search_google_scholar.py "CRISPR" \
 ```
 
 **Sort by citations**:
-```bash
+```text
+Upstream example only. The Hermes bundle omits the Google Scholar helper.
 python scripts/search_google_scholar.py "transformers" \
   --sort-by citations \
   --limit 50
 ```
 
 **Export to BibTeX**:
-```bash
+```text
+Upstream example only. The Hermes bundle omits the Google Scholar helper.
 python scripts/search_google_scholar.py "quantum computing" \
   --format bibtex \
   --output quantum.bib
 ```
 
 **Export to JSON for later processing**:
-```bash
+```text
+Upstream example only. The Hermes bundle omits the Google Scholar helper.
 python scripts/search_google_scholar.py "topic" \
   --format json \
   --output results.json
@@ -690,7 +702,8 @@ python scripts/extract_metadata.py \
 
 For multiple topics:
 
-```bash
+```text
+Upstream example only. The Hermes bundle omits the Google Scholar helper.
 # Create file with search queries (queries.txt)
 # One query per line
 

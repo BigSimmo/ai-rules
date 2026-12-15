@@ -1,7 +1,7 @@
 # Bundled Script Reference
 
 Purpose, arguments, and usage examples for each script in `scripts/`:
-`search_openalex.py`, `search_pubmed.py`, `search_google_scholar.py`,
+`search_openalex.py`, `search_pubmed.py`,
 `extract_metadata.py`, `validate_citations.py`, `format_bibtex.py`, and
 `doi_to_bibtex.py`.
 
@@ -49,7 +49,7 @@ Set `OPENALEX_API_KEY` for your account budget; it is sent in the Authorization 
 
 ### search_google_scholar.py
 
-Search Google Scholar and export results.
+The upstream project includes this optional tool. It is absent from the Hermes bundle.
 
 **Features**:
 - Optional unofficial `scholarly` scraper; Google offers no bulk API
@@ -59,7 +59,8 @@ Search Google Scholar and export results.
 - Citation count information
 
 **Usage**:
-```bash
+```text
+Upstream example only. The Hermes bundle omits the Google Scholar helper.
 # Basic search
 python scripts/search_google_scholar.py "quantum computing"
 

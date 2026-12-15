@@ -17,7 +17,8 @@ Citation management follows a systematic process:
 Google Scholar provides the most comprehensive coverage across disciplines.
 
 **Basic Search**:
-```bash
+```text
+Upstream example only. The Hermes bundle omits the Google Scholar helper.
 # Search for papers on a topic
 python scripts/search_google_scholar.py "CRISPR gene editing" \
   --limit 50 \
