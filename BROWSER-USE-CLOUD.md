@@ -56,8 +56,8 @@ its report, and does not start a browser on `josh-shared` until it can set `prof
 
 ## How Josh sees and controls the browsers
 
-- **What is running:** the Browsers page of the Browser Use dashboard (cloud.browser-use.com), filtered by the
-  `agent` label; on the PC, `bu-session list`.
+- **Live status:** open the Browsers page of the [Browser Use dashboard](https://cloud.browser-use.com) and filter by
+  the `agent` label. On the PC, run `bu-session list`.
 - **Stopping one:** Stop on that browser in the dashboard, or ask any agent to stop it. An agent stops the browser
   Josh names, or the ones carrying its own `agent` label. Stopping every browser (`stop-all`) needs Josh's word,
   because it can cut off another agent mid-task; his word is enough, and the agent then reports which agents it
