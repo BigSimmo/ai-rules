@@ -14,7 +14,8 @@ than `2020..2024`; Scholar does not offer a global `sort:citations` operator.
 Citation counts reflect age, field, and database coverage; they are discovery
 signals, not evidence-quality thresholds.
 
-```bash
+```text
+Upstream example only. The Hermes bundle omits the Google Scholar helper.
 # Find recent reviews; examples are illustrative searches.
 python scripts/search_google_scholar.py 'CRISPR review' --year-start 2023 --year-end 2024
 
