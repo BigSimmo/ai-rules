@@ -100,7 +100,7 @@ $task = @"
 Rules delivery from the PC rules master (ai-rules/core.md). Josh approved this route on 21 Nov 2026 (estate plan v6, stage 1.6).
 Do exactly this and nothing else:
 1. Save a copy of the current /opt/data/SOUL.md first.
-2. In /opt/data/SOUL.md, replace the text between the lines '<!-- BEGIN:josh-hermes-shared-core -->' and '<!-- END:josh-hermes-shared-core -->' with the RULES TEXT below, byte for byte, LF line endings. The BEGIN line may carry extra words after the marker name (an annotated marker): treat a line that starts with '<!-- BEGIN:josh-hermes-shared-core' as the BEGIN marker, and write the exact marker line in its place. Only if no such BEGIN line exists, add both exact markers and the text at the end. If the file already holds more than one such block, change nothing in SOUL.md, report the line numbers, and still do step 3. Change nothing outside the markers.
+2. In a new copy of SOUL.md built in /opt/data/cache/scratch (never the live /opt/data/SOUL.md; see step 4), replace the text between the lines '<!-- BEGIN:josh-hermes-shared-core -->' and '<!-- END:josh-hermes-shared-core -->' with the RULES TEXT below, byte for byte, LF line endings. The BEGIN line may carry extra words after the marker name (an annotated marker): treat a line that starts with '<!-- BEGIN:josh-hermes-shared-core' as the BEGIN marker, and write the exact marker line in its place. Only if no such BEGIN line exists, add both exact markers and the text at the end. If the file already holds more than one such block, change nothing in SOUL.md, report the line numbers, and still do step 3. Change nothing outside the markers.
 3. Deliver the same RULES TEXT to OpenClaw Cloud by your existing route to it, between the same two marker lines in its rules file. If you have no working route, say so; do not improvise one.
 4. Do not touch any guard file: the rollback script, hook scripts, usage-limit script, or the approval and scheduler settings.
    SOUL.md is guarded, so do steps 1-2 as a STAGED change only: build the new SOUL.md in /opt/data/cache/scratch and stage it through your guard's normal SOUL route (self-heal begin with its rollback armed, the same route as PLAN-NO-PASTE-SOUL-20261214-PENDING). Do not write the live /opt/data/SOUL.md yourself. Staging is review-only and needs no step from Josh (core.md, 14 Dec 2026). Josh approves the apply with one card tap in his Claude chat naming the plan id and sha; that thread then sends the PC-signed Apply and Confirm. Never ask Josh to paste or type anything, and no Telegram. The saved copy from step 1 is the undo for SOUL.md; save the current OpenClaw Cloud rules file before step 3 as well and report its path.
@@ -110,7 +110,7 @@ RULES TEXT (SHA-256 $sha, $($text.Length) characters):
 -----BEGIN RULES-----
 $text-----END RULES-----
 "@
-if (-not $Send) { "Would queue PLAN-$id ($($text.Length) characters of rules, fingerprint $sha). Add -Send to deliver."; exit 0 }
+if (-not $Send) { "Would queue PLAN-$id ($($text.Length) characters of rules, fingerprint $sha). Add -Send to stage it on Hermes Cloud."; exit 0 }
 $busy = @(Get-ChildItem "$inbox\new", "$inbox\taken" -File -ErrorAction SilentlyContinue).Count
 if ($busy) { "HELD: the cloud inbox has $busy job(s) waiting or running. Try again when it is empty."; exit 2 }
 try { $out = & 'C:\Users\joshs\AppData\Local\hermes\pc-control\ask-cloud.ps1' -Task $task -PlanId $id -Wait -TimeoutMin $TimeoutMin -From 'rules sync (ai-rules/sync-cloud-rules.ps1)' } catch { $out = @("ask-cloud failed: $_") }
