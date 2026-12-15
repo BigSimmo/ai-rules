@@ -13,11 +13,11 @@ export function handbookAgents(md) {
   for (const line of sec.split("\n")) {
     if (!line.startsWith("|")) continue;
     const slug = line.match(/\(`([a-z0-9-]+)`/i);
-    if (slug) rows.push({ slug: slug[1].toLowerCase(), paused: /paused/i.test(line) });
+    if (slug) rows.push({ slug: slug[1].toLowerCase(), paused: /paused/i.test(line), pcDoor: /PC door/i.test(line) });
   }
   // The "Antigravity, Grok Bot | Paused" row has no slugs; treat these names as paused.
   if (/^\|\s*Antigravity, Grok Bot\s*\|\s*Paused/im.test(sec)) {
-    for (const slug of ["antigravity", "grokbot"]) rows.push({ slug, paused: true });
+    for (const slug of ["antigravity", "grokbot"]) rows.push({ slug, paused: true, pcDoor: false });
   }
   return rows;
 }
@@ -37,9 +37,16 @@ export function drift(md, agents) {
   return out;
 }
 
-// Agents whose runs go through the PC worker stop when the PC sleeps.
-export function laptopLine(agents) {
-  const need = agents.filter((a) => a.status !== "paused" && a.adapterConfig?.pcConfig).map((a) => a.urlKey ?? a.name).sort();
+// Agents whose runs go through the PC worker stop when the PC sleeps. So do agents that work
+// through a PC door instead (Dot): their handbook row names it, and docs/REBUILD-PC.md lists the
+// PC door among what stops when the PC is off.
+export function laptopLine(agents, md = "") {
+  const door = new Set(handbookAgents(md).filter((d) => d.pcDoor).map((d) => d.slug));
+  const need = agents.filter((a) => a.status !== "paused").flatMap((a) => {
+    const k = a.urlKey ?? a.name;
+    if (a.adapterConfig?.pcConfig) return [k];
+    return door.has(String(k).toLowerCase()) ? [`${k} (PC door)`] : [];
+  }).sort();
   return `Still needs the laptop (stops when the PC sleeps): ${need.length ? need.join(", ") : "none"}.`;
 }
 
@@ -47,8 +54,8 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };
   try {
     const agents = JSON.parse(readFileSync(arg("--agents"), "utf8"));
-    if (process.argv.includes("--laptop")) { console.log(laptopLine(agents)); process.exit(0); }
     const md = readFileSync(arg("--handbook", "docs/AGENT-HANDBOOK.md"), "utf8");
+    if (process.argv.includes("--laptop")) { console.log(laptopLine(agents, md)); process.exit(0); }
     const d = drift(md, agents);
     console.log(d.length ? `Handbook drift (${d.length}):\n- ${d.join("\n- ")}` : "No handbook drift.");
     process.exit(d.length ? 1 : 0);

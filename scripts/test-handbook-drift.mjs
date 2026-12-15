@@ -17,3 +17,9 @@ test("laptop line excludes paused and non-PC agents", () => {
   const l = laptopLine(live);
   assert.match(l, /codex/); assert.doesNotMatch(l, /antigravity|dot/);
 });
+test("laptop line includes PC-door agents named in the handbook", () => {
+  const l = laptopLine(live, md);
+  assert.match(l, /codex/); assert.match(l, /dot \(PC door\)/); assert.doesNotMatch(l, /antigravity|grokbot/);
+  assert.match(laptopLine([mk("dot", "idle", false)], md), /: dot \(PC door\)\.$/);
+  assert.doesNotMatch(laptopLine([mk("dot", "paused", false)], md), /dot/);
+});
