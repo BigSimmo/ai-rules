@@ -1,11 +1,12 @@
 # Reconstruct scheduled action outcomes from local event metadata only.
 # An action finishing with zero does not establish downstream delivery.
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName='ByDay')]
 param(
-    [ValidateSet('Paperclip_PC_Worker','Estate_Nightly_Route_Canary','Josh AI rules daily check',
+    [ValidateSet('Hermes_MCP_Watchdog','Paperclip_PC_Worker','Estate_Nightly_Route_Canary','Josh AI rules daily check',
         'Estate daily watch','Estate_Monthly_Stress_Drill','Estate_MCP_Auth_Watch')]
     [string]$TaskName = 'Estate_Nightly_Route_Canary',
-    [ValidateRange(1,14)][int]$Days = 7
+    [Parameter(ParameterSetName='ByDay')][ValidateRange(1,14)][int]$Days = 7,
+    [Parameter(ParameterSetName='ByHour', Mandatory)][ValidateRange(1,24)][int]$Hours
 )
 $ErrorActionPreference = 'Stop'
 
@@ -57,8 +58,10 @@ function ConvertTo-TaskOutcome {
 }
 
 function Get-TaskOutcomeHistory {
-    param([string]$Name, [int]$Window)
-    $ms = [int64]$Window * 86400000
+    param([string]$Name, [int]$Window, [int]$WindowHours)
+    # Narrow high-frequency reads at the provider. A run crossing the
+    # selected boundary still reports UNKNOWN if either endpoint is missing.
+    $ms = if ($WindowHours) { [int64]$WindowHours * 3600000 } else { [int64]$Window * 86400000 }
     $events = 'EventID=200 or EventID=201 or EventID=322 or EventID=329'
     $query = "*[System[($events) and TimeCreated[timediff(@SystemTime) <= $ms]]] and *[EventData[Data[@Name='TaskName']='\$Name']]"
     $rows = foreach ($item in Get-WinEvent -LogName 'Microsoft-Windows-TaskScheduler/Operational' -FilterXPath $query -ErrorAction Stop) {
@@ -76,7 +79,7 @@ function Get-TaskOutcomeHistory {
 
 if ($MyInvocation.InvocationName -ne '.') {
     try {
-        $result = @(Get-TaskOutcomeHistory -Name $TaskName -Window $Days)
+        $result = @(Get-TaskOutcomeHistory -Name $TaskName -Window $Days -WindowHours $Hours)
         if (!$result.Count) { throw 'No data' }
         ConvertTo-Json -InputObject $result -Compress
         if ($result.Outcome -contains 'UNKNOWN') { exit 2 }

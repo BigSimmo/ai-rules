@@ -14,6 +14,13 @@ function New-SyntheticEvent([string]$Instance,[int]$Event,[int]$Second,[string]$
 
 function Get-WinEvent {
     param($LogName,$FilterXPath,$ErrorAction)
+    if ($FilterXPath.Contains('\Hermes_MCP_Watchdog')) {
+        if (!$FilterXPath.Contains('<= 14400000]')) { throw 'Wrong hourly lookback' }
+        New-SyntheticEvent boundary 201 2 0
+        New-SyntheticEvent current 200 60 ''
+        New-SyntheticEvent current 201 65 0
+        return
+    }
     if ($FilterXPath.Contains('\Paperclip_PC_Worker')) {
         foreach ($eventId in (200,201,322,329)) {
             if (!$FilterXPath.Contains("EventID=$eventId")) { throw 'Event type omitted' }
@@ -86,3 +93,9 @@ if ($partial.Count -ne 2 -or @($partial | Where-Object TimeLimitObserved).Count 
     throw 'Partial or active instances were misclassified'
 }
 Write-Output '4 synthetic worker instances passed'
+
+$watchdog = @(Get-TaskOutcomeHistory -Name 'Hermes_MCP_Watchdog' -WindowHours 4)
+if ($watchdog.Count -ne 2 -or $watchdog[0].Outcome -ne 'UNKNOWN' -or
+    $null -ne $watchdog[0].ActionResult -or $watchdog[1].Outcome -ne 'ZERO' -or
+    $watchdog[1].ElapsedSeconds -ne 5) { throw 'Hourly window misclassified a boundary' }
+Write-Output '2 hourly watchdog instances passed'
