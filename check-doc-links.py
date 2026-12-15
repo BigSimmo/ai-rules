@@ -11,7 +11,7 @@ and reports the ones that do not exist. Placeholders (<task>, *, %VAR%, $VAR, {x
 Also:
   --status          warn (does not fail) on hand-written lines that claim live state without a pointer to a live command
   --stale FILE      warn (does not fail) on phrases a decision has replaced; FILE lines are `phrase => what replaced it`; lines with history words (was, formerly, retired, removed...) are skipped, so this is a guard, not a full audit
-  --map FROM=TO     map a path prefix, e.g. C:/Users/joshs=/home/hermes/josh, so the same documents can be checked on another machine
+  --map FROM=TO     override path prefixes in scan targets and references, e.g. C:/Users/joshs=/home/hermes/josh
   --skills ROOT...  check skill folders: SKILL.md present, front matter, name equals folder, same name with different bytes across roots; warns (does not fail) on a skill folder that ships its own install, deploy or setup script (the delivery step in the rules repository is the one route)
 
 Usage:
@@ -56,13 +56,19 @@ def is_placeholder(p):
 
 
 MAPS = []  # (normalised prefix, replacement) pairs from --map
+RULES_CHECKOUT = str(Path(__file__).absolute().parent)
+PSYCHSIFT_ROOT = 'D:/Repos/Database'  # Physical repo; the PsychSift junction fails under Windows SSH.
 
 HOME_DOTDIRS = ('.claude/', '.codex/', '.gemini/', '.grok/', '.copilot/', '.config/', '.agents/', 'AppData/', 'appdata/')
 
 
 def apply_maps(p):
     norm = p.replace('\\', '/')
-    for frm, to in MAPS:
+    for frm, to in (
+        *MAPS,
+        ('C:/Users/joshs/ai-rules', RULES_CHECKOUT),
+        ('D:/Repos/PsychSift', PSYCHSIFT_ROOT),
+    ):
         f = frm.rstrip('/')
         if norm.lower().startswith(f.lower()) and (len(norm) == len(f) or norm[len(f)] == '/'):
             return to + norm[len(f):]
@@ -306,6 +312,7 @@ def main(argv=None):
     if not paths:
         ap.print_usage(sys.stderr)
         return 2
+    paths = [apply_maps(p) for p in paths]
     allow = set()
     if a.allow:
         try:

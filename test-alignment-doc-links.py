@@ -10,7 +10,7 @@ class T(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         r = Path(self.tmp.name)
-        self.rules, self.est, self.docs = r / "rules", r / "estate", r / "docs"
+        self.rules, self.est, self.docs = r / "ai-rules-sync", r / "estate", r / "docs"
         for p in (self.rules, self.est, self.docs):
             p.mkdir()
         for n in ("check-doc-links.py", "doc-map.py", "alignment-doc-links.py"):
@@ -40,6 +40,22 @@ class T(unittest.TestCase):
         self.assertIn("None", digest)
         self.assertEqual(set(area), {"state", "line", "updated_at", "source"})
         self.assertLess(len(area["line"]), 160)
+
+    def test_canonical_rules_paths_use_active_checkout_for_targets_refs_and_map(self):
+        canonical = r"C:\Users\joshs\ai-rules"
+        doc = self.rules / "active.md"
+        doc.write_text(f"See `{canonical}\\check-doc-links.py`.\n", encoding="utf-8")
+        (self.rules / "doc-link-targets.txt").write_text(f"{canonical}\\active.md\n", encoding="utf-8")
+        self.roots.write_text(json.dumps([{
+            "path": canonical, "depth": 0, "owner": "test", "prune": [],
+        }]), encoding="utf-8")
+        code, area, _ = self.run_it()
+        self.assertEqual((code, area["state"]), (0, "green"), area)
+        old = time.time() - 400 * 86400
+        os.utime(doc, (old, old))
+        code, area, digest = self.run_it()
+        self.assertEqual((code, area["state"]), (1, "amber"), area)
+        self.assertIn(str(doc), digest)
 
     def test_amber_for_a_document_past_review_by(self):
         old = self.docs / "old.md"
