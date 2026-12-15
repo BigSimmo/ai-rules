@@ -164,25 +164,13 @@
  {
   "path": "D:\\Repos\\Database",
   "depth": 0,
-  "owner": "PsychSift repo (Josh; legacy Database clone, history only)",
+  "owner": "PsychSift repo (Josh; physical Database folder)",
   "prune": []
  },
  {
   "path": "D:\\Repos\\Database\\docs\\agents",
   "depth": 2,
-  "owner": "Database folder (legacy name, now a PsychSift clone; history only. Ward Flow lives in D:/Repos/Ward-Flow)",
-  "prune": []
- },
- {
-  "path": "D:\\Repos\\PsychSift",
-  "depth": 0,
-  "owner": "PsychSift repo (Josh)",
-  "prune": []
- },
- {
-  "path": "D:\\Repos\\PsychSift\\docs\\agents",
-  "depth": 2,
-  "owner": "PsychSift repo (Josh)",
+  "owner": "PsychSift repo (Josh; physical Database folder)",
   "prune": []
  },
  {

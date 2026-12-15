@@ -23,7 +23,7 @@ C:\Users\joshs\AppData\Local\hermes\SOUL.md
 C:\Users\joshs\AppData\Local\hermes\docs\how-it-works-now.md
 C:\Users\joshs\AppData\Local\hermes\docs\hermes-master-plan.md
 C:\Users\joshs\Tools\OpenClaw\docs\RUNBOOK.md
-D:\Repos\PsychSift\AGENTS.md
+D:\Repos\Database\AGENTS.md
 D:\Repos\Ward-Flow\AGENTS.md
 D:\Repos\Caring-contacts\AGENTS.md
 C:\Users\joshs\ai-rules\lookup-guide.md

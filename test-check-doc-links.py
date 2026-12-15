@@ -2,6 +2,7 @@
 """Offline test for check-doc-links.py. Run: python test-check-doc-links.py"""
 import importlib.util, io, contextlib, tempfile, unittest
 from pathlib import Path
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('cdl', Path(__file__).with_name('check-doc-links.py'))
 cdl = importlib.util.module_from_spec(spec)
@@ -220,6 +221,32 @@ class T(unittest.TestCase):
         finally:
             cdl.MAPS.clear()
         self.assertEqual(code, 0, out)
+
+    def test_psychsift_targets_and_refs_use_physical_repo(self):
+        physical = self.root / 'Database'
+        physical.mkdir()
+        (physical / 'present.md').touch()
+        (physical / 'AGENTS.md').write_text(
+            'See `d:/repos/PSYCHSIFT/present.md` and `D:\\Repos\\PsychSift\\missing.md`.\n',
+            encoding='utf-8',
+        )
+        targets = self.root / 'targets.txt'
+        targets.write_text('D:\\Repos\\PsychSift\\AGENTS.md\n', encoding='utf-8')
+        stat = Path.stat
+
+        class JunctionError(OSError):
+            winerror = 448
+
+        def ssh_stat(path, *args, **kwargs):
+            if str(path).replace('\\', '/').lower().startswith('d:/repos/psychsift/'):
+                raise JunctionError('cannot traverse junction over SSH')
+            return stat(path, *args, **kwargs)
+
+        with patch.object(cdl, 'PSYCHSIFT_ROOT', str(physical)), patch.object(Path, 'stat', ssh_stat):
+            code, out = run(['--list', str(targets), '--json'])
+        self.assertEqual(code, 1, out)
+        self.assertEqual([(r['doc'], r['kind'], r['ref']) for r in __import__('json').loads(out)],
+                         [(str(physical / 'AGENTS.md'), 'dead-path', r'D:\Repos\PsychSift\missing.md')])
 
     def test_bad_map_is_usage_error(self):
         with contextlib.redirect_stderr(io.StringIO()):

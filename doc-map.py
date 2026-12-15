@@ -120,7 +120,7 @@ rf = Path(__file__).with_name("doc-map-roots.json")
 if "--roots" in sys.argv:
     rf = Path(sys.argv[sys.argv.index("--roots") + 1])
 for r in json.loads(rf.read_text(encoding="utf-8")):
-    ROOTS.append((Path(r["path"]), r["depth"], r["owner"], set(r["prune"])))
+    ROOTS.append((Path(cdl.apply_maps(r["path"])), r["depth"], r["owner"], set(r["prune"])))
 done = set()
 for root, depth, owner, prune in ROOTS:
     if not root.is_dir():
@@ -146,7 +146,8 @@ for label, d, owner in [
     ("Grok CLI skills", H / ".grok/skills", "Grok CLI"), ("Copilot CLI skills", H / ".copilot/skills", "Copilot CLI"),
     ("OpenCode skills", H / ".config/opencode/skills", "OpenCode"), ("Shared skills (.agents)", H / ".agents/skills", "Shared"),
     ("Hermes build-run evidence (docs/run, historical)", H / "AppData/Local/hermes/docs/run", "Hermes local"), ("Antigravity config skills", H / ".gemini/config/skills", "Antigravity"),
-    ("Hermes skills", H / "AppData/Local/hermes/skills", "Hermes local"), ("ai-rules skills (source)", H / "ai-rules/skills", "ai-rules (lane C)"),
+    ("Hermes skills", H / "AppData/Local/hermes/skills", "Hermes local"),
+    ("ai-rules skills (source)", Path(cdl.RULES_CHECKOUT) / "skills", "ai-rules (lane C)"),
 ]:
     if d.is_dir():
         n = sum(1 for _ in d.rglob("SKILL.md"))
