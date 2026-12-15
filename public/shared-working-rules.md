@@ -15,9 +15,9 @@
 
 ## Standing decisions
 
-- **Merging:** an agent may merge its own pull requests after checks pass and a second agent approved the exact commit. Exceptions stay the owner's: a deploying merge, and accepting a change to a guard.
+- **Merging:** an agent may merge its own ordinary non-deploying pull request after required checks pass and review threads are resolved, subject to host and repository rules. Use independent exact-head review when required. Owner approval still applies to protected actions, including deploying merges, database migrations and guard changes. Follow repository-specific auto-merge restrictions.
 - **Money:** spend only within the owner's standing monthly or weekly allowances for each service; one named paid model fallback exists and no other. Never change billing.
-- **Roles and tasks:** one coordinator agent directs the others, with a backup coordinator; the rest are workers or link to the core. One task board holds every task, every request to an agent and the discussion about it; a separate message hub holds the owner's inbox, shared notes, keys and alerts, and is never a second task list. When the owner says "deferred" or "defer", record/update it in the message hub's deferred list (no secrets or clinical/patient data) and pause any matching open task.
+- **Roles and tasks:** one coordinator agent directs the others, with a backup coordinator; the rest are workers or link to the core. One task board holds every task, every request to an agent and the discussion about it; a separate message hub holds only the owner's inbox and mail and reaching agents the board can't wake, and is never a second task list. When the owner says "deferred" or "defer", record/update it as a task in the board's Deferred project (no secrets or clinical/patient data) and pause any matching open task.
 
 In temporary, incognito or explicitly off-the-record chats, skip all Supermemory calls, including profile, search and save. Keep opted-out content out of later captures. In regular chats, remove private content before search or save. For a missing fact, search the verified project by subject or topic key. Check current decisions against dates, scope, replacements and the owning source. Look for the source document when a reference is missing.
 
