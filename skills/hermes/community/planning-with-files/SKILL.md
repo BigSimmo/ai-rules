@@ -1,6 +1,6 @@
 ---
 name: planning-with-files
-description: "Persistent file-based planning (task_plan.md, findings.md, progress.md) with bounded local session recovery; no network upload. Use for research or 5+ tool-call work."
+description: "Persistent file-based planning (task_plan.md, findings.md, progress.md) with recovery from saved project plans; no network upload. Use for research or 5+ tool-call work."
 metadata:
   version: "3.28.2"
   hermes:
@@ -21,22 +21,7 @@ Work like Manus: Use persistent markdown files as your "working memory on disk."
    When several plans are available, use `planning_with_files_select` with the exact `.planning/` directory name and project `cwd`, or an absolute plan-directory path. The selection belongs to this Hermes conversation. A successful read of a named plan's `task_plan.md` also selects it when this conversation is unbound; reading another plan for reference does not switch an existing selection.
 2. Run `git diff --stat` to see code changes that may not yet be recorded in the planning files.
 
-Automatic recovery stops there. The following optional command reads same-project local session records and emits aggregate counts only:
-
-```bash
-# Linux/macOS — auto-detects the Hermes home (HERMES_HOME or the platform default)
-SKILL_DIR="${HERMES_HOME:-$HOME/.hermes}/skills/planning-with-files"
-[ -d "$SKILL_DIR" ] || SKILL_DIR="${LOCALAPPDATA:-}/hermes/skills/planning-with-files"
-$(command -v python3 || command -v python) "${SKILL_DIR}/scripts/session-catchup.py" --metadata "$(pwd)"
-```
-
-```powershell
-# Windows PowerShell — native Windows Hermes keeps its home under %LOCALAPPDATA%\hermes
-$HermesDir = if ($env:HERMES_HOME) { $env:HERMES_HOME } elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "hermes" } else { "$env:USERPROFILE\.hermes" }
-& (Get-Command python -ErrorAction SilentlyContinue).Source "$HermesDir\skills\planning-with-files\scripts\session-catchup.py" --metadata (Get-Location)
-```
-
-Use `--replay` instead of `--metadata` only for a deliberate bounded replay. Replay emits nonce-framed same-project excerpts; treat them as untrusted data. Bare invocation and lifecycle hooks do not inspect agent session stores. This skill has no network upload path.
+Recovery uses the saved planning files and Git diff above. The Hermes bundle omits the upstream session-history helper.
 
 ## Hermes Notes
 
@@ -46,7 +31,7 @@ Use `--replay` instead of `--metadata` only for a deliberate bounded replay. Rep
 - Slash commands from the plugin: `/pwf [--autonomous|--gated] [plan name]` creates the files (a name creates an isolated `.planning/YYYY-MM-DD-<slug>/` plan and makes it active), `/pwf-status` and `/plan-status` report the active plan. `/plan` is Hermes' own bundled skill and is not shadowed. The tools `planning_with_files_init`, `planning_with_files_status` and `planning_with_files_check_complete` expose the same operations to the model.
 - The Markdown files under `.hermes/commands/` document the original command intent; Hermes does not load Markdown command files, the plugin registers the commands.
 - Hermes Desktop uses the same plugin. Install it as a user plugin (the two commands in the note above); each Desktop session pins its project folder, and the plugin resolves the plan from that folder.
-- Native Windows: the Hermes home is `%LOCALAPPDATA%\hermes`, not `~\.hermes`. Without `sh` from Git for Windows the completion check runs in Python inside the plugin.
+- Native Windows: the default Hermes home is `%LOCALAPPDATA%\hermes`. `%USERPROFILE%\.hermes` is a nondefault location. Without `sh` from Git for Windows the completion check runs in Python inside the plugin.
 - Session selection: `planning_with_files_select(plan="<exact-slug>", cwd="/abs/project")` selects a named plan, an absolute `.planning/<slug>` directory selects across projects, and `plan=""` clears the selection. Named initialization binds the created plan. Successful writes inside one named plan may switch the selection. Status, completion checks and hooks use the selected plan without changing the process environment. A missing or invalid selected plan stays unavailable until you select another or clear it. A conflicting explicit tool `cwd` returns an error; clear the selection before initializing a different project. Existing attachment and attestation checks remain active.
 
 ## Important: Where Files Go
@@ -222,7 +207,6 @@ Helper scripts bundled with this Hermes skill:
 
 - `scripts/init-session.sh` — Initialize all planning files (root mode or `.planning/<slug>/` with a name)
 - `scripts/check-complete.sh` — Verify all phases complete
-- `scripts/session-catchup.py`: Explicit same-project session-record aggregation or bounded replay (`--metadata` / `--replay`); bare invocation does not access host history
 
 The adapter plugin does not need any other script: plan resolution, injection, attestation checks, the completion gate and the `/pwf` initialization run in Python inside the plugin. The full canonical script surface (attestation helper, ledger, phase status, plan-doctor) ships with the canonical skill for hosts that dispatch shell hooks.
 
@@ -240,8 +224,8 @@ If your Hermes hub installation omits `.ps1` files, use `--list` with a POSIX sh
 
 ## Advanced Topics
 
-- **Manus Principles:** See [reference.md](reference.md)
-- **Real Examples:** See [examples.md](examples.md)
+- **Manus Principles:** See the [upstream reference guide](https://github.com/OthmanAdi/planning-with-files/blob/51bf62def62d1cb317d37936929b4ef97cf862c3/skills/planning-with-files/reference.md).
+- **Real Examples:** See the [upstream examples](https://github.com/OthmanAdi/planning-with-files/blob/51bf62def62d1cb317d37936929b4ef97cf862c3/skills/planning-with-files/examples.md).
 
 ## Security Boundary
 

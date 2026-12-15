@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """The remember skills for each host share one text; only the host-notes block may differ."""
+import json
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -20,13 +24,65 @@ class RememberConsistency(unittest.TestCase):
             self.assertEqual(shared[v], base, f"{v} drifted from {VARIANTS[0]} outside its host-notes block")
 
     def test_host_references_installed_everywhere(self):
-        import json
         contract = json.loads((ROOT / "skills-contract.json").read_text(encoding="utf-8"))
         hosts = next(s for s in contract["skills"] if s["name"] == "remember-hosts")
         self.assertTrue(hosts.get("install_if_missing"))
         skill_dirs = {t.rsplit("/SKILL.md", 1)[0] for s in contract["skills"] if s["name"] in ("remember", "remember-codex", "remember-openclaw") for t in s["targets"]}
         host_dirs = {t.rsplit("/references/hosts.md", 1)[0] for t in hosts["targets"]}
         self.assertEqual(skill_dirs - host_dirs, set(), "every remember install needs references/hosts.md")
+
+
+class LayoutTest(unittest.TestCase):
+    def setUp(self):
+        from scripts import report_remember_layout as layout
+        self.layout = layout
+        self.entries = {e["name"]: e for e in json.loads(
+            (ROOT / "skills-contract.json").read_text(encoding="utf-8"))["skills"]}
+
+    def test_contract_has_backing_files(self):
+        rows = self.layout.check(ROOT, self.entries)
+        self.assertTrue(all(r["declared"] and r["installed"] == "unchecked" for r in rows))
+        for r in rows:
+            path = ROOT / self.entries[r["variant"]]["source"]
+            self.assertEqual(r["source"], (path.parent / r["reference"]).is_file())
+        for name in ("remember-hosts", "remember-batch-export-runner"):
+            original = self.entries[name]
+            for replacement in (dict(original, targets=[]), dict(original, source="absent.md")):
+                changed = {**self.entries, name: replacement}
+                self.assertTrue(any(not r["declared"] for r in self.layout.check(ROOT, changed)))
+
+    def test_no_partial_contract_or_typo_can_pass(self):
+        item = {"name": "example"}
+        for data in ({"version": 2, "skills": [item]}, {"version": 1, "skills": [item, item]}):
+            with self.assertRaises(ValueError):
+                self.layout.contract_entries(data)
+        text = "[host](reference/hosts.md) [batch](references/batch-export-runner.md)"
+        with self.assertRaises(ValueError):
+            self.layout.support_links(text)
+        root = self.layout.relative("references/hosts.md")
+        self.assertIn(root, self.layout.support_links(text + " [host](references/hosts.md)"))
+
+    def test_installed_home_does_not_use_sibling_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            script = ROOT / "scripts/report_remember_layout.py"
+            missing = Path(self.entries["remember-codex"]["targets"][0]).parent / "references/hosts.md"
+            for name in self.layout.VARIANTS + self.layout.SUPPORT:
+                for target in self.entries[name]["targets"]:
+                    path = home / target
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    if Path(target) != missing:
+                        path.write_text("fixture", encoding="utf-8")
+            for code in (1, 0):
+                result = subprocess.run([sys.executable, "-B", str(script), "--installed-home", tmp],
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, code)
+                rows = json.loads(result.stdout)
+                gaps = [r for r in rows if r["installed"] == "missing"]
+                self.assertEqual(len(gaps), code)
+                if code:
+                    self.assertEqual(gaps[0]["variant"], "remember-codex")
+                    (home / missing).write_text("fixture", encoding="utf-8")
 
 
 if __name__ == "__main__":
