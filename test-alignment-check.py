@@ -163,6 +163,28 @@ class Alignment(unittest.TestCase):
         self.assertEqual(states['rules_sync']['state'], 'red'); self.assertIn('TimeoutExpired', states['rules_sync']['line'])
         self.assertTrue((self.dir / 'alignment-latest.json').exists())
 
+    def test_slow_scan_ages_reports_at_read_time_and_rejects_real_future(self):
+        from unittest.mock import patch
+        finished = NOW + timedelta(minutes=9)
+        class Clock(datetime):
+            instant = NOW
+            @classmethod
+            def now(cls, tz=None):
+                return cls.instant if tz is None else cls.instant.astimezone(tz)
+        fake = runner()
+        def slow(cmd):
+            Clock.instant = finished
+            return fake(cmd)
+        self.put('doc_links', updated=finished - timedelta(seconds=2))
+        self.put('hooks', updated=finished + timedelta(minutes=6))
+        self.put('plugin_pins', updated=NOW - timedelta(hours=25, minutes=58))
+        with patch.object(al, 'datetime', Clock):
+            result = al.aggregate(self.dir, runner=slow)
+        self.assertEqual(self.area_of(result, 'doc_links')['state'], 'green')
+        self.assertIn('future', self.area_of(result, 'hooks')['line'])
+        self.assertIn('older', self.area_of(result, 'plugin_pins')['line'])
+        self.assertEqual(result['checked_at'], finished.isoformat())
+
     def test_odd_area_files_are_amber_not_crashes(self):
         for n in al.EXTERNAL: self.put(n)
         (self.dir / 'areas' / 'hooks.json').write_text('[]')
