@@ -265,7 +265,15 @@ def collect(paths):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            'For commands and code paths in nested skill documentation, scan one skill\n'
+            'at a time and pass its directory as --base.\n\n'
+            '  python check-doc-links.py --base path/to/skill path/to/skill\n\n'
+            'Check delivered Markdown links from the installed layout.'
+        ),
+    )
     ap.add_argument('paths', nargs='*')
     ap.add_argument('--list', help='file with one document or folder per line')
     ap.add_argument('--base', default=None, help='optional extra folder for relative references (default: none, so results do not depend on the current folder)')

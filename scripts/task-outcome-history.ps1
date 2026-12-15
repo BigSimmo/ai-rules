@@ -3,7 +3,7 @@
 [CmdletBinding(DefaultParameterSetName='ByDay')]
 param(
     [ValidateSet('Hermes_MCP_Watchdog','Paperclip_PC_Worker','Estate_Nightly_Route_Canary','Josh AI rules daily check',
-        'Estate daily watch','Estate_Monthly_Stress_Drill','Estate_MCP_Auth_Watch')]
+        'Estate daily watch','Estate_Monthly_Stress_Drill','Estate_MCP_Auth_Watch','Hermes Weekly E2E','PC_Monitor')]
     [string]$TaskName = 'Estate_Nightly_Route_Canary',
     [Parameter(ParameterSetName='ByDay')][ValidateRange(1,14)][int]$Days = 7,
     [Parameter(ParameterSetName='ByHour', Mandatory)][ValidateRange(1,24)][int]$Hours

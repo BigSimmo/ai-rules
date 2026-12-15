@@ -14,6 +14,18 @@ function New-SyntheticEvent([string]$Instance,[int]$Event,[int]$Second,[string]$
 
 function Get-WinEvent {
     param($LogName,$FilterXPath,$ErrorAction)
+    if ($FilterXPath.Contains("'\Hermes Weekly E2E'")) {
+        if (!$FilterXPath.Contains('<= 604800000]')) { throw 'Wrong weekly lookback' }
+        New-SyntheticEvent terminated 200 0 ''
+        New-SyntheticEvent terminated 201 4 '1073807364'
+        return
+    }
+    if ($FilterXPath.Contains("'\PC_Monitor'")) {
+        New-SyntheticEvent old 200 0 ''
+        New-SyntheticEvent old 201 1 '2147942401'
+        New-SyntheticEvent current 200 2 ''
+        return
+    }
     if ($FilterXPath.Contains('\Hermes_MCP_Watchdog')) {
         if (!$FilterXPath.Contains('<= 14400000]')) { throw 'Wrong hourly lookback' }
         New-SyntheticEvent boundary 201 2 0
@@ -99,3 +111,12 @@ if ($watchdog.Count -ne 2 -or $watchdog[0].Outcome -ne 'UNKNOWN' -or
     $null -ne $watchdog[0].ActionResult -or $watchdog[1].Outcome -ne 'ZERO' -or
     $watchdog[1].ElapsedSeconds -ne 5) { throw 'Hourly window misclassified a boundary' }
 Write-Output '2 hourly watchdog instances passed'
+
+$scriptPath = Join-Path $PSScriptRoot 'task-outcome-history.ps1'
+$weekly = @(& $scriptPath -TaskName 'Hermes Weekly E2E' -Days 7 | ConvertFrom-Json | ForEach-Object { $_ })
+if ($LASTEXITCODE -ne 0 -or $weekly.Count -ne 1 -or $weekly[0].Outcome -ne 'NONZERO' -or
+    $weekly[0].ActionResult -ne 1073807364) { throw 'Weekly result missing' }
+$monitor = @(& $scriptPath -TaskName 'PC_Monitor' -Days 1 | ConvertFrom-Json | ForEach-Object { $_ })
+if ($LASTEXITCODE -ne 2 -or $monitor.Count -ne 2 -or $monitor[0].ActionResult -ne 2147942401 -or
+    $monitor[1].Outcome -ne 'UNKNOWN' -or $null -ne $monitor[1].ActionResult) { throw 'Open task confused with a failed action' }
+Write-Output '3 end-to-end scheduler observations passed'
