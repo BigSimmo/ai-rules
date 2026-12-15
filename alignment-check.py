@@ -248,6 +248,7 @@ def external(adir, name, now):
 
 
 def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner=run_writer, estate_state=None, notion_state=None):
+    live_clock = now is None
     now = now or datetime.now()
     adir = Path(adir); (adir / 'areas').mkdir(parents=True, exist_ok=True)
     effective_runner = writer_runner
@@ -265,6 +266,10 @@ def aggregate(adir, fix=False, runner=run, now=None, writers=None, writer_runner
     areas = [rs, sk, safe('rules_freshness', lambda: freshness(runner, now)), safe('cloud_rules', lambda: cloud_rules(runner, now)),
              safe('rules_watch', lambda: rules_watch(runner, fix, now)), safe('estate_copy', lambda: estate_copy(now, estate_state, notion_state)),
              safe('rules_batch', lambda: rules_batch(runner, now))]
+    # A writer may finish several minutes after the scan started. Keep the
+    # existing clock-skew and expiry limits, measured when reading its report.
+    if live_clock:
+        now = datetime.now()
     areas += [safe(n, lambda n=n: external(adir, n, now)) for n in EXTERNAL]
     overall = max((a['state'] for a in areas), key=lambda s: RANK[s])
     if writer_notes and overall == 'green': overall = 'amber'
