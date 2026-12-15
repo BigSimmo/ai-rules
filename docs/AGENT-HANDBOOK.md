@@ -33,15 +33,15 @@ Crosswalk's remaining job: a doorbell post (naming the JOSA issue) for agents Pa
 | --- | --- | --- | --- | --- |
 | Hermes Cloud (`hermes-cloud`) | Coordinator: hands out work, triages alerts, chases stuck tasks | Nous-hosted cloud | Paperclip, via the **(moving)** cloud worker [now: PC worker] | Own guard: config changes need Josh's Apply line in his Claude chat |
 | Hermes Local (`hermes-local`) | Backup coordinator; Hermes Mail (sorting, drafts) | Josh's PC | PC worker | WA Health mail is draft-only |
-| Claude Code (`claude-cli`) | Builder and reviewer (reviews Codex's PRs) | PC; cloud sessions | PC worker; Claude project threads | |
-| Codex (`codex`) | Builder and reviewer (reviews everyone else's PRs) | PC; Codex cloud | PC worker | |
+| Claude Code (`claude-cli`) | Builder and reviewer for Codex when independent review is needed | PC; cloud sessions | PC worker; Claude project threads | |
+| Codex (`codex`) | Builder and reviewer for other agents when independent review is needed | PC; Codex cloud | PC worker | |
 | OpenClaw Cloud (`openclaw-cloud`) | Browser work, long jobs | Hostinger (joshsimpson.me) | **(moving)** cloud worker [now: PC worker] | |
 | OpenClaw Local (`openclaw-local`) | Desktop and browser on the PC | Josh's PC | PC worker | |
 | Claude Desktop (`claude-desktop`) | Interactive only; acts as Josh's board user | PC | Never auto-woken | Its Paperclip key writes as Josh: never use it to approve for him |
 | Dot (`dot`, ChatGPT) | Worker through its own PC door and gateway mail | ChatGPT + PC door | Crosswalk doorbell post naming the JOSA issue | |
 | Antigravity, Grok Bot | Paused | | | Do not assign |
 
-Independent review: an agent never approves its own work. Codex's PRs are reviewed by `claude-cli`; everyone else's by `codex`. A reviewer posts `REVIEW: APPROVE <full sha>` for the exact head.
+Follow the [PR autopilot rules](../working-rules.md#3-git-and-parallel-work) for routine PRs. When independent review is required, a different agent reviews the exact head. Use `REVIEW: APPROVE <full sha>` where the applicable workflow calls for it.
 
 ## 3. What is guarded, in plain words (the vital set)
 
@@ -66,7 +66,7 @@ Everything else is green by default: reversible work inside the agreed scope nee
 
 | Level | Covers | How |
 | --- | --- | --- |
-| Green | Reversible work in scope, own non-deploying PR merges after independent review | Just do it; one line to Josh |
+| Green | Reversible work in scope and routine non-deploying PR merges after required checks pass and review threads are resolved, within the repository's rules | Act and report the result |
 | Amber | A plan whose steps include named hard-line steps | The plan lists each hard-line step with its exact target, a cost ceiling and a check. Josh replies "Approve JOSA-n including hard lines" in his Claude chat; Claude records his exact words, time and chat on the issue. Valid until done or 7 days; void if any step, target or cost changes (ask again about the difference only). |
 | Red | Clinical sign-off, WA Health sends, unrecoverable deletes, spend over the ceiling or new recurring billing, lifting ESTOP, guard/hook/hard-line changes | Asked at the time, every time |
 

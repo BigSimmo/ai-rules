@@ -121,9 +121,11 @@ skills, and Claude Code can edit skill files. Those stay local until promoted:
    `skills/<name>/` (deleting the candidate folder).
 3. **Deliver:** add its targets to `skills-contract.json`, run
    `scripts/generate-skills-index.py`, and open a PR. CI runs the gate.
-4. **Merge:** ordinary skills follow the standing merge rule (green checks plus a
-   separate reviewer's `REVIEW: APPROVE <sha>`). A skill that changes a guard,
-   a hard line or rule text needs josh's own words.
+4. **Merge:** keep the independent skill review in step 2. Once required checks
+   pass and all review threads are resolved, follow the repository's merge rules.
+   For a skill that changes a guard or hard line, get Josh's exact approval
+   under [Lane 2](../RULES-ROLLOUT.md#three-lane-approval-model). Hermes Cloud
+   skill activation follows its separate second-agent approval route.
 5. **Verify:** after `sync.sh` delivers it, run it once on a test task in at
    least one agent and set `last-verified`.
 
