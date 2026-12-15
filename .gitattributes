@@ -4,3 +4,6 @@
 # Duplicate or malformed entries are still caught by `python3 ledger/estate_ledger.py check`.
 ledger/estate-edits.jsonl merge=union
 archive/rules-history-*.md merge=union
+
+# library-cloud-sync: commit as LF even when a Windows editor saves CRLF (PR 453 turned a 46-line change into 2,600 lines).
+mcp/library-cloud-sync/*.py text eol=lf
