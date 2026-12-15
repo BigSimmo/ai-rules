@@ -15,7 +15,7 @@ See [review and decisions](archive/review-2026-10-01.md) and [complete source cr
 [Cursor paste text](cursor-user-rules.txt) is a generated delivery snapshot, not a live synced Cursor
 setting. In Cursor use Customize → Rules → User Rules and verify a fresh Agent chat. Refresh that
 snapshot from `core.md` before a future paste. VS Code's installed Codex extension uses Codex rules;
-there is no universal VS Code loader independent of its selected assistant. TraeCode now uses `~/.trae/user_rules/josh-shared-core.md`; the installed IntelliJ
+there is no universal VS Code loader independent of its selected assistant. The 1 October review recorded the TraeCode adapter at `~/.trae/user_rules/josh-shared-core.md`; the installed IntelliJ
 2022.2.2 has no supported AI Assistant loader and remains unchanged. No web/phone/cloud activation is claimed.
 
 Current Codex prompt and installed Gemini CLI discovery were checked offline. Claude,
@@ -100,7 +100,7 @@ This folder now has local Git history (byte-exact; no remote). `daily-rules-chec
 
 ## Token-economy review follow-up - 3 October 2026
 
-Josh approved the Codex review corrections: task-based model/effort adjustment, permitted useful delegation, compaction when needed with continuity preserved, diagnosis before context resets, supported completion waits and concise verification output. Shared core now uses absolute source-map/detail paths. Claude's outside-block notes retain its native import and current project authority while removing the contradictory Database fold-home grant. Codex allocation section5 adds bounded function output and honest total-task measurement. Backup/evidence: `archive/backup-token-economy-review-20261003T154754Z`. No configuration, permission, hook, scheduler, implementation skill or product-repository edits are authorised by this amendment. The existing generated Gemini rules-reference block is updated through the maintained sync.
+Josh approved the Codex review corrections: task-based model/effort adjustment, permitted useful delegation, compaction when needed with continuity preserved, diagnosis before context resets, supported completion waits and concise verification output. The 3 October amendment switched the shared core to absolute source-map/detail paths. Claude's outside-block notes retain its native import and current project authority while removing the contradictory Database fold-home grant. Codex allocation section5 adds bounded function output and honest total-task measurement. Backup/evidence: `archive/backup-token-economy-review-20261003T154754Z`. No configuration, permission, hook, scheduler, implementation skill or product-repository edits are authorised by this amendment. The existing generated Gemini rules-reference block is updated through the maintained sync.
 
 For local Claude Code, `.claude/CLAUDE.md` imports `core.md`; the long master and detailed reference are not automatically imported in full. Verify the actual session home/environment and loaded memory files in a fresh session before diagnosing a missing rule. Ordinary Chat, Cowork, WSL and remote/cloud environments have distinct access/loading routes. File equality and offline prompt rendering do not prove compliance, desktop hot reload, cache savings or remote activation. The private Library mirror and manual GUI/chat deliveries remain pending.
 

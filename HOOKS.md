@@ -55,9 +55,9 @@ The text below is the earlier design record, kept for history; where it conflict
 registration or `WARD_ALLOW_PUSH=1`; the registration below now matters only for non-read
 `gh` calls on Ward Flow, and the assertion grammar only for `gh pr merge`.
 
-Codex's native Windows hook currently reports shell execution as `Bash` with only
-`tool_input.command`, even when the execution tool requests PowerShell. A metadata-only
-inert probe confirmed this on the installed route. For authorised publication, align the
+A metadata-only inert probe for this November 2026 change showed that Codex's native
+Windows hook reported shell execution as `Bash` with only `tool_input.command`, even
+when the execution tool requested PowerShell. For authorised publication, align the
 actual interpreter with that reported grammar: use the installed Git Bash explicitly
 (not WSL), `login: false`, and the existing first-token `WARD_ALLOW_PUSH=1` assertion.
 The PowerShell assertion remains valid for genuinely identified PowerShell envelopes.
