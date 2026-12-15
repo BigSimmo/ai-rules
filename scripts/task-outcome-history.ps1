@@ -2,7 +2,7 @@
 # An action finishing with zero does not establish downstream delivery.
 [CmdletBinding()]
 param(
-    [ValidateSet('Estate_Nightly_Route_Canary','Josh AI rules daily check',
+    [ValidateSet('Paperclip_PC_Worker','Estate_Nightly_Route_Canary','Josh AI rules daily check',
         'Estate daily watch','Estate_Monthly_Stress_Drill','Estate_MCP_Auth_Watch')]
     [string]$TaskName = 'Estate_Nightly_Route_Canary',
     [ValidateRange(1,14)][int]$Days = 7
@@ -13,7 +13,12 @@ function ConvertTo-TaskOutcome {
     param([object[]]$Rows)
     foreach ($row in $Rows) {
         if ([string]::IsNullOrWhiteSpace($row.Instance)) {
-            [pscustomobject]@{ Start = $null; Finish = $null; ActionResult = $null; Outcome = 'UNKNOWN' }
+            [pscustomobject]@{
+                Start = $null; Finish = $null; ActionResult = $null; Outcome = 'UNKNOWN'
+                SuppressedTriggers = [int]($row.Event -eq 322)
+                TimeLimitObserved = ($row.Event -eq 329)
+                ElapsedSeconds = $null
+            }
         }
     }
     foreach ($run in ($Rows | Where-Object { ![string]::IsNullOrWhiteSpace($_.Instance) } | Group-Object Instance)) {
@@ -21,6 +26,7 @@ function ConvertTo-TaskOutcome {
         $ends = @($run.Group | Where-Object Event -eq 201)
         $status = 'UNKNOWN'
         $code = $null
+        $elapsed = $null
         if ($run.Name -and $starts.Count -eq 1 -and $ends.Count -eq 1 -and
             ![string]::IsNullOrWhiteSpace($starts[0].Action) -and
             $starts[0].Action -ceq $ends[0].Action -and
@@ -29,6 +35,7 @@ function ConvertTo-TaskOutcome {
             [uint32]$value = 0
             if ([uint32]::TryParse([string]$ends[0].Code, [ref]$value)) {
                 $code = $value
+                $elapsed = [math]::Round(($ends[0].At - $starts[0].At).TotalSeconds, 3)
                 $status = if ($value -eq 0) { 'ZERO' } else { 'NONZERO' }
             }
         }
@@ -41,6 +48,10 @@ function ConvertTo-TaskOutcome {
             Finish = $finishTime
             ActionResult = $code
             Outcome = $status
+            # Additional events for this instance, not distinct failed actions.
+            SuppressedTriggers = @($run.Group | Where-Object Event -eq 322).Count
+            TimeLimitObserved = @($run.Group | Where-Object Event -eq 329).Count -gt 0
+            ElapsedSeconds = $elapsed
         }
     }
 }
@@ -48,7 +59,8 @@ function ConvertTo-TaskOutcome {
 function Get-TaskOutcomeHistory {
     param([string]$Name, [int]$Window)
     $ms = [int64]$Window * 86400000
-    $query = "*[System[(EventID=200 or EventID=201) and TimeCreated[timediff(@SystemTime) <= $ms]]] and *[EventData[Data[@Name='TaskName']='\$Name']]"
+    $events = 'EventID=200 or EventID=201 or EventID=322 or EventID=329'
+    $query = "*[System[($events) and TimeCreated[timediff(@SystemTime) <= $ms]]] and *[EventData[Data[@Name='TaskName']='\$Name']]"
     $rows = foreach ($item in Get-WinEvent -LogName 'Microsoft-Windows-TaskScheduler/Operational' -FilterXPath $query -ErrorAction Stop) {
         $fields = ([xml]$item.ToXml()).Event.EventData.Data
         [pscustomobject]@{

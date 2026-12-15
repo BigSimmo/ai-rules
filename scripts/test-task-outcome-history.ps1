@@ -14,6 +14,22 @@ function New-SyntheticEvent([string]$Instance,[int]$Event,[int]$Second,[string]$
 
 function Get-WinEvent {
     param($LogName,$FilterXPath,$ErrorAction)
+    if ($FilterXPath.Contains('\Paperclip_PC_Worker')) {
+        foreach ($eventId in (200,201,322,329)) {
+            if (!$FilterXPath.Contains("EventID=$eventId")) { throw 'Event type omitted' }
+        }
+        New-SyntheticEvent timed 329 7201 ''
+        New-SyntheticEvent timed 201 7201 2147943691
+        New-SyntheticEvent timed 322 601 ''
+        New-SyntheticEvent timed 322 1201 ''
+        New-SyntheticEvent timed 200 1 ''
+        New-SyntheticEvent recovered 200 7202 ''
+        New-SyntheticEvent recovered 201 7204 0
+        New-SyntheticEvent active 200 7210 ''
+        New-SyntheticEvent active 322 7810 ''
+        New-SyntheticEvent partial 329 0 ''
+        return
+    }
     if ($LogName -ne 'Microsoft-Windows-TaskScheduler/Operational' -or
         !$FilterXPath.Contains('\Estate_Nightly_Route_Canary') -or
         !$FilterXPath.Contains('86400000')) { throw 'Unexpected filter' }
@@ -48,5 +64,25 @@ if ($r.Count -ne 12 -or @($r | Where-Object Outcome -eq 'NONZERO').Count -ne 1 -
 foreach ($row in ($r | Where-Object Outcome -eq 'UNKNOWN')) {
     if ($row.Outcome -ne 'UNKNOWN' -or $null -ne $row.ActionResult) { throw 'Uncertain run misclassified' }
 }
-if (($r | ConvertTo-Json) -match 'sample|first|second') { throw 'Unexpected metadata' }
+if (($r | ConvertTo-Json) -match '"(sample|first|second)"') { throw 'Unexpected metadata' }
 Write-Output '12 synthetic outcomes passed'
+
+$worker = @(Get-TaskOutcomeHistory -Name 'Paperclip_PC_Worker' -Window 1)
+if ($worker.Count -ne 4) { throw 'Scheduler events double counted' }
+$timed = @($worker | Where-Object Outcome -eq 'NONZERO')
+if ($timed.Count -ne 1 -or !$timed[0].TimeLimitObserved -or
+    $timed[0].ElapsedSeconds -ne 7200 -or $timed[0].SuppressedTriggers -ne 2) {
+    throw 'Time-limit correlation failed'
+}
+$later = @($worker | Where-Object Outcome -eq 'ZERO')
+if ($later.Count -ne 1 -or $later[0].TimeLimitObserved -or
+    $later[0].SuppressedTriggers -ne 0 -or $later[0].ElapsedSeconds -ne 2) {
+    throw 'A later completion inherited the previous run outcome'
+}
+$partial = @($worker | Where-Object Outcome -eq 'UNKNOWN')
+if ($partial.Count -ne 2 -or @($partial | Where-Object TimeLimitObserved).Count -ne 1 -or
+    @($partial | Where-Object SuppressedTriggers -eq 1).Count -ne 1 -or
+    @($partial | Where-Object { $null -ne $_.ElapsedSeconds }).Count) {
+    throw 'Partial or active instances were misclassified'
+}
+Write-Output '4 synthetic worker instances passed'
