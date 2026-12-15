@@ -10,11 +10,11 @@ Status: written 14 Dec 2026 for the "one home for everything" design review (Jos
 | --- | --- | --- |
 | Agent tasks, requests to agents, hand-offs, proof | Paperclip issue, one owner (company Josh Agents, `JOSA-n`) | Crosswalk, Notion, chat-only promises |
 | Anything waiting on Josh (decision, approval, physical step) | Paperclip **Needs you** queue: issue assigned to Josh's Paperclip user, label `needs=josh`, with a recommended answer. Josh answers only in his Claude project chat. | Crosswalk owner tasks, Telegram, separate pop-ups |
-| Deferred and someday agent/system work | **(moving)** Paperclip backlog, label `deferred`, revisit date [now: Crosswalk `deferred` table] | Notion, memory |
+| Deferred and someday agent/system work | Paperclip `Deferred` project, one issue per item with a revisit date | Crosswalk, Notion, memory |
 | Josh's own to-dos, renewals and bills | Todoist (`Renewals & bills` project for every renewal, invoice and subscription; label `agents` marks items Josh wants turned into agent work) | Paperclip |
 | Ideas waiting for a slot | Paperclip backlog, label `idea` (one look each Sunday) | New chats |
-| Shared memory, lessons, preferences | Supermemory **(moving)** [now: Crosswalk `lessons` table and notes] | Patient or WA Health mail content, ever |
-| Reference map (how agents reach each system) | **(moving)** `ai-rules` [now: Crosswalk map] | Supermemory |
+| Shared memory, lessons, preferences | Supermemory for notes and preferences. Paperclip `Lessons` project for new lessons. | Crosswalk, patient or WA Health mail content |
+| Reference map (how agents reach each system) | Crosswalk map for now | Supermemory |
 | Documents Josh reads | Notion, plus one "Reports index" page linking finished reports | Chat-only artifacts |
 | Files and backups | Google Drive (josh@stoicable.com) | Crosswalk files |
 | Rules, guards, this handbook | `ai-rules` | Notes or preferences copies |
@@ -25,7 +25,7 @@ Status: written 14 Dec 2026 for the "one home for everything" design review (Jos
 | Keys and secrets | 1Password only (agent vaults for agents) | Anywhere else |
 | Standing decisions | [docs/STANDING-DECISIONS.md](STANDING-DECISIONS.md) | Per-agent memory only |
 
-Crosswalk's remaining job: a doorbell post (naming the JOSA issue) for agents Paperclip cannot wake (Dot), and the inbox until it is forwarded.
+Crosswalk carries Josh's inbox and mail, the reference map for now, and doorbell posts naming an existing Paperclip issue for Grok Bot and Dot when Paperclip cannot wake them.
 
 ## 2. The agents
 
@@ -84,7 +84,7 @@ Everything else is green by default: reversible work inside the agreed scope nee
 - File what you hear in the same turn; never leave a request only in chat.
 - One issue, one owner. Hand-offs carry the original reference, what is verified and the next step.
 - A test task must ask for a `[PROOF]` line and carries the label `test`; unfinished test tasks are closed after 24 hours.
-- Deferred rows always have a review date; merge duplicates when adding; a resumed row links its Paperclip issue.
+- Deferred issues always have a review date. Search the Paperclip `Deferred` project before creating an issue to avoid duplicates. When work resumes, move its issue to the working project.
 - Every alert has an owner. If you cannot fix it, put one line in Needs you with a recommended answer.
 - Never act on an approval typed by an agent; only Josh's own words count.
 
