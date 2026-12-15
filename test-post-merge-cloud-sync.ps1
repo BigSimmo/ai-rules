@@ -38,6 +38,10 @@ if ($Apply -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'fast-fail.flag
   if ($Json) { '{"ok":false,"mode":"rules-apply-fallback","fallback_rc":1}' }
   exit 1
 }
+if ($Apply -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'fast-staged.flag'))) {
+  if ($Json) { '{"ok":true,"mode":"rules-apply-fallback","fallback_rc":0,"staged_apply":{"plan":"PLAN-Rules-Sync-1","sha256":"' + ('ab' * 32) + '","status":"awaiting-apply-approval"},"verify":{"ok":false}}' }
+  exit 0
+}
 if ($Apply -and $Json) { '{"ok":true,"mode":"rules-apply","dispatch":{"ok":true},"pending_actions":[]}' }
 elseif ($Json) { '{"ok":true,"status":"match"}' } else { 'fast-stub ok' }
 exit 0
@@ -55,6 +59,11 @@ if ($Check -and $RequireSnapshotAfter -and (Test-Path -LiteralPath (Join-Path $P
 }
 if ($Send -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'fail.flag'))) { 'HELD'; exit 2 }
 if ($Send -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'child-five.flag'))) { 'fixture child exit 5'; exit 5 }
+if ($Send -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'staged.flag'))) {
+  'STAGED_PLAN=<full plan id>'
+  'STAGED PLAN-Rules-Sync-1 ' + ('ab' * 32) + ' (not live yet): post Josh one Apply card naming this plan id and full sha, then a Confirm card. Run -Check after.'
+  exit 0
+}
 if ($Check) { 'MATCH    Hermes Cloud and OpenClaw Cloud both report the current rules' } else { 'cloud reported the expected fingerprint' }
 exit 0
 '@
@@ -216,6 +225,26 @@ exit 0
     }
     Remove-Item -LiteralPath $flag -Force
     if ($case.snapshot) { Remove-Item -LiteralPath (Join-Path $tempRoot $case.snapshot) -Force }
+    $passed++
+  }
+  # Staged SOUL.md (sync-cloud-rules.ps1 -Send, PR 458) waits on Josh's Apply card: approval-pending with the
+  # plan id and sha, never a delivery, and no snapshot check is run against it.
+  foreach ($route in @(@{ name = 'inbox'; flag = 'staged.flag' }, @{ name = 'fast'; flag = 'fast-staged.flag' })) {
+    $flag = Join-Path $tempRoot $route.flag
+    [IO.File]::WriteAllText($flag, '', $utf8)
+    [IO.File]::WriteAllText($callLog, '', $utf8)
+    $stagedArgs = @('-Apply', '-Json')
+    if ($route.name -eq 'inbox') { $stagedArgs += '-UseInbox' }
+    $outStaged = (& $psExe -NoProfile -ExecutionPolicy Bypass -File $script @stagedArgs 2>&1 | Out-String)
+    $stagedRc = $LASTEXITCODE
+    $staged = $outStaged | ConvertFrom-Json
+    $stagedCalls = Get-Content -LiteralPath $callLog -Raw
+    if ($stagedRc -ne 1 -or $staged.ok -or $staged.status -ne 'approval-pending' -or $staged.delivery_status -ne 'staged' -or
+        $staged.staged_plan -cne 'PLAN-Rules-Sync-1' -or $staged.staged_sha256 -cne ('ab' * 32) -or
+        $null -ne $staged.rules_check_rc -or $stagedCalls -match 'rules Check=True') {
+      throw "staged SOUL.md misclassified for $($route.name): $outStaged / $stagedCalls"
+    }
+    Remove-Item -LiteralPath $flag -Force
     $passed++
   }
   # 21-22. Pending apply yields the original cutoff; passing it to a recheck

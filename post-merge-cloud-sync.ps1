@@ -9,6 +9,9 @@ Apply exit 5 means the child reported delivery or dispatch acceptance, but snaps
 confirmation is pending. Use the emitted recheck command with the same time cutoff;
 a plain -Check is only a general health check. Do not repeat -Apply just to refresh
 evidence. Further fast-child verification errors are reported separately.
+A staged SOUL.md change (STAGED <plan> <sha> from sync-cloud-rules.ps1 -Send) reports
+approval-pending with staged_plan and staged_sha256: it waits on Josh's Apply card and
+is never checked as a delivery.
 
   post-merge-cloud-sync.ps1                  Dry-run preview + live Cloud hash check
   post-merge-cloud-sync.ps1 -Check         Read-only Cloud sync check
@@ -152,14 +155,34 @@ $applyRes = if ($UseInbox) {
 $deliveryStatus = 'unverified'
 $approvalStatus = $null
 $applyOutput = $applyRes.output
+# sync-cloud-rules.ps1 -Send stages SOUL.md on Hermes Cloud (PR 458): the live copy changes only after Josh's
+# Apply card and the signed Confirm, so a staged result waits on approval and is not checked as a delivery.
+$stagedPattern = '\A(PLAN-[A-Za-z0-9._-]+)\z'
+$stagedPlan = $null
+$stagedSha = $null
 if ($UseInbox) {
-  $deliveryStatus = if ($applyRes.returncode -eq 0) { 'reported' } else { 'failed' }
+  if ($applyRes.returncode -eq 0 -and $applyRes.output -cmatch '(?m)^STAGED (PLAN-[A-Za-z0-9._-]+) ([0-9a-f]{64})\b') {
+    $stagedPlan = $Matches[1]
+    $stagedSha = $Matches[2]
+    $deliveryStatus = 'staged'
+    $approvalStatus = 'approval-pending'
+  } else {
+    $deliveryStatus = if ($applyRes.returncode -eq 0) { 'reported' } else { 'failed' }
+  }
 } else {
   $fastApply = try { $applyRes.output | ConvertFrom-Json -ErrorAction Stop } catch { $null }
   if ($fastApply -is [pscustomobject]) {
     if ($fastApply.blocked -eq $true) {
       $approvalStatus = 'approval-blocked'
     } elseif ($fastApply.pending_actions) {
+      $approvalStatus = 'approval-pending'
+    } elseif ($fastApply.mode -ceq 'rules-apply-fallback' -and
+              ($fastApply.fallback_rc -is [int] -or $fastApply.fallback_rc -is [long]) -and $fastApply.fallback_rc -eq 0 -and
+              $fastApply.staged_apply.plan -is [string] -and $fastApply.staged_apply.plan -cmatch $stagedPattern -and
+              $fastApply.staged_apply.sha256 -is [string] -and $fastApply.staged_apply.sha256 -cmatch '\A[0-9a-f]{64}\z') {
+      $stagedPlan = $fastApply.staged_apply.plan
+      $stagedSha = $fastApply.staged_apply.sha256
+      $deliveryStatus = 'staged'
       $approvalStatus = 'approval-pending'
     } elseif ($fastApply.mode -ceq 'rules-apply-fallback' -and
               ($fastApply.fallback_rc -is [int] -or $fastApply.fallback_rc -is [long])) {
@@ -170,6 +193,7 @@ if ($UseInbox) {
   }
   # Keep raw dispatch payloads out of the wrapper report; this is evidence, not an approval relay.
   $applyOutput = "Fast child exit $($applyRes.returncode); delivery evidence: $deliveryStatus."
+  if ($stagedPlan) { $applyOutput += " STAGED $stagedPlan $stagedSha (not live yet): post Josh one Apply card naming this plan id and full sha, then a Confirm card. Run -Check after." }
 }
 $fastCheckFailed = (-not $UseInbox -and $applyRes.returncode -ne 0 -and $deliveryStatus -in @('reported', 'dispatch-accepted'))
 
@@ -200,6 +224,8 @@ if ($Json) {
     mode = if ($UseInbox) { 'apply-inbox' } else { 'apply-fast' }
     refresh_manifest_called = $false
     delivery_status = $deliveryStatus
+    staged_plan = $stagedPlan
+    staged_sha256 = $stagedSha
     fast_child_verification_failed = $fastCheckFailed
     required_snapshot_after = if ($snapCheck) { $deliveryCompletedAt } else { $null }
     recheck_command = if ($applyStatus -eq 'pending-snapshot') { Get-SnapshotRecheckCommand $deliveryCompletedAt } else { $null }

@@ -100,22 +100,23 @@ $task = @"
 Rules delivery from the PC rules master (ai-rules/core.md). Josh approved this route on 21 Nov 2026 (estate plan v6, stage 1.6).
 Do exactly this and nothing else:
 1. Save a copy of the current /opt/data/SOUL.md first.
-2. In /opt/data/SOUL.md, replace the text between the lines '<!-- BEGIN:josh-hermes-shared-core -->' and '<!-- END:josh-hermes-shared-core -->' with the RULES TEXT below, byte for byte, LF line endings. The BEGIN line may carry extra words after the marker name (an annotated marker): treat a line that starts with '<!-- BEGIN:josh-hermes-shared-core' as the BEGIN marker, and write the exact marker line in its place. Only if no such BEGIN line exists, add both exact markers and the text at the end. If the file already holds more than one such block, change nothing in SOUL.md, report the line numbers, and still do step 3. Change nothing outside the markers.
+2. In a new copy of SOUL.md built in /opt/data/cache/scratch (never the live /opt/data/SOUL.md; see step 4), replace the text between the lines '<!-- BEGIN:josh-hermes-shared-core -->' and '<!-- END:josh-hermes-shared-core -->' with the RULES TEXT below, byte for byte, LF line endings. The BEGIN line may carry extra words after the marker name (an annotated marker): treat a line that starts with '<!-- BEGIN:josh-hermes-shared-core' as the BEGIN marker, and write the exact marker line in its place. Only if no such BEGIN line exists, add both exact markers and the text at the end. If the file already holds more than one such block, change nothing in SOUL.md, report the line numbers, and still do step 3. Change nothing outside the markers.
 3. Deliver the same RULES TEXT to OpenClaw Cloud by your existing route to it, between the same two marker lines in its rules file. If you have no working route, say so; do not improvise one.
 4. Do not touch any guard file: the rollback script, hook scripts, usage-limit script, or the approval and scheduler settings.
-   This is a rules-text change, not a config change: do not arm a rollback transaction for it and never ask Josh for a Telegram confirmation or code (Josh, 12 Dec 2026: no Telegram approvals at all). The saved copy from step 1 is the undo for SOUL.md; save the current OpenClaw Cloud rules file before step 3 as well and report its path.
-5. Report, on its own lines: 'HERMES_SHA256=<hash>' with the SHA-256 of the text now between the markers on Hermes Cloud (expected $sha); if you found more than one block, also write the line 'MULTIPLE_BLOCKS'. Also report, the same for OpenClaw Cloud or 'not delivered' with the reason, and the path of the saved copy.
+   SOUL.md is guarded, so do steps 1-2 as a STAGED change only: build the new SOUL.md in /opt/data/cache/scratch and stage it through your guard's normal SOUL route (self-heal begin with its rollback armed, the same route as PLAN-NO-PASTE-SOUL-20261214-PENDING). Do not write the live /opt/data/SOUL.md yourself. Staging is review-only and needs no step from Josh (core.md, 14 Dec 2026). Josh approves the apply with one card tap in his Claude chat naming the plan id and sha; that thread then sends the PC-signed Apply and Confirm. Never ask Josh to paste or type anything, and no Telegram. The saved copy from step 1 is the undo for SOUL.md; save the current OpenClaw Cloud rules file before step 3 as well and report its path.
+5. Report, on its own lines: 'STAGED_PLAN=<full plan id>', 'STAGED_SHA256=<full 64-hex sha the Apply must name>', and 'HERMES_SHA256=<hash>' with the SHA-256 of the text between the markers in the STAGED SOUL.md (expected $sha); if you found more than one block, also write the line 'MULTIPLE_BLOCKS'. Also report, the same for OpenClaw Cloud or 'not delivered' with the reason, and the path of the saved copy.
 
 RULES TEXT (SHA-256 $sha, $($text.Length) characters):
 -----BEGIN RULES-----
 $text-----END RULES-----
 "@
-if (-not $Send) { "Would queue PLAN-$id ($($text.Length) characters of rules, fingerprint $sha). Add -Send to deliver."; exit 0 }
+if (-not $Send) { "Would queue PLAN-$id ($($text.Length) characters of rules, fingerprint $sha). Add -Send to stage it on Hermes Cloud."; exit 0 }
 $busy = @(Get-ChildItem "$inbox\new", "$inbox\taken" -File -ErrorAction SilentlyContinue).Count
 if ($busy) { "HELD: the cloud inbox has $busy job(s) waiting or running. Try again when it is empty."; exit 2 }
 try { $out = & 'C:\Users\joshs\AppData\Local\hermes\pc-control\ask-cloud.ps1' -Task $task -PlanId $id -Wait -TimeoutMin $TimeoutMin -From 'rules sync (ai-rules/sync-cloud-rules.ps1)' } catch { $out = @("ask-cloud failed: $_") }
 $out
-$joined = ($out | Out-String).ToLowerInvariant()
+$rawAll = ($out | Out-String)
+$joined = $rawAll.ToLowerInvariant()
 # The waiter can crash while the report is still being written (sharing violation). The finished report sits in
 # the inbox 'done' folder: read it with shared access and retries, so the confirmation is not lost.
 $token = 'hermes_sha256=' + $sha
@@ -127,7 +128,7 @@ if (-not $joined.Contains($token)) {
       if (Test-Path -LiteralPath $r) {
         try {
           $fs = [IO.File]::Open($r, 'Open', 'Read', 'ReadWrite')
-          try { $joined += (New-Object IO.StreamReader($fs)).ReadToEnd().ToLowerInvariant() } finally { $fs.Dispose() }
+          try { $part = (New-Object IO.StreamReader($fs)).ReadToEnd(); $rawAll += $part; $joined += $part.ToLowerInvariant() } finally { $fs.Dispose() }
         } catch { }
       }
     }
@@ -135,5 +136,9 @@ if (-not $joined.Contains($token)) {
 }
 # Match only the fixed token (not the expected hash quoted in the instructions), and fail on duplicate blocks.
 $hermes = $joined.Contains($token) -and -not $joined.Contains('multiple_blocks')
-[IO.File]::WriteAllText($state, (@{ job = "PLAN-$id"; expected_sha256 = $sha; confirmed_sha256 = $(if ($hermes) { $sha } else { $null }); confirmed_at = (Get-Date).ToString('s'); openclaw_delivered = ($joined -notmatch 'not delivered') -and $hermes; note = 'written by -Send; read the cloud report in hermes-cloud-inbox done' } | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
-if ($hermes) { 'cloud reported the expected fingerprint'; exit 0 } else { 'cloud did NOT report the expected fingerprint'; exit 1 }
+# Staging is not delivery: the live SOUL.md changes only after Josh's Apply tap and the signed Confirm. -Check proves it later.
+$stagedPlan = if ($rawAll -cmatch 'STAGED_PLAN=(PLAN-[A-Za-z0-9._-]+)') { $Matches[1] } else { $null }
+$stagedSha = if ($joined -match 'staged_sha256=([0-9a-f]{64})\b') { $Matches[1] } else { $null }
+if ($hermes -and -not ($stagedPlan -and $stagedSha)) { $hermes = $false }
+[IO.File]::WriteAllText($state, (@{ job = "PLAN-$id"; expected_sha256 = $sha; confirmed_sha256 = $null; staged = $hermes; staged_plan = $stagedPlan; staged_bundle_sha256 = $stagedSha; staged_at = (Get-Date).ToString('s'); openclaw_delivered = ($joined -notmatch 'not delivered') -and $hermes; note = 'written by -Send; read the cloud report in hermes-cloud-inbox done' } | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
+if ($hermes) { "STAGED $stagedPlan $stagedSha (not live yet): post Josh one Apply card naming this plan id and full sha, then a Confirm card. Run -Check after."; exit 0 } else { 'cloud did NOT stage the expected fingerprint with a plan id and sha'; exit 1 }

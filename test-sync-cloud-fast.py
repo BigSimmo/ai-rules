@@ -351,6 +351,63 @@ class SyncCloudFastTests(unittest.TestCase):
         self.assertEqual(res_fb["transport"], "inbox-fallback")
         self.assertTrue(any("sync-cloud-rules.ps1" in c and "-Send" in c for c in calls))
 
+    def test_rules_apply_fallback_staged_soul_is_pending_approval(self) -> None:
+        old_soul = "1" * 64
+        staged_sha = "ab" * 32
+
+        def handler(cmd, **_kwargs):
+            joined = " ".join(cmd)
+            if "dispatch-cloud.ps1" in joined and "-Health" in cmd:
+                return _cp(json.dumps({"ok": False, "error": "down"}), "", 1)
+            if "sync-cloud-rules.ps1" in joined and "-Send" in cmd:
+                return _cp(
+                    "STAGED_PLAN=<full plan id>\n"
+                    f"STAGED PLAN-Rules-Sync-1 {staged_sha} (not live yet): post Josh one Apply card\n",
+                    "",
+                    0,
+                )
+            if cmd[0] == "ssh":
+                # The live SOUL.md is unchanged until Josh's Apply and the signed Confirm.
+                return _cp(self._default_ssh_out(soul_sha=old_soul))
+            if "--rules-sha" in cmd:
+                return _cp(json.dumps({"ok": True, "sha256": old_soul, "multiple_blocks": False}))
+            if "-List" in cmd:
+                return _cp(json.dumps({"ok": True, "api_runs": [], "api_waiting_count": 0, "pending_skills_count": 0, "pending_skills": [], "pending_memory_count": 0, "pending_memory": [], "preflight_open": []}))
+            raise AssertionError(f"Unexpected cmd: {joined}")
+
+        res, rc = scf.run_cli(["--rules", "--apply", "--fallback"], self._make_cfg(handler))
+        self.assertEqual(rc, 0)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["fallback_rc"], 0)
+        self.assertEqual(
+            res["staged_apply"],
+            {"plan": "PLAN-Rules-Sync-1", "sha256": staged_sha, "status": "awaiting-apply-approval"},
+        )
+        self.assertIn(f"STAGED PLAN-Rules-Sync-1 {staged_sha}", scf.format_human_report(res))
+
+    def test_rules_apply_fallback_without_staged_line_still_needs_live_match(self) -> None:
+        old_soul = "1" * 64
+
+        def handler(cmd, **_kwargs):
+            joined = " ".join(cmd)
+            if "dispatch-cloud.ps1" in joined and "-Health" in cmd:
+                return _cp(json.dumps({"ok": False, "error": "down"}), "", 1)
+            if "sync-cloud-rules.ps1" in joined and "-Send" in cmd:
+                # A placeholder or a short sha is not a staged plan.
+                return _cp("STAGED_PLAN=<full plan id>\nSTAGED PLAN-x abc\n", "", 0)
+            if cmd[0] == "ssh":
+                return _cp(self._default_ssh_out(soul_sha=old_soul))
+            if "--rules-sha" in cmd:
+                return _cp(json.dumps({"ok": True, "sha256": old_soul, "multiple_blocks": False}))
+            if "-List" in cmd:
+                return _cp(json.dumps({"ok": True, "api_runs": [], "api_waiting_count": 0, "pending_skills_count": 0, "pending_skills": [], "pending_memory_count": 0, "pending_memory": [], "preflight_open": []}))
+            raise AssertionError(f"Unexpected cmd: {joined}")
+
+        res, rc = scf.run_cli(["--rules", "--apply", "--fallback"], self._make_cfg(handler))
+        self.assertEqual(rc, 1)
+        self.assertFalse(res["ok"])
+        self.assertNotIn("staged_apply", res)
+
     def test_rules_apply_sensitive_core_routes_through_fallback_even_when_8642_healthy(self) -> None:
         (self.root / "core.md").write_text("# Rules\nThe UMRN list is draft-only.\n", encoding="utf-8")
         core_sha = scf.sha256_normalized((self.root / "core.md").read_text("utf-8"))

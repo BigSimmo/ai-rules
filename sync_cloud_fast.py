@@ -1020,15 +1020,33 @@ def _run_rules_inbox_fallback(cfg: EnvConfig, core_sha: str, *, reason: str) -> 
     ]
     proc = _exec_cmd(cfg, cmd, timeout=1800)
     verify, verify_rc = run_check(cfg, include_approvals=True)
-    return {
-        "ok": proc.returncode == 0 and verify_rc == 0,
+    # -Send stages SOUL.md and prints "STAGED <plan> <sha>": the live copy changes only after Josh's Apply card
+    # and the signed Confirm, so a staged result is pending approval (like rules-apply's pending_actions).
+    staged = _parse_staged_apply(proc.stdout or "") if proc.returncode == 0 else None
+    ok = proc.returncode == 0 and (verify_rc == 0 or staged is not None)
+    payload: dict[str, Any] = {
+        "ok": ok,
         "mode": "rules-apply-fallback",
         "transport": "inbox-fallback",
         "fallback_reason": reason,
         "fallback_rc": proc.returncode,
         "fallback_output": (proc.stdout or "").strip()[-1000:],
         "verify": verify,
-    }, (0 if (proc.returncode == 0 and verify_rc == 0) else 1)
+    }
+    if staged is not None:
+        payload["staged_apply"] = staged
+    return payload, (0 if ok else 1)
+
+
+_STAGED_LINE = re.compile(r"^STAGED (PLAN-[A-Za-z0-9._-]+) ([0-9a-f]{64})\b", re.MULTILINE)
+
+
+def _parse_staged_apply(stdout: str) -> dict[str, str] | None:
+    """Return the plan id and sha from sync-cloud-rules.ps1 -Send's STAGED line, or None."""
+    match = _STAGED_LINE.search(stdout)
+    if not match:
+        return None
+    return {"plan": match.group(1), "sha256": match.group(2), "status": "awaiting-apply-approval"}
 
 
 def run_skill_apply(cfg: EnvConfig, args: argparse.Namespace) -> tuple[dict[str, Any], int]:
@@ -1256,6 +1274,12 @@ def format_human_report(payload: dict[str, Any]) -> str:
             else:
                 lines.append(f"  - {item['target']}: {item['chars']} chars sha={_short(item['sha256'])}")
 
+    staged = payload.get("staged_apply")
+    if staged:
+        lines.append(
+            f"STAGED {staged['plan']} {staged['sha256']} (not live yet): post Josh one Apply card naming this "
+            "plan id and full sha, then a Confirm card."
+        )
     for act in payload.get("pending_actions") or payload.get("all_pending_actions") or []:
         tag = "NEW" if act.get("is_new") else "EXISTING"
         lines.append(f"Approval [{tag} {act['kind']} {act['id']}]: {act['command']}")
