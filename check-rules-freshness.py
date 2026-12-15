@@ -75,6 +75,39 @@ def between(data, begin, end, prefix=False):
     return body, lines[starts[0]].rstrip(b'\n')
 
 
+def generation_checks(root, master, read):
+    checks = []
+    for section, filename in [('core', 'core.md'), ('detail', 'working-rules.md'), ('curated', 'curated-supermemory-saving.md'),
+                              ('public', 'public/shared-working-rules.md'),
+                              ('cloud', 'public/shared-context-and-memory.md')]:
+        wanted, _ = between(master, ('<!-- BEGIN:global-rules-' + section + ' -->').encode(),
+                             ('<!-- END:global-rules-' + section + ' -->').encode())
+        if section == 'core':
+            wanted = compose_core_section(wanted, lambda: read(root / 'hard-lines.md'))
+        matches_sec = normal(read(root / filename)) == normal(wanted)
+        checks.append({'path': str(root / filename),
+            'matches_source_section': matches_sec})
+    generator = root / 'generate-public-rules.py'
+    if generator.is_file():
+        import contextlib
+        import importlib.util
+        import io
+
+        spec = importlib.util.spec_from_file_location('public_rules', generator)
+        pub_mod = importlib.util.module_from_spec(spec)
+        with contextlib.redirect_stdout(io.StringIO()):
+            spec.loader.exec_module(pub_mod)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                projection_ok = pub_mod.run(root, check=True) == 0
+        except Exception:
+            projection_ok = False
+        # The generator validates both outputs and shared approvals. Report its
+        # outcome separately from each output's source comparison.
+        checks.append({'path': str(generator), 'matches_source_section': projection_ok})
+    return checks
+
+
 try:
     manifest = json.loads((root / 'adapter-manifest.json').read_text(encoding='utf-8'))
     optional_absent_roots = [Path(entry['path']) for entry in declared_repositories(manifest)
@@ -179,29 +212,7 @@ try:
             result['files'].append({'path': item['path'], 'blocked': type(exc).__name__})
 
     master = read(root / 'global-rules.md')
-    pub_gen_ok = True
-    if (root / 'generate-public-rules.py').is_file():
-        import contextlib, importlib.util, io
-        spec = importlib.util.spec_from_file_location('public_rules', root / 'generate-public-rules.py')
-        pub_mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(pub_mod)
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                pub_mod.run(root, check=True)
-        except Exception:
-            pub_gen_ok = False
-    for section, filename in [('core', 'core.md'), ('detail', 'working-rules.md'), ('curated', 'curated-supermemory-saving.md'),
-                              ('public', 'public/shared-working-rules.md'),
-                              ('cloud', 'public/shared-context-and-memory.md')]:
-        wanted, _ = between(master, ('<!-- BEGIN:global-rules-' + section + ' -->').encode(),
-                             ('<!-- END:global-rules-' + section + ' -->').encode())
-        if section == 'core':
-            wanted = compose_core_section(wanted, lambda: read(root / 'hard-lines.md'))
-        matches_sec = normal(read(root / filename)) == normal(wanted)
-        if section in ('public', 'cloud'):
-            matches_sec = matches_sec and pub_gen_ok
-        result['generation_checks'].append({'path': str(root / filename),
-            'matches_source_section': matches_sec})
+    result['generation_checks'].extend(generation_checks(root, master, read))
     pub_core = normal(read(root / 'public/shared-working-rules.md'))
     pub_mem = normal(read(root / 'public/shared-context-and-memory.md'))
     # Compare each project's published copy (its local origin/main ref; no fetch), not the working checkout,
