@@ -41,7 +41,7 @@ def git(*args, data=None):
     env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='never')
     return subprocess.run(['git', '--no-replace-objects', '--no-optional-locks', '-C', str(REPO), *args],
                           input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          env=env, timeout=60, check=True).stdout
+                          env=env, timeout=180, check=True).stdout
 
 
 def remote_head():
@@ -129,6 +129,18 @@ def inspect(home, targets):
         except (ValueError, OSError):
             flags = dict.fromkeys(blocks, 'unavailable')
         findings[rel] = flags
+    claude = findings.get('.claude/CLAUDE.md', {})
+    if claude.get('josh-rules-core') == 'current':
+        imported = home/'ai-rules/core.md'
+        try:
+            delivery.safe_path(imported)
+            expected = targets['.codex/AGENTS.md']['josh-rules-core'][0]
+            directive = targets['.claude/CLAUDE.md']['josh-rules-core'][0].strip()
+            if (directive != '@'+imported.as_posix() or
+                    imported.read_text(encoding='utf-8').rstrip('\n') != expected.rstrip('\n')):
+                claude['josh-rules-core'] = 'import differs'
+        except (KeyError, OSError, ValueError):
+            claude['josh-rules-core'] = 'import unavailable'
     return findings, changes
 
 

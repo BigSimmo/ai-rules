@@ -115,11 +115,14 @@ def inventory(revision: str, *, local_receipt: dict | None = None) -> dict:
         blocks = contract.get("blocks")
         if isinstance(sections, dict) and isinstance(blocks, list):
             for name, path in MANAGED_PATHS.items():
-                expected = {block["name"] for block in blocks if block["target"] == path}
-                observed = sections.get(path)
+                paths = {path}
+                if name in ("Gemini CLI", "Antigravity"):
+                    paths.add(".gemini/config/skills/collaboration-policy/SKILL.md")
+                expected = [(b["target"], b["name"]) for b in blocks if b["target"] in paths]
                 # "updated" is a plan result. Only a post-write/current readback counts.
-                if expected and isinstance(observed, dict) and all(
-                    observed.get(section) == "current" for section in expected
+                if {p for p, _ in expected} == paths and all(
+                    isinstance(sections.get(p), dict) and sections[p].get(section) == "current"
+                    for p, section in expected
                 ):
                     records[name].update(status="installed", installed="verified")
 
