@@ -154,7 +154,7 @@ jobs:
       - name: Post-merge sync fixtures
         run: pwsh -NoProfile -File ./test-post-merge-cloud-sync.ps1
       - name: Daily check fixtures
-        run: pwsh -NoProfile -File ./test-daily-rules-check.ps1
+        run: powershell -NoProfile -File ./test-daily-rules-check.ps1
       - name: Narrow hard-line guard fixtures
         run: node --test test-hook-narrowing.mjs
       - name: Guard command replay fixtures
