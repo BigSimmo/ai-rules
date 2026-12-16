@@ -26,7 +26,10 @@ fast = "--fast" in sys.argv
 
 
 def run(args):
-    r = subprocess.run([sys.executable, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
+    # Match our decoder even when a Windows scheduled task uses a legacy code page.
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    r = subprocess.run([sys.executable, *args], env=env, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=240)
     return r.returncode, r.stdout, r.stderr
 
 
@@ -67,10 +70,10 @@ def main():
             try:
                 prev = json.loads(AREA.read_text(encoding="utf-8"))
                 prev_line = str(prev.get("line", ""))
-                if "review-by check did not run" in prev_line and not prior_fresh:
+                if "review-by check did not run" in prev_line:
                     mapfail = True
             except Exception:
-                pass
+                mapfail = True
         if not prior_fresh:
             mapfail = True
             fast_note = "review-by check skipped in --fast mode (no fresh full scan)"
@@ -105,17 +108,19 @@ def main():
         parts.append(f"{len(overdue)} document(s) past review-by")
     if fast_note:
         parts.append(fast_note)
-    if mapfail and not fast_note:
-        parts.append("review-by check did not run")
+
     if warns:
         parts.append(f"{len(warns)} status-claim warning(s)")
     state = "red" if dead else ("amber" if (stale or overdue or mapfail or fast_note) else "green")
-    line = "; ".join(parts) if parts else "all key documents resolve; no document past its review-by date"
-    return finish(state, line, overdue)
+    line = "; ".join(parts) if parts or mapfail else "all key documents resolve; no document past its review-by date"
+    return finish(state, line, overdue, review_failed=mapfail)
 
 
-def finish(state, line, overdue):
+def finish(state, line, overdue, review_failed=True):
     now = datetime.datetime.now().isoformat(timespec="seconds")
+    # Keep the failure visible even when the summary must be truncated.
+    if review_failed:
+        line = '; '.join(filter(None, ('review-by check did not run', line)))
     obj = {"state": state, "line": line[:158], "updated_at": now, "source": "check-doc-links.py + doc-map.py (lane H)"}
     digest = ""
     if overdue:
@@ -125,11 +130,12 @@ def finish(state, line, overdue):
         print(json.dumps(obj, indent=1))
         print(digest)
     else:
-        AREA.parent.mkdir(parents=True, exist_ok=True)
-        AREA.write_text(json.dumps(obj), encoding="utf-8", newline="\n")
-        if not fast:
+        # Never replace the last full review with an empty result on failure.
+        if not fast and not review_failed:
             DIGEST.parent.mkdir(parents=True, exist_ok=True)
             DIGEST.write_text(digest or "# Documents past their review-by date\n\nNone (%s).\n" % now[:10], encoding="utf-8", newline="\n")
+        AREA.parent.mkdir(parents=True, exist_ok=True)
+        AREA.write_text(json.dumps(obj), encoding="utf-8", newline="\n")
         print(state, "-", obj["line"])
     return {"green": 0, "amber": 1, "red": 2}[state]
 

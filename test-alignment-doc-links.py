@@ -27,11 +27,13 @@ class T(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_it(self):
+    def run_it(self, **env_overrides):
         env = dict(os.environ, AI_RULES=str(self.rules), ESTATE=str(self.est), DOC_MAP_ROOTS=str(self.roots))
-        p = subprocess.run([sys.executable, str(self.rules / "alignment-doc-links.py")], env=env, capture_output=True, text=True, timeout=120)
+        env.update(env_overrides)
+        p = subprocess.run([sys.executable, "-I", str(self.rules / "alignment-doc-links.py")], env=env, capture_output=True, text=True, timeout=120)
         area = json.loads((self.est / "alignment" / "areas" / "doc_links.json").read_text(encoding="utf-8"))
-        digest = (self.est / "docs" / "review-digest.md").read_text(encoding="utf-8")
+        path = self.est / "docs" / "review-digest.md"
+        digest = path.read_text(encoding="utf-8") if path.is_file() else ""
         return p.returncode, area, digest
 
     def test_green(self):
@@ -67,6 +69,19 @@ class T(unittest.TestCase):
         self.assertIn("past review-by", area["line"])
         self.assertIn("old.md", digest)
 
+    def test_review_check_with_legacy_codepage_and_unicode_temp_dir(self):
+        temp_dir = Path(self.tmp.name) / "temp-\u6587"
+        temp_dir.mkdir()
+        t = time.time() - 400 * 86400
+        os.utime(self.good, (t, t))
+        code, area, digest = self.run_it(
+            PYTHONIOENCODING="cp1252:strict",
+            TMPDIR=str(temp_dir), TEMP=str(temp_dir), TMP=str(temp_dir),
+        )
+        self.assertEqual((code, area["state"]), (1, "amber"), area)
+        self.assertIn("1 document(s) past review-by", area["line"])
+        self.assertIn("good.md", digest)
+
     def test_amber_for_stale_wording(self):
         self.good.write_text("The excluded work account is untouched.\n", encoding="utf-8")
         code, area, _ = self.run_it()
@@ -89,6 +104,26 @@ class T(unittest.TestCase):
         code, area, _ = self.run_it()
         self.assertEqual((code, area["state"]), (1, "amber"), area)
         self.assertIn("did not run", area["line"])
+        self.assertFalse((self.est / 'docs' / 'review-digest.md').exists())
+
+    def test_failed_full_does_not_clear_overdue_or_certify_a_cached_clean_scan(self):
+        for overdue in (False, True):
+            with self.subTest(overdue=overdue):
+                t = time.time() - (400 * 86400 if overdue else 0)
+                os.utime(self.good, (t, t))
+                _, _, before = self.run_it()
+                digest = self.est / 'docs' / 'review-digest.md'
+                stamp = digest.stat().st_mtime_ns
+                _, area, after = self.run_it(DOC_MAP_ROOTS=str(self.rules / 'missing.json'))
+                self.assertIn('did not run', area['line'])
+                self.assertEqual((after, digest.stat().st_mtime_ns), (before, stamp))
+                env = dict(os.environ, AI_RULES=str(self.rules), ESTATE=str(self.est), DOC_MAP_ROOTS=str(self.roots))
+                for _ in range(2):
+                    p = subprocess.run([sys.executable, str(self.rules / 'alignment-doc-links.py'), '--fast'],
+                                       env=env, capture_output=True, text=True, timeout=60)
+                    self.assertEqual(p.returncode, 1, p.stdout)
+                    self.assertIn('did not run', p.stdout)
+                self.assertNotIn('did not run', self.run_it()[1]['line'])
 
     def test_fast_preserves_overdue_review_by_and_requires_prior_scan(self):
         env = dict(os.environ, AI_RULES=str(self.rules), ESTATE=str(self.est), DOC_MAP_ROOTS=str(self.roots))
