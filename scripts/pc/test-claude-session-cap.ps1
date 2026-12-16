@@ -6,13 +6,22 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$to
 if ($errors) { throw ($errors | Out-String) }
 
 # Load individual helper definitions only. The launcher and its I/O never run.
-$helpers = 'CheckStage','Snapshot','Tree','Ancestors','ProtectReasons','ProtectedProc','IsHub'
+$helpers = 'LastActivity','CheckStage','Snapshot','Tree','Ancestors','ProtectReasons','ProtectedProc','IsHub'
 foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in $helpers }, $true)) {
   . ([scriptblock]::Create($fn.Extent.Text))
 }
 function Assert($ok, $message) { if (-not $ok) { throw $message } }
 
 $now = Get-Date
+$old = $now.AddHours(-3)
+$rebuilt = LastActivity $null 1 2 $old $now
+Assert ($rebuilt -eq $now) 'An old transcript cannot backdate a rebuilt CPU baseline'
+$prev = @{lastActive=$rebuilt.ToString('o');rootCpu=1;totalCpu=2}
+$later = $now.AddMinutes(20)
+Assert ((LastActivity $prev 1 2 $old $later) -eq $now) 'The next complete sample retains the rebuilding time'
+Assert ((LastActivity $prev 3 4 $old $later) -eq $later) 'Root activity resets the idle window'
+Assert ((LastActivity $prev 1 10 $old $later) -eq $later) 'Child activity resets the idle window'
+Assert ((LastActivity $prev 1 2 $later $later) -eq $later) 'Transcript activity resets the idle window'
 $root = [pscustomobject]@{ProcessId=1; ParentProcessId=2; CreationDate=$now; Name='claude.exe'; CommandLine='claude'}
 $child = [pscustomobject]@{ProcessId=2; ParentProcessId=1; CreationDate=$now; Name='worker.exe'; CommandLine='worker'}
 $stale = [pscustomobject]@{ProcessId=3; ParentProcessId=1; CreationDate=$now.AddMinutes(-1); Name='worker.exe'; CommandLine='stale'}

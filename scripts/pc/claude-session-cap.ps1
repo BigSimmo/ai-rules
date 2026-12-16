@@ -31,6 +31,16 @@ try {
 
 $now = Get-Date
 $runClock = [diagnostics.stopwatch]::StartNew()
+# After a missing CPU sample, require a full new idle window.
+function LastActivity($prev, $rootCpu, $total, $trTime, $now) {
+  $last = $now
+  if ($prev -and $prev.lastActive) {
+    $last = [datetime]$prev.lastActive
+    if (($rootCpu - [double]$prev.rootCpu) -gt 1.0 -or ($total - [double]$prev.totalCpu) -gt 5.0) { $last = $now }
+  }
+  if ($trTime -and $trTime -gt $last) { $last = $trTime }
+  return $last
+}
 function CheckStage($stage, $started) {
   Log ('stage={0} elapsed_ms={1} total_ms={2}' -f $stage, ($runClock.ElapsedMilliseconds - $started), $runClock.ElapsedMilliseconds)
   if ($runClock.Elapsed.TotalSeconds -ge 240) { throw 'time budget expired before enforcement' }
@@ -137,10 +147,7 @@ foreach ($r in $roots) {
   $tr = Transcript $r $start
   $trTime = if ($tr) { $tr.LastWriteTime } else { $null }
   $prev = $state[$key]
-  if ($prev) { $last = [datetime]$prev.lastActive; $dRoot = $rootCpu - [double]$prev.rootCpu; $dTot = $total - [double]$prev.totalCpu }
-  else { $last = if ($trTime) { $trTime } else { $now }; $dRoot = 0; $dTot = 0 }
-  if ($dRoot -gt 1.0 -or $dTot -gt 5.0) { $last = $now }
-  if ($trTime -and $trTime -gt $last) { $last = $trTime }
+  $last = LastActivity $prev $rootCpu $total $trTime $now
   $protect = @()
   if (-not $prev) { $protect += 'no-baseline' }
   if (-not $tr) { $protect += 'no-transcript' }
